@@ -411,6 +411,19 @@ test_that("doubles packed as decimals are read where division is exact, and refu
   expect_identical(rws_unserialize(c(header, items, as.raw(c(0x08, 0x40, 0x00, 0x00)), largest, end)), 2^53)
   expect_identical(rws_unserialize(c(header, items, as.raw(c(0x08, 0x40, 0x00, 0x00)), smallest, end)), -2^53)
 
+  # Two doubles that are both special, with a bit each to say which, and
+  # one double that cannot be both.
+  special <- writeBin(c(Inf, NA_real_), raw())
+  pair <- c(as.raw(c(0x02, 0x00)), tag, as.raw(0x02))
+  expect_identical(
+    rws_unserialize(c(header, pair, as.raw(c(0x10, 0x40, 0x81, 0x00, 0x00)), special, as.raw(0x01), end)),
+    c(Inf, NA_real_)
+  )
+  expect_error(
+    rws_unserialize(c(header, items, as.raw(c(0x08, 0x40, 0x81, 0x00, 0x00)), special, as.raw(0x01), end)),
+    "invalid packing"
+  )
+
   above <- as.raw(c(0x82, rep(0x80, 6), 0x20))
   below <- as.raw(c(0x81, rep(0x80, 6), 0x20))
   expect_error(rws_unserialize(c(header, items, as.raw(c(0x08, 0x40, 0x00, 0x00)), above, end)), "invalid packing")

@@ -605,8 +605,11 @@ static void read_packing(rws_reader* r, block* b)
   if (packing->bits > 32)
     rws_corrupt("invalid packing");
 
-  /* each kind of special element has a code of its own */
+  /* each kind of special element has a code of its own, and is the
+     value of an element */
   if (packing->n_special > (uint64_t) 1 << packing->bits)
+    rws_corrupt("invalid packing");
+  if (packing->n_special > b->size / filter_width(b->filter))
     rws_corrupt("invalid packing");
 
   packing->exponent = 0;

@@ -55,6 +55,38 @@ test_that("an integer that does not fit in 64 bits is rejected", {
   expect_error(rws_unserialize(c(header, nine, as.raw(0x01), raw(16))), "invalid block size")
 })
 
+test_that("flags of closures, environments and wrappers that are not known are rejected", {
+  f <- sourceless_fn()
+  bytes <- rws_serialize(f)
+  at <- length(file_header(bytes)) + 2L
+  expect_identical(bytes[[at]], as.raw(0x00))
+
+  bytes[[at]] <- as.raw(0x04)
+  expect_error(rws_unserialize(bytes), "invalid closure flags")
+
+  # after the environment's parent, and a byte that says it is not yet read
+  bytes <- rws_serialize(new.env(hash = FALSE, parent = emptyenv()))
+  at <- length(file_header(bytes)) + 4L
+  expect_identical(bytes[at - 2:0], as.raw(c(0x05, 0x00, 0x00)))
+
+  bytes[[at]] <- as.raw(0x04)
+  expect_error(rws_unserialize(bytes), "invalid environment flags")
+
+  # a vector that is sorted upwards and has no NA
+  sorted <- sort(runif(100))
+  skip_if_not(is_altrep(sorted))
+  bytes <- rws_serialize(sorted)
+  at <- length(file_header(bytes)) + 2L
+  expect_identical(bytes[[at]], as.raw(0x0c))
+
+  # a flag that there is not, and two ways of being sorted that there are not
+  for (flags in as.raw(c(0x1c, 0x0e, 0x0f))) {
+    corrupt <- bytes
+    corrupt[[at]] <- flags
+    expect_error(rws_unserialize(corrupt), "invalid wrapper flags")
+  }
+})
+
 test_that("binding flags that make no sense are rejected", {
   e <- new.env(hash = FALSE, parent = emptyenv())
   e$a <- 1
