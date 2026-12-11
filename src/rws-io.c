@@ -623,8 +623,10 @@ static void read_packing(rws_reader* r, block* b)
   uint64_t base = raw_varint(r);
   packing->base = (int64_t) ((base >> 1) ^ (base & 1 ? UINT64_MAX : 0));
 
-  /* the smallest of a block's integers, none of which is NA */
-  if (b->filter == RWS_FILTER_PACK4 && (packing->base < -INT32_MAX || packing->base > INT32_MAX))
+  /* the smallest of a block's regular elements: an integer that is not
+     NA, or a whole number that a double has exactly */
+  int64_t limit = b->filter == RWS_FILTER_PACK8 ? (int64_t) RWS_WHOLE_LIMIT : INT32_MAX;
+  if (packing->base < -limit || packing->base > limit)
     rws_corrupt("invalid packing");
 
   if (b->filter == RWS_FILTER_PACK8) {

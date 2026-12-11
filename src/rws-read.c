@@ -540,6 +540,9 @@ static SEXP read_bindings(rws_reader* r, SEXP env, R_xlen_t n, const hash_layout
       rws_corrupt("invalid binding flags");
     if (missing != 0 && (type == RWS_BINDING_VALUE || type == RWS_BINDING_ACTIVE))
       rws_corrupt("invalid binding flags");
+    /* see rws_binding_missing() */
+    if (missing > 2)
+      rws_corrupt("invalid binding flags");
     if ((flags & RWS_BINDING_PROMISE_ENV) && type != RWS_BINDING_FORCED)
       rws_corrupt("invalid binding flags");
 

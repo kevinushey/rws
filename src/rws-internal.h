@@ -103,6 +103,9 @@
 /* The highest power of ten that packed doubles are divided by. */
 #define RWS_MAX_EXPONENT 9
 
+/* Whole numbers up to 2^53 are doubles exactly. */
+#define RWS_WHOLE_LIMIT 9007199254740992.0
+
 /* Unpacking may read this far past the packed elements. */
 #define RWS_PACK_SLACK 8
 

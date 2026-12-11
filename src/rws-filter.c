@@ -233,9 +233,6 @@ static void integers_from_codes(const uint32_t* codes, size_t count, const rws_p
  * ones; with more it is not packed.
  */
 
-/* Whole numbers up to 2^53 are doubles exactly. */
-#define WHOLE_LIMIT 9007199254740992.0
-
 static const double powers_of_ten[RWS_MAX_EXPONENT + 1] = {
   1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9
 };
@@ -248,7 +245,7 @@ static const double powers_of_ten[RWS_MAX_EXPONENT + 1] = {
 static bool as_decimal(double x, unsigned exponent, int64_t* whole)
 {
   double scaled = x * powers_of_ten[exponent];
-  if (!(fabs(scaled) <= WHOLE_LIMIT))
+  if (!(fabs(scaled) <= RWS_WHOLE_LIMIT))
     return false; /* too large, infinite, or not a number */
 
   /* To the nearest whole number. Adding a half to 'scaled' first would
@@ -318,7 +315,7 @@ static bool plan_doubles(const uint8_t* data, size_t count, rws_packing* packing
        the same result. */
     if (needed > exponent) {
       int64_t factor = (int64_t) powers_of_ten[needed - exponent];
-      if (min < -(int64_t) WHOLE_LIMIT / factor || max > (int64_t) WHOLE_LIMIT / factor)
+      if (min < -(int64_t) RWS_WHOLE_LIMIT / factor || max > (int64_t) RWS_WHOLE_LIMIT / factor)
         return false;
 
       min *= factor;

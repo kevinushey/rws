@@ -403,6 +403,18 @@ test_that("doubles packed as decimals are read where division is exact, and refu
     expect_identical(rws_unserialize(tenths), 0.5)
   else
     expect_error(rws_unserialize(tenths), "cannot be read exactly")
+
+  # The largest and smallest bases, which are the last whole numbers
+  # that all doubles up to them have exactly, and the ones past them.
+  largest <- as.raw(c(rep(0x80, 7), 0x20))
+  smallest <- as.raw(c(rep(0xff, 7), 0x1f))
+  expect_identical(rws_unserialize(c(header, items, as.raw(c(0x08, 0x40, 0x00, 0x00)), largest, end)), 2^53)
+  expect_identical(rws_unserialize(c(header, items, as.raw(c(0x08, 0x40, 0x00, 0x00)), smallest, end)), -2^53)
+
+  above <- as.raw(c(0x82, rep(0x80, 6), 0x20))
+  below <- as.raw(c(0x81, rep(0x80, 6), 0x20))
+  expect_error(rws_unserialize(c(header, items, as.raw(c(0x08, 0x40, 0x00, 0x00)), above, end)), "invalid packing")
+  expect_error(rws_unserialize(c(header, items, as.raw(c(0x08, 0x40, 0x00, 0x00)), below, end)), "invalid packing")
 })
 
 test_that("a block cannot claim to be larger than a block", {

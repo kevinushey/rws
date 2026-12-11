@@ -77,6 +77,21 @@ test_that("binding flags that make no sense are rejected", {
   corrupt[[at]] <- as.raw(0x42)
   expect_error(rws_unserialize(corrupt), "invalid binding flags")
 
+  # a promise that is an argument in a way that R has no note for
+  delayed <- new.env(hash = FALSE, parent = emptyenv())
+  delayedAssign("a", 1 + 1, eval.env = delayed, assign.env = delayed)
+  promise <- rws_serialize(delayed)
+  expect_identical(promise[at - 1:0], as.raw(c(0x01, 0x02)))
+
+  for (missing in as.raw(c(0x12, 0x22))) {
+    noted <- promise
+    noted[[at]] <- missing
+    expect_identical(ls(rws_unserialize(noted)), "a")
+  }
+
+  promise[[at]] <- as.raw(0x32)
+  expect_error(rws_unserialize(promise), "invalid binding flags")
+
   # in a workspace, where the binding is then not made
   file <- tempfile(fileext = ".rws")
   on.exit(unlink(file))
@@ -88,6 +103,15 @@ test_that("binding flags that make no sense are rejected", {
   saved[[at]] <- as.raw(0x80)
   writeBin(saved, file)
   target <- new.env(parent = emptyenv())
+  expect_error(rws_load(file, target), "invalid binding flags")
+  expect_identical(ls(target, all.names = TRUE), character())
+
+  rws_save(file, delayed)
+  saved <- readBin(file, "raw", file.size(file))
+  expect_identical(saved[at - 1:0], as.raw(c(0x01, 0x02)))
+
+  saved[[at]] <- as.raw(0x32)
+  writeBin(saved, file)
   expect_error(rws_load(file, target), "invalid binding flags")
   expect_identical(ls(target, all.names = TRUE), character())
 })
