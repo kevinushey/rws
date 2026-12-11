@@ -55,6 +55,23 @@ test_that("an integer that does not fit in 64 bits is rejected", {
   expect_error(rws_unserialize(c(header, nine, as.raw(0x01), raw(16))), "invalid block size")
 })
 
+test_that("an encoding name that is not one is rejected", {
+  bytes <- rws_serialize(1)
+  header <- file_header(bytes)
+  expect_identical(header[-(1:14)], c(as.raw(0x05), charToRaw("UTF-8")))
+  rest <- bytes[-seq_along(header)]
+
+  # another name is one
+  expect_identical(rws_unserialize(c(header[1:14], as.raw(0x06), charToRaw("latin1"), rest)), 1)
+
+  # no name, a name longer than there is room for, and names with a
+  # byte that ends them early or is not ASCII
+  expect_error(rws_unserialize(c(header[1:14], as.raw(0x00), rest)), "invalid encoding name")
+  expect_error(rws_unserialize(c(header[1:14], as.raw(0x40), rep(charToRaw("A"), 64), rest)), "invalid encoding name")
+  expect_error(rws_unserialize(c(header[1:14], as.raw(c(0x05, 0x55, 0x54, 0x00, 0x2d, 0x38)), rest)), "invalid encoding name")
+  expect_error(rws_unserialize(c(header[1:14], as.raw(c(0x05, 0x55, 0x54, 0xe9, 0x2d, 0x38)), rest)), "invalid encoding name")
+})
+
 test_that("flags of closures, environments and wrappers that are not known are rejected", {
   f <- sourceless_fn()
   bytes <- rws_serialize(f)
