@@ -345,16 +345,6 @@ test_that("blocks with a filter that makes no sense are rejected", {
   expect_error(rws_unserialize(block(0x08, 0x31, 0x00, 0x00, 0x01)), "invalid block size")
 })
 
-test_that("input written before compression existed is still read", {
-  x <- list(a = 1:10, b = "text", c = runif(1000))
-  bytes <- rws_serialize(x)
-
-  # version 1 had no flag byte after the version, and no encoding after that
-  expect_identical(bytes[10:13], as.raw(c(2, 0, 0, 0)))
-  version1 <- c(bytes[1:9], as.raw(c(1, 0, 0, 0)), bytes[-seq_along(file_header(bytes))])
-  expect_identical(rws_unserialize(version1), x)
-})
-
 test_that("header flags that are not known are rejected", {
   bytes <- rws_serialize(1)
   bytes[[14]] <- as.raw(0x80)

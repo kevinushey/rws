@@ -460,7 +460,7 @@ static SEXP read_pairlist(rws_reader* r, uint8_t tag)
 
 static SEXP read_closure(rws_reader* r, uint8_t tag)
 {
-  uint8_t flags = r->version >= 2 ? rws_get_u8(r) : 0;
+  uint8_t flags = rws_get_u8(r);
   if (flags & ~(RWS_CLOSURE_NOJIT | RWS_CLOSURE_MAYBEJIT))
     rws_corrupt("invalid closure flags");
 
@@ -508,16 +508,25 @@ typedef struct hash_layout {
 
 /*
  * Read 'n' bindings into 'env', and return their names. With a 'layout',
- * the hash table of 'env' stays at its size, and is left with the count
- * that R's unserialize() leaves it with, which is the number of its
- * chains in use: see rws_env_hash_restart().
+ * 'env' is new, and its hash table stays at its size and is left with the
+ * count that R's unserialize() leaves it with, which is the number of its
+ * chains in use: see rws_env_hash_move().
  */
 static SEXP read_bindings(rws_reader* r, SEXP env, R_xlen_t n, const hash_layout* layout)
 {
   SEXP names = Rf_allocVector(STRSXP, n);
   keep(r, names);
 
-  /* bindings added since the table's count was last zero */
+  /* The last bindings are added to 'env' itself, as many as its count is
+     to end at, and the ones before them to 'scratch', which is emptied
+     into 'env' whenever it has as many as a table takes. */
+  uint64_t room = 0;
+  uint64_t direct = (uint64_t) n;
+  if (layout != NULL) {
+    room = rws_env_hash_room(layout->size);
+    direct = layout->chains < room ? layout->chains : room;
+  }
+  SEXP scratch = NULL;
   uint64_t count = 0;
 
   for (R_xlen_t i = 0; i < n; i++) {
@@ -537,26 +546,37 @@ static SEXP read_bindings(rws_reader* r, SEXP env, R_xlen_t n, const hash_layout
     if (env == r->root_env)
       r->variable = CHAR(PRINTNAME(sym));
 
-    if (layout != NULL) {
-      /* each binding from here on adds one, so the count ends as it should */
-      bool last = (uint64_t) (n - i) == layout->chains;
-      bool full = (double) (count + 1) > (double) layout->size * RWS_HASH_LOAD;
-      if (count > 0 && (last || full)) {
-        rws_env_hash_restart(env);
-        count = 0;
-      }
+    bool is_direct = (uint64_t) (n - i) <= direct;
+    if (scratch != NULL && (is_direct || count == room)) {
+      rws_env_hash_move(scratch, env);
+      release(r, 1);
+      scratch = NULL;
+    }
+    if (scratch == NULL && !is_direct) {
+      scratch = R_NewEnv(R_EmptyEnv, TRUE, (int) layout->size);
+      keep(r, scratch);
+      count = 0;
+    }
+
+    SEXP target = env;
+    if (scratch != NULL) {
+      /* a name moved over twice would be bound twice */
+      if (R_existsVarInFrame(env, sym))
+        rws_corrupt("duplicate binding");
+
+      target = scratch;
       count++;
     }
 
     switch (type) {
     case RWS_BINDING_VALUE: {
       SEXP value = PROTECT(read_item(r));
-      Rf_defineVar(sym, value, env);
+      Rf_defineVar(sym, value, target);
       UNPROTECT(1);
       break;
     }
     case RWS_BINDING_MISSING:
-      Rf_defineVar(sym, R_MissingArg, env);
+      Rf_defineVar(sym, R_MissingArg, target);
       break;
     case RWS_BINDING_DELAYED: {
       SEXP code = read_item(r);
@@ -565,7 +585,7 @@ static SEXP read_bindings(rws_reader* r, SEXP env, R_xlen_t n, const hash_layout
       if (TYPEOF(eval_env) != ENVSXP)
         rws_corrupt("invalid promise environment");
 
-      rws_make_delayed_binding(sym, code, eval_env, env);
+      rws_make_delayed_binding(sym, code, eval_env, target);
       UNPROTECT(1);
       release(r, 1);
       break;
@@ -574,7 +594,7 @@ static SEXP read_bindings(rws_reader* r, SEXP env, R_xlen_t n, const hash_layout
       SEXP code = read_item(r);
       keep(r, code);
       SEXP value = PROTECT(read_item(r));
-      rws_make_forced_binding(sym, code, value, env);
+      rws_make_forced_binding(sym, code, value, target);
       UNPROTECT(1);
       release(r, 1);
       break;
@@ -585,10 +605,10 @@ static SEXP read_bindings(rws_reader* r, SEXP env, R_xlen_t n, const hash_layout
         rws_corrupt("active binding is not a function");
 
       /* R refuses to turn an ordinary binding into an active one */
-      if (R_existsVarInFrame(env, sym) && !R_BindingIsActive(sym, env))
-        R_removeVarFromFrame(sym, env);
+      if (R_existsVarInFrame(target, sym) && !R_BindingIsActive(sym, target))
+        R_removeVarFromFrame(sym, target);
 
-      R_MakeActiveBinding(sym, fun, env);
+      R_MakeActiveBinding(sym, fun, target);
       UNPROTECT(1);
       break;
     }
@@ -597,12 +617,18 @@ static SEXP read_bindings(rws_reader* r, SEXP env, R_xlen_t n, const hash_layout
     }
 
     if (missing != 0)
-      rws_set_binding_missing(sym, env, missing);
+      rws_set_binding_missing(sym, target, missing);
     if (flags & RWS_BINDING_LOCKED)
-      R_LockBinding(sym, env);
+      R_LockBinding(sym, target);
 
     if (env == r->root_env)
       r->variable = NULL;
+  }
+
+  /* only if the input gave fewer chains than it has bindings for */
+  if (scratch != NULL) {
+    rws_env_hash_move(scratch, env);
+    release(r, 1);
   }
 
   release(r, 1);
@@ -641,10 +667,8 @@ static SEXP read_env(rws_reader* r, uint8_t tag)
 
   R_xlen_t n = rws_get_count(r, 2);
 
-  /* version 1 did not say, and its reader made a table to fit */
-  bool fitted = r->version < 2;
-  if (fitted)
-    layout.size = n < INT_MAX / 2 ? (uint64_t) n + 1 : INT_MAX / 2;
+  /* R makes a table larger as soon as it has a binding, if it has no room for one */
+  bool fitted = layout.size > 0 && rws_env_hash_room(layout.size) == 0;
 
   /* An environment can have a table far larger than its bindings need,
      and far larger than the input, if it was made that way or has been
@@ -746,7 +770,7 @@ static SEXP read_bare_object(rws_reader* r, uint8_t tag)
 
 static SEXP read_wrapper(rws_reader* r, uint8_t tag)
 {
-  uint8_t flags = r->version >= 2 ? rws_get_u8(r) : 0;
+  uint8_t flags = rws_get_u8(r);
   unsigned sorted = flags & RWS_WRAP_SORTED_MASK;
   if ((flags & ~(RWS_WRAP_SORTED_MASK | RWS_WRAP_NO_NA)) || sorted > 2 + RWS_WRAP_SORTED_BIAS)
     rws_corrupt("invalid wrapper flags");
@@ -990,25 +1014,22 @@ static void set_translation(rws_reader* r)
 
 uint8_t rws_read_header(rws_reader* r)
 {
-  uint8_t header[RWS_MAGIC_SIZE + 5];
+  uint8_t header[RWS_MAGIC_SIZE + 6];
   rws_get_bytes(r, header, sizeof(header));
   if (memcmp(header, RWS_MAGIC, RWS_MAGIC_SIZE) != 0)
     Rf_error("rws: input was not written by rws");
 
   uint32_t version;
   memcpy(&version, header + RWS_MAGIC_SIZE + 1, sizeof(version));
-  if (version == 0 || version > RWS_FORMAT_VERSION) {
+  if (version != RWS_FORMAT_VERSION) {
     Rf_error(
-      "rws: input has format version %u, but this version of rws reads versions up to %u",
+      "rws: input has format version %u, but this version of rws reads version %u",
       (unsigned) version,
       (unsigned) RWS_FORMAT_VERSION
     );
   }
 
-  r->version = version;
-
-  /* version 1 had no flags, and none of what they stand for */
-  uint8_t flags = version >= 2 ? rws_get_u8(r) : 0;
+  uint8_t flags = header[RWS_MAGIC_SIZE + 5];
   if (flags & ~(RWS_HEADER_BLOCKS | RWS_HEADER_ENCODING))
     Rf_error("rws: input uses features that this version of rws does not know");
 

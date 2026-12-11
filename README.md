@@ -201,7 +201,7 @@ Some of what R's serialization keeps is out of reach of R's API: the flag
 behind `missing()`, the flags of the JIT compiler, the compiled code of a
 promise, and the size and count of an environment's hash table. For those,
 entry points that R exports but does not document are used: `LEVELS`,
-`SETLEVELS`, `HASHTAB`, `SET_HASHTAB`, `PRCODE`, `PRENV`, `PRVALUE`,
+`SETLEVELS`, `HASHTAB`, `PRCODE`, `PRENV`, `PRVALUE`,
 `R_tryWrap` and `R_findVarLocInFrame`, along with the base function
 `..getNamespace()`. They are all declared and called in `src/rws-compat.h`
 (and one place in `src/rws-read.c` for the last), so that a version of R

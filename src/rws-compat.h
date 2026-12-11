@@ -64,7 +64,6 @@ SEXP (HASHTAB)(SEXP x);
 SEXP (PRCODE)(SEXP x);
 SEXP (PRENV)(SEXP x);
 SEXP (PRVALUE)(SEXP x);
-void (SET_HASHTAB)(SEXP x, SEXP v);
 SEXP R_tryWrap(SEXP x);
 
 /* R's R_varloc_t, which no header that packages see has ever declared. */
@@ -153,27 +152,42 @@ static inline R_xlen_t rws_env_hash_chains(SEXP env)
  * the table's size. Whenever R sets the count afresh it is the number of
  * chains in use, but it goes up with every binding added, so adding to a
  * new table what was in an old one of the same size can make the new one
- * grow. The count is kept with the table, out of reach: but a table that
- * has just been allocated has a count of zero, so giving the environment
- * a new table with the old one's chains starts the count again.
+ * grow. The count is kept with the table, out of reach, and R.dll does
+ * not export what would give an environment another table. So bindings
+ * that the count has no room for are added to an environment that is
+ * thrown away, whose table has the same size, and so the same chain for
+ * each name: rws_env_hash_move() then moves its chains over.
  */
 #define RWS_HASH_LOAD 0.85
 
-static inline void rws_env_hash_restart(SEXP env)
+/* How many bindings a new table of this size takes before R makes it larger. */
+static inline uint64_t rws_env_hash_room(uint64_t size)
 {
-  SEXP old = HASHTAB(env);
-  R_xlen_t n = XLENGTH(old);
+  return (uint64_t) ((double) size * RWS_HASH_LOAD);
+}
 
-  SEXP table = PROTECT(Rf_allocVector(VECSXP, n));
+/* Put what 'from' holds ahead of what 'to' holds, as if it had been added to 'to' later. */
+static inline void rws_env_hash_move(SEXP from, SEXP to)
+{
+  SEXP source = HASHTAB(from);
+  SEXP target = HASHTAB(to);
+  if (TYPEOF(source) != VECSXP || TYPEOF(target) != VECSXP || XLENGTH(source) != XLENGTH(target))
+    Rf_error("rws: the hash table of an environment is not as R is known to make it");
+
+  R_xlen_t n = XLENGTH(source);
   for (R_xlen_t i = 0; i < n; i++) {
-    SET_VECTOR_ELT(table, i, VECTOR_ELT(old, i));
+    SEXP chain = VECTOR_ELT(source, i);
+    if (chain == R_NilValue)
+      continue;
 
-    /* R does not drop a table's references when it collects the table */
-    SET_VECTOR_ELT(old, i, R_NilValue);
+    SEXP last = chain;
+    while (CDR(last) != R_NilValue)
+      last = CDR(last);
+
+    SETCDR(last, VECTOR_ELT(target, i));
+    SET_VECTOR_ELT(target, i, chain);
+    SET_VECTOR_ELT(source, i, R_NilValue);
   }
-
-  SET_HASHTAB(env, table);
-  UNPROTECT(1);
 }
 
 /* ---- R's API, by version ---- */

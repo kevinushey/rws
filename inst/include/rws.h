@@ -26,8 +26,8 @@ extern "C" {
 #define RWS_VERSION_MINOR 1
 #define RWS_VERSION_PATCH 0
 
-/* Version of the on-disk format written by this library. Older versions are still read. */
-#define RWS_FORMAT_VERSION 2
+/* Version of the on-disk format that this library writes and reads. */
+#define RWS_FORMAT_VERSION 1
 
 /*
  * How to write. A function that takes options accepts NULL for the

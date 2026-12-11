@@ -192,6 +192,68 @@ test_that("environments keep their layout", {
   }
 })
 
+test_that("an environment with more bindings than a new table takes keeps its layout", {
+  # names that share 10 of a table's 29 chains
+  pool <- sprintf("v%03d", 1:400)
+  chain <- integer(length(pool))
+  for (i in seq_along(pool)) {
+    probe <- new.env(parent = emptyenv(), size = 29L)
+    assign(pool[[i]], i, probe)
+    chain[[i]] <- which(env.profile(probe)$counts == 1L)
+  }
+  pool <- pool[chain <= 10L][1:100]
+
+  crowded <- new.env(parent = emptyenv(), size = 29L)
+  makeActiveBinding("a001", global_fn(function() "one"), crowded)
+  makeActiveBinding("a002", global_fn(function() "two"), crowded)
+
+  # R lets a table that it has read fill further than one that it made
+  for (i in seq_along(pool)) {
+    if (i %% 10L == 0L)
+      crowded <- unserialize(serialize(crowded, NULL))
+    assign(pool[[i]], i, crowded)
+  }
+
+  nms <- names(crowded)
+  for (name in nms[c(TRUE, FALSE, FALSE)])
+    lockBinding(name, crowded)
+
+  # the reader has to go about it in more than two steps
+  profile <- env.profile(crowded)
+  expect_identical(profile$size, 29L)
+  expect_gt(length(nms) - profile$nchains, 24)
+
+  out <- roundtrip(crowded)
+  expected <- unserialize(serialize(crowded, NULL))
+  expect_identical(names(out), nms)
+  expect_identical(env.profile(out), env.profile(expected))
+  expect_identical(as.list(out, all.names = TRUE), as.list(crowded, all.names = TRUE))
+  expect_identical(
+    vapply(nms, bindingIsLocked, NA, env = out),
+    vapply(nms, bindingIsLocked, NA, env = crowded)
+  )
+  expect_identical(
+    vapply(nms, bindingIsActive, NA, env = out),
+    vapply(nms, bindingIsActive, NA, env = crowded)
+  )
+
+  # and R makes the table larger when it would have
+  assign("another", 1, out)
+  assign("another", 1, expected)
+  expect_identical(env.profile(out), env.profile(expected))
+
+  # bindings are written last to first; one past the first 24 gets the
+  # name of the first
+  bytes <- rws_serialize(crowded)
+  from <- charToRaw(nms[[length(nms) - 24L]])
+  to <- charToRaw(nms[[length(nms)]])
+  at <- grepRaw(from, bytes, fixed = TRUE, all = TRUE)
+  expect_length(at, 1L)
+  expect_identical(length(from), length(to))
+  bytes[at + seq_along(to) - 1L] <- to
+  expect_error(rws_unserialize(bytes), "duplicate binding")
+})
+
 test_that("an environment that was read can be added to", {
   e <- new.env(parent = emptyenv(), size = 5L)
   for (i in 1:4)

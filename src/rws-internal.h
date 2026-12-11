@@ -29,9 +29,7 @@
  *   content  a binding block (workspace) or one item (object)
  *   RWS_END
  *
- * Integers other than the format version are LEB128 varints. Version 1 had
- * no flag byte, and is still read; what else it lacked is marked "version
- * 2" below.
+ * Integers other than the format version are LEB128 varints.
  *
  * With RWS_HEADER_BLOCKS, everything after the header is a sequence of
  * blocks, which decode to the content and RWS_END:
@@ -136,12 +134,12 @@ enum {
   RWS_LIST = 17,       /* n, n items */
   RWS_EXPR = 18,
   RWS_PAIRLIST = 19,   /* n, shape, [n cell types], n cells, tail item */
-  RWS_CLOSURE = 20,    /* RWS_CLOSURE_* (version 2), formals, body, env, [marker] */
+  RWS_CLOSURE = 20,    /* RWS_CLOSURE_*, formals, body, env, [marker] */
   RWS_ENV = 21,        /* parent, marker, RWS_ENV_*, [hash table size, chains], binding block */
   RWS_EXTPTR = 22,     /* tag, protected */
   RWS_WEAKREF = 23,
   RWS_OBJECT = 24,
-  RWS_WRAP = 25,       /* RWS_WRAP_* (version 2), wrapped vector, [marker] */
+  RWS_WRAP = 25,       /* RWS_WRAP_*, wrapped vector, [marker] */
   RWS_NATIVE = 26,     /* n, n hook items, marker, size, R serialization */
   RWS_END = 31
 };
@@ -165,7 +163,7 @@ enum {
 
 /*
  * The low bits of a binding's flag byte hold its rws_binding_type. Two
- * more hold what rws_binding_missing() returns (version 2).
+ * more hold what rws_binding_missing() returns.
  */
 #define RWS_BINDING_TYPE_MASK 0x07
 #define RWS_BINDING_LOCKED 0x08
@@ -177,7 +175,7 @@ enum {
 #define RWS_CLOSURE_MAYBEJIT 0x02
 
 /* RWS_ENV_HASHED is followed by the size of the hash table, and by how
-   many of its chains have a binding (version 2). */
+   many of its chains have a binding. */
 #define RWS_ENV_LOCKED 0x01
 #define RWS_ENV_HASHED 0x02
 
@@ -410,7 +408,6 @@ typedef struct rws_reader {
 
   SEXP root_env;    /* RWS_ROOT_ENV resolves to this; NULL when reading an object */
 
-  uint32_t version; /* of the format of the input */
 
   /* The variable of a workspace that is being read, for a message. */
   const char* variable;
