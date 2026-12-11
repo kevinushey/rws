@@ -605,6 +605,10 @@ static void read_packing(rws_reader* r, block* b)
   if (packing->bits > 32)
     rws_corrupt("invalid packing");
 
+  /* each kind of special element has a code of its own */
+  if (packing->n_special > (uint64_t) 1 << packing->bits)
+    rws_corrupt("invalid packing");
+
   packing->exponent = 0;
   if (b->filter == RWS_FILTER_PACK8) {
     packing->exponent = raw_u8(r);
@@ -618,6 +622,10 @@ static void read_packing(rws_reader* r, block* b)
 
   uint64_t base = raw_varint(r);
   packing->base = (int64_t) ((base >> 1) ^ (base & 1 ? UINT64_MAX : 0));
+
+  /* the smallest of a block's integers, none of which is NA */
+  if (b->filter == RWS_FILTER_PACK4 && (packing->base < -INT32_MAX || packing->base > INT32_MAX))
+    rws_corrupt("invalid packing");
 
   if (b->filter == RWS_FILTER_PACK8) {
     for (unsigned j = 0; j < packing->n_special; j++) {

@@ -55,6 +55,43 @@ test_that("an integer that does not fit in 64 bits is rejected", {
   expect_error(rws_unserialize(c(header, nine, as.raw(0x01), raw(16))), "invalid block size")
 })
 
+test_that("binding flags that make no sense are rejected", {
+  e <- new.env(hash = FALSE, parent = emptyenv())
+  e$a <- 1
+  bytes <- rws_serialize(e)
+
+  # the environment, its one binding, and the flags of that: a value
+  at <- length(file_header(bytes)) + 6L
+  expect_identical(bytes[at - 1:0], as.raw(c(0x01, 0x00)))
+
+  # a value or an active binding that is a missing argument, a value
+  # with the environment of a promise, and a flag that there is not
+  for (flags in as.raw(c(0x10, 0x14, 0x40, 0x80))) {
+    corrupt <- bytes
+    corrupt[[at]] <- flags
+    expect_error(rws_unserialize(corrupt), "invalid binding flags")
+  }
+
+  # and a delayed promise with the environment of a forced one
+  corrupt <- bytes
+  corrupt[[at]] <- as.raw(0x42)
+  expect_error(rws_unserialize(corrupt), "invalid binding flags")
+
+  # in a workspace, where the binding is then not made
+  file <- tempfile(fileext = ".rws")
+  on.exit(unlink(file))
+  rws_save(file, e)
+  saved <- readBin(file, "raw", file.size(file))
+  at <- length(file_header(saved)) + 2L
+  expect_identical(saved[at - 1:0], as.raw(c(0x01, 0x00)))
+
+  saved[[at]] <- as.raw(0x80)
+  writeBin(saved, file)
+  target <- new.env(parent = emptyenv())
+  expect_error(rws_load(file, target), "invalid binding flags")
+  expect_identical(ls(target, all.names = TRUE), character())
+})
+
 test_that("truncated input is an error", {
   e <- new.env(parent = emptyenv())
   e$x <- c(a = 1)

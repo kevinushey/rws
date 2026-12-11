@@ -440,6 +440,14 @@ test_that("blocks with a filter that makes no sense are rejected", {
   expect_error(rws_unserialize(block(0x08, 0x30, 0x21, 0x00)), "invalid packing")
   expect_error(rws_unserialize(block(0x08, 0x30, 0x81, 0x00)), "invalid packing")
 
+  # integers that start at 2^32 - 1
+  expect_error(rws_unserialize(block(0x08, 0x30, 0x00, 0xfe, 0xff, 0xff, 0xff, 0x1f)), "invalid packing")
+
+  # doubles with more kinds of special element than there are codes:
+  # two with no bits to an element, and three with one
+  expect_error(rws_unserialize(block(0x08, 0x40, 0x80, 0x00, 0x00)), "invalid packing")
+  expect_error(rws_unserialize(block(0x08, 0x40, 0xc1, 0x00, 0x00)), "invalid packing")
+
   # doubles packed with 33 bits each, and divided by 10^10
   expect_error(rws_unserialize(block(0x08, 0x40, 0x21, 0x00, 0x00)), "invalid packing")
   expect_error(rws_unserialize(block(0x08, 0x40, 0x01, 0x0a, 0x00)), "invalid packing")

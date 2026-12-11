@@ -157,6 +157,23 @@ test_that("a wrapper reached from inside the list it wraps round-trips", {
   attr(w, "note") <- "a"
   e$w <- w
 
+  # The same with an element that is itself a wrapper, which nothing
+  # but the list refers to, and which has its id while the list is
+  # gone through a second time under it. R marks what is taken from a
+  # list through its wrapper as shared, so it is found by that id.
+  e2 <- new.env(parent = emptyenv())
+  x <- runif(100)
+  l2 <- lapply(1:100, function(i) if (i == 1L) structure(x, env = e2) else runif(10))
+  w2 <- l2
+  attr(w2, "note") <- "a"
+  e2$w <- w2
+
+  out2 <- roundtrip(l2)
+  inner2 <- attr(out2[[1]], "env")$w
+  expect_true(same_object(inner2[[1]], out2[[1]]))
+  expect_identical(as.numeric(out2[[1]]), x)
+  expect_identical(unclass(inner2)[2:100], l2[2:100])
+
   # the list is not all there when the wrapper is read, which gets a
   # list of its own
   out <- roundtrip(l)
