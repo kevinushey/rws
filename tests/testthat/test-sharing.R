@@ -125,21 +125,46 @@ test_that("a wrapper and the vector inside it make no loop", {
   expect_lt(length(utils::capture.output(.Internal(inspect(out)))), 10)
 })
 
-test_that("a list and a wrapper around it round-trip", {
-  l <- as.list(1:100)
-  w <- structure(l, note = "a")
+test_that("a list and a wrapper around it share their elements", {
+  # vectors that nothing but the list refers to
+  l <- lapply(1:100, function(i) runif(10))
+  w <- l
+  attr(w, "note") <- "a"
+
+  for (x in list(list(l, w), list(w, l))) {
+    out <- roundtrip(x)
+    expect_true(same_object(out[[1]][[1]], out[[2]][[1]]))
+    expect_true(same_object(out[[1]][[100]], out[[2]][[100]]))
+    expect_identical(out, x)
+
+    # whichever came second is a wrapper around the other, where R has them
+    if (is_altrep(w))
+      expect_true(same_object(altrep_data1(out[[2]]), out[[1]]))
+  }
+
   df <- as.data.frame(matrix(runif(200), 2))
-  df2 <- structure(df, note = "b")
+  df2 <- df
+  attr(df2, "note") <- "b"
+  out <- roundtrip(list(df, df2))
+  expect_identical(out, list(df, df2))
+  expect_true(same_object(out[[1]][[100]], out[[2]][[100]]))
+})
 
-  expect_roundtrip(list(l, w))
-  expect_roundtrip(list(w, l))
-  expect_roundtrip(list(df, df2))
+test_that("a wrapper reached from inside the list it wraps round-trips", {
+  e <- new.env(parent = emptyenv())
+  l <- c(list(e), lapply(1:99, function(i) runif(10)))
+  w <- l
+  attr(w, "note") <- "a"
+  e$w <- w
 
-  # the elements are shared, whether or not the lists are
-  x <- runif(100)
-  l <- rep(list(x), 100)
-  out <- roundtrip(list(l, structure(l, note = "a")))
-  expect_true(same_object(out[[1]][[1]], out[[2]][[100]]))
+  # the list is not all there when the wrapper is read, which gets a
+  # list of its own
+  out <- roundtrip(l)
+  inner <- out[[1]]$w
+  expect_true(same_object(inner[[1]], out[[1]]))
+  expect_identical(attributes(inner), list(note = "a"))
+  expect_identical(unclass(inner)[2:100], l[2:100])
+  expect_identical(out[2:100], l[2:100])
 })
 
 test_that("a forced promise shares its value", {

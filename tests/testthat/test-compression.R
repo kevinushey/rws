@@ -261,6 +261,29 @@ test_that("a compressed object round-trips through a file", {
   expect_identical(readBin(file, "raw", file.size(file)), rws_serialize(x, compress = TRUE))
 })
 
+test_that("writing a large compressed vector can be stopped", {
+  x <- runif(2e7)
+  file <- tempfile(fileext = ".rws")
+  on.exit({
+    setTimeLimit()
+    unlink(file)
+  })
+
+  # R looks at a time limit where it looks for an interrupt. A write
+  # that did not look would finish, and leave the file, before the
+  # limit was noticed.
+  expect_error(
+    {
+      setTimeLimit(elapsed = 0.02, transient = TRUE)
+      rws_write(x, file, compress = TRUE)
+    },
+    "time limit"
+  )
+  setTimeLimit()
+  expect_false(file.exists(file))
+  expect_identical(list.files(dirname(file), pattern = basename(file), fixed = TRUE), character())
+})
+
 test_that("'compress' is checked", {
   file <- tempfile()
   expect_error(rws_serialize(1, compress = NA), "TRUE or FALSE")

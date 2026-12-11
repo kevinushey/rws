@@ -681,6 +681,8 @@ static SEXP read_env(rws_reader* r, uint8_t tag)
   }
 
   R_xlen_t n = rws_get_count(r, 2);
+  if (layout.size > 0 && n > 0 && layout.chains == 0)
+    rws_corrupt("invalid hash table");
 
   /* R makes a table larger as soon as it has a binding, if it has no room for one */
   bool fitted = layout.size > 0 && rws_env_hash_room(layout.size) == 0;
@@ -839,6 +841,7 @@ static SEXP read_same_data(rws_reader* r, uint8_t tag)
   case CPLXSXP:
   case RAWSXP:
   case STRSXP:
+  case VECSXP:
     break;
   default:
     rws_corrupt("invalid shared data");

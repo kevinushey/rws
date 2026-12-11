@@ -712,12 +712,8 @@ static uint8_t vector_kind(SEXPTYPE type)
   }
 }
 
-/*
- * The kinds of vector that a wrapper is read sharing its data with. A list
- * is not one: it is read an element at a time, and an element can lead
- * back to the list before the rest of them are there.
- */
-static bool is_atomic_kind(uint8_t kind)
+/* The kinds of vector that R has wrappers for. */
+static bool is_wrapped_kind(uint8_t kind)
 {
   switch (kind) {
   case RWS_LGL:
@@ -726,6 +722,7 @@ static bool is_atomic_kind(uint8_t kind)
   case RWS_CPLX:
   case RWS_RAW:
   case RWS_STR:
+  case RWS_LIST:
     return true;
   default:
     return false;
@@ -803,10 +800,14 @@ static void write_item(rws_writer* w, SEXP x, bool force_shared)
      if it is reached itself. */
   uint32_t data_id;
   bool same_data = false;
-  bool shares_data = wrapped != NULL && is_atomic_kind(kind) && MAYBE_SHARED(wrapped);
+  bool shares_data = wrapped != NULL && MAYBE_SHARED(wrapped);
   if (shares_data) {
-    same_data = rws_table_get(&w->table, wrapped, &data_id) || rws_table_get(&w->data_written, wrapped, &data_id);
-  } else if (shared && w->data_written.count > 0 && is_atomic_kind(kind)) {
+    /* A list has to be all written first, which is when it is put with
+       the data that is written. A reader whose R has no wrappers for
+       lists copies the list, and would have the elements read so far. */
+    same_data = (kind != RWS_LIST && rws_table_get(&w->table, wrapped, &data_id))
+      || rws_table_get(&w->data_written, wrapped, &data_id);
+  } else if (shared && w->data_written.count > 0 && is_wrapped_kind(kind)) {
     same_data = rws_table_get(&w->data_written, x, &data_id);
   }
 
@@ -912,13 +913,19 @@ static void write_item(rws_writer* w, SEXP x, bool force_shared)
      as a wrapper around the vector it is an attribute of. R makes no
      such loop, and its .Internal(inspect()) does not come back from
      one. That vector is written whole instead. */
-  if (lend_data) {
+  SEXP written = lend_data ? wrapped : NULL;
+
+  /* a list that is all written is there for a wrapper around it */
+  if (kind == RWS_LIST && wrapped == NULL && shared)
+    written = x;
+
+  if (written != NULL) {
     uint32_t id;
     if (!rws_table_get(&w->table, x, &id))
       Rf_error("rws: internal error: a vector was written without an id");
 
     bool inserted;
-    *rws_table_insert(&w->data_written, wrapped, &inserted) = id;
+    *rws_table_insert(&w->data_written, written, &inserted) = id;
   }
 }
 

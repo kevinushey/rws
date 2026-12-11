@@ -209,6 +209,13 @@ enum {
 /* A writer cuts a block from its buffer, and a reader decodes one into its own. */
 #define RWS_BLOCK_SIZE RWS_BUFFER_SIZE
 
+/*
+ * A vector is this many blocks further along, which is 16 MiB of it,
+ * each time a writer or a reader looks for an interrupt. Leaving through
+ * one is leaving through an error, as far as cleaning up goes.
+ */
+#define RWS_INTERRUPT_BLOCKS 64
+
 /* A shorter payload is compressed along with whatever surrounds it. */
 #define RWS_FILTER_MIN_SIZE ((size_t) 4096)
 

@@ -348,9 +348,13 @@ void rws_put_payload(rws_writer* w, const void* data, size_t n, unsigned width)
     }
 
     const uint8_t* bytes = data;
+    size_t n_blocks = 0;
     for (size_t offset = 0; offset < n; offset += RWS_BLOCK_SIZE) {
       size_t size = n - offset < RWS_BLOCK_SIZE ? n - offset : RWS_BLOCK_SIZE;
       write_block(w, bytes + offset, size, width);
+
+      if (++n_blocks % RWS_INTERRUPT_BLOCKS == 0)
+        R_CheckUserInterrupt();
     }
     return;
   }
@@ -717,6 +721,8 @@ static void fill_from_blocks(rws_reader* r, size_t n)
 /* Read 'n' bytes into 'data', given that nothing decoded is left to take them from. */
 static void read_from_blocks(rws_reader* r, uint8_t* data, size_t n)
 {
+  size_t n_blocks = 0;
+
   while (n > 0) {
     block b;
     read_block_header(r, &b);
@@ -726,6 +732,9 @@ static void read_from_blocks(rws_reader* r, uint8_t* data, size_t n)
       read_block_data(r, &b, data);
       data += b.size;
       n -= b.size;
+
+      if (++n_blocks % RWS_INTERRUPT_BLOCKS == 0)
+        R_CheckUserInterrupt();
       continue;
     }
 

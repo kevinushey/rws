@@ -113,7 +113,11 @@ particular:
   knows nothing about the vector is written as the vector it stands for,
   as R writes it, which leaves out the attributes it hides; if the vector
   inside is written too, whichever of the two comes second refers to the
-  data of the other, and comes back as a wrapper around it.
+  data of the other, and comes back as a wrapper around it. Lists and
+  the wrappers around them do the same. The exceptions are a vector that
+  is reached from inside its own wrapper, and a wrapper that is reached
+  from inside the list it wraps: that one is written in full, and comes
+  back with data of its own.
 
 - Namespaces, attached packages and the global, base and empty environments
   are saved by name. A namespace that cannot be loaded when reading is
@@ -154,7 +158,8 @@ well.
 Zstandard works on bytes: it finds runs of them that repeat, and spends
 fewer bits on the bytes that occur most. The bytes of numbers seldom oblige,
 so a numeric vector gets some help before Zstandard sees it. Each 256 KiB
-of one is written in whichever of these ways comes out smallest:
+of one is written in whichever of these ways comes out smallest, of those
+that are tried:
 
 - Packed. Integers, logical values and factor codes are stored as their
   distance from the smallest of them, in as many bits as the largest
@@ -170,6 +175,10 @@ of one is written in whichever of these ways comes out smallest:
   and on long runs.
 
 - As it is, if neither makes it smaller.
+
+Packing is not tried where compressing the shuffled bytes has already
+done twice as well as packing would. A vector of less than 4 KiB gets
+none of this, and is compressed along with whatever is written around it.
 
 A vector is read back bit for bit however it was written. Doubles are only
 packed where dividing by the power of ten gives the very same number, and a
@@ -211,6 +220,14 @@ the documented replacements for the accessors that older versions rely on
 and newer versions no longer declare. The file format does not depend on
 the version of R, so a file written under one version can be read under
 another.
+
+Doubles that were packed as whole numbers divided by a power of ten are
+read back by dividing again, which gives the same number only where the
+division is done in double precision by the rules of IEEE 754. A build
+whose compiler does not promise that, such as one for 32-bit x86 without
+SSE2 or one made with `-ffast-math`, writes no such blocks, and stops
+with an error at one in a compressed file from another build. Files
+written without compression have none.
 
 Some of what R's serialization keeps is out of reach of R's API: the flag
 behind `missing()`, the flags of the JIT compiler, promises as they are,

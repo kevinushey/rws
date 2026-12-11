@@ -65,6 +65,10 @@ test_that("strings in a session's encoding are converted for a session with anot
   from_utf8 <- rws_serialize(utf8)
   from_utf8_r <- serialize(utf8, NULL)
 
+  # and bytes that are not UTF-8 at all
+  invalid <- "a\xff\xfeb"
+  from_invalid <- rws_serialize(invalid)
+
   skip_if_not(set_latin1_locale())
   latin1 <- c("caf\xe9", "ascii")
   from_latin1 <- rws_serialize(latin1)
@@ -75,6 +79,11 @@ test_that("strings in a session's encoding are converted for a session with anot
   expect_identical(lapply(out, charToRaw), lapply(expected, charToRaw))
   expect_identical(Encoding(out), Encoding(expected))
   expect_identical(charToRaw(out[[1]]), as.raw(c(0x63, 0x61, 0x66, 0xe9)))
+
+  # what converts neither to this encoding nor to UTF-8 is left as it is
+  expect_warning(out <- rws_unserialize(from_invalid), "cannot be translated")
+  expect_identical(charToRaw(out), as.raw(c(0x61, 0xff, 0xfe, 0x62)))
+  expect_identical(Encoding(out), "unknown")
 
   Sys.setlocale("LC_CTYPE", locale)
   out <- rws_unserialize(from_latin1)

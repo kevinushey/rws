@@ -202,6 +202,19 @@ test_that("a table far larger than the input is not made, compressed or not", {
   }
 })
 
+test_that("a hash table with bindings and no chain in use is rejected", {
+  e <- new.env(parent = emptyenv(), size = 29L)
+  e$a <- 1
+  bytes <- rws_serialize(e)
+
+  # the size of the table, and the number of its chains in use
+  at <- which(bytes[-length(bytes)] == as.raw(29) & bytes[-1] == as.raw(1))
+  expect_length(at, 1L)
+
+  bytes[[at + 1L]] <- as.raw(0)
+  expect_error(rws_unserialize(bytes), "invalid hash table")
+})
+
 test_that("an environment with more bindings than a new table takes keeps its layout", {
   # names that share 10 of a table's 29 chains
   pool <- sprintf("v%03d", 1:400)

@@ -5,7 +5,7 @@ target_link_libraries(rws-embed PRIVATE rws::rws)
 # sets up, and that 'R CMD' runs any command in. R_HOME alone is enough
 # where the libraries are found by their full paths, and not on Linux.
 if(UNIX)
-  add_test(NAME rws-embed COMMAND "${R_EXECUTABLE}" CMD "$<TARGET_FILE:rws-embed>")
+  add_test(NAME rws-embed COMMAND "${R_HOME}/bin/R" CMD "$<TARGET_FILE:rws-embed>")
 else()
   add_test(NAME rws-embed COMMAND rws-embed)
   set_tests_properties(rws-embed PROPERTIES ENVIRONMENT "R_HOME=${R_HOME}")
