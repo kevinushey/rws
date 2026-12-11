@@ -115,9 +115,10 @@ particular:
   inside is written too, whichever of the two comes second refers to the
   data of the other, and comes back as a wrapper around it. Lists and
   the wrappers around them do the same. The exceptions are a vector that
-  is reached from inside its own wrapper, and a wrapper that is reached
-  from inside the list it wraps: that one is written in full, and comes
-  back with data of its own.
+  is reached from inside its own wrapper, which is written in full and
+  comes back with data of its own, and a list and its wrapper where one
+  is reached from inside the other, which come back as two lists of the
+  same elements.
 
 - Namespaces, attached packages and the global, base and empty environments
   are saved by name. A namespace that cannot be loaded when reading is

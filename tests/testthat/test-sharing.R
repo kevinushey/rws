@@ -184,6 +184,43 @@ test_that("a wrapper reached from inside the list it wraps round-trips", {
   expect_identical(out[2:100], l[2:100])
 })
 
+test_that("a list and its wrapper, one inside the other, share their elements", {
+  # elements that nothing but the list refers to, written before the
+  # environment that leads to the wrapper
+  e <- new.env(parent = emptyenv())
+  l <- lapply(1:100, function(i) if (i == 100L) e else runif(10))
+  w <- l
+  attr(w, "note") <- "a"
+  e$w <- w
+
+  bytes <- rws_serialize(l)
+  out <- rws_unserialize(bytes)
+  inner <- out[[100]]$w
+  for (i in 1:99)
+    expect_true(same_object(inner[[i]], out[[i]]))
+  expect_true(same_object(inner[[100]], out[[100]]))
+  expect_identical(attributes(inner), list(note = "a"))
+  expect_identical(out[1:99], l[1:99])
+
+  # and each element is written once
+  expect_lt(length(bytes), 2 * 99 * 80)
+
+  # the wrapper outside, and the list reached before its other elements
+  e <- new.env(parent = emptyenv())
+  l <- lapply(1:100, function(i) if (i == 1L) e else runif(10))
+  w <- l
+  attr(w, "note") <- "a"
+  e$l <- l
+  rm(l)
+
+  out <- roundtrip(w)
+  inner <- out[[1]]$l
+  for (i in 2:100)
+    expect_true(same_object(inner[[i]], out[[i]]))
+  expect_null(attributes(inner))
+  expect_identical(inner[2:100], e$l[2:100])
+})
+
 test_that("a forced promise shares its value", {
   x <- runif(100)
   l <- list(x = x, f = capture(x))

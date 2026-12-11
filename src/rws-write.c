@@ -203,10 +203,16 @@ static void write_list(rws_writer* w, SEXP x, uint8_t tag)
   if (tag & RWS_FLAG_SHARED)
     register_object(w, x);
 
+  /* A list with more than one reference may be the list inside a wrapper.
+     Where one of the two is reached from inside the other, both are gone
+     through: see write_item(). The elements then have to be found again,
+     and their own reference counts do not say that they will be. */
+  bool has_ids = MAYBE_SHARED(x);
+
   R_xlen_t n = XLENGTH(x);
   rws_put_varint(w, (uint64_t) n);
   for (R_xlen_t i = 0; i < n; i++)
-    write_item(w, VECTOR_ELT(x, i), false);
+    write_item(w, VECTOR_ELT(x, i), has_ids);
 
   if (tag & RWS_FLAG_ATTR)
     write_attributes(w, x);
