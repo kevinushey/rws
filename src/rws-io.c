@@ -398,6 +398,7 @@ void rws_writer_close(rws_writer* w)
   free(w->wholes);
   free(w->output);
   rws_table_free(&w->table);
+  rws_table_free(&w->data_written);
   memset(w, 0, sizeof(*w));
 }
 

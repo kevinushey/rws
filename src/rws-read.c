@@ -533,9 +533,12 @@ static SEXP read_bindings(rws_reader* r, SEXP env, R_xlen_t n, const hash_layout
     uint8_t flags = rws_get_u8(r);
     unsigned type = flags & RWS_BINDING_TYPE_MASK;
     int missing = (flags >> RWS_BINDING_MISSING_SHIFT) & RWS_BINDING_MISSING_MASK;
-    if (flags >> (RWS_BINDING_MISSING_SHIFT + 2))
+    uint8_t known = RWS_BINDING_TYPE_MASK | RWS_BINDING_LOCKED | RWS_BINDING_MISSING_MASK << RWS_BINDING_MISSING_SHIFT | RWS_BINDING_PROMISE_ENV;
+    if (flags & ~known)
       rws_corrupt("invalid binding flags");
     if (missing != 0 && (type == RWS_BINDING_VALUE || type == RWS_BINDING_ACTIVE))
+      rws_corrupt("invalid binding flags");
+    if ((flags & RWS_BINDING_PROMISE_ENV) && type != RWS_BINDING_FORCED)
       rws_corrupt("invalid binding flags");
 
     SEXP sym = read_item(r);
@@ -593,10 +596,22 @@ static SEXP read_bindings(rws_reader* r, SEXP env, R_xlen_t n, const hash_layout
     case RWS_BINDING_FORCED: {
       SEXP code = read_item(r);
       keep(r, code);
-      SEXP value = PROTECT(read_item(r));
+      SEXP value = read_item(r);
+      keep(r, value);
+
+      SEXP eval_env = R_NilValue;
+      if (flags & RWS_BINDING_PROMISE_ENV) {
+        eval_env = read_item(r);
+        if (TYPEOF(eval_env) != ENVSXP)
+          rws_corrupt("invalid promise environment");
+      }
+
+      PROTECT(eval_env);
       rws_make_forced_binding(sym, code, value, target);
+      if (eval_env != R_NilValue)
+        rws_set_promise_env(sym, target, eval_env);
       UNPROTECT(1);
-      release(r, 1);
+      release(r, 2);
       break;
     }
     case RWS_BINDING_ACTIVE: {
@@ -813,6 +828,30 @@ static SEXP read_wrapper(rws_reader* r, uint8_t tag)
   return x;
 }
 
+/* A vector that shares the data of one read earlier; see RWS_SAME_DATA. */
+static SEXP read_same_data(rws_reader* r, uint8_t tag)
+{
+  SEXP data = read_ref(r);
+  switch (TYPEOF(data)) {
+  case LGLSXP:
+  case INTSXP:
+  case REALSXP:
+  case CPLXSXP:
+  case RAWSXP:
+  case STRSXP:
+    break;
+  default:
+    rws_corrupt("invalid shared data");
+  }
+
+  SEXP x = rws_wrap(data);
+  keep(r, x);
+  begin(r, x, tag);
+  finish(r, x, tag);
+  release(r, 1);
+  return x;
+}
+
 /* ---- objects written with R's own serialization ---- */
 
 typedef struct native_input {
@@ -974,6 +1013,8 @@ static SEXP read_item(rws_reader* r)
     return read_bare_object(r, tag);
   case RWS_WRAP:
     return read_wrapper(r, tag);
+  case RWS_SAME_DATA:
+    return read_same_data(r, tag);
   case RWS_NATIVE:
     return read_native(r);
   default:

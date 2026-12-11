@@ -92,6 +92,12 @@ particular:
 - Compiled code is kept, for functions and for the promises of a call's
   arguments, and so is what R's JIT compiler has decided about a function.
 
+- Promises in an environment are kept as they are, including one whose
+  code is another promise and one that was given its value without being
+  forced, which still has its environment. A forced promise without an
+  environment stays without one, where R's `unserialize()` gives it the
+  base environment.
+
 - Environments keep their layout: whether they have a hash table, how large
   it is, and the order of their bindings, which is the order that `names()`
   and `as.list()` give them in.
@@ -101,6 +107,13 @@ particular:
 
 - A vector that R knows to be sorted, or to have no missing values, is
   still known to be.
+
+- A copy of a vector with other attributes, which R keeps as an attribute
+  wrapper around the vector, still shares its data with it. A wrapper that
+  knows nothing about the vector is written as the vector it stands for,
+  as R writes it, which leaves out the attributes it hides; if the vector
+  inside is written too, whichever of the two comes second refers to the
+  data of the other, and comes back as a wrapper around it.
 
 - Namespaces, attached packages and the global, base and empty environments
   are saved by name. A namespace that cannot be loaded when reading is
@@ -198,10 +211,10 @@ the version of R, so a file written under one version can be read under
 another.
 
 Some of what R's serialization keeps is out of reach of R's API: the flag
-behind `missing()`, the flags of the JIT compiler, the compiled code of a
-promise, and the size and count of an environment's hash table. For those,
-entry points that R exports but does not document are used: `LEVELS`,
-`SETLEVELS`, `HASHTAB`, `PRCODE`, `PRENV`, `PRVALUE`,
+behind `missing()`, the flags of the JIT compiler, promises as they are,
+and the size and count of an environment's hash table. For those, entry
+points that R exports but does not document are used: `LEVELS`,
+`SETLEVELS`, `HASHTAB`, `PRCODE`, `PRENV`, `PRVALUE`, `SET_PRENV`,
 `R_tryWrap` and `R_findVarLocInFrame`, along with the base function
 `..getNamespace()`. They are all declared and called in `src/rws-compat.h`
 (and one place in `src/rws-read.c` for the last), so that a version of R
@@ -222,10 +235,6 @@ that takes one away fails there, when the package is built or loaded.
   one object in R's memory with the body of an uncompiled copy of the
   function, and two after reading. A compact sequence such as `1:n` stays
   compact.
-
-- R's attribute wrappers stay wrappers, so that a vector and a copy of it
-  with other attributes still share their data; R's serialization writes a
-  wrapper that knows nothing about its vector as a plain vector.
 
 - An environment whose hash table has a single chain, or is larger than
   both a million chains and the file, is given a table of the size R

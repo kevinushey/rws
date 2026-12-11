@@ -254,6 +254,36 @@ test_that("an environment with more bindings than a new table takes keeps its la
   expect_error(rws_unserialize(bytes), "duplicate binding")
 })
 
+test_that("a forced promise keeps its environment, or the lack of one", {
+  e <- new.env(parent = emptyenv())
+  delayedAssign("x", 1 + 1, assign.env = e)
+  force(e$x)
+
+  # R's unserialize() gives a promise without an environment baseenv(), as
+  # the promises in a package's lazy-load database have
+  read_by_r <- unserialize(serialize(e, NULL))
+  skip_if(identical(serialize(read_by_r, NULL), serialize(e, NULL)))
+
+  expect_serialized_alike(roundtrip(e), e)
+  expect_serialized_alike(roundtrip(read_by_r), read_by_r)
+})
+
+test_that("promises given their value by dispatch round-trip as R's serialization has them", {
+  # dispatch from a primitive gives the promise for the object its value
+  # without forcing it, which leaves it its environment, and the method's
+  # argument is another promise around that one
+  registerS3method("[", "rws_promise_test", global_fn(function(x, i) environment()))
+  caller <- global_fn(function() {
+    obj <- structure(list(1), class = "rws_promise_test")
+    obj[1]
+  })
+  frame <- caller()
+
+  out <- roundtrip(frame)
+  expect_identical(eval(quote(x), out), structure(list(1), class = "rws_promise_test"))
+  expect_serialized_alike(out, unserialize(serialize(frame, NULL)))
+})
+
 test_that("an environment that was read can be added to", {
   e <- new.env(parent = emptyenv(), size = 5L)
   for (i in 1:4)

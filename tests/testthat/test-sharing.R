@@ -55,6 +55,47 @@ test_that("a vector and a copy with different attributes share their data", {
   expect_identical(out, l)
 })
 
+test_that("a wrapper that knows nothing leaves out the attributes it hides", {
+  x <- stats::setNames(runif(1e5), paste0("name", seq_len(1e5)))
+  y <- unname(x)
+  skip_if_not(is_altrep(y) && same_object(altrep_data1(y), x))
+
+  # as R does, which writes such a wrapper as the vector it stands for
+  bytes <- rws_serialize(y)
+  expect_lt(length(bytes), 1.01 * 8 * length(y))
+  out <- rws_unserialize(bytes)
+  expect_false(is_altrep(out))
+  expect_identical(out, y)
+  expect_serialized_alike(out, unserialize(serialize(y, NULL)))
+})
+
+test_that("a wrapper and the vector inside it share their data in either order", {
+  x <- stats::setNames(runif(1000), paste0("name", 1:1000))
+  y <- unname(x)
+  z <- x
+  attr(z, "note") <- "a"
+  skip_if_not(is_altrep(y) && same_object(altrep_data1(y), x))
+  skip_if_not(is_altrep(z) && same_object(altrep_data1(z), x))
+
+  # the data is written once, and so are the names
+  l <- list(y = y, z = z, x = x)
+  bytes <- rws_serialize(l)
+  expect_lt(length(bytes), 8 * length(x) + 2 * sum(nchar(names(x))))
+
+  out <- rws_unserialize(bytes)
+  expect_true(same_object(altrep_data1(out$z), out$y))
+  expect_true(same_object(altrep_data1(out$x), out$y))
+  expect_identical(out, l)
+
+  # and without the vector, its names are not written at all (measured
+  # before identical() is called: see "a vector and a copy with different
+  # attributes share their data")
+  l <- list(y = y, w = structure(y, note = "b"))
+  bytes <- rws_serialize(l)
+  expect_lt(length(bytes), 1.01 * 8 * length(x))
+  expect_identical(rws_unserialize(bytes), l)
+})
+
 test_that("a forced promise shares its value", {
   x <- runif(100)
   l <- list(x = x, f = capture(x))

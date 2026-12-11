@@ -45,7 +45,7 @@ typedef struct rws_binding {
   rws_binding_type type;
   SEXP value; /* value, forced value, or active binding function */
   SEXP code;  /* promise code, for delayed and forced bindings: an expression or bytecode */
-  SEXP env;   /* promise environment, for delayed bindings */
+  SEXP env;   /* promise environment: for delayed bindings, and for forced ones whose promise still has one */
   int missing; /* see rws_binding_missing() */
 } rws_binding;
 
@@ -64,6 +64,7 @@ SEXP (HASHTAB)(SEXP x);
 SEXP (PRCODE)(SEXP x);
 SEXP (PRENV)(SEXP x);
 SEXP (PRVALUE)(SEXP x);
+void (SET_PRENV)(SEXP x, SEXP v);
 SEXP R_tryWrap(SEXP x);
 
 /* R's R_varloc_t, which no header that packages see has ever declared. */
@@ -337,6 +338,25 @@ static inline int* rws_wrapper_metadata(SEXP x)
 }
 
 /*
+ * Describe a bound promise as it is, which is how R's serialization writes
+ * it: a promise can have another one as its code, can have compiled code,
+ * and can have been given a value without being forced, which leaves it
+ * its environment. R's API sees through all three, and forces a promise
+ * whose code is a forced one.
+ */
+static inline void rws_promise_binding(SEXP promise, rws_binding* binding)
+{
+  binding->code = PRCODE(promise);
+  binding->env = PRENV(promise);
+  if (PRVALUE(promise) == R_UnboundValue) {
+    binding->type = RWS_BINDING_DELAYED;
+  } else {
+    binding->type = RWS_BINDING_FORCED;
+    binding->value = PRVALUE(promise);
+  }
+}
+
+/*
  * Describe the binding of 'sym' in the frame of 'env' without forcing a
  * promise or calling an active binding function.
  */
@@ -357,15 +377,14 @@ static inline void rws_get_binding(SEXP sym, SEXP env, rws_binding* binding)
     binding->type = RWS_BINDING_MISSING;
     break;
   case R_BindingTypeDelayed:
-    binding->type = RWS_BINDING_DELAYED;
-    binding->code = R_DelayedBindingExpression(sym, env);
-    binding->env = R_DelayedBindingEnvironment(sym, env);
+  case R_BindingTypeForced: {
+    SEXP cell = rws_binding_cell(sym, env);
+    if (cell == NULL || TYPEOF(CAR(cell)) != PROMSXP)
+      Rf_error("rws: internal error: '%s' is not bound to a promise", CHAR(PRINTNAME(sym)));
+
+    rws_promise_binding(CAR(cell), binding);
     break;
-  case R_BindingTypeForced:
-    binding->type = RWS_BINDING_FORCED;
-    binding->code = R_ForcedBindingExpression(sym, env);
-    binding->value = R_getVar(sym, env, FALSE);
-    break;
+  }
   case R_BindingTypeActive:
     binding->type = RWS_BINDING_ACTIVE;
     binding->value = R_ActiveBindingFunction(sym, env);
@@ -373,18 +392,6 @@ static inline void rws_get_binding(SEXP sym, SEXP env, rws_binding* binding)
   default:
     binding->type = RWS_BINDING_UNBOUND;
     break;
-  }
-
-  /* the API gives the expression that a promise was compiled from, and
-     R's serialization keeps the compiled code */
-  if (binding->type == RWS_BINDING_DELAYED || binding->type == RWS_BINDING_FORCED) {
-    SEXP cell = rws_binding_cell(sym, env);
-    SEXP promise = cell != NULL ? CAR(cell) : R_NilValue;
-    while (TYPEOF(promise) == PROMSXP && TYPEOF(PRCODE(promise)) == PROMSXP)
-      promise = PRCODE(promise);
-
-    if (TYPEOF(promise) == PROMSXP && TYPEOF(PRCODE(promise)) == BCODESXP)
-      binding->code = PRCODE(promise);
   }
 #else
   if (R_BindingIsActive(sym, env)) {
@@ -399,18 +406,7 @@ static inline void rws_get_binding(SEXP sym, SEXP env, rws_binding* binding)
   } else if (value == R_MissingArg) {
     binding->type = RWS_BINDING_MISSING;
   } else if (TYPEOF(value) == PROMSXP) {
-    /* a promise whose code is another promise stands for that promise */
-    while (PRVALUE(value) == R_UnboundValue && TYPEOF(PRCODE(value)) == PROMSXP)
-      value = PRCODE(value);
-
-    binding->code = PRCODE(value);
-    if (PRVALUE(value) == R_UnboundValue) {
-      binding->type = RWS_BINDING_DELAYED;
-      binding->env = PRENV(value);
-    } else {
-      binding->type = RWS_BINDING_FORCED;
-      binding->value = PRVALUE(value);
-    }
+    rws_promise_binding(value, binding);
   } else {
     binding->type = RWS_BINDING_VALUE;
     binding->value = value;
@@ -457,6 +453,16 @@ static inline void rws_make_forced_binding(SEXP sym, SEXP code, SEXP value, SEXP
   Rf_defineVar(sym, promise, env);
   UNPROTECT(1);
 #endif
+}
+
+/* Give the promise of a forced binding back the environment it had along with its value. */
+static inline void rws_set_promise_env(SEXP sym, SEXP env, SEXP eval_env)
+{
+  SEXP cell = rws_binding_cell(sym, env);
+  if (cell == NULL || TYPEOF(CAR(cell)) != PROMSXP)
+    Rf_error("rws: internal error: a forced binding has no promise");
+
+  SET_PRENV(CAR(cell), eval_env);
 }
 
 #endif /* RWS_COMPAT_H */

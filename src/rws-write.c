@@ -326,6 +326,8 @@ static void write_bindings(rws_writer* w, SEXP env, SEXP names, bool reverse)
     if (R_BindingIsLocked(sym, env))
       flags |= RWS_BINDING_LOCKED;
     flags |= (uint8_t) ((binding.missing & RWS_BINDING_MISSING_MASK) << RWS_BINDING_MISSING_SHIFT);
+    if (binding.type == RWS_BINDING_FORCED && binding.env != R_NilValue)
+      flags |= RWS_BINDING_PROMISE_ENV;
 
     rws_put_u8(w, flags);
     write_item(w, sym, false);
@@ -346,6 +348,8 @@ static void write_bindings(rws_writer* w, SEXP env, SEXP names, bool reverse)
          reference counts that reveal it belong to the promise rather
          than to its value. */
       write_item(w, binding.value, true);
+      if (flags & RWS_BINDING_PROMISE_ENV)
+        write_item(w, binding.env, false);
       break;
     default:
       break;
@@ -435,10 +439,9 @@ static bool is_wrapper(SEXP x)
   return TYPEOF(wrapped) == TYPEOF(x) && XLENGTH(wrapped) == XLENGTH(x);
 }
 
-static void write_wrapper(rws_writer* w, SEXP x, uint8_t tag)
+/* What a wrapper knows about the vector it wraps, as RWS_WRAP_* flags: 0 for nothing. */
+static uint8_t wrapper_flags(SEXP x)
 {
-  rws_put_u8(w, tag);
-
   uint8_t flags = 0;
   const int* metadata = rws_wrapper_metadata(x);
   if (metadata != NULL) {
@@ -447,7 +450,14 @@ static void write_wrapper(rws_writer* w, SEXP x, uint8_t tag)
     if (metadata[1] == 1)
       flags |= RWS_WRAP_NO_NA;
   }
-  rws_put_u8(w, flags);
+
+  return flags;
+}
+
+static void write_wrapper(rws_writer* w, SEXP x, uint8_t tag)
+{
+  rws_put_u8(w, tag);
+  rws_put_u8(w, wrapper_flags(x));
 
   write_item(w, R_altrep_data1(x), false);
   if (write_postorder_marker(w, x, tag & RWS_FLAG_SHARED))
@@ -625,6 +635,8 @@ void rws_native_encoding(char* name, size_t size)
 
 /* ---- items ---- */
 
+static uint8_t vector_kind(SEXPTYPE type);
+
 static uint8_t classify(SEXP x)
 {
   switch (TYPEOF(x)) {
@@ -669,7 +681,13 @@ static uint8_t classify(SEXP x)
   if (ALTREP(x))
     return is_wrapper(x) ? RWS_WRAP : RWS_NATIVE;
 
-  switch (TYPEOF(x)) {
+  return vector_kind(TYPEOF(x));
+}
+
+/* The kind of a vector that is written element by element. */
+static uint8_t vector_kind(SEXPTYPE type)
+{
+  switch (type) {
   case LGLSXP:
     return RWS_LGL;
   case INTSXP:
@@ -686,6 +704,22 @@ static uint8_t classify(SEXP x)
     return RWS_LIST;
   default:
     return RWS_EXPR;
+  }
+}
+
+/* The kinds of vector that R has wrappers for. */
+static bool is_atomic_kind(uint8_t kind)
+{
+  switch (kind) {
+  case RWS_LGL:
+  case RWS_INT:
+  case RWS_REAL:
+  case RWS_CPLX:
+  case RWS_RAW:
+  case RWS_STR:
+    return true;
+  default:
+    return false;
   }
 }
 
@@ -732,6 +766,16 @@ static void write_item(rws_writer* w, SEXP x, bool force_shared)
 
   uint8_t kind = classify(x);
 
+  /* R writes a wrapper that knows nothing about the vector inside it, if
+     that is not ALTREP too, as a vector with the wrapper's attributes. The
+     attributes of the vector inside, which can be large and are out of
+     sight, are left out (R's PR#18142). */
+  SEXP wrapped = NULL;
+  if (kind == RWS_WRAP && wrapper_flags(x) == 0 && !ALTREP(R_altrep_data1(x))) {
+    wrapped = R_altrep_data1(x);
+    kind = vector_kind(TYPEOF(x));
+  }
+
   /* An object with at most one reference is reachable along one path
      only, so it is written inline, and costs no table entry or id. */
   bool shared = force_shared || always_shared(kind) || MAYBE_SHARED(x);
@@ -744,15 +788,46 @@ static void write_item(rws_writer* w, SEXP x, bool force_shared)
     }
   }
 
-  R_CheckStack();
+  /* Such a wrapper and the vector inside it keep sharing their data, which
+     is written with whichever of the two comes first. The other is then
+     RWS_SAME_DATA, so the attributes of the vector inside are written only
+     if it is reached itself. */
+  uint32_t data_id;
+  bool same_data = false;
+  if (wrapped != NULL) {
+    same_data = MAYBE_SHARED(wrapped)
+      && (rws_table_get(&w->table, wrapped, &data_id) || rws_table_get(&w->data_written, wrapped, &data_id));
+  } else if (shared && w->data_written.count > 0 && is_atomic_kind(kind)) {
+    same_data = rws_table_get(&w->data_written, x, &data_id);
+  }
 
   uint8_t tag = kind;
+  if (same_data)
+    tag = RWS_SAME_DATA;
+
+  /* the vector inside may be reached later */
+  bool lend_data = wrapped != NULL && !same_data && MAYBE_SHARED(wrapped);
+  if (lend_data)
+    shared = true;
+
+  R_CheckStack();
+
   if (shared)
     tag |= RWS_FLAG_SHARED;
   if (rws_has_attributes(x))
     tag |= RWS_FLAG_ATTR;
   if (Rf_isS4(x))
     tag |= RWS_FLAG_S4;
+
+  if (same_data) {
+    rws_put_u8(w, tag);
+    rws_put_varint(w, data_id);
+    if (shared)
+      register_object(w, x);
+    if (tag & RWS_FLAG_ATTR)
+      write_attributes(w, x);
+    return;
+  }
 
   switch (kind) {
   case RWS_SYMBOL:
@@ -819,6 +894,15 @@ static void write_item(rws_writer* w, SEXP x, bool force_shared)
   default:
     write_native(w, x);
     break;
+  }
+
+  if (lend_data) {
+    uint32_t id;
+    if (!rws_table_get(&w->table, x, &id))
+      Rf_error("rws: internal error: a vector was written without an id");
+
+    bool inserted;
+    *rws_table_insert(&w->data_written, wrapped, &inserted) = id;
   }
 }
 

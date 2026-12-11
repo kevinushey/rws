@@ -62,6 +62,11 @@
  * byte there saying whether a child already defined the object (see
  * write_postorder_marker()).
  *
+ * RWS_SAME_DATA is a vector with the contents of the object with the given
+ * id, sharing its data, and attributes of its own: what was a vector and a
+ * wrapper around it, in whichever order they were written; see
+ * write_item().
+ *
  * Strings have their own id space; see write_string().
  */
 
@@ -141,6 +146,7 @@ enum {
   RWS_OBJECT = 24,
   RWS_WRAP = 25,       /* RWS_WRAP_*, wrapped vector, [marker] */
   RWS_NATIVE = 26,     /* n, n hook items, marker, size, R serialization */
+  RWS_SAME_DATA = 27,  /* id */
   RWS_END = 31
 };
 
@@ -163,12 +169,15 @@ enum {
 
 /*
  * The low bits of a binding's flag byte hold its rws_binding_type. Two
- * more hold what rws_binding_missing() returns.
+ * more hold what rws_binding_missing() returns. A forced binding with
+ * RWS_BINDING_PROMISE_ENV is followed, after its value, by the environment
+ * that its promise still holds.
  */
 #define RWS_BINDING_TYPE_MASK 0x07
 #define RWS_BINDING_LOCKED 0x08
 #define RWS_BINDING_MISSING_SHIFT 4
 #define RWS_BINDING_MISSING_MASK 0x03
+#define RWS_BINDING_PROMISE_ENV 0x40
 
 /* Whether R's JIT compiler has decided about a closure; see rws_closure_jit(). */
 #define RWS_CLOSURE_NOJIT 0x01
@@ -311,6 +320,10 @@ typedef struct rws_writer {
 
   rws_table table;   /* objects and strings; their addresses never collide */
   uint32_t n_objects;
+
+  /* Vectors not written yet whose data has been, as the data of a wrapper
+     around them: each is mapped to the id of that wrapper. */
+  rws_table data_written;
   uint32_t n_strings;
 
   SEXP root_env;    /* written as RWS_ROOT_ENV; NULL when writing an object */
