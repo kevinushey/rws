@@ -546,6 +546,93 @@ static SEXP native_persistent_name(SEXP object, SEXP handle)
   return Rf_mkString(name);
 }
 
+/* The environments that R's serialization writes by name, without asking
+   native_persistent_name() about them. */
+static bool is_named_by_r(SEXP env)
+{
+  return env == R_GlobalEnv || env == R_BaseEnv || R_IsNamespaceEnv(env) || R_IsPackageEnv(env);
+}
+
+typedef struct reference_search {
+  SEXP env;
+  bool found;
+} reference_search;
+
+static bool refers_to(SEXP x, SEXP env);
+
+static SEXP attribute_refers_to(SEXP name, SEXP value, void* data)
+{
+  reference_search* search = data;
+  search->found = search->found || refers_to(value, search->env);
+  return NULL;
+}
+
+/*
+ * Whether 'x' refers to 'env' other than through another environment,
+ * which is as far as R's serialization goes into an object before it asks
+ * native_persistent_name().
+ */
+static bool refers_to(SEXP x, SEXP env)
+{
+  /* a loop for the cells of a list, of which there can be many */
+  for (;;) {
+    switch (TYPEOF(x)) {
+    case ENVSXP:
+      return x == env;
+    case NILSXP:
+    case SYMSXP:
+    case CHARSXP:
+    case SPECIALSXP:
+    case BUILTINSXP:
+    case EXTPTRSXP:
+    case WEAKREFSXP:
+      return false;
+    default:
+      break;
+    }
+
+    if (rws_has_attributes(x)) {
+      reference_search search = { env, false };
+      rws_map_attributes(x, attribute_refers_to, &search);
+      if (search.found)
+        return true;
+    }
+
+    switch (TYPEOF(x)) {
+    case LISTSXP:
+    case LANGSXP:
+    case DOTSXP:
+      if (refers_to(CAR(x), env))
+        return true;
+      x = CDR(x);
+      break;
+    case BCODESXP:
+      x = rws_bytecode_constants(x);
+      break;
+    case CLOSXP:
+      return rws_closure_env(x) == env
+        || refers_to(rws_closure_formals(x), env)
+        || refers_to(rws_closure_body(x), env);
+    case PROMSXP: {
+      rws_binding promise;
+      rws_promise_binding(x, &promise);
+      return promise.env == env
+        || refers_to(promise.code, env)
+        || (promise.type == RWS_BINDING_FORCED && refers_to(promise.value, env));
+    }
+    case VECSXP:
+    case EXPRSXP:
+      for (R_xlen_t i = 0; i < XLENGTH(x); i++) {
+        if (refers_to(VECTOR_ELT(x, i), env))
+          return true;
+      }
+      return false;
+    default:
+      return false;
+    }
+  }
+}
+
 /*
  * Promises that are not bound to a variable, '...' lists, bytecode,
  * builtins and ALTREP objects other than wrappers are written with R's own
@@ -771,6 +858,16 @@ static void write_item(rws_writer* w, SEXP x, bool force_shared)
   case ENVSXP:
     if (write_special_env(w, x))
       return;
+    break;
+  case BCODESXP:
+    /* R's serialization would write the environment being saved by its
+       name, and the code would refer to the one of that name wherever
+       it is loaded. What it was compiled from is written in its place,
+       and R compiles that again when it is used. */
+    if (w->root_env != NULL && is_named_by_r(w->root_env) && refers_to(x, w->root_env)) {
+      write_item(w, R_BytecodeExpr(x), force_shared || MAYBE_SHARED(x));
+      return;
+    }
     break;
   default:
     break;

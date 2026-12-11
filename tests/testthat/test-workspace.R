@@ -18,6 +18,35 @@ test_that("a workspace round-trips through a file", {
   expect_true(same_object(target$x, target$y))
 })
 
+test_that("compiled code that refers to the global environment goes where that is loaded", {
+  # all of the global environment is saved
+  skip_if_not(length(setdiff(ls(globalenv(), all.names = TRUE), ".Random.seed")) == 0L)
+  on.exit(rm(list = c("value", "outer", "plain"), envir = globalenv()))
+
+  # a function that is in the code of another, and not there by name
+  assign("value", "saved", globalenv())
+  inner <- global_fn(function() value)
+  outer <- compiler::cmpfun(as.function(list(as.call(list(inner))), envir = globalenv()))
+  plain <- compiler::cmpfun(global_fn(function() value))
+  expect_true(is_compiled(outer))
+  assign("outer", outer, globalenv())
+  assign("plain", plain, globalenv())
+
+  file <- tempfile(fileext = ".rws")
+  on.exit(unlink(file), add = TRUE)
+  rws_save(file, globalenv())
+
+  target <- new.env(parent = globalenv())
+  rws_load(file, target)
+  assign("value", "loaded", target)
+  expect_identical(target$outer(), "loaded")
+  expect_identical(target$plain(), "loaded")
+  expect_identical(environment(body(target$outer)[[1]]), target)
+
+  # code that has only names in it is still compiled
+  expect_true(is_compiled(target$plain))
+})
+
 test_that("the base environment can be saved", {
   file <- tempfile(fileext = ".rws")
   on.exit(unlink(file))

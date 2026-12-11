@@ -257,6 +257,13 @@ that takes one away fails there, when the package is built or loaded.
   function, and two after reading. A compact sequence such as `1:n` stays
   compact.
 
+- R's serialization writes the global environment by name. Where that is
+  the environment being saved, a promise in a `...` list that is to be
+  evaluated in it is still to be evaluated in the global environment
+  after loading into another one. Compiled code that has a function of
+  the global environment in it, rather than the name of one, is written
+  as the expression it was compiled from, which R compiles again.
+
 - An environment whose hash table has a single chain, or is larger than
   both a million chains and the file, is given a table of the size R
   would choose for its bindings.
@@ -274,8 +281,10 @@ most 256 KiB, each of which says how it was packed and compressed, if it
 was. Each item starts with a tag byte holding its kind and three flags (has
 attributes, is S4, is shared). A shared item takes the next object id, and
 later occurrences are references to that id; only objects that R's reference
-counts show to be reachable more than once take an id, so unshared data
-costs neither a table entry nor an id. Strings have their own id space.
+counts show to be reachable more than once take an id, and the elements of
+a list that is one of those, which a wrapper around the list can lead to a
+second time. Other data costs neither a table entry nor an id. Strings have
+their own id space.
 `src/rws-internal.h` has the details.
 
 ## Development

@@ -221,6 +221,13 @@ static inline SEXP rws_closure_body(SEXP closure)
 #endif
 }
 
+/* What compiled code refers to, the first of which is the expression
+   that it was compiled from. */
+static inline SEXP rws_bytecode_constants(SEXP code)
+{
+  return CDR(code);
+}
+
 static inline SEXP rws_closure_env(SEXP closure)
 {
 #if RWS_HAVE_R_4_5
