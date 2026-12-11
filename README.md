@@ -1,5 +1,9 @@
 # rws
 
+<!-- badges: start -->
+[![R-CMD-check](https://github.com/kevinushey/rws/actions/workflows/R-CMD-check.yaml/badge.svg)](https://github.com/kevinushey/rws/actions/workflows/R-CMD-check.yaml)
+<!-- badges: end -->
+
 A C library for saving and loading R workspaces with two goals:
 
 - **Speed.** Vector data moves between memory and the file without
