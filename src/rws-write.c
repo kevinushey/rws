@@ -161,30 +161,35 @@ static void write_attributes(rws_writer* w, SEXP x)
 /* ---- vectors ---- */
 
 /* 'width' says what an element is made of, for compression; see rws_put_payload(). */
-static void write_atomic(rws_writer* w, SEXP x, uint8_t tag, size_t element_size, unsigned width)
+/*
+ * 'elements' is 'x', or the vector inside 'x' if 'x' is a wrapper: asking a
+ * wrapper for its data makes it copy the data it shares, as of R 4.6.2.
+ */
+static void write_atomic(rws_writer* w, SEXP x, SEXP elements, uint8_t tag, size_t element_size, unsigned width)
 {
   rws_put_u8(w, tag);
   if (tag & RWS_FLAG_SHARED)
     register_object(w, x);
 
-  R_xlen_t n = XLENGTH(x);
+  R_xlen_t n = XLENGTH(elements);
   rws_put_varint(w, (uint64_t) n);
-  rws_put_payload(w, DATAPTR_RO(x), (size_t) n * element_size, width);
+  rws_put_payload(w, DATAPTR_RO(elements), (size_t) n * element_size, width);
 
   if (tag & RWS_FLAG_ATTR)
     write_attributes(w, x);
 }
 
-static void write_character(rws_writer* w, SEXP x, uint8_t tag)
+/* 'elements' as for write_atomic() */
+static void write_character(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
 {
   rws_put_u8(w, tag);
   if (tag & RWS_FLAG_SHARED)
     register_object(w, x);
 
-  R_xlen_t n = XLENGTH(x);
+  R_xlen_t n = XLENGTH(elements);
   rws_put_varint(w, (uint64_t) n);
 
-  const SEXP* strings = STRING_PTR_RO(x);
+  const SEXP* strings = STRING_PTR_RO(elements);
   for (R_xlen_t i = 0; i < n; i++)
     write_string(w, strings[i]);
 
@@ -829,6 +834,8 @@ static void write_item(rws_writer* w, SEXP x, bool force_shared)
     return;
   }
 
+  SEXP elements = wrapped != NULL ? wrapped : x;
+
   switch (kind) {
   case RWS_SYMBOL:
     rws_put_u8(w, RWS_SYMBOL | RWS_FLAG_SHARED);
@@ -837,20 +844,20 @@ static void write_item(rws_writer* w, SEXP x, bool force_shared)
     break;
   case RWS_LGL:
   case RWS_INT:
-    write_atomic(w, x, tag, sizeof(int), sizeof(int));
+    write_atomic(w, x, elements, tag, sizeof(int), sizeof(int));
     break;
   case RWS_REAL:
-    write_atomic(w, x, tag, sizeof(double), sizeof(double));
+    write_atomic(w, x, elements, tag, sizeof(double), sizeof(double));
     break;
   case RWS_CPLX:
     /* a complex number is two doubles */
-    write_atomic(w, x, tag, sizeof(Rcomplex), sizeof(double));
+    write_atomic(w, x, elements, tag, sizeof(Rcomplex), sizeof(double));
     break;
   case RWS_RAW:
-    write_atomic(w, x, tag, 1, 1);
+    write_atomic(w, x, elements, tag, 1, 1);
     break;
   case RWS_STR:
-    write_character(w, x, tag);
+    write_character(w, x, elements, tag);
     break;
   case RWS_LIST:
   case RWS_EXPR:
