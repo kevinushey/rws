@@ -1,0 +1,10 @@
+^\.claude$
+^\.worktrees$
+^\.git$
+^\.gitignore$
+^CMakeLists\.txt$
+^cmake$
+^build$
+^tests/embed$
+^README\.md$
+^compile_commands\.json$

@@ -1,0 +1,124 @@
+/* Glue between the rws library and the R package; not part of the library. */
+
+#include <stdlib.h>
+
+#include <R_ext/Rdynload.h>
+
+#include "rws.h"
+
+static const char* as_path(SEXP path)
+{
+  if (TYPEOF(path) != STRSXP || XLENGTH(path) != 1 || STRING_ELT(path, 0) == NA_STRING)
+    Rf_error("'file' must be a single string");
+
+  return Rf_translateChar(STRING_ELT(path, 0));
+}
+
+static SEXP r_rws_save(SEXP env, SEXP path)
+{
+  rws_save(env, as_path(path));
+  return R_NilValue;
+}
+
+static SEXP r_rws_load(SEXP path, SEXP env)
+{
+  return rws_load(as_path(path), env);
+}
+
+static SEXP r_rws_write(SEXP object, SEXP path)
+{
+  rws_write(object, as_path(path));
+  return R_NilValue;
+}
+
+static SEXP r_rws_read(SEXP path)
+{
+  return rws_read(as_path(path));
+}
+
+static SEXP r_rws_serialize(SEXP object)
+{
+  return rws_serialize(object);
+}
+
+static SEXP r_rws_unserialize(SEXP bytes)
+{
+  if (TYPEOF(bytes) != RAWSXP)
+    Rf_error("'bytes' must be a raw vector");
+
+  return rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes));
+}
+
+/* ---- helpers for the package's tests ---- */
+
+static SEXP r_rws_same_object(SEXP x, SEXP y)
+{
+  return Rf_ScalarLogical(x == y);
+}
+
+static SEXP r_rws_maybe_shared(SEXP x)
+{
+  return Rf_ScalarLogical(MAYBE_SHARED(x));
+}
+
+static SEXP r_rws_is_altrep(SEXP x)
+{
+  return Rf_ScalarLogical(ALTREP(x));
+}
+
+static SEXP r_rws_altrep_data1(SEXP x)
+{
+  return ALTREP(x) ? R_altrep_data1(x) : R_NilValue;
+}
+
+static SEXP r_rws_new_extptr(SEXP tag, SEXP prot)
+{
+  static int target;
+  return R_MakeExternalPtr(&target, tag, prot);
+}
+
+static SEXP r_rws_extptr_is_null(SEXP x)
+{
+  return Rf_ScalarLogical(R_ExternalPtrAddr(x) == NULL);
+}
+
+static SEXP r_rws_new_weakref(SEXP key, SEXP value)
+{
+  return R_MakeWeakRef(key, value, R_NilValue, FALSE);
+}
+
+static SEXP r_rws_cons(SEXP car, SEXP cdr, SEXP call)
+{
+  return Rf_asLogical(call) ? Rf_lcons(car, cdr) : Rf_cons(car, cdr);
+}
+
+/* An object of type "object" without the S4 bit, as S7 creates. */
+static SEXP r_rws_bare_object(void)
+{
+  return Rf_asS4(Rf_allocS4Object(), FALSE, 0);
+}
+
+static const R_CallMethodDef call_methods[] = {
+  { "r_rws_save", (DL_FUNC) &r_rws_save, 2 },
+  { "r_rws_load", (DL_FUNC) &r_rws_load, 2 },
+  { "r_rws_write", (DL_FUNC) &r_rws_write, 2 },
+  { "r_rws_read", (DL_FUNC) &r_rws_read, 1 },
+  { "r_rws_serialize", (DL_FUNC) &r_rws_serialize, 1 },
+  { "r_rws_unserialize", (DL_FUNC) &r_rws_unserialize, 1 },
+  { "r_rws_same_object", (DL_FUNC) &r_rws_same_object, 2 },
+  { "r_rws_maybe_shared", (DL_FUNC) &r_rws_maybe_shared, 1 },
+  { "r_rws_is_altrep", (DL_FUNC) &r_rws_is_altrep, 1 },
+  { "r_rws_altrep_data1", (DL_FUNC) &r_rws_altrep_data1, 1 },
+  { "r_rws_new_extptr", (DL_FUNC) &r_rws_new_extptr, 2 },
+  { "r_rws_extptr_is_null", (DL_FUNC) &r_rws_extptr_is_null, 1 },
+  { "r_rws_new_weakref", (DL_FUNC) &r_rws_new_weakref, 2 },
+  { "r_rws_cons", (DL_FUNC) &r_rws_cons, 3 },
+  { "r_rws_bare_object", (DL_FUNC) &r_rws_bare_object, 0 },
+  { NULL, NULL, 0 }
+};
+
+void R_init_rws(DllInfo* dll)
+{
+  R_registerRoutines(dll, NULL, call_methods, NULL, NULL);
+  R_useDynamicSymbols(dll, FALSE);
+}

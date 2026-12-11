@@ -1,0 +1,11 @@
+/build/
+/compile_commands.json
+/.claude/
+/.worktrees
+*.o
+*.so
+*.dll
+*.dylib
+.Rhistory
+.RData
+.Rproj.user

@@ -1,0 +1,113 @@
+test_that("S4 objects round-trip", {
+  point <- methods::setClass(
+    "RwsTestPoint",
+    representation(x = "numeric", label = "character"),
+    where = environment()
+  )
+  on.exit(methods::removeClass("RwsTestPoint", where = environment()))
+
+  p <- point(x = c(1, 2), label = "a")
+  out <- roundtrip(p)
+  expect_true(isS4(out))
+  expect_identical(out, p)
+  expect_identical(out@x, c(1, 2))
+})
+
+test_that("S4 objects extending basic types round-trip", {
+  number <- methods::setClass("RwsTestNumber", contains = "numeric", where = environment())
+  on.exit(methods::removeClass("RwsTestNumber", where = environment()))
+
+  n <- number(c(1, 2, 3))
+  out <- roundtrip(list(n, c(1, 2, 3)))
+  expect_true(isS4(out[[1]]))
+  expect_false(isS4(out[[2]]))
+  expect_identical(out[[1]], n)
+})
+
+test_that("S4 generics round-trip", {
+  out <- roundtrip(methods::show)
+  expect_true(isS4(out))
+  expect_s4_class(out, "standardGeneric")
+  expect_identical(out@generic, methods::show@generic)
+  expect_identical(formals(out), formals(methods::show))
+  expect_identical(body(out), body(methods::show))
+})
+
+test_that("objects without the S4 bit round-trip", {
+  x <- .Call(rws:::r_rws_bare_object)
+  attr(x, "class") <- "custom"
+  attr(x, "field") <- 1:3
+
+  out <- roundtrip(x)
+  expect_identical(typeof(out), typeof(x))
+  expect_false(isS4(out))
+  expect_identical(attributes(out), attributes(x))
+})
+
+test_that("R6 objects round-trip and share their methods", {
+  skip_if_not_installed("R6")
+
+  Counter <- R6::R6Class(
+    "Counter",
+    public = list(
+      n = 0,
+      add = function(by = 1) {
+        self$n <- self$n + by
+        invisible(self)
+      }
+    ),
+    parent_env = globalenv()
+  )
+
+  a <- Counter$new()
+  b <- Counter$new()
+  a$add(5)
+
+  out <- roundtrip(list(a, b))
+  expect_s3_class(out[[1]], "Counter")
+  expect_identical(out[[1]]$n, 5)
+  expect_identical(out[[2]]$n, 0)
+
+  out[[1]]$add()
+  expect_identical(out[[1]]$n, 6)
+  expect_identical(out[[2]]$n, 0)
+  expect_true(same_object(body(out[[1]]$add), body(out[[2]]$add)))
+})
+
+test_that("external pointers are read as null pointers", {
+  ptr <- .Call(rws:::r_rws_new_extptr, quote(tag), list(1, "a"))
+  class(ptr) <- "handle"
+  expect_false(.Call(rws:::r_rws_extptr_is_null, ptr))
+
+  out <- roundtrip(ptr)
+  expect_identical(typeof(out), "externalptr")
+  expect_identical(class(out), "handle")
+  expect_true(.Call(rws:::r_rws_extptr_is_null, out))
+})
+
+test_that("weak references round-trip", {
+  ref <- .Call(rws:::r_rws_new_weakref, new.env(parent = emptyenv()), 1)
+  out <- roundtrip(list(ref, ref))
+  expect_identical(typeof(out[[1]]), "weakref")
+  expect_true(same_object(out[[1]], out[[2]]))
+})
+
+test_that("compact sequences stay compact", {
+  x <- 1:1e6
+  bytes <- rws_serialize(x)
+  expect_lt(length(bytes), 1000)
+
+  out <- rws_unserialize(bytes)
+  expect_true(is_altrep(out))
+  expect_identical(out, x)
+})
+
+test_that("other ALTREP vectors round-trip", {
+  expect_roundtrip(as.character(1:1000))
+  expect_roundtrip(sort(runif(1000)))
+  expect_roundtrip(sort(c(3L, 1L, NA, 2L), na.last = TRUE))
+  expect_roundtrip(list(seq_len(100), seq(1, 100, by = 1), 1:100 + 0L))
+
+  x <- 1:1000
+  expect_roundtrip(list(x, x, structure(x, note = "a")))
+})

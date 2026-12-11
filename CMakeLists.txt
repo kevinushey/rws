@@ -1,0 +1,45 @@
+cmake_minimum_required(VERSION 3.15)
+
+project(rws VERSION 0.1.0 LANGUAGES C)
+
+# A parent project that locates R its own way can define the R::R target
+# before adding this directory, and rws will use that instead.
+if(NOT TARGET R::R)
+  list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
+  find_package(R 4.2 REQUIRED)
+endif()
+
+# src/ is also the source directory of the R package, whose glue (init.c)
+# is not part of the library.
+add_library(
+  rws
+  src/rws-api.c
+  src/rws-io.c
+  src/rws-read.c
+  src/rws-table.c
+  src/rws-write.c
+)
+add_library(rws::rws ALIAS rws)
+
+target_include_directories(rws PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/inst/include")
+target_link_libraries(rws PUBLIC R::R)
+set_target_properties(
+  rws
+  PROPERTIES
+    C_STANDARD 99
+    C_STANDARD_REQUIRED ON
+    POSITION_INDEPENDENT_CODE ON
+)
+
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+  set(_rws_is_top_level ON)
+else()
+  set(_rws_is_top_level OFF)
+endif()
+
+option(RWS_BUILD_TESTS "Build the test that embeds R" ${_rws_is_top_level})
+
+if(RWS_BUILD_TESTS)
+  enable_testing()
+  add_subdirectory(tests/embed)
+endif()

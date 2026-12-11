@@ -1,0 +1,174 @@
+#include "rws-internal.h"
+
+/*
+ * Each entry point runs its work under R_UnwindProtect(), so that the file
+ * and buffers a writer or reader owns are released when R unwinds the stack
+ * for an error or an interrupt.
+ *
+ * The work hands its result back through its call structure. R keeps a
+ * reference to whatever the protected function returns, and an object read
+ * from a file would be copied on its first modification if it appeared to
+ * be referenced from somewhere else.
+ */
+
+typedef struct write_call {
+  rws_writer writer;
+  SEXP target;      /* environment or object */
+  const char* path; /* NULL to write to memory */
+  uint8_t content;
+  SEXP result;
+} write_call;
+
+static SEXP write_body(void* data)
+{
+  write_call* call = data;
+  rws_writer* w = &call->writer;
+
+  if (call->path != NULL)
+    rws_writer_open_file(w, call->path);
+  else
+    rws_writer_open_memory(w);
+
+  rws_write_header(w, call->content);
+  if (call->content == RWS_CONTENT_WORKSPACE) {
+    w->root_env = call->target;
+    rws_write_bindings(w, call->target);
+  } else {
+    rws_write_object(w, call->target);
+  }
+  rws_put_u8(w, RWS_END);
+
+  if (call->path != NULL)
+    rws_writer_commit_file(w);
+  else
+    call->result = rws_writer_commit_memory(w);
+
+  return R_NilValue;
+}
+
+static void write_cleanup(void* data, Rboolean jump)
+{
+  write_call* call = data;
+  rws_writer_close(&call->writer);
+}
+
+static SEXP write_to(SEXP target, const char* path, uint8_t content)
+{
+  write_call call;
+  memset(&call, 0, sizeof(call));
+  call.target = target;
+  call.path = path;
+  call.content = content;
+  call.result = R_NilValue;
+
+  /* nothing allocates between the work storing its result and this
+     function returning it, so the result needs no protection */
+  R_UnwindProtect(write_body, &call, write_cleanup, &call, NULL);
+  return call.result;
+}
+
+typedef struct read_call {
+  rws_reader reader;
+  SEXP env;         /* NULL to read an object */
+  const char* path; /* NULL to read from memory */
+  const void* data;
+  size_t size;
+  SEXP result;
+} read_call;
+
+static SEXP read_body(void* data)
+{
+  read_call* call = data;
+  rws_reader* r = &call->reader;
+
+  if (call->path != NULL)
+    rws_reader_open_file(r, call->path);
+  else
+    rws_reader_open_memory(r, call->data, call->size);
+
+  r->tables = PROTECT(Rf_allocVector(VECSXP, 2));
+  SET_VECTOR_ELT(r->tables, 0, r->objects = Rf_allocVector(VECSXP, 64));
+  SET_VECTOR_ELT(r->tables, 1, r->strings = Rf_allocVector(STRSXP, 64));
+
+  uint8_t expected = call->env != NULL ? RWS_CONTENT_WORKSPACE : RWS_CONTENT_OBJECT;
+  uint8_t content = rws_read_header(r);
+  if (content != expected && content == RWS_CONTENT_WORKSPACE)
+    Rf_error("rws: input holds a workspace, not a single object");
+  if (content != expected && content == RWS_CONTENT_OBJECT)
+    Rf_error("rws: input holds a single object, not a workspace");
+  if (content != expected)
+    rws_corrupt("unknown content type");
+
+  SEXP result;
+  if (call->env != NULL) {
+    r->root_env = call->env;
+    result = rws_read_bindings(r, call->env);
+  } else {
+    result = rws_read_object(r);
+  }
+
+  PROTECT(result);
+  rws_read_end(r);
+  UNPROTECT(2);
+
+  call->result = result;
+  return R_NilValue;
+}
+
+static void read_cleanup(void* data, Rboolean jump)
+{
+  read_call* call = data;
+  rws_reader_close(&call->reader);
+}
+
+static SEXP read_from(SEXP env, const char* path, const void* data, size_t size)
+{
+  read_call call;
+  memset(&call, 0, sizeof(call));
+  call.env = env;
+  call.path = path;
+  call.data = data;
+  call.size = size;
+  call.result = R_NilValue;
+
+  R_UnwindProtect(read_body, &call, read_cleanup, &call, NULL);
+  return call.result;
+}
+
+static void check_env(SEXP env)
+{
+  if (TYPEOF(env) != ENVSXP)
+    Rf_error("rws: expected an environment, not an object of type '%s'", Rf_type2char(TYPEOF(env)));
+}
+
+void rws_save(SEXP env, const char* path)
+{
+  check_env(env);
+  write_to(env, path, RWS_CONTENT_WORKSPACE);
+}
+
+SEXP rws_load(const char* path, SEXP env)
+{
+  check_env(env);
+  return read_from(env, path, NULL, 0);
+}
+
+void rws_write(SEXP object, const char* path)
+{
+  write_to(object, path, RWS_CONTENT_OBJECT);
+}
+
+SEXP rws_read(const char* path)
+{
+  return read_from(NULL, path, NULL, 0);
+}
+
+SEXP rws_serialize(SEXP object)
+{
+  return write_to(object, NULL, RWS_CONTENT_OBJECT);
+}
+
+SEXP rws_unserialize(const void* data, size_t size)
+{
+  return read_from(NULL, NULL, data, size);
+}
