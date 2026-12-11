@@ -356,6 +356,27 @@ static inline void rws_promise_binding(SEXP promise, rws_binding* binding)
   }
 }
 
+#if RWS_HAVE_R_4_6
+/*
+ * Describe a promise bound in the base environment, where a binding is in
+ * its symbol and there is no cell to find the promise in. That leaves R's
+ * API, which sees through what rws_promise_binding() keeps; the promises
+ * of a lazy-load database, which are the ones found there, have none of it.
+ */
+static inline void rws_base_promise_binding(SEXP sym, SEXP env, rws_binding* binding)
+{
+  if (R_GetBindingType(sym, env) == R_BindingTypeDelayed) {
+    binding->type = RWS_BINDING_DELAYED;
+    binding->code = R_DelayedBindingExpression(sym, env);
+    binding->env = R_DelayedBindingEnvironment(sym, env);
+  } else {
+    binding->type = RWS_BINDING_FORCED;
+    binding->code = R_ForcedBindingExpression(sym, env);
+    binding->value = R_getVar(sym, env, FALSE);
+  }
+}
+#endif
+
 /*
  * Describe the binding of 'sym' in the frame of 'env' without forcing a
  * promise or calling an active binding function.
@@ -379,7 +400,12 @@ static inline void rws_get_binding(SEXP sym, SEXP env, rws_binding* binding)
   case R_BindingTypeDelayed:
   case R_BindingTypeForced: {
     SEXP cell = rws_binding_cell(sym, env);
-    if (cell == NULL || TYPEOF(CAR(cell)) != PROMSXP)
+    if (cell == NULL) {
+      rws_base_promise_binding(sym, env, binding);
+      break;
+    }
+
+    if (TYPEOF(CAR(cell)) != PROMSXP)
       Rf_error("rws: internal error: '%s' is not bound to a promise", CHAR(PRINTNAME(sym)));
 
     rws_promise_binding(CAR(cell), binding);

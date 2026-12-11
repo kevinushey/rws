@@ -689,7 +689,7 @@ static SEXP read_env(rws_reader* r, uint8_t tag)
      and far larger than the input, if it was made that way or has been
      emptied. One that corrupt input could ask for at no cost is where
      the line is drawn: past it, the table is made to fit as well. */
-  uint64_t limit = r->input_size > ((uint64_t) 1 << 20) ? r->input_size : ((uint64_t) 1 << 20);
+  uint64_t limit = r->raw_size > ((uint64_t) 1 << 20) ? r->raw_size : ((uint64_t) 1 << 20);
   if (layout.size > limit) {
     layout.size = (uint64_t) n + 1 < limit ? (uint64_t) n + 1 : limit;
     fitted = true;

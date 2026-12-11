@@ -36,6 +36,25 @@ test_that("input that rws did not write is rejected", {
   expect_error(rws_unserialize(bytes), "format version")
 })
 
+test_that("an integer that does not fit in 64 bits is rejected", {
+  bytes <- rws_serialize(c(1, 2))
+  header <- file_header(bytes)
+  tag <- bytes[[length(header) + 1L]]
+
+  # the length of a vector in ten bytes, the last of which has one bit
+  # left to give
+  nine <- as.raw(rep(0xff, 9))
+  expect_error(rws_unserialize(c(header, tag, nine, as.raw(0x02), raw(16))), "overlong integer")
+  expect_error(rws_unserialize(c(header, tag, nine, as.raw(0x7e), raw(16))), "overlong integer")
+  expect_error(rws_unserialize(c(header, tag, nine, as.raw(0x81), raw(16))), "overlong integer")
+  expect_error(rws_unserialize(c(header, tag, nine, as.raw(0x01), raw(16))), "length exceeds input size")
+
+  # and the size of a block
+  header <- file_header(rws_serialize(c(1, 2), compress = TRUE))
+  expect_error(rws_unserialize(c(header, nine, as.raw(0x02), raw(16))), "overlong integer")
+  expect_error(rws_unserialize(c(header, nine, as.raw(0x01), raw(16))), "invalid block size")
+})
+
 test_that("truncated input is an error", {
   e <- new.env(parent = emptyenv())
   e$x <- c(a = 1)

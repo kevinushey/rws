@@ -197,6 +197,24 @@ static size_t encode_block_header(uint8_t* header, size_t n, const encoding* cho
 }
 
 /*
+ * The size of a whole block of 'n' bytes written this way. The headers
+ * differ by up to some tens of bytes, which is what decides it for a block
+ * of a few elements.
+ */
+static size_t block_size(size_t n, const encoding* chosen, const rws_packing* packing)
+{
+  uint8_t header[BLOCK_HEADER_MAX];
+  return encode_block_header(header, n, chosen, packing) + chosen->size;
+}
+
+/* Make 'candidate' the way to write a block of 'n' bytes if it is the smaller. */
+static void consider(encoding* best, const encoding* candidate, size_t n, const rws_packing* packing)
+{
+  if (block_size(n, candidate, packing) < block_size(n, best, packing))
+    *best = *candidate;
+}
+
+/*
  * Write 'n' bytes, at most RWS_BLOCK_SIZE, as one block, in whichever way
  * comes out smallest:
  *
@@ -231,8 +249,8 @@ static void write_block(rws_writer* w, const uint8_t* data, size_t n, unsigned w
   }
 
   shuffled.size = rws_zstd_compress(w->encoder, source, n, compressed, bound);
-  if (shuffled.size != 0 && shuffled.size < best.size)
-    best = shuffled;
+  if (shuffled.size != 0)
+    consider(&best, &shuffled, n, NULL);
 
   rws_packing packing;
   if (is_element_width(width) && rws_pack_plan(data, n, width, &packing, w->wholes)) {
@@ -246,13 +264,12 @@ static void write_block(rws_writer* w, const uint8_t* data, size_t n, unsigned w
        purpose. */
     if (packed.size < n && packed.size / 2 < best.size) {
       rws_pack(data, n, width, &packing, w->wholes, w->codes, filtered);
-      if (packed.size < best.size)
-        best = packed;
+      consider(&best, &packed, n, &packing);
 
       encoding repacked = { recompressed, 0, RWS_CODEC_ZSTD, packed.filter };
       repacked.size = rws_zstd_compress(w->encoder, filtered, packed.size, recompressed, bound);
-      if (repacked.size != 0 && repacked.size < best.size)
-        best = repacked;
+      if (repacked.size != 0)
+        consider(&best, &repacked, n, &packing);
     }
   }
 
@@ -417,8 +434,10 @@ void rws_reader_open_file(rws_reader* r, const char* path)
     Rf_error("rws: cannot open '%s' for reading: %s", path, strerror(errno));
 
   setvbuf(r->file, NULL, _IONBF, 0);
-  if (!file_size(r->file, &r->input_size))
+  if (!file_size(r->file, &r->raw_size))
     Rf_error("rws: cannot determine the size of '%s'", path);
+
+  r->input_size = r->raw_size;
 
   r->buffer = malloc(RWS_BUFFER_SIZE);
   if (r->buffer == NULL)
@@ -432,6 +451,7 @@ void rws_reader_open_memory(rws_reader* r, const void* data, size_t size)
 {
   r->cur = data;
   r->end = r->cur + size;
+  r->raw_size = size;
   r->input_size = size;
 }
 
@@ -528,14 +548,19 @@ static uint64_t raw_varint(rws_reader* r)
 {
   uint64_t value = 0;
 
-  for (int shift = 0; shift < 64; shift += 7) {
+  for (int shift = 0; shift < 63; shift += 7) {
     uint8_t byte = raw_u8(r);
     value |= (uint64_t) (byte & 0x7f) << shift;
     if ((byte & 0x80) == 0)
       return value;
   }
 
-  rws_corrupt("overlong integer");
+  /* as in rws_get_varint() */
+  uint8_t last = raw_u8(r);
+  if (last > 1)
+    rws_corrupt("overlong integer");
+
+  return value | (uint64_t) last << 63;
 }
 
 static void raw_read(rws_reader* r, uint8_t* data, size_t n)

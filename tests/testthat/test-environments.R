@@ -192,6 +192,16 @@ test_that("environments keep their layout", {
   }
 })
 
+test_that("a table far larger than the input is not made, compressed or not", {
+  e <- new.env(parent = emptyenv(), size = 1100000L)
+  expect_identical(env.profile(e)$size, 1100000L)
+
+  for (compress in c(FALSE, TRUE)) {
+    out <- rws_unserialize(rws_serialize(e, compress = compress))
+    expect_lt(env.profile(out)$size, 100L)
+  }
+})
+
 test_that("an environment with more bindings than a new table takes keeps its layout", {
   # names that share 10 of a table's 29 chains
   pool <- sprintf("v%03d", 1:400)
@@ -279,9 +289,14 @@ test_that("promises given their value by dispatch round-trip as R's serializatio
   })
   frame <- caller()
 
+  # before anything else has been near the promises
+  before <- serialize(frame, NULL)
+  read_by_r <- unserialize(before)
+
   out <- roundtrip(frame)
+  expect_identical(serialize(frame, NULL), before)
+  expect_serialized_alike(out, read_by_r)
   expect_identical(eval(quote(x), out), structure(list(1), class = "rws_promise_test"))
-  expect_serialized_alike(out, unserialize(serialize(frame, NULL)))
 })
 
 test_that("an environment that was read can be added to", {

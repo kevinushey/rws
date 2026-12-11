@@ -251,8 +251,14 @@ static bool as_decimal(double x, unsigned exponent, int64_t* whole)
   if (!(fabs(scaled) <= WHOLE_LIMIT))
     return false; /* too large, infinite, or not a number */
 
+  /* To the nearest whole number. Adding a half to 'scaled' first would
+     round the sum, which above 2^52 turns an odd number into an even
+     one; the fraction of a number this size is exact. */
+  int64_t rounded = (int64_t) scaled;
+  double fraction = scaled - (double) rounded;
+  rounded += (fraction >= 0.5) - (fraction <= -0.5);
+
   /* whole numbers are the common case, and need no division */
-  int64_t rounded = (int64_t) (scaled < 0 ? scaled - 0.5 : scaled + 0.5);
   double back = exponent == 0 ? (double) rounded : (double) rounded / powers_of_ten[exponent];
   if (memcmp(&back, &x, sizeof(x)) != 0)
     return false;

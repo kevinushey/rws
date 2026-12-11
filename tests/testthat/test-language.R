@@ -141,13 +141,17 @@ test_that("what R's JIT compiler has decided about a closure is kept", {
       browser()
     x + 1
   })
+  before <- serialize(f, NULL)
   for (i in 1:5)
     f(1)
+
+  # the note is all that the calls have left on the function
+  expect_false(is_compiled(f))
+  expect_false(identical(serialize(f, NULL), before))
 
   g <- roundtrip(f)
   expect_false(is_compiled(g))
   expect_serialized_alike(g, f)
-  expect_false(identical(serialize(f, NULL), serialize(sourceless_fn(), NULL)))
 })
 
 test_that("primitives round-trip", {

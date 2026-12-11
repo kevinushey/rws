@@ -59,3 +59,13 @@ jobs:
           # src/rws-compat.h calls on purpose, and has no way to be told
           # to leave those alone, so only an error fails the check.
           error-on: '"error"'
+
+      # The package build leaves out the CMake build of the static
+      # library and its tests: a program that embeds R, and a check that
+      # the bundled Zstandard exports nothing under its own names.
+      - name: Build and test the static library
+        if: matrix.config.os == 'ubuntu-latest' && matrix.config.r == 'release'
+        run: |
+          cmake -S . -B "$RUNNER_TEMP/rws-build" -DCMAKE_BUILD_TYPE=Release
+          cmake --build "$RUNNER_TEMP/rws-build"
+          ctest --test-dir "$RUNNER_TEMP/rws-build" --output-on-failure

@@ -712,7 +712,11 @@ static uint8_t vector_kind(SEXPTYPE type)
   }
 }
 
-/* The kinds of vector that R has wrappers for. */
+/*
+ * The kinds of vector that a wrapper is read sharing its data with. A list
+ * is not one: it is read an element at a time, and an element can lead
+ * back to the list before the rest of them are there.
+ */
 static bool is_atomic_kind(uint8_t kind)
 {
   switch (kind) {
@@ -799,9 +803,9 @@ static void write_item(rws_writer* w, SEXP x, bool force_shared)
      if it is reached itself. */
   uint32_t data_id;
   bool same_data = false;
-  if (wrapped != NULL) {
-    same_data = MAYBE_SHARED(wrapped)
-      && (rws_table_get(&w->table, wrapped, &data_id) || rws_table_get(&w->data_written, wrapped, &data_id));
+  bool shares_data = wrapped != NULL && is_atomic_kind(kind) && MAYBE_SHARED(wrapped);
+  if (shares_data) {
+    same_data = rws_table_get(&w->table, wrapped, &data_id) || rws_table_get(&w->data_written, wrapped, &data_id);
   } else if (shared && w->data_written.count > 0 && is_atomic_kind(kind)) {
     same_data = rws_table_get(&w->data_written, x, &data_id);
   }
@@ -811,7 +815,7 @@ static void write_item(rws_writer* w, SEXP x, bool force_shared)
     tag = RWS_SAME_DATA;
 
   /* the vector inside may be reached later */
-  bool lend_data = wrapped != NULL && !same_data && MAYBE_SHARED(wrapped);
+  bool lend_data = shares_data && !same_data;
   if (lend_data)
     shared = true;
 
@@ -903,6 +907,11 @@ static void write_item(rws_writer* w, SEXP x, bool force_shared)
     break;
   }
 
+  /* Not before everything under the wrapper is written. Its own
+     attributes can lead to the vector inside, which would then be read
+     as a wrapper around the vector it is an attribute of. R makes no
+     such loop, and its .Internal(inspect()) does not come back from
+     one. That vector is written whole instead. */
   if (lend_data) {
     uint32_t id;
     if (!rws_table_get(&w->table, x, &id))

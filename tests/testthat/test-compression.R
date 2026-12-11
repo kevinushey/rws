@@ -167,6 +167,8 @@ test_that("packed doubles round-trip bit for bit", {
     2^53 - sample.int(1000L, n, replace = TRUE),
     -2^53 + sample.int(1000L, n, replace = TRUE),
     2^53 + 2 * sample.int(1000L, n, replace = TRUE),
+    2^52 + 1 + 2 * sample.int(1000L, n, replace = TRUE),
+    -2^52 - 1 - 2 * sample.int(1000L, n, replace = TRUE),
     2^31 * sample.int(1000L, n, replace = TRUE),
     sample(c(0, 4294967294, 4294967295, 4294967296), n, replace = TRUE),
     (2^53 - 1) / 10 - sample.int(100L, n, replace = TRUE) / 10
@@ -234,7 +236,7 @@ test_that("a compressed workspace round-trips through a file", {
 
   target <- new.env(parent = globalenv())
   names <- rws_load(compressed, target)
-  expect_setequal(names, ls(workspace, all.names = TRUE))
+  expect_identical(names, ls(workspace, all.names = TRUE))
   for (name in c("x", "z", "noise", "text", ".hidden"))
     expect_identical(target[[name]], workspace[[name]])
 
@@ -300,6 +302,45 @@ test_that("corrupt compressed input does not crash", {
   }
 
   succeed()
+})
+
+test_that("a block is written the way that is smallest with its header", {
+  # The last element of each is a block of its own, which is two bytes
+  # longer than the element when it is stored as it is. Compressed or
+  # packed, the element comes out no larger, and the header does.
+  vectors <- list(c(rep(1L, 65536), 2000000000L), c(numeric(32768), 1e300), c(numeric(32768), 123456789.123))
+  for (x in vectors) {
+    whole <- length(rws_serialize(x, compress = TRUE))
+    rest <- length(rws_serialize(x[-length(x)], compress = TRUE))
+    expect_lte(whole - rest, utils::object.size(x[[1]]) - utils::object.size(x[0]) + 2)
+  }
+})
+
+test_that("a compressed block has to decode to the size it claims", {
+  x <- strrep("abc", 1000)
+  bytes <- rws_serialize(x, compress = TRUE)
+  at <- length(file_header(bytes))
+
+  # one block: its decoded size in two bytes, the method, the stored
+  # size, and a Zstandard frame
+  expect_identical(bytes[[at + 3L]], as.raw(0x01))
+  expect_identical(as.integer(bytes[[at + 4L]]), length(bytes) - at - 4L)
+  expect_identical(rws_unserialize(bytes), x)
+
+  for (change in c(-1L, 1L)) {
+    resized <- bytes
+    resized[[at + 1L]] <- as.raw(as.integer(bytes[[at + 1L]]) + change)
+    expect_error(rws_unserialize(resized), "invalid compressed block")
+  }
+
+  # a frame without its magic number, and one cut short
+  garbled <- bytes
+  garbled[[at + 5L]] <- as.raw(0x00)
+  expect_error(rws_unserialize(garbled), "invalid compressed block")
+
+  short <- bytes[-length(bytes)]
+  short[[at + 4L]] <- as.raw(as.integer(bytes[[at + 4L]]) - 1L)
+  expect_error(rws_unserialize(short), "invalid compressed block")
 })
 
 test_that("a block cannot claim to be larger than a block", {

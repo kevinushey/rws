@@ -398,6 +398,9 @@ typedef struct rws_reader {
   uint8_t* scratch; /* for spans too large for the buffer */
   size_t scratch_capacity;
 
+  /* The size of the input as it is stored. */
+  uint64_t raw_size;
+
   /* No more than this many bytes can follow the header once decoded. */
   uint64_t input_size;
 
@@ -467,14 +470,19 @@ static inline uint64_t rws_get_varint(rws_reader* r)
 {
   uint64_t value = 0;
 
-  for (int shift = 0; shift < 64; shift += 7) {
+  for (int shift = 0; shift < 63; shift += 7) {
     uint8_t byte = rws_get_u8(r);
     value |= (uint64_t) (byte & 0x7f) << shift;
     if ((byte & 0x80) == 0)
       return value;
   }
 
-  rws_corrupt("overlong integer");
+  /* a tenth byte has the one bit left to give */
+  uint8_t last = rws_get_u8(r);
+  if (last > 1)
+    rws_corrupt("overlong integer");
+
+  return value | (uint64_t) last << 63;
 }
 
 /*

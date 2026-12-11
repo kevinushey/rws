@@ -109,6 +109,39 @@ test_that("wrappers around a vector that is not written share their data", {
   expect_identical(out, l)
 })
 
+test_that("a wrapper and the vector inside it make no loop", {
+  x <- runif(1000)
+  w <- x
+  attr(w, "original") <- x
+  skip_if_not(is_altrep(w) && same_object(altrep_data1(w), x))
+
+  # sharing the data here would make the attribute a wrapper around the
+  # vector that has it
+  out <- roundtrip(w)
+  expect_identical(out, w)
+  expect_false(is_altrep(attr(out, "original")) && same_object(altrep_data1(attr(out, "original")), out))
+
+  # .Internal(inspect()) would not return from a loop
+  expect_lt(length(utils::capture.output(.Internal(inspect(out)))), 10)
+})
+
+test_that("a list and a wrapper around it round-trip", {
+  l <- as.list(1:100)
+  w <- structure(l, note = "a")
+  df <- as.data.frame(matrix(runif(200), 2))
+  df2 <- structure(df, note = "b")
+
+  expect_roundtrip(list(l, w))
+  expect_roundtrip(list(w, l))
+  expect_roundtrip(list(df, df2))
+
+  # the elements are shared, whether or not the lists are
+  x <- runif(100)
+  l <- rep(list(x), 100)
+  out <- roundtrip(list(l, structure(l, note = "a")))
+  expect_true(same_object(out[[1]][[1]], out[[2]][[100]]))
+})
+
 test_that("a forced promise shares its value", {
   x <- runif(100)
   l <- list(x = x, f = capture(x))

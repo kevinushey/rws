@@ -12,10 +12,25 @@ test_that("a workspace round-trips through a file", {
 
   target <- new.env(parent = globalenv())
   names <- rws_load(file, target)
-  expect_setequal(names, c("x", "y", ".hidden", "f"))
+  expect_identical(names, ls(workspace, all.names = TRUE))
   expect_identical(target$x, workspace$x)
   expect_identical(target$.hidden, "a")
   expect_true(same_object(target$x, target$y))
+})
+
+test_that("the base environment can be saved", {
+  file <- tempfile(fileext = ".rws")
+  on.exit(unlink(file))
+
+  # its bindings are in the symbols themselves, and many of them are the
+  # promises of a lazy-load database
+  rws_save(file, baseenv())
+
+  target <- new.env(parent = globalenv())
+  names <- rws_load(file, target)
+  expect_identical(names, ls(baseenv(), all.names = TRUE))
+  for (name in c("pi", "paste", "-.Date", "sum", "letters"))
+    expect_identical(target[[name]], get(name, baseenv()))
 })
 
 test_that("references to the saved environment follow the load", {
