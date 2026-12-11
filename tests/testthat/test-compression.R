@@ -281,7 +281,7 @@ test_that("writing a large compressed vector can be stopped", {
   )
   setTimeLimit()
   expect_false(file.exists(file))
-  expect_identical(list.files(dirname(file), pattern = basename(file), fixed = TRUE), character())
+  expect_false(any(grepl(basename(file), list.files(dirname(file)), fixed = TRUE)))
 })
 
 test_that("'compress' is checked", {
