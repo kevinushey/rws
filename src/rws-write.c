@@ -50,25 +50,6 @@ static bool write_postorder_marker(rws_writer* w, SEXP x, bool shared)
 
 /* ---- strings ---- */
 
-static bool is_ascii(const char* data, size_t n)
-{
-  size_t i = 0;
-
-  for (; i + 8 <= n; i += 8) {
-    uint64_t word;
-    memcpy(&word, data + i, 8);
-    if (word & UINT64_C(0x8080808080808080))
-      return false;
-  }
-
-  for (; i < n; i++) {
-    if ((unsigned char) data[i] & 0x80)
-      return false;
-  }
-
-  return true;
-}
-
 /*
  * A string is written as a varint 'v':
  *
@@ -98,10 +79,13 @@ static void write_string(rws_writer* w, SEXP string)
     Rf_error("rws: too many distinct strings");
   *id = w->n_strings++;
 
-  const void* vmax = vmaxget();
   const char* data = CHAR(string);
   size_t n = (size_t) LENGTH(string);
 
+  /* A string with no mark is in the native encoding of this session,
+     which the header names. It is written as it is, as R's serialization
+     writes it: it need not be valid in that encoding, and a reader in a
+     session with the same encoding must get the same bytes. */
   unsigned encoding;
   switch (Rf_getCharCE(string)) {
   case CE_UTF8:
@@ -114,50 +98,58 @@ static void write_string(rws_writer* w, SEXP string)
     encoding = RWS_ENC_BYTES;
     break;
   default:
-    if (is_ascii(data, n)) {
-      encoding = RWS_ENC_NATIVE;
-    } else {
-      /* what the native encoding is depends on the session reading the file */
-      data = Rf_translateCharUTF8(string);
-      n = strlen(data);
-      encoding = RWS_ENC_UTF8;
-    }
+    encoding = RWS_ENC_NATIVE;
     break;
   }
 
   rws_put_varint(w, ((((uint64_t) n << 2) | encoding) + 1) << 1);
   rws_put_bytes(w, data, n);
-  vmaxset(vmax);
 }
 
 /* ---- attributes ---- */
 
 typedef struct attribute_writer {
   rws_writer* w;
-  SEXP dimnames;
+  bool has_dim;
+  SEXP dimnames; /* held back until 'dim' is written, or NULL */
 } attribute_writer;
 
+/*
+ * Attributes are written in the order R has them in, which is the order a
+ * reader gives them back in. The one exception is a 'dimnames' that comes
+ * before 'dim', which only C code can bring about: a reader restores
+ * attributes with Rf_setAttrib(), which rejects 'dimnames' on an object
+ * that has no 'dim' yet.
+ */
 static SEXP write_attribute(SEXP name, SEXP value, void* data)
 {
   attribute_writer* state = data;
 
-  if (name == R_DimNamesSymbol) {
+  if (name == R_DimNamesSymbol && !state->has_dim) {
     state->dimnames = value;
     return NULL;
   }
 
   write_item(state->w, name, false);
   write_item(state->w, value, false);
+
+  if (name == R_DimSymbol) {
+    state->has_dim = true;
+    if (state->dimnames != NULL) {
+      write_item(state->w, R_DimNamesSymbol, false);
+      write_item(state->w, state->dimnames, false);
+      state->dimnames = NULL;
+    }
+  }
+
   return NULL;
 }
 
 static void write_attributes(rws_writer* w, SEXP x)
 {
-  attribute_writer state = { w, NULL };
+  attribute_writer state = { w, false, NULL };
   rws_map_attributes(x, write_attribute, &state);
 
-  /* a reader restores attributes in order with Rf_setAttrib(), which
-     rejects 'dimnames' on an object that has no 'dim' yet */
   if (state.dimnames != NULL) {
     write_item(w, R_DimNamesSymbol, false);
     write_item(w, state.dimnames, false);
@@ -168,7 +160,8 @@ static void write_attributes(rws_writer* w, SEXP x)
 
 /* ---- vectors ---- */
 
-static void write_atomic(rws_writer* w, SEXP x, uint8_t tag, size_t element_size)
+/* 'width' says what an element is made of, for compression; see rws_put_payload(). */
+static void write_atomic(rws_writer* w, SEXP x, uint8_t tag, size_t element_size, unsigned width)
 {
   rws_put_u8(w, tag);
   if (tag & RWS_FLAG_SHARED)
@@ -176,7 +169,7 @@ static void write_atomic(rws_writer* w, SEXP x, uint8_t tag, size_t element_size
 
   R_xlen_t n = XLENGTH(x);
   rws_put_varint(w, (uint64_t) n);
-  rws_put_bytes(w, DATAPTR_RO(x), (size_t) n * element_size);
+  rws_put_payload(w, DATAPTR_RO(x), (size_t) n * element_size, width);
 
   if (tag & RWS_FLAG_ATTR)
     write_attributes(w, x);
@@ -274,15 +267,19 @@ static void write_pairlist(rws_writer* w, SEXP x, uint8_t tag)
 static void write_closure(rws_writer* w, SEXP x, uint8_t tag)
 {
   rws_put_u8(w, tag);
+
+  int jit = rws_closure_jit(x);
+  uint8_t flags = 0;
+  if (jit & RWS_LEVELS_NOJIT)
+    flags |= RWS_CLOSURE_NOJIT;
+  if (jit & RWS_LEVELS_MAYBEJIT)
+    flags |= RWS_CLOSURE_MAYBEJIT;
+  rws_put_u8(w, flags);
+
+  /* the body of a compiled closure is its bytecode, which is written as
+     R's serialization writes it and has the expression inside it */
   write_item(w, rws_closure_formals(x), false);
-
-  /* Compiled code is not written; R compiles the closure again when it is
-     used. Copies of a compiled closure share the bytecode object rather
-     than the expression inside it, so that is where sharing shows. */
-  SEXP body = rws_closure_body(x);
-  SEXP expr = R_ClosureExpr(x);
-  write_item(w, expr, expr != body && MAYBE_SHARED(body));
-
+  write_item(w, rws_closure_body(x), false);
   write_item(w, rws_closure_env(x), false);
   if (write_postorder_marker(w, x, tag & RWS_FLAG_SHARED))
     return;
@@ -311,14 +308,14 @@ static bool write_special_env(rws_writer* w, SEXP env)
   return true;
 }
 
-void rws_write_bindings(rws_writer* w, SEXP env)
+/* Write the bindings of 'env' that 'names' lists, last to first if 'reverse'. */
+static void write_bindings(rws_writer* w, SEXP env, SEXP names, bool reverse)
 {
-  SEXP names = PROTECT(R_lsInternal3(env, TRUE, FALSE));
   R_xlen_t n = XLENGTH(names);
   rws_put_varint(w, (uint64_t) n);
 
   for (R_xlen_t i = 0; i < n; i++) {
-    SEXP sym = Rf_installTrChar(STRING_ELT(names, i));
+    SEXP sym = Rf_installTrChar(STRING_ELT(names, reverse ? n - 1 - i : i));
 
     rws_binding binding;
     rws_get_binding(sym, env, &binding);
@@ -328,6 +325,7 @@ void rws_write_bindings(rws_writer* w, SEXP env)
     uint8_t flags = (uint8_t) binding.type;
     if (R_BindingIsLocked(sym, env))
       flags |= RWS_BINDING_LOCKED;
+    flags |= (uint8_t) ((binding.missing & RWS_BINDING_MISSING_MASK) << RWS_BINDING_MISSING_SHIFT);
 
     rws_put_u8(w, flags);
     write_item(w, sym, false);
@@ -338,11 +336,11 @@ void rws_write_bindings(rws_writer* w, SEXP env)
       write_item(w, binding.value, false);
       break;
     case RWS_BINDING_DELAYED:
-      write_item(w, binding.expr, false);
+      write_item(w, binding.code, false);
       write_item(w, binding.env, false);
       break;
     case RWS_BINDING_FORCED:
-      write_item(w, binding.expr, false);
+      write_item(w, binding.code, false);
 
       /* One promise can be bound in several environments, and the
          reference counts that reveal it belong to the promise rather
@@ -353,7 +351,13 @@ void rws_write_bindings(rws_writer* w, SEXP env)
       break;
     }
   }
+}
 
+/* In the order of their names, which is the order load() returns them in. */
+void rws_write_workspace(rws_writer* w, SEXP env)
+{
+  SEXP names = PROTECT(R_lsInternal3(env, TRUE, TRUE));
+  write_bindings(w, env, names, false);
   UNPROTECT(1);
 }
 
@@ -364,8 +368,27 @@ static void write_env(rws_writer* w, SEXP x, uint8_t tag)
   if (write_postorder_marker(w, x, true))
     return;
 
-  rws_put_u8(w, R_EnvironmentIsLocked(x) ? 1 : 0);
-  rws_write_bindings(w, x);
+  int hash_size = rws_env_hash_size(x);
+  uint8_t flags = 0;
+  if (R_EnvironmentIsLocked(x))
+    flags |= RWS_ENV_LOCKED;
+  if (hash_size > 0)
+    flags |= RWS_ENV_HASHED;
+
+  rws_put_u8(w, flags);
+  if (hash_size > 0) {
+    rws_put_varint(w, (uint64_t) hash_size);
+    rws_put_varint(w, (uint64_t) rws_env_hash_chains(x));
+  }
+
+  /* R lists the bindings in the order they have in the frame or in the
+     chains of the hash table, and puts a new binding in front of the
+     others. A reader that defines them last to first therefore ends up
+     with what was written, in a table of the same size: names(), as.list()
+     and the like go through an environment in that order. */
+  SEXP names = PROTECT(R_lsInternal3(x, TRUE, FALSE));
+  write_bindings(w, x, names, true);
+  UNPROTECT(1);
 
   if (tag & RWS_FLAG_ATTR)
     write_attributes(w, x);
@@ -415,6 +438,17 @@ static bool is_wrapper(SEXP x)
 static void write_wrapper(rws_writer* w, SEXP x, uint8_t tag)
 {
   rws_put_u8(w, tag);
+
+  uint8_t flags = 0;
+  const int* metadata = rws_wrapper_metadata(x);
+  if (metadata != NULL) {
+    if (metadata[0] >= -2 && metadata[0] <= 2)
+      flags |= (uint8_t) (metadata[0] + RWS_WRAP_SORTED_BIAS);
+    if (metadata[1] == 1)
+      flags |= RWS_WRAP_NO_NA;
+  }
+  rws_put_u8(w, flags);
+
   write_item(w, R_altrep_data1(x), false);
   if (write_postorder_marker(w, x, tag & RWS_FLAG_SHARED))
     return;
@@ -492,10 +526,10 @@ static SEXP native_persistent_name(SEXP object, SEXP handle)
 }
 
 /*
- * Promises, '...' lists, bytecode, builtins and ALTREP objects other than
- * wrappers have no faithful representation in terms of R's API, so R's own
- * serialization is embedded for them. Vectors inside such an object are
- * not shared with the rest of the file.
+ * Promises that are not bound to a variable, '...' lists, bytecode,
+ * builtins and ALTREP objects other than wrappers are written with R's own
+ * serialization, which knows how. Vectors inside such an object are not
+ * shared with the rest of the file.
  */
 static void write_native(rws_writer* w, SEXP x)
 {
@@ -528,6 +562,65 @@ static void write_native(rws_writer* w, SEXP x)
   }
 
   UNPROTECT(3);
+}
+
+/* ---- the native encoding ---- */
+
+typedef struct header_capture {
+  unsigned char bytes[18 + RWS_ENCODING_MAX];
+  size_t size;
+} header_capture;
+
+static void capture_bytes(R_outpstream_t stream, void* data, int n)
+{
+  header_capture* capture = stream->data;
+
+  size_t room = sizeof(capture->bytes) - capture->size;
+  size_t take = (size_t) n < room ? (size_t) n : room;
+  memcpy(capture->bytes + capture->size, data, take);
+  capture->size += take;
+}
+
+static void capture_char(R_outpstream_t stream, int c)
+{
+  unsigned char byte = (unsigned char) c;
+  capture_bytes(stream, &byte, 1);
+}
+
+/*
+ * R has the name, and only tells its own serialization: the header of a
+ * serialized object ends with it. So an object is serialized, and the name
+ * read from its header, which is two bytes for the format and then four
+ * integers: three versions and the length of the name.
+ */
+void rws_native_encoding(char* name, size_t size)
+{
+  header_capture capture = { { 0 }, 0 };
+
+  struct R_outpstream_st stream;
+  R_InitOutPStream(
+    &stream,
+    (R_pstream_data_t) &capture,
+    R_pstream_binary_format,
+    3,
+    capture_char,
+    capture_bytes,
+    NULL,
+    R_NilValue
+  );
+  R_Serialize(R_NilValue, &stream);
+
+  name[0] = '\0';
+  if (capture.size < 18 || capture.bytes[0] != 'B')
+    return;
+
+  int length;
+  memcpy(&length, capture.bytes + 14, sizeof(length));
+  if (length <= 0 || (size_t) length >= size || 18 + (size_t) length > capture.size)
+    return;
+
+  memcpy(name, capture.bytes + 18, (size_t) length);
+  name[length] = '\0';
 }
 
 /* ---- items ---- */
@@ -669,16 +762,17 @@ static void write_item(rws_writer* w, SEXP x, bool force_shared)
     break;
   case RWS_LGL:
   case RWS_INT:
-    write_atomic(w, x, tag, sizeof(int));
+    write_atomic(w, x, tag, sizeof(int), sizeof(int));
     break;
   case RWS_REAL:
-    write_atomic(w, x, tag, sizeof(double));
+    write_atomic(w, x, tag, sizeof(double), sizeof(double));
     break;
   case RWS_CPLX:
-    write_atomic(w, x, tag, sizeof(Rcomplex));
+    /* a complex number is two doubles */
+    write_atomic(w, x, tag, sizeof(Rcomplex), sizeof(double));
     break;
   case RWS_RAW:
-    write_atomic(w, x, tag, 1);
+    write_atomic(w, x, tag, 1, 1);
     break;
   case RWS_STR:
     write_character(w, x, tag);
@@ -730,16 +824,34 @@ static void write_item(rws_writer* w, SEXP x, bool force_shared)
 
 /* ---- entry points ---- */
 
-void rws_write_header(rws_writer* w, uint8_t content)
+void rws_write_header(rws_writer* w, uint8_t content, bool compress)
 {
-  uint8_t header[RWS_MAGIC_SIZE + 5];
+  uint8_t header[RWS_HEADER_SIZE];
   memcpy(header, RWS_MAGIC, RWS_MAGIC_SIZE);
   header[RWS_MAGIC_SIZE] = content;
 
   uint32_t version = RWS_FORMAT_VERSION;
   memcpy(header + RWS_MAGIC_SIZE + 1, &version, sizeof(version));
 
+  char encoding[RWS_ENCODING_MAX + 1];
+  rws_native_encoding(encoding, sizeof(encoding));
+  size_t encoding_size = strlen(encoding);
+
+  uint8_t flags = 0;
+  if (compress)
+    flags |= RWS_HEADER_BLOCKS;
+  if (encoding_size > 0)
+    flags |= RWS_HEADER_ENCODING;
+  header[RWS_MAGIC_SIZE + 5] = flags;
+
   rws_put_bytes(w, header, sizeof(header));
+  if (encoding_size > 0) {
+    rws_put_u8(w, (uint8_t) encoding_size);
+    rws_put_bytes(w, encoding, encoding_size);
+  }
+
+  if (compress)
+    rws_writer_start_blocks(w);
 }
 
 void rws_write_object(rws_writer* w, SEXP object)

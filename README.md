@@ -28,6 +28,9 @@ x <- rws_read("object.rws")
 
 bytes <- rws_serialize(x)              # to and from a raw vector
 x <- rws_unserialize(bytes)
+
+rws_save("workspace.rws", compress = TRUE)   # smaller, and slower
+rws_load("workspace.rws")                    # reads either kind
 ```
 
 ## Use from C
@@ -35,8 +38,12 @@ x <- rws_unserialize(bytes)
 ```c
 #include <rws.h>
 
-rws_save(R_GlobalEnv, "workspace.rws");
+rws_save(R_GlobalEnv, "workspace.rws", NULL);
 SEXP names = rws_load("workspace.rws", R_GlobalEnv);
+
+rws_options options = { 0 };
+options.compress = 1;
+rws_save(R_GlobalEnv, "workspace.rws", &options);
 ```
 
 `inst/include/rws.h` documents the whole interface. Every function signals
@@ -65,7 +72,43 @@ cmake --build build
 ctest --test-dir build
 ```
 
-## What is saved, and how it differs from save() and load()
+## What is saved
+
+An object that has been written and read back is the object that R's own
+`serialize()` and `unserialize()` would have given, with one difference:
+what was one object reachable in several ways is one object still. In
+particular:
+
+- Strings keep their bytes and their encoding marks. A string with no mark
+  is in the encoding of the session that wrote it; a session with another
+  encoding converts it when reading, as R does.
+
+- Attributes keep their order.
+
+- Compiled code is kept, for functions and for the promises of a call's
+  arguments, and so is what R's JIT compiler has decided about a function.
+
+- Environments keep their layout: whether they have a hash table, how large
+  it is, and the order of their bindings, which is the order that `names()`
+  and `as.list()` give them in.
+
+- In the saved frame of a function call, `missing()` still says which
+  arguments were not given.
+
+- A vector that R knows to be sorted, or to have no missing values, is
+  still known to be.
+
+- Namespaces, attached packages and the global, base and empty environments
+  are saved by name. A namespace that cannot be loaded when reading is
+  replaced by the global environment, with R's warning.
+
+- External pointers come back as null pointers and weak references come
+  back empty.
+
+R's API does not reach all of this, so some of it is done through R's
+internals; see Compatibility.
+
+## How it differs from save() and load()
 
 - All bindings are saved, including those whose names start with a dot.
 
@@ -77,14 +120,69 @@ ctest --test-dir build
   environment that is loaded into. A workspace saved from the global
   environment and loaded into another environment is self-contained there.
 
-- Namespaces, attached packages and the global, base and empty environments
-  are saved by name, as R does.
+- `rws_load()` returns the names of what it loaded in the order `load()`
+  does for a workspace saved whole: sorted.
 
-- Compiled code is not saved. A function comes back uncompiled, and R's JIT
-  compiles it again when it is used.
+## Compression
 
-- External pointers come back as null pointers and weak references come
-  back empty, as with R's serialization.
+Output is not compressed unless asked for, with `compress = TRUE` from R or
+`rws_options` from C. Reading needs no option.
+
+Compression is done by [LZ4](https://lz4.org), whose sources are bundled in
+`src/lz4`, so nothing has to be installed for it. LZ4 is built so that none
+of its symbols are visible outside rws, and a program that links its own
+copy of LZ4 can link rws as well.
+
+LZ4 is fast, and finds only repeated runs of bytes, so a numeric vector
+gets some help before LZ4 sees it. Each 256 KiB of one is written in
+whichever of these ways comes out smallest:
+
+- Packed. Integers, logical values and factor codes are stored as their
+  distance from the smallest of them, in as many bits as the largest
+  distance takes, with one value set aside for `NA`. That is one bit for
+  each element of a logical vector with no missing values, and four for a
+  factor with 12 levels. Doubles are packed in the same way when they are
+  whole numbers, or whole numbers divided by a power of ten: dates, times,
+  counts, and numbers rounded to a few decimal places. The packed bits are
+  then compressed too, if that helps.
+
+- Shuffled. The first byte of every element, then the second byte of every
+  element, and so on, and then compressed. This does best on sorted values
+  and on long runs.
+
+- As it is, if neither makes it smaller.
+
+A vector is read back bit for bit however it was written. Doubles are only
+packed where dividing by the power of ten gives the very same number, and a
+block's negative zeros, infinities and `NaN`s, missing values among them,
+are kept on the side.
+
+How much is saved depends entirely on the data. As a guide, on one machine
+and with vectors of ten million elements:
+
+| Data | Size, compared to uncompressed |
+|---|---|
+| Doubles that are all zero | under 0.1% |
+| Logical values | 3%, or 6% with missing values |
+| Sorted integer keys | 8% |
+| Factor codes with 12 levels | 13% |
+| Doubles holding whole numbers below 1000 | 16% |
+| Doubles rounded to two decimal places | 22% |
+| A data frame of six mixed columns | 24% |
+| Doubles from `runif()` | 60% |
+| Strings, one million distinct among ten million | 85% |
+| Random bytes | 100% |
+
+At worst, compressing adds a few bytes for each vector and for every
+256 KiB.
+
+Without compression, the data of a vector goes from memory to the file, and
+back, untouched. With it, each vector is compressed as it is written and
+decoded straight into the new vector as it is read. Saving the data frame
+above took about two and a half times as long compressed, and loading it
+about a quarter longer; `saveRDS()` with its default gzip compression took
+57 times longer to save it and 14 times longer to load it, for a file a
+third larger.
 
 ## Compatibility
 
@@ -95,20 +193,39 @@ and newer versions no longer declare. The file format does not depend on
 the version of R, so a file written under one version can be read under
 another.
 
+Some of what R's serialization keeps is out of reach of R's API: the flag
+behind `missing()`, the flags of the JIT compiler, the compiled code of a
+promise, and the size and count of an environment's hash table. For those,
+entry points that R exports but does not document are used: `LEVELS`,
+`SETLEVELS`, `HASHTAB`, `SET_HASHTAB`, `PRCODE`, `PRENV`, `PRVALUE`,
+`R_tryWrap` and `R_findVarLocInFrame`, along with the base function
+`..getNamespace()`. They are all declared and called in `src/rws-compat.h`
+(and one place in `src/rws-read.c` for the last), so that a version of R
+that takes one away fails there, when the package is built or loaded.
+`R CMD check` reports them as non-API calls.
+
 ## Limitations
 
 - Little-endian platforms only.
 
-- No compression.
+- Compression is single-threaded, and LZ4 is the only method.
 
-- Promises that are not bound to a variable, `...` lists, builtins and
-  ALTREP vectors other than R's attribute wrappers have no faithful
-  representation in terms of R's API, so R's own serialization is embedded
-  for them. Environments inside such an object are still shared with the
-  rest of the file, but vectors inside it are not. A compact sequence such
-  as `1:n` stays compact.
+- Promises that are not bound to a variable, `...` lists, compiled code,
+  builtins and ALTREP vectors other than R's attribute wrappers are written
+  with R's own serialization, embedded in the file. Environments inside
+  such an object are still shared with the rest of the file, but vectors
+  inside it are not: the expression that a function was compiled from is
+  one object in R's memory with the body of an uncompiled copy of the
+  function, and two after reading. A compact sequence such as `1:n` stays
+  compact.
 
-- A sorted vector keeps its data but not the note that it is sorted.
+- R's attribute wrappers stay wrappers, so that a vector and a copy of it
+  with other attributes still share their data; R's serialization writes a
+  wrapper that knows nothing about its vector as a plain vector.
+
+- An environment whose hash table has a single chain, or is larger than
+  both a million chains and the file, is given a table of the size R
+  would choose for its bindings.
 
 - Malformed input in rws's own format is reported as an error. Embedded R
   serialization is only as robust against corrupt input as R's
@@ -116,8 +233,11 @@ another.
 
 ## Format
 
-A file is a 13-byte header, a stream of items, and an end marker. Each
-item starts with a tag byte holding its kind and three flags (has
+A file is a 14-byte header, the name of the writing session's native
+encoding, a stream of items, and an end marker. In a
+compressed file, the stream and the end marker are cut into blocks of at
+most 256 KiB, each of which says how it was packed and compressed, if it
+was. Each item starts with a tag byte holding its kind and three flags (has
 attributes, is S4, is shared). A shared item takes the next object id, and
 later occurrences are references to that id; only objects that R's reference
 counts show to be reachable more than once take an id, so unshared data

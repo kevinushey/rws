@@ -71,13 +71,16 @@ test_that("copies of a closure share their formals and body", {
   g <- f
   environment(g) <- new.env(parent = globalenv())
 
+  # giving a closure another environment takes its compiled code away,
+  # and giving it an attribute does not
   compiled <- compiler::cmpfun(f)
-  compiled2 <- compiled
-  environment(compiled2) <- new.env(parent = globalenv())
+  compiled2 <- structure(compiled, note = "a copy")
 
   out <- roundtrip(list(f, g, compiled, compiled2))
   expect_true(same_object(body(out[[1]]), body(out[[2]])))
   expect_true(same_object(formals(out[[1]]), formals(out[[2]])))
+  expect_true(is_compiled(out[[3]]))
+  expect_true(is_compiled(out[[4]]))
   expect_true(same_object(body(out[[3]]), body(out[[4]])))
   expect_identical(out[[4]](1), 2)
 })

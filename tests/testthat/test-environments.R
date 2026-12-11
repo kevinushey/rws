@@ -122,6 +122,91 @@ test_that("missing arguments stay missing", {
   expect_identical(out$y, 1)
 })
 
+test_that("arguments left to their defaults are still missing, and keep their value and expression", {
+  f <- global_fn(function(x = 1 + 2, y = stop("forced"), z) {
+    force(x)
+    environment()
+  })
+
+  for (compress in c(FALSE, TRUE)) {
+    out <- rws_unserialize(rws_serialize(f(), compress = compress))
+    expect_true(eval(quote(missing(x)), out))
+    expect_true(eval(quote(missing(y)), out))
+    expect_true(eval(quote(missing(z)), out))
+
+    expect_identical(out$x, 3)
+    expect_identical(eval(quote(substitute(x)), out), quote(1 + 2))
+    expect_identical(eval(quote(substitute(y)), out), quote(stop("forced")))
+    expect_error(out$y, "forced")
+  }
+
+  out <- roundtrip(f(x = 5, y = 6))
+  expect_false(eval(quote(missing(x)), out))
+  expect_false(eval(quote(missing(y)), out))
+  expect_true(eval(quote(missing(z)), out))
+
+  # an assignment makes an argument no longer missing
+  g <- global_fn(function(x = 1) {
+    x <- 2
+    environment()
+  })
+  expect_false(eval(quote(missing(x)), roundtrip(g())))
+})
+
+test_that("environments keep their layout", {
+  grown <- new.env(parent = emptyenv())
+  for (i in 1:1000)
+    assign(paste0("v", i), i, grown)
+
+  emptied <- new.env(parent = emptyenv())
+  for (i in 1:1000)
+    assign(paste0("v", i), i, emptied)
+  rm(list = paste0("v", 1:990), envir = emptied)
+
+  small <- new.env(parent = emptyenv(), size = 5L)
+  for (i in 1:4)
+    assign(paste0("v", i), i, small)
+
+  empty <- new.env(parent = emptyenv())
+  large <- new.env(parent = emptyenv(), size = 1000L)
+  plain <- list2env(stats::setNames(as.list(1:50), paste0("v", 1:50)), hash = FALSE, parent = emptyenv())
+  frame <- global_call(
+    global_fn(function(a, b = 2, ...) {
+      z <- 1
+      environment()
+    }),
+    1,
+    k = 3
+  )
+
+  for (e in list(grown, emptied, small, empty, large, plain, frame)) {
+    out <- roundtrip(e)
+    expected <- unserialize(serialize(e, NULL))
+
+    # the order of the bindings, and what R goes by to decide whether to
+    # make a hash table larger
+    expect_identical(names(out), names(e))
+    expect_identical(as.list(out, all.names = TRUE), as.list(e, all.names = TRUE))
+    expect_identical(env.profile(out), env.profile(expected))
+    expect_serialized_alike(out, e)
+  }
+})
+
+test_that("an environment that was read can be added to", {
+  e <- new.env(parent = emptyenv(), size = 5L)
+  for (i in 1:4)
+    assign(paste0("v", i), i, e)
+
+  out <- roundtrip(e)
+  for (i in 5:500)
+    assign(paste0("v", i), i, out)
+
+  expect_identical(sort(names(out)), sort(paste0("v", 1:500)))
+  expect_identical(out$v3, 3L)
+  expect_identical(out$v500, 500L)
+  expect_gt(env.profile(out)$size, 400)
+})
+
 test_that("dots round-trip", {
   f <- global_fn(function(...) environment())
 

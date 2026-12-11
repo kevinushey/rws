@@ -5,7 +5,7 @@
 \alias{rws_load}
 \title{Save and load a workspace}
 \usage{
-rws_save(file, envir = globalenv())
+rws_save(file, envir = globalenv(), compress = FALSE)
 
 rws_load(file, envir = globalenv())
 }
@@ -13,6 +13,9 @@ rws_load(file, envir = globalenv())
 \item{file}{The path of the file to write or read.}
 
 \item{envir}{The environment to save, or to load into.}
+
+\item{compress}{Whether to compress the output. See the section on
+compression.}
 }
 \value{
 \code{rws_save()} returns \code{NULL}, invisibly. \code{rws_load()} returns the
@@ -26,6 +29,9 @@ names of the bindings it created, invisibly.
 Objects that are reachable in more than one way -- a vector bound to two
 names, a column common to two data frames, a function body used by many
 closures -- are written once, and are shared again after loading.
+Apart from that, an object that is read back is what R's own
+\code{\link[=serialize]{serialize()}} and \code{\link[=unserialize]{unserialize()}} would have given: compiled code, the
+order of attributes and the layout of environments are all kept.
 
 Unlike \code{\link[=save]{save()}}, promises are not forced and active bindings are not
 evaluated: both are saved as they are, as are locked bindings.
@@ -36,6 +42,23 @@ the environment that was loaded into.
 
 A failed save leaves any existing file at \code{file} untouched.
 }
+\section{Compression}{
+
+With \code{compress = TRUE} the output is compressed with LZ4. Numeric vectors
+are first packed into as few bits for each element as their range of
+values needs, or have their bytes rearranged so that LZ4 finds more to
+remove, whichever comes out smaller. How much smaller the output gets
+depends entirely on the data: logical vectors, factors, small integers,
+dates and numbers rounded to a few decimal places shrink several times
+over, and doubles with no pattern to them by a tenth or so. Whatever is
+done to a vector, it is read back bit for bit. Writing and reading both
+take longer than without compression, where vectors move between memory
+and the file untouched.
+
+Compressed input is recognized when it is read, so \code{rws_load()},
+\code{rws_read()} and \code{rws_unserialize()} take no such argument.
+}
+
 \examples{
 workspace <- new.env()
 workspace$x <- runif(10)

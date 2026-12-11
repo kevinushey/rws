@@ -1,0 +1,362 @@
+test_that("objects round-trip when compressed", {
+  expect_compressed_roundtrip(NULL)
+  expect_compressed_roundtrip(c(TRUE, FALSE, NA))
+  expect_compressed_roundtrip(c(1L, NA, -5L))
+  expect_compressed_roundtrip(c(1.5, NA, NaN, Inf, -Inf, 0))
+  expect_compressed_roundtrip(complex(real = 1:3, imaginary = c(NA, 0, -1)))
+  expect_compressed_roundtrip(as.raw(0:255))
+  expect_compressed_roundtrip(c("a", NA, "", "a"))
+  expect_compressed_roundtrip(list(1, "a", NULL, list(TRUE, list())))
+  expect_compressed_roundtrip(quote(f(x, y = 1)))
+  expect_compressed_roundtrip(sourceless_fn())
+  expect_compressed_roundtrip(mtcars)
+  expect_compressed_roundtrip(iris)
+  expect_compressed_roundtrip(1:10)
+  expect_compressed_roundtrip(sum)
+})
+
+test_that("vectors of any length round-trip when compressed", {
+  # around the size at which a payload gets blocks of its own, and around
+  # one block and several
+  sizes <- c(4096, 2^18, 3 * 2^18)
+
+  for (size in sizes) {
+    for (offset in c(-1, 0, 1, 7)) {
+      n <- size / 8 + offset
+      expect_compressed_roundtrip(seq_len(n) / 7)
+
+      n <- size / 4 + offset
+      expect_compressed_roundtrip(seq_len(n) %% 100L)
+      expect_compressed_roundtrip(seq_len(n) %% 3L == 0L)
+
+      n <- size / 16 + offset
+      expect_compressed_roundtrip(complex(real = seq_len(n), imaginary = -seq_len(n) / 3))
+
+      n <- size + offset
+      expect_compressed_roundtrip(as.raw(seq_len(n) %% 251L))
+    }
+  }
+})
+
+test_that("data that does not compress round-trips", {
+  expect_compressed_roundtrip(random_raw(4095))
+  expect_compressed_roundtrip(random_raw(2^18))
+  expect_compressed_roundtrip(random_raw(1e6))
+  expect_compressed_roundtrip(runif(1e5))
+  expect_compressed_roundtrip(list(runif(600), random_raw(5000), runif(3)))
+})
+
+test_that("long strings round-trip when compressed", {
+  expect_compressed_roundtrip(strrep("ab", 5e5))
+  expect_compressed_roundtrip(c(strrep("a", 2^18), strrep("b", 2^18 + 1), "c"))
+  expect_compressed_roundtrip(rawToChar(as.raw(sample(97:122, 6e5, replace = TRUE))))
+})
+
+test_that("compression makes compressible data smaller", {
+  expect_lt(compression_ratio(integer(1e5)), 0.001)
+  expect_lt(compression_ratio(numeric(1e5)), 0.001)
+  expect_lt(compression_ratio(runif(1e5)), 1)
+  expect_lt(compression_ratio(rep(c("alpha", "beta", "gamma"), 1e4)), 0.1)
+  expect_lt(compression_ratio(lapply(1:2000, function(i) c(i, i + 1))), 0.5)
+})
+
+test_that("values from a narrow range are packed into bits", {
+  n <- 2e5
+
+  # one bit for each element, two if there are missing values
+  expect_lt(compression_ratio(sample(c(TRUE, FALSE), n, replace = TRUE)), 1.01 / 32)
+  expect_lt(compression_ratio(sample(c(TRUE, FALSE, NA), n, replace = TRUE)), 1.01 * 2 / 32)
+
+  # four bits for 12 levels, and for 15 levels and NA
+  expect_lt(compression_ratio(sample.int(12L, n, replace = TRUE)), 1.01 * 4 / 32)
+  expect_lt(compression_ratio(sample(c(1:15, NA), n, replace = TRUE)), 1.01 * 4 / 32)
+  expect_gt(compression_ratio(sample(c(1:16, NA), n, replace = TRUE)), 4 / 32)
+
+  # the range matters, and not how far it is from zero
+  expect_lt(compression_ratio(sample(1990:2025, n, replace = TRUE)), 1.01 * 6 / 32)
+  expect_lt(compression_ratio(-sample(10^9 + 0:3, n, replace = TRUE)), 1.01 * 2 / 32)
+})
+
+test_that("doubles that are whole numbers or short decimals are packed", {
+  n <- 2e5
+
+  expect_lt(compression_ratio(as.numeric(sample.int(1000L, n, replace = TRUE))), 1.01 * 10 / 64)
+  expect_lt(compression_ratio(sample(c(0, 1, NA), n, replace = TRUE)), 1.01 * 2 / 64)
+
+  dates <- as.Date("2020-01-01") + sample.int(2000L, n, replace = TRUE)
+  expect_lt(compression_ratio(dates), 1.02 * 11 / 64)
+
+  times <- as.POSIXct("2026-01-01", tz = "UTC") + sample.int(86400L * 30L, n, replace = TRUE)
+  expect_lt(compression_ratio(times), 1.02 * 22 / 64)
+
+  # hundredths between 0 and 163.83 take 14 bits
+  hundredths <- sample.int(16384L, n, replace = TRUE) / 100
+  expect_lt(compression_ratio(hundredths), 1.01 * 14 / 64)
+  expect_lt(compression_ratio(round(runif(n, 0, 5), 1)), 1.01 * 6 / 64)
+  # the two parts of a complex number are packed as one range, here of
+  # tenths from 5 to 80
+  halves <- complex(real = sample.int(8L, n, TRUE), imaginary = sample.int(8L, n, TRUE) / 2)
+  expect_lt(compression_ratio(halves), 1.01 * 7 / 64)
+
+  # nothing to pack
+  expect_gt(compression_ratio(rnorm(n)), 0.9)
+})
+
+test_that("packing does not make sorted values or runs larger", {
+  n <- 2e5
+  sorted <- sort(sample.int(n %/% 10L, n, replace = TRUE))
+  expect_lt(compression_ratio(sorted), 0.1)
+  expect_lt(compression_ratio(as.numeric(sorted)), 0.1)
+
+  runs <- rep(sample.int(1000L, n / 100, replace = TRUE), each = 100)
+  expect_lt(compression_ratio(runs), 0.03)
+  expect_lt(compression_ratio(rep(c(TRUE, FALSE, NA), each = 1000, length.out = n)), 0.005)
+})
+
+test_that("packed integers and logical values round-trip", {
+  n <- 5000
+  max <- .Machine$integer.max
+
+  expect_compressed_roundtrip(rep(NA, n))
+  expect_compressed_roundtrip(rep(NA_integer_, n))
+  expect_compressed_roundtrip(rep(TRUE, n))
+  expect_compressed_roundtrip(rep(-7L, n))
+  expect_compressed_roundtrip(rep(max, n))
+  expect_compressed_roundtrip(rep(-max, n))
+  expect_compressed_roundtrip(rep_len(c(TRUE, NA), n))
+  expect_compressed_roundtrip(rep_len(c(NA, 5L), n))
+  expect_compressed_roundtrip(rep_len(c(max, -max), n))
+  expect_compressed_roundtrip(rep_len(c(max, -max, NA), n))
+  expect_compressed_roundtrip(rep_len(c(max, 0L, NA), n))
+  expect_compressed_roundtrip(rep_len(c(-max, 0L, NA), n))
+  expect_compressed_roundtrip(rep_len(c(-max, -max + 1L), n))
+  expect_compressed_roundtrip(rep_len(c(max - 1L, max, NA), n))
+
+  # every number of bits, with and without a missing value
+  for (bits in 1:31) {
+    top <- if (bits == 31) max else bitwShiftL(1L, bits) - 1L
+    x <- c(0L, top, sample.int(top, n, replace = TRUE))
+    expect_compressed_roundtrip(x)
+    expect_compressed_roundtrip(x - top %/% 2L)
+    expect_compressed_roundtrip(c(x, NA))
+    expect_compressed_roundtrip(c(NA, x[-1]))
+  }
+
+  # blocks that each have a range of their own
+  x <- c(sample.int(3L, 70000, TRUE), sample.int(10^6, 70000, TRUE), rep(NA, 70000), -sample.int(50L, 70001, TRUE))
+  expect_compressed_roundtrip(x)
+  expect_compressed_roundtrip(factor(sample(letters, 1e5, replace = TRUE)))
+})
+
+test_that("packed doubles round-trip bit for bit", {
+  n <- 5000
+  quiet_na <- NA_real_ + 1
+  specials <- list(NA_real_, quiet_na, NaN, -NaN, Inf, -Inf, -0, pi, .Machine$double.xmin, 5e-324)
+
+  expect_compressed_roundtrip(rep(NA_real_, n))
+  expect_compressed_roundtrip(rep(-0, n))
+  expect_compressed_roundtrip(rep(1e300, n))
+  expect_compressed_roundtrip(rep(0.1 + 0.2, n))
+
+  bases <- list(
+    as.numeric(sample.int(100L, n, replace = TRUE)),
+    sample.int(1000L, n, replace = TRUE) / 100,
+    round(rnorm(n, 0, 1000), 3),
+    round(rnorm(n), 9),
+    sample(c(1, 0.5, 0.25, 0.125, 0.0625), n, replace = TRUE),
+    2^53 - sample.int(1000L, n, replace = TRUE),
+    -2^53 + sample.int(1000L, n, replace = TRUE),
+    2^53 + 2 * sample.int(1000L, n, replace = TRUE),
+    2^31 * sample.int(1000L, n, replace = TRUE),
+    sample(c(0, 4294967294, 4294967295, 4294967296), n, replace = TRUE),
+    (2^53 - 1) / 10 - sample.int(100L, n, replace = TRUE) / 10
+  )
+
+  for (base in bases) {
+    expect_compressed_roundtrip(base)
+
+    # with one, two, three and four kinds of element kept as they are
+    for (k in 1:4) {
+      x <- base
+      for (special in sample(specials, k))
+        x[sample.int(n, 20)] <- special
+      expect_compressed_roundtrip(x)
+    }
+  }
+
+  # elements that need more decimal places than those before them
+  expect_compressed_roundtrip(c(rep(1, n), 0.5, rep(2, n), 0.25, 0.123456789))
+  expect_compressed_roundtrip(c(9e15, rep(1, n), 0.5))
+  expect_compressed_roundtrip(c(4e6, rep(1, n), 0.001, 0.0001))
+
+  expect_compressed_roundtrip(as.Date("2020-01-01") + sample.int(2000L, 1e5, replace = TRUE))
+  expect_compressed_roundtrip(complex(real = sample.int(8L, n, TRUE), imaginary = c(NA, sample.int(8L, n - 1, TRUE) / 2)))
+  expect_compressed_roundtrip(c(round(rnorm(70000), 2), rnorm(70000), rep(NA_real_, 70000), seq_len(70001)))
+})
+
+test_that("data that does not compress is stored as it is", {
+  x <- random_raw(1e6)
+  plain <- rws_serialize(x)
+  compressed <- rws_serialize(x, compress = TRUE)
+
+  # a few bytes for each block that holds it
+  expect_lt(length(compressed), length(plain) + 50)
+})
+
+test_that("sharing is preserved when compressed", {
+  x <- runif(1000)
+  names <- c("a", "b")
+  l <- list(x, structure(list(1, 2), names = names, payload = x), structure(list(3, 4), names = names))
+
+  out <- rws_unserialize(rws_serialize(l, compress = TRUE))
+  expect_identical(out, l)
+  expect_true(same_object(out[[1]], attr(out[[2]], "payload")))
+  expect_true(same_object(names(out[[2]]), names(out[[3]])))
+})
+
+test_that("a compressed workspace round-trips through a file", {
+  workspace <- new.env(parent = globalenv())
+  workspace$x <- sample.int(10L, 5e5, replace = TRUE)
+  workspace$y <- workspace$x
+  workspace$z <- runif(2e5)
+  workspace$noise <- random_raw(7e5)
+  workspace$text <- strrep("abc", 2e5)
+  workspace$.hidden <- "a"
+  workspace$f <- function() length(x)
+  environment(workspace$f) <- workspace
+
+  plain <- tempfile(fileext = ".rws")
+  compressed <- tempfile(fileext = ".rws")
+  on.exit(unlink(c(plain, compressed)))
+  rws_save(plain, workspace)
+  expect_invisible(rws_save(compressed, workspace, compress = TRUE))
+  expect_lt(file.size(compressed), 0.8 * file.size(plain))
+
+  target <- new.env(parent = globalenv())
+  names <- rws_load(compressed, target)
+  expect_setequal(names, ls(workspace, all.names = TRUE))
+  for (name in c("x", "z", "noise", "text", ".hidden"))
+    expect_identical(target[[name]], workspace[[name]])
+
+  expect_true(same_object(target$x, target$y))
+  expect_true(same_object(environment(target$f), target))
+})
+
+test_that("a compressed object round-trips through a file", {
+  x <- list(
+    seq_len(3e5) %% 50L,
+    random_raw(3e5),
+    runif(1e5),
+    letters,
+    strrep("xyz", 1e5),
+    seq_len(2e5) / 3
+  )
+
+  file <- tempfile(fileext = ".rws")
+  on.exit(unlink(file))
+  expect_invisible(rws_write(x, file, compress = TRUE))
+  expect_identical(rws_read(file), x)
+  expect_identical(readBin(file, "raw", file.size(file)), rws_serialize(x, compress = TRUE))
+})
+
+test_that("'compress' is checked", {
+  file <- tempfile()
+  expect_error(rws_serialize(1, compress = NA), "TRUE or FALSE")
+  expect_error(rws_serialize(1, compress = "lz4"), "TRUE or FALSE")
+  expect_error(rws_serialize(1, compress = c(TRUE, FALSE)), "TRUE or FALSE")
+  expect_error(rws_write(1, file, compress = 1), "TRUE or FALSE")
+  expect_error(rws_save(file, new.env(), compress = NULL), "TRUE or FALSE")
+  expect_false(file.exists(file))
+})
+
+test_that("truncated compressed input is an error", {
+  e <- new.env(parent = emptyenv())
+  e$x <- c(a = 1)
+  decimals <- c(NA, -0, round(seq_len(600) / 7, 2))
+  x <- list(rep(1:4, 300), "a", quote(f(x)), e, sourceless_fn(), runif(600), decimals, sum)
+
+  bytes <- rws_serialize(x, compress = TRUE)
+  for (n in seq_len(length(bytes) - 1L))
+    expect_error(rws_unserialize(bytes[seq_len(n)]), "rws: |unserialize|ReadItem|read")
+
+  expect_error(rws_unserialize(c(bytes, as.raw(0))), NA)
+})
+
+test_that("corrupt compressed input does not crash", {
+  # As in the test for input that is not compressed, nothing here is stored
+  # with R's own serialization.
+  e <- new.env(parent = emptyenv())
+  e$x <- c(a = 1)
+  decimals <- c(NA, -0, round(seq_len(600) / 7, 2))
+  x <- list(rep(c(1:4, NA), 300), c("a", "b", "a"), quote(f(x, y = 1)), e, sourceless_fn(), numeric(600), decimals, runif(600))
+
+  bytes <- rws_serialize(x, compress = TRUE)
+  for (i in seq_along(bytes)) {
+    for (value in as.raw(c(0, 1, 127, 128, 255))) {
+      corrupt <- bytes
+      corrupt[[i]] <- value
+      suppressMessages(suppressWarnings(try(rws_unserialize(corrupt), silent = TRUE)))
+    }
+  }
+
+  succeed()
+})
+
+test_that("a block cannot claim to be larger than a block", {
+  header <- file_header(rws_serialize(numeric(1e5), compress = TRUE))
+
+  # a decoded size of 2^18 + 1, stored
+  oversized <- c(header, as.raw(c(0x81, 0x80, 0x10, 0x00)), raw(2^18 + 1))
+  expect_error(rws_unserialize(oversized), "invalid block size")
+
+  empty <- c(header, as.raw(c(0x00, 0x00)))
+  expect_error(rws_unserialize(empty), "invalid block size")
+
+  unknown <- c(header, as.raw(c(0x01, 0x0f, 0x00)))
+  expect_error(rws_unserialize(unknown), "unknown compression method")
+})
+
+test_that("blocks with a filter that makes no sense are rejected", {
+  header <- file_header(rws_serialize(1, compress = TRUE))
+  block <- function(...) c(header, as.raw(c(...)), raw(16))
+
+  # each block claims to decode to 8 bytes; the method byte has the filter
+  # in its high four bits
+  expect_error(rws_unserialize(block(0x08, 0x50)), "unknown block filter")
+  expect_error(rws_unserialize(block(0x08, 0xf1, 0x04)), "unknown block filter")
+
+  # shuffled, but not compressed
+  expect_error(rws_unserialize(block(0x08, 0x10)), "invalid block")
+  expect_error(rws_unserialize(block(0x08, 0x20)), "invalid block")
+
+  # not a whole number of elements
+  expect_error(rws_unserialize(block(0x06, 0x30, 0x01, 0x00)), "invalid block")
+  expect_error(rws_unserialize(block(0x0c, 0x40, 0x01, 0x00, 0x00)), "invalid block")
+
+  # integers packed with 33 bits each, and with two special elements
+  expect_error(rws_unserialize(block(0x08, 0x30, 0x21, 0x00)), "invalid packing")
+  expect_error(rws_unserialize(block(0x08, 0x30, 0x81, 0x00)), "invalid packing")
+
+  # doubles packed with 33 bits each, and divided by 10^10
+  expect_error(rws_unserialize(block(0x08, 0x40, 0x21, 0x00, 0x00)), "invalid packing")
+  expect_error(rws_unserialize(block(0x08, 0x40, 0x01, 0x0a, 0x00)), "invalid packing")
+
+  # packed bits that claim to have been compressed from nothing
+  expect_error(rws_unserialize(block(0x08, 0x31, 0x00, 0x00, 0x01)), "invalid block size")
+})
+
+test_that("input written before compression existed is still read", {
+  x <- list(a = 1:10, b = "text", c = runif(1000))
+  bytes <- rws_serialize(x)
+
+  # version 1 had no flag byte after the version, and no encoding after that
+  expect_identical(bytes[10:13], as.raw(c(2, 0, 0, 0)))
+  version1 <- c(bytes[1:9], as.raw(c(1, 0, 0, 0)), bytes[-seq_along(file_header(bytes))])
+  expect_identical(rws_unserialize(version1), x)
+})
+
+test_that("header flags that are not known are rejected", {
+  bytes <- rws_serialize(1)
+  bytes[[14]] <- as.raw(0x80)
+  expect_error(rws_unserialize(bytes), "does not know")
+})

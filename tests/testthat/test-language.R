@@ -33,6 +33,49 @@ test_that("long pairlists do not recurse", {
   expect_roundtrip(x)
 })
 
+test_that("pairlist tags that are not symbols round-trip", {
+  # the hash chains of utils::hashtab() have the keys as their tags
+  h <- utils::hashtab()
+  utils::sethash(h, "key", 1)
+  utils::sethash(h, c(1, 2), "value")
+
+  for (compress in c(FALSE, TRUE)) {
+    out <- rws_unserialize(rws_serialize(h, compress = compress))
+    expect_identical(serialize(out, NULL), serialize(h, NULL))
+    expect_identical(utils::numhash(out), 2L)
+    expect_identical(utils::gethash(out, "key"), 1)
+    expect_identical(utils::gethash(out, c(1, 2)), "value")
+  }
+})
+
+test_that("closures nested through many environments can be read back", {
+  # R's protection stack has room for 50000 entries, and a reader that
+  # used several of them for each level could not read what was written
+  depth <- 10000
+  f <- NULL
+  for (i in seq_len(depth)) {
+    e <- new.env(parent = emptyenv())
+    e$inner <- f
+    f <- as.function(alist(NULL), envir = e)
+  }
+
+  # writing recurses as well, and a build with large stack frames, such as
+  # one with sanitizers, runs out of C stack before it gets this deep
+  bytes <- tryCatch(rws_serialize(f), error = function(e) e)
+  if (inherits(bytes, "error")) {
+    expect_match(conditionMessage(bytes), "C stack")
+    skip("the C stack is too small to write the input of this test")
+  }
+
+  out <- rws_unserialize(bytes)
+  levels <- 0
+  while (is.function(out)) {
+    out <- environment(out)$inner
+    levels <- levels + 1
+  }
+  expect_identical(levels, depth)
+})
+
 test_that("closures round-trip", {
   f <- global_fn(function(x, y = 2, ...) {
     z <- x + y
@@ -68,11 +111,80 @@ test_that("compiled closures round-trip", {
   expect_identical(g(10), 55)
 })
 
+test_that("compiled code is kept", {
+  f <- compiler::cmpfun(global_fn(function(x) x + 1))
+  expect_true(is_compiled(f))
+
+  g <- roundtrip(f)
+  expect_true(is_compiled(g))
+  expect_identical(g(1), 2)
+  expect_serialized_alike(g, f)
+
+  # the code of the promise for 'v * 2' is compiled along with 'outer'
+  inner <- global_fn(function(arg) environment())
+  outer <- compiler::cmpfun(as.function(c(alist(v = ), list(as.call(list(inner, quote(v * 2))))), envir = globalenv()))
+  frame <- global_call(outer, 3)
+  out <- roundtrip(frame)
+  expect_serialized_alike(out, frame)
+  expect_identical(out$arg, 6)
+})
+
+test_that("what R's JIT compiler has decided about a closure is kept", {
+  level <- compiler::enableJIT(3)
+  on.exit(compiler::enableJIT(level))
+
+  # the JIT compiler leaves a function that calls browser() alone, and
+  # notes that on the function so as not to look at it again
+  f <- sourceless_fn()
+  body(f) <- quote({
+    if (x < 0)
+      browser()
+    x + 1
+  })
+  for (i in 1:5)
+    f(1)
+
+  g <- roundtrip(f)
+  expect_false(is_compiled(g))
+  expect_serialized_alike(g, f)
+  expect_false(identical(serialize(f, NULL), serialize(sourceless_fn(), NULL)))
+})
+
 test_that("primitives round-trip", {
   expect_roundtrip(sum)
   expect_roundtrip(`if`)
   expect_roundtrip(`[`)
   expect_roundtrip(list(sum, `+`, sum))
+})
+
+test_that("a namespace that cannot be loaded is replaced by the global environment", {
+  # as R's unserialize() does, which only warns if it is told to or knows
+  # which variable it is reading
+  report <- Sys.getenv("_R_NO_REPORT_MISSING_NAMESPACES_", NA)
+  on.exit(if (is.na(report)) Sys.unsetenv("_R_NO_REPORT_MISSING_NAMESPACES_") else Sys.setenv("_R_NO_REPORT_MISSING_NAMESPACES_" = report))
+
+  rename <- function(bytes) {
+    at <- grepRaw("tools", bytes, fixed = TRUE)
+    bytes[at:(at + 4)] <- charToRaw("t00ls")
+    bytes
+  }
+
+  Sys.setenv("_R_NO_REPORT_MISSING_NAMESPACES_" = "true")
+  bytes <- rename(rws_serialize(list(asNamespace("tools"), 1)))
+  expect_silent(out <- rws_unserialize(bytes))
+  expect_identical(out, list(globalenv(), 1))
+
+  Sys.unsetenv("_R_NO_REPORT_MISSING_NAMESPACES_")
+  workspace <- new.env()
+  workspace$tool <- tools::file_ext
+  file <- tempfile()
+  on.exit(unlink(file), add = TRUE)
+  rws_save(file, envir = workspace)
+  writeBin(rename(readBin(file, "raw", file.size(file))), file)
+
+  into <- new.env()
+  expect_warning(rws_load(file, into), "t00ls.*not available.*tool")
+  expect_identical(environment(into$tool), globalenv())
 })
 
 test_that("functions from packages keep their namespace", {

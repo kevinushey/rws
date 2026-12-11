@@ -25,6 +25,13 @@ global_fn <- function(fn) {
   fn
 }
 
+# Call 'fn' from the global environment. The promises for its arguments
+# then refer to that, and not to the environment of the test, which would
+# be serialized along with a frame of the call and changes as the test runs.
+global_call <- function(fn, ...) {
+  eval(as.call(list(fn, ...)), globalenv())
+}
+
 # A pairlist cell built directly, for shapes R code cannot otherwise produce.
 cons <- function(car, cdr, call = FALSE) {
   .Call(rws:::r_rws_cons, car, cdr, call)
@@ -41,4 +48,55 @@ environment(capture) <- globalenv()
 # file a function was defined in, which makes its serialization large.
 sourceless_fn <- function() {
   as.function(alist(x = , x + 1), envir = globalenv())
+}
+
+# Compares bit for bit: unlike expect_identical(), this tells 0 from -0, and
+# one NA or NaN from another.
+expect_compressed_roundtrip <- function(x) {
+  out <- rws_unserialize(rws_serialize(x, compress = TRUE))
+  expect_true(identical(out, x, num.eq = FALSE, single.NA = FALSE))
+}
+
+compression_ratio <- function(x) {
+  length(rws_serialize(x, compress = TRUE)) / length(rws_serialize(x))
+}
+
+# The header of a serialized object: 14 bytes, and the name of the native
+# encoding with a byte for its length if the flag byte says it is there.
+file_header <- function(bytes) {
+  size <- 14L
+  if (bitwAnd(as.integer(bytes[[14]]), 2L) != 0L)
+    size <- 15L + as.integer(bytes[[15]])
+
+  bytes[seq_len(size)]
+}
+
+# Whether the body of a closure is bytecode.
+is_compiled <- function(fn) {
+  typeof(.Internal(bodyCode(fn))) == "bytecode"
+}
+
+# What R's own serialization makes of an object says everything about it
+# that R keeps, down to the order of its attributes, and nothing about what
+# it shares with other objects.
+expect_serialized_alike <- function(x, y) {
+  # not expect_identical(), which would print megabytes of bytes that differ
+  expect_true(identical(serialize(x, NULL), serialize(y, NULL)))
+}
+
+# Switch the session to a Latin-1 locale, under whichever name this
+# platform has for one. Returns whether that worked.
+set_latin1_locale <- function() {
+  for (name in c("en_US.ISO8859-1", "en_US.ISO-8859-1", "en_US.iso88591", "English_United States.1252")) {
+    suppressWarnings(Sys.setlocale("LC_CTYPE", name))
+    if (isTRUE(l10n_info()[["Latin-1"]]))
+      return(TRUE)
+  }
+
+  FALSE
+}
+
+# Bytes that no compressor can make smaller.
+random_raw <- function(n) {
+  as.raw(sample.int(256L, n, replace = TRUE) - 1L)
 }

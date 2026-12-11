@@ -14,9 +14,19 @@ static const char* as_path(SEXP path)
   return Rf_translateChar(STRING_ELT(path, 0));
 }
 
-static SEXP r_rws_save(SEXP env, SEXP path)
+static rws_options as_options(SEXP compress)
 {
-  rws_save(env, as_path(path));
+  if (TYPEOF(compress) != LGLSXP || XLENGTH(compress) != 1 || LOGICAL(compress)[0] == NA_LOGICAL)
+    Rf_error("'compress' must be TRUE or FALSE");
+
+  rws_options options = { LOGICAL(compress)[0] };
+  return options;
+}
+
+static SEXP r_rws_save(SEXP env, SEXP path, SEXP compress)
+{
+  rws_options options = as_options(compress);
+  rws_save(env, as_path(path), &options);
   return R_NilValue;
 }
 
@@ -25,9 +35,10 @@ static SEXP r_rws_load(SEXP path, SEXP env)
   return rws_load(as_path(path), env);
 }
 
-static SEXP r_rws_write(SEXP object, SEXP path)
+static SEXP r_rws_write(SEXP object, SEXP path, SEXP compress)
 {
-  rws_write(object, as_path(path));
+  rws_options options = as_options(compress);
+  rws_write(object, as_path(path), &options);
   return R_NilValue;
 }
 
@@ -36,9 +47,10 @@ static SEXP r_rws_read(SEXP path)
   return rws_read(as_path(path));
 }
 
-static SEXP r_rws_serialize(SEXP object)
+static SEXP r_rws_serialize(SEXP object, SEXP compress)
 {
-  return rws_serialize(object);
+  rws_options options = as_options(compress);
+  return rws_serialize(object, &options);
 }
 
 static SEXP r_rws_unserialize(SEXP bytes)
@@ -99,11 +111,11 @@ static SEXP r_rws_bare_object(void)
 }
 
 static const R_CallMethodDef call_methods[] = {
-  { "r_rws_save", (DL_FUNC) &r_rws_save, 2 },
+  { "r_rws_save", (DL_FUNC) &r_rws_save, 3 },
   { "r_rws_load", (DL_FUNC) &r_rws_load, 2 },
-  { "r_rws_write", (DL_FUNC) &r_rws_write, 2 },
+  { "r_rws_write", (DL_FUNC) &r_rws_write, 3 },
   { "r_rws_read", (DL_FUNC) &r_rws_read, 1 },
-  { "r_rws_serialize", (DL_FUNC) &r_rws_serialize, 1 },
+  { "r_rws_serialize", (DL_FUNC) &r_rws_serialize, 2 },
   { "r_rws_unserialize", (DL_FUNC) &r_rws_unserialize, 1 },
   { "r_rws_same_object", (DL_FUNC) &r_rws_same_object, 2 },
   { "r_rws_maybe_shared", (DL_FUNC) &r_rws_maybe_shared, 1 },

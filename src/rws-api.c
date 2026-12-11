@@ -16,6 +16,7 @@ typedef struct write_call {
   SEXP target;      /* environment or object */
   const char* path; /* NULL to write to memory */
   uint8_t content;
+  bool compress;
   SEXP result;
 } write_call;
 
@@ -29,10 +30,10 @@ static SEXP write_body(void* data)
   else
     rws_writer_open_memory(w);
 
-  rws_write_header(w, call->content);
+  rws_write_header(w, call->content, call->compress);
   if (call->content == RWS_CONTENT_WORKSPACE) {
     w->root_env = call->target;
-    rws_write_bindings(w, call->target);
+    rws_write_workspace(w, call->target);
   } else {
     rws_write_object(w, call->target);
   }
@@ -52,13 +53,14 @@ static void write_cleanup(void* data, Rboolean jump)
   rws_writer_close(&call->writer);
 }
 
-static SEXP write_to(SEXP target, const char* path, uint8_t content)
+static SEXP write_to(SEXP target, const char* path, uint8_t content, const rws_options* options)
 {
   write_call call;
   memset(&call, 0, sizeof(call));
   call.target = target;
   call.path = path;
   call.content = content;
+  call.compress = options != NULL && options->compress != 0;
   call.result = R_NilValue;
 
   /* nothing allocates between the work storing its result and this
@@ -86,9 +88,10 @@ static SEXP read_body(void* data)
   else
     rws_reader_open_memory(r, call->data, call->size);
 
-  r->tables = PROTECT(Rf_allocVector(VECSXP, 2));
+  r->tables = PROTECT(Rf_allocVector(VECSXP, 3));
   SET_VECTOR_ELT(r->tables, 0, r->objects = Rf_allocVector(VECSXP, 64));
   SET_VECTOR_ELT(r->tables, 1, r->strings = Rf_allocVector(STRSXP, 64));
+  SET_VECTOR_ELT(r->tables, 2, r->roots = Rf_allocVector(VECSXP, 64));
 
   uint8_t expected = call->env != NULL ? RWS_CONTENT_WORKSPACE : RWS_CONTENT_OBJECT;
   uint8_t content = rws_read_header(r);
@@ -141,10 +144,10 @@ static void check_env(SEXP env)
     Rf_error("rws: expected an environment, not an object of type '%s'", Rf_type2char(TYPEOF(env)));
 }
 
-void rws_save(SEXP env, const char* path)
+void rws_save(SEXP env, const char* path, const rws_options* options)
 {
   check_env(env);
-  write_to(env, path, RWS_CONTENT_WORKSPACE);
+  write_to(env, path, RWS_CONTENT_WORKSPACE, options);
 }
 
 SEXP rws_load(const char* path, SEXP env)
@@ -153,9 +156,9 @@ SEXP rws_load(const char* path, SEXP env)
   return read_from(env, path, NULL, 0);
 }
 
-void rws_write(SEXP object, const char* path)
+void rws_write(SEXP object, const char* path, const rws_options* options)
 {
-  write_to(object, path, RWS_CONTENT_OBJECT);
+  write_to(object, path, RWS_CONTENT_OBJECT, options);
 }
 
 SEXP rws_read(const char* path)
@@ -163,9 +166,9 @@ SEXP rws_read(const char* path)
   return read_from(NULL, path, NULL, 0);
 }
 
-SEXP rws_serialize(SEXP object)
+SEXP rws_serialize(SEXP object, const rws_options* options)
 {
-  return write_to(object, NULL, RWS_CONTENT_OBJECT);
+  return write_to(object, NULL, RWS_CONTENT_OBJECT, options);
 }
 
 SEXP rws_unserialize(const void* data, size_t size)

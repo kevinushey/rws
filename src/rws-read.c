@@ -1,3 +1,4 @@
+#include <errno.h>
 #include <limits.h>
 #include <stdlib.h>
 
@@ -7,9 +8,49 @@
 
 static SEXP read_item(rws_reader* r);
 
+/* ---- roots ---- */
+
+/*
+ * An object that has to stay alive while other items are read is kept in
+ * a list of the reader's own, and not on R's protection stack. That stack
+ * has a fixed size, which a few thousand objects nested inside one another
+ * would use up; how deep a writer can go is bounded by the C stack, which
+ * is far larger, and what was written has to be readable.
+ *
+ * PROTECT() is still the thing to use for an object that no read_item()
+ * happens under, and costs less.
+ */
+static void keep(rws_reader* r, SEXP x)
+{
+  R_xlen_t capacity = XLENGTH(r->roots);
+  if (r->n_roots == capacity) {
+    PROTECT(x);
+    SEXP roots = PROTECT(Rf_allocVector(VECSXP, capacity * 2));
+    for (R_xlen_t i = 0; i < capacity; i++) {
+      SET_VECTOR_ELT(roots, i, VECTOR_ELT(r->roots, i));
+
+      /* see register_object() for why the old list lets go */
+      SET_VECTOR_ELT(r->roots, i, R_NilValue);
+    }
+
+    SET_VECTOR_ELT(r->tables, 2, roots);
+    r->roots = roots;
+    UNPROTECT(2);
+  }
+
+  SET_VECTOR_ELT(r->roots, r->n_roots++, x);
+}
+
+/* Let go of the last 'n' objects kept. */
+static void release(rws_reader* r, int n)
+{
+  for (int i = 0; i < n; i++)
+    SET_VECTOR_ELT(r->roots, --r->n_roots, R_NilValue);
+}
+
 /* ---- ids ---- */
 
-/* 'x' must be protected: growing the table allocates. */
+/* 'x' must be protected or kept: growing the table allocates. */
 static void register_object(rws_reader* r, SEXP x)
 {
   R_xlen_t capacity = XLENGTH(r->objects);
@@ -59,6 +100,112 @@ static bool read_postorder_marker(rws_reader* r, uint8_t tag, SEXP* defined)
 
 /* ---- strings ---- */
 
+static bool is_ascii(const char* data, size_t n)
+{
+  size_t i = 0;
+
+  for (; i + 8 <= n; i += 8) {
+    uint64_t word;
+    memcpy(&word, data + i, 8);
+    if (word & UINT64_C(0x8080808080808080))
+      return false;
+  }
+
+  for (; i < n; i++) {
+    if ((unsigned char) data[i] & 0x80)
+      return false;
+  }
+
+  return true;
+}
+
+static void* open_converter(rws_reader* r, const char* to)
+{
+  /* as R does it: what is called Latin-1 is Windows-1252 more often than not */
+  void* converter = (void*) -1;
+  if (strcmp(r->encoding, "ISO-8859-1") == 0)
+    converter = Riconv_open(to, "CP1252");
+  if (converter == (void*) -1)
+    converter = Riconv_open(to, r->encoding);
+
+  if (converter == (void*) -1)
+    Rf_warning("rws: unsupported conversion from '%s' to '%s'", r->encoding, to);
+
+  return converter;
+}
+
+/* The string that 'data' converts to, or NULL if it does not convert. */
+static SEXP convert_string(rws_reader* r, void* converter, const char* data, size_t n, cetype_t mark)
+{
+  size_t capacity = n + 16;
+
+  for (;;) {
+    if (r->translated_capacity < capacity) {
+      char* translated = realloc(r->translated, capacity);
+      if (translated == NULL)
+        Rf_error("rws: cannot allocate memory");
+
+      r->translated = translated;
+      r->translated_capacity = capacity;
+    }
+
+    const char* in = data;
+    size_t in_left = n;
+    char* out = r->translated;
+    size_t out_left = capacity;
+
+    /* the first call puts the converter back in its initial state */
+    Riconv(converter, NULL, NULL, &out, &out_left);
+    if (Riconv(converter, &in, &in_left, &out, &out_left) != (size_t) -1) {
+      size_t size = capacity - out_left;
+      return size <= INT_MAX ? Rf_mkCharLenCE(r->translated, (int) size, mark) : NULL;
+    }
+
+    if (errno != E2BIG)
+      return NULL;
+    capacity *= 2;
+  }
+}
+
+/*
+ * A string in the native encoding of the session that wrote it, read in a
+ * session whose native encoding is another one. What R's unserialize()
+ * does is done here: the string is converted to this session's encoding,
+ * or to UTF-8 if it has characters that encoding lacks, and is left as it
+ * is if that fails too.
+ */
+static SEXP read_native_string(rws_reader* r, const char* data, size_t n)
+{
+  if (r->to_native == NULL)
+    r->to_native = open_converter(r, "");
+
+  if (r->to_native != (void*) -1) {
+    SEXP string = convert_string(r, r->to_native, data, n, r->native_mark);
+    if (string != NULL)
+      return string;
+  }
+
+  /* this session's encoding is UTF-8, so there is nothing else to try */
+  if (r->native_mark == CE_UTF8 && r->to_native != (void*) -1)
+    r->to_utf8 = (void*) -1;
+  if (r->to_utf8 == NULL)
+    r->to_utf8 = open_converter(r, "UTF-8");
+
+  if (r->to_utf8 != (void*) -1) {
+    SEXP string = convert_string(r, r->to_utf8, data, n, CE_UTF8);
+    if (string != NULL)
+      return string;
+  }
+
+  Rf_warning(
+    "rws: input string '%.*s' cannot be translated to UTF-8, is it valid in '%s'?",
+    (int) n,
+    data,
+    r->encoding
+  );
+  return Rf_mkCharLenCE(data, (int) n, CE_NATIVE);
+}
+
 static SEXP read_string(rws_reader* r)
 {
   uint64_t value = rws_get_varint(r);
@@ -95,7 +242,13 @@ static SEXP read_string(rws_reader* r)
   }
 
   const char* data = rws_get_span(r, (size_t) n);
-  SEXP string = PROTECT(Rf_mkCharLenCE(data, (int) n, encoding));
+
+  SEXP string;
+  if (r->translate && encoding == CE_NATIVE && !is_ascii(data, (size_t) n))
+    string = read_native_string(r, data, (size_t) n);
+  else
+    string = Rf_mkCharLenCE(data, (int) n, encoding);
+  PROTECT(string);
 
   R_xlen_t capacity = XLENGTH(r->strings);
   if (r->n_strings == capacity) {
@@ -144,19 +297,36 @@ static void set_s4(SEXP x, bool s4)
     Rf_error("rws: internal error: object was copied while being read");
 }
 
-/* Give a new object its id and S4 bit. 'x' must be protected. */
+/* Give a new object its S4 bit and its id. 'x' must be protected or kept. */
 static void begin(rws_reader* r, SEXP x, uint8_t tag)
 {
+  /* first, while the object has no more than the one reference that
+     keeping it gives it; see set_s4() */
+  set_s4(x, (tag & RWS_FLAG_S4) != 0);
+
   if (tag & RWS_FLAG_SHARED)
     register_object(r, x);
-
-  set_s4(x, (tag & RWS_FLAG_S4) != 0);
 }
 
 static void finish(rws_reader* r, SEXP x, uint8_t tag)
 {
   if (tag & RWS_FLAG_ATTR)
     read_attributes(r, x);
+}
+
+/*
+ * finish() for an object that nothing was read under so far, and that is
+ * therefore not kept. Most vectors have no attributes, and keeping every
+ * one of them shows in the time it takes to read a list of small vectors.
+ */
+static void finish_leaf(rws_reader* r, SEXP x, uint8_t tag)
+{
+  if ((tag & RWS_FLAG_ATTR) == 0)
+    return;
+
+  keep(r, x);
+  read_attributes(r, x);
+  release(r, 1);
 }
 
 /* ---- vectors ---- */
@@ -189,8 +359,8 @@ static SEXP read_atomic(rws_reader* r, uint8_t tag, SEXPTYPE type, size_t elemen
   if (n > 0)
     rws_get_bytes(r, data, (size_t) n * element_size);
 
-  finish(r, x, tag);
   UNPROTECT(1);
+  finish_leaf(r, x, tag);
   return x;
 }
 
@@ -203,22 +373,23 @@ static SEXP read_character(rws_reader* r, uint8_t tag)
   for (R_xlen_t i = 0; i < n; i++)
     SET_STRING_ELT(x, i, read_string(r));
 
-  finish(r, x, tag);
   UNPROTECT(1);
+  finish_leaf(r, x, tag);
   return x;
 }
 
 static SEXP read_list(rws_reader* r, uint8_t tag, SEXPTYPE type)
 {
   R_xlen_t n = rws_get_count(r, 1);
-  SEXP x = PROTECT(Rf_allocVector(type, n));
+  SEXP x = Rf_allocVector(type, n);
+  keep(r, x);
   begin(r, x, tag);
 
   for (R_xlen_t i = 0; i < n; i++)
     SET_VECTOR_ELT(x, i, read_item(r));
 
   finish(r, x, tag);
-  UNPROTECT(1);
+  release(r, 1);
   return x;
 }
 
@@ -237,9 +408,9 @@ static SEXP read_pairlist(rws_reader* r, uint8_t tag)
   SEXP types = R_NilValue;
   if (shape == RWS_SHAPE_MIXED) {
     types = Rf_allocVector(RAWSXP, n);
+    keep(r, types);
     rws_get_bytes(r, RAW(types), (size_t) n);
   }
-  PROTECT(types);
 
   /* The cells are created up front, last to first, so that the list has
      its id before its elements are read. */
@@ -251,20 +422,25 @@ static SEXP read_pairlist(rws_reader* r, uint8_t tag)
     REPROTECT(x = call ? Rf_lcons(R_NilValue, x) : Rf_cons(R_NilValue, x), index);
   }
 
-  if (tag & RWS_FLAG_SHARED)
-    register_object(r, x);
+  if (types != R_NilValue)
+    release(r, 1);
+  keep(r, x);
+  UNPROTECT(1);
 
   SEXP last = x;
   for (SEXP cell = x; cell != R_NilValue; cell = CDR(cell)) {
     uint8_t flags = rws_get_u8(r);
     set_s4(cell, (flags & RWS_CELL_S4) != 0);
 
-    if (flags & RWS_CELL_TAG) {
-      SEXP name = read_item(r);
-      if (TYPEOF(name) != SYMSXP)
-        rws_corrupt("pairlist tag is not a symbol");
-      SET_TAG(cell, name);
-    }
+    /* after its S4 bit, as in begin(), and ahead of anything in the list
+       that could refer back to it */
+    if (cell == x && (tag & RWS_FLAG_SHARED))
+      register_object(r, x);
+
+    /* a tag is a symbol nearly always, but need not be: the hash tables
+       of utils::hashtab() keep their keys there */
+    if (flags & RWS_CELL_TAG)
+      SET_TAG(cell, read_item(r));
 
     SETCAR(cell, read_item(r));
     if (flags & RWS_CELL_ATTR)
@@ -276,7 +452,7 @@ static SEXP read_pairlist(rws_reader* r, uint8_t tag)
   if (tail != R_NilValue)
     SETCDR(last, tail);
 
-  UNPROTECT(2);
+  release(r, 1);
   return x;
 }
 
@@ -284,9 +460,16 @@ static SEXP read_pairlist(rws_reader* r, uint8_t tag)
 
 static SEXP read_closure(rws_reader* r, uint8_t tag)
 {
-  SEXP formals = PROTECT(read_item(r));
-  SEXP body = PROTECT(read_item(r));
-  SEXP env = PROTECT(read_item(r));
+  uint8_t flags = r->version >= 2 ? rws_get_u8(r) : 0;
+  if (flags & ~(RWS_CLOSURE_NOJIT | RWS_CLOSURE_MAYBEJIT))
+    rws_corrupt("invalid closure flags");
+
+  SEXP formals = read_item(r);
+  keep(r, formals);
+  SEXP body = read_item(r);
+  keep(r, body);
+  SEXP env = read_item(r);
+  keep(r, env);
 
   if (TYPEOF(formals) != LISTSXP && formals != R_NilValue)
     rws_corrupt("invalid closure formals");
@@ -295,33 +478,77 @@ static SEXP read_closure(rws_reader* r, uint8_t tag)
 
   SEXP x;
   if (!read_postorder_marker(r, tag, &x)) {
-    x = PROTECT(rws_new_closure(formals, body, env));
+    x = rws_new_closure(formals, body, env);
+    keep(r, x);
     begin(r, x, tag);
 
+    int jit = 0;
+    if (flags & RWS_CLOSURE_NOJIT)
+      jit |= RWS_LEVELS_NOJIT;
+    if (flags & RWS_CLOSURE_MAYBEJIT)
+      jit |= RWS_LEVELS_MAYBEJIT;
+    if (jit != 0)
+      rws_set_closure_jit(x, jit);
+
     finish(r, x, tag);
-    UNPROTECT(1);
+    release(r, 1);
   }
 
-  UNPROTECT(3);
+  release(r, 3);
   return x;
 }
 
 /* ---- environments ---- */
 
-/* Read 'n' bindings into 'env', and return their names. */
-static SEXP read_bindings(rws_reader* r, SEXP env, R_xlen_t n)
+/* The hash table of an environment that is to come out as it was written; see write_env(). */
+typedef struct hash_layout {
+  uint64_t size;
+  uint64_t chains; /* how many have a binding */
+} hash_layout;
+
+/*
+ * Read 'n' bindings into 'env', and return their names. With a 'layout',
+ * the hash table of 'env' stays at its size, and is left with the count
+ * that R's unserialize() leaves it with, which is the number of its
+ * chains in use: see rws_env_hash_restart().
+ */
+static SEXP read_bindings(rws_reader* r, SEXP env, R_xlen_t n, const hash_layout* layout)
 {
-  SEXP names = PROTECT(Rf_allocVector(STRSXP, n));
+  SEXP names = Rf_allocVector(STRSXP, n);
+  keep(r, names);
+
+  /* bindings added since the table's count was last zero */
+  uint64_t count = 0;
 
   for (R_xlen_t i = 0; i < n; i++) {
     uint8_t flags = rws_get_u8(r);
+    unsigned type = flags & RWS_BINDING_TYPE_MASK;
+    int missing = (flags >> RWS_BINDING_MISSING_SHIFT) & RWS_BINDING_MISSING_MASK;
+    if (flags >> (RWS_BINDING_MISSING_SHIFT + 2))
+      rws_corrupt("invalid binding flags");
+    if (missing != 0 && (type == RWS_BINDING_VALUE || type == RWS_BINDING_ACTIVE))
+      rws_corrupt("invalid binding flags");
 
     SEXP sym = read_item(r);
     if (TYPEOF(sym) != SYMSXP || sym == R_MissingArg)
       rws_corrupt("binding name is not a symbol");
     SET_STRING_ELT(names, i, PRINTNAME(sym));
 
-    switch (flags & RWS_BINDING_TYPE_MASK) {
+    if (env == r->root_env)
+      r->variable = CHAR(PRINTNAME(sym));
+
+    if (layout != NULL) {
+      /* each binding from here on adds one, so the count ends as it should */
+      bool last = (uint64_t) (n - i) == layout->chains;
+      bool full = (double) (count + 1) > (double) layout->size * RWS_HASH_LOAD;
+      if (count > 0 && (last || full)) {
+        rws_env_hash_restart(env);
+        count = 0;
+      }
+      count++;
+    }
+
+    switch (type) {
     case RWS_BINDING_VALUE: {
       SEXP value = PROTECT(read_item(r));
       Rf_defineVar(sym, value, env);
@@ -332,20 +559,24 @@ static SEXP read_bindings(rws_reader* r, SEXP env, R_xlen_t n)
       Rf_defineVar(sym, R_MissingArg, env);
       break;
     case RWS_BINDING_DELAYED: {
-      SEXP expr = PROTECT(read_item(r));
+      SEXP code = read_item(r);
+      keep(r, code);
       SEXP eval_env = PROTECT(read_item(r));
       if (TYPEOF(eval_env) != ENVSXP)
         rws_corrupt("invalid promise environment");
 
-      rws_make_delayed_binding(sym, expr, eval_env, env);
-      UNPROTECT(2);
+      rws_make_delayed_binding(sym, code, eval_env, env);
+      UNPROTECT(1);
+      release(r, 1);
       break;
     }
     case RWS_BINDING_FORCED: {
-      SEXP expr = PROTECT(read_item(r));
+      SEXP code = read_item(r);
+      keep(r, code);
       SEXP value = PROTECT(read_item(r));
-      rws_make_forced_binding(sym, expr, value, env);
-      UNPROTECT(2);
+      rws_make_forced_binding(sym, code, value, env);
+      UNPROTECT(1);
+      release(r, 1);
       break;
     }
     case RWS_BINDING_ACTIVE: {
@@ -365,46 +596,76 @@ static SEXP read_bindings(rws_reader* r, SEXP env, R_xlen_t n)
       rws_corrupt("invalid binding type");
     }
 
+    if (missing != 0)
+      rws_set_binding_missing(sym, env, missing);
     if (flags & RWS_BINDING_LOCKED)
       R_LockBinding(sym, env);
+
+    if (env == r->root_env)
+      r->variable = NULL;
   }
 
-  UNPROTECT(1);
+  release(r, 1);
   return names;
 }
 
 SEXP rws_read_bindings(rws_reader* r, SEXP env)
 {
-  return read_bindings(r, env, rws_get_count(r, 2));
+  return read_bindings(r, env, rws_get_count(r, 2), NULL);
 }
 
 static SEXP read_env(rws_reader* r, uint8_t tag)
 {
-  SEXP parent = PROTECT(read_item(r));
+  SEXP parent = read_item(r);
+  keep(r, parent);
   if (TYPEOF(parent) != ENVSXP)
     rws_corrupt("invalid parent environment");
 
   SEXP x;
   if (read_postorder_marker(r, tag | RWS_FLAG_SHARED, &x)) {
-    UNPROTECT(1);
+    release(r, 1);
     return x;
   }
 
-  uint8_t locked = rws_get_u8(r);
+  uint8_t flags = rws_get_u8(r);
+  if (flags & ~(RWS_ENV_LOCKED | RWS_ENV_HASHED))
+    rws_corrupt("invalid environment flags");
+
+  hash_layout layout = { 0, 0 };
+  if (flags & RWS_ENV_HASHED) {
+    layout.size = rws_get_varint(r);
+    layout.chains = rws_get_varint(r);
+    if (layout.size == 0 || layout.size > INT_MAX || layout.chains > layout.size)
+      rws_corrupt("invalid hash table");
+  }
+
   R_xlen_t n = rws_get_count(r, 2);
 
-  /* R grows an environment's hash table as bindings are added, so sizing
-     it for what is read keeps the many small environments small. */
-  int size = n < INT_MAX / 2 ? (int) n + 1 : INT_MAX / 2;
-  x = PROTECT(R_NewEnv(parent, TRUE, size));
+  /* version 1 did not say, and its reader made a table to fit */
+  bool fitted = r->version < 2;
+  if (fitted)
+    layout.size = n < INT_MAX / 2 ? (uint64_t) n + 1 : INT_MAX / 2;
+
+  /* An environment can have a table far larger than its bindings need,
+     and far larger than the input, if it was made that way or has been
+     emptied. One that corrupt input could ask for at no cost is where
+     the line is drawn: past it, the table is made to fit as well. */
+  uint64_t limit = r->input_size > ((uint64_t) 1 << 20) ? r->input_size : ((uint64_t) 1 << 20);
+  if (layout.size > limit) {
+    layout.size = (uint64_t) n + 1 < limit ? (uint64_t) n + 1 : limit;
+    fitted = true;
+  }
+
+  x = R_NewEnv(parent, layout.size > 0, (int) layout.size);
+  keep(r, x);
   begin(r, x, tag | RWS_FLAG_SHARED);
 
-  read_bindings(r, x, n);
-  if (locked)
+  read_bindings(r, x, n, layout.size > 0 && !fitted ? &layout : NULL);
+  if (flags & RWS_ENV_LOCKED)
     R_LockEnvironment(x, FALSE);
 
   finish(r, x, tag);
-  UNPROTECT(2);
+  release(r, 2);
   return x;
 }
 
@@ -415,12 +676,17 @@ static SEXP read_namespace(rws_reader* r)
   for (R_xlen_t i = 0; i < n; i++)
     SET_STRING_ELT(spec, i, read_string(r));
 
-  SEXP x = PROTECT(R_FindNamespace(spec));
+  /* What R's unserialize() calls, and not R_FindNamespace(): this one
+     gives the global environment for a namespace that cannot be loaded,
+     with a warning if it knows which variable was being read. */
+  SEXP variable = PROTECT(Rf_mkString(r->variable != NULL ? r->variable : "<unknown>"));
+  SEXP call = PROTECT(Rf_lang3(Rf_install("..getNamespace"), spec, variable));
+  SEXP x = PROTECT(Rf_eval(call, R_BaseEnv));
   if (TYPEOF(x) != ENVSXP)
     Rf_error("rws: cannot find a namespace");
 
   register_object(r, x);
-  UNPROTECT(2);
+  UNPROTECT(4);
   return x;
 }
 
@@ -444,40 +710,49 @@ static SEXP read_package_env(rws_reader* r)
 static SEXP read_extptr(rws_reader* r, uint8_t tag)
 {
   /* an address means nothing outside the process that saved it */
-  SEXP x = PROTECT(R_MakeExternalPtr(NULL, R_NilValue, R_NilValue));
+  SEXP x = R_MakeExternalPtr(NULL, R_NilValue, R_NilValue);
+  keep(r, x);
   begin(r, x, tag | RWS_FLAG_SHARED);
 
   R_SetExternalPtrTag(x, read_item(r));
   R_SetExternalPtrProtected(x, read_item(r));
 
   finish(r, x, tag);
-  UNPROTECT(1);
+  release(r, 1);
   return x;
 }
 
 static SEXP read_weakref(rws_reader* r, uint8_t tag)
 {
-  SEXP x = PROTECT(R_MakeWeakRef(R_NilValue, R_NilValue, R_NilValue, FALSE));
+  SEXP x = R_MakeWeakRef(R_NilValue, R_NilValue, R_NilValue, FALSE);
+  keep(r, x);
   begin(r, x, tag | RWS_FLAG_SHARED);
 
   finish(r, x, tag);
-  UNPROTECT(1);
+  release(r, 1);
   return x;
 }
 
 static SEXP read_bare_object(rws_reader* r, uint8_t tag)
 {
-  SEXP x = PROTECT(Rf_allocS4Object());
+  SEXP x = Rf_allocS4Object();
+  keep(r, x);
   begin(r, x, tag);
 
   finish(r, x, tag);
-  UNPROTECT(1);
+  release(r, 1);
   return x;
 }
 
 static SEXP read_wrapper(rws_reader* r, uint8_t tag)
 {
-  SEXP wrapped = PROTECT(read_item(r));
+  uint8_t flags = r->version >= 2 ? rws_get_u8(r) : 0;
+  unsigned sorted = flags & RWS_WRAP_SORTED_MASK;
+  if ((flags & ~(RWS_WRAP_SORTED_MASK | RWS_WRAP_NO_NA)) || sorted > 2 + RWS_WRAP_SORTED_BIAS)
+    rws_corrupt("invalid wrapper flags");
+
+  SEXP wrapped = read_item(r);
+  keep(r, wrapped);
   switch (TYPEOF(wrapped)) {
   case LGLSXP:
   case INTSXP:
@@ -493,14 +768,24 @@ static SEXP read_wrapper(rws_reader* r, uint8_t tag)
 
   SEXP x;
   if (!read_postorder_marker(r, tag, &x)) {
-    x = PROTECT(rws_wrap(wrapped));
+    x = rws_wrap(wrapped);
+    keep(r, x);
     begin(r, x, tag);
 
+    /* a new wrapper has metadata of its own, which says that nothing is known */
+    int* metadata = rws_wrapper_metadata(x);
+    if (metadata != NULL && flags != 0) {
+      if (sorted != 0)
+        metadata[0] = (int) sorted - RWS_WRAP_SORTED_BIAS;
+      if (flags & RWS_WRAP_NO_NA)
+        metadata[1] = 1;
+    }
+
     finish(r, x, tag);
-    UNPROTECT(1);
+    release(r, 1);
   }
 
-  UNPROTECT(1);
+  release(r, 1);
   return x;
 }
 
@@ -550,13 +835,14 @@ static SEXP read_native(rws_reader* r)
   native_input in = { r, 0, R_NilValue };
 
   R_xlen_t n = rws_get_count(r, 1);
-  in.hooks = PROTECT(Rf_allocVector(VECSXP, n));
+  in.hooks = Rf_allocVector(VECSXP, n);
+  keep(r, in.hooks);
   for (R_xlen_t i = 0; i < n; i++)
     SET_VECTOR_ELT(in.hooks, i, read_item(r));
 
   SEXP x;
   if (read_postorder_marker(r, RWS_FLAG_SHARED, &x)) {
-    UNPROTECT(1);
+    release(r, 1);
     return x;
   }
 
@@ -579,7 +865,8 @@ static SEXP read_native(rws_reader* r)
     rws_corrupt("embedded serialization is shorter than its size");
 
   register_object(r, x);
-  UNPROTECT(3);
+  UNPROTECT(2);
+  release(r, 1);
   return x;
 }
 
@@ -672,6 +959,35 @@ static SEXP read_item(rws_reader* r)
 
 /* ---- entry points ---- */
 
+static bool same_name(const char* a, const char* b)
+{
+  for (; *a != '\0' && *b != '\0'; a++, b++) {
+    char x = *a >= 'a' && *a <= 'z' ? (char) (*a - 'a' + 'A') : *a;
+    char y = *b >= 'a' && *b <= 'z' ? (char) (*b - 'a' + 'A') : *b;
+    if (x != y)
+      return false;
+  }
+
+  return *a == *b;
+}
+
+/* Whether native strings need converting, and what mark a converted one gets. */
+static void set_translation(rws_reader* r)
+{
+  char native[RWS_ENCODING_MAX + 1];
+  rws_native_encoding(native, sizeof(native));
+
+  r->translate = native[0] != '\0' && strcmp(native, r->encoding) != 0;
+
+  /* R marks a string that it converts if this session's encoding is one
+     that it has a mark for, and goes by these names to tell */
+  r->native_mark = CE_NATIVE;
+  if (same_name(native, "UTF-8"))
+    r->native_mark = CE_UTF8;
+  else if (same_name(native, "ISO-8859-1") || same_name(native, "ISO8859-1") || same_name(native, "CP1252"))
+    r->native_mark = CE_LATIN1;
+}
+
 uint8_t rws_read_header(rws_reader* r)
 {
   uint8_t header[RWS_MAGIC_SIZE + 5];
@@ -681,13 +997,36 @@ uint8_t rws_read_header(rws_reader* r)
 
   uint32_t version;
   memcpy(&version, header + RWS_MAGIC_SIZE + 1, sizeof(version));
-  if (version != RWS_FORMAT_VERSION) {
+  if (version == 0 || version > RWS_FORMAT_VERSION) {
     Rf_error(
-      "rws: input has format version %u, but this version of rws reads version %u",
+      "rws: input has format version %u, but this version of rws reads versions up to %u",
       (unsigned) version,
       (unsigned) RWS_FORMAT_VERSION
     );
   }
+
+  r->version = version;
+
+  /* version 1 had no flags, and none of what they stand for */
+  uint8_t flags = version >= 2 ? rws_get_u8(r) : 0;
+  if (flags & ~(RWS_HEADER_BLOCKS | RWS_HEADER_ENCODING))
+    Rf_error("rws: input uses features that this version of rws does not know");
+
+  if (flags & RWS_HEADER_ENCODING) {
+    size_t size = rws_get_u8(r);
+    if (size == 0 || size > RWS_ENCODING_MAX)
+      rws_corrupt("invalid encoding name");
+
+    rws_get_bytes(r, r->encoding, size);
+    r->encoding[size] = '\0';
+    if (!is_ascii(r->encoding, size) || strlen(r->encoding) != size)
+      rws_corrupt("invalid encoding name");
+
+    set_translation(r);
+  }
+
+  if (flags & RWS_HEADER_BLOCKS)
+    rws_reader_start_blocks(r);
 
   return header[RWS_MAGIC_SIZE];
 }
