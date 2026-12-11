@@ -71,6 +71,12 @@ file_header <- function(bytes) {
   bytes[seq_len(size)]
 }
 
+# Whether this build packs doubles as whole numbers divided by a power of
+# ten; see RWS_EXACT_DIVISION.
+packs_decimals <- function() {
+  .Call(rws:::r_rws_exact_division)
+}
+
 # Whether the body of a closure is bytecode.
 is_compiled <- function(fn) {
   typeof(.Internal(bodyCode(fn))) == "bytecode"

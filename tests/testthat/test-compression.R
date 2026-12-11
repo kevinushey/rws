@@ -89,6 +89,11 @@ test_that("doubles that are whole numbers or short decimals are packed", {
   times <- as.POSIXct("2026-01-01", tz = "UTC") + sample.int(86400L * 30L, n, replace = TRUE)
   expect_lt(compression_ratio(times), 1.02 * 22 / 64)
 
+  # nothing to pack
+  expect_gt(compression_ratio(rnorm(n)), 0.9)
+
+  skip_if_not(packs_decimals(), "a build that packs decimals")
+
   # hundredths between 0 and 163.83 take 14 bits
   hundredths <- sample.int(16384L, n, replace = TRUE) / 100
   expect_lt(compression_ratio(hundredths), 1.01 * 14 / 64)
@@ -97,9 +102,6 @@ test_that("doubles that are whole numbers or short decimals are packed", {
   # tenths from 5 to 80
   halves <- complex(real = sample.int(8L, n, TRUE), imaginary = sample.int(8L, n, TRUE) / 2)
   expect_lt(compression_ratio(halves), 1.01 * 7 / 64)
-
-  # nothing to pack
-  expect_gt(compression_ratio(rnorm(n)), 0.9)
 })
 
 test_that("packing does not make sorted values or runs larger", {
@@ -381,6 +383,26 @@ test_that("a compressed block has to decode to the size it claims", {
   short <- bytes[-length(bytes)]
   short[[at + 4L]] <- as.raw(as.integer(bytes[[at + 4L]]) - 1L)
   expect_error(rws_unserialize(short), "invalid compressed block")
+})
+
+test_that("doubles packed as decimals are read where division is exact, and refused elsewhere", {
+  plain <- rws_serialize(0.5)
+  tag <- plain[[length(file_header(plain)) + 1L]]
+  header <- file_header(rws_serialize(0.5, compress = TRUE))
+
+  # A block with the tag of a vector of doubles and its length of one,
+  # and at the end a block that ends the stream. Between them the double:
+  # packed with no bits to an element, a power of ten, and a base of 5.
+  items <- c(as.raw(c(0x02, 0x00)), tag, as.raw(0x01))
+  end <- as.raw(c(0x01, 0x00, 0x1f))
+  whole <- c(header, items, as.raw(c(0x08, 0x40, 0x00, 0x00, 0x0a)), end)
+  tenths <- c(header, items, as.raw(c(0x08, 0x40, 0x00, 0x01, 0x0a)), end)
+
+  expect_identical(rws_unserialize(whole), 5)
+  if (packs_decimals())
+    expect_identical(rws_unserialize(tenths), 0.5)
+  else
+    expect_error(rws_unserialize(tenths), "cannot be read exactly")
 })
 
 test_that("a block cannot claim to be larger than a block", {
