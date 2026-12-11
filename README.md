@@ -145,14 +145,16 @@ internals; see Compatibility.
 Output is not compressed unless asked for, with `compress = TRUE` from R or
 `rws_options` from C. Reading needs no option.
 
-Compression is done by [LZ4](https://lz4.org), whose sources are bundled in
-`src/lz4`, so nothing has to be installed for it. LZ4 is built so that none
-of its symbols are visible outside rws, and a program that links its own
-copy of LZ4 can link rws as well.
+Compression is done by [Zstandard](https://facebook.github.io/zstd/), whose
+sources are bundled in `src/zstd`, so nothing has to be installed for it.
+The bundled copy is built with all of its symbols renamed, and a program
+that links its own copy of Zstandard, as R itself may, can link rws as
+well.
 
-LZ4 is fast, and finds only repeated runs of bytes, so a numeric vector
-gets some help before LZ4 sees it. Each 256 KiB of one is written in
-whichever of these ways comes out smallest:
+Zstandard works on bytes: it finds runs of them that repeat, and spends
+fewer bits on the bytes that occur most. The bytes of numbers seldom oblige,
+so a numeric vector gets some help before Zstandard sees it. Each 256 KiB
+of one is written in whichever of these ways comes out smallest:
 
 - Packed. Integers, logical values and factor codes are stored as their
   distance from the smallest of them, in as many bits as the largest
@@ -180,14 +182,14 @@ and with vectors of ten million elements:
 | Data | Size, compared to uncompressed |
 |---|---|
 | Doubles that are all zero | under 0.1% |
-| Logical values | 3%, or 6% with missing values |
-| Sorted integer keys | 8% |
-| Factor codes with 12 levels | 13% |
+| Logical values | 3%, or 5% with missing values |
+| Sorted integer keys | 5% |
+| Factor codes with 12 levels | 11% |
 | Doubles holding whole numbers below 1000 | 16% |
 | Doubles rounded to two decimal places | 22% |
-| A data frame of six mixed columns | 24% |
-| Doubles from `runif()` | 60% |
-| Strings, one million distinct among ten million | 85% |
+| A data frame of six mixed columns | 22% |
+| Doubles from `runif()` | 56% |
+| Strings, one million distinct among ten million | 76% |
 | Random bytes | 100% |
 
 At worst, compressing adds a few bytes for each vector and for every
@@ -196,10 +198,10 @@ At worst, compressing adds a few bytes for each vector and for every
 Without compression, the data of a vector goes from memory to the file, and
 back, untouched. With it, each vector is compressed as it is written and
 decoded straight into the new vector as it is read. Saving the data frame
-above took about two and a half times as long compressed, and loading it
-about a quarter longer; `saveRDS()` with its default gzip compression took
-57 times longer to save it and 14 times longer to load it, for a file a
-third larger.
+above took a little over three times as long compressed, and loading it
+nearly half as long again; `saveRDS()` with its default gzip compression
+took 39 times longer to save it and 15 times longer to load it, for a file
+two fifths larger.
 
 ## Compatibility
 
@@ -225,7 +227,8 @@ that takes one away fails there, when the package is built or loaded.
 
 - Little-endian platforms only.
 
-- Compression is single-threaded, and LZ4 is the only method.
+- Compression is single-threaded, and Zstandard at its level 1 is the only
+  method.
 
 - Promises that are not bound to a variable, `...` lists, compiled code,
   builtins and ALTREP vectors other than R's attribute wrappers are written

@@ -262,7 +262,7 @@ test_that("a compressed object round-trips through a file", {
 test_that("'compress' is checked", {
   file <- tempfile()
   expect_error(rws_serialize(1, compress = NA), "TRUE or FALSE")
-  expect_error(rws_serialize(1, compress = "lz4"), "TRUE or FALSE")
+  expect_error(rws_serialize(1, compress = "zstd"), "TRUE or FALSE")
   expect_error(rws_serialize(1, compress = c(TRUE, FALSE)), "TRUE or FALSE")
   expect_error(rws_write(1, file, compress = 1), "TRUE or FALSE")
   expect_error(rws_save(file, new.env(), compress = NULL), "TRUE or FALSE")

@@ -13,6 +13,7 @@
 
 #include "rws.h"
 #include "rws-compat.h"
+#include "rws-zstd.h"
 
 /* Vector payloads are written as they sit in memory, and read back the same way. */
 #ifdef WORDS_BIGENDIAN
@@ -84,7 +85,7 @@
 #define RWS_ENCODING_MAX 63
 
 #define RWS_CODEC_STORED 0
-#define RWS_CODEC_LZ4 1
+#define RWS_CODEC_ZSTD 1
 #define RWS_CODEC_MASK 0x0f
 
 #define RWS_FILTER_NONE 0
@@ -312,6 +313,7 @@ typedef struct rws_writer {
      rather than written out, or grown, as it is. */
   bool blocks;
   uint8_t* work;    /* a block being filtered and compressed */
+  rws_zstd_encoder* encoder;
   uint32_t* codes;  /* for rws_pack() */
   int64_t* wholes;  /* for rws_pack_plan() */
   uint8_t* output;  /* the blocks written so far, when writing to memory */
@@ -407,6 +409,7 @@ typedef struct rws_reader {
   const uint8_t* raw_end;
   uint8_t* decoded;
   uint8_t* work;    /* a decompressed block with its filter still to undo */
+  rws_zstd_decoder* decoder;
   uint32_t* codes;  /* for rws_unpack() */
 
   /* Each table is an R vector, so that what it holds survives garbage

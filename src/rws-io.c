@@ -10,7 +10,6 @@
 #endif
 
 #include "rws-internal.h"
-#include "rws-lz4.h"
 
 /* ---- platform ---- */
 
@@ -216,14 +215,14 @@ static void write_block(rws_writer* w, const uint8_t* data, size_t n, unsigned w
 {
   /* Each candidate has room for the header in front of it, so that the
      two leave in one write. */
-  size_t bound = rws_lz4_bound(RWS_BLOCK_SIZE);
+  size_t bound = rws_zstd_bound(RWS_BLOCK_SIZE);
   uint8_t* filtered = w->work + BLOCK_HEADER_MAX;
   uint8_t* compressed = filtered + RWS_BLOCK_SIZE + BLOCK_HEADER_MAX;
   uint8_t* recompressed = compressed + bound + BLOCK_HEADER_MAX;
 
   encoding best = { data, n, RWS_CODEC_STORED, RWS_FILTER_NONE };
 
-  encoding shuffled = { compressed, 0, RWS_CODEC_LZ4, RWS_FILTER_NONE };
+  encoding shuffled = { compressed, 0, RWS_CODEC_ZSTD, RWS_FILTER_NONE };
   const uint8_t* source = data;
   if (is_element_width(width)) {
     rws_shuffle(data, filtered, n, width);
@@ -231,7 +230,7 @@ static void write_block(rws_writer* w, const uint8_t* data, size_t n, unsigned w
     shuffled.filter = width == 4 ? RWS_FILTER_SHUFFLE4 : RWS_FILTER_SHUFFLE8;
   }
 
-  shuffled.size = rws_lz4_compress(source, n, compressed, bound);
+  shuffled.size = rws_zstd_compress(w->encoder, source, n, compressed, bound);
   if (shuffled.size != 0 && shuffled.size < best.size)
     best = shuffled;
 
@@ -250,8 +249,8 @@ static void write_block(rws_writer* w, const uint8_t* data, size_t n, unsigned w
       if (packed.size < best.size)
         best = packed;
 
-      encoding repacked = { recompressed, 0, RWS_CODEC_LZ4, packed.filter };
-      repacked.size = rws_lz4_compress(filtered, packed.size, recompressed, bound);
+      encoding repacked = { recompressed, 0, RWS_CODEC_ZSTD, packed.filter };
+      repacked.size = rws_zstd_compress(w->encoder, filtered, packed.size, recompressed, bound);
       if (repacked.size != 0 && repacked.size < best.size)
         best = repacked;
     }
@@ -292,10 +291,11 @@ static void writer_flush(rws_writer* w)
 void rws_writer_start_blocks(rws_writer* w)
 {
   /* see write_block() for what goes where */
-  w->work = malloc(RWS_BLOCK_SIZE + 3 * BLOCK_HEADER_MAX + 2 * rws_lz4_bound(RWS_BLOCK_SIZE));
+  w->work = malloc(RWS_BLOCK_SIZE + 3 * BLOCK_HEADER_MAX + 2 * rws_zstd_bound(RWS_BLOCK_SIZE));
   w->codes = malloc(RWS_BLOCK_SIZE);
   w->wholes = malloc(RWS_BLOCK_SIZE);
-  if (w->work == NULL || w->codes == NULL || w->wholes == NULL)
+  w->encoder = rws_zstd_encoder_create();
+  if (w->work == NULL || w->codes == NULL || w->wholes == NULL || w->encoder == NULL)
     Rf_error("rws: cannot allocate memory");
 
   writer_write(w, w->buffer, w->size);
@@ -397,6 +397,7 @@ void rws_writer_close(rws_writer* w)
   free(w->codes);
   free(w->wholes);
   free(w->output);
+  rws_zstd_encoder_free(w->encoder);
   rws_table_free(&w->table);
   rws_table_free(&w->data_written);
   memset(w, 0, sizeof(*w));
@@ -445,6 +446,7 @@ void rws_reader_close(rws_reader* r)
   free(r->work);
   free(r->codes);
   free(r->translated);
+  rws_zstd_decoder_free(r->decoder);
 
   if (r->to_native != NULL && r->to_native != (void*) -1)
     Riconv_close(r->to_native);
@@ -468,7 +470,8 @@ void rws_reader_start_blocks(rws_reader* r)
   r->decoded = malloc(RWS_BUFFER_SIZE + RWS_BLOCK_SIZE);
   r->work = malloc(RWS_BLOCK_SIZE + RWS_PACK_SLACK);
   r->codes = malloc(RWS_BLOCK_SIZE);
-  if (r->decoded == NULL || r->work == NULL || r->codes == NULL)
+  r->decoder = rws_zstd_decoder_create();
+  if (r->decoded == NULL || r->work == NULL || r->codes == NULL || r->decoder == NULL)
     Rf_error("rws: cannot allocate memory");
 
   /* what was read ahead while reading the header is the start of the first block */
@@ -623,7 +626,7 @@ static void read_block_header(rws_reader* r, block* b)
     if (b->filter == RWS_FILTER_SHUFFLE4 || b->filter == RWS_FILTER_SHUFFLE8)
       rws_corrupt("invalid block");
     break;
-  case RWS_CODEC_LZ4: {
+  case RWS_CODEC_ZSTD: {
     uint64_t stored_size = raw_varint(r);
     if (stored_size == 0 || stored_size >= b->filtered_size)
       rws_corrupt("invalid block size");
@@ -648,7 +651,7 @@ static void read_block_data(rws_reader* r, const block* b, uint8_t* dest)
     /* a stored size is smaller than RWS_BLOCK_SIZE, so the buffer can hold it */
     if (!raw_fill(r, b->stored_size))
       rws_corrupt("unexpected end of input");
-    if (!rws_lz4_decompress(r->raw_cur, b->stored_size, target, b->filtered_size))
+    if (!rws_zstd_decompress(r->decoder, r->raw_cur, b->stored_size, target, b->filtered_size))
       rws_corrupt("invalid compressed block");
 
     r->raw_cur += b->stored_size;

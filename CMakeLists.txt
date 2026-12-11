@@ -16,10 +16,10 @@ add_library(
   src/rws-api.c
   src/rws-filter.c
   src/rws-io.c
-  src/rws-lz4.c
   src/rws-read.c
   src/rws-table.c
   src/rws-write.c
+  src/rws-zstd.c
 )
 add_library(rws::rws ALIAS rws)
 

@@ -35,9 +35,10 @@ extern "C" {
  */
 typedef struct rws_options {
   /*
-   * Nonzero to compress the output with LZ4. The output is smaller, by an
-   * amount that depends entirely on the data, and takes longer to write and
-   * to read. Reading needs no option: compressed input is recognized.
+   * Nonzero to compress the output with Zstandard. The output is smaller,
+   * by an amount that depends entirely on the data, and takes longer to
+   * write and to read. Reading needs no option: compressed input is
+   * recognized.
    */
   int compress;
 } rws_options;

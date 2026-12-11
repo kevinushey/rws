@@ -1,8 +1,8 @@
 /*
  * What is done to the elements of a block before it is compressed, so that
- * there is less to compress or more for LZ4 to find. Elements are read and
- * written with memcpy(), because a block is not always decoded to an address
- * that is aligned for them.
+ * there is less to compress or more for Zstandard to find. Elements are
+ * read and written with memcpy(), because a block is not always decoded to
+ * an address that is aligned for them.
  */
 
 #include <math.h>
@@ -15,7 +15,8 @@
  * Shuffling stores the first byte of every element, then the second byte of
  * every element, and so on. Bytes that vary together, such as the high bytes
  * of small integers or the exponents of doubles, end up side by side, where
- * LZ4, which only finds repeated runs of bytes, can make something of them.
+ * Zstandard, which looks for runs of bytes that repeat and for bytes that
+ * occur more often than others, can make something of them.
  *
  * The loops are written one statement per byte so that compilers turn them
  * into vector code; a loop over the bytes of an element is several times

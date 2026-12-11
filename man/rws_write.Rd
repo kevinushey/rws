@@ -37,10 +37,10 @@ raw vector. Sharing within the object is preserved, as it is for
 }
 \section{Compression}{
 
-With \code{compress = TRUE} the output is compressed with LZ4. Numeric vectors
-are first packed into as few bits for each element as their range of
-values needs, or have their bytes rearranged so that LZ4 finds more to
-remove, whichever comes out smaller. How much smaller the output gets
+With \code{compress = TRUE} the output is compressed with Zstandard. Numeric
+vectors are first packed into as few bits for each element as their range
+of values needs, or have their bytes rearranged so that Zstandard finds more
+to remove, whichever comes out smaller. How much smaller the output gets
 depends entirely on the data: logical vectors, factors, small integers,
 dates and numbers rounded to a few decimal places shrink several times
 over, and doubles with no pattern to them by a tenth or so. Whatever is
