@@ -261,8 +261,13 @@ test_that("a compressed object round-trips through a file", {
   expect_identical(readBin(file, "raw", file.size(file)), rws_serialize(x, compress = TRUE))
 })
 
-test_that("writing a large compressed vector can be stopped", {
-  x <- runif(2e7)
+test_that("a long compressed write or read can be stopped", {
+  # vectors that are each well short of what goes by between two looks
+  # for an interrupt
+  workspace <- new.env(parent = emptyenv())
+  for (i in 1:40)
+    assign(paste0("v", i), runif(5e5), envir = workspace)
+
   file <- tempfile(fileext = ".rws")
   on.exit({
     setTimeLimit()
@@ -275,13 +280,25 @@ test_that("writing a large compressed vector can be stopped", {
   expect_error(
     {
       setTimeLimit(elapsed = 0.02, transient = TRUE)
-      rws_write(x, file, compress = TRUE)
+      rws_save(file, workspace, compress = TRUE)
     },
     "time limit"
   )
   setTimeLimit()
-  expect_false(file.exists(file))
   expect_false(any(grepl(basename(file), list.files(dirname(file)), fixed = TRUE)))
+
+  # and a read that did not look would end with every binding made
+  rws_save(file, workspace, compress = TRUE)
+  target <- new.env(parent = emptyenv())
+  expect_error(
+    {
+      setTimeLimit(elapsed = 0.02, transient = TRUE)
+      rws_load(file, target)
+    },
+    "time limit"
+  )
+  setTimeLimit()
+  expect_lt(length(ls(target)), 40)
 })
 
 test_that("'compress' is checked", {

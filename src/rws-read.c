@@ -208,6 +208,8 @@ static SEXP read_native_string(rws_reader* r, const char* data, size_t n)
 
 static SEXP read_string(rws_reader* r)
 {
+  rws_reader_poll(r);
+
   uint64_t value = rws_get_varint(r);
   if (value == 0)
     return NA_STRING;
@@ -952,6 +954,8 @@ static SEXP read_symbol(rws_reader* r)
 
 static SEXP read_item(rws_reader* r)
 {
+  rws_reader_poll(r);
+
   uint8_t tag = rws_get_u8(r);
 
   switch (tag & RWS_KIND_MASK) {

@@ -231,6 +231,14 @@ static void consider(encoding* best, const encoding* candidate, size_t n, const 
  */
 static void write_block(rws_writer* w, const uint8_t* data, size_t n, unsigned width)
 {
+  /* A writer makes no object of its own that a garbage collection could
+     take, so it can look wherever a block is due. */
+  w->unpolled += n;
+  if (w->unpolled >= RWS_INTERRUPT_BYTES) {
+    w->unpolled = 0;
+    R_CheckUserInterrupt();
+  }
+
   /* Each candidate has room for the header in front of it, so that the
      two leave in one write. */
   size_t bound = rws_zstd_bound(RWS_BLOCK_SIZE);
@@ -348,13 +356,9 @@ void rws_put_payload(rws_writer* w, const void* data, size_t n, unsigned width)
     }
 
     const uint8_t* bytes = data;
-    size_t n_blocks = 0;
     for (size_t offset = 0; offset < n; offset += RWS_BLOCK_SIZE) {
       size_t size = n - offset < RWS_BLOCK_SIZE ? n - offset : RWS_BLOCK_SIZE;
       write_block(w, bytes + offset, size, width);
-
-      if (++n_blocks % RWS_INTERRUPT_BLOCKS == 0)
-        R_CheckUserInterrupt();
     }
     return;
   }
@@ -671,6 +675,8 @@ static void read_block_header(rws_reader* r, block* b)
 /* Decode the data of the block whose header was just read into 'dest'. */
 static void read_block_data(rws_reader* r, const block* b, uint8_t* dest)
 {
+  r->unpolled += b->size;
+
   /* a filter is undone from the work area */
   uint8_t* target = b->filter == RWS_FILTER_NONE ? dest : r->work;
 
@@ -721,8 +727,6 @@ static void fill_from_blocks(rws_reader* r, size_t n)
 /* Read 'n' bytes into 'data', given that nothing decoded is left to take them from. */
 static void read_from_blocks(rws_reader* r, uint8_t* data, size_t n)
 {
-  size_t n_blocks = 0;
-
   while (n > 0) {
     block b;
     read_block_header(r, &b);
@@ -733,8 +737,8 @@ static void read_from_blocks(rws_reader* r, uint8_t* data, size_t n)
       data += b.size;
       n -= b.size;
 
-      if (++n_blocks % RWS_INTERRUPT_BLOCKS == 0)
-        R_CheckUserInterrupt();
+      /* what is read into belongs to a caller, which has it protected */
+      rws_reader_poll(r);
       continue;
     }
 

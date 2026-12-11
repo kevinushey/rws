@@ -210,11 +210,12 @@ enum {
 #define RWS_BLOCK_SIZE RWS_BUFFER_SIZE
 
 /*
- * A vector is this many blocks further along, which is 16 MiB of it,
- * each time a writer or a reader looks for an interrupt. Leaving through
- * one is leaving through an error, as far as cleaning up goes.
+ * A writer or a reader of blocks looks for an interrupt each time this
+ * much has gone through them. Leaving through one is leaving through an
+ * error, as far as cleaning up goes. Looking can also run a garbage
+ * collection, so it is done only where one may happen.
  */
-#define RWS_INTERRUPT_BLOCKS 64
+#define RWS_INTERRUPT_BYTES ((size_t) 16 << 20)
 
 /* A shorter payload is compressed along with whatever surrounds it. */
 #define RWS_FILTER_MIN_SIZE ((size_t) 4096)
@@ -319,6 +320,7 @@ typedef struct rws_writer {
   /* Set by rws_writer_start_blocks(): the buffer is then cut into blocks
      rather than written out, or grown, as it is. */
   bool blocks;
+  size_t unpolled;  /* bytes in blocks since the last look for an interrupt */
   uint8_t* work;    /* a block being filtered and compressed */
   rws_zstd_encoder* encoder;
   uint32_t* codes;  /* for rws_pack() */
@@ -405,6 +407,9 @@ typedef struct rws_reader {
   uint8_t* scratch; /* for spans too large for the buffer */
   size_t scratch_capacity;
 
+  /* Bytes decoded from blocks since the last look for an interrupt. */
+  size_t unpolled;
+
   /* The size of the input as it is stored. */
   uint64_t raw_size;
 
@@ -471,6 +476,20 @@ static inline uint8_t rws_get_u8(rws_reader* r)
     rws_reader_fill(r, 1);
 
   return *r->cur++;
+}
+
+/*
+ * Look for an interrupt if enough has been decoded since the last look.
+ * A caller has every object it holds protected or kept: see
+ * RWS_INTERRUPT_BYTES.
+ */
+static inline void rws_reader_poll(rws_reader* r)
+{
+  if (r->unpolled < RWS_INTERRUPT_BYTES)
+    return;
+
+  r->unpolled = 0;
+  R_CheckUserInterrupt();
 }
 
 static inline uint64_t rws_get_varint(rws_reader* r)
