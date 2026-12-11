@@ -3,6 +3,7 @@
 #include "rws-internal.h"
 
 static void write_item(rws_writer* w, SEXP x, bool force_shared);
+static void write_code(rws_writer* w, SEXP code);
 
 /* ---- ids ---- */
 
@@ -290,7 +291,7 @@ static void write_closure(rws_writer* w, SEXP x, uint8_t tag)
   /* the body of a compiled closure is its bytecode, which is written as
      R's serialization writes it and has the expression inside it */
   write_item(w, rws_closure_formals(x), false);
-  write_item(w, rws_closure_body(x), false);
+  write_code(w, rws_closure_body(x));
   write_item(w, rws_closure_env(x), false);
   if (write_postorder_marker(w, x, tag & RWS_FLAG_SHARED))
     return;
@@ -349,11 +350,11 @@ static void write_bindings(rws_writer* w, SEXP env, SEXP names, bool reverse)
       write_item(w, binding.value, false);
       break;
     case RWS_BINDING_DELAYED:
-      write_item(w, binding.code, false);
+      write_code(w, binding.code);
       write_item(w, binding.env, false);
       break;
     case RWS_BINDING_FORCED:
-      write_item(w, binding.code, false);
+      write_code(w, binding.code);
 
       /* One promise can be bound in several environments, and the
          reference counts that reveal it belong to the promise rather
@@ -554,31 +555,26 @@ static bool is_named_by_r(SEXP env)
 }
 
 typedef struct reference_search {
-  SEXP env;
+  rws_writer* w;
   bool found;
 } reference_search;
 
-static bool refers_to(SEXP x, SEXP env);
+static bool refers_to_root(rws_writer* w, SEXP x);
 
-static SEXP attribute_refers_to(SEXP name, SEXP value, void* data)
+static SEXP attribute_refers_to_root(SEXP name, SEXP value, void* data)
 {
   reference_search* search = data;
-  search->found = search->found || refers_to(value, search->env);
+  search->found = search->found || refers_to_root(search->w, value);
   return NULL;
 }
 
-/*
- * Whether 'x' refers to 'env' other than through another environment,
- * which is as far as R's serialization goes into an object before it asks
- * native_persistent_name().
- */
-static bool refers_to(SEXP x, SEXP env)
+static bool search_for_root(rws_writer* w, SEXP x)
 {
   /* a loop for the cells of a list, of which there can be many */
   for (;;) {
     switch (TYPEOF(x)) {
     case ENVSXP:
-      return x == env;
+      return x == w->root_env;
     case NILSXP:
     case SYMSXP:
     case CHARSXP:
@@ -592,45 +588,97 @@ static bool refers_to(SEXP x, SEXP env)
     }
 
     if (rws_has_attributes(x)) {
-      reference_search search = { env, false };
-      rws_map_attributes(x, attribute_refers_to, &search);
+      reference_search search = { w, false };
+      rws_map_attributes(x, attribute_refers_to_root, &search);
       if (search.found)
         return true;
     }
 
+    SEXP rest;
     switch (TYPEOF(x)) {
     case LISTSXP:
     case LANGSXP:
     case DOTSXP:
-      if (refers_to(CAR(x), env))
+      if (refers_to_root(w, CAR(x)))
         return true;
-      x = CDR(x);
+      rest = CDR(x);
       break;
     case BCODESXP:
-      x = rws_bytecode_constants(x);
+      rest = rws_bytecode_constants(x);
       break;
     case CLOSXP:
-      return rws_closure_env(x) == env
-        || refers_to(rws_closure_formals(x), env)
-        || refers_to(rws_closure_body(x), env);
+      return rws_closure_env(x) == w->root_env
+        || refers_to_root(w, rws_closure_formals(x))
+        || refers_to_root(w, rws_closure_body(x));
     case PROMSXP: {
       rws_binding promise;
       rws_promise_binding(x, &promise);
-      return promise.env == env
-        || refers_to(promise.code, env)
-        || (promise.type == RWS_BINDING_FORCED && refers_to(promise.value, env));
+      return promise.env == w->root_env
+        || refers_to_root(w, promise.code)
+        || (promise.type == RWS_BINDING_FORCED && refers_to_root(w, promise.value));
     }
     case VECSXP:
     case EXPRSXP:
       for (R_xlen_t i = 0; i < XLENGTH(x); i++) {
-        if (refers_to(VECTOR_ELT(x, i), env))
+        if (refers_to_root(w, VECTOR_ELT(x, i)))
           return true;
       }
       return false;
     default:
       return false;
     }
+
+    /* what can be reached another way is searched once */
+    if (MAYBE_SHARED(rest))
+      return refers_to_root(w, rest);
+
+    x = rest;
   }
+}
+
+/*
+ * Whether 'x' refers to the environment being saved other than through
+ * another environment, which is as far as R's serialization goes into an
+ * object before it asks native_persistent_name().
+ *
+ * An object with more than one reference can be reached along more than
+ * one path, and along a great many if what refers to it is like that too.
+ * What was found for it is kept, and holds for as long as the writer does.
+ */
+static bool refers_to_root(rws_writer* w, SEXP x)
+{
+  if (!MAYBE_SHARED(x) || TYPEOF(x) == ENVSXP)
+    return search_for_root(w, x);
+
+  uint32_t known;
+  if (rws_table_get(&w->searched, x, &known))
+    return known != 0;
+
+  bool found = search_for_root(w, x);
+  bool inserted;
+  *rws_table_insert(&w->searched, x, &inserted) = found;
+
+  return found;
+}
+
+/*
+ * The body of a closure or the code of a promise.
+ *
+ * R's serialization would write the environment being saved by its name,
+ * and compiled code would refer to the one of that name wherever it is
+ * loaded. What it was compiled from is written in its place, and R
+ * compiles that again when it is used. Compiled code that is a value has
+ * to stay compiled code, and is left to refer to it.
+ */
+static void write_code(rws_writer* w, SEXP code)
+{
+  bool compiled = TYPEOF(code) == BCODESXP && w->root_env != NULL && is_named_by_r(w->root_env);
+  if (compiled && refers_to_root(w, code)) {
+    write_item(w, R_BytecodeExpr(code), MAYBE_SHARED(code));
+    return;
+  }
+
+  write_item(w, code, false);
 }
 
 /*
@@ -858,16 +906,6 @@ static void write_item(rws_writer* w, SEXP x, bool force_shared)
   case ENVSXP:
     if (write_special_env(w, x))
       return;
-    break;
-  case BCODESXP:
-    /* R's serialization would write the environment being saved by its
-       name, and the code would refer to the one of that name wherever
-       it is loaded. What it was compiled from is written in its place,
-       and R compiles that again when it is used. */
-    if (w->root_env != NULL && is_named_by_r(w->root_env) && refers_to(x, w->root_env)) {
-      write_item(w, R_BytecodeExpr(x), force_shared || MAYBE_SHARED(x));
-      return;
-    }
     break;
   default:
     break;

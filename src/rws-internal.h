@@ -338,6 +338,10 @@ typedef struct rws_writer {
   /* Vectors not written yet whose data has been, as the data of a wrapper
      around them: each is mapped to the id of that wrapper. */
   rws_table data_written;
+
+  /* Objects that have been searched for 'root_env', each mapped to
+     whether it was found; see refers_to_root(). */
+  rws_table searched;
   uint32_t n_strings;
 
   SEXP root_env;    /* written as RWS_ROOT_ENV; NULL when writing an object */

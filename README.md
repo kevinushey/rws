@@ -260,9 +260,11 @@ that takes one away fails there, when the package is built or loaded.
 - R's serialization writes the global environment by name. Where that is
   the environment being saved, a promise in a `...` list that is to be
   evaluated in it is still to be evaluated in the global environment
-  after loading into another one. Compiled code that has a function of
-  the global environment in it, rather than the name of one, is written
-  as the expression it was compiled from, which R compiles again.
+  after loading into another one. So is compiled code that has a
+  function of the global environment in it, rather than the name of
+  one; where it is the body of a function or the code of a promise, it
+  is written as the expression it was compiled from, which R compiles
+  again.
 
 - An environment whose hash table has a single chain, or is larger than
   both a million chains and the file, is given a table of the size R

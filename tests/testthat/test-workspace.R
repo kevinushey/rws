@@ -21,7 +21,7 @@ test_that("a workspace round-trips through a file", {
 test_that("compiled code that refers to the global environment goes where that is loaded", {
   # all of the global environment is saved
   skip_if_not(length(setdiff(ls(globalenv(), all.names = TRUE), ".Random.seed")) == 0L)
-  on.exit(rm(list = c("value", "outer", "plain"), envir = globalenv()))
+  on.exit(rm(list = c("value", "outer", "plain", "code", "nested"), envir = globalenv()))
 
   # a function that is in the code of another, and not there by name
   assign("value", "saved", globalenv())
@@ -32,9 +32,22 @@ test_that("compiled code that refers to the global environment goes where that i
   assign("outer", outer, globalenv())
   assign("plain", plain, globalenv())
 
+  # compiled code that is a value
+  assign("code", compiler::compile(as.call(list(inner))), globalenv())
+
+  # A function with an attribute that has two paths to what is under it,
+  # and that 25 times over: more paths than can be gone along in the
+  # time there is below. R's compiler goes along them all, which is why
+  # there are no more.
+  shared <- list(1)
+  for (i in 1:25)
+    shared <- list(shared, shared)
+  heavy <- structure(inner, shared = shared)
+  assign("nested", compiler::cmpfun(as.function(list(as.call(list(heavy))), envir = globalenv())), globalenv())
+
   file <- tempfile(fileext = ".rws")
   on.exit(unlink(file), add = TRUE)
-  rws_save(file, globalenv())
+  expect_lt(system.time(rws_save(file, globalenv()))[["elapsed"]], 0.2)
 
   target <- new.env(parent = globalenv())
   rws_load(file, target)
@@ -45,6 +58,18 @@ test_that("compiled code that refers to the global environment goes where that i
 
   # code that has only names in it is still compiled
   expect_true(is_compiled(target$plain))
+
+  # and so is code that is a value, which goes on referring to the
+  # global environment
+  expect_identical(typeof(target$code), "bytecode")
+  expect_identical(eval(target$code), "saved")
+  utils::capture.output({
+    loaded <- compiler::disassemble(target$code)
+    saved <- compiler::disassemble(get("code", globalenv()))
+  })
+  expect_identical(loaded, saved)
+
+  expect_identical(target$nested(), "loaded")
 })
 
 test_that("the base environment can be saved", {
