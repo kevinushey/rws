@@ -1,6 +1,6 @@
-#include <R_ext/Utils.h>
-
 #include "rws-internal.h"
+
+#include <R_ext/Utils.h>
 
 /*
  * How many elements ahead of the one being written to prefetch for. From

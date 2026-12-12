@@ -2,9 +2,9 @@
 #include <limits.h>
 #include <stdlib.h>
 
-#include <R_ext/Utils.h>
-
 #include "rws-internal.h"
+
+#include <R_ext/Utils.h>
 
 static SEXP read_item(rws_reader* r);
 

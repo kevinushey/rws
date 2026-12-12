@@ -11,11 +11,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+/* Ahead of R's headers, which MSVC would otherwise not take as C. */
+#include "rws.h"
+
 #include <Rembedded.h>
 #include <Rinternals.h>
 #include <R_ext/Parse.h>
-
-#include "rws.h"
 
 static SEXP evaluate(const char* code, SEXP env)
 {

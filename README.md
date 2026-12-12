@@ -155,6 +155,10 @@ add_subdirectory(rws)
 target_link_libraries(app PRIVATE rws::rws)
 ```
 
+With Microsoft's compiler, C code must include `rws.h` before any of R's
+own headers, which that compiler does not otherwise accept as C. C++ code
+can include them in any order.
+
 The target is static by default and supplies R's headers and shared
 library when available. [FindR.cmake](cmake/FindR.cmake) checks the
 `R_HOME` CMake variable, then the `R_HOME` environment variable, then

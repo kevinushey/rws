@@ -18,6 +18,24 @@
 
 #include <stddef.h>
 
+/*
+ * R's headers are C that Microsoft's compiler does not take, in two
+ * places: Rcomplex is a union with a C99 complex number in it (R 4.3 and
+ * later), and Rboolean an enumeration with a type given for it (R 4.5 and
+ * later). Each has an older form that R still offers, and that is laid
+ * out the same: a structure of two doubles, and an enumeration that is an
+ * int for having none given. A C++ compiler takes R's headers as they are.
+ *
+ * This works only if no header of R's is included before this one.
+ */
+#if defined(_MSC_VER) && !defined(__clang__) && !defined(__cplusplus)
+# ifndef R_LEGACY_RCOMPLEX
+#  define R_LEGACY_RCOMPLEX
+# endif
+# include <Rconfig.h>
+# undef HAVE_ENUM_BASE_TYPE
+#endif
+
 #include <Rinternals.h>
 
 #ifdef __cplusplus
