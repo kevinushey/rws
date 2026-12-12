@@ -430,6 +430,13 @@ test_that("blocks that pack as the one before them did are only packed", {
   expect_identical(payload_blocks(c(sixteen, rep(5L, 6 * block), thirteen))$filter, rep("pack", 8))
   expect_compressed_roundtrip(x)
 
+  # A block that packing wins again is a trial like the first: the tenth
+  # block here follows the ninth.
+  x <- c(rep(sixteen, 9), thirteen)
+  expect_identical(payload_blocks(x)$filter, rep("pack", 10))
+  expect_identical(payload_blocks(thirteen)$filter, "shuffle")
+  expect_compressed_roundtrip(x)
+
   # one vector is no trial for the next
   x <- list(sixteen, thirteen)
   expect_identical(payload_blocks(x)$filter, c("pack", "shuffle"))

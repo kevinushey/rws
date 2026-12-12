@@ -285,12 +285,13 @@ static bool is_constant(const uint8_t* data, size_t n, unsigned width)
  * than packing it, and would mostly lose again.
  */
 typedef struct block_trial {
-  bool packed;        /* packing came out smallest */
-  unsigned codec;     /* what the packed elements were then given to */
-  size_t packed_size; /* of the packed elements, before that */
-  size_t size;        /* of the block as it was written, header and all */
-  size_t probe;       /* see probe_block() */
-  unsigned age;       /* the blocks since, none of them tried every way */
+  const uint8_t* data; /* the block, which is where it was */
+  bool packed;         /* packing came out smallest */
+  unsigned codec;      /* what the packed elements were then given to */
+  size_t packed_size;  /* of the packed elements, before that */
+  size_t size;         /* of the block as it was written, header and all */
+  size_t probe;        /* zero until a block needs it; see probe_block() */
+  unsigned age;        /* the blocks since, none of them tried every way */
 } block_trial;
 
 /* One block in this many is tried every way, however the others did. */
@@ -336,16 +337,23 @@ static size_t probe_block(rws_writer* w, const uint8_t* data, unsigned width)
  * before any of it is packed: its elements take no more bits to speak of,
  * which the plan says, and its start does not compress much better than
  * the start of that one did.
+ *
+ * The block of the trial is probed here, by the first block that gets this
+ * far, and not when it is written: many a vector is a single block, which
+ * nothing follows.
  */
 static bool packs_like_trial(
   rws_writer* w,
-  const block_trial* trial,
+  block_trial* trial,
   const uint8_t* data,
   unsigned width,
   size_t packed_size
 ) {
   if (packed_size > trial_limit(trial->packed_size))
     return false;
+
+  if (trial->probe == 0)
+    trial->probe = probe_block(w, trial->data, width);
 
   return trial_limit(probe_block(w, data, width)) >= trial->probe;
 }
@@ -388,7 +396,7 @@ static encoding encode_block(
   const uint8_t* data,
   size_t n,
   unsigned width,
-  const block_trial* follow,
+  block_trial* follow,
   rws_packing* packing
 ) {
   /* Each candidate has room for the header in front of it, so that the
@@ -455,7 +463,8 @@ static encoding encode_block(
  * way that encode_block() finds.
  *
  * 'trial' is what the full blocks of one payload hand on to each other,
- * all zero ahead of the first, or NULL for any other block. A block is
+ * all zero ahead of the first, or NULL for any other block. The blocks
+ * stay where they are for as long as it is handed on. A block is
  * tried every way, and is then the trial for those after it, unless it
  * follows a trial that packing won. Such a block is only packed, and is
  * tried every way after all if it is not like the block of the trial,
@@ -496,7 +505,7 @@ static void write_block(rws_writer* w, const uint8_t* data, size_t n, unsigned w
     return;
   }
 
-  const block_trial* follow = NULL;
+  block_trial* follow = NULL;
   if (trial != NULL && trial->packed && trial->age + 1 < RWS_TRIAL_INTERVAL)
     follow = trial;
 
@@ -512,11 +521,12 @@ static void write_block(rws_writer* w, const uint8_t* data, size_t n, unsigned w
   if (follow != NULL) {
     trial->age++;
   } else if (trial != NULL) {
+    trial->data = data;
     trial->packed = is_pack_filter(best.filter);
     trial->codec = best.codec;
     trial->packed_size = trial->packed ? rws_packed_size(n / width, packing.bits) : 0;
     trial->size = length + best.size;
-    trial->probe = trial->packed ? probe_block(w, data, width) : 0;
+    trial->probe = 0;
     trial->age = 0;
   }
 
