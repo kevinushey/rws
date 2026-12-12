@@ -20,8 +20,41 @@ Copyright: See the file inst/COPYRIGHTS for the bundled Zstandard library,
 Depends:
     R (>= 3.6.0)
 Suggests:
+    knitr,
+    markdown,
     methods,
     R6
+VignetteBuilder: knitr
+Config/Needs/packages:
+    Biobase,
+    Biostrings,
+    DelayedArray,
+    GenomicRanges,
+    IRanges,
+    S4Vectors,
+    SingleCellExperiment,
+    SummarizedExperiment,
+    bit64,
+    data.table,
+    dplyr,
+    ggplot2,
+    glmnet,
+    igraph,
+    limma,
+    lme4,
+    lubridate,
+    ranger,
+    sf,
+    sp,
+    stars,
+    terra,
+    tibble,
+    vctrs,
+    xml2,
+    xts,
+    zoo,
+    R6,
+    S7
 Encoding: UTF-8
 Roxygen: list(markdown = TRUE)
 Config/roxygen2/version: 8.1.2

@@ -10,3 +10,8 @@
 ^compile_commands\.json$
 ^\.github$
 ^tools$
+^Cargo\.toml$
+^Cargo\.lock$
+^rust$
+^target$
+^tests/suite/test-packages\.R$

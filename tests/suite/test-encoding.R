@@ -47,6 +47,7 @@ test_that("the encoding is the one R goes by when C code changes the locale with
   initial <- Sys.getlocale("LC_CTYPE")
   other <- locale_of_another_encoding()
   skip_if(is.null(other), "no locale with another encoding")
+  skip_if_not(c_locale_is_r_locale(other), "C code of the package does not set the locale that R reads")
 
   on.exit({
     c_setlocale(initial)

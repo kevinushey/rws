@@ -80,6 +80,56 @@ test_that("compiled code that refers to the global environment goes where that i
   expect_identical(target$nested(), "loaded")
 })
 
+test_that("a function in an attribute of an ALTREP vector goes where the global environment is loaded", {
+  # all of the global environment is saved
+  skip_if_not(length(setdiff(ls(globalenv(), all.names = TRUE), ".Random.seed")) == 0L)
+  on.exit(rm(list = c("value", "strings", "nested", "direct"), envir = globalenv()))
+
+  assign("value", "saved", globalenv())
+  getter <- global_fn(function() value)
+
+  # Vectors of strings that R has yet to make, with the function as an
+  # attribute and inside one. They are what R lets have an attribute and
+  # stay as they are: a sequence that it keeps as its ends is copied.
+  strings <- as.character(1:1e5)
+  attr(strings, "get") <- getter
+  nested <- as.character(1:10)
+  attr(nested, "get") <- list(1, list(getter))
+  expect_true(is_altrep(strings))
+  expect_true(is_altrep(nested))
+  assign("strings", strings, globalenv())
+  assign("nested", nested, globalenv())
+  assign("direct", getter, globalenv())
+
+  file <- tempfile(fileext = ".rws")
+  on.exit(unlink(file), add = TRUE)
+  rws_save(file, globalenv(), compress = FALSE)
+
+  # the strings are not in it: they are still to be made
+  expect_lt(file.size(file), 1e5)
+
+  target <- new.env(parent = globalenv())
+  rws_load(file, target)
+  assign("value", "loaded", target)
+
+  expect_identical(target$direct(), "loaded")
+  expect_identical(attr(target$strings, "get")(), "loaded")
+  expect_identical(attr(target$nested, "get")[[2]][[1]](), "loaded")
+  expect_identical(environment(attr(target$strings, "get")), target)
+  expect_identical(environment(attr(target$nested, "get")[[2]][[1]]), target)
+
+  # the function is the one function that it was
+  expect_true(same_object(attr(target$strings, "get"), target$direct))
+  expect_true(same_object(attr(target$nested, "get")[[2]][[1]], target$direct))
+
+  # and the vectors are what they were
+  expect_true(is_altrep(target$strings))
+  expect_true(is_altrep(target$nested))
+  expect_identical(names(attributes(target$strings)), "get")
+  expect_identical(as.vector(target$strings), as.character(1:1e5))
+  expect_identical(as.vector(target$nested), as.character(1:10))
+})
+
 test_that("arguments that are not evaluated are evaluated where they are loaded", {
   # all of the global environment is saved
   skip_if_not(length(setdiff(ls(globalenv(), all.names = TRUE), ".Random.seed")) == 0L)
@@ -178,6 +228,73 @@ test_that("an active binding replaces one that is already there", {
     expect_true(bindingIsActive("active", target))
     expect_identical(target$active, "loaded")
   }
+})
+
+test_that("a binding that is not active replaces an active one that is already there", {
+  # the frame of a call, for an argument that was left out
+  workspace <- global_fn(function(absent) environment())()
+  workspace$value <- 42
+  delayedAssign("delayed", "evaluated later", eval.env = workspace, assign.env = workspace)
+  delayedAssign("forced", "evaluated", eval.env = workspace, assign.env = workspace)
+  force(workspace$forced)
+
+  file <- tempfile(fileext = ".rws")
+  on.exit(unlink(file))
+  rws_save(file, workspace)
+
+  # in a hashed and in an unhashed frame, which R looks up differently
+  for (hash in c(TRUE, FALSE)) {
+    target <- new.env(hash = hash, parent = globalenv())
+    calls <- 0L
+    for (name in c("absent", "delayed", "forced", "value")) {
+      makeActiveBinding(name, function(value) {
+        calls <<- calls + 1L
+        "the old binding"
+      }, target)
+    }
+
+    # the old bindings are not asked to take the values, which they could
+    # as well ignore
+    expect_identical(rws_load(file, target), c("absent", "delayed", "forced", "value"))
+    expect_identical(calls, 0L)
+
+    for (name in c("absent", "delayed", "forced", "value"))
+      expect_false(bindingIsActive(name, target))
+    expect_identical(target$value, 42)
+    expect_true(eval(quote(missing(absent)), target))
+    expect_identical(target$delayed, "evaluated later")
+    expect_identical(target$forced, "evaluated")
+    expect_identical(calls, 0L)
+  }
+})
+
+test_that("an active binding that cannot be replaced is left as it was", {
+  file <- tempfile(fileext = ".rws")
+  on.exit(unlink(file))
+  rws_save(file, list2env(list(value = 42)))
+
+  calls <- 0L
+  active <- function(value) {
+    calls <<- calls + 1L
+    "the old binding"
+  }
+
+  # a locked binding, which R does not change whether it is active or not
+  target <- new.env(parent = globalenv())
+  makeActiveBinding("value", active, target)
+  lockBinding("value", target)
+  expect_error(rws_load(file, target), "locked binding")
+  expect_true(bindingIsActive("value", target))
+
+  # and a locked environment, which does not let a binding be removed
+  target <- new.env(parent = globalenv())
+  makeActiveBinding("value", active, target)
+  lockEnvironment(target)
+  expect_error(rws_load(file, target))
+  expect_true(bindingIsActive("value", target))
+
+  # neither was asked to take the value
+  expect_identical(calls, 0L)
 })
 
 test_that("a binding that cannot be removed is left as it was", {

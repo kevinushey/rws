@@ -104,6 +104,56 @@ test_that("promises and lists that make no sense are rejected", {
   expect_error(rws_unserialize(item(0x13, 0x01, 0x02, 0x04, 0x00, 0x00, 0x00)), "invalid pairlist shape")
 })
 
+test_that("a name that is bound twice does not have reading run a function", {
+  # without source references, which would have the names in them again
+  run <- as.function(alist(value = , stop("a function that was read has been run")), envir = globalenv())
+
+  # An active binding and an ordinary one, in a hashed and in an unhashed
+  # frame. Which of the two is written first depends on their names in the
+  # one and on the order they were made in in the other, so each has
+  # either name and is made first or last.
+  cases <- expand.grid(
+    active = c("rwsBoundA", "rwsBoundB"),
+    active_first = c(TRUE, FALSE),
+    hash = c(TRUE, FALSE),
+    stringsAsFactors = FALSE
+  )
+  read_first <- character()
+
+  for (i in seq_len(nrow(cases))) {
+    active <- cases$active[[i]]
+    ordinary <- setdiff(c("rwsBoundA", "rwsBoundB"), active)
+
+    env <- new.env(hash = cases$hash[[i]], parent = emptyenv())
+    if (cases$active_first[[i]])
+      makeActiveBinding(active, run, env)
+    assign(ordinary, 1, env)
+    if (!cases$active_first[[i]])
+      makeActiveBinding(active, run, env)
+
+    bytes <- rws_serialize(env)
+    at <- c(
+      active = grepRaw(active, bytes, fixed = TRUE, all = TRUE),
+      ordinary = grepRaw(ordinary, bytes, fixed = TRUE, all = TRUE)
+    )
+    expect_length(at, 2L)
+    first <- names(which.min(at))
+    read_first <- c(read_first, paste(first, if (cases$hash[[i]]) "hashed" else "unhashed"))
+
+    # both names become the first one
+    bytes[at + 8L] <- charToRaw("A")
+    expect_error(out <- rws_unserialize(bytes), NA)
+    expect_identical(ls(out), "rwsBoundA")
+
+    # the binding that is read last is the one that the name has
+    expect_identical(bindingIsActive("rwsBoundA", out), first == "ordinary")
+    if (first == "active")
+      expect_identical(out$rwsBoundA, 1)
+  }
+
+  expect_setequal(read_first, c("active hashed", "ordinary hashed", "active unhashed", "ordinary unhashed"))
+})
+
 test_that("attributes that do not fit the elements of a vector are rejected", {
   # the bytes of 'from' where they come once in those of 'x', replaced
   patched <- function(x, from, to) {
@@ -207,13 +257,14 @@ test_that("binding flags that make no sense are rejected", {
   corrupt[[at]] <- as.raw(0x42)
   expect_error(rws_unserialize(corrupt), "invalid binding flags")
 
-  # a promise that is an argument in a way that R has no note for
-  delayed <- new.env(hash = FALSE, parent = emptyenv())
-  delayedAssign("a", 1 + 1, eval.env = delayed, assign.env = delayed)
+  # A promise that is an argument in a way that R has no note for. The
+  # promise is that of an argument that was not given, which is written
+  # with its binding whatever else may hold it.
+  delayed <- global_fn(function(a = 1 + 1) environment())()
   promise <- rws_serialize(delayed)
-  expect_identical(promise[at - 1:0], as.raw(c(0x01, 0x02)))
+  expect_identical(promise[at - 1:0], as.raw(c(0x01, 0x22)))
 
-  for (missing in as.raw(c(0x12, 0x22))) {
+  for (missing in as.raw(c(0x02, 0x12))) {
     noted <- promise
     noted[[at]] <- missing
     expect_identical(ls(rws_unserialize(noted)), "a")
@@ -238,7 +289,7 @@ test_that("binding flags that make no sense are rejected", {
 
   rws_save(file, delayed)
   saved <- readBin(file, "raw", file.size(file))
-  expect_identical(saved[at - 1:0], as.raw(c(0x01, 0x02)))
+  expect_identical(saved[at - 1:0], as.raw(c(0x01, 0x22)))
 
   saved[[at]] <- as.raw(0x32)
   writeBin(saved, file)

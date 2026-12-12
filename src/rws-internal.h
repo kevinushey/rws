@@ -8,17 +8,13 @@
 #include <stdio.h>
 #include <string.h>
 
-/* Ahead of every header of R's: see what rws.h does for MSVC. */
-#include "rws.h"
-
-#include <Rconfig.h>
-#include <R_ext/Riconv.h>
-
+/* ahead of rws.h, which then leaves R's headers out; see rws-r.h */
 #include "rws-compat.h"
+#include "rws.h"
 #include "rws-zstd.h"
 
 /* Vector payloads are written as they sit in memory, and read back the same way. */
-#ifdef WORDS_BIGENDIAN
+#if defined(__BYTE_ORDER__) && defined(__ORDER_BIG_ENDIAN__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
 # error "rws does not support big-endian platforms"
 #endif
 
@@ -173,15 +169,21 @@ enum {
 #define RWS_SHAPE_MIXED 2 /* given by a byte per cell: one of the other three */
 #define RWS_SHAPE_DOTS 3  /* the first is DOTSXP */
 
+/* The high four bits of a cell's flag byte hold what rws_cell_note() returns. */
 #define RWS_CELL_TAG 0x01
 #define RWS_CELL_ATTR 0x02
 #define RWS_CELL_S4 0x04
+#define RWS_CELL_NOTE_SHIFT 4
 
 /*
  * The low bits of a binding's flag byte hold its rws_binding_type. Two
  * more hold what rws_binding_missing() returns. A forced binding with
  * RWS_BINDING_PROMISE_ENV is followed, after its value, by the environment
  * that its promise still holds.
+ *
+ * The value of an RWS_BINDING_VALUE binding can be an RWS_PROMISE, which
+ * makes the binding a delayed or a forced one: it is how a promise that
+ * something else holds too is written.
  */
 #define RWS_BINDING_TYPE_MASK 0x07
 #define RWS_BINDING_LOCKED 0x08
@@ -263,17 +265,14 @@ enum {
  * memory, so any address will do.
  */
 #if defined(__GNUC__) || defined(__clang__)
-# define RWS_NORETURN __attribute__((noreturn))
 # define RWS_NOINLINE __attribute__((noinline))
 # define RWS_UNLIKELY(x) __builtin_expect(!!(x), 0)
 # define RWS_PREFETCH(p) __builtin_prefetch(p)
 # define RWS_PREFETCH_L2(p) __builtin_prefetch((p), 0, 2)
 #else
 # if defined(_MSC_VER)
-#  define RWS_NORETURN __declspec(noreturn)
 #  define RWS_NOINLINE __declspec(noinline)
 # else
-#  define RWS_NORETURN
 #  define RWS_NOINLINE
 # endif
 # define RWS_UNLIKELY(x) (x)
@@ -313,14 +312,14 @@ static inline bool rws_has_elements(SEXP x)
 
 /* ---- pointer table ---- */
 
-typedef struct rws_slot {
-  SEXP key;
-  uint32_t value;
-} rws_slot;
-
-/* Open-addressing map from object address to id. */
+/*
+ * Open-addressing map from object address to id. The ids follow the keys
+ * in one allocation, so there is no padding after each id and a probe
+ * need only look at the keys.
+ */
 typedef struct rws_table {
-  rws_slot* slots;
+  SEXP* keys;
+  uint32_t* ids;
   size_t capacity; /* a power of two, or zero before the first insertion */
   size_t count;
   int shift;
@@ -345,27 +344,27 @@ static inline size_t rws_table_index(const rws_table* table, SEXP key)
  * does nothing but prefetch to have no effect, and drops the calls of it
  * that it does not inline, without a word.
  */
-static inline const rws_slot* rws_table_first_slot(const rws_table* table, SEXP key)
+static inline const SEXP* rws_table_first_slot(const rws_table* table, SEXP key)
 {
   if (table->capacity == 0)
     return NULL;
 
-  return &table->slots[rws_table_index(table, key)];
+  return &table->keys[rws_table_index(table, key)];
 }
 
 /*
- * The slot that holds 'key', or the empty one that it would go in. The
- * table has slots, and one of them is empty: see rws_table_insert().
+ * The index of 'key' or the empty slot it would go in. The table has
+ * slots, and one of them is empty: see rws_table_insert().
  */
-static inline rws_slot* rws_table_find(const rws_table* table, SEXP key)
+static inline size_t rws_table_find(const rws_table* table, SEXP key)
 {
   size_t mask = table->capacity - 1;
   size_t index = rws_table_index(table, key);
 
   for (;;) {
-    rws_slot* slot = &table->slots[index];
-    if (slot->key == key || slot->key == NULL)
-      return slot;
+    SEXP stored = table->keys[index];
+    if (stored == key || stored == NULL)
+      return index;
 
     index = (index + 1) & mask;
   }
@@ -391,17 +390,17 @@ static inline uint32_t* rws_table_insert(rws_table* table, SEXP key, bool* inser
 
   /* The slot that is looked at first, on its own: a key that is in the
      table is mostly there, and is then found without going into a loop. */
-  rws_slot* slot = &table->slots[rws_table_index(table, key)];
-  if (RWS_UNLIKELY(slot->key != key))
-    slot = rws_table_find(table, key);
+  size_t index = rws_table_index(table, key);
+  if (RWS_UNLIKELY(table->keys[index] != key))
+    index = rws_table_find(table, key);
 
-  *inserted = slot->key == NULL;
+  *inserted = table->keys[index] == NULL;
   if (*inserted) {
-    slot->key = key;
+    table->keys[index] = key;
     table->count++;
   }
 
-  return &slot->value;
+  return &table->ids[index];
 }
 
 /* ---- block filters ---- */

@@ -373,6 +373,98 @@ test_that("a forced promise shares its value", {
   expect_true(same_object(out$f(), out$x))
 })
 
+test_that("a promise that two environments hold is still one promise", {
+  # whichever of the two is asked first
+  for (first in 1:2) {
+    scope <- new.env(parent = baseenv())
+    scope$n <- 0
+    delayedAssign(
+      "x",
+      {
+        n <- n + 1
+        n
+      },
+      eval.env = scope,
+      assign.env = scope
+    )
+    pair <- list(scope, attached_copy(scope))
+    lockBinding("x", pair[[2]])
+
+    expect_true(same_promise("x", pair[[1]], pair[[2]]))
+
+    out <- roundtrip(pair)
+    expect_true(same_promise("x", out[[1]], out[[2]]))
+    expect_identical(out[[1]]$n, 0)
+    expect_identical(out[[first]]$x, 1)
+    expect_identical(out[[3 - first]]$x, 1)
+    expect_identical(out[[1]]$n, 1)
+
+    expect_false(bindingIsLocked("x", out[[1]]))
+    expect_true(bindingIsLocked("x", out[[2]]))
+
+    # what was written is as it was
+    expect_identical(scope$n, 0)
+  }
+
+  # one that has its value
+  scope <- new.env(parent = baseenv())
+  scope$n <- 0
+  delayedAssign(
+    "x",
+    {
+      n <- n + 1
+      c(1, 2, 3)
+    },
+    eval.env = scope,
+    assign.env = scope
+  )
+  pair <- list(scope, attached_copy(scope))
+  force(scope$x)
+
+  out <- roundtrip(pair)
+  expect_true(same_promise("x", out[[1]], out[[2]]))
+  expect_identical(out[[2]]$x, c(1, 2, 3))
+  expect_true(same_object(out[[1]]$x, out[[2]]$x))
+  expect_identical(out[[1]]$n, 1)
+})
+
+test_that("a promise of the environment that is saved is one promise where it is loaded", {
+  workspace <- new.env(parent = globalenv())
+  workspace$n <- 0
+  delayedAssign(
+    "x",
+    {
+      n <- n + 1
+      n
+    },
+    eval.env = workspace,
+    assign.env = workspace
+  )
+  workspace$copy <- attached_copy(workspace)
+
+  file <- tempfile(fileext = ".rws")
+  on.exit(unlink(file))
+  rws_save(file, workspace)
+
+  target <- new.env(parent = globalenv())
+  expect_identical(rws_load(file, target), c("copy", "n", "x"))
+  expect_true(same_promise("x", target, target$copy))
+  expect_identical(target$copy$x, 1)
+  expect_identical(target$x, 1)
+  expect_identical(target$n, 1)
+  expect_identical(workspace$n, 0)
+})
+
+test_that("an argument that was not given is still missing when its promise is held twice", {
+  frame <- global_fn(function(x = 1) environment())()
+  pair <- list(frame, attached_copy(frame))
+
+  out <- roundtrip(pair)
+  expect_true(eval(quote(missing(x)), out[[1]]))
+  expect_identical(out[[1]]$x, 1)
+  expect_identical(out[[2]]$x, 1)
+})
+
 test_that("copies of a closure share their formals and body", {
   f <- global_fn(function(x, y = 1) {
     x + y
@@ -419,6 +511,104 @@ test_that("objects with identity are read once", {
   out <- roundtrip(list(e, ptr, list(e, ptr)))
   expect_true(same_object(out[[1]], out[[3]][[1]]))
   expect_true(same_object(out[[2]], out[[3]][[2]]))
+})
+
+test_that("the attributes of an ALTREP vector are shared with the rest of what is written", {
+  # strings that R has yet to make, which is an ALTREP vector that keeps
+  # the attributes it is given
+  big <- runif(100)
+  x <- as.character(1:10)
+  attr(x, "big") <- big
+  expect_true(is_altrep(x))
+
+  # whichever of the two is written first
+  out <- roundtrip(list(x, big))
+  expect_true(is_altrep(out[[1]]))
+  expect_true(same_object(attr(out[[1]], "big"), out[[2]]))
+  expect_identical(out, list(x, big))
+
+  out <- roundtrip(list(big, x))
+  expect_true(is_altrep(out[[2]]))
+  expect_true(same_object(attr(out[[2]], "big"), out[[1]]))
+
+  # an attribute that leads back to the vector
+  scope <- new.env(parent = emptyenv())
+  y <- as.character(1:5)
+  attr(y, "scope") <- scope
+  scope$y <- y
+
+  out <- roundtrip(y)
+  expect_true(is_altrep(out))
+  expect_true(same_object(attr(out, "scope")$y, out))
+  expect_identical(as.vector(out), as.character(1:5))
+
+  # and one ahead of it, which is met again on the way back and is still
+  # written once
+  payload <- runif(1e4)
+  scope <- new.env(parent = emptyenv())
+  z <- as.character(1:5)
+  attr(z, "payload") <- payload
+  attr(z, "scope") <- scope
+  scope$z <- z
+  rm(payload)
+
+  bytes <- rws_serialize(z, compress = FALSE)
+  expect_lt(length(bytes), 1.5 * 8e4)
+
+  out <- rws_unserialize(bytes)
+  expect_true(same_object(attr(out, "scope")$z, out))
+  expect_identical(attr(out, "payload"), attr(z, "payload"))
+})
+
+test_that("an ALTREP vector with attributes is read as R's serialization writes it", {
+  # a class, which R notes on the object as well, between other attributes
+  x <- as.character(1:10)
+  attr(x, "first") <- 1
+  class(x) <- c("rws_test_a", "rws_test_b")
+  attr(x, "last") <- list(2)
+  expect_true(is_altrep(x))
+
+  out <- roundtrip(x)
+  expect_true(is_altrep(out))
+  expect_true(is.object(out))
+  expect_true(inherits(out, "rws_test_b"))
+  expect_identical(names(attributes(out)), c("first", "class", "last"))
+  expect_serialized_alike(out, x)
+
+  # its attributes are shared with what else is written, as those of a
+  # vector without a class are
+  pair <- roundtrip(list(x, attr(x, "last")))
+  expect_true(is_altrep(pair[[1]]))
+  expect_true(same_object(attr(pair[[1]], "last"), pair[[2]]))
+
+  # an attribute that R has rules for
+  named <- as.character(1:3)
+  names(named) <- c("a", "b", "c")
+  expect_true(is_altrep(named))
+
+  out <- roundtrip(named)
+  expect_true(is_altrep(out))
+  expect_serialized_alike(out, named)
+
+  # and one under the name that the slots of an S4 object have a rule for,
+  # which is left to R's serialization
+  data <- as.character(1:3)
+  attr(data, ".Data") <- 1
+  expect_true(is_altrep(data))
+
+  out <- roundtrip(data)
+  expect_true(is_altrep(out))
+  expect_serialized_alike(out, data)
+
+  # an ALTREP class of this package, which makes up what is written of it
+  fresh <- fresh_state(1:5)
+  attr(fresh, "note") <- "a note"
+  expect_true(is_altrep(fresh))
+
+  out <- roundtrip(fresh)
+  expect_true(is_altrep(out))
+  expect_identical(attr(out, "note"), "a note")
+  expect_identical(as.vector(out), 1:5)
 })
 
 test_that("objects are not left looking shared", {

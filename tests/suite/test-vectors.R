@@ -414,6 +414,21 @@ test_that("lists of every length around how far the writer looks ahead round-tri
   }
 })
 
+test_that("objects and strings keep their own ids as the writer's table grows", {
+  # Both kinds of key go in the same table. Grow it with one kind, then
+  # the other, and look up the keys of both kinds in reverse order.
+  objects <- lapply(seq_len(2000), function(i) c(i, -i))
+  strings <- paste0("label-", seq_len(5000))
+  x <- list(objects, strings, rev(objects), rev(strings))
+
+  for (compress in c(FALSE, TRUE)) {
+    out <- rws_unserialize(rws_serialize(x, compress = compress))
+    expect_identical(out, x)
+    for (i in c(1L, 640L, 641L, 1280L, 1281L, 2000L))
+      expect_true(same_object(out[[1]][[i]], out[[3]][[2001L - i]]))
+  }
+})
+
 test_that("a long list whose elements have ids keeps what they share", {
   # enough elements for the table of ids to grow several times as they are written
   x <- lapply(seq_len(20000), function(i) c(i, -i))

@@ -62,6 +62,11 @@
 #' take longer than without compression, where vectors move between memory
 #' and the file untouched.
 #'
+#' There is no level of compression to choose. After what is done to numeric
+#' vectors, a higher level of Zstandard was found to take several times as
+#' long and to leave them no smaller. Only text and code got smaller, by a
+#' tenth to a fifth at a level that took up to four times as long to write.
+#'
 #' Compressed input is recognized when it is read, so `rws_load()`,
 #' `rws_read()` and `rws_unserialize()` take no such argument.
 #'

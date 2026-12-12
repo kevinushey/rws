@@ -4,7 +4,8 @@
 /*
  * rws: fast, sharing-preserving serialization of R workspaces.
  *
- * rws_init() must be called before any other function here.
+ * The library has to be initialized before any other function here is
+ * called: see rws_init().
  *
  * Every function here must be called from the thread running R, and signals
  * failure as an R error (a longjmp). Resources owned by the library (open
@@ -14,9 +15,17 @@
  * if they have frames that must be unwound.
  *
  * Paths are in the native encoding and are not tilde-expanded.
+ *
+ * The library itself is built without R's headers and refers to none of
+ * R's symbols: it finds R's entry points when it is initialized. A program
+ * that does not have R's headers either can declare the functions here
+ * itself, with SEXP as a pointer to an incomplete type.
  */
 
 #include <stddef.h>
+
+/* The library's own sources declare what they use of R: see src/rws-r.h. */
+#ifndef RWS_R_H
 
 /*
  * R's headers are C that Microsoft's compiler does not take, in two
@@ -28,15 +37,16 @@
  *
  * This works only if no header of R's is included before this one.
  */
-#if defined(_MSC_VER) && !defined(__clang__) && !defined(__cplusplus)
-# ifndef R_LEGACY_RCOMPLEX
-#  define R_LEGACY_RCOMPLEX
+# if defined(_MSC_VER) && !defined(__clang__) && !defined(__cplusplus)
+#  ifndef R_LEGACY_RCOMPLEX
+#   define R_LEGACY_RCOMPLEX
+#  endif
+#  include <Rconfig.h>
+#  undef HAVE_ENUM_BASE_TYPE
 # endif
-# include <Rconfig.h>
-# undef HAVE_ENUM_BASE_TYPE
-#endif
 
-#include <Rinternals.h>
+# include <Rinternals.h>
+#endif
 
 #ifdef __cplusplus
 extern "C" {
@@ -59,23 +69,63 @@ typedef struct rws_options {
    * output gets depends entirely on the data, and what does not compress
    * comes out a few bytes larger. Writing and reading take longer.
    * Reading needs no option: compressed input is recognized.
+   *
+   * Any nonzero value does the same. There is no level of compression to
+   * choose: a higher one was found to take several times as long and to
+   * leave numeric data no smaller.
    */
   int compress;
 } rws_options;
 
 /*
- * Find out which version of R is running and which entry points it has,
- * and choose how to do what differs between versions of R. Call this once
- * R is initialized. Calling it again does nothing.
+ * Returns the address of R's entry point or variable of the given name,
+ * or NULL if the running R has none. 'data' is what rws_init_with() was
+ * given.
+ */
+typedef void* (*rws_lookup_fn)(const char* name, void* data);
+
+/*
+ * Initialize the library: find R's entry points with 'lookup', find out
+ * which version of R is running, and choose how to do what differs
+ * between versions of R. Call this once R is initialized. Calling it
+ * again does nothing.
  *
- * The library does not depend on the version of R that it was built with:
- * one build works with every version of R that it supports, R 3.6 and
- * later, and this is where it adapts to the one it finds. The error for a
+ * This is for a program that loads R's library itself, and has a handle
+ * to look names up with: around dlsym() or GetProcAddress(), 'lookup' is
+ * one line. 'lookup' is not called after this returns.
+ *
+ * The library is not built for one version of R: one build works with
+ * every version of R that it supports, R 3.6 and later, and this is
+ * where it adapts to the one it finds. The error for a
  * version of R that lacks something the library needs names what is
  * missing, and leaves the other functions here failing with an error of
  * their own.
+ *
+ * A function here that is called before the library is initialized also
+ * fails with an R error, as long as the process has R loaded where a
+ * search of the whole process finds it. In a process that has not, there
+ * is no R to signal an error to, and the program is stopped.
  */
-void rws_init(void);
+void rws_init_with(rws_lookup_fn lookup, void* data);
+
+/*
+ * As rws_init_with(), looking names up in the library that 'address' is
+ * in: the address of any of R's functions or variables will do.
+ */
+void rws_init_from(const void* address);
+
+#ifndef RWS_R_H
+
+/*
+ * As rws_init_with(), for a program that is linked against R: names are
+ * looked up in the R that the program's own references to R lead to.
+ */
+static inline void rws_init(void)
+{
+  rws_init_from(&R_NilValue);
+}
+
+#endif
 
 /*
  * Save every binding of 'env' (hidden names included) to the file at 'path'.

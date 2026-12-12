@@ -10,6 +10,12 @@ same_object <- function(x, y) {
   .Call(rws:::r_rws_same_object, x, y)
 }
 
+# Whether two environments hold one promise under 'name', which is asked
+# without evaluating it.
+same_promise <- function(name, x, y) {
+  .Call(rws:::r_rws_same_promise, name, x, y)
+}
+
 is_altrep <- function(x) {
   .Call(rws:::r_rws_is_altrep, x)
 }
@@ -28,11 +34,11 @@ fresh_state <- function(x) {
 # What rws_serialize() makes of 'x' when R collects at every allocation, so
 # that an object is gone as soon as nothing holds it, and the next one is
 # made where it was. The setting is put back to what it was.
-#
-# Not with on.exit(), for the reason that written_bytes() gives.
 serialize_collecting <- function(x, compress = FALSE) {
   old <- gctorture(TRUE)
-  tryCatch(rws_serialize(x, compress = compress), finally = gctorture(old))
+  on.exit(gctorture(old))
+
+  rws_serialize(x, compress = compress)
 }
 
 # A function whose environment is the global environment rather than the
@@ -63,6 +69,15 @@ environment(capture) <- globalenv()
 
 # A function without source references. Those hold the text of the whole
 # file a function was defined in, which makes its serialization large.
+# A copy of an environment that holds the promises of the original, and
+# not promises like them: attach() makes one.
+attached_copy <- function(env) {
+  name <- "rws:attached_copy"
+  copy <- attach(env, name = name, warn.conflicts = FALSE)
+  detach(name, character.only = TRUE)
+  copy
+}
+
 sourceless_fn <- function() {
   as.function(alist(x = , x + 1), envir = globalenv())
 }
@@ -121,6 +136,14 @@ is_compiled <- function(fn) {
 expect_serialized_alike <- function(x, y) {
   # not expect_identical(), which would print megabytes of bytes that differ
   expect_true(identical(serialize(x, NULL), serialize(y, NULL)))
+}
+
+# An object comes back from rws, compressed or not, as what R's own
+# serialization has of the original. For an object that holds environments,
+# which are never identical() to the ones they were read from.
+expect_kept <- function(x) {
+  expect_serialized_alike(roundtrip(x), x)
+  expect_serialized_alike(rws_unserialize(rws_serialize(x, compress = TRUE)), x)
 }
 
 # Switch the session to a Latin-1 locale, under whichever name this
@@ -224,6 +247,19 @@ c_setlocale <- function(name) {
   .Call(rws:::r_rws_c_setlocale, name)
 }
 
+# Whether the locale that c_setlocale() sets is the one that R reads, shown
+# by going to the locale 'other' and back. It is not where the package and
+# R are linked against different C libraries, each with a locale of its own:
+# on Windows, a package built with a toolchain for R 4.2 or later (UCRT),
+# under an R before that (msvcrt).
+c_locale_is_r_locale <- function(other) {
+  initial <- Sys.getlocale("LC_CTYPE")
+  reached <- c_setlocale(other) && !identical(Sys.getlocale("LC_CTYPE"), initial)
+  c_setlocale(initial)
+
+  reached
+}
+
 # Have R look at the locale again, which every call of Sys.setlocale() does
 # whatever it sets.
 r_checks_locale <- function() {
@@ -300,18 +336,12 @@ plane_elements <- function(count, noisy) {
 }
 
 # What a writer gives when it writes to a file.
-#
-# The file is not removed with on.exit(): R marks a call to that once it
-# has run, and a round trip does not keep the mark. A test that compares
-# what R's serialization makes of the environment around it, which this
-# function is in, would then find a difference.
 written_bytes <- function(x, compress = FALSE) {
   file <- tempfile()
+  on.exit(unlink(file))
   rws_write(x, file, compress = compress)
 
-  bytes <- readBin(file, "raw", file.size(file))
-  unlink(file)
-  bytes
+  readBin(file, "raw", file.size(file))
 }
 
 # The varints that 'values' are written as, one after another. The values

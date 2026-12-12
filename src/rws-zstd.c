@@ -90,9 +90,30 @@ RWS_ZSTD_INTERNAL unsigned HUF_isError(size_t code);
 #include "zstd/decompress/zstd_decompress_block.c"
 
 /*
- * The lowest of Zstandard's regular levels. The filters of rws-filter.c
- * leave little for the longer search of a higher level to find, which then
- * takes its time for almost nothing.
+ * The lowest of Zstandard's regular levels, and the only one: a writer
+ * has no option for another. Offering one was looked at in December 2026
+ * and decided against, going by builds at levels -5, 3, 6, 9 and 19 that
+ * were timed against this one.
+ *
+ * The filters of rws-filter.c leave little for the longer search of a
+ * higher level to find in numeric data, which then takes its time for
+ * almost nothing. Vectors of doubles and integers took 2 to 6 times as
+ * long to write at levels 6 and 9 and came out between 0.4% smaller and
+ * 0.9% larger, and 40 to 190 times as long at level 19 for 2% at most.
+ *
+ * What is not filtered is another matter: strings, code and raw bytes.
+ * Text and code came out 12 to 20% smaller at level 6, in 1.4 to 4 times
+ * the time, and 19 to 31% smaller at level 19, in 23 to 80 times. That was
+ * not thought worth an option that has most data written several times
+ * slower for nothing. A level below 1 was no better a bargain: 0.6 to 1
+ * times the time, for output up to half again as large. Reading took as
+ * long at every level.
+ *
+ * An option can still be added: it needs no change to the format or to a
+ * reader. One that only applies to the blocks that are not filtered keeps
+ * all that text and code gain, and costs numeric data nothing. It gives
+ * up most of the 4% at level 6, or 9% at level 19, that data frames of
+ * measurements came out smaller by, which was found in their numbers.
  */
 #define RWS_ZSTD_LEVEL 1
 

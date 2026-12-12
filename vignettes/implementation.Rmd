@@ -1,0 +1,363 @@
+---
+title: "How rws saves and restores a workspace"
+output:
+  markdown::html_format:
+    options:
+      toc: true
+      js_highlight: false
+vignette: >
+  %\VignetteIndexEntry{How rws saves and restores a workspace}
+  %\VignetteEngine{knitr::knitr}
+  %\VignetteEncoding{UTF-8}
+---
+
+Suppose two data frames share a column of 65,536 integers. The integers
+occupy 256 KiB. How much does it cost to save the column a second time?
+
+We can isolate the cost by putting the column in a list twice. We'll
+keep a copy of the values in long runs for a compression experiment
+later.
+
+```{r sharing}
+library(rws)
+
+set.seed(1)
+runs <- rep(c(100L, 101L, 102L, NA_integer_), each = 16384)
+x <- sample(runs)
+
+once <- rws_serialize(list(x))
+shared <- rws_serialize(list(x, x))
+separate <- rws_serialize(list(x, x + 0L))
+
+c(once = length(once), shared = length(shared), separate = length(separate))
+```
+
+The second reference to `x` costs **two bytes** here. Adding zero
+produces a separate vector with the same values, so the third call
+writes another 256 KiB of integers. Compression is off in all three
+calls. The difference comes from how rws follows references between
+R objects.
+
+## Inside the byte stream
+
+The six R functions in `R/rws.R` share a C writer and reader through
+`src/rws-api.c`. Both files and raw vectors start with a header that
+records the format version, whether compression is on and, when
+available, the writer's native character encoding. A single byte in
+the header tells the reader what to expect next. A workspace (`W`)
+contains a set of bindings. A single object (`O`) contains one item,
+which can itself contain other items. An end marker follows the
+content.
+
+Here is the complete layout of `shared` after the header in format
+version 1. The bytes in the left column are hexadecimal.
+
+| Bytes | Meaning |
+|:------|:--------|
+| `91 02` | A list of length two. The list gets object ID 0. |
+| `8c 80 80 04` | An integer vector of length 65,536. It gets ID 1. |
+| *262,144 bytes* | The elements of `x`, four bytes each. |
+| `01 01` | The reference tag (`RWS_REF`) and object ID 1. |
+| `1f` | End of stream. |
+
+```{r last-bytes}
+tail(shared, 3)
+```
+
+The first byte of an item is its *tag*. The low five bits identify
+the kind of item. The other three indicate attributes, an S4 object
+and an object that gets an ID. For example, `8c` combines the integer
+tag (`0c`) and the shared flag (`80`). Both writer and reader assign
+IDs in order, starting at zero, so the first occurrence needs only
+the flag. A later occurrence carries the ID explicitly.
+
+Lengths and IDs use a variable number of bytes. Each byte contributes
+seven bits, least significant group first, and its high bit says
+whether another byte follows. That puts IDs 0 through 127 in one
+byte each and explains the three bytes `80 80 04` for the length
+(`4 * 128^2`). The format is laid out in `src/rws-internal.h`.
+
+## Restoring a workspace
+
+To save a workspace, `rws_save()` lists all the names in the
+environment, including hidden ones, in sorted order. That's also
+the order in which `rws_load()` returns them. The writer uses one
+table of object IDs across all the bindings, so two data frames
+under different names can share a column just as in our list.
+
+Looking up each name to get its value could run code, for example
+by forcing a delayed assignment. Instead, `write_bindings()` in
+`src/rws-write.c` inspects the binding itself. It saves the expression
+and evaluation environment of an unforced promise, the function
+behind an active binding, and whether the binding is locked.
+When two bindings share a promise, rws can give the promise itself
+an ID. That way, forcing either binding after loading computes the
+value just once for both.
+
+```{r workspace}
+ws <- new.env(parent = baseenv())
+ws$x <- x
+ws$self <- ws
+delayedAssign("n", length(x), eval.env = ws, assign.env = ws)
+
+path <- tempfile()
+rws_save(path, envir = ws)
+loaded <- new.env(parent = baseenv())
+rws_load(path, envir = loaded)
+unlink(path)
+
+identical(loaded$self, loaded)
+loaded$x <- 1:3
+loaded$n
+```
+
+The name `self` and the promise for `n` both refer to the environment
+being saved. The writer uses a special tag, `RWS_ROOT_ENV`, for each
+such reference. The reader resolves it to the environment passed to
+`rws_load()`. By the time R evaluates `length(x)`, the new `x` has
+three elements. A function defined in `ws` gets its enclosing
+environment back the same way.
+
+Other environments can also refer to themselves. The reader first
+reads the parent, creates the environment and registers its ID.
+Only then does it fill in the bindings. A reference back to the
+environment now has somewhere to go.
+
+The order matters for functions too. To build a closure, the reader
+needs its formal arguments, body and enclosing environment. What if
+the environment contains the function itself? For a shared closure,
+a marker after these three items tells the reader whether the
+recursive visit already created the closure. If so, the marker
+supplies its ID and the two paths lead to the same function.
+
+## Saving memory
+
+### Deciding what to track
+
+The writer's table maps an object's address in R (its `SEXP`
+pointer) to its ID. Looking up `x` never involves scanning its
+elements, whether it holds ten integers or ten million. A reference
+in the stream uses the ID, which the reader can use directly as
+an index into an R list of objects it has already created.
+
+The table itself costs space. Consider a list of a million small
+vectors, each reachable only from its own slot. On R 4.0 and later,
+`write_item()` uses R's reference counts to write such vectors inline,
+skipping both the lookup and the table entry. That also saves a first
+pass over the list to count references. On R 3.6, rws conservatively
+tracks objects that might be shared because R's bookkeeping can miss
+references from other objects. When the package calls `rws_init()`,
+`choose_references()` in `src/rws-compat.c` selects the reference
+checks for the running version of R.
+
+Some objects always need an ID. An ordinary environment has an
+identity that must survive a cycle. The outer list in our example
+also gets an ID, since a C caller can hold a reference that R
+doesn't count.
+
+### Sharing after a read
+
+On builds of R with memory profiling, `tracemem()` lets us check
+whether both list slots point to the same vector. Comparing the
+values with `identical()` alone would also succeed for two copies.
+
+```{r restored-vector}
+pair <- rws_unserialize(shared)
+if (capabilities("profmem")) {
+  print(identical(tracemem(pair[[1]]), tracemem(pair[[2]])))
+  untracemem(pair[[1]])
+}
+
+pair[[1]][1] <- 0L
+identical(pair[[2]], x)
+```
+
+The restored pair needs one 256 KiB payload until the assignment.
+R then makes a private copy for the first slot. The reader takes
+care to avoid triggering a copy for a vector with only one owner.
+It clears entries in its object table when it grows the table and
+again at the end of the read. Otherwise its own temporary references
+could make a vector look shared on its first modification.
+
+A second list in `src/rws-read.c` keeps unfinished objects alive
+across recursive calls. The reader clears these slots as it finishes
+each object. This list grows with nesting depth and avoids using an
+entry on R's fixed-size protection stack for every enclosing list.
+
+### Different attributes on the same data
+
+When you change just the attributes of a shared vector, R can put
+a wrapper around the original vector using ALTREP, R's mechanism
+for alternative vector representations. For example, applying
+`unname()` to a named vector can hide a long vector of names while
+keeping the elements.
+
+For a simple wrapper around an ordinary vector, rws reads the
+elements from the underlying vector. Asking the wrapper for a data
+pointer can itself cause a copy. If rws encounters both versions,
+it can write the elements with the first and use `RWS_SAME_DATA`
+with the second. Each has its own attributes. If only the unnamed
+version is saved, the hidden names stay out of the file.
+
+The reader asks R for a new wrapper and falls back to a shallow copy
+if R can't make one. There are also limits to what rws can track.
+For instance, rws delegates bytecode, builtins and ALTREP classes
+other than base wrappers to R's serializer. R can call back into rws
+to save an embedded environment as a regular item, recording its
+position in the serialized code. Vectors inside compiled code have
+no such callback and can appear again elsewhere in the file. See
+`?rws_save` for the exceptions.
+
+### Temporary storage
+
+For a file, rws writes the stream as it goes. It writes to a
+temporary file beside the destination and replaces the destination
+only after the file closes successfully. `R_UnwindProtect()` arranges
+for cleanup of open files and C buffers even on an R error or
+interrupt.
+
+For `rws_serialize()`, the entire result has to fit in a raw vector.
+For ordinary logical, integer, double, complex and raw vectors,
+the uncompressed writer *borrows* payloads of at least 4 KiB.
+It records each address, length and position in the output and keeps
+the data alive. Once it knows the final size, it allocates the raw
+vector and copies each borrowed span directly into place.
+
+In our example, the writer holds a few bytes of metadata and a
+description of where to find the 256 KiB of integers. This saves a
+256 KiB intermediate copy. The returned raw vector still owns its
+bytes independently of `x`. With compression, the writer can borrow
+blocks it decides to store unchanged, but it must keep the compressed
+bytes it produces until it assembles the result.
+
+## Performance optimizations
+
+### Moving large vectors
+
+Without compression, rws stores the bytes of an ordinary integer
+vector exactly as they sit in memory. The same applies to logical,
+double, complex and raw vectors. This is why rws requires a
+little-endian machine. A single call to `rws_put_payload()` handles
+all the elements of `x`.
+
+The file writer gathers small writes in a 256 KiB buffer. The
+payload of `x` would fill that buffer by itself, so the writer flushes
+the preceding tags and writes directly from R's vector. On input,
+`read_atomic()` allocates the destination vector at its final length.
+After using any bytes it has already buffered, the reader can read a
+remaining span of at least 256 KiB straight into that vector.
+
+### Looking up strings and list elements
+
+A character column presents a different problem. Each element
+points to a string that may occur in many rows or even in other
+columns. Strings have their own sequence of IDs. The writer records
+a new string's encoding, length and bytes once. A repeat takes a
+single variable-length integer, with the low bit set to distinguish
+it from a new string. Zero stands for `NA_character_`.
+
+The writer looks up strings and objects in the same hash table.
+A collision sends the lookup to the next slot, and the table doubles
+before it would become more than five-eighths full. The spare slots
+keep these searches short. Once the table outgrows the processor
+cache, waiting for the first slot can cost more than the search.
+
+On compilers that support prefetching, `write_character()` asks for
+the string and its likely table slot eight elements ahead. The
+processor can fetch them while the writer handles the intervening
+strings. For lists, the writer prefetches a table slot only when
+the previous element needed a lookup. On input,
+`read_repeated_strings()` handles runs of known IDs and missing
+values directly from the current buffer, returning to the general
+reader for a new string or more input.
+
+## How compression trades time for space
+
+With `compress = TRUE`, rws leaves the header uncompressed and
+divides the rest of the stream into blocks. Each decodes to at most
+256 KiB. Logical, integer, double and complex payloads of at least
+4 KiB start a fresh block so rws can exploit the element type.
+Small payloads travel with the surrounding tags and lengths.
+
+Our two vectors contain exactly the same values in different orders.
+Each fills one block. We can now measure what the order costs.
+
+```{r compression}
+mixed <- rws_serialize(list(x, x), compress = TRUE)
+ordered <- rws_serialize(list(runs, runs), compress = TRUE)
+
+c(plain = length(shared), mixed = length(mixed), ordered = length(ordered))
+identical(rws_unserialize(mixed), list(x, x))
+```
+
+### Packing a narrow range
+
+For `x`, the smallest nonmissing value is 100. Subtracting it gives
+codes 0, 1 and 2, leaving code 3 for `NA`. The block needs only two
+bits per integer. That gives `65536 * 2 / 8` = 16,384 bytes before
+headers and other items. A block of just one repeated integer needs
+zero bits per element. The block header describes the entire block.
+
+For doubles, the writer tries to express the values as whole numbers
+divided by a common power of ten, from 1 through `10^9`. For example,
+it can encode 12.34 as 1234 divided by 100. It checks that the
+division recovers the original bits. Builds without IEEE 754
+double-precision division can only use a divisor of 1 and can't read
+blocks that require another divisor.
+
+The header can store exact bits for up to three distinct exceptions,
+such as negative zero or a particular NaN. If the codes need more
+than 32 bits or a fourth exception turns up, the writer abandons
+packing for that block.
+
+### Shuffling bytes
+
+For `runs`, the order gives the compressor more to work with.
+Shuffling groups the first byte of every integer together, then
+the second byte, and so on. Each group is called a *plane*. Here
+each plane contains long runs of identical bytes. Even for doubles
+whose low bytes vary widely, the high bytes can repeat often.
+
+`src/rws-filter.c` shuffles groups of 16 elements using NEON on
+AArch64 and SSE2 on x86-64, with scalar loops for leftover elements
+and other targets. The writer can give each plane its own Zstandard
+frame so the compressor can adapt to each byte position separately.
+It uses compression level 1. After shuffling or packing, searching
+longer for matches usually saves little.
+
+### Deciding how much to try
+
+`encode_block()` in `src/rws-io.c` starts with the cost of storing
+the original bytes. It compares candidate sizes **including the
+block header**. Candidates for a numeric block include shuffled
+bytes compressed with Zstandard, packed bits, and packed bits
+compressed with Zstandard. If none saves space, the block stays
+unfiltered and uncompressed. Block headers can therefore make
+incompressible input slightly larger.
+
+Trying every method on every block of a long column would repeat
+a lot of work. When packing wins, the writer can try just the
+packed forms on subsequent full blocks. It checks the bit width,
+compresses a 4 KiB sample of shuffled bytes and checks the packed
+result against the earlier block. It revisits the choice after at
+most seven such blocks, or sooner if those checks detect a change.
+Skipping a trial can lead to a larger block. Every method is lossless.
+
+The reader gets the chosen method from each block header. It can
+decode a whole block that fits in the requested span into the final
+vector, using reusable scratch space to undo any filter. This keeps
+the space for decompression independent of the length of the column.
+
+## Choosing what to measure
+
+In the example, compression shrinks the stream but the restored
+integers still occupy 256 KiB. Sharing saves space both in the
+stream and in the restored workspace. To keep that benefit, save
+related objects together. Each call starts a fresh table of IDs.
+
+For a large workspace, measure save time, load time and file size
+separately, with and without compression. Use the file interface
+if the result belongs on disk, so the measurement excludes the
+cost of building a complete raw vector in memory. The script
+`tools/benchmark.R` in the source repository makes these comparisons
+for several kinds of data.
