@@ -83,11 +83,14 @@ test_that("promises and lists that make no sense are rejected", {
 
 test_that("an encoding name that is not one is rejected", {
   bytes <- rws_serialize(1)
-  header <- file_header(bytes)
-  expect_identical(header[-(1:14)], c(as.raw(0x05), charToRaw("UTF-8")))
-  rest <- bytes[-seq_along(header)]
+  rest <- bytes[-seq_along(file_header(bytes))]
 
-  # another name is one
+  # a header that says a name follows, whatever this session wrote
+  header <- bytes[1:14]
+  header[[14]] <- as.raw(bitwOr(as.integer(header[[14]]), 0x02L))
+
+  # two names that are names
+  expect_identical(rws_unserialize(c(header[1:14], as.raw(0x05), charToRaw("UTF-8"), rest)), 1)
   expect_identical(rws_unserialize(c(header[1:14], as.raw(0x06), charToRaw("latin1"), rest)), 1)
 
   # no name, a name longer than there is room for, and names with a

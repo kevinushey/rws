@@ -8,7 +8,8 @@
 #' closures -- are written once, and are shared again after loading.
 #' Apart from that, an object that is read back is what R's own
 #' [serialize()] and [unserialize()] would have given: compiled code, the
-#' order of attributes and the layout of environments are all kept.
+#' order of attributes and the layout of environments are all kept, with
+#' the exceptions below.
 #'
 #' Unlike [save()], promises are not forced and active bindings are not
 #' evaluated: both are saved as they are, as are locked bindings.
@@ -16,6 +17,22 @@
 #' References to `envir` itself, such as the environments of functions
 #' defined in it, are stored symbolically. After `rws_load()` they refer to
 #' the environment that was loaded into.
+#'
+#' @section What is not kept:
+#' Compiled code is written by R's own serialization, which writes the
+#' global environment, and any other that R knows by name, by that name.
+#' Where `envir` is such an environment and compiled code has a function of
+#' `envir` in it, rather than the name of one, the code would refer to the
+#' environment of that name wherever it is loaded. If it is the body of a
+#' function or the code of a promise, the expression it was compiled from
+#' is written in its place, and R compiles that again when it is used.
+#' Compiled code that is a value, such as the result of
+#' `compiler::compile()`, stays compiled and keeps referring to the
+#' environment of that name.
+#'
+#' An environment whose hash table has a single chain, or is larger than
+#' both a million chains and the file, is given a table of the size R
+#' would choose for its bindings.
 #'
 #' A failed save leaves any existing file at `file` untouched.
 #'

@@ -31,7 +31,8 @@ names, a column common to two data frames, a function body used by many
 closures -- are written once, and are shared again after loading.
 Apart from that, an object that is read back is what R's own
 \code{\link[=serialize]{serialize()}} and \code{\link[=unserialize]{unserialize()}} would have given: compiled code, the
-order of attributes and the layout of environments are all kept.
+order of attributes and the layout of environments are all kept, with
+the exceptions below.
 
 Unlike \code{\link[=save]{save()}}, promises are not forced and active bindings are not
 evaluated: both are saved as they are, as are locked bindings.
@@ -39,9 +40,27 @@ evaluated: both are saved as they are, as are locked bindings.
 References to \code{envir} itself, such as the environments of functions
 defined in it, are stored symbolically. After \code{rws_load()} they refer to
 the environment that was loaded into.
+}
+\section{What is not kept}{
+
+Compiled code is written by R's own serialization, which writes the
+global environment, and any other that R knows by name, by that name.
+Where \code{envir} is such an environment and compiled code has a function of
+\code{envir} in it, rather than the name of one, the code would refer to the
+environment of that name wherever it is loaded. If it is the body of a
+function or the code of a promise, the expression it was compiled from
+is written in its place, and R compiles that again when it is used.
+Compiled code that is a value, such as the result of
+\code{compiler::compile()}, stays compiled and keeps referring to the
+environment of that name.
+
+An environment whose hash table has a single chain, or is larger than
+both a million chains and the file, is given a table of the size R
+would choose for its bindings.
 
 A failed save leaves any existing file at \code{file} untouched.
 }
+
 \section{Compression}{
 
 With \code{compress = TRUE} the output is compressed with Zstandard. Numeric
