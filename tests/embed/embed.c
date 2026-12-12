@@ -79,10 +79,21 @@ static const char* const checks[] = {
   "identical(loaded$note, saved$note)"
 };
 
+/* Whether the R that is running is the R whose home this is, going by a
+   file of that installation. A program that loaded the library of the R
+   it was built with under every R would pass all of the checks above. */
+static const char* const runs_the_r_at_home =
+  "identical("
+  "  as.character(getRversion()),"
+  "  unname(read.dcf(file.path(R.home('library'), 'base', 'DESCRIPTION'), 'Version')[1, 1])"
+  ")";
+
 /* Save 'saved', load it into a new environment, and compare the two. */
 static int round_trip_fails(SEXP saved, const rws_options* options)
 {
-  const char* path = "rws-embed-test.rws";
+  /* a file of this process's own: several of these may run at once */
+  SEXP file = PROTECT(evaluate("tempfile(fileext = '.rws')", R_BaseEnv));
+  const char* path = CHAR(STRING_ELT(file, 0));
   rws_save(saved, path, options);
 
   /* a variable in the way of the active binding, which has to go first */
@@ -110,8 +121,23 @@ static int round_trip_fails(SEXP saved, const rws_options* options)
     failed = 1;
   }
 
-  UNPROTECT(2);
+  UNPROTECT(3);
   return failed;
+}
+
+/* Called before rws_init() is, which is to be an R error. */
+static SEXP use_uninitialized(void* data)
+{
+  (void) data;
+  return rws_serialize(R_NilValue, NULL);
+}
+
+/* The handler of that error, with where to note that there was one. */
+static SEXP note_error(SEXP condition, void* data)
+{
+  (void) condition;
+  *(int*) data = 1;
+  return R_NilValue;
 }
 
 /* Run under R_ToplevelExec(), which is where an R error from the library ends up. */
@@ -119,13 +145,27 @@ static void run(void* data)
 {
   int* failed = data;
 
+  /* The error is caught here and not left to R_ToplevelExec(): under R
+     4.4 and later on Windows, an error that gets that far in a program
+     like this one crashes it now and then, whatever raised it. */
+  int refused = 0;
+  R_tryCatchError(use_uninitialized, NULL, note_error, &refused);
+  if (!refused)
+    printf("FAILED: no R error from a call made before rws_init()\n");
+
+  /* a second call is to change nothing */
   rws_init();
+  rws_init();
+
+  int wrong_r = Rf_asLogical(evaluate(runs_the_r_at_home, R_BaseEnv)) != TRUE;
+  if (wrong_r)
+    printf("FAILED: the R that is running is not the R whose home this is\n");
 
   SEXP saved = PROTECT(new_workspace());
   evaluate(workspace, saved);
 
   rws_options compressed = { 1 };
-  *failed = round_trip_fails(saved, NULL) || round_trip_fails(saved, &compressed);
+  *failed = !refused || wrong_r || round_trip_fails(saved, NULL) || round_trip_fails(saved, &compressed);
 
   /* which R this was shows in the test's output, as it need not be the one built with */
   SEXP version = evaluate("R.version.string", R_BaseEnv);

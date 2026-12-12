@@ -10,6 +10,16 @@ if(UNIX AND NOT APPLE)
   target_link_options(rws-embed PRIVATE "-Wl,-rpath-link,${R_HOME}/lib")
 endif()
 
+# which leaves out the path to this library too, when it is a shared one
+get_target_property(_rws_type rws TYPE)
+set(_rws_test_library "")
+if(_rws_type STREQUAL "SHARED_LIBRARY")
+  set(_rws_test_library "-DLIBRARY=$<TARGET_FILE:rws>")
+  if(UNIX)
+    target_link_options(rws-embed PRIVATE "-Wl,-rpath,$<TARGET_FILE_DIR:rws>")
+  endif()
+endif()
+
 # The program is built once, and run under the R it was built with and
 # under each of these: the library is not tied to the version of R that it
 # was built with, and this is the test of that.
@@ -36,6 +46,7 @@ foreach(_rws_test_home IN LISTS _rws_test_homes)
     COMMAND
       "${CMAKE_COMMAND}"
       "-DPROGRAM=$<TARGET_FILE:rws-embed>"
+      ${_rws_test_library}
       "-DR_HOME=${_rws_test_home}"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/run-embed.cmake"
   )

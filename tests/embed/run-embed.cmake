@@ -3,6 +3,8 @@
 # finds, and this is how that is tested.
 #
 #   cmake -DPROGRAM=<rws-embed> -DR_HOME=<R home> -P run-embed.cmake
+#
+# with -DLIBRARY=<librws> as well when that is a shared library.
 
 if(NOT EXISTS "${R_HOME}")
   message(FATAL_ERROR "there is no R at ${R_HOME}")
@@ -11,15 +13,21 @@ endif()
 set(ENV{R_HOME} "${R_HOME}")
 
 if(WIN32)
-  # R.dll is found on the PATH
+  # R.dll is found on the PATH, and so is this library when it is a shared one
   file(TO_NATIVE_PATH "${R_HOME}/bin/x64" r_bin)
   set(ENV{PATH} "${r_bin};$ENV{PATH}")
+  if(DEFINED LIBRARY)
+    get_filename_component(library_dir "${LIBRARY}" DIRECTORY)
+    file(TO_NATIVE_PATH "${library_dir}" library_dir)
+    set(ENV{PATH} "${library_dir};$ENV{PATH}")
+  endif()
   set(command "${PROGRAM}")
 elseif(APPLE)
   # The program names R's library by the full path of the one it was built
-  # with, so a copy of it is given the path of this R's. DYLD_LIBRARY_PATH
-  # would do without a copy, but puts everything else in R's directory
-  # ahead of the system's too, and R 3.6 has a libc++ there.
+  # with, and so does this library when it is a shared one, so copies of
+  # them are given the path of this R's. DYLD_LIBRARY_PATH would do without
+  # copies, but puts everything else in R's directory ahead of the
+  # system's too, and R 3.6 has a libc++ there.
   execute_process(COMMAND otool -L "${PROGRAM}" OUTPUT_VARIABLE libraries)
   if(NOT libraries MATCHES "\n[ \t]*([^\n]*/libR\\.dylib) \\(")
     message(FATAL_ERROR "cannot tell which libR.dylib ${PROGRAM} was built with")
@@ -27,18 +35,25 @@ elseif(APPLE)
   set(built_with "${CMAKE_MATCH_1}")
 
   string(MD5 tag "${R_HOME}")
-  set(copy "${PROGRAM}-${tag}")
-  execute_process(COMMAND "${CMAKE_COMMAND}" -E copy "${PROGRAM}" "${copy}")
-  execute_process(
-    COMMAND install_name_tool -change "${built_with}" "${R_HOME}/lib/libR.dylib" "${copy}"
-    RESULT_VARIABLE status
-    ERROR_QUIET
-  )
-  if(NOT status EQUAL 0)
-    message(FATAL_ERROR "cannot point a copy of ${PROGRAM} at the R at ${R_HOME}")
-  endif()
+  set(copies "${PROGRAM}-${tag}")
+  file(MAKE_DIRECTORY "${copies}")
+  foreach(image IN LISTS PROGRAM LIBRARY)
+    get_filename_component(name "${image}" NAME)
+    execute_process(COMMAND "${CMAKE_COMMAND}" -E copy "${image}" "${copies}/${name}")
+    execute_process(
+      COMMAND install_name_tool -change "${built_with}" "${R_HOME}/lib/libR.dylib" "${copies}/${name}"
+      RESULT_VARIABLE status
+      ERROR_QUIET
+    )
+    if(NOT status EQUAL 0)
+      message(FATAL_ERROR "cannot point a copy of ${image} at the R at ${R_HOME}")
+    endif()
+  endforeach()
 
-  set(command "${copy}")
+  # where the copy of this library is found ahead of the one the program names
+  set(ENV{DYLD_LIBRARY_PATH} "${copies}")
+  get_filename_component(name "${PROGRAM}" NAME)
+  set(command "${copies}/${name}")
 else()
   # R's packages find its libraries through the environment that its
   # front-end sets up, and that 'R CMD' runs any command in. The program
@@ -47,8 +62,8 @@ else()
 endif()
 
 execute_process(COMMAND ${command} RESULT_VARIABLE status)
-if(DEFINED copy)
-  file(REMOVE "${copy}")
+if(DEFINED copies)
+  file(REMOVE_RECURSE "${copies}")
 endif()
 
 if(NOT status EQUAL 0)
