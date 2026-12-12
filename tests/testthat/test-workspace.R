@@ -59,6 +59,25 @@ test_that("bindings keep their kind in a workspace", {
   expect_error(target$delayed, "forced")
 })
 
+test_that("an active binding replaces one that is already there", {
+  workspace <- new.env(parent = globalenv())
+  makeActiveBinding("active", global_fn(function() "loaded"), workspace)
+
+  file <- tempfile(fileext = ".rws")
+  on.exit(unlink(file))
+  rws_save(file, workspace)
+
+  # in a hashed and in an unhashed frame, which R looks up differently
+  for (hash in c(TRUE, FALSE)) {
+    target <- new.env(hash = hash, parent = globalenv())
+    makeActiveBinding("active", function() stop("the old binding was evaluated"), target)
+
+    expect_error(rws_load(file, target), NA)
+    expect_true(bindingIsActive("active", target))
+    expect_identical(target$active, "loaded")
+  }
+})
+
 test_that("saving replaces a file and leaves nothing else behind", {
   dir <- tempfile()
   dir.create(dir)

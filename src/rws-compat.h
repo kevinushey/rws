@@ -219,13 +219,26 @@ static inline SEXP rws_wrap(SEXP x)
   return wrapper;
 }
 
-/* Whether 'sym' is bound in the frame of 'env'; nothing is evaluated. */
+#if !RWS_HAVE_R_4_2
+/* What R_existsVarInFrame() and R_ActiveBindingFunction() are built on. R
+   exports it from these versions without declaring it for packages. The
+   cell is NULL when there is no binding. */
+typedef struct rws_varloc {
+  SEXP cell;
+} rws_varloc;
+
+rws_varloc R_findVarLocInFrame(SEXP env, SEXP sym);
+#endif
+
+/* Whether 'sym' is bound in the frame of 'env'. */
 static inline bool rws_has_binding(SEXP sym, SEXP env)
 {
 #if RWS_HAVE_R_4_2
   return R_existsVarInFrame(env, sym) != 0;
 #else
-  return Rf_findVarInFrame3(env, sym, FALSE) != R_UnboundValue;
+  /* not Rf_findVarInFrame3(), which calls the function of an active binding
+     even when asked only whether there is one */
+  return R_findVarLocInFrame(env, sym).cell != NULL;
 #endif
 }
 
@@ -251,26 +264,12 @@ static inline SEXP rws_active_binding_function(SEXP sym, SEXP env)
   return R_ActiveBindingFunction(sym, env);
 #else
   /* Nothing in R 3.6 hands the function over without calling it, so it is
-     taken from the binding cell, as R_ActiveBindingFunction() does. Every
-     chain of a hashed frame is searched, because which chain holds a symbol
-     is private to R; only active bindings pay for that. */
+     taken from where R keeps it, as R_ActiveBindingFunction() does: the
+     symbol for a binding in base, and the binding cell otherwise. */
   if (env == R_BaseEnv || env == R_BaseNamespace)
     return SYMVALUE(sym);
 
-  SEXP table = HASHTAB(env);
-  if (table == R_NilValue) {
-    for (SEXP cell = FRAME(env); cell != R_NilValue; cell = CDR(cell))
-      if (TAG(cell) == sym)
-        return CAR(cell);
-  } else {
-    R_xlen_t n = XLENGTH(table);
-    for (R_xlen_t i = 0; i < n; i++)
-      for (SEXP cell = VECTOR_ELT(table, i); cell != R_NilValue; cell = CDR(cell))
-        if (TAG(cell) == sym)
-          return CAR(cell);
-  }
-
-  Rf_error("rws: no active binding for '%s'", CHAR(PRINTNAME(sym)));
+  return CAR(R_findVarLocInFrame(env, sym).cell);
 #endif
 }
 
