@@ -62,6 +62,11 @@
 #' take longer than without compression, where vectors move between memory
 #' and the file untouched.
 #'
+#' For a long character vector with repeated labels, rws can write a
+#' dictionary of labels followed by an integer for each element. Older
+#' versions of rws cannot read files that use these dictionaries. Leave
+#' compression off when writing files for those versions.
+#'
 #' There is no level of compression to choose. After what is done to numeric
 #' vectors, a higher level of Zstandard was found to take several times as
 #' long and to leave them no smaller. Only text and code got smaller, by a

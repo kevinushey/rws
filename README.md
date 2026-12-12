@@ -109,6 +109,11 @@ everything. In our measurements, higher levels took several times longer to
 save and left numeric data no smaller. Only text and code shrank further, by
 12% to 20% at level 6.
 
+For character columns with many repeated values, rws can write a
+dictionary of labels and a small integer for each row. Older versions
+of rws reject files that use dictionaries before loading any objects.
+Leave compression off when writing files for those versions.
+
 You can read files across supported versions of R. If you exchange files
 with a build that lacks IEEE 754 double-precision division, leave
 compression off. Such builds can't read some compressed numeric vectors.

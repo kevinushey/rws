@@ -193,14 +193,95 @@ static void write_atomic(rws_writer* w, SEXP x, SEXP elements, uint8_t tag, size
     write_attributes(w, x);
 }
 
-/* 'elements' as for write_atomic() */
-static void write_character(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
+/* Long runs and short cycles already compress to very little as ordinary
+   references. Look for a period in two stretches of the column before
+   making a dictionary. */
+static bool periodic_strings(const SEXP* strings, R_xlen_t n)
+{
+  const SEXP* first = strings + n / 3;
+  const SEXP* second = strings + 2 * (n / 3);
+  for (size_t period = 1; period <= 64; period++) {
+    if (first[0] == first[period]
+        && memcmp(first, first + period, 256 * sizeof(SEXP)) == 0
+        && memcmp(second, second + period, 256 * sizeof(SEXP)) == 0)
+      return true;
+  }
+  return false;
+}
+
+/*
+ * A column of labels can be the first few strings of the stream, or
+ * come after millions of others. Give it indices of its own so they
+ * take as few bits as the labels need in either case.
+ *
+ * Find the labels in order of first use before writing anything. If
+ * there are too many, the ordinary writer starts with its table and
+ * buffer untouched. NA is a label like any other. Ask for at least
+ * sixteen uses per entry on average to amortize writing the dictionary.
+ */
+static bool write_dictionary(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_t tag)
+{
+  if (n < 4096 || periodic_strings(strings, n))
+    return false;
+
+  size_t limit = (size_t) n / 16;
+  if (limit > RWS_DICTIONARY_MAX)
+    limit = RWS_DICTIONARY_MAX;
+
+  /* The two passes over the column both pay for collisions. Keep the
+     table at most a quarter full and reuse it across columns. */
+  rws_table* table = &w->dictionary;
+  rws_table_reset(table, RWS_DICTIONARY_BITS + 2);
+  SEXP labels = PROTECT(Rf_allocVector(STRSXP, (R_xlen_t) limit));
+  for (R_xlen_t i = 0; i < n; i++) {
+    if (i != 0 && i % (RWS_INTERRUPT_BYTES / sizeof(SEXP)) == 0)
+      R_CheckUserInterrupt();
+
+    if (table->keys[rws_table_index(table, strings[i])] == strings[i])
+      continue;
+
+    bool inserted;
+    uint32_t* id = rws_table_insert(table, strings[i], &inserted);
+    if (inserted) {
+      if (table->count > limit)
+        break;
+      *id = (uint32_t) (table->count - 1);
+      SET_STRING_ELT(labels, *id, strings[i]);
+    }
+  }
+
+  bool use = table->count > 1 && table->count <= limit;
+  if (use) {
+    w->flags |= RWS_HEADER_DICTIONARIES;
+    rws_put_u8(w, (tag & ~RWS_KIND_MASK) | RWS_STR_DICT);
+    rws_put_varint(w, (uint64_t) n);
+    rws_put_varint(w, table->count);
+    for (size_t i = 0; i < table->count; i++)
+      write_string(w, STRING_ELT(labels, i));
+
+    /* Use the writer's own buffer one block at a time, so the indices
+       take no space proportional to the length of the column. */
+    rws_writer_flush(w, 1);
+    uint32_t* ids = (uint32_t*) w->buffer;
+    for (R_xlen_t i = 0; i < n; ) {
+      size_t count = (size_t) (n - i);
+      if (count > RWS_BLOCK_SIZE / sizeof(uint32_t))
+        count = RWS_BLOCK_SIZE / sizeof(uint32_t);
+      for (size_t j = 0; j < count; j++)
+        ids[j] = table->ids[rws_table_find(table, strings[i + j])];
+      w->size = count * sizeof(uint32_t);
+      rws_writer_flush(w, sizeof(uint32_t));
+      i += (R_xlen_t) count;
+    }
+  }
+
+  UNPROTECT(1);
+  return use;
+}
+
+static void write_strings(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_t tag)
 {
   rws_put_u8(w, tag);
-  if (tag & RWS_FLAG_SHARED)
-    register_object(w, x);
-
-  R_xlen_t n = XLENGTH(elements);
   rws_put_varint(w, (uint64_t) n);
 
   /*
@@ -211,7 +292,6 @@ static void write_character(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
    * The writer is told where its buffer ends before anything else gets
    * to write to it, and asked again after.
    */
-  const SEXP* strings = STRING_PTR_RO(elements);
   const SEXP na = NA_STRING;
   uint8_t* out = w->buffer + w->size;
   const uint8_t* end = w->buffer + w->capacity;
@@ -257,6 +337,18 @@ static void write_character(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
   }
 
   w->size = (size_t) (out - w->buffer);
+}
+
+/* 'elements' as for write_atomic() */
+static void write_character(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
+{
+  if (tag & RWS_FLAG_SHARED)
+    register_object(w, x);
+
+  R_xlen_t n = XLENGTH(elements);
+  const SEXP* strings = STRING_PTR_RO(elements);
+  if (!w->blocks || !write_dictionary(w, strings, n, tag))
+    write_strings(w, strings, n, tag);
 
   if (tag & RWS_FLAG_ATTR)
     write_attributes(w, x);
@@ -1478,6 +1570,7 @@ void rws_write_header(rws_writer* w, uint8_t content, bool compress)
   if (encoding_size > 0)
     flags |= RWS_HEADER_ENCODING;
   header[RWS_MAGIC_SIZE + 5] = flags;
+  w->flags = flags;
 
   rws_put_bytes(w, header, sizeof(header));
   if (encoding_size > 0) {
