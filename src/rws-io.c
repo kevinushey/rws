@@ -339,7 +339,31 @@ void rws_writer_reserve(rws_writer* w, size_t n)
     grow(&w->buffer, &w->capacity, w->size, n);
 }
 
-void rws_put_payload(rws_writer* w, const void* data, size_t n, unsigned width)
+/* Whether a payload of 'n' bytes is borrowed rather than copied; see
+   rws_put_payload(). */
+static bool writer_borrows(const rws_writer* w, size_t n)
+{
+  return !writer_streams(w) && w->transient == 0 && n >= RWS_BORROW_MIN_SIZE;
+}
+
+static void borrow(rws_writer* w, const void* data, size_t n)
+{
+  if (w->n_borrowed == w->borrowed_capacity) {
+    size_t capacity = w->borrowed_capacity == 0 ? 16 : w->borrowed_capacity * 2;
+    rws_borrowed* borrowed = realloc(w->borrowed, capacity * sizeof(rws_borrowed));
+    if (borrowed == NULL)
+      Rf_error("rws: cannot allocate memory");
+
+    w->borrowed = borrowed;
+    w->borrowed_capacity = capacity;
+  }
+
+  rws_borrowed entry = { w->size, data, n };
+  w->borrowed[w->n_borrowed++] = entry;
+  w->borrowed_size += n;
+}
+
+static void put(rws_writer* w, const void* data, size_t n, unsigned width)
 {
   if (n == 0)
     return;
@@ -368,9 +392,19 @@ void rws_put_payload(rws_writer* w, const void* data, size_t n, unsigned width)
   w->size += n;
 }
 
+void rws_put_payload(rws_writer* w, const void* data, size_t n, unsigned width)
+{
+  if (writer_borrows(w, n)) {
+    borrow(w, data, n);
+    return;
+  }
+
+  put(w, data, n, width);
+}
+
 void rws_put_bytes(rws_writer* w, const void* data, size_t n)
 {
-  rws_put_payload(w, data, n, 1);
+  put(w, data, n, 1);
 }
 
 void rws_writer_commit_file(rws_writer* w)
@@ -400,9 +434,31 @@ SEXP rws_writer_commit_memory(rws_writer* w)
     size = w->output_size;
   }
 
-  SEXP bytes = Rf_allocVector(RAWSXP, (R_xlen_t) size);
-  if (size != 0)
-    memcpy(RAW(bytes), data, size);
+  /* What is borrowed was never in memory a second time, so that the
+     result fits is no longer a given. */
+  uint64_t total = (uint64_t) size + w->borrowed_size;
+  if (total > (uint64_t) R_XLEN_T_MAX)
+    Rf_error("rws: cannot serialize to a raw vector of %.0f bytes", (double) total);
+
+  SEXP bytes = Rf_allocVector(RAWSXP, (R_xlen_t) total);
+  uint8_t* out = RAW(bytes);
+
+  /* the buffer, with each borrowed payload where it belongs */
+  size_t done = 0;
+  for (size_t i = 0; i < w->n_borrowed; i++) {
+    const rws_borrowed* borrowed = &w->borrowed[i];
+
+    size_t ahead = borrowed->offset - done;
+    memcpy(out, data + done, ahead);
+    out += ahead;
+    done = borrowed->offset;
+
+    memcpy(out, borrowed->data, borrowed->n);
+    out += borrowed->n;
+  }
+
+  if (size != done)
+    memcpy(out, data + done, size - done);
 
   return bytes;
 }
@@ -422,6 +478,7 @@ void rws_writer_close(rws_writer* w)
   free(w->codes);
   free(w->wholes);
   free(w->output);
+  free(w->borrowed);
   rws_zstd_encoder_free(w->encoder);
   rws_table_free(&w->table);
   rws_table_free(&w->data_written);

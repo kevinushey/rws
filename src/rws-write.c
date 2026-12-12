@@ -758,8 +758,14 @@ static void write_native(rws_writer* w, SEXP x)
 
   rws_put_u8(w, RWS_NATIVE | RWS_FLAG_SHARED);
   rws_put_varint(w, (uint64_t) out.n_hooks);
+
+  /* An ALTREP object makes up what R's serialization writes of it, and
+     may make it afresh. What was found in that is kept alive by nothing
+     but 'out.hooks'. */
+  w->transient++;
   for (R_xlen_t i = 0; i < out.n_hooks; i++)
     write_item(w, VECTOR_ELT(out.hooks, i), false);
+  w->transient--;
 
   if (!write_postorder_marker(w, x, true)) {
     rws_put_varint(w, out.size);

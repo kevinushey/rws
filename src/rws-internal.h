@@ -233,6 +233,10 @@ enum {
 /* A shorter payload is compressed along with whatever surrounds it. */
 #define RWS_FILTER_MIN_SIZE ((size_t) 4096)
 
+/* A shorter payload is copied into the buffer of a writer that borrows;
+   see rws_put_payload(). */
+#define RWS_BORROW_MIN_SIZE ((size_t) 4096)
+
 /*
  * No block decodes to more than this many times its own size. The limit is
  * a loose one, because a block of elements that are all the same packs
@@ -323,6 +327,14 @@ void rws_unpack(
 
 /* ---- writer ---- */
 
+/* Data that is not in a writer's buffer, where it belongs after the first
+   'offset' bytes. */
+typedef struct rws_borrowed {
+  size_t offset;
+  const void* data;
+  size_t n;
+} rws_borrowed;
+
 typedef struct rws_writer {
   uint8_t* buffer;
   size_t size;
@@ -343,6 +355,17 @@ typedef struct rws_writer {
   uint8_t* output;  /* the blocks written so far, when writing to memory */
   size_t output_size;
   size_t output_capacity;
+
+  /* When writing to memory other than as blocks: the payloads that were
+     left where they are, in the order they were written in. See
+     rws_put_payload(). */
+  rws_borrowed* borrowed;
+  size_t n_borrowed;
+  size_t borrowed_capacity;
+  uint64_t borrowed_size; /* of them all */
+
+  /* Not zero while what is written may be gone before the writer commits. */
+  unsigned transient;
 
   rws_table table;   /* objects and strings; their addresses never collide */
   uint32_t n_objects;
@@ -376,6 +399,12 @@ void rws_put_bytes(rws_writer* w, const void* data, size_t n);
  * Write the data of a vector: 'n' bytes holding 32-bit integers if 'width'
  * is 4, doubles if it is 8, and plain bytes if it is 1. The width only
  * matters to compression, which treats each kind differently.
+ *
+ * A writer to memory that makes no blocks borrows the data rather than
+ * copying it into its buffer, and copies it once, into the result, when it
+ * commits. So unless 'transient' is set, the data has to stay where it is
+ * until then, as that of a vector does that the object being written keeps
+ * alive. rws_put_bytes() always copies.
  */
 void rws_put_payload(rws_writer* w, const void* data, size_t n, unsigned width);
 

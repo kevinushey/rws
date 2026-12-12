@@ -106,3 +106,25 @@ set_latin1_locale <- function() {
 random_raw <- function(n) {
   as.raw(sample.int(256L, n, replace = TRUE) - 1L)
 }
+
+# What a writer gives when it writes to a file.
+#
+# The file is not removed with on.exit(): R marks a call to that once it
+# has run, and a round trip does not keep the mark. A test that compares
+# what R's serialization makes of the environment around it, which this
+# function is in, would then find a difference.
+written_bytes <- function(x) {
+  file <- tempfile()
+  rws_write(x, file)
+
+  bytes <- readBin(file, "raw", file.size(file))
+  unlink(file)
+  bytes
+}
+
+# Writing to memory and writing to a file take different ways through a
+# writer, and have to come to the same bytes.
+expect_serialized_as_written <- function(x) {
+  # not expect_identical(), which would print megabytes of bytes that differ
+  expect_true(identical(rws_serialize(x), written_bytes(x)))
+}
