@@ -98,6 +98,12 @@ a data frame with ten million rows and six columns of mixed types took
 **22% of the uncompressed space**. Saving took just over three times as long
 and loading took about 1.5 times as long. Random bytes barely compressed at all.
 
+There's no compression level to choose. rws packs or rearranges numeric data before
+Zstandard sees it, so Zstandard's fastest regular level already finds nearly
+everything. In our measurements, higher levels took several times longer to
+save and left numeric data no smaller. Only text and code shrank further, by
+12% to 20% at level 6.
+
 You can read files across supported versions of R. If you exchange files
 with a build that lacks IEEE 754 double-precision division, leave
 compression off. Such builds can't read some compressed numeric vectors.

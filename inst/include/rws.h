@@ -41,6 +41,10 @@ typedef struct rws_options {
    * output gets depends entirely on the data, and what does not compress
    * comes out a few bytes larger. Writing and reading take longer.
    * Reading needs no option: compressed input is recognized.
+   *
+   * Any nonzero value does the same. There is no level of compression to
+   * choose: a higher one was found to take several times as long and to
+   * leave numeric data no smaller.
    */
   int compress;
 } rws_options;
