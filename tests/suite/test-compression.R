@@ -238,9 +238,9 @@ test_that("doubles are packed alike wherever in a block the odd element is", {
   # plan has come to: see plan_doubles(). So the element that is not is
   # put among the first, on either side of where a run begins, in each
   # half of a pair, and last, where in a block of an odd length it has no
-  # other to make a pair with. It is there a second time as well, in a run
-  # of its own, where it is new to the plan or by then what the plan has
-  # come to.
+  # other to make a pair with. It is there once, and so new to the plan
+  # wherever it is, and then a second time in a run of its own, so that
+  # one of the two is what the plan has come to by then.
   quiet_na <- NA_real_ + 1
   odd <- list(
     list(value = NA_real_, exponent = 2),
@@ -265,13 +265,15 @@ test_that("doubles are packed alike wherever in a block the odd element is", {
 
     for (case in odd) {
       for (at in c(1, 2, 32, 33, 34, 544, 545, 546, 1057, n - 1, n)) {
-        x <- hundredths
-        x[c(at, 1800)] <- case$value
-        expect_compressed_roundtrip(x)
+        for (again in list(integer(), 1800)) {
+          x <- hundredths
+          x[c(at, again)] <- case$value
+          expect_compressed_roundtrip(x)
 
-        if (packs_decimals()) {
-          regular <- if (isTRUE(case$regular)) x else x[-c(at, 1800)]
-          expect_identical(packings(x), packing_of(regular, case$exponent, if (isTRUE(case$regular)) 0 else 1))
+          if (packs_decimals()) {
+            regular <- if (isTRUE(case$regular)) x else x[-c(at, again)]
+            expect_identical(packings(x), packing_of(regular, case$exponent, if (isTRUE(case$regular)) 0 else 1))
+          }
         }
       }
     }
