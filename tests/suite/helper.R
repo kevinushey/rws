@@ -138,6 +138,14 @@ expect_serialized_alike <- function(x, y) {
   expect_true(identical(serialize(x, NULL), serialize(y, NULL)))
 }
 
+# An object comes back from rws, compressed or not, as what R's own
+# serialization has of the original. For an object that holds environments,
+# which are never identical() to the ones they were read from.
+expect_kept <- function(x) {
+  expect_serialized_alike(roundtrip(x), x)
+  expect_serialized_alike(rws_unserialize(rws_serialize(x, compress = TRUE)), x)
+}
+
 # Switch the session to a Latin-1 locale, under whichever name this
 # platform has for one. Returns whether that worked.
 set_latin1_locale <- function() {
