@@ -948,27 +948,36 @@ static void write_native(rws_writer* w, SEXP x)
   if (subject != x)
     release_twin(subject);
 
-  /* An ALTREP object says what R's serialization is to write of it, and
-     may make that up on the spot. Nothing but 'out.hooks' then holds what
-     was found in it, which is given ids and borrowed from like anything
-     else, so the writer holds 'out.hooks' for as long as that matters. */
-  if (out.n_hooks > 0)
-    rws_writer_keep(w, out.hooks);
-
   rws_put_u8(w, RWS_NATIVE | RWS_FLAG_SHARED);
   rws_put_varint(w, (uint64_t) out.n_hooks);
+
+  bool found_inside = false;
   for (R_xlen_t i = 0; i < out.n_hooks; i++) {
     SEXP object = VECTOR_ELT(out.hooks, i);
-    if (stands_for_attribute(object, handle))
+    bool attribute = stands_for_attribute(object, handle);
+    if (attribute)
       object = take_attribute(object);
+    else
+      found_inside = true;
 
-    write_item(w, object, false);
+    /* An attribute has an id whatever its references. One that leads
+       back to 'x' has 'x' written from inside it, attributes and all,
+       before 'x' is known: what comes ahead of it is then met again. */
+    write_item(w, object, attribute);
   }
 
   if (!write_postorder_marker(w, x, true)) {
     rws_put_varint(w, out.size);
     rws_put_bytes(w, RAW(out.bytes), out.size);
   }
+
+  /* An ALTREP object says what R's serialization is to write of it, and
+     may make that up on the spot. Nothing but 'out.hooks' then holds what
+     was found in it, which is given ids and borrowed from like anything
+     else, so the writer holds 'out.hooks' for as long as that matters.
+     An attribute is held by the object. */
+  if (found_inside)
+    rws_writer_keep(w, out.hooks);
 
   UNPROTECT(4);
 }

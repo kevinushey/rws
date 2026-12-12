@@ -413,6 +413,23 @@ test_that("the attributes of an ALTREP vector are shared with the rest of what i
   expect_true(is_altrep(out))
   expect_true(same_object(attr(out, "scope")$y, out))
   expect_identical(as.vector(out), as.character(1:5))
+
+  # and one ahead of it, which is met again on the way back and is still
+  # written once
+  payload <- runif(1e4)
+  scope <- new.env(parent = emptyenv())
+  z <- as.character(1:5)
+  attr(z, "payload") <- payload
+  attr(z, "scope") <- scope
+  scope$z <- z
+  rm(payload)
+
+  bytes <- rws_serialize(z, compress = FALSE)
+  expect_lt(length(bytes), 1.5 * 8e4)
+
+  out <- rws_unserialize(bytes)
+  expect_true(same_object(attr(out, "scope")$z, out))
+  expect_identical(attr(out, "payload"), attr(z, "payload"))
 })
 
 test_that("an ALTREP vector with attributes is read as R's serialization writes it", {
@@ -429,6 +446,12 @@ test_that("an ALTREP vector with attributes is read as R's serialization writes 
   expect_true(inherits(out, "rws_test_b"))
   expect_identical(names(attributes(out)), c("first", "class", "last"))
   expect_serialized_alike(out, x)
+
+  # its attributes are shared with what else is written, as those of a
+  # vector without a class are
+  pair <- roundtrip(list(x, attr(x, "last")))
+  expect_true(is_altrep(pair[[1]]))
+  expect_true(same_object(attr(pair[[1]], "last"), pair[[2]]))
 
   # an attribute that R has rules for
   named <- as.character(1:3)
