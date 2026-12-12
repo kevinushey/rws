@@ -645,12 +645,54 @@ static bool may_lose_like_before(const pack_loss* lost, const uint8_t* data, siz
 }
 
 /*
+ * Shuffling separates the bytes of a repeated double. Where the same
+ * values turn up often, Zstandard can do better finding all eight bytes
+ * together. This matters for sparse vectors and for measurements drawn
+ * from a small set of values that do not pack.
+ *
+ * Look for repeats in the first 4 KiB before compressing the block a
+ * second time. A few missing values among otherwise distinct numbers
+ * are common and seldom worth it. Ask for repeats at several different
+ * hashes, or for half the sample to repeat.
+ *
+ * Only the last value at each hash is kept, so a collision can hide
+ * a repeat. A zero can count once too often. The whole block decides
+ * which size is smaller.
+ */
+static bool repeated_doubles(const uint8_t* data, size_t n)
+{
+  if (n < RWS_PROBE_SIZE)
+    return false;
+
+  uint64_t seen[256] = { 0 };
+  bool matched[256] = { false };
+  unsigned repeats = 0;
+  unsigned matches = 0;
+  for (size_t i = 0; i < RWS_PROBE_SIZE; i += 8) {
+    uint64_t bits;
+    memcpy(&bits, data + i, sizeof(bits));
+    unsigned slot = (unsigned) ((bits * UINT64_C(0x9E3779B97F4A7C15)) >> 56);
+    if (seen[slot] == bits) {
+      repeats++;
+      matches += !matched[slot];
+      matched[slot] = true;
+      if (matches >= 8 || repeats >= RWS_PROBE_SIZE / 16)
+        return true;
+    }
+    seen[slot] = bits;
+  }
+
+  return false;
+}
+
+/*
  * Find the smallest way of writing 'n' bytes, at most RWS_BLOCK_SIZE, as
  * one block:
  *
  *   - as it is, which a reader copies, or for the payload of a vector
  *     reads straight into the vector;
- *   - compressed, with its bytes shuffled first if it holds elements;
+ *   - compressed, with its bytes shuffled first if it holds elements,
+ *     and without shuffling too for repeated doubles that do not pack;
  *   - packed, if it holds elements that can be, and then compressed too
  *     if that still helps.
  *
@@ -714,6 +756,14 @@ static encoding encode_block(
     );
     if (shuffled.size != 0)
       consider(&best, &shuffled, n, NULL);
+
+    /* Without a packing plan the space for compressed bits is free. */
+    if (width == 8 && packing == NULL && repeated_doubles(data, n)) {
+      encoding plain = { recompressed, 0, RWS_CODEC_ZSTD, RWS_FILTER_NONE };
+      plain.size = rws_zstd_compress(w->encoder, data, n, recompressed, bound);
+      if (plain.size != 0)
+        consider(&best, &plain, n, NULL);
+    }
   }
 
   if (packing != NULL) {
