@@ -439,8 +439,8 @@ searching longer for matches usually saves little.</p>
 <div class="section level3">
 <h3 id="deciding-how-much-to-try">Deciding how much to try<a class="anchor" aria-label="anchor" href="#deciding-how-much-to-try"></a>
 </h3>
-<p><code>encode_block()</code> in <code>src/rws-io.c</code> starts with
-the cost of storing the original bytes. It compares candidate sizes
+<p>The writer in <code>src/rws-io.c</code> starts with the cost of
+storing the original bytes. It compares candidate sizes
 <strong>including the block header</strong>. Candidates for a numeric
 block include shuffled bytes compressed with Zstandard, packed bits, and
 packed bits compressed with Zstandard. If none saves space, the block
@@ -456,9 +456,14 @@ measurements themselves are all different.</p>
 lot of work. When packing wins, the writer can try just the packed forms
 on subsequent full blocks. It checks the bit width, compresses a 4 KiB
 sample of shuffled bytes and checks the packed result against the
-earlier block. It revisits the choice after at most seven such blocks,
-or sooner if those checks detect a change. Skipping a trial can lead to
-a larger block. Every method is lossless.</p>
+earlier block. When Zstandard wins without shuffling repeated doubles,
+the writer checks that the next block still has repeats and cannot be
+packed. It can skip shuffling the whole block if the compressed size
+stays small and a shuffled 4 KiB sample drawn from all four quarters
+compresses to a similar size. The samples move within each quarter on
+successive blocks. The writer revisits either choice after at most seven
+such blocks, or sooner if those checks detect a change. Skipping a trial
+can lead to a larger block. Every method is lossless.</p>
 <p>The reader gets the chosen method from each block header. It can
 decode a whole block that fits in the requested span into the final
 vector, using reusable scratch space to undo any filter. This keeps the
