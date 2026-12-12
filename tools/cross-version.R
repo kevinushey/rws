@@ -738,7 +738,9 @@ main <- function(args) {
   if (args[[1]] == "--read")
     return(invisible(read_files(args[[2]], args[[3]], args[[4]], args[[5]])))
 
-  if (!drive(normalizePath(args, mustWork = TRUE)))
+  # one R can be named twice: rig has a link to the default version
+  # beside the versions themselves
+  if (!drive(unique(normalizePath(args, mustWork = TRUE))))
     quit(status = 1L)
 }
 
