@@ -2,6 +2,13 @@
 
 #include "rws-internal.h"
 
+/*
+ * How many elements ahead of the one being written to prefetch for. From
+ * 8 to 32 there is nothing to choose between them, and less than 8 does
+ * less for a table that has outgrown the cache.
+ */
+#define RWS_PREFETCH_AHEAD 8
+
 static void write_item(rws_writer* w, SEXP x, bool force_shared);
 static void write_code(rws_writer* w, SEXP code);
 
@@ -191,14 +198,27 @@ static void write_character(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
   rws_put_varint(w, (uint64_t) n);
 
   const SEXP* strings = STRING_PTR_RO(elements);
-  for (R_xlen_t i = 0; i < n; i++)
+  for (R_xlen_t i = 0; i < n; i++) {
+    if (i + RWS_PREFETCH_AHEAD < n) {
+      SEXP ahead = strings[i + RWS_PREFETCH_AHEAD];
+      RWS_PREFETCH(rws_table_first_slot(&w->table, ahead));
+
+      /* Only a new string is read itself, and whether this one is new is
+         not known before it is looked up. Asking anyway costs a vector of
+         repeated strings nothing that shows, and is most of what there is
+         to gain for new strings that are scattered in memory. */
+      RWS_PREFETCH(ahead);
+    }
+
     write_string(w, strings[i]);
+  }
 
   if (tag & RWS_FLAG_ATTR)
     write_attributes(w, x);
 }
 
-static void write_list(rws_writer* w, SEXP x, uint8_t tag)
+/* 'elements' as for write_atomic() */
+static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
 {
   rws_put_u8(w, tag);
   if (tag & RWS_FLAG_SHARED)
@@ -207,13 +227,31 @@ static void write_list(rws_writer* w, SEXP x, uint8_t tag)
   /* A list with more than one reference may be the list inside a wrapper.
      Where one of the two is reached from inside the other, both are gone
      through: see write_item(). The elements then have to be found again,
-     and their own reference counts do not say that they will be. */
-  bool has_ids = rws_maybe_shared(x);
+     and their own reference counts do not say that they will be. Nor do
+     the wrapper's: one reference to it is enough, if the list inside it
+     has another. */
+  bool has_ids = rws_maybe_shared(x) || (elements != x && rws_maybe_shared(elements));
 
-  R_xlen_t n = XLENGTH(x);
+  R_xlen_t n = XLENGTH(elements);
   rws_put_varint(w, (uint64_t) n);
-  for (R_xlen_t i = 0; i < n; i++)
-    write_item(w, VECTOR_ELT(x, i), has_ids);
+
+  /* through a pointer, so that looking ahead is not a second call into R
+     for each element */
+  const SEXP* items = DATAPTR_RO(elements);
+  for (R_xlen_t i = 0; i < n; i++) {
+    if (i + RWS_PREFETCH_AHEAD < n) {
+      SEXP ahead = items[i + RWS_PREFETCH_AHEAD];
+      if (has_ids)
+        RWS_PREFETCH(rws_table_first_slot(&w->table, ahead));
+
+      /* Not into the first-level cache: writing the elements in between
+         can take long, when they are lists themselves, and an Apple M4
+         then writes a list of small lists a quarter slower. */
+      RWS_PREFETCH_L2(ahead);
+    }
+
+    write_item(w, items[i], has_ids);
+  }
 
   if (tag & RWS_FLAG_ATTR)
     write_attributes(w, x);
@@ -1065,7 +1103,7 @@ static void write_item(rws_writer* w, SEXP x, bool force_shared)
     break;
   case RWS_LIST:
   case RWS_EXPR:
-    write_list(w, x, tag);
+    write_list(w, x, elements, tag);
     break;
   case RWS_PAIRLIST:
     /* attributes and the S4 bit are recorded for each cell */

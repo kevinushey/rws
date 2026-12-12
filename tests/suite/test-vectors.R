@@ -251,6 +251,28 @@ test_that("repeated strings are written once", {
   expect_lt(length(rws_serialize(x)), 2 * length(x))
 })
 
+test_that("a string is found again after the tables of strings have grown", {
+  # More strings than either table starts with room for. Each one is
+  # followed by itself and by the first, so that there is a string read
+  # before and a string read after every time a table grows.
+  distinct <- paste0("string-", seq_len(5000))
+  x <- as.vector(rbind(distinct, distinct, distinct[[1]]))
+
+  expect_roundtrip(x)
+  expect_compressed_roundtrip(x)
+})
+
+test_that("strings that are new and strings that repeat round-trip in any mix", {
+  # the writer looks ahead of the string that it is writing, where the
+  # vector is long enough for that
+  distinct <- paste0("string-", seq_len(200))
+  x <- c(distinct, rev(distinct), NA, rep(c("a", NA, distinct[[7]]), 20), paste0("late-", seq_len(40)), NA)
+
+  expect_roundtrip(x)
+  for (n in 0:20)
+    expect_roundtrip(x[seq_len(n) + 195])
+})
+
 test_that("attributes round-trip", {
   expect_roundtrip(c(a = 1, b = 2))
   expect_roundtrip(matrix(1:6, 2, dimnames = list(c("a", "b"), NULL)))
@@ -279,6 +301,38 @@ test_that("lists round-trip", {
   expect_roundtrip(list(1, "a", NULL, list(TRUE, list())))
   expect_roundtrip(list(a = 1, b = list(c = 2, d = NULL)))
   expect_roundtrip(expression(a + b, c, 1))
+})
+
+test_that("lists of every length around how far the writer looks ahead round-trip", {
+  shared <- c(1.5, 2.5)
+
+  for (n in 0:20) {
+    # elements of every kind, the same vector among them more than once
+    elements <- rep(list(shared, "a", NULL, list(1L, shared), quote(f(x))), length.out = n)
+    expect_roundtrip(elements)
+
+    # passed as it is made: it then has one reference, and its elements get no ids
+    out <- rws_unserialize(rws_serialize(rep(list(shared, NULL, 1L), length.out = n)))
+    expect_identical(out, rep(list(shared, NULL, 1L), length.out = n))
+
+    expect_roundtrip(as.expression(seq_len(n)))
+  }
+})
+
+test_that("a long list whose elements have ids keeps what they share", {
+  # enough elements for the table of ids to grow several times as they are written
+  x <- lapply(seq_len(20000), function(i) c(i, -i))
+  l <- list(x, x)
+
+  out <- roundtrip(l)
+  expect_identical(out, l)
+  expect_true(same_object(out[[1]], out[[2]]))
+
+  mixed <- c(x[1:5000], x[1:5000], rev(x))
+  out <- roundtrip(mixed)
+  expect_identical(out, mixed)
+  expect_true(same_object(out[[1]], out[[5001]]))
+  expect_true(same_object(out[[1]], out[[30000]]))
 })
 
 test_that("deeply nested lists round-trip", {
