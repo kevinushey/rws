@@ -232,6 +232,122 @@ test_that("packed doubles round-trip bit for bit", {
   expect_compressed_roundtrip(c(round(rnorm(70000), 2), rnorm(70000), rep(NA_real_, 70000), seq_len(70001)))
 })
 
+test_that("doubles are packed alike wherever in a block the odd element is", {
+  # The first elements of a block are planned one by one, and those after
+  # them a run at a time and two together, for as long as each is what the
+  # plan has come to: see plan_doubles(). So the element that is not is
+  # put among the first, on either side of where a run begins, in each
+  # half of a pair, and last, where in a block of an odd length it has no
+  # other to make a pair with. It is there a second time as well, in a run
+  # of its own, where it is new to the plan or by then what the plan has
+  # come to.
+  quiet_na <- NA_real_ + 1
+  odd <- list(
+    list(value = NA_real_, exponent = 2),
+    list(value = quiet_na, exponent = 2),
+    list(value = NaN, exponent = 2),
+    list(value = -NaN, exponent = 2),
+    list(value = Inf, exponent = 2),
+    list(value = -Inf, exponent = 2),
+    list(value = -0, exponent = 2),
+    list(value = pi, exponent = 2),
+    list(value = 5e-324, exponent = 2),
+    list(value = 1e300, exponent = 2),
+    # regular, and outside the range of the rest
+    list(value = -250.75, exponent = 2, regular = TRUE),
+    # regular over a higher power of ten, which the rest then have too
+    list(value = 0.125, exponent = 3, regular = TRUE),
+    list(value = 0.0625, exponent = 4, regular = TRUE)
+  )
+
+  for (n in c(2100, 2101)) {
+    hundredths <- sample.int(10000L, n, replace = TRUE) / 100
+
+    for (case in odd) {
+      for (at in c(1, 2, 32, 33, 34, 544, 545, 546, 1057, n - 1, n)) {
+        x <- hundredths
+        x[c(at, 1800)] <- case$value
+        expect_compressed_roundtrip(x)
+
+        if (packs_decimals()) {
+          regular <- if (isTRUE(case$regular)) x else x[-c(at, 1800)]
+          expect_identical(packings(x), packing_of(regular, case$exponent, if (isTRUE(case$regular)) 0 else 1))
+        }
+      }
+    }
+  }
+})
+
+test_that("doubles are packed alike whatever their elements turn into late in a block", {
+  n <- 5000
+  quiet_na <- NA_real_ + 1
+
+  # zeros of each sign, where it is the negative ones that are special:
+  # with the first of either kind among the elements planned one by one,
+  # and after them
+  for (first in list(0, -0)) {
+    zeros <- sample(c(0, -0), n, replace = TRUE)
+    for (start in c(1, 40, 600)) {
+      x <- c(rep(first, start), zeros)
+      expect_compressed_roundtrip(x)
+      expect_identical(packings(x), packing_of(0, 0, 1))
+    }
+  }
+
+  # whole numbers around 2^50, which is as far as two are planned together
+  limit <- 2^50
+  spread <- sample.int(1000L, n, replace = TRUE)
+  for (x in list(limit - spread, limit + spread, limit + spread - 500, c(rep(limit - 1, 600), limit + spread))) {
+    for (signed in list(x, -x)) {
+      expect_compressed_roundtrip(signed)
+      expect_identical(packings(signed), packing_of(signed, 0, 0))
+      expect_compressed_roundtrip(replace(signed, c(50, 3000), NA))
+      expect_identical(packings(replace(signed, c(50, 3000), NA)), packing_of(signed[-c(50, 3000)], 0, 1))
+    }
+  }
+
+  # numbers that are not, each of its own kind: three are kept as they are,
+  # and a block with a fourth is not packed
+  dates <- as.numeric(as.Date("2020-01-01") + sample.int(2000L, n, replace = TRUE))
+  kinds <- list(NA_real_, quiet_na, NaN, Inf)
+  x <- dates
+  for (k in seq_along(kinds)) {
+    x[c(700, 1900, 4100)[seq_len(min(k, 3))] + k] <- kinds[[k]]
+    expect_compressed_roundtrip(x)
+
+    regular <- x[is.finite(x)]
+    if (k <= 3)
+      expect_identical(packings(x), packing_of(regular, 0, k))
+    else
+      expect_identical(nrow(packings(x)), 0L)
+  }
+
+  skip_if_not(packs_decimals(), "a build that packs decimals")
+
+  # A higher power of ten for the last elements of the last block: each
+  # block is planned for itself, and the last one from where it changes.
+  block <- block_length(0)
+  hundredths <- sample.int(10000L, 3 * block, replace = TRUE) / 100
+  late <- list(
+    list(values = 0.125, exponent = 3),
+    list(values = c(0.125, 0.0625), exponent = 4),
+    # nine places take the hundredths out of what 32 bits can hold
+    list(values = c(0.5, 1e-9), exponent = NA)
+  )
+
+  for (case in late) {
+    x <- hundredths
+    x[length(x) - 3 - seq_along(case$values)] <- case$values
+    expect_compressed_roundtrip(x)
+
+    expected <- rbind(packing_of(x[seq_len(block)], 2, 0), packing_of(x[block + seq_len(block)], 2, 0))
+    if (!is.na(case$exponent))
+      expected <- rbind(expected, packing_of(x[2 * block + seq_len(block)], case$exponent, 0))
+
+    expect_identical(packings(x), expected)
+  }
+})
+
 test_that("packed doubles round-trip at every number of bits", {
   # a base at each end of the whole numbers that doubles have exactly, so
   # that codes of up to 32 bits are added to each
