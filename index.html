@@ -162,6 +162,7 @@
 <p>If the rws source is in a subdirectory named <code>rws</code>, link your application to <code>rws::rws</code>.</p>
 <div class="sourceCode" id="cb9"><pre class="sourceCode cmake"><code class="sourceCode cmake"><span id="cb9-1"><a href="#cb9-1" tabindex="-1"></a><span class="kw">add_subdirectory</span>(rws)</span>
 <span id="cb9-2"><a href="#cb9-2" tabindex="-1"></a><span class="kw">target_link_libraries</span>(<span class="bn">app</span> <span class="ot">PRIVATE</span> <span class="bn">rws::rws</span>)</span></code></pre></div>
+<p>With Microsoft’s compiler, C code must include <code>rws.h</code> before any of R’s own headers, which that compiler does not otherwise accept as C. C++ code can include them in any order.</p>
 <p>The target is static by default and supplies R’s headers and shared library when available. <a href="https://github.com/kevinushey/rws/blob/main/cmake/FindR.cmake" class="external-link">FindR.cmake</a> checks the <code>R_HOME</code> CMake variable, then the <code>R_HOME</code> environment variable, then <code>PATH</code>. You can also define your own <code>R::R</code> target before adding rws.</p>
 <p>One build of rws works across supported R versions. Your application selects which R library to load, and <code>rws_init()</code> adapts to that version. The <a href="https://github.com/kevinushey/rws/blob/main/tests/embed/run-embed.cmake" class="external-link">embedding test</a> shows how to select an R installation on Linux, macOS, and Windows.</p>
 </div>
