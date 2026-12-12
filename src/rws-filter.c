@@ -9,6 +9,19 @@
 
 #include "rws-internal.h"
 
+/*
+ * Store an element at an address that need not be aligned for it. memcpy()
+ * is the portable way, but where it is a macro for a copy that checks the
+ * size of what it writes to, it is still a call when a compiler decides
+ * whether the loop around it can become vector code, and so the loop
+ * cannot.
+ */
+#if defined(__GNUC__) || defined(__clang__)
+# define RWS_STORE(dest, value) __builtin_memcpy((dest), &(value), sizeof(value))
+#else
+# define RWS_STORE(dest, value) memcpy((dest), &(value), sizeof(value))
+#endif
+
 /* ---- shuffling ---- */
 
 /*
@@ -18,23 +31,310 @@
  * Zstandard, which looks for runs of bytes that repeat and for bytes that
  * occur more often than others, can make something of them.
  *
- * The loops are written one statement per byte so that compilers turn them
- * into vector code; a loop over the bytes of an element is several times
- * slower.
+ * Sixteen elements at a time are moved with vector instructions, on the
+ * platforms where every processor has them, so that nothing has to be
+ * detected at run time. They are spelled out because gcc at -O2 leaves
+ * most or all of the loops in rws_shuffle() and rws_unshuffle() as they
+ * are written, several times slower: it would have to check at run time
+ * that the stores do not overlap, which it does not do at that level.
+ *
+ * Each of the functions below does as many whole groups of sixteen
+ * elements as there are, and returns the number of elements it has done.
+ */
+
+#if defined(__aarch64__)
+
+# include <arm_neon.h>
+
+static size_t shuffle4_groups(const uint8_t* restrict source, uint8_t* restrict dest, size_t count)
+{
+  size_t i = 0;
+  for (; i + 16 <= count; i += 16) {
+    uint8x16x4_t bytes = vld4q_u8(source + 4 * i);
+
+    vst1q_u8(dest + i, bytes.val[0]);
+    vst1q_u8(dest + count + i, bytes.val[1]);
+    vst1q_u8(dest + 2 * count + i, bytes.val[2]);
+    vst1q_u8(dest + 3 * count + i, bytes.val[3]);
+  }
+
+  return i;
+}
+
+static size_t unshuffle4_groups(const uint8_t* restrict source, uint8_t* restrict dest, size_t count)
+{
+  size_t i = 0;
+  for (; i + 16 <= count; i += 16) {
+    uint8x16x4_t bytes;
+    bytes.val[0] = vld1q_u8(source + i);
+    bytes.val[1] = vld1q_u8(source + count + i);
+    bytes.val[2] = vld1q_u8(source + 2 * count + i);
+    bytes.val[3] = vld1q_u8(source + 3 * count + i);
+
+    vst4q_u8(dest + 4 * i, bytes);
+  }
+
+  return i;
+}
+
+/*
+ * There is no instruction that takes every eighth byte. Taking every
+ * fourth leaves bytes k and k + 4 of eight elements alternating in one
+ * vector, and two such vectors are then taken apart together.
+ */
+static size_t shuffle8_groups(const uint8_t* restrict source, uint8_t* restrict dest, size_t count)
+{
+  size_t i = 0;
+  for (; i + 16 <= count; i += 16) {
+    uint8x16x4_t first = vld4q_u8(source + 8 * i);
+    uint8x16x4_t second = vld4q_u8(source + 8 * i + 64);
+
+    vst1q_u8(dest + i, vuzp1q_u8(first.val[0], second.val[0]));
+    vst1q_u8(dest + count + i, vuzp1q_u8(first.val[1], second.val[1]));
+    vst1q_u8(dest + 2 * count + i, vuzp1q_u8(first.val[2], second.val[2]));
+    vst1q_u8(dest + 3 * count + i, vuzp1q_u8(first.val[3], second.val[3]));
+    vst1q_u8(dest + 4 * count + i, vuzp2q_u8(first.val[0], second.val[0]));
+    vst1q_u8(dest + 5 * count + i, vuzp2q_u8(first.val[1], second.val[1]));
+    vst1q_u8(dest + 6 * count + i, vuzp2q_u8(first.val[2], second.val[2]));
+    vst1q_u8(dest + 7 * count + i, vuzp2q_u8(first.val[3], second.val[3]));
+  }
+
+  return i;
+}
+
+static size_t unshuffle8_groups(const uint8_t* restrict source, uint8_t* restrict dest, size_t count)
+{
+  size_t i = 0;
+  for (; i + 16 <= count; i += 16) {
+    uint8x16_t byte0 = vld1q_u8(source + i);
+    uint8x16_t byte1 = vld1q_u8(source + count + i);
+    uint8x16_t byte2 = vld1q_u8(source + 2 * count + i);
+    uint8x16_t byte3 = vld1q_u8(source + 3 * count + i);
+    uint8x16_t byte4 = vld1q_u8(source + 4 * count + i);
+    uint8x16_t byte5 = vld1q_u8(source + 5 * count + i);
+    uint8x16_t byte6 = vld1q_u8(source + 6 * count + i);
+    uint8x16_t byte7 = vld1q_u8(source + 7 * count + i);
+
+    uint8x16x4_t first;
+    first.val[0] = vzip1q_u8(byte0, byte4);
+    first.val[1] = vzip1q_u8(byte1, byte5);
+    first.val[2] = vzip1q_u8(byte2, byte6);
+    first.val[3] = vzip1q_u8(byte3, byte7);
+
+    uint8x16x4_t second;
+    second.val[0] = vzip2q_u8(byte0, byte4);
+    second.val[1] = vzip2q_u8(byte1, byte5);
+    second.val[2] = vzip2q_u8(byte2, byte6);
+    second.val[3] = vzip2q_u8(byte3, byte7);
+
+    vst4q_u8(dest + 8 * i, first);
+    vst4q_u8(dest + 8 * i + 64, second);
+  }
+
+  return i;
+}
+
+#elif defined(__x86_64__)
+
+# include <emmintrin.h>
+
+/*
+ * SSE2 has one way to rearrange bytes across vectors, which is to
+ * interleave those of two. Doing that to the two halves of a run of
+ * vectors is a riffle of the bytes in them, as of a pack of cards, and
+ * everything here is some number of riffles.
+ *
+ * A riffle doubles the number of streams that are interleaved, so two
+ * riffles turn four streams of bytes into 4-byte elements, and three turn
+ * eight streams into 8-byte elements. There is no riffle backwards for the
+ * other direction, but 2^m bytes are back where they started after m
+ * riffles, so the rest of the m undo the two or the three: that is four
+ * riffles for the 2^6 bytes of sixteen 4-byte elements, and four for the
+ * 2^7 bytes of sixteen 8-byte ones.
+ *
+ * The vectors are loaded and stored with a statement each. Where a loop
+ * does that, gcc keeps the array in memory, at less than half the speed.
+ */
+static inline void riffle4(__m128i v[4])
+{
+  __m128i v0 = _mm_unpacklo_epi8(v[0], v[2]);
+  __m128i v1 = _mm_unpackhi_epi8(v[0], v[2]);
+  __m128i v2 = _mm_unpacklo_epi8(v[1], v[3]);
+  __m128i v3 = _mm_unpackhi_epi8(v[1], v[3]);
+
+  v[0] = v0;
+  v[1] = v1;
+  v[2] = v2;
+  v[3] = v3;
+}
+
+static inline void riffle8(__m128i v[8])
+{
+  __m128i v0 = _mm_unpacklo_epi8(v[0], v[4]);
+  __m128i v1 = _mm_unpackhi_epi8(v[0], v[4]);
+  __m128i v2 = _mm_unpacklo_epi8(v[1], v[5]);
+  __m128i v3 = _mm_unpackhi_epi8(v[1], v[5]);
+  __m128i v4 = _mm_unpacklo_epi8(v[2], v[6]);
+  __m128i v5 = _mm_unpackhi_epi8(v[2], v[6]);
+  __m128i v6 = _mm_unpacklo_epi8(v[3], v[7]);
+  __m128i v7 = _mm_unpackhi_epi8(v[3], v[7]);
+
+  v[0] = v0;
+  v[1] = v1;
+  v[2] = v2;
+  v[3] = v3;
+  v[4] = v4;
+  v[5] = v5;
+  v[6] = v6;
+  v[7] = v7;
+}
+
+static inline __m128i load(const uint8_t* from)
+{
+  return _mm_loadu_si128((const __m128i*) from);
+}
+
+static inline void store(uint8_t* to, __m128i bytes)
+{
+  _mm_storeu_si128((__m128i*) to, bytes);
+}
+
+static size_t shuffle4_groups(const uint8_t* restrict source, uint8_t* restrict dest, size_t count)
+{
+  size_t i = 0;
+  for (; i + 16 <= count; i += 16) {
+    __m128i v[4];
+    v[0] = load(source + 4 * i);
+    v[1] = load(source + 4 * i + 16);
+    v[2] = load(source + 4 * i + 32);
+    v[3] = load(source + 4 * i + 48);
+
+    riffle4(v);
+    riffle4(v);
+    riffle4(v);
+    riffle4(v);
+
+    store(dest + i, v[0]);
+    store(dest + count + i, v[1]);
+    store(dest + 2 * count + i, v[2]);
+    store(dest + 3 * count + i, v[3]);
+  }
+
+  return i;
+}
+
+static size_t unshuffle4_groups(const uint8_t* restrict source, uint8_t* restrict dest, size_t count)
+{
+  size_t i = 0;
+  for (; i + 16 <= count; i += 16) {
+    __m128i v[4];
+    v[0] = load(source + i);
+    v[1] = load(source + count + i);
+    v[2] = load(source + 2 * count + i);
+    v[3] = load(source + 3 * count + i);
+
+    riffle4(v);
+    riffle4(v);
+
+    store(dest + 4 * i, v[0]);
+    store(dest + 4 * i + 16, v[1]);
+    store(dest + 4 * i + 32, v[2]);
+    store(dest + 4 * i + 48, v[3]);
+  }
+
+  return i;
+}
+
+static size_t shuffle8_groups(const uint8_t* restrict source, uint8_t* restrict dest, size_t count)
+{
+  size_t i = 0;
+  for (; i + 16 <= count; i += 16) {
+    __m128i v[8];
+    v[0] = load(source + 8 * i);
+    v[1] = load(source + 8 * i + 16);
+    v[2] = load(source + 8 * i + 32);
+    v[3] = load(source + 8 * i + 48);
+    v[4] = load(source + 8 * i + 64);
+    v[5] = load(source + 8 * i + 80);
+    v[6] = load(source + 8 * i + 96);
+    v[7] = load(source + 8 * i + 112);
+
+    riffle8(v);
+    riffle8(v);
+    riffle8(v);
+    riffle8(v);
+
+    store(dest + i, v[0]);
+    store(dest + count + i, v[1]);
+    store(dest + 2 * count + i, v[2]);
+    store(dest + 3 * count + i, v[3]);
+    store(dest + 4 * count + i, v[4]);
+    store(dest + 5 * count + i, v[5]);
+    store(dest + 6 * count + i, v[6]);
+    store(dest + 7 * count + i, v[7]);
+  }
+
+  return i;
+}
+
+static size_t unshuffle8_groups(const uint8_t* restrict source, uint8_t* restrict dest, size_t count)
+{
+  size_t i = 0;
+  for (; i + 16 <= count; i += 16) {
+    __m128i v[8];
+    v[0] = load(source + i);
+    v[1] = load(source + count + i);
+    v[2] = load(source + 2 * count + i);
+    v[3] = load(source + 3 * count + i);
+    v[4] = load(source + 4 * count + i);
+    v[5] = load(source + 5 * count + i);
+    v[6] = load(source + 6 * count + i);
+    v[7] = load(source + 7 * count + i);
+
+    riffle8(v);
+    riffle8(v);
+    riffle8(v);
+
+    store(dest + 8 * i, v[0]);
+    store(dest + 8 * i + 16, v[1]);
+    store(dest + 8 * i + 32, v[2]);
+    store(dest + 8 * i + 48, v[3]);
+    store(dest + 8 * i + 64, v[4]);
+    store(dest + 8 * i + 80, v[5]);
+    store(dest + 8 * i + 96, v[6]);
+    store(dest + 8 * i + 112, v[7]);
+  }
+
+  return i;
+}
+#else
+
+/* Elsewhere the loops do everything, as they do the elements left over. */
+# define shuffle4_groups(source, dest, count) ((size_t) 0)
+# define unshuffle4_groups(source, dest, count) ((size_t) 0)
+# define shuffle8_groups(source, dest, count) ((size_t) 0)
+# define unshuffle8_groups(source, dest, count) ((size_t) 0)
+
+#endif
+
+/*
+ * The loops are written one statement per byte so that the compilers that
+ * can turn them into vector code do; a loop over the bytes of an element
+ * is several times slower.
  */
 void rws_shuffle(const uint8_t* restrict source, uint8_t* restrict dest, size_t n, unsigned width)
 {
   size_t count = n / width;
 
   if (width == 4) {
-    for (size_t i = 0; i < count; i++) {
+    for (size_t i = shuffle4_groups(source, dest, count); i < count; i++) {
       dest[i] = source[4 * i];
       dest[count + i] = source[4 * i + 1];
       dest[2 * count + i] = source[4 * i + 2];
       dest[3 * count + i] = source[4 * i + 3];
     }
   } else {
-    for (size_t i = 0; i < count; i++) {
+    for (size_t i = shuffle8_groups(source, dest, count); i < count; i++) {
       dest[i] = source[8 * i];
       dest[count + i] = source[8 * i + 1];
       dest[2 * count + i] = source[8 * i + 2];
@@ -52,14 +352,14 @@ void rws_unshuffle(const uint8_t* restrict source, uint8_t* restrict dest, size_
   size_t count = n / width;
 
   if (width == 4) {
-    for (size_t i = 0; i < count; i++) {
+    for (size_t i = unshuffle4_groups(source, dest, count); i < count; i++) {
       dest[4 * i] = source[i];
       dest[4 * i + 1] = source[count + i];
       dest[4 * i + 2] = source[2 * count + i];
       dest[4 * i + 3] = source[3 * count + i];
     }
   } else {
-    for (size_t i = 0; i < count; i++) {
+    for (size_t i = unshuffle8_groups(source, dest, count); i < count; i++) {
       dest[8 * i] = source[i];
       dest[8 * i + 1] = source[count + i];
       dest[8 * i + 2] = source[2 * count + i];
@@ -141,25 +441,26 @@ static void pack_bits(const uint32_t* codes, size_t count, unsigned bits, uint8_
   }
 }
 
-/* Reads up to RWS_PACK_SLACK bytes past the packed codes, and ignores them. */
-static void unpack_bits(const uint8_t* source, size_t count, unsigned bits, uint32_t* codes)
+/* unpack_bits() reads a word from the byte that the last code starts in */
+typedef char rws_pack_slack_holds_a_word[RWS_PACK_SLACK >= sizeof(uint64_t) - 1 ? 1 : -1];
+
+/*
+ * Reads up to RWS_PACK_SLACK bytes past the packed codes, and ignores them.
+ *
+ * Each code is found from its position alone, in the eight bytes from the
+ * one that its first bit is in: a code is at most 32 bits and starts at
+ * most 7 bits into them. Carrying the bits left over from one code to the
+ * next would make each wait for the one before it.
+ */
+static void unpack_bits(const uint8_t* restrict source, size_t count, unsigned bits, uint32_t* restrict codes)
 {
-  uint32_t mask = code_mask(bits);
-  uint64_t pending = 0;
-  unsigned filled = 0;
+  uint64_t mask = code_mask(bits);
 
   for (size_t i = 0; i < count; i++) {
-    if (filled < bits) {
-      uint32_t word;
-      memcpy(&word, source, sizeof(word));
-      source += sizeof(word);
-      pending |= (uint64_t) word << filled;
-      filled += 32;
-    }
-
-    codes[i] = (uint32_t) pending & mask;
-    pending >>= bits;
-    filled -= bits;
+    size_t position = i * bits;
+    uint64_t word;
+    memcpy(&word, source + (position >> 3), sizeof(word));
+    codes[i] = (uint32_t) ((word >> (position & 7)) & mask);
   }
 }
 
@@ -206,8 +507,12 @@ static void integer_codes(const uint8_t* data, size_t count, const rws_packing* 
   }
 }
 
-static void integers_from_codes(const uint32_t* codes, size_t count, const rws_packing* packing, uint8_t* dest)
-{
+static void integers_from_codes(
+  const uint32_t* restrict codes,
+  size_t count,
+  const rws_packing* packing,
+  uint8_t* restrict dest
+) {
   const int32_t na = NA_INTEGER;
   uint32_t base = (uint32_t) packing->base;
   uint32_t mask = code_mask(packing->bits);
@@ -215,7 +520,7 @@ static void integers_from_codes(const uint32_t* codes, size_t count, const rws_p
 
   for (size_t i = 0; i < count; i++) {
     int32_t value = mask - codes[i] < n_special ? na : (int32_t) (base + codes[i]);
-    memcpy(dest + 4 * i, &value, sizeof(value));
+    RWS_STORE(dest + 4 * i, value);
   }
 }
 
@@ -365,14 +670,29 @@ static void double_codes(
   }
 }
 
-static void doubles_from_codes(const uint32_t* codes, size_t count, const rws_packing* packing, uint8_t* dest)
-{
+static void doubles_from_codes(
+  const uint32_t* restrict codes,
+  size_t count,
+  const rws_packing* packing,
+  uint8_t* restrict dest
+) {
+  /* A base is a double exactly, as a code is, and their sum is the whole
+     number rounded once, as it would be if it were added up first and then
+     converted. Adding doubles is something that vector code can do. */
   double divisor = powers_of_ten[packing->exponent];
-  uint64_t base = (uint64_t) packing->base;
+  double base = (double) packing->base;
 
-  for (size_t i = 0; i < count; i++) {
-    double x = (double) (int64_t) (base + codes[i]) / divisor;
-    memcpy(dest + 8 * i, &x, sizeof(x));
+  if (packing->exponent == 0) {
+    /* whole numbers are the common case, and need no division */
+    for (size_t i = 0; i < count; i++) {
+      double x = base + (double) codes[i];
+      RWS_STORE(dest + 8 * i, x);
+    }
+  } else {
+    for (size_t i = 0; i < count; i++) {
+      double x = (base + (double) codes[i]) / divisor;
+      RWS_STORE(dest + 8 * i, x);
+    }
   }
 
   if (packing->n_special == 0)
@@ -415,12 +735,12 @@ void rws_pack(
 }
 
 void rws_unpack(
-  const uint8_t* source,
+  const uint8_t* restrict source,
   size_t n,
   unsigned width,
   const rws_packing* packing,
-  uint32_t* codes,
-  uint8_t* dest
+  uint32_t* restrict codes,
+  uint8_t* restrict dest
 ) {
   size_t count = n / width;
   if (packing->bits == 0)

@@ -39,6 +39,39 @@ test_that("vectors of any length round-trip when compressed", {
   }
 })
 
+test_that("bytes are shuffled the same however many elements there are, and wherever", {
+  guard <- as.raw(0xa5)
+
+  for (width in c(4L, 8L)) {
+    # no elements, fewer than the sixteen that vector code takes at a
+    # time, whole groups of sixteen, and groups with elements left over
+    for (count in c(0:33, 47:49, 64L, 255:257)) {
+      # an element is a column, and shuffling writes the rows out
+      elements <- matrix(random_raw(count * width), nrow = width)
+      plain <- as.vector(elements)
+      shuffled <- as.vector(t(elements))
+
+      # every alignment of what is read and of what is written, both the
+      # same as each other and not
+      for (source_offset in 0:15) {
+        for (dest_offset in c(source_offset, 15L - source_offset)) {
+          before <- rep(guard, dest_offset)
+          after <- rep(guard, 16L)
+
+          expect_identical(
+            shuffle_bytes(plain, width, FALSE, source_offset, dest_offset),
+            c(before, shuffled, after)
+          )
+          expect_identical(
+            shuffle_bytes(shuffled, width, TRUE, source_offset, dest_offset),
+            c(before, plain, after)
+          )
+        }
+      }
+    }
+  }
+})
+
 test_that("data that does not compress round-trips", {
   expect_compressed_roundtrip(random_raw(4095))
   expect_compressed_roundtrip(random_raw(2^18))
@@ -197,6 +230,78 @@ test_that("packed doubles round-trip bit for bit", {
   expect_compressed_roundtrip(as.Date("2020-01-01") + sample.int(2000L, 1e5, replace = TRUE))
   expect_compressed_roundtrip(complex(real = sample.int(8L, n, TRUE), imaginary = c(NA, sample.int(8L, n - 1, TRUE) / 2)))
   expect_compressed_roundtrip(c(round(rnorm(70000), 2), rnorm(70000), rep(NA_real_, 70000), seq_len(70001)))
+})
+
+test_that("packed doubles round-trip at every number of bits", {
+  # a base at each end of the whole numbers that doubles have exactly, so
+  # that codes of up to 32 bits are added to each
+  limit <- 2^53
+
+  for (bits in 1:32) {
+    # lengths at which the last code ends in the middle of a byte
+    n <- 5000 + bits
+    top <- 2^bits - 1
+
+    # Every code is as likely as any other, so that nothing does better
+    # than packing them. With a special element, that is the highest code.
+    regular <- c(0, top, floor(runif(n) * (top + 1)))
+    special <- c(0, top - 1, NA, floor(runif(n) * top))
+    special[3L + which(runif(n) * (top + 1) < 1)] <- NA
+
+    for (x in list(regular, special)) {
+      for (shifted in list(x, x - limit, limit - x)) {
+        # The block of the elements comes after one of five bytes, which
+        # has the tag and the length. Its decoded size takes three bytes,
+        # and the method and the bits of an element follow.
+        bytes <- rws_serialize(shifted, compress = TRUE)
+        block <- as.integer(bytes[length(file_header(bytes)) + 9:10])
+        expect_identical(block[[1]] %/% 16L, 4L)
+        expect_identical(block[[2]], bits + 64L * anyNA(x))
+
+        expect_true(identical(rws_unserialize(bytes), shifted, num.eq = FALSE, single.NA = FALSE))
+      }
+
+      if (packs_decimals()) {
+        expect_compressed_roundtrip(x / 100)
+        expect_compressed_roundtrip(-x / 1000)
+      }
+    }
+  }
+})
+
+test_that("packed codes are read from the bits that they were written to", {
+  # Eight elements packed with three bits each, where the codes are 0 to
+  # 7 in order: the third and the sixth each have bits in two bytes.
+  codes <- as.raw(c(0x88, 0xc6, 0xfa))
+  end <- as.raw(c(0x01, 0x00, 0x1f))
+
+  # a block with the tag of a vector and its length, and a block of its
+  # elements: the decoded size, the method, the bits, and the base
+  plain <- rws_serialize(1L)
+  header <- file_header(rws_serialize(1L, compress = TRUE))
+  items <- c(as.raw(c(0x02, 0x00)), plain[[length(file_header(plain)) + 1L]], as.raw(0x08))
+
+  expect_identical(rws_unserialize(c(header, items, as.raw(c(0x20, 0x30, 0x03, 0x00)), codes, end)), 0:7)
+  expect_identical(rws_unserialize(c(header, items, as.raw(c(0x20, 0x30, 0x03, 0x13)), codes, end)), -10:-3)
+
+  # with a special element, which for integers is NA and has the highest code
+  expect_identical(rws_unserialize(c(header, items, as.raw(c(0x20, 0x30, 0x43, 0x14)), codes, end)), c(10:16, NA))
+
+  # doubles also say what power of ten they are divided by
+  plain <- rws_serialize(0.5)
+  items <- c(as.raw(c(0x02, 0x00)), plain[[length(file_header(plain)) + 1L]], as.raw(0x08))
+
+  expect_identical(rws_unserialize(c(header, items, as.raw(c(0x40, 0x40, 0x03, 0x00, 0x00)), codes, end)), as.numeric(0:7))
+  expect_identical(rws_unserialize(c(header, items, as.raw(c(0x40, 0x40, 0x03, 0x00, 0x13)), codes, end)), as.numeric(-10:-3))
+
+  special <- writeBin(-Inf, raw())
+  expect_identical(
+    rws_unserialize(c(header, items, as.raw(c(0x40, 0x40, 0x43, 0x00, 0x14)), special, codes, end)),
+    c(10:16, -Inf)
+  )
+
+  skip_if_not(packs_decimals(), "a build that packs decimals")
+  expect_identical(rws_unserialize(c(header, items, as.raw(c(0x40, 0x40, 0x03, 0x02, 0x00)), codes, end)), 0:7 / 100)
 })
 
 test_that("each byte of the elements of a block is compressed by itself", {

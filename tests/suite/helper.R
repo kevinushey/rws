@@ -122,3 +122,12 @@ set_latin1_locale <- function() {
 random_raw <- function(n) {
   as.raw(sample.int(256L, n, replace = TRUE) - 1L)
 }
+
+# What the library's shuffle makes of 'bytes' as elements of 'width' bytes,
+# or what its unshuffle does. The bytes are read 'source_offset' bytes into
+# one vector and written 'dest_offset' bytes into another, which is what
+# comes back: the bytes before and after them are 0xa5 if nothing but the
+# result was written.
+shuffle_bytes <- function(bytes, width, unshuffle = FALSE, source_offset = 0L, dest_offset = 0L) {
+  .Call(rws:::r_rws_shuffle, c(raw(source_offset), bytes), source_offset, dest_offset, width, unshuffle)
+}
