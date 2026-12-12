@@ -165,6 +165,9 @@ test_that("string encodings are preserved", {
 test_that("strings without a mark keep their bytes and stay without one", {
   # neither is valid UTF-8, which is what a session's encoding mostly is
   x <- c("caf\xe9", "\xff\xfe", "ascii")
+
+  # the parser marks such a literal where a session's encoding is Latin-1
+  Encoding(x) <- "unknown"
   expect_identical(Encoding(x), rep("unknown", 3))
 
   y <- roundtrip(x)

@@ -279,8 +279,99 @@ static bool is_constant(const uint8_t* data, size_t n, unsigned width)
 }
 
 /*
- * Write 'n' bytes, at most RWS_BLOCK_SIZE, as one block, in whichever way
- * comes out smallest:
+ * What the last block of a payload that was tried every way came to. The
+ * blocks of one vector are mostly alike. Where packing won, the blocks
+ * that follow are only packed: compressing a block as it is takes longer
+ * than packing it, and would mostly lose again.
+ */
+typedef struct block_trial {
+  const uint8_t* data; /* the block, which is where it was */
+  bool packed;         /* packing came out smallest */
+  unsigned codec;      /* what the packed elements were then given to */
+  size_t packed_size;  /* of the packed elements, before that */
+  size_t size;         /* of the block as it was written, header and all */
+  size_t probe;        /* zero until a block needs it; see probe_block() */
+  unsigned age;        /* the blocks since, none of them tried every way */
+} block_trial;
+
+/* One block in this many is tried every way, however the others did. */
+#define RWS_TRIAL_INTERVAL 8
+
+/* A block is like the block of a trial while what is measured of it is
+   within a quarter of the same for that block: the most that may be, for
+   'size' there. */
+static size_t trial_limit(size_t size)
+{
+  return size + size / 4;
+}
+
+/* This much of a block stands for all of it in probe_block(). */
+#define RWS_PROBE_SIZE ((size_t) 4096)
+
+/* a trial is for full blocks; see write_block() */
+typedef char rws_block_holds_a_probe[RWS_PROBE_SIZE <= RWS_BLOCK_SIZE ? 1 : -1];
+
+/*
+ * What the start of a block of elements compresses to as it is, or zero if
+ * that cannot be found out.
+ *
+ * This is for telling whether a block that is only packed would be far
+ * smaller compressed as it is, without doing that to all of it, which is
+ * the time that only packing it saves. It says little about what the whole
+ * block would come to. Next to the same for the block of a trial, which
+ * packing won, it does say whether the values have since come to be in
+ * runs or in order: they then compress far better than those did, and can
+ * pack into the very same bits.
+ */
+static size_t probe_block(rws_writer* w, const uint8_t* data, unsigned width)
+{
+  uint8_t shuffled[RWS_PROBE_SIZE];
+  uint8_t compressed[2 * RWS_PROBE_SIZE];
+
+  rws_shuffle(data, shuffled, RWS_PROBE_SIZE, width);
+  return rws_zstd_compress(w->encoder, shuffled, RWS_PROBE_SIZE, compressed, sizeof(compressed));
+}
+
+/*
+ * Whether a block still looks like the block of a trial that packing won,
+ * before any of it is packed: its elements take no more bits to speak of,
+ * which the plan says, and its start does not compress much better than
+ * the start of that one did.
+ *
+ * The block of the trial is probed here, by the first block that gets this
+ * far, and not when it is written: many a vector is a single block, which
+ * nothing follows.
+ */
+static bool packs_like_trial(
+  rws_writer* w,
+  block_trial* trial,
+  const uint8_t* data,
+  unsigned width,
+  size_t packed_size
+) {
+  if (packed_size > trial_limit(trial->packed_size))
+    return false;
+
+  if (trial->probe == 0)
+    trial->probe = probe_block(w, trial->data, width);
+
+  return trial_limit(probe_block(w, data, width)) >= trial->probe;
+}
+
+/*
+ * Whether a block that was only packed came out as the block of the trial
+ * did: packed, with the packed elements compressed or left as they are as
+ * they were then, and not much larger. A block that did not is no longer
+ * like that one, and there is no telling which way is smallest for it.
+ */
+static bool packed_like_trial(const block_trial* trial, const encoding* found, size_t size)
+{
+  return is_pack_filter(found->filter) && found->codec == trial->codec && size <= trial_limit(trial->size);
+}
+
+/*
+ * Find the smallest way of writing 'n' bytes, at most RWS_BLOCK_SIZE, as
+ * one block:
  *
  *   - as it is, which a reader copies, or for the payload of a vector
  *     reads straight into the vector;
@@ -291,9 +382,112 @@ static bool is_constant(const uint8_t* data, size_t n, unsigned width)
  * Neither of the last two is a safe bet over the other. Packing does best
  * on values from a narrow range in no particular order, and worst on long
  * runs and sorted values, which leave a compressor far more to remove from
- * whole bytes than from bits. So both are tried.
+ * whole bytes than from bits. So both are tried, unless the block follows
+ * a trial, 'follow': see write_block(). Such a block is not compressed as
+ * it is, and is packed only if it looks like the block of the trial. If it
+ * does not, what is found is the block as it is.
+ *
+ * 'packing' is the plan for packing the block, which the writer still
+ * holds the rest of, or NULL if the block cannot be packed. What is found
+ * is the block itself or in the writer's work area, where it stays until
+ * the next block is looked at.
  */
-static void write_block(rws_writer* w, const uint8_t* data, size_t n, unsigned width)
+static encoding encode_block(
+  rws_writer* w,
+  const uint8_t* data,
+  size_t n,
+  unsigned width,
+  block_trial* follow,
+  const rws_packing* packing
+) {
+  /* Each candidate has room for the header in front of it, so that the
+     two leave in one write. */
+  size_t bound = rws_zstd_bound(RWS_BLOCK_SIZE);
+  uint8_t* filtered = w->work + BLOCK_HEADER_MAX;
+  uint8_t* compressed = filtered + RWS_BLOCK_SIZE + BLOCK_HEADER_MAX;
+  uint8_t* recompressed = compressed + bound + BLOCK_HEADER_MAX;
+
+  encoding best = { data, n, RWS_CODEC_STORED, RWS_FILTER_NONE };
+
+  if (follow == NULL) {
+    encoding shuffled = { compressed, 0, RWS_CODEC_ZSTD, RWS_FILTER_NONE };
+    const uint8_t* source = data;
+    if (is_element_width(width)) {
+      rws_shuffle(data, filtered, n, width);
+      source = filtered;
+      shuffled.filter = width == 4 ? RWS_FILTER_SHUFFLE4 : RWS_FILTER_SHUFFLE8;
+    }
+
+    /* the room for packed and compressed bits is not in use yet */
+    shuffled.size = compress_planes(
+      w,
+      source,
+      n,
+      filter_width(shuffled.filter),
+      compressed,
+      recompressed,
+      bound
+    );
+    if (shuffled.size != 0)
+      consider(&best, &shuffled, n, NULL);
+  }
+
+  if (packing != NULL) {
+    encoding packed = { filtered, 0, RWS_CODEC_STORED, width == 4 ? RWS_FILTER_PACK4 : RWS_FILTER_PACK8 };
+    packed.size = rws_packed_size(n / width, packing->bits);
+
+    /* Where plain compression has already done twice as well as packing
+       would, there are runs or an order to the values, and compressing the
+       packed bits seldom catches up. That is not worth the time to try.
+       Nor is there anything to find out about a block that packing would
+       not make smaller. */
+    bool worthwhile = packed.size < n;
+    if (worthwhile && follow == NULL)
+      worthwhile = packed.size / 2 < best.size;
+    else if (worthwhile)
+      worthwhile = packs_like_trial(w, follow, data, width, packed.size);
+
+    /* Packing overwrites the shuffled bytes, which have served their
+       purpose. */
+    if (worthwhile) {
+      rws_pack(data, n, width, packing, w->wholes, w->codes, filtered);
+      consider(&best, &packed, n, packing);
+
+      encoding repacked = { recompressed, 0, RWS_CODEC_ZSTD, packed.filter };
+      repacked.size = rws_zstd_compress(w->encoder, filtered, packed.size, recompressed, bound);
+      if (repacked.size != 0)
+        consider(&best, &repacked, n, packing);
+    }
+  }
+
+  return best;
+}
+
+/*
+ * Write 'n' bytes, at most RWS_BLOCK_SIZE, as one block, in the smallest
+ * way that encode_block() finds.
+ *
+ * 'trial' is what the full blocks of one payload hand on to each other,
+ * all zero ahead of the first, or NULL for any other block. The blocks
+ * stay where they are for as long as it is handed on. A block is
+ * tried every way, and is then the trial for those after it, unless it
+ * follows a trial that packing won. Such a block is only packed, and is
+ * tried every way after all if it is not like the block of the trial,
+ * going by packs_like_trial() before it is packed and by
+ * packed_like_trial() after.
+ *
+ * Packing is looked at for every block, whichever way won the trial. A
+ * vector whose blocks are of two kinds would otherwise grow by half.
+ *
+ * So the blocks that are tried every way are the first of a payload, those
+ * that are not like the one before them, and one in RWS_TRIAL_INTERVAL of
+ * the rest: a trial holds for the blocks right after it, and no further,
+ * whatever they are. The last of these are for blocks that pass for the
+ * block of the trial, while compressing them as they are has come to do
+ * better than packing. Until one of them is tried, such blocks are written
+ * larger than they need be.
+ */
+static void write_block(rws_writer* w, const uint8_t* data, size_t n, unsigned width, block_trial* trial)
 {
   /* A writer makes no object of its own that a garbage collection could
      take, so it can look wherever a block is due. */
@@ -304,66 +498,48 @@ static void write_block(rws_writer* w, const uint8_t* data, size_t n, unsigned w
   }
 
   rws_packing packing;
+  uint8_t header[BLOCK_HEADER_MAX];
   if (is_constant(data, n, width) && rws_pack_plan(data, width, width, &packing, w->wholes) && packing.bits == 0) {
     /* the header says what the element is, and nothing follows it */
     encoding constant = { data, 0, RWS_CODEC_STORED, width == 4 ? RWS_FILTER_PACK4 : RWS_FILTER_PACK8 };
-    uint8_t header[BLOCK_HEADER_MAX];
     writer_write(w, header, encode_block_header(header, n, &constant, &packing));
+
+    /* a trial is no trial for this block, and is one block older for it */
+    if (trial != NULL)
+      trial->age++;
     return;
   }
 
-  /* Each candidate has room for the header in front of it, so that the
-     two leave in one write. */
-  size_t bound = rws_zstd_bound(RWS_BLOCK_SIZE);
-  uint8_t* filtered = w->work + BLOCK_HEADER_MAX;
-  uint8_t* compressed = filtered + RWS_BLOCK_SIZE + BLOCK_HEADER_MAX;
-  uint8_t* recompressed = compressed + bound + BLOCK_HEADER_MAX;
+  /* planned once, for a block that is looked at twice */
+  const rws_packing* plan = NULL;
+  if (is_element_width(width) && rws_pack_plan(data, n, width, &packing, w->wholes))
+    plan = &packing;
 
-  encoding best = { data, n, RWS_CODEC_STORED, RWS_FILTER_NONE };
+  block_trial* follow = NULL;
+  if (trial != NULL && trial->packed && trial->age + 1 < RWS_TRIAL_INTERVAL)
+    follow = trial;
 
-  encoding shuffled = { compressed, 0, RWS_CODEC_ZSTD, RWS_FILTER_NONE };
-  const uint8_t* source = data;
-  if (is_element_width(width)) {
-    rws_shuffle(data, filtered, n, width);
-    source = filtered;
-    shuffled.filter = width == 4 ? RWS_FILTER_SHUFFLE4 : RWS_FILTER_SHUFFLE8;
+  encoding best = encode_block(w, data, n, width, follow, plan);
+  size_t length = encode_block_header(header, n, &best, plan);
+
+  if (follow != NULL && !packed_like_trial(follow, &best, length + best.size)) {
+    follow = NULL;
+    best = encode_block(w, data, n, width, follow, plan);
+    length = encode_block_header(header, n, &best, plan);
   }
 
-  /* the room for packed and compressed bits is not in use yet */
-  shuffled.size = compress_planes(
-    w,
-    source,
-    n,
-    filter_width(shuffled.filter),
-    compressed,
-    recompressed,
-    bound
-  );
-  if (shuffled.size != 0)
-    consider(&best, &shuffled, n, NULL);
-
-  if (is_element_width(width) && rws_pack_plan(data, n, width, &packing, w->wholes)) {
-    encoding packed = { filtered, 0, RWS_CODEC_STORED, width == 4 ? RWS_FILTER_PACK4 : RWS_FILTER_PACK8 };
-    packed.size = rws_packed_size(n / width, packing.bits);
-
-    /* Where plain compression has already done twice as well as packing
-       would, there are runs or an order to the values, and compressing the
-       packed bits seldom catches up. That is not worth the time to try.
-       Packing overwrites the shuffled bytes, which have served their
-       purpose. */
-    if (packed.size < n && packed.size / 2 < best.size) {
-      rws_pack(data, n, width, &packing, w->wholes, w->codes, filtered);
-      consider(&best, &packed, n, &packing);
-
-      encoding repacked = { recompressed, 0, RWS_CODEC_ZSTD, packed.filter };
-      repacked.size = rws_zstd_compress(w->encoder, filtered, packed.size, recompressed, bound);
-      if (repacked.size != 0)
-        consider(&best, &repacked, n, &packing);
-    }
+  if (follow != NULL) {
+    trial->age++;
+  } else if (trial != NULL) {
+    trial->data = data;
+    trial->packed = is_pack_filter(best.filter);
+    trial->codec = best.codec;
+    trial->packed_size = trial->packed ? rws_packed_size(n / width, packing.bits) : 0;
+    trial->size = length + best.size;
+    trial->probe = 0;
+    trial->age = 0;
   }
 
-  uint8_t header[BLOCK_HEADER_MAX];
-  size_t length = encode_block_header(header, n, &best, &packing);
   if (best.data == data) {
     writer_write(w, header, length);
     writer_write(w, data, n);
@@ -387,7 +563,7 @@ static void writer_flush(rws_writer* w)
     return;
 
   if (w->blocks)
-    write_block(w, w->buffer, w->size, 1);
+    write_block(w, w->buffer, w->size, 1, NULL);
   else
     writer_write(w, w->buffer, w->size);
 
@@ -475,9 +651,13 @@ static void put(rws_writer* w, const void* data, size_t n, unsigned width)
     }
 
     const uint8_t* bytes = data;
+    block_trial trial = { 0 };
     for (size_t offset = 0; offset < n; offset += RWS_BLOCK_SIZE) {
       size_t size = n - offset < RWS_BLOCK_SIZE ? n - offset : RWS_BLOCK_SIZE;
-      write_block(w, bytes + offset, size, width);
+
+      /* a last block that is shorter is tried every way: its size says
+         nothing next to that of the others */
+      write_block(w, bytes + offset, size, width, size == RWS_BLOCK_SIZE ? &trial : NULL);
     }
     return;
   }

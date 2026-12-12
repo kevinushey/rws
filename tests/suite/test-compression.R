@@ -433,6 +433,128 @@ test_that("blocks of one element over and over round-trip bit for bit", {
   }
 })
 
+test_that("blocks that pack as the one before them did are only packed", {
+  set.seed(6)
+  block <- block_length(1L)
+
+  # Sixteen levels fill four bits, and nothing is smaller. Thirteen do
+  # not, and compress to less with their bytes shuffled: but they pack as
+  # the sixteen did, and into bits that do not compress as they are.
+  x <- c(sample.int(16L, block, replace = TRUE), sample.int(13L, 11 * block, replace = TRUE))
+  alone <- payload_blocks_alone(x)
+  expect_identical(alone$filter, rep(c("pack", "shuffle"), c(1, 11)))
+
+  # The first block is tried every way, the seven after it are packed, and
+  # the ninth is tried every way again. No block follows one that
+  # shuffling won.
+  blocks <- payload_blocks(x)
+  expect_identical(blocks$filter, rep(c("pack", "shuffle"), c(8, 4)))
+  expect_identical(blocks[-(2:8), ], alone[-(2:8), ])
+  expect_true(all(blocks$written[2:8] == blocks$written[[1]]))
+
+  expect_compressed_roundtrip(x)
+
+  # a last block that is shorter than the others is tried every way
+  x <- c(sample.int(16L, block, replace = TRUE), sample.int(13L, block / 2, replace = TRUE))
+  blocks <- written_blocks(rws_serialize(x, compress = TRUE))
+  expect_identical(blocks$filter[blocks$size == 2^17], "shuffle")
+  expect_compressed_roundtrip(x)
+
+  # Blocks of one element over and over are not tried at all, and count
+  # as blocks since the one that was: the ninth is tried every way.
+  sixteen <- sample.int(16L, block, replace = TRUE)
+  thirteen <- sample.int(13L, block, replace = TRUE)
+  x <- c(sixteen, rep(5L, 7 * block), thirteen)
+  expect_identical(payload_blocks(x)$filter, rep(c("pack", "shuffle"), c(8, 1)))
+  expect_identical(payload_blocks(c(sixteen, rep(5L, 6 * block), thirteen))$filter, rep("pack", 8))
+  expect_compressed_roundtrip(x)
+
+  # A block that packing wins again is a trial like the first: the tenth
+  # block here follows the ninth.
+  x <- c(rep(sixteen, 9), thirteen)
+  expect_identical(payload_blocks(x)$filter, rep("pack", 10))
+  expect_identical(payload_blocks(thirteen)$filter, "shuffle")
+  expect_compressed_roundtrip(x)
+
+  # A block that is tried every way because it is not like the one before
+  # it is a trial too. Sixteen levels take twice the bits of four, and the
+  # thirteen then follow the sixteen.
+  x <- c(sample.int(4L, block, replace = TRUE), sixteen, thirteen)
+  expect_identical(payload_blocks(x)$filter, rep("pack", 3))
+  expect_compressed_roundtrip(x)
+
+  # Doubles are no different. These fill eight bits, and the ones that
+  # follow are in order 64 at a time, which is not enough of an order to
+  # be told from none before they are packed.
+  first <- as.numeric(sample.int(256L, block / 2, replace = TRUE))
+  stretches <- as.numeric(apply(matrix(sample.int(256L, 3 * block / 2, replace = TRUE), 64), 2, sort))
+  x <- c(first, stretches)
+  expect_identical(payload_blocks_alone(x)$filter, rep(c("pack", "shuffle"), c(1, 3)))
+  expect_identical(payload_blocks(x)$filter, rep("pack", 4))
+  expect_compressed_roundtrip(x)
+
+  # one vector is no trial for the next
+  x <- list(sixteen, thirteen)
+  expect_identical(payload_blocks(x)$filter, c("pack", "shuffle"))
+  expect_compressed_roundtrip(x)
+})
+
+test_that("a block that is not like the one before it is written as it would be alone", {
+  set.seed(66)
+  block <- block_length(1L)
+
+  levels <- sample.int(12L, 2 * block, replace = TRUE)
+  scattered <- sample.int(65536L, 2 * block, replace = TRUE)
+  skewed <- pmin(rgeom(2 * block, 0.05), 255L)
+  decimals <- round(runif(block, 0, 100), 2)
+  max <- .Machine$integer.max
+
+  vectors <- list(
+    # elements that take more bits, in order and in no order
+    then_sequence = c(levels, seq_len(2 * block), levels),
+    then_wide = c(levels, sample.int(2^20, 2 * block, replace = TRUE), levels),
+
+    # elements that take as many bits and have come to be in order, or in
+    # runs, which leaves them packing as before and compressing to nothing
+    then_counting = c(scattered, rep(0:65535, 10), scattered),
+    then_runs = c(levels, rep(sample.int(12L, block / 16, replace = TRUE), each = 64L), levels),
+
+    # elements that pack into bits that compress less, or not at all, and
+    # doubles in short runs, which pack into bits that compress less and
+    # are smaller shuffled
+    then_more_often = c(runif(2 * block) < 0.02, runif(4 * block) < 0.3),
+    then_flat = c(skewed, sample.int(256L, 4 * block, replace = TRUE)),
+    then_short_runs = as.numeric(c(skewed, rep(sample.int(256L, block / 2, replace = TRUE), each = 4L))),
+
+    # elements that do not pack: doubles that are no decimals, and integers
+    # further apart than 32 bits, after ones that fill 27
+    then_noise = c(decimals, decimals, runif(block), decimals),
+    then_apart = c(sample.int(2^27, 2 * block, replace = TRUE), rep(c(NA, -max, max, 0L), block / 2)),
+
+    # a block of one element over and over, and one right after the block
+    # that the elements in order are held against
+    then_constant = c(levels, rep(7L, block), levels, rep(NA, block), levels),
+    then_constant_then_counting = c(scattered[seq_len(block)], rep(7L, block), rep(0:65535, 3)),
+
+    # every other block
+    alternating = rep(c(levels[seq_len(block)], seq_len(block)), 5)
+  )
+
+  for (name in names(vectors)) {
+    x <- vectors[[name]]
+    expect_identical(payload_blocks(x), payload_blocks_alone(x))
+    expect_compressed_roundtrip(x)
+  }
+
+  # Packed values of twelve levels compress by a tenth, except in a block
+  # here and there that Zstandard gives up on, which is smaller shuffled.
+  x <- sample.int(12L, 40 * block, replace = TRUE)
+  alone <- payload_blocks_alone(x)
+  expect_true(all(c("pack", "shuffle") %in% alone$filter))
+  expect_identical(payload_blocks(x), alone)
+  expect_compressed_roundtrip(x)
+})
+
 test_that("data that does not compress is stored as it is", {
   x <- random_raw(1e6)
   plain <- rws_serialize(x)
