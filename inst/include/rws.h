@@ -71,9 +71,9 @@ typedef void* (*rws_lookup_fn)(const char* name, void* data);
  * to look names up with: around dlsym() or GetProcAddress(), 'lookup' is
  * one line. 'lookup' is not called after this returns.
  *
- * The library does not depend on the version of R that it was built with:
- * one build works with every version of R that it supports, R 3.6 and
- * later, and this is where it adapts to the one it finds. The error for a
+ * The library is not built for one version of R: one build works with
+ * every version of R that it supports, R 3.6 and later, and this is
+ * where it adapts to the one it finds. The error for a
  * version of R that lacks something the library needs names what is
  * missing, and leaves the other functions here failing with an error of
  * their own.
