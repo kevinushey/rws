@@ -229,6 +229,39 @@ test_that("truncated input is an error", {
   expect_error(rws_unserialize(c(bytes, as.raw(0))), NA)
 })
 
+test_that("a reference to a string that was not read is rejected wherever it is", {
+  x <- c("a", "b", "a", "b", "a", "b", NA)
+  bytes <- rws_serialize(x)
+  n <- length(bytes)
+
+  # four references, NA, and the end of the input
+  expect_identical(bytes[n - 5:0], as.raw(c(0x01, 0x03, 0x01, 0x03, 0x00, 0x1f)))
+
+  for (at in n - 5:2) {
+    before <- bytes[seq_len(at - 1L)]
+    after <- bytes[(at + 1L):n]
+
+    # the third string, of two
+    expect_error(rws_unserialize(c(before, as.raw(0x05), after)), "unknown string")
+
+    # the same in two bytes, and a string far from any, in five and in six
+    expect_error(rws_unserialize(c(before, as.raw(c(0x85, 0x00)), after)), "unknown string")
+    expect_error(rws_unserialize(c(before, as.raw(c(0x81, 0x80, 0x80, 0x80, 0x08)), after)), "unknown string")
+    expect_error(rws_unserialize(c(before, as.raw(c(0x81, 0x80, 0x80, 0x80, 0x80, 0x01)), after)), "unknown string")
+
+    # the first string in two bytes and in six, which is longer than the
+    # reference to any string that a writer has: it is read all the same
+    first <- replace(x, at - (n - 6L) + 2L, "a")
+    expect_identical(rws_unserialize(c(before, as.raw(c(0x81, 0x00)), after)), first)
+    expect_identical(rws_unserialize(c(before, as.raw(c(0x81, 0x80, 0x80, 0x80, 0x80, 0x00)), after)), first)
+
+    # input that ends inside a reference, and after one
+    expect_error(rws_unserialize(c(before, as.raw(c(0x81, 0x80)))), "corrupt or truncated")
+    expect_error(rws_unserialize(c(before, as.raw(0x81))), "corrupt or truncated")
+    expect_error(rws_unserialize(before), "corrupt or truncated")
+  }
+})
+
 test_that("corrupt input does not crash", {
   # Nothing here is an ALTREP vector or another object stored with R's own
   # serialization: R's unserialize() does not survive corrupt input.

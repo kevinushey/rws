@@ -166,6 +166,25 @@ written_bytes <- function(x, compress = FALSE) {
   bytes
 }
 
+# The varints that 'values' are written as, one after another. The values
+# are below 2^21, which is three bytes.
+varints <- function(values) {
+  bytes <- rbind(
+    values %% 128 + 128 * (values >= 128),
+    ifelse(values >= 128, values %/% 128 %% 128 + 128 * (values >= 16384), NA),
+    ifelse(values >= 16384, values %/% 16384, NA)
+  )
+
+  as.raw(bytes[!is.na(bytes)])
+}
+
+# What the elements of a character vector are written as, where each is NA
+# or one of 'distinct', the strings written before them and no others.
+reference_bytes <- function(x, distinct) {
+  ids <- match(x, distinct) - 1
+  varints(ifelse(is.na(x), 0, ids * 2 + 1))
+}
+
 # How many times this process has asked the system to write, where Linux
 # keeps count of that, and NA anywhere else.
 write_calls <- function() {

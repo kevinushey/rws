@@ -931,6 +931,47 @@ test_that("a long compressed write or read can be stopped", {
   expect_lt(length(ls(target)), 40)
 })
 
+test_that("a read that ends in strings that repeat can be stopped", {
+  # One vector of NA, in 65 blocks. Only with the last of them has as much
+  # gone by as there is between two looks for an interrupt, and nothing
+  # is left to read by then but strings that need no more than a look at
+  # what was read before. The look for an interrupt has to come with them.
+  workspace <- new.env(parent = emptyenv())
+  workspace$x <- rep(NA_character_, 2^24 + 2^17)
+
+  file <- tempfile(fileext = ".rws")
+  on.exit({
+    setTimeLimit()
+    unlink(file)
+  })
+
+  rws_save(file, workspace, compress = TRUE)
+  blocks <- written_blocks(readBin(file, "raw", file.size(file)))
+  expect_identical(nrow(blocks), 65L)
+  expect_lt(sum(blocks$size[1:64]), 16 * 2^20)
+
+  # R does not look at the clock each time it is asked to look for an
+  # interrupt, and a read here asks once. So the read is tried until one
+  # is stopped before its binding is made: without the look, none is.
+  stopped <- FALSE
+  for (attempt in 1:30) {
+    target <- new.env(parent = emptyenv())
+    try(
+      {
+        setTimeLimit(elapsed = 0.01, transient = TRUE)
+        rws_load(file, target)
+      },
+      silent = TRUE
+    )
+    setTimeLimit()
+
+    stopped <- length(ls(target)) == 0L
+    if (stopped)
+      break
+  }
+  expect_true(stopped)
+})
+
 test_that("'compress' is checked", {
   file <- tempfile()
   expect_error(rws_serialize(1, compress = NA), "TRUE or FALSE")
@@ -1114,4 +1155,21 @@ test_that("header flags that are not known are rejected", {
   bytes <- rws_serialize(1)
   bytes[[14]] <- as.raw(0x80)
   expect_error(rws_unserialize(bytes), "does not know")
+})
+
+test_that("strings that repeat fill a block as far as any strings do", {
+  # A writer makes room for the ten bytes of the longest integer ahead of
+  # each string, and cuts a block where there is less. With references of
+  # one byte that is nine bytes short of a full block, and with every
+  # other one of two bytes it is eight or nine.
+  x <- rep(c("a", "b"), 3e5)
+  blocks <- written_blocks(rws_serialize(x, compress = TRUE))
+  expect_identical(blocks$size[1:2], rep(2^18 - 9, 2))
+  expect_compressed_roundtrip(x)
+
+  labels <- sprintf("label-%d", 1:100)
+  x <- c(labels, rep(labels[c(1, 100)], 3e5))
+  blocks <- written_blocks(rws_serialize(x, compress = TRUE))
+  expect_identical(blocks$size[1:3], 2^18 - c(8, 9, 8))
+  expect_compressed_roundtrip(x)
 })
