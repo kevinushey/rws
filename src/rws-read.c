@@ -397,7 +397,7 @@ static SEXP read_list(rws_reader* r, uint8_t tag, SEXPTYPE type)
 
 /* ---- pairlists ---- */
 
-static SEXP read_pairlist(rws_reader* r, uint8_t tag)
+static RWS_NOINLINE SEXP read_pairlist(rws_reader* r, uint8_t tag)
 {
   R_xlen_t n = rws_get_count(r, 2);
   if (n == 0)
@@ -480,7 +480,7 @@ static SEXP read_pairlist(rws_reader* r, uint8_t tag)
 
 /* ---- promises ---- */
 
-static SEXP read_promise(rws_reader* r, uint8_t tag)
+static RWS_NOINLINE SEXP read_promise(rws_reader* r, uint8_t tag)
 {
   uint8_t flags = rws_get_u8(r);
   bool forced = (flags & RWS_PROMISE_FORCED) != 0;
@@ -518,7 +518,7 @@ static SEXP read_promise(rws_reader* r, uint8_t tag)
 
 /* ---- closures ---- */
 
-static SEXP read_closure(rws_reader* r, uint8_t tag)
+static RWS_NOINLINE SEXP read_closure(rws_reader* r, uint8_t tag)
 {
   uint8_t flags = rws_get_u8(r);
   if (flags & ~(RWS_CLOSURE_NOJIT | RWS_CLOSURE_MAYBEJIT))
@@ -718,7 +718,7 @@ SEXP rws_read_bindings(rws_reader* r, SEXP env)
   return read_bindings(r, env, rws_get_count(r, 2), NULL);
 }
 
-static SEXP read_env(rws_reader* r, uint8_t tag)
+static RWS_NOINLINE SEXP read_env(rws_reader* r, uint8_t tag)
 {
   SEXP parent = read_item(r);
   keep(r, parent);
@@ -773,7 +773,7 @@ static SEXP read_env(rws_reader* r, uint8_t tag)
   return x;
 }
 
-static SEXP read_namespace(rws_reader* r)
+static RWS_NOINLINE SEXP read_namespace(rws_reader* r)
 {
   R_xlen_t n = rws_get_count(r, 1);
   SEXP spec = PROTECT(Rf_allocVector(STRSXP, n));
@@ -794,7 +794,7 @@ static SEXP read_namespace(rws_reader* r)
   return x;
 }
 
-static SEXP read_package_env(rws_reader* r)
+static RWS_NOINLINE SEXP read_package_env(rws_reader* r)
 {
   SEXP name = PROTECT(Rf_ScalarString(read_string(r)));
 
@@ -811,7 +811,7 @@ static SEXP read_package_env(rws_reader* r)
 
 /* ---- other objects with identity ---- */
 
-static SEXP read_extptr(rws_reader* r, uint8_t tag)
+static RWS_NOINLINE SEXP read_extptr(rws_reader* r, uint8_t tag)
 {
   /* an address means nothing outside the process that saved it */
   SEXP x = R_MakeExternalPtr(NULL, R_NilValue, R_NilValue);
@@ -826,7 +826,7 @@ static SEXP read_extptr(rws_reader* r, uint8_t tag)
   return x;
 }
 
-static SEXP read_weakref(rws_reader* r, uint8_t tag)
+static RWS_NOINLINE SEXP read_weakref(rws_reader* r, uint8_t tag)
 {
   SEXP x = R_MakeWeakRef(R_NilValue, R_NilValue, R_NilValue, FALSE);
   keep(r, x);
@@ -837,7 +837,7 @@ static SEXP read_weakref(rws_reader* r, uint8_t tag)
   return x;
 }
 
-static SEXP read_bare_object(rws_reader* r, uint8_t tag)
+static RWS_NOINLINE SEXP read_bare_object(rws_reader* r, uint8_t tag)
 {
   SEXP x = Rf_allocS4Object();
   keep(r, x);
@@ -848,7 +848,7 @@ static SEXP read_bare_object(rws_reader* r, uint8_t tag)
   return x;
 }
 
-static SEXP read_wrapper(rws_reader* r, uint8_t tag)
+static RWS_NOINLINE SEXP read_wrapper(rws_reader* r, uint8_t tag)
 {
   uint8_t flags = rws_get_u8(r);
   unsigned sorted = flags & RWS_WRAP_SORTED_MASK;
@@ -894,7 +894,7 @@ static SEXP read_wrapper(rws_reader* r, uint8_t tag)
 }
 
 /* A vector that shares the data of one read earlier; see RWS_SAME_DATA. */
-static SEXP read_same_data(rws_reader* r, uint8_t tag)
+static RWS_NOINLINE SEXP read_same_data(rws_reader* r, uint8_t tag)
 {
   SEXP data = read_ref(r);
   switch (TYPEOF(data)) {
@@ -959,7 +959,7 @@ static SEXP native_persistent_object(SEXP name, SEXP handle)
   return VECTOR_ELT(in->hooks, (R_xlen_t) index);
 }
 
-static SEXP read_native(rws_reader* r)
+static RWS_NOINLINE SEXP read_native(rws_reader* r)
 {
   native_input in = { r, 0, R_NilValue };
 
@@ -1013,6 +1013,13 @@ static SEXP read_symbol(rws_reader* r)
   return x;
 }
 
+/*
+ * The readers of kinds that are not read in great numbers are RWS_NOINLINE.
+ * As parts of this function, each made its frame as large as the largest
+ * of them needs, read_native() above all, and that frame is there once or
+ * twice for each level that items are nested to: closures nested as deep
+ * as a writer had the stack to write them could not be read.
+ */
 static SEXP read_item(rws_reader* r)
 {
   rws_reader_poll(r);

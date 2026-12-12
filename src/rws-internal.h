@@ -243,9 +243,11 @@ enum {
 
 #if defined(__GNUC__) || defined(__clang__)
 # define RWS_NORETURN __attribute__((noreturn))
+# define RWS_NOINLINE __attribute__((noinline))
 # define RWS_UNLIKELY(x) __builtin_expect(!!(x), 0)
 #else
 # define RWS_NORETURN
+# define RWS_NOINLINE
 # define RWS_UNLIKELY(x) (x)
 #endif
 
