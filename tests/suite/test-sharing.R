@@ -279,8 +279,10 @@ test_that("a list that an attribute of its wrapper leads to shares its elements"
 
   # sharing the data would make the attribute a wrapper around the list
   # that has it, and .Internal(inspect()) would not return from the loop
-  expect_false(is_altrep(inner) && same_object(altrep_data1(inner), out))
-  expect_lt(length(utils::capture.output(.Internal(inspect(out)))), 50)
+  looped <- is_altrep(inner) && same_object(altrep_data1(inner), out)
+  expect_false(looped)
+  if (!looped)
+    expect_lt(length(utils::capture.output(.Internal(inspect(out)))), 50)
 
   for (i in 1:100)
     expect_true(same_object(inner[[i]], out[[i]]))
@@ -336,6 +338,38 @@ test_that("a list reached from an element and an attribute of its wrapper makes 
   expect_identical(inner[-50], e$l[-50])
   expect_identical(unclass(out)[c(1:49, 51:100)], e$l[-50])
   expect_lt(length(bytes), 2 * 99 * 80)
+})
+
+test_that("wrappers around a list under an attribute of another share one copy", {
+  l <- lapply(1:100, function(i) runif(10))
+  others <- lapply(c("b", "c", "d"), function(note) {
+    w <- l
+    attr(w, "note") <- note
+    w
+  })
+  w1 <- l
+  attr(w1, "others") <- others
+  skip_if_not(is_altrep(w1) && same_object(altrep_data1(w1), l))
+  for (w in others)
+    skip_if_not(is_altrep(w) && same_object(altrep_data1(w), l))
+
+  bytes <- rws_serialize(w1)
+  out <- rws_unserialize(bytes)
+  inner <- attr(out, "others")
+
+  # the first is a copy, which makes no loop with the list that has it as
+  # an attribute, and the others are wrappers around the first
+  expect_false(is_altrep(inner[[1]]) && same_object(altrep_data1(inner[[1]]), out))
+  expect_true(same_object(altrep_data1(inner[[2]]), inner[[1]]))
+  expect_true(same_object(altrep_data1(inner[[3]]), inner[[1]]))
+
+  for (w in inner) {
+    expect_true(same_object(w[[1]], out[[1]]))
+    expect_true(same_object(w[[100]], out[[100]]))
+  }
+  expect_identical(lapply(inner, attributes), list(list(note = "b"), list(note = "c"), list(note = "d")))
+  expect_identical(lapply(inner, unclass), lapply(others, unclass))
+  expect_lt(length(bytes), 2 * 100 * 80)
 })
 
 test_that("two wrappers around a list, one inside the other, share their elements", {
@@ -429,6 +463,14 @@ test_that("a list is shared before it is all read, with any version of R", {
     expect_identical(out[c(1, 3)], list(1, 3))
     expect_null(attributes(out))
 
+    # changed before anything looks at the elements, because looking is
+    # enough for R 3.6 to treat a value as shared from then on
+    out <- rws_unserialize(bytes)
+    out[[1]][1] <- 0
+    out[[3]][1] <- 0
+    expect_identical(out[[2]]$w[[1]], 1)
+    expect_identical(out[[2]]$w[[3]], 3)
+
     # list(1, e, 3), where e$l is a copy of the list, and has an attribute
     # that leads to a wrapper around that copy: a copy of a copy where R
     # has no wrappers for lists, made before either has the last element
@@ -462,6 +504,14 @@ test_that("a list is shared before it is all read, with any version of R", {
     expect_identical(isS4(copy), s4 != 0)
     expect_identical(attributes(inner), list(note = "a"))
     expect_identical(out[c(1, 3)], list(1, 3))
+
+    out <- rws_unserialize(bytes)
+    out[[1]][1] <- 0
+    out[[3]][1] <- 0
+    copy <- out[[2]]$l
+    expect_identical(list(copy[[1]], copy[[3]]), list(1, 3))
+    expect_identical(attr(copy, "env")$w[[1]], 1)
+    expect_identical(attr(copy, "env")$w[[3]], 3)
   }
 
   # structure(list(1, 3), original = <the list without the attribute>)

@@ -1015,6 +1015,17 @@ static bool always_shared(uint8_t kind)
   }
 }
 
+/* Note that the data of 'vector' is written, as the data of 'holder', which has an id. */
+static void set_data_written(rws_writer* w, SEXP vector, SEXP holder)
+{
+  uint32_t id;
+  if (!rws_table_get(&w->table, holder, &id))
+    Rf_error("rws: internal error: a vector was written without an id");
+
+  bool inserted;
+  *rws_table_insert(&w->data_written, vector, &inserted) = id;
+}
+
 /* Returns whether 'x' was looked up among the objects that have ids. */
 static bool write_item(rws_writer* w, SEXP x, bool force_shared)
 {
@@ -1098,7 +1109,12 @@ static bool write_item(rws_writer* w, SEXP x, bool force_shared)
 
   /* the vector inside may be reached later */
   bool lend_data = shares_data && !same_data;
-  if (lend_data)
+
+  /* And so may another wrapper around it, after one that is written as
+     a copy: the copy's data is there to share, where the data it is a
+     copy of is not. See rws_lender. */
+  bool lend_copy = shares_data && copy_data;
+  if (lend_data || lend_copy)
     shared = true;
 
   R_CheckStack();
@@ -1117,6 +1133,11 @@ static bool write_item(rws_writer* w, SEXP x, bool force_shared)
       register_object(w, x);
     if (tag & RWS_FLAG_ATTR)
       write_attributes(w, x);
+
+    /* not before the attributes, as below */
+    if (lend_copy)
+      set_data_written(w, wrapped, x);
+
     return shared;
   }
 
@@ -1198,15 +1219,8 @@ static bool write_item(rws_writer* w, SEXP x, bool force_shared)
      such loop, and its .Internal(inspect()) does not come back from
      one. That vector is written whole instead, or as a copy of the
      wrapper's data if it is a list: see rws_lender. */
-  SEXP written = lend_data ? wrapped : NULL;
-  if (written != NULL) {
-    uint32_t id;
-    if (!rws_table_get(&w->table, x, &id))
-      Rf_error("rws: internal error: a vector was written without an id");
-
-    bool inserted;
-    *rws_table_insert(&w->data_written, written, &inserted) = id;
-  }
+  if (lend_data)
+    set_data_written(w, wrapped, x);
 
   return shared;
 }
