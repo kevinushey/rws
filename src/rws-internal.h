@@ -182,8 +182,9 @@ enum {
  * that its promise still holds.
  *
  * The value of an RWS_BINDING_VALUE binding can be an RWS_PROMISE, which
- * makes the binding a delayed or a forced one: it is how a promise that
- * something else holds too is written.
+ * makes the binding a delayed or a forced one. A shared default argument
+ * is an RWS_BINDING_DELAYED with the missing bits set, the promise as
+ * its code and RWS_EMPTY_ENV as its environment. See share_promise().
  */
 #define RWS_BINDING_TYPE_MASK 0x07
 #define RWS_BINDING_LOCKED 0x08

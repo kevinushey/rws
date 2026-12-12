@@ -257,10 +257,11 @@ test_that("binding flags that make no sense are rejected", {
   corrupt[[at]] <- as.raw(0x42)
   expect_error(rws_unserialize(corrupt), "invalid binding flags")
 
-  # A promise that is an argument in a way that R has no note for. The
-  # promise is that of an argument that was not given, which is written
-  # with its binding whatever else may hold it.
+  # A default must keep the flags of a delayed binding even when its
+  # promise is shared. An ordinary binding cannot carry the missing bits.
   delayed <- global_fn(function(a = 1 + 1) environment())()
+  copy <- attached_copy(delayed)
+  expect_true(same_promise("a", delayed, copy))
   promise <- rws_serialize(delayed)
   expect_identical(promise[at - 1:0], as.raw(c(0x01, 0x22)))
 

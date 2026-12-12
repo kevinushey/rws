@@ -811,7 +811,12 @@ static SEXP read_bindings(rws_reader* r, SEXP env, R_xlen_t n, const hash_layout
 
       if (may_be_active)
         make_way(sym, target);
-      rws_make_delayed_binding(sym, code, eval_env, target);
+
+      /* A shared default carries its own environment. See share_promise(). */
+      if (missing != 0 && eval_env == R_EmptyEnv && TYPEOF(code) == PROMSXP)
+        Rf_defineVar(sym, code, target);
+      else
+        rws_make_delayed_binding(sym, code, eval_env, target);
       UNPROTECT(1);
       release(r, 1);
       break;
