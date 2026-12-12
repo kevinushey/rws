@@ -3,7 +3,7 @@
 #
 # This is check-full.yaml rather than check-standard.yaml because
 # src/rws-compat.h has a different code path for each of several versions
-# of R, back to R 4.2, and each one needs to be built and tested.
+# of R, back to R 3.6, and each one needs to be built and tested.
 on:
   push:
     branches: [main, master]
@@ -31,6 +31,10 @@ jobs:
           - {os: ubuntu-latest,  r: 'oldrel-2'}
           - {os: ubuntu-latest,  r: 'oldrel-3'}
           - {os: ubuntu-latest,  r: 'oldrel-4'}
+          - {os: ubuntu-latest,  r: '4.1'}
+          - {os: ubuntu-latest,  r: '4.0'}
+          # R 3.6 is not built for the Ubuntu that 'ubuntu-latest' now is
+          - {os: ubuntu-24.04,   r: '3.6'}
 
     env:
       GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
