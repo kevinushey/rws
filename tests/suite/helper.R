@@ -138,6 +138,18 @@ written_bytes <- function(x) {
   bytes
 }
 
+# How many times this process has asked the system to write, where Linux
+# keeps count of that, and NA anywhere else.
+write_calls <- function() {
+  io <- tryCatch(suppressWarnings(readLines("/proc/self/io")), error = function(cnd) character())
+
+  count <- sub("^syscw: ", "", grep("^syscw: ", io, value = TRUE))
+  if (length(count) != 1L)
+    return(NA_real_)
+
+  as.numeric(count)
+}
+
 # Writing to memory and writing to a file take different ways through a
 # writer, and have to come to the same bytes.
 expect_serialized_as_written <- function(x) {

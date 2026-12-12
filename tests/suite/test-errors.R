@@ -31,7 +31,7 @@ test_that("a write that fails leaves the file that was there, and no other", {
   temp <- sprintf("%s.%d.tmp", file, Sys.getpid())
 
   for (compress in c(FALSE, TRUE)) {
-    file.symlink("/dev/full", temp)
+    skip_if_not(suppressWarnings(file.symlink("/dev/full", temp)), "a symbolic link cannot be made here")
     expect_error(rws_write(runif(100), file, compress = compress), "cannot write")
     expect_identical(list.files(dir, all.files = TRUE, no.. = TRUE), "object.rws")
     expect_identical(rws_read(file), "before")

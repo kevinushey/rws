@@ -645,6 +645,23 @@ test_that("a compressed data frame of many short columns round-trips through a f
   expect_identical(target$x, x)
 })
 
+test_that("the blocks of many short columns reach a compressed file in few writes", {
+  skip_if(is.na(write_calls()), "the system keeps no count of writes")
+
+  x <- as.data.frame(matrix(runif(600 * 512), nrow = 512))
+  file <- tempfile(fileext = ".rws")
+  on.exit(unlink(file))
+
+  before <- write_calls()
+  rws_write(x, file, compress = TRUE)
+  writes <- write_calls() - before
+
+  # Two blocks to a column, which come to six times what the file gathers
+  # before it writes. One write to a block would be over a thousand.
+  expect_gt(file.size(file), 4 * 2^18)
+  expect_lt(writes, 60)
+})
+
 test_that("a long compressed write or read can be stopped", {
   # vectors that are each well short of what goes by between two looks
   # for an interrupt
