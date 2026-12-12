@@ -441,6 +441,108 @@ static void pack_bits(const uint32_t* codes, size_t count, unsigned bits, uint8_
   }
 }
 
+/* Eight codes of b bits take b bytes, so each group starts on a byte
+   and can be packed independently. Join pairs, then put the pairs in
+   up to three consecutive words. The shifts depend only on the width.
+
+   The last store of a group can extend into the next group. Leave two
+   groups for pack_bits(), which writes exactly the remaining bytes.
+   At 3 to 7 bits the overhang is at most 5 bytes and two groups hold
+   at least 6. At larger widths one group alone covers the overhang. */
+static size_t pack_groups(const uint32_t* restrict codes, size_t count, unsigned bits, uint8_t* restrict dest)
+{
+  if (bits < 3 || bits == 16 || bits > 24 || count < 24)
+    return 0;
+
+  unsigned pair = 2 * bits;
+  size_t done = (count / 8 - 2) * 8;
+  for (size_t i = 0; i < done; i += 8, dest += bits) {
+    uint64_t a = codes[i]     | (uint64_t) codes[i + 1] << bits;
+    uint64_t b = codes[i + 2] | (uint64_t) codes[i + 3] << bits;
+    uint64_t c = codes[i + 4] | (uint64_t) codes[i + 5] << bits;
+    uint64_t d = codes[i + 6] | (uint64_t) codes[i + 7] << bits;
+
+    uint64_t low = a | b << pair;
+    if (bits <= 15) {
+      uint64_t rest = c | d << pair;
+      low |= rest << (2 * pair);
+      RWS_STORE(dest, low);
+      if (bits > 8) {
+        uint64_t high = rest >> (64 - 2 * pair);
+        RWS_STORE(dest + 8, high);
+      }
+    } else {
+      /* The second pair spans the first two words. Either the third
+         or the fourth pair spans the next two. */
+      uint64_t middle = (b >> (64 - pair)) | (c << (2 * pair - 64));
+      uint64_t high;
+      if (3 * pair < 128) {
+        middle |= d << (3 * pair - 64);
+        high = d >> (128 - 3 * pair);
+      } else {
+        high = (c >> (128 - 2 * pair)) | (d << (3 * pair - 128));
+      }
+      RWS_STORE(dest, low);
+      RWS_STORE(dest + 8, middle);
+      RWS_STORE(dest + 16, high);
+    }
+  }
+  return done;
+}
+
+#if defined(__aarch64__)
+
+/* A code of at most 25 bits fits in the four bytes starting at its
+   first byte, even when it starts seven bits into that byte. Gather
+   those bytes into a lane for each code, shift and mask. After eight
+   codes the same byte indices and shifts apply again. */
+static size_t unpack_groups(const uint8_t* restrict source, size_t count, unsigned bits, uint32_t* restrict codes)
+{
+  if (bits < 3 || bits > 25 || count < 256)
+    return 0;
+
+  uint8_t indices[32];
+  int32_t shifts[8];
+  for (unsigned i = 0; i < 8; i++) {
+    for (unsigned j = 0; j < 4; j++)
+      indices[4 * i + j] = (uint8_t) (i * bits / 8 + j);
+    shifts[i] = -(int32_t) (i * bits % 8);
+  }
+
+  uint8x16_t first = vld1q_u8(indices);
+  uint8x16_t second = vld1q_u8(indices + 16);
+  int32x4_t left = vld1q_s32(shifts);
+  int32x4_t right = vld1q_s32(shifts + 4);
+  uint32x4_t mask = vdupq_n_u32(code_mask(bits));
+
+  /* Only load whole vectors within the input. A lookup past the end
+     of the table gives zero for bytes the mask discards anyway. */
+  size_t available = rws_packed_size(count, bits);
+  size_t i = 0;
+  if (bits <= 16) {
+    for (; available >= 16; available -= bits, source += bits, i += 8) {
+      uint8x16_t table = vld1q_u8(source);
+      uint32x4_t a = vreinterpretq_u32_u8(vqtbl1q_u8(table, first));
+      uint32x4_t b = vreinterpretq_u32_u8(vqtbl1q_u8(table, second));
+      vst1q_u32(codes + i, vandq_u32(vshlq_u32(a, left), mask));
+      vst1q_u32(codes + i + 4, vandq_u32(vshlq_u32(b, right), mask));
+    }
+  } else {
+    for (; available >= 32; available -= bits, source += bits, i += 8) {
+      uint8x16x2_t table;
+      table.val[0] = vld1q_u8(source);
+      table.val[1] = vld1q_u8(source + 16);
+      uint32x4_t a = vreinterpretq_u32_u8(vqtbl2q_u8(table, first));
+      uint32x4_t b = vreinterpretq_u32_u8(vqtbl2q_u8(table, second));
+      vst1q_u32(codes + i, vandq_u32(vshlq_u32(a, left), mask));
+      vst1q_u32(codes + i + 4, vandq_u32(vshlq_u32(b, right), mask));
+    }
+  }
+  return i;
+}
+
+#endif
+
 /*
  * At 1, 2 and 4 bits a whole number of codes fills a byte, and at 8, 16 and
  * 32 bits a code fills a whole number of bytes. Logical values, factors
@@ -451,7 +553,8 @@ static void pack_bits(const uint32_t* codes, size_t count, unsigned bits, uint8_
  * into vector code.
  *
  * pack_bytes() and unpack_bytes() do the bytes that are filled at such a
- * width, and return the number of codes that took: none at another width.
+ * width, and try groups of eight codes at other widths. Both return the
+ * number of codes they handled.
  * The codes left over start at a byte, and go through pack_bits() and
  * unpack_bits() from there.
  */
@@ -511,7 +614,7 @@ static size_t pack_bytes(const uint32_t* restrict codes, size_t count, unsigned 
     return count;
 
   default:
-    return 0;
+    return pack_groups(codes, count, bits, dest);
   }
 }
 
@@ -573,7 +676,11 @@ static size_t unpack_bytes(const uint8_t* restrict source, size_t count, unsigne
     return count;
 
   default:
+#if defined(__aarch64__)
+    return unpack_groups(source, count, bits, codes);
+#else
     return 0;
+#endif
   }
 }
 
