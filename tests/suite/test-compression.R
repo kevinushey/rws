@@ -481,6 +481,39 @@ test_that("each byte of the elements of a block is compressed by itself", {
   expect_lt(compression_ratio(runif(1e5)), 0.53)
 })
 
+test_that("plain compression of repeated doubles is tried again when the values change", {
+  set.seed(129)
+  n <- block_length(1)
+  first <- sample(rnorm(500), n, replace = TRUE)
+  close <- sample(1 + seq_len(1024) * 2^-52, n, replace = TRUE)
+
+  # The first 4 KiB still look the same, but nearly all the other
+  # values now have six bytes in common.
+  changed <- close
+  changed[1:512] <- first[1:512]
+  x <- c(first, first, changed, first, runif(n), first, sample.int(16, n, replace = TRUE))
+  expect_identical(payload_blocks(x), payload_blocks_alone(x))
+  expect_compressed_roundtrip(x)
+
+  # A change between all four samples can go unnoticed on the first
+  # block, but the samples move on the next. A short tail gets its
+  # own trial too.
+  hidden <- close
+  for (quarter in 0:3) {
+    at <- quarter * n / 4 + 1:128
+    hidden[at] <- first[at]
+  }
+
+  x <- c(first, rep(hidden, 8))
+  expect_identical(payload_blocks_alone(x)$filter, c("none", rep("shuffle", 8)))
+  expect_identical(payload_blocks(x)$filter, c("none", "none", rep("shuffle", 7)))
+  expect_compressed_roundtrip(x)
+
+  tail <- hidden[seq_len(n / 2)]
+  blocks <- written_blocks(rws_serialize(c(first, tail), compress = TRUE))
+  expect_identical(blocks$filter[blocks$size == 8 * length(tail)], "shuffle")
+})
+
 test_that("repeated doubles can compress better with all eight bytes together", {
   set.seed(452)
   n <- block_length(1)
