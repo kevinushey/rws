@@ -316,6 +316,9 @@ test_that("strings that repeat round-trip where a buffer ends inside one of them
   repeats <- rep_len(c(distinct[c(1, 100, 20000)], NA, distinct[[9000]]), 4e5)
   expect_identical(length(reference_bytes(repeats[1:5], distinct)), 10L)
 
+  # the repeats come last, and the byte that ends the input after them
+  expected <- c(reference_bytes(repeats, distinct), as.raw(0x1f))
+
   file <- tempfile()
   on.exit(unlink(file))
 
@@ -323,7 +326,6 @@ test_that("strings that repeat round-trip where a buffer ends inside one of them
     x <- c(distinct, rep(distinct[[1]], ahead), repeats)
 
     bytes <- rws_serialize(x)
-    expected <- c(reference_bytes(repeats, distinct), as.raw(0x1f))
     expect_true(identical(bytes[length(bytes) - rev(seq_along(expected)) + 1L], expected))
     expect_true(identical(rws_unserialize(bytes), x))
     expect_compressed_roundtrip(x)
