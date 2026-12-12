@@ -97,3 +97,13 @@ jobs:
           cmake -S . -B "$RUNNER_TEMP/rws-shared" -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON -DR_HOME=/opt/R/devel/lib/R "-DRWS_TEST_R_HOMES=$homes"
           cmake --build "$RUNNER_TEMP/rws-shared"
           ctest --test-dir "$RUNNER_TEMP/rws-shared" --output-on-failure --parallel 4
+
+      # Not one build: the package is installed for each version, as its
+      # users have it. It is here because the versions are. The tests above
+      # and those of R CMD check write and read under one version at a time,
+      # and this is what says that a file can go from one to another. The
+      # oldest version drives it, so that the script stays one that it runs.
+      - name: Read under each version what each version wrote
+        run: |
+          oldest=$(ls -d /opt/R/3.6*/lib/R)
+          "$oldest/bin/Rscript" tools/cross-version.R /opt/R/*/lib/R
