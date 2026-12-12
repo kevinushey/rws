@@ -390,7 +390,10 @@ test_that("a promise that two environments hold is still one promise", {
     pair <- list(scope, attached_copy(scope))
     lockBinding("x", pair[[2]])
 
+    expect_true(same_promise("x", pair[[1]], pair[[2]]))
+
     out <- roundtrip(pair)
+    expect_true(same_promise("x", out[[1]], out[[2]]))
     expect_identical(out[[1]]$n, 0)
     expect_identical(out[[first]]$x, 1)
     expect_identical(out[[3 - first]]$x, 1)
@@ -419,6 +422,7 @@ test_that("a promise that two environments hold is still one promise", {
   force(scope$x)
 
   out <- roundtrip(pair)
+  expect_true(same_promise("x", out[[1]], out[[2]]))
   expect_identical(out[[2]]$x, c(1, 2, 3))
   expect_true(same_object(out[[1]]$x, out[[2]]$x))
   expect_identical(out[[1]]$n, 1)
@@ -444,6 +448,7 @@ test_that("a promise of the environment that is saved is one promise where it is
 
   target <- new.env(parent = globalenv())
   expect_identical(rws_load(file, target), c("copy", "n", "x"))
+  expect_true(same_promise("x", target, target$copy))
   expect_identical(target$copy$x, 1)
   expect_identical(target$x, 1)
   expect_identical(target$n, 1)

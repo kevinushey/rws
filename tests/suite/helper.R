@@ -10,6 +10,12 @@ same_object <- function(x, y) {
   .Call(rws:::r_rws_same_object, x, y)
 }
 
+# Whether two environments hold one promise under 'name', which is asked
+# without evaluating it.
+same_promise <- function(name, x, y) {
+  .Call(rws:::r_rws_same_promise, name, x, y)
+}
+
 is_altrep <- function(x) {
   .Call(rws:::r_rws_is_altrep, x)
 }
