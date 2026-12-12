@@ -438,14 +438,18 @@ static encoding encode_block(
 
     /* Where plain compression has already done twice as well as packing
        would, there are runs or an order to the values, and compressing the
-       packed bits seldom catches up. That is not worth the time to try. */
-    bool worthwhile = follow == NULL
-      ? packed.size / 2 < best.size
-      : packs_like_trial(w, follow, data, width, packed.size);
+       packed bits seldom catches up. That is not worth the time to try.
+       Nor is there anything to find out about a block that packing would
+       not make smaller. */
+    bool worthwhile = packed.size < n;
+    if (worthwhile && follow == NULL)
+      worthwhile = packed.size / 2 < best.size;
+    else if (worthwhile)
+      worthwhile = packs_like_trial(w, follow, data, width, packed.size);
 
     /* Packing overwrites the shuffled bytes, which have served their
        purpose. */
-    if (packed.size < n && worthwhile) {
+    if (worthwhile) {
       rws_pack(data, n, width, packing, w->wholes, w->codes, filtered);
       consider(&best, &packed, n, packing);
 
