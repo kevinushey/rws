@@ -151,7 +151,6 @@ static inline bool rws_utf8_locale(void)
 
 /* The flags that LEVELS() returns, as R's Defn.h has them. */
 #define RWS_LEVELS_MISSING 0x0f           /* of a frame cell */
-#define RWS_LEVELS_ARGUSED 0x03           /* of a cell of the arguments of a call */
 #define RWS_LEVELS_NOJIT (1 << 5)         /* of a closure */
 #define RWS_LEVELS_MAYBEJIT (1 << 6)
 
@@ -185,27 +184,6 @@ static inline void rws_set_binding_missing(SEXP sym, SEXP env, int missing)
   SEXP cell = rws_binding_cell(sym, env);
   if (cell != NULL)
     rws_r.setlevels(cell, (rws_r.levels(cell) & ~RWS_LEVELS_MISSING) | (missing & RWS_LEVELS_MISSING));
-}
-
-/*
- * The mark that R's argument matching left on a cell of the arguments it
- * was given: 2 if the argument's name is that of a formal, 1 if it matched
- * one in part or by position, 0 if it matched none or was never matched.
- * The arguments of a call to a closure are matched in a copy. Those of a
- * call to on.exit(), substitute(), UseMethod() and other functions that R
- * implements itself are matched where they are, in the call, and the marks
- * stay on it. They mean nothing once the matching is done: the next
- * matching of the same cells clears them first. R's serialization writes
- * them all the same, with the rest of what LEVELS() returns.
- */
-static inline int rws_cell_matched(SEXP cell)
-{
-  return rws_r.levels(cell) & RWS_LEVELS_ARGUSED;
-}
-
-static inline void rws_set_cell_matched(SEXP cell, int matched)
-{
-  rws_r.setlevels(cell, (rws_r.levels(cell) & ~RWS_LEVELS_ARGUSED) | (matched & RWS_LEVELS_ARGUSED));
 }
 
 /* The flags that say whether R's JIT compiler may still compile a closure. */

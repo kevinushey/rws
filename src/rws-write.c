@@ -356,7 +356,6 @@ static void write_pairlist(rws_writer* w, SEXP x, uint8_t tag)
       flags |= RWS_CELL_ATTR;
     if (Rf_isS4(cell))
       flags |= RWS_CELL_S4;
-    flags |= (uint8_t) (rws_cell_matched(cell) << RWS_CELL_MATCHED_SHIFT);
 
     rws_put_u8(w, flags);
     if (flags & RWS_CELL_TAG)
