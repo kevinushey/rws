@@ -38,6 +38,39 @@ test_that("vectors of any length round-trip when compressed", {
   }
 })
 
+test_that("bytes are shuffled the same however many elements there are, and wherever", {
+  guard <- as.raw(0xa5)
+
+  for (width in c(4L, 8L)) {
+    # no elements, fewer than the sixteen that vector code takes at a
+    # time, whole groups of sixteen, and groups with elements left over
+    for (count in c(0:33, 47:49, 64L, 255:257)) {
+      # an element is a column, and shuffling writes the rows out
+      elements <- matrix(random_raw(count * width), nrow = width)
+      plain <- as.vector(elements)
+      shuffled <- as.vector(t(elements))
+
+      # every alignment of what is read and of what is written, both the
+      # same as each other and not
+      for (source_offset in 0:15) {
+        for (dest_offset in c(source_offset, 15L - source_offset)) {
+          before <- rep(guard, dest_offset)
+          after <- rep(guard, 16L)
+
+          expect_identical(
+            shuffle_bytes(plain, width, FALSE, source_offset, dest_offset),
+            c(before, shuffled, after)
+          )
+          expect_identical(
+            shuffle_bytes(shuffled, width, TRUE, source_offset, dest_offset),
+            c(before, plain, after)
+          )
+        }
+      }
+    }
+  }
+})
+
 test_that("data that does not compress round-trips", {
   expect_compressed_roundtrip(random_raw(4095))
   expect_compressed_roundtrip(random_raw(2^18))
