@@ -112,8 +112,12 @@ compression off. Such builds can't read some compressed numeric vectors.
 
 ## What gets restored
 
-- rws saves promises and active bindings without evaluating them.
-  Locked bindings stay locked.
+- rws saves promises without forcing them and records active bindings
+  without calling their functions. Locked bindings stay locked. One
+  exception can arise in private ALTREP state that a class gives directly
+  to R's serializer. When checking for a namespace, R can call an active
+  `.__NAMESPACE__.` binding or an active `spec` binding in the environment
+  it names.
 - Shared vectors stay shared, even across different lists or data frames.
   One exception is compiled code. rws uses R's own serializer for it,
   so vectors inside compiled code can be duplicated. Another is a list

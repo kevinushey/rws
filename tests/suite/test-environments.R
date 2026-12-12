@@ -494,6 +494,74 @@ test_that("telling a namespace from other environments evaluates no active bindi
   }
 })
 
+test_that("saving bytecode leaves active namespace bindings alone", {
+  evaluated <- global_fn(function() stop("the binding was evaluated"))
+
+  for (direct in c(TRUE, FALSE)) {
+    env <- new.env(parent = baseenv())
+    env$value <- 42L
+    inner <- function() value
+    environment(inner) <- env
+    call <- as.call(list(inner))
+    code <- compiler::compile(call)
+    outer <- compiler::cmpfun(as.function(list(call), envir = baseenv()))
+
+    # R's compiler itself asks about namespaces, so install this last.
+    if (direct) {
+      makeActiveBinding(".__NAMESPACE__.", evaluated, env)
+    } else {
+      info <- new.env(parent = baseenv())
+      makeActiveBinding("spec", evaluated, info)
+      assign(".__NAMESPACE__.", info, env)
+    }
+
+    for (compress in c(FALSE, TRUE)) {
+      out <- rws_unserialize(rws_serialize(code, compress = compress))
+      expect_identical(typeof(out), "bytecode")
+      expect_identical(eval(out), 42L)
+
+      # Neither the workspace nor the compiled function's own environment
+      # is the one with the active binding.
+      workspace <- new.env(parent = emptyenv())
+      workspace$outer <- outer
+      workspace$env <- env
+      file <- tempfile()
+      rws_save(file, workspace, compress = compress)
+      target <- new.env(parent = emptyenv())
+      rws_load(file, target)
+      unlink(file)
+
+      expect_true(is_compiled(target$outer))
+      expect_true(same_object(environment(body(target$outer)[[1]]), target$env))
+      if (direct) {
+        expect_true(bindingIsActive(".__NAMESPACE__.", env))
+        expect_true(bindingIsActive(".__NAMESPACE__.", target$env))
+      } else {
+        expect_true(bindingIsActive("spec", info))
+        expect_true(bindingIsActive("spec", get(".__NAMESPACE__.", target$env)))
+      }
+      target$env$value <- 43L
+      expect_identical(target$outer(), 43L)
+    }
+  }
+})
+
+test_that("a .Data attribute on an ALTREP vector can contain an active binding", {
+  env <- new.env(parent = baseenv())
+  makeActiveBinding(".__NAMESPACE__.", global_fn(function() stop("the binding was evaluated")), env)
+  x <- as.character(1:10)
+  attr(x, ".Data") <- env
+  skip_if_not(is_altrep(x))
+
+  for (compress in c(FALSE, TRUE)) {
+    out <- rws_unserialize(rws_serialize(list(x, env), compress = compress))
+    expect_true(is_altrep(out[[1]]))
+    expect_true(same_object(attr(out[[1]], ".Data"), out[[2]]))
+    expect_true(bindingIsActive(".__NAMESPACE__.", out[[2]]))
+    expect_true(bindingIsActive(".__NAMESPACE__.", env))
+  }
+})
+
 test_that("an environment that is made like a namespace is written as one", {
   # what R goes by, and so what is read is the namespace of that name
   info <- new.env(parent = baseenv())

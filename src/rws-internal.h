@@ -500,8 +500,7 @@ typedef struct rws_writer {
      around them: each is mapped to the id of that wrapper. */
   rws_table data_written;
 
-  /* Objects that have been searched for 'root_env', each mapped to
-     whether it was found; see refers_to_root(). */
+  /* Environments reached from compiled code, by object. See code_references(). */
   rws_table searched;
   uint32_t n_strings;
 

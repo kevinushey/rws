@@ -34,8 +34,16 @@ Apart from that, an object that is read back is what R's own
 order of attributes and the layout of environments are all kept, with
 the exceptions below.
 
-Unlike \code{\link[=save]{save()}}, promises are not forced and active bindings are not
-evaluated: both are saved as they are, as are locked bindings.
+rws saves promises without forcing them and records the functions of
+active bindings without calling them. Locked bindings stay locked.
+
+R checks whether an environment is a namespace before handing it to
+the serialization hook. This check can call an active binding named
+\code{.__NAMESPACE__.} or an active \code{spec} binding in the environment it
+names. rws handles these references in bytecode constants and ALTREP
+attributes itself. A class can also supply private ALTREP state directly
+to R. A namespace check in that state can still run the binding during
+a save.
 
 References to \code{envir} itself, such as the environments of functions
 defined in it, are stored symbolically. After \code{rws_load()} they refer to
@@ -43,9 +51,9 @@ the environment that was loaded into.
 }
 \section{What is not kept}{
 
-Compiled code is written by R's own serialization. A vector inside it is
-not shared with the rest of the file, and one that it has in it in many
-places is written for each of them, as \code{\link[=serialize]{serialize()}} writes it.
+R's own serialization writes compiled code. Except for constants that
+rws handles to avoid calling an active binding, vectors inside the code
+can be written repeatedly, as \code{\link[=serialize]{serialize()}} writes them.
 
 A list and a copy of it with other attributes share their elements, in R
 and in a file. Where one of the two is reached from inside the other, as

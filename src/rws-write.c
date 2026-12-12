@@ -774,27 +774,49 @@ static bool is_named_by_r(SEXP env)
     || namespace_check_evaluates(env);
 }
 
+/* What R can encounter before asking native_persistent_name(). Stop at
+   environments, since the hook takes care of their contents. */
+enum {
+  REF_ROOT = 1,
+  REF_ACTIVE = 2
+};
+
+static unsigned environment_references(rws_writer* w, SEXP env)
+{
+  unsigned found = env == w->root_env ? REF_ROOT : 0;
+
+  /* R skips these before asking whether it has a namespace. */
+  if (env != R_NilValue && env != R_GlobalEnv && env != R_BaseEnv &&
+      env != R_EmptyEnv && env != R_BaseNamespace && namespace_check_evaluates(env))
+    found |= REF_ACTIVE;
+
+  return found;
+}
+
 typedef struct reference_search {
   rws_writer* w;
-  bool found;
+  unsigned found;
 } reference_search;
 
-static bool refers_to_root(rws_writer* w, SEXP x);
+static unsigned code_references(rws_writer* w, SEXP x);
 
-static SEXP attribute_refers_to_root(SEXP name, SEXP value, void* data)
+static SEXP attribute_references(SEXP name, SEXP value, void* data)
 {
   reference_search* search = data;
-  search->found = search->found || refers_to_root(search->w, value);
+  search->found |= code_references(search->w, value);
   return NULL;
 }
 
-static bool search_for_root(rws_writer* w, SEXP x)
+static unsigned search_code(rws_writer* w, SEXP x)
 {
+  R_CheckStack();
+  unsigned found = 0;
+
   /* a loop for the cells of a list, of which there can be many */
   for (;;) {
     switch (TYPEOF(x)) {
     case ENVSXP:
-      return x == w->root_env;
+      return found | environment_references(w, x);
     case NILSXP:
     case SYMSXP:
     case CHARSXP:
@@ -802,79 +824,79 @@ static bool search_for_root(rws_writer* w, SEXP x)
     case BUILTINSXP:
     case EXTPTRSXP:
     case WEAKREFSXP:
-      return false;
+      return found;
     default:
       break;
     }
 
     if (rws_has_attributes(x)) {
-      reference_search search = { w, false };
-      rws_map_attributes(x, attribute_refers_to_root, &search);
-      if (search.found)
-        return true;
+      reference_search search = { w, 0 };
+      rws_map_attributes(x, attribute_references, &search);
+      found |= search.found;
     }
+
+    /* A base wrapper can also carry references in the wrapped vector.
+       Other ALTREP classes choose their own private serialized state. */
+    if (ALTREP(x) && is_wrapper(x))
+      return found | code_references(w, R_altrep_data1(x));
 
     SEXP rest;
     switch (TYPEOF(x)) {
     case LISTSXP:
     case LANGSXP:
     case DOTSXP:
-      if (refers_to_root(w, CAR(x)))
-        return true;
+      found |= code_references(w, CAR(x));
       rest = CDR(x);
       break;
     case BCODESXP:
       rest = rws_bytecode_constants(x);
       break;
     case CLOSXP:
-      return rws_closure_env(x) == w->root_env
-        || refers_to_root(w, rws_closure_formals(x))
-        || refers_to_root(w, rws_closure_body(x));
+      found |= environment_references(w, rws_closure_env(x));
+      found |= code_references(w, rws_closure_formals(x));
+      rest = rws_closure_body(x);
+      break;
     case PROMSXP: {
       rws_binding promise;
       rws_promise_binding(x, &promise);
-      return promise.env == w->root_env
-        || refers_to_root(w, promise.code)
-        || (promise.type == RWS_BINDING_FORCED && refers_to_root(w, promise.value));
+      found |= environment_references(w, promise.env);
+      if (promise.type == RWS_BINDING_FORCED)
+        found |= code_references(w, promise.value);
+      rest = promise.code;
+      break;
     }
     case VECSXP:
     case EXPRSXP:
-      for (R_xlen_t i = 0; i < XLENGTH(x); i++) {
-        if (refers_to_root(w, VECTOR_ELT(x, i)))
-          return true;
+      /* An ALTREP class supplies its own state, which need not be its
+         elements. Asking for them can materialize the entire vector. */
+      if (!ALTREP(x)) {
+        for (R_xlen_t i = 0; i < XLENGTH(x); i++)
+          found |= code_references(w, VECTOR_ELT(x, i));
       }
-      return false;
+      return found;
     default:
-      return false;
+      return found;
     }
 
-    /* what can be reached another way is searched once */
     if (rws_known_shared(rest))
-      return refers_to_root(w, rest);
+      return found | code_references(w, rest);
 
     x = rest;
   }
 }
 
-/*
- * Whether 'x' refers to the environment being saved other than through
- * another environment, which is as far as R's serialization goes into an
- * object before it asks native_persistent_name().
- *
- * An object with more than one reference can be reached along more than
- * one path, and along a great many if what refers to it is like that too.
- * What was found for it is kept, and holds for as long as the writer does.
- */
-static bool refers_to_root(rws_writer* w, SEXP x)
+/* An object with more than one reference can be reached along a great
+   many paths. Keep what was found for it for as long as the writer lives. */
+static unsigned code_references(rws_writer* w, SEXP x)
 {
   if (!rws_known_shared(x) || TYPEOF(x) == ENVSXP)
-    return search_for_root(w, x);
+    return search_code(w, x);
 
   uint32_t known;
   if (rws_table_get(&w->searched, x, &known))
-    return known != 0;
+    return known;
 
-  bool found = search_for_root(w, x);
+  unsigned found = search_code(w, x);
   bool inserted;
   *rws_table_insert(&w->searched, x, &inserted) = found;
 
@@ -894,7 +916,7 @@ static bool refers_to_root(rws_writer* w, SEXP x)
 static void write_code(rws_writer* w, SEXP code)
 {
   bool compiled = TYPEOF(code) == BCODESXP && w->root_env != NULL && is_named_by_r(w->root_env);
-  if (compiled && refers_to_root(w, code)) {
+  if (compiled && (code_references(w, code) & REF_ROOT)) {
     write_item(w, R_BytecodeExpr(code), rws_maybe_shared(code));
     return;
   }
@@ -902,7 +924,7 @@ static void write_code(rws_writer* w, SEXP code)
   write_item(w, code, false);
 }
 
-/* ---- the attributes of an ALTREP object ---- */
+/* ---- ALTREP attributes and bytecode constants ---- */
 
 /*
  * R's serialization writes an ALTREP object with its attributes, and what
@@ -922,16 +944,15 @@ typedef struct twin_maker {
   SEXP twin;
   SEXP handle;
   bool is_object;
-  bool failed;
 } twin_maker;
 
-static bool stands_for_attribute(SEXP object, SEXP handle)
+static bool is_stand_in(SEXP object, SEXP handle)
 {
   return TYPEOF(object) == EXTPTRSXP && R_ExternalPtrTag(object) == handle;
 }
 
-/* The attribute, which the pointer lets go of: it is held by the object it is an attribute of. */
-static SEXP take_attribute(SEXP pointer)
+/* The original object still holds this attribute or constant. */
+static SEXP take_stand_in(SEXP pointer)
 {
   SEXP value = R_ExternalPtrProtected(pointer);
   R_SetExternalPtrProtected(pointer, R_NilValue);
@@ -948,18 +969,16 @@ static SEXP add_stand_in(SEXP name, SEXP value, void* data)
   if (data_part == NULL)
     data_part = Rf_install(".Data");
 
-  if (name == data_part) {
-    maker->failed = true;
-    return name;
-  }
-
   /* R notes that an object has a class where it is given one, and the
      attribute is then where it is to be */
   if (name == R_ClassSymbol && maker->is_object)
     Rf_setAttrib(maker->twin, name, R_BlankScalarString);
 
   SEXP pointer = PROTECT(R_MakeExternalPtr(NULL, maker->handle, value));
-  R_do_slot_assign(maker->twin, name, pointer);
+  if (name == data_part)
+    Rf_setAttrib(maker->twin, name, pointer);
+  else
+    R_do_slot_assign(maker->twin, name, pointer);
   UNPROTECT(1);
 
   return NULL;
@@ -967,37 +986,69 @@ static SEXP add_stand_in(SEXP name, SEXP value, void* data)
 
 static SEXP drop_stand_in(SEXP name, SEXP value, void* data)
 {
-  if (stands_for_attribute(value, data))
-    take_attribute(value);
+  if (is_stand_in(value, data))
+    take_stand_in(value);
 
   return NULL;
 }
 
-/* Have the twin let go of the data it shares, which is not to look shared for having been written. */
-static void release_twin(SEXP twin)
+/*
+ * R tests for a namespace before calling its persistence hook. If that
+ * would run a getter, give R the same instructions with stand-ins for
+ * the affected constants. R reads each constant through the hook, so
+ * even standalone bytecode stays bytecode. Never edit the live code.
+ */
+static SEXP bytecode_twin(rws_writer* w, SEXP x, SEXP handle)
 {
-  R_set_altrep_data1(twin, R_NilValue);
-  R_set_altrep_data2(twin, R_NilValue);
+  SEXP constants = rws_bytecode_constants(x);
+  R_xlen_t n = XLENGTH(constants);
+  SEXP copy = PROTECT(Rf_allocVector(VECSXP, n));
+  SEXP twin = PROTECT(rws_r.alloc_sexp(BCODESXP));
+  SETCAR(twin, CAR(x));
+  SETCDR(twin, copy);
+
+  for (R_xlen_t i = 0; i < n; i++) {
+    SEXP value = VECTOR_ELT(constants, i);
+    if (code_references(w, value) & REF_ACTIVE)
+      value = R_MakeExternalPtr(NULL, handle, value);
+    SET_VECTOR_ELT(copy, i, value);
+  }
+
+  UNPROTECT(2);
+  return twin;
 }
 
-/*
- * What R's serialization is to be given for 'x': the twin described above,
- * or 'x' itself if it has no attributes or is not an ALTREP object, or if
- * a twin cannot be given what 'x' has.
- */
-static SEXP native_subject(SEXP x, SEXP handle)
+/* Temporary references must not leave the original data looking shared. */
+static void release_twin(SEXP twin)
 {
-  if (!ALTREP(x) || !rws_has_attributes(x))
+  if (TYPEOF(twin) == BCODESXP) {
+    SEXP constants = rws_bytecode_constants(twin);
+    for (R_xlen_t i = 0; i < XLENGTH(constants); i++)
+      SET_VECTOR_ELT(constants, i, R_NilValue);
+    SETCAR(twin, R_NilValue);
+  } else {
+    R_set_altrep_data1(twin, R_NilValue);
+    R_set_altrep_data2(twin, R_NilValue);
+  }
+}
+
+static SEXP native_subject(rws_writer* w, SEXP x, SEXP handle)
+{
+  SEXP twin;
+  if (TYPEOF(x) == BCODESXP && (code_references(w, x) & REF_ACTIVE)) {
+    twin = PROTECT(bytecode_twin(w, x, handle));
+  } else if (ALTREP(x) && rws_has_attributes(x)) {
+    R_altrep_class_t class = R_SUBTYPE_INIT(ALTREP_CLASS(x));
+    twin = PROTECT(R_new_altrep(class, R_altrep_data1(x), R_altrep_data2(x)));
+  } else {
     return x;
+  }
 
-  R_altrep_class_t class = R_SUBTYPE_INIT(ALTREP_CLASS(x));
-  SEXP twin = PROTECT(R_new_altrep(class, R_altrep_data1(x), R_altrep_data2(x)));
-
-  twin_maker maker = { twin, handle, Rf_isObject(x) != 0, false };
+  twin_maker maker = { twin, handle, Rf_isObject(x) != 0 };
   rws_map_attributes(x, add_stand_in, &maker);
   rws_r.setlevels(twin, rws_r.levels(x));
 
-  if (maker.failed || (Rf_isObject(twin) != 0) != maker.is_object) {
+  if ((Rf_isObject(twin) != 0) != maker.is_object) {
     rws_map_attributes(twin, drop_stand_in, handle);
     release_twin(twin);
     twin = x;
@@ -1009,9 +1060,8 @@ static SEXP native_subject(SEXP x, SEXP handle)
 
 /*
  * Bytecode, builtins and ALTREP objects other than wrappers are written
- * with R's own serialization, which knows how. Vectors inside such an
- * object are not shared with the rest of the file; the attributes of an
- * ALTREP object are.
+ * with R's own serialization. The attributes and constants represented
+ * by stand-ins are written by rws and can be shared with other objects.
  */
 static void write_native(rws_writer* w, SEXP x)
 {
@@ -1019,7 +1069,7 @@ static void write_native(rws_writer* w, SEXP x)
   PROTECT_WITH_INDEX(out.bytes = Rf_allocVector(RAWSXP, 256), &out.bytes_index);
   PROTECT_WITH_INDEX(out.hooks = Rf_allocVector(VECSXP, 4), &out.hooks_index);
   SEXP handle = PROTECT(R_MakeExternalPtr(&out, R_NilValue, R_NilValue));
-  SEXP subject = PROTECT(native_subject(x, handle));
+  SEXP subject = PROTECT(native_subject(w, x, handle));
 
   struct R_outpstream_st stream;
   R_InitOutPStream(
@@ -1042,16 +1092,15 @@ static void write_native(rws_writer* w, SEXP x)
   bool found_inside = false;
   for (R_xlen_t i = 0; i < out.n_hooks; i++) {
     SEXP object = VECTOR_ELT(out.hooks, i);
-    bool attribute = stands_for_attribute(object, handle);
-    if (attribute)
-      object = take_attribute(object);
+    bool stand_in = is_stand_in(object, handle);
+    if (stand_in)
+      object = take_stand_in(object);
     else
       found_inside = true;
 
-    /* An attribute has an id whatever its references. One that leads
-       back to 'x' has 'x' written from inside it, attributes and all,
-       before 'x' is known: what comes ahead of it is then met again. */
-    write_item(w, object, attribute);
+    /* A constant or attribute that leads back to 'x' can be reached
+       again before 'x' has its id. Give it an id of its own. */
+    write_item(w, object, stand_in);
   }
 
   if (!write_postorder_marker(w, x, true)) {
@@ -1063,7 +1112,7 @@ static void write_native(rws_writer* w, SEXP x)
      may make that up on the spot. Nothing but 'out.hooks' then holds what
      was found in it, which is given ids and borrowed from like anything
      else, so the writer holds 'out.hooks' for as long as that matters.
-     An attribute is held by the object. */
+     Attributes and constants are held by the object. */
   if (found_inside)
     rws_writer_keep(w, out.hooks);
 

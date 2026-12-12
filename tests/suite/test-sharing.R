@@ -590,8 +590,7 @@ test_that("an ALTREP vector with attributes is read as R's serialization writes 
   expect_true(is_altrep(out))
   expect_serialized_alike(out, named)
 
-  # and one under the name that the slots of an S4 object have a rule for,
-  # which is left to R's serialization
+  # and one under the name that the slots of an S4 object have a rule for
   data <- as.character(1:3)
   attr(data, ".Data") <- 1
   expect_true(is_altrep(data))
