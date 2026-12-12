@@ -439,6 +439,7 @@ typedef struct rws_writer {
   uint32_t n_strings;
 
   SEXP root_env;    /* written as RWS_ROOT_ENV; NULL when writing an object */
+  SEXP root_object; /* the object being written; NULL when writing a workspace */
 } rws_writer;
 
 void rws_writer_open_file(rws_writer* w, const char* path);

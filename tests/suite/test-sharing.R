@@ -616,6 +616,28 @@ test_that("closures made from one template share its body", {
   expect_identical(out[[2]](1), 2)
 })
 
+test_that("a cycle leads back to an object that looks unshared", {
+  # Without counts of references, everything may be shared.
+  skip_if(getRversion() < "4.0.0")
+
+  # What is written is a list that only a list in an environment inside it
+  # refers to. It is handed over without a variable, as a caller from C
+  # hands over an object that it protects: with the one reference.
+  for (bindings in 1:2) {
+    e <- new.env(parent = emptyenv())
+    e$s <- list(list(e))
+
+    # with a second reference to the list that leads back, or without
+    if (bindings == 2L)
+      e$t <- e$s
+    skip_if(.Call(rws:::r_rws_maybe_shared, e$s[[1]]))
+
+    out <- rws_unserialize(.Call(rws:::r_rws_serialize, e$s[[1]], FALSE))
+    expect_true(same_object(out[[1]]$s[[1]], out))
+    expect_identical(ls(out[[1]]), ls(e))
+  }
+})
+
 test_that("objects with identity are read once", {
   e <- new.env(parent = emptyenv())
   ptr <- .Call(rws:::r_rws_new_extptr, "tag", NULL)

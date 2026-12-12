@@ -1064,8 +1064,10 @@ static bool write_item(rws_writer* w, SEXP x, bool force_shared)
   }
 
   /* An object with at most one reference is reachable along one path
-     only, so it is written inline, and costs no table entry or id. */
-  bool shared = force_shared || always_shared(kind) || rws_maybe_shared(x);
+     only, so it is written inline, and costs no table entry or id. The
+     object that was asked for can be the exception: see
+     rws_write_object(). */
+  bool shared = force_shared || always_shared(kind) || rws_maybe_shared(x) || x == w->root_object;
   if (shared) {
     uint32_t id;
     if (rws_table_get(&w->table, x, &id)) {
@@ -1261,5 +1263,6 @@ void rws_write_object(rws_writer* w, SEXP object)
 {
   /* The caller's reference is not one R counts, so a cycle can lead back
      to the object even when it looks unshared. */
+  w->root_object = object;
   write_item(w, object, true);
 }
