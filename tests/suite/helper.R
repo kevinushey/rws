@@ -159,3 +159,31 @@ borrowed_size <- function(x) {
 shuffle_bytes <- function(bytes, width, unshuffle = FALSE, source_offset = 0L, dest_offset = 0L) {
   .Call(rws:::r_rws_shuffle, c(raw(source_offset), bytes), source_offset, dest_offset, width, unshuffle)
 }
+
+# What the library packs the integers of 'x' into. The bytes are written
+# 'dest_offset' bytes into what comes back, and as with shuffle_bytes() the
+# bytes before and after them are 0xa5 if nothing else was written.
+pack_integers <- function(x, dest_offset = 0L) {
+  .Call(rws:::r_rws_pack, x, dest_offset)
+}
+
+# What the library unpacks 'packed' into if those are the bytes that the
+# integers of 'like' pack into, when it reads them 'source_offset' bytes
+# into an allocation.
+unpack_integers <- function(packed, like, source_offset = 0L) {
+  .Call(rws:::r_rws_unpack, packed, like, source_offset)
+}
+
+# The bytes that whole numbers below 2^32 pack into at 'bits' bits each: the
+# bits of each number from its lowest, one number after another, in bytes
+# that fill from their lowest bit.
+packed_codes <- function(codes, bits) {
+  # intToBits() takes numbers below 2^31, so it is given each half of a
+  # number, and the sixteen bits of each make a column of 32 again
+  halves <- rbind(codes %% 65536, codes %/% 65536)
+  ones <- matrix(intToBits(halves) == 1, nrow = 32L)[1:16, , drop = FALSE]
+  dim(ones) <- c(32L, length(codes))
+
+  stream <- as.vector(ones[seq_len(bits), , drop = FALSE])
+  packBits(c(stream, logical(-length(stream) %% 8L)), "raw")
+}
