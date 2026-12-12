@@ -387,9 +387,10 @@ static bool packed_like_trial(const block_trial* trial, const encoding* found, s
  * it is, and is packed only if it looks like the block of the trial. If it
  * does not, what is found is the block as it is.
  *
- * What is found is the block itself or in the writer's work area, where it
- * stays until the next block is looked at. If it is packed, 'packing' says
- * how.
+ * 'packing' is the plan for packing the block, which the writer still
+ * holds the rest of, or NULL if the block cannot be packed. What is found
+ * is the block itself or in the writer's work area, where it stays until
+ * the next block is looked at.
  */
 static encoding encode_block(
   rws_writer* w,
@@ -397,7 +398,7 @@ static encoding encode_block(
   size_t n,
   unsigned width,
   block_trial* follow,
-  rws_packing* packing
+  const rws_packing* packing
 ) {
   /* Each candidate has room for the header in front of it, so that the
      two leave in one write. */
@@ -431,7 +432,7 @@ static encoding encode_block(
       consider(&best, &shuffled, n, NULL);
   }
 
-  if (is_element_width(width) && rws_pack_plan(data, n, width, packing, w->wholes)) {
+  if (packing != NULL) {
     encoding packed = { filtered, 0, RWS_CODEC_STORED, width == 4 ? RWS_FILTER_PACK4 : RWS_FILTER_PACK8 };
     packed.size = rws_packed_size(n / width, packing->bits);
 
@@ -505,17 +506,22 @@ static void write_block(rws_writer* w, const uint8_t* data, size_t n, unsigned w
     return;
   }
 
+  /* planned once, for a block that is looked at twice */
+  const rws_packing* plan = NULL;
+  if (is_element_width(width) && rws_pack_plan(data, n, width, &packing, w->wholes))
+    plan = &packing;
+
   block_trial* follow = NULL;
   if (trial != NULL && trial->packed && trial->age + 1 < RWS_TRIAL_INTERVAL)
     follow = trial;
 
-  encoding best = encode_block(w, data, n, width, follow, &packing);
-  size_t length = encode_block_header(header, n, &best, &packing);
+  encoding best = encode_block(w, data, n, width, follow, plan);
+  size_t length = encode_block_header(header, n, &best, plan);
 
   if (follow != NULL && !packed_like_trial(follow, &best, length + best.size)) {
     follow = NULL;
-    best = encode_block(w, data, n, width, follow, &packing);
-    length = encode_block_header(header, n, &best, &packing);
+    best = encode_block(w, data, n, width, follow, plan);
+    length = encode_block_header(header, n, &best, plan);
   }
 
   if (follow != NULL) {

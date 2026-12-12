@@ -437,6 +437,16 @@ test_that("blocks that pack as the one before them did are only packed", {
   expect_identical(payload_blocks(thirteen)$filter, "shuffle")
   expect_compressed_roundtrip(x)
 
+  # Doubles are no different. These fill eight bits, and the ones that
+  # follow are in order 64 at a time, which is not enough of an order to
+  # be told from none before they are packed.
+  first <- as.numeric(sample.int(256L, block / 2, replace = TRUE))
+  stretches <- as.numeric(apply(matrix(sample.int(256L, 3 * block / 2, replace = TRUE), 64), 2, sort))
+  x <- c(first, stretches)
+  expect_identical(payload_blocks_alone(x)$filter, rep(c("pack", "shuffle"), c(1, 3)))
+  expect_identical(payload_blocks(x)$filter, rep("pack", 4))
+  expect_compressed_roundtrip(x)
+
   # one vector is no trial for the next
   x <- list(sixteen, thirteen)
   expect_identical(payload_blocks(x)$filter, c("pack", "shuffle"))
