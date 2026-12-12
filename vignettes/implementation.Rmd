@@ -357,7 +357,7 @@ longer for matches usually saves little.
 
 ### Deciding how much to try
 
-`encode_block()` in `src/rws-io.c` starts with the cost of storing
+The writer in `src/rws-io.c` starts with the cost of storing
 the original bytes. It compares candidate sizes **including the
 block header**. Candidates for a numeric block include shuffled
 bytes compressed with Zstandard, packed bits, and packed bits
@@ -376,8 +376,14 @@ Trying every method on every block of a long column would repeat
 a lot of work. When packing wins, the writer can try just the
 packed forms on subsequent full blocks. It checks the bit width,
 compresses a 4 KiB sample of shuffled bytes and checks the packed
-result against the earlier block. It revisits the choice after at
-most seven such blocks, or sooner if those checks detect a change.
+result against the earlier block. When Zstandard wins without
+shuffling repeated doubles, the writer checks that the next block
+still has repeats and cannot be packed. It can skip shuffling the
+whole block if the compressed size stays small and a shuffled
+4 KiB sample drawn from all four quarters compresses to a similar
+size. The samples move within each quarter on successive blocks.
+The writer revisits either choice after at most seven such blocks,
+or sooner if those checks detect a change.
 Skipping a trial can lead to a larger block. Every method is lossless.
 
 The reader gets the chosen method from each block header. It can

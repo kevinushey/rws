@@ -467,11 +467,13 @@ typedef struct pack_loss {
  * What the last block of a payload that was tried every way came to. The
  * blocks of one vector are mostly alike. Where packing won, the blocks
  * that follow are only packed: compressing a block as it is takes longer
- * than packing it, and would mostly lose again.
+ * than packing it, and would mostly lose again. Where compressing repeated
+ * doubles without shuffling won, similar blocks can skip shuffling.
  */
 typedef struct block_trial {
   const uint8_t* data; /* the block, which is where it was */
   bool packed;         /* packing came out smallest */
+  bool plain;          /* repeated doubles compressed best without shuffling */
   unsigned codec;      /* what the packed elements were then given to */
   size_t packed_size;  /* of the packed elements, before that */
   size_t size;         /* of the block as it was written, header and all */
@@ -656,8 +658,7 @@ static bool may_lose_like_before(const pack_loss* lost, const uint8_t* data, siz
  * hashes, or for half the sample to repeat.
  *
  * Only the last value at each hash is kept, so a collision can hide
- * a repeat. A zero can count once too often. The whole block decides
- * which size is smaller.
+ * a repeat. A zero can count once too often.
  */
 static bool repeated_doubles(const uint8_t* data, size_t n)
 {
@@ -685,6 +686,38 @@ static bool repeated_doubles(const uint8_t* data, size_t n)
   return false;
 }
 
+/* The first few repeats can hide a change further into the block.
+   Sample a KiB from each quarter, keeping adjacent values together.
+   Move the samples on successive blocks so that the same change
+   between them does not go unnoticed all the way to the next trial. */
+static size_t probe_doubles(rws_writer* w, const uint8_t* data, unsigned age)
+{
+  uint8_t sample[RWS_PROBE_SIZE];
+  size_t part = RWS_PROBE_SIZE / 4;
+  size_t quarter = RWS_BLOCK_SIZE / 4;
+  size_t offset = age * ((quarter - part) / RWS_TRIAL_INTERVAL);
+  for (size_t i = 0; i < 4; i++)
+    memcpy(sample + i * part, data + i * quarter + offset, part);
+
+  return probe_block(w, sample, 8);
+}
+
+/* Require similar shuffled sizes in both directions. A lower one can
+   mean the values now share many bytes and a higher one that they no
+   longer repeat as often. */
+static bool plain_like_trial(rws_writer* w, block_trial* trial, const uint8_t* data, const encoding* plain)
+{
+  size_t size = block_size(RWS_BLOCK_SIZE, plain, NULL);
+  if (size >= RWS_BLOCK_SIZE || size > trial_limit(trial->size))
+    return false;
+
+  if (trial->probe == 0)
+    trial->probe = probe_doubles(w, trial->data, 0);
+
+  size_t probe = probe_doubles(w, data, trial->age);
+  return probe != 0 && probe <= trial_limit(trial->probe) && trial->probe <= trial_limit(probe);
+}
+
 /*
  * Find the smallest way of writing 'n' bytes, at most RWS_BLOCK_SIZE, as
  * one block:
@@ -704,26 +737,30 @@ static bool repeated_doubles(const uint8_t* data, size_t n)
  * it is, and is packed only if it looks like the block of the trial. If it
  * does not, what is found is the block as it is.
  *
- * 'lost' is what packing last came to on a block of the payload, for a
- * full block, or NULL. A block that shuffling has made smaller is not
+ * 'trial' holds what packing last came to on a full block and which
+ * planes compressed. A block that shuffling has made smaller is not
  * packed where may_lose_like_before() and a sample of it say that packing
  * would lose again, and one that is packed leaves what that came to.
  *
  * 'packing' is the plan for packing the block, which the writer still
- * holds the rest of, or NULL if the block cannot be packed. 'planes' is
- * for compress_planes(). What is found is the block itself or in the
- * writer's work area, where it stays until the next block is looked at.
+ * holds the rest of, or NULL if the block cannot be packed. 'plain' is
+ * the frame of repeated doubles, of size zero if there is none.
+ * What is found is the block itself or in the writer's work area,
+ * where it stays until the next block is looked at.
  */
 static encoding encode_block(
   rws_writer* w,
   const uint8_t* data,
   size_t n,
   unsigned width,
-  block_trial* follow,
-  pack_loss* lost,
+  block_trial* trial,
+  bool follow,
   const rws_packing* packing,
-  plane_trial* planes
+  const encoding* plain
 ) {
+  pack_loss* lost = trial != NULL ? &trial->lost : NULL;
+  plane_trial* planes = trial != NULL ? &trial->planes : NULL;
+
   /* Each candidate has room for the header in front of it, so that the
      two leave in one write. */
   size_t bound = rws_zstd_bound(RWS_BLOCK_SIZE);
@@ -734,11 +771,14 @@ static encoding encode_block(
   encoding best = { data, n, RWS_CODEC_STORED, RWS_FILTER_NONE };
   encoding shuffled = { compressed, 0, RWS_CODEC_ZSTD, RWS_FILTER_NONE };
 
-  if (follow == NULL) {
+  if (!follow) {
     const uint8_t* source = data;
     if (is_element_width(width)) {
-      rws_shuffle(data, filtered, n, width);
-      source = filtered;
+      /* When 'filtered' holds a plain frame there is no packing plan,
+         so the block-sized code buffer is free for shuffling. */
+      uint8_t* bytes = plain->size != 0 ? (uint8_t*) w->codes : filtered;
+      rws_shuffle(data, bytes, n, width);
+      source = bytes;
       shuffled.filter = width == 4 ? RWS_FILTER_SHUFFLE4 : RWS_FILTER_SHUFFLE8;
     }
 
@@ -757,13 +797,8 @@ static encoding encode_block(
     if (shuffled.size != 0)
       consider(&best, &shuffled, n, NULL);
 
-    /* Without a packing plan the space for compressed bits is free. */
-    if (width == 8 && packing == NULL && repeated_doubles(data, n)) {
-      encoding plain = { recompressed, 0, RWS_CODEC_ZSTD, RWS_FILTER_NONE };
-      plain.size = rws_zstd_compress(w->encoder, data, n, recompressed, bound);
-      if (plain.size != 0)
-        consider(&best, &plain, n, NULL);
-    }
+    if (plain->size != 0)
+      consider(&best, plain, n, NULL);
   }
 
   if (packing != NULL) {
@@ -776,10 +811,10 @@ static encoding encode_block(
        Nor is there anything to find out about a block that packing would
        not make smaller. */
     bool worthwhile = packed.size < n;
-    if (worthwhile && follow == NULL)
+    if (worthwhile && !follow)
       worthwhile = packed.size / 2 < best.size;
     else if (worthwhile)
-      worthwhile = packs_like_trial(w, follow, data, width, packed.size);
+      worthwhile = packs_like_trial(w, trial, data, width, packed.size);
 
     size_t probe = 0;
     if (worthwhile && lost != NULL && best.data == shuffled.data && may_lose_like_before(lost, data, shuffled.size)) {
@@ -826,7 +861,9 @@ static encoding encode_block(
  * all zero ahead of the first, or NULL for any other block. The blocks
  * stay where they are for as long as it is handed on. A block is
  * tried every way, and is then the trial for those after it, unless it
- * follows a trial that packing won. Such a block is only packed, and is
+ * follows a trial that packing or plain compression won. Repeated doubles
+ * that still do not pack can skip shuffling if plain_like_trial() agrees.
+ * A block following one that packed is only packed, and is
  * tried every way after all if it is not like the block of the trial,
  * going by packs_like_trial() before it is packed and by
  * packed_like_trial() after.
@@ -840,10 +877,8 @@ static encoding encode_block(
  * So the blocks that are tried every way are the first of a payload, those
  * that are not like the one before them, and one in RWS_TRIAL_INTERVAL of
  * the rest: a trial holds for the blocks right after it, and no further,
- * whatever they are. The last of these are for blocks that pass for the
- * block of the trial, while compressing them as they are has come to do
- * better than packing. Until one of them is tried, such blocks are written
- * larger than they need be.
+ * whatever they are. A change between the samples can leave blocks
+ * larger than they need be until the next trial.
  *
  * 'stable' says that the block stays where it is until the writer commits,
  * as rws_put_payload() requires of its data. A writer to memory borrows
@@ -883,26 +918,32 @@ static void write_block(
   if (is_element_width(width) && rws_pack_plan(data, n, width, &packing, w->wholes))
     plan = &packing;
 
-  block_trial* follow = NULL;
-  if (trial != NULL && trial->packed && trial->age + 1 < RWS_TRIAL_INTERVAL)
-    follow = trial;
+  bool recent = trial != NULL && trial->age + 1 < RWS_TRIAL_INTERVAL;
+  bool follow = recent && trial->packed && plan != NULL;
 
-  pack_loss* lost = trial != NULL ? &trial->lost : NULL;
-  plane_trial* planes = trial != NULL ? &trial->planes : NULL;
-  encoding best = encode_block(w, data, n, width, follow, lost, plan, planes);
+  /* Keep this candidate for the full comparison if the trial fails.
+     Only a frame smaller than the input can win. */
+  uint8_t* buffer = w->work + BLOCK_HEADER_MAX;
+  encoding plain = { buffer, 0, RWS_CODEC_ZSTD, RWS_FILTER_NONE };
+  if (width == 8 && plan == NULL && repeated_doubles(data, n))
+    plain.size = rws_zstd_compress(w->encoder, data, n, buffer, n);
+
+  bool use_plain = plain.size != 0 && recent && trial->plain && plain_like_trial(w, trial, data, &plain);
+  encoding best = use_plain ? plain : encode_block(w, data, n, width, trial, follow, plan, &plain);
   size_t length = encode_block_header(header, n, &best, plan);
 
-  if (follow != NULL && !packed_like_trial(follow, &best, length + best.size)) {
-    follow = NULL;
-    best = encode_block(w, data, n, width, follow, lost, plan, planes);
+  if (follow && !packed_like_trial(trial, &best, length + best.size)) {
+    follow = false;
+    best = encode_block(w, data, n, width, trial, follow, plan, &plain);
     length = encode_block_header(header, n, &best, plan);
   }
 
-  if (follow != NULL) {
+  if (use_plain || follow) {
     trial->age++;
   } else if (trial != NULL) {
     trial->data = data;
     trial->packed = is_pack_filter(best.filter);
+    trial->plain = plain.size != 0 && best.data == plain.data;
     trial->codec = best.codec;
     trial->packed_size = trial->packed ? rws_packed_size(n / width, packing.bits) : 0;
     trial->size = length + best.size;
