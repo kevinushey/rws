@@ -506,6 +506,8 @@ void rws_native_encoding(char* name, size_t size);
 
 /* ---- reader ---- */
 
+struct rws_open_list;
+
 typedef struct rws_reader {
   const uint8_t* cur;
   const uint8_t* end;
@@ -542,11 +544,14 @@ typedef struct rws_reader {
   SEXP strings;
   const SEXP* string_ptr; /* the elements of 'strings'; see rws_reader_set_strings() */
   SEXP roots;       /* the objects that are being read; see keep() */
-  SEXP copies;      /* NULL until needed; see share_data() */
+  SEXP copies;      /* NULL until needed; see unfinished_list() */
   R_xlen_t n_objects;
   R_xlen_t n_strings;
   R_xlen_t n_roots;
   R_xlen_t n_copies;
+
+  /* The lists that are being read, the innermost first; see read_list(). */
+  struct rws_open_list* open_lists;
 
   SEXP root_env;    /* RWS_ROOT_ENV resolves to this; NULL when reading an object */
 

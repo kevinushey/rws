@@ -384,16 +384,16 @@ static SEXP read_character(rws_reader* r, uint8_t tag)
 
 /* ---- lists that are shared before they are read ---- */
 
-/* Whether 'x' is among the objects kept, other than the last 'kept' of them. */
-static bool is_being_read(const rws_reader* r, SEXP x, int kept)
-{
-  for (R_xlen_t i = r->n_roots - kept; i-- > 0;) {
-    if (VECTOR_ELT(r->roots, i) == x)
-      return true;
-  }
-
-  return false;
-}
+/*
+ * A list that read_list() is reading: its elements, or its attributes.
+ * These are not all the lists that a reader keeps, which also holds on to
+ * ones that are read, for as long as what they belong to is being read.
+ */
+typedef struct rws_open_list {
+  SEXP list;
+  R_xlen_t first_copy; /* 'n_copies' when the list was begun */
+  struct rws_open_list* outer;
+} rws_open_list;
 
 /*
  * A vector can be made from a list whose elements are still being read. A
@@ -405,21 +405,23 @@ static bool is_being_read(const rws_reader* r, SEXP x, int kept)
  *
  * This is the list that a copy of 'data' has to wait for, or NULL: 'data'
  * if it is being read, or the list that 'data' is waiting for itself.
- * 'kept' is 1 if the caller keeps 'data', as the last of what is kept.
  */
-static SEXP unfinished_list(const rws_reader* r, SEXP data, int kept)
+static SEXP unfinished_list(const rws_reader* r, SEXP data)
 {
   if (TYPEOF(data) != VECSXP)
     return NULL;
 
-  /* First: a copy that waits is kept as well, while its attributes are
-     read, and nothing completes a copy that waits for a copy. */
+  for (const rws_open_list* open = r->open_lists; open != NULL; open = open->outer) {
+    if (open->list == data)
+      return data;
+  }
+
   for (R_xlen_t i = 0; i < r->n_copies; i += 2) {
     if (VECTOR_ELT(r->copies, i + 1) == data)
       return VECTOR_ELT(r->copies, i);
   }
 
-  return is_being_read(r, data, kept) ? data : NULL;
+  return NULL;
 }
 
 /*
@@ -448,12 +450,21 @@ static void wait_for_list(rws_reader* r, SEXP list, SEXP copy)
   SET_VECTOR_ELT(r->copies, r->n_copies++, copy);
 }
 
-/* Give the copies that wait for 'list' its elements; see unfinished_list(). */
-static RWS_NOINLINE void complete_copies(rws_reader* r, SEXP list)
+/*
+ * Give the copies that wait for 'list' its elements; see unfinished_list().
+ *
+ * A copy waits for a list that is being read, so each of them was noted
+ * after 'first', which is how many pairs there were when 'list' was begun.
+ * The pairs before it are not gone through: they wait for lists around
+ * this one. Nor does a pair that is taken out leave one of those behind
+ * 'first': the lists inside this one were done before it, and the pair
+ * that fills a gap comes from the end.
+ */
+static RWS_NOINLINE void complete_copies(rws_reader* r, SEXP list, R_xlen_t first)
 {
   R_xlen_t n = XLENGTH(list);
 
-  for (R_xlen_t i = 0; i < r->n_copies;) {
+  for (R_xlen_t i = first; i < r->n_copies;) {
     if (VECTOR_ELT(r->copies, i) != list) {
       i += 2;
       continue;
@@ -482,15 +493,19 @@ static SEXP read_list(rws_reader* r, uint8_t tag, SEXPTYPE type)
   keep(r, x);
   begin(r, x, tag);
 
+  rws_open_list open = { x, r->n_copies, r->open_lists };
+  r->open_lists = &open;
+
   for (R_xlen_t i = 0; i < n; i++)
     SET_VECTOR_ELT(x, i, read_item(r));
 
   finish(r, x, tag);
 
   /* not before the attributes, which can lead to another copy */
-  if (RWS_UNLIKELY(r->n_copies > 0))
-    complete_copies(r, x);
+  if (RWS_UNLIKELY(r->n_copies > open.first_copy))
+    complete_copies(r, x, open.first_copy);
 
+  r->open_lists = open.outer;
   release(r, 1);
   return x;
 }
@@ -974,7 +989,7 @@ static RWS_NOINLINE SEXP read_wrapper(rws_reader* r, uint8_t tag)
   SEXP x;
   if (!read_postorder_marker(r, tag, &x)) {
     x = rws_wrap(wrapped);
-    SEXP list = ALTREP(x) ? NULL : unfinished_list(r, wrapped, 1);
+    SEXP list = ALTREP(x) ? NULL : unfinished_list(r, wrapped);
     keep(r, x);
     begin(r, x, tag);
     if (list != NULL)
@@ -1028,7 +1043,7 @@ static RWS_NOINLINE SEXP read_same_data(rws_reader* r, uint8_t tag, bool copy)
   }
 
   /* a wrapper has the elements of a list as they come */
-  SEXP list = ALTREP(x) ? NULL : unfinished_list(r, data, 0);
+  SEXP list = ALTREP(x) ? NULL : unfinished_list(r, data);
   keep(r, x);
   begin(r, x, tag);
   if (list != NULL)
@@ -1306,6 +1321,8 @@ void rws_read_end(rws_reader* r)
   /* see register_object() for why the references are dropped */
   for (R_xlen_t i = 0; i < r->n_objects; i++)
     SET_VECTOR_ELT(r->objects, i, R_NilValue);
-  for (R_xlen_t i = 0; i < r->n_copies; i++)
-    SET_VECTOR_ELT(r->copies, i, R_NilValue);
+
+  /* a copy waits for a list that is being read, and none is by now */
+  if (r->n_copies != 0)
+    Rf_error("rws: internal error: a copy was left without its elements");
 }

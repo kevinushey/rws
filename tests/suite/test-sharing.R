@@ -514,6 +514,39 @@ test_that("a list is shared before it is all read, with any version of R", {
     expect_identical(attr(copy, "env")$w[[3]], 3)
   }
 
+  # list(1, e, list(5), 3), where e$a is a wrapper around the list, and e$b
+  # is list(2, <a copy of the list>): one vector that waits is made inside
+  # a list that is done before the outer one, and a list is read while
+  # both wait
+  bytes <- c(
+    header,
+    as.raw(c(0x91, 0x04)),                       # shared list of 4: object 0
+    real(1),
+    as.raw(c(0x95, 0x05, 0x00, 0x00, 0x02)),     # an environment as above, with two bindings
+    as.raw(c(0x00, 0x89, 0x0a)), charToRaw("a"),
+    as.raw(c(0x3b, 0x00)), note,                 # the data of object 0, and attributes
+    as.raw(c(0x00, 0x89, 0x0a)), charToRaw("b"),
+    as.raw(c(0x11, 0x02)), real(2),              # a list of 2
+    as.raw(c(0x1d, 0x00)),                       # a copy of the data of object 0
+    as.raw(c(0x11, 0x01)), real(5),              # a list of 1
+    real(3),
+    end
+  )
+
+  out <- rws_unserialize(bytes)
+  inner <- out[[2]]$a
+  copy <- out[[2]]$b[[2]]
+  if (is_altrep(inner))
+    expect_true(same_object(altrep_data1(inner), out))
+  expect_false(is_altrep(copy))
+  for (x in list(inner, copy)) {
+    expect_identical(length(x), 4L)
+    for (i in 1:4)
+      expect_true(same_object(x[[i]], out[[i]]))
+  }
+  expect_identical(out[c(1, 3, 4)], list(1, list(5), 3))
+  expect_identical(out[[2]]$b[[1]], 2)
+
   # structure(list(1, 3), original = <the list without the attribute>)
   bytes <- c(
     header,
