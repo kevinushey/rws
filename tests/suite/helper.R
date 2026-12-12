@@ -239,6 +239,19 @@ c_setlocale <- function(name) {
   .Call(rws:::r_rws_c_setlocale, name)
 }
 
+# Whether the locale that c_setlocale() sets is the one that R reads, shown
+# by going to the locale 'other' and back. It is not where the package and
+# R are linked against different C libraries, each with a locale of its own:
+# on Windows, a package built with a toolchain for R 4.2 or later (UCRT),
+# under an R before that (msvcrt).
+c_locale_is_r_locale <- function(other) {
+  initial <- Sys.getlocale("LC_CTYPE")
+  reached <- c_setlocale(other) && !identical(Sys.getlocale("LC_CTYPE"), initial)
+  c_setlocale(initial)
+
+  reached
+}
+
 # Have R look at the locale again, which every call of Sys.setlocale() does
 # whatever it sets.
 r_checks_locale <- function() {
