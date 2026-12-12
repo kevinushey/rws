@@ -6,32 +6,36 @@
  * and over the parts that are not in its API at all.
  *
  * The library is built once and runs under any of those versions, so
- * nothing here may depend on the version of R whose headers it was built
- * with. An entry point of R is called directly only if it is in R's API
- * and every one of those versions exports it. The others are looked up by
- * name in the running R when rws_init() is called, which then chooses how
- * each thing that differs between versions is done: with the documented
- * entry point where the running R has one, and otherwise with the
- * accessors that older versions rely on (ATTRIB, ENCLOS, FORMALS, ...) and
- * newer ones no longer export. What it chose is in 'rws_r', and how it
- * chooses is in rws-compat.c.
+ * nothing here may depend on the version of R that it was built for: it
+ * is built without R's headers, and with declarations of its own for what
+ * every one of those versions has. See rws-r.h.
+ *
+ * No entry point of R is linked against. All are looked up by name in the
+ * running R when the library is initialized, and called through 'rws_r'.
+ * Those of rws-r.h are in R's API and in every one of those versions, and
+ * are called by R's names for them. For the others, initializing chooses
+ * how each thing that differs between versions is done: with the
+ * documented entry point where the running R has one, and otherwise with
+ * the accessors that older versions rely on (ATTRIB, ENCLOS, FORMALS, ...)
+ * and newer ones no longer export. How it chooses is in rws-compat.c.
  *
  * What R's own serialization keeps and its API cannot reach is reached
  * through R's internals: see "R internals" below. A version of R that
- * takes one of those away makes rws_init() fail, with an error that names
- * what is missing, rather than keeping the program that uses this library
- * from starting.
+ * takes one of those away makes initializing fail, with an error that
+ * names what is missing, rather than keeping the program that uses this
+ * library from starting.
  *
  * R's headers define some of R's entry points as macros, and not the same
- * ones in every version (MAYBE_SHARED, for one). An entry point that is
- * looked up is therefore never referred to by R's name for it, only by
- * the name of its place in 'rws_r'.
+ * ones in every version (MAYBE_SHARED, for one). The glue of the R package
+ * includes this file after R's headers, so an entry point that is not in
+ * rws-r.h is never referred to by R's name for it, only by the name of
+ * its place in 'rws_r'.
  */
 
 #include <stdbool.h>
 #include <stdint.h>
 
-#include <Rinternals.h>
+#include "rws-r.h"
 
 /* As R_Version() of Rversion.h, which is left out so that the version of
    the headers is not mistaken for the version of R that is running. */
@@ -66,13 +70,17 @@ typedef struct rws_varloc {
 } rws_varloc;
 
 /*
- * What rws_init() found out about the running R. Each function is either
+ * What initializing found out about the running R. Each function is either
  * R's entry point of that name or a stand-in for it from rws-compat.c,
- * and none is NULL once rws_init() has returned.
+ * and none is NULL once the library is initialized.
  */
 typedef struct rws_runtime {
-  /* RWS_R_VERSION() of the running R, and zero until rws_init() returns */
+  /* RWS_R_VERSION() of the running R, and zero until the library is initialized */
   int version;
+
+  /* what every version has: see rws-r.h */
+  RWS_R_FUNCTIONS(RWS_R_FUNCTION_MEMBER)
+  RWS_R_VARIABLES(RWS_R_VARIABLE_MEMBER)
 
   /* R 4.0 and later; see rws_maybe_shared() */
   bool counts_references;
@@ -117,13 +125,28 @@ typedef struct rws_runtime {
   void (*describe_binding)(SEXP sym, SEXP env, rws_binding* binding);
 } rws_runtime;
 
-extern rws_runtime rws_r;
+/*
+ * Nearly every call into R reads this, so it is kept out of the symbols
+ * that a shared library exports: a reference to one of those goes through
+ * a table of the linker's, for the sake of a program that defines the
+ * symbol itself.
+ */
+#if defined(__GNUC__) && !defined(_WIN32)
+# define RWS_HIDDEN __attribute__((visibility("hidden")))
+#else
+# define RWS_HIDDEN
+#endif
+
+RWS_HIDDEN extern rws_runtime rws_r;
+
+/* Signal the R error of a library that is not initialized; see rws-compat.c. */
+RWS_NORETURN void rws_not_initialized(void);
 
 /* Called by every entry point of the library, before anything uses 'rws_r'. */
 static inline void rws_require_init(void)
 {
   if (rws_r.version == 0)
-    Rf_error("rws: rws_init() has not been called, or it failed");
+    rws_not_initialized();
 }
 
 /* ---- R internals ---- */

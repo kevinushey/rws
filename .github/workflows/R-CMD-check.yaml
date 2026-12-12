@@ -107,3 +107,34 @@ jobs:
         run: |
           oldest=$(ls -d /opt/R/3.6*/lib/R)
           "$oldest/bin/Rscript" tools/cross-version.R /opt/R/*/lib/R
+
+  # The crate builds the library without R, and its test program is not
+  # linked against R: it loads R's library while it runs, as a program
+  # does that chooses which R to run. On Windows, this is also the one
+  # place where the library is built with Microsoft's compiler.
+  cargo:
+    runs-on: ${{ matrix.os }}
+
+    name: cargo (${{ matrix.os }})
+
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+
+    steps:
+      - uses: actions/checkout@v6
+
+      # ahead of setting R up, as nothing here is to need it; without
+      # R_HOME the test program does no more than link
+      - name: Build the crate and link its test program
+        run: cargo test
+
+      - uses: r-lib/actions/setup-r@v2
+        if: runner.os != 'Windows'
+
+      # through R's front-end, which sets R_HOME and the paths that R
+      # finds its own libraries by; the test program starts R on Unix only
+      - name: Run the test program under R
+        if: runner.os != 'Windows'
+        run: R CMD cargo test --test embed
