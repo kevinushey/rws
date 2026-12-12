@@ -382,6 +382,95 @@ static SEXP read_character(rws_reader* r, uint8_t tag)
   return x;
 }
 
+/* ---- lists that are shared before they are read ---- */
+
+/* Whether 'x' is among the objects kept, other than the last 'kept' of them. */
+static bool is_being_read(const rws_reader* r, SEXP x, int kept)
+{
+  for (R_xlen_t i = r->n_roots - kept; i-- > 0;) {
+    if (VECTOR_ELT(r->roots, i) == x)
+      return true;
+  }
+
+  return false;
+}
+
+/*
+ * A vector with the contents of 'data', sharing its data where R is
+ * willing; see rws_wrap(). 'data' must be held by something, and 'kept' is
+ * 1 if that is the caller's keep() of it, which is then its last.
+ *
+ * 'data' can be a list whose elements are still being read. A wrapper
+ * around it has them as they come. Where R has no wrappers for lists the
+ * vector is a copy, of the elements read so far: the list and the copy are
+ * put in 'copies', one after the other, and the copy is given the elements
+ * when the list has them all. A copy of such a copy waits for the same
+ * list.
+ */
+static SEXP share_data(rws_reader* r, SEXP data, int kept)
+{
+  SEXP x = rws_wrap(data);
+  if (TYPEOF(data) != VECSXP || ALTREP(x))
+    return x;
+
+  SEXP list = is_being_read(r, data, kept) ? data : NULL;
+  for (R_xlen_t i = 0; list == NULL && i < r->n_copies; i += 2) {
+    if (VECTOR_ELT(r->copies, i + 1) == data)
+      list = VECTOR_ELT(r->copies, i);
+  }
+  if (list == NULL)
+    return x;
+
+  PROTECT(x);
+  R_xlen_t capacity = r->copies != NULL ? XLENGTH(r->copies) : 0;
+  if (r->n_copies == capacity) {
+    SEXP copies = PROTECT(Rf_allocVector(VECSXP, capacity > 0 ? capacity * 2 : 8));
+    for (R_xlen_t i = 0; i < capacity; i++) {
+      SET_VECTOR_ELT(copies, i, VECTOR_ELT(r->copies, i));
+
+      /* see register_object() for why the old list lets go */
+      SET_VECTOR_ELT(r->copies, i, R_NilValue);
+    }
+
+    SET_VECTOR_ELT(r->tables, 3, copies);
+    r->copies = copies;
+    UNPROTECT(1);
+  }
+
+  SET_VECTOR_ELT(r->copies, r->n_copies++, list);
+  SET_VECTOR_ELT(r->copies, r->n_copies++, x);
+  UNPROTECT(1);
+
+  return x;
+}
+
+/* Give the copies that wait for 'list' its elements; see share_data(). */
+static RWS_NOINLINE void complete_copies(rws_reader* r, SEXP list)
+{
+  R_xlen_t n = XLENGTH(list);
+
+  for (R_xlen_t i = 0; i < r->n_copies;) {
+    if (VECTOR_ELT(r->copies, i) != list) {
+      i += 2;
+      continue;
+    }
+
+    SEXP copy = VECTOR_ELT(r->copies, i + 1);
+    for (R_xlen_t j = 0; j < n; j++) {
+      SEXP element = VECTOR_ELT(list, j);
+      rws_mark_shared(element);
+      SET_VECTOR_ELT(copy, j, element);
+    }
+
+    /* the last pair takes the place of this one */
+    r->n_copies -= 2;
+    SET_VECTOR_ELT(r->copies, i, VECTOR_ELT(r->copies, r->n_copies));
+    SET_VECTOR_ELT(r->copies, i + 1, VECTOR_ELT(r->copies, r->n_copies + 1));
+    SET_VECTOR_ELT(r->copies, r->n_copies, R_NilValue);
+    SET_VECTOR_ELT(r->copies, r->n_copies + 1, R_NilValue);
+  }
+}
+
 static SEXP read_list(rws_reader* r, uint8_t tag, SEXPTYPE type)
 {
   R_xlen_t n = rws_get_count(r, 1);
@@ -393,6 +482,11 @@ static SEXP read_list(rws_reader* r, uint8_t tag, SEXPTYPE type)
     SET_VECTOR_ELT(x, i, read_item(r));
 
   finish(r, x, tag);
+
+  /* not before the attributes, which can lead to another copy */
+  if (RWS_UNLIKELY(r->n_copies > 0))
+    complete_copies(r, x);
+
   release(r, 1);
   return x;
 }
@@ -875,7 +969,7 @@ static RWS_NOINLINE SEXP read_wrapper(rws_reader* r, uint8_t tag)
 
   SEXP x;
   if (!read_postorder_marker(r, tag, &x)) {
-    x = rws_wrap(wrapped);
+    x = share_data(r, wrapped, 1);
     keep(r, x);
     begin(r, x, tag);
 
@@ -896,8 +990,11 @@ static RWS_NOINLINE SEXP read_wrapper(rws_reader* r, uint8_t tag)
   return x;
 }
 
-/* A vector that shares the data of one read earlier; see RWS_SAME_DATA. */
-static RWS_NOINLINE SEXP read_same_data(rws_reader* r, uint8_t tag)
+/*
+ * A vector that shares the data of one read earlier, or has a copy of it
+ * if 'copy'; see RWS_SAME_DATA.
+ */
+static RWS_NOINLINE SEXP read_same_data(rws_reader* r, uint8_t tag, bool copy)
 {
   SEXP data = read_ref(r);
   switch (TYPEOF(data)) {
@@ -913,7 +1010,17 @@ static RWS_NOINLINE SEXP read_same_data(rws_reader* r, uint8_t tag)
     rws_corrupt("invalid shared data");
   }
 
-  SEXP x = rws_wrap(data);
+  SEXP x;
+  if (copy) {
+    /* what the object has of attributes by now is not the vector's */
+    x = PROTECT(Rf_shallow_duplicate(data));
+    rws_clear_attributes(x);
+    UNPROTECT(1);
+  } else {
+    /* the table of objects holds 'data' */
+    x = share_data(r, data, 0);
+  }
+
   keep(r, x);
   begin(r, x, tag);
   finish(r, x, tag);
@@ -1094,7 +1201,9 @@ static SEXP read_item(rws_reader* r)
   case RWS_WRAP:
     return read_wrapper(r, tag);
   case RWS_SAME_DATA:
-    return read_same_data(r, tag);
+    return read_same_data(r, tag, false);
+  case RWS_COPY_DATA:
+    return read_same_data(r, tag, true);
   case RWS_NATIVE:
     return read_native(r);
   default:
@@ -1186,4 +1295,6 @@ void rws_read_end(rws_reader* r)
   /* see register_object() for why the references are dropped */
   for (R_xlen_t i = 0; i < r->n_objects; i++)
     SET_VECTOR_ELT(r->objects, i, R_NilValue);
+  for (R_xlen_t i = 0; i < r->n_copies; i++)
+    SET_VECTOR_ELT(r->copies, i, R_NilValue);
 }

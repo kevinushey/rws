@@ -9,7 +9,7 @@
  */
 #define RWS_PREFETCH_AHEAD 8
 
-static void write_item(rws_writer* w, SEXP x, bool force_shared);
+static bool write_item(rws_writer* w, SEXP x, bool force_shared);
 static void write_code(rws_writer* w, SEXP code);
 
 /* ---- ids ---- */
@@ -217,6 +217,29 @@ static void write_character(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
     write_attributes(w, x);
 }
 
+/*
+ * A wrapper that is being written as the list inside it. That list can be
+ * reached before the wrapper is done, and is then written as sharing the
+ * wrapper's data, or as a copy of it once the wrapper is down to its
+ * attributes; see write_item().
+ */
+typedef struct rws_lender {
+  SEXP list;
+  uint32_t id;   /* of the wrapper */
+  bool complete; /* all the elements are written */
+  struct rws_lender* next;
+} rws_lender;
+
+static const rws_lender* find_lender(const rws_writer* w, SEXP list)
+{
+  for (const rws_lender* lender = w->lenders; lender != NULL; lender = lender->next) {
+    if (lender->list == list)
+      return lender;
+  }
+
+  return NULL;
+}
+
 /* 'elements' as for write_atomic() */
 static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
 {
@@ -224,13 +247,14 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
   if (tag & RWS_FLAG_SHARED)
     register_object(w, x);
 
-  /* A list with more than one reference may be the list inside a wrapper.
-     Where one of the two is reached from inside the other, both are gone
-     through: see write_item(). The elements then have to be found again,
-     and their own reference counts do not say that they will be. Nor do
-     the wrapper's: one reference to it is enough, if the list inside it
-     has another. */
-  bool has_ids = rws_maybe_shared(x) || (elements != x && rws_maybe_shared(elements));
+  rws_lender lender = { elements, w->n_objects - 1, false, w->lenders };
+  bool lends = elements != x && (tag & RWS_FLAG_SHARED);
+  if (lends)
+    w->lenders = &lender;
+
+  /* The elements of a list are mostly of a kind: where one was looked
+     up, the ones after it probably are too. */
+  bool looked_up = false;
 
   R_xlen_t n = XLENGTH(elements);
   rws_put_varint(w, (uint64_t) n);
@@ -241,7 +265,7 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
   for (R_xlen_t i = 0; i < n; i++) {
     if (i + RWS_PREFETCH_AHEAD < n) {
       SEXP ahead = items[i + RWS_PREFETCH_AHEAD];
-      if (has_ids)
+      if (looked_up)
         RWS_PREFETCH(rws_table_first_slot(&w->table, ahead));
 
       /* Not into the first-level cache: writing the elements in between
@@ -250,11 +274,15 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
       RWS_PREFETCH_L2(ahead);
     }
 
-    write_item(w, items[i], has_ids);
+    looked_up = write_item(w, items[i], false);
   }
 
+  lender.complete = true;
   if (tag & RWS_FLAG_ATTR)
     write_attributes(w, x);
+
+  if (lends)
+    w->lenders = lender.next;
 }
 
 /* ---- pairlists ---- */
@@ -983,25 +1011,26 @@ static bool always_shared(uint8_t kind)
   }
 }
 
-static void write_item(rws_writer* w, SEXP x, bool force_shared)
+/* Returns whether 'x' was looked up among the objects that have ids. */
+static bool write_item(rws_writer* w, SEXP x, bool force_shared)
 {
   switch (TYPEOF(x)) {
   case NILSXP:
     rws_put_u8(w, RWS_NULL);
-    return;
+    return false;
   case CHARSXP:
     rws_put_u8(w, RWS_CHAR);
     write_string(w, x);
-    return;
+    return true;
   case SYMSXP:
     if (x == R_MissingArg) {
       rws_put_u8(w, RWS_MISSING_ARG);
-      return;
+      return false;
     }
     break;
   case ENVSXP:
     if (write_special_env(w, x))
-      return;
+      return false;
     break;
   default:
     break;
@@ -1027,7 +1056,7 @@ static void write_item(rws_writer* w, SEXP x, bool force_shared)
     if (rws_table_get(&w->table, x, &id)) {
       rws_put_u8(w, RWS_REF);
       rws_put_varint(w, id);
-      return;
+      return true;
     }
   }
 
@@ -1037,20 +1066,31 @@ static void write_item(rws_writer* w, SEXP x, bool force_shared)
      if it is reached itself. */
   uint32_t data_id;
   bool same_data = false;
+  bool copy_data = false;
   bool shares_data = wrapped != NULL && rws_maybe_shared(wrapped);
   if (shares_data) {
-    /* A list has to be all written first, which is when it is put with
-       the data that is written. A reader whose R has no wrappers for
-       lists copies the list, and would have the elements read so far. */
-    same_data = (kind != RWS_LIST && rws_table_get(&w->table, wrapped, &data_id))
+    /* The vector inside may be a list that is not all written yet. A
+       reader makes do with that; see read_same_data(). */
+    same_data = rws_table_get(&w->table, wrapped, &data_id)
       || rws_table_get(&w->data_written, wrapped, &data_id);
   } else if (shared && w->data_written.count > 0 && is_wrapped_kind(kind)) {
     same_data = rws_table_get(&w->data_written, x, &data_id);
   }
 
+  /* The elements of a list can lead to it, or to another wrapper around
+     it, while a wrapper around it is being written. */
+  if (!same_data && w->lenders != NULL && kind == RWS_LIST && (shares_data || shared)) {
+    const rws_lender* lender = find_lender(w, shares_data ? wrapped : x);
+    if (lender != NULL) {
+      same_data = true;
+      copy_data = lender->complete;
+      data_id = lender->id;
+    }
+  }
+
   uint8_t tag = kind;
   if (same_data)
-    tag = RWS_SAME_DATA;
+    tag = copy_data ? RWS_COPY_DATA : RWS_SAME_DATA;
 
   /* the vector inside may be reached later */
   bool lend_data = shares_data && !same_data;
@@ -1073,7 +1113,7 @@ static void write_item(rws_writer* w, SEXP x, bool force_shared)
       register_object(w, x);
     if (tag & RWS_FLAG_ATTR)
       write_attributes(w, x);
-    return;
+    return shared;
   }
 
   SEXP elements = wrapped != NULL ? wrapped : x;
@@ -1152,13 +1192,9 @@ static void write_item(rws_writer* w, SEXP x, bool force_shared)
      attributes can lead to the vector inside, which would then be read
      as a wrapper around the vector it is an attribute of. R makes no
      such loop, and its .Internal(inspect()) does not come back from
-     one. That vector is written whole instead. */
+     one. That vector is written whole instead, or as a copy of the
+     wrapper's data if it is a list: see rws_lender. */
   SEXP written = lend_data ? wrapped : NULL;
-
-  /* a list that is all written is there for a wrapper around it */
-  if (kind == RWS_LIST && wrapped == NULL && shared)
-    written = x;
-
   if (written != NULL) {
     uint32_t id;
     if (!rws_table_get(&w->table, x, &id))
@@ -1167,6 +1203,8 @@ static void write_item(rws_writer* w, SEXP x, bool force_shared)
     bool inserted;
     *rws_table_insert(&w->data_written, written, &inserted) = id;
   }
+
+  return shared;
 }
 
 /* ---- entry points ---- */
