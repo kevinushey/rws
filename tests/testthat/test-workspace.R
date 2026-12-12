@@ -12,10 +12,112 @@ test_that("a workspace round-trips through a file", {
 
   target <- new.env(parent = globalenv())
   names <- rws_load(file, target)
-  expect_setequal(names, c("x", "y", ".hidden", "f"))
+  expect_identical(names, ls(workspace, all.names = TRUE))
   expect_identical(target$x, workspace$x)
   expect_identical(target$.hidden, "a")
   expect_true(same_object(target$x, target$y))
+})
+
+test_that("compiled code that refers to the global environment goes where that is loaded", {
+  # all of the global environment is saved
+  skip_if_not(length(setdiff(ls(globalenv(), all.names = TRUE), ".Random.seed")) == 0L)
+  on.exit(rm(list = c("value", "outer", "plain", "code", "nested"), envir = globalenv()))
+
+  # a function that is in the code of another, and not there by name
+  assign("value", "saved", globalenv())
+  inner <- global_fn(function() value)
+  outer <- compiler::cmpfun(as.function(list(as.call(list(inner))), envir = globalenv()))
+  plain <- compiler::cmpfun(global_fn(function() value))
+  expect_true(is_compiled(outer))
+  assign("outer", outer, globalenv())
+  assign("plain", plain, globalenv())
+
+  # compiled code that is a value
+  assign("code", compiler::compile(as.call(list(inner))), globalenv())
+
+  # A function with an attribute that has two paths to what is under it,
+  # and that 25 times over. R's compiler goes along every path, which is
+  # why there are no more, and the time it takes is the measure of what
+  # going along them all costs on this machine.
+  shared <- list(1)
+  for (i in 1:25)
+    shared <- list(shared, shared)
+  heavy <- structure(inner, shared = shared)
+  compiling <- system.time(
+    nested <- compiler::cmpfun(as.function(list(as.call(list(heavy))), envir = globalenv()))
+  )[["elapsed"]]
+  assign("nested", nested, globalenv())
+
+  file <- tempfile(fileext = ".rws")
+  on.exit(unlink(file), add = TRUE)
+  rws_save(file, globalenv())
+
+  # The best of three, so that a machine that is busy for a moment does
+  # not fail this, and never less than was allowed when the limit was fixed.
+  saving <- min(replicate(3, system.time(rws_save(file, globalenv()))[["elapsed"]]))
+  expect_lt(saving, max(compiling / 4, 0.2))
+
+  target <- new.env(parent = globalenv())
+  rws_load(file, target)
+  assign("value", "loaded", target)
+  expect_identical(target$outer(), "loaded")
+  expect_identical(target$plain(), "loaded")
+  expect_identical(environment(body(target$outer)[[1]]), target)
+
+  # code that has only names in it is still compiled
+  expect_true(is_compiled(target$plain))
+
+  # and so is code that is a value, which goes on referring to the
+  # global environment
+  expect_identical(typeof(target$code), "bytecode")
+  expect_identical(eval(target$code), "saved")
+  utils::capture.output({
+    loaded <- compiler::disassemble(target$code)
+    saved <- compiler::disassemble(get("code", globalenv()))
+  })
+  expect_identical(loaded, saved)
+
+  expect_identical(target$nested(), "loaded")
+})
+
+test_that("arguments that are not evaluated are evaluated where they are loaded", {
+  # all of the global environment is saved
+  skip_if_not(length(setdiff(ls(globalenv(), all.names = TRUE), ".Random.seed")) == 0L)
+  on.exit(rm(list = c("value", "inner", "outer", "passed_on", "in_dots"), envir = globalenv()))
+
+  assign("value", "saved", globalenv())
+  assign("inner", global_fn(function(x) environment()), globalenv())
+  assign("outer", global_fn(function(...) inner(...)), globalenv())
+
+  # an argument passed on through dots, which is a promise for another
+  # promise, and the dots themselves
+  assign("passed_on", eval(quote(outer(value)), globalenv()), globalenv())
+  assign("in_dots", eval(quote((function(...) environment())(value)), globalenv()), globalenv())
+
+  file <- tempfile(fileext = ".rws")
+  on.exit(unlink(file), add = TRUE)
+  rws_save(file, globalenv())
+
+  target <- new.env(parent = globalenv())
+  rws_load(file, target)
+  assign("value", "loaded", target)
+  expect_identical(target$passed_on$x, "loaded")
+  expect_identical(eval(quote(..1), target$in_dots), "loaded")
+})
+
+test_that("the base environment can be saved", {
+  file <- tempfile(fileext = ".rws")
+  on.exit(unlink(file))
+
+  # its bindings are in the symbols themselves, and many of them are the
+  # promises of a lazy-load database
+  rws_save(file, baseenv())
+
+  target <- new.env(parent = globalenv())
+  names <- rws_load(file, target)
+  expect_identical(names, ls(baseenv(), all.names = TRUE))
+  for (name in c("pi", "paste", "-.Date", "sum", "letters"))
+    expect_identical(target[[name]], get(name, baseenv()))
 })
 
 test_that("references to the saved environment follow the load", {

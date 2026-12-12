@@ -36,6 +36,164 @@ test_that("input that rws did not write is rejected", {
   expect_error(rws_unserialize(bytes), "format version")
 })
 
+test_that("an integer that does not fit in 64 bits is rejected", {
+  bytes <- rws_serialize(c(1, 2))
+  header <- file_header(bytes)
+  tag <- bytes[[length(header) + 1L]]
+
+  # the length of a vector in ten bytes, the last of which has one bit
+  # left to give
+  nine <- as.raw(rep(0xff, 9))
+  expect_error(rws_unserialize(c(header, tag, nine, as.raw(0x02), raw(16))), "overlong integer")
+  expect_error(rws_unserialize(c(header, tag, nine, as.raw(0x7e), raw(16))), "overlong integer")
+  expect_error(rws_unserialize(c(header, tag, nine, as.raw(0x81), raw(16))), "overlong integer")
+  expect_error(rws_unserialize(c(header, tag, nine, as.raw(0x01), raw(16))), "length exceeds input size")
+
+  # and the size of a block
+  header <- file_header(rws_serialize(c(1, 2), compress = TRUE))
+  expect_error(rws_unserialize(c(header, nine, as.raw(0x02), raw(16))), "overlong integer")
+  expect_error(rws_unserialize(c(header, nine, as.raw(0x01), raw(16))), "invalid block size")
+})
+
+test_that("promises and lists that make no sense are rejected", {
+  header <- file_header(rws_serialize(1))
+  item <- function(...) c(header, as.raw(c(...)), as.raw(0x1f))
+
+  # A promise with its value after its code, which is read. What R makes
+  # of a promise that is not in an environment depends on its version.
+  expect_error(rws_unserialize(item(0x9c, 0x01, 0x00, 0x00)), NA)
+
+  # a flag that there is not, and an environment that only a promise
+  # with a value says it has
+  expect_error(rws_unserialize(item(0x9c, 0x04, 0x00, 0x00)), "invalid promise flags")
+  expect_error(rws_unserialize(item(0x9c, 0x02, 0x00, 0x05)), "invalid promise flags")
+
+  # a promise without a value, to be evaluated in NULL, and one with a
+  # value that still has NULL to be evaluated in
+  expect_error(rws_unserialize(item(0x9c, 0x00, 0x00, 0x00)), "invalid promise environment")
+  expect_error(rws_unserialize(item(0x9c, 0x03, 0x00, 0x00, 0x00)), "invalid promise environment")
+
+  # a list of one cell: a kind of list that there is not, and a kind
+  # of cell that there is not
+  expect_identical(rws_unserialize(item(0x13, 0x01, 0x00, 0x00, 0x00, 0x00)), pairlist(NULL))
+  expect_error(rws_unserialize(item(0x13, 0x01, 0x04, 0x00, 0x00, 0x00)), "invalid pairlist shape")
+  expect_error(rws_unserialize(item(0x13, 0x01, 0x02, 0x02, 0x00, 0x00, 0x00)), "invalid pairlist shape")
+  expect_error(rws_unserialize(item(0x13, 0x01, 0x02, 0x04, 0x00, 0x00, 0x00)), "invalid pairlist shape")
+})
+
+test_that("an encoding name that is not one is rejected", {
+  bytes <- rws_serialize(1)
+  rest <- bytes[-seq_along(file_header(bytes))]
+
+  # a header that says a name follows, whatever this session wrote
+  header <- bytes[1:14]
+  header[[14]] <- as.raw(bitwOr(as.integer(header[[14]]), 0x02L))
+
+  # two names that are names
+  expect_identical(rws_unserialize(c(header[1:14], as.raw(0x05), charToRaw("UTF-8"), rest)), 1)
+  expect_identical(rws_unserialize(c(header[1:14], as.raw(0x06), charToRaw("latin1"), rest)), 1)
+
+  # no name, a name longer than there is room for, and names with a
+  # byte that ends them early or is not ASCII
+  expect_error(rws_unserialize(c(header[1:14], as.raw(0x00), rest)), "invalid encoding name")
+  expect_error(rws_unserialize(c(header[1:14], as.raw(0x40), rep(charToRaw("A"), 64), rest)), "invalid encoding name")
+  expect_error(rws_unserialize(c(header[1:14], as.raw(c(0x05, 0x55, 0x54, 0x00, 0x2d, 0x38)), rest)), "invalid encoding name")
+  expect_error(rws_unserialize(c(header[1:14], as.raw(c(0x05, 0x55, 0x54, 0xe9, 0x2d, 0x38)), rest)), "invalid encoding name")
+})
+
+test_that("flags of closures, environments and wrappers that are not known are rejected", {
+  f <- sourceless_fn()
+  bytes <- rws_serialize(f)
+  at <- length(file_header(bytes)) + 2L
+  expect_identical(bytes[[at]], as.raw(0x00))
+
+  bytes[[at]] <- as.raw(0x04)
+  expect_error(rws_unserialize(bytes), "invalid closure flags")
+
+  # after the environment's parent, and a byte that says it is not yet read
+  bytes <- rws_serialize(new.env(hash = FALSE, parent = emptyenv()))
+  at <- length(file_header(bytes)) + 4L
+  expect_identical(bytes[at - 2:0], as.raw(c(0x05, 0x00, 0x00)))
+
+  bytes[[at]] <- as.raw(0x04)
+  expect_error(rws_unserialize(bytes), "invalid environment flags")
+
+  # a vector that is sorted upwards and has no NA
+  sorted <- sort(runif(100))
+  skip_if_not(is_altrep(sorted))
+  bytes <- rws_serialize(sorted)
+  at <- length(file_header(bytes)) + 2L
+  expect_identical(bytes[[at]], as.raw(0x0c))
+
+  # a flag that there is not, and two ways of being sorted that there are not
+  for (flags in as.raw(c(0x1c, 0x0e, 0x0f))) {
+    corrupt <- bytes
+    corrupt[[at]] <- flags
+    expect_error(rws_unserialize(corrupt), "invalid wrapper flags")
+  }
+})
+
+test_that("binding flags that make no sense are rejected", {
+  e <- new.env(hash = FALSE, parent = emptyenv())
+  e$a <- 1
+  bytes <- rws_serialize(e)
+
+  # the environment, its one binding, and the flags of that: a value
+  at <- length(file_header(bytes)) + 6L
+  expect_identical(bytes[at - 1:0], as.raw(c(0x01, 0x00)))
+
+  # a value or an active binding that is a missing argument, a value
+  # with the environment of a promise, and a flag that there is not
+  for (flags in as.raw(c(0x10, 0x14, 0x40, 0x80))) {
+    corrupt <- bytes
+    corrupt[[at]] <- flags
+    expect_error(rws_unserialize(corrupt), "invalid binding flags")
+  }
+
+  # and a delayed promise with the environment of a forced one
+  corrupt <- bytes
+  corrupt[[at]] <- as.raw(0x42)
+  expect_error(rws_unserialize(corrupt), "invalid binding flags")
+
+  # a promise that is an argument in a way that R has no note for
+  delayed <- new.env(hash = FALSE, parent = emptyenv())
+  delayedAssign("a", 1 + 1, eval.env = delayed, assign.env = delayed)
+  promise <- rws_serialize(delayed)
+  expect_identical(promise[at - 1:0], as.raw(c(0x01, 0x02)))
+
+  for (missing in as.raw(c(0x12, 0x22))) {
+    noted <- promise
+    noted[[at]] <- missing
+    expect_identical(ls(rws_unserialize(noted)), "a")
+  }
+
+  promise[[at]] <- as.raw(0x32)
+  expect_error(rws_unserialize(promise), "invalid binding flags")
+
+  # in a workspace, where the binding is then not made
+  file <- tempfile(fileext = ".rws")
+  on.exit(unlink(file))
+  rws_save(file, e)
+  saved <- readBin(file, "raw", file.size(file))
+  at <- length(file_header(saved)) + 2L
+  expect_identical(saved[at - 1:0], as.raw(c(0x01, 0x00)))
+
+  saved[[at]] <- as.raw(0x80)
+  writeBin(saved, file)
+  target <- new.env(parent = emptyenv())
+  expect_error(rws_load(file, target), "invalid binding flags")
+  expect_identical(ls(target, all.names = TRUE), character())
+
+  rws_save(file, delayed)
+  saved <- readBin(file, "raw", file.size(file))
+  expect_identical(saved[at - 1:0], as.raw(c(0x01, 0x02)))
+
+  saved[[at]] <- as.raw(0x32)
+  writeBin(saved, file)
+  expect_error(rws_load(file, target), "invalid binding flags")
+  expect_identical(ls(target, all.names = TRUE), character())
+})
+
 test_that("truncated input is an error", {
   e <- new.env(parent = emptyenv())
   e$x <- c(a = 1)

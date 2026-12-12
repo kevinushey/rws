@@ -122,6 +122,224 @@ test_that("missing arguments stay missing", {
   expect_identical(out$y, 1)
 })
 
+test_that("arguments left to their defaults are still missing, and keep their value and expression", {
+  f <- global_fn(function(x = 1 + 2, y = stop("forced"), z) {
+    force(x)
+    environment()
+  })
+
+  for (compress in c(FALSE, TRUE)) {
+    out <- rws_unserialize(rws_serialize(f(), compress = compress))
+    expect_true(eval(quote(missing(x)), out))
+    expect_true(eval(quote(missing(y)), out))
+    expect_true(eval(quote(missing(z)), out))
+
+    expect_identical(out$x, 3)
+    expect_identical(eval(quote(substitute(x)), out), quote(1 + 2))
+    expect_identical(eval(quote(substitute(y)), out), quote(stop("forced")))
+    expect_error(out$y, "forced")
+  }
+
+  out <- roundtrip(f(x = 5, y = 6))
+  expect_false(eval(quote(missing(x)), out))
+  expect_false(eval(quote(missing(y)), out))
+  expect_true(eval(quote(missing(z)), out))
+
+  # an assignment makes an argument no longer missing
+  g <- global_fn(function(x = 1) {
+    x <- 2
+    environment()
+  })
+  expect_false(eval(quote(missing(x)), roundtrip(g())))
+})
+
+test_that("environments keep their layout", {
+  grown <- new.env(parent = emptyenv())
+  for (i in 1:1000)
+    assign(paste0("v", i), i, grown)
+
+  emptied <- new.env(parent = emptyenv())
+  for (i in 1:1000)
+    assign(paste0("v", i), i, emptied)
+  rm(list = paste0("v", 1:990), envir = emptied)
+
+  small <- new.env(parent = emptyenv(), size = 5L)
+  for (i in 1:4)
+    assign(paste0("v", i), i, small)
+
+  empty <- new.env(parent = emptyenv())
+  large <- new.env(parent = emptyenv(), size = 1000L)
+  plain <- list2env(stats::setNames(as.list(1:50), paste0("v", 1:50)), hash = FALSE, parent = emptyenv())
+  frame <- global_call(
+    global_fn(function(a, b = 2, ...) {
+      z <- 1
+      environment()
+    }),
+    1,
+    k = 3
+  )
+
+  for (e in list(grown, emptied, small, empty, large, plain, frame)) {
+    out <- roundtrip(e)
+    expected <- unserialize(serialize(e, NULL))
+
+    # the order of the bindings, and what R goes by to decide whether to
+    # make a hash table larger
+    expect_identical(names(out), names(e))
+    expect_identical(as.list(out, all.names = TRUE), as.list(e, all.names = TRUE))
+    expect_identical(env.profile(out), env.profile(expected))
+    expect_serialized_alike(out, e)
+  }
+})
+
+test_that("a table far larger than the input is not made, compressed or not", {
+  e <- new.env(parent = emptyenv(), size = 1100000L)
+  expect_identical(env.profile(e)$size, 1100000L)
+
+  for (compress in c(FALSE, TRUE)) {
+    out <- rws_unserialize(rws_serialize(e, compress = compress))
+    expect_lt(env.profile(out)$size, 100L)
+  }
+})
+
+test_that("a hash table with chains in use that its bindings cannot fill is rejected", {
+  e <- new.env(parent = emptyenv(), size = 29L)
+  e$a <- 1
+  bytes <- rws_serialize(e)
+
+  # the size of the table, and the number of its chains in use
+  at <- which(bytes[-length(bytes)] == as.raw(29) & bytes[-1] == as.raw(1))
+  expect_length(at, 1L)
+
+  # a binding and no chain, and a binding in two chains
+  bytes[[at + 1L]] <- as.raw(0)
+  expect_error(rws_unserialize(bytes), "invalid hash table")
+  bytes[[at + 1L]] <- as.raw(2)
+  expect_error(rws_unserialize(bytes), "invalid hash table")
+
+  # a chain and no binding
+  bytes <- rws_serialize(new.env(parent = emptyenv(), size = 29L))
+  at <- which(bytes[-length(bytes)] == as.raw(29) & bytes[-1] == as.raw(0))
+  expect_length(at, 1L)
+  expect_identical(env.profile(rws_unserialize(bytes))$size, 29L)
+
+  bytes[[at + 1L]] <- as.raw(1)
+  expect_error(rws_unserialize(bytes), "invalid hash table")
+})
+
+test_that("an environment with more bindings than a new table takes keeps its layout", {
+  # names that share 10 of a table's 29 chains
+  pool <- sprintf("v%03d", 1:400)
+  chain <- integer(length(pool))
+  for (i in seq_along(pool)) {
+    probe <- new.env(parent = emptyenv(), size = 29L)
+    assign(pool[[i]], i, probe)
+    chain[[i]] <- which(env.profile(probe)$counts == 1L)
+  }
+  pool <- pool[chain <= 10L][1:100]
+
+  crowded <- new.env(parent = emptyenv(), size = 29L)
+  makeActiveBinding("a001", global_fn(function() "one"), crowded)
+  makeActiveBinding("a002", global_fn(function() "two"), crowded)
+
+  # R lets a table that it has read fill further than one that it made
+  for (i in seq_along(pool)) {
+    if (i %% 10L == 0L)
+      crowded <- unserialize(serialize(crowded, NULL))
+    assign(pool[[i]], i, crowded)
+  }
+
+  nms <- names(crowded)
+  for (name in nms[c(TRUE, FALSE, FALSE)])
+    lockBinding(name, crowded)
+
+  # the reader has to go about it in more than two steps
+  profile <- env.profile(crowded)
+  expect_identical(profile$size, 29L)
+  expect_gt(length(nms) - profile$nchains, 24)
+
+  out <- roundtrip(crowded)
+  expected <- unserialize(serialize(crowded, NULL))
+  expect_identical(names(out), nms)
+  expect_identical(env.profile(out), env.profile(expected))
+  expect_identical(as.list(out, all.names = TRUE), as.list(crowded, all.names = TRUE))
+  expect_identical(
+    vapply(nms, bindingIsLocked, NA, env = out),
+    vapply(nms, bindingIsLocked, NA, env = crowded)
+  )
+  expect_identical(
+    vapply(nms, bindingIsActive, NA, env = out),
+    vapply(nms, bindingIsActive, NA, env = crowded)
+  )
+
+  # and R makes the table larger when it would have
+  assign("another", 1, out)
+  assign("another", 1, expected)
+  expect_identical(env.profile(out), env.profile(expected))
+
+  # bindings are written last to first; one past the first 24 gets the
+  # name of the first
+  bytes <- rws_serialize(crowded)
+  from <- charToRaw(nms[[length(nms) - 24L]])
+  to <- charToRaw(nms[[length(nms)]])
+  at <- grepRaw(from, bytes, fixed = TRUE, all = TRUE)
+  expect_length(at, 1L)
+  expect_identical(length(from), length(to))
+  bytes[at + seq_along(to) - 1L] <- to
+  expect_error(rws_unserialize(bytes), "duplicate binding")
+})
+
+test_that("a forced promise keeps its environment, or the lack of one", {
+  e <- new.env(parent = emptyenv())
+  delayedAssign("x", 1 + 1, assign.env = e)
+  force(e$x)
+
+  # R's unserialize() gives a promise without an environment baseenv(), as
+  # the promises in a package's lazy-load database have
+  read_by_r <- unserialize(serialize(e, NULL))
+  skip_if(identical(serialize(read_by_r, NULL), serialize(e, NULL)))
+
+  expect_serialized_alike(roundtrip(e), e)
+  expect_serialized_alike(roundtrip(read_by_r), read_by_r)
+})
+
+test_that("promises given their value by dispatch round-trip as they are", {
+  # dispatch from a primitive gives the promise for the object its value
+  # without forcing it, which leaves it its environment, and the method's
+  # argument is another promise around that one
+  registerS3method("[", "rws_promise_test", global_fn(function(x, i) environment()))
+  caller <- global_fn(function() {
+    obj <- structure(list(1), class = "rws_promise_test")
+    obj[1]
+  })
+  frame <- caller()
+
+  # before anything else has been near the promises
+  before <- serialize(frame, NULL)
+
+  # the promise that has its value has no environment, and R's
+  # unserialize() would give it the base environment
+  out <- roundtrip(frame)
+  expect_identical(serialize(frame, NULL), before)
+  expect_identical(serialize(out, NULL), before)
+  expect_identical(eval(quote(x), out), structure(list(1), class = "rws_promise_test"))
+})
+
+test_that("an environment that was read can be added to", {
+  e <- new.env(parent = emptyenv(), size = 5L)
+  for (i in 1:4)
+    assign(paste0("v", i), i, e)
+
+  out <- roundtrip(e)
+  for (i in 5:500)
+    assign(paste0("v", i), i, out)
+
+  expect_identical(sort(names(out)), sort(paste0("v", 1:500)))
+  expect_identical(out$v3, 3L)
+  expect_identical(out$v500, 500L)
+  expect_gt(env.profile(out)$size, 400)
+})
+
 test_that("dots round-trip", {
   f <- global_fn(function(...) environment())
 
@@ -130,6 +348,63 @@ test_that("dots round-trip", {
 
   out <- roundtrip(f())
   expect_identical(eval(quote(list(...)), out), list())
+
+  # names, an argument that was left out, and arguments that are not
+  # evaluated by being written or read
+  counter <- new.env(parent = globalenv())
+  counter$n <- 0
+  frame <- eval(as.call(list(f, quote(n <- n + 1), quote(expr = ), named = quote(n <- n + 10))), counter)
+  out <- roundtrip(frame)
+  expect_serialized_alike(out, frame)
+  expect_identical(counter$n, 0)
+
+  # evaluated once, and in the environment that was read
+  expect_identical(eval(quote(...length()), out), 3L)
+  expect_identical(eval(quote(...names()), out)[[3]], "named")
+  expect_identical(eval(quote(..3), out), 10)
+  expect_identical(eval(quote(..3), out), 10)
+  expect_identical(counter$n, 0)
+})
+
+test_that("an argument passed on through dots is still one promise", {
+  scope <- new.env(parent = globalenv())
+  scope$n <- 0
+  scope$inner <- function(x) environment()
+  scope$outer <- function(...) list(environment(), inner(...))
+  environment(scope$inner) <- scope
+  environment(scope$outer) <- scope
+
+  frames <- eval(quote(outer(n <- n + 1)), scope)
+  out <- roundtrip(frames)
+  expect_serialized_alike(out, frames)
+
+  # evaluated once, whichever of the two frames asks first
+  read <- parent.env(out[[2]])
+  expect_identical(read$n, 0)
+  expect_identical(out[[2]]$x, 1)
+  expect_identical(eval(quote(..1), out[[1]]), 1)
+  expect_identical(read$n, 1)
+
+  # as it is in what was written
+  expect_identical(frames[[2]]$x, 1)
+  expect_identical(eval(quote(..1), frames[[1]]), 1)
+  expect_identical(scope$n, 1)
+})
+
+test_that("the value of an argument in dots is shared with the rest", {
+  f <- global_fn(function(...) {
+    ..1
+    environment()
+  })
+  scope <- new.env(parent = globalenv())
+  scope$y <- runif(100)
+
+  # a promise that has its value, and a value that needed no promise
+  l <- list(scope$y, eval(as.call(list(f, quote(y))), scope), global_call(f, scope$y))
+  out <- roundtrip(l)
+  expect_identical(out[[1]], scope$y)
+  expect_true(same_object(eval(quote(..1), out[[2]]), out[[1]]))
+  expect_true(same_object(eval(quote(..1), out[[3]]), out[[1]]))
 })
 
 test_that("active bindings are saved without being evaluated", {

@@ -8,3 +8,4 @@
 ^tests/embed$
 ^README\.md$
 ^compile_commands\.json$
+^\.github$

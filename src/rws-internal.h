@@ -1,6 +1,7 @@
 #ifndef RWS_INTERNAL_H
 #define RWS_INTERNAL_H
 
+#include <float.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -8,9 +9,11 @@
 #include <string.h>
 
 #include <Rconfig.h>
+#include <R_ext/Riconv.h>
 
 #include "rws.h"
 #include "rws-compat.h"
+#include "rws-zstd.h"
 
 /* Vector payloads are written as they sit in memory, and read back the same way. */
 #ifdef WORDS_BIGENDIAN
@@ -21,11 +24,35 @@
  * File layout
  * -----------
  *
- *   header   8 magic bytes, 1 content byte, format version (u32)
+ *   header   8 magic bytes, 1 content byte, format version (u32), 1 flag byte
+ *   encoding with RWS_HEADER_ENCODING: 1 byte for its length, and the name
+ *            of the native encoding of the session that wrote the file
  *   content  a binding block (workspace) or one item (object)
  *   RWS_END
  *
  * Integers other than the format version are LEB128 varints.
+ *
+ * With RWS_HEADER_BLOCKS, everything after the header is a sequence of
+ * blocks, which decode to the content and RWS_END:
+ *
+ *   block    decoded size, method byte, [packing], [stored size], data
+ *
+ * The method byte holds RWS_CODEC_* in its low four bits and RWS_FILTER_*
+ * in its high four. A filter is what was done to the block's elements
+ * before the codec saw them, and is undone after it; see rws-filter.c. A
+ * packing filter says how in the block's header:
+ *
+ *   packing  1 byte: bits per element, and the number of special elements
+ *                    in the top two bits
+ *            1 byte: power of ten (RWS_FILTER_PACK8 only)
+ *            base, a zigzag varint
+ *            8 bytes for each special element (RWS_FILTER_PACK8 only)
+ *
+ * The stored size is there for a codec other than RWS_CODEC_STORED, and is
+ * smaller than what the codec was given. A block decodes to at most
+ * RWS_BLOCK_SIZE bytes. The payload of a vector starts a block of its own
+ * unless it is small, so a reader can decode most of it straight into the
+ * vector.
  *
  * An item starts with a tag byte: an item kind in the low five bits and
  * RWS_FLAG_* in the rest. An item with RWS_FLAG_SHARED is given the next
@@ -36,6 +63,11 @@
  * byte there saying whether a child already defined the object (see
  * write_postorder_marker()).
  *
+ * RWS_SAME_DATA is a vector with the contents of the object with the given
+ * id, sharing its data, and attributes of its own: what was a vector and a
+ * wrapper around it, in whichever order they were written; see
+ * write_item().
+ *
  * Strings have their own id space; see write_string().
  */
 
@@ -44,6 +76,51 @@
 
 #define RWS_CONTENT_WORKSPACE 'W'
 #define RWS_CONTENT_OBJECT 'O'
+
+#define RWS_HEADER_SIZE (RWS_MAGIC_SIZE + 6)
+#define RWS_HEADER_BLOCKS 0x01
+#define RWS_HEADER_ENCODING 0x02
+
+/* The longest name of an encoding that is written or read. */
+#define RWS_ENCODING_MAX 63
+
+#define RWS_CODEC_STORED 0
+#define RWS_CODEC_ZSTD 1
+#define RWS_CODEC_MASK 0x0f
+
+#define RWS_FILTER_NONE 0
+#define RWS_FILTER_SHUFFLE4 1 /* bytes of 4-byte elements, shuffled */
+#define RWS_FILTER_SHUFFLE8 2
+#define RWS_FILTER_PACK4 3    /* 32-bit integers, bit-packed */
+#define RWS_FILTER_PACK8 4    /* doubles, bit-packed */
+
+#define RWS_PACK_BITS_MASK 0x3f
+#define RWS_PACK_SPECIAL_SHIFT 6
+
+/* The most that a packed block can have of elements kept as they are. */
+#define RWS_MAX_SPECIAL 3
+
+/* The highest power of ten that packed doubles are divided by. */
+#define RWS_MAX_EXPONENT 9
+
+/* Whole numbers up to 2^53 are doubles exactly. */
+#define RWS_WHOLE_LIMIT 9007199254740992.0
+
+/* Unpacking may read this far past the packed elements. */
+#define RWS_PACK_SLACK 8
+
+/*
+ * Doubles packed with a power of ten other than zero come back as they
+ * were only if a division gives the same result on the machine that reads
+ * them as on the one that wrote them: that is, if it is done in double
+ * precision and by the rules of IEEE 754. Where it is not, such blocks are
+ * neither written nor read.
+ */
+#if defined(FLT_EVAL_METHOD) && FLT_EVAL_METHOD == 0 && !defined(__FAST_MATH__)
+# define RWS_EXACT_DIVISION 1
+#else
+# define RWS_EXACT_DIVISION 0
+#endif
 
 enum {
   RWS_NULL = 0,
@@ -66,13 +143,15 @@ enum {
   RWS_LIST = 17,       /* n, n items */
   RWS_EXPR = 18,
   RWS_PAIRLIST = 19,   /* n, shape, [n cell types], n cells, tail item */
-  RWS_CLOSURE = 20,    /* formals, body, env, [marker] */
-  RWS_ENV = 21,        /* parent, marker, locked, binding block */
+  RWS_CLOSURE = 20,    /* RWS_CLOSURE_*, formals, body, env, [marker] */
+  RWS_ENV = 21,        /* parent, marker, RWS_ENV_*, [hash table size, chains], binding block */
   RWS_EXTPTR = 22,     /* tag, protected */
   RWS_WEAKREF = 23,
   RWS_OBJECT = 24,
-  RWS_WRAP = 25,       /* wrapped vector, [marker] */
+  RWS_WRAP = 25,       /* RWS_WRAP_*, wrapped vector, [marker] */
   RWS_NATIVE = 26,     /* n, n hook items, marker, size, R serialization */
+  RWS_SAME_DATA = 27,  /* id */
+  RWS_PROMISE = 28,    /* RWS_PROMISE_*, code, then env, or value and [env] */
   RWS_END = 31
 };
 
@@ -84,31 +163,91 @@ enum {
 #define RWS_MARKER_NEW 0
 #define RWS_MARKER_DEFINED 1 /* followed by the object's id */
 
-/* Which cells of a pairlist are LANGSXP rather than LISTSXP. */
+/* Which cells of a pairlist are LANGSXP or DOTSXP rather than LISTSXP. */
 #define RWS_SHAPE_LIST 0  /* none */
-#define RWS_SHAPE_CALL 1  /* the first */
-#define RWS_SHAPE_MIXED 2 /* given by a byte per cell */
+#define RWS_SHAPE_CALL 1  /* the first is LANGSXP */
+#define RWS_SHAPE_MIXED 2 /* given by a byte per cell: one of the other three */
+#define RWS_SHAPE_DOTS 3  /* the first is DOTSXP */
 
 #define RWS_CELL_TAG 0x01
 #define RWS_CELL_ATTR 0x02
 #define RWS_CELL_S4 0x04
 
-/* The low bits of a binding's flag byte hold its rws_binding_type. */
+/*
+ * The low bits of a binding's flag byte hold its rws_binding_type. Two
+ * more hold what rws_binding_missing() returns. A forced binding with
+ * RWS_BINDING_PROMISE_ENV is followed, after its value, by the environment
+ * that its promise still holds.
+ */
 #define RWS_BINDING_TYPE_MASK 0x07
 #define RWS_BINDING_LOCKED 0x08
+#define RWS_BINDING_MISSING_SHIFT 4
+#define RWS_BINDING_MISSING_MASK 0x03
+#define RWS_BINDING_PROMISE_ENV 0x40
 
-#define RWS_ENC_NATIVE 0 /* ASCII only */
+/*
+ * A promise that has its value is followed by that after its code, and
+ * with RWS_PROMISE_ENV by the environment it still holds. One that has
+ * no value is followed by its environment.
+ */
+#define RWS_PROMISE_FORCED 0x01
+#define RWS_PROMISE_ENV 0x02
+
+/* Whether R's JIT compiler has decided about a closure; see rws_closure_jit(). */
+#define RWS_CLOSURE_NOJIT 0x01
+#define RWS_CLOSURE_MAYBEJIT 0x02
+
+/* RWS_ENV_HASHED is followed by the size of the hash table, and by how
+   many of its chains have a binding. */
+#define RWS_ENV_LOCKED 0x01
+#define RWS_ENV_HASHED 0x02
+
+/*
+ * What a wrapper knows about its vector; see rws_wrapper_metadata(). The
+ * low bits are 0 if nothing is known about its order, and R's code for
+ * the order plus three otherwise.
+ */
+#define RWS_WRAP_SORTED_MASK 0x07
+#define RWS_WRAP_SORTED_BIAS 3
+#define RWS_WRAP_NO_NA 0x08
+
+/* In the encoding that the header names, which matters for other than ASCII. */
+#define RWS_ENC_NATIVE 0
 #define RWS_ENC_UTF8 1
 #define RWS_ENC_LATIN1 2
 #define RWS_ENC_BYTES 3
 
 #define RWS_BUFFER_SIZE ((size_t) 1 << 18)
 
+/* A writer cuts a block from its buffer, and a reader decodes one into its own. */
+#define RWS_BLOCK_SIZE RWS_BUFFER_SIZE
+
+/*
+ * A writer or a reader of blocks looks for an interrupt each time this
+ * much has gone through them. Leaving through one is leaving through an
+ * error, as far as cleaning up goes. Looking can also run a garbage
+ * collection, so it is done only where one may happen.
+ */
+#define RWS_INTERRUPT_BYTES ((size_t) 16 << 20)
+
+/* A shorter payload is compressed along with whatever surrounds it. */
+#define RWS_FILTER_MIN_SIZE ((size_t) 4096)
+
+/*
+ * No block decodes to more than this many times its own size. The limit is
+ * a loose one, because a block of elements that are all the same packs
+ * into its header: a block that decodes to more than one byte takes at
+ * least four.
+ */
+#define RWS_MAX_EXPANSION (RWS_BLOCK_SIZE / 4)
+
 #if defined(__GNUC__) || defined(__clang__)
 # define RWS_NORETURN __attribute__((noreturn))
+# define RWS_NOINLINE __attribute__((noinline))
 # define RWS_UNLIKELY(x) __builtin_expect(!!(x), 0)
 #else
 # define RWS_NORETURN
+# define RWS_NOINLINE
 # define RWS_UNLIKELY(x) (x)
 #endif
 
@@ -136,6 +275,52 @@ bool rws_table_get(const rws_table* table, SEXP key, uint32_t* value);
  */
 uint32_t* rws_table_insert(rws_table* table, SEXP key, bool* inserted);
 
+/* ---- block filters ---- */
+
+void rws_shuffle(const uint8_t* restrict source, uint8_t* restrict dest, size_t n, unsigned width);
+void rws_unshuffle(const uint8_t* restrict source, uint8_t* restrict dest, size_t n, unsigned width);
+
+/* How the elements of one block are packed; see rws-filter.c. */
+typedef struct rws_packing {
+  int64_t base;
+  uint8_t bits;      /* per element, at most 32 */
+  uint8_t exponent;  /* the power of ten that doubles are divided by */
+  uint8_t n_special;
+  uint64_t special[RWS_MAX_SPECIAL]; /* the bits of each special double */
+} rws_packing;
+
+/* The number of bytes that 'count' elements of 'bits' bits each pack into. */
+size_t rws_packed_size(size_t count, unsigned bits);
+
+/*
+ * Work out how to pack 'n' bytes of elements, which are 32-bit integers if
+ * 'width' is 4 and doubles if it is 8. Returns false if they cannot be
+ * packed. 'wholes' is room for a 64-bit number for each double, and carries
+ * what the plan worked out about them over to rws_pack().
+ */
+bool rws_pack_plan(const void* data, size_t n, unsigned width, rws_packing* packing, int64_t* wholes);
+
+/* Pack elements as planned into 'dest'. 'codes' is room for a 32-bit number for each element. */
+void rws_pack(
+  const void* data,
+  size_t n,
+  unsigned width,
+  const rws_packing* packing,
+  const int64_t* wholes,
+  uint32_t* codes,
+  uint8_t* dest
+);
+
+/* Unpack 'n' bytes of elements into 'dest'. 'source' has RWS_PACK_SLACK readable bytes after it. */
+void rws_unpack(
+  const uint8_t* source,
+  size_t n,
+  unsigned width,
+  const rws_packing* packing,
+  uint32_t* codes,
+  uint8_t* dest
+);
+
 /* ---- writer ---- */
 
 typedef struct rws_writer {
@@ -147,8 +332,28 @@ typedef struct rws_writer {
   char* path;
   char* temp_path;
 
+  /* Set by rws_writer_start_blocks(): the buffer is then cut into blocks
+     rather than written out, or grown, as it is. */
+  bool blocks;
+  size_t unpolled;  /* bytes in blocks since the last look for an interrupt */
+  uint8_t* work;    /* a block being filtered and compressed */
+  rws_zstd_encoder* encoder;
+  uint32_t* codes;  /* for rws_pack() */
+  int64_t* wholes;  /* for rws_pack_plan() */
+  uint8_t* output;  /* the blocks written so far, when writing to memory */
+  size_t output_size;
+  size_t output_capacity;
+
   rws_table table;   /* objects and strings; their addresses never collide */
   uint32_t n_objects;
+
+  /* Vectors not written yet whose data has been, as the data of a wrapper
+     around them: each is mapped to the id of that wrapper. */
+  rws_table data_written;
+
+  /* Objects that have been searched for 'root_env', each mapped to
+     whether it was found; see refers_to_root(). */
+  rws_table searched;
   uint32_t n_strings;
 
   SEXP root_env;    /* written as RWS_ROOT_ENV; NULL when writing an object */
@@ -156,6 +361,9 @@ typedef struct rws_writer {
 
 void rws_writer_open_file(rws_writer* w, const char* path);
 void rws_writer_open_memory(rws_writer* w);
+
+/* Write what follows as blocks. What has been written so far, the header, is not part of one. */
+void rws_writer_start_blocks(rws_writer* w);
 void rws_writer_commit_file(rws_writer* w);
 SEXP rws_writer_commit_memory(rws_writer* w);
 void rws_writer_close(rws_writer* w);
@@ -163,6 +371,13 @@ void rws_writer_close(rws_writer* w);
 /* Make room for 'n' more bytes in the buffer; 'n' is at most RWS_BUFFER_SIZE. */
 void rws_writer_reserve(rws_writer* w, size_t n);
 void rws_put_bytes(rws_writer* w, const void* data, size_t n);
+
+/*
+ * Write the data of a vector: 'n' bytes holding 32-bit integers if 'width'
+ * is 4, doubles if it is 8, and plain bytes if it is 1. The width only
+ * matters to compression, which treats each kind differently.
+ */
+void rws_put_payload(rws_writer* w, const void* data, size_t n, unsigned width);
 
 static inline void rws_put_u8(rws_writer* w, uint8_t value)
 {
@@ -187,9 +402,18 @@ static inline void rws_put_varint(rws_writer* w, uint64_t value)
   w->size = (size_t) (p - w->buffer);
 }
 
-void rws_write_header(rws_writer* w, uint8_t content);
+void rws_write_header(rws_writer* w, uint8_t content, bool compress);
 void rws_write_object(rws_writer* w, SEXP object);
-void rws_write_bindings(rws_writer* w, SEXP env);
+
+/* Write the bindings of the environment that a workspace is saved from. */
+void rws_write_workspace(rws_writer* w, SEXP env);
+
+/*
+ * The name of this session's native encoding, as R's serialization records
+ * it, or an empty string if that cannot be found out or does not fit in
+ * 'size' bytes.
+ */
+void rws_native_encoding(char* name, size_t size);
 
 /* ---- reader ---- */
 
@@ -198,24 +422,62 @@ typedef struct rws_reader {
   const uint8_t* end;
 
   FILE* file;       /* NULL when reading from memory */
-  uint8_t* buffer;
+  uint8_t* buffer;  /* input read from the file */
   uint8_t* scratch; /* for spans too large for the buffer */
   size_t scratch_capacity;
+
+  /* Bytes decoded from blocks since the last look for an interrupt. */
+  size_t unpolled;
+
+  /* The size of the input as it is stored. */
+  uint64_t raw_size;
+
+  /* No more than this many bytes can follow the header once decoded. */
   uint64_t input_size;
 
+  /* Set by rws_reader_start_blocks(): 'cur' and 'end' then delimit decoded
+     bytes in 'decoded', and 'raw_cur' and 'raw_end' the input not yet
+     decoded, which is in 'buffer' or in the memory being read. */
+  bool blocks;
+  const uint8_t* raw_cur;
+  const uint8_t* raw_end;
+  uint8_t* decoded;
+  uint8_t* work;    /* a decompressed block with its filter still to undo */
+  rws_zstd_decoder* decoder;
+  uint32_t* codes;  /* for rws_unpack() */
+
   /* Each table is an R vector, so that what it holds survives garbage
-     collection; 'tables' is the protected list that owns both. */
+     collection; 'tables' is the protected list that owns them all. */
   SEXP tables;
   SEXP objects;
   SEXP strings;
+  SEXP roots;       /* the objects that are being read; see keep() */
   R_xlen_t n_objects;
   R_xlen_t n_strings;
+  R_xlen_t n_roots;
 
   SEXP root_env;    /* RWS_ROOT_ENV resolves to this; NULL when reading an object */
+
+
+  /* The variable of a workspace that is being read, for a message. */
+  const char* variable;
+
+  /* For strings in the native encoding of a session whose encoding was
+     another one than this session's; see read_native_string(). */
+  char encoding[RWS_ENCODING_MAX + 1];
+  bool translate;
+  cetype_t native_mark;
+  void* to_native; /* iconv descriptors: NULL until needed, -1 if there is none */
+  void* to_utf8;
+  char* translated;
+  size_t translated_capacity;
 } rws_reader;
 
 void rws_reader_open_file(rws_reader* r, const char* path);
 void rws_reader_open_memory(rws_reader* r, const void* data, size_t size);
+
+/* Read what follows the header, which has just been read, as blocks. */
+void rws_reader_start_blocks(rws_reader* r);
 void rws_reader_close(rws_reader* r);
 
 RWS_NORETURN void rws_corrupt(const char* what);
@@ -235,24 +497,43 @@ static inline uint8_t rws_get_u8(rws_reader* r)
   return *r->cur++;
 }
 
+/*
+ * Look for an interrupt if enough has been decoded since the last look.
+ * A caller has every object it holds protected or kept: see
+ * RWS_INTERRUPT_BYTES.
+ */
+static inline void rws_reader_poll(rws_reader* r)
+{
+  if (r->unpolled < RWS_INTERRUPT_BYTES)
+    return;
+
+  r->unpolled = 0;
+  R_CheckUserInterrupt();
+}
+
 static inline uint64_t rws_get_varint(rws_reader* r)
 {
   uint64_t value = 0;
 
-  for (int shift = 0; shift < 64; shift += 7) {
+  for (int shift = 0; shift < 63; shift += 7) {
     uint8_t byte = rws_get_u8(r);
     value |= (uint64_t) (byte & 0x7f) << shift;
     if ((byte & 0x80) == 0)
       return value;
   }
 
-  rws_corrupt("overlong integer");
+  /* a tenth byte has the one bit left to give */
+  uint8_t last = rws_get_u8(r);
+  if (last > 1)
+    rws_corrupt("overlong integer");
+
+  return value | (uint64_t) last << 63;
 }
 
 /*
  * Read a count of things that each occupy at least 'min_size' bytes of
  * input. Rejecting counts the input cannot hold keeps corrupt input from
- * driving a huge allocation.
+ * driving an allocation out of proportion to its size.
  */
 static inline R_xlen_t rws_get_count(rws_reader* r, size_t min_size)
 {

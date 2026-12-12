@@ -24,6 +24,27 @@ test_that("S4 objects extending basic types round-trip", {
   expect_identical(out[[1]], n)
 })
 
+test_that("S4 objects of every kind that are reachable twice round-trip", {
+  env <- new.env(parent = emptyenv())
+  objects <- list(
+    asS4(c(1, 2, 3)),
+    asS4(c("a", "b")),
+    asS4(list(1, "a")),
+    asS4(quote(f(x))),
+    asS4(pairlist(a = 1)),
+    asS4(sourceless_fn()),
+    asS4(env)
+  )
+
+  for (x in objects) {
+    out <- roundtrip(list(x, x))
+    expect_true(isS4(out[[1]]))
+    expect_true(same_object(out[[1]], out[[2]]))
+    if (!is.environment(x))
+      expect_identical(out[[1]], x)
+  }
+})
+
 test_that("S4 generics round-trip", {
   out <- roundtrip(methods::show)
   expect_true(isS4(out))
