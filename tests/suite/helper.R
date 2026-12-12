@@ -123,6 +123,34 @@ random_raw <- function(n) {
   as.raw(sample.int(256L, n, replace = TRUE) - 1L)
 }
 
+# What a writer gives when it writes to a file.
+#
+# The file is not removed with on.exit(): R marks a call to that once it
+# has run, and a round trip does not keep the mark. A test that compares
+# what R's serialization makes of the environment around it, which this
+# function is in, would then find a difference.
+written_bytes <- function(x) {
+  file <- tempfile()
+  rws_write(x, file)
+
+  bytes <- readBin(file, "raw", file.size(file))
+  unlink(file)
+  bytes
+}
+
+# Writing to memory and writing to a file take different ways through a
+# writer, and have to come to the same bytes.
+expect_serialized_as_written <- function(x) {
+  # not expect_identical(), which would print megabytes of bytes that differ
+  expect_true(identical(rws_serialize(x), written_bytes(x)))
+}
+
+# How many of the bytes that rws_serialize() makes of 'x' are left in the
+# vectors of 'x' until the end, rather than copied into the writer's buffer.
+borrowed_size <- function(x) {
+  .Call(rws:::r_rws_borrowed_size, x)
+}
+
 # What the library's shuffle makes of 'bytes' as elements of 'width' bytes,
 # or what its unshuffle does. The bytes are read 'source_offset' bytes into
 # one vector and written 'dest_offset' bytes into another, which is what

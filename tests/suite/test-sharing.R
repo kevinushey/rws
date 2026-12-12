@@ -297,6 +297,23 @@ test_that("objects are not left looking shared", {
   expect_identical(out[[500]](), c(500L, 500L))
 })
 
+test_that("serializing does not leave large vectors looking shared", {
+  # Before R 4.0 there are no counts of references that could be left too
+  # high: a list that was passed to a function has its elements look shared.
+  skip_if(getRversion() < "4.0.0")
+
+  # a writer to memory goes back to these when it is done: see rws_put_payload()
+  l <- list(a = runif(1e4), b = sample.int(1e4))
+  skip_if(.Call(rws:::r_rws_maybe_shared, l$a))
+
+  bytes <- rws_serialize(l)
+  expect_false(.Call(rws:::r_rws_maybe_shared, l$a))
+  expect_false(.Call(rws:::r_rws_maybe_shared, l$b))
+
+  # and so writes them the same way again
+  expect_identical(rws_serialize(l), bytes)
+})
+
 test_that("sharing is read back from what other versions of R write", {
   # list(c(9, 9), v, v), where v is c(1, 2, 3), as two writers put it. From
   # R 4.0 on the first vector has one owner and is not a shared item, so 'v'

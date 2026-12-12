@@ -30,6 +30,125 @@ test_that("vectors larger than the I/O buffer round-trip", {
   expect_identical(rws_read(file), list(x, strrep("b", 5e5), x))
 })
 
+test_that("serializing to memory leaves the data of large vectors where it is", {
+  expect_identical(borrowed_size(random_raw(4095L)), 0)
+  expect_identical(borrowed_size(random_raw(4096L)), 4096)
+  expect_identical(borrowed_size(runif(511)), 0)
+  expect_identical(borrowed_size(runif(512)), 4096)
+
+  # each vector once, however often it is reached
+  x <- runif(1e4)
+  y <- sample.int(1e4)
+  expect_identical(borrowed_size(list(x, 1, y, x, list(y))), 8e4 + 4e4)
+  frame <- data.frame(x = x, y = y, z = as.character(y), stringsAsFactors = FALSE)
+  expect_identical(borrowed_size(frame), 8e4 + 4e4)
+
+  # strings are written one by one, however long
+  expect_identical(borrowed_size(strrep("a", 1e5)), 0)
+
+  # What R's serialization writes is copied, and so is what it hands back
+  # to the writer, which may not be there for long: see write_native().
+  # What comes after that is left where it is again.
+  env <- new.env(parent = emptyenv())
+  env$x <- x + 1
+  code <- compiler::compile(as.call(list(as.name("identity"), env, x + 2)))
+  expect_identical(borrowed_size(code), 0)
+  expect_identical(borrowed_size(list(code, y)), 4e4)
+})
+
+test_that("serializing to memory gives the bytes that writing to a file does", {
+  # either side of the size from which a writer to memory leaves the data
+  # of a vector where it is until the end: see rws_put_payload()
+  for (n in c(4095L, 4096L, 4097L)) {
+    x <- random_raw(n)
+    expect_serialized_as_written(x)
+    expect_roundtrip(x)
+  }
+
+  large <- runif(1e5)
+  small <- runif(10)
+  cases <- list(
+    large,
+    seq_along(large) * 2L,
+    large > 0.5,
+    complex(real = large, imaginary = -large),
+    list(large + 1, large + 2),
+    list(small, large + 1, "a", large + 2, small),
+    list(large, large, list(large)),
+    structure(large + 1, names = as.character(seq_along(large)), note = large + 2),
+    data.frame(a = large, b = seq_along(large), c = large > 0.5, d = as.character(large)),
+    matrix(large, 100, dimnames = list(NULL, as.character(1:1000))),
+
+    # more of them than a writer has room to keep track of at first
+    lapply(1:100, function(i) runif(600)),
+
+    # what the buffer holds between two of them grows it
+    list(large + 1, lapply(1:5e4, function(i) c(i, i + 1)), large + 2)
+  )
+
+  for (x in cases) {
+    expect_serialized_as_written(x)
+    expect_roundtrip(x)
+  }
+})
+
+test_that("a large vector in a tail that two lists share is serialized as it is written", {
+  v <- random_raw(4096L)
+  tail <- cons(v, NULL)
+  rm(v)
+  heads <- list(cons(1, tail), cons(2, tail))
+
+  expect_serialized_as_written(heads)
+  expect_roundtrip(heads)
+
+  # R does not count the two ways to the vector as two references to it,
+  # so it is written twice, and borrowed from twice
+  skip_if(.Call(rws:::r_rws_maybe_shared, tail[[1]]))
+  expect_identical(borrowed_size(heads), 2 * 4096)
+})
+
+test_that("large vectors in an environment are serialized as they are written", {
+  env <- new.env(parent = emptyenv())
+  env$x <- runif(1e4)
+  env$y <- env$x
+  env$z <- sample.int(1e4)
+  expect_serialized_as_written(env)
+
+  out <- roundtrip(env)
+  expect_identical(as.list(out, sorted = TRUE), as.list(env, sorted = TRUE))
+  expect_true(same_object(out$x, out$y))
+})
+
+test_that("a large vector and a wrapper around it are serialized as they are written", {
+  x <- runif(1e4)
+  y <- x
+  attr(y, "note") <- "a"
+  skip_if_not(is_altrep(y) && same_object(altrep_data1(y), x))
+
+  # the data is written with whichever of the two comes first
+  expect_serialized_as_written(list(x, y))
+  expect_serialized_as_written(list(y, x))
+  expect_lt(length(rws_serialize(list(y, x))), 1.5 * 8 * length(x))
+})
+
+test_that("large vectors that compiled code leads to are serialized as they are written", {
+  # R's serialization writes the code, and hands the environment in it back
+  # to the writer: see write_native()
+  env <- new.env(parent = emptyenv())
+  env$x <- runif(1e4)
+  code <- compiler::compile(as.call(list(as.name("identity"), env)))
+  expect_serialized_as_written(code)
+
+  out <- eval(roundtrip(code))
+  expect_identical(out$x, env$x)
+
+  # an ALTREP object that is not a wrapper is all R's serialization
+  compact <- 1:1e5
+  skip_if_not(is_altrep(compact))
+  expect_serialized_as_written(list(compact, runif(1e4)))
+  expect_roundtrip(list(compact, runif(1e4)))
+})
+
 test_that("string encodings are preserved", {
   utf8 <- "\u00e9\u4e2d"
   latin1 <- iconv("\u00e9", "UTF-8", "latin1")
