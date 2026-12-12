@@ -334,33 +334,38 @@ static inline rws_slot* rws_table_find(const rws_table* table, SEXP key)
   }
 }
 
-/* Here rather than in rws-table.c for write_repeated_strings(), where a
-   lookup is most of what is done for a string. */
-static inline bool rws_table_get(const rws_table* table, SEXP key, uint32_t* value)
-{
-  if (table->capacity == 0)
-    return false;
-
-  /* The slot that is looked at first, on its own: a key that is in the
-     table is mostly there, and is then found without going into a loop. */
-  const rws_slot* slot = &table->slots[rws_table_index(table, key)];
-  if (RWS_UNLIKELY(slot->key != key)) {
-    slot = rws_table_find(table, key);
-    if (slot->key == NULL)
-      return false;
-  }
-
-  *value = slot->value;
-  return true;
-}
-
 void rws_table_free(rws_table* table);
+void rws_table_grow(rws_table* table);
+bool rws_table_get(const rws_table* table, SEXP key, uint32_t* value);
 
 /*
  * Find the value slot for 'key', adding the key if it is not present.
  * '*inserted' tells the caller whether the slot is new and needs a value.
+ *
+ * Here rather than in rws-table.c for write_character(), where this is
+ * most of what is done for a string that was written before.
  */
-uint32_t* rws_table_insert(rws_table* table, SEXP key, bool* inserted);
+static inline uint32_t* rws_table_insert(rws_table* table, SEXP key, bool* inserted)
+{
+  /* Growing before the lookup keeps the table at most 5/8 full, so that
+     rws_table_find() always reaches an empty slot. */
+  if (RWS_UNLIKELY((table->count + 1) * 8 > table->capacity * 5))
+    rws_table_grow(table);
+
+  /* The slot that is looked at first, on its own: a key that is in the
+     table is mostly there, and is then found without going into a loop. */
+  rws_slot* slot = &table->slots[rws_table_index(table, key)];
+  if (RWS_UNLIKELY(slot->key != key))
+    slot = rws_table_find(table, key);
+
+  *inserted = slot->key == NULL;
+  if (*inserted) {
+    slot->key = key;
+    table->count++;
+  }
+
+  return &slot->value;
+}
 
 /* ---- block filters ---- */
 

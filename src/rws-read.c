@@ -398,15 +398,14 @@ static inline const uint8_t* peek_varint(const uint8_t* p, const uint8_t* end, u
  * those that were read before, and are in the input that is at hand.
  * Returns how many that was, which is none if the first of them is new.
  *
- * This is read_string() for a column of labels, as write_repeated_strings()
- * is write_string() for one. Whatever it can make nothing of, it leaves
- * where it is, for read_string() to read or to reject.
+ * This is read_string() for a column of labels, without a look for more
+ * input at every byte. Whatever it can make nothing of, it leaves where it
+ * is for read_string(): that is how a string is created or rejected, how
+ * more input is decoded, and where an interrupt is looked for, since
+ * nothing is decoded here.
  */
 static R_xlen_t read_repeated_strings(rws_reader* r, SEXP x, R_xlen_t start, R_xlen_t n)
 {
-  /* once, for all of them: nothing is decoded while this runs */
-  rws_reader_poll(r);
-
   const uint8_t* cur = r->cur;
   const uint8_t* end = r->end;
   const SEXP* strings = r->string_ptr;
@@ -444,14 +443,12 @@ static SEXP read_character(rws_reader* r, uint8_t tag)
 
   R_xlen_t i = 0;
   while (i < n) {
-    R_xlen_t n_strings = r->n_strings;
+    i += read_repeated_strings(r, x, i, n);
+    if (i == n)
+      break;
+
     SET_STRING_ELT(x, i, read_string(r));
     i++;
-
-    /* as in write_character(): a vector of new strings is not held up by
-       a look at each of them that comes to nothing */
-    if (r->n_strings == n_strings)
-      i += read_repeated_strings(r, x, i, n);
   }
 
   UNPROTECT(1);

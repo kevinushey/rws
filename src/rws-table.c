@@ -4,7 +4,7 @@
 
 #define RWS_TABLE_INITIAL_BITS 10
 
-static void table_grow(rws_table* table)
+void rws_table_grow(rws_table* table)
 {
   int bits = table->capacity == 0 ? RWS_TABLE_INITIAL_BITS : (64 - table->shift) + 1;
   size_t capacity = (size_t) 1 << bits;
@@ -30,19 +30,15 @@ void rws_table_free(rws_table* table)
   memset(table, 0, sizeof(*table));
 }
 
-uint32_t* rws_table_insert(rws_table* table, SEXP key, bool* inserted)
+bool rws_table_get(const rws_table* table, SEXP key, uint32_t* value)
 {
-  /* Growing before the lookup keeps the table at most 5/8 full, so that
-     rws_table_find() always reaches an empty slot. */
-  if ((table->count + 1) * 8 > table->capacity * 5)
-    table_grow(table);
+  if (table->capacity == 0)
+    return false;
 
-  rws_slot* slot = rws_table_find(table, key);
-  *inserted = slot->key == NULL;
-  if (*inserted) {
-    slot->key = key;
-    table->count++;
-  }
+  const rws_slot* slot = rws_table_find(table, key);
+  if (slot->key == NULL)
+    return false;
 
-  return &slot->value;
+  *value = slot->value;
+  return true;
 }
