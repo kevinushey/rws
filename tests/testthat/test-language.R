@@ -35,6 +35,7 @@ test_that("long pairlists do not recurse", {
 
 test_that("pairlist tags that are not symbols round-trip", {
   # the hash chains of utils::hashtab() have the keys as their tags
+  skip_if_not(exists("hashtab", envir = asNamespace("utils")))
   h <- utils::hashtab()
   utils::sethash(h, "key", 1)
   utils::sethash(h, c(1, 2), "value")
@@ -173,9 +174,13 @@ test_that("a namespace that cannot be loaded is replaced by the global environme
     bytes
   }
 
+  # before R 4.1, R warns whatever the variable says
   Sys.setenv("_R_NO_REPORT_MISSING_NAMESPACES_" = "true")
   bytes <- rename(rws_serialize(list(asNamespace("tools"), 1)))
-  expect_silent(out <- rws_unserialize(bytes))
+  if (getRversion() >= "4.1.0")
+    expect_silent(out <- rws_unserialize(bytes))
+  else
+    expect_warning(out <- rws_unserialize(bytes), "t00ls.*not available")
   expect_identical(out, list(globalenv(), 1))
 
   Sys.unsetenv("_R_NO_REPORT_MISSING_NAMESPACES_")

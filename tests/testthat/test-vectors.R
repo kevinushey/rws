@@ -115,8 +115,14 @@ test_that("what is known about a sorted vector is kept", {
 
   for (x in list(doubles, integers, strings, sort(integers, decreasing = TRUE))) {
     out <- roundtrip(list(x, x))
-    expect_serialized_alike(out[[1]], x)
+    expect_identical(out[[1]], x)
     expect_true(same_object(out[[1]], out[[2]]))
+
+    # Before R 4.2, R's serialization also writes a wrapper that knows
+    # nothing as a wrapper, which 'integers' is there. It is read back as
+    # the vector it stands for, as later versions of R have it.
+    if (getRversion() >= "4.2.0")
+      expect_serialized_alike(out[[1]], x)
   }
 })
 

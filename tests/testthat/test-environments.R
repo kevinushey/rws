@@ -360,7 +360,8 @@ test_that("dots round-trip", {
 
   # evaluated once, and in the environment that was read
   expect_identical(eval(quote(...length()), out), 3L)
-  expect_identical(eval(quote(...names()), out)[[3]], "named")
+  if (getRversion() >= "4.1.0")
+    expect_identical(eval(quote(...names()), out)[[3]], "named")
   expect_identical(eval(quote(..3), out), 10)
   expect_identical(eval(quote(..3), out), 10)
   expect_identical(counter$n, 0)
@@ -382,8 +383,15 @@ test_that("an argument passed on through dots is still one promise", {
   read <- parent.env(out[[2]])
   expect_identical(read$n, 0)
   expect_identical(out[[2]]$x, 1)
-  expect_identical(eval(quote(..1), out[[1]]), 1)
-  expect_identical(read$n, 1)
+
+  # From R 4.0 on, what is passed on is a new promise whose code is the one
+  # that came in, and that one is written once. R 3.6 passes on the promise
+  # itself, which the binding and the dots list then each write, as they
+  # do in R's serialization.
+  if (getRversion() >= "4.0.0") {
+    expect_identical(eval(quote(..1), out[[1]]), 1)
+    expect_identical(read$n, 1)
+  }
 
   # as it is in what was written
   expect_identical(frames[[2]]$x, 1)
