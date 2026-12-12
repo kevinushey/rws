@@ -9,7 +9,7 @@
  */
 #define RWS_PREFETCH_AHEAD 8
 
-static void write_item(rws_writer* w, SEXP x, bool force_shared);
+static bool write_item(rws_writer* w, SEXP x, bool force_shared);
 static void write_code(rws_writer* w, SEXP code);
 
 /* ---- ids ---- */
@@ -225,13 +225,9 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
   if (tag & RWS_FLAG_SHARED)
     register_object(w, x);
 
-  /* A list with more than one reference may be the list inside a wrapper.
-     Where one of the two is reached from inside the other, both are gone
-     through: see write_item(). The elements then have to be found again,
-     and their own reference counts do not say that they will be. Nor do
-     the wrapper's: one reference to it is enough, if the list inside it
-     has another. */
-  bool has_ids = rws_maybe_shared(x) || (elements != x && rws_maybe_shared(elements));
+  /* The elements of a list are mostly of a kind: where one was looked
+     up, the ones after it probably are too. */
+  bool looked_up = false;
 
   R_xlen_t n = XLENGTH(elements);
   rws_put_varint(w, (uint64_t) n);
@@ -242,7 +238,7 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
   for (R_xlen_t i = 0; i < n; i++) {
     if (i + RWS_PREFETCH_AHEAD < n) {
       SEXP ahead = items[i + RWS_PREFETCH_AHEAD];
-      if (has_ids)
+      if (looked_up)
         RWS_PREFETCH(rws_table_first_slot(&w->table, ahead));
 
       /* Not into the first-level cache: writing the elements in between
@@ -251,7 +247,7 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
       RWS_PREFETCH_L2(ahead);
     }
 
-    write_item(w, items[i], has_ids);
+    looked_up = write_item(w, items[i], false);
   }
 
   if (tag & RWS_FLAG_ATTR)
@@ -996,25 +992,26 @@ static bool always_shared(uint8_t kind)
   }
 }
 
-static void write_item(rws_writer* w, SEXP x, bool force_shared)
+/* Returns whether 'x' was looked up, by its address or as a string. */
+static bool write_item(rws_writer* w, SEXP x, bool force_shared)
 {
   switch (TYPEOF(x)) {
   case NILSXP:
     rws_put_u8(w, RWS_NULL);
-    return;
+    return false;
   case CHARSXP:
     rws_put_u8(w, RWS_CHAR);
     write_string(w, x);
-    return;
+    return true;
   case SYMSXP:
     if (x == R_MissingArg) {
       rws_put_u8(w, RWS_MISSING_ARG);
-      return;
+      return false;
     }
     break;
   case ENVSXP:
     if (write_special_env(w, x))
-      return;
+      return false;
     break;
   default:
     break;
@@ -1033,14 +1030,28 @@ static void write_item(rws_writer* w, SEXP x, bool force_shared)
   }
 
   /* An object with at most one reference is reachable along one path
-     only, so it is written inline, and costs no table entry or id. */
-  bool shared = force_shared || always_shared(kind) || rws_maybe_shared(x);
-  if (shared) {
+     only, so it is written inline, and costs no table entry or id. The
+     object that was asked for can be the exception: see
+     rws_write_object(). */
+  bool shared = force_shared || always_shared(kind) || rws_maybe_shared(x) || x == w->root_object;
+
+  /* The other exception is an element of a list that is gone through
+     twice, as the list and as a wrapper around it, where one of the two is
+     reached from inside the other: see below. Nothing tells of that
+     beforehand but the list having a second reference, which most lists
+     have without a wrapper, so the element is written twice. That costs
+     its bytes, and what is read no longer shares it; giving every element
+     of every such list an id costs more. An element that is given an id
+     whatever its references, as a wrapper that shares its data is below,
+     must be found the second time. */
+  bool shares_data = wrapped != NULL && rws_maybe_shared(wrapped);
+  bool looked_up = shared || shares_data;
+  if (looked_up) {
     uint32_t id;
     if (rws_table_get(&w->table, x, &id)) {
       rws_put_u8(w, RWS_REF);
       rws_put_varint(w, id);
-      return;
+      return true;
     }
   }
 
@@ -1050,7 +1061,6 @@ static void write_item(rws_writer* w, SEXP x, bool force_shared)
      if it is reached itself. */
   uint32_t data_id;
   bool same_data = false;
-  bool shares_data = wrapped != NULL && rws_maybe_shared(wrapped);
   if (shares_data) {
     /* A list has to be all written first, which is when it is put with
        the data that is written. A reader whose R has no wrappers for
@@ -1086,7 +1096,7 @@ static void write_item(rws_writer* w, SEXP x, bool force_shared)
       register_object(w, x);
     if (tag & RWS_FLAG_ATTR)
       write_attributes(w, x);
-    return;
+    return looked_up;
   }
 
   SEXP elements = wrapped != NULL ? wrapped : x;
@@ -1180,6 +1190,8 @@ static void write_item(rws_writer* w, SEXP x, bool force_shared)
     bool inserted;
     *rws_table_insert(&w->data_written, written, &inserted) = id;
   }
+
+  return looked_up;
 }
 
 /* ---- entry points ---- */
@@ -1218,5 +1230,6 @@ void rws_write_object(rws_writer* w, SEXP object)
 {
   /* The caller's reference is not one R counts, so a cycle can lead back
      to the object even when it looks unshared. */
+  w->root_object = object;
   write_item(w, object, true);
 }

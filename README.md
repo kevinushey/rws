@@ -109,7 +109,9 @@ compression off. Such builds can't read some compressed numeric vectors.
   Locked bindings stay locked.
 - Shared vectors stay shared, even across different lists or data frames.
   One exception is compiled code. rws uses R's own serializer for it,
-  so vectors inside compiled code can be duplicated.
+  so vectors inside compiled code can be duplicated. Another is a list
+  that holds, inside an environment, a copy of itself with other
+  attributes. Elements that nothing else refers to are written for both.
 - rws records package namespaces by name. If R can't load a namespace,
   it warns and substitutes the global environment.
 - External pointers come back as null pointers and weak references

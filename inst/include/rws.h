@@ -63,7 +63,8 @@ void rws_init(void);
  * Save every binding of 'env' (hidden names included) to the file at 'path'.
  *
  * Objects reachable through more than one path are written once, and are
- * shared again after loading. Promises are not forced and active bindings
+ * shared again after loading, with the exceptions that the R documentation
+ * of rws_save() lists. Promises are not forced and active bindings
  * are not evaluated. References to 'env' itself are stored symbolically,
  * and resolve to whichever environment the file is later loaded into.
  */

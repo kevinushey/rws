@@ -232,6 +232,124 @@ test_that("packed doubles round-trip bit for bit", {
   expect_compressed_roundtrip(c(round(rnorm(70000), 2), rnorm(70000), rep(NA_real_, 70000), seq_len(70001)))
 })
 
+test_that("doubles are packed alike wherever in a block the odd element is", {
+  # The first elements of a block are planned one by one, and those after
+  # them a run at a time and two together, for as long as each is what the
+  # plan has come to: see plan_doubles(). So the element that is not is
+  # put among the first, on either side of where a run begins, in each
+  # half of a pair, and last, where in a block of an odd length it has no
+  # other to make a pair with. It is there once, and so new to the plan
+  # wherever it is, and then a second time in a run of its own, so that
+  # one of the two is what the plan has come to by then.
+  quiet_na <- NA_real_ + 1
+  odd <- list(
+    list(value = NA_real_, exponent = 2),
+    list(value = quiet_na, exponent = 2),
+    list(value = NaN, exponent = 2),
+    list(value = -NaN, exponent = 2),
+    list(value = Inf, exponent = 2),
+    list(value = -Inf, exponent = 2),
+    list(value = -0, exponent = 2),
+    list(value = pi, exponent = 2),
+    list(value = 5e-324, exponent = 2),
+    list(value = 1e300, exponent = 2),
+    # regular, and outside the range of the rest
+    list(value = -250.75, exponent = 2, regular = TRUE),
+    # regular over a higher power of ten, which the rest then have too
+    list(value = 0.125, exponent = 3, regular = TRUE),
+    list(value = 0.0625, exponent = 4, regular = TRUE)
+  )
+
+  for (n in c(2100, 2101)) {
+    hundredths <- sample.int(10000L, n, replace = TRUE) / 100
+
+    for (case in odd) {
+      for (at in c(1, 2, 32, 33, 34, 544, 545, 546, 1057, n - 1, n)) {
+        for (again in list(integer(), 1800)) {
+          x <- hundredths
+          x[c(at, again)] <- case$value
+          expect_compressed_roundtrip(x)
+
+          if (packs_decimals()) {
+            regular <- if (isTRUE(case$regular)) x else x[-c(at, again)]
+            expect_identical(packings(x), packing_of(regular, case$exponent, if (isTRUE(case$regular)) 0 else 1))
+          }
+        }
+      }
+    }
+  }
+})
+
+test_that("doubles are packed alike whatever their elements turn into late in a block", {
+  n <- 5000
+  quiet_na <- NA_real_ + 1
+
+  # zeros of each sign, where it is the negative ones that are special:
+  # with the first of either kind among the elements planned one by one,
+  # and after them
+  for (first in list(0, -0)) {
+    zeros <- sample(c(0, -0), n, replace = TRUE)
+    for (start in c(1, 40, 600)) {
+      x <- c(rep(first, start), zeros)
+      expect_compressed_roundtrip(x)
+      expect_identical(packings(x), packing_of(0, 0, 1))
+    }
+  }
+
+  # whole numbers around 2^50, which is as far as two are planned together
+  limit <- 2^50
+  spread <- sample.int(1000L, n, replace = TRUE)
+  for (x in list(limit - spread, limit + spread, limit + spread - 500, c(rep(limit - 1, 600), limit + spread))) {
+    for (signed in list(x, -x)) {
+      expect_compressed_roundtrip(signed)
+      expect_identical(packings(signed), packing_of(signed, 0, 0))
+      expect_compressed_roundtrip(replace(signed, c(50, 3000), NA))
+      expect_identical(packings(replace(signed, c(50, 3000), NA)), packing_of(signed[-c(50, 3000)], 0, 1))
+    }
+  }
+
+  # numbers that are not, each of its own kind: three are kept as they are,
+  # and a block with a fourth is not packed
+  dates <- as.numeric(as.Date("2020-01-01") + sample.int(2000L, n, replace = TRUE))
+  kinds <- list(NA_real_, quiet_na, NaN, Inf)
+  x <- dates
+  for (k in seq_along(kinds)) {
+    x[c(700, 1900, 4100)[seq_len(min(k, 3))] + k] <- kinds[[k]]
+    expect_compressed_roundtrip(x)
+
+    regular <- x[is.finite(x)]
+    if (k <= 3)
+      expect_identical(packings(x), packing_of(regular, 0, k))
+    else
+      expect_identical(nrow(packings(x)), 0L)
+  }
+
+  skip_if_not(packs_decimals(), "a build that packs decimals")
+
+  # A higher power of ten for the last elements of the last block: each
+  # block is planned for itself, and the last one from where it changes.
+  block <- block_length(0)
+  hundredths <- sample.int(10000L, 3 * block, replace = TRUE) / 100
+  late <- list(
+    list(values = 0.125, exponent = 3),
+    list(values = c(0.125, 0.0625), exponent = 4),
+    # nine places take the hundredths out of what 32 bits can hold
+    list(values = c(0.5, 1e-9), exponent = NA)
+  )
+
+  for (case in late) {
+    x <- hundredths
+    x[length(x) - 3 - seq_along(case$values)] <- case$values
+    expect_compressed_roundtrip(x)
+
+    expected <- rbind(packing_of(x[seq_len(block)], 2, 0), packing_of(x[block + seq_len(block)], 2, 0))
+    if (!is.na(case$exponent))
+      expected <- rbind(expected, packing_of(x[2 * block + seq_len(block)], case$exponent, 0))
+
+    expect_identical(packings(x), expected)
+  }
+})
+
 test_that("packed doubles round-trip at every number of bits", {
   # a base at each end of the whole numbers that doubles have exactly, so
   # that codes of up to 32 bits are added to each
@@ -562,6 +680,117 @@ test_that("data that does not compress is stored as it is", {
 
   # a few bytes for each block that holds it
   expect_lt(length(compressed), length(plain) + 50)
+})
+
+test_that("serializing to memory leaves blocks that are stored as they are in their vectors", {
+  block <- 2^18
+
+  # a last block that is shorter too, unless it is small
+  expect_identical(borrowed_size(random_raw(3 * block + 4096), compress = TRUE), 3 * block + 4096)
+  expect_identical(borrowed_size(random_raw(3 * block + 4095), compress = TRUE), 3 * block)
+
+  # elements are a block of their own from fewer bytes than others are
+  expect_identical(borrowed_size(random_integers(1024L), compress = TRUE), 4096)
+  expect_identical(borrowed_size(random_doubles(block / 8 + 512), compress = TRUE), block + 4096)
+
+  # only the blocks that came out no smaller any other way
+  x <- c(random_raw(block), raw(block), random_raw(block), raw(block), random_raw(5000))
+  expect_identical(payload_blocks(x)$compressed, c(FALSE, TRUE, FALSE, TRUE))
+  expect_identical(borrowed_size(x, compress = TRUE), 2 * block + 5000)
+  expect_identical(borrowed_size(raw(4 * block), compress = TRUE), 0)
+  expect_identical(borrowed_size(runif(1e5), compress = TRUE), 0)
+
+  # What reaches a block through the writer's buffer is copied, though the
+  # block is stored as it is: the buffer is filled again.
+  small <- lapply(1:8, function(i) random_raw(1e5))
+  expect_false(any(written_blocks(rws_serialize(small, compress = TRUE))$compressed))
+  expect_identical(borrowed_size(small, compress = TRUE), 0)
+
+  # So is what R's serialization writes, which nothing holds once it is
+  # written. What it hands back to the writer is left where it is like
+  # anything else: see write_native().
+  env <- new.env(parent = emptyenv())
+  env$x <- random_integers(2048L)
+  code <- compiler::compile(as.call(list(as.name("identity"), env, random_raw(2 * block))))
+  expect_false(all(payload_blocks(code)$compressed))
+  expect_identical(borrowed_size(code, compress = TRUE), 8192)
+
+  # and that includes what is made for R's serialization to write
+  expect_identical(borrowed_size(fresh_state(random_integers(2048L)), compress = TRUE), 8192)
+})
+
+test_that("serializing to memory with compression gives the bytes that writing to a file does", {
+  block <- 2^18
+  large <- random_doubles(1e5)
+  small <- random_doubles(10)
+
+  env <- new.env(parent = emptyenv())
+  env$x <- random_integers(2048L)
+
+  cases <- list(
+    # blocks that are stored and blocks that are not, in turn, and a last
+    # block that is shorter
+    c(random_raw(block), raw(block), random_raw(block), raw(block), random_raw(5000)),
+    c(raw(block), random_raw(block), raw(block), random_raw(100)),
+    c(random_doubles(block / 8), numeric(block / 8), random_doubles(block / 8 + 100)),
+    c(random_integers(block / 4), seq_len(block / 4), random_integers(block / 4 + 100)),
+
+    # either side of the size from which a block is left where it is
+    random_integers(1023L),
+    random_integers(1024L),
+    random_integers(1025L),
+
+    # the same vector, found again and written again
+    list(large, large, list(large)),
+    list(small, large, "a", random_integers(1e5), small),
+    structure(large, names = as.character(seq_along(large)), note = random_integers(1e5)),
+    data.frame(a = large, b = random_integers(1e5), c = seq_along(large), d = as.character(large)),
+
+    # more blocks than a writer has room to keep track of at first
+    lapply(1:100, function(i) random_integers(1024L)),
+
+    # what the buffer holds between two of them is blocks of its own
+    list(large, lapply(1:5e4, function(i) c(i, i + 1)), random_integers(1e5)),
+    lapply(1:8, function(i) random_raw(1e5))
+  )
+
+  for (x in cases) {
+    expect_serialized_as_written(x, compress = TRUE)
+    expect_compressed_roundtrip(x)
+  }
+
+  # what R's serialization writes, around what it hands back to the writer
+  constant <- random_raw(2 * block)
+  code <- compiler::compile(as.call(list(as.name("list"), env, constant)))
+  expect_serialized_as_written(code, compress = TRUE)
+  value <- eval(rws_unserialize(rws_serialize(code, compress = TRUE)))
+  expect_identical(value[[1]]$x, env$x)
+  expect_identical(value[[2]], constant)
+})
+
+test_that("a block that is stored as it is can be left in the same vector twice", {
+  v <- random_integers(1024L)
+  tail <- cons(v, NULL)
+  rm(v)
+  heads <- list(cons(1, tail), cons(2, tail))
+
+  expect_serialized_as_written(heads, compress = TRUE)
+  expect_compressed_roundtrip(heads)
+
+  # R does not count the two ways to the vector as two references to it,
+  # so it is written twice
+  skip_if(.Call(rws:::r_rws_maybe_shared, tail[[1]]))
+  expect_identical(borrowed_size(heads, compress = TRUE), 2 * 4096)
+})
+
+test_that("blocks left in vectors that exist only while an ALTREP vector is written are serialized as they are written", {
+  x <- lapply(1:4, function(i) fresh_state(random_integers(2048L)))
+
+  # Each would be collected as soon as it is written if the writer did not
+  # hold it, and no block of it is copied before the writer is done.
+  bytes <- serialize_collecting(x, compress = TRUE)
+  expect_true(identical(bytes, written_bytes(x, compress = TRUE)))
+  expect_identical(rws_unserialize(bytes), x)
 })
 
 test_that("sharing is preserved when compressed", {
