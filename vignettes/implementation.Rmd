@@ -1,12 +1,13 @@
 ---
 title: "How rws saves and restores a workspace"
 output:
-  rmarkdown::html_vignette:
-    toc: true
-    toc_depth: 2
+  markdown::html_format:
+    options:
+      toc: true
+      js_highlight: false
 vignette: >
   %\VignetteIndexEntry{How rws saves and restores a workspace}
-  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEngine{knitr::knitr}
   %\VignetteEncoding{UTF-8}
 ---
 
