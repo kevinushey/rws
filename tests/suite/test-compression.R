@@ -332,6 +332,68 @@ test_that("elements that compress to very little are compressed as a whole", {
   expect_identical(zstd_frames(seq_len(30000) / 7), 1L)
 })
 
+test_that("a block of one element over and over is written as its header", {
+  # a block of 2^18 bytes says so in three, and a block of one byte ends
+  # the stream
+  size <- as.raw(c(0x80, 0x80, 0x10))
+  end <- as.raw(c(0x01, 0x00, 0x1f))
+
+  # The method, then no bits to an element and no special element, a power
+  # of ten for doubles, and the base.
+  expect_identical(utils::tail(rws_serialize(numeric(2^15), compress = TRUE), 10), c(size, as.raw(c(0x40, 0x00, 0x00, 0x00)), end))
+  expect_identical(utils::tail(rws_serialize(rep(-7L, 2^16), compress = TRUE), 9), c(size, as.raw(c(0x30, 0x00, 0x0d)), end))
+  expect_identical(utils::tail(rws_serialize(rep(TRUE, 2^16), compress = TRUE), 9), c(size, as.raw(c(0x30, 0x00, 0x02)), end))
+
+  # An element that is special: for integers and logical values that is
+  # NA, and for doubles its bits come after the base.
+  expect_identical(utils::tail(rws_serialize(rep(NA, 2^16), compress = TRUE), 9), c(size, as.raw(c(0x30, 0x40, 0x00)), end))
+  expect_identical(
+    utils::tail(rws_serialize(rep(-0, 2^15), compress = TRUE), 18),
+    c(size, as.raw(c(0x40, 0x40, 0x00, 0x00)), writeBin(-0, raw()), end)
+  )
+
+  # each block of a vector has a header of its own, and nothing else
+  block <- c(size, as.raw(c(0x30, 0x00, 0x02)))
+  bytes <- rws_serialize(rep(1L, 3 * 2^16), compress = TRUE)
+  expect_identical(utils::tail(bytes, 21), c(block, block, block, end))
+  expect_length(bytes, length(file_header(bytes)) + 6L + 21L)
+
+  skip_if_not(packs_decimals(), "a build that packs decimals")
+  expect_identical(utils::tail(rws_serialize(rep(0.25, 2^15), compress = TRUE), 10), c(size, as.raw(c(0x40, 0x00, 0x02, 0x32)), end))
+})
+
+test_that("blocks of one element over and over round-trip bit for bit", {
+  max <- .Machine$integer.max
+  quiet_na <- NA_real_ + 1
+
+  # each with an element of its type that has other bits
+  pairs <- list(
+    list(0L, NA_integer_), list(NA_integer_, 0L), list(-max, max), list(TRUE, NA), list(NA, FALSE),
+    list(0, -0), list(-0, 0), list(NA_real_, NaN), list(NaN, NA_real_), list(NA_real_, quiet_na), list(NaN, -NaN),
+    list(Inf, -Inf), list(pi, 0), list(0.1, 0.2), list(2^53, 2^53 - 1), list(5e-324, 0)
+  )
+
+  for (pair in pairs) {
+    value <- pair[[1]]
+    block <- 2^18 / (if (is.double(value)) 8 else 4)
+
+    # One block, and two with a third that is long enough to be looked at
+    # for this, or too short.
+    for (n in c(block, 2 * block + 4096, 2 * block + 3)) {
+      x <- rep(value, n)
+      expect_compressed_roundtrip(x)
+
+      # with one element that differs: the first, the last, and the ones
+      # on either side of where a block ends
+      for (place in unique(c(1, block, min(block + 1, n), n))) {
+        y <- x
+        y[[place]] <- pair[[2]]
+        expect_compressed_roundtrip(y)
+      }
+    }
+  }
+})
+
 test_that("data that does not compress is stored as it is", {
   x <- random_raw(1e6)
   plain <- rws_serialize(x)

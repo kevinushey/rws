@@ -258,6 +258,27 @@ static size_t compress_planes(
 }
 
 /*
+ * Whether a block holds one element over and over, bit for bit: zero is not
+ * negative zero here, and one NaN is not another.
+ *
+ * Such a block packs into its header, with no bits to an element, and the
+ * ways of writing a block that are tried otherwise would come to the same
+ * after shuffling and compressing all of it. A block that only starts out
+ * like this costs the comparison up to the element that differs.
+ *
+ * A short block is left to be tried every way: a header that describes one
+ * element can be longer than a few elements written as they are.
+ */
+static bool is_constant(const uint8_t* data, size_t n, unsigned width)
+{
+  if (!is_element_width(width) || n < RWS_FILTER_MIN_SIZE)
+    return false;
+
+  /* each element against the one after it */
+  return memcmp(data, data + width, n - width) == 0;
+}
+
+/*
  * Write 'n' bytes, at most RWS_BLOCK_SIZE, as one block, in whichever way
  * comes out smallest:
  *
@@ -280,6 +301,15 @@ static void write_block(rws_writer* w, const uint8_t* data, size_t n, unsigned w
   if (w->unpolled >= RWS_INTERRUPT_BYTES) {
     w->unpolled = 0;
     R_CheckUserInterrupt();
+  }
+
+  rws_packing packing;
+  if (is_constant(data, n, width) && rws_pack_plan(data, width, width, &packing, w->wholes) && packing.bits == 0) {
+    /* the header says what the element is, and nothing follows it */
+    encoding constant = { data, 0, RWS_CODEC_STORED, width == 4 ? RWS_FILTER_PACK4 : RWS_FILTER_PACK8 };
+    uint8_t header[BLOCK_HEADER_MAX];
+    writer_write(w, header, encode_block_header(header, n, &constant, &packing));
+    return;
   }
 
   /* Each candidate has room for the header in front of it, so that the
@@ -312,7 +342,6 @@ static void write_block(rws_writer* w, const uint8_t* data, size_t n, unsigned w
   if (shuffled.size != 0)
     consider(&best, &shuffled, n, NULL);
 
-  rws_packing packing;
   if (is_element_width(width) && rws_pack_plan(data, n, width, &packing, w->wholes)) {
     encoding packed = { filtered, 0, RWS_CODEC_STORED, width == 4 ? RWS_FILTER_PACK4 : RWS_FILTER_PACK8 };
     packed.size = rws_packed_size(n / width, packing.bits);
