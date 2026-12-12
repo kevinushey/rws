@@ -370,6 +370,13 @@ Zstandard. If none saves space, the block stays unfiltered and
 uncompressed. Block headers can therefore make incompressible input
 slightly larger.
 
+For doubles that don’t pack, the writer looks for repeated values in the
+first 4 KiB. If many values repeat or a few account for most of the
+sample, it also tries Zstandard without shuffling. This lets the
+compressor match all eight bytes of a value at once. A column with
+mostly missing values and a few measurements can benefit even when the
+measurements themselves are all different.
+
 Trying every method on every block of a long column would repeat a lot
 of work. When packing wins, the writer can try just the packed forms on
 subsequent full blocks. It checks the bit width, compresses a 4 KiB
