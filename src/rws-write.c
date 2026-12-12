@@ -902,10 +902,116 @@ static void write_code(rws_writer* w, SEXP code)
   write_item(w, code, false);
 }
 
+/* ---- the attributes of an ALTREP object ---- */
+
+/*
+ * R's serialization writes an ALTREP object with its attributes, and what
+ * those lead to as it writes anything. Nothing in them is then shared with
+ * the rest of the file, and the environment being saved is written by its
+ * name if it has one, so that a function in an attribute refers to the
+ * environment of that name wherever it is loaded.
+ *
+ * So R is given a twin of the object instead: of its class, with its data,
+ * and with an external pointer in the place of each attribute. R asks
+ * native_persistent_name() about an external pointer rather than write it,
+ * and write_native() writes the attribute where it would have written the
+ * pointer. A reader hands R what was written there, as it does for
+ * anything R asks it for, and so needs to know nothing of this.
+ */
+typedef struct twin_maker {
+  SEXP twin;
+  SEXP handle;
+  bool is_object;
+  bool failed;
+} twin_maker;
+
+static bool stands_for_attribute(SEXP object, SEXP handle)
+{
+  return TYPEOF(object) == EXTPTRSXP && R_ExternalPtrTag(object) == handle;
+}
+
+/* The attribute, which the pointer lets go of: it is held by the object it is an attribute of. */
+static SEXP take_attribute(SEXP pointer)
+{
+  SEXP value = R_ExternalPtrProtected(pointer);
+  R_SetExternalPtrProtected(pointer, R_NilValue);
+
+  return value;
+}
+
+static SEXP add_stand_in(SEXP name, SEXP value, void* data)
+{
+  twin_maker* maker = data;
+
+  /* the one name under which R_do_slot_assign() does not store what it is given */
+  static SEXP data_part = NULL;
+  if (data_part == NULL)
+    data_part = Rf_install(".Data");
+
+  if (name == data_part) {
+    maker->failed = true;
+    return name;
+  }
+
+  /* R notes that an object has a class where it is given one, and the
+     attribute is then where it is to be */
+  if (name == R_ClassSymbol && maker->is_object)
+    Rf_setAttrib(maker->twin, name, R_BlankScalarString);
+
+  SEXP pointer = PROTECT(R_MakeExternalPtr(NULL, maker->handle, value));
+  R_do_slot_assign(maker->twin, name, pointer);
+  UNPROTECT(1);
+
+  return NULL;
+}
+
+static SEXP drop_stand_in(SEXP name, SEXP value, void* data)
+{
+  if (stands_for_attribute(value, data))
+    take_attribute(value);
+
+  return NULL;
+}
+
+/* Have the twin let go of the data it shares, which is not to look shared for having been written. */
+static void release_twin(SEXP twin)
+{
+  R_set_altrep_data1(twin, R_NilValue);
+  R_set_altrep_data2(twin, R_NilValue);
+}
+
+/*
+ * What R's serialization is to be given for 'x': the twin described above,
+ * or 'x' itself if it has no attributes or is not an ALTREP object, or if
+ * a twin cannot be given what 'x' has.
+ */
+static SEXP native_subject(SEXP x, SEXP handle)
+{
+  if (!ALTREP(x) || !rws_has_attributes(x))
+    return x;
+
+  R_altrep_class_t class = R_SUBTYPE_INIT(ALTREP_CLASS(x));
+  SEXP twin = PROTECT(R_new_altrep(class, R_altrep_data1(x), R_altrep_data2(x)));
+
+  twin_maker maker = { twin, handle, Rf_isObject(x) != 0, false };
+  rws_map_attributes(x, add_stand_in, &maker);
+  rws_r.setlevels(twin, rws_r.levels(x));
+
+  if (maker.failed || (Rf_isObject(twin) != 0) != maker.is_object) {
+    rws_map_attributes(twin, drop_stand_in, handle);
+    release_twin(twin);
+    twin = x;
+  }
+
+  UNPROTECT(1);
+  return twin;
+}
+
 /*
  * Bytecode, builtins and ALTREP objects other than wrappers are written
  * with R's own serialization, which knows how. Vectors inside such an
- * object are not shared with the rest of the file.
+ * object are not shared with the rest of the file; the attributes of an
+ * ALTREP object are.
  */
 static void write_native(rws_writer* w, SEXP x)
 {
@@ -913,6 +1019,7 @@ static void write_native(rws_writer* w, SEXP x)
   PROTECT_WITH_INDEX(out.bytes = Rf_allocVector(RAWSXP, 256), &out.bytes_index);
   PROTECT_WITH_INDEX(out.hooks = Rf_allocVector(VECSXP, 4), &out.hooks_index);
   SEXP handle = PROTECT(R_MakeExternalPtr(&out, R_NilValue, R_NilValue));
+  SEXP subject = PROTECT(native_subject(x, handle));
 
   struct R_outpstream_st stream;
   R_InitOutPStream(
@@ -925,26 +1032,42 @@ static void write_native(rws_writer* w, SEXP x)
     native_persistent_name,
     handle
   );
-  R_Serialize(x, &stream);
-
-  /* An ALTREP object says what R's serialization is to write of it, and
-     may make that up on the spot. Nothing but 'out.hooks' then holds what
-     was found in it, which is given ids and borrowed from like anything
-     else, so the writer holds 'out.hooks' for as long as that matters. */
-  if (out.n_hooks > 0)
-    rws_writer_keep(w, out.hooks);
+  R_Serialize(subject, &stream);
+  if (subject != x)
+    release_twin(subject);
 
   rws_put_u8(w, RWS_NATIVE | RWS_FLAG_SHARED);
   rws_put_varint(w, (uint64_t) out.n_hooks);
-  for (R_xlen_t i = 0; i < out.n_hooks; i++)
-    write_item(w, VECTOR_ELT(out.hooks, i), false);
+
+  bool found_inside = false;
+  for (R_xlen_t i = 0; i < out.n_hooks; i++) {
+    SEXP object = VECTOR_ELT(out.hooks, i);
+    bool attribute = stands_for_attribute(object, handle);
+    if (attribute)
+      object = take_attribute(object);
+    else
+      found_inside = true;
+
+    /* An attribute has an id whatever its references. One that leads
+       back to 'x' has 'x' written from inside it, attributes and all,
+       before 'x' is known: what comes ahead of it is then met again. */
+    write_item(w, object, attribute);
+  }
 
   if (!write_postorder_marker(w, x, true)) {
     rws_put_varint(w, out.size);
     rws_put_bytes(w, RAW(out.bytes), out.size);
   }
 
-  UNPROTECT(3);
+  /* An ALTREP object says what R's serialization is to write of it, and
+     may make that up on the spot. Nothing but 'out.hooks' then holds what
+     was found in it, which is given ids and borrowed from like anything
+     else, so the writer holds 'out.hooks' for as long as that matters.
+     An attribute is held by the object. */
+  if (found_inside)
+    rws_writer_keep(w, out.hooks);
+
+  UNPROTECT(4);
 }
 
 /* ---- the native encoding ---- */

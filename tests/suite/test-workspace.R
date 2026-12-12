@@ -80,6 +80,56 @@ test_that("compiled code that refers to the global environment goes where that i
   expect_identical(target$nested(), "loaded")
 })
 
+test_that("a function in an attribute of an ALTREP vector goes where the global environment is loaded", {
+  # all of the global environment is saved
+  skip_if_not(length(setdiff(ls(globalenv(), all.names = TRUE), ".Random.seed")) == 0L)
+  on.exit(rm(list = c("value", "strings", "nested", "direct"), envir = globalenv()))
+
+  assign("value", "saved", globalenv())
+  getter <- global_fn(function() value)
+
+  # Vectors of strings that R has yet to make, with the function as an
+  # attribute and inside one. They are what R lets have an attribute and
+  # stay as they are: a sequence that it keeps as its ends is copied.
+  strings <- as.character(1:1e5)
+  attr(strings, "get") <- getter
+  nested <- as.character(1:10)
+  attr(nested, "get") <- list(1, list(getter))
+  expect_true(is_altrep(strings))
+  expect_true(is_altrep(nested))
+  assign("strings", strings, globalenv())
+  assign("nested", nested, globalenv())
+  assign("direct", getter, globalenv())
+
+  file <- tempfile(fileext = ".rws")
+  on.exit(unlink(file), add = TRUE)
+  rws_save(file, globalenv(), compress = FALSE)
+
+  # the strings are not in it: they are still to be made
+  expect_lt(file.size(file), 1e5)
+
+  target <- new.env(parent = globalenv())
+  rws_load(file, target)
+  assign("value", "loaded", target)
+
+  expect_identical(target$direct(), "loaded")
+  expect_identical(attr(target$strings, "get")(), "loaded")
+  expect_identical(attr(target$nested, "get")[[2]][[1]](), "loaded")
+  expect_identical(environment(attr(target$strings, "get")), target)
+  expect_identical(environment(attr(target$nested, "get")[[2]][[1]]), target)
+
+  # the function is the one function that it was
+  expect_true(same_object(attr(target$strings, "get"), target$direct))
+  expect_true(same_object(attr(target$nested, "get")[[2]][[1]], target$direct))
+
+  # and the vectors are what they were
+  expect_true(is_altrep(target$strings))
+  expect_true(is_altrep(target$nested))
+  expect_identical(names(attributes(target$strings)), "get")
+  expect_identical(as.vector(target$strings), as.character(1:1e5))
+  expect_identical(as.vector(target$nested), as.character(1:10))
+})
+
 test_that("arguments that are not evaluated are evaluated where they are loaded", {
   # all of the global environment is saved
   skip_if_not(length(setdiff(ls(globalenv(), all.names = TRUE), ".Random.seed")) == 0L)

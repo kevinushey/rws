@@ -513,6 +513,104 @@ test_that("objects with identity are read once", {
   expect_true(same_object(out[[2]], out[[3]][[2]]))
 })
 
+test_that("the attributes of an ALTREP vector are shared with the rest of what is written", {
+  # strings that R has yet to make, which is an ALTREP vector that keeps
+  # the attributes it is given
+  big <- runif(100)
+  x <- as.character(1:10)
+  attr(x, "big") <- big
+  expect_true(is_altrep(x))
+
+  # whichever of the two is written first
+  out <- roundtrip(list(x, big))
+  expect_true(is_altrep(out[[1]]))
+  expect_true(same_object(attr(out[[1]], "big"), out[[2]]))
+  expect_identical(out, list(x, big))
+
+  out <- roundtrip(list(big, x))
+  expect_true(is_altrep(out[[2]]))
+  expect_true(same_object(attr(out[[2]], "big"), out[[1]]))
+
+  # an attribute that leads back to the vector
+  scope <- new.env(parent = emptyenv())
+  y <- as.character(1:5)
+  attr(y, "scope") <- scope
+  scope$y <- y
+
+  out <- roundtrip(y)
+  expect_true(is_altrep(out))
+  expect_true(same_object(attr(out, "scope")$y, out))
+  expect_identical(as.vector(out), as.character(1:5))
+
+  # and one ahead of it, which is met again on the way back and is still
+  # written once
+  payload <- runif(1e4)
+  scope <- new.env(parent = emptyenv())
+  z <- as.character(1:5)
+  attr(z, "payload") <- payload
+  attr(z, "scope") <- scope
+  scope$z <- z
+  rm(payload)
+
+  bytes <- rws_serialize(z, compress = FALSE)
+  expect_lt(length(bytes), 1.5 * 8e4)
+
+  out <- rws_unserialize(bytes)
+  expect_true(same_object(attr(out, "scope")$z, out))
+  expect_identical(attr(out, "payload"), attr(z, "payload"))
+})
+
+test_that("an ALTREP vector with attributes is read as R's serialization writes it", {
+  # a class, which R notes on the object as well, between other attributes
+  x <- as.character(1:10)
+  attr(x, "first") <- 1
+  class(x) <- c("rws_test_a", "rws_test_b")
+  attr(x, "last") <- list(2)
+  expect_true(is_altrep(x))
+
+  out <- roundtrip(x)
+  expect_true(is_altrep(out))
+  expect_true(is.object(out))
+  expect_true(inherits(out, "rws_test_b"))
+  expect_identical(names(attributes(out)), c("first", "class", "last"))
+  expect_serialized_alike(out, x)
+
+  # its attributes are shared with what else is written, as those of a
+  # vector without a class are
+  pair <- roundtrip(list(x, attr(x, "last")))
+  expect_true(is_altrep(pair[[1]]))
+  expect_true(same_object(attr(pair[[1]], "last"), pair[[2]]))
+
+  # an attribute that R has rules for
+  named <- as.character(1:3)
+  names(named) <- c("a", "b", "c")
+  expect_true(is_altrep(named))
+
+  out <- roundtrip(named)
+  expect_true(is_altrep(out))
+  expect_serialized_alike(out, named)
+
+  # and one under the name that the slots of an S4 object have a rule for,
+  # which is left to R's serialization
+  data <- as.character(1:3)
+  attr(data, ".Data") <- 1
+  expect_true(is_altrep(data))
+
+  out <- roundtrip(data)
+  expect_true(is_altrep(out))
+  expect_serialized_alike(out, data)
+
+  # an ALTREP class of this package, which makes up what is written of it
+  fresh <- fresh_state(1:5)
+  attr(fresh, "note") <- "a note"
+  expect_true(is_altrep(fresh))
+
+  out <- roundtrip(fresh)
+  expect_true(is_altrep(out))
+  expect_identical(attr(out, "note"), "a note")
+  expect_identical(as.vector(out), 1:5)
+})
+
 test_that("objects are not left looking shared", {
   out <- rws_unserialize(rws_serialize(runif(10)))
   expect_false(.Call(rws:::r_rws_maybe_shared, out))
