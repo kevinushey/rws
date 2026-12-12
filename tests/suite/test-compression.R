@@ -492,8 +492,10 @@ test_that("a block that is not like the one before it is written as it would be 
     then_noise = c(decimals, decimals, runif(block), decimals),
     then_apart = c(sample.int(2^27, 2 * block, replace = TRUE), rep(c(NA, -max, max, 0L), block / 2)),
 
-    # a block of one element over and over
+    # a block of one element over and over, and one right after the block
+    # that the elements in order are held against
     then_constant = c(levels, rep(7L, block), levels, rep(NA, block), levels),
+    then_constant_then_counting = c(scattered[seq_len(block)], rep(7L, block), rep(0:65535, 3)),
 
     # every other block
     alternating = rep(c(levels[seq_len(block)], seq_len(block)), 5)
