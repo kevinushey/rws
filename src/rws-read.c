@@ -354,8 +354,8 @@ static SEXP read_bindings(rws_reader* r, SEXP env, R_xlen_t n)
         rws_corrupt("active binding is not a function");
 
       /* R refuses to turn an ordinary binding into an active one */
-      if (R_existsVarInFrame(env, sym) && !R_BindingIsActive(sym, env))
-        R_removeVarFromFrame(sym, env);
+      if (rws_has_binding(sym, env) && !R_BindingIsActive(sym, env))
+        rws_remove_binding(sym, env);
 
       R_MakeActiveBinding(sym, fun, env);
       UNPROTECT(1);
@@ -396,7 +396,7 @@ static SEXP read_env(rws_reader* r, uint8_t tag)
   /* R grows an environment's hash table as bindings are added, so sizing
      it for what is read keeps the many small environments small. */
   int size = n < INT_MAX / 2 ? (int) n + 1 : INT_MAX / 2;
-  x = PROTECT(R_NewEnv(parent, TRUE, size));
+  x = PROTECT(rws_new_env(parent, size));
   begin(r, x, tag | RWS_FLAG_SHARED);
 
   read_bindings(r, x, n);

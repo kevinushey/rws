@@ -10,7 +10,7 @@ Description: A C library, and an R interface to it, for saving and loading
     nor the session that loads it holds more than one copy of them.
 License: MIT + file LICENSE
 Depends:
-    R (>= 4.2.0)
+    R (>= 3.6.0)
 Suggests:
     methods,
     R6,

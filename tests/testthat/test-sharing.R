@@ -82,6 +82,24 @@ test_that("copies of a closure share their formals and body", {
   expect_identical(out[[4]](1), 2)
 })
 
+test_that("closures made from one template share its body", {
+  template <- global_fn(function(x) {
+    x + 1
+  })
+
+  # No variable is bound to the body these share, and bindings are all that
+  # R 3.6 goes by when asked whether an object is shared.
+  fns <- lapply(1:2, function(i) {
+    fn <- template
+    environment(fn) <- new.env(parent = globalenv())
+    fn
+  })
+
+  out <- roundtrip(fns)
+  expect_true(same_object(body(out[[1]]), body(out[[2]])))
+  expect_identical(out[[2]](1), 2)
+})
+
 test_that("objects with identity are read once", {
   e <- new.env(parent = emptyenv())
   ptr <- .Call(rws:::r_rws_new_extptr, "tag", NULL)

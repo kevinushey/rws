@@ -281,7 +281,7 @@ static void write_closure(rws_writer* w, SEXP x, uint8_t tag)
      than the expression inside it, so that is where sharing shows. */
   SEXP body = rws_closure_body(x);
   SEXP expr = R_ClosureExpr(x);
-  write_item(w, expr, expr != body && MAYBE_SHARED(body));
+  write_item(w, expr, expr != body && rws_maybe_shared(body));
 
   write_item(w, rws_closure_env(x), false);
   if (write_postorder_marker(w, x, tag & RWS_FLAG_SHARED))
@@ -641,7 +641,7 @@ static void write_item(rws_writer* w, SEXP x, bool force_shared)
 
   /* An object with at most one reference is reachable along one path
      only, so it is written inline, and costs no table entry or id. */
-  bool shared = force_shared || always_shared(kind) || MAYBE_SHARED(x);
+  bool shared = force_shared || always_shared(kind) || rws_maybe_shared(x);
   if (shared) {
     uint32_t id;
     if (rws_table_get(&w->table, x, &id)) {

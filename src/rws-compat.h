@@ -2,7 +2,7 @@
 #define RWS_COMPAT_H
 
 /*
- * One interface over the parts of R's C API that changed between R 4.2 and
+ * One interface over the parts of R's C API that changed between R 3.6 and
  * R 4.6. Entry points that are stable across that whole range are called
  * directly elsewhere; only the ones below need a version switch. Newer
  * versions of R use the documented replacements, because the accessors older
@@ -14,6 +14,15 @@
 
 #include <Rinternals.h>
 #include <Rversion.h>
+
+/* reference counts, R_ActiveBindingFunction, R_removeVarFromFrame */
+#define RWS_HAVE_R_4_0 (R_VERSION >= R_Version(4, 0, 0))
+
+/* R_NewEnv */
+#define RWS_HAVE_R_4_1 (R_VERSION >= R_Version(4, 1, 0))
+
+/* R_existsVarInFrame */
+#define RWS_HAVE_R_4_2 (R_VERSION >= R_Version(4, 2, 0))
 
 /* R_ParentEnv, R_ClosureFormals and friends, R_mkClosure, ANY_ATTRIB, CLEAR_ATTRIB */
 #define RWS_HAVE_R_4_5 (R_VERSION >= R_Version(4, 5, 0))
@@ -42,6 +51,43 @@ typedef struct rws_binding {
 } rws_binding;
 
 typedef SEXP (*rws_attribute_fn)(SEXP name, SEXP value, void* data);
+
+/*
+ * Whether 'x' may be reachable along more than one path. Before R 4.0 there
+ * are no reference counts to tell: NAMED follows bindings to variables only,
+ * so a body that two closures share can look like it has a single owner.
+ */
+static inline bool rws_maybe_shared(SEXP x)
+{
+#if RWS_HAVE_R_4_0
+  return MAYBE_SHARED(x) != 0;
+#else
+  (void) x;
+  return true;
+#endif
+}
+
+/* A new hashed environment with room for 'size' bindings. */
+static inline SEXP rws_new_env(SEXP parent, int size)
+{
+#if RWS_HAVE_R_4_1
+  return R_NewEnv(parent, TRUE, size);
+#else
+  SEXP call = PROTECT(
+    Rf_lang4(
+      Rf_install("new.env"),
+      Rf_ScalarLogical(TRUE),
+      parent,
+      Rf_ScalarInteger(size)
+    )
+  );
+
+  SEXP env = Rf_eval(call, R_BaseEnv);
+  UNPROTECT(1);
+
+  return env;
+#endif
+}
 
 static inline SEXP rws_env_parent(SEXP env)
 {
@@ -173,6 +219,61 @@ static inline SEXP rws_wrap(SEXP x)
   return wrapper;
 }
 
+/* Whether 'sym' is bound in the frame of 'env'; nothing is evaluated. */
+static inline bool rws_has_binding(SEXP sym, SEXP env)
+{
+#if RWS_HAVE_R_4_2
+  return R_existsVarInFrame(env, sym) != 0;
+#else
+  return Rf_findVarInFrame3(env, sym, FALSE) != R_UnboundValue;
+#endif
+}
+
+static inline void rws_remove_binding(SEXP sym, SEXP env)
+{
+#if RWS_HAVE_R_4_0
+  R_removeVarFromFrame(sym, env);
+#else
+  SEXP name = PROTECT(Rf_ScalarString(PRINTNAME(sym)));
+  SEXP call = PROTECT(Rf_lang3(Rf_install("rm"), name, env));
+  SET_TAG(CDR(call), Rf_install("list"));
+  SET_TAG(CDDR(call), Rf_install("envir"));
+
+  Rf_eval(call, R_BaseEnv);
+  UNPROTECT(2);
+#endif
+}
+
+/* The function of an active binding, which the caller knows 'sym' to have. */
+static inline SEXP rws_active_binding_function(SEXP sym, SEXP env)
+{
+#if RWS_HAVE_R_4_0
+  return R_ActiveBindingFunction(sym, env);
+#else
+  /* Nothing in R 3.6 hands the function over without calling it, so it is
+     taken from the binding cell, as R_ActiveBindingFunction() does. Every
+     chain of a hashed frame is searched, because which chain holds a symbol
+     is private to R; only active bindings pay for that. */
+  if (env == R_BaseEnv || env == R_BaseNamespace)
+    return SYMVALUE(sym);
+
+  SEXP table = HASHTAB(env);
+  if (table == R_NilValue) {
+    for (SEXP cell = FRAME(env); cell != R_NilValue; cell = CDR(cell))
+      if (TAG(cell) == sym)
+        return CAR(cell);
+  } else {
+    R_xlen_t n = XLENGTH(table);
+    for (R_xlen_t i = 0; i < n; i++)
+      for (SEXP cell = VECTOR_ELT(table, i); cell != R_NilValue; cell = CDR(cell))
+        if (TAG(cell) == sym)
+          return CAR(cell);
+  }
+
+  Rf_error("rws: no active binding for '%s'", CHAR(PRINTNAME(sym)));
+#endif
+}
+
 /*
  * Describe the binding of 'sym' in the frame of 'env' without forcing a
  * promise or calling an active binding function.
@@ -213,7 +314,7 @@ static inline void rws_get_binding(SEXP sym, SEXP env, rws_binding* binding)
 #else
   if (R_BindingIsActive(sym, env)) {
     binding->type = RWS_BINDING_ACTIVE;
-    binding->value = R_ActiveBindingFunction(sym, env);
+    binding->value = rws_active_binding_function(sym, env);
     return;
   }
 

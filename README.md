@@ -88,12 +88,18 @@ ctest --test-dir build
 
 ## Compatibility
 
-R 4.2 or later. Entry points that are stable across R 4.2 to 4.6 are called
+R 3.6 or later. Entry points that are stable across R 3.6 to 4.6 are called
 directly. The few that are not live in `src/rws-compat.h`: R 4.5 and 4.6 get
 the documented replacements for the accessors that older versions rely on
-and newer versions no longer declare. The file format does not depend on
+and newer versions no longer declare, and versions before R 4.2 get
+stand-ins for the entry points they lack. The file format does not depend on
 the version of R, so a file written under one version can be read under
 another.
+
+Before R 4.0 there are no reference counts to show that an object has a
+single owner, so every object is looked up among those already written.
+Sharing is preserved all the same, but saving many small objects is slower
+than it is under later versions.
 
 ## Limitations
 

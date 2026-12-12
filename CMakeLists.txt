@@ -6,7 +6,7 @@ project(rws VERSION 0.1.0 LANGUAGES C)
 # before adding this directory, and rws will use that instead.
 if(NOT TARGET R::R)
   list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
-  find_package(R 4.2 REQUIRED)
+  find_package(R 3.6 REQUIRED)
 endif()
 
 # src/ is also the source directory of the R package, whose glue (init.c)
