@@ -269,6 +269,8 @@ the crate links without R.
 R CMD cargo test
 ```
 
-For implementation details, see the [file format](src/rws-internal.h),
+For a walkthrough of the implementation, see
+[How rws saves and restores a workspace](vignettes/implementation.Rmd).
+The source also describes the [file format](src/rws-internal.h),
 [numeric compression](src/rws-filter.c), [R compatibility code](src/rws-compat.c),
 and the [declarations of R](src/rws-r.h) that stand in for R's headers.
