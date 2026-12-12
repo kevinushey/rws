@@ -30,6 +30,28 @@ test_that("vectors larger than the I/O buffer round-trip", {
   expect_identical(rws_read(file), list(x, strrep("b", 5e5), x))
 })
 
+test_that("serializing to memory leaves the data of large vectors where it is", {
+  expect_identical(borrowed_size(random_raw(4095L)), 0)
+  expect_identical(borrowed_size(random_raw(4096L)), 4096)
+  expect_identical(borrowed_size(runif(511)), 0)
+  expect_identical(borrowed_size(runif(512)), 4096)
+
+  # each vector once, however often it is reached
+  x <- runif(1e4)
+  y <- sample.int(1e4)
+  expect_identical(borrowed_size(list(x, 1, y, x, list(y))), 8e4 + 4e4)
+  expect_identical(borrowed_size(data.frame(x = x, y = y, z = as.character(y))), 8e4 + 4e4)
+
+  # strings are written one by one, however long
+  expect_identical(borrowed_size(strrep("a", 1e5)), 0)
+
+  # what R's serialization writes is copied, and what it hands back is not
+  env <- new.env(parent = emptyenv())
+  env$x <- x
+  code <- compiler::compile(as.call(list(as.name("identity"), env, x + 1)))
+  expect_identical(borrowed_size(code), 8e4)
+})
+
 test_that("serializing to memory gives the bytes that writing to a file does", {
   # either side of the size from which a writer to memory leaves the data
   # of a vector where it is until the end: see rws_put_payload()

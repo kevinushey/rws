@@ -128,3 +128,9 @@ expect_serialized_as_written <- function(x) {
   # not expect_identical(), which would print megabytes of bytes that differ
   expect_true(identical(rws_serialize(x), written_bytes(x)))
 }
+
+# How many of the bytes that rws_serialize() makes of 'x' are left in the
+# vectors of 'x' until the end, rather than copied into the writer's buffer.
+borrowed_size <- function(x) {
+  .Call(rws:::r_rws_borrowed_size, x)
+}
