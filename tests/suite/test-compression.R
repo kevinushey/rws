@@ -304,6 +304,45 @@ test_that("packed codes are read from the bits that they were written to", {
   expect_identical(rws_unserialize(c(header, items, as.raw(c(0x40, 0x40, 0x03, 0x02, 0x00)), codes, end)), 0:7 / 100)
 })
 
+test_that("codes are packed into the same bytes at every number of bits, however many there are, and wherever", {
+  guard <- as.raw(0xa5)
+  max <- .Machine$integer.max
+
+  for (bits in 1:32) {
+    top <- 2^bits - 1
+
+    # integers that are 2^32 apart do not exist, so codes of 32 bits start
+    # at the lowest one, and only NA has the highest code
+    base <- if (bits == 32L) -max else 0L
+
+    # A few codes, which no loop that takes several at a time gets to; then
+    # every number left over after such a loop, at the widths where a byte
+    # holds 2, 4 or 8 codes; and enough for vector code, with some left over.
+    for (count in c(3:34, 127:137, 1000L)) {
+      for (missing in c(FALSE, TRUE)) {
+        # the lowest regular code and the highest are both there, so that
+        # this is the number of bits that the codes take
+        highest <- if (missing) top - 1 else min(top, 2^32 - 2)
+        codes <- c(0, highest, floor(runif(count - 2L) * (highest + 1)))
+        x <- as.integer(codes + base)
+
+        if (missing) {
+          codes[[count]] <- top
+          x[[count]] <- NA
+        }
+
+        packed <- packed_codes(codes, bits)
+
+        # every alignment of the packed bytes, written and read
+        for (offset in 0:3) {
+          expect_identical(pack_integers(x, offset), c(rep(guard, offset), packed, rep(guard, 16L)))
+          expect_identical(unpack_integers(packed, x, offset), x)
+        }
+      }
+    }
+  }
+})
+
 test_that("each byte of the elements of a block is compressed by itself", {
   # Doubles between -1 and 1: the byte with the sign compresses, and the
   # low bytes do not.

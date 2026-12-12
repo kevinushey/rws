@@ -441,6 +441,142 @@ static void pack_bits(const uint32_t* codes, size_t count, unsigned bits, uint8_
   }
 }
 
+/*
+ * At 1, 2 and 4 bits a whole number of codes fills a byte, and at 8, 16 and
+ * 32 bits a code fills a whole number of bytes. Logical values, factors
+ * with a few levels and integers from a small range are often packed at
+ * one of those widths, and there no code has to be put across bytes or
+ * found across them, which is all that the loops for any width are busy
+ * with. A loop that only moves bytes is also one that a compiler can turn
+ * into vector code.
+ *
+ * pack_bytes() and unpack_bytes() do the bytes that are filled at such a
+ * width, and return the number of codes that took: none at another width.
+ * The codes left over start at a byte, and go through pack_bits() and
+ * unpack_bits() from there.
+ */
+static size_t pack_bytes(const uint32_t* restrict codes, size_t count, unsigned bits, uint8_t* restrict dest)
+{
+  size_t bytes;
+
+  switch (bits) {
+  case 1:
+    bytes = count / 8;
+    for (size_t i = 0; i < bytes; i++) {
+      dest[i] = (uint8_t) (
+        codes[8 * i] |
+        codes[8 * i + 1] << 1 |
+        codes[8 * i + 2] << 2 |
+        codes[8 * i + 3] << 3 |
+        codes[8 * i + 4] << 4 |
+        codes[8 * i + 5] << 5 |
+        codes[8 * i + 6] << 6 |
+        codes[8 * i + 7] << 7
+      );
+    }
+    return 8 * bytes;
+
+  case 2:
+    bytes = count / 4;
+    for (size_t i = 0; i < bytes; i++) {
+      dest[i] = (uint8_t) (
+        codes[4 * i] |
+        codes[4 * i + 1] << 2 |
+        codes[4 * i + 2] << 4 |
+        codes[4 * i + 3] << 6
+      );
+    }
+    return 4 * bytes;
+
+  case 4:
+    bytes = count / 2;
+    for (size_t i = 0; i < bytes; i++)
+      dest[i] = (uint8_t) (codes[2 * i] | codes[2 * i + 1] << 4);
+    return 2 * bytes;
+
+  case 8:
+    for (size_t i = 0; i < count; i++)
+      dest[i] = (uint8_t) codes[i];
+    return count;
+
+  case 16:
+    for (size_t i = 0; i < count; i++) {
+      uint16_t code = (uint16_t) codes[i];
+      RWS_STORE(dest + 2 * i, code);
+    }
+    return count;
+
+  case 32:
+    memcpy(dest, codes, count * sizeof(uint32_t));
+    return count;
+
+  default:
+    return 0;
+  }
+}
+
+static size_t unpack_bytes(const uint8_t* restrict source, size_t count, unsigned bits, uint32_t* restrict codes)
+{
+  size_t bytes;
+
+  switch (bits) {
+  case 1:
+    bytes = count / 8;
+    for (size_t i = 0; i < bytes; i++) {
+      uint32_t byte = source[i];
+      codes[8 * i] = byte & 1;
+      codes[8 * i + 1] = (byte >> 1) & 1;
+      codes[8 * i + 2] = (byte >> 2) & 1;
+      codes[8 * i + 3] = (byte >> 3) & 1;
+      codes[8 * i + 4] = (byte >> 4) & 1;
+      codes[8 * i + 5] = (byte >> 5) & 1;
+      codes[8 * i + 6] = (byte >> 6) & 1;
+      codes[8 * i + 7] = byte >> 7;
+    }
+    return 8 * bytes;
+
+  case 2:
+    bytes = count / 4;
+    for (size_t i = 0; i < bytes; i++) {
+      uint32_t byte = source[i];
+      codes[4 * i] = byte & 3;
+      codes[4 * i + 1] = (byte >> 2) & 3;
+      codes[4 * i + 2] = (byte >> 4) & 3;
+      codes[4 * i + 3] = byte >> 6;
+    }
+    return 4 * bytes;
+
+  case 4:
+    bytes = count / 2;
+    for (size_t i = 0; i < bytes; i++) {
+      uint32_t byte = source[i];
+      codes[2 * i] = byte & 15;
+      codes[2 * i + 1] = byte >> 4;
+    }
+    return 2 * bytes;
+
+  case 8:
+    for (size_t i = 0; i < count; i++)
+      codes[i] = source[i];
+    return count;
+
+  case 16:
+    for (size_t i = 0; i < count; i++) {
+      uint16_t code;
+      memcpy(&code, source + 2 * i, sizeof(code));
+      codes[i] = code;
+    }
+    return count;
+
+  case 32:
+    memcpy(codes, source, count * sizeof(uint32_t));
+    return count;
+
+  default:
+    return 0;
+  }
+}
+
 /* unpack_bits() reads a word from the byte that the last code starts in */
 typedef char rws_pack_slack_holds_a_word[RWS_PACK_SLACK >= sizeof(uint64_t) - 1 ? 1 : -1];
 
@@ -731,7 +867,9 @@ void rws_pack(
   else
     double_codes(data, count, packing, wholes, codes);
 
-  pack_bits(codes, count, packing->bits, dest);
+  unsigned bits = packing->bits;
+  size_t done = pack_bytes(codes, count, bits, dest);
+  pack_bits(codes + done, count - done, bits, dest + rws_packed_size(done, bits));
 }
 
 /*
@@ -764,12 +902,14 @@ void rws_unpack(
   uint8_t* restrict dest
 ) {
   size_t count = n / width;
-  if (packing->bits == 0) {
+  unsigned bits = packing->bits;
+  if (bits == 0) {
     fill_constant(count, width, packing, dest);
     return;
   }
 
-  unpack_bits(source, count, packing->bits, codes);
+  size_t done = unpack_bytes(source, count, bits, codes);
+  unpack_bits(source + rws_packed_size(done, bits), count - done, bits, codes + done);
 
   if (width == 4)
     integers_from_codes(codes, count, packing, dest);

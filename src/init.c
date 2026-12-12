@@ -158,10 +158,10 @@ static SEXP r_rws_borrowed_size(SEXP object)
  * The bytes of 'bytes' from 'source_offset' on, shuffled as elements of
  * 'width' bytes, or put back from that. They are written 'dest_offset'
  * bytes into the result, so that a test chooses how what is read and what
- * is written are aligned, and the result has RWS_SHUFFLE_GUARD more bytes
+ * is written are aligned, and the result has RWS_TEST_GUARD more bytes
  * after them: what surrounds them tells whether anything else was written.
  */
-#define RWS_SHUFFLE_GUARD 16
+#define RWS_TEST_GUARD 16
 
 static SEXP r_rws_shuffle(SEXP bytes, SEXP source_offset, SEXP dest_offset, SEXP width, SEXP unshuffle)
 {
@@ -169,13 +169,76 @@ static SEXP r_rws_shuffle(SEXP bytes, SEXP source_offset, SEXP dest_offset, SEXP
   size_t before = (size_t) Rf_asInteger(dest_offset);
   size_t n = (size_t) XLENGTH(bytes) - skipped;
 
-  SEXP result = PROTECT(Rf_allocVector(RAWSXP, (R_xlen_t) (before + n + RWS_SHUFFLE_GUARD)));
+  SEXP result = PROTECT(Rf_allocVector(RAWSXP, (R_xlen_t) (before + n + RWS_TEST_GUARD)));
   memset(RAW(result), 0xa5, (size_t) XLENGTH(result));
 
   if (Rf_asLogical(unshuffle))
     rws_unshuffle(RAW(bytes) + skipped, RAW(result) + before, n, (unsigned) Rf_asInteger(width));
   else
     rws_shuffle(RAW(bytes) + skipped, RAW(result) + before, n, (unsigned) Rf_asInteger(width));
+
+  UNPROTECT(1);
+  return result;
+}
+
+/* How the library packs the integers of 'x', which it has to be able to. */
+static rws_packing integer_packing(SEXP x)
+{
+  if (TYPEOF(x) != INTSXP)
+    Rf_error("'x' must be an integer vector");
+
+  rws_packing packing;
+  if (!rws_pack_plan(INTEGER(x), 4 * (size_t) XLENGTH(x), 4, &packing, NULL))
+    Rf_error("'x' cannot be packed");
+
+  return packing;
+}
+
+/*
+ * The integers of 'x', packed. As with r_rws_shuffle(), the bytes are
+ * written 'dest_offset' bytes into the result and have RWS_TEST_GUARD more
+ * after them.
+ */
+static SEXP r_rws_pack(SEXP x, SEXP dest_offset)
+{
+  rws_packing packing = integer_packing(x);
+  size_t count = (size_t) XLENGTH(x);
+  size_t before = (size_t) Rf_asInteger(dest_offset);
+  size_t size = rws_packed_size(count, packing.bits);
+
+  SEXP result = PROTECT(Rf_allocVector(RAWSXP, (R_xlen_t) (before + size + RWS_TEST_GUARD)));
+  memset(RAW(result), 0xa5, (size_t) XLENGTH(result));
+
+  uint32_t* codes = (uint32_t*) R_alloc(count + 1, sizeof(uint32_t));
+  rws_pack(INTEGER(x), 4 * count, 4, &packing, NULL, codes, RAW(result) + before);
+
+  UNPROTECT(1);
+  return result;
+}
+
+/*
+ * The integers that 'packed' holds if it was packed the way 'like' would
+ * be, which also says how many there are. The bytes are read from
+ * 'source_offset' bytes into an allocation, and what an unpacker may read
+ * after them is not zero, as nothing may depend on it.
+ */
+static SEXP r_rws_unpack(SEXP packed, SEXP like, SEXP source_offset)
+{
+  rws_packing packing = integer_packing(like);
+  size_t count = (size_t) XLENGTH(like);
+  size_t skipped = (size_t) Rf_asInteger(source_offset);
+  size_t size = rws_packed_size(count, packing.bits);
+
+  if (TYPEOF(packed) != RAWSXP || (size_t) XLENGTH(packed) != size)
+    Rf_error("'packed' is not what 'like' packs into");
+
+  uint8_t* source = (uint8_t*) R_alloc(skipped + size + RWS_PACK_SLACK, 1);
+  memset(source, 0xa5, skipped + size + RWS_PACK_SLACK);
+  memcpy(source + skipped, RAW(packed), size);
+
+  SEXP result = PROTECT(Rf_allocVector(INTSXP, (R_xlen_t) count));
+  uint32_t* codes = (uint32_t*) R_alloc(count + 1, sizeof(uint32_t));
+  rws_unpack(source + skipped, 4 * count, 4, &packing, codes, (uint8_t*) INTEGER(result));
 
   UNPROTECT(1);
   return result;
@@ -200,6 +263,8 @@ static const R_CallMethodDef call_methods[] = {
   { "r_rws_bare_object", (DL_FUNC) &r_rws_bare_object, 0 },
   { "r_rws_borrowed_size", (DL_FUNC) &r_rws_borrowed_size, 1 },
   { "r_rws_shuffle", (DL_FUNC) &r_rws_shuffle, 5 },
+  { "r_rws_pack", (DL_FUNC) &r_rws_pack, 2 },
+  { "r_rws_unpack", (DL_FUNC) &r_rws_unpack, 3 },
   { NULL, NULL, 0 }
 };
 
