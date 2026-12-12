@@ -132,3 +132,17 @@ test_that("other ALTREP vectors round-trip", {
   x <- 1:1000
   expect_roundtrip(list(x, x, structure(x, note = "a")))
 })
+
+test_that("environments that exist only while an ALTREP vector is written are told apart", {
+  x <- lapply(1:50, fresh_state)
+  expect_identical(unlist(unserialize(serialize(x, NULL))), 1:50)
+
+  # Each environment is collected as soon as nothing holds it, and the next
+  # one is made where it was.
+  gctorture(TRUE)
+  on.exit(gctorture(FALSE))
+  bytes <- rws_serialize(x)
+  gctorture(FALSE)
+
+  expect_identical(unlist(rws_unserialize(bytes)), 1:50)
+})

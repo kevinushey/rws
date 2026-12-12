@@ -2,6 +2,8 @@
 
 #include <stdlib.h>
 
+#include <Rinternals.h>
+#include <R_ext/Altrep.h>
 #include <R_ext/Rdynload.h>
 
 #include "rws.h"
@@ -115,6 +117,71 @@ static SEXP r_rws_exact_division(void)
 static SEXP r_rws_bare_object(void)
 {
   return Rf_asS4(Rf_allocS4Object(), FALSE, 0);
+}
+
+/*
+ * An ALTREP integer vector that has R's serialization write an environment
+ * with a copy of its elements in it. Both are made each time they are asked
+ * for, and nothing refers to them once they have been written.
+ */
+static R_altrep_class_t fresh_state_class;
+
+static SEXP fresh_state_serialized_state(SEXP x)
+{
+  SEXP env = PROTECT(rws_new_env(R_EmptyEnv, false, 0));
+  SEXP value = PROTECT(Rf_duplicate(R_altrep_data1(x)));
+  Rf_defineVar(Rf_install("value"), value, env);
+  UNPROTECT(2);
+
+  return env;
+}
+
+static SEXP fresh_state_unserialize(SEXP class, SEXP state)
+{
+  rws_binding binding;
+  rws_get_binding(Rf_install("value"), state, &binding);
+
+  return R_new_altrep(fresh_state_class, binding.value, R_NilValue);
+}
+
+static R_xlen_t fresh_state_length(SEXP x)
+{
+  return XLENGTH(R_altrep_data1(x));
+}
+
+static void* fresh_state_dataptr(SEXP x, Rboolean writeable)
+{
+  return INTEGER(R_altrep_data1(x));
+}
+
+static const void* fresh_state_dataptr_or_null(SEXP x)
+{
+  return INTEGER(R_altrep_data1(x));
+}
+
+static int fresh_state_elt(SEXP x, R_xlen_t i)
+{
+  return INTEGER(R_altrep_data1(x))[i];
+}
+
+static void init_fresh_state_class(DllInfo* dll)
+{
+  fresh_state_class = R_make_altinteger_class("fresh_state", "rws", dll);
+
+  R_set_altrep_Serialized_state_method(fresh_state_class, fresh_state_serialized_state);
+  R_set_altrep_Unserialize_method(fresh_state_class, fresh_state_unserialize);
+  R_set_altrep_Length_method(fresh_state_class, fresh_state_length);
+  R_set_altvec_Dataptr_method(fresh_state_class, fresh_state_dataptr);
+  R_set_altvec_Dataptr_or_null_method(fresh_state_class, fresh_state_dataptr_or_null);
+  R_set_altinteger_Elt_method(fresh_state_class, fresh_state_elt);
+}
+
+static SEXP r_rws_fresh_state(SEXP x)
+{
+  if (TYPEOF(x) != INTSXP)
+    Rf_error("'x' must be an integer vector");
+
+  return R_new_altrep(fresh_state_class, x, R_NilValue);
 }
 
 typedef struct borrowed_call {
@@ -261,6 +328,7 @@ static const R_CallMethodDef call_methods[] = {
   { "r_rws_cons", (DL_FUNC) &r_rws_cons, 3 },
   { "r_rws_exact_division", (DL_FUNC) &r_rws_exact_division, 0 },
   { "r_rws_bare_object", (DL_FUNC) &r_rws_bare_object, 0 },
+  { "r_rws_fresh_state", (DL_FUNC) &r_rws_fresh_state, 1 },
   { "r_rws_borrowed_size", (DL_FUNC) &r_rws_borrowed_size, 1 },
   { "r_rws_shuffle", (DL_FUNC) &r_rws_shuffle, 5 },
   { "r_rws_pack", (DL_FUNC) &r_rws_pack, 2 },
@@ -274,4 +342,5 @@ void R_init_rws(DllInfo* dll)
   R_useDynamicSymbols(dll, FALSE);
 
   rws_init();
+  init_fresh_state_class(dll);
 }

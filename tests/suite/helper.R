@@ -18,6 +18,13 @@ altrep_data1 <- function(x) {
   .Call(rws:::r_rws_altrep_data1, x)
 }
 
+# An ALTREP vector of the integers in 'x'. What R's serialization writes of
+# it is an environment with a copy of 'x' in it, both of which are made for
+# the occasion: nothing holds them once they have been written.
+fresh_state <- function(x) {
+  .Call(rws:::r_rws_fresh_state, x)
+}
+
 # A function whose environment is the global environment rather than the
 # environment of the test defining it, which would otherwise be serialized.
 global_fn <- function(fn) {

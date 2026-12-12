@@ -600,7 +600,7 @@ void rws_writer_reserve(rws_writer* w, size_t n)
    rws_put_payload(). */
 static bool writer_borrows(const rws_writer* w, size_t n)
 {
-  return !writer_streams(w) && w->transient == 0 && n >= RWS_BORROW_MIN_SIZE;
+  return !writer_streams(w) && n >= RWS_BORROW_MIN_SIZE;
 }
 
 /*
@@ -734,6 +734,19 @@ SEXP rws_writer_commit_memory(rws_writer* w)
   return bytes;
 }
 
+void rws_writer_keep(rws_writer* w, SEXP x)
+{
+  if (w->kept == NULL) {
+    SEXP kept = PROTECT(Rf_cons(R_NilValue, R_NilValue));
+    R_PreserveObject(kept);
+    UNPROTECT(1);
+
+    w->kept = kept;
+  }
+
+  SETCDR(w->kept, Rf_cons(x, CDR(w->kept)));
+}
+
 void rws_writer_close(rws_writer* w)
 {
   if (w->file != NULL)
@@ -750,6 +763,10 @@ void rws_writer_close(rws_writer* w)
   free(w->wholes);
   free(w->output);
   free(w->borrowed);
+
+  if (w->kept != NULL)
+    R_ReleaseObject(w->kept);
+
   rws_zstd_encoder_free(w->encoder);
   rws_table_free(&w->table);
   rws_table_free(&w->data_written);

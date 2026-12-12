@@ -46,14 +46,30 @@ test_that("serializing to memory leaves the data of large vectors where it is", 
   # strings are written one by one, however long
   expect_identical(borrowed_size(strrep("a", 1e5)), 0)
 
-  # What R's serialization writes is copied, and so is what it hands back
-  # to the writer, which may not be there for long: see write_native().
-  # What comes after that is left where it is again.
+  # What R's serialization writes is copied. What it hands back to the
+  # writer is left where it is like anything else: see write_native().
   env <- new.env(parent = emptyenv())
   env$x <- x + 1
   code <- compiler::compile(as.call(list(as.name("identity"), env, x + 2)))
-  expect_identical(borrowed_size(code), 0)
-  expect_identical(borrowed_size(list(code, y)), 4e4)
+  expect_identical(borrowed_size(code), 8e4)
+  expect_identical(borrowed_size(list(code, y)), 8e4 + 4e4)
+
+  # and that includes what is made for R's serialization to write
+  expect_identical(borrowed_size(fresh_state(y)), 4e4)
+})
+
+test_that("large vectors that exist only while an ALTREP vector is written are serialized as they are written", {
+  x <- lapply(1:4, function(i) fresh_state(sample.int(1e4)))
+
+  # Each would be collected as soon as it is written if the writer did not
+  # hold it, and its data is not copied before the writer is done.
+  gctorture(TRUE)
+  on.exit(gctorture(FALSE))
+  bytes <- rws_serialize(x)
+  gctorture(FALSE)
+
+  expect_true(identical(bytes, written_bytes(x)))
+  expect_identical(rws_unserialize(bytes), x)
 })
 
 test_that("serializing to memory gives the bytes that writing to a file does", {
