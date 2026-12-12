@@ -11,8 +11,14 @@
 #' order of attributes and the layout of environments are all kept, with
 #' the exceptions below.
 #'
-#' Unlike [save()], promises are not forced and active bindings are not
-#' evaluated: both are saved as they are, as are locked bindings.
+#' rws saves promises without forcing them and records the functions of
+#' active bindings without calling them. Locked bindings stay locked.
+#'
+#' When R serializes compiled code or the private state of an ALTREP
+#' object, it checks whether each environment it encounters is a
+#' namespace before calling the rws serialization hook. This check can
+#' call an active binding named `.__NAMESPACE__.` or an active `spec`
+#' binding in the environment that `.__NAMESPACE__.` refers to.
 #'
 #' References to `envir` itself, such as the environments of functions
 #' defined in it, are stored symbolically. After `rws_load()` they refer to

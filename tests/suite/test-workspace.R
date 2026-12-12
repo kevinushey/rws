@@ -95,6 +95,8 @@ test_that("a function in an attribute of an ALTREP vector goes where the global 
   attr(strings, "get") <- getter
   nested <- as.character(1:10)
   attr(nested, "get") <- list(1, list(getter))
+  # A .Data attribute used to leave all the attributes to R's serialization.
+  attr(nested, ".Data") <- 1L
   expect_true(is_altrep(strings))
   expect_true(is_altrep(nested))
   assign("strings", strings, globalenv())
@@ -126,6 +128,7 @@ test_that("a function in an attribute of an ALTREP vector goes where the global 
   expect_true(is_altrep(target$strings))
   expect_true(is_altrep(target$nested))
   expect_identical(names(attributes(target$strings)), "get")
+  expect_identical(attr(target$nested, ".Data"), 1L)
   expect_identical(as.vector(target$strings), as.character(1:1e5))
   expect_identical(as.vector(target$nested), as.character(1:10))
 })
