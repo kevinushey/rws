@@ -611,6 +611,34 @@ test_that("an ALTREP vector with attributes is read as R's serialization writes 
   expect_identical(as.vector(out), 1:5)
 })
 
+test_that("object references survive new pages and a larger directory", {
+  # The list has id zero. Each element also has an owner in 'objects',
+  # so element i gets id i. Page five needs a larger directory.
+  n <- 16400L
+  objects <- lapply(seq_len(n), function(i) c(i, -i))
+  ids <- c(4095:4097, 16383:16385)
+  x <- c(objects, objects[ids])
+
+  for (compress in c(FALSE, TRUE)) {
+    bytes <- rws_serialize(x, compress = compress)
+    out <- rws_unserialize(bytes)
+    for (i in seq_along(ids))
+      expect_true(same_object(out[[ids[i]]], out[[n + i]]))
+    expect_identical(out, x)
+
+    # Only the repeated elements should still have two owners. Check a
+    # slot on the first, an intermediate and the partially filled page.
+    out <- rws_unserialize(bytes)
+    if (getRversion() >= "4.0.0") {
+      for (i in c(1L, 8192L, n))
+        expect_false(.Call(rws:::r_rws_maybe_shared, out[[i]]))
+    }
+
+    out[[4096L]][1] <- 0L
+    expect_identical(out[[n + 2L]], c(4096L, -4096L))
+  }
+})
+
 test_that("objects are not left looking shared", {
   out <- rws_unserialize(rws_serialize(runif(10)))
   expect_false(.Call(rws:::r_rws_maybe_shared, out))

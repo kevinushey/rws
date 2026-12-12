@@ -27,7 +27,7 @@ static void keep(rws_reader* r, SEXP x)
     for (R_xlen_t i = 0; i < capacity; i++) {
       SET_VECTOR_ELT(roots, i, VECTOR_ELT(r->roots, i));
 
-      /* see register_object() for why the old list lets go */
+      /* see grow_table() for why the old list lets go */
       SET_VECTOR_ELT(r->roots, i, R_NilValue);
     }
 
@@ -48,36 +48,111 @@ static void release(rws_reader* r, int n)
 
 /* ---- ids ---- */
 
+#define RWS_PAGE_SIZE 4096
+
+/* Make room for another page. Only the directory moves, so the entries
+   on earlier pages keep their single reference from the table. */
+static void grow_directory(rws_reader* r, rws_id_table* table, R_xlen_t n)
+{
+  R_xlen_t capacity = n == 1 ? 4 : 2 * n;
+  SEXP pages = PROTECT(Rf_allocVector(VECSXP, capacity));
+  if (n == 1)
+    SET_VECTOR_ELT(pages, 0, table->page);
+  else {
+    for (R_xlen_t i = 0; i < n; i++)
+      SET_VECTOR_ELT(pages, i, VECTOR_ELT(table->pages, i));
+  }
+
+  if (table == &r->strings) {
+    const SEXP** pointers = realloc(r->string_pages, (size_t) capacity * sizeof(*pointers));
+    if (pointers == NULL)
+      Rf_error("rws: cannot allocate memory");
+
+    r->string_pages = pointers;
+    pointers[0] = r->first_strings;
+  }
+
+  SET_VECTOR_ELT(r->tables, table == &r->strings ? 1 : 0, pages);
+  table->pages = pages;
+  UNPROTECT(1);
+}
+
+static void grow_table(rws_reader* r, rws_id_table* table)
+{
+  SEXPTYPE type = table == &r->strings ? STRSXP : VECSXP;
+  R_xlen_t n = table->count;
+  if (n < RWS_PAGE_SIZE) {
+    /* Small inputs need just one short vector and no directory. */
+    R_xlen_t size = n == 0 ? 64 : 2 * n;
+    SEXP page = PROTECT(Rf_allocVector(type, size));
+    if (type == STRSXP) {
+      for (R_xlen_t i = 0; i < n; i++)
+        SET_STRING_ELT(page, i, r->first_strings[i]);
+      r->first_strings = STRING_PTR_RO(page);
+    } else {
+      for (R_xlen_t i = 0; i < n; i++) {
+        SET_VECTOR_ELT(page, i, VECTOR_ELT(table->page, i));
+
+        /* R does not drop references when it collects the old table.
+           A second reference would cause a copy on first modification. */
+        SET_VECTOR_ELT(table->page, i, R_NilValue);
+      }
+    }
+
+    SET_VECTOR_ELT(r->tables, type == STRSXP ? 1 : 0, page);
+    table->page = page;
+    table->capacity = size;
+    UNPROTECT(1);
+    return;
+  }
+
+  if (n > R_XLEN_T_MAX - RWS_PAGE_SIZE)
+    rws_corrupt("too many table entries");
+
+  R_xlen_t index = n / RWS_PAGE_SIZE;
+  if (table->pages == NULL || index == XLENGTH(table->pages))
+    grow_directory(r, table, index);
+
+  SEXP page = PROTECT(Rf_allocVector(type, RWS_PAGE_SIZE));
+  SET_VECTOR_ELT(table->pages, index, page);
+  if (type == STRSXP)
+    r->string_pages[index] = STRING_PTR_RO(page);
+
+  table->page = page;
+  table->capacity += RWS_PAGE_SIZE;
+  UNPROTECT(1);
+}
+
+void rws_reader_init_tables(rws_reader* r)
+{
+  grow_table(r, &r->objects);
+  grow_table(r, &r->strings);
+  SET_VECTOR_ELT(r->tables, 2, r->roots = Rf_allocVector(VECSXP, 64));
+}
+
+static inline SEXP object_page(const rws_reader* r, R_xlen_t index)
+{
+  return r->objects.pages == NULL ? r->objects.page : VECTOR_ELT(r->objects.pages, index);
+}
+
 /* 'x' must be protected or kept: growing the table allocates. */
 static void register_object(rws_reader* r, SEXP x)
 {
-  R_xlen_t capacity = XLENGTH(r->objects);
-  if (r->n_objects == capacity) {
-    SEXP objects = PROTECT(Rf_allocVector(VECSXP, capacity * 2));
-    for (R_xlen_t i = 0; i < capacity; i++) {
-      SET_VECTOR_ELT(objects, i, VECTOR_ELT(r->objects, i));
+  rws_id_table* table = &r->objects;
+  if (RWS_UNLIKELY(table->count == table->capacity))
+    grow_table(r, table);
 
-      /* R does not drop the old table's references when it collects the
-         table, and an object that seems to be referenced twice would be
-         copied the first time it is modified */
-      SET_VECTOR_ELT(r->objects, i, R_NilValue);
-    }
-
-    SET_VECTOR_ELT(r->tables, 0, objects);
-    r->objects = objects;
-    UNPROTECT(1);
-  }
-
-  SET_VECTOR_ELT(r->objects, r->n_objects++, x);
+  SET_VECTOR_ELT(table->page, table->count++ % RWS_PAGE_SIZE, x);
 }
 
 static SEXP read_ref(rws_reader* r)
 {
   uint64_t id = rws_get_varint(r);
-  if (id >= (uint64_t) r->n_objects)
+  if (id >= (uint64_t) r->objects.count)
     rws_corrupt("reference to an unknown object");
 
-  SEXP x = VECTOR_ELT(r->objects, (R_xlen_t) id);
+  SEXP page = object_page(r, (R_xlen_t) (id / RWS_PAGE_SIZE));
+  SEXP x = VECTOR_ELT(page, (R_xlen_t) (id % RWS_PAGE_SIZE));
   rws_mark_shared(x);
 
   return x;
@@ -207,6 +282,18 @@ static SEXP read_native_string(rws_reader* r, const char* data, size_t n)
   return Rf_mkCharLenCE(data, (int) n, CE_NATIVE);
 }
 
+/* Even a single page can be indexed as a directory of one. No call into
+   R is needed for a string we have seen before. */
+static inline const SEXP* const* string_pages(const rws_reader* r)
+{
+  return r->string_pages == NULL ? &r->first_strings : r->string_pages;
+}
+
+static inline SEXP string_at(const SEXP* const* pages, uint64_t id)
+{
+  return pages[id / RWS_PAGE_SIZE][id % RWS_PAGE_SIZE];
+}
+
 static SEXP read_string(rws_reader* r)
 {
   rws_reader_poll(r);
@@ -217,10 +304,10 @@ static SEXP read_string(rws_reader* r)
 
   if (value & 1) {
     uint64_t id = value >> 1;
-    if (id >= (uint64_t) r->n_strings)
+    if (id >= (uint64_t) r->strings.count)
       rws_corrupt("reference to an unknown string");
 
-    return r->string_ptr[id];
+    return string_at(string_pages(r), id);
   }
 
   value = (value >> 1) - 1;
@@ -253,17 +340,11 @@ static SEXP read_string(rws_reader* r)
     string = Rf_mkCharLenCE(data, (int) n, encoding);
   PROTECT(string);
 
-  R_xlen_t capacity = XLENGTH(r->strings);
-  if (r->n_strings == capacity) {
-    SEXP strings = PROTECT(Rf_allocVector(STRSXP, capacity * 2));
-    for (R_xlen_t i = 0; i < capacity; i++)
-      SET_STRING_ELT(strings, i, STRING_ELT(r->strings, i));
+  rws_id_table* table = &r->strings;
+  if (RWS_UNLIKELY(table->count == table->capacity))
+    grow_table(r, table);
 
-    rws_reader_set_strings(r, strings);
-    UNPROTECT(1);
-  }
-
-  SET_STRING_ELT(r->strings, r->n_strings++, string);
+  SET_STRING_ELT(table->page, table->count++ % RWS_PAGE_SIZE, string);
   UNPROTECT(1);
   return string;
 }
@@ -460,8 +541,8 @@ static R_xlen_t read_repeated_strings(rws_reader* r, SEXP x, R_xlen_t start, R_x
 
   const uint8_t* cur = r->cur;
   const uint8_t* end = r->end;
-  const SEXP* strings = r->string_ptr;
-  const uint64_t n_strings = (uint64_t) r->n_strings;
+  const SEXP* const* pages = string_pages(r);
+  const uint64_t n_strings = (uint64_t) r->strings.count;
   const SEXP na = NA_STRING;
 
   R_xlen_t i = start;
@@ -475,7 +556,7 @@ static R_xlen_t read_repeated_strings(rws_reader* r, SEXP x, R_xlen_t start, R_x
     if (value == 0)
       string = na;
     else if ((value & 1) != 0 && value >> 1 < n_strings)
-      string = strings[value >> 1];
+      string = string_at(pages, value >> 1);
     else
       break;
 
@@ -1344,7 +1425,13 @@ void rws_read_end(rws_reader* r)
   if (rws_get_u8(r) != RWS_END)
     rws_corrupt("missing end marker");
 
-  /* see register_object() for why the references are dropped */
-  for (R_xlen_t i = 0; i < r->n_objects; i++)
-    SET_VECTOR_ELT(r->objects, i, R_NilValue);
+  /* See grow_table() for why the references are dropped. */
+  R_xlen_t left = r->objects.count;
+  for (R_xlen_t index = 0; left > 0; index++) {
+    SEXP page = object_page(r, index);
+    R_xlen_t n = left < RWS_PAGE_SIZE ? left : RWS_PAGE_SIZE;
+    for (R_xlen_t i = 0; i < n; i++)
+      SET_VECTOR_ELT(page, i, R_NilValue);
+    left -= n;
+  }
 }

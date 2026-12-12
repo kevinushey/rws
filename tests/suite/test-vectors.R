@@ -277,6 +277,18 @@ test_that("a string is found again after the tables of strings have grown", {
   expect_compressed_roundtrip(x)
 })
 
+test_that("string references on both sides of page boundaries still resolve", {
+  # Ids start at zero. At 16384 the directory of four pages grows.
+  distinct <- paste0("label-", seq_len(16386L))
+  labels <- distinct[1L + c(4095:4097, 16383:16385)]
+
+  # A run of repeated strings uses the fast path. The same strings as
+  # the names of symbols go through read_string() one at a time.
+  x <- list(distinct, rep(c(labels, NA), 5000L), lapply(labels, as.name))
+  expect_roundtrip(x)
+  expect_compressed_roundtrip(x)
+})
+
 test_that("strings that are new and strings that repeat round-trip in any mix", {
   # the writer looks ahead of the string that it is writing, where the
   # vector is long enough for that
