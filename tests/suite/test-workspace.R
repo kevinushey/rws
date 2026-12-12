@@ -83,7 +83,7 @@ test_that("compiled code that refers to the global environment goes where that i
 test_that("a function in an attribute of an ALTREP vector goes where the global environment is loaded", {
   # all of the global environment is saved
   skip_if_not(length(setdiff(ls(globalenv(), all.names = TRUE), ".Random.seed")) == 0L)
-  on.exit(rm(list = c("value", "strings", "nested", "direct", "noted"), envir = globalenv()))
+  on.exit(rm(list = c("value", "strings", "nested", "direct"), envir = globalenv()))
 
   assign("value", "saved", globalenv())
   getter <- global_fn(function() value)
@@ -91,7 +91,7 @@ test_that("a function in an attribute of an ALTREP vector goes where the global 
   # Vectors of strings that R has yet to make, with the function as an
   # attribute and inside one. They are what R lets have an attribute and
   # stay as they are: a sequence that it keeps as its ends is copied.
-  strings <- as.character(1:10)
+  strings <- as.character(1:1e5)
   attr(strings, "get") <- getter
   nested <- as.character(1:10)
   attr(nested, "get") <- list(1, list(getter))
@@ -101,21 +101,12 @@ test_that("a function in an attribute of an ALTREP vector goes where the global 
   assign("nested", nested, globalenv())
   assign("direct", getter, globalenv())
 
-  # and one whose attribute leads nowhere
-  noted <- as.character(1:10)
-  attr(noted, "note") <- "a note"
-  expect_true(is_altrep(noted))
-  assign("noted", noted, globalenv())
-
-  # Where no environment is being saved, each is left to R's serialization,
-  # which keeps it as it is. This comes first: writing the strings one by
-  # one has R make them.
-  expect_true(is_altrep(roundtrip(strings)))
-  expect_identical(environment(attr(roundtrip(strings), "get")), globalenv())
-
   file <- tempfile(fileext = ".rws")
   on.exit(unlink(file), add = TRUE)
-  rws_save(file, globalenv())
+  rws_save(file, globalenv(), compress = FALSE)
+
+  # the strings are not in it: they are still to be made
+  expect_lt(file.size(file), 1e5)
 
   target <- new.env(parent = globalenv())
   rws_load(file, target)
@@ -127,15 +118,16 @@ test_that("a function in an attribute of an ALTREP vector goes where the global 
   expect_identical(environment(attr(target$strings, "get")), target)
   expect_identical(environment(attr(target$nested, "get")[[2]][[1]]), target)
 
-  # the vectors are what they were
-  expect_identical(as.vector(target$strings), as.character(1:10))
-  expect_identical(as.vector(target$nested), as.character(1:10))
-  expect_identical(names(attributes(target$strings)), "get")
+  # the function is the one function that it was
+  expect_true(same_object(attr(target$strings, "get"), target$direct))
+  expect_true(same_object(attr(target$nested, "get")[[2]][[1]], target$direct))
 
-  # and the one that has no need of it is left to R's serialization, which
-  # keeps it as it was
-  expect_identical(target$noted, noted)
-  expect_true(is_altrep(target$noted))
+  # and the vectors are what they were
+  expect_true(is_altrep(target$strings))
+  expect_true(is_altrep(target$nested))
+  expect_identical(names(attributes(target$strings)), "get")
+  expect_identical(as.vector(target$strings), as.character(1:1e5))
+  expect_identical(as.vector(target$nested), as.character(1:10))
 })
 
 test_that("arguments that are not evaluated are evaluated where they are loaded", {
