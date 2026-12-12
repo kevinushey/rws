@@ -61,6 +61,22 @@ compression_ratio <- function(x) {
   length(rws_serialize(x, compress = TRUE)) / length(rws_serialize(x))
 }
 
+# The number of Zstandard frames that 'x' is compressed into. Each starts
+# with the same four bytes, which the objects of the tests that count do
+# not produce anywhere else.
+zstd_frames <- function(x) {
+  bytes <- rws_serialize(x, compress = TRUE)
+  magic <- as.raw(c(0x28, 0xb5, 0x2f, 0xfd))
+  starts <- seq_len(length(bytes) - 3L)
+
+  sum(
+    bytes[starts] == magic[[1]] &
+      bytes[starts + 1L] == magic[[2]] &
+      bytes[starts + 2L] == magic[[3]] &
+      bytes[starts + 3L] == magic[[4]]
+  )
+}
+
 # The header of a serialized object: 14 bytes, and the name of the native
 # encoding with a byte for its length if the flag byte says it is there.
 file_header <- function(bytes) {
