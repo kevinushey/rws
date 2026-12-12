@@ -20,8 +20,11 @@ Copyright: See the file inst/COPYRIGHTS for the bundled Zstandard library,
 Depends:
     R (>= 3.6.0)
 Suggests:
+    knitr,
+    markdown,
     methods,
     R6
+VignetteBuilder: knitr
 Config/Needs/packages:
     Biobase,
     Biostrings,
