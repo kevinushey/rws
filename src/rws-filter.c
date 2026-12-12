@@ -734,6 +734,27 @@ void rws_pack(
   pack_bits(codes, count, packing->bits, dest);
 }
 
+/*
+ * A block that was packed with no bits to an element holds one element over
+ * and over: the one that a code of zero stands for.
+ */
+static void fill_constant(size_t count, unsigned width, const rws_packing* packing, uint8_t* restrict dest)
+{
+  const uint32_t code = 0;
+
+  if (width == 4) {
+    uint32_t element;
+    integers_from_codes(&code, 1, packing, (uint8_t*) &element);
+    for (size_t i = 0; i < count; i++)
+      RWS_STORE(dest + 4 * i, element);
+  } else {
+    uint64_t element;
+    doubles_from_codes(&code, 1, packing, (uint8_t*) &element);
+    for (size_t i = 0; i < count; i++)
+      RWS_STORE(dest + 8 * i, element);
+  }
+}
+
 void rws_unpack(
   const uint8_t* restrict source,
   size_t n,
@@ -743,10 +764,12 @@ void rws_unpack(
   uint8_t* restrict dest
 ) {
   size_t count = n / width;
-  if (packing->bits == 0)
-    memset(codes, 0, count * sizeof(uint32_t));
-  else
-    unpack_bits(source, count, packing->bits, codes);
+  if (packing->bits == 0) {
+    fill_constant(count, width, packing, dest);
+    return;
+  }
+
+  unpack_bits(source, count, packing->bits, codes);
 
   if (width == 4)
     integers_from_codes(codes, count, packing, dest);
