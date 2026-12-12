@@ -682,6 +682,117 @@ test_that("data that does not compress is stored as it is", {
   expect_lt(length(compressed), length(plain) + 50)
 })
 
+test_that("serializing to memory leaves blocks that are stored as they are in their vectors", {
+  block <- 2^18
+
+  # a last block that is shorter too, unless it is small
+  expect_identical(borrowed_size(random_raw(3 * block + 4096), compress = TRUE), 3 * block + 4096)
+  expect_identical(borrowed_size(random_raw(3 * block + 4095), compress = TRUE), 3 * block)
+
+  # elements are a block of their own from fewer bytes than others are
+  expect_identical(borrowed_size(random_integers(1024L), compress = TRUE), 4096)
+  expect_identical(borrowed_size(random_doubles(block / 8 + 512), compress = TRUE), block + 4096)
+
+  # only the blocks that came out no smaller any other way
+  x <- c(random_raw(block), raw(block), random_raw(block), raw(block), random_raw(5000))
+  expect_identical(payload_blocks(x)$compressed, c(FALSE, TRUE, FALSE, TRUE))
+  expect_identical(borrowed_size(x, compress = TRUE), 2 * block + 5000)
+  expect_identical(borrowed_size(raw(4 * block), compress = TRUE), 0)
+  expect_identical(borrowed_size(runif(1e5), compress = TRUE), 0)
+
+  # What reaches a block through the writer's buffer is copied, though the
+  # block is stored as it is: the buffer is filled again.
+  small <- lapply(1:8, function(i) random_raw(1e5))
+  expect_false(any(written_blocks(rws_serialize(small, compress = TRUE))$compressed))
+  expect_identical(borrowed_size(small, compress = TRUE), 0)
+
+  # So is what R's serialization writes, which nothing holds once it is
+  # written. What it hands back to the writer is left where it is like
+  # anything else: see write_native().
+  env <- new.env(parent = emptyenv())
+  env$x <- random_integers(2048L)
+  code <- compiler::compile(as.call(list(as.name("identity"), env, random_raw(2 * block))))
+  expect_false(all(payload_blocks(code)$compressed))
+  expect_identical(borrowed_size(code, compress = TRUE), 8192)
+
+  # and that includes what is made for R's serialization to write
+  expect_identical(borrowed_size(fresh_state(random_integers(2048L)), compress = TRUE), 8192)
+})
+
+test_that("serializing to memory with compression gives the bytes that writing to a file does", {
+  block <- 2^18
+  large <- random_doubles(1e5)
+  small <- random_doubles(10)
+
+  env <- new.env(parent = emptyenv())
+  env$x <- random_integers(2048L)
+
+  cases <- list(
+    # blocks that are stored and blocks that are not, in turn, and a last
+    # block that is shorter
+    c(random_raw(block), raw(block), random_raw(block), raw(block), random_raw(5000)),
+    c(raw(block), random_raw(block), raw(block), random_raw(100)),
+    c(random_doubles(block / 8), numeric(block / 8), random_doubles(block / 8 + 100)),
+    c(random_integers(block / 4), seq_len(block / 4), random_integers(block / 4 + 100)),
+
+    # either side of the size from which a block is left where it is
+    random_integers(1023L),
+    random_integers(1024L),
+    random_integers(1025L),
+
+    # the same vector, found again and written again
+    list(large, large, list(large)),
+    list(small, large, "a", random_integers(1e5), small),
+    structure(large, names = as.character(seq_along(large)), note = random_integers(1e5)),
+    data.frame(a = large, b = random_integers(1e5), c = seq_along(large), d = as.character(large)),
+
+    # more blocks than a writer has room to keep track of at first
+    lapply(1:100, function(i) random_integers(1024L)),
+
+    # what the buffer holds between two of them is blocks of its own
+    list(large, lapply(1:5e4, function(i) c(i, i + 1)), random_integers(1e5)),
+    lapply(1:8, function(i) random_raw(1e5))
+  )
+
+  for (x in cases) {
+    expect_serialized_as_written(x, compress = TRUE)
+    expect_compressed_roundtrip(x)
+  }
+
+  # what R's serialization writes, around what it hands back to the writer
+  constant <- random_raw(2 * block)
+  code <- compiler::compile(as.call(list(as.name("list"), env, constant)))
+  expect_serialized_as_written(code, compress = TRUE)
+  value <- eval(rws_unserialize(rws_serialize(code, compress = TRUE)))
+  expect_identical(value[[1]]$x, env$x)
+  expect_identical(value[[2]], constant)
+})
+
+test_that("a block that is stored as it is can be left in the same vector twice", {
+  v <- random_integers(1024L)
+  tail <- cons(v, NULL)
+  rm(v)
+  heads <- list(cons(1, tail), cons(2, tail))
+
+  expect_serialized_as_written(heads, compress = TRUE)
+  expect_compressed_roundtrip(heads)
+
+  # R does not count the two ways to the vector as two references to it,
+  # so it is written twice
+  skip_if(.Call(rws:::r_rws_maybe_shared, tail[[1]]))
+  expect_identical(borrowed_size(heads, compress = TRUE), 2 * 4096)
+})
+
+test_that("blocks left in vectors that exist only while an ALTREP vector is written are serialized as they are written", {
+  x <- lapply(1:4, function(i) fresh_state(random_integers(2048L)))
+
+  # Each would be collected as soon as it is written if the writer did not
+  # hold it, and no block of it is copied before the writer is done.
+  bytes <- serialize_collecting(x, compress = TRUE)
+  expect_true(identical(bytes, written_bytes(x, compress = TRUE)))
+  expect_identical(rws_unserialize(bytes), x)
+})
+
 test_that("sharing is preserved when compressed", {
   x <- runif(1000)
   names <- c("a", "b")

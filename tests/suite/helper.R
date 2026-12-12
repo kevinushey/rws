@@ -30,9 +30,9 @@ fresh_state <- function(x) {
 # made where it was. The setting is put back to what it was.
 #
 # Not with on.exit(), for the reason that written_bytes() gives.
-serialize_collecting <- function(x) {
+serialize_collecting <- function(x, compress = FALSE) {
   old <- gctorture(TRUE)
-  tryCatch(rws_serialize(x), finally = gctorture(old))
+  tryCatch(rws_serialize(x, compress = compress), finally = gctorture(old))
 }
 
 # A function whose environment is the global environment rather than the
@@ -140,15 +140,26 @@ random_raw <- function(n) {
   as.raw(sample.int(256L, n, replace = TRUE) - 1L)
 }
 
+# Integers and doubles made of such bytes, which do not pack either. A
+# double of them can be a NaN, so what is made of these is compared bit for
+# bit.
+random_integers <- function(n) {
+  readBin(random_raw(4L * n), "integer", n)
+}
+
+random_doubles <- function(n) {
+  readBin(random_raw(8L * n), "double", n)
+}
+
 # What a writer gives when it writes to a file.
 #
 # The file is not removed with on.exit(): R marks a call to that once it
 # has run, and a round trip does not keep the mark. A test that compares
 # what R's serialization makes of the environment around it, which this
 # function is in, would then find a difference.
-written_bytes <- function(x) {
+written_bytes <- function(x, compress = FALSE) {
   file <- tempfile()
-  rws_write(x, file)
+  rws_write(x, file, compress = compress)
 
   bytes <- readBin(file, "raw", file.size(file))
   unlink(file)
@@ -169,15 +180,16 @@ write_calls <- function() {
 
 # Writing to memory and writing to a file take different ways through a
 # writer, and have to come to the same bytes.
-expect_serialized_as_written <- function(x) {
+expect_serialized_as_written <- function(x, compress = FALSE) {
   # not expect_identical(), which would print megabytes of bytes that differ
-  expect_true(identical(rws_serialize(x), written_bytes(x)))
+  expect_true(identical(rws_serialize(x, compress = compress), written_bytes(x, compress)))
 }
 
 # How many of the bytes that rws_serialize() makes of 'x' are left in the
-# vectors of 'x' until the end, rather than copied into the writer's buffer.
-borrowed_size <- function(x) {
-  .Call(rws:::r_rws_borrowed_size, x)
+# vectors of 'x' until the end, rather than copied into the writer's buffer
+# or among the blocks it has written.
+borrowed_size <- function(x, compress = FALSE) {
+  .Call(rws:::r_rws_borrowed_size, x, compress)
 }
 
 # What the library's shuffle makes of 'bytes' as elements of 'width' bytes,
