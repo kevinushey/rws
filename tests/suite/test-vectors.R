@@ -331,13 +331,28 @@ test_that("a vector that starts with NA round-trips, as the first strings that t
   expect_roundtrip(x)
 })
 
+test_that("a batch of string references can end at a new string or the end of a vector", {
+  distinct <- sprintf("batch-%d", seq_len(65537L))
+  labels <- c(distinct[c(1, 4096, 4097, 65536, 65537)], NA)
+  runs <- lapply(c(31L, 32L, 33L), function(n) rep_len(labels, n))
+  x <- list(distinct, c(runs[[1]], "new", runs[[2]], "another", runs[[3]]), runs)
+  expect_roundtrip(x)
+  expect_compressed_roundtrip(x)
+
+  # An unknown id after a full batch and a partial one still goes through
+  # the usual check. The last reference precedes the end marker.
+  bytes <- rws_serialize(list(distinct, rep(distinct[c(1, 65537L)], 18L)))
+  bytes[length(bytes) - 3:1] <- as.raw(c(0xff, 0xff, 0x0f))
+  expect_error(rws_unserialize(bytes), "unknown string")
+})
+
 test_that("strings that repeat round-trip where a buffer ends inside one of them", {
   # References of one, two and three bytes, and more of them than fit in
   # three buffers. Ten bytes go by before the same ones come again, so one
   # more string ahead of them each time puts every byte at the end of a
   # buffer once.
-  distinct <- sprintf("label-%d", seq_len(20000))
-  repeats <- rep_len(c(distinct[c(1, 100, 20000)], NA, distinct[[9000]]), 4e5)
+  distinct <- sprintf("label-%d", seq_len(65537L))
+  repeats <- rep_len(c(distinct[c(1, 100, 65537)], NA, distinct[[9000]]), 4e5)
   expect_identical(length(reference_bytes(repeats[1:5], distinct)), 10L)
 
   # the repeats come last, and the byte that ends the input after them
