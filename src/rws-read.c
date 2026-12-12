@@ -274,14 +274,11 @@ static SEXP read_string(rws_reader* r)
 
 /*
  * The attributes that Rf_setAttrib() sets by rules of their own, other than
- * 'class'. The rules are for an attribute that is being given to a vector:
- * names become strings, dimensions have to be those of the elements, a
- * list of 'dimnames' or a 'tsp' that has another reference is copied, and
- * row names that count from one are replaced by their number. What was
- * written is an attribute as R had it, which a slot of an S4 object is too
- * and need not follow any of them.
+ * 'class': names become strings, dimensions have to be those of the
+ * elements, and row names that count from one are replaced by their
+ * number. See rws_has_elements() for what the rules are applied to.
  */
-static bool has_setter(SEXP name)
+static bool has_rules(SEXP name)
 {
   /* the one of them that R's headers have no variable for; a symbol is
      never collected, so it is looked up once */
@@ -297,6 +294,34 @@ static bool has_setter(SEXP name)
     || name == R_RowNamesSymbol;
 }
 
+/* What R_compute_identical() takes to compare everything, bit for bit. */
+#define RWS_IDENTICAL_STRICT 127
+
+static void set_attribute(SEXP x, SEXP name, SEXP value)
+{
+  /* R_do_slot_assign() stores the value under the name and does nothing
+     else to either, for any name but '.Data'; it stores a stand-in for
+     NULL. 'class' is left to its rule for every object, which is how one
+     comes to be marked as having a class. */
+  if (!rws_has_elements(x) && has_rules(name) && value != R_NilValue) {
+    R_do_slot_assign(x, name, value);
+    return;
+  }
+
+  Rf_setAttrib(x, name, value);
+
+  /* Two of the rules store a copy of a value that has another reference,
+     which a value with an id has from the reader. The copy is what R
+     checked, and sometimes converted. Where it is the same as what was
+     read, that goes in its place, and stays shared with whatever else
+     refers to it. */
+  if (name == R_DimNamesSymbol || name == R_TspSymbol) {
+    SEXP stored = Rf_getAttrib(x, name);
+    if (stored != value && R_compute_identical(stored, value, RWS_IDENTICAL_STRICT))
+      R_do_slot_assign(x, name, value);
+  }
+}
+
 static void read_attributes(rws_reader* r, SEXP x)
 {
   for (;;) {
@@ -307,16 +332,7 @@ static void read_attributes(rws_reader* r, SEXP x)
       rws_corrupt("attribute name is not a symbol");
 
     SEXP value = PROTECT(read_item(r));
-
-    /* R_do_slot_assign() stores the value under the name and does nothing
-       else to either, for any object and any name but '.Data', and it
-       stores a stand-in for NULL. 'class' is left to its rule, which is
-       how an object comes to be marked as having a class. */
-    if (has_setter(name) && value != R_NilValue)
-      R_do_slot_assign(x, name, value);
-    else
-      Rf_setAttrib(x, name, value);
-
+    set_attribute(x, name, value);
     UNPROTECT(1);
   }
 }
