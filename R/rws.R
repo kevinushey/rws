@@ -19,8 +19,12 @@
 #' the environment that was loaded into.
 #'
 #' @section What is not kept:
-#' Compiled code is written by R's own serialization, which writes the
-#' global environment, and any other that R knows by name, by that name.
+#' Compiled code is written by R's own serialization. A vector inside it is
+#' not shared with the rest of the file, and one that it has in it in many
+#' places is written for each of them, as [serialize()] writes it.
+#'
+#' R's serialization also writes the global environment, and any other
+#' that R knows by name, by that name.
 #' Where `envir` is such an environment and compiled code has a function of
 #' `envir` in it, rather than the name of one, the code would refer to the
 #' environment of that name wherever it is loaded. If it is the body of a

@@ -251,13 +251,15 @@ that takes one away fails there, when the package is built or loaded.
   method.
 
 - Compiled code, builtins and ALTREP vectors other than R's attribute
-  wrappers are written with R's own serialization, embedded in the file.
-  Environments inside
-  such an object are still shared with the rest of the file, but vectors
-  inside it are not: the expression that a function was compiled from is
-  one object in R's memory with the body of an uncompiled copy of the
-  function, and two after reading. A compact sequence such as `1:n` stays
-  compact.
+  wrappers are written with R's own serialization, embedded in the file;
+  R has no other way to compiled code. Environments inside such an
+  object are still shared with the rest of the file, but vectors inside
+  it are not: the expression that a function was compiled from is one
+  object in R's memory with the body of an uncompiled copy of the
+  function, and two after reading. Nor are they shared with each other:
+  a vector that compiled code has in it in many places is written for
+  each of them, as `serialize()` writes it. A compact sequence such as
+  `1:n` stays compact.
 
 - R's serialization writes the global environment by name. Where that is
   the environment being saved, compiled code that has a function of the
