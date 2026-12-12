@@ -1,0 +1,487 @@
+# Objects as other packages make them. One of them holds more kinds of
+# things at once than a test written for one kind does: classes from a
+# namespace, environments that close over data, compiled code, external
+# pointers with data kept in their tags.
+#
+# This file is not part of the built package (see .Rbuildignore), since the
+# packages it needs are more than a check of this one should have to
+# install. Each test is skipped where its packages are missing; the
+# 'packages' workflow installs all of them and fails on a skip.
+
+test_that("model fits from stats round-trip", {
+  fits <- list(
+    lm = lm(mpg ~ wt + factor(cyl), data = mtcars),
+    glm = glm(am ~ wt, data = mtcars, family = binomial),
+    nls = nls(mpg ~ a * exp(b * wt), data = mtcars, start = list(a = 40, b = -0.3)),
+    loess = loess(mpg ~ wt, data = mtcars),
+    aov = aov(mpg ~ factor(cyl), data = mtcars),
+    arima = arima(lh, order = c(1, 0, 0)),
+    prcomp = prcomp(mtcars, scale. = TRUE)
+  )
+
+  for (name in names(fits))
+    expect_kept(fits[[name]])
+
+  newdata <- data.frame(wt = c(2, 3, 4), cyl = c(4, 6, 8))
+  for (name in c("lm", "glm", "nls", "loess")) {
+    out <- roundtrip(fits[[name]])
+    expect_identical(predict(out, newdata), predict(fits[[name]], newdata))
+  }
+})
+
+test_that("model fits from the recommended packages round-trip", {
+  skip_if_not_installed("mgcv")
+  skip_if_not_installed("nlme")
+  skip_if_not_installed("survival")
+
+  gam <- mgcv::gam(mpg ~ s(wt) + cyl, data = mtcars)
+  expect_kept(gam)
+  newdata <- data.frame(wt = c(2, 3, 4), cyl = c(4, 6, 8))
+  expect_identical(predict(roundtrip(gam), newdata), predict(gam, newdata))
+
+  lme <- nlme::lme(distance ~ age, random = ~ 1 | Subject, data = nlme::Orthodont)
+  expect_kept(lme)
+  expect_identical(nlme::fixef(roundtrip(lme)), nlme::fixef(lme))
+
+  cox <- survival::coxph(survival::Surv(time, status) ~ age + sex, data = survival::lung)
+  expect_kept(cox)
+  expect_kept(survival::survfit(cox))
+})
+
+test_that("mixed models round-trip, and rebuild what they kept in C++", {
+  skip_if_not_installed("lme4")
+
+  fit <- lme4::lmer(Reaction ~ Days + (Days | Subject), data = lme4::sleepstudy)
+  expect_kept(fit)
+
+  # the fit holds external pointers to C++ objects, which come back null and
+  # which lme4 makes again from the fields beside them
+  out <- roundtrip(fit)
+  expect_true(methods::validObject(out))
+  expect_identical(lme4::fixef(out), lme4::fixef(fit))
+  newdata <- data.frame(Days = c(1, 5), Subject = c("308", "309"))
+  expect_identical(predict(out, newdata), predict(fit, newdata))
+})
+
+test_that("penalized regressions and random forests round-trip", {
+  skip_if_not_installed("glmnet")
+  skip_if_not_installed("ranger")
+
+  x <- as.matrix(mtcars[, -1])
+  net <- glmnet::glmnet(x, mtcars$mpg)
+  expect_kept(net)
+  expect_identical(predict(roundtrip(net), x[1:3, ], s = 0.5), predict(net, x[1:3, ], s = 0.5))
+
+  forest <- ranger::ranger(mpg ~ ., data = mtcars, num.trees = 20, seed = 1)
+  expect_kept(forest)
+  expect_identical(
+    predict(roundtrip(forest), mtcars[1:3, ])$predictions,
+    predict(forest, mtcars[1:3, ])$predictions
+  )
+})
+
+test_that("ggplot2 plots round-trip, and still build", {
+  skip_if_not_installed("ggplot2")
+
+  plot <- ggplot2::ggplot(mtcars, ggplot2::aes(mpg, wt)) +
+    ggplot2::geom_point(ggplot2::aes(colour = factor(cyl))) +
+    ggplot2::geom_smooth(method = "lm", formula = y ~ x) +
+    ggplot2::facet_wrap(~am) +
+    ggplot2::scale_x_log10() +
+    ggplot2::theme_minimal()
+
+  expect_kept(plot)
+
+  built <- ggplot2::ggplot_build(plot)
+  expect_kept(built)
+
+  # what is drawn, layer by layer: computed again from the plot that was read
+  out <- roundtrip(plot)
+  for (i in seq_along(plot$layers))
+    expect_identical(ggplot2::layer_data(out, i), ggplot2::layer_data(plot, i))
+})
+
+test_that("the data frames of other packages round-trip", {
+  skip_if_not_installed("tibble")
+  skip_if_not_installed("dplyr")
+  skip_if_not_installed("data.table")
+
+  tbl <- tibble::tibble(a = 1:5, b = letters[1:5], c = list(1, "a", TRUE, NULL, 2i))
+  expect_kept(tbl)
+
+  grouped <- dplyr::group_by(tibble::as_tibble(mtcars), cyl, gear)
+  expect_kept(grouped)
+  expect_identical(dplyr::summarise(roundtrip(grouped), n = dplyr::n()), dplyr::summarise(grouped, n = dplyr::n()))
+
+  # holds an external pointer to itself, and an index as an attribute
+  dt <- data.table::data.table(a = 5:1, b = letters[1:5], key = "a")
+  expect_kept(dt)
+
+  out <- roundtrip(dt)
+  expect_identical(data.table::key(out), "a")
+  expect_identical(out[data.table::J(3L), b], "c")
+})
+
+test_that("vectors of classes from other packages round-trip", {
+  skip_if_not_installed("lubridate")
+  skip_if_not_installed("bit64")
+  skip_if_not_installed("vctrs")
+
+  expect_kept(lubridate::ymd_hms("2024-01-01 12:00:00", tz = "America/Vancouver") + lubridate::days(0:3))
+  expect_kept(lubridate::interval(lubridate::ymd("2024-01-01"), lubridate::ymd("2024-03-01")))
+  expect_kept(lubridate::period(3, "months"))
+  expect_kept(bit64::as.integer64(2)^60 + bit64::as.integer64(1:3))
+  expect_kept(vctrs::new_rcrd(list(x = 1:3, y = letters[1:3]), class = "rws_test_rcrd"))
+  expect_kept(vctrs::list_of(1:2, 3L))
+})
+
+test_that("time series round-trip", {
+  skip_if_not_installed("zoo")
+  skip_if_not_installed("xts")
+
+  expect_kept(zoo::zoo(c(1.5, 2.5, 3.5), as.Date("2024-01-01") + 0:2))
+  expect_kept(xts::xts(matrix(1:10, 5), as.POSIXct("2024-01-01", tz = "UTC") + 0:4))
+  expect_kept(ts(1:24, start = c(2020, 1), frequency = 12))
+})
+
+test_that("Matrix classes round-trip", {
+  skip_if_not_installed("Matrix")
+
+  set.seed(1)
+  sparse <- Matrix::rsparsematrix(50, 50, 0.1)
+  objects <- list(
+    sparse,
+    Matrix::Matrix(diag(3)),
+    Matrix::Diagonal(4, x = 1:4),
+    methods::as(sparse, "TsparseMatrix"),
+    Matrix::crossprod(sparse),
+    Matrix::lu(sparse + Matrix::Diagonal(50, 10)),
+    Matrix::sparseVector(c(1, 2), c(3, 7), 10)
+  )
+
+  for (object in objects) {
+    expect_kept(object)
+    expect_true(methods::validObject(roundtrip(object), complete = TRUE))
+  }
+
+  expect_identical(roundtrip(sparse) %*% rep(1, 50), sparse %*% rep(1, 50))
+})
+
+test_that("R6 and S7 objects from classes with parents round-trip", {
+  skip_if_not_installed("R6")
+  skip_if_not_installed("S7")
+
+  Base <- R6::R6Class(
+    "RwsTestBase",
+    public = list(n = 0, add = function() { self$n <- self$n + 1; invisible(self) }),
+    active = list(double = function() self$n * 2),
+    private = list(secret = "kept")
+  )
+  Child <- R6::R6Class(
+    "RwsTestChild",
+    inherit = Base,
+    public = list(add = function() { super$add(); super$add() }, reveal = function() private$secret)
+  )
+
+  out <- roundtrip(Child$new()$add())
+  expect_identical(out$n, 2)
+  expect_identical(out$add()$double, 8)
+  expect_identical(out$reveal(), "kept")
+
+  Shape <- S7::new_class("RwsTestShape", properties = list(name = S7::class_character))
+  Circle <- S7::new_class(
+    "RwsTestCircle",
+    parent = Shape,
+    properties = list(
+      r = S7::class_double,
+      area = S7::new_property(S7::class_double, getter = function(self) pi * self@r^2)
+    ),
+    validator = function(self) if (self@r < 0) "@r must not be negative"
+  )
+
+  circle <- Circle(name = "c", r = 2)
+  expect_kept(circle)
+
+  out <- roundtrip(list(Circle, circle))
+  expect_true(S7::S7_inherits(out[[2]], out[[1]]))
+  expect_identical(out[[2]]@area, circle@area)
+  expect_error(out[[1]](name = "c", r = -1), "must not be negative")
+})
+
+test_that("graphs round-trip, and are rebuilt from what they kept", {
+  skip_if_not_installed("igraph")
+
+  graph <- igraph::make_ring(10)
+  igraph::V(graph)$name <- letters[1:10]
+  igraph::E(graph)$weight <- seq_len(igraph::ecount(graph))
+  expect_kept(graph)
+
+  # the graph itself is behind an external pointer, which comes back null
+  out <- roundtrip(graph)
+  expect_identical(igraph::vcount(out), 10)
+  expect_identical(igraph::degree(out), igraph::degree(graph))
+  expect_identical(igraph::distances(out, "a", "f"), igraph::distances(graph, "a", "f"))
+  expect_true(igraph::identical_graphs(out, graph))
+})
+
+test_that("XML documents come back as R's serialization has them, without the document", {
+  skip_if_not_installed("xml2")
+
+  # nothing of the document is kept outside of its external pointer, which
+  # is all that this can ask to match
+  expect_kept(xml2::read_xml("<a><b>text</b></a>"))
+})
+
+test_that("Bioconductor's vectors and ranges round-trip", {
+  skip_if_not_installed("S4Vectors")
+  skip_if_not_installed("IRanges")
+  skip_if_not_installed("GenomicRanges")
+
+  rle <- S4Vectors::Rle(c("a", "a", "b", "c", "c", "c"))
+  frame <- S4Vectors::DataFrame(id = 1:3, score = c(0.5, 1.5, 2.5), rle = S4Vectors::Rle(c(TRUE, FALSE, FALSE)))
+  S4Vectors::metadata(frame)$note <- "kept"
+  ranges <- IRanges::IRanges(start = c(1, 10, 20), width = c(5, 5, 10), names = c("a", "b", "c"))
+
+  genomic <- GenomicRanges::GRanges(
+    seqnames = S4Vectors::Rle(c("chr1", "chr2"), c(2, 1)),
+    ranges = ranges,
+    strand = c("+", "-", "*"),
+    score = c(1.5, 2.5, 3.5),
+    seqlengths = c(chr1 = 1000, chr2 = 2000)
+  )
+
+  objects <- list(
+    rle,
+    frame,
+    ranges,
+    IRanges::IRangesList(a = ranges, b = ranges[1]),
+    genomic,
+    GenomicRanges::GRangesList(first = genomic, second = genomic[1]),
+    S4Vectors::Hits(c(1L, 2L), c(3L, 1L), 3L, 3L),
+    S4Vectors::SimpleList(a = 1, b = "x")
+  )
+
+  for (object in objects) {
+    expect_kept(object)
+    expect_true(methods::validObject(roundtrip(object), complete = TRUE))
+  }
+
+  out <- roundtrip(genomic)
+  expect_identical(IRanges::width(out), IRanges::width(genomic))
+  expect_identical(as.character(GenomicRanges::seqnames(out)), c("chr1", "chr1", "chr2"))
+  expect_identical(
+    S4Vectors::queryHits(IRanges::findOverlaps(out, genomic)),
+    S4Vectors::queryHits(IRanges::findOverlaps(genomic, genomic))
+  )
+})
+
+test_that("Bioconductor's sequences round-trip, with the bytes kept behind an external pointer", {
+  skip_if_not_installed("Biostrings")
+
+  # the letters are a raw vector in the tag of an external pointer
+  dna <- Biostrings::DNAStringSet(c(first = "ACGTACGTNN", second = "GGGCCC", third = ""))
+  expect_kept(dna)
+
+  out <- roundtrip(dna)
+  expect_true(methods::validObject(out, complete = TRUE))
+  expect_identical(as.character(out), as.character(dna))
+  expect_identical(as.character(Biostrings::reverseComplement(out)), as.character(Biostrings::reverseComplement(dna)))
+
+  protein <- Biostrings::AAString("MKVLAAGIVGLLLAQ")
+  expect_kept(protein)
+  expect_identical(as.character(roundtrip(protein)), as.character(protein))
+
+  expect_kept(Biostrings::matchPattern("CGT", dna[[1]]))
+})
+
+test_that("Bioconductor's experiment containers round-trip", {
+  skip_if_not_installed("Biobase")
+  skip_if_not_installed("SummarizedExperiment")
+  skip_if_not_installed("SingleCellExperiment")
+  skip_if_not_installed("DelayedArray")
+
+  set.seed(1)
+  counts <- matrix(rpois(60, 10), 10, dimnames = list(paste0("gene", 1:10), paste0("cell", 1:6)))
+  samples <- S4Vectors::DataFrame(group = rep(c("a", "b"), 3), row.names = colnames(counts))
+  rows <- GenomicRanges::GRanges("chr1", IRanges::IRanges(seq(1, 100, 10), width = 5), names = rownames(counts))
+
+  # the assay data of an ExpressionSet is in a locked environment
+  eset <- Biobase::ExpressionSet(
+    assayData = counts + 0,
+    phenoData = Biobase::AnnotatedDataFrame(as.data.frame(samples))
+  )
+  expect_kept(eset)
+  out <- roundtrip(eset)
+  expect_true(methods::validObject(out, complete = TRUE))
+  expect_identical(Biobase::exprs(out), Biobase::exprs(eset))
+  expect_true(environmentIsLocked(Biobase::assayData(out)))
+
+  se <- SummarizedExperiment::SummarizedExperiment(
+    assays = list(counts = counts, logged = log1p(counts)),
+    rowRanges = rows,
+    colData = samples,
+    metadata = list(note = "kept")
+  )
+  expect_kept(se)
+  out <- roundtrip(se)
+  expect_true(methods::validObject(out, complete = TRUE))
+  expect_identical(SummarizedExperiment::assay(out, "logged"), log1p(counts))
+  expect_identical(dim(out[1:3, out$group == "a"]), c(3L, 3L))
+
+  sce <- SingleCellExperiment::SingleCellExperiment(
+    assays = list(counts = counts),
+    colData = samples,
+    reducedDims = list(PCA = prcomp(t(counts))$x[, 1:2])
+  )
+  expect_kept(sce)
+  out <- roundtrip(sce)
+  expect_true(methods::validObject(out, complete = TRUE))
+  expect_identical(SingleCellExperiment::reducedDim(out, "PCA"), SingleCellExperiment::reducedDim(sce, "PCA"))
+
+  # operations that have not been carried out yet
+  delayed <- log1p(DelayedArray::DelayedArray(counts)) * 2
+  expect_kept(delayed)
+  expect_identical(as.matrix(roundtrip(delayed)), log1p(counts) * 2)
+})
+
+test_that("limma's fits round-trip", {
+  skip_if_not_installed("limma")
+
+  set.seed(1)
+  expression <- matrix(rnorm(120), 20, dimnames = list(paste0("gene", 1:20), paste0("s", 1:6)))
+  design <- model.matrix(~ factor(rep(c("a", "b"), 3)))
+
+  fit <- limma::eBayes(limma::lmFit(expression, design))
+  expect_kept(fit)
+  expect_identical(limma::topTable(roundtrip(fit), coef = 2), limma::topTable(fit, coef = 2))
+
+  expect_kept(methods::new("EList", list(E = expression, design = design)))
+})
+
+test_that("simple features and their geometries round-trip", {
+  skip_if_not_installed("sf")
+
+  points <- sf::st_sf(
+    id = 1:3,
+    name = c("a", "b", "c"),
+    geometry = sf::st_sfc(sf::st_point(c(0, 0)), sf::st_point(c(1, 1)), sf::st_point(c(2, 0)), crs = 4326)
+  )
+  square <- sf::st_polygon(list(rbind(c(0, 0), c(1, 0), c(1, 1), c(0, 1), c(0, 0))))
+  hole <- sf::st_polygon(list(
+    rbind(c(0, 0), c(4, 0), c(4, 4), c(0, 4), c(0, 0)),
+    rbind(c(1, 1), c(2, 1), c(2, 2), c(1, 2), c(1, 1))
+  ))
+  shapes <- sf::st_sf(
+    kind = c("square", "hole", "many", "line"),
+    geometry = sf::st_sfc(
+      square,
+      hole,
+      sf::st_multipolygon(list(square, hole + 10)),
+      sf::st_linestring(rbind(c(0, 0), c(1, 1), c(2, 0))),
+      crs = 3857
+    )
+  )
+
+  for (object in list(points, shapes, sf::st_geometry(shapes), sf::st_crs(4326), sf::st_bbox(shapes))) {
+    expect_kept(object)
+  }
+
+  out <- roundtrip(shapes)
+  expect_identical(sf::st_is_valid(out), rep(TRUE, 4))
+  expect_identical(sf::st_area(out), sf::st_area(shapes))
+  expect_identical(sf::st_crs(out), sf::st_crs(shapes))
+  expect_identical(sf::st_as_text(sf::st_geometry(out)), sf::st_as_text(sf::st_geometry(shapes)))
+
+  # the data frame that ships with the package, read from a file
+  counties <- sf::st_read(system.file("shape/nc.shp", package = "sf"), quiet = TRUE)
+  expect_kept(counties)
+  expect_identical(sf::st_area(roundtrip(counties)), sf::st_area(counties))
+})
+
+test_that("the classes of sp and stars round-trip", {
+  skip_if_not_installed("sp")
+  skip_if_not_installed("stars")
+
+  points <- sp::SpatialPointsDataFrame(
+    cbind(x = c(1, 2, 3), y = c(3, 2, 1)),
+    data.frame(value = c(10, 20, 30)),
+    proj4string = sp::CRS("+proj=longlat +datum=WGS84")
+  )
+  expect_kept(points)
+  out <- roundtrip(points)
+  expect_true(methods::validObject(out, complete = TRUE))
+  expect_identical(sp::bbox(out), sp::bbox(points))
+
+  grid <- sp::SpatialGridDataFrame(
+    sp::GridTopology(c(0.5, 0.5), c(1, 1), c(4, 3)),
+    data.frame(value = 1:12)
+  )
+  expect_kept(grid)
+
+  cube <- stars::st_as_stars(array(1:24, c(x = 4, y = 3, band = 2)))
+  expect_kept(cube)
+  out <- roundtrip(cube)
+  expect_identical(dim(out), dim(cube))
+  expect_identical(out[[1]], cube[[1]])
+})
+
+test_that("terra's packed rasters and vectors round-trip", {
+  skip_if_not_installed("terra")
+
+  # A raster or vector is a C++ object behind an external pointer, which no
+  # serialization keeps. terra::wrap() makes what does serialize of one.
+  raster <- terra::rast(nrows = 6, ncols = 8, nlyrs = 2, vals = 1:96, crs = "EPSG:4326")
+  names(raster) <- c("first", "second")
+  packed <- terra::wrap(raster)
+  expect_kept(packed)
+
+  out <- terra::unwrap(roundtrip(packed))
+  expect_identical(terra::values(out), terra::values(raster))
+  expect_identical(names(out), names(raster))
+  expect_identical(terra::crs(out), terra::crs(raster))
+
+  vector <- terra::vect(cbind(x = c(1, 2, 3), y = c(3, 2, 1)), atts = data.frame(id = 1:3), crs = "EPSG:4326")
+  packed <- terra::wrap(vector)
+  expect_kept(packed)
+  expect_identical(terra::geom(terra::unwrap(roundtrip(packed))), terra::geom(vector))
+})
+
+test_that("a workspace of objects from many packages is saved and loaded whole", {
+  skip_if_not_installed("ggplot2")
+  skip_if_not_installed("sf")
+  skip_if_not_installed("SummarizedExperiment")
+
+  # Made in the workspace, as a session's objects are made in the global
+  # environment, so that the plot and the formula of the fit hold it and
+  # not this test's frame. Its parent is one that is written by name.
+  workspace <- new.env(parent = globalenv())
+  evalq(envir = workspace, {
+    data <- sf::st_read(system.file("shape/nc.shp", package = "sf"), quiet = TRUE)
+    plot <- ggplot2::ggplot(data) + ggplot2::geom_sf(ggplot2::aes(fill = AREA))
+    fit <- lm(BIR74 ~ AREA + PERIMETER, data = data)
+    experiment <- SummarizedExperiment::SummarizedExperiment(
+      assays = list(births = as.matrix(sf::st_drop_geometry(data)[c("BIR74", "BIR79")]))
+    )
+  })
+
+  for (compress in c(FALSE, TRUE)) {
+    path <- tempfile()
+    rws_save(path, workspace, compress = compress)
+
+    out <- new.env(parent = globalenv())
+    rws_load(path, out)
+    unlink(path)
+
+    expect_setequal(names(out), names(workspace))
+    for (name in names(workspace))
+      expect_serialized_alike(out[[name]], workspace[[name]])
+
+    # what was made in the workspace holds the one that was loaded into
+    expect_true(same_object(out$plot$plot_env, out))
+    expect_true(same_object(environment(formula(out$fit)), out))
+
+    # the plot and the fit each hold the data, which is written once
+    expect_true(same_object(out$plot$data$AREA, out$data$AREA))
+    expect_true(same_object(out$fit$model$AREA, out$data$AREA))
+  }
+})
