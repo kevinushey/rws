@@ -178,6 +178,10 @@ enum {
  * more hold what rws_binding_missing() returns. A forced binding with
  * RWS_BINDING_PROMISE_ENV is followed, after its value, by the environment
  * that its promise still holds.
+ *
+ * The value of an RWS_BINDING_VALUE binding can be an RWS_PROMISE, which
+ * makes the binding a delayed or a forced one: it is how a promise that
+ * something else holds too is written.
  */
 #define RWS_BINDING_TYPE_MASK 0x07
 #define RWS_BINDING_LOCKED 0x08

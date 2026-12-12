@@ -532,14 +532,28 @@ static inline void rws_make_forced_binding(SEXP sym, SEXP code, SEXP value, SEXP
   rws_r.make_forced_binding(sym, code, value, env);
 }
 
-/* Give the promise of a forced binding back the environment it had along with its value. */
-static inline void rws_set_promise_env(SEXP sym, SEXP env, SEXP eval_env)
+/*
+ * The promise of a delayed or forced binding, or NULL where there is none
+ * to be had: in the base environment a binding is in its symbol, and R 4.6
+ * hands out what is in a promise there but not the promise.
+ */
+static inline SEXP rws_binding_promise(SEXP sym, SEXP env)
 {
   SEXP cell = rws_binding_cell(sym, env);
   if (cell == NULL || TYPEOF(CAR(cell)) != PROMSXP)
+    return NULL;
+
+  return CAR(cell);
+}
+
+/* Give the promise of a forced binding back the environment it had along with its value. */
+static inline void rws_set_promise_env(SEXP sym, SEXP env, SEXP eval_env)
+{
+  SEXP promise = rws_binding_promise(sym, env);
+  if (promise == NULL)
     Rf_error("rws: internal error: a forced binding has no promise");
 
-  rws_r.set_prenv(CAR(cell), eval_env);
+  rws_r.set_prenv(promise, eval_env);
 }
 
 #endif /* RWS_COMPAT_H */

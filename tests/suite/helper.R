@@ -10,6 +10,12 @@ same_object <- function(x, y) {
   .Call(rws:::r_rws_same_object, x, y)
 }
 
+# Whether two environments hold one promise under 'name', which is asked
+# without evaluating it.
+same_promise <- function(name, x, y) {
+  .Call(rws:::r_rws_same_promise, name, x, y)
+}
+
 is_altrep <- function(x) {
   .Call(rws:::r_rws_is_altrep, x)
 }
@@ -63,6 +69,15 @@ environment(capture) <- globalenv()
 
 # A function without source references. Those hold the text of the whole
 # file a function was defined in, which makes its serialization large.
+# A copy of an environment that holds the promises of the original, and
+# not promises like them: attach() makes one.
+attached_copy <- function(env) {
+  name <- "rws:attached_copy"
+  copy <- attach(env, name = name, warn.conflicts = FALSE)
+  detach(name, character.only = TRUE)
+  copy
+}
+
 sourceless_fn <- function() {
   as.function(alist(x = , x + 1), envir = globalenv())
 }
