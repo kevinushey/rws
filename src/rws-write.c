@@ -223,7 +223,20 @@ static void write_list(rws_writer* w, SEXP x, uint8_t tag)
 
 static bool is_cell(SEXP x)
 {
-  return TYPEOF(x) == LISTSXP || TYPEOF(x) == LANGSXP;
+  return TYPEOF(x) == LISTSXP || TYPEOF(x) == LANGSXP || TYPEOF(x) == DOTSXP;
+}
+
+/* What kind of cell 'x' is, as the shape of a list that starts with it. */
+static uint8_t cell_shape(SEXP x)
+{
+  switch (TYPEOF(x)) {
+  case LANGSXP:
+    return RWS_SHAPE_CALL;
+  case DOTSXP:
+    return RWS_SHAPE_DOTS;
+  default:
+    return RWS_SHAPE_LIST;
+  }
 }
 
 /*
@@ -240,7 +253,7 @@ static void write_pairlist(rws_writer* w, SEXP x, uint8_t tag)
   bool mixed = false;
   SEXP tail = x;
   for (; is_cell(tail); tail = CDR(tail)) {
-    if (n > 0 && TYPEOF(tail) == LANGSXP)
+    if (n > 0 && TYPEOF(tail) != LISTSXP)
       mixed = true;
     n++;
   }
@@ -249,9 +262,9 @@ static void write_pairlist(rws_writer* w, SEXP x, uint8_t tag)
   if (mixed) {
     rws_put_u8(w, RWS_SHAPE_MIXED);
     for (SEXP cell = x; cell != tail; cell = CDR(cell))
-      rws_put_u8(w, TYPEOF(cell) == LANGSXP);
+      rws_put_u8(w, cell_shape(cell));
   } else {
-    rws_put_u8(w, TYPEOF(x) == LANGSXP ? RWS_SHAPE_CALL : RWS_SHAPE_LIST);
+    rws_put_u8(w, cell_shape(x));
   }
 
   for (SEXP cell = x; cell != tail; cell = CDR(cell)) {
@@ -272,6 +285,43 @@ static void write_pairlist(rws_writer* w, SEXP x, uint8_t tag)
   }
 
   write_item(w, tail, false);
+}
+
+/* ---- promises ---- */
+
+/*
+ * A promise that is not the binding of a variable: the code of another
+ * promise, or an argument in a '...' list. One that is such a binding is
+ * written with it; see write_bindings().
+ */
+static void write_promise(rws_writer* w, SEXP x, uint8_t tag)
+{
+  rws_put_u8(w, tag);
+  register_object(w, x);
+
+  rws_binding promise;
+  rws_promise_binding(x, &promise);
+
+  uint8_t flags = 0;
+  if (promise.type == RWS_BINDING_FORCED) {
+    flags |= RWS_PROMISE_FORCED;
+    if (promise.env != R_NilValue)
+      flags |= RWS_PROMISE_ENV;
+  }
+  rws_put_u8(w, flags);
+
+  write_code(w, promise.code);
+  if (flags & RWS_PROMISE_FORCED) {
+    /* as for a binding: see write_bindings() */
+    write_item(w, promise.value, true);
+    if (flags & RWS_PROMISE_ENV)
+      write_item(w, promise.env, false);
+  } else {
+    write_item(w, promise.env, false);
+  }
+
+  if (tag & RWS_FLAG_ATTR)
+    write_attributes(w, x);
 }
 
 /* ---- closures ---- */
@@ -682,10 +732,9 @@ static void write_code(rws_writer* w, SEXP code)
 }
 
 /*
- * Promises that are not bound to a variable, '...' lists, bytecode,
- * builtins and ALTREP objects other than wrappers are written with R's own
- * serialization, which knows how. Vectors inside such an object are not
- * shared with the rest of the file.
+ * Bytecode, builtins and ALTREP objects other than wrappers are written
+ * with R's own serialization, which knows how. Vectors inside such an
+ * object are not shared with the rest of the file.
  */
 static void write_native(rws_writer* w, SEXP x)
 {
@@ -790,6 +839,7 @@ static uint8_t classify(SEXP x)
     return RWS_SYMBOL;
   case LISTSXP:
   case LANGSXP:
+  case DOTSXP:
     return RWS_PAIRLIST;
   case CLOSXP:
     return RWS_CLOSURE;
@@ -806,7 +856,7 @@ static uint8_t classify(SEXP x)
   case OBJSXP:
     return RWS_OBJECT;
   case PROMSXP:
-  case DOTSXP:
+    return RWS_PROMISE;
   case BCODESXP:
   case SPECIALSXP:
   case BUILTINSXP:
@@ -881,6 +931,7 @@ static bool always_shared(uint8_t kind)
   case RWS_EXTPTR:
   case RWS_WEAKREF:
   case RWS_NATIVE:
+  case RWS_PROMISE:
     return true;
   default:
     return false;
@@ -1012,6 +1063,9 @@ static void write_item(rws_writer* w, SEXP x, bool force_shared)
   case RWS_PAIRLIST:
     /* attributes and the S4 bit are recorded for each cell */
     write_pairlist(w, x, tag & (RWS_KIND_MASK | RWS_FLAG_SHARED));
+    break;
+  case RWS_PROMISE:
+    write_promise(w, x, tag);
     break;
   case RWS_CLOSURE:
     write_closure(w, x, tag);

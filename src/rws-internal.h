@@ -151,6 +151,7 @@ enum {
   RWS_WRAP = 25,       /* RWS_WRAP_*, wrapped vector, [marker] */
   RWS_NATIVE = 26,     /* n, n hook items, marker, size, R serialization */
   RWS_SAME_DATA = 27,  /* id */
+  RWS_PROMISE = 28,    /* RWS_PROMISE_*, code, then env, or value and [env] */
   RWS_END = 31
 };
 
@@ -162,10 +163,11 @@ enum {
 #define RWS_MARKER_NEW 0
 #define RWS_MARKER_DEFINED 1 /* followed by the object's id */
 
-/* Which cells of a pairlist are LANGSXP rather than LISTSXP. */
+/* Which cells of a pairlist are LANGSXP or DOTSXP rather than LISTSXP. */
 #define RWS_SHAPE_LIST 0  /* none */
-#define RWS_SHAPE_CALL 1  /* the first */
-#define RWS_SHAPE_MIXED 2 /* given by a byte per cell */
+#define RWS_SHAPE_CALL 1  /* the first is LANGSXP */
+#define RWS_SHAPE_MIXED 2 /* given by a byte per cell: one of the other three */
+#define RWS_SHAPE_DOTS 3  /* the first is DOTSXP */
 
 #define RWS_CELL_TAG 0x01
 #define RWS_CELL_ATTR 0x02
@@ -182,6 +184,14 @@ enum {
 #define RWS_BINDING_MISSING_SHIFT 4
 #define RWS_BINDING_MISSING_MASK 0x03
 #define RWS_BINDING_PROMISE_ENV 0x40
+
+/*
+ * A promise that has its value is followed by that after its code, and
+ * with RWS_PROMISE_ENV by the environment it still holds. One that has
+ * no value is followed by its environment.
+ */
+#define RWS_PROMISE_FORCED 0x01
+#define RWS_PROMISE_ENV 0x02
 
 /* Whether R's JIT compiler has decided about a closure; see rws_closure_jit(). */
 #define RWS_CLOSURE_NOJIT 0x01

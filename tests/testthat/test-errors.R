@@ -55,6 +55,32 @@ test_that("an integer that does not fit in 64 bits is rejected", {
   expect_error(rws_unserialize(c(header, nine, as.raw(0x01), raw(16))), "invalid block size")
 })
 
+test_that("promises and lists that make no sense are rejected", {
+  header <- file_header(rws_serialize(1))
+  item <- function(...) c(header, as.raw(c(...)), as.raw(0x1f))
+
+  # A promise with its value after its code, which is read. What R makes
+  # of a promise that is not in an environment depends on its version.
+  expect_error(rws_unserialize(item(0x9c, 0x01, 0x00, 0x00)), NA)
+
+  # a flag that there is not, and an environment that only a promise
+  # with a value says it has
+  expect_error(rws_unserialize(item(0x9c, 0x04, 0x00, 0x00)), "invalid promise flags")
+  expect_error(rws_unserialize(item(0x9c, 0x02, 0x00, 0x05)), "invalid promise flags")
+
+  # a promise without a value, to be evaluated in NULL, and one with a
+  # value that still has NULL to be evaluated in
+  expect_error(rws_unserialize(item(0x9c, 0x00, 0x00, 0x00)), "invalid promise environment")
+  expect_error(rws_unserialize(item(0x9c, 0x03, 0x00, 0x00, 0x00)), "invalid promise environment")
+
+  # a list of one cell: a kind of list that there is not, and a kind
+  # of cell that there is not
+  expect_identical(rws_unserialize(item(0x13, 0x01, 0x00, 0x00, 0x00, 0x00)), pairlist(NULL))
+  expect_error(rws_unserialize(item(0x13, 0x01, 0x04, 0x00, 0x00, 0x00)), "invalid pairlist shape")
+  expect_error(rws_unserialize(item(0x13, 0x01, 0x02, 0x02, 0x00, 0x00, 0x00)), "invalid pairlist shape")
+  expect_error(rws_unserialize(item(0x13, 0x01, 0x02, 0x04, 0x00, 0x00, 0x00)), "invalid pairlist shape")
+})
+
 test_that("an encoding name that is not one is rejected", {
   bytes <- rws_serialize(1)
   header <- file_header(bytes)

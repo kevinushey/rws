@@ -291,7 +291,7 @@ test_that("a forced promise keeps its environment, or the lack of one", {
   expect_serialized_alike(roundtrip(read_by_r), read_by_r)
 })
 
-test_that("promises given their value by dispatch round-trip as R's serialization has them", {
+test_that("promises given their value by dispatch round-trip as they are", {
   # dispatch from a primitive gives the promise for the object its value
   # without forcing it, which leaves it its environment, and the method's
   # argument is another promise around that one
@@ -304,11 +304,12 @@ test_that("promises given their value by dispatch round-trip as R's serializatio
 
   # before anything else has been near the promises
   before <- serialize(frame, NULL)
-  read_by_r <- unserialize(before)
 
+  # the promise that has its value has no environment, and R's
+  # unserialize() would give it the base environment
   out <- roundtrip(frame)
   expect_identical(serialize(frame, NULL), before)
-  expect_serialized_alike(out, read_by_r)
+  expect_identical(serialize(out, NULL), before)
   expect_identical(eval(quote(x), out), structure(list(1), class = "rws_promise_test"))
 })
 
@@ -335,6 +336,64 @@ test_that("dots round-trip", {
 
   out <- roundtrip(f())
   expect_identical(eval(quote(list(...)), out), list())
+
+  # names, an argument that was left out, and arguments that are not
+  # evaluated by being written or read
+  counter <- new.env(parent = globalenv())
+  counter$n <- 0
+  frame <- eval(as.call(list(f, quote(n <- n + 1), quote(expr = ), named = quote(n <- n + 10))), counter)
+  out <- roundtrip(frame)
+  expect_serialized_alike(out, frame)
+  expect_identical(counter$n, 0)
+
+  # evaluated once, and in the environment that was read
+  expect_identical(eval(quote(...length()), out), 3L)
+  expect_identical(eval(quote(...names()), out)[[3]], "named")
+  expect_identical(eval(quote(..3), out), 10)
+  expect_identical(eval(quote(..3), out), 10)
+  expect_error(eval(quote(..2), out), "missing")
+  expect_identical(counter$n, 0)
+})
+
+test_that("an argument passed on through dots is still one promise", {
+  scope <- new.env(parent = globalenv())
+  scope$n <- 0
+  scope$inner <- function(x) environment()
+  scope$outer <- function(...) list(environment(), inner(...))
+  environment(scope$inner) <- scope
+  environment(scope$outer) <- scope
+
+  frames <- eval(quote(outer(n <- n + 1)), scope)
+  out <- roundtrip(frames)
+  expect_serialized_alike(out, frames)
+
+  # evaluated once, whichever of the two frames asks first
+  read <- parent.env(out[[2]])
+  expect_identical(read$n, 0)
+  expect_identical(out[[2]]$x, 1)
+  expect_identical(eval(quote(..1), out[[1]]), 1)
+  expect_identical(read$n, 1)
+
+  # as it is in what was written
+  expect_identical(frames[[2]]$x, 1)
+  expect_identical(eval(quote(..1), frames[[1]]), 1)
+  expect_identical(scope$n, 1)
+})
+
+test_that("the value of an argument in dots is shared with the rest", {
+  f <- global_fn(function(...) {
+    ..1
+    environment()
+  })
+  scope <- new.env(parent = globalenv())
+  scope$y <- runif(100)
+
+  # a promise that has its value, and a value that needed no promise
+  l <- list(scope$y, eval(as.call(list(f, quote(y))), scope), global_call(f, scope$y))
+  out <- roundtrip(l)
+  expect_identical(out[[1]], scope$y)
+  expect_true(same_object(eval(quote(..1), out[[2]]), out[[1]]))
+  expect_true(same_object(eval(quote(..1), out[[3]]), out[[1]]))
 })
 
 test_that("active bindings are saved without being evaluated", {

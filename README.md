@@ -96,7 +96,9 @@ particular:
   code is another promise and one that was given its value without being
   forced, which still has its environment. A forced promise without an
   environment stays without one, where R's `unserialize()` gives it the
-  base environment.
+  base environment. The promises of a `...` list are kept too, and one
+  that was passed on to another function is still the same promise
+  there.
 
 - Environments keep their layout: whether they have a hash table, how large
   it is, and the order of their bindings, which is the order that `names()`
@@ -248,9 +250,9 @@ that takes one away fails there, when the package is built or loaded.
 - Compression is single-threaded, and Zstandard at its level 1 is the only
   method.
 
-- Promises that are not bound to a variable, `...` lists, compiled code,
-  builtins and ALTREP vectors other than R's attribute wrappers are written
-  with R's own serialization, embedded in the file. Environments inside
+- Compiled code, builtins and ALTREP vectors other than R's attribute
+  wrappers are written with R's own serialization, embedded in the file.
+  Environments inside
   such an object are still shared with the rest of the file, but vectors
   inside it are not: the expression that a function was compiled from is
   one object in R's memory with the body of an uncompiled copy of the
@@ -258,12 +260,11 @@ that takes one away fails there, when the package is built or loaded.
   compact.
 
 - R's serialization writes the global environment by name. Where that is
-  the environment being saved, a promise in a `...` list that is to be
-  evaluated in it is still to be evaluated in the global environment
-  after loading into another one. So is compiled code that has a
-  function of the global environment in it, rather than the name of
-  one; where it is the body of a function or the code of a promise, it
-  is written as the expression it was compiled from, which R compiles
+  the environment being saved, compiled code that has a function of the
+  global environment in it, rather than the name of one, still refers
+  to the global environment after loading into another one. Where such
+  code is the body of a function or the code of a promise, it is
+  written as the expression it was compiled from, which R compiles
   again.
 
 - An environment whose hash table has a single chain, or is larger than

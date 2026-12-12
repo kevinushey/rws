@@ -64,8 +64,11 @@ SEXP (HASHTAB)(SEXP x);
 SEXP (PRCODE)(SEXP x);
 SEXP (PRENV)(SEXP x);
 SEXP (PRVALUE)(SEXP x);
+void (SET_PRCODE)(SEXP x, SEXP v);
 void (SET_PRENV)(SEXP x, SEXP v);
+void (SET_PRVALUE)(SEXP x, SEXP v);
 SEXP R_tryWrap(SEXP x);
+SEXP Rf_allocSExp(SEXPTYPE type);
 
 /* R's R_varloc_t, which no header that packages see has ever declared. */
 typedef struct rws_varloc {
@@ -345,7 +348,7 @@ static inline int* rws_wrapper_metadata(SEXP x)
 }
 
 /*
- * Describe a bound promise as it is, which is how R's serialization writes
+ * Describe a promise as it is, which is how R's serialization writes
  * it: a promise can have another one as its code, can have compiled code,
  * and can have been given a value without being forced, which leaves it
  * its environment. R's API sees through all three, and forces a promise
@@ -361,6 +364,35 @@ static inline void rws_promise_binding(SEXP promise, rws_binding* binding)
     binding->type = RWS_BINDING_FORCED;
     binding->value = PRVALUE(promise);
   }
+}
+
+/* A promise that has nothing in it yet, to be given what
+   rws_promise_binding() describes. */
+static inline SEXP rws_new_promise(void)
+{
+  SEXP promise = PROTECT(Rf_allocSExp(PROMSXP));
+  SET_PRVALUE(promise, R_UnboundValue);
+  UNPROTECT(1);
+
+  return promise;
+}
+
+static inline void rws_set_promise(SEXP promise, const rws_binding* binding)
+{
+  SET_PRCODE(promise, binding->code);
+  SET_PRENV(promise, binding->env);
+  if (binding->type == RWS_BINDING_FORCED)
+    SET_PRVALUE(promise, binding->value);
+}
+
+/* The first cell of a '...' list, ahead of the cells in 'rest'. */
+static inline SEXP rws_dots_cons(SEXP rest)
+{
+  SEXP cell = PROTECT(Rf_allocSExp(DOTSXP));
+  SETCDR(cell, rest);
+  UNPROTECT(1);
+
+  return cell;
 }
 
 #if RWS_HAVE_R_4_6

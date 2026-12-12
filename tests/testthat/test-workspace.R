@@ -72,6 +72,31 @@ test_that("compiled code that refers to the global environment goes where that i
   expect_identical(target$nested(), "loaded")
 })
 
+test_that("arguments that are not evaluated are evaluated where they are loaded", {
+  # all of the global environment is saved
+  skip_if_not(length(setdiff(ls(globalenv(), all.names = TRUE), ".Random.seed")) == 0L)
+  on.exit(rm(list = c("value", "inner", "outer", "passed_on", "in_dots"), envir = globalenv()))
+
+  assign("value", "saved", globalenv())
+  assign("inner", global_fn(function(x) environment()), globalenv())
+  assign("outer", global_fn(function(...) inner(...)), globalenv())
+
+  # an argument passed on through dots, which is a promise for another
+  # promise, and the dots themselves
+  assign("passed_on", eval(quote(outer(value)), globalenv()), globalenv())
+  assign("in_dots", eval(quote((function(...) environment())(value)), globalenv()), globalenv())
+
+  file <- tempfile(fileext = ".rws")
+  on.exit(unlink(file), add = TRUE)
+  rws_save(file, globalenv())
+
+  target <- new.env(parent = globalenv())
+  rws_load(file, target)
+  assign("value", "loaded", target)
+  expect_identical(target$passed_on$x, "loaded")
+  expect_identical(eval(quote(..1), target$in_dots), "loaded")
+})
+
 test_that("the base environment can be saved", {
   file <- tempfile(fileext = ".rws")
   on.exit(unlink(file))

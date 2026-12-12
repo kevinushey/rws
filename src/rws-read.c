@@ -404,7 +404,7 @@ static SEXP read_pairlist(rws_reader* r, uint8_t tag)
     rws_corrupt("empty pairlist");
 
   uint8_t shape = rws_get_u8(r);
-  if (shape > RWS_SHAPE_MIXED)
+  if (shape > RWS_SHAPE_DOTS)
     rws_corrupt("invalid pairlist shape");
 
   SEXP types = R_NilValue;
@@ -412,6 +412,11 @@ static SEXP read_pairlist(rws_reader* r, uint8_t tag)
     types = Rf_allocVector(RAWSXP, n);
     keep(r, types);
     rws_get_bytes(r, RAW(types), (size_t) n);
+
+    for (R_xlen_t i = 0; i < n; i++) {
+      if (RAW(types)[i] > RWS_SHAPE_DOTS || RAW(types)[i] == RWS_SHAPE_MIXED)
+        rws_corrupt("invalid pairlist shape");
+    }
   }
 
   /* The cells are created up front, last to first, so that the list has
@@ -420,8 +425,23 @@ static SEXP read_pairlist(rws_reader* r, uint8_t tag)
   PROTECT_INDEX index;
   PROTECT_WITH_INDEX(x, &index);
   for (R_xlen_t i = n; i-- > 0;) {
-    bool call = shape == RWS_SHAPE_MIXED ? RAW(types)[i] != 0 : (shape == RWS_SHAPE_CALL && i == 0);
-    REPROTECT(x = call ? Rf_lcons(R_NilValue, x) : Rf_cons(R_NilValue, x), index);
+    uint8_t type = RWS_SHAPE_LIST;
+    if (shape == RWS_SHAPE_MIXED)
+      type = RAW(types)[i];
+    else if (i == 0)
+      type = shape;
+
+    switch (type) {
+    case RWS_SHAPE_CALL:
+      REPROTECT(x = Rf_lcons(R_NilValue, x), index);
+      break;
+    case RWS_SHAPE_DOTS:
+      REPROTECT(x = rws_dots_cons(x), index);
+      break;
+    default:
+      REPROTECT(x = Rf_cons(R_NilValue, x), index);
+      break;
+    }
   }
 
   if (types != R_NilValue)
@@ -454,6 +474,44 @@ static SEXP read_pairlist(rws_reader* r, uint8_t tag)
   if (tail != R_NilValue)
     SETCDR(last, tail);
 
+  release(r, 1);
+  return x;
+}
+
+/* ---- promises ---- */
+
+static SEXP read_promise(rws_reader* r, uint8_t tag)
+{
+  uint8_t flags = rws_get_u8(r);
+  bool forced = (flags & RWS_PROMISE_FORCED) != 0;
+  if (flags & ~(RWS_PROMISE_FORCED | RWS_PROMISE_ENV))
+    rws_corrupt("invalid promise flags");
+  if ((flags & RWS_PROMISE_ENV) && !forced)
+    rws_corrupt("invalid promise flags");
+
+  /* it has its id before what is under it is read, which can lead back
+     to it through the environment it is to be evaluated in */
+  SEXP x = rws_new_promise();
+  keep(r, x);
+  begin(r, x, tag);
+
+  rws_binding promise = { forced ? RWS_BINDING_FORCED : RWS_BINDING_DELAYED, R_NilValue, R_NilValue, R_NilValue, 0 };
+  promise.code = read_item(r);
+  keep(r, promise.code);
+  if (forced) {
+    promise.value = read_item(r);
+    keep(r, promise.value);
+  }
+  if (!forced || (flags & RWS_PROMISE_ENV)) {
+    promise.env = read_item(r);
+    if (TYPEOF(promise.env) != ENVSXP)
+      rws_corrupt("invalid promise environment");
+  }
+
+  rws_set_promise(x, &promise);
+  release(r, forced ? 2 : 1);
+
+  finish(r, x, tag);
   release(r, 1);
   return x;
 }
@@ -1007,6 +1065,8 @@ static SEXP read_item(rws_reader* r)
     return read_list(r, tag, EXPRSXP);
   case RWS_PAIRLIST:
     return read_pairlist(r, tag);
+  case RWS_PROMISE:
+    return read_promise(r, tag);
   case RWS_CLOSURE:
     return read_closure(r, tag);
   case RWS_ENV:
