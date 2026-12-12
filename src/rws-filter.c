@@ -9,6 +9,19 @@
 
 #include "rws-internal.h"
 
+/*
+ * Store an element at an address that need not be aligned for it. memcpy()
+ * is the portable way, but where it is a macro for a copy that checks the
+ * size of what it writes to, it is still a call when a compiler decides
+ * whether the loop around it can become vector code, and so the loop
+ * cannot.
+ */
+#if defined(__GNUC__) || defined(__clang__)
+# define RWS_STORE(dest, value) __builtin_memcpy((dest), &(value), sizeof(value))
+#else
+# define RWS_STORE(dest, value) memcpy((dest), &(value), sizeof(value))
+#endif
+
 /* ---- shuffling ---- */
 
 /*
@@ -141,25 +154,26 @@ static void pack_bits(const uint32_t* codes, size_t count, unsigned bits, uint8_
   }
 }
 
-/* Reads up to RWS_PACK_SLACK bytes past the packed codes, and ignores them. */
-static void unpack_bits(const uint8_t* source, size_t count, unsigned bits, uint32_t* codes)
+/* unpack_bits() reads a word from the byte that the last code starts in */
+typedef char rws_pack_slack_holds_a_word[RWS_PACK_SLACK >= sizeof(uint64_t) - 1 ? 1 : -1];
+
+/*
+ * Reads up to RWS_PACK_SLACK bytes past the packed codes, and ignores them.
+ *
+ * Each code is found from its position alone, in the eight bytes from the
+ * one that its first bit is in: a code is at most 32 bits and starts at
+ * most 7 bits into them. Carrying the bits left over from one code to the
+ * next would make each wait for the one before it.
+ */
+static void unpack_bits(const uint8_t* restrict source, size_t count, unsigned bits, uint32_t* restrict codes)
 {
-  uint32_t mask = code_mask(bits);
-  uint64_t pending = 0;
-  unsigned filled = 0;
+  uint64_t mask = code_mask(bits);
 
   for (size_t i = 0; i < count; i++) {
-    if (filled < bits) {
-      uint32_t word;
-      memcpy(&word, source, sizeof(word));
-      source += sizeof(word);
-      pending |= (uint64_t) word << filled;
-      filled += 32;
-    }
-
-    codes[i] = (uint32_t) pending & mask;
-    pending >>= bits;
-    filled -= bits;
+    size_t position = i * bits;
+    uint64_t word;
+    memcpy(&word, source + (position >> 3), sizeof(word));
+    codes[i] = (uint32_t) ((word >> (position & 7)) & mask);
   }
 }
 
@@ -206,8 +220,12 @@ static void integer_codes(const uint8_t* data, size_t count, const rws_packing* 
   }
 }
 
-static void integers_from_codes(const uint32_t* codes, size_t count, const rws_packing* packing, uint8_t* dest)
-{
+static void integers_from_codes(
+  const uint32_t* restrict codes,
+  size_t count,
+  const rws_packing* packing,
+  uint8_t* restrict dest
+) {
   const int32_t na = NA_INTEGER;
   uint32_t base = (uint32_t) packing->base;
   uint32_t mask = code_mask(packing->bits);
@@ -215,7 +233,7 @@ static void integers_from_codes(const uint32_t* codes, size_t count, const rws_p
 
   for (size_t i = 0; i < count; i++) {
     int32_t value = mask - codes[i] < n_special ? na : (int32_t) (base + codes[i]);
-    memcpy(dest + 4 * i, &value, sizeof(value));
+    RWS_STORE(dest + 4 * i, value);
   }
 }
 
@@ -365,14 +383,29 @@ static void double_codes(
   }
 }
 
-static void doubles_from_codes(const uint32_t* codes, size_t count, const rws_packing* packing, uint8_t* dest)
-{
+static void doubles_from_codes(
+  const uint32_t* restrict codes,
+  size_t count,
+  const rws_packing* packing,
+  uint8_t* restrict dest
+) {
+  /* A base is a double exactly, as a code is, and their sum is the whole
+     number rounded once, as it would be if it were added up first and then
+     converted. Adding doubles is something that vector code can do. */
   double divisor = powers_of_ten[packing->exponent];
-  uint64_t base = (uint64_t) packing->base;
+  double base = (double) packing->base;
 
-  for (size_t i = 0; i < count; i++) {
-    double x = (double) (int64_t) (base + codes[i]) / divisor;
-    memcpy(dest + 8 * i, &x, sizeof(x));
+  if (packing->exponent == 0) {
+    /* whole numbers are the common case, and need no division */
+    for (size_t i = 0; i < count; i++) {
+      double x = base + (double) codes[i];
+      RWS_STORE(dest + 8 * i, x);
+    }
+  } else {
+    for (size_t i = 0; i < count; i++) {
+      double x = (base + (double) codes[i]) / divisor;
+      RWS_STORE(dest + 8 * i, x);
+    }
   }
 
   if (packing->n_special == 0)
@@ -415,12 +448,12 @@ void rws_pack(
 }
 
 void rws_unpack(
-  const uint8_t* source,
+  const uint8_t* restrict source,
   size_t n,
   unsigned width,
   const rws_packing* packing,
-  uint32_t* codes,
-  uint8_t* dest
+  uint32_t* restrict codes,
+  uint8_t* restrict dest
 ) {
   size_t count = n / width;
   if (packing->bits == 0)
