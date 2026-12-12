@@ -135,6 +135,119 @@ set_latin1_locale <- function() {
   FALSE
 }
 
+# The name of the native encoding in the header of what rws wrote, and ""
+# where the header has none.
+written_encoding <- function(bytes) {
+  rawToChar(file_header(bytes)[-seq_len(15L)])
+}
+
+# The name that R's own serialization puts in its header: two bytes for the
+# format, three integers, and then the name with its length before it.
+r_encoding <- function() {
+  bytes <- serialize(NULL, NULL, version = 3L)
+  size <- readBin(bytes[15:18], "integer", endian = "big")
+  rawToChar(bytes[18L + seq_len(size)])
+}
+
+# Twice, as the second call may go by what the first one left behind.
+expect_encoding_as_r <- function() {
+  expect_identical(written_encoding(rws_serialize(1)), r_encoding())
+  expect_identical(written_encoding(rws_serialize(1)), r_encoding())
+}
+
+# What rws_unserialize() makes of 'bytes' against what unserialize() makes
+# of 'r_bytes', down to the bytes and the marks of their strings. As above,
+# twice.
+expect_read_as_r <- function(bytes, r_bytes) {
+  expected <- suppressWarnings(unserialize(r_bytes))
+
+  for (pass in 1:2) {
+    out <- suppressWarnings(rws_unserialize(bytes))
+    expect_identical(lapply(out, charToRaw), lapply(expected, charToRaw))
+    expect_identical(Encoding(out), Encoding(expected))
+  }
+}
+
+# The locales that this platform has of those that the tests change
+# between. The session is left in the last of them.
+usable_locales <- function() {
+  candidates <- c(
+    "C",
+    "C.UTF-8",
+    "en_US.UTF-8",
+    "en_US.ISO8859-1",
+    "en_US.ISO-8859-1",
+    "en_US.iso88591",
+    "en_US.ISO8859-15",
+    "en_US.ISO-8859-15",
+    "en_US.iso885915",
+    "English_United States.1252",
+    "English_United States.utf8",
+    # a second code page, for Windows before R had UTF-8 there
+    "Russian_Russia.1251"
+  )
+
+  Filter(function(name) suppressWarnings(Sys.setlocale("LC_CTYPE", name)) != "", candidates)
+}
+
+# A locale whose encoding R has another name for than it has for that of
+# the locale the session is in, or NULL. The session stays in its locale.
+locale_of_another_encoding <- function() {
+  initial <- Sys.getlocale("LC_CTYPE")
+  name <- r_encoding()
+
+  # On Windows, R before 4.2 keeps the code page of the locale before in a
+  # locale that names none. A session in such a locale cannot be brought
+  # back to the encoding it has, so it is left where it is.
+  old_windows <- .Platform$OS.type == "windows" && getRversion() < "4.2.0"
+  if (old_windows && !grepl(".", initial, fixed = TRUE))
+    return(NULL)
+
+  # for the same reason, each is gone to from the locale the session is in
+  found <- NULL
+  for (locale in usable_locales()) {
+    Sys.setlocale("LC_CTYPE", initial)
+    Sys.setlocale("LC_CTYPE", locale)
+    if (r_encoding() != name) {
+      found <- locale
+      break
+    }
+  }
+
+  Sys.setlocale("LC_CTYPE", initial)
+  found
+}
+
+# Change the locale as C code does, without R: see r_rws_c_setlocale() in
+# src/init.c. Returns whether there is such a locale.
+c_setlocale <- function(name) {
+  .Call(rws:::r_rws_c_setlocale, name)
+}
+
+# Have R look at the locale again, which every call of Sys.setlocale() does
+# whatever it sets.
+r_checks_locale <- function() {
+  suppressWarnings(Sys.setlocale("LC_COLLATE", Sys.getlocale("LC_COLLATE")))
+}
+
+# The name of the native encoding as the library gives it to a caller with
+# room for 'size' bytes, which is "" if that is not enough.
+native_encoding <- function(size = 64L) {
+  .Call(rws:::r_rws_native_encoding, size)
+}
+
+# The sizes of the allocations of 4096 bytes and more that R made for
+# 'expr', as Rprofmem() saw them.
+large_allocations <- function(expr) {
+  log <- tempfile()
+  Rprofmem(log, threshold = 4096)
+  tryCatch(expr, finally = Rprofmem(NULL))
+
+  lines <- readLines(log)
+  unlink(log)
+  as.numeric(sub(" .*$", "", grep("^[0-9]", lines, value = TRUE)))
+}
+
 # Bytes that no compressor can make smaller.
 random_raw <- function(n) {
   as.raw(sample.int(256L, n, replace = TRUE) - 1L)

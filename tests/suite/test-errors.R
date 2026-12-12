@@ -154,6 +154,35 @@ test_that("a name that is bound twice does not have reading run a function", {
   expect_setequal(read_first, c("active hashed", "ordinary hashed", "active unhashed", "ordinary unhashed"))
 })
 
+test_that("attributes that do not fit the elements of a vector are rejected", {
+  # the bytes of 'from' where they come once in those of 'x', replaced
+  patched <- function(x, from, to) {
+    bytes <- rws_serialize(x)
+    at <- which(vapply(
+      seq_len(length(bytes) - length(from) + 1L),
+      function(i) identical(bytes[i:(i + length(from) - 1L)], from),
+      logical(1)
+    ))
+    expect_length(at, 1L)
+
+    bytes[at:(at + length(from) - 1L)] <- to
+    bytes
+  }
+  int_bytes <- function(x) writeBin(as.integer(x), raw())
+
+  # six elements said to be in three rows of three, and in rows that have
+  # three names
+  m <- matrix(c(11L, 12L, 13L, 14L, 15L, 16L), 2, dimnames = list(c("a", "b"), NULL))
+  expect_identical(rws_unserialize(patched(m, int_bytes(c(2, 3)), int_bytes(c(2, 3)))), m)
+  expect_error(rws_unserialize(patched(m, int_bytes(c(2, 3)), int_bytes(c(3, 3)))), "dims")
+  expect_error(rws_unserialize(patched(m, int_bytes(c(2, 3)), int_bytes(c(3, 2)))), "dimnames")
+
+  # the same where the names are shared, and R stores a copy of them
+  shared <- list(m, attr(m, "dimnames"))
+  expect_identical(rws_unserialize(patched(shared, int_bytes(c(2, 3)), int_bytes(c(2, 3)))), shared)
+  expect_error(rws_unserialize(patched(shared, int_bytes(c(2, 3)), int_bytes(c(3, 2)))), "dimnames")
+})
+
 test_that("an encoding name that is not one is rejected", {
   bytes <- rws_serialize(1)
   rest <- bytes[-seq_along(file_header(bytes))]
