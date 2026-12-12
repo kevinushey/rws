@@ -125,11 +125,13 @@ than it is under later versions.
 A file is a 13-byte header, a stream of items, and an end marker. Each
 item starts with a tag byte holding its kind and three flags (has
 attributes, is S4, is shared). A shared item takes the next object id, and
-later occurrences are references to that id. Under R 4.0 and later, only
-objects that R's reference counts show to be reachable more than once take
-an id, so unshared data costs neither a table entry nor an id; earlier
-versions keep no such counts, and every object takes one. Strings have
-their own id space.
+later occurrences are references to that id. A few fixed objects, such as
+`NULL` and the global environment, are a bare tag and never shared items.
+Objects with identity, such as symbols and other environments, always are.
+The rest are shared items only if they may be reachable more than once:
+under R 4.0 and later, R's reference counts say which those are, so
+unshared data costs neither a table entry nor an id; earlier versions keep
+no such counts, so there all of them are. Strings have their own id space.
 `src/rws-internal.h` has the details.
 
 ## Development

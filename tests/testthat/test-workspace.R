@@ -78,6 +78,25 @@ test_that("an active binding replaces one that is already there", {
   }
 })
 
+test_that("a binding that cannot be removed is left as it was", {
+  workspace <- new.env(parent = globalenv())
+  makeActiveBinding("active", global_fn(function() "loaded"), workspace)
+
+  file <- tempfile(fileext = ".rws")
+  on.exit(unlink(file))
+  rws_save(file, workspace)
+
+  # an ordinary binding has to be removed to make way for an active one,
+  # and a locked environment does not allow that
+  target <- new.env(parent = globalenv())
+  target$active <- "ordinary"
+  lockEnvironment(target)
+
+  expect_error(rws_load(file, target))
+  expect_false(bindingIsActive("active", target))
+  expect_identical(target$active, "ordinary")
+})
+
 test_that("changing a loaded object leaves the objects it is shared with alone", {
   workspace <- new.env(parent = globalenv())
   workspace$x <- c(1, 2, 3)
