@@ -746,7 +746,7 @@ static void write_package_env(rws_writer* w, SEXP x)
  * the wrapped vector's data. R's own serialization writes the two as
  * unrelated vectors.
  */
-static bool is_wrapper(SEXP x)
+static bool is_wrapper(SEXP x, SEXPTYPE type)
 {
   if (rws_altrep_class_package(x) != Rf_install("base"))
     return false;
@@ -755,7 +755,7 @@ static bool is_wrapper(SEXP x)
     return false;
 
   SEXP wrapped = R_altrep_data1(x);
-  return TYPEOF(wrapped) == TYPEOF(x) && XLENGTH(wrapped) == XLENGTH(x);
+  return TYPEOF(wrapped) == type && XLENGTH(wrapped) == XLENGTH(x);
 }
 
 /* What a wrapper knows about the vector it wraps, as RWS_WRAP_* flags: 0 for nothing. */
@@ -1241,9 +1241,9 @@ void rws_native_encoding(char* name, size_t size)
 
 static uint8_t vector_kind(SEXPTYPE type);
 
-static uint8_t classify(SEXP x)
+static uint8_t classify(SEXP x, SEXPTYPE type)
 {
-  switch (TYPEOF(x)) {
+  switch (type) {
   case SYMSXP:
     return RWS_SYMBOL;
   case LISTSXP:
@@ -1280,13 +1280,13 @@ static uint8_t classify(SEXP x)
   case EXPRSXP:
     break;
   default:
-    Rf_error("rws: cannot serialize an object of type '%s'", Rf_type2char(TYPEOF(x)));
+    Rf_error("rws: cannot serialize an object of type '%s'", Rf_type2char(type));
   }
 
   if (ALTREP(x))
-    return is_wrapper(x) ? RWS_WRAP : RWS_NATIVE;
+    return is_wrapper(x, type) ? RWS_WRAP : RWS_NATIVE;
 
-  return vector_kind(TYPEOF(x));
+  return vector_kind(type);
 }
 
 /* The kind of a vector that is written element by element. */
@@ -1350,7 +1350,8 @@ static bool always_shared(uint8_t kind)
 /* Returns whether 'x' was looked up, by its address or as a string. */
 static bool write_item(rws_writer* w, SEXP x, bool force_shared)
 {
-  switch (TYPEOF(x)) {
+  SEXPTYPE type = TYPEOF(x);
+  switch (type) {
   case NILSXP:
     rws_put_u8(w, RWS_NULL);
     return false;
@@ -1372,7 +1373,7 @@ static bool write_item(rws_writer* w, SEXP x, bool force_shared)
     break;
   }
 
-  uint8_t kind = classify(x);
+  uint8_t kind = classify(x, type);
 
   /* R writes a wrapper that knows nothing about the vector inside it, if
      that is not ALTREP too, as a vector with the wrapper's attributes. The
@@ -1381,7 +1382,7 @@ static bool write_item(rws_writer* w, SEXP x, bool force_shared)
   SEXP wrapped = NULL;
   if (kind == RWS_WRAP && wrapper_flags(x) == 0 && !ALTREP(R_altrep_data1(x))) {
     wrapped = R_altrep_data1(x);
-    kind = vector_kind(TYPEOF(x));
+    kind = vector_kind(type);
   }
 
   /* An object with at most one reference is reachable along one path
