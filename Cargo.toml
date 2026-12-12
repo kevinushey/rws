@@ -17,7 +17,8 @@ include = [
   "/inst/COPYRIGHTS",
   "/inst/include/rws.h",
   "/rust/**",
-  "/src/rws-*",
+  "/src/rws-*.c",
+  "/src/rws-*.h",
   "/src/zstd/**",
 ]
 

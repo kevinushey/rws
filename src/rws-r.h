@@ -27,9 +27,16 @@
 #include <stddef.h>
 #include <stdint.h>
 
+/* For a function that does not return, and for a pointer to one, which
+   not every compiler can be told about. */
 #if defined(__GNUC__) || defined(__clang__)
+# define RWS_NORETURN __attribute__((noreturn))
 # define RWS_R_NORETURN __attribute__((noreturn))
+#elif defined(_MSC_VER)
+# define RWS_NORETURN __declspec(noreturn)
+# define RWS_R_NORETURN
 #else
+# define RWS_NORETURN
 # define RWS_R_NORETURN
 #endif
 

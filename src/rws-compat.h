@@ -140,7 +140,7 @@ typedef struct rws_runtime {
 RWS_HIDDEN extern rws_runtime rws_r;
 
 /* Signal the R error of a library that is not initialized; see rws-compat.c. */
-RWS_R_NORETURN void rws_not_initialized(void);
+RWS_NORETURN void rws_not_initialized(void);
 
 /* Called by every entry point of the library, before anything uses 'rws_r'. */
 static inline void rws_require_init(void)

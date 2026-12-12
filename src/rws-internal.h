@@ -259,13 +259,11 @@ enum {
  * memory, so any address will do.
  */
 #if defined(__GNUC__) || defined(__clang__)
-# define RWS_NORETURN __attribute__((noreturn))
 # define RWS_NOINLINE __attribute__((noinline))
 # define RWS_UNLIKELY(x) __builtin_expect(!!(x), 0)
 # define RWS_PREFETCH(p) __builtin_prefetch(p)
 # define RWS_PREFETCH_L2(p) __builtin_prefetch((p), 0, 2)
 #else
-# define RWS_NORETURN
 # define RWS_NOINLINE
 # define RWS_UNLIKELY(x) (x)
 # define RWS_PREFETCH(p) ((void) (p))

@@ -163,7 +163,7 @@ static void need_value(lookup* l, void* slot, size_t size, const char* name)
  * there is nobody to signal an error to, and no other way out of a
  * function that returns nothing.
  */
-static RWS_R_NORETURN void fail(const char* format, const char* detail)
+static RWS_NORETURN void fail(const char* format, const char* detail)
 {
   void (*error)(const char*, ...) = rws_r.r_Rf_error;
   if (error == NULL) {
