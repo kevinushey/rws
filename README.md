@@ -86,6 +86,10 @@ cars <- rws_unserialize(bytes)
 rws uses its own file format. If someone needs to read your data with
 base R, use `save()` for an `.RData` file or `saveRDS()` for an `.rds` file.
 
+A small model or function can keep a large dataset alive.
+[Why is my saved object so large?](vignettes/object-size.Rmd) shows
+how to find the data and avoid saving it unnecessarily.
+
 
 ## When to use compression
 
@@ -126,6 +130,8 @@ compression off. Such builds can't read some compressed numeric vectors.
   loading.
 
 See `?rws_save` and `?rws_write` for details and exceptions.
+For examples with igraph, xml2, terra, lme4 and ggplot2, see
+[Saving objects from other packages](vignettes/packages.Rmd).
 
 
 ## Use from C
