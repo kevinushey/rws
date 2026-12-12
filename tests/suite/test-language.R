@@ -2,7 +2,11 @@ test_that("symbols and calls round-trip", {
   expect_roundtrip(quote(x))
   expect_roundtrip(quote(f(x, y = 2, ...)))
   expect_roundtrip(quote(x[1, ]))
-  expect_roundtrip(quote(function(a, b = a + 1) NULL))
+
+  # has a source reference, whose environment is a new one after reading
+  fn <- quote(function(a, b = a + 1) NULL)
+  expect_serialized_alike(roundtrip(fn), fn)
+
   expect_roundtrip(pairlist(a = 1, 2, b = "c"))
   expect_roundtrip(formals(function(x, y = 2, ...) NULL))
 })
