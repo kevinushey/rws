@@ -1,22 +1,12 @@
+
 # rws
 
 <!-- badges: start -->
 [![R-CMD-check](https://github.com/kevinushey/rws/actions/workflows/R-CMD-check.yaml/badge.svg)](https://github.com/kevinushey/rws/actions/workflows/R-CMD-check.yaml)
 <!-- badges: end -->
 
-A C library for saving and loading R workspaces with two goals:
+Tools for saving and loading R workspaces.
 
-- **Speed.** Vector data moves between memory and the file without
-  conversion or intermediate copies, and each distinct string is written and
-  re-created once.
-
-- **Sharing.** An object reachable in more than one way -- a vector bound to
-  two names, a column common to several data frames, a function body used by
-  many closures -- is written once, and is one object again after loading.
-  R's own serialization writes, and then allocates, a copy per reference.
-
-The library can be pulled into a CMake project, and is also an R package so
-that it can be loaded and tested from an R session.
 
 ## Use from R
 
@@ -37,6 +27,7 @@ rws_save("workspace.rws", compress = TRUE)   # smaller, and slower
 rws_load("workspace.rws")                    # reads either kind
 ```
 
+
 ## Use from C
 
 ```c
@@ -53,6 +44,7 @@ rws_save(R_GlobalEnv, "workspace.rws", &options);
 `inst/include/rws.h` documents the whole interface. Every function signals
 failure as an R error, after releasing the files and buffers it owns, and a
 failed save leaves any existing file at the destination untouched.
+
 
 ## Use from CMake
 
@@ -75,6 +67,7 @@ cmake -S . -B build
 cmake --build build
 ctest --test-dir build
 ```
+
 
 ## What is saved
 
@@ -132,6 +125,7 @@ particular:
 R's API does not reach all of this, so some of it is done through R's
 internals; see Compatibility.
 
+
 ## How it differs from save() and load()
 
 - All bindings are saved, including those whose names start with a dot.
@@ -146,6 +140,7 @@ internals; see Compatibility.
 
 - `rws_load()` returns the names of what it loaded in the order `load()`
   does for a workspace saved whole: sorted.
+
 
 ## Compression
 
@@ -215,6 +210,7 @@ nearly half as long again; `saveRDS()` with its default gzip compression
 took 39 times longer to save it and 15 times longer to load it, for a file
 two fifths larger.
 
+
 ## Compatibility
 
 R 4.2 or later. Entry points that are stable across R 4.2 to 4.6 are called
@@ -242,6 +238,7 @@ points that R exports but does not document are used: `LEVELS`,
 (and one place in `src/rws-read.c` for the last), so that a version of R
 that takes one away fails there, when the package is built or loaded.
 `R CMD check` reports them as non-API calls.
+
 
 ## Limitations
 
@@ -277,6 +274,7 @@ that takes one away fails there, when the package is built or loaded.
   serialization is only as robust against corrupt input as R's
   `unserialize()`.
 
+
 ## Format
 
 A file is a 14-byte header, the name of the writing session's native
@@ -289,8 +287,8 @@ later occurrences are references to that id; only objects that R's reference
 counts show to be reachable more than once take an id, and the elements of
 a list that is one of those, which a wrapper around the list can lead to a
 second time. Other data costs neither a table entry nor an id. Strings have
-their own id space.
-`src/rws-internal.h` has the details.
+their own id space. `src/rws-internal.h` has the details.
+
 
 ## Development
 
