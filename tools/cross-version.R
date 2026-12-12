@@ -480,9 +480,33 @@ r_program <- function(home, name) {
   program
 }
 
+# Set each variable to its value, or unset it where that is NA, and return
+# what they were before, in the same form.
+set_environment <- function(values) {
+  old <- Sys.getenv(names(values), unset = NA, names = TRUE)
+
+  unset <- is.na(values)
+  if (!all(unset))
+    do.call(Sys.setenv, as.list(values[!unset]))
+  Sys.unsetenv(names(values)[unset])
+
+  old
+}
+
+# What says which R it is that a program in the bin directory of 'home'
+# starts. Rscript starts the R that RHOME names, if it is set, and the
+# session that this runs in has the home of its own R in R_HOME: left as
+# they are, they can make the Rscript of one version start another.
+home_environment <- function(home) {
+  c(R_HOME = home, RHOME = home)
+}
+
 # Run this script under the R at 'home', and return its exit status and
 # its output.
 run_under <- function(home, args) {
+  old <- set_environment(home_environment(home))
+  on.exit(set_environment(old))
+
   args <- c("--vanilla", shQuote(this_script()), shQuote(args))
   output <- suppressWarnings(system2(r_program(home, "Rscript"), args, stdout = TRUE, stderr = TRUE))
 
@@ -491,9 +515,7 @@ run_under <- function(home, args) {
 }
 
 # The version of the R at 'home', once it is known to be the R that its
-# front-end starts, and to run with its own library of R: some
-# installations start another R, and an environment can lead one to the
-# library of another.
+# front-end starts: some installations start another one.
 describe_r <- function(home) {
   result <- run_under(home, "--describe")
   if (result$status != 0L)
@@ -509,15 +531,10 @@ describe_r <- function(home) {
     message("the R at ", home, " says:\n", paste(other, collapse = "\n"))
 
   fields <- strsplit(described, "\t", fixed = TRUE)[[1]]
-  version <- fields[[2]]
+  if (normalizePath(fields[[3]]) != normalizePath(home))
+    stop("the R at ", home, " starts the R at ", fields[[3]])
 
-  if (normalizePath(fields[[4]]) != normalizePath(home))
-    stop("the R at ", home, " starts the R at ", fields[[4]])
-
-  if (fields[[3]] != version)
-    stop("the R at ", home, " is R ", version, ", and runs with the library of R ", fields[[3]])
-
-  version
+  fields[[2]]
 }
 
 # A copy of the package's sources without anything built, so that each R
@@ -531,19 +548,6 @@ copy_sources <- function(root, to) {
 
   built <- list.files(file.path(to, "src"), pattern = "[.](o|so|dll|dylib|a)$", recursive = TRUE, full.names = TRUE)
   file.remove(built)
-}
-
-# Set each variable to its value, or unset it where that is NA, and return
-# what they were before, in the same form.
-set_environment <- function(values) {
-  old <- Sys.getenv(names(values), unset = NA, names = TRUE)
-
-  unset <- is.na(values)
-  if (!all(unset))
-    do.call(Sys.setenv, as.list(values[!unset]))
-  Sys.unsetenv(names(values)[unset])
-
-  old
 }
 
 # What 'R CMD INSTALL' needs in its environment under that version of R,
@@ -570,11 +574,8 @@ install_environment <- function(version) {
 install_under <- function(home, version, sources, lib, log) {
   dir.create(lib)
 
-  environment <- install_environment(version)
-  if (length(environment) > 0L) {
-    old <- set_environment(environment)
-    on.exit(set_environment(old))
-  }
+  old <- set_environment(c(home_environment(home), install_environment(version)))
+  on.exit(set_environment(old))
 
   args <- c("CMD", "INSTALL", "--no-multiarch", paste0("--library=", shQuote(lib)), shQuote(sources))
   status <- system2(r_program(home, "R"), args, stdout = log, stderr = log)
@@ -585,8 +586,7 @@ install_under <- function(home, version, sources, lib, log) {
 }
 
 # One row for each R: its home, a label that no other R has, and its library.
-set_up <- function(homes, root, work) {
-  versions <- vapply(homes, describe_r, character(1))
+set_up <- function(homes, versions, root, work) {
   rs <- data.frame(
     home = homes,
     label = make.unique(versions, sep = "-"),
@@ -675,9 +675,12 @@ drive <- function(homes) {
   root <- dirname(dirname(this_script()))
 
   # This R set these for itself, and an R that is started from here would
-  # take them for its own: it would look for packages in the library of
-  # another version, and on Linux for its own libR where this R has its.
-  Sys.unsetenv(c("R_LIBS_USER", "R_LIBS_SITE", "R_LD_LIBRARY_PATH"))
+  # take them for its own, and look for packages in the library of another
+  # version.
+  Sys.unsetenv(c("R_LIBS_USER", "R_LIBS_SITE"))
+
+  # before there is anything to leave behind if one of them is not usable
+  versions <- vapply(homes, describe_r, character(1))
 
   # beside this session's temporary directory, which R removes when it ends
   work <- tempfile("rws-cross-version-", tmpdir = dirname(tempdir()))
@@ -694,7 +697,7 @@ drive <- function(homes) {
   dir.create(files)
   results <- file.path(work, "results.tsv")
 
-  rs <- set_up(homes, root, work)
+  rs <- set_up(homes, versions, root, work)
 
   for (k in seq_len(nrow(rs))) {
     message("writing under R ", rs$label[[k]])
@@ -723,18 +726,8 @@ main <- function(args) {
   if (length(args) == 0L)
     stop("usage: Rscript tools/cross-version.R <R home> <R home> ...")
 
-  # The version of the base package, which is in this R's home, and of
-  # the library of R that is running, which is found along a path that an
-  # R of another version may have left in the environment.
   if (args[[1]] == "--describe") {
-    running <- R.Version()
-    cat(
-      "rws-cross-version",
-      as.character(getRversion()),
-      paste(running$major, running$minor, sep = "."),
-      normalizePath(R.home()),
-      sep = "\t"
-    )
+    cat("rws-cross-version", as.character(getRversion()), normalizePath(R.home()), sep = "\t")
     cat("\n")
     return(invisible())
   }
