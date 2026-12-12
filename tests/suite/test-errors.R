@@ -257,13 +257,14 @@ test_that("binding flags that make no sense are rejected", {
   corrupt[[at]] <- as.raw(0x42)
   expect_error(rws_unserialize(corrupt), "invalid binding flags")
 
-  # a promise that is an argument in a way that R has no note for
-  delayed <- new.env(hash = FALSE, parent = emptyenv())
-  delayedAssign("a", 1 + 1, eval.env = delayed, assign.env = delayed)
+  # A promise that is an argument in a way that R has no note for. The
+  # promise is that of an argument that was not given, which is written
+  # with its binding whatever else may hold it.
+  delayed <- global_fn(function(a = 1 + 1) environment())()
   promise <- rws_serialize(delayed)
-  expect_identical(promise[at - 1:0], as.raw(c(0x01, 0x02)))
+  expect_identical(promise[at - 1:0], as.raw(c(0x01, 0x22)))
 
-  for (missing in as.raw(c(0x12, 0x22))) {
+  for (missing in as.raw(c(0x02, 0x12))) {
     noted <- promise
     noted[[at]] <- missing
     expect_identical(ls(rws_unserialize(noted)), "a")
@@ -288,7 +289,7 @@ test_that("binding flags that make no sense are rejected", {
 
   rws_save(file, delayed)
   saved <- readBin(file, "raw", file.size(file))
-  expect_identical(saved[at - 1:0], as.raw(c(0x01, 0x02)))
+  expect_identical(saved[at - 1:0], as.raw(c(0x01, 0x22)))
 
   saved[[at]] <- as.raw(0x32)
   writeBin(saved, file)

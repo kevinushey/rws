@@ -2,8 +2,6 @@
 #include <limits.h>
 #include <stdlib.h>
 
-#include <R_ext/Utils.h>
-
 #include "rws-internal.h"
 
 static SEXP read_item(rws_reader* r);
@@ -583,6 +581,8 @@ static RWS_NOINLINE SEXP read_pairlist(rws_reader* r, uint8_t tag)
   for (SEXP cell = x; cell != R_NilValue; cell = CDR(cell)) {
     uint8_t flags = rws_get_u8(r);
     set_s4(cell, (flags & RWS_CELL_S4) != 0);
+    if (flags >> RWS_CELL_NOTE_SHIFT)
+      rws_set_cell_note(cell, flags >> RWS_CELL_NOTE_SHIFT);
 
     /* after its S4 bit, as in begin(), and ahead of anything in the list
        that could refer back to it */

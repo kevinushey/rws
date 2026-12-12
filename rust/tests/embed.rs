@@ -1,0 +1,218 @@
+//! Checks that the library works in a program that is not linked against
+//! R, and loads R's library while it runs: every function of the library
+//! is called, with R's entry points looked up through the handle that the
+//! library was opened with.
+//!
+//! That this program links at all is a check of its own: nothing it is
+//! built from may refer to a symbol of R's.
+//!
+//! R is the one at `R_HOME`, and the test is skipped if that is not set.
+//! Run it as R's front-end runs a command, which sets `R_HOME` and what
+//! else R needs to find its own libraries:
+//!
+//! ```sh
+//! R CMD cargo test
+//! ```
+
+#[cfg(not(unix))]
+fn main() {
+    // What is left is that the program links. Starting R takes more on
+    // Windows, where tests/embed has a program that does.
+    println!("skipped: R is only loaded by this test on Unix");
+}
+
+#[cfg(unix)]
+fn main() {
+    let Some(home) = std::env::var_os("R_HOME") else {
+        println!("skipped: R_HOME is not set");
+        return;
+    };
+
+    if let Err(message) = unix::run(std::path::Path::new(&home)) {
+        eprintln!("FAILED: {message}");
+        std::process::exit(1);
+    }
+
+    println!("ok");
+}
+
+#[cfg(unix)]
+mod unix {
+    use std::ffi::{c_char, c_int, c_void, CStr, CString};
+    use std::os::unix::ffi::OsStrExt;
+    use std::path::Path;
+
+    use rws_sys::*;
+
+    extern "C" {
+        fn dlopen(path: *const c_char, flags: c_int) -> *mut c_void;
+        fn dlsym(handle: *mut c_void, name: *const c_char) -> *mut c_void;
+        fn dlerror() -> *const c_char;
+    }
+
+    const RTLD_NOW: c_int = 2;
+    // For all to see, as R's packages expect of the library they are loaded into.
+    #[cfg(target_os = "macos")]
+    const RTLD_GLOBAL: c_int = 0x8;
+    #[cfg(not(target_os = "macos"))]
+    const RTLD_GLOBAL: c_int = 0x100;
+
+    #[cfg(target_os = "macos")]
+    const LIBRARY: &str = "lib/libR.dylib";
+    #[cfg(not(target_os = "macos"))]
+    const LIBRARY: &str = "lib/libR.so";
+
+    // the flags of R_compute_identical() that identical() has by default
+    const IDENTICAL_FLAGS: c_int = 16;
+
+    /// What the library is handed to find R's entry points with.
+    unsafe extern "C" fn lookup(name: *const c_char, data: *mut c_void) -> *mut c_void {
+        dlsym(data, name)
+    }
+
+    /// The entry points of R that the test itself calls.
+    struct R {
+        init_embedded: unsafe extern "C" fn(c_int, *mut *mut c_char) -> c_int,
+        end_embedded: unsafe extern "C" fn(c_int),
+        toplevel_exec: unsafe extern "C-unwind" fn(unsafe extern "C-unwind" fn(*mut c_void), *mut c_void) -> c_int,
+        parse_eval: unsafe extern "C-unwind" fn(*const c_char, SEXP) -> SEXP,
+        protect: unsafe extern "C-unwind" fn(SEXP) -> SEXP,
+        unprotect: unsafe extern "C-unwind" fn(c_int),
+        raw: unsafe extern "C-unwind" fn(SEXP) -> *mut u8,
+        xlength: unsafe extern "C-unwind" fn(SEXP) -> isize,
+        as_logical: unsafe extern "C-unwind" fn(SEXP) -> c_int,
+        identical: unsafe extern "C-unwind" fn(SEXP, SEXP, c_int) -> c_int,
+        global_env: *mut SEXP,
+    }
+
+    unsafe fn symbol<T: Copy>(library: *mut c_void, name: &CStr) -> Result<T, String> {
+        assert_eq!(std::mem::size_of::<T>(), std::mem::size_of::<*mut c_void>());
+
+        let address = dlsym(library, name.as_ptr());
+        if address.is_null() {
+            return Err(format!("R has no {}", name.to_string_lossy()));
+        }
+
+        Ok(std::mem::transmute_copy(&address))
+    }
+
+    /// What run_in_r() is handed: nothing in it is dropped, so that an R
+    /// error can pass over the frame that uses it.
+    struct Call<'a> {
+        r: &'a R,
+        library: *mut c_void,
+        path: *const c_char,
+        failed: Option<&'static str>,
+    }
+
+    /// The first check that fails, if one does.
+    unsafe fn check(call: &Call) -> Option<&'static str> {
+        let r = call.r;
+        let global = *r.global_env;
+        let eval = |code: &'static CStr| (r.parse_eval)(code.as_ptr(), global);
+        let holds = |code: &'static CStr| (r.as_logical)(eval(code)) == 1;
+        let compressed = rws_options { compress: 1 };
+
+        // The objects are bound in the global environment, which keeps
+        // them from the garbage collector. R_ParseEvalString() takes one
+        // expression.
+        eval(
+            c"{
+                saved <- new.env()
+                local({
+                  x <- runif(1000)
+                  y <- x
+                  df <- data.frame(a = 1:3, b = letters[1:3])
+                }, saved)
+                loaded <- new.env()
+                object <- saved$df
+              }",
+        );
+        let saved = eval(c"saved");
+        let loaded = eval(c"loaded");
+        let object = eval(c"object");
+
+        rws_save(saved, call.path, &compressed);
+        rws_load(call.path, loaded);
+        if !holds(c"identical(mget(ls(saved), saved), mget(ls(loaded), loaded))") {
+            return Some("a workspace is not as it was after rws_save() and rws_load()");
+        }
+
+        rws_write(object, call.path, std::ptr::null());
+        let read = (r.protect)(rws_read(call.path));
+        let same = (r.identical)(object, read, IDENTICAL_FLAGS) != 0;
+        (r.unprotect)(1);
+        if !same {
+            return Some("an object is not as it was after rws_write() and rws_read()");
+        }
+
+        let bytes = (r.protect)(rws_serialize(object, &compressed));
+        let size = (r.xlength)(bytes) as usize;
+        let back = (r.protect)(rws_unserialize((r.raw)(bytes) as *const c_void, size));
+        let same = (r.identical)(object, back, IDENTICAL_FLAGS) != 0;
+        (r.unprotect)(2);
+        if !same {
+            return Some("an object is not as it was after rws_serialize() and rws_unserialize()");
+        }
+
+        None
+    }
+
+    /// Run under R_ToplevelExec(), which is where an R error from the
+    /// library ends up.
+    unsafe extern "C-unwind" fn run_in_r(data: *mut c_void) {
+        let call = &mut *(data as *mut Call);
+        call.failed = Some("an R error");
+
+        // a second call is to change nothing
+        rws_init_with(lookup, call.library);
+        rws_init_with(lookup, call.library);
+
+        call.failed = check(call);
+    }
+
+    pub fn run(home: &Path) -> Result<(), String> {
+        let library_path = CString::new(home.join(LIBRARY).as_os_str().as_bytes()).unwrap();
+        let file = std::env::temp_dir().join(format!("rws-embed-{}.rws", std::process::id()));
+        let path = CString::new(file.as_os_str().as_bytes()).unwrap();
+
+        let result = unsafe {
+            let library = dlopen(library_path.as_ptr(), RTLD_NOW | RTLD_GLOBAL);
+            if library.is_null() {
+                let reason = CStr::from_ptr(dlerror()).to_string_lossy().into_owned();
+                return Err(format!("cannot load R: {reason}"));
+            }
+
+            let r = R {
+                init_embedded: symbol(library, c"Rf_initEmbeddedR")?,
+                end_embedded: symbol(library, c"Rf_endEmbeddedR")?,
+                toplevel_exec: symbol(library, c"R_ToplevelExec")?,
+                parse_eval: symbol(library, c"R_ParseEvalString")?,
+                protect: symbol(library, c"Rf_protect")?,
+                unprotect: symbol(library, c"Rf_unprotect")?,
+                raw: symbol(library, c"RAW")?,
+                xlength: symbol(library, c"XLENGTH")?,
+                as_logical: symbol(library, c"Rf_asLogical")?,
+                identical: symbol(library, c"R_compute_identical")?,
+                global_env: symbol(library, c"R_GlobalEnv")?,
+            };
+
+            // "-s" rather than "--no-echo", which R 3.6 does not know
+            let mut args = [c"rws-embed", c"--vanilla", c"--quiet", c"-s"].map(|arg| arg.as_ptr() as *mut c_char);
+            (r.init_embedded)(args.len() as c_int, args.as_mut_ptr());
+
+            let mut call = Call { r: &r, library, path: path.as_ptr(), failed: None };
+            let completed = (r.toplevel_exec)(run_in_r, &mut call as *mut Call as *mut c_void) != 0;
+            (r.end_embedded)(0);
+
+            match (completed, call.failed) {
+                (true, None) => Ok(()),
+                (_, Some(what)) => Err(what.to_string()),
+                (false, None) => Err("an R error".to_string()),
+            }
+        };
+
+        let _ = std::fs::remove_file(&file);
+        result
+    }
+}

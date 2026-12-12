@@ -8,15 +8,13 @@
 #include <stdio.h>
 #include <string.h>
 
-#include <Rconfig.h>
-#include <R_ext/Riconv.h>
-
-#include "rws.h"
+/* ahead of rws.h, which then leaves R's headers out; see rws-r.h */
 #include "rws-compat.h"
+#include "rws.h"
 #include "rws-zstd.h"
 
 /* Vector payloads are written as they sit in memory, and read back the same way. */
-#ifdef WORDS_BIGENDIAN
+#if defined(__BYTE_ORDER__) && defined(__ORDER_BIG_ENDIAN__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
 # error "rws does not support big-endian platforms"
 #endif
 
@@ -171,15 +169,21 @@ enum {
 #define RWS_SHAPE_MIXED 2 /* given by a byte per cell: one of the other three */
 #define RWS_SHAPE_DOTS 3  /* the first is DOTSXP */
 
+/* The high four bits of a cell's flag byte hold what rws_cell_note() returns. */
 #define RWS_CELL_TAG 0x01
 #define RWS_CELL_ATTR 0x02
 #define RWS_CELL_S4 0x04
+#define RWS_CELL_NOTE_SHIFT 4
 
 /*
  * The low bits of a binding's flag byte hold its rws_binding_type. Two
  * more hold what rws_binding_missing() returns. A forced binding with
  * RWS_BINDING_PROMISE_ENV is followed, after its value, by the environment
  * that its promise still holds.
+ *
+ * The value of an RWS_BINDING_VALUE binding can be an RWS_PROMISE, which
+ * makes the binding a delayed or a forced one: it is how a promise that
+ * something else holds too is written.
  */
 #define RWS_BINDING_TYPE_MASK 0x07
 #define RWS_BINDING_LOCKED 0x08
@@ -261,13 +265,11 @@ enum {
  * memory, so any address will do.
  */
 #if defined(__GNUC__) || defined(__clang__)
-# define RWS_NORETURN __attribute__((noreturn))
 # define RWS_NOINLINE __attribute__((noinline))
 # define RWS_UNLIKELY(x) __builtin_expect(!!(x), 0)
 # define RWS_PREFETCH(p) __builtin_prefetch(p)
 # define RWS_PREFETCH_L2(p) __builtin_prefetch((p), 0, 2)
 #else
-# define RWS_NORETURN
 # define RWS_NOINLINE
 # define RWS_UNLIKELY(x) (x)
 # define RWS_PREFETCH(p) ((void) (p))
