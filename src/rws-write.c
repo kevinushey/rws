@@ -1018,7 +1018,6 @@ typedef struct twin_maker {
   SEXP twin;
   SEXP handle;
   bool is_object;
-  bool failed;
 } twin_maker;
 
 static bool stands_for_attribute(SEXP object, SEXP handle)
@@ -1044,18 +1043,16 @@ static SEXP add_stand_in(SEXP name, SEXP value, void* data)
   if (data_part == NULL)
     data_part = Rf_install(".Data");
 
-  if (name == data_part) {
-    maker->failed = true;
-    return name;
-  }
-
   /* R notes that an object has a class where it is given one, and the
      attribute is then where it is to be */
   if (name == R_ClassSymbol && maker->is_object)
     Rf_setAttrib(maker->twin, name, R_BlankScalarString);
 
   SEXP pointer = PROTECT(R_MakeExternalPtr(NULL, maker->handle, value));
-  R_do_slot_assign(maker->twin, name, pointer);
+  if (name == data_part)
+    Rf_setAttrib(maker->twin, name, pointer);
+  else
+    R_do_slot_assign(maker->twin, name, pointer);
   UNPROTECT(1);
 
   return NULL;
@@ -1089,11 +1086,11 @@ static SEXP native_subject(SEXP x, SEXP handle)
   R_altrep_class_t class = R_SUBTYPE_INIT(ALTREP_CLASS(x));
   SEXP twin = PROTECT(R_new_altrep(class, R_altrep_data1(x), R_altrep_data2(x)));
 
-  twin_maker maker = { twin, handle, Rf_isObject(x) != 0, false };
+  twin_maker maker = { twin, handle, Rf_isObject(x) != 0 };
   rws_map_attributes(x, add_stand_in, &maker);
   rws_r.setlevels(twin, rws_r.levels(x));
 
-  if (maker.failed || (Rf_isObject(twin) != 0) != maker.is_object) {
+  if ((Rf_isObject(twin) != 0) != maker.is_object) {
     rws_map_attributes(twin, drop_stand_in, handle);
     release_twin(twin);
     twin = x;

@@ -34,8 +34,14 @@ Apart from that, an object that is read back is what R's own
 order of attributes and the layout of environments are all kept, with
 the exceptions below.
 
-Unlike \code{\link[=save]{save()}}, promises are not forced and active bindings are not
-evaluated: both are saved as they are, as are locked bindings.
+rws saves promises without forcing them and records the functions of
+active bindings without calling them. Locked bindings stay locked.
+
+When R serializes compiled code or the private state of an ALTREP
+object, it checks whether each environment it encounters is a
+namespace before calling the rws serialization hook. This check can
+call an active binding named \code{.__NAMESPACE__.} or an active \code{spec}
+binding in the environment that \code{.__NAMESPACE__.} refers to.
 
 References to \code{envir} itself, such as the environments of functions
 defined in it, are stored symbolically. After \code{rws_load()} they refer to

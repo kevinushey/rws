@@ -449,6 +449,13 @@ test_that("telling a namespace from other environments evaluates no active bindi
     expect_error(out <- roundtrip(list(env, env)), NA)
     expect_true(same_object(out[[1]], out[[2]]))
     expect_identical(ls(out[[1]], all.names = TRUE), ".__NAMESPACE__.")
+
+    # R's own serialization would call the binding before asking the hook.
+    x <- as.character(1:10)
+    attr(x, ".Data") <- env
+    out <- roundtrip(list(x, env))
+    expect_true(is_altrep(out[[1]]))
+    expect_true(same_object(attr(out[[1]], ".Data"), out[[2]]))
   }
   expect_true(bindingIsActive(".__NAMESPACE__.", out <- roundtrip(marked)))
   expect_error(get(".__NAMESPACE__.", out), "the binding was evaluated")
