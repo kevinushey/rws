@@ -10,6 +10,21 @@ test_that("a vector reachable twice is written and read once", {
   expect_true(same_object(out[[1]], out[[2]]))
 })
 
+test_that("mixed vectors keep their types and references across wrappers", {
+  x <- runif(1000)
+  y <- x
+  attr(y, "note") <- "a"
+  vectors <- list(x, y, sort(x), 1:1000, c(TRUE, NA), c("a", "b"), as.raw(1:3))
+  items <- c(vectors, list(NULL, emptyenv(), quote(a)), rev(vectors))
+
+  for (compress in c(FALSE, TRUE)) {
+    out <- rws_unserialize(rws_serialize(items, compress = compress))
+    for (i in seq_along(vectors))
+      expect_true(same_object(out[[i]], out[[length(out) + 1L - i]]))
+    expect_identical(out, items)
+  }
+})
+
 test_that("sharing is preserved at any depth", {
   x <- runif(100)
   names <- c("a", "b")
