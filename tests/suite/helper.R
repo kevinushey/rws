@@ -138,6 +138,14 @@ expect_serialized_alike <- function(x, y) {
   expect_true(identical(serialize(x, NULL), serialize(y, NULL)))
 }
 
+# An object comes back from rws, compressed or not, as what R's own
+# serialization has of the original. For an object that holds environments,
+# which are never identical() to the ones they were read from.
+expect_kept <- function(x) {
+  expect_serialized_alike(roundtrip(x), x)
+  expect_serialized_alike(rws_unserialize(rws_serialize(x, compress = TRUE)), x)
+}
+
 # Switch the session to a Latin-1 locale, under whichever name this
 # platform has for one. Returns whether that worked.
 set_latin1_locale <- function() {
@@ -237,6 +245,19 @@ locale_of_another_encoding <- function() {
 # src/init.c. Returns whether there is such a locale.
 c_setlocale <- function(name) {
   .Call(rws:::r_rws_c_setlocale, name)
+}
+
+# Whether the locale that c_setlocale() sets is the one that R reads, shown
+# by going to the locale 'other' and back. It is not where the package and
+# R are linked against different C libraries, each with a locale of its own:
+# on Windows, a package built with a toolchain for R 4.2 or later (UCRT),
+# under an R before that (msvcrt).
+c_locale_is_r_locale <- function(other) {
+  initial <- Sys.getlocale("LC_CTYPE")
+  reached <- c_setlocale(other) && !identical(Sys.getlocale("LC_CTYPE"), initial)
+  c_setlocale(initial)
+
+  reached
 }
 
 # Have R look at the locale again, which every call of Sys.setlocale() does

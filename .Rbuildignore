@@ -14,3 +14,4 @@
 ^Cargo\.lock$
 ^rust$
 ^target$
+^tests/suite/test-packages\.R$
