@@ -1,5 +1,6 @@
 /* Glue between the rws library and the R package; not part of the library. */
 
+#include <locale.h>
 #include <stdlib.h>
 
 #include <Rinternals.h>
@@ -313,6 +314,31 @@ static SEXP r_rws_unpack(SEXP packed, SEXP like, SEXP source_offset)
   return result;
 }
 
+/* The name of the native encoding as the library gives it to a caller with
+   room for 'size' bytes. */
+static SEXP r_rws_native_encoding(SEXP size)
+{
+  int room = Rf_asInteger(size);
+  if (room < 1 || room > RWS_ENCODING_MAX + 1)
+    Rf_error("'size' must be from 1 to %d", RWS_ENCODING_MAX + 1);
+
+  char name[RWS_ENCODING_MAX + 1];
+  rws_native_encoding(name, (size_t) room);
+
+  return Rf_mkString(name);
+}
+
+/*
+ * Change the locale that says what characters are the way a C library or
+ * a program that embeds R does: R is not told, and goes by the locale
+ * before until Sys.setlocale() is next called. Returns whether there is
+ * such a locale.
+ */
+static SEXP r_rws_c_setlocale(SEXP name)
+{
+  return Rf_ScalarLogical(setlocale(LC_CTYPE, CHAR(STRING_ELT(name, 0))) != NULL);
+}
+
 /*
  * The frame that Zstandard makes of 'bytes', or the frame that holds them
  * as they are if 'raw' says so, which is no bytes where the library writes
@@ -367,6 +393,8 @@ static const R_CallMethodDef call_methods[] = {
   { "r_rws_pack", (DL_FUNC) &r_rws_pack, 2 },
   { "r_rws_unpack", (DL_FUNC) &r_rws_unpack, 3 },
   { "r_rws_zstd_frame", (DL_FUNC) &r_rws_zstd_frame, 2 },
+  { "r_rws_native_encoding", (DL_FUNC) &r_rws_native_encoding, 1 },
+  { "r_rws_c_setlocale", (DL_FUNC) &r_rws_c_setlocale, 1 },
   { NULL, NULL, 0 }
 };
 

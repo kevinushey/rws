@@ -90,6 +90,10 @@ typedef struct rws_runtime {
   SEXP (*alloc_sexp)(SEXPTYPE type);
   rws_varloc (*find_var_loc_in_frame)(SEXP env, SEXP sym);
 
+  /* R's 'utf8locale', and NULL under an R that does not export it; see
+     rws_utf8_locale() */
+  const unsigned char* utf8_locale;
+
   /* R's API, by version: after each is the version whose entry point it is */
   int (*maybe_shared)(SEXP x);                                    /* 4.5 */
   SEXP (*new_env)(SEXP parent, int hash, int size);               /* 4.1 */
@@ -123,6 +127,27 @@ static inline void rws_require_init(void)
 }
 
 /* ---- R internals ---- */
+
+/*
+ * Whether R takes the session's encoding to be UTF-8, in which case the
+ * name that its serialization gives the encoding is "UTF-8": R sets the
+ * two together, when it starts and each time Sys.setlocale() is called,
+ * and sets neither anywhere else. See R_check_locale() in R's platform.c.
+ * False where that cannot be told, and for every other encoding, none of
+ * which R keeps anything of that can be seen from here.
+ *
+ * The locale of the C library does not say: R goes by the locale that it
+ * last looked at, which a program that embeds R or a library may have
+ * changed since without R.
+ *
+ * The variable is an Rboolean, which is as wide as an int. One byte of it
+ * is read, the lowest on the platforms this library builds for, so that a
+ * version of R that makes it a bool is read right as well.
+ */
+static inline bool rws_utf8_locale(void)
+{
+  return rws_r.utf8_locale != NULL && *rws_r.utf8_locale != 0;
+}
 
 /* The flags that LEVELS() returns, as R's Defn.h has them. */
 #define RWS_LEVELS_MISSING 0x0f           /* of a frame cell */

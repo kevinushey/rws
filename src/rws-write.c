@@ -885,7 +885,7 @@ static void capture_char(R_outpstream_t stream, int c)
  * read from its header, which is two bytes for the format and then four
  * integers: three versions and the length of the name.
  */
-void rws_native_encoding(char* name, size_t size)
+static void look_up_native_encoding(char* name, size_t size)
 {
   header_capture capture = { { 0 }, 0 };
 
@@ -913,6 +913,18 @@ void rws_native_encoding(char* name, size_t size)
 
   memcpy(name, capture.bytes + 18, (size_t) length);
   name[length] = '\0';
+}
+
+void rws_native_encoding(char* name, size_t size)
+{
+  /* the one name that R can be seen to have without being asked for it */
+  static const char utf8[] = "UTF-8";
+  if (rws_utf8_locale() && sizeof(utf8) <= size) {
+    memcpy(name, utf8, sizeof(utf8));
+    return;
+  }
+
+  look_up_native_encoding(name, size);
 }
 
 /* ---- items ---- */
