@@ -87,8 +87,8 @@ rws uses its own file format. If someone needs to read your data with
 base R, use `save()` for an `.RData` file or `saveRDS()` for an `.rds` file.
 
 A small model or function can keep a large dataset alive.
-[Why is my saved object so large?](vignettes/object-size.Rmd) shows
-how to find the data and avoid saving it unnecessarily.
+[Why is my saved object so large?](https://github.com/kevinushey/rws/blob/main/vignettes/object-size.Rmd)
+shows how to find the data and avoid saving it unnecessarily.
 
 
 ## When to use compression
@@ -131,7 +131,7 @@ compression off. Such builds can't read some compressed numeric vectors.
 
 See `?rws_save` and `?rws_write` for details and exceptions.
 For examples with igraph, xml2, terra, lme4 and ggplot2, see
-[Saving objects from other packages](vignettes/packages.Rmd).
+[Saving objects from other packages](https://github.com/kevinushey/rws/blob/main/vignettes/packages.Rmd).
 
 
 ## Use from C
@@ -155,7 +155,8 @@ SEXP save_and_load(SEXP target)
 ```
 
 Pass `NULL` in place of `&options` for uncompressed output. The library
-signals failures as R errors. See the [public header](inst/include/rws.h)
+signals failures as R errors. See the
+[public header](https://github.com/kevinushey/rws/blob/main/inst/include/rws.h)
 for the full C API.
 
 The library itself includes none of R's headers and links against none of
@@ -184,14 +185,15 @@ target_link_libraries(app PRIVATE rws::rws)
 ```
 
 The target is static by default and supplies R's headers and shared
-library when available. [FindR.cmake](cmake/FindR.cmake) checks the
-`R_HOME` CMake variable, then the `R_HOME` environment variable, then
-`PATH`. You can also define your own `R::R` target before adding rws.
+library when available.
+[FindR.cmake](https://github.com/kevinushey/rws/blob/main/cmake/FindR.cmake)
+checks the `R_HOME` CMake variable, then the `R_HOME` environment variable,
+then `PATH`. You can also define your own `R::R` target before adding rws.
 
 One build of rws works across supported R versions. Your application
 selects which R library to load, and `rws_init()` adapts to that version.
-The [embedding test](tests/embed/run-embed.cmake) shows how to select
-an R installation on Linux, macOS, and Windows.
+The [embedding test](https://github.com/kevinushey/rws/blob/main/tests/embed/run-embed.cmake)
+shows how to select an R installation on Linux, macOS, and Windows.
 
 
 ## Use from Rust
@@ -275,8 +277,17 @@ the crate links without R.
 R CMD cargo test
 ```
 
+To preview the package website, run `pkgdown::build_site()` from the
+repository root. The generated site goes in `docs/`.
+
 For a walkthrough of the implementation, see
-[How rws saves and restores a workspace](vignettes/implementation.Rmd).
-The source also describes the [file format](src/rws-internal.h),
-[numeric compression](src/rws-filter.c), [R compatibility code](src/rws-compat.c),
-and the [declarations of R](src/rws-r.h) that stand in for R's headers.
+[How rws saves and restores a workspace](https://github.com/kevinushey/rws/blob/main/vignettes/implementation.Rmd).
+If you installed rws with vignettes, you can open it in R with
+`vignette("implementation", package = "rws")`.
+
+The source also describes the
+[file format](https://github.com/kevinushey/rws/blob/main/src/rws-internal.h),
+[numeric compression](https://github.com/kevinushey/rws/blob/main/src/rws-filter.c),
+[R compatibility code](https://github.com/kevinushey/rws/blob/main/src/rws-compat.c),
+and the [declarations of R](https://github.com/kevinushey/rws/blob/main/src/rws-r.h)
+that stand in for R's headers.

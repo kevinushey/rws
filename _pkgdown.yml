@@ -1,0 +1,12 @@
+url: https://kevinushey.github.io/rws/
+
+template:
+  bootstrap: 5
+  light-switch: true
+  bslib:
+    primary: "#12645f"
+    headings-font-weight: 600
+
+home:
+  sidebar:
+    structure: [toc, links, license, citation, authors, dev]
