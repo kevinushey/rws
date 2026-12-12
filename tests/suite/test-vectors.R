@@ -276,6 +276,84 @@ test_that("strings that are new and strings that repeat round-trip in any mix", 
     expect_roundtrip(x[seq_len(n) + 195])
 })
 
+test_that("strings that repeat are written as references of any size, and NA as nothing", {
+  # The 64th string is the last with a reference of one byte, and the
+  # 8192nd the last with one of two.
+  for (count in c(1L, 2L, 63L, 64L, 65L, 8192L, 8193L)) {
+    distinct <- sprintf("label-%d", seq_len(count))
+    repeats <- c(rev(distinct), NA, rep(c(distinct[[1]], distinct[[count]], NA), 5), distinct)
+    x <- c(distinct, repeats)
+
+    # the repeats come last, and the byte that ends the input after them
+    bytes <- rws_serialize(x)
+    expected <- c(reference_bytes(repeats, distinct), as.raw(0x1f))
+    expect_true(identical(bytes[length(bytes) - rev(seq_along(expected)) + 1L], expected))
+
+    expect_serialized_as_written(x)
+    expect_roundtrip(x)
+    expect_compressed_roundtrip(x)
+  }
+})
+
+test_that("a vector that starts with NA round-trips, as the first strings that there are", {
+  expect_roundtrip(NA_character_)
+  expect_roundtrip(rep(NA_character_, 100))
+  expect_roundtrip(c(NA, "a"))
+
+  # two of NA, a new string of one character, and a reference to it
+  x <- c(NA, NA, "a", "a", NA)
+  bytes <- rws_serialize(x)
+  expect_identical(bytes[length(bytes) - 6:0], as.raw(c(0x00, 0x00, 0x0a, 0x61, 0x01, 0x00, 0x1f)))
+  expect_roundtrip(x)
+})
+
+test_that("strings that repeat round-trip where a buffer ends inside one of them", {
+  # References of one, two and three bytes, and more of them than fit in
+  # three buffers. Ten bytes go by before the same ones come again, so one
+  # more string ahead of them each time puts every byte at the end of a
+  # buffer once.
+  distinct <- sprintf("label-%d", seq_len(20000))
+  repeats <- rep_len(c(distinct[c(1, 100, 20000)], NA, distinct[[9000]]), 4e5)
+  expect_identical(length(reference_bytes(repeats[1:5], distinct)), 10L)
+
+  file <- tempfile()
+  on.exit(unlink(file))
+
+  for (ahead in 0:9) {
+    x <- c(distinct, rep(distinct[[1]], ahead), repeats)
+
+    bytes <- rws_serialize(x)
+    expected <- c(reference_bytes(repeats, distinct), as.raw(0x1f))
+    expect_true(identical(bytes[length(bytes) - rev(seq_along(expected)) + 1L], expected))
+    expect_true(identical(rws_unserialize(bytes), x))
+    expect_compressed_roundtrip(x)
+
+    # a reader of a file has a buffer where one of memory has it all
+    rws_write(x, file)
+    expect_true(identical(readBin(file, "raw", file.size(file)), bytes))
+    expect_true(identical(rws_read(file), x))
+
+    rws_write(x, file, compress = TRUE)
+    expect_true(identical(rws_read(file), x))
+  }
+})
+
+test_that("a column of labels round-trips after more strings than it has labels", {
+  # which leaves the labels with references of three bytes
+  ids <- sprintf("id-%d", seq_len(1e5))
+  labels <- c("yes", "no", NA)
+  column <- labels[rep_len(c(1L, 2L, 2L, 3L, 1L), 3e5)]
+  x <- list(ids, column, rev(column), ids[c(1, 1e5)])
+
+  bytes <- rws_serialize(x)
+  expected <- c(reference_bytes(ids[c(1, 1e5)], c(ids, "yes", "no")), as.raw(0x1f))
+  expect_true(identical(bytes[length(bytes) - rev(seq_along(expected)) + 1L], expected))
+
+  expect_serialized_as_written(x)
+  expect_roundtrip(x)
+  expect_compressed_roundtrip(x)
+})
+
 test_that("attributes round-trip", {
   expect_roundtrip(c(a = 1, b = 2))
   expect_roundtrip(matrix(1:6, 2, dimnames = list(c("a", "b"), NULL)))

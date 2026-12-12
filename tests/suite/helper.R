@@ -138,6 +138,25 @@ written_bytes <- function(x) {
   bytes
 }
 
+# The varints that 'values' are written as, one after another. The values
+# are below 2^21, which is three bytes.
+varints <- function(values) {
+  bytes <- rbind(
+    values %% 128 + 128 * (values >= 128),
+    ifelse(values >= 128, values %/% 128 %% 128 + 128 * (values >= 16384), NA),
+    ifelse(values >= 16384, values %/% 16384, NA)
+  )
+
+  as.raw(bytes[!is.na(bytes)])
+}
+
+# What the elements of a character vector are written as, where each is NA
+# or one of 'distinct', the strings written before them and no others.
+reference_bytes <- function(x, distinct) {
+  ids <- match(x, distinct) - 1
+  varints(ifelse(is.na(x), 0, ids * 2 + 1))
+}
+
 # Writing to memory and writing to a file take different ways through a
 # writer, and have to come to the same bytes.
 expect_serialized_as_written <- function(x) {

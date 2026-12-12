@@ -187,6 +187,51 @@ static void write_atomic(rws_writer* w, SEXP x, SEXP elements, uint8_t tag, size
     write_attributes(w, x);
 }
 
+/*
+ * Write the strings at the start of 'strings' that write_string() would
+ * write without their bytes: NA, and those that were written before.
+ * Returns how many that was, which is none if the first of them is new.
+ *
+ * This is write_string() for a column of labels, where every string is
+ * one of a few and takes a byte or two. It writes what write_string()
+ * does, without a call for each string and without going to the writer
+ * for where each one goes.
+ */
+static R_xlen_t write_repeated_strings(rws_writer* w, const SEXP* strings, R_xlen_t n)
+{
+  /* a copy, which the bytes written below cannot be taken to change */
+  const rws_table table = w->table;
+  const SEXP na = NA_STRING;
+
+  uint8_t* out = w->buffer + w->size;
+  const uint8_t* end = w->buffer + w->capacity;
+
+  /* Stopping where rws_put_varint() would make room leaves that to
+     write_string(), and has the buffer filled as far as it would be
+     without this function: a block is cut where the buffer ends. */
+  R_xlen_t i = 0;
+  for (; i < n && end - out >= RWS_VARINT_MAX; i++) {
+    /* the slot alone: a string that was written before is not read */
+    if (i + RWS_PREFETCH_AHEAD < n)
+      RWS_PREFETCH(rws_table_first_slot(&table, strings[i + RWS_PREFETCH_AHEAD]));
+
+    SEXP string = strings[i];
+    uint32_t id;
+    uint64_t value;
+    if (string == na)
+      value = 0;
+    else if (rws_table_get(&table, string, &id))
+      value = ((uint64_t) id << 1) | 1;
+    else
+      break;
+
+    out = rws_encode_varint(out, value);
+  }
+
+  w->size = (size_t) (out - w->buffer);
+  return i;
+}
+
 /* 'elements' as for write_atomic() */
 static void write_character(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
 {
@@ -198,7 +243,8 @@ static void write_character(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
   rws_put_varint(w, (uint64_t) n);
 
   const SEXP* strings = STRING_PTR_RO(elements);
-  for (R_xlen_t i = 0; i < n; i++) {
+  R_xlen_t i = 0;
+  while (i < n) {
     if (i + RWS_PREFETCH_AHEAD < n) {
       SEXP ahead = strings[i + RWS_PREFETCH_AHEAD];
       RWS_PREFETCH(rws_table_first_slot(&w->table, ahead));
@@ -210,7 +256,15 @@ static void write_character(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
       RWS_PREFETCH(ahead);
     }
 
+    uint32_t n_strings = w->n_strings;
     write_string(w, strings[i]);
+    i++;
+
+    /* New strings come in runs and so do the others, in most vectors.
+       Going by the string just written keeps a vector of new strings from
+       looking each of them up twice. */
+    if (w->n_strings == n_strings)
+      i += write_repeated_strings(w, strings + i, n - i);
   }
 
   if (tag & RWS_FLAG_ATTR)

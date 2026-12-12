@@ -844,3 +844,20 @@ test_that("header flags that are not known are rejected", {
   bytes[[14]] <- as.raw(0x80)
   expect_error(rws_unserialize(bytes), "does not know")
 })
+
+test_that("strings that repeat fill a block as far as any strings do", {
+  # A writer makes room for the ten bytes of the longest integer ahead of
+  # each string, and cuts a block where there is less. With references of
+  # one byte that is nine bytes short of a full block, and with every
+  # other one of two bytes it is eight or nine.
+  x <- rep(c("a", "b"), 3e5)
+  blocks <- written_blocks(rws_serialize(x, compress = TRUE))
+  expect_identical(blocks$size[1:2], rep(2^18 - 9, 2))
+  expect_compressed_roundtrip(x)
+
+  labels <- sprintf("label-%d", 1:100)
+  x <- c(labels, rep(labels[c(1, 100)], 3e5))
+  blocks <- written_blocks(rws_serialize(x, compress = TRUE))
+  expect_identical(blocks$size[1:3], 2^18 - c(8, 9, 8))
+  expect_compressed_roundtrip(x)
+})
