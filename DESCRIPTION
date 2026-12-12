@@ -14,6 +14,8 @@ Description: A C library, and an R interface to it, for saving and loading
     R workspaces quickly. Objects that are shared within a workspace are
     written once and are still shared after loading, so neither the file
     nor the session that loads it holds more than one copy of them.
+URL: https://kevinushey.github.io/rws/, https://github.com/kevinushey/rws
+BugReports: https://github.com/kevinushey/rws/issues
 License: MIT + file LICENSE
 Copyright: See the file inst/COPYRIGHTS for the bundled Zstandard library,
     which has its own copyright holders and license.
