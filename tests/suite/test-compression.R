@@ -1448,6 +1448,95 @@ test_that("header flags that are not known are rejected", {
   expect_error(rws_unserialize(bytes), "does not know")
 })
 
+test_that("a column of labels uses its own indices and the stream's strings", {
+  set.seed(74)
+  before <- sprintf("before-%05d", 1:10000)
+  labels <- c(before[1], before[4096], "new", NA_character_)
+  x <- sample(labels, 2^18 + 17, replace = TRUE)
+  attr(x, "note") <- "new"
+  values <- list(before, x, x, rev(x), c("new", before[4096]))
+  bytes <- rws_serialize(values, compress = TRUE)
+  expect_true(bitwAnd(as.integer(bytes[[14]]), 4L) != 0L)
+  # Even this far into the global string table the indices take two bits.
+  expect_lt(length(bytes) - length(rws_serialize(before, compress = TRUE)), 2 * 0.26 * length(x))
+  out <- rws_unserialize(bytes)
+  expect_identical(out, values)
+  expect_true(same_object(out[[2]], out[[3]]))
+  expect_serialized_as_written(values, compress = TRUE)
+
+  file <- tempfile()
+  on.exit(unlink(file))
+  workspace <- list2env(list(a = before, b = x, c = x, d = "new"), parent = emptyenv())
+  rws_save(file, workspace, compress = TRUE)
+  target <- new.env(parent = emptyenv())
+  expect_identical(rws_load(file, target), letters[1:4])
+  expect_identical(target$b, x)
+  expect_true(same_object(target$b, target$c))
+  expect_identical(target$d, "new")
+})
+
+test_that("dictionary entries keep their encoding marks, missing values and empty strings", {
+  set.seed(75)
+  utf8 <- "\u00e9"
+  latin1 <- iconv(utf8, "UTF-8", "latin1")
+  bytes <- "\xff\xfe"
+  Encoding(bytes) <- "bytes"
+  labels <- c(utf8, latin1, bytes, "", "NA", NA_character_)
+  x <- sample(labels, 10000, replace = TRUE)
+  out <- rws_unserialize(rws_serialize(x, compress = TRUE))
+  expect_identical(out, x)
+  expect_identical(Encoding(out), Encoding(x))
+  expect_identical(lapply(out, charToRaw), lapply(x, charToRaw))
+})
+
+test_that("the dictionary is bounded and falls back without changing the stream's ids", {
+  set.seed(76)
+  uses_dictionary <- function(x, compress = TRUE) {
+    bytes <- rws_serialize(x, compress = compress)
+    bitwAnd(as.integer(bytes[[14]]), 4L) != 0L
+  }
+  labels <- sprintf("label-%04d", 1:4096)
+  x <- c(labels, sample(labels, 2^16 - length(labels), replace = TRUE))
+  expect_true(uses_dictionary(x))
+  expect_false(uses_dictionary(x, compress = FALSE))
+  expect_false(uses_dictionary(x[-length(x)]))
+  expect_false(uses_dictionary(c(x, "one more")))
+  expect_false(uses_dictionary(rep("only", 10000)))
+  expect_false(uses_dictionary(rep(letters, each = 10000)))
+  expect_false(uses_dictionary(sprintf("id-%d", 1:10000)))
+  for (n in c(4095, 4096, 65535, 65536, 65537, 2 * 65536 + 1)) {
+    y <- sample(letters, n, replace = TRUE)
+    expect_identical(uses_dictionary(y), n >= 4096)
+    expect_compressed_roundtrip(y)
+  }
+  expect_compressed_roundtrip(list("one more", c(x, "one more"), x, labels, "one more"))
+})
+
+test_that("a string dictionary needs its flag, a valid size and indices in range", {
+  plain <- rws_serialize(1)
+  plain[[14]] <- as.raw(bitwOr(as.integer(plain[[14]]), 4L))
+  expect_error(rws_unserialize(plain), "dictionaries require compression")
+
+  header <- file_header(rws_serialize(1, compress = TRUE))
+  flagged <- header
+  flagged[[14]] <- as.raw(bitwOr(as.integer(header[[14]]), 4L))
+  # A stored block with three indices into a dictionary of 'a' and NA.
+  item <- function(k = 2, index = 0L, prefix = flagged) {
+    data <- c(
+      as.raw(c(0x9d, 3, k, 0x0a, 0x61, 0)),
+      writeBin(c(1L, index, 1L), raw()),
+      as.raw(0x1f)
+    )
+    c(prefix, as.raw(c(length(data), 0)), data)
+  }
+  expect_identical(rws_unserialize(item()), c(NA, "a", NA))
+  expect_error(rws_unserialize(item(prefix = header)), "unexpected string dictionary")
+  expect_error(rws_unserialize(item(0)), "dictionary size")
+  expect_error(rws_unserialize(item(4)), "dictionary size")
+  expect_error(rws_unserialize(item(index = 2L)), "dictionary index")
+  expect_error(rws_unserialize(item(index = -1L)), "dictionary index")
+})
+
 test_that("strings that repeat fill a block as far as any strings do", {
   # A writer makes room for the ten bytes of the longest integer ahead of
   # each string, and cuts a block where there is less. With references of

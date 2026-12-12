@@ -28,7 +28,7 @@
  *   content  a binding block (workspace) or one item (object)
  *   RWS_END
  *
- * Integers other than the format version are LEB128 varints.
+ * Counts and IDs outside vector payloads are LEB128 varints.
  *
  * With RWS_HEADER_BLOCKS, everything after the header is a sequence of
  * blocks, which decode to the content and RWS_END:
@@ -68,7 +68,12 @@
  * wrapper around it, in whichever order they were written; see
  * write_item().
  *
- * Strings have their own id space; see write_string().
+ * Strings have their own id space; see write_string(). With
+ * RWS_HEADER_BLOCKS and RWS_HEADER_DICTIONARIES a character vector can
+ * also be RWS_STR_DICT.
+ * Its entries are ordinary strings (including NA), written once in
+ * order of first use. Each element is a 32-bit index into that
+ * dictionary, starting at zero, compressed like an integer payload.
  */
 
 #define RWS_MAGIC "\x89RWS\r\n\x1a\n"
@@ -80,6 +85,11 @@
 #define RWS_HEADER_SIZE (RWS_MAGIC_SIZE + 6)
 #define RWS_HEADER_BLOCKS 0x01
 #define RWS_HEADER_ENCODING 0x02
+#define RWS_HEADER_DICTIONARIES 0x04
+
+/* The most entries in the dictionary of one character vector. */
+#define RWS_DICTIONARY_BITS 12
+#define RWS_DICTIONARY_MAX (1u << RWS_DICTIONARY_BITS)
 
 /* The longest name of an encoding that is written or read. */
 #define RWS_ENCODING_MAX 63
@@ -152,6 +162,7 @@ enum {
   RWS_NATIVE = 26,     /* n, n hook items, marker, size, R serialization */
   RWS_SAME_DATA = 27,  /* id */
   RWS_PROMISE = 28,    /* RWS_PROMISE_*, code, then env, or value and [env] */
+  RWS_STR_DICT = 29,   /* n, k, k strings, n indices */
   RWS_END = 31
 };
 
@@ -372,6 +383,7 @@ static inline size_t rws_table_find(const rws_table* table, SEXP key)
 }
 
 void rws_table_free(rws_table* table);
+void rws_table_reset(rws_table* table, int bits);
 void rws_table_grow(rws_table* table);
 bool rws_table_get(const rws_table* table, SEXP key, uint32_t* value);
 
@@ -379,7 +391,7 @@ bool rws_table_get(const rws_table* table, SEXP key, uint32_t* value);
  * Find the value slot for 'key', adding the key if it is not present.
  * '*inserted' tells the caller whether the slot is new and needs a value.
  *
- * Here rather than in rws-table.c for write_character(), where this is
+ * Here rather than in rws-table.c for write_strings(), where this is
  * most of what is done for a string that was written before.
  */
 static inline uint32_t* rws_table_insert(rws_table* table, SEXP key, bool* inserted)
@@ -510,6 +522,9 @@ typedef struct rws_writer {
   rws_table searched;
   uint32_t n_strings;
 
+  rws_table dictionary; /* string to index, for one character vector */
+  uint8_t flags;        /* header flags, updated if a dictionary is written */
+
   SEXP root_env;    /* written as RWS_ROOT_ENV; NULL when writing an object */
   SEXP root_object; /* the object being written; NULL when writing a workspace */
 } rws_writer;
@@ -519,6 +534,9 @@ void rws_writer_open_memory(rws_writer* w);
 
 /* Write what follows as blocks. What has been written so far, the header, is not part of one. */
 void rws_writer_start_blocks(rws_writer* w);
+
+/* Send the buffer as bytes (width 1) or as dictionary indices (width 4). */
+void rws_writer_flush(rws_writer* w, unsigned width);
 void rws_writer_commit_file(rws_writer* w);
 SEXP rws_writer_commit_memory(rws_writer* w);
 void rws_writer_close(rws_writer* w);
@@ -629,6 +647,7 @@ typedef struct rws_reader {
      bytes in 'decoded', and 'raw_cur' and 'raw_end' the input not yet
      decoded, which is in 'buffer' or in the memory being read. */
   bool blocks;
+  bool dictionaries; /* RWS_STR_DICT is allowed */
   const uint8_t* raw_cur;
   const uint8_t* raw_end;
   uint8_t* decoded;

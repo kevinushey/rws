@@ -858,8 +858,7 @@ static void write_block(
   block_trial* trial,
   bool stable
 ) {
-  /* A writer makes no object of its own that a garbage collection could
-     take, so it can look wherever a block is due. */
+  /* Any R objects the writer has made are protected when a block is due. */
   w->unpolled += n;
   if (w->unpolled >= RWS_INTERRUPT_BYTES) {
     w->unpolled = 0;
@@ -931,14 +930,14 @@ static bool writer_streams(const rws_writer* w)
   return w->file != NULL || w->blocks;
 }
 
-static void writer_flush(rws_writer* w)
+void rws_writer_flush(rws_writer* w, unsigned width)
 {
   if (w->size == 0)
     return;
 
   /* the buffer is filled again, so a block is not borrowed from it */
   if (w->blocks)
-    write_block(w, w->buffer, w->size, 1, NULL, false);
+    write_block(w, w->buffer, w->size, width, NULL, false);
   else
     writer_write(w, w->buffer, w->size);
 
@@ -966,7 +965,7 @@ void rws_writer_reserve(rws_writer* w, size_t n)
     return;
 
   if (writer_streams(w))
-    writer_flush(w);
+    rws_writer_flush(w, 1);
   else
     grow(&w->buffer, &w->capacity, w->size, n);
 }
@@ -981,7 +980,7 @@ static void put(rws_writer* w, const void* data, size_t n, unsigned width, bool 
      worth filtering, since a block is filtered as a whole. */
   bool direct = n >= w->capacity || (w->blocks && is_element_width(width) && n >= RWS_FILTER_MIN_SIZE);
   if (direct && writer_streams(w)) {
-    writer_flush(w);
+    rws_writer_flush(w, 1);
     if (!w->blocks) {
       /* straight to the file, without a copy */
       writer_write(w, data, n);
@@ -1027,7 +1026,15 @@ void rws_put_bytes(rws_writer* w, const void* data, size_t n)
 
 void rws_writer_commit_file(rws_writer* w)
 {
-  writer_flush(w);
+  rws_writer_flush(w, 1);
+
+  /* Only streams that actually used a dictionary need a newer reader.
+     Mark them before closing so an older reader stops at the header,
+     before it has restored any bindings. */
+  if (w->flags & RWS_HEADER_DICTIONARIES) {
+    if (fseek(w->file, RWS_HEADER_SIZE - 1, SEEK_SET) != 0 || fputc(w->flags, w->file) == EOF)
+      Rf_error("rws: cannot write to '%s': %s", w->temp_path, strerror(errno));
+  }
 
   /* Closing the file writes what it still holds, and is where an error in
      writing that shows. Nothing is moved to 'path' unless it worked. */
@@ -1049,7 +1056,8 @@ SEXP rws_writer_commit_memory(rws_writer* w)
   const uint8_t* data = w->buffer;
   size_t size = w->size;
   if (w->blocks) {
-    writer_flush(w);
+    rws_writer_flush(w, 1);
+    w->output[RWS_HEADER_SIZE - 1] = w->flags;
     data = w->output;
     size = w->output_size;
   }
@@ -1119,6 +1127,7 @@ void rws_writer_close(rws_writer* w)
   rws_table_free(&w->table);
   rws_table_free(&w->data_written);
   rws_table_free(&w->searched);
+  rws_table_free(&w->dictionary);
   memset(w, 0, sizeof(*w));
 }
 
