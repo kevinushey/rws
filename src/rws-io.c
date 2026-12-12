@@ -295,6 +295,17 @@ static bool is_constant(const uint8_t* data, size_t n, unsigned width)
 }
 
 /*
+ * What packing came to on the last full block of a payload that was
+ * packed, for the blocks after it to be held against if shuffling won
+ * there. See loses_like_before().
+ */
+typedef struct pack_loss {
+  size_t size;  /* of the packed elements, compressed if that was smaller */
+  size_t probe; /* zero unless shuffling won; see probe_packed() */
+  unsigned age; /* the blocks since, whatever was done with them */
+} pack_loss;
+
+/*
  * What the last block of a payload that was tried every way came to. The
  * blocks of one vector are mostly alike. Where packing won, the blocks
  * that follow are only packed: compressing a block as it is takes longer
@@ -308,6 +319,7 @@ typedef struct block_trial {
   size_t size;         /* of the block as it was written, header and all */
   size_t probe;        /* zero until a block needs it; see probe_block() */
   unsigned age;        /* the blocks since, none of them tried every way */
+  pack_loss lost;      /* kept from one trial to the next */
 } block_trial;
 
 /* One block in this many is tried every way, however the others did. */
@@ -385,6 +397,99 @@ static bool packed_like_trial(const block_trial* trial, const encoding* found, s
   return is_pack_filter(found->filter) && found->codec == trial->codec && size <= trial_limit(trial->size);
 }
 
+/* a sample is of a full block, which a trial is for; see probe_packed() */
+#define RWS_SAMPLE_STEP (RWS_BLOCK_SIZE / RWS_PROBE_SIZE)
+
+/*
+ * What a sample of a full block of elements compresses to once it is
+ * packed, or zero if that cannot be found out.
+ *
+ * This is to packing what probe_block() is to shuffling: it tells whether
+ * the bits that a block packs into would compress far better than those of
+ * another block did, without packing and compressing all of it. Values that
+ * are few and far apart do, where sorted ones do not, and both can take the
+ * same bits and shuffle into as much.
+ *
+ * The sample is of elements at even steps through the block, and not its
+ * start: the first of many sorted values are a few values too. And it is
+ * packed into whole bytes, whatever bits the plan gives an element. Few
+ * values make for few bytes then, which shows in a sample; across bytes
+ * they make for strings that only come around again in a whole block.
+ */
+static size_t probe_packed(
+  rws_writer* w,
+  const uint8_t* data,
+  unsigned width,
+  const rws_packing* packing
+) {
+  uint8_t sample[RWS_PROBE_SIZE];
+  int64_t wholes[RWS_PROBE_SIZE / sizeof(double)];
+
+  /* an element packs into no more than its own bytes */
+  uint8_t packed[RWS_PROBE_SIZE];
+  uint8_t compressed[2 * RWS_PROBE_SIZE];
+
+  size_t count = RWS_PROBE_SIZE / width;
+  for (size_t i = 0; i < count; i++)
+    memcpy(sample + i * width, data + i * RWS_SAMPLE_STEP * width, width);
+
+  /* the plan left a number for each double, and nothing for integers */
+  if (width == sizeof(double)) {
+    for (size_t i = 0; i < count; i++)
+      wholes[i] = w->wholes[i * RWS_SAMPLE_STEP];
+  }
+
+  rws_packing bytewise = *packing;
+  bytewise.bits = (uint8_t) (8 * rws_packed_size(1, packing->bits));
+
+  rws_pack(sample, RWS_PROBE_SIZE, width, &bytewise, wholes, w->codes, packed);
+  return rws_zstd_compress(
+    w->encoder,
+    packed,
+    rws_packed_size(count, bytewise.bits),
+    compressed,
+    sizeof(compressed)
+  );
+}
+
+/*
+ * Whether packing a full block would lose to shuffling it as it did not
+ * long ago, on the block that 'lost' is of. 'shuffled_size' is what the
+ * block came to shuffled and compressed.
+ *
+ * Values that are sorted or in long runs pack into bits that hardly
+ * compress, and shuffle into far less, block after block. Packing such a
+ * block and compressing the bits takes about as long as shuffling it did,
+ * and is thrown away. So a block is not packed while packing would have
+ * to do far better on it than on the last block it lost on, and looks to
+ * do no better: the block shuffles into less than packing came to then by
+ * more than a block that is like another may differ from it, and a sample
+ * of the bits it would pack into compresses no better than the same of
+ * that block did. The sample stands in for the plan as well, since
+ * elements that take fewer bits compress into less.
+ *
+ * As with a trial, that holds for the blocks right after that one and no
+ * further. Until packing is tried again, a block that would have packed
+ * into less after all is written shuffled: one whose values come in
+ * phrases, say, which a sample tells nothing of.
+ */
+static bool loses_like_before(
+  rws_writer* w,
+  const pack_loss* lost,
+  const uint8_t* data,
+  unsigned width,
+  const rws_packing* packing,
+  size_t shuffled_size
+) {
+  if (lost->probe == 0 || lost->age >= RWS_TRIAL_INTERVAL)
+    return false;
+
+  if (trial_limit(shuffled_size) > lost->size)
+    return false;
+
+  return trial_limit(probe_packed(w, data, width, packing)) >= lost->probe;
+}
+
 /*
  * Find the smallest way of writing 'n' bytes, at most RWS_BLOCK_SIZE, as
  * one block:
@@ -403,6 +508,11 @@ static bool packed_like_trial(const block_trial* trial, const encoding* found, s
  * it is, and is packed only if it looks like the block of the trial. If it
  * does not, what is found is the block as it is.
  *
+ * 'lost' is what packing last came to on a block of the payload, for a
+ * full block, or NULL. A block that shuffling has made smaller is not
+ * packed while loses_like_before() says so, and one that is packed leaves
+ * what that came to.
+ *
  * 'packing' is the plan for packing the block, which the writer still
  * holds the rest of, or NULL if the block cannot be packed. What is found
  * is the block itself or in the writer's work area, where it stays until
@@ -414,6 +524,7 @@ static encoding encode_block(
   size_t n,
   unsigned width,
   block_trial* follow,
+  pack_loss* lost,
   const rws_packing* packing
 ) {
   /* Each candidate has room for the header in front of it, so that the
@@ -424,9 +535,9 @@ static encoding encode_block(
   uint8_t* recompressed = compressed + bound + BLOCK_HEADER_MAX;
 
   encoding best = { data, n, RWS_CODEC_STORED, RWS_FILTER_NONE };
+  encoding shuffled = { compressed, 0, RWS_CODEC_ZSTD, RWS_FILTER_NONE };
 
   if (follow == NULL) {
-    encoding shuffled = { compressed, 0, RWS_CODEC_ZSTD, RWS_FILTER_NONE };
     const uint8_t* source = data;
     if (is_element_width(width)) {
       rws_shuffle(data, filtered, n, width);
@@ -463,6 +574,9 @@ static encoding encode_block(
     else if (worthwhile)
       worthwhile = packs_like_trial(w, follow, data, width, packed.size);
 
+    if (worthwhile && lost != NULL && best.data == shuffled.data)
+      worthwhile = !loses_like_before(w, lost, data, width, packing, shuffled.size);
+
     /* Packing overwrites the shuffled bytes, which have served their
        purpose. */
     if (worthwhile) {
@@ -473,6 +587,12 @@ static encoding encode_block(
       repacked.size = rws_zstd_compress(w->encoder, filtered, packed.size, recompressed, bound);
       if (repacked.size != 0)
         consider(&best, &repacked, n, packing);
+
+      if (lost != NULL) {
+        lost->size = repacked.size != 0 && repacked.size < packed.size ? repacked.size : packed.size;
+        lost->probe = best.data == shuffled.data ? probe_packed(w, data, width, packing) : 0;
+        lost->age = 0;
+      }
     }
   }
 
@@ -493,7 +613,10 @@ static encoding encode_block(
  * packed_like_trial() after.
  *
  * Packing is looked at for every block, whichever way won the trial. A
- * vector whose blocks are of two kinds would otherwise grow by half.
+ * vector whose blocks are of two kinds would otherwise grow by half. It is
+ * not always gone through with: a block that shuffling has made far
+ * smaller than packing made one like it not long ago is left at that, as
+ * loses_like_before() has it.
  *
  * So the blocks that are tried every way are the first of a payload, those
  * that are not like the one before them, and one in RWS_TRIAL_INTERVAL of
@@ -511,6 +634,13 @@ static void write_block(rws_writer* w, const uint8_t* data, size_t n, unsigned w
   if (w->unpolled >= RWS_INTERRUPT_BYTES) {
     w->unpolled = 0;
     R_CheckUserInterrupt();
+  }
+
+  /* what packing last came to is one block older, whatever this one is */
+  pack_loss* lost = NULL;
+  if (trial != NULL) {
+    lost = &trial->lost;
+    lost->age++;
   }
 
   rws_packing packing;
@@ -535,12 +665,12 @@ static void write_block(rws_writer* w, const uint8_t* data, size_t n, unsigned w
   if (trial != NULL && trial->packed && trial->age + 1 < RWS_TRIAL_INTERVAL)
     follow = trial;
 
-  encoding best = encode_block(w, data, n, width, follow, plan);
+  encoding best = encode_block(w, data, n, width, follow, lost, plan);
   size_t length = encode_block_header(header, n, &best, plan);
 
   if (follow != NULL && !packed_like_trial(follow, &best, length + best.size)) {
     follow = NULL;
-    best = encode_block(w, data, n, width, follow, plan);
+    best = encode_block(w, data, n, width, follow, lost, plan);
     length = encode_block_header(header, n, &best, plan);
   }
 

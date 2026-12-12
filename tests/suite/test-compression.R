@@ -555,6 +555,115 @@ test_that("a block that is not like the one before it is written as it would be 
   expect_compressed_roundtrip(x)
 })
 
+test_that("blocks that shuffle as the one before them did are not packed", {
+  set.seed(35)
+  block <- block_length(1L)
+  top <- as.integer(2^24)
+
+  # Values in order pack into bits that do not compress, and shuffle into
+  # far less. Values that come six at a time, in phrases, shuffle into no
+  # more, and pack into a third of that: the packed phrases are found
+  # again whole. A sample of them is no phrase, though, and compresses no
+  # better than a sample of the values in order.
+  ordered <- sort(sample.int(top, block, replace = TRUE))
+  phrases <- matrix(sample.int(top, 6 * 1024, replace = TRUE), 6)
+  phrased <- as.vector(phrases[, sample.int(1024L, 2 * block, replace = TRUE)])[seq_len(10 * block)]
+
+  x <- c(ordered, phrased)
+  alone <- payload_blocks_alone(x)
+  expect_identical(alone$filter, rep(c("shuffle", "pack"), c(1, 10)))
+
+  # The first block is packed as well, the seven after it are not, and
+  # the ninth is again, which the last two follow.
+  blocks <- payload_blocks(x)
+  expect_identical(blocks$filter, rep(c("shuffle", "pack"), c(8, 3)))
+  expect_identical(blocks[-(2:8), ], alone[-(2:8), ])
+  expect_compressed_roundtrip(x)
+
+  # a last block that is shorter than the others is packed as well
+  x <- c(ordered, phrased[seq_len(block / 2)])
+  blocks <- written_blocks(rws_serialize(x, compress = TRUE))
+  expect_identical(blocks$filter[blocks$size == 2^17], "pack")
+  expect_compressed_roundtrip(x)
+
+  # Blocks of one element over and over count as blocks since the one that
+  # packing lost on: the ninth block is packed as well.
+  x <- c(ordered, rep(5L, 7 * block), phrased[seq_len(block)])
+  expect_identical(payload_blocks(x)$filter, rep(c("shuffle", "pack"), c(1, 8)))
+  x <- c(ordered, rep(5L, 6 * block), phrased[seq_len(block)])
+  expect_identical(payload_blocks(x)$filter, rep(c("shuffle", "pack", "shuffle"), c(1, 6, 1)))
+  expect_compressed_roundtrip(x)
+
+  # doubles are no different
+  x <- as.numeric(c(ordered[seq_len(block / 2)], phrased[seq_len(5 * block)]))
+  expect_identical(payload_blocks_alone(x)$filter, rep(c("shuffle", "pack"), c(1, 10)))
+  expect_identical(payload_blocks(x)$filter, rep(c("shuffle", "pack"), c(8, 3)))
+  expect_compressed_roundtrip(x)
+
+  # one vector is nothing to go by for the next
+  x <- list(ordered, phrased[seq_len(block)])
+  expect_identical(payload_blocks(x)$filter, c("shuffle", "pack"))
+  expect_compressed_roundtrip(x)
+})
+
+test_that("a block that is not like one that was not packed is written as it would be alone", {
+  set.seed(350)
+  block <- block_length(1L)
+  top <- as.integer(2^24)
+
+  # Blocks of values in order, which shuffle into far less than they pack
+  # into, so that the blocks after the first are not packed while they are
+  # more of the same. Sixteen values from as wide a range take the same
+  # bits and shuffle into less still: only a sample of them packed tells
+  # them from values in order.
+  ordered <- as.vector(apply(matrix(sample.int(top, 4 * block, replace = TRUE), block), 2, sort))
+  few <- sample(c(1L, top, sample.int(top, 14L)), 4 * block, replace = TRUE)
+
+  # The same few values in blocks that start out in order, for as long as
+  # the start of a block in order is a few values too. And more values
+  # than a few, which shuffle into more as well, and pack into less.
+  starts <- apply(matrix(sample.int(top / 64, 4 * 1024L, replace = TRUE), 1024L), 2, sort)
+  few_started <- replace(few, rep(seq_len(block) <= 1024L, 4), starts)
+  many <- sample(c(1L, top, sample.int(top, 126L)), 2 * block, replace = TRUE)
+
+  # as doubles, which fill twice the blocks: fewer than are left unpacked
+  # before one is packed whatever it is like
+  whole <- as.numeric(ordered[seq_len(2 * block)])
+
+  vectors <- list(
+    # more of the same, which is not packed and is no larger for it
+    ordered = ordered,
+    ordered_doubles = as.numeric(ordered),
+    ordered_or_missing = replace(as.numeric(ordered), seq(5, 4 * block, by = 1001), NA),
+
+    # few values after values in order, and every other block, as integers
+    # and as doubles, where some are missing
+    then_few = c(ordered, few),
+    then_few_doubles = c(whole, as.numeric(few)),
+    then_few_or_missing = c(whole, as.numeric(replace(few, seq(5, 4 * block, by = 7), NA))),
+    few_alternating = c(rbind(matrix(ordered, block), matrix(few, block))),
+    few_alternating_doubles = as.numeric(c(rbind(matrix(ordered, block), matrix(few, block)))),
+    then_few_started = c(ordered, few_started),
+    then_few_started_doubles = c(whole, as.numeric(few_started)),
+    then_many = c(ordered, many),
+    then_many_doubles = c(whole, as.numeric(many)),
+
+    # values in no order, from a range as wide and from one that takes
+    # half the bits
+    then_scattered = c(ordered, sample.int(top, 2 * block, replace = TRUE)),
+    then_narrow = c(ordered, sample.int(4096L, 2 * block, replace = TRUE)),
+
+    # values that are in order no longer, from the middle of a block on
+    then_shuffled = c(ordered[seq_len(2.5 * block)], sample(ordered[-seq_len(2.5 * block)]))
+  )
+
+  for (name in names(vectors)) {
+    x <- vectors[[name]]
+    expect_identical(payload_blocks(x), payload_blocks_alone(x))
+    expect_compressed_roundtrip(x)
+  }
+})
+
 test_that("data that does not compress is stored as it is", {
   x <- random_raw(1e6)
   plain <- rws_serialize(x)
