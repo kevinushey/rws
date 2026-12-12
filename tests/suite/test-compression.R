@@ -481,6 +481,23 @@ test_that("each byte of the elements of a block is compressed by itself", {
   expect_lt(compression_ratio(runif(1e5)), 0.53)
 })
 
+test_that("a frame of one raw block is the frame that Zstandard gives bytes that do not compress", {
+  set.seed(36)
+
+  # The planes of a full block of doubles and of integers, which are the
+  # ones written this way, and the least and the most that such a frame
+  # holds.
+  for (n in c(256L, 32768L, 65536L, 65791L)) {
+    bytes <- random_raw(n)
+    expect_identical(length(raw_frame(bytes)), n + 10L)
+    expect_identical(raw_frame(bytes), zstd_frame(bytes))
+  }
+
+  # the frame of any other size is laid out differently, and is not written
+  expect_identical(raw_frame(random_raw(255L)), raw())
+  expect_identical(raw_frame(random_raw(65792L)), raw())
+})
+
 test_that("elements that compress to very little are compressed as a whole", {
   # A frame costs some tens of bytes, which is most of what there is to
   # one here.
@@ -671,6 +688,131 @@ test_that("a block that is not like the one before it is written as it would be 
   expect_true(all(c("pack", "shuffle") %in% alone$filter))
   expect_identical(payload_blocks(x), alone)
   expect_compressed_roundtrip(x)
+})
+
+test_that("planes between two that still do not compress are written as they are", {
+  set.seed(36)
+  doubles <- block_length(1)
+  integers <- block_length(1L)
+
+  all_noise <- rep(TRUE, 6)
+  hollow <- c(TRUE, FALSE, FALSE, FALSE, FALSE, TRUE)
+
+  # Six planes of noise, and then blocks in which the four in the middle
+  # compress to next to nothing. Those four are not looked at while the two
+  # around them still come out as they went in: for seven blocks, which are
+  # written as large as the first. The ninth block has all its planes
+  # compressed, and none of them is between two that did not compress.
+  x <- c(plane_elements(doubles, all_noise), plane_elements(10 * doubles, hollow))
+  alone <- payload_blocks_alone(x)
+  expect_true(all(alone$written[-1] < alone$written[[1]] / 2))
+
+  blocks <- payload_blocks(x)
+  expect_identical(blocks$written[2:8], rep(blocks$written[[1]], 7))
+  expect_identical(blocks[-(2:8), ], alone[-(2:8), ])
+  expect_compressed_roundtrip(x)
+
+  # integers are no different
+  x <- c(plane_elements(integers, rep(TRUE, 3)), plane_elements(10 * integers, c(TRUE, FALSE, TRUE)))
+  alone <- payload_blocks_alone(x)
+  expect_true(all(alone$written[-1] < 0.75 * alone$written[[1]]))
+
+  blocks <- payload_blocks(x)
+  expect_identical(blocks$written[2:8], rep(blocks$written[[1]], 7))
+  expect_identical(blocks[-(2:8), ], alone[-(2:8), ])
+  expect_compressed_roundtrip(x)
+
+  # a last block that is shorter than the others has all its planes compressed
+  x <- c(plane_elements(doubles, all_noise), plane_elements(doubles / 2, hollow))
+  blocks <- written_blocks(rws_serialize(x, compress = TRUE))
+  expect_lt(blocks$written[blocks$size == 2^17], 2^17 / 2)
+  expect_compressed_roundtrip(x)
+
+  # Blocks of one element over and over have no planes to compress, and
+  # count as blocks since the one that had: the eighth block is not looked
+  # at, and the ninth is.
+  noise <- plane_elements(doubles, all_noise)
+  last <- plane_elements(doubles, hollow)
+  x <- c(noise, rep(1.5, 6 * doubles), last)
+  blocks <- payload_blocks(x)
+  expect_identical(blocks$written[[8]], blocks$written[[1]])
+  expect_compressed_roundtrip(x)
+
+  x <- c(noise, rep(1.5, 7 * doubles), last)
+  expect_identical(payload_blocks(x)$written[[9]], payload_blocks(last)$written)
+  expect_compressed_roundtrip(x)
+
+  # one vector says nothing about the next
+  x <- list(noise, last)
+  expect_identical(payload_blocks(x)$written, c(payload_blocks(noise)$written, payload_blocks(last)$written))
+  expect_compressed_roundtrip(x)
+
+  # A block that had every plane compressed because it was not like the one
+  # before it is what the next block is held against. The second block here
+  # has three planes of noise left, and the middle one of those compresses
+  # in the third, where it is not looked at.
+  second <- plane_elements(doubles, c(FALSE, FALSE, FALSE, TRUE, TRUE, TRUE))
+  third <- plane_elements(doubles, c(FALSE, FALSE, FALSE, TRUE, FALSE, TRUE))
+  x <- c(noise, second, third)
+  blocks <- payload_blocks(x)
+  expect_identical(blocks[1:2, ], payload_blocks_alone(x)[1:2, ])
+  expect_identical(blocks$written[[3]], blocks$written[[2]])
+  expect_lt(payload_blocks(third)$written, blocks$written[[3]])
+  expect_compressed_roundtrip(x)
+})
+
+test_that("planes are compressed where one of those around them has come to compress", {
+  set.seed(366)
+  doubles <- block_length(1)
+  integers <- block_length(1L)
+
+  # six planes of noise, and then 'noisy'
+  after_noise <- function(noisy) {
+    c(plane_elements(2 * doubles, rep(TRUE, 6)), plane_elements(9 * doubles, noisy), plane_elements(2 * doubles, rep(TRUE, 6)))
+  }
+
+  vectors <- list(
+    # noise all the way, where nothing is to be found
+    noise = plane_elements(20 * doubles, rep(TRUE, 6)),
+
+    # the lowest of the planes comes to compress, or the highest, and the
+    # ones between them are noise as before
+    lowest = after_noise(c(FALSE, TRUE, TRUE, TRUE, TRUE, TRUE)),
+    highest = after_noise(c(TRUE, TRUE, TRUE, TRUE, TRUE, FALSE)),
+
+    # the ones between them come to compress as well
+    from_lowest = after_noise(c(FALSE, FALSE, FALSE, FALSE, FALSE, TRUE)),
+    from_highest = after_noise(c(TRUE, FALSE, FALSE, FALSE, FALSE, FALSE)),
+    lower_half = after_noise(c(FALSE, FALSE, FALSE, TRUE, TRUE, TRUE)),
+    upper_half = after_noise(c(TRUE, TRUE, TRUE, FALSE, FALSE, FALSE)),
+    all = after_noise(rep(FALSE, 6)),
+
+    # every other block
+    alternating_lower = rep(
+      c(plane_elements(doubles, rep(TRUE, 6)), plane_elements(doubles, c(FALSE, FALSE, FALSE, TRUE, TRUE, TRUE))),
+      6
+    ),
+    alternating_upper = rep(
+      c(plane_elements(doubles, rep(TRUE, 6)), plane_elements(doubles, c(TRUE, FALSE, FALSE, FALSE, FALSE, FALSE))),
+      6
+    ),
+
+    # integers
+    integers_lowest = c(
+      plane_elements(2 * integers, rep(TRUE, 3)),
+      plane_elements(9 * integers, c(FALSE, FALSE, TRUE))
+    ),
+    integers_highest = c(
+      plane_elements(2 * integers, rep(TRUE, 3)),
+      plane_elements(9 * integers, c(TRUE, FALSE, FALSE))
+    )
+  )
+
+  for (name in names(vectors)) {
+    x <- vectors[[name]]
+    expect_identical(payload_blocks(x), payload_blocks_alone(x))
+    expect_compressed_roundtrip(x)
+  }
 })
 
 test_that("data that does not compress is stored as it is", {

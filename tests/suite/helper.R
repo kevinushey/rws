@@ -264,6 +264,41 @@ random_doubles <- function(n) {
   readBin(random_raw(8L * n), "double", n)
 }
 
+# The frame that Zstandard makes of 'bytes'.
+zstd_frame <- function(bytes) {
+  .Call(rws:::r_rws_zstd_frame, bytes, FALSE)
+}
+
+# The frame that the library writes to hold 'bytes' as they are, without
+# asking Zstandard, or no bytes if it writes no such frame for that many.
+raw_frame <- function(bytes) {
+  .Call(rws:::r_rws_zstd_frame, bytes, TRUE)
+}
+
+# Elements with the bytes of 'planes', which has a vector for each byte of
+# an element, starting with the byte that comes first in memory: integers
+# if there are four of them, and doubles if there are eight.
+from_planes <- function(planes) {
+  bytes <- as.vector(do.call(rbind, planes))
+  readBin(bytes, if (length(planes) == 4L) "integer" else "double", n = length(planes[[1]]))
+}
+
+# Elements for the tests of what one block's planes say about the next. The
+# highest byte of each element counts up from one element to the next, or
+# the highest two of a double are those of a number from 1 to 2. Each byte
+# below those is noise where 'noisy' says so, and counts up where it does
+# not, which compresses to next to nothing. No such elements can be packed.
+plane_elements <- function(count, noisy) {
+  counting <- as.raw(seq_len(count) %% 256L)
+  planes <- lapply(noisy, function(noise) if (noise) random_raw(count) else counting)
+
+  high <- list(counting)
+  if (length(noisy) == 6L)
+    high <- list(rep(as.raw(0xf0), count), rep(as.raw(0x3f), count))
+
+  from_planes(c(planes, high))
+}
+
 # What a writer gives when it writes to a file.
 #
 # The file is not removed with on.exit(): R marks a call to that once it

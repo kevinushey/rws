@@ -31,25 +31,24 @@ size_t rws_zstd_bound(size_t n);
  */
 size_t rws_zstd_compress(rws_zstd_encoder* encoder, const void* source, size_t n, void* dest, size_t capacity);
 
+/* The fewest and the most bytes that rws_zstd_raw_frame() writes a frame for. */
+#define RWS_ZSTD_RAW_FRAME_MIN_SIZE ((size_t) 256)
+#define RWS_ZSTD_RAW_FRAME_MAX_SIZE ((size_t) 65791)
+
 /*
- * Compress 'n' bytes that are 'planes' parts of equal size, each part by
- * itself, into 'dest' one after another. Returns the size of them all, or
- * zero as rws_zstd_compress() does. rws_zstd_decompress() reads the result
- * as it reads that of rws_zstd_compress().
+ * Write 'n' bytes into 'dest', which has room for 'capacity', as the frame
+ * that rws_zstd_compress() makes of bytes that it cannot make smaller:
+ * one that holds them as they are. Nothing is looked for in the bytes,
+ * which is the point of it. Returns the size of the frame, or zero if it
+ * does not fit, or if 'n' is not a size that such a frame is written for.
  */
-size_t rws_zstd_compress_planes(
-  rws_zstd_encoder* encoder,
-  const void* source,
-  size_t n,
-  unsigned planes,
-  void* dest,
-  size_t capacity
-);
+size_t rws_zstd_raw_frame(const void* source, size_t n, void* dest, size_t capacity);
 
 /*
  * Decompress 'source_size' bytes into exactly 'n' bytes at 'dest'. Returns
  * false, having written no further than 'n' bytes, if the input is not a
- * valid compression of that many.
+ * valid compression of that many. The input can be one frame or several,
+ * one after another.
  */
 bool rws_zstd_decompress(rws_zstd_decoder* decoder, const void* source, size_t source_size, void* dest, size_t n);
 
