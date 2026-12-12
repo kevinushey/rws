@@ -237,6 +237,15 @@ test_that("attributes keep their order", {
 
   fit <- lm(mpg ~ wt, mtcars)
   expect_serialized_alike(roundtrip(fit), fit)
+
+  # 'dimnames' ahead of 'dim', which R's rules for setting the two do not
+  # allow and storing them as slots does
+  z <- 1:6
+  methods::slot(z, "dimnames", check = FALSE) <- list(c("a", "b"), NULL)
+  methods::slot(z, "dim", check = FALSE) <- 2:3
+  expect_identical(names(attributes(z)), c("dimnames", "dim"))
+  expect_identical(z, matrix(1:6, 2, dimnames = list(c("a", "b"), NULL)))
+  expect_serialized_alike(roundtrip(z), z)
 })
 
 test_that("what is known about a sorted vector is kept", {

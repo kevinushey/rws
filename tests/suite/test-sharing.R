@@ -38,6 +38,42 @@ test_that("data frames keep sharing their columns", {
   expect_true(same_object(out[[1]]$b, out[[2]]$b))
 })
 
+test_that("an attribute that is reachable another way is still shared", {
+  # 'dimnames' first: R copies a list that is set as that and has another
+  # reference, and what is read has one from the reader
+  m <- matrix(1:4, 2, dimnames = list(c("a", "b"), c("c", "d")))
+  pair <- list(m, attr(m, "dimnames"))
+  expect_true(same_object(attr(pair[[1]], "dimnames"), pair[[2]]))
+
+  out <- roundtrip(pair)
+  expect_identical(out, pair)
+  expect_true(same_object(attr(out[[1]], "dimnames"), out[[2]]))
+
+  # in the other order, where the list is read before the matrix
+  out <- roundtrip(rev(pair))
+  expect_identical(out, rev(pair))
+  expect_true(same_object(attr(out[[2]], "dimnames"), out[[1]]))
+
+  # and the other attributes that R sets by rules of their own
+  objects <- list(
+    names = c(a = 1, b = 2),
+    dim = matrix(1:4, 2),
+    tsp = ts(1:10, start = 2000, frequency = 4),
+    comment = structure(1:3, comment = "a comment"),
+    row.names = data.frame(x = 1:3, row.names = c("a", "b", "c")),
+    class = structure(1:3, class = c("first", "second"))
+  )
+  for (name in names(objects)) {
+    x <- objects[[name]]
+    pair <- list(x, attr(x, name, exact = TRUE))
+    expect_true(same_object(attr(pair[[1]], name, exact = TRUE), pair[[2]]))
+
+    out <- roundtrip(pair)
+    expect_identical(out, pair)
+    expect_true(same_object(attr(out[[1]], name, exact = TRUE), out[[2]]))
+  }
+})
+
 test_that("a vector and a copy with different attributes share their data", {
   x <- runif(1000)
   y <- x

@@ -117,53 +117,20 @@ static void write_string(rws_writer* w, SEXP string)
 
 /* ---- attributes ---- */
 
-typedef struct attribute_writer {
-  rws_writer* w;
-  bool has_dim;
-  SEXP dimnames; /* held back until 'dim' is written, or NULL */
-} attribute_writer;
-
-/*
- * Attributes are written in the order R has them in, which is the order a
- * reader gives them back in. The one exception is a 'dimnames' that comes
- * before 'dim', which only C code can bring about: a reader restores
- * attributes with Rf_setAttrib(), which rejects 'dimnames' on an object
- * that has no 'dim' yet.
- */
+/* Attributes are written in the order R has them in, which is the order a
+   reader gives them back in. */
 static SEXP write_attribute(SEXP name, SEXP value, void* data)
 {
-  attribute_writer* state = data;
-
-  if (name == R_DimNamesSymbol && !state->has_dim) {
-    state->dimnames = value;
-    return NULL;
-  }
-
-  write_item(state->w, name, false);
-  write_item(state->w, value, false);
-
-  if (name == R_DimSymbol) {
-    state->has_dim = true;
-    if (state->dimnames != NULL) {
-      write_item(state->w, R_DimNamesSymbol, false);
-      write_item(state->w, state->dimnames, false);
-      state->dimnames = NULL;
-    }
-  }
+  rws_writer* w = data;
+  write_item(w, name, false);
+  write_item(w, value, false);
 
   return NULL;
 }
 
 static void write_attributes(rws_writer* w, SEXP x)
 {
-  attribute_writer state = { w, false, NULL };
-  rws_map_attributes(x, write_attribute, &state);
-
-  if (state.dimnames != NULL) {
-    write_item(w, R_DimNamesSymbol, false);
-    write_item(w, state.dimnames, false);
-  }
-
+  rws_map_attributes(x, write_attribute, w);
   rws_put_u8(w, RWS_NULL);
 }
 
