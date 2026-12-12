@@ -411,18 +411,22 @@ static SEXP unfinished_list(const rws_reader* r, SEXP data, int kept)
 {
   if (TYPEOF(data) != VECSXP)
     return NULL;
-  if (is_being_read(r, data, kept))
-    return data;
 
+  /* First: a copy that waits is kept as well, while its attributes are
+     read, and nothing completes a copy that waits for a copy. */
   for (R_xlen_t i = 0; i < r->n_copies; i += 2) {
     if (VECTOR_ELT(r->copies, i + 1) == data)
       return VECTOR_ELT(r->copies, i);
   }
 
-  return NULL;
+  return is_being_read(r, data, kept) ? data : NULL;
 }
 
-/* Note that 'copy' waits for the elements of 'list'. Both must be protected or kept. */
+/*
+ * Note that 'copy' waits for the elements of 'list'. Both must be
+ * protected or kept. Not before begin() has had 'copy', which is given a
+ * reference here; see set_s4().
+ */
 static void wait_for_list(rws_reader* r, SEXP list, SEXP copy)
 {
   R_xlen_t capacity = r->copies != NULL ? XLENGTH(r->copies) : 0;
@@ -442,24 +446,6 @@ static void wait_for_list(rws_reader* r, SEXP list, SEXP copy)
 
   SET_VECTOR_ELT(r->copies, r->n_copies++, list);
   SET_VECTOR_ELT(r->copies, r->n_copies++, copy);
-}
-
-/*
- * A vector with the contents of 'data', sharing its data where R is
- * willing; see rws_wrap(). 'data' and 'kept' are as for unfinished_list().
- */
-static SEXP share_data(rws_reader* r, SEXP data, int kept)
-{
-  SEXP x = rws_wrap(data);
-
-  SEXP list = ALTREP(x) ? NULL : unfinished_list(r, data, kept);
-  if (list != NULL) {
-    PROTECT(x);
-    wait_for_list(r, list, x);
-    UNPROTECT(1);
-  }
-
-  return x;
 }
 
 /* Give the copies that wait for 'list' its elements; see unfinished_list(). */
@@ -987,9 +973,12 @@ static RWS_NOINLINE SEXP read_wrapper(rws_reader* r, uint8_t tag)
 
   SEXP x;
   if (!read_postorder_marker(r, tag, &x)) {
-    x = share_data(r, wrapped, 1);
+    x = rws_wrap(wrapped);
+    SEXP list = ALTREP(x) ? NULL : unfinished_list(r, wrapped, 1);
     keep(r, x);
     begin(r, x, tag);
+    if (list != NULL)
+      wait_for_list(r, list, x);
 
     /* a new wrapper has metadata of its own, which says that nothing is known */
     int* metadata = rws_wrapper_metadata(x);
@@ -1033,18 +1022,18 @@ static RWS_NOINLINE SEXP read_same_data(rws_reader* r, uint8_t tag, bool copy)
     /* what the object has of attributes by now is not the vector's */
     x = PROTECT(Rf_shallow_duplicate(data));
     rws_clear_attributes(x);
-
-    SEXP list = unfinished_list(r, data, 0);
-    if (list != NULL)
-      wait_for_list(r, list, x);
     UNPROTECT(1);
   } else {
-    /* the table of objects holds 'data' */
-    x = share_data(r, data, 0);
+    x = rws_wrap(data);
   }
 
+  /* a wrapper has the elements of a list as they come */
+  SEXP list = ALTREP(x) ? NULL : unfinished_list(r, data, 0);
   keep(r, x);
   begin(r, x, tag);
+  if (list != NULL)
+    wait_for_list(r, list, x);
+
   finish(r, x, tag);
   release(r, 1);
   return x;

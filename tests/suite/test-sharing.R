@@ -394,33 +394,75 @@ test_that("a list is shared before it is all read, with any version of R", {
   }
   end <- as.raw(0x1f)
 
-  # list(1, e, 3), where e$w is a wrapper around the list
-  bytes <- c(
-    header,
-    as.raw(c(0x91, 0x03)),                       # shared list of 3: object 0
-    real(1),
-    as.raw(c(0x95, 0x05, 0x00, 0x00)),           # environment, in the empty one, new, no flags
-    as.raw(c(0x01, 0x00)),                       # one binding, of a value
-    as.raw(c(0x89, 0x0a)), charToRaw("w"),       # the symbol 'w'
-    as.raw(c(0x3b, 0x00)),                       # the data of object 0, and attributes
+  # an environment in the empty one, new, with no flags and one binding of a value
+  env <- as.raw(c(0x95, 0x05, 0x00, 0x00, 0x01, 0x00))
+  note <- c(
     as.raw(c(0x89, 0x22)), charToRaw("note"),
     as.raw(c(0x10, 0x01, 0x0a)), charToRaw("a"), # a character vector of 1
-    as.raw(0x00),                                # no more attributes
-    real(3),
-    end
+    as.raw(0x00)                                 # no more attributes
   )
 
-  out <- rws_unserialize(bytes)
-  inner <- out[[2]]$w
-  if (is_altrep(inner))
-    expect_true(same_object(altrep_data1(inner), out))
-  expect_identical(length(inner), 3L)
-  expect_true(same_object(inner[[1]], out[[1]]))
-  expect_true(same_object(inner[[2]], out[[2]]))
-  expect_true(same_object(inner[[3]], out[[3]]))
-  expect_identical(attributes(inner), list(note = "a"))
-  expect_identical(out[c(1, 3)], list(1, 3))
-  expect_null(attributes(out))
+  # With and without the S4 bit, which a vector can only be given while
+  # nothing but the reader's own list of what it is reading refers to it.
+  for (s4 in c(0x00, 0x40)) {
+    # list(1, e, 3), where e$w is a wrapper around the list
+    bytes <- c(
+      header,
+      as.raw(c(0x91, 0x03)),                     # shared list of 3: object 0
+      real(1),
+      env, as.raw(c(0x89, 0x0a)), charToRaw("w"),
+      as.raw(c(0x3b + s4, 0x00)), note,          # the data of object 0, and attributes
+      real(3),
+      end
+    )
+
+    out <- rws_unserialize(bytes)
+    inner <- out[[2]]$w
+    if (is_altrep(inner))
+      expect_true(same_object(altrep_data1(inner), out))
+    expect_identical(length(inner), 3L)
+    expect_true(same_object(inner[[1]], out[[1]]))
+    expect_true(same_object(inner[[2]], out[[2]]))
+    expect_true(same_object(inner[[3]], out[[3]]))
+    expect_identical(attributes(inner), list(note = "a"))
+    expect_identical(isS4(inner), s4 != 0)
+    expect_identical(out[c(1, 3)], list(1, 3))
+    expect_null(attributes(out))
+
+    # list(1, e, 3), where e$l is a copy of the list, and has an attribute
+    # that leads to a wrapper around that copy: a copy of a copy where R
+    # has no wrappers for lists, made before either has the last element
+    bytes <- c(
+      header,
+      as.raw(c(0x91, 0x03)),                     # shared list of 3: object 0
+      real(1),
+      env, as.raw(c(0x89, 0x0a)), charToRaw("l"),
+      as.raw(c(0xbd + s4, 0x00)),                # a shared copy of the data of object 0: object 3
+      as.raw(c(0x89, 0x1a)), charToRaw("env"),
+      env, as.raw(c(0x89, 0x0a)), charToRaw("w"),
+      as.raw(c(0x3b, 0x03)), note,               # the data of object 3, and attributes
+      as.raw(0x00),
+      real(3),
+      end
+    )
+
+    out <- rws_unserialize(bytes)
+    copy <- out[[2]]$l
+    inner <- attr(copy, "env")$w
+    expect_false(is_altrep(copy))
+    if (is_altrep(inner))
+      expect_true(same_object(altrep_data1(inner), copy))
+    for (x in list(copy, inner)) {
+      expect_identical(length(x), 3L)
+      expect_true(same_object(x[[1]], out[[1]]))
+      expect_true(same_object(x[[2]], out[[2]]))
+      expect_true(same_object(x[[3]], out[[3]]))
+    }
+    expect_identical(names(attributes(copy)), "env")
+    expect_identical(isS4(copy), s4 != 0)
+    expect_identical(attributes(inner), list(note = "a"))
+    expect_identical(out[c(1, 3)], list(1, 3))
+  }
 
   # structure(list(1, 3), original = <the list without the attribute>)
   bytes <- c(
