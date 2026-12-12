@@ -1,0 +1,68 @@
+on:
+  push:
+    tags: ['rws-sys-v*']
+
+name: Publish rws-sys
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      publish: ${{ steps.version.outputs.publish }}
+
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Check the tag against Cargo.toml and crates.io
+        id: version
+        shell: bash
+        run: |
+          version=$(cargo metadata --no-deps --format-version 1 |
+            jq -er '.packages[] | select(.name == "rws-sys") | .version')
+          if [[ "$GITHUB_REF_NAME" != "rws-sys-v$version" ]]; then
+            echo "Expected tag rws-sys-v$version" >&2
+            exit 1
+          fi
+
+          # The first release is published by hand and tagged afterwards.
+          status=$(curl -sS -o /dev/null -w '%{http_code}' \
+            -A "rws-sys release ($GITHUB_SERVER_URL/$GITHUB_REPOSITORY)" \
+            "https://crates.io/api/v1/crates/rws-sys/$version")
+          case "$status" in
+            200) echo "rws-sys $version is already published." ;;
+            404) echo "publish=true" >> "$GITHUB_OUTPUT" ;;
+            *) echo "crates.io returned HTTP $status" >&2; exit 1 ;;
+          esac
+
+      - uses: r-lib/actions/setup-r@f9a764fea8d5c63df6ef9a5c7795bf7deb5d7e05 # v2.14.0
+        if: steps.version.outputs.publish == 'true'
+
+      - name: Test and verify the package
+        if: steps.version.outputs.publish == 'true'
+        run: tools/publish-rws-sys.sh --dry-run
+
+  publish:
+    needs: check
+    if: needs.check.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    environment: crates-io
+    permissions:
+      contents: read
+      id-token: write
+
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+        id: auth
+
+      - run: cargo publish --package rws-sys --registry crates-io
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
