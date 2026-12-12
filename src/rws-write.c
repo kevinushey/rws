@@ -1064,6 +1064,16 @@ static bool write_item(rws_writer* w, SEXP x, bool force_shared)
 
   uint8_t kind = classify(x);
 
+  /* R's serialization writes an ALTREP vector with its attributes, and
+     what those lead to as it writes anything: the environment being saved
+     by its name, if it has one, so that a function in an attribute would
+     refer to the environment of that name wherever it is loaded. Such a
+     vector is written as the elements it stands for, with attributes that
+     this writer writes; see write_code() for the same in compiled code. */
+  bool altrep = kind == RWS_NATIVE && ALTREP(x);
+  if (altrep && w->root_env != NULL && is_named_by_r(w->root_env) && refers_to_root(w, x))
+    kind = vector_kind(TYPEOF(x));
+
   /* R writes a wrapper that knows nothing about the vector inside it, if
      that is not ALTREP too, as a vector with the wrapper's attributes. The
      attributes of the vector inside, which can be large and are out of
