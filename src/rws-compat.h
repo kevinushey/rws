@@ -67,6 +67,20 @@ static inline bool rws_maybe_shared(SEXP x)
 #endif
 }
 
+/*
+ * Record that 'x' has gained a reference. R 4.0 and later count references
+ * themselves. Before that, whoever shares an object has to say so, or R
+ * modifies it in place under its other owners.
+ */
+static inline void rws_mark_shared(SEXP x)
+{
+#if RWS_HAVE_R_4_0
+  (void) x;
+#else
+  MARK_NOT_MUTABLE(x);
+#endif
+}
+
 /* A new hashed environment with room for 'size' bindings. */
 static inline SEXP rws_new_env(SEXP parent, int size)
 {

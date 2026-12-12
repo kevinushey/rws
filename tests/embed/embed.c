@@ -31,7 +31,7 @@ static SEXP evaluate(const char* code, SEXP env)
 
 static SEXP new_workspace(void)
 {
-  return R_NewEnv(R_GlobalEnv, TRUE, 29);
+  return evaluate("new.env(parent = globalenv())", R_BaseEnv);
 }
 
 int main(void)

@@ -38,7 +38,10 @@ static SEXP read_ref(rws_reader* r)
   if (id >= (uint64_t) r->n_objects)
     rws_corrupt("reference to an unknown object");
 
-  return VECTOR_ELT(r->objects, (R_xlen_t) id);
+  SEXP x = VECTOR_ELT(r->objects, (R_xlen_t) id);
+  rws_mark_shared(x);
+
+  return x;
 }
 
 /* Whether a child already defined the object being read; see write_postorder_marker(). */

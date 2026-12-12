@@ -78,6 +78,29 @@ test_that("an active binding replaces one that is already there", {
   }
 })
 
+test_that("changing a loaded object leaves the objects it is shared with alone", {
+  workspace <- new.env(parent = globalenv())
+  workspace$x <- c(1, 2, 3)
+  workspace$y <- workspace$x
+  workspace$l <- list(workspace$x, c(4, 5, 6))
+  workspace$l[[3]] <- workspace$l[[2]]
+
+  file <- tempfile(fileext = ".rws")
+  on.exit(unlink(file))
+  rws_save(file, workspace)
+
+  # The changes come before anything looks at the bindings, because looking
+  # is enough for R 3.6 to treat a value as shared from then on.
+  target <- new.env(parent = globalenv())
+  rws_load(file, target)
+  evalq(y[1] <- 0, target)
+  evalq(l[[2]][1] <- 0, target)
+
+  expect_identical(target$y, c(0, 2, 3))
+  expect_identical(target$x, c(1, 2, 3))
+  expect_identical(target$l, list(c(1, 2, 3), c(0, 5, 6), c(4, 5, 6)))
+})
+
 test_that("saving replaces a file and leaves nothing else behind", {
   dir <- tempfile()
   dir.create(dir)
