@@ -33,6 +33,9 @@ jobs:
         with:
           extra-packages: any::pkgdown, local::.
           needs: website
+          # A cache from the package tests can include igraph and terra
+          # without the system libraries downlit needs to load them.
+          cache-version: pkgdown-1
 
       - name: Build the website
         run: pkgdown::build_site_github_pages()
