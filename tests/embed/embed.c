@@ -36,7 +36,8 @@ static SEXP new_workspace(void)
 
 int main(void)
 {
-  char* args[] = { "rws-embed", "--vanilla", "--quiet", "--no-echo" };
+  /* "-s" rather than "--no-echo", which R 3.6 does not know */
+  char* args[] = { "rws-embed", "--vanilla", "--quiet", "-s" };
   Rf_initEmbeddedR(sizeof(args) / sizeof(args[0]), args);
 
   SEXP saved = PROTECT(new_workspace());
