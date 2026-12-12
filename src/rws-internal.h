@@ -390,6 +390,10 @@ typedef struct rws_writer {
   char* path;
   char* temp_path;
 
+  /* What 'file' gathers its writes in, or NULL if it writes each as it
+     comes; see rws_writer_open_file(). */
+  char* file_buffer;
+
   /* Set by rws_writer_start_blocks(): the buffer is then cut into blocks
      rather than written out, or grown, as it is. */
   bool blocks;
@@ -429,7 +433,7 @@ typedef struct rws_writer {
   SEXP root_env;    /* written as RWS_ROOT_ENV; NULL when writing an object */
 } rws_writer;
 
-void rws_writer_open_file(rws_writer* w, const char* path);
+void rws_writer_open_file(rws_writer* w, const char* path, bool compress);
 void rws_writer_open_memory(rws_writer* w);
 
 /* Write what follows as blocks. What has been written so far, the header, is not part of one. */

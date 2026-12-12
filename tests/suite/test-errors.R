@@ -15,6 +15,29 @@ test_that("files that cannot be opened are reported", {
   expect_error(rws_write(1, missing), "cannot open")
 })
 
+test_that("a write that fails leaves the file that was there, and no other", {
+  # a device that has no room: every write to it fails
+  skip_if_not(file.exists("/dev/full"), "there is no /dev/full")
+
+  dir <- tempfile()
+  dir.create(dir)
+  on.exit(unlink(dir, recursive = TRUE))
+  file <- file.path(dir, "object.rws")
+  rws_write("before", file)
+
+  # A writer writes to a file of this name, and moves it to 'file' once it
+  # is closed. With compression the file gathers what it is given, so that
+  # nothing this small is written, and nothing fails, until it is closed.
+  temp <- sprintf("%s.%d.tmp", file, Sys.getpid())
+
+  for (compress in c(FALSE, TRUE)) {
+    file.symlink("/dev/full", temp)
+    expect_error(rws_write(runif(100), file, compress = compress), "cannot write")
+    expect_identical(list.files(dir, all.files = TRUE, no.. = TRUE), "object.rws")
+    expect_identical(rws_read(file), "before")
+  }
+})
+
 test_that("a workspace and an object are not confused", {
   file <- tempfile(fileext = ".rws")
   on.exit(unlink(file))

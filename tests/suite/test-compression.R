@@ -620,6 +620,31 @@ test_that("a compressed object round-trips through a file", {
   expect_identical(readBin(file, "raw", file.size(file)), rws_serialize(x, compress = TRUE))
 })
 
+test_that("a compressed data frame of many short columns round-trips through a file", {
+  # A block of a few bytes and then a block for the column, some hundreds
+  # of times over: far more than the file gathers before it writes.
+  x <- as.data.frame(matrix(runif(600 * 512), nrow = 512))
+
+  file <- tempfile(fileext = ".rws")
+  on.exit(unlink(file))
+  rws_write(x, file, compress = TRUE)
+  expect_gt(file.size(file), 4 * 2^18)
+
+  # Ahead of the comparison below: identical() fetches the row names, which
+  # then look shared to a writer, and are written with an id from there on.
+  expect_true(identical(readBin(file, "raw", file.size(file)), rws_serialize(x, compress = TRUE)))
+  expect_identical(rws_read(file), x)
+
+  # and as the workspace it would be saved in
+  workspace <- new.env(parent = emptyenv())
+  workspace$x <- x
+  rws_save(file, workspace, compress = TRUE)
+
+  target <- new.env(parent = emptyenv())
+  rws_load(file, target)
+  expect_identical(target$x, x)
+})
+
 test_that("a long compressed write or read can be stopped", {
   # vectors that are each well short of what goes by between two looks
   # for an interrupt
