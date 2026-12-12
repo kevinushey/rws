@@ -132,3 +132,35 @@ test_that("other ALTREP vectors round-trip", {
   x <- 1:1000
   expect_roundtrip(list(x, x, structure(x, note = "a")))
 })
+
+test_that("environments that exist only while an ALTREP vector is written are told apart", {
+  x <- lapply(1:50, fresh_state)
+  expect_identical(unlist(unserialize(serialize(x, NULL))), 1:50)
+
+  expect_identical(unlist(rws_unserialize(serialize_collecting(x))), 1:50)
+})
+
+test_that("a writer lets go of what it held once it is done, or has failed", {
+  dir <- tempfile()
+  dir.create(dir)
+  on.exit(unlink(dir, recursive = TRUE))
+
+  finalized <- character()
+  for (case in c("written", "failed")) {
+    # R's serialization hands the environment in the code back to the
+    # writer, which holds it from then on: see write_native()
+    env <- new.env(parent = emptyenv())
+    env$case <- case
+    reg.finalizer(env, function(e) finalized <<- c(finalized, e$case))
+    code <- compiler::compile(as.call(list(as.name("identity"), env)))
+
+    if (case == "written")
+      rws_serialize(code)
+    else
+      expect_error(rws_write(code, dir), "cannot move")
+  }
+
+  rm(env, code)
+  gc()
+  expect_setequal(finalized, c("written", "failed"))
+})
