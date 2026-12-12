@@ -286,7 +286,7 @@ before it would become more than five-eighths full. The spare slots keep
 these searches short. Once the table outgrows the processor cache,
 waiting for the first slot can cost more than the search.
 
-On compilers that support prefetching, `write_character()` asks for the
+On compilers that support prefetching, `write_strings()` asks for the
 string and its likely table slot eight elements ahead. The processor can
 fetch them while the writer handles the intervening strings. For lists,
 the writer prefetches a table slot only when the previous element needed
@@ -344,6 +344,28 @@ The header can store exact bits for up to three distinct exceptions,
 such as negative zero or a particular NaN. If the codes need more than
 32 bits or a fourth exception turns up, the writer abandons packing for
 that block.
+
+### Giving each character column its own indices
+
+Suppose a column contains just four airport codes. If thousands of other
+strings came first, the ID of each airport could take several bytes.
+With compression, rws can write the four labels through the usual string
+table, then give each row a local index from 0 to 3. Those indices fit
+in two bits apiece, wherever the column appears. The order of the
+columns stays the same.
+
+For character vectors of at least 4,096 elements, the writer first looks
+for long runs or short cycles in two samples. Ordinary references
+already compress well in those cases. Otherwise it collects labels in
+order of first use, counting `NA` as a label. It switches back to
+ordinary references if there are more than 4,096 labels or fewer than 16
+elements per label on average.
+
+When the dictionary fits, a second pass writes the indices one block at
+a time, using the same compression as for integers. This extra pass can
+cost time on save. The reader looks up each index directly in the
+dictionary. A flag in the file header tells older readers to stop before
+restoring any bindings if the file uses a dictionary.
 
 ### Shuffling bytes
 
