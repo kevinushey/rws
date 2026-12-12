@@ -373,6 +373,93 @@ test_that("a forced promise shares its value", {
   expect_true(same_object(out$f(), out$x))
 })
 
+test_that("a promise that two environments hold is still one promise", {
+  # whichever of the two is asked first
+  for (first in 1:2) {
+    scope <- new.env(parent = baseenv())
+    scope$n <- 0
+    delayedAssign(
+      "x",
+      {
+        n <- n + 1
+        n
+      },
+      eval.env = scope,
+      assign.env = scope
+    )
+    pair <- list(scope, attached_copy(scope))
+    lockBinding("x", pair[[2]])
+
+    out <- roundtrip(pair)
+    expect_identical(out[[1]]$n, 0)
+    expect_identical(out[[first]]$x, 1)
+    expect_identical(out[[3 - first]]$x, 1)
+    expect_identical(out[[1]]$n, 1)
+
+    expect_false(bindingIsLocked("x", out[[1]]))
+    expect_true(bindingIsLocked("x", out[[2]]))
+
+    # what was written is as it was
+    expect_identical(scope$n, 0)
+  }
+
+  # one that has its value
+  scope <- new.env(parent = baseenv())
+  scope$n <- 0
+  delayedAssign(
+    "x",
+    {
+      n <- n + 1
+      c(1, 2, 3)
+    },
+    eval.env = scope,
+    assign.env = scope
+  )
+  pair <- list(scope, attached_copy(scope))
+  force(scope$x)
+
+  out <- roundtrip(pair)
+  expect_identical(out[[2]]$x, c(1, 2, 3))
+  expect_true(same_object(out[[1]]$x, out[[2]]$x))
+  expect_identical(out[[1]]$n, 1)
+})
+
+test_that("a promise of the environment that is saved is one promise where it is loaded", {
+  workspace <- new.env(parent = globalenv())
+  workspace$n <- 0
+  delayedAssign(
+    "x",
+    {
+      n <- n + 1
+      n
+    },
+    eval.env = workspace,
+    assign.env = workspace
+  )
+  workspace$copy <- attached_copy(workspace)
+
+  file <- tempfile(fileext = ".rws")
+  on.exit(unlink(file))
+  rws_save(file, workspace)
+
+  target <- new.env(parent = globalenv())
+  expect_identical(rws_load(file, target), c("copy", "n", "x"))
+  expect_identical(target$copy$x, 1)
+  expect_identical(target$x, 1)
+  expect_identical(target$n, 1)
+  expect_identical(workspace$n, 0)
+})
+
+test_that("an argument that was not given is still missing when its promise is held twice", {
+  frame <- global_fn(function(x = 1) environment())()
+  pair <- list(frame, attached_copy(frame))
+
+  out <- roundtrip(pair)
+  expect_true(eval(quote(missing(x)), out[[1]]))
+  expect_identical(out[[1]]$x, 1)
+  expect_identical(out[[2]]$x, 1)
+})
+
 test_that("copies of a closure share their formals and body", {
   f <- global_fn(function(x, y = 1) {
     x + y

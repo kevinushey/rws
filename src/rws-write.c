@@ -371,9 +371,10 @@ static void write_pairlist(rws_writer* w, SEXP x, uint8_t tag)
 /* ---- promises ---- */
 
 /*
- * A promise that is not the binding of a variable: the code of another
- * promise, or an argument in a '...' list. One that is such a binding is
- * written with it; see write_bindings().
+ * A promise that is an object in what is written: the code of another
+ * promise, an argument in a '...' list, or what a variable is bound to
+ * when something else may hold the promise as well. Any other binding to
+ * a promise is written without one; see write_bindings().
  */
 static void write_promise(rws_writer* w, SEXP x, uint8_t tag)
 {
@@ -451,6 +452,29 @@ static bool write_special_env(rws_writer* w, SEXP env)
   return true;
 }
 
+/*
+ * The promise of a binding that is to be written as an object, which is how
+ * it stays one promise for everything that holds it: two environments that
+ * hold a promise without its value would otherwise each evaluate it. A
+ * reader takes it for the value of an ordinary binding, and binds it.
+ *
+ * Such a binding has nowhere to keep what rws_binding_missing() returns,
+ * so the promise of an argument that was not given is not written this way.
+ */
+static SEXP promise_to_share(SEXP sym, SEXP env, const rws_binding* binding)
+{
+  if (binding->type != RWS_BINDING_DELAYED && binding->type != RWS_BINDING_FORCED)
+    return NULL;
+  if (binding->missing != 0)
+    return NULL;
+
+  SEXP promise = rws_binding_promise(sym, env);
+  if (promise == NULL || !rws_maybe_shared(promise))
+    return NULL;
+
+  return promise;
+}
+
 /* Write the bindings of 'env' that 'names' lists, last to first if 'reverse'. */
 static void write_bindings(rws_writer* w, SEXP env, SEXP names, bool reverse)
 {
@@ -464,6 +488,12 @@ static void write_bindings(rws_writer* w, SEXP env, SEXP names, bool reverse)
     rws_get_binding(sym, env, &binding);
     if (binding.type == RWS_BINDING_UNBOUND)
       Rf_error("rws: no binding for '%s'", CHAR(PRINTNAME(sym)));
+
+    SEXP promise = promise_to_share(sym, env, &binding);
+    if (promise != NULL) {
+      binding.type = RWS_BINDING_VALUE;
+      binding.value = promise;
+    }
 
     uint8_t flags = (uint8_t) binding.type;
     if (R_BindingIsLocked(sym, env))
