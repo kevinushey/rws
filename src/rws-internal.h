@@ -241,14 +241,24 @@ enum {
  */
 #define RWS_MAX_EXPANSION (RWS_BLOCK_SIZE / 4)
 
+/*
+ * RWS_PREFETCH() starts bringing in memory that is read a few steps from
+ * now, and RWS_PREFETCH_L2() does the same without putting it in the
+ * first-level cache, for what is read later than that. Neither reads the
+ * memory, so any address will do.
+ */
 #if defined(__GNUC__) || defined(__clang__)
 # define RWS_NORETURN __attribute__((noreturn))
 # define RWS_NOINLINE __attribute__((noinline))
 # define RWS_UNLIKELY(x) __builtin_expect(!!(x), 0)
+# define RWS_PREFETCH(p) __builtin_prefetch(p)
+# define RWS_PREFETCH_L2(p) __builtin_prefetch((p), 0, 2)
 #else
 # define RWS_NORETURN
 # define RWS_NOINLINE
 # define RWS_UNLIKELY(x) (x)
+# define RWS_PREFETCH(p) ((void) (p))
+# define RWS_PREFETCH_L2(p) ((void) (p))
 #endif
 
 /* ---- pointer table ---- */
@@ -265,6 +275,33 @@ typedef struct rws_table {
   size_t count;
   int shift;
 } rws_table;
+
+/* The index of the slot that a lookup of 'key' looks at first. */
+static inline size_t rws_table_index(const rws_table* table, SEXP key)
+{
+  /* Fibonacci hashing: the high bits of the product depend on every bit of
+     the address, including the low ones that alignment leaves constant. */
+  return (size_t) (((uint64_t) (uintptr_t) key * UINT64_C(0x9E3779B97F4A7C15)) >> table->shift);
+}
+
+/*
+ * Where a lookup of 'key' starts, or NULL in a table that has no slots
+ * yet. This is for prefetching: once a table has outgrown the cache, a
+ * lookup mostly waits for that slot, and asking for it a few lookups ahead
+ * lets the waits overlap. A table that grows in between has the key in
+ * another slot, and all that is lost is the prefetch.
+ *
+ * The prefetch itself is left to the caller. gcc 14 takes a function that
+ * does nothing but prefetch to have no effect, and drops the calls of it
+ * that it does not inline, without a word.
+ */
+static inline const rws_slot* rws_table_first_slot(const rws_table* table, SEXP key)
+{
+  if (table->capacity == 0)
+    return NULL;
+
+  return &table->slots[rws_table_index(table, key)];
+}
 
 void rws_table_free(rws_table* table);
 bool rws_table_get(const rws_table* table, SEXP key, uint32_t* value);
@@ -451,6 +488,7 @@ typedef struct rws_reader {
   SEXP tables;
   SEXP objects;
   SEXP strings;
+  const SEXP* string_ptr; /* the elements of 'strings'; see rws_reader_set_strings() */
   SEXP roots;       /* the objects that are being read; see keep() */
   R_xlen_t n_objects;
   R_xlen_t n_strings;
@@ -475,6 +513,18 @@ typedef struct rws_reader {
 
 void rws_reader_open_file(rws_reader* r, const char* path);
 void rws_reader_open_memory(rws_reader* r, const void* data, size_t size);
+
+/*
+ * Make 'strings' the table of strings. A string that was read before is
+ * fetched through 'string_ptr', which spares a call into R for each one,
+ * so this is the only place that may replace the table.
+ */
+static inline void rws_reader_set_strings(rws_reader* r, SEXP strings)
+{
+  SET_VECTOR_ELT(r->tables, 1, strings);
+  r->strings = strings;
+  r->string_ptr = STRING_PTR_RO(strings);
+}
 
 /* Read what follows the header, which has just been read, as blocks. */
 void rws_reader_start_blocks(rws_reader* r);

@@ -4,17 +4,10 @@
 
 #define RWS_TABLE_INITIAL_BITS 10
 
-static inline size_t table_index(const rws_table* table, SEXP key)
-{
-  /* Fibonacci hashing: the high bits of the product depend on every bit of
-     the address, including the low ones that alignment leaves constant. */
-  return (size_t) (((uint64_t) (uintptr_t) key * UINT64_C(0x9E3779B97F4A7C15)) >> table->shift);
-}
-
 static rws_slot* table_find(const rws_table* table, SEXP key)
 {
   size_t mask = table->capacity - 1;
-  size_t index = table_index(table, key);
+  size_t index = rws_table_index(table, key);
 
   for (;;) {
     rws_slot* slot = &table->slots[index];

@@ -222,7 +222,7 @@ static SEXP read_string(rws_reader* r)
     if (id >= (uint64_t) r->n_strings)
       rws_corrupt("reference to an unknown string");
 
-    return STRING_ELT(r->strings, (R_xlen_t) id);
+    return r->string_ptr[id];
   }
 
   value = (value >> 1) - 1;
@@ -261,8 +261,7 @@ static SEXP read_string(rws_reader* r)
     for (R_xlen_t i = 0; i < capacity; i++)
       SET_STRING_ELT(strings, i, STRING_ELT(r->strings, i));
 
-    SET_VECTOR_ELT(r->tables, 1, strings);
-    r->strings = strings;
+    rws_reader_set_strings(r, strings);
     UNPROTECT(1);
   }
 
