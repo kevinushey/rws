@@ -90,7 +90,7 @@ static SEXP read_body(void* data)
   else
     rws_reader_open_memory(r, call->data, call->size);
 
-  r->tables = PROTECT(Rf_allocVector(VECSXP, 4));
+  r->tables = PROTECT(Rf_allocVector(VECSXP, 3));
   SET_VECTOR_ELT(r->tables, 0, r->objects = Rf_allocVector(VECSXP, 64));
   rws_reader_set_strings(r, Rf_allocVector(STRSXP, 64));
   SET_VECTOR_ELT(r->tables, 2, r->roots = Rf_allocVector(VECSXP, 64));

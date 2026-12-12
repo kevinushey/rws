@@ -160,8 +160,9 @@ test_that("a wrapper reached from inside the list it wraps round-trips", {
   e$w <- w
 
   # The same with an element that is itself a wrapper, which nothing
-  # but the list refers to, and whose attributes lead to the wrapper
-  # around the list.
+  # but the list refers to, and which has its id while the list is
+  # gone through a second time under it. A wrapper that shares its data
+  # is looked up whatever its references, so it is found by that id.
   e2 <- new.env(parent = emptyenv())
   x <- runif(100)
   l2 <- lapply(1:100, function(i) if (i == 1L) structure(x, env = e2) else runif(10))
@@ -175,43 +176,51 @@ test_that("a wrapper reached from inside the list it wraps round-trips", {
   expect_identical(as.numeric(out2[[1]]), x)
   expect_identical(unclass(inner2)[2:100], l2[2:100])
 
-  # The list is not all there when the wrapper is read, which is around
-  # it all the same where R has wrappers for lists. That is checked first:
-  # looking at the elements of a wrapper can make it copy them.
+  # the list is not all there when the wrapper is read, which gets a
+  # list of its own
   out <- roundtrip(l)
   inner <- out[[1]]$w
-  if (is_altrep(w))
-    expect_true(same_object(altrep_data1(inner), out))
   expect_true(same_object(inner[[1]], out[[1]]))
   expect_identical(attributes(inner), list(note = "a"))
   expect_identical(unclass(inner)[2:100], l[2:100])
   expect_identical(out[2:100], l[2:100])
 })
 
-test_that("a list and its wrapper, one inside the other, share their elements", {
+# Where a list or its wrapper is reached from inside the other, both are
+# gone through, and an element that nothing else refers to is written
+# twice: see write_item(). The two that are read have equal elements, which
+# they share only where an element has an identity or other references.
+
+test_that("a list and its wrapper, one inside the other, round-trip", {
+  shared <- runif(10)
+  element <- function(i, at) {
+    if (i == at)
+      e
+    else if (i == 50L)
+      shared
+    else
+      runif(10)
+  }
+
   # elements that nothing but the list refers to, written before the
   # environment that leads to the wrapper
   e <- new.env(parent = emptyenv())
-  l <- lapply(1:100, function(i) if (i == 100L) e else runif(10))
+  l <- lapply(1:100, element, at = 100L)
   w <- l
   attr(w, "note") <- "a"
   e$w <- w
 
-  bytes <- rws_serialize(l)
-  out <- rws_unserialize(bytes)
+  out <- roundtrip(l)
   inner <- out[[100]]$w
-  for (i in 1:99)
-    expect_true(same_object(inner[[i]], out[[i]]))
   expect_true(same_object(inner[[100]], out[[100]]))
+  expect_true(same_object(inner[[50]], out[[50]]))
   expect_identical(attributes(inner), list(note = "a"))
   expect_identical(out[1:99], l[1:99])
-
-  # and each element is written once
-  expect_lt(length(bytes), 2 * 99 * 80)
+  expect_identical(unclass(inner)[1:99], l[1:99])
 
   # the wrapper outside, and the list reached before its other elements
   e <- new.env(parent = emptyenv())
-  l <- lapply(1:100, function(i) if (i == 1L) e else runif(10))
+  l <- lapply(1:100, element, at = 1L)
   w <- l
   attr(w, "note") <- "a"
   e$l <- l
@@ -219,17 +228,15 @@ test_that("a list and its wrapper, one inside the other, share their elements", 
 
   out <- roundtrip(w)
   inner <- out[[1]]$l
-  for (i in 2:100)
-    expect_true(same_object(inner[[i]], out[[i]]))
+  expect_true(same_object(inner[[1]], out[[1]]))
+  expect_true(same_object(inner[[50]], out[[50]]))
+  expect_identical(attributes(out), list(note = "a"))
   expect_null(attributes(inner))
   expect_identical(inner[2:100], e$l[2:100])
+  expect_identical(unclass(out)[2:100], e$l[2:100])
 })
 
-test_that("a wrapper with one reference shares its elements with the list inside it", {
-  # Nothing says that the two share their elements but the list inside
-  # the wrapper, which has a second reference: the elements have one each,
-  # and so has the wrapper.
-
+test_that("a wrapper with one reference and the list inside it round-trip", {
   # the wrapper outside, and the list reached from one of its elements
   e <- new.env(parent = emptyenv())
   l <- lapply(1:100, function(i) if (i == 50L) e else runif(10))
@@ -240,14 +247,13 @@ test_that("a wrapper with one reference shares its elements with the list inside
   top <- list(w)
   rm(w)
 
-  bytes <- rws_serialize(top)
-  out <- rws_unserialize(bytes)[[1]]
+  out <- roundtrip(top)[[1]]
   inner <- out[[50]]$l
-  for (i in c(1:49, 51:100))
-    expect_true(same_object(inner[[i]], out[[i]]))
+  expect_true(same_object(inner[[50]], out[[50]]))
   expect_identical(attributes(out), list(note = "a"))
+  expect_null(attributes(inner))
   expect_identical(inner[-50], e$l[-50])
-  expect_lt(length(bytes), 2 * 99 * 80)
+  expect_identical(unclass(out)[-50], e$l[-50])
 
   # the list outside, and the wrapper reached from one of its elements
   e <- new.env(parent = emptyenv())
@@ -257,145 +263,12 @@ test_that("a wrapper with one reference shares its elements with the list inside
   e$w <- w
   rm(w)
 
-  bytes <- rws_serialize(l)
-  out <- rws_unserialize(bytes)
+  out <- roundtrip(l)
   inner <- out[[50]]$w
-  for (i in c(1:49, 51:100))
-    expect_true(same_object(inner[[i]], out[[i]]))
+  expect_true(same_object(inner[[50]], out[[50]]))
   expect_identical(attributes(inner), list(note = "a"))
   expect_identical(out[-50], l[-50])
-  expect_lt(length(bytes), 2 * 99 * 80)
-})
-
-test_that("a list that an attribute of its wrapper leads to shares its elements", {
-  l <- lapply(1:100, function(i) runif(10))
-  w <- l
-  attr(w, "original") <- l
-  skip_if_not(is_altrep(w) && same_object(altrep_data1(w), l))
-
-  bytes <- rws_serialize(w)
-  out <- rws_unserialize(bytes)
-  inner <- attr(out, "original")
-
-  # sharing the data would make the attribute a wrapper around the list
-  # that has it, and .Internal(inspect()) would not return from the loop
-  looped <- is_altrep(inner) && same_object(altrep_data1(inner), out)
-  expect_false(looped)
-  if (!looped)
-    expect_lt(length(utils::capture.output(.Internal(inspect(out)))), 50)
-
-  for (i in 1:100)
-    expect_true(same_object(inner[[i]], out[[i]]))
-  expect_null(attributes(inner))
-  expect_identical(inner, l)
-  expect_identical(unclass(out)[1:100], l)
-
-  # and each element is written once
-  expect_lt(length(bytes), 2 * 100 * 80)
-
-  # the same for a second wrapper around the list
-  w2 <- l
-  attr(w2, "note") <- "b"
-  w1 <- l
-  attr(w1, "other") <- w2
-  skip_if_not(same_object(altrep_data1(w1), l) && same_object(altrep_data1(w2), l))
-
-  bytes <- rws_serialize(w1)
-  out <- rws_unserialize(bytes)
-  inner <- attr(out, "other")
-  expect_false(is_altrep(inner) && same_object(altrep_data1(inner), out))
-  for (i in 1:100)
-    expect_true(same_object(inner[[i]], out[[i]]))
-  expect_identical(attributes(inner), list(note = "b"))
-  expect_lt(length(bytes), 2 * 100 * 80)
-})
-
-test_that("a list reached from an element and an attribute of its wrapper makes no loop", {
-  e <- new.env(parent = emptyenv())
-  l <- lapply(1:100, function(i) if (i == 50L) e else runif(10))
-  e$l <- l
-  w <- l
-  attr(w, "original") <- l
-  rm(l)
-  skip_if_not(is_altrep(w) && same_object(altrep_data1(w), e$l))
-
-  bytes <- rws_serialize(w)
-  out <- rws_unserialize(bytes)
-  inner <- attr(out, "original")
-
-  # The element leads to the list first, and the attribute to the same
-  # list. As a wrapper around what was read, it would be a wrapper around
-  # the list that it is an attribute of.
-  looped <- is_altrep(inner) && same_object(altrep_data1(inner), out)
-  expect_false(looped)
-  if (!looped)
-    expect_lt(length(utils::capture.output(.Internal(inspect(out)))), 50)
-
-  expect_true(same_object(out[[50]]$l, inner))
-  for (i in 1:100)
-    expect_true(same_object(inner[[i]], out[[i]]))
-  expect_null(attributes(inner))
-  expect_identical(inner[-50], e$l[-50])
-  expect_identical(unclass(out)[c(1:49, 51:100)], e$l[-50])
-  expect_lt(length(bytes), 2 * 99 * 80)
-})
-
-test_that("wrappers around a list under an attribute of another share one copy", {
-  l <- lapply(1:100, function(i) runif(10))
-  others <- lapply(c("b", "c", "d"), function(note) {
-    w <- l
-    attr(w, "note") <- note
-    w
-  })
-  w1 <- l
-  attr(w1, "others") <- others
-  skip_if_not(is_altrep(w1) && same_object(altrep_data1(w1), l))
-  for (w in others)
-    skip_if_not(is_altrep(w) && same_object(altrep_data1(w), l))
-
-  bytes <- rws_serialize(w1)
-  out <- rws_unserialize(bytes)
-  inner <- attr(out, "others")
-
-  # the first is a copy, which makes no loop with the list that has it as
-  # an attribute, and the others are wrappers around the first
-  expect_false(is_altrep(inner[[1]]) && same_object(altrep_data1(inner[[1]]), out))
-  expect_true(same_object(altrep_data1(inner[[2]]), inner[[1]]))
-  expect_true(same_object(altrep_data1(inner[[3]]), inner[[1]]))
-
-  for (w in inner) {
-    expect_true(same_object(w[[1]], out[[1]]))
-    expect_true(same_object(w[[100]], out[[100]]))
-  }
-  expect_identical(lapply(inner, attributes), list(list(note = "b"), list(note = "c"), list(note = "d")))
-  expect_identical(lapply(inner, unclass), lapply(others, unclass))
-  expect_lt(length(bytes), 2 * 100 * 80)
-})
-
-test_that("two wrappers around a list, one inside the other, share their elements", {
-  e <- new.env(parent = emptyenv())
-  l <- lapply(1:100, function(i) if (i == 50L) e else runif(10))
-  w1 <- l
-  attr(w1, "note") <- "a"
-  w2 <- l
-  attr(w2, "note") <- "b"
-  e$w2 <- w2
-  rm(w2)
-  skip_if_not(is_altrep(w1) && same_object(altrep_data1(w1), l) && same_object(altrep_data1(e$w2), l))
-
-  bytes <- rws_serialize(w1)
-  out <- rws_unserialize(bytes)
-  inner <- out[[50]]$w2
-
-  # a list of its own, as is the list itself when it is reached there: an
-  # attribute of the first wrapper could lead to it yet
-  expect_false(is_altrep(inner) && same_object(altrep_data1(inner), out))
-  for (i in c(1:49, 51:100))
-    expect_true(same_object(inner[[i]], out[[i]]))
-  expect_identical(attributes(out), list(note = "a"))
-  expect_identical(attributes(inner), list(note = "b"))
   expect_identical(unclass(inner)[-50], l[-50])
-  expect_lt(length(bytes), 2 * 99 * 80)
 })
 
 test_that("the elements of a list with two references are given no ids", {
@@ -414,158 +287,26 @@ test_that("the elements of a list with two references are given no ids", {
   ))
 })
 
-test_that("a list is shared before it is all read, with any version of R", {
-  # What a writer makes of these needs wrappers for lists, which R has had
-  # since R 4.4. A reader without them copies the list, and has to give
-  # the copy the elements that were still to come.
-  header <- c(
-    as.raw(c(0x89, 0x52, 0x57, 0x53, 0x0d, 0x0a, 0x1a, 0x0a)), # magic
-    as.raw(c(0x4f, 0x01, 0x00, 0x00, 0x00)),                   # an object, format 1
-    as.raw(c(0x02, 0x05)), charToRaw("UTF-8")                  # strings are in UTF-8
-  )
-  real <- function(x) {
-    c(as.raw(c(0x0d, 0x01)), writeBin(x, raw(), endian = "little"))
+test_that("a cycle leads back to an object that looks unshared", {
+  # Without counts of references, everything may be shared.
+  skip_if(getRversion() < "4.0.0")
+
+  # What is written is a list that only a list in an environment inside it
+  # refers to. It is handed over without a variable, as a caller from C
+  # hands over an object that it protects: with the one reference.
+  for (bindings in 1:2) {
+    e <- new.env(parent = emptyenv())
+    e$s <- list(list(e))
+
+    # with a second reference to the list that leads back, or without
+    if (bindings == 2L)
+      e$t <- e$s
+    skip_if(.Call(rws:::r_rws_maybe_shared, e$s[[1]]))
+
+    out <- rws_unserialize(.Call(rws:::r_rws_serialize, e$s[[1]], FALSE))
+    expect_true(same_object(out[[1]]$s[[1]], out))
+    expect_identical(ls(out[[1]]), ls(e))
   }
-  end <- as.raw(0x1f)
-
-  # an environment in the empty one, new, with no flags and one binding of a value
-  env <- as.raw(c(0x95, 0x05, 0x00, 0x00, 0x01, 0x00))
-  note <- c(
-    as.raw(c(0x89, 0x22)), charToRaw("note"),
-    as.raw(c(0x10, 0x01, 0x0a)), charToRaw("a"), # a character vector of 1
-    as.raw(0x00)                                 # no more attributes
-  )
-
-  # With and without the S4 bit, which a vector can only be given while
-  # nothing but the reader's own list of what it is reading refers to it.
-  for (s4 in c(0x00, 0x40)) {
-    # list(1, e, 3), where e$w is a wrapper around the list
-    bytes <- c(
-      header,
-      as.raw(c(0x91, 0x03)),                     # shared list of 3: object 0
-      real(1),
-      env, as.raw(c(0x89, 0x0a)), charToRaw("w"),
-      as.raw(c(0x3b + s4, 0x00)), note,          # the data of object 0, and attributes
-      real(3),
-      end
-    )
-
-    out <- rws_unserialize(bytes)
-    inner <- out[[2]]$w
-    if (is_altrep(inner))
-      expect_true(same_object(altrep_data1(inner), out))
-    expect_identical(length(inner), 3L)
-    expect_true(same_object(inner[[1]], out[[1]]))
-    expect_true(same_object(inner[[2]], out[[2]]))
-    expect_true(same_object(inner[[3]], out[[3]]))
-    expect_identical(attributes(inner), list(note = "a"))
-    expect_identical(isS4(inner), s4 != 0)
-    expect_identical(out[c(1, 3)], list(1, 3))
-    expect_null(attributes(out))
-
-    # changed before anything looks at the elements, because looking is
-    # enough for R 3.6 to treat a value as shared from then on
-    out <- rws_unserialize(bytes)
-    out[[1]][1] <- 0
-    out[[3]][1] <- 0
-    expect_identical(out[[2]]$w[[1]], 1)
-    expect_identical(out[[2]]$w[[3]], 3)
-
-    # list(1, e, 3), where e$l is a copy of the list, and has an attribute
-    # that leads to a wrapper around that copy: a copy of a copy where R
-    # has no wrappers for lists, made before either has the last element
-    bytes <- c(
-      header,
-      as.raw(c(0x91, 0x03)),                     # shared list of 3: object 0
-      real(1),
-      env, as.raw(c(0x89, 0x0a)), charToRaw("l"),
-      as.raw(c(0xbd + s4, 0x00)),                # a shared copy of the data of object 0: object 3
-      as.raw(c(0x89, 0x1a)), charToRaw("env"),
-      env, as.raw(c(0x89, 0x0a)), charToRaw("w"),
-      as.raw(c(0x3b, 0x03)), note,               # the data of object 3, and attributes
-      as.raw(0x00),
-      real(3),
-      end
-    )
-
-    out <- rws_unserialize(bytes)
-    copy <- out[[2]]$l
-    inner <- attr(copy, "env")$w
-    expect_false(is_altrep(copy))
-    if (is_altrep(inner))
-      expect_true(same_object(altrep_data1(inner), copy))
-    for (x in list(copy, inner)) {
-      expect_identical(length(x), 3L)
-      expect_true(same_object(x[[1]], out[[1]]))
-      expect_true(same_object(x[[2]], out[[2]]))
-      expect_true(same_object(x[[3]], out[[3]]))
-    }
-    expect_identical(names(attributes(copy)), "env")
-    expect_identical(isS4(copy), s4 != 0)
-    expect_identical(attributes(inner), list(note = "a"))
-    expect_identical(out[c(1, 3)], list(1, 3))
-
-    out <- rws_unserialize(bytes)
-    out[[1]][1] <- 0
-    out[[3]][1] <- 0
-    copy <- out[[2]]$l
-    expect_identical(list(copy[[1]], copy[[3]]), list(1, 3))
-    expect_identical(attr(copy, "env")$w[[1]], 1)
-    expect_identical(attr(copy, "env")$w[[3]], 3)
-  }
-
-  # list(1, e, list(5), 3), where e$a is a wrapper around the list, and e$b
-  # is list(2, <a copy of the list>): one vector that waits is made inside
-  # a list that is done before the outer one, and a list is read while
-  # both wait
-  bytes <- c(
-    header,
-    as.raw(c(0x91, 0x04)),                       # shared list of 4: object 0
-    real(1),
-    as.raw(c(0x95, 0x05, 0x00, 0x00, 0x02)),     # an environment as above, with two bindings
-    as.raw(c(0x00, 0x89, 0x0a)), charToRaw("a"),
-    as.raw(c(0x3b, 0x00)), note,                 # the data of object 0, and attributes
-    as.raw(c(0x00, 0x89, 0x0a)), charToRaw("b"),
-    as.raw(c(0x11, 0x02)), real(2),              # a list of 2
-    as.raw(c(0x1d, 0x00)),                       # a copy of the data of object 0
-    as.raw(c(0x11, 0x01)), real(5),              # a list of 1
-    real(3),
-    end
-  )
-
-  out <- rws_unserialize(bytes)
-  inner <- out[[2]]$a
-  copy <- out[[2]]$b[[2]]
-  if (is_altrep(inner))
-    expect_true(same_object(altrep_data1(inner), out))
-  expect_false(is_altrep(copy))
-  for (x in list(inner, copy)) {
-    expect_identical(length(x), 4L)
-    for (i in 1:4)
-      expect_true(same_object(x[[i]], out[[i]]))
-  }
-  expect_identical(out[c(1, 3, 4)], list(1, list(5), 3))
-  expect_identical(out[[2]]$b[[1]], 2)
-
-  # structure(list(1, 3), original = <the list without the attribute>)
-  bytes <- c(
-    header,
-    as.raw(c(0xb1, 0x02)),                       # shared list of 2 with attributes: object 0
-    real(1),
-    real(3),
-    as.raw(c(0x89, 0x42)), charToRaw("original"),
-    as.raw(c(0x1d, 0x00)),                       # a copy of the data of object 0
-    as.raw(0x00),
-    end
-  )
-
-  out <- rws_unserialize(bytes)
-  inner <- attr(out, "original")
-  expect_false(is_altrep(inner))
-  expect_true(same_object(inner[[1]], out[[1]]))
-  expect_true(same_object(inner[[2]], out[[2]]))
-  expect_identical(inner, list(1, 3))
-  expect_identical(names(attributes(out)), "original")
 })
 
 test_that("a forced promise shares its value", {
@@ -614,28 +355,6 @@ test_that("closures made from one template share its body", {
   out <- roundtrip(fns)
   expect_true(same_object(body(out[[1]]), body(out[[2]])))
   expect_identical(out[[2]](1), 2)
-})
-
-test_that("a cycle leads back to an object that looks unshared", {
-  # Without counts of references, everything may be shared.
-  skip_if(getRversion() < "4.0.0")
-
-  # What is written is a list that only a list in an environment inside it
-  # refers to. It is handed over without a variable, as a caller from C
-  # hands over an object that it protects: with the one reference.
-  for (bindings in 1:2) {
-    e <- new.env(parent = emptyenv())
-    e$s <- list(list(e))
-
-    # with a second reference to the list that leads back, or without
-    if (bindings == 2L)
-      e$t <- e$s
-    skip_if(.Call(rws:::r_rws_maybe_shared, e$s[[1]]))
-
-    out <- rws_unserialize(.Call(rws:::r_rws_serialize, e$s[[1]], FALSE))
-    expect_true(same_object(out[[1]]$s[[1]], out))
-    expect_identical(ls(out[[1]]), ls(e))
-  }
 })
 
 test_that("objects with identity are read once", {

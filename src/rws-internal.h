@@ -68,12 +68,7 @@
  * RWS_SAME_DATA is a vector with the contents of the object with the given
  * id, sharing its data, and attributes of its own: what was a vector and a
  * wrapper around it, in whichever order they were written; see
- * write_item(). RWS_COPY_DATA is the same with data of its own: a list
- * that was reached while a wrapper around it was being written, as that
- * object. With its data shared it would be a wrapper around the object,
- * which an attribute of the object can lead to. For either of the two, the
- * object may be a list whose elements are still being read, which the
- * vector then has once they are.
+ * write_item().
  *
  * Strings have their own id space; see write_string().
  */
@@ -159,7 +154,6 @@ enum {
   RWS_NATIVE = 26,     /* n, n hook items, marker, size, R serialization */
   RWS_SAME_DATA = 27,  /* id */
   RWS_PROMISE = 28,    /* RWS_PROMISE_*, code, then env, or value and [env] */
-  RWS_COPY_DATA = 29,  /* id */
   RWS_END = 31
 };
 
@@ -387,8 +381,6 @@ typedef struct rws_borrowed {
   size_t n;
 } rws_borrowed;
 
-struct rws_lender;
-
 typedef struct rws_writer {
   uint8_t* buffer;
   size_t size;
@@ -428,10 +420,6 @@ typedef struct rws_writer {
   /* Vectors not written yet whose data has been, as the data of a wrapper
      around them: each is mapped to the id of that wrapper. */
   rws_table data_written;
-
-  /* The wrappers that are being written as the lists inside them, the
-     innermost first; see write_list(). */
-  struct rws_lender* lenders;
 
   /* Objects that have been searched for 'root_env', each mapped to
      whether it was found; see refers_to_root(). */
@@ -507,8 +495,6 @@ void rws_native_encoding(char* name, size_t size);
 
 /* ---- reader ---- */
 
-struct rws_open_list;
-
 typedef struct rws_reader {
   const uint8_t* cur;
   const uint8_t* end;
@@ -545,14 +531,9 @@ typedef struct rws_reader {
   SEXP strings;
   const SEXP* string_ptr; /* the elements of 'strings'; see rws_reader_set_strings() */
   SEXP roots;       /* the objects that are being read; see keep() */
-  SEXP copies;      /* NULL until needed; see unfinished_list() */
   R_xlen_t n_objects;
   R_xlen_t n_strings;
   R_xlen_t n_roots;
-  R_xlen_t n_copies;
-
-  /* The lists that are being read, the innermost first; see read_list(). */
-  struct rws_open_list* open_lists;
 
   SEXP root_env;    /* RWS_ROOT_ENV resolves to this; NULL when reading an object */
 
