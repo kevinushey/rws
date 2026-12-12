@@ -13,34 +13,35 @@
 #endif
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
-#include "rws.h"
 #include "rws-compat.h"
+#include "rws.h"
 
 rws_runtime rws_r;
 
 /* ---- looking up R's entry points ---- */
 
 /*
- * A handle on the library that R itself is in, which is the one that
- * this library's own references to R were bound to. Entry points are
- * looked up there and not in the whole process, where a name as plain as
- * NAMED or LEVELS could be someone else's.
+ * A handle on the library that R itself is in, given the address of
+ * something in it. Entry points are looked up there and not in the whole
+ * process, where a name as plain as NAMED or LEVELS could be someone
+ * else's.
  */
 #ifdef _WIN32
 
-static void* r_library(void)
+static void* r_library(const void* address)
 {
   HMODULE module;
   DWORD flags = GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT;
-  if (!GetModuleHandleExA(flags, (LPCSTR) &R_NilValue, &module))
+  if (!GetModuleHandleExA(flags, (LPCSTR) address, &module))
     return NULL;
 
   return module;
 }
 
-static void* library_symbol(void* library, const char* name)
+static void* library_symbol(const char* name, void* library)
 {
   if (library == NULL)
     return NULL;
@@ -54,25 +55,32 @@ static void release_library(void* library)
   (void) library;
 }
 
+/* An entry point of the R that the process has loaded, if it has. */
+static void* process_symbol(const char* name)
+{
+  return library_symbol(name, GetModuleHandleA("R.dll"));
+}
+
 #else
 
-static void* r_library(void)
+static void* r_library(const void* address)
 {
 # ifdef RTLD_NOLOAD
   Dl_info info;
-  if (dladdr((void*) &R_NilValue, &info) != 0 && info.dli_fname != NULL)
+  if (dladdr(address, &info) != 0 && info.dli_fname != NULL)
     return dlopen(info.dli_fname, RTLD_LAZY | RTLD_NOLOAD);
 # endif
 
   return NULL;
 }
 
-static void* library_symbol(void* library, const char* name)
+static void* library_symbol(const char* name, void* library)
 {
-  /* The address of R_NilValue does not always lead to a library that can
-     be opened: a program that was not built to be relocated has a copy
-     of the variable, and that copy is what the address is of. Whatever
-     the process has loaded for all to see is searched in that case. */
+  /* An address does not always lead to a library that can be opened: a
+     program that was not built to be relocated has a copy of each of R's
+     variables that it refers to, and that copy is what the address of one
+     is. Whatever the process has loaded for all to see is searched in
+     that case. */
   return dlsym(library != NULL ? library : RTLD_DEFAULT, name);
 }
 
@@ -84,15 +92,29 @@ static void release_library(void* library)
     dlclose(library);
 }
 
+/* An entry point of the R that the process has loaded for all to see, if
+   it has. */
+static void* process_symbol(const char* name)
+{
+  return dlsym(RTLD_DEFAULT, name);
+}
+
 #endif
 
 /* Function pointers are filled in from data pointers. */
 typedef char rws_assert_pointer_sizes[sizeof(void*) == sizeof(void (*)(void)) ? 1 : -1];
 
 typedef struct lookup {
-  void* library;
-  char missing[256]; /* the names that need() did not find, separated by commas */
+  rws_lookup_fn fn;
+  void* data;
+  char missing[256]; /* the names that were needed and not found, separated by commas */
 } lookup;
+
+static void note_missing(lookup* l, const char* name)
+{
+  size_t used = strlen(l->missing);
+  snprintf(l->missing + used, sizeof(l->missing) - used, "%s%s", used > 0 ? ", " : "", name);
+}
 
 /*
  * Set the pointer to a function that 'slot' is the address of to R's
@@ -101,7 +123,7 @@ typedef struct lookup {
  */
 static bool find(lookup* l, void* slot, const char* name)
 {
-  void* address = library_symbol(l->library, name);
+  void* address = l->fn(name, l->data);
   memcpy(slot, &address, sizeof(address));
 
   return address != NULL;
@@ -110,11 +132,54 @@ static bool find(lookup* l, void* slot, const char* name)
 /* As find(), for an entry point that there is no doing without. */
 static void need(lookup* l, void* slot, const char* name)
 {
-  if (find(l, slot, name))
-    return;
+  if (!find(l, slot, name))
+    note_missing(l, name);
+}
 
-  size_t used = strlen(l->missing);
-  snprintf(l->missing + used, sizeof(l->missing) - used, "%s%s", used > 0 ? ", " : "", name);
+/* Set what 'slot' is the address of to the value of R's variable of the
+   given name, which there is no doing without. */
+static void need_value(lookup* l, void* slot, size_t size, const char* name)
+{
+  const void* address = l->fn(name, l->data);
+  if (address != NULL)
+    memcpy(slot, address, size);
+  else
+    note_missing(l, name);
+}
+
+/* ---- without R ---- */
+
+#if defined(__GNUC__) || defined(__clang__)
+# define RWS_TRAP() __builtin_trap()
+#else
+# define RWS_TRAP() abort()
+#endif
+
+/*
+ * Signal an R error from where 'rws_r' may not have R's entry point for
+ * that: from a library that is not initialized, or that the entry point
+ * was not found for. The R that the process has loaded is then asked for
+ * it. A process that has none loaded where it can be found is stopped:
+ * there is nobody to signal an error to, and no other way out of a
+ * function that returns nothing.
+ */
+static RWS_NORETURN void fail(const char* format, const char* detail)
+{
+  void (*error)(const char*, ...) = rws_r.r_Rf_error;
+  if (error == NULL) {
+    void* address = process_symbol("Rf_error");
+    memcpy(&error, &address, sizeof(address));
+  }
+
+  if (error != NULL)
+    error(format, detail);
+
+  RWS_TRAP();
+}
+
+void rws_not_initialized(void)
+{
+  fail("rws: %s", "the library has not been initialized, or initializing it failed");
 }
 
 /* ---- stand-ins ---- */
@@ -495,36 +560,80 @@ static void choose_bindings(lookup* l)
   }
 }
 
-void rws_init(void)
+/*
+ * Find everything in the running R, and return its version. Whatever was
+ * needed and not found is named in 'l', and the version is then zero if
+ * so little was found that R could not be asked for it.
+ */
+static int choose(lookup* l)
 {
-  if (rws_r.version != 0)
-    return;
+#define RWS_NEED_FUNCTION(type, name, parameters) need(l, &rws_r.r_##name, #name);
+#define RWS_NEED_VARIABLE(type, name) need_value(l, &rws_r.r_##name, sizeof(rws_r.r_##name), #name);
+  RWS_R_FUNCTIONS(RWS_NEED_FUNCTION)
+  RWS_R_VARIABLES(RWS_NEED_VARIABLE)
+#undef RWS_NEED_FUNCTION
+#undef RWS_NEED_VARIABLE
+
+  if (l->missing[0] != '\0')
+    return 0;
 
   int version = running_version();
   rws_r.counts_references = version >= RWS_R_VERSION(4, 0, 0);
 
-  lookup l;
-  l.library = r_library();
-  l.missing[0] = '\0';
+  choose_internals(l);
+  choose_references(l);
+  choose_environments(l);
+  choose_closures(l);
+  choose_attributes(l);
+  choose_bindings(l);
 
-  choose_internals(&l);
-  choose_references(&l);
-  choose_environments(&l);
-  choose_closures(&l);
-  choose_attributes(&l);
-  choose_bindings(&l);
+  return version;
+}
 
-  release_library(l.library);
+/* Signal what choose() did not find, or else take the library to be initialized. */
+static void finish(const lookup* l, int version)
+{
+  if (l->missing[0] != '\0' && version == 0)
+    fail("rws: R does not have what rws needs of it: %s", l->missing);
 
-  if (l.missing[0] != '\0') {
+  if (l->missing[0] != '\0') {
     Rf_error(
       "rws: R %d.%d.%d does not have what rws needs of it: %s",
       version >> 16,
       (version >> 8) & 0xff,
       version & 0xff,
-      l.missing
+      l->missing
     );
   }
 
   rws_r.version = version;
+}
+
+void rws_init_with(rws_lookup_fn fn, void* data)
+{
+  if (rws_r.version != 0)
+    return;
+
+  lookup l;
+  l.fn = fn;
+  l.data = data;
+  l.missing[0] = '\0';
+
+  int version = choose(&l);
+  finish(&l, version);
+}
+
+void rws_init_from(const void* address)
+{
+  if (rws_r.version != 0)
+    return;
+
+  lookup l;
+  l.fn = library_symbol;
+  l.data = r_library(address);
+  l.missing[0] = '\0';
+
+  int version = choose(&l);
+  release_library(l.data);
+  finish(&l, version);
 }
