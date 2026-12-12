@@ -594,7 +594,7 @@ test_that("serializing to memory leaves blocks that are stored as they are in th
   env <- new.env(parent = emptyenv())
   env$x <- random_integers(2048L)
   code <- compiler::compile(as.call(list(as.name("identity"), env, random_raw(2 * block))))
-  expect_false(all(written_blocks(rws_serialize(code, compress = TRUE))$compressed))
+  expect_false(all(payload_blocks(code)$compressed))
   expect_identical(borrowed_size(code, compress = TRUE), 8192)
 
   # and that includes what is made for R's serialization to write
