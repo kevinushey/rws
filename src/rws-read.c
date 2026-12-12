@@ -1104,18 +1104,6 @@ static SEXP read_item(rws_reader* r)
 
 /* ---- entry points ---- */
 
-static bool same_name(const char* a, const char* b)
-{
-  for (; *a != '\0' && *b != '\0'; a++, b++) {
-    char x = *a >= 'a' && *a <= 'z' ? (char) (*a - 'a' + 'A') : *a;
-    char y = *b >= 'a' && *b <= 'z' ? (char) (*b - 'a' + 'A') : *b;
-    if (x != y)
-      return false;
-  }
-
-  return *a == *b;
-}
-
 /* Whether native strings need converting, and what mark a converted one gets. */
 static void set_translation(rws_reader* r)
 {
@@ -1127,9 +1115,9 @@ static void set_translation(rws_reader* r)
   /* R marks a string that it converts if this session's encoding is one
      that it has a mark for, and goes by these names to tell */
   r->native_mark = CE_NATIVE;
-  if (same_name(native, "UTF-8"))
+  if (rws_same_name(native, "UTF-8"))
     r->native_mark = CE_UTF8;
-  else if (same_name(native, "ISO-8859-1") || same_name(native, "ISO8859-1") || same_name(native, "CP1252"))
+  else if (rws_same_name(native, "ISO-8859-1") || rws_same_name(native, "ISO8859-1") || rws_same_name(native, "CP1252"))
     r->native_mark = CE_LATIN1;
 }
 

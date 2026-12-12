@@ -503,6 +503,32 @@ void rws_write_workspace(rws_writer* w, SEXP env);
  */
 void rws_native_encoding(char* name, size_t size);
 
+/*
+ * Whether the name is kept from one call to the next, for as long as the
+ * locale stays as it is. Where it is not, R is asked for it every time,
+ * which costs the serialization of an object: on Windows R goes by the
+ * locale of its own C runtime, which a build of this library need not
+ * share, and no other platform has been tried.
+ */
+#if defined(__APPLE__) || defined(__linux__)
+# define RWS_KEEPS_NATIVE_ENCODING 1
+#else
+# define RWS_KEEPS_NATIVE_ENCODING 0
+#endif
+
+/* Whether two names of encodings are the same but for the case of their letters. */
+static inline bool rws_same_name(const char* a, const char* b)
+{
+  for (; *a != '\0' && *b != '\0'; a++, b++) {
+    char x = *a >= 'a' && *a <= 'z' ? (char) (*a - 'a' + 'A') : *a;
+    char y = *b >= 'a' && *b <= 'z' ? (char) (*b - 'a' + 'A') : *b;
+    if (x != y)
+      return false;
+  }
+
+  return *a == *b;
+}
+
 /* ---- reader ---- */
 
 typedef struct rws_reader {
