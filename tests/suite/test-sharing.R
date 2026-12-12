@@ -455,14 +455,75 @@ test_that("a promise of the environment that is saved is one promise where it is
   expect_identical(workspace$n, 0)
 })
 
-test_that("an argument that was not given is still missing when its promise is held twice", {
-  frame <- global_fn(function(x = 1) environment())()
+test_that("a shared default argument stays missing and is evaluated once", {
+  make_frame <- global_fn(function(x = n <- n + 1) {
+    n <- 0
+    environment()
+  })
+  frame <- make_frame()
   pair <- list(frame, attached_copy(frame))
+  expect_true(same_promise("x", frame, pair[[2]]))
 
+  # Either binding can be written first, and either can be asked first.
+  for (order in list(1:2, 2:1)) {
+    bytes <- rws_serialize(pair[order])
+    for (first in 1:2) {
+      out <- rws_unserialize(bytes)[order]
+      expect_true(same_promise("x", out[[1]], out[[2]]))
+      expect_true(eval(quote(missing(x)), out[[1]]))
+      expect_false(eval(quote(missing(x)), out[[2]]))
+      expect_identical(substitute(x, out[[1]]), quote(n <- n + 1))
+      expect_identical(out[[1]]$n, 0)
+      expect_identical(out[[first]]$x, 1)
+      expect_identical(out[[3 - first]]$x, 1)
+      expect_identical(out[[1]]$n, 1)
+      expect_true(eval(quote(missing(x)), out[[1]]))
+    }
+  }
+  expect_identical(frame$n, 0)
+
+  # Clear the missing bits so the reader wraps the shared promise in a
+  # delayed binding as older readers do. The flags of x come after the
+  # list (two bytes) and the header of the frame (five bytes).
+  bytes <- rws_serialize(pair)
+  at <- length(file_header(bytes)) + 8L
+  expect_identical(bytes[[at]], as.raw(0x22))
+  bytes[[at]] <- as.raw(0x02)
+  for (first in 1:2) {
+    out <- rws_unserialize(bytes)
+    expect_false(same_promise("x", out[[1]], out[[2]]))
+    expect_identical(out[[1]]$n, 0)
+    expect_identical(out[[first]]$x, 1)
+    expect_identical(out[[3 - first]]$x, 1)
+    expect_identical(out[[1]]$n, 1)
+  }
+
+  # A default already evaluated when it is written keeps its value.
+  expect_identical(frame$x, 1)
   out <- roundtrip(pair)
+  expect_true(same_promise("x", out[[1]], out[[2]]))
   expect_true(eval(quote(missing(x)), out[[1]]))
-  expect_identical(out[[1]]$x, 1)
   expect_identical(out[[2]]$x, 1)
+  expect_identical(out[[1]]$n, 1)
+})
+
+test_that("a shared default is evaluated in the frame loaded into", {
+  frame <- global_fn(function(x = new.env()) environment())()
+  frame$copy <- attached_copy(frame)
+  lockBinding("x", frame)
+
+  file <- tempfile(fileext = ".rws")
+  on.exit(unlink(file))
+  rws_save(file, frame, compress = TRUE)
+
+  target <- new.env(parent = globalenv())
+  rws_load(file, target)
+  expect_true(same_promise("x", target, target$copy))
+  expect_true(bindingIsLocked("x", target))
+  expect_false(bindingIsLocked("x", target$copy))
+  expect_true(eval(quote(missing(x)), target))
+  expect_identical(parent.env(target$copy$x), target)
+  expect_identical(target$x, target$copy$x)
 })
 
 test_that("copies of a closure share their formals and body", {
