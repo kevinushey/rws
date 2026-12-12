@@ -269,12 +269,13 @@ points that R exports but does not document are used: `LEVELS`,
 `SETLEVELS`, `HASHTAB`, `PRCODE`, `PRENV`, `PRVALUE`, `SET_PRCODE`,
 `SET_PRENV`, `SET_PRVALUE`, `Rf_allocSExp` and `R_findVarLocInFrame`, along
 with the base function `..getNamespace()`. Like the entry points that
-differ between versions, they are looked up by name in `src/rws-compat.c`
-(the last is called in `src/rws-read.c`), so a version of R that takes one
-away makes `rws_init()` fail with an error that says which. `R CMD check`
-goes by what a package is linked against, and so does not report any of
-these as non-API calls: the names that `src/rws-compat.c` looks up are the
-record of them.
+differ between versions, the entry points are looked up by name in
+`src/rws-compat.c`, so a version of R that takes one away makes
+`rws_init()` fail with an error that says which. `..getNamespace()` is
+called in `src/rws-read.c`, and without it reading a namespace would be an
+R error. `R CMD check` goes by what a package is linked against, and so
+does not report any of these as non-API calls: the names that
+`src/rws-compat.c` looks up are the record of them.
 
 Under R 3.6, `SYMVALUE` is used as well, for the function of an active
 binding in the base environment, which nothing in that version's API gives

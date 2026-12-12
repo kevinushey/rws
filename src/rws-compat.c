@@ -48,6 +48,12 @@ static void* library_symbol(void* library, const char* name)
   return (void*) GetProcAddress((HMODULE) library, name);
 }
 
+static void release_library(void* library)
+{
+  /* nothing to give back: the handle was taken without a reference */
+  (void) library;
+}
+
 #else
 
 static void* r_library(void)
@@ -68,6 +74,14 @@ static void* library_symbol(void* library, const char* name)
      of the variable, and that copy is what the address is of. Whatever
      the process has loaded for all to see is searched in that case. */
   return dlsym(library != NULL ? library : RTLD_DEFAULT, name);
+}
+
+/* What was looked up stays good: R's library is loaded for as long as R
+   is running in the process, with or without this reference to it. */
+static void release_library(void* library)
+{
+  if (library != NULL)
+    dlclose(library);
 }
 
 #endif
@@ -495,6 +509,8 @@ void rws_init(void)
   choose_closures(&l);
   choose_attributes(&l);
   choose_bindings(&l);
+
+  release_library(l.library);
 
   if (l.missing[0] != '\0') {
     Rf_error(
