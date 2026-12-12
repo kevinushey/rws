@@ -1032,7 +1032,8 @@ static bool write_item(rws_writer* w, SEXP x, bool force_shared)
      whatever its references, as a wrapper that shares its data is below,
      must be found the second time. */
   bool shares_data = wrapped != NULL && rws_maybe_shared(wrapped);
-  if (shared || shares_data) {
+  bool looked_up = shared || shares_data;
+  if (looked_up) {
     uint32_t id;
     if (rws_table_get(&w->table, x, &id)) {
       rws_put_u8(w, RWS_REF);
@@ -1082,7 +1083,7 @@ static bool write_item(rws_writer* w, SEXP x, bool force_shared)
       register_object(w, x);
     if (tag & RWS_FLAG_ATTR)
       write_attributes(w, x);
-    return shared;
+    return looked_up;
   }
 
   SEXP elements = wrapped != NULL ? wrapped : x;
@@ -1177,7 +1178,7 @@ static bool write_item(rws_writer* w, SEXP x, bool force_shared)
     *rws_table_insert(&w->data_written, written, &inserted) = id;
   }
 
-  return shared;
+  return looked_up;
 }
 
 /* ---- entry points ---- */

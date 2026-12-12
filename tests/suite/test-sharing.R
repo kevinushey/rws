@@ -191,6 +191,13 @@ test_that("a wrapper reached from inside the list it wraps round-trips", {
 # twice: see write_item(). The two that are read have equal elements, which
 # they share only where an element has an identity or other references.
 
+# Whether that is so for the element 'i' of 'l', where 'w' may be a wrapper
+# around 'l'. Before R 4.4 it is a list of its own, and the elements have a
+# reference from each.
+written_twice <- function(l, w, i) {
+  is_altrep(w) && same_object(altrep_data1(w), l) && !.Call(rws:::r_rws_maybe_shared, l[[i]])
+}
+
 test_that("a list and its wrapper, one inside the other, round-trip", {
   shared <- runif(10)
   element <- function(i, at) {
@@ -209,11 +216,14 @@ test_that("a list and its wrapper, one inside the other, round-trip", {
   w <- l
   attr(w, "note") <- "a"
   e$w <- w
+  twice <- written_twice(l, w, 1L)
 
   out <- roundtrip(l)
   inner <- out[[100]]$w
   expect_true(same_object(inner[[100]], out[[100]]))
   expect_true(same_object(inner[[50]], out[[50]]))
+  if (twice)
+    expect_false(same_object(inner[[1]], out[[1]]))
   expect_identical(attributes(inner), list(note = "a"))
   expect_identical(out[1:99], l[1:99])
   expect_identical(unclass(inner)[1:99], l[1:99])
@@ -225,11 +235,14 @@ test_that("a list and its wrapper, one inside the other, round-trip", {
   attr(w, "note") <- "a"
   e$l <- l
   rm(l)
+  twice <- written_twice(e$l, w, 2L)
 
   out <- roundtrip(w)
   inner <- out[[1]]$l
   expect_true(same_object(inner[[1]], out[[1]]))
   expect_true(same_object(inner[[50]], out[[50]]))
+  if (twice)
+    expect_false(same_object(inner[[2]], out[[2]]))
   expect_identical(attributes(out), list(note = "a"))
   expect_null(attributes(inner))
   expect_identical(inner[2:100], e$l[2:100])
@@ -244,12 +257,15 @@ test_that("a wrapper with one reference and the list inside it round-trip", {
   attr(w, "note") <- "a"
   e$l <- l
   rm(l)
+  twice <- written_twice(e$l, w, 1L)
   top <- list(w)
   rm(w)
 
   out <- roundtrip(top)[[1]]
   inner <- out[[50]]$l
   expect_true(same_object(inner[[50]], out[[50]]))
+  if (twice)
+    expect_false(same_object(inner[[1]], out[[1]]))
   expect_identical(attributes(out), list(note = "a"))
   expect_null(attributes(inner))
   expect_identical(inner[-50], e$l[-50])
@@ -262,10 +278,13 @@ test_that("a wrapper with one reference and the list inside it round-trip", {
   attr(w, "note") <- "a"
   e$w <- w
   rm(w)
+  twice <- written_twice(l, e$w, 1L)
 
   out <- roundtrip(l)
   inner <- out[[50]]$w
   expect_true(same_object(inner[[50]], out[[50]]))
+  if (twice)
+    expect_false(same_object(inner[[1]], out[[1]]))
   expect_identical(attributes(inner), list(note = "a"))
   expect_identical(out[-50], l[-50])
   expect_identical(unclass(inner)[-50], l[-50])
