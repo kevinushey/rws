@@ -812,9 +812,9 @@ static bool plan_each(
  * plan_each() cannot start on an element before it is done with the one
  * before it, which may have raised the power of ten or been set aside as
  * special. But in a block that packs, nearly every element is a whole
- * number over the power that the plan has already come to, or is the one
- * special element that it has, most often NA. So the elements are also
- * taken a run at a time, and held against that power and that element
+ * number over the power that the plan has already come to, or is one of
+ * the special elements already seen, most often NA. So the elements are
+ * also taken a run at a time, and held against that power and those bits
  * alone: then nothing goes from one element to the next but the range of
  * the whole numbers, and vector code can do two elements at once.
  *
@@ -848,15 +848,14 @@ static bool plan_each(
  * What the elements of a run are held against, and what is found of them:
  * the range of the whole numbers, of which there are none for as long as
  * 'min' is above 'max', and whether every element so far 'fits', as a
- * whole number over the power of ten or as the special element.
+ * whole number over the power of ten or as a known special element.
  *
- * With no special element, positive zero stands in for one. It is a whole
- * number over any power of ten, and an element is only compared with the
- * special one once it is known not to be that.
+ * Positive zero fills any unused slots. It is regular over any power
+ * of ten, so accepting it never changes the plan.
  */
 typedef struct run_plan {
   unsigned exponent;
-  uint64_t special;
+  uint64_t special[RWS_MAX_SPECIAL];
   int64_t min;
   int64_t max;
   bool fits;
@@ -871,6 +870,8 @@ typedef struct run_plan {
  * plan_pair() does one pair, and is told whether there is a division to
  * do: whole numbers are the common case, and need none. That is not asked
  * inside the loop, where a compiler answers it by dividing by one.
+ * For the same reason the extra comparisons for two or three special
+ * elements are kept out of the common loops for zero or one.
  */
 
 #if defined(__aarch64__) || defined(__x86_64__)
@@ -895,13 +896,19 @@ static void include_pairs(run_plan* run, double min0, double min1, double max0, 
 typedef struct pair_plan {
   float64x2_t power;
   float64x2_t limit;
-  uint64x2_t special;
+  uint64x2_t special[RWS_MAX_SPECIAL];
   float64x2_t min;
   float64x2_t max;
   uint64x2_t fits;
 } pair_plan;
 
-static inline void plan_pair(const uint8_t* restrict data, pair_plan* pairs, bool divides, int64_t* restrict wholes)
+static inline void plan_pair(
+  const uint8_t* restrict data,
+  pair_plan* pairs,
+  bool divides,
+  bool multiple,
+  int64_t* restrict wholes
+)
 {
   uint64x2_t bits = vreinterpretq_u64_u8(vld1q_u8(data));
   float64x2_t scaled = vmulq_f64(vreinterpretq_f64_u64(bits), pairs->power);
@@ -916,7 +923,12 @@ static inline void plan_pair(const uint8_t* restrict data, pair_plan* pairs, boo
   /* no comparison is true of a number that is not one */
   uint64x2_t within = vcaltq_f64(scaled, pairs->limit);
   uint64x2_t regular = vandq_u64(within, vceqq_u64(vreinterpretq_u64_f64(back), bits));
-  pairs->fits = vandq_u64(pairs->fits, vorrq_u64(regular, vceqq_u64(bits, pairs->special)));
+  uint64x2_t known = vceqq_u64(bits, pairs->special[0]);
+  if (multiple) {
+    uint64x2_t other = vorrq_u64(vceqq_u64(bits, pairs->special[1]), vceqq_u64(bits, pairs->special[2]));
+    known = vorrq_u64(known, other);
+  }
+  pairs->fits = vandq_u64(pairs->fits, vorrq_u64(regular, known));
 
   /* An element that is not regular has zero for a whole number, and
      leaves the range as it is. It is infinity that stands in for it
@@ -927,26 +939,25 @@ static inline void plan_pair(const uint8_t* restrict data, pair_plan* pairs, boo
   pairs->max = vmaxq_f64(pairs->max, vbslq_f64(regular, rounded, vdupq_n_f64(-INFINITY)));
 }
 
-static size_t plan_pairs(const uint8_t* restrict data, size_t count, run_plan* run, int64_t* restrict wholes)
+static inline pair_plan start_pairs(const run_plan* run)
 {
   pair_plan pairs = {
     vdupq_n_f64(powers_of_ten[run->exponent]),
     vdupq_n_f64(RWS_PAIR_LIMIT),
-    vdupq_n_u64(run->special),
+    {
+      vdupq_n_u64(run->special[0]),
+      vdupq_n_u64(run->special[1]),
+      vdupq_n_u64(run->special[2])
+    },
     vdupq_n_f64(INFINITY),
     vdupq_n_f64(-INFINITY),
     vdupq_n_u64(UINT64_MAX)
   };
+  return pairs;
+}
 
-  size_t i = 0;
-  if (run->exponent == 0) {
-    for (; i + 2 <= count; i += 2)
-      plan_pair(data + 8 * i, &pairs, false, wholes + i);
-  } else {
-    for (; i + 2 <= count; i += 2)
-      plan_pair(data + 8 * i, &pairs, true, wholes + i);
-  }
-
+static inline void finish_pairs(run_plan* run, pair_plan pairs)
+{
   run->fits = (vgetq_lane_u64(pairs.fits, 0) & vgetq_lane_u64(pairs.fits, 1)) != 0;
   include_pairs(
     run,
@@ -955,8 +966,6 @@ static size_t plan_pairs(const uint8_t* restrict data, size_t count, run_plan* r
     vgetq_lane_f64(pairs.max, 0),
     vgetq_lane_f64(pairs.max, 1)
   );
-
-  return i;
 }
 
 #elif defined(__x86_64__)
@@ -982,13 +991,19 @@ static inline __m128i equal64(__m128i a, __m128i b)
 typedef struct pair_plan {
   __m128d power;
   __m128d limit;
-  __m128i special;
+  __m128i special[RWS_MAX_SPECIAL];
   __m128d min;
   __m128d max;
   __m128i fits;
 } pair_plan;
 
-static inline void plan_pair(const uint8_t* restrict data, pair_plan* pairs, bool divides, int64_t* restrict wholes)
+static inline void plan_pair(
+  const uint8_t* restrict data,
+  pair_plan* pairs,
+  bool divides,
+  bool multiple,
+  int64_t* restrict wholes
+)
 {
   const __m128d rounder = _mm_set1_pd(RWS_ROUNDER);
   const __m128d sign = _mm_set1_pd(-0.0);
@@ -1002,7 +1017,12 @@ static inline void plan_pair(const uint8_t* restrict data, pair_plan* pairs, boo
   /* no comparison is true of a number that is not one */
   __m128d within = _mm_cmplt_pd(_mm_andnot_pd(sign, scaled), pairs->limit);
   __m128i regular = _mm_and_si128(_mm_castpd_si128(within), equal64(_mm_castpd_si128(back), bits));
-  pairs->fits = _mm_and_si128(pairs->fits, _mm_or_si128(regular, equal64(bits, pairs->special)));
+  __m128i known = equal64(bits, pairs->special[0]);
+  if (multiple) {
+    __m128i other = _mm_or_si128(equal64(bits, pairs->special[1]), equal64(bits, pairs->special[2]));
+    known = _mm_or_si128(known, other);
+  }
+  pairs->fits = _mm_and_si128(pairs->fits, _mm_or_si128(regular, known));
 
   /* An element that is not regular has zero for a whole number, and
      leaves the range as it is. It is infinity that stands in for it
@@ -1018,26 +1038,25 @@ static inline void plan_pair(const uint8_t* restrict data, pair_plan* pairs, boo
   pairs->max = _mm_max_pd(pairs->max, high);
 }
 
-static size_t plan_pairs(const uint8_t* restrict data, size_t count, run_plan* run, int64_t* restrict wholes)
+static inline pair_plan start_pairs(const run_plan* run)
 {
   pair_plan pairs = {
     _mm_set1_pd(powers_of_ten[run->exponent]),
     _mm_set1_pd(RWS_PAIR_LIMIT),
-    _mm_set1_epi64x((int64_t) run->special),
+    {
+      _mm_set1_epi64x((int64_t) run->special[0]),
+      _mm_set1_epi64x((int64_t) run->special[1]),
+      _mm_set1_epi64x((int64_t) run->special[2])
+    },
     _mm_set1_pd(INFINITY),
     _mm_set1_pd(-INFINITY),
     _mm_set1_epi32(-1)
   };
+  return pairs;
+}
 
-  size_t i = 0;
-  if (run->exponent == 0) {
-    for (; i + 2 <= count; i += 2)
-      plan_pair(data + 8 * i, &pairs, false, wholes + i);
-  } else {
-    for (; i + 2 <= count; i += 2)
-      plan_pair(data + 8 * i, &pairs, true, wholes + i);
-  }
-
+static inline void finish_pairs(run_plan* run, pair_plan pairs)
+{
   double min[2];
   double max[2];
   _mm_storeu_pd(min, pairs.min);
@@ -1045,21 +1064,54 @@ static size_t plan_pairs(const uint8_t* restrict data, size_t count, run_plan* r
 
   run->fits = _mm_movemask_epi8(pairs.fits) == 0xffff;
   include_pairs(run, min[0], min[1], max[0], max[1]);
+}
 
+#endif
+
+#if defined(__aarch64__) || defined(__x86_64__)
+
+static size_t plan_pairs(
+  const uint8_t* restrict data,
+  size_t count,
+  run_plan* run,
+  bool multiple,
+  int64_t* restrict wholes
+) {
+  pair_plan pairs = start_pairs(run);
+  size_t i = 0;
+  if (run->exponent == 0) {
+    if (multiple) {
+      for (; i + 2 <= count; i += 2)
+        plan_pair(data + 8 * i, &pairs, false, true, wholes + i);
+    } else {
+      for (; i + 2 <= count; i += 2)
+        plan_pair(data + 8 * i, &pairs, false, false, wholes + i);
+    }
+  } else {
+    if (multiple) {
+      for (; i + 2 <= count; i += 2)
+        plan_pair(data + 8 * i, &pairs, true, true, wholes + i);
+    } else {
+      for (; i + 2 <= count; i += 2)
+        plan_pair(data + 8 * i, &pairs, true, false, wholes + i);
+    }
+  }
+
+  finish_pairs(run, pairs);
   return i;
 }
 
 #else
 
 /* Elsewhere the loop does everything, as it does the element left over. */
-# define plan_pairs(data, count, run, wholes) ((size_t) 0)
+# define plan_pairs(data, count, run, multiple, wholes) ((size_t) 0)
 
 #endif
 
 /*
  * Plan a run of 'count' elements where those before them are planned, if
  * each is a whole number over the power of ten that the plan has come to,
- * or is the special element. Returns false if one is not, with the plan as
+ * or is a known special element. Returns false on failure, with the plan as
  * it was.
  */
 static bool plan_run(
@@ -1069,9 +1121,11 @@ static bool plan_run(
   double_plan* plan,
   int64_t* wholes
 ) {
-  run_plan run = { plan->exponent, packing->n_special == 0 ? 0 : packing->special[0], INT64_MAX, INT64_MIN, true };
+  run_plan run = { plan->exponent, { 0 }, INT64_MAX, INT64_MIN, true };
+  for (unsigned j = 0; j < packing->n_special; j++)
+    run.special[j] = packing->special[j];
 
-  size_t i = plan_pairs(data, count, &run, wholes);
+  size_t i = plan_pairs(data, count, &run, packing->n_special > 1, wholes);
   if (!run.fits)
     return false;
 
@@ -1085,7 +1139,7 @@ static bool plan_run(
     if (as_decimal(x, run.exponent, &whole)) {
       run.min = whole < run.min ? whole : run.min;
       run.max = whole > run.max ? whole : run.max;
-    } else if (bits != run.special) {
+    } else if (find_special(packing, bits) == packing->n_special) {
       return false;
     }
 
@@ -1103,19 +1157,18 @@ static bool plan_run(
 
 /*
  * Whether the elements that follow are worth planning as a run. They are
- * not once there are two special elements, or a whole number that the
- * vector code does not take, or where the vector code cannot be relied on
- * to round as as_decimal() does.
+ * not once there is a whole number that the vector code does not take,
+ * or where it cannot be relied on to round as as_decimal() does.
  *
  * So a block has few runs that fail, however its elements are mixed: each
  * time one does, plan_each() raises the power of ten, sets a special
  * element aside, comes to a whole number past the limit, or gives up on
- * the block, and only the first of these can happen more than twice.
+ * the block. There are at most three special elements and nine raises.
  */
-static bool plans_runs(const rws_packing* packing, const double_plan* plan)
+static bool plans_runs(const double_plan* plan)
 {
   const int64_t limit = (int64_t) RWS_PAIR_LIMIT;
-  return RWS_EXACT_DIVISION && packing->n_special <= 1 && plan->min > -limit && plan->max < limit;
+  return RWS_EXACT_DIVISION && plan->min > -limit && plan->max < limit;
 }
 
 /* Leaves in 'wholes' the whole number of each regular element. */
@@ -1132,7 +1185,7 @@ static bool plan_doubles(const uint8_t* data, size_t count, rws_packing* packing
 
     bool planned =
       done != 0 &&
-      plans_runs(packing, &plan) &&
+      plans_runs(&plan) &&
       plan_run(data + 8 * done, length, packing, &plan, wholes + done);
 
     if (!planned && !plan_each(data, done, done + length, packing, &plan, wholes))
@@ -1146,6 +1199,34 @@ static bool plan_doubles(const uint8_t* data, size_t count, rws_packing* packing
   return set_bits(packing, plan.any_regular, (uint64_t) plan.max - (uint64_t) plan.min);
 }
 
+/* The bits decide which elements are special. An element may have
+   been regular at an earlier scale. Give the compiler a fixed number
+   of comparisons per code, with no search or second pass. */
+static inline void encode_doubles(
+  const uint8_t* restrict data,
+  size_t count,
+  const rws_packing* packing,
+  const int64_t* restrict wholes,
+  uint32_t* restrict codes,
+  unsigned specials
+) {
+  uint64_t base = (uint64_t) packing->base;
+  uint64_t mask = code_mask(packing->bits);
+  for (size_t i = 0; i < count; i++) {
+    uint64_t code = (uint64_t) wholes[i] - base;
+    if (specials != 0) {
+      uint64_t bits;
+      memcpy(&bits, data + 8 * i, sizeof(bits));
+      code = bits == packing->special[0] ? mask : code;
+      if (specials >= 2)
+        code = bits == packing->special[1] ? mask - 1 : code;
+      if (specials == 3)
+        code = bits == packing->special[2] ? mask - 2 : code;
+    }
+    codes[i] = (uint32_t) code;
+  }
+}
+
 static void double_codes(
   const uint8_t* restrict data,
   size_t count,
@@ -1153,44 +1234,61 @@ static void double_codes(
   const int64_t* restrict wholes,
   uint32_t* restrict codes
 ) {
-  uint64_t base = (uint64_t) packing->base;
+  switch (packing->n_special) {
+  case 0: encode_doubles(data, count, packing, wholes, codes, 0); break;
+  case 1: encode_doubles(data, count, packing, wholes, codes, 1); break;
+  case 2: encode_doubles(data, count, packing, wholes, codes, 2); break;
+  case 3: encode_doubles(data, count, packing, wholes, codes, 3); break;
+  }
+}
+
+/* A base and a code are both exact as doubles. Their sum rounds once,
+   as it would if added up first and then converted. Select the bits
+   after the arithmetic to preserve signed zeros and NaN payloads. */
+static inline void decode_doubles(
+  const uint32_t* restrict codes,
+  size_t count,
+  const rws_packing* packing,
+  uint8_t* restrict dest,
+  unsigned specials,
+  bool divides
+) {
+  double divisor = powers_of_ten[packing->exponent];
+  double base = (double) packing->base;
   uint32_t mask = code_mask(packing->bits);
 
-  /* The bits decide what is special, and not whether the plan found a
-     whole number: an element may have been taken for a regular one before
-     the first of its kind was set aside.
-
-     One special element, as a block with missing values has, is one
-     comparison, with no search to keep a compiler from vector code. The
-     code is chosen at the width of what is compared: clang leaves the
-     loop as it is written if that is the width of a code. */
-  if (packing->n_special == 1) {
-    uint64_t special = packing->special[0];
-    for (size_t i = 0; i < count; i++) {
-      uint64_t bits;
-      memcpy(&bits, data + 8 * i, sizeof(bits));
-
-      uint64_t code = bits == special ? (uint64_t) mask : (uint64_t) wholes[i] - base;
-      codes[i] = (uint32_t) code;
-    }
-
-    return;
-  }
-
-  for (size_t i = 0; i < count; i++)
-    codes[i] = (uint32_t) ((uint64_t) wholes[i] - base);
-
-  if (packing->n_special == 0)
-    return;
+  uint64_t first = specials >= 1 ? packing->special[0] : 0;
+  uint64_t second = specials >= 2 ? packing->special[1] : 0;
+  uint64_t third = specials >= 3 ? packing->special[2] : 0;
 
   for (size_t i = 0; i < count; i++) {
-    uint64_t bits;
-    memcpy(&bits, data + 8 * i, sizeof(bits));
+    double x = base + (double) codes[i];
+    if (divides)
+      x /= divisor;
 
-    unsigned j = find_special(packing, bits);
-    if (j < packing->n_special)
-      codes[i] = mask - j;
+    uint64_t bits;
+    memcpy(&bits, &x, sizeof(bits));
+    if (specials >= 1)
+      bits = codes[i] == mask ? first : bits;
+    if (specials >= 2)
+      bits = codes[i] == mask - 1 ? second : bits;
+    if (specials == 3)
+      bits = codes[i] == mask - 2 ? third : bits;
+    RWS_STORE(dest + 8 * i, bits);
   }
+}
+
+static inline void decode_at_scale(
+  const uint32_t* restrict codes,
+  size_t count,
+  const rws_packing* packing,
+  uint8_t* restrict dest,
+  unsigned specials
+) {
+  if (packing->exponent == 0)
+    decode_doubles(codes, count, packing, dest, specials, false);
+  else
+    decode_doubles(codes, count, packing, dest, specials, true);
 }
 
 static void doubles_from_codes(
@@ -1199,33 +1297,11 @@ static void doubles_from_codes(
   const rws_packing* packing,
   uint8_t* restrict dest
 ) {
-  /* A base is a double exactly, as a code is, and their sum is the whole
-     number rounded once, as it would be if it were added up first and then
-     converted. Adding doubles is something that vector code can do. */
-  double divisor = powers_of_ten[packing->exponent];
-  double base = (double) packing->base;
-
-  if (packing->exponent == 0) {
-    /* whole numbers are the common case, and need no division */
-    for (size_t i = 0; i < count; i++) {
-      double x = base + (double) codes[i];
-      RWS_STORE(dest + 8 * i, x);
-    }
-  } else {
-    for (size_t i = 0; i < count; i++) {
-      double x = (base + (double) codes[i]) / divisor;
-      RWS_STORE(dest + 8 * i, x);
-    }
-  }
-
-  if (packing->n_special == 0)
-    return;
-
-  uint32_t mask = code_mask(packing->bits);
-  for (size_t i = 0; i < count; i++) {
-    uint32_t j = mask - codes[i];
-    if (j < packing->n_special)
-      memcpy(dest + 8 * i, &packing->special[j], sizeof(uint64_t));
+  switch (packing->n_special) {
+  case 0: decode_at_scale(codes, count, packing, dest, 0); break;
+  case 1: decode_at_scale(codes, count, packing, dest, 1); break;
+  case 2: decode_at_scale(codes, count, packing, dest, 2); break;
+  case 3: decode_at_scale(codes, count, packing, dest, 3); break;
   }
 }
 
