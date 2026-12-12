@@ -491,20 +491,33 @@ run_under <- function(home, args) {
 }
 
 # The version of the R at 'home', once it is known to be the R that its
-# front-end starts: some installations start another one.
+# front-end starts, and to run with its own library of R: some
+# installations start another R, and an environment can lead one to the
+# library of another.
 describe_r <- function(home) {
   result <- run_under(home, "--describe")
   if (result$status != 0L)
     stop("cannot run the R at ", home, ":\n", paste(result$output, collapse = "\n"))
 
-  fields <- strsplit(result$output[[length(result$output)]], "\t", fixed = TRUE)[[1]]
-  if (length(fields) != 2L)
-    stop("cannot tell which R is at ", home)
+  # the line that says, among whatever else that R had to say
+  described <- grep("^rws-cross-version\t", result$output, value = TRUE)
+  if (length(described) != 1L)
+    stop("cannot tell which R is at ", home, ":\n", paste(result$output, collapse = "\n"))
 
-  if (normalizePath(fields[[2]]) != normalizePath(home))
-    stop("the R at ", home, " starts the R at ", fields[[2]])
+  other <- setdiff(result$output, described)
+  if (length(other) > 0L)
+    message("the R at ", home, " says:\n", paste(other, collapse = "\n"))
 
-  fields[[1]]
+  fields <- strsplit(described, "\t", fixed = TRUE)[[1]]
+  version <- fields[[2]]
+
+  if (normalizePath(fields[[4]]) != normalizePath(home))
+    stop("the R at ", home, " starts the R at ", fields[[4]])
+
+  if (fields[[3]] != version)
+    stop("the R at ", home, " is R ", version, ", and runs with the library of R ", fields[[3]])
+
+  version
 }
 
 # A copy of the package's sources without anything built, so that each R
@@ -662,9 +675,9 @@ drive <- function(homes) {
   root <- dirname(dirname(this_script()))
 
   # This R set these for itself, and an R that is started from here would
-  # take them for its own, and look for packages in the library of another
-  # version.
-  Sys.unsetenv(c("R_LIBS_USER", "R_LIBS_SITE"))
+  # take them for its own: it would look for packages in the library of
+  # another version, and on Linux for its own libR where this R has its.
+  Sys.unsetenv(c("R_LIBS_USER", "R_LIBS_SITE", "R_LD_LIBRARY_PATH"))
 
   # beside this session's temporary directory, which R removes when it ends
   work <- tempfile("rws-cross-version-", tmpdir = dirname(tempdir()))
@@ -710,8 +723,19 @@ main <- function(args) {
   if (length(args) == 0L)
     stop("usage: Rscript tools/cross-version.R <R home> <R home> ...")
 
+  # The version of the base package, which is in this R's home, and of
+  # the library of R that is running, which is found along a path that an
+  # R of another version may have left in the environment.
   if (args[[1]] == "--describe") {
-    cat(as.character(getRversion()), "\t", normalizePath(R.home()), "\n", sep = "")
+    running <- R.Version()
+    cat(
+      "rws-cross-version",
+      as.character(getRversion()),
+      paste(running$major, running$minor, sep = "."),
+      normalizePath(R.home()),
+      sep = "\t"
+    )
+    cat("\n")
     return(invisible())
   }
 
