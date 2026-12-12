@@ -161,8 +161,8 @@ test_that("a wrapper reached from inside the list it wraps round-trips", {
 
   # The same with an element that is itself a wrapper, which nothing
   # but the list refers to, and which has its id while the list is
-  # gone through a second time under it. R marks what is taken from a
-  # list through its wrapper as shared, so it is found by that id.
+  # gone through a second time under it. Every element of a list that
+  # is gone through twice is looked up, so it is found by that id.
   e2 <- new.env(parent = emptyenv())
   x <- runif(100)
   l2 <- lapply(1:100, function(i) if (i == 1L) structure(x, env = e2) else runif(10))
@@ -221,6 +221,48 @@ test_that("a list and its wrapper, one inside the other, share their elements", 
     expect_true(same_object(inner[[i]], out[[i]]))
   expect_null(attributes(inner))
   expect_identical(inner[2:100], e$l[2:100])
+})
+
+test_that("a wrapper with one reference shares its elements with the list inside it", {
+  # Nothing says that the elements are reached twice but the list inside
+  # the wrapper, which has a second reference: the elements have one each,
+  # and so has the wrapper.
+
+  # the wrapper outside, and the list reached from one of its elements
+  e <- new.env(parent = emptyenv())
+  l <- lapply(1:100, function(i) if (i == 50L) e else runif(10))
+  w <- l
+  attr(w, "note") <- "a"
+  e$l <- l
+  rm(l)
+  top <- list(w)
+  rm(w)
+
+  bytes <- rws_serialize(top)
+  out <- rws_unserialize(bytes)[[1]]
+  inner <- out[[50]]$l
+  for (i in c(1:49, 51:100))
+    expect_true(same_object(inner[[i]], out[[i]]))
+  expect_identical(attributes(out), list(note = "a"))
+  expect_identical(inner[-50], e$l[-50])
+  expect_lt(length(bytes), 2 * 99 * 80)
+
+  # the list outside, and the wrapper reached from one of its elements
+  e <- new.env(parent = emptyenv())
+  l <- lapply(1:100, function(i) if (i == 50L) e else runif(10))
+  w <- l
+  attr(w, "note") <- "a"
+  e$w <- w
+  rm(w)
+
+  bytes <- rws_serialize(l)
+  out <- rws_unserialize(bytes)
+  inner <- out[[50]]$w
+  for (i in c(1:49, 51:100))
+    expect_true(same_object(inner[[i]], out[[i]]))
+  expect_identical(attributes(inner), list(note = "a"))
+  expect_identical(out[-50], l[-50])
+  expect_lt(length(bytes), 2 * 99 * 80)
 })
 
 test_that("a forced promise shares its value", {

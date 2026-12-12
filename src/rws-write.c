@@ -227,8 +227,10 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
   /* A list with more than one reference may be the list inside a wrapper.
      Where one of the two is reached from inside the other, both are gone
      through: see write_item(). The elements then have to be found again,
-     and their own reference counts do not say that they will be. */
-  bool has_ids = rws_maybe_shared(x);
+     and their own reference counts do not say that they will be. Nor do
+     the wrapper's: one reference to it is enough, if the list inside it
+     has another. */
+  bool has_ids = rws_maybe_shared(x) || (elements != x && rws_maybe_shared(elements));
 
   R_xlen_t n = XLENGTH(elements);
   rws_put_varint(w, (uint64_t) n);
