@@ -346,8 +346,22 @@ static bool writer_borrows(const rws_writer* w, size_t n)
   return !writer_streams(w) && w->transient == 0 && n >= RWS_BORROW_MIN_SIZE;
 }
 
+/*
+ * Stop unless 'n' bytes fit in a raw vector along with what is borrowed.
+ * That is not a given, as it is for what a buffer holds: the same data can
+ * be borrowed over and over, and is nowhere in memory a second time.
+ */
+static void check_result_size(const rws_writer* w, size_t n)
+{
+  if (n > (uint64_t) R_XLEN_T_MAX - w->borrowed_size)
+    Rf_error("rws: the result is too large for a raw vector");
+}
+
 static void borrow(rws_writer* w, const void* data, size_t n)
 {
+  /* which keeps the size of what is borrowed within that of a raw vector */
+  check_result_size(w, n);
+
   if (w->n_borrowed == w->borrowed_capacity) {
     size_t capacity = w->borrowed_capacity == 0 ? 16 : w->borrowed_capacity * 2;
     rws_borrowed* borrowed = realloc(w->borrowed, capacity * sizeof(rws_borrowed));
@@ -434,13 +448,9 @@ SEXP rws_writer_commit_memory(rws_writer* w)
     size = w->output_size;
   }
 
-  /* What is borrowed was never in memory a second time, so that the
-     result fits is no longer a given. */
-  uint64_t total = (uint64_t) size + w->borrowed_size;
-  if (total > (uint64_t) R_XLEN_T_MAX)
-    Rf_error("rws: cannot serialize to a raw vector of %.0f bytes", (double) total);
+  check_result_size(w, size);
 
-  SEXP bytes = Rf_allocVector(RAWSXP, (R_xlen_t) total);
+  SEXP bytes = Rf_allocVector(RAWSXP, (R_xlen_t) (size + w->borrowed_size));
   uint8_t* out = RAW(bytes);
 
   /* the buffer, with each borrowed payload where it belongs */

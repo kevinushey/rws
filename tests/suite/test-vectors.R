@@ -92,6 +92,21 @@ test_that("serializing to memory gives the bytes that writing to a file does", {
   }
 })
 
+test_that("a large vector in a tail that two lists share is serialized as it is written", {
+  v <- random_raw(4096L)
+  tail <- cons(v, NULL)
+  rm(v)
+  heads <- list(cons(1, tail), cons(2, tail))
+
+  expect_serialized_as_written(heads)
+  expect_roundtrip(heads)
+
+  # R does not count the two ways to the vector as two references to it,
+  # so it is written twice, and borrowed from twice
+  skip_if(.Call(rws:::r_rws_maybe_shared, tail[[1]]))
+  expect_identical(borrowed_size(heads), 2 * 4096)
+})
+
 test_that("large vectors in an environment are serialized as they are written", {
   env <- new.env(parent = emptyenv())
   env$x <- runif(1e4)
