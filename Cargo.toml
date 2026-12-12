@@ -5,15 +5,16 @@ edition = "2021"
 rust-version = "1.71"
 description = "Raw bindings to rws, a C library that saves and loads R workspaces"
 license = "MIT AND BSD-3-Clause"
+homepage = "https://kevinushey.github.io/rws/"
 repository = "https://github.com/kevinushey/rws"
-readme = "README.md"
+readme = "rust/README.md"
+keywords = ["r", "ffi", "serialization", "workspace"]
+categories = ["external-ffi-bindings", "encoding"]
 links = "rws"
 build = "rust/build.rs"
 autotests = false
 include = [
   "/Cargo.toml",
-  "/LICENSE",
-  "/README.md",
   "/inst/COPYRIGHTS",
   "/inst/include/rws.h",
   "/rust/**",
