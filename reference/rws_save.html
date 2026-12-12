@@ -89,8 +89,13 @@ Apart from that, an object that is read back is what R's own
 <code><a href="https://rdrr.io/r/base/serialize.html" class="external-link">serialize()</a></code> and <code><a href="https://rdrr.io/r/base/serialize.html" class="external-link">unserialize()</a></code> would have given: compiled code, the
 order of attributes and the layout of environments are all kept, with
 the exceptions below.</p>
-<p>Unlike <code><a href="https://rdrr.io/r/base/save.html" class="external-link">save()</a></code>, promises are not forced and active bindings are not
-evaluated: both are saved as they are, as are locked bindings.</p>
+<p>rws saves promises without forcing them and records the functions of
+active bindings without calling them. Locked bindings stay locked.</p>
+<p>When R serializes compiled code or the private state of an ALTREP
+object, it checks whether each environment it encounters is a
+namespace before calling the rws serialization hook. This check can
+call an active binding named <code>.__NAMESPACE__.</code> or an active <code>spec</code>
+binding in the environment that <code>.__NAMESPACE__.</code> refers to.</p>
 <p>References to <code>envir</code> itself, such as the environments of functions
 defined in it, are stored symbolically. After <code>rws_load()</code> they refer to
 the environment that was loaded into.</p>

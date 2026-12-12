@@ -127,7 +127,7 @@
 <h2 id="what-gets-restored">What gets restored<a class="anchor" aria-label="anchor" href="#what-gets-restored"></a>
 </h2>
 <ul>
-<li>rws saves promises and active bindings without evaluating them. Locked bindings stay locked.</li>
+<li>rws saves promises without forcing them and preserves active and locked bindings. Active bindings normally stay unevaluated. When R serializes compiled code or private ALTREP state, its namespace check can call an active <code>.__NAMESPACE__.</code> binding or an active <code>spec</code> binding in the environment it names.</li>
 <li>Shared vectors stay shared, even across different lists or data frames. One exception is compiled code. rws uses R’s own serializer for it, so vectors inside compiled code can be duplicated. Another is a list that holds, inside an environment, a copy of itself with other attributes. Elements that nothing else refers to are written for both.</li>
 <li>rws records package namespaces by name. If R can’t load a namespace, it warns and substitutes the global environment.</li>
 <li>External pointers come back as null pointers and weak references come back empty. Reopen resources such as database connections after loading.</li>
