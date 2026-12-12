@@ -80,6 +80,65 @@ test_that("compiled code that refers to the global environment goes where that i
   expect_identical(target$nested(), "loaded")
 })
 
+test_that("a bytecode constant with an active binding keeps the global environment by name", {
+  skip_if_not(length(setdiff(ls(globalenv(), all.names = TRUE), ".Random.seed")) == 0L)
+  on.exit(rm(list = c("value", "code", "direct"), envir = globalenv()))
+
+  env <- new.env(parent = baseenv())
+  inner <- global_fn(function() value)
+  attr(inner, "env") <- env
+  code <- compiler::compile(as.call(list(inner)))
+  makeActiveBinding(".__NAMESPACE__.", global_fn(function() stop("getter ran")), env)
+  assign("value", "global", globalenv())
+  assign("code", code, globalenv())
+
+  # A separate binding of the very same function should go to the load
+  # target. Check both orders of writing it and the bytecode.
+  file <- tempfile()
+  on.exit(unlink(file), add = TRUE)
+  for (first in c(FALSE, TRUE)) {
+    assign("direct", inner, globalenv())
+    if (first) {
+      assign("before", inner, globalenv())
+      on.exit(rm("before", envir = globalenv()), add = TRUE)
+    }
+
+    rws_save(file, globalenv(), compress = first)
+    target <- new.env(parent = globalenv())
+    rws_load(file, target)
+    target$value <- "loaded"
+    expect_identical(typeof(target$code), "bytecode")
+    expect_identical(eval(target$code), "global")
+    expect_identical(target$direct(), "loaded")
+    expect_true(bindingIsActive(".__NAMESPACE__.", attr(target$direct, "env")))
+  }
+})
+
+test_that("a hidden attribute on a wrapper does not cost a function its bytecode", {
+  skip_if_not(length(setdiff(ls(globalenv(), all.names = TRUE), ".Random.seed")) == 0L)
+  skip_if(getRversion() < "4.1.1")
+  x <- runif(1000)
+  attr(x, "hidden") <- globalenv()
+  y <- x
+  attr(y, "hidden") <- NULL
+  skip_if_not(is_altrep(y) && same_object(altrep_data1(y), x))
+
+  call <- as.call(list(as.name("sum"), y))
+  fun <- compiler::cmpfun(as.function(list(call), envir = baseenv()))
+  expect_true(is_compiled(fun))
+  assign("plain", fun, globalenv())
+  file <- tempfile()
+  on.exit({
+    unlink(file)
+    rm("plain", envir = globalenv())
+  })
+  rws_save(file, globalenv())
+  target <- new.env(parent = globalenv())
+  rws_load(file, target)
+  expect_true(is_compiled(target$plain))
+  expect_identical(target$plain(), sum(x))
+})
+
 test_that("a function in an attribute of an ALTREP vector goes where the global environment is loaded", {
   # all of the global environment is saved
   skip_if_not(length(setdiff(ls(globalenv(), all.names = TRUE), ".Random.seed")) == 0L)

@@ -1068,6 +1068,8 @@ void rws_writer_close(rws_writer* w)
   rws_zstd_encoder_free(w->encoder);
   rws_table_free(&w->table);
   rws_table_free(&w->data_written);
+  rws_table_free(&w->constant_ids);
+  rws_table_free(&w->constant_data);
   rws_table_free(&w->searched);
   memset(w, 0, sizeof(*w));
 }

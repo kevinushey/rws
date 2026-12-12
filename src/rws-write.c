@@ -12,6 +12,13 @@ static void write_code(rws_writer* w, SEXP code);
 
 /* ---- ids ---- */
 
+/* Objects in a constant can have different environment references.
+   Strings still use the same table and the same sequence of ids. */
+static inline rws_table* object_table(rws_writer* w)
+{
+  return w->in_constant ? &w->constant_ids : &w->table;
+}
+
 /*
  * Only objects that are still reachable when writing ends may be given an
  * id: the table is keyed by address, and the address of a temporary can be
@@ -24,7 +31,7 @@ static void register_object(rws_writer* w, SEXP x)
     Rf_error("rws: too many shared objects");
 
   bool inserted;
-  uint32_t* id = rws_table_insert(&w->table, x, &inserted);
+  uint32_t* id = rws_table_insert(object_table(w), x, &inserted);
   if (!inserted)
     Rf_error("rws: internal error: object registered twice");
 
@@ -44,7 +51,7 @@ static bool write_postorder_marker(rws_writer* w, SEXP x, bool shared)
     return false;
 
   uint32_t id;
-  if (rws_table_get(&w->table, x, &id)) {
+  if (rws_table_get(object_table(w), x, &id)) {
     rws_put_u8(w, RWS_MARKER_DEFINED);
     rws_put_varint(w, id);
     return true;
@@ -283,7 +290,7 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
     if (i + RWS_PREFETCH_AHEAD < n) {
       SEXP ahead = items[i + RWS_PREFETCH_AHEAD];
       if (looked_up)
-        RWS_PREFETCH(rws_table_first_slot(&w->table, ahead));
+        RWS_PREFETCH(rws_table_first_slot(object_table(w), ahead));
 
       /* Not into the first-level cache: writing the elements in between
          can take long, when they are lists themselves, and an Apple M4
@@ -487,7 +494,7 @@ static bool namespace_check_evaluates(SEXP env)
 static bool write_special_env(rws_writer* w, SEXP env)
 {
   uint8_t kind;
-  if (env == w->root_env)
+  if (env == w->root_env && !w->in_constant)
     kind = RWS_ROOT_ENV;
   else if (env == R_GlobalEnv)
     kind = RWS_GLOBAL_ENV;
@@ -677,6 +684,13 @@ static uint8_t wrapper_flags(SEXP x)
   return flags;
 }
 
+/* A wrapper serialized as the underlying data with only the visible
+   attributes. R itself has done this since 4.1.1. */
+static bool inline_wrapper(SEXP x)
+{
+  return wrapper_flags(x) == 0 && !ALTREP(R_altrep_data1(x));
+}
+
 static void write_wrapper(rws_writer* w, SEXP x, uint8_t tag)
 {
   rws_put_u8(w, tag);
@@ -760,18 +774,14 @@ static SEXP native_persistent_name(SEXP object, SEXP handle)
 
 /*
  * The environments that R's serialization writes by name, without asking
- * native_persistent_name() about them, and one that it would evaluate an
- * active binding of to tell that it has no name: it calls
- * R_IsNamespaceEnv(). Neither is for R's serialization to meet where it is
- * the environment being saved.
+ * native_persistent_name() about them.
  */
 static bool is_named_by_r(SEXP env)
 {
   return env == R_GlobalEnv
     || env == R_BaseEnv
     || is_namespace(env)
-    || R_IsPackageEnv(env)
-    || namespace_check_evaluates(env);
+    || R_IsPackageEnv(env);
 }
 
 /* What R can encounter before asking native_persistent_name(). Stop at
@@ -835,10 +845,13 @@ static unsigned search_code(rws_writer* w, SEXP x)
       found |= search.found;
     }
 
-    /* A base wrapper can also carry references in the wrapped vector.
-       Other ALTREP classes choose their own private serialized state. */
-    if (ALTREP(x) && is_wrapper(x))
-      return found | code_references(w, R_altrep_data1(x));
+    /* Match what R will serialize. For a wrapper that loses the hidden
+       attributes, only the elements of the underlying vector remain. */
+    if (ALTREP(x) && is_wrapper(x)) {
+      if (rws_r.version < RWS_R_VERSION(4, 1, 1) || !inline_wrapper(x))
+        return found | code_references(w, R_altrep_data1(x));
+      x = R_altrep_data1(x);
+    }
 
     SEXP rest;
     switch (TYPEOF(x)) {
@@ -915,8 +928,9 @@ static unsigned code_references(rws_writer* w, SEXP x)
  */
 static void write_code(rws_writer* w, SEXP code)
 {
-  bool compiled = TYPEOF(code) == BCODESXP && w->root_env != NULL && is_named_by_r(w->root_env);
-  if (compiled && (code_references(w, code) & REF_ROOT)) {
+  if (TYPEOF(code) == BCODESXP && w->root_env != NULL && !w->in_constant &&
+      (is_named_by_r(w->root_env) || namespace_check_evaluates(w->root_env)) &&
+      (code_references(w, code) & REF_ROOT)) {
     write_item(w, R_BytecodeExpr(code), rws_maybe_shared(code));
     return;
   }
@@ -1100,7 +1114,11 @@ static void write_native(rws_writer* w, SEXP x)
 
     /* A constant or attribute that leads back to 'x' can be reached
        again before 'x' has its id. Give it an id of its own. */
+    bool previous = w->in_constant;
+    if (stand_in && TYPEOF(x) == BCODESXP && w->root_env != NULL && is_named_by_r(w->root_env))
+      w->in_constant = true;
     write_item(w, object, stand_in);
+    w->in_constant = previous;
   }
 
   if (!write_postorder_marker(w, x, true)) {
@@ -1303,6 +1321,16 @@ static bool always_shared(uint8_t kind)
 /* Returns whether 'x' was looked up, by its address or as a string. */
 static bool write_item(rws_writer* w, SEXP x, bool force_shared)
 {
+  /* R hands these objects to the persistence hook even inside bytecode.
+     Their identity and contents belong to the workspace as usual. */
+  if (w->in_constant && x != w->root_env &&
+      (TYPEOF(x) == ENVSXP || TYPEOF(x) == EXTPTRSXP || TYPEOF(x) == WEAKREFSXP)) {
+    w->in_constant = false;
+    bool looked_up = write_item(w, x, force_shared);
+    w->in_constant = true;
+    return looked_up;
+  }
+
   switch (TYPEOF(x)) {
   case NILSXP:
     rws_put_u8(w, RWS_NULL);
@@ -1332,7 +1360,7 @@ static bool write_item(rws_writer* w, SEXP x, bool force_shared)
      attributes of the vector inside, which can be large and are out of
      sight, are left out (R's PR#18142). */
   SEXP wrapped = NULL;
-  if (kind == RWS_WRAP && wrapper_flags(x) == 0 && !ALTREP(R_altrep_data1(x))) {
+  if (kind == RWS_WRAP && inline_wrapper(x)) {
     wrapped = R_altrep_data1(x);
     kind = vector_kind(TYPEOF(x));
   }
@@ -1356,7 +1384,7 @@ static bool write_item(rws_writer* w, SEXP x, bool force_shared)
   bool looked_up = shared || shares_data;
   if (looked_up) {
     uint32_t id;
-    if (rws_table_get(&w->table, x, &id)) {
+    if (rws_table_get(object_table(w), x, &id)) {
       rws_put_u8(w, RWS_REF);
       rws_put_varint(w, id);
       return true;
@@ -1367,16 +1395,17 @@ static bool write_item(rws_writer* w, SEXP x, bool force_shared)
      is written with whichever of the two comes first. The other is then
      RWS_SAME_DATA, so the attributes of the vector inside are written only
      if it is reached itself. */
+  rws_table* data_written = w->in_constant ? &w->constant_data : &w->data_written;
   uint32_t data_id;
   bool same_data = false;
   if (shares_data) {
     /* A list has to be all written first, which is when it is put with
        the data that is written. A reader whose R has no wrappers for
        lists copies the list, and would have the elements read so far. */
-    same_data = (kind != RWS_LIST && rws_table_get(&w->table, wrapped, &data_id))
-      || rws_table_get(&w->data_written, wrapped, &data_id);
-  } else if (shared && w->data_written.count > 0 && is_wrapped_kind(kind)) {
-    same_data = rws_table_get(&w->data_written, x, &data_id);
+    same_data = (kind != RWS_LIST && rws_table_get(object_table(w), wrapped, &data_id))
+      || rws_table_get(data_written, wrapped, &data_id);
+  } else if (shared && data_written->count > 0 && is_wrapped_kind(kind)) {
+    same_data = rws_table_get(data_written, x, &data_id);
   }
 
   uint8_t tag = kind;
@@ -1492,11 +1521,11 @@ static bool write_item(rws_writer* w, SEXP x, bool force_shared)
 
   if (written != NULL) {
     uint32_t id;
-    if (!rws_table_get(&w->table, x, &id))
+    if (!rws_table_get(object_table(w), x, &id))
       Rf_error("rws: internal error: a vector was written without an id");
 
     bool inserted;
-    *rws_table_insert(&w->data_written, written, &inserted) = id;
+    *rws_table_insert(data_written, written, &inserted) = id;
   }
 
   return looked_up;

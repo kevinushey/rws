@@ -500,6 +500,13 @@ typedef struct rws_writer {
      around them: each is mapped to the id of that wrapper. */
   rws_table data_written;
 
+  /* A function in standalone bytecode can refer to the global environment
+     even when a direct binding of the same function refers to the load
+     target. Those two representations must have different object ids. */
+  bool in_constant;
+  rws_table constant_ids;
+  rws_table constant_data;
+
   /* Environments reached from compiled code, by object. See code_references(). */
   rws_table searched;
   uint32_t n_strings;
