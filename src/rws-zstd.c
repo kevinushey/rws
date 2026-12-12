@@ -125,6 +125,35 @@ size_t rws_zstd_compress(rws_zstd_encoder* encoder, const void* source, size_t n
   return ZSTD_isError(size) ? 0 : size;
 }
 
+size_t rws_zstd_compress_planes(
+  rws_zstd_encoder* encoder,
+  const void* source,
+  size_t n,
+  unsigned planes,
+  void* dest,
+  size_t capacity
+) {
+  size_t plane = n / planes;
+  size_t total = 0;
+
+  for (unsigned k = 0; k < planes; k++) {
+    size_t size = ZSTD_compressCCtx(
+      (ZSTD_CCtx*) encoder,
+      (char*) dest + total,
+      capacity - total,
+      (const char*) source + k * plane,
+      plane,
+      RWS_ZSTD_LEVEL
+    );
+    if (ZSTD_isError(size))
+      return 0;
+
+    total += size;
+  }
+
+  return total;
+}
+
 bool rws_zstd_decompress(rws_zstd_decoder* decoder, const void* source, size_t source_size, void* dest, size_t n)
 {
   /* an error is a size that no output has */

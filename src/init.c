@@ -154,6 +154,33 @@ static SEXP r_rws_borrowed_size(SEXP object)
   return Rf_ScalarReal(call.size);
 }
 
+/*
+ * The bytes of 'bytes' from 'source_offset' on, shuffled as elements of
+ * 'width' bytes, or put back from that. They are written 'dest_offset'
+ * bytes into the result, so that a test chooses how what is read and what
+ * is written are aligned, and the result has RWS_SHUFFLE_GUARD more bytes
+ * after them: what surrounds them tells whether anything else was written.
+ */
+#define RWS_SHUFFLE_GUARD 16
+
+static SEXP r_rws_shuffle(SEXP bytes, SEXP source_offset, SEXP dest_offset, SEXP width, SEXP unshuffle)
+{
+  size_t skipped = (size_t) Rf_asInteger(source_offset);
+  size_t before = (size_t) Rf_asInteger(dest_offset);
+  size_t n = (size_t) XLENGTH(bytes) - skipped;
+
+  SEXP result = PROTECT(Rf_allocVector(RAWSXP, (R_xlen_t) (before + n + RWS_SHUFFLE_GUARD)));
+  memset(RAW(result), 0xa5, (size_t) XLENGTH(result));
+
+  if (Rf_asLogical(unshuffle))
+    rws_unshuffle(RAW(bytes) + skipped, RAW(result) + before, n, (unsigned) Rf_asInteger(width));
+  else
+    rws_shuffle(RAW(bytes) + skipped, RAW(result) + before, n, (unsigned) Rf_asInteger(width));
+
+  UNPROTECT(1);
+  return result;
+}
+
 static const R_CallMethodDef call_methods[] = {
   { "r_rws_save", (DL_FUNC) &r_rws_save, 3 },
   { "r_rws_load", (DL_FUNC) &r_rws_load, 2 },
@@ -172,6 +199,7 @@ static const R_CallMethodDef call_methods[] = {
   { "r_rws_exact_division", (DL_FUNC) &r_rws_exact_division, 0 },
   { "r_rws_bare_object", (DL_FUNC) &r_rws_bare_object, 0 },
   { "r_rws_borrowed_size", (DL_FUNC) &r_rws_borrowed_size, 1 },
+  { "r_rws_shuffle", (DL_FUNC) &r_rws_shuffle, 5 },
   { NULL, NULL, 0 }
 };
 

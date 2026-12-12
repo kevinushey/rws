@@ -49,7 +49,9 @@
  *            8 bytes for each special element (RWS_FILTER_PACK8 only)
  *
  * The stored size is there for a codec other than RWS_CODEC_STORED, and is
- * smaller than what the codec was given. A block decodes to at most
+ * smaller than what the codec was given. The data of RWS_CODEC_ZSTD is one
+ * Zstandard frame or several, one after another, which together decode to
+ * what the codec was given. A block decodes to at most
  * RWS_BLOCK_SIZE bytes. The payload of a vector starts a block of its own
  * unless it is small, so a reader can decode most of it straight into the
  * vector.
@@ -238,6 +240,13 @@ enum {
 #define RWS_BORROW_MIN_SIZE ((size_t) 4096)
 
 /*
+ * A plane of a shuffled block is one byte of each of its elements. Planes
+ * that are shorter than this, or that compress to less than this each, are
+ * compressed together; see compress_planes().
+ */
+#define RWS_PLANE_MIN_SIZE ((size_t) 1024)
+
+/*
  * No block decodes to more than this many times its own size. The limit is
  * a loose one, because a block of elements that are all the same packs
  * into its header: a block that decodes to more than one byte takes at
@@ -317,12 +326,12 @@ void rws_pack(
 
 /* Unpack 'n' bytes of elements into 'dest'. 'source' has RWS_PACK_SLACK readable bytes after it. */
 void rws_unpack(
-  const uint8_t* source,
+  const uint8_t* restrict source,
   size_t n,
   unsigned width,
   const rws_packing* packing,
-  uint32_t* codes,
-  uint8_t* dest
+  uint32_t* restrict codes,
+  uint8_t* restrict dest
 );
 
 /* ---- writer ---- */

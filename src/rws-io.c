@@ -215,6 +215,49 @@ static void consider(encoding* best, const encoding* candidate, size_t n, const 
 }
 
 /*
+ * Compress 'n' bytes that are 'planes' parts of equal size into 'dest', and
+ * return the size, or zero if that cannot be done. 'dest' and 'spare' each
+ * have room for 'bound' bytes.
+ *
+ * The planes of shuffled elements have little in common. Those of the low
+ * bytes of doubles are often noise, and those of their exponents are not.
+ * Compressed as one frame, they are all coded with a table that fits none
+ * of them, and a reader decodes the noise at the same cost as the rest. So
+ * each plane is a frame of its own: Zstandard copies one that does not
+ * compress, both ways, and fits its tables to one that does. A reader need
+ * not know, because it decodes however many frames a block holds.
+ *
+ * A frame costs some tens of bytes, and planes that all compress well do
+ * have something in common. Where the frames come to very little, the
+ * planes are compressed as one frame as well, which is quick for data of
+ * that kind, and the smaller of the two is kept.
+ */
+static size_t compress_planes(
+  rws_writer* w,
+  const uint8_t* source,
+  size_t n,
+  unsigned planes,
+  uint8_t* dest,
+  uint8_t* spare,
+  size_t bound
+) {
+  if (planes == 1 || n / planes < RWS_PLANE_MIN_SIZE)
+    return rws_zstd_compress(w->encoder, source, n, dest, bound);
+
+  /* frames that do not fit are larger than the block, and so of no use */
+  size_t size = rws_zstd_compress_planes(w->encoder, source, n, planes, dest, bound);
+  if (size == 0 || size >= planes * RWS_PLANE_MIN_SIZE)
+    return size;
+
+  size_t whole = rws_zstd_compress(w->encoder, source, n, spare, bound);
+  if (whole == 0 || whole >= size)
+    return size;
+
+  memcpy(dest, spare, whole);
+  return whole;
+}
+
+/*
  * Write 'n' bytes, at most RWS_BLOCK_SIZE, as one block, in whichever way
  * comes out smallest:
  *
@@ -256,7 +299,16 @@ static void write_block(rws_writer* w, const uint8_t* data, size_t n, unsigned w
     shuffled.filter = width == 4 ? RWS_FILTER_SHUFFLE4 : RWS_FILTER_SHUFFLE8;
   }
 
-  shuffled.size = rws_zstd_compress(w->encoder, source, n, compressed, bound);
+  /* the room for packed and compressed bits is not in use yet */
+  shuffled.size = compress_planes(
+    w,
+    source,
+    n,
+    filter_width(shuffled.filter),
+    compressed,
+    recompressed,
+    bound
+  );
   if (shuffled.size != 0)
     consider(&best, &shuffled, n, NULL);
 
