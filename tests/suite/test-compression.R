@@ -481,6 +481,34 @@ test_that("each byte of the elements of a block is compressed by itself", {
   expect_lt(compression_ratio(runif(1e5)), 0.53)
 })
 
+test_that("repeated doubles can compress better with all eight bytes together", {
+  set.seed(452)
+  n <- block_length(1)
+
+  # One value repeated often, and many values repeated less often.
+  sparse <- rep(NA_real_, n)
+  sparse[sample.int(n, n %/% 10)] <- rnorm(n %/% 10)
+  sparse[1:6] <- c(0, -0, NaN, -NaN, Inf, -Inf)
+  levels <- sample(rnorm(1000), n, replace = TRUE)
+  expect_lt(compression_ratio(sparse), 0.15)
+  expect_lt(compression_ratio(levels), 0.35)
+
+  # A sample of repeats is reason to try, but the rest of the block
+  # still makes shuffling win here.
+  mixed <- runif(n)
+  mixed[1:512] <- 0
+
+  # Follow a block that packed, and end with a short block.
+  packed <- as.numeric(sample.int(16L, n, replace = TRUE))
+  x <- c(packed, sparse, levels, mixed, sparse[1:4096])
+  blocks <- written_blocks(rws_serialize(x, compress = TRUE))
+  data <- blocks[blocks$size >= 4096, ]
+  expect_identical(data$filter, c("pack", "none", "none", "shuffle", "none"))
+  expect_true(all(data$compressed[-1]))
+  expect_compressed_roundtrip(x)
+  expect_serialized_as_written(x, compress = TRUE)
+})
+
 test_that("a frame of one raw block is the frame that Zstandard gives bytes that do not compress", {
   set.seed(36)
 
