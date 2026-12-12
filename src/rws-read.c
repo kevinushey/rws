@@ -521,6 +521,38 @@ static inline const uint8_t* peek_varint(const uint8_t* p, const uint8_t* end, u
   return NULL;
 }
 
+/* With a large table the strings themselves can be far apart in memory.
+   Ask for each before R needs it in SET_STRING_ELT(), and give it the
+   time it takes to look up the rest of a batch. For a small table the
+   extra stores cost more than the prefetch saves. */
+#define RWS_STRING_BATCH 32
+#define RWS_PREFETCH_STRINGS_AFTER 65536
+
+/* A column with few labels can follow a large table of strings. Skip
+   prefetching if the first few references are all close together. This
+   is only a hint: the reader still checks every id before using it. */
+static bool scattered_strings(const uint8_t* cur, const uint8_t* end)
+{
+  uint64_t low = UINT64_MAX;
+  uint64_t high = 0;
+  for (int i = 0; i < 4; i++) {
+    uint64_t value;
+    cur = peek_varint(cur, end, &value);
+    if (cur == NULL || (value != 0 && !(value & 1)))
+      break;
+    if (value == 0)
+      continue;
+
+    uint64_t id = value >> 1;
+    low = id < low ? id : low;
+    high = id > high ? id : high;
+    if (high - low >= RWS_PAGE_SIZE)
+      return true;
+  }
+
+  return false;
+}
+
 /*
  * Read the elements of 'x' from 'start' on, for as long as they are
  * strings that read_string() would not have to create, which are NA and
@@ -545,6 +577,12 @@ static R_xlen_t read_repeated_strings(rws_reader* r, SEXP x, R_xlen_t start, R_x
   const uint64_t n_strings = (uint64_t) r->strings.count;
   const SEXP na = NA_STRING;
 
+  /* The table keeps the strings alive until they are assigned. */
+  SEXP batch[RWS_STRING_BATCH];
+  bool prefetch = n_strings > RWS_PREFETCH_STRINGS_AFTER &&
+                  n - start >= RWS_STRING_BATCH &&
+                  scattered_strings(cur, end);
+  int used = 0;
   R_xlen_t i = start;
   for (; i < n; i++) {
     uint64_t value;
@@ -560,9 +598,24 @@ static R_xlen_t read_repeated_strings(rws_reader* r, SEXP x, R_xlen_t start, R_x
     else
       break;
 
-    SET_STRING_ELT(x, i, string);
     cur = next;
+    if (!prefetch) {
+      SET_STRING_ELT(x, i, string);
+      continue;
+    }
+
+    RWS_PREFETCH(string);
+    batch[used++] = string;
+    if (used == RWS_STRING_BATCH) {
+      for (int j = 0; j < RWS_STRING_BATCH; j++)
+        SET_STRING_ELT(x, i + 1 - RWS_STRING_BATCH + j, batch[j]);
+      used = 0;
+    }
   }
+
+  /* Also when a new string or the end of the buffer cut the run short. */
+  for (int j = 0; j < used; j++)
+    SET_STRING_ELT(x, i - used + j, batch[j]);
 
   r->cur = cur;
   return i - start;
@@ -599,7 +652,8 @@ static void read_dictionary(rws_reader* r, SEXP x, R_xlen_t n)
   UNPROTECT(1);
 }
 
-static SEXP read_character(rws_reader* r, uint8_t tag)
+/* Keep the batch out of the recursive read_item() frame. */
+static RWS_NOINLINE SEXP read_character(rws_reader* r, uint8_t tag)
 {
   bool dictionary = (tag & RWS_KIND_MASK) == RWS_STR_DICT;
   if (dictionary && !r->dictionaries)
@@ -613,7 +667,9 @@ static SEXP read_character(rws_reader* r, uint8_t tag)
   } else {
     R_xlen_t i = 0;
     while (i < n) {
-      i += read_repeated_strings(r, x, i, n);
+      /* A nonzero even first byte starts a new string. */
+      if (r->cur != r->end && (*r->cur == 0 || (*r->cur & 1)))
+        i += read_repeated_strings(r, x, i, n);
       if (i == n)
         break;
 
