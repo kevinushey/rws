@@ -1213,6 +1213,8 @@ test_that("a read that ends in strings that repeat can be stopped", {
   # R does not look at the clock each time it is asked to look for an
   # interrupt, and a read here asks once. So the read is tried until one
   # is stopped before its binding is made: without the look, none is.
+  # The limit of a read that was not stopped is taken back where it is
+  # still no error for R to notice it, which it can at any time.
   stopped <- FALSE
   for (attempt in 1:30) {
     target <- new.env(parent = emptyenv())
@@ -1220,6 +1222,7 @@ test_that("a read that ends in strings that repeat can be stopped", {
       {
         setTimeLimit(elapsed = 0.01, transient = TRUE)
         rws_load(file, target)
+        setTimeLimit()
       },
       silent = TRUE
     )
