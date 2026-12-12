@@ -144,9 +144,14 @@ two paths lead to the same function.
 
 The writer’s table maps an object’s address in R (its `SEXP` pointer) to
 its ID. Looking up `x` never involves scanning its elements, whether it
-holds ten integers or ten million. A reference in the stream uses the
-ID, which the reader can use directly as an index into an R list of
-objects it has already created.
+holds ten integers or ten million. A reference in the stream uses the ID
+to look up an object the reader has already created.
+
+The reader starts with room for 64 objects and 64 strings. Each table
+doubles until it holds 4,096 entries. From then on the reader adds pages
+of 4,096 entries, so only a small directory of pages needs copying when
+it grows. Dividing an ID by 4,096 gives the page number and the
+remainder gives the position on that page.
 
 The table itself costs space. Consider a list of a million small
 vectors, each reachable only from its own slot. On R 4.0 and later,
@@ -191,10 +196,10 @@ identical(pair[[2]], x)
 
 The restored pair needs one 256 KiB payload until the assignment. R then
 makes a private copy for the first slot. The reader takes care to avoid
-triggering a copy for a vector with only one owner. It clears entries in
-its object table when it grows the table and again at the end of the
-read. Otherwise its own temporary references could make a vector look
-shared on its first modification.
+triggering a copy for a vector with only one owner. When it replaces a
+small object table, it clears the old entries. At the end of the read it
+clears every object page. Otherwise its own temporary references could
+make a vector look shared on its first modification.
 
 A second list in `src/rws-read.c` keeps unfinished objects alive across
 recursive calls. The reader clears these slots as it finishes each
@@ -285,9 +290,11 @@ On compilers that support prefetching, `write_character()` asks for the
 string and its likely table slot eight elements ahead. The processor can
 fetch them while the writer handles the intervening strings. For lists,
 the writer prefetches a table slot only when the previous element needed
-a lookup. On input, `read_repeated_strings()` handles runs of known IDs
-and missing values directly from the current buffer, returning to the
-general reader for a new string or more input.
+a lookup. On input, the reader caches a pointer to each page of strings
+so it can look up a string without calling into R.
+`read_repeated_strings()` handles runs of known IDs and missing values
+directly from the current buffer, returning to the general reader for a
+new string or more input.
 
 ## How compression trades time for space
 
