@@ -1,0 +1,45 @@
+// Builds the C library from the sources of the R package. Nothing here
+// looks for R: the library is built without R's headers and refers to
+// none of its symbols. See src/rws-r.h.
+
+// Not src/init.c, which is the glue of the R package and does need R.
+const SOURCES: [&str; 8] = [
+    "src/rws-api.c",
+    "src/rws-compat.c",
+    "src/rws-filter.c",
+    "src/rws-io.c",
+    "src/rws-read.c",
+    "src/rws-table.c",
+    "src/rws-write.c",
+    "src/rws-zstd.c",
+];
+
+fn main() {
+    // the headers, and the sources of Zstandard that src/rws-zstd.c includes
+    println!("cargo:rerun-if-changed=src");
+    println!("cargo:rerun-if-changed=inst/include/rws.h");
+
+    let mut build = cc::Build::new();
+    build.include("inst/include");
+    build.files(SOURCES);
+
+    if build.get_compiler().is_like_msvc() {
+        // 'restrict' is not a keyword of the compiler's default language
+        build.flag("/std:c11");
+        // fopen() and strerror() are used as the C standard has them
+        build.define("_CRT_SECURE_NO_WARNINGS", None);
+    } else {
+        build.flag_if_supported("-std=gnu99");
+    }
+
+    // functions that R calls back take parameters that they have no use for
+    build.flag_if_supported("-Wno-unused-parameter");
+
+    build.compile("rws");
+
+    // dlsym() and its relatives were in a library of their own before glibc 2.34
+    let os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+    if os == "linux" || os == "android" {
+        println!("cargo:rustc-link-lib=dl");
+    }
+}

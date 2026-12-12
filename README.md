@@ -9,8 +9,9 @@ two data frames share a column, rws writes that column once. When you
 load the workspace, the two data frames still share one copy in memory.
 As usual in R, editing a value in one data frame leaves the other unchanged.
 
-You can use rws as an R package or [from C](#use-from-c). Both require
-R 3.6 or later on a little-endian platform.
+You can use rws as an R package, [from C](#use-from-c), or
+[from Rust](#use-from-rust). All require R 3.6 or later on a
+little-endian platform.
 
 
 ## Install the R package
@@ -98,6 +99,12 @@ a data frame with ten million rows and six columns of mixed types took
 **22% of the uncompressed space**. Saving took just over three times as long
 and loading took about 1.5 times as long. Random bytes barely compressed at all.
 
+There's no compression level to choose. rws packs or rearranges numeric data before
+Zstandard sees it, so Zstandard's fastest regular level already finds nearly
+everything. In our measurements, higher levels took several times longer to
+save and left numeric data no smaller. Only text and code shrank further, by
+12% to 20% at level 6.
+
 You can read files across supported versions of R. If you exchange files
 with a build that lacks IEEE 754 double-precision division, leave
 compression off. Such builds can't read some compressed numeric vectors.
@@ -145,6 +152,21 @@ Pass `NULL` in place of `&options` for uncompressed output. The library
 signals failures as R errors. See the [public header](inst/include/rws.h)
 for the full C API.
 
+The library itself includes none of R's headers and links against none of
+R's symbols. It looks up R's functions by name when you initialize it.
+`rws_init()` looks in the R your program is linked against. If your program
+instead loads R's library at run time, call `rws_init_with()` and pass a
+function that looks up a name in that library.
+
+```c
+static void* lookup(const char* name, void* data)
+{
+  return dlsym(data, name);
+}
+
+rws_init_with(lookup, r_library);
+```
+
 ### Link with CMake
 
 If the rws source is in a subdirectory named `rws`, link your application
@@ -164,6 +186,50 @@ One build of rws works across supported R versions. Your application
 selects which R library to load, and `rws_init()` adapts to that version.
 The [embedding test](tests/embed/run-embed.cmake) shows how to select
 an R installation on Linux, macOS, and Windows.
+
+
+## Use from Rust
+
+The `rws-sys` crate in this repository declares the C API and builds the
+library from source. You need a C compiler, but not R: the build looks for
+no R installation, and the result links into a program that loads R at
+run time.
+
+```toml
+[dependencies]
+rws-sys = { git = "https://github.com/kevinushey/rws" }
+
+# Cargo otherwise builds the C code of a debug build without optimization.
+[profile.dev.package.rws-sys]
+opt-level = 3
+```
+
+Initialize the library once R is running, on the thread that runs R. With
+R's library opened by [libloading](https://docs.rs/libloading), the lookup
+function is a few lines.
+
+```rust
+use std::ffi::{c_char, c_void, CStr};
+
+unsafe extern "C" fn lookup(name: *const c_char, data: *mut c_void) -> *mut c_void {
+    let library = &*(data as *const libloading::Library);
+    match library.get::<*mut c_void>(CStr::from_ptr(name).to_bytes_with_nul()) {
+        Ok(symbol) => *symbol,
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+unsafe fn initialize(r: &libloading::Library) {
+    rws_sys::rws_init_with(lookup, r as *const libloading::Library as *mut c_void);
+}
+```
+
+The functions then match the C API, for example
+`rws_sys::rws_save(env, path, options)`. Each one signals failure as an R
+error, which is a `longjmp`. Call them where your program already catches
+R errors, such as under `R_ToplevelExec()`, and from frames that hold
+nothing with a destructor. `rws_sys::SEXP` is a pointer type of its own, so
+cast it to and from the `SEXP` of whichever R bindings you use.
 
 
 ## Development
@@ -186,5 +252,14 @@ To test the same build with additional R installations, add their home
 directories to the first `cmake` command. For example, use
 `"-DRWS_TEST_R_HOMES=/opt/R/3.6.3/lib/R;/opt/R/4.4.3/lib/R"`.
 
+Test the Rust crate through R's front-end, which sets `R_HOME` and the
+library paths that R needs. Without `R_HOME`, the test only checks that
+the crate links without R.
+
+```sh
+R CMD cargo test
+```
+
 For implementation details, see the [file format](src/rws-internal.h),
-[numeric compression](src/rws-filter.c), and [R compatibility code](src/rws-compat.c).
+[numeric compression](src/rws-filter.c), [R compatibility code](src/rws-compat.c),
+and the [declarations of R](src/rws-r.h) that stand in for R's headers.

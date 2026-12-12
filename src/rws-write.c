@@ -1,5 +1,3 @@
-#include <R_ext/Utils.h>
-
 #include "rws-internal.h"
 
 /* after Rinternals.h, which the above includes */
@@ -128,16 +126,16 @@ static void write_string(rws_writer* w, SEXP string)
 
 typedef struct attribute_writer {
   rws_writer* w;
-  bool has_dim;
+  bool has_dim;  /* or needs none: see write_attributes() */
   SEXP dimnames; /* held back until 'dim' is written, or NULL */
 } attribute_writer;
 
 /*
  * Attributes are written in the order R has them in, which is the order a
  * reader gives them back in. The one exception is a 'dimnames' that comes
- * before 'dim', which only C code can bring about: a reader restores
- * attributes with Rf_setAttrib(), which rejects 'dimnames' on an object
- * that has no 'dim' yet.
+ * before the 'dim' of an object with elements, which only C code can bring
+ * about: a reader sets the attributes of such an object with
+ * Rf_setAttrib(), which rejects 'dimnames' on one that has no 'dim' yet.
  */
 static SEXP write_attribute(SEXP name, SEXP value, void* data)
 {
@@ -165,7 +163,8 @@ static SEXP write_attribute(SEXP name, SEXP value, void* data)
 
 static void write_attributes(rws_writer* w, SEXP x)
 {
-  attribute_writer state = { w, false, NULL };
+  /* a slot of that name is not held back: see rws_has_elements() */
+  attribute_writer state = { w, !rws_has_elements(x), NULL };
   rws_map_attributes(x, write_attribute, &state);
 
   if (state.dimnames != NULL) {
@@ -356,8 +355,11 @@ static void write_pairlist(rws_writer* w, SEXP x, uint8_t tag)
       flags |= RWS_CELL_TAG;
     if (rws_has_attributes(cell))
       flags |= RWS_CELL_ATTR;
-    if (Rf_isS4(cell))
+    /* asked for once: a list of code is mostly cells */
+    int levels = rws_r.levels(cell);
+    if (levels & RWS_LEVELS_S4)
       flags |= RWS_CELL_S4;
+    flags |= (uint8_t) ((levels & RWS_LEVELS_MISSING) << RWS_CELL_NOTE_SHIFT);
 
     rws_put_u8(w, flags);
     if (flags & RWS_CELL_TAG)
@@ -373,9 +375,10 @@ static void write_pairlist(rws_writer* w, SEXP x, uint8_t tag)
 /* ---- promises ---- */
 
 /*
- * A promise that is not the binding of a variable: the code of another
- * promise, or an argument in a '...' list. One that is such a binding is
- * written with it; see write_bindings().
+ * A promise that is an object in what is written: the code of another
+ * promise, an argument in a '...' list, or what a variable is bound to
+ * when something else may hold the promise as well. Any other binding to
+ * a promise is written without one; see write_bindings().
  */
 static void write_promise(rws_writer* w, SEXP x, uint8_t tag)
 {
@@ -435,6 +438,55 @@ static void write_closure(rws_writer* w, SEXP x, uint8_t tag)
 
 /* ---- environments ---- */
 
+/* What 'sym' is bound to in the frame of 'env', or NULL if that is a
+   promise, an active binding or nothing. */
+static SEXP bound_value(SEXP sym, SEXP env)
+{
+  if (!rws_has_binding(sym, env))
+    return NULL;
+
+  rws_binding binding;
+  rws_get_binding(sym, env, &binding);
+
+  return binding.type == RWS_BINDING_VALUE ? binding.value : NULL;
+}
+
+/*
+ * What R_IsNamespaceEnv() tells, by what it goes by: a namespace has an
+ * environment as its '.__NAMESPACE__.', which has a character vector as its
+ * 'spec'. R looks the two up by their value, which calls the function of
+ * an active binding of either name; a namespace has none, so one is left
+ * alone here and the answer is no.
+ */
+static bool is_namespace(SEXP env)
+{
+  if (env == R_BaseNamespace)
+    return true;
+
+  SEXP info = bound_value(R_NamespaceEnvSymbol, env);
+  if (info == NULL || TYPEOF(info) != ENVSXP)
+    return false;
+
+  SEXP spec = bound_value(R_SpecSymbol, info);
+  return spec != NULL && TYPEOF(spec) == STRSXP && LENGTH(spec) > 0;
+}
+
+static bool is_active(SEXP sym, SEXP env)
+{
+  return rws_has_binding(sym, env) && R_BindingIsActive(sym, env);
+}
+
+/* Whether R_IsNamespaceEnv() would call a function to tell what 'env' is;
+   see is_namespace(). */
+static bool namespace_check_evaluates(SEXP env)
+{
+  if (is_active(R_NamespaceEnvSymbol, env))
+    return true;
+
+  SEXP info = bound_value(R_NamespaceEnvSymbol, env);
+  return info != NULL && TYPEOF(info) == ENVSXP && is_active(R_SpecSymbol, info);
+}
+
 static bool write_special_env(rws_writer* w, SEXP env)
 {
   uint8_t kind;
@@ -453,6 +505,29 @@ static bool write_special_env(rws_writer* w, SEXP env)
   return true;
 }
 
+/*
+ * The promise of a binding that is to be written as an object, which is how
+ * it stays one promise for everything that holds it: two environments that
+ * hold a promise without its value would otherwise each evaluate it. A
+ * reader takes it for the value of an ordinary binding, and binds it.
+ *
+ * Such a binding has nowhere to keep what rws_binding_missing() returns,
+ * so the promise of an argument that was not given is not written this way.
+ */
+static SEXP promise_to_share(SEXP sym, SEXP env, const rws_binding* binding)
+{
+  if (binding->type != RWS_BINDING_DELAYED && binding->type != RWS_BINDING_FORCED)
+    return NULL;
+  if (binding->missing != 0)
+    return NULL;
+
+  SEXP promise = rws_binding_promise(sym, env);
+  if (promise == NULL || !rws_maybe_shared(promise))
+    return NULL;
+
+  return promise;
+}
+
 /* Write the bindings of 'env' that 'names' lists, last to first if 'reverse'. */
 static void write_bindings(rws_writer* w, SEXP env, SEXP names, bool reverse)
 {
@@ -466,6 +541,12 @@ static void write_bindings(rws_writer* w, SEXP env, SEXP names, bool reverse)
     rws_get_binding(sym, env, &binding);
     if (binding.type == RWS_BINDING_UNBOUND)
       Rf_error("rws: no binding for '%s'", CHAR(PRINTNAME(sym)));
+
+    SEXP promise = promise_to_share(sym, env, &binding);
+    if (promise != NULL) {
+      binding.type = RWS_BINDING_VALUE;
+      binding.value = promise;
+    }
 
     uint8_t flags = (uint8_t) binding.type;
     if (R_BindingIsLocked(sym, env))
@@ -680,11 +761,20 @@ static SEXP native_persistent_name(SEXP object, SEXP handle)
   return Rf_mkString(name);
 }
 
-/* The environments that R's serialization writes by name, without asking
-   native_persistent_name() about them. */
+/*
+ * The environments that R's serialization writes by name, without asking
+ * native_persistent_name() about them, and one that it would evaluate an
+ * active binding of to tell that it has no name: it calls
+ * R_IsNamespaceEnv(). Neither is for R's serialization to meet where it is
+ * the environment being saved.
+ */
 static bool is_named_by_r(SEXP env)
 {
-  return env == R_GlobalEnv || env == R_BaseEnv || R_IsNamespaceEnv(env) || R_IsPackageEnv(env);
+  return env == R_GlobalEnv
+    || env == R_BaseEnv
+    || is_namespace(env)
+    || R_IsPackageEnv(env)
+    || namespace_check_evaluates(env);
 }
 
 typedef struct reference_search {
@@ -799,9 +889,10 @@ static bool refers_to_root(rws_writer* w, SEXP x)
  *
  * R's serialization would write the environment being saved by its name,
  * and compiled code would refer to the one of that name wherever it is
- * loaded. What it was compiled from is written in its place, and R
+ * loaded; or it would evaluate an active binding of it to find that it has
+ * no name. What the code was compiled from is written in its place, and R
  * compiles that again when it is used. Compiled code that is a value has
- * to stay compiled code, and is left to refer to it.
+ * to stay compiled code, and is left to R's serialization.
  */
 static void write_code(rws_writer* w, SEXP code)
 {
@@ -1069,7 +1160,7 @@ static uint8_t classify(SEXP x)
   case CLOSXP:
     return RWS_CLOSURE;
   case ENVSXP:
-    if (R_IsNamespaceEnv(x))
+    if (is_namespace(x))
       return RWS_NAMESPACE;
     if (R_IsPackageEnv(x))
       return RWS_PACKAGE_ENV;

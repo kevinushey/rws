@@ -24,6 +24,56 @@ test_that("S4 objects extending basic types round-trip", {
   expect_identical(out[[1]], n)
 })
 
+test_that("S4 slots named as the attributes that R has rules for round-trip", {
+  # each slot holds what R would refuse or convert if it were set as that
+  # attribute of a vector: names that are not strings, dimensions of
+  # something that has no elements, and row names that count from one
+  slots <- methods::setClass(
+    "RwsTestSlots",
+    representation(
+      names = "integer",
+      dim = "integer",
+      dimnames = "character",
+      tsp = "character",
+      comment = "numeric",
+      row.names = "integer"
+    ),
+    where = environment()
+  )
+  on.exit(methods::removeClass("RwsTestSlots", where = environment()))
+
+  x <- slots(
+    names = c(2L, 3L),
+    dim = c(2L, 3L),
+    dimnames = "a",
+    tsp = "b",
+    comment = 1,
+    row.names = c(1L, 2L, 3L)
+  )
+  expect_true(methods::validObject(x))
+
+  out <- roundtrip(x)
+  expect_identical(out, x)
+  expect_serialized_alike(out, x)
+  expect_true(methods::validObject(out))
+
+  # each slot alone, which is all it takes for an object not to be read,
+  # and puts 'dimnames' in an object that has no 'dim'
+  values <- list(names = 2:3, dim = 2:3, dimnames = "a", tsp = "b", comment = 1, row.names = c(1L, 2L, 3L))
+  for (name in names(values)) {
+    class <- paste0("RwsTestSlot_", name)
+    generator <- methods::setClass(
+      class,
+      representation = structure(list(class(values[[name]])), names = name),
+      where = environment()
+    )
+    x <- do.call(generator, values[name])
+    methods::removeClass(class, where = environment())
+
+    expect_serialized_alike(roundtrip(x), x)
+  }
+})
+
 test_that("S4 objects of every kind that are reachable twice round-trip", {
   env <- new.env(parent = emptyenv())
   objects <- list(

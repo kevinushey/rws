@@ -104,6 +104,35 @@ test_that("promises and lists that make no sense are rejected", {
   expect_error(rws_unserialize(item(0x13, 0x01, 0x02, 0x04, 0x00, 0x00, 0x00)), "invalid pairlist shape")
 })
 
+test_that("attributes that do not fit the elements of a vector are rejected", {
+  # the bytes of 'from' where they come once in those of 'x', replaced
+  patched <- function(x, from, to) {
+    bytes <- rws_serialize(x)
+    at <- which(vapply(
+      seq_len(length(bytes) - length(from) + 1L),
+      function(i) identical(bytes[i:(i + length(from) - 1L)], from),
+      logical(1)
+    ))
+    expect_length(at, 1L)
+
+    bytes[at:(at + length(from) - 1L)] <- to
+    bytes
+  }
+  int_bytes <- function(x) writeBin(as.integer(x), raw())
+
+  # six elements said to be in three rows of three, and in rows that have
+  # three names
+  m <- matrix(c(11L, 12L, 13L, 14L, 15L, 16L), 2, dimnames = list(c("a", "b"), NULL))
+  expect_identical(rws_unserialize(patched(m, int_bytes(c(2, 3)), int_bytes(c(2, 3)))), m)
+  expect_error(rws_unserialize(patched(m, int_bytes(c(2, 3)), int_bytes(c(3, 3)))), "dims")
+  expect_error(rws_unserialize(patched(m, int_bytes(c(2, 3)), int_bytes(c(3, 2)))), "dimnames")
+
+  # the same where the names are shared, and R stores a copy of them
+  shared <- list(m, attr(m, "dimnames"))
+  expect_identical(rws_unserialize(patched(shared, int_bytes(c(2, 3)), int_bytes(c(2, 3)))), shared)
+  expect_error(rws_unserialize(patched(shared, int_bytes(c(2, 3)), int_bytes(c(3, 2)))), "dimnames")
+})
+
 test_that("an encoding name that is not one is rejected", {
   bytes <- rws_serialize(1)
   rest <- bytes[-seq_along(file_header(bytes))]
@@ -178,13 +207,14 @@ test_that("binding flags that make no sense are rejected", {
   corrupt[[at]] <- as.raw(0x42)
   expect_error(rws_unserialize(corrupt), "invalid binding flags")
 
-  # a promise that is an argument in a way that R has no note for
-  delayed <- new.env(hash = FALSE, parent = emptyenv())
-  delayedAssign("a", 1 + 1, eval.env = delayed, assign.env = delayed)
+  # A promise that is an argument in a way that R has no note for. The
+  # promise is that of an argument that was not given, which is written
+  # with its binding whatever else may hold it.
+  delayed <- global_fn(function(a = 1 + 1) environment())()
   promise <- rws_serialize(delayed)
-  expect_identical(promise[at - 1:0], as.raw(c(0x01, 0x02)))
+  expect_identical(promise[at - 1:0], as.raw(c(0x01, 0x22)))
 
-  for (missing in as.raw(c(0x12, 0x22))) {
+  for (missing in as.raw(c(0x02, 0x12))) {
     noted <- promise
     noted[[at]] <- missing
     expect_identical(ls(rws_unserialize(noted)), "a")
@@ -209,7 +239,7 @@ test_that("binding flags that make no sense are rejected", {
 
   rws_save(file, delayed)
   saved <- readBin(file, "raw", file.size(file))
-  expect_identical(saved[at - 1:0], as.raw(c(0x01, 0x02)))
+  expect_identical(saved[at - 1:0], as.raw(c(0x01, 0x22)))
 
   saved[[at]] <- as.raw(0x32)
   writeBin(saved, file)
