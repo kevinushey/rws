@@ -108,28 +108,50 @@ test_that("a name that is bound twice does not have reading run a function", {
   # without source references, which would have the names in them again
   run <- as.function(alist(value = , stop("a function that was read has been run")), envir = globalenv())
 
-  # an active binding and an ordinary one, made in either order, in a
-  # hashed and in an unhashed frame: one of the orders is the one they are
-  # read in
-  for (active_first in c(TRUE, FALSE)) {
-    for (hash in c(TRUE, FALSE)) {
-      env <- new.env(hash = hash, parent = emptyenv())
-      if (active_first)
-        makeActiveBinding("rwsBoundA", run, env)
-      env$rwsBoundB <- 1
-      if (!active_first)
-        makeActiveBinding("rwsBoundA", run, env)
+  # An active binding and an ordinary one, in a hashed and in an unhashed
+  # frame. Which of the two is written first depends on their names in the
+  # one and on the order they were made in in the other, so each has
+  # either name and is made first or last.
+  cases <- expand.grid(
+    active = c("rwsBoundA", "rwsBoundB"),
+    active_first = c(TRUE, FALSE),
+    hash = c(TRUE, FALSE),
+    stringsAsFactors = FALSE
+  )
+  read_first <- character()
 
-      # the second name becomes the first
-      bytes <- rws_serialize(env)
-      at <- grepRaw("rwsBoundB", bytes, fixed = TRUE, all = TRUE)
-      expect_length(at, 1L)
-      bytes[at + 8L] <- charToRaw("A")
+  for (i in seq_len(nrow(cases))) {
+    active <- cases$active[[i]]
+    ordinary <- setdiff(c("rwsBoundA", "rwsBoundB"), active)
 
-      expect_error(out <- rws_unserialize(bytes), NA)
-      expect_identical(ls(out), "rwsBoundA")
-    }
+    env <- new.env(hash = cases$hash[[i]], parent = emptyenv())
+    if (cases$active_first[[i]])
+      makeActiveBinding(active, run, env)
+    assign(ordinary, 1, env)
+    if (!cases$active_first[[i]])
+      makeActiveBinding(active, run, env)
+
+    bytes <- rws_serialize(env)
+    at <- c(
+      active = grepRaw(active, bytes, fixed = TRUE, all = TRUE),
+      ordinary = grepRaw(ordinary, bytes, fixed = TRUE, all = TRUE)
+    )
+    expect_length(at, 2L)
+    first <- names(which.min(at))
+    read_first <- c(read_first, paste(first, if (cases$hash[[i]]) "hashed" else "unhashed"))
+
+    # both names become the first one
+    bytes[at + 8L] <- charToRaw("A")
+    expect_error(out <- rws_unserialize(bytes), NA)
+    expect_identical(ls(out), "rwsBoundA")
+
+    # the binding that is read last is the one that the name has
+    expect_identical(bindingIsActive("rwsBoundA", out), first == "ordinary")
+    if (first == "active")
+      expect_identical(out$rwsBoundA, 1)
   }
+
+  expect_setequal(read_first, c("active hashed", "ordinary hashed", "active unhashed", "ordinary unhashed"))
 })
 
 test_that("an encoding name that is not one is rejected", {
