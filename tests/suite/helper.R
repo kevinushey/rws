@@ -231,9 +231,10 @@ c_setlocale <- function(name) {
 # under an R before that (msvcrt).
 c_locale_is_r_locale <- function(other) {
   initial <- Sys.getlocale("LC_CTYPE")
-  on.exit(c_setlocale(initial))
+  reached <- c_setlocale(other) && !identical(Sys.getlocale("LC_CTYPE"), initial)
+  c_setlocale(initial)
 
-  c_setlocale(other) && !identical(Sys.getlocale("LC_CTYPE"), initial)
+  reached
 }
 
 # Have R look at the locale again, which every call of Sys.setlocale() does
