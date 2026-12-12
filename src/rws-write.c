@@ -70,20 +70,11 @@ static bool write_postorder_marker(rws_writer* w, SEXP x, bool shared)
  * R keeps one CHARSXP per distinct string, so going by address writes each
  * distinct string once, and a reader creates it once.
  */
-static void write_string(rws_writer* w, SEXP string)
+
+/* Write a string that rws_table_insert() has just added, with 'id' where
+   the table keeps its id. */
+static void write_new_string(rws_writer* w, SEXP string, uint32_t* id)
 {
-  if (string == NA_STRING) {
-    rws_put_varint(w, 0);
-    return;
-  }
-
-  bool inserted;
-  uint32_t* id = rws_table_insert(&w->table, string, &inserted);
-  if (!inserted) {
-    rws_put_varint(w, ((uint64_t) *id << 1) | 1);
-    return;
-  }
-
   if (w->n_strings == UINT32_MAX)
     Rf_error("rws: too many distinct strings");
   *id = w->n_strings++;
@@ -113,6 +104,21 @@ static void write_string(rws_writer* w, SEXP string)
 
   rws_put_varint(w, ((((uint64_t) n << 2) | encoding) + 1) << 1);
   rws_put_bytes(w, data, n);
+}
+
+static void write_string(rws_writer* w, SEXP string)
+{
+  if (string == NA_STRING) {
+    rws_put_varint(w, 0);
+    return;
+  }
+
+  bool inserted;
+  uint32_t* id = rws_table_insert(&w->table, string, &inserted);
+  if (inserted)
+    write_new_string(w, string, id);
+  else
+    rws_put_varint(w, ((uint64_t) *id << 1) | 1);
 }
 
 /* ---- attributes ---- */
@@ -199,7 +205,19 @@ static void write_character(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
   R_xlen_t n = XLENGTH(elements);
   rws_put_varint(w, (uint64_t) n);
 
+  /*
+   * What follows is write_string() for each element, with where the next
+   * byte goes kept here rather than in the writer. A column of labels is
+   * all strings that were written before, each a byte or two, and going
+   * to the writer for every one of them is most of what writing it takes.
+   * The writer is told where its buffer ends before anything else gets
+   * to write to it, and asked again after.
+   */
   const SEXP* strings = STRING_PTR_RO(elements);
+  const SEXP na = NA_STRING;
+  uint8_t* out = w->buffer + w->size;
+  const uint8_t* end = w->buffer + w->capacity;
+
   for (R_xlen_t i = 0; i < n; i++) {
     if (i + RWS_PREFETCH_AHEAD < n) {
       SEXP ahead = strings[i + RWS_PREFETCH_AHEAD];
@@ -212,8 +230,35 @@ static void write_character(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
       RWS_PREFETCH(ahead);
     }
 
-    write_string(w, strings[i]);
+    /* as rws_put_varint() makes room, so that a block is cut where it
+       would be if every string went through write_string() */
+    if (RWS_UNLIKELY(end - out < RWS_VARINT_MAX)) {
+      w->size = (size_t) (out - w->buffer);
+      rws_writer_reserve(w, RWS_VARINT_MAX);
+      out = w->buffer + w->size;
+      end = w->buffer + w->capacity;
+    }
+
+    SEXP string = strings[i];
+    if (string == na) {
+      *out++ = 0;
+      continue;
+    }
+
+    bool inserted;
+    uint32_t* id = rws_table_insert(&w->table, string, &inserted);
+    if (!inserted) {
+      out = rws_encode_varint(out, ((uint64_t) *id << 1) | 1);
+      continue;
+    }
+
+    w->size = (size_t) (out - w->buffer);
+    write_new_string(w, string, id);
+    out = w->buffer + w->size;
+    end = w->buffer + w->capacity;
   }
+
+  w->size = (size_t) (out - w->buffer);
 
   if (tag & RWS_FLAG_ATTR)
     write_attributes(w, x);
