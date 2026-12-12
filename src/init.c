@@ -313,6 +313,37 @@ static SEXP r_rws_unpack(SEXP packed, SEXP like, SEXP source_offset)
   return result;
 }
 
+/*
+ * The frame that Zstandard makes of 'bytes', or the frame that holds them
+ * as they are if 'raw' says so, which is no bytes where the library writes
+ * no such frame.
+ */
+static SEXP r_rws_zstd_frame(SEXP bytes, SEXP raw)
+{
+  if (TYPEOF(bytes) != RAWSXP)
+    Rf_error("'bytes' must be a raw vector");
+
+  size_t n = (size_t) XLENGTH(bytes);
+  size_t bound = rws_zstd_bound(n);
+  uint8_t* frame = (uint8_t*) R_alloc(bound, 1);
+
+  size_t size;
+  if (Rf_asLogical(raw)) {
+    size = rws_zstd_raw_frame(RAW(bytes), n, frame, bound);
+  } else {
+    rws_zstd_encoder* encoder = rws_zstd_encoder_create();
+    if (encoder == NULL)
+      Rf_error("rws: cannot allocate memory");
+
+    size = rws_zstd_compress(encoder, RAW(bytes), n, frame, bound);
+    rws_zstd_encoder_free(encoder);
+  }
+
+  SEXP result = Rf_allocVector(RAWSXP, (R_xlen_t) size);
+  memcpy(RAW(result), frame, size);
+  return result;
+}
+
 static const R_CallMethodDef call_methods[] = {
   { "r_rws_save", (DL_FUNC) &r_rws_save, 3 },
   { "r_rws_load", (DL_FUNC) &r_rws_load, 2 },
@@ -335,6 +366,7 @@ static const R_CallMethodDef call_methods[] = {
   { "r_rws_shuffle", (DL_FUNC) &r_rws_shuffle, 5 },
   { "r_rws_pack", (DL_FUNC) &r_rws_pack, 2 },
   { "r_rws_unpack", (DL_FUNC) &r_rws_unpack, 3 },
+  { "r_rws_zstd_frame", (DL_FUNC) &r_rws_zstd_frame, 2 },
   { NULL, NULL, 0 }
 };
 
