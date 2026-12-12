@@ -727,12 +727,13 @@ static SEXP native_persistent_name(SEXP object, SEXP handle)
 }
 
 /*
- * The environments that R's serialization does not hand to
- * native_persistent_name() as they are: it writes the first four by name
- * without asking, and it calls R_IsNamespaceEnv() to tell, which would
- * evaluate an active binding of the last.
+ * The environments that R's serialization writes by name, without asking
+ * native_persistent_name() about them, and one that it would evaluate an
+ * active binding of to tell that it has no name: it calls
+ * R_IsNamespaceEnv(). Neither is for R's serialization to meet where it is
+ * the environment being saved.
  */
-static bool is_kept_from_r(SEXP env)
+static bool is_named_by_r(SEXP env)
 {
   return env == R_GlobalEnv
     || env == R_BaseEnv
@@ -860,7 +861,7 @@ static bool refers_to_root(rws_writer* w, SEXP x)
  */
 static void write_code(rws_writer* w, SEXP code)
 {
-  bool compiled = TYPEOF(code) == BCODESXP && w->root_env != NULL && is_kept_from_r(w->root_env);
+  bool compiled = TYPEOF(code) == BCODESXP && w->root_env != NULL && is_named_by_r(w->root_env);
   if (compiled && refers_to_root(w, code)) {
     write_item(w, R_BytecodeExpr(code), rws_maybe_shared(code));
     return;
