@@ -4,6 +4,8 @@
 /*
  * rws: fast, sharing-preserving serialization of R workspaces.
  *
+ * rws_init() must be called before any other function here.
+ *
  * Every function here must be called from the thread running R, and signals
  * failure as an R error (a longjmp). Resources owned by the library (open
  * files, buffers) are released before the error propagates, and a failed
@@ -42,6 +44,20 @@ typedef struct rws_options {
    */
   int compress;
 } rws_options;
+
+/*
+ * Find out which version of R is running and which entry points it has,
+ * and choose how to do what differs between versions of R. Call this once
+ * R is initialized. Calling it again does nothing.
+ *
+ * The library does not depend on the version of R that it was built with:
+ * one build works with every version of R that it supports, R 3.6 and
+ * later, and this is where it adapts to the one it finds. The error for a
+ * version of R that lacks something the library needs names what is
+ * missing, and leaves the other functions here failing with an error of
+ * their own.
+ */
+void rws_init(void);
 
 /*
  * Save every binding of 'env' (hidden names included) to the file at 'path'.

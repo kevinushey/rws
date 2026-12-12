@@ -71,7 +71,7 @@ static SEXP r_rws_same_object(SEXP x, SEXP y)
 
 static SEXP r_rws_maybe_shared(SEXP x)
 {
-  return Rf_ScalarLogical(MAYBE_SHARED(x));
+  return Rf_ScalarLogical(rws_known_shared(x));
 }
 
 static SEXP r_rws_is_altrep(SEXP x)
@@ -141,4 +141,6 @@ void R_init_rws(DllInfo* dll)
 {
   R_registerRoutines(dll, NULL, call_methods, NULL, NULL);
   R_useDynamicSymbols(dll, FALSE);
+
+  rws_init();
 }

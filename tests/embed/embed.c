@@ -2,6 +2,10 @@
  * Checks that the library works when linked into a program that embeds R,
  * the way a CMake project would use it: build a workspace, save it, load it
  * into another environment, and compare the two.
+ *
+ * The program is also run under versions of R other than the one it was
+ * built with, so the workspace has in it something for each thing that
+ * rws_init() chooses how to do: see src/rws-compat.c.
  */
 
 #include <stdio.h>
@@ -34,35 +38,100 @@ static SEXP new_workspace(void)
   return evaluate("new.env(parent = globalenv())", R_BaseEnv);
 }
 
+static const char* const workspace =
+  "x <- runif(1000);"
+  "y <- x;"
+  "df <- data.frame(a = 1:3, b = letters[1:3]);"
+  "f <- function(n) x[seq_len(n)];"
+  "compiled <- compiler::cmpfun(function(n) n + 1);"
+  "note <- x;"
+  "attr(note, 'note') <- 'a copy with an attribute, which R makes a wrapper';"
+  "nested <- new.env(hash = TRUE, size = 29L);"
+  "nested$x <- x;"
+  "delayedAssign('delayed', x[[1]] + 1);"
+  "delayedAssign('forced', 6 * 7);"
+  "forced;"
+  "makeActiveBinding('active', function() 42, environment());"
+  "frame <- (function(a, b = 2, ...) environment())(1 + 1, , x)";
+
+/* Each is evaluated where 'saved' and 'loaded' are the two workspaces and
+   'names' is what rws_load() returned, and is to give TRUE. */
+static const char* const checks[] = {
+  "setequal(names, ls(saved, all.names = TRUE))",
+  "setequal(names, ls(loaded, all.names = TRUE))",
+  "identical(loaded$x, saved$x)",
+  "identical(loaded$df, saved$df)",
+  "identical(loaded$f(3), saved$x[1:3])",
+  "identical(environment(loaded$f), loaded)",
+  "identical(loaded$compiled(1), 2)",
+  "identical(parent.env(loaded$nested), loaded)",
+  "identical(loaded$nested$x, saved$x)",
+  "identical(eval(quote(substitute(delayed)), loaded), quote(x[[1]] + 1))",
+  "identical(loaded$delayed, saved$x[[1]] + 1)",
+  "identical(eval(quote(substitute(forced)), loaded), quote(6 * 7))",
+  "identical(loaded$forced, 42)",
+  "bindingIsActive('active', loaded)",
+  "identical(loaded$active, 42)",
+  "identical(eval(quote(substitute(a)), loaded$frame), quote(1 + 1))",
+  "identical(eval(quote(c(missing(a), missing(b))), loaded$frame), c(FALSE, TRUE))",
+  "identical(loaded$frame$b, 2)",
+  "identical(eval(quote(list(...)), loaded$frame), list(saved$x))",
+  "identical(loaded$note, saved$note)"
+};
+
 /* Save 'saved', load it into a new environment, and compare the two. */
 static int round_trip_fails(SEXP saved, const rws_options* options)
 {
   const char* path = "rws-embed-test.rws";
   rws_save(saved, path, options);
 
+  /* a variable in the way of the active binding, which has to go first */
   SEXP loaded = PROTECT(new_workspace());
+  evaluate("active <- 'in the way'", loaded);
+
   SEXP names = PROTECT(rws_load(path, loaded));
   remove(path);
-
-  Rf_defineVar(Rf_install("saved"), saved, R_GlobalEnv);
-  Rf_defineVar(Rf_install("loaded"), loaded, R_GlobalEnv);
-  SEXP ok = evaluate(
-    "identical(loaded$x, saved$x) &&"
-    "  identical(loaded$df, saved$df) &&"
-    "  identical(loaded$f(3), saved$x[1:3]) &&"
-    "  identical(environment(loaded$f), loaded)",
-    R_GlobalEnv
-  );
-
-  int failed = Rf_asLogical(ok) != TRUE || XLENGTH(names) != 4;
 
   /* 'x' and 'y' were one vector when saved, and must be one vector again */
   SEXP x = Rf_eval(Rf_install("x"), loaded);
   SEXP y = Rf_eval(Rf_install("y"), loaded);
-  failed = failed || x != y;
+  int failed = x != y;
+  if (failed)
+    printf("FAILED: 'x' and 'y' are no longer one vector\n");
+
+  Rf_defineVar(Rf_install("saved"), saved, R_GlobalEnv);
+  Rf_defineVar(Rf_install("loaded"), loaded, R_GlobalEnv);
+  Rf_defineVar(Rf_install("names"), names, R_GlobalEnv);
+  for (size_t i = 0; i < sizeof(checks) / sizeof(checks[0]); i++) {
+    if (Rf_asLogical(evaluate(checks[i], R_GlobalEnv)) == TRUE)
+      continue;
+
+    printf("FAILED: %s\n", checks[i]);
+    failed = 1;
+  }
 
   UNPROTECT(2);
   return failed;
+}
+
+/* Run under R_ToplevelExec(), which is where an R error from the library ends up. */
+static void run(void* data)
+{
+  int* failed = data;
+
+  rws_init();
+
+  SEXP saved = PROTECT(new_workspace());
+  evaluate(workspace, saved);
+
+  rws_options compressed = { 1 };
+  *failed = round_trip_fails(saved, NULL) || round_trip_fails(saved, &compressed);
+
+  /* which R this was shows in the test's output, as it need not be the one built with */
+  SEXP version = evaluate("R.version.string", R_BaseEnv);
+  printf("%s: %s\n", *failed ? "FAILED" : "ok", CHAR(STRING_ELT(version, 0)));
+
+  UNPROTECT(1);
 }
 
 int main(void)
@@ -71,21 +140,11 @@ int main(void)
   char* args[] = { "rws-embed", "--vanilla", "--quiet", "-s" };
   Rf_initEmbeddedR(sizeof(args) / sizeof(args[0]), args);
 
-  SEXP saved = PROTECT(new_workspace());
-  evaluate(
-    "x <- runif(1000);"
-    "y <- x;"
-    "df <- data.frame(a = 1:3, b = letters[1:3]);"
-    "f <- function(n) x[seq_len(n)]",
-    saved
-  );
+  int failed = 1;
+  if (!R_ToplevelExec(run, &failed))
+    printf("FAILED: an R error\n");
 
-  rws_options compressed = { 1 };
-  int failed = round_trip_fails(saved, NULL) || round_trip_fails(saved, &compressed);
-
-  UNPROTECT(1);
   Rf_endEmbeddedR(0);
 
-  printf("%s\n", failed ? "FAILED" : "ok");
   return failed ? EXIT_FAILURE : EXIT_SUCCESS;
 }

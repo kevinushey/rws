@@ -679,7 +679,7 @@ static bool search_for_root(rws_writer* w, SEXP x)
     }
 
     /* what can be reached another way is searched once */
-    if (MAYBE_SHARED(rest))
+    if (rws_known_shared(rest))
       return refers_to_root(w, rest);
 
     x = rest;
@@ -697,7 +697,7 @@ static bool search_for_root(rws_writer* w, SEXP x)
  */
 static bool refers_to_root(rws_writer* w, SEXP x)
 {
-  if (!MAYBE_SHARED(x) || TYPEOF(x) == ENVSXP)
+  if (!rws_known_shared(x) || TYPEOF(x) == ENVSXP)
     return search_for_root(w, x);
 
   uint32_t known;

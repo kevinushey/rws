@@ -14,6 +14,7 @@ endif()
 add_library(
   rws
   src/rws-api.c
+  src/rws-compat.c
   src/rws-filter.c
   src/rws-io.c
   src/rws-read.c
@@ -24,7 +25,8 @@ add_library(
 add_library(rws::rws ALIAS rws)
 
 target_include_directories(rws PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/inst/include")
-target_link_libraries(rws PUBLIC R::R)
+# CMAKE_DL_LIBS: R's entry points are looked up with dlsym(); see src/rws-compat.c.
+target_link_libraries(rws PUBLIC R::R ${CMAKE_DL_LIBS})
 set_target_properties(
   rws
   PROPERTIES

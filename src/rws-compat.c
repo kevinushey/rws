@@ -1,0 +1,510 @@
+/*
+ * Finding out what the running R is and has, and the stand-ins for the
+ * entry points that it lacks; see rws-compat.h.
+ */
+
+#ifdef _WIN32
+# include <windows.h>
+#else
+# ifndef _GNU_SOURCE
+#  define _GNU_SOURCE /* for dladdr() */
+# endif
+# include <dlfcn.h>
+#endif
+
+#include <stdio.h>
+#include <string.h>
+
+#include "rws.h"
+#include "rws-compat.h"
+
+rws_runtime rws_r;
+
+/* ---- looking up R's entry points ---- */
+
+/*
+ * A handle on the library that R itself is in, which is the one that
+ * this library's own references to R were bound to. Entry points are
+ * looked up there and not in the whole process, where a name as plain as
+ * NAMED or LEVELS could be someone else's.
+ */
+#ifdef _WIN32
+
+static void* r_library(void)
+{
+  HMODULE module;
+  DWORD flags = GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT;
+  if (!GetModuleHandleExA(flags, (LPCSTR) &R_NilValue, &module))
+    return NULL;
+
+  return module;
+}
+
+static void* library_symbol(void* library, const char* name)
+{
+  if (library == NULL)
+    return NULL;
+
+  return (void*) GetProcAddress((HMODULE) library, name);
+}
+
+#else
+
+static void* r_library(void)
+{
+# ifdef RTLD_NOLOAD
+  Dl_info info;
+  if (dladdr((void*) &R_NilValue, &info) != 0 && info.dli_fname != NULL)
+    return dlopen(info.dli_fname, RTLD_LAZY | RTLD_NOLOAD);
+# endif
+
+  return NULL;
+}
+
+static void* library_symbol(void* library, const char* name)
+{
+  /* The address of R_NilValue does not always lead to a library that can
+     be opened: a program that was not built to be relocated has a copy
+     of the variable, and that copy is what the address is of. Whatever
+     the process has loaded for all to see is searched in that case. */
+  return dlsym(library != NULL ? library : RTLD_DEFAULT, name);
+}
+
+#endif
+
+/* Function pointers are filled in from data pointers. */
+typedef char rws_assert_pointer_sizes[sizeof(void*) == sizeof(void (*)(void)) ? 1 : -1];
+
+typedef struct lookup {
+  void* library;
+  char missing[256]; /* the names that need() did not find, separated by commas */
+} lookup;
+
+/*
+ * Set the pointer to a function that 'slot' is the address of to R's
+ * entry point of the given name, or to NULL if the running R has none.
+ * Nothing checks that the function is of the type that the pointer says.
+ */
+static bool find(lookup* l, void* slot, const char* name)
+{
+  void* address = library_symbol(l->library, name);
+  memcpy(slot, &address, sizeof(address));
+
+  return address != NULL;
+}
+
+/* As find(), for an entry point that there is no doing without. */
+static void need(lookup* l, void* slot, const char* name)
+{
+  if (find(l, slot, name))
+    return;
+
+  size_t used = strlen(l->missing);
+  snprintf(l->missing + used, sizeof(l->missing) - used, "%s%s", used > 0 ? ", " : "", name);
+}
+
+/* ---- stand-ins ---- */
+
+/*
+ * What the stand-ins are made of: entry points that rws_init() looks up
+ * only if it chose a stand-in that calls them, so that most are NULL
+ * under any one version of R. Nothing else may call them.
+ */
+static struct {
+  int (*refcnt)(SEXP x);
+  int (*named)(SEXP x);
+  void (*set_formals)(SEXP closure, SEXP v);
+  void (*set_body)(SEXP closure, SEXP v);
+  void (*set_cloenv)(SEXP closure, SEXP v);
+  SEXP (*attrib)(SEXP x);
+  void (*set_attrib)(SEXP x, SEXP v);
+  void (*set_object)(SEXP x, int v);
+  void (*unset_s4_object)(SEXP x);
+  SEXP (*symvalue)(SEXP sym);
+  SEXP (*find_var_in_frame3)(SEXP env, SEXP sym, Rboolean get);
+
+  /* R 4.6: what describe_binding_by_type() is made of */
+  int (*get_binding_type)(SEXP sym, SEXP env);
+  SEXP (*get_var)(SEXP sym, SEXP env, Rboolean inherits);
+  SEXP (*delayed_binding_expression)(SEXP sym, SEXP env);
+  SEXP (*delayed_binding_environment)(SEXP sym, SEXP env);
+  SEXP (*forced_binding_expression)(SEXP sym, SEXP env);
+} parts;
+
+/* R 4.0 to 4.4, where MAYBE_SHARED() is a macro that R's headers define as this. */
+static int maybe_shared_by_refcnt(SEXP x)
+{
+  return parts.refcnt(x) > 1;
+}
+
+/* R 3.6, likewise. */
+static int maybe_shared_by_named(SEXP x)
+{
+  return parts.named(x) > 1;
+}
+
+static SEXP new_env_by_call(SEXP parent, int hash, int size)
+{
+  SEXP call = PROTECT(
+    Rf_lang4(
+      Rf_install("new.env"),
+      Rf_ScalarLogical(hash),
+      parent,
+      Rf_ScalarInteger(size)
+    )
+  );
+
+  SEXP env = Rf_eval(call, R_BaseEnv);
+  UNPROTECT(1);
+
+  return env;
+}
+
+static SEXP mk_closure_of_parts(SEXP formals, SEXP body, SEXP env)
+{
+  SEXP closure = PROTECT(rws_r.alloc_sexp(CLOSXP));
+  parts.set_formals(closure, formals);
+  parts.set_body(closure, body);
+  parts.set_cloenv(closure, env);
+  UNPROTECT(1);
+
+  return closure;
+}
+
+static int any_attrib_of_list(SEXP x)
+{
+  return parts.attrib(x) != R_NilValue;
+}
+
+/* As R_mapAttrib() does, stop at the first call that returns other than NULL. */
+static SEXP map_attrib_of_list(SEXP x, rws_attribute_fn fn, void* data)
+{
+  for (SEXP a = parts.attrib(x); a != R_NilValue; a = CDR(a)) {
+    SEXP result = fn(TAG(a), CAR(a), data);
+    if (result != NULL)
+      return result;
+  }
+
+  return NULL;
+}
+
+static void clear_attrib_of_list(SEXP x)
+{
+  parts.set_attrib(x, R_NilValue);
+  parts.set_object(x, 0);
+  parts.unset_s4_object(x);
+}
+
+static SEXP altrep_class_name_of_list(SEXP x)
+{
+  return CAR(parts.attrib(ALTREP_CLASS(x)));
+}
+
+static SEXP altrep_class_package_of_list(SEXP x)
+{
+  return CADR(parts.attrib(ALTREP_CLASS(x)));
+}
+
+static Rboolean exists_var_by_cell(SEXP env, SEXP sym)
+{
+  /* not Rf_findVarInFrame3(), which calls the function of an active binding
+     even when asked only whether there is one */
+  return rws_r.find_var_loc_in_frame(env, sym).cell != NULL ? TRUE : FALSE;
+}
+
+static void remove_var_by_call(SEXP sym, SEXP env)
+{
+  SEXP name = PROTECT(Rf_ScalarString(PRINTNAME(sym)));
+  SEXP call = PROTECT(Rf_lang3(Rf_install("rm"), name, env));
+  SET_TAG(CDR(call), Rf_install("list"));
+  SET_TAG(CDDR(call), Rf_install("envir"));
+
+  Rf_eval(call, R_BaseEnv);
+  UNPROTECT(2);
+}
+
+static SEXP active_binding_function_of_cell(SEXP sym, SEXP env)
+{
+  /* Nothing in R 3.6 hands the function over without calling it, so it is
+     taken from where R keeps it, as R_ActiveBindingFunction() does: the
+     symbol for a binding in base, and the binding cell otherwise. */
+  if (env == R_BaseEnv || env == R_BaseNamespace)
+    return parts.symvalue(sym);
+
+  return CAR(rws_r.find_var_loc_in_frame(env, sym).cell);
+}
+
+static void make_delayed_binding_of_promise(SEXP sym, SEXP code, SEXP eval_env, SEXP env)
+{
+  SEXP promise = PROTECT(rws_r.alloc_sexp(PROMSXP));
+  rws_r.set_prcode(promise, code);
+  rws_r.set_prenv(promise, eval_env);
+  rws_r.set_prvalue(promise, R_UnboundValue);
+  Rf_defineVar(sym, promise, env);
+  UNPROTECT(1);
+}
+
+static void make_forced_binding_of_promise(SEXP sym, SEXP code, SEXP value, SEXP env)
+{
+  SEXP promise = PROTECT(rws_r.alloc_sexp(PROMSXP));
+  rws_r.set_prcode(promise, code);
+  rws_r.set_prenv(promise, R_NilValue);
+  rws_r.set_prvalue(promise, value);
+  Rf_defineVar(sym, promise, env);
+  UNPROTECT(1);
+}
+
+/* ---- describing a binding ---- */
+
+/* R's R_BindingType_t, which only the headers of R 4.6 and later have. */
+enum {
+  BINDING_TYPE_VALUE = 1,
+  BINDING_TYPE_MISSING = 2,
+  BINDING_TYPE_DELAYED = 3,
+  BINDING_TYPE_FORCED = 4,
+  BINDING_TYPE_ACTIVE = 5
+};
+
+/*
+ * Describe a promise bound in the base environment, where a binding is in
+ * its symbol and there is no cell to find the promise in. That leaves R's
+ * API, which sees through what rws_promise_binding() keeps; the promises
+ * of a lazy-load database, which are the ones found there, have none of it.
+ */
+static void describe_base_promise(SEXP sym, SEXP env, int type, rws_binding* binding)
+{
+  if (type == BINDING_TYPE_DELAYED) {
+    binding->type = RWS_BINDING_DELAYED;
+    binding->code = parts.delayed_binding_expression(sym, env);
+    binding->env = parts.delayed_binding_environment(sym, env);
+  } else {
+    binding->type = RWS_BINDING_FORCED;
+    binding->code = parts.forced_binding_expression(sym, env);
+    binding->value = parts.get_var(sym, env, FALSE);
+  }
+}
+
+/* R 4.6 and later, which say what kind of binding a variable has. */
+static void describe_binding_by_type(SEXP sym, SEXP env, rws_binding* binding)
+{
+  int type = parts.get_binding_type(sym, env);
+
+  switch (type) {
+  case BINDING_TYPE_VALUE:
+    binding->type = RWS_BINDING_VALUE;
+    binding->value = parts.get_var(sym, env, FALSE);
+    break;
+  case BINDING_TYPE_MISSING:
+    binding->type = RWS_BINDING_MISSING;
+    break;
+  case BINDING_TYPE_DELAYED:
+  case BINDING_TYPE_FORCED: {
+    SEXP cell = rws_binding_cell(sym, env);
+    if (cell == NULL) {
+      describe_base_promise(sym, env, type, binding);
+      break;
+    }
+
+    if (TYPEOF(CAR(cell)) != PROMSXP)
+      Rf_error("rws: internal error: '%s' is not bound to a promise", CHAR(PRINTNAME(sym)));
+
+    rws_promise_binding(CAR(cell), binding);
+    break;
+  }
+  case BINDING_TYPE_ACTIVE:
+    binding->type = RWS_BINDING_ACTIVE;
+    binding->value = rws_r.active_binding_function(sym, env);
+    break;
+  default:
+    binding->type = RWS_BINDING_UNBOUND;
+    break;
+  }
+}
+
+/* Earlier versions, where the kind of binding shows in what a variable is bound to. */
+static void describe_binding_by_value(SEXP sym, SEXP env, rws_binding* binding)
+{
+  if (R_BindingIsActive(sym, env)) {
+    binding->type = RWS_BINDING_ACTIVE;
+    binding->value = rws_r.active_binding_function(sym, env);
+    return;
+  }
+
+  SEXP value = parts.find_var_in_frame3(env, sym, TRUE);
+  if (value == R_UnboundValue) {
+    binding->type = RWS_BINDING_UNBOUND;
+  } else if (value == R_MissingArg) {
+    binding->type = RWS_BINDING_MISSING;
+  } else if (TYPEOF(value) == PROMSXP) {
+    rws_promise_binding(value, binding);
+  } else {
+    binding->type = RWS_BINDING_VALUE;
+    binding->value = value;
+  }
+}
+
+/* ---- choosing ---- */
+
+static int running_version(void)
+{
+  SEXP call = PROTECT(Rf_lang1(Rf_install("getRversion")));
+  SEXP version = PROTECT(Rf_eval(call, R_BaseEnv));
+
+  /* a list of one vector of integers, under its class */
+  SEXP numbers = TYPEOF(version) == VECSXP && XLENGTH(version) == 1 ? VECTOR_ELT(version, 0) : R_NilValue;
+  if (TYPEOF(numbers) != INTSXP || XLENGTH(numbers) < 3)
+    Rf_error("rws: cannot tell which version of R is running");
+
+  const int* n = INTEGER(numbers);
+  int result = RWS_R_VERSION(n[0], n[1], n[2]);
+  UNPROTECT(2);
+
+  return result;
+}
+
+static void choose_internals(lookup* l)
+{
+  need(l, &rws_r.levels, "LEVELS");
+  need(l, &rws_r.setlevels, "SETLEVELS");
+  need(l, &rws_r.hashtab, "HASHTAB");
+  need(l, &rws_r.prcode, "PRCODE");
+  need(l, &rws_r.prenv, "PRENV");
+  need(l, &rws_r.prvalue, "PRVALUE");
+  need(l, &rws_r.set_prcode, "SET_PRCODE");
+  need(l, &rws_r.set_prenv, "SET_PRENV");
+  need(l, &rws_r.set_prvalue, "SET_PRVALUE");
+  need(l, &rws_r.alloc_sexp, "Rf_allocSExp");
+  need(l, &rws_r.find_var_loc_in_frame, "R_findVarLocInFrame");
+}
+
+static void choose_references(lookup* l)
+{
+  if (find(l, &rws_r.maybe_shared, "MAYBE_SHARED"))
+    return;
+
+  if (rws_r.counts_references) {
+    need(l, &parts.refcnt, "REFCNT");
+    rws_r.maybe_shared = maybe_shared_by_refcnt;
+  } else {
+    need(l, &parts.named, "NAMED");
+    rws_r.maybe_shared = maybe_shared_by_named;
+  }
+}
+
+static void choose_environments(lookup* l)
+{
+  if (!find(l, &rws_r.new_env, "R_NewEnv"))
+    rws_r.new_env = new_env_by_call;
+
+  if (!find(l, &rws_r.parent_env, "R_ParentEnv"))
+    need(l, &rws_r.parent_env, "ENCLOS");
+}
+
+static void choose_closures(lookup* l)
+{
+  if (!find(l, &rws_r.closure_formals, "R_ClosureFormals"))
+    need(l, &rws_r.closure_formals, "FORMALS");
+
+  if (!find(l, &rws_r.closure_body, "R_ClosureBody"))
+    need(l, &rws_r.closure_body, "BODY");
+
+  if (!find(l, &rws_r.closure_env, "R_ClosureEnv"))
+    need(l, &rws_r.closure_env, "CLOENV");
+
+  if (!find(l, &rws_r.mk_closure, "R_mkClosure")) {
+    need(l, &parts.set_formals, "SET_FORMALS");
+    need(l, &parts.set_body, "SET_BODY");
+    need(l, &parts.set_cloenv, "SET_CLOENV");
+    rws_r.mk_closure = mk_closure_of_parts;
+  }
+}
+
+static void choose_attributes(lookup* l)
+{
+  /* the stand-ins all read the list of attributes */
+  bool any = find(l, &rws_r.any_attrib, "ANY_ATTRIB");
+  bool map = find(l, &rws_r.map_attrib, "R_mapAttrib");
+  bool name = find(l, &rws_r.altrep_class_name, "R_altrep_class_name");
+  bool package = find(l, &rws_r.altrep_class_package, "R_altrep_class_package");
+  if (!any || !map || !name || !package)
+    need(l, &parts.attrib, "ATTRIB");
+
+  if (!any)
+    rws_r.any_attrib = any_attrib_of_list;
+  if (!map)
+    rws_r.map_attrib = map_attrib_of_list;
+  if (!name)
+    rws_r.altrep_class_name = altrep_class_name_of_list;
+  if (!package)
+    rws_r.altrep_class_package = altrep_class_package_of_list;
+
+  if (!find(l, &rws_r.clear_attrib, "CLEAR_ATTRIB")) {
+    need(l, &parts.set_attrib, "SET_ATTRIB");
+    need(l, &parts.set_object, "SET_OBJECT");
+    need(l, &parts.unset_s4_object, "UNSET_S4_OBJECT");
+    rws_r.clear_attrib = clear_attrib_of_list;
+  }
+}
+
+static void choose_bindings(lookup* l)
+{
+  if (!find(l, &rws_r.exists_var_in_frame, "R_existsVarInFrame"))
+    rws_r.exists_var_in_frame = exists_var_by_cell;
+
+  if (!find(l, &rws_r.remove_var_from_frame, "R_removeVarFromFrame"))
+    rws_r.remove_var_from_frame = remove_var_by_call;
+
+  if (!find(l, &rws_r.active_binding_function, "R_ActiveBindingFunction")) {
+    need(l, &parts.symvalue, "SYMVALUE");
+    rws_r.active_binding_function = active_binding_function_of_cell;
+  }
+
+  if (!find(l, &rws_r.make_delayed_binding, "R_MakeDelayedBinding"))
+    rws_r.make_delayed_binding = make_delayed_binding_of_promise;
+
+  if (!find(l, &rws_r.make_forced_binding, "R_MakeForcedBinding"))
+    rws_r.make_forced_binding = make_forced_binding_of_promise;
+
+  if (find(l, &parts.get_binding_type, "R_GetBindingType")) {
+    need(l, &parts.get_var, "R_getVar");
+    need(l, &parts.delayed_binding_expression, "R_DelayedBindingExpression");
+    need(l, &parts.delayed_binding_environment, "R_DelayedBindingEnvironment");
+    need(l, &parts.forced_binding_expression, "R_ForcedBindingExpression");
+    rws_r.describe_binding = describe_binding_by_type;
+  } else {
+    need(l, &parts.find_var_in_frame3, "Rf_findVarInFrame3");
+    rws_r.describe_binding = describe_binding_by_value;
+  }
+}
+
+void rws_init(void)
+{
+  if (rws_r.version != 0)
+    return;
+
+  int version = running_version();
+  rws_r.counts_references = version >= RWS_R_VERSION(4, 0, 0);
+
+  lookup l;
+  l.library = r_library();
+  l.missing[0] = '\0';
+
+  choose_internals(&l);
+  choose_references(&l);
+  choose_environments(&l);
+  choose_closures(&l);
+  choose_attributes(&l);
+  choose_bindings(&l);
+
+  if (l.missing[0] != '\0') {
+    Rf_error(
+      "rws: R %d.%d.%d does not have what rws needs of it: %s",
+      version >> 16,
+      (version >> 8) & 0xff,
+      version & 0xff,
+      l.missing
+    );
+  }
+
+  rws_r.version = version;
+}
