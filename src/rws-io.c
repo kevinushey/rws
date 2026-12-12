@@ -54,6 +54,48 @@ static bool file_size(FILE* file, uint64_t* size)
   return true;
 }
 
+/* ---- blocks ---- */
+
+/* Room for everything a block has ahead of its data. */
+#define BLOCK_HEADER_MAX 64
+
+static size_t encode_varint(uint8_t* p, uint64_t value)
+{
+  size_t n = 0;
+  while (value >= 0x80) {
+    p[n++] = (uint8_t) (value | 0x80);
+    value >>= 7;
+  }
+  p[n++] = (uint8_t) value;
+
+  return n;
+}
+
+/* The filters that apply to the elements of a vector, rather than to bytes. */
+static bool is_element_width(unsigned width)
+{
+  return width == 4 || width == 8;
+}
+
+static unsigned filter_width(unsigned filter)
+{
+  switch (filter) {
+  case RWS_FILTER_SHUFFLE4:
+  case RWS_FILTER_PACK4:
+    return 4;
+  case RWS_FILTER_SHUFFLE8:
+  case RWS_FILTER_PACK8:
+    return 8;
+  default:
+    return 1;
+  }
+}
+
+static bool is_pack_filter(unsigned filter)
+{
+  return filter == RWS_FILTER_PACK4 || filter == RWS_FILTER_PACK8;
+}
+
 /* ---- writer ---- */
 
 void rws_writer_open_file(rws_writer* w, const char* path)
@@ -86,30 +128,204 @@ void rws_writer_open_memory(rws_writer* w)
   w->capacity = RWS_BUFFER_SIZE;
 }
 
+/* Make room for 'n' bytes after the 'size' bytes in use. */
+static void grow(uint8_t** buffer, size_t* capacity, size_t size, size_t n)
+{
+  if (*capacity - size >= n)
+    return;
+
+  size_t grown = *capacity * 2;
+  if (grown < size + n)
+    grown = size + n;
+
+  uint8_t* data = realloc(*buffer, grown);
+  if (data == NULL)
+    Rf_error("rws: cannot allocate a buffer of %.0f bytes", (double) grown);
+
+  *buffer = data;
+  *capacity = grown;
+}
+
+/* Send bytes to where the output goes: the file, or the blocks kept in memory. */
 static void writer_write(rws_writer* w, const void* data, size_t n)
 {
-  if (n != 0 && fwrite(data, 1, n, w->file) != n)
+  if (n == 0)
+    return;
+
+  if (w->file == NULL) {
+    grow(&w->output, &w->output_capacity, w->output_size, n);
+    memcpy(w->output + w->output_size, data, n);
+    w->output_size += n;
+    return;
+  }
+
+  if (fwrite(data, 1, n, w->file) != n)
     Rf_error("rws: cannot write to '%s': %s", w->temp_path, strerror(errno));
+}
+
+/* One way of writing a block, and the size it comes to. */
+typedef struct encoding {
+  const uint8_t* data;
+  size_t size;
+  unsigned codec;
+  unsigned filter;
+} encoding;
+
+static size_t encode_block_header(uint8_t* header, size_t n, const encoding* chosen, const rws_packing* packing)
+{
+  size_t length = encode_varint(header, n);
+  header[length++] = (uint8_t) (chosen->codec | chosen->filter << 4);
+
+  if (is_pack_filter(chosen->filter)) {
+    header[length++] = (uint8_t) (packing->bits | packing->n_special << RWS_PACK_SPECIAL_SHIFT);
+    if (chosen->filter == RWS_FILTER_PACK8)
+      header[length++] = packing->exponent;
+
+    uint64_t base = (uint64_t) packing->base;
+    length += encode_varint(header + length, (base << 1) ^ (packing->base < 0 ? UINT64_MAX : 0));
+
+    if (chosen->filter == RWS_FILTER_PACK8) {
+      memcpy(header + length, packing->special, packing->n_special * sizeof(uint64_t));
+      length += packing->n_special * sizeof(uint64_t);
+    }
+  }
+
+  if (chosen->codec != RWS_CODEC_STORED)
+    length += encode_varint(header + length, chosen->size);
+
+  return length;
+}
+
+/*
+ * The size of a whole block of 'n' bytes written this way. The headers
+ * differ by up to some tens of bytes, which is what decides it for a block
+ * of a few elements.
+ */
+static size_t block_size(size_t n, const encoding* chosen, const rws_packing* packing)
+{
+  uint8_t header[BLOCK_HEADER_MAX];
+  return encode_block_header(header, n, chosen, packing) + chosen->size;
+}
+
+/* Make 'candidate' the way to write a block of 'n' bytes if it is the smaller. */
+static void consider(encoding* best, const encoding* candidate, size_t n, const rws_packing* packing)
+{
+  if (block_size(n, candidate, packing) < block_size(n, best, packing))
+    *best = *candidate;
+}
+
+/*
+ * Write 'n' bytes, at most RWS_BLOCK_SIZE, as one block, in whichever way
+ * comes out smallest:
+ *
+ *   - as it is, which a reader copies, or for the payload of a vector
+ *     reads straight into the vector;
+ *   - compressed, with its bytes shuffled first if it holds elements;
+ *   - packed, if it holds elements that can be, and then compressed too
+ *     if that still helps.
+ *
+ * Neither of the last two is a safe bet over the other. Packing does best
+ * on values from a narrow range in no particular order, and worst on long
+ * runs and sorted values, which leave a compressor far more to remove from
+ * whole bytes than from bits. So both are tried.
+ */
+static void write_block(rws_writer* w, const uint8_t* data, size_t n, unsigned width)
+{
+  /* A writer makes no object of its own that a garbage collection could
+     take, so it can look wherever a block is due. */
+  w->unpolled += n;
+  if (w->unpolled >= RWS_INTERRUPT_BYTES) {
+    w->unpolled = 0;
+    R_CheckUserInterrupt();
+  }
+
+  /* Each candidate has room for the header in front of it, so that the
+     two leave in one write. */
+  size_t bound = rws_zstd_bound(RWS_BLOCK_SIZE);
+  uint8_t* filtered = w->work + BLOCK_HEADER_MAX;
+  uint8_t* compressed = filtered + RWS_BLOCK_SIZE + BLOCK_HEADER_MAX;
+  uint8_t* recompressed = compressed + bound + BLOCK_HEADER_MAX;
+
+  encoding best = { data, n, RWS_CODEC_STORED, RWS_FILTER_NONE };
+
+  encoding shuffled = { compressed, 0, RWS_CODEC_ZSTD, RWS_FILTER_NONE };
+  const uint8_t* source = data;
+  if (is_element_width(width)) {
+    rws_shuffle(data, filtered, n, width);
+    source = filtered;
+    shuffled.filter = width == 4 ? RWS_FILTER_SHUFFLE4 : RWS_FILTER_SHUFFLE8;
+  }
+
+  shuffled.size = rws_zstd_compress(w->encoder, source, n, compressed, bound);
+  if (shuffled.size != 0)
+    consider(&best, &shuffled, n, NULL);
+
+  rws_packing packing;
+  if (is_element_width(width) && rws_pack_plan(data, n, width, &packing, w->wholes)) {
+    encoding packed = { filtered, 0, RWS_CODEC_STORED, width == 4 ? RWS_FILTER_PACK4 : RWS_FILTER_PACK8 };
+    packed.size = rws_packed_size(n / width, packing.bits);
+
+    /* Where plain compression has already done twice as well as packing
+       would, there are runs or an order to the values, and compressing the
+       packed bits seldom catches up. That is not worth the time to try.
+       Packing overwrites the shuffled bytes, which have served their
+       purpose. */
+    if (packed.size < n && packed.size / 2 < best.size) {
+      rws_pack(data, n, width, &packing, w->wholes, w->codes, filtered);
+      consider(&best, &packed, n, &packing);
+
+      encoding repacked = { recompressed, 0, RWS_CODEC_ZSTD, packed.filter };
+      repacked.size = rws_zstd_compress(w->encoder, filtered, packed.size, recompressed, bound);
+      if (repacked.size != 0)
+        consider(&best, &repacked, n, &packing);
+    }
+  }
+
+  uint8_t header[BLOCK_HEADER_MAX];
+  size_t length = encode_block_header(header, n, &best, &packing);
+  if (best.data == data) {
+    writer_write(w, header, length);
+    writer_write(w, data, n);
+    return;
+  }
+
+  uint8_t* start = w->work + (best.data - w->work) - length;
+  memcpy(start, header, length);
+  writer_write(w, start, length + best.size);
+}
+
+/* Whether a full buffer is sent on its way, rather than grown. */
+static bool writer_streams(const rws_writer* w)
+{
+  return w->file != NULL || w->blocks;
 }
 
 static void writer_flush(rws_writer* w)
 {
-  writer_write(w, w->buffer, w->size);
+  if (w->size == 0)
+    return;
+
+  if (w->blocks)
+    write_block(w, w->buffer, w->size, 1);
+  else
+    writer_write(w, w->buffer, w->size);
+
   w->size = 0;
 }
 
-static void writer_grow(rws_writer* w, size_t n)
+void rws_writer_start_blocks(rws_writer* w)
 {
-  size_t capacity = w->capacity * 2;
-  if (capacity - w->size < n)
-    capacity = w->size + n;
+  /* see write_block() for what goes where */
+  w->work = malloc(RWS_BLOCK_SIZE + 3 * BLOCK_HEADER_MAX + 2 * rws_zstd_bound(RWS_BLOCK_SIZE));
+  w->codes = malloc(RWS_BLOCK_SIZE);
+  w->wholes = malloc(RWS_BLOCK_SIZE);
+  w->encoder = rws_zstd_encoder_create();
+  if (w->work == NULL || w->codes == NULL || w->wholes == NULL || w->encoder == NULL)
+    Rf_error("rws: cannot allocate memory");
 
-  uint8_t* buffer = realloc(w->buffer, capacity);
-  if (buffer == NULL)
-    Rf_error("rws: cannot allocate a buffer of %.0f bytes", (double) capacity);
-
-  w->buffer = buffer;
-  w->capacity = capacity;
+  writer_write(w, w->buffer, w->size);
+  w->size = 0;
+  w->blocks = true;
 }
 
 void rws_writer_reserve(rws_writer* w, size_t n)
@@ -117,33 +333,44 @@ void rws_writer_reserve(rws_writer* w, size_t n)
   if (w->capacity - w->size >= n)
     return;
 
-  if (w->file != NULL)
+  if (writer_streams(w))
     writer_flush(w);
   else
-    writer_grow(w, n);
+    grow(&w->buffer, &w->capacity, w->size, n);
 }
 
-void rws_put_bytes(rws_writer* w, const void* data, size_t n)
+void rws_put_payload(rws_writer* w, const void* data, size_t n, unsigned width)
 {
   if (n == 0)
     return;
 
-  if (w->file != NULL && n >= w->capacity) {
-    /* a large payload goes straight to the file, without a copy */
+  /* Data that would fill the buffer bypasses it. So do elements that are
+     worth filtering, since a block is filtered as a whole. */
+  bool direct = n >= w->capacity || (w->blocks && is_element_width(width) && n >= RWS_FILTER_MIN_SIZE);
+  if (direct && writer_streams(w)) {
     writer_flush(w);
-    writer_write(w, data, n);
+    if (!w->blocks) {
+      /* straight to the file, without a copy */
+      writer_write(w, data, n);
+      return;
+    }
+
+    const uint8_t* bytes = data;
+    for (size_t offset = 0; offset < n; offset += RWS_BLOCK_SIZE) {
+      size_t size = n - offset < RWS_BLOCK_SIZE ? n - offset : RWS_BLOCK_SIZE;
+      write_block(w, bytes + offset, size, width);
+    }
     return;
   }
 
-  if (w->capacity - w->size < n) {
-    if (w->file != NULL)
-      writer_flush(w);
-    else
-      writer_grow(w, n);
-  }
-
+  rws_writer_reserve(w, n);
   memcpy(w->buffer + w->size, data, n);
   w->size += n;
+}
+
+void rws_put_bytes(rws_writer* w, const void* data, size_t n)
+{
+  rws_put_payload(w, data, n, 1);
 }
 
 void rws_writer_commit_file(rws_writer* w)
@@ -165,9 +392,17 @@ void rws_writer_commit_file(rws_writer* w)
 
 SEXP rws_writer_commit_memory(rws_writer* w)
 {
-  SEXP bytes = Rf_allocVector(RAWSXP, (R_xlen_t) w->size);
-  if (w->size != 0)
-    memcpy(RAW(bytes), w->buffer, w->size);
+  const uint8_t* data = w->buffer;
+  size_t size = w->size;
+  if (w->blocks) {
+    writer_flush(w);
+    data = w->output;
+    size = w->output_size;
+  }
+
+  SEXP bytes = Rf_allocVector(RAWSXP, (R_xlen_t) size);
+  if (size != 0)
+    memcpy(RAW(bytes), data, size);
 
   return bytes;
 }
@@ -183,7 +418,14 @@ void rws_writer_close(rws_writer* w)
   free(w->buffer);
   free(w->path);
   free(w->temp_path);
+  free(w->work);
+  free(w->codes);
+  free(w->wholes);
+  free(w->output);
+  rws_zstd_encoder_free(w->encoder);
   rws_table_free(&w->table);
+  rws_table_free(&w->data_written);
+  rws_table_free(&w->searched);
   memset(w, 0, sizeof(*w));
 }
 
@@ -201,8 +443,10 @@ void rws_reader_open_file(rws_reader* r, const char* path)
     Rf_error("rws: cannot open '%s' for reading: %s", path, strerror(errno));
 
   setvbuf(r->file, NULL, _IONBF, 0);
-  if (!file_size(r->file, &r->input_size))
+  if (!file_size(r->file, &r->raw_size))
     Rf_error("rws: cannot determine the size of '%s'", path);
+
+  r->input_size = r->raw_size;
 
   r->buffer = malloc(RWS_BUFFER_SIZE);
   if (r->buffer == NULL)
@@ -216,6 +460,7 @@ void rws_reader_open_memory(rws_reader* r, const void* data, size_t size)
 {
   r->cur = data;
   r->end = r->cur + size;
+  r->raw_size = size;
   r->input_size = size;
 }
 
@@ -226,6 +471,17 @@ void rws_reader_close(rws_reader* r)
 
   free(r->buffer);
   free(r->scratch);
+  free(r->decoded);
+  free(r->work);
+  free(r->codes);
+  free(r->translated);
+  rws_zstd_decoder_free(r->decoder);
+
+  if (r->to_native != NULL && r->to_native != (void*) -1)
+    Riconv_close(r->to_native);
+  if (r->to_utf8 != NULL && r->to_utf8 != (void*) -1)
+    Riconv_close(r->to_utf8);
+
   memset(r, 0, sizeof(*r));
 }
 
@@ -235,8 +491,288 @@ static void reader_read(rws_reader* r, void* data, size_t n)
     rws_corrupt(ferror(r->file) ? "read error" : "unexpected end of input");
 }
 
+/* ---- reader: blocks ---- */
+
+void rws_reader_start_blocks(rws_reader* r)
+{
+  /* rws_reader_fill() decodes whole blocks behind what is left of the last one */
+  r->decoded = malloc(RWS_BUFFER_SIZE + RWS_BLOCK_SIZE);
+  r->work = malloc(RWS_BLOCK_SIZE + RWS_PACK_SLACK);
+  r->codes = malloc(RWS_BLOCK_SIZE);
+  r->decoder = rws_zstd_decoder_create();
+  if (r->decoded == NULL || r->work == NULL || r->codes == NULL || r->decoder == NULL)
+    Rf_error("rws: cannot allocate memory");
+
+  /* what was read ahead while reading the header is the start of the first block */
+  r->raw_cur = r->cur;
+  r->raw_end = r->end;
+  r->cur = r->decoded;
+  r->end = r->decoded;
+  r->blocks = true;
+
+  if (r->input_size > UINT64_MAX / RWS_MAX_EXPANSION)
+    r->input_size = UINT64_MAX;
+  else
+    r->input_size *= RWS_MAX_EXPANSION;
+}
+
+/*
+ * Make 'n' bytes of undecoded input, at most RWS_BUFFER_SIZE, available at
+ * 'raw_cur'. Returns false if the input ends first.
+ */
+static bool raw_fill(rws_reader* r, size_t n)
+{
+  size_t available = (size_t) (r->raw_end - r->raw_cur);
+  if (available >= n)
+    return true;
+  if (r->file == NULL)
+    return false;
+
+  memmove(r->buffer, r->raw_cur, available);
+  r->raw_cur = r->buffer;
+  while (available < n) {
+    size_t count = fread(r->buffer + available, 1, RWS_BUFFER_SIZE - available, r->file);
+    if (count == 0)
+      break;
+
+    available += count;
+  }
+  r->raw_end = r->buffer + available;
+
+  if (available < n && ferror(r->file))
+    rws_corrupt("read error");
+
+  return available >= n;
+}
+
+static uint8_t raw_u8(rws_reader* r)
+{
+  if (r->raw_cur == r->raw_end && !raw_fill(r, 1))
+    rws_corrupt("unexpected end of input");
+
+  return *r->raw_cur++;
+}
+
+static uint64_t raw_varint(rws_reader* r)
+{
+  uint64_t value = 0;
+
+  for (int shift = 0; shift < 63; shift += 7) {
+    uint8_t byte = raw_u8(r);
+    value |= (uint64_t) (byte & 0x7f) << shift;
+    if ((byte & 0x80) == 0)
+      return value;
+  }
+
+  /* as in rws_get_varint() */
+  uint8_t last = raw_u8(r);
+  if (last > 1)
+    rws_corrupt("overlong integer");
+
+  return value | (uint64_t) last << 63;
+}
+
+static void raw_read(rws_reader* r, uint8_t* data, size_t n)
+{
+  size_t available = (size_t) (r->raw_end - r->raw_cur);
+  size_t count = n < available ? n : available;
+  memcpy(data, r->raw_cur, count);
+  r->raw_cur += count;
+  if (count == n)
+    return;
+
+  if (r->file == NULL)
+    rws_corrupt("unexpected end of input");
+
+  reader_read(r, data + count, n - count);
+}
+
+typedef struct block {
+  size_t size;          /* decoded */
+  size_t filtered_size; /* what the codec was given */
+  size_t stored_size;
+  unsigned codec;
+  unsigned filter;
+  rws_packing packing;
+} block;
+
+static void read_packing(rws_reader* r, block* b)
+{
+  rws_packing* packing = &b->packing;
+
+  uint8_t byte = raw_u8(r);
+  packing->bits = byte & RWS_PACK_BITS_MASK;
+  packing->n_special = byte >> RWS_PACK_SPECIAL_SHIFT;
+  if (packing->bits > 32)
+    rws_corrupt("invalid packing");
+
+  /* each kind of special element has a code of its own, and is the
+     value of an element */
+  if (packing->n_special > (uint64_t) 1 << packing->bits)
+    rws_corrupt("invalid packing");
+  if (packing->n_special > b->size / filter_width(b->filter))
+    rws_corrupt("invalid packing");
+
+  packing->exponent = 0;
+  if (b->filter == RWS_FILTER_PACK8) {
+    packing->exponent = raw_u8(r);
+    if (packing->exponent > RWS_MAX_EXPONENT)
+      rws_corrupt("invalid packing");
+    if (packing->exponent != 0 && !RWS_EXACT_DIVISION)
+      Rf_error("rws: input holds numbers in a form that cannot be read exactly on this platform");
+  } else if (packing->n_special > 1) {
+    rws_corrupt("invalid packing");
+  }
+
+  uint64_t base = raw_varint(r);
+  packing->base = (int64_t) ((base >> 1) ^ (base & 1 ? UINT64_MAX : 0));
+
+  /* the smallest of a block's regular elements: an integer that is not
+     NA, or a whole number that a double has exactly */
+  int64_t limit = b->filter == RWS_FILTER_PACK8 ? (int64_t) RWS_WHOLE_LIMIT : INT32_MAX;
+  if (packing->base < -limit || packing->base > limit)
+    rws_corrupt("invalid packing");
+
+  if (b->filter == RWS_FILTER_PACK8) {
+    for (unsigned j = 0; j < packing->n_special; j++) {
+      uint8_t bytes[sizeof(uint64_t)];
+      for (size_t k = 0; k < sizeof(bytes); k++)
+        bytes[k] = raw_u8(r);
+
+      memcpy(&packing->special[j], bytes, sizeof(bytes));
+    }
+  }
+}
+
+static void read_block_header(rws_reader* r, block* b)
+{
+  uint64_t size = raw_varint(r);
+  if (size == 0 || size > RWS_BLOCK_SIZE)
+    rws_corrupt("invalid block size");
+
+  uint8_t method = raw_u8(r);
+  b->size = (size_t) size;
+  b->filtered_size = b->size;
+  b->codec = method & RWS_CODEC_MASK;
+  b->filter = method >> 4;
+
+  if (b->filter > RWS_FILTER_PACK8)
+    rws_corrupt("unknown block filter");
+  if (b->size % filter_width(b->filter) != 0)
+    rws_corrupt("invalid block");
+
+  if (is_pack_filter(b->filter)) {
+    read_packing(r, b);
+    b->filtered_size = rws_packed_size(b->size / filter_width(b->filter), b->packing.bits);
+  }
+
+  b->stored_size = b->filtered_size;
+  switch (b->codec) {
+  case RWS_CODEC_STORED:
+    /* shuffling only rearranges, so it is never all that was done */
+    if (b->filter == RWS_FILTER_SHUFFLE4 || b->filter == RWS_FILTER_SHUFFLE8)
+      rws_corrupt("invalid block");
+    break;
+  case RWS_CODEC_ZSTD: {
+    uint64_t stored_size = raw_varint(r);
+    if (stored_size == 0 || stored_size >= b->filtered_size)
+      rws_corrupt("invalid block size");
+
+    b->stored_size = (size_t) stored_size;
+    break;
+  }
+  default:
+    rws_corrupt("unknown compression method");
+  }
+}
+
+/* Decode the data of the block whose header was just read into 'dest'. */
+static void read_block_data(rws_reader* r, const block* b, uint8_t* dest)
+{
+  r->unpolled += b->size;
+
+  /* a filter is undone from the work area */
+  uint8_t* target = b->filter == RWS_FILTER_NONE ? dest : r->work;
+
+  if (b->codec == RWS_CODEC_STORED) {
+    raw_read(r, target, b->filtered_size);
+  } else {
+    /* a stored size is smaller than RWS_BLOCK_SIZE, so the buffer can hold it */
+    if (!raw_fill(r, b->stored_size))
+      rws_corrupt("unexpected end of input");
+    if (!rws_zstd_decompress(r->decoder, r->raw_cur, b->stored_size, target, b->filtered_size))
+      rws_corrupt("invalid compressed block");
+
+    r->raw_cur += b->stored_size;
+  }
+
+  switch (b->filter) {
+  case RWS_FILTER_SHUFFLE4:
+  case RWS_FILTER_SHUFFLE8:
+    rws_unshuffle(r->work, dest, b->size, filter_width(b->filter));
+    break;
+  case RWS_FILTER_PACK4:
+  case RWS_FILTER_PACK8:
+    memset(r->work + b->filtered_size, 0, RWS_PACK_SLACK);
+    rws_unpack(r->work, b->size, filter_width(b->filter), &b->packing, r->codes, dest);
+    break;
+  default:
+    break;
+  }
+}
+
+static void fill_from_blocks(rws_reader* r, size_t n)
+{
+  size_t available = (size_t) (r->end - r->cur);
+  memmove(r->decoded, r->cur, available);
+  r->cur = r->decoded;
+  r->end = r->decoded + available;
+
+  while (available < n) {
+    block b;
+    read_block_header(r, &b);
+    read_block_data(r, &b, r->decoded + available);
+
+    available += b.size;
+    r->end = r->decoded + available;
+  }
+}
+
+/* Read 'n' bytes into 'data', given that nothing decoded is left to take them from. */
+static void read_from_blocks(rws_reader* r, uint8_t* data, size_t n)
+{
+  while (n > 0) {
+    block b;
+    read_block_header(r, &b);
+
+    if (b.size <= n) {
+      /* a block that lies within what is wanted is decoded where it belongs */
+      read_block_data(r, &b, data);
+      data += b.size;
+      n -= b.size;
+
+      /* what is read into belongs to a caller, which has it protected */
+      rws_reader_poll(r);
+      continue;
+    }
+
+    read_block_data(r, &b, r->decoded);
+    memcpy(data, r->decoded, n);
+    r->cur = r->decoded + n;
+    r->end = r->decoded + b.size;
+    return;
+  }
+}
+
+/* ---- reader: input ---- */
+
 void rws_reader_fill(rws_reader* r, size_t n)
 {
+  if (r->blocks) {
+    fill_from_blocks(r, n);
+    return;
+  }
+
   if (r->file == NULL)
     rws_corrupt("unexpected end of input");
 
@@ -264,13 +800,18 @@ void rws_get_bytes(rws_reader* r, void* data, size_t n)
     return;
   }
 
-  if (r->file == NULL)
+  if (r->file == NULL && !r->blocks)
     rws_corrupt("unexpected end of input");
 
   memcpy(data, r->cur, available);
   r->cur = r->end;
   data = (uint8_t*) data + available;
   n -= available;
+
+  if (r->blocks) {
+    read_from_blocks(r, data, n);
+    return;
+  }
 
   if (n >= RWS_BUFFER_SIZE) {
     /* a large payload is read straight into its destination */

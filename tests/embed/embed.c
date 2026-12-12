@@ -34,23 +34,11 @@ static SEXP new_workspace(void)
   return evaluate("new.env(parent = globalenv())", R_BaseEnv);
 }
 
-int main(void)
+/* Save 'saved', load it into a new environment, and compare the two. */
+static int round_trip_fails(SEXP saved, const rws_options* options)
 {
-  /* "-s" rather than "--no-echo", which R 3.6 does not know */
-  char* args[] = { "rws-embed", "--vanilla", "--quiet", "-s" };
-  Rf_initEmbeddedR(sizeof(args) / sizeof(args[0]), args);
-
-  SEXP saved = PROTECT(new_workspace());
-  evaluate(
-    "x <- runif(1000);"
-    "y <- x;"
-    "df <- data.frame(a = 1:3, b = letters[1:3]);"
-    "f <- function(n) x[seq_len(n)]",
-    saved
-  );
-
   const char* path = "rws-embed-test.rws";
-  rws_save(saved, path);
+  rws_save(saved, path, options);
 
   SEXP loaded = PROTECT(new_workspace());
   SEXP names = PROTECT(rws_load(path, loaded));
@@ -73,7 +61,29 @@ int main(void)
   SEXP y = Rf_eval(Rf_install("y"), loaded);
   failed = failed || x != y;
 
-  UNPROTECT(3);
+  UNPROTECT(2);
+  return failed;
+}
+
+int main(void)
+{
+  /* "-s" rather than "--no-echo", which R 3.6 does not know */
+  char* args[] = { "rws-embed", "--vanilla", "--quiet", "-s" };
+  Rf_initEmbeddedR(sizeof(args) / sizeof(args[0]), args);
+
+  SEXP saved = PROTECT(new_workspace());
+  evaluate(
+    "x <- runif(1000);"
+    "y <- x;"
+    "df <- data.frame(a = 1:3, b = letters[1:3]);"
+    "f <- function(n) x[seq_len(n)]",
+    saved
+  );
+
+  rws_options compressed = { 1 };
+  int failed = round_trip_fails(saved, NULL) || round_trip_fails(saved, &compressed);
+
+  UNPROTECT(1);
   Rf_endEmbeddedR(0);
 
   printf("%s\n", failed ? "FAILED" : "ok");

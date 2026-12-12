@@ -7,11 +7,11 @@
 \alias{rws_unserialize}
 \title{Write and read a single object}
 \usage{
-rws_write(x, file)
+rws_write(x, file, compress = FALSE)
 
 rws_read(file)
 
-rws_serialize(x)
+rws_serialize(x, compress = FALSE)
 
 rws_unserialize(bytes)
 }
@@ -19,6 +19,9 @@ rws_unserialize(bytes)
 \item{x}{An R object.}
 
 \item{file}{The path of the file to write or read.}
+
+\item{compress}{Whether to compress the output. See the section on
+compression.}
 
 \item{bytes}{A raw vector produced by \code{rws_serialize()}.}
 }
@@ -32,6 +35,23 @@ raw vector. \code{rws_read()} and \code{rws_unserialize()} return the object.
 raw vector. Sharing within the object is preserved, as it is for
 \code{\link[=rws_save]{rws_save()}}.
 }
+\section{Compression}{
+
+With \code{compress = TRUE} the output is compressed with Zstandard. Numeric
+vectors are first packed into as few bits for each element as their range
+of values needs, or have their bytes rearranged so that Zstandard finds more
+to remove, whichever comes out smaller. How much smaller the output gets
+depends entirely on the data: logical vectors, factors, small integers,
+dates and numbers rounded to a few decimal places shrink several times
+over, and doubles with no pattern to them by a tenth or so. Whatever is
+done to a vector, it is read back bit for bit. Writing and reading both
+take longer than without compression, where vectors move between memory
+and the file untouched.
+
+Compressed input is recognized when it is read, so \code{rws_load()},
+\code{rws_read()} and \code{rws_unserialize()} take no such argument.
+}
+
 \examples{
 x <- list(a = 1:10, b = letters)
 identical(rws_unserialize(rws_serialize(x)), x)

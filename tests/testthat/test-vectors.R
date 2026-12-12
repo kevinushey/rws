@@ -43,6 +43,83 @@ test_that("string encodings are preserved", {
   expect_identical(charToRaw(y[[3]]), charToRaw(latin1))
 })
 
+test_that("strings without a mark keep their bytes and stay without one", {
+  # neither is valid UTF-8, which is what a session's encoding mostly is
+  x <- c("caf\xe9", "\xff\xfe", "ascii")
+  expect_identical(Encoding(x), rep("unknown", 3))
+
+  y <- roundtrip(x)
+  expect_identical(Encoding(y), Encoding(x))
+  expect_identical(lapply(y, charToRaw), lapply(x, charToRaw))
+  expect_serialized_alike(y, x)
+})
+
+test_that("strings in a session's encoding are converted for a session with another one", {
+  skip_if_not(isTRUE(l10n_info()[["UTF-8"]]))
+  locale <- Sys.getlocale("LC_CTYPE")
+  on.exit(Sys.setlocale("LC_CTYPE", locale))
+
+  # as readLines() would give them: UTF-8 text with no mark; the second
+  # string has a character that Latin-1 lacks
+  utf8 <- c("caf\xc3\xa9", "\xe4\xb8\xad", "ascii")
+  from_utf8 <- rws_serialize(utf8)
+  from_utf8_r <- serialize(utf8, NULL)
+
+  # and bytes that are not UTF-8 at all
+  invalid <- "a\xff\xfeb"
+  from_invalid <- rws_serialize(invalid)
+
+  skip_if_not(set_latin1_locale())
+  latin1 <- c("caf\xe9", "ascii")
+  from_latin1 <- rws_serialize(latin1)
+  from_latin1_r <- serialize(latin1, NULL)
+
+  out <- suppressWarnings(rws_unserialize(from_utf8))
+  expected <- suppressWarnings(unserialize(from_utf8_r))
+  expect_identical(lapply(out, charToRaw), lapply(expected, charToRaw))
+  expect_identical(Encoding(out), Encoding(expected))
+  expect_identical(charToRaw(out[[1]]), as.raw(c(0x63, 0x61, 0x66, 0xe9)))
+
+  # what converts neither to this encoding nor to UTF-8 is left as it is
+  expect_warning(out <- rws_unserialize(from_invalid), "cannot be translated")
+  expect_identical(charToRaw(out), as.raw(c(0x61, 0xff, 0xfe, 0x62)))
+  expect_identical(Encoding(out), "unknown")
+
+  Sys.setlocale("LC_CTYPE", locale)
+  out <- rws_unserialize(from_latin1)
+  expected <- unserialize(from_latin1_r)
+  expect_identical(lapply(out, charToRaw), lapply(expected, charToRaw))
+  expect_identical(Encoding(out), Encoding(expected))
+  expect_identical(out[[1]], "caf\u00e9")
+})
+
+test_that("attributes keep their order", {
+  x <- structure(table(c(1, 1, 2), c("a", "b", "a")), note = "n")
+  expect_identical(names(attributes(x)), c("dim", "dimnames", "class", "note"))
+  expect_identical(names(attributes(roundtrip(x))), names(attributes(x)))
+
+  y <- structure(1:6, note = "n", dim = 2:3, dimnames = list(c("a", "b"), NULL), class = "thing")
+  expect_identical(names(attributes(roundtrip(y))), names(attributes(y)))
+
+  fit <- lm(mpg ~ wt, mtcars)
+  expect_serialized_alike(roundtrip(fit), fit)
+})
+
+test_that("what is known about a sorted vector is kept", {
+  doubles <- sort(c(runif(100), NA))
+  integers <- structure(sort(sample.int(1000L)), note = "n")
+  strings <- sort(c("b", "a", "c"))
+
+  # R's serialization writes what a wrapper knows, when it knows something
+  expect_gt(length(serialize(doubles, NULL)), length(serialize(doubles + 0, NULL)))
+
+  for (x in list(doubles, integers, strings, sort(integers, decreasing = TRUE))) {
+    out <- roundtrip(list(x, x))
+    expect_serialized_alike(out[[1]], x)
+    expect_true(same_object(out[[1]], out[[2]]))
+  }
+})
+
 test_that("repeated strings are written once", {
   x <- rep(c("alpha", "beta", "gamma"), 1e4)
   expect_roundtrip(x)
