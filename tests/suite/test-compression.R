@@ -350,6 +350,32 @@ test_that("doubles are packed alike whatever their elements turn into late in a 
   }
 })
 
+test_that("known special doubles can recur in either lane and in an odd tail", {
+  x <- as.numeric(sample.int(1000L, 3001, replace = TRUE))
+  at <- c(1, 2, 33, 34, 545, 546, 3001)
+  x[at] <- rep_len(c(NA_real_, NaN), length(at))
+  expect_compressed_roundtrip(x)
+  expect_identical(packings(x), packing_of(x[-at], 0, 2))
+
+  # A third kind first appears in a later run.
+  more <- c(1057, 1600, 1601, 3001)
+  x[more] <- -0
+  expect_compressed_roundtrip(x)
+  expect_identical(packings(x), packing_of(x[-c(at, more)], 0, 3))
+
+  # A fourth kind in the last element rules out packing the block.
+  y <- replace(x, 3001, Inf)
+  expect_compressed_roundtrip(y)
+  expect_identical(nrow(packings(y)), 0L)
+
+  if (packs_decimals()) {
+    x <- x / 100
+    x[2200] <- 0.125
+    expect_compressed_roundtrip(x)
+    expect_identical(packings(x), packing_of(x[-c(at, more)], 3, 3))
+  }
+})
+
 test_that("packed doubles round-trip at every number of bits", {
   # a base at each end of the whole numbers that doubles have exactly, so
   # that codes of up to 32 bits are added to each
