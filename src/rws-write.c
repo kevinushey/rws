@@ -1,12 +1,6 @@
-#include <stdlib.h>
-
 #include <R_ext/Utils.h>
 
 #include "rws-internal.h"
-
-#if RWS_KEEPS_NATIVE_ENCODING
-# include <langinfo.h>
-#endif
 
 /*
  * How many elements ahead of the one being written to prefetch for. From
@@ -880,102 +874,16 @@ static void look_up_native_encoding(char* name, size_t size)
   name[length] = '\0';
 }
 
-#if RWS_KEEPS_NATIVE_ENCODING
-
-/*
- * R works the name out when it starts, and again each time Sys.setlocale()
- * is called, from what the C library says of the locale at that moment: its
- * codeset, and on macOS the most bytes that a character takes. See
- * R_check_locale() in R's platform.c. So the name that R gave is kept with
- * those two, and stands for as long as the C library gives them again.
- */
-static struct {
-  char name[RWS_ENCODING_MAX + 1];    /* empty when no name is kept */
-  char codeset[RWS_ENCODING_MAX + 1]; /* nl_langinfo(CODESET) */
-  size_t char_max;                    /* MB_CUR_MAX */
-} kept_encoding;
-
-/* The name that R would work out now. 'codeset' is no longer than a name
-   may be, and 'name' has room for one. */
-static void name_for_codeset(const char* codeset, size_t char_max, char* name)
-{
-  bool utf8 = rws_same_name(codeset, "UTF-8");
-
-#ifdef __APPLE__
-  /* macOS has UTF-8 locales that name no codeset, "en_US" for one */
-  if (codeset[0] == '\0' && (char_max == 4 || char_max == 6))
-    utf8 = true;
-#endif
-
-  if (utf8)
-    strcpy(name, "UTF-8");
-  else if (strcmp(codeset, "ISO-8859-1") == 0 || rws_same_name(codeset, "ISO8859-1"))
-    strcpy(name, "ISO-8859-1");
-  else
-    strcpy(name, codeset);
-}
-
-static bool kept_native_encoding(char* name, size_t size)
-{
-  if (kept_encoding.name[0] == '\0')
-    return false;
-
-  if (kept_encoding.char_max != (size_t) MB_CUR_MAX || strcmp(kept_encoding.codeset, nl_langinfo(CODESET)) != 0)
-    return false;
-
-  name[0] = '\0';
-  if (strlen(kept_encoding.name) < size)
-    strcpy(name, kept_encoding.name);
-
-  return true;
-}
-
-/*
- * Keep the name that R just gave, unless it is not the one that R would
- * work out now. Then something other than R has changed the locale since R
- * last looked, as a program that embeds R may, and R takes the new locale
- * up at the next call of Sys.setlocale() with nothing here to tell of it:
- * a name kept until then would be the one of the locale before.
- *
- * That leaves one way for a kept name not to be R's: the locale is changed
- * without R, R looks, and the locale is changed back without R, all between
- * two calls of this. R then goes by the encoding of a locale that the
- * session has left, and the name kept from before is the one of the locale
- * that it is in.
- */
-static void keep_native_encoding(const char* name)
-{
-  kept_encoding.name[0] = '\0';
-
-  const char* codeset = nl_langinfo(CODESET);
-  if (name[0] == '\0' || strlen(codeset) > RWS_ENCODING_MAX)
-    return;
-
-  size_t char_max = (size_t) MB_CUR_MAX;
-  char expected[RWS_ENCODING_MAX + 1];
-  name_for_codeset(codeset, char_max, expected);
-  if (strcmp(name, expected) != 0)
-    return;
-
-  strcpy(kept_encoding.name, expected);
-  strcpy(kept_encoding.codeset, codeset);
-  kept_encoding.char_max = char_max;
-}
-
-#endif
-
 void rws_native_encoding(char* name, size_t size)
 {
-#if RWS_KEEPS_NATIVE_ENCODING
-  if (kept_native_encoding(name, size))
+  /* the one name that R can be seen to have without being asked for it */
+  static const char utf8[] = "UTF-8";
+  if (rws_utf8_locale() && sizeof(utf8) <= size) {
+    memcpy(name, utf8, sizeof(utf8));
     return;
-#endif
+  }
 
   look_up_native_encoding(name, size);
-
-#if RWS_KEEPS_NATIVE_ENCODING
-  keep_native_encoding(name);
-#endif
 }
 
 /* ---- items ---- */

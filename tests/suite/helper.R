@@ -183,8 +183,7 @@ usable_locales <- function() {
     "en_US.iso885915",
     "English_United States.1252",
     "English_United States.utf8",
-    # R before 4.2 keeps the name of the code page before in a locale that
-    # names none, as "C" does, so Windows gets a second code page to go to
+    # a second code page, for Windows before R had UTF-8 there
     "Russian_Russia.1251"
   )
 
@@ -197,8 +196,11 @@ locale_of_another_encoding <- function() {
   initial <- Sys.getlocale("LC_CTYPE")
   name <- r_encoding()
 
+  # Each is gone to from the locale the session is in: on Windows, R before
+  # 4.2 keeps the name of the code page before in a locale that names none.
   found <- NULL
   for (locale in usable_locales()) {
+    Sys.setlocale("LC_CTYPE", initial)
     Sys.setlocale("LC_CTYPE", locale)
     if (r_encoding() != name) {
       found <- locale
@@ -210,14 +212,10 @@ locale_of_another_encoding <- function() {
   found
 }
 
-# Change the locale as C code does, without R: see r_rws_c_setlocale() and
-# r_rws_c_uselocale() in src/init.c. Both return whether they could.
+# Change the locale as C code does, without R: see r_rws_c_setlocale() in
+# src/init.c. Returns whether there is such a locale.
 c_setlocale <- function(name) {
   .Call(rws:::r_rws_c_setlocale, name)
-}
-
-c_uselocale <- function(name) {
-  .Call(rws:::r_rws_c_uselocale, name)
 }
 
 # Have R look at the locale again, which every call of Sys.setlocale() does
@@ -230,12 +228,6 @@ r_checks_locale <- function() {
 # room for 'size' bytes, which is "" if that is not enough.
 native_encoding <- function(size = 64L) {
   .Call(rws:::r_rws_native_encoding, size)
-}
-
-# Whether this build keeps that name from one call to the next; see
-# RWS_KEEPS_NATIVE_ENCODING.
-keeps_native_encoding <- function() {
-  .Call(rws:::r_rws_keeps_native_encoding)
 }
 
 # The sizes of the allocations of 4096 bytes and more that R made for

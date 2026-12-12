@@ -3,14 +3,6 @@
 #include <locale.h>
 #include <stdlib.h>
 
-/* where a thread can be given a locale of its own; see r_rws_c_uselocale() */
-#if defined(__APPLE__)
-# include <xlocale.h>
-# define RWS_TEST_THREAD_LOCALE 1
-#elif defined(__linux__)
-# define RWS_TEST_THREAD_LOCALE 1
-#endif
-
 #include <Rinternals.h>
 #include <R_ext/Altrep.h>
 #include <R_ext/Rdynload.h>
@@ -320,12 +312,6 @@ static SEXP r_rws_unpack(SEXP packed, SEXP like, SEXP source_offset)
   return result;
 }
 
-/* Whether this build keeps the name of the native encoding between calls. */
-static SEXP r_rws_keeps_native_encoding(void)
-{
-  return Rf_ScalarLogical(RWS_KEEPS_NATIVE_ENCODING);
-}
-
 /* The name of the native encoding as the library gives it to a caller with
    room for 'size' bytes. */
 static SEXP r_rws_native_encoding(SEXP size)
@@ -351,39 +337,6 @@ static SEXP r_rws_c_setlocale(SEXP name)
   return Rf_ScalarLogical(setlocale(LC_CTYPE, CHAR(STRING_ELT(name, 0))) != NULL);
 }
 
-/*
- * The same for this thread alone, which leaves the locale that
- * setlocale() reports as it was; NULL takes the thread back to that one.
- * Returns whether that was done, which it never is where a thread cannot
- * have a locale of its own.
- */
-static SEXP r_rws_c_uselocale(SEXP name)
-{
-#ifdef RWS_TEST_THREAD_LOCALE
-  locale_t locale = LC_GLOBAL_LOCALE;
-
-  if (name != R_NilValue) {
-    locale_t base = duplocale(LC_GLOBAL_LOCALE);
-    if (base == (locale_t) 0)
-      return Rf_ScalarLogical(FALSE);
-
-    locale = newlocale(LC_CTYPE_MASK, CHAR(STRING_ELT(name, 0)), base);
-    if (locale == (locale_t) 0) {
-      freelocale(base);
-      return Rf_ScalarLogical(FALSE);
-    }
-  }
-
-  locale_t old = uselocale(locale);
-  if (old != LC_GLOBAL_LOCALE)
-    freelocale(old);
-
-  return Rf_ScalarLogical(TRUE);
-#else
-  return Rf_ScalarLogical(FALSE);
-#endif
-}
-
 static const R_CallMethodDef call_methods[] = {
   { "r_rws_save", (DL_FUNC) &r_rws_save, 3 },
   { "r_rws_load", (DL_FUNC) &r_rws_load, 2 },
@@ -406,10 +359,8 @@ static const R_CallMethodDef call_methods[] = {
   { "r_rws_shuffle", (DL_FUNC) &r_rws_shuffle, 5 },
   { "r_rws_pack", (DL_FUNC) &r_rws_pack, 2 },
   { "r_rws_unpack", (DL_FUNC) &r_rws_unpack, 3 },
-  { "r_rws_keeps_native_encoding", (DL_FUNC) &r_rws_keeps_native_encoding, 0 },
   { "r_rws_native_encoding", (DL_FUNC) &r_rws_native_encoding, 1 },
   { "r_rws_c_setlocale", (DL_FUNC) &r_rws_c_setlocale, 1 },
-  { "r_rws_c_uselocale", (DL_FUNC) &r_rws_c_uselocale, 1 },
   { NULL, NULL, 0 }
 };
 

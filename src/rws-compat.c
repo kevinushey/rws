@@ -389,6 +389,10 @@ static void choose_internals(lookup* l)
   need(l, &rws_r.set_prvalue, "SET_PRVALUE");
   need(l, &rws_r.alloc_sexp, "Rf_allocSExp");
   need(l, &rws_r.find_var_loc_in_frame, "R_findVarLocInFrame");
+
+  /* a variable, and one that there is doing without: R is asked for the
+     name of the encoding instead; see rws_native_encoding() */
+  find(l, &rws_r.utf8_locale, "utf8locale");
 }
 
 static void choose_references(lookup* l)

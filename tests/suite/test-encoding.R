@@ -1,7 +1,7 @@
 # The name of the session's native encoding goes into every header, and
 # says how the strings without a mark are to be read. R is the one that
-# knows it, and what the library keeps of it between calls has to stay
-# what R says.
+# knows it, and the library has to say what R says without asking R for it
+# each time.
 
 test_that("a header names the encoding that R's serialization names, as the locale changes", {
   initial <- Sys.getlocale("LC_CTYPE")
@@ -83,39 +83,18 @@ test_that("the encoding is the one R goes by when C code changes the locale with
   expect_identical(r_encoding(), before)
   expect_encoding_as_r()
   expect_read_as_r(bytes, r_bytes)
-})
 
-test_that("the encoding is the one R goes by when a thread is given a locale of its own", {
-  initial <- Sys.getlocale("LC_CTYPE")
-  other <- locale_of_another_encoding()
-  skip_if(is.null(other), "no locale with another encoding")
-  skip_if_not(c_uselocale(other), "a thread cannot be given a locale here")
-
-  on.exit({
-    c_uselocale(NULL)
-    Sys.setlocale("LC_CTYPE", initial)
-  })
-
-  # the locale that setlocale() reports stays what it was all along
-  before <- r_encoding()
-  expect_identical(Sys.getlocale("LC_CTYPE"), initial)
-  expect_encoding_as_r()
-
+  # R looks while the locale is another one, and the locale is back to
+  # what it was before anything is written or read
+  c_setlocale(other)
   r_checks_locale()
-  expect_false(identical(r_encoding(), before))
-  expect_identical(Sys.getlocale("LC_CTYPE"), initial)
-  expect_encoding_as_r()
-
-  expect_true(c_uselocale(NULL))
+  c_setlocale(initial)
   expect_false(identical(r_encoding(), before))
   expect_encoding_as_r()
-
-  r_checks_locale()
-  expect_identical(r_encoding(), before)
-  expect_encoding_as_r()
+  expect_read_as_r(bytes, r_bytes)
 })
 
-test_that("a name that a caller has no room for is not kept in place of the name", {
+test_that("a caller without room for the name gets none, and the next one gets the name", {
   name <- r_encoding()
   skip_if(name == "", "R has no name for the encoding of this locale")
 
@@ -123,7 +102,7 @@ test_that("a name that a caller has no room for is not kept in place of the name
   expect_identical(native_encoding(nchar(name)), "")
   expect_identical(native_encoding(), name)
 
-  # nor when that caller is the first to ask after a change of locale
+  # and when that caller is the first to ask after a change of locale
   initial <- Sys.getlocale("LC_CTYPE")
   other <- locale_of_another_encoding()
   skip_if(is.null(other), "no locale with another encoding")
@@ -135,8 +114,8 @@ test_that("a name that a caller has no room for is not kept in place of the name
   expect_encoding_as_r()
 })
 
-test_that("R is asked for the encoding once for as long as the locale stays as it is", {
-  skip_if_not(keeps_native_encoding(), "this build asks R for the encoding every time")
+test_that("R is not asked for the encoding of a session that it takes to be in UTF-8", {
+  skip_if_not(isTRUE(l10n_info()[["UTF-8"]]))
   skip_if_not(capabilities("profmem"), "R was built without memory profiling")
 
   # asking takes the serialization of an object, for which R allocates a
@@ -156,11 +135,11 @@ test_that("R is asked for the encoding once for as long as the locale stays as i
   skip_if(is.null(other), "no locale with another encoding")
   on.exit(Sys.setlocale("LC_CTYPE", initial))
 
-  # once more in another locale, and once more after coming back
-  for (locale in c(other, initial)) {
-    Sys.setlocale("LC_CTYPE", locale)
-    expect_length(large_allocations(rws_serialize(x)), 1L)
-    expect_identical(large_allocations(rws_serialize(x)), numeric())
-    expect_identical(large_allocations(rws_unserialize(bytes)), numeric())
-  }
+  # nor after the session has been in another encoding
+  Sys.setlocale("LC_CTYPE", other)
+  expect_encoding_as_r()
+  Sys.setlocale("LC_CTYPE", initial)
+
+  expect_identical(large_allocations(rws_serialize(x)), numeric())
+  expect_identical(large_allocations(rws_unserialize(bytes)), numeric())
 })
