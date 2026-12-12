@@ -743,8 +743,9 @@ static RWS_NOINLINE SEXP read_env(rws_reader* r, uint8_t tag)
       rws_corrupt("invalid hash table");
   }
 
+  /* a chain in use has a binding, and a binding is in a chain */
   R_xlen_t n = rws_get_count(r, 2);
-  if (layout.size > 0 && n > 0 && layout.chains == 0)
+  if (layout.size > 0 && (layout.chains > (uint64_t) n || (n > 0 && layout.chains == 0)))
     rws_corrupt("invalid hash table");
 
   /* R makes a table larger as soon as it has a binding, if it has no room for one */

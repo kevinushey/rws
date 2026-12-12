@@ -202,7 +202,7 @@ test_that("a table far larger than the input is not made, compressed or not", {
   }
 })
 
-test_that("a hash table with bindings and no chain in use is rejected", {
+test_that("a hash table with chains in use that its bindings cannot fill is rejected", {
   e <- new.env(parent = emptyenv(), size = 29L)
   e$a <- 1
   bytes <- rws_serialize(e)
@@ -211,7 +211,19 @@ test_that("a hash table with bindings and no chain in use is rejected", {
   at <- which(bytes[-length(bytes)] == as.raw(29) & bytes[-1] == as.raw(1))
   expect_length(at, 1L)
 
+  # a binding and no chain, and a binding in two chains
   bytes[[at + 1L]] <- as.raw(0)
+  expect_error(rws_unserialize(bytes), "invalid hash table")
+  bytes[[at + 1L]] <- as.raw(2)
+  expect_error(rws_unserialize(bytes), "invalid hash table")
+
+  # a chain and no binding
+  bytes <- rws_serialize(new.env(parent = emptyenv(), size = 29L))
+  at <- which(bytes[-length(bytes)] == as.raw(29) & bytes[-1] == as.raw(0))
+  expect_length(at, 1L)
+  expect_identical(env.profile(rws_unserialize(bytes))$size, 29L)
+
+  bytes[[at + 1L]] <- as.raw(1)
   expect_error(rws_unserialize(bytes), "invalid hash table")
 })
 
