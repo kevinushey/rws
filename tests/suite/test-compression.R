@@ -702,6 +702,47 @@ test_that("a long compressed write or read can be stopped", {
   expect_lt(length(ls(target)), 40)
 })
 
+test_that("a read that ends in strings that repeat can be stopped", {
+  # One vector of NA, in 65 blocks. Only with the last of them has as much
+  # gone by as there is between two looks for an interrupt, and nothing
+  # is left to read by then but strings that need no more than a look at
+  # what was read before. The look for an interrupt has to come with them.
+  workspace <- new.env(parent = emptyenv())
+  workspace$x <- rep(NA_character_, 2^24 + 2^17)
+
+  file <- tempfile(fileext = ".rws")
+  on.exit({
+    setTimeLimit()
+    unlink(file)
+  })
+
+  rws_save(file, workspace, compress = TRUE)
+  blocks <- written_blocks(readBin(file, "raw", file.size(file)))
+  expect_identical(nrow(blocks), 65L)
+  expect_lt(sum(blocks$size[1:64]), 16 * 2^20)
+
+  # R does not look at the clock each time it is asked to look for an
+  # interrupt, and a read here asks once. So the read is tried until one
+  # is stopped before its binding is made: without the look, none is.
+  stopped <- FALSE
+  for (attempt in 1:30) {
+    target <- new.env(parent = emptyenv())
+    try(
+      {
+        setTimeLimit(elapsed = 0.01, transient = TRUE)
+        rws_load(file, target)
+      },
+      silent = TRUE
+    )
+    setTimeLimit()
+
+    stopped <- length(ls(target)) == 0L
+    if (stopped)
+      break
+  }
+  expect_true(stopped)
+})
+
 test_that("'compress' is checked", {
   file <- tempfile()
   expect_error(rws_serialize(1, compress = NA), "TRUE or FALSE")

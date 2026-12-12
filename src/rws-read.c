@@ -400,12 +400,16 @@ static inline const uint8_t* peek_varint(const uint8_t* p, const uint8_t* end, u
  *
  * This is read_string() for a column of labels, without a look for more
  * input at every byte. Whatever it can make nothing of, it leaves where it
- * is for read_string(): that is how a string is created or rejected, how
- * more input is decoded, and where an interrupt is looked for, since
- * nothing is decoded here.
+ * is for read_string(): that is how a string is created or rejected, and
+ * how more input is decoded. 'x' is protected.
  */
 static R_xlen_t read_repeated_strings(rws_reader* r, SEXP x, R_xlen_t start, R_xlen_t n)
 {
+  /* Once for all of them, as nothing is decoded while this runs. It is
+     not left to read_string(), which decodes after it has looked, and may
+     not be called again for this vector. */
+  rws_reader_poll(r);
+
   const uint8_t* cur = r->cur;
   const uint8_t* end = r->end;
   const SEXP* strings = r->string_ptr;
