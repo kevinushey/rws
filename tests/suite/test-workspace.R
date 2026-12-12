@@ -180,6 +180,73 @@ test_that("an active binding replaces one that is already there", {
   }
 })
 
+test_that("a binding that is not active replaces an active one that is already there", {
+  # the frame of a call, for an argument that was left out
+  workspace <- global_fn(function(absent) environment())()
+  workspace$value <- 42
+  delayedAssign("delayed", "evaluated later", eval.env = workspace, assign.env = workspace)
+  delayedAssign("forced", "evaluated", eval.env = workspace, assign.env = workspace)
+  force(workspace$forced)
+
+  file <- tempfile(fileext = ".rws")
+  on.exit(unlink(file))
+  rws_save(file, workspace)
+
+  # in a hashed and in an unhashed frame, which R looks up differently
+  for (hash in c(TRUE, FALSE)) {
+    target <- new.env(hash = hash, parent = globalenv())
+    calls <- 0L
+    for (name in c("absent", "delayed", "forced", "value")) {
+      makeActiveBinding(name, function(value) {
+        calls <<- calls + 1L
+        "the old binding"
+      }, target)
+    }
+
+    # the old bindings are not asked to take the values, which they could
+    # as well ignore
+    expect_identical(rws_load(file, target), c("absent", "delayed", "forced", "value"))
+    expect_identical(calls, 0L)
+
+    for (name in c("absent", "delayed", "forced", "value"))
+      expect_false(bindingIsActive(name, target))
+    expect_identical(target$value, 42)
+    expect_true(eval(quote(missing(absent)), target))
+    expect_identical(target$delayed, "evaluated later")
+    expect_identical(target$forced, "evaluated")
+    expect_identical(calls, 0L)
+  }
+})
+
+test_that("an active binding that cannot be replaced is left as it was", {
+  file <- tempfile(fileext = ".rws")
+  on.exit(unlink(file))
+  rws_save(file, list2env(list(value = 42)))
+
+  calls <- 0L
+  active <- function(value) {
+    calls <<- calls + 1L
+    "the old binding"
+  }
+
+  # a locked binding, which R does not change whether it is active or not
+  target <- new.env(parent = globalenv())
+  makeActiveBinding("value", active, target)
+  lockBinding("value", target)
+  expect_error(rws_load(file, target), "locked binding")
+  expect_true(bindingIsActive("value", target))
+
+  # and a locked environment, which does not let a binding be removed
+  target <- new.env(parent = globalenv())
+  makeActiveBinding("value", active, target)
+  lockEnvironment(target)
+  expect_error(rws_load(file, target))
+  expect_true(bindingIsActive("value", target))
+
+  # neither was asked to take the value
+  expect_identical(calls, 0L)
+})
+
 test_that("a binding that cannot be removed is left as it was", {
   workspace <- new.env(parent = globalenv())
   makeActiveBinding("active", global_fn(function() "loaded"), workspace)

@@ -104,6 +104,34 @@ test_that("promises and lists that make no sense are rejected", {
   expect_error(rws_unserialize(item(0x13, 0x01, 0x02, 0x04, 0x00, 0x00, 0x00)), "invalid pairlist shape")
 })
 
+test_that("a name that is bound twice does not have reading run a function", {
+  # without source references, which would have the names in them again
+  run <- as.function(alist(value = , stop("a function that was read has been run")), envir = globalenv())
+
+  # an active binding and an ordinary one, made in either order, in a
+  # hashed and in an unhashed frame: one of the orders is the one they are
+  # read in
+  for (active_first in c(TRUE, FALSE)) {
+    for (hash in c(TRUE, FALSE)) {
+      env <- new.env(hash = hash, parent = emptyenv())
+      if (active_first)
+        makeActiveBinding("rwsBoundA", run, env)
+      env$rwsBoundB <- 1
+      if (!active_first)
+        makeActiveBinding("rwsBoundA", run, env)
+
+      # the second name becomes the first
+      bytes <- rws_serialize(env)
+      at <- grepRaw("rwsBoundB", bytes, fixed = TRUE, all = TRUE)
+      expect_length(at, 1L)
+      bytes[at + 8L] <- charToRaw("A")
+
+      expect_error(out <- rws_unserialize(bytes), NA)
+      expect_identical(ls(out), "rwsBoundA")
+    }
+  }
+})
+
 test_that("an encoding name that is not one is rejected", {
   bytes <- rws_serialize(1)
   rest <- bytes[-seq_along(file_header(bytes))]
