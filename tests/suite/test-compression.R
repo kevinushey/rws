@@ -436,7 +436,8 @@ test_that("codes are packed into the same bytes at every number of bits, however
     # A few codes, which no loop that takes several at a time gets to; then
     # every number left over after such a loop, at the widths where a byte
     # holds 2, 4 or 8 codes; and enough for vector code, with some left over.
-    for (count in c(3:34, 127:137, 1000L)) {
+    # Around the cutoff for groups of eight, include every possible tail.
+    for (count in c(3:34, 127:137, 255:263, 1000L)) {
       for (missing in c(FALSE, TRUE)) {
         # the lowest regular code and the highest are both there, so that
         # this is the number of bits that the codes take
