@@ -10,3 +10,4 @@
 ^compile_commands\.json$
 ^\.github$
 ^tools$
+^tests/suite/test-packages\.R$
