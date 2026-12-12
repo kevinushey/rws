@@ -465,6 +465,22 @@ static bool is_namespace(SEXP env)
   return spec != NULL && TYPEOF(spec) == STRSXP && LENGTH(spec) > 0;
 }
 
+static bool is_active(SEXP sym, SEXP env)
+{
+  return rws_has_binding(sym, env) && R_BindingIsActive(sym, env);
+}
+
+/* Whether R_IsNamespaceEnv() would call a function to tell what 'env' is;
+   see is_namespace(). */
+static bool namespace_check_evaluates(SEXP env)
+{
+  if (is_active(R_NamespaceEnvSymbol, env))
+    return true;
+
+  SEXP info = bound_value(R_NamespaceEnvSymbol, env);
+  return info != NULL && TYPEOF(info) == ENVSXP && is_active(R_SpecSymbol, info);
+}
+
 static bool write_special_env(rws_writer* w, SEXP env)
 {
   uint8_t kind;
@@ -710,11 +726,19 @@ static SEXP native_persistent_name(SEXP object, SEXP handle)
   return Rf_mkString(name);
 }
 
-/* The environments that R's serialization writes by name, without asking
-   native_persistent_name() about them. */
-static bool is_named_by_r(SEXP env)
+/*
+ * The environments that R's serialization does not hand to
+ * native_persistent_name() as they are: it writes the first four by name
+ * without asking, and it calls R_IsNamespaceEnv() to tell, which would
+ * evaluate an active binding of the last.
+ */
+static bool is_kept_from_r(SEXP env)
 {
-  return env == R_GlobalEnv || env == R_BaseEnv || is_namespace(env) || R_IsPackageEnv(env);
+  return env == R_GlobalEnv
+    || env == R_BaseEnv
+    || is_namespace(env)
+    || R_IsPackageEnv(env)
+    || namespace_check_evaluates(env);
 }
 
 typedef struct reference_search {
@@ -829,13 +853,14 @@ static bool refers_to_root(rws_writer* w, SEXP x)
  *
  * R's serialization would write the environment being saved by its name,
  * and compiled code would refer to the one of that name wherever it is
- * loaded. What it was compiled from is written in its place, and R
+ * loaded; or it would evaluate an active binding of it to find that it has
+ * no name. What the code was compiled from is written in its place, and R
  * compiles that again when it is used. Compiled code that is a value has
- * to stay compiled code, and is left to refer to it.
+ * to stay compiled code, and is left to R's serialization.
  */
 static void write_code(rws_writer* w, SEXP code)
 {
-  bool compiled = TYPEOF(code) == BCODESXP && w->root_env != NULL && is_named_by_r(w->root_env);
+  bool compiled = TYPEOF(code) == BCODESXP && w->root_env != NULL && is_kept_from_r(w->root_env);
   if (compiled && refers_to_root(w, code)) {
     write_item(w, R_BytecodeExpr(code), rws_maybe_shared(code));
     return;
