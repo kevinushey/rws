@@ -746,6 +746,19 @@ test_that("planes between two that still do not compress are written as they are
   x <- list(noise, last)
   expect_identical(payload_blocks(x)$written, c(payload_blocks(noise)$written, payload_blocks(last)$written))
   expect_compressed_roundtrip(x)
+
+  # A block that had every plane compressed because it was not like the one
+  # before it is what the next block is held against. The second block here
+  # has three planes of noise left, and the middle one of those compresses
+  # in the third, where it is not looked at.
+  second <- plane_elements(doubles, c(FALSE, FALSE, FALSE, TRUE, TRUE, TRUE))
+  third <- plane_elements(doubles, c(FALSE, FALSE, FALSE, TRUE, FALSE, TRUE))
+  x <- c(noise, second, third)
+  blocks <- payload_blocks(x)
+  expect_identical(blocks[1:2, ], payload_blocks_alone(x)[1:2, ])
+  expect_identical(blocks$written[[3]], blocks$written[[2]])
+  expect_lt(payload_blocks(third)$written, blocks$written[[3]])
+  expect_compressed_roundtrip(x)
 })
 
 test_that("planes are compressed where one of those around them has come to compress", {
