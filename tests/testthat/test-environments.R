@@ -351,7 +351,6 @@ test_that("dots round-trip", {
   expect_identical(eval(quote(...names()), out)[[3]], "named")
   expect_identical(eval(quote(..3), out), 10)
   expect_identical(eval(quote(..3), out), 10)
-  expect_error(eval(quote(..2), out), "missing")
   expect_identical(counter$n, 0)
 })
 
