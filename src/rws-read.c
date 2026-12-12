@@ -368,14 +368,92 @@ static SEXP read_atomic(rws_reader* r, uint8_t tag, SEXPTYPE type, size_t elemen
   return x;
 }
 
+/*
+ * The varint at 'p', if all of it is before 'end' and it has no more bytes
+ * than a reference to a string can take: a writer has no more than
+ * UINT32_MAX strings. Returns where it ends, or NULL.
+ */
+static inline const uint8_t* peek_varint(const uint8_t* p, const uint8_t* end, uint64_t* value)
+{
+  uint64_t result = 0;
+
+  for (int shift = 0; shift < 35; shift += 7) {
+    if (p == end)
+      return NULL;
+
+    uint8_t byte = *p++;
+    result |= (uint64_t) (byte & 0x7f) << shift;
+    if (byte < 0x80) {
+      *value = result;
+      return p;
+    }
+  }
+
+  return NULL;
+}
+
+/*
+ * Read the elements of 'x' from 'start' on, for as long as they are
+ * strings that read_string() would not have to create, which are NA and
+ * those that were read before, and are in the input that is at hand.
+ * Returns how many that was, which is none if the first of them is new.
+ *
+ * This is read_string() for a column of labels, without a look for more
+ * input at every byte. Whatever it can make nothing of, it leaves where it
+ * is for read_string(): that is how a string is created or rejected, and
+ * how more input is decoded. 'x' is protected.
+ */
+static R_xlen_t read_repeated_strings(rws_reader* r, SEXP x, R_xlen_t start, R_xlen_t n)
+{
+  /* Once for all of them, as nothing is decoded while this runs. It is
+     not left to read_string(), which decodes after it has looked, and may
+     not be called again for this vector. */
+  rws_reader_poll(r);
+
+  const uint8_t* cur = r->cur;
+  const uint8_t* end = r->end;
+  const SEXP* strings = r->string_ptr;
+  const uint64_t n_strings = (uint64_t) r->n_strings;
+  const SEXP na = NA_STRING;
+
+  R_xlen_t i = start;
+  for (; i < n; i++) {
+    uint64_t value;
+    const uint8_t* next = peek_varint(cur, end, &value);
+    if (next == NULL)
+      break;
+
+    SEXP string;
+    if (value == 0)
+      string = na;
+    else if ((value & 1) != 0 && value >> 1 < n_strings)
+      string = strings[value >> 1];
+    else
+      break;
+
+    SET_STRING_ELT(x, i, string);
+    cur = next;
+  }
+
+  r->cur = cur;
+  return i - start;
+}
+
 static SEXP read_character(rws_reader* r, uint8_t tag)
 {
   R_xlen_t n = rws_get_count(r, 1);
   SEXP x = PROTECT(Rf_allocVector(STRSXP, n));
   begin(r, x, tag);
 
-  for (R_xlen_t i = 0; i < n; i++)
+  R_xlen_t i = 0;
+  while (i < n) {
+    i += read_repeated_strings(r, x, i, n);
+    if (i == n)
+      break;
+
     SET_STRING_ELT(x, i, read_string(r));
+    i++;
+  }
 
   UNPROTECT(1);
   finish_leaf(r, x, tag);

@@ -316,14 +316,56 @@ static inline const rws_slot* rws_table_first_slot(const rws_table* table, SEXP 
   return &table->slots[rws_table_index(table, key)];
 }
 
+/*
+ * The slot that holds 'key', or the empty one that it would go in. The
+ * table has slots, and one of them is empty: see rws_table_insert().
+ */
+static inline rws_slot* rws_table_find(const rws_table* table, SEXP key)
+{
+  size_t mask = table->capacity - 1;
+  size_t index = rws_table_index(table, key);
+
+  for (;;) {
+    rws_slot* slot = &table->slots[index];
+    if (slot->key == key || slot->key == NULL)
+      return slot;
+
+    index = (index + 1) & mask;
+  }
+}
+
 void rws_table_free(rws_table* table);
+void rws_table_grow(rws_table* table);
 bool rws_table_get(const rws_table* table, SEXP key, uint32_t* value);
 
 /*
  * Find the value slot for 'key', adding the key if it is not present.
  * '*inserted' tells the caller whether the slot is new and needs a value.
+ *
+ * Here rather than in rws-table.c for write_character(), where this is
+ * most of what is done for a string that was written before.
  */
-uint32_t* rws_table_insert(rws_table* table, SEXP key, bool* inserted);
+static inline uint32_t* rws_table_insert(rws_table* table, SEXP key, bool* inserted)
+{
+  /* Growing before the lookup keeps the table at most 5/8 full, so that
+     rws_table_find() always reaches an empty slot. */
+  if (RWS_UNLIKELY((table->count + 1) * 8 > table->capacity * 5))
+    rws_table_grow(table);
+
+  /* The slot that is looked at first, on its own: a key that is in the
+     table is mostly there, and is then found without going into a loop. */
+  rws_slot* slot = &table->slots[rws_table_index(table, key)];
+  if (RWS_UNLIKELY(slot->key != key))
+    slot = rws_table_find(table, key);
+
+  *inserted = slot->key == NULL;
+  if (*inserted) {
+    slot->key = key;
+    table->count++;
+  }
+
+  return &slot->value;
+}
 
 /* ---- block filters ---- */
 
@@ -479,19 +521,29 @@ static inline void rws_put_u8(rws_writer* w, uint8_t value)
   w->buffer[w->size++] = value;
 }
 
-static inline void rws_put_varint(rws_writer* w, uint64_t value)
-{
-  if (RWS_UNLIKELY(w->capacity - w->size < 10))
-    rws_writer_reserve(w, 10);
+/* The most bytes that a varint takes. */
+#define RWS_VARINT_MAX 10
 
-  uint8_t* p = w->buffer + w->size;
+/* Write 'value' as a varint at 'p', where there is room for RWS_VARINT_MAX
+   bytes. Returns where it ends. */
+static inline uint8_t* rws_encode_varint(uint8_t* p, uint64_t value)
+{
   while (value >= 0x80) {
     *p++ = (uint8_t) (value | 0x80);
     value >>= 7;
   }
   *p++ = (uint8_t) value;
 
-  w->size = (size_t) (p - w->buffer);
+  return p;
+}
+
+static inline void rws_put_varint(rws_writer* w, uint64_t value)
+{
+  if (RWS_UNLIKELY(w->capacity - w->size < RWS_VARINT_MAX))
+    rws_writer_reserve(w, RWS_VARINT_MAX);
+
+  uint8_t* end = rws_encode_varint(w->buffer + w->size, value);
+  w->size = (size_t) (end - w->buffer);
 }
 
 void rws_write_header(rws_writer* w, uint8_t content, bool compress);
