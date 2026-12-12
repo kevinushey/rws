@@ -26,7 +26,7 @@ static SEXP write_body(void* data)
   rws_writer* w = &call->writer;
 
   if (call->path != NULL)
-    rws_writer_open_file(w, call->path);
+    rws_writer_open_file(w, call->path, call->compress);
   else
     rws_writer_open_memory(w);
 
