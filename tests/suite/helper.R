@@ -182,7 +182,10 @@ usable_locales <- function() {
     "en_US.ISO-8859-15",
     "en_US.iso885915",
     "English_United States.1252",
-    "English_United States.utf8"
+    "English_United States.utf8",
+    # R before 4.2 keeps the name of the code page before in a locale that
+    # names none, as "C" does, so Windows gets a second code page to go to
+    "Russian_Russia.1251"
   )
 
   Filter(function(name) suppressWarnings(Sys.setlocale("LC_CTYPE", name)) != "", candidates)

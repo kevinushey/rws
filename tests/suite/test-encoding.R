@@ -7,20 +7,16 @@ test_that("a header names the encoding that R's serialization names, as the loca
   initial <- Sys.getlocale("LC_CTYPE")
   on.exit(Sys.setlocale("LC_CTYPE", initial))
 
-  locales <- usable_locales()
-  skip_if(length(locales) < 2L, "fewer than two locales to change between")
+  # or the same name would be compared with itself throughout
+  skip_if(is.null(locale_of_another_encoding()), "no locale with another encoding")
 
   # twice around, so that each locale is come back to, and then the one
   # that the session started in
-  seen <- character()
+  locales <- usable_locales()
   for (locale in c(locales, locales, initial)) {
     Sys.setlocale("LC_CTYPE", locale)
     expect_encoding_as_r()
-    seen <- c(seen, r_encoding())
   }
-
-  # or the same name would have been compared with itself throughout
-  expect_gt(length(unique(seen)), 1)
 })
 
 test_that("strings without a mark are read as R reads them, each time the locale changes", {
