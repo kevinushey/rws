@@ -186,5 +186,14 @@ To test the same build with additional R installations, add their home
 directories to the first `cmake` command. For example, use
 `"-DRWS_TEST_R_HOMES=/opt/R/3.6.3/lib/R;/opt/R/4.4.3/lib/R"`.
 
+To check that files written under one version of R can be read under
+another, pass the home directories to the cross-version script. It
+installs the working tree for each R in a temporary library, writes a set
+of objects under each, and reads every file under every R.
+
+```sh
+Rscript tools/cross-version.R /opt/R/3.6.3/lib/R /opt/R/4.4.3/lib/R
+```
+
 For implementation details, see the [file format](src/rws-internal.h),
 [numeric compression](src/rws-filter.c), and [R compatibility code](src/rws-compat.c).
