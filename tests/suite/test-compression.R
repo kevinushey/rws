@@ -454,9 +454,8 @@ test_that("blocks that pack as the one before them did are only packed", {
 
   expect_compressed_roundtrip(x)
 
-  # A last block that is shorter than the others is tried every way. Two
-  # full blocks come before it: one alone keeps no trial for a next one.
-  x <- c(rep(sample.int(16L, block, replace = TRUE), 2), sample.int(13L, block / 2, replace = TRUE))
+  # a last block that is shorter than the others is tried every way
+  x <- c(sample.int(16L, block, replace = TRUE), sample.int(13L, block / 2, replace = TRUE))
   blocks <- written_blocks(rws_serialize(x, compress = TRUE))
   expect_identical(blocks$filter[blocks$size == 2^17], "shuffle")
   expect_compressed_roundtrip(x)
@@ -495,9 +494,8 @@ test_that("blocks that pack as the one before them did are only packed", {
   expect_compressed_roundtrip(x)
 
   # one vector is no trial for the next
-  x <- list(rep(sixteen, 2), rep(thirteen, 2))
-  expect_identical(payload_blocks(x)$filter, rep(c("pack", "shuffle"), c(2, 2)))
-  expect_identical(payload_blocks(c(sixteen, sixteen, thirteen, thirteen))$filter, rep("pack", 4))
+  x <- list(sixteen, thirteen)
+  expect_identical(payload_blocks(x)$filter, c("pack", "shuffle"))
   expect_compressed_roundtrip(x)
 })
 
@@ -589,7 +587,8 @@ test_that("blocks that shuffle as the one before them did are not packed", {
   expect_compressed_roundtrip(x)
 
   # A last block that is shorter than the others is packed as well,
-  # where a full one would not be.
+  # where a full one would not be. Two full blocks come before it: the
+  # last of them keeps nothing for a next one.
   x <- c(rep(ordered, 2), phrased[seq_len(block / 2)])
   blocks <- written_blocks(rws_serialize(x, compress = TRUE))
   expect_identical(blocks$filter[blocks$size == 2^17], "pack")

@@ -303,6 +303,7 @@ typedef struct pack_loss {
   size_t size;  /* of the packed elements, compressed if that was smaller */
   size_t probe; /* zero unless shuffling won by far; see probe_packed() */
   unsigned age; /* the blocks since, whatever was done with them */
+  bool final;   /* no full block follows the one being written; see put() */
 } pack_loss;
 
 /*
@@ -594,11 +595,13 @@ static encoding encode_block(
 
         /* No block is like one that packing lost on by less and shuffles
            into far less than that as well: there is nothing to sample
-           for. A sample that was taken to get here is as good as new. */
+           for, as there is not where no block follows. A sample that was
+           taken to get here is as good as new. */
         bool lost_by_far = best.data == shuffled.data && shuffles_far_smaller(shuffled.size, lost->size);
-        if (lost_by_far && probe == 0)
+        bool sampled = lost_by_far && !lost->final;
+        if (sampled && probe == 0)
           probe = probe_packed(w, data, width, packing);
-        lost->probe = lost_by_far ? probe : 0;
+        lost->probe = sampled ? probe : 0;
       }
     }
   }
@@ -611,8 +614,7 @@ static encoding encode_block(
  * way that encode_block() finds.
  *
  * 'trial' is what the full blocks of one payload hand on to each other,
- * all zero ahead of the first, or NULL for any other block: one that is
- * not full, or the only one that is. The blocks
+ * all zero ahead of the first, or NULL for any other block. The blocks
  * stay where they are for as long as it is handed on. A block is
  * tried every way, and is then the trial for those after it, unless it
  * follows a trial that packing won. Such a block is only packed, and is
@@ -804,17 +806,18 @@ static void put(rws_writer* w, const void* data, size_t n, unsigned width)
       return;
     }
 
-    /* a single full block has none to hand a trial on to, and is spared
-       finding out what a trial keeps for the next */
     const uint8_t* bytes = data;
     block_trial trial = { 0 };
-    block_trial* handed = n / RWS_BLOCK_SIZE > 1 ? &trial : NULL;
     for (size_t offset = 0; offset < n; offset += RWS_BLOCK_SIZE) {
       size_t size = n - offset < RWS_BLOCK_SIZE ? n - offset : RWS_BLOCK_SIZE;
 
+      /* the last full block has none to hand a trial on to, and is spared
+         sampling itself for the next; many a vector is a single block */
+      trial.lost.final = n - offset < 2 * RWS_BLOCK_SIZE;
+
       /* a last block that is shorter is tried every way: its size says
          nothing next to that of the others */
-      write_block(w, bytes + offset, size, width, size == RWS_BLOCK_SIZE ? handed : NULL);
+      write_block(w, bytes + offset, size, width, size == RWS_BLOCK_SIZE ? &trial : NULL);
     }
     return;
   }
