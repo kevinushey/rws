@@ -313,12 +313,12 @@ void rws_pack(
 
 /* Unpack 'n' bytes of elements into 'dest'. 'source' has RWS_PACK_SLACK readable bytes after it. */
 void rws_unpack(
-  const uint8_t* source,
+  const uint8_t* restrict source,
   size_t n,
   unsigned width,
   const rws_packing* packing,
-  uint32_t* codes,
-  uint8_t* dest
+  uint32_t* restrict codes,
+  uint8_t* restrict dest
 );
 
 /* ---- writer ---- */
