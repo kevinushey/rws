@@ -482,6 +482,22 @@ test_that("a shared default argument stays missing and is evaluated once", {
   }
   expect_identical(frame$n, 0)
 
+  # Clear the missing bits so the reader wraps the shared promise in a
+  # delayed binding as older readers do. The flags of x come after the
+  # list (two bytes) and the header of the frame (five bytes).
+  bytes <- rws_serialize(pair)
+  at <- length(file_header(bytes)) + 8L
+  expect_identical(bytes[[at]], as.raw(0x22))
+  bytes[[at]] <- as.raw(0x02)
+  for (first in 1:2) {
+    out <- rws_unserialize(bytes)
+    expect_false(same_promise("x", out[[1]], out[[2]]))
+    expect_identical(out[[1]]$n, 0)
+    expect_identical(out[[first]]$x, 1)
+    expect_identical(out[[3 - first]]$x, 1)
+    expect_identical(out[[1]]$n, 1)
+  }
+
   # A default already evaluated when it is written keeps its value.
   expect_identical(frame$x, 1)
   out <- roundtrip(pair)
