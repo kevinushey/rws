@@ -125,3 +125,37 @@ test_that("objects are not left looking shared", {
   expect_false(.Call(rws:::r_rws_maybe_shared, out[[500]]()))
   expect_identical(out[[500]](), c(500L, 500L))
 })
+
+test_that("sharing is read back from what other versions of R write", {
+  # list(c(9, 9), v, v), where v is c(1, 2, 3), as two writers put it. From
+  # R 4.0 on the first vector has one owner and is not a shared item, so 'v'
+  # is object 1. R 3.6 cannot tell, makes it one, and 'v' is object 2.
+  header <- c(
+    as.raw(c(0x89, 0x52, 0x57, 0x53, 0x0d, 0x0a, 0x1a, 0x0a)), # magic
+    as.raw(c(0x4f, 0x01, 0x00, 0x00, 0x00)),                   # an object, format 1
+    as.raw(c(0x91, 0x03))                                      # shared list of 3
+  )
+  first <- writeBin(c(9, 9), raw(), endian = "little")
+  v <- c(
+    as.raw(c(0x8d, 0x03)),                                     # shared reals, 3
+    writeBin(c(1, 2, 3), raw(), endian = "little")
+  )
+  end <- as.raw(0x1f)
+
+  # each: the first vector's tag and length, then a reference to 'v'
+  streams <- list(
+    c(header, as.raw(c(0x0d, 0x02)), first, v, as.raw(c(0x01, 0x01)), end),
+    c(header, as.raw(c(0x8d, 0x02)), first, v, as.raw(c(0x01, 0x02)), end)
+  )
+
+  for (bytes in streams) {
+    out <- rws_unserialize(bytes)
+    expect_true(same_object(out[[2]], out[[3]]))
+
+    # changed before anything looks at the elements, because looking is
+    # enough for R 3.6 to treat a value as shared from then on
+    out <- rws_unserialize(bytes)
+    out[[2]][1] <- 0
+    expect_identical(out, list(c(9, 9), c(0, 2, 3), c(1, 2, 3)))
+  }
+})
