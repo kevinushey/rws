@@ -697,6 +697,25 @@ typedef struct hash_layout {
 } hash_layout;
 
 /*
+ * Make way in 'env' for a binding of 'sym' that is not an active one, if it
+ * has an active one. R gives what is assigned to an active binding to the
+ * binding's function, which does with it what it likes, and what was read
+ * is to be what the variable is bound to. In an environment that is being
+ * loaded into, that function is whatever was there. In a new one, it can
+ * only come from input that binds a name twice, and reading would run it.
+ *
+ * A locked binding is left for R to refuse, as it refuses to change one
+ * that is not active, and a locked environment has R refuse the removal.
+ */
+static void make_way(SEXP sym, SEXP env)
+{
+  if (!rws_has_binding(sym, env) || !R_BindingIsActive(sym, env) || R_BindingIsLocked(sym, env))
+    return;
+
+  rws_remove_binding(sym, env);
+}
+
+/*
  * Read 'n' bindings into 'env', and return their names. With a 'layout',
  * 'env' is new, and its hash table stays at its size and is left with the
  * count that R's unserialize() leaves it with, which is the number of its
@@ -718,6 +737,11 @@ static SEXP read_bindings(rws_reader* r, SEXP env, R_xlen_t n, const hash_layout
   }
   SEXP scratch = NULL;
   uint64_t count = 0;
+
+  /* whether a name can have an active binding by the time it is bound: a
+     new environment has none until one is read, and looking costs every
+     binding a lookup */
+  bool may_be_active = env == r->root_env;
 
   for (R_xlen_t i = 0; i < n; i++) {
     uint8_t flags = rws_get_u8(r);
@@ -767,11 +791,15 @@ static SEXP read_bindings(rws_reader* r, SEXP env, R_xlen_t n, const hash_layout
     switch (type) {
     case RWS_BINDING_VALUE: {
       SEXP value = PROTECT(read_item(r));
+      if (may_be_active)
+        make_way(sym, target);
       Rf_defineVar(sym, value, target);
       UNPROTECT(1);
       break;
     }
     case RWS_BINDING_MISSING:
+      if (may_be_active)
+        make_way(sym, target);
       Rf_defineVar(sym, R_MissingArg, target);
       break;
     case RWS_BINDING_DELAYED: {
@@ -781,6 +809,8 @@ static SEXP read_bindings(rws_reader* r, SEXP env, R_xlen_t n, const hash_layout
       if (TYPEOF(eval_env) != ENVSXP)
         rws_corrupt("invalid promise environment");
 
+      if (may_be_active)
+        make_way(sym, target);
       rws_make_delayed_binding(sym, code, eval_env, target);
       UNPROTECT(1);
       release(r, 1);
@@ -800,6 +830,8 @@ static SEXP read_bindings(rws_reader* r, SEXP env, R_xlen_t n, const hash_layout
       }
 
       PROTECT(eval_env);
+      if (may_be_active)
+        make_way(sym, target);
       rws_make_forced_binding(sym, code, value, target);
       if (eval_env != R_NilValue)
         rws_set_promise_env(sym, target, eval_env);
@@ -817,6 +849,7 @@ static SEXP read_bindings(rws_reader* r, SEXP env, R_xlen_t n, const hash_layout
         rws_remove_binding(sym, target);
 
       R_MakeActiveBinding(sym, fun, target);
+      may_be_active = true;
       UNPROTECT(1);
       break;
     }
