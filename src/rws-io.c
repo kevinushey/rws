@@ -457,10 +457,10 @@ static bool is_constant(const uint8_t* data, size_t n, unsigned width)
  * there. See may_lose_like_before().
  */
 typedef struct pack_loss {
-  size_t size;  /* of the packed elements, compressed if that was smaller */
-  size_t probe; /* zero unless shuffling won by far; see probe_packed() */
-  unsigned age; /* the blocks since, whatever was done with them */
-  bool final;   /* no full block follows the one being written; see put() */
+  const uint8_t* data; /* the block, which is where it was */
+  size_t size;         /* of the packed elements, compressed if that was smaller */
+  size_t probe;        /* zero unless shuffling won by far; see probe_packed() */
+  bool final;          /* no full block follows the one being written; see put() */
 } pack_loss;
 
 /*
@@ -616,10 +616,10 @@ static bool shuffles_far_smaller(size_t shuffled_size, size_t packed_size)
 }
 
 /*
- * Whether packing a full block may lose to shuffling it as it did not long
- * ago, on the block that 'lost' is of, going by what the block came to
- * shuffled and compressed. If so, a sample of it decides: see
- * encode_block().
+ * Whether packing the full block at 'data' may lose to shuffling it as it
+ * did not long ago, on the block that 'lost' is of, going by what the
+ * block came to shuffled and compressed. If so, a sample of it decides:
+ * see encode_block().
  *
  * Values that are sorted or in long runs pack into bits that hardly
  * compress, and shuffle into far less, block after block. Packing such a
@@ -631,15 +631,16 @@ static bool shuffles_far_smaller(size_t shuffled_size, size_t packed_size)
  * better than the same of that block did. The sample stands in for the
  * plan as well, since elements that take fewer bits compress into less.
  *
- * As with a trial, that holds for the blocks right after that one and no
- * further. Until packing is tried again, a block that would have packed
- * into less after all is written shuffled: one whose values come in
- * phrases, say, which a sample tells nothing of.
+ * As with a trial, that holds for the RWS_TRIAL_INTERVAL - 1 blocks after
+ * that one and no further, whatever they are. Until packing is tried
+ * again, a block that would have packed into less after all is written
+ * shuffled: one whose values come in phrases, say, which a sample tells
+ * nothing of.
  */
-static bool may_lose_like_before(const pack_loss* lost, size_t shuffled_size)
+static bool may_lose_like_before(const pack_loss* lost, const uint8_t* data, size_t shuffled_size)
 {
   return lost->probe != 0
-    && lost->age < RWS_TRIAL_INTERVAL
+    && (size_t) (data - lost->data) < RWS_TRIAL_INTERVAL * RWS_BLOCK_SIZE
     && shuffles_far_smaller(shuffled_size, lost->size);
 }
 
@@ -731,7 +732,7 @@ static encoding encode_block(
       worthwhile = packs_like_trial(w, follow, data, width, packed.size);
 
     size_t probe = 0;
-    if (worthwhile && lost != NULL && best.data == shuffled.data && may_lose_like_before(lost, shuffled.size)) {
+    if (worthwhile && lost != NULL && best.data == shuffled.data && may_lose_like_before(lost, data, shuffled.size)) {
       probe = probe_packed(w, data, width, packing);
       worthwhile = trial_limit(probe) < lost->probe;
     }
@@ -748,8 +749,8 @@ static encoding encode_block(
         consider(&best, &repacked, n, packing);
 
       if (lost != NULL) {
+        lost->data = data;
         lost->size = repacked.size != 0 && repacked.size < packed.size ? repacked.size : packed.size;
-        lost->age = 0;
 
         /* No block is like one that packing lost on by less and shuffles
            into far less than that as well: there is nothing to sample
@@ -815,13 +816,6 @@ static void write_block(
     R_CheckUserInterrupt();
   }
 
-  /* what packing last came to is one block older, whatever this one is */
-  pack_loss* lost = NULL;
-  if (trial != NULL) {
-    lost = &trial->lost;
-    lost->age++;
-  }
-
   rws_packing packing;
   uint8_t header[BLOCK_HEADER_MAX];
   if (is_constant(data, n, width) && rws_pack_plan(data, width, width, &packing, w->wholes) && packing.bits == 0) {
@@ -844,6 +838,7 @@ static void write_block(
   if (trial != NULL && trial->packed && trial->age + 1 < RWS_TRIAL_INTERVAL)
     follow = trial;
 
+  pack_loss* lost = trial != NULL ? &trial->lost : NULL;
   plane_trial* planes = trial != NULL ? &trial->planes : NULL;
   encoding best = encode_block(w, data, n, width, follow, lost, plan, planes);
   size_t length = encode_block_header(header, n, &best, plan);
