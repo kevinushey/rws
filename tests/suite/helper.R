@@ -159,3 +159,104 @@ borrowed_size <- function(x) {
 shuffle_bytes <- function(bytes, width, unshuffle = FALSE, source_offset = 0L, dest_offset = 0L) {
   .Call(rws:::r_rws_shuffle, c(raw(source_offset), bytes), source_offset, dest_offset, width, unshuffle)
 }
+
+# The integer that is written at 'at' in 'bytes' seven bits to a byte, and
+# the place of the byte after it.
+varint_at <- function(bytes, at) {
+  value <- 0
+  scale <- 1
+
+  repeat {
+    byte <- as.integer(bytes[[at]])
+    at <- at + 1L
+    value <- value + (byte %% 128L) * scale
+    scale <- scale * 128
+
+    if (byte < 128L)
+      return(c(value, at))
+  }
+}
+
+# The blocks of what was written with 'compress = TRUE', one to a row: the
+# size that each decodes to, how it was written, and what that came to
+# with its header. See the layout of a block in src/rws-internal.h.
+written_blocks <- function(bytes) {
+  filters <- c("none", "shuffle", "shuffle", "pack", "pack")
+  widths <- c(1, 4, 8, 4, 8)
+
+  blocks <- list()
+  at <- length(file_header(bytes)) + 1L
+
+  while (at <= length(bytes)) {
+    start <- at
+
+    size <- varint_at(bytes, at)
+    at <- size[[2]]
+    size <- size[[1]]
+
+    method <- as.integer(bytes[[at]])
+    at <- at + 1L
+    codec <- method %% 16L
+    filter <- method %/% 16L + 1L
+
+    data <- size
+    if (filters[[filter]] == "pack") {
+      packing <- as.integer(bytes[[at]])
+      at <- at + 1L
+      data <- ceiling(size / widths[[filter]] * (packing %% 64L) / 8)
+
+      # doubles have a power of ten ahead of the base, and their special
+      # elements after it
+      if (widths[[filter]] == 8)
+        at <- at + 1L
+      at <- varint_at(bytes, at)[[2]]
+      if (widths[[filter]] == 8)
+        at <- at + 8L * (packing %/% 64L)
+    }
+
+    if (codec != 0L) {
+      data <- varint_at(bytes, at)
+      at <- data[[2]]
+      data <- data[[1]]
+    }
+
+    at <- at + data
+    blocks[[length(blocks) + 1L]] <- data.frame(
+      size = size,
+      filter = filters[[filter]],
+      compressed = codec != 0L,
+      written = at - start,
+      stringsAsFactors = FALSE
+    )
+  }
+
+  do.call(rbind, blocks)
+}
+
+# The number of elements of the type of 'x' that fill a block.
+block_length <- function(x) {
+  2^18 / (if (is.double(x)) 8 else 4)
+}
+
+# How each full block of the data of a vector was written, which leaves
+# out the few bytes around the data and a last block that is shorter.
+payload_blocks <- function(x) {
+  blocks <- written_blocks(rws_serialize(x, compress = TRUE))
+  blocks <- blocks[blocks$size == 2^18, c("filter", "compressed", "written")]
+
+  rownames(blocks) <- NULL
+  blocks
+}
+
+# The same for each block of 'x' as a vector of its own. The first block of
+# a vector is tried every way, so this is what trying them all every way
+# comes to.
+payload_blocks_alone <- function(x) {
+  size <- block_length(x)
+
+  blocks <- list()
+  for (start in seq(1, length(x) - size + 1, by = size))
+    blocks[[length(blocks) + 1L]] <- payload_blocks(x[start:(start + size - 1)])
+
+  do.call(rbind, blocks)
+}
