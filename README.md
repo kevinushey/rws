@@ -245,6 +245,16 @@ under a version of R that lacks one. The file format does not depend on the
 version of R either, so a file written under one version can be read under
 another.
 
+Which R a program runs under is for the program to arrange, as it is for
+any program that embeds R: `rws_init()` goes by the R that has been loaded.
+On Linux and Windows that is the `libR.so` or `R.dll` that the loader finds
+first, through `LD_LIBRARY_PATH`, which `R CMD` sets, or the `PATH`. On
+macOS a program names R's library by the full path of the one it was
+linked against, and so does `librws` when it is built as a shared library,
+so each has to be pointed at the `libR.dylib` of another installation to
+run under it, with `install_name_tool -change`. The test does all of these
+in `tests/embed/run-embed.cmake`.
+
 Before R 4.0 there are no reference counts to show that an object has a
 single owner, so every object is looked up among those already written.
 Sharing is preserved all the same, but saving many small objects is slower

@@ -88,6 +88,13 @@ static const char* const runs_the_r_at_home =
   "  unname(read.dcf(file.path(R.home('library'), 'base', 'DESCRIPTION'), 'Version')[1, 1])"
   ")";
 
+/* Whether changing 'x' in 'untouched', a workspace that nothing has looked
+   into since it was loaded, leaves 'y' there as it was. Before R 4.0 that
+   takes the reader's having said that the two are one vector, and looking
+   at either says so as well. */
+static const char* const changing_one_leaves_the_other =
+  "{ evalq(x[[1]] <- -1, untouched); identical(untouched$y, saved$y) }";
+
 /* Save 'saved', load it into a new environment, and compare the two. */
 static int round_trip_fails(SEXP saved, const rws_options* options)
 {
@@ -101,6 +108,8 @@ static int round_trip_fails(SEXP saved, const rws_options* options)
   evaluate("active <- 'in the way'", loaded);
 
   SEXP names = PROTECT(rws_load(path, loaded));
+  SEXP untouched = PROTECT(new_workspace());
+  rws_load(path, untouched);
   remove(path);
 
   /* 'x' and 'y' were one vector when saved, and must be one vector again */
@@ -113,6 +122,13 @@ static int round_trip_fails(SEXP saved, const rws_options* options)
   Rf_defineVar(Rf_install("saved"), saved, R_GlobalEnv);
   Rf_defineVar(Rf_install("loaded"), loaded, R_GlobalEnv);
   Rf_defineVar(Rf_install("names"), names, R_GlobalEnv);
+  Rf_defineVar(Rf_install("untouched"), untouched, R_GlobalEnv);
+
+  if (Rf_asLogical(evaluate(changing_one_leaves_the_other, R_GlobalEnv)) != TRUE) {
+    printf("FAILED: changing 'x' changed 'y'\n");
+    failed = 1;
+  }
+
   for (size_t i = 0; i < sizeof(checks) / sizeof(checks[0]); i++) {
     if (Rf_asLogical(evaluate(checks[i], R_GlobalEnv)) == TRUE)
       continue;
@@ -121,7 +137,7 @@ static int round_trip_fails(SEXP saved, const rws_options* options)
     failed = 1;
   }
 
-  UNPROTECT(3);
+  UNPROTECT(4);
   return failed;
 }
 

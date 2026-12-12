@@ -63,9 +63,10 @@ jobs:
   # The package build leaves out the CMake build of the static library and
   # its tests: a program that embeds R, and a check that the bundled
   # Zstandard exports nothing under its own names. The library is built
-  # against the oldest version of R, as a static library and as a shared
-  # one, and the program is then run under every version: nothing in the
-  # library may depend on the version of R that it was built with.
+  # against the oldest version of R as a static library, and against the
+  # newest as a shared one, and the program is then run under every
+  # version each time: nothing in the library may depend on the version of
+  # R that it was built with.
   one-build:
     runs-on: ubuntu-latest
 
@@ -90,10 +91,9 @@ jobs:
           cmake --build "$RUNNER_TEMP/rws-build"
           ctest --test-dir "$RUNNER_TEMP/rws-build" --output-on-failure --parallel 4
 
-      - name: Build the shared library and test it under each version
+      - name: Build the shared library against the newest version and test it under each
         run: |
-          oldest=$(ls -d /opt/R/3.6*/lib/R)
           homes=$(ls -d /opt/R/*/lib/R | paste -sd ';')
-          cmake -S . -B "$RUNNER_TEMP/rws-shared" -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON "-DR_HOME=$oldest" "-DRWS_TEST_R_HOMES=$homes"
+          cmake -S . -B "$RUNNER_TEMP/rws-shared" -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON -DR_HOME=/opt/R/devel/lib/R "-DRWS_TEST_R_HOMES=$homes"
           cmake --build "$RUNNER_TEMP/rws-shared"
           ctest --test-dir "$RUNNER_TEMP/rws-shared" --output-on-failure --parallel 4
