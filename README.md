@@ -33,6 +33,8 @@ rws_load("workspace.rws")                    # reads either kind
 ```c
 #include <rws.h>
 
+rws_init();   /* once, after R is initialized */
+
 rws_save(R_GlobalEnv, "workspace.rws", NULL);
 SEXP names = rws_load("workspace.rws", R_GlobalEnv);
 
@@ -44,6 +46,11 @@ rws_save(R_GlobalEnv, "workspace.rws", &options);
 `inst/include/rws.h` documents the whole interface. Every function signals
 failure as an R error, after releasing the files and buffers it owns, and a
 failed save leaves any existing file at the destination untouched.
+
+`rws_init()` comes before any other call. It finds out which version of R
+is running and what that R has, and sets the library up for it: one build
+of the library works with every version of R that it supports, whichever
+of them it was built with. See Compatibility.
 
 
 ## Use from CMake
@@ -66,6 +73,14 @@ To build the library on its own and run the test that embeds R:
 cmake -S . -B build
 cmake --build build
 ctest --test-dir build
+```
+
+The test can also be run under other installations of R than the one the
+library was built with, without building it again. `RWS_TEST_R_HOMES` is a
+list of their home directories:
+
+```sh
+cmake -S . -B build "-DRWS_TEST_R_HOMES=/opt/R/3.6.3/lib/R;/opt/R/4.4.3/lib/R"
 ```
 
 
@@ -213,13 +228,32 @@ two fifths larger.
 
 ## Compatibility
 
-R 3.6 or later. Entry points that are stable across R 3.6 to 4.6 are called
-directly. The few that are not live in `src/rws-compat.h`: R 4.5 and 4.6 get
-the documented replacements for the accessors that older versions rely on
-and newer versions no longer declare, and versions before R 4.2 get
-stand-ins for the entry points they lack. The file format does not depend on
-the version of R, so a file written under one version can be read under
+R 3.6 or later, and one build of the library for all of them. It does not
+matter which version of R the library was built with: `rws_init()` asks the
+running R for its version and looks up by name the entry points that not
+every version has, and then chooses how to do each thing that differs
+between versions. Where the running R has the documented entry point for
+something, as R 4.5 and 4.6 do for what older versions leave to accessors
+that newer ones no longer export, that is used. Where it does not, the
+accessors are, or a stand-in for an entry point that versions before R 4.2
+lack. The R package calls `rws_init()` when it is loaded.
+
+Entry points that are in R's API and that every version from R 3.6 to 4.6
+exports are called directly. The others are in `src/rws-compat.c`, and
+none of them is linked against, so a program that uses the library starts
+under a version of R that lacks one. The file format does not depend on the
+version of R either, so a file written under one version can be read under
 another.
+
+Which R a program runs under is for the program to arrange, as it is for
+any program that embeds R: `rws_init()` goes by the R that has been loaded.
+On Linux and Windows that is the `libR.so` or `R.dll` that the loader finds
+first, through `LD_LIBRARY_PATH`, which `R CMD` sets, or the `PATH`. On
+macOS a program names R's library by the full path of the one it was
+linked against, and so does `librws` when it is built as a shared library,
+so each has to be pointed at the `libR.dylib` of another installation to
+run under it, with `install_name_tool -change`. The test does all of these
+in `tests/embed/run-embed.cmake`.
 
 Before R 4.0 there are no reference counts to show that an object has a
 single owner, so every object is looked up among those already written.
@@ -242,12 +276,16 @@ Some of what R's serialization keeps is out of reach of R's API: the flag
 behind `missing()`, the flags of the JIT compiler, promises as they are,
 and the size and count of an environment's hash table. For those, entry
 points that R exports but does not document are used: `LEVELS`,
-`SETLEVELS`, `HASHTAB`, `PRCODE`, `PRENV`, `PRVALUE`, `SET_PRENV`,
-`R_tryWrap` and `R_findVarLocInFrame`, along with the base function
-`..getNamespace()`. They are all declared and called in `src/rws-compat.h`
-(and one place in `src/rws-read.c` for the last), so that a version of R
-that takes one away fails there, when the package is built or loaded.
-`R CMD check` reports them as non-API calls.
+`SETLEVELS`, `HASHTAB`, `PRCODE`, `PRENV`, `PRVALUE`, `SET_PRCODE`,
+`SET_PRENV`, `SET_PRVALUE`, `Rf_allocSExp` and `R_findVarLocInFrame`, along
+with the base function `..getNamespace()`. Like the entry points that
+differ between versions, the entry points are looked up by name in
+`src/rws-compat.c`, so a version of R that takes one away makes
+`rws_init()` fail with an error that says which. `..getNamespace()` is
+called in `src/rws-read.c`, and without it reading a namespace would be an
+R error. `R CMD check` goes by what a package is linked against, and so
+does not report any of these as non-API calls: the names that
+`src/rws-compat.c` looks up are the record of them.
 
 Under R 3.6, `SYMVALUE` is used as well, for the function of an active
 binding in the base environment, which nothing in that version's API gives

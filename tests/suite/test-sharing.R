@@ -63,7 +63,8 @@ test_that("a wrapper that knows nothing leaves out the attributes it hides", {
   y <- unname(x)
   skip_if_not(is_altrep(y) && same_object(altrep_data1(y), x))
 
-  # as R does, which writes such a wrapper as the vector it stands for
+  # as R does from R 4.1.1, which writes such a wrapper as the vector it
+  # stands for. Before that R writes the wrapper, and with it the names.
   bytes <- rws_serialize(y)
   expect_true(same_object(altrep_data1(y), x))
   expect_lt(length(bytes), 1.01 * 8 * length(y))
@@ -71,7 +72,8 @@ test_that("a wrapper that knows nothing leaves out the attributes it hides", {
   out <- rws_unserialize(bytes)
   expect_false(is_altrep(out))
   expect_identical(out, y)
-  expect_serialized_alike(out, unserialize(serialize(y, NULL)))
+  if (getRversion() >= "4.1.1")
+    expect_serialized_alike(out, unserialize(serialize(y, NULL)))
 })
 
 test_that("a wrapper and the vector inside it share their data in either order", {

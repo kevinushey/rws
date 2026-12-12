@@ -79,7 +79,19 @@ find_package_handle_standard_args(
 )
 
 if(R_FOUND AND NOT TARGET R::R)
-  if(R_LIBRARY)
+  if(R_LIBRARY MATCHES "\\.so$")
+    # R's shared library has no soname, and a linker given the path of
+    # such a library records the path as the name to load it by. What is
+    # linked against it would then load that one installation's library
+    # whatever R it was started under. Saying so has CMake link by name.
+    add_library(R::R SHARED IMPORTED)
+    set_target_properties(
+      R::R
+      PROPERTIES
+        IMPORTED_LOCATION "${R_LIBRARY}"
+        IMPORTED_NO_SONAME TRUE
+    )
+  elseif(R_LIBRARY)
     add_library(R::R UNKNOWN IMPORTED)
     set_target_properties(R::R PROPERTIES IMPORTED_LOCATION "${R_LIBRARY}")
   else()

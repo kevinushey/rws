@@ -55,6 +55,8 @@ static void write_cleanup(void* data, Rboolean jump)
 
 static SEXP write_to(SEXP target, const char* path, uint8_t content, const rws_options* options)
 {
+  rws_require_init();
+
   write_call call;
   memset(&call, 0, sizeof(call));
   call.target = target;
@@ -126,6 +128,8 @@ static void read_cleanup(void* data, Rboolean jump)
 
 static SEXP read_from(SEXP env, const char* path, const void* data, size_t size)
 {
+  rws_require_init();
+
   read_call call;
   memset(&call, 0, sizeof(call));
   call.env = env;
