@@ -174,7 +174,7 @@ static void write_atomic(rws_writer* w, SEXP x, SEXP elements, uint8_t tag, size
 
   R_xlen_t n = XLENGTH(elements);
   rws_put_varint(w, (uint64_t) n);
-  rws_put_payload(w, elements, DATAPTR_RO(elements), (size_t) n * element_size, width);
+  rws_put_payload(w, DATAPTR_RO(elements), (size_t) n * element_size, width);
 
   if (tag & RWS_FLAG_ATTR)
     write_attributes(w, x);
@@ -758,8 +758,15 @@ static void write_native(rws_writer* w, SEXP x)
 
   rws_put_u8(w, RWS_NATIVE | RWS_FLAG_SHARED);
   rws_put_varint(w, (uint64_t) out.n_hooks);
+
+  /* An ALTREP object says what R's serialization is to write of it, and
+     may make that up on the spot. Nothing but 'out.hooks' then holds what
+     was found in it, and a writer must not count on the vectors there for
+     longer than that. */
+  w->transient++;
   for (R_xlen_t i = 0; i < out.n_hooks; i++)
     write_item(w, VECTOR_ELT(out.hooks, i), false);
+  w->transient--;
 
   if (!write_postorder_marker(w, x, true)) {
     rws_put_varint(w, out.size);

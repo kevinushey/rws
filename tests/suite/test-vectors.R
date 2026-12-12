@@ -40,16 +40,20 @@ test_that("serializing to memory leaves the data of large vectors where it is", 
   x <- runif(1e4)
   y <- sample.int(1e4)
   expect_identical(borrowed_size(list(x, 1, y, x, list(y))), 8e4 + 4e4)
-  expect_identical(borrowed_size(data.frame(x = x, y = y, z = as.character(y))), 8e4 + 4e4)
+  frame <- data.frame(x = x, y = y, z = as.character(y), stringsAsFactors = FALSE)
+  expect_identical(borrowed_size(frame), 8e4 + 4e4)
 
   # strings are written one by one, however long
   expect_identical(borrowed_size(strrep("a", 1e5)), 0)
 
-  # what R's serialization writes is copied, and what it hands back is not
+  # What R's serialization writes is copied, and so is what it hands back
+  # to the writer, which may not be there for long: see write_native().
+  # What comes after that is left where it is again.
   env <- new.env(parent = emptyenv())
-  env$x <- x
-  code <- compiler::compile(as.call(list(as.name("identity"), env, x + 1)))
-  expect_identical(borrowed_size(code), 8e4)
+  env$x <- x + 1
+  code <- compiler::compile(as.call(list(as.name("identity"), env, x + 2)))
+  expect_identical(borrowed_size(code), 0)
+  expect_identical(borrowed_size(list(code, y)), 4e4)
 })
 
 test_that("serializing to memory gives the bytes that writing to a file does", {

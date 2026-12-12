@@ -343,32 +343,11 @@ void rws_writer_reserve(rws_writer* w, size_t n)
    rws_put_payload(). */
 static bool writer_borrows(const rws_writer* w, size_t n)
 {
-  return !writer_streams(w) && n >= RWS_BORROW_MIN_SIZE;
+  return !writer_streams(w) && w->transient == 0 && n >= RWS_BORROW_MIN_SIZE;
 }
 
-/*
- * Keep 'owner' alive until the writer closes. The object being written
- * does that for nearly every vector in it, but not for one that an ALTREP
- * object made for R's serialization to write, and not if a method of such
- * an object lets go of a vector that was written before it ran.
- */
-static void keep(rws_writer* w, SEXP owner)
+static void borrow(rws_writer* w, const void* data, size_t n)
 {
-  if (w->kept == NULL) {
-    SEXP kept = PROTECT(Rf_allocVector(VECSXP, 1));
-    R_PreserveObject(kept);
-    UNPROTECT(1);
-
-    w->kept = kept;
-  }
-
-  SET_VECTOR_ELT(w->kept, 0, Rf_cons(owner, VECTOR_ELT(w->kept, 0)));
-}
-
-static void borrow(rws_writer* w, SEXP owner, const void* data, size_t n)
-{
-  keep(w, owner);
-
   if (w->n_borrowed == w->borrowed_capacity) {
     size_t capacity = w->borrowed_capacity == 0 ? 16 : w->borrowed_capacity * 2;
     rws_borrowed* borrowed = realloc(w->borrowed, capacity * sizeof(rws_borrowed));
@@ -413,10 +392,10 @@ static void put(rws_writer* w, const void* data, size_t n, unsigned width)
   w->size += n;
 }
 
-void rws_put_payload(rws_writer* w, SEXP owner, const void* data, size_t n, unsigned width)
+void rws_put_payload(rws_writer* w, const void* data, size_t n, unsigned width)
 {
   if (writer_borrows(w, n)) {
-    borrow(w, owner, data, n);
+    borrow(w, data, n);
     return;
   }
 
@@ -500,16 +479,6 @@ void rws_writer_close(rws_writer* w)
   free(w->wholes);
   free(w->output);
   free(w->borrowed);
-
-  if (w->kept != NULL) {
-    /* R counts the references to a vector, and takes one back only when
-       told to: a vector that stayed in the list would look shared for good */
-    for (SEXP cell = VECTOR_ELT(w->kept, 0); cell != R_NilValue; cell = CDR(cell))
-      SETCAR(cell, R_NilValue);
-
-    R_ReleaseObject(w->kept);
-  }
-
   rws_zstd_encoder_free(w->encoder);
   rws_table_free(&w->table);
   rws_table_free(&w->data_written);

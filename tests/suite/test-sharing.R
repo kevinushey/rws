@@ -298,7 +298,7 @@ test_that("objects are not left looking shared", {
 })
 
 test_that("serializing does not leave large vectors looking shared", {
-  # a writer to memory holds on to these until it is done: see rws_put_payload()
+  # a writer to memory goes back to these when it is done: see rws_put_payload()
   l <- list(a = runif(1e4), b = sample.int(1e4))
   skip_if(.Call(rws:::r_rws_maybe_shared, l$a))
 

@@ -363,7 +363,10 @@ typedef struct rws_writer {
   size_t n_borrowed;
   size_t borrowed_capacity;
   uint64_t borrowed_size; /* of them all */
-  SEXP kept;              /* holds the vectors they belong to; NULL before the first */
+
+  /* Not zero while what is written may be gone before the writer commits;
+     see write_native(). */
+  unsigned transient;
 
   rws_table table;   /* objects and strings; their addresses never collide */
   uint32_t n_objects;
@@ -400,10 +403,12 @@ void rws_put_bytes(rws_writer* w, const void* data, size_t n);
  *
  * A writer to memory that makes no blocks borrows the data rather than
  * copying it into its buffer, and copies it once, into the result, when it
- * commits. It keeps 'owner', the vector that the data belongs to, alive
- * until then. rws_put_bytes() always copies.
+ * commits. The data has to stay where it is until then, which the data of
+ * a vector does for as long as the object being written holds the vector.
+ * Where that is not a given, 'transient' is set, and the data is copied.
+ * rws_put_bytes() always copies.
  */
-void rws_put_payload(rws_writer* w, SEXP owner, const void* data, size_t n, unsigned width);
+void rws_put_payload(rws_writer* w, const void* data, size_t n, unsigned width);
 
 static inline void rws_put_u8(rws_writer* w, uint8_t value)
 {
