@@ -92,6 +92,10 @@ typedef struct {
   double i;
 } Rcomplex;
 
+typedef struct {
+  SEXP ptr;
+} R_altrep_class_t;
+
 typedef int PROTECT_INDEX;
 
 typedef enum {
@@ -146,6 +150,7 @@ struct R_inpstream_st {
 # define UNPROTECT(n) Rf_unprotect(n)
 # define PROTECT_WITH_INDEX(x, i) R_ProtectWithIndex(x, i)
 # define REPROTECT(x, i) R_Reprotect(x, i)
+# define R_SUBTYPE_INIT(x) { x }
 # define CHAR(x) R_CHAR(x)
 # define NA_INTEGER R_NaInt
 # define NA_STRING R_NaString
@@ -251,11 +256,15 @@ struct R_inpstream_st {
   X(SEXP, Rf_allocS4Object, (void))                                               \
   X(SEXP, Rf_asS4, (SEXP, Rboolean, int))                                         \
   X(Rboolean, Rf_isS4, (SEXP))                                                    \
+  X(Rboolean, Rf_isObject, (SEXP))                                                \
   X(SEXP, R_do_slot_assign, (SEXP, SEXP, SEXP))                                   \
   X(int, ALTREP, (SEXP))                                                          \
   X(SEXP, ALTREP_CLASS, (SEXP))                                                   \
   X(SEXP, R_altrep_data1, (SEXP))                                                 \
   X(SEXP, R_altrep_data2, (SEXP))                                                 \
+  X(void, R_set_altrep_data1, (SEXP, SEXP))                                       \
+  X(void, R_set_altrep_data2, (SEXP, SEXP))                                       \
+  X(SEXP, R_new_altrep, (R_altrep_class_t, SEXP, SEXP))                           \
   X(SEXP, R_tryWrap, (SEXP))                                                      \
                                                                                   \
   /* R's serialization */                                                         \
@@ -314,12 +323,14 @@ struct R_inpstream_st {
   X(SEXP, R_BaseEnv)       \
   X(SEXP, R_BaseNamespace) \
   X(SEXP, R_NamesSymbol)   \
+  X(SEXP, R_ClassSymbol)   \
   X(SEXP, R_DimSymbol)     \
   X(SEXP, R_DimNamesSymbol) \
   X(SEXP, R_RowNamesSymbol) \
   X(SEXP, R_TspSymbol)     \
   X(SEXP, R_NamespaceEnvSymbol) \
   X(SEXP, R_SpecSymbol)    \
+  X(SEXP, R_BlankScalarString) \
   X(SEXP, R_NaString)      \
   X(int, R_NaInt)
 
@@ -417,11 +428,15 @@ struct R_inpstream_st {
 # define Rf_allocS4Object rws_r.r_Rf_allocS4Object
 # define Rf_asS4 rws_r.r_Rf_asS4
 # define Rf_isS4 rws_r.r_Rf_isS4
+# define Rf_isObject rws_r.r_Rf_isObject
 # define R_do_slot_assign rws_r.r_R_do_slot_assign
 # define ALTREP rws_r.r_ALTREP
 # define ALTREP_CLASS rws_r.r_ALTREP_CLASS
 # define R_altrep_data1 rws_r.r_R_altrep_data1
 # define R_altrep_data2 rws_r.r_R_altrep_data2
+# define R_set_altrep_data1 rws_r.r_R_set_altrep_data1
+# define R_set_altrep_data2 rws_r.r_R_set_altrep_data2
+# define R_new_altrep rws_r.r_R_new_altrep
 # define R_tryWrap rws_r.r_R_tryWrap
 
 # define R_InitOutPStream rws_r.r_R_InitOutPStream
@@ -444,12 +459,14 @@ struct R_inpstream_st {
 # define R_BaseEnv rws_r.r_R_BaseEnv
 # define R_BaseNamespace rws_r.r_R_BaseNamespace
 # define R_NamesSymbol rws_r.r_R_NamesSymbol
+# define R_ClassSymbol rws_r.r_R_ClassSymbol
 # define R_DimSymbol rws_r.r_R_DimSymbol
 # define R_DimNamesSymbol rws_r.r_R_DimNamesSymbol
 # define R_RowNamesSymbol rws_r.r_R_RowNamesSymbol
 # define R_TspSymbol rws_r.r_R_TspSymbol
 # define R_NamespaceEnvSymbol rws_r.r_R_NamespaceEnvSymbol
 # define R_SpecSymbol rws_r.r_R_SpecSymbol
+# define R_BlankScalarString rws_r.r_R_BlankScalarString
 # define R_NaString rws_r.r_R_NaString
 # define R_NaInt rws_r.r_R_NaInt
 

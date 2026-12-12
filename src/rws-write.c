@@ -1,8 +1,5 @@
 #include "rws-internal.h"
 
-/* after Rinternals.h, which the above includes */
-#include <R_ext/Altrep.h>
-
 /*
  * How many elements ahead of the one being written to prefetch for. From
  * 8 to 32 there is nothing to choose between them, and less than 8 does
