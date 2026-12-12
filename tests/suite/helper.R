@@ -28,11 +28,11 @@ fresh_state <- function(x) {
 # What rws_serialize() makes of 'x' when R collects at every allocation, so
 # that an object is gone as soon as nothing holds it, and the next one is
 # made where it was. The setting is put back to what it was.
-#
-# Not with on.exit(), for the reason that written_bytes() gives.
 serialize_collecting <- function(x, compress = FALSE) {
   old <- gctorture(TRUE)
-  tryCatch(rws_serialize(x, compress = compress), finally = gctorture(old))
+  on.exit(gctorture(old))
+
+  rws_serialize(x, compress = compress)
 }
 
 # A function whose environment is the global environment rather than the
@@ -300,18 +300,12 @@ plane_elements <- function(count, noisy) {
 }
 
 # What a writer gives when it writes to a file.
-#
-# The file is not removed with on.exit(): R marks a call to that once it
-# has run, and a round trip does not keep the mark. A test that compares
-# what R's serialization makes of the environment around it, which this
-# function is in, would then find a difference.
 written_bytes <- function(x, compress = FALSE) {
   file <- tempfile()
+  on.exit(unlink(file))
   rws_write(x, file, compress = compress)
 
-  bytes <- readBin(file, "raw", file.size(file))
-  unlink(file)
-  bytes
+  readBin(file, "raw", file.size(file))
 }
 
 # The varints that 'values' are written as, one after another. The values

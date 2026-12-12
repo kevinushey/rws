@@ -171,9 +171,11 @@ enum {
 #define RWS_SHAPE_MIXED 2 /* given by a byte per cell: one of the other three */
 #define RWS_SHAPE_DOTS 3  /* the first is DOTSXP */
 
+/* The high four bits of a cell's flag byte hold what rws_cell_note() returns. */
 #define RWS_CELL_TAG 0x01
 #define RWS_CELL_ATTR 0x02
 #define RWS_CELL_S4 0x04
+#define RWS_CELL_NOTE_SHIFT 4
 
 /*
  * The low bits of a binding's flag byte hold its rws_binding_type. Two

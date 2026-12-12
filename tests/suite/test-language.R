@@ -159,6 +159,52 @@ test_that("what R's JIT compiler has decided about a closure is kept", {
   expect_serialized_alike(g, f)
 })
 
+test_that("what R notes on the arguments of a call it has evaluated is kept", {
+  # compiled code does not go by the call
+  level <- compiler::enableJIT(0)
+  on.exit(compiler::enableJIT(level))
+
+  # on.exit(), substitute() and UseMethod() match their arguments to their
+  # names where those are in the call, and the matching leaves a note on
+  # each argument of how it was matched
+  scope <- new.env(parent = globalenv())
+  scope$exits <- function() {
+    on.exit(NULL)
+    1
+  }
+  scope$named <- function() {
+    on.exit(expr = NULL, add = TRUE)
+    1
+  }
+  scope$substitutes <- function(x) substitute(x)
+  scope$describe <- function(x) UseMethod("describe")
+  scope$describe.default <- function(x) "default"
+  for (name in ls(scope))
+    environment(scope[[name]]) <- scope
+
+  before <- serialize(scope, NULL)
+  expect_serialized_alike(roundtrip(scope), scope)
+
+  expect_identical(eval(quote(exits()), scope), 1)
+  expect_identical(eval(quote(named()), scope), 1)
+  expect_identical(eval(quote(substitutes(a + b)), scope), quote(a + b))
+  expect_identical(eval(quote(describe(1)), scope), "default")
+
+  # the notes are all that the calls have left
+  for (name in c("exits", "named", "substitutes", "describe")) {
+    f <- scope[[name]]
+    expect_false(identical(serialize(f, NULL), serialize(unserialize(before)[[name]], NULL)))
+    expect_serialized_alike(roundtrip(f), f)
+  }
+  expect_serialized_alike(roundtrip(scope), scope)
+
+  # and a call that is a value
+  call <- quote(on.exit(NULL))
+  eval(call, new.env())
+  expect_false(identical(serialize(call, NULL), serialize(quote(on.exit(NULL)), NULL)))
+  expect_serialized_alike(roundtrip(call), call)
+})
+
 test_that("primitives round-trip", {
   expect_roundtrip(sum)
   expect_roundtrip(`if`)

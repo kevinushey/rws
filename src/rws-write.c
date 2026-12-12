@@ -354,8 +354,11 @@ static void write_pairlist(rws_writer* w, SEXP x, uint8_t tag)
       flags |= RWS_CELL_TAG;
     if (rws_has_attributes(cell))
       flags |= RWS_CELL_ATTR;
-    if (Rf_isS4(cell))
+    /* asked for once: a list of code is mostly cells */
+    int levels = rws_r.levels(cell);
+    if (levels & RWS_LEVELS_S4)
       flags |= RWS_CELL_S4;
+    flags |= (uint8_t) ((levels & RWS_LEVELS_MISSING) << RWS_CELL_NOTE_SHIFT);
 
     rws_put_u8(w, flags);
     if (flags & RWS_CELL_TAG)
