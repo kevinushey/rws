@@ -434,3 +434,82 @@ test_that("active bindings are saved without being evaluated", {
   expect_identical(out$active, 2)
   expect_identical(counter$n, 0)
 })
+
+test_that("telling a namespace from other environments evaluates no active binding", {
+  evaluated <- global_fn(function() stop("the binding was evaluated"))
+
+  # an environment is a namespace if '.__NAMESPACE__.' in it is an
+  # environment that has a 'spec', and either can be an active binding
+  marked <- new.env(parent = baseenv())
+  makeActiveBinding(".__NAMESPACE__.", evaluated, marked)
+
+  info <- new.env(parent = baseenv())
+  makeActiveBinding("spec", evaluated, info)
+  described <- new.env(parent = baseenv())
+  assign(".__NAMESPACE__.", info, described)
+
+  for (env in list(marked, described)) {
+    expect_error(out <- roundtrip(list(env, env)), NA)
+    expect_true(same_object(out[[1]], out[[2]]))
+    expect_identical(ls(out[[1]], all.names = TRUE), ".__NAMESPACE__.")
+  }
+  expect_true(bindingIsActive(".__NAMESPACE__.", out <- roundtrip(marked)))
+  expect_error(get(".__NAMESPACE__.", out), "the binding was evaluated")
+  expect_true(bindingIsActive("spec", get(".__NAMESPACE__.", roundtrip(described))))
+
+  # The environment that is saved is asked too, when it has compiled code.
+  # Code with a function in it that refers to that environment is where
+  # R's own serialization would ask, and it is not given the chance.
+  for (direct in c(TRUE, FALSE)) {
+    workspace <- new.env(parent = globalenv())
+    workspace$value <- "saved"
+    inner <- function() value
+    environment(inner) <- workspace
+    workspace$outer <- compiler::cmpfun(as.function(list(as.call(list(inner))), envir = workspace))
+    workspace$plain <- compiler::cmpfun(sourceless_fn())
+    expect_true(is_compiled(workspace$outer))
+    expect_true(is_compiled(workspace$plain))
+
+    # after the code is compiled: R's compiler asks as well
+    if (direct) {
+      makeActiveBinding(".__NAMESPACE__.", evaluated, workspace)
+    } else {
+      info <- new.env(parent = baseenv())
+      makeActiveBinding("spec", evaluated, info)
+      assign(".__NAMESPACE__.", info, workspace)
+    }
+
+    file <- tempfile(fileext = ".rws")
+    expect_error(rws_save(file, workspace), NA)
+
+    target <- new.env(parent = globalenv())
+    expect_identical(rws_load(file, target), c(".__NAMESPACE__.", "outer", "plain", "value"))
+    unlink(file)
+
+    # and so the binding goes before the functions are called
+    expect_identical(bindingIsActive(".__NAMESPACE__.", target), direct)
+    rm(".__NAMESPACE__.", envir = target)
+
+    target$value <- "loaded"
+    expect_identical(target$outer(), "loaded")
+    expect_identical(target$plain(1), 2)
+    expect_true(is_compiled(target$plain))
+  }
+})
+
+test_that("an environment that is made like a namespace is written as one", {
+  # what R goes by, and so what is read is the namespace of that name
+  info <- new.env(parent = baseenv())
+  info$spec <- c(name = "stats", version = as.character(getRversion()))
+  lookalike <- new.env(parent = baseenv())
+  assign(".__NAMESPACE__.", info, lookalike)
+
+  expect_true(isNamespace(lookalike))
+  expect_true(same_object(roundtrip(lookalike), asNamespace("stats")))
+
+  # a promise is not looked through, by R or here
+  delayed <- new.env(parent = baseenv())
+  delayedAssign(".__NAMESPACE__.", info, eval.env = environment(), assign.env = delayed)
+  expect_false(isNamespace(delayed))
+  expect_false(same_object(roundtrip(delayed), asNamespace("stats")))
+})

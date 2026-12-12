@@ -431,6 +431,55 @@ static void write_closure(rws_writer* w, SEXP x, uint8_t tag)
 
 /* ---- environments ---- */
 
+/* What 'sym' is bound to in the frame of 'env', or NULL if that is a
+   promise, an active binding or nothing. */
+static SEXP bound_value(SEXP sym, SEXP env)
+{
+  if (!rws_has_binding(sym, env))
+    return NULL;
+
+  rws_binding binding;
+  rws_get_binding(sym, env, &binding);
+
+  return binding.type == RWS_BINDING_VALUE ? binding.value : NULL;
+}
+
+/*
+ * What R_IsNamespaceEnv() tells, by what it goes by: a namespace has an
+ * environment as its '.__NAMESPACE__.', which has a character vector as its
+ * 'spec'. R looks the two up by their value, which calls the function of
+ * an active binding of either name; a namespace has none, so one is left
+ * alone here and the answer is no.
+ */
+static bool is_namespace(SEXP env)
+{
+  if (env == R_BaseNamespace)
+    return true;
+
+  SEXP info = bound_value(R_NamespaceEnvSymbol, env);
+  if (info == NULL || TYPEOF(info) != ENVSXP)
+    return false;
+
+  SEXP spec = bound_value(R_SpecSymbol, info);
+  return spec != NULL && TYPEOF(spec) == STRSXP && LENGTH(spec) > 0;
+}
+
+static bool is_active(SEXP sym, SEXP env)
+{
+  return rws_has_binding(sym, env) && R_BindingIsActive(sym, env);
+}
+
+/* Whether R_IsNamespaceEnv() would call a function to tell what 'env' is;
+   see is_namespace(). */
+static bool namespace_check_evaluates(SEXP env)
+{
+  if (is_active(R_NamespaceEnvSymbol, env))
+    return true;
+
+  SEXP info = bound_value(R_NamespaceEnvSymbol, env);
+  return info != NULL && TYPEOF(info) == ENVSXP && is_active(R_SpecSymbol, info);
+}
+
 static bool write_special_env(rws_writer* w, SEXP env)
 {
   uint8_t kind;
@@ -676,11 +725,20 @@ static SEXP native_persistent_name(SEXP object, SEXP handle)
   return Rf_mkString(name);
 }
 
-/* The environments that R's serialization writes by name, without asking
-   native_persistent_name() about them. */
+/*
+ * The environments that R's serialization writes by name, without asking
+ * native_persistent_name() about them, and one that it would evaluate an
+ * active binding of to tell that it has no name: it calls
+ * R_IsNamespaceEnv(). Neither is for R's serialization to meet where it is
+ * the environment being saved.
+ */
 static bool is_named_by_r(SEXP env)
 {
-  return env == R_GlobalEnv || env == R_BaseEnv || R_IsNamespaceEnv(env) || R_IsPackageEnv(env);
+  return env == R_GlobalEnv
+    || env == R_BaseEnv
+    || is_namespace(env)
+    || R_IsPackageEnv(env)
+    || namespace_check_evaluates(env);
 }
 
 typedef struct reference_search {
@@ -795,9 +853,10 @@ static bool refers_to_root(rws_writer* w, SEXP x)
  *
  * R's serialization would write the environment being saved by its name,
  * and compiled code would refer to the one of that name wherever it is
- * loaded. What it was compiled from is written in its place, and R
+ * loaded; or it would evaluate an active binding of it to find that it has
+ * no name. What the code was compiled from is written in its place, and R
  * compiles that again when it is used. Compiled code that is a value has
- * to stay compiled code, and is left to refer to it.
+ * to stay compiled code, and is left to R's serialization.
  */
 static void write_code(rws_writer* w, SEXP code)
 {
@@ -942,7 +1001,7 @@ static uint8_t classify(SEXP x)
   case CLOSXP:
     return RWS_CLOSURE;
   case ENVSXP:
-    if (R_IsNamespaceEnv(x))
+    if (is_namespace(x))
       return RWS_NAMESPACE;
     if (R_IsPackageEnv(x))
       return RWS_PACKAGE_ENV;
