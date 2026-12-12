@@ -77,6 +77,15 @@ static SEXP r_rws_maybe_shared(SEXP x)
   return Rf_ScalarLogical(rws_known_shared(x));
 }
 
+/* Whether 'name' is bound to a promise in 'x' and to that same promise in 'y'. */
+static SEXP r_rws_same_promise(SEXP name, SEXP x, SEXP y)
+{
+  SEXP sym = Rf_installTrChar(STRING_ELT(name, 0));
+  SEXP promise = rws_binding_promise(sym, x);
+
+  return Rf_ScalarLogical(promise != NULL && promise == rws_binding_promise(sym, y));
+}
+
 static SEXP r_rws_is_altrep(SEXP x)
 {
   return Rf_ScalarLogical(ALTREP(x));
@@ -379,6 +388,7 @@ static const R_CallMethodDef call_methods[] = {
   { "r_rws_unserialize", (DL_FUNC) &r_rws_unserialize, 1 },
   { "r_rws_same_object", (DL_FUNC) &r_rws_same_object, 2 },
   { "r_rws_maybe_shared", (DL_FUNC) &r_rws_maybe_shared, 1 },
+  { "r_rws_same_promise", (DL_FUNC) &r_rws_same_promise, 3 },
   { "r_rws_is_altrep", (DL_FUNC) &r_rws_is_altrep, 1 },
   { "r_rws_altrep_data1", (DL_FUNC) &r_rws_altrep_data1, 1 },
   { "r_rws_new_extptr", (DL_FUNC) &r_rws_new_extptr, 2 },

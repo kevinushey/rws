@@ -173,7 +173,8 @@ static inline bool rws_utf8_locale(void)
 }
 
 /* The flags that LEVELS() returns, as R's Defn.h has them. */
-#define RWS_LEVELS_MISSING 0x0f           /* of a frame cell */
+#define RWS_LEVELS_MISSING 0x0f           /* of a frame cell, or of an argument: see rws_cell_note() */
+#define RWS_LEVELS_S4 (1 << 4)            /* of any object: what Rf_isS4() returns */
 #define RWS_LEVELS_NOJIT (1 << 5)         /* of a closure */
 #define RWS_LEVELS_MAYBEJIT (1 << 6)
 
@@ -190,6 +191,24 @@ static inline SEXP rws_binding_cell(SEXP sym, SEXP env)
 }
 
 /*
+ * What R has noted on a pairlist cell, in the bits that it keeps such notes
+ * in. On the cell of a frame it is whether the argument was given: see
+ * rws_binding_missing(). On an argument in a call it is how R matched the
+ * argument to a name, which on.exit(), substitute() and UseMethod() do
+ * where the arguments are in the call, and leave there. Nothing reads the
+ * second kind once the call is done, but R's serialization writes it.
+ */
+static inline int rws_cell_note(SEXP cell)
+{
+  return rws_r.levels(cell) & RWS_LEVELS_MISSING;
+}
+
+static inline void rws_set_cell_note(SEXP cell, int note)
+{
+  rws_r.setlevels(cell, (rws_r.levels(cell) & ~RWS_LEVELS_MISSING) | (note & RWS_LEVELS_MISSING));
+}
+
+/*
  * What R noted about an argument when the function whose frame 'env' is
  * was called: 0 if the argument was given, 1 if it was not, and 2 if it
  * was not and its default stands in for it. missing() goes by this, and
@@ -198,7 +217,7 @@ static inline SEXP rws_binding_cell(SEXP sym, SEXP env)
 static inline int rws_binding_missing(SEXP sym, SEXP env)
 {
   SEXP cell = rws_binding_cell(sym, env);
-  return cell != NULL ? rws_r.levels(cell) & RWS_LEVELS_MISSING : 0;
+  return cell != NULL ? rws_cell_note(cell) : 0;
 }
 
 /* Assigning to a variable clears the note, so this comes after the binding is made. */
@@ -206,7 +225,7 @@ static inline void rws_set_binding_missing(SEXP sym, SEXP env, int missing)
 {
   SEXP cell = rws_binding_cell(sym, env);
   if (cell != NULL)
-    rws_r.setlevels(cell, (rws_r.levels(cell) & ~RWS_LEVELS_MISSING) | (missing & RWS_LEVELS_MISSING));
+    rws_set_cell_note(cell, missing);
 }
 
 /* The flags that say whether R's JIT compiler may still compile a closure. */
@@ -532,14 +551,28 @@ static inline void rws_make_forced_binding(SEXP sym, SEXP code, SEXP value, SEXP
   rws_r.make_forced_binding(sym, code, value, env);
 }
 
-/* Give the promise of a forced binding back the environment it had along with its value. */
-static inline void rws_set_promise_env(SEXP sym, SEXP env, SEXP eval_env)
+/*
+ * The promise of a delayed or forced binding, or NULL where there is none
+ * to be had: in the base environment a binding is in its symbol, and R 4.6
+ * hands out what is in a promise there but not the promise.
+ */
+static inline SEXP rws_binding_promise(SEXP sym, SEXP env)
 {
   SEXP cell = rws_binding_cell(sym, env);
   if (cell == NULL || TYPEOF(CAR(cell)) != PROMSXP)
+    return NULL;
+
+  return CAR(cell);
+}
+
+/* Give the promise of a forced binding back the environment it had along with its value. */
+static inline void rws_set_promise_env(SEXP sym, SEXP env, SEXP eval_env)
+{
+  SEXP promise = rws_binding_promise(sym, env);
+  if (promise == NULL)
     Rf_error("rws: internal error: a forced binding has no promise");
 
-  rws_r.set_prenv(CAR(cell), eval_env);
+  rws_r.set_prenv(promise, eval_env);
 }
 
 #endif /* RWS_COMPAT_H */
