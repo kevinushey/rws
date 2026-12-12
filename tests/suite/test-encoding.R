@@ -118,6 +118,10 @@ test_that("R is not asked for the encoding of a session that it takes to be in U
   skip_if_not(isTRUE(l10n_info()[["UTF-8"]]))
   skip_if_not(capabilities("profmem"), "R was built without memory profiling")
 
+  # The library does without the variable of R's that says so, and asks R
+  # instead. Every version of R that it runs under has the variable, and
+  # this failing is how one that no longer does is found out.
+
   # asking takes the serialization of an object, for which R allocates a
   # table of the objects it has seen
   x <- 1

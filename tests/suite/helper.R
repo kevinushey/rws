@@ -196,8 +196,14 @@ locale_of_another_encoding <- function() {
   initial <- Sys.getlocale("LC_CTYPE")
   name <- r_encoding()
 
-  # Each is gone to from the locale the session is in: on Windows, R before
-  # 4.2 keeps the name of the code page before in a locale that names none.
+  # On Windows, R before 4.2 keeps the code page of the locale before in a
+  # locale that names none. A session in such a locale cannot be brought
+  # back to the encoding it has, so it is left where it is.
+  old_windows <- .Platform$OS.type == "windows" && getRversion() < "4.2.0"
+  if (old_windows && !grepl(".", initial, fixed = TRUE))
+    return(NULL)
+
+  # for the same reason, each is gone to from the locale the session is in
   found <- NULL
   for (locale in usable_locales()) {
     Sys.setlocale("LC_CTYPE", initial)
