@@ -420,6 +420,20 @@ test_that("blocks that pack as the one before them did are only packed", {
   blocks <- written_blocks(rws_serialize(x, compress = TRUE))
   expect_identical(blocks$filter[blocks$size == 2^17], "shuffle")
   expect_compressed_roundtrip(x)
+
+  # Blocks of one element over and over are not tried at all, and count
+  # as blocks since the one that was: the ninth is tried every way.
+  sixteen <- sample.int(16L, block, replace = TRUE)
+  thirteen <- sample.int(13L, block, replace = TRUE)
+  x <- c(sixteen, rep(5L, 7 * block), thirteen)
+  expect_identical(payload_blocks(x)$filter, rep(c("pack", "shuffle"), c(8, 1)))
+  expect_identical(payload_blocks(c(sixteen, rep(5L, 6 * block), thirteen))$filter, rep("pack", 8))
+  expect_compressed_roundtrip(x)
+
+  # one vector is no trial for the next
+  x <- list(sixteen, thirteen)
+  expect_identical(payload_blocks(x)$filter, c("pack", "shuffle"))
+  expect_compressed_roundtrip(x)
 })
 
 test_that("a block that is not like the one before it is written as it would be alone", {

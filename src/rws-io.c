@@ -290,7 +290,7 @@ typedef struct block_trial {
   size_t packed_size; /* of the packed elements, before that */
   size_t size;        /* of the block as it was written, header and all */
   size_t probe;       /* see probe_block() */
-  unsigned age;       /* the blocks since, which were only packed */
+  unsigned age;       /* the blocks since, none of them tried every way */
 } block_trial;
 
 /* One block in this many is tried every way, however the others did. */
@@ -467,10 +467,11 @@ static encoding encode_block(
  *
  * So the blocks that are tried every way are the first of a payload, those
  * that are not like the one before them, and one in RWS_TRIAL_INTERVAL of
- * the rest. The last of these are for blocks that pass for the block of
- * the trial, while compressing them as they are has come to do better than
- * packing. Until one of them is tried, such blocks are written larger than
- * they need be.
+ * the rest: a trial holds for the blocks right after it, and no further,
+ * whatever they are. The last of these are for blocks that pass for the
+ * block of the trial, while compressing them as they are has come to do
+ * better than packing. Until one of them is tried, such blocks are written
+ * larger than they need be.
  */
 static void write_block(rws_writer* w, const uint8_t* data, size_t n, unsigned width, block_trial* trial)
 {
@@ -488,6 +489,10 @@ static void write_block(rws_writer* w, const uint8_t* data, size_t n, unsigned w
     /* the header says what the element is, and nothing follows it */
     encoding constant = { data, 0, RWS_CODEC_STORED, width == 4 ? RWS_FILTER_PACK4 : RWS_FILTER_PACK8 };
     writer_write(w, header, encode_block_header(header, n, &constant, &packing));
+
+    /* a trial is no trial for this block, and is one block older for it */
+    if (trial != NULL)
+      trial->age++;
     return;
   }
 

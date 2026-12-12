@@ -40,11 +40,14 @@ raw vector. Sharing within the object is preserved, as it is for
 With \code{compress = TRUE} the output is compressed with Zstandard. Numeric
 vectors are first packed into as few bits for each element as their range
 of values needs, or have their bytes rearranged so that Zstandard finds more
-to remove, whichever comes out smaller. How much smaller the output gets
-depends entirely on the data: logical vectors, factors, small integers,
-dates and numbers rounded to a few decimal places shrink several times
-over, and doubles with no pattern to them by a tenth or so. Whatever is
-done to a vector, it is read back bit for bit. Writing and reading both
+to remove, whichever comes out smaller. A long vector is not tried both
+ways all the way through: where packing has come out smaller, what follows
+is packed for as long as it looks to be more of the same, which saves most
+of the time and now and then costs a little space. How much smaller the
+output gets depends entirely on the data: logical vectors, factors, small
+integers, dates and numbers rounded to a few decimal places shrink several
+times over, and doubles with no pattern to them by a tenth or so. Whatever
+is done to a vector, it is read back bit for bit. Writing and reading both
 take longer than without compression, where vectors move between memory
 and the file untouched.
 
