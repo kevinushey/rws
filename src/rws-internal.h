@@ -308,14 +308,14 @@ static inline bool rws_has_elements(SEXP x)
 
 /* ---- pointer table ---- */
 
-typedef struct rws_slot {
-  SEXP key;
-  uint32_t value;
-} rws_slot;
-
-/* Open-addressing map from object address to id. */
+/*
+ * Open-addressing map from object address to id. The ids follow the keys
+ * in one allocation, so there is no padding after each id and a probe
+ * need only look at the keys.
+ */
 typedef struct rws_table {
-  rws_slot* slots;
+  SEXP* keys;
+  uint32_t* ids;
   size_t capacity; /* a power of two, or zero before the first insertion */
   size_t count;
   int shift;
@@ -340,27 +340,27 @@ static inline size_t rws_table_index(const rws_table* table, SEXP key)
  * does nothing but prefetch to have no effect, and drops the calls of it
  * that it does not inline, without a word.
  */
-static inline const rws_slot* rws_table_first_slot(const rws_table* table, SEXP key)
+static inline const SEXP* rws_table_first_slot(const rws_table* table, SEXP key)
 {
   if (table->capacity == 0)
     return NULL;
 
-  return &table->slots[rws_table_index(table, key)];
+  return &table->keys[rws_table_index(table, key)];
 }
 
 /*
- * The slot that holds 'key', or the empty one that it would go in. The
- * table has slots, and one of them is empty: see rws_table_insert().
+ * The index of 'key' or the empty slot it would go in. The table has
+ * slots, and one of them is empty: see rws_table_insert().
  */
-static inline rws_slot* rws_table_find(const rws_table* table, SEXP key)
+static inline size_t rws_table_find(const rws_table* table, SEXP key)
 {
   size_t mask = table->capacity - 1;
   size_t index = rws_table_index(table, key);
 
   for (;;) {
-    rws_slot* slot = &table->slots[index];
-    if (slot->key == key || slot->key == NULL)
-      return slot;
+    SEXP stored = table->keys[index];
+    if (stored == key || stored == NULL)
+      return index;
 
     index = (index + 1) & mask;
   }
@@ -386,17 +386,17 @@ static inline uint32_t* rws_table_insert(rws_table* table, SEXP key, bool* inser
 
   /* The slot that is looked at first, on its own: a key that is in the
      table is mostly there, and is then found without going into a loop. */
-  rws_slot* slot = &table->slots[rws_table_index(table, key)];
-  if (RWS_UNLIKELY(slot->key != key))
-    slot = rws_table_find(table, key);
+  size_t index = rws_table_index(table, key);
+  if (RWS_UNLIKELY(table->keys[index] != key))
+    index = rws_table_find(table, key);
 
-  *inserted = slot->key == NULL;
+  *inserted = table->keys[index] == NULL;
   if (*inserted) {
-    slot->key = key;
+    table->keys[index] = key;
     table->count++;
   }
 
-  return &slot->value;
+  return &table->ids[index];
 }
 
 /* ---- block filters ---- */
