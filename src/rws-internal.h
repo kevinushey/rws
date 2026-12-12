@@ -270,7 +270,11 @@ enum {
 # define RWS_PREFETCH(p) __builtin_prefetch(p)
 # define RWS_PREFETCH_L2(p) __builtin_prefetch((p), 0, 2)
 #else
-# define RWS_NOINLINE
+# if defined(_MSC_VER)
+#  define RWS_NOINLINE __declspec(noinline)
+# else
+#  define RWS_NOINLINE
+# endif
 # define RWS_UNLIKELY(x) (x)
 # define RWS_PREFETCH(p) ((void) (p))
 # define RWS_PREFETCH_L2(p) ((void) (p))

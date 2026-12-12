@@ -38,6 +38,11 @@ set_target_properties(
     POSITION_INDEPENDENT_CODE ON
 )
 
+if(MSVC)
+  # fopen() and strerror() are what is meant, whatever MSVC says of them
+  target_compile_definitions(rws PRIVATE _CRT_SECURE_NO_WARNINGS)
+endif()
+
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
   set(_rws_is_top_level ON)
 else()

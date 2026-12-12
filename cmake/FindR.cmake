@@ -63,6 +63,55 @@ if(R_EXECUTABLE)
       NO_DEFAULT_PATH
       DOC "The R shared library"
     )
+
+    # R for Windows comes as R.dll, with no library to link against it
+    # with. The GNU linker that R is built with links against the DLL
+    # itself, which is what is found above. Microsoft's needs an import
+    # library, which is made here from the names that the DLL exports.
+    if(MSVC AND NOT R_LIBRARY)
+      find_file(
+        _r_dll
+        NAMES R.dll
+        HINTS "${R_HOME}/bin/x64" "${R_HOME}/bin"
+        NO_DEFAULT_PATH
+      )
+
+      if(_r_dll)
+        execute_process(
+          COMMAND "${CMAKE_LINKER}" /dump /nologo /exports "${_r_dll}"
+          OUTPUT_VARIABLE _r_exports
+          RESULT_VARIABLE _r_result
+        )
+
+        # an export is a line of an ordinal, a hint, an address and a name
+        string(REGEX MATCHALL "\n +[0-9]+ +[0-9A-F]+ +[0-9A-F]+ +[^ \r\n=]+" _r_exports "${_r_exports}")
+        set(_r_def "EXPORTS\n")
+        foreach(_r_export IN LISTS _r_exports)
+          string(REGEX REPLACE ".* " "" _r_export "${_r_export}")
+          string(APPEND _r_def "  ${_r_export}\n")
+        endforeach()
+
+        set(_r_import "${CMAKE_CURRENT_BINARY_DIR}/R-import")
+        file(WRITE "${_r_import}/R.def" "${_r_def}")
+
+        if(_r_result EQUAL 0 AND _r_exports)
+          execute_process(
+            COMMAND "${CMAKE_AR}" /nologo "/def:${_r_import}/R.def" "/out:${_r_import}/R.lib" "/machine:${CMAKE_C_COMPILER_ARCHITECTURE_ID}"
+            OUTPUT_QUIET
+            RESULT_VARIABLE _r_result
+          )
+        endif()
+
+        if(_r_result EQUAL 0 AND EXISTS "${_r_import}/R.lib")
+          set(R_LIBRARY "${_r_import}/R.lib" CACHE FILEPATH "The R shared library" FORCE)
+        endif()
+      endif()
+
+      unset(_r_dll CACHE)
+      unset(_r_exports)
+      unset(_r_def)
+      unset(_r_import)
+    endif()
   endif()
 
   unset(_r_output)

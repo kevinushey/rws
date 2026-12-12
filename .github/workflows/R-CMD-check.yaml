@@ -110,8 +110,7 @@ jobs:
 
   # The crate builds the library without R, and its test program is not
   # linked against R: it loads R's library while it runs, as a program
-  # does that chooses which R to run. On Windows, this is also the one
-  # place where the library is built with Microsoft's compiler.
+  # does that chooses which R to run.
   cargo:
     runs-on: ${{ matrix.os }}
 
@@ -138,3 +137,44 @@ jobs:
       - name: Run the test program under R
         if: runner.os != 'Windows'
         run: R CMD cargo test --test embed
+
+  # R for Windows is built with gcc, and so is the package. A program that
+  # embeds R may be built with Microsoft's compiler, which takes neither all
+  # of R's headers as C nor R.dll to link against: see inst/include/rws.h
+  # and cmake/FindR.cmake. Build the program against the oldest version
+  # of R and against the newest, whose headers differ the most, and run
+  # it under both each time.
+  msvc:
+    runs-on: windows-latest
+
+    name: MSVC, built against the oldest version of R and the newest
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: '3.6'
+
+      - name: Note where the oldest version is
+        shell: cmd
+        run: Rscript -e "cat('R_OLDEST=', R.home(), '\n', sep = '', file = Sys.getenv('GITHUB_ENV'), append = TRUE)"
+
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: 'release'
+
+      - name: Note where the newest version is
+        shell: cmd
+        run: Rscript -e "cat('R_NEWEST=', R.home(), '\n', sep = '', file = Sys.getenv('GITHUB_ENV'), append = TRUE)"
+
+      - name: Build the embedding test against each version and test it under both
+        shell: cmd
+        run: |
+          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvarsall.bat" x64 || exit /b 1
+          cmake -S . -B "%RUNNER_TEMP%\rws-oldest" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=cl "-DR_HOME=%R_OLDEST%" "-DRWS_TEST_R_HOMES=%R_NEWEST%" || exit /b 1
+          cmake --build "%RUNNER_TEMP%\rws-oldest" || exit /b 1
+          ctest --test-dir "%RUNNER_TEMP%\rws-oldest" --output-on-failure || exit /b 1
+          cmake -S . -B "%RUNNER_TEMP%\rws-newest" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=cl "-DR_HOME=%R_NEWEST%" "-DRWS_TEST_R_HOMES=%R_OLDEST%" || exit /b 1
+          cmake --build "%RUNNER_TEMP%\rws-newest" || exit /b 1
+          ctest --test-dir "%RUNNER_TEMP%\rws-newest" --output-on-failure || exit /b 1
