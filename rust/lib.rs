@@ -1,0 +1,97 @@
+//! Raw bindings to rws, a C library that saves and loads R workspaces
+//! quickly, and keeps what is shared within one shared.
+//!
+//! The functions are those of the library's header, `inst/include/rws.h`,
+//! which says what each one does. What a caller in Rust needs to know:
+//!
+//! - The library is built from source by this crate, without R. It finds
+//!   R's entry points when it is initialized, so a program that loads R
+//!   while it runs can link it: hand [`rws_init_with`] a function that
+//!   looks a name up in R's library, once R is initialized.
+//! - Every function must be called on the thread that runs R.
+//! - Every function signals failure as an R error, which is a `longjmp`
+//!   over the frames of the caller. Call them where R's errors are caught
+//!   (under `R_ToplevelExec()`, say), and from frames that have nothing
+//!   to drop.
+//! - [`SEXP`] is a type of this crate. It is a pointer to R's `SEXPREC`
+//!   like any other crate's, and can be cast to and from theirs.
+//!
+//! ```no_run
+//! # #[cfg(unix)]
+//! # mod example {
+//! use core::ffi::{c_char, c_void};
+//!
+//! extern "C" {
+//!     fn dlsym(handle: *mut c_void, name: *const c_char) -> *mut c_void;
+//! }
+//!
+//! unsafe extern "C" fn lookup(name: *const c_char, data: *mut c_void) -> *mut c_void {
+//!     dlsym(data, name)
+//! }
+//!
+//! /// `r` is the handle that R's library was opened with.
+//! unsafe fn initialize(r: *mut c_void) {
+//!     rws_sys::rws_init_with(lookup, r);
+//! }
+//! # }
+//! ```
+
+#![no_std]
+#![allow(non_camel_case_types)]
+
+use core::ffi::{c_char, c_int, c_void};
+use core::marker::{PhantomData, PhantomPinned};
+
+/// What an R object points to. Only R knows what is in one.
+#[repr(C)]
+pub struct SEXPREC {
+    _data: [u8; 0],
+    _marker: PhantomData<(*mut u8, PhantomPinned)>,
+}
+
+/// An R object.
+pub type SEXP = *mut SEXPREC;
+
+/// How to write. A function that takes options accepts a null pointer for
+/// the defaults, which are also what [`Default`] gives.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct rws_options {
+    /// Nonzero to compress the output. Reading needs no option.
+    pub compress: c_int,
+}
+
+/// Returns the address of R's entry point or variable of the given name,
+/// or null if the running R has none. `data` is what [`rws_init_with`]
+/// was given.
+pub type rws_lookup_fn = unsafe extern "C" fn(name: *const c_char, data: *mut c_void) -> *mut c_void;
+
+extern "C-unwind" {
+    /// Initialize the library, finding R's entry points with `lookup`.
+    /// Call this once R is initialized, and before any other function.
+    /// Calling it again does nothing.
+    pub fn rws_init_with(lookup: rws_lookup_fn, data: *mut c_void);
+
+    /// As [`rws_init_with`], looking names up in the library that
+    /// `address` is in: the address of any of R's functions or variables.
+    pub fn rws_init_from(address: *const c_void);
+
+    /// Save every binding of the environment `env` to the file at `path`.
+    pub fn rws_save(env: SEXP, path: *const c_char, options: *const rws_options);
+
+    /// Load the bindings saved by [`rws_save`] into `env`. Returns a
+    /// character vector naming the bindings that were created.
+    pub fn rws_load(path: *const c_char, env: SEXP) -> SEXP;
+
+    /// Write a single object to the file at `path`.
+    pub fn rws_write(object: SEXP, path: *const c_char, options: *const rws_options);
+
+    /// Read an object written by [`rws_write`].
+    pub fn rws_read(path: *const c_char) -> SEXP;
+
+    /// Serialize a single object to a raw vector.
+    pub fn rws_serialize(object: SEXP, options: *const rws_options) -> SEXP;
+
+    /// Reconstruct an object from bytes produced by [`rws_serialize`].
+    pub fn rws_unserialize(data: *const c_void, size: usize) -> SEXP;
+}

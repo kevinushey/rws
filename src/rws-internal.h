@@ -8,15 +8,13 @@
 #include <stdio.h>
 #include <string.h>
 
-#include <Rconfig.h>
-#include <R_ext/Riconv.h>
-
-#include "rws.h"
+/* ahead of rws.h, which then leaves R's headers out; see rws-r.h */
 #include "rws-compat.h"
+#include "rws.h"
 #include "rws-zstd.h"
 
 /* Vector payloads are written as they sit in memory, and read back the same way. */
-#ifdef WORDS_BIGENDIAN
+#if defined(__BYTE_ORDER__) && defined(__ORDER_BIG_ENDIAN__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
 # error "rws does not support big-endian platforms"
 #endif
 

@@ -1,5 +1,3 @@
-#include <R_ext/Utils.h>
-
 #include "rws-internal.h"
 
 /*
