@@ -173,11 +173,12 @@
 </h2>
 <p>The <code>rws-sys</code> crate in this repository declares the C API and builds the library from source. You need a C compiler, but not R: the build looks for no R installation, and the result links into a program that loads R at run time.</p>
 <div class="sourceCode" id="cb10"><pre class="sourceCode toml"><code class="sourceCode toml"><span id="cb10-1"><a href="#cb10-1" tabindex="-1"></a><span class="kw">[dependencies]</span></span>
-<span id="cb10-2"><a href="#cb10-2" tabindex="-1"></a><span class="dt">rws-sys</span> <span class="op">=</span> <span class="op">{ </span><span class="dt">git</span><span class="op"> =</span> <span class="st">"https://github.com/kevinushey/rws"</span><span class="op"> }</span></span>
+<span id="cb10-2"><a href="#cb10-2" tabindex="-1"></a><span class="dt">rws-sys</span> <span class="op">=</span> <span class="st">"0.1"</span></span>
 <span id="cb10-3"><a href="#cb10-3" tabindex="-1"></a></span>
 <span id="cb10-4"><a href="#cb10-4" tabindex="-1"></a><span class="co"># Cargo otherwise builds the C code of a debug build without optimization.</span></span>
 <span id="cb10-5"><a href="#cb10-5" tabindex="-1"></a><span class="kw">[profile.dev.package.rws-sys]</span></span>
 <span id="cb10-6"><a href="#cb10-6" tabindex="-1"></a><span class="dt">opt-level</span> <span class="op">=</span> <span class="dv">3</span></span></code></pre></div>
+<p>To use the development version, replace the dependency above with <code>rws-sys = { git = "https://github.com/kevinushey/rws" }</code>. The <a href="https://github.com/kevinushey/rws/blob/main/rust/README.md" class="external-link">crate README</a> shows how to save a workspace.</p>
 <p>Initialize the library once R is running, on the thread that runs R. With R’s library opened by <a href="https://docs.rs/libloading" class="external-link">libloading</a>, the lookup function is a few lines.</p>
 <div class="sourceCode" id="cb11"><pre class="sourceCode rust"><code class="sourceCode rust"><span id="cb11-1"><a href="#cb11-1" tabindex="-1"></a><span class="kw">use</span> <span class="pp">std::ffi::</span><span class="op">{</span><span class="dt">c_char</span><span class="op">,</span> <span class="dt">c_void</span><span class="op">,</span> CStr<span class="op">};</span></span>
 <span id="cb11-2"><a href="#cb11-2" tabindex="-1"></a></span>
@@ -211,6 +212,13 @@
 <p>To preview the package website, run <code><a href="https://pkgdown.r-lib.org/reference/build_site.html" class="external-link">pkgdown::build_site()</a></code> from the repository root. The generated site goes in <code>docs/</code>.</p>
 <p>For a walkthrough of the implementation, see <a href="https://github.com/kevinushey/rws/blob/main/vignettes/implementation.Rmd" class="external-link">How rws saves and restores a workspace</a>. If you installed rws with vignettes, you can open it in R with <code><a href="articles/implementation.html">vignette("implementation", package = "rws")</a></code>.</p>
 <p>The source also describes the <a href="https://github.com/kevinushey/rws/blob/main/src/rws-internal.h" class="external-link">file format</a>, <a href="https://github.com/kevinushey/rws/blob/main/src/rws-filter.c" class="external-link">numeric compression</a>, <a href="https://github.com/kevinushey/rws/blob/main/src/rws-compat.c" class="external-link">R compatibility code</a>, and the <a href="https://github.com/kevinushey/rws/blob/main/src/rws-r.h" class="external-link">declarations of R</a> that stand in for R’s headers.</p>
+<div class="section level3">
+<h3 id="publish-rws-sys">Publish rws-sys<a class="anchor" aria-label="anchor" href="#publish-rws-sys"></a>
+</h3>
+<p>Commit the version you want to release in <code>Cargo.toml</code>. Run <code>tools/publish-rws-sys.sh</code> to test the crate under R, list the files going to crates.io, and verify that the packaged sources build.</p>
+<p>For the first release, <a href="https://crates.io/settings/tokens/new" class="external-link">create a crates.io token</a> with the <code>publish-new</code> permission. Run <code>cargo login</code> and enter the token at the prompt. Then run <code>tools/publish-rws-sys.sh --publish</code>. The script repeats the checks, uploads the crate and prints the commands to tag the published commit and push the tag.</p>
+<p>After the first release, configure <a href="https://crates.io/docs/trusted-publishing" class="external-link">Trusted Publishing</a> on crates.io for the repository <code>kevinushey/rws</code>, workflow <code>publish-rws-sys.yaml</code> and environment <code>crates-io</code>. For subsequent releases, push a tag matching the crate version, for example <code>rws-sys-v0.1.1</code>. The workflow checks the tag, skips versions already published and tests the crate before uploading.</p>
+</div>
 </div>
 </div>
   </main><aside class="col-md-3"><div class="table-of-contents">
