@@ -98,13 +98,15 @@ static bool is_pack_filter(unsigned filter)
 
 /* ---- writer ---- */
 
-void rws_writer_open_file(rws_writer* w, const char* path)
+void rws_writer_open_file(rws_writer* w, const char* path, bool compress)
 {
   size_t length = strlen(path);
   w->path = malloc(length + 1);
   w->temp_path = malloc(length + 32);
   w->buffer = malloc(RWS_BUFFER_SIZE);
-  if (w->path == NULL || w->temp_path == NULL || w->buffer == NULL)
+  if (compress)
+    w->file_buffer = malloc(RWS_BUFFER_SIZE);
+  if (w->path == NULL || w->temp_path == NULL || w->buffer == NULL || (compress && w->file_buffer == NULL))
     Rf_error("rws: cannot allocate memory");
 
   memcpy(w->path, path, length + 1);
@@ -115,8 +117,22 @@ void rws_writer_open_file(rws_writer* w, const char* path)
   if (w->file == NULL)
     Rf_error("rws: cannot open '%s' for writing: %s", w->temp_path, strerror(errno));
 
-  /* the writer does its own buffering */
-  setvbuf(w->file, NULL, _IONBF, 0);
+  /* Without compression the writer does its own buffering: what reaches
+     the file is a full buffer, or a payload larger than one, and each is
+     written as it comes.
+
+     With compression what reaches the file is blocks, of any size. The
+     buffer is cut wherever a payload of elements starts, so a data frame
+     of many short columns is a block of a few bytes ahead of each column,
+     and then the column: thousands of writes for a few megabytes, were
+     each written as it came. The file gathers them instead. It is handed
+     the buffer to do that in, since glibc and musl take no notice of a
+     size that comes without one. An error may then not show until the
+     file is closed; see rws_writer_commit_file(). */
+  if (compress)
+    setvbuf(w->file, w->file_buffer, _IOFBF, RWS_BUFFER_SIZE);
+  else
+    setvbuf(w->file, NULL, _IONBF, 0);
 }
 
 void rws_writer_open_memory(rws_writer* w)
@@ -600,7 +616,7 @@ void rws_writer_reserve(rws_writer* w, size_t n)
    rws_put_payload(). */
 static bool writer_borrows(const rws_writer* w, size_t n)
 {
-  return !writer_streams(w) && w->transient == 0 && n >= RWS_BORROW_MIN_SIZE;
+  return !writer_streams(w) && n >= RWS_BORROW_MIN_SIZE;
 }
 
 /*
@@ -686,6 +702,8 @@ void rws_writer_commit_file(rws_writer* w)
 {
   writer_flush(w);
 
+  /* Closing the file writes what it still holds, and is where an error in
+     writing that shows. Nothing is moved to 'path' unless it worked. */
   FILE* file = w->file;
   w->file = NULL;
   if (fclose(file) != 0)
@@ -734,6 +752,19 @@ SEXP rws_writer_commit_memory(rws_writer* w)
   return bytes;
 }
 
+void rws_writer_keep(rws_writer* w, SEXP x)
+{
+  if (w->kept == NULL) {
+    SEXP kept = PROTECT(Rf_cons(R_NilValue, R_NilValue));
+    R_PreserveObject(kept);
+    UNPROTECT(1);
+
+    w->kept = kept;
+  }
+
+  SETCDR(w->kept, Rf_cons(x, CDR(w->kept)));
+}
+
 void rws_writer_close(rws_writer* w)
 {
   if (w->file != NULL)
@@ -741,6 +772,9 @@ void rws_writer_close(rws_writer* w)
 
   if (w->temp_path != NULL)
     remove(w->temp_path);
+
+  /* not before the file is closed, which writes what is left in it */
+  free(w->file_buffer);
 
   free(w->buffer);
   free(w->path);
@@ -750,6 +784,10 @@ void rws_writer_close(rws_writer* w)
   free(w->wholes);
   free(w->output);
   free(w->borrowed);
+
+  if (w->kept != NULL)
+    R_ReleaseObject(w->kept);
+
   rws_zstd_encoder_free(w->encoder);
   rws_table_free(&w->table);
   rws_table_free(&w->data_written);

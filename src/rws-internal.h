@@ -432,6 +432,10 @@ typedef struct rws_writer {
   char* path;
   char* temp_path;
 
+  /* What 'file' gathers its writes in, or NULL if it writes each as it
+     comes; see rws_writer_open_file(). */
+  char* file_buffer;
+
   /* Set by rws_writer_start_blocks(): the buffer is then cut into blocks
      rather than written out, or grown, as it is. */
   bool blocks;
@@ -452,9 +456,9 @@ typedef struct rws_writer {
   size_t borrowed_capacity;
   uint64_t borrowed_size; /* of them all */
 
-  /* Not zero while what is written may be gone before the writer commits;
-     see write_native(). */
-  unsigned transient;
+  /* What the writer holds until it closes, as a list after a cell that R
+     is told to preserve; NULL before the first. See rws_writer_keep(). */
+  SEXP kept;
 
   rws_table table;   /* objects and strings; their addresses never collide */
   uint32_t n_objects;
@@ -471,7 +475,7 @@ typedef struct rws_writer {
   SEXP root_env;    /* written as RWS_ROOT_ENV; NULL when writing an object */
 } rws_writer;
 
-void rws_writer_open_file(rws_writer* w, const char* path);
+void rws_writer_open_file(rws_writer* w, const char* path, bool compress);
 void rws_writer_open_memory(rws_writer* w);
 
 /* Write what follows as blocks. What has been written so far, the header, is not part of one. */
@@ -479,6 +483,14 @@ void rws_writer_start_blocks(rws_writer* w);
 void rws_writer_commit_file(rws_writer* w);
 SEXP rws_writer_commit_memory(rws_writer* w);
 void rws_writer_close(rws_writer* w);
+
+/*
+ * Keep 'x' alive until the writer closes. A writer goes by where an object
+ * is: that is what its tables are keyed by, and where data that it borrows
+ * is left. The object being written keeps nearly all that it leads to where
+ * it is, and what it does not is kept here.
+ */
+void rws_writer_keep(rws_writer* w, SEXP x);
 
 /* Make room for 'n' more bytes in the buffer; 'n' is at most RWS_BUFFER_SIZE. */
 void rws_writer_reserve(rws_writer* w, size_t n);
@@ -492,9 +504,8 @@ void rws_put_bytes(rws_writer* w, const void* data, size_t n);
  * A writer to memory that makes no blocks borrows the data rather than
  * copying it into its buffer, and copies it once, into the result, when it
  * commits. The data has to stay where it is until then, which the data of
- * a vector does for as long as the object being written holds the vector.
- * Where that is not a given, 'transient' is set, and the data is copied.
- * rws_put_bytes() always copies.
+ * a vector does for as long as the object being written holds the vector,
+ * or the writer does: see rws_writer_keep(). rws_put_bytes() always copies.
  */
 void rws_put_payload(rws_writer* w, const void* data, size_t n, unsigned width);
 

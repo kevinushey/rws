@@ -17,7 +17,8 @@ static void write_code(rws_writer* w, SEXP code);
 /*
  * Only objects that are still reachable when writing ends may be given an
  * id: the table is keyed by address, and the address of a temporary can be
- * reused by a different object once the temporary is collected.
+ * reused by a different object once the temporary is collected. See
+ * write_native() for the objects that the writer has to hold for that.
  */
 static void register_object(rws_writer* w, SEXP x)
 {
@@ -839,17 +840,17 @@ static void write_native(rws_writer* w, SEXP x)
   );
   R_Serialize(x, &stream);
 
-  rws_put_u8(w, RWS_NATIVE | RWS_FLAG_SHARED);
-  rws_put_varint(w, (uint64_t) out.n_hooks);
-
   /* An ALTREP object says what R's serialization is to write of it, and
      may make that up on the spot. Nothing but 'out.hooks' then holds what
-     was found in it, and a writer must not count on the vectors there for
-     longer than that. */
-  w->transient++;
+     was found in it, which is given ids and borrowed from like anything
+     else, so the writer holds 'out.hooks' for as long as that matters. */
+  if (out.n_hooks > 0)
+    rws_writer_keep(w, out.hooks);
+
+  rws_put_u8(w, RWS_NATIVE | RWS_FLAG_SHARED);
+  rws_put_varint(w, (uint64_t) out.n_hooks);
   for (R_xlen_t i = 0; i < out.n_hooks; i++)
     write_item(w, VECTOR_ELT(out.hooks, i), false);
-  w->transient--;
 
   if (!write_postorder_marker(w, x, true)) {
     rws_put_varint(w, out.size);

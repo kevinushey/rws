@@ -18,6 +18,23 @@ altrep_data1 <- function(x) {
   .Call(rws:::r_rws_altrep_data1, x)
 }
 
+# An ALTREP vector of the integers in 'x'. What R's serialization writes of
+# it is an environment with a copy of 'x' in it, both of which are made for
+# the occasion: nothing holds them once they have been written.
+fresh_state <- function(x) {
+  .Call(rws:::r_rws_fresh_state, x)
+}
+
+# What rws_serialize() makes of 'x' when R collects at every allocation, so
+# that an object is gone as soon as nothing holds it, and the next one is
+# made where it was. The setting is put back to what it was.
+#
+# Not with on.exit(), for the reason that written_bytes() gives.
+serialize_collecting <- function(x) {
+  old <- gctorture(TRUE)
+  tryCatch(rws_serialize(x), finally = gctorture(old))
+}
+
 # A function whose environment is the global environment rather than the
 # environment of the test defining it, which would otherwise be serialized.
 global_fn <- function(fn) {
@@ -155,6 +172,18 @@ varints <- function(values) {
 reference_bytes <- function(x, distinct) {
   ids <- match(x, distinct) - 1
   varints(ifelse(is.na(x), 0, ids * 2 + 1))
+}
+
+# How many times this process has asked the system to write, where Linux
+# keeps count of that, and NA anywhere else.
+write_calls <- function() {
+  io <- tryCatch(suppressWarnings(readLines("/proc/self/io")), error = function(cnd) character())
+
+  count <- sub("^syscw: ", "", grep("^syscw: ", io, value = TRUE))
+  if (length(count) != 1L)
+    return(NA_real_)
+
+  as.numeric(count)
 }
 
 # Writing to memory and writing to a file take different ways through a
