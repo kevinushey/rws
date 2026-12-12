@@ -25,6 +25,16 @@ fresh_state <- function(x) {
   .Call(rws:::r_rws_fresh_state, x)
 }
 
+# What rws_serialize() makes of 'x' when R collects at every allocation, so
+# that an object is gone as soon as nothing holds it, and the next one is
+# made where it was. The setting is put back to what it was.
+#
+# Not with on.exit(), for the reason that written_bytes() gives.
+serialize_collecting <- function(x) {
+  old <- gctorture(TRUE)
+  tryCatch(rws_serialize(x), finally = gctorture(old))
+}
+
 # A function whose environment is the global environment rather than the
 # environment of the test defining it, which would otherwise be serialized.
 global_fn <- function(fn) {

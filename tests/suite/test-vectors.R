@@ -63,11 +63,7 @@ test_that("large vectors that exist only while an ALTREP vector is written are s
 
   # Each would be collected as soon as it is written if the writer did not
   # hold it, and its data is not copied before the writer is done.
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE))
-  bytes <- rws_serialize(x)
-  gctorture(FALSE)
-
+  bytes <- serialize_collecting(x)
   expect_true(identical(bytes, written_bytes(x)))
   expect_identical(rws_unserialize(bytes), x)
 })
