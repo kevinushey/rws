@@ -179,6 +179,46 @@ static void writer_write(rws_writer* w, const void* data, size_t n)
     Rf_error("rws: cannot write to '%s': %s", w->temp_path, strerror(errno));
 }
 
+/* Whether 'n' bytes that stay where they are until the writer commits are
+   borrowed rather than copied; see rws_put_payload(). */
+static bool writer_borrows(const rws_writer* w, size_t n)
+{
+  return w->file == NULL && n >= RWS_BORROW_MIN_SIZE;
+}
+
+/*
+ * Stop unless 'n' bytes fit in a raw vector along with what is borrowed.
+ * That is not a given, as it is for what a buffer holds: the same data can
+ * be borrowed over and over, and is nowhere in memory a second time.
+ */
+static void check_result_size(const rws_writer* w, size_t n)
+{
+  if (n > (uint64_t) R_XLEN_T_MAX - w->borrowed_size)
+    Rf_error("rws: the result is too large for a raw vector");
+}
+
+/* Leave 'n' bytes where they are, to go after the first 'offset' bytes of
+   what the writer holds itself: see rws_writer_commit_memory(). */
+static void borrow(rws_writer* w, size_t offset, const void* data, size_t n)
+{
+  /* which keeps the size of what is borrowed within that of a raw vector */
+  check_result_size(w, n);
+
+  if (w->n_borrowed == w->borrowed_capacity) {
+    size_t capacity = w->borrowed_capacity == 0 ? 16 : w->borrowed_capacity * 2;
+    rws_borrowed* borrowed = realloc(w->borrowed, capacity * sizeof(rws_borrowed));
+    if (borrowed == NULL)
+      Rf_error("rws: cannot allocate memory");
+
+    w->borrowed = borrowed;
+    w->borrowed_capacity = capacity;
+  }
+
+  rws_borrowed entry = { offset, data, n };
+  w->borrowed[w->n_borrowed++] = entry;
+  w->borrowed_size += n;
+}
+
 /* One way of writing a block, and the size it comes to. */
 typedef struct encoding {
   const uint8_t* data;
@@ -620,9 +660,20 @@ static encoding encode_block(
  * block of the trial, while compressing them as they are has come to do
  * better than packing. Until one of them is tried, such blocks are written
  * larger than they need be.
+ *
+ * 'stable' says that the block stays where it is until the writer commits,
+ * as rws_put_payload() requires of its data. A writer to memory borrows
+ * such a block if it is written as it is, rather than copy it twice: here,
+ * and into the result.
  */
-static void write_block(rws_writer* w, const uint8_t* data, size_t n, unsigned width, block_trial* trial)
-{
+static void write_block(
+  rws_writer* w,
+  const uint8_t* data,
+  size_t n,
+  unsigned width,
+  block_trial* trial,
+  bool stable
+) {
   /* A writer makes no object of its own that a garbage collection could
      take, so it can look wherever a block is due. */
   w->unpolled += n;
@@ -677,7 +728,10 @@ static void write_block(rws_writer* w, const uint8_t* data, size_t n, unsigned w
 
   if (best.data == data) {
     writer_write(w, header, length);
-    writer_write(w, data, n);
+    if (stable && writer_borrows(w, n))
+      borrow(w, w->output_size, data, n);
+    else
+      writer_write(w, data, n);
     return;
   }
 
@@ -697,8 +751,9 @@ static void writer_flush(rws_writer* w)
   if (w->size == 0)
     return;
 
+  /* the buffer is filled again, so a block is not borrowed from it */
   if (w->blocks)
-    write_block(w, w->buffer, w->size, 1, NULL);
+    write_block(w, w->buffer, w->size, 1, NULL, false);
   else
     writer_write(w, w->buffer, w->size);
 
@@ -731,45 +786,8 @@ void rws_writer_reserve(rws_writer* w, size_t n)
     grow(&w->buffer, &w->capacity, w->size, n);
 }
 
-/* Whether a payload of 'n' bytes is borrowed rather than copied; see
-   rws_put_payload(). */
-static bool writer_borrows(const rws_writer* w, size_t n)
-{
-  return !writer_streams(w) && n >= RWS_BORROW_MIN_SIZE;
-}
-
-/*
- * Stop unless 'n' bytes fit in a raw vector along with what is borrowed.
- * That is not a given, as it is for what a buffer holds: the same data can
- * be borrowed over and over, and is nowhere in memory a second time.
- */
-static void check_result_size(const rws_writer* w, size_t n)
-{
-  if (n > (uint64_t) R_XLEN_T_MAX - w->borrowed_size)
-    Rf_error("rws: the result is too large for a raw vector");
-}
-
-static void borrow(rws_writer* w, const void* data, size_t n)
-{
-  /* which keeps the size of what is borrowed within that of a raw vector */
-  check_result_size(w, n);
-
-  if (w->n_borrowed == w->borrowed_capacity) {
-    size_t capacity = w->borrowed_capacity == 0 ? 16 : w->borrowed_capacity * 2;
-    rws_borrowed* borrowed = realloc(w->borrowed, capacity * sizeof(rws_borrowed));
-    if (borrowed == NULL)
-      Rf_error("rws: cannot allocate memory");
-
-    w->borrowed = borrowed;
-    w->borrowed_capacity = capacity;
-  }
-
-  rws_borrowed entry = { w->size, data, n };
-  w->borrowed[w->n_borrowed++] = entry;
-  w->borrowed_size += n;
-}
-
-static void put(rws_writer* w, const void* data, size_t n, unsigned width)
+/* 'stable' as for write_block() */
+static void put(rws_writer* w, const void* data, size_t n, unsigned width, bool stable)
 {
   if (n == 0)
     return;
@@ -792,7 +810,7 @@ static void put(rws_writer* w, const void* data, size_t n, unsigned width)
 
       /* a last block that is shorter is tried every way: its size says
          nothing next to that of the others */
-      write_block(w, bytes + offset, size, width, size == RWS_BLOCK_SIZE ? &trial : NULL);
+      write_block(w, bytes + offset, size, width, size == RWS_BLOCK_SIZE ? &trial : NULL, stable);
     }
     return;
   }
@@ -804,17 +822,18 @@ static void put(rws_writer* w, const void* data, size_t n, unsigned width)
 
 void rws_put_payload(rws_writer* w, const void* data, size_t n, unsigned width)
 {
-  if (writer_borrows(w, n)) {
-    borrow(w, data, n);
+  /* with blocks, what is borrowed is decided block by block */
+  if (!w->blocks && writer_borrows(w, n)) {
+    borrow(w, w->size, data, n);
     return;
   }
 
-  put(w, data, n, width);
+  put(w, data, n, width, true);
 }
 
 void rws_put_bytes(rws_writer* w, const void* data, size_t n)
 {
-  put(w, data, n, 1);
+  put(w, data, n, 1, false);
 }
 
 void rws_writer_commit_file(rws_writer* w)
@@ -851,7 +870,7 @@ SEXP rws_writer_commit_memory(rws_writer* w)
   SEXP bytes = Rf_allocVector(RAWSXP, (R_xlen_t) (size + w->borrowed_size));
   uint8_t* out = RAW(bytes);
 
-  /* the buffer, with each borrowed payload where it belongs */
+  /* what the writer holds, with all that it borrowed where it belongs */
   size_t done = 0;
   for (size_t i = 0; i < w->n_borrowed; i++) {
     const rws_borrowed* borrowed = &w->borrowed[i];

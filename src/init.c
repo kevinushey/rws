@@ -187,6 +187,7 @@ static SEXP r_rws_fresh_state(SEXP x)
 typedef struct borrowed_call {
   rws_writer writer;
   SEXP object;
+  bool compress;
   double size;
 } borrowed_call;
 
@@ -196,7 +197,7 @@ static SEXP borrowed_body(void* data)
   rws_writer* w = &call->writer;
 
   rws_writer_open_memory(w);
-  rws_write_header(w, RWS_CONTENT_OBJECT, false);
+  rws_write_header(w, RWS_CONTENT_OBJECT, call->compress);
   rws_write_object(w, call->object);
   call->size = (double) w->borrowed_size;
 
@@ -211,11 +212,12 @@ static void borrowed_cleanup(void* data, Rboolean jump)
 
 /* How many of the bytes that rws_serialize() makes of an object it leaves
    in the object's vectors until the end; see rws_put_payload(). */
-static SEXP r_rws_borrowed_size(SEXP object)
+static SEXP r_rws_borrowed_size(SEXP object, SEXP compress)
 {
   borrowed_call call;
   memset(&call, 0, sizeof(call));
   call.object = object;
+  call.compress = Rf_asLogical(compress) == TRUE;
 
   R_UnwindProtect(borrowed_body, &call, borrowed_cleanup, &call, NULL);
   return Rf_ScalarReal(call.size);
@@ -360,7 +362,7 @@ static const R_CallMethodDef call_methods[] = {
   { "r_rws_exact_division", (DL_FUNC) &r_rws_exact_division, 0 },
   { "r_rws_bare_object", (DL_FUNC) &r_rws_bare_object, 0 },
   { "r_rws_fresh_state", (DL_FUNC) &r_rws_fresh_state, 1 },
-  { "r_rws_borrowed_size", (DL_FUNC) &r_rws_borrowed_size, 1 },
+  { "r_rws_borrowed_size", (DL_FUNC) &r_rws_borrowed_size, 2 },
   { "r_rws_shuffle", (DL_FUNC) &r_rws_shuffle, 5 },
   { "r_rws_pack", (DL_FUNC) &r_rws_pack, 2 },
   { "r_rws_unpack", (DL_FUNC) &r_rws_unpack, 3 },

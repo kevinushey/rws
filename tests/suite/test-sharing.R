@@ -161,8 +161,8 @@ test_that("a wrapper reached from inside the list it wraps round-trips", {
 
   # The same with an element that is itself a wrapper, which nothing
   # but the list refers to, and which has its id while the list is
-  # gone through a second time under it. Every element of a list that
-  # is gone through twice is looked up, so it is found by that id.
+  # gone through a second time under it. A wrapper that shares its data
+  # is looked up whatever its references, so it is found by that id.
   e2 <- new.env(parent = emptyenv())
   x <- runif(100)
   l2 <- lapply(1:100, function(i) if (i == 1L) structure(x, env = e2) else runif(10))
@@ -186,48 +186,70 @@ test_that("a wrapper reached from inside the list it wraps round-trips", {
   expect_identical(out[2:100], l[2:100])
 })
 
-test_that("a list and its wrapper, one inside the other, share their elements", {
+# Where a list or its wrapper is reached from inside the other, both are
+# gone through, and an element that nothing else refers to is written
+# twice: see write_item(). The two that are read have equal elements, which
+# they share only where an element has an identity or other references.
+
+# Whether that is so for the element 'i' of 'l', where 'w' may be a wrapper
+# around 'l'. Before R 4.4 it is a list of its own, and the elements have a
+# reference from each.
+written_twice <- function(l, w, i) {
+  is_altrep(w) && same_object(altrep_data1(w), l) && !.Call(rws:::r_rws_maybe_shared, l[[i]])
+}
+
+test_that("a list and its wrapper, one inside the other, round-trip", {
+  shared <- runif(10)
+  element <- function(i, at) {
+    if (i == at)
+      e
+    else if (i == 50L)
+      shared
+    else
+      runif(10)
+  }
+
   # elements that nothing but the list refers to, written before the
   # environment that leads to the wrapper
   e <- new.env(parent = emptyenv())
-  l <- lapply(1:100, function(i) if (i == 100L) e else runif(10))
+  l <- lapply(1:100, element, at = 100L)
   w <- l
   attr(w, "note") <- "a"
   e$w <- w
+  twice <- written_twice(l, w, 1L)
 
-  bytes <- rws_serialize(l)
-  out <- rws_unserialize(bytes)
+  out <- roundtrip(l)
   inner <- out[[100]]$w
-  for (i in 1:99)
-    expect_true(same_object(inner[[i]], out[[i]]))
   expect_true(same_object(inner[[100]], out[[100]]))
+  expect_true(same_object(inner[[50]], out[[50]]))
+  if (twice)
+    expect_false(same_object(inner[[1]], out[[1]]))
   expect_identical(attributes(inner), list(note = "a"))
   expect_identical(out[1:99], l[1:99])
-
-  # and each element is written once
-  expect_lt(length(bytes), 2 * 99 * 80)
+  expect_identical(unclass(inner)[1:99], l[1:99])
 
   # the wrapper outside, and the list reached before its other elements
   e <- new.env(parent = emptyenv())
-  l <- lapply(1:100, function(i) if (i == 1L) e else runif(10))
+  l <- lapply(1:100, element, at = 1L)
   w <- l
   attr(w, "note") <- "a"
   e$l <- l
   rm(l)
+  twice <- written_twice(e$l, w, 2L)
 
   out <- roundtrip(w)
   inner <- out[[1]]$l
-  for (i in 2:100)
-    expect_true(same_object(inner[[i]], out[[i]]))
+  expect_true(same_object(inner[[1]], out[[1]]))
+  expect_true(same_object(inner[[50]], out[[50]]))
+  if (twice)
+    expect_false(same_object(inner[[2]], out[[2]]))
+  expect_identical(attributes(out), list(note = "a"))
   expect_null(attributes(inner))
   expect_identical(inner[2:100], e$l[2:100])
+  expect_identical(unclass(out)[2:100], e$l[2:100])
 })
 
-test_that("a wrapper with one reference shares its elements with the list inside it", {
-  # Nothing says that the elements are reached twice but the list inside
-  # the wrapper, which has a second reference: the elements have one each,
-  # and so has the wrapper.
-
+test_that("a wrapper with one reference and the list inside it round-trip", {
   # the wrapper outside, and the list reached from one of its elements
   e <- new.env(parent = emptyenv())
   l <- lapply(1:100, function(i) if (i == 50L) e else runif(10))
@@ -235,17 +257,19 @@ test_that("a wrapper with one reference shares its elements with the list inside
   attr(w, "note") <- "a"
   e$l <- l
   rm(l)
+  twice <- written_twice(e$l, w, 1L)
   top <- list(w)
   rm(w)
 
-  bytes <- rws_serialize(top)
-  out <- rws_unserialize(bytes)[[1]]
+  out <- roundtrip(top)[[1]]
   inner <- out[[50]]$l
-  for (i in c(1:49, 51:100))
-    expect_true(same_object(inner[[i]], out[[i]]))
+  expect_true(same_object(inner[[50]], out[[50]]))
+  if (twice)
+    expect_false(same_object(inner[[1]], out[[1]]))
   expect_identical(attributes(out), list(note = "a"))
+  expect_null(attributes(inner))
   expect_identical(inner[-50], e$l[-50])
-  expect_lt(length(bytes), 2 * 99 * 80)
+  expect_identical(unclass(out)[-50], e$l[-50])
 
   # the list outside, and the wrapper reached from one of its elements
   e <- new.env(parent = emptyenv())
@@ -254,15 +278,54 @@ test_that("a wrapper with one reference shares its elements with the list inside
   attr(w, "note") <- "a"
   e$w <- w
   rm(w)
+  twice <- written_twice(l, e$w, 1L)
 
-  bytes <- rws_serialize(l)
-  out <- rws_unserialize(bytes)
+  out <- roundtrip(l)
   inner <- out[[50]]$w
-  for (i in c(1:49, 51:100))
-    expect_true(same_object(inner[[i]], out[[i]]))
+  expect_true(same_object(inner[[50]], out[[50]]))
+  if (twice)
+    expect_false(same_object(inner[[1]], out[[1]]))
   expect_identical(attributes(inner), list(note = "a"))
   expect_identical(out[-50], l[-50])
-  expect_lt(length(bytes), 2 * 99 * 80)
+  expect_identical(unclass(inner)[-50], l[-50])
+})
+
+test_that("the elements of a list with two references are given no ids", {
+  # Without counts of references, everything may be shared.
+  skip_if(getRversion() < "4.0.0")
+
+  # as a function gets it: with the reference of the variable and its own
+  l <- list(c(1L, 2L), c(3, 4))
+  bytes <- rws_serialize(l)
+
+  expect_identical(bytes[-seq_along(file_header(bytes))], c(
+    as.raw(c(0x91, 0x02)),                                   # shared list of 2
+    as.raw(c(0x0c, 0x02)), writeBin(1:2, raw(), endian = "little"),
+    as.raw(c(0x0d, 0x02)), writeBin(c(3, 4), raw(), endian = "little"),
+    as.raw(0x1f)
+  ))
+})
+
+test_that("a cycle leads back to an object that looks unshared", {
+  # Without counts of references, everything may be shared.
+  skip_if(getRversion() < "4.0.0")
+
+  # What is written is a list that only a list in an environment inside it
+  # refers to. It is handed over without a variable, as a caller from C
+  # hands over an object that it protects: with the one reference.
+  for (bindings in 1:2) {
+    e <- new.env(parent = emptyenv())
+    e$s <- list(list(e))
+
+    # with a second reference to the list that leads back, or without
+    if (bindings == 2L)
+      e$t <- e$s
+    skip_if(.Call(rws:::r_rws_maybe_shared, e$s[[1]]))
+
+    out <- rws_unserialize(.Call(rws:::r_rws_serialize, e$s[[1]], FALSE))
+    expect_true(same_object(out[[1]]$s[[1]], out))
+    expect_identical(ls(out[[1]]), ls(e))
+  }
 })
 
 test_that("a forced promise shares its value", {

@@ -23,6 +23,13 @@
 #' not shared with the rest of the file, and one that it has in it in many
 #' places is written for each of them, as [serialize()] writes it.
 #'
+#' A list and a copy of it with other attributes share their elements, in R
+#' and in a file. Where one of the two is reached from inside the other, as
+#' when the list holds an environment that holds the copy, an element that
+#' nothing else refers to is written for each of them, and the two lists
+#' that are read have equal elements that they do not share. Environments
+#' and elements that something else refers to as well stay shared.
+#'
 #' R's serialization also writes the global environment, and any other
 #' that R knows by name, by that name.
 #' Where `envir` is such an environment and compiled code has a function of

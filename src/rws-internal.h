@@ -373,8 +373,9 @@ void rws_unpack(
 
 /* ---- writer ---- */
 
-/* Data that is not in a writer's buffer, where it belongs after the first
-   'offset' bytes. */
+/* Data that a writer to memory has left where it is. It belongs after the
+   first 'offset' bytes of what the writer holds itself: its buffer, or the
+   blocks it has written. */
 typedef struct rws_borrowed {
   size_t offset;
   const void* data;
@@ -406,9 +407,9 @@ typedef struct rws_writer {
   size_t output_size;
   size_t output_capacity;
 
-  /* When writing to memory other than as blocks: the payloads that were
-     left where they are, in the order they were written in. See
-     rws_put_payload(). */
+  /* When writing to memory: the payloads that were left where they are, or
+     with blocks those of their blocks that are written as they are, in the
+     order they were written in. See rws_put_payload(). */
   rws_borrowed* borrowed;
   size_t n_borrowed;
   size_t borrowed_capacity;
@@ -431,6 +432,7 @@ typedef struct rws_writer {
   uint32_t n_strings;
 
   SEXP root_env;    /* written as RWS_ROOT_ENV; NULL when writing an object */
+  SEXP root_object; /* the object being written; NULL when writing a workspace */
 } rws_writer;
 
 void rws_writer_open_file(rws_writer* w, const char* path, bool compress);
@@ -461,7 +463,9 @@ void rws_put_bytes(rws_writer* w, const void* data, size_t n);
  *
  * A writer to memory that makes no blocks borrows the data rather than
  * copying it into its buffer, and copies it once, into the result, when it
- * commits. The data has to stay where it is until then, which the data of
+ * commits. One that makes blocks does the same for each block of the data
+ * that it writes as it is, which is known once the block has been looked
+ * at. The data has to stay where it is until then, which the data of
  * a vector does for as long as the object being written holds the vector,
  * or the writer does: see rws_writer_keep(). rws_put_bytes() always copies.
  */
