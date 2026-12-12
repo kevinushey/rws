@@ -2,8 +2,13 @@ add_executable(rws-embed embed.c)
 target_link_libraries(rws-embed PRIVATE rws::rws)
 
 # Where R's library is comes from the environment that the test is run in,
-# so that it is the library of the R that the test is run under.
+# so that it is the library of the R that the test is run under. With no
+# path to it in the program, GNU ld has to be told where the libraries are
+# that R's own library needs, which it looks through for undefined symbols.
 set_target_properties(rws-embed PROPERTIES SKIP_BUILD_RPATH ON)
+if(UNIX AND NOT APPLE)
+  target_link_options(rws-embed PRIVATE "-Wl,-rpath-link,${R_HOME}/lib")
+endif()
 
 # The program is built once, and run under the R it was built with and
 # under each of these: the library is not tied to the version of R that it
