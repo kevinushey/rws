@@ -598,6 +598,15 @@ void rws_native_encoding(char* name, size_t size);
 
 /* ---- reader ---- */
 
+/* The first page grows up to 4096 entries. After that only the directory
+   of pages grows. Both the current page and the directory are R vectors. */
+typedef struct rws_id_table {
+  SEXP page;        /* the page being filled */
+  SEXP pages;       /* NULL until a second page is needed */
+  R_xlen_t count;
+  R_xlen_t capacity; /* entries across all pages */
+} rws_id_table;
+
 typedef struct rws_reader {
   const uint8_t* cur;
   const uint8_t* end;
@@ -627,15 +636,12 @@ typedef struct rws_reader {
   rws_zstd_decoder* decoder;
   uint32_t* codes;  /* for rws_unpack() */
 
-  /* Each table is an R vector, so that what it holds survives garbage
-     collection; 'tables' is the protected list that owns them all. */
-  SEXP tables;
-  SEXP objects;
-  SEXP strings;
-  const SEXP* string_ptr; /* the elements of 'strings'; see rws_reader_set_strings() */
+  SEXP tables;      /* protected list holding the two tables and the roots */
+  rws_id_table objects;
+  rws_id_table strings;
+  const SEXP* first_strings; /* STRING_PTR_RO() of the first page */
+  const SEXP** string_pages; /* cached pointers for all pages once there are several */
   SEXP roots;       /* the objects that are being read; see keep() */
-  R_xlen_t n_objects;
-  R_xlen_t n_strings;
   R_xlen_t n_roots;
 
   SEXP root_env;    /* RWS_ROOT_ENV resolves to this; NULL when reading an object */
@@ -658,17 +664,7 @@ typedef struct rws_reader {
 void rws_reader_open_file(rws_reader* r, const char* path);
 void rws_reader_open_memory(rws_reader* r, const void* data, size_t size);
 
-/*
- * Make 'strings' the table of strings. A string that was read before is
- * fetched through 'string_ptr', which spares a call into R for each one,
- * so this is the only place that may replace the table.
- */
-static inline void rws_reader_set_strings(rws_reader* r, SEXP strings)
-{
-  SET_VECTOR_ELT(r->tables, 1, strings);
-  r->strings = strings;
-  r->string_ptr = STRING_PTR_RO(strings);
-}
+void rws_reader_init_tables(rws_reader* r);
 
 /* Read what follows the header, which has just been read, as blocks. */
 void rws_reader_start_blocks(rws_reader* r);

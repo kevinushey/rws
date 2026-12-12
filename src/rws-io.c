@@ -1118,6 +1118,7 @@ void rws_reader_close(rws_reader* r)
   free(r->work);
   free(r->codes);
   free(r->translated);
+  free(r->string_pages);
   rws_zstd_decoder_free(r->decoder);
 
   if (r->to_native != NULL && r->to_native != (void*) -1)
