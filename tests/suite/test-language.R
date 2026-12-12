@@ -190,10 +190,14 @@ test_that("what R notes on the arguments of a call it has evaluated is kept", {
   expect_identical(eval(quote(substitutes(a + b)), scope), quote(a + b))
   expect_identical(eval(quote(describe(1)), scope), "default")
 
-  # the notes are all that the calls have left
+  # Each call has left its notes, and they are all that it has left. The
+  # bodies are compared, and not the functions: those have the environment
+  # in them, and with it each other.
+  unmarked <- unserialize(before)
   for (name in c("exits", "named", "substitutes", "describe")) {
     f <- scope[[name]]
-    expect_false(identical(serialize(f, NULL), serialize(unserialize(before)[[name]], NULL)))
+    expect_false(identical(serialize(body(f), NULL), serialize(body(unmarked[[name]]), NULL)))
+    expect_serialized_alike(roundtrip(body(f)), body(f))
     expect_serialized_alike(roundtrip(f), f)
   }
   expect_serialized_alike(roundtrip(scope), scope)
