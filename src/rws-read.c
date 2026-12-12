@@ -621,23 +621,61 @@ static R_xlen_t read_repeated_strings(rws_reader* r, SEXP x, R_xlen_t start, R_x
   return i - start;
 }
 
+/* Read the dictionary through the ordinary string table. Only the
+   indices that follow are local to this vector. */
+static void read_dictionary(rws_reader* r, SEXP x, R_xlen_t n)
+{
+  uint64_t count = rws_get_varint(r);
+  if (count == 0 || count > RWS_DICTIONARY_MAX || count > (uint64_t) n)
+    rws_corrupt("invalid string dictionary size");
+
+  SEXP labels = PROTECT(Rf_allocVector(STRSXP, (R_xlen_t) count));
+  for (uint32_t i = 0; i < count; i++)
+    SET_STRING_ELT(labels, i, read_string(r));
+
+  const SEXP* strings = STRING_PTR_RO(labels);
+  for (R_xlen_t i = 0; i < n; ) {
+    size_t take = (size_t) (n - i);
+    if (take > RWS_BLOCK_SIZE / sizeof(uint32_t))
+      take = RWS_BLOCK_SIZE / sizeof(uint32_t);
+    const uint8_t* data = rws_get_span(r, take * sizeof(uint32_t));
+    rws_reader_poll(r);
+    for (size_t j = 0; j < take; j++) {
+      uint32_t id;
+      memcpy(&id, data + j * sizeof(id), sizeof(id));
+      if (id >= count)
+        rws_corrupt("invalid string dictionary index");
+      SET_STRING_ELT(x, i + j, strings[id]);
+    }
+    i += (R_xlen_t) take;
+  }
+  UNPROTECT(1);
+}
+
 /* Keep the batch out of the recursive read_item() frame. */
 static RWS_NOINLINE SEXP read_character(rws_reader* r, uint8_t tag)
 {
-  R_xlen_t n = rws_get_count(r, 1);
+  bool dictionary = (tag & RWS_KIND_MASK) == RWS_STR_DICT;
+  if (dictionary && !r->dictionaries)
+    rws_corrupt("unexpected string dictionary");
+  R_xlen_t n = rws_get_count(r, dictionary ? sizeof(uint32_t) : 1);
   SEXP x = PROTECT(Rf_allocVector(STRSXP, n));
   begin(r, x, tag);
 
-  R_xlen_t i = 0;
-  while (i < n) {
-    /* A nonzero even first byte starts a new string. */
-    if (r->cur != r->end && (*r->cur == 0 || (*r->cur & 1)))
-      i += read_repeated_strings(r, x, i, n);
-    if (i == n)
-      break;
+  if (dictionary) {
+    read_dictionary(r, x, n);
+  } else {
+    R_xlen_t i = 0;
+    while (i < n) {
+      /* A nonzero even first byte starts a new string. */
+      if (r->cur != r->end && (*r->cur == 0 || (*r->cur & 1)))
+        i += read_repeated_strings(r, x, i, n);
+      if (i == n)
+        break;
 
-    SET_STRING_ELT(x, i, read_string(r));
-    i++;
+      SET_STRING_ELT(x, i, read_string(r));
+      i++;
+    }
   }
 
   UNPROTECT(1);
@@ -1371,6 +1409,7 @@ static SEXP read_item(rws_reader* r)
   case RWS_RAW:
     return read_atomic(r, tag, RAWSXP, 1);
   case RWS_STR:
+  case RWS_STR_DICT:
     return read_character(r, tag);
   case RWS_LIST:
     return read_list(r, tag, VECSXP);
@@ -1454,8 +1493,12 @@ uint8_t rws_read_header(rws_reader* r)
   }
 
   uint8_t flags = header[RWS_MAGIC_SIZE + 5];
-  if (flags & ~(RWS_HEADER_BLOCKS | RWS_HEADER_ENCODING))
+  if (flags & ~(RWS_HEADER_BLOCKS | RWS_HEADER_ENCODING | RWS_HEADER_DICTIONARIES))
     Rf_error("rws: input uses features that this version of rws does not know");
+
+  r->dictionaries = (flags & RWS_HEADER_DICTIONARIES) != 0;
+  if (r->dictionaries && !(flags & RWS_HEADER_BLOCKS))
+    rws_corrupt("string dictionaries require compression");
 
   if (flags & RWS_HEADER_ENCODING) {
     size_t size = rws_get_u8(r);

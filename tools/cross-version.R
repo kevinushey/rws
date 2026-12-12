@@ -117,6 +117,8 @@ make_objects <- function() {
   objects$chr_ascii <- sprintf("key-%d", as.integer(scrambled[1:50000] %% 5000))
   objects$chr_distinct <- sprintf("id-%d", 1:50000)
   objects$chr_na <- c("a", NA, "", "b")
+  objects$chr_labels <- sprintf("label-%04d", as.integer(scrambled %% 1000))
+  objects$chr_labels[i %% 97L == 0L] <- NA_character_
   objects$chr_utf8 <- c(
     bytes_string(c(0x63, 0x61, 0x66, 0xc3, 0xa9), "UTF-8"),
     bytes_string(c(0xe4, 0xb8, 0xad, 0xe6, 0x96, 0x87), "UTF-8"),

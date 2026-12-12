@@ -4,9 +4,8 @@
 
 #define RWS_TABLE_INITIAL_BITS 10
 
-void rws_table_grow(rws_table* table)
+static void resize_table(rws_table* table, int bits)
 {
-  int bits = table->capacity == 0 ? RWS_TABLE_INITIAL_BITS : (64 - table->shift) + 1;
   size_t capacity = (size_t) 1 << bits;
 
   SEXP* keys = calloc(capacity, sizeof(SEXP) + sizeof(uint32_t));
@@ -26,6 +25,24 @@ void rws_table_grow(rws_table* table)
 
   free(table->keys);
   *table = grown;
+}
+
+void rws_table_grow(rws_table* table)
+{
+  int bits = table->capacity == 0 ? RWS_TABLE_INITIAL_BITS : (64 - table->shift) + 1;
+  resize_table(table, bits);
+}
+
+/* Start with an empty table of at least 2^bits slots. */
+void rws_table_reset(rws_table* table, int bits)
+{
+  if (table->capacity < (size_t) 1 << bits) {
+    rws_table_free(table);
+    resize_table(table, bits);
+  } else {
+    memset(table->keys, 0, table->capacity * sizeof(SEXP));
+    table->count = 0;
+  }
 }
 
 void rws_table_free(rws_table* table)
