@@ -32,6 +32,21 @@ size_t rws_zstd_bound(size_t n);
 size_t rws_zstd_compress(rws_zstd_encoder* encoder, const void* source, size_t n, void* dest, size_t capacity);
 
 /*
+ * Compress 'n' bytes that are 'planes' parts of equal size, each part by
+ * itself, into 'dest' one after another. Returns the size of them all, or
+ * zero as rws_zstd_compress() does. rws_zstd_decompress() reads the result
+ * as it reads that of rws_zstd_compress().
+ */
+size_t rws_zstd_compress_planes(
+  rws_zstd_encoder* encoder,
+  const void* source,
+  size_t n,
+  unsigned planes,
+  void* dest,
+  size_t capacity
+);
+
+/*
  * Decompress 'source_size' bytes into exactly 'n' bytes at 'dest'. Returns
  * false, having written no further than 'n' bytes, if the input is not a
  * valid compression of that many.

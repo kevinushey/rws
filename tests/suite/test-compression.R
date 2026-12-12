@@ -16,9 +16,10 @@ test_that("objects round-trip when compressed", {
 })
 
 test_that("vectors of any length round-trip when compressed", {
-  # around the size at which a payload gets blocks of its own, and around
-  # one block and several
-  sizes <- c(4096, 2^18, 3 * 2^18)
+  # around the size at which a payload gets blocks of its own, the size at
+  # which each byte of a double gets a frame of its own, and around one
+  # block and several
+  sizes <- c(4096, 8192, 2^18, 3 * 2^18)
 
   for (size in sizes) {
     for (offset in c(-1, 0, 1, 7)) {
@@ -90,7 +91,7 @@ test_that("doubles that are whole numbers or short decimals are packed", {
   expect_lt(compression_ratio(times), 1.02 * 22 / 64)
 
   # nothing to pack
-  expect_gt(compression_ratio(rnorm(n)), 0.9)
+  expect_gt(compression_ratio(rnorm(n)), 0.85)
 
   skip_if_not(packs_decimals(), "a build that packs decimals")
 
@@ -196,6 +197,34 @@ test_that("packed doubles round-trip bit for bit", {
   expect_compressed_roundtrip(as.Date("2020-01-01") + sample.int(2000L, 1e5, replace = TRUE))
   expect_compressed_roundtrip(complex(real = sample.int(8L, n, TRUE), imaginary = c(NA, sample.int(8L, n - 1, TRUE) / 2)))
   expect_compressed_roundtrip(c(round(rnorm(70000), 2), rnorm(70000), rep(NA_real_, 70000), seq_len(70001)))
+})
+
+test_that("each byte of the elements of a block is compressed by itself", {
+  # Doubles between -1 and 1: the byte with the sign compresses, and the
+  # low bytes do not.
+  expect_identical(zstd_frames(sin(seq_len(2000))), 8L)
+
+  # integers below 10^9 in no order
+  scattered <- as.integer((seq_len(4000) * 2654435761) %% 1e9)
+  expect_identical(zstd_frames(scattered), 4L)
+
+  # bytes that are not parts of elements
+  expect_identical(zstd_frames(as.raw(seq_len(20000) %% 7L)), 1L)
+
+  # elements too few for each of their bytes to be worth a frame
+  expect_identical(zstd_frames(sin(seq_len(1023))), 1L)
+  expect_identical(zstd_frames(sin(seq_len(1024))), 8L)
+
+  # the bytes that are noise cost the others nothing
+  expect_lt(compression_ratio(runif(1e5)), 0.53)
+})
+
+test_that("elements that compress to very little are compressed as a whole", {
+  # A frame costs some tens of bytes, which is most of what there is to
+  # one here.
+  expect_identical(zstd_frames(seq(0, by = 0.25, length.out = 5000)), 1L)
+  expect_identical(zstd_frames(rep(c(3L, 1000000L, -7L), each = 1000, length.out = 60000)), 1L)
+  expect_identical(zstd_frames(seq_len(30000) / 7), 1L)
 })
 
 test_that("data that does not compress is stored as it is", {
