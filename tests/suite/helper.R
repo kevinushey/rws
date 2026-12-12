@@ -30,9 +30,9 @@ fresh_state <- function(x) {
 # made where it was. The setting is put back to what it was.
 #
 # Not with on.exit(), for the reason that written_bytes() gives.
-serialize_collecting <- function(x) {
+serialize_collecting <- function(x, compress = FALSE) {
   old <- gctorture(TRUE)
-  tryCatch(rws_serialize(x), finally = gctorture(old))
+  tryCatch(rws_serialize(x, compress = compress), finally = gctorture(old))
 }
 
 # A function whose environment is the global environment rather than the
@@ -140,19 +140,84 @@ random_raw <- function(n) {
   as.raw(sample.int(256L, n, replace = TRUE) - 1L)
 }
 
+# Integers and doubles made of such bytes, which do not pack either. A
+# double of them can be a NaN, so what is made of these is compared bit for
+# bit.
+random_integers <- function(n) {
+  readBin(random_raw(4L * n), "integer", n)
+}
+
+random_doubles <- function(n) {
+  readBin(random_raw(8L * n), "double", n)
+}
+
+# The frame that Zstandard makes of 'bytes'.
+zstd_frame <- function(bytes) {
+  .Call(rws:::r_rws_zstd_frame, bytes, FALSE)
+}
+
+# The frame that the library writes to hold 'bytes' as they are, without
+# asking Zstandard, or no bytes if it writes no such frame for that many.
+raw_frame <- function(bytes) {
+  .Call(rws:::r_rws_zstd_frame, bytes, TRUE)
+}
+
+# Elements with the bytes of 'planes', which has a vector for each byte of
+# an element, starting with the byte that comes first in memory: integers
+# if there are four of them, and doubles if there are eight.
+from_planes <- function(planes) {
+  bytes <- as.vector(do.call(rbind, planes))
+  readBin(bytes, if (length(planes) == 4L) "integer" else "double", n = length(planes[[1]]))
+}
+
+# Elements for the tests of what one block's planes say about the next. The
+# highest byte of each element counts up from one element to the next, or
+# the highest two of a double are those of a number from 1 to 2. Each byte
+# below those is noise where 'noisy' says so, and counts up where it does
+# not, which compresses to next to nothing. No such elements can be packed.
+plane_elements <- function(count, noisy) {
+  counting <- as.raw(seq_len(count) %% 256L)
+  planes <- lapply(noisy, function(noise) if (noise) random_raw(count) else counting)
+
+  high <- list(counting)
+  if (length(noisy) == 6L)
+    high <- list(rep(as.raw(0xf0), count), rep(as.raw(0x3f), count))
+
+  from_planes(c(planes, high))
+}
+
 # What a writer gives when it writes to a file.
 #
 # The file is not removed with on.exit(): R marks a call to that once it
 # has run, and a round trip does not keep the mark. A test that compares
 # what R's serialization makes of the environment around it, which this
 # function is in, would then find a difference.
-written_bytes <- function(x) {
+written_bytes <- function(x, compress = FALSE) {
   file <- tempfile()
-  rws_write(x, file)
+  rws_write(x, file, compress = compress)
 
   bytes <- readBin(file, "raw", file.size(file))
   unlink(file)
   bytes
+}
+
+# The varints that 'values' are written as, one after another. The values
+# are below 2^21, which is three bytes.
+varints <- function(values) {
+  bytes <- rbind(
+    values %% 128 + 128 * (values >= 128),
+    ifelse(values >= 128, values %/% 128 %% 128 + 128 * (values >= 16384), NA),
+    ifelse(values >= 16384, values %/% 16384, NA)
+  )
+
+  as.raw(bytes[!is.na(bytes)])
+}
+
+# What the elements of a character vector are written as, where each is NA
+# or one of 'distinct', the strings written before them and no others.
+reference_bytes <- function(x, distinct) {
+  ids <- match(x, distinct) - 1
+  varints(ifelse(is.na(x), 0, ids * 2 + 1))
 }
 
 # How many times this process has asked the system to write, where Linux
@@ -169,15 +234,16 @@ write_calls <- function() {
 
 # Writing to memory and writing to a file take different ways through a
 # writer, and have to come to the same bytes.
-expect_serialized_as_written <- function(x) {
+expect_serialized_as_written <- function(x, compress = FALSE) {
   # not expect_identical(), which would print megabytes of bytes that differ
-  expect_true(identical(rws_serialize(x), written_bytes(x)))
+  expect_true(identical(rws_serialize(x, compress = compress), written_bytes(x, compress)))
 }
 
 # How many of the bytes that rws_serialize() makes of 'x' are left in the
-# vectors of 'x' until the end, rather than copied into the writer's buffer.
-borrowed_size <- function(x) {
-  .Call(rws:::r_rws_borrowed_size, x)
+# vectors of 'x' until the end, rather than copied into the writer's buffer
+# or among the blocks it has written.
+borrowed_size <- function(x, compress = FALSE) {
+  .Call(rws:::r_rws_borrowed_size, x, compress)
 }
 
 # What the library's shuffle makes of 'bytes' as elements of 'width' bytes,
@@ -236,7 +302,10 @@ varint_at <- function(bytes, at) {
 
 # The blocks of what was written with 'compress = TRUE', one to a row: the
 # size that each decodes to, how it was written, and what that came to
-# with its header. See the layout of a block in src/rws-internal.h.
+# with its header. A block that was packed also has how: the bits of an
+# element, the number of its special elements, the power of ten that its
+# elements are divided by, and its base. See the layout of a block in
+# src/rws-internal.h.
 written_blocks <- function(bytes) {
   filters <- c("none", "shuffle", "shuffle", "pack", "pack")
   widths <- c(1, 4, 8, 4, 8)
@@ -257,18 +326,29 @@ written_blocks <- function(bytes) {
     filter <- method %/% 16L + 1L
 
     data <- size
+    bits <- special <- exponent <- base <- NA_real_
     if (filters[[filter]] == "pack") {
       packing <- as.integer(bytes[[at]])
       at <- at + 1L
-      data <- ceiling(size / widths[[filter]] * (packing %% 64L) / 8)
+      bits <- as.numeric(packing %% 64L)
+      special <- as.numeric(packing %/% 64L)
+      data <- ceiling(size / widths[[filter]] * bits / 8)
 
       # doubles have a power of ten ahead of the base, and their special
       # elements after it
-      if (widths[[filter]] == 8)
+      exponent <- 0
+      if (widths[[filter]] == 8) {
+        exponent <- as.numeric(bytes[[at]])
         at <- at + 1L
-      at <- varint_at(bytes, at)[[2]]
+      }
+
+      # the sign of a base is in its lowest bit
+      base <- varint_at(bytes, at)
+      at <- base[[2]]
+      base <- if (base[[1]] %% 2 == 0) base[[1]] / 2 else -(base[[1]] + 1) / 2
+
       if (widths[[filter]] == 8)
-        at <- at + 8L * (packing %/% 64L)
+        at <- at + 8L * as.integer(special)
     }
 
     if (codec != 0L) {
@@ -283,11 +363,38 @@ written_blocks <- function(bytes) {
       filter = filters[[filter]],
       compressed = codec != 0L,
       written = at - start,
+      bits = bits,
+      special = special,
+      exponent = exponent,
+      base = base,
       stringsAsFactors = FALSE
     )
   }
 
   do.call(rbind, blocks)
+}
+
+# How each block of 'x' that was packed was: see written_blocks().
+packings <- function(x) {
+  blocks <- written_blocks(rws_serialize(x, compress = TRUE))
+  blocks <- blocks[blocks$filter == "pack", c("bits", "special", "exponent", "base")]
+
+  rownames(blocks) <- NULL
+  blocks
+}
+
+# How the doubles of one block are packed if 'regular' are those that are
+# whole numbers over ten to the power of 'exponent', and 'special' is the
+# number of different elements among the rest.
+packing_of <- function(regular, exponent, special) {
+  wholes <- round(regular * 10^exponent)
+  highest <- max(wholes) - min(wholes) + special
+
+  bits <- 0
+  while (highest >= 2^bits)
+    bits <- bits + 1
+
+  data.frame(bits = bits, special = as.numeric(special), exponent = as.numeric(exponent), base = min(wholes))
 }
 
 # The number of elements of the type of 'x' that fill a block.

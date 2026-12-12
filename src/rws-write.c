@@ -9,7 +9,7 @@
  */
 #define RWS_PREFETCH_AHEAD 8
 
-static void write_item(rws_writer* w, SEXP x, bool force_shared);
+static bool write_item(rws_writer* w, SEXP x, bool force_shared);
 static void write_code(rws_writer* w, SEXP code);
 
 /* ---- ids ---- */
@@ -70,20 +70,11 @@ static bool write_postorder_marker(rws_writer* w, SEXP x, bool shared)
  * R keeps one CHARSXP per distinct string, so going by address writes each
  * distinct string once, and a reader creates it once.
  */
-static void write_string(rws_writer* w, SEXP string)
+
+/* Write a string that rws_table_insert() has just added, with 'id' where
+   the table keeps its id. */
+static void write_new_string(rws_writer* w, SEXP string, uint32_t* id)
 {
-  if (string == NA_STRING) {
-    rws_put_varint(w, 0);
-    return;
-  }
-
-  bool inserted;
-  uint32_t* id = rws_table_insert(&w->table, string, &inserted);
-  if (!inserted) {
-    rws_put_varint(w, ((uint64_t) *id << 1) | 1);
-    return;
-  }
-
   if (w->n_strings == UINT32_MAX)
     Rf_error("rws: too many distinct strings");
   *id = w->n_strings++;
@@ -113,6 +104,21 @@ static void write_string(rws_writer* w, SEXP string)
 
   rws_put_varint(w, ((((uint64_t) n << 2) | encoding) + 1) << 1);
   rws_put_bytes(w, data, n);
+}
+
+static void write_string(rws_writer* w, SEXP string)
+{
+  if (string == NA_STRING) {
+    rws_put_varint(w, 0);
+    return;
+  }
+
+  bool inserted;
+  uint32_t* id = rws_table_insert(&w->table, string, &inserted);
+  if (inserted)
+    write_new_string(w, string, id);
+  else
+    rws_put_varint(w, ((uint64_t) *id << 1) | 1);
 }
 
 /* ---- attributes ---- */
@@ -198,7 +204,19 @@ static void write_character(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
   R_xlen_t n = XLENGTH(elements);
   rws_put_varint(w, (uint64_t) n);
 
+  /*
+   * What follows is write_string() for each element, with where the next
+   * byte goes kept here rather than in the writer. A column of labels is
+   * all strings that were written before, each a byte or two, and going
+   * to the writer for every one of them is most of what writing it takes.
+   * The writer is told where its buffer ends before anything else gets
+   * to write to it, and asked again after.
+   */
   const SEXP* strings = STRING_PTR_RO(elements);
+  const SEXP na = NA_STRING;
+  uint8_t* out = w->buffer + w->size;
+  const uint8_t* end = w->buffer + w->capacity;
+
   for (R_xlen_t i = 0; i < n; i++) {
     if (i + RWS_PREFETCH_AHEAD < n) {
       SEXP ahead = strings[i + RWS_PREFETCH_AHEAD];
@@ -211,8 +229,35 @@ static void write_character(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
       RWS_PREFETCH(ahead);
     }
 
-    write_string(w, strings[i]);
+    /* as rws_put_varint() makes room, so that a block is cut where it
+       would be if every string went through write_string() */
+    if (RWS_UNLIKELY(end - out < RWS_VARINT_MAX)) {
+      w->size = (size_t) (out - w->buffer);
+      rws_writer_reserve(w, RWS_VARINT_MAX);
+      out = w->buffer + w->size;
+      end = w->buffer + w->capacity;
+    }
+
+    SEXP string = strings[i];
+    if (string == na) {
+      *out++ = 0;
+      continue;
+    }
+
+    bool inserted;
+    uint32_t* id = rws_table_insert(&w->table, string, &inserted);
+    if (!inserted) {
+      out = rws_encode_varint(out, ((uint64_t) *id << 1) | 1);
+      continue;
+    }
+
+    w->size = (size_t) (out - w->buffer);
+    write_new_string(w, string, id);
+    out = w->buffer + w->size;
+    end = w->buffer + w->capacity;
   }
+
+  w->size = (size_t) (out - w->buffer);
 
   if (tag & RWS_FLAG_ATTR)
     write_attributes(w, x);
@@ -225,13 +270,9 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
   if (tag & RWS_FLAG_SHARED)
     register_object(w, x);
 
-  /* A list with more than one reference may be the list inside a wrapper.
-     Where one of the two is reached from inside the other, both are gone
-     through: see write_item(). The elements then have to be found again,
-     and their own reference counts do not say that they will be. Nor do
-     the wrapper's: one reference to it is enough, if the list inside it
-     has another. */
-  bool has_ids = rws_maybe_shared(x) || (elements != x && rws_maybe_shared(elements));
+  /* The elements of a list are mostly of a kind: where one was looked
+     up, the ones after it probably are too. */
+  bool looked_up = false;
 
   R_xlen_t n = XLENGTH(elements);
   rws_put_varint(w, (uint64_t) n);
@@ -242,7 +283,7 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
   for (R_xlen_t i = 0; i < n; i++) {
     if (i + RWS_PREFETCH_AHEAD < n) {
       SEXP ahead = items[i + RWS_PREFETCH_AHEAD];
-      if (has_ids)
+      if (looked_up)
         RWS_PREFETCH(rws_table_first_slot(&w->table, ahead));
 
       /* Not into the first-level cache: writing the elements in between
@@ -251,7 +292,7 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
       RWS_PREFETCH_L2(ahead);
     }
 
-    write_item(w, items[i], has_ids);
+    looked_up = write_item(w, items[i], false);
   }
 
   if (tag & RWS_FLAG_ATTR)
@@ -984,25 +1025,26 @@ static bool always_shared(uint8_t kind)
   }
 }
 
-static void write_item(rws_writer* w, SEXP x, bool force_shared)
+/* Returns whether 'x' was looked up, by its address or as a string. */
+static bool write_item(rws_writer* w, SEXP x, bool force_shared)
 {
   switch (TYPEOF(x)) {
   case NILSXP:
     rws_put_u8(w, RWS_NULL);
-    return;
+    return false;
   case CHARSXP:
     rws_put_u8(w, RWS_CHAR);
     write_string(w, x);
-    return;
+    return true;
   case SYMSXP:
     if (x == R_MissingArg) {
       rws_put_u8(w, RWS_MISSING_ARG);
-      return;
+      return false;
     }
     break;
   case ENVSXP:
     if (write_special_env(w, x))
-      return;
+      return false;
     break;
   default:
     break;
@@ -1021,14 +1063,28 @@ static void write_item(rws_writer* w, SEXP x, bool force_shared)
   }
 
   /* An object with at most one reference is reachable along one path
-     only, so it is written inline, and costs no table entry or id. */
-  bool shared = force_shared || always_shared(kind) || rws_maybe_shared(x);
-  if (shared) {
+     only, so it is written inline, and costs no table entry or id. The
+     object that was asked for can be the exception: see
+     rws_write_object(). */
+  bool shared = force_shared || always_shared(kind) || rws_maybe_shared(x) || x == w->root_object;
+
+  /* The other exception is an element of a list that is gone through
+     twice, as the list and as a wrapper around it, where one of the two is
+     reached from inside the other: see below. Nothing tells of that
+     beforehand but the list having a second reference, which most lists
+     have without a wrapper, so the element is written twice. That costs
+     its bytes, and what is read no longer shares it; giving every element
+     of every such list an id costs more. An element that is given an id
+     whatever its references, as a wrapper that shares its data is below,
+     must be found the second time. */
+  bool shares_data = wrapped != NULL && rws_maybe_shared(wrapped);
+  bool looked_up = shared || shares_data;
+  if (looked_up) {
     uint32_t id;
     if (rws_table_get(&w->table, x, &id)) {
       rws_put_u8(w, RWS_REF);
       rws_put_varint(w, id);
-      return;
+      return true;
     }
   }
 
@@ -1038,7 +1094,6 @@ static void write_item(rws_writer* w, SEXP x, bool force_shared)
      if it is reached itself. */
   uint32_t data_id;
   bool same_data = false;
-  bool shares_data = wrapped != NULL && rws_maybe_shared(wrapped);
   if (shares_data) {
     /* A list has to be all written first, which is when it is put with
        the data that is written. A reader whose R has no wrappers for
@@ -1074,7 +1129,7 @@ static void write_item(rws_writer* w, SEXP x, bool force_shared)
       register_object(w, x);
     if (tag & RWS_FLAG_ATTR)
       write_attributes(w, x);
-    return;
+    return looked_up;
   }
 
   SEXP elements = wrapped != NULL ? wrapped : x;
@@ -1168,6 +1223,8 @@ static void write_item(rws_writer* w, SEXP x, bool force_shared)
     bool inserted;
     *rws_table_insert(&w->data_written, written, &inserted) = id;
   }
+
+  return looked_up;
 }
 
 /* ---- entry points ---- */
@@ -1206,5 +1263,6 @@ void rws_write_object(rws_writer* w, SEXP object)
 {
   /* The caller's reference is not one R counts, so a cycle can lead back
      to the object even when it looks unshared. */
+  w->root_object = object;
   write_item(w, object, true);
 }

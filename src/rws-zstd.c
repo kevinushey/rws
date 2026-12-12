@@ -20,6 +20,8 @@
 
 #include "rws-zstd.h"
 
+#include <string.h>
+
 #include "rws-zstd-symbols.h"
 
 #if defined(__GNUC__) || defined(__clang__)
@@ -125,33 +127,49 @@ size_t rws_zstd_compress(rws_zstd_encoder* encoder, const void* source, size_t n
   return ZSTD_isError(size) ? 0 : size;
 }
 
-size_t rws_zstd_compress_planes(
-  rws_zstd_encoder* encoder,
-  const void* source,
-  size_t n,
-  unsigned planes,
-  void* dest,
-  size_t capacity
-) {
-  size_t plane = n / planes;
-  size_t total = 0;
+/* What a frame of one raw block has ahead of the bytes that it holds: the
+   magic number, a byte that says what follows, the size of the content in
+   two bytes, and the header of the block in three. */
+#define RWS_ZSTD_RAW_FRAME_HEADER_SIZE 10
 
-  for (unsigned k = 0; k < planes; k++) {
-    size_t size = ZSTD_compressCCtx(
-      (ZSTD_CCtx*) encoder,
-      (char*) dest + total,
-      capacity - total,
-      (const char*) source + k * plane,
-      plane,
-      RWS_ZSTD_LEVEL
-    );
-    if (ZSTD_isError(size))
-      return 0;
+/*
+ * The frame is written here, byte by byte, and not by Zstandard, which
+ * has no way of being told to leave bytes alone. That it is the frame
+ * Zstandard writes is tested, so that an update of the bundled sources
+ * which lays such a frame out differently shows.
+ *
+ * The sizes are the ones that a frame header gives in two bytes, which it
+ * does as the size less 256.
+ */
+size_t rws_zstd_raw_frame(const void* source, size_t n, void* dest, size_t capacity)
+{
+  if (n < RWS_ZSTD_RAW_FRAME_MIN_SIZE || n > RWS_ZSTD_RAW_FRAME_MAX_SIZE)
+    return 0;
 
-    total += size;
-  }
+  if (capacity < RWS_ZSTD_RAW_FRAME_HEADER_SIZE + n)
+    return 0;
 
-  return total;
+  unsigned char* frame = dest;
+  size_t at = 0;
+  frame[at++] = 0x28;
+  frame[at++] = 0xb5;
+  frame[at++] = 0x2f;
+  frame[at++] = 0xfd;
+
+  /* one segment, with the size of its content in two bytes */
+  size_t content = n - RWS_ZSTD_RAW_FRAME_MIN_SIZE;
+  frame[at++] = 0x60;
+  frame[at++] = (unsigned char) (content & 0xff);
+  frame[at++] = (unsigned char) (content >> 8);
+
+  /* the last block, of the kind that is not compressed, and its size */
+  size_t block = n << 3 | 1;
+  frame[at++] = (unsigned char) (block & 0xff);
+  frame[at++] = (unsigned char) (block >> 8 & 0xff);
+  frame[at++] = (unsigned char) (block >> 16);
+
+  memcpy(frame + at, source, n);
+  return at + n;
 }
 
 bool rws_zstd_decompress(rws_zstd_decoder* decoder, const void* source, size_t source_size, void* dest, size_t n)

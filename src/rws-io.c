@@ -179,6 +179,46 @@ static void writer_write(rws_writer* w, const void* data, size_t n)
     Rf_error("rws: cannot write to '%s': %s", w->temp_path, strerror(errno));
 }
 
+/* Whether 'n' bytes that stay where they are until the writer commits are
+   borrowed rather than copied; see rws_put_payload(). */
+static bool writer_borrows(const rws_writer* w, size_t n)
+{
+  return w->file == NULL && n >= RWS_BORROW_MIN_SIZE;
+}
+
+/*
+ * Stop unless 'n' bytes fit in a raw vector along with what is borrowed.
+ * That is not a given, as it is for what a buffer holds: the same data can
+ * be borrowed over and over, and is nowhere in memory a second time.
+ */
+static void check_result_size(const rws_writer* w, size_t n)
+{
+  if (n > (uint64_t) R_XLEN_T_MAX - w->borrowed_size)
+    Rf_error("rws: the result is too large for a raw vector");
+}
+
+/* Leave 'n' bytes where they are, to go after the first 'offset' bytes of
+   what the writer holds itself: see rws_writer_commit_memory(). */
+static void borrow(rws_writer* w, size_t offset, const void* data, size_t n)
+{
+  /* which keeps the size of what is borrowed within that of a raw vector */
+  check_result_size(w, n);
+
+  if (w->n_borrowed == w->borrowed_capacity) {
+    size_t capacity = w->borrowed_capacity == 0 ? 16 : w->borrowed_capacity * 2;
+    rws_borrowed* borrowed = realloc(w->borrowed, capacity * sizeof(rws_borrowed));
+    if (borrowed == NULL)
+      Rf_error("rws: cannot allocate memory");
+
+    w->borrowed = borrowed;
+    w->borrowed_capacity = capacity;
+  }
+
+  rws_borrowed entry = { offset, data, n };
+  w->borrowed[w->n_borrowed++] = entry;
+  w->borrowed_size += n;
+}
+
 /* One way of writing a block, and the size it comes to. */
 typedef struct encoding {
   const uint8_t* data;
@@ -230,6 +270,55 @@ static void consider(encoding* best, const encoding* candidate, size_t n, const 
     *best = *candidate;
 }
 
+/* One block in this many is tried every way, however the others did. */
+#define RWS_TRIAL_INTERVAL 8
+
+/* The most planes that a block has, which is the bytes of a double. */
+#define RWS_MAX_PLANES 8
+
+/*
+ * The planes that did not compress in the last block of a payload that had
+ * every one of its planes compressed. Zstandard finds out that a plane is
+ * noise by looking through all of it, and then leaves it as it was, in a
+ * frame that holds the bytes as they are. The same plane of the next block
+ * is mostly noise again, and finding that out again is most of the time
+ * that such a block takes.
+ */
+typedef struct plane_trial {
+  const uint8_t* data; /* the block, which is where it was */
+  unsigned raw;        /* a bit for each plane that did not compress */
+} plane_trial;
+
+/* a trial is for full blocks, whose planes are of 4 or 8 to a block; see
+   write_block() */
+typedef char rws_plane_fits_a_raw_frame[
+  RWS_BLOCK_SIZE / 8 >= RWS_ZSTD_RAW_FRAME_MIN_SIZE && RWS_BLOCK_SIZE / 4 <= RWS_ZSTD_RAW_FRAME_MAX_SIZE ? 1 : -1
+];
+
+/*
+ * The planes of a block that are written as they are without a look at
+ * them, a bit for each: those that have, on either side, a plane that did
+ * not compress in the trial, and that did not compress there themselves.
+ * None, if the trial is not one of the RWS_TRIAL_INTERVAL - 1 blocks ahead
+ * of this one.
+ *
+ * The planes that do not compress are next to each other: the low bytes of
+ * doubles with nothing to find in them, or the ones in the middle where
+ * the lowest are all zero. What changes from block to block is where they
+ * start and end. So the first and the last of them are still compressed,
+ * and say whether the ones between them are still noise.
+ */
+static unsigned planes_between(const plane_trial* trial, const uint8_t* data)
+{
+  if (trial == NULL || trial->raw == 0)
+    return 0;
+
+  if ((size_t) (data - trial->data) >= RWS_TRIAL_INTERVAL * RWS_BLOCK_SIZE)
+    return 0;
+
+  return trial->raw & trial->raw << 1 & trial->raw >> 1;
+}
+
 /*
  * Compress 'n' bytes that are 'planes' parts of equal size into 'dest', and
  * return the size, or zero if that cannot be done. 'dest' and 'spare' each
@@ -247,6 +336,20 @@ static void consider(encoding* best, const encoding* candidate, size_t n, const 
  * have something in common. Where the frames come to very little, the
  * planes are compressed as one frame as well, which is quick for data of
  * that kind, and the smaller of the two is kept.
+ *
+ * 'data' is the block that the bytes were shuffled from, and 'trial' what
+ * the full blocks of its payload hand on to each other about their planes,
+ * or NULL for any other block. A plane that planes_between() names is
+ * written as the frame that Zstandard would make of it if it is still
+ * noise, and is not compressed. Whether it is still noise is taken from
+ * the planes on either side of it, which are compressed first. If one of
+ * those has come to compress, the block is not like the block of the
+ * trial, and every plane of it is compressed. Such a block is the trial
+ * for those after it, as is any other that had every plane compressed.
+ *
+ * So a plane is written larger than it need be where it has come to
+ * compress while the first and the last of the planes that did not are
+ * still noise, until the next block that has every plane compressed.
  */
 static size_t compress_planes(
   rws_writer* w,
@@ -255,14 +358,68 @@ static size_t compress_planes(
   unsigned planes,
   uint8_t* dest,
   uint8_t* spare,
-  size_t bound
+  size_t bound,
+  const uint8_t* data,
+  plane_trial* trial
 ) {
-  if (planes == 1 || n / planes < RWS_PLANE_MIN_SIZE)
+  size_t plane = n / planes;
+  if (planes == 1 || plane < RWS_PLANE_MIN_SIZE)
     return rws_zstd_compress(w->encoder, source, n, dest, bound);
 
+  unsigned between = planes_between(trial, data);
+  unsigned around = (between << 1 | between >> 1) & ~between;
+
+  /* The planes around go into 'spare', one frame after another, and are
+     copied from there when their turn comes: where they go is not known
+     until the planes ahead of them have been written. */
+  size_t frames[RWS_MAX_PLANES] = { 0 };
+  size_t held = 0;
+  for (unsigned k = 0; k < planes; k++) {
+    if ((around & 1u << k) == 0)
+      continue;
+
+    frames[k] = rws_zstd_compress(w->encoder, source + k * plane, plane, spare + held, bound - held);
+    if (frames[k] == 0)
+      return 0;
+
+    if (frames[k] < plane)
+      between = 0;
+    held += frames[k];
+  }
+
   /* frames that do not fit are larger than the block, and so of no use */
-  size_t size = rws_zstd_compress_planes(w->encoder, source, n, planes, dest, bound);
-  if (size == 0 || size >= planes * RWS_PLANE_MIN_SIZE)
+  size_t size = 0;
+  size_t taken = 0;
+  unsigned raw = 0;
+  for (unsigned k = 0; k < planes; k++) {
+    const uint8_t* from = source + k * plane;
+    uint8_t* to = dest + size;
+
+    size_t frame;
+    if (between & 1u << k) {
+      frame = rws_zstd_raw_frame(from, plane, to, bound - size);
+    } else if (around & 1u << k) {
+      frame = frames[k] <= bound - size ? frames[k] : 0;
+      memcpy(to, spare + taken, frame);
+      taken += frames[k];
+    } else {
+      frame = rws_zstd_compress(w->encoder, from, plane, to, bound - size);
+    }
+
+    if (frame == 0)
+      return 0;
+
+    if (frame >= plane)
+      raw |= 1u << k;
+    size += frame;
+  }
+
+  if (trial != NULL && between == 0) {
+    trial->data = data;
+    trial->raw = raw;
+  }
+
+  if (size >= planes * RWS_PLANE_MIN_SIZE)
     return size;
 
   size_t whole = rws_zstd_compress(w->encoder, source, n, spare, bound);
@@ -321,10 +478,8 @@ typedef struct block_trial {
   size_t probe;        /* zero until a block needs it; see probe_block() */
   unsigned age;        /* the blocks since, none of them tried every way */
   pack_loss lost;      /* kept from one trial to the next */
+  plane_trial planes;  /* kept from one trial to the next; see compress_planes() */
 } block_trial;
-
-/* One block in this many is tried every way, however the others did. */
-#define RWS_TRIAL_INTERVAL 8
 
 /* A block is like the block of a trial while what is measured of it is
    within a quarter of the same for that block: the most that may be, for
@@ -512,9 +667,9 @@ static bool may_lose_like_before(const pack_loss* lost, size_t shuffled_size)
  * would lose again, and one that is packed leaves what that came to.
  *
  * 'packing' is the plan for packing the block, which the writer still
- * holds the rest of, or NULL if the block cannot be packed. What is found
- * is the block itself or in the writer's work area, where it stays until
- * the next block is looked at.
+ * holds the rest of, or NULL if the block cannot be packed. 'planes' is
+ * for compress_planes(). What is found is the block itself or in the
+ * writer's work area, where it stays until the next block is looked at.
  */
 static encoding encode_block(
   rws_writer* w,
@@ -523,7 +678,8 @@ static encoding encode_block(
   unsigned width,
   block_trial* follow,
   pack_loss* lost,
-  const rws_packing* packing
+  const rws_packing* packing,
+  plane_trial* planes
 ) {
   /* Each candidate has room for the header in front of it, so that the
      two leave in one write. */
@@ -551,7 +707,9 @@ static encoding encode_block(
       filter_width(shuffled.filter),
       compressed,
       recompressed,
-      bound
+      bound,
+      data,
+      planes
     );
     if (shuffled.size != 0)
       consider(&best, &shuffled, n, NULL);
@@ -635,9 +793,20 @@ static encoding encode_block(
  * block of the trial, while compressing them as they are has come to do
  * better than packing. Until one of them is tried, such blocks are written
  * larger than they need be.
+ *
+ * 'stable' says that the block stays where it is until the writer commits,
+ * as rws_put_payload() requires of its data. A writer to memory borrows
+ * such a block if it is written as it is, rather than copy it twice: here,
+ * and into the result.
  */
-static void write_block(rws_writer* w, const uint8_t* data, size_t n, unsigned width, block_trial* trial)
-{
+static void write_block(
+  rws_writer* w,
+  const uint8_t* data,
+  size_t n,
+  unsigned width,
+  block_trial* trial,
+  bool stable
+) {
   /* A writer makes no object of its own that a garbage collection could
      take, so it can look wherever a block is due. */
   w->unpolled += n;
@@ -675,12 +844,13 @@ static void write_block(rws_writer* w, const uint8_t* data, size_t n, unsigned w
   if (trial != NULL && trial->packed && trial->age + 1 < RWS_TRIAL_INTERVAL)
     follow = trial;
 
-  encoding best = encode_block(w, data, n, width, follow, lost, plan);
+  plane_trial* planes = trial != NULL ? &trial->planes : NULL;
+  encoding best = encode_block(w, data, n, width, follow, lost, plan, planes);
   size_t length = encode_block_header(header, n, &best, plan);
 
   if (follow != NULL && !packed_like_trial(follow, &best, length + best.size)) {
     follow = NULL;
-    best = encode_block(w, data, n, width, follow, lost, plan);
+    best = encode_block(w, data, n, width, follow, lost, plan, planes);
     length = encode_block_header(header, n, &best, plan);
   }
 
@@ -698,7 +868,10 @@ static void write_block(rws_writer* w, const uint8_t* data, size_t n, unsigned w
 
   if (best.data == data) {
     writer_write(w, header, length);
-    writer_write(w, data, n);
+    if (stable && writer_borrows(w, n))
+      borrow(w, w->output_size, data, n);
+    else
+      writer_write(w, data, n);
     return;
   }
 
@@ -718,8 +891,9 @@ static void writer_flush(rws_writer* w)
   if (w->size == 0)
     return;
 
+  /* the buffer is filled again, so a block is not borrowed from it */
   if (w->blocks)
-    write_block(w, w->buffer, w->size, 1, NULL);
+    write_block(w, w->buffer, w->size, 1, NULL, false);
   else
     writer_write(w, w->buffer, w->size);
 
@@ -752,45 +926,8 @@ void rws_writer_reserve(rws_writer* w, size_t n)
     grow(&w->buffer, &w->capacity, w->size, n);
 }
 
-/* Whether a payload of 'n' bytes is borrowed rather than copied; see
-   rws_put_payload(). */
-static bool writer_borrows(const rws_writer* w, size_t n)
-{
-  return !writer_streams(w) && n >= RWS_BORROW_MIN_SIZE;
-}
-
-/*
- * Stop unless 'n' bytes fit in a raw vector along with what is borrowed.
- * That is not a given, as it is for what a buffer holds: the same data can
- * be borrowed over and over, and is nowhere in memory a second time.
- */
-static void check_result_size(const rws_writer* w, size_t n)
-{
-  if (n > (uint64_t) R_XLEN_T_MAX - w->borrowed_size)
-    Rf_error("rws: the result is too large for a raw vector");
-}
-
-static void borrow(rws_writer* w, const void* data, size_t n)
-{
-  /* which keeps the size of what is borrowed within that of a raw vector */
-  check_result_size(w, n);
-
-  if (w->n_borrowed == w->borrowed_capacity) {
-    size_t capacity = w->borrowed_capacity == 0 ? 16 : w->borrowed_capacity * 2;
-    rws_borrowed* borrowed = realloc(w->borrowed, capacity * sizeof(rws_borrowed));
-    if (borrowed == NULL)
-      Rf_error("rws: cannot allocate memory");
-
-    w->borrowed = borrowed;
-    w->borrowed_capacity = capacity;
-  }
-
-  rws_borrowed entry = { w->size, data, n };
-  w->borrowed[w->n_borrowed++] = entry;
-  w->borrowed_size += n;
-}
-
-static void put(rws_writer* w, const void* data, size_t n, unsigned width)
+/* 'stable' as for write_block() */
+static void put(rws_writer* w, const void* data, size_t n, unsigned width, bool stable)
 {
   if (n == 0)
     return;
@@ -817,7 +954,7 @@ static void put(rws_writer* w, const void* data, size_t n, unsigned width)
 
       /* a last block that is shorter is tried every way: its size says
          nothing next to that of the others */
-      write_block(w, bytes + offset, size, width, size == RWS_BLOCK_SIZE ? &trial : NULL);
+      write_block(w, bytes + offset, size, width, size == RWS_BLOCK_SIZE ? &trial : NULL, stable);
     }
     return;
   }
@@ -829,17 +966,18 @@ static void put(rws_writer* w, const void* data, size_t n, unsigned width)
 
 void rws_put_payload(rws_writer* w, const void* data, size_t n, unsigned width)
 {
-  if (writer_borrows(w, n)) {
-    borrow(w, data, n);
+  /* with blocks, what is borrowed is decided block by block */
+  if (!w->blocks && writer_borrows(w, n)) {
+    borrow(w, w->size, data, n);
     return;
   }
 
-  put(w, data, n, width);
+  put(w, data, n, width, true);
 }
 
 void rws_put_bytes(rws_writer* w, const void* data, size_t n)
 {
-  put(w, data, n, 1);
+  put(w, data, n, 1, false);
 }
 
 void rws_writer_commit_file(rws_writer* w)
@@ -876,7 +1014,7 @@ SEXP rws_writer_commit_memory(rws_writer* w)
   SEXP bytes = Rf_allocVector(RAWSXP, (R_xlen_t) (size + w->borrowed_size));
   uint8_t* out = RAW(bytes);
 
-  /* the buffer, with each borrowed payload where it belongs */
+  /* what the writer holds, with all that it borrowed where it belongs */
   size_t done = 0;
   for (size_t i = 0; i < w->n_borrowed; i++) {
     const rws_borrowed* borrowed = &w->borrowed[i];
