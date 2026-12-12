@@ -218,15 +218,20 @@ static void write_character(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
 }
 
 /*
- * A wrapper that is being written as the list inside it. That list can be
- * reached before the wrapper is done, and is then written as sharing the
- * wrapper's data, or as a copy of it once the wrapper is down to its
- * attributes; see write_item().
+ * A wrapper that is being written as the list inside it. That list, or
+ * another wrapper around it, can be reached before this one is done, from
+ * its elements or from its attributes, and is then written as a copy of
+ * this one's data: RWS_COPY_DATA.
+ *
+ * Not as sharing the data. A reader would make what is reached a wrapper
+ * around this one, and an attribute of this one can lead to it, at once or
+ * after an element did: a wrapper around the vector that it is an
+ * attribute of. R makes no such loop, and its .Internal(inspect()) does
+ * not come back from one.
  */
 typedef struct rws_lender {
   SEXP list;
-  uint32_t id;   /* of the wrapper */
-  bool complete; /* all the elements are written */
+  uint32_t id; /* of the wrapper */
   struct rws_lender* next;
 } rws_lender;
 
@@ -247,7 +252,7 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
   if (tag & RWS_FLAG_SHARED)
     register_object(w, x);
 
-  rws_lender lender = { elements, w->n_objects - 1, false, w->lenders };
+  rws_lender lender = { elements, w->n_objects - 1, w->lenders };
   bool lends = elements != x && (tag & RWS_FLAG_SHARED);
   if (lends)
     w->lenders = &lender;
@@ -277,7 +282,6 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
     looked_up = write_item(w, items[i], false);
   }
 
-  lender.complete = true;
   if (tag & RWS_FLAG_ATTR)
     write_attributes(w, x);
 
@@ -1077,13 +1081,13 @@ static bool write_item(rws_writer* w, SEXP x, bool force_shared)
     same_data = rws_table_get(&w->data_written, x, &data_id);
   }
 
-  /* The elements of a list can lead to it, or to another wrapper around
-     it, while a wrapper around it is being written. */
+  /* a list, or a wrapper around it, that is reached while another
+     wrapper around it is being written; see rws_lender */
   if (!same_data && w->lenders != NULL && kind == RWS_LIST && (shares_data || shared)) {
     const rws_lender* lender = find_lender(w, shares_data ? wrapped : x);
     if (lender != NULL) {
       same_data = true;
-      copy_data = lender->complete;
+      copy_data = true;
       data_id = lender->id;
     }
   }

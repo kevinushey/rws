@@ -308,6 +308,36 @@ test_that("a list that an attribute of its wrapper leads to shares its elements"
   expect_lt(length(bytes), 2 * 100 * 80)
 })
 
+test_that("a list reached from an element and an attribute of its wrapper makes no loop", {
+  e <- new.env(parent = emptyenv())
+  l <- lapply(1:100, function(i) if (i == 50L) e else runif(10))
+  e$l <- l
+  w <- l
+  attr(w, "original") <- l
+  rm(l)
+  skip_if_not(is_altrep(w) && same_object(altrep_data1(w), e$l))
+
+  bytes <- rws_serialize(w)
+  out <- rws_unserialize(bytes)
+  inner <- attr(out, "original")
+
+  # The element leads to the list first, and the attribute to the same
+  # list. As a wrapper around what was read, it would be a wrapper around
+  # the list that it is an attribute of.
+  looped <- is_altrep(inner) && same_object(altrep_data1(inner), out)
+  expect_false(looped)
+  if (!looped)
+    expect_lt(length(utils::capture.output(.Internal(inspect(out)))), 50)
+
+  expect_true(same_object(out[[50]]$l, inner))
+  for (i in 1:100)
+    expect_true(same_object(inner[[i]], out[[i]]))
+  expect_null(attributes(inner))
+  expect_identical(inner[-50], e$l[-50])
+  expect_identical(unclass(out)[c(1:49, 51:100)], e$l[-50])
+  expect_lt(length(bytes), 2 * 99 * 80)
+})
+
 test_that("two wrappers around a list, one inside the other, share their elements", {
   e <- new.env(parent = emptyenv())
   l <- lapply(1:100, function(i) if (i == 50L) e else runif(10))
@@ -322,6 +352,10 @@ test_that("two wrappers around a list, one inside the other, share their element
   bytes <- rws_serialize(w1)
   out <- rws_unserialize(bytes)
   inner <- out[[50]]$w2
+
+  # a list of its own, as is the list itself when it is reached there: an
+  # attribute of the first wrapper could lead to it yet
+  expect_false(is_altrep(inner) && same_object(altrep_data1(inner), out))
   for (i in c(1:49, 51:100))
     expect_true(same_object(inner[[i]], out[[i]]))
   expect_identical(attributes(out), list(note = "a"))

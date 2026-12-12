@@ -68,11 +68,12 @@
  * RWS_SAME_DATA is a vector with the contents of the object with the given
  * id, sharing its data, and attributes of its own: what was a vector and a
  * wrapper around it, in whichever order they were written; see
- * write_item(). The object may be a list whose elements are still being
- * read, which the vector then has once they are. RWS_COPY_DATA is the same
- * with data of its own, for a vector that an attribute of that object
- * leads to: sharing the data would make it a wrapper around the object
- * that it is an attribute of.
+ * write_item(). RWS_COPY_DATA is the same with data of its own: a list
+ * that was reached while a wrapper around it was being written, as that
+ * object. With its data shared it would be a wrapper around the object,
+ * which an attribute of the object can lead to. For either of the two, the
+ * object may be a list whose elements are still being read, which the
+ * vector then has once they are.
  *
  * Strings have their own id space; see write_string().
  */

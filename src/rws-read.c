@@ -396,32 +396,35 @@ static bool is_being_read(const rws_reader* r, SEXP x, int kept)
 }
 
 /*
- * A vector with the contents of 'data', sharing its data where R is
- * willing; see rws_wrap(). 'data' must be held by something, and 'kept' is
- * 1 if that is the caller's keep() of it, which is then its last.
+ * A vector can be made from a list whose elements are still being read. A
+ * wrapper around the list has them as they come. A copy has the ones read
+ * so far, and is what RWS_COPY_DATA asks for, and what there is in place
+ * of a wrapper where R has no wrappers for lists. The list and the copy
+ * are then put in 'copies', one after the other, and the copy is given the
+ * elements when the list has them all; see complete_copies().
  *
- * 'data' can be a list whose elements are still being read. A wrapper
- * around it has them as they come. Where R has no wrappers for lists the
- * vector is a copy, of the elements read so far: the list and the copy are
- * put in 'copies', one after the other, and the copy is given the elements
- * when the list has them all. A copy of such a copy waits for the same
- * list.
+ * This is the list that a copy of 'data' has to wait for, or NULL: 'data'
+ * if it is being read, or the list that 'data' is waiting for itself.
+ * 'kept' is 1 if the caller keeps 'data', as the last of what is kept.
  */
-static SEXP share_data(rws_reader* r, SEXP data, int kept)
+static SEXP unfinished_list(const rws_reader* r, SEXP data, int kept)
 {
-  SEXP x = rws_wrap(data);
-  if (TYPEOF(data) != VECSXP || ALTREP(x))
-    return x;
+  if (TYPEOF(data) != VECSXP)
+    return NULL;
+  if (is_being_read(r, data, kept))
+    return data;
 
-  SEXP list = is_being_read(r, data, kept) ? data : NULL;
-  for (R_xlen_t i = 0; list == NULL && i < r->n_copies; i += 2) {
+  for (R_xlen_t i = 0; i < r->n_copies; i += 2) {
     if (VECTOR_ELT(r->copies, i + 1) == data)
-      list = VECTOR_ELT(r->copies, i);
+      return VECTOR_ELT(r->copies, i);
   }
-  if (list == NULL)
-    return x;
 
-  PROTECT(x);
+  return NULL;
+}
+
+/* Note that 'copy' waits for the elements of 'list'. Both must be protected or kept. */
+static void wait_for_list(rws_reader* r, SEXP list, SEXP copy)
+{
   R_xlen_t capacity = r->copies != NULL ? XLENGTH(r->copies) : 0;
   if (r->n_copies == capacity) {
     SEXP copies = PROTECT(Rf_allocVector(VECSXP, capacity > 0 ? capacity * 2 : 8));
@@ -438,13 +441,28 @@ static SEXP share_data(rws_reader* r, SEXP data, int kept)
   }
 
   SET_VECTOR_ELT(r->copies, r->n_copies++, list);
-  SET_VECTOR_ELT(r->copies, r->n_copies++, x);
-  UNPROTECT(1);
+  SET_VECTOR_ELT(r->copies, r->n_copies++, copy);
+}
+
+/*
+ * A vector with the contents of 'data', sharing its data where R is
+ * willing; see rws_wrap(). 'data' and 'kept' are as for unfinished_list().
+ */
+static SEXP share_data(rws_reader* r, SEXP data, int kept)
+{
+  SEXP x = rws_wrap(data);
+
+  SEXP list = ALTREP(x) ? NULL : unfinished_list(r, data, kept);
+  if (list != NULL) {
+    PROTECT(x);
+    wait_for_list(r, list, x);
+    UNPROTECT(1);
+  }
 
   return x;
 }
 
-/* Give the copies that wait for 'list' its elements; see share_data(). */
+/* Give the copies that wait for 'list' its elements; see unfinished_list(). */
 static RWS_NOINLINE void complete_copies(rws_reader* r, SEXP list)
 {
   R_xlen_t n = XLENGTH(list);
@@ -1015,6 +1033,10 @@ static RWS_NOINLINE SEXP read_same_data(rws_reader* r, uint8_t tag, bool copy)
     /* what the object has of attributes by now is not the vector's */
     x = PROTECT(Rf_shallow_duplicate(data));
     rws_clear_attributes(x);
+
+    SEXP list = unfinished_list(r, data, 0);
+    if (list != NULL)
+      wait_for_list(r, list, x);
     UNPROTECT(1);
   } else {
     /* the table of objects holds 'data' */
