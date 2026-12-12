@@ -230,6 +230,55 @@ static void consider(encoding* best, const encoding* candidate, size_t n, const 
     *best = *candidate;
 }
 
+/* One block in this many is tried every way, however the others did. */
+#define RWS_TRIAL_INTERVAL 8
+
+/* The most planes that a block has, which is the bytes of a double. */
+#define RWS_MAX_PLANES 8
+
+/*
+ * The planes that did not compress in the last block of a payload that had
+ * every one of its planes compressed. Zstandard finds out that a plane is
+ * noise by looking through all of it, and then leaves it as it was, in a
+ * frame that holds the bytes as they are. The same plane of the next block
+ * is mostly noise again, and finding that out again is most of the time
+ * that such a block takes.
+ */
+typedef struct plane_trial {
+  const uint8_t* data; /* the block, which is where it was */
+  unsigned raw;        /* a bit for each plane that did not compress */
+} plane_trial;
+
+/* a trial is for full blocks, whose planes are of 4 or 8 to a block; see
+   write_block() */
+typedef char rws_plane_fits_a_raw_frame[
+  RWS_BLOCK_SIZE / 8 >= RWS_ZSTD_RAW_FRAME_MIN_SIZE && RWS_BLOCK_SIZE / 4 <= RWS_ZSTD_RAW_FRAME_MAX_SIZE ? 1 : -1
+];
+
+/*
+ * The planes of a block that are written as they are without a look at
+ * them, a bit for each: those that have, on either side, a plane that did
+ * not compress in the trial, and that did not compress there themselves.
+ * None, if the trial is not one of the RWS_TRIAL_INTERVAL - 1 blocks ahead
+ * of this one.
+ *
+ * The planes that do not compress are next to each other: the low bytes of
+ * doubles with nothing to find in them, or the ones in the middle where
+ * the lowest are all zero. What changes from block to block is where they
+ * start and end. So the first and the last of them are still compressed,
+ * and say whether the ones between them are still noise.
+ */
+static unsigned planes_between(const plane_trial* trial, const uint8_t* data)
+{
+  if (trial == NULL || trial->raw == 0)
+    return 0;
+
+  if ((size_t) (data - trial->data) >= RWS_TRIAL_INTERVAL * RWS_BLOCK_SIZE)
+    return 0;
+
+  return trial->raw & trial->raw << 1 & trial->raw >> 1;
+}
+
 /*
  * Compress 'n' bytes that are 'planes' parts of equal size into 'dest', and
  * return the size, or zero if that cannot be done. 'dest' and 'spare' each
@@ -247,6 +296,20 @@ static void consider(encoding* best, const encoding* candidate, size_t n, const 
  * have something in common. Where the frames come to very little, the
  * planes are compressed as one frame as well, which is quick for data of
  * that kind, and the smaller of the two is kept.
+ *
+ * 'data' is the block that the bytes were shuffled from, and 'trial' what
+ * the full blocks of its payload hand on to each other about their planes,
+ * or NULL for any other block. A plane that planes_between() names is
+ * written as the frame that Zstandard would make of it if it is still
+ * noise, and is not compressed. Whether it is still noise is taken from
+ * the planes on either side of it, which are compressed first. If one of
+ * those has come to compress, the block is not like the block of the
+ * trial, and every plane of it is compressed. Such a block is the trial
+ * for those after it, as is any other that had every plane compressed.
+ *
+ * So a plane is written larger than it need be where it has come to
+ * compress while the first and the last of the planes that did not are
+ * still noise, until the next block that has every plane compressed.
  */
 static size_t compress_planes(
   rws_writer* w,
@@ -255,14 +318,68 @@ static size_t compress_planes(
   unsigned planes,
   uint8_t* dest,
   uint8_t* spare,
-  size_t bound
+  size_t bound,
+  const uint8_t* data,
+  plane_trial* trial
 ) {
-  if (planes == 1 || n / planes < RWS_PLANE_MIN_SIZE)
+  size_t plane = n / planes;
+  if (planes == 1 || plane < RWS_PLANE_MIN_SIZE)
     return rws_zstd_compress(w->encoder, source, n, dest, bound);
 
+  unsigned between = planes_between(trial, data);
+  unsigned around = (between << 1 | between >> 1) & ~between;
+
+  /* The planes around go into 'spare', one frame after another, and are
+     copied from there when their turn comes: where they go is not known
+     until the planes ahead of them have been written. */
+  size_t frames[RWS_MAX_PLANES] = { 0 };
+  size_t held = 0;
+  for (unsigned k = 0; k < planes; k++) {
+    if ((around & 1u << k) == 0)
+      continue;
+
+    frames[k] = rws_zstd_compress(w->encoder, source + k * plane, plane, spare + held, bound - held);
+    if (frames[k] == 0)
+      return 0;
+
+    if (frames[k] < plane)
+      between = 0;
+    held += frames[k];
+  }
+
   /* frames that do not fit are larger than the block, and so of no use */
-  size_t size = rws_zstd_compress_planes(w->encoder, source, n, planes, dest, bound);
-  if (size == 0 || size >= planes * RWS_PLANE_MIN_SIZE)
+  size_t size = 0;
+  size_t taken = 0;
+  unsigned raw = 0;
+  for (unsigned k = 0; k < planes; k++) {
+    const uint8_t* from = source + k * plane;
+    uint8_t* to = dest + size;
+
+    size_t frame;
+    if (between & 1u << k) {
+      frame = rws_zstd_raw_frame(from, plane, to, bound - size);
+    } else if (around & 1u << k) {
+      frame = frames[k] <= bound - size ? frames[k] : 0;
+      memcpy(to, spare + taken, frame);
+      taken += frames[k];
+    } else {
+      frame = rws_zstd_compress(w->encoder, from, plane, to, bound - size);
+    }
+
+    if (frame == 0)
+      return 0;
+
+    if (frame >= plane)
+      raw |= 1u << k;
+    size += frame;
+  }
+
+  if (trial != NULL && between == 0) {
+    trial->data = data;
+    trial->raw = raw;
+  }
+
+  if (size >= planes * RWS_PLANE_MIN_SIZE)
     return size;
 
   size_t whole = rws_zstd_compress(w->encoder, source, n, spare, bound);
@@ -308,10 +425,8 @@ typedef struct block_trial {
   size_t size;         /* of the block as it was written, header and all */
   size_t probe;        /* zero until a block needs it; see probe_block() */
   unsigned age;        /* the blocks since, none of them tried every way */
+  plane_trial planes;  /* kept from one trial to the next; see compress_planes() */
 } block_trial;
-
-/* One block in this many is tried every way, however the others did. */
-#define RWS_TRIAL_INTERVAL 8
 
 /* A block is like the block of a trial while what is measured of it is
    within a quarter of the same for that block: the most that may be, for
@@ -404,9 +519,9 @@ static bool packed_like_trial(const block_trial* trial, const encoding* found, s
  * does not, what is found is the block as it is.
  *
  * 'packing' is the plan for packing the block, which the writer still
- * holds the rest of, or NULL if the block cannot be packed. What is found
- * is the block itself or in the writer's work area, where it stays until
- * the next block is looked at.
+ * holds the rest of, or NULL if the block cannot be packed. 'planes' is
+ * for compress_planes(). What is found is the block itself or in the
+ * writer's work area, where it stays until the next block is looked at.
  */
 static encoding encode_block(
   rws_writer* w,
@@ -414,7 +529,8 @@ static encoding encode_block(
   size_t n,
   unsigned width,
   block_trial* follow,
-  const rws_packing* packing
+  const rws_packing* packing,
+  plane_trial* planes
 ) {
   /* Each candidate has room for the header in front of it, so that the
      two leave in one write. */
@@ -442,7 +558,9 @@ static encoding encode_block(
       filter_width(shuffled.filter),
       compressed,
       recompressed,
-      bound
+      bound,
+      data,
+      planes
     );
     if (shuffled.size != 0)
       consider(&best, &shuffled, n, NULL);
@@ -535,12 +653,13 @@ static void write_block(rws_writer* w, const uint8_t* data, size_t n, unsigned w
   if (trial != NULL && trial->packed && trial->age + 1 < RWS_TRIAL_INTERVAL)
     follow = trial;
 
-  encoding best = encode_block(w, data, n, width, follow, plan);
+  plane_trial* planes = trial != NULL ? &trial->planes : NULL;
+  encoding best = encode_block(w, data, n, width, follow, plan, planes);
   size_t length = encode_block_header(header, n, &best, plan);
 
   if (follow != NULL && !packed_like_trial(follow, &best, length + best.size)) {
     follow = NULL;
-    best = encode_block(w, data, n, width, follow, plan);
+    best = encode_block(w, data, n, width, follow, plan, planes);
     length = encode_block_header(header, n, &best, plan);
   }
 
