@@ -61,6 +61,22 @@ compression_ratio <- function(x) {
   length(rws_serialize(x, compress = TRUE)) / length(rws_serialize(x))
 }
 
+# The number of Zstandard frames that 'x' is compressed into. Each starts
+# with the same four bytes, which the objects of the tests that count do
+# not produce anywhere else.
+zstd_frames <- function(x) {
+  bytes <- rws_serialize(x, compress = TRUE)
+  magic <- as.raw(c(0x28, 0xb5, 0x2f, 0xfd))
+  starts <- seq_len(length(bytes) - 3L)
+
+  sum(
+    bytes[starts] == magic[[1]] &
+      bytes[starts + 1L] == magic[[2]] &
+      bytes[starts + 2L] == magic[[3]] &
+      bytes[starts + 3L] == magic[[4]]
+  )
+}
+
 # The header of a serialized object: 14 bytes, and the name of the native
 # encoding with a byte for its length if the flag byte says it is there.
 file_header <- function(bytes) {
@@ -105,4 +121,13 @@ set_latin1_locale <- function() {
 # Bytes that no compressor can make smaller.
 random_raw <- function(n) {
   as.raw(sample.int(256L, n, replace = TRUE) - 1L)
+}
+
+# What the library's shuffle makes of 'bytes' as elements of 'width' bytes,
+# or what its unshuffle does. The bytes are read 'source_offset' bytes into
+# one vector and written 'dest_offset' bytes into another, which is what
+# comes back: the bytes before and after them are 0xa5 if nothing but the
+# result was written.
+shuffle_bytes <- function(bytes, width, unshuffle = FALSE, source_offset = 0L, dest_offset = 0L) {
+  .Call(rws:::r_rws_shuffle, c(raw(source_offset), bytes), source_offset, dest_offset, width, unshuffle)
 }
