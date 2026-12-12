@@ -255,7 +255,10 @@ varint_at <- function(bytes, at) {
 
 # The blocks of what was written with 'compress = TRUE', one to a row: the
 # size that each decodes to, how it was written, and what that came to
-# with its header. See the layout of a block in src/rws-internal.h.
+# with its header. A block that was packed also has how: the bits of an
+# element, the number of its special elements, the power of ten that its
+# elements are divided by, and its base. See the layout of a block in
+# src/rws-internal.h.
 written_blocks <- function(bytes) {
   filters <- c("none", "shuffle", "shuffle", "pack", "pack")
   widths <- c(1, 4, 8, 4, 8)
@@ -276,18 +279,29 @@ written_blocks <- function(bytes) {
     filter <- method %/% 16L + 1L
 
     data <- size
+    bits <- special <- exponent <- base <- NA_real_
     if (filters[[filter]] == "pack") {
       packing <- as.integer(bytes[[at]])
       at <- at + 1L
-      data <- ceiling(size / widths[[filter]] * (packing %% 64L) / 8)
+      bits <- as.numeric(packing %% 64L)
+      special <- as.numeric(packing %/% 64L)
+      data <- ceiling(size / widths[[filter]] * bits / 8)
 
       # doubles have a power of ten ahead of the base, and their special
       # elements after it
-      if (widths[[filter]] == 8)
+      exponent <- 0
+      if (widths[[filter]] == 8) {
+        exponent <- as.numeric(bytes[[at]])
         at <- at + 1L
-      at <- varint_at(bytes, at)[[2]]
+      }
+
+      # the sign of a base is in its lowest bit
+      base <- varint_at(bytes, at)
+      at <- base[[2]]
+      base <- if (base[[1]] %% 2 == 0) base[[1]] / 2 else -(base[[1]] + 1) / 2
+
       if (widths[[filter]] == 8)
-        at <- at + 8L * (packing %/% 64L)
+        at <- at + 8L * as.integer(special)
     }
 
     if (codec != 0L) {
@@ -302,11 +316,38 @@ written_blocks <- function(bytes) {
       filter = filters[[filter]],
       compressed = codec != 0L,
       written = at - start,
+      bits = bits,
+      special = special,
+      exponent = exponent,
+      base = base,
       stringsAsFactors = FALSE
     )
   }
 
   do.call(rbind, blocks)
+}
+
+# How each block of 'x' that was packed was: see written_blocks().
+packings <- function(x) {
+  blocks <- written_blocks(rws_serialize(x, compress = TRUE))
+  blocks <- blocks[blocks$filter == "pack", c("bits", "special", "exponent", "base")]
+
+  rownames(blocks) <- NULL
+  blocks
+}
+
+# How the doubles of one block are packed if 'regular' are those that are
+# whole numbers over ten to the power of 'exponent', and 'special' is the
+# number of different elements among the rest.
+packing_of <- function(regular, exponent, special) {
+  wholes <- round(regular * 10^exponent)
+  highest <- max(wholes) - min(wholes) + special
+
+  bits <- 0
+  while (highest >= 2^bits)
+    bits <- bits + 1
+
+  data.frame(bits = bits, special = as.numeric(special), exponent = as.numeric(exponent), base = min(wholes))
 }
 
 # The number of elements of the type of 'x' that fill a block.
