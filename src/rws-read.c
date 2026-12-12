@@ -584,6 +584,11 @@ static RWS_NOINLINE SEXP read_pairlist(rws_reader* r, uint8_t tag)
     uint8_t flags = rws_get_u8(r);
     set_s4(cell, (flags & RWS_CELL_S4) != 0);
 
+    /* a new cell has none of these marks */
+    int matched = (flags >> RWS_CELL_MATCHED_SHIFT) & RWS_CELL_MATCHED_MASK;
+    if (matched != 0)
+      rws_set_cell_matched(cell, matched);
+
     /* after its S4 bit, as in begin(), and ahead of anything in the list
        that could refer back to it */
     if (cell == x && (tag & RWS_FLAG_SHARED))

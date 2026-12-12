@@ -176,6 +176,14 @@ enum {
 #define RWS_CELL_S4 0x04
 
 /*
+ * Two more bits of a cell's flag byte hold what rws_cell_matched() returns.
+ * They were unused, and zero, in what was written before these were kept,
+ * and a reader from then passes over them.
+ */
+#define RWS_CELL_MATCHED_SHIFT 3
+#define RWS_CELL_MATCHED_MASK 0x03
+
+/*
  * The low bits of a binding's flag byte hold its rws_binding_type. Two
  * more hold what rws_binding_missing() returns. A forced binding with
  * RWS_BINDING_PROMISE_ENV is followed, after its value, by the environment

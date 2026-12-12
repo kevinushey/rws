@@ -53,6 +53,30 @@ test_that("pairlist tags that are not symbols round-trip", {
   }
 })
 
+test_that("the marks that R's argument matching leaves on a call are kept", {
+  # on.exit() matches its arguments where they are, in the call, and leaves
+  # a mark on each: 1 on one matched by position, 2 on one matched by name.
+  # R's serialization writes them.
+  calls <- list(quote(on.exit(NULL)), quote(on.exit(expr = NULL, add = TRUE)))
+  unmarked <- serialize(calls, NULL)
+
+  evaluate <- function(call) eval(call)
+  for (call in calls)
+    evaluate(call)
+
+  expect_false(identical(serialize(calls, NULL), unmarked))
+  expect_kept(calls)
+
+  # in the body of a function, which is where a session has them
+  cleanup <- function(path) {
+    on.exit(unlink(path))
+    invisible(path)
+  }
+  environment(cleanup) <- globalenv()
+  cleanup(tempfile())
+  expect_kept(cleanup)
+})
+
 test_that("closures nested through many environments can be read back", {
   # R's protection stack has room for 50000 entries, and a reader that
   # used several of them for each level could not read what was written
