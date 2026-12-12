@@ -251,6 +251,24 @@ test_that("copies of a closure share their formals and body", {
   expect_identical(out[[4]](1), 2)
 })
 
+test_that("closures made from one template share its body", {
+  template <- global_fn(function(x) {
+    x + 1
+  })
+
+  # No variable is bound to the body these share, and bindings are all that
+  # R 3.6 goes by when asked whether an object is shared.
+  fns <- lapply(1:2, function(i) {
+    fn <- template
+    environment(fn) <- new.env(parent = globalenv())
+    fn
+  })
+
+  out <- roundtrip(fns)
+  expect_true(same_object(body(out[[1]]), body(out[[2]])))
+  expect_identical(out[[2]](1), 2)
+})
+
 test_that("objects with identity are read once", {
   e <- new.env(parent = emptyenv())
   ptr <- .Call(rws:::r_rws_new_extptr, "tag", NULL)
@@ -275,4 +293,39 @@ test_that("objects are not left looking shared", {
   expect_false(.Call(rws:::r_rws_maybe_shared, out[[1]]()))
   expect_false(.Call(rws:::r_rws_maybe_shared, out[[500]]()))
   expect_identical(out[[500]](), c(500L, 500L))
+})
+
+test_that("sharing is read back from what other versions of R write", {
+  # list(c(9, 9), v, v), where v is c(1, 2, 3), as two writers put it. From
+  # R 4.0 on the first vector has one owner and is not a shared item, so 'v'
+  # is object 1. R 3.6 cannot tell, makes it one, and 'v' is object 2.
+  header <- c(
+    as.raw(c(0x89, 0x52, 0x57, 0x53, 0x0d, 0x0a, 0x1a, 0x0a)), # magic
+    as.raw(c(0x4f, 0x01, 0x00, 0x00, 0x00)),                   # an object, format 1
+    as.raw(c(0x02, 0x05)), charToRaw("UTF-8"),                 # strings are in UTF-8
+    as.raw(c(0x91, 0x03))                                      # shared list of 3
+  )
+  first <- writeBin(c(9, 9), raw(), endian = "little")
+  v <- c(
+    as.raw(c(0x8d, 0x03)),                                     # shared reals, 3
+    writeBin(c(1, 2, 3), raw(), endian = "little")
+  )
+  end <- as.raw(0x1f)
+
+  # each: the first vector's tag and length, then a reference to 'v'
+  streams <- list(
+    c(header, as.raw(c(0x0d, 0x02)), first, v, as.raw(c(0x01, 0x01)), end),
+    c(header, as.raw(c(0x8d, 0x02)), first, v, as.raw(c(0x01, 0x02)), end)
+  )
+
+  for (bytes in streams) {
+    out <- rws_unserialize(bytes)
+    expect_true(same_object(out[[2]], out[[3]]))
+
+    # changed before anything looks at the elements, because looking is
+    # enough for R 3.6 to treat a value as shared from then on
+    out <- rws_unserialize(bytes)
+    out[[2]][1] <- 0
+    expect_identical(out, list(c(9, 9), c(0, 2, 3), c(1, 2, 3)))
+  }
 })

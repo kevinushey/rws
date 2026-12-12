@@ -213,12 +213,22 @@ two fifths larger.
 
 ## Compatibility
 
-R 4.2 or later. Entry points that are stable across R 4.2 to 4.6 are called
+R 3.6 or later. Entry points that are stable across R 3.6 to 4.6 are called
 directly. The few that are not live in `src/rws-compat.h`: R 4.5 and 4.6 get
 the documented replacements for the accessors that older versions rely on
-and newer versions no longer declare. The file format does not depend on
+and newer versions no longer declare, and versions before R 4.2 get
+stand-ins for the entry points they lack. The file format does not depend on
 the version of R, so a file written under one version can be read under
 another.
+
+Before R 4.0 there are no reference counts to show that an object has a
+single owner, so every object is looked up among those already written.
+Sharing is preserved all the same, but saving many small objects is slower
+than it is under later versions. One thing is not shared there: R 3.6
+passes a promise on through `...` as it is, where later versions wrap it in
+a new one, and the frame it is bound in then writes it again, as R's
+serialization does. After loading it is evaluated once for that frame and
+once for the `...` list.
 
 Doubles that were packed as whole numbers divided by a power of ten are
 read back by dividing again, which gives the same number only where the
@@ -238,6 +248,10 @@ points that R exports but does not document are used: `LEVELS`,
 (and one place in `src/rws-read.c` for the last), so that a version of R
 that takes one away fails there, when the package is built or loaded.
 `R CMD check` reports them as non-API calls.
+
+Under R 3.6, `SYMVALUE` is used as well, for the function of an active
+binding in the base environment, which nothing in that version's API gives
+without calling it.
 
 
 ## Limitations
@@ -283,11 +297,16 @@ compressed file, the stream and the end marker are cut into blocks of at
 most 256 KiB, each of which says how it was packed and compressed, if it
 was. Each item starts with a tag byte holding its kind and three flags (has
 attributes, is S4, is shared). A shared item takes the next object id, and
-later occurrences are references to that id; only objects that R's reference
-counts show to be reachable more than once take an id, and the elements of
-a list that is one of those, which a wrapper around the list can lead to a
-second time. Other data costs neither a table entry nor an id. Strings have
-their own id space. `src/rws-internal.h` has the details.
+later occurrences are references to that id. A few fixed objects, such as
+`NULL` and the global environment, are a bare tag and never shared items.
+Objects with identity, such as symbols and other environments, always are.
+The rest are shared items only if they may be reachable more than once.
+Under R 4.0 and later those are the objects that R's reference counts show
+to be, and the elements of a list that is one of them, which a wrapper
+around the list can lead to a second time; other data costs neither a table
+entry nor an id. Earlier versions keep no such counts, so there all of
+them are shared items. Strings have their own id space.
+`src/rws-internal.h` has the details.
 
 
 ## Development

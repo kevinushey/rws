@@ -31,7 +31,7 @@ static SEXP evaluate(const char* code, SEXP env)
 
 static SEXP new_workspace(void)
 {
-  return R_NewEnv(R_GlobalEnv, TRUE, 29);
+  return evaluate("new.env(parent = globalenv())", R_BaseEnv);
 }
 
 /* Save 'saved', load it into a new environment, and compare the two. */
@@ -67,7 +67,8 @@ static int round_trip_fails(SEXP saved, const rws_options* options)
 
 int main(void)
 {
-  char* args[] = { "rws-embed", "--vanilla", "--quiet", "--no-echo" };
+  /* "-s" rather than "--no-echo", which R 3.6 does not know */
+  char* args[] = { "rws-embed", "--vanilla", "--quiet", "-s" };
   Rf_initEmbeddedR(sizeof(args) / sizeof(args[0]), args);
 
   SEXP saved = PROTECT(new_workspace());

@@ -79,7 +79,10 @@ static SEXP read_ref(rws_reader* r)
   if (id >= (uint64_t) r->n_objects)
     rws_corrupt("reference to an unknown object");
 
-  return VECTOR_ELT(r->objects, (R_xlen_t) id);
+  SEXP x = VECTOR_ELT(r->objects, (R_xlen_t) id);
+  rws_mark_shared(x);
+
+  return x;
 }
 
 /* Whether a child already defined the object being read; see write_postorder_marker(). */
@@ -619,7 +622,7 @@ static SEXP read_bindings(rws_reader* r, SEXP env, R_xlen_t n, const hash_layout
       scratch = NULL;
     }
     if (scratch == NULL && !is_direct) {
-      scratch = R_NewEnv(R_EmptyEnv, TRUE, (int) layout->size);
+      scratch = rws_new_env(R_EmptyEnv, true, (int) layout->size);
       keep(r, scratch);
       count = 0;
     }
@@ -627,7 +630,7 @@ static SEXP read_bindings(rws_reader* r, SEXP env, R_xlen_t n, const hash_layout
     SEXP target = env;
     if (scratch != NULL) {
       /* a name moved over twice would be bound twice */
-      if (R_existsVarInFrame(env, sym))
+      if (rws_has_binding(sym, env))
         rws_corrupt("duplicate binding");
 
       target = scratch;
@@ -683,8 +686,8 @@ static SEXP read_bindings(rws_reader* r, SEXP env, R_xlen_t n, const hash_layout
         rws_corrupt("active binding is not a function");
 
       /* R refuses to turn an ordinary binding into an active one */
-      if (R_existsVarInFrame(target, sym) && !R_BindingIsActive(sym, target))
-        R_removeVarFromFrame(sym, target);
+      if (rws_has_binding(sym, target) && !R_BindingIsActive(sym, target))
+        rws_remove_binding(sym, target);
 
       R_MakeActiveBinding(sym, fun, target);
       UNPROTECT(1);
@@ -761,7 +764,7 @@ static RWS_NOINLINE SEXP read_env(rws_reader* r, uint8_t tag)
     fitted = true;
   }
 
-  x = R_NewEnv(parent, layout.size > 0, (int) layout.size);
+  x = rws_new_env(parent, layout.size > 0, (int) layout.size);
   keep(r, x);
   begin(r, x, tag | RWS_FLAG_SHARED);
 

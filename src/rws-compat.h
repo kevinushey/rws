@@ -2,7 +2,7 @@
 #define RWS_COMPAT_H
 
 /*
- * One interface over the parts of R that changed between R 4.2 and R 4.6,
+ * One interface over the parts of R that changed between R 3.6 and R 4.6,
  * and over the parts that are not in its API at all.
  *
  * Entry points that are stable across that whole range are called directly
@@ -21,6 +21,15 @@
 
 #include <Rinternals.h>
 #include <Rversion.h>
+
+/* reference counts, R_ActiveBindingFunction, R_removeVarFromFrame */
+#define RWS_HAVE_R_4_0 (R_VERSION >= R_Version(4, 0, 0))
+
+/* R_NewEnv */
+#define RWS_HAVE_R_4_1 (R_VERSION >= R_Version(4, 1, 0))
+
+/* R_existsVarInFrame */
+#define RWS_HAVE_R_4_2 (R_VERSION >= R_Version(4, 2, 0))
 
 /* R_ParentEnv, R_ClosureFormals and friends, R_mkClosure, ANY_ATTRIB, CLEAR_ATTRIB */
 #define RWS_HAVE_R_4_5 (R_VERSION >= R_Version(4, 5, 0))
@@ -54,7 +63,7 @@ typedef SEXP (*rws_attribute_fn)(SEXP name, SEXP value, void* data);
 /* ---- R internals ---- */
 
 /*
- * None of these is in R's API. All are exported by R 4.2 to 4.6, and the
+ * None of these is in R's API. All are exported by R 3.6 to 4.6, and the
  * headers of some of those versions declare some of them; the declarations
  * here are the same as R's own.
  */
@@ -196,6 +205,57 @@ static inline void rws_env_hash_move(SEXP from, SEXP to)
 
 /* ---- R's API, by version ---- */
 
+/*
+ * Whether 'x' may be reachable along more than one path. Before R 4.0 there
+ * are no reference counts to tell: NAMED follows bindings to variables only,
+ * so a body that two closures share can look like it has a single owner.
+ */
+static inline bool rws_maybe_shared(SEXP x)
+{
+#if RWS_HAVE_R_4_0
+  return MAYBE_SHARED(x) != 0;
+#else
+  (void) x;
+  return true;
+#endif
+}
+
+/*
+ * Record that 'x' has gained a reference. R 4.0 and later count references
+ * themselves. Before that, whoever shares an object has to say so, or R
+ * modifies it in place under its other owners.
+ */
+static inline void rws_mark_shared(SEXP x)
+{
+#if RWS_HAVE_R_4_0
+  (void) x;
+#else
+  MARK_NOT_MUTABLE(x);
+#endif
+}
+
+/* A new environment, whose hash table if it has one is of 'size' chains. */
+static inline SEXP rws_new_env(SEXP parent, bool hash, int size)
+{
+#if RWS_HAVE_R_4_1
+  return R_NewEnv(parent, hash ? TRUE : FALSE, size);
+#else
+  SEXP call = PROTECT(
+    Rf_lang4(
+      Rf_install("new.env"),
+      Rf_ScalarLogical(hash ? TRUE : FALSE),
+      parent,
+      Rf_ScalarInteger(size)
+    )
+  );
+
+  SEXP env = Rf_eval(call, R_BaseEnv);
+  UNPROTECT(1);
+
+  return env;
+#endif
+}
+
 static inline SEXP rws_env_parent(SEXP env)
 {
 #if RWS_HAVE_R_4_5
@@ -327,6 +387,49 @@ static inline SEXP rws_wrap(SEXP x)
   UNPROTECT(1);
 
   return wrapper;
+}
+
+/* Whether 'sym' is bound in the frame of 'env'. */
+static inline bool rws_has_binding(SEXP sym, SEXP env)
+{
+#if RWS_HAVE_R_4_2
+  return R_existsVarInFrame(env, sym) != 0;
+#else
+  /* not Rf_findVarInFrame3(), which calls the function of an active binding
+     even when asked only whether there is one */
+  return R_findVarLocInFrame(env, sym).cell != NULL;
+#endif
+}
+
+static inline void rws_remove_binding(SEXP sym, SEXP env)
+{
+#if RWS_HAVE_R_4_0
+  R_removeVarFromFrame(sym, env);
+#else
+  SEXP name = PROTECT(Rf_ScalarString(PRINTNAME(sym)));
+  SEXP call = PROTECT(Rf_lang3(Rf_install("rm"), name, env));
+  SET_TAG(CDR(call), Rf_install("list"));
+  SET_TAG(CDDR(call), Rf_install("envir"));
+
+  Rf_eval(call, R_BaseEnv);
+  UNPROTECT(2);
+#endif
+}
+
+/* The function of an active binding, which the caller knows 'sym' to have. */
+static inline SEXP rws_active_binding_function(SEXP sym, SEXP env)
+{
+#if RWS_HAVE_R_4_0
+  return R_ActiveBindingFunction(sym, env);
+#else
+  /* Nothing in R 3.6 hands the function over without calling it, so it is
+     taken from where R keeps it, as R_ActiveBindingFunction() does: the
+     symbol for a binding in base, and the binding cell otherwise. */
+  if (env == R_BaseEnv || env == R_BaseNamespace)
+    return SYMVALUE(sym);
+
+  return CAR(R_findVarLocInFrame(env, sym).cell);
+#endif
 }
 
 /*
@@ -461,7 +564,7 @@ static inline void rws_get_binding(SEXP sym, SEXP env, rws_binding* binding)
 #else
   if (R_BindingIsActive(sym, env)) {
     binding->type = RWS_BINDING_ACTIVE;
-    binding->value = R_ActiveBindingFunction(sym, env);
+    binding->value = rws_active_binding_function(sym, env);
     return;
   }
 

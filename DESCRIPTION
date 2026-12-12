@@ -18,7 +18,7 @@ License: MIT + file LICENSE
 Copyright: See the file inst/COPYRIGHTS for the bundled Zstandard library,
     which has its own copyright holders and license.
 Depends:
-    R (>= 4.2.0)
+    R (>= 3.6.0)
 Suggests:
     methods,
     R6,

@@ -208,7 +208,7 @@ static void write_list(rws_writer* w, SEXP x, uint8_t tag)
      Where one of the two is reached from inside the other, both are gone
      through: see write_item(). The elements then have to be found again,
      and their own reference counts do not say that they will be. */
-  bool has_ids = MAYBE_SHARED(x);
+  bool has_ids = rws_maybe_shared(x);
 
   R_xlen_t n = XLENGTH(x);
   rws_put_varint(w, (uint64_t) n);
@@ -724,7 +724,7 @@ static void write_code(rws_writer* w, SEXP code)
 {
   bool compiled = TYPEOF(code) == BCODESXP && w->root_env != NULL && is_named_by_r(w->root_env);
   if (compiled && refers_to_root(w, code)) {
-    write_item(w, R_BytecodeExpr(code), MAYBE_SHARED(code));
+    write_item(w, R_BytecodeExpr(code), rws_maybe_shared(code));
     return;
   }
 
@@ -976,7 +976,7 @@ static void write_item(rws_writer* w, SEXP x, bool force_shared)
 
   /* An object with at most one reference is reachable along one path
      only, so it is written inline, and costs no table entry or id. */
-  bool shared = force_shared || always_shared(kind) || MAYBE_SHARED(x);
+  bool shared = force_shared || always_shared(kind) || rws_maybe_shared(x);
   if (shared) {
     uint32_t id;
     if (rws_table_get(&w->table, x, &id)) {
@@ -992,7 +992,7 @@ static void write_item(rws_writer* w, SEXP x, bool force_shared)
      if it is reached itself. */
   uint32_t data_id;
   bool same_data = false;
-  bool shares_data = wrapped != NULL && MAYBE_SHARED(wrapped);
+  bool shares_data = wrapped != NULL && rws_maybe_shared(wrapped);
   if (shares_data) {
     /* A list has to be all written first, which is when it is put with
        the data that is written. A reader whose R has no wrappers for
