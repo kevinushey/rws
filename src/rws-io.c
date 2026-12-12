@@ -297,11 +297,11 @@ static bool is_constant(const uint8_t* data, size_t n, unsigned width)
 /*
  * What packing came to on the last full block of a payload that was
  * packed, for the blocks after it to be held against if shuffling won
- * there. See loses_like_before().
+ * there. See may_lose_like_before().
  */
 typedef struct pack_loss {
   size_t size;  /* of the packed elements, compressed if that was smaller */
-  size_t probe; /* zero unless shuffling won; see probe_packed() */
+  size_t probe; /* zero unless shuffling won by far; see probe_packed() */
   unsigned age; /* the blocks since, whatever was done with them */
 } pack_loss;
 
@@ -452,42 +452,39 @@ static size_t probe_packed(
   );
 }
 
+/* Whether shuffling beats packing by more than a block that is like
+   another may differ from it, going by what each came to. */
+static bool shuffles_far_smaller(size_t shuffled_size, size_t packed_size)
+{
+  return trial_limit(shuffled_size) <= packed_size;
+}
+
 /*
- * Whether packing a full block would lose to shuffling it as it did not
- * long ago, on the block that 'lost' is of. 'shuffled_size' is what the
- * block came to shuffled and compressed.
+ * Whether packing a full block may lose to shuffling it as it did not long
+ * ago, on the block that 'lost' is of, going by what the block came to
+ * shuffled and compressed. If so, a sample of it decides: see
+ * encode_block().
  *
  * Values that are sorted or in long runs pack into bits that hardly
  * compress, and shuffle into far less, block after block. Packing such a
  * block and compressing the bits takes about as long as shuffling it did,
  * and is thrown away. So a block is not packed while packing would have
- * to do far better on it than on the last block it lost on, and looks to
- * do no better: the block shuffles into less than packing came to then by
- * more than a block that is like another may differ from it, and a sample
- * of the bits it would pack into compresses no better than the same of
- * that block did. The sample stands in for the plan as well, since
- * elements that take fewer bits compress into less.
+ * to do far better on it than on the last block it lost on by far, and
+ * looks to do no better: the block shuffles into far less than packing
+ * came to then, and a sample of the bits it would pack into compresses no
+ * better than the same of that block did. The sample stands in for the
+ * plan as well, since elements that take fewer bits compress into less.
  *
  * As with a trial, that holds for the blocks right after that one and no
  * further. Until packing is tried again, a block that would have packed
  * into less after all is written shuffled: one whose values come in
  * phrases, say, which a sample tells nothing of.
  */
-static bool loses_like_before(
-  rws_writer* w,
-  const pack_loss* lost,
-  const uint8_t* data,
-  unsigned width,
-  const rws_packing* packing,
-  size_t shuffled_size
-) {
-  if (lost->probe == 0 || lost->age >= RWS_TRIAL_INTERVAL)
-    return false;
-
-  if (trial_limit(shuffled_size) > lost->size)
-    return false;
-
-  return trial_limit(probe_packed(w, data, width, packing)) >= lost->probe;
+static bool may_lose_like_before(const pack_loss* lost, size_t shuffled_size)
+{
+  return lost->probe != 0
+    && lost->age < RWS_TRIAL_INTERVAL
+    && shuffles_far_smaller(shuffled_size, lost->size);
 }
 
 /*
@@ -510,8 +507,8 @@ static bool loses_like_before(
  *
  * 'lost' is what packing last came to on a block of the payload, for a
  * full block, or NULL. A block that shuffling has made smaller is not
- * packed while loses_like_before() says so, and one that is packed leaves
- * what that came to.
+ * packed where may_lose_like_before() and a sample of it say that packing
+ * would lose again, and one that is packed leaves what that came to.
  *
  * 'packing' is the plan for packing the block, which the writer still
  * holds the rest of, or NULL if the block cannot be packed. What is found
@@ -574,8 +571,11 @@ static encoding encode_block(
     else if (worthwhile)
       worthwhile = packs_like_trial(w, follow, data, width, packed.size);
 
-    if (worthwhile && lost != NULL && best.data == shuffled.data)
-      worthwhile = !loses_like_before(w, lost, data, width, packing, shuffled.size);
+    size_t probe = 0;
+    if (worthwhile && lost != NULL && best.data == shuffled.data && may_lose_like_before(lost, shuffled.size)) {
+      probe = probe_packed(w, data, width, packing);
+      worthwhile = trial_limit(probe) < lost->probe;
+    }
 
     /* Packing overwrites the shuffled bytes, which have served their
        purpose. */
@@ -590,8 +590,15 @@ static encoding encode_block(
 
       if (lost != NULL) {
         lost->size = repacked.size != 0 && repacked.size < packed.size ? repacked.size : packed.size;
-        lost->probe = best.data == shuffled.data ? probe_packed(w, data, width, packing) : 0;
         lost->age = 0;
+
+        /* No block is like one that packing lost on by less and shuffles
+           into far less than that as well: there is nothing to sample
+           for. A sample that was taken to get here is as good as new. */
+        bool lost_by_far = best.data == shuffled.data && shuffles_far_smaller(shuffled.size, lost->size);
+        if (lost_by_far && probe == 0)
+          probe = probe_packed(w, data, width, packing);
+        lost->probe = lost_by_far ? probe : 0;
       }
     }
   }
@@ -604,7 +611,8 @@ static encoding encode_block(
  * way that encode_block() finds.
  *
  * 'trial' is what the full blocks of one payload hand on to each other,
- * all zero ahead of the first, or NULL for any other block. The blocks
+ * all zero ahead of the first, or NULL for any other block: one that is
+ * not full, or the only one that is. The blocks
  * stay where they are for as long as it is handed on. A block is
  * tried every way, and is then the trial for those after it, unless it
  * follows a trial that packing won. Such a block is only packed, and is
@@ -616,7 +624,7 @@ static encoding encode_block(
  * vector whose blocks are of two kinds would otherwise grow by half. It is
  * not always gone through with: a block that shuffling has made far
  * smaller than packing made one like it not long ago is left at that, as
- * loses_like_before() has it.
+ * may_lose_like_before() has it.
  *
  * So the blocks that are tried every way are the first of a payload, those
  * that are not like the one before them, and one in RWS_TRIAL_INTERVAL of
@@ -796,14 +804,17 @@ static void put(rws_writer* w, const void* data, size_t n, unsigned width)
       return;
     }
 
+    /* a single full block has none to hand a trial on to, and is spared
+       finding out what a trial keeps for the next */
     const uint8_t* bytes = data;
     block_trial trial = { 0 };
+    block_trial* handed = n / RWS_BLOCK_SIZE > 1 ? &trial : NULL;
     for (size_t offset = 0; offset < n; offset += RWS_BLOCK_SIZE) {
       size_t size = n - offset < RWS_BLOCK_SIZE ? n - offset : RWS_BLOCK_SIZE;
 
       /* a last block that is shorter is tried every way: its size says
          nothing next to that of the others */
-      write_block(w, bytes + offset, size, width, size == RWS_BLOCK_SIZE ? &trial : NULL);
+      write_block(w, bytes + offset, size, width, size == RWS_BLOCK_SIZE ? handed : NULL);
     }
     return;
   }

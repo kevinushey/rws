@@ -580,6 +580,12 @@ test_that("blocks that shuffle as the one before them did are not packed", {
   expect_identical(blocks[-(2:8), ], alone[-(2:8), ])
   expect_compressed_roundtrip(x)
 
+  # A ninth block that packing loses on again is gone by as the first
+  # was: the tenth is not packed.
+  x <- c(rep(ordered, 9), phrased[seq_len(block)])
+  expect_identical(payload_blocks(x)$filter, rep("shuffle", 10))
+  expect_compressed_roundtrip(x)
+
   # a last block that is shorter than the others is packed as well
   x <- c(ordered, phrased[seq_len(block / 2)])
   blocks <- written_blocks(rws_serialize(x, compress = TRUE))
