@@ -103,6 +103,15 @@ check_wrapper_class <- function(class) {
     stop("'class' must be a single non-empty string")
 }
 
+# A nested read must not see the enclosing reader's documents.
+new_unwrapper <- function() {
+  read_xml_tree <- xml_tree_reader()
+  function(class, package) {
+    method <- find_unwrap(class, package)
+    if (identical(method, unwrap_xml)) read_xml_tree else method
+  }
+}
+
 # Called only for items written by a wrapper. A class of the same name
 # registered by a different package can have quite a different format.
 find_unwrap <- function(class, package) {

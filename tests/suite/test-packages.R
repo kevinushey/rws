@@ -248,6 +248,45 @@ test_that("xml2 documents, nodes and node sets are usable after loading", {
   }
 })
 
+test_that("xml2 nodes still belong to the document saved with them", {
+  skip_if_not_installed("xml2")
+
+  for (reverse in c(FALSE, TRUE)) {
+    doc <- xml2::read_xml("<r><a>first</a><a>second</a></r>")
+    nodes <- xml2::xml_find_all(doc, "//a")
+    x <- list(doc, nodes[[2]], nodes)
+    out <- if (reverse) rev(roundtrip(rev(x))) else roundtrip(x)
+    xml2::xml_set_text(out[[2]], "changed")
+    expect_identical(xml2::xml_text(out[[3]]), c("first", "changed"))
+    expect_identical(xml2::xml_text(out[[1]]), "firstchanged")
+    xml2::xml_set_text(xml2::xml_child(out[[1]], 1), "new")
+    expect_identical(xml2::xml_text(out[[3]]), c("new", "changed"))
+    expect_identical(xml2::xml_text(doc), "firstsecond")
+  }
+})
+
+test_that("xml2 sharing distinguishes documents and handles namespaces and detached nodes", {
+  skip_if_not_installed("xml2")
+
+  text <- '<r xmlns:q="urn:one"><q:a/><q:a xmlns:q="urn:two" id="z">x</q:a></r>'
+  doc <- xml2::read_xml(text)
+  other <- xml2::read_xml(text)
+  node <- xml2::xml_child(doc, 2)
+  attr <- xml2::xml_find_first(node, "@id")
+  out <- roundtrip(list(node, other, doc, attr, doc$doc))
+  xml2::xml_set_text(out[[1]], "changed")
+  expect_identical(xml2::xml_text(out[[2]]), "x")
+  expect_identical(xml2::xml_text(out[[3]]), "changed")
+  xml2::xml_set_attr(out[[1]], "id", "new")
+  expect_identical(xml2::xml_text(out[[4]]), "new")
+  expect_identical(attributes(out[[5]]), attributes(doc$doc))
+
+  detached <- xml2::xml_child(doc, 1)
+  xml2::xml_remove(detached)
+  out <- roundtrip(list(doc, detached))
+  expect_identical(xml2::xml_text(out[[2]]), "")
+})
+
 test_that("xml2 preserves whitespace between elements without adding indentation", {
   skip_if_not_installed("xml2")
 

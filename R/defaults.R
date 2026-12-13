@@ -46,12 +46,110 @@ unwrap_xml <- function(x) {
   xml2::xml_find_first(root, "@*|node()")
 }
 
+# Paths by position work even when a namespace prefix is rebound deeper
+# in the tree. Detached nodes have no path from the document.
+xml_location <- function(x) {
+  path <- ""
+  while (!(xml2::xml_type(x) %in% c("document", "html_document"))) {
+    parent <- xml2::xml_find_first(x, "..", ns = character())
+    if (inherits(parent, "xml_missing"))
+      return(NULL)
+
+    if (xml2::xml_type(x) == "attribute") {
+      attrs <- xml2::xml_find_all(parent, "@*", ns = character())
+      pos <- which(vapply(attrs, function(a) identical(a$node, x$node), logical(1)))
+      if (length(pos) != 1L)
+        return(NULL)
+      path <- paste0("/@*[", pos, "]", path)
+    } else {
+      index <- xml2::xml_find_num(x, "count(preceding-sibling::node())", ns = character())
+      path <- paste0("/node()[", index + 1, "]", path)
+    }
+    x <- parent
+  }
+  if (nzchar(path)) path else "/"
+}
+
+# The document pointer is shared by all xml2 nodes in a tree. rws gives
+# it an id and reads it back as a fresh null external pointer. Use that
+# identity alone, never an address or the text of the document.
+wrap_xml_tree <- function(x) {
+  value <- wrap_xml(x)
+  if (inherits(x, "xml_nodeset"))
+    return(value)
+
+  if (!inherits(x, "xml_document")) {
+    path <- xml_location(x)
+    if (is.null(path))
+      return(value)
+    root <- xml2::xml_root(x)
+    if (inherits(root, "xml_missing"))
+      return(value)
+    found <- xml2::xml_find_first(root, path, ns = character())
+    if (!identical(found$node, x$node))
+      return(value)
+    attr(value, "xml_path") <- path
+  }
+  attr(value, "xml_owner") <- x$doc
+  value
+}
+
+# Each reader has its own list of documents. The key is a separate R
+# object for each document, even though all the restored addresses are NULL.
+xml_tree_reader <- function() {
+  trees <- NULL
+  function(value) {
+    owner <- attr(value, "xml_owner", exact = TRUE)
+    if (is.null(owner))
+      return(unwrap_xml(value))
+
+    tree <- trees
+    while (!is.null(tree) && !.Call(r_rws_same_object, owner, tree$owner))
+      tree <- tree$previous
+    if (is.null(tree)) {
+      tree <- new.env(parent = emptyenv())
+      tree$owner <- owner
+      tree$previous <- trees
+      trees <<- tree
+    }
+    unwrap_xml_tree(value, tree)
+  }
+}
+
+unwrap_xml_tree <- function(value, tree) {
+  path <- attr(value, "xml_path", exact = TRUE)
+  if (!is.null(path)) {
+    if (!is.null(tree$doc)) {
+      node <- xml2::xml_find_first(tree$doc, path, ns = character())
+      if (!inherits(node, "xml_missing"))
+        return(node)
+    }
+    node <- unwrap_xml(value)
+    tree$pending <- list(node = node, path = path, next_node = tree$pending)
+    return(node)
+  }
+
+  if (is.null(tree$doc)) {
+    tree$doc <- unwrap_xml(value)
+    # A node can precede its document, even in another binding. Update
+    # the handle already returned to all references to that node.
+    while (!is.null(tree$pending)) {
+      pending <- tree$pending
+      node <- xml2::xml_find_first(tree$doc, pending$path, ns = character())
+      if (!inherits(node, "xml_missing"))
+        .Call(r_rws_link_xml_node, pending$node, node)
+      tree$pending <- pending$next_node
+    }
+  }
+  tree$doc
+}
+
 # The owner in the file is rws. This keeps our representation distinct
 # from one the other package could register itself.
 default_wrappers <- list(
   xml2 = list(
     package = "rws",
-    wrap = wrap_xml,
+    wrap = wrap_xml_tree,
     unwrap = unwrap_xml,
     classes = c("xml_document", "xml_node", "xml_nodeset")
   ),

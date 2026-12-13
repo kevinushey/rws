@@ -462,7 +462,27 @@ static SEXP r_rws_zstd_frame(SEXP bytes, SEXP raw)
   return result;
 }
 
+/* xml2 keeps the node and its owner in a pair of external pointers.
+   The destination is a fresh node made by our reader. Replacing its
+   fields keeps all earlier references to that list in sync. */
+static SEXP r_rws_link_xml_node(SEXP dest, SEXP src)
+{
+  if (TYPEOF(dest) != VECSXP || XLENGTH(dest) != 2 ||
+      TYPEOF(src) != VECSXP || XLENGTH(src) != 2 ||
+      !Rf_inherits(dest, "xml_node") || !Rf_inherits(src, "xml_node"))
+    Rf_error("rws: unexpected xml2 node representation");
+
+  for (int i = 0; i < 2; i++) {
+    if (TYPEOF(VECTOR_ELT(dest, i)) != EXTPTRSXP || TYPEOF(VECTOR_ELT(src, i)) != EXTPTRSXP)
+      Rf_error("rws: unexpected xml2 node handle");
+  }
+  SET_VECTOR_ELT(dest, 0, VECTOR_ELT(src, 0));
+  SET_VECTOR_ELT(dest, 1, VECTOR_ELT(src, 1));
+  return R_NilValue;
+}
+
 static const R_CallMethodDef call_methods[] = {
+  { "r_rws_link_xml_node", (DL_FUNC) &r_rws_link_xml_node, 2 },
   { "r_rws_save", (DL_FUNC) &r_rws_save, 3 },
   { "r_rws_load", (DL_FUNC) &r_rws_load, 2 },
   { "r_rws_write", (DL_FUNC) &r_rws_write, 3 },

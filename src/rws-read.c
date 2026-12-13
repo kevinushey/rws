@@ -1469,8 +1469,18 @@ static void init_wrappers(rws_reader* r)
   if (!rws_has_binding(sym, ns))
     Rf_error("rws: reading wrapped objects requires a newer version of the rws package");
 
-  r->find_unwrap = Rf_eval(sym, ns);
-  keep(r, r->find_unwrap);
+  /* Older packages provide only the lookup function. Newer ones can
+     give each reader its own state, also for a read inside a method. */
+  SEXP factory = Rf_install("new_unwrapper");
+  if (rws_has_binding(factory, ns)) {
+    SEXP create = PROTECT(Rf_lang1(factory));
+    r->find_unwrap = Rf_eval(create, ns);
+    keep(r, r->find_unwrap);
+    UNPROTECT(1);
+  } else {
+    r->find_unwrap = Rf_eval(sym, ns);
+    keep(r, r->find_unwrap);
+  }
   UNPROTECT(3);
 }
 
