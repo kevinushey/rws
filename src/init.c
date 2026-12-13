@@ -18,10 +18,16 @@ static const char* as_path(SEXP path)
   return Rf_translateChar(STRING_ELT(path, 0));
 }
 
+static bool compact(SEXP compress)
+{
+  return TYPEOF(compress) == STRSXP && XLENGTH(compress) == 1 &&
+         STRING_ELT(compress, 0) != NA_STRING && strcmp(CHAR(STRING_ELT(compress, 0)), "compact") == 0;
+}
+
 static rws_options as_options(SEXP compress)
 {
   if (TYPEOF(compress) != LGLSXP || XLENGTH(compress) != 1 || LOGICAL(compress)[0] == NA_LOGICAL)
-    Rf_error("'compress' must be TRUE or FALSE");
+    Rf_error("'compress' must be TRUE or FALSE or 'compact'");
 
   rws_options options = { LOGICAL(compress)[0] };
   return options;
@@ -29,8 +35,12 @@ static rws_options as_options(SEXP compress)
 
 static SEXP r_rws_save(SEXP env, SEXP path, SEXP compress)
 {
-  rws_options options = as_options(compress);
-  rws_save(env, as_path(path), &options);
+  if (compact(compress)) {
+    rws_save_compact(env, as_path(path));
+  } else {
+    rws_options options = as_options(compress);
+    rws_save(env, as_path(path), &options);
+  }
   return R_NilValue;
 }
 
@@ -41,8 +51,12 @@ static SEXP r_rws_load(SEXP path, SEXP env)
 
 static SEXP r_rws_write(SEXP object, SEXP path, SEXP compress)
 {
-  rws_options options = as_options(compress);
-  rws_write(object, as_path(path), &options);
+  if (compact(compress)) {
+    rws_write_compact(object, as_path(path));
+  } else {
+    rws_options options = as_options(compress);
+    rws_write(object, as_path(path), &options);
+  }
   return R_NilValue;
 }
 
@@ -53,6 +67,8 @@ static SEXP r_rws_read(SEXP path)
 
 static SEXP r_rws_serialize(SEXP object, SEXP compress)
 {
+  if (compact(compress))
+    return rws_serialize_compact(object);
   rws_options options = as_options(compress);
   return rws_serialize(object, &options);
 }
@@ -210,6 +226,10 @@ static SEXP borrowed_body(void* data)
   rws_write_header(w, RWS_CONTENT_OBJECT, call->compress);
   rws_write_object(w, call->object);
   call->size = (double) w->borrowed_size;
+  if (w->stats != NULL) {
+    rws_put_u8(w, RWS_END);
+    rws_writer_flush(w, 1);
+  }
 
   return R_NilValue;
 }
@@ -231,6 +251,69 @@ static SEXP r_rws_borrowed_size(SEXP object, SEXP compress)
 
   R_UnwindProtect(borrowed_body, &call, borrowed_cleanup, &call, NULL);
   return Rf_ScalarReal(call.size);
+}
+
+/* A separate, untimed run of the compressed memory writer. */
+static SEXP r_rws_diagnostics(SEXP object)
+{
+  borrowed_call call;
+  memset(&call, 0, sizeof(call));
+  rws_diagnostics stats = { 0 };
+  call.writer.stats = &stats;
+  call.object = object;
+  call.compress = true;
+  R_UnwindProtect(borrowed_body, &call, borrowed_cleanup, &call, NULL);
+
+  static const char* names[] = {
+    "metadata",
+    "numeric",
+    "character",
+    "native",
+    "raw",
+    "mixed",
+    "stored_bytes",
+    "plain_bytes",
+    "shuffled_bytes",
+    "packed_bytes",
+    "repacked_bytes",
+    "palette_bytes",
+    "xor64_bytes",
+    "delta_bytes",
+    "patches_bytes",
+    "stored_blocks",
+    "plain_blocks",
+    "shuffled_blocks",
+    "packed_blocks",
+    "repacked_blocks",
+    "palette_blocks",
+    "xor64_blocks",
+    "delta_blocks",
+    "patches_blocks",
+    "pack_width",
+    "pack_precision",
+    "pack_exceptions",
+    "pack_skipped",
+    "pack_lost",
+    "decimal_plans",
+    "dict_short",
+    "dict_periodic",
+    "dict_limit",
+    "dict_single",
+    "dict_cost",
+    "dict_used",
+    "dict_chunked",
+    "dict_index_estimate",
+    "dict_reference_estimate",
+  };
+  SEXP result = PROTECT(Rf_allocVector(REALSXP, RWS_STAT_COUNT));
+  SEXP labels = PROTECT(Rf_allocVector(STRSXP, RWS_STAT_COUNT));
+  for (int i = 0; i < RWS_STAT_COUNT; i++) {
+    REAL(result)[i] = stats.values[i];
+    SET_STRING_ELT(labels, i, Rf_mkChar(names[i]));
+  }
+  Rf_setAttrib(result, R_NamesSymbol, labels);
+  UNPROTECT(2);
+  return result;
 }
 
 /*
@@ -398,6 +481,7 @@ static const R_CallMethodDef call_methods[] = {
   { "r_rws_exact_division", (DL_FUNC) &r_rws_exact_division, 0 },
   { "r_rws_bare_object", (DL_FUNC) &r_rws_bare_object, 0 },
   { "r_rws_fresh_state", (DL_FUNC) &r_rws_fresh_state, 1 },
+  { "r_rws_diagnostics", (DL_FUNC) &r_rws_diagnostics, 1 },
   { "r_rws_borrowed_size", (DL_FUNC) &r_rws_borrowed_size, 2 },
   { "r_rws_shuffle", (DL_FUNC) &r_rws_shuffle, 5 },
   { "r_rws_pack", (DL_FUNC) &r_rws_pack, 2 },

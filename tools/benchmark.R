@@ -3,6 +3,7 @@
 #
 #   R CMD INSTALL .
 #   Rscript tools/benchmark.R [--no-open] [results.csv] [report.html]
+#   Rscript tools/benchmark.R --diagnostics [--equal-payloads] [results.csv]
 #
 # Prints one Markdown table for each dataset, writes all of the results to
 # the CSV file if one is named, and writes an HTML report and opens it in the
@@ -42,7 +43,11 @@ open_report <- !("--no-open" %in% args)
 csv <- NULL
 report <- NULL
 
-for (arg in setdiff(args, "--no-open")) {
+diagnostics <- "--diagnostics" %in% args
+equal_payloads <- "--equal-payloads" %in% args
+if (equal_payloads && !diagnostics)
+  stop("--equal-payloads needs --diagnostics")
+for (arg in setdiff(args, c("--no-open", "--diagnostics", "--equal-payloads"))) {
   extension <- tolower(tools::file_ext(arg))
 
   if (extension == "csv")
@@ -186,6 +191,79 @@ methods <- list(
 )
 methods <- Filter(Negate(is.null), methods)
 
+
+# The equality probe is deliberately limited to ordinary top-level atomic
+# columns and list elements. Ignore aliases and strip attributes only on
+# the comparison copies. No class-specific comparison methods are called.
+equal_bytes <- function(x) {
+  if (!is.list(x) || (is.object(x) && !is.data.frame(x)))
+    return(NA_real_)
+  values <- unclass(x)
+  values <- Filter(function(v) {
+    typeof(v) %in% c("integer", "logical", "double", "complex", "raw") &&
+      !is.object(v) && !.Call(rws:::r_rws_is_altrep, v)
+  }, values)
+  if (length(values) > 128)
+    return(NA_real_)
+
+  total <- 0
+  for (i in seq_along(values)) {
+    v <- values[[i]]
+    earlier <- values[seq_len(i - 1L)]
+    if (any(vapply(earlier, function(y) .Call(rws:::r_rws_same_object, v, y), logical(1))))
+      next
+    attributes(v) <- NULL
+    for (y in earlier) {
+      attributes(y) <- NULL
+      if (identical(v, y, num.eq = FALSE, single.NA = FALSE)) {
+        total <- total + length(v) * switch(typeof(v), raw = 1, double = 8, complex = 16, 4)
+        break
+      }
+    }
+  }
+  total
+}
+
+if (diagnostics) {
+  n <- 65536L
+  values <- runif(n)
+  corpus <- list(
+    noise = values,
+    copies = list(values, values[], values),
+    ordered = cumsum(sample.int(8L, n, TRUE)),
+    measurements = replace(round(values, 2), seq(1, n, 3001), pi),
+    labels = sample(sprintf("id-%05d", 1:8000), n, TRUE),
+    categories = sample(letters, n, TRUE),
+    models = lapply(1:10, function(i) lm(mpg ~ wt + hp, data = mtcars))
+  )
+  if (has_flights) {
+    corpus$flights <- nycflights13::flights
+    corpus$weather <- nycflights13::weather
+  }
+  if (has_plots)
+    corpus$plot <- ggplot2::ggplot(mtcars, ggplot2::aes(wt, mpg)) + ggplot2::geom_point()
+
+  measure <- function(name) {
+    x <- corpus[[name]]
+    file <- tempfile()
+    on.exit(unlink(file))
+    save <- time_once(function() rws_write(x, file, TRUE))
+    load <- time_once(function() rws_read(file))
+    counters <- .Call(rws:::r_rws_diagnostics, x)
+    bytes <- file.size(file)
+    categories <- c("metadata", "numeric", "character", "native", "raw", "mixed")
+    stopifnot(sum(counters[categories]) == bytes)
+    data.frame(
+      dataset = name, R = R.version.string, rws = as.character(packageVersion("rws")),
+      policy = "compress=TRUE", bytes = bytes, save_seconds = save, load_seconds = load,
+      equal_bytes = if (equal_payloads) equal_bytes(x) else NA_real_,
+      as.list(counters), check.names = FALSE, stringsAsFactors = FALSE
+    )
+  }
+  results <- do.call(rbind, lapply(names(corpus), measure))
+  write.csv(results, if (is.null(csv)) stdout() else csv, row.names = FALSE)
+  quit(save = "no")
+}
 
 # ---- data ----
 

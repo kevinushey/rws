@@ -53,14 +53,15 @@ static void write_cleanup(void* data, Rboolean jump)
   rws_writer_close(&call->writer);
 }
 
-static SEXP write_to(SEXP target, const char* path, uint8_t content, const rws_options* options)
+static SEXP write_to(SEXP target, const char* path, uint8_t content, const rws_options* options, bool compact)
 {
   write_call call;
   memset(&call, 0, sizeof(call));
   call.target = target;
   call.path = path;
   call.content = content;
-  call.compress = options != NULL && options->compress != 0;
+  call.writer.compact = compact;
+  call.compress = compact || (options != NULL && options->compress != 0);
   call.result = R_NilValue;
 
   /* nothing allocates between the work storing its result and this
@@ -150,7 +151,7 @@ void rws_save(SEXP env, const char* path, const rws_options* options)
   rws_require_init();
 
   check_env(env);
-  write_to(env, path, RWS_CONTENT_WORKSPACE, options);
+  write_to(env, path, RWS_CONTENT_WORKSPACE, options, false);
 }
 
 SEXP rws_load(const char* path, SEXP env)
@@ -165,7 +166,7 @@ void rws_write(SEXP object, const char* path, const rws_options* options)
 {
   rws_require_init();
 
-  write_to(object, path, RWS_CONTENT_OBJECT, options);
+  write_to(object, path, RWS_CONTENT_OBJECT, options, false);
 }
 
 SEXP rws_read(const char* path)
@@ -179,7 +180,7 @@ SEXP rws_serialize(SEXP object, const rws_options* options)
 {
   rws_require_init();
 
-  return write_to(object, NULL, RWS_CONTENT_OBJECT, options);
+  return write_to(object, NULL, RWS_CONTENT_OBJECT, options, false);
 }
 
 SEXP rws_unserialize(const void* data, size_t size)
@@ -187,4 +188,23 @@ SEXP rws_unserialize(const void* data, size_t size)
   rws_require_init();
 
   return read_from(NULL, NULL, data, size);
+}
+
+void rws_save_compact(SEXP env, const char* path)
+{
+  rws_require_init();
+  check_env(env);
+  write_to(env, path, RWS_CONTENT_WORKSPACE, NULL, true);
+}
+
+void rws_write_compact(SEXP object, const char* path)
+{
+  rws_require_init();
+  write_to(object, path, RWS_CONTENT_OBJECT, NULL, true);
+}
+
+SEXP rws_serialize_compact(SEXP object)
+{
+  rws_require_init();
+  return write_to(object, NULL, RWS_CONTENT_OBJECT, NULL, true);
 }

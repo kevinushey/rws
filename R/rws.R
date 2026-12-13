@@ -80,6 +80,10 @@
 #' versions of rws cannot read files that use these dictionaries. Leave
 #' compression off when writing files for those versions.
 #'
+#' With `compress = "compact"` the writer compares shuffled, plain and
+#' packable representations by size including headers on each numeric block.
+#' This can be slower and uses the same file format and Zstandard level.
+#'
 #' There is no level of compression to choose. After what is done to numeric
 #' vectors, a higher level of Zstandard was found to take several times as
 #' long and to leave them no smaller. Only text and code got smaller, by a
@@ -90,8 +94,8 @@
 #'
 #' @param file The path of the file to write or read.
 #' @param envir The environment to save, or to load into.
-#' @param compress Whether to compress the output. See the section on
-#'   compression.
+#' @param compress Use `TRUE` for fast compression, `"compact"` to
+#'   spend more time comparing encodings, or `FALSE` for no compression.
 #'
 #' @return `rws_save()` returns `NULL`, invisibly. `rws_load()` returns the
 #'   names of the bindings it created, invisibly.
