@@ -782,3 +782,38 @@ test_that("sharing is read back from what other versions of R write", {
     expect_identical(out, list(c(9, 9), c(0, 2, 3), c(1, 2, 3)))
   }
 })
+
+test_that("identical payloads preserve independent objects and genuine aliases", {
+  set.seed(100)
+  x <- random_doubles(32768)
+  x[1:5] <- c(-0, NA_real_, NaN, -NaN, Inf)
+  y <- x[seq_along(x)]
+  attr(y, "note") <- "copy"
+  z <- replace(x, 1, 0)
+  expect_false(same_object(x, y))
+  v <- list(x, y, x, z, y)
+  old <- Sys.getenv("RWS_DEDUP_PAYLOADS", unset = NA_character_)
+  on.exit(if (is.na(old)) Sys.unsetenv("RWS_DEDUP_PAYLOADS") else Sys.setenv(RWS_DEDUP_PAYLOADS = old))
+  Sys.unsetenv("RWS_DEDUP_PAYLOADS")
+  before <- rws_serialize(v, TRUE)
+  Sys.setenv(RWS_DEDUP_PAYLOADS = "1")
+  after <- rws_serialize(v, TRUE)
+  expect_lt(length(after), 0.75 * length(before))
+  expect_serialized_as_written(v, TRUE)
+  expect_true(bitwAnd(as.integer(after[14]), 32L) != 0L)
+  expect_identical(rws_serialize(list(x, x, z), TRUE)[14], before[14])
+  Sys.unsetenv("RWS_DEDUP_PAYLOADS")
+  out <- rws_unserialize(after)
+  expect_true(identical(v, out, num.eq = FALSE, single.NA = FALSE))
+  expect_true(same_object(out[[1]], out[[3]]))
+  expect_true(same_object(out[[2]], out[[5]]))
+  expect_false(same_object(out[[1]], out[[2]]))
+  expect_false(same_object(out[[1]], out[[4]]))
+  after[14] <- before[14]
+  expect_error(rws_unserialize(after), "length exceeds input size")
+
+  Sys.setenv(RWS_DEDUP_PAYLOADS = "1")
+  raw <- random_raw(16385)
+  more <- lapply(1:18, function(i) random_raw(16385))
+  expect_compressed_roundtrip(c(list(raw), more, list(raw[], raw[], more[[17]][])))
+})
