@@ -98,24 +98,42 @@ static bool is_pack_filter(unsigned filter)
 
 /* ---- writer ---- */
 
+/* R calls writers on one thread. A callback may itself write to the
+   same destination, so each open file needs its own temporary name. */
+static unsigned file_depth;
+
+static int close_file(rws_writer* w)
+{
+  FILE* file = w->file;
+  w->file = NULL;
+  file_depth--;
+  return fclose(file);
+}
+
 void rws_writer_open_file(rws_writer* w, const char* path, bool compress)
 {
   size_t length = strlen(path);
   w->path = malloc(length + 1);
-  w->temp_path = malloc(length + 32);
   w->buffer = malloc(RWS_BUFFER_SIZE);
   if (compress)
     w->file_buffer = malloc(RWS_BUFFER_SIZE);
-  if (w->path == NULL || w->temp_path == NULL || w->buffer == NULL || (compress && w->file_buffer == NULL))
+  if (w->path == NULL || w->buffer == NULL || (compress && w->file_buffer == NULL))
     Rf_error("rws: cannot allocate memory");
 
   memcpy(w->path, path, length + 1);
-  snprintf(w->temp_path, length + 32, "%s.%d.tmp", path, process_id());
+  w->temp_path = malloc(length + 32);
+  if (w->temp_path == NULL)
+    Rf_error("rws: cannot allocate memory");
+  if (file_depth == 0)
+    snprintf(w->temp_path, length + 32, "%s.%d.tmp", path, process_id());
+  else
+    snprintf(w->temp_path, length + 32, "%s.%d.%u.tmp", path, process_id(), file_depth);
   w->capacity = RWS_BUFFER_SIZE;
 
   w->file = fopen(w->temp_path, "wb");
   if (w->file == NULL)
     Rf_error("rws: cannot open '%s' for writing: %s", w->temp_path, strerror(errno));
+  file_depth++;
 
   /* Without compression the writer does its own buffering: what reaches
      the file is a full buffer, or a payload larger than one, and each is
@@ -1078,9 +1096,7 @@ void rws_writer_commit_file(rws_writer* w)
 
   /* Closing the file writes what it still holds, and is where an error in
      writing that shows. Nothing is moved to 'path' unless it worked. */
-  FILE* file = w->file;
-  w->file = NULL;
-  if (fclose(file) != 0)
+  if (close_file(w) != 0)
     Rf_error("rws: cannot write to '%s': %s", w->temp_path, strerror(errno));
 
   if (!replace_file(w->temp_path, w->path))
@@ -1143,7 +1159,7 @@ void rws_writer_keep(rws_writer* w, SEXP x)
 void rws_writer_close(rws_writer* w)
 {
   if (w->file != NULL)
-    fclose(w->file);
+    close_file(w);
 
   if (w->temp_path != NULL)
     remove(w->temp_path);

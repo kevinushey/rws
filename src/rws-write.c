@@ -1413,6 +1413,14 @@ static R_xlen_t wrapper_index(rws_writer* w, SEXP x)
   return -1;
 }
 
+/* An ordinary object can be reached again before it has an id, for
+   instance through the parent of an environment. A registration made
+   along the way must not change how that object is written. */
+typedef struct rws_pending {
+  SEXP object;
+  const struct rws_pending* previous;
+} rws_pending;
+
 /* A custom object has an id only after its representation is complete.
    Reserve its address in the meantime to catch a cycle. Keep these ids
    out of 'table': a vector rebuilt by a method cannot be counted on to
@@ -1431,6 +1439,11 @@ static RWS_NOINLINE bool write_custom(rws_writer* w, SEXP x)
     rws_put_u8(w, RWS_REF);
     rws_put_varint(w, existing);
     return true;
+  }
+
+  for (const rws_pending* p = w->pending; p != NULL; p = p->previous) {
+    if (p->object == x)
+      return false;
   }
 
   SEXP name = STRING_ELT(Rf_getAttrib(w->wrappers, R_NamesSymbol), index);
@@ -1582,6 +1595,11 @@ static bool write_item(rws_writer* w, SEXP x, bool force_shared)
     return looked_up;
   }
 
+  rws_pending pending = { x, w->pending };
+  if (w->wrappers != NULL && Rf_isObject(x)
+      && (kind == RWS_ENV || kind == RWS_CLOSURE || kind == RWS_WRAP || kind == RWS_NATIVE))
+    w->pending = &pending;
+
   SEXP elements = wrapped != NULL ? wrapped : x;
 
   switch (kind) {
@@ -1653,6 +1671,8 @@ static bool write_item(rws_writer* w, SEXP x, bool force_shared)
     write_native(w, x);
     break;
   }
+
+  w->pending = pending.previous;
 
   /* Not before everything under the wrapper is written. Its own
      attributes can lead to the vector inside, which would then be read

@@ -128,6 +128,29 @@ test_that("new registrations keep existing methods and object ids in a write", {
   expect_identical(out[[5]], "original")
 })
 
+test_that("a registration in a parent keeps its reference to the child being written", {
+  parent <- new.env(parent = emptyenv())
+  child <- new.env(parent = parent)
+  class(child) <- "rws_child_env"
+  parent$items <- list(structure(1, class = "rws_trigger"), child)
+
+  trigger <- function(x) {
+    rws_register_wrapper("rws_child_env", function(x) NULL, function(x) new.env(parent = emptyenv()))
+    NULL
+  }
+  rws_register_wrapper("rws_trigger", trigger, identity)
+  on.exit({
+    rws_unregister_wrapper("rws_trigger")
+    rws_unregister_wrapper("rws_child_env")
+  })
+
+  out <- roundtrip(child)
+  expect_null(parent.env(out)$items[[1]])
+  expect_true(same_object(parent.env(out)$items[[2]], out))
+  out$value <- 42
+  expect_identical(parent.env(out)$items[[2]]$value, 42)
+})
+
 test_that("methods receive calls and symbols without evaluation", {
   x <- structure(quote(stop("evaluated")), class = "rws_call")
   rws_register_wrapper("rws_call", unclass, function(x) structure(x, class = "rws_call"))
@@ -167,6 +190,37 @@ test_that("a wrapper needs a valid registration to write and read", {
   expect_error(rws_unserialize(bytes), "invalid wrapped object")
 })
 
+test_that("malformed wrapper tags and names are rejected before unwrapping", {
+  calls <- 0L
+  unwrap <- function(x) {
+    calls <<- calls + 1L
+    x
+  }
+  rws_register_wrapper("rws_test", unclass, unwrap)
+  on.exit(rws_unregister_wrapper("rws_test"))
+  bytes <- rws_serialize(structure(42, class = "rws_test"), compress = FALSE)
+  tag <- length(file_header(bytes)) + 1L
+
+  # Clear the shared bit, or add attributes or the S4 bit.
+  for (flag in as.raw(c(0x80, 0x20, 0x40))) {
+    bad <- bytes
+    bad[[tag]] <- as.raw(bitwXor(as.integer(bytes[[tag]]), as.integer(flag)))
+    expect_error(rws_unserialize(bad), "invalid wrapped object")
+  }
+
+  # Both names here have one-byte lengths. Replace the class by NA or
+  # the empty string, then replace just the package by NA.
+  package <- tag + 2L + nchar("rws_test")
+  for (name in as.raw(c(0, 2))) {
+    bad <- c(bytes[seq_len(tag)], name, bytes[package:length(bytes)])
+    expect_error(rws_unserialize(bad), "invalid wrapper name")
+  }
+  bad <- bytes
+  bad[[package]] <- as.raw(0)
+  expect_error(rws_unserialize(bad), "invalid wrapper name")
+  expect_identical(calls, 0L)
+})
+
 test_that("a different registration for the same class cannot read a package's data", {
   evalq(rws_register_wrapper("rws_owned", unclass, identity), asNamespace("rws"))
   on.exit(rws_unregister_wrapper("rws_owned"))
@@ -177,6 +231,37 @@ test_that("a different registration for the same class cannot read a package's d
 
   rws_register_wrapper("rws_owned", unclass, function(x) stop("wrong wrapper"))
   expect_error(rws_unserialize(bytes), "no wrapper registered.*rws_owned.*package 'rws'")
+})
+
+test_that("a failed outer write leaves a nested write to the same file intact", {
+  dir <- tempfile()
+  dir.create(dir)
+  file <- file.path(dir, "object.rws")
+  on.exit(unlink(dir, recursive = TRUE))
+
+  wrap <- function(x) {
+    rws_write("inner", file)
+    expect_identical(rws_read(file), "inner")
+    unclass(x)
+  }
+  rws_register_wrapper("rws_outer", wrap, identity)
+  rws_register_wrapper("rws_failure", function(x) stop("outer failed"), identity)
+  on.exit({
+    rws_unregister_wrapper("rws_outer")
+    rws_unregister_wrapper("rws_failure")
+  }, add = TRUE)
+
+  x <- structure(42, class = "rws_outer")
+  fail <- structure(1, class = "rws_failure")
+  for (compress in c(FALSE, TRUE)) {
+    rws_write(x, file, compress)
+    expect_identical(rws_read(file), 42)
+
+    # Write more than one buffer before the outer callback fails.
+    expect_error(rws_write(list(x, raw(2^20), fail), file, compress), "outer failed")
+    expect_identical(rws_read(file), "inner")
+    expect_identical(list.files(dir), "object.rws")
+  }
 })
 
 test_that("errors and cycles in wrappers leave the writer and reader usable", {
