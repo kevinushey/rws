@@ -62,6 +62,10 @@ Compiled code is written by R's own serialization. A vector inside it is
 not shared with the rest of the file, and one that it has in it in many
 places is written for each of them, as \code{\link[=serialize]{serialize()}} writes it.
 
+A pairlist with dimensions or a time span must be read at its full
+length so R can check those attributes. If its tail is also saved
+separately, the two copies of the tail need not be shared after loading.
+
 A list and a copy of it with other attributes share their elements, in R
 and in a file. Where one of the two is reached from inside the other, as
 when the list holds an environment that holds the copy, an element that

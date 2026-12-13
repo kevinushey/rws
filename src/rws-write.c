@@ -744,6 +744,11 @@ static uint8_t cell_shape(SEXP x)
   }
 }
 
+static SEXP length_attribute(SEXP name, SEXP value, void* data)
+{
+  return name == R_DimSymbol || name == R_TspSymbol ? name : NULL;
+}
+
 /*
  * Only the first cell of a run gets an id. End the run before a cell
  * that can be reached another way and write that cell as the tail item.
@@ -756,10 +761,16 @@ static SEXP write_cells(rws_writer* w, SEXP x, uint8_t tag)
 
   R_xlen_t n = 0;
   bool mixed = false;
+  bool full_length = false;
   SEXP tail = x;
   for (; is_cell(tail); tail = CDR(tail)) {
-    if (n > 0 && (rws_maybe_shared(tail) || tail == w->root_object))
+    if (n > 0 && !full_length && (rws_maybe_shared(tail) || tail == w->root_object))
       break;
+    /* R checks dimensions and time spans against the length of the list.
+       Keep that suffix together so even an older reader has all its cells
+       before checking the attributes, including through cycles. */
+    if (!full_length && rws_has_attributes(tail))
+      full_length = rws_map_attributes(tail, length_attribute, NULL) != NULL;
     if (n > 0 && TYPEOF(tail) != LISTSXP)
       mixed = true;
     n++;
