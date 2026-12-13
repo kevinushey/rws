@@ -1613,3 +1613,31 @@ test_that("strings that repeat fill a block as far as any strings do", {
   expect_identical(blocks$size[1:3], 2^18 - c(8, 9, 8))
   expect_compressed_roundtrip(x)
 })
+
+test_that("Ordered integers and exact decimals can use adjacent differences", {
+  set.seed(98)
+  old <- Sys.getenv("RWS_DELTA", unset = NA_character_)
+  on.exit(if (is.na(old)) Sys.unsetenv("RWS_DELTA") else Sys.setenv(RWS_DELTA = old))
+  Sys.setenv(RWS_DELTA = "1")
+  compare <- function(x) {
+    Sys.unsetenv("RWS_DELTA")
+    before <- rws_serialize(x, TRUE)
+    Sys.setenv(RWS_DELTA = "1")
+    expect_true(identical(rws_unserialize(before), x, num.eq = FALSE, single.NA = FALSE))
+    after <- rws_serialize(x, TRUE)
+    expect_lt(length(after), length(before))
+    expect_true(identical(rws_unserialize(after), x, num.eq = FALSE, single.NA = FALSE))
+    expect_serialized_as_written(x, TRUE)
+    after[10:13] <- before[10:13]
+    expect_error(rws_unserialize(after), "unknown block filter")
+  }
+  ids <- cumsum(sample.int(8L, 131079, TRUE))
+  compare(ids)
+  compare(replace(ids, c(10L, 9000L, 65536L), NA_integer_))
+  if (packs_decimals())
+    compare((1e11 + ids) / 100)
+  compare(as.integer(seq_len(65536) * 11L))
+  expect_compressed_roundtrip(c(-2147483647L, 2147483647L, ids, NA_integer_))
+  expect_compressed_roundtrip(c(-0, Inf, ids / 10, NA_real_, NaN, runif(40000)))
+  expect_compressed_roundtrip(sample(ids))
+})
