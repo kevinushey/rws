@@ -393,13 +393,14 @@ test_that("column blocks have independent decoding examples and validate their h
 
   # A coefficient of 6400/65536 converts units of 1/1024 to hundredths.
   # The first residual is the marker for a verbatim negative zero.
-  if (packs_decimals()) {
-    x <- rep(c(0.25, -1.5), 512)
-    planes <- rep(c(as.raw(255), raw(15)), 4)
-    frame <- zstd_frame(c(planes, writeBin(-0, raw())))
-    bytes <- block(2, c(1, 0), list(x), TRUE, 2, slope = 6400L, exceptions = 1L, frame = frame)
+  x <- rep(c(0.25, -1.5), 512)
+  planes <- rep(c(as.raw(255), raw(15)), 4)
+  frame <- zstd_frame(c(planes, writeBin(-0, raw())))
+  bytes <- block(2, c(1, 0), list(x), TRUE, 2, slope = 6400L, exceptions = 1L, frame = frame)
+  if (packs_decimals())
     expect_true(identical(rws_unserialize(bytes), list(x, replace(x[1:16], 1, -0)), num.eq = FALSE))
-  }
+  else
+    expect_error(rws_unserialize(bytes), "cannot be read exactly")
 
   # A missing key contributes zero minutes, independently of the
   # writer's handling of missing values.
@@ -420,6 +421,7 @@ test_that("column blocks have independent decoding examples and validate their h
   expect_error(rws_unserialize(block(2, c(1, 0), list(a))), "invalid column transform")
   expect_error(rws_unserialize(block(3, start = 1L)), "invalid mixed-radix block")
   expect_error(rws_unserialize(block(4, real = TRUE)), "invalid mixed-radix block")
+  expect_error(rws_unserialize(block(5, c(1, 0), list(b))), "invalid column keys")
   expect_error(rws_unserialize(block(5, keys, list(a, b))), "invalid mixed-radix key")
   expect_error(rws_unserialize(block(5, keys, list(as.double(a), b))), "unavailable column key")
   expect_error(rws_unserialize(block(3, frame = raw())), "short column header")
