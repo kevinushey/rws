@@ -378,6 +378,17 @@ static bool use_slot_assignment(SEXP x, SEXP name)
 
 static void set_attribute(SEXP x, SEXP name, SEXP value)
 {
+  /* Reshaping a named matrix can leave 'names' after 'dim'. Setting
+     those names on a one-dimensional array would give it 'dimnames'
+     instead. Store them directly when the type and length already fit. */
+  if (name == R_NamesSymbol && TYPEOF(value) == STRSXP && rws_vector_type(TYPEOF(x))) {
+    SEXP dim = Rf_getAttrib(x, R_DimSymbol);
+    if (TYPEOF(dim) == INTSXP && XLENGTH(dim) == 1 && XLENGTH(value) == XLENGTH(x)) {
+      R_do_slot_assign(x, name, value);
+      return;
+    }
+  }
+
   /* R_do_slot_assign() stores the value under the name and does nothing
      else to either, for any name but '.Data'; it stores a stand-in for
      NULL. 'class' is left to its rule for every object, which is how one
