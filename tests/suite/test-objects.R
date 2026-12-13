@@ -46,6 +46,35 @@ test_that("an S4 vector keeps the type and length of its names slot", {
   }
 })
 
+test_that("an S4 vector keeps its comment and row.names slots", {
+  check <- function(name, value) {
+    cls <- paste0("RwsTestVector_", name, "_", typeof(value))
+    generator <- methods::setClass(
+      cls,
+      contains = "numeric",
+      slots = setNames(class(value), name),
+      where = environment()
+    )
+    on.exit(methods::removeClass(cls, where = environment()))
+
+    # Set the elements after construction so R leaves the slot alone.
+    x <- do.call(generator, setNames(list(value), name))
+    x[1:2] <- c(1, 2)
+    expect_true(methods::validObject(x))
+
+    for (mode in c("none", "fast", "balanced", "compact")) {
+      out <- rws_unserialize(rws_serialize(x, compress = mode))
+      expect_identical(methods::slot(out, name), value)
+      expect_identical(out, x)
+      expect_true(methods::validObject(out))
+    }
+  }
+
+  check("comment", character())
+  check("comment", 7L)
+  check("row.names", 1.5)
+})
+
 test_that("S4 slots named as the attributes that R has rules for round-trip", {
   # each slot holds what R would refuse or convert if it were set as that
   # attribute of a vector: names that are not strings, dimensions of

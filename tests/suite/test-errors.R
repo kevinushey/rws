@@ -180,16 +180,23 @@ test_that("attributes that do not fit the elements of a vector are rejected", {
   int_bytes <- function(x) writeBin(as.integer(x), raw())
 
   # six elements said to be in three rows of three, and in rows that have
-  # three names
+  # three names, with and without the S4 bit
   m <- matrix(c(11L, 12L, 13L, 14L, 15L, 16L), 2, dimnames = list(c("a", "b"), NULL))
-  expect_identical(rws_unserialize(patched(m, int_bytes(c(2, 3)), int_bytes(c(2, 3)))), m)
-  expect_error(rws_unserialize(patched(m, int_bytes(c(2, 3)), int_bytes(c(3, 3)))), "dims")
-  expect_error(rws_unserialize(patched(m, int_bytes(c(2, 3)), int_bytes(c(3, 2)))), "dimnames")
+  for (x in list(m, asS4(m))) {
+    expect_identical(rws_unserialize(patched(x, int_bytes(c(2, 3)), int_bytes(c(2, 3)))), x)
+    expect_error(rws_unserialize(patched(x, int_bytes(c(2, 3)), int_bytes(c(3, 3)))), "dims")
+    expect_error(rws_unserialize(patched(x, int_bytes(c(2, 3)), int_bytes(c(3, 2)))), "dimnames")
+  }
 
   # the same where the names are shared, and R stores a copy of them
   shared <- list(m, attr(m, "dimnames"))
   expect_identical(rws_unserialize(patched(shared, int_bytes(c(2, 3)), int_bytes(c(2, 3)))), shared)
   expect_error(rws_unserialize(patched(shared, int_bytes(c(2, 3)), int_bytes(c(3, 2)))), "dimnames")
+
+  # On an ordinary vector these names still have their usual rules.
+  v <- structure(c(1, 2), COMMENT = 7L, ROW.NAMES = 1.5)
+  expect_error(rws_unserialize(patched(v, charToRaw("COMMENT"), charToRaw("comment"))), "comment")
+  expect_error(rws_unserialize(patched(v, charToRaw("ROW.NAMES"), charToRaw("row.names"))), "row names")
 
   # A span that fits all four elements but not the two rows.
   x <- ts(matrix(1:4, 2L), start = 2000) + 1

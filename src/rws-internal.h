@@ -341,11 +341,9 @@ enum {
 /* ---- attributes ---- */
 
 /*
- * Whether 'x' has elements: a vector, or a cell of a pairlist. R sets some
- * attributes of those by rules of its own, and a reader sets them that
- * way, except for the 'names' slot of an S4 object. On an object of
- * any other type, the same names are slots like any other and hold
- * what the class says they do.
+ * Whether 'x' has elements: a vector, or a cell of a pairlist. R checks
+ * some attributes against those elements. See use_slot_assignment() in
+ * rws-read.c for the names that can be slots even on an S4 vector.
  */
 static inline bool rws_has_elements(SEXP x)
 {
