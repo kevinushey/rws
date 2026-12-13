@@ -1486,3 +1486,63 @@ void rws_unpack(
   else
     doubles_from_codes(codes, count, packing, dest);
 }
+
+/* A 16-bit count, distinct original patterns in first-use order, then
+   fixed-width indices. The count determines the width. */
+#define PALETTE_LIMIT 2048
+
+size_t rws_encode_palette(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest)
+{
+  /* The packing scratch is idle. Store ids plus one in a half-full table. */
+  int64_t* slots = w->wholes;
+  memset(slots, 0, 2 * PALETTE_LIMIT * sizeof(*slots));
+  uint16_t count = 0;
+  uint8_t* entries = dest + sizeof(count);
+  for (size_t i = 0; i < n / width; i++) {
+    const uint8_t* value = data + i * width;
+    uint64_t key = 0;
+    memcpy(&key, value, width);
+    key ^= key >> 32;
+    size_t at = (size_t) ((key * UINT64_C(0x9e3779b97f4a7c15)) >> 52);
+    while (slots[at] != 0 && memcmp(entries + (slots[at] - 1) * width, value, width) != 0)
+      at = (at + 1) % (2 * PALETTE_LIMIT);
+
+    if (slots[at] == 0) {
+      if (count == PALETTE_LIMIT)
+        return 0;
+      memcpy(entries + count * width, value, width);
+      slots[at] = ++count;
+    }
+    w->codes[i] = (uint32_t) slots[at] - 1;
+  }
+  if (count < 2)
+    return 0;
+  unsigned bits = bits_for(count - 1);
+  size_t size = sizeof(count) + count * width + rws_packed_size(n / width, bits);
+  if (size >= n)
+    return 0;
+  memcpy(dest, &count, sizeof(count));
+  pack_bits(w->codes, n / width, bits, entries + count * width);
+  return size;
+}
+
+void rws_decode_palette(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest)
+{
+  uint16_t count;
+  if (bytes < sizeof(count))
+    rws_corrupt("invalid palette length");
+  memcpy(&count, r->work, sizeof(count));
+  if (count < 2 || count > PALETTE_LIMIT || count > n / width)
+    rws_corrupt("invalid palette size");
+
+  unsigned bits = bits_for(count - 1);
+  if (bytes != sizeof(count) + count * width + rws_packed_size(n / width, bits))
+    rws_corrupt("invalid palette length");
+  const uint8_t* entries = r->work + sizeof(count);
+  unpack_bits(entries + count * width, n / width, bits, r->codes);
+  for (size_t i = 0; i < n / width; i++) {
+    if (r->codes[i] >= count)
+      rws_corrupt("invalid palette index");
+    memcpy(dest + i * width, entries + r->codes[i] * width, width);
+  }
+}
