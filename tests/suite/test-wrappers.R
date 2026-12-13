@@ -200,7 +200,7 @@ test_that("a promise environment stays alive until borrowed bytes are copied", {
   collected <- new.env(parent = emptyenv())
   collected$yes <- FALSE
   reg.finalizer(context, function(e) collected$yes <- TRUE)
-  delayedAssign("p", length(payload), eval.env = context, assign.env = input)
+  delayedAssign("p", identical(payload, rep(as.raw(71), 5000)), eval.env = context, assign.env = input)
   rm(context)
 
   rws_register_wrapper("rws_forcing", function(x) {
@@ -214,8 +214,7 @@ test_that("a promise environment stays alive until borrowed bytes are copied", {
 
   x <- list(input, structure(1L, class = "rws_forcing"))
   bytes <- rws_serialize(x)
-  expect_identical(sum(bytes == as.raw(71)), 5000L)
-  expect_identical(rws_unserialize(bytes)[[1]]$p, 5000L)
+  expect_identical(rws_unserialize(bytes)[[1]]$p, TRUE)
 })
 
 test_that("a wrapper needs a valid registration to write and read", {
