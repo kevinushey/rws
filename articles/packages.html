@@ -119,10 +119,14 @@ You can leave them inside other objects, as in this list.</p>
 <span><span class="va">books</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/rws_write.html">rws_read</a></span><span class="op">(</span><span class="va">path</span><span class="op">)</span></span>
 <span><span class="va">title</span> <span class="op">&lt;-</span> <span class="fu">xml2</span><span class="fu">::</span><span class="fu"><a href="http://xml2.r-lib.org/reference/xml_find_all.html" class="external-link">xml_find_first</a></span><span class="op">(</span><span class="va">books</span><span class="op">$</span><span class="va">book</span>, <span class="st">"/book/title"</span><span class="op">)</span></span>
 <span><span class="fu">xml2</span><span class="fu">::</span><span class="fu"><a href="http://xml2.r-lib.org/reference/xml_text.html" class="external-link">xml_text</a></span><span class="op">(</span><span class="va">title</span><span class="op">)</span></span></code></pre></div>
-<p>The query should return <code>"The Tempest"</code>. A node saved
-separately from its document has its own tree when read back. Save the
-document and repeat the query if you need to navigate to the node’s
-ancestors.</p>
+<p>The query should return <code>"The Tempest"</code>. Saving the title
+element on its own gives it a separate tree. If you save the element and
+its document together, edits to the restored element are visible through
+the restored document.</p>
+<p>The XML parser can join adjacent text nodes when it reads a document.
+If the number of text nodes changes, rws keeps separately saved text
+nodes on their own trees to preserve their original values. To edit the
+text in the document, select it again after loading.</p>
 </div>
 <div class="section level2">
 <h2 id="letting-terra-pack-a-raster">Letting terra pack a raster<a class="anchor" aria-label="anchor" href="#letting-terra-pack-a-raster"></a>
@@ -226,6 +230,10 @@ which registers the methods again. The installed version of your package
 needs to understand the representation you saved. If you expect that
 format to change, include a version number in the value returned by
 <code>wrap</code>.</p>
+<p>Treat the values passed to both methods as read-only. For example, if
+your object stores an XML node, return that node from <code>wrap</code>
+and keep it in the object built by <code>unwrap</code>. Wait until
+loading finishes to navigate to its ancestors or edit the tree.</p>
 <p>See <code><a href="../reference/rws_register_wrapper.html">?rws_register_wrapper</a></code> for how rws chooses a method
 when an object has several classes.</p>
 </div>

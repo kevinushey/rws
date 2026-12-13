@@ -96,9 +96,17 @@ call to each method. Only one explicit pair can be registered per
 class. Unregister the old pair before replacing it.</p>
 <p>rws writes the result of <code>wrap</code> as an ordinary item. It can contain
 other objects with wrappers, but it must not lead back to the original
-object or itself select the same wrapper. Methods should leave the
-objects being saved alone. Objects written entirely by R's own
-serializer, such as constants inside bytecode, bypass these methods.</p>
+object or itself select the same wrapper. Objects written entirely by
+R's own serializer, such as constants inside bytecode, bypass these
+methods.</p>
+<p>Treat the input to each method as read-only. In particular, avoid
+changing shared environments, external pointers or XML trees in place.
+Other objects that refer to them may still be loading. A method can
+build and modify a new object of its own.</p>
+<p>An <code>unwrap</code> method can keep an XML node it receives. If you need a
+related node to stay linked to the same document, include it in the
+value returned by <code>wrap</code>, or look it up after loading finishes. A node
+selected during <code>unwrap</code> may belong to a temporary tree.</p>
 <p>rws saves the class name and the name of the package that registered
 the methods. On read, rws loads that namespace if necessary and looks
 up the matching registration. Methods registered outside a package
