@@ -409,9 +409,11 @@ static void set_attribute(SEXP x, SEXP name, SEXP value)
 
 static void read_attributes(rws_reader* r, SEXP x)
 {
+  SEXP pending_dim = NULL;
   bool check_tsp = false;
   for (;;) {
-    if (rws_peek_u8(r) == RWS_NULL_GROWABLE) {
+    uint8_t tag = rws_peek_u8(r);
+    if (tag == RWS_NULL_GROWABLE) {
       r->cur++;
       if (!rws_vector_type(TYPEOF(x)))
         rws_corrupt("growable flag on a non-vector");
@@ -434,11 +436,29 @@ static void read_attributes(rws_reader* r, SEXP x)
     if (name == R_TspSymbol && value != R_NilValue && rws_has_elements(x)) {
       R_do_slot_assign(x, name, value);
       check_tsp = true;
+    } else if (name == R_DimSymbol && (tag & RWS_DIM_SWAPPED)) {
+      /* Validate 'dim' against the elements now. Setting it removes
+         'dimnames', so reserve their earlier position only afterwards. */
+      if (pending_dim != NULL || value == R_NilValue || !rws_has_elements(x))
+        rws_corrupt("invalid swapped dimensions");
+      Rf_setAttrib(x, name, value);
+      pending_dim = Rf_getAttrib(x, name);
+      keep(r, pending_dim);
+      Rf_setAttrib(x, name, R_NilValue);
+      R_do_slot_assign(x, R_DimNamesSymbol, R_NilValue);
     } else {
+      if (pending_dim != NULL && name == R_DimNamesSymbol) {
+        R_do_slot_assign(x, R_DimSymbol, pending_dim);
+        release(r, 1);
+        pending_dim = NULL;
+      }
       set_attribute(x, name, value);
     }
     UNPROTECT(1);
   }
+
+  if (pending_dim != NULL)
+    rws_corrupt("missing dimnames after swapped dimensions");
 
   if (check_tsp) {
     SEXP tsp = PROTECT(Rf_getAttrib(x, R_TspSymbol));
