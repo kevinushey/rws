@@ -488,6 +488,32 @@ test_that("an xml2 element keeps its qualified name in the doctype", {
   expect_false(grepl("unused", text, fixed = TRUE))
 })
 
+test_that("xml2 handles keep their own R attributes when they share a tree", {
+  skip_if_not_installed("xml2")
+
+  doc <- xml2::read_xml("<r><p>text</p></r>")
+  node <- xml2::xml_child(doc)
+  other <- xml2::xml_child(doc)
+  attr(doc, "note") <- "document"
+  attr(node, "note") <- list(id = 1L, label = "first")
+  attr(other, "note") <- "second"
+
+  tagged <- structure(xml2::xml_child(doc), class = c("tagged", "xml_node"))
+  for (x in list(doc, node, other, tagged)) {
+    expect_identical(attributes(roundtrip(x)), attributes(x))
+  }
+
+  for (reverse in c(FALSE, TRUE)) {
+    x <- list(doc, node, other, node, tagged)
+    out <- if (reverse) rev(roundtrip(rev(x))) else roundtrip(x)
+    expect_identical(lapply(out, attributes), lapply(x, attributes))
+    expect_true(same_object(out[[2]], out[[4]]))
+    xml2::xml_set_text(out[[2]], "changed")
+    expect_identical(xml2::xml_text(out[[1]]), "changed")
+    expect_identical(xml2::xml_text(out[[3]]), "changed")
+  }
+})
+
 test_that("a caller can temporarily override an xml2 default", {
   skip_if_not_installed("xml2")
 

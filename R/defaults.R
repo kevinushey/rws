@@ -145,6 +145,11 @@ xml_tree_writer <- function() {
       .Call(r_rws_xml_lookup, trees, x$doc, tree)
     }
 
+    # Skip the standard names and class that xml2 recreates for us.
+    classes <- if (inherits(x, "xml_document")) c("xml_document", "xml_node") else "xml_node"
+    if (length(attributes(x)) > 2L || !identical(class(x), classes))
+      attr(value, "xml_attributes") <- attributes(x)
+
     if (!inherits(x, "xml_document")) {
       type <- xml2::xml_type(x)
       index <- tree[[type]]
@@ -183,21 +188,30 @@ xml_lookup <- function(tree, position) {
     nodes[[position[[2L]]]]
 }
 
+# Metadata belongs to this R handle, even when the underlying node is
+# shared. Decorate it before returning it or queuing it for relinking.
+xml_handle <- function(value, node = unwrap_xml(value)) {
+  attrs <- attr(value, "xml_attributes", exact = TRUE)
+  if (!is.null(attrs))
+    attributes(node) <- attrs
+  node
+}
+
 unwrap_xml_tree <- function(value) {
   tree <- attr(value, "xml_tree", exact = TRUE)
   if (is.null(tree))
-    return(unwrap_xml(value))
+    return(xml_handle(value))
 
   pos <- attr(value, "xml_position", exact = TRUE)
   if (!is.null(pos)) {
     if (!is.null(tree$doc)) {
       node <- xml_lookup(tree, pos)
       if (!is.null(node))
-        return(node)
-      return(unwrap_xml(value))
+        return(xml_handle(value, node))
+      return(xml_handle(value))
     }
 
-    node <- unwrap_xml(value)
+    node <- xml_handle(value)
     tree$pending <- list(node = node, pos = pos, next_node = tree$pending)
     return(node)
   }
@@ -213,7 +227,7 @@ unwrap_xml_tree <- function(value) {
       tree$pending <- pending$next_node
     }
   }
-  tree$doc
+  xml_handle(value, tree$doc)
 }
 
 # The owner in the file is rws. This keeps our representation distinct
