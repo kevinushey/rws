@@ -23,7 +23,8 @@ rws_load(file, envir = globalenv())
 
 - compress:
 
-  Whether to compress the output. See the section on compression.
+  Use `TRUE` for fast compression, `"compact"` to spend more time
+  comparing encodings, or `FALSE` for no compression.
 
 ## Value
 
@@ -114,6 +115,11 @@ For a long character vector with repeated labels, rws can write a
 dictionary of labels followed by an integer for each element. Older
 versions of rws cannot read files that use these dictionaries. Leave
 compression off when writing files for those versions.
+
+With `compress = "compact"` the writer compares shuffled, plain and
+packable representations by size including headers on each numeric
+block. This can be slower and uses the same file format and Zstandard
+level.
 
 There is no level of compression to choose. After what is done to
 numeric vectors, a higher level of Zstandard was found to take several
