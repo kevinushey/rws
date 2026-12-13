@@ -172,6 +172,26 @@ static int compression_fails(void)
   return failed;
 }
 
+/* PROTECT() does not count as a reference. The only one R counts to
+   the object being saved is from the tail of the list in the environment. */
+static int pairlist_root_fails(void)
+{
+  SEXP env = PROTECT(new_workspace());
+  SEXP root = PROTECT(Rf_cons(env, R_NilValue));
+  SEXP binding = PROTECT(Rf_cons(R_NilValue, root));
+  SEXP name = Rf_install("binding");
+  Rf_defineVar(name, binding, env);
+
+  SEXP bytes = PROTECT(rws_serialize(root, NULL));
+  SEXP out = PROTECT(rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes)));
+  int failed = CDR(Rf_eval(name, CAR(out))) != out;
+  if (failed)
+    printf("FAILED: a pairlist tail no longer refers to the root\n");
+
+  UNPROTECT(5);
+  return failed;
+}
+
 /* Called before rws_init() is, which is to be an R error. */
 static SEXP use_uninitialized(void* data)
 {
@@ -259,7 +279,8 @@ static void run(void* data)
 
   rws_options compressed = { 1 };
   *failed = !refused || wrong_r || round_trip_fails(saved, NULL)
-    || round_trip_fails(saved, &compressed) || compression_fails() || nested_write_fails();
+    || round_trip_fails(saved, &compressed) || compression_fails() || pairlist_root_fails()
+    || nested_write_fails();
 
   /* which R this was shows in the test's output, as it need not be the one built with */
   SEXP version = evaluate("R.version.string", R_BaseEnv);
