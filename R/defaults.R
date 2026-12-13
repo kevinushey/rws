@@ -1,5 +1,8 @@
 # Look for references in both attribute values and element content.
 xml_entity_refs <- function(x) {
+  if (xml2::xml_type(x) == "entity_ref")
+    return(xml2::xml_name(x))
+
   refs <- function(nodes) {
     children <- xml2::xml_contents(nodes)
     xml2::xml_name(children[xml2::xml_type(children) == "entity_ref"])
@@ -12,7 +15,7 @@ xml_entity_refs <- function(x) {
   names
 }
 
-# Only carry the internal entities used by this element. Replaying the
+# Only carry the internal entities used by this node. Replaying the
 # whole DTD can change edited attributes through its type declarations.
 xml_entities <- function(x) {
   top <- xml2::xml_contents(xml2::xml_find_first(x, "/", ns = character()))
@@ -54,6 +57,11 @@ wrap_xml <- function(x) {
     # inside another element would nest its XML declaration there.
     if (xml2::xml_type(x) %in% c("document", "html_document"))
       return(list(document_node = wrap_xml(xml2::xml_root(x))))
+
+    if (xml2::xml_type(x) == "entity_ref") {
+      element <- paste0("<root>", as.character(x), "</root>")
+      return(list(entities = xml_entities(x), name = "root", element = element, reference = TRUE))
+    }
 
     root <- xml2::xml_new_root("root")
     if (xml2::xml_type(x) == "attribute") {
@@ -104,6 +112,8 @@ unwrap_xml <- function(x) {
     subset <- paste(x$entities, collapse = "")
     text <- paste0("<!DOCTYPE ", x$name, " [", subset, "]>", x$element)
     doc <- xml2::read_xml(charToRaw(enc2utf8(text)), options = character())
+    if (isTRUE(x$reference))
+      return(xml2::xml_contents(doc)[[1L]])
     return(xml2::xml_find_first(doc, "/*"))
   }
 
@@ -117,6 +127,13 @@ unwrap_xml <- function(x) {
 # Use the order of nodes of the same kind, independent of namespace
 # prefixes and of text nodes that can coalesce when XML is parsed.
 xml_nodes <- function(doc, type) {
+  # XPath omits references, even from node(). Look inside their owners.
+  if (type == "entity_ref") {
+    owners <- xml2::xml_find_all(doc, "//* | //@*", ns = character())
+    nodes <- xml2::xml_contents(owners)
+    return(unclass(nodes[xml2::xml_type(nodes) == type]))
+  }
+
   path <- switch(type,
     element = "//*",
     attribute = "//@*",

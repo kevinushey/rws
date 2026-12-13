@@ -440,6 +440,33 @@ test_that("xml2 attributes, text and comments survive outside an element", {
   expect_identical(xml2::xml_text(xml2::xml_find_all(doc, "/a/@* | /a/node()")), c("1", "text", "hello"))
 })
 
+test_that("xml2 entity references survive alone, in node sets and with their document", {
+  skip_if_not_installed("xml2")
+
+  doc <- xml2::read_xml(paste0(
+    '<!DOCTYPE r [<!ENTITY word "hello"><!ENTITY label "&word;!">',
+    '<!ENTITY unused "other">]><r>one &label; two<sibling/></r>'
+  ))
+  nodes <- xml2::xml_contents(doc)
+  ref <- nodes[[2]]
+  alone <- roundtrip(ref)
+  expect_identical(xml2::xml_type(alone), "entity_ref")
+  expect_identical(xml2::xml_name(alone), "label")
+  expect_identical(xml2::xml_text(alone), "hello!")
+  expect_false(grepl("unused", as.character(xml2::xml_root(alone)), fixed = TRUE))
+  expect_length(xml2::xml_find_all(alone, "//sibling"), 0L)
+
+  out <- roundtrip(nodes)
+  expect_identical(xml2::xml_type(out), xml2::xml_type(nodes))
+  expect_identical(xml2::xml_text(out), xml2::xml_text(nodes))
+  for (reverse in c(FALSE, TRUE)) {
+    x <- list(doc, nodes)
+    out <- if (reverse) rev(roundtrip(rev(x))) else roundtrip(x)
+    expect_identical(xml2::xml_text(out[[2]]), xml2::xml_text(nodes))
+    expect_identical(out[[2]][[2]], xml2::xml_contents(out[[1]])[[2]])
+  }
+})
+
 test_that("xml2 elements keep internal entities declared by their document", {
   skip_if_not_installed("xml2")
 
