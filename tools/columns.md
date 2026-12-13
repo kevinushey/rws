@@ -40,7 +40,8 @@ Leave all three off to share files with readers predating these methods.
   It tries both the recoded values and successive differences. For example,
   1359 and 1400 become consecutive integers. The method also tries the
   difference of the two most recent eligible integer columns after this
-  mapping to predict another column, such as a delay. A missing key
+  mapping to predict another column, such as a delay. The writer skips
+  a key if any value in the block cannot be recoded. A missing key
   contributes zero. A missing target stays missing. There is no date,
   time zone or midnight adjustment.
 
@@ -58,7 +59,8 @@ and 512 KiB of sorting space. This is in addition to the separate history
 used by `RWS_PREDICT` when enabled. The history keeps the first 524,288
 rows of the last ten eligible literal payloads of at least 1,024 rows.
 These are integer vectors, doubles and ordinary string dictionary indices.
-A dictionary enters the history after its first block and becomes available
+All three methods can compress ordinary dictionary indices. A dictionary
+enters the history after its first block and becomes available
 once all retained rows are filled. Reusing a payload does not advance the
 history. The stored keys follow the original row order.
 

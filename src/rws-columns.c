@@ -164,6 +164,14 @@ static inline bool clock_code(int32_t x)
   return x == INT32_MIN || (x >= 0 && x % 100 < 60);
 }
 
+static bool clock_column(const int32_t* data, size_t count)
+{
+  for (size_t i = 0; i < count; i++)
+    if (!clock_code(data[i]))
+      return false;
+  return true;
+}
+
 static inline uint32_t minutes(int32_t x)
 {
   return x == INT32_MIN ? 0 : (uint32_t) (x / 100 * 60 + x % 100);
@@ -430,8 +438,6 @@ static enum trial_result encode(trial* t, transform p, const uint8_t* data, size
       if (p.method == LINEAR) {
         base = predict(a[i], p.slope);
       } else if (p.method == RADIX_DIFFERENCE) {
-        if (!clock_code(a[i]) || !clock_code(b[i]))
-          return TRIAL_REJECTED;
         base = minutes(a[i]) - minutes(b[i]);
       } else {
         if (p.method != GROUP_DELTA && value != (uint32_t) INT32_MIN) {
@@ -487,7 +493,7 @@ size_t rws_encode_columns(
   if (w->try_radix) {
     for (unsigned j = 0; j < COLUMNS; j++) {
       const column* key = &w->columns->keys[j];
-      if (key->rows != w->column_rows || !key->integer)
+      if (key->rows != w->column_rows || !key->integer || !clock_column(key->data + start, count))
         continue;
       if (!p.second) {
         p.second = (uint8_t) (j + 1);

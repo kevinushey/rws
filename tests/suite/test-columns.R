@@ -90,6 +90,28 @@ test_that("two earlier columns group numeric data and dictionary indices", {
   })
 })
 
+test_that("dictionary indices can use linear and radix prediction without grouping", {
+  column_test({
+    set.seed(127)
+    # First occurrences give the same ids as the integer key. After
+    # the first block the partial dictionary occupies history slot one.
+    n <- 131072L
+    key <- c(0:511, sample(0:511, n - 512L, TRUE))
+    labels <- sprintf("code%04d", key)
+    bytes <- check_column(list(key, labels), "RWS_LINEAR", "linear")
+    expect_identical(bytes[column_headers(bytes) + 1L], as.raw(c(1, 2)))
+
+    clock <- function(m) m %/% 60L * 100L + m %% 60L
+    m <- sample(0:900, n, TRUE)
+    x <- list(clock(m + key), clock(m), labels)
+    bytes <- check_column(x, "RWS_RADIX", "radix", 5L)
+    at <- column_headers(bytes)
+    at <- at[bytes[at] == as.raw(5)]
+    expect_identical(bytes[at + 1L], as.raw(c(2, 3)))
+    expect_identical(bytes[at + 2L], as.raw(c(1, 2)))
+  })
+})
+
 test_that("grouped decimal differences consume exceptions in sorted order", {
   column_test({
     skip_if_not(packs_decimals())
@@ -239,11 +261,27 @@ test_that("mixed-radix transforms preserve large values, missing rows and differ
     codes <- m %/% 60L * 100L + m %% 60L
     x <- rep_len(c(codes, 2400L), 65536L)
     x[100:102] <- c(NA_integer_, 2147483647L, 0L)
-    check_column(x, "RWS_RADIX", "radix")
+    check_column(x, "RWS_RADIX", "radix", 4L)
+    shuffled <- sample(0:127, 65536L, TRUE) * 128L
+    direct <- shuffled %/% 60L * 100L + shuffled %% 60L
+    check_column(direct, "RWS_RADIX", "radix", 3L)
     i <- sample.int(1440L, 65536L, TRUE)
     j <- sample.int(1440L, 65536L, TRUE)
-    bytes <- check_column(list(codes[i], codes[j], as.double(i - j)), "RWS_RADIX", "radix")
-    expect_true(any(bytes[column_headers(bytes)] == as.raw(5)))
+    check_column(list(codes[i], codes[j], as.double(i - j)), "RWS_RADIX", "radix", 5L)
+
+    # An intervening integer column is ineligible if even its final
+    # code cannot be recoded. Missing clock keys still contribute zero.
+    a <- codes[i]
+    b <- codes[j]
+    a[1] <- b[2] <- NA_integer_
+    delay <- as.double(i - j)
+    delay[1:2] <- c(1L - j[1], i[2] - 1L)
+    bad_key <- replace(b, c(32768L, 65536L), -1L)
+    bytes <- check_column(list(a, bad_key, b, delay), "RWS_RADIX", "radix", 5L)
+    at <- column_headers(bytes)
+    at <- at[bytes[at] == as.raw(5)]
+    expect_identical(bytes[at + 1L], as.raw(c(3, 3)))
+    expect_identical(bytes[at + 2L], as.raw(c(1, 1)))
 
     for (bad in c(60L, 199L, -1L)) {
       z <- replace(x, length(x), bad)

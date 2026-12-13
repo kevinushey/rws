@@ -209,6 +209,11 @@ static bool payload_reference(rws_writer* w, uint8_t tag, const uint8_t* data, s
   return false;
 }
 
+static bool try_columns(const rws_writer* w)
+{
+  return w->try_group || w->try_linear || w->try_radix;
+}
+
 /* 'width' says what an element is made of, for compression; see rws_put_payload(). */
 /*
  * 'elements' is 'x', or the vector inside 'x' if 'x' is a wrapper: asking a
@@ -233,7 +238,7 @@ static void write_atomic(rws_writer* w, SEXP x, SEXP elements, uint8_t tag, size
       w->lookup_tried = false;
       memset(w->lookup, 0, sizeof(w->lookup));
     }
-    if ((w->try_group || w->try_linear || w->try_radix) && (kind == RWS_INT || kind == RWS_REAL))
+    if (try_columns(w) && (kind == RWS_INT || kind == RWS_REAL))
       w->column_rows = (size_t) n;
     rws_put_payload(w, data, size, width);
     if (w->column_rows) {
@@ -532,6 +537,8 @@ static bool write_dictionary(rws_writer* w, const SEXP* strings, R_xlen_t n, uin
        take no space proportional to the length of the column. */
     rws_writer_flush(w, 1);
     uint32_t* ids = (uint32_t*) w->buffer;
+    if (try_columns(w))
+      w->column_rows = (size_t) n;
     for (R_xlen_t i = 0; i < n; ) {
       size_t count = (size_t) (n - i);
       if (count > RWS_BLOCK_SIZE / sizeof(uint32_t))
@@ -540,17 +547,15 @@ static bool write_dictionary(rws_writer* w, const SEXP* strings, R_xlen_t n, uin
         ids[j] = table->ids[rws_table_find(table, strings[i + j])];
       if (w->try_predict)
         rws_remember_keys(&w->history, ids, (size_t) n, (size_t) i, count, 4);
-      if (w->try_group) {
-        w->column_rows = (size_t) n;
+      if (w->column_rows)
         w->predict_start = (size_t) i;
-      }
       w->size = count * sizeof(uint32_t);
       rws_writer_flush(w, sizeof(uint32_t));
-      w->column_rows = 0;
-      if (w->try_group || w->try_linear || w->try_radix)
+      if (w->column_rows)
         rws_cache_column(&w->columns, ids, (size_t) n, (size_t) i, count, 4);
       i += (R_xlen_t) count;
     }
+    w->column_rows = 0;
   }
 
   UNPROTECT(1);
