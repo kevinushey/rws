@@ -17,6 +17,7 @@ add_library(
   src/rws-compat.c
   src/rws-filter.c
   src/rws-io.c
+  src/rws-predict.c
   src/rws-read.c
   src/rws-table.c
   src/rws-write.c

@@ -450,7 +450,10 @@ varint_at <- function(bytes, at) {
 # elements are divided by, and its base. See the layout of a block in
 # src/rws-internal.h.
 written_blocks <- function(bytes) {
-  filters <- c("none", "shuffle", "shuffle", "pack", "pack")
+  filters <- c(
+    "none", "shuffle", "shuffle", "pack", "pack", "patches", "patches",
+    "palette", "palette", "delta", "delta", "xor64", "predict", "predict"
+  )
   widths <- c(1, 4, 8, 4, 8)
 
   blocks <- list()
@@ -494,7 +497,7 @@ written_blocks <- function(bytes) {
         at <- at + 8L * as.integer(special)
     }
 
-    if (codec != 0L) {
+    if (codec != 0L || filters[[filter]] %in% c("patches", "palette", "delta", "predict")) {
       data <- varint_at(bytes, at)
       at <- data[[2]]
       data <- data[[1]]
@@ -506,6 +509,7 @@ written_blocks <- function(bytes) {
       filter = filters[[filter]],
       compressed = codec != 0L,
       written = at - start,
+      payload = at - data,
       bits = bits,
       special = special,
       exponent = exponent,

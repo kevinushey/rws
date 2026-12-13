@@ -47,6 +47,9 @@
  *            8 bytes for each special element (RWS_FILTER_PACK8 only)
  *
  * Stored blocks with a variable-length filter payload include its byte count.
+ * PREDICT4 and PREDICT8 contain a prediction header and a Zstandard
+ * frame of shuffled residuals. They may refer to earlier payloads by
+ * position in a bounded history. See rws-predict.c for the layout.
  * A compressed block includes its stored size, smaller than the input
  * to the codec. The data of RWS_CODEC_ZSTD is one
  * Zstandard frame or several, one after another, which together decode to
@@ -118,6 +121,10 @@
 #define RWS_VERSION_PATCHES (1u << 8)
 #define RWS_FILTER_PATCHES4 5
 #define RWS_FILTER_PATCHES8 6
+
+#define RWS_VERSION_PREDICT (1u << 12)
+#define RWS_FILTER_PREDICT4 12
+#define RWS_FILTER_PREDICT8 13
 
 /* The most entries in the dictionary of one character vector. */
 #define RWS_DICTIONARY_BITS 12
@@ -471,6 +478,7 @@ enum {
   RWS_STAT_xor64_bytes,
   RWS_STAT_delta_bytes,
   RWS_STAT_patches_bytes,
+  RWS_STAT_predict_bytes,
   RWS_STAT_stored_blocks,
   RWS_STAT_plain_blocks,
   RWS_STAT_shuffled_blocks,
@@ -480,6 +488,11 @@ enum {
   RWS_STAT_xor64_blocks,
   RWS_STAT_delta_blocks,
   RWS_STAT_patches_blocks,
+  RWS_STAT_predict_blocks,
+  RWS_STAT_adjacent,
+  RWS_STAT_stride,
+  RWS_STAT_difference,
+  RWS_STAT_lookup,
   RWS_STAT_pack_width,
   RWS_STAT_pack_precision,
   RWS_STAT_pack_exceptions,
@@ -581,6 +594,23 @@ typedef struct rws_payloads {
 
 void rws_remember(rws_payloads* cache, uint8_t kind, const void* data, size_t size, uint64_t hash);
 
+/* A bounded history of numeric columns and ordinary dictionary indices.
+   Each slot owns its keys. No R object or address is used by the decoder. */
+#define RWS_KEY_COLUMNS 20
+#define RWS_KEY_ROWS 524288
+
+typedef struct rws_keys {
+  uint16_t* values;
+  size_t rows;
+} rws_keys;
+
+typedef struct rws_history {
+  rws_keys keys[RWS_KEY_COLUMNS];
+} rws_history;
+
+void rws_remember_keys(rws_history* history, const void* data, size_t rows, size_t start, size_t count, unsigned width);
+void rws_forget_keys(rws_history* history);
+
 /* ---- writer ---- */
 
 /* Data that a writer to memory has left where it is. It belongs after the
@@ -617,6 +647,13 @@ typedef struct rws_writer {
   bool try_delta;
   bool try_patches;
   bool try_chunks;
+  bool try_aligned;
+  bool try_predict;
+  rws_history history;
+  size_t predict_rows; /* nonzero only inside an eligible vector's payload */
+  size_t predict_start;
+  bool lookup_tried;
+  uint8_t lookup[3]; /* one-based indices, zero for unused keys */
   bool text_zstd;   /* developer experiment on text and metadata */
   bool has_payload; /* the current buffer also holds atomic vector data */
   rws_payloads payloads;
@@ -799,6 +836,7 @@ typedef struct rws_reader {
   uint32_t block_versions;
   bool chunks;       /* zero-size marker for a chunked dictionary */
   rws_payloads payloads;
+  rws_history history;
   SEXP find_unwrap;  /* NULL unless the header allows RWS_CUSTOM */
   const uint8_t* raw_cur;
   const uint8_t* raw_end;
@@ -921,5 +959,15 @@ void rws_decode_delta(rws_reader* r, size_t bytes, size_t n, unsigned width, uin
 
 size_t rws_encode_patches(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest);
 void rws_decode_patches(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest);
+
+size_t rws_encode_prediction(
+  rws_writer* w,
+  const uint8_t* data,
+  size_t n,
+  unsigned width,
+  uint8_t* dest,
+  uint8_t* scratch
+);
+void rws_decode_prediction(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest);
 
 #endif /* RWS_INTERNAL_H */

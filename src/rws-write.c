@@ -226,7 +226,18 @@ static void write_atomic(rws_writer* w, SEXP x, SEXP elements, uint8_t tag, size
   if (!payload_reference(w, tag, data, size)) {
     rws_put_varint(w, (uint64_t) n);
     rws_category(w, width == 1 ? RWS_STAT_raw : RWS_STAT_numeric);
+    unsigned kind = tag & RWS_KIND_MASK;
+    bool predict = w->try_predict && (kind == RWS_INT || kind == RWS_REAL);
+    if (predict) {
+      w->predict_rows = (size_t) n;
+      w->lookup_tried = false;
+      memset(w->lookup, 0, sizeof(w->lookup));
+    }
     rws_put_payload(w, data, size, width);
+    if (predict) {
+      w->predict_rows = 0;
+      rws_remember_keys(&w->history, data, (size_t) n, 0, (size_t) n, width);
+    }
     rws_category(w, RWS_STAT_metadata);
   }
 
@@ -521,6 +532,8 @@ static bool write_dictionary(rws_writer* w, const SEXP* strings, R_xlen_t n, uin
         count = RWS_BLOCK_SIZE / sizeof(uint32_t);
       for (size_t j = 0; j < count; j++)
         ids[j] = table->ids[rws_table_find(table, strings[i + j])];
+      if (w->try_predict)
+        rws_remember_keys(&w->history, ids, (size_t) n, (size_t) i, count, 4);
       w->size = count * sizeof(uint32_t);
       rws_writer_flush(w, sizeof(uint32_t));
       i += (R_xlen_t) count;
