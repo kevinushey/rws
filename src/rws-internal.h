@@ -445,6 +445,8 @@ size_t rws_packed_size(size_t count, unsigned bits);
  * packed. 'wholes' is room for a 64-bit number for each double, and carries
  * what the plan worked out about them over to rws_pack().
  */
+bool rws_plan_outliers(const uint8_t* data, size_t n, const rws_packing* original,
+                       rws_packing* packing, int64_t* wholes);
 bool rws_pack_plan(const void* data, size_t n, unsigned width, rws_packing* packing, int64_t* wholes);
 
 /* Pack elements as planned into 'dest'. 'codes' is room for a 32-bit number for each element. */
