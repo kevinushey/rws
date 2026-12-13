@@ -396,6 +396,14 @@ static bool use_slot_assignment(SEXP x, SEXP name)
   return false;
 }
 
+/* Assigning list() as dimnames normally removes the attribute. An S4
+ * array can have a slot holding that list, with no labels to check. */
+static bool empty_dimnames_slot(SEXP x, SEXP name, SEXP value)
+{
+  return name == R_DimNamesSymbol && TYPEOF(value) == VECSXP && XLENGTH(value) == 0 &&
+    Rf_isS4(x) && rws_vector_type(TYPEOF(x)) && Rf_getAttrib(x, R_DimSymbol) != R_NilValue;
+}
+
 /* What R_compute_identical() takes to compare everything, bit for bit. */
 #define RWS_IDENTICAL_STRICT 127
 
@@ -416,7 +424,7 @@ static void set_attribute(SEXP x, SEXP name, SEXP value)
      else to either, for any name but '.Data'; it stores a stand-in for
      NULL. 'class' is left to its rule for every object, which is how one
      comes to be marked as having a class. */
-  if (value != R_NilValue && use_slot_assignment(x, name)) {
+  if (value != R_NilValue && (use_slot_assignment(x, name) || empty_dimnames_slot(x, name, value))) {
     R_do_slot_assign(x, name, value);
     return;
   }
@@ -454,6 +462,8 @@ static void set_attribute(SEXP x, SEXP name, SEXP value)
 static void read_attributes(rws_reader* r, SEXP x)
 {
   bool check_tsp = false;
+  bool saw_dim = false;
+  SEXP dim_slot = NULL;
   for (;;) {
     if (rws_peek_u8(r) == RWS_NULL_GROWABLE) {
       r->cur++;
@@ -472,6 +482,19 @@ static void read_attributes(rws_reader* r, SEXP x)
       rws_corrupt("attribute name is not a symbol");
 
     SEXP value = PROTECT(read_item(r));
+
+    /* Keep a double slot until R has checked the shape and the labels
+       using integer dimensions. Only one shape can be checked. */
+    if (name == R_DimSymbol && Rf_isS4(x) && rws_vector_type(TYPEOF(x))) {
+      if (saw_dim)
+        rws_corrupt("duplicate dimensions");
+      saw_dim = true;
+      if (TYPEOF(value) == REALSXP) {
+        keep(r, value);
+        dim_slot = value;
+      }
+    }
+
     /* Arithmetic on a multivariate time series can put 'tsp' before
        'dim'. Keep its place in the list, but let the reader check the
        time span only once it knows how many rows there are. */
@@ -491,6 +514,20 @@ static void read_attributes(rws_reader* r, SEXP x)
     else
       check_time_span(x, tsp);
     UNPROTECT(1);
+  }
+
+  if (dim_slot != NULL) {
+    /* Coercion to integer must not have changed any extent. */
+    SEXP dim = Rf_getAttrib(x, R_DimSymbol);
+    const int* checked = DATAPTR_RO(dim);
+    const double* extents = DATAPTR_RO(dim_slot);
+    R_xlen_t n = XLENGTH(dim);
+    for (R_xlen_t i = 0; i < n; i++) {
+      if (extents[i] != checked[i])
+        rws_corrupt("non-integer dimension");
+    }
+    R_do_slot_assign(x, R_DimSymbol, dim_slot);
+    release(r, 1);
   }
 }
 

@@ -156,6 +156,51 @@ test_that("S4 slots named as the attributes that R has rules for round-trip", {
   }
 })
 
+test_that("an S4 matrix keeps double dimensions and empty dimnames slots", {
+  dims <- methods::setClass(
+    "RwsTestDoubleDims",
+    contains = "matrix",
+    slots = c(dim = "numeric"),
+    where = environment()
+  )
+  on.exit(methods::removeClass("RwsTestDoubleDims", where = environment()))
+
+  labels <- methods::setClass(
+    "RwsTestEmptyLabels",
+    contains = "matrix",
+    slots = c(dimnames = "list"),
+    where = environment()
+  )
+  on.exit(methods::removeClass("RwsTestEmptyLabels", where = environment()), add = TRUE)
+
+  m <- matrix(1:4, 2L, dimnames = list(c("a", "b"), NULL))
+  x <- dims(m)
+  x@dim <- c(2, 2)
+  y <- labels(m)
+  y@dimnames <- list()
+  expect_true(methods::validObject(x))
+  expect_true(methods::validObject(y))
+
+  for (mode in c("none", "fast", "balanced", "compact")) {
+    pair <- list(x, y, x@dim, y@dimnames)
+    out <- rws_unserialize(rws_serialize(pair, compress = mode))
+    expect_identical(out[[1L]], x)
+    expect_identical(out[[2L]], y)
+    expect_true(methods::validObject(out[[1L]]))
+    expect_true(methods::validObject(out[[2L]]))
+    expect_true(same_object(out[[1L]]@dim, out[[3L]]))
+    expect_true(same_object(out[[2L]]@dimnames, out[[4L]]))
+    expect_serialized_alike(out, pair)
+  }
+
+  x@dim <- c(2, 2.5)
+  expect_error(roundtrip(x), "dimension")
+  x@dim <- c(2, 3)
+  expect_error(roundtrip(x), "dims")
+  x@dim <- c(1, 4)
+  expect_error(roundtrip(x), "dimnames")
+})
+
 test_that("S4 objects of every kind that are reachable twice round-trip", {
   env <- new.env(parent = emptyenv())
   objects <- list(

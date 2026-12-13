@@ -203,6 +203,15 @@ test_that("attributes that do not fit the elements of a vector are rejected", {
   expect_identical(rws_unserialize(patched(shared, int_bytes(c(2, 3)), int_bytes(c(2, 3)))), shared)
   expect_error(rws_unserialize(patched(shared, int_bytes(c(2, 3)), int_bytes(c(3, 2)))), "dimnames")
 
+  # Two different shapes for one S4 array, each valid on its own.
+  x <- asS4(matrix(1:4, 2))
+  for (first in list(c(2, 2), c(2L, 2L))) {
+    methods::slot(x, "dim", check = FALSE) <- first
+    attr(x, "DIM") <- c(1, 4)
+    bytes <- patched(x, charToRaw("DIM"), charToRaw("dim"))
+    expect_error(rws_unserialize(bytes), "duplicate dimensions")
+  }
+
   # On an ordinary vector these names still have their usual rules.
   v <- structure(c(1, 2), COMMENT = 7L, ROW.NAMES = 1.5)
   expect_error(rws_unserialize(patched(v, charToRaw("COMMENT"), charToRaw("comment"))), "comment")
