@@ -1,0 +1,451 @@
+/*
+ * Optional prediction of numeric payloads. This operates on the bytes that
+ * were already serialized, never on references to R objects. A key can be
+ * lossy: it selects a prediction, and the residual corrects every miss.
+ */
+
+#include <stdlib.h>
+
+#include "rws-internal.h"
+
+/* The last twenty integer vectors, real vectors and ordinary dictionary
+   index vectors of at least 1024 rows, newest first. Keep only the first
+   524288 keys of each, at most 20 MiB. Record dictionary ids before R's
+   string conversion can change which labels compare equal. */
+void rws_remember(rws_history* history, const void* data, size_t rows, size_t start, size_t count, unsigned width)
+{
+  if (rows < 1024 || start >= RWS_KEY_ROWS)
+    return;
+
+  size_t limit = rows < RWS_KEY_ROWS ? rows : RWS_KEY_ROWS;
+  rws_keys* keys = history->keys;
+  if (start == 0) {
+    uint16_t* values = realloc(keys[RWS_KEY_COLUMNS - 1].values, limit * sizeof(uint16_t));
+    if (values == NULL)
+      Rf_error("rws: cannot allocate prediction keys");
+    memmove(keys + 1, keys, (RWS_KEY_COLUMNS - 1) * sizeof(*keys));
+    keys->values = values;
+    keys->rows = 0; /* a dictionary can arrive in several pieces */
+  }
+
+  if (count > limit - start)
+    count = limit - start;
+  const uint8_t* bytes = data;
+  uint16_t* out = keys->values + start;
+  if (width == 4) {
+    for (size_t i = 0; i < count; i++)
+      memcpy(out + i, bytes + i * 4, 2);
+  } else {
+    /* Keep small whole numbers useful for subtraction too. */
+    for (size_t i = 0; i < count; i++) {
+      double x;
+      memcpy(&x, bytes + i * 8, 8);
+      if (x >= -INT32_MAX && x <= INT32_MAX && x == (int32_t) x) {
+        out[i] = (uint16_t) (int32_t) x;
+      } else {
+        uint64_t bits;
+        memcpy(&bits, bytes + i * 8, 8);
+        bits ^= bits >> 32;
+        out[i] = (uint16_t) ((bits * UINT64_C(0x9e3779b97f4a7c15)) >> 48);
+      }
+    }
+  }
+  if (start + count == limit)
+    keys->rows = rows;
+}
+
+void rws_forget(rws_history* history)
+{
+  for (unsigned i = 0; i < RWS_KEY_COLUMNS; i++)
+    free(history->keys[i].values);
+}
+
+/*
+ * A prediction block stores a 16-byte header followed by Zstandard on
+ * shuffled residuals. The header holds the method, three one-based key
+ * positions (zero if unused), a 32-bit stride or row offset, and one
+ * optional double pattern. Every block resets its predictor.
+ *
+ * Keep this order in sync with RWS_STAT_adjacent through RWS_STAT_lookup.
+ */
+enum { ADJACENT, STRIDE, DIFFERENCE, LOOKUP };
+#define HEADER_SIZE 16
+#define SLOT_BITS 14
+#define SLOTS (1u << SLOT_BITS)
+
+typedef struct prediction {
+  uint8_t method;
+  uint8_t keys[3];
+  uint32_t parameter;
+  uint64_t special;
+} prediction;
+
+/* Each slot predicts the last value that used it. Collisions need no
+   special treatment: the reader makes exactly the same prediction. */
+static inline uint32_t slot(const uint16_t* const* keys, size_t i)
+{
+  uint32_t value = keys[0][i];
+  if (keys[1] != NULL)
+    value = value * UINT32_C(0x85ebca6b) + keys[1][i];
+  if (keys[2] != NULL)
+    value = value * UINT32_C(0x85ebca6b) + keys[2][i];
+  return (value * UINT32_C(0x9e3779b9)) >> (32 - SLOT_BITS);
+}
+
+static inline uint64_t word(const uint8_t* data, size_t i, unsigned width)
+{
+  uint64_t value = 0;
+  if (width == 4)
+    memcpy(&value, data + i * 4, 4);
+  else
+    memcpy(&value, data + i * 8, 8);
+  return value;
+}
+
+/* Sample the first block once per vector. Compare up to three keys
+   without building a table proportional to the number of tuples. */
+static void choose_keys(rws_writer* w, const uint8_t* data, size_t count, unsigned width)
+{
+  uint8_t choices[RWS_KEY_COLUMNS + 1] = { 0 };
+  unsigned n = 0;
+  for (unsigned i = 0; i < RWS_KEY_COLUMNS; i++)
+    if (w->history.keys[i].rows == w->predict_rows)
+      choices[++n] = (uint8_t) (i + 1);
+
+  if (!n)
+    return;
+
+  /* A lookup cannot hit more often than its target repeats. Counting
+     occupied buckets gives an upper bound even when two values collide.
+     Reuse the packing scratch for the samples and the most recent rows. */
+  size_t samples = count < 1024 ? count : 1024;
+  size_t best = samples / 4;
+  uint32_t* last = w->codes;
+  uint64_t* values = (uint64_t*) w->wholes;
+  memset(last, 0, SLOTS * sizeof(*last));
+  size_t possible = 0;
+  for (size_t j = 0; j < samples; j++) {
+    uint64_t value = word(data, j * count / samples, width);
+    values[j] = value;
+    size_t at = ((value ^ (value >> 32)) * UINT64_C(0x9e3779b97f4a7c15)) >> (64 - SLOT_BITS);
+    if (last[at]++)
+      possible++;
+  }
+  if (possible <= best)
+    return;
+
+  /* Assign each trial a disjoint range of row numbers, so stale slots
+     are recognizable without clearing the whole table for each tuple. */
+  memset(last, 0, SLOTS * sizeof(*last));
+  uint32_t base = 0;
+  for (unsigned a = 1; a <= n; a++) {
+    for (unsigned b = 0; b < a; b++) {
+      for (unsigned c = 0; c < (b ? b : 1); c++) {
+        const uint16_t* keys[] = {
+          w->history.keys[choices[a] - 1].values,
+          b ? w->history.keys[choices[b] - 1].values : NULL,
+          c ? w->history.keys[choices[c] - 1].values : NULL
+        };
+        size_t hits = 0;
+        for (size_t j = 0; j < samples; j++) {
+          size_t i = j * count / samples;
+          uint32_t at = slot(keys, i);
+          uint32_t prev = last[at];
+          if (prev > base && values[prev - base - 1] == values[j])
+            hits++;
+          last[at] = base + (uint32_t) j + 1;
+        }
+        base += (uint32_t) samples;
+        if (hits > best) {
+          w->lookup[0] = choices[a];
+          w->lookup[1] = choices[b];
+          w->lookup[2] = choices[c];
+          best = hits;
+          if (best == possible)
+            return;
+        }
+      }
+    }
+  }
+}
+
+/* Resolve all indices and bounds before using any column. */
+static void resolve(const rws_history* history, const prediction* p, size_t count, const uint16_t** keys)
+{
+  size_t start = p->parameter;
+  if (start >= RWS_KEY_ROWS || count > RWS_KEY_ROWS - start)
+    rws_corrupt("invalid prediction offset");
+
+  size_t rows = 0;
+  for (unsigned j = 0; j < 3; j++) {
+    unsigned id = p->keys[j];
+    if (!id) {
+      keys[j] = NULL;
+      continue;
+    }
+    if (id > RWS_KEY_COLUMNS)
+      rws_corrupt("invalid prediction key");
+    const rws_keys* column = &history->keys[id - 1];
+    if (column->rows < start + count || (rows && column->rows != rows))
+      rws_corrupt("unavailable prediction key");
+    rows = column->rows;
+    keys[j] = column->values + start;
+  }
+}
+
+/* On write, the previous value is in the input. On read it has just
+   been restored in the output. XOR preserves every bit, even on misses. */
+static inline void lookup(
+  const uint16_t* const* keys,
+  const uint8_t* data,
+  size_t count,
+  unsigned width,
+  uint32_t* last,
+  uint8_t* dest,
+  bool decode
+) {
+  memset(last, 0, SLOTS * sizeof(*last));
+  for (size_t i = 0; i < count; i++) {
+    uint32_t at = slot(keys, i);
+    uint32_t prev = last[at];
+    uint64_t value = word(data, i, width);
+    if (prev)
+      value ^= word(decode ? dest : data, prev - 1, width);
+    if (width == 4)
+      memcpy(dest + i * 4, &value, 4);
+    else
+      memcpy(dest + i * 8, &value, 8);
+    last[at] = (uint32_t) i + 1;
+  }
+}
+
+static uint32_t gcd(uint32_t a, uint32_t b)
+{
+  while (b) {
+    uint32_t next = a % b;
+    a = b;
+    b = next;
+  }
+  return a;
+}
+
+/* For arithmetic use signed 32-bit integers, reserving INT32_MIN for
+   integer NA or one exact double pattern, often NA_real_. */
+static bool integers(
+  const uint8_t* data,
+  size_t count,
+  unsigned width,
+  uint32_t* values,
+  uint32_t* stride,
+  uint64_t* special
+) {
+  bool seen = false;
+  *stride = 0;
+  for (size_t i = 0; i < count; i++) {
+    int32_t value;
+    if (width == 4) {
+      memcpy(&value, data + 4 * i, 4);
+    } else {
+      double x;
+      memcpy(&x, data + 8 * i, 8);
+      value = x >= -INT32_MAX && x <= INT32_MAX ? (int32_t) x : INT32_MIN;
+      double exact = (double) value;
+      if (value == INT32_MIN || memcmp(&exact, data + 8 * i, 8) != 0) {
+        uint64_t bits = word(data, i, 8);
+        if (seen && bits != *special)
+          return false;
+        *special = bits;
+        seen = true;
+        value = INT32_MIN;
+      }
+    }
+    values[i] = (uint32_t) value;
+    if (*stride != 1 && value != INT32_MIN)
+      *stride = gcd(*stride, (uint32_t) (value < 0 ? -value : value));
+  }
+  return true;
+}
+
+/* All differences are modulo 2^32, including across a change of sign.
+   Zigzag maps small residuals of either sign to small codes. The one
+   residual that would collide with a missing value disqualifies a plan. */
+static bool arithmetic(
+  const prediction* p,
+  const uint16_t* const* keys,
+  const uint32_t* values,
+  size_t count,
+  uint8_t* planes
+) {
+  uint32_t previous = 0;
+  for (size_t i = 0; i < count; i++) {
+    uint32_t value = values[i];
+    uint32_t code = UINT32_MAX;
+    if (value != (uint32_t) INT32_MIN) {
+      uint32_t diff;
+      if (p->method == DIFFERENCE) {
+        diff = value - keys[0][i] + keys[1][i];
+      } else {
+        int32_t whole;
+        memcpy(&whole, &value, 4);
+        uint32_t scaled = (uint32_t) (whole / (int32_t) p->parameter);
+        diff = scaled - previous;
+        if (p->method == ADJACENT)
+          previous = scaled;
+      }
+      code = (diff << 1) ^ (0u - (diff >> 31));
+      if (code == UINT32_MAX)
+        return false;
+    }
+    for (unsigned j = 0; j < 4; j++)
+      planes[j * count + i] = (uint8_t) (code >> (8 * j));
+  }
+  return true;
+}
+
+static size_t compress_prediction(
+  rws_writer* w,
+  const prediction* p,
+  size_t bytes,
+  size_t best,
+  uint8_t* dest,
+  uint8_t* scratch
+) {
+  size_t length = rws_zstd_compress(w->encoder, w->wholes, bytes, scratch, best - HEADER_SIZE);
+  if (!length || length + HEADER_SIZE >= best)
+    return best;
+
+  dest[0] = p->method;
+  memcpy(dest + 1, p->keys, 3);
+  memcpy(dest + 4, &p->parameter, 4);
+  memcpy(dest + 8, &p->special, 8);
+  memcpy(dest + HEADER_SIZE, scratch, length);
+  return HEADER_SIZE + length;
+}
+
+size_t rws_encode_prediction(
+  rws_writer* w,
+  const uint8_t* data,
+  size_t n,
+  unsigned width,
+  uint8_t* dest,
+  uint8_t* scratch
+) {
+  size_t count = n / width;
+  size_t start = w->predict_start;
+  size_t best = n;
+  const uint16_t* keys[3] = { NULL };
+  if (start == 0)
+    choose_keys(w, data, count, width);
+
+  if (start < RWS_KEY_ROWS && w->lookup[0]) {
+    prediction p = { LOOKUP, { 0 }, (uint32_t) start, 0 };
+    memcpy(p.keys, w->lookup, 3);
+    resolve(&w->history, &p, count, keys);
+    lookup(keys, data, count, width, (uint32_t*) w->wholes, (uint8_t*) w->codes, false);
+    rws_shuffle((uint8_t*) w->codes, (uint8_t*) w->wholes, n, width);
+    best = compress_prediction(w, &p, n, best, dest, scratch);
+  }
+
+  uint32_t stride;
+  prediction p = { ADJACENT, { 0 }, 1, 0 };
+  if (integers(data, count, width, w->codes, &stride, &p.special)) {
+    /* A common unit, e.g. 3600 seconds, can help both before and after
+       differencing. Adjacent predictions skip missing values. */
+    if (stride > 1)
+      p.parameter = stride;
+    if (arithmetic(&p, keys, w->codes, count, (uint8_t*) w->wholes))
+      best = compress_prediction(w, &p, count * 4, best, dest, scratch);
+
+    if (stride > 1) {
+      p.method = STRIDE;
+      if (arithmetic(&p, keys, w->codes, count, (uint8_t*) w->wholes))
+        best = compress_prediction(w, &p, count * 4, best, dest, scratch);
+    }
+
+    /* Try the difference of the two most recent equal-length columns.
+       The codes, including any truncation to 16 bits, are the same on
+       both sides. Unsuitable predictors lose the size comparison. */
+    if (start < RWS_KEY_ROWS) {
+      unsigned found = 0;
+      for (unsigned i = 0; i < RWS_KEY_COLUMNS && found < 2; i++)
+        if (w->history.keys[i].rows == w->predict_rows)
+          p.keys[1 - found++] = (uint8_t) (i + 1);
+      if (found == 2) {
+        p.method = DIFFERENCE;
+        p.parameter = (uint32_t) start;
+        resolve(&w->history, &p, count, keys);
+        if (arithmetic(&p, keys, w->codes, count, (uint8_t*) w->wholes))
+          best = compress_prediction(w, &p, count * 4, best, dest, scratch);
+      }
+    }
+  }
+  return best < n ? best : 0;
+}
+
+void rws_decode_prediction(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest)
+{
+  if (bytes <= HEADER_SIZE)
+    rws_corrupt("short prediction header");
+
+  prediction p;
+  p.method = r->work[0];
+  memcpy(p.keys, r->work + 1, 3);
+  memcpy(&p.parameter, r->work + 4, 4);
+  memcpy(&p.special, r->work + 8, 8);
+
+  size_t count = n / width;
+  const uint16_t* keys[3] = { NULL };
+  if ((width == 4 || p.method == LOOKUP) && p.special != 0)
+    rws_corrupt("unexpected prediction special");
+  if (p.method == ADJACENT || p.method == STRIDE) {
+    if (!p.parameter || p.parameter > INT32_MAX || p.keys[0] || p.keys[1] || p.keys[2])
+      rws_corrupt("invalid prediction stride");
+  } else if (p.method == LOOKUP || p.method == DIFFERENCE) {
+    if (!p.keys[0] || p.keys[0] <= p.keys[1] || (p.keys[2] && p.keys[1] <= p.keys[2]) ||
+        (p.method == DIFFERENCE && (!p.keys[1] || p.keys[2])))
+      rws_corrupt("invalid prediction keys");
+    resolve(&r->history, &p, count, keys);
+  } else {
+    rws_corrupt("unknown prediction method");
+  }
+
+  unsigned size = p.method == LOOKUP ? width : 4;
+  if (!rws_zstd_decompress(r->decoder, r->work + HEADER_SIZE, bytes - HEADER_SIZE, r->codes, count * size))
+    rws_corrupt("invalid prediction frame");
+  rws_unshuffle((uint8_t*) r->codes, r->work, count * size, size);
+
+  if (p.method == LOOKUP) {
+    lookup(keys, r->work, count, width, r->codes, dest, true);
+    return;
+  }
+
+  uint32_t previous = 0;
+  for (size_t i = 0; i < count; i++) {
+    uint32_t code;
+    memcpy(&code, r->work + i * 4, 4);
+    int32_t value = INT32_MIN;
+    if (code != UINT32_MAX) {
+      uint32_t scaled = (code >> 1) ^ (0u - (code & 1));
+      if (p.method == DIFFERENCE)
+        scaled += (uint32_t) keys[0][i] - keys[1][i];
+      else if (p.method == ADJACENT)
+        scaled += previous;
+      if (p.method == ADJACENT)
+        previous = scaled;
+
+      memcpy(&value, &scaled, 4);
+      int64_t whole = (int64_t) value * (p.method == DIFFERENCE ? 1 : p.parameter);
+      if (whole < -INT32_MAX || whole > INT32_MAX)
+        rws_corrupt("prediction outside numeric range");
+      value = (int32_t) whole;
+    }
+    if (width == 4) {
+      memcpy(dest + 4 * i, &value, 4);
+    } else if (code == UINT32_MAX) {
+      memcpy(dest + 8 * i, &p.special, 8);
+    } else {
+      double x = (double) value;
+      memcpy(dest + 8 * i, &x, 8);
+    }
+  }
+}

@@ -492,6 +492,9 @@ static SEXP read_atomic(rws_reader* r, uint8_t tag, SEXPTYPE type, size_t elemen
   if (n > 0)
     rws_get_bytes(r, data, (size_t) n * element_size);
 
+  if ((r->block_versions & RWS_VERSION_PREDICT) && (type == INTSXP || type == REALSXP))
+    rws_remember(&r->history, data, (size_t) n, 0, (size_t) n, (unsigned) element_size);
+
   UNPROTECT(1);
   finish_leaf(r, x, tag);
   return x;
@@ -701,6 +704,8 @@ static void read_dictionary(rws_reader* r, SEXP x, R_xlen_t n)
     if (take > RWS_BLOCK_SIZE / sizeof(uint32_t))
       take = RWS_BLOCK_SIZE / sizeof(uint32_t);
     const uint8_t* data = rws_get_span(r, take * sizeof(uint32_t));
+    if (r->block_versions & RWS_VERSION_PREDICT)
+      rws_remember(&r->history, data, (size_t) n, (size_t) i, take, 4);
     rws_reader_poll(r);
     for (size_t j = 0; j < take; j++) {
       uint32_t id;
@@ -1591,7 +1596,8 @@ uint8_t rws_read_header(rws_reader* r)
 
   uint32_t version;
   memcpy(&version, header + RWS_MAGIC_SIZE + 1, sizeof(version));
-  r->block_versions = version & (RWS_VERSION_PALETTE | RWS_VERSION_XOR64 | RWS_VERSION_DELTA);
+  r->block_versions = version & (RWS_VERSION_PALETTE | RWS_VERSION_XOR64 |
+                                  RWS_VERSION_DELTA | RWS_VERSION_PREDICT);
   if ((version & ~r->block_versions) != RWS_FORMAT_VERSION) {
     Rf_error(
       "rws: input has format version %u, but this version of rws reads version %u",

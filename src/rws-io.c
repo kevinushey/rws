@@ -84,11 +84,13 @@ static unsigned filter_width(unsigned filter)
 {
   switch (filter) {
   case RWS_FILTER_SHUFFLE4:
+  case RWS_FILTER_PREDICT4:
   case RWS_FILTER_PALETTE4:
   case RWS_FILTER_DELTA4:
   case RWS_FILTER_PACK4:
     return 4;
   case RWS_FILTER_SHUFFLE8:
+  case RWS_FILTER_PREDICT8:
   case RWS_FILTER_PALETTE8:
   case RWS_FILTER_XOR64:
   case RWS_FILTER_DELTA8:
@@ -115,6 +117,9 @@ static uint32_t block_version(unsigned filter)
   case RWS_FILTER_DELTA4:
   case RWS_FILTER_DELTA8:
     return RWS_VERSION_DELTA;
+  case RWS_FILTER_PREDICT4:
+  case RWS_FILTER_PREDICT8:
+    return RWS_VERSION_PREDICT;
   default:
     return 0;
   }
@@ -123,7 +128,8 @@ static uint32_t block_version(unsigned filter)
 static bool stored_length(unsigned filter)
 {
   return filter == RWS_FILTER_PALETTE4 || filter == RWS_FILTER_PALETTE8 ||
-         filter == RWS_FILTER_DELTA4 || filter == RWS_FILTER_DELTA8;
+         filter == RWS_FILTER_DELTA4 || filter == RWS_FILTER_DELTA8 ||
+         filter == RWS_FILTER_PREDICT4 || filter == RWS_FILTER_PREDICT8;
 }
 
 /* ---- writer ---- */
@@ -945,7 +951,10 @@ static void account_block(rws_writer* w, const uint8_t* data, const encoding* be
 
   /* Same ordering for bytes and counts. */
   unsigned method;
-  if (best->filter == RWS_FILTER_PALETTE4 || best->filter == RWS_FILTER_PALETTE8)
+  if (best->filter == RWS_FILTER_PREDICT4 || best->filter == RWS_FILTER_PREDICT8) {
+    method = 8;
+    stats->values[RWS_STAT_adjacent + best->data[0]]++;
+  } else if (best->filter == RWS_FILTER_PALETTE4 || best->filter == RWS_FILTER_PALETTE8)
     method = 5;
   else if (best->filter == RWS_FILTER_XOR64)
     method = 6;
@@ -1166,6 +1175,21 @@ static void write_block(
     }
   }
 
+  if (w->predict_rows && is_element_width(width) && n >= RWS_FILTER_MIN_SIZE) {
+    size_t bound = rws_zstd_bound(RWS_BLOCK_SIZE);
+    uint8_t* second = buffer + RWS_BLOCK_SIZE + BLOCK_HEADER_MAX;
+    uint8_t* third = second + bound + BLOCK_HEADER_MAX;
+    uint8_t* dest = best.data == buffer ? second : buffer;
+    uint8_t* scratch = best.data == third ? second : third;
+    size_t size = rws_encode_prediction(w, data, n, width, dest, scratch);
+    unsigned filter = width == 4 ? RWS_FILTER_PREDICT4 : RWS_FILTER_PREDICT8;
+    encoding candidate = { dest, size, RWS_CODEC_STORED, filter };
+    if (size && block_size(n, &candidate, NULL) < length + best.size) {
+      best = candidate;
+      length = encode_block_header(header, n, &best, NULL);
+    }
+  }
+
   w->block_versions |= block_version(best.filter);
   if (w->stats != NULL) {
     account_block(w, data, &best, length + best.size);
@@ -1217,6 +1241,8 @@ void rws_writer_start_blocks(rws_writer* w)
   w->try_xor64 = xor64 != NULL && strcmp(xor64, "1") == 0;
   const char* delta = getenv("RWS_DELTA");
   w->try_delta = delta != NULL && strcmp(delta, "1") == 0;
+  const char* predict = getenv("RWS_PREDICT");
+  w->try_predict = predict != NULL && strcmp(predict, "1") == 0;
   const char* aligned = getenv("RWS_ALIGN");
   w->try_aligned = aligned != NULL && strcmp(aligned, "1") == 0;
   const char* chunks = getenv("RWS_LARGE_DICTIONARIES");
@@ -1272,6 +1298,9 @@ static void put(rws_writer* w, const void* data, size_t n, unsigned width, bool 
       /* the last full block has none to hand a trial on to, and is spared
          sampling itself for the next; many a vector is a single block */
       trial.lost.final = n - offset < 2 * RWS_BLOCK_SIZE;
+
+      if (w->predict_rows)
+        w->predict_start = offset / width;
 
       /* a last block that is shorter is tried every way: its size says
          nothing next to that of the others */
@@ -1404,6 +1433,7 @@ void rws_writer_close(rws_writer* w)
   free(w->work);
   free(w->codes);
   free(w->wholes);
+  rws_forget(&w->history);
   free(w->output);
   free(w->borrowed);
 
@@ -1464,6 +1494,7 @@ void rws_reader_close(rws_reader* r)
   free(r->decoded);
   free(r->work);
   free(r->codes);
+  rws_forget(&r->history);
   free(r->translated);
   free(r->string_pages);
   rws_zstd_decoder_free(r->decoder);
@@ -1708,6 +1739,10 @@ static void read_block_data(rws_reader* r, const block* b, uint8_t* dest)
   }
 
   switch (b->filter) {
+  case RWS_FILTER_PREDICT4:
+  case RWS_FILTER_PREDICT8:
+    rws_decode_prediction(r, b->filtered_size, b->size, filter_width(b->filter), dest);
+    break;
   case RWS_FILTER_PALETTE4:
   case RWS_FILTER_PALETTE8:
     memset(r->work + b->filtered_size, 0, RWS_PACK_SLACK);
