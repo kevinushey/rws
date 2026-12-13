@@ -389,6 +389,31 @@ test_that("xml2 preserves whitespace between elements without adding indentation
   }
 })
 
+test_that("xml2 keeps the base URL of a document and its standalone nodes", {
+  skip_if_not_installed("xml2")
+
+  url <- "https://example.org/a/b.xml"
+  doc <- xml2::read_xml(
+    '<!DOCTYPE r [<!ENTITY label "hello">]><r><a id="x">text</a><b>&label;</b></r>',
+    base_url = url
+  )
+  html <- xml2::read_html("<p>text</p>", base_url = url)
+  for (x in list(
+    doc,
+    xml2::xml_child(doc),
+    xml2::xml_child(doc, 2),
+    xml2::xml_find_first(doc, "//@id"),
+    xml2::xml_find_first(doc, "/"),
+    html,
+    xml2::xml_find_first(html, "//p")
+  )) {
+    expect_identical(xml2::xml_url(roundtrip(x)), url)
+  }
+
+  plain <- xml2::read_xml("<r/>")
+  expect_identical(xml2::xml_url(roundtrip(plain)), xml2::xml_url(plain))
+})
+
 test_that("xml2 still discards indentation inserted by older writers", {
   skip_if_not_installed("xml2")
 

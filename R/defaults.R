@@ -87,15 +87,18 @@ wrap_xml <- function(x) {
   bytes
 }
 
-unwrap_xml <- function(x) {
+unwrap_xml <- function(x, base_url = attr(x, "xml_url", exact = TRUE)) {
+  if (is.null(base_url))
+    base_url <- ""
+
   if (is.raw(x)) {
     if (isTRUE(attr(x, "unformatted", exact = TRUE)))
-      return(xml2::xml_unserialize(x, options = character()))
+      return(xml2::xml_unserialize(x, options = character(), base_url = base_url))
     return(xml2::xml_unserialize(x))
   }
 
   if (!is.null(x$document_node))
-    return(xml2::xml_find_first(unwrap_xml(x$document_node), "/"))
+    return(xml2::xml_find_first(unwrap_xml(x$document_node, base_url), "/"))
 
   if (!is.null(x$nodes))
     return(structure(x$nodes, class = "xml_nodeset"))
@@ -103,14 +106,14 @@ unwrap_xml <- function(x) {
   if (!is.null(x$entities)) {
     subset <- paste(x$entities, collapse = "")
     text <- paste0("<!DOCTYPE ", x$name, " [", subset, "]>", x$element)
-    doc <- xml2::read_xml(charToRaw(enc2utf8(text)), options = character())
+    doc <- xml2::read_xml(charToRaw(enc2utf8(text)), options = character(), base_url = base_url)
     return(xml2::xml_find_first(doc, "/*"))
   }
 
   if (!is.raw(x$container))
     stop("rws: invalid XML node representation")
 
-  root <- xml2::xml_unserialize(x$container)
+  root <- xml2::xml_unserialize(x$container, base_url = base_url)
   xml2::xml_find_first(root, "@*|node()")
 }
 
@@ -137,6 +140,11 @@ xml_tree_writer <- function() {
     value <- wrap_xml(x)
     if (inherits(x, "xml_nodeset"))
       return(value)
+
+    # xml2 writes the markup, which does not include the document URL.
+    url <- xml2::xml_url(x)
+    if (!is.na(url))
+      attr(value, "xml_url") <- url
 
     tree <- .Call(r_rws_xml_lookup, trees, x$doc, NULL)
     if (is.null(tree)) {
