@@ -594,6 +594,8 @@ typedef struct rws_writer {
   bool try_delta;
   bool try_patches;
   bool try_chunks;
+  bool text_zstd;   /* developer experiment on text and metadata */
+  bool has_payload; /* the current buffer also holds atomic vector data */
   rws_zstd_encoder* encoder;
   uint32_t* codes;  /* for rws_pack() */
   int64_t* wholes;  /* for rws_pack_plan() */

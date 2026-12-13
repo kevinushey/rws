@@ -90,8 +90,7 @@ RWS_ZSTD_INTERNAL unsigned HUF_isError(size_t code);
 #include "zstd/decompress/zstd_decompress_block.c"
 
 /*
- * The lowest of Zstandard's regular levels, and the only one: a writer
- * has no option for another. Offering one was looked at in December 2026
+ * The lowest of Zstandard's regular levels is the default. Offering one was looked at in December 2026
  * and decided against, going by builds at levels -5, 3, 6, 9 and 19 that
  * were timed against this one.
  *
@@ -145,6 +144,12 @@ size_t rws_zstd_bound(size_t n)
 size_t rws_zstd_compress(rws_zstd_encoder* encoder, const void* source, size_t n, void* dest, size_t capacity)
 {
   size_t size = ZSTD_compressCCtx((ZSTD_CCtx*) encoder, dest, capacity, source, n, RWS_ZSTD_LEVEL);
+  return ZSTD_isError(size) ? 0 : size;
+}
+
+size_t rws_zstd_text(rws_zstd_encoder* encoder, const void* source, size_t n, void* dest, size_t capacity)
+{
+  size_t size = ZSTD_compressCCtx((ZSTD_CCtx*) encoder, dest, capacity, source, n, 6);
   return ZSTD_isError(size) ? 0 : size;
 }
 

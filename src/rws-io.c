@@ -874,6 +874,15 @@ static encoding encode_block(
     if (shuffled.size != 0)
       consider(&best, &shuffled, n, NULL);
 
+    /* Width one alone also includes raw vectors. The caller distinguishes
+       text and structural bytes from direct or buffered atomic data. */
+    if (w->text_zstd && width == 1 && !w->has_payload && n >= RWS_FILTER_MIN_SIZE) {
+      encoding text = { recompressed, 0, RWS_CODEC_ZSTD, RWS_FILTER_NONE };
+      text.size = rws_zstd_text(w->encoder, source, n, recompressed, bound);
+      if (text.size != 0)
+        consider(&best, &text, n, NULL);
+    }
+
     if (plain->size != 0)
       consider(&best, plain, n, NULL);
   }
@@ -1206,6 +1215,7 @@ void rws_writer_flush(rws_writer* w, unsigned width)
     writer_write(w, w->buffer, w->size);
 
   w->size = 0;
+  w->has_payload = false;
 }
 
 void rws_writer_start_blocks(rws_writer* w)
@@ -1220,6 +1230,8 @@ void rws_writer_start_blocks(rws_writer* w)
   w->try_chunks = chunks != NULL && strcmp(chunks, "1") == 0;
   const char* patches = getenv("RWS_PATCHES");
   w->try_patches = patches != NULL && strcmp(patches, "1") == 0;
+  const char* text = getenv("RWS_TEXT_ZSTD");
+  w->text_zstd = text != NULL && strcmp(text, "1") == 0;
   /* see write_block() for what goes where */
   w->work = malloc(RWS_BLOCK_SIZE + 3 * BLOCK_HEADER_MAX + 2 * rws_zstd_bound(RWS_BLOCK_SIZE));
   w->codes = malloc(RWS_BLOCK_SIZE);
@@ -1263,6 +1275,7 @@ static void put(rws_writer* w, const void* data, size_t n, unsigned width, bool 
       return;
     }
 
+    w->has_payload = stable;
     const uint8_t* bytes = data;
     block_trial trial = { 0 };
     for (size_t offset = 0; offset < n; offset += RWS_BLOCK_SIZE) {
@@ -1276,11 +1289,14 @@ static void put(rws_writer* w, const void* data, size_t n, unsigned width, bool 
          nothing next to that of the others */
       write_block(w, bytes + offset, size, width, size == RWS_BLOCK_SIZE ? &trial : NULL, stable);
     }
+    w->has_payload = false;
     return;
   }
 
   rws_writer_reserve(w, n);
   memcpy(w->buffer + w->size, data, n);
+  if (stable)
+    w->has_payload = true;
   w->size += n;
 }
 
