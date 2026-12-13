@@ -1913,3 +1913,26 @@ test_that("the text experiment compares frames and leaves numeric and raw payloa
   expect_lt(length(encode(text)), length(fast))
   expect_compressed_roundtrip(list(text, values, text, seq_len(35) / 3))
 })
+
+test_that("compact compression compares encodings again when the distribution changes", {
+  set.seed(6)
+  n <- block_length(1L)
+  x <- c(sample.int(16L, n, TRUE), sample.int(13L, 7 * n, TRUE))
+  compact <- rws_serialize(x, "compact")
+  expect_lt(length(compact), length(rws_serialize(x, TRUE)))
+  expect_identical(rws_unserialize(compact), x)
+  for (v in list(runif(n), sample(runif(64), n, TRUE), c(x, NA_real_, -0, Inf), random_raw(n))) {
+    b <- rws_serialize(v, "compact")
+    expect_true(identical(rws_unserialize(b), v, num.eq = FALSE, single.NA = FALSE))
+    expect_true(length(b) <= length(rws_serialize(v, TRUE)))
+  }
+
+  file <- tempfile()
+  rws_write(x, file, "compact")
+  expect_identical(rws_read(file), x)
+  rws_save(file, list2env(list(x = x)), "compact")
+  target <- new.env()
+  rws_load(file, target)
+  expect_identical(target$x, x)
+  unlink(file)
+})

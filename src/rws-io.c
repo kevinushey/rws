@@ -462,7 +462,7 @@ static size_t compress_planes(
   plane_trial* trial
 ) {
   size_t plane = n / planes;
-  if (planes == 1 || plane < RWS_PLANE_MIN_SIZE)
+  if (planes == 1 || (!w->compact && plane < RWS_PLANE_MIN_SIZE))
     return rws_zstd_compress(w->encoder, source, n, dest, bound);
 
   unsigned between = planes_between(trial, data);
@@ -518,7 +518,7 @@ static size_t compress_planes(
     trial->raw = raw;
   }
 
-  if (size >= planes * RWS_PLANE_MIN_SIZE)
+  if (!w->compact && size >= planes * RWS_PLANE_MIN_SIZE)
     return size;
 
   size_t whole = rws_zstd_compress(w->encoder, source, n, spare, bound);
@@ -919,7 +919,9 @@ static encoding encode_block(
        Nor is there anything to find out about a block that packing would
        not make smaller. */
     bool worthwhile = packed.size < n;
-    if (worthwhile && !follow)
+    if (w->compact)
+      worthwhile = true;
+    else if (worthwhile && !follow)
       worthwhile = packed.size / 2 < best.size;
     else if (worthwhile)
       worthwhile = packs_like_trial(w, trial, data, width, packed.size);
@@ -1066,6 +1068,10 @@ static void write_block(
     return;
   }
 
+  /* Trials skip candidates on later blocks, including individual planes. */
+  if (w->compact)
+    trial = NULL;
+
   /* planned once, for a block that is looked at twice */
   const rws_packing* plan = NULL;
   if (is_element_width(width) && rws_pack_plan(data, n, width, &packing, w->wholes))
@@ -1085,11 +1091,20 @@ static void write_block(
      Only a frame smaller than the input can win. */
   uint8_t* buffer = w->work + BLOCK_HEADER_MAX;
   encoding plain = { buffer, 0, RWS_CODEC_ZSTD, RWS_FILTER_NONE };
-  if (width == 8 && plan == NULL && repeated_doubles(data, n))
+  if (!w->compact && width == 8 && plan == NULL && repeated_doubles(data, n))
     plain.size = rws_zstd_compress(w->encoder, data, n, buffer, n);
 
   bool use_plain = plain.size != 0 && recent && trial->plain && plain_like_trial(w, trial, data, &plain);
   encoding best = use_plain ? plain : encode_block(w, data, n, width, trial, follow, plan, &plain);
+
+  /* The unshuffled frame is independent of whether the block packed.
+     Use a buffer that the winner no longer needs. */
+  if (w->compact && is_element_width(width)) {
+    uint8_t* dest = best.data == buffer ? buffer + RWS_BLOCK_SIZE + BLOCK_HEADER_MAX : buffer;
+    encoding frame = { dest, rws_zstd_compress(w->encoder, data, n, dest, n), RWS_CODEC_ZSTD, RWS_FILTER_NONE };
+    if (frame.size != 0)
+      consider(&best, &frame, n, plan);
+  }
   size_t length = encode_block_header(header, n, &best, plan);
 
   if (follow && !packed_like_trial(trial, &best, length + best.size)) {

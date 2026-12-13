@@ -92,6 +92,15 @@ extern "C-unwind" {
     /// Serialize a single object to a raw vector.
     pub fn rws_serialize(object: SEXP, options: *const rws_options) -> SEXP;
 
+    /// Save with a size-focused search on each compressed block.
+    pub fn rws_save_compact(env: SEXP, path: *const c_char);
+
+    /// Write with a size-focused search on each compressed block.
+    pub fn rws_write_compact(object: SEXP, path: *const c_char);
+
+    /// Serialize with a size-focused search on each compressed block.
+    pub fn rws_serialize_compact(object: SEXP) -> SEXP;
+
     /// Reconstruct an object from bytes produced by [`rws_serialize`].
     pub fn rws_unserialize(data: *const c_void, size: usize) -> SEXP;
 }

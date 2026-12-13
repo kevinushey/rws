@@ -18,10 +18,16 @@ static const char* as_path(SEXP path)
   return Rf_translateChar(STRING_ELT(path, 0));
 }
 
+static bool compact(SEXP compress)
+{
+  return TYPEOF(compress) == STRSXP && XLENGTH(compress) == 1 &&
+         STRING_ELT(compress, 0) != NA_STRING && strcmp(CHAR(STRING_ELT(compress, 0)), "compact") == 0;
+}
+
 static rws_options as_options(SEXP compress)
 {
   if (TYPEOF(compress) != LGLSXP || XLENGTH(compress) != 1 || LOGICAL(compress)[0] == NA_LOGICAL)
-    Rf_error("'compress' must be TRUE or FALSE");
+    Rf_error("'compress' must be TRUE or FALSE or 'compact'");
 
   rws_options options = { LOGICAL(compress)[0] };
   return options;
@@ -29,8 +35,12 @@ static rws_options as_options(SEXP compress)
 
 static SEXP r_rws_save(SEXP env, SEXP path, SEXP compress)
 {
-  rws_options options = as_options(compress);
-  rws_save(env, as_path(path), &options);
+  if (compact(compress)) {
+    rws_save_compact(env, as_path(path));
+  } else {
+    rws_options options = as_options(compress);
+    rws_save(env, as_path(path), &options);
+  }
   return R_NilValue;
 }
 
@@ -41,8 +51,12 @@ static SEXP r_rws_load(SEXP path, SEXP env)
 
 static SEXP r_rws_write(SEXP object, SEXP path, SEXP compress)
 {
-  rws_options options = as_options(compress);
-  rws_write(object, as_path(path), &options);
+  if (compact(compress)) {
+    rws_write_compact(object, as_path(path));
+  } else {
+    rws_options options = as_options(compress);
+    rws_write(object, as_path(path), &options);
+  }
   return R_NilValue;
 }
 
@@ -53,6 +67,8 @@ static SEXP r_rws_read(SEXP path)
 
 static SEXP r_rws_serialize(SEXP object, SEXP compress)
 {
+  if (compact(compress))
+    return rws_serialize_compact(object);
   rws_options options = as_options(compress);
   return rws_serialize(object, &options);
 }
