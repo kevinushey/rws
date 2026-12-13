@@ -314,6 +314,24 @@ test_that("xml2 elements keep internal entities declared by their document", {
   expect_length(xml2::xml_find_all(out, "//other"), 0L)
 })
 
+test_that("an xml2 element keeps only the declarations its entities need", {
+  skip_if_not_installed("xml2")
+
+  doc <- xml2::read_xml(paste0(
+    '<!DOCTYPE r [<!ENTITY word "hello"><!ENTITY greeting "&word;!">',
+    '<!ENTITY unused "other"><!ATTLIST a tags NMTOKENS #IMPLIED>]>',
+    '<r xmlns:q="urn:test"><a tags="old" q:id="&greeting;"/><b/></r>'
+  ))
+  node <- xml2::xml_child(doc)
+  xml2::xml_set_attr(node, "tags", "one  two")
+  out <- roundtrip(node)
+  expect_identical(xml2::xml_attr(out, "tags"), "one  two")
+  id <- xml2::xml_find_first(out, "@q:id", ns = c(q = "urn:test"))
+  expect_identical(xml2::xml_text(id), "hello!")
+  expect_false(grepl("unused", as.character(xml2::xml_root(out)), fixed = TRUE))
+  expect_true(is.raw(rws:::wrap_xml(xml2::xml_child(doc, 2))))
+})
+
 test_that("a caller can temporarily override an xml2 default", {
   skip_if_not_installed("xml2")
 
