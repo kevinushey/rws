@@ -171,6 +171,21 @@ xml_tree_writer <- function() {
   }
 }
 
+# The same element can be selected independently, even without saving
+# its document. Share the first selection's pointers, keeping each handle
+# in the pending list in case the document follows.
+xml_link_standalone <- function(tree, position, node) {
+  type <- position[[1L]]
+  index <- tree$standalone[[type]]
+  if (is.null(index)) {
+    index <- list(vector("list", 16L), 0)
+    tree$standalone[[type]] <- index
+  }
+  first <- .Call(r_rws_xml_lookup, index, position[[2L]], node)
+  if (!identical(first, node))
+    .Call(r_rws_link_xml_node, node, first)
+}
+
 xml_lookup <- function(tree, position) {
   type <- position[[1L]]
   nodes <- tree[[type]]
@@ -199,6 +214,7 @@ unwrap_xml_tree <- function(value) {
 
     node <- unwrap_xml(value)
     tree$pending <- list(node = node, pos = pos, next_node = tree$pending)
+    xml_link_standalone(tree, pos, node)
     return(node)
   }
 

@@ -467,25 +467,35 @@ static SEXP r_rws_zstd_frame(SEXP bytes, SEXP raw)
   return result;
 }
 
-/* xml2 can give the same native node several external pointers. Compare
-   their addresses, but never intern them as R symbols. All the slots and
-   their entries belong to the writer and are collected by R. */
+/* The writer indexes native addresses because xml2 can give the same
+   node several external pointers. The reader indexes saved positions.
+   Neither key becomes a permanent R symbol. */
+static uint64_t xml_key(SEXP key)
+{
+  if (TYPEOF(key) == EXTPTRSXP)
+    return (uintptr_t) R_ExternalPtrAddr(key);
+
+  if ((TYPEOF(key) == INTSXP || TYPEOF(key) == REALSXP) && XLENGTH(key) == 1) {
+    double pos = Rf_asReal(key);
+    if (pos > 0 && pos <= R_XLEN_T_MAX && pos == (R_xlen_t) pos)
+      return (uint64_t) pos;
+  }
+  Rf_error("rws: invalid xml2 index key");
+}
+
 static R_xlen_t xml_slot(SEXP slots, SEXP key)
 {
-  if (TYPEOF(key) != EXTPTRSXP)
-    Rf_error("rws: unexpected xml2 handle");
-
-  void* address = R_ExternalPtrAddr(key);
+  uint64_t id = xml_key(key);
   R_xlen_t n = XLENGTH(slots);
-  uint64_t hash = (uint64_t) (uintptr_t) address * UINT64_C(0x9E3779B97F4A7C15);
+  uint64_t hash = id * UINT64_C(0x9E3779B97F4A7C15);
   R_xlen_t i = (R_xlen_t) ((hash >> 16) % n);
   for (R_xlen_t count = 0; count < n; count++) {
     SEXP entry = VECTOR_ELT(slots, i);
     if (entry == R_NilValue)
       return i;
-    if (TYPEOF(entry) != LISTSXP || TYPEOF(CAR(entry)) != EXTPTRSXP)
+    if (TYPEOF(entry) != LISTSXP)
       Rf_error("rws: invalid xml2 entry");
-    if (R_ExternalPtrAddr(CAR(entry)) == address)
+    if (xml_key(CAR(entry)) == id)
       return i;
     if (++i == n)
       i = 0;

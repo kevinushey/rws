@@ -66,9 +66,10 @@ xml2::xml_text(title)
 ```
 
 The query should return `"The Tempest"`. Saving the title element on
-its own gives it a separate tree. If you save the element and its
-document together, edits to the restored element are visible through
-the restored document.
+its own gives it a separate tree. If you select that same element twice
+and save both selections together, edits through either restored handle
+are visible through the other. If you also save the document, the edits
+are visible through the restored document.
 
 The XML parser can join adjacent text nodes when it reads a document.
 If the number of text nodes changes, rws keeps separately saved text

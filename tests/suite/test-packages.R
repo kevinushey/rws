@@ -346,6 +346,28 @@ test_that("a nested read keeps the outer xml2 node linked to its own document", 
   }
 })
 
+test_that("independent xml2 selections share an element without its document", {
+  skip_if_not_installed("xml2")
+
+  text <- "<r><p>old</p><p>old</p><other/></r>"
+  doc <- xml2::read_xml(text)
+  other <- xml2::read_xml(text)
+  x <- list(xml2::xml_child(doc), xml2::xml_find_all(doc, "//p"), xml2::xml_child(other))
+  for (reverse in c(FALSE, TRUE)) {
+    out <- if (reverse) rev(roundtrip(rev(x))) else roundtrip(x)
+    xml2::xml_set_text(out[[1]], "new")
+    expect_identical(xml2::xml_text(out[[2]]), c("new", "old"))
+    expect_identical(xml2::xml_text(out[[3]]), "old")
+    expect_length(xml2::xml_find_all(out[[1]], "//other"), 0L)
+    expect_identical(xml2::xml_text(x[[1]]), "old")
+  }
+
+  out <- roundtrip(c(x, list(doc)))
+  xml2::xml_set_text(out[[2]][[1]], "changed")
+  expect_identical(xml2::xml_text(out[[1]]), "changed")
+  expect_identical(xml2::xml_text(out[[4]]), "changedold")
+})
+
 test_that("the xml2 owner index grows without combining identical documents", {
   skip_if_not_installed("xml2")
 
@@ -366,6 +388,13 @@ test_that("wide xml2 node sets keep their positions without saving unrelated sib
   xml2::xml_set_text(out[[1]][[999]], "here")
   expect_identical(xml2::xml_text(xml2::xml_child(out[[2]], 999)), "here")
   expect_identical(xml2::xml_text(xml2::xml_child(out[[2]], 1000)), "")
+  # Reading enough standalone nodes grows the position index. Selections
+  # on either side of a resize must still use their original handles.
+  selected <- roundtrip(list(nodes[1:32], xml2::xml_child(doc, 1), xml2::xml_child(doc, 32)))
+  xml2::xml_set_text(selected[[2]], "first")
+  xml2::xml_set_text(selected[[3]], "last")
+  expect_identical(xml2::xml_text(selected[[1]][c(1, 32)]), c("first", "last"))
+
   alone <- roundtrip(nodes[[1]])
   expect_length(xml2::xml_find_all(alone, "//other"), 0L)
 })
