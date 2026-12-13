@@ -1,7 +1,6 @@
 /* Glue between the rws library and the R package; not part of the library. */
 
 #include <locale.h>
-#include <stdio.h>
 #include <stdlib.h>
 
 #include <Rinternals.h>
@@ -463,15 +462,67 @@ static SEXP r_rws_zstd_frame(SEXP bytes, SEXP raw)
   return result;
 }
 
-/* This key stays in the writer's private environment, never in a file. */
-static SEXP r_rws_xml_key(SEXP owner)
+/* xml2 can give the same native node several external pointers. Compare
+   their addresses, but never intern them as R symbols. All the slots and
+   their entries belong to the writer and are collected by R. */
+static R_xlen_t xml_slot(SEXP slots, SEXP key)
 {
-  if (TYPEOF(owner) != EXTPTRSXP)
-    Rf_error("rws: invalid xml2 document key");
+  if (TYPEOF(key) != EXTPTRSXP)
+    Rf_error("rws: unexpected xml2 handle");
 
-  char key[64];
-  snprintf(key, sizeof(key), "%p", R_ExternalPtrAddr(owner));
-  return Rf_mkString(key);
+  void* address = R_ExternalPtrAddr(key);
+  R_xlen_t n = XLENGTH(slots);
+  uint64_t hash = (uint64_t) (uintptr_t) address * UINT64_C(0x9E3779B97F4A7C15);
+  R_xlen_t i = (R_xlen_t) ((hash >> 16) % n);
+  for (R_xlen_t count = 0; count < n; count++) {
+    SEXP entry = VECTOR_ELT(slots, i);
+    if (entry == R_NilValue)
+      return i;
+    if (TYPEOF(entry) != LISTSXP || TYPEOF(CAR(entry)) != EXTPTRSXP)
+      Rf_error("rws: invalid xml2 entry");
+    if (R_ExternalPtrAddr(CAR(entry)) == address)
+      return i;
+    if (++i == n)
+      i = 0;
+  }
+  Rf_error("rws: full xml2 index");
+}
+
+/* The private two-element list holds the slots and the entry count.
+   NULL looks up an entry. A non-NULL value supplies a missing entry. */
+static SEXP r_rws_xml_lookup(SEXP index, SEXP key, SEXP value)
+{
+  if (TYPEOF(index) != VECSXP || XLENGTH(index) != 2)
+    Rf_error("rws: invalid xml2 index");
+  SEXP slots = VECTOR_ELT(index, 0);
+  if (TYPEOF(slots) != VECSXP || XLENGTH(slots) == 0)
+    Rf_error("rws: invalid xml2 index");
+
+  R_xlen_t pos = xml_slot(slots, key);
+  SEXP entry = VECTOR_ELT(slots, pos);
+  if (entry != R_NilValue)
+    return CDR(entry);
+  if (value == R_NilValue)
+    return R_NilValue;
+
+  R_xlen_t n = XLENGTH(slots);
+  double used = Rf_asReal(VECTOR_ELT(index, 1));
+  if (used * 2 >= n) {
+    SEXP grown = PROTECT(Rf_allocVector(VECSXP, 2 * n));
+    for (R_xlen_t i = 0; i < n; i++) {
+      SEXP old = VECTOR_ELT(slots, i);
+      if (old != R_NilValue)
+        SET_VECTOR_ELT(grown, xml_slot(grown, CAR(old)), old);
+    }
+    SET_VECTOR_ELT(index, 0, grown);
+    UNPROTECT(1);
+    slots = grown;
+    pos = xml_slot(slots, key);
+  }
+
+  SET_VECTOR_ELT(slots, pos, Rf_cons(key, value));
+  SET_VECTOR_ELT(index, 1, Rf_ScalarReal(used + 1));
+  return value;
 }
 
 /* xml2 keeps the node and its owner in a pair of external pointers.
@@ -494,7 +545,7 @@ static SEXP r_rws_link_xml_node(SEXP dest, SEXP src)
 }
 
 static const R_CallMethodDef call_methods[] = {
-  { "r_rws_xml_key", (DL_FUNC) &r_rws_xml_key, 1 },
+  { "r_rws_xml_lookup", (DL_FUNC) &r_rws_xml_lookup, 3 },
   { "r_rws_link_xml_node", (DL_FUNC) &r_rws_link_xml_node, 2 },
   { "r_rws_save", (DL_FUNC) &r_rws_save, 3 },
   { "r_rws_load", (DL_FUNC) &r_rws_load, 2 },

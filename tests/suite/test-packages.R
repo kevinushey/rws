@@ -327,6 +327,16 @@ test_that("a nested read keeps the outer xml2 node linked to its own document", 
   }
 })
 
+test_that("the xml2 owner index grows without combining identical documents", {
+  skip_if_not_installed("xml2")
+
+  docs <- lapply(seq_len(32L), function(i) xml2::read_xml("<r><a/></r>"))
+  out <- roundtrip(list(lapply(docs, xml2::xml_child), docs))
+  for (i in seq_along(docs))
+    xml2::xml_set_text(out[[1]][[i]], as.character(i))
+  expect_identical(vapply(out[[2]], xml2::xml_text, ""), as.character(seq_along(docs)))
+})
+
 test_that("wide xml2 node sets keep their positions without saving unrelated siblings", {
   skip_if_not_installed("xml2")
 

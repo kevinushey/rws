@@ -64,18 +64,17 @@ xml_nodes <- function(doc, type) {
 # Keep a private position index for each writer. Only the empty environment
 # identifying a tree is shared in the file, never pointers or unrelated XML.
 xml_tree_writer <- function() {
-  trees <- new.env(parent = emptyenv())
+  trees <- list(vector("list", 16L), 0)
   function(x) {
     value <- wrap_xml(x)
     if (inherits(x, "xml_nodeset"))
       return(value)
 
-    key <- .Call(r_rws_xml_key, x$doc)
-    tree <- trees[[key]]
+    tree <- .Call(r_rws_xml_lookup, trees, x$doc, NULL)
     if (is.null(tree)) {
       tree <- new.env(parent = emptyenv())
       tree$id <- new.env(hash = FALSE, parent = emptyenv())
-      trees[[key]] <- tree
+      .Call(r_rws_xml_lookup, trees, x$doc, tree)
     }
 
     if (!inherits(x, "xml_document")) {
@@ -88,16 +87,15 @@ xml_tree_writer <- function() {
         nodes <- xml_nodes(doc, type)
         if (!length(nodes))
           return(value)
-        keys <- vapply(nodes, function(node) .Call(r_rws_xml_key, node$node), "")
-        ids <- as.list(seq_along(keys))
-        names(ids) <- keys
-        index <- list(ids = list2env(ids, hash = TRUE, parent = emptyenv()), n = length(ids))
+        index <- list(vector("list", 2 * length(nodes)), 0)
+        for (i in seq_along(nodes))
+          .Call(r_rws_xml_lookup, index, nodes[[i]]$node, i)
         tree[[type]] <- index
       }
-      pos <- index$ids[[.Call(r_rws_xml_key, x$node)]]
+      pos <- .Call(r_rws_xml_lookup, index, x$node, NULL)
       if (is.null(pos))
         return(value) # detached
-      attr(value, "xml_position") <- list(type, pos, index$n)
+      attr(value, "xml_position") <- list(type, pos, index[[2L]])
     }
 
     attr(value, "xml_tree") <- tree$id
