@@ -342,11 +342,20 @@ test_that("column history is bounded and only emitted trials change the format",
     }, integer(1))
     expect_identical(starts, seq.int(0L, 524287L, by = 32768L))
     key <- key[1:4096]
-    gap <- lapply(1:10, function(i) integer(1024 + i))
+    gap <- lapply(1:10, function(i) integer(4096 + i))
     kept <- c(list(key), gap[1:9], list(-key))
     lost <- c(list(key), gap, list(-key))
     bytes <- check_column(kept, "RWS_LINEAR", "linear")
     expect_identical(bytes[column_headers(bytes) + 1L], as.raw(10))
+
+    # A payload reference must leave the oldest key in slot ten.
+    repeated <- c(list(key), gap[1:9], list(gap[[5]][], -key))
+    Sys.setenv(RWS_DEDUP_PAYLOADS = 1)
+    bytes <- check_column(repeated, "RWS_LINEAR", "linear")
+    Sys.unsetenv("RWS_DEDUP_PAYLOADS")
+    expect_true(bitwAnd(as.integer(bytes[14]), 32L) != 0L)
+    expect_identical(bytes[column_headers(bytes) + 1L], as.raw(10))
+
     base <- rws_serialize(lost, TRUE)
     old <- rws_serialize(x)
     noise <- runif(32768)
@@ -390,6 +399,13 @@ test_that("column blocks have independent decoding examples and validate their h
   bytes <- block(0, keys, list(a, b), frame = frame)
   expected <- c(13L, 5L, 9L, 1L) + rep(0:3, each = 4)
   expect_identical(rws_unserialize(bytes), list(a, b, expected))
+
+  # Truncate twice toward zero, first when scaling keys by 1024 and
+  # then when halving them. Only the lower range boundary is included.
+  x <- rep(c(3.75 / 1024, -3.75 / 1024, -2097152, 2097152), 256)
+  bytes <- block(2, c(1, 0), list(x), slope = 32768L)
+  expected <- rep(c(1L, -1L, -1073741824L, 0L), 4)
+  expect_identical(rws_unserialize(bytes), list(x, expected))
 
   # A coefficient of 6400/65536 converts units of 1/1024 to hundredths.
   # The first residual is the marker for a verbatim negative zero.
