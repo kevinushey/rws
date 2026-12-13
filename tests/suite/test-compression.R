@@ -1871,14 +1871,14 @@ test_that("patch records must describe valid positions and lengths", {
 })
 
 test_that("a stream marks all the numeric filters selected across its blocks", {
-  options <- c("RWS_PALETTE", "RWS_XOR64", "RWS_DELTA", "RWS_PATCHES")
+  options <- c("RWS_PALETTE", "RWS_XOR64", "RWS_DELTA", "RWS_PATCHES", "RWS_PREDICT")
   old <- Sys.getenv(options, unset = NA_character_)
   on.exit({
     Sys.unsetenv(options)
     if (any(!is.na(old)))
       do.call(Sys.setenv, as.list(old[!is.na(old)]))
   })
-  Sys.setenv(RWS_PALETTE = "1", RWS_XOR64 = "1", RWS_DELTA = "1", RWS_PATCHES = "1")
+  do.call(Sys.setenv, as.list(setNames(rep("1", length(options)), options)))
   set.seed(112)
   counts <- sample.int(511L, 65536L, TRUE)
   counts[1:2] <- c(1L, 511L)
@@ -1887,12 +1887,14 @@ test_that("a stream marks all the numeric filters selected across its blocks", {
     sample(runif(1000L), 32768L, TRUE),
     1 + cumsum(sample.int(8L, 32768L, TRUE)) * 2^-40,
     cumsum(sample.int(8L, 65536L, TRUE)),
-    counts
+    counts,
+    as.double(sample.int(10000L, 32768L, TRUE)) * 3600
   )
   bytes <- rws_serialize(x, TRUE)
   stats <- .Call(rws:::r_rws_diagnostics, x)
   expect_true(all(stats[c("palette_blocks", "xor64_blocks", "delta_blocks", "patches_blocks")] > 0))
-  expect_identical(as.integer(bytes[11]), 15L)
+  expect_gt(stats[["predict_blocks"]], 0)
+  expect_identical(as.integer(bytes[11]), 31L)
   expect_serialized_as_written(x, TRUE)
   Sys.unsetenv(options)
   expect_true(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE))

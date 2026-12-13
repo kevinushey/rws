@@ -8,6 +8,21 @@
 
 #include "rws-internal.h"
 
+/* Integer keys must be reproducible by a reader on a different machine.
+   Compare the bytes on conversion back, including for subnormals and -0.
+   INT32_MIN is reserved for a single pattern stored verbatim. */
+static inline int32_t whole_number(const uint8_t* bytes)
+{
+  double x;
+  memcpy(&x, bytes, 8);
+  if (!(x >= -INT32_MAX && x <= INT32_MAX))
+    return INT32_MIN;
+
+  int32_t value = (int32_t) x;
+  double exact = (double) value;
+  return memcmp(&exact, bytes, 8) == 0 ? value : INT32_MIN;
+}
+
 /* The last twenty integer vectors, real vectors and ordinary dictionary
    index vectors of at least 1024 rows, newest first. Keep only the first
    524288 keys of each, at most 20 MiB. Record dictionary ids before R's
@@ -38,10 +53,9 @@ void rws_remember(rws_history* history, const void* data, size_t rows, size_t st
   } else {
     /* Keep small whole numbers useful for subtraction too. */
     for (size_t i = 0; i < count; i++) {
-      double x;
-      memcpy(&x, bytes + i * 8, 8);
-      if (x >= -INT32_MAX && x <= INT32_MAX && x == (int32_t) x) {
-        out[i] = (uint16_t) (int32_t) x;
+      int32_t whole = whole_number(bytes + i * 8);
+      if (whole != INT32_MIN) {
+        out[i] = (uint16_t) whole;
       } else {
         uint64_t bits;
         memcpy(&bits, bytes + i * 8, 8);
@@ -56,7 +70,7 @@ void rws_remember(rws_history* history, const void* data, size_t rows, size_t st
 
 void rws_forget(rws_history* history)
 {
-  for (unsigned i = 0; i < RWS_KEY_COLUMNS; i++)
+  for (unsigned i = 0; i < RWS_KEY_COLUMNS && history->keys[i].values; i++)
     free(history->keys[i].values);
 }
 
@@ -246,17 +260,13 @@ static bool integers(
     if (width == 4) {
       memcpy(&value, data + 4 * i, 4);
     } else {
-      double x;
-      memcpy(&x, data + 8 * i, 8);
-      value = x >= -INT32_MAX && x <= INT32_MAX ? (int32_t) x : INT32_MIN;
-      double exact = (double) value;
-      if (value == INT32_MIN || memcmp(&exact, data + 8 * i, 8) != 0) {
+      value = whole_number(data + 8 * i);
+      if (value == INT32_MIN) {
         uint64_t bits = word(data, i, 8);
         if (seen && bits != *special)
           return false;
         *special = bits;
         seen = true;
-        value = INT32_MIN;
       }
     }
     values[i] = (uint32_t) value;
@@ -337,7 +347,7 @@ size_t rws_encode_prediction(
   if (start == 0)
     choose_keys(w, data, count, width);
 
-  if (start < RWS_KEY_ROWS && w->lookup[0]) {
+  if (start + count <= RWS_KEY_ROWS && w->lookup[0]) {
     prediction p = { LOOKUP, { 0 }, (uint32_t) start, 0 };
     memcpy(p.keys, w->lookup, 3);
     resolve(&w->history, &p, count, keys);
@@ -365,7 +375,7 @@ size_t rws_encode_prediction(
     /* Try the difference of the two most recent equal-length columns.
        The codes, including any truncation to 16 bits, are the same on
        both sides. Unsuitable predictors lose the size comparison. */
-    if (start < RWS_KEY_ROWS) {
+    if (start + count <= RWS_KEY_ROWS) {
       unsigned found = 0;
       for (unsigned i = 0; i < RWS_KEY_COLUMNS && found < 2; i++)
         if (w->history.keys[i].rows == w->predict_rows)
@@ -426,12 +436,12 @@ void rws_decode_prediction(rws_reader* r, size_t bytes, size_t n, unsigned width
     int32_t value = INT32_MIN;
     if (code != UINT32_MAX) {
       uint32_t scaled = (code >> 1) ^ (0u - (code & 1));
-      if (p.method == DIFFERENCE)
+      if (p.method == DIFFERENCE) {
         scaled += (uint32_t) keys[0][i] - keys[1][i];
-      else if (p.method == ADJACENT)
+      } else if (p.method == ADJACENT) {
         scaled += previous;
-      if (p.method == ADJACENT)
         previous = scaled;
+      }
 
       memcpy(&value, &scaled, 4);
       int64_t whole = (int64_t) value * (p.method == DIFFERENCE ? 1 : p.parameter);

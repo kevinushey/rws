@@ -190,14 +190,15 @@ static void write_atomic(rws_writer* w, SEXP x, SEXP elements, uint8_t tag, size
   rws_category(w, width == 1 ? RWS_STAT_raw : RWS_STAT_numeric);
   const void* data = DATAPTR_RO(elements);
   unsigned kind = tag & RWS_KIND_MASK;
-  if (w->try_predict && (kind == RWS_INT || kind == RWS_REAL)) {
+  bool predict = w->try_predict && (kind == RWS_INT || kind == RWS_REAL);
+  if (predict) {
     w->predict_rows = (size_t) n;
     memset(w->lookup, 0, sizeof(w->lookup));
-    rws_put_payload(w, data, (size_t) n * element_size, width);
+  }
+  rws_put_payload(w, data, (size_t) n * element_size, width);
+  if (predict) {
     w->predict_rows = 0;
     rws_remember(&w->history, data, (size_t) n, 0, (size_t) n, width);
-  } else {
-    rws_put_payload(w, data, (size_t) n * element_size, width);
   }
   rws_category(w, RWS_STAT_metadata);
 

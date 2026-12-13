@@ -47,6 +47,9 @@
  *            8 bytes for each special element (RWS_FILTER_PACK8 only)
  *
  * Stored blocks with a variable-length filter payload include its byte count.
+ * PREDICT4 and PREDICT8 contain a prediction header and a Zstandard
+ * frame of shuffled residuals. They may refer to earlier payloads by
+ * position in a bounded history. See rws-predict.c for the layout.
  * A compressed block includes its stored size, smaller than the input
  * to the codec. The data of RWS_CODEC_ZSTD is one
  * Zstandard frame or several, one after another, which together decode to

@@ -1,0 +1,153 @@
+# Switches only affect writing. Keep every trial local to its test.
+prediction_test <- function(code) {
+  switches <- c(
+    "RWS_ALIGN", "RWS_PREDICT", "RWS_DELTA", "RWS_PATCHES",
+    "RWS_PALETTE", "RWS_XOR64", "RWS_LARGE_DICTIONARIES"
+  )
+  old <- Sys.getenv(switches, unset = NA_character_)
+  on.exit({
+    Sys.unsetenv(switches)
+    if (any(!is.na(old)))
+      do.call(Sys.setenv, as.list(old[!is.na(old)]))
+  })
+  Sys.unsetenv(switches)
+  force(code)
+}
+
+test_that("byte alignment can help Zstandard without changing the format", {
+  prediction_test({
+    set.seed(531)
+    x <- as.double(sample(c(0:59, rep(c(0, 15, 30, 45), 30)), 65536, TRUE))
+    before <- rws_serialize(x, TRUE)
+    Sys.setenv(RWS_ALIGN = 1)
+    bytes <- rws_serialize(x, TRUE)
+    expect_lt(length(bytes), length(before))
+    expect_identical(file_header(bytes), file_header(before))
+    expect_true(any(packings(x)$bits == 8))
+    expect_identical(rws_unserialize(bytes), x)
+    expect_serialized_as_written(x, TRUE)
+    expect_compressed_roundtrip(replace(x, c(2L, 15L), c(NA_real_, -0)))
+  })
+})
+
+check_prediction <- function(x, method) {
+  Sys.unsetenv("RWS_PREDICT")
+  before <- rws_serialize(x, TRUE)
+  Sys.setenv(RWS_PREDICT = 1)
+  bytes <- rws_serialize(x, TRUE)
+  stats <- .Call(rws:::r_rws_diagnostics, x)
+  expect_gt(stats[[method]], 0)
+  expect_lt(length(bytes), length(before))
+  expect_identical(sum(stats[c("adjacent", "stride", "difference", "lookup")]), stats[["predict_blocks"]])
+  expect_identical(sum(stats[grepl("_bytes$", names(stats))]), length(bytes) - as.numeric(length(file_header(bytes))))
+  blocks <- written_blocks(bytes)
+  expect_identical(sum(blocks$written[blocks$filter == "predict"]), stats[["predict_bytes"]])
+  expect_serialized_as_written(x, TRUE)
+  Sys.unsetenv("RWS_PREDICT")
+  y <- rws_unserialize(bytes)
+  expect_true(identical(x, y, num.eq = FALSE, single.NA = FALSE))
+  bytes[10:13] <- before[10:13]
+  expect_error(rws_unserialize(bytes), "unknown block filter")
+  y
+}
+
+test_that("scaled and adjacent values retain signs, skips and block boundaries", {
+  prediction_test({
+    set.seed(532)
+    x <- cumsum(sample(0:2, 131103, TRUE))
+    x[c(1, 200, 65536, 65537)] <- NA_integer_
+    check_prediction(x, "adjacent")
+    times <- as.double(sample.int(10000L, 65539, TRUE)) * 3600
+    times[seq(2, length(times), by = 2)] <- -times[seq(2, length(times), by = 2)]
+    for (special in list(NA_real_, -0, NaN, Inf, pi, -2147483648)) {
+      times[c(1, 32768, 32769)] <- special
+      check_prediction(times, "stride")
+    }
+
+    a <- sample.int(2000L, 65539, TRUE)
+    b <- sample.int(2000L, 65539, TRUE)
+    check_prediction(list(a, b, replace(a - b, 3, NA_integer_)), "difference")
+    check_prediction(list(as.double(a), as.double(b), as.double(a - b)), "difference")
+
+    # The reserved residual pattern must disqualify a trial.
+    x[1:2] <- c(1L, -2147483647L)
+    Sys.setenv(RWS_PREDICT = 1)
+    expect_compressed_roundtrip(x)
+    expect_compressed_roundtrip(random_doubles(65536))
+  })
+})
+
+test_that("tuple keys preserve exceptions, dictionary ids, sharing and attributes", {
+  prediction_test({
+    set.seed(533)
+    n <- 131075L
+    a <- sample.int(5L, n, TRUE)
+    b <- sample.int(5L, n, TRUE)
+    third <- sample.int(5L, n, TRUE)
+    id <- a + 5L * (b - 1L) + 25L * (third - 1L)
+    values <- runif(125)[id]
+    values[c(1, 10, 32769, 65536, 70000, n)] <- c(-0, NA_real_, NaN, -NaN, Inf, -Inf)
+    attr(values, "key") <- a
+    x <- list(a, c(letters[1:4], NA_character_)[b], as.double(third), values, values, values[])
+    y <- check_prediction(x, "lookup")
+    expect_true(same_object(y[[4]], y[[5]]))
+    expect_false(same_object(y[[4]], y[[6]]))
+    expect_true(same_object(y[[1]], attr(y[[4]], "key")))
+
+    # The integer and its high-bit variant share a 16-bit key.
+    key <- a + sample(c(0L, 65536L), n, TRUE, prob = c(0.99, 0.01))
+    check_prediction(list(key, as.integer(key %% 463L)), "lookup")
+
+    path <- tempfile()
+    on.exit(unlink(path), add = TRUE)
+    Sys.setenv(RWS_PREDICT = 1)
+    rws_save(path, envir = list2env(list(x = x, y = values)), compress = TRUE)
+    Sys.unsetenv("RWS_PREDICT")
+    out <- new.env()
+    rws_load(path, envir = out)
+    expect_true(same_object(out$x[[4]], out$y))
+    expect_true(identical(x, out$x, num.eq = FALSE, single.NA = FALSE))
+  })
+})
+
+test_that("prediction history stays synchronized on eviction and long tails", {
+  prediction_test({
+    set.seed(534)
+    key <- sample.int(10L, 524288L + 65537L, TRUE)
+    values <- runif(10L)[key]
+    unrelated <- lapply(1:23, function(i) sample.int(10L, 1024L + i, TRUE))
+    x <- c(list(key, values), unrelated, list(letters[key], as.integer(key * 10L)))
+    check_prediction(x, "lookup")
+    noise <- runif(32768)
+    plain <- rws_serialize(x)
+    normal <- rws_serialize(noise, TRUE)
+    Sys.setenv(RWS_PREDICT = 1, RWS_ALIGN = 1)
+    expect_identical(rws_serialize(noise, TRUE), normal)
+    expect_identical(rws_serialize(x), plain)
+  })
+})
+
+test_that("prediction blocks require valid keys, strides and residuals", {
+  header <- file_header(rws_serialize(1L, TRUE))
+  header[10:13] <- writeBin(4097L, raw())
+  block <- function(method = 0, keys = c(0, 0, 0), parameter = 1L,
+                    special = raw(8), frame = zstd_frame(raw(64))) {
+    payload <- c(as.raw(c(method, keys)), writeBin(parameter, raw()), special, frame)
+    c(header, as.raw(c(2, 0, 0x8c, 16, 64, 0xc0, length(payload))), payload, as.raw(c(1, 0, 31)))
+  }
+  expect_identical(rws_unserialize(block()), integer(16))
+  expect_error(rws_unserialize(block(4)), "unknown prediction method")
+  expect_error(rws_unserialize(block(1, parameter = 0L)), "prediction stride")
+  expect_error(rws_unserialize(block(1, parameter = -1L)), "prediction stride")
+  expect_error(rws_unserialize(block(0, c(1, 0, 0))), "prediction stride")
+  expect_error(rws_unserialize(block(2, c(1, 0, 0))), "prediction keys")
+  expect_error(rws_unserialize(block(3, c(2, 0, 1))), "prediction keys")
+  expect_error(rws_unserialize(block(3, c(21, 0, 0))), "prediction key")
+  expect_error(rws_unserialize(block(3, c(1, 0, 0))), "unavailable prediction key")
+  expect_error(rws_unserialize(block(3, c(1, 0, 0), 524287L)), "prediction offset")
+  expect_error(rws_unserialize(block(special = rep(as.raw(1), 8))), "prediction special")
+  expect_error(rws_unserialize(block(frame = raw())), "short prediction header")
+  expect_error(rws_unserialize(block(frame = raw(6))), "prediction frame")
+  frame <- zstd_frame(c(rep(as.raw(4), 16), raw(48)))
+  expect_error(rws_unserialize(block(1, parameter = 2147483647L, frame = frame)), "outside numeric range")
+})
