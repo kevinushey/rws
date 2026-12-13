@@ -1810,3 +1810,90 @@ test_that("large and long-tailed dictionaries have bounded chunks and explicit e
   expect_compressed_roundtrip(list(tail, tail, labels, rev(large)))
   expect_identical(bitwAnd(as.integer(rws_serialize(labels, TRUE)[14]), 16L), 0L)
 })
+
+test_that("Sparse numeric patches keep the exact bytes of exceptions", {
+  set.seed(96)
+  old <- Sys.getenv("RWS_PATCHES", unset = NA_character_)
+  on.exit(if (is.na(old)) Sys.unsetenv("RWS_PATCHES") else Sys.setenv(RWS_PATCHES = old))
+  Sys.setenv(RWS_PATCHES = "1")
+  compare <- function(x) {
+    Sys.unsetenv("RWS_PATCHES")
+    before <- rws_serialize(x, TRUE)
+    Sys.setenv(RWS_PATCHES = "1")
+    expect_true(identical(rws_unserialize(before), x, num.eq = FALSE, single.NA = FALSE))
+    after <- rws_serialize(x, TRUE)
+    expect_gt(.Call(rws:::r_rws_diagnostics, x)[["patches_blocks"]], 0)
+    expect_lt(length(after), length(before))
+    expect_true(identical(rws_unserialize(after), x, num.eq = FALSE, single.NA = FALSE))
+    expect_serialized_as_written(x, TRUE)
+    after[10:13] <- before[10:13]
+    expect_error(rws_unserialize(after), "unknown block filter")
+  }
+  counts <- sample.int(511L, 65536, TRUE)
+  compare(replace(counts, c(1L, 777L, 65536L), c(NA_integer_, -2000000000L, 2000000000L)))
+  if (packs_decimals()) {
+    prices <- sample.int(100000L, 32768L, TRUE) / 100
+    special <- c(-0, pi, Inf, -Inf, NA_real_, NaN, -NaN, 1.23456789)
+    for (k in c(4L, 8L, 64L, 1024L))
+      compare(replace(prices, seq_len(k), rep_len(special, k)))
+    expect_compressed_roundtrip(replace(prices, 1:1025, pi))
+    expect_compressed_roundtrip(replace(prices, 1:3, special[1:3]))
+  }
+  control <- replace(sample.int(100L, 65536, TRUE), 1L, 2000000000L)
+  expect_compressed_roundtrip(list(control, counts, runif(32768), random_integers(65536)))
+})
+
+test_that("patch records must describe valid positions and lengths", {
+  header <- file_header(rws_serialize(1L, TRUE))
+  header[10:13] <- writeBin(257L, raw())
+  patched <- function(a = 0, b = 7, count = 2, bits = 0, extra = raw()) {
+    # Eight zeros, with two four-byte replacements.
+    payload <- c(
+      raw(8), as.raw(c(0, bits, count, 0)),
+      as.raw(c(a, 0)), writeBin(100L, raw()),
+      as.raw(c(b, 0)), writeBin(-7L, raw()), extra
+    )
+    c(header, as.raw(c(2, 0, 0x8c, 8, 32, 0x50, length(payload))), payload, as.raw(c(1, 0, 31)))
+  }
+  expect_identical(rws_unserialize(patched()), c(100L, integer(6), -7L))
+  expect_identical(
+    rws_unserialize(patched(bits = 1, extra = as.raw(2))),
+    c(100L, 1L, integer(5), -7L)
+  )
+  expect_error(rws_unserialize(patched(1, 7, bits = 1, extra = as.raw(2))), "invalid patch position")
+  expect_error(rws_unserialize(patched(extra = raw(1))), "invalid patch parameters")
+  expect_error(rws_unserialize(patched(count = 0)), "invalid patch parameters")
+  expect_error(rws_unserialize(patched(count = 9)), "invalid patch parameters")
+  expect_error(rws_unserialize(patched(bits = 33)), "invalid patch parameters")
+  expect_error(rws_unserialize(patched(2, 2)), "invalid patch position")
+  expect_error(rws_unserialize(patched(3, 2)), "invalid patch position")
+  expect_error(rws_unserialize(patched(0, 8)), "invalid patch position")
+})
+
+test_that("a stream marks all the numeric filters selected across its blocks", {
+  options <- c("RWS_PALETTE", "RWS_XOR64", "RWS_DELTA", "RWS_PATCHES")
+  old <- Sys.getenv(options, unset = NA_character_)
+  on.exit({
+    Sys.unsetenv(options)
+    if (any(!is.na(old)))
+      do.call(Sys.setenv, as.list(old[!is.na(old)]))
+  })
+  Sys.setenv(RWS_PALETTE = "1", RWS_XOR64 = "1", RWS_DELTA = "1", RWS_PATCHES = "1")
+  set.seed(112)
+  counts <- sample.int(511L, 65536L, TRUE)
+  counts[1:2] <- c(1L, 511L)
+  counts[c(101, 30001, 60001)] <- c(NA_integer_, -2000000000L, 2000000000L)
+  x <- list(
+    sample(runif(1000L), 32768L, TRUE),
+    1 + cumsum(sample.int(8L, 32768L, TRUE)) * 2^-40,
+    cumsum(sample.int(8L, 65536L, TRUE)),
+    counts
+  )
+  bytes <- rws_serialize(x, TRUE)
+  stats <- .Call(rws:::r_rws_diagnostics, x)
+  expect_true(all(stats[c("palette_blocks", "xor64_blocks", "delta_blocks", "patches_blocks")] > 0))
+  expect_identical(as.integer(bytes[11]), 15L)
+  expect_serialized_as_written(x, TRUE)
+  Sys.unsetenv(options)
+  expect_true(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE))
+})

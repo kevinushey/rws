@@ -114,6 +114,10 @@
 #define RWS_FILTER_DELTA4 9
 #define RWS_FILTER_DELTA8 10
 
+#define RWS_VERSION_PATCHES (1u << 8)
+#define RWS_FILTER_PATCHES4 5
+#define RWS_FILTER_PATCHES8 6
+
 /* The most entries in the dictionary of one character vector. */
 #define RWS_DICTIONARY_BITS 12
 #define RWS_DICTIONARY_MAX (1u << RWS_DICTIONARY_BITS)
@@ -465,6 +469,7 @@ enum {
   RWS_STAT_palette_bytes,
   RWS_STAT_xor64_bytes,
   RWS_STAT_delta_bytes,
+  RWS_STAT_patches_bytes,
   RWS_STAT_stored_blocks,
   RWS_STAT_plain_blocks,
   RWS_STAT_shuffled_blocks,
@@ -473,6 +478,7 @@ enum {
   RWS_STAT_palette_blocks,
   RWS_STAT_xor64_blocks,
   RWS_STAT_delta_blocks,
+  RWS_STAT_patches_blocks,
   RWS_STAT_pack_width,
   RWS_STAT_pack_precision,
   RWS_STAT_pack_exceptions,
@@ -586,6 +592,7 @@ typedef struct rws_writer {
   bool try_palette;
   bool try_xor64;
   bool try_delta;
+  bool try_patches;
   bool try_chunks;
   rws_zstd_encoder* encoder;
   uint32_t* codes;  /* for rws_pack() */
@@ -882,5 +889,8 @@ void rws_decode_xor64(rws_reader* r, size_t bytes, size_t n, unsigned width, uin
 
 size_t rws_encode_delta(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest);
 void rws_decode_delta(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest);
+
+size_t rws_encode_patches(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest);
+void rws_decode_patches(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest);
 
 #endif /* RWS_INTERNAL_H */
