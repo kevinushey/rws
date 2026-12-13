@@ -221,6 +221,16 @@ test_that("malformed wrapper tags and names are rejected before unwrapping", {
   expect_identical(calls, 0L)
 })
 
+test_that("only defaults can use their class and owner in the file", {
+  for (class in c("xml_document", "SpatRaster")) {
+    expr <- substitute(rws_register_wrapper(name, unclass, identity), list(name = class))
+    expect_error(eval(expr, asNamespace("rws")), "reserved for its default wrapper")
+    rws_register_wrapper(class, unclass, identity)
+    expect_identical(roundtrip(structure(42, class = class)), 42)
+    rws_unregister_wrapper(class)
+  }
+})
+
 test_that("a different registration for the same class cannot read a package's data", {
   evalq(rws_register_wrapper("rws_owned", unclass, identity), asNamespace("rws"))
   on.exit(rws_unregister_wrapper("rws_owned"))

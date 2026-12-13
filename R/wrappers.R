@@ -81,6 +81,9 @@ rws_register_wrapper <- function(class, wrap, unwrap) {
   owner <- topenv(parent.frame())
   package <- if (isNamespace(owner)) unname(getNamespaceName(owner)) else ""
 
+  if (identical(package, "rws") && !is.null(default_wrapper_package(class)))
+    stop("the rws registration for class '", class, "' is reserved for its default wrapper")
+
   wrapper_registry$registered[[class]] <- list(package = package, wrap = wrap, unwrap = unwrap)
   update_wrappers()
   invisible(NULL)
@@ -106,13 +109,11 @@ find_unwrap <- function(class, package) {
   # A file written with a default still needs that default when a caller
   # has since supplied a different wrapper for the same class.
   if (identical(package, "rws")) {
-    for (name in names(default_wrappers)) {
-      defaults <- default_wrappers[[name]]
-      if (class %in% defaults$classes) {
-        if (!isNamespaceLoaded(name))
-          loadNamespace(name)
-        return(defaults$unwrap)
-      }
+    name <- default_wrapper_package(class)
+    if (!is.null(name)) {
+      if (!isNamespaceLoaded(name))
+        loadNamespace(name)
+      return(default_wrappers[[name]]$unwrap)
     }
   }
 

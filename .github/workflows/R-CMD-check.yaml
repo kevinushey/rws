@@ -98,6 +98,33 @@ jobs:
           cmake --build "$RUNNER_TEMP/rws-shared"
           ctest --test-dir "$RUNNER_TEMP/rws-shared" --output-on-failure --parallel 4
 
+      - name: Test a standalone writer calling back into the R package
+        run: |
+          export RWS_TEST_PACKAGE="$RUNNER_TEMP/rws-library"
+          mkdir -p "$RWS_TEST_PACKAGE"
+          /opt/R/devel/lib/R/bin/R CMD INSTALL -l "$RWS_TEST_PACKAGE" .
+          ctest --test-dir "$RUNNER_TEMP/rws-shared" --output-on-failure -R '^rws-embed$'
+
+      # Ignore SIGXFSZ so an oversized write returns an error, including
+      # one deferred to fclose() when the writer is buffering blocks.
+      - name: Check that a write error leaves the previous file intact
+        run: |
+          export R_LIBS="$RUNNER_TEMP/rws-library"
+          trap '' XFSZ
+          ulimit -f 4
+          /opt/R/devel/lib/R/bin/Rscript --vanilla - <<'RS'
+          library(rws)
+          dir <- tempfile()
+          dir.create(dir)
+          file <- file.path(dir, "object.rws")
+          rws_write("before", file)
+          for (compress in c(FALSE, TRUE)) {
+            error <- tryCatch(rws_write(runif(4000), file, compress), error = conditionMessage)
+            stopifnot(grepl("cannot write", error))
+            stopifnot(identical(list.files(dir), "object.rws"), identical(rws_read(file), "before"))
+          }
+          RS
+
       # Not one build: the package is installed for each version, as its
       # users have it. It is here because the versions are. The tests above
       # and those of R CMD check write and read under one version at a time,

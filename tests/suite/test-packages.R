@@ -582,6 +582,24 @@ test_that("the first wrap can load the package that wraps its result", {
   })
 })
 
+test_that("unloading and reloading xml2 removes and restores its defaults", {
+  skip_if_not_installed("xml2")
+
+  in_fresh_session({
+    x <- structure(list(), class = "xml_nodeset")
+    plain <- rws::rws_serialize(x)
+    stopifnot(!isNamespaceLoaded("xml2"))
+    loadNamespace("xml2")
+    wrapped <- rws::rws_serialize(x)
+    stopifnot(!identical(wrapped, plain))
+
+    unloadNamespace("xml2")
+    stopifnot(identical(rws::rws_serialize(x), plain), !isNamespaceLoaded("xml2"))
+    loadNamespace("xml2")
+    stopifnot(identical(rws::rws_serialize(x), wrapped))
+  })
+})
+
 test_that("default wrappers work in a fresh session and with namespaces already loaded", {
   skip_if_not_installed("xml2")
   skip_if_not_installed("terra")

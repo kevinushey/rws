@@ -56,6 +56,16 @@ default_wrappers <- list(
   )
 )
 
+# The class and owner in a stream identify a format even when its
+# package is unloaded or a caller has overridden the default.
+default_wrapper_package <- function(class) {
+  for (package in names(default_wrappers)) {
+    if (class %in% default_wrappers[[package]]$classes)
+      return(package)
+  }
+  NULL
+}
+
 # Rebuild the writer's list only when a registration or namespace changes.
 # R runs an unload hook while the namespace is still registered.
 update_wrappers <- function(unloading = "") {

@@ -1,8 +1,11 @@
 #include <errno.h>
+#include <fcntl.h>
 #include <stdlib.h>
 
 #ifdef _WIN32
+# include <io.h>
 # include <process.h>
+# include <sys/stat.h>
 # include <windows.h>
 #else
 # include <sys/types.h>
@@ -98,16 +101,50 @@ static bool is_pack_filter(unsigned filter)
 
 /* ---- writer ---- */
 
-/* R calls writers on one thread. A callback may itself write to the
-   same destination, so each open file needs its own temporary name. */
-static unsigned file_depth;
-
-static int close_file(rws_writer* w)
+/* The R package and a program embedding R may both be writing the
+   same file from a callback. Only the writer that created a temporary
+   file may write to it or remove it during cleanup. */
+static void open_temporary_file(rws_writer* w, size_t size)
 {
-  FILE* file = w->file;
-  w->file = NULL;
-  file_depth--;
-  return fclose(file);
+  char* temp = malloc(size);
+  if (temp == NULL)
+    Rf_error("rws: cannot allocate memory");
+
+  int pid = process_id();
+  for (unsigned i = 0; i < 1024; i++) {
+    snprintf(temp, size, "%s.%d.%u.tmp", w->path, pid, i);
+#ifdef _WIN32
+    int fd = _open(temp, _O_WRONLY | _O_CREAT | _O_EXCL | _O_BINARY, _S_IREAD | _S_IWRITE);
+#else
+    int fd = open(temp, O_WRONLY | O_CREAT | O_EXCL, 0666);
+#endif
+    if (fd < 0) {
+      if (errno == EEXIST)
+        continue;
+      break;
+    }
+
+    w->temp_path = temp;
+#ifdef _WIN32
+    w->file = _fdopen(fd, "wb");
+#else
+    w->file = fdopen(fd, "wb");
+#endif
+    if (w->file == NULL) {
+      int error = errno;
+#ifdef _WIN32
+      _close(fd);
+#else
+      close(fd);
+#endif
+      Rf_error("rws: cannot open '%s' for writing: %s", w->path, strerror(error));
+    }
+    return;
+  }
+
+  int error = errno;
+  free(temp);
+  Rf_error("rws: cannot open '%s' for writing: %s", w->path, strerror(error));
 }
 
 void rws_writer_open_file(rws_writer* w, const char* path, bool compress)
@@ -121,19 +158,8 @@ void rws_writer_open_file(rws_writer* w, const char* path, bool compress)
     Rf_error("rws: cannot allocate memory");
 
   memcpy(w->path, path, length + 1);
-  w->temp_path = malloc(length + 32);
-  if (w->temp_path == NULL)
-    Rf_error("rws: cannot allocate memory");
-  if (file_depth == 0)
-    snprintf(w->temp_path, length + 32, "%s.%d.tmp", path, process_id());
-  else
-    snprintf(w->temp_path, length + 32, "%s.%d.%u.tmp", path, process_id(), file_depth);
   w->capacity = RWS_BUFFER_SIZE;
-
-  w->file = fopen(w->temp_path, "wb");
-  if (w->file == NULL)
-    Rf_error("rws: cannot open '%s' for writing: %s", w->temp_path, strerror(errno));
-  file_depth++;
+  open_temporary_file(w, length + 32);
 
   /* Without compression the writer does its own buffering: what reaches
      the file is a full buffer, or a payload larger than one, and each is
@@ -1096,7 +1122,9 @@ void rws_writer_commit_file(rws_writer* w)
 
   /* Closing the file writes what it still holds, and is where an error in
      writing that shows. Nothing is moved to 'path' unless it worked. */
-  if (close_file(w) != 0)
+  FILE* file = w->file;
+  w->file = NULL;
+  if (fclose(file) != 0)
     Rf_error("rws: cannot write to '%s': %s", w->temp_path, strerror(errno));
 
   if (!replace_file(w->temp_path, w->path))
@@ -1159,7 +1187,7 @@ void rws_writer_keep(rws_writer* w, SEXP x)
 void rws_writer_close(rws_writer* w)
 {
   if (w->file != NULL)
-    close_file(w);
+    fclose(w->file);
 
   if (w->temp_path != NULL)
     remove(w->temp_path);
