@@ -68,7 +68,10 @@ test_that("balanced tries integer differences on promising blocks", {
   compression_test({
     set.seed(135)
     ids <- cumsum(sample.int(8L, 65536L, TRUE))
-    x <- replace(ids, 10L, NA_integer_)
+    # Drop the second value of 12 of the 24 sampled pairs. Exactly
+    # half the pairs still have both values, enough for a full trial.
+    second <- 2L + (0:12 * length(ids)) %/% 24L
+    x <- replace(ids, second[1:12], NA_integer_)
     before <- rws_serialize(x, TRUE)
     Sys.unsetenv("RWS_DELTA")
     bytes <- rws_serialize(x, "balanced")
@@ -85,15 +88,18 @@ test_that("balanced tries integer differences on promising blocks", {
     expect_false("delta" %in% written_blocks(plain)$filter)
     expect_identical(rws_unserialize(plain), jumps)
 
-    # The full search also handles doubles and blocks that already
-    # compress to less than one bit per element.
-    for (y in list(as.double(ids), seq_len(65536L) * 11L)) {
+    # One more missing pair makes balanced skip a useful trial. The
+    # full search also handles doubles and very small compressed blocks.
+    too_few <- replace(x, second[13], NA_integer_)
+    for (y in list(too_few, as.double(ids), seq_len(65536L) * 11L)) {
       sampled <- rws_serialize(y, TRUE)
       expect_false("delta" %in% written_blocks(sampled)$filter)
       Sys.setenv(RWS_DELTA = 1)
       forced <- rws_serialize(y, TRUE)
       expect_lt(length(forced), length(sampled))
       expect_true("delta" %in% written_blocks(forced)$filter)
+      expect_identical(rws_unserialize(sampled), y)
+      expect_identical(rws_unserialize(forced), y)
       expect_false("delta" %in% written_blocks(rws_serialize(y, "fast"))$filter)
       Sys.unsetenv("RWS_DELTA")
       expect_true(identical(forced, rws_serialize(y, "compact")))
