@@ -248,6 +248,34 @@ test_that("xml2 documents, nodes and node sets are usable after loading", {
   }
 })
 
+test_that("xml2 preserves whitespace between elements without adding indentation", {
+  skip_if_not_installed("xml2")
+
+  for (gap in c(" ", "", "\n  ")) {
+    text <- paste0("<r><b>left</b>", gap, "<i>right</i></r>")
+    doc <- xml2::read_xml(text, options = character())
+    contents <- xml2::xml_text(xml2::xml_contents(doc))
+    nodes <- xml2::xml_find_all(doc, "/r")
+    for (compress in c(FALSE, TRUE)) {
+      out <- rws_unserialize(rws_serialize(list(doc, nodes), compress))
+      for (x in list(out[[1]], out[[2]][[1]])) {
+        expect_identical(xml2::xml_text(x), paste0("left", gap, "right"))
+        expect_identical(xml2::xml_text(xml2::xml_contents(x)), contents)
+      }
+    }
+  }
+})
+
+test_that("xml2 still discards indentation inserted by older writers", {
+  skip_if_not_installed("xml2")
+
+  doc <- xml2::read_xml("<r><b>left</b><i>right</i></r>")
+  old <- xml2::xml_serialize(doc, NULL)
+  out <- rws:::unwrap_xml(old)
+  expect_identical(xml2::xml_text(out), "leftright")
+  expect_length(xml2::xml_contents(out), 2L)
+})
+
 test_that("an xml2 node set keeps the positions of missing matches", {
   skip_if_not_installed("xml2")
 
