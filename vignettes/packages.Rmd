@@ -65,10 +65,15 @@ title <- xml2::xml_find_first(books$book, "/book/title")
 xml2::xml_text(title)
 ```
 
-The query should return `"The Tempest"`. A node saved on its own
-has its own tree when read back. Save the node and document together
-to keep them linked. After loading, edits to the node are visible
-through the document.
+The query should return `"The Tempest"`. Saving the title element on
+its own gives it a separate tree. If you save the element and its
+document together, edits to the restored element are visible through
+the restored document.
+
+The XML parser can join adjacent text nodes when it reads a document.
+If the number of text nodes changes, rws keeps separately saved text
+nodes on their own trees to preserve their original values. To edit
+the text in the document, select it again after loading.
 
 ## Letting terra pack a raster
 
