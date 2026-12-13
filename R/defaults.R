@@ -1,18 +1,18 @@
-# Look for references in both attribute values and element content.
+# XPath omits references, even from node(). Inspect the contents of
+# their owners, including markup within an entity declaration.
+xml_reference_nodes <- function(x) {
+  path <- "descendant-or-self::* | descendant-or-self::*/@*"
+  owners <- xml2::xml_find_all(x, path, ns = character())
+  if (xml2::xml_type(x) == "entity_decl")
+    owners <- structure(c(list(x), owners), class = "xml_nodeset")
+  nodes <- xml2::xml_contents(owners)
+  nodes[xml2::xml_type(nodes) == "entity_ref"]
+}
+
 xml_entity_refs <- function(x) {
   if (xml2::xml_type(x) == "entity_ref")
     return(xml2::xml_name(x))
-
-  refs <- function(nodes) {
-    children <- xml2::xml_contents(nodes)
-    xml2::xml_name(children[xml2::xml_type(children) == "entity_ref"])
-  }
-
-  path <- "descendant-or-self::* | descendant-or-self::*/@*"
-  names <- refs(xml2::xml_find_all(x, path, ns = character()))
-  if (xml2::xml_type(x) == "entity_decl")
-    names <- c(names, refs(x))
-  names
+  xml2::xml_name(xml_reference_nodes(x))
 }
 
 xml_declarations <- function(x) {
@@ -140,12 +140,9 @@ unwrap_xml <- function(x) {
 # Use the order of nodes of the same kind, independent of namespace
 # prefixes and of text nodes that can coalesce when XML is parsed.
 xml_nodes <- function(doc, type) {
-  # XPath omits references, even from node(). Look inside their owners.
   if (type == "entity_ref") {
-    owners <- xml2::xml_find_all(doc, "//* | //@*", ns = character())
-    owners <- structure(c(owners, xml_declarations(doc)), class = "xml_nodeset")
-    nodes <- xml2::xml_contents(owners)
-    return(unclass(nodes[xml2::xml_type(nodes) == type]))
+    roots <- c(list(doc), xml_declarations(doc))
+    return(unlist(lapply(roots, xml_reference_nodes), recursive = FALSE))
   }
 
   path <- switch(type,

@@ -477,6 +477,26 @@ test_that("xml2 entity references survive alone, in node sets and with their doc
   }
 })
 
+test_that("xml2 references inside an entity's markup remain linked", {
+  skip_if_not_installed("xml2")
+
+  doc <- xml2::read_xml(paste0(
+    '<!DOCTYPE r [<!ENTITY word "hello">',
+    '<!ENTITY label \'<b id="&word;">&word;</b>\'>]><r>&label;</r>'
+  ))
+  refs <- function(doc) {
+    dtd <- xml2::xml_contents(xml2::xml_find_first(doc, "/"))[[1]]
+    label <- xml2::xml_contents(dtd)[[2]]
+    b <- xml2::xml_contents(label)[[1]]
+    list(xml2::xml_contents(b)[[1]], xml2::xml_contents(xml2::xml_find_first(b, "@id"))[[1]])
+  }
+  for (reverse in c(FALSE, TRUE)) {
+    x <- list(doc, refs(doc))
+    out <- if (reverse) rev(roundtrip(rev(x))) else roundtrip(x)
+    expect_identical(out[[2]], refs(out[[1]]))
+  }
+})
+
 test_that("xml2 elements keep internal entities declared by their document", {
   skip_if_not_installed("xml2")
 
