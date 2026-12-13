@@ -503,9 +503,10 @@ size_t rws_encode_columns(
     if (w->try_radix) {
       transform direct = { 0 };
       direct.method = RADIX;
-      encode(&t, direct, data, count, width);
-      direct.method = RADIX_DELTA;
-      encode(&t, direct, data, count, width);
+      if (encode(&t, direct, data, count, width) == TRIAL_ENCODED) {
+        direct.method = RADIX_DELTA;
+        encode(&t, direct, data, count, width);
+      }
     }
   } else {
     int exponent = choose_scale(data, count);

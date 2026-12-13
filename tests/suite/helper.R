@@ -1,3 +1,20 @@
+# Each experiment is independent. Leave the calling environment intact.
+compression_test <- function(code) {
+  switches <- c(
+    "RWS_GROUP", "RWS_LINEAR", "RWS_RADIX", "RWS_ALIGN", "RWS_PREDICT",
+    "RWS_DELTA", "RWS_PATCHES", "RWS_PALETTE", "RWS_XOR64",
+    "RWS_LARGE_DICTIONARIES", "RWS_DEDUP_PAYLOADS", "RWS_TEXT_ZSTD"
+  )
+  old <- Sys.getenv(switches, unset = NA_character_)
+  on.exit({
+    Sys.unsetenv(switches)
+    if (any(!is.na(old)))
+      do.call(Sys.setenv, as.list(old[!is.na(old)]))
+  })
+  Sys.unsetenv(switches)
+  force(code)
+}
+
 roundtrip <- function(x) {
   rws_unserialize(rws_serialize(x))
 }

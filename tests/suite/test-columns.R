@@ -1,20 +1,3 @@
-# Each experiment is independent. Leave the calling environment intact.
-column_test <- function(code) {
-  switches <- c(
-    "RWS_GROUP", "RWS_LINEAR", "RWS_RADIX", "RWS_ALIGN", "RWS_PREDICT",
-    "RWS_DELTA", "RWS_PATCHES", "RWS_PALETTE", "RWS_XOR64",
-    "RWS_LARGE_DICTIONARIES", "RWS_DEDUP_PAYLOADS"
-  )
-  old <- Sys.getenv(switches, unset = NA_character_)
-  on.exit({
-    Sys.unsetenv(switches)
-    if (any(!is.na(old)))
-      do.call(Sys.setenv, as.list(old[!is.na(old)]))
-  })
-  Sys.unsetenv(switches)
-  force(code)
-}
-
 column_headers <- function(bytes) {
   blocks <- written_blocks(bytes)
   blocks$payload[blocks$filter == "column"]
@@ -55,7 +38,7 @@ check_column <- function(x, option, stat, methods = NULL) {
 }
 
 test_that("two earlier columns group numeric data and dictionary indices", {
-  column_test({
+  compression_test({
     set.seed(117)
     n <- 131075L
     a <- sample.int(15L, n, TRUE)
@@ -94,7 +77,7 @@ test_that("two earlier columns group numeric data and dictionary indices", {
 })
 
 test_that("dictionary indices can use linear and radix prediction without grouping", {
-  column_test({
+  compression_test({
     set.seed(127)
     # First occurrences give the same ids as the integer key. After
     # the first block the partial dictionary occupies history slot one.
@@ -116,7 +99,7 @@ test_that("dictionary indices can use linear and radix prediction without groupi
 })
 
 test_that("grouped decimal differences consume exceptions in sorted order", {
-  column_test({
+  compression_test({
     skip_if_not(packs_decimals())
     set.seed(121)
     key <- sample.int(32768L)
@@ -132,7 +115,7 @@ test_that("grouped decimal differences consume exceptions in sorted order", {
 })
 
 test_that("linear selection handles large offsets and ignores slopes that round to zero", {
-  column_test({
+  compression_test({
     set.seed(122)
     b <- sample(0:1, 65536, TRUE)
     # The residual is zero modulo 2^32, even with a large key offset.
@@ -149,7 +132,7 @@ test_that("linear selection handles large offsets and ignores slopes that round 
 })
 
 test_that("a reserved double residual discards an otherwise winning linear trial", {
-  column_test({
+  compression_test({
     set.seed(123)
     key <- sample.int(32768L)
     key[2] <- 1L
@@ -170,7 +153,7 @@ test_that("a reserved double residual discards an otherwise winning linear trial
 })
 
 test_that("an unsampled collision leaves the next linear key available", {
-  column_test({
+  compression_test({
     set.seed(124)
     y <- sample.int(32768L)
     y[2] <- 0L
@@ -186,7 +169,7 @@ test_that("an unsampled collision leaves the next linear key available", {
 })
 
 test_that("the exception limit admits exactly one eighth of a double block", {
-  column_test({
+  compression_test({
     set.seed(126)
     key <- sample.int(32768L)
     # Keep both the decimal and regression samples free of exceptions.
@@ -204,7 +187,7 @@ test_that("the exception limit admits exactly one eighth of a double block", {
 })
 
 test_that("column trials compete with the earlier numeric predictor on the same payload", {
-  column_test({
+  compression_test({
     set.seed(128)
     key <- sample.int(128L, 32768L, TRUE)
     x <- list(key, as.double(2L * key))
@@ -239,7 +222,7 @@ test_that("column trials compete with the earlier numeric predictor on the same 
 })
 
 test_that("later column trials preserve the smaller frame and its diagnostics", {
-  column_test({
+  compression_test({
     set.seed(125)
     switches <- c("RWS_GROUP", "RWS_LINEAR", "RWS_RADIX")
     compare <- function(x, winner, method) {
@@ -273,7 +256,7 @@ test_that("later column trials preserve the smaller frame and its diagnostics", 
 })
 
 test_that("linear residuals preserve decimal exceptions and negative slopes", {
-  column_test({
+  compression_test({
     set.seed(118)
     n <- 65536L
     a <- sample.int(50000L, n, TRUE)
@@ -293,12 +276,13 @@ test_that("linear residuals preserve decimal exceptions and negative slopes", {
 })
 
 test_that("mixed-radix transforms preserve large values, missing rows and differences", {
-  column_test({
+  compression_test({
     set.seed(119)
     m <- 0:1439
     codes <- m %/% 60L * 100L + m %% 60L
     x <- rep_len(c(codes, 2400L), 65536L)
-    x[100:102] <- c(NA_integer_, 2147483647L, 0L)
+    # After zero, NA gives the all-ones residual reserved only for doubles.
+    x[2:4] <- c(NA_integer_, 2147483647L, 0L)
     check_column(x, "RWS_RADIX", "radix", 4L)
     shuffled <- sample(0:127, 65536L, TRUE) * 128L
     direct <- shuffled %/% 60L * 100L + shuffled %% 60L
@@ -332,7 +316,7 @@ test_that("mixed-radix transforms preserve large values, missing rows and differ
 })
 
 test_that("column history is bounded and only emitted trials change the format", {
-  column_test({
+  compression_test({
     set.seed(120)
     key <- sample.int(50000L, 524288L + 65536L, TRUE)
     x <- list(key, as.double(2L * key))
