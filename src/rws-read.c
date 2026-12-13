@@ -403,15 +403,30 @@ static void set_attribute(SEXP x, SEXP name, SEXP value)
 
 static void read_attributes(rws_reader* r, SEXP x)
 {
+  bool check_tsp = false;
   for (;;) {
     SEXP name = read_item(r);
     if (name == R_NilValue)
-      return;
+      break;
     if (TYPEOF(name) != SYMSXP)
       rws_corrupt("attribute name is not a symbol");
 
     SEXP value = PROTECT(read_item(r));
-    set_attribute(x, name, value);
+    /* Arithmetic on a multivariate time series can put 'tsp' before
+       'dim'. Keep its place in the attribute list, but let R check the
+       time span only once it knows how many rows there are. */
+    if (name == R_TspSymbol && value != R_NilValue && rws_has_elements(x)) {
+      R_do_slot_assign(x, name, value);
+      check_tsp = true;
+    } else {
+      set_attribute(x, name, value);
+    }
+    UNPROTECT(1);
+  }
+
+  if (check_tsp) {
+    SEXP tsp = PROTECT(Rf_getAttrib(x, R_TspSymbol));
+    set_attribute(x, R_TspSymbol, tsp);
     UNPROTECT(1);
   }
 }

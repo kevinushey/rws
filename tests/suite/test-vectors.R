@@ -239,6 +239,19 @@ test_that("attributes keep their order", {
   expect_serialized_alike(roundtrip(fit), fit)
 })
 
+test_that("a time series keeps its attributes when tsp precedes dim", {
+  series <- ts(matrix(1:4, 2L))
+  for (x in list(series, series + 1, diff(EuStockMarkets))) {
+    pair <- list(x, attr(x, "tsp"))
+    for (mode in c("none", "fast", "balanced", "compact")) {
+      out <- rws_unserialize(rws_serialize(pair, compress = mode))
+      expect_identical(out, pair)
+      expect_identical(names(attributes(out[[1]])), names(attributes(x)))
+      expect_true(same_object(attr(out[[1]], "tsp"), out[[2]]))
+    }
+  }
+})
+
 test_that("what is known about a sorted vector is kept", {
   doubles <- sort(c(runif(100), NA))
   integers <- structure(sort(sample.int(1000L)), note = "n")
