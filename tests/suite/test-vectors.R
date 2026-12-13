@@ -290,19 +290,6 @@ test_that("attributes keep their order", {
   expect_serialized_alike(roundtrip(fit), fit)
 })
 
-test_that("a time series keeps its attributes when tsp precedes dim", {
-  series <- ts(matrix(1:4, 2L))
-  for (x in list(series, series + 1, diff(EuStockMarkets))) {
-    pair <- list(x, attr(x, "tsp"))
-    for (mode in c("none", "fast", "balanced", "compact")) {
-      out <- rws_unserialize(rws_serialize(pair, compress = mode))
-      expect_identical(out, pair)
-      expect_identical(names(attributes(out[[1]])), names(attributes(x)))
-      expect_true(same_object(attr(out[[1]], "tsp"), out[[2]]))
-    }
-  }
-})
-
 test_that("a saved time span does not depend on the reading session or the current row count", {
   old <- options(ts.eps = 1e-5)
   on.exit(options(old))
@@ -327,6 +314,19 @@ test_that("a saved time span does not depend on the reading session or the curre
       out <- rws_unserialize(rws_serialize(pair, compress = mode))
       expect_true(identical(out, pair, attrib.as.set = FALSE))
       expect_true(same_object(tsp(out[[1]]), out[[2]]))
+    }
+  }
+})
+
+test_that("a time series keeps its attributes when tsp precedes dim", {
+  series <- ts(matrix(1:4, 2L))
+  for (x in list(series, series + 1, diff(EuStockMarkets))) {
+    pair <- list(x, attr(x, "tsp"))
+    for (mode in c("none", "fast", "balanced", "compact")) {
+      out <- rws_unserialize(rws_serialize(pair, compress = mode))
+      expect_identical(out, pair)
+      expect_identical(names(attributes(out[[1]])), names(attributes(x)))
+      expect_true(same_object(attr(out[[1]], "tsp"), out[[2]]))
     }
   }
 })
