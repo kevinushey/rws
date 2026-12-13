@@ -63,17 +63,20 @@ test_that("two earlier columns group numeric data and dictionary indices", {
     key <- a + 15L * (b - 1L)
     z <- runif(300L)[key]
     z[c(10, 15, 123, 32768, 65537, n)] <- c(pi, NA_real_, -0, NaN, Inf, -Inf)
-    attr(z, "key") <- a
     text <- sprintf("item%d", key)
     bytes <- check_column(list(a, b, text), "RWS_GROUP", "grouped")
     at <- column_headers(bytes)
     expect_true(any(as.integer(bytes[at + 2L]) != 0L))
     # A dictionary enters the history one block at a time. Further
     # columns must see its original indices, even if they were grouped.
-    check_column(list(letters[a], letters[b], z), "RWS_GROUP", "grouped")
+    bytes <- check_column(list(letters[a], letters[b], z), "RWS_GROUP", "grouped", 0L)
+    blocks <- written_blocks(bytes)
+    at <- blocks$payload[blocks$method == 0xf0]
+    expect_true(any(bytes[at] == as.raw(0)))
     check_column(list(a, b, as.integer((key * 109L) %% 301L)), "RWS_GROUP", "grouped")
 
     Sys.setenv(RWS_GROUP = 1, RWS_PREDICT = 1, RWS_ALIGN = 1, RWS_DEDUP_PAYLOADS = 1)
+    attr(z, "key") <- a
     x <- list(a, b, text, a[], z, z, z[])
     path <- tempfile()
     on.exit(unlink(path), add = TRUE)
@@ -197,6 +200,41 @@ test_that("the exception limit admits exactly one eighth of a double block", {
     after <- rws_serialize(x, TRUE)
     expect_true(identical(after, before))
     expect_true(identical(rws_unserialize(after), x, num.eq = FALSE, single.NA = FALSE))
+  })
+})
+
+test_that("column trials compete with the earlier numeric predictor on the same payload", {
+  column_test({
+    set.seed(128)
+    key <- sample.int(128L, 32768L, TRUE)
+    x <- list(key, as.double(2L * key))
+    before <- rws_serialize(x, TRUE)
+    Sys.setenv(RWS_PREDICT = 1)
+    predicted <- rws_serialize(x, TRUE)
+    Sys.unsetenv("RWS_PREDICT")
+    Sys.setenv(RWS_LINEAR = 1)
+    linear <- rws_serialize(x, TRUE)
+    Sys.setenv(RWS_PREDICT = 1)
+    both <- rws_serialize(x, TRUE)
+    stats <- .Call(rws:::r_rws_diagnostics, x)
+    expect_serialized_as_written(x, TRUE)
+    Sys.unsetenv(c("RWS_LINEAR", "RWS_PREDICT"))
+
+    # Only the second column occupies a full 256 KiB block.
+    target <- function(bytes) {
+      blocks <- written_blocks(bytes)
+      blocks$filter[blocks$size == 2^18]
+    }
+    expect_lt(length(predicted), length(before))
+    expect_identical(target(predicted), "predict")
+    expect_lt(length(linear), length(predicted))
+    expect_true(identical(both, linear))
+    expect_identical(target(both), "column")
+    expect_identical(both[column_headers(both)], as.raw(2))
+    expect_identical(stats[["predict_blocks"]], 0)
+    expect_identical(stats[["linear"]], 1)
+    expect_identical(sum(stats[1:6]), as.numeric(length(both)))
+    expect_true(identical(rws_unserialize(both), x, num.eq = FALSE, single.NA = FALSE))
   })
 })
 

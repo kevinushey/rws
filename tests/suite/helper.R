@@ -507,6 +507,7 @@ written_blocks <- function(bytes) {
     blocks[[length(blocks) + 1L]] <- data.frame(
       size = size,
       filter = filters[[filter]],
+      method = method,
       compressed = codec != 0L,
       written = at - start,
       payload = at - data,

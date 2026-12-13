@@ -284,22 +284,21 @@ static double fit_linear(const int32_t* x, const int32_t* y, size_t n, int32_t* 
   return *slope ? xy * xy / (xx * yy) : 0;
 }
 
-static choices choose(rws_writer* w, const int32_t* values, size_t count, bool numeric)
+static choices choose(rws_writer* w, uint8_t* ids, unsigned matches, size_t count, bool numeric)
 {
   choices choice = { 0 };
   size_t n = count < SAMPLE ? count : SAMPLE;
   int32_t y[SAMPLE];
   /* The input planes are idle until we have chosen a transform. */
   int32_t (*x)[SAMPLE] = (int32_t (*)[SAMPLE]) w->wholes;
-  uint8_t ids[COLUMNS];
+  const int32_t* values = (const int32_t*) w->codes;
   unsigned used = 0;
   for (size_t i = 0; i < n; i++)
     y[i] = values[i * count / n];
 
-  for (unsigned j = 0; j < COLUMNS; j++) {
-    const column* col = &w->columns->keys[j];
-    if (col->rows != w->column_rows)
-      continue;
+  /* Compact the matching ids in place as we discard constant samples. */
+  for (unsigned j = 0; j < matches; j++) {
+    const column* col = &w->columns->keys[ids[j] - 1];
     const int32_t* key = col->data + w->predict_start;
     bool varies = false;
     for (size_t i = 0; i < n; i++) {
@@ -308,7 +307,7 @@ static choices choose(rws_writer* w, const int32_t* values, size_t count, bool n
         varies = true;
     }
     if (varies)
-      ids[used++] = (uint8_t) (j + 1);
+      ids[used++] = ids[j];
   }
 
   uint32_t* original = w->columns->order;
@@ -473,44 +472,45 @@ size_t rws_encode_columns(
   size_t start = w->predict_start;
   trial t = { w, dest, scratch, n };
   transform p = { 0 };
-  if (width == 4) {
-    memcpy(w->codes, data, n);
-    if (w->try_radix) {
-      p.method = RADIX;
-      encode(&t, p, data, count, width);
-      p.method = RADIX_DELTA;
-      encode(&t, p, data, count, width);
-    }
-  }
 
-  if (w->columns == NULL || start >= RWS_KEY_ROWS || count > RWS_KEY_ROWS - start)
-    return t.best < n ? t.best : 0;
-
-  /* Radix differences need two integer columns and a whole-number
-     target. Establish eligibility before converting a block of doubles. */
-  bool search = w->try_group || w->try_linear;
-  p.start = (uint32_t) start;
-  if (w->try_radix) {
+  /* Find usable keys before copying integers or scaling doubles. Only
+     the two standalone radix trials can run without a matching key. */
+  uint8_t ids[COLUMNS];
+  unsigned matches = 0;
+  if (w->columns && start < RWS_KEY_ROWS && count <= RWS_KEY_ROWS - start) {
+    p.start = (uint32_t) start;
     for (unsigned j = 0; j < COLUMNS; j++) {
       const column* key = &w->columns->keys[j];
-      if (key->rows != w->column_rows || !key->integer || !clock_column(key->data + start, count))
+      if (key->rows != w->column_rows)
         continue;
-      if (!p.second) {
-        p.second = (uint8_t) (j + 1);
-      } else {
-        p.first = (uint8_t) (j + 1);
-        break;
+      uint8_t id = (uint8_t) (j + 1);
+      if (w->try_group || w->try_linear)
+        ids[matches++] = id;
+      if (w->try_radix && !p.first && key->integer && clock_column(key->data + start, count)) {
+        if (p.second)
+          p.first = id;
+        else
+          p.second = id;
       }
     }
   }
-  if (!search && !p.first)
-    return t.best < n ? t.best : 0;
+  if (!matches && !p.first && !(width == 4 && w->try_radix))
+    return 0;
 
   bool numeric = true;
-  if (width == 8) {
+  if (width == 4) {
+    memcpy(w->codes, data, n);
+    if (w->try_radix) {
+      transform direct = { 0 };
+      direct.method = RADIX;
+      encode(&t, direct, data, count, width);
+      direct.method = RADIX_DELTA;
+      encode(&t, direct, data, count, width);
+    }
+  } else {
     int exponent = choose_scale(data, count);
     numeric = exponent >= 0;
-    if ((!numeric && !w->try_group) || (!search && exponent != 0))
+    if ((!numeric && !w->try_group) || (!matches && exponent != 0))
       return 0;
     p.exponent = numeric ? (uint8_t) exponent : 0;
     double scale = power10(p.exponent);
@@ -531,8 +531,8 @@ size_t rws_encode_columns(
     encode(&t, p, data, count, width);
   }
 
-  if (search) {
-    choices c = choose(w, (const int32_t*) w->codes, count, numeric);
+  if (matches) {
+    choices c = choose(w, ids, matches, count, numeric);
     for (unsigned j = 0; j < c.fits; j++) {
       p.method = LINEAR;
       p.first = c.linear[j].id;
