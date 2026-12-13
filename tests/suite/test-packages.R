@@ -321,6 +321,20 @@ test_that("xml2 positions survive coalescing adjacent text", {
   }
 })
 
+test_that("independent selections of coalesced xml2 text stay linked in any order", {
+  skip_if_not_installed("xml2")
+
+  doc <- xml2::read_xml("<r>one<cut/>two</r>")
+  xml2::xml_remove(xml2::xml_child(doc))
+  x <- list(xml2::xml_contents(doc)[[1]], xml2::xml_contents(doc)[[1]], doc)
+  for (order in list(c(3, 1, 2), c(1, 3, 2), c(1, 2, 3))) {
+    out <- roundtrip(x[order])[match(1:3, order)]
+    xml2::xml_set_text(out[[1]], "new")
+    expect_identical(xml2::xml_text(out[[2]]), "new")
+    expect_identical(xml2::xml_text(out[[3]]), "onetwo")
+  }
+})
+
 test_that("a nested read keeps the outer xml2 node linked to its own document", {
   skip_if_not_installed("xml2")
 

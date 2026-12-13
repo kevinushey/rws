@@ -73,7 +73,8 @@ are visible through the restored document.
 
 The XML parser can join adjacent text nodes when it reads a document.
 If the number of text nodes changes, rws keeps separately saved text
-nodes on their own trees to preserve their original values. To edit
+nodes on their own trees to preserve their original values. Two
+selections of the same original text node still share edits. To edit
 the text in the document, select it again after loading.
 
 ## Letting terra pack a raster
