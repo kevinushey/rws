@@ -1644,3 +1644,25 @@ test_that("Sparse numeric patches keep the exact bytes of exceptions", {
   control <- replace(sample.int(100L, 65536, TRUE), 1L, 2000000000L)
   expect_compressed_roundtrip(list(control, counts, runif(32768), random_integers(65536)))
 })
+
+test_that("patch records must describe valid positions and lengths", {
+  header <- file_header(rws_serialize(1L, TRUE))
+  header[10:13] <- writeBin(257L, raw())
+  patched <- function(a = 0, b = 7, count = 2, bits = 0, extra = raw()) {
+    # Eight zeros, with two four-byte replacements.
+    payload <- c(
+      raw(8), as.raw(c(0, bits, count, 0)),
+      as.raw(c(a, 0)), writeBin(100L, raw()),
+      as.raw(c(b, 0)), writeBin(-7L, raw()), extra
+    )
+    c(header, as.raw(c(2, 0, 0x8c, 8, 32, 0x50, length(payload))), payload, as.raw(c(1, 0, 31)))
+  }
+  expect_identical(rws_unserialize(patched()), c(100L, integer(6), -7L))
+  expect_error(rws_unserialize(patched(extra = raw(1))), "invalid patch parameters")
+  expect_error(rws_unserialize(patched(count = 0)), "invalid patch parameters")
+  expect_error(rws_unserialize(patched(count = 9)), "invalid patch parameters")
+  expect_error(rws_unserialize(patched(bits = 33)), "invalid patch parameters")
+  expect_error(rws_unserialize(patched(2, 2)), "invalid patch position")
+  expect_error(rws_unserialize(patched(3, 2)), "invalid patch position")
+  expect_error(rws_unserialize(patched(0, 8)), "invalid patch position")
+})
