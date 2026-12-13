@@ -1069,10 +1069,9 @@ void rws_writer_commit_file(rws_writer* w)
 {
   rws_writer_flush(w, 1);
 
-  /* Only streams that actually used a dictionary need a newer reader.
-     Mark them before closing so an older reader stops at the header,
-     before it has restored any bindings. */
-  if (w->flags & RWS_HEADER_DICTIONARIES) {
+  /* Mark features only when used, so an older reader stops at the header
+     before restoring any bindings if it cannot read the file. */
+  if (w->flags & (RWS_HEADER_DICTIONARIES | RWS_HEADER_CUSTOM)) {
     if (fseek(w->file, RWS_HEADER_SIZE - 1, SEEK_SET) != 0 || fputc(w->flags, w->file) == EOF)
       Rf_error("rws: cannot write to '%s': %s", w->temp_path, strerror(errno));
   }
@@ -1094,15 +1093,15 @@ void rws_writer_commit_file(rws_writer* w)
 
 SEXP rws_writer_commit_memory(rws_writer* w)
 {
-  const uint8_t* data = w->buffer;
+  uint8_t* data = w->buffer;
   size_t size = w->size;
   if (w->blocks) {
     rws_writer_flush(w, 1);
-    w->output[RWS_HEADER_SIZE - 1] = w->flags;
     data = w->output;
     size = w->output_size;
   }
 
+  data[RWS_HEADER_SIZE - 1] = w->flags;
   check_result_size(w, size);
 
   SEXP bytes = Rf_allocVector(RAWSXP, (R_xlen_t) (size + w->borrowed_size));
@@ -1165,6 +1164,7 @@ void rws_writer_close(rws_writer* w)
     R_ReleaseObject(w->kept);
 
   rws_zstd_encoder_free(w->encoder);
+  rws_table_free(&w->custom);
   rws_table_free(&w->table);
   rws_table_free(&w->data_written);
   rws_table_free(&w->searched);

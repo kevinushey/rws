@@ -1,0 +1,172 @@
+test_that("a wrapper can restore a live external pointer", {
+  handle <- function(label) {
+    ptr <- .Call(rws:::r_rws_new_extptr, NULL, NULL)
+    structure(ptr, class = "rws_handle", label = label)
+  }
+  x <- handle("example")
+  plain <- rws_serialize(x)
+
+  rws_register_wrapper("rws_handle", function(x) attr(x, "label"), handle)
+  on.exit(rws_unregister_wrapper("rws_handle"))
+
+  # A registration applies only to objects that were written with it.
+  expect_true(.Call(rws:::r_rws_extptr_is_null, rws_unserialize(plain)))
+
+  for (compress in c(FALSE, TRUE)) {
+    file <- tempfile()
+    rws_write(x, file, compress = compress)
+    restored <- rws_read(file)
+    unlink(file)
+
+    expect_s3_class(restored, "rws_handle")
+    expect_identical(attr(restored, "label"), "example")
+    expect_false(.Call(rws:::r_rws_extptr_is_null, restored))
+    expect_serialized_as_written(x, compress)
+  }
+})
+
+test_that("a representation is written once and shares data with other objects", {
+  wrapped <- unwrapped <- 0L
+  wrap <- function(x) {
+    wrapped <<- wrapped + 1L
+    x$value
+  }
+  unwrap <- function(value) {
+    unwrapped <<- unwrapped + 1L
+    structure(list(value = value), class = "rws_cached")
+  }
+  rws_register_wrapper("rws_cached", wrap, unwrap)
+  on.exit(rws_unregister_wrapper("rws_cached"))
+
+  value <- runif(1000)
+  x <- structure(list(value = value, cache = runif(10000)), class = "rws_cached")
+  items <- list(x, list(x), structure(1, cached = x), value)
+  for (compress in c(FALSE, TRUE)) {
+    wrapped <- unwrapped <- 0L
+    bytes <- rws_serialize(items, compress)
+    out <- rws_unserialize(bytes)
+    expect_lt(length(bytes), 10000)
+    expect_identical(wrapped, 1L)
+    expect_identical(unwrapped, 1L)
+    expect_true(same_object(out[[1]], out[[2]][[1]]))
+    expect_true(same_object(out[[1]], attr(out[[3]], "cached")))
+    expect_true(same_object(out[[1]]$value, out[[4]]))
+    expect_null(out[[1]]$cache)
+    expect_identical(out[[1]]$value, value)
+  }
+})
+
+test_that("workspace bindings and nested wrappers share the restored object", {
+  box <- function(x) structure(list(value = x), class = "rws_box")
+  rws_register_wrapper("rws_box", function(x) x$value, box)
+  rws_register_wrapper("rws_inner", function(x) NULL, function(x) new.env(parent = emptyenv()))
+  on.exit({
+    rws_unregister_wrapper("rws_box")
+    rws_unregister_wrapper("rws_inner")
+  })
+
+  file <- tempfile()
+  on.exit(unlink(file), add = TRUE)
+  env <- new.env(parent = emptyenv())
+  env$inner <- structure(1, class = "rws_inner")
+  env$a <- env$b <- box(env$inner)
+  env$self <- box(env)
+  delayedAssign("lazy", stop("forced"), assign.env = env)
+  makeActiveBinding("active", function() stop("called"), env)
+
+  for (compress in c(FALSE, TRUE)) {
+    rws_save(file, env, compress)
+    out <- new.env(parent = emptyenv())
+    expect_identical(rws_load(file, out), ls(env))
+    expect_true(same_object(out$a, out$b))
+    expect_true(is.environment(out$inner))
+    expect_identical(out$a$value, out$inner)
+    expect_identical(out$self$value, out)
+    expect_true(bindingIsActive("active", out))
+  }
+})
+
+test_that("the first matching explicit class chooses both methods", {
+  x <- structure(1, class = c("other", "rws_child", "rws_parent"))
+  plain <- rws_serialize(mtcars)
+  rws_register_wrapper("rws_parent", function(x) 1, function(x) "parent")
+  on.exit(rws_unregister_wrapper("rws_parent"))
+  parent <- rws_serialize(x)
+
+  rws_register_wrapper("rws_child", function(x) 1, function(x) "child")
+  on.exit(rws_unregister_wrapper("rws_child"), add = TRUE)
+  expect_identical(roundtrip(x), "child")
+  expect_identical(rws_unserialize(parent), "parent")
+  expect_identical(rws_serialize(mtcars), plain)
+})
+
+test_that("methods receive calls and symbols without evaluation", {
+  x <- structure(quote(stop("evaluated")), class = "rws_call")
+  rws_register_wrapper("rws_call", unclass, function(x) structure(x, class = "rws_call"))
+  on.exit(rws_unregister_wrapper("rws_call"))
+  expect_roundtrip(x)
+
+  rws_register_wrapper("rws_symbol", function(x) quote(not_bound), identity)
+  on.exit(rws_unregister_wrapper("rws_symbol"), add = TRUE)
+  expect_identical(roundtrip(structure(1, class = "rws_symbol")), quote(not_bound))
+})
+
+test_that("temporary representations stay alive until borrowed bytes are copied", {
+  rws_register_wrapper("rws_pattern", function(x) rep(as.raw(x), 5000), identity)
+  on.exit(rws_unregister_wrapper("rws_pattern"))
+  x <- lapply(1:3, function(i) structure(i, class = "rws_pattern"))
+  bytes <- serialize_collecting(x)
+  expect_identical(rws_unserialize(bytes), lapply(1:3, function(i) rep(as.raw(i), 5000)))
+})
+
+test_that("a wrapper needs a valid registration to write and read", {
+  for (name in list(NULL, 1L, "", NA_character_, c("a", "b")))
+    expect_error(rws_register_wrapper(name, identity, identity), "class")
+  expect_error(rws_register_wrapper("rws_test", 1, identity), "functions")
+  expect_error(rws_register_wrapper("rws_test", identity, NULL), "functions")
+
+  x <- structure(42, class = "rws_test")
+  plain <- rws_serialize(x)
+  expect_invisible(rws_register_wrapper("rws_test", unclass, identity))
+  on.exit(rws_unregister_wrapper("rws_test"))
+  expect_error(rws_register_wrapper("rws_test", unclass, identity), "already registered")
+  bytes <- rws_serialize(x)
+  expect_invisible(rws_unregister_wrapper("rws_test"))
+  expect_error(rws_unserialize(bytes), "no wrapper registered.*rws_test")
+  expect_identical(rws_serialize(x), plain)
+
+  bytes[[14]] <- plain[[14]]
+  expect_error(rws_unserialize(bytes), "invalid wrapped object")
+})
+
+test_that("a different registration for the same class cannot read a package's data", {
+  evalq(rws_register_wrapper("rws_owned", unclass, identity), asNamespace("rws"))
+  on.exit(rws_unregister_wrapper("rws_owned"))
+
+  bytes <- rws_serialize(structure(42, class = "rws_owned"))
+  expect_identical(rws_unserialize(bytes), 42)
+  rws_unregister_wrapper("rws_owned")
+
+  rws_register_wrapper("rws_owned", unclass, function(x) stop("wrong wrapper"))
+  expect_error(rws_unserialize(bytes), "no wrapper registered.*rws_owned.*package 'rws'")
+})
+
+test_that("errors and cycles in wrappers leave the writer and reader usable", {
+  x <- structure(42, class = "rws_test")
+  file <- tempfile()
+  rws_write("before", file)
+  on.exit(unlink(file))
+  on.exit(rws_unregister_wrapper("rws_test"), add = TRUE)
+
+  fail <- function(x) stop("method failed")
+  for (wrap in list(fail, identity, list)) {
+    rws_register_wrapper("rws_test", wrap, identity)
+    expect_error(rws_write(x, file), "method failed|same wrapper|refers back")
+    expect_identical(rws_read(file), "before")
+    rws_unregister_wrapper("rws_test")
+  }
+
+  rws_register_wrapper("rws_test", unclass, fail)
+  expect_error(roundtrip(x), "method failed")
+  expect_roundtrip(1:10)
+})

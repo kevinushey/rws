@@ -26,6 +26,9 @@ Suggests:
     markdown,
     methods,
     R6
+Enhances:
+    terra,
+    xml2
 VignetteBuilder: knitr
 Config/Needs/packages:
     Biobase,

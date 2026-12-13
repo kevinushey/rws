@@ -199,6 +199,7 @@ static struct {
   void (*set_attrib)(SEXP x, SEXP v);
   void (*set_object)(SEXP x, int v);
   void (*unset_s4_object)(SEXP x);
+  SEXP namespace_registry;
   SEXP (*symvalue)(SEXP sym);
   SEXP (*find_var_in_frame3)(SEXP env, SEXP sym, Rboolean get);
 
@@ -220,6 +221,15 @@ static int maybe_shared_by_refcnt(SEXP x)
 static int maybe_shared_by_named(SEXP x)
 {
   return parts.named(x) > 1;
+}
+
+static SEXP registered_namespace_by_name(const char* name)
+{
+  SEXP sym = Rf_install(name);
+  if (!rws_has_binding(sym, parts.namespace_registry))
+    return R_NilValue;
+
+  return Rf_eval(sym, parts.namespace_registry);
 }
 
 static SEXP new_env_by_call(SEXP parent, int hash, int size)
@@ -476,6 +486,11 @@ static void choose_references(lookup* l)
 
 static void choose_environments(lookup* l)
 {
+  if (!find(l, &rws_r.registered_namespace, "R_getRegisteredNamespace")) {
+    need_value(l, &parts.namespace_registry, sizeof(SEXP), "R_NamespaceRegistry");
+    rws_r.registered_namespace = registered_namespace_by_name;
+  }
+
   if (!find(l, &rws_r.new_env, "R_NewEnv"))
     rws_r.new_env = new_env_by_call;
 

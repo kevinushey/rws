@@ -1344,6 +1344,100 @@ static bool always_shared(uint8_t kind)
   }
 }
 
+/* ---- class-specific representations ---- */
+
+/* A program using the library without the R package has no registrations. */
+static void init_wrappers(rws_writer* w)
+{
+  SEXP ns = rws_r.registered_namespace("rws");
+  if (ns == R_NilValue)
+    return;
+
+  SEXP sym = Rf_install("wrapper_registry");
+  if (!rws_has_binding(sym, ns))
+    return;
+
+  SEXP registry = PROTECT(Rf_eval(sym, ns));
+  SEXP methods = PROTECT(Rf_eval(Rf_install("methods"), registry));
+  if (XLENGTH(methods) != 0) {
+    rws_writer_keep(w, methods);
+    w->wrappers = methods;
+  }
+  UNPROTECT(2);
+}
+
+/* Rf_getAttrib() marks the class vector as shared, which would change
+   how an object without a wrapper is written. */
+static SEXP class_attribute(SEXP name, SEXP value, void* data)
+{
+  return name == R_ClassSymbol ? value : NULL;
+}
+
+/* Match the explicit classes in order, including names in another encoding. */
+static R_xlen_t wrapper_index(rws_writer* w, SEXP x)
+{
+  SEXP classes = rws_map_attributes(x, class_attribute, NULL);
+  if (classes == NULL || TYPEOF(classes) != STRSXP)
+    return -1;
+
+  SEXP names = Rf_getAttrib(w->wrappers, R_NamesSymbol);
+  for (R_xlen_t i = 0; i < XLENGTH(classes); i++) {
+    SEXP name = STRING_ELT(classes, i);
+    for (R_xlen_t j = 0; j < XLENGTH(names); j++) {
+      if (R_compute_identical(name, STRING_ELT(names, j), 0))
+        return j;
+    }
+  }
+  return -1;
+}
+
+/* A custom object has an id only after its representation is complete.
+   Reserve its address in the meantime to catch a cycle. Keep these ids
+   out of 'table': a vector rebuilt by a method cannot be counted on to
+   lend its data to an ALTREP wrapper. */
+static RWS_NOINLINE bool write_custom(rws_writer* w, SEXP x)
+{
+  R_CheckStack();
+  R_xlen_t index = wrapper_index(w, x);
+  if (index < 0)
+    return false;
+
+  SEXP name = STRING_ELT(Rf_getAttrib(w->wrappers, R_NamesSymbol), index);
+  bool inserted;
+  uint32_t* id = rws_table_insert(&w->custom, x, &inserted);
+  if (!inserted) {
+    if (*id == UINT32_MAX)
+      Rf_error("rws: wrapper for class '%s' refers back to the object being wrapped", CHAR(name));
+
+    rws_put_u8(w, RWS_REF);
+    rws_put_varint(w, *id);
+    return true;
+  }
+  *id = UINT32_MAX;
+
+  SEXP methods = VECTOR_ELT(w->wrappers, index);
+  SEXP package = VECTOR_ELT(methods, 0);
+  SEXP value = PROTECT(rws_call_method(VECTOR_ELT(methods, 1), x));
+  if (Rf_isObject(value) && wrapper_index(w, value) == index)
+    Rf_error("rws: wrapper for class '%s' returned an object with the same wrapper", CHAR(name));
+
+  /* The writer can borrow data from the representation until commit. */
+  rws_writer_keep(w, value);
+  UNPROTECT(1);
+
+  w->flags |= RWS_HEADER_CUSTOM;
+  rws_put_u8(w, RWS_CUSTOM | RWS_FLAG_SHARED);
+  write_string(w, name);
+  write_string(w, STRING_ELT(package, 0));
+  write_item(w, value, false);
+
+  /* Writing the representation may have grown the table. */
+  if (w->n_objects == UINT32_MAX)
+    Rf_error("rws: too many shared objects");
+  w->custom.ids[rws_table_find(&w->custom, x)] = w->n_objects++;
+  return true;
+}
+
 /* Returns whether 'x' was looked up, by its address or as a string. */
 static bool write_item(rws_writer* w, SEXP x, bool force_shared)
 {
@@ -1371,6 +1465,10 @@ static bool write_item(rws_writer* w, SEXP x, bool force_shared)
   }
 
   uint8_t kind = classify(x, type);
+  if (w->wrappers != NULL && Rf_isObject(x) && kind != RWS_NAMESPACE && kind != RWS_PACKAGE_ENV) {
+    if (write_custom(w, x))
+      return true;
+  }
 
   /* R writes a wrapper that knows nothing about the vector inside it, if
      that is not ALTREP too, as a vector with the wrapper's attributes. The
@@ -1551,6 +1649,8 @@ static bool write_item(rws_writer* w, SEXP x, bool force_shared)
 
 void rws_write_header(rws_writer* w, uint8_t content, bool compress)
 {
+  init_wrappers(w);
+
   uint8_t header[RWS_HEADER_SIZE];
   memcpy(header, RWS_MAGIC, RWS_MAGIC_SIZE);
   header[RWS_MAGIC_SIZE] = content;

@@ -24,6 +24,13 @@
 #' defined in it, are stored symbolically. After `rws_load()` they refer to
 #' the environment that was loaded into.
 #'
+#' @section Class-specific serialization:
+#' rws automatically wraps xml2 documents, nodes and node sets, and
+#' terra rasters, vectors, extents, raster datasets and collections.
+#' See [rws_register_wrapper()] for details and how to supply methods
+#' for other classes. Reading a wrapped object can load a package and
+#' run its method. Only read files and raw vectors you trust.
+#'
 #' @section What is not kept:
 #' Compiled code is written by R's own serialization. A vector inside it is
 #' not shared with the rest of the file, and one that it has in it in many
@@ -123,6 +130,7 @@ rws_load <- function(file, envir = globalenv()) {
 #' @param file The path of the file to write or read.
 #' @param bytes A raw vector produced by `rws_serialize()`.
 #' @inheritParams rws_save
+#' @inheritSection rws_save Class-specific serialization
 #' @inheritSection rws_save Compression
 #'
 #' @return `rws_write()` returns `NULL`, invisibly. `rws_serialize()` returns a

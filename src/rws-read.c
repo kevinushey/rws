@@ -1343,6 +1343,49 @@ static RWS_NOINLINE SEXP read_native(rws_reader* r)
   return x;
 }
 
+/* ---- class-specific representations ---- */
+
+static void init_wrappers(rws_reader* r)
+{
+  SEXP package = PROTECT(Rf_mkString("rws"));
+  SEXP call = PROTECT(Rf_lang2(Rf_install("getNamespace"), package));
+  SEXP ns = PROTECT(Rf_eval(call, R_BaseEnv));
+  SEXP sym = Rf_install("find_unwrap");
+  if (!rws_has_binding(sym, ns))
+    Rf_error("rws: reading wrapped objects requires a newer version of the rws package");
+
+  r->find_unwrap = Rf_eval(sym, ns);
+  keep(r, r->find_unwrap);
+  UNPROTECT(3);
+}
+
+static RWS_NOINLINE SEXP read_custom(rws_reader* r, uint8_t tag)
+{
+  if (r->find_unwrap == NULL || tag != (RWS_CUSTOM | RWS_FLAG_SHARED))
+    rws_corrupt("invalid wrapped object");
+
+  SEXP name = read_string(r);
+  SEXP package = read_string(r);
+  if (name == NA_STRING || LENGTH(name) == 0 || package == NA_STRING)
+    rws_corrupt("invalid wrapper name");
+
+  /* Resolve the method before reading its representation, which may
+     itself need the package. Only the registered method is called. */
+  SEXP cls = PROTECT(Rf_ScalarString(name));
+  SEXP pkg = PROTECT(Rf_ScalarString(package));
+  SEXP call = PROTECT(Rf_lang3(r->find_unwrap, cls, pkg));
+  SEXP method = Rf_eval(call, R_BaseEnv);
+  keep(r, method);
+  UNPROTECT(3);
+
+  SEXP value = PROTECT(read_item(r));
+  SEXP x = PROTECT(rws_call_method(method, value));
+  register_object(r, x);
+  UNPROTECT(2);
+  release(r, 1);
+  return x;
+}
+
 /* ---- items ---- */
 
 static SEXP read_symbol(rws_reader* r)
@@ -1439,6 +1482,8 @@ static SEXP read_item(rws_reader* r)
     return read_same_data(r, tag);
   case RWS_NATIVE:
     return read_native(r);
+  case RWS_CUSTOM:
+    return read_custom(r, tag);
   default:
     rws_corrupt("unknown item kind");
   }
@@ -1493,7 +1538,7 @@ uint8_t rws_read_header(rws_reader* r)
   }
 
   uint8_t flags = header[RWS_MAGIC_SIZE + 5];
-  if (flags & ~(RWS_HEADER_BLOCKS | RWS_HEADER_ENCODING | RWS_HEADER_DICTIONARIES))
+  if (flags & ~(RWS_HEADER_BLOCKS | RWS_HEADER_ENCODING | RWS_HEADER_DICTIONARIES | RWS_HEADER_CUSTOM))
     Rf_error("rws: input uses features that this version of rws does not know");
 
   r->dictionaries = (flags & RWS_HEADER_DICTIONARIES) != 0;
@@ -1513,6 +1558,8 @@ uint8_t rws_read_header(rws_reader* r)
     set_translation(r);
   }
 
+  if (flags & RWS_HEADER_CUSTOM)
+    init_wrappers(r);
   if (flags & RWS_HEADER_BLOCKS)
     rws_reader_start_blocks(r);
 
