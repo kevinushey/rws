@@ -18,19 +18,40 @@ test_that("byte alignment can help Zstandard without changing the format", {
   prediction_test({
     set.seed(531)
     x <- as.double(sample(c(0:59, rep(c(0, 15, 30, 45), 30)), 65536, TRUE))
-    compare <- function(values, bits) {
-      Sys.unsetenv("RWS_ALIGN")
+    compare <- function(values, bits, method = NULL) {
+      Sys.unsetenv(c("RWS_ALIGN", "RWS_PREDICT"))
       before <- rws_serialize(values, TRUE)
       Sys.setenv(RWS_ALIGN = 1)
-      bytes <- rws_serialize(values, TRUE)
-      expect_lt(length(bytes), length(before))
-      expect_identical(file_header(bytes), file_header(before))
-      expect_true(any(packings(values)$bits == bits))
-      expect_true(identical(rws_unserialize(bytes), values, num.eq = FALSE, single.NA = FALSE))
+      aligned <- rws_serialize(values, TRUE)
+      expect_lt(length(aligned), length(before))
+      expect_identical(file_header(aligned), file_header(before))
+      expect_identical(utils::tail(packings(values)$bits, 2), rep(bits, 2))
+      expect_true(identical(rws_unserialize(aligned), values, num.eq = FALSE, single.NA = FALSE))
+      expect_serialized_as_written(values, TRUE)
+
+      Sys.unsetenv("RWS_ALIGN")
+      Sys.setenv(RWS_PREDICT = 1)
+      predicted <- rws_serialize(values, TRUE)
+      Sys.setenv(RWS_ALIGN = 1)
+      both <- rws_serialize(values, TRUE)
+      blocks <- written_blocks(both)
+      if (is.null(method)) {
+        expect_lt(length(aligned), length(predicted))
+        expect_true(identical(both, aligned))
+        expect_identical(blocks$bits[blocks$filter == "pack"], rep(bits, 2))
+      } else {
+        expect_lt(length(predicted), length(aligned))
+        expect_true(identical(both, predicted))
+        at <- blocks$payload[blocks$filter == "predict"]
+        expect_identical(as.integer(both[at]), rep(method, 2))
+      }
+      expect_true(identical(rws_unserialize(both), values, num.eq = FALSE, single.NA = FALSE))
       expect_serialized_as_written(values, TRUE)
     }
     compare(x, 8)
-    compare(x * 10, 16)
+    compare(x * 10, 16, 1L)                # common stride
+    compare(list(as.integer(x), x), 8, 3L) # keyed lookup
+    Sys.unsetenv("RWS_PREDICT")
     expect_compressed_roundtrip(replace(x, c(2L, 15L), c(NA_real_, -0)))
   })
 })
