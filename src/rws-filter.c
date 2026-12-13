@@ -1604,7 +1604,7 @@ void rws_decode_patches(rws_reader* r, size_t bytes, size_t n, unsigned width, u
   for (size_t i = 0; i < exceptions; i++, next += 2 + width) {
     uint16_t position;
     memcpy(&position, next, 2);
-    if (position >= count || (i && position <= previous))
+    if (position >= count || (i && position <= previous) || r->codes[position] != 0)
       rws_corrupt("invalid patch position");
     memcpy(dest + position * width, next + 2, width);
     previous = position;

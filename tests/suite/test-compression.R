@@ -1658,6 +1658,11 @@ test_that("patch records must describe valid positions and lengths", {
     c(header, as.raw(c(2, 0, 0x8c, 8, 32, 0x50, length(payload))), payload, as.raw(c(1, 0, 31)))
   }
   expect_identical(rws_unserialize(patched()), c(100L, integer(6), -7L))
+  expect_identical(
+    rws_unserialize(patched(bits = 1, extra = as.raw(2))),
+    c(100L, 1L, integer(5), -7L)
+  )
+  expect_error(rws_unserialize(patched(1, 7, bits = 1, extra = as.raw(2))), "invalid patch position")
   expect_error(rws_unserialize(patched(extra = raw(1))), "invalid patch parameters")
   expect_error(rws_unserialize(patched(count = 0)), "invalid patch parameters")
   expect_error(rws_unserialize(patched(count = 9)), "invalid patch parameters")
