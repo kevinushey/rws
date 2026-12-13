@@ -27,7 +27,7 @@ static inline int32_t whole_number(const uint8_t* bytes)
    index vectors of at least 1024 rows, newest first. Keep only the first
    524288 keys of each, at most 20 MiB. Record dictionary ids before R's
    string conversion can change which labels compare equal. */
-void rws_remember(rws_history* history, const void* data, size_t rows, size_t start, size_t count, unsigned width)
+void rws_remember_keys(rws_history* history, const void* data, size_t rows, size_t start, size_t count, unsigned width)
 {
   if (rows < 1024 || start >= RWS_KEY_ROWS)
     return;
@@ -68,7 +68,7 @@ void rws_remember(rws_history* history, const void* data, size_t rows, size_t st
     keys->rows = rows;
 }
 
-void rws_forget(rws_history* history)
+void rws_forget_keys(rws_history* history)
 {
   for (unsigned i = 0; i < RWS_KEY_COLUMNS && history->keys[i].values; i++)
     free(history->keys[i].values);

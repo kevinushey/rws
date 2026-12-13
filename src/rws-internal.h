@@ -97,6 +97,7 @@
 #define RWS_HEADER_CUSTOM 0x08
 
 #define RWS_HEADER_CHUNKS 0x10
+#define RWS_HEADER_PAYLOADS 0x20
 
 /* A zero dictionary size introduces chunks of at most 65536 rows.
    Each starts with its label count. Zero means ordinary strings.
@@ -571,6 +572,28 @@ static inline SEXP rws_call_method(SEXP method, SEXP value)
   return result;
 }
 
+/* Compressed atomic records can use UINT64_MAX instead of their length,
+   followed by a slot number. Slots contain bytes, never R objects. Both
+   sides advance the ring on eligible literals only, before attributes. */
+#define RWS_PAYLOAD_SLOTS 16
+#define RWS_PAYLOAD_MIN 16384
+#define RWS_PAYLOAD_MAX 1048576
+
+typedef struct rws_payload {
+  uint8_t* data;
+  size_t size;
+  uint64_t hash;
+  uint8_t kind;
+} rws_payload;
+
+typedef struct rws_payloads {
+  bool enabled;
+  unsigned next;
+  rws_payload slots[RWS_PAYLOAD_SLOTS];
+} rws_payloads;
+
+void rws_remember(rws_payloads* cache, uint8_t kind, const void* data, size_t size, uint64_t hash);
+
 /* A bounded history of numeric columns and ordinary dictionary indices.
    Each slot owns its keys. No R object or address is used by the decoder. */
 #define RWS_KEY_COLUMNS 20
@@ -585,8 +608,8 @@ typedef struct rws_history {
   rws_keys keys[RWS_KEY_COLUMNS];
 } rws_history;
 
-void rws_remember(rws_history* history, const void* data, size_t rows, size_t start, size_t count, unsigned width);
-void rws_forget(rws_history* history);
+void rws_remember_keys(rws_history* history, const void* data, size_t rows, size_t start, size_t count, unsigned width);
+void rws_forget_keys(rws_history* history);
 
 /* ---- writer ---- */
 
@@ -632,6 +655,7 @@ typedef struct rws_writer {
   uint8_t lookup[3]; /* one-based indices, zero for unused keys */
   bool text_zstd;   /* developer experiment on text and metadata */
   bool has_payload; /* the current buffer also holds atomic vector data */
+  rws_payloads payloads;
   rws_zstd_encoder* encoder;
   uint32_t* codes;  /* for rws_pack() */
   int64_t* wholes;  /* for rws_pack_plan() */
@@ -808,6 +832,7 @@ typedef struct rws_reader {
   bool dictionaries; /* RWS_STR_DICT is allowed */
   uint32_t block_versions;
   bool chunks;       /* zero-size marker for a chunked dictionary */
+  rws_payloads payloads;
   rws_history history;
   SEXP find_unwrap;  /* NULL unless the header allows RWS_CUSTOM */
   const uint8_t* raw_cur;

@@ -174,6 +174,41 @@ static void write_attributes(rws_writer* w, SEXP x)
 
 /* ---- vectors ---- */
 
+/* The data pointer was needed for writing in any case. Never ask R to
+   compare objects, force promises, or materialize another vector here. */
+static bool payload_reference(rws_writer* w, uint8_t tag, const uint8_t* data, size_t size)
+{
+  rws_payloads* cache = &w->payloads;
+  if (!cache->enabled || size < RWS_PAYLOAD_MIN || size > RWS_PAYLOAD_MAX)
+    return false;
+
+  uint64_t hash = 0;
+  for (size_t i = 0; i < size; i += 8) {
+    uint64_t word = 0;
+    memcpy(&word, data + i, size - i < 8 ? size - i : 8);
+    hash = (hash ^ word) * UINT64_C(0x9e3779b97f4a7c15);
+  }
+
+  uint8_t kind = tag & RWS_KIND_MASK;
+  for (unsigned i = 0; i < RWS_PAYLOAD_SLOTS; i++) {
+    const rws_payload* entry = &cache->slots[i];
+    if (entry->size == size && entry->kind == kind && entry->hash == hash &&
+        memcmp(data, entry->data, size) == 0) {
+      w->flags |= RWS_HEADER_PAYLOADS;
+      rws_put_varint(w, UINT64_MAX);
+      rws_put_u8(w, (uint8_t) i);
+      w->unpolled += size;
+      if (w->unpolled >= RWS_INTERRUPT_BYTES) {
+        w->unpolled = 0;
+        R_CheckUserInterrupt();
+      }
+      return true;
+    }
+  }
+  rws_remember(cache, kind, data, size, hash);
+  return false;
+}
+
 /* 'width' says what an element is made of, for compression; see rws_put_payload(). */
 /*
  * 'elements' is 'x', or the vector inside 'x' if 'x' is a wrapper: asking a
@@ -186,21 +221,24 @@ static void write_atomic(rws_writer* w, SEXP x, SEXP elements, uint8_t tag, size
     register_object(w, x);
 
   R_xlen_t n = XLENGTH(elements);
-  rws_put_varint(w, (uint64_t) n);
-  rws_category(w, width == 1 ? RWS_STAT_raw : RWS_STAT_numeric);
+  size_t size = (size_t) n * element_size;
   const void* data = DATAPTR_RO(elements);
-  unsigned kind = tag & RWS_KIND_MASK;
-  bool predict = w->try_predict && (kind == RWS_INT || kind == RWS_REAL);
-  if (predict) {
-    w->predict_rows = (size_t) n;
-    memset(w->lookup, 0, sizeof(w->lookup));
+  if (!payload_reference(w, tag, data, size)) {
+    rws_put_varint(w, (uint64_t) n);
+    rws_category(w, width == 1 ? RWS_STAT_raw : RWS_STAT_numeric);
+    unsigned kind = tag & RWS_KIND_MASK;
+    bool predict = w->try_predict && (kind == RWS_INT || kind == RWS_REAL);
+    if (predict) {
+      w->predict_rows = (size_t) n;
+      memset(w->lookup, 0, sizeof(w->lookup));
+    }
+    rws_put_payload(w, data, size, width);
+    if (predict) {
+      w->predict_rows = 0;
+      rws_remember_keys(&w->history, data, (size_t) n, 0, (size_t) n, width);
+    }
+    rws_category(w, RWS_STAT_metadata);
   }
-  rws_put_payload(w, data, (size_t) n * element_size, width);
-  if (predict) {
-    w->predict_rows = 0;
-    rws_remember(&w->history, data, (size_t) n, 0, (size_t) n, width);
-  }
-  rws_category(w, RWS_STAT_metadata);
 
   if (tag & RWS_FLAG_ATTR)
     write_attributes(w, x);
@@ -494,7 +532,7 @@ static bool write_dictionary(rws_writer* w, const SEXP* strings, R_xlen_t n, uin
       for (size_t j = 0; j < count; j++)
         ids[j] = table->ids[rws_table_find(table, strings[i + j])];
       if (w->try_predict)
-        rws_remember(&w->history, ids, (size_t) n, (size_t) i, count, 4);
+        rws_remember_keys(&w->history, ids, (size_t) n, (size_t) i, count, 4);
       w->size = count * sizeof(uint32_t);
       rws_writer_flush(w, sizeof(uint32_t));
       i += (R_xlen_t) count;

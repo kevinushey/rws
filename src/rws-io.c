@@ -138,6 +138,28 @@ static bool stored_length(unsigned filter)
          filter == RWS_FILTER_PREDICT4 || filter == RWS_FILTER_PREDICT8;
 }
 
+/* Snapshots stay valid across allocations and wrapper callbacks without
+   keeping the original object or changing its reference count. */
+void rws_remember(rws_payloads* cache, uint8_t kind, const void* data, size_t size, uint64_t hash)
+{
+  rws_payload* entry = &cache->slots[cache->next];
+  uint8_t* bytes = realloc(entry->data, size);
+  if (bytes == NULL)
+    Rf_error("rws: cannot allocate payload cache");
+  entry->data = bytes;
+  entry->size = size;
+  entry->hash = hash;
+  entry->kind = kind;
+  memcpy(bytes, data, size);
+  cache->next = (cache->next + 1) % RWS_PAYLOAD_SLOTS;
+}
+
+static void free_payloads(rws_payloads* cache)
+{
+  for (size_t i = 0; i < RWS_PAYLOAD_SLOTS; i++)
+    free(cache->slots[i].data);
+}
+
 /* ---- writer ---- */
 
 /* The R package and a program embedding R may both be writing the
@@ -1283,6 +1305,8 @@ void rws_writer_start_blocks(rws_writer* w)
   w->try_patches = patches != NULL && strcmp(patches, "1") == 0;
   const char* text = getenv("RWS_TEXT_ZSTD");
   w->text_zstd = text != NULL && strcmp(text, "1") == 0;
+  const char* option = getenv("RWS_DEDUP_PAYLOADS");
+  w->payloads.enabled = option != NULL && strcmp(option, "1") == 0;
   /* see write_block() for what goes where */
   w->work = malloc(RWS_BLOCK_SIZE + 3 * BLOCK_HEADER_MAX + 2 * rws_zstd_bound(RWS_BLOCK_SIZE));
   w->codes = malloc(RWS_BLOCK_SIZE);
@@ -1383,7 +1407,7 @@ void rws_writer_commit_file(rws_writer* w)
 
   /* Mark features only when used, so an older reader stops at the header
      before restoring any bindings if it cannot read the file. */
-  if (w->flags & (RWS_HEADER_DICTIONARIES | RWS_HEADER_CUSTOM)) {
+  if (w->flags & (RWS_HEADER_DICTIONARIES | RWS_HEADER_CUSTOM | RWS_HEADER_PAYLOADS)) {
     if (fseek(w->file, RWS_HEADER_SIZE - 1, SEEK_SET) != 0 || fputc(w->flags, w->file) == EOF)
       Rf_error("rws: cannot write to '%s': %s", w->temp_path, strerror(errno));
   }
@@ -1470,10 +1494,11 @@ void rws_writer_close(rws_writer* w)
   free(w->buffer);
   free(w->path);
   free(w->temp_path);
+  free_payloads(&w->payloads);
   free(w->work);
   free(w->codes);
   free(w->wholes);
-  rws_forget(&w->history);
+  rws_forget_keys(&w->history);
   free(w->output);
   free(w->borrowed);
 
@@ -1532,9 +1557,10 @@ void rws_reader_close(rws_reader* r)
   free(r->buffer);
   free(r->scratch);
   free(r->decoded);
+  free_payloads(&r->payloads);
   free(r->work);
   free(r->codes);
-  rws_forget(&r->history);
+  rws_forget_keys(&r->history);
   free(r->translated);
   free(r->string_pages);
   rws_zstd_decoder_free(r->decoder);
