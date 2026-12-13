@@ -897,6 +897,67 @@ static encoding encode_block(
   return best;
 }
 
+/* A failed plan can hide packable stretches. A wide one can cover
+   several different narrow ranges. Try a single subdivision only when
+   a local sample suggests one of those cases. */
+static size_t subdivision(rws_writer* w, const uint8_t* data, size_t n, unsigned width,
+                          const rws_packing* plan)
+{
+  if (!is_element_width(width) || n < 65536 || (plan != NULL && plan->bits < 8))
+    return 0;
+
+  for (size_t i = 0; i < 4; i++) {
+    size_t offset = i * (n / width / 4) * width;
+    rws_packing local;
+    if (rws_pack_plan(data + offset, 2048, width, &local, w->wholes) &&
+        (plan == NULL || local.bits + 4 < plan->bits))
+      return plan == NULL ? 8192 : 32768;
+  }
+  return 0;
+}
+
+/* The original winner may occupy any of the work buffers. Save it before
+   reusing them, then stage at most that many bytes of child blocks. No
+   child inherits a trial from a different part of the vector. */
+static bool write_smaller_blocks(rws_writer* w, const uint8_t* data, size_t n,
+                                 unsigned width, size_t step, const encoding* best,
+                                 const uint8_t* header, size_t length)
+{
+  if (w->split == NULL) {
+    w->split = malloc(2 * (RWS_BLOCK_SIZE + BLOCK_HEADER_MAX));
+    if (w->split == NULL)
+      Rf_error("rws: cannot allocate memory");
+  }
+  size_t limit = length + best->size;
+  memcpy(w->split, header, length);
+  memcpy(w->split + length, best->data, best->size);
+  uint8_t* children = w->split + limit;
+  size_t used = 0;
+  for (size_t offset = 0; offset < n; offset += step) {
+    const uint8_t* from = data + offset;
+    size_t size = n - offset < step ? n - offset : step;
+    rws_packing packing;
+    bool packed = rws_pack_plan(from, size, width, &packing, w->wholes);
+    encoding plain = { w->work + BLOCK_HEADER_MAX, 0, RWS_CODEC_ZSTD, RWS_FILTER_NONE };
+    if (!packed && width == 8 && repeated_doubles(from, size))
+      plain.size = rws_zstd_compress(w->encoder, from, size, w->work + BLOCK_HEADER_MAX, size);
+
+    const rws_packing* plan = packed ? &packing : NULL;
+    encoding child = encode_block(w, from, size, width, NULL, false, plan, &plain);
+    uint8_t prefix[BLOCK_HEADER_MAX];
+    size_t bytes = encode_block_header(prefix, size, &child, plan);
+    if (used + bytes + child.size >= limit) {
+      writer_write(w, w->split, limit);
+      return false;
+    }
+    memcpy(children + used, prefix, bytes);
+    memcpy(children + used + bytes, child.data, child.size);
+    used += bytes + child.size;
+  }
+  writer_write(w, children, used);
+  return true;
+}
+
 /*
  * Write 'n' bytes, at most RWS_BLOCK_SIZE, as one block, in the smallest
  * way that encode_block() finds.
@@ -993,6 +1054,13 @@ static void write_block(
     trial->size = length + best.size;
     trial->probe = 0;
     trial->age = 0;
+  }
+
+  size_t step = subdivision(w, data, n, width, plan);
+  if (step != 0) {
+    if (write_smaller_blocks(w, data, n, width, step, &best, header, length) && trial != NULL)
+      memset(trial, 0, sizeof(*trial));
+    return;
   }
 
   if (best.data == data) {
@@ -1199,6 +1267,7 @@ void rws_writer_close(rws_writer* w)
   free(w->path);
   free(w->temp_path);
   free(w->work);
+  free(w->split);
   free(w->codes);
   free(w->wholes);
   free(w->output);

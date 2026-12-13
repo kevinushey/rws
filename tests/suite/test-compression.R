@@ -343,10 +343,18 @@ test_that("doubles are packed alike whatever their elements turn into late in a 
     expect_compressed_roundtrip(x)
 
     expected <- rbind(packing_of(x[seq_len(block)], 2, 0), packing_of(x[block + seq_len(block)], 2, 0))
-    if (!is.na(case$exponent))
+    if (identical(case$exponent, 3)) {
       expected <- rbind(expected, packing_of(x[2 * block + seq_len(block)], case$exponent, 0))
-
-    expect_identical(packings(x), expected)
+      expect_identical(packings(x), expected)
+    } else {
+      # A wider scale or a packing failure pays for a split. Only
+      # the last child needs the higher precision or a different filter.
+      blocks <- written_blocks(rws_serialize(x, compress = TRUE))
+      children <- blocks[blocks$size %in% c(8192L, 32768L), ]
+      expect_identical(sum(children$size), 2^18)
+      expect_true(all(head(children$exponent, -1L) == 2))
+      expect_identical(head(packings(x), 2L), expected)
+    }
   }
 })
 
@@ -1612,4 +1620,21 @@ test_that("strings that repeat fill a block as far as any strings do", {
   blocks <- written_blocks(rws_serialize(x, compress = TRUE))
   expect_identical(blocks$size[1:3], 2^18 - c(8, 9, 8))
   expect_compressed_roundtrip(x)
+})
+
+test_that("local changes can justify the headers of smaller blocks", {
+  n <- 32768L
+  prices <- sample.int(100000L, n, TRUE) + 0
+  prices[c(100, 9000, 18000, 31000)] <- c(pi, -pi, sqrt(2), exp(1))
+  expect_compressed_roundtrip(prices)
+  expect_lt(compression_ratio(prices), 18 / 64)
+  blocks <- written_blocks(rws_serialize(prices, compress = TRUE))
+  expect_identical(sum(blocks$size == 8192), 32L)
+
+  ranges <- c(sample.int(31L, n, TRUE), 1000000L + sample.int(31L, n, TRUE))
+  expect_lt(compression_ratio(ranges), 6 / 32)
+  expect_compressed_roundtrip(c(ranges, ranges, ranges[1:50001]))
+  noise <- rnorm(n)
+  expect_identical(nrow(payload_blocks(noise)), 1L)
+  expect_compressed_roundtrip(c(noise, prices, prices[1:12345], noise))
 })

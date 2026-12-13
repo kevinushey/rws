@@ -507,6 +507,7 @@ typedef struct rws_writer {
   bool blocks;
   size_t unpolled;  /* bytes in blocks since the last look for an interrupt */
   uint8_t* work;    /* a block being filtered and compressed */
+  uint8_t* split;   /* whole block and possible subdivisions, allocated on demand */
   rws_zstd_encoder* encoder;
   uint32_t* codes;  /* for rws_pack() */
   int64_t* wholes;  /* for rws_pack_plan() */
