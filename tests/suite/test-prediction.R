@@ -18,14 +18,19 @@ test_that("byte alignment can help Zstandard without changing the format", {
   prediction_test({
     set.seed(531)
     x <- as.double(sample(c(0:59, rep(c(0, 15, 30, 45), 30)), 65536, TRUE))
-    before <- rws_serialize(x, TRUE)
-    Sys.setenv(RWS_ALIGN = 1)
-    bytes <- rws_serialize(x, TRUE)
-    expect_lt(length(bytes), length(before))
-    expect_identical(file_header(bytes), file_header(before))
-    expect_true(any(packings(x)$bits == 8))
-    expect_identical(rws_unserialize(bytes), x)
-    expect_serialized_as_written(x, TRUE)
+    compare <- function(values, bits) {
+      Sys.unsetenv("RWS_ALIGN")
+      before <- rws_serialize(values, TRUE)
+      Sys.setenv(RWS_ALIGN = 1)
+      bytes <- rws_serialize(values, TRUE)
+      expect_lt(length(bytes), length(before))
+      expect_identical(file_header(bytes), file_header(before))
+      expect_true(any(packings(values)$bits == bits))
+      expect_true(identical(rws_unserialize(bytes), values, num.eq = FALSE, single.NA = FALSE))
+      expect_serialized_as_written(values, TRUE)
+    }
+    compare(x, 8)
+    compare(x * 10, 16)
     expect_compressed_roundtrip(replace(x, c(2L, 15L), c(NA_real_, -0)))
   })
 })
@@ -89,6 +94,14 @@ test_that("tuple keys preserve exceptions, dictionary ids, sharing and attribute
     values[c(1, 10, 32769, 65536, 70000, n)] <- c(-0, NA_real_, NaN, -NaN, Inf, -Inf)
     attr(values, "key") <- a
     x <- list(a, c(letters[1:4], NA_character_)[b], as.double(third), values, values, values[])
+    # Inspect the first values column in isolation from its later copies.
+    # Method 3 uses the integer, dictionary and double keys, oldest first.
+    Sys.setenv(RWS_PREDICT = 1)
+    bytes <- rws_serialize(x[1:4], TRUE)
+    blocks <- written_blocks(bytes)
+    at <- blocks$payload[match("predict", blocks$filter)]
+    expect_identical(bytes[at + 0:3], as.raw(c(3, 3, 2, 1)))
+
     y <- check_prediction(x, "lookup")
     expect_true(same_object(y[[4]], y[[5]]))
     expect_false(same_object(y[[4]], y[[6]]))
@@ -131,9 +144,18 @@ test_that("prediction blocks require valid keys, strides and residuals", {
   header <- file_header(rws_serialize(1L, TRUE))
   header[10:13] <- writeBin(4097L, raw())
   block <- function(method = 0, keys = c(0, 0, 0), parameter = 1L,
-                    special = raw(8), frame = zstd_frame(raw(64))) {
+                    special = raw(8), frame = zstd_frame(raw(64)), columns = integer()) {
+    # Precede the predicted vector with ordinary integer payloads in a list.
+    items <- raw()
+    if (length(columns)) {
+      items <- as.raw(c(0x91, length(columns) + 1L))
+      for (n in columns)
+        items <- c(items, as.raw(0x0c), varints(n), raw(4 * n))
+    }
+    items <- c(items, as.raw(c(0x8c, 16)))
+    prefix <- c(varints(length(items)), as.raw(0), items)
     payload <- c(as.raw(c(method, keys)), writeBin(parameter, raw()), special, frame)
-    c(header, as.raw(c(2, 0, 0x8c, 16, 64, 0xc0, length(payload))), payload, as.raw(c(1, 0, 31)))
+    c(header, prefix, as.raw(c(64, 0xc0, length(payload))), payload, as.raw(c(1, 0, 31)))
   }
   expect_identical(rws_unserialize(block()), integer(16))
   expect_error(rws_unserialize(block(4)), "unknown prediction method")
@@ -145,6 +167,12 @@ test_that("prediction blocks require valid keys, strides and residuals", {
   expect_error(rws_unserialize(block(3, c(21, 0, 0))), "prediction key")
   expect_error(rws_unserialize(block(3, c(1, 0, 0))), "unavailable prediction key")
   expect_error(rws_unserialize(block(3, c(1, 0, 0), 524287L)), "prediction offset")
+  boundary <- block(3, c(1, 0, 0), 1008L, columns = 1024L)
+  expect_identical(rws_unserialize(boundary), list(integer(1024), integer(16)))
+  overrun <- block(3, c(1, 0, 0), 1009L, columns = 1024L)
+  expect_error(rws_unserialize(overrun), "unavailable prediction key")
+  unequal <- block(3, c(2, 1, 0), 0L, columns = c(1024L, 1025L))
+  expect_error(rws_unserialize(unequal), "unavailable prediction key")
   expect_error(rws_unserialize(block(special = rep(as.raw(1), 8))), "prediction special")
   expect_error(rws_unserialize(block(frame = raw())), "short prediction header")
   expect_error(rws_unserialize(block(frame = raw(6))), "prediction frame")

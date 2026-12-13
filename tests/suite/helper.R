@@ -509,6 +509,7 @@ written_blocks <- function(bytes) {
       filter = filters[[filter]],
       compressed = codec != 0L,
       written = at - start,
+      payload = at - data,
       bits = bits,
       special = special,
       exponent = exponent,

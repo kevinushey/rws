@@ -6,7 +6,7 @@ default settings or requires an option at read time.
 
 ```r
 Sys.setenv(RWS_ALIGN = "1", RWS_PREDICT = "1")
-rws::rws_save("workspace.rws")
+rws::rws_save("workspace.rws", compress = TRUE)
 Sys.unsetenv(c("RWS_ALIGN", "RWS_PREDICT"))
 ```
 
