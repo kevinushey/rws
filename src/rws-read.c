@@ -418,6 +418,7 @@ static void set_attribute(SEXP x, SEXP name, SEXP value)
 static void read_attributes(rws_reader* r, SEXP x)
 {
   bool check_tsp = false;
+  bool saw_dim = false;
   SEXP dim_slot = NULL;
   for (;;) {
     if (rws_peek_u8(r) == RWS_NULL_GROWABLE) {
@@ -437,6 +438,19 @@ static void read_attributes(rws_reader* r, SEXP x)
       rws_corrupt("attribute name is not a symbol");
 
     SEXP value = PROTECT(read_item(r));
+
+    /* Keep a double slot until R has checked the shape and the labels
+       using integer dimensions. Only one shape can be checked. */
+    if (name == R_DimSymbol && Rf_isS4(x) && rws_vector_type(TYPEOF(x))) {
+      if (saw_dim)
+        rws_corrupt("duplicate dimensions");
+      saw_dim = true;
+      if (TYPEOF(value) == REALSXP) {
+        keep(r, value);
+        dim_slot = value;
+      }
+    }
+
     /* Arithmetic on a multivariate time series can put 'tsp' before
        'dim'. Keep its place in the attribute list, but let R check the
        time span only once it knows how many rows there are. */
@@ -445,25 +459,6 @@ static void read_attributes(rws_reader* r, SEXP x)
       check_tsp = true;
     } else {
       set_attribute(x, name, value);
-    }
-
-    /* R checks the shape and stores integer dimensions. Keep those for
-       checking the dimnames, then put back a double slot of the same shape. */
-    if (name == R_DimSymbol) {
-      if (dim_slot != NULL)
-        rws_corrupt("duplicate dimensions");
-      if (TYPEOF(value) == REALSXP && Rf_isS4(x) && rws_vector_type(TYPEOF(x))) {
-        SEXP dim = Rf_getAttrib(x, name);
-        const int* checked = DATAPTR_RO(dim);
-        const double* extents = DATAPTR_RO(value);
-        R_xlen_t n = XLENGTH(dim);
-        for (R_xlen_t i = 0; i < n; i++) {
-          if (extents[i] != checked[i])
-            rws_corrupt("non-integer dimension");
-        }
-        keep(r, value);
-        dim_slot = value;
-      }
     }
     UNPROTECT(1);
   }
@@ -475,6 +470,15 @@ static void read_attributes(rws_reader* r, SEXP x)
   }
 
   if (dim_slot != NULL) {
+    /* Coercion to integer must not have changed any extent. */
+    SEXP dim = Rf_getAttrib(x, R_DimSymbol);
+    const int* checked = DATAPTR_RO(dim);
+    const double* extents = DATAPTR_RO(dim_slot);
+    R_xlen_t n = XLENGTH(dim);
+    for (R_xlen_t i = 0; i < n; i++) {
+      if (extents[i] != checked[i])
+        rws_corrupt("non-integer dimension");
+    }
     R_do_slot_assign(x, R_DimSymbol, dim_slot);
     release(r, 1);
   }
