@@ -144,6 +144,74 @@ test_that("a reserved double residual discards an otherwise winning linear trial
   })
 })
 
+test_that("an unsampled collision leaves the next linear key available", {
+  column_test({
+    set.seed(124)
+    y <- sample.int(32768L)
+    y[2] <- 0L
+    # The newer key predicts INT32_MIN at row two. The older key
+    # gives residual -1 throughout, including the unsampled row.
+    x <- list(y + 1L, replace(y, 2L, NA_integer_), as.double(y))
+    bytes <- check_column(x, "RWS_LINEAR", "linear")
+    blocks <- written_blocks(bytes)
+    at <- blocks$payload[blocks$size == 2^18 & blocks$filter == "column"]
+    expect_length(at, 1L)
+    expect_identical(bytes[at + 0:2], as.raw(c(2, 2, 0)))
+  })
+})
+
+test_that("the exception limit admits exactly one eighth of a double block", {
+  column_test({
+    set.seed(126)
+    key <- sample.int(32768L)
+    # Keep both the decimal and regression samples free of exceptions.
+    y <- replace(as.double(key), seq.int(2L, length(key), by = 8L), pi)
+    bytes <- check_column(list(key, y), "RWS_LINEAR", "linear")
+    at <- column_headers(bytes)
+    expect_identical(readBin(bytes[at + 12:15], integer(), 1L), 4096L)
+    x <- list(key, replace(y, 3L, pi))
+    before <- rws_serialize(x, TRUE)
+    Sys.setenv(RWS_LINEAR = 1)
+    after <- rws_serialize(x, TRUE)
+    expect_true(identical(after, before))
+    expect_true(identical(rws_unserialize(after), x, num.eq = FALSE, single.NA = FALSE))
+  })
+})
+
+test_that("later column trials preserve the smaller frame and its diagnostics", {
+  column_test({
+    set.seed(125)
+    switches <- c("RWS_GROUP", "RWS_LINEAR", "RWS_RADIX")
+    compare <- function(x, winner, method) {
+      separate <- lapply(switches, function(option) {
+        Sys.unsetenv(switches)
+        do.call(Sys.setenv, as.list(setNames("1", option)))
+        rws_serialize(x, TRUE)
+      })
+      do.call(Sys.setenv, as.list(setNames(rep("1", 3), switches)))
+      bytes <- rws_serialize(x, TRUE)
+      stats <- .Call(rws:::r_rws_diagnostics, x)
+      expect_serialized_as_written(x, TRUE)
+      Sys.unsetenv(switches)
+      expect_lt(length(bytes), min(lengths(separate[-winner])))
+      expect_true(identical(bytes, separate[[winner]]))
+      expect_identical(bytes[column_headers(bytes)], as.raw(method))
+      expect_identical(unname(stats[c("grouped", "linear", "radix")]), as.numeric(1:3 == winner))
+      expect_identical(sum(stats[1:6]), as.numeric(length(bytes)))
+      expect_true(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE))
+      separate
+    }
+    key <- sample.int(4096L, 32768L, TRUE)
+    trials <- compare(list(key, as.double(2L * key)), 2L, 2L)
+    # The later grouped trial is itself a winner in isolation.
+    expect_length(column_headers(trials[[1]]), 1L)
+    i <- sample.int(1440L, 32768L, TRUE) - 1L
+    j <- sample.int(1440L, 32768L, TRUE) - 1L
+    clock <- function(m) m %/% 60L * 100L + m %% 60L
+    compare(list(clock(i), clock(j), as.double(i - j)), 3L, 5L)
+  })
+})
+
 test_that("linear residuals preserve decimal exceptions and negative slopes", {
   column_test({
     set.seed(118)
@@ -257,6 +325,14 @@ test_that("column blocks have independent decoding examples and validate their h
     expect_true(identical(rws_unserialize(bytes), list(x, replace(x[1:16], 1, -0)), num.eq = FALSE))
   }
 
+  # A missing key contributes zero minutes, independently of the
+  # writer's handling of missing values.
+  first <- rep(c(NA_integer_, 1359L, NA_integer_, 1400L), 256)
+  second <- rep(c(1400L, NA_integer_, NA_integer_, 1359L), 256)
+  bytes <- block(5, keys, list(first, second))
+  expected <- rep(c(-840L, 839L, 0L, 1L), 4)
+  expect_identical(rws_unserialize(bytes), list(first, second, expected))
+
   expect_identical(rws_unserialize(block(3)), integer(16))
   expect_error(rws_unserialize(block(6)), "invalid column transform")
   expect_error(rws_unserialize(block(0)), "invalid column keys")
@@ -274,6 +350,8 @@ test_that("column blocks have independent decoding examples and validate their h
   expect_error(rws_unserialize(block(3, frame = raw(6))), "invalid column frame")
   frame <- zstd_frame(c(as.raw(1), raw(63)))
   expect_error(rws_unserialize(block(3, frame = frame)), "mixed-radix value out of range")
+  too_many <- block(1, keys, list(a, b), TRUE, exceptions = 3L)
+  expect_error(rws_unserialize(too_many), "invalid column transform")
   frame <- zstd_frame(rep(as.raw(255), 64))
   expect_error(rws_unserialize(block(1, keys, list(a, b), TRUE, frame = frame)), "missing column exception")
   frame <- zstd_frame(raw(72))

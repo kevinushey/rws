@@ -210,12 +210,18 @@ static double power10(unsigned exponent)
 /* Rank keys by the width of successive differences on a small sample.
    Try the best single key and the best pair on the whole block. Linear
    regression uses the same sample. Only the integer slope goes on disk. */
+typedef struct linear_fit {
+  double score;
+  int32_t slope;
+  uint8_t id;
+} linear_fit;
+
 typedef struct choices {
   uint8_t single;
   uint8_t first;
   uint8_t second;
-  uint8_t linear;
-  int32_t slope;
+  unsigned fits;
+  linear_fit linear[COLUMNS];
 } choices;
 
 static unsigned group_cost(const int32_t* y, const uint32_t* order, size_t n)
@@ -303,16 +309,20 @@ static choices choose(rws_writer* w, const int32_t* values, size_t count, bool n
   unsigned baseline = group_cost(y, original, n);
   unsigned single = UINT32_MAX;
   unsigned pair = UINT32_MAX;
-  double best = 0.1;
   for (unsigned a = 0; a < used; a++) {
     R_CheckUserInterrupt();
     if (numeric && w->try_linear) {
       int32_t slope = 0;
       double score = fit_linear(x[a], y, n, &slope);
-      if (score > best) {
-        choice.slope = slope;
-        choice.linear = ids[a];
-        best = score;
+      /* Keep ties newest first. A reserved code outside the sample
+         can disqualify an otherwise good predictor. */
+      if (score > 0.1) {
+        unsigned j = choice.fits++;
+        while (j && choice.linear[j - 1].score < score) {
+          choice.linear[j] = choice.linear[j - 1];
+          j--;
+        }
+        choice.linear[j] = (linear_fit) { score, slope, ids[a] };
       }
     }
     if (!w->try_group)
@@ -385,7 +395,9 @@ static const int32_t* key_at(const rws_columns* cols, unsigned id, size_t start)
 
 /* Residuals are modulo 2^32. For doubles, a reserved code consumes the
    next eight bytes from the exception tail in the same compressed frame. */
-static void encode(trial* t, transform p, const uint8_t* data, size_t count, unsigned width)
+enum trial_result { TRIAL_REJECTED, TRIAL_COLLISION, TRIAL_ENCODED };
+
+static enum trial_result encode(trial* t, transform p, const uint8_t* data, size_t count, unsigned width)
 {
   rws_writer* w = t->writer;
   rws_columns* cols = w->columns;
@@ -400,7 +412,7 @@ static void encode(trial* t, transform p, const uint8_t* data, size_t count, uns
       memcpy(grouped + j * width, data + cols->order[j] * width, width);
     rws_shuffle(grouped, planes, count * width, width);
     compress_trial(t, &p, count * width);
-    return;
+    return TRIAL_ENCODED;
   }
 
   uint32_t previous = 0;
@@ -410,7 +422,7 @@ static void encode(trial* t, transform p, const uint8_t* data, size_t count, uns
     uint32_t code = UINT32_MAX;
     if (width == 8 && value == (uint32_t) INT32_MIN) {
       if (p.exceptions >= count / 8)
-        return;
+        return TRIAL_REJECTED;
       memcpy(planes + count * 4 + p.exceptions * 8, data + i * 8, 8);
       p.exceptions++;
     } else {
@@ -419,12 +431,12 @@ static void encode(trial* t, transform p, const uint8_t* data, size_t count, uns
         base = predict(a[i], p.slope);
       } else if (p.method == RADIX_DIFFERENCE) {
         if (!clock_code(a[i]) || !clock_code(b[i]))
-          return;
+          return TRIAL_REJECTED;
         base = minutes(a[i]) - minutes(b[i]);
       } else {
         if (p.method != GROUP_DELTA && value != (uint32_t) INT32_MIN) {
           if (value > INT32_MAX || value % 100 >= 60)
-            return;
+            return TRIAL_REJECTED;
           value = minutes((int32_t) value);
         }
         if (p.method != RADIX) {
@@ -434,12 +446,13 @@ static void encode(trial* t, transform p, const uint8_t* data, size_t count, uns
       }
       code = zigzag(value - base);
       if (width == 8 && code == UINT32_MAX)
-        return;
+        return TRIAL_COLLISION;
     }
     for (size_t k = 0; k < 4; k++)
       planes[k * count + j] = (uint8_t) (code >> (8 * k));
   }
   compress_trial(t, &p, count * 4 + p.exceptions * 8);
+  return TRIAL_ENCODED;
 }
 
 size_t rws_encode_columns(
@@ -467,11 +480,31 @@ size_t rws_encode_columns(
   if (w->columns == NULL || start >= RWS_KEY_ROWS || count > RWS_KEY_ROWS - start)
     return t.best < n ? t.best : 0;
 
+  /* Radix differences need two integer columns and a whole-number
+     target. Establish eligibility before converting a block of doubles. */
+  bool search = w->try_group || w->try_linear;
+  p.start = (uint32_t) start;
+  if (w->try_radix) {
+    for (unsigned j = 0; j < COLUMNS; j++) {
+      const column* key = &w->columns->keys[j];
+      if (key->rows != w->column_rows || !key->integer)
+        continue;
+      if (!p.second) {
+        p.second = (uint8_t) (j + 1);
+      } else {
+        p.first = (uint8_t) (j + 1);
+        break;
+      }
+    }
+  }
+  if (!search && !p.first)
+    return t.best < n ? t.best : 0;
+
   bool numeric = true;
   if (width == 8) {
     int exponent = choose_scale(data, count);
     numeric = exponent >= 0;
-    if (!numeric && !w->try_group)
+    if ((!numeric && !w->try_group) || (!search && exponent != 0))
       return 0;
     p.exponent = numeric ? (uint8_t) exponent : 0;
     double scale = power10(p.exponent);
@@ -487,31 +520,20 @@ size_t rws_encode_columns(
     }
   }
 
-  p.start = (uint32_t) start;
-  if (w->try_radix && numeric && !p.exponent) {
-    for (unsigned j = 0; j < COLUMNS; j++) {
-      const column* key = &w->columns->keys[j];
-      if (key->rows != w->column_rows || !key->integer)
-        continue;
-      if (!p.second) {
-        p.second = (uint8_t) (j + 1);
-      } else {
-        p.first = (uint8_t) (j + 1);
-        p.method = RADIX_DIFFERENCE;
-        encode(&t, p, data, count, width);
-        break;
-      }
-    }
+  if (p.first && numeric && !p.exponent) {
+    p.method = RADIX_DIFFERENCE;
+    encode(&t, p, data, count, width);
   }
 
-  if (w->try_group || w->try_linear) {
+  if (search) {
     choices c = choose(w, (const int32_t*) w->codes, count, numeric);
-    if (c.linear) {
+    for (unsigned j = 0; j < c.fits; j++) {
       p.method = LINEAR;
-      p.first = c.linear;
+      p.first = c.linear[j].id;
       p.second = 0;
-      p.slope = c.slope;
-      encode(&t, p, data, count, width);
+      p.slope = c.linear[j].slope;
+      if (encode(&t, p, data, count, width) != TRIAL_COLLISION)
+        break;
     }
     for (unsigned j = 0; j < 2; j++) {
       p.first = j == 0 ? c.single : c.first;

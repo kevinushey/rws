@@ -29,10 +29,11 @@ Leave all three off to share files with readers predating these methods.
   The permutation takes no space in the file. For example, grouping
   destination codes by carrier and flight number can expose long runs.
 * **Linear prediction** (`RWS_LINEAR`) samples earlier columns, picks the
-  strongest correlation and fits a slope. The slope travels in the block
-  as a signed integer in units of 1/65536. The reader multiplies the key
-  by that integer, divides by 65536 with truncation toward zero, and
-  adds the exact residual. This can help with related measurements,
+  strongest correlation with a usable slope, and tries the next fit if
+  a double residual would use the reserved exception code. The slope
+  travels in the block as a signed integer in units of 1/65536. The reader
+  multiplies the key by that integer, divides by 65536 with truncation
+  toward zero, and adds the exact residual. This can help with measurements,
   such as the lengths and widths of diamonds.
 * **Mixed radix** (`RWS_RADIX`) tries mapping integers of the form
   `100 * q + r` to `60 * q + r`, with nonnegative `q` and `0 <= r < 60`.
@@ -47,8 +48,8 @@ Column names and classes play no part in the search. A block holds at most
 65,536 integers or dictionary indices, or 32,768 doubles. Each block has
 its own ordering and arithmetic state. The writer verifies decimal doubles
 by converting back and comparing all eight bytes. Exceptional patterns
-travel verbatim with the residuals. If too many exceptions occur, the
-writer drops that arithmetic trial.
+travel verbatim with the residuals. If more than one eighth of the block
+needs exceptions, the writer drops the arithmetic trial.
 
 ## Costs and limits
 
