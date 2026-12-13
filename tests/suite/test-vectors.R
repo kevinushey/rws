@@ -303,6 +303,34 @@ test_that("a time series keeps its attributes when tsp precedes dim", {
   }
 })
 
+test_that("a saved time span does not depend on the reading session or the current row count", {
+  old <- options(ts.eps = 1e-5)
+  on.exit(options(old))
+
+  # Each of these operations leaves the original span on the result.
+  extended <- ts(1:3)
+  extended[[4]] <- 4
+  reshaped <- ts(1:4, start = 2000)
+  dim(reshaped) <- c(2L, 2L)
+  # An S4 vector can keep an integer span when the S4 bit is removed.
+  integers <- asS4(c(1, 2, 3))
+  attr(integers, "tsp") <- c(1L, 3L, 1L)
+  cases <- list(extended, reshaped, drop(ts(matrix(1:3, nrow = 1))), asS3(integers))
+
+  # Earlier R versions use a fixed tolerance even inside ts().
+  if (getRversion() >= "4.5.2")
+    cases <- c(list(ts(1:3, start = 1, end = 3.0001, ts.eps = 0.001)), cases)
+
+  for (x in cases) {
+    pair <- list(x, tsp(x))
+    for (mode in c("none", "fast", "balanced", "compact")) {
+      out <- rws_unserialize(rws_serialize(pair, compress = mode))
+      expect_true(identical(out, pair, attrib.as.set = FALSE))
+      expect_true(same_object(tsp(out[[1]]), out[[2]]))
+    }
+  }
+})
+
 test_that("what is known about a sorted vector is kept", {
   doubles <- sort(c(runif(100), NA))
   integers <- structure(sort(sample.int(1000L)), note = "n")

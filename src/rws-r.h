@@ -174,6 +174,7 @@ struct R_inpstream_st {
   X(Rboolean, R_compute_identical, (SEXP, SEXP, int))                             \
   X(const char*, Rf_type2char, (SEXPTYPE))                                        \
   X(Rboolean, Rf_isFunction, (SEXP))                                              \
+  X(Rboolean, Rf_isNumeric, (SEXP))                                               \
                                                                                   \
   /* memory */                                                                    \
   X(SEXP, Rf_protect, (SEXP))                                                     \
@@ -186,6 +187,7 @@ struct R_inpstream_st {
   /* vectors */                                                                   \
   X(SEXP, Rf_allocVector, (SEXPTYPE, R_xlen_t))                                   \
   X(int, LENGTH, (SEXP))                                                          \
+  X(int, Rf_nrows, (SEXP))                                                        \
   X(R_xlen_t, XLENGTH, (SEXP))                                                    \
   X(const void*, DATAPTR_RO, (SEXP))                                              \
   X(int*, LOGICAL, (SEXP))                                                        \
@@ -352,6 +354,7 @@ struct R_inpstream_st {
 # define R_compute_identical rws_r.r_R_compute_identical
 # define Rf_type2char rws_r.r_Rf_type2char
 # define Rf_isFunction rws_r.r_Rf_isFunction
+# define Rf_isNumeric rws_r.r_Rf_isNumeric
 
 # define Rf_protect rws_r.r_Rf_protect
 # define Rf_unprotect rws_r.r_Rf_unprotect
@@ -362,6 +365,7 @@ struct R_inpstream_st {
 
 # define Rf_allocVector rws_r.r_Rf_allocVector
 # define LENGTH rws_r.r_LENGTH
+# define Rf_nrows rws_r.r_Rf_nrows
 # define XLENGTH rws_r.r_XLENGTH
 # define DATAPTR_RO rws_r.r_DATAPTR_RO
 # define LOGICAL rws_r.r_LOGICAL
