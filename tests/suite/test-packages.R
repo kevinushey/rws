@@ -499,6 +499,8 @@ test_that("xml2 handles keep their own R attributes when they share a tree", {
   node <- xml2::xml_child(doc)
   other <- xml2::xml_child(doc)
   attr(doc, "note") <- "document"
+  copy <- doc
+  attr(copy, "note") <- "copy"
   attr(node, "note") <- list(id = 1L, label = "first")
   attr(other, "note") <- "second"
 
@@ -508,13 +510,15 @@ test_that("xml2 handles keep their own R attributes when they share a tree", {
   }
 
   for (reverse in c(FALSE, TRUE)) {
-    x <- list(doc, node, other, node, tagged)
+    x <- list(doc, node, other, node, tagged, copy)
     out <- if (reverse) rev(roundtrip(rev(x))) else roundtrip(x)
     expect_identical(lapply(out, attributes), lapply(x, attributes))
     expect_true(same_object(out[[2]], out[[4]]))
     xml2::xml_set_text(out[[2]], "changed")
     expect_identical(xml2::xml_text(out[[1]]), "changed")
     expect_identical(xml2::xml_text(out[[3]]), "changed")
+    xml2::xml_set_text(xml2::xml_child(out[[6]]), "again")
+    expect_identical(xml2::xml_text(out[[1]]), "again")
   }
 })
 
