@@ -1558,7 +1558,7 @@ test_that("the dictionary is bounded and falls back without changing the stream'
   x <- c(labels, sample(labels, 2^16 - length(labels), replace = TRUE))
   expect_true(uses_dictionary(x))
   expect_false(uses_dictionary(x, compress = FALSE))
-  expect_false(uses_dictionary(x[-length(x)]))
+  expect_true(uses_dictionary(x[-length(x)]))
   expect_false(uses_dictionary(c(x, "one more")))
   expect_false(uses_dictionary(rep("only", 10000)))
   expect_false(uses_dictionary(rep(letters, each = 10000)))
@@ -1627,4 +1627,18 @@ test_that("outliers can use the remaining special codes without changing their b
     }
   }
   expect_compressed_roundtrip(c(prices, replace(prices, 1:4, c(-0, Inf, NaN, 1.23456789)), prices))
+})
+
+test_that("a short column can save bytes even with few uses per label", {
+  set.seed(94)
+  before <- sprintf("id-%05d", 1:12000)
+  labels <- c(before[9000:9299], "fresh", NA_character_)
+  x <- structure(sample(rep(labels, 6)), note = "short")
+  values <- list(before, x, "fresh", rev(x), before[1:2])
+  expect_compressed_roundtrip(values)
+  bytes <- rws_serialize(values, TRUE)
+  expect_true(bitwAnd(as.integer(bytes[14]), 4L) != 0L)
+  runs <- rep(letters, each = 100L)
+  expect_identical(bitwAnd(as.integer(rws_serialize(runs, TRUE)[14]), 4L), 0L)
+  expect_compressed_roundtrip(list(runs, before, x))
 })
