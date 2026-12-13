@@ -1116,7 +1116,7 @@ test_that("serializing to memory with compression gives the bytes that writing t
   expect_identical(value[[2]], constant)
 })
 
-test_that("a block that is stored as it is can be left in the same vector twice", {
+test_that("a block stored as it is in a shared tail is borrowed once", {
   v <- random_integers(1024L)
   tail <- cons(v, NULL)
   rm(v)
@@ -1125,10 +1125,7 @@ test_that("a block that is stored as it is can be left in the same vector twice"
   expect_serialized_as_written(heads, compress = TRUE)
   expect_compressed_roundtrip(heads)
 
-  # R does not count the two ways to the vector as two references to it,
-  # so it is written twice
-  skip_if(.Call(rws:::r_rws_maybe_shared, tail[[1]]))
-  expect_identical(borrowed_size(heads, compress = TRUE), 2 * 4096)
+  expect_identical(borrowed_size(heads, compress = TRUE), 4096)
 })
 
 test_that("blocks left in vectors that exist only while an ALTREP vector is written are serialized as they are written", {

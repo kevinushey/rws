@@ -32,6 +32,32 @@ test_that("dotted pairs round-trip", {
   expect_identical(serialize(roundtrip(x), NULL), serialize(x, NULL))
 })
 
+test_that("a call shares its argument list and its contents in either order", {
+  for (compress in c(FALSE, TRUE)) {
+    for (tail_first in c(FALSE, TRUE)) {
+      # Looking at the argument before writing can raise its reference count.
+      expr <- call("identity", runif(1000))
+      x <- list(expr, cdr(expr))
+      if (tail_first)
+        x <- rev(x)
+      out <- rws_unserialize(rws_serialize(x, compress))
+      expect_identical(out, x)
+      if (tail_first)
+        out <- rev(out)
+      expect_true(same_object(cdr(out[[1]]), out[[2]]))
+      expect_true(same_object(out[[1]][[2]], out[[2]][[1]]))
+    }
+  }
+})
+
+test_that("long pairlists with shared tails do not recurse", {
+  x <- NULL
+  tails <- lapply(seq_len(50000L), function(i) x <<- cons(i, x))
+  out <- roundtrip(list(x, tails[[49999L]]))
+  expect_identical(out[[1]], x)
+  expect_true(same_object(cdr(out[[1]]), out[[2]]))
+})
+
 test_that("long pairlists do not recurse", {
   x <- as.pairlist(as.list(seq_len(1e5)))
   expect_roundtrip(x)

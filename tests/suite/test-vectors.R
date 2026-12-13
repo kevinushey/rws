@@ -111,12 +111,10 @@ test_that("a large vector in a tail that two lists share is serialized as it is 
   heads <- list(cons(1, tail), cons(2, tail))
 
   expect_serialized_as_written(heads)
-  expect_roundtrip(heads)
-
-  # R does not count the two ways to the vector as two references to it,
-  # so it is written twice, and borrowed from twice
-  skip_if(.Call(rws:::r_rws_maybe_shared, tail[[1]]))
-  expect_identical(borrowed_size(heads), 2 * 4096)
+  expect_identical(borrowed_size(heads), 4096)
+  out <- roundtrip(heads)
+  expect_identical(out, heads)
+  expect_true(same_object(cdr(out[[1]]), cdr(out[[2]])))
 })
 
 test_that("large vectors in an environment are serialized as they are written", {

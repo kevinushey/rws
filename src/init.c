@@ -123,6 +123,11 @@ static SEXP r_rws_cons(SEXP car, SEXP cdr, SEXP call)
   return Rf_asLogical(call) ? Rf_lcons(car, cdr) : Rf_cons(car, cdr);
 }
 
+static SEXP r_rws_cdr(SEXP x)
+{
+  return CDR(x);
+}
+
 /* Whether this build packs doubles as decimals, and reads those that are. */
 static SEXP r_rws_exact_division(void)
 {
@@ -478,6 +483,7 @@ static const R_CallMethodDef call_methods[] = {
   { "r_rws_extptr_is_null", (DL_FUNC) &r_rws_extptr_is_null, 1 },
   { "r_rws_new_weakref", (DL_FUNC) &r_rws_new_weakref, 2 },
   { "r_rws_cons", (DL_FUNC) &r_rws_cons, 3 },
+  { "r_rws_cdr", (DL_FUNC) &r_rws_cdr, 1 },
   { "r_rws_exact_division", (DL_FUNC) &r_rws_exact_division, 0 },
   { "r_rws_bare_object", (DL_FUNC) &r_rws_bare_object, 0 },
   { "r_rws_fresh_state", (DL_FUNC) &r_rws_fresh_state, 1 },
