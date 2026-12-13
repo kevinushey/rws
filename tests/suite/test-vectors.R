@@ -454,6 +454,23 @@ test_that("data frames round-trip", {
   expect_identical(.row_names_info(roundtrip(compact)), .row_names_info(compact))
 })
 
+test_that("integer row names keep their attributes and sharing", {
+  # R can wrap a shared vector when setNames() adds the names, starting
+  # at 64 elements. Some versions compact it when building the data frame.
+  for (n in 63:65) {
+    ids <- seq_len(n) + 0L
+    x <- data.frame(x = seq_len(n), row.names = setNames(ids, paste0("r", ids)))
+    rows <- .row_names_info(x, 0L)
+
+    for (mode in c("none", "fast", "balanced", "compact")) {
+      out <- rws_unserialize(rws_serialize(list(x, rows), compress = mode))
+      expect_identical(out[[1]], x)
+      expect_identical(.row_names_info(out[[1]], 0L), rows)
+      expect_true(same_object(.row_names_info(out[[1]], 0L), out[[2]]))
+    }
+  }
+})
+
 test_that("lists round-trip", {
   expect_roundtrip(list(1, "a", NULL, list(TRUE, list())))
   expect_roundtrip(list(a = 1, b = list(c = 2, d = NULL)))
