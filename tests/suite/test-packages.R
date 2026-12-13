@@ -283,8 +283,10 @@ test_that("xml2 sharing distinguishes documents and handles namespaces and detac
 
   detached <- xml2::xml_child(doc, 1)
   xml2::xml_remove(detached)
+  attr(detached, "note") <- "removed"
   out <- roundtrip(list(doc, detached))
   expect_identical(xml2::xml_text(out[[2]]), "")
+  expect_identical(attr(out[[2]], "note"), "removed")
 })
 
 test_that("xml2 text and comment nodes stay attached to their parent", {
@@ -313,7 +315,9 @@ test_that("xml2 positions survive coalescing adjacent text", {
     doc <- xml2::read_xml("<r>one<cut/>two<a>A</a><a>B</a></r>")
     xml2::xml_remove(xml2::xml_child(doc, 1))
     x <- list(doc, xml2::xml_child(doc, 1), xml2::xml_contents(doc)[[1]])
+    attr(x[[3]], "note") <- "before"
     out <- if (reverse) rev(roundtrip(rev(x))) else roundtrip(x)
+    expect_identical(attr(out[[3]], "note"), "before")
     expect_identical(xml2::xml_text(out[[3]]), xml2::xml_text(x[[3]]))
     expect_identical(xml2::xml_text(out[[2]]), "A")
     xml2::xml_set_text(out[[2]], "new")
@@ -512,6 +516,21 @@ test_that("xml2 handles keep their own R attributes when they share a tree", {
     expect_identical(xml2::xml_text(out[[1]]), "changed")
     expect_identical(xml2::xml_text(out[[3]]), "changed")
   }
+})
+
+test_that("xml2 metadata follows the wrapper rule for back references", {
+  skip_if_not_installed("xml2")
+
+  doc <- xml2::read_xml("<r/>")
+  cache <- new.env(parent = emptyenv())
+  attr(doc, "cache") <- cache
+  cache$doc <- doc
+  expect_error(rws_serialize(doc), "refers back to the object being wrapped")
+
+  # The environment can point back to the document if written first.
+  out <- roundtrip(list(cache, doc))
+  expect_true(same_object(out[[1]], attr(out[[2]], "cache")))
+  expect_true(same_object(out[[1]]$doc, out[[2]]))
 })
 
 test_that("a caller can temporarily override an xml2 default", {

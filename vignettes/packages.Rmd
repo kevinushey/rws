@@ -75,6 +75,12 @@ If the number of text nodes changes, rws keeps separately saved text
 nodes on their own trees to preserve their original values. To edit
 the text in the document, select it again after loading.
 
+Custom R attributes such as `attr(doc, "note")` stay with each XML
+handle. The wrapper saves them as part of the handle's representation.
+As with other wrappers, that representation cannot refer back to the
+object being wrapped. If a cache in an attribute contains the document
+itself, save the cache first, for example with `list(cache, doc)`.
+
 ## Letting terra pack a raster
 
 For a `SpatRaster`, rws calls `terra::wrap()` before writing and
