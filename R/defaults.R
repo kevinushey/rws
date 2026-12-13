@@ -22,6 +22,21 @@ wrap_xml <- function(x) {
     return(list(container = xml2::xml_serialize(root, NULL)))
   }
 
+  # A standalone element can still refer to entities declared in the
+  # internal subset of its document. Keep the declarations with just
+  # that element, including any namespaces it inherits.
+  if (!inherits(x, "xml_document")) {
+    top <- xml2::xml_contents(xml2::xml_find_first(x, "/", ns = character()))
+    dtd <- match("dtd", xml2::xml_type(top))
+    if (!is.na(dtd)) {
+      declaration <- as.character(top[[dtd]], options = character())
+      if (grepl("<!ENTITY", declaration, fixed = TRUE)) {
+        element <- as.character(xml2::as_xml_document(x), options = "no_declaration")
+        return(list(element_xml = paste0(declaration, element)))
+      }
+    }
+  }
+
   # Keep blank text nodes on read. Mark the bytes written without
   # formatting so we can still discard indentation added by older writers.
   bytes <- xml2::xml_serialize(x, NULL, options = character())
@@ -38,6 +53,11 @@ unwrap_xml <- function(x) {
 
   if (!is.null(x$nodes))
     return(structure(x$nodes, class = "xml_nodeset"))
+
+  if (!is.null(x$element_xml)) {
+    doc <- xml2::read_xml(charToRaw(enc2utf8(x$element_xml)), options = character())
+    return(xml2::xml_find_first(doc, "/*"))
+  }
 
   if (!is.raw(x$container))
     stop("rws: invalid XML node representation")

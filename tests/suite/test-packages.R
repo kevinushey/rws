@@ -299,6 +299,21 @@ test_that("xml2 attributes, text and comments survive outside an element", {
   expect_identical(xml2::xml_text(xml2::xml_find_all(doc, "/a/@* | /a/node()")), c("1", "text", "hello"))
 })
 
+test_that("xml2 elements keep internal entities declared by their document", {
+  skip_if_not_installed("xml2")
+
+  doc <- xml2::read_xml(
+    '<!DOCTYPE r [<!ENTITY label "hello">]><r><a id="&label;">&label; <b>world</b></a><other/></r>',
+    options = character()
+  )
+  node <- xml2::xml_child(doc)
+  out <- roundtrip(node)
+  expect_identical(xml2::xml_text(out), "hello world")
+  expect_identical(xml2::xml_attr(out, "id"), "hello")
+  expect_identical(xml2::xml_type(xml2::xml_contents(out)), xml2::xml_type(xml2::xml_contents(node)))
+  expect_length(xml2::xml_find_all(out, "//other"), 0L)
+})
+
 test_that("a caller can temporarily override an xml2 default", {
   skip_if_not_installed("xml2")
 
