@@ -650,11 +650,44 @@ static R_xlen_t read_repeated_strings(rws_reader* r, SEXP x, R_xlen_t start, R_x
   return i - start;
 }
 
+static void read_chunks(rws_reader* r, SEXP x, R_xlen_t n)
+{
+  SEXP ids = PROTECT(Rf_allocVector(INTSXP, RWS_CHUNK_ROWS));
+  for (R_xlen_t start = 0; start < n; ) {
+    size_t rows = n - start > RWS_CHUNK_ROWS ? RWS_CHUNK_ROWS : (size_t) (n - start);
+    uint64_t count = rws_get_varint(r);
+    if (count > rows || count > RWS_CHUNK_LABELS)
+      rws_corrupt("invalid chunk dictionary size");
+    SEXP labels = PROTECT(Rf_allocVector(STRSXP, (R_xlen_t) count));
+    for (size_t i = 0; i < count; i++)
+      SET_STRING_ELT(labels, i, read_string(r));
+
+    /* Reading the escapes may reuse the block buffers. */
+    if (count != 0)
+      rws_get_bytes(r, INTEGER(ids), rows * sizeof(uint32_t));
+    for (size_t i = 0; i < rows; i++) {
+      uint32_t id = count == 0 ? 0 : (uint32_t) INTEGER(ids)[i];
+      if (id > count)
+        rws_corrupt("invalid chunk dictionary index");
+      SEXP value = id == count ? read_string(r) : STRING_ELT(labels, id);
+      SET_STRING_ELT(x, start + i, value);
+    }
+    UNPROTECT(1);
+    start += (R_xlen_t) rows;
+    rws_reader_poll(r);
+  }
+  UNPROTECT(1);
+}
+
 /* Read the dictionary through the ordinary string table. Only the
    indices that follow are local to this vector. */
 static void read_dictionary(rws_reader* r, SEXP x, R_xlen_t n)
 {
   uint64_t count = rws_get_varint(r);
+  if (count == 0 && r->chunks && n != 0) {
+    read_chunks(r, x, n);
+    return;
+  }
   if (count == 0 || count > RWS_DICTIONARY_MAX || count > (uint64_t) n)
     rws_corrupt("invalid string dictionary size");
 
@@ -687,7 +720,7 @@ static RWS_NOINLINE SEXP read_character(rws_reader* r, uint8_t tag)
   bool dictionary = (tag & RWS_KIND_MASK) == RWS_STR_DICT;
   if (dictionary && !r->dictionaries)
     rws_corrupt("unexpected string dictionary");
-  R_xlen_t n = rws_get_count(r, dictionary ? sizeof(uint32_t) : 1);
+  R_xlen_t n = rws_get_count(r, dictionary && !r->chunks ? sizeof(uint32_t) : 1);
   SEXP x = PROTECT(Rf_allocVector(STRSXP, n));
   begin(r, x, tag);
 
@@ -1570,10 +1603,13 @@ uint8_t rws_read_header(rws_reader* r)
   uint8_t flags = header[RWS_MAGIC_SIZE + 5];
   if (r->block_versions && !(flags & RWS_HEADER_BLOCKS))
     rws_corrupt("block filters require compression");
-  if (flags & ~(RWS_HEADER_BLOCKS | RWS_HEADER_ENCODING | RWS_HEADER_DICTIONARIES | RWS_HEADER_CUSTOM))
+  if (flags & ~(RWS_HEADER_BLOCKS | RWS_HEADER_ENCODING | RWS_HEADER_DICTIONARIES | RWS_HEADER_CUSTOM | RWS_HEADER_CHUNKS))
     Rf_error("rws: input uses features that this version of rws does not know");
 
   r->dictionaries = (flags & RWS_HEADER_DICTIONARIES) != 0;
+  r->chunks = (flags & RWS_HEADER_CHUNKS) != 0;
+  if (r->chunks && !r->dictionaries)
+    rws_corrupt("chunked dictionaries require dictionaries");
   if (r->dictionaries && !(flags & RWS_HEADER_BLOCKS))
     rws_corrupt("string dictionaries require compression");
 

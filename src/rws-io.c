@@ -1194,6 +1194,8 @@ void rws_writer_start_blocks(rws_writer* w)
   w->try_xor64 = xor64 != NULL && strcmp(xor64, "1") == 0;
   const char* delta = getenv("RWS_DELTA");
   w->try_delta = delta != NULL && strcmp(delta, "1") == 0;
+  const char* chunks = getenv("RWS_LARGE_DICTIONARIES");
+  w->try_chunks = chunks != NULL && strcmp(chunks, "1") == 0;
   /* see write_block() for what goes where */
   w->work = malloc(RWS_BLOCK_SIZE + 3 * BLOCK_HEADER_MAX + 2 * rws_zstd_bound(RWS_BLOCK_SIZE));
   w->codes = malloc(RWS_BLOCK_SIZE);

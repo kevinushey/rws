@@ -195,6 +195,125 @@ static void write_atomic(rws_writer* w, SEXP x, SEXP elements, uint8_t tag, size
     write_attributes(w, x);
 }
 
+static bool periodic_strings(const SEXP* strings, R_xlen_t n);
+
+/* Compare all labels and just the frequent labels in a bounded region.
+   First occurrences cost the same either way. Estimate the references
+   saved by each dictionary against packed indices and framing. */
+static size_t plan_chunk(rws_writer* w, const SEXP* strings, size_t n, SEXP labels)
+{
+  rws_table* table = &w->dictionary;
+  rws_table_reset(table, 17);
+  uint32_t* freq = w->codes;
+  for (size_t i = 0; i < n; i++) {
+    bool inserted;
+    uint32_t* id = rws_table_insert(table, strings[i], &inserted);
+    if (inserted) {
+      *id = (uint32_t) table->count - 1;
+      freq[*id] = 0;
+    }
+    freq[*id]++;
+  }
+
+  size_t best = 0;
+  unsigned threshold = 0;
+  for (unsigned uses = 1; uses <= 8; uses *= 2) {
+    size_t count = 0, saved = 0;
+    for (size_t i = 0; i < table->capacity; i++) {
+      SEXP key = table->keys[i];
+      if (key == NULL || freq[table->ids[i]] < uses)
+        continue;
+      uint32_t id;
+      if (!rws_table_get(&w->table, key, &id))
+        id = w->n_strings + table->ids[i];
+      size_t bytes = key == NA_STRING ? 1 : 1 + (id >= 64) + (id >= 8192);
+      saved += (freq[table->ids[i]] - 1) * bytes;
+      count++;
+    }
+    if (count == 0 || count > RWS_CHUNK_LABELS)
+      continue;
+    size_t high = count - (count == table->count);
+    unsigned bits = 0;
+    while (high != 0) {
+      high >>= 1;
+      bits++;
+    }
+    size_t cost = 32 + rws_packed_size(n, bits);
+    if (saved > cost + best) {
+      best = saved - cost;
+      threshold = uses;
+    }
+  }
+  if (threshold == 0)
+    return 0;
+
+  /* Assign compact ids in first-use order, independently of addresses. */
+  size_t count = 0;
+  for (size_t i = 0; i < table->count; i++)
+    freq[i] = freq[i] < threshold ? UINT32_MAX : UINT32_MAX - 1;
+  for (size_t i = 0; i < n; i++) {
+    uint32_t* id = freq + table->ids[rws_table_find(table, strings[i])];
+    if (*id == UINT32_MAX - 1) {
+      *id = (uint32_t) count++;
+      SET_STRING_ELT(labels, *id, strings[i]);
+    }
+  }
+  for (size_t i = 0; i < table->capacity; i++) {
+    if (table->keys[i] != NULL) {
+      uint32_t id = freq[table->ids[i]];
+      table->ids[i] = id == UINT32_MAX ? (uint32_t) count : id;
+    }
+  }
+  return count;
+}
+
+static bool write_chunks(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_t tag)
+{
+  if (!w->try_chunks || n < 4096 || periodic_strings(strings, n))
+    return false;
+
+  SEXP labels = PROTECT(Rf_allocVector(STRSXP, RWS_CHUNK_LABELS));
+  for (R_xlen_t start = 0; start < n; ) {
+    const SEXP* from = strings + start;
+    size_t rows = n - start > RWS_CHUNK_ROWS ? RWS_CHUNK_ROWS : (size_t) (n - start);
+    size_t count = plan_chunk(w, from, rows, labels);
+    if (start == 0) {
+      if (count == 0) {
+        UNPROTECT(1);
+        return false;
+      }
+      w->flags |= RWS_HEADER_DICTIONARIES | RWS_HEADER_CHUNKS;
+      if (w->stats != NULL)
+        w->stats->values[RWS_STAT_dict_chunked]++;
+      rws_put_u8(w, (tag & ~RWS_KIND_MASK) | RWS_STR_DICT);
+      rws_put_varint(w, (uint64_t) n);
+      rws_put_varint(w, 0);
+    }
+
+    rws_put_varint(w, count);
+    if (count != 0) {
+      for (size_t i = 0; i < count; i++)
+        write_string(w, STRING_ELT(labels, i));
+      rws_writer_flush(w, 1);
+      uint32_t* ids = (uint32_t*) w->buffer;
+      for (size_t i = 0; i < rows; i++)
+        ids[i] = w->dictionary.ids[rws_table_find(&w->dictionary, from[i])];
+      w->size = rows * sizeof(uint32_t);
+      rws_writer_flush(w, sizeof(uint32_t));
+    }
+    if (count < w->dictionary.count) {
+      for (size_t i = 0; i < rows; i++) {
+        if (count == 0 || w->dictionary.ids[rws_table_find(&w->dictionary, from[i])] == count)
+          write_string(w, from[i]);
+      }
+    }
+    start += (R_xlen_t) rows;
+    R_CheckUserInterrupt();
+  }
+  UNPROTECT(1);
+  return true;
+}
+
 /* Long runs and short cycles already compress to very little as ordinary
    references. Look for a period in two stretches of the column before
    making a dictionary. */
@@ -479,7 +598,7 @@ static void write_character(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
   R_xlen_t n = XLENGTH(elements);
   const SEXP* strings = STRING_PTR_RO(elements);
   rws_category(w, RWS_STAT_character);
-  if (!w->blocks || !write_dictionary(w, strings, n, tag))
+  if (!w->blocks || (!write_dictionary(w, strings, n, tag) && !write_chunks(w, strings, n, tag)))
     write_strings(w, strings, n, tag);
   rws_category(w, RWS_STAT_metadata);
 

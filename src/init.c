@@ -283,6 +283,7 @@ static SEXP r_rws_diagnostics(SEXP object)
     "dict_single",
     "dict_cost",
     "dict_used",
+    "dict_chunked",
     "dict_index_estimate",
     "dict_reference_estimate",
   };

@@ -93,6 +93,15 @@
 #define RWS_HEADER_DICTIONARIES 0x04
 #define RWS_HEADER_CUSTOM 0x08
 
+#define RWS_HEADER_CHUNKS 0x10
+
+/* A zero dictionary size introduces chunks of at most 65536 rows.
+   Each starts with its label count. Zero means ordinary strings.
+   Otherwise the count itself is the escape index, with escaped strings
+   in row order after all indices. */
+#define RWS_CHUNK_ROWS 65536
+#define RWS_CHUNK_LABELS 16384
+
 /* Mark streams only if a block uses this extension. */
 #define RWS_VERSION_PALETTE (1u << 9)
 #define RWS_FILTER_PALETTE4 7
@@ -476,6 +485,7 @@ enum {
   RWS_STAT_dict_single,
   RWS_STAT_dict_cost,
   RWS_STAT_dict_used,
+  RWS_STAT_dict_chunked,
   RWS_STAT_dict_index_estimate,
   RWS_STAT_dict_reference_estimate,
   RWS_STAT_COUNT
@@ -576,6 +586,7 @@ typedef struct rws_writer {
   bool try_palette;
   bool try_xor64;
   bool try_delta;
+  bool try_chunks;
   rws_zstd_encoder* encoder;
   uint32_t* codes;  /* for rws_pack() */
   int64_t* wholes;  /* for rws_pack_plan() */
@@ -751,6 +762,7 @@ typedef struct rws_reader {
   bool blocks;
   bool dictionaries; /* RWS_STR_DICT is allowed */
   uint32_t block_versions;
+  bool chunks;       /* zero-size marker for a chunked dictionary */
   SEXP find_unwrap;  /* NULL unless the header allows RWS_CUSTOM */
   const uint8_t* raw_cur;
   const uint8_t* raw_end;

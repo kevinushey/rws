@@ -1788,3 +1788,25 @@ test_that("delta headers and reconstructed ranges are checked independently", {
   expect_error(rws_unserialize(delta(missing = 2)), "invalid delta packing")
   expect_error(rws_unserialize(delta(first = 2147483647L)), "delta outside numeric range")
 })
+
+test_that("large and long-tailed dictionaries have bounded chunks and explicit escapes", {
+  old <- Sys.getenv("RWS_LARGE_DICTIONARIES", unset = NA_character_)
+  on.exit(if (is.na(old)) Sys.unsetenv("RWS_LARGE_DICTIONARIES") else Sys.setenv(RWS_LARGE_DICTIONARIES = old))
+  Sys.setenv(RWS_LARGE_DICTIONARIES = "1")
+  set.seed(95)
+  labels <- sprintf("id-%05d", 1:12000)
+  large <- sample(rep(labels[1:5500], 11))
+  tail <- sample(c(sample(c(letters, NA_character_), 53000, TRUE), labels))
+  for (x in list(large, tail, c(large, tail, labels), c(rep(large, 2), NA_character_))) {
+    attr(x, "note") <- "chunked"
+    expect_identical(.Call(rws:::r_rws_diagnostics, x)[["dict_chunked"]], 1)
+    bytes <- rws_serialize(x, TRUE)
+    expect_true(bitwAnd(as.integer(bytes[14]), 16L) != 0L)
+    expect_identical(rws_unserialize(bytes), x)
+    expect_serialized_as_written(x, TRUE)
+    bytes[14] <- as.raw(bitwAnd(as.integer(bytes[14]), 239L))
+    expect_error(rws_unserialize(bytes), "dictionary size")
+  }
+  expect_compressed_roundtrip(list(tail, tail, labels, rev(large)))
+  expect_identical(bitwAnd(as.integer(rws_serialize(labels, TRUE)[14]), 16L), 0L)
+})
