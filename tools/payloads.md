@@ -1,6 +1,8 @@
 # Repeated atomic data
 
-Set `RWS_DEDUP_PAYLOADS=1` to try this experiment with compression.
+Compact mode checks for repeated data by default. Set
+`RWS_DEDUP_PAYLOADS=0` to disable this in compact mode or
+`RWS_DEDUP_PAYLOADS=1` to try it in balanced mode.
 The last 16 literal atomic payloads of 16 KiB through 1 MiB are cached
 in stream order, up to 16 MiB per reader or writer. A writer hashes
 their contents and confirms matching type, byte length and every byte.

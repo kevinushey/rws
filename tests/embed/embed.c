@@ -142,6 +142,36 @@ static int round_trip_fails(SEXP saved, const rws_options* options)
   return failed;
 }
 
+/* Every nonzero option selects balanced compression. Only the compact
+   entry point should reuse the bytes of the second, distinct vector. */
+static int compression_fails(void)
+{
+  SEXP object = PROTECT(evaluate(
+    "local({ set.seed(135); x <- cumsum(sample.int(8L, 65536L, TRUE)); list(x, x[]) })",
+    R_BaseEnv
+  ));
+  rws_options one = { 1 }, other = { 3 };
+  SEXP balanced = PROTECT(rws_serialize(object, &one));
+  SEXP again = PROTECT(rws_serialize(object, &other));
+  SEXP compact = PROTECT(rws_serialize_compact(object));
+  SEXP restored = PROTECT(rws_unserialize(RAW(compact), (size_t) XLENGTH(compact)));
+
+  /* In the flags byte, bit 0 marks compression and bit 5 payload reuse. */
+  int failed = 0;
+  if (!R_compute_identical(balanced, again, 0) || (RAW(balanced)[13] & 0x21) != 0x01) {
+    printf("FAILED: nonzero compression options did not select balanced compression\n");
+    failed = 1;
+  }
+  if ((RAW(compact)[13] & 0x21) != 0x21 || !R_compute_identical(object, restored, 0) ||
+      VECTOR_ELT(restored, 0) == VECTOR_ELT(restored, 1)) {
+    printf("FAILED: compact compression did not preserve distinct vectors with equal payloads\n");
+    failed = 1;
+  }
+
+  UNPROTECT(5);
+  return failed;
+}
+
 /* Called before rws_init() is, which is to be an R error. */
 static SEXP use_uninitialized(void* data)
 {
@@ -229,7 +259,7 @@ static void run(void* data)
 
   rws_options compressed = { 1 };
   *failed = !refused || wrong_r || round_trip_fails(saved, NULL)
-    || round_trip_fails(saved, &compressed) || nested_write_fails();
+    || round_trip_fails(saved, &compressed) || compression_fails() || nested_write_fails();
 
   /* which R this was shows in the test's output, as it need not be the one built with */
   SEXP version = evaluate("R.version.string", R_BaseEnv);

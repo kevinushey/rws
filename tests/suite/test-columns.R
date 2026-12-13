@@ -6,17 +6,16 @@ column_headers <- function(bytes) {
 check_column <- function(x, option, stat, methods = NULL) {
   if (is.null(methods))
     methods <- switch(stat, grouped = 0:1, linear = 2L, radix = 3:5)
-  enable <- function() do.call(Sys.setenv, as.list(setNames("1", option)))
   compare <- function(mode) {
-    Sys.unsetenv(option)
+    set_compression_switches("0", option)
     before <- rws_serialize(x, mode)
-    enable()
+    set_compression_switches("1", option)
     bytes <- rws_serialize(x, mode)
     expect_lt(length(bytes), length(before))
     expect_true(bitwAnd(as.integer(bytes[11]), 32L) != 0L)
     expect_true(any(as.integer(bytes[column_headers(bytes)]) %in% methods))
     expect_true(identical(bytes, written_bytes(x, mode)))
-    Sys.unsetenv(option)
+    set_compression_switches("0", option)
     y <- rws_unserialize(bytes)
     expect_true(identical(y, x, num.eq = FALSE, single.NA = FALSE, attrib.as.set = FALSE))
     unmarked <- bytes
@@ -26,9 +25,9 @@ check_column <- function(x, option, stat, methods = NULL) {
   }
   bytes <- compare(TRUE)
   compare("compact")
-  enable()
+  set_compression_switches("1", option)
   stats <- .Call(rws:::r_rws_diagnostics, x)
-  Sys.unsetenv(option)
+  set_compression_switches("0", option)
   blocks <- written_blocks(bytes)
   expect_gt(stats[[stat]], 0)
   expect_identical(sum(stats[c("grouped", "linear", "radix")]), stats[["column_blocks"]])

@@ -628,6 +628,21 @@ void rws_free_columns(rws_columns* columns);
 
 /* ---- writer ---- */
 
+typedef enum rws_compression {
+  RWS_NONE,
+  RWS_FAST,
+  RWS_BALANCED,
+  RWS_COMPACT
+} rws_compression;
+
+typedef enum rws_search {
+  RWS_SKIP,
+  RWS_SAMPLE,
+  RWS_FULL
+} rws_search;
+
+SEXP rws_write_to(SEXP target, const char* path, uint8_t content, rws_compression compression);
+
 /* Data that a writer to memory has left where it is. It belongs after the
    first 'offset' bytes of what the writer holds itself: its buffer, or the
    blocks it has written. */
@@ -638,6 +653,7 @@ typedef struct rws_borrowed {
 } rws_borrowed;
 
 typedef struct rws_writer {
+  rws_compression compression;
   rws_diagnostics* stats;
   uint8_t* buffer;
   size_t size;
@@ -659,10 +675,10 @@ typedef struct rws_writer {
   uint32_t block_versions; /* extensions used by the winning blocks */
   bool try_palette;
   bool try_xor64;
-  bool try_delta;
+  rws_search try_delta;
   bool try_patches;
   bool try_chunks;
-  bool try_aligned;
+  rws_search try_aligned;
   bool try_predict;
   bool try_group;
   bool try_linear;
@@ -674,10 +690,9 @@ typedef struct rws_writer {
   size_t predict_start;
   bool lookup_tried;
   uint8_t lookup[3]; /* one-based indices, zero for unused keys */
-  bool text_zstd;   /* developer experiment on text and metadata */
+  bool text_zstd;   /* compare level 6 on text and metadata */
   bool has_payload; /* the current buffer also holds atomic vector data */
   rws_payloads payloads;
-  bool compact;     /* compare encodings independently for each block */
   uint8_t* split;   /* whole block and possible subdivisions, allocated on demand */
   rws_zstd_encoder* encoder;
   uint32_t* codes;  /* for rws_pack() */
@@ -806,7 +821,7 @@ static inline void rws_put_varint(rws_writer* w, uint64_t value)
   w->size = (size_t) (end - w->buffer);
 }
 
-void rws_write_header(rws_writer* w, uint8_t content, bool compress);
+void rws_write_header(rws_writer* w, uint8_t content);
 void rws_write_object(rws_writer* w, SEXP object);
 
 /* Write the bindings of the environment that a workspace is saved from. */
@@ -975,7 +990,7 @@ void rws_decode_palette(rws_reader* r, size_t bytes, size_t n, unsigned width, u
 size_t rws_encode_xor64(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest);
 void rws_decode_xor64(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest);
 
-size_t rws_encode_delta(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest);
+size_t rws_encode_delta(rws_writer* w, const uint8_t* data, size_t n, unsigned width, size_t best, uint8_t* dest);
 void rws_decode_delta(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest);
 
 size_t rws_encode_patches(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest);

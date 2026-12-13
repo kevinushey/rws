@@ -11,6 +11,8 @@ if(NOT EXISTS "${R_HOME}")
 endif()
 
 set(ENV{R_HOME} "${R_HOME}")
+# The embedding test checks the default payload reuse policy of each entry point.
+unset(ENV{RWS_DEDUP_PAYLOADS})
 
 if(WIN32)
   # R.dll is found on the PATH, and so is this library when it is a shared one

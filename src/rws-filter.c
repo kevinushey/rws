@@ -1641,9 +1641,42 @@ void rws_decode_xor64(rws_reader* r, size_t bytes, size_t n, unsigned width, uin
    difference, exponent, and whether the top code is reserved for NA. */
 #define DELTA_HEADER 19
 
-size_t rws_encode_delta(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest)
+/* In balanced mode, sample adjacent integer pairs across the block.
+   A few wide differences can rule out a trial cheaply. A narrow sample
+   only earns a full scan, which still has to account for every value. */
+static bool promising_deltas(const uint8_t* data, size_t count, size_t best)
+{
+  const size_t samples = 24;
+  /* Require enough pairs. At a bit per value or less there is little left to save. */
+  if (count < 2 * samples || best <= count / 8)
+    return false;
+
+  size_t used = 0;
+  int64_t low = INT64_MAX, high = INT64_MIN;
+  for (size_t i = 0; i < samples; i++) {
+    int32_t pair[2];
+    memcpy(pair, data + 4 * (i * count / samples), sizeof(pair));
+    if (pair[0] == NA_INTEGER || pair[1] == NA_INTEGER)
+      continue;
+    int64_t diff = (int64_t) pair[1] - pair[0];
+    low = diff < low ? diff : low;
+    high = diff > high ? diff : high;
+    used++;
+  }
+  if (used < samples / 2)
+    return false;
+
+  /* Require an estimated saving of at least one eighth. */
+  unsigned bits = bits_for((uint64_t) (high - low));
+  return DELTA_HEADER + rws_packed_size(count - 1, bits) <= best * 7 / 8;
+}
+
+size_t rws_encode_delta(rws_writer* w, const uint8_t* data, size_t n, unsigned width, size_t best, uint8_t* dest)
 {
   size_t count = n / width;
+  if (w->try_delta == RWS_SAMPLE && (width != 4 || !promising_deltas(data, count, best)))
+    return 0;
+
   unsigned exponent = 0;
   if (width == 8) {
     /* Subtraction is on exact integers only. A special double, including

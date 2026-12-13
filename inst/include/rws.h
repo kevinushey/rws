@@ -70,9 +70,8 @@ typedef struct rws_options {
    * comes out a few bytes larger. Writing and reading take longer.
    * Reading needs no option: compressed input is recognized.
    *
-   * Any nonzero value does the same. There is no level of compression to
-   * choose: a higher one was found to take several times as long and to
-   * leave numeric data no smaller.
+   * Any nonzero value selects balanced compression, as with compress = TRUE
+   * in R. Older readers may not support the selected encodings.
    */
   int compress;
 } rws_options;
@@ -153,8 +152,9 @@ SEXP rws_read(const char* path);
 /* Serialize a single object to a raw vector. */
 SEXP rws_serialize(SEXP object, const rws_options* options);
 
-/* As above, with compression and a size-focused search on each block.
-   The options structure and the meaning of its compress field are unchanged. */
+/* As above, with compact compression. Try all optional encodings by
+   default, including those that use extra memory for earlier columns and
+   payloads. Older readers may not support the selected encodings. */
 void rws_save_compact(SEXP env, const char* path);
 void rws_write_compact(SEXP object, const char* path);
 SEXP rws_serialize_compact(SEXP object);

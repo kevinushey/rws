@@ -16,7 +16,6 @@ typedef struct write_call {
   SEXP target;      /* environment or object */
   const char* path; /* NULL to write to memory */
   uint8_t content;
-  bool compress;
   SEXP result;
 } write_call;
 
@@ -26,11 +25,11 @@ static SEXP write_body(void* data)
   rws_writer* w = &call->writer;
 
   if (call->path != NULL)
-    rws_writer_open_file(w, call->path, call->compress);
+    rws_writer_open_file(w, call->path, w->compression != RWS_NONE);
   else
     rws_writer_open_memory(w);
 
-  rws_write_header(w, call->content, call->compress);
+  rws_write_header(w, call->content);
   if (call->content == RWS_CONTENT_WORKSPACE) {
     w->root_env = call->target;
     rws_write_workspace(w, call->target);
@@ -53,15 +52,25 @@ static void write_cleanup(void* data, Rboolean jump)
   rws_writer_close(&call->writer);
 }
 
-static SEXP write_to(SEXP target, const char* path, uint8_t content, const rws_options* options, bool compact)
+static void check_env(SEXP env)
 {
+  if (TYPEOF(env) != ENVSXP)
+    Rf_error("rws: expected an environment, not an object of type '%s'", Rf_type2char(TYPEOF(env)));
+}
+
+/* Shared by the R interface and the public C entry points. */
+SEXP rws_write_to(SEXP target, const char* path, uint8_t content, rws_compression compression)
+{
+  rws_require_init();
+  if (content == RWS_CONTENT_WORKSPACE)
+    check_env(target);
+
   write_call call;
   memset(&call, 0, sizeof(call));
   call.target = target;
   call.path = path;
   call.content = content;
-  call.writer.compact = compact;
-  call.compress = compact || (options != NULL && options->compress != 0);
+  call.writer.compression = compression;
   call.result = R_NilValue;
 
   /* nothing allocates between the work storing its result and this
@@ -137,21 +146,15 @@ static SEXP read_from(SEXP env, const char* path, const void* data, size_t size)
   return call.result;
 }
 
-static void check_env(SEXP env)
+/* Preserve the C API: every nonzero compress value means the same thing. */
+static rws_compression compression_mode(const rws_options* options)
 {
-  if (TYPEOF(env) != ENVSXP)
-    Rf_error("rws: expected an environment, not an object of type '%s'", Rf_type2char(TYPEOF(env)));
+  return options != NULL && options->compress != 0 ? RWS_BALANCED : RWS_NONE;
 }
-
-/* Each entry point starts with rws_require_init(): nothing of R's can be
-   called before, not even to signal an error. */
 
 void rws_save(SEXP env, const char* path, const rws_options* options)
 {
-  rws_require_init();
-
-  check_env(env);
-  write_to(env, path, RWS_CONTENT_WORKSPACE, options, false);
+  rws_write_to(env, path, RWS_CONTENT_WORKSPACE, compression_mode(options));
 }
 
 SEXP rws_load(const char* path, SEXP env)
@@ -164,9 +167,7 @@ SEXP rws_load(const char* path, SEXP env)
 
 void rws_write(SEXP object, const char* path, const rws_options* options)
 {
-  rws_require_init();
-
-  write_to(object, path, RWS_CONTENT_OBJECT, options, false);
+  rws_write_to(object, path, RWS_CONTENT_OBJECT, compression_mode(options));
 }
 
 SEXP rws_read(const char* path)
@@ -178,9 +179,7 @@ SEXP rws_read(const char* path)
 
 SEXP rws_serialize(SEXP object, const rws_options* options)
 {
-  rws_require_init();
-
-  return write_to(object, NULL, RWS_CONTENT_OBJECT, options, false);
+  return rws_write_to(object, NULL, RWS_CONTENT_OBJECT, compression_mode(options));
 }
 
 SEXP rws_unserialize(const void* data, size_t size)
@@ -192,19 +191,15 @@ SEXP rws_unserialize(const void* data, size_t size)
 
 void rws_save_compact(SEXP env, const char* path)
 {
-  rws_require_init();
-  check_env(env);
-  write_to(env, path, RWS_CONTENT_WORKSPACE, NULL, true);
+  rws_write_to(env, path, RWS_CONTENT_WORKSPACE, RWS_COMPACT);
 }
 
 void rws_write_compact(SEXP object, const char* path)
 {
-  rws_require_init();
-  write_to(object, path, RWS_CONTENT_OBJECT, NULL, true);
+  rws_write_to(object, path, RWS_CONTENT_OBJECT, RWS_COMPACT);
 }
 
 SEXP rws_serialize_compact(SEXP object)
 {
-  rws_require_init();
-  return write_to(object, NULL, RWS_CONTENT_OBJECT, NULL, true);
+  return rws_write_to(object, NULL, RWS_CONTENT_OBJECT, RWS_COMPACT);
 }

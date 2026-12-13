@@ -1,17 +1,22 @@
-# Each experiment is independent. Leave the calling environment intact.
+compression_switches <- c(
+  "RWS_GROUP", "RWS_LINEAR", "RWS_RADIX", "RWS_ALIGN", "RWS_PREDICT",
+  "RWS_DELTA", "RWS_PATCHES", "RWS_PALETTE", "RWS_XOR64",
+  "RWS_LARGE_DICTIONARIES", "RWS_DEDUP_PAYLOADS", "RWS_TEXT_ZSTD"
+)
+
+set_compression_switches <- function(value, switches = compression_switches) {
+  do.call(Sys.setenv, as.list(setNames(rep(value, length(switches)), switches)))
+}
+
+# Isolate individual methods even when compact would try all of them.
 compression_test <- function(code) {
-  switches <- c(
-    "RWS_GROUP", "RWS_LINEAR", "RWS_RADIX", "RWS_ALIGN", "RWS_PREDICT",
-    "RWS_DELTA", "RWS_PATCHES", "RWS_PALETTE", "RWS_XOR64",
-    "RWS_LARGE_DICTIONARIES", "RWS_DEDUP_PAYLOADS", "RWS_TEXT_ZSTD"
-  )
-  old <- Sys.getenv(switches, unset = NA_character_)
+  old <- Sys.getenv(compression_switches, unset = NA_character_)
   on.exit({
-    Sys.unsetenv(switches)
+    Sys.unsetenv(compression_switches)
     if (any(!is.na(old)))
       do.call(Sys.setenv, as.list(old[!is.na(old)]))
   })
-  Sys.unsetenv(switches)
+  set_compression_switches("0")
   force(code)
 }
 

@@ -2023,9 +2023,10 @@ static bool write_item(rws_writer* w, SEXP x, bool force_shared)
 
 /* ---- entry points ---- */
 
-void rws_write_header(rws_writer* w, uint8_t content, bool compress)
+void rws_write_header(rws_writer* w, uint8_t content)
 {
   init_wrappers(w);
+  bool compress = w->compression != RWS_NONE;
 
   uint8_t header[RWS_HEADER_SIZE];
   memcpy(header, RWS_MAGIC, RWS_MAGIC_SIZE);

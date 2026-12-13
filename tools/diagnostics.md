@@ -1,5 +1,13 @@
 # Compression diagnostics
 
+Diagnostics measure `compress = TRUE` (balanced). By default the writer
+samples blocks for integer differences and byte alignment. Set
+`RWS_DELTA=0` and `RWS_ALIGN=0` to measure a baseline without either.
+Set an individual switch to `1` to try that method on all eligible blocks.
+Compact mode enables all these methods by default. Both modes honor `0`
+to disable individual methods. Fast mode and uncompressed writes ignore
+the switches.
+
 Run `Rscript tools/benchmark.R --diagnostics --equal-payloads results.csv`
 after installing the package. The optional equality probe counts duplicate
 bytes in ordinary, unclassed top-level atomic elements of lists with at
@@ -35,6 +43,6 @@ With [prediction](prediction.md) enabled, `predict_blocks` and
 `adjacent`, `stride`, `difference` and `lookup` count winning blocks by
 method. Byte-aligned blocks use the existing repacked counters.
 
-The [column experiments](columns.md) report `column_blocks` and
+The [column methods](columns.md) report `column_blocks` and
 `column_bytes` in total. The counts `grouped`, `linear` and `radix`
 identify which methods won. They include dictionary index blocks.
