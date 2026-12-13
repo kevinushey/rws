@@ -1325,7 +1325,8 @@ test_that("a read that ends in strings that repeat can be stopped", {
 test_that("'compress' is checked", {
   file <- tempfile()
   expect_error(rws_serialize(1, compress = NA), "TRUE or FALSE")
-  expect_error(rws_serialize(1, compress = "zstd"), "TRUE or FALSE")
+  for (mode in list("zstd", "fas", "FAST", "", NA_character_, character(), c("fast", "none")))
+    expect_error(rws_serialize(1, compress = mode), "none.*fast.*balanced.*compact")
   expect_error(rws_serialize(1, compress = c(TRUE, FALSE)), "TRUE or FALSE")
   expect_error(rws_write(1, file, compress = 1), "TRUE or FALSE")
   expect_error(rws_save(file, new.env(), compress = NULL), "TRUE or FALSE")

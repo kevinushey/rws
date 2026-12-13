@@ -135,7 +135,7 @@ test_that("prediction competes with subdivision in both compression modes", {
     values <- key + rep(c(0L, 1000000L), each = 32768)
     pair <- list(key, values)
     for (mode in list(TRUE, "compact")) {
-      Sys.unsetenv("RWS_PREDICT")
+      Sys.setenv(RWS_PREDICT = 0)
       split <- rws_serialize(values, mode)
       before <- rws_serialize(pair, mode)
       expect_identical(sum(written_blocks(before)$size == 32768), 8L)

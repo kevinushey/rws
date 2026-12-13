@@ -1,9 +1,9 @@
 # Sparse numeric patches keep the exact bytes of exceptions
 
-Set `RWS_PATCHES=1` for experimental compressed writes. Only streams
-where the new block encoding wins use the extra version bit. Earlier
-readers reject those streams before loading any workspace bindings.
-Leave the variable unset to write the original format.
+Compact mode tries this method by default. Set `RWS_PATCHES=0` to
+disable it in compact mode or `RWS_PATCHES=1` to try it in balanced
+mode. Only streams where the encoding wins use the extra version bit.
+Earlier readers reject those streams before loading any bindings.
 
 Sample eight regions and test two ranges. Compare actual costs including
 the stream of up to 1,024 ordered pairs of positions and original values.

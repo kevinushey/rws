@@ -1,8 +1,9 @@
 # Grouping and predicting column values
 
-These experiments apply to `compress = TRUE` and `compress = "compact"`.
-They are off by default. Try one at a time or combine them, including with
-[alignment and numeric prediction](prediction.md).
+Compact mode tries all three methods by default, along with
+[alignment and numeric prediction](prediction.md). Set a switch to
+`0` to disable that method in compact mode. To try just these three
+methods in balanced mode, set their switches to `1` before writing.
 
 ```r
 Sys.setenv(RWS_GROUP = "1", RWS_LINEAR = "1", RWS_RADIX = "1")

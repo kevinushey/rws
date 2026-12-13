@@ -1,7 +1,8 @@
 # Large character dictionaries
 
-Set `RWS_LARGE_DICTIONARIES=1` for compressed writes to try a larger
-dictionary when ordinary local dictionaries are ineligible. The writer
+Compact mode tries a larger dictionary when ordinary local dictionaries
+are ineligible. Set `RWS_LARGE_DICTIONARIES=0` to disable this in compact
+mode or `RWS_LARGE_DICTIONARIES=1` to try it in balanced mode. The writer
 estimates the savings of keeping every label or only those used at least
 two, four or eight times. Estimates charge packed indices and framing,
 and cancel the first occurrence of each label. They approximate global

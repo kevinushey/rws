@@ -18,30 +18,29 @@ static const char* as_path(SEXP path)
   return Rf_translateChar(STRING_ELT(path, 0));
 }
 
-static bool compact(SEXP compress)
+static rws_compression as_compression(SEXP compress)
 {
-  return TYPEOF(compress) == STRSXP && XLENGTH(compress) == 1 &&
-         STRING_ELT(compress, 0) != NA_STRING && strcmp(CHAR(STRING_ELT(compress, 0)), "compact") == 0;
-}
+  if (TYPEOF(compress) == LGLSXP && XLENGTH(compress) == 1 && LOGICAL(compress)[0] != NA_LOGICAL)
+    return LOGICAL(compress)[0] ? RWS_BALANCED : RWS_NONE;
 
-static rws_options as_options(SEXP compress)
-{
-  if (TYPEOF(compress) != LGLSXP || XLENGTH(compress) != 1 || LOGICAL(compress)[0] == NA_LOGICAL)
-    Rf_error("'compress' must be TRUE or FALSE or 'compact'");
+  if (TYPEOF(compress) == STRSXP && XLENGTH(compress) == 1 && STRING_ELT(compress, 0) != NA_STRING) {
+    const char* mode = CHAR(STRING_ELT(compress, 0));
+    if (strcmp(mode, "none") == 0)
+      return RWS_NONE;
+    if (strcmp(mode, "fast") == 0)
+      return RWS_FAST;
+    if (strcmp(mode, "balanced") == 0)
+      return RWS_BALANCED;
+    if (strcmp(mode, "compact") == 0)
+      return RWS_COMPACT;
+  }
 
-  rws_options options = { LOGICAL(compress)[0] };
-  return options;
+  Rf_error("'compress' must be TRUE or FALSE or one of 'none', 'fast', 'balanced', 'compact'");
 }
 
 static SEXP r_rws_save(SEXP env, SEXP path, SEXP compress)
 {
-  if (compact(compress)) {
-    rws_save_compact(env, as_path(path));
-  } else {
-    rws_options options = as_options(compress);
-    rws_save(env, as_path(path), &options);
-  }
-  return R_NilValue;
+  return rws_write_to(env, as_path(path), RWS_CONTENT_WORKSPACE, as_compression(compress));
 }
 
 static SEXP r_rws_load(SEXP path, SEXP env)
@@ -51,13 +50,7 @@ static SEXP r_rws_load(SEXP path, SEXP env)
 
 static SEXP r_rws_write(SEXP object, SEXP path, SEXP compress)
 {
-  if (compact(compress)) {
-    rws_write_compact(object, as_path(path));
-  } else {
-    rws_options options = as_options(compress);
-    rws_write(object, as_path(path), &options);
-  }
-  return R_NilValue;
+  return rws_write_to(object, as_path(path), RWS_CONTENT_OBJECT, as_compression(compress));
 }
 
 static SEXP r_rws_read(SEXP path)
@@ -67,10 +60,7 @@ static SEXP r_rws_read(SEXP path)
 
 static SEXP r_rws_serialize(SEXP object, SEXP compress)
 {
-  if (compact(compress))
-    return rws_serialize_compact(object);
-  rws_options options = as_options(compress);
-  return rws_serialize(object, &options);
+  return rws_write_to(object, NULL, RWS_CONTENT_OBJECT, as_compression(compress));
 }
 
 static SEXP r_rws_unserialize(SEXP bytes)
@@ -213,7 +203,6 @@ static SEXP r_rws_fresh_state(SEXP x)
 typedef struct borrowed_call {
   rws_writer writer;
   SEXP object;
-  bool compress;
   double size;
 } borrowed_call;
 
@@ -223,7 +212,7 @@ static SEXP borrowed_body(void* data)
   rws_writer* w = &call->writer;
 
   rws_writer_open_memory(w);
-  rws_write_header(w, RWS_CONTENT_OBJECT, call->compress);
+  rws_write_header(w, RWS_CONTENT_OBJECT);
   rws_write_object(w, call->object);
   call->size = (double) w->borrowed_size;
   if (w->stats != NULL) {
@@ -247,7 +236,7 @@ static SEXP r_rws_borrowed_size(SEXP object, SEXP compress)
   borrowed_call call;
   memset(&call, 0, sizeof(call));
   call.object = object;
-  call.compress = Rf_asLogical(compress) == TRUE;
+  call.writer.compression = as_compression(compress);
 
   R_UnwindProtect(borrowed_body, &call, borrowed_cleanup, &call, NULL);
   return Rf_ScalarReal(call.size);
@@ -261,7 +250,7 @@ static SEXP r_rws_diagnostics(SEXP object)
   rws_diagnostics stats = { 0 };
   call.writer.stats = &stats;
   call.object = object;
-  call.compress = true;
+  call.writer.compression = RWS_BALANCED;
   R_UnwindProtect(borrowed_body, &call, borrowed_cleanup, &call, NULL);
 
   static const char* names[] = {

@@ -474,7 +474,7 @@ static size_t compress_planes(
   plane_trial* trial
 ) {
   size_t plane = n / planes;
-  if (planes == 1 || (!w->compact && plane < RWS_PLANE_MIN_SIZE))
+  if (planes == 1 || (w->compression != RWS_COMPACT && plane < RWS_PLANE_MIN_SIZE))
     return rws_zstd_compress(w->encoder, source, n, dest, bound);
 
   unsigned between = planes_between(trial, data);
@@ -530,7 +530,7 @@ static size_t compress_planes(
     trial->raw = raw;
   }
 
-  if (!w->compact && size >= planes * RWS_PLANE_MIN_SIZE)
+  if (w->compression != RWS_COMPACT && size >= planes * RWS_PLANE_MIN_SIZE)
     return size;
 
   size_t whole = rws_zstd_compress(w->encoder, source, n, spare, bound);
@@ -931,7 +931,7 @@ static encoding encode_block(
        Nor is there anything to find out about a block that packing would
        not make smaller. */
     bool worthwhile = packed.size < n;
-    if (w->compact)
+    if (w->compression == RWS_COMPACT)
       worthwhile = true;
     else if (worthwhile && !follow)
       worthwhile = packed.size / 2 < best.size;
@@ -1073,12 +1073,12 @@ static bool write_smaller_blocks(rws_writer* w, const uint8_t* data, size_t n,
     rws_packing packing;
     bool packed = rws_pack_plan(from, size, width, &packing, w->wholes);
     encoding plain = { w->work + BLOCK_HEADER_MAX, 0, RWS_CODEC_ZSTD, RWS_FILTER_NONE };
-    if (!w->compact && !packed && width == 8 && repeated_doubles(from, size))
+    if (w->compression != RWS_COMPACT && !packed && width == 8 && repeated_doubles(from, size))
       plain.size = rws_zstd_compress(w->encoder, from, size, w->work + BLOCK_HEADER_MAX, size);
 
     const rws_packing* plan = packed ? &packing : NULL;
     encoding child = encode_block(w, from, size, width, NULL, false, plan, &plain);
-    if (w->compact) {
+    if (w->compression == RWS_COMPACT) {
       uint8_t* buffer = w->work + BLOCK_HEADER_MAX;
       uint8_t* dest = child.data == buffer ? buffer + RWS_BLOCK_SIZE + BLOCK_HEADER_MAX : buffer;
       encoding frame = { dest, rws_zstd_compress(w->encoder, from, size, dest, size), RWS_CODEC_ZSTD, RWS_FILTER_NONE };
@@ -1192,7 +1192,7 @@ static void write_block(
   }
 
   /* Trials skip candidates on later blocks, including individual planes. */
-  if (w->compact)
+  if (w->compression == RWS_COMPACT)
     trial = NULL;
 
   /* planned once, for a block that is looked at twice */
@@ -1214,7 +1214,7 @@ static void write_block(
      Only a frame smaller than the input can win. */
   uint8_t* buffer = w->work + BLOCK_HEADER_MAX;
   encoding plain = { buffer, 0, RWS_CODEC_ZSTD, RWS_FILTER_NONE };
-  if (!w->compact && width == 8 && plan == NULL && repeated_doubles(data, n))
+  if (w->compression != RWS_COMPACT && width == 8 && plan == NULL && repeated_doubles(data, n))
     plain.size = rws_zstd_compress(w->encoder, data, n, buffer, n);
 
   bool use_plain = plain.size != 0 && recent && trial->plain && plain_like_trial(w, trial, data, &plain);
@@ -1222,7 +1222,7 @@ static void write_block(
 
   /* The unshuffled frame is independent of whether the block packed.
      Use a buffer that the winner no longer needs. */
-  if (w->compact && is_element_width(width)) {
+  if (w->compression == RWS_COMPACT && is_element_width(width)) {
     uint8_t* dest = best.data == buffer ? buffer + RWS_BLOCK_SIZE + BLOCK_HEADER_MAX : buffer;
     encoding frame = { dest, rws_zstd_compress(w->encoder, data, n, dest, n), RWS_CODEC_ZSTD, RWS_FILTER_NONE };
     if (frame.size != 0)
@@ -1275,7 +1275,8 @@ static void write_block(
   /* Keep the original winner intact in one of the three buffers. Its
      plan is no longer needed to produce codes, only to cost its header. */
   rws_packing alternative = { 0 };
-  bool have_alternative = width == 8 && rws_plan_outliers(data, n, plan, &alternative, w->wholes);
+  bool have_alternative = w->compression != RWS_FAST && width == 8 &&
+                          rws_plan_outliers(data, n, plan, &alternative, w->wholes);
   if (have_alternative) {
     size_t bound = rws_zstd_bound(RWS_BLOCK_SIZE);
     uint8_t* second = buffer + RWS_BLOCK_SIZE + BLOCK_HEADER_MAX;
@@ -1383,7 +1384,7 @@ static void write_block(
 
   /* Compare against the final whole-block winner, including outliers and
      any enabled filters. Only the layout we emit contributes version bits. */
-  size_t step = subdivision(w, data, n, width, plan);
+  size_t step = w->compression == RWS_FAST ? 0 : subdivision(w, data, n, width, plan);
   if (step != 0 && write_smaller_blocks(w, data, n, width, step, &best, header, length, stable)) {
     if (trial != NULL)
       memset(trial, 0, sizeof(*trial));
@@ -1440,32 +1441,32 @@ void rws_writer_flush(rws_writer* w, unsigned width)
   w->has_payload = false;
 }
 
+/* Fast skips the optional searches. For comparisons, developers can
+   enable individual methods in balanced mode or disable them in compact. */
+static bool try_method(const rws_writer* w, const char* name)
+{
+  if (w->compression == RWS_FAST)
+    return false;
+  const char* value = getenv(name);
+  if (w->compression == RWS_COMPACT)
+    return value == NULL || strcmp(value, "0") != 0;
+  return value != NULL && strcmp(value, "1") == 0;
+}
+
 void rws_writer_start_blocks(rws_writer* w)
 {
-  const char* palette = getenv("RWS_PALETTE");
-  w->try_palette = palette != NULL && strcmp(palette, "1") == 0;
-  const char* xor64 = getenv("RWS_XOR64");
-  w->try_xor64 = xor64 != NULL && strcmp(xor64, "1") == 0;
-  const char* delta = getenv("RWS_DELTA");
-  w->try_delta = delta != NULL && strcmp(delta, "1") == 0;
-  const char* predict = getenv("RWS_PREDICT");
-  w->try_predict = predict != NULL && strcmp(predict, "1") == 0;
-  const char* group = getenv("RWS_GROUP");
-  w->try_group = group != NULL && strcmp(group, "1") == 0;
-  const char* linear = getenv("RWS_LINEAR");
-  w->try_linear = linear != NULL && strcmp(linear, "1") == 0;
-  const char* radix = getenv("RWS_RADIX");
-  w->try_radix = radix != NULL && strcmp(radix, "1") == 0;
-  const char* aligned = getenv("RWS_ALIGN");
-  w->try_aligned = aligned != NULL && strcmp(aligned, "1") == 0;
-  const char* chunks = getenv("RWS_LARGE_DICTIONARIES");
-  w->try_chunks = chunks != NULL && strcmp(chunks, "1") == 0;
-  const char* patches = getenv("RWS_PATCHES");
-  w->try_patches = patches != NULL && strcmp(patches, "1") == 0;
-  const char* text = getenv("RWS_TEXT_ZSTD");
-  w->text_zstd = text != NULL && strcmp(text, "1") == 0;
-  const char* option = getenv("RWS_DEDUP_PAYLOADS");
-  w->payloads.enabled = option != NULL && strcmp(option, "1") == 0;
+  w->try_palette = try_method(w, "RWS_PALETTE");
+  w->try_xor64 = try_method(w, "RWS_XOR64");
+  w->try_delta = try_method(w, "RWS_DELTA");
+  w->try_predict = try_method(w, "RWS_PREDICT");
+  w->try_group = try_method(w, "RWS_GROUP");
+  w->try_linear = try_method(w, "RWS_LINEAR");
+  w->try_radix = try_method(w, "RWS_RADIX");
+  w->try_aligned = try_method(w, "RWS_ALIGN");
+  w->try_chunks = try_method(w, "RWS_LARGE_DICTIONARIES");
+  w->try_patches = try_method(w, "RWS_PATCHES");
+  w->text_zstd = try_method(w, "RWS_TEXT_ZSTD");
+  w->payloads.enabled = try_method(w, "RWS_DEDUP_PAYLOADS");
   /* see write_block() for what goes where */
   w->work = malloc(RWS_BLOCK_SIZE + 3 * BLOCK_HEADER_MAX + 2 * rws_zstd_bound(RWS_BLOCK_SIZE));
   w->codes = malloc(RWS_BLOCK_SIZE);

@@ -1,8 +1,8 @@
-# Experiments for smaller workspace files
+# Byte alignment and numeric prediction
 
-Use `compress = TRUE` or `compress = "compact"` and set either or both switches before
-writing. Both experiments take extra time to save. Neither changes the
-default settings or requires an option at read time.
+Compact mode tries both methods by default. Set either switch to `0`
+to disable that method in compact mode. To try them in balanced mode,
+set their switches to `1` before writing. Reading needs no switches.
 
 ```r
 Sys.setenv(RWS_ALIGN = "1", RWS_PREDICT = "1")

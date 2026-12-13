@@ -153,8 +153,9 @@ SEXP rws_read(const char* path);
 /* Serialize a single object to a raw vector. */
 SEXP rws_serialize(SEXP object, const rws_options* options);
 
-/* As above, with compression and a size-focused search on each block.
-   The options structure and the meaning of its compress field are unchanged. */
+/* As above, with compact compression. Try all optional encodings by
+   default, including those that use extra memory for earlier columns and
+   payloads. Older readers may not support the selected encodings. */
 void rws_save_compact(SEXP env, const char* path);
 void rws_write_compact(SEXP object, const char* path);
 SEXP rws_serialize_compact(SEXP object);

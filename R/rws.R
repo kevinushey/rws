@@ -61,41 +61,32 @@
 #' A failed save leaves any existing file at `file` untouched.
 #'
 #' @section Compression:
-#' With `compress = TRUE` the output is compressed with Zstandard. Numeric
-#' vectors are first packed into as few bits for each element as their range
-#' of values needs, or have their bytes rearranged so that Zstandard finds more
-#' to remove, whichever comes out smaller. A long vector is not tried both
-#' ways all the way through: where one way has come out smaller, what follows
-#' is written that way while it looks to be more of the same, which saves much
-#' of the time and now and then costs a little space. How much smaller the
-#' output gets depends entirely on the data: logical vectors, factors, small
-#' integers, dates and numbers rounded to a few decimal places shrink several
-#' times over, and doubles with no pattern to them by a tenth or so. Whatever
-#' is done to a vector, it is read back bit for bit. Writing and reading both
-#' take longer than without compression, where vectors move between memory
-#' and the file untouched.
+#' All modes are lossless. Choose how much work to spend reducing the
+#' size of a file or raw vector.
 #'
-#' For a long character vector with repeated labels, rws can write a
-#' dictionary of labels followed by an integer for each element. Older
-#' versions of rws cannot read files that use these dictionaries. Leave
-#' compression off when writing files for those versions.
+#' * `"none"` (`FALSE`, the default) writes uncompressed data.
+#' * `"fast"` uses Zstandard, numeric packing and byte shuffling. It
+#'   reuses successful choices on similar blocks and skips extra passes
+#'   to handle outliers or split blocks.
+#' * `"balanced"` (`TRUE`) also checks whether setting aside outliers or
+#'   splitting a block into smaller ranges can save space.
+#' * `"compact"` compares encodings on each numeric block and tries
+#'   additional methods, including prediction across columns, larger
+#'   string dictionaries and reuse of repeated data. It can take much
+#'   longer to write and use more memory when writing and reading.
 #'
-#' With `compress = "compact"` the writer compares shuffled, plain and
-#' packable representations by size including headers on each numeric block.
-#' This can be slower and uses the same file format and Zstandard level.
+#' Savings depend on the data. The modes use Zstandard level 1.
+#' For text and metadata, `"compact"` also tries level 6 and keeps it
+#' only if it saves space.
 #'
-#' There is no level of compression to choose. After what is done to numeric
-#' vectors, a higher level of Zstandard was found to take several times as
-#' long and to leave them no smaller. Only text and code got smaller, by a
-#' tenth to a fifth at a level that took up to four times as long to write.
-#'
-#' Compressed input is recognized when it is read, so `rws_load()`,
-#' `rws_read()` and `rws_unserialize()` take no such argument.
+#' Readers detect compression automatically. Files that use newer
+#' encodings, including string dictionaries, require a reader that
+#' supports them. Use `"none"` to share files with older versions of rws.
 #'
 #' @param file The path of the file to write or read.
 #' @param envir The environment to save, or to load into.
-#' @param compress Use `TRUE` for fast compression, `"compact"` to
-#'   spend more time comparing encodings, or `FALSE` for no compression.
+#' @param compress One of `"none"` (`FALSE`), `"fast"`, `"balanced"` (`TRUE`)
+#'   or `"compact"`. See Compression for the trade-offs.
 #'
 #' @return `rws_save()` returns `NULL`, invisibly. `rws_load()` returns the
 #'   names of the bindings it created, invisibly.
