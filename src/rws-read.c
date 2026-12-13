@@ -352,25 +352,26 @@ static SEXP read_string(rws_reader* r)
 /* ---- attributes ---- */
 
 /*
- * The attributes that Rf_setAttrib() sets by rules of their own, other than
- * 'class': names become strings, dimensions have to be those of the
- * elements, and row names that count from one are replaced by their
- * number. See rws_has_elements() for what the rules are applied to.
+ * R checks dimensions, dimnames and time spans against the elements of
+ * a vector, even one that extends a basic type. The other names that
+ * Rf_setAttrib() treats specially can be slots of such a class, with
+ * their own types and lengths.
  */
-static bool has_rules(SEXP name)
+static bool use_slot_assignment(SEXP x, SEXP name)
 {
-  /* the one of them that R's headers have no variable for; a symbol is
-     never collected, so it is looked up once */
+  if (name == R_DimSymbol || name == R_DimNamesSymbol || name == R_TspSymbol)
+    return !rws_has_elements(x);
+
+  /* R's headers have no variable for this symbol. A symbol is never
+     collected, so it is looked up once. */
   static SEXP comment_symbol = NULL;
   if (comment_symbol == NULL)
     comment_symbol = Rf_install("comment");
 
-  return name == R_NamesSymbol
-    || name == R_DimSymbol
-    || name == R_DimNamesSymbol
-    || name == R_TspSymbol
-    || name == comment_symbol
-    || name == R_RowNamesSymbol;
+  if (name == R_NamesSymbol || name == comment_symbol || name == R_RowNamesSymbol)
+    return !rws_has_elements(x) || Rf_isS4(x);
+
+  return false;
 }
 
 /* What R_compute_identical() takes to compare everything, bit for bit. */
@@ -381,12 +382,8 @@ static void set_attribute(SEXP x, SEXP name, SEXP value)
   /* R_do_slot_assign() stores the value under the name and does nothing
      else to either, for any name but '.Data'; it stores a stand-in for
      NULL. 'class' is left to its rule for every object, which is how one
-     comes to be marked as having a class.
-
-     Even a class extending a vector can have a 'names' slot of its own.
-     Its type and length are determined by the class. */
-  bool s4_names = name == R_NamesSymbol && Rf_isS4(x);
-  if (value != R_NilValue && (s4_names || (!rws_has_elements(x) && has_rules(name)))) {
+     comes to be marked as having a class. */
+  if (value != R_NilValue && use_slot_assignment(x, name)) {
     R_do_slot_assign(x, name, value);
     return;
   }
