@@ -497,6 +497,21 @@ test_that("xml2 references inside an entity's markup remain linked", {
   }
 })
 
+test_that("unused declarations do not detach remaining xml2 references", {
+  skip_if_not_installed("xml2")
+
+  doc <- xml2::read_xml(paste0(
+    '<!DOCTYPE r [<!ENTITY word "hello"><!ENTITY label "&word;!">]>',
+    '<r><drop>&label;</drop>&word;</r>'
+  ))
+  xml2::xml_remove(xml2::xml_child(doc))
+  for (reverse in c(FALSE, TRUE)) {
+    x <- list(doc, xml2::xml_contents(doc)[[1]])
+    out <- if (reverse) rev(roundtrip(rev(x))) else roundtrip(x)
+    expect_identical(out[[2]], xml2::xml_contents(out[[1]])[[1]])
+  }
+})
+
 test_that("xml2 elements keep internal entities declared by their document", {
   skip_if_not_installed("xml2")
 

@@ -27,7 +27,7 @@ xml_declarations <- function(x) {
 
 # Only carry the internal entities used by this node. Replaying the
 # whole DTD can change edited attributes through its type declarations.
-xml_entities <- function(x) {
+xml_entities <- function(x, nodes = FALSE) {
   entities <- xml_declarations(x)
   if (!length(entities))
     return(NULL)
@@ -45,7 +45,7 @@ xml_entities <- function(x) {
     used[add] <- TRUE
     needed <- unlist(lapply(entities[add], xml_entity_refs), use.names = FALSE)
   }
-  declarations[used]
+  if (nodes) entities[used] else declarations[used]
 }
 
 # xml2 serializes an element as the root of a new document. Other node
@@ -141,7 +141,9 @@ unwrap_xml <- function(x) {
 # prefixes and of text nodes that can coalesce when XML is parsed.
 xml_nodes <- function(doc, type) {
   if (type == "entity_ref") {
-    roots <- c(list(doc), xml_declarations(doc))
+    # Removing the last use of an entity can leave its parsed children
+    # in the DTD until reload. Index only declarations still in use.
+    roots <- c(list(doc), xml_entities(doc, nodes = TRUE))
     return(unlist(lapply(roots, xml_reference_nodes), recursive = FALSE))
   }
 
