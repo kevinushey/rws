@@ -210,21 +210,69 @@ static bool periodic_strings(const SEXP* strings, R_xlen_t n)
 }
 
 /*
+ * First occurrences have the same cost in either representation. Compare
+ * the remaining references, in their actual widths and order, against
+ * packed indices for every row. This is an estimate: moving the first
+ * occurrences can change what else Zstandard finds in the same frame.
+ * Reserve 32 bytes for the dictionary count and extra block headers.
+ *
+ * Only columns shorter than 16 * RWS_DICTIONARY_MAX reach this point.
+ * The block buffers are idle. Predict new ids in first-use order without
+ * inserting anything into the writer's global table.
+ */
+static bool dictionary_saves(rws_writer* w, const SEXP* strings, R_xlen_t n, SEXP labels)
+{
+  size_t count = w->dictionary.count;
+  unsigned bits = 0;
+  while (((size_t) 1 << bits) < count)
+    bits++;
+  size_t cost = 32 + rws_packed_size((size_t) n, bits);
+
+  uint32_t next = w->n_strings;
+  for (size_t j = 0; j < count; j++) {
+    SEXP label = STRING_ELT(labels, j);
+    if (label != NA_STRING && !rws_table_get(&w->table, label, &w->codes[j]))
+      w->codes[j] = next++;
+  }
+
+  size_t seen = 0;
+  uint8_t* end = w->work;
+  for (R_xlen_t i = 0; i < n; i++) {
+    SEXP s = strings[i];
+    uint32_t id = w->dictionary.ids[rws_table_find(&w->dictionary, s)];
+    if (id == seen) {
+      seen++;
+      continue;
+    }
+    if ((size_t) (end - w->work) > RWS_BLOCK_SIZE - RWS_VARINT_MAX)
+      break;
+    uint64_t ref = s == NA_STRING ? 0 : ((uint64_t) w->codes[id] << 1) | 1;
+    end = rws_encode_varint(end, ref);
+  }
+
+  size_t bytes = (size_t) (end - w->work);
+  if (bytes <= cost)
+    return false;
+  size_t size = rws_zstd_compress(w->encoder, w->work, bytes, w->work + RWS_BLOCK_SIZE, bytes);
+  return size == 0 || size > cost;
+}
+
+/*
  * A column of labels can be the first few strings of the stream, or
  * come after millions of others. Give it indices of its own so they
  * take as few bits as the labels need in either case.
  *
  * Find the labels in order of first use before writing anything. If
  * there are too many, the ordinary writer starts with its table and
- * buffer untouched. NA is a label like any other. Ask for at least
- * sixteen uses per entry on average to amortize writing the dictionary.
+ * buffer untouched. NA is a label like any other. Keep the fast path for
+ * large columns averaging at least sixteen uses per entry.
  */
 static bool write_dictionary(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_t tag)
 {
-  if (n < 4096 || periodic_strings(strings, n))
+  if (n < 1024 || periodic_strings(strings, n))
     return false;
 
-  size_t limit = (size_t) n / 16;
+  size_t limit = (size_t) n / 2;
   if (limit > RWS_DICTIONARY_MAX)
     limit = RWS_DICTIONARY_MAX;
 
@@ -251,6 +299,8 @@ static bool write_dictionary(rws_writer* w, const SEXP* strings, R_xlen_t n, uin
   }
 
   bool use = table->count > 1 && table->count <= limit;
+  if (use && (n < 4096 || table->count > (size_t) n / 16))
+    use = dictionary_saves(w, strings, n, labels);
   if (use) {
     w->flags |= RWS_HEADER_DICTIONARIES;
     rws_put_u8(w, (tag & ~RWS_KIND_MASK) | RWS_STR_DICT);
