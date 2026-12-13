@@ -121,6 +121,14 @@ static void write_string(rws_writer* w, SEXP string)
 
 /* ---- attributes ---- */
 
+/* R writes the bit even when the spare capacity is gone, for instance
+   after a round trip through R's own serialization. */
+static bool keep_growable_bit(SEXP x)
+{
+  return rws_serializes_growable() && rws_vector_type(TYPEOF(x)) &&
+    (rws_r.levels(x) & RWS_LEVELS_GROWABLE);
+}
+
 typedef struct attribute_writer {
   rws_writer* w;
   bool has_dim;  /* or needs none: see write_attributes() */
@@ -169,7 +177,7 @@ static void write_attributes(rws_writer* w, SEXP x)
     write_item(w, state.dimnames, false);
   }
 
-  rws_put_u8(w, RWS_NULL);
+  rws_put_u8(w, keep_growable_bit(x) ? RWS_NULL_GROWABLE : RWS_NULL);
 }
 
 /* ---- vectors ---- */
@@ -1915,7 +1923,7 @@ static bool write_item(rws_writer* w, SEXP x, bool force_shared)
 
   if (shared)
     tag |= RWS_FLAG_SHARED;
-  if (rws_has_attributes(x))
+  if (rws_has_attributes(x) || keep_growable_bit(x))
     tag |= RWS_FLAG_ATTR;
   if (Rf_isS4(x))
     tag |= RWS_FLAG_S4;

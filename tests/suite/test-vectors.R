@@ -19,6 +19,59 @@ test_that("empty vectors round-trip", {
   expect_roundtrip(expression())
 })
 
+test_that("extending a vector keeps the flags that R serializes", {
+  # With R's default growth factor the first spare element is at length
+  # 20. R versions before 4.6 write the growable bit even on a vector
+  # that has already made a round trip and has no spare elements left.
+  types <- c("integer", "logical", "double", "complex", "character", "raw", "list", "expression")
+  for (type in types) {
+    for (n in 19:21) {
+      x <- vector(type, n - 1L)
+      x[n] <- x[1L]
+
+      # On R 4.6 and later the reader would discard an unwanted marker,
+      # so check the writer's bytes against a vector that never grew.
+      if (getRversion() >= "4.6.0")
+        expect_identical(rws_serialize(x), rws_serialize(vector(type, n)))
+
+      reference <- unserialize(serialize(x, NULL))
+      for (mode in c("none", "fast", "balanced", "compact")) {
+        out <- rws_unserialize(rws_serialize(x, compress = mode))
+        expect_identical(out, x)
+        expect_serialized_alike(out, reference)
+      }
+    }
+  }
+
+  # An extended list can have attributes and share them with an element.
+  x <- vector("list", 19L)
+  attr(x, "note") <- list(NULL, letters)
+  x[20L] <- list(attr(x, "note"))
+  out <- roundtrip(x)
+  expect_identical(out, x)
+  expect_serialized_alike(out, x)
+  expect_true(same_object(out[[20L]], attr(out, "note")))
+})
+
+test_that("the growable bit on an attribute terminator is specific to vectors", {
+  # Read an older R's marker even on versions that no longer write it.
+  marked <- function(x) {
+    bytes <- rws_serialize(x)
+    expect_identical(tail(bytes, 2L), as.raw(c(0x00, 0x1f)))
+    bytes[length(bytes) - 1L] <- as.raw(0x20)
+    bytes
+  }
+
+  x <- structure(integer(20L), note = 1L)
+  out <- rws_unserialize(marked(x))
+  expect_identical(out, x)
+  end <- if (getRversion() < "4.6.0") 0x20 else 0x00
+  expect_identical(tail(rws_serialize(out), 2L), as.raw(c(end, 0x1f)))
+
+  env <- structure(new.env(parent = emptyenv()), note = 1L)
+  expect_error(rws_unserialize(marked(env)), "growable flag on a non-vector")
+})
+
 test_that("vectors larger than the I/O buffer round-trip", {
   x <- runif(1e5)
   expect_roundtrip(x)
