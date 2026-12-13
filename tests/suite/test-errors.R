@@ -208,9 +208,22 @@ test_that("attributes that do not fit the elements of a vector are rejected", {
   expect_error(rws_unserialize(patched(v, charToRaw("COMMENT"), charToRaw("comment"))), "comment")
   expect_error(rws_unserialize(patched(v, charToRaw("ROW.NAMES"), charToRaw("row.names"))), "row names")
 
-  # A span that fits all four elements but not the two rows.
+  # A span can outlive a change in the row count. It must still have
+  # three numbers, and a zero or negative frequency is invalid.
   x <- ts(matrix(1:4, 2L), start = 2000) + 1
-  bytes <- patched(x, writeBin(tsp(x), raw()), writeBin(c(2000, 2003, 1), raw()))
+  for (frequency in c(0, -1)) {
+    bytes <- patched(x, writeBin(tsp(x), raw()), writeBin(c(2000, 2001, frequency), raw()))
+    expect_error(rws_unserialize(bytes), "time series")
+  }
+
+  for (span in list(c(1, 2), "a", c(1L, 2L, 0L), factor(1:3))) {
+    x <- structure(c(1, 2), TSP = span)
+    bytes <- patched(x, charToRaw("TSP"), charToRaw("tsp"))
+    expect_error(rws_unserialize(bytes), "time series")
+  }
+
+  x <- structure(numeric(), TSP = c(1, 2, 1))
+  bytes <- patched(x, charToRaw("TSP"), charToRaw("tsp"))
   expect_error(rws_unserialize(bytes), "time series")
 })
 

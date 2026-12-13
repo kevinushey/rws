@@ -351,6 +351,29 @@ static SEXP read_string(rws_reader* r)
 
 /* ---- attributes ---- */
 
+/* Setting the span again would compare the endpoints with the current
+   row count using this session's ts.eps. ts() can use its own tolerance,
+   and reshaping can leave the original span in place. Check the structure
+   and keep the span as written, including its sharing. */
+static void check_time_span(SEXP x, SEXP tsp)
+{
+  if (!Rf_isNumeric(tsp) || XLENGTH(tsp) != 3 || Rf_nrows(x) == 0)
+    rws_corrupt("invalid time series parameters");
+
+  /* As in R's tspgets(), reject nonpositive frequencies. R normally
+     stores doubles, but removing the S4 bit can leave integers or
+     logicals. Their missing value stands for NA_REAL. */
+  if (TYPEOF(tsp) == REALSXP) {
+    const double* span = DATAPTR_RO(tsp);
+    if (span[2] <= 0)
+      rws_corrupt("invalid time series frequency");
+  } else {
+    const int* span = DATAPTR_RO(tsp);
+    if (span[2] != NA_INTEGER && span[2] <= 0)
+      rws_corrupt("invalid time series frequency");
+  }
+}
+
 /*
  * Let R check dimensions and dimnames against the elements, even on
  * S4 objects. A class extending a vector can have slots called 'names',
@@ -419,12 +442,9 @@ static void set_attribute(SEXP x, SEXP name, SEXP value)
   if (name == R_RowNamesSymbol && TYPEOF(value) == INTSXP)
     R_do_slot_assign(x, name, value);
 
-  /* Two of the rules store a copy of a value that has another reference,
-     which a value with an id has from the reader. The copy is what R
-     checked, and sometimes converted. Where it is the same as what was
-     read, that goes in its place, and stays shared with whatever else
-     refers to it. */
-  if (name == R_DimNamesSymbol || name == R_TspSymbol) {
+  /* R copies a shared dimnames list and may convert the labels. Where
+     the checked list is unchanged, keep sharing the original. */
+  if (name == R_DimNamesSymbol) {
     SEXP stored = Rf_getAttrib(x, name);
     if (stored != value && R_compute_identical(stored, value, RWS_IDENTICAL_STRICT))
       R_do_slot_assign(x, name, value);
@@ -453,7 +473,7 @@ static void read_attributes(rws_reader* r, SEXP x)
 
     SEXP value = PROTECT(read_item(r));
     /* Arithmetic on a multivariate time series can put 'tsp' before
-       'dim'. Keep its place in the attribute list, but let R check the
+       'dim'. Keep its place in the list, but let the reader check the
        time span only once it knows how many rows there are. */
     if (name == R_TspSymbol && value != R_NilValue && !use_slot_assignment(x, name)) {
       R_do_slot_assign(x, name, value);
@@ -466,7 +486,10 @@ static void read_attributes(rws_reader* r, SEXP x)
 
   if (check_tsp) {
     SEXP tsp = PROTECT(Rf_getAttrib(x, R_TspSymbol));
-    set_attribute(x, R_TspSymbol, tsp);
+    if (Rf_isS4(x))
+      set_attribute(x, R_TspSymbol, tsp);
+    else
+      check_time_span(x, tsp);
     UNPROTECT(1);
   }
 }
