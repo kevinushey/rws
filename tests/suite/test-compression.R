@@ -1613,3 +1613,28 @@ test_that("strings that repeat fill a block as far as any strings do", {
   expect_identical(blocks$size[1:3], 2^18 - c(8, 9, 8))
   expect_compressed_roundtrip(x)
 })
+
+test_that("XOR prediction resets at every block and preserves special values", {
+  set.seed(99)
+  old <- Sys.getenv("RWS_XOR64", unset = NA_character_)
+  on.exit(if (is.na(old)) Sys.unsetenv("RWS_XOR64") else Sys.setenv(RWS_XOR64 = old))
+  Sys.setenv(RWS_XOR64 = "1")
+  compare <- function(x) {
+    Sys.unsetenv("RWS_XOR64")
+    before <- rws_serialize(x, TRUE)
+    Sys.setenv(RWS_XOR64 = "1")
+    expect_true(identical(rws_unserialize(before), x, num.eq = FALSE, single.NA = FALSE))
+    after <- rws_serialize(x, TRUE)
+    expect_lt(length(after), length(before))
+    expect_true(identical(rws_unserialize(after), x, num.eq = FALSE, single.NA = FALSE))
+    expect_serialized_as_written(x, TRUE)
+    after[10:13] <- before[10:13]
+    expect_error(rws_unserialize(after), "unknown block filter")
+  }
+  series <- 1 + cumsum(sample(1:8, 65540, TRUE)) * 2^-40
+  series[c(1, 1000, 5000, 32768, 32769, 50000)] <- c(-0, NA_real_, NaN, Inf, -Inf, -NaN)
+  compare(series)
+  expect_compressed_roundtrip(sample(series))
+  expect_compressed_roundtrip(c(runif(32768), series, rep(pi, 32768)))
+  expect_compressed_roundtrip(random_doubles(65536))
+})

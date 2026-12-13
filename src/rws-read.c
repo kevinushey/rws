@@ -1558,7 +1558,8 @@ uint8_t rws_read_header(rws_reader* r)
 
   uint32_t version;
   memcpy(&version, header + RWS_MAGIC_SIZE + 1, sizeof(version));
-  if (version != RWS_FORMAT_VERSION) {
+  r->xor64 = (version & RWS_VERSION_XOR64) != 0;
+  if ((version & ~RWS_VERSION_XOR64) != RWS_FORMAT_VERSION) {
     Rf_error(
       "rws: input has format version %u, but this version of rws reads version %u",
       (unsigned) version,
@@ -1567,6 +1568,8 @@ uint8_t rws_read_header(rws_reader* r)
   }
 
   uint8_t flags = header[RWS_MAGIC_SIZE + 5];
+  if (r->xor64 && !(flags & RWS_HEADER_BLOCKS))
+    rws_corrupt("xor64 requires compression");
   if (flags & ~(RWS_HEADER_BLOCKS | RWS_HEADER_ENCODING | RWS_HEADER_DICTIONARIES | RWS_HEADER_CUSTOM))
     Rf_error("rws: input uses features that this version of rws does not know");
 

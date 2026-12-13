@@ -1486,3 +1486,33 @@ void rws_unpack(
   else
     doubles_from_codes(codes, count, packing, dest);
 }
+
+/* The predictor resets to zero at every block. Its first residual is
+   the original pattern. No floating-point operation is involved. */
+size_t rws_encode_xor64(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest)
+{
+  uint8_t* residuals = (uint8_t*) w->codes;
+  uint8_t* planes = (uint8_t*) w->wholes;
+  uint64_t previous = 0;
+  for (size_t i = 0; i < n; i += width) {
+    uint64_t value;
+    memcpy(&value, data + i, sizeof(value));
+    uint64_t delta = value ^ previous;
+    memcpy(residuals + i, &delta, sizeof(delta));
+    previous = value;
+  }
+  rws_shuffle(residuals, planes, n, width);
+  return rws_zstd_compress(w->encoder, planes, n, dest, rws_zstd_bound(n));
+}
+
+void rws_decode_xor64(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest)
+{
+  rws_unshuffle(r->work, dest, bytes, width);
+  uint64_t previous = 0;
+  for (size_t i = 0; i < n; i += width) {
+    uint64_t delta;
+    memcpy(&delta, dest + i, sizeof(delta));
+    previous ^= delta;
+    memcpy(dest + i, &previous, sizeof(previous));
+  }
+}
