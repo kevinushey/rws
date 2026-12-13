@@ -208,13 +208,15 @@ test_that("prediction blocks require valid keys, strides and residuals", {
   header <- file_header(rws_serialize(1L, TRUE))
   header[10:13] <- writeBin(4097L, raw())
   block <- function(method = 0, keys = c(0, 0, 0), parameter = 1L,
-                    special = raw(8), frame = zstd_frame(raw(64)), columns = integer()) {
-    # Precede the predicted vector with ordinary integer payloads in a list.
+                    special = raw(8), frame = zstd_frame(raw(64)), columns = list()) {
+    # Precede the predicted vector with literal key columns in a list.
     items <- raw()
     if (length(columns)) {
       items <- as.raw(c(0x91, length(columns) + 1L))
-      for (n in columns)
-        items <- c(items, as.raw(0x0c), varints(n), raw(4 * n))
+      for (x in columns) {
+        tag <- if (is.integer(x)) 0x0c else 0x0d
+        items <- c(items, as.raw(tag), varints(length(x)), writeBin(x, raw()))
+      }
     }
     items <- c(items, as.raw(c(0x8c, 16)))
     prefix <- c(varints(length(items)), as.raw(0), items)
@@ -222,6 +224,23 @@ test_that("prediction blocks require valid keys, strides and residuals", {
     c(header, prefix, as.raw(c(64, 0xc0, length(payload))), payload, as.raw(c(1, 0, 31)))
   }
   expect_identical(rws_unserialize(block()), integer(16))
+  # Pin the on-disk key hashes independently of the writer. The first
+  # column hashes to 58882, 22985, 51258 and 41550. Subtract the second
+  # key and add the zigzag-decoded residuals (+1, -1, +2, -2).
+  a <- rep(c(0.5, -1.25, 0.1, -2.75), 256)
+  b <- rep(30000L, 1024)
+  frame <- zstd_frame(c(as.raw(rep(c(2, 1, 4, 3), 4)), raw(48)))
+  bytes <- block(2, c(2, 1, 0), 0L, frame = frame, columns = list(a, b))
+  expected <- rep(c(28883L, -7016L, 21260L, 11548L), 4)
+  expect_identical(rws_unserialize(bytes), list(a, b, expected))
+
+  # The tuples (0, 0, 0) and (1, 2, 16000) collide in slot zero.
+  # A single nonzero residual therefore carries through both tuples.
+  keys <- lapply(c(1L, 2L, 16000L), function(x) rep(c(0L, x), 512))
+  frame <- zstd_frame(c(as.raw(1), raw(63)))
+  bytes <- block(3, c(3, 2, 1), 0L, frame = frame, columns = keys)
+  expect_identical(rws_unserialize(bytes), c(keys, list(rep(1L, 16))))
+
   expect_error(rws_unserialize(block(4)), "unknown prediction method")
   expect_error(rws_unserialize(block(1, parameter = 0L)), "prediction stride")
   expect_error(rws_unserialize(block(1, parameter = -1L)), "prediction stride")
@@ -231,11 +250,11 @@ test_that("prediction blocks require valid keys, strides and residuals", {
   expect_error(rws_unserialize(block(3, c(21, 0, 0))), "prediction key")
   expect_error(rws_unserialize(block(3, c(1, 0, 0))), "unavailable prediction key")
   expect_error(rws_unserialize(block(3, c(1, 0, 0), 524287L)), "prediction offset")
-  boundary <- block(3, c(1, 0, 0), 1008L, columns = 1024L)
+  boundary <- block(3, c(1, 0, 0), 1008L, columns = list(integer(1024)))
   expect_identical(rws_unserialize(boundary), list(integer(1024), integer(16)))
-  overrun <- block(3, c(1, 0, 0), 1009L, columns = 1024L)
+  overrun <- block(3, c(1, 0, 0), 1009L, columns = list(integer(1024)))
   expect_error(rws_unserialize(overrun), "unavailable prediction key")
-  unequal <- block(3, c(2, 1, 0), 0L, columns = c(1024L, 1025L))
+  unequal <- block(3, c(2, 1, 0), 0L, columns = list(integer(1024), integer(1025)))
   expect_error(rws_unserialize(unequal), "unavailable prediction key")
   expect_error(rws_unserialize(block(special = rep(as.raw(1), 8))), "prediction special")
   expect_error(rws_unserialize(block(frame = raw())), "short prediction header")
