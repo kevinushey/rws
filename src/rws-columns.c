@@ -249,12 +249,13 @@ static unsigned group_cost(const int32_t* y, const uint32_t* order, size_t n)
 /* Center the sample before taking products. Subtracting the squares
    of large totals can erase all variation in a key with a large offset.
    Only coefficients that can be stored and used compete on correlation. */
-static double fit_linear(const int32_t* x, const int32_t* y, size_t n, int32_t* slope)
+static double fit_linear(const int32_t* x, const int32_t* y, size_t n, bool integer_key, int32_t* slope)
 {
   double mx = 0, my = 0;
   size_t used = 0;
   for (size_t i = 0; i < n; i++) {
-    if (x[i] == INT32_MIN || y[i] == INT32_MIN)
+    /* The double key -2097152 scales to the same bits as integer NA. */
+    if ((integer_key && x[i] == INT32_MIN) || y[i] == INT32_MIN)
       continue;
     mx += x[i];
     my += y[i];
@@ -267,7 +268,7 @@ static double fit_linear(const int32_t* x, const int32_t* y, size_t n, int32_t* 
 
   double xx = 0, xy = 0, yy = 0;
   for (size_t i = 0; i < n; i++) {
-    if (x[i] == INT32_MIN || y[i] == INT32_MIN)
+    if ((integer_key && x[i] == INT32_MIN) || y[i] == INT32_MIN)
       continue;
     double u = x[i] - mx;
     double v = y[i] - my;
@@ -320,7 +321,8 @@ static choices choose(rws_writer* w, uint8_t* ids, unsigned matches, size_t coun
     R_CheckUserInterrupt();
     if (numeric && w->try_linear) {
       int32_t slope = 0;
-      double score = fit_linear(x[a], y, n, &slope);
+      bool integer_key = w->columns->keys[ids[a] - 1].integer;
+      double score = fit_linear(x[a], y, n, integer_key, &slope);
       /* Keep ties newest first. A reserved code outside the sample
          can disqualify an otherwise good predictor. */
       if (score > 0.1) {

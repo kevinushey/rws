@@ -123,6 +123,17 @@ test_that("linear selection handles large offsets and ignores slopes that round 
     at <- column_headers(bytes)
     expect_identical(readBin(bytes[at + 8:11], integer(), 1L), 4L * 65536L)
 
+    # The same key bits mean -2097152 for doubles and NA for integers.
+    # Only the double key has two usable values.
+    target <- -2097152L * b
+    bytes <- check_column(list(as.double(target), target), "RWS_LINEAR", "linear")
+    expect_identical(readBin(bytes[column_headers(bytes) + 8:11], integer(), 1L), 64L)
+    x <- list(c(0L, NA_integer_)[b + 1L], target)
+    before <- rws_serialize(x, TRUE)
+    Sys.setenv(RWS_LINEAR = 1)
+    expect_true(identical(rws_serialize(x, TRUE), before))
+    Sys.unsetenv("RWS_LINEAR")
+
     # Both keys are perfectly correlated. Only the older one has a
     # nonzero coefficient at the precision of the header.
     y <- sample.int(4096L, 65536, TRUE)
