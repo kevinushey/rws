@@ -381,8 +381,12 @@ static void set_attribute(SEXP x, SEXP name, SEXP value)
   /* R_do_slot_assign() stores the value under the name and does nothing
      else to either, for any name but '.Data'; it stores a stand-in for
      NULL. 'class' is left to its rule for every object, which is how one
-     comes to be marked as having a class. */
-  if (!rws_has_elements(x) && has_rules(name) && value != R_NilValue) {
+     comes to be marked as having a class.
+
+     Even a class extending a vector can have a 'names' slot of its own.
+     Its type and length are determined by the class. */
+  bool s4_names = name == R_NamesSymbol && Rf_isS4(x);
+  if (value != R_NilValue && (s4_names || (!rws_has_elements(x) && has_rules(name)))) {
     R_do_slot_assign(x, name, value);
     return;
   }
