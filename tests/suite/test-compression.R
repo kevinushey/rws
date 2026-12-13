@@ -1638,4 +1638,10 @@ test_that("diagnostics account for exactly the compressed stream", {
   expect_gt(diagnose(rep(letters, 1000))[["dict_periodic"]], 0)
   expect_gt(diagnose(sprintf("id-%05d", 1:6000))[["dict_limit"]], 0)
   expect_gt(diagnose(rep(c(-1e12, 1e12), 1000))[["pack_width"]], 0)
+  if (packs_decimals()) {
+    constant <- rep(0.5, 32768)
+    packed <- packings(constant)
+    expect_identical(packed$exponent, 1)
+    expect_identical(diagnose(constant)[["decimal_plans"]], as.numeric(sum(packed$exponent > 0)))
+  }
 })

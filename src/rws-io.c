@@ -981,8 +981,11 @@ static void write_block(
     /* the header says what the element is, and nothing follows it */
     encoding constant = { data, 0, RWS_CODEC_STORED, width == 4 ? RWS_FILTER_PACK4 : RWS_FILTER_PACK8 };
     size_t bytes = encode_block_header(header, n, &constant, &packing);
-    if (w->stats != NULL)
+    if (w->stats != NULL) {
       account_block(w, data, &constant, bytes);
+      if (packing.exponent != 0)
+        w->stats->values[RWS_STAT_decimal_plans]++;
+    }
     writer_write(w, header, bytes);
 
     /* a trial is no trial for this block, and is one block older for it */
