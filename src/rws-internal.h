@@ -50,6 +50,8 @@
  * PREDICT4 and PREDICT8 contain a prediction header and a Zstandard
  * frame of shuffled residuals. They may refer to earlier payloads by
  * position in a bounded history. See rws-predict.c for the layout.
+ * COLUMNS4 and COLUMNS8 carry a separate header and frame for grouping,
+ * linear residuals or mixed-radix values. See rws-columns.c.
  * A compressed block includes its stored size, smaller than the input
  * to the codec. The data of RWS_CODEC_ZSTD is one
  * Zstandard frame or several, one after another, which together decode to
@@ -125,6 +127,10 @@
 #define RWS_VERSION_PREDICT (1u << 12)
 #define RWS_FILTER_PREDICT4 12
 #define RWS_FILTER_PREDICT8 13
+
+#define RWS_VERSION_COLUMNS (1u << 13)
+#define RWS_FILTER_COLUMNS4 14
+#define RWS_FILTER_COLUMNS8 15
 
 /* The most entries in the dictionary of one character vector. */
 #define RWS_DICTIONARY_BITS 12
@@ -479,6 +485,7 @@ enum {
   RWS_STAT_delta_bytes,
   RWS_STAT_patches_bytes,
   RWS_STAT_predict_bytes,
+  RWS_STAT_column_bytes,
   RWS_STAT_stored_blocks,
   RWS_STAT_plain_blocks,
   RWS_STAT_shuffled_blocks,
@@ -489,6 +496,10 @@ enum {
   RWS_STAT_delta_blocks,
   RWS_STAT_patches_blocks,
   RWS_STAT_predict_blocks,
+  RWS_STAT_column_blocks,
+  RWS_STAT_grouped,
+  RWS_STAT_linear,
+  RWS_STAT_radix,
   RWS_STAT_adjacent,
   RWS_STAT_stride,
   RWS_STAT_difference,
@@ -611,6 +622,10 @@ typedef struct rws_history {
 void rws_remember_keys(rws_history* history, const void* data, size_t rows, size_t start, size_t count, unsigned width);
 void rws_forget_keys(rws_history* history);
 
+typedef struct rws_columns rws_columns;
+void rws_cache_column(rws_columns** columns, const void* data, size_t rows, size_t start, size_t count, unsigned width);
+void rws_free_columns(rws_columns* columns);
+
 /* ---- writer ---- */
 
 /* Data that a writer to memory has left where it is. It belongs after the
@@ -649,6 +664,11 @@ typedef struct rws_writer {
   bool try_chunks;
   bool try_aligned;
   bool try_predict;
+  bool try_group;
+  bool try_linear;
+  bool try_radix;
+  rws_columns* columns;
+  size_t column_rows;
   rws_history history;
   size_t predict_rows; /* nonzero only inside an eligible vector's payload */
   size_t predict_start;
@@ -837,6 +857,7 @@ typedef struct rws_reader {
   bool chunks;       /* zero-size marker for a chunked dictionary */
   rws_payloads payloads;
   rws_history history;
+  rws_columns* columns;
   SEXP find_unwrap;  /* NULL unless the header allows RWS_CUSTOM */
   const uint8_t* raw_cur;
   const uint8_t* raw_end;
@@ -959,6 +980,17 @@ void rws_decode_delta(rws_reader* r, size_t bytes, size_t n, unsigned width, uin
 
 size_t rws_encode_patches(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest);
 void rws_decode_patches(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest);
+
+size_t rws_encode_columns(
+  rws_writer* w,
+  const uint8_t* data,
+  size_t n,
+  unsigned width,
+  uint8_t* dest,
+  uint8_t* scratch
+);
+void rws_decode_columns(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest);
+unsigned rws_column_stat(unsigned method);
 
 size_t rws_encode_prediction(
   rws_writer* w,

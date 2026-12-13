@@ -1,21 +1,5 @@
-# Switches only affect writing. Keep every trial local to its test.
-prediction_test <- function(code) {
-  switches <- c(
-    "RWS_ALIGN", "RWS_PREDICT", "RWS_DELTA", "RWS_PATCHES",
-    "RWS_PALETTE", "RWS_XOR64", "RWS_LARGE_DICTIONARIES", "RWS_DEDUP_PAYLOADS"
-  )
-  old <- Sys.getenv(switches, unset = NA_character_)
-  on.exit({
-    Sys.unsetenv(switches)
-    if (any(!is.na(old)))
-      do.call(Sys.setenv, as.list(old[!is.na(old)]))
-  })
-  Sys.unsetenv(switches)
-  force(code)
-}
-
 test_that("byte alignment can help Zstandard without changing the format", {
-  prediction_test({
+  compression_test({
     set.seed(531)
     x <- as.double(sample(c(0:59, rep(c(0, 15, 30, 45), 30)), 65536, TRUE))
     compare <- function(values, bits, method = NULL) {
@@ -78,7 +62,7 @@ check_prediction <- function(x, method) {
 }
 
 test_that("scaled and adjacent values retain signs, skips and block boundaries", {
-  prediction_test({
+  compression_test({
     set.seed(532)
     x <- cumsum(sample(0:2, 131103, TRUE))
     x[c(1, 200, 65536, 65537)] <- NA_integer_
@@ -104,7 +88,7 @@ test_that("scaled and adjacent values retain signs, skips and block boundaries",
 })
 
 test_that("tuple keys preserve exceptions, dictionary ids, sharing and attributes", {
-  prediction_test({
+  compression_test({
     set.seed(533)
     n <- 131075L
     a <- sample.int(5L, n, TRUE)
@@ -145,7 +129,7 @@ test_that("tuple keys preserve exceptions, dictionary ids, sharing and attribute
 })
 
 test_that("prediction competes with subdivision in both compression modes", {
-  prediction_test({
+  compression_test({
     set.seed(98)
     key <- sample.int(31L, 65536, TRUE)
     values <- key + rep(c(0L, 1000000L), each = 32768)
@@ -172,7 +156,7 @@ test_that("prediction competes with subdivision in both compression modes", {
 })
 
 test_that("leading constants leave key selection to the first varying block", {
-  prediction_test({
+  compression_test({
     set.seed(535)
     n <- 32768L
     key <- sample.int(32L, 2L * n, TRUE)
@@ -188,7 +172,7 @@ test_that("leading constants leave key selection to the first varying block", {
 })
 
 test_that("only the last twenty eligible literal payloads supply keys", {
-  prediction_test({
+  compression_test({
     set.seed(536)
     key <- sample.int(10L, 4096, TRUE)
     values <- runif(10)[key]
@@ -219,7 +203,7 @@ test_that("only the last twenty eligible literal payloads supply keys", {
 })
 
 test_that("prediction history stays synchronized on long tails", {
-  prediction_test({
+  compression_test({
     set.seed(534)
     key <- sample.int(10L, 524288L + 65537L, TRUE)
     values <- runif(10L)[key]

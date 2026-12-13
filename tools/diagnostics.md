@@ -34,3 +34,7 @@ With [prediction](prediction.md) enabled, `predict_blocks` and
 `predict_bytes` cover the four prediction methods together. The counters
 `adjacent`, `stride`, `difference` and `lookup` count winning blocks by
 method. Byte-aligned blocks use the existing repacked counters.
+
+The [column experiments](columns.md) report `column_blocks` and
+`column_bytes` in total. The counts `grouped`, `linear` and `radix`
+identify which methods won. They include dictionary index blocks.

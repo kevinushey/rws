@@ -14,6 +14,7 @@ endif()
 add_library(
   rws
   src/rws-api.c
+  src/rws-columns.c
   src/rws-compat.c
   src/rws-filter.c
   src/rws-io.c

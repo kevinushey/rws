@@ -1,3 +1,20 @@
+# Each experiment is independent. Leave the calling environment intact.
+compression_test <- function(code) {
+  switches <- c(
+    "RWS_GROUP", "RWS_LINEAR", "RWS_RADIX", "RWS_ALIGN", "RWS_PREDICT",
+    "RWS_DELTA", "RWS_PATCHES", "RWS_PALETTE", "RWS_XOR64",
+    "RWS_LARGE_DICTIONARIES", "RWS_DEDUP_PAYLOADS", "RWS_TEXT_ZSTD"
+  )
+  old <- Sys.getenv(switches, unset = NA_character_)
+  on.exit({
+    Sys.unsetenv(switches)
+    if (any(!is.na(old)))
+      do.call(Sys.setenv, as.list(old[!is.na(old)]))
+  })
+  Sys.unsetenv(switches)
+  force(code)
+}
+
 roundtrip <- function(x) {
   rws_unserialize(rws_serialize(x))
 }
@@ -452,7 +469,7 @@ varint_at <- function(bytes, at) {
 written_blocks <- function(bytes) {
   filters <- c(
     "none", "shuffle", "shuffle", "pack", "pack", "patches", "patches",
-    "palette", "palette", "delta", "delta", "xor64", "predict", "predict"
+    "palette", "palette", "delta", "delta", "xor64", "predict", "predict", "column", "column"
   )
   widths <- c(1, 4, 8, 4, 8)
 
@@ -497,7 +514,7 @@ written_blocks <- function(bytes) {
         at <- at + 8L * as.integer(special)
     }
 
-    if (codec != 0L || filters[[filter]] %in% c("patches", "palette", "delta", "predict")) {
+    if (codec != 0L || filters[[filter]] %in% c("patches", "palette", "delta", "predict", "column")) {
       data <- varint_at(bytes, at)
       at <- data[[2]]
       data <- data[[1]]
@@ -507,6 +524,7 @@ written_blocks <- function(bytes) {
     blocks[[length(blocks) + 1L]] <- data.frame(
       size = size,
       filter = filters[[filter]],
+      method = method,
       compressed = codec != 0L,
       written = at - start,
       payload = at - data,
