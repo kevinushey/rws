@@ -311,10 +311,6 @@ static choices choose(rws_writer* w, uint8_t* ids, unsigned matches, size_t coun
       ids[used++] = ids[j];
   }
 
-  uint32_t* original = w->columns->order;
-  for (size_t i = 0; i < n; i++)
-    original[i] = (uint32_t) i;
-  unsigned baseline = group_cost(y, original, n);
   unsigned single = UINT32_MAX;
   unsigned pair = UINT32_MAX;
   for (unsigned a = 0; a < used; a++) {
@@ -342,6 +338,9 @@ static choices choose(rws_writer* w, uint8_t* ids, unsigned matches, size_t coun
     uint32_t* temp = w->columns->temp;
     for (size_t i = 0; i < n; i++)
       sorted[i] = (uint32_t) i;
+    /* Start with the original order. Only a cheaper single key wins. */
+    if (a == 0)
+      single = group_cost(y, sorted, n);
     sort_key(sorted, temp, x[a], n);
     unsigned cost = group_cost(y, sorted, n);
     if (cost < single) {
@@ -361,12 +360,9 @@ static choices choose(rws_writer* w, uint8_t* ids, unsigned matches, size_t coun
       }
     }
   }
-  /* Avoid full sorts on unrelated columns. Even a modest improvement
-     over the original order can be worth testing against the winner. */
-  if (pair >= single || pair >= baseline)
+  /* A pair must improve on both the original order and any single key. */
+  if (pair >= single)
     choice.first = choice.second = 0;
-  if (single >= baseline)
-    choice.single = 0;
   return choice;
 }
 
