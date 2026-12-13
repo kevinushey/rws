@@ -1638,3 +1638,16 @@ test_that("local changes can justify the headers of smaller blocks", {
   expect_identical(nrow(payload_blocks(noise)), 1L)
   expect_compressed_roundtrip(c(noise, prices, prices[1:12345], noise))
 })
+
+test_that("subdivision preserves borrowing of unchanged regions", {
+  set.seed(91)
+  x <- random_integers(65536L)
+  x[1:512] <- sample.int(2^27, 512L, TRUE)
+  expect_identical(nrow(payload_blocks(x)), 1L)
+  expect_identical(borrowed_size(x, TRUE), 2^18)
+  expect_compressed_roundtrip(x)
+  y <- c(as.numeric(sample.int(100000L, 16384L, TRUE)), random_doubles(16384L))
+  expect_identical(nrow(payload_blocks(y)), 0L)
+  expect_identical(borrowed_size(y, TRUE), 2^17)
+  expect_compressed_roundtrip(y)
+})

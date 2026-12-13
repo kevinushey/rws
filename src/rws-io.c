@@ -921,7 +921,7 @@ static size_t subdivision(rws_writer* w, const uint8_t* data, size_t n, unsigned
    child inherits a trial from a different part of the vector. */
 static bool write_smaller_blocks(rws_writer* w, const uint8_t* data, size_t n,
                                  unsigned width, size_t step, const encoding* best,
-                                 const uint8_t* header, size_t length)
+                                 const uint8_t* header, size_t length, bool stable)
 {
   if (w->split == NULL) {
     w->split = malloc(2 * (RWS_BLOCK_SIZE + BLOCK_HEADER_MAX));
@@ -930,7 +930,12 @@ static bool write_smaller_blocks(rws_writer* w, const uint8_t* data, size_t n,
   }
   size_t limit = length + best->size;
   memcpy(w->split, header, length);
-  memcpy(w->split + length, best->data, best->size);
+  bool original = stable && best->data == data && writer_borrows(w, n);
+  if (!original)
+    memcpy(w->split + length, best->data, best->size);
+  /* Leave holes for stable spans until the winning layout is known. */
+  rws_borrowed spans[RWS_BLOCK_SIZE / 8192];
+  size_t count = 0;
   uint8_t* children = w->split + limit;
   size_t used = 0;
   for (size_t offset = 0; offset < n; offset += step) {
@@ -947,14 +952,27 @@ static bool write_smaller_blocks(rws_writer* w, const uint8_t* data, size_t n,
     uint8_t prefix[BLOCK_HEADER_MAX];
     size_t bytes = encode_block_header(prefix, size, &child, plan);
     if (used + bytes + child.size >= limit) {
-      writer_write(w, w->split, limit);
+      writer_write(w, w->split, original ? length : limit);
+      if (original)
+        borrow(w, w->output_size, data, n);
       return false;
     }
     memcpy(children + used, prefix, bytes);
-    memcpy(children + used + bytes, child.data, child.size);
+    if (stable && child.data == from && writer_borrows(w, size)) {
+      rws_borrowed span = { used + bytes, from, size };
+      spans[count++] = span;
+    } else {
+      memcpy(children + used + bytes, child.data, child.size);
+    }
     used += bytes + child.size;
   }
-  writer_write(w, children, used);
+  size_t start = 0;
+  for (size_t i = 0; i < count; i++) {
+    writer_write(w, children + start, spans[i].offset - start);
+    borrow(w, w->output_size, spans[i].data, spans[i].n);
+    start = spans[i].offset + spans[i].n;
+  }
+  writer_write(w, children + start, used - start);
   return true;
 }
 
@@ -1058,7 +1076,7 @@ static void write_block(
 
   size_t step = subdivision(w, data, n, width, plan);
   if (step != 0) {
-    if (write_smaller_blocks(w, data, n, width, step, &best, header, length) && trial != NULL)
+    if (write_smaller_blocks(w, data, n, width, step, &best, header, length, stable) && trial != NULL)
       memset(trial, 0, sizeof(*trial));
     return;
   }
