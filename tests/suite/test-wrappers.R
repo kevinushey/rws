@@ -92,6 +92,20 @@ test_that("an unshared pairlist tail uses its wrapper to restore a live pointer"
   }
 })
 
+test_that("an unwrapped classed pairlist tail keeps its attributes without an extra id", {
+  rws_register_wrapper("rws_other", function(x) stop("unexpected wrapper"), identity)
+  on.exit(rws_unregister_wrapper("rws_other"))
+
+  plain <- function() structure(pairlist(42), class = "rws_plain", label = "tail")
+  bytes <- rws_serialize(cons(NULL, plain()))
+  expect_identical(cdr(rws_unserialize(bytes)), plain())
+  if (getRversion() >= "4.0.0") {
+    # The first run has three header bytes, the cell flags and a NULL.
+    # The next tag is a pairlist without the shared bit.
+    expect_identical(bytes[[length(file_header(bytes)) + 6L]], as.raw(0x13))
+  }
+})
+
 test_that("a shared pairlist tail uses its wrapper once in either order", {
   make_tail <- function(x) structure(pairlist(x), class = "rws_tail")
   wrap <- function(x) {
