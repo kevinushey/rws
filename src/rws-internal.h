@@ -630,6 +630,8 @@ typedef struct rws_writer {
   size_t predict_rows; /* nonzero only inside an eligible vector's payload */
   size_t predict_start;
   uint8_t lookup[3]; /* one-based indices, zero for unused keys */
+  bool text_zstd;   /* developer experiment on text and metadata */
+  bool has_payload; /* the current buffer also holds atomic vector data */
   rws_zstd_encoder* encoder;
   uint32_t* codes;  /* for rws_pack() */
   int64_t* wholes;  /* for rws_pack_plan() */
