@@ -1613,3 +1613,26 @@ test_that("strings that repeat fill a block as far as any strings do", {
   expect_identical(blocks$size[1:3], 2^18 - c(8, 9, 8))
   expect_compressed_roundtrip(x)
 })
+
+test_that("compact compression compares encodings again when the distribution changes", {
+  set.seed(6)
+  n <- block_length(1L)
+  x <- c(sample.int(16L, n, TRUE), sample.int(13L, 7 * n, TRUE))
+  compact <- rws_serialize(x, "compact")
+  expect_lt(length(compact), length(rws_serialize(x, TRUE)))
+  expect_identical(rws_unserialize(compact), x)
+  for (v in list(runif(n), sample(runif(64), n, TRUE), c(x, NA_real_, -0, Inf), random_raw(n))) {
+    b <- rws_serialize(v, "compact")
+    expect_true(identical(rws_unserialize(b), v, num.eq = FALSE, single.NA = FALSE))
+    expect_true(length(b) <= length(rws_serialize(v, TRUE)))
+  }
+
+  file <- tempfile()
+  rws_write(x, file, "compact")
+  expect_identical(rws_read(file), x)
+  rws_save(file, list2env(list(x = x)), "compact")
+  target <- new.env()
+  rws_load(file, target)
+  expect_identical(target$x, x)
+  unlink(file)
+})
