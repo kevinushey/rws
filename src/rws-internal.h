@@ -98,6 +98,9 @@
 #define RWS_FILTER_PALETTE4 7
 #define RWS_FILTER_PALETTE8 8
 
+#define RWS_VERSION_XOR64 (1u << 11)
+#define RWS_FILTER_XOR64 11
+
 /* The most entries in the dictionary of one character vector. */
 #define RWS_DICTIONARY_BITS 12
 #define RWS_DICTIONARY_MAX (1u << RWS_DICTIONARY_BITS)
@@ -447,12 +450,14 @@ enum {
   RWS_STAT_packed_bytes,
   RWS_STAT_repacked_bytes,
   RWS_STAT_palette_bytes,
+  RWS_STAT_xor64_bytes,
   RWS_STAT_stored_blocks,
   RWS_STAT_plain_blocks,
   RWS_STAT_shuffled_blocks,
   RWS_STAT_packed_blocks,
   RWS_STAT_repacked_blocks,
   RWS_STAT_palette_blocks,
+  RWS_STAT_xor64_blocks,
   RWS_STAT_pack_width,
   RWS_STAT_pack_precision,
   RWS_STAT_pack_exceptions,
@@ -563,6 +568,7 @@ typedef struct rws_writer {
   uint8_t* work;    /* a block being filtered and compressed */
   uint32_t block_versions; /* extensions used by the winning blocks */
   bool try_palette;
+  bool try_xor64;
   rws_zstd_encoder* encoder;
   uint32_t* codes;  /* for rws_pack() */
   int64_t* wholes;  /* for rws_pack_plan() */
@@ -851,5 +857,8 @@ void rws_read_end(rws_reader* r);
 
 size_t rws_encode_palette(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest);
 void rws_decode_palette(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest);
+
+size_t rws_encode_xor64(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest);
+void rws_decode_xor64(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest);
 
 #endif /* RWS_INTERNAL_H */
