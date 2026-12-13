@@ -445,7 +445,7 @@ test_that("xml2 entity references survive alone, in node sets and with their doc
 
   doc <- xml2::read_xml(paste0(
     '<!DOCTYPE r [<!ENTITY word "hello"><!ENTITY label "&word;!">',
-    '<!ENTITY unused "other">]><r>one &label; two<sibling/></r>'
+    '<!ENTITY unused "other">]><r id="&label;">one &label; two<sibling/></r>'
   ))
   nodes <- xml2::xml_contents(doc)
   ref <- nodes[[2]]
@@ -459,11 +459,21 @@ test_that("xml2 entity references survive alone, in node sets and with their doc
   out <- roundtrip(nodes)
   expect_identical(xml2::xml_type(out), xml2::xml_type(nodes))
   expect_identical(xml2::xml_text(out), xml2::xml_text(nodes))
+  attribute_ref <- function(x) xml2::xml_contents(xml2::xml_find_first(x, "@id"))[[1]]
+  nested_ref <- function(x) {
+    dtd <- xml2::xml_contents(xml2::xml_find_first(x, "/"))[[1]]
+    label <- xml2::xml_contents(dtd)[[2]]
+    xml2::xml_contents(label)[[1]]
+  }
+  expect_identical(xml2::xml_text(roundtrip(attribute_ref(doc))), "hello!")
+  expect_identical(xml2::xml_text(roundtrip(nested_ref(doc))), "hello")
   for (reverse in c(FALSE, TRUE)) {
-    x <- list(doc, nodes)
+    x <- list(doc, nodes, attribute_ref(doc), nested_ref(doc))
     out <- if (reverse) rev(roundtrip(rev(x))) else roundtrip(x)
     expect_identical(xml2::xml_text(out[[2]]), xml2::xml_text(nodes))
     expect_identical(out[[2]][[2]], xml2::xml_contents(out[[1]])[[2]])
+    expect_identical(out[[3]], attribute_ref(out[[1]]))
+    expect_identical(out[[4]], nested_ref(out[[1]]))
   }
 })
 

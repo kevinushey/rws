@@ -15,16 +15,20 @@ xml_entity_refs <- function(x) {
   names
 }
 
-# Only carry the internal entities used by this node. Replaying the
-# whole DTD can change edited attributes through its type declarations.
-xml_entities <- function(x) {
+xml_declarations <- function(x) {
   top <- xml2::xml_contents(xml2::xml_find_first(x, "/", ns = character()))
   dtd <- match("dtd", xml2::xml_type(top))
   if (is.na(dtd))
     return(NULL)
 
   nodes <- xml2::xml_contents(top[[dtd]])
-  entities <- nodes[xml2::xml_type(nodes) == "entity_decl"]
+  nodes[xml2::xml_type(nodes) == "entity_decl"]
+}
+
+# Only carry the internal entities used by this node. Replaying the
+# whole DTD can change edited attributes through its type declarations.
+xml_entities <- function(x) {
+  entities <- xml_declarations(x)
   if (!length(entities))
     return(NULL)
 
@@ -48,7 +52,7 @@ xml_entities <- function(x) {
 # types need an element to hold them, and attributes in a node set would
 # otherwise be lost. Write the nodes individually so a node also held
 # outside the set keeps its identity.
-wrap_xml <- function(x) {
+wrap_xml <- function(x, tree = NULL) {
   if (inherits(x, "xml_nodeset"))
     return(list(nodes = unclass(x)))
 
@@ -59,8 +63,17 @@ wrap_xml <- function(x) {
       return(list(document_node = wrap_xml(xml2::xml_root(x))))
 
     if (xml2::xml_type(x) == "entity_ref") {
-      element <- paste0("<root>", as.character(x), "</root>")
-      return(list(entities = xml_entities(x), name = "root", element = element, reference = TRUE))
+      # References to the same entity share a declaration chain, even
+      # when their positions and owners within the document differ.
+      name <- xml2::xml_name(x)
+      value <- tree$references[[name]]
+      if (is.null(value)) {
+        element <- paste0("<root>", as.character(x), "</root>")
+        value <- list(entities = xml_entities(x), name = "root", element = element, reference = TRUE)
+        if (!is.null(tree))
+          tree$references[[name]] <- value
+      }
+      return(value)
     }
 
     root <- xml2::xml_new_root("root")
@@ -130,6 +143,7 @@ xml_nodes <- function(doc, type) {
   # XPath omits references, even from node(). Look inside their owners.
   if (type == "entity_ref") {
     owners <- xml2::xml_find_all(doc, "//* | //@*", ns = character())
+    owners <- structure(c(owners, xml_declarations(doc)), class = "xml_nodeset")
     nodes <- xml2::xml_contents(owners)
     return(unclass(nodes[xml2::xml_type(nodes) == type]))
   }
@@ -151,9 +165,8 @@ xml_nodes <- function(doc, type) {
 xml_tree_writer <- function() {
   trees <- list(vector("list", 16L), 0)
   function(x) {
-    value <- wrap_xml(x)
     if (inherits(x, "xml_nodeset"))
-      return(value)
+      return(wrap_xml(x))
 
     tree <- .Call(r_rws_xml_lookup, trees, x$doc, NULL)
     if (is.null(tree)) {
@@ -161,6 +174,7 @@ xml_tree_writer <- function() {
       tree$id <- new.env(hash = FALSE, parent = emptyenv())
       .Call(r_rws_xml_lookup, trees, x$doc, tree)
     }
+    value <- wrap_xml(x, tree)
 
     if (!inherits(x, "xml_document")) {
       type <- xml2::xml_type(x)
