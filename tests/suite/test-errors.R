@@ -190,6 +190,11 @@ test_that("attributes that do not fit the elements of a vector are rejected", {
   shared <- list(m, attr(m, "dimnames"))
   expect_identical(rws_unserialize(patched(shared, int_bytes(c(2, 3)), int_bytes(c(2, 3)))), shared)
   expect_error(rws_unserialize(patched(shared, int_bytes(c(2, 3)), int_bytes(c(3, 2)))), "dimnames")
+
+  # A span that fits all four elements but not the two rows.
+  x <- ts(matrix(1:4, 2L), start = 2000) + 1
+  bytes <- patched(x, writeBin(tsp(x), raw()), writeBin(c(2000, 2003, 1), raw()))
+  expect_error(rws_unserialize(bytes), "time series")
 })
 
 test_that("an encoding name that is not one is rejected", {
