@@ -326,15 +326,14 @@ test_that("doubles are packed alike whatever their elements turn into late in a 
 
   skip_if_not(packs_decimals(), "a build that packs decimals")
 
-  # A higher power of ten for the last elements of the last block: each
-  # block is planned for itself, and the last one from where it changes.
+  # The last block can keep the scale of the others, even if the last
+  # few elements would otherwise put it past 32 bits.
   block <- block_length(0)
   hundredths <- sample.int(10000L, 3 * block, replace = TRUE) / 100
   late <- list(
-    list(values = 0.125, exponent = 3),
-    list(values = c(0.125, 0.0625), exponent = 4),
-    # nine places take the hundredths out of what 32 bits can hold
-    list(values = c(0.5, 1e-9), exponent = NA)
+    list(values = 0.125, special = 1),
+    list(values = c(0.125, 0.0625), special = 2),
+    list(values = c(0.5, 1e-9), special = 1)
   )
 
   for (case in late) {
@@ -343,8 +342,8 @@ test_that("doubles are packed alike whatever their elements turn into late in a 
     expect_compressed_roundtrip(x)
 
     expected <- rbind(packing_of(x[seq_len(block)], 2, 0), packing_of(x[block + seq_len(block)], 2, 0))
-    if (!is.na(case$exponent))
-      expected <- rbind(expected, packing_of(x[2 * block + seq_len(block)], case$exponent, 0))
+    tail <- x[2 * block + seq_len(block)]
+    expected <- rbind(expected, packing_of(tail[tail == round(tail, 2)], 2, case$special))
 
     expect_identical(packings(x), expected)
   }
@@ -1559,7 +1558,7 @@ test_that("the dictionary is bounded and falls back without changing the stream'
   x <- c(labels, sample(labels, 2^16 - length(labels), replace = TRUE))
   expect_true(uses_dictionary(x))
   expect_false(uses_dictionary(x, compress = FALSE))
-  expect_false(uses_dictionary(x[-length(x)]))
+  expect_true(uses_dictionary(x[-length(x)]))
   expect_false(uses_dictionary(c(x, "one more")))
   expect_false(uses_dictionary(rep("only", 10000)))
   expect_false(uses_dictionary(rep(letters, each = 10000)))
@@ -1612,4 +1611,305 @@ test_that("strings that repeat fill a block as far as any strings do", {
   blocks <- written_blocks(rws_serialize(x, compress = TRUE))
   expect_identical(blocks$size[1:3], 2^18 - c(8, 9, 8))
   expect_compressed_roundtrip(x)
+})
+
+test_that("outliers can use the remaining special codes without changing their bits", {
+  skip_if_not(packs_decimals(), "a build that packs decimals")
+  n <- 32768L
+  prices <- sample.int(100000L, n, TRUE) / 100
+  for (value in list(1.23456789, -1e10, c(-0, 0.123456, Inf), c(NaN, NA_real_, 5e9))) {
+    for (at in c(1L, 12345L, n - 5L)) {
+      x <- prices
+      x[at + seq_along(rep(value, 2L)) - 1L] <- rep(value, 2L)
+      expect_compressed_roundtrip(x)
+      expect_identical(packings(x)$special, as.numeric(length(value)))
+      expect_lt(compression_ratio(x), 18 / 64)
+    }
+  }
+  expect_compressed_roundtrip(c(prices, replace(prices, 1:4, c(-0, Inf, NaN, 1.23456789)), prices))
+})
+
+test_that("a short column can save bytes even with few uses per label", {
+  set.seed(94)
+  before <- sprintf("id-%05d", 1:12000)
+  labels <- c(before[9000:9299], "fresh", NA_character_)
+  x <- structure(sample(rep(labels, 6)), note = "short")
+  values <- list(before, x, "fresh", rev(x), before[1:2])
+  expect_compressed_roundtrip(values)
+  bytes <- rws_serialize(values, TRUE)
+  expect_true(bitwAnd(as.integer(bytes[14]), 4L) != 0L)
+  expect_gt(.Call(rws:::r_rws_diagnostics, values)[["dict_used"]], 0)
+
+  runs <- rep(letters, each = 100L)
+  expect_identical(bitwAnd(as.integer(rws_serialize(runs, TRUE)[14]), 4L), 0L)
+  expect_compressed_roundtrip(list(runs, before, x))
+  expect_identical(.Call(rws:::r_rws_diagnostics, runs)[["dict_cost"]], 1)
+})
+
+test_that("diagnostics account for exactly the compressed stream", {
+  set.seed(101)
+  diagnose <- function(x) {
+    bytes <- rws_serialize(x, TRUE)
+    stats <- .Call(rws:::r_rws_diagnostics, x)
+    categories <- c("metadata", "numeric", "character", "native", "raw", "mixed")
+    expect_identical(sum(stats[categories]), as.numeric(length(bytes)))
+    expect_identical(sum(stats[grepl("_bytes$", names(stats))]), length(bytes) - as.numeric(length(file_header(bytes))))
+    expect_identical(sum(stats[grepl("_blocks$", names(stats))]), as.numeric(nrow(written_blocks(bytes))))
+    expect_identical(bytes, rws_serialize(x, TRUE))
+    stats
+  }
+  x <- sample(letters, 65536, TRUE)
+  stats <- diagnose(list(integer(65536), runif(32768), x, letters, 1:10, random_raw(2^18)))
+  expect_gt(stats[["pack_exceptions"]], 0)
+  expect_gt(stats[["dict_short"]], 0)
+  expect_identical(stats[["dict_used"]], 1)
+  expect_gt(stats[["dict_reference_estimate"]], stats[["dict_index_estimate"]])
+  expect_gt(stats[["mixed"]], 0)
+  expect_gt(stats[["character"]], 0)
+  expect_gt(stats[["raw"]], 0)
+  expect_gt(diagnose(rep(letters, 1000))[["dict_periodic"]], 0)
+  expect_gt(diagnose(sprintf("id-%05d", 1:6000))[["dict_limit"]], 0)
+  expect_gt(diagnose(rep(c(-1e12, 1e12), 1000))[["pack_width"]], 0)
+  if (packs_decimals()) {
+    # The original range is too wide. Only the outlier plan can pack it.
+    prices <- sample.int(100000L, 32768, TRUE) / 100
+    prices[12345] <- -1e10
+    stats <- diagnose(prices)
+    expect_identical(stats[["decimal_plans"]], 1)
+    expect_identical(stats[["packed_blocks"]] + stats[["repacked_blocks"]], 1)
+    expect_identical(stats[["pack_lost"]], 0)
+
+    constant <- rep(0.5, 32768)
+    packed <- packings(constant)
+    expect_identical(packed$exponent, 1)
+    expect_identical(diagnose(constant)[["decimal_plans"]], as.numeric(sum(packed$exponent > 0)))
+  }
+})
+
+test_that("Numeric palettes preserve distinct bit patterns", {
+  set.seed(97)
+  old <- Sys.getenv("RWS_PALETTE", unset = NA_character_)
+  on.exit(if (is.na(old)) Sys.unsetenv("RWS_PALETTE") else Sys.setenv(RWS_PALETTE = old))
+  Sys.setenv(RWS_PALETTE = "1")
+  compare <- function(x) {
+    Sys.unsetenv("RWS_PALETTE")
+    before <- rws_serialize(x, TRUE)
+    Sys.setenv(RWS_PALETTE = "1")
+    expect_true(identical(rws_unserialize(before), x, num.eq = FALSE, single.NA = FALSE))
+    after <- rws_serialize(x, TRUE)
+    expect_gt(.Call(rws:::r_rws_diagnostics, x)[["palette_blocks"]], 0)
+    expect_lt(length(after), length(before))
+    expect_true(identical(rws_unserialize(after), x, num.eq = FALSE, single.NA = FALSE))
+    expect_serialized_as_written(x, TRUE)
+    after[10:13] <- before[10:13]
+    expect_error(rws_unserialize(after), "unknown block filter")
+  }
+  values <- c(runif(1000L), 0, -0, Inf, -Inf, NA_real_, NaN, -NaN)
+  compare(sample(values, 65539, TRUE))
+  compare(sample(c(NA_integer_, sample.int(2^30, 507)), 65536, TRUE))
+  expect_compressed_roundtrip(list(runif(32768), sample.int(100L, 65536, TRUE)))
+  expect_compressed_roundtrip(sample(runif(2049), 131072, TRUE))
+})
+
+test_that("XOR prediction resets at every block and preserves special values", {
+  set.seed(99)
+  old <- Sys.getenv("RWS_XOR64", unset = NA_character_)
+  on.exit(if (is.na(old)) Sys.unsetenv("RWS_XOR64") else Sys.setenv(RWS_XOR64 = old))
+  Sys.setenv(RWS_XOR64 = "1")
+  compare <- function(x) {
+    Sys.unsetenv("RWS_XOR64")
+    before <- rws_serialize(x, TRUE)
+    Sys.setenv(RWS_XOR64 = "1")
+    expect_true(identical(rws_unserialize(before), x, num.eq = FALSE, single.NA = FALSE))
+    after <- rws_serialize(x, TRUE)
+    expect_gt(.Call(rws:::r_rws_diagnostics, x)[["xor64_blocks"]], 0)
+    expect_lt(length(after), length(before))
+    expect_true(identical(rws_unserialize(after), x, num.eq = FALSE, single.NA = FALSE))
+    expect_serialized_as_written(x, TRUE)
+    after[10:13] <- before[10:13]
+    expect_error(rws_unserialize(after), "unknown block filter")
+  }
+  series <- 1 + cumsum(sample(1:8, 65540, TRUE)) * 2^-40
+  series[c(1, 1000, 5000, 32768, 32769, 50000)] <- c(-0, NA_real_, NaN, Inf, -Inf, -NaN)
+  compare(series)
+  expect_compressed_roundtrip(sample(series))
+  expect_compressed_roundtrip(c(runif(32768), series, rep(pi, 32768)))
+  expect_compressed_roundtrip(random_doubles(65536))
+})
+
+test_that("Ordered integers and exact decimals can use adjacent differences", {
+  set.seed(98)
+  old <- Sys.getenv("RWS_DELTA", unset = NA_character_)
+  on.exit(if (is.na(old)) Sys.unsetenv("RWS_DELTA") else Sys.setenv(RWS_DELTA = old))
+  Sys.setenv(RWS_DELTA = "1")
+  compare <- function(x) {
+    Sys.unsetenv("RWS_DELTA")
+    before <- rws_serialize(x, TRUE)
+    Sys.setenv(RWS_DELTA = "1")
+    expect_true(identical(rws_unserialize(before), x, num.eq = FALSE, single.NA = FALSE))
+    after <- rws_serialize(x, TRUE)
+    expect_gt(.Call(rws:::r_rws_diagnostics, x)[["delta_blocks"]], 0)
+    expect_lt(length(after), length(before))
+    expect_true(identical(rws_unserialize(after), x, num.eq = FALSE, single.NA = FALSE))
+    expect_serialized_as_written(x, TRUE)
+    after[10:13] <- before[10:13]
+    expect_error(rws_unserialize(after), "unknown block filter")
+  }
+  ids <- cumsum(sample.int(8L, 131079, TRUE))
+  compare(ids)
+  compare(replace(ids, c(10L, 9000L, 65536L), NA_integer_))
+  if (packs_decimals())
+    compare((1e11 + ids) / 100)
+  compare(as.integer(seq_len(65536) * 11L))
+  expect_compressed_roundtrip(c(-2147483647L, 2147483647L, ids, NA_integer_))
+  expect_compressed_roundtrip(c(-0, Inf, ids / 10, NA_real_, NaN, runif(40000)))
+  expect_compressed_roundtrip(sample(ids))
+})
+
+test_that("delta headers and reconstructed ranges are checked independently", {
+  header <- file_header(rws_serialize(1L, TRUE))
+  header[10:13] <- writeBin(1025L, raw())
+  delta <- function(bits = 0, exponent = 0, missing = 0, first = 0L, real = FALSE, codes = raw()) {
+    # Eight elements starting at 'first', with a minimum difference of one.
+    start <- writeBin(c(first, 0L, 1L, 0L), raw())
+    payload <- c(start, as.raw(c(bits, exponent, missing)), codes)
+    tag <- if (real) 0x8d else 0x8c
+    block <- if (real) c(64, 0xa0) else c(32, 0x90)
+    c(header, as.raw(c(2, 0, tag, 8, block, length(payload))), payload, as.raw(c(1, 0, 31)))
+  }
+  expect_identical(rws_unserialize(delta()), 0:7)
+  expect_identical(rws_unserialize(delta(real = TRUE)), as.numeric(0:7))
+  expect_error(rws_unserialize(delta(bits = 1)), "invalid delta packing")
+  expect_error(rws_unserialize(delta(codes = raw(1))), "invalid delta packing")
+  expect_error(rws_unserialize(delta(bits = 33)), "invalid delta packing")
+  expect_error(rws_unserialize(delta(exponent = 1)), "invalid delta packing")
+  expect_error(rws_unserialize(delta(exponent = 10, real = TRUE)), "invalid delta packing")
+  expect_error(rws_unserialize(delta(1, missing = 1, real = TRUE, codes = raw(1))), "invalid delta packing")
+  expect_error(rws_unserialize(delta(missing = 2)), "invalid delta packing")
+  expect_error(rws_unserialize(delta(first = 2147483647L)), "delta outside numeric range")
+})
+
+test_that("large and long-tailed dictionaries have bounded chunks and explicit escapes", {
+  old <- Sys.getenv("RWS_LARGE_DICTIONARIES", unset = NA_character_)
+  on.exit(if (is.na(old)) Sys.unsetenv("RWS_LARGE_DICTIONARIES") else Sys.setenv(RWS_LARGE_DICTIONARIES = old))
+  Sys.setenv(RWS_LARGE_DICTIONARIES = "1")
+  set.seed(95)
+  labels <- sprintf("id-%05d", 1:12000)
+  large <- sample(rep(labels[1:5500], 11))
+  tail <- sample(c(sample(c(letters, NA_character_), 53000, TRUE), labels))
+  for (x in list(large, tail, c(large, tail, labels), c(rep(large, 2), NA_character_))) {
+    attr(x, "note") <- "chunked"
+    expect_identical(.Call(rws:::r_rws_diagnostics, x)[["dict_chunked"]], 1)
+    bytes <- rws_serialize(x, TRUE)
+    expect_true(bitwAnd(as.integer(bytes[14]), 16L) != 0L)
+    expect_identical(rws_unserialize(bytes), x)
+    expect_serialized_as_written(x, TRUE)
+    bytes[14] <- as.raw(bitwAnd(as.integer(bytes[14]), 239L))
+    expect_error(rws_unserialize(bytes), "dictionary size")
+  }
+  expect_compressed_roundtrip(list(tail, tail, labels, rev(large)))
+  expect_identical(bitwAnd(as.integer(rws_serialize(labels, TRUE)[14]), 16L), 0L)
+})
+
+test_that("Sparse numeric patches keep the exact bytes of exceptions", {
+  set.seed(96)
+  old <- Sys.getenv("RWS_PATCHES", unset = NA_character_)
+  on.exit(if (is.na(old)) Sys.unsetenv("RWS_PATCHES") else Sys.setenv(RWS_PATCHES = old))
+  Sys.setenv(RWS_PATCHES = "1")
+  compare <- function(x) {
+    Sys.unsetenv("RWS_PATCHES")
+    before <- rws_serialize(x, TRUE)
+    Sys.setenv(RWS_PATCHES = "1")
+    expect_true(identical(rws_unserialize(before), x, num.eq = FALSE, single.NA = FALSE))
+    after <- rws_serialize(x, TRUE)
+    expect_gt(.Call(rws:::r_rws_diagnostics, x)[["patches_blocks"]], 0)
+    expect_lt(length(after), length(before))
+    expect_true(identical(rws_unserialize(after), x, num.eq = FALSE, single.NA = FALSE))
+    expect_serialized_as_written(x, TRUE)
+    after[10:13] <- before[10:13]
+    expect_error(rws_unserialize(after), "unknown block filter")
+  }
+  counts <- sample.int(511L, 65536, TRUE)
+  compare(replace(counts, c(1L, 777L, 65536L), c(NA_integer_, -2000000000L, 2000000000L)))
+  if (packs_decimals()) {
+    prices <- sample.int(100000L, 32768L, TRUE) / 100
+    special <- c(-0, pi, Inf, -Inf, NA_real_, NaN, -NaN, 1.23456789)
+    for (k in c(4L, 8L, 64L, 1024L))
+      compare(replace(prices, seq_len(k), rep_len(special, k)))
+    expect_compressed_roundtrip(replace(prices, 1:1025, pi))
+    expect_compressed_roundtrip(replace(prices, 1:3, special[1:3]))
+  }
+  control <- replace(sample.int(100L, 65536, TRUE), 1L, 2000000000L)
+  expect_compressed_roundtrip(list(control, counts, runif(32768), random_integers(65536)))
+})
+
+test_that("patch records must describe valid positions and lengths", {
+  header <- file_header(rws_serialize(1L, TRUE))
+  header[10:13] <- writeBin(257L, raw())
+  patched <- function(a = 0, b = 7, count = 2, bits = 0, extra = raw()) {
+    # Eight zeros, with two four-byte replacements.
+    payload <- c(
+      raw(8), as.raw(c(0, bits, count, 0)),
+      as.raw(c(a, 0)), writeBin(100L, raw()),
+      as.raw(c(b, 0)), writeBin(-7L, raw()), extra
+    )
+    c(header, as.raw(c(2, 0, 0x8c, 8, 32, 0x50, length(payload))), payload, as.raw(c(1, 0, 31)))
+  }
+  expect_identical(rws_unserialize(patched()), c(100L, integer(6), -7L))
+  expect_identical(
+    rws_unserialize(patched(bits = 1, extra = as.raw(2))),
+    c(100L, 1L, integer(5), -7L)
+  )
+  expect_error(rws_unserialize(patched(1, 7, bits = 1, extra = as.raw(2))), "invalid patch position")
+  expect_error(rws_unserialize(patched(extra = raw(1))), "invalid patch parameters")
+  expect_error(rws_unserialize(patched(count = 0)), "invalid patch parameters")
+  expect_error(rws_unserialize(patched(count = 9)), "invalid patch parameters")
+  expect_error(rws_unserialize(patched(bits = 33)), "invalid patch parameters")
+  expect_error(rws_unserialize(patched(2, 2)), "invalid patch position")
+  expect_error(rws_unserialize(patched(3, 2)), "invalid patch position")
+  expect_error(rws_unserialize(patched(0, 8)), "invalid patch position")
+})
+
+test_that("a stream marks all the numeric filters selected across its blocks", {
+  options <- c("RWS_PALETTE", "RWS_XOR64", "RWS_DELTA", "RWS_PATCHES")
+  old <- Sys.getenv(options, unset = NA_character_)
+  on.exit({
+    Sys.unsetenv(options)
+    if (any(!is.na(old)))
+      do.call(Sys.setenv, as.list(old[!is.na(old)]))
+  })
+  Sys.setenv(RWS_PALETTE = "1", RWS_XOR64 = "1", RWS_DELTA = "1", RWS_PATCHES = "1")
+  set.seed(112)
+  counts <- sample.int(511L, 65536L, TRUE)
+  counts[1:2] <- c(1L, 511L)
+  counts[c(101, 30001, 60001)] <- c(NA_integer_, -2000000000L, 2000000000L)
+  x <- list(
+    sample(runif(1000L), 32768L, TRUE),
+    1 + cumsum(sample.int(8L, 32768L, TRUE)) * 2^-40,
+    cumsum(sample.int(8L, 65536L, TRUE)),
+    counts
+  )
+  bytes <- rws_serialize(x, TRUE)
+  stats <- .Call(rws:::r_rws_diagnostics, x)
+  expect_true(all(stats[c("palette_blocks", "xor64_blocks", "delta_blocks", "patches_blocks")] > 0))
+  expect_identical(as.integer(bytes[11]), 15L)
+  expect_serialized_as_written(x, TRUE)
+  Sys.unsetenv(options)
+  expect_true(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE))
+})
+
+test_that("the text experiment compares frames and leaves numeric and raw payloads alone", {
+  set.seed(93)
+  text <- paste(sample(c(letters, state.name), 40000, TRUE), collapse = " ")
+  values <- list(runif(32768), sample(runif(50), 65536, TRUE), charToRaw(text))
+  encode <- function(x) rws_serialize(x, TRUE)
+  old <- Sys.getenv("RWS_TEXT_ZSTD", unset = NA_character_)
+  on.exit(if (is.na(old)) Sys.unsetenv("RWS_TEXT_ZSTD") else Sys.setenv(RWS_TEXT_ZSTD = old))
+  Sys.unsetenv("RWS_TEXT_ZSTD")
+  before <- lapply(values, encode)
+  fast <- encode(text)
+  Sys.setenv(RWS_TEXT_ZSTD = "1")
+  expect_identical(lapply(values, encode), before)
+  expect_lt(length(encode(text)), length(fast))
+  expect_compressed_roundtrip(list(text, values, text, seq_len(35) / 3))
 })
