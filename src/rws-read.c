@@ -352,10 +352,9 @@ static SEXP read_string(rws_reader* r)
 /* ---- attributes ---- */
 
 /*
- * R checks dimensions, dimnames and time spans against the elements of
- * a vector, even one that extends a basic type. The other names that
- * Rf_setAttrib() treats specially can be slots of such a class, with
- * their own types and lengths.
+ * Leave dimensions, dimnames and time spans of vectors to R, even on
+ * S4 objects. A class extending a vector can have slots called 'names',
+ * 'comment' or 'row.names' with their own types and lengths.
  */
 static bool use_slot_assignment(SEXP x, SEXP name)
 {
