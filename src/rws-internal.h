@@ -91,6 +91,7 @@
 #define RWS_HEADER_ENCODING 0x02
 #define RWS_HEADER_DICTIONARIES 0x04
 #define RWS_HEADER_CUSTOM 0x08
+#define RWS_HEADER_PAYLOADS 0x20
 
 /* The most entries in the dictionary of one character vector. */
 #define RWS_DICTIONARY_BITS 12
@@ -478,6 +479,28 @@ static inline SEXP rws_call_method(SEXP method, SEXP value)
   return result;
 }
 
+/* Compressed atomic records can use UINT64_MAX instead of their length,
+   followed by a slot number. Slots contain bytes, never R objects. Both
+   sides advance the ring on eligible literals only, before attributes. */
+#define RWS_PAYLOAD_SLOTS 16
+#define RWS_PAYLOAD_MIN 16384
+#define RWS_PAYLOAD_MAX 1048576
+
+typedef struct rws_payload {
+  uint8_t* data;
+  size_t size;
+  uint64_t hash;
+  uint8_t kind;
+} rws_payload;
+
+typedef struct rws_payloads {
+  bool enabled;
+  unsigned next;
+  rws_payload slots[RWS_PAYLOAD_SLOTS];
+} rws_payloads;
+
+void rws_remember(rws_payloads* cache, uint8_t kind, const void* data, size_t size, uint64_t hash);
+
 /* ---- writer ---- */
 
 /* Data that a writer to memory has left where it is. It belongs after the
@@ -507,6 +530,7 @@ typedef struct rws_writer {
   bool blocks;
   size_t unpolled;  /* bytes in blocks since the last look for an interrupt */
   uint8_t* work;    /* a block being filtered and compressed */
+  rws_payloads payloads;
   rws_zstd_encoder* encoder;
   uint32_t* codes;  /* for rws_pack() */
   int64_t* wholes;  /* for rws_pack_plan() */
@@ -669,6 +693,7 @@ typedef struct rws_reader {
      decoded, which is in 'buffer' or in the memory being read. */
   bool blocks;
   bool dictionaries; /* RWS_STR_DICT is allowed */
+  rws_payloads payloads;
   SEXP find_unwrap;  /* NULL unless the header allows RWS_CUSTOM */
   const uint8_t* raw_cur;
   const uint8_t* raw_end;
