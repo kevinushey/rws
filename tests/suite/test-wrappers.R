@@ -170,6 +170,53 @@ test_that("temporary representations stay alive until borrowed bytes are copied"
   expect_identical(rws_unserialize(bytes), lapply(1:3, function(i) rep(as.raw(i), 5000)))
 })
 
+test_that("forcing a promise in its code keeps its evaluation environment alive", {
+  input <- new.env(parent = emptyenv())
+  context <- new.env(parent = baseenv())
+  collected <- new.env(parent = emptyenv())
+  collected$yes <- FALSE
+  reg.finalizer(context, function(e) collected$yes <- TRUE)
+
+  value <- structure(42L, class = "rws_forcing")
+  do.call(delayedAssign, list("p", value, eval.env = context, assign.env = input))
+  rm(context)
+
+  rws_register_wrapper("rws_forcing", function(x) {
+    invisible(input$p)
+    gc()
+    if (collected$yes)
+      stop("promise environment was collected during its write")
+    unclass(x)
+  }, identity)
+  on.exit(rws_unregister_wrapper("rws_forcing"))
+
+  expect_identical(rws_unserialize(rws_serialize(input))$p, 42L)
+})
+
+test_that("a promise environment stays alive until borrowed bytes are copied", {
+  input <- new.env(parent = emptyenv())
+  context <- new.env(parent = baseenv())
+  context$payload <- rep(as.raw(71), 5000)
+  collected <- new.env(parent = emptyenv())
+  collected$yes <- FALSE
+  reg.finalizer(context, function(e) collected$yes <- TRUE)
+  delayedAssign("p", identical(payload, rep(as.raw(71), 5000)), eval.env = context, assign.env = input)
+  rm(context)
+
+  rws_register_wrapper("rws_forcing", function(x) {
+    invisible(input$p)
+    gc()
+    if (collected$yes)
+      stop("borrowed data was collected before commit")
+    NULL
+  }, identity)
+  on.exit(rws_unregister_wrapper("rws_forcing"))
+
+  x <- list(input, structure(1L, class = "rws_forcing"))
+  bytes <- rws_serialize(x)
+  expect_identical(rws_unserialize(bytes)[[1]]$p, TRUE)
+})
+
 test_that("a wrapper needs a valid registration to write and read", {
   for (name in list(NULL, 1L, "", NA_character_, c("a", "b")))
     expect_error(rws_register_wrapper(name, identity, identity), "class")
