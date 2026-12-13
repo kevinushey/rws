@@ -7,6 +7,11 @@ wrap_xml <- function(x) {
     return(list(nodes = unclass(x)))
 
   if (!inherits(x, "xml_document") && xml2::xml_type(x) != "element") {
+    # XPath / returns the document itself as an xml_node. Putting it
+    # inside another element would nest its XML declaration there.
+    if (xml2::xml_type(x) %in% c("document", "html_document"))
+      return(list(document_node = wrap_xml(xml2::xml_root(x))))
+
     root <- xml2::xml_new_root("root")
     if (xml2::xml_type(x) == "attribute") {
       # Copying an attribute with xml_add_child() loses its namespace.
@@ -35,6 +40,9 @@ unwrap_xml <- function(x) {
       return(xml2::xml_unserialize(x, options = character()))
     return(xml2::xml_unserialize(x))
   }
+
+  if (!is.null(x$document_node))
+    return(xml2::xml_find_first(unwrap_xml(x$document_node), "/"))
 
   if (!is.null(x$nodes))
     return(structure(x$nodes, class = "xml_nodeset"))

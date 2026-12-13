@@ -276,6 +276,24 @@ test_that("xml2 still discards indentation inserted by older writers", {
   expect_length(xml2::xml_contents(out), 2L)
 })
 
+test_that("xml2 document nodes selected by XPath round-trip", {
+  skip_if_not_installed("xml2")
+
+  for (doc in list(
+    xml2::read_xml("<r><b>left</b> <i>right</i></r>", options = character()),
+    xml2::read_html("<p>one</p>")
+  )) {
+    node <- xml2::xml_find_first(doc, "/")
+    nodes <- xml2::xml_find_all(doc, "/")
+    for (x in list(node, xml2::xml_parent(xml2::xml_root(doc)), nodes)) {
+      out <- roundtrip(x)
+      expect_identical(class(out), class(x))
+      expect_identical(xml2::xml_type(out), xml2::xml_type(x))
+      expect_identical(xml2::xml_text(out), xml2::xml_text(x))
+    }
+  }
+})
+
 test_that("an xml2 node set keeps the positions of missing matches", {
   skip_if_not_installed("xml2")
 
