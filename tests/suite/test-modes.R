@@ -88,15 +88,15 @@ test_that("balanced tries integer differences on promising blocks", {
     # The full search also handles doubles and blocks that already
     # compress to less than one bit per element.
     for (y in list(as.double(ids), seq_len(65536L) * 11L)) {
-      Sys.unsetenv("RWS_DELTA")
       sampled <- rws_serialize(y, TRUE)
       expect_false("delta" %in% written_blocks(sampled)$filter)
       Sys.setenv(RWS_DELTA = 1)
       forced <- rws_serialize(y, TRUE)
       expect_lt(length(forced), length(sampled))
       expect_true("delta" %in% written_blocks(forced)$filter)
-      expect_true(identical(forced, rws_serialize(y, "compact")))
       expect_false("delta" %in% written_blocks(rws_serialize(y, "fast"))$filter)
+      Sys.unsetenv("RWS_DELTA")
+      expect_true(identical(forced, rws_serialize(y, "compact")))
     }
   })
 })
@@ -127,7 +127,10 @@ test_that("balanced samples byte alignment before comparing complete frames", {
     Sys.setenv(RWS_ALIGN = 0)
     expect_true(identical(sampled, rws_serialize(z, TRUE)))
     Sys.setenv(RWS_ALIGN = 1)
-    expect_lt(length(rws_serialize(z, TRUE)), length(sampled))
+    forced <- rws_serialize(z, TRUE)
+    expect_lt(length(forced), length(sampled))
+    Sys.unsetenv("RWS_ALIGN")
+    expect_true(identical(forced, rws_serialize(z, "compact")))
   })
 })
 
