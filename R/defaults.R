@@ -114,13 +114,115 @@ unwrap_xml <- function(x) {
   xml2::xml_find_first(root, "@*|node()")
 }
 
+# Use the order of nodes of the same kind, independent of namespace
+# prefixes and of text nodes that can coalesce when XML is parsed.
+xml_nodes <- function(doc, type) {
+  path <- switch(type,
+    element = "//*",
+    attribute = "//@*",
+    text = , cdata = "//text()",
+    comment = "//comment()",
+    pi = "//processing-instruction()",
+    document = , html_document = "/",
+    return(list())
+  )
+  unclass(xml2::xml_find_all(doc, path, ns = character()))
+}
+
+# Keep a private position index for each writer. Only the empty environment
+# identifying a tree is shared in the file, never pointers or unrelated XML.
+xml_tree_writer <- function() {
+  trees <- list(vector("list", 16L), 0)
+  function(x) {
+    value <- wrap_xml(x)
+    if (inherits(x, "xml_nodeset"))
+      return(value)
+
+    tree <- .Call(r_rws_xml_lookup, trees, x$doc, NULL)
+    if (is.null(tree)) {
+      tree <- new.env(parent = emptyenv())
+      tree$id <- new.env(hash = FALSE, parent = emptyenv())
+      .Call(r_rws_xml_lookup, trees, x$doc, tree)
+    }
+
+    if (!inherits(x, "xml_document")) {
+      type <- xml2::xml_type(x)
+      index <- tree[[type]]
+      if (is.null(index)) {
+        doc <- xml2::xml_root(x)
+        if (inherits(doc, "xml_missing"))
+          return(value)
+        nodes <- xml_nodes(doc, type)
+        if (!length(nodes))
+          return(value)
+        index <- list(vector("list", 2 * length(nodes)), 0)
+        for (i in seq_along(nodes))
+          .Call(r_rws_xml_lookup, index, nodes[[i]]$node, i)
+        tree[[type]] <- index
+      }
+      pos <- .Call(r_rws_xml_lookup, index, x$node, NULL)
+      if (is.null(pos))
+        return(value) # detached
+      attr(value, "xml_position") <- list(type, pos, index[[2L]])
+    }
+
+    attr(value, "xml_tree") <- tree$id
+    value
+  }
+}
+
+xml_lookup <- function(tree, position) {
+  type <- position[[1L]]
+  nodes <- tree[[type]]
+  if (is.null(nodes)) {
+    nodes <- xml_nodes(tree$doc, type)
+    tree[[type]] <- nodes
+  }
+  # In particular, keep the standalone text if adjacent runs were joined.
+  if (length(nodes) == position[[3L]])
+    nodes[[position[[2L]]]]
+}
+
+unwrap_xml_tree <- function(value) {
+  tree <- attr(value, "xml_tree", exact = TRUE)
+  if (is.null(tree))
+    return(unwrap_xml(value))
+
+  pos <- attr(value, "xml_position", exact = TRUE)
+  if (!is.null(pos)) {
+    if (!is.null(tree$doc)) {
+      node <- xml_lookup(tree, pos)
+      if (!is.null(node))
+        return(node)
+      return(unwrap_xml(value))
+    }
+
+    node <- unwrap_xml(value)
+    tree$pending <- list(node = node, pos = pos, next_node = tree$pending)
+    return(node)
+  }
+
+  if (is.null(tree$doc)) {
+    tree$doc <- unwrap_xml(value)
+    # Update the handle already returned to all references to the node.
+    while (!is.null(tree$pending)) {
+      pending <- tree$pending
+      node <- xml_lookup(tree, pending$pos)
+      if (!is.null(node))
+        .Call(r_rws_link_xml_node, pending$node, node)
+      tree$pending <- pending$next_node
+    }
+  }
+  tree$doc
+}
+
 # The owner in the file is rws. This keeps our representation distinct
 # from one the other package could register itself.
 default_wrappers <- list(
   xml2 = list(
     package = "rws",
     wrap = wrap_xml,
-    unwrap = unwrap_xml,
+    unwrap = unwrap_xml_tree,
     classes = c("xml_document", "xml_node", "xml_nodeset")
   ),
   terra = list(

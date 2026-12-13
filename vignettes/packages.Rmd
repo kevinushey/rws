@@ -65,9 +65,15 @@ title <- xml2::xml_find_first(books$book, "/book/title")
 xml2::xml_text(title)
 ```
 
-The query should return `"The Tempest"`. A node saved separately
-from its document has its own tree when read back. Save the document
-and repeat the query if you need to navigate to the node's ancestors.
+The query should return `"The Tempest"`. Saving the title element on
+its own gives it a separate tree. If you save the element and its
+document together, edits to the restored element are visible through
+the restored document.
+
+The XML parser can join adjacent text nodes when it reads a document.
+If the number of text nodes changes, rws keeps separately saved text
+nodes on their own trees to preserve their original values. To edit
+the text in the document, select it again after loading.
 
 ## Letting terra pack a raster
 
@@ -181,6 +187,11 @@ values. Reading the file in a fresh session loads your namespace, which
 registers the methods again. The installed version of your package needs
 to understand the representation you saved. If you expect that format
 to change, include a version number in the value returned by `wrap`.
+
+Treat the values passed to both methods as read-only. For example,
+if your object stores an XML node, return that node from `wrap` and
+keep it in the object built by `unwrap`. Wait until loading finishes
+to navigate to its ancestors or edit the tree.
 
 See `?rws_register_wrapper` for how rws chooses a method when an object
 has several classes.

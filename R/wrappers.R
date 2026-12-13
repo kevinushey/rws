@@ -7,11 +7,26 @@ wrapper_registry$registered <- list()
 wrapper_registry$extend <- function(previous) {
   current <- wrapper_registry$methods
   added <- setdiff(names(current), names(previous))
-  if (length(added))
-    c(previous, current[added])
-  else
-    previous
+  if (!length(added))
+    return(previous)
+
+  methods <- current[added]
+  wrap <- NULL
+  for (class in intersect(default_wrappers$xml2$classes, names(current))) {
+    if (!is.null(previous[[class]]) && identical(previous[[class]]$package, "rws"))
+      wrap <- previous[[class]]$wrap
+  }
+  for (class in intersect(default_wrappers$xml2$classes, added)) {
+    if (identical(methods[[class]]$wrap, wrap_xml)) {
+      if (is.null(wrap))
+        wrap <- xml_tree_writer()
+      methods[[class]]$wrap <- wrap
+    }
+  }
+  c(previous, methods)
 }
+
+wrapper_registry$start <- function() wrapper_registry$extend(list())
 
 #' Register a pair of serialization methods for a class
 #'
@@ -36,9 +51,19 @@ wrapper_registry$extend <- function(previous) {
 #'
 #' rws writes the result of `wrap` as an ordinary item. It can contain
 #' other objects with wrappers, but it must not lead back to the original
-#' object or itself select the same wrapper. Methods should leave the
-#' objects being saved alone. Objects written entirely by R's own
-#' serializer, such as constants inside bytecode, bypass these methods.
+#' object or itself select the same wrapper. Objects written entirely by
+#' R's own serializer, such as constants inside bytecode, bypass these
+#' methods.
+#'
+#' Treat the input to each method as read-only. In particular, avoid
+#' changing shared environments, external pointers or XML trees in place.
+#' Other objects that refer to them may still be loading. A method can
+#' build and modify a new object of its own.
+#'
+#' An `unwrap` method can keep an XML node it receives. If you need a
+#' related node to stay linked to the same document, include it in the
+#' value returned by `wrap`, or look it up after loading finishes. A node
+#' selected during `unwrap` may belong to a temporary tree.
 #'
 #' rws saves the class name and the name of the package that registered
 #' the methods. On read, rws loads that namespace if necessary and looks
