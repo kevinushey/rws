@@ -144,6 +144,33 @@ test_that("tuple keys preserve exceptions, dictionary ids, sharing and attribute
   })
 })
 
+test_that("prediction competes with subdivision in both compression modes", {
+  prediction_test({
+    set.seed(98)
+    key <- sample.int(31L, 65536, TRUE)
+    values <- key + rep(c(0L, 1000000L), each = 32768)
+    pair <- list(key, values)
+    for (mode in list(TRUE, "compact")) {
+      Sys.unsetenv("RWS_PREDICT")
+      split <- rws_serialize(values, mode)
+      before <- rws_serialize(pair, mode)
+      expect_identical(sum(written_blocks(before)$size == 32768), 8L)
+
+      # The two ranges pack separately until the key makes a single
+      # lookup cheaper. Trying the split must preserve the method byte.
+      Sys.setenv(RWS_PREDICT = 1)
+      expect_true(identical(rws_serialize(values, mode), split))
+      bytes <- rws_serialize(pair, mode)
+      expect_lt(length(bytes), length(before))
+      blocks <- written_blocks(bytes)
+      expect_identical(bytes[blocks$payload[blocks$filter == "predict"]], as.raw(3))
+      expect_identical(rws_unserialize(bytes), pair)
+      expect_serialized_as_written(pair, mode)
+    }
+    expect_identical(.Call(rws:::r_rws_diagnostics, pair)[["lookup"]], 1)
+  })
+})
+
 test_that("leading constants leave key selection to the first varying block", {
   prediction_test({
     set.seed(535)

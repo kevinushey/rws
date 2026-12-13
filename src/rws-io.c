@@ -468,7 +468,7 @@ static size_t compress_planes(
   plane_trial* trial
 ) {
   size_t plane = n / planes;
-  if (planes == 1 || plane < RWS_PLANE_MIN_SIZE)
+  if (planes == 1 || (!w->compact && plane < RWS_PLANE_MIN_SIZE))
     return rws_zstd_compress(w->encoder, source, n, dest, bound);
 
   unsigned between = planes_between(trial, data);
@@ -524,7 +524,7 @@ static size_t compress_planes(
     trial->raw = raw;
   }
 
-  if (size >= planes * RWS_PLANE_MIN_SIZE)
+  if (!w->compact && size >= planes * RWS_PLANE_MIN_SIZE)
     return size;
 
   size_t whole = rws_zstd_compress(w->encoder, source, n, spare, bound);
@@ -925,7 +925,9 @@ static encoding encode_block(
        Nor is there anything to find out about a block that packing would
        not make smaller. */
     bool worthwhile = packed.size < n;
-    if (worthwhile && !follow)
+    if (w->compact)
+      worthwhile = true;
+    else if (worthwhile && !follow)
       worthwhile = packed.size / 2 < best.size;
     else if (worthwhile)
       worthwhile = packs_like_trial(w, trial, data, width, packed.size);
@@ -1009,6 +1011,111 @@ static void account_block(rws_writer* w, const uint8_t* data, const encoding* be
   stats->values[RWS_STAT_stored_blocks + method]++;
 }
 
+/* A failed plan can hide packable stretches. A wide one can cover
+   several different narrow ranges. Try a single subdivision only when
+   a local sample suggests one of those cases. */
+static size_t subdivision(rws_writer* w, const uint8_t* data, size_t n, unsigned width,
+                          const rws_packing* plan)
+{
+  if (!is_element_width(width) || n < 65536 || (plan != NULL && plan->bits < 8))
+    return 0;
+
+  for (size_t i = 0; i < 4; i++) {
+    size_t offset = i * (n / width / 4) * width;
+    rws_packing local;
+    if (rws_pack_plan(data + offset, 2048, width, &local, w->wholes) &&
+        (plan == NULL || local.bits + 4 < plan->bits))
+      return plan == NULL ? 8192 : 32768;
+  }
+  return 0;
+}
+
+/* The original winner may occupy any of the work buffers. Save it before
+   reusing them, then stage at most that many bytes of child blocks. No
+   child inherits a trial from a different part of the vector. */
+static bool write_smaller_blocks(rws_writer* w, const uint8_t* data, size_t n,
+                                 unsigned width, size_t step, encoding* best,
+                                 const uint8_t* header, size_t length, bool stable)
+{
+  if (w->split == NULL) {
+    w->split = malloc(2 * (RWS_BLOCK_SIZE + BLOCK_HEADER_MAX));
+    if (w->split == NULL)
+      Rf_error("rws: cannot allocate memory");
+  }
+  size_t limit = length + best->size;
+  memcpy(w->split, header, length);
+  bool original = stable && best->data == data && writer_borrows(w, n);
+  if (!original) {
+    memcpy(w->split + length, best->data, best->size);
+    /* Diagnostics need the prediction method if the children lose. */
+    best->data = w->split + length;
+  }
+  /* Leave holes for stable spans until the winning layout is known. */
+  rws_borrowed spans[RWS_BLOCK_SIZE / 8192];
+  size_t count = 0;
+  uint8_t* children = w->split + limit;
+  rws_diagnostics original_stats;
+  if (w->stats != NULL)
+    original_stats = *w->stats;
+  size_t used = 0;
+  for (size_t offset = 0; offset < n; offset += step) {
+    const uint8_t* from = data + offset;
+    size_t size = n - offset < step ? n - offset : step;
+    rws_packing packing;
+    bool packed = rws_pack_plan(from, size, width, &packing, w->wholes);
+    encoding plain = { w->work + BLOCK_HEADER_MAX, 0, RWS_CODEC_ZSTD, RWS_FILTER_NONE };
+    if (!w->compact && !packed && width == 8 && repeated_doubles(from, size))
+      plain.size = rws_zstd_compress(w->encoder, from, size, w->work + BLOCK_HEADER_MAX, size);
+
+    const rws_packing* plan = packed ? &packing : NULL;
+    encoding child = encode_block(w, from, size, width, NULL, false, plan, &plain);
+    if (w->compact) {
+      uint8_t* buffer = w->work + BLOCK_HEADER_MAX;
+      uint8_t* dest = child.data == buffer ? buffer + RWS_BLOCK_SIZE + BLOCK_HEADER_MAX : buffer;
+      encoding frame = { dest, rws_zstd_compress(w->encoder, from, size, dest, size), RWS_CODEC_ZSTD, RWS_FILTER_NONE };
+      if (frame.size != 0)
+        consider(&child, &frame, size, plan);
+    }
+    uint8_t prefix[BLOCK_HEADER_MAX];
+    size_t bytes = encode_block_header(prefix, size, &child, plan);
+    if (used + bytes + child.size >= limit) {
+      if (w->stats != NULL)
+        *w->stats = original_stats;
+      writer_write(w, w->split, original ? length : limit);
+      if (original)
+        borrow(w, w->output_size, data, n);
+      return false;
+    }
+    if (w->stats != NULL) {
+      account_block(w, data, &child, bytes + child.size);
+      if (!packed)
+        w->stats->values[packing.failure]++;
+      else {
+        if (packing.exponent != 0)
+          w->stats->values[RWS_STAT_decimal_plans]++;
+        if (!is_pack_filter(child.filter))
+          w->stats->values[RWS_STAT_pack_lost]++;
+      }
+    }
+    memcpy(children + used, prefix, bytes);
+    if (stable && child.data == from && writer_borrows(w, size)) {
+      rws_borrowed span = { used + bytes, from, size };
+      spans[count++] = span;
+    } else {
+      memcpy(children + used + bytes, child.data, child.size);
+    }
+    used += bytes + child.size;
+  }
+  size_t start = 0;
+  for (size_t i = 0; i < count; i++) {
+    writer_write(w, children + start, spans[i].offset - start);
+    borrow(w, w->output_size, spans[i].data, spans[i].n);
+    start = spans[i].offset + spans[i].n;
+  }
+  writer_write(w, children + start, used - start);
+  return true;
+}
+
 /*
  * Write 'n' bytes, at most RWS_BLOCK_SIZE, as one block, in the smallest
  * way that encode_block() finds.
@@ -1075,6 +1182,10 @@ static void write_block(
     return;
   }
 
+  /* Trials skip candidates on later blocks, including individual planes. */
+  if (w->compact)
+    trial = NULL;
+
   /* planned once, for a block that is looked at twice */
   const rws_packing* plan = NULL;
   if (is_element_width(width) && rws_pack_plan(data, n, width, &packing, w->wholes))
@@ -1094,11 +1205,20 @@ static void write_block(
      Only a frame smaller than the input can win. */
   uint8_t* buffer = w->work + BLOCK_HEADER_MAX;
   encoding plain = { buffer, 0, RWS_CODEC_ZSTD, RWS_FILTER_NONE };
-  if (width == 8 && plan == NULL && repeated_doubles(data, n))
+  if (!w->compact && width == 8 && plan == NULL && repeated_doubles(data, n))
     plain.size = rws_zstd_compress(w->encoder, data, n, buffer, n);
 
   bool use_plain = plain.size != 0 && recent && trial->plain && plain_like_trial(w, trial, data, &plain);
   encoding best = use_plain ? plain : encode_block(w, data, n, width, trial, follow, plan, &plain);
+
+  /* The unshuffled frame is independent of whether the block packed.
+     Use a buffer that the winner no longer needs. */
+  if (w->compact && is_element_width(width)) {
+    uint8_t* dest = best.data == buffer ? buffer + RWS_BLOCK_SIZE + BLOCK_HEADER_MAX : buffer;
+    encoding frame = { dest, rws_zstd_compress(w->encoder, data, n, dest, n), RWS_CODEC_ZSTD, RWS_FILTER_NONE };
+    if (frame.size != 0)
+      consider(&best, &frame, n, plan);
+  }
   size_t length = encode_block_header(header, n, &best, plan);
 
   if (follow && !packed_like_trial(trial, &best, length + best.size)) {
@@ -1165,6 +1285,7 @@ static void write_block(
     if (block_size(n, &candidate, &alternative) < length + best.size) {
       best = candidate;
       length = encode_block_header(header, n, &best, &alternative);
+      plan = &alternative;
       /* The next block must try its own scale. */
       if (trial != NULL)
         *trial = (block_trial) { 0 };
@@ -1243,6 +1364,17 @@ static void write_block(
     }
   }
 
+  /* Compare against the final whole-block winner, including outliers and
+     any enabled filters. Only the layout we emit contributes version bits. */
+  size_t step = subdivision(w, data, n, width, plan);
+  if (step != 0 && write_smaller_blocks(w, data, n, width, step, &best, header, length, stable)) {
+    if (trial != NULL)
+      memset(trial, 0, sizeof(*trial));
+    if (w->stats != NULL && have_alternative && alternative.exponent != 0)
+      w->stats->values[RWS_STAT_decimal_plans]++;
+    return;
+  }
+
   w->block_versions |= block_version(best.filter);
   if (w->stats != NULL) {
     account_block(w, data, &best, length + best.size);
@@ -1251,6 +1383,10 @@ static void write_block(
     if ((plan != NULL || have_alternative) && !is_pack_filter(best.filter))
       w->stats->values[RWS_STAT_pack_lost]++;
   }
+
+  /* A losing split has already written the saved whole block. */
+  if (step != 0)
+    return;
 
   if (best.data == data) {
     writer_write(w, header, length);
@@ -1495,6 +1631,7 @@ void rws_writer_close(rws_writer* w)
   free(w->path);
   free(w->temp_path);
   free_payloads(&w->payloads);
+  free(w->split);
   free(w->work);
   free(w->codes);
   free(w->wholes);

@@ -1,6 +1,6 @@
 # Experiments for smaller workspace files
 
-Use `compress = TRUE` and set either or both environment variables before
+Use `compress = TRUE` or `compress = "compact"` and set either or both switches before
 writing. Both experiments take extra time to save. Neither changes the
 default settings or requires an option at read time.
 
@@ -24,7 +24,9 @@ smaller encoding including its header. This uses the existing format.
 
 `RWS_PREDICT=1` tries four ways of predicting integer or double values.
 Each block competes with the existing encodings, including byte alignment
-if enabled. Files that use prediction set bit 12 of the format version.
+if enabled. The writer compares the winning block with any smaller
+subdivision before committing to a format. Files that use prediction set
+bit 12 of the format version.
 Older readers reject them before restoring any bindings. Leave the switch
 unset when sharing files with those readers.
 

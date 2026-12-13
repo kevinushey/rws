@@ -1834,8 +1834,27 @@ test_that("Sparse numeric patches keep the exact bytes of exceptions", {
   if (packs_decimals()) {
     prices <- sample.int(100000L, 32768L, TRUE) / 100
     special <- c(-0, pi, Inf, -Inf, NA_real_, NaN, -NaN, 1.23456789)
-    for (k in c(4L, 8L, 64L, 1024L))
+    for (k in c(4L, 8L))
       compare(replace(prices, seq_len(k), rep_len(special, k)))
+
+    # When all the exceptions fit in the first child, splitting can
+    # beat patches. A discarded patch must leave no version bit behind.
+    for (k in c(64L, 1024L)) {
+      clustered <- replace(prices, seq_len(k), rep_len(special, k))
+      Sys.unsetenv("RWS_PATCHES")
+      split <- rws_serialize(clustered, TRUE)
+      Sys.setenv(RWS_PATCHES = "1")
+      expect_identical(rws_serialize(clustered, TRUE), split)
+      expect_compressed_roundtrip(clustered)
+      stats <- .Call(rws:::r_rws_diagnostics, clustered)
+      expect_identical(stats[["patches_blocks"]], 0)
+      expect_identical(sum(stats[1:6]), as.numeric(length(split)))
+      expect_identical(sum(written_blocks(split)$size == 8192), 32L)
+
+      # Distributed exceptions leave many children with a wide range.
+      at <- as.integer(seq.int(1025L, length(prices), length.out = k))
+      compare(replace(prices, at, rep_len(special, k)))
+    }
     expect_compressed_roundtrip(replace(prices, 1:1025, pi))
     expect_compressed_roundtrip(replace(prices, 1:3, special[1:3]))
   }
@@ -1914,4 +1933,60 @@ test_that("the text experiment compares frames and leaves numeric and raw payloa
   expect_identical(lapply(values, encode), before)
   expect_lt(length(encode(text)), length(fast))
   expect_compressed_roundtrip(list(text, values, text, seq_len(35) / 3))
+})
+
+test_that("compact compression compares encodings again when the distribution changes", {
+  set.seed(6)
+  n <- block_length(1L)
+  x <- c(sample.int(16L, n, TRUE), sample.int(13L, 7 * n, TRUE))
+  compact <- rws_serialize(x, "compact")
+  expect_lt(length(compact), length(rws_serialize(x, TRUE)))
+  expect_identical(rws_unserialize(compact), x)
+  for (v in list(runif(n), sample(runif(64), n, TRUE), c(x, NA_real_, -0, Inf), random_raw(n))) {
+    b <- rws_serialize(v, "compact")
+    expect_true(identical(rws_unserialize(b), v, num.eq = FALSE, single.NA = FALSE))
+    expect_true(length(b) <= length(rws_serialize(v, TRUE)))
+  }
+
+  file <- tempfile()
+  rws_write(x, file, "compact")
+  expect_identical(rws_read(file), x)
+  rws_save(file, list2env(list(x = x)), "compact")
+  target <- new.env()
+  rws_load(file, target)
+  expect_identical(target$x, x)
+  unlink(file)
+})
+
+test_that("local changes can justify the headers of smaller blocks", {
+  n <- 32768L
+  prices <- sample.int(100000L, n, TRUE) + 0
+  prices[c(100, 9000, 18000, 31000)] <- c(pi, -pi, sqrt(2), exp(1))
+  expect_compressed_roundtrip(prices)
+  expect_lt(compression_ratio(prices), 18 / 64)
+  blocks <- written_blocks(rws_serialize(prices, compress = TRUE))
+  expect_identical(sum(blocks$size == 8192), 32L)
+  stats <- .Call(rws:::r_rws_diagnostics, prices)
+  expect_identical(sum(stats[grepl("_blocks$", names(stats))]), as.numeric(nrow(blocks)))
+  expect_identical(sum(stats[1:6]), as.numeric(length(rws_serialize(prices, TRUE))))
+
+  ranges <- c(sample.int(31L, n, TRUE), 1000000L + sample.int(31L, n, TRUE))
+  expect_lt(compression_ratio(ranges), 6 / 32)
+  expect_compressed_roundtrip(c(ranges, ranges, ranges[1:50001]))
+  noise <- rnorm(n)
+  expect_identical(nrow(payload_blocks(noise)), 1L)
+  expect_compressed_roundtrip(c(noise, prices, prices[1:12345], noise))
+})
+
+test_that("subdivision preserves borrowing of unchanged regions", {
+  set.seed(91)
+  x <- random_integers(65536L)
+  x[1:512] <- sample.int(2^27, 512L, TRUE)
+  expect_identical(nrow(payload_blocks(x)), 1L)
+  expect_identical(borrowed_size(x, TRUE), 2^18)
+  expect_compressed_roundtrip(x)
+  y <- c(as.numeric(sample.int(100000L, 16384L, TRUE)), random_doubles(16384L))
+  expect_identical(nrow(payload_blocks(y)), 0L)
+  expect_identical(borrowed_size(y, TRUE), 2^17)
+  expect_compressed_roundtrip(y)
 })

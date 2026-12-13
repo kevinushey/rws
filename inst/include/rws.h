@@ -153,6 +153,12 @@ SEXP rws_read(const char* path);
 /* Serialize a single object to a raw vector. */
 SEXP rws_serialize(SEXP object, const rws_options* options);
 
+/* As above, with compression and a size-focused search on each block.
+   The options structure and the meaning of its compress field are unchanged. */
+void rws_save_compact(SEXP env, const char* path);
+void rws_write_compact(SEXP object, const char* path);
+SEXP rws_serialize_compact(SEXP object);
+
 /* Reconstruct an object from bytes produced by rws_serialize(). */
 SEXP rws_unserialize(const void* data, size_t size);
 
