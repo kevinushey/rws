@@ -1685,3 +1685,28 @@ test_that("diagnostics account for exactly the compressed stream", {
     expect_identical(diagnose(constant)[["decimal_plans"]], as.numeric(sum(packed$exponent > 0)))
   }
 })
+
+test_that("Numeric palettes preserve distinct bit patterns", {
+  set.seed(97)
+  old <- Sys.getenv("RWS_PALETTE", unset = NA_character_)
+  on.exit(if (is.na(old)) Sys.unsetenv("RWS_PALETTE") else Sys.setenv(RWS_PALETTE = old))
+  Sys.setenv(RWS_PALETTE = "1")
+  compare <- function(x) {
+    Sys.unsetenv("RWS_PALETTE")
+    before <- rws_serialize(x, TRUE)
+    Sys.setenv(RWS_PALETTE = "1")
+    expect_true(identical(rws_unserialize(before), x, num.eq = FALSE, single.NA = FALSE))
+    after <- rws_serialize(x, TRUE)
+    expect_gt(.Call(rws:::r_rws_diagnostics, x)[["palette_blocks"]], 0)
+    expect_lt(length(after), length(before))
+    expect_true(identical(rws_unserialize(after), x, num.eq = FALSE, single.NA = FALSE))
+    expect_serialized_as_written(x, TRUE)
+    after[10:13] <- before[10:13]
+    expect_error(rws_unserialize(after), "unknown block filter")
+  }
+  values <- c(runif(1000L), 0, -0, Inf, -Inf, NA_real_, NaN, -NaN)
+  compare(sample(values, 65539, TRUE))
+  compare(sample(c(NA_integer_, sample.int(2^30, 507)), 65536, TRUE))
+  expect_compressed_roundtrip(list(runif(32768), sample.int(100L, 65536, TRUE)))
+  expect_compressed_roundtrip(sample(runif(2049), 131072, TRUE))
+})

@@ -84,9 +84,11 @@ static unsigned filter_width(unsigned filter)
 {
   switch (filter) {
   case RWS_FILTER_SHUFFLE4:
+  case RWS_FILTER_PALETTE4:
   case RWS_FILTER_PACK4:
     return 4;
   case RWS_FILTER_SHUFFLE8:
+  case RWS_FILTER_PALETTE8:
   case RWS_FILTER_PACK8:
     return 8;
   default:
@@ -97,6 +99,22 @@ static unsigned filter_width(unsigned filter)
 static bool is_pack_filter(unsigned filter)
 {
   return filter == RWS_FILTER_PACK4 || filter == RWS_FILTER_PACK8;
+}
+
+static uint32_t block_version(unsigned filter)
+{
+  switch (filter) {
+  case RWS_FILTER_PALETTE4:
+  case RWS_FILTER_PALETTE8:
+    return RWS_VERSION_PALETTE;
+  default:
+    return 0;
+  }
+}
+
+static bool stored_length(unsigned filter)
+{
+  return filter == RWS_FILTER_PALETTE4 || filter == RWS_FILTER_PALETTE8;
 }
 
 /* ---- writer ---- */
@@ -290,7 +308,7 @@ static size_t encode_block_header(uint8_t* header, size_t n, const encoding* cho
     }
   }
 
-  if (chosen->codec != RWS_CODEC_STORED)
+  if (chosen->codec != RWS_CODEC_STORED || stored_length(chosen->filter))
     length += encode_varint(header + length, chosen->size);
 
   return length;
@@ -918,7 +936,9 @@ static void account_block(rws_writer* w, const uint8_t* data, const encoding* be
 
   /* Same ordering for bytes and counts. */
   unsigned method;
-  if (is_pack_filter(best->filter))
+  if (best->filter == RWS_FILTER_PALETTE4 || best->filter == RWS_FILTER_PALETTE8)
+    method = 5;
+  else if (is_pack_filter(best->filter))
     method = best->codec == RWS_CODEC_STORED ? 3 : 4;
   else if (best->filter != RWS_FILTER_NONE)
     method = 2;
@@ -1067,6 +1087,22 @@ static void write_block(
     }
   }
 
+  /* Keep the normal winner intact while testing a block-local alternative. */
+  if (w->try_palette && is_element_width(width) && n >= RWS_FILTER_MIN_SIZE) {
+    size_t bound = rws_zstd_bound(RWS_BLOCK_SIZE);
+    uint8_t* second = buffer + RWS_BLOCK_SIZE + BLOCK_HEADER_MAX;
+    uint8_t* dest = best.data == second ? second + bound + BLOCK_HEADER_MAX : second;
+    size_t size = rws_encode_palette(w, data, n, width, dest);
+    encoding candidate = { dest, size, RWS_CODEC_STORED, (width == 4 ? RWS_FILTER_PALETTE4 : RWS_FILTER_PALETTE8) };
+    if (size != 0 && block_size(n, &candidate, NULL) < length + best.size) {
+      best = candidate;
+      length = encode_block_header(header, n, &best, NULL);
+      if (trial != NULL)
+        memset(trial, 0, sizeof(*trial));
+    }
+  }
+
+  w->block_versions |= block_version(best.filter);
   if (w->stats != NULL) {
     account_block(w, data, &best, length + best.size);
     if (have_alternative && alternative.exponent != 0)
@@ -1111,6 +1147,8 @@ void rws_writer_flush(rws_writer* w, unsigned width)
 
 void rws_writer_start_blocks(rws_writer* w)
 {
+  const char* palette = getenv("RWS_PALETTE");
+  w->try_palette = palette != NULL && strcmp(palette, "1") == 0;
   /* see write_block() for what goes where */
   w->work = malloc(RWS_BLOCK_SIZE + 3 * BLOCK_HEADER_MAX + 2 * rws_zstd_bound(RWS_BLOCK_SIZE));
   w->codes = malloc(RWS_BLOCK_SIZE);
@@ -1195,6 +1233,13 @@ void rws_writer_commit_file(rws_writer* w)
 {
   rws_writer_flush(w, 1);
 
+  if (w->block_versions) {
+    uint32_t version = RWS_FORMAT_VERSION | w->block_versions;
+    if (fseek(w->file, RWS_MAGIC_SIZE + 1, SEEK_SET) != 0 ||
+        fwrite(&version, 1, sizeof(version), w->file) != sizeof(version))
+      Rf_error("rws: cannot write to '%s': %s", w->temp_path, strerror(errno));
+  }
+
   /* Mark features only when used, so an older reader stops at the header
      before restoring any bindings if it cannot read the file. */
   if (w->flags & (RWS_HEADER_DICTIONARIES | RWS_HEADER_CUSTOM)) {
@@ -1227,6 +1272,10 @@ SEXP rws_writer_commit_memory(rws_writer* w)
     size = w->output_size;
   }
 
+  if (w->block_versions) {
+    uint32_t version = RWS_FORMAT_VERSION | w->block_versions;
+    memcpy(data + RWS_MAGIC_SIZE + 1, &version, sizeof(version));
+  }
   data[RWS_HEADER_SIZE - 1] = w->flags;
   check_result_size(w, size);
 
@@ -1526,7 +1575,7 @@ static void read_block_header(rws_reader* r, block* b)
   b->codec = method & RWS_CODEC_MASK;
   b->filter = method >> 4;
 
-  if (b->filter > RWS_FILTER_PACK8)
+  if (b->filter > RWS_FILTER_PACK8 && !(block_version(b->filter) & r->block_versions))
     rws_corrupt("unknown block filter");
   if (b->size % filter_width(b->filter) != 0)
     rws_corrupt("invalid block");
@@ -1534,6 +1583,13 @@ static void read_block_header(rws_reader* r, block* b)
   if (is_pack_filter(b->filter)) {
     read_packing(r, b);
     b->filtered_size = rws_packed_size(b->size / filter_width(b->filter), b->packing.bits);
+  }
+
+  if (stored_length(b->filter)) {
+    uint64_t bytes = raw_varint(r);
+    if (b->codec != RWS_CODEC_STORED || bytes == 0 || bytes >= b->size)
+      rws_corrupt("invalid stored filter block");
+    b->filtered_size = (size_t) bytes;
   }
 
   b->stored_size = b->filtered_size;
@@ -1577,6 +1633,11 @@ static void read_block_data(rws_reader* r, const block* b, uint8_t* dest)
   }
 
   switch (b->filter) {
+  case RWS_FILTER_PALETTE4:
+  case RWS_FILTER_PALETTE8:
+    memset(r->work + b->filtered_size, 0, RWS_PACK_SLACK);
+    rws_decode_palette(r, b->filtered_size, b->size, filter_width(b->filter), dest);
+    break;
   case RWS_FILTER_SHUFFLE4:
   case RWS_FILTER_SHUFFLE8:
     rws_unshuffle(r->work, dest, b->size, filter_width(b->filter));

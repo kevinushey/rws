@@ -46,8 +46,9 @@
  *            base, a zigzag varint
  *            8 bytes for each special element (RWS_FILTER_PACK8 only)
  *
- * The stored size is there for a codec other than RWS_CODEC_STORED, and is
- * smaller than what the codec was given. The data of RWS_CODEC_ZSTD is one
+ * Stored blocks with a variable-length filter payload include its byte count.
+ * A compressed block includes its stored size, smaller than the input
+ * to the codec. The data of RWS_CODEC_ZSTD is one
  * Zstandard frame or several, one after another, which together decode to
  * what the codec was given. A block decodes to at most
  * RWS_BLOCK_SIZE bytes. The payload of a vector starts a block of its own
@@ -91,6 +92,11 @@
 #define RWS_HEADER_ENCODING 0x02
 #define RWS_HEADER_DICTIONARIES 0x04
 #define RWS_HEADER_CUSTOM 0x08
+
+/* Mark streams only if a block uses this extension. */
+#define RWS_VERSION_PALETTE (1u << 9)
+#define RWS_FILTER_PALETTE4 7
+#define RWS_FILTER_PALETTE8 8
 
 /* The most entries in the dictionary of one character vector. */
 #define RWS_DICTIONARY_BITS 12
@@ -440,11 +446,13 @@ enum {
   RWS_STAT_shuffled_bytes,
   RWS_STAT_packed_bytes,
   RWS_STAT_repacked_bytes,
+  RWS_STAT_palette_bytes,
   RWS_STAT_stored_blocks,
   RWS_STAT_plain_blocks,
   RWS_STAT_shuffled_blocks,
   RWS_STAT_packed_blocks,
   RWS_STAT_repacked_blocks,
+  RWS_STAT_palette_blocks,
   RWS_STAT_pack_width,
   RWS_STAT_pack_precision,
   RWS_STAT_pack_exceptions,
@@ -553,6 +561,8 @@ typedef struct rws_writer {
   bool blocks;
   size_t unpolled;  /* bytes in blocks since the last look for an interrupt */
   uint8_t* work;    /* a block being filtered and compressed */
+  uint32_t block_versions; /* extensions used by the winning blocks */
+  bool try_palette;
   rws_zstd_encoder* encoder;
   uint32_t* codes;  /* for rws_pack() */
   int64_t* wholes;  /* for rws_pack_plan() */
@@ -727,6 +737,7 @@ typedef struct rws_reader {
      decoded, which is in 'buffer' or in the memory being read. */
   bool blocks;
   bool dictionaries; /* RWS_STR_DICT is allowed */
+  uint32_t block_versions;
   SEXP find_unwrap;  /* NULL unless the header allows RWS_CUSTOM */
   const uint8_t* raw_cur;
   const uint8_t* raw_end;
@@ -837,5 +848,8 @@ uint8_t rws_read_header(rws_reader* r);
 SEXP rws_read_object(rws_reader* r);
 SEXP rws_read_bindings(rws_reader* r, SEXP env);
 void rws_read_end(rws_reader* r);
+
+size_t rws_encode_palette(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest);
+void rws_decode_palette(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest);
 
 #endif /* RWS_INTERNAL_H */
