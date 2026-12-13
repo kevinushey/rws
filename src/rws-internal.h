@@ -92,6 +92,11 @@
 #define RWS_HEADER_DICTIONARIES 0x04
 #define RWS_HEADER_CUSTOM 0x08
 
+/* Mark streams only if a block uses this extension. */
+#define RWS_VERSION_PATCHES (1u << 8)
+#define RWS_FILTER_PATCHES4 5
+#define RWS_FILTER_PATCHES8 6
+
 /* The most entries in the dictionary of one character vector. */
 #define RWS_DICTIONARY_BITS 12
 #define RWS_DICTIONARY_MAX (1u << RWS_DICTIONARY_BITS)
@@ -507,6 +512,8 @@ typedef struct rws_writer {
   bool blocks;
   size_t unpolled;  /* bytes in blocks since the last look for an interrupt */
   uint8_t* work;    /* a block being filtered and compressed */
+  bool try_patches;
+  bool used_patches;
   rws_zstd_encoder* encoder;
   uint32_t* codes;  /* for rws_pack() */
   int64_t* wholes;  /* for rws_pack_plan() */
@@ -669,6 +676,7 @@ typedef struct rws_reader {
      decoded, which is in 'buffer' or in the memory being read. */
   bool blocks;
   bool dictionaries; /* RWS_STR_DICT is allowed */
+  bool patches;
   SEXP find_unwrap;  /* NULL unless the header allows RWS_CUSTOM */
   const uint8_t* raw_cur;
   const uint8_t* raw_end;
@@ -779,5 +787,8 @@ uint8_t rws_read_header(rws_reader* r);
 SEXP rws_read_object(rws_reader* r);
 SEXP rws_read_bindings(rws_reader* r, SEXP env);
 void rws_read_end(rws_reader* r);
+
+size_t rws_encode_patches(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest);
+void rws_decode_patches(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest);
 
 #endif /* RWS_INTERNAL_H */

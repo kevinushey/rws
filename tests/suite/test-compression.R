@@ -1613,3 +1613,34 @@ test_that("strings that repeat fill a block as far as any strings do", {
   expect_identical(blocks$size[1:3], 2^18 - c(8, 9, 8))
   expect_compressed_roundtrip(x)
 })
+
+test_that("Sparse numeric patches keep the exact bytes of exceptions", {
+  set.seed(96)
+  old <- Sys.getenv("RWS_PATCHES", unset = NA_character_)
+  on.exit(if (is.na(old)) Sys.unsetenv("RWS_PATCHES") else Sys.setenv(RWS_PATCHES = old))
+  Sys.setenv(RWS_PATCHES = "1")
+  compare <- function(x) {
+    Sys.unsetenv("RWS_PATCHES")
+    before <- rws_serialize(x, TRUE)
+    Sys.setenv(RWS_PATCHES = "1")
+    expect_true(identical(rws_unserialize(before), x, num.eq = FALSE, single.NA = FALSE))
+    after <- rws_serialize(x, TRUE)
+    expect_lt(length(after), length(before))
+    expect_true(identical(rws_unserialize(after), x, num.eq = FALSE, single.NA = FALSE))
+    expect_serialized_as_written(x, TRUE)
+    after[10:13] <- before[10:13]
+    expect_error(rws_unserialize(after), "unknown block filter")
+  }
+  counts <- sample.int(511L, 65536, TRUE)
+  compare(replace(counts, c(1L, 777L, 65536L), c(NA_integer_, -2000000000L, 2000000000L)))
+  if (packs_decimals()) {
+    prices <- sample.int(100000L, 32768L, TRUE) / 100
+    special <- c(-0, pi, Inf, -Inf, NA_real_, NaN, -NaN, 1.23456789)
+    for (k in c(4L, 8L, 64L, 1024L))
+      compare(replace(prices, seq_len(k), rep_len(special, k)))
+    expect_compressed_roundtrip(replace(prices, 1:1025, pi))
+    expect_compressed_roundtrip(replace(prices, 1:3, special[1:3]))
+  }
+  control <- replace(sample.int(100L, 65536, TRUE), 1L, 2000000000L)
+  expect_compressed_roundtrip(list(control, counts, runif(32768), random_integers(65536)))
+})
