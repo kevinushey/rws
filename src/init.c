@@ -1,6 +1,7 @@
 /* Glue between the rws library and the R package; not part of the library. */
 
 #include <locale.h>
+#include <stdio.h>
 #include <stdlib.h>
 
 #include <Rinternals.h>
@@ -462,6 +463,17 @@ static SEXP r_rws_zstd_frame(SEXP bytes, SEXP raw)
   return result;
 }
 
+/* This key stays in the reader's private environment, never in a file. */
+static SEXP r_rws_xml_key(SEXP owner)
+{
+  if (TYPEOF(owner) != EXTPTRSXP)
+    Rf_error("rws: invalid xml2 document key");
+
+  char key[64];
+  snprintf(key, sizeof(key), "%p", (void*) owner);
+  return Rf_mkString(key);
+}
+
 /* xml2 keeps the node and its owner in a pair of external pointers.
    The destination is a fresh node made by our reader. Replacing its
    fields keeps all earlier references to that list in sync. */
@@ -482,6 +494,7 @@ static SEXP r_rws_link_xml_node(SEXP dest, SEXP src)
 }
 
 static const R_CallMethodDef call_methods[] = {
+  { "r_rws_xml_key", (DL_FUNC) &r_rws_xml_key, 1 },
   { "r_rws_link_xml_node", (DL_FUNC) &r_rws_link_xml_node, 2 },
   { "r_rws_save", (DL_FUNC) &r_rws_save, 3 },
   { "r_rws_load", (DL_FUNC) &r_rws_load, 2 },

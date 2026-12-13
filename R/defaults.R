@@ -55,15 +55,30 @@ xml_location <- function(x) {
     if (inherits(parent, "xml_missing"))
       return(NULL)
 
-    if (xml2::xml_type(x) == "attribute") {
+    type <- xml2::xml_type(x)
+    if (type == "attribute") {
       attrs <- xml2::xml_find_all(parent, "@*", ns = character())
       pos <- which(vapply(attrs, function(a) identical(a$node, x$node), logical(1)))
       if (length(pos) != 1L)
         return(NULL)
       path <- paste0("/@*[", pos, "]", path)
     } else {
-      index <- xml2::xml_find_num(x, "count(preceding-sibling::node())", ns = character())
-      path <- paste0("/node()[", index + 1, "]", path)
+      # Adjacent text can become one node on read. Count elements
+      # independently, and use the standalone text if the count changes.
+      step <- switch(type,
+        element = "*",
+        text = , cdata = "text()",
+        comment = "comment()",
+        pi = "processing-instruction()",
+        return(NULL)
+      )
+      count <- paste0("count(preceding-sibling::", step, ")")
+      index <- xml2::xml_find_num(x, count, ns = character())
+      if (step == "text()") {
+        total <- xml2::xml_find_num(x, "count(../text())", ns = character())
+        path <- paste0("[count(../text())=", total, "]", path)
+      }
+      path <- paste0("/", step, "[", index + 1, "]", path)
     }
     x <- parent
   }
@@ -94,23 +109,21 @@ wrap_xml_tree <- function(x) {
   value
 }
 
-# Each reader has its own list of documents. The key is a separate R
-# object for each document, even though all the restored addresses are NULL.
+# The owner is a distinct R object even though its restored external
+# address is NULL. Index it only within this read and keep it alive.
 xml_tree_reader <- function() {
-  trees <- NULL
+  trees <- new.env(parent = emptyenv())
   function(value) {
     owner <- attr(value, "xml_owner", exact = TRUE)
     if (is.null(owner))
       return(unwrap_xml(value))
 
-    tree <- trees
-    while (!is.null(tree) && !.Call(r_rws_same_object, owner, tree$owner))
-      tree <- tree$previous
+    key <- .Call(r_rws_xml_key, owner)
+    tree <- trees[[key]]
     if (is.null(tree)) {
       tree <- new.env(parent = emptyenv())
       tree$owner <- owner
-      tree$previous <- trees
-      trees <<- tree
+      trees[[key]] <- tree
     }
     unwrap_xml_tree(value, tree)
   }
@@ -125,14 +138,30 @@ unwrap_xml_tree <- function(value, tree) {
         return(node)
     }
     node <- unwrap_xml(value)
-    tree$pending <- list(node = node, path = path, next_node = tree$pending)
+    original <- as.character(node, options = character())
+    tree$pending <- list(node = node, path = path, original = original, next_node = tree$pending)
     return(node)
   }
 
   if (is.null(tree$doc)) {
     tree$doc <- unwrap_xml(value)
-    # A node can precede its document, even in another binding. Update
-    # the handle already returned to all references to that node.
+    # An enclosing unwrap method can edit a standalone node before
+    # its document arrives. Apply those edits before linking handles.
+    pending <- tree$pending
+    while (!is.null(pending)) {
+      if (!identical(pending$original, as.character(pending$node, options = character()))) {
+        node <- xml2::xml_find_first(tree$doc, pending$path, ns = character())
+        if (!inherits(node, "xml_missing")) {
+          if (xml2::xml_type(node) == "element")
+            xml2::xml_replace(node, pending$node)
+          else
+            xml2::xml_set_text(node, xml2::xml_text(pending$node))
+        }
+      }
+      pending <- pending$next_node
+    }
+
+    # Update the handle already returned to all references to the node.
     while (!is.null(tree$pending)) {
       pending <- tree$pending
       node <- xml2::xml_find_first(tree$doc, pending$path, ns = character())

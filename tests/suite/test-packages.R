@@ -287,6 +287,47 @@ test_that("xml2 sharing distinguishes documents and handles namespaces and detac
   expect_identical(xml2::xml_text(out[[2]]), "")
 })
 
+test_that("xml2 positions survive coalescing adjacent text", {
+  skip_if_not_installed("xml2")
+
+  for (reverse in c(FALSE, TRUE)) {
+    doc <- xml2::read_xml("<r>one<cut/>two<a>A</a><a>B</a></r>")
+    xml2::xml_remove(xml2::xml_child(doc, 1))
+    x <- list(doc, xml2::xml_child(doc, 1), xml2::xml_contents(doc)[[1]])
+    out <- if (reverse) rev(roundtrip(rev(x))) else roundtrip(x)
+    expect_identical(xml2::xml_text(out[[3]]), xml2::xml_text(x[[3]]))
+    expect_identical(xml2::xml_text(out[[2]]), "A")
+    xml2::xml_set_text(out[[2]], "new")
+    expect_identical(xml2::xml_text(out[[1]]), "onetwonewB")
+  }
+})
+
+test_that("an xml2 node edited during a nested read keeps the edit", {
+  skip_if_not_installed("xml2")
+
+  inner <- xml2::read_xml("<r><a>inside</a></r>")
+  bytes <- rws_serialize(list(xml2::xml_child(inner), inner))
+  rws_register_wrapper("xml_box", function(x) x[[1]], function(node) {
+    inside <- rws_unserialize(bytes)
+    xml2::xml_set_text(inside[[1]], "inner")
+    xml2::xml_set_text(node, "outer")
+    list(node, inside[[2]])
+  })
+  on.exit(rws_unregister_wrapper("xml_box"))
+
+  for (reverse in c(FALSE, TRUE)) {
+    doc <- xml2::read_xml("<r><a>outside</a></r>")
+    box <- structure(list(xml2::xml_child(doc)), class = "xml_box")
+    x <- list(doc, box)
+    out <- if (reverse) rev(roundtrip(rev(x))) else roundtrip(x)
+    expect_identical(xml2::xml_text(out[[1]]), "outer")
+    expect_identical(xml2::xml_text(out[[2]][[1]]), "outer")
+    expect_identical(xml2::xml_text(out[[2]][[2]]), "inner")
+    xml2::xml_set_text(out[[2]][[1]], "again")
+    expect_identical(xml2::xml_text(out[[1]]), "again")
+  }
+})
+
 test_that("xml2 preserves whitespace between elements without adding indentation", {
   skip_if_not_installed("xml2")
 
