@@ -113,30 +113,35 @@ test_that("balanced samples byte alignment before comparing complete frames", {
     x <- as.double(sample(c(0:59, rep(c(0, 15, 30, 45), 30)), 32768L, TRUE))
     y <- replace(x * 10, 1:512, 0)
     y[c(1511, 11111, 22001)] <- c(-0, NaN, NA_real_)
-    check <- function(values, bits) {
+    check <- function(values, bits, align = TRUE) {
       Sys.setenv(RWS_ALIGN = 0)
       before <- rws_serialize(values, TRUE)
+      Sys.setenv(RWS_ALIGN = 1)
+      forced <- rws_serialize(values, TRUE)
+      expect_lt(length(forced), length(before))
+      expect_identical(file_header(forced), file_header(before))
+      expect_identical(packings(values)$bits, bits)
+
       Sys.unsetenv("RWS_ALIGN")
       bytes <- rws_serialize(values, "balanced")
-      expect_lt(length(bytes), length(before))
-      expect_identical(file_header(bytes), file_header(before))
-      expect_identical(packings(values)$bits, bits)
+      expect_true(identical(bytes, if (align) forced else before))
       expect_true(identical(bytes, written_bytes(values, TRUE)))
+      expect_true(identical(forced, rws_serialize(values, "compact")))
       expect_true(identical(rws_unserialize(bytes), values, num.eq = FALSE, single.NA = FALSE))
+      expect_true(identical(rws_unserialize(forced), values, num.eq = FALSE, single.NA = FALSE))
     }
     check(x, 8)
     check(y, 16)
 
+    # The 1 KiB sample may cover at most a quarter of the aligned codes.
+    check(x[1:4095], 8, align = FALSE)
+    check(x[1:4096], 8)
+    check(y[1:2047], 16, align = FALSE)
+    check(y[1:2048], 16)
+
     # A noisy prefix hides a saving that the full search finds.
     z <- replace(x, 1:1024, as.double(sample(0:59, 1024L, TRUE)))
-    sampled <- rws_serialize(z, TRUE)
-    Sys.setenv(RWS_ALIGN = 0)
-    expect_true(identical(sampled, rws_serialize(z, TRUE)))
-    Sys.setenv(RWS_ALIGN = 1)
-    forced <- rws_serialize(z, TRUE)
-    expect_lt(length(forced), length(sampled))
-    Sys.unsetenv("RWS_ALIGN")
-    expect_true(identical(forced, rws_serialize(z, "compact")))
+    check(z, 8, align = FALSE)
   })
 })
 
