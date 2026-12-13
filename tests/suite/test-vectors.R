@@ -319,6 +319,28 @@ test_that("strings that repeat are written as references of any size, and NA as 
   }
 })
 
+test_that("short references of mixed widths can run into a new string or a buffer end", {
+  distinct <- sprintf("ref-%d", seq_len(8193L))
+  # The last one-byte id, first and last two-byte ids and first three-byte
+  # id. In particular, a byte after a short reference can have its high bit set.
+  labels <- c(distinct[c(64, 65, 8192, 8193)], NA)
+  repeats <- rep(labels, 40000L)
+  x <- c(distinct, labels, "new", repeats)
+  expected <- c(reference_bytes(repeats, distinct), as.raw(0x1f))
+
+  bytes <- rws_serialize(x)
+  expect_identical(utils::tail(bytes, length(expected)), expected)
+  expect_identical(rws_unserialize(bytes), x)
+
+  file <- tempfile()
+  on.exit(unlink(file))
+  for (compress in c(FALSE, TRUE)) {
+    rws_write(x, file, compress = compress)
+    expect_identical(rws_read(file), x)
+    expect_serialized_as_written(x, compress)
+  }
+})
+
 test_that("a vector that starts with NA round-trips, as the first strings that there are", {
   expect_roundtrip(NA_character_)
   expect_roundtrip(rep(NA_character_, 100))

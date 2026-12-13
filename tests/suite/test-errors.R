@@ -310,6 +310,26 @@ test_that("truncated input is an error", {
   expect_error(rws_unserialize(c(bytes, as.raw(0))), NA)
 })
 
+test_that("a run of short string references stops at an unknown or longer id", {
+  for (count in c(128L, 16384L)) {
+    distinct <- sprintf("ref-%d", seq_len(count))
+    x <- c(distinct, rep(distinct[[1L]], 64L))
+    bytes <- rws_serialize(x)
+
+    # Replace a one-byte reference in the middle of the run. A fourth
+    # byte can still name the first string, or change the id entirely.
+    at <- length(bytes) - 32L
+    before <- bytes[seq_len(at - 1L)]
+    after <- bytes[(at + 1L):length(bytes)]
+    expect_error(rws_unserialize(c(before, varints(2 * count + 1), after)), "unknown string")
+
+    more <- as.raw(c(0x81, 0x80, 0x80))
+    expect_identical(rws_unserialize(c(before, more, as.raw(0), after)), x)
+    expect_error(rws_unserialize(c(before, more, as.raw(1), after)), "unknown string")
+    expect_error(rws_unserialize(c(before, more)), "corrupt or truncated")
+  }
+})
+
 test_that("a reference to a string that was not read is rejected wherever it is", {
   x <- c("a", "b", "a", "b", "a", "b", NA)
   bytes <- rws_serialize(x)
