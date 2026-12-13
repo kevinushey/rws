@@ -352,13 +352,13 @@ static SEXP read_string(rws_reader* r)
 /* ---- attributes ---- */
 
 /*
- * Leave dimensions, dimnames and time spans of vectors to R, even on
+ * Let R check dimensions and dimnames against the elements, even on
  * S4 objects. A class extending a vector can have slots called 'names',
- * 'comment' or 'row.names' with their own types and lengths.
+ * 'comment', 'row.names' or 'tsp' with their own types and lengths.
  */
 static bool use_slot_assignment(SEXP x, SEXP name)
 {
-  if (name == R_DimSymbol || name == R_DimNamesSymbol || name == R_TspSymbol)
+  if (name == R_DimSymbol || name == R_DimNamesSymbol)
     return !rws_has_elements(x);
 
   /* R's headers have no variable for this symbol. A symbol is never
@@ -367,7 +367,7 @@ static bool use_slot_assignment(SEXP x, SEXP name)
   if (comment_symbol == NULL)
     comment_symbol = Rf_install("comment");
 
-  if (name == R_NamesSymbol || name == comment_symbol || name == R_RowNamesSymbol)
+  if (name == R_NamesSymbol || name == comment_symbol || name == R_RowNamesSymbol || name == R_TspSymbol)
     return !rws_has_elements(x) || Rf_isS4(x);
 
   return false;
@@ -395,6 +395,19 @@ static void set_attribute(SEXP x, SEXP name, SEXP value)
      comes to be marked as having a class. */
   if (value != R_NilValue && use_slot_assignment(x, name)) {
     R_do_slot_assign(x, name, value);
+    return;
+  }
+
+  /* R can convert labels to character in place. Check an S4 matrix's
+     dimnames on a copy so the slot keeps the actual labels and sharing.
+     Leave short lists to R, which extends them to the number of axes. */
+  if (name == R_DimNamesSymbol && Rf_isS4(x) && TYPEOF(value) == VECSXP) {
+    SEXP copy = PROTECT(Rf_shallow_duplicate(value));
+    Rf_setAttrib(x, name, copy);
+    SEXP stored = Rf_getAttrib(x, name);
+    if (stored != R_NilValue && XLENGTH(stored) == XLENGTH(value))
+      R_do_slot_assign(x, name, value);
+    UNPROTECT(1);
     return;
   }
 
@@ -442,7 +455,7 @@ static void read_attributes(rws_reader* r, SEXP x)
     /* Arithmetic on a multivariate time series can put 'tsp' before
        'dim'. Keep its place in the attribute list, but let R check the
        time span only once it knows how many rows there are. */
-    if (name == R_TspSymbol && value != R_NilValue && rws_has_elements(x)) {
+    if (name == R_TspSymbol && value != R_NilValue && !use_slot_assignment(x, name)) {
       R_do_slot_assign(x, name, value);
       check_tsp = true;
     } else {

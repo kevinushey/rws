@@ -46,7 +46,7 @@ test_that("an S4 vector keeps the type and length of its names slot", {
   }
 })
 
-test_that("an S4 vector keeps its comment and row.names slots", {
+test_that("an S4 vector keeps its comment, row.names and tsp slots", {
   check <- function(name, value) {
     cls <- paste0("RwsTestVector_", name, "_", typeof(value))
     generator <- methods::setClass(
@@ -73,6 +73,37 @@ test_that("an S4 vector keeps its comment and row.names slots", {
   check("comment", character())
   check("comment", 7L)
   check("row.names", 1.5)
+  check("tsp", "label")
+})
+
+test_that("an S4 matrix keeps integer labels in its dimnames slot", {
+  row <- methods::setClass(
+    "RwsTestRow",
+    contains = "matrix",
+    slots = c(dimnames = "list"),
+    where = environment()
+  )
+  on.exit(methods::removeClass("RwsTestRow", where = environment()))
+
+  x <- row(matrix(c(4, 5), 1, 2, dimnames = list("row", c("a", "b"))))
+  x@dimnames <- list("row", c(3L, 4L))
+  expect_true(methods::validObject(x))
+
+  for (mode in c("none", "fast", "balanced", "compact")) {
+    out <- rws_unserialize(rws_serialize(x, compress = mode))
+    expect_identical(out@dimnames, x@dimnames)
+    expect_identical(out, x)
+    expect_true(methods::validObject(out))
+
+    pair <- rws_unserialize(rws_serialize(list(x, x@dimnames), compress = mode))
+    expect_identical(pair[[1L]]@dimnames, x@dimnames)
+    expect_true(same_object(pair[[1L]]@dimnames, pair[[2L]]))
+  }
+
+  # An ordinary matrix with just the S4 bit still gets R's padding.
+  m <- asS4(matrix(1:2, 1, 2))
+  methods::slot(m, "dimnames", check = FALSE) <- list("row")
+  expect_identical(dimnames(roundtrip(m)), list("row", NULL))
 })
 
 test_that("S4 slots named as the attributes that R has rules for round-trip", {
