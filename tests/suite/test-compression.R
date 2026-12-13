@@ -326,15 +326,14 @@ test_that("doubles are packed alike whatever their elements turn into late in a 
 
   skip_if_not(packs_decimals(), "a build that packs decimals")
 
-  # A higher power of ten for the last elements of the last block: each
-  # block is planned for itself, and the last one from where it changes.
+  # The last block can keep the scale of the others, even if the last
+  # few elements would otherwise put it past 32 bits.
   block <- block_length(0)
   hundredths <- sample.int(10000L, 3 * block, replace = TRUE) / 100
   late <- list(
-    list(values = 0.125, exponent = 3),
-    list(values = c(0.125, 0.0625), exponent = 4),
-    # nine places take the hundredths out of what 32 bits can hold
-    list(values = c(0.5, 1e-9), exponent = NA)
+    list(values = 0.125, special = 1),
+    list(values = c(0.125, 0.0625), special = 2),
+    list(values = c(0.5, 1e-9), special = 1)
   )
 
   for (case in late) {
@@ -343,8 +342,8 @@ test_that("doubles are packed alike whatever their elements turn into late in a 
     expect_compressed_roundtrip(x)
 
     expected <- rbind(packing_of(x[seq_len(block)], 2, 0), packing_of(x[block + seq_len(block)], 2, 0))
-    if (!is.na(case$exponent))
-      expected <- rbind(expected, packing_of(x[2 * block + seq_len(block)], case$exponent, 0))
+    tail <- x[2 * block + seq_len(block)]
+    expected <- rbind(expected, packing_of(tail[tail == round(tail, 2)], 2, case$special))
 
     expect_identical(packings(x), expected)
   }
@@ -1612,4 +1611,20 @@ test_that("strings that repeat fill a block as far as any strings do", {
   blocks <- written_blocks(rws_serialize(x, compress = TRUE))
   expect_identical(blocks$size[1:3], 2^18 - c(8, 9, 8))
   expect_compressed_roundtrip(x)
+})
+
+test_that("outliers can use the remaining special codes without changing their bits", {
+  skip_if_not(packs_decimals(), "a build that packs decimals")
+  n <- 32768L
+  prices <- sample.int(100000L, n, TRUE) / 100
+  for (value in list(1.23456789, -1e10, c(-0, 0.123456, Inf), c(NaN, NA_real_, 5e9))) {
+    for (at in c(1L, 12345L, n - 5L)) {
+      x <- prices
+      x[at + seq_along(rep(value, 2L)) - 1L] <- rep(value, 2L)
+      expect_compressed_roundtrip(x)
+      expect_identical(packings(x)$special, as.numeric(length(value)))
+      expect_lt(compression_ratio(x), 18 / 64)
+    }
+  }
+  expect_compressed_roundtrip(c(prices, replace(prices, 1:4, c(-0, Inf, NaN, 1.23456789)), prices))
 })

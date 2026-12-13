@@ -995,6 +995,33 @@ static void write_block(
     trial->age = 0;
   }
 
+  /* Keep the original winner intact in one of the three buffers. Its
+     plan is no longer needed to produce codes, only to cost its header. */
+  rws_packing alternative = { 0 };
+  if (width == 8 && rws_plan_outliers(data, n, plan, &alternative, w->wholes)) {
+    size_t bound = rws_zstd_bound(RWS_BLOCK_SIZE);
+    uint8_t* second = buffer + RWS_BLOCK_SIZE + BLOCK_HEADER_MAX;
+    uint8_t* third = second + bound + BLOCK_HEADER_MAX;
+    uint8_t* packed = best.data == buffer ? second : buffer;
+    uint8_t* frame = best.data == third ? second : third;
+    rws_pack(data, n, width, &alternative, w->wholes, w->codes, packed);
+
+    size_t size = rws_packed_size(n / width, alternative.bits);
+    encoding candidate = { packed, size, RWS_CODEC_STORED, RWS_FILTER_PACK8 };
+    size_t compressed = rws_zstd_compress(w->encoder, packed, size, frame, bound);
+    if (compressed != 0) {
+      encoding smaller = { frame, compressed, RWS_CODEC_ZSTD, RWS_FILTER_PACK8 };
+      consider(&candidate, &smaller, n, &alternative);
+    }
+    if (block_size(n, &candidate, &alternative) < length + best.size) {
+      best = candidate;
+      length = encode_block_header(header, n, &best, &alternative);
+      /* The next block must try its own scale. */
+      if (trial != NULL)
+        *trial = (block_trial) { 0 };
+    }
+  }
+
   if (best.data == data) {
     writer_write(w, header, length);
     if (stable && writer_borrows(w, n))
