@@ -463,14 +463,14 @@ static SEXP r_rws_zstd_frame(SEXP bytes, SEXP raw)
   return result;
 }
 
-/* This key stays in the reader's private environment, never in a file. */
+/* This key stays in the writer's private environment, never in a file. */
 static SEXP r_rws_xml_key(SEXP owner)
 {
   if (TYPEOF(owner) != EXTPTRSXP)
     Rf_error("rws: invalid xml2 document key");
 
   char key[64];
-  snprintf(key, sizeof(key), "%p", (void*) owner);
+  snprintf(key, sizeof(key), "%p", R_ExternalPtrAddr(owner));
   return Rf_mkString(key);
 }
 

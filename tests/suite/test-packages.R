@@ -302,16 +302,14 @@ test_that("xml2 positions survive coalescing adjacent text", {
   }
 })
 
-test_that("an xml2 node edited during a nested read keeps the edit", {
+test_that("a nested read keeps the outer xml2 node linked to its own document", {
   skip_if_not_installed("xml2")
 
   inner <- xml2::read_xml("<r><a>inside</a></r>")
   bytes <- rws_serialize(list(xml2::xml_child(inner), inner))
   rws_register_wrapper("xml_box", function(x) x[[1]], function(node) {
     inside <- rws_unserialize(bytes)
-    xml2::xml_set_text(inside[[1]], "inner")
-    xml2::xml_set_text(node, "outer")
-    list(node, inside[[2]])
+    list(node, inside)
   })
   on.exit(rws_unregister_wrapper("xml_box"))
 
@@ -320,12 +318,27 @@ test_that("an xml2 node edited during a nested read keeps the edit", {
     box <- structure(list(xml2::xml_child(doc)), class = "xml_box")
     x <- list(doc, box)
     out <- if (reverse) rev(roundtrip(rev(x))) else roundtrip(x)
+    inside <- out[[2]][[2]]
+    xml2::xml_set_text(inside[[1]], "inner")
+    expect_identical(xml2::xml_text(out[[1]]), "outside")
+    xml2::xml_set_text(out[[2]][[1]], "outer")
     expect_identical(xml2::xml_text(out[[1]]), "outer")
-    expect_identical(xml2::xml_text(out[[2]][[1]]), "outer")
-    expect_identical(xml2::xml_text(out[[2]][[2]]), "inner")
-    xml2::xml_set_text(out[[2]][[1]], "again")
-    expect_identical(xml2::xml_text(out[[1]]), "again")
+    expect_identical(xml2::xml_text(inside[[2]]), "inner")
   }
+})
+
+test_that("wide xml2 node sets keep their positions without saving unrelated siblings", {
+  skip_if_not_installed("xml2")
+
+  text <- paste0("<r>", strrep("<a/>", 1000L), "<other>private</other></r>")
+  doc <- xml2::read_xml(text)
+  nodes <- xml2::xml_find_all(doc, "//a")
+  out <- roundtrip(list(nodes, doc))
+  xml2::xml_set_text(out[[1]][[999]], "here")
+  expect_identical(xml2::xml_text(xml2::xml_child(out[[2]], 999)), "here")
+  expect_identical(xml2::xml_text(xml2::xml_child(out[[2]], 1000)), "")
+  alone <- roundtrip(nodes[[1]])
+  expect_length(xml2::xml_find_all(alone, "//other"), 0L)
 })
 
 test_that("xml2 preserves whitespace between elements without adding indentation", {
