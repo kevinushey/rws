@@ -309,6 +309,7 @@ test_that("xml2 elements keep internal entities declared by their document", {
   node <- xml2::xml_child(doc)
   out <- roundtrip(node)
   expect_identical(xml2::xml_text(out), "hello world")
+  expect_true(grepl("<!DOCTYPE a [", as.character(xml2::xml_root(out)), fixed = TRUE))
   expect_identical(xml2::xml_attr(out, "id"), "hello")
   expect_identical(xml2::xml_type(xml2::xml_contents(out)), xml2::xml_type(xml2::xml_contents(node)))
   expect_length(xml2::xml_find_all(out, "//other"), 0L)
@@ -330,6 +331,20 @@ test_that("an xml2 element keeps only the declarations its entities need", {
   expect_identical(xml2::xml_text(id), "hello!")
   expect_false(grepl("unused", as.character(xml2::xml_root(out)), fixed = TRUE))
   expect_true(is.raw(rws:::wrap_xml(xml2::xml_child(doc, 2))))
+})
+
+test_that("an xml2 element keeps its qualified name in the doctype", {
+  skip_if_not_installed("xml2")
+
+  doc <- xml2::read_xml(paste0(
+    '<!DOCTYPE r [<!ENTITY % label "unused"><!ENTITY label "hello">]>',
+    '<r xmlns:q="urn:test"><q:a>&label;</q:a></r>'
+  ))
+  out <- roundtrip(xml2::xml_child(doc))
+  text <- as.character(xml2::xml_root(out))
+  expect_identical(xml2::xml_text(out), "hello")
+  expect_true(grepl("<!DOCTYPE q:a [", text, fixed = TRUE))
+  expect_false(grepl("unused", text, fixed = TRUE))
 })
 
 test_that("a caller can temporarily override an xml2 default", {

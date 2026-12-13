@@ -25,17 +25,20 @@ xml_entities <- function(x) {
   if (!length(entities))
     return(NULL)
 
+  # A parameter entity can have the same name as a general entity.
+  declarations <- as.character(entities, options = character())
+  general <- !startsWith(declarations, "<!ENTITY % ")
   names <- xml2::xml_name(entities)
   needed <- xml_entity_refs(x)
   used <- rep(FALSE, length(entities))
   while (length(needed)) {
-    add <- which(!used & names %in% needed)
+    add <- which(general & !used & names %in% needed)
     if (!length(add))
       break
     used[add] <- TRUE
     needed <- unlist(lapply(entities[add], xml_entity_refs), use.names = FALSE)
   }
-  as.character(entities[used], options = character())
+  declarations[used]
 }
 
 # xml2 serializes an element as the root of a new document. Other node
@@ -65,8 +68,10 @@ wrap_xml <- function(x) {
   if (!inherits(x, "xml_document")) {
     entities <- xml_entities(x)
     if (length(entities)) {
-      element <- as.character(xml2::as_xml_document(x), options = "no_declaration")
-      return(list(entities = entities, element = element))
+      doc <- xml2::as_xml_document(x)
+      name <- xml2::xml_find_chr(doc, "name()", ns = character())
+      element <- as.character(doc, options = "no_declaration")
+      return(list(entities = entities, name = name, element = element))
     }
   }
 
@@ -89,7 +94,7 @@ unwrap_xml <- function(x) {
 
   if (!is.null(x$entities)) {
     subset <- paste(x$entities, collapse = "")
-    text <- paste0("<!DOCTYPE root [", subset, "]>", x$element)
+    text <- paste0("<!DOCTYPE ", x$name, " [", subset, "]>", x$element)
     doc <- xml2::read_xml(charToRaw(enc2utf8(text)), options = character())
     return(xml2::xml_find_first(doc, "/*"))
   }
