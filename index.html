@@ -117,10 +117,41 @@
 <div class="section level2">
 <h2 id="when-to-use-compression">When to use compression<a class="anchor" aria-label="anchor" href="#when-to-use-compression"></a>
 </h2>
-<p>Leave compression off (the default) for faster saves and loads. To reduce file size, pass <code>compress = TRUE</code> to <code><a href="reference/rws_save.html">rws_save()</a></code>, <code><a href="reference/rws_write.html">rws_write()</a></code>, or <code><a href="reference/rws_write.html">rws_serialize()</a></code>. The readers detect compression automatically.</p>
-<p>rws bundles <a href="https://facebook.github.io/zstd/" class="external-link">Zstandard</a> for lossless compression. How much space you save depends on the data. In one benchmark, a data frame with ten million rows and six columns of mixed types took <strong>22% of the uncompressed space</strong>. Saving took just over three times as long and loading took about 1.5 times as long. Random bytes barely compressed at all.</p>
-<p>There’s no compression level to choose. rws packs or rearranges numeric data before Zstandard sees it, so Zstandard’s fastest regular level already finds nearly everything. In our measurements, higher levels took several times longer to save and left numeric data no smaller. Only text and code shrank further, by 12% to 20% at level 6.</p>
-<p>For character columns with many repeated values, rws can write a dictionary of labels and a small integer for each row. Older versions of rws reject files that use dictionaries before loading any objects. Leave compression off when writing files for those versions.</p>
+<p>Choose a <code>compress</code> mode for <code><a href="reference/rws_save.html">rws_save()</a></code>, <code><a href="reference/rws_write.html">rws_write()</a></code> or <code><a href="reference/rws_write.html">rws_serialize()</a></code>. All four modes are lossless. Readers detect the encoding automatically.</p>
+<table class="table">
+<colgroup>
+<col width="50%">
+<col width="50%">
+</colgroup>
+<thead><tr>
+<th>Mode</th>
+<th>When to use it</th>
+</tr></thead>
+<tbody>
+<tr>
+<td>
+<code>"none"</code> or <code>FALSE</code> (default)</td>
+<td>Leave compression off for quick saves and loads.</td>
+</tr>
+<tr>
+<td><code>"fast"</code></td>
+<td>Compress quickly by reusing decisions on similar blocks and skipping extra passes for outliers and smaller blocks.</td>
+</tr>
+<tr>
+<td>
+<code>"balanced"</code> or <code>TRUE</code>
+</td>
+<td>Sample numeric data for savings from integer differences, byte alignment, handling outliers or splitting blocks.</td>
+</tr>
+<tr>
+<td><code>"compact"</code></td>
+<td>Spend more time and memory looking for smaller encodings, including patterns shared across columns and repeated data.</td>
+</tr>
+</tbody>
+</table>
+<p>rws bundles <a href="https://facebook.github.io/zstd/" class="external-link">Zstandard</a> for lossless compression. How much space you save depends on the data. In one benchmark, using <code>compress = TRUE</code>, a data frame with ten million rows and six columns of mixed types took <strong>22% of the uncompressed space</strong>. Saving took just over three times as long and loading took about 1.5 times as long. Random bytes barely compressed at all.</p>
+<p>All compressed modes use Zstandard level 1 for numeric data. Higher levels took several times longer to save and left numeric data no smaller in our measurements. Only text and code shrank further, by 12% to 20% at level 6. For eligible text and metadata blocks, <code>"compact"</code> also tries level 6 and keeps it only when smaller.</p>
+<p>Older readers reject files that use encodings they don’t support, such as integer differences, string dictionaries or prediction across columns. Leave compression off when writing files for those versions.</p>
 <p>You can read files across supported versions of R. If you exchange files with a build that lacks IEEE 754 double-precision division, leave compression off. Such builds can’t read some compressed numeric vectors.</p>
 </div>
 <div class="section level2">

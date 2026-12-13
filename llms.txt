@@ -103,31 +103,36 @@ shows how to find the data and avoid saving it unnecessarily.
 
 ## When to use compression
 
-Leave compression off (the default) for faster saves and loads. To
-reduce file size, pass `compress = TRUE` to
+Choose a `compress` mode for
 [`rws_save()`](https://kevinushey.github.io/rws/reference/rws_save.md),
-[`rws_write()`](https://kevinushey.github.io/rws/reference/rws_write.md),
+[`rws_write()`](https://kevinushey.github.io/rws/reference/rws_write.md)
 or
 [`rws_serialize()`](https://kevinushey.github.io/rws/reference/rws_write.md).
-The readers detect compression automatically.
+All four modes are lossless. Readers detect the encoding automatically.
+
+| Mode | When to use it |
+|----|----|
+| `"none"` or `FALSE` (default) | Leave compression off for quick saves and loads. |
+| `"fast"` | Compress quickly by reusing decisions on similar blocks and skipping extra passes for outliers and smaller blocks. |
+| `"balanced"` or `TRUE` | Sample numeric data for savings from integer differences, byte alignment, handling outliers or splitting blocks. |
+| `"compact"` | Spend more time and memory looking for smaller encodings, including patterns shared across columns and repeated data. |
 
 rws bundles [Zstandard](https://facebook.github.io/zstd/) for lossless
 compression. How much space you save depends on the data. In one
-benchmark, a data frame with ten million rows and six columns of mixed
-types took **22% of the uncompressed space**. Saving took just over
-three times as long and loading took about 1.5 times as long. Random
-bytes barely compressed at all.
+benchmark, using `compress = TRUE`, a data frame with ten million rows
+and six columns of mixed types took **22% of the uncompressed space**.
+Saving took just over three times as long and loading took about 1.5
+times as long. Random bytes barely compressed at all.
 
-There’s no compression level to choose. rws packs or rearranges numeric
-data before Zstandard sees it, so Zstandard’s fastest regular level
-already finds nearly everything. In our measurements, higher levels took
-several times longer to save and left numeric data no smaller. Only text
-and code shrank further, by 12% to 20% at level 6.
+All compressed modes use Zstandard level 1 for numeric data. Higher
+levels took several times longer to save and left numeric data no
+smaller in our measurements. Only text and code shrank further, by 12%
+to 20% at level 6. For eligible text and metadata blocks, `"compact"`
+also tries level 6 and keeps it only when smaller.
 
-For character columns with many repeated values, rws can write a
-dictionary of labels and a small integer for each row. Older versions of
-rws reject files that use dictionaries before loading any objects. Leave
-compression off when writing files for those versions.
+Older readers reject files that use encodings they don’t support, such
+as integer differences, string dictionaries or prediction across
+columns. Leave compression off when writing files for those versions.
 
 You can read files across supported versions of R. If you exchange files
 with a build that lacks IEEE 754 double-precision division, leave

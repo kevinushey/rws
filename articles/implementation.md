@@ -298,11 +298,12 @@ new string or more input.
 
 ## How compression trades time for space
 
-With `compress = TRUE`, rws leaves the header uncompressed and divides
-the rest of the stream into blocks. Each decodes to at most 256 KiB.
-Logical, integer, double and complex payloads of at least 4 KiB start a
-fresh block so rws can exploit the element type. Small payloads travel
-with the surrounding tags and lengths.
+With `compress = TRUE` (also called `"balanced"`), rws leaves the header
+uncompressed and divides the rest of the stream into blocks. Each
+decodes to at most 256 KiB. Logical, integer, double and complex
+payloads of at least 4 KiB start a fresh block so rws can exploit the
+element type. Small payloads travel with the surrounding tags and
+lengths.
 
 Our two vectors contain exactly the same values in different orders.
 Each fills one block. We can now measure what the order costs.
@@ -357,9 +358,10 @@ columns stays the same.
 For character vectors of at least 4,096 elements, the writer first looks
 for long runs or short cycles in two samples. Ordinary references
 already compress well in those cases. Otherwise it collects labels in
-order of first use, counting `NA` as a label. It switches back to
-ordinary references if there are more than 4,096 labels or fewer than 16
-elements per label on average.
+order of first use, counting `NA` as a label. In balanced mode it
+switches back to ordinary references if there are more than 4,096 labels
+or fewer than 16 elements per label on average. Compact mode can also
+try a larger dictionary for each region of the column.
 
 When the dictionary fits, a second pass writes the indices one block at
 a time, using the same compression as for integers. This extra pass can
@@ -411,6 +413,28 @@ compresses to a similar size. The samples move within each quarter on
 successive blocks. The writer revisits either choice after at most seven
 such blocks, or sooner if those checks detect a change. Skipping a trial
 can lead to a larger block. Every method is lossless.
+
+Both `"fast"` and `"balanced"` use these shortcuts. Balanced mode also
+samples blocks for outliers and local changes of range. It can pack a
+narrower range by setting aside a few outliers, or split a block into
+smaller blocks with their own ranges.
+
+Balanced mode also samples adjacent integers. If their differences span
+a narrow range, the writer tries packing the differences. For packed
+doubles, it can try padding each code to a whole number of bytes so
+Zstandard can match repeated values. It compresses a short prefix first
+to see whether a full trial is worthwhile. Both methods must beat the
+current best size for the whole block, including its header. Fast mode
+skips these extra searches.
+
+With `"compact"`, the writer tries both methods on all eligible blocks,
+including differences between exact decimals. It compares the ordinary
+encodings afresh on each numeric block and tries local palettes, sparse
+patches and predictions based on earlier columns. For example, if one
+column is twice another, a linear predictor can reduce the second column
+to a run of zeros. Compact mode keeps a bounded history of earlier
+columns and repeated payloads, which can increase memory use on both
+write and read. It can also try Zstandard level 6 on text and metadata.
 
 The reader gets the chosen method from each block header. It can decode
 a whole block that fits in the requested span into the final vector,
