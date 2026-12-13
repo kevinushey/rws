@@ -278,7 +278,7 @@ static double fit_linear(const int32_t* x, const int32_t* y, size_t n, int32_t* 
   if (xx == 0 || yy == 0)
     return 0;
   double scaled = xy / xx * 65536;
-  if (scaled < -INT32_MAX || scaled > INT32_MAX)
+  if (scaled < INT32_MIN || scaled > INT32_MAX)
     return 0;
   *slope = (int32_t) (scaled + (scaled < 0 ? -0.5 : 0.5));
   return *slope ? xy * xy / (xx * yy) : 0;

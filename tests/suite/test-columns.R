@@ -131,6 +131,35 @@ test_that("linear selection handles large offsets and ignores slopes that round 
   })
 })
 
+test_that("linear selection accepts the lowest signed slope and ranks usable keys", {
+  compression_test({
+    set.seed(129)
+    key <- sample.int(32768L)
+    # The coefficient -32768 in units of 1/65536 has the same bits
+    # as R's integer NA. The positive counterpart is out of range.
+    bytes <- check_column(list(key, -32768L * key), "RWS_LINEAR", "linear")
+    at <- column_headers(bytes)
+    expect_length(at, 1L)
+    expect_identical(bytes[at + 8:11], writeBin(NA_integer_, raw()))
+    x <- list(key, 32768L * key)
+    before <- rws_serialize(x, TRUE)
+    Sys.setenv(RWS_LINEAR = 1)
+    expect_true(identical(rws_serialize(x, TRUE), before))
+    Sys.unsetenv("RWS_LINEAR")
+
+    # The newer key wins on its own. With both keys available, only
+    # the final double block can use the older key from slot two.
+    weak <- key + sample(-200:200, length(key), TRUE)
+    target <- as.double(2L * key)
+    check_column(list(weak, target), "RWS_LINEAR", "linear")
+    bytes <- check_column(list(key, weak, target), "RWS_LINEAR", "linear")
+    blocks <- written_blocks(bytes)
+    at <- blocks$payload[blocks$size == 2^18 & blocks$filter == "column"]
+    expect_length(at, 1L)
+    expect_identical(bytes[at + 0:2], as.raw(c(2, 2, 0)))
+  })
+})
+
 test_that("a reserved double residual discards an otherwise winning linear trial", {
   compression_test({
     set.seed(123)
@@ -349,6 +378,24 @@ test_that("column history is bounded and only emitted trials change the format",
     Sys.setenv(RWS_GROUP = 1, RWS_RADIX = 1)
     expect_true(identical(rws_serialize(x), old))
     expect_true(identical(rws_serialize(noise, TRUE), plain))
+  })
+})
+
+test_that("a linear trial that loses to one-bit packing leaves the version unchanged", {
+  compression_test({
+    set.seed(130)
+    key <- sample(0:1, 65536, TRUE)
+    # A fifth of the bits differ. The sampled fit qualifies for a trial
+    # but the byte-wide residuals cost more than a bit per row.
+    target <- bitwXor(key, as.integer(runif(length(key)) < 0.2))
+    x <- list(key, target)
+    before <- rws_serialize(x, TRUE)
+    Sys.setenv(RWS_LINEAR = 1)
+    after <- rws_serialize(x, TRUE)
+    blocks <- written_blocks(after)
+    expect_identical(blocks$bits[blocks$filter == "pack"], c(1, 1))
+    expect_true(identical(after, before))
+    expect_identical(.Call(rws:::r_rws_diagnostics, x)[["column_blocks"]], 0)
   })
 })
 
