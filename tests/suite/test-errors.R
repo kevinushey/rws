@@ -179,6 +179,10 @@ test_that("attributes that do not fit the elements of a vector are rejected", {
   }
   int_bytes <- function(x) writeBin(as.integer(x), raw())
 
+  # A one-dimensional array still rejects excess names.
+  x <- structure(c(1, 2), dim = 2L, NAMES = letters[1:3])
+  expect_error(rws_unserialize(patched(x, charToRaw("NAMES"), charToRaw("names"))), "names")
+
   # A pairlist whose shape is checked after linking the shared tail.
   cells <- pairlist(NULL, NULL)
   dim(cells) <- c(2L, 1L)

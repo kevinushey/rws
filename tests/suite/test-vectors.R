@@ -495,6 +495,26 @@ test_that("attributes round-trip", {
   expect_roundtrip(table(c("a", "b", "a")))
 })
 
+test_that("a one-dimensional array keeps names stored after dim", {
+  for (n in c(0L, 4L)) {
+    x <- matrix(seq_len(n), ncol = 1L)
+    names(x) <- letters[seq_len(n)]
+    attr(x, "dim") <- n
+    expect_identical(names(attributes(x)), c("dim", "names"))
+
+    for (mode in c("none", "fast", "balanced", "compact")) {
+      out <- rws_unserialize(rws_serialize(list(x, names(x)), compress = mode))
+      expect_identical(out[[1]], x)
+      expect_identical(attributes(out[[1]]), attributes(x))
+      expect_true(same_object(names(out[[1]]), out[[2]]))
+    }
+
+    # A separate dimnames attribute can hide the original names.
+    dimnames(x) <- list(LETTERS[seq_len(n)])
+    expect_serialized_alike(roundtrip(x), x)
+  }
+})
+
 test_that("data frames round-trip", {
   expect_roundtrip(mtcars)
   expect_roundtrip(iris)
