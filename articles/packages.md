@@ -1,14 +1,17 @@
 # Saving objects from other packages
 
 A graph from igraph and a document from xml2 both contain an external
-pointer. You can save the graph and ask for the shortest path between
-two vertices after you read it back. To query the XML document again,
-you need to take an extra step before saving it.
+pointer. You can save either directly with rws. After loading, try
+asking for the shortest path between two vertices or looking up a title
+in the XML document.
 
-An external pointer refers to something outside R’s memory manager. As
-with [`saveRDS()`](https://rdrr.io/r/base/readRDS.html), the pointer
-comes back null. What matters is whether the package can reconstruct
-what it needs from the R objects saved alongside the pointer.
+An external pointer refers to something outside R’s memory manager. The
+address itself is useless in another session. Some packages can rebuild
+what they need from the R objects saved alongside the pointer. For xml2
+and terra, rws also knows how to ask the package for a representation it
+can save. These defaults work regardless of which package you load
+first. Reading the file in a fresh session loads the required namespaces
+automatically.
 
 Each example below uses one optional package. Run the setup once, then
 try any example for which you have the package installed. Each one
@@ -38,48 +41,58 @@ igraph::distances(restored, v = 1, to = 6)
 On a ring of ten vertices, vertices 1 and 6 are five edges apart in
 either direction. The result is a one-by-one matrix containing 5.
 
-## xml2 needs the document itself
+## Querying a restored XML document
 
-An xml2 document keeps the XML tree behind a pointer. Saving the R
-object directly loses the tree. Use `xml_serialize()` with `NULL` as the
-connection to get a raw vector you can save. `xml_unserialize()` parses
-the document again when you need it.
+rws uses
+[`xml2::xml_serialize()`](http://xml2.r-lib.org/reference/xml_serialize.md)
+and
+[`xml2::xml_unserialize()`](http://xml2.r-lib.org/reference/xml_serialize.md)
+for documents, nodes and node sets. You can leave them inside other
+objects, as in this list.
 
 ``` r
 
 doc <- xml2::read_xml("<book><title>The Tempest</title></book>")
-rws_write(xml2::xml_serialize(doc, NULL), path)
+rws_write(list(book = doc), path)
 
-restored <- xml2::xml_unserialize(rws_read(path))
-title <- xml2::xml_find_first(restored, "/book/title")
+books <- rws_read(path)
+title <- xml2::xml_find_first(books$book, "/book/title")
 xml2::xml_text(title)
 ```
 
-The query should return `"The Tempest"`. If the document belongs to a
-larger workspace, keep the raw vector in that workspace and call
-`xml_unserialize()` on it after loading.
+The query should return `"The Tempest"`. A node saved separately from
+its document has its own tree when read back. Save the document and
+repeat the query if you need to navigate to the node’s ancestors.
 
-## terra can pack a raster for storage
+## Letting terra pack a raster
 
-For a `SpatRaster`, use `terra::wrap()` to make an object you can save,
-then `terra::unwrap()` to get a raster back. Here the six cell values
-fit in the packed object.
+For a `SpatRaster`, rws calls
+[`terra::wrap()`](https://rspatial.github.io/terra/reference/wrap.html)
+before writing and
+[`terra::unwrap()`](https://rspatial.github.io/terra/reference/wrap.html)
+after reading. The same applies to `SpatVector`, `SpatExtent`,
+`SpatRasterDataset` and `SpatRasterCollection` when your version of
+terra provides the corresponding methods.
 
 ``` r
 
 raster <- terra::rast(nrows = 2, ncols = 3, vals = 1:6, crs = "EPSG:4326")
-rws_write(terra::wrap(raster), path)
+rws_write(raster, path)
 
-restored <- terra::unwrap(rws_read(path))
+restored <- rws_read(path)
 identical(terra::values(restored), terra::values(raster))
 identical(terra::crs(restored), terra::crs(raster))
 ```
 
-Both comparisons should return `TRUE`. For a large raster backed by
-files, the packed object can refer to those files. For example,
-`terra::wrap(raster, proxy = TRUE)` lets terra keep the source paths.
-Keep the source files accessible at those paths if you move the `.rws`
-file to another machine.
+Both comparisons should return `TRUE`. Here the six cell values fit in
+the packed object. For a large raster backed by files, terra can keep
+the source paths. Keep those files accessible at the same paths if you
+move the `.rws` file to another machine.
+
+To choose packing options yourself, you can still save the result of
+`terra::wrap(raster, proxy = TRUE)`. Reading that file gives you the
+packed object, which you can pass to
+[`terra::unwrap()`](https://rspatial.github.io/terra/reference/wrap.html).
 
 ## lme4 can make predictions again
 
@@ -147,6 +160,39 @@ if (capabilities("profmem")) {
 If the plots already have names in a workspace,
 [`rws_save()`](https://kevinushey.github.io/rws/reference/rws_save.md)
 preserves sharing across those names too.
+
+## Registering methods in your package
+
+Suppose your package defines a `squared` class that caches the square of
+each value. You can save space by storing the values alone and
+recomputing the squares when the object is read. Add rws to `Imports` in
+your package’s `DESCRIPTION` and register the pair when your namespace
+loads.
+
+``` r
+
+squared <- function(x) {
+  structure(list(x = x, square = x^2), class = "squared")
+}
+
+.onLoad <- function(libname, pkgname) {
+  rws::rws_register_wrapper("squared", wrap = function(obj) obj$x, unwrap = squared)
+}
+
+.onUnload <- function(libpath) {
+  rws::rws_unregister_wrapper("squared")
+}
+```
+
+The file records the class and your package’s name alongside the saved
+values. Reading the file in a fresh session loads your namespace, which
+registers the methods again. The installed version of your package needs
+to understand the representation you saved. If you expect that format to
+change, include a version number in the value returned by `wrap`.
+
+See
+[`?rws_register_wrapper`](https://kevinushey.github.io/rws/reference/rws_register_wrapper.md)
+for how rws chooses a method when an object has several classes.
 
 ## Checking another package
 

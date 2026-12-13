@@ -54,6 +54,15 @@ References to `envir` itself, such as the environments of functions
 defined in it, are stored symbolically. After `rws_load()` they refer to
 the environment that was loaded into.
 
+## Class-specific serialization
+
+rws automatically wraps xml2 documents, nodes and node sets, and terra
+rasters, vectors, extents, raster datasets and collections. See
+[`rws_register_wrapper()`](https://kevinushey.github.io/rws/reference/rws_register_wrapper.md)
+for details and how to supply methods for other classes. Reading a
+wrapped object can load a package and run its method. Only read files
+and raw vectors you trust.
+
 ## What is not kept
 
 Compiled code is written by R's own serialization. A vector inside it is

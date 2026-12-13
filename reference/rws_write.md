@@ -40,6 +40,15 @@ rws_unserialize(bytes)
 `rws_write()` returns `NULL`, invisibly. `rws_serialize()` returns a raw
 vector. `rws_read()` and `rws_unserialize()` return the object.
 
+## Class-specific serialization
+
+rws automatically wraps xml2 documents, nodes and node sets, and terra
+rasters, vectors, extents, raster datasets and collections. See
+[`rws_register_wrapper()`](https://kevinushey.github.io/rws/reference/rws_register_wrapper.md)
+for details and how to supply methods for other classes. Reading a
+wrapped object can load a package and run its method. Only read files
+and raw vectors you trust.
+
 ## Compression
 
 With `compress = TRUE` the output is compressed with Zstandard. Numeric

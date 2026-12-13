@@ -147,9 +147,17 @@ compression off. Such builds can’t read some compressed numeric vectors.
   attributes. Elements that nothing else refers to are written for both.
 - rws records package namespaces by name. If R can’t load a namespace,
   it warns and substitutes the global environment.
-- External pointers come back as null pointers and weak references come
-  back empty. Reopen resources such as database connections after
-  loading.
+- By default, external pointers come back as null pointers and weak
+  references come back empty. A package can use
+  [`rws_register_wrapper()`](https://kevinushey.github.io/rws/reference/rws_register_wrapper.md)
+  to save the data it needs to rebuild an object, even when the object
+  is nested inside a list or workspace.
+- rws includes wrappers for xml2 documents, nodes and node sets, and
+  terra rasters, vectors, extents, raster datasets and collections. Save
+  these objects directly. Large rasters can still depend on external
+  files.
+- Reading a wrapped object can load a package and run its reconstruction
+  method. Only read data you trust.
 
 See
 [`?rws_save`](https://kevinushey.github.io/rws/reference/rws_save.md)
@@ -183,6 +191,10 @@ Pass `NULL` in place of `&options` for uncompressed output. The library
 signals failures as R errors. See the [public
 header](https://github.com/kevinushey/rws/blob/main/inst/include/rws.h)
 for the full C API.
+
+The C library uses the wrappers registered in the running R session.
+Reading a file with wrapped objects requires the rws R package and the
+corresponding registrations.
 
 The library itself includes none of R’s headers and links against none
 of R’s symbols. It looks up R’s functions by name when you initialize

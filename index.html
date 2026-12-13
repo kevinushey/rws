@@ -130,7 +130,9 @@
 <li>rws saves promises without forcing them and preserves active and locked bindings. Active bindings normally stay unevaluated. When R serializes compiled code or private ALTREP state, its namespace check can call an active <code>.__NAMESPACE__.</code> binding or an active <code>spec</code> binding in the environment it names.</li>
 <li>Shared vectors stay shared, even across different lists or data frames. One exception is compiled code. rws uses R’s own serializer for it, so vectors inside compiled code can be duplicated. Another is a list that holds, inside an environment, a copy of itself with other attributes. Elements that nothing else refers to are written for both.</li>
 <li>rws records package namespaces by name. If R can’t load a namespace, it warns and substitutes the global environment.</li>
-<li>External pointers come back as null pointers and weak references come back empty. Reopen resources such as database connections after loading.</li>
+<li>By default, external pointers come back as null pointers and weak references come back empty. A package can use <code><a href="reference/rws_register_wrapper.html">rws_register_wrapper()</a></code> to save the data it needs to rebuild an object, even when the object is nested inside a list or workspace.</li>
+<li>rws includes wrappers for xml2 documents, nodes and node sets, and terra rasters, vectors, extents, raster datasets and collections. Save these objects directly. Large rasters can still depend on external files.</li>
+<li>Reading a wrapped object can load a package and run its reconstruction method. Only read data you trust.</li>
 </ul>
 <p>See <code><a href="reference/rws_save.html">?rws_save</a></code> and <code><a href="reference/rws_write.html">?rws_write</a></code> for details and exceptions. For examples with igraph, xml2, terra, lme4 and ggplot2, see <a href="https://github.com/kevinushey/rws/blob/main/vignettes/packages.Rmd" class="external-link">Saving objects from other packages</a>.</p>
 </div>
@@ -150,6 +152,7 @@
 <span id="cb7-10"><a href="#cb7-10" tabindex="-1"></a>  <span class="cf">return</span> rws_load<span class="op">(</span><span class="st">"workspace.rws"</span><span class="op">,</span> target<span class="op">);</span></span>
 <span id="cb7-11"><a href="#cb7-11" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
 <p>Pass <code>NULL</code> in place of <code>&amp;options</code> for uncompressed output. The library signals failures as R errors. See the <a href="https://github.com/kevinushey/rws/blob/main/inst/include/rws.h" class="external-link">public header</a> for the full C API.</p>
+<p>The C library uses the wrappers registered in the running R session. Reading a file with wrapped objects requires the rws R package and the corresponding registrations.</p>
 <p>The library itself includes none of R’s headers and links against none of R’s symbols. It looks up R’s functions by name when you initialize it. <code>rws_init()</code> looks in the R your program is linked against. If your program instead loads R’s library at run time, call <code>rws_init_with()</code> and pass a function that looks up a name in that library.</p>
 <div class="sourceCode" id="cb8"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb8-1"><a href="#cb8-1" tabindex="-1"></a><span class="dt">static</span> <span class="dt">void</span><span class="op">*</span> lookup<span class="op">(</span><span class="dt">const</span> <span class="dt">char</span><span class="op">*</span> name<span class="op">,</span> <span class="dt">void</span><span class="op">*</span> data<span class="op">)</span></span>
 <span id="cb8-2"><a href="#cb8-2" tabindex="-1"></a><span class="op">{</span></span>
