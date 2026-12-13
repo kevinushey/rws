@@ -587,6 +587,7 @@ typedef struct rws_writer {
   bool try_xor64;
   bool try_delta;
   bool try_chunks;
+  bool try_aligned;
   rws_zstd_encoder* encoder;
   uint32_t* codes;  /* for rws_pack() */
   int64_t* wholes;  /* for rws_pack_plan() */

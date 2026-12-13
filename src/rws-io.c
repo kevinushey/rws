@@ -1072,6 +1072,29 @@ static void write_block(
     trial->age = 0;
   }
 
+  /* A little padding can give Zstandard whole bytes to match. Try only
+     if compressing already beats straight packing on this block. */
+  if (w->try_aligned && width == 8 && plan && n >= RWS_FILTER_MIN_SIZE &&
+      plan->bits >= 5 && plan->bits < 16 && plan->bits != 8 &&
+      best.size < rws_packed_size(n / width, plan->bits)) {
+    rws_packing aligned = *plan;
+    aligned.bits = aligned.bits < 8 ? 8 : 16;
+    size_t bound = rws_zstd_bound(RWS_BLOCK_SIZE);
+    uint8_t* second = buffer + RWS_BLOCK_SIZE + BLOCK_HEADER_MAX;
+    uint8_t* third = second + bound + BLOCK_HEADER_MAX;
+    uint8_t* packed = best.data == buffer ? second : buffer;
+    uint8_t* frame = best.data == third ? second : third;
+    rws_pack(data, n, width, &aligned, w->wholes, w->codes, packed);
+
+    size_t bytes = rws_packed_size(n / width, aligned.bits);
+    size_t size = rws_zstd_compress(w->encoder, packed, bytes, frame, best.size);
+    encoding candidate = { frame, size, RWS_CODEC_ZSTD, RWS_FILTER_PACK8 };
+    if (size && size < bytes && block_size(n, &candidate, &aligned) < length + best.size) {
+      best = candidate;
+      length = encode_block_header(header, n, &best, &aligned);
+    }
+  }
+
   /* Keep the original winner intact in one of the three buffers. Its
      plan is no longer needed to produce codes, only to cost its header. */
   rws_packing alternative = { 0 };
@@ -1194,6 +1217,8 @@ void rws_writer_start_blocks(rws_writer* w)
   w->try_xor64 = xor64 != NULL && strcmp(xor64, "1") == 0;
   const char* delta = getenv("RWS_DELTA");
   w->try_delta = delta != NULL && strcmp(delta, "1") == 0;
+  const char* aligned = getenv("RWS_ALIGN");
+  w->try_aligned = aligned != NULL && strcmp(aligned, "1") == 0;
   const char* chunks = getenv("RWS_LARGE_DICTIONARIES");
   w->try_chunks = chunks != NULL && strcmp(chunks, "1") == 0;
   /* see write_block() for what goes where */
