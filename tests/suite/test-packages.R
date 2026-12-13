@@ -287,6 +287,25 @@ test_that("xml2 sharing distinguishes documents and handles namespaces and detac
   expect_identical(xml2::xml_text(out[[2]]), "")
 })
 
+test_that("xml2 text and comment nodes stay attached to their parent", {
+  skip_if_not_installed("xml2")
+
+  for (reverse in c(FALSE, TRUE)) {
+    doc <- xml2::read_xml("<r><p>before<!--note--></p></r>")
+    nodes <- xml2::xml_contents(xml2::xml_child(doc))
+    x <- list(doc, nodes[[1]], nodes[[2]])
+    out <- if (reverse) rev(roundtrip(rev(x))) else roundtrip(x)
+    parent <- xml2::xml_child(out[[1]])
+    expect_identical(xml2::xml_parent(out[[2]]), parent)
+    expect_identical(xml2::xml_parent(out[[3]]), parent)
+    xml2::xml_set_text(out[[2]], "after")
+    xml2::xml_set_text(out[[3]], "edited")
+    text <- xml2::xml_text(xml2::xml_contents(parent))
+    expect_identical(text[[1]], "after")
+    expect_true(grepl("edited", text[[2]], fixed = TRUE))
+  }
+})
+
 test_that("xml2 positions survive coalescing adjacent text", {
   skip_if_not_installed("xml2")
 
