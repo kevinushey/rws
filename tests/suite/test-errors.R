@@ -191,6 +191,12 @@ test_that("attributes that do not fit the elements of a vector are rejected", {
   expect_identical(rws_unserialize(patched(shared, int_bytes(c(2, 3)), int_bytes(c(2, 3)))), shared)
   expect_error(rws_unserialize(patched(shared, int_bytes(c(2, 3)), int_bytes(c(3, 2)))), "dimnames")
 
+  # A pairlist whose shape is checked after linking the shared tail.
+  cells <- pairlist(NULL, NULL)
+  dim(cells) <- c(2L, 1L)
+  shared <- list(cells, cdr(cells))
+  expect_error(rws_unserialize(patched(shared, int_bytes(c(2, 1)), int_bytes(c(3, 1)))), "dims")
+
   # A span that fits all four elements but not the two rows.
   x <- ts(matrix(1:4, 2L), start = 2000) + 1
   bytes <- patched(x, writeBin(tsp(x), raw()), writeBin(c(2000, 2003, 1), raw()))

@@ -411,7 +411,27 @@ static void set_attribute(SEXP x, SEXP name, SEXP value)
   }
 }
 
-static void read_attributes(rws_reader* r, SEXP x)
+/* Arithmetic on a multivariate time series can put 'tsp' before
+   'dim'. Keep its place in the attribute list, but let R check the
+   time span only once it knows how many rows there are. */
+static void restore_attribute(SEXP x, SEXP name, SEXP value, bool* check_tsp)
+{
+  if (name == R_TspSymbol && value != R_NilValue && rws_has_elements(x)) {
+    R_do_slot_assign(x, name, value);
+    *check_tsp = true;
+  } else {
+    set_attribute(x, name, value);
+  }
+}
+
+static void check_time_span(SEXP x)
+{
+  SEXP tsp = PROTECT(Rf_getAttrib(x, R_TspSymbol));
+  set_attribute(x, R_TspSymbol, tsp);
+  UNPROTECT(1);
+}
+
+static void read_attributes_into(rws_reader* r, SEXP x, bool save)
 {
   bool check_tsp = false;
   for (;;) {
@@ -422,23 +442,22 @@ static void read_attributes(rws_reader* r, SEXP x)
       rws_corrupt("attribute name is not a symbol");
 
     SEXP value = PROTECT(read_item(r));
-    /* Arithmetic on a multivariate time series can put 'tsp' before
-       'dim'. Keep its place in the attribute list, but let R check the
-       time span only once it knows how many rows there are. */
-    if (name == R_TspSymbol && value != R_NilValue && rws_has_elements(x)) {
-      R_do_slot_assign(x, name, value);
-      check_tsp = true;
+    if (save) {
+      keep(r, name);
+      keep(r, value);
     } else {
-      set_attribute(x, name, value);
+      restore_attribute(x, name, value, &check_tsp);
     }
     UNPROTECT(1);
   }
 
-  if (check_tsp) {
-    SEXP tsp = PROTECT(Rf_getAttrib(x, R_TspSymbol));
-    set_attribute(x, R_TspSymbol, tsp);
-    UNPROTECT(1);
-  }
+  if (check_tsp)
+    check_time_span(x);
+}
+
+static void read_attributes(rws_reader* r, SEXP x)
+{
+  read_attributes_into(r, x, false);
 }
 
 /*
@@ -815,7 +834,16 @@ static SEXP read_list(rws_reader* r, uint8_t tag, SEXPTYPE type)
 
 /* ---- pairlists ---- */
 
-/* Read one run of cells, keeping the first alive until the caller links it. */
+/* R checks dimensions against the length of the whole list. Keep each
+   cell and its attributes in order until the last tail has been linked. */
+static void save_cell_attributes(rws_reader* r, SEXP cell)
+{
+  keep(r, cell);
+  read_attributes_into(r, cell, true);
+  keep(r, R_NilValue);
+}
+
+/* Keep the first run of cells alive and link subsequent runs to it. */
 static SEXP read_cells(rws_reader* r, uint8_t tag, SEXP* last)
 {
   R_xlen_t n = rws_get_count(r, 2);
@@ -865,7 +893,10 @@ static SEXP read_cells(rws_reader* r, uint8_t tag, SEXP* last)
 
   if (types != R_NilValue)
     release(r, 1);
-  keep(r, x);
+  if (*last == R_NilValue)
+    keep(r, x);
+  else
+    SETCDR(*last, x);
   UNPROTECT(1);
 
   for (SEXP cell = x; cell != R_NilValue; cell = CDR(cell)) {
@@ -886,7 +917,7 @@ static SEXP read_cells(rws_reader* r, uint8_t tag, SEXP* last)
 
     SETCAR(cell, read_item(r));
     if (flags & RWS_CELL_ATTR)
-      read_attributes(r, cell);
+      save_cell_attributes(r, cell);
     *last = cell;
   }
   return x;
@@ -894,7 +925,8 @@ static SEXP read_cells(rws_reader* r, uint8_t tag, SEXP* last)
 
 static RWS_NOINLINE SEXP read_pairlist(rws_reader* r, uint8_t tag)
 {
-  SEXP last;
+  R_xlen_t start = r->n_roots;
+  SEXP last = R_NilValue;
   SEXP x = read_cells(r, tag, &last);
 
   /* A shared tail starts another run. As on write, don't recurse even
@@ -905,17 +937,33 @@ static RWS_NOINLINE SEXP read_pairlist(rws_reader* r, uint8_t tag)
     if ((*r->cur & RWS_KIND_MASK) != RWS_PAIRLIST)
       break;
 
-    SEXP previous = last;
-    SEXP next = read_cells(r, rws_get_u8(r), &last);
-    SETCDR(previous, next);
-    release(r, 1);
+    read_cells(r, rws_get_u8(r), &last);
   }
 
   SEXP tail = read_item(r);
   if (tail != R_NilValue)
     SETCDR(last, tail);
 
-  release(r, 1);
+  /* The first root is x. The rest hold the attributed cells, each
+     followed by its names and values and a terminating NULL. */
+  R_xlen_t saved = start + 1;
+  while (saved < r->n_roots) {
+    SEXP cell = VECTOR_ELT(r->roots, saved++);
+    bool check_tsp = false;
+    for (;;) {
+      SEXP name = VECTOR_ELT(r->roots, saved++);
+      if (name == R_NilValue)
+        break;
+
+      SEXP value = VECTOR_ELT(r->roots, saved++);
+      restore_attribute(cell, name, value, &check_tsp);
+    }
+    if (check_tsp)
+      check_time_span(cell);
+  }
+
+  while (r->n_roots > start)
+    release(r, 1);
   return x;
 }
 

@@ -50,6 +50,24 @@ test_that("a call shares its argument list and its contents in either order", {
   }
 })
 
+test_that("a pairlist has its full length when its attributes are checked", {
+  x <- pairlist(1, 2)
+  attr(x, "before") <- "first"
+  dim(x) <- c(2L, 1L)
+  attr(x, "after") <- "second"
+  dimnames(x) <- list(c("a", "b"), "column")
+  attr(x, "tsp") <- c(1, 2, 1)
+  items <- list(x, cdr(x))
+  for (tail_first in c(FALSE, TRUE)) {
+    out <- roundtrip(if (tail_first) rev(items) else items)
+    if (tail_first)
+      out <- rev(out)
+    expect_identical(out, items)
+    expect_identical(attributes(out[[1]]), attributes(x))
+    expect_true(same_object(cdr(out[[1]]), out[[2]]))
+  }
+})
+
 test_that("long pairlists with shared tails do not recurse", {
   x <- NULL
   tails <- lapply(seq_len(50000L), function(i) x <<- cons(i, x))

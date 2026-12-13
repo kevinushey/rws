@@ -56,6 +56,33 @@ test_that("a representation is written once and shares data with other objects",
   }
 })
 
+test_that("a shared pairlist tail uses its wrapper once in either order", {
+  make_tail <- function(x) structure(pairlist(x), class = "rws_tail")
+  wrap <- function(x) {
+    wrapped <<- wrapped + 1L
+    x[[1]]
+  }
+  unwrap <- function(value) {
+    unwrapped <<- unwrapped + 1L
+    make_tail(value)
+  }
+  rws_register_wrapper("rws_tail", wrap, unwrap)
+  on.exit(rws_unregister_wrapper("rws_tail"))
+
+  tail <- make_tail("value")
+  items <- list(cons(1, tail), tail)
+  for (tail_first in c(FALSE, TRUE)) {
+    wrapped <- unwrapped <- 0L
+    out <- roundtrip(if (tail_first) rev(items) else items)
+    if (tail_first)
+      out <- rev(out)
+    expect_identical(wrapped, 1L)
+    expect_identical(unwrapped, 1L)
+    expect_identical(out, items)
+    expect_true(same_object(cdr(out[[1]]), out[[2]]))
+  }
+})
+
 test_that("workspace bindings and nested wrappers share the restored object", {
   box <- function(x) structure(list(value = x), class = "rws_box")
   rws_register_wrapper("rws_box", function(x) x$value, box)
