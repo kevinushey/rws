@@ -389,6 +389,12 @@ static void set_attribute(SEXP x, SEXP name, SEXP value)
 
   Rf_setAttrib(x, name, value);
 
+  /* R may compact integer row names that count from one, losing their
+     attributes and any sharing. After R has checked the type, put back
+     the vector as stored, whether already compact or explicit. */
+  if (name == R_RowNamesSymbol && TYPEOF(value) == INTSXP)
+    R_do_slot_assign(x, name, value);
+
   /* Two of the rules store a copy of a value that has another reference,
      which a value with an id has from the reader. The copy is what R
      checked, and sometimes converted. Where it is the same as what was
