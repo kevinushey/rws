@@ -621,6 +621,7 @@ typedef struct rws_writer {
   bool has_payload; /* the current buffer also holds atomic vector data */
   rws_payloads payloads;
   bool compact;     /* compare encodings independently for each block */
+  uint8_t* split;   /* whole block and possible subdivisions, allocated on demand */
   rws_zstd_encoder* encoder;
   uint32_t* codes;  /* for rws_pack() */
   int64_t* wholes;  /* for rws_pack_plan() */
