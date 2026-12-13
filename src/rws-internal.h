@@ -46,8 +46,9 @@
  *            base, a zigzag varint
  *            8 bytes for each special element (RWS_FILTER_PACK8 only)
  *
- * The stored size is there for a codec other than RWS_CODEC_STORED, and is
- * smaller than what the codec was given. The data of RWS_CODEC_ZSTD is one
+ * Stored blocks with a variable-length filter payload include its byte count.
+ * A compressed block includes its stored size, smaller than the input
+ * to the codec. The data of RWS_CODEC_ZSTD is one
  * Zstandard frame or several, one after another, which together decode to
  * what the codec was given. A block decodes to at most
  * RWS_BLOCK_SIZE bytes. The payload of a vector starts a block of its own
@@ -93,6 +94,10 @@
 #define RWS_HEADER_CUSTOM 0x08
 
 /* Mark streams only if a block uses this extension. */
+#define RWS_VERSION_PALETTE (1u << 9)
+#define RWS_FILTER_PALETTE4 7
+#define RWS_FILTER_PALETTE8 8
+
 #define RWS_VERSION_XOR64 (1u << 11)
 #define RWS_FILTER_XOR64 11
 
@@ -431,8 +436,55 @@ static inline uint32_t* rws_table_insert(rws_table* table, SEXP key, bool* inser
 void rws_shuffle(const uint8_t* restrict source, uint8_t* restrict dest, size_t n, unsigned width);
 void rws_unshuffle(const uint8_t* restrict source, uint8_t* restrict dest, size_t n, unsigned width);
 
+/* Only the developer benchmark attaches counters to a writer. */
+enum {
+  RWS_STAT_metadata,
+  RWS_STAT_numeric,
+  RWS_STAT_character,
+  RWS_STAT_native,
+  RWS_STAT_raw,
+  RWS_STAT_mixed,
+  RWS_STAT_stored_bytes,
+  RWS_STAT_plain_bytes,
+  RWS_STAT_shuffled_bytes,
+  RWS_STAT_packed_bytes,
+  RWS_STAT_repacked_bytes,
+  RWS_STAT_palette_bytes,
+  RWS_STAT_xor64_bytes,
+  RWS_STAT_stored_blocks,
+  RWS_STAT_plain_blocks,
+  RWS_STAT_shuffled_blocks,
+  RWS_STAT_packed_blocks,
+  RWS_STAT_repacked_blocks,
+  RWS_STAT_palette_blocks,
+  RWS_STAT_xor64_blocks,
+  RWS_STAT_pack_width,
+  RWS_STAT_pack_precision,
+  RWS_STAT_pack_exceptions,
+  RWS_STAT_pack_skipped,
+  RWS_STAT_pack_lost,
+  RWS_STAT_decimal_plans,
+  RWS_STAT_dict_short,
+  RWS_STAT_dict_periodic,
+  RWS_STAT_dict_limit,
+  RWS_STAT_dict_single,
+  RWS_STAT_dict_cost,
+  RWS_STAT_dict_used,
+  RWS_STAT_dict_index_estimate,
+  RWS_STAT_dict_reference_estimate,
+  RWS_STAT_COUNT
+};
+
+typedef struct rws_diagnostics {
+  double values[RWS_STAT_COUNT];
+  unsigned category;
+  unsigned mask;
+  size_t start;
+} rws_diagnostics;
+
 /* How the elements of one block are packed; see rws-filter.c. */
 typedef struct rws_packing {
+  unsigned failure;  /* diagnostic counter for a rejected plan */
   int64_t base;
   uint8_t bits;      /* per element, at most 32 */
   uint8_t exponent;  /* the power of ten that doubles are divided by */
@@ -449,6 +501,8 @@ size_t rws_packed_size(size_t count, unsigned bits);
  * packed. 'wholes' is room for a 64-bit number for each double, and carries
  * what the plan worked out about them over to rws_pack().
  */
+bool rws_plan_outliers(const uint8_t* data, size_t n, const rws_packing* original,
+                       rws_packing* packing, int64_t* wholes);
 bool rws_pack_plan(const void* data, size_t n, unsigned width, rws_packing* packing, int64_t* wholes);
 
 /* Pack elements as planned into 'dest'. 'codes' is room for a 32-bit number for each element. */
@@ -494,6 +548,7 @@ typedef struct rws_borrowed {
 } rws_borrowed;
 
 typedef struct rws_writer {
+  rws_diagnostics* stats;
   uint8_t* buffer;
   size_t size;
   size_t capacity;
@@ -511,8 +566,9 @@ typedef struct rws_writer {
   bool blocks;
   size_t unpolled;  /* bytes in blocks since the last look for an interrupt */
   uint8_t* work;    /* a block being filtered and compressed */
+  uint32_t block_versions; /* extensions used by the winning blocks */
+  bool try_palette;
   bool try_xor64;
-  bool used_xor64;
   rws_zstd_encoder* encoder;
   uint32_t* codes;  /* for rws_pack() */
   int64_t* wholes;  /* for rws_pack_plan() */
@@ -555,6 +611,18 @@ typedef struct rws_writer {
   SEXP root_env;    /* written as RWS_ROOT_ENV; NULL when writing an object */
   SEXP root_object; /* the object being written; NULL when writing a workspace */
 } rws_writer;
+
+/* Record a boundary without flushing or changing compression choices. */
+static inline void rws_category(rws_writer* w, unsigned category)
+{
+  rws_diagnostics* stats = w->stats;
+  if (stats != NULL) {
+    if (w->size > stats->start)
+      stats->mask |= 1u << stats->category;
+    stats->start = w->size;
+    stats->category = category;
+  }
+}
 
 void rws_writer_open_file(rws_writer* w, const char* path, bool compress);
 void rws_writer_open_memory(rws_writer* w);
@@ -675,7 +743,7 @@ typedef struct rws_reader {
      decoded, which is in 'buffer' or in the memory being read. */
   bool blocks;
   bool dictionaries; /* RWS_STR_DICT is allowed */
-  bool xor64;
+  uint32_t block_versions;
   SEXP find_unwrap;  /* NULL unless the header allows RWS_CUSTOM */
   const uint8_t* raw_cur;
   const uint8_t* raw_end;
@@ -786,6 +854,9 @@ uint8_t rws_read_header(rws_reader* r);
 SEXP rws_read_object(rws_reader* r);
 SEXP rws_read_bindings(rws_reader* r, SEXP env);
 void rws_read_end(rws_reader* r);
+
+size_t rws_encode_palette(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest);
+void rws_decode_palette(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest);
 
 size_t rws_encode_xor64(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest);
 void rws_decode_xor64(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest);

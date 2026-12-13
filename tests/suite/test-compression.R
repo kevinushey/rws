@@ -326,15 +326,14 @@ test_that("doubles are packed alike whatever their elements turn into late in a 
 
   skip_if_not(packs_decimals(), "a build that packs decimals")
 
-  # A higher power of ten for the last elements of the last block: each
-  # block is planned for itself, and the last one from where it changes.
+  # The last block can keep the scale of the others, even if the last
+  # few elements would otherwise put it past 32 bits.
   block <- block_length(0)
   hundredths <- sample.int(10000L, 3 * block, replace = TRUE) / 100
   late <- list(
-    list(values = 0.125, exponent = 3),
-    list(values = c(0.125, 0.0625), exponent = 4),
-    # nine places take the hundredths out of what 32 bits can hold
-    list(values = c(0.5, 1e-9), exponent = NA)
+    list(values = 0.125, special = 1),
+    list(values = c(0.125, 0.0625), special = 2),
+    list(values = c(0.5, 1e-9), special = 1)
   )
 
   for (case in late) {
@@ -343,8 +342,8 @@ test_that("doubles are packed alike whatever their elements turn into late in a 
     expect_compressed_roundtrip(x)
 
     expected <- rbind(packing_of(x[seq_len(block)], 2, 0), packing_of(x[block + seq_len(block)], 2, 0))
-    if (!is.na(case$exponent))
-      expected <- rbind(expected, packing_of(x[2 * block + seq_len(block)], case$exponent, 0))
+    tail <- x[2 * block + seq_len(block)]
+    expected <- rbind(expected, packing_of(tail[tail == round(tail, 2)], 2, case$special))
 
     expect_identical(packings(x), expected)
   }
@@ -1559,7 +1558,7 @@ test_that("the dictionary is bounded and falls back without changing the stream'
   x <- c(labels, sample(labels, 2^16 - length(labels), replace = TRUE))
   expect_true(uses_dictionary(x))
   expect_false(uses_dictionary(x, compress = FALSE))
-  expect_false(uses_dictionary(x[-length(x)]))
+  expect_true(uses_dictionary(x[-length(x)]))
   expect_false(uses_dictionary(c(x, "one more")))
   expect_false(uses_dictionary(rep("only", 10000)))
   expect_false(uses_dictionary(rep(letters, each = 10000)))
@@ -1614,6 +1613,104 @@ test_that("strings that repeat fill a block as far as any strings do", {
   expect_compressed_roundtrip(x)
 })
 
+test_that("outliers can use the remaining special codes without changing their bits", {
+  skip_if_not(packs_decimals(), "a build that packs decimals")
+  n <- 32768L
+  prices <- sample.int(100000L, n, TRUE) / 100
+  for (value in list(1.23456789, -1e10, c(-0, 0.123456, Inf), c(NaN, NA_real_, 5e9))) {
+    for (at in c(1L, 12345L, n - 5L)) {
+      x <- prices
+      x[at + seq_along(rep(value, 2L)) - 1L] <- rep(value, 2L)
+      expect_compressed_roundtrip(x)
+      expect_identical(packings(x)$special, as.numeric(length(value)))
+      expect_lt(compression_ratio(x), 18 / 64)
+    }
+  }
+  expect_compressed_roundtrip(c(prices, replace(prices, 1:4, c(-0, Inf, NaN, 1.23456789)), prices))
+})
+
+test_that("a short column can save bytes even with few uses per label", {
+  set.seed(94)
+  before <- sprintf("id-%05d", 1:12000)
+  labels <- c(before[9000:9299], "fresh", NA_character_)
+  x <- structure(sample(rep(labels, 6)), note = "short")
+  values <- list(before, x, "fresh", rev(x), before[1:2])
+  expect_compressed_roundtrip(values)
+  bytes <- rws_serialize(values, TRUE)
+  expect_true(bitwAnd(as.integer(bytes[14]), 4L) != 0L)
+  expect_gt(.Call(rws:::r_rws_diagnostics, values)[["dict_used"]], 0)
+
+  runs <- rep(letters, each = 100L)
+  expect_identical(bitwAnd(as.integer(rws_serialize(runs, TRUE)[14]), 4L), 0L)
+  expect_compressed_roundtrip(list(runs, before, x))
+  expect_identical(.Call(rws:::r_rws_diagnostics, runs)[["dict_cost"]], 1)
+})
+
+test_that("diagnostics account for exactly the compressed stream", {
+  set.seed(101)
+  diagnose <- function(x) {
+    bytes <- rws_serialize(x, TRUE)
+    stats <- .Call(rws:::r_rws_diagnostics, x)
+    categories <- c("metadata", "numeric", "character", "native", "raw", "mixed")
+    expect_identical(sum(stats[categories]), as.numeric(length(bytes)))
+    expect_identical(sum(stats[grepl("_bytes$", names(stats))]), length(bytes) - as.numeric(length(file_header(bytes))))
+    expect_identical(sum(stats[grepl("_blocks$", names(stats))]), as.numeric(nrow(written_blocks(bytes))))
+    expect_identical(bytes, rws_serialize(x, TRUE))
+    stats
+  }
+  x <- sample(letters, 65536, TRUE)
+  stats <- diagnose(list(integer(65536), runif(32768), x, letters, 1:10, random_raw(2^18)))
+  expect_gt(stats[["pack_exceptions"]], 0)
+  expect_gt(stats[["dict_short"]], 0)
+  expect_identical(stats[["dict_used"]], 1)
+  expect_gt(stats[["dict_reference_estimate"]], stats[["dict_index_estimate"]])
+  expect_gt(stats[["mixed"]], 0)
+  expect_gt(stats[["character"]], 0)
+  expect_gt(stats[["raw"]], 0)
+  expect_gt(diagnose(rep(letters, 1000))[["dict_periodic"]], 0)
+  expect_gt(diagnose(sprintf("id-%05d", 1:6000))[["dict_limit"]], 0)
+  expect_gt(diagnose(rep(c(-1e12, 1e12), 1000))[["pack_width"]], 0)
+  if (packs_decimals()) {
+    # The original range is too wide. Only the outlier plan can pack it.
+    prices <- sample.int(100000L, 32768, TRUE) / 100
+    prices[12345] <- -1e10
+    stats <- diagnose(prices)
+    expect_identical(stats[["decimal_plans"]], 1)
+    expect_identical(stats[["packed_blocks"]] + stats[["repacked_blocks"]], 1)
+    expect_identical(stats[["pack_lost"]], 0)
+
+    constant <- rep(0.5, 32768)
+    packed <- packings(constant)
+    expect_identical(packed$exponent, 1)
+    expect_identical(diagnose(constant)[["decimal_plans"]], as.numeric(sum(packed$exponent > 0)))
+  }
+})
+
+test_that("Numeric palettes preserve distinct bit patterns", {
+  set.seed(97)
+  old <- Sys.getenv("RWS_PALETTE", unset = NA_character_)
+  on.exit(if (is.na(old)) Sys.unsetenv("RWS_PALETTE") else Sys.setenv(RWS_PALETTE = old))
+  Sys.setenv(RWS_PALETTE = "1")
+  compare <- function(x) {
+    Sys.unsetenv("RWS_PALETTE")
+    before <- rws_serialize(x, TRUE)
+    Sys.setenv(RWS_PALETTE = "1")
+    expect_true(identical(rws_unserialize(before), x, num.eq = FALSE, single.NA = FALSE))
+    after <- rws_serialize(x, TRUE)
+    expect_gt(.Call(rws:::r_rws_diagnostics, x)[["palette_blocks"]], 0)
+    expect_lt(length(after), length(before))
+    expect_true(identical(rws_unserialize(after), x, num.eq = FALSE, single.NA = FALSE))
+    expect_serialized_as_written(x, TRUE)
+    after[10:13] <- before[10:13]
+    expect_error(rws_unserialize(after), "unknown block filter")
+  }
+  values <- c(runif(1000L), 0, -0, Inf, -Inf, NA_real_, NaN, -NaN)
+  compare(sample(values, 65539, TRUE))
+  compare(sample(c(NA_integer_, sample.int(2^30, 507)), 65536, TRUE))
+  expect_compressed_roundtrip(list(runif(32768), sample.int(100L, 65536, TRUE)))
+  expect_compressed_roundtrip(sample(runif(2049), 131072, TRUE))
+})
+
 test_that("XOR prediction resets at every block and preserves special values", {
   set.seed(99)
   old <- Sys.getenv("RWS_XOR64", unset = NA_character_)
@@ -1625,6 +1722,7 @@ test_that("XOR prediction resets at every block and preserves special values", {
     Sys.setenv(RWS_XOR64 = "1")
     expect_true(identical(rws_unserialize(before), x, num.eq = FALSE, single.NA = FALSE))
     after <- rws_serialize(x, TRUE)
+    expect_gt(.Call(rws:::r_rws_diagnostics, x)[["xor64_blocks"]], 0)
     expect_lt(length(after), length(before))
     expect_true(identical(rws_unserialize(after), x, num.eq = FALSE, single.NA = FALSE))
     expect_serialized_as_written(x, TRUE)

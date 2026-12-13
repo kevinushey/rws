@@ -406,8 +406,10 @@ static bool set_bits(rws_packing* packing, bool any_regular, uint64_t range)
   uint64_t highest = packing->n_special == 0 ? 0 : packing->n_special - 1;
   if (any_regular)
     highest = range + packing->n_special;
-  if (highest > UINT32_MAX)
+  if (highest > UINT32_MAX) {
+    packing->failure = RWS_STAT_pack_width;
     return false;
+  }
 
   packing->bits = bits_for(highest);
   return true;
@@ -875,8 +877,10 @@ static bool plan_each(
     if (needed > max_exponent) {
       /* data with no pattern to it gets this far only RWS_MAX_SPECIAL
          times before the block is given up on */
-      if (packing->n_special == RWS_MAX_SPECIAL)
+      if (packing->n_special == RWS_MAX_SPECIAL) {
+        packing->failure = RWS_STAT_pack_exceptions;
         return false;
+      }
 
       packing->special[packing->n_special++] = bits;
       continue;
@@ -888,8 +892,10 @@ static bool plan_each(
        the same result. */
     if (needed > exponent) {
       int64_t factor = (int64_t) powers_of_ten[needed - exponent];
-      if (min < -(int64_t) RWS_WHOLE_LIMIT / factor || max > (int64_t) RWS_WHOLE_LIMIT / factor)
+      if (min < -(int64_t) RWS_WHOLE_LIMIT / factor || max > (int64_t) RWS_WHOLE_LIMIT / factor) {
+        packing->failure = RWS_STAT_pack_precision;
         return false;
+      }
 
       min *= factor;
       max *= factor;
@@ -1306,6 +1312,60 @@ static bool plan_doubles(const uint8_t* data, size_t count, rws_packing* packing
   return set_bits(packing, plan.any_regular, (uint64_t) plan.max - (uint64_t) plan.min);
 }
 
+/* Four disjoint samples let us miss up to three isolated outliers. Use
+   the narrowest plan as a hint, allowing a little room on either side
+   for ordinary values that the sample missed. Only the complete scan
+   decides which values can use that scale and how many bits they need. */
+bool rws_plan_outliers(const uint8_t* data, size_t n, const rws_packing* original,
+                       rws_packing* packing, int64_t* wholes)
+{
+  size_t count = n / 8;
+  if (count < 8192)
+    return false;
+
+  rws_packing hint = { 0 };
+  hint.bits = 33;
+  for (size_t i = 0; i < 4; i++) {
+    rws_packing sample = { 0 };
+    if (plan_doubles(data + 8 * (i * (count - 64) / 3), 64, &sample, wholes) &&
+        sample.bits < hint.bits)
+      hint = sample;
+  }
+  if (hint.bits > 32 || (original != NULL && hint.bits >= original->bits))
+    return false;
+
+  int64_t span = (int64_t) 1 << hint.bits;
+  int64_t low = hint.base - span / 4;
+  int64_t high = hint.base + span + span / 4;
+  int64_t min = 0, max = 0;
+  bool any = false;
+  packing->exponent = hint.exponent;
+  packing->n_special = 0;
+  for (size_t i = 0; i < count; i++) {
+    double x;
+    memcpy(&x, data + 8 * i, 8);
+    int64_t whole;
+    if (as_decimal(x, hint.exponent, &whole) && whole >= low && whole <= high) {
+      min = !any || whole < min ? whole : min;
+      max = !any || whole > max ? whole : max;
+      any = true;
+      wholes[i] = whole;
+    } else {
+      uint64_t bits;
+      memcpy(&bits, data + 8 * i, 8);
+      wholes[i] = 0;
+      if (find_special(packing, bits) == packing->n_special) {
+        if (packing->n_special == RWS_MAX_SPECIAL)
+          return false;
+        packing->special[packing->n_special++] = bits;
+      }
+    }
+  }
+
+  packing->base = min;
+  return any && packing->n_special != 0 && set_bits(packing, true, (uint64_t) (max - min));
+}
+
 /* The bits decide which elements are special. An element may have
    been regular at an earlier scale. Give the compiler a fixed number
    of comparisons per code, with no search or second pass. */
@@ -1485,6 +1545,66 @@ void rws_unpack(
     integers_from_codes(codes, count, packing, dest);
   else
     doubles_from_codes(codes, count, packing, dest);
+}
+
+/* A 16-bit count, distinct original patterns in first-use order, then
+   fixed-width indices. The count determines the width. */
+#define PALETTE_LIMIT 2048
+
+size_t rws_encode_palette(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest)
+{
+  /* The packing scratch is idle. Store ids plus one in a half-full table. */
+  int64_t* slots = w->wholes;
+  memset(slots, 0, 2 * PALETTE_LIMIT * sizeof(*slots));
+  uint16_t count = 0;
+  uint8_t* entries = dest + sizeof(count);
+  for (size_t i = 0; i < n / width; i++) {
+    const uint8_t* value = data + i * width;
+    uint64_t key = 0;
+    memcpy(&key, value, width);
+    key ^= key >> 32;
+    size_t at = (size_t) ((key * UINT64_C(0x9e3779b97f4a7c15)) >> 52);
+    while (slots[at] != 0 && memcmp(entries + (slots[at] - 1) * width, value, width) != 0)
+      at = (at + 1) % (2 * PALETTE_LIMIT);
+
+    if (slots[at] == 0) {
+      if (count == PALETTE_LIMIT)
+        return 0;
+      memcpy(entries + count * width, value, width);
+      slots[at] = ++count;
+    }
+    w->codes[i] = (uint32_t) slots[at] - 1;
+  }
+  if (count < 2)
+    return 0;
+  unsigned bits = bits_for(count - 1);
+  size_t size = sizeof(count) + count * width + rws_packed_size(n / width, bits);
+  if (size >= n)
+    return 0;
+  memcpy(dest, &count, sizeof(count));
+  pack_bits(w->codes, n / width, bits, entries + count * width);
+  return size;
+}
+
+void rws_decode_palette(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest)
+{
+  uint16_t count;
+  if (bytes < sizeof(count))
+    rws_corrupt("invalid palette length");
+  memcpy(&count, r->work, sizeof(count));
+  if (count < 2 || count > PALETTE_LIMIT || count > n / width)
+    rws_corrupt("invalid palette size");
+
+  unsigned bits = bits_for(count - 1);
+  if (bytes != sizeof(count) + count * width + rws_packed_size(n / width, bits))
+    rws_corrupt("invalid palette length");
+  const uint8_t* entries = r->work + sizeof(count);
+  unpack_bits(entries + count * width, n / width, bits, r->codes);
+  for (size_t i = 0; i < n / width; i++) {
+    if (r->codes[i] >= count)
+      rws_corrupt("invalid palette index");
+    memcpy(dest + i * width, entries + r->codes[i] * width, width);
+  }
 }
 
 /* The predictor resets to zero at every block. Its first residual is
