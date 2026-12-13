@@ -466,7 +466,19 @@ static void finish_leaf(rws_reader* r, SEXP x, uint8_t tag)
 
 static SEXP read_atomic(rws_reader* r, uint8_t tag, SEXPTYPE type, size_t element_size)
 {
-  R_xlen_t n = rws_get_count(r, element_size);
+  uint64_t length = rws_get_varint(r);
+  uint8_t kind = tag & RWS_KIND_MASK;
+  const rws_payload* source = NULL;
+  if (length == UINT64_MAX && r->payloads.enabled) {
+    unsigned slot = rws_get_u8(r);
+    if (slot >= RWS_PAYLOAD_SLOTS || r->payloads.slots[slot].kind != kind)
+      rws_corrupt("invalid payload reference");
+    source = &r->payloads.slots[slot];
+    length = source->size / element_size;
+  }
+  if (length > r->input_size / element_size || length > (uint64_t) R_XLEN_T_MAX)
+    rws_corrupt("length exceeds input size");
+  R_xlen_t n = (R_xlen_t) length;
   SEXP x = PROTECT(Rf_allocVector(type, n));
   begin(r, x, tag);
 
@@ -489,8 +501,16 @@ static SEXP read_atomic(rws_reader* r, uint8_t tag, SEXPTYPE type, size_t elemen
     break;
   }
 
-  if (n > 0)
-    rws_get_bytes(r, data, (size_t) n * element_size);
+  size_t size = (size_t) n * element_size;
+  if (source != NULL) {
+    memcpy(data, source->data, size);
+    r->unpolled += size;
+    rws_reader_poll(r);
+  } else if (size != 0) {
+    rws_get_bytes(r, data, size);
+    if (r->payloads.enabled && size >= RWS_PAYLOAD_MIN && size <= RWS_PAYLOAD_MAX)
+      rws_remember(&r->payloads, kind, data, size, 0);
+  }
 
   UNPROTECT(1);
   finish_leaf(r, x, tag);
@@ -1603,8 +1623,12 @@ uint8_t rws_read_header(rws_reader* r)
   uint8_t flags = header[RWS_MAGIC_SIZE + 5];
   if (r->block_versions && !(flags & RWS_HEADER_BLOCKS))
     rws_corrupt("block filters require compression");
-  if (flags & ~(RWS_HEADER_BLOCKS | RWS_HEADER_ENCODING | RWS_HEADER_DICTIONARIES | RWS_HEADER_CUSTOM | RWS_HEADER_CHUNKS))
+  if (flags & ~(RWS_HEADER_BLOCKS | RWS_HEADER_ENCODING | RWS_HEADER_DICTIONARIES | RWS_HEADER_CUSTOM | RWS_HEADER_CHUNKS | RWS_HEADER_PAYLOADS))
     Rf_error("rws: input uses features that this version of rws does not know");
+
+  r->payloads.enabled = (flags & RWS_HEADER_PAYLOADS) != 0;
+  if (r->payloads.enabled && !(flags & RWS_HEADER_BLOCKS))
+    rws_corrupt("payload references require compression");
 
   r->dictionaries = (flags & RWS_HEADER_DICTIONARIES) != 0;
   r->chunks = (flags & RWS_HEADER_CHUNKS) != 0;

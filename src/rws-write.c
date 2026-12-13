@@ -174,6 +174,41 @@ static void write_attributes(rws_writer* w, SEXP x)
 
 /* ---- vectors ---- */
 
+/* The data pointer was needed for writing in any case. Never ask R to
+   compare objects, force promises, or materialize another vector here. */
+static bool payload_reference(rws_writer* w, uint8_t tag, const uint8_t* data, size_t size)
+{
+  rws_payloads* cache = &w->payloads;
+  if (!cache->enabled || size < RWS_PAYLOAD_MIN || size > RWS_PAYLOAD_MAX)
+    return false;
+
+  uint64_t hash = 0;
+  for (size_t i = 0; i < size; i += 8) {
+    uint64_t word = 0;
+    memcpy(&word, data + i, size - i < 8 ? size - i : 8);
+    hash = (hash ^ word) * UINT64_C(0x9e3779b97f4a7c15);
+  }
+
+  uint8_t kind = tag & RWS_KIND_MASK;
+  for (unsigned i = 0; i < RWS_PAYLOAD_SLOTS; i++) {
+    const rws_payload* entry = &cache->slots[i];
+    if (entry->size == size && entry->kind == kind && entry->hash == hash &&
+        memcmp(data, entry->data, size) == 0) {
+      w->flags |= RWS_HEADER_PAYLOADS;
+      rws_put_varint(w, UINT64_MAX);
+      rws_put_u8(w, (uint8_t) i);
+      w->unpolled += size;
+      if (w->unpolled >= RWS_INTERRUPT_BYTES) {
+        w->unpolled = 0;
+        R_CheckUserInterrupt();
+      }
+      return true;
+    }
+  }
+  rws_remember(cache, kind, data, size, hash);
+  return false;
+}
+
 /* 'width' says what an element is made of, for compression; see rws_put_payload(). */
 /*
  * 'elements' is 'x', or the vector inside 'x' if 'x' is a wrapper: asking a
@@ -186,10 +221,14 @@ static void write_atomic(rws_writer* w, SEXP x, SEXP elements, uint8_t tag, size
     register_object(w, x);
 
   R_xlen_t n = XLENGTH(elements);
-  rws_put_varint(w, (uint64_t) n);
-  rws_category(w, width == 1 ? RWS_STAT_raw : RWS_STAT_numeric);
-  rws_put_payload(w, DATAPTR_RO(elements), (size_t) n * element_size, width);
-  rws_category(w, RWS_STAT_metadata);
+  size_t size = (size_t) n * element_size;
+  const void* data = DATAPTR_RO(elements);
+  if (!payload_reference(w, tag, data, size)) {
+    rws_put_varint(w, (uint64_t) n);
+    rws_category(w, width == 1 ? RWS_STAT_raw : RWS_STAT_numeric);
+    rws_put_payload(w, data, size, width);
+    rws_category(w, RWS_STAT_metadata);
+  }
 
   if (tag & RWS_FLAG_ATTR)
     write_attributes(w, x);

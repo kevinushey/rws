@@ -94,6 +94,7 @@
 #define RWS_HEADER_CUSTOM 0x08
 
 #define RWS_HEADER_CHUNKS 0x10
+#define RWS_HEADER_PAYLOADS 0x20
 
 /* A zero dictionary size introduces chunks of at most 65536 rows.
    Each starts with its label count. Zero means ordinary strings.
@@ -558,6 +559,28 @@ static inline SEXP rws_call_method(SEXP method, SEXP value)
   return result;
 }
 
+/* Compressed atomic records can use UINT64_MAX instead of their length,
+   followed by a slot number. Slots contain bytes, never R objects. Both
+   sides advance the ring on eligible literals only, before attributes. */
+#define RWS_PAYLOAD_SLOTS 16
+#define RWS_PAYLOAD_MIN 16384
+#define RWS_PAYLOAD_MAX 1048576
+
+typedef struct rws_payload {
+  uint8_t* data;
+  size_t size;
+  uint64_t hash;
+  uint8_t kind;
+} rws_payload;
+
+typedef struct rws_payloads {
+  bool enabled;
+  unsigned next;
+  rws_payload slots[RWS_PAYLOAD_SLOTS];
+} rws_payloads;
+
+void rws_remember(rws_payloads* cache, uint8_t kind, const void* data, size_t size, uint64_t hash);
+
 /* ---- writer ---- */
 
 /* Data that a writer to memory has left where it is. It belongs after the
@@ -596,6 +619,7 @@ typedef struct rws_writer {
   bool try_chunks;
   bool text_zstd;   /* developer experiment on text and metadata */
   bool has_payload; /* the current buffer also holds atomic vector data */
+  rws_payloads payloads;
   rws_zstd_encoder* encoder;
   uint32_t* codes;  /* for rws_pack() */
   int64_t* wholes;  /* for rws_pack_plan() */
@@ -772,6 +796,7 @@ typedef struct rws_reader {
   bool dictionaries; /* RWS_STR_DICT is allowed */
   uint32_t block_versions;
   bool chunks;       /* zero-size marker for a chunked dictionary */
+  rws_payloads payloads;
   SEXP find_unwrap;  /* NULL unless the header allows RWS_CUSTOM */
   const uint8_t* raw_cur;
   const uint8_t* raw_end;
