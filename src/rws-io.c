@@ -84,6 +84,7 @@ static unsigned filter_width(unsigned filter)
 {
   switch (filter) {
   case RWS_FILTER_SHUFFLE4:
+  case RWS_FILTER_COLUMNS4:
   case RWS_FILTER_PREDICT4:
   case RWS_FILTER_PALETTE4:
   case RWS_FILTER_DELTA4:
@@ -91,6 +92,7 @@ static unsigned filter_width(unsigned filter)
   case RWS_FILTER_PACK4:
     return 4;
   case RWS_FILTER_SHUFFLE8:
+  case RWS_FILTER_COLUMNS8:
   case RWS_FILTER_PREDICT8:
   case RWS_FILTER_PALETTE8:
   case RWS_FILTER_XOR64:
@@ -125,6 +127,9 @@ static uint32_t block_version(unsigned filter)
   case RWS_FILTER_PREDICT4:
   case RWS_FILTER_PREDICT8:
     return RWS_VERSION_PREDICT;
+  case RWS_FILTER_COLUMNS4:
+  case RWS_FILTER_COLUMNS8:
+    return RWS_VERSION_COLUMNS;
   default:
     return 0;
   }
@@ -135,7 +140,8 @@ static bool stored_length(unsigned filter)
   return filter == RWS_FILTER_PALETTE4 || filter == RWS_FILTER_PALETTE8 ||
          filter == RWS_FILTER_DELTA4 || filter == RWS_FILTER_DELTA8 ||
          filter == RWS_FILTER_PATCHES4 || filter == RWS_FILTER_PATCHES8 ||
-         filter == RWS_FILTER_PREDICT4 || filter == RWS_FILTER_PREDICT8;
+         filter == RWS_FILTER_PREDICT4 || filter == RWS_FILTER_PREDICT8 ||
+         filter == RWS_FILTER_COLUMNS4 || filter == RWS_FILTER_COLUMNS8;
 }
 
 /* Snapshots stay valid across allocations and wrapper callbacks without
@@ -990,7 +996,10 @@ static void account_block(rws_writer* w, const uint8_t* data, const encoding* be
 
   /* Same ordering for bytes and counts. */
   unsigned method;
-  if (best->filter == RWS_FILTER_PREDICT4 || best->filter == RWS_FILTER_PREDICT8) {
+  if (best->filter == RWS_FILTER_COLUMNS4 || best->filter == RWS_FILTER_COLUMNS8) {
+    method = 10;
+    stats->values[rws_column_stat(best->data[0])]++;
+  } else if (best->filter == RWS_FILTER_PREDICT4 || best->filter == RWS_FILTER_PREDICT8) {
     method = 9;
     stats->values[RWS_STAT_adjacent + best->data[0]]++;
   } else if (best->filter == RWS_FILTER_PALETTE4 || best->filter == RWS_FILTER_PALETTE8)
@@ -1349,18 +1358,26 @@ static void write_block(
     }
   }
 
-  if (w->predict_rows && is_element_width(width) && n >= RWS_FILTER_MIN_SIZE) {
+  if ((w->predict_rows || w->column_rows) && is_element_width(width) && n >= RWS_FILTER_MIN_SIZE) {
     size_t bound = rws_zstd_bound(RWS_BLOCK_SIZE);
     uint8_t* second = buffer + RWS_BLOCK_SIZE + BLOCK_HEADER_MAX;
     uint8_t* third = second + bound + BLOCK_HEADER_MAX;
-    uint8_t* dest = best.data == buffer ? second : buffer;
-    uint8_t* scratch = best.data == third ? second : third;
-    size_t size = rws_encode_prediction(w, data, n, width, dest, scratch);
-    unsigned filter = width == 4 ? RWS_FILTER_PREDICT4 : RWS_FILTER_PREDICT8;
-    encoding candidate = { dest, size, RWS_CODEC_STORED, filter };
-    if (size && block_size(n, &candidate, NULL) < length + best.size) {
-      best = candidate;
-      length = encode_block_header(header, n, &best, NULL);
+    /* Preserve the current winner while the next trial uses the other
+       two buffers. A trial can itself compare several frames. */
+    for (unsigned i = 0; i < 2; i++) {
+      if (!(i ? w->column_rows : w->predict_rows))
+        continue;
+      uint8_t* dest = best.data == buffer ? second : buffer;
+      uint8_t* scratch = best.data == third ? second : third;
+      size_t size = i ? rws_encode_columns(w, data, n, width, dest, scratch)
+                      : rws_encode_prediction(w, data, n, width, dest, scratch);
+      unsigned filter = i ? (width == 4 ? RWS_FILTER_COLUMNS4 : RWS_FILTER_COLUMNS8)
+                          : (width == 4 ? RWS_FILTER_PREDICT4 : RWS_FILTER_PREDICT8);
+      encoding candidate = { dest, size, RWS_CODEC_STORED, filter };
+      if (size && block_size(n, &candidate, NULL) < length + best.size) {
+        best = candidate;
+        length = encode_block_header(header, n, &best, NULL);
+      }
     }
   }
 
@@ -1433,6 +1450,12 @@ void rws_writer_start_blocks(rws_writer* w)
   w->try_delta = delta != NULL && strcmp(delta, "1") == 0;
   const char* predict = getenv("RWS_PREDICT");
   w->try_predict = predict != NULL && strcmp(predict, "1") == 0;
+  const char* group = getenv("RWS_GROUP");
+  w->try_group = group != NULL && strcmp(group, "1") == 0;
+  const char* linear = getenv("RWS_LINEAR");
+  w->try_linear = linear != NULL && strcmp(linear, "1") == 0;
+  const char* radix = getenv("RWS_RADIX");
+  w->try_radix = radix != NULL && strcmp(radix, "1") == 0;
   const char* aligned = getenv("RWS_ALIGN");
   w->try_aligned = aligned != NULL && strcmp(aligned, "1") == 0;
   const char* chunks = getenv("RWS_LARGE_DICTIONARIES");
@@ -1496,7 +1519,7 @@ static void put(rws_writer* w, const void* data, size_t n, unsigned width, bool 
          sampling itself for the next; many a vector is a single block */
       trial.lost.final = n - offset < 2 * RWS_BLOCK_SIZE;
 
-      if (w->predict_rows)
+      if (w->predict_rows || w->column_rows)
         w->predict_start = offset / width;
 
       /* a last block that is shorter is tried every way: its size says
@@ -1636,6 +1659,7 @@ void rws_writer_close(rws_writer* w)
   free(w->codes);
   free(w->wholes);
   rws_forget_keys(&w->history);
+  rws_free_columns(w->columns);
   free(w->output);
   free(w->borrowed);
 
@@ -1698,6 +1722,7 @@ void rws_reader_close(rws_reader* r)
   free(r->work);
   free(r->codes);
   rws_forget_keys(&r->history);
+  rws_free_columns(r->columns);
   free(r->translated);
   free(r->string_pages);
   rws_zstd_decoder_free(r->decoder);
@@ -1942,6 +1967,10 @@ static void read_block_data(rws_reader* r, const block* b, uint8_t* dest)
   }
 
   switch (b->filter) {
+  case RWS_FILTER_COLUMNS4:
+  case RWS_FILTER_COLUMNS8:
+    rws_decode_columns(r, b->filtered_size, b->size, filter_width(b->filter), dest);
+    break;
   case RWS_FILTER_PREDICT4:
   case RWS_FILTER_PREDICT8:
     rws_decode_prediction(r, b->filtered_size, b->size, filter_width(b->filter), dest);

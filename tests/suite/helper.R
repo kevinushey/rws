@@ -452,7 +452,7 @@ varint_at <- function(bytes, at) {
 written_blocks <- function(bytes) {
   filters <- c(
     "none", "shuffle", "shuffle", "pack", "pack", "patches", "patches",
-    "palette", "palette", "delta", "delta", "xor64", "predict", "predict"
+    "palette", "palette", "delta", "delta", "xor64", "predict", "predict", "column", "column"
   )
   widths <- c(1, 4, 8, 4, 8)
 
@@ -497,7 +497,7 @@ written_blocks <- function(bytes) {
         at <- at + 8L * as.integer(special)
     }
 
-    if (codec != 0L || filters[[filter]] %in% c("patches", "palette", "delta", "predict")) {
+    if (codec != 0L || filters[[filter]] %in% c("patches", "palette", "delta", "predict", "column")) {
       data <- varint_at(bytes, at)
       at <- data[[2]]
       data <- data[[1]]

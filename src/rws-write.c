@@ -233,7 +233,13 @@ static void write_atomic(rws_writer* w, SEXP x, SEXP elements, uint8_t tag, size
       w->lookup_tried = false;
       memset(w->lookup, 0, sizeof(w->lookup));
     }
+    if ((w->try_group || w->try_linear || w->try_radix) && (kind == RWS_INT || kind == RWS_REAL))
+      w->column_rows = (size_t) n;
     rws_put_payload(w, data, size, width);
+    if (w->column_rows) {
+      rws_cache_column(&w->columns, data, (size_t) n, 0, (size_t) n, width);
+      w->column_rows = 0;
+    }
     if (predict) {
       w->predict_rows = 0;
       rws_remember_keys(&w->history, data, (size_t) n, 0, (size_t) n, width);
@@ -534,8 +540,15 @@ static bool write_dictionary(rws_writer* w, const SEXP* strings, R_xlen_t n, uin
         ids[j] = table->ids[rws_table_find(table, strings[i + j])];
       if (w->try_predict)
         rws_remember_keys(&w->history, ids, (size_t) n, (size_t) i, count, 4);
+      if (w->try_group) {
+        w->column_rows = (size_t) n;
+        w->predict_start = (size_t) i;
+      }
       w->size = count * sizeof(uint32_t);
       rws_writer_flush(w, sizeof(uint32_t));
+      w->column_rows = 0;
+      if (w->try_group || w->try_linear || w->try_radix)
+        rws_cache_column(&w->columns, ids, (size_t) n, (size_t) i, count, 4);
       i += (R_xlen_t) count;
     }
   }
