@@ -799,6 +799,11 @@ static void write_promise(rws_writer* w, SEXP x, uint8_t tag)
   rws_binding promise;
   rws_promise_binding(x, &promise);
 
+  /* Writing the code can force the promise. Keep the environment it had
+     until the writer is done with any data borrowed from it. */
+  if (promise.env != R_NilValue)
+    rws_writer_keep(w, promise.env);
+
   uint8_t flags = 0;
   if (promise.type == RWS_BINDING_FORCED) {
     flags |= RWS_PROMISE_FORCED;
@@ -962,6 +967,12 @@ static void write_bindings(rws_writer* w, SEXP env, SEXP names, bool reverse)
       Rf_error("rws: no binding for '%s'", CHAR(PRINTNAME(sym)));
 
     share_promise(sym, env, &binding);
+
+    /* Writing a binding can force its promise. Its evaluation environment
+       can then be collected, including data already borrowed from it. */
+    if ((binding.type == RWS_BINDING_DELAYED || binding.type == RWS_BINDING_FORCED) &&
+        binding.env != R_NilValue)
+      rws_writer_keep(w, binding.env);
 
     uint8_t flags = (uint8_t) binding.type;
     if (R_BindingIsLocked(sym, env))
