@@ -28,6 +28,12 @@ test_that("extending a vector keeps the flags that R serializes", {
     for (n in 19:21) {
       x <- vector(type, n - 1L)
       x[n] <- x[1L]
+
+      # On R 4.6 and later the reader would discard an unwanted marker,
+      # so check the writer's bytes against a vector that never grew.
+      if (getRversion() >= "4.6.0")
+        expect_identical(rws_serialize(x), rws_serialize(vector(type, n)))
+
       reference <- unserialize(serialize(x, NULL))
       for (mode in c("none", "fast", "balanced", "compact")) {
         out <- rws_unserialize(rws_serialize(x, compress = mode))
