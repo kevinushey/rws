@@ -317,6 +317,22 @@ test_that("a different registration for the same class cannot read a package's d
   expect_error(rws_unserialize(bytes), "no wrapper registered.*rws_owned.*package 'rws'")
 })
 
+test_that("a caller's wrapper cannot read a former built-in XML representation", {
+  # Recreate the old representation of an empty node set without loading xml2.
+  evalq({
+    rws_register_wrapper("xml_nodeset", function(x) list(nodes = unclass(x)), identity)
+  }, asNamespace("rws"))
+  on.exit(rws_unregister_wrapper("xml_nodeset"))
+  x <- structure(list(), class = "xml_nodeset")
+  bytes <- rws_serialize(x)
+  rws_unregister_wrapper("xml_nodeset")
+
+  expect_error(rws_unserialize(bytes), "no wrapper registered.*xml_nodeset.*package 'rws'")
+  rws_register_wrapper("xml_nodeset", function(x) "custom", identity)
+  expect_identical(roundtrip(x), "custom")
+  expect_error(rws_unserialize(bytes), "no wrapper registered.*xml_nodeset.*package 'rws'")
+})
+
 test_that("a failed outer write leaves a nested write to the same file intact", {
   dir <- tempfile()
   dir.create(dir)
