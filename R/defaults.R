@@ -22,12 +22,19 @@ wrap_xml <- function(x) {
     return(list(container = xml2::xml_serialize(root, NULL)))
   }
 
-  xml2::xml_serialize(x, NULL)
+  # Keep blank text nodes on read. Mark the bytes written without
+  # formatting so we can still discard indentation added by older writers.
+  bytes <- xml2::xml_serialize(x, NULL, options = character())
+  attr(bytes, "unformatted") <- TRUE
+  bytes
 }
 
 unwrap_xml <- function(x) {
-  if (is.raw(x))
+  if (is.raw(x)) {
+    if (isTRUE(attr(x, "unformatted", exact = TRUE)))
+      return(xml2::xml_unserialize(x, options = character()))
     return(xml2::xml_unserialize(x))
+  }
 
   if (!is.null(x$nodes))
     return(structure(x$nodes, class = "xml_nodeset"))
