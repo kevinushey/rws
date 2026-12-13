@@ -577,6 +577,35 @@ static R_xlen_t read_repeated_strings(rws_reader* r, SEXP x, R_xlen_t start, R_x
   const uint64_t n_strings = (uint64_t) r->strings.count;
   const SEXP na = NA_STRING;
 
+  /* Near each change of width the next reference can easily be of
+     either width. Once there are eight times as many strings, uniform
+     draws use the longer width at least seven times in eight and the
+     ordinary loop does well. This is only a hint about the widths. */
+  if ((n_strings > 64 && n_strings <= 8 * 64) || (n_strings > 8192 && n_strings <= 8 * 8192)) {
+    R_xlen_t i = start;
+    for (; i < n && end - cur >= (ptrdiff_t) sizeof(uint32_t); i++) {
+      /* Undo encode_reference(). A continuation bit counts only if all
+         the earlier bytes had one too. Leave longer varints to read_string(). */
+      uint32_t bytes;
+      memcpy(&bytes, cur, sizeof(bytes));
+      if ((bytes & 0x808080) == 0x808080)
+        break;
+
+      unsigned second = (bytes >> 7) & 1;
+      unsigned third = (bytes >> 15) & second;
+      uint32_t value = (bytes & 0x7f) |
+                       (second ? (bytes >> 1) & 0x3f80 : 0) |
+                       (third ? (bytes >> 2) & 0x1fc000 : 0);
+      if (value != 0 && (!(value & 1) || (value >> 1) >= n_strings))
+        break;
+
+      SET_STRING_ELT(x, i, value == 0 ? na : string_at(pages, value >> 1));
+      cur += 1 + second + third;
+    }
+    r->cur = cur;
+    return i - start;
+  }
+
   /* The table keeps the strings alive until they are assigned. */
   SEXP batch[RWS_STRING_BATCH];
   bool prefetch = n_strings > RWS_PREFETCH_STRINGS_AFTER &&

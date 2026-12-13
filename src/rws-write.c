@@ -279,6 +279,43 @@ static bool write_dictionary(rws_writer* w, const SEXP* strings, R_xlen_t n, uin
   return use;
 }
 
+/*
+ * A reference has six bits of the id in the first byte and seven in
+ * each byte after it. With 128 equally common labels the next reference
+ * is as likely to take one byte as two. With 16384 it is much the same
+ * for two bytes and three.
+ *
+ * Choose how many bytes to write by the number of strings seen so far,
+ * which rarely changes, and set the continuation bits and advance by
+ * the actual id. There are RWS_VARINT_MAX bytes at 'out'. Only the
+ * bytes up to the pointer returned here are kept.
+ */
+static inline uint8_t* encode_reference(uint8_t* out, uint32_t id, uint32_t count)
+{
+  if (count <= 64) {
+    *out = (uint8_t) ((id << 1) | 1);
+    return out + 1;
+  }
+
+  if (count <= 8192) {
+    uint32_t second = id >= 64;
+    out[0] = (uint8_t) (((id & 63) << 1) | 1 | (second << 7));
+    out[1] = (uint8_t) (id >> 6);
+    return out + 1 + second;
+  }
+
+  if (count > (1u << 20))
+    return rws_encode_varint(out, ((uint64_t) id << 1) | 1);
+
+  uint32_t value = (id << 1) | 1;
+  uint32_t second = id >= 64;
+  uint32_t third = id >= 8192;
+  uint32_t bytes = (value & 0x7f) | ((value << 1) & 0x7f00) | ((value << 2) & 0x7f0000);
+  bytes |= (second << 7) | (third << 15);
+  memcpy(out, &bytes, sizeof(bytes));
+  return out + 1 + second + third;
+}
+
 static void write_strings(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_t tag)
 {
   rws_put_u8(w, tag);
@@ -326,7 +363,7 @@ static void write_strings(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_
     bool inserted;
     uint32_t* id = rws_table_insert(&w->table, string, &inserted);
     if (!inserted) {
-      out = rws_encode_varint(out, ((uint64_t) *id << 1) | 1);
+      out = encode_reference(out, *id, w->n_strings);
       continue;
     }
 
