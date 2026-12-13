@@ -1,12 +1,12 @@
 # xml2 serializes an element as the root of a new document. Other node
 # types need an element to hold them, and attributes in a node set would
-# otherwise be lost. Let rws handle the nodes individually in that case.
+# otherwise be lost. Write the nodes individually so a node also held
+# outside the set keeps its identity.
 wrap_xml <- function(x) {
-  if (inherits(x, "xml_nodeset")) {
-    # xml_find_first() can leave a missing node in the set.
-    if (!isTRUE(all(xml2::xml_type(x) == "element")))
-      return(list(nodes = unclass(x)))
-  } else if (!inherits(x, "xml_document") && xml2::xml_type(x) != "element") {
+  if (inherits(x, "xml_nodeset"))
+    return(list(nodes = unclass(x)))
+
+  if (!inherits(x, "xml_document") && xml2::xml_type(x) != "element") {
     root <- xml2::xml_new_root("root")
     if (xml2::xml_type(x) == "attribute") {
       # Copying an attribute with xml_add_child() loses its namespace.

@@ -1,0 +1,6 @@
+Package: rwsfixture
+Title: Wrapper Registration Test
+Version: 0.0.1
+Description: Registers a wrapper when its namespace is loaded.
+License: MIT
+Imports: rws

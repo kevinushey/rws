@@ -526,7 +526,9 @@ typedef struct rws_writer {
      is told to preserve; NULL before the first. See rws_writer_keep(). */
   SEXP kept;
 
-  SEXP wrappers;     /* registrations at the start of this write, or NULL */
+  SEXP wrapper_registry; /* the R package's registry, when wrappers are in use */
+  SEXP wrapper_source;   /* the last method list seen there */
+  SEXP wrappers;         /* methods for this write, or NULL */
   rws_table custom;  /* wrapped objects, separate from vectors that can lend their data */
   rws_table table;   /* objects and strings; their addresses never collide */
   uint32_t n_objects;

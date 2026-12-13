@@ -100,6 +100,34 @@ test_that("the first matching explicit class chooses both methods", {
   expect_identical(rws_serialize(mtcars), plain)
 })
 
+test_that("new registrations keep existing methods and object ids in a write", {
+  early <- structure(list(value = 1), class = "rws_late")
+  late <- structure(list(value = 2), class = "rws_late")
+  wrap <- function(x) {
+    if (x == 2)
+      return("original")
+    rws_register_wrapper("rws_late", function(x) x$value, identity)
+    rws_unregister_wrapper("rws_first")
+    rws_register_wrapper("rws_first", function(x) stop("replaced"), identity)
+    list(early, late)
+  }
+  rws_register_wrapper("rws_first", wrap, identity)
+  on.exit({
+    rws_unregister_wrapper("rws_first")
+    rws_unregister_wrapper("rws_late")
+  })
+
+  x <- structure(1, class = "rws_first")
+  y <- structure(2, class = "rws_first")
+  out <- roundtrip(list(early, x, late, x, y))
+  expect_identical(out[[1]], early)
+  expect_true(same_object(out[[1]], out[[2]][[1]]))
+  expect_identical(out[[2]][[2]], 2)
+  expect_identical(out[[3]], 2)
+  expect_true(same_object(out[[2]], out[[4]]))
+  expect_identical(out[[5]], "original")
+})
+
 test_that("methods receive calls and symbols without evaluation", {
   x <- structure(quote(stop("evaluated")), class = "rws_call")
   rws_register_wrapper("rws_call", unclass, function(x) structure(x, class = "rws_call"))
@@ -158,13 +186,25 @@ test_that("errors and cycles in wrappers leave the writer and reader usable", {
   on.exit(unlink(file))
   on.exit(rws_unregister_wrapper("rws_test"), add = TRUE)
 
-  fail <- function(x) stop("method failed")
-  for (wrap in list(fail, identity, list)) {
+  check_failure <- function(wrap, pattern) {
     rws_register_wrapper("rws_test", wrap, identity)
-    expect_error(rws_write(x, file), "method failed|same wrapper|refers back")
+    on.exit(rws_unregister_wrapper("rws_test"))
+    expect_error(rws_write(x, file), pattern)
     expect_identical(rws_read(file), "before")
-    rws_unregister_wrapper("rws_test")
   }
+  fail <- function(x) stop("method failed")
+  check_failure(fail, "method failed")
+  check_failure(identity, "same wrapper")
+  check_failure(list, "refers back")
+
+  calls <- 0L
+  check_failure(function(x) {
+    calls <<- calls + 1L
+    if (calls > 1L)
+      stop("called twice")
+    structure(43, class = "rws_test")
+  }, "same wrapper")
+  expect_identical(calls, 1L)
 
   rws_register_wrapper("rws_test", unclass, fail)
   expect_error(roundtrip(x), "method failed")

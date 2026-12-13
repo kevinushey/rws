@@ -1360,6 +1360,28 @@ static void init_wrappers(rws_writer* w)
   SEXP registry = PROTECT(Rf_eval(sym, ns));
   SEXP methods = PROTECT(Rf_eval(Rf_install("methods"), registry));
   if (XLENGTH(methods) != 0) {
+    rws_writer_keep(w, registry);
+    rws_writer_keep(w, methods);
+    w->wrapper_registry = registry;
+    w->wrapper_source = methods;
+    w->wrappers = methods;
+  }
+  UNPROTECT(2);
+}
+
+/* A callback can load another package. Only a change to the registry
+   needs an R call to extend the writer's list. */
+static void refresh_wrappers(rws_writer* w)
+{
+  SEXP current = Rf_eval(Rf_install("methods"), w->wrapper_registry);
+  if (current == w->wrapper_source)
+    return;
+
+  rws_writer_keep(w, current);
+  w->wrapper_source = current;
+  SEXP call = PROTECT(Rf_lang2(Rf_install("extend"), w->wrappers));
+  SEXP methods = PROTECT(Rf_eval(call, w->wrapper_registry));
+  if (methods != w->wrappers) {
     rws_writer_keep(w, methods);
     w->wrappers = methods;
   }
@@ -1402,6 +1424,15 @@ static RWS_NOINLINE bool write_custom(rws_writer* w, SEXP x)
   if (index < 0)
     return false;
 
+  /* A method registered during this write can match an object that
+     already has an ordinary representation. Keep its original id. */
+  uint32_t existing;
+  if (rws_table_get(&w->table, x, &existing)) {
+    rws_put_u8(w, RWS_REF);
+    rws_put_varint(w, existing);
+    return true;
+  }
+
   SEXP name = STRING_ELT(Rf_getAttrib(w->wrappers, R_NamesSymbol), index);
   bool inserted;
   uint32_t* id = rws_table_insert(&w->custom, x, &inserted);
@@ -1418,6 +1449,7 @@ static RWS_NOINLINE bool write_custom(rws_writer* w, SEXP x)
   SEXP methods = VECTOR_ELT(w->wrappers, index);
   SEXP package = VECTOR_ELT(methods, 0);
   SEXP value = PROTECT(rws_call_method(VECTOR_ELT(methods, 1), x));
+  refresh_wrappers(w);
   if (Rf_isObject(value) && wrapper_index(w, value) == index)
     Rf_error("rws: wrapper for class '%s' returned an object with the same wrapper", CHAR(name));
 

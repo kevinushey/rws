@@ -1,7 +1,17 @@
-# A writer holds on to the list it started with, even if a method loads
-# another package that registers wrappers of its own.
 wrapper_registry <- new.env(parent = emptyenv())
 wrapper_registry$registered <- list()
+
+# A wrap method can load a package whose objects are in its result.
+# Add the new classes to the writer's snapshot, keeping the methods and
+# indices it already uses even if a registration has been replaced.
+wrapper_registry$extend <- function(previous) {
+  current <- wrapper_registry$methods
+  added <- setdiff(names(current), names(previous))
+  if (length(added))
+    c(previous, current[added])
+  else
+    previous
+}
 
 #' Register a pair of serialization methods for a class
 #'
