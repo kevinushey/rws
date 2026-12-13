@@ -187,7 +187,9 @@ static void write_atomic(rws_writer* w, SEXP x, SEXP elements, uint8_t tag, size
 
   R_xlen_t n = XLENGTH(elements);
   rws_put_varint(w, (uint64_t) n);
+  rws_category(w, width == 1 ? RWS_STAT_raw : RWS_STAT_numeric);
   rws_put_payload(w, DATAPTR_RO(elements), (size_t) n * element_size, width);
+  rws_category(w, RWS_STAT_metadata);
 
   if (tag & RWS_FLAG_ATTR)
     write_attributes(w, x);
@@ -269,8 +271,12 @@ static bool dictionary_saves(rws_writer* w, const SEXP* strings, R_xlen_t n, SEX
  */
 static bool write_dictionary(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_t tag)
 {
-  if (n < 1024 || periodic_strings(strings, n))
+  bool too_short = n < 1024;
+  if (too_short || periodic_strings(strings, n)) {
+    if (w->stats != NULL)
+      w->stats->values[too_short ? RWS_STAT_dict_short : RWS_STAT_dict_periodic]++;
     return false;
+  }
 
   size_t limit = (size_t) n / 2;
   if (limit > RWS_DICTIONARY_MAX)
@@ -301,6 +307,23 @@ static bool write_dictionary(rws_writer* w, const SEXP* strings, R_xlen_t n, uin
   bool use = table->count > 1 && table->count <= limit;
   if (use && (n < 4096 || table->count > (size_t) n / 16))
     use = dictionary_saves(w, strings, n, labels);
+
+  if (w->stats != NULL) {
+    if (table->count <= 1) {
+      w->stats->values[RWS_STAT_dict_single]++;
+    } else if (table->count > limit) {
+      w->stats->values[RWS_STAT_dict_limit]++;
+    } else if (!use) {
+      w->stats->values[RWS_STAT_dict_cost]++;
+    } else {
+      w->stats->values[RWS_STAT_dict_used]++;
+      unsigned bits = 0;
+      while (((size_t) 1 << bits) < table->count)
+        bits++;
+      w->stats->values[RWS_STAT_dict_index_estimate] += ((uint64_t) n * bits + 7) / 8;
+    }
+  }
+
   if (use) {
     w->flags |= RWS_HEADER_DICTIONARIES;
     rws_put_u8(w, (tag & ~RWS_KIND_MASK) | RWS_STR_DICT);
@@ -308,6 +331,27 @@ static bool write_dictionary(rws_writer* w, const SEXP* strings, R_xlen_t n, uin
     rws_put_varint(w, table->count);
     for (size_t i = 0; i < table->count; i++)
       write_string(w, STRING_ELT(labels, i));
+
+    if (w->stats != NULL) {
+      /* First uses cost the same. Count the remaining global references
+         at their actual widths before any Zstandard compression. */
+      size_t seen = 0;
+      for (R_xlen_t i = 0; i < n; i++) {
+        if (i != 0 && i % (RWS_INTERRUPT_BYTES / sizeof(SEXP)) == 0)
+          R_CheckUserInterrupt();
+        SEXP s = strings[i];
+        if (table->ids[rws_table_find(table, s)] == seen) {
+          seen++;
+          continue;
+        }
+        uint32_t id;
+        uint8_t bytes[RWS_VARINT_MAX];
+        size_t length = 1;
+        if (s != NA_STRING && rws_table_get(&w->table, s, &id))
+          length = (size_t) (rws_encode_varint(bytes, ((uint64_t) id << 1) | 1) - bytes);
+        w->stats->values[RWS_STAT_dict_reference_estimate] += length;
+      }
+    }
 
     /* Use the writer's own buffer one block at a time, so the indices
        take no space proportional to the length of the column. */
@@ -434,8 +478,10 @@ static void write_character(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
 
   R_xlen_t n = XLENGTH(elements);
   const SEXP* strings = STRING_PTR_RO(elements);
+  rws_category(w, RWS_STAT_character);
   if (!w->blocks || !write_dictionary(w, strings, n, tag))
     write_strings(w, strings, n, tag);
+  rws_category(w, RWS_STAT_metadata);
 
   if (tag & RWS_FLAG_ATTR)
     write_attributes(w, x);
@@ -1236,7 +1282,9 @@ static void write_native(rws_writer* w, SEXP x)
 
   if (!write_postorder_marker(w, x, true)) {
     rws_put_varint(w, out.size);
+    rws_category(w, RWS_STAT_native);
     rws_put_bytes(w, RAW(out.bytes), out.size);
+    rws_category(w, RWS_STAT_metadata);
   }
 
   /* An ALTREP object says what R's serialization is to write of it, and

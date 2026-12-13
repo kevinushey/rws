@@ -210,6 +210,10 @@ static SEXP borrowed_body(void* data)
   rws_write_header(w, RWS_CONTENT_OBJECT, call->compress);
   rws_write_object(w, call->object);
   call->size = (double) w->borrowed_size;
+  if (w->stats != NULL) {
+    rws_put_u8(w, RWS_END);
+    rws_writer_flush(w, 1);
+  }
 
   return R_NilValue;
 }
@@ -231,6 +235,60 @@ static SEXP r_rws_borrowed_size(SEXP object, SEXP compress)
 
   R_UnwindProtect(borrowed_body, &call, borrowed_cleanup, &call, NULL);
   return Rf_ScalarReal(call.size);
+}
+
+/* A separate, untimed run of the compressed memory writer. */
+static SEXP r_rws_diagnostics(SEXP object)
+{
+  borrowed_call call;
+  memset(&call, 0, sizeof(call));
+  rws_diagnostics stats = { 0 };
+  call.writer.stats = &stats;
+  call.object = object;
+  call.compress = true;
+  R_UnwindProtect(borrowed_body, &call, borrowed_cleanup, &call, NULL);
+
+  static const char* names[] = {
+    "metadata",
+    "numeric",
+    "character",
+    "native",
+    "raw",
+    "mixed",
+    "stored_bytes",
+    "plain_bytes",
+    "shuffled_bytes",
+    "packed_bytes",
+    "repacked_bytes",
+    "stored_blocks",
+    "plain_blocks",
+    "shuffled_blocks",
+    "packed_blocks",
+    "repacked_blocks",
+    "pack_width",
+    "pack_precision",
+    "pack_exceptions",
+    "pack_skipped",
+    "pack_lost",
+    "decimal_plans",
+    "dict_short",
+    "dict_periodic",
+    "dict_limit",
+    "dict_single",
+    "dict_cost",
+    "dict_used",
+    "dict_index_estimate",
+    "dict_reference_estimate",
+  };
+  SEXP result = PROTECT(Rf_allocVector(REALSXP, RWS_STAT_COUNT));
+  SEXP labels = PROTECT(Rf_allocVector(STRSXP, RWS_STAT_COUNT));
+  for (int i = 0; i < RWS_STAT_COUNT; i++) {
+    REAL(result)[i] = stats.values[i];
+    SET_STRING_ELT(labels, i, Rf_mkChar(names[i]));
+  }
+  Rf_setAttrib(result, R_NamesSymbol, labels);
+  UNPROTECT(2);
+  return result;
 }
 
 /*
@@ -398,6 +456,7 @@ static const R_CallMethodDef call_methods[] = {
   { "r_rws_exact_division", (DL_FUNC) &r_rws_exact_division, 0 },
   { "r_rws_bare_object", (DL_FUNC) &r_rws_bare_object, 0 },
   { "r_rws_fresh_state", (DL_FUNC) &r_rws_fresh_state, 1 },
+  { "r_rws_diagnostics", (DL_FUNC) &r_rws_diagnostics, 1 },
   { "r_rws_borrowed_size", (DL_FUNC) &r_rws_borrowed_size, 2 },
   { "r_rws_shuffle", (DL_FUNC) &r_rws_shuffle, 5 },
   { "r_rws_pack", (DL_FUNC) &r_rws_pack, 2 },

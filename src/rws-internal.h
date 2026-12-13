@@ -427,8 +427,51 @@ static inline uint32_t* rws_table_insert(rws_table* table, SEXP key, bool* inser
 void rws_shuffle(const uint8_t* restrict source, uint8_t* restrict dest, size_t n, unsigned width);
 void rws_unshuffle(const uint8_t* restrict source, uint8_t* restrict dest, size_t n, unsigned width);
 
+/* Only the developer benchmark attaches counters to a writer. */
+enum {
+  RWS_STAT_metadata,
+  RWS_STAT_numeric,
+  RWS_STAT_character,
+  RWS_STAT_native,
+  RWS_STAT_raw,
+  RWS_STAT_mixed,
+  RWS_STAT_stored_bytes,
+  RWS_STAT_plain_bytes,
+  RWS_STAT_shuffled_bytes,
+  RWS_STAT_packed_bytes,
+  RWS_STAT_repacked_bytes,
+  RWS_STAT_stored_blocks,
+  RWS_STAT_plain_blocks,
+  RWS_STAT_shuffled_blocks,
+  RWS_STAT_packed_blocks,
+  RWS_STAT_repacked_blocks,
+  RWS_STAT_pack_width,
+  RWS_STAT_pack_precision,
+  RWS_STAT_pack_exceptions,
+  RWS_STAT_pack_skipped,
+  RWS_STAT_pack_lost,
+  RWS_STAT_decimal_plans,
+  RWS_STAT_dict_short,
+  RWS_STAT_dict_periodic,
+  RWS_STAT_dict_limit,
+  RWS_STAT_dict_single,
+  RWS_STAT_dict_cost,
+  RWS_STAT_dict_used,
+  RWS_STAT_dict_index_estimate,
+  RWS_STAT_dict_reference_estimate,
+  RWS_STAT_COUNT
+};
+
+typedef struct rws_diagnostics {
+  double values[RWS_STAT_COUNT];
+  unsigned category;
+  unsigned mask;
+  size_t start;
+} rws_diagnostics;
+
 /* How the elements of one block are packed; see rws-filter.c. */
 typedef struct rws_packing {
+  unsigned failure;  /* diagnostic counter for a rejected plan */
   int64_t base;
   uint8_t bits;      /* per element, at most 32 */
   uint8_t exponent;  /* the power of ten that doubles are divided by */
@@ -492,6 +535,7 @@ typedef struct rws_borrowed {
 } rws_borrowed;
 
 typedef struct rws_writer {
+  rws_diagnostics* stats;
   uint8_t* buffer;
   size_t size;
   size_t capacity;
@@ -551,6 +595,18 @@ typedef struct rws_writer {
   SEXP root_env;    /* written as RWS_ROOT_ENV; NULL when writing an object */
   SEXP root_object; /* the object being written; NULL when writing a workspace */
 } rws_writer;
+
+/* Record a boundary without flushing or changing compression choices. */
+static inline void rws_category(rws_writer* w, unsigned category)
+{
+  rws_diagnostics* stats = w->stats;
+  if (stats != NULL) {
+    if (w->size > stats->start)
+      stats->mask |= 1u << stats->category;
+    stats->start = w->size;
+    stats->category = category;
+  }
+}
 
 void rws_writer_open_file(rws_writer* w, const char* path, bool compress);
 void rws_writer_open_memory(rws_writer* w);

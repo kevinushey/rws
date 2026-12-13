@@ -1638,7 +1638,50 @@ test_that("a short column can save bytes even with few uses per label", {
   expect_compressed_roundtrip(values)
   bytes <- rws_serialize(values, TRUE)
   expect_true(bitwAnd(as.integer(bytes[14]), 4L) != 0L)
+  expect_gt(.Call(rws:::r_rws_diagnostics, values)[["dict_used"]], 0)
+
   runs <- rep(letters, each = 100L)
   expect_identical(bitwAnd(as.integer(rws_serialize(runs, TRUE)[14]), 4L), 0L)
   expect_compressed_roundtrip(list(runs, before, x))
+  expect_identical(.Call(rws:::r_rws_diagnostics, runs)[["dict_cost"]], 1)
+})
+
+test_that("diagnostics account for exactly the compressed stream", {
+  set.seed(101)
+  diagnose <- function(x) {
+    bytes <- rws_serialize(x, TRUE)
+    stats <- .Call(rws:::r_rws_diagnostics, x)
+    categories <- c("metadata", "numeric", "character", "native", "raw", "mixed")
+    expect_identical(sum(stats[categories]), as.numeric(length(bytes)))
+    expect_identical(sum(stats[grepl("_bytes$", names(stats))]), length(bytes) - as.numeric(length(file_header(bytes))))
+    expect_identical(sum(stats[grepl("_blocks$", names(stats))]), as.numeric(nrow(written_blocks(bytes))))
+    expect_identical(bytes, rws_serialize(x, TRUE))
+    stats
+  }
+  x <- sample(letters, 65536, TRUE)
+  stats <- diagnose(list(integer(65536), runif(32768), x, letters, 1:10, random_raw(2^18)))
+  expect_gt(stats[["pack_exceptions"]], 0)
+  expect_gt(stats[["dict_short"]], 0)
+  expect_identical(stats[["dict_used"]], 1)
+  expect_gt(stats[["dict_reference_estimate"]], stats[["dict_index_estimate"]])
+  expect_gt(stats[["mixed"]], 0)
+  expect_gt(stats[["character"]], 0)
+  expect_gt(stats[["raw"]], 0)
+  expect_gt(diagnose(rep(letters, 1000))[["dict_periodic"]], 0)
+  expect_gt(diagnose(sprintf("id-%05d", 1:6000))[["dict_limit"]], 0)
+  expect_gt(diagnose(rep(c(-1e12, 1e12), 1000))[["pack_width"]], 0)
+  if (packs_decimals()) {
+    # The original range is too wide. Only the outlier plan can pack it.
+    prices <- sample.int(100000L, 32768, TRUE) / 100
+    prices[12345] <- -1e10
+    stats <- diagnose(prices)
+    expect_identical(stats[["decimal_plans"]], 1)
+    expect_identical(stats[["packed_blocks"]] + stats[["repacked_blocks"]], 1)
+    expect_identical(stats[["pack_lost"]], 0)
+
+    constant <- rep(0.5, 32768)
+    packed <- packings(constant)
+    expect_identical(packed$exponent, 1)
+    expect_identical(diagnose(constant)[["decimal_plans"]], as.numeric(sum(packed$exponent > 0)))
+  }
 })

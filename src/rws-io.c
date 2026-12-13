@@ -866,6 +866,9 @@ static encoding encode_block(
       worthwhile = trial_limit(probe) < lost->probe;
     }
 
+    if (w->stats != NULL && !worthwhile)
+      w->stats->values[RWS_STAT_pack_skipped]++;
+
     /* Packing overwrites the shuffled bytes, which have served their
        purpose. */
     if (worthwhile) {
@@ -895,6 +898,34 @@ static encoding encode_block(
   }
 
   return best;
+}
+
+static void account_block(rws_writer* w, const uint8_t* data, const encoding* best, size_t size)
+{
+  rws_diagnostics* stats = w->stats;
+  unsigned category = stats->category;
+  if (data == w->buffer) {
+    rws_category(w, category);
+    category = RWS_STAT_mixed;
+    for (unsigned i = 0; i < RWS_STAT_mixed; i++) {
+      if (stats->mask == (1u << i))
+        category = i;
+    }
+    stats->start = 0;
+    stats->mask = 0;
+  }
+  stats->values[category] += size;
+
+  /* Same ordering for bytes and counts. */
+  unsigned method;
+  if (is_pack_filter(best->filter))
+    method = best->codec == RWS_CODEC_STORED ? 3 : 4;
+  else if (best->filter != RWS_FILTER_NONE)
+    method = 2;
+  else
+    method = best->codec == RWS_CODEC_STORED ? 0 : 1;
+  stats->values[RWS_STAT_stored_bytes + method] += size;
+  stats->values[RWS_STAT_stored_blocks + method]++;
 }
 
 /*
@@ -949,7 +980,13 @@ static void write_block(
   if (is_constant(data, n, width) && rws_pack_plan(data, width, width, &packing, w->wholes) && packing.bits == 0) {
     /* the header says what the element is, and nothing follows it */
     encoding constant = { data, 0, RWS_CODEC_STORED, width == 4 ? RWS_FILTER_PACK4 : RWS_FILTER_PACK8 };
-    writer_write(w, header, encode_block_header(header, n, &constant, &packing));
+    size_t bytes = encode_block_header(header, n, &constant, &packing);
+    if (w->stats != NULL) {
+      account_block(w, data, &constant, bytes);
+      if (packing.exponent != 0)
+        w->stats->values[RWS_STAT_decimal_plans]++;
+    }
+    writer_write(w, header, bytes);
 
     /* a trial is no trial for this block, and is one block older for it */
     if (trial != NULL)
@@ -961,6 +998,13 @@ static void write_block(
   const rws_packing* plan = NULL;
   if (is_element_width(width) && rws_pack_plan(data, n, width, &packing, w->wholes))
     plan = &packing;
+
+  if (w->stats != NULL && is_element_width(width)) {
+    if (plan == NULL)
+      w->stats->values[packing.failure]++;
+    else if (packing.exponent != 0)
+      w->stats->values[RWS_STAT_decimal_plans]++;
+  }
 
   bool recent = trial != NULL && trial->age + 1 < RWS_TRIAL_INTERVAL;
   bool follow = recent && trial->packed && plan != NULL;
@@ -998,7 +1042,8 @@ static void write_block(
   /* Keep the original winner intact in one of the three buffers. Its
      plan is no longer needed to produce codes, only to cost its header. */
   rws_packing alternative = { 0 };
-  if (width == 8 && rws_plan_outliers(data, n, plan, &alternative, w->wholes)) {
+  bool have_alternative = width == 8 && rws_plan_outliers(data, n, plan, &alternative, w->wholes);
+  if (have_alternative) {
     size_t bound = rws_zstd_bound(RWS_BLOCK_SIZE);
     uint8_t* second = buffer + RWS_BLOCK_SIZE + BLOCK_HEADER_MAX;
     uint8_t* third = second + bound + BLOCK_HEADER_MAX;
@@ -1020,6 +1065,14 @@ static void write_block(
       if (trial != NULL)
         *trial = (block_trial) { 0 };
     }
+  }
+
+  if (w->stats != NULL) {
+    account_block(w, data, &best, length + best.size);
+    if (have_alternative && alternative.exponent != 0)
+      w->stats->values[RWS_STAT_decimal_plans]++;
+    if ((plan != NULL || have_alternative) && !is_pack_filter(best.filter))
+      w->stats->values[RWS_STAT_pack_lost]++;
   }
 
   if (best.data == data) {
@@ -1066,6 +1119,8 @@ void rws_writer_start_blocks(rws_writer* w)
   if (w->work == NULL || w->codes == NULL || w->wholes == NULL || w->encoder == NULL)
     Rf_error("rws: cannot allocate memory");
 
+  if (w->stats != NULL)
+    w->stats->values[RWS_STAT_metadata] += w->size;
   writer_write(w, w->buffer, w->size);
   w->size = 0;
   w->blocks = true;
