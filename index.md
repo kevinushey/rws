@@ -330,24 +330,3 @@ code](https://github.com/kevinushey/rws/blob/main/src/rws-compat.c), and
 the [declarations of
 R](https://github.com/kevinushey/rws/blob/main/src/rws-r.h) that stand
 in for R’s headers.
-
-### Publish rws-sys
-
-Commit the version you want to release in `Cargo.toml`. Run
-`tools/publish-rws-sys.sh` to test the crate under R, list the files
-going to crates.io, and verify that the packaged sources build.
-
-For the first release, [create a crates.io
-token](https://crates.io/settings/tokens/new) with the `publish-new`
-permission. Run `cargo login` and enter the token at the prompt. Then
-run `tools/publish-rws-sys.sh --publish`. The script repeats the checks,
-uploads the crate and prints the commands to tag the published commit
-and push the tag.
-
-After the first release, configure [Trusted
-Publishing](https://crates.io/docs/trusted-publishing) on crates.io for
-the repository `kevinushey/rws`, workflow `publish-rws-sys.yaml` and
-environment `crates-io`. For subsequent releases, push a tag matching
-the crate version, for example `rws-sys-v0.1.1`. The workflow checks the
-tag, skips versions already published and tests the crate before
-uploading.

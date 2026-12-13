@@ -212,13 +212,6 @@
 <p>To preview the package website, run <code><a href="https://pkgdown.r-lib.org/reference/build_site.html" class="external-link">pkgdown::build_site()</a></code> from the repository root. The generated site goes in <code>docs/</code>.</p>
 <p>For a walkthrough of the implementation, see <a href="https://github.com/kevinushey/rws/blob/main/vignettes/implementation.Rmd" class="external-link">How rws saves and restores a workspace</a>. If you installed rws with vignettes, you can open it in R with <code><a href="articles/implementation.html">vignette("implementation", package = "rws")</a></code>.</p>
 <p>The source also describes the <a href="https://github.com/kevinushey/rws/blob/main/src/rws-internal.h" class="external-link">file format</a>, <a href="https://github.com/kevinushey/rws/blob/main/src/rws-filter.c" class="external-link">numeric compression</a>, <a href="https://github.com/kevinushey/rws/blob/main/src/rws-compat.c" class="external-link">R compatibility code</a>, and the <a href="https://github.com/kevinushey/rws/blob/main/src/rws-r.h" class="external-link">declarations of R</a> that stand in for R’s headers.</p>
-<div class="section level3">
-<h3 id="publish-rws-sys">Publish rws-sys<a class="anchor" aria-label="anchor" href="#publish-rws-sys"></a>
-</h3>
-<p>Commit the version you want to release in <code>Cargo.toml</code>. Run <code>tools/publish-rws-sys.sh</code> to test the crate under R, list the files going to crates.io, and verify that the packaged sources build.</p>
-<p>For the first release, <a href="https://crates.io/settings/tokens/new" class="external-link">create a crates.io token</a> with the <code>publish-new</code> permission. Run <code>cargo login</code> and enter the token at the prompt. Then run <code>tools/publish-rws-sys.sh --publish</code>. The script repeats the checks, uploads the crate and prints the commands to tag the published commit and push the tag.</p>
-<p>After the first release, configure <a href="https://crates.io/docs/trusted-publishing" class="external-link">Trusted Publishing</a> on crates.io for the repository <code>kevinushey/rws</code>, workflow <code>publish-rws-sys.yaml</code> and environment <code>crates-io</code>. For subsequent releases, push a tag matching the crate version, for example <code>rws-sys-v0.1.1</code>. The workflow checks the tag, skips versions already published and tests the crate before uploading.</p>
-</div>
 </div>
 </div>
   </main><aside class="col-md-3"><div class="table-of-contents">
