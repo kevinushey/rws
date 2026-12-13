@@ -1312,6 +1312,60 @@ static bool plan_doubles(const uint8_t* data, size_t count, rws_packing* packing
   return set_bits(packing, plan.any_regular, (uint64_t) plan.max - (uint64_t) plan.min);
 }
 
+/* Four disjoint samples let us miss up to three isolated outliers. Use
+   the narrowest plan as a hint, allowing a little room on either side
+   for ordinary values that the sample missed. Only the complete scan
+   decides which values can use that scale and how many bits they need. */
+bool rws_plan_outliers(const uint8_t* data, size_t n, const rws_packing* original,
+                       rws_packing* packing, int64_t* wholes)
+{
+  size_t count = n / 8;
+  if (count < 8192)
+    return false;
+
+  rws_packing hint = { 0 };
+  hint.bits = 33;
+  for (size_t i = 0; i < 4; i++) {
+    rws_packing sample = { 0 };
+    if (plan_doubles(data + 8 * (i * (count - 64) / 3), 64, &sample, wholes) &&
+        sample.bits < hint.bits)
+      hint = sample;
+  }
+  if (hint.bits > 32 || (original != NULL && hint.bits >= original->bits))
+    return false;
+
+  int64_t span = (int64_t) 1 << hint.bits;
+  int64_t low = hint.base - span / 4;
+  int64_t high = hint.base + span + span / 4;
+  int64_t min = 0, max = 0;
+  bool any = false;
+  packing->exponent = hint.exponent;
+  packing->n_special = 0;
+  for (size_t i = 0; i < count; i++) {
+    double x;
+    memcpy(&x, data + 8 * i, 8);
+    int64_t whole;
+    if (as_decimal(x, hint.exponent, &whole) && whole >= low && whole <= high) {
+      min = !any || whole < min ? whole : min;
+      max = !any || whole > max ? whole : max;
+      any = true;
+      wholes[i] = whole;
+    } else {
+      uint64_t bits;
+      memcpy(&bits, data + 8 * i, 8);
+      wholes[i] = 0;
+      if (find_special(packing, bits) == packing->n_special) {
+        if (packing->n_special == RWS_MAX_SPECIAL)
+          return false;
+        packing->special[packing->n_special++] = bits;
+      }
+    }
+  }
+
+  packing->base = min;
+  return any && packing->n_special != 0 && set_bits(packing, true, (uint64_t) (max - min));
+}
+
 /* The bits decide which elements are special. An element may have
    been regular at an earlier scale. Give the compiler a fixed number
    of comparisons per code, with no search or second pass. */

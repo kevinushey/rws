@@ -275,6 +275,7 @@ static SEXP r_rws_diagnostics(SEXP object)
     "dict_periodic",
     "dict_limit",
     "dict_single",
+    "dict_cost",
     "dict_used",
     "dict_index_estimate",
     "dict_reference_estimate",

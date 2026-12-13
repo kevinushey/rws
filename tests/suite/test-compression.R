@@ -326,15 +326,14 @@ test_that("doubles are packed alike whatever their elements turn into late in a 
 
   skip_if_not(packs_decimals(), "a build that packs decimals")
 
-  # A higher power of ten for the last elements of the last block: each
-  # block is planned for itself, and the last one from where it changes.
+  # The last block can keep the scale of the others, even if the last
+  # few elements would otherwise put it past 32 bits.
   block <- block_length(0)
   hundredths <- sample.int(10000L, 3 * block, replace = TRUE) / 100
   late <- list(
-    list(values = 0.125, exponent = 3),
-    list(values = c(0.125, 0.0625), exponent = 4),
-    # nine places take the hundredths out of what 32 bits can hold
-    list(values = c(0.5, 1e-9), exponent = NA)
+    list(values = 0.125, special = 1),
+    list(values = c(0.125, 0.0625), special = 2),
+    list(values = c(0.5, 1e-9), special = 1)
   )
 
   for (case in late) {
@@ -343,8 +342,8 @@ test_that("doubles are packed alike whatever their elements turn into late in a 
     expect_compressed_roundtrip(x)
 
     expected <- rbind(packing_of(x[seq_len(block)], 2, 0), packing_of(x[block + seq_len(block)], 2, 0))
-    if (!is.na(case$exponent))
-      expected <- rbind(expected, packing_of(x[2 * block + seq_len(block)], case$exponent, 0))
+    tail <- x[2 * block + seq_len(block)]
+    expected <- rbind(expected, packing_of(tail[tail == round(tail, 2)], 2, case$special))
 
     expect_identical(packings(x), expected)
   }
@@ -1559,7 +1558,7 @@ test_that("the dictionary is bounded and falls back without changing the stream'
   x <- c(labels, sample(labels, 2^16 - length(labels), replace = TRUE))
   expect_true(uses_dictionary(x))
   expect_false(uses_dictionary(x, compress = FALSE))
-  expect_false(uses_dictionary(x[-length(x)]))
+  expect_true(uses_dictionary(x[-length(x)]))
   expect_false(uses_dictionary(c(x, "one more")))
   expect_false(uses_dictionary(rep("only", 10000)))
   expect_false(uses_dictionary(rep(letters, each = 10000)))
@@ -1614,6 +1613,39 @@ test_that("strings that repeat fill a block as far as any strings do", {
   expect_compressed_roundtrip(x)
 })
 
+test_that("outliers can use the remaining special codes without changing their bits", {
+  skip_if_not(packs_decimals(), "a build that packs decimals")
+  n <- 32768L
+  prices <- sample.int(100000L, n, TRUE) / 100
+  for (value in list(1.23456789, -1e10, c(-0, 0.123456, Inf), c(NaN, NA_real_, 5e9))) {
+    for (at in c(1L, 12345L, n - 5L)) {
+      x <- prices
+      x[at + seq_along(rep(value, 2L)) - 1L] <- rep(value, 2L)
+      expect_compressed_roundtrip(x)
+      expect_identical(packings(x)$special, as.numeric(length(value)))
+      expect_lt(compression_ratio(x), 18 / 64)
+    }
+  }
+  expect_compressed_roundtrip(c(prices, replace(prices, 1:4, c(-0, Inf, NaN, 1.23456789)), prices))
+})
+
+test_that("a short column can save bytes even with few uses per label", {
+  set.seed(94)
+  before <- sprintf("id-%05d", 1:12000)
+  labels <- c(before[9000:9299], "fresh", NA_character_)
+  x <- structure(sample(rep(labels, 6)), note = "short")
+  values <- list(before, x, "fresh", rev(x), before[1:2])
+  expect_compressed_roundtrip(values)
+  bytes <- rws_serialize(values, TRUE)
+  expect_true(bitwAnd(as.integer(bytes[14]), 4L) != 0L)
+  expect_gt(.Call(rws:::r_rws_diagnostics, values)[["dict_used"]], 0)
+
+  runs <- rep(letters, each = 100L)
+  expect_identical(bitwAnd(as.integer(rws_serialize(runs, TRUE)[14]), 4L), 0L)
+  expect_compressed_roundtrip(list(runs, before, x))
+  expect_identical(.Call(rws:::r_rws_diagnostics, runs)[["dict_cost"]], 1)
+})
+
 test_that("diagnostics account for exactly the compressed stream", {
   set.seed(101)
   diagnose <- function(x) {
@@ -1639,6 +1671,14 @@ test_that("diagnostics account for exactly the compressed stream", {
   expect_gt(diagnose(sprintf("id-%05d", 1:6000))[["dict_limit"]], 0)
   expect_gt(diagnose(rep(c(-1e12, 1e12), 1000))[["pack_width"]], 0)
   if (packs_decimals()) {
+    # The original range is too wide. Only the outlier plan can pack it.
+    prices <- sample.int(100000L, 32768, TRUE) / 100
+    prices[12345] <- -1e10
+    stats <- diagnose(prices)
+    expect_identical(stats[["decimal_plans"]], 1)
+    expect_identical(stats[["packed_blocks"]] + stats[["repacked_blocks"]], 1)
+    expect_identical(stats[["pack_lost"]], 0)
+
     constant <- rep(0.5, 32768)
     packed <- packings(constant)
     expect_identical(packed$exponent, 1)

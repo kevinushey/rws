@@ -20,7 +20,12 @@ the stream header.
 
 Packing counters record failed plans by reason, decimal plans, skipped
 attempts and planned blocks that did not win. A skipped attempt can also
-lose, and a block can have multiple attempts. For accepted dictionaries
-the estimates compare packed indices with subsequent global references
-at actual widths before compression. First occurrences are common to both.
+lose, and a block can have multiple attempts. Decimal plans include
+alternatives that encode outliers separately. Only the final winner
+contributes to the block and byte totals.
+
+`dict_cost` counts eligible columns rejected by the cost comparison.
+For accepted dictionaries the estimates compare packed indices with
+subsequent global references at actual widths before compression.
+First occurrences are common to both.
 The estimates exclude framing and do not predict final byte savings.
