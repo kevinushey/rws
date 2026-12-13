@@ -91,6 +91,14 @@
 #define RWS_HEADER_ENCODING 0x02
 #define RWS_HEADER_DICTIONARIES 0x04
 #define RWS_HEADER_CUSTOM 0x08
+#define RWS_HEADER_CHUNKS 0x10
+
+/* A zero dictionary size introduces chunks of at most 65536 rows.
+   Each starts with its label count. Zero means ordinary strings.
+   Otherwise the count itself is the escape index, with escaped strings
+   in row order after all indices. */
+#define RWS_CHUNK_ROWS 65536
+#define RWS_CHUNK_LABELS 16384
 
 /* The most entries in the dictionary of one character vector. */
 #define RWS_DICTIONARY_BITS 12
@@ -507,6 +515,7 @@ typedef struct rws_writer {
   bool blocks;
   size_t unpolled;  /* bytes in blocks since the last look for an interrupt */
   uint8_t* work;    /* a block being filtered and compressed */
+  bool try_chunks;
   rws_zstd_encoder* encoder;
   uint32_t* codes;  /* for rws_pack() */
   int64_t* wholes;  /* for rws_pack_plan() */
@@ -669,6 +678,7 @@ typedef struct rws_reader {
      decoded, which is in 'buffer' or in the memory being read. */
   bool blocks;
   bool dictionaries; /* RWS_STR_DICT is allowed */
+  bool chunks;       /* zero-size marker for a chunked dictionary */
   SEXP find_unwrap;  /* NULL unless the header allows RWS_CUSTOM */
   const uint8_t* raw_cur;
   const uint8_t* raw_end;
