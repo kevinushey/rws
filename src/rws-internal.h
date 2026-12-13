@@ -652,6 +652,7 @@ typedef struct rws_writer {
   rws_history history;
   size_t predict_rows; /* nonzero only inside an eligible vector's payload */
   size_t predict_start;
+  bool lookup_tried;
   uint8_t lookup[3]; /* one-based indices, zero for unused keys */
   bool text_zstd;   /* developer experiment on text and metadata */
   bool has_payload; /* the current buffer also holds atomic vector data */

@@ -116,7 +116,7 @@ static inline uint64_t word(const uint8_t* data, size_t i, unsigned width)
   return value;
 }
 
-/* Sample the first block once per vector. Compare up to three keys
+/* Sample the first eligible nonconstant block of a vector. Compare keys
    without building a table proportional to the number of tuples. */
 static void choose_keys(rws_writer* w, const uint8_t* data, size_t count, unsigned width)
 {
@@ -153,6 +153,9 @@ static void choose_keys(rws_writer* w, const uint8_t* data, size_t count, unsign
   memset(last, 0, SLOTS * sizeof(*last));
   uint32_t base = 0;
   for (unsigned a = 1; a <= n; a++) {
+    /* A short column can cost more than a million comparisons while
+       barely advancing the writer's byte-based interrupt counter. */
+    R_CheckUserInterrupt();
     for (unsigned b = 0; b < a; b++) {
       for (unsigned c = 0; c < (b ? b : 1); c++) {
         const uint16_t* keys[] = {
@@ -162,7 +165,7 @@ static void choose_keys(rws_writer* w, const uint8_t* data, size_t count, unsign
         };
         size_t hits = 0;
         for (size_t j = 0; j < samples; j++) {
-          size_t i = j * count / samples;
+          size_t i = w->predict_start + j * count / samples;
           uint32_t at = slot(keys, i);
           uint32_t prev = last[at];
           if (prev > base && values[prev - base - 1] == values[j])
@@ -344,8 +347,10 @@ size_t rws_encode_prediction(
   size_t start = w->predict_start;
   size_t best = n;
   const uint16_t* keys[3] = { NULL };
-  if (start == 0)
+  if (!w->lookup_tried && start + count <= RWS_KEY_ROWS) {
     choose_keys(w, data, count, width);
+    w->lookup_tried = true;
+  }
 
   if (start + count <= RWS_KEY_ROWS && w->lookup[0]) {
     prediction p = { LOOKUP, { 0 }, (uint32_t) start, 0 };

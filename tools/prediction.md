@@ -35,10 +35,10 @@ unset when sharing files with those readers.
 * **Column differences.** Try the difference between the two most recent
   equal-length key columns. For example, a delay might be close to an
   actual time minus a scheduled time. Store the residual for every row.
-* **Keyed lookup.** Sample up to 1,024 rows of the first block. Try tuples
-  of one to three earlier equal-length columns and keep the tuple with
-  the most exact hits if it predicts over a quarter of the sample. Within
-  each block, use a table of 16,384 slots to predict the last value seen
+* **Keyed lookup.** Sample up to 1,024 rows of the first eligible
+  nonconstant block. Try one to three earlier equal-length columns.
+  Keep the tuple with the most exact hits if it predicts over a quarter
+  of the sample. Within each block, use 16,384 slots to predict the last value seen
   in the same slot. Write the XOR of the actual and predicted bits. The
   first occurrence, exceptions and hash collisions all round-trip exactly.
 
@@ -50,8 +50,9 @@ and compress them with Zstandard.
 
 The writer and reader each keep up to 20 MiB of keys. The history holds
 the first 524,288 rows of the last 20 integer, double or ordinary string
-dictionary payloads with at least 1,024 rows. Whole numbers in range and
-dictionary indices contribute their low 16 bits. Other doubles contribute
+dictionary payloads with at least 1,024 rows. Payload references do not
+advance this history. Whole numbers in range and dictionary indices
+contribute their low 16 bits. Other doubles contribute
 a hash of their bits. Later rows can still use adjacent values and common
 strides. Object references, attributes and sharing follow the usual rules.
 

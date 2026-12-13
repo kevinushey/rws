@@ -230,6 +230,7 @@ static void write_atomic(rws_writer* w, SEXP x, SEXP elements, uint8_t tag, size
     bool predict = w->try_predict && (kind == RWS_INT || kind == RWS_REAL);
     if (predict) {
       w->predict_rows = (size_t) n;
+      w->lookup_tried = false;
       memset(w->lookup, 0, sizeof(w->lookup));
     }
     rws_put_payload(w, data, size, width);

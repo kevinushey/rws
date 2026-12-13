@@ -2,7 +2,7 @@
 prediction_test <- function(code) {
   switches <- c(
     "RWS_ALIGN", "RWS_PREDICT", "RWS_DELTA", "RWS_PATCHES",
-    "RWS_PALETTE", "RWS_XOR64", "RWS_LARGE_DICTIONARIES"
+    "RWS_PALETTE", "RWS_XOR64", "RWS_LARGE_DICTIONARIES", "RWS_DEDUP_PAYLOADS"
   )
   old <- Sys.getenv(switches, unset = NA_character_)
   on.exit({
@@ -123,7 +123,54 @@ test_that("tuple keys preserve exceptions, dictionary ids, sharing and attribute
   })
 })
 
-test_that("prediction history stays synchronized on eviction and long tails", {
+test_that("leading constants leave key selection to the first varying block", {
+  prediction_test({
+    set.seed(535)
+    n <- 32768L
+    key <- sample.int(32L, 2L * n, TRUE)
+    values <- c(numeric(n), runif(32)[key[n + seq_len(n)]])
+    x <- list(key, values)
+    check_prediction(x, "lookup")
+    Sys.setenv(RWS_PREDICT = 1)
+    blocks <- written_blocks(rws_serialize(x, TRUE))
+    blocks <- blocks[blocks$size == 2^18, ]
+    expect_identical(utils::tail(blocks$filter, 2), c("pack", "predict"))
+    expect_identical(utils::tail(blocks$bits, 2)[1], 0)
+  })
+})
+
+test_that("only the last twenty eligible literal payloads supply keys", {
+  prediction_test({
+    set.seed(536)
+    key <- sample.int(10L, 4096, TRUE)
+    values <- runif(10)[key]
+    # Fill the history before inserting the only equal-length key.
+    earlier <- lapply(1:20, function(i) integer(1024 + i))
+    later <- lapply(1:20, function(i) integer(4096 + i))
+    retained <- c(earlier, list(key), later[1:19], list(values))
+    evicted <- c(earlier, list(key), later, list(values))
+    Sys.setenv(RWS_PREDICT = 1)
+    bytes <- rws_serialize(retained, TRUE)
+    blocks <- written_blocks(bytes)
+    at <- blocks$payload[blocks$filter == "predict"]
+    expect_length(at, 1L)
+    expect_identical(bytes[at + 0:3], as.raw(c(3, 20, 0, 0)))
+    expect_identical(rws_unserialize(bytes), retained)
+    expect_identical(.Call(rws:::r_rws_diagnostics, evicted)[["lookup"]], 0)
+    expect_compressed_roundtrip(evicted)
+
+    # Referencing a prior literal does not insert another key.
+    Sys.setenv(RWS_DEDUP_PAYLOADS = 1)
+    repeated <- c(earlier, list(key), later[1:19], list(later[[5]][], values))
+    bytes <- rws_serialize(repeated, TRUE)
+    expect_true(bitwAnd(as.integer(bytes[14]), 32L) != 0L)
+    expect_identical(.Call(rws:::r_rws_diagnostics, repeated)[["lookup"]], 1)
+    expect_identical(rws_unserialize(bytes), repeated)
+    expect_serialized_as_written(repeated, TRUE)
+  })
+})
+
+test_that("prediction history stays synchronized on long tails", {
   prediction_test({
     set.seed(534)
     key <- sample.int(10L, 524288L + 65537L, TRUE)
