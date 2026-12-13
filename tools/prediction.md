@@ -1,8 +1,9 @@
 # Byte alignment and numeric prediction
 
-Compact mode tries both methods by default. Set either switch to `0`
-to disable that method in compact mode. To try them in balanced mode,
-set their switches to `1` before writing. Reading needs no switches.
+Balanced mode samples blocks for byte alignment. Compact mode tries
+both methods without the alignment sample. Set either switch to `0`
+to disable that method in either mode. Set both to `1` for the full
+search in balanced mode. Reading needs no switches.
 
 ```r
 Sys.setenv(RWS_ALIGN = "1", RWS_PREDICT = "1")
@@ -12,13 +13,17 @@ Sys.unsetenv(c("RWS_ALIGN", "RWS_PREDICT"))
 
 ## Byte alignment
 
-`RWS_ALIGN=1` gives Zstandard another chance to find repeated values.
+Byte alignment gives Zstandard another chance to find repeated values.
 For example, two identical six-bit codes may start at different positions
 within a byte. Padding them to eight bits can make matches easier to find.
 
 For doubles packed in 5–7 or 9–15 bits, try rounding up to 8 or 16 bits
-when the current best block already beats straight packing. Keep the
-smaller encoding including its header. This uses the existing format.
+when the current best block already beats straight packing. Balanced
+mode first compresses 1 KiB of aligned codes from the start of the
+block. It skips the trial if the sample would cover more than a quarter
+of the block or suggests a saving of less than one sixteenth per value.
+The writer keeps the smaller complete encoding including its header.
+This uses the existing format.
 
 ## Prediction
 
@@ -27,8 +32,8 @@ Each block competes with the existing encodings, including byte alignment
 if enabled. The writer compares the winning block with any smaller
 subdivision before committing to a format. Files that use prediction set
 bit 12 of the format version.
-Older readers reject them before restoring any bindings. Leave the switch
-unset when sharing files with those readers.
+Older readers reject them before restoring any bindings. Set
+`RWS_PREDICT=0` to exclude prediction when sharing files with those readers.
 
 * **Adjacent values.** Store differences from the previous nonmissing
   value in the block. A common divisor can reduce the differences further.

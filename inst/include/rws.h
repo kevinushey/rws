@@ -70,9 +70,8 @@ typedef struct rws_options {
    * comes out a few bytes larger. Writing and reading take longer.
    * Reading needs no option: compressed input is recognized.
    *
-   * Any nonzero value does the same. There is no level of compression to
-   * choose: a higher one was found to take several times as long and to
-   * leave numeric data no smaller.
+   * Any nonzero value selects balanced compression, as with compress = TRUE
+   * in R. Older readers may not support the selected encodings.
    */
   int compress;
 } rws_options;

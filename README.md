@@ -101,7 +101,7 @@ encoding automatically.
 | --- | --- |
 | `"none"` or `FALSE` (default) | Leave compression off for quick saves and loads. |
 | `"fast"` | Compress quickly by reusing decisions on similar blocks and skipping extra passes for outliers and smaller blocks. |
-| `"balanced"` or `TRUE` | Also check whether outliers or changes in the data justify a different encoding. |
+| `"balanced"` or `TRUE` | Sample numeric data for savings from integer differences, byte alignment, handling outliers or splitting blocks. |
 | `"compact"` | Spend more time and memory looking for smaller encodings, including patterns shared across columns and repeated data. |
 
 rws bundles [Zstandard](https://facebook.github.io/zstd/) for lossless
@@ -118,8 +118,8 @@ at level 6. For eligible text and metadata blocks, `"compact"` also tries
 level 6 and keeps it only when smaller.
 
 Older readers reject files that use encodings they don't support, such
-as string dictionaries or prediction across columns. Leave compression
-off when writing files for those versions.
+as integer differences, string dictionaries or prediction across columns.
+Leave compression off when writing files for those versions.
 
 You can read files across supported versions of R. If you exchange files
 with a build that lacks IEEE 754 double-precision division, leave

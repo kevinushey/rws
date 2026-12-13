@@ -64,6 +64,73 @@ test_that("fast skips secondary outlier and subdivision searches", {
   })
 })
 
+test_that("balanced tries integer differences on promising blocks", {
+  compression_test({
+    set.seed(135)
+    ids <- cumsum(sample.int(8L, 65536L, TRUE))
+    x <- replace(ids, 10L, NA_integer_)
+    before <- rws_serialize(x, TRUE)
+    Sys.unsetenv("RWS_DELTA")
+    bytes <- rws_serialize(x, "balanced")
+    expect_lt(length(bytes), length(before))
+    expect_true(identical(rws_serialize(x, TRUE), bytes))
+    expect_true(identical(written_bytes(x, TRUE), bytes))
+    expect_true("delta" %in% written_blocks(bytes)$filter)
+    expect_identical(rws_unserialize(bytes), x)
+    expect_identical(.Call(rws:::r_rws_diagnostics, x)[["delta_blocks"]], 1)
+
+    # Wide differences outside the sample must still rule out a delta block.
+    jumps <- replace(ids, 5:6, c(-2147483647L, 2147483647L))
+    plain <- rws_serialize(jumps, TRUE)
+    expect_false("delta" %in% written_blocks(plain)$filter)
+    expect_identical(rws_unserialize(plain), jumps)
+
+    # The full search also handles doubles and blocks that already
+    # compress to less than one bit per element.
+    for (y in list(as.double(ids), seq_len(65536L) * 11L)) {
+      Sys.unsetenv("RWS_DELTA")
+      sampled <- rws_serialize(y, TRUE)
+      expect_false("delta" %in% written_blocks(sampled)$filter)
+      Sys.setenv(RWS_DELTA = 1)
+      forced <- rws_serialize(y, TRUE)
+      expect_lt(length(forced), length(sampled))
+      expect_true("delta" %in% written_blocks(forced)$filter)
+      expect_true(identical(forced, rws_serialize(y, "compact")))
+      expect_false("delta" %in% written_blocks(rws_serialize(y, "fast"))$filter)
+    }
+  })
+})
+
+test_that("balanced samples byte alignment before comparing complete frames", {
+  compression_test({
+    set.seed(531)
+    x <- as.double(sample(c(0:59, rep(c(0, 15, 30, 45), 30)), 32768L, TRUE))
+    y <- replace(x * 10, 1:512, 0)
+    y[c(1511, 11111, 22001)] <- c(-0, NaN, NA_real_)
+    check <- function(values, bits) {
+      Sys.setenv(RWS_ALIGN = 0)
+      before <- rws_serialize(values, TRUE)
+      Sys.unsetenv("RWS_ALIGN")
+      bytes <- rws_serialize(values, "balanced")
+      expect_lt(length(bytes), length(before))
+      expect_identical(file_header(bytes), file_header(before))
+      expect_identical(packings(values)$bits, bits)
+      expect_true(identical(bytes, written_bytes(values, TRUE)))
+      expect_true(identical(rws_unserialize(bytes), values, num.eq = FALSE, single.NA = FALSE))
+    }
+    check(x, 8)
+    check(y, 16)
+
+    # A noisy prefix hides a saving that the full search finds.
+    z <- replace(x, 1:1024, as.double(sample(0:59, 1024L, TRUE)))
+    sampled <- rws_serialize(z, TRUE)
+    Sys.setenv(RWS_ALIGN = 0)
+    expect_true(identical(sampled, rws_serialize(z, TRUE)))
+    Sys.setenv(RWS_ALIGN = 1)
+    expect_lt(length(rws_serialize(z, TRUE)), length(sampled))
+  })
+})
+
 test_that("compact enables each size optimization by default", {
   compression_test({
     Sys.unsetenv(compression_switches)

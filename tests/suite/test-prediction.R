@@ -3,7 +3,7 @@ test_that("byte alignment can help Zstandard without changing the format", {
     set.seed(531)
     x <- as.double(sample(c(0:59, rep(c(0, 15, 30, 45), 30)), 65536, TRUE))
     compare <- function(values, bits, method = NULL) {
-      Sys.unsetenv(c("RWS_ALIGN", "RWS_PREDICT"))
+      Sys.setenv(RWS_ALIGN = 0, RWS_PREDICT = 0)
       before <- rws_serialize(values, TRUE)
       Sys.setenv(RWS_ALIGN = 1)
       aligned <- rws_serialize(values, TRUE)
@@ -13,8 +13,7 @@ test_that("byte alignment can help Zstandard without changing the format", {
       expect_true(identical(rws_unserialize(aligned), values, num.eq = FALSE, single.NA = FALSE))
       expect_serialized_as_written(values, TRUE)
 
-      Sys.unsetenv("RWS_ALIGN")
-      Sys.setenv(RWS_PREDICT = 1)
+      Sys.setenv(RWS_ALIGN = 0, RWS_PREDICT = 1)
       predicted <- rws_serialize(values, TRUE)
       Sys.setenv(RWS_ALIGN = 1)
       both <- rws_serialize(values, TRUE)

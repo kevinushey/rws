@@ -1125,6 +1125,35 @@ static bool write_smaller_blocks(rws_writer* w, const uint8_t* data, size_t n,
   return true;
 }
 
+/* Try one KiB of byte-aligned codes before committing to a second
+   compression pass in balanced mode. Require an estimated saving of
+   at least one sixteenth over the current winner, in bytes per value. */
+static size_t compress_aligned(
+  rws_writer* w,
+  const uint8_t* data,
+  size_t n,
+  const rws_packing* aligned,
+  uint8_t* packed,
+  uint8_t* frame,
+  size_t best
+) {
+  if (w->try_aligned == RWS_SAMPLE) {
+    const size_t sample = 1024;
+    size_t rows = sample * 8 / aligned->bits;
+    if (n / 8 < 4 * rows)
+      return 0;
+    rws_pack(data, rows * 8, 8, aligned, w->wholes, w->codes, packed);
+    size_t limit = best * rows / (n / 8);
+    size_t probe = rws_zstd_compress(w->encoder, packed, sample, frame, 2 * sample);
+    if (!probe || probe > limit * 15 / 16)
+      return 0;
+  }
+
+  rws_pack(data, n, 8, aligned, w->wholes, w->codes, packed);
+  size_t bytes = rws_packed_size(n / 8, aligned->bits);
+  return rws_zstd_compress(w->encoder, packed, bytes, frame, best);
+}
+
 /*
  * Write 'n' bytes, at most RWS_BLOCK_SIZE, as one block, in the smallest
  * way that encode_block() finds.
@@ -1261,12 +1290,9 @@ static void write_block(
     uint8_t* third = second + bound + BLOCK_HEADER_MAX;
     uint8_t* packed = best.data == buffer ? second : buffer;
     uint8_t* frame = best.data == third ? second : third;
-    rws_pack(data, n, width, &aligned, w->wholes, w->codes, packed);
-
-    size_t bytes = rws_packed_size(n / width, aligned.bits);
-    size_t size = rws_zstd_compress(w->encoder, packed, bytes, frame, best.size);
+    size_t size = compress_aligned(w, data, n, &aligned, packed, frame, best.size);
     encoding candidate = { frame, size, RWS_CODEC_ZSTD, RWS_FILTER_PACK8 };
-    if (size && size < bytes && block_size(n, &candidate, &aligned) < length + best.size) {
+    if (size && block_size(n, &candidate, &aligned) < length + best.size) {
       best = candidate;
       length = encode_block_header(header, n, &best, &aligned);
     }
@@ -1335,7 +1361,7 @@ static void write_block(
     size_t bound = rws_zstd_bound(RWS_BLOCK_SIZE);
     uint8_t* second = buffer + RWS_BLOCK_SIZE + BLOCK_HEADER_MAX;
     uint8_t* dest = best.data == second ? second + bound + BLOCK_HEADER_MAX : second;
-    size_t size = rws_encode_delta(w, data, n, width, dest);
+    size_t size = rws_encode_delta(w, data, n, width, best.size, dest);
     encoding candidate = { dest, size, RWS_CODEC_STORED, (width == 4 ? RWS_FILTER_DELTA4 : RWS_FILTER_DELTA8) };
     if (size != 0 && block_size(n, &candidate, NULL) < length + best.size) {
       best = candidate;
@@ -1441,28 +1467,35 @@ void rws_writer_flush(rws_writer* w, unsigned width)
   w->has_payload = false;
 }
 
-/* Fast skips the optional searches. For comparisons, developers can
-   enable individual methods in balanced mode or disable them in compact. */
-static bool try_method(const rws_writer* w, const char* name)
+/* Fast skips optional searches. An explicit switch bypasses the
+   balanced sampling policy so each method can be measured in isolation. */
+static rws_search search_method(const rws_writer* w, const char* name, rws_search balanced)
 {
   if (w->compression == RWS_FAST)
-    return false;
+    return RWS_SKIP;
   const char* value = getenv(name);
-  if (w->compression == RWS_COMPACT)
-    return value == NULL || strcmp(value, "0") != 0;
-  return value != NULL && strcmp(value, "1") == 0;
+  if (value != NULL && strcmp(value, "0") == 0)
+    return RWS_SKIP;
+  if (w->compression == RWS_COMPACT || (value != NULL && strcmp(value, "1") == 0))
+    return RWS_FULL;
+  return balanced;
+}
+
+static bool try_method(const rws_writer* w, const char* name)
+{
+  return search_method(w, name, RWS_SKIP) == RWS_FULL;
 }
 
 void rws_writer_start_blocks(rws_writer* w)
 {
   w->try_palette = try_method(w, "RWS_PALETTE");
   w->try_xor64 = try_method(w, "RWS_XOR64");
-  w->try_delta = try_method(w, "RWS_DELTA");
+  w->try_delta = search_method(w, "RWS_DELTA", RWS_SAMPLE);
   w->try_predict = try_method(w, "RWS_PREDICT");
   w->try_group = try_method(w, "RWS_GROUP");
   w->try_linear = try_method(w, "RWS_LINEAR");
   w->try_radix = try_method(w, "RWS_RADIX");
-  w->try_aligned = try_method(w, "RWS_ALIGN");
+  w->try_aligned = search_method(w, "RWS_ALIGN", RWS_SAMPLE);
   w->try_chunks = try_method(w, "RWS_LARGE_DICTIONARIES");
   w->try_patches = try_method(w, "RWS_PATCHES");
   w->text_zstd = try_method(w, "RWS_TEXT_ZSTD");

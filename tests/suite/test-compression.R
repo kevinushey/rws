@@ -777,7 +777,8 @@ test_that("a block that is not like the one before it is written as it would be 
   expect_compressed_roundtrip(x)
 })
 
-test_that("blocks that shuffle as the one before them did are not packed", {
+# Keep delta encoding from replacing the shuffled blocks under test.
+test_that("blocks that shuffle as the one before them did are not packed", compression_test({
   set.seed(35)
   block <- block_length(1L)
   top <- as.integer(2^24)
@@ -835,7 +836,7 @@ test_that("blocks that shuffle as the one before them did are not packed", {
   x <- list(rep(ordered, 2), phrased[seq_len(2 * block)])
   expect_identical(payload_blocks(x)$filter, rep(c("shuffle", "pack"), c(2, 2)))
   expect_compressed_roundtrip(x)
-})
+}))
 
 test_that("a block that is not like one that was not packed is written as it would be alone", {
   set.seed(350)
@@ -1744,7 +1745,7 @@ test_that("Ordered integers and exact decimals can use adjacent differences", {
   on.exit(if (is.na(old)) Sys.unsetenv("RWS_DELTA") else Sys.setenv(RWS_DELTA = old))
   Sys.setenv(RWS_DELTA = "1")
   compare <- function(x) {
-    Sys.unsetenv("RWS_DELTA")
+    Sys.setenv(RWS_DELTA = 0)
     before <- rws_serialize(x, TRUE)
     Sys.setenv(RWS_DELTA = "1")
     expect_true(identical(rws_unserialize(before), x, num.eq = FALSE, single.NA = FALSE))

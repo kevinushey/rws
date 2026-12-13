@@ -390,13 +390,20 @@ Skipping a trial can lead to a larger block. Every method is lossless.
 Both `"fast"` and `"balanced"` use these shortcuts. Balanced mode also
 samples blocks for outliers and local changes of range. It can pack
 a narrower range by setting aside a few outliers, or split a block
-into smaller blocks with their own ranges. Fast mode skips both
-searches.
+into smaller blocks with their own ranges.
 
-With `"compact"`, the writer compares the ordinary encodings afresh
-on each numeric block. It also tries additional encodings such as
-differences between successive values, local palettes, sparse patches
-and predictions based on earlier columns. For example, if one column
+Balanced mode also samples adjacent integers. If their differences
+span a narrow range, the writer tries packing the differences. For
+packed doubles, it can try padding each code to a whole number of
+bytes so Zstandard can match repeated values. It compresses a short
+prefix first to see whether a full trial is worthwhile. Both methods
+must beat the current best size for the whole block, including its
+header. Fast mode skips these extra searches.
+
+With `"compact"`, the writer tries both methods on all eligible blocks,
+including differences between exact decimals. It compares the ordinary
+encodings afresh on each numeric block and tries local palettes, sparse
+patches and predictions based on earlier columns. For example, if one column
 is twice another, a linear predictor can reduce the second column
 to a run of zeros. Compact mode keeps a bounded history of earlier
 columns and repeated payloads, which can increase memory use on both

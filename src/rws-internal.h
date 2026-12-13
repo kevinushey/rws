@@ -635,6 +635,12 @@ typedef enum rws_compression {
   RWS_COMPACT
 } rws_compression;
 
+typedef enum rws_search {
+  RWS_SKIP,
+  RWS_SAMPLE,
+  RWS_FULL
+} rws_search;
+
 SEXP rws_write_to(SEXP target, const char* path, uint8_t content, rws_compression compression);
 
 /* Data that a writer to memory has left where it is. It belongs after the
@@ -669,10 +675,10 @@ typedef struct rws_writer {
   uint32_t block_versions; /* extensions used by the winning blocks */
   bool try_palette;
   bool try_xor64;
-  bool try_delta;
+  rws_search try_delta;
   bool try_patches;
   bool try_chunks;
-  bool try_aligned;
+  rws_search try_aligned;
   bool try_predict;
   bool try_group;
   bool try_linear;
@@ -984,7 +990,7 @@ void rws_decode_palette(rws_reader* r, size_t bytes, size_t n, unsigned width, u
 size_t rws_encode_xor64(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest);
 void rws_decode_xor64(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest);
 
-size_t rws_encode_delta(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest);
+size_t rws_encode_delta(rws_writer* w, const uint8_t* data, size_t n, unsigned width, size_t best, uint8_t* dest);
 void rws_decode_delta(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest);
 
 size_t rws_encode_patches(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest);

@@ -97,7 +97,9 @@ size of a file or raw vector.
 reuses successful choices on similar blocks and skips extra passes
 to handle outliers or split blocks.
 \item \code{"balanced"} (\code{TRUE}) also checks whether setting aside outliers or
-splitting a block into smaller ranges can save space.
+splitting a block into smaller ranges can save space. It samples
+numeric blocks to decide when to try storing differences between
+successive integers or aligning packed values to whole bytes.
 \item \code{"compact"} compares encodings on each numeric block and tries
 additional methods, including prediction across columns, larger
 string dictionaries and reuse of repeated data. It can take much
@@ -109,8 +111,9 @@ For text and metadata, \code{"compact"} also tries level 6 and keeps it
 only if it saves space.
 
 Readers detect compression automatically. Files that use newer
-encodings, including string dictionaries, require a reader that
-supports them. Use \code{"none"} to share files with older versions of rws.
+encodings, including integer differences and string dictionaries,
+require a reader that supports them. Use \code{"none"} to share files
+with older versions of rws.
 }
 
 \examples{
