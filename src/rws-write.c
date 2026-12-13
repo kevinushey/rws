@@ -8,6 +8,7 @@
 #define RWS_PREFETCH_AHEAD 8
 
 static bool write_item(rws_writer* w, SEXP x, bool force_shared);
+static bool write_custom(rws_writer* w, SEXP x);
 static void write_code(rws_writer* w, SEXP code);
 
 /* ---- ids ---- */
@@ -29,6 +30,17 @@ static void register_object(rws_writer* w, SEXP x)
     Rf_error("rws: internal error: object registered twice");
 
   *id = w->n_objects++;
+}
+
+static bool write_ref(rws_writer* w, SEXP x)
+{
+  uint32_t id;
+  if (!rws_table_get(&w->table, x, &id))
+    return false;
+
+  rws_put_u8(w, RWS_REF);
+  rws_put_varint(w, id);
+  return true;
 }
 
 /*
@@ -740,11 +752,16 @@ static uint8_t cell_shape(SEXP x)
   }
 }
 
+static SEXP length_attribute(SEXP name, SEXP value, void* data)
+{
+  return name == R_DimSymbol || name == R_TspSymbol ? name : NULL;
+}
+
 /*
- * A pairlist is written cell by cell rather than as nested items, so that a
- * long one does not recurse. Only its first cell can be shared.
+ * Only the first cell of a run gets an id. End the run before a cell
+ * that can be reached another way and write that cell as the tail item.
  */
-static void write_pairlist(rws_writer* w, SEXP x, uint8_t tag)
+static SEXP write_cells(rws_writer* w, SEXP x, uint8_t tag)
 {
   rws_put_u8(w, tag);
   if (tag & RWS_FLAG_SHARED)
@@ -752,8 +769,16 @@ static void write_pairlist(rws_writer* w, SEXP x, uint8_t tag)
 
   R_xlen_t n = 0;
   bool mixed = false;
+  bool full_length = false;
   SEXP tail = x;
   for (; is_cell(tail); tail = CDR(tail)) {
+    if (n > 0 && !full_length && (rws_maybe_shared(tail) || tail == w->root_object))
+      break;
+    /* R checks dimensions and time spans against the length of the list.
+       Keep that suffix together so even an older reader has all its cells
+       before checking the attributes, including through cycles. */
+    if (!full_length && rws_has_attributes(tail))
+      full_length = rws_map_attributes(tail, length_attribute, NULL) != NULL;
     if (n > 0 && TYPEOF(tail) != LISTSXP)
       mixed = true;
     n++;
@@ -762,13 +787,15 @@ static void write_pairlist(rws_writer* w, SEXP x, uint8_t tag)
   rws_put_varint(w, (uint64_t) n);
   if (mixed) {
     rws_put_u8(w, RWS_SHAPE_MIXED);
-    for (SEXP cell = x; cell != tail; cell = CDR(cell))
+    SEXP cell = x;
+    for (R_xlen_t i = 0; i < n; i++, cell = CDR(cell))
       rws_put_u8(w, cell_shape(cell));
   } else {
     rws_put_u8(w, cell_shape(x));
   }
 
-  for (SEXP cell = x; cell != tail; cell = CDR(cell)) {
+  SEXP cell = x;
+  for (R_xlen_t i = 0; i < n; i++, cell = CDR(cell)) {
     uint8_t flags = 0;
     if (TAG(cell) != R_NilValue)
       flags |= RWS_CELL_TAG;
@@ -788,6 +815,21 @@ static void write_pairlist(rws_writer* w, SEXP x, uint8_t tag)
       write_attributes(w, cell);
   }
 
+  return tail;
+}
+
+/* Iterate even when every cell is shared, as it may be before R 4.0. */
+static void write_pairlist(rws_writer* w, SEXP x, uint8_t tag)
+{
+  SEXP tail = write_cells(w, x, tag);
+  while (is_cell(tail)) {
+    if (w->wrappers != NULL && Rf_isObject(tail) && write_custom(w, tail))
+      return;
+    if (write_ref(w, tail))
+      return;
+
+    tail = write_cells(w, tail, RWS_PAIRLIST | RWS_FLAG_SHARED);
+  }
   write_item(w, tail, false);
 }
 
@@ -1777,12 +1819,8 @@ static RWS_NOINLINE bool write_custom(rws_writer* w, SEXP x)
 
   /* A method registered during this write can match an object that
      already has an ordinary representation. Keep its original id. */
-  uint32_t existing;
-  if (rws_table_get(&w->table, x, &existing)) {
-    rws_put_u8(w, RWS_REF);
-    rws_put_varint(w, existing);
+  if (write_ref(w, x))
     return true;
-  }
 
   for (const rws_pending* p = w->pending; p != NULL; p = p->previous) {
     if (p->object == x)
@@ -1885,14 +1923,8 @@ static bool write_item(rws_writer* w, SEXP x, bool force_shared)
      must be found the second time. */
   bool shares_data = wrapped != NULL && rws_maybe_shared(wrapped);
   bool looked_up = shared || shares_data;
-  if (looked_up) {
-    uint32_t id;
-    if (rws_table_get(&w->table, x, &id)) {
-      rws_put_u8(w, RWS_REF);
-      rws_put_varint(w, id);
-      return true;
-    }
-  }
+  if (looked_up && write_ref(w, x))
+    return true;
 
   /* Such a wrapper and the vector inside it keep sharing their data, which
      is written with whichever of the two comes first. The other is then

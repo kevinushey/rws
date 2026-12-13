@@ -179,6 +179,12 @@ test_that("attributes that do not fit the elements of a vector are rejected", {
   }
   int_bytes <- function(x) writeBin(as.integer(x), raw())
 
+  # A pairlist whose shape is checked after linking the shared tail.
+  cells <- pairlist(NULL, NULL)
+  dim(cells) <- c(2L, 1L)
+  shared <- list(cells, cdr(cells))
+  expect_error(rws_unserialize(patched(shared, int_bytes(c(2, 1)), int_bytes(c(3, 1)))), "dims")
+
   # six elements said to be in three rows of three, and in rows that have
   # three names, with and without the S4 bit
   m <- matrix(c(11L, 12L, 13L, 14L, 15L, 16L), 2, dimnames = list(c("a", "b"), NULL))

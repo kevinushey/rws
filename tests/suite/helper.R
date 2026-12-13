@@ -82,6 +82,10 @@ cons <- function(car, cdr, call = FALSE) {
   .Call(rws:::r_rws_cons, car, cdr, call)
 }
 
+cdr <- function(x) {
+  .Call(rws:::r_rws_cdr, x)
+}
+
 # A closure whose environment holds 'value' as a forced promise.
 capture <- function(value) {
   force(value)

@@ -821,7 +821,8 @@ static SEXP read_list(rws_reader* r, uint8_t tag, SEXPTYPE type)
 
 /* ---- pairlists ---- */
 
-static RWS_NOINLINE SEXP read_pairlist(rws_reader* r, uint8_t tag)
+/* Read one run of cells, keeping the first alive until the caller links it. */
+static SEXP read_cells(rws_reader* r, uint8_t tag, SEXP* last)
 {
   R_xlen_t n = rws_get_count(r, 2);
   if (n == 0)
@@ -873,7 +874,6 @@ static RWS_NOINLINE SEXP read_pairlist(rws_reader* r, uint8_t tag)
   keep(r, x);
   UNPROTECT(1);
 
-  SEXP last = x;
   for (SEXP cell = x; cell != R_NilValue; cell = CDR(cell)) {
     uint8_t flags = rws_get_u8(r);
     set_s4(cell, (flags & RWS_CELL_S4) != 0);
@@ -893,7 +893,28 @@ static RWS_NOINLINE SEXP read_pairlist(rws_reader* r, uint8_t tag)
     SETCAR(cell, read_item(r));
     if (flags & RWS_CELL_ATTR)
       read_attributes(r, cell);
-    last = cell;
+    *last = cell;
+  }
+  return x;
+}
+
+static RWS_NOINLINE SEXP read_pairlist(rws_reader* r, uint8_t tag)
+{
+  SEXP last;
+  SEXP x = read_cells(r, tag, &last);
+
+  /* A shared tail starts another run. As on write, don't recurse even
+     when every cell has its own id. */
+  for (;;) {
+    if (r->cur == r->end)
+      rws_reader_fill(r, 1);
+    if ((*r->cur & RWS_KIND_MASK) != RWS_PAIRLIST)
+      break;
+
+    SEXP previous = last;
+    SEXP next = read_cells(r, rws_get_u8(r), &last);
+    SETCDR(previous, next);
+    release(r, 1);
   }
 
   SEXP tail = read_item(r);
