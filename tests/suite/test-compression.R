@@ -1641,3 +1641,26 @@ test_that("Ordered integers and exact decimals can use adjacent differences", {
   expect_compressed_roundtrip(c(-0, Inf, ids / 10, NA_real_, NaN, runif(40000)))
   expect_compressed_roundtrip(sample(ids))
 })
+
+test_that("delta headers and reconstructed ranges are checked independently", {
+  header <- file_header(rws_serialize(1L, TRUE))
+  header[10:13] <- writeBin(1025L, raw())
+  delta <- function(bits = 0, exponent = 0, missing = 0, first = 0L, real = FALSE, codes = raw()) {
+    # Eight elements starting at 'first', with a minimum difference of one.
+    start <- writeBin(c(first, 0L, 1L, 0L), raw())
+    payload <- c(start, as.raw(c(bits, exponent, missing)), codes)
+    tag <- if (real) 0x8d else 0x8c
+    block <- if (real) c(64, 0xa0) else c(32, 0x90)
+    c(header, as.raw(c(2, 0, tag, 8, block, length(payload))), payload, as.raw(c(1, 0, 31)))
+  }
+  expect_identical(rws_unserialize(delta()), 0:7)
+  expect_identical(rws_unserialize(delta(real = TRUE)), as.numeric(0:7))
+  expect_error(rws_unserialize(delta(bits = 1)), "invalid delta packing")
+  expect_error(rws_unserialize(delta(codes = raw(1))), "invalid delta packing")
+  expect_error(rws_unserialize(delta(bits = 33)), "invalid delta packing")
+  expect_error(rws_unserialize(delta(exponent = 1)), "invalid delta packing")
+  expect_error(rws_unserialize(delta(exponent = 10, real = TRUE)), "invalid delta packing")
+  expect_error(rws_unserialize(delta(1, missing = 1, real = TRUE, codes = raw(1))), "invalid delta packing")
+  expect_error(rws_unserialize(delta(missing = 2)), "invalid delta packing")
+  expect_error(rws_unserialize(delta(first = 2147483647L)), "delta outside numeric range")
+})
