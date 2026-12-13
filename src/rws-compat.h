@@ -176,8 +176,15 @@ static inline bool rws_utf8_locale(void)
 /* The flags that LEVELS() returns, as R's Defn.h has them. */
 #define RWS_LEVELS_MISSING 0x0f           /* of a frame cell, or of an argument: see rws_cell_note() */
 #define RWS_LEVELS_S4 (1 << 4)            /* of any object: what Rf_isS4() returns */
+#define RWS_LEVELS_GROWABLE (1 << 5)      /* of a vector */
 #define RWS_LEVELS_NOJIT (1 << 5)         /* of a closure */
 #define RWS_LEVELS_MAYBEJIT (1 << 6)
+
+/* PackFlags() in R's serialize.c clears the growable bit from R 4.6 on. */
+static inline bool rws_serializes_growable(void)
+{
+  return rws_r.version < RWS_R_VERSION(4, 6, 0);
+}
 
 /* The cell of the frame of 'env' that holds the binding of 'sym', or NULL. */
 static inline SEXP rws_binding_cell(SEXP sym, SEXP env)

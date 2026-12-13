@@ -217,6 +217,10 @@ enum {
 #define RWS_FLAG_S4 0x40
 #define RWS_FLAG_SHARED 0x80
 
+/* In place of the RWS_NULL ending a vector's attributes. Older readers
+   see only the kind, RWS_NULL, and skip the growable bit. */
+#define RWS_NULL_GROWABLE (RWS_NULL | 0x20)
+
 #define RWS_MARKER_NEW 0
 #define RWS_MARKER_DEFINED 1 /* followed by the object's id */
 
@@ -340,6 +344,23 @@ enum {
 
 /* ---- attributes ---- */
 
+static inline bool rws_vector_type(SEXPTYPE type)
+{
+  switch (type) {
+  case LGLSXP:
+  case INTSXP:
+  case REALSXP:
+  case CPLXSXP:
+  case RAWSXP:
+  case STRSXP:
+  case VECSXP:
+  case EXPRSXP:
+    return true;
+  default:
+    return false;
+  }
+}
+
 /*
  * Whether 'x' has elements: a vector, or a cell of a pairlist. R sets some
  * attributes of those by rules of its own, and a reader sets them that
@@ -349,22 +370,8 @@ enum {
  */
 static inline bool rws_has_elements(SEXP x)
 {
-  switch (TYPEOF(x)) {
-  case LGLSXP:
-  case INTSXP:
-  case REALSXP:
-  case CPLXSXP:
-  case RAWSXP:
-  case STRSXP:
-  case VECSXP:
-  case EXPRSXP:
-  case LISTSXP:
-  case LANGSXP:
-  case DOTSXP:
-    return true;
-  default:
-    return false;
-  }
+  SEXPTYPE type = TYPEOF(x);
+  return rws_vector_type(type) || type == LISTSXP || type == LANGSXP || type == DOTSXP;
 }
 
 /* ---- pointer table ---- */
@@ -923,12 +930,19 @@ void rws_get_bytes(rws_reader* r, void* data, size_t n);
 /* A pointer to the next 'n' bytes, valid until the next read. */
 const void* rws_get_span(rws_reader* r, size_t n);
 
-static inline uint8_t rws_get_u8(rws_reader* r)
+static inline uint8_t rws_peek_u8(rws_reader* r)
 {
   if (RWS_UNLIKELY(r->cur == r->end))
     rws_reader_fill(r, 1);
 
-  return *r->cur++;
+  return *r->cur;
+}
+
+static inline uint8_t rws_get_u8(rws_reader* r)
+{
+  uint8_t byte = rws_peek_u8(r);
+  r->cur++;
+  return byte;
 }
 
 /*

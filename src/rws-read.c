@@ -415,6 +415,16 @@ static void read_attributes(rws_reader* r, SEXP x)
 {
   bool check_tsp = false;
   for (;;) {
+    if (rws_peek_u8(r) == RWS_NULL_GROWABLE) {
+      r->cur++;
+      if (!rws_vector_type(TYPEOF(x)))
+        rws_corrupt("growable flag on a non-vector");
+      /* Like R, restore the bit alone. The vector has no spare capacity. */
+      if (rws_serializes_growable())
+        rws_r.setlevels(x, rws_r.levels(x) | RWS_LEVELS_GROWABLE);
+      break;
+    }
+
     SEXP name = read_item(r);
     if (name == R_NilValue)
       break;
