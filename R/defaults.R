@@ -1,3 +1,46 @@
+# Look for references in both attribute values and element content.
+xml_entity_refs <- function(x) {
+  refs <- function(nodes) {
+    children <- xml2::xml_contents(nodes)
+    xml2::xml_name(children[xml2::xml_type(children) == "entity_ref"])
+  }
+
+  path <- "descendant-or-self::* | descendant-or-self::*/@*"
+  names <- refs(xml2::xml_find_all(x, path, ns = character()))
+  if (xml2::xml_type(x) == "entity_decl")
+    names <- c(names, refs(x))
+  names
+}
+
+# Only carry the internal entities used by this element. Replaying the
+# whole DTD can change edited attributes through its type declarations.
+xml_entities <- function(x) {
+  top <- xml2::xml_contents(xml2::xml_find_first(x, "/", ns = character()))
+  dtd <- match("dtd", xml2::xml_type(top))
+  if (is.na(dtd))
+    return(NULL)
+
+  nodes <- xml2::xml_contents(top[[dtd]])
+  entities <- nodes[xml2::xml_type(nodes) == "entity_decl"]
+  if (!length(entities))
+    return(NULL)
+
+  # A parameter entity can have the same name as a general entity.
+  declarations <- as.character(entities, options = character())
+  general <- !startsWith(declarations, "<!ENTITY % ")
+  names <- xml2::xml_name(entities)
+  needed <- xml_entity_refs(x)
+  used <- rep(FALSE, length(entities))
+  while (length(needed)) {
+    add <- which(general & !used & names %in% needed)
+    if (!length(add))
+      break
+    used[add] <- TRUE
+    needed <- unlist(lapply(entities[add], xml_entity_refs), use.names = FALSE)
+  }
+  declarations[used]
+}
+
 # xml2 serializes an element as the root of a new document. Other node
 # types need an element to hold them, and attributes in a node set would
 # otherwise be lost. Write the nodes individually so a node also held
@@ -27,6 +70,16 @@ wrap_xml <- function(x) {
     return(list(container = xml2::xml_serialize(root, NULL)))
   }
 
+  if (!inherits(x, "xml_document")) {
+    entities <- xml_entities(x)
+    if (length(entities)) {
+      doc <- xml2::as_xml_document(x)
+      name <- xml2::xml_find_chr(doc, "name()", ns = character())
+      element <- as.character(doc, options = "no_declaration")
+      return(list(entities = entities, name = name, element = element))
+    }
+  }
+
   # Keep blank text nodes on read. Mark the bytes written without
   # formatting so we can still discard indentation added by older writers.
   bytes <- xml2::xml_serialize(x, NULL, options = character())
@@ -46,6 +99,13 @@ unwrap_xml <- function(x) {
 
   if (!is.null(x$nodes))
     return(structure(x$nodes, class = "xml_nodeset"))
+
+  if (!is.null(x$entities)) {
+    subset <- paste(x$entities, collapse = "")
+    text <- paste0("<!DOCTYPE ", x$name, " [", subset, "]>", x$element)
+    doc <- xml2::read_xml(charToRaw(enc2utf8(text)), options = character())
+    return(xml2::xml_find_first(doc, "/*"))
+  }
 
   if (!is.raw(x$container))
     stop("rws: invalid XML node representation")
