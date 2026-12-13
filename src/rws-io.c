@@ -84,12 +84,16 @@ static unsigned filter_width(unsigned filter)
 {
   switch (filter) {
   case RWS_FILTER_SHUFFLE4:
+  case RWS_FILTER_PALETTE4:
+  case RWS_FILTER_DELTA4:
+  case RWS_FILTER_PATCHES4:
   case RWS_FILTER_PACK4:
     return 4;
-  case RWS_FILTER_PATCHES4:
-    return 4;
-  case RWS_FILTER_PATCHES8:
   case RWS_FILTER_SHUFFLE8:
+  case RWS_FILTER_PALETTE8:
+  case RWS_FILTER_XOR64:
+  case RWS_FILTER_DELTA8:
+  case RWS_FILTER_PATCHES8:
   case RWS_FILTER_PACK8:
     return 8;
   default:
@@ -100,6 +104,32 @@ static unsigned filter_width(unsigned filter)
 static bool is_pack_filter(unsigned filter)
 {
   return filter == RWS_FILTER_PACK4 || filter == RWS_FILTER_PACK8;
+}
+
+static uint32_t block_version(unsigned filter)
+{
+  switch (filter) {
+  case RWS_FILTER_PALETTE4:
+  case RWS_FILTER_PALETTE8:
+    return RWS_VERSION_PALETTE;
+  case RWS_FILTER_XOR64:
+    return RWS_VERSION_XOR64;
+  case RWS_FILTER_DELTA4:
+  case RWS_FILTER_DELTA8:
+    return RWS_VERSION_DELTA;
+  case RWS_FILTER_PATCHES4:
+  case RWS_FILTER_PATCHES8:
+    return RWS_VERSION_PATCHES;
+  default:
+    return 0;
+  }
+}
+
+static bool stored_length(unsigned filter)
+{
+  return filter == RWS_FILTER_PALETTE4 || filter == RWS_FILTER_PALETTE8 ||
+         filter == RWS_FILTER_DELTA4 || filter == RWS_FILTER_DELTA8 ||
+         filter == RWS_FILTER_PATCHES4 || filter == RWS_FILTER_PATCHES8;
 }
 
 /* ---- writer ---- */
@@ -293,7 +323,7 @@ static size_t encode_block_header(uint8_t* header, size_t n, const encoding* cho
     }
   }
 
-  if (chosen->codec != RWS_CODEC_STORED || chosen->filter == RWS_FILTER_PATCHES4 || chosen->filter == RWS_FILTER_PATCHES8)
+  if (chosen->codec != RWS_CODEC_STORED || stored_length(chosen->filter))
     length += encode_varint(header + length, chosen->size);
 
   return length;
@@ -869,6 +899,9 @@ static encoding encode_block(
       worthwhile = trial_limit(probe) < lost->probe;
     }
 
+    if (w->stats != NULL && !worthwhile)
+      w->stats->values[RWS_STAT_pack_skipped]++;
+
     /* Packing overwrites the shuffled bytes, which have served their
        purpose. */
     if (worthwhile) {
@@ -898,6 +931,42 @@ static encoding encode_block(
   }
 
   return best;
+}
+
+static void account_block(rws_writer* w, const uint8_t* data, const encoding* best, size_t size)
+{
+  rws_diagnostics* stats = w->stats;
+  unsigned category = stats->category;
+  if (data == w->buffer) {
+    rws_category(w, category);
+    category = RWS_STAT_mixed;
+    for (unsigned i = 0; i < RWS_STAT_mixed; i++) {
+      if (stats->mask == (1u << i))
+        category = i;
+    }
+    stats->start = 0;
+    stats->mask = 0;
+  }
+  stats->values[category] += size;
+
+  /* Same ordering for bytes and counts. */
+  unsigned method;
+  if (best->filter == RWS_FILTER_PALETTE4 || best->filter == RWS_FILTER_PALETTE8)
+    method = 5;
+  else if (best->filter == RWS_FILTER_XOR64)
+    method = 6;
+  else if (best->filter == RWS_FILTER_DELTA4 || best->filter == RWS_FILTER_DELTA8)
+    method = 7;
+  else if (best->filter == RWS_FILTER_PATCHES4 || best->filter == RWS_FILTER_PATCHES8)
+    method = 8;
+  else if (is_pack_filter(best->filter))
+    method = best->codec == RWS_CODEC_STORED ? 3 : 4;
+  else if (best->filter != RWS_FILTER_NONE)
+    method = 2;
+  else
+    method = best->codec == RWS_CODEC_STORED ? 0 : 1;
+  stats->values[RWS_STAT_stored_bytes + method] += size;
+  stats->values[RWS_STAT_stored_blocks + method]++;
 }
 
 /*
@@ -952,7 +1021,13 @@ static void write_block(
   if (is_constant(data, n, width) && rws_pack_plan(data, width, width, &packing, w->wholes) && packing.bits == 0) {
     /* the header says what the element is, and nothing follows it */
     encoding constant = { data, 0, RWS_CODEC_STORED, width == 4 ? RWS_FILTER_PACK4 : RWS_FILTER_PACK8 };
-    writer_write(w, header, encode_block_header(header, n, &constant, &packing));
+    size_t bytes = encode_block_header(header, n, &constant, &packing);
+    if (w->stats != NULL) {
+      account_block(w, data, &constant, bytes);
+      if (packing.exponent != 0)
+        w->stats->values[RWS_STAT_decimal_plans]++;
+    }
+    writer_write(w, header, bytes);
 
     /* a trial is no trial for this block, and is one block older for it */
     if (trial != NULL)
@@ -964,6 +1039,13 @@ static void write_block(
   const rws_packing* plan = NULL;
   if (is_element_width(width) && rws_pack_plan(data, n, width, &packing, w->wholes))
     plan = &packing;
+
+  if (w->stats != NULL && is_element_width(width)) {
+    if (plan == NULL)
+      w->stats->values[packing.failure]++;
+    else if (packing.exponent != 0)
+      w->stats->values[RWS_STAT_decimal_plans]++;
+  }
 
   bool recent = trial != NULL && trial->age + 1 < RWS_TRIAL_INTERVAL;
   bool follow = recent && trial->packed && plan != NULL;
@@ -998,7 +1080,77 @@ static void write_block(
     trial->age = 0;
   }
 
+  /* Keep the original winner intact in one of the three buffers. Its
+     plan is no longer needed to produce codes, only to cost its header. */
+  rws_packing alternative = { 0 };
+  bool have_alternative = width == 8 && rws_plan_outliers(data, n, plan, &alternative, w->wholes);
+  if (have_alternative) {
+    size_t bound = rws_zstd_bound(RWS_BLOCK_SIZE);
+    uint8_t* second = buffer + RWS_BLOCK_SIZE + BLOCK_HEADER_MAX;
+    uint8_t* third = second + bound + BLOCK_HEADER_MAX;
+    uint8_t* packed = best.data == buffer ? second : buffer;
+    uint8_t* frame = best.data == third ? second : third;
+    rws_pack(data, n, width, &alternative, w->wholes, w->codes, packed);
+
+    size_t size = rws_packed_size(n / width, alternative.bits);
+    encoding candidate = { packed, size, RWS_CODEC_STORED, RWS_FILTER_PACK8 };
+    size_t compressed = rws_zstd_compress(w->encoder, packed, size, frame, bound);
+    if (compressed != 0) {
+      encoding smaller = { frame, compressed, RWS_CODEC_ZSTD, RWS_FILTER_PACK8 };
+      consider(&candidate, &smaller, n, &alternative);
+    }
+    if (block_size(n, &candidate, &alternative) < length + best.size) {
+      best = candidate;
+      length = encode_block_header(header, n, &best, &alternative);
+      /* The next block must try its own scale. */
+      if (trial != NULL)
+        *trial = (block_trial) { 0 };
+    }
+  }
+
   /* Keep the normal winner intact while testing a block-local alternative. */
+  if (w->try_palette && is_element_width(width) && n >= RWS_FILTER_MIN_SIZE) {
+    size_t bound = rws_zstd_bound(RWS_BLOCK_SIZE);
+    uint8_t* second = buffer + RWS_BLOCK_SIZE + BLOCK_HEADER_MAX;
+    uint8_t* dest = best.data == second ? second + bound + BLOCK_HEADER_MAX : second;
+    size_t size = rws_encode_palette(w, data, n, width, dest);
+    encoding candidate = { dest, size, RWS_CODEC_STORED, (width == 4 ? RWS_FILTER_PALETTE4 : RWS_FILTER_PALETTE8) };
+    if (size != 0 && block_size(n, &candidate, NULL) < length + best.size) {
+      best = candidate;
+      length = encode_block_header(header, n, &best, NULL);
+      if (trial != NULL)
+        memset(trial, 0, sizeof(*trial));
+    }
+  }
+
+  if (w->try_xor64 && width == 8 && n >= RWS_FILTER_MIN_SIZE) {
+    size_t bound = rws_zstd_bound(RWS_BLOCK_SIZE);
+    uint8_t* second = buffer + RWS_BLOCK_SIZE + BLOCK_HEADER_MAX;
+    uint8_t* dest = best.data == second ? second + bound + BLOCK_HEADER_MAX : second;
+    size_t size = rws_encode_xor64(w, data, n, width, dest);
+    encoding candidate = { dest, size, RWS_CODEC_ZSTD, RWS_FILTER_XOR64 };
+    if (size != 0 && block_size(n, &candidate, NULL) < length + best.size) {
+      best = candidate;
+      length = encode_block_header(header, n, &best, NULL);
+      if (trial != NULL)
+        memset(trial, 0, sizeof(*trial));
+    }
+  }
+
+  if (w->try_delta && is_element_width(width) && n >= RWS_FILTER_MIN_SIZE) {
+    size_t bound = rws_zstd_bound(RWS_BLOCK_SIZE);
+    uint8_t* second = buffer + RWS_BLOCK_SIZE + BLOCK_HEADER_MAX;
+    uint8_t* dest = best.data == second ? second + bound + BLOCK_HEADER_MAX : second;
+    size_t size = rws_encode_delta(w, data, n, width, dest);
+    encoding candidate = { dest, size, RWS_CODEC_STORED, (width == 4 ? RWS_FILTER_DELTA4 : RWS_FILTER_DELTA8) };
+    if (size != 0 && block_size(n, &candidate, NULL) < length + best.size) {
+      best = candidate;
+      length = encode_block_header(header, n, &best, NULL);
+      if (trial != NULL)
+        memset(trial, 0, sizeof(*trial));
+    }
+  }
+
   if (w->try_patches && is_element_width(width) && n >= RWS_FILTER_MIN_SIZE) {
     size_t bound = rws_zstd_bound(RWS_BLOCK_SIZE);
     uint8_t* second = buffer + RWS_BLOCK_SIZE + BLOCK_HEADER_MAX;
@@ -1006,12 +1158,20 @@ static void write_block(
     size_t size = rws_encode_patches(w, data, n, width, dest);
     encoding candidate = { dest, size, RWS_CODEC_STORED, (width == 4 ? RWS_FILTER_PATCHES4 : RWS_FILTER_PATCHES8) };
     if (size != 0 && block_size(n, &candidate, NULL) < length + best.size) {
-      w->used_patches = true;
       best = candidate;
       length = encode_block_header(header, n, &best, NULL);
       if (trial != NULL)
         memset(trial, 0, sizeof(*trial));
     }
+  }
+
+  w->block_versions |= block_version(best.filter);
+  if (w->stats != NULL) {
+    account_block(w, data, &best, length + best.size);
+    if (have_alternative && alternative.exponent != 0)
+      w->stats->values[RWS_STAT_decimal_plans]++;
+    if ((plan != NULL || have_alternative) && !is_pack_filter(best.filter))
+      w->stats->values[RWS_STAT_pack_lost]++;
   }
 
   if (best.data == data) {
@@ -1050,6 +1210,14 @@ void rws_writer_flush(rws_writer* w, unsigned width)
 
 void rws_writer_start_blocks(rws_writer* w)
 {
+  const char* palette = getenv("RWS_PALETTE");
+  w->try_palette = palette != NULL && strcmp(palette, "1") == 0;
+  const char* xor64 = getenv("RWS_XOR64");
+  w->try_xor64 = xor64 != NULL && strcmp(xor64, "1") == 0;
+  const char* delta = getenv("RWS_DELTA");
+  w->try_delta = delta != NULL && strcmp(delta, "1") == 0;
+  const char* chunks = getenv("RWS_LARGE_DICTIONARIES");
+  w->try_chunks = chunks != NULL && strcmp(chunks, "1") == 0;
   const char* patches = getenv("RWS_PATCHES");
   w->try_patches = patches != NULL && strcmp(patches, "1") == 0;
   /* see write_block() for what goes where */
@@ -1060,6 +1228,8 @@ void rws_writer_start_blocks(rws_writer* w)
   if (w->work == NULL || w->codes == NULL || w->wholes == NULL || w->encoder == NULL)
     Rf_error("rws: cannot allocate memory");
 
+  if (w->stats != NULL)
+    w->stats->values[RWS_STAT_metadata] += w->size;
   writer_write(w, w->buffer, w->size);
   w->size = 0;
   w->blocks = true;
@@ -1134,8 +1304,8 @@ void rws_writer_commit_file(rws_writer* w)
 {
   rws_writer_flush(w, 1);
 
-  if (w->used_patches) {
-    uint32_t version = RWS_FORMAT_VERSION | RWS_VERSION_PATCHES;
+  if (w->block_versions) {
+    uint32_t version = RWS_FORMAT_VERSION | w->block_versions;
     if (fseek(w->file, RWS_MAGIC_SIZE + 1, SEEK_SET) != 0 ||
         fwrite(&version, 1, sizeof(version), w->file) != sizeof(version))
       Rf_error("rws: cannot write to '%s': %s", w->temp_path, strerror(errno));
@@ -1173,8 +1343,8 @@ SEXP rws_writer_commit_memory(rws_writer* w)
     size = w->output_size;
   }
 
-  if (w->used_patches) {
-    uint32_t version = RWS_FORMAT_VERSION | RWS_VERSION_PATCHES;
+  if (w->block_versions) {
+    uint32_t version = RWS_FORMAT_VERSION | w->block_versions;
     memcpy(data + RWS_MAGIC_SIZE + 1, &version, sizeof(version));
   }
   data[RWS_HEADER_SIZE - 1] = w->flags;
@@ -1476,8 +1646,7 @@ static void read_block_header(rws_reader* r, block* b)
   b->codec = method & RWS_CODEC_MASK;
   b->filter = method >> 4;
 
-  bool patches = b->filter == RWS_FILTER_PATCHES4 || b->filter == RWS_FILTER_PATCHES8;
-  if (b->filter > RWS_FILTER_PACK8 && (!patches || !r->patches))
+  if (b->filter > RWS_FILTER_PACK8 && !(block_version(b->filter) & r->block_versions))
     rws_corrupt("unknown block filter");
   if (b->size % filter_width(b->filter) != 0)
     rws_corrupt("invalid block");
@@ -1487,10 +1656,13 @@ static void read_block_header(rws_reader* r, block* b)
     b->filtered_size = rws_packed_size(b->size / filter_width(b->filter), b->packing.bits);
   }
 
-  if (patches) {
+  if (b->filter == RWS_FILTER_XOR64 && b->codec != RWS_CODEC_ZSTD)
+    rws_corrupt("invalid xor64 block");
+
+  if (stored_length(b->filter)) {
     uint64_t bytes = raw_varint(r);
     if (b->codec != RWS_CODEC_STORED || bytes == 0 || bytes >= b->size)
-      rws_corrupt("invalid patches block");
+      rws_corrupt("invalid stored filter block");
     b->filtered_size = (size_t) bytes;
   }
 
@@ -1535,6 +1707,20 @@ static void read_block_data(rws_reader* r, const block* b, uint8_t* dest)
   }
 
   switch (b->filter) {
+  case RWS_FILTER_PALETTE4:
+  case RWS_FILTER_PALETTE8:
+    memset(r->work + b->filtered_size, 0, RWS_PACK_SLACK);
+    rws_decode_palette(r, b->filtered_size, b->size, filter_width(b->filter), dest);
+    break;
+  case RWS_FILTER_XOR64:
+    memset(r->work + b->filtered_size, 0, RWS_PACK_SLACK);
+    rws_decode_xor64(r, b->filtered_size, b->size, filter_width(b->filter), dest);
+    break;
+  case RWS_FILTER_DELTA4:
+  case RWS_FILTER_DELTA8:
+    memset(r->work + b->filtered_size, 0, RWS_PACK_SLACK);
+    rws_decode_delta(r, b->filtered_size, b->size, filter_width(b->filter), dest);
+    break;
   case RWS_FILTER_PATCHES4:
   case RWS_FILTER_PATCHES8:
     memset(r->work + b->filtered_size, 0, RWS_PACK_SLACK);
