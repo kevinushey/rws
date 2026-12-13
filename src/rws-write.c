@@ -1750,15 +1750,6 @@ static void init_wrappers(rws_writer* w)
     w->wrapper_registry = registry;
     w->wrapper_source = methods;
     w->wrappers = methods;
-
-    /* Built-in methods can share state for just this write. */
-    SEXP start = Rf_install("start");
-    if (rws_has_binding(start, registry)) {
-      SEXP call = PROTECT(Rf_lang1(start));
-      w->wrappers = PROTECT(Rf_eval(call, registry));
-      rws_writer_keep(w, w->wrappers);
-      UNPROTECT(2);
-    }
   }
   UNPROTECT(2);
 }

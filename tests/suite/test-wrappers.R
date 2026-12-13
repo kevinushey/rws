@@ -296,7 +296,7 @@ test_that("malformed wrapper tags and names are rejected before unwrapping", {
 })
 
 test_that("only defaults can use their class and owner in the file", {
-  for (class in c("xml_document", "SpatRaster")) {
+  for (class in c("SpatRaster", "SpatVector")) {
     expr <- substitute(rws_register_wrapper(name, unclass, identity), list(name = class))
     expect_error(eval(expr, asNamespace("rws")), "reserved for its default wrapper")
     rws_register_wrapper(class, unclass, identity)

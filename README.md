@@ -144,15 +144,20 @@ compression off. Such builds can't read some compressed numeric vectors.
   references come back empty. A package can use `rws_register_wrapper()`
   to save the data it needs to rebuild an object, even when the object
   is nested inside a list or workspace.
-- rws includes wrappers for xml2 documents, nodes and node sets, and
-  terra rasters, vectors, extents, raster datasets and collections.
+- rws includes wrappers for terra rasters, vectors, extents, raster
+  datasets and collections.
   Save these objects directly. Large rasters can still depend on
   external files.
 - Reading a wrapped object can load a package and run its reconstruction
   method. Only read data you trust.
 
+Earlier development versions included an xml2 wrapper. To recover
+files written with that wrapper, open them with the version that
+wrote them and export the XML before upgrading. Without a registered
+wrapper, saving an xml2 object loses its live pointers on reload.
+
 See `?rws_save` and `?rws_write` for details and exceptions.
-For examples with igraph, xml2, terra, lme4 and ggplot2, see
+For examples with igraph, terra, lme4 and ggplot2, see
 [Saving objects from other packages](https://github.com/kevinushey/rws/blob/main/vignettes/packages.Rmd).
 
 
