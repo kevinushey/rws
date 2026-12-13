@@ -1736,3 +1736,55 @@ test_that("XOR prediction resets at every block and preserves special values", {
   expect_compressed_roundtrip(c(runif(32768), series, rep(pi, 32768)))
   expect_compressed_roundtrip(random_doubles(65536))
 })
+
+test_that("Ordered integers and exact decimals can use adjacent differences", {
+  set.seed(98)
+  old <- Sys.getenv("RWS_DELTA", unset = NA_character_)
+  on.exit(if (is.na(old)) Sys.unsetenv("RWS_DELTA") else Sys.setenv(RWS_DELTA = old))
+  Sys.setenv(RWS_DELTA = "1")
+  compare <- function(x) {
+    Sys.unsetenv("RWS_DELTA")
+    before <- rws_serialize(x, TRUE)
+    Sys.setenv(RWS_DELTA = "1")
+    expect_true(identical(rws_unserialize(before), x, num.eq = FALSE, single.NA = FALSE))
+    after <- rws_serialize(x, TRUE)
+    expect_gt(.Call(rws:::r_rws_diagnostics, x)[["delta_blocks"]], 0)
+    expect_lt(length(after), length(before))
+    expect_true(identical(rws_unserialize(after), x, num.eq = FALSE, single.NA = FALSE))
+    expect_serialized_as_written(x, TRUE)
+    after[10:13] <- before[10:13]
+    expect_error(rws_unserialize(after), "unknown block filter")
+  }
+  ids <- cumsum(sample.int(8L, 131079, TRUE))
+  compare(ids)
+  compare(replace(ids, c(10L, 9000L, 65536L), NA_integer_))
+  if (packs_decimals())
+    compare((1e11 + ids) / 100)
+  compare(as.integer(seq_len(65536) * 11L))
+  expect_compressed_roundtrip(c(-2147483647L, 2147483647L, ids, NA_integer_))
+  expect_compressed_roundtrip(c(-0, Inf, ids / 10, NA_real_, NaN, runif(40000)))
+  expect_compressed_roundtrip(sample(ids))
+})
+
+test_that("delta headers and reconstructed ranges are checked independently", {
+  header <- file_header(rws_serialize(1L, TRUE))
+  header[10:13] <- writeBin(1025L, raw())
+  delta <- function(bits = 0, exponent = 0, missing = 0, first = 0L, real = FALSE, codes = raw()) {
+    # Eight elements starting at 'first', with a minimum difference of one.
+    start <- writeBin(c(first, 0L, 1L, 0L), raw())
+    payload <- c(start, as.raw(c(bits, exponent, missing)), codes)
+    tag <- if (real) 0x8d else 0x8c
+    block <- if (real) c(64, 0xa0) else c(32, 0x90)
+    c(header, as.raw(c(2, 0, tag, 8, block, length(payload))), payload, as.raw(c(1, 0, 31)))
+  }
+  expect_identical(rws_unserialize(delta()), 0:7)
+  expect_identical(rws_unserialize(delta(real = TRUE)), as.numeric(0:7))
+  expect_error(rws_unserialize(delta(bits = 1)), "invalid delta packing")
+  expect_error(rws_unserialize(delta(codes = raw(1))), "invalid delta packing")
+  expect_error(rws_unserialize(delta(bits = 33)), "invalid delta packing")
+  expect_error(rws_unserialize(delta(exponent = 1)), "invalid delta packing")
+  expect_error(rws_unserialize(delta(exponent = 10, real = TRUE)), "invalid delta packing")
+  expect_error(rws_unserialize(delta(1, missing = 1, real = TRUE, codes = raw(1))), "invalid delta packing")
+  expect_error(rws_unserialize(delta(missing = 2)), "invalid delta packing")
+  expect_error(rws_unserialize(delta(first = 2147483647L)), "delta outside numeric range")
+})

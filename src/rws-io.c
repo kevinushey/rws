@@ -85,11 +85,13 @@ static unsigned filter_width(unsigned filter)
   switch (filter) {
   case RWS_FILTER_SHUFFLE4:
   case RWS_FILTER_PALETTE4:
+  case RWS_FILTER_DELTA4:
   case RWS_FILTER_PACK4:
     return 4;
   case RWS_FILTER_SHUFFLE8:
   case RWS_FILTER_PALETTE8:
   case RWS_FILTER_XOR64:
+  case RWS_FILTER_DELTA8:
   case RWS_FILTER_PACK8:
     return 8;
   default:
@@ -110,6 +112,9 @@ static uint32_t block_version(unsigned filter)
     return RWS_VERSION_PALETTE;
   case RWS_FILTER_XOR64:
     return RWS_VERSION_XOR64;
+  case RWS_FILTER_DELTA4:
+  case RWS_FILTER_DELTA8:
+    return RWS_VERSION_DELTA;
   default:
     return 0;
   }
@@ -117,7 +122,8 @@ static uint32_t block_version(unsigned filter)
 
 static bool stored_length(unsigned filter)
 {
-  return filter == RWS_FILTER_PALETTE4 || filter == RWS_FILTER_PALETTE8;
+  return filter == RWS_FILTER_PALETTE4 || filter == RWS_FILTER_PALETTE8 ||
+         filter == RWS_FILTER_DELTA4 || filter == RWS_FILTER_DELTA8;
 }
 
 /* ---- writer ---- */
@@ -943,6 +949,8 @@ static void account_block(rws_writer* w, const uint8_t* data, const encoding* be
     method = 5;
   else if (best->filter == RWS_FILTER_XOR64)
     method = 6;
+  else if (best->filter == RWS_FILTER_DELTA4 || best->filter == RWS_FILTER_DELTA8)
+    method = 7;
   else if (is_pack_filter(best->filter))
     method = best->codec == RWS_CODEC_STORED ? 3 : 4;
   else if (best->filter != RWS_FILTER_NONE)
@@ -1121,6 +1129,20 @@ static void write_block(
     }
   }
 
+  if (w->try_delta && is_element_width(width) && n >= RWS_FILTER_MIN_SIZE) {
+    size_t bound = rws_zstd_bound(RWS_BLOCK_SIZE);
+    uint8_t* second = buffer + RWS_BLOCK_SIZE + BLOCK_HEADER_MAX;
+    uint8_t* dest = best.data == second ? second + bound + BLOCK_HEADER_MAX : second;
+    size_t size = rws_encode_delta(w, data, n, width, dest);
+    encoding candidate = { dest, size, RWS_CODEC_STORED, (width == 4 ? RWS_FILTER_DELTA4 : RWS_FILTER_DELTA8) };
+    if (size != 0 && block_size(n, &candidate, NULL) < length + best.size) {
+      best = candidate;
+      length = encode_block_header(header, n, &best, NULL);
+      if (trial != NULL)
+        memset(trial, 0, sizeof(*trial));
+    }
+  }
+
   w->block_versions |= block_version(best.filter);
   if (w->stats != NULL) {
     account_block(w, data, &best, length + best.size);
@@ -1170,6 +1192,8 @@ void rws_writer_start_blocks(rws_writer* w)
   w->try_palette = palette != NULL && strcmp(palette, "1") == 0;
   const char* xor64 = getenv("RWS_XOR64");
   w->try_xor64 = xor64 != NULL && strcmp(xor64, "1") == 0;
+  const char* delta = getenv("RWS_DELTA");
+  w->try_delta = delta != NULL && strcmp(delta, "1") == 0;
   /* see write_block() for what goes where */
   w->work = malloc(RWS_BLOCK_SIZE + 3 * BLOCK_HEADER_MAX + 2 * rws_zstd_bound(RWS_BLOCK_SIZE));
   w->codes = malloc(RWS_BLOCK_SIZE);
@@ -1665,6 +1689,11 @@ static void read_block_data(rws_reader* r, const block* b, uint8_t* dest)
   case RWS_FILTER_XOR64:
     memset(r->work + b->filtered_size, 0, RWS_PACK_SLACK);
     rws_decode_xor64(r, b->filtered_size, b->size, filter_width(b->filter), dest);
+    break;
+  case RWS_FILTER_DELTA4:
+  case RWS_FILTER_DELTA8:
+    memset(r->work + b->filtered_size, 0, RWS_PACK_SLACK);
+    rws_decode_delta(r, b->filtered_size, b->size, filter_width(b->filter), dest);
     break;
   case RWS_FILTER_SHUFFLE4:
   case RWS_FILTER_SHUFFLE8:

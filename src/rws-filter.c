@@ -1636,3 +1636,124 @@ void rws_decode_xor64(rws_reader* r, size_t bytes, size_t n, unsigned width, uin
     memcpy(dest + i, &previous, sizeof(previous));
   }
 }
+
+/* The first whole number, the minimum adjacent difference, bits per
+   difference, exponent, and whether the top code is reserved for NA. */
+#define DELTA_HEADER 19
+
+size_t rws_encode_delta(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest)
+{
+  size_t count = n / width;
+  unsigned exponent = 0;
+  if (width == 8) {
+    /* Subtraction is on exact integers only. A special double, including
+       a negative zero, sends this block back to the ordinary encodings. */
+    for (;;) {
+      size_t i = 0;
+      for (; i < count; i++) {
+        double x;
+        memcpy(&x, data + 8 * i, 8);
+        if (!as_decimal(x, exponent, &w->wholes[i]))
+          break;
+      }
+      if (i == count)
+        break;
+      if (!RWS_EXACT_DIVISION || ++exponent > RWS_MAX_EXPONENT)
+        return 0;
+    }
+  }
+
+  int64_t first = 0, low = 0, high = 0;
+  bool missing = false;
+  for (int pass = 0; pass < 2; pass++) {
+    int64_t previous = 0;
+    bool any = false;
+    for (size_t i = 0; i < count; i++) {
+      int64_t whole;
+      if (width == 4) {
+        int32_t value;
+        memcpy(&value, data + 4 * i, 4);
+        if (value == NA_INTEGER) {
+          if (i == 0)
+            return 0;
+          missing = true;
+          if (pass)
+            w->codes[i - 1] = code_mask(bits_for((uint64_t) (high - low) + 1));
+          continue;
+        }
+        whole = value;
+      } else {
+        whole = w->wholes[i];
+      }
+      if (i == 0) {
+        first = previous = whole;
+        continue;
+      }
+      /* Both operands lie in [-2^53, 2^53]. */
+      int64_t diff = whole - previous;
+      previous = whole;
+      if (pass) {
+        w->codes[i - 1] = (uint32_t) (diff - low);
+      } else {
+        low = !any || diff < low ? diff : low;
+        high = !any || diff > high ? diff : high;
+        any = true;
+      }
+    }
+    if ((uint64_t) (high - low) + missing > UINT32_MAX)
+      return 0;
+  }
+
+  unsigned bits = bits_for((uint64_t) (high - low) + missing);
+  size_t bytes = DELTA_HEADER + rws_packed_size(count - 1, bits);
+  if (bytes >= n)
+    return 0;
+  memcpy(dest, &first, 8);
+  memcpy(dest + 8, &low, 8);
+  dest[16] = (uint8_t) bits;
+  dest[17] = (uint8_t) exponent;
+  dest[18] = (uint8_t) missing;
+  pack_bits(w->codes, count - 1, bits, dest + DELTA_HEADER);
+  return bytes;
+}
+
+void rws_decode_delta(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest)
+{
+  size_t count = n / width;
+  if (bytes < DELTA_HEADER)
+    rws_corrupt("invalid delta header");
+  unsigned bits = r->work[16], exponent = r->work[17], missing = r->work[18];
+  if (bits > 32 || bytes != DELTA_HEADER + rws_packed_size(count - 1, bits) ||
+      exponent > RWS_MAX_EXPONENT || (exponent && (width == 4 || !RWS_EXACT_DIVISION)) ||
+      missing > 1 || (missing && (width == 8 || bits == 0)))
+    rws_corrupt("invalid delta packing");
+
+  int64_t value, low;
+  memcpy(&value, r->work, 8);
+  memcpy(&low, r->work + 8, 8);
+  int64_t limit = width == 4 ? INT32_MAX : (int64_t) RWS_WHOLE_LIMIT;
+  if (low < -2 * limit || low > 2 * limit)
+    rws_corrupt("invalid delta minimum");
+
+  unpack_bits(r->work + DELTA_HEADER, count - 1, bits, r->codes);
+  for (size_t i = 0; i < count; i++) {
+    if (i != 0) {
+      uint32_t code = r->codes[i - 1];
+      if (missing && code == code_mask(bits)) {
+        int32_t na = NA_INTEGER;
+        memcpy(dest + i * width, &na, 4);
+        continue;
+      }
+      value += low + code;
+    }
+    if (value < -limit || value > limit)
+      rws_corrupt("delta outside numeric range");
+    if (width == 4) {
+      int32_t x = (int32_t) value;
+      memcpy(dest + 4 * i, &x, 4);
+    } else {
+      double x = (double) value / powers_of_ten[exponent];
+      memcpy(dest + 8 * i, &x, 8);
+    }
+  }
+}

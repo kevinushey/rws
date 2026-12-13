@@ -1558,7 +1558,7 @@ uint8_t rws_read_header(rws_reader* r)
 
   uint32_t version;
   memcpy(&version, header + RWS_MAGIC_SIZE + 1, sizeof(version));
-  r->block_versions = version & (RWS_VERSION_PALETTE | RWS_VERSION_XOR64);
+  r->block_versions = version & (RWS_VERSION_PALETTE | RWS_VERSION_XOR64 | RWS_VERSION_DELTA);
   if ((version & ~r->block_versions) != RWS_FORMAT_VERSION) {
     Rf_error(
       "rws: input has format version %u, but this version of rws reads version %u",
