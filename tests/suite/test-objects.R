@@ -24,6 +24,28 @@ test_that("S4 objects extending basic types round-trip", {
   expect_identical(out[[1]], n)
 })
 
+test_that("an S4 vector keeps the type and length of its names slot", {
+  numbers <- methods::setClass(
+    "RwsTestNamedNumbers",
+    contains = "numeric",
+    slots = c(names = "integer"),
+    where = environment()
+  )
+  on.exit(methods::removeClass("RwsTestNamedNumbers", where = environment()))
+
+  for (ids in list(c(4L, 7L), c(4L, 7L, 9L))) {
+    x <- numbers(c(1, 2), names = ids)
+    expect_true(methods::validObject(x))
+
+    for (mode in c("none", "fast", "balanced", "compact")) {
+      out <- rws_unserialize(rws_serialize(x, compress = mode))
+      expect_identical(out@names, ids)
+      expect_identical(out, x)
+      expect_true(methods::validObject(out))
+    }
+  }
+})
+
 test_that("S4 slots named as the attributes that R has rules for round-trip", {
   # each slot holds what R would refuse or convert if it were set as that
   # attribute of a vector: names that are not strings, dimensions of

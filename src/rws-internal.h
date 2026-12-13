@@ -343,10 +343,9 @@ enum {
 /*
  * Whether 'x' has elements: a vector, or a cell of a pairlist. R sets some
  * attributes of those by rules of its own, and a reader sets them that
- * way, so that input with dimensions or names that do not fit its
- * elements is refused. On an object of any other type the same names are
- * slots like any other: they hold what its class says they do, and are
- * stored as they are.
+ * way, except for the 'names' slot of an S4 object. On an object of
+ * any other type, the same names are slots like any other and hold
+ * what the class says they do.
  */
 static inline bool rws_has_elements(SEXP x)
 {
