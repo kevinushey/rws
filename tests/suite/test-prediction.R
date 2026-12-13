@@ -178,6 +178,23 @@ test_that("prediction history stays synchronized on long tails", {
     unrelated <- lapply(1:23, function(i) sample.int(10L, 1024L + i, TRUE))
     x <- c(list(key, values), unrelated, list(letters[key], as.integer(key * 10L)))
     check_prediction(x, "lookup")
+
+    # Only values can use a previous column in this pair. Check every
+    # keyed prediction through the last retained row. Other methods
+    # remain available for the two full blocks beyond the history.
+    Sys.setenv(RWS_PREDICT = 1)
+    bytes <- rws_serialize(list(key, values), TRUE)
+    blocks <- written_blocks(bytes)
+    at <- blocks$payload[blocks$filter == "predict"]
+    keyed <- at[as.integer(bytes[at]) %in% c(2L, 3L)]
+    offsets <- vapply(keyed, function(i) {
+      expect_identical(bytes[i + 0:3], as.raw(c(3, 1, 0, 0)))
+      readBin(bytes[i + 4:7], integer(), n = 1L)
+    }, integer(1))
+    expect_identical(offsets, seq.int(0L, 524287L, by = 32768L))
+    expect_identical(rws_unserialize(bytes), list(key, values))
+
+    Sys.unsetenv("RWS_PREDICT")
     noise <- runif(32768)
     plain <- rws_serialize(x)
     normal <- rws_serialize(noise, TRUE)
