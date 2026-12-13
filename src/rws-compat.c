@@ -234,17 +234,19 @@ static SEXP registered_namespace_by_name(const char* name)
 
 static SEXP new_env_by_call(SEXP parent, int hash, int size)
 {
+  SEXP hash_arg = PROTECT(Rf_ScalarLogical(hash));
+  SEXP size_arg = PROTECT(Rf_ScalarInteger(size));
   SEXP call = PROTECT(
     Rf_lang4(
       Rf_install("new.env"),
-      Rf_ScalarLogical(hash),
+      hash_arg,
       parent,
-      Rf_ScalarInteger(size)
+      size_arg
     )
   );
 
   SEXP env = Rf_eval(call, R_BaseEnv);
-  UNPROTECT(1);
+  UNPROTECT(3);
 
   return env;
 }
