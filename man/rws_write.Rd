@@ -35,6 +35,15 @@ raw vector. \code{rws_read()} and \code{rws_unserialize()} return the object.
 raw vector. Sharing within the object is preserved, as it is for
 \code{\link[=rws_save]{rws_save()}}.
 }
+\section{Class-specific serialization}{
+
+rws automatically wraps xml2 documents, nodes and node sets, and
+terra rasters, vectors, extents, raster datasets and collections.
+See \code{\link[=rws_register_wrapper]{rws_register_wrapper()}} for details and how to supply methods
+for other classes. Reading a wrapped object can load a package and
+run its method. Only read files and raw vectors you trust.
+}
+
 \section{Compression}{
 
 With \code{compress = TRUE} the output is compressed with Zstandard. Numeric

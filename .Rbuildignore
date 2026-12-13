@@ -6,6 +6,7 @@
 ^cmake$
 ^build$
 ^tests/embed$
+^tests/fixtures$
 ^README\.md$
 ^compile_commands\.json$
 ^\.github$

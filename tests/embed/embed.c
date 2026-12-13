@@ -157,6 +157,52 @@ static SEXP note_error(SEXP condition, void* data)
   return R_NilValue;
 }
 
+/* This copy of the library writes the outer file. A wrapper calls the
+   copy in the R package, then another fails after the outer writer has
+   flushed at least one buffer. */
+static SEXP outer_write(void* data)
+{
+  SEXP env = data;
+  SEXP file = Rf_eval(Rf_install("path"), env);
+  SEXP x = PROTECT(evaluate("list(item(1), raw(2^20), item(2))", env));
+  rws_write(x, CHAR(STRING_ELT(file, 0)), NULL);
+  UNPROTECT(1);
+  return R_NilValue;
+}
+
+static int nested_write_fails(void)
+{
+  /* The standalone tests also run without the R package installed. */
+  if (getenv("RWS_TEST_PACKAGE") == NULL)
+    return 0;
+
+  SEXP env = PROTECT(new_workspace());
+  evaluate(
+    "loadNamespace('rws', lib.loc = Sys.getenv('RWS_TEST_PACKAGE'));"
+    "path <- tempfile();"
+    "item <- function(x) structure(x, class = 'rws_nested');"
+    "wrap <- function(x) {"
+    "  if (x == 2) stop('outer failed');"
+    "  rws::rws_write('inner', path);"
+    "  NULL"
+    "};"
+    "rws::rws_register_wrapper('rws_nested', wrap, identity)",
+    env
+  );
+  int caught = 0;
+  R_tryCatchError(outer_write, env, note_error, &caught);
+  int intact = Rf_asLogical(evaluate(
+    "rws::rws_unregister_wrapper('rws_nested');"
+    "identical(try(rws::rws_read(path), silent = TRUE), 'inner')",
+    env
+  ));
+  evaluate("unlink(path)", env);
+  UNPROTECT(1);
+  if (!caught || intact != TRUE)
+    printf("FAILED: a nested write did not survive an outer failure\n");
+  return !caught || intact != TRUE;
+}
+
 /* Run under R_ToplevelExec(), which is where an R error from the library ends up. */
 static void run(void* data)
 {
@@ -182,7 +228,8 @@ static void run(void* data)
   evaluate(workspace, saved);
 
   rws_options compressed = { 1 };
-  *failed = !refused || wrong_r || round_trip_fails(saved, NULL) || round_trip_fails(saved, &compressed);
+  *failed = !refused || wrong_r || round_trip_fails(saved, NULL)
+    || round_trip_fails(saved, &compressed) || nested_write_fails();
 
   /* which R this was shows in the test's output, as it need not be the one built with */
   SEXP version = evaluate("R.version.string", R_BaseEnv);

@@ -104,6 +104,7 @@ typedef struct rws_runtime {
 
   /* R's API, by version: after each is the version whose entry point it is */
   int (*maybe_shared)(SEXP x);                                    /* 4.5 */
+  SEXP (*registered_namespace)(const char* name);                 /* 4.6 */
   SEXP (*new_env)(SEXP parent, int hash, int size);               /* 4.1 */
   SEXP (*parent_env)(SEXP env);                                   /* 4.5 */
   SEXP (*closure_formals)(SEXP closure);                          /* 4.5 */
@@ -391,11 +392,12 @@ static inline bool rws_has_attributes(SEXP x)
 
 /*
  * Call 'fn' with each attribute of 'x' as stored, without the conversions
- * Rf_getAttrib() applies (such as expanding compact row names).
+ * Rf_getAttrib() applies (such as expanding compact row names). Stop at
+ * the first non-NULL result and return it, or return NULL if none.
  */
-static inline void rws_map_attributes(SEXP x, rws_attribute_fn fn, void* data)
+static inline SEXP rws_map_attributes(SEXP x, rws_attribute_fn fn, void* data)
 {
-  rws_r.map_attrib(x, fn, data);
+  return rws_r.map_attrib(x, fn, data);
 }
 
 static inline void rws_clear_attributes(SEXP x)

@@ -224,12 +224,66 @@ test_that("graphs round-trip, and are rebuilt from what they kept", {
   expect_true(igraph::identical_graphs(out, graph))
 })
 
-test_that("XML documents come back as R's serialization has them, without the document", {
+test_that("xml2 documents, nodes and node sets are usable after loading", {
   skip_if_not_installed("xml2")
 
-  # nothing of the document is kept outside of its external pointer, which
-  # is all that this can ask to match
-  expect_kept(xml2::read_xml("<a><b>text</b></a>"))
+  doc <- xml2::read_xml("<a><b>one</b><b>two</b></a>")
+  nodes <- xml2::xml_find_all(doc, "/a/b")
+  node <- nodes[[1]]
+  empty <- xml2::xml_find_all(doc, "/a/c")
+  for (compress in c(FALSE, TRUE)) {
+    bytes <- rws_serialize(list(doc, node, nodes, empty, doc), compress)
+    out <- rws_unserialize(bytes)
+    expect_true(same_object(out[[1]], out[[5]]))
+    expect_identical(xml2::xml_text(xml2::xml_find_first(out[[1]], "/a/b[2]")), "two")
+    expect_s3_class(out[[2]], "xml_node")
+    expect_identical(xml2::xml_text(out[[2]]), "one")
+    expect_s3_class(out[[3]], "xml_nodeset")
+    expect_identical(xml2::xml_text(out[[3]]), c("one", "two"))
+    expect_true(same_object(out[[2]], out[[3]][[1]]))
+    xml2::xml_set_text(out[[2]], "changed")
+    expect_identical(xml2::xml_text(out[[3]]), c("changed", "two"))
+    expect_s3_class(out[[4]], "xml_nodeset")
+    expect_length(out[[4]], 0L)
+  }
+})
+
+test_that("an xml2 node set keeps the positions of missing matches", {
+  skip_if_not_installed("xml2")
+
+  doc <- xml2::read_xml("<root><a><b>one</b></a><a/></root>")
+  nodes <- xml2::xml_find_first(xml2::xml_find_all(doc, "/root/a"), "b")
+  out <- roundtrip(nodes)
+  expect_identical(xml2::xml_text(out), c("one", NA_character_))
+  expect_s3_class(out[[2]], "xml_missing")
+})
+
+test_that("xml2 attributes, text and comments survive outside an element", {
+  skip_if_not_installed("xml2")
+
+  doc <- xml2::read_xml("<a xmlns:n='urn:test' n:id='1'>text<!--hello--></a>")
+  nodes <- xml2::xml_find_all(doc, "/a/@* | /a/node()")
+  out <- roundtrip(nodes)
+  expect_identical(xml2::xml_type(out), c("attribute", "text", "comment"))
+  expect_identical(xml2::xml_text(out), c("1", "text", "hello"))
+  expect_identical(xml2::xml_name(out[[1]], xml2::xml_ns(out[[1]])), "n:id")
+  expect_identical(xml2::xml_text(roundtrip(nodes[[2]])), "text")
+  expect_identical(xml2::xml_text(xml2::xml_find_all(doc, "/a/@* | /a/node()")), c("1", "text", "hello"))
+})
+
+test_that("a caller can temporarily override an xml2 default", {
+  skip_if_not_installed("xml2")
+
+  doc <- xml2::read_xml("<book>text</book>")
+  bytes <- rws_serialize(doc)
+
+  rws_register_wrapper("xml_document", xml2::xml_text, identity)
+  on.exit(rws_unregister_wrapper("xml_document"))
+  expect_identical(roundtrip(doc), "text")
+  expect_identical(xml2::xml_text(rws_unserialize(bytes)), "text")
+
+  rws_unregister_wrapper("xml_document")
+  expect_identical(xml2::xml_text(roundtrip(doc)), "text")
 })
 
 test_that("Bioconductor's vectors and ranges round-trip", {
@@ -444,6 +498,133 @@ test_that("terra's packed rasters and vectors round-trip", {
   packed <- terra::wrap(vector)
   expect_kept(packed)
   expect_identical(terra::geom(terra::unwrap(roundtrip(packed))), terra::geom(vector))
+})
+
+test_that("terra objects in a workspace are packed and restored automatically", {
+  skip_if_not_installed("terra")
+
+  env <- new.env(parent = emptyenv())
+  env$raster <- terra::rast(nrows = 2, ncols = 3, vals = 1:6, crs = "EPSG:4326")
+  env$other <- env$raster
+  env$vector <- terra::vect(cbind(x = 1:3, y = 3:1), atts = data.frame(id = 1:3), crs = "EPSG:4326")
+
+  has_wrap <- function(class) methods::hasMethod("wrap", class, where = asNamespace("terra"))
+  if (has_wrap("SpatExtent"))
+    env$extent <- terra::ext(env$raster)
+  if (has_wrap("SpatRasterDataset"))
+    env$dataset <- terra::sds(list(env$raster, env$raster + 1))
+  if (has_wrap("SpatRasterCollection"))
+    env$collection <- terra::sprc(list(env$raster, env$raster + 2))
+
+  file <- tempfile()
+  on.exit(unlink(file))
+  for (compress in c(FALSE, TRUE)) {
+    rws_save(file, env, compress)
+    out <- new.env(parent = emptyenv())
+    rws_load(file, out)
+    expect_true(same_object(out$raster, out$other))
+    expect_identical(terra::values(out$raster), terra::values(env$raster))
+    expect_identical(terra::crs(out$raster), terra::crs(env$raster))
+    expect_identical(terra::geom(out$vector), terra::geom(env$vector))
+    expect_identical(as.data.frame(out$vector), as.data.frame(env$vector))
+    if (has_wrap("SpatExtent"))
+      expect_identical(as.vector(out$extent), as.vector(env$extent))
+    if (has_wrap("SpatRasterDataset"))
+      expect_identical(terra::values(out$dataset[[2]]), terra::values(env$dataset[[2]]))
+    if (has_wrap("SpatRasterCollection")) {
+      restored <- terra::as.list(out$collection)
+      expect_identical(terra::values(restored[[2]]), terra::values(env$raster + 2))
+    }
+  }
+})
+
+# Keep the other packages and hooks of the test process out of these tests.
+in_fresh_session <- function(code, file = tempfile(), libs = .libPaths()) {
+  script <- tempfile(fileext = ".R")
+  on.exit(unlink(script))
+  setup <- c("args <- commandArgs(TRUE)", ".libPaths(args[-1])", "file <- args[[1]]")
+  writeLines(c(setup, deparse(substitute(code))), script)
+  args <- c("--vanilla", shQuote(c(script, file, libs)))
+  expect_identical(system2(file.path(R.home("bin"), "Rscript"), args), 0L)
+}
+
+test_that("reading a package's representation loads its wrapper in a fresh session", {
+  lib <- tempfile()
+  dir.create(lib)
+  file <- tempfile()
+  on.exit(unlink(c(lib, file), recursive = TRUE))
+  args <- c("CMD", "INSTALL", "--no-byte-compile", "-l", shQuote(lib), "fixtures/rwsfixture")
+  expect_identical(system2(file.path(R.home("bin"), "R"), args), 0L)
+  loadNamespace("rwsfixture", lib.loc = lib)
+  on.exit(unloadNamespace("rwsfixture"), add = TRUE, after = FALSE)
+  rws_write(structure(list(value = 21), class = "rws_fixture"), file)
+
+  in_fresh_session({
+    stopifnot(!isNamespaceLoaded("rwsfixture"))
+    x <- rws::rws_read(file)
+    stopifnot(isNamespaceLoaded("rwsfixture"), !"package:rwsfixture" %in% search())
+    stopifnot(inherits(x, "rws_fixture"), identical(x$value, 21), identical(x$doubled, 42))
+  }, file, c(lib, .libPaths()))
+})
+
+test_that("the first wrap can load the package that wraps its result", {
+  skip_if_not_installed("xml2")
+
+  in_fresh_session({
+    rws::rws_register_wrapper(
+      "rws_xml",
+      wrap = function(x) list(doc = xml2::read_xml(x$text)),
+      unwrap = function(x) xml2::xml_text(x$doc)
+    )
+    stopifnot(!isNamespaceLoaded("xml2"))
+    x <- structure(list(text = "<book>text</book>"), class = "rws_xml")
+    stopifnot(identical(rws::rws_unserialize(rws::rws_serialize(x)), "text"))
+  })
+})
+
+test_that("unloading and reloading xml2 removes and restores its defaults", {
+  skip_if_not_installed("xml2")
+
+  in_fresh_session({
+    x <- structure(list(), class = "xml_nodeset")
+    plain <- rws::rws_serialize(x)
+    stopifnot(!isNamespaceLoaded("xml2"))
+    loadNamespace("xml2")
+    wrapped <- rws::rws_serialize(x)
+    stopifnot(!identical(wrapped, plain))
+
+    unloadNamespace("xml2")
+    stopifnot(identical(rws::rws_serialize(x), plain), !isNamespaceLoaded("xml2"))
+    loadNamespace("xml2")
+    stopifnot(identical(rws::rws_serialize(x), wrapped))
+  })
+})
+
+test_that("default wrappers work in a fresh session and with namespaces already loaded", {
+  skip_if_not_installed("xml2")
+  skip_if_not_installed("terra")
+
+  file <- tempfile()
+  on.exit(unlink(file))
+  doc <- xml2::read_xml("<book>text</book>")
+  raster <- terra::rast(nrows = 2, ncols = 3, vals = 1:6)
+  rws_write(list(doc = doc, raster = raster), file)
+
+  in_fresh_session({
+    event <- packageEvent("xml2", "onLoad")
+    setHook(event, function(...) invisible())
+    before <- getHook(event)
+
+    loadNamespace("rws")
+    stopifnot(!isNamespaceLoaded("xml2"), !isNamespaceLoaded("terra"))
+    x <- rws::rws_read(file)
+    stopifnot(isNamespaceLoaded("xml2"), isNamespaceLoaded("terra"))
+
+    unloadNamespace("rws")
+    stopifnot(identical(getHook(event), before))
+    y <- rws::rws_unserialize(rws::rws_serialize(x))
+    stopifnot(identical(xml2::xml_text(y$doc), "text"), sum(terra::values(y$raster)) == 21)
+  }, file)
 })
 
 test_that("a workspace of objects from many packages is saved and loaded whole", {

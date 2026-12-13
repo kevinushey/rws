@@ -63,6 +63,10 @@
  * byte there saying whether a child already defined the object (see
  * write_postorder_marker()).
  *
+ * RWS_CUSTOM stores the class and package of a registered wrapper and one
+ * item for the representation it returned. The restored object takes the
+ * next id after that item. A representation cannot refer back to it.
+ *
  * RWS_SAME_DATA is a vector with the contents of the object with the given
  * id, sharing its data, and attributes of its own: what was a vector and a
  * wrapper around it, in whichever order they were written; see
@@ -86,6 +90,7 @@
 #define RWS_HEADER_BLOCKS 0x01
 #define RWS_HEADER_ENCODING 0x02
 #define RWS_HEADER_DICTIONARIES 0x04
+#define RWS_HEADER_CUSTOM 0x08
 
 /* The most entries in the dictionary of one character vector. */
 #define RWS_DICTIONARY_BITS 12
@@ -163,6 +168,7 @@ enum {
   RWS_SAME_DATA = 27,  /* id */
   RWS_PROMISE = 28,    /* RWS_PROMISE_*, code, then env, or value and [env] */
   RWS_STR_DICT = 29,   /* n, k, k strings, n indices */
+  RWS_CUSTOM = 30,     /* class string, package string, item */
   RWS_END = 31
 };
 
@@ -462,6 +468,16 @@ void rws_unpack(
   uint8_t* restrict dest
 );
 
+/* A method takes one value. A call or a symbol is data too. */
+static inline SEXP rws_call_method(SEXP method, SEXP value)
+{
+  SEXP quoted = PROTECT(Rf_lang2(Rf_install("quote"), value));
+  SEXP call = PROTECT(Rf_lang2(method, quoted));
+  SEXP result = Rf_eval(call, R_BaseEnv);
+  UNPROTECT(2);
+  return result;
+}
+
 /* ---- writer ---- */
 
 /* Data that a writer to memory has left where it is. It belongs after the
@@ -510,6 +526,11 @@ typedef struct rws_writer {
      is told to preserve; NULL before the first. See rws_writer_keep(). */
   SEXP kept;
 
+  SEXP wrapper_registry; /* the R package's registry, when wrappers are in use */
+  SEXP wrapper_source;   /* the last method list seen there */
+  SEXP wrappers;         /* methods for this write, or NULL */
+  const struct rws_pending* pending; /* classed objects waiting for a postorder id */
+  rws_table custom;  /* wrapped objects, separate from vectors that can lend their data */
   rws_table table;   /* objects and strings; their addresses never collide */
   uint32_t n_objects;
 
@@ -523,7 +544,7 @@ typedef struct rws_writer {
   uint32_t n_strings;
 
   rws_table dictionary; /* string to index, for one character vector */
-  uint8_t flags;        /* header flags, updated if a dictionary is written */
+  uint8_t flags;        /* header flags, including features used while writing */
 
   SEXP root_env;    /* written as RWS_ROOT_ENV; NULL when writing an object */
   SEXP root_object; /* the object being written; NULL when writing a workspace */
@@ -648,6 +669,7 @@ typedef struct rws_reader {
      decoded, which is in 'buffer' or in the memory being read. */
   bool blocks;
   bool dictionaries; /* RWS_STR_DICT is allowed */
+  SEXP find_unwrap;  /* NULL unless the header allows RWS_CUSTOM */
   const uint8_t* raw_cur;
   const uint8_t* raw_end;
   uint8_t* decoded;

@@ -1,8 +1,11 @@
 #include <errno.h>
+#include <fcntl.h>
 #include <stdlib.h>
 
 #ifdef _WIN32
+# include <io.h>
 # include <process.h>
+# include <sys/stat.h>
 # include <windows.h>
 #else
 # include <sys/types.h>
@@ -98,24 +101,65 @@ static bool is_pack_filter(unsigned filter)
 
 /* ---- writer ---- */
 
+/* The R package and a program embedding R may both be writing the
+   same file from a callback. Only the writer that created a temporary
+   file may write to it or remove it during cleanup. */
+static void open_temporary_file(rws_writer* w, size_t size)
+{
+  char* temp = malloc(size);
+  if (temp == NULL)
+    Rf_error("rws: cannot allocate memory");
+
+  int pid = process_id();
+  for (unsigned i = 0; i < 1024; i++) {
+    snprintf(temp, size, "%s.%d.%u.tmp", w->path, pid, i);
+#ifdef _WIN32
+    int fd = _open(temp, _O_WRONLY | _O_CREAT | _O_EXCL | _O_BINARY, _S_IREAD | _S_IWRITE);
+#else
+    int fd = open(temp, O_WRONLY | O_CREAT | O_EXCL, 0666);
+#endif
+    if (fd < 0) {
+      if (errno == EEXIST)
+        continue;
+      break;
+    }
+
+    w->temp_path = temp;
+#ifdef _WIN32
+    w->file = _fdopen(fd, "wb");
+#else
+    w->file = fdopen(fd, "wb");
+#endif
+    if (w->file == NULL) {
+      int error = errno;
+#ifdef _WIN32
+      _close(fd);
+#else
+      close(fd);
+#endif
+      Rf_error("rws: cannot open '%s' for writing: %s", w->path, strerror(error));
+    }
+    return;
+  }
+
+  int error = errno;
+  free(temp);
+  Rf_error("rws: cannot open '%s' for writing: %s", w->path, strerror(error));
+}
+
 void rws_writer_open_file(rws_writer* w, const char* path, bool compress)
 {
   size_t length = strlen(path);
   w->path = malloc(length + 1);
-  w->temp_path = malloc(length + 32);
   w->buffer = malloc(RWS_BUFFER_SIZE);
   if (compress)
     w->file_buffer = malloc(RWS_BUFFER_SIZE);
-  if (w->path == NULL || w->temp_path == NULL || w->buffer == NULL || (compress && w->file_buffer == NULL))
+  if (w->path == NULL || w->buffer == NULL || (compress && w->file_buffer == NULL))
     Rf_error("rws: cannot allocate memory");
 
   memcpy(w->path, path, length + 1);
-  snprintf(w->temp_path, length + 32, "%s.%d.tmp", path, process_id());
   w->capacity = RWS_BUFFER_SIZE;
-
-  w->file = fopen(w->temp_path, "wb");
-  if (w->file == NULL)
-    Rf_error("rws: cannot open '%s' for writing: %s", w->temp_path, strerror(errno));
+  open_temporary_file(w, length + 32);
 
   /* Without compression the writer does its own buffering: what reaches
      the file is a full buffer, or a payload larger than one, and each is
@@ -1069,10 +1113,9 @@ void rws_writer_commit_file(rws_writer* w)
 {
   rws_writer_flush(w, 1);
 
-  /* Only streams that actually used a dictionary need a newer reader.
-     Mark them before closing so an older reader stops at the header,
-     before it has restored any bindings. */
-  if (w->flags & RWS_HEADER_DICTIONARIES) {
+  /* Mark features only when used, so an older reader stops at the header
+     before restoring any bindings if it cannot read the file. */
+  if (w->flags & (RWS_HEADER_DICTIONARIES | RWS_HEADER_CUSTOM)) {
     if (fseek(w->file, RWS_HEADER_SIZE - 1, SEEK_SET) != 0 || fputc(w->flags, w->file) == EOF)
       Rf_error("rws: cannot write to '%s': %s", w->temp_path, strerror(errno));
   }
@@ -1094,15 +1137,15 @@ void rws_writer_commit_file(rws_writer* w)
 
 SEXP rws_writer_commit_memory(rws_writer* w)
 {
-  const uint8_t* data = w->buffer;
+  uint8_t* data = w->buffer;
   size_t size = w->size;
   if (w->blocks) {
     rws_writer_flush(w, 1);
-    w->output[RWS_HEADER_SIZE - 1] = w->flags;
     data = w->output;
     size = w->output_size;
   }
 
+  data[RWS_HEADER_SIZE - 1] = w->flags;
   check_result_size(w, size);
 
   SEXP bytes = Rf_allocVector(RAWSXP, (R_xlen_t) (size + w->borrowed_size));
@@ -1165,6 +1208,7 @@ void rws_writer_close(rws_writer* w)
     R_ReleaseObject(w->kept);
 
   rws_zstd_encoder_free(w->encoder);
+  rws_table_free(&w->custom);
   rws_table_free(&w->table);
   rws_table_free(&w->data_written);
   rws_table_free(&w->searched);
