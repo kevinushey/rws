@@ -380,7 +380,8 @@ test_that("xml2 preserves whitespace between elements without adding indentation
     nodes <- xml2::xml_find_all(doc, "/r")
     for (compress in c(FALSE, TRUE)) {
       out <- rws_unserialize(rws_serialize(list(doc, nodes), compress))
-      for (x in list(out[[1]], out[[2]][[1]])) {
+      alone <- rws_unserialize(rws_serialize(nodes, compress))
+      for (x in list(out[[1]], out[[2]][[1]], alone[[1]])) {
         expect_identical(xml2::xml_text(x), paste0("left", gap, "right"))
         expect_identical(xml2::xml_text(xml2::xml_contents(x)), contents)
       }
