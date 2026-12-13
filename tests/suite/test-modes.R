@@ -88,11 +88,12 @@ test_that("balanced tries integer differences on promising blocks", {
     expect_false("delta" %in% written_blocks(plain)$filter)
     expect_identical(rws_unserialize(plain), jumps)
 
-    # One more missing pair makes balanced skip a useful trial. The
-    # full search also handles doubles and very small compressed blocks.
-    too_few <- replace(x, second[13], NA_integer_)
-    for (y in list(too_few, as.double(ids), seq_len(65536L) * 11L)) {
+    check_skipped <- function(y) {
+      Sys.setenv(RWS_DELTA = 0)
+      before <- rws_serialize(y, TRUE)
+      Sys.unsetenv("RWS_DELTA")
       sampled <- rws_serialize(y, TRUE)
+      expect_true(identical(sampled, before))
       expect_false("delta" %in% written_blocks(sampled)$filter)
       Sys.setenv(RWS_DELTA = 1)
       forced <- rws_serialize(y, TRUE)
@@ -103,7 +104,20 @@ test_that("balanced tries integer differences on promising blocks", {
       expect_false("delta" %in% written_blocks(rws_serialize(y, "fast"))$filter)
       Sys.unsetenv("RWS_DELTA")
       expect_true(identical(forced, rws_serialize(y, "compact")))
+      1 - length(forced) / length(before)
     }
+
+    # A first step of 200 makes both the sample and the full block need
+    # eight bits per difference. This saves less than one eighth.
+    small_gain <- replace(ids, 1L, ids[2] - 200L)
+    expect_lt(check_skipped(small_gain), 1 / 8)
+
+    # One more missing pair leaves too little evidence for a trial.
+    check_skipped(replace(x, second[13], NA_integer_))
+
+    # The full search also handles doubles and very small compressed blocks.
+    check_skipped(as.double(ids))
+    check_skipped(seq_len(65536L) * 11L)
   })
 })
 
