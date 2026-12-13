@@ -117,6 +117,9 @@ run its method. Only read files and raw vectors you trust.</p>
 <p>Compiled code is written by R's own serialization. A vector inside it is
 not shared with the rest of the file, and one that it has in it in many
 places is written for each of them, as <code><a href="https://rdrr.io/r/base/serialize.html" class="external-link">serialize()</a></code> writes it.</p>
+<p>A pairlist with dimensions or a time span must be read at its full
+length so R can check those attributes. If its tail is also saved
+separately, the two copies of the tail need not be shared after loading.</p>
 <p>A list and a copy of it with other attributes share their elements, in R
 and in a file. Where one of the two is reached from inside the other, as
 when the list holds an environment that holds the copy, an element that

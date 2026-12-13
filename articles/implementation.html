@@ -150,6 +150,12 @@ combines the integer tag (<code>0c</code>) and the shared flag
 (<code>80</code>). Both writer and reader assign IDs in order, starting
 at zero, so the first occurrence needs only the flag. A later occurrence
 carries the ID explicitly.</p>
+<p>An attribute list ends with a NULL tag (<code>00</code>). Before R
+4.6, R’s serializer kept a bit indicating that a vector had room to
+grow. On those versions rws records the bit with a <code>20</code>
+terminator, even if the attribute list is empty. Older readers recognize
+the NULL kind in the low five bits. Like R, rws saves only the elements
+in use, so the restored vector has no spare capacity.</p>
 <p>Lengths and IDs use a variable number of bytes. Each byte contributes
 seven bits, least significant group first, and its high bit says whether
 another byte follows. That puts IDs 0 through 127 in one byte each and
