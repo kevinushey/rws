@@ -20,28 +20,37 @@ column_headers <- function(bytes) {
   blocks$payload[blocks$filter == "column"]
 }
 
-check_column <- function(x, option, stat) {
-  Sys.unsetenv(option)
-  before <- rws_serialize(x, TRUE)
-  do.call(Sys.setenv, as.list(setNames("1", option)))
-  bytes <- rws_serialize(x, TRUE)
-  expect_lt(length(bytes), length(before))
-  expect_true(bitwAnd(as.integer(bytes[11]), 32L) != 0L)
+check_column <- function(x, option, stat, methods = NULL) {
+  if (is.null(methods))
+    methods <- switch(stat, grouped = 0:1, linear = 2L, radix = 3:5)
+  enable <- function() do.call(Sys.setenv, as.list(setNames("1", option)))
+  compare <- function(mode) {
+    Sys.unsetenv(option)
+    before <- rws_serialize(x, mode)
+    enable()
+    bytes <- rws_serialize(x, mode)
+    expect_lt(length(bytes), length(before))
+    expect_true(bitwAnd(as.integer(bytes[11]), 32L) != 0L)
+    expect_true(any(as.integer(bytes[column_headers(bytes)]) %in% methods))
+    expect_true(identical(bytes, written_bytes(x, mode)))
+    Sys.unsetenv(option)
+    y <- rws_unserialize(bytes)
+    expect_true(identical(y, x, num.eq = FALSE, single.NA = FALSE, attrib.as.set = FALSE))
+    unmarked <- bytes
+    unmarked[10:13] <- before[10:13]
+    expect_error(rws_unserialize(unmarked), "unknown block filter")
+    bytes
+  }
+  bytes <- compare(TRUE)
+  compare("compact")
+  enable()
   stats <- .Call(rws:::r_rws_diagnostics, x)
+  Sys.unsetenv(option)
   blocks <- written_blocks(bytes)
   expect_gt(stats[[stat]], 0)
   expect_identical(sum(stats[c("grouped", "linear", "radix")]), stats[["column_blocks"]])
   expect_identical(sum(blocks$written[blocks$filter == "column"]), stats[["column_bytes"]])
   expect_identical(sum(stats[1:6]), as.numeric(length(bytes)))
-  expect_serialized_as_written(x, TRUE)
-  expect_serialized_as_written(x, "compact")
-  compact <- rws_serialize(x, "compact")
-  Sys.unsetenv(option)
-  for (b in list(bytes, compact))
-    expect_true(identical(rws_unserialize(b), x, num.eq = FALSE, single.NA = FALSE, attrib.as.set = FALSE))
-  unmarked <- bytes
-  unmarked[10:13] <- before[10:13]
-  expect_error(rws_unserialize(unmarked), "unknown block filter")
   bytes
 }
 
@@ -78,6 +87,60 @@ test_that("two earlier columns group numeric data and dictionary indices", {
     expect_true(same_object(out$x[[5]], out$x[[6]]))
     expect_false(same_object(out$x[[5]], out$x[[7]]))
     expect_false(same_object(out$x[[1]], out$x[[4]]))
+  })
+})
+
+test_that("grouped decimal differences consume exceptions in sorted order", {
+  column_test({
+    skip_if_not(packs_decimals())
+    set.seed(121)
+    key <- sample.int(32768L)
+    key[2:6] <- c(233L, 111L, 115L, 45L, 1001L)
+    y <- key / 100
+    y[2:6] <- c(NA_real_, -0, NaN, pi, Inf)
+    bytes <- check_column(list(key, y), "RWS_GROUP", "grouped", 1L)
+    at <- column_headers(bytes)
+    expect_length(at, 1L)
+    expect_identical(bytes[at + 0:3], as.raw(c(1, 1, 0, 2)))
+    expect_identical(readBin(bytes[at + 12:15], integer(), 1L), 5L)
+  })
+})
+
+test_that("linear selection handles large offsets and ignores slopes that round to zero", {
+  column_test({
+    set.seed(122)
+    b <- sample(0:1, 65536, TRUE)
+    # The residual is zero modulo 2^32, even with a large key offset.
+    bytes <- check_column(list(1073741824L + b, 4L * b), "RWS_LINEAR", "linear")
+    at <- column_headers(bytes)
+    expect_identical(readBin(bytes[at + 8:11], integer(), 1L), 4L * 65536L)
+
+    # Both keys are perfectly correlated. Only the older one has a
+    # nonzero coefficient at the precision of the header.
+    y <- sample.int(4096L, 65536, TRUE)
+    bytes <- check_column(list(y + 1L, y * 262144L, y), "RWS_LINEAR", "linear")
+    expect_identical(bytes[column_headers(bytes) + 1L], as.raw(2))
+  })
+})
+
+test_that("a reserved double residual discards an otherwise winning linear trial", {
+  column_test({
+    set.seed(123)
+    key <- sample.int(32768L)
+    key[2] <- 1L
+    y <- as.double(key)
+    bytes <- check_column(list(key, y), "RWS_LINEAR", "linear")
+    expect_identical(readBin(bytes[column_headers(bytes) + 8:11], integer(), 1L), 65536L)
+
+    # Row two is outside the sample. Its residual is now INT32_MIN,
+    # whose zigzag code would be mistaken for a verbatim exception.
+    y[2] <- -2147483647
+    x <- list(key, y)
+    before <- rws_serialize(x, TRUE)
+    Sys.setenv(RWS_LINEAR = 1)
+    after <- rws_serialize(x, TRUE)
+    expect_true(identical(after, before))
+    expect_true(identical(rws_unserialize(after), x, num.eq = FALSE, single.NA = FALSE))
   })
 })
 

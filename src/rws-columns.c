@@ -232,6 +232,44 @@ static unsigned group_cost(const int32_t* y, const uint32_t* order, size_t n)
   return cost;
 }
 
+/* Center the sample before taking products. Subtracting the squares
+   of large totals can erase all variation in a key with a large offset.
+   Only coefficients that can be stored and used compete on correlation. */
+static double fit_linear(const int32_t* x, const int32_t* y, size_t n, int32_t* slope)
+{
+  double mx = 0, my = 0;
+  size_t used = 0;
+  for (size_t i = 0; i < n; i++) {
+    if (x[i] == INT32_MIN || y[i] == INT32_MIN)
+      continue;
+    mx += x[i];
+    my += y[i];
+    used++;
+  }
+  if (used < 2)
+    return 0;
+  mx /= used;
+  my /= used;
+
+  double xx = 0, xy = 0, yy = 0;
+  for (size_t i = 0; i < n; i++) {
+    if (x[i] == INT32_MIN || y[i] == INT32_MIN)
+      continue;
+    double u = x[i] - mx;
+    double v = y[i] - my;
+    xx += u * u;
+    xy += u * v;
+    yy += v * v;
+  }
+  if (xx == 0 || yy == 0)
+    return 0;
+  double scaled = xy / xx * 65536;
+  if (scaled < -INT32_MAX || scaled > INT32_MAX)
+    return 0;
+  *slope = (int32_t) (scaled + (scaled < 0 ? -0.5 : 0.5));
+  return *slope ? xy * xy / (xx * yy) : 0;
+}
+
 static choices choose(rws_writer* w, const int32_t* values, size_t count, bool numeric)
 {
   choices choice = { 0 };
@@ -269,29 +307,12 @@ static choices choose(rws_writer* w, const int32_t* values, size_t count, bool n
   for (unsigned a = 0; a < used; a++) {
     R_CheckUserInterrupt();
     if (numeric && w->try_linear) {
-      double sx = 0, sy = 0, xx = 0, xy = 0, yy = 0, total = 0;
-      for (size_t i = 0; i < n; i++) {
-        double u = x[a][i], v = y[i];
-        if (v == INT32_MIN || u == INT32_MIN)
-          continue;
-        sx += u;
-        sy += v;
-        xx += u * u;
-        xy += u * v;
-        yy += v * v;
-        total++;
-      }
-      xx = xx * total - sx * sx;
-      xy = xy * total - sx * sy;
-      yy = yy * total - sy * sy;
-      if (xx > 0 && yy > 0) {
-        double score = xy * xy / (xx * yy);
-        double slope = xy / xx * 65536;
-        if (score > best && slope >= -INT32_MAX && slope <= INT32_MAX) {
-          choice.slope = (int32_t) (slope + (slope < 0 ? -0.5 : 0.5));
-          choice.linear = ids[a];
-          best = score;
-        }
+      int32_t slope = 0;
+      double score = fit_linear(x[a], y, n, &slope);
+      if (score > best) {
+        choice.slope = slope;
+        choice.linear = ids[a];
+        best = score;
       }
     }
     if (!w->try_group)
@@ -485,7 +506,7 @@ size_t rws_encode_columns(
 
   if (w->try_group || w->try_linear) {
     choices c = choose(w, (const int32_t*) w->codes, count, numeric);
-    if (c.linear && c.slope) {
+    if (c.linear) {
       p.method = LINEAR;
       p.first = c.linear;
       p.second = 0;
