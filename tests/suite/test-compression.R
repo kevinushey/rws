@@ -1613,3 +1613,29 @@ test_that("strings that repeat fill a block as far as any strings do", {
   expect_identical(blocks$size[1:3], 2^18 - c(8, 9, 8))
   expect_compressed_roundtrip(x)
 })
+
+test_that("diagnostics account for exactly the compressed stream", {
+  set.seed(101)
+  diagnose <- function(x) {
+    bytes <- rws_serialize(x, TRUE)
+    stats <- .Call(rws:::r_rws_diagnostics, x)
+    categories <- c("metadata", "numeric", "character", "native", "raw", "mixed")
+    expect_identical(sum(stats[categories]), as.numeric(length(bytes)))
+    expect_identical(sum(stats[grepl("_bytes$", names(stats))]), length(bytes) - as.numeric(length(file_header(bytes))))
+    expect_identical(sum(stats[grepl("_blocks$", names(stats))]), as.numeric(nrow(written_blocks(bytes))))
+    expect_identical(bytes, rws_serialize(x, TRUE))
+    stats
+  }
+  x <- sample(letters, 65536, TRUE)
+  stats <- diagnose(list(integer(65536), runif(32768), x, letters, 1:10, random_raw(2^18)))
+  expect_gt(stats[["pack_exceptions"]], 0)
+  expect_gt(stats[["dict_short"]], 0)
+  expect_identical(stats[["dict_used"]], 1)
+  expect_gt(stats[["dict_reference_estimate"]], stats[["dict_index_estimate"]])
+  expect_gt(stats[["mixed"]], 0)
+  expect_gt(stats[["character"]], 0)
+  expect_gt(stats[["raw"]], 0)
+  expect_gt(diagnose(rep(letters, 1000))[["dict_periodic"]], 0)
+  expect_gt(diagnose(sprintf("id-%05d", 1:6000))[["dict_limit"]], 0)
+  expect_gt(diagnose(rep(c(-1e12, 1e12), 1000))[["pack_width"]], 0)
+})

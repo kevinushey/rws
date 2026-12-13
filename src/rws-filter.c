@@ -406,8 +406,10 @@ static bool set_bits(rws_packing* packing, bool any_regular, uint64_t range)
   uint64_t highest = packing->n_special == 0 ? 0 : packing->n_special - 1;
   if (any_regular)
     highest = range + packing->n_special;
-  if (highest > UINT32_MAX)
+  if (highest > UINT32_MAX) {
+    packing->failure = RWS_STAT_pack_width;
     return false;
+  }
 
   packing->bits = bits_for(highest);
   return true;
@@ -875,8 +877,10 @@ static bool plan_each(
     if (needed > max_exponent) {
       /* data with no pattern to it gets this far only RWS_MAX_SPECIAL
          times before the block is given up on */
-      if (packing->n_special == RWS_MAX_SPECIAL)
+      if (packing->n_special == RWS_MAX_SPECIAL) {
+        packing->failure = RWS_STAT_pack_exceptions;
         return false;
+      }
 
       packing->special[packing->n_special++] = bits;
       continue;
@@ -888,8 +892,10 @@ static bool plan_each(
        the same result. */
     if (needed > exponent) {
       int64_t factor = (int64_t) powers_of_ten[needed - exponent];
-      if (min < -(int64_t) RWS_WHOLE_LIMIT / factor || max > (int64_t) RWS_WHOLE_LIMIT / factor)
+      if (min < -(int64_t) RWS_WHOLE_LIMIT / factor || max > (int64_t) RWS_WHOLE_LIMIT / factor) {
+        packing->failure = RWS_STAT_pack_precision;
         return false;
+      }
 
       min *= factor;
       max *= factor;
