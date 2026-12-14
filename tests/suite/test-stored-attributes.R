@@ -21,7 +21,7 @@ check_stored_attribute <- function(x, name) {
 }
 
 test_that("dimension slots keep their original representation after checking the extents", {
-  check <- function(value, n) {
+  check <- function(value, n, invalid = NULL) {
     cls <- paste0("RwsStoredDim_", typeof(value))
     make <- methods::setClass(
       cls,
@@ -36,17 +36,18 @@ test_that("dimension slots keep their original representation after checking the
     x@dim <- value
     check_stored_attribute(x, "dim")
     check_stored_attribute(asS3(x), "dim")
-    if (is.complex(value)) {
-      x@dim <- 2 + 1i
-      expect_error(suppressWarnings(roundtrip(x)), "dimension")
+    if (!is.null(invalid)) {
+      x@dim <- invalid
+      for (obj in list(x, asS3(x)))
+        expect_error(suppressWarnings(roundtrip(obj)), "dimension")
     }
   }
 
-  check("2", 2L)
+  check("2", 2L, "2.5")
   check(TRUE, 1L)
   check(as.raw(2), 2L)
-  check(2 + 0i, 2L)
-  check(list(2L), 2L)
+  check(2 + 0i, 2L, 2 + 1i)
+  check(list(2L), 2L, list(2 + 1i))
 })
 
 test_that("a zero extent can follow dimensions whose product exceeds the length limit", {

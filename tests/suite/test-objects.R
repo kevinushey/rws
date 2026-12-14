@@ -196,6 +196,7 @@ test_that("an S4 matrix keeps double dimensions and empty dimnames slots", {
 
   x@dim <- c(2, 2.5)
   expect_error(roundtrip(x), "dimension")
+  expect_error(roundtrip(asS3(x)), "dimension")
   x@dim <- c(2, 3)
   expect_error(roundtrip(x), "dims")
   x@dim <- c(1, 4)

@@ -253,6 +253,12 @@ test_that("attributes that do not fit the elements of a vector are rejected", {
     expect_error(rws_unserialize(bytes), "duplicate dimensions")
   }
 
+  # A class must be a character vector, and a factor must store integers.
+  x <- structure(c(1, 2), CLASS = 1L)
+  expect_error(rws_unserialize(patched(x, charToRaw("CLASS"), charToRaw("class"))), "invalid class")
+  x <- structure(c(1, 2), CLASS = "factor")
+  expect_error(rws_unserialize(patched(x, charToRaw("CLASS"), charToRaw("class"))), "invalid factor")
+
   # On an ordinary vector these names still have their usual rules.
   v <- structure(c(1, 2), COMMENT = 7L, ROW.NAMES = 1.5)
   expect_error(rws_unserialize(patched(v, charToRaw("COMMENT"), charToRaw("comment"))), "comment")
