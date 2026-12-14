@@ -76,6 +76,12 @@ jobs:
           r-version: ${{ matrix.config.r }}
           http-user-agent: ${{ matrix.config.http-user-agent }}
 
+      # setup-r leaves its Homebrew utilities out on Intel macOS, and
+      # R CMD check warns about a configure script it cannot check
+      - name: Install checkbashisms
+        if: runner.os == 'macOS' && runner.arch == 'X64'
+        run: brew install checkbashisms
+
       - uses: r-lib/actions/setup-r-dependencies@v2
         with:
           # packages.yaml tests terra. Including Enhances here would install
