@@ -285,6 +285,16 @@ test_that("a time span can outlive the last observation", {
   expect_identical(bytes[[at]], as.raw(0x89))
   expect_identical(rws_unserialize(bytes), plain)
 
+  # asS3() can keep the double dimension slot of an S4 matrix.
+  formal <- asS4(y)
+  methods::slot(formal, "dim", check = FALSE) <- c(2, 0)
+  plain <- asS3(formal)
+  expect_identical(typeof(dim(plain)), "double")
+  bytes <- rws_serialize(plain, compress = "none")
+  at <- grepRaw("tsp", bytes, fixed = TRUE) - 2L
+  expect_identical(bytes[[at]], as.raw(0x89))
+  expect_identical(rws_unserialize(bytes), plain)
+
   y <- ts(matrix(1:3, nrow = 1L))
   check_stored_attribute(drop(y[, FALSE, drop = FALSE]), "tsp")
 })

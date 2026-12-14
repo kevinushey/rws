@@ -162,7 +162,13 @@ static bool needs_empty_tsp_marker(SEXP x, SEXP name, SEXP value)
     return false;
 
   SEXP dim = Rf_getAttrib(x, R_DimSymbol);
-  return dim == R_NilValue || TYPEOF(dim) != INTSXP || XLENGTH(dim) == 0 || INTEGER(dim)[0] == 0;
+  if (dim == R_NilValue)
+    return true;
+
+  SEXP extents = PROTECT(Rf_coerceVector(dim, CPLXSXP));
+  bool zero_rows = XLENGTH(extents) == 0 || COMPLEX(extents)[0].r == 0;
+  UNPROTECT(1);
+  return zero_rows;
 }
 
 typedef struct attribute_writer {
