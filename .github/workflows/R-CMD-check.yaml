@@ -232,7 +232,12 @@ jobs:
 
           sed -e "s|^libdir=.*|libdir=$prefix/lib|" -e "s|^includedir=.*|includedir=$prefix/include|" \
             "$(pkg-config --variable=pcfiledir libzstd)/libzstd.pc" > "$prefix/pkgconfig/libzstd.pc"
-          PKG_CONFIG_PATH="$prefix/pkgconfig" cmake -S . -B build-pkgconfig \
+          export PKG_CONFIG_PATH="$prefix/pkgconfig"
+          LD_LIBRARY_PATH="$prefix/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" RWS_USE_SYSTEM_ZSTD=1 \
+            R CMD INSTALL --preclean -l "$RUNNER_TEMP/system" .
+          patchelf --print-needed "$RUNNER_TEMP/system/rws/libs/rws.so" | grep -Fx librws-zstd.so
+
+          cmake -S . -B build-pkgconfig \
             -DRWS_USE_SYSTEM_ZSTD=ON -DCMAKE_DISABLE_FIND_PACKAGE_zstd=TRUE
           cmake --build build-pkgconfig
           patchelf --print-needed build-pkgconfig/tests/embed/rws-embed | grep -Fx librws-zstd.so
@@ -278,3 +283,11 @@ jobs:
           cmake -S . -B "%RUNNER_TEMP%\rws-newest" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=cl "-DR_HOME=%R_NEWEST%" "-DRWS_TEST_R_HOMES=%R_OLDEST%" || exit /b 1
           cmake --build "%RUNNER_TEMP%\rws-newest" || exit /b 1
           ctest --test-dir "%RUNNER_TEMP%\rws-newest" --output-on-failure || exit /b 1
+
+      - name: Run with a Zstandard DLL outside the search path
+        shell: cmd
+        run: |
+          vcpkg install zstd:x64-windows --x-install-root="%RUNNER_TEMP%\deps" || exit /b 1
+          cmake -S . -B build -A x64 -DRWS_USE_SYSTEM_ZSTD=ON "-Dzstd_DIR=%RUNNER_TEMP%/deps/x64-windows/share/zstd" "-DR_HOME=%R_NEWEST%" "-DRWS_TEST_R_HOMES=%R_OLDEST%" || exit /b 1
+          cmake --build build --config Release || exit /b 1
+          ctest --test-dir build -C Release --output-on-failure || exit /b 1

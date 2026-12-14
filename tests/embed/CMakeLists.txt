@@ -24,6 +24,30 @@ if(_rws_type STREQUAL "SHARED_LIBRARY")
   endif()
 endif()
 
+# Windows has no build RPATH. Follow the link dependencies through
+# interface targets too, where CMake can list the DLLs for us.
+set(_rws_test_dlls "")
+if(WIN32 AND RWS_USE_SYSTEM_ZSTD)
+  if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.21)
+    # Zstandard is a private dependency of whichever image links it.
+    if(_rws_type STREQUAL "SHARED_LIBRARY")
+      set(_rws_test_dlls "$<TARGET_RUNTIME_DLLS:rws>")
+    else()
+      set(_rws_test_dlls "$<TARGET_RUNTIME_DLLS:rws-embed>")
+    endif()
+  else()
+    foreach(_target IN ITEMS zstd::libzstd zstd::libzstd_shared)
+      if(TARGET ${_target})
+        get_target_property(_type ${_target} TYPE)
+        if(_type STREQUAL "SHARED_LIBRARY")
+          set(_rws_test_dlls "$<TARGET_FILE:${_target}>")
+          break()
+        endif()
+      endif()
+    endforeach()
+  endif()
+endif()
+
 # The program is built once, and run under the R it was built with and
 # under each of these: the library is not tied to the version of R that it
 # was built with, and this is the test of that.
@@ -51,6 +75,7 @@ foreach(_rws_test_home IN LISTS _rws_test_homes)
       "${CMAKE_COMMAND}"
       "-DPROGRAM=$<TARGET_FILE:rws-embed>"
       ${_rws_test_library}
+      "-DRUNTIME_DLLS=${_rws_test_dlls}"
       "-DR_HOME=${_rws_test_home}"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/run-embed.cmake"
   )
