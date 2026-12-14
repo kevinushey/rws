@@ -27,8 +27,8 @@ Rscript and the Knit button do (see the chunk "environment").
 
 The parameters, given as render(params = list(...)):
 
-  scale     multiplies the size of every dataset but the flights; 0.01 gives
-            a quick look at the report
+  scale     multiplies the size of every dataset but the flights and the
+            plots of them; 0.01 gives a quick look at the report
   min_runs  the fewest runs of each save and load
   max_runs  the most runs of each save and load
   budget    seconds after which no more runs are made, once there are
@@ -86,7 +86,7 @@ Less is better throughout. Each save and each load runs at least
 `r params$min_runs` and at most `r params$max_runs` times, and no more
 once `r params$budget` seconds have gone on it. The tables and charts
 show the median of these runs, unless they say otherwise.
-`r if (params$scale != 1) sprintf("The datasets are %s times their full size.", params$scale)`
+`r if (params$scale != 1) sprintf("The datasets other than the flights and the plots of them are %s times their full size.", params$scale)`
 
 ## Methods
 
@@ -517,7 +517,10 @@ label_ms <- function(ms) {
 
 label_ratio <- function(ratio) paste0(formatC(ratio, digits = 2, format = "fg"), "x")
 
-# Every run of every method on one dataset, save and load side by side.
+# Every run of every method on one dataset, save and load side by side. The
+# axis is logged by the coordinates and not the scale: a scale would log the
+# times before the boxes are computed, and the median of an even number of
+# runs would then differ from the one in the table.
 plot_timings <- function(runs) {
   ggplot(runs, aes(ms, method, colour = family)) +
     geom_boxplot(
@@ -532,10 +535,11 @@ plot_timings <- function(runs) {
       size = 1,
       alpha = 0.6
     ) +
-    scale_x_log10(labels = label_ms) +
+    scale_x_continuous(breaks = scales::breaks_log(n = 6), labels = label_ms) +
     scale_y_discrete(limits = rev) +
     scale_colour_manual(values = family_colours, labels = family_labels, name = NULL) +
     scale_fill_manual(values = family_colours, labels = family_labels, name = NULL) +
+    coord_transform(x = "log10") +
     facet_wrap(~ operation, scales = "free_x") +
     labs(
       title = "Time of each run",
