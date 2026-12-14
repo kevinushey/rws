@@ -205,7 +205,7 @@ test_that("a table far larger than the input is not made, compressed or not", {
 test_that("a hash table with chains in use that its bindings cannot fill is rejected", {
   e <- new.env(parent = emptyenv(), size = 29L)
   e$a <- 1
-  bytes <- rws_serialize(e)
+  bytes <- rws_serialize(e, compress = FALSE)
 
   # the size of the table, and the number of its chains in use
   at <- which(bytes[-length(bytes)] == as.raw(29) & bytes[-1] == as.raw(1))
@@ -218,7 +218,7 @@ test_that("a hash table with chains in use that its bindings cannot fill is reje
   expect_error(rws_unserialize(bytes), "invalid hash table")
 
   # a chain and no binding
-  bytes <- rws_serialize(new.env(parent = emptyenv(), size = 29L))
+  bytes <- rws_serialize(new.env(parent = emptyenv(), size = 29L), compress = FALSE)
   at <- which(bytes[-length(bytes)] == as.raw(29) & bytes[-1] == as.raw(0))
   expect_length(at, 1L)
   expect_identical(env.profile(rws_unserialize(bytes))$size, 29L)
@@ -279,7 +279,7 @@ test_that("an environment with more bindings than a new table takes keeps its la
 
   # bindings are written last to first; one past the first 24 gets the
   # name of the first
-  bytes <- rws_serialize(crowded)
+  bytes <- rws_serialize(crowded, compress = FALSE)
   from <- charToRaw(nms[[length(nms) - 24L]])
   to <- charToRaw(nms[[length(nms)]])
   at <- grepRaw(from, bytes, fixed = TRUE, all = TRUE)

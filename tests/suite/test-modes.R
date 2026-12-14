@@ -40,8 +40,15 @@ test_that("all writers accept the same modes and logical aliases", {
         expect_true(identical(bytes, written_bytes(x, flag)))
         expect_true(identical(workspace, save_bytes(flag)))
       }
+
+      if (mode == "balanced") {
+        expect_true(identical(rws_serialize(x), bytes))
+        rws_write(x, file)
+        expect_true(identical(readBin(file, "raw", file.size(file)), bytes))
+        rws_save(file, env)
+        expect_true(identical(readBin(file, "raw", file.size(file)), workspace))
+      }
     }
-    expect_true(identical(rws_serialize(x), rws_serialize(x, "none")))
   })
 })
 

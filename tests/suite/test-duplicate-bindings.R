@@ -98,7 +98,7 @@ test_that("a workspace keeps a frame with duplicate names", {
 
 test_that("only a repeated name can have a shadowed binding", {
   e <- attached_copy(list(x = 1, x = 2))
-  bytes <- rws_serialize(e)
+  bytes <- rws_serialize(e, compress = FALSE)
   at <- length(file_header(bytes)) + 8L
   expect_identical(bytes[at + 0:2], as.raw(c(0xff, 1, 0x80)))
 
@@ -118,7 +118,7 @@ test_that("only a repeated name can have a shadowed binding", {
 
   # Change the later binding of y into a hidden one with no visible peer.
   e <- evalq(environment(), list(x = 1, y = 2), globalenv())
-  bytes <- rws_serialize(e)
+  bytes <- rws_serialize(e, compress = FALSE)
   at <- length(file_header(bytes)) + 6L
   bytes[14L] <- bytes[14L] | as.raw(0x40)
   bad <- c(bytes[seq_len(at - 1L)], as.raw(c(0xff, 1, 0x80)), bytes[-seq_len(at)])
@@ -129,7 +129,7 @@ test_that("a shadowed active binding is inspected without calling it", {
   fun <- global_fn(function() stop("active binding called"))
   # attach() installs the last x first in the chain.
   e <- attached_copy(list(x = fun, x = 1))
-  bytes <- rws_serialize(e)
+  bytes <- rws_serialize(e, compress = FALSE)
   # Mark the function in the second cell as a locked active binding.
   at <- length(file_header(bytes)) + 10L
   expect_identical(bytes[at], as.raw(0x80))
@@ -190,7 +190,7 @@ test_that("a shadowed workspace binding must follow its visible binding", {
   file <- tempfile()
   on.exit(unlink(file))
   e <- evalq(environment(), list(x = 1, x = 2), globalenv())
-  rws_save(file, e)
+  rws_save(file, e, compress = FALSE)
   saved <- readBin(file, "raw", file.size(file))
   flags <- length(file_header(saved)) + c(4L, 18L)
   expect_identical(saved[flags], as.raw(c(0, 0x80)))
@@ -202,7 +202,7 @@ test_that("a shadowed workspace binding must follow its visible binding", {
 
   # A second visible binding for x must not overwrite the first.
   e <- evalq(environment(), list(x = 1, x = 2, y = 3), globalenv())
-  rws_save(file, e)
+  rws_save(file, e, compress = FALSE)
   saved <- readBin(file, "raw", file.size(file))
   flags <- length(file_header(saved)) + c(18L, 31L)
   expect_identical(saved[flags], as.raw(c(0x80, 0)))
@@ -214,7 +214,7 @@ test_that("a shadowed workspace binding must follow its visible binding", {
 
 test_that("a shadowed name cannot occupy another hash chain", {
   e <- attached_copy(list(x = 1, x = 2))
-  bytes <- rws_serialize(e)
+  bytes <- rws_serialize(e, compress = FALSE)
   expect_serialized_alike(rws_unserialize(bytes), e)
   at <- length(file_header(bytes)) + 6L
   expect_identical(bytes[at + 0:3], as.raw(c(1, 2, 0xff, 1)))

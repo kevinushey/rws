@@ -47,11 +47,11 @@ identical(coef(models$inline), coef(models$helper))
 To see the difference, compare what `object.size()` reports with
 the number of bytes rws writes. We'll leave compression off so we
 can account for the bytes directly. For a large object, you can
-use `rws_write()` and `file.size()` to make the same measurement
+use `rws_write(..., compress = FALSE)` and `file.size()` to make the same measurement
 without holding all the serialized bytes in memory.
 
 ```{r sizes}
-bytes <- function(x) length(rws_serialize(x))
+bytes <- function(x) length(rws_serialize(x, compress = FALSE))
 
 rbind(
   object.size = vapply(models, object.size, numeric(1)),

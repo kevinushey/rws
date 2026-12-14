@@ -21,7 +21,7 @@ compression_test <- function(code) {
 }
 
 roundtrip <- function(x) {
-  rws_unserialize(rws_serialize(x))
+  rws_unserialize(rws_serialize(x, compress = FALSE))
 }
 
 expect_roundtrip <- function(x) {
@@ -116,7 +116,7 @@ expect_compressed_roundtrip <- function(x) {
 }
 
 compression_ratio <- function(x) {
-  length(rws_serialize(x, compress = TRUE)) / length(rws_serialize(x))
+  length(rws_serialize(x, compress = TRUE)) / length(rws_serialize(x, compress = FALSE))
 }
 
 # The number of Zstandard frames that 'x' is compressed into. Each starts
