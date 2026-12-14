@@ -835,8 +835,8 @@ static void write_pairlist(rws_writer* w, SEXP x, uint8_t tag)
 /*
  * A promise that is an object in what is written: the code of another
  * promise, an argument in a '...' list, or what a variable is bound to
- * when something else may hold the promise as well. Any other binding to
- * a promise is written without one; see write_bindings().
+ * when something else may hold the promise as well or it has already
+ * started evaluation. See share_promise().
  */
 static void write_promise(rws_writer* w, SEXP x, uint8_t tag)
 {
@@ -856,6 +856,12 @@ static void write_promise(rws_writer* w, SEXP x, uint8_t tag)
     flags |= RWS_PROMISE_FORCED;
     if (promise.env != R_NilValue)
       flags |= RWS_PROMISE_ENV;
+  } else {
+    int seen = rws_promise_seen(x);
+    if (seen) {
+      w->versions |= RWS_VERSION_PROMISE_STATE;
+      flags |= (uint8_t) (seen << RWS_PROMISE_SEEN_SHIFT);
+    }
   }
   rws_put_u8(w, flags);
 
@@ -970,8 +976,9 @@ static bool write_special_env(rws_writer* w, SEXP env)
 
 /*
  * Write a shared promise as an object so that two environments that hold
- * it do not each evaluate it. Usually it can be the value of an ordinary
- * binding, which the reader binds as it is.
+ * it do not each evaluate it. Do the same for one whose evaluation has
+ * started, since the binding flags have no room for PRSEEN. Usually it
+ * can be the value of an ordinary binding, which the reader binds as it is.
  *
  * An ordinary binding cannot carry the note that an argument was left
  * to its default. Write a delayed binding whose code is the promise
@@ -986,7 +993,7 @@ static void share_promise(SEXP sym, SEXP env, rws_binding* binding)
     return;
 
   SEXP promise = rws_binding_promise(sym, env);
-  if (promise == NULL || !rws_maybe_shared(promise))
+  if (promise == NULL || (!rws_maybe_shared(promise) && !rws_promise_seen(promise)))
     return;
 
   if (binding->missing == 0) {

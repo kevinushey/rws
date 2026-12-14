@@ -150,10 +150,17 @@ test_that("promises and lists that make no sense are rejected", {
   # of a promise that is not in an environment depends on its version.
   expect_error(rws_unserialize(item(0x9c, 0x01, 0x00, 0x00)), NA)
 
-  # a flag that there is not, and an environment that only a promise
-  # with a value says it has
+  # An evaluation state without its version bit, and an environment
+  # that only a promise with a value says it has.
   expect_error(rws_unserialize(item(0x9c, 0x04, 0x00, 0x00)), "invalid promise flags")
   expect_error(rws_unserialize(item(0x9c, 0x02, 0x00, 0x05)), "invalid promise flags")
+
+  # A promise with its value cannot still be under evaluation or
+  # interrupted. R knows only two nonzero states.
+  header[12L] <- as.raw(1)
+  for (flags in c(0x05, 0x09, 0x0c, 0x10))
+    expect_error(rws_unserialize(item(0x9c, flags, 0x00, 0x05)), "invalid promise flags")
+  header[12L] <- as.raw(0)
 
   # a promise without a value, to be evaluated in NULL, and one with a
   # value that still has NULL to be evaluated in
