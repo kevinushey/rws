@@ -844,6 +844,8 @@ test_that("deferred strings share their numbers and keep R's formatting state", 
         expect_lt(length(bytes), size + 1024)
         out <- rws_unserialize(bytes)
         expect_true(is_altrep(out$x))
+        numbers <- .Call(rws:::r_rws_car, altrep_data1(out$x))
+        expect_true(same_object(numbers, out$v))
         expect_serialized_alike(out$x, ref)
         expect_identical(out$v, v)
         expect_identical(out$x, ref)
@@ -854,4 +856,23 @@ test_that("deferred strings share their numbers and keep R's formatting state", 
     x[[1]] <- "changed"
     expect_kept(x)
   }
+})
+
+test_that("expanding deferred strings in a callback leaves their borrowed numbers alive", {
+  set.seed(208)
+  x <- as.character(random_integers(2048L))
+  skip_if_not(is_altrep(x))
+  ref <- serialize(x, NULL)
+  expect_identical(borrowed_size(x, TRUE), 8192)
+
+  rws_register_wrapper("rws_expand", function(value) {
+    .Call(rws:::r_rws_force_strings, x)
+    gc()
+    integer(2048L)
+  }, identity)
+  on.exit(rws_unregister_wrapper("rws_expand"))
+
+  bytes <- rws_serialize(list(x, structure(1, class = "rws_expand")))
+  expect_null(altrep_data1(x))
+  expect_serialized_alike(rws_unserialize(bytes)[[1]], unserialize(ref))
 })
