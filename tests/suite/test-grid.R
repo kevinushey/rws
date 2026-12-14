@@ -184,3 +184,27 @@ test_that("both grid forms require exact arithmetic", {
     expect_error(rws_unserialize(patched), "invalid patch parameters")
   }
 })
+
+test_that("grid patches take at most 1,024 exceptional elements", {
+  skip_if_not(packs_decimals(), "a build with binary64 arithmetic")
+  compression_test({
+    set.seed(203)
+    x <- sample.int(3000L, 32768L, TRUE) / 3
+    # Every sampled position is 1 modulo 1,024.
+    x[seq(2, 32768, 32)] <- runif(1024)
+    Sys.setenv(RWS_GRID = 1, RWS_PATCHES = 1)
+    bytes <- rws_serialize(x, "compact")
+    blocks <- written_blocks(bytes)
+    expect_identical(blocks$filter[2], "patches")
+    expect_identical(bytes[blocks$payload[2] + 10:11], as.raw(c(0, 4)))
+    expect_identical(bitwAnd(as.integer(bytes[12]), 4L), 4L)
+    expect_true(identical(writeBin(x, raw()), writeBin(rws_unserialize(bytes), raw())))
+
+    x[3] <- pi
+    bytes <- rws_serialize(x, "compact")
+    expect_identical(bitwAnd(as.integer(bytes[12]), 4L), 0L)
+    expect_true(identical(writeBin(x, raw()), writeBin(rws_unserialize(bytes), raw())))
+    Sys.setenv(RWS_GRID = 0)
+    expect_true(identical(rws_serialize(x, "compact"), bytes))
+  })
+})
