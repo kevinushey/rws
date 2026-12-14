@@ -41,12 +41,14 @@ RWS_USE_SYSTEM_ZSTD=1 R CMD INSTALL --preclean .
 
 The build uses `pkg-config` when it can find `libzstd` and otherwise
 links with `-lzstd`. If you need to set the search paths yourself,
-use `RWS_ZSTD_CPPFLAGS` and `RWS_ZSTD_LDFLAGS`.
+use `RWS_ZSTD_CPPFLAGS` and `RWS_ZSTD_LDFLAGS`. For a shared library,
+the loader must also find it when R loads the package. This Linux
+example sets both the link-time and runtime search paths.
 
 ```sh
 RWS_USE_SYSTEM_ZSTD=1 \
   RWS_ZSTD_CPPFLAGS="-I/opt/zstd/include" \
-  RWS_ZSTD_LDFLAGS="-L/opt/zstd/lib" \
+  RWS_ZSTD_LDFLAGS="-L/opt/zstd/lib -Wl,-rpath,/opt/zstd/lib" \
   R CMD INSTALL --preclean .
 ```
 

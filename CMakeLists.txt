@@ -28,11 +28,6 @@ add_library(
 add_library(rws::rws ALIAS rws)
 
 target_include_directories(rws PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/inst/include")
-# R is for what links to the library, whose header includes R's. The library
-# is built without R's headers and refers to none of its symbols: R's entry
-# points are looked up with dlsym(), hence CMAKE_DL_LIBS. See src/rws-r.h.
-target_link_libraries(rws INTERFACE R::R)
-target_link_libraries(rws PUBLIC ${CMAKE_DL_LIBS})
 
 option(RWS_USE_SYSTEM_ZSTD "Link against an external Zstandard library" OFF)
 if(RWS_USE_SYSTEM_ZSTD)
@@ -56,6 +51,14 @@ if(RWS_USE_SYSTEM_ZSTD)
     target_link_libraries(rws PRIVATE PkgConfig::RWS_ZSTD)
   endif()
 endif()
+
+# Link Zstandard before R. Some versions of R export ZSTD_* themselves,
+# and a static rws must still work under versions that don't.
+# R is for what links to the library, whose header includes R's. The library
+# is built without R's headers and refers to none of its symbols: R's entry
+# points are looked up with dlsym(), hence CMAKE_DL_LIBS. See src/rws-r.h.
+target_link_libraries(rws INTERFACE R::R)
+target_link_libraries(rws PUBLIC ${CMAKE_DL_LIBS})
 
 set_target_properties(
   rws

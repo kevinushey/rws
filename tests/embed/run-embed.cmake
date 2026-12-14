@@ -58,8 +58,7 @@ elseif(APPLE)
   set(command "${copies}/${name}")
 else()
   # R's packages find its libraries through the environment that its
-  # front-end sets up, and that 'R CMD' runs any command in. The program
-  # is built without a path of its own to them.
+  # front-end sets up, and that 'R CMD' runs any command in.
   set(command "${R_HOME}/bin/R" CMD "${PROGRAM}")
 endif()
 

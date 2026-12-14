@@ -177,7 +177,7 @@ jobs:
       - name: Install Zstandard
         run: |
           sudo apt-get update
-          sudo apt-get install -y libzstd-dev pkg-config
+          sudo apt-get install -y libzstd-dev pkg-config patchelf
 
       - name: Build the R package with and without the bundled sources
         run: |
@@ -189,16 +189,19 @@ jobs:
 
       - name: Read compressed files in both directions
         run: |
-          cd "$RUNNER_TEMP"
           for build in bundled system bundled; do
             R_LIBS="$RUNNER_TEMP/$build" Rscript --vanilla - <<'RS'
           library(rws)
+          source("tests/suite/helper.R")
           x <- list(sin(seq_len(100000)), as.raw(rep(1:8, 50000)))
           for (mode in c("fast", "balanced", "compact")) {
-            file <- paste0(mode, ".rws")
+            file <- file.path(Sys.getenv("RUNNER_TEMP"), paste0(mode, ".rws"))
             if (file.exists(file))
               stopifnot(identical(rws_read(file), x))
             rws_write(x, file, compress = mode)
+            # The full block of raw bytes must use Zstandard without a filter.
+            blocks <- written_blocks(readBin(file, "raw", file.size(file)))
+            stopifnot(any(blocks$size == 2^18 & blocks$filter == "none" & blocks$compressed))
           }
           RS
           done
@@ -209,6 +212,31 @@ jobs:
           cmake --build build
           ctest --test-dir build --output-on-failure
           R CMD cargo test --features system-zstd
+
+      - name: Test the R and CMake fallbacks with a private Zstandard installation
+        run: |
+          # Give this copy a distinct name so the loader cannot pick up the
+          # system library if the runtime search path is missing.
+          prefix="$RUNNER_TEMP/prefix"
+          mkdir -p "$prefix/lib" "$prefix/include" "$prefix/pkgconfig"
+          cp "$(pkg-config --variable=includedir libzstd)/zstd.h" "$prefix/include/"
+          cp "$(pkg-config --variable=libdir libzstd)/libzstd.so" "$prefix/lib/librws-zstd.so"
+          patchelf --set-soname librws-zstd.so "$prefix/lib/librws-zstd.so"
+          ln -s librws-zstd.so "$prefix/lib/libzstd.so"
+
+          PKG_CONFIG_PATH="" PKG_CONFIG_LIBDIR="$prefix/pkgconfig" RWS_USE_SYSTEM_ZSTD=1 \
+            RWS_ZSTD_CPPFLAGS="-I$prefix/include" \
+            RWS_ZSTD_LDFLAGS="-L$prefix/lib -Wl,-rpath,$prefix/lib" \
+            R CMD INSTALL --preclean -l "$RUNNER_TEMP/system" .
+          patchelf --print-needed "$RUNNER_TEMP/system/rws/libs/rws.so" | grep -Fx librws-zstd.so
+
+          sed -e "s|^libdir=.*|libdir=$prefix/lib|" -e "s|^includedir=.*|includedir=$prefix/include|" \
+            "$(pkg-config --variable=pcfiledir libzstd)/libzstd.pc" > "$prefix/pkgconfig/libzstd.pc"
+          PKG_CONFIG_PATH="$prefix/pkgconfig" cmake -S . -B build-pkgconfig \
+            -DRWS_USE_SYSTEM_ZSTD=ON -DCMAKE_DISABLE_FIND_PACKAGE_zstd=TRUE
+          cmake --build build-pkgconfig
+          patchelf --print-needed build-pkgconfig/tests/embed/rws-embed | grep -Fx librws-zstd.so
+          ctest --test-dir build-pkgconfig --output-on-failure
 
   # R for Windows is built with gcc, and so is the package. A program that
   # embeds R may be built with Microsoft's compiler, which takes neither all

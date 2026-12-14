@@ -1,21 +1,25 @@
 add_executable(rws-embed embed.c)
 target_link_libraries(rws-embed PRIVATE rws::rws)
 
-# Where R's library is comes from the environment that the test is run in,
-# so that it is the library of the R that the test is run under. With no
-# path to it in the program, GNU ld has to be told where the libraries are
-# that R's own library needs, which it looks through for undefined symbols.
-set_target_properties(rws-embed PROPERTIES SKIP_BUILD_RPATH ON)
+# Let the test environment select R. With external Zstandard, keep CMake's
+# search paths for its shared library. On Linux use RUNPATH so the paths
+# set by R CMD still take precedence over the R used at build time.
+if(NOT RWS_USE_SYSTEM_ZSTD)
+  set_target_properties(rws-embed PROPERTIES SKIP_BUILD_RPATH ON)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  target_link_options(rws-embed PRIVATE "-Wl,--enable-new-dtags")
+endif()
+
+# GNU ld also needs to find the libraries that R's own library needs.
 if(UNIX AND NOT APPLE)
   target_link_options(rws-embed PRIVATE "-Wl,-rpath-link,${R_HOME}/lib")
 endif()
 
-# which leaves out the path to this library too, when it is a shared one
 get_target_property(_rws_type rws TYPE)
 set(_rws_test_library "")
 if(_rws_type STREQUAL "SHARED_LIBRARY")
   set(_rws_test_library "-DLIBRARY=$<TARGET_FILE:rws>")
-  if(UNIX)
+  if(UNIX AND NOT RWS_USE_SYSTEM_ZSTD)
     target_link_options(rws-embed PRIVATE "-Wl,-rpath,$<TARGET_FILE_DIR:rws>")
   endif()
 endif()
