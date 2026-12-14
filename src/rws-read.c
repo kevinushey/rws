@@ -1556,13 +1556,17 @@ static RWS_NOINLINE SEXP read_wrapper(rws_reader* r, uint8_t tag)
     keep(r, x);
     begin(r, x, tag);
 
-    /* a new wrapper has metadata of its own, which says that nothing is known */
+    /* For a wrapper, R_tryWrap() makes a shallow copy with the same
+       data and metadata. The outer wrapper must point to the inner one
+       and keep only what it knew itself. */
     int* metadata = rws_wrapper_metadata(x);
-    if (metadata != NULL && flags != 0) {
-      if (sorted != 0)
-        metadata[0] = (int) sorted - RWS_WRAP_SORTED_BIAS;
-      if (flags & RWS_WRAP_NO_NA)
-        metadata[1] = 1;
+    if (metadata != NULL) {
+      metadata[0] = sorted == 0 ? NA_INTEGER : (int) sorted - RWS_WRAP_SORTED_BIAS;
+      metadata[1] = (flags & RWS_WRAP_NO_NA) != 0;
+      if (R_altrep_data1(x) != wrapped) {
+        R_set_altrep_data1(x, wrapped);
+        rws_mark_shared(wrapped);
+      }
     }
 
     finish(r, x, tag);
