@@ -862,14 +862,21 @@ static unsigned sample_grid(const uint8_t* data, size_t count)
 {
   for (unsigned scale = RWS_MAX_EXPONENT + 1; scale <= RWS_MAX_GRID; scale++) {
     unsigned misses = 0;
+    int64_t min = INT64_MAX, max = INT64_MIN;
     for (size_t i = 0; i < 32; i++) {
       double x;
       int64_t whole;
       memcpy(&x, data + 8 * (i * count / 32), 8);
-      if (!on_grid(x, scale, &whole) && ++misses > RWS_MAX_SPECIAL)
+      if (on_grid(x, scale, &whole)) {
+        min = whole < min ? whole : min;
+        max = whole > max ? whole : max;
+      } else if (++misses > RWS_MAX_SPECIAL) {
         break;
+      }
     }
-    if (misses <= RWS_MAX_SPECIAL)
+    /* A finer multiplier can reproduce all the samples, yet need
+       more than 32 bits where a simple quotient would fit. */
+    if (misses <= RWS_MAX_SPECIAL && max - min <= UINT32_MAX)
       return scale;
   }
   return 0;

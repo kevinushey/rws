@@ -147,3 +147,40 @@ test_that("grid scales do not count as decimal plans", {
     expect_gt(plans(x), 0)
   })
 })
+
+test_that("a sampled grid too wide for packing leaves room for a coarser ratio", {
+  skip_if_not(packs_decimals(), "a build with binary64 arithmetic")
+  compression_test({
+    set.seed(203)
+    x <- sample.int(999999L, 4096L, TRUE) / 64
+    x[seq(1, 4096, 128)] <- rep(c(1, 999999) / 64, 16)
+    Sys.setenv(RWS_GRID = 0)
+    before <- rws_serialize(x, "compact")
+    Sys.setenv(RWS_GRID = 1)
+    bytes <- rws_serialize(x, "compact")
+    expect_lt(length(bytes), length(before))
+    expect_identical(written_blocks(bytes)$exponent[2], 80)
+    expect_true(identical(writeBin(x, raw()), writeBin(rws_unserialize(bytes), raw())))
+  })
+})
+
+test_that("both grid forms require exact arithmetic", {
+  header <- file_header(rws_serialize(0.5, TRUE))
+  header[12] <- as.raw(4)
+  plain <- rws_serialize(0.5, FALSE)
+  tag <- plain[length(file_header(plain)) + 1L]
+  start <- c(header, as.raw(c(2, 0)), tag, as.raw(c(8, 64)))
+  end <- as.raw(c(1, 0, 31))
+  # Eight sixty-fourths with zero-bit offsets. One patch replaces the first.
+  packed <- c(start, as.raw(c(0x40, 0, 80, 2)), end)
+  start[11] <- as.raw(1)
+  patch <- c(as.raw(1), raw(7), as.raw(c(80, 0, 1, 0)), raw(2), writeBin(pi, raw()))
+  patched <- c(start, as.raw(c(0x60, length(patch))), patch, end)
+  if (packs_decimals()) {
+    expect_identical(rws_unserialize(packed), rep(1 / 64, 8))
+    expect_identical(rws_unserialize(patched), c(pi, rep(1 / 64, 7)))
+  } else {
+    expect_error(rws_unserialize(packed), "cannot be read exactly")
+    expect_error(rws_unserialize(patched), "invalid patch parameters")
+  }
+})
