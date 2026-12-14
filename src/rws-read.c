@@ -1563,17 +1563,20 @@ static SEXP read_frame_cells(rws_reader* r, SEXP parent, uint8_t tag)
   if (n == 0)
     rws_corrupt("empty frame");
 
-  SEXP cells = R_NilValue;
-  PROTECT_INDEX index;
-  PROTECT_WITH_INDEX(cells, &index);
-  for (R_xlen_t i = 0; i < n; i++)
-    REPROTECT(cells = Rf_cons(R_NilValue, cells), index);
-  SEXP env = rws_r.new_environment(R_NilValue, cells, parent);
+  /* An unwrap method can see the environment through a back reference.
+     Root each cell independently of links the method might remove. */
+  SEXP cells = PROTECT(Rf_allocVector(VECSXP, n));
+  SEXP head = R_NilValue;
+  for (R_xlen_t i = n; i-- > 0;) {
+    head = Rf_cons(R_NilValue, head);
+    SET_VECTOR_ELT(cells, i, head);
+  }
+  SEXP env = rws_r.new_environment(R_NilValue, head, parent);
   keep(r, env);
-  UNPROTECT(1);
   begin(r, env, tag | RWS_FLAG_SHARED);
 
-  for (SEXP cell = cells; cell != R_NilValue; cell = CDR(cell)) {
+  for (R_xlen_t i = 0; i < n; i++) {
+    SEXP cell = VECTOR_ELT(cells, i);
     uint8_t flags = rws_get_u8(r);
     int levels = flags & RWS_FRAME_NOTE_MASK;
     if (flags & RWS_FRAME_S4)
@@ -1602,6 +1605,16 @@ static SEXP read_frame_cells(rws_reader* r, SEXP parent, uint8_t tag)
     if (flags & RWS_FRAME_ATTR)
       read_attributes(r, cell, (flags & RWS_FRAME_S4) != 0, false);
   }
+
+  SEXP next = rws_r.frame(env);
+  for (R_xlen_t i = 0; i < n; i++) {
+    if (next != VECTOR_ELT(cells, i))
+      Rf_error("rws: frame changed while reading");
+    next = CDR(next);
+  }
+  if (next != R_NilValue)
+    Rf_error("rws: frame changed while reading");
+  UNPROTECT(1);
   return env;
 }
 

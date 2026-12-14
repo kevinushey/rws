@@ -284,3 +284,21 @@ test_that("a hidden binding cannot take the place of the visible one during a sa
   expect_error(rws_write(e, file), "binding changed")
   expect_identical(rws_read(file), "previous")
 })
+
+test_that("a later callback cannot release a hidden value before the writer commits", {
+  e <- attached_copy(list(x = rep(as.raw(42), 32768L), x = 1))
+  wrap <- function(x) {
+    rm(x, envir = e)
+    rm(x, envir = e)
+    gc()
+    unclass(x)
+  }
+  rws_register_wrapper("rws_drop_both", wrap, identity)
+  on.exit(rws_unregister_wrapper("rws_drop_both"))
+  trigger <- structure(1, class = "rws_drop_both")
+  out <- rws_unserialize(rws_serialize(list(e, trigger), compress = "none"))
+  expect_false(exists("x", envir = e, inherits = FALSE))
+  expect_identical(out[[1L]]$x, 1)
+  rm(x, envir = out[[1L]])
+  expect_identical(out[[1L]]$x, rep(as.raw(42), 32768L))
+})

@@ -1166,6 +1166,15 @@ static void write_bindings(rws_writer* w, SEXP env, SEXP names, bool reverse)
 
     share_promise(sym, source, &binding);
 
+    /* As for plain frames, keeping a binding cell does not keep its
+       contents alive if a later callback removes that binding. */
+    if (count != 0) {
+      if (binding.value != R_NilValue)
+        rws_writer_keep(w, binding.value);
+      if (binding.code != R_NilValue)
+        rws_writer_keep(w, binding.code);
+    }
+
     /* Writing a binding can force its promise. Its evaluation environment
        can then be collected, including data already borrowed from it. */
     if ((binding.type == RWS_BINDING_DELAYED || binding.type == RWS_BINDING_FORCED) &&

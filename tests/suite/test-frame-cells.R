@@ -193,3 +193,16 @@ test_that("data borrowed from an earlier frame cell stays alive until commit", {
   expect_identical(out$a, rep(as.raw(42), 32768L))
   expect_identical(out$b, 1)
 })
+
+test_that("removing the cell being read cannot leave a dangling frame reference", {
+  e <- evalq(environment(), structure(pairlist(x = 1), note = "frame"), baseenv())
+  e$x <- structure(list(e), class = "rws_remove_current")
+  unwrap <- function(frame) {
+    rm(x, envir = frame)
+    gc()
+    1
+  }
+  rws_register_wrapper("rws_remove_current", function(x) x[[1L]], unwrap)
+  on.exit(rws_unregister_wrapper("rws_remove_current"))
+  expect_error(roundtrip(e), "frame changed while reading")
+})
