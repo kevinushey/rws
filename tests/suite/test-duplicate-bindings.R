@@ -178,7 +178,7 @@ test_that("the header announces nested frames before a workspace load", {
 
     # Simulate a reader that doesn't know the new bit.
     saved[11L] <- saved[11L] & as.raw(0x7f)
-    saved[12L] <- as.raw(1)
+    saved[13L] <- as.raw(0x80)
     writeBin(saved, file)
     into <- list2env(list(a = 0))
     expect_error(rws_load(file, into), "format version")
