@@ -104,3 +104,43 @@ test_that("the smallest signed digit needs no exceptions at any scale", {
     expect_true(identical(writeBin(x, raw()), writeBin(rws_unserialize(bytes), raw())))
   })
 })
+
+test_that("scale sampling and exception limits are inclusive", {
+  skip_if_not(packs_decimals(), "a build with binary64 arithmetic")
+  compression_test({
+    set.seed(204)
+    x <- signif(rlnorm(32768L, 0, 4), 3)
+    # A sample takes the first value of every 1,024. Miss three of
+    # them and 1,021 unsampled values, then exceed each limit alone.
+    at <- c(1L, 1025L, 2049L, 2:1022)
+    y <- replace(x, at, runif(1024L))
+    Sys.setenv(RWS_SCALES = 1)
+    bytes <- rws_serialize(y, "compact")
+    blocks <- written_blocks(bytes)
+    expect_identical(blocks$method[2], 0x42L)
+    expect_identical(bytes[blocks$payload[2] + 5:6], as.raw(c(0, 4)))
+    expect_true(identical(writeBin(y, raw()), writeBin(rws_unserialize(bytes), raw())))
+
+    for (value in list(replace(y, 1023, pi), replace(y, c(1022, 3073), c(x[1022], pi)))) {
+      Sys.setenv(RWS_SCALES = 0)
+      before <- rws_serialize(value, "compact")
+      Sys.setenv(RWS_SCALES = 1)
+      expect_true(identical(rws_serialize(value, "compact"), before))
+    }
+  })
+})
+
+test_that("digit offsets span the full unsigned 32-bit range", {
+  skip_if_not(packs_decimals(), "a build with binary64 arithmetic")
+  compression_test({
+    set.seed(204)
+    x <- 10^sample(-22:22, 32768L, TRUE)
+    x[1:2] <- c(-2^31, 2^31 - 1)
+    Sys.setenv(RWS_SCALES = 1)
+    bytes <- rws_serialize(x, TRUE)
+    blocks <- written_blocks(bytes)
+    expect_identical(blocks$method[2], 0x42L)
+    expect_identical(bytes[blocks$payload[2] + 4], as.raw(32))
+    expect_true(identical(writeBin(x, raw()), writeBin(rws_unserialize(bytes), raw())))
+  })
+})
