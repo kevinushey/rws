@@ -1,0 +1,136 @@
+# Attributes can outlive their original class and shape.
+check_stored_attribute <- function(x, name) {
+  value <- attr(x, name, exact = TRUE)
+  expect_false(is.null(value))
+  if (isS4(x))
+    expect_true(methods::validObject(x))
+
+  # Read the name and value as new items and again as references.
+  for (mode in c("none", "fast", "balanced", "compact")) {
+    pair <- list(x, value)
+    for (items in list(pair, list(as.name(name), value, x))) {
+      out <- rws_unserialize(rws_serialize(items, compress = mode))
+      expect_identical(out, items)
+      expect_serialized_alike(out, items)
+      y <- if (length(out) == 2L) out[[1L]] else out[[3L]]
+      expect_true(same_object(attr(y, name, exact = TRUE), out[[2L]]))
+      if (isS4(y))
+        expect_true(methods::validObject(y))
+    }
+  }
+}
+
+test_that("dimension slots keep their original representation after checking the extents", {
+  check <- function(value, n) {
+    cls <- paste0("RwsStoredDim_", typeof(value))
+    make <- methods::setClass(
+      cls,
+      contains = "numeric",
+      slots = c(dim = typeof(value)),
+      where = environment()
+    )
+    on.exit(methods::removeClass(cls, where = environment()))
+
+    x <- make()
+    x[seq_len(n)] <- seq_len(n)
+    x@dim <- value
+    check_stored_attribute(x, "dim")
+    if (is.complex(value)) {
+      x@dim <- 2 + 1i
+      expect_error(suppressWarnings(roundtrip(x)), "dimension")
+    }
+  }
+
+  check("2", 2L)
+  check(TRUE, 1L)
+  check(as.raw(2), 2L)
+  check(2 + 0i, 2L)
+  check(list(2L), 2L)
+})
+
+test_that("a declared dimnames slot can be metadata on a vector without dimensions", {
+  labels <- methods::setClass(
+    "RwsStoredLabels",
+    contains = "numeric",
+    slots = c(dimnames = "list"),
+    where = environment()
+  )
+  on.exit(methods::removeClass("RwsStoredLabels", where = environment()))
+  check_stored_attribute(labels(), "dimnames")
+  check_stored_attribute(labels(dimnames = list("id")), "dimnames")
+
+  text <- methods::setClass(
+    "RwsStoredText",
+    contains = "numeric",
+    slots = c(dimnames = "character"),
+    where = environment()
+  )
+  on.exit(methods::removeClass("RwsStoredText", where = environment()), add = TRUE)
+  check_stored_attribute(text(dimnames = "id"), "dimnames")
+})
+
+test_that("checking a matrix does not pad its declared dimnames slot", {
+  axes <- methods::setClass(
+    "RwsStoredAxes",
+    contains = "matrix",
+    slots = c(dimnames = "list"),
+    where = environment()
+  )
+  on.exit(methods::removeClass("RwsStoredAxes", where = environment()))
+  x <- axes(matrix(1:4, 2, dimnames = list(c("a", "b"), NULL)))
+  x@dimnames <- list(c("a", "b"))
+  check_stored_attribute(x, "dimnames")
+  x@dimnames <- list("a")
+  expect_error(roundtrip(x), "dimnames")
+})
+
+test_that("slot values survive asS3 and a round trip", {
+  check <- function(name, value) {
+    cls <- paste0("RwsStored_", name, "_", typeof(value))
+    make <- methods::setClass(
+      cls,
+      contains = "numeric",
+      slots = setNames(class(value), name),
+      where = environment()
+    )
+    on.exit(methods::removeClass(cls, where = environment()))
+
+    if (name == "names") {
+      x <- make(c(4, 5), names = value)
+    } else {
+      x <- do.call(make, setNames(list(value), name))
+      x[1:2] <- c(4, 5)
+    }
+    expect_true(methods::validObject(x))
+    check_stored_attribute(asS3(x), name)
+  }
+
+  check("names", 1:2)
+  check("comment", character())
+  check("comment", 7L)
+  check("row.names", 1.5)
+  check("tsp", "sample")
+})
+
+test_that("a slot marker only applies to metadata with a nonstandard type", {
+  # Mark the symbol naming an ordinary attribute.
+  mark <- function(x, name) {
+    bytes <- rws_serialize(x, compress = "none")
+    at <- grepRaw(name, bytes, fixed = TRUE) - 2L
+    expect_identical(bytes[[at]], as.raw(0x89))
+    bytes[[at]] <- as.raw(0xc9)
+    bytes
+  }
+  expect_error(rws_unserialize(mark(matrix(1, 1, 1), "dim")), "slot marker")
+  expect_error(rws_unserialize(mark(ts(c(1, 2)), "tsp")), "slot marker")
+  expect_error(rws_unserialize(mark(structure(1, comment = "x"), "comment")), "slot marker")
+})
+
+test_that("a time span can outlive the last observation", {
+  x <- ts(list(1))
+  x[[1L]] <- NULL
+  check_stored_attribute(x, "tsp")
+
+  y <- ts(matrix(1:3, nrow = 1L))
+  check_stored_attribute(drop(y[, FALSE, drop = FALSE]), "tsp")
+})

@@ -170,6 +170,8 @@ struct R_inpstream_st {
   X(void, MARK_NOT_MUTABLE, (SEXP))                                               \
   X(SEXP, Rf_getAttrib, (SEXP, SEXP))                                             \
   X(SEXP, Rf_setAttrib, (SEXP, SEXP, SEXP))                                       \
+  X(SEXP, Rf_coerceVector, (SEXP, SEXPTYPE))                                      \
+  X(Rboolean, Rf_inherits, (SEXP, const char*))                                   \
   X(SEXP, Rf_shallow_duplicate, (SEXP))                                           \
   X(Rboolean, R_compute_identical, (SEXP, SEXP, int))                             \
   X(const char*, Rf_type2char, (SEXPTYPE))                                        \
@@ -350,6 +352,8 @@ struct R_inpstream_st {
 # define MARK_NOT_MUTABLE rws_r.r_MARK_NOT_MUTABLE
 # define Rf_getAttrib rws_r.r_Rf_getAttrib
 # define Rf_setAttrib rws_r.r_Rf_setAttrib
+# define Rf_coerceVector rws_r.r_Rf_coerceVector
+# define Rf_inherits rws_r.r_Rf_inherits
 # define Rf_shallow_duplicate rws_r.r_Rf_shallow_duplicate
 # define R_compute_identical rws_r.r_R_compute_identical
 # define Rf_type2char rws_r.r_Rf_type2char
