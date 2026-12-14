@@ -67,6 +67,14 @@ test_that("a declared dimnames slot can be metadata on a vector without dimensio
   bytes[[at]] <- as.raw(0x89)
   expect_error(rws_unserialize(bytes), "dimnames without dimensions")
 
+  # Marked metadata counts as an entry too.
+  plain <- asS3(x)
+  attr(plain, "DIMNAMES") <- list("other")
+  bytes <- rws_serialize(plain, compress = "none")
+  at <- grepRaw("DIMNAMES", bytes, fixed = TRUE)
+  bytes[at + 0:7] <- charToRaw("dimnames")
+  expect_error(rws_unserialize(bytes), "duplicate dimnames")
+
   text <- methods::setClass(
     "RwsStoredText",
     contains = "numeric",

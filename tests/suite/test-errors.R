@@ -199,6 +199,20 @@ test_that("attributes that do not fit the elements of a vector are rejected", {
     expect_error(rws_unserialize(bytes), "dimnames")
   }
 
+  # A second set of labels must not replace the first before checking it.
+  x <- matrix(1:4, 2L, dimnames = list(c("a", "b"), NULL))
+  attr(x, "DIMNAMES") <- list(NULL, c("c", "d"))
+  bytes <- patched(x, charToRaw("DIMNAMES"), charToRaw("dimnames"))
+  expect_error(rws_unserialize(bytes), "duplicate dimnames")
+  # The first axis now has the wrong number of labels but the second
+  # list still fits. Both dimensions multiply out to four.
+  x <- matrix(1:4, 2L, dimnames = list(c("a", "b"), NULL))
+  attr(x, "DIMNAMES") <- list(NULL, NULL)
+  bytes <- patched(x, int_bytes(c(2, 2)), int_bytes(c(1, 4)))
+  at <- grepRaw("DIMNAMES", bytes, fixed = TRUE)
+  bytes[at + 0:7] <- charToRaw("dimnames")
+  expect_error(rws_unserialize(bytes), "duplicate dimnames")
+
   # A pairlist whose shape is checked after linking the shared tail.
   cells <- pairlist(NULL, NULL)
   dim(cells) <- c(2L, 1L)

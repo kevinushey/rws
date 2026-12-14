@@ -436,11 +436,6 @@ static void set_attribute(SEXP x, SEXP name, SEXP value)
 static void check_labels(SEXP x)
 {
   SEXP labels = Rf_getAttrib(x, R_DimNamesSymbol);
-  if (Rf_getAttrib(x, R_DimSymbol) == R_NilValue) {
-    if (!Rf_isS4(x))
-      rws_corrupt("dimnames without dimensions");
-    return;
-  }
   if (TYPEOF(labels) == VECSXP && XLENGTH(labels) == 0)
     return;
 
@@ -501,6 +496,16 @@ static void read_attributes(rws_reader* r, SEXP x)
 
     SEXP value = PROTECT(read_item(r));
 
+    /* Count entries on the wire, not the placeholder used for a swap.
+       Only the first list of labels can be kept for the final check. */
+    if (name == R_DimNamesSymbol && rws_vector_type(TYPEOF(x))) {
+      if (saw_labels)
+        rws_corrupt("duplicate dimnames");
+      saw_labels = true;
+      if (!saw_dim && !Rf_isS4(x) && !(tag & RWS_SLOT_VALUE))
+        rws_corrupt("dimnames without dimensions");
+    }
+
     if (tag & RWS_SLOT_VALUE) {
       if ((tag & RWS_DIM_SWAPPED) || value == R_NilValue || !rws_vector_type(TYPEOF(x)) ||
           Rf_isS4(x) || !rws_slot_value(x, name, value))
@@ -515,7 +520,7 @@ static void read_attributes(rws_reader* r, SEXP x)
         rws_corrupt("duplicate dimensions");
       /* Even for swapped attributes, the dimensions are first on the wire.
          Setting them now would erase any labels already present. */
-      if (Rf_getAttrib(x, R_DimNamesSymbol) != R_NilValue)
+      if (saw_labels)
         rws_corrupt("dimensions after dimnames");
       saw_dim = true;
 
@@ -546,12 +551,10 @@ static void read_attributes(rws_reader* r, SEXP x)
         release(r, 1);
         pending_dim = NULL;
       }
-      if (name == R_DimNamesSymbol && rws_vector_type(TYPEOF(x)) && value != R_NilValue) {
+      if (name == R_DimNamesSymbol && saw_labels && value != R_NilValue)
         R_do_slot_assign(x, name, value);
-        saw_labels = true;
-      } else {
+      else
         set_attribute(x, name, value);
-      }
     }
     UNPROTECT(1);
   }
@@ -563,7 +566,7 @@ static void read_attributes(rws_reader* r, SEXP x)
     rws_corrupt("slot marker on a classed object");
   if (check_tsp)
     check_time_span(x, Rf_getAttrib(x, R_TspSymbol));
-  if (saw_labels)
+  if (saw_labels && saw_dim)
     check_labels(x);
   if (dim_slot != NULL) {
     R_do_slot_assign(x, R_DimSymbol, dim_slot);
