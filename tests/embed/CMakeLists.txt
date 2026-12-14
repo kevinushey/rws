@@ -27,8 +27,15 @@ endif()
 # Windows has no build RPATH. Follow the link dependencies through
 # interface targets too, where CMake can list the DLLs for us.
 set(_rws_test_dlls "")
+set(_rws_zstd_bin "")
 if(WIN32 AND RWS_USE_SYSTEM_ZSTD)
-  if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.21)
+  if(TARGET PkgConfig::RWS_ZSTD)
+    # pkg-config names the import library but has no DLL target.
+    pkg_get_variable(_rws_zstd_bin libzstd bindir)
+    if(NOT _rws_zstd_bin AND RWS_ZSTD_PREFIX)
+      set(_rws_zstd_bin "${RWS_ZSTD_PREFIX}/bin")
+    endif()
+  elseif(CMAKE_VERSION VERSION_GREATER_EQUAL 3.21)
     # Zstandard is a private dependency of whichever image links it.
     if(_rws_type STREQUAL "SHARED_LIBRARY")
       set(_rws_test_dlls "$<TARGET_RUNTIME_DLLS:rws>")
@@ -76,6 +83,7 @@ foreach(_rws_test_home IN LISTS _rws_test_homes)
       "-DPROGRAM=$<TARGET_FILE:rws-embed>"
       ${_rws_test_library}
       "-DRUNTIME_DLLS=${_rws_test_dlls}"
+      "-DZSTD_BIN=${_rws_zstd_bin}"
       "-DR_HOME=${_rws_test_home}"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/run-embed.cmake"
   )
