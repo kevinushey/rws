@@ -43,7 +43,9 @@ rws_save("workspace.rws")
 ```
 
 Only read files and raw vectors you trust. Restoring an object can load
-a package and run its reconstruction method.
+a package and run its reconstruction method. As with base R, loading
+preserves stored attributes even when they no longer make sense for the
+object. An operation that uses them may still fail.
 
 `rws_load("workspace.rws")` restores the objects to the global
 environment and can overwrite objects with the same names. To inspect a
