@@ -50,6 +50,18 @@ test_that("dimension slots keep their original representation after checking the
   check(list(2L), 2L, list(2 + 1i))
 })
 
+test_that("each extent must be valid even when the product matches", {
+  check <- function(x, dim) {
+    x <- asS4(x)
+    methods::slot(x, "dim", check = FALSE) <- dim
+    expect_error(roundtrip(x), "dimension")
+  }
+
+  check(1, integer())
+  for (bad in list(-1L, NA_integer_, Inf, NaN, 2^31))
+    check(numeric(), c(0L, bad))
+})
+
 test_that("a zero extent can follow dimensions whose product exceeds the length limit", {
   x <- numeric()
   dim(x) <- c(1000000000L, 1000000000L, 0L)
@@ -70,6 +82,19 @@ test_that("a pairlist retains its integer dimension labels and their sharing", {
   out <- roundtrip(pair)
   expect_identical(out, pair)
   expect_true(same_object(dimnames(out[[1L]]), out[[2L]]))
+})
+
+test_that("a stored names attribute leaves the tags of a pairlist alone", {
+  x <- asS4(pairlist(a = 1, b = 2))
+  methods::slot(x, "names", check = FALSE) <- c("left", "right")
+  x <- asS3(x)
+
+  # names() reads the tags. Only the serialized form shows both.
+  expect_identical(names(x), c("a", "b"))
+  expect_length(grepRaw("left", serialize(x, NULL), fixed = TRUE), 1L)
+  out <- roundtrip(x)
+  expect_identical(names(out), names(x))
+  expect_serialized_alike(out, x)
 })
 
 test_that("checking dimnames respects the rank and the stored list type", {
