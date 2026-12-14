@@ -8,14 +8,14 @@ Compact mode enables all these methods by default. Both modes honor `0`
 to disable individual methods. Fast mode and uncompressed writes ignore
 the switches.
 
-Run `Rscript tools/benchmark.R --diagnostics --equal-payloads results.csv`
+Run `Rscript tools/diagnostics.R --equal-payloads results.csv`
 after installing the package. The optional equality probe counts duplicate
 bytes in ordinary, unclassed top-level atomic elements of lists with at
 most 128 eligible elements. It skips aliases and ALTREP. The result covers
 the selected elements only. NA indicates a skipped or disabled probe.
 
 The CSV includes one clean file write and read per dataset in seconds.
-Use the normal benchmark for repeated timings. A separate instrumented
+Use `tools/benchmark.Rmd` for repeated timings. A separate instrumented
 pass runs the compressed writer in memory and checks its byte total against
 the file size. Ordinary calls leave the counters disabled.
 

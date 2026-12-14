@@ -1,6 +1,7 @@
 /build/
 /docs/
 /compile_commands.json
+/tools/benchmark.html
 /.claude/
 /.worktrees
 *.o
