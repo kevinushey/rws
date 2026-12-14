@@ -1022,6 +1022,31 @@ static encoding encode_block(
   return best;
 }
 
+/* Compact mode always packs a block with a plan. Collect its codes
+   before the later trials reuse them. A separate frame keeps this
+   candidate available until all other encodings have competed. */
+static encoding try_entropy(rws_writer* w, size_t n, unsigned width, const rws_packing* plan)
+{
+  encoding frame = { w->entropy, 0, RWS_CODEC_ENTROPY, width == 4 ? RWS_FILTER_PACK4 : RWS_FILTER_PACK8 };
+  if (plan && plan->bits > 0 && plan->bits <= 8 && n >= RWS_FILTER_MIN_SIZE) {
+    size_t count = n / width;
+    frame.size = rws_encode_entropy(w->codes, count, plan->bits, w->entropy, rws_packed_size(count, plan->bits));
+  }
+  return frame;
+}
+
+/* Entropy decoding is sequential. Require a saving of at least three
+   percent over the best other encoding, including both headers. */
+static size_t consider_entropy(encoding* best, const encoding* frame, size_t n,
+                               const rws_packing* plan, uint8_t* header, size_t length)
+{
+  if (frame->size && block_size(n, frame, plan) * 100 <= (length + best->size) * 97) {
+    *best = *frame;
+    return encode_block_header(header, n, best, plan);
+  }
+  return length;
+}
+
 static void account_block(rws_writer* w, const uint8_t* data, const encoding* best, size_t size)
 {
   rws_diagnostics* stats = w->stats;
@@ -1111,6 +1136,7 @@ static bool write_smaller_blocks(rws_writer* w, const uint8_t* data, size_t n,
   if (w->stats != NULL)
     original_stats = *w->stats;
   size_t used = 0;
+  uint32_t versions = 0;
   for (size_t offset = 0; offset < n; offset += step) {
     const uint8_t* from = data + offset;
     size_t size = n - offset < step ? n - offset : step;
@@ -1131,6 +1157,10 @@ static bool write_smaller_blocks(rws_writer* w, const uint8_t* data, size_t n,
     }
     uint8_t prefix[BLOCK_HEADER_MAX];
     size_t bytes = encode_block_header(prefix, size, &child, plan);
+    if (w->entropy) {
+      encoding frame = try_entropy(w, size, width, plan);
+      bytes = consider_entropy(&child, &frame, size, plan, prefix, bytes);
+    }
     if (used + bytes + child.size >= limit) {
       if (w->stats != NULL)
         *w->stats = original_stats;
@@ -1150,6 +1180,8 @@ static bool write_smaller_blocks(rws_writer* w, const uint8_t* data, size_t n,
           w->stats->values[RWS_STAT_pack_lost]++;
       }
     }
+    if (child.codec == RWS_CODEC_ENTROPY)
+      versions |= RWS_VERSION_ENTROPY;
     memcpy(children + used, prefix, bytes);
     if (stable && child.data == from && writer_borrows(w, size)) {
       rws_borrowed span = { used + bytes, from, size };
@@ -1165,6 +1197,7 @@ static bool write_smaller_blocks(rws_writer* w, const uint8_t* data, size_t n,
     borrow(w, w->output_size, spans[i].data, spans[i].n);
     start = spans[i].offset + spans[i].n;
   }
+  w->versions |= versions;
   writer_write(w, children + start, used - start);
   return true;
 }
@@ -1322,6 +1355,10 @@ static void write_block(
     trial->age = 0;
   }
 
+  encoding entropy = { 0 };
+  if (w->entropy)
+    entropy = try_entropy(w, n, width, plan);
+
   /* A little padding can give Zstandard whole bytes to match. Try only
      if compressing already beats straight packing on this block. */
   if (w->try_aligned && width == 8 && plan && n >= RWS_FILTER_MIN_SIZE &&
@@ -1459,6 +1496,11 @@ static void write_block(
     }
   }
 
+  /* The entropy trial used the original packing, before byte alignment
+     or a search for outliers could change it. */
+  if (w->entropy)
+    length = consider_entropy(&best, &entropy, n, &packing, header, length);
+
   /* Compare against the final whole-block winner, including outliers and
      any enabled filters. Only the layout we emit contributes version bits. */
   size_t step = w->compression == RWS_FAST ? 0 : subdivision(w, data, n, width, plan);
@@ -1473,6 +1515,8 @@ static void write_block(
   uint32_t version = block_version(best.filter);
   if (version == RWS_VERSION_COLUMNS && best.data[0] >= RWS_DERIVED_FIRST)
     version = RWS_VERSION_DERIVED;
+  if (best.codec == RWS_CODEC_ENTROPY)
+    version |= RWS_VERSION_ENTROPY;
   w->versions |= version;
   if (w->stats != NULL) {
     account_block(w, data, &best, length + best.size);
@@ -1556,12 +1600,17 @@ void rws_writer_start_blocks(rws_writer* w)
   w->text_zstd = try_method(w, "RWS_TEXT_ZSTD");
   w->payloads.enabled = try_method(w, "RWS_DEDUP_PAYLOADS");
   /* see write_block() for what goes where */
-  w->work = malloc(RWS_BLOCK_SIZE + 3 * BLOCK_HEADER_MAX + 2 * rws_zstd_bound(RWS_BLOCK_SIZE));
+  size_t work = RWS_BLOCK_SIZE + 3 * BLOCK_HEADER_MAX + 2 * rws_zstd_bound(RWS_BLOCK_SIZE);
+  /* At most one byte per code, and at most one code per four bytes. */
+  bool entropy = w->compression == RWS_COMPACT && try_method(w, "RWS_ENTROPY");
+  w->work = malloc(work + (entropy ? BLOCK_HEADER_MAX + RWS_BLOCK_SIZE / 4 : 0));
   w->codes = malloc(RWS_BLOCK_SIZE);
   w->wholes = malloc(RWS_BLOCK_SIZE);
   w->encoder = rws_zstd_encoder_create();
   if (w->work == NULL || w->codes == NULL || w->wholes == NULL || w->encoder == NULL)
     Rf_error("rws: cannot allocate memory");
+
+  w->entropy = entropy ? w->work + work + BLOCK_HEADER_MAX : NULL;
 
   if (w->stats != NULL)
     w->stats->values[RWS_STAT_metadata] += w->size;
@@ -2010,6 +2059,11 @@ static void read_block_header(rws_reader* r, block* b)
     b->filtered_size = rws_packed_size(b->size / filter_width(b->filter), b->packing.bits);
   }
 
+  if (b->codec == RWS_CODEC_ENTROPY &&
+      (!(r->block_versions & RWS_VERSION_ENTROPY) || !is_pack_filter(b->filter) ||
+       b->packing.bits == 0 || b->packing.bits > 8))
+    rws_corrupt("invalid entropy block");
+
   if (b->filter == RWS_FILTER_XOR64 && b->codec != RWS_CODEC_ZSTD)
     rws_corrupt("invalid xor64 block");
 
@@ -2027,6 +2081,7 @@ static void read_block_header(rws_reader* r, block* b)
     if (b->filter == RWS_FILTER_SHUFFLE4 || b->filter == RWS_FILTER_SHUFFLE8)
       rws_corrupt("invalid block");
     break;
+  case RWS_CODEC_ENTROPY:
   case RWS_CODEC_ZSTD: {
     uint64_t stored_size = raw_varint(r);
     if (stored_size == 0 || stored_size >= b->filtered_size)
@@ -2054,6 +2109,11 @@ static void read_block_data(rws_reader* r, const block* b, uint8_t* dest)
     /* a stored size is smaller than RWS_BLOCK_SIZE, so the buffer can hold it */
     if (!raw_fill(r, b->stored_size))
       rws_corrupt("unexpected end of input");
+    if (b->codec == RWS_CODEC_ENTROPY) {
+      rws_decode_entropy(r->raw_cur, b->stored_size, b->size, filter_width(b->filter), &b->packing, r->codes, dest);
+      r->raw_cur += b->stored_size;
+      return;
+    }
     if (!rws_zstd_decompress(r->decoder, r->raw_cur, b->stored_size, target, b->filtered_size))
       rws_corrupt("invalid compressed block");
 

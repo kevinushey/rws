@@ -1547,6 +1547,138 @@ void rws_unpack(
     doubles_from_codes(codes, count, packing, dest);
 }
 
+/*
+ * Byte-oriented range asymmetric numeral systems (rANS), for skewed
+ * distributions of at most 256 codes. The table splits 4096 slots among
+ * the codes, in order. A code with frequency f and first slot b replaces
+ * the state x by (x / f) * 4096 + b + x % f. The low 12 bits now identify
+ * the code and the remainder, so the reader can reverse that step.
+ *
+ * Four states, one for each index modulo four, let the reader work on
+ * independent codes. Each stays in [2^23, 2^31) between steps. The writer
+ * runs backwards and emits low bytes before a step would exceed that
+ * interval. The reader takes those bytes back after reversing the step.
+ */
+#define ENTROPY_BITS 12
+#define ENTROPY_SLOTS (1u << ENTROPY_BITS)
+#define ENTROPY_MIN (1u << 23)
+#define ENTROPY_STATES 4
+
+size_t rws_encode_entropy(const uint32_t* codes, size_t count, unsigned bits,
+                          uint8_t* dest, size_t capacity)
+{
+  unsigned symbols = 1u << bits;
+  size_t table = symbols * sizeof(uint16_t);
+  uint32_t state[ENTROPY_STATES];
+  size_t header = table + sizeof(state);
+  if (capacity <= header)
+    return 0;
+
+  /* Give each observed code one slot, then divide the rest according
+     to cumulative counts. Their last endpoint is exactly ENTROPY_SLOTS. */
+  unsigned counts[256] = { 0 };
+  for (size_t i = 0; i < count; i++)
+    counts[codes[i]]++;
+  unsigned spare = ENTROPY_SLOTS;
+  for (unsigned i = 0; i < symbols; i++)
+    spare -= counts[i] != 0;
+
+  uint16_t frequency[256], base[256];
+  unsigned seen = 0, used = 0, end = 0, peak = 0;
+  for (unsigned i = 0; i < symbols; i++) {
+    base[i] = (uint16_t) end;
+    seen += counts[i];
+    used += counts[i] != 0;
+    end = used + seen * spare / count;
+    frequency[i] = (uint16_t) (end - base[i]);
+    if (frequency[i] > peak)
+      peak = frequency[i];
+  }
+
+  /* Near uniform, even the most frequent code would save at most
+     log2(65/64) bits, short of the three percent required. */
+  if (peak * symbols * 64 <= ENTROPY_SLOTS * 65)
+    return 0;
+
+  for (unsigned i = 0; i < ENTROPY_STATES; i++)
+    state[i] = ENTROPY_MIN;
+  uint8_t* p = dest + capacity;
+  for (size_t i = count; i-- > 0; ) {
+    unsigned code = codes[i];
+    unsigned f = frequency[code];
+    uint32_t x = state[i % ENTROPY_STATES];
+    while (x >= ((ENTROPY_MIN >> ENTROPY_BITS) << 8) * f) {
+      if (p == dest + header)
+        return 0;
+      *--p = (uint8_t) x;
+      x >>= 8;
+    }
+    state[i % ENTROPY_STATES] = (x / f << ENTROPY_BITS) + base[code] + x % f;
+  }
+
+  size_t bytes = (size_t) (dest + capacity - p);
+  memcpy(dest, frequency, table);
+  memcpy(dest + table, state, sizeof(state));
+  memmove(dest + header, p, bytes);
+  return header + bytes;
+}
+
+void rws_decode_entropy(const uint8_t* source, size_t bytes, size_t n, unsigned width,
+                        const rws_packing* packing, uint32_t* codes, uint8_t* dest)
+{
+  unsigned symbols = 1u << packing->bits;
+  size_t table = symbols * sizeof(uint16_t);
+  uint32_t state[ENTROPY_STATES];
+  if (bytes < table + sizeof(state))
+    rws_corrupt("invalid entropy header");
+
+  uint16_t frequency[256], base[256];
+  uint8_t lookup[ENTROPY_SLOTS];
+  memcpy(frequency, source, table);
+  unsigned total = 0;
+  for (unsigned i = 0; i < symbols; i++) {
+    if (frequency[i] > ENTROPY_SLOTS - total)
+      rws_corrupt("invalid entropy table");
+    base[i] = (uint16_t) total;
+    memset(lookup + total, i, frequency[i]);
+    total += frequency[i];
+  }
+  if (total != ENTROPY_SLOTS)
+    rws_corrupt("invalid entropy table");
+
+  memcpy(state, source + table, sizeof(state));
+  for (unsigned i = 0; i < ENTROPY_STATES; i++)
+    if (state[i] < ENTROPY_MIN || state[i] >= (ENTROPY_MIN << 8))
+      rws_corrupt("invalid entropy state");
+
+  const uint8_t* p = source + table + sizeof(state);
+  const uint8_t* end = source + bytes;
+  size_t count = n / width;
+  for (size_t i = 0; i < count; i++) {
+    uint32_t x = state[i % ENTROPY_STATES];
+    unsigned slot = x & (ENTROPY_SLOTS - 1);
+    unsigned code = lookup[slot];
+    codes[i] = code;
+    x = frequency[code] * (x >> ENTROPY_BITS) + slot - base[code];
+    while (x < ENTROPY_MIN) {
+      if (p == end)
+        rws_corrupt("invalid entropy stream");
+      x = (x << 8) | *p++;
+    }
+    state[i % ENTROPY_STATES] = x;
+  }
+  for (unsigned i = 0; i < ENTROPY_STATES; i++)
+    if (state[i] != ENTROPY_MIN)
+      rws_corrupt("invalid entropy state");
+  if (p != end)
+    rws_corrupt("invalid entropy stream");
+
+  if (width == 4)
+    integers_from_codes(codes, count, packing, dest);
+  else
+    doubles_from_codes(codes, count, packing, dest);
+}
+
 /* A 16-bit count, distinct original patterns in first-use order, then
    fixed-width indices. The count determines the width. */
 #define PALETTE_LIMIT 2048

@@ -109,6 +109,16 @@ data no smaller. Only text and code shrank further, by 12% to 20%
 at level 6. For eligible text and metadata blocks, `"compact"`
 also tries level 6 and keeps it only when smaller.
 
+## Skewed values
+
+When most values come from just a few categories, `"compact"` can
+spend less than one bit per value on average. For example, a logical
+vector may contain only one `TRUE` in a hundred entries. For packed
+codes from one to eight bits wide, the writer compares a separate
+entropy coder with the other encodings. Decoding can take longer, so
+the new encoding must save at least 3% of the block including headers.
+Readers that predate this encoding reject files that use it.
+
 ## Sharing compressed files
 
 The file format can change between versions of rws. A reader rejects

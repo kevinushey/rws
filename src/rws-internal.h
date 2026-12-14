@@ -56,7 +56,10 @@
  * A compressed block includes its stored size, smaller than the input
  * to the codec. The data of RWS_CODEC_ZSTD is one
  * Zstandard frame or several, one after another, which together decode to
- * what the codec was given. A block decodes to at most
+ * what the codec was given. RWS_CODEC_ENTROPY instead writes the codes
+ * of a packing with one to eight bits directly, using the frequency
+ * table and rANS states described in rws-filter.c.
+ * A block decodes to at most
  * RWS_BLOCK_SIZE bytes. The payload of a vector starts a block of its own
  * unless it is small, so a reader can decode most of it straight into the
  * vector.
@@ -152,8 +155,11 @@
 /* The longest name of an encoding that is written or read. */
 #define RWS_ENCODING_MAX 63
 
+#define RWS_VERSION_ENTROPY (1u << 20)
+
 #define RWS_CODEC_STORED 0
 #define RWS_CODEC_ZSTD 1
+#define RWS_CODEC_ENTROPY 4
 #define RWS_CODEC_MASK 0x0f
 
 #define RWS_FILTER_NONE 0
@@ -610,6 +616,12 @@ void rws_unpack(
   uint8_t* restrict dest
 );
 
+/* For a packing with one to eight bits per code. */
+size_t rws_encode_entropy(const uint32_t* codes, size_t count, unsigned bits,
+                          uint8_t* dest, size_t capacity);
+void rws_decode_entropy(const uint8_t* source, size_t bytes, size_t n, unsigned width,
+                        const rws_packing* packing, uint32_t* codes, uint8_t* dest);
+
 /* A method takes one value. A call or a symbol is data too. */
 static inline SEXP rws_call_method(SEXP method, SEXP value)
 {
@@ -714,6 +726,7 @@ typedef struct rws_writer {
   size_t unpolled;  /* bytes in blocks since the last look for an interrupt */
   uint8_t* work;    /* a block being filtered and compressed */
   uint32_t versions; /* format extensions used by this stream */
+  uint8_t* entropy; /* extra frame in work for compact mode, or NULL */
   bool try_palette;
   bool try_xor64;
   rws_search try_delta;
