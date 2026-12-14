@@ -3,11 +3,19 @@ project(rws-parent LANGUAGES C)
 enable_testing()
 
 # Supply Zstandard ourselves. The embedding test links only to rws::rws.
-add_library(zstd::libzstd SHARED IMPORTED)
+if(ZSTD_STATIC)
+  set(provider zstd::libzstd_static)
+  set(library "${CMAKE_STATIC_LIBRARY_PREFIX}zstd${CMAKE_STATIC_LIBRARY_SUFFIX}")
+  add_library(${provider} STATIC IMPORTED)
+else()
+  set(provider zstd::libzstd)
+  set(library "${CMAKE_SHARED_LIBRARY_PREFIX}zstd${CMAKE_SHARED_LIBRARY_SUFFIX}")
+  add_library(${provider} SHARED IMPORTED)
+endif()
 set_target_properties(
-  zstd::libzstd
+  ${provider}
   PROPERTIES
-    IMPORTED_LOCATION "${ZSTD_PREFIX}/lib/${CMAKE_SHARED_LIBRARY_PREFIX}zstd${CMAKE_SHARED_LIBRARY_SUFFIX}"
+    IMPORTED_LOCATION "${ZSTD_PREFIX}/lib/${library}"
     INTERFACE_INCLUDE_DIRECTORIES "${ZSTD_PREFIX}/include"
 )
 set(CMAKE_DISABLE_FIND_PACKAGE_zstd TRUE)
