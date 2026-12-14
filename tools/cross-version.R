@@ -638,7 +638,8 @@ collect_results <- function(rs, files, results) {
   columns <- c("reader", "writer", "name", "how", "problem")
 
   found <- data.frame(matrix(character(), 0L, length(columns)), stringsAsFactors = FALSE)
-  for (file in results[file.exists(results)]) {
+  # A reader can stop before it creates its file or writes the first line.
+  for (file in results[which(file.size(results) > 0)]) {
     rows <- utils::read.delim(file, header = FALSE, quote = "", colClasses = "character", na.strings = character())
     found <- rbind(found, rows)
   }
@@ -768,4 +769,5 @@ main <- function(args) {
     quit(status = 1L)
 }
 
-main(commandArgs(trailingOnly = TRUE))
+if (sys.nframe() == 0L)
+  main(commandArgs(trailingOnly = TRUE))

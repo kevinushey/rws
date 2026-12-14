@@ -143,6 +143,7 @@ jobs:
           MC_CORES: 4
         run: |
           oldest=$(ls -d /opt/R/3.6*/lib/R)
+          "$oldest/bin/Rscript" tools/test-cross-version.R
           "$oldest/bin/Rscript" tools/cross-version.R /opt/R/*/lib/R
 
   # The crate builds the library without R, and its test program is not
