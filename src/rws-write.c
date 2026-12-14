@@ -141,83 +141,40 @@ static bool keep_growable_bit(SEXP x)
     (rws_r.levels(x) & RWS_LEVELS_GROWABLE);
 }
 
-static void write_symbol(rws_writer* w, SEXP x, uint8_t flags)
+static void write_symbol(rws_writer* w, SEXP x)
 {
   uint32_t id;
   if (rws_table_get(&w->table, x, &id)) {
-    rws_put_u8(w, RWS_REF | flags);
+    rws_put_u8(w, RWS_REF);
     rws_put_varint(w, id);
   } else {
-    rws_put_u8(w, RWS_SYMBOL | RWS_FLAG_SHARED | flags);
+    rws_put_u8(w, RWS_SYMBOL | RWS_FLAG_SHARED);
     register_object(w, x);
     write_string(w, PRINTNAME(x));
   }
 }
 
-/* An empty vector can still have rows if a later extent is zero.
-   Use the reader's shape check only when that distinction matters. */
-static bool stored_attribute(SEXP x, SEXP name, SEXP value, bool has_dim)
-{
-  if (rws_attribute_error(x, name, value, has_dim))
-    return true;
-  if (name != R_TspSymbol || !rws_vector_type(TYPEOF(x)) || XLENGTH(x) != 0 || Rf_isS4(x))
-    return false;
-
-  SEXP dim = Rf_getAttrib(x, R_DimSymbol);
-  int rows = dim == R_NilValue ? 0 : rws_check_shape(x, dim, R_NilValue, true);
-  return rws_span_needs_marker(x, rows);
-}
-
 typedef struct attribute_writer {
   rws_writer* w;
-  SEXP x;
-  bool elements;
-  bool has_dim;
-  SEXP dimnames;
   bool class_sets_object;
 } attribute_writer;
 
-/* An S4 constructor can put 'dimnames' before 'dim'. Older readers
-   need to check 'dim' first. Exchange just those two positions and mark
-   the name of 'dim' so a new reader can put them back. */
+/* Preserve the stored order and values even when R would no longer
+   accept them through an attribute setter. */
 static SEXP write_attribute(SEXP name, SEXP value, void* data)
 {
   attribute_writer* state = data;
-  rws_writer* w = state->w;
-
   if (name == R_ClassSymbol)
-    state->class_sets_object = TYPEOF(value) == STRSXP && XLENGTH(value) > 0;
+    state->class_sets_object = rws_class_sets_object(value);
 
-  if (name == R_DimNamesSymbol && !state->has_dim) {
-    SEXP dim = Rf_getAttrib(state->x, R_DimSymbol);
-    if (dim != R_NilValue) {
-      state->dimnames = value;
-      write_symbol(w, R_DimSymbol, RWS_DIM_SWAPPED);
-      write_item(w, dim, false);
-      return NULL;
-    }
-  }
-
-  if (name == R_DimSymbol) {
-    state->has_dim = true;
-    if (state->dimnames != NULL) {
-      name = R_DimNamesSymbol;
-      value = state->dimnames;
-    }
-  }
-
-  uint8_t flags = 0;
-  if (state->elements && stored_attribute(state->x, name, value, state->has_dim) &&
-      !Rf_isS4(state->x))
-    flags = RWS_SLOT_VALUE;
-  write_symbol(w, name, flags);
-  write_item(w, value, false);
+  write_symbol(state->w, name);
+  write_item(state->w, value, false);
   return NULL;
 }
 
-static void write_stored_attributes(rws_writer* w, SEXP x, bool elements)
+static void write_attributes(rws_writer* w, SEXP x)
 {
-  attribute_writer state = { w, x, elements, !elements, NULL, false };
+  attribute_writer state = { w, false };
   rws_map_attributes(x, write_attribute, &state);
 
   /* R can keep the object bit when subassignment drops the class.
@@ -228,11 +185,6 @@ static void write_stored_attributes(rws_writer* w, SEXP x, bool elements)
   if ((Rf_isObject(x) != 0) != state.class_sets_object)
     end |= RWS_NULL_INVERT_OBJECT;
   rws_put_u8(w, end);
-}
-
-static void write_attributes(rws_writer* w, SEXP x)
-{
-  write_stored_attributes(w, x, rws_has_elements(x));
 }
 
 /* ---- vectors ---- */
@@ -801,11 +753,6 @@ static uint8_t cell_shape(SEXP x)
   }
 }
 
-static SEXP length_attribute(SEXP name, SEXP value, void* data)
-{
-  return name == R_DimSymbol || name == R_TspSymbol ? name : NULL;
-}
-
 static bool shared_cell(rws_writer* w, SEXP cell)
 {
   return rws_maybe_shared(cell) || cell == w->root_object;
@@ -824,18 +771,10 @@ static SEXP write_cells(rws_writer* w, SEXP x, uint8_t tag)
 
   R_xlen_t n = 0;
   bool mixed = false;
-  bool full_length = false;
   SEXP tail = x;
   for (; is_cell(tail); tail = CDR(tail)) {
-    if (n > 0 && !full_length) {
-      if (shared_cell(w, tail) || (w->wrappers != NULL && Rf_isObject(tail)))
-        break;
-    }
-    /* R checks dimensions and time spans against the length of the list.
-       Keep that suffix together so even an older reader has all its cells
-       before checking the attributes, including through cycles. */
-    if (!full_length && rws_has_attributes(tail))
-      full_length = rws_map_attributes(tail, length_attribute, NULL) != NULL;
+    if (n > 0 && (shared_cell(w, tail) || (w->wrappers != NULL && Rf_isObject(tail))))
+      break;
     if (n > 0 && TYPEOF(tail) != LISTSXP)
       mixed = true;
     n++;
@@ -1301,7 +1240,7 @@ static void write_frame_cells(rws_writer* w, SEXP frame)
        the shape of a standalone pairlist. */
     if (flags & RWS_FRAME_ATTR) {
       rws_writer_keep(w, cell);
-      write_stored_attributes(w, cell, false);
+      write_attributes(w, cell);
     }
     cell = CDR(cell);
     UNPROTECT(1);
@@ -2130,7 +2069,7 @@ static bool write_item(rws_writer* w, SEXP x, bool force_shared)
       rws_put_u8(w, RWS_MISSING_ARG);
       return false;
     }
-    write_symbol(w, x, 0);
+    write_symbol(w, x);
     return true;
   case ENVSXP:
     if (write_special_env(w, x))

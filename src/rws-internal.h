@@ -232,12 +232,9 @@ enum {
 #define RWS_NULL_GROWABLE 0x20
 #define RWS_NULL_INVERT_OBJECT 0x40 /* object bit differs from what setting class gives */
 
-/* On the symbol or reference naming 'dim' in an attribute list. An
-   older reader ignores this bit and sets 'dim' before 'dimnames'. */
+/* Older writers exchanged dim and dimnames and marked the name of
+   dim. The slot bit on an attribute name never changed its layout. */
 #define RWS_DIM_SWAPPED 0x20
-
-/* On an attribute name only. A slot can outlive the S4 bit, leaving
-   metadata that R would reject as an ordinary attribute. */
 #define RWS_SLOT_VALUE 0x40
 
 #define RWS_MARKER_NEW 0
@@ -395,59 +392,12 @@ static inline bool rws_vector_type(SEXPTYPE type)
   }
 }
 
-/* Vectors and pairlist cells have elements to check the shape against. */
-static inline bool rws_has_elements(SEXP x)
+/* The attribute terminator records any difference between this
+   default and the actual object bit, including when class is absent. */
+static inline bool rws_class_sets_object(SEXP value)
 {
-  SEXPTYPE type = TYPEOF(x);
-  return rws_vector_type(type) || type == LISTSXP || type == LANGSXP || type == DOTSXP;
+  return TYPEOF(value) == STRSXP && XLENGTH(value) > 0;
 }
-
-static inline SEXP rws_comment_symbol(void)
-{
-  /* R has no variable for this symbol in its headers. */
-  static SEXP symbol = NULL;
-  if (symbol == NULL)
-    symbol = Rf_install("comment");
-  return symbol;
-}
-
-/* A stored value can survive asS3(), a new class, or conversion to a
-   pairlist or call. Decide from its representation whether it needs a
-   marker. The reader uses the same rule to reject a missing or spurious
-   marker. Dimensions and labels still have to fit the object. */
-static inline const char* rws_attribute_error(SEXP x, SEXP name, SEXP value, bool has_dim)
-{
-  if (name == R_NamesSymbol && rws_vector_type(TYPEOF(x))) {
-    /* In a cycle the tail of a pairlist used as a names slot may still
-       be on the wire. Its type alone identifies it as metadata. */
-    if (!rws_vector_type(TYPEOF(value)))
-      return value == R_NilValue ? NULL : "invalid names";
-    return XLENGTH(value) > XLENGTH(x) ? "too many names" : NULL;
-  }
-  if (name == R_DimNamesSymbol)
-    return has_dim ? NULL : "dimnames without dimensions";
-  if (name == R_RowNamesSymbol) {
-    SEXPTYPE type = TYPEOF(value);
-    return type == INTSXP || type == STRSXP ? NULL : "invalid row names";
-  }
-  if (name == R_TspSymbol) {
-    SEXPTYPE type = TYPEOF(value);
-    return (type == REALSXP || type == INTSXP || type == LGLSXP) && XLENGTH(value) == 3
-      ? NULL : "invalid time series parameters";
-  }
-  if (name == rws_comment_symbol() && TYPEOF(value) != STRSXP)
-    return "invalid comment";
-  return NULL;
-}
-
-/* A time span can outlive the last row. A ts already carries that
-   information in its class. Otherwise the span needs a marker. */
-static inline bool rws_span_needs_marker(SEXP x, int rows)
-{
-  return rows == 0 && !Rf_inherits(x, "ts");
-}
-
-int rws_check_shape(SEXP x, SEXP dim, SEXP labels, bool writing);
 
 /* ---- pointer table ---- */
 

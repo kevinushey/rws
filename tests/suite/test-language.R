@@ -42,7 +42,7 @@ test_that("a call keeps the dimensions and labels of its pairlist", {
   dimnames(y) <- list(c("fn", "a", "b"), "one")
   attr(y, "tsp") <- c(1, 3, 1)
 
-  # A saved call can have labels before the dimensions. Checking them
+  # A saved call can have labels before the dimensions. Restoring them
   # must leave its argument tags alone even if the labels differ.
   z <- asS4(quote(sum(1, y = 2)))
   methods::slot(z, "dimnames", check = FALSE) <- list(c("fn", "a", "b"))
@@ -95,10 +95,10 @@ test_that("S4 calls keep their dimension and label slots", {
   expect_true(same_object(dimnames(out[[1]]), out[[2]]))
 
   x@dimnames <- list(1:3, 4L)
-  expect_error(roundtrip(x), "dimnames")
+  expect_kept(x)
   x@dim <- c(2.5, 1)
   x@dimnames <- list()
-  expect_error(roundtrip(x), "dimension")
+  expect_kept(x)
 })
 
 test_that("pairlists with calls past the first cell round-trip", {
@@ -132,7 +132,7 @@ test_that("a call shares its argument list and its contents in either order", {
   }
 })
 
-test_that("a pairlist has its full length when its attributes are checked", {
+test_that("a pairlist retains attributes across shared tails", {
   x <- pairlist(1, 2)
   attr(x, "before") <- "first"
   dim(x) <- c(2L, 1L)
@@ -147,6 +147,24 @@ test_that("a pairlist has its full length when its attributes are checked", {
     expect_identical(out, items)
     expect_identical(attributes(out[[2]]), attributes(x))
     expect_true(same_object(cdr(out[[1]]), out[[2]]))
+    expect_true(same_object(cdr(out[[2]]), out[[3]]))
+  }
+})
+
+test_that("a resized pairlist retains its original dimensions and a shared tail", {
+  x <- pairlist(quote(sum), 1)
+  dim(x) <- 2L
+  x[[3L]] <- 2
+  for (obj in list(x, as.call(x))) {
+    items <- list(obj, cdr(obj))
+    expect_identical(unserialize(serialize(items, NULL)), items)
+    for (tail_first in c(FALSE, TRUE)) {
+      out <- roundtrip(if (tail_first) rev(items) else items)
+      if (tail_first)
+        out <- rev(out)
+      expect_identical(out, items)
+      expect_true(same_object(cdr(out[[1L]]), out[[2L]]))
+    }
   }
 })
 

@@ -21,3 +21,5 @@
 ^pkgdown$
 ^.*\.Rproj$
 ^\.Rproj\.user$
+^test\.rds$
+^workspace\.rws$
