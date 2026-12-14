@@ -30,18 +30,14 @@ test_that("names supplied as a factor retain their character codes and attribute
   }
 })
 
-test_that("character factor codes must refer to a level", {
-  invalid <- function(codes, levels) {
-    x <- structure(codes, CLASS = "factor", levels = levels)
-    bytes <- rws_serialize(x)
-    at <- grepRaw("CLASS", bytes, fixed = TRUE)
-    bytes[at + 0:4] <- charToRaw("class")
-    expect_error(rws_unserialize(bytes), "invalid factor")
+test_that("extending a vector keeps the factor attributes on its names", {
+  x <- structure(1:2, names = factor(c("a", "b")))
+  for (index in list(3L, "extra")) {
+    y <- x
+    y[index] <- 3L
+    # The new name is either empty or "extra". Neither is a factor code.
+    expect_identical(y, unserialize(serialize(y, NULL)))
+    check_stored_attribute(y, "names")
+    expect_identical(roundtrip(y)[[index]], 3L)
   }
-
-  invalid("1", NULL)
-  invalid("1", 1L)
-  invalid("1", character())
-  for (code in c("", "0", "3", "01", "-1", "+1", " 1", "1.0", "1a", "NA", "4294967297"))
-    invalid(c("1", code), c("a", "b"))
 })

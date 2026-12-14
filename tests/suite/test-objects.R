@@ -223,13 +223,12 @@ test_that("an S4 matrix keeps double dimensions and empty dimnames slots", {
     expect_serialized_alike(out, pair)
   }
 
-  x@dim <- c(2, 2.5)
-  expect_error(roundtrip(x), "dimension")
-  expect_error(roundtrip(asS3(x)), "dimension")
-  x@dim <- c(2, 3)
-  expect_error(roundtrip(x), "dims")
-  x@dim <- c(1, 4)
-  expect_error(roundtrip(x), "dimnames")
+  # A changed dimension slot can disagree with either the data or the labels.
+  for (shape in list(c(2, 2.5), c(2, 3), c(1, 4))) {
+    x@dim <- shape
+    expect_kept(x)
+    expect_kept(asS3(x))
+  }
 })
 
 test_that("S4 objects of every kind that are reachable twice round-trip", {

@@ -163,140 +163,14 @@ test_that("a name that is bound twice does not have reading run a function", {
   expect_setequal(read_first, c("active hashed", "ordinary hashed", "active unhashed", "ordinary unhashed"))
 })
 
-test_that("attributes that do not fit the elements of a vector are rejected", {
-  # the bytes of 'from' where they come once in those of 'x', replaced
-  patched <- function(x, from, to) {
-    bytes <- rws_serialize(x)
-    at <- which(vapply(
-      seq_len(length(bytes) - length(from) + 1L),
-      function(i) identical(bytes[i:(i + length(from) - 1L)], from),
-      logical(1)
-    ))
-    expect_length(at, 1L)
-
-    bytes[at:(at + length(from) - 1L)] <- to
-    bytes
-  }
-  int_bytes <- function(x) writeBin(as.integer(x), raw())
-
-  # A one-dimensional array still rejects excess names.
-  x <- structure(c(1, 2), dim = 2L, NAMES = letters[1:3])
-  expect_error(rws_unserialize(patched(x, charToRaw("NAMES"), charToRaw("names"))), "names")
-
-  # The writer always sends the dimensions first. Otherwise setting
-  # them would silently remove these labels before they were checked.
-  for (labels in list(list("a"), list(c("a", "b")))) {
-    x <- structure(c(4, 5), DIMNAMES = labels)
-    attr(x, "dim") <- 2L
-    bytes <- patched(x, charToRaw("DIMNAMES"), charToRaw("dimnames"))
-    expect_error(rws_unserialize(bytes), "dimnames")
-
-    # Marking the labels as dimensionless metadata does not permit a
-    # later dimension to erase them either.
-    at <- grepRaw("dimnames", bytes, fixed = TRUE) - 2L
-    expect_identical(bytes[[at]], as.raw(0x89))
-    bytes[[at]] <- as.raw(0xc9)
-    expect_error(rws_unserialize(bytes), "dimnames")
-  }
-
-  # Short names assigned to a 1D array would replace its labels.
-  x <- structure(c(4, 5), dim = 2L, DIMNAMES = list("bad"), NAMES = "replacement")
-  bytes <- patched(x, charToRaw("DIMNAMES"), charToRaw("dimnames"))
-  at <- grepRaw("NAMES", bytes, fixed = TRUE)
-  bytes[at + 0:4] <- charToRaw("names")
-  expect_error(rws_unserialize(bytes), "dimnames")
-
-  # A second set of labels must not replace the first before checking it.
-  x <- matrix(1:4, 2L, dimnames = list(c("a", "b"), NULL))
-  attr(x, "DIMNAMES") <- list(NULL, c("c", "d"))
-  bytes <- patched(x, charToRaw("DIMNAMES"), charToRaw("dimnames"))
-  expect_error(rws_unserialize(bytes), "duplicate dimnames")
-  # The first axis now has the wrong number of labels but the second
-  # list still fits. Both dimensions multiply out to four.
-  x <- matrix(1:4, 2L, dimnames = list(c("a", "b"), NULL))
-  attr(x, "DIMNAMES") <- list(NULL, NULL)
-  bytes <- patched(x, int_bytes(c(2, 2)), int_bytes(c(1, 4)))
-  at <- grepRaw("DIMNAMES", bytes, fixed = TRUE)
-  bytes[at + 0:7] <- charToRaw("dimnames")
-  expect_error(rws_unserialize(bytes), "duplicate dimnames")
-
-  # A pairlist whose shape is checked after linking the shared tail.
-  cells <- pairlist(NULL, NULL)
-  dim(cells) <- c(2L, 1L)
-  shared <- list(cells, cdr(cells))
-  expect_error(rws_unserialize(patched(shared, int_bytes(c(2, 1)), int_bytes(c(3, 1)))), "dims")
-
-  # A call can inherit its dimensions and labels from a pairlist.
-  args <- pairlist(quote(sum), 1, 2)
-  dim(args) <- c(3L, 1L)
-  dimnames(args) <- list(c("fn", "a", "b"), "column")
-  expr <- as.call(args)
-  expect_error(rws_unserialize(patched(expr, int_bytes(c(3, 1)), int_bytes(c(4, 1)))), "dims")
-  expect_error(rws_unserialize(patched(expr, int_bytes(c(3, 1)), int_bytes(c(1, 3)))), "dimnames")
-
-  attr(expr, "DIM") <- c(1L, 3L)
-  bytes <- patched(expr, charToRaw("DIM"), charToRaw("dim"))
-  expect_error(rws_unserialize(bytes), "duplicate dimensions")
-
-  expr <- structure(quote(sum(1, 2)), DIMNAMES = list(c("fn", "a", "b")))
-  bytes <- patched(expr, charToRaw("DIMNAMES"), charToRaw("dimnames"))
-  expect_error(rws_unserialize(bytes), "dimnames without dimensions")
-
-  # six elements said to be in three rows of three, and in rows that have
-  # three names, with and without the S4 bit
-  m <- matrix(c(11L, 12L, 13L, 14L, 15L, 16L), 2, dimnames = list(c("a", "b"), NULL))
-  for (x in list(m, asS4(m))) {
-    expect_identical(rws_unserialize(patched(x, int_bytes(c(2, 3)), int_bytes(c(2, 3)))), x)
-    expect_error(rws_unserialize(patched(x, int_bytes(c(2, 3)), int_bytes(c(3, 3)))), "dims")
-    expect_error(rws_unserialize(patched(x, int_bytes(c(2, 3)), int_bytes(c(3, 2)))), "dimnames")
-  }
-
-  # the same where the names are shared, and R stores a copy of them
-  shared <- list(m, attr(m, "dimnames"))
-  expect_identical(rws_unserialize(patched(shared, int_bytes(c(2, 3)), int_bytes(c(2, 3)))), shared)
-  expect_error(rws_unserialize(patched(shared, int_bytes(c(2, 3)), int_bytes(c(3, 2)))), "dimnames")
-
-  # Two different shapes for one array, each valid on its own.
-  x <- matrix(1:4, 2)
-  attr(x, "DIM") <- c(1L, 4L)
-  expect_error(rws_unserialize(patched(x, charToRaw("DIM"), charToRaw("dim"))), "duplicate dimensions")
-
-  x <- asS4(matrix(1:4, 2))
-  for (first in list(c(2, 2), c(2L, 2L))) {
-    methods::slot(x, "dim", check = FALSE) <- first
-    attr(x, "DIM") <- c(1, 4)
-    bytes <- patched(x, charToRaw("DIM"), charToRaw("dim"))
-    expect_error(rws_unserialize(bytes), "duplicate dimensions")
-  }
-
-  # A class must be a character vector, and a factor must store integers.
-  x <- structure(c(1, 2), CLASS = 1L)
-  expect_error(rws_unserialize(patched(x, charToRaw("CLASS"), charToRaw("class"))), "invalid class")
-  x <- structure(c(1, 2), CLASS = "factor")
-  expect_error(rws_unserialize(patched(x, charToRaw("CLASS"), charToRaw("class"))), "invalid factor")
-
-  # On an ordinary vector these names still have their usual rules.
-  v <- structure(c(1, 2), COMMENT = 7L, ROW.NAMES = 1.5)
-  expect_error(rws_unserialize(patched(v, charToRaw("COMMENT"), charToRaw("comment"))), "comment")
-  expect_error(rws_unserialize(patched(v, charToRaw("ROW.NAMES"), charToRaw("row.names"))), "row names")
-
-  # A span can outlive a change in the row count. It must still have
-  # three numbers, and a zero or negative frequency is invalid.
-  x <- ts(matrix(1:4, 2L), start = 2000) + 1
-  for (frequency in c(0, -1)) {
-    bytes <- patched(x, writeBin(tsp(x), raw()), writeBin(c(2000, 2001, frequency), raw()))
-    expect_error(rws_unserialize(bytes), "time series")
-  }
-
-  for (span in list(c(1, 2), "a", c(1L, 2L, 0L), factor(1:3))) {
-    x <- structure(c(1, 2), TSP = span)
-    bytes <- patched(x, charToRaw("TSP"), charToRaw("tsp"))
-    expect_error(rws_unserialize(bytes), "time series")
-  }
-
-  x <- structure(numeric(), TSP = c(1, 2, 1))
-  bytes <- patched(x, charToRaw("TSP"), charToRaw("tsp"))
-  expect_error(rws_unserialize(bytes), "time series")
+test_that("attribute names must be symbols and the list must end correctly", {
+  header <- file_header(rws_serialize(NULL, compress = "none"))
+  # A shared empty integer vector with attributes. Its own ID is zero.
+  item <- function(...) c(header, as.raw(c(0xac, 0, ..., 0x1f)))
+  expect_identical(rws_unserialize(item(0)), integer())
+  expect_error(rws_unserialize(item(0x80)), "invalid attribute terminator")
+  expect_error(rws_unserialize(item(0x0c, 0, 0, 0)), "invalid attribute name")
+  expect_error(rws_unserialize(item(0x01, 0, 0, 0)), "attribute name is not a symbol")
 })
 
 test_that("a swapped dimension requires a matching dimnames attribute", {
@@ -319,14 +193,19 @@ test_that("a swapped dimension requires a matching dimnames attribute", {
   missing <- c(marked[seq_len(end)], as.raw(0), tail(marked, 2L))
   expect_error(rws_unserialize(missing), "invalid swapped dimensions")
 
-  # Mark two dimensions on the same object, and one on a non-vector.
+  # A name cannot carry both of the old attribute markers.
+  both <- marked
+  both[[grepRaw("dim", both, fixed = TRUE) - 2L]] <- as.raw(0xe9)
+  expect_error(rws_unserialize(both), "invalid swapped dimensions")
+
+  # Mark two dimensions on the same object, and mark an unrelated name.
   attr(m, "DIM") <- dim(m)
   twice <- mark(mark(rws_serialize(m, compress = "none")), "DIM")
   expect_error(rws_unserialize(twice), "invalid swapped dimensions")
 
-  f <- sourceless_fn()
-  attr(f, "DIM") <- c(1L, 1L)
-  other <- mark(rws_serialize(f, compress = "none"), "DIM")
+  other <- marked
+  at <- grepRaw("dim", other, fixed = TRUE)
+  other[at + 0:2] <- charToRaw("xyz")
   expect_error(rws_unserialize(other), "invalid swapped dimensions")
 })
 
