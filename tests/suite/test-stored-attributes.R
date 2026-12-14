@@ -49,6 +49,12 @@ test_that("dimension slots keep their original representation after checking the
   check(list(2L), 2L)
 })
 
+test_that("a zero extent can follow dimensions whose product exceeds the length limit", {
+  x <- numeric()
+  dim(x) <- c(1000000000L, 1000000000L, 0L)
+  expect_identical(roundtrip(x), x)
+})
+
 test_that("labels and axis names can repeat within one dimnames attribute", {
   x <- matrix(1:4, 2L)
   dimnames(x) <- list(axis = c("a", "a"), axis = c("b", "b"))

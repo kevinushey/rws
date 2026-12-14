@@ -369,11 +369,7 @@ static inline bool rws_vector_type(SEXPTYPE type)
   }
 }
 
-/*
- * Whether 'x' has elements: a vector, or a cell of a pairlist. R checks
- * some attributes against those elements. See use_slot_assignment() in
- * rws-read.c for the names that can be slots even on an S4 vector.
- */
+/* Vectors and pairlist cells have elements to check the shape against. */
 static inline bool rws_has_elements(SEXP x)
 {
   SEXPTYPE type = TYPEOF(x);
@@ -392,10 +388,10 @@ static inline SEXP rws_comment_symbol(void)
 /* asS3() can leave a slot on a plain vector. Only these representations
    need a marker to distinguish them from a damaged ordinary attribute.
    If there are dimensions, the labels always go through the shape checks. */
-static inline bool rws_slot_value(SEXP x, SEXP name, SEXP value)
+static inline bool rws_slot_value(SEXP name, SEXP value, bool has_dim)
 {
   if (name == R_DimNamesSymbol)
-    return Rf_getAttrib(x, R_DimSymbol) == R_NilValue;
+    return !has_dim;
   if (name == R_RowNamesSymbol)
     return TYPEOF(value) != INTSXP && TYPEOF(value) != STRSXP;
   if (name == R_TspSymbol)

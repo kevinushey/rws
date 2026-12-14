@@ -88,6 +88,7 @@ typedef struct rws_runtime {
   /* R internals: none is in R's API, and R 3.6 to 4.6 all export them */
   int (*levels)(SEXP x);
   int (*setlevels)(SEXP x, int v);
+  void (*set_object)(SEXP x, int v);
   SEXP (*hashtab)(SEXP x);
   SEXP (*prcode)(SEXP x);
   SEXP (*prenv)(SEXP x);
@@ -95,6 +96,7 @@ typedef struct rws_runtime {
   void (*set_prcode)(SEXP x, SEXP v);
   void (*set_prenv)(SEXP x, SEXP v);
   void (*set_prvalue)(SEXP x, SEXP v);
+  void (*set_attrib)(SEXP x, SEXP v);
   SEXP (*alloc_sexp)(SEXPTYPE type);
   rws_varloc (*find_var_loc_in_frame)(SEXP env, SEXP sym);
 

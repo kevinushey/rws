@@ -84,11 +84,16 @@ or reference naming `dim`. Older readers ignore the bit and can still
 check the dimensions before setting the labels. New readers also
 restore the original order, including any slots between the two.
 
-R's attribute setters can change an existing value. For example, they
-can turn an S4 dimension slot into integers or extend a list of axis
-labels. The reader uses R to check the shape and labels, then restores
-the original slots. A time series can keep its span after losing its
-last observation.
+Like R's serializer, the reader constructs an ordered pairlist and
+attaches it with `SET_ATTRIB`. It sets the object bit separately with
+`SET_OBJECT`. Both are R internals resolved at run time. Assigning each
+attribute again could coerce a slot, pad a list of axis labels, or
+replace the tags of a pairlist.
+
+The reader checks the shape and labels separately, without changing
+the values or their sharing. Labels may repeat. Two `dimnames` entries
+for one array are ambiguous and are rejected. A time series can keep
+its span after losing its last observation.
 
 Even after `asS3()` removes the class, a vector can retain a slot named
 `comment`, `row.names` or `tsp` whose type the ordinary setter rejects,
