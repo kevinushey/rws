@@ -80,7 +80,7 @@
 #' * `"fast"` uses Zstandard, numeric packing and byte shuffling. It
 #'   reuses successful choices on similar blocks and skips extra passes
 #'   to handle outliers or split blocks.
-#' * `"balanced"` (`TRUE`, the default) also checks whether setting aside outliers or
+#' * `"balanced"` (`TRUE`) also checks whether setting aside outliers or
 #'   splitting a block into smaller ranges can save space. It samples
 #'   numeric blocks to decide when to try storing differences between
 #'   successive integers or aligning packed values to whole bytes.
@@ -89,7 +89,11 @@
 #'   string dictionaries and reuse of repeated data. It can take much
 #'   longer to write and use more memory when writing and reading.
 #'
-#' Savings depend on the data. The modes use Zstandard level 1.
+#' The default is `"balanced"` when [rws_has_zstd()] returns `TRUE`.
+#' A build without Zstandard defaults to `"none"` and raises an error
+#' if asked to compress output or read compressed input.
+#'
+#' Savings depend on the data. The compressed modes use Zstandard level 1.
 #' For text and metadata, `"compact"` also tries level 6 and keeps it
 #' only if it saves space.
 #'
@@ -121,7 +125,7 @@
 #' identical(loaded$x, workspace$x)
 #'
 #' @export
-rws_save <- function(file, envir = globalenv(), compress = TRUE) {
+rws_save <- function(file, envir = globalenv(), compress = rws_has_zstd()) {
   invisible(.Call(r_rws_save, envir, rws_path(file), compress))
 }
 
@@ -153,7 +157,7 @@ rws_load <- function(file, envir = globalenv()) {
 #' identical(rws_unserialize(rws_serialize(x)), x)
 #'
 #' @export
-rws_write <- function(x, file, compress = TRUE) {
+rws_write <- function(x, file, compress = rws_has_zstd()) {
   invisible(.Call(r_rws_write, x, rws_path(file), compress))
 }
 
@@ -165,7 +169,7 @@ rws_read <- function(file) {
 
 #' @rdname rws_write
 #' @export
-rws_serialize <- function(x, compress = TRUE) {
+rws_serialize <- function(x, compress = rws_has_zstd()) {
   .Call(r_rws_serialize, x, compress)
 }
 
@@ -173,6 +177,16 @@ rws_serialize <- function(x, compress = TRUE) {
 #' @export
 rws_unserialize <- function(bytes) {
   .Call(r_rws_unserialize, bytes)
+}
+
+#' Check for Zstandard support
+#'
+#' @return `TRUE` if this build can read and write compressed data and
+#'   `FALSE` if it supports only uncompressed data.
+#' @seealso [rws_save()], [rws_write()]
+#' @export
+rws_has_zstd <- function() {
+  .Call(r_rws_has_zstd)
 }
 
 rws_path <- function(file) {

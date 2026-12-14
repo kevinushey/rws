@@ -12,7 +12,7 @@ test_that("a wrapper can restore a live external pointer", {
   # A registration applies only to objects that were written with it.
   expect_true(.Call(rws:::r_rws_extptr_is_null, rws_unserialize(plain)))
 
-  for (compress in c(FALSE, TRUE)) {
+  for (compress in compression_flags()) {
     file <- tempfile()
     rws_write(x, file, compress = compress)
     restored <- rws_read(file)
@@ -41,7 +41,7 @@ test_that("a representation is written once and shares data with other objects",
   value <- runif(1000)
   x <- structure(list(value = value, cache = runif(10000)), class = "rws_cached")
   items <- list(x, list(x), structure(1, cached = x), value)
-  for (compress in c(FALSE, TRUE)) {
+  for (compress in compression_flags()) {
     wrapped <- unwrapped <- 0L
     bytes <- rws_serialize(items, compress)
     out <- rws_unserialize(bytes)
@@ -151,7 +151,7 @@ test_that("workspace bindings and nested wrappers share the restored object", {
   delayedAssign("lazy", stop("forced"), assign.env = env)
   makeActiveBinding("active", function() stop("called"), env)
 
-  for (compress in c(FALSE, TRUE)) {
+  for (compress in compression_flags()) {
     rws_save(file, env, compress)
     out <- new.env(parent = emptyenv())
     expect_identical(rws_load(file, out), ls(env))
@@ -403,7 +403,7 @@ test_that("a failed outer write leaves a nested write to the same file intact", 
 
   x <- structure(42, class = "rws_outer")
   fail <- structure(1, class = "rws_failure")
-  for (compress in c(FALSE, TRUE)) {
+  for (compress in compression_flags()) {
     rws_write(x, file, compress)
     expect_identical(rws_read(file), 42)
 

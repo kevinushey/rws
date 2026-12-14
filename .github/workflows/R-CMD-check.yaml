@@ -207,6 +207,7 @@ jobs:
             R_LIBS="$RUNNER_TEMP/$build" Rscript --vanilla - <<'RS'
           library(rws)
           source("tests/suite/helper.R")
+          stopifnot(rws_has_zstd())
           x <- list(sin(seq_len(100000)), as.raw(rep(1:8, 50000)))
           for (mode in c("fast", "balanced", "compact")) {
             file <- file.path(Sys.getenv("RUNNER_TEMP"), paste0(mode, ".rws"))
@@ -219,6 +220,28 @@ jobs:
           }
           RS
           done
+
+      - name: Build and test without Zstandard
+        run: |
+          mkdir "$RUNNER_TEMP/plain" "$RUNNER_TEMP/no-headers"
+          echo '#error unexpected Zstandard dependency' > "$RUNNER_TEMP/no-headers/zstd.h"
+          export CPATH="$RUNNER_TEMP/no-headers" PKG_CONFIG_PATH="" PKG_CONFIG_LIBDIR="$RUNNER_TEMP/empty"
+          RWS_ENABLE_ZSTD=0 R CMD INSTALL --preclean -l "$RUNNER_TEMP/plain" .
+          export R_LIBS="$RUNNER_TEMP/plain"
+          Rscript --vanilla - <<'RS'
+          library(rws)
+          stopifnot(!rws_has_zstd())
+          for (mode in c("fast", "balanced", "compact")) {
+            file <- file.path(Sys.getenv("RUNNER_TEMP"), paste0(mode, ".rws"))
+            error <- tryCatch(rws_read(file), error = identity)
+            stopifnot(inherits(error, "error"), grepl("without Zstandard support", conditionMessage(error)))
+          }
+          RS
+          (cd tests && Rscript --vanilla run.R)
+          cmake -S . -B build-plain -DRWS_ENABLE_ZSTD=OFF
+          cmake --build build-plain
+          ctest --test-dir build-plain --output-on-failure
+          R CMD cargo test --no-default-features
 
       - name: Run the C embedding test with system Zstandard
         run: |

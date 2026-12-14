@@ -14,7 +14,7 @@ test_that("the object bit survives independently of the class attribute", {
   methods::slot(z, "class", check = FALSE) <- "rws_test"
 
   for (value in list(x, y, cells, as.call(cells), t(x), extended, z, unclass(x), I(1:3))) {
-    for (mode in c("none", "fast", "balanced", "compact")) {
+    for (mode in compression_modes()) {
       pair <- rws_unserialize(rws_serialize(list(value, value), compress = mode))
       expect_identical(pair[[1L]], value)
       expect_serialized_alike(pair[[1L]], value)
@@ -66,7 +66,7 @@ test_that("an S4 vector keeps the type and length of its names slot", {
     x <- numbers(c(1, 2), names = ids)
     expect_true(methods::validObject(x))
 
-    for (mode in c("none", "fast", "balanced", "compact")) {
+    for (mode in compression_modes()) {
       out <- rws_unserialize(rws_serialize(x, compress = mode))
       expect_identical(out@names, ids)
       expect_identical(out, x)
@@ -91,7 +91,7 @@ test_that("an S4 vector keeps its comment, row.names and tsp slots", {
     x[1:2] <- c(1, 2)
     expect_true(methods::validObject(x))
 
-    for (mode in c("none", "fast", "balanced", "compact")) {
+    for (mode in compression_modes()) {
       out <- rws_unserialize(rws_serialize(x, compress = mode))
       expect_identical(methods::slot(out, name), value)
       expect_identical(out, x)
@@ -118,7 +118,7 @@ test_that("an S4 matrix keeps integer labels in its dimnames slot", {
   x@dimnames <- list("row", c(3L, 4L))
   expect_true(methods::validObject(x))
 
-  for (mode in c("none", "fast", "balanced", "compact")) {
+  for (mode in compression_modes()) {
     out <- rws_unserialize(rws_serialize(x, compress = mode))
     expect_identical(out@dimnames, x@dimnames)
     expect_identical(out, x)
@@ -211,7 +211,7 @@ test_that("an S4 matrix keeps double dimensions and empty dimnames slots", {
   expect_true(methods::validObject(x))
   expect_true(methods::validObject(y))
 
-  for (mode in c("none", "fast", "balanced", "compact")) {
+  for (mode in compression_modes()) {
     pair <- list(x, y, x@dim, y@dimnames)
     out <- rws_unserialize(rws_serialize(pair, compress = mode))
     expect_identical(out[[1L]], x)

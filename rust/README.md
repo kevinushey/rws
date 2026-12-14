@@ -4,7 +4,7 @@ Raw Rust bindings to [rws](https://kevinushey.github.io/rws/), a C library
 for saving and restoring R workspaces. If two data frames share a column,
 rws writes it once and restores it as a single shared column.
 
-The crate builds rws and its bundled copy of Zstandard with a C compiler.
+By default the crate builds rws and its bundled copy of Zstandard with a C compiler.
 You can build and link your program without installing R. At run time,
 your program must initialize R 3.6 or later on a little-endian platform.
 
@@ -26,6 +26,12 @@ search path. This sets the build-time search path. For a shared library,
 the runtime loader also needs to find it when your program starts.
 For example, on Linux you can run your program with
 `LD_LIBRARY_PATH="/opt/zstd/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" ./app`.
+
+For uncompressed data only, use
+`rws-sys = { version = "0.1", default-features = false }`.
+Pass a null options pointer or set `compress` to zero. Compressed input,
+nonzero compression options and the compact entry points raise an R error.
+Enabling `system-zstd` also enables the `zstd` feature.
 
 ## Save a workspace
 

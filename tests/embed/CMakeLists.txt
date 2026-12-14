@@ -1,5 +1,8 @@
 add_executable(rws-embed embed.c)
 target_link_libraries(rws-embed PRIVATE rws::rws)
+if(NOT RWS_ENABLE_ZSTD)
+  target_compile_definitions(rws-embed PRIVATE RWS_NO_ZSTD)
+endif()
 
 # Let the test environment select R. With external Zstandard, keep CMake's
 # search paths for its shared library. On Linux use RUNPATH so the paths

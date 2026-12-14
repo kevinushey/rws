@@ -111,7 +111,9 @@ mod unix {
         let global = *r.global_env;
         let eval = |code: &'static CStr| (r.parse_eval)(code.as_ptr(), global);
         let holds = |code: &'static CStr| (r.as_logical)(eval(code)) == 1;
-        let compressed = rws_options { compress: 1 };
+        let options = rws_options {
+            compress: cfg!(feature = "zstd") as _,
+        };
 
         // The objects are bound in the global environment, which keeps
         // them from the garbage collector. R_ParseEvalString() takes one
@@ -132,7 +134,7 @@ mod unix {
         let loaded = eval(c"loaded");
         let object = eval(c"object");
 
-        rws_save(saved, call.path, &compressed);
+        rws_save(saved, call.path, &options);
         rws_load(call.path, loaded);
         if !holds(c"identical(mget(ls(saved), saved), mget(ls(loaded), loaded))") {
             return Some("a workspace is not as it was after rws_save() and rws_load()");
@@ -146,7 +148,7 @@ mod unix {
             return Some("an object is not as it was after rws_write() and rws_read()");
         }
 
-        let bytes = (r.protect)(rws_serialize(object, &compressed));
+        let bytes = (r.protect)(rws_serialize(object, &options));
         let size = (r.xlength)(bytes) as usize;
         let back = (r.protect)(rws_unserialize((r.raw)(bytes) as *const c_void, size));
         let same = (r.identical)(object, back, IDENTICAL_FLAGS) != 0;

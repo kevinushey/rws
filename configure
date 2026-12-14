@@ -17,7 +17,13 @@ zstd_flags() {
 
 cppflags="-I../inst/include"
 libs=""
-if test "${RWS_USE_SYSTEM_ZSTD:-}" = 1; then
+if test "${RWS_ENABLE_ZSTD:-1}" = 0; then
+  if test "${RWS_USE_SYSTEM_ZSTD:-0}" = 1; then
+    echo "RWS_USE_SYSTEM_ZSTD=1 requires RWS_ENABLE_ZSTD=1" >&2
+    exit 1
+  fi
+  cppflags="$cppflags -DRWS_NO_ZSTD"
+elif test "${RWS_USE_SYSTEM_ZSTD:-0}" = 1; then
   cppflags="$cppflags -DRWS_USE_SYSTEM_ZSTD \$(RWS_ZSTD_CPPFLAGS)"
   libs='$(RWS_ZSTD_LDFLAGS)'
   if pkg-config --exists libzstd 2>/dev/null; then

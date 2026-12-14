@@ -18,6 +18,19 @@ All three builds use the bundled copy of Zstandard by default. You can
 link against an installed `libzstd` instead. The choice is made at build
 time and files can be read with either build.
 
+To omit Zstandard entirely, use one of the following commands.
+
+| Build | Command |
+| --- | --- |
+| R package | `RWS_ENABLE_ZSTD=0 R CMD INSTALL --preclean .` |
+| CMake | `cmake -S . -B build -DRWS_ENABLE_ZSTD=OFF` |
+| Rust | `R CMD cargo test --no-default-features` |
+
+In this build `rws_has_zstd()` returns `FALSE`, so the R package writes
+uncompressed data by default. Requests to compress output or read
+compressed data raise an R error. All builds can read uncompressed data.
+Omit the system library option when disabling Zstandard.
+
 ## R package
 
 Install the package from your checkout before running the test suite.

@@ -21,7 +21,7 @@ test_that("duplicate names in an evaluation frame keep each binding in order", {
 
   for (e in list(frame, from_df, attached_copy(as.list(frame)), hashed)) {
     expected <- unserialize(serialize(e, NULL))
-    for (mode in c("none", "fast", "balanced", "compact")) {
+    for (mode in compression_modes()) {
       out <- rws_unserialize(rws_serialize(e, compress = mode))
       expect_serialized_alike(out, e)
       expect_identical(env.profile(out), env.profile(expected))
@@ -166,7 +166,7 @@ test_that("the header announces nested frames before a workspace load", {
   on.exit(unlink(file))
   frame <- evalq(environment(), list(x = 1, x = 2), globalenv())
   ws <- list2env(list(a = 1, z = frame))
-  for (mode in c("none", "fast", "balanced", "compact")) {
+  for (mode in compression_modes()) {
     rws_save(file, ws, compress = mode)
     saved <- readBin(file, "raw", file.size(file))
     expect_identical(saved[11L] & as.raw(0x80), as.raw(0x80))

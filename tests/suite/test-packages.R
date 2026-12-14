@@ -456,7 +456,7 @@ test_that("terra objects in a workspace are packed and restored automatically", 
 
   file <- tempfile()
   on.exit(unlink(file))
-  for (compress in c(FALSE, TRUE)) {
+  for (compress in compression_flags()) {
     rws_save(file, env, compress)
     out <- new.env(parent = emptyenv())
     rws_load(file, out)
@@ -593,7 +593,7 @@ test_that("a workspace of objects from many packages is saved and loaded whole",
     )
   })
 
-  for (compress in c(FALSE, TRUE)) {
+  for (compress in compression_flags()) {
     path <- tempfile()
     rws_save(path, workspace, compress = compress)
 

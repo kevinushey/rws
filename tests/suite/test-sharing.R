@@ -17,7 +17,7 @@ test_that("mixed vectors keep their types and references across wrappers", {
   vectors <- list(x, y, sort(x), 1:1000, c(TRUE, NA), c("a", "b"), as.raw(1:3))
   items <- c(vectors, list(NULL, emptyenv(), quote(a)), rev(vectors))
 
-  for (compress in c(FALSE, TRUE)) {
+  for (compress in compression_flags()) {
     out <- rws_unserialize(rws_serialize(items, compress = compress))
     for (i in seq_along(vectors))
       expect_true(same_object(out[[i]], out[[length(out) + 1L - i]]))
@@ -529,7 +529,7 @@ test_that("a shared default is evaluated in the frame loaded into", {
 
   file <- tempfile(fileext = ".rws")
   on.exit(unlink(file))
-  rws_save(file, frame, compress = TRUE)
+  rws_save(file, frame)
 
   target <- new.env(parent = globalenv())
   rws_load(file, target)
@@ -694,7 +694,7 @@ test_that("object references survive new pages and a larger directory", {
   ids <- c(4095:4097, 16383:16385)
   x <- c(objects, objects[ids])
 
-  for (compress in c(FALSE, TRUE)) {
+  for (compress in compression_flags()) {
     bytes <- rws_serialize(x, compress = compress)
     out <- rws_unserialize(bytes)
     for (i in seq_along(ids))
@@ -784,6 +784,7 @@ test_that("sharing is read back from what other versions of R write", {
 })
 
 test_that("identical payloads preserve independent objects and genuine aliases", {
+  skip_if_not(rws_has_zstd())
   set.seed(100)
   x <- random_doubles(32768)
   x[1:5] <- c(-0, NA_real_, NaN, -NaN, Inf)

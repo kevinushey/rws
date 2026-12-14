@@ -142,6 +142,14 @@ static int round_trip_fails(SEXP saved, const rws_options* options)
   return failed;
 }
 
+#ifdef RWS_NO_ZSTD
+static SEXP request_compression(void* options)
+{
+  if (options == NULL)
+    return rws_serialize_compact(R_NilValue);
+  return rws_serialize(R_NilValue, options);
+}
+#else
 /* Every nonzero option selects balanced compression. Only the compact
    entry point should reuse the bytes of the second, distinct vector. */
 static int compression_fails(void)
@@ -171,6 +179,7 @@ static int compression_fails(void)
   UNPROTECT(5);
   return failed;
 }
+#endif
 
 /* PROTECT() does not count as a reference. The only one R counts to
    the object being saved is from the tail of the list in the environment. */
@@ -278,9 +287,18 @@ static void run(void* data)
   evaluate(workspace, saved);
 
   rws_options compressed = { 1 };
+#ifdef RWS_NO_ZSTD
+  int balanced_error = 0, compact_error = 0;
+  R_tryCatchError(request_compression, &compressed, note_error, &balanced_error);
+  R_tryCatchError(request_compression, NULL, note_error, &compact_error);
+  int compression_failed = !balanced_error || !compact_error;
+  if (compression_failed)
+    printf("FAILED: compression accepted without Zstandard support\n");
+#else
+  int compression_failed = round_trip_fails(saved, &compressed) || compression_fails();
+#endif
   *failed = !refused || wrong_r || round_trip_fails(saved, NULL)
-    || round_trip_fails(saved, &compressed) || compression_fails() || pairlist_root_fails()
-    || nested_write_fails();
+    || compression_failed || pairlist_root_fails() || nested_write_fails();
 
   /* which R this was shows in the test's output, as it need not be the one built with */
   SEXP version = evaluate("R.version.string", R_BaseEnv);

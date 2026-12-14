@@ -27,7 +27,8 @@ remotes::install_github("kevinushey/rws")
 If you already have a local checkout, run `R CMD INSTALL .` from the
 repository root. By default rws builds its bundled copy of Zstandard.
 To use an installed `libzstd` and its headers, run
-`RWS_USE_SYSTEM_ZSTD=1 R CMD INSTALL --preclean .`. See
+`RWS_USE_SYSTEM_ZSTD=1 R CMD INSTALL --preclean .`. To build without
+Zstandard, run `RWS_ENABLE_ZSTD=0 R CMD INSTALL --preclean .`. See
 [Building and testing rws](https://kevinushey.github.io/rws/articles/development.html)
 for custom paths.
 
@@ -86,6 +87,8 @@ cars <- rws_read("cars.rws")
 `rws_save()`, `rws_write()` and `rws_serialize()` use lossless
 compression by default. Set `compress = FALSE` for quicker,
 uncompressed saves. Readers detect compression automatically.
+If `rws_has_zstd()` returns `FALSE`, writers default to uncompressed
+output. Requesting compression or reading compressed data raises an error.
 
 To keep the data in memory, serialize the object to a raw vector.
 

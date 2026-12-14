@@ -1,3 +1,11 @@
+compression_modes <- function() {
+  if (rws_has_zstd()) c("none", "fast", "balanced", "compact") else "none"
+}
+
+compression_flags <- function() {
+  if (rws_has_zstd()) c(FALSE, TRUE) else FALSE
+}
+
 compression_switches <- c(
   "RWS_GROUP", "RWS_LINEAR", "RWS_RADIX", "RWS_DERIVED", "RWS_ALIGN", "RWS_PREDICT",
   "RWS_DELTA", "RWS_PATCHES", "RWS_PALETTE", "RWS_XOR64",
@@ -111,7 +119,7 @@ sourceless_fn <- function() {
 # Compares bit for bit: unlike expect_identical(), this tells 0 from -0, and
 # one NA or NaN from another.
 expect_compressed_roundtrip <- function(x) {
-  out <- rws_unserialize(rws_serialize(x, compress = TRUE))
+  out <- rws_unserialize(rws_serialize(x, compress = rws_has_zstd()))
   expect_true(identical(out, x, num.eq = FALSE, single.NA = FALSE))
 }
 
@@ -169,7 +177,8 @@ expect_serialized_alike <- function(x, y) {
 # which are never identical() to the ones they were read from.
 expect_kept <- function(x) {
   expect_serialized_alike(roundtrip(x), x)
-  expect_serialized_alike(rws_unserialize(rws_serialize(x, compress = TRUE)), x)
+  if (rws_has_zstd())
+    expect_serialized_alike(rws_unserialize(rws_serialize(x, compress = TRUE)), x)
 }
 
 # Attributes can outlive their original class and shape.
@@ -180,7 +189,7 @@ check_stored_attribute <- function(x, name) {
     expect_true(methods::validObject(x))
 
   # Read the name and value as new items and again as references.
-  for (mode in c("none", "fast", "balanced", "compact")) {
+  for (mode in compression_modes()) {
     pair <- list(x, value)
     for (items in list(pair, list(as.name(name), value, x))) {
       out <- rws_unserialize(rws_serialize(items, compress = mode))

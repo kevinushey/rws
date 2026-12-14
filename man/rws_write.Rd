@@ -7,11 +7,11 @@
 \alias{rws_unserialize}
 \title{Write and read a single object}
 \usage{
-rws_write(x, file, compress = TRUE)
+rws_write(x, file, compress = rws_has_zstd())
 
 rws_read(file)
 
-rws_serialize(x, compress = TRUE)
+rws_serialize(x, compress = rws_has_zstd())
 
 rws_unserialize(bytes)
 }
@@ -54,7 +54,7 @@ size of a file or raw vector.
 \item \code{"fast"} uses Zstandard, numeric packing and byte shuffling. It
 reuses successful choices on similar blocks and skips extra passes
 to handle outliers or split blocks.
-\item \code{"balanced"} (\code{TRUE}, the default) also checks whether setting aside outliers or
+\item \code{"balanced"} (\code{TRUE}) also checks whether setting aside outliers or
 splitting a block into smaller ranges can save space. It samples
 numeric blocks to decide when to try storing differences between
 successive integers or aligning packed values to whole bytes.
@@ -64,7 +64,11 @@ string dictionaries and reuse of repeated data. It can take much
 longer to write and use more memory when writing and reading.
 }
 
-Savings depend on the data. The modes use Zstandard level 1.
+The default is \code{"balanced"} when \code{\link[=rws_has_zstd]{rws_has_zstd()}} returns \code{TRUE}.
+A build without Zstandard defaults to \code{"none"} and raises an error
+if asked to compress output or read compressed input.
+
+Savings depend on the data. The compressed modes use Zstandard level 1.
 For text and metadata, \code{"compact"} also tries level 6 and keeps it
 only if it saves space.
 

@@ -26,6 +26,9 @@ fn main() {
     build.include("inst/include");
     build.files(SOURCES);
 
+    #[cfg(not(feature = "zstd"))]
+    build.define("RWS_NO_ZSTD", None);
+
     #[cfg(feature = "system-zstd")]
     {
         let zstd = pkg_config::probe_library("libzstd").expect("system-zstd requires libzstd");

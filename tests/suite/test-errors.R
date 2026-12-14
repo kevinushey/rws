@@ -23,7 +23,7 @@ test_that("a write never uses or removes another writer's temporary file", {
   temp <- sprintf("%s.%d.0.tmp", file, Sys.getpid())
   writeLines("other writer", temp)
 
-  for (compress in c(FALSE, TRUE)) {
+  for (compress in compression_flags()) {
     rws_write("after", file, compress)
     expect_identical(rws_read(file), "after")
     expect_identical(readLines(temp), "other writer")
@@ -40,7 +40,7 @@ test_that("a failed replacement leaves the destination intact and removes the te
   file <- file.path(target, "object.rws")
   rws_write("before", file)
 
-  for (compress in c(FALSE, TRUE)) {
+  for (compress in compression_flags()) {
     expect_error(rws_write(42, target, compress), "cannot move")
     expect_identical(list.files(dir), "existing")
     expect_identical(rws_read(file), "before")
@@ -82,9 +82,11 @@ test_that("an integer that does not fit in 64 bits is rejected", {
   expect_error(rws_unserialize(c(header, tag, nine, as.raw(0x01), raw(16))), "length exceeds input size")
 
   # and the size of a block
-  header <- file_header(rws_serialize(c(1, 2), compress = TRUE))
-  expect_error(rws_unserialize(c(header, nine, as.raw(0x02), raw(16))), "overlong integer")
-  expect_error(rws_unserialize(c(header, nine, as.raw(0x01), raw(16))), "invalid block size")
+  if (rws_has_zstd()) {
+    header <- file_header(rws_serialize(c(1, 2), compress = TRUE))
+    expect_error(rws_unserialize(c(header, nine, as.raw(0x02), raw(16))), "overlong integer")
+    expect_error(rws_unserialize(c(header, nine, as.raw(0x01), raw(16))), "invalid block size")
+  }
 })
 
 test_that("promises and lists that make no sense are rejected", {

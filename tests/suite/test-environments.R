@@ -128,7 +128,7 @@ test_that("arguments left to their defaults are still missing, and keep their va
     environment()
   })
 
-  for (compress in c(FALSE, TRUE)) {
+  for (compress in compression_flags()) {
     out <- rws_unserialize(rws_serialize(f(), compress = compress))
     expect_true(eval(quote(missing(x)), out))
     expect_true(eval(quote(missing(y)), out))
@@ -196,7 +196,7 @@ test_that("a table far larger than the input is not made, compressed or not", {
   e <- new.env(parent = emptyenv(), size = 1100000L)
   expect_identical(env.profile(e)$size, 1100000L)
 
-  for (compress in c(FALSE, TRUE)) {
+  for (compress in compression_flags()) {
     out <- rws_unserialize(rws_serialize(e, compress = compress))
     expect_lt(env.profile(out)$size, 100L)
   }

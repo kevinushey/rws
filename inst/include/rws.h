@@ -72,6 +72,8 @@ typedef struct rws_options {
    *
    * Any nonzero value selects balanced compression, as with compress = TRUE
    * in R. Older readers may not support the selected encodings.
+   * Without Zstandard, compressed input, nonzero compress and the compact
+   * entry points raise an R error. Use zero or pass NULL for options.
    */
   int compress;
 } rws_options;
