@@ -401,7 +401,8 @@ static inline bool rws_slot_value(SEXP name, SEXP value, bool has_dim)
   if (name == R_RowNamesSymbol)
     return TYPEOF(value) != INTSXP && TYPEOF(value) != STRSXP;
   if (name == R_TspSymbol)
-    return TYPEOF(value) != REALSXP && TYPEOF(value) != INTSXP && TYPEOF(value) != LGLSXP;
+    return (TYPEOF(value) != REALSXP && TYPEOF(value) != INTSXP && TYPEOF(value) != LGLSXP) ||
+      XLENGTH(value) != 3;
   return name == rws_comment_symbol() && TYPEOF(value) != STRSXP;
 }
 
