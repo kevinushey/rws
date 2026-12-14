@@ -155,3 +155,39 @@ test_that("the header announces nested shadowed bindings before a workspace load
     expect_identical(as.list(into), list(a = 0))
   }
 })
+
+test_that("a shadowed workspace binding must follow its visible binding", {
+  file <- tempfile()
+  on.exit(unlink(file))
+  e <- evalq(environment(), list(x = 1, x = 2), globalenv())
+  rws_save(file, e)
+  saved <- readBin(file, "raw", file.size(file))
+  flags <- length(file_header(saved)) + c(4L, 18L)
+  expect_identical(saved[flags], as.raw(c(0, 0x80)))
+  saved[flags] <- rev(saved[flags])
+  writeBin(saved, file)
+  into <- list2env(list(x = 3))
+  expect_error(rws_load(file, into), "invalid shadowed binding")
+  expect_identical(into$x, 3)
+
+  # A second visible binding for x must not overwrite the first.
+  e <- evalq(environment(), list(x = 1, x = 2, y = 3), globalenv())
+  rws_save(file, e)
+  saved <- readBin(file, "raw", file.size(file))
+  flags <- length(file_header(saved)) + c(18L, 31L)
+  expect_identical(saved[flags], as.raw(c(0x80, 0)))
+  saved[flags] <- rev(saved[flags])
+  writeBin(saved, file)
+  expect_error(rws_load(file, into), "invalid shadowed binding")
+  expect_identical(into$x, 1)
+})
+
+test_that("a shadowed name cannot occupy another hash chain", {
+  e <- attached_copy(list(x = 1, x = 2))
+  bytes <- rws_serialize(e)
+  expect_serialized_alike(rws_unserialize(bytes), e)
+  at <- length(file_header(bytes)) + 6L
+  expect_identical(bytes[at + 0:3], as.raw(c(1, 2, 0xff, 1)))
+  bytes[at] <- as.raw(2)
+  expect_error(rws_unserialize(bytes), "invalid shadowed binding count")
+})

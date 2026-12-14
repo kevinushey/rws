@@ -1231,6 +1231,7 @@ static SEXP read_bindings(rws_reader* r, SEXP env, R_xlen_t n, const hash_layout
   keep(r, names);
 
   SEXP cells = R_NilValue;
+  SEXP seen = R_NilValue;
   R_xlen_t shadowed = 0;
   if (r->shadowed && n > 0 && rws_peek_u8(r) == RWS_BINDING_DUPLICATES) {
     rws_get_u8(r);
@@ -1242,6 +1243,12 @@ static SEXP read_bindings(rws_reader* r, SEXP env, R_xlen_t n, const hash_layout
       Rf_error("rws: cannot add shadowed bindings to a locked environment");
     cells = Rf_allocVector(VECSXP, n);
     keep(r, cells);
+    /* A workspace lists visible bindings first for each name. Check
+       that order as we go, before assigning into the caller's frame. */
+    if (env == r->root_env) {
+      seen = rws_new_env(R_EmptyEnv, true, 29);
+      keep(r, seen);
+    }
   }
   R_xlen_t visible = n - shadowed;
 
@@ -1285,6 +1292,12 @@ static SEXP read_bindings(rws_reader* r, SEXP env, R_xlen_t n, const hash_layout
 
     if (env == r->root_env) {
       r->variable = CHAR(PRINTNAME(sym));
+      if (seen != R_NilValue) {
+        if (hidden != rws_has_binding(sym, seen))
+          rws_corrupt("invalid shadowed binding");
+        if (!hidden)
+          Rf_defineVar(sym, R_NilValue, seen);
+      }
       /* Replacing the visible binding must not leave stale copies at
          the back of a chain, or silently remove locked bindings. */
       if (!hidden) {
@@ -1424,6 +1437,8 @@ static SEXP read_bindings(rws_reader* r, SEXP env, R_xlen_t n, const hash_layout
     release(r, 1);
   }
 
+  if (seen != R_NilValue)
+    release(r, 1);
   if (cells != R_NilValue) {
     restore_shadowed(env, names, cells, env == r->root_env);
     release(r, 1);
