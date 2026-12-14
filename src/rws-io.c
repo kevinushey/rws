@@ -952,9 +952,9 @@ static encoding encode_block(
     if (shuffled.size != 0)
       consider(&best, &shuffled, n, NULL);
 
-    /* Width one alone also includes raw vectors. The caller distinguishes
-       text and structural bytes from direct or buffered atomic data. */
-    if (w->text_zstd && width == 1 && !w->has_payload && n >= RWS_FILTER_MIN_SIZE) {
+    /* Small atomic vectors can share a block with text and metadata.
+       Count only the latter toward the minimum size for a second frame. */
+    if (w->text_zstd && width == 1 && n - w->payload_bytes >= RWS_FILTER_MIN_SIZE) {
       encoding text = { recompressed, 0, RWS_CODEC_ZSTD, RWS_FILTER_NONE };
       text.size = rws_zstd_text(w->encoder, source, n, recompressed, bound);
       if (text.size != 0)
@@ -1518,7 +1518,7 @@ void rws_writer_flush(rws_writer* w, unsigned width)
     writer_write(w, w->buffer, w->size);
 
   w->size = 0;
-  w->has_payload = false;
+  w->payload_bytes = 0;
 }
 
 /* Fast skips optional searches. An explicit switch bypasses the
@@ -1598,7 +1598,6 @@ static void put(rws_writer* w, const void* data, size_t n, unsigned width, bool 
       return;
     }
 
-    w->has_payload = stable;
     const uint8_t* bytes = data;
     block_trial trial = { 0 };
     for (size_t offset = 0; offset < n; offset += RWS_BLOCK_SIZE) {
@@ -1611,18 +1610,20 @@ static void put(rws_writer* w, const void* data, size_t n, unsigned width, bool 
       if (w->predict_rows || w->column_rows || w->derived_rows)
         w->predict_start = offset / width;
 
+      w->payload_bytes = stable ? size : 0;
+
       /* a last block that is shorter is tried every way: its size says
          nothing next to that of the others */
       write_block(w, bytes + offset, size, width, size == RWS_BLOCK_SIZE ? &trial : NULL, stable);
     }
-    w->has_payload = false;
+    w->payload_bytes = 0;
     return;
   }
 
   rws_writer_reserve(w, n);
   memcpy(w->buffer + w->size, data, n);
   if (stable)
-    w->has_payload = true;
+    w->payload_bytes += n;
   w->size += n;
 }
 

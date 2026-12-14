@@ -735,7 +735,7 @@ typedef struct rws_writer {
   bool lookup_tried;
   uint8_t lookup[3]; /* one-based indices, zero for unused keys */
   bool text_zstd;   /* compare level 6 on text and metadata */
-  bool has_payload; /* the current buffer also holds atomic vector data */
+  size_t payload_bytes; /* atomic vector data in the current block */
   rws_payloads payloads;
   uint8_t* split;   /* whole block and possible subdivisions, allocated on demand */
   rws_zstd_encoder* encoder;

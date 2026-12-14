@@ -1934,6 +1934,24 @@ test_that("the text experiment compares frames and leaves numeric and raw payloa
   expect_compressed_roundtrip(list(text, values, text, seq_len(35) / 3))
 })
 
+test_that("compact compares text frames even when small payloads share a block", {
+  compression_test({
+    set.seed(200)
+    text <- paste(sample(c(letters, state.name), 20000, TRUE), collapse = " ")
+    mixed <- list(text, 1L)
+    # The same bytes as two buffered raw vectors only have a few tags.
+    raw <- list(charToRaw(substr(text, 1, 50000)), charToRaw(substring(text, 50001)))
+    encode <- function(x) rws_serialize(x, "compact")
+    before <- encode(mixed)
+    payload <- encode(raw)
+    Sys.unsetenv("RWS_TEXT_ZSTD")
+    bytes <- encode(mixed)
+    expect_lt(length(bytes), length(before))
+    expect_identical(rws_unserialize(bytes), mixed)
+    expect_identical(encode(raw), payload)
+  })
+})
+
 test_that("compact compression compares encodings again when the distribution changes", {
   set.seed(6)
   n <- block_length(1L)

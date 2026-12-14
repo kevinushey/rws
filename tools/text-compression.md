@@ -1,9 +1,12 @@
 # Measuring text compression
 
 Compact mode compares level 6 with level 1 and stored bytes for blocks
-of at least 4 KiB containing strings, native serialization streams or
-metadata. A mixed buffer with atomic payload data keeps the usual
-policy. Set `RWS_TEXT_ZSTD=0` to disable the extra trial in compact
+containing at least 4 KiB of strings, native serialization streams or
+metadata. Small atomic vectors can share such a block. Their payloads
+do not count toward the 4 KiB minimum, so a buffer of mostly raw or
+numeric data with just a few hundred bytes of tags skips the trial.
+
+Set `RWS_TEXT_ZSTD=0` to disable the extra trial in compact
 mode or `RWS_TEXT_ZSTD=1` to try it in balanced mode, and render
 `tools/benchmark.Rmd` in that process.
 
