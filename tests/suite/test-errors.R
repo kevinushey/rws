@@ -69,7 +69,7 @@ test_that("input that rws did not write is rejected", {
 })
 
 test_that("an integer that does not fit in 64 bits is rejected", {
-  bytes <- rws_serialize(c(1, 2))
+  bytes <- rws_serialize(c(1, 2), compress = FALSE)
   header <- file_header(bytes)
   tag <- bytes[[length(header) + 1L]]
 
@@ -88,7 +88,7 @@ test_that("an integer that does not fit in 64 bits is rejected", {
 })
 
 test_that("promises and lists that make no sense are rejected", {
-  header <- file_header(rws_serialize(1))
+  header <- file_header(rws_serialize(1, compress = FALSE))
   item <- function(...) c(header, as.raw(c(...)), as.raw(0x1f))
 
   # A promise with its value after its code, which is read. What R makes
@@ -140,7 +140,7 @@ test_that("a name that is bound twice does not have reading run a function", {
     if (!cases$active_first[[i]])
       makeActiveBinding(active, run, env)
 
-    bytes <- rws_serialize(env)
+    bytes <- rws_serialize(env, compress = FALSE)
     at <- c(
       active = grepRaw(active, bytes, fixed = TRUE, all = TRUE),
       ordinary = grepRaw(ordinary, bytes, fixed = TRUE, all = TRUE)
@@ -166,7 +166,7 @@ test_that("a name that is bound twice does not have reading run a function", {
 test_that("attributes that do not fit the elements of a vector are rejected", {
   # the bytes of 'from' where they come once in those of 'x', replaced
   patched <- function(x, from, to) {
-    bytes <- rws_serialize(x)
+    bytes <- rws_serialize(x, compress = FALSE)
     at <- which(vapply(
       seq_len(length(bytes) - length(from) + 1L),
       function(i) identical(bytes[i:(i + length(from) - 1L)], from),
@@ -352,7 +352,7 @@ test_that("an encoding name that is not one is rejected", {
 
 test_that("flags of closures, environments and wrappers that are not known are rejected", {
   f <- sourceless_fn()
-  bytes <- rws_serialize(f)
+  bytes <- rws_serialize(f, compress = FALSE)
   at <- length(file_header(bytes)) + 2L
   expect_identical(bytes[[at]], as.raw(0x00))
 
@@ -360,7 +360,7 @@ test_that("flags of closures, environments and wrappers that are not known are r
   expect_error(rws_unserialize(bytes), "invalid closure flags")
 
   # after the environment's parent, and a byte that says it is not yet read
-  bytes <- rws_serialize(new.env(hash = FALSE, parent = emptyenv()))
+  bytes <- rws_serialize(new.env(hash = FALSE, parent = emptyenv()), compress = FALSE)
   at <- length(file_header(bytes)) + 4L
   expect_identical(bytes[at - 2:0], as.raw(c(0x05, 0x00, 0x00)))
 
@@ -370,7 +370,7 @@ test_that("flags of closures, environments and wrappers that are not known are r
   # a vector that is sorted upwards and has no NA
   sorted <- sort(runif(100))
   skip_if_not(is_altrep(sorted))
-  bytes <- rws_serialize(sorted)
+  bytes <- rws_serialize(sorted, compress = FALSE)
   at <- length(file_header(bytes)) + 2L
   expect_identical(bytes[[at]], as.raw(0x0c))
 
@@ -385,7 +385,7 @@ test_that("flags of closures, environments and wrappers that are not known are r
 test_that("binding flags that make no sense are rejected", {
   e <- new.env(hash = FALSE, parent = emptyenv())
   e$a <- 1
-  bytes <- rws_serialize(e)
+  bytes <- rws_serialize(e, compress = FALSE)
 
   # the environment, its one binding, and the flags of that: a value
   at <- length(file_header(bytes)) + 6L
@@ -409,7 +409,7 @@ test_that("binding flags that make no sense are rejected", {
   delayed <- global_fn(function(a = 1 + 1) environment())()
   copy <- attached_copy(delayed)
   expect_true(same_promise("a", delayed, copy))
-  promise <- rws_serialize(delayed)
+  promise <- rws_serialize(delayed, compress = FALSE)
   expect_identical(promise[at - 1:0], as.raw(c(0x01, 0x22)))
 
   for (missing in as.raw(c(0x02, 0x12))) {
@@ -424,7 +424,7 @@ test_that("binding flags that make no sense are rejected", {
   # in a workspace, where the binding is then not made
   file <- tempfile(fileext = ".rws")
   on.exit(unlink(file))
-  rws_save(file, e)
+  rws_save(file, e, compress = FALSE)
   saved <- readBin(file, "raw", file.size(file))
   at <- length(file_header(saved)) + 2L
   expect_identical(saved[at - 1:0], as.raw(c(0x01, 0x00)))
@@ -435,7 +435,7 @@ test_that("binding flags that make no sense are rejected", {
   expect_error(rws_load(file, target), "invalid binding flags")
   expect_identical(ls(target, all.names = TRUE), character())
 
-  rws_save(file, delayed)
+  rws_save(file, delayed, compress = FALSE)
   saved <- readBin(file, "raw", file.size(file))
   expect_identical(saved[at - 1:0], as.raw(c(0x01, 0x22)))
 
@@ -450,7 +450,7 @@ test_that("truncated input is an error", {
   e$x <- c(a = 1)
   x <- list(1:10, "a", quote(f(x)), e, sourceless_fn(), 1:3 + 0L, sum)
 
-  bytes <- rws_serialize(x)
+  bytes <- rws_serialize(x, compress = FALSE)
   for (n in seq_len(length(bytes) - 1L))
     expect_error(rws_unserialize(bytes[seq_len(n)]), "rws: |unserialize|ReadItem|read")
 
@@ -461,7 +461,7 @@ test_that("a run of short string references stops at an unknown or longer id", {
   for (count in c(128L, 16384L)) {
     distinct <- sprintf("ref-%d", seq_len(count))
     x <- c(distinct, rep(distinct[[1L]], 64L))
-    bytes <- rws_serialize(x)
+    bytes <- rws_serialize(x, compress = FALSE)
 
     # Replace a one-byte reference in the middle of the run. A fourth
     # byte can still name the first string, or change the id entirely.
@@ -479,7 +479,7 @@ test_that("a run of short string references stops at an unknown or longer id", {
 
 test_that("a reference to a string that was not read is rejected wherever it is", {
   x <- c("a", "b", "a", "b", "a", "b", NA)
-  bytes <- rws_serialize(x)
+  bytes <- rws_serialize(x, compress = FALSE)
   n <- length(bytes)
 
   # four references, NA, and the end of the input
@@ -517,7 +517,7 @@ test_that("corrupt input does not crash", {
   e$x <- c(a = 1)
   x <- list(c(1L, 5L, 3L), c("a", "b", "a"), quote(f(x, y = 1)), e, sourceless_fn(), mtcars[1:2, 1:2])
 
-  bytes <- rws_serialize(x)
+  bytes <- rws_serialize(x, compress = FALSE)
   for (i in seq_along(bytes)) {
     for (value in as.raw(c(0, 1, 127, 128, 255))) {
       corrupt <- bytes

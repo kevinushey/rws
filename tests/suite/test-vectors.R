@@ -56,7 +56,7 @@ test_that("extending a vector keeps the flags that R serializes", {
 test_that("the growable bit on an attribute terminator is specific to vectors", {
   # Read an older R's marker even on versions that no longer write it.
   marked <- function(x, marker) {
-    bytes <- rws_serialize(x)
+    bytes <- rws_serialize(x, compress = FALSE)
     expect_identical(tail(bytes, 2L), as.raw(c(0x00, 0x1f)))
     bytes[length(bytes) - 1L] <- as.raw(marker)
     bytes
@@ -70,7 +70,7 @@ test_that("the growable bit on an attribute terminator is specific to vectors", 
     expect_identical(is.object(out), marker == 0x60)
     expect_identical(unclass(out), x)
     end <- if (getRversion() < "4.6.0") marker else marker - 0x20
-    expect_identical(tail(rws_serialize(out), 2L), as.raw(c(end, 0x1f)))
+    expect_identical(tail(rws_serialize(out, compress = FALSE), 2L), as.raw(c(end, 0x1f)))
     expect_error(rws_unserialize(marked(env, marker)), "growable flag on a non-vector")
   }
 })
@@ -82,7 +82,7 @@ test_that("vectors larger than the I/O buffer round-trip", {
 
   file <- tempfile()
   on.exit(unlink(file))
-  rws_write(list(x, strrep("b", 5e5), x), file)
+  rws_write(list(x, strrep("b", 5e5), x), file, compress = FALSE)
   expect_identical(rws_read(file), list(x, strrep("b", 5e5), x))
 })
 
@@ -194,7 +194,7 @@ test_that("a large vector and a wrapper around it are serialized as they are wri
   # the data is written with whichever of the two comes first
   expect_serialized_as_written(list(x, y))
   expect_serialized_as_written(list(y, x))
-  expect_lt(length(rws_serialize(list(y, x))), 1.5 * 8 * length(x))
+  expect_lt(length(rws_serialize(list(y, x), compress = FALSE)), 1.5 * 8 * length(x))
 })
 
 test_that("large vectors that compiled code leads to are serialized as they are written", {
@@ -398,7 +398,7 @@ test_that("what is known about a sorted vector is kept", {
 test_that("repeated strings are written once", {
   x <- rep(c("alpha", "beta", "gamma"), 1e4)
   expect_roundtrip(x)
-  expect_lt(length(rws_serialize(x)), 2 * length(x))
+  expect_lt(length(rws_serialize(x, compress = FALSE)), 2 * length(x))
 })
 
 test_that("a string is found again after the tables of strings have grown", {
@@ -444,7 +444,7 @@ test_that("strings that repeat are written as references of any size, and NA as 
     x <- c(distinct, repeats)
 
     # the repeats come last, and the byte that ends the input after them
-    bytes <- rws_serialize(x)
+    bytes <- rws_serialize(x, compress = FALSE)
     expected <- c(reference_bytes(repeats, distinct), as.raw(0x1f))
     expect_true(identical(bytes[length(bytes) - rev(seq_along(expected)) + 1L], expected))
 
@@ -463,7 +463,7 @@ test_that("short references of mixed widths can run into a new string or a buffe
   x <- c(distinct, labels, "new", repeats)
   expected <- c(reference_bytes(repeats, distinct), as.raw(0x1f))
 
-  bytes <- rws_serialize(x)
+  bytes <- rws_serialize(x, compress = FALSE)
   expect_identical(utils::tail(bytes, length(expected)), expected)
   expect_identical(rws_unserialize(bytes), x)
 
@@ -483,7 +483,7 @@ test_that("a vector that starts with NA round-trips, as the first strings that t
 
   # two of NA, a new string of one character, and a reference to it
   x <- c(NA, NA, "a", "a", NA)
-  bytes <- rws_serialize(x)
+  bytes <- rws_serialize(x, compress = FALSE)
   expect_identical(bytes[length(bytes) - 6:0], as.raw(c(0x00, 0x00, 0x0a, 0x61, 0x01, 0x00, 0x1f)))
   expect_roundtrip(x)
 })
@@ -498,7 +498,7 @@ test_that("a batch of string references can end at a new string or the end of a 
 
   # An unknown id after a full batch and a partial one still goes through
   # the usual check. The last reference precedes the end marker.
-  bytes <- rws_serialize(list(distinct, rep(distinct[c(1, 65537L)], 18L)))
+  bytes <- rws_serialize(list(distinct, rep(distinct[c(1, 65537L)], 18L)), compress = FALSE)
   bytes[length(bytes) - 3:1] <- as.raw(c(0xff, 0xff, 0x0f))
   expect_error(rws_unserialize(bytes), "unknown string")
 })
@@ -521,13 +521,13 @@ test_that("strings that repeat round-trip where a buffer ends inside one of them
   for (ahead in 0:9) {
     x <- c(distinct, rep(distinct[[1]], ahead), repeats)
 
-    bytes <- rws_serialize(x)
+    bytes <- rws_serialize(x, compress = FALSE)
     expect_true(identical(bytes[length(bytes) - rev(seq_along(expected)) + 1L], expected))
     expect_true(identical(rws_unserialize(bytes), x))
     expect_compressed_roundtrip(x)
 
     # a reader of a file has a buffer where one of memory has it all
-    rws_write(x, file)
+    rws_write(x, file, compress = FALSE)
     expect_true(identical(readBin(file, "raw", file.size(file)), bytes))
     expect_true(identical(rws_read(file), x))
 
@@ -543,7 +543,7 @@ test_that("a column of labels round-trips after more strings than it has labels"
   column <- labels[rep_len(c(1L, 2L, 2L, 3L, 1L), 3e5)]
   x <- list(ids, column, rev(column), ids[c(1, 1e5)])
 
-  bytes <- rws_serialize(x)
+  bytes <- rws_serialize(x, compress = FALSE)
   expected <- c(reference_bytes(ids[c(1, 1e5)], c(ids, "yes", "no")), as.raw(0x1f))
   expect_true(identical(bytes[length(bytes) - rev(seq_along(expected)) + 1L], expected))
 

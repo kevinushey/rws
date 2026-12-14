@@ -404,13 +404,13 @@ write_files <- function(label, lib, dir) {
   for (name in names(objects)) {
     stem <- file.path(dir, sprintf("%s__%s", label, name))
     saveRDS(objects[[name]], paste0(stem, ".rds"), version = 3)
-    rws_write(objects[[name]], paste0(stem, "__plain.rws"))
+    rws_write(objects[[name]], paste0(stem, "__plain.rws"), compress = FALSE)
     rws_write(objects[[name]], paste0(stem, "__zstd.rws"), compress = TRUE)
   }
 
   ws <- make_workspace(objects)
   stem <- file.path(dir, sprintf("%s__workspace", label))
-  rws_save(paste0(stem, "__plain.rwsw"), envir = ws)
+  rws_save(paste0(stem, "__plain.rwsw"), envir = ws, compress = FALSE)
   rws_save(paste0(stem, "__zstd.rwsw"), envir = ws, compress = TRUE)
 }
 
