@@ -66,12 +66,19 @@ object that gets an ID. For example, `8c` combines the integer tag
 order, starting at zero, so the first occurrence needs only the flag. A
 later occurrence carries the ID explicitly.
 
-An attribute list ends with a NULL tag (`00`). Before R 4.6, R’s
-serializer kept a bit indicating that a vector had room to grow. On
-those versions rws records the bit with a `20` terminator, even if the
-attribute list is empty. Older readers recognize the NULL kind in the
-low five bits. Like R, rws saves only the elements in use, so the
-restored vector has no spare capacity.
+An attribute list ends with a NULL tag (`00`). Its high bits can record
+two details even if the list is empty. Older readers still recognize the
+NULL kind in the low five bits.
+
+- Before R 4.6, R’s serializer kept a bit indicating that a vector had
+  room to grow. On those versions rws records it with bit `20`. Like R,
+  rws saves only the elements in use, so the restored vector has no
+  spare capacity.
+- R sets the object bit when it assigns a nonempty class. Replacing part
+  of a classed vector with a list can drop the class but retain the
+  object bit, which affects method dispatch. Bit `40` tells the reader
+  to invert the object bit after setting the attributes, preserving
+  either kind of disagreement.
 
 An S4 vector can have its `dimnames` slot before `dim`. In that case the
 writer exchanges their positions and sets bit `20` on the symbol or
