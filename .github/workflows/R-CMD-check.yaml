@@ -232,7 +232,12 @@ jobs:
           sed -e "s|^libdir=.*|libdir=$prefix/lib|" -e "s|^includedir=.*|includedir=$prefix/include|" \
             "$(pkg-config --variable=pcfiledir libzstd)/libzstd.pc" > "$prefix/pkgconfig/libzstd.pc"
           export PKG_CONFIG_PATH="$prefix/pkgconfig"
-          LD_LIBRARY_PATH="$prefix/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" RWS_USE_SYSTEM_ZSTD=1 \
+          # R must preserve spaces in the paths reported by pkg-config.
+          ln -s "$prefix" "$RUNNER_TEMP/with spaces"
+          mkdir "$RUNNER_TEMP/r-pkgconfig"
+          sed "s|$prefix/|$RUNNER_TEMP/with spaces/|g" "$prefix/pkgconfig/libzstd.pc" > "$RUNNER_TEMP/r-pkgconfig/libzstd.pc"
+          PKG_CONFIG_PATH="$RUNNER_TEMP/r-pkgconfig" RWS_USE_SYSTEM_ZSTD=1 \
+            LD_LIBRARY_PATH="$prefix/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
             R CMD INSTALL --preclean -l "$RUNNER_TEMP/system" .
           patchelf --print-needed "$RUNNER_TEMP/system/rws/libs/rws.so" | grep -Fx librws-zstd.so
 
@@ -242,14 +247,20 @@ jobs:
           patchelf --print-needed build-pkgconfig/tests/embed/rws-embed | grep -Fx librws-zstd.so
           ctest --test-dir build-pkgconfig --output-on-failure
 
+          cmake -S tests/embed/parent -B build-parent -DZSTD_PREFIX="$prefix"
+          cmake --build build-parent
+          patchelf --print-needed build-parent/rws/tests/embed/rws-embed | grep -Fx librws-zstd.so
+          ctest --test-dir build-parent --output-on-failure
+
           # CPATH is searched after explicit -I flags and before system headers.
           mkdir "$prefix/fallback"
           echo '#error expected the private zstd.h' > "$prefix/fallback/zstd.h"
           export CARGO_TARGET_DIR="$RUNNER_TEMP/cargo"
-          CPATH="$prefix/fallback" LD_LIBRARY_PATH="$prefix/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
-            R CMD cargo test --features system-zstd
-          embed=$(find "$CARGO_TARGET_DIR/debug/deps" -name 'embed-*' -type f -executable)
+          export CPATH="$prefix/fallback"
+          embed=$(cargo test --features system-zstd --test embed --no-run --message-format=json |
+            jq -r 'select(.reason == "compiler-artifact" and .target.name == "embed") | .executable')
           patchelf --print-needed "$embed" | grep -Fx librws-zstd.so
+          LD_LIBRARY_PATH="$prefix/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" R CMD cargo test --features system-zstd
 
   # R for Windows is built with gcc, and so is the package. A program that
   # embeds R may be built with Microsoft's compiler, which takes neither all

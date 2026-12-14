@@ -1,7 +1,0 @@
-# Set RWS_USE_SYSTEM_ZSTD=1 to use an installed libzstd. Put explicit
-# search paths ahead of those from pkg-config, when available.
-ZSTD_CPPFLAGS_1 = -DRWS_USE_SYSTEM_ZSTD $(RWS_ZSTD_CPPFLAGS) `pkg-config --cflags libzstd 2>/dev/null`
-ZSTD_LIBS_1 = $(RWS_ZSTD_LDFLAGS) `pkg-config --libs libzstd 2>/dev/null || echo -lzstd`
-
-PKG_CPPFLAGS = -I../inst/include $(ZSTD_CPPFLAGS_$(RWS_USE_SYSTEM_ZSTD))
-PKG_LIBS = $(ZSTD_LIBS_$(RWS_USE_SYSTEM_ZSTD))
