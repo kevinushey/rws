@@ -171,12 +171,14 @@ struct R_inpstream_st {
   X(SEXP, Rf_getAttrib, (SEXP, SEXP))                                             \
   X(SEXP, Rf_setAttrib, (SEXP, SEXP, SEXP))                                       \
   X(SEXP, Rf_coerceVector, (SEXP, SEXPTYPE))                                      \
+  X(Rcomplex, Rf_asComplex, (SEXP))                                               \
   X(Rboolean, Rf_inherits, (SEXP, const char*))                                   \
   X(SEXP, Rf_shallow_duplicate, (SEXP))                                           \
   X(Rboolean, R_compute_identical, (SEXP, SEXP, int))                             \
   X(const char*, Rf_type2char, (SEXPTYPE))                                        \
   X(Rboolean, Rf_isFunction, (SEXP))                                              \
   X(Rboolean, Rf_isNumeric, (SEXP))                                               \
+  X(Rboolean, Rf_isVectorAtomic, (SEXP))                                          \
                                                                                   \
   /* memory */                                                                    \
   X(SEXP, Rf_protect, (SEXP))                                                     \
@@ -353,12 +355,14 @@ struct R_inpstream_st {
 # define Rf_getAttrib rws_r.r_Rf_getAttrib
 # define Rf_setAttrib rws_r.r_Rf_setAttrib
 # define Rf_coerceVector rws_r.r_Rf_coerceVector
+# define Rf_asComplex rws_r.r_Rf_asComplex
 # define Rf_inherits rws_r.r_Rf_inherits
 # define Rf_shallow_duplicate rws_r.r_Rf_shallow_duplicate
 # define R_compute_identical rws_r.r_R_compute_identical
 # define Rf_type2char rws_r.r_Rf_type2char
 # define Rf_isFunction rws_r.r_Rf_isFunction
 # define Rf_isNumeric rws_r.r_Rf_isNumeric
+# define Rf_isVectorAtomic rws_r.r_Rf_isVectorAtomic
 
 # define Rf_protect rws_r.r_Rf_protect
 # define Rf_unprotect rws_r.r_Rf_unprotect

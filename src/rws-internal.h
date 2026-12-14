@@ -391,18 +391,26 @@ static inline SEXP rws_comment_symbol(void)
   return symbol;
 }
 
-/* asS3() can leave a slot on a plain vector. Only these representations
-   need a marker to distinguish them from a damaged ordinary attribute.
-   If there are dimensions, the labels always go through the shape checks. */
-static inline bool rws_slot_value(SEXP name, SEXP value, bool has_dim)
+/* A stored value can survive asS3(), a new class, or conversion to a
+   pairlist or call. Decide from its representation whether it needs a
+   marker. The reader uses the same rule to reject a missing or spurious
+   marker. Dimensions and labels still have to fit the object. */
+static inline const char* rws_attribute_error(SEXP name, SEXP value, bool has_dim)
 {
   if (name == R_DimNamesSymbol)
-    return !has_dim;
-  if (name == R_RowNamesSymbol)
-    return TYPEOF(value) != INTSXP && TYPEOF(value) != STRSXP;
-  if (name == R_TspSymbol)
-    return TYPEOF(value) != REALSXP && TYPEOF(value) != INTSXP && TYPEOF(value) != LGLSXP;
-  return name == rws_comment_symbol() && TYPEOF(value) != STRSXP;
+    return has_dim ? NULL : "dimnames without dimensions";
+  if (name == R_RowNamesSymbol) {
+    SEXPTYPE type = TYPEOF(value);
+    return type == INTSXP || type == STRSXP ? NULL : "invalid row names";
+  }
+  if (name == R_TspSymbol) {
+    SEXPTYPE type = TYPEOF(value);
+    return type == REALSXP || type == INTSXP || type == LGLSXP
+      ? NULL : "invalid time series parameters";
+  }
+  if (name == rws_comment_symbol() && TYPEOF(value) != STRSXP)
+    return "invalid comment";
+  return NULL;
 }
 
 /* ---- pointer table ---- */

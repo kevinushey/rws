@@ -378,45 +378,92 @@ static void check_time_span(SEXP x, SEXP tsp, bool empty)
   }
 }
 
+/* Lists and expressions can hold literal extents. Read the scalars
+   without evaluating them or coercing the stored container. As for
+   atomic vectors, keep both parts until we can reject imaginary values. */
+static int non_integer_extent(SEXP dim, const Rcomplex* values, R_xlen_t i)
+{
+  Rcomplex v;
+  if (values == NULL) {
+    SEXP item = VECTOR_ELT(dim, i);
+    if (!Rf_isVectorAtomic(item) || XLENGTH(item) != 1)
+      rws_corrupt("invalid dimensions");
+    v = Rf_asComplex(item);
+  } else {
+    v = values[i];
+  }
+  if (!(v.r >= 0 && v.r <= INT_MAX) || v.r != (int) v.r || v.i != 0)
+    rws_corrupt("non-integer dimension");
+  return (int) v.r;
+}
+
+static bool axis_fits(SEXP axis, int extent)
+{
+  if (axis == R_NilValue)
+    return true;
+  if (!rws_vector_type(TYPEOF(axis)))
+    return false;
+  R_xlen_t n = XLENGTH(axis);
+  return n == 0 || n == extent;
+}
+
 /* Validate the decoded values without assigning them. R's setters can
    coerce dimensions, pad labels or even change the tags of a pairlist.
    Rf_xlength() counts the cells of a pairlist or call as well. */
 static int check_shape(SEXP x, SEXP dim, SEXP labels)
 {
-  if (!rws_vector_type(TYPEOF(dim)) || XLENGTH(dim) == 0)
+  SEXPTYPE type = TYPEOF(dim);
+  if (!rws_vector_type(type))
     rws_corrupt("invalid dimensions");
 
+  /* The attribute list already owns dim and labels. Only temporary
+     views of unusual representations need protection. */
+  int nprotect = 0;
   R_xlen_t rank = XLENGTH(dim);
-  if (TYPEOF(labels) == LISTSXP)
-    labels = Rf_coerceVector(labels, VECSXP);
-  PROTECT(labels);
-  if (labels != R_NilValue && (TYPEOF(labels) != VECSXP || XLENGTH(labels) > rank))
-    rws_corrupt("invalid dimnames");
-
-  /* Keep any imaginary part until we can reject it, even for a list
-     of scalar values. Ordinary integer dimensions need no conversion. */
-  bool integers = TYPEOF(dim) == INTSXP;
-  SEXP extents = PROTECT(integers ? dim : Rf_coerceVector(dim, CPLXSXP));
-  const int* dims = integers ? DATAPTR_RO(extents) : NULL;
-  const Rcomplex* values = integers ? NULL : DATAPTR_RO(extents);
+  R_xlen_t axes = 0;
+  bool flat = false;
+  if (labels != R_NilValue) {
+    if (TYPEOF(labels) == LISTSXP) {
+      labels = PROTECT(Rf_coerceVector(labels, VECSXP));
+      nprotect++;
+    }
+    /* One axis can carry its labels directly. */
+    flat = TYPEOF(labels) != VECSXP;
+    axes = flat ? 1 : XLENGTH(labels);
+    if (axes > rank || (flat && rank != 1))
+      rws_corrupt("invalid dimnames");
+  }
 
   R_xlen_t length = Rf_xlength(x);
+  if (rank == 0) {
+    /* An empty dim slot can only accompany empty data. */
+    if (length != 0)
+      rws_corrupt("invalid dimensions");
+    UNPROTECT(nprotect);
+    return 0;
+  }
+
+  const int* dims = NULL;
+  const Rcomplex* values = NULL;
+  if (type == INTSXP) {
+    dims = DATAPTR_RO(dim);
+  } else if (type != VECSXP && type != EXPRSXP) {
+    SEXP extents = PROTECT(Rf_coerceVector(dim, CPLXSXP));
+    nprotect++;
+    values = DATAPTR_RO(extents);
+  }
+
   R_xlen_t size = 1;
+  bool bad_labels = false;
   int rows = 0;
   for (R_xlen_t i = 0; i < rank; i++) {
-    int extent;
-    if (integers) {
-      extent = dims[i];
-      if (extent < 0)
-        rws_corrupt("invalid dimensions");
-    } else {
-      Rcomplex v = values[i];
-      if (!(v.r >= 0 && v.r <= INT_MAX) || v.r != (int) v.r || v.i != 0)
-        rws_corrupt("non-integer dimension");
-      extent = (int) v.r;
-    }
+    int extent = dims != NULL ? dims[i] : non_integer_extent(dim, values, i);
+    if (extent < 0)
+      rws_corrupt("invalid dimensions");
     if (i == 0)
       rows = extent;
+    if (i < axes && !axis_fits(flat ? labels : VECTOR_ELT(labels, i), extent))
+      bad_labels = true;
     /* For empty arrays we need only see a zero. The product before
        that axis can exceed the maximum length. */
     if (extent == 0)
@@ -430,15 +477,11 @@ static int check_shape(SEXP x, SEXP dim, SEXP labels)
 
   if (size != length)
     rws_corrupt("dims do not match the length of the object");
+  if (bad_labels)
+    rws_corrupt("dimnames do not match the array extent");
 
-  for (R_xlen_t i = 0; labels != R_NilValue && i < XLENGTH(labels); i++) {
-    SEXP axis = VECTOR_ELT(labels, i);
-    int extent = integers ? dims[i] : (int) values[i].r;
-    if (axis != R_NilValue && (!rws_vector_type(TYPEOF(axis)) ||
-        (XLENGTH(axis) != 0 && XLENGTH(axis) != extent)))
-      rws_corrupt("dimnames do not match the array extent");
-  }
-  UNPROTECT(2);
+  if (nprotect)
+    UNPROTECT(nprotect);
   return rows;
 }
 
@@ -456,7 +499,7 @@ static void remember_attribute(SEXP* saved, SEXP value, const char* duplicate)
    calls. Each cell owns the original value, including shared references.
    Return the minimum length required by names for a pairlist whose tail
    may still be on the wire. */
-static R_xlen_t read_attributes(rws_reader* r, SEXP x)
+static R_xlen_t read_attributes(rws_reader* r, SEXP x, bool s4)
 {
   R_xlen_t names = 0;
   SEXP head = R_NilValue;
@@ -467,8 +510,8 @@ static R_xlen_t read_attributes(rws_reader* r, SEXP x)
   SEXP klass = NULL;
   SEXP tsp = NULL;
   bool check_tsp = false;
-  bool marked_slot = false;
   bool elements = rws_has_elements(x);
+  bool check_slots = elements && !s4;
   for (;;) {
     uint8_t tag = rws_peek_u8(r);
     if ((tag & RWS_KIND_MASK) == RWS_NULL) {
@@ -489,9 +532,8 @@ static R_xlen_t read_attributes(rws_reader* r, SEXP x)
     if (TYPEOF(name) != SYMSXP)
       rws_corrupt("attribute name is not a symbol");
 
-    SEXP value = PROTECT(read_item(r));
-    SEXP cell = PROTECT(Rf_cons(value, R_NilValue));
-    SET_TAG(cell, name);
+    /* Link the cell before reading its value, as in read_cells(). */
+    SEXP cell = Rf_cons(R_NilValue, R_NilValue);
     if (head == R_NilValue) {
       head = cell;
       keep(r, head);
@@ -499,14 +541,14 @@ static R_xlen_t read_attributes(rws_reader* r, SEXP x)
       SETCDR(tail, cell);
     }
     tail = cell;
-    UNPROTECT(2);
+    SET_TAG(cell, name);
+    SEXP value = read_item(r);
+    SETCAR(cell, value);
 
-    if (tag & RWS_SLOT_VALUE) {
-      if ((tag & RWS_DIM_SWAPPED) || value == R_NilValue || !rws_vector_type(TYPEOF(x)) ||
-          Rf_isS4(x) || !rws_slot_value(name, value, dim != NULL))
-        rws_corrupt("invalid slot marker");
-      marked_slot = true;
-    }
+    const char* issue = check_slots ? rws_attribute_error(name, value, dim != NULL) : NULL;
+    bool marked = (tag & RWS_SLOT_VALUE) != 0;
+    if (marked && (issue == NULL || value == R_NilValue))
+      rws_corrupt("invalid slot marker");
     if (tag & RWS_DIM_SWAPPED) {
       if (!elements || name != R_DimSymbol || swapped != NULL || value == R_NilValue)
         rws_corrupt("invalid swapped dimensions");
@@ -526,8 +568,6 @@ static R_xlen_t read_attributes(rws_reader* r, SEXP x)
         rws_corrupt("dimensions after dimnames");
     } else if (name == R_DimNamesSymbol) {
       remember_attribute(&labels, value, "duplicate dimnames");
-      if (dim == NULL && !Rf_isS4(x) && !(tag & RWS_SLOT_VALUE))
-        rws_corrupt("dimnames without dimensions");
       if (swapped != NULL) {
         /* Only these two positions changed on the wire. */
         SET_TAG(swapped, R_DimNamesSymbol);
@@ -540,25 +580,20 @@ static R_xlen_t read_attributes(rws_reader* r, SEXP x)
       }
     } else if (name == R_TspSymbol) {
       remember_attribute(&tsp, value, "duplicate tsp");
-      check_tsp = !Rf_isS4(x) && !(tag & RWS_SLOT_VALUE);
-    } else if (!Rf_isS4(x) && !(tag & RWS_SLOT_VALUE)) {
-      if (name == R_NamesSymbol) {
-        R_xlen_t n = Rf_xlength(value);
-        if (n > names)
-          names = n;
-      } else if (name == R_RowNamesSymbol && TYPEOF(value) != INTSXP && TYPEOF(value) != STRSXP)
-        rws_corrupt("invalid row names");
-      else if (name == rws_comment_symbol() && TYPEOF(value) != STRSXP)
-        rws_corrupt("invalid comment");
+      check_tsp = check_slots && !marked;
+    } else if (name == R_NamesSymbol && check_slots && !marked) {
+      R_xlen_t n = Rf_xlength(value);
+      if (n > names)
+        names = n;
     }
+    if (!marked && issue != NULL)
+      rws_corrupt(issue);
   }
 
   if (names && rws_vector_type(TYPEOF(x)) && names > XLENGTH(x))
     rws_corrupt("too many names");
   if (swapped != NULL)
     rws_corrupt("missing dimnames after swapped dimensions");
-  if (marked_slot && Rf_isObject(x))
-    rws_corrupt("slot marker on a classed object");
 
   rws_r.set_attrib(x, head);
   if (head != R_NilValue)
@@ -602,7 +637,7 @@ static void begin(rws_reader* r, SEXP x, uint8_t tag)
 static void finish(rws_reader* r, SEXP x, uint8_t tag)
 {
   if (tag & RWS_FLAG_ATTR)
-    read_attributes(r, x);
+    read_attributes(r, x, (tag & RWS_FLAG_S4) != 0);
 }
 
 /*
@@ -616,7 +651,7 @@ static void finish_leaf(rws_reader* r, SEXP x, uint8_t tag)
     return;
 
   keep(r, x);
-  read_attributes(r, x);
+  read_attributes(r, x, (tag & RWS_FLAG_S4) != 0);
   release(r, 1);
 }
 
@@ -1023,7 +1058,7 @@ static SEXP read_cells(rws_reader* r, uint8_t tag, SEXP* last, R_xlen_t* needed)
     /* Names on this cell count from here. Carry only the number of
        cells still needed, even if successive runs have names. */
     if (flags & RWS_CELL_ATTR) {
-      R_xlen_t names = read_attributes(r, cell);
+      R_xlen_t names = read_attributes(r, cell, (flags & RWS_CELL_S4) != 0);
       if (names > *needed)
         *needed = names;
     }
