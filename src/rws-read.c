@@ -355,13 +355,9 @@ static SEXP read_string(rws_reader* r)
    row count using this session's ts.eps. ts() can use its own tolerance,
    and reshaping can leave the original span in place. Check the structure
    and keep the span as written, including its sharing. */
-static void check_time_span(SEXP x, SEXP tsp, bool empty)
+static void check_time_span(SEXP tsp)
 {
   if (!Rf_isNumeric(tsp) || XLENGTH(tsp) != 3)
-    rws_corrupt("invalid time series parameters");
-
-  /* A ts can keep its original span even after losing its last row. */
-  if (empty && !Rf_inherits(x, "ts"))
     rws_corrupt("invalid time series parameters");
 
   /* As in R's tspgets(), reject nonpositive frequencies. R normally
@@ -410,7 +406,7 @@ static bool axis_fits(SEXP axis, int extent)
 /* Validate the decoded values without assigning them. R's setters can
    coerce dimensions, pad labels or even change the tags of a pairlist.
    Rf_xlength() counts the cells of a pairlist or call as well. */
-static int check_shape(SEXP x, SEXP dim, SEXP labels)
+int rws_check_shape(SEXP x, SEXP dim, SEXP labels)
 {
   SEXPTYPE type = TYPEOF(dim);
   if (!rws_vector_type(type))
@@ -549,6 +545,7 @@ static R_xlen_t read_attributes(rws_reader* r, SEXP x, bool s4)
   SEXP klass = NULL;
   SEXP tsp = NULL;
   bool check_tsp = false;
+  bool marked_tsp = false;
   bool elements = rws_has_elements(x);
   bool check_slots = elements && !s4;
   for (;;) {
@@ -584,15 +581,28 @@ static R_xlen_t read_attributes(rws_reader* r, SEXP x, bool s4)
     SEXP value = read_item(r);
     SETCAR(cell, value);
 
-    const char* issue = check_slots ? rws_attribute_error(name, value, dim != NULL) : NULL;
-    bool marked = (tag & RWS_SLOT_VALUE) != 0;
-    if (marked && (issue == NULL || value == R_NilValue))
-      rws_corrupt("invalid slot marker");
     if (tag & RWS_DIM_SWAPPED) {
       if (!elements || name != R_DimSymbol || swapped != NULL || value == R_NilValue)
         rws_corrupt("invalid swapped dimensions");
       swapped = cell;
     }
+
+    /* Older writers left even pairlist-valued names unmarked. Keep the
+       length check for those streams and for ordinary names on cells. */
+    bool marked = (tag & RWS_SLOT_VALUE) != 0;
+    if (check_slots && name == R_NamesSymbol && !marked) {
+      R_xlen_t n = Rf_xlength(value);
+      if (n > names)
+        names = n;
+      continue;
+    }
+
+    const char* issue = check_slots ? rws_attribute_error(x, name, value, dim != NULL) : NULL;
+    /* A numeric triple needs the row count and class, either of which
+       can follow it. Always validate the frequency, even when marked. */
+    bool span = check_slots && name == R_TspSymbol && issue == NULL;
+    if (marked && !span && (issue == NULL || value == R_NilValue))
+      rws_corrupt("invalid slot marker");
 
     if (name == R_ClassSymbol) {
       remember_attribute(&klass, value, "duplicate class");
@@ -619,11 +629,8 @@ static R_xlen_t read_attributes(rws_reader* r, SEXP x, bool s4)
       }
     } else if (name == R_TspSymbol) {
       remember_attribute(&tsp, value, "duplicate tsp");
-      check_tsp = check_slots && !marked;
-    } else if (name == R_NamesSymbol && check_slots && !marked) {
-      R_xlen_t n = Rf_xlength(value);
-      if (n > names)
-        names = n;
+      check_tsp = span;
+      marked_tsp = marked;
     }
     if (!marked && issue != NULL)
       rws_corrupt(issue);
@@ -640,10 +647,13 @@ static R_xlen_t read_attributes(rws_reader* r, SEXP x, bool s4)
 
   if (Rf_isObject(x) && TYPEOF(x) != INTSXP && Rf_inherits(x, "factor") && !character_factor_codes(x))
     rws_corrupt("invalid factor");
-  int rows = dim != NULL ? check_shape(x, dim, labels == NULL ? R_NilValue : labels) : -1;
+  int rows = dim != NULL ? rws_check_shape(x, dim, labels == NULL ? R_NilValue : labels) : -1;
   if (check_tsp) {
-    bool empty = rows == 0 || (rows < 0 && rws_vector_type(TYPEOF(x)) && XLENGTH(x) == 0);
-    check_time_span(x, tsp, empty);
+    if (rows < 0 && rws_vector_type(TYPEOF(x)) && XLENGTH(x) == 0)
+      rows = 0;
+    if (marked_tsp != rws_span_needs_marker(x, rows))
+      rws_corrupt(marked_tsp ? "invalid slot marker" : "invalid time series parameters");
+    check_time_span(tsp);
   }
   return names;
 }
