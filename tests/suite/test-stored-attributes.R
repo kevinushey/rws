@@ -72,6 +72,23 @@ test_that("a pairlist retains its integer dimension labels and their sharing", {
   expect_true(same_object(dimnames(out[[1L]]), out[[2L]]))
 })
 
+test_that("checking dimnames respects the rank and the stored list type", {
+  x <- asS4(matrix(1:4, 2L))
+  for (bad in list("text", list(NULL, NULL, NULL), list(quote(a), NULL), pairlist("a", NULL))) {
+    methods::slot(x, "dimnames", check = FALSE) <- bad
+    expect_error(roundtrip(x), "dimnames")
+  }
+
+  # R's getter refuses old-style pairlist labels, but serialize() retains
+  # them. Compare the entire object without calling the getter.
+  labels <- pairlist(1:2, c("a", "b"))
+  methods::slot(x, "dimnames", check = FALSE) <- labels
+  pair <- list(x, labels)
+  out <- roundtrip(pair)
+  expect_identical(out, pair)
+  expect_serialized_alike(out, pair)
+})
+
 test_that("a declared dimnames slot can be metadata on a vector without dimensions", {
   labels <- methods::setClass(
     "RwsStoredLabels",
@@ -208,6 +225,17 @@ test_that("a time span can outlive the last observation", {
   x <- ts(list(1))
   x[[1L]] <- NULL
   check_stored_attribute(x, "tsp")
+
+  # A matrix with zero rows needs the ts class to keep a stale span.
+  dim(x) <- c(0L, 1L)
+  check_stored_attribute(x, "tsp")
+  expect_error(roundtrip(unclass(x)), "time series")
+
+  # A matrix with zero columns can still have observations on the time axis.
+  y <- ts(matrix(1:4, 2L))[, FALSE, drop = FALSE]
+  expect_identical(dim(y), c(2L, 0L))
+  check_stored_attribute(y, "tsp")
+  check_stored_attribute(unclass(y), "tsp")
 
   y <- ts(matrix(1:3, nrow = 1L))
   check_stored_attribute(drop(y[, FALSE, drop = FALSE]), "tsp")
