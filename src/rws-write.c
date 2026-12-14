@@ -757,9 +757,15 @@ static SEXP length_attribute(SEXP name, SEXP value, void* data)
   return name == R_DimSymbol || name == R_TspSymbol ? name : NULL;
 }
 
+static bool shared_cell(rws_writer* w, SEXP cell)
+{
+  return rws_maybe_shared(cell) || cell == w->root_object;
+}
+
 /*
- * Only the first cell of a run gets an id. End the run before a cell
- * that can be reached another way and write that cell as the tail item.
+ * Only the first cell of a run can get an id or use its wrapper. End
+ * the run before a shared cell or a possible wrapper. An earlier cell
+ * can register the wrapper after we have counted the run.
  */
 static SEXP write_cells(rws_writer* w, SEXP x, uint8_t tag)
 {
@@ -772,8 +778,10 @@ static SEXP write_cells(rws_writer* w, SEXP x, uint8_t tag)
   bool full_length = false;
   SEXP tail = x;
   for (; is_cell(tail); tail = CDR(tail)) {
-    if (n > 0 && !full_length && (rws_maybe_shared(tail) || tail == w->root_object))
-      break;
+    if (n > 0 && !full_length) {
+      if (shared_cell(w, tail) || (w->wrappers != NULL && Rf_isObject(tail)))
+        break;
+    }
     /* R checks dimensions and time spans against the length of the list.
        Keep that suffix together so even an older reader has all its cells
        before checking the attributes, including through cycles. */
@@ -828,7 +836,8 @@ static void write_pairlist(rws_writer* w, SEXP x, uint8_t tag)
     if (write_ref(w, tail))
       return;
 
-    tail = write_cells(w, tail, RWS_PAIRLIST | RWS_FLAG_SHARED);
+    bool shared = shared_cell(w, tail);
+    tail = write_cells(w, tail, RWS_PAIRLIST | (shared ? RWS_FLAG_SHARED : 0));
   }
   write_item(w, tail, false);
 }
