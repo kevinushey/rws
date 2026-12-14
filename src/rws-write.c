@@ -1065,7 +1065,7 @@ static void share_promise(SEXP sym, SEXP env, rws_binding* binding)
  * for x. A lookup only finds the first. Follow the frame (or hash chain)
  * from there, remembering how far we got at each name's first position.
  */
-static SEXP shadowed_bindings(SEXP env, SEXP names, R_xlen_t* count)
+static SEXP shadowed_bindings(SEXP env, SEXP names, SEXP* visible, R_xlen_t* count)
 {
   R_xlen_t n = XLENGTH(names);
   if (n < 2)
@@ -1080,15 +1080,19 @@ static SEXP shadowed_bindings(SEXP env, SEXP names, R_xlen_t* count)
     if (i == j)
       continue;
 
-    if (cells == R_NilValue)
+    if (cells == R_NilValue) {
       cells = PROTECT(Rf_allocVector(VECSXP, n));
+      *visible = PROTECT(Rf_allocVector(VECSXP, n));
+    }
 
     SEXP sym = Rf_installTrChar(STRING_ELT(names, i));
     SEXP cell = VECTOR_ELT(cells, j);
-    if (cell == R_NilValue)
+    if (cell == R_NilValue) {
       cell = rws_binding_cell(sym, env);
-    if (cell == NULL)
-      Rf_error("rws: no binding for '%s'", CHAR(PRINTNAME(sym)));
+      if (cell == NULL)
+        Rf_error("rws: no binding for '%s'", CHAR(PRINTNAME(sym)));
+      SET_VECTOR_ELT(*visible, j, cell);
+    }
     do {
       cell = CDR(cell);
       if (cell == R_NilValue)
@@ -1100,12 +1104,8 @@ static SEXP shadowed_bindings(SEXP env, SEXP names, R_xlen_t* count)
     (*count)++;
   }
 
-  if (cells != R_NilValue) {
-    for (R_xlen_t i = 0; i < n; i++)
-      if (INTEGER(first)[i] == i + 1)
-        SET_VECTOR_ELT(cells, i, R_NilValue);
-    UNPROTECT(1);
-  }
+  if (cells != R_NilValue)
+    UNPROTECT(2);
   UNPROTECT(1);
   return cells;
 }
@@ -1130,11 +1130,13 @@ static void write_bindings(rws_writer* w, SEXP env, SEXP names, bool reverse)
   R_xlen_t count = 0;
   /* A plain frame written as an object was already checked for duplicates. */
   SEXP cells = R_NilValue;
+  SEXP visible = R_NilValue;
   if (!reverse || rws_env_hash_size(env) > 0)
-    cells = shadowed_bindings(env, names, &count);
+    cells = shadowed_bindings(env, names, &visible, &count);
   SEXP probe = R_NilValue;
   if (count != 0) {
     PROTECT(cells);
+    PROTECT(visible);
     probe = PROTECT(binding_probe());
     w->flags |= RWS_HEADER_SHADOWED;
     rws_put_u8(w, RWS_BINDING_DUPLICATES);
@@ -1146,8 +1148,15 @@ static void write_bindings(rws_writer* w, SEXP env, SEXP names, bool reverse)
     SEXP sym = Rf_installTrChar(STRING_ELT(names, pos));
     SEXP source = env;
     if (count != 0 && VECTOR_ELT(cells, pos) != R_NilValue) {
-      source = probe;
-      SET_VECTOR_ELT(rws_r.hashtab(probe), 0, VECTOR_ELT(cells, pos));
+      SEXP head = VECTOR_ELT(visible, pos);
+      if (head == R_NilValue) {
+        source = probe;
+        SET_VECTOR_ELT(rws_r.hashtab(probe), 0, VECTOR_ELT(cells, pos));
+      } else if (rws_binding_cell(sym, env) != head) {
+        /* A wrapper removed the visible binding. Looking it up again
+           would now write the hidden value twice. */
+        Rf_error("rws: binding changed while writing '%s'", CHAR(PRINTNAME(sym)));
+      }
     }
 
     rws_binding binding;
@@ -1202,7 +1211,7 @@ static void write_bindings(rws_writer* w, SEXP env, SEXP names, bool reverse)
   }
 
   if (count != 0)
-    UNPROTECT(2);
+    UNPROTECT(3);
 }
 
 /* In the order of their names, which is the order load() returns them in. */
@@ -1238,6 +1247,10 @@ static void write_frame_cells(rws_writer* w, SEXP frame)
   R_xlen_t remaining = Rf_xlength(frame);
   rws_put_varint(w, (uint64_t) remaining);
   SEXP probe = PROTECT(binding_probe());
+  /* A later callback can unbind a value whose data the writer has
+     borrowed. The cell alone would not keep its old value alive. */
+  SEXP values = PROTECT(Rf_allocVector(VECSXP, remaining));
+  rws_writer_keep(w, values);
   SEXP cell = frame;
   while (cell != R_NilValue) {
     if (remaining == 0)
@@ -1270,20 +1283,23 @@ static void write_frame_cells(rws_writer* w, SEXP frame)
     if (rws_has_attributes(cell) || Rf_isObject(cell))
       flags |= RWS_FRAME_ATTR;
 
-    SEXP value = PROTECT(CAR(cell));
+    SEXP value = CAR(cell);
+    SET_VECTOR_ELT(values, remaining, value);
     rws_put_u8(w, flags);
     write_item(w, sym, false);
     write_item(w, value, false);
     /* The cell belongs to the frame. Its metadata does not describe
        the shape of a standalone pairlist. */
-    if (flags & RWS_FRAME_ATTR)
+    if (flags & RWS_FRAME_ATTR) {
+      rws_writer_keep(w, cell);
       write_stored_attributes(w, cell, false);
+    }
     cell = CDR(cell);
-    UNPROTECT(2);
+    UNPROTECT(1);
   }
   if (remaining != 0)
     Rf_error("rws: frame changed while writing");
-  UNPROTECT(1);
+  UNPROTECT(2);
 }
 
 static void write_env(rws_writer* w, SEXP x, uint8_t tag)

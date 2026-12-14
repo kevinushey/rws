@@ -173,3 +173,23 @@ test_that("dimensions retained on a shortened frame are metadata", {
   bytes[at] <- as.raw(3)
   expect_error(rws_unserialize(bytes), "dims exceed")
 })
+
+test_that("data borrowed from an earlier frame cell stays alive until commit", {
+  make <- function() {
+    cells <- pairlist(a = rep(as.raw(42), 32768L), b = structure(1, class = "rws_drop_earlier"))
+    attr(cells, "note") <- "frame"
+    evalq(environment(), cells, baseenv())
+  }
+  e <- make()
+  wrap <- function(x) {
+    rm(a, envir = e)
+    gc()
+    unclass(x)
+  }
+  rws_register_wrapper("rws_drop_earlier", wrap, identity)
+  on.exit(rws_unregister_wrapper("rws_drop_earlier"))
+  out <- rws_unserialize(rws_serialize(e, compress = "none"))
+  expect_false(exists("a", e, inherits = FALSE))
+  expect_identical(out$a, rep(as.raw(42), 32768L))
+  expect_identical(out$b, 1)
+})

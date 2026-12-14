@@ -1249,6 +1249,17 @@ typedef struct hash_layout {
   bool fitted;     /* use the chain count only for validation */
 } hash_layout;
 
+/* An unwrap method may have loaded bindings into the same workspace.
+   Check at the point of assignment, after reading the incoming value. */
+static void check_workspace_target(SEXP sym, SEXP env)
+{
+  SEXP cell = rws_binding_cell(sym, env);
+  if (cell != NULL)
+    for (SEXP next = CDR(cell); next != R_NilValue; next = CDR(next))
+      if (TAG(next) == sym)
+        Rf_error("rws: target already has shadowed bindings for '%s'", CHAR(PRINTNAME(sym)));
+}
+
 /*
  * Make way in 'env' for a binding of 'sym' that is not an active one, if it
  * has an active one. R gives what is assigned to an active binding to the
@@ -1260,8 +1271,10 @@ typedef struct hash_layout {
  * A locked binding is left for R to refuse, as it refuses to change one
  * that is not active, and a locked environment has R refuse the removal.
  */
-static void make_way(SEXP sym, SEXP env)
+static void make_way(rws_reader* r, SEXP sym, SEXP env)
 {
+  if (env == r->root_env)
+    check_workspace_target(sym, env);
   if (!rws_has_binding(sym, env) || !R_BindingIsActive(sym, env) || R_BindingIsLocked(sym, env))
     return;
 
@@ -1278,6 +1291,9 @@ static void restore_shadowed(SEXP env, SEXP names, SEXP cells, bool workspace)
   R_xlen_t n = XLENGTH(names);
   SEXP first = PROTECT(Rf_match(names, names, 0));
   bool hashed = rws_env_hash_size(env) != 0;
+  /* Methods run while reading values can lock the destination. */
+  if (R_EnvironmentIsLocked(env))
+    Rf_error("rws: cannot add shadowed bindings to a locked environment");
   SEXP previous = R_NilValue;
   for (R_xlen_t i = 0; i < n; i++) {
     R_xlen_t j = INTEGER(first)[i] - 1;
@@ -1391,15 +1407,6 @@ static SEXP read_bindings(rws_reader* r, SEXP env, R_xlen_t n, const hash_layout
         if (!hidden)
           Rf_defineVar(sym, R_NilValue, seen);
       }
-      /* Replacing the visible binding must not leave stale copies at
-         the back of a chain, or silently remove locked bindings. */
-      if (!hidden) {
-        SEXP cell = rws_binding_cell(sym, env);
-        if (cell != NULL)
-          for (SEXP next = CDR(cell); next != R_NilValue; next = CDR(next))
-            if (TAG(next) == sym)
-              Rf_error("rws: target already has shadowed bindings for '%s'", CHAR(PRINTNAME(sym)));
-      }
     }
 
     bool is_direct = (uint64_t) visible <= direct;
@@ -1437,14 +1444,14 @@ static SEXP read_bindings(rws_reader* r, SEXP env, R_xlen_t n, const hash_layout
     case RWS_BINDING_VALUE: {
       SEXP value = PROTECT(read_item(r));
       if (may_be_active)
-        make_way(sym, target);
+        make_way(r, sym, target);
       Rf_defineVar(sym, value, target);
       UNPROTECT(1);
       break;
     }
     case RWS_BINDING_MISSING:
       if (may_be_active)
-        make_way(sym, target);
+        make_way(r, sym, target);
       Rf_defineVar(sym, R_MissingArg, target);
       break;
     case RWS_BINDING_DELAYED: {
@@ -1455,7 +1462,7 @@ static SEXP read_bindings(rws_reader* r, SEXP env, R_xlen_t n, const hash_layout
         rws_corrupt("invalid promise environment");
 
       if (may_be_active)
-        make_way(sym, target);
+        make_way(r, sym, target);
 
       /* A shared default carries its own environment. See share_promise(). */
       if (missing != 0 && eval_env == R_EmptyEnv && TYPEOF(code) == PROMSXP)
@@ -1481,7 +1488,7 @@ static SEXP read_bindings(rws_reader* r, SEXP env, R_xlen_t n, const hash_layout
 
       PROTECT(eval_env);
       if (may_be_active)
-        make_way(sym, target);
+        make_way(r, sym, target);
       rws_make_forced_binding(sym, code, value, target);
       if (eval_env != R_NilValue)
         rws_set_promise_env(sym, target, eval_env);
@@ -1494,6 +1501,8 @@ static SEXP read_bindings(rws_reader* r, SEXP env, R_xlen_t n, const hash_layout
       if (!Rf_isFunction(fun))
         rws_corrupt("active binding is not a function");
 
+      if (target == r->root_env)
+        check_workspace_target(sym, target);
       /* R refuses to turn an ordinary binding into an active one */
       if (rws_has_binding(sym, target) && !R_BindingIsActive(sym, target))
         rws_remove_binding(sym, target);

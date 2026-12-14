@@ -41,10 +41,11 @@ object or itself select the same wrapper. Objects written entirely by
 R's own serializer, such as constants inside bytecode, bypass these
 methods.
 
-Treat the input to each method as read-only. In particular, avoid
-changing shared environments or external pointers in place.
-Other objects that refer to them may still be loading. A method can
-build and modify a new object of its own.
+Treat the input to each method as read-only. Methods must not change
+shared environments or external pointers in place, including the
+environment being saved or loaded into. Other objects that refer to
+them may still be loading. A method can build and modify a new
+object of its own.
 
 rws saves the class name and the name of the package that registered
 the methods. On read, rws loads that namespace if necessary and looks

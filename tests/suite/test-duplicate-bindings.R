@@ -230,3 +230,57 @@ test_that("a shadowed name cannot occupy another hash chain", {
   expect_identical(as.list(out), as.list(e))
   expect_lt(env.profile(out)$size, 100L)
 })
+
+# A method must leave shared environments alone. Even a method that
+# breaks that rule must not bypass checks on the caller's environment.
+test_that("a workspace locked by an unwrap method cannot gain a hidden binding", {
+  into <- new.env(parent = emptyenv())
+  unwrap <- function(x) {
+    lockEnvironment(into, bindings = FALSE)
+    x
+  }
+  rws_register_wrapper("rws_lock_target", unclass, unwrap)
+  on.exit(rws_unregister_wrapper("rws_lock_target"))
+  hidden <- structure(2, class = "rws_lock_target")
+  e <- evalq(environment(), list(x = 1, x = hidden), baseenv())
+  file <- tempfile()
+  on.exit(unlink(file), add = TRUE)
+  rws_save(file, e)
+  expect_error(rws_load(file, into), "locked environment")
+  expect_identical(as.list(into), list(x = 1))
+})
+
+test_that("an unwrap method cannot strand a new shadowed binding", {
+  into <- new.env(parent = emptyenv())
+  nested <- tempfile()
+  file <- tempfile()
+  on.exit(unlink(c(file, nested)))
+  rws_save(nested, evalq(environment(), list(x = 1, x = 2), baseenv()))
+  unwrap <- function(x) {
+    rws_load(nested, into)
+    x
+  }
+  rws_register_wrapper("rws_nested_load", unclass, unwrap)
+  on.exit(rws_unregister_wrapper("rws_nested_load"), add = TRUE)
+  value <- structure(3, class = "rws_nested_load")
+  rws_save(file, list2env(list(x = value), parent = emptyenv()))
+  expect_error(rws_load(file, into), "target already has shadowed bindings")
+  expect_identical(as.list(into), list(x = 1, x = 2))
+})
+
+test_that("a hidden binding cannot take the place of the visible one during a save", {
+  hidden <- structure(2, class = "rws_drop_visible")
+  e <- attached_copy(list(x = hidden, x = 1))
+  expect_identical(e$x, 1)
+  wrap <- function(x) {
+    rm(x, envir = e)
+    unclass(x)
+  }
+  rws_register_wrapper("rws_drop_visible", wrap, identity)
+  on.exit(rws_unregister_wrapper("rws_drop_visible"))
+  file <- tempfile()
+  on.exit(unlink(file), add = TRUE)
+  rws_write("previous", file)
+  expect_error(rws_write(e, file), "binding changed")
+  expect_identical(rws_read(file), "previous")
+})
