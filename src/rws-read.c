@@ -485,6 +485,45 @@ static int check_shape(SEXP x, SEXP dim, SEXP labels)
   return rows;
 }
 
+/* attr(x, "names") <- f can turn a factor's codes into strings
+   while keeping its class and levels. The names can also be saved
+   on their own, or read before x. Recognize only the decimal codes
+   that R produces, including missing values. */
+static bool character_factor_codes(SEXP x)
+{
+  if (TYPEOF(x) != STRSXP)
+    return false;
+
+  SEXP levels = Rf_getAttrib(x, Rf_install("levels"));
+  if (TYPEOF(levels) != STRSXP)
+    return false;
+
+  uint64_t limit = (uint64_t) XLENGTH(levels);
+  R_xlen_t n = XLENGTH(x);
+  for (R_xlen_t i = 0; i < n; i++) {
+    if (i != 0 && i % (RWS_INTERRUPT_BYTES / sizeof(SEXP)) == 0)
+      R_CheckUserInterrupt();
+
+    SEXP value = STRING_ELT(x, i);
+    if (value == NA_STRING)
+      continue;
+
+    const char* p = CHAR(value);
+    if (*p < '1' || *p > '9')
+      return false;
+
+    uint64_t code = 0;
+    for (; *p; p++) {
+      if (*p < '0' || *p > '9')
+        return false;
+      code = code * 10 + (unsigned) (*p - '0');
+      if (code > limit || code > INT_MAX)
+        return false;
+    }
+  }
+  return true;
+}
+
 /* R looks up the first occurrence of a name. A second value cannot
    safely stand in for it in a check that runs after the whole list. */
 static void remember_attribute(SEXP* saved, SEXP value, const char* duplicate)
@@ -599,7 +638,7 @@ static R_xlen_t read_attributes(rws_reader* r, SEXP x, bool s4)
   if (head != R_NilValue)
     release(r, 1);
 
-  if (Rf_isObject(x) && TYPEOF(x) != INTSXP && Rf_inherits(x, "factor"))
+  if (Rf_isObject(x) && TYPEOF(x) != INTSXP && Rf_inherits(x, "factor") && !character_factor_codes(x))
     rws_corrupt("invalid factor");
   int rows = dim != NULL ? check_shape(x, dim, labels == NULL ? R_NilValue : labels) : -1;
   if (check_tsp) {
