@@ -272,7 +272,7 @@ test_that("a time span can outlive the last observation", {
   # A matrix with zero rows needs the ts class to keep a stale span.
   dim(x) <- c(0L, 1L)
   check_stored_attribute(x, "tsp")
-  expect_error(roundtrip(unclass(x)), "time series")
+  check_stored_attribute(unclass(x), "tsp")
 
   # A matrix with zero columns can still have observations on the time axis.
   y <- ts(matrix(1:4, 2L))[, FALSE, drop = FALSE]

@@ -405,6 +405,14 @@ static inline bool rws_slot_value(SEXP name, SEXP value, bool has_dim)
   return name == rws_comment_symbol() && TYPEOF(value) != STRSXP;
 }
 
+/* Deleting the last value can leave a numeric span on a plain vector.
+   Mark it separately from an ordinary time series that still has rows. */
+static inline bool rws_empty_tsp(SEXP x, SEXP name, SEXP value)
+{
+  return name == R_TspSymbol && rws_vector_type(TYPEOF(x)) && XLENGTH(x) == 0 &&
+    Rf_isNumeric(value) && XLENGTH(value) == 3;
+}
+
 /* ---- pointer table ---- */
 
 /*

@@ -467,6 +467,7 @@ static R_xlen_t read_attributes(rws_reader* r, SEXP x)
   SEXP klass = NULL;
   SEXP tsp = NULL;
   bool check_tsp = false;
+  bool empty_tsp_slot = false;
   bool marked_slot = false;
   bool elements = rws_has_elements(x);
   for (;;) {
@@ -503,7 +504,7 @@ static R_xlen_t read_attributes(rws_reader* r, SEXP x)
 
     if (tag & RWS_SLOT_VALUE) {
       if ((tag & RWS_DIM_SWAPPED) || value == R_NilValue || !rws_vector_type(TYPEOF(x)) ||
-          Rf_isS4(x) || !rws_slot_value(name, value, dim != NULL))
+          Rf_isS4(x) || !(rws_slot_value(name, value, dim != NULL) || rws_empty_tsp(x, name, value)))
         rws_corrupt("invalid slot marker");
       marked_slot = true;
     }
@@ -540,7 +541,8 @@ static R_xlen_t read_attributes(rws_reader* r, SEXP x)
       }
     } else if (name == R_TspSymbol) {
       remember_attribute(&tsp, value, "duplicate tsp");
-      check_tsp = !Rf_isS4(x) && !(tag & RWS_SLOT_VALUE);
+      empty_tsp_slot = (tag & RWS_SLOT_VALUE) && rws_empty_tsp(x, name, value);
+      check_tsp = !Rf_isS4(x) && (!(tag & RWS_SLOT_VALUE) || empty_tsp_slot);
     } else if (!Rf_isS4(x) && !(tag & RWS_SLOT_VALUE)) {
       if (name == R_NamesSymbol) {
         R_xlen_t n = Rf_xlength(value);
@@ -569,7 +571,7 @@ static R_xlen_t read_attributes(rws_reader* r, SEXP x)
   int rows = dim != NULL ? check_shape(x, dim, labels == NULL ? R_NilValue : labels) : -1;
   if (check_tsp) {
     bool empty = rows == 0 || (rows < 0 && rws_vector_type(TYPEOF(x)) && XLENGTH(x) == 0);
-    check_time_span(x, tsp, empty);
+    check_time_span(x, tsp, empty && !empty_tsp_slot);
   }
   return names;
 }
