@@ -369,7 +369,7 @@ test_that("a namespace that cannot be loaded is replaced by the global environme
 
   # before R 4.0.4, R warns whatever the variable says
   Sys.setenv("_R_NO_REPORT_MISSING_NAMESPACES_" = "true")
-  bytes <- rename(rws_serialize(list(asNamespace("tools"), 1)))
+  bytes <- rename(rws_serialize(list(asNamespace("tools"), 1), compress = FALSE))
   if (getRversion() >= "4.0.4")
     expect_silent(out <- rws_unserialize(bytes))
   else
@@ -381,7 +381,7 @@ test_that("a namespace that cannot be loaded is replaced by the global environme
   workspace$tool <- tools::file_ext
   file <- tempfile()
   on.exit(unlink(file), add = TRUE)
-  rws_save(file, envir = workspace)
+  rws_save(file, envir = workspace, compress = FALSE)
   writeBin(rename(readBin(file, "raw", file.size(file))), file)
 
   into <- new.env()
