@@ -1,0 +1,120 @@
+---
+title: "Choosing a compression mode"
+output:
+  markdown::html_format:
+    options:
+      toc: true
+      js_highlight: false
+vignette: >
+  %\VignetteIndexEntry{Choosing a compression mode}
+  %\VignetteEngine{knitr::knitr}
+  %\VignetteEncoding{UTF-8}
+---
+
+If you save a workspace every few minutes, you may care most about
+how long each save takes. If you send the file to a colleague, a
+smaller file may be worth the wait. Start by comparing the default
+(`compress = FALSE`) with `compress = TRUE` on your own data.
+
+All four modes are lossless. Pass `compress` to `rws_save()`,
+`rws_write()` or `rws_serialize()`. Readers detect the encoding
+automatically.
+
+| Mode | When to use it |
+| --------------- | ----------------------------------------- |
+| `"none"` or `FALSE` (default) | Leave compression off for quick saves and loads. |
+| `"fast"` | Save frequently and keep files small. This mode reuses decisions on similar blocks. |
+| `"balanced"` or `TRUE` | Spend more time checking for patterns in numeric data, such as small differences between successive integers. |
+| `"compact"` | Look for repeated data and patterns across columns when file size matters most. Writes can take longer, and both reads and writes can use more memory. |
+
+## Compare two ways to record the same measurements
+
+Suppose a meter records how many units of electricity a household
+uses each hour. We can save either the hourly usage or the running
+total shown on the meter.
+
+```{r meter}
+library(rws)
+
+set.seed(1)
+usage <- sample(0:5, 65536, replace = TRUE)
+reading <- cumsum(usage)
+head(cbind(usage, reading))
+```
+
+Both vectors contain the same number of integers. To compare their
+sizes in bytes, we can serialize each one in all four modes.
+
+```{r sizes}
+modes <- c("none", "fast", "balanced", "compact")
+
+sizes <- function(x) {
+  bytes <- function(mode) length(rws_serialize(x, compress = mode))
+  vapply(modes, bytes, numeric(1))
+}
+
+rbind(usage = sizes(usage), reading = sizes(reading))
+```
+
+Without compression, both vectors take the same space. In fast mode
+the hourly values take less space because they all fit in three bits.
+The meter readings span a much wider range. Balanced mode can store
+the differences between successive readings, which puts us right
+back in the range of 0 to 5. We can read the original totals directly.
+
+```{r restore}
+bytes <- rws_serialize(reading, compress = TRUE)
+identical(rws_unserialize(bytes), reading)
+```
+
+Balanced mode also samples numeric blocks to decide whether to set
+aside outliers, split a block into smaller ranges or align packed
+values to whole bytes. Compact mode tries more encodings on each
+block, even when the sample suggests little benefit.
+
+## Measure file size and time
+
+For a file on disk, measure save and load times separately. Replace
+`reading` below with a representative object. Times are in seconds
+and can round to zero for small objects.
+
+```{r timings, eval=FALSE}
+measure <- function(x, mode) {
+  path <- tempfile(fileext = ".rws")
+  on.exit(unlink(path))
+  write <- system.time(rws_write(x, path, compress = mode))
+  read <- system.time(rws_read(path))
+  c(
+    bytes = file.size(path),
+    save = write[["elapsed"]],
+    load = read[["elapsed"]]
+  )
+}
+
+t(vapply(modes, function(mode) measure(reading, mode), numeric(3)))
+```
+
+In one benchmark, a data frame with ten million rows and six columns
+of mixed types took **22% of the uncompressed space** with
+`compress = TRUE`. Saving took just over three times as long and
+loading took about 1.5 times as long. Random bytes barely compressed
+at all.
+
+## How rws chooses a Zstandard level
+
+rws bundles [Zstandard](https://facebook.github.io/zstd/). All
+compressed modes use level 1 for numeric data. In our measurements,
+higher levels took several times longer to save and left numeric
+data no smaller. Only text and code shrank further, by 12% to 20%
+at level 6. For eligible text and metadata blocks, `"compact"`
+also tries level 6 and keeps it only when smaller.
+
+## Sharing compressed files
+
+The file format can change between versions of rws. A reader rejects
+files that use encodings it doesn't support, such as integer differences,
+string dictionaries or prediction across columns.
+
+If you exchange files with a build that lacks IEEE 754 double-precision
+arithmetic, leave compression off. Such builds can't read some compressed
+numeric vectors.
