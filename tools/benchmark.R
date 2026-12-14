@@ -1,5 +1,5 @@
-# Compare rws with R's own serialization and with qs2: time to save, time to
-# load, and size, for several kinds of data.
+# Compare all four rws compression modes with R's own serialization and
+# with qs2. Measure save time, load time and size for several kinds of data.
 #
 #   R CMD INSTALL .
 #   Rscript tools/benchmark.R [--no-open] [results.csv] [report.html]
@@ -10,6 +10,7 @@
 # browser. The report goes to the named HTML file, or to a new file in the
 # temporary directory if none is named; --no-open leaves it unopened. The rws
 # that is measured is the installed one, so install the working tree first.
+# Diagnostics measure balanced compression only.
 # Needs the bench package. The qs2 rows are left out if qs2 is not installed,
 # the flights datasets if nycflights13 is not, and the plots if ggplot2 is not.
 
@@ -125,16 +126,29 @@ memory_method <- function(name, save, load) {
   )
 }
 
-methods <- list(
+rws_modes <- c("none", "fast", "balanced", "compact")
+
+rws_files <- lapply(rws_modes, function(mode) {
+  file_method(
+    paste0("rws_write, ", mode),
+    function(x, file) rws_write(x, file, compress = mode),
+    rws_read
+  )
+})
+
+rws_memory <- lapply(rws_modes, function(mode) {
+  memory_method(
+    paste0("rws_serialize, ", mode, " (memory)"),
+    function(x) rws_serialize(x, compress = mode),
+    rws_unserialize
+  )
+})
+
+rds_methods <- list(
   file_method(
     "saveRDS, uncompressed",
     function(x, file) saveRDS(x, file, compress = FALSE),
     readRDS
-  ),
-  file_method(
-    "rws_write",
-    function(x, file) rws_write(x, file),
-    rws_read
   ),
   file_method(
     "saveRDS, gzip (default)",
@@ -145,12 +159,10 @@ methods <- list(
     "saveRDS, zstd",
     function(x, file) saveRDS(x, file, compress = "zstd"),
     readRDS
-  ),
-  file_method(
-    "rws_write, compress",
-    function(x, file) rws_write(x, file, compress = TRUE),
-    rws_read
-  ),
+  )
+)
+
+qs_methods <- list(
   if (has_qs2) file_method(
     "qs_save, level 1",
     function(x, file) qs2::qs_save(x, file, compress_level = 1L, nthreads = 1L),
@@ -177,18 +189,16 @@ methods <- list(
     function(x, file) qs2::qd_save(x, file, nthreads = threads),
     function(file) qs2::qd_read(file, nthreads = threads),
     data_only = TRUE
-  ),
-  memory_method(
-    "serialize, xdr = FALSE (memory)",
-    function(x) serialize(x, NULL, xdr = FALSE),
-    unserialize
-  ),
-  memory_method(
-    "rws_serialize (memory)",
-    function(x) rws_serialize(x),
-    rws_unserialize
   )
 )
+
+base_memory <- memory_method(
+  "serialize, xdr = FALSE (memory)",
+  function(x) serialize(x, NULL, xdr = FALSE),
+  unserialize
+)
+
+methods <- c(rds_methods, rws_files, qs_methods, list(base_memory), rws_memory)
 methods <- Filter(Negate(is.null), methods)
 
 
