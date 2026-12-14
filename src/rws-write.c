@@ -859,8 +859,8 @@ static SEXP write_cells(rws_writer* w, SEXP x, uint8_t tag)
       if (shared_cell(w, tail) || (w->wrappers != NULL && Rf_isObject(tail)))
         break;
     }
-    /* R checks dimensions and time spans against the length of the list.
-       Keep that suffix together so even an older reader has all its cells
+    /* Older readers check dimensions and time spans against the length of
+       the list. Keep that suffix together so they have all its cells
        before checking the attributes, including through cycles. */
     if (!full_length && rws_has_attributes(tail))
       full_length = rws_map_attributes(tail, length_attribute, NULL) != NULL;

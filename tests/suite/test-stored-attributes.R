@@ -337,12 +337,20 @@ test_that("a slot marker does not change an attribute value", {
   bytes[[grepRaw("comment", bytes, fixed = TRUE) - 2L]] <- as.raw(0x89)
   expect_error(rws_unserialize(bytes), NA)
 
-  # Duplicate class attributes remain separate entries.
-  attr(x, "CLASS") <- character()
+  # Duplicate class attributes remain separate entries, with their
+  # original values and order. Start without the object bit so the
+  # patched wire stream and base R serialization have the same bit.
+  x <- structure(c(4, 5), COMMENT = 7L, KLASS = "example", CLASS = character())
   bytes <- marked_comment(x)
-  at <- grepRaw("CLASS", bytes, fixed = TRUE)
-  bytes[at + 0:4] <- charToRaw("class")
-  expect_error(rws_unserialize(bytes), NA)
+  bytes <- replace_raw_once(bytes, charToRaw("KLASS"), charToRaw("class"))
+  bytes <- replace_raw_once(bytes, charToRaw("CLASS"), charToRaw("class"))
+  out <- rws_unserialize(bytes)
+  expected <- replace_raw_once(serialize(x, NULL), charToRaw("COMMENT"), charToRaw("comment"))
+  expected <- replace_raw_once(expected, charToRaw("KLASS"), charToRaw("class"))
+  expected <- replace_raw_once(expected, charToRaw("CLASS"), charToRaw("class"))
+  expect_identical(names(attributes(out)), c("comment", "class", "class"))
+  expect_serialized_alike(out, unserialize(expected))
+  expect_serialized_alike(roundtrip(out), out)
 })
 
 test_that("duplicate tsp attributes remain separate entries", {
@@ -353,7 +361,10 @@ test_that("duplicate tsp attributes remain separate entries", {
     bytes[at + 0:2] <- charToRaw("tsp")
     if (is.character(first))
       bytes[[at - 2L]] <- as.raw(0xc9)
-    expect_error(rws_unserialize(bytes), NA)
+    out <- rws_unserialize(bytes)
+    expect_identical(names(attributes(out)), c("tsp", "tsp"))
+    expect_serialized_alike(out, native_patched(x, charToRaw("TSP"), charToRaw("tsp")))
+    expect_serialized_alike(roundtrip(out), out)
   }
 })
 

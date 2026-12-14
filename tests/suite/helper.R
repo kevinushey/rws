@@ -164,6 +164,18 @@ expect_serialized_alike <- function(x, y) {
   expect_true(identical(serialize(x, NULL), serialize(y, NULL)))
 }
 
+replace_raw_once <- function(bytes, from, to) {
+  expect_length(from, length(to))
+  at <- grepRaw(from, bytes, fixed = TRUE, all = TRUE)
+  expect_length(at, 1L)
+  bytes[at + seq_along(from) - 1L] <- to
+  bytes
+}
+
+native_patched <- function(x, from, to) {
+  unserialize(replace_raw_once(serialize(x, NULL), from, to))
+}
+
 # An object comes back from rws, compressed or not, as what R's own
 # serialization has of the original. For an object that holds environments,
 # which are never identical() to the ones they were read from.

@@ -37,8 +37,9 @@
 #' not shared with the rest of the file, and one that it has in it in many
 #' places is written for each of them, as [serialize()] writes it.
 #'
-#' A pairlist with dimensions or a time span must be read at its full
-#' length so R can check those attributes. If its tail is also saved
+#' A pairlist with dimensions or a time span is written in a single run
+#' so older readers can check those attributes against its full length.
+#' If its tail is also saved
 #' separately, the two copies of the tail need not be shared after loading.
 #'
 #' A list and a copy of it with other attributes share their elements, in R

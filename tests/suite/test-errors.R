@@ -166,16 +166,7 @@ test_that("a name that is bound twice does not have reading run a function", {
 test_that("stored attributes are restored without setter validation", {
   # the bytes of 'from' where they come once in those of 'x', replaced
   patched <- function(x, from, to) {
-    bytes <- rws_serialize(x)
-    at <- which(vapply(
-      seq_len(length(bytes) - length(from) + 1L),
-      function(i) identical(bytes[i:(i + length(from) - 1L)], from),
-      logical(1)
-    ))
-    expect_length(at, 1L)
-
-    bytes[at:(at + length(from) - 1L)] <- to
-    bytes
+    replace_raw_once(rws_serialize(x), from, to)
   }
   int_bytes <- function(x) writeBin(as.integer(x), raw())
 
@@ -209,7 +200,10 @@ test_that("stored attributes are restored without setter validation", {
   x <- matrix(1:4, 2L, dimnames = list(c("a", "b"), NULL))
   attr(x, "DIMNAMES") <- list(NULL, c("c", "d"))
   bytes <- patched(x, charToRaw("DIMNAMES"), charToRaw("dimnames"))
-  expect_error(rws_unserialize(bytes), NA)
+  out <- rws_unserialize(bytes)
+  expect_identical(names(attributes(out)), c("dim", "dimnames", "dimnames"))
+  expect_serialized_alike(out, native_patched(x, charToRaw("DIMNAMES"), charToRaw("dimnames")))
+  expect_serialized_alike(roundtrip(out), out)
   # The first axis now has the wrong number of labels but the second
   # list still fits. Both dimensions multiply out to four.
   x <- matrix(1:4, 2L, dimnames = list(c("a", "b"), NULL))
@@ -217,7 +211,12 @@ test_that("stored attributes are restored without setter validation", {
   bytes <- patched(x, int_bytes(c(2, 2)), int_bytes(c(1, 4)))
   at <- grepRaw("DIMNAMES", bytes, fixed = TRUE)
   bytes[at + 0:7] <- charToRaw("dimnames")
-  expect_error(rws_unserialize(bytes), NA)
+  out <- rws_unserialize(bytes)
+  expected <- asS4(x)
+  methods::slot(expected, "dim", check = FALSE) <- c(1L, 4L)
+  expected <- native_patched(asS3(expected), charToRaw("DIMNAMES"), charToRaw("dimnames"))
+  expect_identical(names(attributes(out)), c("dim", "dimnames", "dimnames"))
+  expect_serialized_alike(out, expected)
 
   # A pairlist can retain dimensions that disagree with its shared tail.
   cells <- pairlist(NULL, NULL)
@@ -235,7 +234,10 @@ test_that("stored attributes are restored without setter validation", {
 
   attr(expr, "DIM") <- c(1L, 3L)
   bytes <- patched(expr, charToRaw("DIM"), charToRaw("dim"))
-  expect_error(rws_unserialize(bytes), NA)
+  out <- rws_unserialize(bytes)
+  expect_identical(names(attributes(out)), c("dim", "dimnames", "dim"))
+  expect_serialized_alike(out, native_patched(expr, charToRaw("DIM"), charToRaw("dim")))
+  expect_serialized_alike(roundtrip(out), out)
 
   expr <- structure(quote(sum(1, 2)), DIMNAMES = list(c("fn", "a", "b")))
   bytes <- patched(expr, charToRaw("DIMNAMES"), charToRaw("dimnames"))
@@ -258,14 +260,19 @@ test_that("stored attributes are restored without setter validation", {
   # Two different shapes for one array, each valid on its own.
   x <- matrix(1:4, 2)
   attr(x, "DIM") <- c(1L, 4L)
-  expect_error(rws_unserialize(patched(x, charToRaw("DIM"), charToRaw("dim"))), NA)
+  out <- rws_unserialize(patched(x, charToRaw("DIM"), charToRaw("dim")))
+  expect_identical(names(attributes(out)), c("dim", "dim"))
+  expect_serialized_alike(out, native_patched(x, charToRaw("DIM"), charToRaw("dim")))
+  expect_serialized_alike(roundtrip(out), out)
 
   x <- asS4(matrix(1:4, 2))
   for (first in list(c(2, 2), c(2L, 2L))) {
     methods::slot(x, "dim", check = FALSE) <- first
     attr(x, "DIM") <- c(1, 4)
     bytes <- patched(x, charToRaw("DIM"), charToRaw("dim"))
-    expect_error(rws_unserialize(bytes), NA)
+    out <- rws_unserialize(bytes)
+    expect_identical(names(attributes(out)), c("dim", "dim"))
+    expect_serialized_alike(out, native_patched(x, charToRaw("DIM"), charToRaw("dim")))
   }
 
   # Class attributes are restored as stored, including unusual values.
