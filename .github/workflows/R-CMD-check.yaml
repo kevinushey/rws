@@ -52,10 +52,16 @@ jobs:
 
       - uses: r-lib/actions/setup-r-dependencies@v2
         with:
+          # packages.yaml tests terra. Including Enhances here would install
+          # GDAL and its system dependencies even on an R package cache hit.
+          dependencies: 'c("Depends", "Imports", "LinkingTo", "Suggests")'
+          cache-version: check-1
           extra-packages: any::rcmdcheck
           needs: check
 
       - uses: r-lib/actions/check-r-package@v2
+        env:
+          MAKEFLAGS: -j4
         with:
           upload-snapshots: true
           build_args: 'c("--no-manual","--compact-vignettes=gs+qpdf")'
@@ -86,19 +92,21 @@ jobs:
       - name: Build the static library and test it under each version
         run: |
           oldest=$(ls -d /opt/R/3.6*/lib/R)
-          homes=$(ls -d /opt/R/*/lib/R | paste -sd ';')
+          homes=$(printf '%s\n' /opt/R/*/lib/R | paste -sd ';')
           cmake -S . -B "$RUNNER_TEMP/rws-build" -DCMAKE_BUILD_TYPE=Release "-DR_HOME=$oldest" "-DRWS_TEST_R_HOMES=$homes"
-          cmake --build "$RUNNER_TEMP/rws-build"
+          cmake --build "$RUNNER_TEMP/rws-build" --parallel 4
           ctest --test-dir "$RUNNER_TEMP/rws-build" --output-on-failure --parallel 4
 
       - name: Build the shared library against the newest version and test it under each
         run: |
-          homes=$(ls -d /opt/R/*/lib/R | paste -sd ';')
+          homes=$(printf '%s\n' /opt/R/*/lib/R | paste -sd ';')
           cmake -S . -B "$RUNNER_TEMP/rws-shared" -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON -DR_HOME=/opt/R/devel/lib/R "-DRWS_TEST_R_HOMES=$homes"
-          cmake --build "$RUNNER_TEMP/rws-shared"
+          cmake --build "$RUNNER_TEMP/rws-shared" --parallel 4
           ctest --test-dir "$RUNNER_TEMP/rws-shared" --output-on-failure --parallel 4
 
       - name: Test a standalone writer calling back into the R package
+        env:
+          MAKEFLAGS: -j4
         run: |
           export RWS_TEST_PACKAGE="$RUNNER_TEMP/rws-library"
           mkdir -p "$RWS_TEST_PACKAGE"
@@ -131,8 +139,11 @@ jobs:
       # and this is what says that a file can go from one to another. The
       # oldest version drives it, so that the script stays one that it runs.
       - name: Read under each version what each version wrote
+        env:
+          MC_CORES: 4
         run: |
           oldest=$(ls -d /opt/R/3.6*/lib/R)
+          "$oldest/bin/Rscript" tools/test-cross-version.R
           "$oldest/bin/Rscript" tools/cross-version.R /opt/R/*/lib/R
 
   # The crate builds the library without R, and its test program is not
@@ -158,6 +169,9 @@ jobs:
 
       - uses: r-lib/actions/setup-r@v2
         if: runner.os != 'Windows'
+        with:
+          # The embedding test only needs R, without the CRAN check tools.
+          install-macos-utils: false
 
       # through R's front-end, which sets R_HOME and the paths that R
       # finds its own libraries by; the test program starts R on Unix only
