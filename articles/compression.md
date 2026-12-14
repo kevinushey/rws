@@ -125,5 +125,5 @@ files that use encodings it doesn’t support, such as integer
 differences, string dictionaries or prediction across columns.
 
 If you exchange files with a build that lacks IEEE 754 double-precision
-division, leave compression off. Such builds can’t read some compressed
-numeric vectors.
+arithmetic, leave compression off. Such builds can’t read some
+compressed numeric vectors.

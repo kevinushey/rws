@@ -460,9 +460,20 @@ including differences between exact decimals. It compares the ordinary
 encodings afresh on each numeric block and tries local palettes, sparse
 patches and predictions based on earlier columns. For example, if one
 column is twice another, a linear predictor can reduce the second column
-to a run of zeros. Compact mode keeps a bounded history of earlier
-columns and repeated payloads, which can increase memory use on both
-write and read. It can also try Zstandard level 6 on text and metadata.
+to a run of zeros. The writer also checks for slopes shared by nearby
+rows, even when the offset changes between groups.
+
+For a conversion such as `fahrenheit = 1.8 * celsius + 32`, compact mode
+can store the slope and offset along with the bits that differ between
+the prediction and the original values. Those corrections preserve the
+exact result even when the fitted coefficients differ slightly from the
+ones used to make the column. The writer can fit separate lines to
+consecutive groups of rows, or predict a quotient or remainder from a
+column of whole numbers.
+
+Compact mode keeps a bounded history of earlier columns and repeated
+payloads, which can increase memory use on both write and read. It can
+also try Zstandard level 6 on text and metadata.
 
 The reader gets the chosen method from each block header. It can decode
 a whole block that fits in the requested span into the final vector,
