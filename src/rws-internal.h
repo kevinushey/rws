@@ -103,6 +103,10 @@
 #define RWS_HEADER_PAYLOADS 0x20
 #define RWS_HEADER_SHADOWED 0x40
 
+/* A plain environment can carry its frame as cells, even in a stream
+   without compressed blocks. Older readers must stop at the header. */
+#define RWS_VERSION_FRAME_CELLS (1u << 15)
+
 /* A zero dictionary size introduces chunks of at most 65536 rows.
    Each starts with its label count. Zero means ordinary strings.
    Otherwise the count itself is the escape index, with escaped strings
@@ -205,7 +209,7 @@ enum {
   RWS_EXPR = 18,
   RWS_PAIRLIST = 19,   /* n, shape, [n cell types], n cells, tail item */
   RWS_CLOSURE = 20,    /* RWS_CLOSURE_*, formals, body, env, [marker] */
-  RWS_ENV = 21,        /* parent, marker, RWS_ENV_*, [hash table size, chains], binding block */
+  RWS_ENV = 21,        /* parent, marker, RWS_ENV_*, [hash table size, chains], binding block or frame cells */
   RWS_EXTPTR = 22,     /* tag, protected */
   RWS_WEAKREF = 23,
   RWS_OBJECT = 24,
@@ -289,6 +293,16 @@ enum {
    many of its chains have a binding. */
 #define RWS_ENV_LOCKED 0x01
 #define RWS_ENV_HASHED 0x02
+#define RWS_ENV_CELLS 0x04
+
+/* RWS_ENV_CELLS is followed by a count and that many cells in frame
+   order. Each has a flags byte, a symbol or NULL, its value (including
+   a promise as such) and, with RWS_FRAME_ATTR, its attributes. */
+#define RWS_FRAME_NOTE_MASK 0x0f
+#define RWS_FRAME_S4 0x10
+#define RWS_FRAME_ATTR 0x20
+#define RWS_FRAME_LOCKED 0x40
+#define RWS_FRAME_ACTIVE 0x80
 
 /*
  * What a wrapper knows about its vector; see rws_wrapper_metadata(). The
@@ -744,7 +758,7 @@ typedef struct rws_writer {
   bool blocks;
   size_t unpolled;  /* bytes in blocks since the last look for an interrupt */
   uint8_t* work;    /* a block being filtered and compressed */
-  uint32_t block_versions; /* extensions used by the winning blocks */
+  uint32_t versions; /* extensions used by the winning blocks or frame cells */
   bool try_palette;
   bool try_xor64;
   rws_search try_delta;
@@ -942,6 +956,7 @@ typedef struct rws_reader {
      bytes in 'decoded', and 'raw_cur' and 'raw_end' the input not yet
      decoded, which is in 'buffer' or in the memory being read. */
   bool blocks;
+  bool frame_cells;  /* RWS_ENV_CELLS is allowed */
   bool shadowed;     /* RWS_BINDING_DUPLICATES is allowed */
   bool dictionaries; /* RWS_STR_DICT is allowed */
   uint32_t block_versions;

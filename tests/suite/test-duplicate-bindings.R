@@ -85,9 +85,9 @@ test_that("a workspace keeps a frame with duplicate names", {
 })
 
 test_that("only a repeated name can have a shadowed binding", {
-  e <- evalq(environment(), list(x = 1, x = 2), globalenv())
+  e <- attached_copy(list(x = 1, x = 2))
   bytes <- rws_serialize(e)
-  at <- length(file_header(bytes)) + 6L
+  at <- length(file_header(bytes)) + 8L
   expect_identical(bytes[at + 0:2], as.raw(c(0xff, 1, 0x80)))
 
   bad <- bytes
@@ -107,6 +107,7 @@ test_that("only a repeated name can have a shadowed binding", {
   # Change the later binding of y into a hidden one with no visible peer.
   e <- evalq(environment(), list(x = 1, y = 2), globalenv())
   bytes <- rws_serialize(e)
+  at <- length(file_header(bytes)) + 6L
   bytes[14L] <- bytes[14L] | as.raw(0x40)
   bad <- c(bytes[seq_len(at - 1L)], as.raw(c(0xff, 1, 0x80)), bytes[-seq_len(at)])
   expect_error(rws_unserialize(bad), "invalid shadowed binding")
@@ -114,10 +115,11 @@ test_that("only a repeated name can have a shadowed binding", {
 
 test_that("a shadowed active binding is inspected without calling it", {
   fun <- global_fn(function() stop("active binding called"))
-  e <- evalq(environment(), list(x = 1, x = fun), globalenv())
+  # attach() installs the last x first in the chain.
+  e <- attached_copy(list(x = fun, x = 1))
   bytes <- rws_serialize(e)
   # Mark the function in the second cell as a locked active binding.
-  at <- length(file_header(bytes)) + 8L
+  at <- length(file_header(bytes)) + 10L
   expect_identical(bytes[at], as.raw(0x80))
   bytes[at] <- as.raw(0x8c)
   out <- roundtrip(rws_unserialize(bytes))
@@ -147,7 +149,7 @@ test_that("a load cannot discard or strand existing shadowed bindings", {
   }
 })
 
-test_that("the header announces nested shadowed bindings before a workspace load", {
+test_that("the header announces nested frames before a workspace load", {
   file <- tempfile()
   on.exit(unlink(file))
   frame <- evalq(environment(), list(x = 1, x = 2), globalenv())
@@ -155,17 +157,19 @@ test_that("the header announces nested shadowed bindings before a workspace load
   for (mode in c("none", "fast", "balanced", "compact")) {
     rws_save(file, ws, compress = mode)
     saved <- readBin(file, "raw", file.size(file))
-    expect_identical(saved[14L] & as.raw(0x40), as.raw(0x40))
+    expect_identical(saved[11L] & as.raw(0x80), as.raw(0x80))
     repeated <- rws_serialize(frame, compress = mode)
     ordinary <- rws_serialize(list2env(list(a = 1), parent = emptyenv()), compress = mode)
-    expect_identical(repeated[14L] & as.raw(0x40), as.raw(0x40))
+    expect_identical(repeated[11L] & as.raw(0x80), as.raw(0x80))
+    expect_identical(ordinary[11L] & as.raw(0x80), as.raw(0))
     expect_identical(ordinary[14L] & as.raw(0x40), as.raw(0))
 
     # Simulate a reader that doesn't know the new bit.
-    saved[14L] <- (saved[14L] & as.raw(0xbf)) | as.raw(0x80)
+    saved[11L] <- saved[11L] & as.raw(0x7f)
+    saved[12L] <- as.raw(1)
     writeBin(saved, file)
     into <- list2env(list(a = 0))
-    expect_error(rws_load(file, into), "features that this version")
+    expect_error(rws_load(file, into), "format version")
     expect_identical(as.list(into), list(a = 0))
   }
 })

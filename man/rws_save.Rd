@@ -43,6 +43,10 @@ namespace before calling the rws serialization hook. This check can
 call an active binding named \code{.__NAMESPACE__.} or an active \code{spec}
 binding in the environment that \code{.__NAMESPACE__.} refers to.
 
+As an object, a plain evaluation frame keeps its binding cells,
+including unnamed cells and attributes on the cells. As the source
+of a workspace, \code{envir} supplies named bindings only. A cell without
+a name causes an error and cell attributes are omitted.
 If a name to load is already bound more than once in \code{envir},
 \code{rws_load()} stops before replacing that name.
 
@@ -121,8 +125,9 @@ only if it saves space.
 Readers detect compression automatically. Files that use newer
 encodings, including integer differences and string dictionaries,
 require a reader that supports them. Use \code{"none"} to avoid these
-encodings. Even without compression, environments with repeated
-names require a reader that supports shadowed bindings.
+encodings. Even without compression, repeated names, unnamed cells
+and attributes on binding cells require a reader that supports the
+corresponding environment format.
 }
 
 \examples{

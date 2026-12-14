@@ -148,11 +148,29 @@ value just once for both.
 
 An evaluation frame such as `with(list(x = 1, x = 2), environment())`
 has two bindings for `x`. Removing the first reveals the second.
-For these frames the writer marks the shadowed bindings and records
-their count. The reader makes each one in a temporary environment and
-inserts its cell back into the frame in order. A flag in the header
-makes older readers stop before restoring any workspace bindings.
-Files written by older versions lack the hidden values.
+An environment made by evaluating an expression in a pairlist
+can even have a cell without a name, or an attribute on a cell.
+Looking up names alone loses this information.
+
+For a plain frame with any of these properties, the writer walks its
+cells in order. Each record holds a tag (possibly `NULL`), a value,
+the binding flags and any attributes. A promise is written as an object.
+The reader creates the environment with all its cells in place and
+registers it before reading the values. A binding can therefore refer
+back to the environment. Ordinary frames keep their existing encoding.
+
+Hashed environments still need their hash chains. A workspace must
+restore named variables into an existing environment. In these cases
+the writer marks shadowed bindings and records their count. The reader
+makes each one in a temporary environment and inserts its cell in
+order. A workspace cannot assign an unnamed cell and does not carry
+attributes on the binding list itself. Save the environment as an
+object to keep the whole frame.
+
+Version bit 15 announces direct frame cells. Header flag `40` announces
+shadowed bindings in a block of named variables. Either lets older
+readers stop before restoring any workspace bindings. Old files that
+lost a hidden value cannot recover it.
 
 An active binding normally stays unevaluated. There is an exception
 when R serializes compiled code or the private state of an ALTREP

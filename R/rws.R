@@ -20,6 +20,10 @@
 #' call an active binding named `.__NAMESPACE__.` or an active `spec`
 #' binding in the environment that `.__NAMESPACE__.` refers to.
 #'
+#' As an object, a plain evaluation frame keeps its binding cells,
+#' including unnamed cells and attributes on the cells. As the source
+#' of a workspace, `envir` supplies named bindings only. A cell without
+#' a name causes an error and cell attributes are omitted.
 #' If a name to load is already bound more than once in `envir`,
 #' `rws_load()` stops before replacing that name.
 #'
@@ -92,8 +96,9 @@
 #' Readers detect compression automatically. Files that use newer
 #' encodings, including integer differences and string dictionaries,
 #' require a reader that supports them. Use `"none"` to avoid these
-#' encodings. Even without compression, environments with repeated
-#' names require a reader that supports shadowed bindings.
+#' encodings. Even without compression, repeated names, unnamed cells
+#' and attributes on binding cells require a reader that supports the
+#' corresponding environment format.
 #'
 #' @param file The path of the file to write or read.
 #' @param envir The environment to save, or to load into.

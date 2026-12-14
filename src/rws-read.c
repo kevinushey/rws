@@ -1545,23 +1545,60 @@ SEXP rws_read_bindings(rws_reader* r, SEXP env)
   return read_bindings(r, env, rws_get_count(r, 2), NULL);
 }
 
-static RWS_NOINLINE SEXP read_env(rws_reader* r, uint8_t tag)
+/* Rf_NewEnvironment takes ownership of the list of values without
+   retagging it when the names list is NULL. Install all the cells before
+   reading their contents. A value can refer to the environment itself. */
+static SEXP read_frame_cells(rws_reader* r, SEXP parent, uint8_t tag)
 {
-  SEXP parent = read_item(r);
-  keep(r, parent);
-  if (TYPEOF(parent) != ENVSXP)
-    rws_corrupt("invalid parent environment");
+  R_xlen_t n = rws_get_count(r, 3);
+  if (n == 0)
+    rws_corrupt("empty frame");
 
-  SEXP x;
-  if (read_postorder_marker(r, tag | RWS_FLAG_SHARED, &x)) {
-    release(r, 1);
-    return x;
+  SEXP cells = R_NilValue;
+  PROTECT_INDEX index;
+  PROTECT_WITH_INDEX(cells, &index);
+  for (R_xlen_t i = 0; i < n; i++)
+    REPROTECT(cells = Rf_cons(R_NilValue, cells), index);
+  SEXP env = rws_r.new_environment(R_NilValue, cells, parent);
+  keep(r, env);
+  UNPROTECT(1);
+  begin(r, env, tag | RWS_FLAG_SHARED);
+
+  for (SEXP cell = cells; cell != R_NilValue; cell = CDR(cell), n--) {
+    uint8_t flags = rws_get_u8(r);
+    int levels = flags & RWS_FRAME_NOTE_MASK;
+    if (flags & RWS_FRAME_S4)
+      levels |= RWS_LEVELS_S4;
+    if (flags & RWS_FRAME_LOCKED)
+      levels |= RWS_LEVELS_LOCKED;
+    if (flags & RWS_FRAME_ACTIVE)
+      levels |= RWS_LEVELS_ACTIVE;
+
+    SEXP sym = read_item(r);
+    if (sym != R_NilValue && (TYPEOF(sym) != SYMSXP || sym == R_MissingArg))
+      rws_corrupt("invalid frame tag");
+    SET_TAG(cell, sym);
+    SEXP value = read_item(r);
+    if (flags & RWS_FRAME_ACTIVE) {
+      if (sym == R_NilValue || !Rf_isFunction(value))
+        rws_corrupt("invalid active binding");
+    } else if (flags & RWS_FRAME_LOCKED) {
+      MARK_NOT_MUTABLE(value);
+    }
+    SETCAR(cell, value);
+    rws_r.setlevels(cell, levels);
+
+    if (flags & RWS_FRAME_ATTR) {
+      R_xlen_t names = read_attributes(r, cell, (flags & RWS_FRAME_S4) != 0);
+      if (names > n)
+        rws_corrupt("too many names");
+    }
   }
+  return env;
+}
 
-  uint8_t flags = rws_get_u8(r);
-  if (flags & ~(RWS_ENV_LOCKED | RWS_ENV_HASHED))
-    rws_corrupt("invalid environment flags");
-
+static SEXP read_named_frame(rws_reader* r, SEXP parent, uint8_t tag, uint8_t flags)
+{
   hash_layout layout = { 0, 0 };
   if (flags & RWS_ENV_HASHED) {
     layout.size = rws_get_varint(r);
@@ -1588,11 +1625,37 @@ static RWS_NOINLINE SEXP read_env(rws_reader* r, uint8_t tag)
     fitted = true;
   }
 
-  x = rws_new_env(parent, layout.size > 0, (int) layout.size);
+  SEXP x = rws_new_env(parent, layout.size > 0, (int) layout.size);
   keep(r, x);
   begin(r, x, tag | RWS_FLAG_SHARED);
 
   read_bindings(r, x, n, layout.size > 0 && !fitted ? &layout : NULL);
+  return x;
+}
+
+static RWS_NOINLINE SEXP read_env(rws_reader* r, uint8_t tag)
+{
+  SEXP parent = read_item(r);
+  keep(r, parent);
+  if (TYPEOF(parent) != ENVSXP)
+    rws_corrupt("invalid parent environment");
+
+  SEXP x;
+  if (read_postorder_marker(r, tag | RWS_FLAG_SHARED, &x)) {
+    release(r, 1);
+    return x;
+  }
+
+  uint8_t flags = rws_get_u8(r);
+  if (flags & RWS_ENV_CELLS) {
+    if (!r->frame_cells || (flags & ~(RWS_ENV_LOCKED | RWS_ENV_CELLS)))
+      rws_corrupt("invalid environment flags");
+    x = read_frame_cells(r, parent, tag);
+  } else {
+    if (flags & ~(RWS_ENV_LOCKED | RWS_ENV_HASHED))
+      rws_corrupt("invalid environment flags");
+    x = read_named_frame(r, parent, tag, flags);
+  }
   if (flags & RWS_ENV_LOCKED)
     R_LockEnvironment(x, FALSE);
 
@@ -2016,7 +2079,8 @@ uint8_t rws_read_header(rws_reader* r)
   r->block_versions = version & (RWS_VERSION_PALETTE | RWS_VERSION_XOR64 |
                                   RWS_VERSION_DELTA | RWS_VERSION_PATCHES | RWS_VERSION_PREDICT |
                                   RWS_VERSION_COLUMNS | RWS_VERSION_DERIVED);
-  if ((version & ~r->block_versions) != RWS_FORMAT_VERSION) {
+  r->frame_cells = (version & RWS_VERSION_FRAME_CELLS) != 0;
+  if ((version & ~(r->block_versions | RWS_VERSION_FRAME_CELLS)) != RWS_FORMAT_VERSION) {
     Rf_error(
       "rws: input has format version %u, but this version of rws reads version %u",
       (unsigned) version,

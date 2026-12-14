@@ -1104,6 +1104,17 @@ static SEXP shadowed_bindings(SEXP env, SEXP names, R_xlen_t* count)
   return cells;
 }
 
+/* A one-slot table lets R inspect any cell as a visible binding. In
+   particular R can expand an immediate value before we read the cell. */
+static SEXP binding_probe(void)
+{
+  SEXP probe = PROTECT(rws_new_env(R_EmptyEnv, true, 1));
+  if (rws_env_hash_size(probe) != 1)
+    Rf_error("rws: cannot inspect a binding cell");
+  UNPROTECT(1);
+  return probe;
+}
+
 /* Write the bindings of 'env' that 'names' lists, last to first if 'reverse'. */
 static void write_bindings(rws_writer* w, SEXP env, SEXP names, bool reverse)
 {
@@ -1111,15 +1122,14 @@ static void write_bindings(rws_writer* w, SEXP env, SEXP names, bool reverse)
   rws_put_varint(w, (uint64_t) n);
 
   R_xlen_t count = 0;
-  SEXP cells = shadowed_bindings(env, names, &count);
+  /* A plain frame written as an object was already checked for duplicates. */
+  SEXP cells = R_NilValue;
+  if (!reverse || rws_env_hash_size(env) > 0)
+    cells = shadowed_bindings(env, names, &count);
   SEXP probe = R_NilValue;
   if (count != 0) {
     PROTECT(cells);
-    /* A one-slot table lets R inspect each cell as a visible binding,
-       including active bindings and unboxed values, without changing env. */
-    probe = PROTECT(rws_new_env(R_EmptyEnv, true, 1));
-    if (rws_env_hash_size(probe) != 1)
-      Rf_error("rws: cannot inspect a shadowed binding");
+    probe = PROTECT(binding_probe());
     w->flags |= RWS_HEADER_SHADOWED;
     rws_put_u8(w, RWS_BINDING_DUPLICATES);
     rws_put_varint(w, (uint64_t) count);
@@ -1192,8 +1202,65 @@ static void write_bindings(rws_writer* w, SEXP env, SEXP names, bool reverse)
 /* In the order of their names, which is the order load() returns them in. */
 void rws_write_workspace(rws_writer* w, SEXP env)
 {
+  /* A workspace restores named variables into an existing environment. */
+  if (rws_env_hash_size(env) == 0)
+    for (SEXP cell = rws_r.frame(env); cell != R_NilValue; cell = CDR(cell))
+      if (TAG(cell) == R_NilValue)
+        Rf_error("rws: cannot save an unnamed binding as a workspace variable");
+
   SEXP names = PROTECT(R_lsInternal3(env, TRUE, TRUE));
   write_bindings(w, env, names, false);
+  UNPROTECT(1);
+}
+
+/* A frame built by eval() from a pairlist can have an unnamed cell
+   (which R_lsInternal3 cannot list), or attributes on any suffix. */
+static bool needs_frame_cells(SEXP frame)
+{
+  for (SEXP cell = frame; cell != R_NilValue; cell = CDR(cell))
+    if (TAG(cell) == R_NilValue || rws_has_attributes(cell) || Rf_isObject(cell) || Rf_isS4(cell))
+      return true;
+  return false;
+}
+
+/* As in R's serializer, write the cells in order, including the promise
+   itself for a delayed or forced argument. An unnamed cell comes from the
+   supplied pairlist and cannot have been assigned an immediate by name. */
+static void write_frame_cells(rws_writer* w, SEXP frame)
+{
+  w->versions |= RWS_VERSION_FRAME_CELLS;
+  rws_put_varint(w, (uint64_t) Rf_xlength(frame));
+  SEXP probe = PROTECT(binding_probe());
+  for (SEXP cell = frame; cell != R_NilValue; cell = CDR(cell)) {
+    SEXP sym = TAG(cell);
+    if (sym != R_NilValue) {
+      if (TYPEOF(sym) != SYMSXP || sym == R_MissingArg)
+        Rf_error("rws: invalid frame tag");
+      SET_VECTOR_ELT(rws_r.hashtab(probe), 0, cell);
+      rws_binding binding;
+      rws_get_binding(sym, probe, &binding);
+      SET_VECTOR_ELT(rws_r.hashtab(probe), 0, R_NilValue);
+      if (binding.type == RWS_BINDING_UNBOUND)
+        Rf_error("rws: no binding for '%s'", CHAR(PRINTNAME(sym)));
+    }
+
+    int levels = rws_r.levels(cell);
+    uint8_t flags = (uint8_t) (levels & RWS_LEVELS_MISSING);
+    if (levels & RWS_LEVELS_S4)
+      flags |= RWS_FRAME_S4;
+    if (levels & RWS_LEVELS_LOCKED)
+      flags |= RWS_FRAME_LOCKED;
+    if (levels & RWS_LEVELS_ACTIVE)
+      flags |= RWS_FRAME_ACTIVE;
+    if (rws_has_attributes(cell) || Rf_isObject(cell))
+      flags |= RWS_FRAME_ATTR;
+
+    rws_put_u8(w, flags);
+    write_item(w, sym, false);
+    write_item(w, CAR(cell), false);
+    if (flags & RWS_FRAME_ATTR)
+      write_attributes(w, cell);
+  }
   UNPROTECT(1);
 }
 
@@ -1208,23 +1275,31 @@ static void write_env(rws_writer* w, SEXP x, uint8_t tag)
   uint8_t flags = 0;
   if (R_EnvironmentIsLocked(x))
     flags |= RWS_ENV_LOCKED;
-  if (hash_size > 0)
-    flags |= RWS_ENV_HASHED;
-
-  rws_put_u8(w, flags);
-  if (hash_size > 0) {
-    rws_put_varint(w, (uint64_t) hash_size);
-    rws_put_varint(w, (uint64_t) rws_env_hash_chains(x));
+  SEXP names = R_NilValue;
+  bool cells = hash_size == 0 && needs_frame_cells(rws_r.frame(x));
+  if (!cells) {
+    names = PROTECT(R_lsInternal3(x, TRUE, FALSE));
+    cells = hash_size == 0 && XLENGTH(names) > 1 && Rf_any_duplicated(names, FALSE);
   }
 
-  /* R lists the bindings in the order they have in the frame or in the
-     chains of the hash table, and puts a new binding in front of the
-     others. A reader that defines them last to first therefore ends up
-     with what was written, in a table of the same size: names(), as.list()
-     and the like go through an environment in that order. */
-  SEXP names = PROTECT(R_lsInternal3(x, TRUE, FALSE));
-  write_bindings(w, x, names, true);
-  UNPROTECT(1);
+  if (cells) {
+    rws_put_u8(w, flags | RWS_ENV_CELLS);
+    write_frame_cells(w, rws_r.frame(x));
+  } else {
+    if (hash_size > 0)
+      flags |= RWS_ENV_HASHED;
+    rws_put_u8(w, flags);
+    if (hash_size > 0) {
+      rws_put_varint(w, (uint64_t) hash_size);
+      rws_put_varint(w, (uint64_t) rws_env_hash_chains(x));
+    }
+
+    /* R lists bindings in frame or hash chain order. Defining them
+       last to first restores that order in a table of the same size. */
+    write_bindings(w, x, names, true);
+  }
+  if (names != R_NilValue)
+    UNPROTECT(1);
 
   if (tag & RWS_FLAG_ATTR)
     write_attributes(w, x);

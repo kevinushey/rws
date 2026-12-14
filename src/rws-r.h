@@ -238,6 +238,7 @@ struct R_inpstream_st {
                                                                                   \
   /* environments and bindings */                                                 \
   X(void, Rf_defineVar, (SEXP, SEXP, SEXP))                                       \
+  X(R_xlen_t, Rf_any_duplicated, (SEXP, Rboolean))                                \
   X(SEXP, Rf_match, (SEXP, SEXP, int))                                            \
   X(SEXP, R_lsInternal3, (SEXP, Rboolean, Rboolean))                              \
   X(Rboolean, R_BindingIsActive, (SEXP, SEXP))                                    \
@@ -418,6 +419,7 @@ struct R_inpstream_st {
 # define SET_TAG rws_r.r_SET_TAG
 
 # define Rf_defineVar rws_r.r_Rf_defineVar
+# define Rf_any_duplicated rws_r.r_Rf_any_duplicated
 # define Rf_match rws_r.r_Rf_match
 # define R_lsInternal3 rws_r.r_R_lsInternal3
 # define R_BindingIsActive rws_r.r_R_BindingIsActive
