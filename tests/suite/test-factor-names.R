@@ -33,7 +33,7 @@ test_that("names supplied as a factor retain their character codes and attribute
 test_that("character factor codes must refer to a level", {
   invalid <- function(codes, levels) {
     x <- structure(codes, CLASS = "factor", levels = levels)
-    bytes <- rws_serialize(x)
+    bytes <- rws_serialize(x, compress = FALSE)
     at <- grepRaw("CLASS", bytes, fixed = TRUE)
     bytes[at + 0:4] <- charToRaw("class")
     expect_error(rws_unserialize(bytes), "invalid factor")

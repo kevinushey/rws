@@ -54,13 +54,13 @@ test_that("a names slot can reference a pairlist whose tail is still loading", {
 test_that("the names marker distinguishes excess names from an ordinary names vector", {
   x <- asS4(c(1, 2))
   methods::slot(x, "names", check = FALSE) <- 1:3
-  bytes <- rws_serialize(asS3(x))
+  bytes <- rws_serialize(asS3(x), compress = FALSE)
   at <- grepRaw("names", bytes, fixed = TRUE) - 2L
   expect_identical(bytes[[at]], as.raw(0xc9))
   bytes[[at]] <- as.raw(0x89)
   expect_error(rws_unserialize(bytes), "too many names")
 
-  bytes <- rws_serialize(c(a = 1, b = 2))
+  bytes <- rws_serialize(c(a = 1, b = 2), compress = FALSE)
   at <- grepRaw("names", bytes, fixed = TRUE) - 2L
   expect_identical(bytes[[at]], as.raw(0x89))
   bytes[[at]] <- as.raw(0xc9)

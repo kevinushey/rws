@@ -227,11 +227,11 @@ test_that("prediction history stays synchronized on long tails", {
 
     Sys.unsetenv("RWS_PREDICT")
     noise <- runif(32768)
-    plain <- rws_serialize(x)
+    plain <- rws_serialize(x, compress = FALSE)
     normal <- rws_serialize(noise, TRUE)
     Sys.setenv(RWS_PREDICT = 1, RWS_ALIGN = 1)
     expect_identical(rws_serialize(noise, TRUE), normal)
-    expect_identical(rws_serialize(x), plain)
+    expect_identical(rws_serialize(x, compress = FALSE), plain)
   })
 })
 

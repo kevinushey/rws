@@ -2,7 +2,7 @@ test_that("a vector reachable twice is written and read once", {
   x <- runif(1000)
   l <- list(x, x)
 
-  bytes <- rws_serialize(l)
+  bytes <- rws_serialize(l, compress = FALSE)
   expect_lt(length(bytes), 1.5 * 8 * length(x))
 
   out <- rws_unserialize(bytes)
@@ -96,7 +96,7 @@ test_that("a vector and a copy with different attributes share their data", {
   skip_if_not(is_altrep(y) && same_object(altrep_data1(y), x))
 
   l <- list(x = x, y = y)
-  bytes <- rws_serialize(l)
+  bytes <- rws_serialize(l, compress = FALSE)
   expect_lt(length(bytes), 1.5 * 8 * length(x))
 
   # Before R 4.6, identical() asks for writable data, which makes a wrapper
@@ -116,7 +116,7 @@ test_that("a wrapper that knows nothing leaves out the attributes it hides", {
 
   # as R does from R 4.1.1, which writes such a wrapper as the vector it
   # stands for. Before that R writes the wrapper, and with it the names.
-  bytes <- rws_serialize(y)
+  bytes <- rws_serialize(y, compress = FALSE)
   expect_true(same_object(altrep_data1(y), x))
   expect_lt(length(bytes), 1.01 * 8 * length(y))
 
@@ -137,7 +137,7 @@ test_that("a wrapper and the vector inside it share their data in either order",
 
   # the data is written once, and so are the names
   l <- list(y = y, z = z, x = x)
-  bytes <- rws_serialize(l)
+  bytes <- rws_serialize(l, compress = FALSE)
   expect_lt(length(bytes), 8 * length(x) + 2 * sum(nchar(names(x))))
 
   out <- rws_unserialize(bytes)
@@ -154,7 +154,7 @@ test_that("wrappers around a vector that is not written share their data", {
 
   # and the names of the vector are not written at all
   l <- list(y = y, w = w)
-  bytes <- rws_serialize(l)
+  bytes <- rws_serialize(l, compress = FALSE)
   expect_lt(length(bytes), 1.01 * 8 * length(x))
 
   out <- rws_unserialize(bytes)
@@ -347,7 +347,7 @@ test_that("the elements of a list with two references are given no ids", {
 
   # as a function gets it: with the reference of the variable and its own
   l <- list(c(1L, 2L), c(3, 4))
-  bytes <- rws_serialize(l)
+  bytes <- rws_serialize(l, compress = FALSE)
 
   expect_identical(bytes[-seq_along(file_header(bytes))], c(
     as.raw(c(0x91, 0x02)),                                   # shared list of 2
@@ -500,7 +500,7 @@ test_that("a shared default argument stays missing and is evaluated once", {
   # Clear the missing bits so the reader wraps the shared promise in a
   # delayed binding as older readers do. The flags of x come after the
   # list (two bytes) and the header of the frame (five bytes).
-  bytes <- rws_serialize(pair)
+  bytes <- rws_serialize(pair, compress = FALSE)
   at <- length(file_header(bytes)) + 8L
   expect_identical(bytes[[at]], as.raw(0x22))
   bytes[[at]] <- as.raw(0x02)
