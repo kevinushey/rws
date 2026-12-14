@@ -21,7 +21,7 @@ check_stored_attribute <- function(x, name) {
 }
 
 test_that("dimension slots keep their original representation after checking the extents", {
-  check <- function(value, n, invalid = NULL) {
+  check <- function(value, n, ...) {
     cls <- paste0("RwsStoredDim_", typeof(value))
     make <- methods::setClass(
       cls,
@@ -36,7 +36,7 @@ test_that("dimension slots keep their original representation after checking the
     x@dim <- value
     check_stored_attribute(x, "dim")
     check_stored_attribute(asS3(x), "dim")
-    if (!is.null(invalid)) {
+    for (invalid in list(...)) {
       x@dim <- invalid
       for (obj in list(x, asS3(x)))
         expect_error(suppressWarnings(roundtrip(obj)), "dimension")
@@ -47,7 +47,7 @@ test_that("dimension slots keep their original representation after checking the
   check(TRUE, 1L)
   check(as.raw(2), 2L)
   check(2 + 0i, 2L, 2 + 1i)
-  check(list(2L), 2L, list(2 + 1i))
+  check(list(2L), 2L, list(2 + 1i), list(c(2L, 3L)))
   # An expression can contain literal extents. Never execute a call
   # to obtain one, even when the result would be the right length.
   check(expression(2L), 2L, expression(1L + 1L))
@@ -221,7 +221,15 @@ test_that("a stored names attribute leaves the tags of a pairlist alone", {
 
 test_that("checking dimnames respects the rank and the stored list type", {
   x <- asS4(matrix(1:4, 2L))
-  for (bad in list("text", list(NULL, NULL, NULL), list(quote(a), NULL), pairlist("a", NULL))) {
+  # Flat labels still need a single axis, even if they fit the first one.
+  invalid <- list(
+    "text",
+    c("a", "b"),
+    list(NULL, NULL, NULL),
+    list(quote(a), NULL),
+    pairlist("a", NULL)
+  )
+  for (bad in invalid) {
     methods::slot(x, "dimnames", check = FALSE) <- bad
     expect_error(roundtrip(x), "dimnames")
   }
