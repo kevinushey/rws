@@ -266,6 +266,11 @@ enum {
 #define RWS_BINDING_MISSING_SHIFT 4
 #define RWS_BINDING_MISSING_MASK 0x03
 #define RWS_BINDING_PROMISE_ENV 0x40
+#define RWS_BINDING_SHADOWED 0x80
+
+/* Only when names repeat, the count of bindings is followed by this
+   otherwise invalid flags byte and the count of shadowed bindings. */
+#define RWS_BINDING_DUPLICATES 0xff
 
 /*
  * A promise that has its value is followed by that after its code, and

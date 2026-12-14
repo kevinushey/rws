@@ -1040,21 +1040,91 @@ static void share_promise(SEXP sym, SEXP env, rws_binding* binding)
   }
 }
 
+/*
+ * with(list(x = 1, x = 2), environment()) has two different bindings
+ * for x. A lookup only finds the first. Follow the frame (or hash chain)
+ * from there, remembering how far we got at each name's first position.
+ */
+static SEXP shadowed_bindings(SEXP env, SEXP names, R_xlen_t* count)
+{
+  R_xlen_t n = XLENGTH(names);
+  if (n < 2)
+    return R_NilValue;
+  if (n > INT_MAX)
+    Rf_error("rws: too many bindings");
+
+  SEXP first = PROTECT(Rf_match(names, names, 0));
+  SEXP cells = R_NilValue;
+  for (R_xlen_t i = 0; i < n; i++) {
+    R_xlen_t j = INTEGER(first)[i] - 1;
+    if (i == j)
+      continue;
+
+    if (cells == R_NilValue)
+      cells = PROTECT(Rf_allocVector(VECSXP, n));
+
+    SEXP sym = Rf_installTrChar(STRING_ELT(names, i));
+    SEXP cell = VECTOR_ELT(cells, j);
+    if (cell == R_NilValue)
+      cell = rws_binding_cell(sym, env);
+    if (cell == NULL)
+      Rf_error("rws: no binding for '%s'", CHAR(PRINTNAME(sym)));
+    do {
+      cell = CDR(cell);
+      if (cell == R_NilValue)
+        Rf_error("rws: no further binding for '%s'", CHAR(PRINTNAME(sym)));
+    } while (TAG(cell) != sym);
+
+    SET_VECTOR_ELT(cells, i, cell);
+    SET_VECTOR_ELT(cells, j, cell);
+    (*count)++;
+  }
+
+  if (cells != R_NilValue) {
+    for (R_xlen_t i = 0; i < n; i++)
+      if (INTEGER(first)[i] == i + 1)
+        SET_VECTOR_ELT(cells, i, R_NilValue);
+    UNPROTECT(1);
+  }
+  UNPROTECT(1);
+  return cells;
+}
+
 /* Write the bindings of 'env' that 'names' lists, last to first if 'reverse'. */
 static void write_bindings(rws_writer* w, SEXP env, SEXP names, bool reverse)
 {
   R_xlen_t n = XLENGTH(names);
   rws_put_varint(w, (uint64_t) n);
 
+  R_xlen_t count = 0;
+  SEXP cells = shadowed_bindings(env, names, &count);
+  SEXP probe = R_NilValue;
+  if (count != 0) {
+    PROTECT(cells);
+    /* A one-slot table lets R inspect each cell as a visible binding,
+       including active bindings and unboxed values, without changing env. */
+    probe = PROTECT(rws_new_env(R_EmptyEnv, true, 1));
+    if (rws_env_hash_size(probe) != 1)
+      Rf_error("rws: cannot inspect a shadowed binding");
+    rws_put_u8(w, RWS_BINDING_DUPLICATES);
+    rws_put_varint(w, (uint64_t) count);
+  }
+
   for (R_xlen_t i = 0; i < n; i++) {
-    SEXP sym = Rf_installTrChar(STRING_ELT(names, reverse ? n - 1 - i : i));
+    R_xlen_t pos = reverse ? n - 1 - i : i;
+    SEXP sym = Rf_installTrChar(STRING_ELT(names, pos));
+    SEXP source = env;
+    if (count != 0 && VECTOR_ELT(cells, pos) != R_NilValue) {
+      source = probe;
+      SET_VECTOR_ELT(rws_r.hashtab(probe), 0, VECTOR_ELT(cells, pos));
+    }
 
     rws_binding binding;
-    rws_get_binding(sym, env, &binding);
+    rws_get_binding(sym, source, &binding);
     if (binding.type == RWS_BINDING_UNBOUND)
       Rf_error("rws: no binding for '%s'", CHAR(PRINTNAME(sym)));
 
-    share_promise(sym, env, &binding);
+    share_promise(sym, source, &binding);
 
     /* Writing a binding can force its promise. Its evaluation environment
        can then be collected, including data already borrowed from it. */
@@ -1063,8 +1133,12 @@ static void write_bindings(rws_writer* w, SEXP env, SEXP names, bool reverse)
       rws_writer_keep(w, binding.env);
 
     uint8_t flags = (uint8_t) binding.type;
-    if (R_BindingIsLocked(sym, env))
+    if (R_BindingIsLocked(sym, source))
       flags |= RWS_BINDING_LOCKED;
+    if (source == probe) {
+      flags |= RWS_BINDING_SHADOWED;
+      SET_VECTOR_ELT(rws_r.hashtab(probe), 0, R_NilValue);
+    }
     flags |= (uint8_t) ((binding.missing & RWS_BINDING_MISSING_MASK) << RWS_BINDING_MISSING_SHIFT);
     if (binding.type == RWS_BINDING_FORCED && binding.env != R_NilValue)
       flags |= RWS_BINDING_PROMISE_ENV;
@@ -1095,6 +1169,9 @@ static void write_bindings(rws_writer* w, SEXP env, SEXP names, bool reverse)
       break;
     }
   }
+
+  if (count != 0)
+    UNPROTECT(2);
 }
 
 /* In the order of their names, which is the order load() returns them in. */

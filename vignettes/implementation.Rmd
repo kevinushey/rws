@@ -134,6 +134,13 @@ When two bindings share a promise, rws can give the promise itself
 an ID. That way, forcing either binding after loading computes the
 value just once for both.
 
+An evaluation frame such as `with(list(x = 1, x = 2), environment())`
+has two bindings for `x`. Removing the first reveals the second.
+For these frames the writer marks the shadowed bindings and records
+their count. The reader makes each one in a temporary environment and
+inserts its cell back into the frame in order. Older readers reject
+these frames. Files written by older versions lack the hidden values.
+
 An active binding normally stays unevaluated. There is an exception
 when R serializes compiled code or the private state of an ALTREP
 object. To check whether an environment is a namespace, R can call

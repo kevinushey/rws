@@ -1,0 +1,110 @@
+test_that("duplicate names in an evaluation frame keep each binding in order", {
+  frame <- evalq(with(list(x = 1, y = 2, x = 3, y = 4, x = 5), environment()), globalenv())
+  other <- evalq(with(list(x = 1, y = 2, x = 3, y = 4, x = 6), environment()), globalenv())
+  expect_false(identical(rws_serialize(frame), rws_serialize(other)))
+
+  df <- data.frame(x = 1, x = 2, check.names = FALSE)
+  from_df <- evalq(environment(), df, globalenv())
+  for (e in list(frame, from_df, attached_copy(as.list(frame)))) {
+    expected <- unserialize(serialize(e, NULL))
+    for (mode in c("none", "fast", "balanced", "compact")) {
+      out <- rws_unserialize(rws_serialize(e, compress = mode))
+      expect_serialized_alike(out, e)
+      expect_identical(env.profile(out), env.profile(expected))
+      expect_identical(as.list(out), as.list(e))
+
+      # Removing a visible binding exposes the one behind it.
+      next_x <- as.list(e)[names(e) == "x"][[2L]]
+      rm(x, envir = out)
+      expect_identical(out$x, next_x)
+    }
+  }
+})
+
+test_that("shadowed bindings keep their values, locks, promises and sharing", {
+  value <- runif(200)
+  e <- evalq(environment(), list(x = 1, x = value), globalenv())
+  e$self <- e
+  lockBinding("x", e)
+  out <- roundtrip(list(e, value))
+  expect_identical(out[[1]]$self, out[[1]])
+  expect_true(bindingIsLocked("x", out[[1]]))
+  unlockBinding("x", out[[1]])
+  rm(x, envir = out[[1]])
+  expect_false(bindingIsLocked("x", out[[1]]))
+  expect_true(same_object(out[[1]]$x, out[[2]]))
+
+  f <- as.function(alist(a = 1, a = stop("forced"), environment()), envir = globalenv())
+  e <- f()
+  out <- roundtrip(e)
+  expect_serialized_alike(out, e)
+  expect_identical(out$a, 1)
+  rm(a, envir = out)
+  expect_true(evalq(missing(a), out))
+  expect_error(out$a, "forced")
+})
+
+test_that("a workspace keeps a frame with duplicate names", {
+  e <- evalq(with(list(x = 1, x = 2), environment()), globalenv())
+  file <- tempfile()
+  on.exit(unlink(file))
+  rws_save(file, list2env(list(e = e), parent = emptyenv()))
+  into <- new.env(parent = emptyenv())
+  rws_load(file, into)
+  expect_serialized_alike(into$e, e)
+
+  # The frame can itself supply the workspace bindings.
+  rws_save(file, e)
+  for (hash in c(FALSE, TRUE)) {
+    into <- new.env(parent = emptyenv(), hash = hash)
+    expect_identical(rws_load(file, into), c("x", "x"))
+    expect_identical(as.list(into), list(x = 1, x = 2))
+    expect_error(rws_load(file, into), "target already has shadowed bindings")
+    expect_identical(as.list(into), list(x = 1, x = 2))
+  }
+
+  into <- new.env(parent = emptyenv())
+  into$x <- 0
+  lockEnvironment(into, bindings = FALSE)
+  expect_error(rws_load(file, into), "locked environment")
+  expect_identical(into$x, 0)
+})
+
+test_that("only a repeated name can have a shadowed binding", {
+  e <- evalq(environment(), list(x = 1, x = 2), globalenv())
+  bytes <- rws_serialize(e)
+  at <- length(file_header(bytes)) + 6L
+  expect_identical(bytes[at + 0:2], as.raw(c(0xff, 1, 0x80)))
+
+  for (count in c(0, 2)) {
+    bad <- bytes
+    bad[at + 1L] <- as.raw(count)
+    expect_error(rws_unserialize(bad), "invalid shadowed binding count")
+  }
+
+  bad <- bytes
+  bad[at + 2L] <- as.raw(0)
+  expect_error(rws_unserialize(bad), "invalid binding flags")
+
+  # Change the later binding of y into a hidden one with no visible peer.
+  e <- evalq(environment(), list(x = 1, y = 2), globalenv())
+  bytes <- rws_serialize(e)
+  bad <- c(bytes[seq_len(at - 1L)], as.raw(c(0xff, 1, 0x80)), bytes[-seq_len(at)])
+  expect_error(rws_unserialize(bad), "invalid shadowed binding")
+})
+
+test_that("a shadowed active binding is inspected without calling it", {
+  fun <- global_fn(function() stop("active binding called"))
+  e <- evalq(environment(), list(x = 1, x = fun), globalenv())
+  bytes <- rws_serialize(e)
+  # Mark the function in the second cell as a locked active binding.
+  at <- length(file_header(bytes)) + 8L
+  expect_identical(bytes[at], as.raw(0x80))
+  bytes[at] <- as.raw(0x8c)
+  out <- roundtrip(rws_unserialize(bytes))
+  expect_identical(out$x, 1)
+  rm(x, envir = out)
+  expect_true(bindingIsLocked("x", out))
+  expect_true(bindingIsActive("x", out))
+  expect_error(out$x, "active binding called")
+})

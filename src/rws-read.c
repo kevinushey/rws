@@ -1176,6 +1176,50 @@ static void make_way(SEXP sym, SEXP env)
 }
 
 /*
+ * The visible bindings are in frame order now. Splice each shadowed
+ * binding in after its predecessor. In a workspace the names are sorted
+ * and the target can have a different table, so follow the same name.
+ */
+static void restore_shadowed(SEXP env, SEXP names, SEXP cells, bool workspace)
+{
+  R_xlen_t n = XLENGTH(names);
+  SEXP first = PROTECT(Rf_match(names, names, 0));
+  bool hashed = rws_env_hash_size(env) != 0;
+  SEXP previous = R_NilValue;
+  for (R_xlen_t i = 0; i < n; i++) {
+    R_xlen_t j = INTEGER(first)[i] - 1;
+    SEXP cell = VECTOR_ELT(cells, i);
+    if ((cell == R_NilValue) != (i == j))
+      rws_corrupt("invalid shadowed binding");
+
+    if (i == j) {
+      cell = rws_binding_cell(Rf_installTrChar(STRING_ELT(names, i)), env);
+      if (cell == NULL)
+        rws_corrupt("no binding for shadowed name");
+    } else {
+      SEXP same = VECTOR_ELT(cells, j);
+      SEXP after = previous;
+      if (workspace) {
+        after = same;
+      } else if (hashed) {
+        /* Never splice into another chain, even if the table was
+           resized or two names hash differently here. */
+        SEXP scan = same;
+        while (scan != R_NilValue && scan != previous)
+          scan = CDR(scan);
+        if (scan == R_NilValue)
+          after = same;
+      }
+      SETCDR(cell, CDR(after));
+      SETCDR(after, cell);
+    }
+    SET_VECTOR_ELT(cells, j, cell);
+    previous = cell;
+  }
+  UNPROTECT(1);
+}
+
+/*
  * Read 'n' bindings into 'env', and return their names. With a 'layout',
  * 'env' is new, and its hash table stays at its size and is left with the
  * count that R's unserialize() leaves it with, which is the number of its
@@ -1185,6 +1229,21 @@ static SEXP read_bindings(rws_reader* r, SEXP env, R_xlen_t n, const hash_layout
 {
   SEXP names = Rf_allocVector(STRSXP, n);
   keep(r, names);
+
+  SEXP cells = R_NilValue;
+  R_xlen_t shadowed = 0;
+  if (n > 0 && rws_peek_u8(r) == RWS_BINDING_DUPLICATES) {
+    rws_get_u8(r);
+    shadowed = rws_get_count(r, 2);
+    if (shadowed == 0 || shadowed >= n || n > INT_MAX ||
+        (layout != NULL && layout->chains > (uint64_t) (n - shadowed)))
+      rws_corrupt("invalid shadowed binding count");
+    if (R_EnvironmentIsLocked(env))
+      Rf_error("rws: cannot add shadowed bindings to a locked environment");
+    cells = Rf_allocVector(VECSXP, n);
+    keep(r, cells);
+  }
+  R_xlen_t visible = n - shadowed;
 
   /* The last bindings are added to 'env' itself, as many as its count is
      to end at, and the ones before them to 'scratch', which is emptied
@@ -1207,8 +1266,8 @@ static SEXP read_bindings(rws_reader* r, SEXP env, R_xlen_t n, const hash_layout
     uint8_t flags = rws_get_u8(r);
     unsigned type = flags & RWS_BINDING_TYPE_MASK;
     int missing = (flags >> RWS_BINDING_MISSING_SHIFT) & RWS_BINDING_MISSING_MASK;
-    uint8_t known = RWS_BINDING_TYPE_MASK | RWS_BINDING_LOCKED | RWS_BINDING_MISSING_MASK << RWS_BINDING_MISSING_SHIFT | RWS_BINDING_PROMISE_ENV;
-    if (flags & ~known)
+    bool hidden = (flags & RWS_BINDING_SHADOWED) != 0;
+    if ((hidden ? shadowed : visible) == 0)
       rws_corrupt("invalid binding flags");
     if (missing != 0 && (type == RWS_BINDING_VALUE || type == RWS_BINDING_ACTIVE))
       rws_corrupt("invalid binding flags");
@@ -1221,12 +1280,23 @@ static SEXP read_bindings(rws_reader* r, SEXP env, R_xlen_t n, const hash_layout
     SEXP sym = read_item(r);
     if (TYPEOF(sym) != SYMSXP || sym == R_MissingArg)
       rws_corrupt("binding name is not a symbol");
-    SET_STRING_ELT(names, i, PRINTNAME(sym));
+    R_xlen_t pos = cells != R_NilValue && env != r->root_env ? n - 1 - i : i;
+    SET_STRING_ELT(names, pos, PRINTNAME(sym));
 
-    if (env == r->root_env)
+    if (env == r->root_env) {
       r->variable = CHAR(PRINTNAME(sym));
+      /* Replacing the visible binding must not leave stale copies at
+         the back of a chain, or silently remove locked bindings. */
+      if (cells != R_NilValue && !hidden) {
+        SEXP cell = rws_binding_cell(sym, env);
+        if (cell != NULL)
+          for (SEXP next = CDR(cell); next != R_NilValue; next = CDR(next))
+            if (TAG(next) == sym)
+              Rf_error("rws: target already has shadowed bindings for '%s'", CHAR(PRINTNAME(sym)));
+      }
+    }
 
-    bool is_direct = (uint64_t) (n - i) <= direct;
+    bool is_direct = (uint64_t) visible <= direct;
     if (scratch != NULL && (is_direct || count == room)) {
       rws_env_hash_move(scratch, env);
       release(r, 1);
@@ -1239,7 +1309,16 @@ static SEXP read_bindings(rws_reader* r, SEXP env, R_xlen_t n, const hash_layout
     }
 
     SEXP target = env;
-    if (scratch != NULL) {
+    if (hidden) {
+      /* Let R make a normal binding cell, including its lock and any
+         promise, without assigning to the visible one. */
+      target = rws_new_env(R_EmptyEnv, false, 0);
+      keep(r, target);
+      shadowed--;
+    } else {
+      visible--;
+    }
+    if (!hidden && scratch != NULL) {
       /* a name moved over twice would be bound twice */
       if (rws_has_binding(sym, env))
         rws_corrupt("duplicate binding");
@@ -1327,6 +1406,14 @@ static SEXP read_bindings(rws_reader* r, SEXP env, R_xlen_t n, const hash_layout
     if (flags & RWS_BINDING_LOCKED)
       R_LockBinding(sym, target);
 
+    if (hidden) {
+      SEXP cell = rws_binding_cell(sym, target);
+      if (cell == NULL)
+        rws_corrupt("invalid shadowed binding");
+      SET_VECTOR_ELT(cells, pos, cell);
+      release(r, 1);
+    }
+
     if (env == r->root_env)
       r->variable = NULL;
   }
@@ -1337,6 +1424,10 @@ static SEXP read_bindings(rws_reader* r, SEXP env, R_xlen_t n, const hash_layout
     release(r, 1);
   }
 
+  if (cells != R_NilValue) {
+    restore_shadowed(env, names, cells, env == r->root_env);
+    release(r, 1);
+  }
   release(r, 1);
   return names;
 }
