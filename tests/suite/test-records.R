@@ -30,6 +30,8 @@ test_that("compact gathers short numeric payloads without changing the object gr
     blocks <- written_blocks(measured)
     stats <- .Call(rws:::r_rws_diagnostics, records)
     expect_gt(stats[["record_blocks"]], 0)
+    if (packs_decimals())
+      expect_gt(stats[["decimal_plans"]], 0)
     expect_identical(stats[["record_bytes"]], sum(blocks$written[blocks$method == 6L]))
     expect_identical(sum(stats[1:6]), as.numeric(length(measured)))
 
@@ -49,10 +51,16 @@ test_that("record blocks preserve exact bits and reset around long vectors", {
     x <- lapply(1:3000, function(i) {
       list(values = c(runif(i %% 11), -0, Inf, -Inf, NA_real_, NaN, -NaN), codes = sample.int(7L, 4, TRUE))
     })
-    data <- list(x, random_raw(2^18), runif(512), integer(1023), rev(x), x)
+    after <- lapply(1:3000, function(i) list(i, sample.int(16L, 4)))
+    data <- list(x, random_raw(2^18), runif(512), integer(1023), rev(x), x, after)
     Sys.setenv(RWS_RECORDS = 1)
     bytes <- rws_serialize(data, "compact")
-    expect_true(any(written_blocks(bytes)$method == 6L))
+    blocks <- written_blocks(bytes)
+    direct <- which(blocks$method == 0L & blocks$size == 2^18)
+    gathered <- which(blocks$method == 6L)
+    expect_length(direct, 1L)
+    expect_true(any(gathered < direct))
+    expect_true(any(gathered > direct))
     expect_true(identical(rws_unserialize(bytes), data, num.eq = FALSE, single.NA = FALSE))
     file <- tempfile()
     on.exit(unlink(file))
@@ -68,9 +76,10 @@ test_that("a losing record trial leaves the old stream and version intact", {
   compression_test({
     x <- lapply(1:3000, function(i) integer(8))
     before <- rws_serialize(x, "compact")
+    stats <- .Call(rws:::r_rws_diagnostics, x)
     Sys.setenv(RWS_RECORDS = 1)
     expect_identical(rws_serialize(x, "compact"), before)
-    expect_identical(.Call(rws:::r_rws_diagnostics, x)[["record_blocks"]], 0)
+    expect_identical(.Call(rws:::r_rws_diagnostics, x), stats)
   })
 })
 
@@ -81,7 +90,7 @@ test_that("record streams must describe exactly one block", {
   record <- function(gap = 2L, bytes = 256L, stream = 1L, mask = 11L, method = 0x30, extra = raw()) {
     map <- bitwShiftL(gap, 12L) + bytes + stream
     payload <- c(
-      as.raw(c(mask, 4, 0)), writeBin(as.integer(map), raw()),
+      as.raw(c(mask, 4 * length(map), 0)), writeBin(as.integer(map), raw()),
       as.raw(c(2, 0, 0x8c, 64, 0x80, 2, method, 0, 0)), extra
     )
     c(header, as.raw(c(0x82, 2, 6, length(payload))), payload, as.raw(c(1, 0, 31)))
@@ -91,7 +100,10 @@ test_that("record streams must describe exactly one block", {
   expect_error(rws_unserialize(record(bytes = 0L)), "invalid record map")
   expect_error(rws_unserialize(record(bytes = 252L)), "invalid record map")
   expect_error(rws_unserialize(record(bytes = 260L)), "invalid record map")
-  expect_error(rws_unserialize(record(stream = 3L)), "invalid record map")
+  expect_error(rws_unserialize(record(stream = 3L, mask = 35L)), "invalid record map")
+  # The two lengths fit the stream exactly, but each splits a double.
+  split <- record(gap = c(2L, 0L), bytes = c(252L, 4L), stream = 2L, mask = 19L)
+  expect_error(rws_unserialize(split), "invalid record map")
   expect_error(rws_unserialize(record(mask = 10L)), "invalid record streams")
   expect_error(rws_unserialize(record(extra = raw(1L))), "invalid record streams")
   expect_error(rws_unserialize(record(method = 6L)), "invalid record block")

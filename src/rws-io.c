@@ -1051,6 +1051,7 @@ typedef struct rws_records {
   size_t size[RECORD_PARTS];
   size_t end;
   size_t count;
+  rws_diagnostics stats;
 } rws_records;
 
 static void note_record(rws_writer* w, size_t n, unsigned kind)
@@ -1080,7 +1081,7 @@ static size_t encode_records(rws_writer* w, size_t n)
   rws_records* records = w->records;
   /* Filtering a few larger vectors in a model list cost a second
      compression pass with no gain. Try at least one payload per 96 bytes. */
-  if (records == NULL || records->count < n / 96)
+  if (records->count < n / 96)
     return 0;
 
   size_t* size = records->size;
@@ -1129,6 +1130,16 @@ static size_t encode_records(rws_writer* w, size_t n)
     const rws_packing* plan = packed ? &packing : NULL;
     encoding plain = { 0 };
     encoding child = encode_block(w, stream[i], size[i], width, NULL, false, plan, &plain);
+    if (w->stats != NULL && width != 1) {
+      if (!packed)
+        w->stats->values[packing.failure]++;
+      else {
+        if (packing.exponent != 0)
+          w->stats->values[RWS_STAT_decimal_plans]++;
+        if (!is_pack_filter(child.filter))
+          w->stats->values[RWS_STAT_pack_lost]++;
+      }
+    }
     uint8_t header[BLOCK_HEADER_MAX];
     size_t prefix = encode_block_header(header, size[i], &child, plan);
     if (used + prefix + child.size >= n)
@@ -1401,7 +1412,21 @@ static void write_block(
       w->stats->values[RWS_STAT_decimal_plans]++;
   }
 
-  size_t records = data == w->buffer && width == 1 ? encode_records(w, n) : 0;
+  size_t records = 0;
+  if (w->records != NULL && data == w->buffer && width == 1) {
+    /* The text trial applies to the whole mixed block. Count the inner
+       packing plans only if their layout wins. */
+    bool text_zstd = w->text_zstd;
+    w->text_zstd = false;
+    rws_diagnostics* stats = w->stats;
+    if (stats != NULL) {
+      w->records->stats = *stats;
+      w->stats = &w->records->stats;
+    }
+    records = encode_records(w, n);
+    w->stats = stats;
+    w->text_zstd = text_zstd;
+  }
 
   bool recent = trial != NULL && trial->age + 1 < RWS_TRIAL_INTERVAL;
   bool follow = recent && trial->packed && plan != NULL;
@@ -1587,8 +1612,10 @@ static void write_block(
     size_t bytes = block_size(n, &gathered, NULL);
     if (bytes < length + best.size) {
       w->versions |= RWS_VERSION_RECORDS;
-      if (w->stats != NULL)
+      if (w->stats != NULL) {
+        *w->stats = w->records->stats;
         account_block(w, data, &gathered, bytes);
+      }
       length = encode_block_header(header, n, &gathered, NULL);
       writer_write(w, header, length);
       writer_write(w, gathered.data, gathered.size);
@@ -2198,15 +2225,13 @@ static void read_records(rws_reader* r, const block* b, uint8_t* dest);
 static void read_block_data(rws_reader* r, const block* b, uint8_t* dest)
 {
   r->unpolled += b->size;
-  if (b->codec == RWS_CODEC_RECORDS) {
-    read_records(r, b, dest);
-    return;
-  }
 
   /* a filter is undone from the work area */
   uint8_t* target = b->filter == RWS_FILTER_NONE ? dest : r->work;
 
-  if (b->codec == RWS_CODEC_STORED) {
+  if (b->codec == RWS_CODEC_RECORDS) {
+    read_records(r, b, dest);
+  } else if (b->codec == RWS_CODEC_STORED) {
     raw_read(r, target, b->filtered_size);
   } else {
     /* a stored size is smaller than RWS_BLOCK_SIZE, so the buffer can hold it */
