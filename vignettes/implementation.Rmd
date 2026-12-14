@@ -85,43 +85,29 @@ recognize the NULL kind in the low five bits.
   tells the reader to invert the object bit after setting the
   attributes, preserving either kind of disagreement.
 
-An S4 vector can have its `dimnames` slot before `dim`. In that case
-the writer exchanges their positions and sets bit `20` on the symbol
-or reference naming `dim`. Older readers ignore the bit and can still
-check the dimensions before setting the labels. New readers also
-restore the original order, including any slots between the two.
+The writer visits attributes in their stored order. Like R's
+serializer, the reader builds a pairlist and attaches it once with
+`SET_ATTRIB`. It restores the object bit separately with `SET_OBJECT`.
+Both are R internals resolved at run time. Assigning each attribute
+again could coerce a slot, pad a list of axis labels or replace the
+tags of a pairlist.
 
-Like R's serializer, the reader constructs an ordered pairlist and
-attaches it with `SET_ATTRIB`. It sets the object bit separately with
-`SET_OBJECT`. Both are R internals resolved at run time. Assigning each
-attribute again could coerce a slot, pad a list of axis labels, or
-replace the tags of a pairlist.
+The reader checks the encoding of each name and value. It leaves
+the interpretation of the attributes to the code that uses the
+object. For example, appending to a pairlist can leave its original
+dimensions in place. A slot named `tsp` can survive `asS3()` even when
+it holds a factor. In both cases the stored values and their sharing
+survive a round trip. As with base R, successful loading does not
+guarantee that every operation on the object will work.
 
-The reader checks the shape and labels without changing the values
-or their sharing. A list or expression can hold literal extents. The
-reader never evaluates them. An empty dimension slot requires empty
-data, and a single axis can store its labels directly. Labels may
-repeat within `dimnames`. The reader rejects duplicate keys for
-attributes checked together, such as two `dimnames` entries for one
-array. A time series can keep its span after losing its last observation.
-
-After `asS3()`, an object can retain a slot called `comment`, `row.names`
-or `tsp` with an unusual type or length, or `dimnames` without dimensions.
-The value can survive a change of class or conversion from a list to a
-pairlist or call. The writer sets bit `40` on the symbol or reference
-naming such an attribute. Older readers may reject these unusual values.
-
-On vectors, the writer also marks `names` longer than the data. It
-marks any non-NULL, non-vector `names` slot by type because a shared
-pairlist may still be missing its tail when the reader encounters it.
-The reader accepts unmarked pairlist names from older files when their
-length fits. On a pairlist or call, the number of names must still
-fit the number of cells.
-
-A numeric `tsp` of length three still has its frequency checked. If
-there are no rows and the object has lost its `ts` class, the marker
-records that it retained the span. A matrix with two rows and zero
-columns still has two observations on the time axis and needs no marker.
+Older writers sometimes exchanged `dim` and `dimnames` to put the
+dimensions first. Bit `20` on the symbol or reference naming `dim`
+tells the reader to undo the exchange. A marked exchange with
+duplicate keys is ambiguous and is rejected. Unmarked attributes
+retain their order even when a key repeats. The reader also accepts the
+old slot marker (bit `40` on an attribute name). New writers need
+neither marker. Older readers may reject files containing unusual
+attributes or dimensions on a pairlist with a shared tail.
 
 Lengths and IDs use a variable number of bytes. Each byte contributes
 seven bits, least significant group first, and its high bit says
@@ -158,10 +144,9 @@ the binding flags and any attributes. A promise is written as an object.
 The reader creates the environment with all its cells in place and
 registers it before reading the values. A binding can therefore refer
 back to the environment. Removing a binding can leave dimensions on
-an earlier cell that no longer match the length of the frame. As in
-base R, the attributes of a binding cell are metadata. The shape
-checks for arrays and standalone pairlists still apply to those
-objects. Ordinary frames keep their existing encoding.
+an earlier cell that no longer match the length of the frame. The
+reader keeps those dimensions just as it would on a standalone
+pairlist. Ordinary frames keep their existing encoding.
 
 Hashed environments still need their hash chains. A workspace must
 restore named variables into an existing environment. In these cases

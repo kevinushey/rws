@@ -359,19 +359,16 @@ test_that("an S4 vector keeps the order of dimnames, intervening slots and dim",
   ref <- list(quote(dim), x)
   expect_true(identical(roundtrip(ref), ref, attrib.as.set = FALSE))
 
-  # Older readers ignore the marker on the symbol. They still see an
-  # ordinary matrix with 'dim' before 'dimnames'.
+  # The writer sends the attributes in their stored order.
   bytes <- rws_serialize(x, compress = "none")
-  at <- grepRaw("dim", bytes, fixed = TRUE) - 2L
-  expect_identical(bytes[[at]], as.raw(0xa9))
-  bytes[[at]] <- as.raw(0x89)
-  expect_identical(rws_unserialize(bytes), x)
+  at <- grepRaw("dimnames", bytes, fixed = TRUE)
+  expect_identical(bytes[[at - 2L]], as.raw(0x89))
+  expect_true(at < grepRaw("note", bytes, fixed = TRUE))
 
-  # Both attributes are still checked against the shape of the vector.
-  x@dim <- c(0L, 2L)
-  expect_error(roundtrip(x), "dimnames")
-  x@dim <- c(1L, 1L)
-  expect_error(roundtrip(x), "dims")
+  for (shape in list(c(0L, 2L), c(1L, 1L))) {
+    x@dim <- shape
+    expect_kept(x)
+  }
 })
 
 test_that("what is known about a sorted vector is kept", {
