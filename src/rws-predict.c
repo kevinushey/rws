@@ -75,7 +75,7 @@ void rws_forget_keys(rws_history* history)
 }
 
 /*
- * A prediction block stores a 16-byte header followed by Zstandard on
+ * Methods 0 through 3 store a 16-byte header followed by Zstandard on
  * shuffled residuals. The header holds the method, three one-based key
  * positions (zero if unused), a 32-bit stride or row offset, and one
  * optional double pattern. Every block resets its predictor.
@@ -397,8 +397,107 @@ size_t rws_encode_prediction(
   return best < n ? best : 0;
 }
 
+/* Turn the sign-and-magnitude patterns into unsigned keys in numeric
+   order. The keys of -0 and +0 are adjacent. Never load a double. */
+#define SIGN64 (UINT64_C(1) << 63)
+
+static uint64_t ordered_key(const uint8_t* bytes)
+{
+  uint64_t bits;
+  memcpy(&bits, bytes, 8);
+  return bits ^ (bits & SIGN64 ? UINT64_MAX : SIGN64);
+}
+
+static uint64_t distance64(uint64_t a, uint64_t b)
+{
+  return a < b ? b - a : a - b;
+}
+
+/* For independent noise the nearer value is about as likely to be
+   halfway to the next sample as it is to be the immediate neighbour. */
+static bool ordered_sample(const uint8_t* data, size_t count)
+{
+  unsigned near = 0;
+  for (unsigned k = 0; k < 32; k++) {
+    size_t i = k * count / 32;
+    uint64_t a = ordered_key(data + 8 * i);
+    uint64_t b = ordered_key(data + 8 * (i + 1));
+    uint64_t c = ordered_key(data + 8 * (i + count / 64));
+    near += distance64(a, b) < distance64(a, c);
+  }
+  return near >= 24;
+}
+
+/* PREDICT8 methods 4 and 5 store one byte of method followed by eight
+   frames of shuffled zigzag residuals. All arithmetic wraps modulo 2^64.
+   Both predictors start from zero again at the next block. */
+size_t rws_encode_ordered(rws_writer* w, const uint8_t* data, size_t n, uint8_t* dest, uint8_t* scratch)
+{
+  size_t count = n / 8;
+  if (!ordered_sample(data, count))
+    return 0;
+
+  size_t best = n;
+  uint8_t* planes = (uint8_t*) w->wholes;
+  for (unsigned order = 1; order <= 2; order++) {
+    uint64_t previous = 0, step = 0;
+    for (size_t i = 0; i < n; i += 8) {
+      uint64_t key = ordered_key(data + i);
+      uint64_t diff = key - previous;
+      uint64_t error = order == 1 ? diff : diff - step;
+      uint64_t code = (error << 1) ^ (0 - (error >> 63));
+      memcpy((uint8_t*) w->codes + i, &code, 8);
+      previous = key;
+      step = diff;
+    }
+    rws_shuffle((uint8_t*) w->codes, planes, n, 8);
+    size_t used = 1;
+    for (size_t i = 0; i < n; i += count) {
+      size_t size = rws_zstd_compress(w->encoder, planes + i, count, scratch + used, best - used);
+      if (!size) {
+        used = best;
+        break;
+      }
+      used += size;
+    }
+    if (used < best) {
+      dest[0] = RWS_ORDERED_FIRST + order - 1;
+      memcpy(dest + 1, scratch + 1, used - 1);
+      best = used;
+    }
+  }
+  return best < n ? best : 0;
+}
+
+static void decode_ordered(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest)
+{
+  unsigned method = r->work[0];
+  if (width != 8 || !(r->block_versions & RWS_VERSION_ORDERED) || method > RWS_ORDERED_FIRST + 1)
+    rws_corrupt("unknown prediction method");
+  if (!rws_zstd_decompress(r->decoder, r->work + 1, bytes - 1, r->codes, n))
+    rws_corrupt("invalid prediction frame");
+
+  rws_unshuffle((uint8_t*) r->codes, dest, n, 8);
+  uint64_t previous = 0, step = 0;
+  for (size_t i = 0; i < n; i += 8) {
+    uint64_t code;
+    memcpy(&code, dest + i, 8);
+    uint64_t error = (code >> 1) ^ (0 - (code & 1));
+    step = method == RWS_ORDERED_FIRST ? error : step + error;
+    previous += step;
+    uint64_t bits = previous ^ (previous & SIGN64 ? SIGN64 : UINT64_MAX);
+    memcpy(dest + i, &bits, 8);
+  }
+}
+
 void rws_decode_prediction(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest)
 {
+  if (r->work[0] >= RWS_ORDERED_FIRST) {
+    decode_ordered(r, bytes, n, width, dest);
+    return;
+  }
+  if (!(r->block_versions & RWS_VERSION_PREDICT))
+    rws_corrupt("invalid prediction method");
   if (bytes <= HEADER_SIZE)
     rws_corrupt("short prediction header");
 

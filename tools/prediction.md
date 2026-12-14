@@ -67,3 +67,20 @@ The search uses only previously written payloads. Column order, sampling,
 history eviction and the row limit can all affect the savings. On unrelated
 data the extra work may save nothing. Use the [compression diagnostics](diagnostics.md)
 to see which methods win on a particular dataset.
+
+## Differences of ordered double patterns
+
+Compact mode also samples double blocks of at least 4 KiB that have
+no ordinary packing plan. At 32 points it compares the distance to
+the next value with the distance to a value 1/64 of a block away.
+If the neighbour is closer at least 24 times, try first and second
+differences. Set `RWS_ORDERED=0` to disable both or `RWS_ORDERED=1`
+to try the same policy in balanced mode.
+
+Flip the sign bit of nonnegative patterns and complement the negative
+ones. Differences of these keys wrap modulo 2^64. Both the previous
+key and the previous difference start at zero in each block. Methods 4
+and 5 of PREDICT8 use a one-byte method followed by Zstandard frames
+for the eight byte planes of the zigzag codes. These methods require
+version bit 22 only when selected. They need no earlier column and
+reuse the existing block buffers.

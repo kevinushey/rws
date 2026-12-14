@@ -1,7 +1,7 @@
 compression_switches <- c(
   "RWS_GROUP", "RWS_LINEAR", "RWS_RADIX", "RWS_DERIVED", "RWS_ALIGN", "RWS_PREDICT",
   "RWS_DELTA", "RWS_PATCHES", "RWS_PALETTE", "RWS_XOR64",
-  "RWS_LARGE_DICTIONARIES", "RWS_DEDUP_PAYLOADS", "RWS_TEXT_ZSTD"
+  "RWS_ORDERED", "RWS_LARGE_DICTIONARIES", "RWS_DEDUP_PAYLOADS", "RWS_TEXT_ZSTD"
 )
 
 set_compression_switches <- function(value, switches = compression_switches) {
