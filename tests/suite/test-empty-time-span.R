@@ -31,8 +31,14 @@ test_that("the row count determines how a retained span is stored", {
   )
   on.exit(methods::removeClass("RwsStoredTimeAxis", where = environment()))
 
-  # The span is read before the dimensions. Both shapes have empty data.
-  for (shape in list(expression(0L), expression(2L, 0L))) {
+  # The span is read before the dimensions. Each shape has empty data.
+  for (shape in list(
+    expression(0L),
+    expression("0.0"),
+    expression("0e3"),
+    expression("0+0i"),
+    expression(2L, 0L)
+  )) {
     obj <- make(tsp = c(1, 2, 1), dim = shape)
     expect_true(methods::validObject(obj))
     x <- asS3(obj)

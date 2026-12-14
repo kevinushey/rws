@@ -85,11 +85,13 @@ recognize the NULL kind in the low five bits.
   tells the reader to invert the object bit after setting the
   attributes, preserving either kind of disagreement.
 
-An S4 vector can have its `dimnames` slot before `dim`. In that case
-the writer exchanges their positions and sets bit `20` on the symbol
-or reference naming `dim`. Older readers ignore the bit and can still
-check the dimensions before setting the labels. New readers also
-restore the original order, including any slots between the two.
+An S4 vector can have its `dimnames` slot before `dim`. When each key
+occurs once, the writer exchanges their positions and sets bit `20` on
+the symbol or reference naming `dim`. Older readers ignore the bit and
+can still check the dimensions before setting the labels. New readers
+also restore the original order, including any slots between the two.
+If either key occurs more than once, the writer keeps their original
+order and values.
 
 Like R's serializer, the reader constructs an ordered pairlist and
 attaches it with `SET_ATTRIB`. It sets the object bit separately with

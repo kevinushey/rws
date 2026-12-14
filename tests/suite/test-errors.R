@@ -277,7 +277,10 @@ test_that("stored attributes are restored without setter validation", {
 
   # Class attributes are restored as stored, including unusual values.
   x <- structure(c(1, 2), CLASS = 1L)
-  expect_error(rws_unserialize(patched(x, charToRaw("CLASS"), charToRaw("class"))), NA)
+  out <- rws_unserialize(patched(x, charToRaw("CLASS"), charToRaw("class")))
+  expect_identical(names(attributes(out)), "class")
+  expect_serialized_alike(out, native_patched(x, charToRaw("CLASS"), charToRaw("class")))
+  expect_serialized_alike(roundtrip(out), out)
   x <- structure(c(1, 2), CLASS = "factor")
   expect_error(rws_unserialize(patched(x, charToRaw("CLASS"), charToRaw("class"))), NA)
 

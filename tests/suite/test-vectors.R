@@ -374,6 +374,33 @@ test_that("an S4 vector keeps the order of dimnames, intervening slots and dim",
   expect_serialized_alike(roundtrip(x), x)
 })
 
+test_that("duplicate dimension keys retain their order and values", {
+  dims <- methods::setClass(
+    "RwsDuplicateDimensions",
+    contains = "numeric",
+    slots = c(dimnames = "list", dim = "integer", DIM = "integer"),
+    where = environment()
+  )
+  labels <- methods::setClass(
+    "RwsDuplicateLabels",
+    contains = "numeric",
+    slots = c(dimnames = "list", DIMNAMES = "list", dim = "integer"),
+    where = environment()
+  )
+  on.exit(methods::removeClass("RwsDuplicateDimensions", where = environment()))
+  on.exit(methods::removeClass("RwsDuplicateLabels", where = environment()), add = TRUE)
+
+  x <- dims(dimnames = list(NULL, NULL), dim = c(0L, 1L), DIM = c(1L, 0L))
+  x <- native_patched(x, charToRaw("DIM"), charToRaw("dim"))
+  expect_identical(names(attributes(x)), c("dimnames", "dim", "dim", "class"))
+  expect_serialized_alike(roundtrip(x), x)
+
+  y <- labels(dimnames = list(NULL, NULL), DIMNAMES = list("label", NULL), dim = c(0L, 1L))
+  y <- native_patched(y, charToRaw("DIMNAMES"), charToRaw("dimnames"))
+  expect_identical(names(attributes(y)), c("dimnames", "dimnames", "dim", "class"))
+  expect_serialized_alike(roundtrip(y), y)
+})
+
 test_that("what is known about a sorted vector is kept", {
   doubles <- sort(c(runif(100), NA))
   integers <- structure(sort(sample.int(1000L)), note = "n")

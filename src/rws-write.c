@@ -1,4 +1,6 @@
 #include "rws-internal.h"
+#include <ctype.h>
+#include <stdlib.h>
 
 /*
  * How many elements ahead of the one being written to prefetch for. From
@@ -157,6 +159,32 @@ static void write_symbol(rws_writer* w, SEXP x, uint8_t flags)
 /* An empty vector can still have rows if a later extent is zero.
    This only chooses a marker for old readers. Do not coerce or check
    the dimension value: R's serialization keeps it as stored. */
+static bool zero_character_extent(SEXP value)
+{
+  if (value == NA_STRING)
+    return false;
+
+  /* Classify ordinary numeric and complex zero spellings without coercing
+     the stored value or warning on strings that are not numbers. */
+  const char* start = CHAR(value);
+  char* end;
+  double real = strtod(start, &end);
+  if (end == start || real != 0)
+    return false;
+
+  if (*end == '+' || *end == '-') {
+    const char* imaginary = end;
+    double part = strtod(imaginary, &end);
+    if (end == imaginary || part != 0 || *end++ != 'i')
+      return false;
+  } else if (*end == 'i') {
+    end++;
+  }
+  while (isspace((unsigned char) *end))
+    end++;
+  return *end == '\0';
+}
+
 static bool zero_first_extent(SEXP dim)
 {
   if (dim == R_NilValue)
@@ -185,7 +213,7 @@ static bool zero_first_extent(SEXP dim)
   case RAWSXP:
     return RAW(first)[0] == 0;
   case STRSXP:
-    return strcmp(CHAR(STRING_ELT(first, 0)), "0") == 0;
+    return zero_character_extent(STRING_ELT(first, 0));
   default:
     return false;
   }
@@ -208,11 +236,27 @@ typedef struct attribute_writer {
   bool has_dim;
   SEXP dimnames;
   bool class_sets_object;
+  bool swap_dimensions;
 } attribute_writer;
 
+typedef struct dimension_keys {
+  unsigned dim;
+  unsigned dimnames;
+} dimension_keys;
+
+static SEXP count_dimension_keys(SEXP name, SEXP value, void* data)
+{
+  dimension_keys* keys = data;
+  if (name == R_DimSymbol && keys->dim < 2)
+    keys->dim++;
+  if (name == R_DimNamesSymbol && keys->dimnames < 2)
+    keys->dimnames++;
+  return NULL;
+}
+
 /* An S4 constructor can put 'dimnames' before 'dim'. Older readers
-   need to check 'dim' first. Exchange just those two positions and mark
-   the name of 'dim' so a new reader can put them back. */
+   need to check 'dim' first. When both keys are unique, exchange just
+   those two positions and mark 'dim' so a new reader can put them back. */
 static SEXP write_attribute(SEXP name, SEXP value, void* data)
 {
   attribute_writer* state = data;
@@ -221,7 +265,7 @@ static SEXP write_attribute(SEXP name, SEXP value, void* data)
   if (name == R_ClassSymbol)
     state->class_sets_object = TYPEOF(value) == STRSXP && XLENGTH(value) > 0;
 
-  if (name == R_DimNamesSymbol && !state->has_dim) {
+  if (name == R_DimNamesSymbol && !state->has_dim && state->swap_dimensions) {
     SEXP dim = Rf_getAttrib(state->x, R_DimSymbol);
     if (dim != R_NilValue) {
       state->dimnames = value;
@@ -250,7 +294,12 @@ static SEXP write_attribute(SEXP name, SEXP value, void* data)
 
 static void write_attributes(rws_writer* w, SEXP x)
 {
-  attribute_writer state = { w, x, !rws_has_elements(x), NULL, false };
+  dimension_keys keys = { 0, 0 };
+  rws_map_attributes(x, count_dimension_keys, &keys);
+  attribute_writer state = {
+    w, x, !rws_has_elements(x), NULL, false,
+    keys.dim == 1 && keys.dimnames == 1
+  };
   rws_map_attributes(x, write_attribute, &state);
 
   /* R can keep the object bit when subassignment drops the class.
