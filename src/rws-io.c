@@ -1465,12 +1465,14 @@ static void write_block(
   /* Compare against the final whole-block winner, including outliers and
      any enabled filters. A winning grid must still compete with the
      subdivisions the failed decimal plan would have tried. */
+  bool decimal_alternative = have_alternative && alternative.exponent > 0 &&
+                             alternative.exponent <= RWS_MAX_EXPONENT;
   const rws_packing* split_plan = width == 8 && plan && plan->exponent > RWS_MAX_EXPONENT ? NULL : plan;
   size_t step = w->compression == RWS_FAST ? 0 : subdivision(w, data, n, width, split_plan);
   if (step != 0 && write_smaller_blocks(w, data, n, width, step, &best, header, length, stable)) {
     if (trial != NULL)
       memset(trial, 0, sizeof(*trial));
-    if (w->stats != NULL && have_alternative && alternative.exponent != 0)
+    if (w->stats != NULL && decimal_alternative)
       w->stats->values[RWS_STAT_decimal_plans]++;
     return;
   }
@@ -1484,7 +1486,7 @@ static void write_block(
   w->versions |= version;
   if (w->stats != NULL) {
     account_block(w, data, &best, length + best.size);
-    if (have_alternative && alternative.exponent != 0)
+    if (decimal_alternative)
       w->stats->values[RWS_STAT_decimal_plans]++;
     if ((plan != NULL || have_alternative) && !is_pack_filter(best.filter))
       w->stats->values[RWS_STAT_pack_lost]++;

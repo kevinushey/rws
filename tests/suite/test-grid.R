@@ -111,3 +111,39 @@ test_that("a wider grid patch loses to the ordinary patch", {
     expect_true(identical(writeBin(rws_unserialize(bytes), raw()), writeBin(x, raw())))
   })
 })
+
+test_that("the grid patch can also beat a valid ordinary patch", {
+  skip_if_not(packs_decimals(), "a build with binary64 arithmetic")
+  compression_test({
+    set.seed(203)
+    x <- as.double(sample.int(512L, 4096L, TRUE)) - 1
+    # Keep the first 64 values whole so a nine-bit ordinary patch
+    # competes with eleven-bit thirds and just four exceptions.
+    x[1:2] <- c(0, 511)
+    at <- c(seq(129, 4096, 128), seq(73, 4096, 48))
+    x[at] <- (3 * sample.int(510L, length(at), TRUE) + 1) / 3
+    x[c(105, 830, 1638, 2461)] <- c(NA_real_, -Inf, Inf, pi)
+    Sys.setenv(RWS_GRID = 0, RWS_PATCHES = 1)
+    before <- rws_serialize(x, "compact")
+    expect_identical(written_blocks(before)$filter[2], "patches")
+    Sys.setenv(RWS_GRID = 1)
+    bytes <- rws_serialize(x, "compact")
+    expect_lt(length(bytes), length(before))
+    expect_identical(written_blocks(bytes)$filter[2], "patches")
+    expect_identical(bitwAnd(as.integer(bytes[12]), 4L), 4L)
+    expect_true(identical(writeBin(rws_unserialize(bytes), raw()), writeBin(x, raw())))
+  })
+})
+
+test_that("grid scales do not count as decimal plans", {
+  skip_if_not(packs_decimals(), "a build with binary64 arithmetic")
+  compression_test({
+    Sys.setenv(RWS_GRID = 1)
+    plans <- function(x) .Call(rws:::r_rws_diagnostics, x)[["decimal_plans"]]
+    expect_identical(plans(seq_len(4096L) / 3), 0)
+    set.seed(203)
+    x <- sample.int(10000L, 32768L, TRUE) / 100
+    x[100] <- 1e-9
+    expect_gt(plans(x), 0)
+  })
+})
