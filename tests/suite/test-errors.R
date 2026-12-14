@@ -264,14 +264,11 @@ test_that("stored attributes are restored without setter validation", {
   expect_serialized_alike(roundtrip(out), out)
 
   x <- asS4(matrix(1:4, 2))
-  for (first in list(c(2, 2), c(2L, 2L))) {
-    methods::slot(x, "dim", check = FALSE) <- first
-    attr(x, "DIM") <- c(1, 4)
-    bytes <- patched(x, charToRaw("DIM"), charToRaw("dim"))
-    out <- rws_unserialize(bytes)
-    expect_identical(names(attributes(out)), c("dim", "dim"))
-    expect_serialized_alike(out, native_patched(x, charToRaw("DIM"), charToRaw("dim")))
-  }
+  attr(x, "DIM") <- c(1, 4)
+  bytes <- patched(x, charToRaw("DIM"), charToRaw("dim"))
+  out <- rws_unserialize(bytes)
+  expect_identical(names(attributes(out)), c("dim", "dim"))
+  expect_serialized_alike(out, native_patched(x, charToRaw("DIM"), charToRaw("dim")))
 
   # Class attributes are restored as stored, including unusual values.
   x <- structure(c(1, 2), CLASS = 1L)

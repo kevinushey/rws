@@ -37,6 +37,8 @@ test_that("the row count determines how a retained span is stored", {
     expression("0.0"),
     expression("0e3"),
     expression("0+0i"),
+    expression("0x0"),
+    expression("1e-9999"),
     expression(2L, 0L)
   )) {
     obj <- make(tsp = c(1, 2, 1), dim = shape)
@@ -63,4 +65,45 @@ test_that("the row count determines how a retained span is stored", {
   # A zero first extent leaves the later value exactly as stored.
   obj <- make(tsp = c(1, 2, 1), dim = expression(0L, 2.5))
   expect_serialized_alike(roundtrip(asS3(obj)), asS3(obj))
+})
+
+test_that("character zero extents retain the old-reader marker across numeric locales", {
+  obj <- asS4(numeric())
+  methods::slot(obj, "tsp", check = FALSE) <- c(1, 2, 1)
+  methods::slot(obj, "dim", check = FALSE) <- expression("0.0")
+  x <- asS3(obj)
+
+  initial <- Sys.getlocale("LC_NUMERIC")
+  on.exit(suppressWarnings(Sys.setlocale("LC_NUMERIC", initial)))
+  for (locale in c("C", "fr_FR.UTF-8", "de_DE.UTF-8", "French_France.1252")) {
+    chosen <- suppressWarnings(Sys.setlocale("LC_NUMERIC", locale))
+    if (chosen == "" || (locale != "C" && Sys.localeconv()[["decimal_point"]] != ","))
+      next
+
+    bytes <- rws_serialize(x, compress = "none")
+    at <- grepRaw("tsp", bytes, fixed = TRUE) - 2L
+    expect_identical(bytes[[at]], as.raw(0xc9))
+    expect_serialized_alike(rws_unserialize(bytes), x)
+    if (locale != "C")
+      break
+  }
+})
+
+test_that("reading an integer extent does not detach its ALTREP backing", {
+  backing <- c(0L, rep.int(1L, 10000L))
+  wrapped <- backing
+  attr(wrapped, "note") <- "shared"
+  skip_if_not(is_altrep(wrapped) && same_object(altrep_data1(wrapped), backing))
+
+  obj <- asS4(numeric())
+  methods::slot(obj, "dim", check = FALSE) <- wrapped
+  methods::slot(obj, "tsp", check = FALSE) <- c(1, 2, 1)
+  x <- asS3(obj)
+  dim <- attr(x, "dim")
+  expect_true(same_object(dim, wrapped))
+  expect_true(same_object(altrep_data1(dim), backing))
+
+  bytes <- rws_serialize(x)
+  expect_true(same_object(altrep_data1(dim), backing))
+  expect_serialized_alike(rws_unserialize(bytes), x)
 })

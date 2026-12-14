@@ -1,6 +1,5 @@
 #include "rws-internal.h"
 #include <ctype.h>
-#include <stdlib.h>
 
 /*
  * How many elements ahead of the one being written to prefetch for. From
@@ -156,35 +155,83 @@ static void write_symbol(rws_writer* w, SEXP x, uint8_t flags)
   }
 }
 
-/* An empty vector can still have rows if a later extent is zero.
-   This only chooses a marker for old readers. Do not coerce or check
-   the dimension value: R's serialization keeps it as stored. */
-static bool zero_character_extent(SEXP value)
+/* Check the syntax before asking R to convert a string, so an unusual
+   dimension value cannot introduce a warning while it is written. */
+static bool numeric_component(const char** cursor)
 {
+  const char* p = *cursor;
+  if (*p == '+' || *p == '-')
+    p++;
+  bool hex = p[0] == '0' && (p[1] == 'x' || p[1] == 'X');
+  if (hex)
+    p += 2;
+
+  bool digit = false;
+  for (;;) {
+    bool decimal = *p >= '0' && *p <= '9';
+    bool letter = (*p >= 'a' && *p <= 'f') || (*p >= 'A' && *p <= 'F');
+    if (!decimal && !(hex && letter))
+      break;
+    digit = true;
+    p++;
+  }
+  if (*p == '.') {
+    p++;
+    for (;;) {
+      bool decimal = *p >= '0' && *p <= '9';
+      bool letter = (*p >= 'a' && *p <= 'f') || (*p >= 'A' && *p <= 'F');
+      if (!decimal && !(hex && letter))
+        break;
+      digit = true;
+      p++;
+    }
+  }
+  if (!digit)
+    return false;
+
+  if ((hex && (*p == 'p' || *p == 'P')) || (!hex && (*p == 'e' || *p == 'E'))) {
+    p++;
+    if (*p == '+' || *p == '-')
+      p++;
+    if (*p < '0' || *p > '9')
+      return false;
+    do {
+      p++;
+    } while (*p >= '0' && *p <= '9');
+  }
+  *cursor = p;
+  return true;
+}
+
+static bool zero_character_extent(SEXP first)
+{
+  SEXP value = STRING_ELT(first, 0);
   if (value == NA_STRING)
     return false;
 
-  /* Classify ordinary numeric and complex zero spellings without coercing
-     the stored value or warning on strings that are not numbers. */
-  const char* start = CHAR(value);
-  char* end;
-  double real = strtod(start, &end);
-  if (end == start || real != 0)
+  const char* p = CHAR(value);
+  while (isspace((unsigned char) *p))
+    p++;
+  if (!numeric_component(&p))
+    return false;
+  if (*p == 'i') {
+    p++;
+  } else if (*p == '+' || *p == '-') {
+    if (!numeric_component(&p) || *p++ != 'i')
+      return false;
+  }
+  while (isspace((unsigned char) *p))
+    p++;
+  if (*p != '\0')
     return false;
 
-  if (*end == '+' || *end == '-') {
-    const char* imaginary = end;
-    double part = strtod(imaginary, &end);
-    if (end == imaginary || part != 0 || *end++ != 'i')
-      return false;
-  } else if (*end == 'i') {
-    end++;
-  }
-  while (isspace((unsigned char) *end))
-    end++;
-  return *end == '\0';
+  Rcomplex number = Rf_asComplex(first);
+  return number.r == 0 && number.i == 0;
 }
 
+/* An empty vector can still have rows if a later extent is zero.
+   This only chooses a marker for old readers. Do not alter or validate
+   the dimension value: R's serialization keeps it as stored. */
 static bool zero_first_extent(SEXP dim)
 {
   if (dim == R_NilValue)
@@ -201,19 +248,19 @@ static bool zero_first_extent(SEXP dim)
 
   switch (TYPEOF(first)) {
   case LGLSXP:
-    return LOGICAL(first)[0] == 0;
+    return ((const int*) DATAPTR_RO(first))[0] == 0;
   case INTSXP:
-    return INTEGER(first)[0] == 0;
+    return ((const int*) DATAPTR_RO(first))[0] == 0;
   case REALSXP:
-    return REAL(first)[0] == 0;
+    return ((const double*) DATAPTR_RO(first))[0] == 0;
   case CPLXSXP: {
-    Rcomplex value = COMPLEX(first)[0];
+    Rcomplex value = ((const Rcomplex*) DATAPTR_RO(first))[0];
     return value.r == 0 && value.i == 0;
   }
   case RAWSXP:
-    return RAW(first)[0] == 0;
+    return ((const uint8_t*) DATAPTR_RO(first))[0] == 0;
   case STRSXP:
-    return zero_character_extent(STRING_ELT(first, 0));
+    return zero_character_extent(first);
   default:
     return false;
   }
