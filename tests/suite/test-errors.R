@@ -198,6 +198,25 @@ test_that("a swapped dimension requires a matching dimnames attribute", {
   both[[grepRaw("dim", both, fixed = TRUE) - 2L]] <- as.raw(0xe9)
   expect_error(rws_unserialize(both), "invalid swapped dimensions")
 
+  # The old writer could not represent a swap unambiguously when
+  # another dimension or another set of labels was present.
+  for (name in c("DIM", "DIMNAMES")) {
+    x <- matrix(1L, 1L, 1L, dimnames = list("r", "c"))
+    attr(x, name) <- "extra"
+    bytes <- rws_serialize(x, compress = "none")
+    at <- grepRaw(name, bytes, fixed = TRUE)
+    bytes[at + seq_len(nchar(name)) - 1L] <- charToRaw(tolower(name))
+    # In the absence of a swap the order and both values are explicit.
+    out <- rws_unserialize(bytes)
+    expect_serialized_alike(roundtrip(out), out)
+    expect_error(rws_unserialize(mark(bytes)), "ambiguous swapped dimensions")
+  }
+
+  f <- sourceless_fn()
+  attr(f, "DIM") <- c(1L, 1L)
+  other <- mark(rws_serialize(f, compress = "none"), "DIM")
+  expect_error(rws_unserialize(other), "invalid swapped dimensions")
+
   # Mark two dimensions on the same object, and mark an unrelated name.
   attr(m, "DIM") <- dim(m)
   twice <- mark(mark(rws_serialize(m, compress = "none")), "DIM")

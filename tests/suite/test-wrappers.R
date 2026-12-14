@@ -120,16 +120,23 @@ test_that("a shared pairlist tail uses its wrapper once in either order", {
   on.exit(rws_unregister_wrapper("rws_tail"))
 
   tail <- make_tail("value")
-  items <- list(cons(1, tail), tail)
-  for (tail_first in c(FALSE, TRUE)) {
-    wrapped <- unwrapped <- 0L
-    out <- roundtrip(if (tail_first) rev(items) else items)
-    if (tail_first)
-      out <- rev(out)
-    expect_identical(wrapped, 1L)
-    expect_identical(unwrapped, 1L)
-    expect_identical(out, items)
-    expect_true(same_object(cdr(out[[1]]), out[[2]]))
+  # A dimension on the head must not make the writer skip a wrapper
+  # on a later cell when it groups the cells of a pairlist.
+  head <- cons(1, tail)
+  array <- cons(1, tail)
+  attr(array, "dim") <- 2L
+  for (x in list(head, array)) {
+    items <- list(x, tail)
+    for (tail_first in c(FALSE, TRUE)) {
+      wrapped <- unwrapped <- 0L
+      out <- roundtrip(if (tail_first) rev(items) else items)
+      if (tail_first)
+        out <- rev(out)
+      expect_identical(wrapped, 1L)
+      expect_identical(unwrapped, 1L)
+      expect_identical(out, items)
+      expect_true(same_object(cdr(out[[1]]), out[[2]]))
+    }
   }
 })
 
