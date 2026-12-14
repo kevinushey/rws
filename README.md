@@ -26,7 +26,7 @@ remotes::install_github("kevinushey/rws")
 
 If you already have a local checkout, run `R CMD INSTALL .` from the
 repository root. By default rws builds its bundled copy of Zstandard.
-To use an installed `libzstd` and its headers, run
+To use an installed `libzstd` (1.4.0 or later) and its headers, run
 `RWS_USE_SYSTEM_ZSTD=1 R CMD INSTALL --preclean .`. See
 [Building and testing rws](https://kevinushey.github.io/rws/articles/development.html)
 for custom paths.

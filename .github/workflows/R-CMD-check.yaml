@@ -320,6 +320,27 @@ jobs:
           fi
           grep -F "system-zstd requires libzstd" cargo.log
 
+      - name: Fall back to bundled sources for an old Zstandard
+        run: |
+          # Neither the header nor the library can be used by a real build.
+          prefix="$RUNNER_TEMP/old"
+          mkdir -p "$prefix/include" "$prefix/pkgconfig" "$prefix/rlib"
+          echo '#define ZSTD_VERSION_NUMBER 10308' > "$prefix/include/zstd.h"
+          cat > "$prefix/pkgconfig/libzstd.pc" <<EOF
+          Name: libzstd
+          Description: Zstandard version fixture
+          Version: 1.3.8
+          Cflags: -I$prefix/include
+          Libs: -lmissing_old_zstd
+          EOF
+          export PKG_CONFIG_PATH="$prefix/pkgconfig"
+          RWS_USE_SYSTEM_ZSTD=1 R CMD INSTALL --preclean -l "$prefix/rlib" .
+          (cd tests && R_LIBS="$prefix/rlib" RWS_TESTS=prefix Rscript --vanilla run.R)
+          cmake -S . -B build-old -DRWS_USE_SYSTEM_ZSTD=ON -DCMAKE_DISABLE_FIND_PACKAGE_zstd=TRUE
+          cmake --build build-old
+          ctest --test-dir build-old --output-on-failure
+          CARGO_TARGET_DIR="$prefix/cargo" R CMD cargo test --features system-zstd
+
       - name: Build the R package with and without the bundled sources
         run: |
           mkdir "$RUNNER_TEMP/bundled" "$RUNNER_TEMP/system"
@@ -344,6 +365,14 @@ jobs:
             blocks <- written_blocks(readBin(file, "raw", file.size(file)))
             stopifnot(any(blocks$size == 2^18 & blocks$filter == "none" & blocks$compressed))
           }
+          set.seed(202)
+          text <- strrep(paste(sample(letters, 2^18, TRUE), collapse = ""), 3)
+          file <- file.path(Sys.getenv("RUNNER_TEMP"), "prefix.rws")
+          if (file.exists(file))
+            stopifnot(identical(rws_read(file), text))
+          rws_write(text, file, compress = "compact")
+          blocks <- written_blocks(readBin(file, "raw", file.size(file)))
+          stopifnot(any(blocks$method == 3L))
           RS
           done
 

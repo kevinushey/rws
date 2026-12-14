@@ -42,6 +42,14 @@ test_that("compact can reuse the preceding text block and still decode independe
       bad <- bytes
       bad[at + 4L] <- as.raw(0L)
       expect_error(rws_unserialize(bad), "invalid compressed block")
+      # A filtered vector and its short metadata break the run.
+      # The final repeat can only use the two preceding full blocks.
+      bad <- bytes
+      last <- blocks$payload[utils::tail(matches, 1L)]
+      expect_identical(readBin(bytes[last + 0:3], integer(), 1L), 524288L)
+      bad[last + 0:3] <- writeBin(786432L, raw())
+      expect_error(rws_unserialize(bad), "invalid text prefix")
+
       # A dependent first block has no source for the prefix.
       bad <- bytes
       start <- length(file_header(bytes)) + 1L
@@ -68,6 +76,20 @@ test_that("compact can reuse the preceding text block and still decode independe
     expect_identical(used, as.integer(sum(blocks$size[match - 1:2])))
     expect_true(used < sum(blocks$size[match - 1:3]))
     expect_identical(rws_unserialize(encoded), mixed)
+
+    magic <- rawToChar(c(direct, direct))
+    Encoding(magic) <- "bytes"
+    bytes <- rws_serialize(magic, "compact")
+    expect_false(any(written_blocks(bytes)$method == 3L))
+    expect_identical(charToRaw(rws_unserialize(bytes)), charToRaw(magic))
+
+    # The writer starts over at the buffered text. The requested
+    # suffix spans the end of the reader's circular buffer.
+    payload <- c(rep(direct, 7), direct[seq_len(2^18 - 65536)])
+    wrapped <- list(payload, substr(a, 1, 12000), paste0(b, b))
+    bytes <- rws_serialize(wrapped, "compact")
+    expect_true(any(written_blocks(bytes)$method == 3L))
+    expect_true(identical(rws_unserialize(bytes), wrapped))
 
     for (control in list(a, runif(131072), charToRaw(paste0(a, a)))) {
       Sys.setenv(RWS_TEXT_PREFIX = 0)

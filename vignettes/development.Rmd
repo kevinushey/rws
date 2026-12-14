@@ -16,7 +16,11 @@ Run these commands from the root of the
 
 All three builds use the bundled copy of Zstandard by default. You can
 link against an installed `libzstd` instead. The choice is made at build
-time and files can be read with either build.
+time and files can be read with either build. An external library needs
+Zstandard 1.4.0 or later for the prefix compression API. If the build
+finds an older version, it reports that it is using the bundled copy.
+Keep the bundled sources available for this fallback. An explicitly
+requested external library must still be discoverable.
 
 ## R package
 

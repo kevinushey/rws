@@ -173,13 +173,33 @@ static void keep_prefix(rws_prefix* prefix, const uint8_t* data, size_t n)
     if (prefix->bytes == NULL)
       Rf_error("rws: cannot allocate text prefix");
   }
-  if (prefix->size > RWS_PREFIX_SIZE - n) {
-    size_t keep = RWS_PREFIX_SIZE - n;
-    memmove(prefix->bytes, prefix->bytes + prefix->size - keep, keep);
-    prefix->size = keep;
-  }
-  memcpy(prefix->bytes + prefix->size, data, n);
+  size_t at = prefix->size ? prefix->next : 0;
+  size_t first = RWS_PREFIX_SIZE - at;
+  if (first > n)
+    first = n;
+  memcpy(prefix->bytes + at, data, first);
+  if (first < n)
+    memcpy(prefix->bytes, data + first, n - first);
+  prefix->next = (at + n) % RWS_PREFIX_SIZE;
   prefix->size += n;
+  if (prefix->size > RWS_PREFIX_SIZE)
+    prefix->size = RWS_PREFIX_SIZE;
+}
+
+/* A reader may retain a long raw vector without ever needing a prefix.
+   Rotate a full buffer only when the requested suffix actually wraps.
+   An unfiltered block leaves one block of scratch space free. */
+static const uint8_t* prefix_suffix(rws_prefix* prefix, size_t n, uint8_t* scratch)
+{
+  while (prefix->next != 0 && prefix->next < n) {
+    size_t step = prefix->next < RWS_BLOCK_SIZE ? prefix->next : RWS_BLOCK_SIZE;
+    memcpy(scratch, prefix->bytes, step);
+    memmove(prefix->bytes, prefix->bytes + step, RWS_PREFIX_SIZE - step);
+    memcpy(prefix->bytes + RWS_PREFIX_SIZE - step, scratch, step);
+    prefix->next -= step;
+  }
+  size_t end = prefix->next ? prefix->next : RWS_PREFIX_SIZE;
+  return prefix->bytes + (end - n);
 }
 
 /* ---- writer ---- */
@@ -1323,7 +1343,7 @@ static void write_block(
         w->encoder,
         data,
         n,
-        w->prefix.bytes,
+        prefix_suffix(&w->prefix, length, (uint8_t*) w->codes),
         length,
         buffer + sizeof(length),
         n - sizeof(length)
@@ -2122,7 +2142,7 @@ static void read_block_data(rws_reader* r, const block* b, uint8_t* dest)
         r->decoder,
         r->raw_cur + sizeof(length),
         b->stored_size - sizeof(length),
-        r->prefix.bytes + (r->prefix.size - length),
+        prefix_suffix(&r->prefix, length, r->work),
         length,
         target,
         b->size

@@ -18,15 +18,31 @@ zstd_flags() {
 cppflags="-I../inst/include"
 libs=""
 if test "${RWS_USE_SYSTEM_ZSTD:-}" = 1; then
-  cppflags="$cppflags -DRWS_USE_SYSTEM_ZSTD \$(RWS_ZSTD_CPPFLAGS)"
-  libs='$(RWS_ZSTD_LDFLAGS)'
+  cflags='$(RWS_ZSTD_CPPFLAGS)'
+  ldflags='$(RWS_ZSTD_LDFLAGS)'
   if pkg-config --exists libzstd 2>/dev/null; then
-    cflags=$(zstd_flags includedir --cflags)
-    ldflags=$(zstd_flags libdir --libs)
-    cppflags="$cppflags $cflags"
-    libs="$libs $ldflags"
+    cflags="$cflags $(zstd_flags includedir --cflags)"
+    ldflags="$ldflags $(zstd_flags libdir --libs)"
   else
-    libs="$libs -lzstd"
+    ldflags="$ldflags -lzstd"
+  fi
+
+  # Check the actual header, including a manually supplied search path.
+  # Use make so quoted paths are interpreted as in src/Makevars.
+  R_HOME=${R_HOME:-$(R RHOME)}
+  cc=$("$R_HOME/bin/R" CMD config CC)
+  cpp=$("$R_HOME/bin/R" CMD config CPPFLAGS)
+  version=$(${MAKE:-make} -s -f - <<EOF
+check:
+	printf '%s\n' '#include <zstd.h>' '#if ZSTD_VERSION_NUMBER < 10400' 'rws_old_zstd' '#endif' | $cc $cflags $cpp -E -
+EOF
+  )
+  if printf '%s\n' "$version" | grep -q '^rws_old_zstd' ||
+     { test -z "${RWS_ZSTD_CPPFLAGS:-}" && pkg-config --exists 'libzstd < 1.4.0' 2>/dev/null; }; then
+    echo "libzstd is older than 1.4.0, using bundled Zstandard"
+  else
+    cppflags="$cppflags -DRWS_USE_SYSTEM_ZSTD $cflags"
+    libs="$ldflags"
   fi
 fi
 

@@ -31,8 +31,6 @@ target_include_directories(rws PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/inst/include"
 
 option(RWS_USE_SYSTEM_ZSTD "Link against an external Zstandard library" OFF)
 if(RWS_USE_SYSTEM_ZSTD)
-  target_compile_definitions(rws PRIVATE RWS_USE_SYSTEM_ZSTD)
-
   # A parent project can supply the target, just as it can supply R::R.
   if(NOT TARGET zstd::libzstd AND NOT TARGET zstd::libzstd_shared AND NOT TARGET zstd::libzstd_static)
     find_package(zstd CONFIG QUIET)
@@ -40,15 +38,41 @@ if(RWS_USE_SYSTEM_ZSTD)
 
   # Older installations provide only the shared and static targets.
   if(TARGET zstd::libzstd)
-    target_link_libraries(rws PRIVATE zstd::libzstd)
+    set(_rws_zstd zstd::libzstd)
   elseif(TARGET zstd::libzstd_shared)
-    target_link_libraries(rws PRIVATE zstd::libzstd_shared)
+    set(_rws_zstd zstd::libzstd_shared)
   elseif(TARGET zstd::libzstd_static)
-    target_link_libraries(rws PRIVATE zstd::libzstd_static)
+    set(_rws_zstd zstd::libzstd_static)
   else()
     find_package(PkgConfig REQUIRED)
     pkg_check_modules(RWS_ZSTD REQUIRED IMPORTED_TARGET libzstd)
-    target_link_libraries(rws PRIVATE PkgConfig::RWS_ZSTD)
+    set(_rws_zstd PkgConfig::RWS_ZSTD)
+  endif()
+
+  # A parent target need not advertise a version. Probe its header
+  # without running a program or linking the library.
+  function(rws_check_zstd target)
+    include(CheckCSourceCompiles)
+    set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)
+    get_target_property(CMAKE_REQUIRED_INCLUDES ${target} INTERFACE_INCLUDE_DIRECTORIES)
+    unset(RWS_OLD_ZSTD CACHE)
+    check_c_source_compiles("
+      #include <zstd.h>
+      #if ZSTD_VERSION_NUMBER >= 10400
+      #error current Zstandard
+      #endif
+      int main(void) { return 0; }
+    " RWS_OLD_ZSTD)
+  endfunction()
+  rws_check_zstd(${_rws_zstd})
+  if(RWS_OLD_ZSTD OR (_rws_zstd STREQUAL "PkgConfig::RWS_ZSTD" AND RWS_ZSTD_VERSION VERSION_LESS 1.4.0))
+    message(STATUS "libzstd is older than 1.4.0, using bundled Zstandard")
+    set(RWS_USE_SYSTEM_ZSTD OFF)
+  else()
+    # Search the provider's headers before other system installations.
+    set_property(TARGET rws PROPERTY NO_SYSTEM_FROM_IMPORTED ON)
+    target_compile_definitions(rws PRIVATE RWS_USE_SYSTEM_ZSTD)
+    target_link_libraries(rws PRIVATE ${_rws_zstd})
   endif()
 endif()
 

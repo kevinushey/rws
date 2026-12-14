@@ -706,6 +706,7 @@ typedef struct rws_borrowed {
 typedef struct rws_prefix {
   uint8_t* bytes;
   size_t size;
+  size_t next;
 } rws_prefix;
 
 typedef struct rws_writer {
