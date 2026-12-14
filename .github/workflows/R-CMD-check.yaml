@@ -179,6 +179,20 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libzstd-dev pkg-config patchelf
 
+      - name: Require discovery when an external library is requested
+        run: |
+          mkdir "$RUNNER_TEMP/empty"
+          export PKG_CONFIG_PATH="" PKG_CONFIG_LIBDIR="$RUNNER_TEMP/empty"
+          if cmake -S . -B build-missing -DRWS_USE_SYSTEM_ZSTD=ON \
+              -DCMAKE_DISABLE_FIND_PACKAGE_zstd=TRUE > cmake.log 2>&1; then
+            exit 1
+          fi
+          grep -i "libzstd.*not found" cmake.log
+          if cargo build --features system-zstd > cargo.log 2>&1; then
+            exit 1
+          fi
+          grep -F "system-zstd requires libzstd" cargo.log
+
       - name: Build the R package with and without the bundled sources
         run: |
           mkdir "$RUNNER_TEMP/bundled" "$RUNNER_TEMP/system"
@@ -223,7 +237,10 @@ jobs:
           patchelf --set-soname librws-zstd.so "$prefix/lib/librws-zstd.so"
           ln -s librws-zstd.so "$prefix/lib/libzstd.so"
 
-          PKG_CONFIG_PATH="" PKG_CONFIG_LIBDIR="$prefix/pkgconfig" RWS_USE_SYSTEM_ZSTD=1 \
+          # CPATH is searched after explicit -I flags and before system headers.
+          mkdir "$prefix/fallback"
+          echo '#error expected the private zstd.h' > "$prefix/fallback/zstd.h"
+          CPATH="$prefix/fallback" PKG_CONFIG_PATH="" PKG_CONFIG_LIBDIR="$prefix/pkgconfig" RWS_USE_SYSTEM_ZSTD=1 \
             RWS_ZSTD_CPPFLAGS="-I$prefix/include" \
             RWS_ZSTD_LDFLAGS="-L$prefix/lib -Wl,-rpath,$prefix/lib" \
             R CMD INSTALL --preclean -l "$RUNNER_TEMP/system" .
@@ -236,7 +253,7 @@ jobs:
           ln -s "$prefix" "$RUNNER_TEMP/with spaces"
           mkdir "$RUNNER_TEMP/r-pkgconfig"
           sed "s|$prefix/|$RUNNER_TEMP/with spaces/|g" "$prefix/pkgconfig/libzstd.pc" > "$RUNNER_TEMP/r-pkgconfig/libzstd.pc"
-          PKG_CONFIG_PATH="$RUNNER_TEMP/r-pkgconfig" RWS_USE_SYSTEM_ZSTD=1 \
+          CPATH="$prefix/fallback" PKG_CONFIG_PATH="$RUNNER_TEMP/r-pkgconfig" RWS_USE_SYSTEM_ZSTD=1 \
             LD_LIBRARY_PATH="$prefix/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
             R CMD INSTALL --preclean -l "$RUNNER_TEMP/system" .
           patchelf --print-needed "$RUNNER_TEMP/system/rws/libs/rws.so" | grep -Fx librws-zstd.so
@@ -252,9 +269,6 @@ jobs:
           patchelf --print-needed build-parent/rws/tests/embed/rws-embed | grep -Fx librws-zstd.so
           ctest --test-dir build-parent --output-on-failure
 
-          # CPATH is searched after explicit -I flags and before system headers.
-          mkdir "$prefix/fallback"
-          echo '#error expected the private zstd.h' > "$prefix/fallback/zstd.h"
           export CARGO_TARGET_DIR="$RUNNER_TEMP/cargo"
           export CPATH="$prefix/fallback"
           embed=$(cargo test --features system-zstd --test embed --no-run --message-format=json |
