@@ -36,7 +36,10 @@
  *   block    decoded size, method byte, [packing], [stored size], data
  *
  * The method byte holds RWS_CODEC_* in its low four bits and RWS_FILTER_*
- * in its high four. A filter is what was done to the block's elements
+ * in its high four. The pair 0x42 denotes packing doubles with a
+ * different scale for each element, with a stored length and its own
+ * header as described in rws-filter.c.
+ * A filter is what was done to the block's elements
  * before the codec saw them, and is undone after it; see rws-filter.c. A
  * packing filter says how in the block's header:
  *
@@ -121,6 +124,12 @@
 #define RWS_VERSION_PALETTE (1u << 9)
 #define RWS_FILTER_PALETTE4 7
 #define RWS_FILTER_PALETTE8 8
+
+/* All four-bit filter tags are occupied. Translate this method byte
+   to an internal filter number at the block header boundary. */
+#define RWS_VERSION_SCALES (1u << 19)
+#define RWS_METHOD_SCALES8 0x42
+#define RWS_FILTER_SCALES8 16
 
 #define RWS_VERSION_XOR64 (1u << 11)
 #define RWS_FILTER_XOR64 11
@@ -715,6 +724,7 @@ typedef struct rws_writer {
   uint8_t* work;    /* a block being filtered and compressed */
   uint32_t versions; /* format extensions used by this stream */
   bool try_palette;
+  bool try_scales;
   bool try_xor64;
   rws_search try_delta;
   bool try_patches;
@@ -1042,6 +1052,8 @@ void rws_read_end(rws_reader* r);
 size_t rws_encode_palette(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest);
 void rws_decode_palette(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest);
 
+size_t rws_encode_scales(rws_writer* w, const uint8_t* data, size_t n, uint8_t* dest);
+void rws_decode_scales(rws_reader* r, size_t bytes, size_t n, uint8_t* dest);
 size_t rws_encode_xor64(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest);
 void rws_decode_xor64(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest);
 

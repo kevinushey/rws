@@ -1,5 +1,5 @@
 compression_switches <- c(
-  "RWS_GROUP", "RWS_LINEAR", "RWS_RADIX", "RWS_DERIVED", "RWS_ALIGN", "RWS_PREDICT",
+  "RWS_SCALES", "RWS_GROUP", "RWS_LINEAR", "RWS_RADIX", "RWS_DERIVED", "RWS_ALIGN", "RWS_PREDICT",
   "RWS_DELTA", "RWS_PATCHES", "RWS_PALETTE", "RWS_XOR64",
   "RWS_LARGE_DICTIONARIES", "RWS_DEDUP_PAYLOADS", "RWS_TEXT_ZSTD"
 )
@@ -500,7 +500,7 @@ varint_at <- function(bytes, at) {
 written_blocks <- function(bytes) {
   filters <- c(
     "none", "shuffle", "shuffle", "pack", "pack", "patches", "patches",
-    "palette", "palette", "delta", "delta", "xor64", "predict", "predict", "column", "column"
+    "palette", "palette", "delta", "delta", "xor64", "predict", "predict", "column", "column", "scales"
   )
   widths <- c(1, 4, 8, 4, 8)
 
@@ -517,7 +517,7 @@ written_blocks <- function(bytes) {
     method <- as.integer(bytes[[at]])
     at <- at + 1L
     codec <- method %% 16L
-    filter <- method %/% 16L + 1L
+    filter <- if (method == 0x42) 17L else method %/% 16L + 1L
 
     data <- size
     bits <- special <- exponent <- base <- NA_real_

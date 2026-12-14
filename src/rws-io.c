@@ -99,6 +99,7 @@ static unsigned filter_width(unsigned filter)
   case RWS_FILTER_DELTA8:
   case RWS_FILTER_PATCHES8:
   case RWS_FILTER_PACK8:
+  case RWS_FILTER_SCALES8:
     return 8;
   default:
     return 1;
@@ -116,6 +117,8 @@ static uint32_t block_version(unsigned filter)
   case RWS_FILTER_PALETTE4:
   case RWS_FILTER_PALETTE8:
     return RWS_VERSION_PALETTE;
+  case RWS_FILTER_SCALES8:
+    return RWS_VERSION_SCALES;
   case RWS_FILTER_XOR64:
     return RWS_VERSION_XOR64;
   case RWS_FILTER_DELTA4:
@@ -141,7 +144,8 @@ static bool stored_length(unsigned filter)
          filter == RWS_FILTER_DELTA4 || filter == RWS_FILTER_DELTA8 ||
          filter == RWS_FILTER_PATCHES4 || filter == RWS_FILTER_PATCHES8 ||
          filter == RWS_FILTER_PREDICT4 || filter == RWS_FILTER_PREDICT8 ||
-         filter == RWS_FILTER_COLUMNS4 || filter == RWS_FILTER_COLUMNS8;
+         filter == RWS_FILTER_COLUMNS4 || filter == RWS_FILTER_COLUMNS8 ||
+         filter == RWS_FILTER_SCALES8;
 }
 
 /* Snapshots stay valid across allocations and wrapper callbacks without
@@ -385,7 +389,9 @@ typedef struct encoding {
 static size_t encode_block_header(uint8_t* header, size_t n, const encoding* chosen, const rws_packing* packing)
 {
   size_t length = encode_varint(header, n);
-  header[length++] = (uint8_t) (chosen->codec | chosen->filter << 4);
+  header[length++] = chosen->filter == RWS_FILTER_SCALES8
+    ? RWS_METHOD_SCALES8
+    : (uint8_t) (chosen->codec | chosen->filter << 4);
 
   if (is_pack_filter(chosen->filter)) {
     header[length++] = (uint8_t) (packing->bits | packing->n_special << RWS_PACK_SPECIAL_SHIFT);
@@ -1054,6 +1060,8 @@ static void account_block(rws_writer* w, const uint8_t* data, const encoding* be
     method = 7;
   else if (best->filter == RWS_FILTER_PATCHES4 || best->filter == RWS_FILTER_PATCHES8)
     method = 8;
+  else if (best->filter == RWS_FILTER_SCALES8)
+    method = 4;
   else if (is_pack_filter(best->filter))
     method = best->codec == RWS_CODEC_STORED ? 3 : 4;
   else if (best->filter != RWS_FILTER_NONE)
@@ -1372,6 +1380,20 @@ static void write_block(
     }
   }
 
+  if (w->try_scales && width == 8 && n >= RWS_FILTER_MIN_SIZE && !plan && !have_alternative) {
+    size_t bound = rws_zstd_bound(RWS_BLOCK_SIZE);
+    uint8_t* second = buffer + RWS_BLOCK_SIZE + BLOCK_HEADER_MAX;
+    uint8_t* dest = best.data == second ? second + bound + BLOCK_HEADER_MAX : second;
+    size_t size = rws_encode_scales(w, data, n, dest);
+    encoding candidate = { dest, size, RWS_CODEC_STORED, RWS_FILTER_SCALES8 };
+    if (size && block_size(n, &candidate, NULL) < length + best.size) {
+      best = candidate;
+      length = encode_block_header(header, n, &best, NULL);
+      if (trial != NULL)
+        memset(trial, 0, sizeof(*trial));
+    }
+  }
+
   /* Keep the normal winner intact while testing a block-local alternative. */
   if (w->try_palette && is_element_width(width) && n >= RWS_FILTER_MIN_SIZE) {
     size_t bound = rws_zstd_bound(RWS_BLOCK_SIZE);
@@ -1543,6 +1565,7 @@ static bool try_method(const rws_writer* w, const char* name)
 void rws_writer_start_blocks(rws_writer* w)
 {
   w->try_palette = try_method(w, "RWS_PALETTE");
+  w->try_scales = RWS_EXACT_DIVISION && try_method(w, "RWS_SCALES");
   w->try_xor64 = try_method(w, "RWS_XOR64");
   w->try_delta = search_method(w, "RWS_DELTA", RWS_SAMPLE);
   w->try_predict = try_method(w, "RWS_PREDICT");
@@ -1996,6 +2019,10 @@ static void read_block_header(rws_reader* r, block* b)
   b->filtered_size = b->size;
   b->codec = method & RWS_CODEC_MASK;
   b->filter = method >> 4;
+  if (method == RWS_METHOD_SCALES8) {
+    b->filter = RWS_FILTER_SCALES8;
+    b->codec = RWS_CODEC_STORED;
+  }
 
   uint32_t version = block_version(b->filter);
   if (version == RWS_VERSION_COLUMNS)
@@ -2061,6 +2088,9 @@ static void read_block_data(rws_reader* r, const block* b, uint8_t* dest)
   }
 
   switch (b->filter) {
+  case RWS_FILTER_SCALES8:
+    rws_decode_scales(r, b->filtered_size, b->size, dest);
+    break;
   case RWS_FILTER_COLUMNS4:
   case RWS_FILTER_COLUMNS8:
     if (r->work[0] >= RWS_DERIVED_FIRST) {
