@@ -98,3 +98,33 @@ test_that("ordered doubles use block-local integer differences without changing 
     }
   })
 })
+
+test_that("ordered predictions decode known zigzag codes in little-endian planes", {
+  # The keys of -1, -0, +0 and +1 are 400fffffffffffff, 7fffffffffffffff,
+  # 8000000000000000 and bff0000000000000. All following keys equal +1's.
+  # Construct the two sets of residuals independently of the writer.
+  header <- file_header(rws_serialize(1L, TRUE))
+  header[10:13] <- writeBin(4194305L, raw())
+  expected <- c(-1, -0, 0, rep(1, 125))
+  check <- function(method, words) {
+    codes <- matrix(raw(1024), nrow = 128)
+    for (i in seq_along(words)) {
+      starts <- seq.int(15L, 1L, -2L)
+      codes[i, ] <- as.raw(strtoi(substring(words[i], starts, starts + 1L), 16L))
+    }
+    frames <- lapply(1:8, function(j) zstd_frame(codes[, j]))
+    payload <- c(as.raw(method), do.call(c, frames))
+    bytes <- c(
+      header,
+      as.raw(c(3, 0, 0x8d)), varints(128),
+      varints(1024), as.raw(0xd0), varints(length(payload)), payload,
+      as.raw(c(1, 0, 31))
+    )
+    expect_identical(writeBin(rws_unserialize(bytes), raw()), writeBin(expected, raw()))
+  }
+  check(4, c("801ffffffffffffe", "7fe0000000000000", "0000000000000002", "7fe0000000000000"))
+  check(5, c(
+    "801ffffffffffffe", "003ffffffffffffd", "7fdffffffffffffd",
+    "7fdffffffffffffe", "7fdfffffffffffff"
+  ))
+})
