@@ -1,5 +1,6 @@
 /*
- * The bundled Zstandard library (src/zstd, version 1.6.0) is compiled as
+ * Define RWS_USE_SYSTEM_ZSTD to use an external Zstandard library.
+ * Otherwise the bundled library (src/zstd, version 1.6.0) is compiled as
  * part of this file, and none of its symbols leave it under their own
  * names. R can be built with Zstandard, and a program that links rws may
  * have a copy too. In a static link, a second set of ZSTD_* symbols would
@@ -21,6 +22,10 @@
 #include "rws-zstd.h"
 
 #include <string.h>
+
+#ifdef RWS_USE_SYSTEM_ZSTD
+#include <zstd.h>
+#else
 
 #include "rws-zstd-symbols.h"
 
@@ -88,6 +93,8 @@ RWS_ZSTD_INTERNAL unsigned HUF_isError(size_t code);
 #include "zstd/decompress/zstd_ddict.c"
 #include "zstd/decompress/zstd_decompress.c"
 #include "zstd/decompress/zstd_decompress_block.c"
+
+#endif /* RWS_USE_SYSTEM_ZSTD */
 
 /*
  * The lowest of Zstandard's regular levels is the default. Offering one was looked at in December 2026

@@ -1,22 +1,57 @@
 add_executable(rws-embed embed.c)
 target_link_libraries(rws-embed PRIVATE rws::rws)
 
-# Where R's library is comes from the environment that the test is run in,
-# so that it is the library of the R that the test is run under. With no
-# path to it in the program, GNU ld has to be told where the libraries are
-# that R's own library needs, which it looks through for undefined symbols.
-set_target_properties(rws-embed PROPERTIES SKIP_BUILD_RPATH ON)
+# Let the test environment select R. With external Zstandard, keep CMake's
+# search paths for its shared library. On Linux use RUNPATH so the paths
+# set by R CMD still take precedence over the R used at build time.
+if(NOT RWS_USE_SYSTEM_ZSTD)
+  set_target_properties(rws-embed PROPERTIES SKIP_BUILD_RPATH ON)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  target_link_options(rws-embed PRIVATE "-Wl,--enable-new-dtags")
+endif()
+
+# GNU ld also needs to find the libraries that R's own library needs.
 if(UNIX AND NOT APPLE)
   target_link_options(rws-embed PRIVATE "-Wl,-rpath-link,${R_HOME}/lib")
 endif()
 
-# which leaves out the path to this library too, when it is a shared one
 get_target_property(_rws_type rws TYPE)
 set(_rws_test_library "")
 if(_rws_type STREQUAL "SHARED_LIBRARY")
   set(_rws_test_library "-DLIBRARY=$<TARGET_FILE:rws>")
-  if(UNIX)
+  if(UNIX AND NOT RWS_USE_SYSTEM_ZSTD)
     target_link_options(rws-embed PRIVATE "-Wl,-rpath,$<TARGET_FILE_DIR:rws>")
+  endif()
+endif()
+
+# Windows has no build RPATH. Follow the link dependencies through
+# interface targets too, where CMake can list the DLLs for us.
+set(_rws_test_dlls "")
+set(_rws_zstd_bin "")
+if(WIN32 AND RWS_USE_SYSTEM_ZSTD)
+  if(TARGET PkgConfig::RWS_ZSTD)
+    # pkg-config names the import library but has no DLL target.
+    pkg_get_variable(_rws_zstd_bin libzstd bindir)
+    if(NOT _rws_zstd_bin AND RWS_ZSTD_PREFIX)
+      set(_rws_zstd_bin "${RWS_ZSTD_PREFIX}/bin")
+    endif()
+  elseif(CMAKE_VERSION VERSION_GREATER_EQUAL 3.21)
+    # Zstandard is a private dependency of whichever image links it.
+    if(_rws_type STREQUAL "SHARED_LIBRARY")
+      set(_rws_test_dlls "$<TARGET_RUNTIME_DLLS:rws>")
+    else()
+      set(_rws_test_dlls "$<TARGET_RUNTIME_DLLS:rws-embed>")
+    endif()
+  else()
+    foreach(_target IN ITEMS zstd::libzstd zstd::libzstd_shared)
+      if(TARGET ${_target})
+        get_target_property(_type ${_target} TYPE)
+        if(_type STREQUAL "SHARED_LIBRARY")
+          set(_rws_test_dlls "$<TARGET_FILE:${_target}>")
+          break()
+        endif()
+      endif()
+    endforeach()
   endif()
 endif()
 
@@ -47,6 +82,8 @@ foreach(_rws_test_home IN LISTS _rws_test_homes)
       "${CMAKE_COMMAND}"
       "-DPROGRAM=$<TARGET_FILE:rws-embed>"
       ${_rws_test_library}
+      "-DRUNTIME_DLLS=${_rws_test_dlls}"
+      "-DZSTD_BIN=${_rws_zstd_bin}"
       "-DR_HOME=${_rws_test_home}"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/run-embed.cmake"
   )

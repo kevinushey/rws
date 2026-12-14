@@ -15,14 +15,18 @@ set(ENV{R_HOME} "${R_HOME}")
 unset(ENV{RWS_DEDUP_PAYLOADS})
 
 if(WIN32)
-  # R.dll is found on the PATH, and so is this library when it is a shared one
-  file(TO_NATIVE_PATH "${R_HOME}/bin/x64" r_bin)
-  set(ENV{PATH} "${r_bin};$ENV{PATH}")
-  if(DEFINED LIBRARY)
-    get_filename_component(library_dir "${LIBRARY}" DIRECTORY)
+  # Keep the selected R ahead of any R that the build linked against.
+  foreach(dll IN LISTS RUNTIME_DLLS LIBRARY)
+    get_filename_component(library_dir "${dll}" DIRECTORY)
     file(TO_NATIVE_PATH "${library_dir}" library_dir)
     set(ENV{PATH} "${library_dir};$ENV{PATH}")
+  endforeach()
+  if(ZSTD_BIN)
+    file(TO_NATIVE_PATH "${ZSTD_BIN}" zstd_bin)
+    set(ENV{PATH} "${zstd_bin};$ENV{PATH}")
   endif()
+  file(TO_NATIVE_PATH "${R_HOME}/bin/x64" r_bin)
+  set(ENV{PATH} "${r_bin};$ENV{PATH}")
   set(command "${PROGRAM}")
 elseif(APPLE)
   # The program names R's library by the full path of the one it was built
@@ -58,8 +62,7 @@ elseif(APPLE)
   set(command "${copies}/${name}")
 else()
   # R's packages find its libraries through the environment that its
-  # front-end sets up, and that 'R CMD' runs any command in. The program
-  # is built without a path of its own to them.
+  # front-end sets up, and that 'R CMD' runs any command in.
   set(command "${R_HOME}/bin/R" CMD "${PROGRAM}")
 endif()
 

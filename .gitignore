@@ -14,3 +14,4 @@
 
 /target/
 /Cargo.lock
+/src/Makevars

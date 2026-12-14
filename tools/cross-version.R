@@ -546,7 +546,7 @@ describe_r <- function(home) {
 copy_sources <- function(root, to) {
   dir.create(to)
 
-  parts <- c("DESCRIPTION", "NAMESPACE", "LICENSE", "R", "inst", "man", "src")
+  parts <- c("DESCRIPTION", "NAMESPACE", "LICENSE", "configure", "configure.win", "R", "inst", "man", "src")
   if (!all(file.copy(file.path(root, parts), to, recursive = TRUE)))
     stop("cannot copy the sources of the package from ", root)
 
