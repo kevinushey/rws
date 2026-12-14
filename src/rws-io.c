@@ -168,50 +168,94 @@ static void free_payloads(rws_payloads* cache)
 
 /* ---- writer ---- */
 
-/* The R package and a program embedding R may both be writing the
-   same file from a callback. Only the writer that created a temporary
-   file may write to it or remove it during cleanup. */
-static void open_temporary_file(rws_writer* w, size_t size)
+/* Room for what create_temporary_file() puts after a prefix. */
+#define RWS_TEMP_SUFFIX_MAX 32
+
+/* How much of 'path' comes before the name of the file. */
+static size_t directory_length(const char* path)
 {
-  char* temp = malloc(size);
-  if (temp == NULL)
-    Rf_error("rws: cannot allocate memory");
+  size_t length = 0;
+  for (size_t i = 0; path[i] != '\0'; i++) {
+#ifdef _WIN32
+    if (path[i] == '/' || path[i] == '\\' || path[i] == ':')
+#else
+    if (path[i] == '/')
+#endif
+      length = i + 1;
+  }
+
+  return length;
+}
+
+/*
+ * Create a file that does not exist yet, named by the first 'prefix'
+ * bytes of 'path', then 'stem', this process and a count. Its name is
+ * left in 'temp', which has 'size' bytes. Returns a descriptor for
+ * writing, or -1 with errno set.
+ */
+static int create_temporary_file(char* temp, size_t size, const char* path, size_t prefix, const char* stem)
+{
+  memcpy(temp, path, prefix);
 
   int pid = process_id();
   for (unsigned i = 0; i < 1024; i++) {
-    snprintf(temp, size, "%s.%d.%u.tmp", w->path, pid, i);
+    int written = snprintf(temp + prefix, size - prefix, "%s.%d.%u.tmp", stem, pid, i);
+    if (written < 0 || (size_t) written >= size - prefix) {
+      errno = ENAMETOOLONG;
+      return -1;
+    }
+
 #ifdef _WIN32
     int fd = _open(temp, _O_WRONLY | _O_CREAT | _O_EXCL | _O_BINARY, _S_IREAD | _S_IWRITE);
 #else
     int fd = open(temp, O_WRONLY | O_CREAT | O_EXCL, 0666);
 #endif
-    if (fd < 0) {
-      if (errno == EEXIST)
-        continue;
-      break;
-    }
-
-    w->temp_path = temp;
-#ifdef _WIN32
-    w->file = _fdopen(fd, "wb");
-#else
-    w->file = fdopen(fd, "wb");
-#endif
-    if (w->file == NULL) {
-      int error = errno;
-#ifdef _WIN32
-      _close(fd);
-#else
-      close(fd);
-#endif
-      Rf_error("rws: cannot open '%s' for writing: %s", w->path, strerror(error));
-    }
-    return;
+    if (fd >= 0 || errno != EEXIST)
+      return fd;
   }
 
-  int error = errno;
-  free(temp);
-  Rf_error("rws: cannot open '%s' for writing: %s", w->path, strerror(error));
+  return -1;
+}
+
+/* The R package and a program embedding R may both be writing the
+   same file from a callback. Only the writer that created a temporary
+   file may write to it or remove it during cleanup. */
+static void open_temporary_file(rws_writer* w, size_t length)
+{
+  size_t size = length + RWS_TEMP_SUFFIX_MAX;
+  char* temp = malloc(size);
+  if (temp == NULL)
+    Rf_error("rws: cannot allocate memory");
+
+  /* The destination's name with a suffix can be longer than a file
+     name may be when the destination's own is not. Platforms report
+     that with different errors, so after any failure try a short name
+     in the same directory. */
+  int fd = create_temporary_file(temp, size, w->path, length, "");
+  if (fd < 0)
+    fd = create_temporary_file(temp, size, w->path, directory_length(w->path), "rws");
+
+  if (fd < 0) {
+    int error = errno;
+    free(temp);
+    Rf_error("rws: cannot open '%s' for writing: %s", w->path, strerror(error));
+  }
+
+  w->temp_path = temp;
+#ifdef _WIN32
+  w->file = _fdopen(fd, "wb");
+#else
+  w->file = fdopen(fd, "wb");
+#endif
+  if (w->file == NULL) {
+    int error = errno;
+#ifdef _WIN32
+    _close(fd);
+#else
+    close(fd);
+#endif
+    Rf_error("rws: cannot open '%s' for writing: %s", w->path, strerror(error));
+  }
 }
 
 void rws_writer_open_file(rws_writer* w, const char* path, bool compress)
@@ -226,7 +270,7 @@ void rws_writer_open_file(rws_writer* w, const char* path, bool compress)
 
   memcpy(w->path, path, length + 1);
   w->capacity = RWS_BUFFER_SIZE;
-  open_temporary_file(w, length + 32);
+  open_temporary_file(w, length);
 
   /* Without compression the writer does its own buffering: what reaches
      the file is a full buffer, or a payload larger than one, and each is
