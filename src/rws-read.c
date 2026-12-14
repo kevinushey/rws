@@ -357,7 +357,12 @@ static SEXP read_string(rws_reader* r)
    and keep the span as written, including its sharing. */
 static void check_time_span(SEXP x, SEXP tsp)
 {
-  if (!Rf_isNumeric(tsp) || XLENGTH(tsp) != 3 || Rf_nrows(x) == 0)
+  if (!Rf_isNumeric(tsp) || XLENGTH(tsp) != 3)
+    rws_corrupt("invalid time series parameters");
+
+  /* A cons cell has at least one element. Rf_nrows() needs a vector
+     when there are no dimensions, and does not accept calls at all. */
+  if (rws_vector_type(TYPEOF(x)) && Rf_nrows(x) == 0)
     rws_corrupt("invalid time series parameters");
 
   /* As in R's tspgets(), reject nonpositive frequencies. R normally
@@ -407,8 +412,43 @@ static bool empty_dimnames_slot(SEXP x, SEXP name, SEXP value)
 /* What R_compute_identical() takes to compare everything, bit for bit. */
 #define RWS_IDENTICAL_STRICT 127
 
+/* as.call() can leave the attributes of a pairlist on a call. R will
+   check its dimensions on a list with the same tail, but not on the call
+   itself. For one-dimensional labels use a vector instead, since R would
+   otherwise replace the tags throughout the tail. */
+static SEXP call_shape(SEXP x, SEXP name)
+{
+  SEXP dim = Rf_getAttrib(x, R_DimSymbol);
+  if (name == R_DimSymbol) {
+    if (dim != R_NilValue)
+      rws_corrupt("duplicate dimensions");
+    return Rf_cons(R_NilValue, CDR(x));
+  }
+
+  if (dim == R_NilValue)
+    rws_corrupt("dimnames without dimensions");
+
+  SEXP shape = PROTECT(XLENGTH(dim) == 1
+    ? Rf_allocVector(RAWSXP, INTEGER(dim)[0])
+    : Rf_cons(R_NilValue, CDR(x)));
+  Rf_setAttrib(shape, R_DimSymbol, dim);
+  UNPROTECT(1);
+  return shape;
+}
+
 static void set_attribute(SEXP x, SEXP name, SEXP value)
 {
+  if ((name == R_DimSymbol || name == R_DimNamesSymbol) &&
+      (TYPEOF(x) == LANGSXP || TYPEOF(x) == DOTSXP)) {
+    SEXP shape = PROTECT(call_shape(x, name));
+    set_attribute(shape, name, value);
+    SEXP stored = Rf_getAttrib(shape, name);
+    if (stored != R_NilValue)
+      R_do_slot_assign(x, name, stored);
+    UNPROTECT(1);
+    return;
+  }
+
   /* Reshaping a named matrix can leave 'names' after 'dim'. Setting
      those names on a one-dimensional array would give it 'dimnames'
      instead. Store them directly when the type and length already fit. */
@@ -508,7 +548,7 @@ static void read_attributes(rws_reader* r, SEXP x)
          'dimnames', so reserve their earlier position only afterwards. */
       if (pending_dim != NULL || value == R_NilValue || !rws_has_elements(x))
         rws_corrupt("invalid swapped dimensions");
-      Rf_setAttrib(x, name, value);
+      set_attribute(x, name, value);
       pending_dim = Rf_getAttrib(x, name);
       keep(r, pending_dim);
       Rf_setAttrib(x, name, R_NilValue);
