@@ -39,13 +39,13 @@ To see the difference, compare what
 [`object.size()`](https://rdrr.io/r/utils/object.size.html) reports with
 the number of bytes rws writes. We’ll leave compression off so we can
 account for the bytes directly. For a large object, you can use
-[`rws_write()`](https://kevinushey.github.io/rws/reference/rws_write.md)
-and [`file.size()`](https://rdrr.io/r/base/file.info.html) to make the
-same measurement without holding all the serialized bytes in memory.
+`rws_write(..., compress = FALSE)` and
+[`file.size()`](https://rdrr.io/r/base/file.info.html) to make the same
+measurement without holding all the serialized bytes in memory.
 
 ``` r
 
-bytes <- function(x) length(rws_serialize(x))
+bytes <- function(x) length(rws_serialize(x, compress = FALSE))
 
 rbind(
   object.size = vapply(models, object.size, numeric(1)),
@@ -55,7 +55,7 @@ rbind(
 
     ##              inline helper
     ## object.size   25528  25528
-    ## serialized  4139739   2310
+    ## serialized  8003066   3059
 
 The difference is almost exactly eight million bytes. That’s a million
 doubles at eight bytes each. How did `scratch` get into the model?
@@ -184,7 +184,7 @@ ls(environment(test))
 bytes(test)
 ```
 
-    ## [1] 4137610
+    ## [1] 8000407
 
 Only `cutoff` appears in the list of names. R hasn’t computed the mean
 yet. The binding for `cutoff` is a *promise* that holds both the
@@ -205,7 +205,7 @@ restored_test(c(0, 1))
 bytes(restored_test)
 ```
 
-    ## [1] 323
+    ## [1] 402
 
 The first call computes the mean. R remembers the result and releases
 the promise’s reference to the environment that held `draws`. Even
@@ -229,7 +229,7 @@ test <- examples$simulate_test()
 bytes(test)
 ```
 
-    ## [1] 332
+    ## [1] 421
 
 Now the function is small from the start. This choice also determines
 *when* the expression runs. If it reads a file or draws random numbers,

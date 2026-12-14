@@ -15,15 +15,15 @@ set.seed(1)
 runs <- rep(c(100L, 101L, 102L, NA_integer_), each = 16384)
 x <- sample(runs)
 
-once <- rws_serialize(list(x))
-shared <- rws_serialize(list(x, x))
-separate <- rws_serialize(list(x, x + 0L))
+once <- rws_serialize(list(x), compress = FALSE)
+shared <- rws_serialize(list(x, x), compress = FALSE)
+separate <- rws_serialize(list(x, x + 0L), compress = FALSE)
 
 c(once = length(once), shared = length(shared), separate = length(separate))
 ```
 
     ##     once   shared separate 
-    ##    16422    16424    32819
+    ##   262171   262173   524319
 
 The second reference to `x` costs **two bytes** here. Adding zero
 produces a separate vector with the same values, so the third call
@@ -415,7 +415,7 @@ c(plain = length(shared), mixed = length(mixed), ordered = length(ordered))
 ```
 
     ##   plain   mixed ordered 
-    ##   16424   16424      92
+    ##  262173   16424      92
 
 ``` r
 
