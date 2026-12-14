@@ -290,6 +290,7 @@ static SEXP r_rws_diagnostics(SEXP object)
     "grouped",
     "linear",
     "radix",
+    "derived",
     "adjacent",
     "stride",
     "difference",

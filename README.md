@@ -122,7 +122,7 @@ as integer differences, string dictionaries or prediction across columns.
 Leave compression off when writing files for those versions.
 
 You can read files across supported versions of R. If you exchange files
-with a build that lacks IEEE 754 double-precision division, leave
+with a build that lacks IEEE 754 double-precision arithmetic, leave
 compression off. Such builds can't read some compressed numeric vectors.
 
 

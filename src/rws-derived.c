@@ -1,0 +1,402 @@
+/*
+ * Full-precision prediction from earlier numeric payloads. Keys are
+ * snapshots of literal data, never pointers into the R heap. This history
+ * is independent of the fixed-point keys in rws-columns.c, whose precision,
+ * slot numbering and row limit are part of the earlier format.
+ */
+
+#include <math.h>
+#include <stdlib.h>
+
+#include "rws-internal.h"
+
+#define KEYS 16
+#define BUDGET (24u * 1024 * 1024)
+#define SEGMENTS 16
+#define SAMPLE 64
+
+typedef struct source {
+  uint8_t* data;
+  size_t rows;
+  size_t bytes;
+  unsigned width;
+} source;
+
+struct rws_derived {
+  source keys[KEYS];
+  size_t used;
+  unsigned count;
+};
+
+void rws_free_derived(rws_derived* cache)
+{
+  if (!cache)
+    return;
+  for (unsigned j = 0; j < cache->count; j++)
+    free(cache->keys[j].data);
+  free(cache);
+}
+
+/* Give a long vector the space that several shorter vectors could use.
+   Evict oldest first and truncate only a key larger than the entire budget. */
+void rws_cache_derived(rws_derived** cache, const void* data, size_t rows, unsigned width)
+{
+  if (rows < 1024)
+    return;
+  if (!*cache) {
+    *cache = calloc(1, sizeof(rws_derived));
+    if (!*cache)
+      Rf_error("rws: cannot allocate derived column history");
+  }
+  rws_derived* h = *cache;
+  size_t bytes = rows > BUDGET / width ? BUDGET : rows * width;
+  while (h->count == KEYS || h->used + bytes > BUDGET) {
+    source* oldest = &h->keys[--h->count];
+    h->used -= oldest->bytes;
+    free(oldest->data);
+  }
+
+  uint8_t* copy = malloc(bytes);
+  if (!copy)
+    Rf_error("rws: cannot allocate derived column key");
+  memcpy(copy, data, bytes);
+  memmove(h->keys + 1, h->keys, h->count * sizeof(source));
+  h->keys[0] = (source) { copy, rows, bytes, width };
+  h->count++;
+  h->used += bytes;
+}
+
+/* Header: method, one-based key, u16 divisor or segment count, u32 row
+   offset. Each affine segment adds an exclusive u32 end within the block
+   and two binary64 coefficients. One Zstandard frame holds all the
+   byte-shuffled XOR corrections, including special values and signed zero. */
+enum { AFFINE = RWS_DERIVED_FIRST, QUOTIENT, REMAINDER };
+#define HEADER 8
+#define SEGMENT_SIZE 20
+
+typedef struct segment {
+  uint32_t end;
+  double slope;
+  double offset;
+} segment;
+
+typedef struct plan {
+  uint8_t method;
+  uint8_t key;
+  uint16_t parameter;
+  uint32_t start;
+  segment pieces[SEGMENTS];
+} plan;
+
+static double number(const uint8_t* data, unsigned width, size_t i)
+{
+  if (width == 4) {
+    int32_t x;
+    memcpy(&x, data + 4 * i, 4);
+    return x == INT32_MIN ? NAN : (double) x;
+  }
+  double x;
+  memcpy(&x, data + 8 * i, 8);
+  return x;
+}
+
+/* The coefficients on disk are final. Both operations must round to
+   binary64, including where the compiler normally contracts a multiply
+   and add. Check rounding to nearest (including ties) and subnormals
+   without changing the caller's floating-point environment. */
+static bool exact_arithmetic(void)
+{
+  volatile double one = 1, tiny = DBL_MIN;
+  return RWS_EXACT_DIVISION && one + DBL_EPSILON / 2 == 1 &&
+         one + 3 * DBL_EPSILON / 4 > 1 && tiny * 0.5 > 0;
+}
+
+static double affine(double x, const segment* s)
+{
+  if (!isfinite(x))
+    return 0;
+  volatile double product = x * s->slope;
+  double y = product + s->offset;
+  return isfinite(y) ? y : 0;
+}
+
+/* Follow floor division for negative values. Keys outside the whole
+   number range predict zero and the corrections carry the original bits. */
+static double split_value(double x, unsigned method, int divisor)
+{
+  if (!(x >= -INT32_MAX && x <= INT32_MAX) || (int32_t) x != x)
+    return 0;
+  int32_t value = (int32_t) x;
+  int32_t r = value % divisor;
+  if (method == QUOTIENT)
+    return value / divisor - (r < 0);
+  return r < 0 ? r + divisor : r;
+}
+
+/* Prediction and restoration use the same operation. Both buffers may
+   be unaligned. No floating-point operation touches the target bits. */
+static void apply(
+  const plan* p,
+  const source* key,
+  const uint8_t* input,
+  uint8_t* output,
+  size_t count,
+  unsigned width
+) {
+  const segment* s = p->pieces;
+  for (size_t i = 0; i < count; i++) {
+    double x = number(key->data, key->width, p->start + i);
+    double y;
+    if (p->method == AFFINE) {
+      if (i == s->end)
+        s++;
+      y = affine(x, s);
+    } else {
+      y = split_value(x, p->method, p->parameter);
+    }
+    if (width == 4) {
+      int32_t prediction = y >= -INT32_MAX && y <= INT32_MAX ? (int32_t) (y + (y < 0 ? -0.5 : 0.5)) : 0;
+      uint32_t bits;
+      memcpy(&bits, input + 4 * i, 4);
+      bits ^= (uint32_t) prediction;
+      memcpy(output + 4 * i, &bits, 4);
+    } else {
+      uint64_t bits, prediction;
+      memcpy(&bits, input + 8 * i, 8);
+      memcpy(&prediction, &y, 8);
+      bits ^= prediction;
+      memcpy(output + 8 * i, &bits, 8);
+    }
+  }
+}
+
+typedef struct sample {
+  double x[SAMPLE];
+  double y[SAMPLE];
+} sample;
+
+typedef struct block {
+  const source* key;
+  const uint8_t* data;
+  unsigned width;
+  size_t start;
+  size_t count;
+} block;
+
+static void collect(sample* pairs, const block* b, size_t from, size_t n)
+{
+  for (size_t j = 0; j < SAMPLE; j++) {
+    size_t i = from + j * n / SAMPLE;
+    pairs->x[j] = number(b->key->data, b->key->width, b->start + i);
+    pairs->y[j] = number(b->data, b->width, i);
+  }
+}
+
+/* Reject a poor divisor quickly. Demand near-exact hits across the
+   block, but never rely on the sample for restoration. */
+static bool split_plan(plan* p, const sample* pairs)
+{
+  static const unsigned divisors[] = { 10, 60, 100, 1000 };
+  for (unsigned j = 0; j < sizeof(divisors) / sizeof(*divisors); j++) {
+    for (unsigned method = QUOTIENT; method <= REMAINDER; method++) {
+      unsigned missed = 0;
+      for (unsigned i = 0; i < SAMPLE; i++) {
+        if (pairs->y[i] != split_value(pairs->x[i], method, divisors[j]) && ++missed > 2)
+          break;
+      }
+      if (missed <= 2) {
+        p->method = (uint8_t) method;
+        p->parameter = (uint16_t) divisors[j];
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+/* Rounding noise in the fitted coefficients often hides a short decimal
+   like 1.8. This affects only the size of the corrections. */
+static double simplify(double x)
+{
+  if (fabs(x) > 1e6)
+    return x;
+  double rounded = (int64_t) (x * 1e9 + (x < 0 ? -0.5 : 0.5)) / 1e9;
+  return fabs(x - rounded) <= 32 * DBL_EPSILON * fabs(x) ? rounded : x;
+}
+
+static bool matches(const segment* s, double x, double y)
+{
+  return isfinite(y) && fabs(affine(x, s) - y) <= 1e-10 * fabs(y) + DBL_MIN;
+}
+
+static bool fit(const sample* pairs, segment* s)
+{
+  double low = DBL_MAX, high = -DBL_MAX, first = 0, last = 0;
+  unsigned used = 0;
+  for (unsigned i = 0; i < SAMPLE; i++) {
+    double x = pairs->x[i], y = pairs->y[i];
+    if (!isfinite(x) || !isfinite(y))
+      continue;
+    used++;
+    if (x < low) {
+      low = x;
+      first = y;
+    }
+    if (x > high) {
+      high = x;
+      last = y;
+    }
+  }
+  if (used < SAMPLE / 2 || low >= high)
+    return false;
+  double slope = (last - first) / (high - low);
+  if (!isfinite(slope) || slope == 0)
+    return false;
+  s->slope = simplify(slope);
+  double offset = first - low * s->slope;
+  if (!isfinite(offset) || !s->slope)
+    return false;
+  s->offset = fabs(offset) <= 32 * DBL_EPSILON * fabs(first) ? 0 : simplify(offset);
+  unsigned missed = 0;
+  for (unsigned i = 0; i < SAMPLE; i++) {
+    double x = pairs->x[i], y = pairs->y[i];
+    if (isfinite(x) && isfinite(y) && !matches(s, x, y) && ++missed > used / 8)
+      return false;
+  }
+  return true;
+}
+
+/* A single fit is usually enough. Otherwise try long runs, fitting a
+   new line only after eight consecutive misses. Segment boundaries are
+   stored explicitly, so reading never needs a grouping column or a fit. */
+static bool affine_plan(plan* p, const block* b, sample* pairs)
+{
+  p->method = AFFINE;
+  p->parameter = 1;
+  if (fit(pairs, p->pieces)) {
+    p->pieces[0].end = (uint32_t) b->count;
+    return true;
+  }
+  size_t from = 0;
+  for (unsigned j = 0; j < SEGMENTS; j++) {
+    segment* s = &p->pieces[j];
+    collect(pairs, b, from, SAMPLE);
+    if (!fit(pairs, s))
+      return false;
+    unsigned missed = 0;
+    size_t end = b->count;
+    for (size_t i = from + SAMPLE; i < b->count; i++) {
+      double x = number(b->key->data, b->key->width, b->start + i);
+      double y = number(b->data, b->width, i);
+      if (matches(s, x, y)) {
+        missed = 0;
+      } else if (++missed == 8) {
+        if (i + 1 - missed + SAMPLE <= b->count)
+          end = i + 1 - missed;
+        break;
+      }
+    }
+    s->end = (uint32_t) end;
+    p->parameter = (uint16_t) (j + 1);
+    if (end == b->count)
+      return true;
+    from = end;
+  }
+  return false;
+}
+
+static size_t header_size(const plan* p)
+{
+  return HEADER + (p->method == AFFINE ? SEGMENT_SIZE * p->parameter : 0);
+}
+
+size_t rws_encode_derived(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest)
+{
+  const rws_derived* h = w->derived;
+  size_t start = w->predict_start;
+  size_t count = n / width;
+  if (!h || start >= BUDGET / 4 || count < SAMPLE)
+    return 0;
+
+  plan p;
+  p.start = (uint32_t) start;
+  for (unsigned j = 0; j < h->count; j++) {
+    const source* key = &h->keys[j];
+    if (key->rows != w->derived_rows || start + count > key->bytes / key->width)
+      continue;
+    block b = { key, data, width, start, count };
+    sample pairs;
+    collect(&pairs, &b, 0, count);
+    if (!split_plan(&p, &pairs) && (!exact_arithmetic() || !affine_plan(&p, &b, &pairs)))
+      continue;
+
+    /* Try just the first convincing source. Compare the complete result
+       against the other filters and any proposed split in write_block(). */
+    p.key = (uint8_t) (j + 1);
+    size_t header = header_size(&p);
+    apply(&p, key, data, (uint8_t*) w->codes, count, width);
+    rws_shuffle((uint8_t*) w->codes, (uint8_t*) w->wholes, n, width);
+    size_t bytes = rws_zstd_compress(w->encoder, w->wholes, n, dest + header, n - header);
+    if (!bytes)
+      return 0;
+    dest[0] = p.method;
+    dest[1] = p.key;
+    memcpy(dest + 2, &p.parameter, 2);
+    memcpy(dest + 4, &p.start, 4);
+    if (p.method == AFFINE) {
+      for (unsigned i = 0; i < p.parameter; i++) {
+        uint8_t* at = dest + HEADER + i * SEGMENT_SIZE;
+        memcpy(at, &p.pieces[i].end, 4);
+        memcpy(at + 4, &p.pieces[i].slope, 8);
+        memcpy(at + 12, &p.pieces[i].offset, 8);
+      }
+    }
+    return header + bytes;
+  }
+  return 0;
+}
+
+void rws_decode_derived(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest)
+{
+  if (bytes <= HEADER)
+    rws_corrupt("short derived column header");
+  plan p;
+  p.method = r->work[0];
+  p.key = r->work[1];
+  memcpy(&p.parameter, r->work + 2, 2);
+  memcpy(&p.start, r->work + 4, 4);
+  if (p.method > REMAINDER || !p.parameter ||
+      (p.method == AFFINE ? p.parameter > SEGMENTS : p.parameter < 2))
+    rws_corrupt("invalid derived column transform");
+  size_t count = n / width;
+  if (!r->derived || !p.key || p.key > r->derived->count)
+    rws_corrupt("invalid derived column key");
+  const source* key = &r->derived->keys[p.key - 1];
+  size_t limit = key->bytes / key->width;
+  if (p.start >= limit || count > limit - p.start)
+    rws_corrupt("invalid derived column offset");
+  size_t header = header_size(&p);
+  if (header >= bytes)
+    rws_corrupt("short derived column header");
+  if (p.method == AFFINE) {
+    if (!exact_arithmetic())
+      Rf_error("rws: derived column cannot be read exactly on this platform");
+    uint32_t previous = 0;
+    for (unsigned j = 0; j < p.parameter; j++) {
+      const uint8_t* at = r->work + HEADER + j * SEGMENT_SIZE;
+      segment* s = &p.pieces[j];
+      memcpy(&s->end, at, 4);
+      memcpy(&s->slope, at + 4, 8);
+      memcpy(&s->offset, at + 12, 8);
+      if (s->end <= previous || s->end > count || !isfinite(s->slope) || !s->slope || !isfinite(s->offset))
+        rws_corrupt("invalid derived column segment");
+      previous = s->end;
+    }
+    if (previous != count)
+      rws_corrupt("incomplete derived column segments");
+  }
+  if (!rws_zstd_decompress(r->decoder, r->work + header, bytes - header, r->codes, n))
+    rws_corrupt("invalid derived column frame");
+  rws_unshuffle((const uint8_t*) r->codes, r->work, n, width);
+  apply(&p, key, r->work, dest, count, width);
+}

@@ -1385,19 +1385,26 @@ static void write_block(
     }
   }
 
-  if ((w->predict_rows || w->column_rows) && is_element_width(width) && n >= RWS_FILTER_MIN_SIZE) {
+  if ((w->predict_rows || w->column_rows || w->derived_rows) &&
+      is_element_width(width) && n >= RWS_FILTER_MIN_SIZE) {
     size_t bound = rws_zstd_bound(RWS_BLOCK_SIZE);
     uint8_t* second = buffer + RWS_BLOCK_SIZE + BLOCK_HEADER_MAX;
     uint8_t* third = second + bound + BLOCK_HEADER_MAX;
     /* Preserve the current winner while the next trial uses the other
        two buffers. A trial can itself compare several frames. */
-    for (unsigned i = 0; i < 2; i++) {
-      if (!(i ? w->column_rows : w->predict_rows))
+    size_t rows[] = { w->predict_rows, w->column_rows, w->derived_rows };
+    for (unsigned i = 0; i < 3; i++) {
+      if (!rows[i])
         continue;
       uint8_t* dest = best.data == buffer ? second : buffer;
       uint8_t* scratch = best.data == third ? second : third;
-      size_t size = i ? rws_encode_columns(w, data, n, width, dest, scratch)
-                      : rws_encode_prediction(w, data, n, width, dest, scratch);
+      size_t size;
+      if (i == 0)
+        size = rws_encode_prediction(w, data, n, width, dest, scratch);
+      else if (i == 1)
+        size = rws_encode_columns(w, data, n, width, dest, scratch);
+      else
+        size = rws_encode_derived(w, data, n, width, dest);
       unsigned filter = i ? (width == 4 ? RWS_FILTER_COLUMNS4 : RWS_FILTER_COLUMNS8)
                           : (width == 4 ? RWS_FILTER_PREDICT4 : RWS_FILTER_PREDICT8);
       encoding candidate = { dest, size, RWS_CODEC_STORED, filter };
@@ -1419,7 +1426,10 @@ static void write_block(
     return;
   }
 
-  w->block_versions |= block_version(best.filter);
+  uint32_t version = block_version(best.filter);
+  if (version == RWS_VERSION_COLUMNS && best.data[0] >= RWS_DERIVED_FIRST)
+    version = RWS_VERSION_DERIVED;
+  w->block_versions |= version;
   if (w->stats != NULL) {
     account_block(w, data, &best, length + best.size);
     if (have_alternative && alternative.exponent != 0)
@@ -1494,6 +1504,7 @@ void rws_writer_start_blocks(rws_writer* w)
   w->try_predict = try_method(w, "RWS_PREDICT");
   w->try_group = try_method(w, "RWS_GROUP");
   w->try_linear = try_method(w, "RWS_LINEAR");
+  w->try_derived = try_method(w, "RWS_DERIVED");
   w->try_radix = try_method(w, "RWS_RADIX");
   w->try_aligned = search_method(w, "RWS_ALIGN", RWS_SAMPLE);
   w->try_chunks = try_method(w, "RWS_LARGE_DICTIONARIES");
@@ -1553,7 +1564,7 @@ static void put(rws_writer* w, const void* data, size_t n, unsigned width, bool 
          sampling itself for the next; many a vector is a single block */
       trial.lost.final = n - offset < 2 * RWS_BLOCK_SIZE;
 
-      if (w->predict_rows || w->column_rows)
+      if (w->predict_rows || w->column_rows || w->derived_rows)
         w->predict_start = offset / width;
 
       /* a last block that is shorter is tried every way: its size says
@@ -1694,6 +1705,7 @@ void rws_writer_close(rws_writer* w)
   free(w->wholes);
   rws_forget_keys(&w->history);
   rws_free_columns(w->columns);
+  rws_free_derived(w->derived);
   free(w->output);
   free(w->borrowed);
 
@@ -1757,6 +1769,7 @@ void rws_reader_close(rws_reader* r)
   free(r->codes);
   rws_forget_keys(&r->history);
   rws_free_columns(r->columns);
+  rws_free_derived(r->derived);
   free(r->translated);
   free(r->string_pages);
   rws_zstd_decoder_free(r->decoder);
@@ -1940,7 +1953,10 @@ static void read_block_header(rws_reader* r, block* b)
   b->codec = method & RWS_CODEC_MASK;
   b->filter = method >> 4;
 
-  if (b->filter > RWS_FILTER_PACK8 && !(block_version(b->filter) & r->block_versions))
+  uint32_t version = block_version(b->filter);
+  if (version == RWS_VERSION_COLUMNS)
+    version |= RWS_VERSION_DERIVED;
+  if (b->filter > RWS_FILTER_PACK8 && !(version & r->block_versions))
     rws_corrupt("unknown block filter");
   if (b->size % filter_width(b->filter) != 0)
     rws_corrupt("invalid block");
@@ -2003,7 +2019,15 @@ static void read_block_data(rws_reader* r, const block* b, uint8_t* dest)
   switch (b->filter) {
   case RWS_FILTER_COLUMNS4:
   case RWS_FILTER_COLUMNS8:
-    rws_decode_columns(r, b->filtered_size, b->size, filter_width(b->filter), dest);
+    if (r->work[0] >= RWS_DERIVED_FIRST) {
+      if (!(r->block_versions & RWS_VERSION_DERIVED))
+        rws_corrupt("invalid column transform");
+      rws_decode_derived(r, b->filtered_size, b->size, filter_width(b->filter), dest);
+    } else {
+      if (!(r->block_versions & RWS_VERSION_COLUMNS))
+        rws_corrupt("invalid column transform");
+      rws_decode_columns(r, b->filtered_size, b->size, filter_width(b->filter), dest);
+    }
     break;
   case RWS_FILTER_PREDICT4:
   case RWS_FILTER_PREDICT8:
