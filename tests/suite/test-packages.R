@@ -224,285 +224,6 @@ test_that("graphs round-trip, and are rebuilt from what they kept", {
   expect_true(igraph::identical_graphs(out, graph))
 })
 
-test_that("xml2 documents, nodes and node sets are usable after loading", {
-  skip_if_not_installed("xml2")
-
-  doc <- xml2::read_xml("<a><b>one</b><b>two</b></a>")
-  nodes <- xml2::xml_find_all(doc, "/a/b")
-  node <- nodes[[1]]
-  empty <- xml2::xml_find_all(doc, "/a/c")
-  for (compress in c(FALSE, TRUE)) {
-    bytes <- rws_serialize(list(doc, node, nodes, empty, doc), compress)
-    out <- rws_unserialize(bytes)
-    expect_true(same_object(out[[1]], out[[5]]))
-    expect_identical(xml2::xml_text(xml2::xml_find_first(out[[1]], "/a/b[2]")), "two")
-    expect_s3_class(out[[2]], "xml_node")
-    expect_identical(xml2::xml_text(out[[2]]), "one")
-    expect_s3_class(out[[3]], "xml_nodeset")
-    expect_identical(xml2::xml_text(out[[3]]), c("one", "two"))
-    expect_true(same_object(out[[2]], out[[3]][[1]]))
-    xml2::xml_set_text(out[[2]], "changed")
-    expect_identical(xml2::xml_text(out[[3]]), c("changed", "two"))
-    expect_s3_class(out[[4]], "xml_nodeset")
-    expect_length(out[[4]], 0L)
-  }
-})
-
-test_that("xml2 nodes still belong to the document saved with them", {
-  skip_if_not_installed("xml2")
-
-  for (reverse in c(FALSE, TRUE)) {
-    doc <- xml2::read_xml("<r><a>first</a><a>second</a></r>")
-    nodes <- xml2::xml_find_all(doc, "//a")
-    x <- list(doc, nodes[[2]], nodes)
-    out <- if (reverse) rev(roundtrip(rev(x))) else roundtrip(x)
-    xml2::xml_set_text(out[[2]], "changed")
-    expect_identical(xml2::xml_text(out[[3]]), c("first", "changed"))
-    expect_identical(xml2::xml_text(out[[1]]), "firstchanged")
-    xml2::xml_set_text(xml2::xml_child(out[[1]], 1), "new")
-    expect_identical(xml2::xml_text(out[[3]]), c("new", "changed"))
-    expect_identical(xml2::xml_text(doc), "firstsecond")
-  }
-})
-
-test_that("xml2 sharing distinguishes documents and handles namespaces and detached nodes", {
-  skip_if_not_installed("xml2")
-
-  text <- '<r xmlns:q="urn:one"><q:a/><q:a xmlns:q="urn:two" id="z">x</q:a></r>'
-  doc <- xml2::read_xml(text)
-  other <- xml2::read_xml(text)
-  node <- xml2::xml_child(doc, 2)
-  attr <- xml2::xml_find_first(node, "@id")
-  out <- roundtrip(list(node, other, doc, attr, doc$doc))
-  xml2::xml_set_text(out[[1]], "changed")
-  expect_identical(xml2::xml_text(out[[2]]), "x")
-  expect_identical(xml2::xml_text(out[[3]]), "changed")
-  xml2::xml_set_attr(out[[1]], "id", "new")
-  expect_identical(xml2::xml_text(out[[4]]), "new")
-  expect_identical(attributes(out[[5]]), attributes(doc$doc))
-
-  detached <- xml2::xml_child(doc, 1)
-  xml2::xml_remove(detached)
-  out <- roundtrip(list(doc, detached))
-  expect_identical(xml2::xml_text(out[[2]]), "")
-})
-
-test_that("xml2 text and comment nodes stay attached to their parent", {
-  skip_if_not_installed("xml2")
-
-  for (reverse in c(FALSE, TRUE)) {
-    doc <- xml2::read_xml("<r><p>before<!--note--></p></r>")
-    nodes <- xml2::xml_contents(xml2::xml_child(doc))
-    x <- list(doc, nodes[[1]], nodes[[2]])
-    out <- if (reverse) rev(roundtrip(rev(x))) else roundtrip(x)
-    parent <- xml2::xml_child(out[[1]])
-    expect_identical(xml2::xml_parent(out[[2]]), parent)
-    expect_identical(xml2::xml_parent(out[[3]]), parent)
-    xml2::xml_set_text(out[[2]], "after")
-    xml2::xml_set_text(out[[3]], "edited")
-    text <- xml2::xml_text(xml2::xml_contents(parent))
-    expect_identical(text[[1]], "after")
-    expect_true(grepl("edited", text[[2]], fixed = TRUE))
-  }
-})
-
-test_that("xml2 positions survive coalescing adjacent text", {
-  skip_if_not_installed("xml2")
-
-  for (reverse in c(FALSE, TRUE)) {
-    doc <- xml2::read_xml("<r>one<cut/>two<a>A</a><a>B</a></r>")
-    xml2::xml_remove(xml2::xml_child(doc, 1))
-    x <- list(doc, xml2::xml_child(doc, 1), xml2::xml_contents(doc)[[1]])
-    out <- if (reverse) rev(roundtrip(rev(x))) else roundtrip(x)
-    expect_identical(xml2::xml_text(out[[3]]), xml2::xml_text(x[[3]]))
-    expect_identical(xml2::xml_text(out[[2]]), "A")
-    xml2::xml_set_text(out[[2]], "new")
-    expect_identical(xml2::xml_text(out[[1]]), "onetwonewB")
-  }
-})
-
-test_that("a nested read keeps the outer xml2 node linked to its own document", {
-  skip_if_not_installed("xml2")
-
-  inner <- xml2::read_xml("<r><a>inside</a></r>")
-  bytes <- rws_serialize(list(xml2::xml_child(inner), inner))
-  rws_register_wrapper("xml_box", function(x) x[[1]], function(node) {
-    inside <- rws_unserialize(bytes)
-    list(node, inside)
-  })
-  on.exit(rws_unregister_wrapper("xml_box"))
-
-  for (reverse in c(FALSE, TRUE)) {
-    doc <- xml2::read_xml("<r><a>outside</a></r>")
-    box <- structure(list(xml2::xml_child(doc)), class = "xml_box")
-    x <- list(doc, box)
-    out <- if (reverse) rev(roundtrip(rev(x))) else roundtrip(x)
-    inside <- out[[2]][[2]]
-    xml2::xml_set_text(inside[[1]], "inner")
-    expect_identical(xml2::xml_text(out[[1]]), "outside")
-    xml2::xml_set_text(out[[2]][[1]], "outer")
-    expect_identical(xml2::xml_text(out[[1]]), "outer")
-    expect_identical(xml2::xml_text(inside[[2]]), "inner")
-  }
-})
-
-test_that("the xml2 owner index grows without combining identical documents", {
-  skip_if_not_installed("xml2")
-
-  docs <- lapply(seq_len(32L), function(i) xml2::read_xml("<r><a/></r>"))
-  out <- roundtrip(list(lapply(docs, xml2::xml_child), docs))
-  for (i in seq_along(docs))
-    xml2::xml_set_text(out[[1]][[i]], as.character(i))
-  expect_identical(vapply(out[[2]], xml2::xml_text, ""), as.character(seq_along(docs)))
-})
-
-test_that("wide xml2 node sets keep their positions without saving unrelated siblings", {
-  skip_if_not_installed("xml2")
-
-  text <- paste0("<r>", strrep("<a/>", 1000L), "<other>private</other></r>")
-  doc <- xml2::read_xml(text)
-  nodes <- xml2::xml_find_all(doc, "//a")
-  out <- roundtrip(list(nodes, doc))
-  xml2::xml_set_text(out[[1]][[999]], "here")
-  expect_identical(xml2::xml_text(xml2::xml_child(out[[2]], 999)), "here")
-  expect_identical(xml2::xml_text(xml2::xml_child(out[[2]], 1000)), "")
-  alone <- roundtrip(nodes[[1]])
-  expect_length(xml2::xml_find_all(alone, "//other"), 0L)
-})
-
-test_that("xml2 preserves whitespace between elements without adding indentation", {
-  skip_if_not_installed("xml2")
-
-  for (gap in c(" ", "", "\n  ")) {
-    text <- paste0("<r><b>left</b>", gap, "<i>right</i></r>")
-    doc <- xml2::read_xml(text, options = character())
-    contents <- xml2::xml_text(xml2::xml_contents(doc))
-    nodes <- xml2::xml_find_all(doc, "/r")
-    for (compress in c(FALSE, TRUE)) {
-      out <- rws_unserialize(rws_serialize(list(doc, nodes), compress))
-      alone <- rws_unserialize(rws_serialize(nodes, compress))
-      for (x in list(out[[1]], out[[2]][[1]], alone[[1]])) {
-        expect_identical(xml2::xml_text(x), paste0("left", gap, "right"))
-        expect_identical(xml2::xml_text(xml2::xml_contents(x)), contents)
-      }
-    }
-  }
-})
-
-test_that("xml2 still discards indentation inserted by older writers", {
-  skip_if_not_installed("xml2")
-
-  doc <- xml2::read_xml("<r><b>left</b><i>right</i></r>")
-  old <- xml2::xml_serialize(doc, NULL)
-  out <- rws:::unwrap_xml(old)
-  expect_identical(xml2::xml_text(out), "leftright")
-  expect_length(xml2::xml_contents(out), 2L)
-})
-
-test_that("xml2 document nodes selected by XPath round-trip", {
-  skip_if_not_installed("xml2")
-
-  for (doc in list(
-    xml2::read_xml("<r><b>left</b> <i>right</i></r>", options = character()),
-    xml2::read_html("<p>one</p>")
-  )) {
-    node <- xml2::xml_find_first(doc, "/")
-    nodes <- xml2::xml_find_all(doc, "/")
-    for (x in list(node, xml2::xml_parent(xml2::xml_root(doc)), nodes)) {
-      out <- roundtrip(x)
-      expect_identical(class(out), class(x))
-      expect_identical(xml2::xml_type(out), xml2::xml_type(x))
-      expect_identical(xml2::xml_text(out), xml2::xml_text(x))
-    }
-  }
-})
-
-test_that("an xml2 node set keeps the positions of missing matches", {
-  skip_if_not_installed("xml2")
-
-  doc <- xml2::read_xml("<root><a><b>one</b></a><a/></root>")
-  nodes <- xml2::xml_find_first(xml2::xml_find_all(doc, "/root/a"), "b")
-  out <- roundtrip(nodes)
-  expect_identical(xml2::xml_text(out), c("one", NA_character_))
-  expect_s3_class(out[[2]], "xml_missing")
-})
-
-test_that("xml2 attributes, text and comments survive outside an element", {
-  skip_if_not_installed("xml2")
-
-  doc <- xml2::read_xml("<a xmlns:n='urn:test' n:id='1'>text<!--hello--></a>")
-  nodes <- xml2::xml_find_all(doc, "/a/@* | /a/node()")
-  out <- roundtrip(nodes)
-  expect_identical(xml2::xml_type(out), c("attribute", "text", "comment"))
-  expect_identical(xml2::xml_text(out), c("1", "text", "hello"))
-  expect_identical(xml2::xml_name(out[[1]], xml2::xml_ns(out[[1]])), "n:id")
-  expect_identical(xml2::xml_text(roundtrip(nodes[[2]])), "text")
-  expect_identical(xml2::xml_text(xml2::xml_find_all(doc, "/a/@* | /a/node()")), c("1", "text", "hello"))
-})
-
-test_that("xml2 elements keep internal entities declared by their document", {
-  skip_if_not_installed("xml2")
-
-  doc <- xml2::read_xml(
-    '<!DOCTYPE r [<!ENTITY label "hello">]><r><a id="&label;">&label; <b>world</b></a><other/></r>',
-    options = character()
-  )
-  node <- xml2::xml_child(doc)
-  out <- roundtrip(node)
-  expect_identical(xml2::xml_text(out), "hello world")
-  expect_true(grepl("<!DOCTYPE a [", as.character(xml2::xml_root(out)), fixed = TRUE))
-  expect_identical(xml2::xml_attr(out, "id"), "hello")
-  expect_identical(xml2::xml_type(xml2::xml_contents(out)), xml2::xml_type(xml2::xml_contents(node)))
-  expect_length(xml2::xml_find_all(out, "//other"), 0L)
-})
-
-test_that("an xml2 element keeps only the declarations its entities need", {
-  skip_if_not_installed("xml2")
-
-  doc <- xml2::read_xml(paste0(
-    '<!DOCTYPE r [<!ENTITY word "hello"><!ENTITY greeting "&word;!">',
-    '<!ENTITY unused "other"><!ATTLIST a tags NMTOKENS #IMPLIED>]>',
-    '<r xmlns:q="urn:test"><a tags="old" q:id="&greeting;"/><b/></r>'
-  ))
-  node <- xml2::xml_child(doc)
-  xml2::xml_set_attr(node, "tags", "one  two")
-  out <- roundtrip(node)
-  expect_identical(xml2::xml_attr(out, "tags"), "one  two")
-  id <- xml2::xml_find_first(out, "@q:id", ns = c(q = "urn:test"))
-  expect_identical(xml2::xml_text(id), "hello!")
-  expect_false(grepl("unused", as.character(xml2::xml_root(out)), fixed = TRUE))
-  expect_true(is.raw(rws:::wrap_xml(xml2::xml_child(doc, 2))))
-})
-
-test_that("an xml2 element keeps its qualified name in the doctype", {
-  skip_if_not_installed("xml2")
-
-  doc <- xml2::read_xml(paste0(
-    '<!DOCTYPE r [<!ENTITY % label "unused"><!ENTITY label "hello">]>',
-    '<r xmlns:q="urn:test"><q:a>&label;</q:a></r>'
-  ))
-  out <- roundtrip(xml2::xml_child(doc))
-  text <- as.character(xml2::xml_root(out))
-  expect_identical(xml2::xml_text(out), "hello")
-  expect_true(grepl("<!DOCTYPE q:a [", text, fixed = TRUE))
-  expect_false(grepl("unused", text, fixed = TRUE))
-})
-
-test_that("a caller can temporarily override an xml2 default", {
-  skip_if_not_installed("xml2")
-
-  doc <- xml2::read_xml("<book>text</book>")
-  bytes <- rws_serialize(doc)
-
-  rws_register_wrapper("xml_document", xml2::xml_text, identity)
-  on.exit(rws_unregister_wrapper("xml_document"))
-  expect_identical(roundtrip(doc), "text")
-  expect_identical(xml2::xml_text(rws_unserialize(bytes)), "text")
-
-  rws_unregister_wrapper("xml_document")
-  expect_identical(xml2::xml_text(roundtrip(doc)), "text")
-})
-
 test_that("Bioconductor's vectors and ranges round-trip", {
   skip_if_not_installed("S4Vectors")
   skip_if_not_installed("IRanges")
@@ -784,63 +505,73 @@ test_that("reading a package's representation loads its wrapper in a fresh sessi
   }, file, c(lib, .libPaths()))
 })
 
+test_that("a caller can temporarily override a terra default", {
+  skip_if_not_installed("terra")
+
+  raster <- terra::rast(nrows = 2, ncols = 3, vals = 1:6)
+  bytes <- rws_serialize(raster)
+
+  rws_register_wrapper("SpatRaster", terra::values, identity)
+  on.exit(rws_unregister_wrapper("SpatRaster"))
+  expect_identical(roundtrip(raster), terra::values(raster))
+  expect_identical(terra::values(rws_unserialize(bytes)), terra::values(raster))
+
+  rws_unregister_wrapper("SpatRaster")
+  expect_identical(terra::values(roundtrip(raster)), terra::values(raster))
+})
+
 test_that("the first wrap can load the package that wraps its result", {
-  skip_if_not_installed("xml2")
+  skip_if_not_installed("terra")
 
   in_fresh_session({
     rws::rws_register_wrapper(
-      "rws_xml",
-      wrap = function(x) list(doc = xml2::read_xml(x$text)),
-      unwrap = function(x) xml2::xml_text(x$doc)
+      "rws_grid",
+      wrap = function(x) terra::rast(nrows = 2, ncols = 3, vals = x$values),
+      unwrap = function(x) as.vector(terra::values(x))
     )
-    stopifnot(!isNamespaceLoaded("xml2"))
-    x <- structure(list(text = "<book>text</book>"), class = "rws_xml")
-    stopifnot(identical(rws::rws_unserialize(rws::rws_serialize(x)), "text"))
+    stopifnot(!isNamespaceLoaded("terra"))
+    x <- structure(list(values = as.double(1:6)), class = "rws_grid")
+    stopifnot(identical(rws::rws_unserialize(rws::rws_serialize(x)), x$values))
   })
 })
 
-test_that("unloading and reloading xml2 removes and restores its defaults", {
-  skip_if_not_installed("xml2")
+test_that("unloading and reloading terra removes and restores its defaults", {
+  skip_if_not_installed("terra")
 
   in_fresh_session({
-    x <- structure(list(), class = "xml_nodeset")
-    plain <- rws::rws_serialize(x)
-    stopifnot(!isNamespaceLoaded("xml2"))
-    loadNamespace("xml2")
-    wrapped <- rws::rws_serialize(x)
-    stopifnot(!identical(wrapped, plain))
-
-    unloadNamespace("xml2")
-    stopifnot(identical(rws::rws_serialize(x), plain), !isNamespaceLoaded("xml2"))
-    loadNamespace("xml2")
-    stopifnot(identical(rws::rws_serialize(x), wrapped))
+    methods <- function() rws:::wrapper_registry$methods
+    stopifnot(!isNamespaceLoaded("terra"), is.null(methods()$SpatRaster))
+    loadNamespace("terra")
+    stopifnot(!is.null(methods()$SpatRaster))
+    unloadNamespace("terra")
+    stopifnot(!isNamespaceLoaded("terra"), is.null(methods()$SpatRaster))
+    loadNamespace("terra")
+    stopifnot(!is.null(methods()$SpatRaster))
   })
 })
 
-test_that("default wrappers work in a fresh session and with namespaces already loaded", {
-  skip_if_not_installed("xml2")
+test_that("default wrappers work in a fresh session and with terra already loaded", {
   skip_if_not_installed("terra")
 
   file <- tempfile()
   on.exit(unlink(file))
-  doc <- xml2::read_xml("<book>text</book>")
   raster <- terra::rast(nrows = 2, ncols = 3, vals = 1:6)
-  rws_write(list(doc = doc, raster = raster), file)
+  rws_write(raster, file)
 
   in_fresh_session({
-    event <- packageEvent("xml2", "onLoad")
+    event <- packageEvent("terra", "onLoad")
     setHook(event, function(...) invisible())
     before <- getHook(event)
 
     loadNamespace("rws")
-    stopifnot(!isNamespaceLoaded("xml2"), !isNamespaceLoaded("terra"))
+    stopifnot(!isNamespaceLoaded("terra"))
     x <- rws::rws_read(file)
-    stopifnot(isNamespaceLoaded("xml2"), isNamespaceLoaded("terra"))
+    stopifnot(isNamespaceLoaded("terra"))
 
     unloadNamespace("rws")
     stopifnot(identical(getHook(event), before))
     y <- rws::rws_unserialize(rws::rws_serialize(x))
-    stopifnot(identical(xml2::xml_text(y$doc), "text"), sum(terra::values(y$raster)) == 21)
+    stopifnot(sum(terra::values(y)) == 21)
   }, file)
 })
 

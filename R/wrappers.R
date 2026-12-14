@@ -7,26 +7,11 @@ wrapper_registry$registered <- list()
 wrapper_registry$extend <- function(previous) {
   current <- wrapper_registry$methods
   added <- setdiff(names(current), names(previous))
-  if (!length(added))
-    return(previous)
-
-  methods <- current[added]
-  wrap <- NULL
-  for (class in intersect(default_wrappers$xml2$classes, names(current))) {
-    if (!is.null(previous[[class]]) && identical(previous[[class]]$package, "rws"))
-      wrap <- previous[[class]]$wrap
-  }
-  for (class in intersect(default_wrappers$xml2$classes, added)) {
-    if (identical(methods[[class]]$wrap, wrap_xml)) {
-      if (is.null(wrap))
-        wrap <- xml_tree_writer()
-      methods[[class]]$wrap <- wrap
-    }
-  }
-  c(previous, methods)
+  if (length(added))
+    c(previous, current[added])
+  else
+    previous
 }
-
-wrapper_registry$start <- function() wrapper_registry$extend(list())
 
 #' Register a pair of serialization methods for a class
 #'
@@ -56,14 +41,9 @@ wrapper_registry$start <- function() wrapper_registry$extend(list())
 #' methods.
 #'
 #' Treat the input to each method as read-only. In particular, avoid
-#' changing shared environments, external pointers or XML trees in place.
+#' changing shared environments or external pointers in place.
 #' Other objects that refer to them may still be loading. A method can
 #' build and modify a new object of its own.
-#'
-#' An `unwrap` method can keep an XML node it receives. If you need a
-#' related node to stay linked to the same document, include it in the
-#' value returned by `wrap`, or look it up after loading finishes. A node
-#' selected during `unwrap` may belong to a temporary tree.
 #'
 #' rws saves the class name and the name of the package that registered
 #' the methods. On read, rws loads that namespace if necessary and looks
@@ -74,8 +54,7 @@ wrapper_registry$start <- function() wrapper_registry$extend(list())
 #' wrapped objects.
 #'
 #' @section Built-in wrappers:
-#' rws uses xml2's serialization methods for `xml_document`, `xml_node`
-#' and `xml_nodeset`. It uses terra's `wrap()` and `unwrap()` methods for
+#' rws uses terra's `wrap()` and `unwrap()` methods for
 #' `SpatRaster`, `SpatVector`, `SpatExtent`, `SpatRasterDataset` and
 #' `SpatRasterCollection` where available. A packed raster can still
 #' depend on its source files.
