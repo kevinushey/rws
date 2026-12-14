@@ -51,7 +51,8 @@
  * frame of shuffled residuals. They may refer to earlier payloads by
  * position in a bounded history. See rws-predict.c for the layout.
  * COLUMNS4 and COLUMNS8 carry a separate header and frame for grouping,
- * linear residuals or mixed-radix values. See rws-columns.c.
+ * linear residuals, mixed-radix values or derived columns. See
+ * rws-columns.c and rws-derived.c.
  * A compressed block includes its stored size, smaller than the input
  * to the codec. The data of RWS_CODEC_ZSTD is one
  * Zstandard frame or several, one after another, which together decode to
@@ -129,6 +130,10 @@
 #define RWS_FILTER_PREDICT8 13
 
 #define RWS_VERSION_COLUMNS (1u << 13)
+/* The two column filters share their tags. The first payload byte
+   determines which version bit and which history are required. */
+#define RWS_VERSION_DERIVED (1u << 14)
+#define RWS_DERIVED_FIRST 6
 #define RWS_FILTER_COLUMNS4 14
 #define RWS_FILTER_COLUMNS8 15
 
@@ -531,6 +536,7 @@ enum {
   RWS_STAT_grouped,
   RWS_STAT_linear,
   RWS_STAT_radix,
+  RWS_STAT_derived,
   RWS_STAT_adjacent,
   RWS_STAT_stride,
   RWS_STAT_difference,
@@ -657,6 +663,10 @@ typedef struct rws_columns rws_columns;
 void rws_cache_column(rws_columns** columns, const void* data, size_t rows, size_t start, size_t count, unsigned width);
 void rws_free_columns(rws_columns* columns);
 
+typedef struct rws_derived rws_derived;
+void rws_cache_derived(rws_derived** cache, const void* data, size_t rows, unsigned width);
+void rws_free_derived(rws_derived* cache);
+
 /* ---- writer ---- */
 
 typedef enum rws_compression {
@@ -716,6 +726,9 @@ typedef struct rws_writer {
   bool try_radix;
   rws_columns* columns;
   size_t column_rows;
+  bool try_derived;
+  rws_derived* derived;
+  size_t derived_rows;
   rws_history history;
   size_t predict_rows; /* nonzero only inside an eligible vector's payload */
   size_t predict_start;
@@ -904,6 +917,7 @@ typedef struct rws_reader {
   rws_payloads payloads;
   rws_history history;
   rws_columns* columns;
+  rws_derived* derived;
   SEXP find_unwrap;  /* NULL unless the header allows RWS_CUSTOM */
   const uint8_t* raw_cur;
   const uint8_t* raw_end;
@@ -1044,6 +1058,9 @@ size_t rws_encode_columns(
 );
 void rws_decode_columns(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest);
 unsigned rws_column_stat(unsigned method);
+
+size_t rws_encode_derived(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest);
+void rws_decode_derived(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest);
 
 size_t rws_encode_prediction(
   rws_writer* w,

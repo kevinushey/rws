@@ -271,7 +271,13 @@ static void write_atomic(rws_writer* w, SEXP x, SEXP elements, uint8_t tag, size
     }
     if (try_columns(w) && (kind == RWS_INT || kind == RWS_REAL))
       w->column_rows = (size_t) n;
+    if (w->try_derived && (kind == RWS_INT || kind == RWS_REAL))
+      w->derived_rows = (size_t) n;
     rws_put_payload(w, data, size, width);
+    if (w->derived_rows) {
+      rws_cache_derived(&w->derived, data, (size_t) n, width);
+      w->derived_rows = 0;
+    }
     if (w->column_rows) {
       rws_cache_column(&w->columns, data, (size_t) n, 0, (size_t) n, width);
       w->column_rows = 0;

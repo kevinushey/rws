@@ -99,6 +99,8 @@ typedef struct transform {
 
 unsigned rws_column_stat(unsigned method)
 {
+  if (method >= RWS_DERIVED_FIRST)
+    return RWS_STAT_derived;
   return method <= GROUP_DELTA ? RWS_STAT_grouped : method == LINEAR ? RWS_STAT_linear : RWS_STAT_radix;
 }
 
@@ -230,6 +232,7 @@ typedef struct choices {
   uint8_t second;
   unsigned fits;
   linear_fit linear[COLUMNS];
+  linear_fit local;
 } choices;
 
 static unsigned group_cost(const int32_t* y, const uint32_t* order, size_t n)
@@ -285,6 +288,42 @@ static double fit_linear(const int32_t* x, const int32_t* y, size_t n, bool inte
   return *slope ? xy * xy / (xx * yy) : 0;
 }
 
+/* A change of offset between runs can hide a slope within each run.
+   Look for a majority among adjacent pairs with distinct keys. Compute
+   differences before scaling, in wide enough arithmetic for both signs. */
+static linear_fit local_fit(const int32_t* x, const int32_t* y, size_t count, bool integer_key)
+{
+  int32_t slopes[SAMPLE];
+  unsigned used = 0, balance = 0;
+  int32_t candidate = 0;
+  for (size_t j = 0; j < SAMPLE; j++) {
+    size_t i = j * (count - 1) / SAMPLE;
+    if (x[i] == x[i + 1] || y[i] == INT32_MIN || y[i + 1] == INT32_MIN ||
+        (integer_key && (x[i] == INT32_MIN || x[i + 1] == INT32_MIN)))
+      continue;
+    double dx = (double) x[i + 1] - x[i];
+    double scaled = ((double) y[i + 1] - y[i]) * 65536 / dx;
+    int32_t slope = 0;
+    if (scaled >= INT32_MIN && scaled <= INT32_MAX)
+      slope = (int32_t) (scaled + (scaled < 0 ? -0.5 : 0.5));
+    slopes[used++] = slope;
+    if (!balance)
+      candidate = slope;
+    if (candidate == slope)
+      balance++;
+    else
+      balance--;
+  }
+  if (candidate && balance && used >= 8) {
+    unsigned votes = 0;
+    for (unsigned j = 0; j < used; j++)
+      votes += slopes[j] == candidate;
+    if (2 * votes > used)
+      return (linear_fit) { (double) votes / used, candidate, 0 };
+  }
+  return (linear_fit) { 0 };
+}
+
 static choices choose(rws_writer* w, uint8_t* ids, unsigned matches, size_t count, bool numeric)
 {
   choices choice = { 0 };
@@ -301,6 +340,13 @@ static choices choose(rws_writer* w, uint8_t* ids, unsigned matches, size_t coun
   for (unsigned j = 0; j < matches; j++) {
     const column* col = &w->columns->keys[ids[j] - 1];
     const int32_t* key = col->data + w->predict_start;
+    if (numeric && w->try_linear) {
+      linear_fit local = local_fit(key, values, count, col->integer);
+      if (local.score > choice.local.score) {
+        local.id = ids[j];
+        choice.local = local;
+      }
+    }
     bool varies = false;
     for (size_t i = 0; i < n; i++) {
       x[used][i] = key[i * count / n];
@@ -539,6 +585,13 @@ size_t rws_encode_columns(
       p.slope = c.linear[j].slope;
       if (encode(&t, p, data, count, width) != TRIAL_COLLISION)
         break;
+    }
+    if (c.local.id && (p.method != LINEAR || p.first != c.local.id || p.slope != c.local.slope)) {
+      p.method = LINEAR;
+      p.first = c.local.id;
+      p.second = 0;
+      p.slope = c.local.slope;
+      encode(&t, p, data, count, width);
     }
     for (unsigned j = 0; j < 2; j++) {
       p.first = j == 0 ? c.single : c.first;
