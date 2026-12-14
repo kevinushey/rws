@@ -844,7 +844,11 @@ test_that("deferred strings share their numbers and keep R's formatting state", 
         expect_lt(length(bytes), size + 1024)
         out <- rws_unserialize(bytes)
         expect_true(is_altrep(out$x))
-        numbers <- .Call(rws:::r_rws_car, altrep_data1(out$x))
+        # Older R may wrap the deferred string to hold the attribute.
+        state <- altrep_data1(out$x)
+        if (is.character(state))
+          state <- altrep_data1(state)
+        numbers <- .Call(rws:::r_rws_car, state)
         expect_true(same_object(numbers, out$v))
         expect_serialized_alike(out$x, ref)
         expect_identical(out$v, v)
