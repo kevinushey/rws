@@ -196,9 +196,9 @@ test_that("compact enables each size optimization by default", {
       RWS_DEDUP_PAYLOADS = list(noise, noise[])
     )
     expect_setequal(names(cases), compression_switches)
+    if (!packs_decimals())
+      cases$RWS_SCALES <- NULL
     for (option in names(cases)) {
-      if (option == "RWS_SCALES" && !packs_decimals())
-        next
       x <- cases[[option]]
       bytes <- rws_serialize(x, "compact")
       set_compression_switches("0", option)

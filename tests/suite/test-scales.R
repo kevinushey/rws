@@ -39,8 +39,15 @@ test_that("the scale trial respects the mode and falls back without changing the
     fast <- rws_serialize(x, "fast")
     Sys.setenv(RWS_SCALES = 1)
     expect_true(identical(rws_serialize(x, "fast"), fast))
-    if (packs_decimals())
-      expect_lt(length(rws_serialize(x, TRUE)), length(before))
+    if (packs_decimals()) {
+      bytes <- rws_serialize(x, TRUE)
+      expect_lt(length(bytes), length(before))
+      blocks <- written_blocks(bytes)
+      scales <- blocks$method == 0x42
+      stats <- .Call(rws:::r_rws_diagnostics, x)
+      expect_identical(stats[["repacked_blocks"]], as.double(sum(scales)))
+      expect_identical(stats[["repacked_bytes"]], sum(blocks$written[scales]))
+    }
   })
 })
 
@@ -49,14 +56,20 @@ test_that("a block with a scale per double must describe every value and excepti
   header[12] <- as.raw(8)
   plain <- rws_serialize(0.5, FALSE)
   tag <- plain[length(file_header(plain)) + 1L]
-  block <- function(first = 22, bits = 1, code = 1, base = 5L, exceptions = numeric()) {
-    frame <- zstd_frame(as.raw(c(code, first, rep(22, 7))))
+  block <- function(
+    first = 22, bits = 1, code = 1, base = 5L, exceptions = numeric(),
+    count = 8, truncate = FALSE
+  ) {
+    offsets <- if (bits > 0) code else NULL
+    frame <- zstd_frame(as.raw(c(offsets, first, rep(22, count - 1))))
     payload <- c(
       writeBin(base, raw()), as.raw(c(bits, length(exceptions), 0)),
       writeBin(exceptions, raw()), frame
     )
+    if (truncate)
+      payload <- payload[1:6]
     c(
-      header, as.raw(c(2, 0)), tag, as.raw(c(8, 64, 0x42, length(payload))),
+      header, as.raw(c(2, 0)), tag, as.raw(c(count, 8 * count, 0x42, length(payload))),
       payload, as.raw(c(1, 0, 31))
     )
   }
@@ -64,6 +77,9 @@ test_that("a block with a scale per double must describe every value and excepti
     expect_error(rws_unserialize(block()), "cannot be read exactly")
   } else {
     expect_identical(rws_unserialize(block()), c(6, rep(5, 7)))
+    expect_identical(rws_unserialize(block(bits = 0)), rep(5, 8))
+    expect_error(rws_unserialize(block(bits = 0, count = 7)), "invalid scale parameters")
+    expect_error(rws_unserialize(block(truncate = TRUE)), "invalid scale header")
     expect_identical(rws_unserialize(block(45, code = 0, exceptions = pi)), c(pi, rep(5, 7)))
     expect_error(rws_unserialize(block(bits = 33)), "invalid scale parameters")
     expect_error(rws_unserialize(block(bits = 2)), "invalid scale stream")
@@ -73,4 +89,18 @@ test_that("a block with a scale per double must describe every value and excepti
     expect_error(rws_unserialize(block(45, exceptions = pi)), "invalid scale exception")
     expect_error(rws_unserialize(block(exceptions = pi)), "invalid scale exception count")
   }
+})
+
+test_that("the smallest signed digit needs no exceptions at any scale", {
+  skip_if_not(packs_decimals(), "a build with binary64 arithmetic")
+  compression_test({
+    set.seed(204)
+    x <- -2^31 * 10^sample(-22:22, 32768L, TRUE)
+    Sys.setenv(RWS_SCALES = 1)
+    bytes <- rws_serialize(x, TRUE)
+    blocks <- written_blocks(bytes)
+    expect_identical(blocks$method[2], 0x42L)
+    expect_identical(bytes[blocks$payload[2] + 4:6], raw(3))
+    expect_true(identical(writeBin(x, raw()), writeBin(rws_unserialize(bytes), raw())))
+  })
 })

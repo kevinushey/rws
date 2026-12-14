@@ -1953,11 +1953,16 @@ static bool short_decimal(const uint8_t* from, int32_t* digits, uint8_t* scale)
   while (low <= high) {
     int power = low + (high - low) / 2;
     double shifted = power < 0 ? x * scale_powers[-power] : x / scale_powers[power];
-    if (!(fabs(shifted) <= INT32_MAX)) {
+    if (!(fabs(shifted) <= RWS_WHOLE_LIMIT)) {
       low = power + 1;
       continue;
     }
-    int32_t whole = (int32_t) nearest_whole(shifted);
+    int64_t rounded = nearest_whole(shifted);
+    if (rounded < INT32_MIN || rounded > INT32_MAX) {
+      low = power + 1;
+      continue;
+    }
+    int32_t whole = (int32_t) rounded;
     double back = at_scale(whole, power);
     if (memcmp(&back, from, 8) != 0) {
       high = power - 1;
