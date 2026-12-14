@@ -1,0 +1,304 @@
+test_that("duplicate names in an evaluation frame keep each binding in order", {
+  frame <- evalq(with(list(x = 1, y = 2, x = 3, y = 4, x = 5), environment()), globalenv())
+  other <- evalq(with(list(x = 1, y = 2, x = 3, y = 4, x = 6), environment()), globalenv())
+  expect_false(identical(rws_serialize(frame), rws_serialize(other)))
+
+  df <- data.frame(x = 1, x = 2, check.names = FALSE)
+  from_df <- evalq(environment(), df, globalenv())
+  # Find a second name in x's chain. Its cell must stay between the
+  # two x cells, even though both are found through the same name.
+  chain <- function(name) {
+    probe <- new.env(parent = emptyenv(), size = 29L)
+    assign(name, 1, probe)
+    which(env.profile(probe)$counts == 1L)
+  }
+  pool <- sprintf("v%03d", 1:100)
+  other_name <- pool[match(chain("x"), vapply(pool, chain, integer(1)))]
+  interleaved <- c("x", other_name, "x")
+  hashed <- attached_copy(setNames(list(1, 2, 3), interleaved))
+  expect_identical(names(hashed), interleaved)
+  expect_identical(env.profile(hashed)$nchains, 1L)
+
+  for (e in list(frame, from_df, attached_copy(as.list(frame)), hashed)) {
+    expected <- unserialize(serialize(e, NULL))
+    for (mode in c("none", "fast", "balanced", "compact")) {
+      out <- rws_unserialize(rws_serialize(e, compress = mode))
+      expect_serialized_alike(out, e)
+      expect_identical(env.profile(out), env.profile(expected))
+      expect_identical(as.list(out), as.list(e))
+
+      # Removing a visible binding exposes the one behind it.
+      next_x <- as.list(e)[names(e) == "x"][[2L]]
+      rm(x, envir = out)
+      expect_identical(out$x, next_x)
+    }
+  }
+})
+
+test_that("shadowed bindings keep their values, locks, promises and sharing", {
+  value <- runif(200)
+  e <- evalq(environment(), list(x = 1, x = value), globalenv())
+  e$self <- e
+  lockBinding("x", e)
+  out <- roundtrip(list(e, value))
+  expect_identical(out[[1]]$self, out[[1]])
+  expect_true(bindingIsLocked("x", out[[1]]))
+  unlockBinding("x", out[[1]])
+  rm(x, envir = out[[1]])
+  expect_false(bindingIsLocked("x", out[[1]]))
+  expect_true(same_object(out[[1]]$x, out[[2]]))
+
+  f <- as.function(alist(a = 1, a = stop("forced"), environment()), envir = globalenv())
+  e <- f()
+  out <- roundtrip(e)
+  expect_serialized_alike(out, e)
+  expect_identical(out$a, 1)
+  rm(a, envir = out)
+  expect_true(evalq(missing(a), out))
+  expect_error(out$a, "forced")
+
+  # Saving the frame itself as a workspace uses named bindings.
+  file <- tempfile()
+  on.exit(unlink(file))
+  rws_save(file, e)
+  into <- new.env(hash = FALSE, parent = baseenv())
+  rws_load(file, into)
+  expect_true(evalq(missing(a), into))
+  expect_identical(into$a, 1)
+  rm(a, envir = into)
+  expect_true(evalq(missing(a), into))
+  expect_error(into$a, "forced")
+})
+
+test_that("a workspace keeps a frame with duplicate names", {
+  e <- evalq(with(list(x = 1, x = 2), environment()), globalenv())
+  file <- tempfile()
+  on.exit(unlink(file))
+  rws_save(file, list2env(list(e = e), parent = emptyenv()))
+  into <- new.env(parent = emptyenv())
+  rws_load(file, into)
+  expect_serialized_alike(into$e, e)
+
+  # The frame can itself supply the workspace bindings.
+  rws_save(file, e)
+  for (hash in c(FALSE, TRUE)) {
+    into <- new.env(parent = emptyenv(), hash = hash)
+    expect_identical(rws_load(file, into), c("x", "x"))
+    expect_identical(as.list(into), list(x = 1, x = 2))
+    expect_error(rws_load(file, into), "target already has shadowed bindings")
+    expect_identical(as.list(into), list(x = 1, x = 2))
+  }
+
+  into <- new.env(parent = emptyenv())
+  into$x <- 0
+  lockEnvironment(into, bindings = FALSE)
+  expect_error(rws_load(file, into), "locked environment")
+  expect_identical(into$x, 0)
+})
+
+test_that("only a repeated name can have a shadowed binding", {
+  e <- attached_copy(list(x = 1, x = 2))
+  bytes <- rws_serialize(e)
+  at <- length(file_header(bytes)) + 8L
+  expect_identical(bytes[at + 0:2], as.raw(c(0xff, 1, 0x80)))
+
+  bad <- bytes
+  bad[14L] <- bad[14L] & as.raw(0xbf)
+  expect_error(rws_unserialize(bad), "invalid binding flags")
+
+  for (count in c(0, 2)) {
+    bad <- bytes
+    bad[at + 1L] <- as.raw(count)
+    expect_error(rws_unserialize(bad), "invalid shadowed binding count")
+  }
+
+  bad <- bytes
+  bad[at + 2L] <- as.raw(0)
+  expect_error(rws_unserialize(bad), "invalid binding flags")
+
+  # Change the later binding of y into a hidden one with no visible peer.
+  e <- evalq(environment(), list(x = 1, y = 2), globalenv())
+  bytes <- rws_serialize(e)
+  at <- length(file_header(bytes)) + 6L
+  bytes[14L] <- bytes[14L] | as.raw(0x40)
+  bad <- c(bytes[seq_len(at - 1L)], as.raw(c(0xff, 1, 0x80)), bytes[-seq_len(at)])
+  expect_error(rws_unserialize(bad), "invalid shadowed binding")
+})
+
+test_that("a shadowed active binding is inspected without calling it", {
+  fun <- global_fn(function() stop("active binding called"))
+  # attach() installs the last x first in the chain.
+  e <- attached_copy(list(x = fun, x = 1))
+  bytes <- rws_serialize(e)
+  # Mark the function in the second cell as a locked active binding.
+  at <- length(file_header(bytes)) + 10L
+  expect_identical(bytes[at], as.raw(0x80))
+  bytes[at] <- as.raw(0x8c)
+  out <- roundtrip(rws_unserialize(bytes))
+  expect_identical(out$x, 1)
+  rm(x, envir = out)
+  expect_true(bindingIsLocked("x", out))
+  expect_true(bindingIsActive("x", out))
+  expect_error(out$x, "active binding called")
+})
+
+test_that("a load cannot discard or strand existing shadowed bindings", {
+  file <- tempfile()
+  on.exit(unlink(file))
+  e <- evalq(environment(), list(x = 1, x = 2), globalenv())
+  ordinary <- list2env(list(x = 3))
+  active <- new.env()
+  makeActiveBinding("x", global_fn(function() 4), active)
+  for (hash in c(FALSE, TRUE)) {
+    into <- new.env(hash = hash, parent = emptyenv())
+    rws_save(file, e)
+    rws_load(file, into)
+    for (source in list(ordinary, active)) {
+      rws_save(file, source)
+      expect_error(rws_load(file, into), "target already has shadowed bindings")
+      expect_identical(as.list(into), list(x = 1, x = 2))
+    }
+  }
+})
+
+test_that("the header announces nested frames before a workspace load", {
+  file <- tempfile()
+  on.exit(unlink(file))
+  frame <- evalq(environment(), list(x = 1, x = 2), globalenv())
+  ws <- list2env(list(a = 1, z = frame))
+  for (mode in c("none", "fast", "balanced", "compact")) {
+    rws_save(file, ws, compress = mode)
+    saved <- readBin(file, "raw", file.size(file))
+    expect_identical(saved[11L] & as.raw(0x80), as.raw(0x80))
+    repeated <- rws_serialize(frame, compress = mode)
+    ordinary <- rws_serialize(list2env(list(a = 1), parent = emptyenv()), compress = mode)
+    expect_identical(repeated[11L] & as.raw(0x80), as.raw(0x80))
+    expect_identical(ordinary[11L] & as.raw(0x80), as.raw(0))
+    expect_identical(ordinary[14L] & as.raw(0x40), as.raw(0))
+
+    # Simulate a reader that doesn't know the new bit.
+    saved[11L] <- saved[11L] & as.raw(0x7f)
+    saved[12L] <- as.raw(1)
+    writeBin(saved, file)
+    into <- list2env(list(a = 0))
+    expect_error(rws_load(file, into), "format version")
+    expect_identical(as.list(into), list(a = 0))
+  }
+})
+
+test_that("a shadowed workspace binding must follow its visible binding", {
+  file <- tempfile()
+  on.exit(unlink(file))
+  e <- evalq(environment(), list(x = 1, x = 2), globalenv())
+  rws_save(file, e)
+  saved <- readBin(file, "raw", file.size(file))
+  flags <- length(file_header(saved)) + c(4L, 18L)
+  expect_identical(saved[flags], as.raw(c(0, 0x80)))
+  saved[flags] <- rev(saved[flags])
+  writeBin(saved, file)
+  into <- list2env(list(x = 3))
+  expect_error(rws_load(file, into), "invalid shadowed binding")
+  expect_identical(into$x, 3)
+
+  # A second visible binding for x must not overwrite the first.
+  e <- evalq(environment(), list(x = 1, x = 2, y = 3), globalenv())
+  rws_save(file, e)
+  saved <- readBin(file, "raw", file.size(file))
+  flags <- length(file_header(saved)) + c(18L, 31L)
+  expect_identical(saved[flags], as.raw(c(0x80, 0)))
+  saved[flags] <- rev(saved[flags])
+  writeBin(saved, file)
+  expect_error(rws_load(file, into), "invalid shadowed binding")
+  expect_identical(into$x, 1)
+})
+
+test_that("a shadowed name cannot occupy another hash chain", {
+  e <- attached_copy(list(x = 1, x = 2))
+  bytes <- rws_serialize(e)
+  expect_serialized_alike(rws_unserialize(bytes), e)
+  at <- length(file_header(bytes)) + 6L
+  expect_identical(bytes[at + 0:3], as.raw(c(1, 2, 0xff, 1)))
+  bytes[at] <- as.raw(2)
+  expect_error(rws_unserialize(bytes), "invalid shadowed binding count")
+
+  # A declared table size of 2^21 is capped on read. The count of
+  # occupied chains still has to fit the number of visible bindings.
+  large <- c(bytes[seq_len(at - 2L)], as.raw(c(0x80, 0x80, 0x80, 1)), bytes[at:length(bytes)])
+  expect_error(rws_unserialize(large), "invalid shadowed binding count")
+  large[at + 3L] <- as.raw(1)
+  out <- rws_unserialize(large)
+  expect_identical(as.list(out), as.list(e))
+  expect_lt(env.profile(out)$size, 100L)
+})
+
+# A method must leave shared environments alone. Even a method that
+# breaks that rule must not bypass checks on the caller's environment.
+test_that("a workspace locked by an unwrap method cannot gain a hidden binding", {
+  into <- new.env(parent = emptyenv())
+  unwrap <- function(x) {
+    lockEnvironment(into, bindings = FALSE)
+    x
+  }
+  rws_register_wrapper("rws_lock_target", unclass, unwrap)
+  on.exit(rws_unregister_wrapper("rws_lock_target"))
+  hidden <- structure(2, class = "rws_lock_target")
+  e <- evalq(environment(), list(x = 1, x = hidden), baseenv())
+  file <- tempfile()
+  on.exit(unlink(file), add = TRUE)
+  rws_save(file, e)
+  expect_error(rws_load(file, into), "locked environment")
+  expect_identical(as.list(into), list(x = 1))
+})
+
+test_that("an unwrap method cannot strand a new shadowed binding", {
+  into <- new.env(parent = emptyenv())
+  nested <- tempfile()
+  file <- tempfile()
+  on.exit(unlink(c(file, nested)))
+  rws_save(nested, evalq(environment(), list(x = 1, x = 2), baseenv()))
+  unwrap <- function(x) {
+    rws_load(nested, into)
+    x
+  }
+  rws_register_wrapper("rws_nested_load", unclass, unwrap)
+  on.exit(rws_unregister_wrapper("rws_nested_load"), add = TRUE)
+  value <- structure(3, class = "rws_nested_load")
+  rws_save(file, list2env(list(x = value), parent = emptyenv()))
+  expect_error(rws_load(file, into), "target already has shadowed bindings")
+  expect_identical(as.list(into), list(x = 1, x = 2))
+})
+
+test_that("a hidden binding cannot take the place of the visible one during a save", {
+  hidden <- structure(2, class = "rws_drop_visible")
+  e <- attached_copy(list(x = hidden, x = 1))
+  expect_identical(e$x, 1)
+  wrap <- function(x) {
+    rm(x, envir = e)
+    unclass(x)
+  }
+  rws_register_wrapper("rws_drop_visible", wrap, identity)
+  on.exit(rws_unregister_wrapper("rws_drop_visible"))
+  file <- tempfile()
+  on.exit(unlink(file), add = TRUE)
+  rws_write("previous", file)
+  expect_error(rws_write(e, file), "binding changed")
+  expect_identical(rws_read(file), "previous")
+})
+
+test_that("a later callback cannot release a hidden value before the writer commits", {
+  e <- attached_copy(list(x = rep(as.raw(42), 32768L), x = 1))
+  wrap <- function(x) {
+    rm(x, envir = e)
+    rm(x, envir = e)
+    gc()
+    unclass(x)
+  }
+  rws_register_wrapper("rws_drop_both", wrap, identity)
+  on.exit(rws_unregister_wrapper("rws_drop_both"))
+  trigger <- structure(1, class = "rws_drop_both")
+  out <- rws_unserialize(rws_serialize(list(e, trigger), compress = "none"))
+  expect_false(exists("x", envir = e, inherits = FALSE))
+  expect_identical(out[[1L]]$x, 1)
+  rm(x, envir = out[[1L]])
+  expect_identical(out[[1L]]$x, rep(as.raw(42), 32768L))
+})

@@ -1429,7 +1429,7 @@ static void write_block(
   uint32_t version = block_version(best.filter);
   if (version == RWS_VERSION_COLUMNS && best.data[0] >= RWS_DERIVED_FIRST)
     version = RWS_VERSION_DERIVED;
-  w->block_versions |= version;
+  w->versions |= version;
   if (w->stats != NULL) {
     account_block(w, data, &best, length + best.size);
     if (have_alternative && alternative.exponent != 0)
@@ -1602,8 +1602,8 @@ void rws_writer_commit_file(rws_writer* w)
 {
   rws_writer_flush(w, 1);
 
-  if (w->block_versions) {
-    uint32_t version = RWS_FORMAT_VERSION | w->block_versions;
+  if (w->versions) {
+    uint32_t version = RWS_FORMAT_VERSION | w->versions;
     if (fseek(w->file, RWS_MAGIC_SIZE + 1, SEEK_SET) != 0 ||
         fwrite(&version, 1, sizeof(version), w->file) != sizeof(version))
       Rf_error("rws: cannot write to '%s': %s", w->temp_path, strerror(errno));
@@ -1611,7 +1611,7 @@ void rws_writer_commit_file(rws_writer* w)
 
   /* Mark features only when used, so an older reader stops at the header
      before restoring any bindings if it cannot read the file. */
-  if (w->flags & (RWS_HEADER_DICTIONARIES | RWS_HEADER_CUSTOM | RWS_HEADER_PAYLOADS)) {
+  if (w->flags & (RWS_HEADER_DICTIONARIES | RWS_HEADER_CUSTOM | RWS_HEADER_PAYLOADS | RWS_HEADER_SHADOWED)) {
     if (fseek(w->file, RWS_HEADER_SIZE - 1, SEEK_SET) != 0 || fputc(w->flags, w->file) == EOF)
       Rf_error("rws: cannot write to '%s': %s", w->temp_path, strerror(errno));
   }
@@ -1641,8 +1641,8 @@ SEXP rws_writer_commit_memory(rws_writer* w)
     size = w->output_size;
   }
 
-  if (w->block_versions) {
-    uint32_t version = RWS_FORMAT_VERSION | w->block_versions;
+  if (w->versions) {
+    uint32_t version = RWS_FORMAT_VERSION | w->versions;
     memcpy(data + RWS_MAGIC_SIZE + 1, &version, sizeof(version));
   }
   data[RWS_HEADER_SIZE - 1] = w->flags;

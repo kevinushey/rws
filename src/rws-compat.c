@@ -457,6 +457,8 @@ static void choose_internals(lookup* l)
   need(l, &rws_r.setlevels, "SETLEVELS");
   need(l, &rws_r.set_object, "SET_OBJECT");
   need(l, &rws_r.hashtab, "HASHTAB");
+  need(l, &rws_r.frame, "FRAME");
+  need(l, &rws_r.new_environment, "Rf_NewEnvironment");
   need(l, &rws_r.prcode, "PRCODE");
   need(l, &rws_r.prenv, "PRENV");
   need(l, &rws_r.prvalue, "PRVALUE");
