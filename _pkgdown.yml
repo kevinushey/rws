@@ -10,3 +10,15 @@ template:
 home:
   sidebar:
     structure: [toc, links, license, citation, authors, dev]
+
+articles:
+- title: Saving and restoring R objects
+  contents:
+  - compression
+  - object-size
+  - packages
+- title: For developers
+  contents:
+  - embedding
+  - implementation
+  - development
