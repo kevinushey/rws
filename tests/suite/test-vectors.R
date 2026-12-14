@@ -392,6 +392,20 @@ test_that("what is known about a sorted vector is kept", {
   }
 })
 
+test_that("nested wrappers keep their own metadata and share the inner wrapper", {
+  inner <- .Internal(wrap_meta(c(1, 2, 3), 1L, 1L))
+  x <- list(
+    sorted = .Internal(wrap_meta(inner, 1L, 0L)),
+    no_na = .Internal(wrap_meta(inner, NA_integer_, 1L)),
+    inner = inner
+  )
+
+  out <- roundtrip(x)
+  expect_true(same_object(altrep_data1(out$sorted), out$inner))
+  expect_true(same_object(altrep_data1(out$no_na), out$inner))
+  expect_serialized_alike(out, x)
+})
+
 test_that("repeated strings are written once", {
   x <- rep(c("alpha", "beta", "gamma"), 1e4)
   expect_roundtrip(x)
