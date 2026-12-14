@@ -56,7 +56,12 @@
  * A compressed block includes its stored size, smaller than the input
  * to the codec. The data of RWS_CODEC_ZSTD is one
  * Zstandard frame or several, one after another, which together decode to
- * what the codec was given. A block decodes to at most
+ * what the codec was given. RWS_CODEC_PREFIX stores a four-byte
+ * little-endian prefix length and a frame using that many bytes from
+ * the end of the preceding unfiltered blocks. These blocks each have
+ * at least RWS_FILTER_MIN_SIZE decoded bytes. The prefix length counts
+ * towards the stored size when comparing encodings.
+ * A block decodes to at most
  * RWS_BLOCK_SIZE bytes. The payload of a vector starts a block of its own
  * unless it is small, so a reader can decode most of it straight into the
  * vector.
@@ -154,6 +159,8 @@
 
 #define RWS_CODEC_STORED 0
 #define RWS_CODEC_ZSTD 1
+#define RWS_CODEC_PREFIX 3
+#define RWS_VERSION_PREFIX (1u << 17)
 #define RWS_CODEC_MASK 0x0f
 
 #define RWS_FILTER_NONE 0
@@ -693,6 +700,14 @@ typedef struct rws_borrowed {
   size_t n;
 } rws_borrowed;
 
+/* The most recent 2 MiB of consecutive unfiltered blocks, owned
+   independently of the buffers used for direct reads and reassembly. */
+#define RWS_PREFIX_SIZE (8 * RWS_BLOCK_SIZE)
+typedef struct rws_prefix {
+  uint8_t* bytes;
+  size_t size;
+} rws_prefix;
+
 typedef struct rws_writer {
   rws_compression compression;
   rws_diagnostics* stats;
@@ -738,6 +753,8 @@ typedef struct rws_writer {
   bool has_payload; /* the current buffer also holds atomic vector data */
   rws_payloads payloads;
   uint8_t* split;   /* whole block and possible subdivisions, allocated on demand */
+  bool try_prefix;
+  rws_prefix prefix;
   rws_zstd_encoder* encoder;
   uint32_t* codes;  /* for rws_pack() */
   int64_t* wholes;  /* for rws_pack_plan() */
@@ -926,6 +943,7 @@ typedef struct rws_reader {
   const uint8_t* raw_end;
   uint8_t* decoded;
   uint8_t* work;    /* a decompressed block with its filter still to undo */
+  rws_prefix prefix;
   rws_zstd_decoder* decoder;
   uint32_t* codes;  /* for rws_unpack() */
 

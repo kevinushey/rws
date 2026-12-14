@@ -210,3 +210,41 @@ bool rws_zstd_decompress(rws_zstd_decoder* decoder, const void* source, size_t s
   /* an error is a size that no output has */
   return ZSTD_decompressDCtx((ZSTD_DCtx*) decoder, dest, n, source, source_size) == n;
 }
+
+/* The public dictionary API also works with older external Zstandard
+   libraries. Avoid the four bytes which identify a trained dictionary.
+   Both ends must interpret the preceding block as raw content. */
+static bool raw_prefix(const void* bytes, size_t n)
+{
+  return n >= 4 && memcmp(bytes, "\x37\xa4\x30\xec", 4) != 0;
+}
+
+size_t rws_zstd_prefix(
+  rws_zstd_encoder* encoder,
+  const void* source,
+  size_t n,
+  const void* prefix,
+  size_t length,
+  void* dest,
+  size_t capacity
+)
+{
+  if (!raw_prefix(prefix, length))
+    return 0;
+  size_t size = ZSTD_compress_usingDict((ZSTD_CCtx*) encoder, dest, capacity, source, n, prefix, length, 6);
+  return ZSTD_isError(size) ? 0 : size;
+}
+
+bool rws_zstd_unprefix(
+  rws_zstd_decoder* decoder,
+  const void* source,
+  size_t size,
+  const void* prefix,
+  size_t length,
+  void* dest,
+  size_t n
+)
+{
+  return raw_prefix(prefix, length) &&
+         ZSTD_decompress_usingDict((ZSTD_DCtx*) decoder, dest, n, source, size, prefix, length) == n;
+}

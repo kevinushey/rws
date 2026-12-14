@@ -192,6 +192,7 @@ test_that("compact enables each size optimization by default", {
       RWS_GROUP = list(group, runif(3000L)[group]),
       RWS_TEXT_ZSTD = paste(sample(c(letters, state.name), 40000, TRUE), collapse = " "),
       RWS_LARGE_DICTIONARIES = sample(rep(sprintf("id-%05d", 1:5500), 11)),
+      RWS_TEXT_PREFIX = strrep(paste(sample(letters, 2^18, TRUE), collapse = ""), 2),
       RWS_DEDUP_PAYLOADS = list(noise, noise[])
     )
     expect_setequal(names(cases), compression_switches)

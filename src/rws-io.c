@@ -166,6 +166,22 @@ static void free_payloads(rws_payloads* cache)
     free(cache->slots[i].data);
 }
 
+static void keep_prefix(rws_prefix* prefix, const uint8_t* data, size_t n)
+{
+  if (prefix->bytes == NULL) {
+    prefix->bytes = malloc(RWS_PREFIX_SIZE);
+    if (prefix->bytes == NULL)
+      Rf_error("rws: cannot allocate text prefix");
+  }
+  if (prefix->size > RWS_PREFIX_SIZE - n) {
+    size_t keep = RWS_PREFIX_SIZE - n;
+    memmove(prefix->bytes, prefix->bytes + prefix->size - keep, keep);
+    prefix->size = keep;
+  }
+  memcpy(prefix->bytes + prefix->size, data, n);
+  prefix->size += n;
+}
+
 /* ---- writer ---- */
 
 /* Room for what create_temporary_file() puts after a prefix. */
@@ -1245,6 +1261,12 @@ static void write_block(
     R_CheckUserInterrupt();
   }
 
+  /* Only a complete run of text or mixed blocks is eligible. In
+     particular, don't save or try a prefix for a direct raw payload. */
+  bool text = w->try_prefix && width == 1 && !stable && n >= RWS_FILTER_MIN_SIZE;
+  if (!text)
+    w->prefix.size = 0;
+
   rws_packing packing;
   uint8_t header[BLOCK_HEADER_MAX];
   if (is_constant(data, n, width) && rws_pack_plan(data, width, width, &packing, w->wholes) && packing.bits == 0) {
@@ -1292,6 +1314,30 @@ static void write_block(
 
   bool use_plain = plain.size != 0 && recent && trial->plain && plain_like_trial(w, trial, data, &plain);
   encoding best = use_plain ? plain : encode_block(w, data, n, width, trial, follow, plan, &plain);
+
+  if (text) {
+    if (w->prefix.size) {
+      /* A width-one block has no packed candidate in the first buffer. */
+      uint32_t length = (uint32_t) w->prefix.size;
+      size_t size = rws_zstd_prefix(
+        w->encoder,
+        data,
+        n,
+        w->prefix.bytes,
+        length,
+        buffer + sizeof(length),
+        n - sizeof(length)
+      );
+      if (size) {
+        /* A reader can have extra bytes from a direct raw block, which
+           looks the same as text on disk. Name the exact suffix used. */
+        memcpy(buffer, &length, sizeof(length));
+        encoding candidate = { buffer, sizeof(length) + size, RWS_CODEC_PREFIX, RWS_FILTER_NONE };
+        consider(&best, &candidate, n, NULL);
+      }
+    }
+    keep_prefix(&w->prefix, data, n);
+  }
 
   /* The unshuffled frame is independent of whether the block packed.
      Use a buffer that the winner no longer needs. */
@@ -1473,6 +1519,8 @@ static void write_block(
   uint32_t version = block_version(best.filter);
   if (version == RWS_VERSION_COLUMNS && best.data[0] >= RWS_DERIVED_FIRST)
     version = RWS_VERSION_DERIVED;
+  if (best.codec == RWS_CODEC_PREFIX)
+    version = RWS_VERSION_PREFIX;
   w->versions |= version;
   if (w->stats != NULL) {
     account_block(w, data, &best, length + best.size);
@@ -1554,6 +1602,7 @@ void rws_writer_start_blocks(rws_writer* w)
   w->try_chunks = try_method(w, "RWS_LARGE_DICTIONARIES");
   w->try_patches = try_method(w, "RWS_PATCHES");
   w->text_zstd = try_method(w, "RWS_TEXT_ZSTD");
+  w->try_prefix = try_method(w, "RWS_TEXT_PREFIX");
   w->payloads.enabled = try_method(w, "RWS_DEDUP_PAYLOADS");
   /* see write_block() for what goes where */
   w->work = malloc(RWS_BLOCK_SIZE + 3 * BLOCK_HEADER_MAX + 2 * rws_zstd_bound(RWS_BLOCK_SIZE));
@@ -1744,6 +1793,7 @@ void rws_writer_close(rws_writer* w)
   free(w->temp_path);
   free_payloads(&w->payloads);
   free(w->split);
+  free(w->prefix.bytes);
   free(w->work);
   free(w->codes);
   free(w->wholes);
@@ -1808,6 +1858,7 @@ void rws_reader_close(rws_reader* r)
   free(r->buffer);
   free(r->scratch);
   free(r->decoded);
+  free(r->prefix.bytes);
   free_payloads(&r->payloads);
   free(r->work);
   free(r->codes);
@@ -1997,6 +2048,10 @@ static void read_block_header(rws_reader* r, block* b)
   b->codec = method & RWS_CODEC_MASK;
   b->filter = method >> 4;
 
+  if (b->codec == RWS_CODEC_PREFIX &&
+      (!(r->block_versions & RWS_VERSION_PREFIX) || b->filter != RWS_FILTER_NONE || !r->prefix.size))
+    rws_corrupt("invalid text prefix");
+
   uint32_t version = block_version(b->filter);
   if (version == RWS_VERSION_COLUMNS)
     version |= RWS_VERSION_DERIVED;
@@ -2027,6 +2082,7 @@ static void read_block_header(rws_reader* r, block* b)
     if (b->filter == RWS_FILTER_SHUFFLE4 || b->filter == RWS_FILTER_SHUFFLE8)
       rws_corrupt("invalid block");
     break;
+  case RWS_CODEC_PREFIX:
   case RWS_CODEC_ZSTD: {
     uint64_t stored_size = raw_varint(r);
     if (stored_size == 0 || stored_size >= b->filtered_size)
@@ -2054,10 +2110,37 @@ static void read_block_data(rws_reader* r, const block* b, uint8_t* dest)
     /* a stored size is smaller than RWS_BLOCK_SIZE, so the buffer can hold it */
     if (!raw_fill(r, b->stored_size))
       rws_corrupt("unexpected end of input");
-    if (!rws_zstd_decompress(r->decoder, r->raw_cur, b->stored_size, target, b->filtered_size))
+    bool ok;
+    if (b->codec == RWS_CODEC_PREFIX) {
+      uint32_t length;
+      if (b->stored_size <= sizeof(length))
+        rws_corrupt("invalid text prefix");
+      memcpy(&length, r->raw_cur, sizeof(length));
+      if (length < RWS_FILTER_MIN_SIZE || length > r->prefix.size)
+        rws_corrupt("invalid text prefix");
+      ok = rws_zstd_unprefix(
+        r->decoder,
+        r->raw_cur + sizeof(length),
+        b->stored_size - sizeof(length),
+        r->prefix.bytes + (r->prefix.size - length),
+        length,
+        target,
+        b->size
+      );
+    } else {
+      ok = rws_zstd_decompress(r->decoder, r->raw_cur, b->stored_size, target, b->filtered_size);
+    }
+    if (!ok)
       rws_corrupt("invalid compressed block");
 
     r->raw_cur += b->stored_size;
+  }
+
+  if (r->block_versions & RWS_VERSION_PREFIX) {
+    if (b->filter == RWS_FILTER_NONE && b->size >= RWS_FILTER_MIN_SIZE)
+      keep_prefix(&r->prefix, dest, b->size);
+    else
+      r->prefix.size = 0;
   }
 
   switch (b->filter) {

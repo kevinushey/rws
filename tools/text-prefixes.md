@@ -1,0 +1,42 @@
+# A bounded dictionary for text and code
+
+Compact mode compares an independent block with a level 6 Zstandard
+frame using a suffix of the preceding text or mixed blocks. It keeps
+the smaller complete block, including the four bytes naming the prefix
+length. This trial skips direct atomic data. A block shorter than 4 KiB
+or a direct atomic payload ends the writer's run. Set `RWS_TEXT_PREFIX=0`
+to exclude the method or `RWS_TEXT_PREFIX=1` to try it in balanced mode.
+
+Version bit 17 announces that at least one block needs a prefix.
+Older readers reject those files at the header. The reader retains up
+to 2 MiB of consecutive unfiltered blocks of at least 4 KiB, including
+any raw payloads it cannot distinguish from text. A block with codec 3
+chooses the exact suffix it needs. The prefix must already be available.
+The reader copies bytes before its caller can reuse or modify them.
+
+## Choosing the window
+
+Measurements for [#202](https://github.com/kevinushey/rws/issues/202)
+used R 4.6.1 on Apple silicon and bundled Zstandard 1.6.0. The prototype
+included independent level 6 trials on mixed buffers in every arm.
+These sizes precede the four-byte length in each winning frame.
+The table gives **file bytes / median write ms / median read ms** over
+five writes and reads on a warm file cache.
+
+| Workload | Independent | 256 KiB | 2 MiB |
+| --- | ---: | ---: | ---: |
+| Ordered identifiers | 518,770 / 106 / 129 | 263,600 / 164 / 137 | 218,526 / 287 / 143 |
+| Shuffled identifiers | 3,565,534 / 135 / 145 | 3,565,534 / 251 / 143 | 3,565,534 / 383 / 123 |
+| R NEWS lines | 590,000 / 19 / 3.8 | 555,940 / 34 / 4.2 | 547,505 / 39 / 4.2 |
+| Deparsed functions | 1,006,350 / 35 / 8.7 | 940,339 / 63 / 9.6 | 921,330 / 82 / 9.5 |
+| tools namespace | 1,913,571 / 222 / 38 | 1,806,006 / 307 / 37 | 1,724,550 / 389 / 40 |
+| 50,000 records | 1,693,193 / 73 / 16 | 1,651,437 / 122 / 16 | 1,628,831 / 157 / 17 |
+| Timestamp strings | 1,926,521 / 92 / 41 | 1,926,516 / 157 / 44 | 1,926,521 / 240 / 43 |
+| Uniform doubles | 4,137,555 / 27 / 2.2 | 4,137,555 / 27 / 2.2 | 4,137,555 / 27 / 2.1 |
+
+The larger window costs an extra 1.75 MiB for each active reader or
+writer using the history. For the tools namespace the median peak
+resident size of three fresh R processes was 175, 176 and 181 MiB for
+in-memory serialization and 99, 98 and 100 MiB for file reads. These
+figures include the R session and objects. The main trade-off is write
+time, especially for shuffled identifiers where every trial lost.
