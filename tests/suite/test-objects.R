@@ -322,7 +322,7 @@ test_that("weak references round-trip", {
 
 test_that("compact sequences stay compact", {
   x <- 1:1e6
-  bytes <- rws_serialize(x)
+  bytes <- rws_serialize(x, compress = FALSE)
   expect_lt(length(bytes), 1000)
 
   out <- rws_unserialize(bytes)

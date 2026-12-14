@@ -97,7 +97,7 @@ test_that("an unwrapped classed pairlist tail keeps its attributes without an ex
   on.exit(rws_unregister_wrapper("rws_other"))
 
   plain <- function() structure(pairlist(42), class = "rws_plain", label = "tail")
-  bytes <- rws_serialize(cons(NULL, plain()))
+  bytes <- rws_serialize(cons(NULL, plain()), compress = FALSE)
   expect_identical(cdr(rws_unserialize(bytes)), plain())
   if (getRversion() >= "4.0.0") {
     # The first run has three header bytes, the cell flags and a NULL.

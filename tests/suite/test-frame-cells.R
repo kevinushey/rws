@@ -49,7 +49,7 @@ test_that("an unnamed cell survives removal of the visible binding", {
 
 test_that("frame cells require the format extension and a plain environment", {
   e <- evalq(environment(), pairlist(x = 1, x = 2), globalenv())
-  bytes <- rws_serialize(e)
+  bytes <- rws_serialize(e, compress = FALSE)
   at <- length(file_header(bytes)) + 4L
   expect_identical(bytes[at + 0:2], as.raw(c(4, 2, 0)))
 
@@ -73,7 +73,7 @@ test_that("frame cells require the format extension and a plain environment", {
 test_that("a plain frame can hide a locked active binding", {
   fun <- global_fn(function() stop("active binding called"))
   e <- evalq(environment(), pairlist(x = NULL, x = fun), globalenv())
-  bytes <- rws_serialize(e)
+  bytes <- rws_serialize(e, compress = FALSE)
   # First cell holds a tag x and NULL. The second starts with its flags.
   at <- length(file_header(bytes)) + 11L
   expect_identical(bytes[at], as.raw(0))

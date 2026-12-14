@@ -420,7 +420,7 @@ test_that("packed codes are read from the bits that they were written to", {
 
   # a block with the tag of a vector and its length, and a block of its
   # elements: the decoded size, the method, the bits, and the base
-  plain <- rws_serialize(1L)
+  plain <- rws_serialize(1L, compress = FALSE)
   header <- file_header(rws_serialize(1L, compress = TRUE))
   items <- c(as.raw(c(0x02, 0x00)), plain[[length(file_header(plain)) + 1L]], as.raw(0x08))
 
@@ -431,7 +431,7 @@ test_that("packed codes are read from the bits that they were written to", {
   expect_identical(rws_unserialize(c(header, items, as.raw(c(0x20, 0x30, 0x43, 0x14)), codes, end)), c(10:16, NA))
 
   # doubles also say what power of ten they are divided by
-  plain <- rws_serialize(0.5)
+  plain <- rws_serialize(0.5, compress = FALSE)
   items <- c(as.raw(c(0x02, 0x00)), plain[[length(file_header(plain)) + 1L]], as.raw(0x08))
 
   expect_identical(rws_unserialize(c(header, items, as.raw(c(0x40, 0x40, 0x03, 0x00, 0x00)), codes, end)), as.numeric(0:7))
@@ -1023,7 +1023,7 @@ test_that("planes are compressed where one of those around them has come to comp
 
 test_that("data that does not compress is stored as it is", {
   x <- random_raw(1e6)
-  plain <- rws_serialize(x)
+  plain <- rws_serialize(x, compress = FALSE)
   compressed <- rws_serialize(x, compress = TRUE)
 
   # a few bytes for each block that holds it
@@ -1163,7 +1163,7 @@ test_that("a compressed workspace round-trips through a file", {
   plain <- tempfile(fileext = ".rws")
   compressed <- tempfile(fileext = ".rws")
   on.exit(unlink(c(plain, compressed)))
-  rws_save(plain, workspace)
+  rws_save(plain, workspace, compress = FALSE)
   expect_invisible(rws_save(compressed, workspace, compress = TRUE))
   expect_lt(file.size(compressed), 0.8 * file.size(plain))
 
@@ -1404,7 +1404,7 @@ test_that("a compressed block has to decode to the size it claims", {
 })
 
 test_that("doubles packed as decimals are read where division is exact, and refused elsewhere", {
-  plain <- rws_serialize(0.5)
+  plain <- rws_serialize(0.5, compress = FALSE)
   tag <- plain[[length(file_header(plain)) + 1L]]
   header <- file_header(rws_serialize(0.5, compress = TRUE))
 
@@ -1571,7 +1571,7 @@ test_that("the dictionary is bounded and falls back without changing the stream'
 })
 
 test_that("a string dictionary needs its flag, a valid size and indices in range", {
-  plain <- rws_serialize(1)
+  plain <- rws_serialize(1, compress = FALSE)
   plain[[14]] <- as.raw(bitwOr(as.integer(plain[[14]]), 4L))
   expect_error(rws_unserialize(plain), "dictionaries require compression")
 
