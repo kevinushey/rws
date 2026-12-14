@@ -1,0 +1,736 @@
+---
+title: "rws benchmark"
+output:
+  html_document:
+    toc: true
+    toc_depth: 2
+    code_folding: hide
+params:
+  scale: 1
+  min_runs: 3
+  max_runs: 10
+  budget: 3
+  csv: ""
+---
+
+<!--
+Compare all four rws compression modes with R's own serialization and
+with qs2. Measure save time, load time and size for several kinds of data.
+
+  R CMD INSTALL .
+  Rscript -e 'rmarkdown::render("tools/benchmark.Rmd")'
+
+The report goes to tools/benchmark.html; pass output_file or output_dir to
+render() to put it elsewhere. The rws that is measured is the installed one,
+so install the working tree first. Render in the global environment, as
+Rscript and the Knit button do (see the chunk "environment").
+
+The parameters, given as render(params = list(...)):
+
+  scale     multiplies the size of every dataset but the flights and the
+            plots of them; 0.01 gives a quick look at the report
+  min_runs  the fewest runs of each save and load
+  max_runs  the most runs of each save and load
+  budget    seconds after which no more runs are made, once there are
+            min_runs
+  csv       a file to write a row of results for each dataset and method to,
+            taken from the tools directory when relative
+
+Needs bench, ggplot2, ggrepel, nycflights13 and qs2. Diagnostics are in
+tools/diagnostics.R.
+-->
+
+```{r setup, include = FALSE}
+# Progress messages go to the console, not into the report. FALSE would drop
+# them.
+knitr::opts_chunk$set(message = NA, fig.width = 10)
+```
+
+```{r packages}
+library(rws)
+library(ggplot2)
+
+for (package in c("bench", "ggrepel", "nycflights13", "parallel", "qs2")) {
+  if (!requireNamespace(package, quietly = TRUE))
+    stop("the ", package, " package is needed to run the benchmark")
+}
+
+has_zstd <- !inherits(
+  try(saveRDS(1, tempfile(), compress = "zstd"), silent = TRUE),
+  "try-error"
+)
+
+threads <- min(8L, parallel::detectCores())
+set.seed(1)
+
+versions <- sprintf(
+  "%s, %s, rws %s, qs2 %s",
+  R.version.string,
+  R.version$platform,
+  packageVersion("rws"),
+  packageVersion("qs2")
+)
+```
+
+```{r environment}
+# The lm fits and the ggplot2 plots keep the environment they were made in.
+# rws saves the global environment as a reference to it, but any other one in
+# full, so made in another one they would carry every dataset with them.
+if (!identical(environment(), globalenv()))
+  stop("render the benchmark in the global environment")
+```
+
+`r versions`, `r format(Sys.time(), "%Y-%m-%d %H:%M")`.
+
+Less is better throughout. Each save and each load runs at least
+`r params$min_runs` and at most `r params$max_runs` times, and no more
+once `r params$budget` seconds have gone on it. The tables and charts
+show the median of these runs, unless they say otherwise.
+`r if (params$scale != 1) sprintf("The datasets other than the flights and the plots of them are %s times their full size.", params$scale)`
+
+## Methods
+
+Each method saves to a file, or to a raw vector where its name says
+memory, and loads what it saved.
+
+```{r timing}
+time_once <- function(f) {
+  gc(FALSE)
+  start <- bench::hires_time()
+  f()
+  bench::hires_time() - start
+}
+
+# The seconds of every run. A fixed count would not do: an uncompressed save
+# of 100 MB takes tens of milliseconds, where many runs are affordable, and a
+# gzip one takes many seconds, where a few runs are enough and all that is
+# affordable.
+time_runs <- function(f) {
+  times <- numeric()
+
+  while (length(times) < params$max_runs &&
+         (length(times) < params$min_runs || sum(times) < params$budget))
+    times <- c(times, time_once(f))
+
+  times
+}
+```
+
+```{r methods}
+# A method's save(x, file) returns what its load() takes and its size()
+# measures: the file, or a raw vector for a method that works in memory.
+# qd_save() only takes data, so data_only keeps it away from the datasets
+# that hold environments and language objects. The label names the method in
+# the size charts, and the mode is that of rws, NA for any other method.
+
+file_method <- function(name, label, save, load, data_only = FALSE,
+                        mode = NA_character_) {
+  list(
+    name = name,
+    label = label,
+    interface = "file",
+    mode = mode,
+    save = function(x, file) {
+      save(x, file)
+      file
+    },
+    load = load,
+    size = file.size,
+    data_only = data_only
+  )
+}
+
+memory_method <- function(name, save, load, mode = NA_character_) {
+  list(
+    name = name,
+    label = name,
+    interface = "memory",
+    mode = mode,
+    save = function(x, file) save(x),
+    load = load,
+    size = length,
+    data_only = FALSE
+  )
+}
+
+rws_modes <- c("none", "fast", "balanced", "compact")
+
+rws_files <- lapply(rws_modes, function(mode) {
+  file_method(
+    paste0("rws_write, ", mode),
+    paste("rws", mode),
+    function(x, file) rws_write(x, file, compress = mode),
+    rws_read,
+    mode = mode
+  )
+})
+
+rws_memory <- lapply(rws_modes, function(mode) {
+  memory_method(
+    paste0("rws_serialize, ", mode, " (memory)"),
+    function(x) rws_serialize(x, compress = mode),
+    rws_unserialize,
+    mode = mode
+  )
+})
+
+rds_methods <- list(
+  file_method(
+    "saveRDS, uncompressed",
+    "RDS",
+    function(x, file) saveRDS(x, file, compress = FALSE),
+    readRDS
+  ),
+  file_method(
+    "saveRDS, gzip (default)",
+    "RDS gzip",
+    function(x, file) saveRDS(x, file),
+    readRDS
+  ),
+  if (has_zstd) file_method(
+    "saveRDS, zstd",
+    "RDS zstd",
+    function(x, file) saveRDS(x, file, compress = "zstd"),
+    readRDS
+  )
+)
+
+qs_methods <- list(
+  file_method(
+    "qs_save, level 1",
+    "qs 1",
+    function(x, file) qs2::qs_save(x, file, compress_level = 1L, nthreads = 1L),
+    function(file) qs2::qs_read(file, nthreads = 1L)
+  ),
+  file_method(
+    "qs_save (default, level 3)",
+    "qs 3",
+    function(x, file) qs2::qs_save(x, file, nthreads = 1L),
+    function(file) qs2::qs_read(file, nthreads = 1L)
+  ),
+  file_method(
+    sprintf("qs_save, %d threads", threads),
+    sprintf("qs 3, %d threads", threads),
+    function(x, file) qs2::qs_save(x, file, nthreads = threads),
+    function(file) qs2::qs_read(file, nthreads = threads)
+  ),
+  file_method(
+    "qd_save (default, level 3)",
+    "qd 3",
+    function(x, file) qs2::qd_save(x, file, nthreads = 1L),
+    function(file) qs2::qd_read(file, nthreads = 1L),
+    data_only = TRUE
+  ),
+  file_method(
+    sprintf("qd_save, %d threads", threads),
+    sprintf("qd 3, %d threads", threads),
+    function(x, file) qs2::qd_save(x, file, nthreads = threads),
+    function(file) qs2::qd_read(file, nthreads = threads),
+    data_only = TRUE
+  )
+)
+
+base_memory <- memory_method(
+  "serialize, xdr = FALSE (memory)",
+  function(x) serialize(x, NULL, xdr = FALSE),
+  unserialize
+)
+
+methods <- c(rds_methods, rws_files, qs_methods, list(base_memory), rws_memory)
+methods <- Filter(Negate(is.null), methods)
+
+# The baseline of the overview.
+default_method <- "saveRDS, gzip (default)"
+```
+
+## Datasets
+
+Every method saves each dataset, except `qd_save()`, which takes only
+data and so skips the lm fits, the shared columns and the plots.
+
+```{r data}
+scaled <- function(count) max(1, round(count * params$scale))
+
+# Counts as the names of the datasets have always given them: 2000 and 5e6.
+# format() writes no integer in scientific notation, so a count is made double.
+count_label <- function(count) {
+  if (count < 1e4)
+    format(count)
+  else
+    sub("e\\+?0*", "e", format(as.double(count), scientific = TRUE))
+}
+
+n <- scaled(5e6)
+
+mixed <- data.frame(
+  id = seq_len(n),
+  group = factor(sample(month.abb, n, TRUE), levels = month.abb),
+  flag = sample(c(TRUE, FALSE), n, TRUE),
+  value = runif(n),
+  price = round(runif(n, 0, 1000), 2),
+  label = sample(sprintf("customer-%06d", seq_len(scaled(1e5))), n, TRUE),
+  stringsAsFactors = FALSE
+)
+
+# Each of these has one column of its own and shares the other six with
+# the rest, as copies of a data frame do in a session.
+base <- mixed[seq_len(scaled(1e6)), ]
+derived <- lapply(seq_len(10), function(i) {
+  out <- base
+  out[[paste0("extra", i)]] <- runif(nrow(base))
+  out
+})
+
+records <- lapply(seq_len(scaled(2e5)), function(i) {
+  list(id = i, name = paste0("record-", i), x = runif(8))
+})
+
+fits <- lapply(seq_len(scaled(2000)), function(i) {
+  lm(mpg ~ wt + hp, data = mtcars[sample(32, 32, TRUE), ])
+})
+
+flights <- nycflights13::flights
+
+# Four of the plots hold the flights, as plots of one data frame do in a
+# session. They are made here and not in a function, so that the environment
+# each of them keeps is the global one, which is saved as a reference to it,
+# and not a frame whose variables would be saved with the plot.
+daily <- aggregate(
+  dep_delay ~ month + day + origin,
+  data = flights,
+  FUN = mean
+)
+daily$date <- as.Date(sprintf("2013-%02d-%02d", daily$month, daily$day))
+
+plots <- list(
+  delays = ggplot(flights, aes(dep_delay, arr_delay)) +
+    geom_point(alpha = 0.1) +
+    geom_smooth(method = "lm"),
+  air_time = ggplot(flights, aes(air_time, fill = origin)) +
+    geom_histogram(binwidth = 10) +
+    facet_wrap(~ origin),
+  carriers = ggplot(flights, aes(carrier, distance)) +
+    geom_boxplot() +
+    coord_flip() +
+    theme_minimal(),
+  departures = ggplot(flights, aes(factor(hour), fill = origin)) +
+    geom_bar(position = "dodge") +
+    labs(x = "Hour of departure", y = "Flights"),
+  daily = ggplot(daily, aes(date, dep_delay, colour = origin)) +
+    geom_line() +
+    scale_x_date(date_breaks = "1 month", date_labels = "%b")
+)
+
+# A dataset's compared(), if it has one, gives what run_method() compares of
+# the value and of what a method gave back for it, in place of the two. The
+# key names the dataset in the tabs and the overview.
+datasets <- list(
+  list(
+    name = sprintf("data frame, %s rows x 6 mixed columns", count_label(n)),
+    key = "mixed data frame",
+    value = mixed,
+    data_only = TRUE
+  ),
+  list(
+    name = sprintf("runif(%s)", count_label(scaled(1e7))),
+    key = "runif",
+    value = runif(scaled(1e7)),
+    data_only = TRUE
+  ),
+  list(
+    name = sprintf(
+      "%s strings, %s distinct",
+      count_label(n),
+      count_label(scaled(5e5))
+    ),
+    key = "strings",
+    value = sample(sprintf("customer-%06d", seq_len(scaled(5e5))), n, TRUE),
+    data_only = TRUE
+  ),
+  list(
+    name = sprintf("%s small lists", count_label(length(records))),
+    key = "small lists",
+    value = records,
+    data_only = TRUE
+  ),
+  list(
+    name = sprintf("%s lm fits", count_label(length(fits))),
+    key = "lm fits",
+    value = fits,
+    data_only = FALSE
+  ),
+  list(
+    name = sprintf(
+      "10 data frames sharing 6 columns of %s rows",
+      count_label(nrow(base))
+    ),
+    key = "shared columns",
+    value = derived,
+    data_only = FALSE
+  ),
+  list(
+    name = "nycflights13 flights, 336776 rows x 19 columns",
+    key = "flights",
+    value = flights,
+    data_only = TRUE
+  ),
+  # all.equal() takes any two plots as equal, since it does not look into an
+  # S7 object, so the plots are compared by their attributes, which hold
+  # their properties.
+  list(
+    name = "5 ggplot2 plots, 4 of them of the flights",
+    key = "ggplot2 plots",
+    value = plots,
+    data_only = FALSE,
+    compared = function(plots) lapply(plots, attributes)
+  )
+)
+```
+
+```{r run}
+# A row for each run of the method on the dataset.
+run_method <- function(method, dataset, file) {
+  x <- dataset$value
+  message(dataset$name, ": ", method$name)
+
+  compared <- if (is.null(dataset$compared)) identity else dataset$compared
+  handle <- method$save(x, file)
+  if (!isTRUE(all.equal(compared(x), compared(method$load(handle)))))
+    stop(method$name, " did not give back '", dataset$name, "'")
+
+  save <- time_runs(function() method$save(x, file))
+  load <- time_runs(function() method$load(handle))
+
+  data.frame(
+    data = dataset$name,
+    key = dataset$key,
+    method = method$name,
+    label = method$label,
+    family = if (is.na(method$mode)) "other" else "rws",
+    interface = method$interface,
+    mode = method$mode,
+    bytes = method$size(handle),
+    operation = rep(c("Save", "Load"), c(length(save), length(load))),
+    ms = 1000 * c(save, load),
+    stringsAsFactors = FALSE
+  )
+}
+
+file <- tempfile("rws-benchmark-")
+
+timings <- do.call(rbind, lapply(datasets, function(dataset) {
+  applicable <- Filter(
+    function(method) dataset$data_only || !method$data_only,
+    methods
+  )
+  do.call(rbind, lapply(applicable, run_method, dataset, file))
+}))
+
+unlink(file)
+
+# Factors keep the datasets and methods in the order they are defined in.
+timings$data <- factor(timings$data, vapply(datasets, `[[`, "", "name"))
+timings$key <- factor(timings$key, vapply(datasets, `[[`, "", "key"))
+timings$method <- factor(timings$method, vapply(methods, `[[`, "", "name"))
+timings$family <- factor(timings$family, c("rws", "other"))
+timings$operation <- factor(timings$operation, c("Save", "Load"))
+```
+
+```{r summary}
+# One row for the runs of one method on one dataset.
+summarise_runs <- function(rows) {
+  save <- rows$ms[rows$operation == "Save"]
+  load <- rows$ms[rows$operation == "Load"]
+
+  cbind(
+    rows[1L, c("data", "key", "method", "label", "family", "interface", "mode")],
+    bytes = rows$bytes[[1L]],
+    size_mb = rows$bytes[[1L]] / 2^20,
+    save_median_ms = median(save),
+    save_min_ms = min(save),
+    save_runs = length(save),
+    load_median_ms = median(load),
+    load_min_ms = min(load),
+    load_runs = length(load)
+  )
+}
+
+results <- do.call(
+  rbind,
+  lapply(
+    split(timings, list(timings$data, timings$method), drop = TRUE),
+    summarise_runs
+  )
+)
+results <- results[order(results$data, results$method), ]
+row.names(results) <- NULL
+
+if (nzchar(params$csv)) {
+  columns <- c(
+    "data", "method", "bytes",
+    "save_median_ms", "save_min_ms", "save_runs",
+    "load_median_ms", "load_min_ms", "load_runs"
+  )
+  write.csv(results[columns], params$csv, row.names = FALSE)
+}
+```
+
+```{r charts}
+ink <- "#191919"
+ink_secondary <- "#666666"
+hairline <- "#e7e7e7"
+baseline <- "#c2c2c2"
+
+# rws stands out against the other methods in grey.
+family_colours <- c(rws = "#257de0", other = "#8f8f8f")
+family_labels <- c(rws = "rws", other = "other methods")
+
+measure_colours <- c(Size = "#257de0", Save = "#f47230", Load = "#00b894")
+measure_shapes <- c(Size = 16, Save = 17, Load = 15)
+
+theme_benchmark <- theme_minimal(base_size = 11) +
+  theme(
+    text = element_text(colour = ink),
+    axis.text = element_text(colour = ink_secondary),
+    axis.title = element_text(colour = ink_secondary),
+    panel.grid.major = element_line(colour = hairline, linewidth = 0.3),
+    panel.grid.minor = element_blank(),
+    panel.spacing = unit(2.5, "lines"),
+    strip.text = element_text(colour = ink, face = "bold", hjust = 0),
+    plot.title = element_text(face = "bold"),
+    plot.title.position = "plot",
+    plot.subtitle = element_text(colour = ink_secondary),
+    legend.position = "top",
+    legend.justification = "left",
+    legend.location = "plot",
+    legend.title = element_text(colour = ink_secondary)
+  )
+
+# Times are in milliseconds: 1, 10 and 100 ms, then 1 and 10 s.
+label_ms <- function(ms) {
+  ifelse(
+    ms < 1000,
+    paste(formatC(ms, digits = 3, format = "fg"), "ms"),
+    paste(formatC(ms / 1000, digits = 3, format = "fg"), "s")
+  )
+}
+
+label_ratio <- function(ratio) paste0(formatC(ratio, digits = 2, format = "fg"), "x")
+
+# Every run of every method on one dataset, save and load side by side. The
+# axis is logged by the coordinates and not the scale: a scale would log the
+# times before the boxes are computed, and the median of an even number of
+# runs would then differ from the one in the table.
+plot_timings <- function(runs) {
+  ggplot(runs, aes(ms, method, colour = family)) +
+    geom_boxplot(
+      aes(fill = family),
+      alpha = 0.15,
+      linewidth = 0.4,
+      outlier.shape = NA,
+      width = 0.6
+    ) +
+    geom_point(
+      position = position_jitter(width = 0, height = 0.15, seed = 1),
+      size = 1,
+      alpha = 0.6
+    ) +
+    scale_x_continuous(breaks = scales::breaks_log(n = 6), labels = label_ms) +
+    scale_y_discrete(limits = rev) +
+    scale_colour_manual(values = family_colours, labels = family_labels, name = NULL) +
+    scale_fill_manual(values = family_colours, labels = family_labels, name = NULL) +
+    coord_transform(x = "log10") +
+    facet_wrap(~ operation, scales = "free_x") +
+    labs(
+      title = "Time of each run",
+      subtitle = "Boxes span the middle half of the runs; the line in a box is their median",
+      x = "Time (log scale)",
+      y = NULL
+    ) +
+    theme_benchmark
+}
+
+# The methods that no other method beats on both time and size: each is
+# smaller than every method faster than it.
+frontier <- function(rows) {
+  rows <- rows[order(rows$ms, rows$size_mb), ]
+  rows[rows$size_mb < cummin(c(Inf, head(rows$size_mb, -1L))), ]
+}
+
+# The size and the median times of the methods that write files, for one
+# dataset. The methods in memory write the bytes those with files write.
+plot_tradeoff <- function(rows) {
+  rows <- rows[rows$interface == "file", ]
+  points <- rbind(
+    cbind(rows, operation = "Save", ms = rows$save_median_ms),
+    cbind(rows, operation = "Load", ms = rows$load_median_ms)
+  )
+  points$operation <- factor(points$operation, c("Save", "Load"))
+  front <- do.call(rbind, lapply(split(points, points$operation), frontier))
+
+  ggplot(points, aes(ms, size_mb, colour = family)) +
+    geom_step(data = front, colour = baseline, direction = "hv", linewidth = 0.5) +
+    geom_point(size = 2.5) +
+    ggrepel::geom_text_repel(
+      aes(label = label),
+      colour = ink_secondary,
+      size = 3,
+      max.overlaps = Inf,
+      seed = 1
+    ) +
+    scale_x_log10(labels = label_ms) +
+    scale_y_log10() +
+    scale_colour_manual(values = family_colours, labels = family_labels, name = NULL) +
+    facet_wrap(~ operation, scales = "free_x") +
+    labs(
+      title = "Size against time",
+      subtitle = "The steps join the methods that none other beats on both",
+      x = "Median time (log scale)",
+      y = "Size (MB, log scale)"
+    ) +
+    theme_benchmark
+}
+
+bold_least <- function(values) {
+  text <- formatC(values, format = "f", digits = 1L, big.mark = ",")
+  ifelse(values == min(values), paste0("**", text, "**"), text)
+}
+
+# The figures of one dataset in Markdown, the least of each column in bold.
+result_table <- function(rows) {
+  table <- data.frame(
+    Method = as.character(rows$method),
+    `Size (MB)` = bold_least(rows$size_mb),
+    `Save, median (ms)` = bold_least(rows$save_median_ms),
+    `Save, least (ms)` = bold_least(rows$save_min_ms),
+    `Load, median (ms)` = bold_least(rows$load_median_ms),
+    `Load, least (ms)` = bold_least(rows$load_min_ms),
+    Runs = paste(rows$save_runs, rows$load_runs, sep = " / "),
+    check.names = FALSE
+  )
+
+  knitr::kable(table, align = "lrrrrrr")
+}
+```
+
+## Overview
+
+The size and median times of each method against those of
+`saveRDS()` with its default gzip compression, for each dataset.
+Blue is less than `saveRDS()`, red more. A blank cell is a method that
+does not take the dataset.
+
+```{r against-default, fig.height = 2 + 0.55 * length(methods)}
+# The size and times of each method on one dataset as fractions of those of
+# the default method.
+against_default <- function(rows) {
+  default <- rows[rows$method == default_method, ]
+  measures <- c(
+    Size = "size_mb",
+    `Save time` = "save_median_ms",
+    `Load time` = "load_median_ms"
+  )
+
+  do.call(rbind, lapply(names(measures), function(measure) {
+    column <- measures[[measure]]
+    data.frame(
+      key = rows$key,
+      method = rows$method,
+      measure = measure,
+      ratio = rows[[column]] / default[[column]]
+    )
+  }))
+}
+
+relative <- do.call(rbind, lapply(split(results, results$data), against_default))
+relative$measure <- factor(relative$measure, c("Size", "Save time", "Load time"))
+
+ggplot(relative, aes(key, method, fill = log2(ratio))) +
+  geom_tile(colour = "white", linewidth = 0.8) +
+  geom_text(
+    aes(label = formatC(ratio, digits = 2, format = "fg"), colour = abs(log2(ratio)) > 2.5),
+    size = 2.8
+  ) +
+  scale_fill_gradient2(
+    low = "#257de0",
+    mid = "#efefef",
+    high = "#ec4647",
+    midpoint = 0,
+    limits = c(-4, 4),
+    breaks = c(-4, -2, 0, 2, 4),
+    labels = c("1/16", "1/4", "1", "4", "16"),
+    oob = scales::squish,
+    name = "Against saveRDS, gzip"
+  ) +
+  scale_colour_manual(values = c(`FALSE` = ink, `TRUE` = "white"), guide = "none") +
+  scale_x_discrete(position = "top", labels = scales::label_wrap(12)) +
+  scale_y_discrete(limits = rev) +
+  facet_wrap(~ measure, ncol = 1, axes = "all_x") +
+  labs(x = NULL, y = NULL) +
+  theme_benchmark +
+  theme(panel.grid.major = element_blank())
+```
+
+### rws compression modes
+
+What each mode of `rws_write()` saves in size and costs in time, against
+writing without compression. A step down in size is what the time above
+it buys.
+
+```{r modes, fig.height = 2 + 2.2 * ceiling(length(datasets) / 4)}
+# The size and median times of each rws mode on one dataset as fractions of
+# those of writing without compression.
+against_none <- function(rows) {
+  none <- rows[rows$mode == "none", ]
+
+  data.frame(
+    key = rows$key,
+    mode = factor(rows$mode, rws_modes),
+    measure = factor(rep(names(measure_colours), each = nrow(rows)), names(measure_colours)),
+    ratio = c(
+      rows$size_mb / none$size_mb,
+      rows$save_median_ms / none$save_median_ms,
+      rows$load_median_ms / none$load_median_ms
+    )
+  )
+}
+
+rws_rows <- results[results$family == "rws" & results$interface == "file", ]
+modes <- do.call(rbind, lapply(split(rws_rows, rws_rows$data), against_none))
+
+ggplot(modes, aes(mode, ratio, colour = measure, shape = measure, group = measure)) +
+  geom_hline(yintercept = 1, colour = baseline) +
+  geom_line(linewidth = 0.7) +
+  geom_point(size = 2.2) +
+  scale_y_log10(labels = label_ratio) +
+  scale_colour_manual(values = measure_colours, name = NULL) +
+  scale_shape_manual(values = measure_shapes, name = NULL) +
+  facet_wrap(~ key, ncol = 4) +
+  labs(x = "Compression mode", y = "Against rws_write, none (log scale)") +
+  theme_benchmark +
+  theme(axis.text.x = element_text(angle = 30, hjust = 1))
+```
+
+## Results by dataset {.tabset}
+
+```{r by-dataset, results = "asis", fig.height = 2 + 0.3 * length(methods)}
+for (data in levels(results$data)) {
+  rows <- results[results$data == data, ]
+  runs <- droplevels(timings[timings$data == data, ])
+
+  cat("\n\n### ", as.character(rows$key[[1L]]), "\n\n", sep = "")
+  cat(data, "\n\n", sep = "")
+  cat(result_table(rows), sep = "\n")
+  cat("\n\n")
+  print(plot_timings(runs))
+  cat("\n\n")
+  print(plot_tradeoff(rows))
+  cat("\n\n")
+}
+```
+
+## Session
+
+```{r session}
+sessionInfo()
+```
