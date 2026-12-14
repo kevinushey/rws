@@ -44,7 +44,7 @@ test_that("a call keeps the dimensions and labels of its pairlist", {
 
   # A saved call can have labels before the dimensions. Checking them
   # must leave its argument tags alone even if the labels differ.
-  z <- asS4(quote(sum(x = 1, y = 2)))
+  z <- asS4(quote(sum(1, y = 2)))
   methods::slot(z, "dimnames", check = FALSE) <- list(c("fn", "a", "b"))
   methods::slot(z, "dim", check = FALSE) <- 3L
 
@@ -55,9 +55,39 @@ test_that("a call keeps the dimensions and labels of its pairlist", {
       expect_true(identical(out, items, attrib.as.set = FALSE))
       expect_true(same_object(dim(out[[1]]), out[[2]]))
       expect_true(same_object(dimnames(out[[1]]), out[[3]]))
+      expect_identical(cdr(out[[1]]), cdr(obj))
       expect_identical(eval(out[[1]]), 3)
     }
   }
+})
+
+test_that("S4 calls keep their dimension and label slots", {
+  methods::setClass(
+    "RwsTestCall",
+    contains = "call",
+    slots = c(dim = "numeric", dimnames = "list"),
+    where = environment()
+  )
+  on.exit(methods::removeClass("RwsTestCall", where = environment()))
+
+  # validObject() evaluates the data part, which must itself be a call.
+  x <- asS4(structure(quote(quote(sum(1, 2))), class = "RwsTestCall"))
+  x@dim <- c(2, 1)
+  for (labels in list(list(1:2, 3L), list())) {
+    x@dimnames <- labels
+    expect_true(methods::validObject(x))
+    items <- list(x, x@dim, x@dimnames)
+    out <- roundtrip(items)
+    expect_identical(out, items)
+    expect_true(same_object(out[[1]]@dim, out[[2]]))
+    expect_true(same_object(out[[1]]@dimnames, out[[3]]))
+  }
+
+  x@dimnames <- list(1:3, 4L)
+  expect_error(roundtrip(x), "dimnames")
+  x@dim <- c(2.5, 1)
+  x@dimnames <- list()
+  expect_error(roundtrip(x), "dimension")
 })
 
 test_that("pairlists with calls past the first cell round-trip", {

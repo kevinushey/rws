@@ -197,6 +197,10 @@ test_that("attributes that do not fit the elements of a vector are rejected", {
   expect_error(rws_unserialize(patched(expr, int_bytes(c(3, 1)), int_bytes(c(4, 1)))), "dims")
   expect_error(rws_unserialize(patched(expr, int_bytes(c(3, 1)), int_bytes(c(1, 3)))), "dimnames")
 
+  expr <- structure(quote(sum(1, 2)), DIMNAMES = list(c("fn", "a", "b")))
+  bytes <- patched(expr, charToRaw("DIMNAMES"), charToRaw("dimnames"))
+  expect_error(rws_unserialize(bytes), "dimnames without dimensions")
+
   # six elements said to be in three rows of three, and in rows that have
   # three names, with and without the S4 bit
   m <- matrix(c(11L, 12L, 13L, 14L, 15L, 16L), 2, dimnames = list(c("a", "b"), NULL))
