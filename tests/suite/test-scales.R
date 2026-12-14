@@ -26,9 +26,10 @@ test_that("the scale trial respects the mode and falls back without changing the
   compression_test({
     set.seed(204)
     x <- signif(rlnorm(32768L, 0, 4), 3)
-    y <- x
-    y[2:1026] <- runif(1025)
-    for (value in list(runif(32768L), sample.int(10000L, 32768L, TRUE) / 100, y)) {
+    # Each sampled value is a short decimal and all 384 exceptions
+    # fit. A complete scale trial still loses to plain compression.
+    repeated <- rep(c(1e20, 2e20, 3e20, 4e20, rep(pi, 12)), 32)
+    for (value in list(runif(32768L), sample.int(10000L, 32768L, TRUE) / 100, repeated)) {
       Sys.setenv(RWS_SCALES = 0)
       before <- rws_serialize(value, "compact")
       Sys.setenv(RWS_SCALES = 1)
