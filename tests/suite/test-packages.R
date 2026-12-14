@@ -8,6 +8,21 @@
 # install. Each test is skipped where its packages are missing; the
 # 'packages' workflow installs all of them and fails on a skip.
 
+expect_model_kept <- function(x) {
+  if (getRversion() >= "4.1.1")
+    return(expect_kept(x))
+
+  # Before R 4.1.1, R writes ALTREP wrappers even when they carry no
+  # useful metadata (R's PR#18142). Version 2 compares the values and
+  # attributes of the matrices in a fit without recording the wrappers.
+  bytes <- function(value) serialize(value, NULL, version = 2L)
+  expected <- bytes(x)
+  for (compress in c(FALSE, TRUE)) {
+    out <- rws_unserialize(rws_serialize(x, compress = compress))
+    expect_true(identical(bytes(out), expected))
+  }
+}
+
 test_that("model fits from stats round-trip", {
   fits <- list(
     lm = lm(mpg ~ wt + factor(cyl), data = mtcars),
@@ -20,7 +35,7 @@ test_that("model fits from stats round-trip", {
   )
 
   for (name in names(fits))
-    expect_kept(fits[[name]])
+    expect_model_kept(fits[[name]])
 
   newdata <- data.frame(wt = c(2, 3, 4), cyl = c(4, 6, 8))
   for (name in c("lm", "glm", "nls", "loess")) {
@@ -35,17 +50,17 @@ test_that("model fits from the recommended packages round-trip", {
   skip_if_not_installed("survival")
 
   gam <- mgcv::gam(mpg ~ s(wt) + cyl, data = mtcars)
-  expect_kept(gam)
+  expect_model_kept(gam)
   newdata <- data.frame(wt = c(2, 3, 4), cyl = c(4, 6, 8))
   expect_identical(predict(roundtrip(gam), newdata), predict(gam, newdata))
 
   lme <- nlme::lme(distance ~ age, random = ~ 1 | Subject, data = nlme::Orthodont)
-  expect_kept(lme)
+  expect_model_kept(lme)
   expect_identical(nlme::fixef(roundtrip(lme)), nlme::fixef(lme))
 
   cox <- survival::coxph(survival::Surv(time, status) ~ age + sex, data = survival::lung)
-  expect_kept(cox)
-  expect_kept(survival::survfit(cox))
+  expect_model_kept(cox)
+  expect_model_kept(survival::survfit(cox))
 })
 
 test_that("mixed models round-trip, and rebuild what they kept in C++", {
