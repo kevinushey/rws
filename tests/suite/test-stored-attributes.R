@@ -124,6 +124,20 @@ test_that("a slot marker only applies to metadata with a nonstandard type", {
   expect_error(rws_unserialize(mark(matrix(1, 1, 1), "dim")), "slot marker")
   expect_error(rws_unserialize(mark(ts(c(1, 2)), "tsp")), "slot marker")
   expect_error(rws_unserialize(mark(structure(1, comment = "x"), "comment")), "slot marker")
+
+  # The class may come after the marked slot. Without it the same
+  # integer is metadata left by asS3().
+  marked_comment <- function(x) {
+    bytes <- mark(x, "COMMENT")
+    at <- grepRaw("COMMENT", bytes, fixed = TRUE)
+    bytes[at + 0:6] <- charToRaw("comment")
+    bytes
+  }
+  x <- structure(c(4, 5), COMMENT = 7L)
+  expect_identical(attr(rws_unserialize(marked_comment(x)), "comment"), 7L)
+  class(x) <- "example"
+  expect_identical(names(attributes(x)), c("COMMENT", "class"))
+  expect_error(rws_unserialize(marked_comment(x)), "slot marker on a classed object")
 })
 
 test_that("a time span can outlive the last observation", {
