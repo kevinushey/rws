@@ -503,7 +503,7 @@ static R_xlen_t read_attributes(rws_reader* r, SEXP x)
 
     if (tag & RWS_SLOT_VALUE) {
       if ((tag & RWS_DIM_SWAPPED) || value == R_NilValue || !rws_vector_type(TYPEOF(x)) ||
-          Rf_isS4(x) || !rws_slot_value(name, value, dim != NULL))
+          Rf_isS4(x) || !rws_slot_value(x, name, value, dim != NULL))
         rws_corrupt("invalid slot marker");
       marked_slot = true;
     }

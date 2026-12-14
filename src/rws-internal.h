@@ -394,8 +394,10 @@ static inline SEXP rws_comment_symbol(void)
 /* asS3() can leave a slot on a plain vector. Only these representations
    need a marker to distinguish them from a damaged ordinary attribute.
    If there are dimensions, the labels always go through the shape checks. */
-static inline bool rws_slot_value(SEXP name, SEXP value, bool has_dim)
+static inline bool rws_slot_value(SEXP x, SEXP name, SEXP value, bool has_dim)
 {
+  if (name == R_NamesSymbol)
+    return Rf_xlength(value) > XLENGTH(x);
   if (name == R_DimNamesSymbol)
     return !has_dim;
   if (name == R_RowNamesSymbol)

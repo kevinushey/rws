@@ -111,6 +111,10 @@ checks that the name and value qualify for this representation before
 restoring the value. Older readers ignore the bit and can still reject
 these unusual attributes.
 
+A `names` slot longer than the vector also needs this marker after
+`asS3()`. The reader still checks the length of unmarked names and
+counts the cells required by names on a pairlist.
+
 Lengths and IDs use a variable number of bytes. Each byte contributes
 seven bits, least significant group first, and its high bit says
 whether another byte follows. That puts IDs 0 through 127 in one
