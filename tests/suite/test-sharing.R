@@ -817,3 +817,41 @@ test_that("identical payloads preserve independent objects and genuine aliases",
   more <- lapply(1:18, function(i) random_raw(16385))
   expect_compressed_roundtrip(c(list(raw), more, list(raw[], raw[], more[[17]][])))
 })
+
+test_that("deferred strings share their numbers and keep R's formatting state", {
+  old <- options(scipen = 99, OutDec = ",")
+  on.exit(options(old))
+  set.seed(208)
+  for (v in list(sample.int(10000L, 5e4, TRUE), round(runif(5e4) * 1000, 2))) {
+    options(scipen = 99, OutDec = ",")
+    v[1:2] <- NA
+    if (is.double(v))
+      v[2:4] <- c(1e-9, Inf, NaN)
+
+    x <- as.character(v)
+    skip_if_not(is_altrep(x))
+    expect_lt(length(rws_serialize(x, "compact")), length(rws_serialize(v, "compact")) + 1024)
+    attr(x, "note") <- "deferred"
+    options(scipen = 0, OutDec = ".")
+    ref <- unserialize(serialize(x, NULL))
+    expect_identical(x[[2]], ref[[2]])
+
+    for (mode in c("balanced", "compact")) {
+      size <- length(rws_serialize(v, mode))
+      expect_lt(length(rws_serialize(x, mode)), size + 1024)
+      for (items in list(list(x = x, v = v), list(v = v, x = x))) {
+        bytes <- rws_serialize(items, mode)
+        expect_lt(length(bytes), size + 1024)
+        out <- rws_unserialize(bytes)
+        expect_true(is_altrep(out$x))
+        expect_serialized_alike(out$x, ref)
+        expect_identical(out$v, v)
+        expect_identical(out$x, ref)
+      }
+    }
+
+    # Replacing an element discards the deferred state.
+    x[[1]] <- "changed"
+    expect_kept(x)
+  }
+})
