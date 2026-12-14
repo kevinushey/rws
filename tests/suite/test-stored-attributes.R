@@ -364,6 +364,12 @@ test_that("a time span can outlive the last observation", {
   # A matrix with zero rows retains a stale span after losing its ts class.
   dim(x) <- c(0L, 1L)
   check_stored_attribute(x, "tsp")
+  bytes <- rws_serialize(x, compress = "none")
+  at <- grepRaw("tsp", bytes, fixed = TRUE) - 2L
+  expect_identical(bytes[[at]], as.raw(0x89))
+  expect_identical(rws_unserialize(bytes), x)
+  bytes[[at]] <- as.raw(0xc9)
+  expect_error(rws_unserialize(bytes), "invalid slot marker")
   check_stored_attribute(unclass(x), "tsp")
 
   # A matrix with zero columns can still have observations on the time axis.

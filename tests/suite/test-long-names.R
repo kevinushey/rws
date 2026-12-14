@@ -75,6 +75,7 @@ test_that("unmarked pairlist names from an older writer still use the length che
     bytes <- rws_serialize(x, compress = "none")
     at <- grepRaw("names", bytes, fixed = TRUE) - 2L
     expect_identical(bytes[[at]], as.raw(0xc9))
+    expect_identical(rws_unserialize(bytes), x)
     bytes[[at]] <- as.raw(0x89)
     if (n == 1L)
       expect_error(rws_unserialize(bytes), "too many names")
