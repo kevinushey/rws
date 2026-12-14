@@ -180,6 +180,7 @@ test_that("compact enables each size optimization by default", {
       RWS_PREDICT = as.double(sample.int(10000L, 32768L, TRUE)) * 3600,
       RWS_ALIGN = as.double(sample(c(0:59, rep(c(0, 15, 30, 45), 30)), 65536L, TRUE)),
       RWS_LINEAR = list(key, as.double(2L * key)),
+      RWS_DERIVED = list(key, key %% 100L),
       RWS_RADIX = list(clock(i), clock(j), as.double(i - j)),
       RWS_GROUP = list(group, runif(3000L)[group]),
       RWS_TEXT_ZSTD = paste(sample(c(letters, state.name), 40000, TRUE), collapse = " "),

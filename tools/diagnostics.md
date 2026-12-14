@@ -44,5 +44,6 @@ With [prediction](prediction.md) enabled, `predict_blocks` and
 method. Byte-aligned blocks use the existing repacked counters.
 
 The [column methods](columns.md) report `column_blocks` and
-`column_bytes` in total. The counts `grouped`, `linear` and `radix`
-identify which methods won. They include dictionary index blocks.
+`column_bytes` in total. The counts `grouped`, `linear`, `radix` and
+`derived` identify which methods won. The first three include dictionary
+index blocks. The linear count includes slopes from adjacent differences.
