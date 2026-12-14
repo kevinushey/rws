@@ -67,7 +67,7 @@
 <div class="sourceCode" id="cb1"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/utils/install.packages.html" class="external-link">install.packages</a></span><span class="op">(</span><span class="st">"remotes"</span><span class="op">)</span>  <span class="co"># if needed</span></span>
 <span><span class="fu">remotes</span><span class="fu">::</span><span class="fu">install_github</span><span class="op">(</span><span class="st">"kevinushey/rws"</span><span class="op">)</span></span></code></pre></div>
-<p>If you already have a local checkout, run <code>R CMD INSTALL .</code> from the repository root.</p>
+<p>If you already have a local checkout, run <code>R CMD INSTALL .</code> from the repository root. By default rws builds its bundled copy of Zstandard. To use an installed <code>libzstd</code> and its headers, run <code>RWS_USE_SYSTEM_ZSTD=1 R CMD INSTALL --preclean .</code>. See <a href="https://kevinushey.github.io/rws/articles/development.html">Building and testing rws</a> for custom paths.</p>
 </div>
 <div class="section level2">
 <h2 id="save-and-load-a-workspace">Save and load a workspace<a class="anchor" aria-label="anchor" href="#save-and-load-a-workspace"></a>
