@@ -70,3 +70,44 @@ test_that("the reader checks grid scales even in a stream that announces them", 
     expect_error(rws_unserialize(bytes), "invalid patch parameters")
   })
 })
+
+test_that("a winning grid still competes with each ordinary subdivision", {
+  skip_if_not(packs_decimals(), "a build with binary64 arithmetic")
+  compression_test({
+    set.seed(203)
+    narrow <- unlist(lapply(1:32, function(i) (3 * i + sample(0:3, 1024, TRUE)) / 3))
+    mixed <- unlist(lapply(1:32, function(i) {
+      c(rep((i %% 4 + 1) / 11, 64), sample.int(3900L, 960, TRUE))
+    }))
+    for (x in list(narrow, mixed)) {
+      Sys.setenv(RWS_GRID = 0)
+      before <- rws_serialize(x, "compact")
+      expect_identical(sum(written_blocks(before)$size == 8192), 32L)
+      Sys.setenv(RWS_GRID = 1)
+      bytes <- rws_serialize(x, "compact")
+      expect_true(identical(bytes, before))
+      expect_identical(bitwAnd(as.integer(bytes[12]), 4L), 0L)
+      expect_identical(rws_unserialize(bytes), x)
+    }
+  })
+})
+
+test_that("a wider grid patch loses to the ordinary patch", {
+  skip_if_not(packs_decimals(), "a build with binary64 arithmetic")
+  compression_test({
+    set.seed(203)
+    # Fit the full range into each hint and stay below the split cutoff.
+    x <- as.double(sample.int(512L, 4096L, TRUE)) - 1
+    x[seq(1, 4096, 512)] <- 0
+    x[seq(2, 4096, 512)] <- 511
+    x[c(5, 830, 1638, 2461)] <- c(NA_real_, -0, Inf, pi)
+    Sys.setenv(RWS_GRID = 0, RWS_PATCHES = 1)
+    before <- rws_serialize(x, "compact")
+    expect_identical(written_blocks(before)$filter[2], "patches")
+    Sys.setenv(RWS_GRID = 1)
+    bytes <- rws_serialize(x, "compact")
+    expect_true(identical(bytes, before))
+    expect_identical(bitwAnd(as.integer(bytes[12]), 4L), 0L)
+    expect_true(identical(writeBin(rws_unserialize(bytes), raw()), writeBin(x, raw())))
+  })
+})

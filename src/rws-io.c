@@ -1463,8 +1463,10 @@ static void write_block(
   }
 
   /* Compare against the final whole-block winner, including outliers and
-     any enabled filters. Only the layout we emit contributes version bits. */
-  size_t step = w->compression == RWS_FAST ? 0 : subdivision(w, data, n, width, plan);
+     any enabled filters. A winning grid must still compete with the
+     subdivisions the failed decimal plan would have tried. */
+  const rws_packing* split_plan = width == 8 && plan && plan->exponent > RWS_MAX_EXPONENT ? NULL : plan;
+  size_t step = w->compression == RWS_FAST ? 0 : subdivision(w, data, n, width, split_plan);
   if (step != 0 && write_smaller_blocks(w, data, n, width, step, &best, header, length, stable)) {
     if (trial != NULL)
       memset(trial, 0, sizeof(*trial));

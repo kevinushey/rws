@@ -787,6 +787,17 @@ static const double powers_of_ten[RWS_MAX_EXPONENT + 1] = {
   1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9
 };
 
+static inline int64_t nearest_whole(double scaled)
+{
+  /* To the nearest whole number. Adding a half to 'scaled' first would
+     round the sum, which above 2^52 turns an odd number into an even
+     one; the fraction of a number this size is exact. */
+  int64_t rounded = (int64_t) scaled;
+  double fraction = scaled - (double) rounded;
+  rounded += (fraction >= 0.5) - (fraction <= -0.5);
+  return rounded;
+}
+
 /*
  * Whether 'x' is exactly 'whole / 10^exponent' as a reader will compute it.
  * This is the only test of what gets packed: however 'whole' was arrived
@@ -801,12 +812,7 @@ static inline bool as_decimal(double x, unsigned exponent, int64_t* whole)
   if (!(fabs(scaled) <= RWS_WHOLE_LIMIT))
     return false; /* too large, infinite, or not a number */
 
-  /* To the nearest whole number. Adding a half to 'scaled' first would
-     round the sum, which above 2^52 turns an odd number into an even
-     one; the fraction of a number this size is exact. */
-  int64_t rounded = (int64_t) scaled;
-  double fraction = scaled - (double) rounded;
-  rounded += (fraction >= 0.5) - (fraction <= -0.5);
+  int64_t rounded = nearest_whole(scaled);
 
   /* whole numbers are the common case, and need no division */
   double back = exponent == 0 ? (double) rounded : (double) rounded / powers_of_ten[exponent];
@@ -835,7 +841,7 @@ static bool on_grid(double x, unsigned scale, int64_t* whole)
   double scaled = x * factor;
   if (!(fabs(scaled) <= RWS_WHOLE_LIMIT))
     return false;
-  *whole = (int64_t) round(scaled);
+  *whole = (int64_t) nearest_whole(scaled);
   double back = grid_value((double) *whole, scale);
   return memcmp(&back, &x, sizeof(x)) == 0;
 }
