@@ -111,6 +111,24 @@ jobs:
           key: ${{ env.CCACHE_KEY }}-${{ hashFiles('src/**', 'inst/include/**', 'configure') }}
           restore-keys: ${{ env.CCACHE_KEY }}-
 
+      - name: Check that R can reuse a compilation in a different directory
+        if: runner.os == 'Linux' && matrix.config.r == 'release'
+        run: |
+          export CCACHE_DIR="$RUNNER_TEMP/probe-cache"
+          for build in first second; do
+            mkdir "$RUNNER_TEMP/$build"
+            cd "$RUNNER_TEMP/$build" || exit 1
+            echo 'int probe(void) { return 42; }' > probe.c
+            ccache -z
+            R CMD SHLIB probe.c
+          done
+          ccache -s
+          ccache --print-stats | awk '/^(direct|preprocessed)_cache_hit/ { hits += $2 } END { exit !hits }'
+
+      - name: Test Ubuntu package selection
+        if: runner.os == 'Linux' && matrix.config.r == 'release'
+        run: /usr/bin/python3 -B tools/test-apt-mirror.py
+
       # Seed one cache per runner image for the whole matrix.
       - name: Collect packages under their Ubuntu mirror paths
         id: mirror
@@ -119,28 +137,13 @@ jobs:
           env.APT_KEY != '' && steps.archives.outputs.cache-hit != 'true' &&
           (matrix.config.r == 'release' || matrix.config.r == '3.6')
         run: |
-          /usr/bin/python3 - <<'PY'
-          import apt
-          import hashlib
-          from pathlib import Path
-          from shutil import copyfile
-
-          cache = apt.Cache()
-          for deb in Path('/var/cache/apt/archives').glob('*.deb'):
-              name = deb.name.split('_')[0]
-              if name not in cache or not cache[name].candidate:
-                  continue
-              version = cache[name].candidate
-              if not version.filename.startswith('pool/'):
-                  continue
-              if version.sha256 == hashlib.sha256(deb.read_bytes()).hexdigest():
-                  path = Path('/tmp/ubuntu-mirror') / version.filename
-                  path.parent.mkdir(parents=True, exist_ok=True)
-                  copyfile(deb, path)
-          PY
+          /usr/bin/python3 tools/apt_mirror.py
+          if test -d /tmp/ubuntu-mirror/pool; then
+            echo "populated=true" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Save Ubuntu packages
-        if: steps.mirror.outcome == 'success'
+        if: steps.mirror.outputs.populated == 'true'
         uses: actions/cache/save@v5
         with:
           path: /tmp/ubuntu-mirror
