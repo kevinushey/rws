@@ -75,13 +75,13 @@ Use `rws_write()` and `rws_read()` for one object. Like `readRDS()`,
 `rws_read()` returns the object so you can choose its name.
 
 ```r
-rws_write(mtcars, "cars.rws", compress = TRUE)
+rws_write(mtcars, "cars.rws")
 cars <- rws_read("cars.rws")
 ```
 
-Compression is off by default. Set `compress = TRUE` for lossless
-compression with `rws_save()`, `rws_write()` or `rws_serialize()`.
-Readers detect compression automatically.
+`rws_save()`, `rws_write()` and `rws_serialize()` use lossless
+compression by default. Set `compress = FALSE` for quicker,
+uncompressed saves. Readers detect compression automatically.
 
 To keep the data in memory, serialize the object to a raw vector.
 

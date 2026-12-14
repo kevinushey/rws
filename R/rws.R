@@ -76,11 +76,11 @@
 #' All modes are lossless. Choose how much work to spend reducing the
 #' size of a file or raw vector.
 #'
-#' * `"none"` (`FALSE`, the default) writes uncompressed data.
+#' * `"none"` (`FALSE`) writes uncompressed data.
 #' * `"fast"` uses Zstandard, numeric packing and byte shuffling. It
 #'   reuses successful choices on similar blocks and skips extra passes
 #'   to handle outliers or split blocks.
-#' * `"balanced"` (`TRUE`) also checks whether setting aside outliers or
+#' * `"balanced"` (`TRUE`, the default) also checks whether setting aside outliers or
 #'   splitting a block into smaller ranges can save space. It samples
 #'   numeric blocks to decide when to try storing differences between
 #'   successive integers or aligning packed values to whole bytes.
@@ -121,7 +121,7 @@
 #' identical(loaded$x, workspace$x)
 #'
 #' @export
-rws_save <- function(file, envir = globalenv(), compress = FALSE) {
+rws_save <- function(file, envir = globalenv(), compress = TRUE) {
   invisible(.Call(r_rws_save, envir, rws_path(file), compress))
 }
 
@@ -153,7 +153,7 @@ rws_load <- function(file, envir = globalenv()) {
 #' identical(rws_unserialize(rws_serialize(x)), x)
 #'
 #' @export
-rws_write <- function(x, file, compress = FALSE) {
+rws_write <- function(x, file, compress = TRUE) {
   invisible(.Call(r_rws_write, x, rws_path(file), compress))
 }
 
@@ -165,7 +165,7 @@ rws_read <- function(file) {
 
 #' @rdname rws_write
 #' @export
-rws_serialize <- function(x, compress = FALSE) {
+rws_serialize <- function(x, compress = TRUE) {
   .Call(r_rws_serialize, x, compress)
 }
 
