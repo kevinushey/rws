@@ -189,6 +189,22 @@ test_that("attributes that do not fit the elements of a vector are rejected", {
   shared <- list(cells, cdr(cells))
   expect_error(rws_unserialize(patched(shared, int_bytes(c(2, 1)), int_bytes(c(3, 1)))), "dims")
 
+  # A call can inherit its dimensions and labels from a pairlist.
+  args <- pairlist(quote(sum), 1, 2)
+  dim(args) <- c(3L, 1L)
+  dimnames(args) <- list(c("fn", "a", "b"), "column")
+  expr <- as.call(args)
+  expect_error(rws_unserialize(patched(expr, int_bytes(c(3, 1)), int_bytes(c(4, 1)))), "dims")
+  expect_error(rws_unserialize(patched(expr, int_bytes(c(3, 1)), int_bytes(c(1, 3)))), "dimnames")
+
+  attr(expr, "DIM") <- c(1L, 3L)
+  bytes <- patched(expr, charToRaw("DIM"), charToRaw("dim"))
+  expect_error(rws_unserialize(bytes), "duplicate dimensions")
+
+  expr <- structure(quote(sum(1, 2)), DIMNAMES = list(c("fn", "a", "b")))
+  bytes <- patched(expr, charToRaw("DIMNAMES"), charToRaw("dimnames"))
+  expect_error(rws_unserialize(bytes), "dimnames without dimensions")
+
   # six elements said to be in three rows of three, and in rows that have
   # three names, with and without the S4 bit
   m <- matrix(c(11L, 12L, 13L, 14L, 15L, 16L), 2, dimnames = list(c("a", "b"), NULL))
