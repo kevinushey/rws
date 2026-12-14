@@ -442,6 +442,15 @@ static int check_shape(SEXP x, SEXP dim, SEXP labels)
   return rows;
 }
 
+/* R looks up the first occurrence of a name. A second value cannot
+   safely stand in for it in a check that runs after the whole list. */
+static void remember_attribute(SEXP* saved, SEXP value, const char* duplicate)
+{
+  if (*saved != NULL)
+    rws_corrupt(duplicate);
+  *saved = value;
+}
+
 /* Like R's unserialize(), build the attribute pairlist in order and attach
    it once. Keep the head in the reader's roots across nested read_item()
    calls. Each cell owns the original value, including shared references. */
@@ -452,7 +461,9 @@ static void read_attributes(rws_reader* r, SEXP x)
   SEXP swapped = NULL;
   SEXP dim = NULL;
   SEXP labels = NULL;
+  SEXP klass = NULL;
   SEXP tsp = NULL;
+  bool check_tsp = false;
   bool marked_slot = false;
   bool elements = rws_has_elements(x);
   for (;;) {
@@ -498,23 +509,20 @@ static void read_attributes(rws_reader* r, SEXP x)
     }
 
     if (name == R_ClassSymbol) {
-      if (TYPEOF(value) != STRSXP)
+      remember_attribute(&klass, value, "duplicate class");
+      if (TYPEOF(klass) != STRSXP)
         rws_corrupt("invalid class");
-      rws_r.set_object(x, XLENGTH(value) > 0);
+      rws_r.set_object(x, XLENGTH(klass) > 0);
     } else if (!elements) {
       continue;
     } else if (name == R_DimSymbol) {
-      if (dim != NULL)
-        rws_corrupt("duplicate dimensions");
+      remember_attribute(&dim, value, "duplicate dimensions");
       if (labels != NULL)
         rws_corrupt("dimensions after dimnames");
-      dim = value;
     } else if (name == R_DimNamesSymbol) {
-      if (labels != NULL)
-        rws_corrupt("duplicate dimnames");
+      remember_attribute(&labels, value, "duplicate dimnames");
       if (dim == NULL && !Rf_isS4(x) && !(tag & RWS_SLOT_VALUE))
         rws_corrupt("dimnames without dimensions");
-      labels = value;
       if (swapped != NULL) {
         /* Only these two positions changed on the wire. */
         SET_TAG(swapped, R_DimNamesSymbol);
@@ -525,10 +533,11 @@ static void read_attributes(rws_reader* r, SEXP x)
         UNPROTECT(1);
         swapped = NULL;
       }
+    } else if (name == R_TspSymbol) {
+      remember_attribute(&tsp, value, "duplicate tsp");
+      check_tsp = !Rf_isS4(x) && !(tag & RWS_SLOT_VALUE);
     } else if (!Rf_isS4(x) && !(tag & RWS_SLOT_VALUE)) {
-      if (name == R_TspSymbol)
-        tsp = value;
-      else if (name == R_NamesSymbol && Rf_xlength(value) > Rf_xlength(x))
+      if (name == R_NamesSymbol && Rf_xlength(value) > Rf_xlength(x))
         rws_corrupt("too many names");
       else if (name == R_RowNamesSymbol && TYPEOF(value) != INTSXP && TYPEOF(value) != STRSXP)
         rws_corrupt("invalid row names");
@@ -549,7 +558,7 @@ static void read_attributes(rws_reader* r, SEXP x)
   if (Rf_isObject(x) && TYPEOF(x) != INTSXP && Rf_inherits(x, "factor"))
     rws_corrupt("invalid factor");
   int rows = dim != NULL ? check_shape(x, dim, labels == NULL ? R_NilValue : labels) : -1;
-  if (tsp != NULL) {
+  if (check_tsp) {
     bool empty = rows == 0 || (rows < 0 && rws_vector_type(TYPEOF(x)) && XLENGTH(x) == 0);
     check_time_span(x, tsp, empty);
   }

@@ -91,9 +91,10 @@ attribute again could coerce a slot, pad a list of axis labels, or
 replace the tags of a pairlist.
 
 The reader checks the shape and labels separately, without changing
-the values or their sharing. Labels may repeat. Two `dimnames` entries
-for one array are ambiguous and are rejected. A time series can keep
-its span after losing its last observation.
+the values or their sharing. Labels may repeat within `dimnames`. The
+reader rejects duplicate keys for attributes checked together, such
+as two `dimnames` entries for one array. A time series can keep its
+span after losing its last observation.
 
 Even after `asS3()` removes the class, a vector can retain a slot named
 `comment`, `row.names` or `tsp` whose type the ordinary setter rejects,

@@ -182,6 +182,25 @@ test_that("a slot marker only applies to metadata with a nonstandard type", {
   class(x) <- "example"
   expect_identical(names(attributes(x)), c("COMMENT", "class"))
   expect_error(rws_unserialize(marked_comment(x)), "slot marker on a classed object")
+
+  # An empty second class must not hide the original class.
+  attr(x, "CLASS") <- character()
+  bytes <- marked_comment(x)
+  at <- grepRaw("CLASS", bytes, fixed = TRUE)
+  bytes[at + 0:4] <- charToRaw("class")
+  expect_error(rws_unserialize(bytes), "duplicate class")
+})
+
+test_that("a second tsp cannot hide an invalid time span or a marked slot", {
+  for (first in list(c(1, 2, 0), "metadata")) {
+    x <- structure(c(4, 5), TSP = first, tsp = c(1, 2, 1))
+    bytes <- rws_serialize(x, compress = "none")
+    at <- grepRaw("TSP", bytes, fixed = TRUE)
+    bytes[at + 0:2] <- charToRaw("tsp")
+    if (is.character(first))
+      bytes[[at - 2L]] <- as.raw(0xc9)
+    expect_error(rws_unserialize(bytes), "duplicate tsp")
+  }
 })
 
 test_that("a time span can outlive the last observation", {
