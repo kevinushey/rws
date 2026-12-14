@@ -404,6 +404,16 @@ test_that("nested wrappers keep their own metadata and share the inner wrapper",
   expect_true(same_object(altrep_data1(out$sorted), out$inner))
   expect_true(same_object(altrep_data1(out$no_na), out$inner))
   expect_serialized_alike(out, x)
+
+  # wrap_meta() itself makes a shallow copy when neither flag is set,
+  # so clear the flags of the outer wrapper in the stream.
+  bytes <- rws_serialize(x$sorted, compress = FALSE)
+  at <- length(file_header(bytes)) + 2L
+  expect_identical(bytes[[at]], as.raw(0x04))
+  bytes[[at]] <- as.raw(0)
+  unknown <- rws_unserialize(bytes)
+  expect_serialized_alike(altrep_data1(unknown), inner)
+  expect_identical(rws_serialize(unknown, compress = FALSE)[[at]], as.raw(0))
 })
 
 test_that("repeated strings are written once", {
