@@ -234,9 +234,11 @@ test_that("a swapped dimension requires a matching dimnames attribute", {
 
   # The old writer could not represent a swap unambiguously when
   # another dimension or another set of labels was present.
-  for (name in c("DIM", "DIMNAMES")) {
-    x <- matrix(1L, 1L, 1L, dimnames = list("r", "c"))
-    attr(x, name) <- "extra"
+  # R-devel checks each dim on read, so both shapes must fit the data.
+  extra <- list(DIM = c(3L, 2L), DIMNAMES = list(c("a", "b"), NULL))
+  for (name in names(extra)) {
+    x <- matrix(1L, 2L, 3L, dimnames = list(NULL, NULL))
+    attr(x, name) <- extra[[name]]
     tag <- chartr("A-Z", "a-z", name)
     bytes <- rename_tag(rws_serialize(x, compress = "none"), name, tag)
     # attributes() can return the first value twice for a repeated tag.
