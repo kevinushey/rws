@@ -4,6 +4,8 @@
 #
 #   Rscript tools/cross-version.R <R home> <R home> ...
 #
+# On Unix, set MC_CORES to run that many versions at a time (default 1).
+#
 # The R that runs this only drives the others, and need not be one of
 # them. The working tree is installed for each R into a library of its
 # own, in a temporary directory, so nothing that is installed already is
@@ -587,6 +589,23 @@ install_under <- function(home, version, sources, lib, log) {
   }
 }
 
+# Finish each phase before starting the next: every file must have been
+# written by the time the first reader starts.
+for_each_r <- function(rs, f) {
+  cores <- if (.Platform$OS.type == "windows") 1L else as.integer(Sys.getenv("MC_CORES", "1"))
+  indices <- seq_len(nrow(rs))
+  done <- parallel::mclapply(indices, function(k) {
+    f(k)
+    TRUE
+  }, mc.cores = cores, mc.preschedule = FALSE)
+
+  # mclapply returns errors from workers as values.
+  for (k in indices) {
+    if (!isTRUE(done[[k]]))
+      stop("worker for R ", rs$label[[k]], " failed:\n", done[[k]])
+  }
+}
+
 # One row for each R: its home, a label that no other R has, and its library.
 set_up <- function(homes, versions, root, work) {
   rs <- data.frame(
@@ -596,7 +615,7 @@ set_up <- function(homes, versions, root, work) {
   )
   rs$lib <- file.path(work, paste0("lib-", rs$label))
 
-  for (k in seq_len(nrow(rs))) {
+  for_each_r(rs, function(k) {
     message("installing for R ", rs$label[[k]])
 
     sources <- file.path(work, paste0("source-", rs$label[[k]]))
@@ -608,7 +627,7 @@ set_up <- function(homes, versions, root, work) {
       rs$lib[[k]],
       file.path(work, paste0("install-", rs$label[[k]], ".log"))
     )
-  }
+  })
 
   rs
 }
@@ -619,8 +638,10 @@ collect_results <- function(rs, files, results) {
   columns <- c("reader", "writer", "name", "how", "problem")
 
   found <- data.frame(matrix(character(), 0L, length(columns)), stringsAsFactors = FALSE)
-  if (file.exists(results))
-    found <- utils::read.delim(results, header = FALSE, quote = "", colClasses = "character", na.strings = character())
+  for (file in results[file.exists(results)]) {
+    rows <- utils::read.delim(file, header = FALSE, quote = "", colClasses = "character", na.strings = character())
+    found <- rbind(found, rows)
+  }
   names(found) <- columns
 
   parts <- strsplit(sub("[.]rwsw?$", "", list.files(files, pattern = "[.]rwsw?$")), "__", fixed = TRUE)
@@ -697,23 +718,24 @@ drive <- function(homes) {
 
   files <- file.path(work, "files")
   dir.create(files)
-  results <- file.path(work, "results.tsv")
 
   rs <- set_up(homes, versions, root, work)
 
-  for (k in seq_len(nrow(rs))) {
+  for_each_r(rs, function(k) {
     message("writing under R ", rs$label[[k]])
     result <- run_under(rs$home[[k]], c("--write", rs$label[[k]], rs$lib[[k]], files))
     if (result$status != 0L)
       stop("writing failed under R ", rs$label[[k]], ":\n", paste(result$output, collapse = "\n"))
-  }
+  })
 
-  for (k in seq_len(nrow(rs))) {
+  # Each reader appends to its own file, including when another crashes.
+  results <- file.path(work, paste0("results-", rs$label, ".tsv"))
+  for_each_r(rs, function(k) {
     message("reading under R ", rs$label[[k]])
-    result <- run_under(rs$home[[k]], c("--read", rs$label[[k]], rs$lib[[k]], files, results))
+    result <- run_under(rs$home[[k]], c("--read", rs$label[[k]], rs$lib[[k]], files, results[[k]]))
     if (result$status != 0L)
       message("reading stopped under R ", rs$label[[k]], ":\n", paste(utils::tail(result$output, 10L), collapse = "\n"))
-  }
+  })
 
   ok <- report(rs, collect_results(rs, files, results))
   if (ok)
