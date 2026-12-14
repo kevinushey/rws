@@ -33,7 +33,10 @@ if enabled. The writer compares the winning block with any smaller
 subdivision before committing to a format. Files that use prediction set
 bit 12 of the format version.
 Older readers reject them before restoring any bindings. Set
-`RWS_PREDICT=0` to exclude prediction when sharing files with those readers.
+`RWS_PREDICT=0` to exclude these four methods (0–3). Ordered doubles
+use an independent switch and version bit 22. When sharing files with
+readers that support neither extension, disable both with
+`Sys.setenv(RWS_PREDICT = 0, RWS_ORDERED = 0)`.
 
 * **Adjacent values.** Store differences from the previous nonmissing
   value in the block. A common divisor can reduce the differences further.

@@ -32,11 +32,46 @@ test_that("ordered doubles use block-local integer differences without changing 
       bad <- after
       bad[at + 1L] <- as.raw(0L)
       expect_error(rws_unserialize(bad), "invalid prediction frame")
+      # An older prediction bit permits entry to the decoder, but
+      # cannot authorize the new methods or the wrong element width.
+      legacy <- after
+      legacy[11] <- as.raw(bitwOr(as.integer(legacy[11]), 16L))
+      wrong <- legacy
+      start <- length(file_header(after)) + 1L + sum(blocks$written[blocks$payload < at])
+      offset <- varint_at(after, start)[2]
+      expect_identical(wrong[offset], as.raw(0xd0))
+      wrong[offset] <- as.raw(0xc0)
+      expect_error(rws_unserialize(wrong), "unknown prediction method")
+      legacy[12] <- as.raw(bitwAnd(as.integer(legacy[12]), 191L))
+      expect_error(rws_unserialize(legacy), "unknown prediction method")
       after[12] <- as.raw(bitwAnd(as.integer(after[12]), 191L))
       expect_error(rws_unserialize(after), "unknown block filter|invalid prediction")
+
+      disabled <- rws_serialize(x, TRUE)
+      Sys.unsetenv("RWS_ORDERED")
+      expect_true(identical(disabled, rws_serialize(x, TRUE)))
+      Sys.setenv(RWS_ORDERED = 1)
+      bytes <- rws_serialize(x, TRUE)
+      b <- written_blocks(bytes)
+      predicted <- b$filter == "predict"
+      codes <- as.integer(bytes[b$payload[predicted]])
+      stats <- .Call(rws:::r_rws_diagnostics, x)
+      expect_true(method %in% codes)
+      expect_identical(stats[["first_order"]], as.double(sum(codes == 4L)))
+      expect_identical(stats[["second_order"]], as.double(sum(codes == 5L)))
+      expect_identical(stats[["predict_blocks"]], as.double(sum(predicted)))
+      expect_identical(stats[["predict_bytes"]], as.double(sum(b$written[predicted])))
     }
     check(times, 4L)
     check(smooth, 5L)
+
+    Sys.setenv(RWS_ORDERED = 1, RWS_PREDICT = 1)
+    mixed <- list(times, as.double(sample.int(10000L, 32768L, TRUE)) * 3600)
+    bytes <- rws_serialize(mixed, TRUE)
+    expect_true(bitwAnd(as.integer(bytes[11]), 16L) != 0L)
+    expect_true(bitwAnd(as.integer(bytes[12]), 64L) != 0L)
+    expect_identical(rws_unserialize(bytes), mixed)
+    Sys.unsetenv(compression_switches)
 
     for (x in list(sample(times), runif(n), rnorm(n))) {
       Sys.setenv(RWS_ORDERED = 0)
