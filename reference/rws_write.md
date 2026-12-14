@@ -79,9 +79,10 @@ saves space.
 Readers detect compression automatically. Files that use newer
 encodings, including integer differences and string dictionaries,
 require a reader that supports them. Use `"none"` to avoid these
-encodings. Even without compression, repeated names, unnamed cells and
-attributes on binding cells require a reader that supports the
-corresponding environment format.
+encodings. Even without compression, repeated names, unnamed cells,
+attributes on binding cells and promises whose evaluation was
+interrupted or is in progress require a reader that supports those
+features.
 
 ## Examples
 

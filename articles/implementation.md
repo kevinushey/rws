@@ -131,6 +131,13 @@ share a promise, rws can give the promise itself an ID. That way,
 forcing either binding after loading computes the value just once for
 both.
 
+R also records whether it was evaluating a promise when the frame was
+saved or a previous evaluation was interrupted. In either case rws
+writes the promise as an object, with that state in its flags. Trying to
+force it after loading gives R’s usual error in the first case and a
+warning before restarting in the second. Version bit 16 lets older
+readers stop before restoring any workspace bindings.
+
 An evaluation frame such as `with(list(x = 1, x = 2), environment())`
 has two bindings for `x`. Removing the first reveals the second. An
 environment made by evaluating an expression in a pairlist can even have
