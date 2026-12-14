@@ -1,0 +1,56 @@
+--- a/src/rws-zstd.c
++++ b/src/rws-zstd.c
+@@ -23,4 +23,5 @@
+
+ #include <string.h>
++#include <stdlib.h>
+
+ #ifdef RWS_USE_SYSTEM_ZSTD
+@@ -161,4 +162,25 @@
+ }
+
++/* Measurement build only. Each trial starts with the level defaults. */
++size_t bench_text(rws_zstd_encoder* encoder, const void* source, size_t n, void* dest)
++{
++  const char* level = getenv("RWS_BENCH_LEVEL");
++  if (!level || strcmp(level, "6") == 0)
++    return 0;
++
++  ZSTD_CCtx* ctx = (ZSTD_CCtx*) encoder;
++  if (ZSTD_isError(ZSTD_CCtx_reset(ctx, ZSTD_reset_session_and_parameters)) ||
++      ZSTD_isError(ZSTD_CCtx_setParameter(ctx, ZSTD_c_compressionLevel, strcmp(level, "19") == 0 ? 19 : 15)))
++    return 0;
++
++  if (strcmp(level, "btopt") == 0 &&
++      (ZSTD_isError(ZSTD_CCtx_setParameter(ctx, ZSTD_c_strategy, ZSTD_btopt)) ||
++       ZSTD_isError(ZSTD_CCtx_setParameter(ctx, ZSTD_c_searchLog, 4))))
++    return 0;
++
++  size_t size = ZSTD_compress2(ctx, dest, n, source, n);
++  return ZSTD_isError(size) ? 0 : size;
++}
++
+ /* What a frame of one raw block has ahead of the bytes that it holds: the
+    magic number, a byte that says what follows, the size of the content in
+--- a/src/rws-io.c
++++ b/src/rws-io.c
+@@ -953,11 +953,16 @@
+       consider(&best, &shuffled, n, NULL);
+
+-    /* Width one alone also includes raw vectors. The caller distinguishes
+-       text and structural bytes from direct or buffered atomic data. */
+-    if (w->text_zstd && width == 1 && !w->has_payload && n >= RWS_FILTER_MIN_SIZE) {
++    /* Include mixed buffers in all arms, excluding direct payloads. */
++    if (w->text_zstd && width == 1 && (!w->has_payload || data == w->buffer) && n >= RWS_FILTER_MIN_SIZE) {
+       encoding text = { recompressed, 0, RWS_CODEC_ZSTD, RWS_FILTER_NONE };
+       text.size = rws_zstd_text(w->encoder, source, n, recompressed, bound);
+       if (text.size != 0)
+         consider(&best, &text, n, NULL);
++
++      /* No numeric filter uses the first buffer at width one. */
++      extern size_t bench_text(rws_zstd_encoder*, const void*, size_t, void*);
++      encoding high = { filtered, bench_text(w->encoder, source, n, filtered), RWS_CODEC_ZSTD, RWS_FILTER_NONE };
++      if (high.size != 0)
++        consider(&best, &high, n, NULL);
+     }
+
