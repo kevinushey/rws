@@ -173,6 +173,40 @@ test_that("attribute names must be symbols and the list must end correctly", {
   expect_error(rws_unserialize(item(0x01, 0, 0, 0)), "attribute name is not a symbol")
 })
 
+# Change a tag in either serializer's output to make attributes that
+# R's setters would replace or reject.
+rename_tag <- function(bytes, from, to) {
+  at <- grepRaw(from, bytes, fixed = TRUE, all = TRUE)
+  expect_length(at, 1L)
+  tag <- charToRaw(to)
+  expect_length(tag, nchar(from, "bytes"))
+  bytes[at + seq_along(tag) - 1L] <- tag
+  bytes
+}
+
+test_that("non-character and repeated class attributes keep their values and object bit", {
+  check <- function(x, object) {
+    # R stores the object bit separately. Changing a tag leaves it
+    # alone even when the last class would imply a different bit.
+    value <- unserialize(rename_tag(serialize(x, NULL), "CLASS", "class"))
+    expect_identical(is.object(value), object)
+    out <- roundtrip(value)
+    expect_identical(is.object(out), object)
+    expect_serialized_alike(out, value)
+  }
+
+  check(structure(1L, CLASS = 7L), FALSE)
+  check(structure(1L, CLASS = "first"), FALSE)
+  check(structure(1L, CLASS = 7L, class = "last"), TRUE)
+
+  # In an rws stream without the inversion bit, the last class sets
+  # the default. Changing the same tag here leaves the object bit off.
+  x <- structure(1L, class = "first", CLASS = 7L)
+  check(x, TRUE)
+  bytes <- rename_tag(rws_serialize(x, compress = FALSE), "CLASS", "class")
+  expect_false(is.object(rws_unserialize(bytes)))
+})
+
 test_that("a swapped dimension requires a matching dimnames attribute", {
   mark <- function(bytes, name = "dim") {
     at <- grepRaw(name, bytes, fixed = TRUE)
@@ -200,14 +234,19 @@ test_that("a swapped dimension requires a matching dimnames attribute", {
 
   # The old writer could not represent a swap unambiguously when
   # another dimension or another set of labels was present.
-  for (name in c("DIM", "DIMNAMES")) {
-    x <- matrix(1L, 1L, 1L, dimnames = list("r", "c"))
-    attr(x, name) <- "extra"
-    bytes <- rws_serialize(x, compress = "none")
-    at <- grepRaw(name, bytes, fixed = TRUE)
-    bytes[at + seq_len(nchar(name)) - 1L] <- charToRaw(tolower(name))
-    # In the absence of a swap the order and both values are explicit.
+  # R-devel checks each dim on read, so both shapes must fit the data.
+  extra <- list(DIM = c(3L, 2L), DIMNAMES = list(c("a", "b"), NULL))
+  for (name in names(extra)) {
+    x <- matrix(1L, 2L, 3L, dimnames = list(NULL, NULL))
+    attr(x, name) <- extra[[name]]
+    tag <- chartr("A-Z", "a-z", name)
+    bytes <- rename_tag(rws_serialize(x, compress = "none"), name, tag)
+    # attributes() can return the first value twice for a repeated tag.
+    # R's serialization records both values in their stored order.
+    expected <- unserialize(rename_tag(serialize(x, NULL), name, tag))
     out <- rws_unserialize(bytes)
+    expect_identical(names(attributes(out)), c("dim", "dimnames", tag))
+    expect_serialized_alike(out, expected)
     expect_serialized_alike(roundtrip(out), out)
     expect_error(rws_unserialize(mark(bytes)), "ambiguous swapped dimensions")
   }

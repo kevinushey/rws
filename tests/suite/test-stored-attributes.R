@@ -337,7 +337,6 @@ test_that("a time span can outlive the last observation", {
   expect_identical(dim(y), c(2L, 0L))
   check_stored_attribute(y, "tsp")
   check_stored_attribute(unclass(y), "tsp")
-  check_stored_attribute(unclass(y), "tsp")
 
   # asS3() can keep the double dimension slot of an S4 matrix.
   formal <- asS4(y)
