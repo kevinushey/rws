@@ -106,12 +106,22 @@ attributes checked together, such as two `dimnames` entries for one
 array. A time series can keep its span after losing its last observation.
 
 After `asS3()`, an object can retain a slot called `comment`, `row.names`
-or `tsp` whose type the ordinary setter rejects, or `dimnames` without
-dimensions. The value can survive a change of class or a conversion
-from a list to a pairlist or call. The writer sets bit `40` on the
-symbol or reference naming such an attribute. The reader uses the
-same test on the stored representation to check for a missing or
-misplaced marker. Older readers may reject these unusual attributes.
+or `tsp` with an unusual type or length, or `dimnames` without dimensions.
+The value can survive a change of class or conversion from a list to a
+pairlist or call. The writer sets bit `40` on the symbol or reference
+naming such an attribute. Older readers may reject these unusual values.
+
+On vectors, the writer also marks `names` longer than the data. It
+marks any non-NULL, non-vector `names` slot by type because a shared
+pairlist may still be missing its tail when the reader encounters it.
+The reader accepts unmarked pairlist names from older files when their
+length fits. On a pairlist or call, the number of names must still
+fit the number of cells.
+
+A numeric `tsp` of length three still has its frequency checked. If
+there are no rows and the object has lost its `ts` class, the marker
+records that it retained the span. A matrix with two rows and zero
+columns still has two observations on the time axis and needs no marker.
 
 Lengths and IDs use a variable number of bytes. Each byte contributes
 seven bits, least significant group first, and its high bit says

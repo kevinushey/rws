@@ -355,13 +355,9 @@ static SEXP read_string(rws_reader* r)
    row count using this session's ts.eps. ts() can use its own tolerance,
    and reshaping can leave the original span in place. Check the structure
    and keep the span as written, including its sharing. */
-static void check_time_span(SEXP x, SEXP tsp, bool empty)
+static void check_time_span(SEXP tsp)
 {
   if (!Rf_isNumeric(tsp) || XLENGTH(tsp) != 3)
-    rws_corrupt("invalid time series parameters");
-
-  /* A ts can keep its original span even after losing its last row. */
-  if (empty && !Rf_inherits(x, "ts"))
     rws_corrupt("invalid time series parameters");
 
   /* As in R's tspgets(), reject nonpositive frequencies. R normally
@@ -378,22 +374,29 @@ static void check_time_span(SEXP x, SEXP tsp, bool empty)
   }
 }
 
+static RWS_NORETURN void shape_error(bool writing, const char* what)
+{
+  if (writing)
+    Rf_error("rws: cannot serialize object (%s)", what);
+  rws_corrupt(what);
+}
+
 /* Lists and expressions can hold literal extents. Read the scalars
    without evaluating them or coercing the stored container. As for
    atomic vectors, keep both parts until we can reject imaginary values. */
-static int non_integer_extent(SEXP dim, const Rcomplex* values, R_xlen_t i)
+static int non_integer_extent(SEXP dim, const Rcomplex* values, R_xlen_t i, bool writing)
 {
   Rcomplex v;
   if (values == NULL) {
     SEXP item = VECTOR_ELT(dim, i);
     if (!Rf_isVectorAtomic(item) || XLENGTH(item) != 1)
-      rws_corrupt("invalid dimensions");
+      shape_error(writing, "invalid dimensions");
     v = Rf_asComplex(item);
   } else {
     v = values[i];
   }
   if (!(v.r >= 0 && v.r <= INT_MAX) || v.r != (int) v.r || v.i != 0)
-    rws_corrupt("non-integer dimension");
+    shape_error(writing, "non-integer dimension");
   return (int) v.r;
 }
 
@@ -407,14 +410,14 @@ static bool axis_fits(SEXP axis, int extent)
   return n == 0 || n == extent;
 }
 
-/* Validate the decoded values without assigning them. R's setters can
+/* Validate the stored values without assigning them. R's setters can
    coerce dimensions, pad labels or even change the tags of a pairlist.
    Rf_xlength() counts the cells of a pairlist or call as well. */
-static int check_shape(SEXP x, SEXP dim, SEXP labels)
+int rws_check_shape(SEXP x, SEXP dim, SEXP labels, bool writing)
 {
   SEXPTYPE type = TYPEOF(dim);
   if (!rws_vector_type(type))
-    rws_corrupt("invalid dimensions");
+    shape_error(writing, "invalid dimensions");
 
   /* The attribute list already owns dim and labels. Only temporary
      views of unusual representations need protection. */
@@ -431,14 +434,14 @@ static int check_shape(SEXP x, SEXP dim, SEXP labels)
     flat = TYPEOF(labels) != VECSXP;
     axes = flat ? 1 : XLENGTH(labels);
     if (axes > rank || (flat && rank != 1))
-      rws_corrupt("invalid dimnames");
+      shape_error(writing, "invalid dimnames");
   }
 
   R_xlen_t length = Rf_xlength(x);
   if (rank == 0) {
     /* An empty dim slot can only accompany empty data. */
     if (length != 0)
-      rws_corrupt("invalid dimensions");
+      shape_error(writing, "invalid dimensions");
     UNPROTECT(nprotect);
     return 0;
   }
@@ -457,9 +460,9 @@ static int check_shape(SEXP x, SEXP dim, SEXP labels)
   bool bad_labels = false;
   int rows = 0;
   for (R_xlen_t i = 0; i < rank; i++) {
-    int extent = dims != NULL ? dims[i] : non_integer_extent(dim, values, i);
+    int extent = dims != NULL ? dims[i] : non_integer_extent(dim, values, i, writing);
     if (extent < 0)
-      rws_corrupt("invalid dimensions");
+      shape_error(writing, "invalid dimensions");
     if (i == 0)
       rows = extent;
     if (i < axes && !axis_fits(flat ? labels : VECTOR_ELT(labels, i), extent))
@@ -470,15 +473,15 @@ static int check_shape(SEXP x, SEXP dim, SEXP labels)
       size = 0;
     else if (length > 0) {
       if (size > length / extent)
-        rws_corrupt("dims exceed the length of the object");
+        shape_error(writing, "dims exceed the length of the object");
       size *= extent;
     }
   }
 
   if (size != length)
-    rws_corrupt("dims do not match the length of the object");
+    shape_error(writing, "dims do not match the length of the object");
   if (bad_labels)
-    rws_corrupt("dimnames do not match the array extent");
+    shape_error(writing, "dimnames do not match the array extent");
 
   if (nprotect)
     UNPROTECT(nprotect);
@@ -549,6 +552,7 @@ static R_xlen_t read_attributes(rws_reader* r, SEXP x, bool s4)
   SEXP klass = NULL;
   SEXP tsp = NULL;
   bool check_tsp = false;
+  bool marked_tsp = false;
   bool elements = rws_has_elements(x);
   bool check_slots = elements && !s4;
   for (;;) {
@@ -584,15 +588,28 @@ static R_xlen_t read_attributes(rws_reader* r, SEXP x, bool s4)
     SEXP value = read_item(r);
     SETCAR(cell, value);
 
-    const char* issue = check_slots ? rws_attribute_error(name, value, dim != NULL) : NULL;
-    bool marked = (tag & RWS_SLOT_VALUE) != 0;
-    if (marked && (issue == NULL || value == R_NilValue))
-      rws_corrupt("invalid slot marker");
     if (tag & RWS_DIM_SWAPPED) {
       if (!elements || name != R_DimSymbol || swapped != NULL || value == R_NilValue)
         rws_corrupt("invalid swapped dimensions");
       swapped = cell;
     }
+
+    /* Older writers left even pairlist-valued names unmarked. Keep the
+       length check for those streams and for ordinary names on cells. */
+    bool marked = (tag & RWS_SLOT_VALUE) != 0;
+    if (check_slots && name == R_NamesSymbol && !marked) {
+      R_xlen_t n = Rf_xlength(value);
+      if (n > names)
+        names = n;
+      continue;
+    }
+
+    const char* issue = check_slots ? rws_attribute_error(x, name, value, dim != NULL) : NULL;
+    /* A numeric triple needs the row count and class, either of which
+       can follow it. Always validate the frequency, even when marked. */
+    bool span = check_slots && name == R_TspSymbol && issue == NULL;
+    if (marked && !span && (issue == NULL || value == R_NilValue))
+      rws_corrupt("invalid slot marker");
 
     if (name == R_ClassSymbol) {
       remember_attribute(&klass, value, "duplicate class");
@@ -619,11 +636,8 @@ static R_xlen_t read_attributes(rws_reader* r, SEXP x, bool s4)
       }
     } else if (name == R_TspSymbol) {
       remember_attribute(&tsp, value, "duplicate tsp");
-      check_tsp = check_slots && !marked;
-    } else if (name == R_NamesSymbol && check_slots && !marked) {
-      R_xlen_t n = Rf_xlength(value);
-      if (n > names)
-        names = n;
+      check_tsp = span;
+      marked_tsp = marked;
     }
     if (!marked && issue != NULL)
       rws_corrupt(issue);
@@ -640,10 +654,15 @@ static R_xlen_t read_attributes(rws_reader* r, SEXP x, bool s4)
 
   if (Rf_isObject(x) && TYPEOF(x) != INTSXP && Rf_inherits(x, "factor") && !character_factor_codes(x))
     rws_corrupt("invalid factor");
-  int rows = dim != NULL ? check_shape(x, dim, labels == NULL ? R_NilValue : labels) : -1;
+  int rows = -1;
+  if (dim != NULL)
+    rows = rws_check_shape(x, dim, labels == NULL ? R_NilValue : labels, false);
   if (check_tsp) {
-    bool empty = rows == 0 || (rows < 0 && rws_vector_type(TYPEOF(x)) && XLENGTH(x) == 0);
-    check_time_span(x, tsp, empty);
+    if (rows < 0 && rws_vector_type(TYPEOF(x)) && XLENGTH(x) == 0)
+      rows = 0;
+    if (marked_tsp != rws_span_needs_marker(x, rows))
+      rws_corrupt(marked_tsp ? "invalid slot marker" : "invalid time series parameters");
+    check_time_span(tsp);
   }
   return names;
 }

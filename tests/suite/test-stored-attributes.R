@@ -1,25 +1,3 @@
-# Attributes can outlive their original class and shape.
-check_stored_attribute <- function(x, name) {
-  value <- attr(x, name, exact = TRUE)
-  expect_false(is.null(value))
-  if (isS4(x))
-    expect_true(methods::validObject(x))
-
-  # Read the name and value as new items and again as references.
-  for (mode in c("none", "fast", "balanced", "compact")) {
-    pair <- list(x, value)
-    for (items in list(pair, list(as.name(name), value, x))) {
-      out <- rws_unserialize(rws_serialize(items, compress = mode))
-      expect_identical(out, items)
-      expect_serialized_alike(out, items)
-      y <- if (length(out) == 2L) out[[1L]] else out[[3L]]
-      expect_true(same_object(attr(y, name, exact = TRUE), out[[2L]]))
-      if (isS4(y))
-        expect_true(methods::validObject(y))
-    }
-  }
-}
-
 test_that("dimension slots keep their original representation after checking the extents", {
   check <- function(value, n, ...) {
     cls <- paste0("RwsStoredDim_", typeof(value))
@@ -383,16 +361,37 @@ test_that("a time span can outlive the last observation", {
   x[[1L]] <- NULL
   check_stored_attribute(x, "tsp")
 
-  # A matrix with zero rows needs the ts class to keep a stale span.
+  # A matrix with zero rows retains a stale span after losing its ts class.
   dim(x) <- c(0L, 1L)
   check_stored_attribute(x, "tsp")
-  expect_error(roundtrip(unclass(x)), "time series")
+  bytes <- rws_serialize(x, compress = "none")
+  at <- grepRaw("tsp", bytes, fixed = TRUE) - 2L
+  expect_identical(bytes[[at]], as.raw(0x89))
+  expect_identical(rws_unserialize(bytes), x)
+  bytes[[at]] <- as.raw(0xc9)
+  expect_error(rws_unserialize(bytes), "invalid slot marker")
+  check_stored_attribute(unclass(x), "tsp")
 
   # A matrix with zero columns can still have observations on the time axis.
   y <- ts(matrix(1:4, 2L))[, FALSE, drop = FALSE]
   expect_identical(dim(y), c(2L, 0L))
   check_stored_attribute(y, "tsp")
   check_stored_attribute(unclass(y), "tsp")
+  plain <- unclass(y)
+  bytes <- rws_serialize(plain, compress = "none")
+  at <- grepRaw("tsp", bytes, fixed = TRUE) - 2L
+  expect_identical(bytes[[at]], as.raw(0x89))
+  expect_identical(rws_unserialize(bytes), plain)
+
+  # asS3() can keep the double dimension slot of an S4 matrix.
+  formal <- asS4(y)
+  methods::slot(formal, "dim", check = FALSE) <- c(2, 0)
+  plain <- asS3(formal)
+  expect_identical(typeof(dim(plain)), "double")
+  bytes <- rws_serialize(plain, compress = "none")
+  at <- grepRaw("tsp", bytes, fixed = TRUE) - 2L
+  expect_identical(bytes[[at]], as.raw(0x89))
+  expect_identical(rws_unserialize(bytes), plain)
 
   y <- ts(matrix(1:3, nrow = 1L))
   check_stored_attribute(drop(y[, FALSE, drop = FALSE]), "tsp")

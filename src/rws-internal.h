@@ -395,8 +395,15 @@ static inline SEXP rws_comment_symbol(void)
    pairlist or call. Decide from its representation whether it needs a
    marker. The reader uses the same rule to reject a missing or spurious
    marker. Dimensions and labels still have to fit the object. */
-static inline const char* rws_attribute_error(SEXP name, SEXP value, bool has_dim)
+static inline const char* rws_attribute_error(SEXP x, SEXP name, SEXP value, bool has_dim)
 {
+  if (name == R_NamesSymbol && rws_vector_type(TYPEOF(x))) {
+    /* In a cycle the tail of a pairlist used as a names slot may still
+       be on the wire. Its type alone identifies it as metadata. */
+    if (!rws_vector_type(TYPEOF(value)))
+      return value == R_NilValue ? NULL : "invalid names";
+    return XLENGTH(value) > XLENGTH(x) ? "too many names" : NULL;
+  }
   if (name == R_DimNamesSymbol)
     return has_dim ? NULL : "dimnames without dimensions";
   if (name == R_RowNamesSymbol) {
@@ -405,13 +412,22 @@ static inline const char* rws_attribute_error(SEXP name, SEXP value, bool has_di
   }
   if (name == R_TspSymbol) {
     SEXPTYPE type = TYPEOF(value);
-    return type == REALSXP || type == INTSXP || type == LGLSXP
+    return (type == REALSXP || type == INTSXP || type == LGLSXP) && XLENGTH(value) == 3
       ? NULL : "invalid time series parameters";
   }
   if (name == rws_comment_symbol() && TYPEOF(value) != STRSXP)
     return "invalid comment";
   return NULL;
 }
+
+/* A time span can outlive the last row. A ts already carries that
+   information in its class. Otherwise the span needs a marker. */
+static inline bool rws_span_needs_marker(SEXP x, int rows)
+{
+  return rows == 0 && !Rf_inherits(x, "ts");
+}
+
+int rws_check_shape(SEXP x, SEXP dim, SEXP labels, bool writing);
 
 /* ---- pointer table ---- */
 

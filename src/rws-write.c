@@ -154,6 +154,20 @@ static void write_symbol(rws_writer* w, SEXP x, uint8_t flags)
   }
 }
 
+/* An empty vector can still have rows if a later extent is zero.
+   Use the reader's shape check only when that distinction matters. */
+static bool stored_attribute(SEXP x, SEXP name, SEXP value, bool has_dim)
+{
+  if (rws_attribute_error(x, name, value, has_dim))
+    return true;
+  if (name != R_TspSymbol || !rws_vector_type(TYPEOF(x)) || XLENGTH(x) != 0 || Rf_isS4(x))
+    return false;
+
+  SEXP dim = Rf_getAttrib(x, R_DimSymbol);
+  int rows = dim == R_NilValue ? 0 : rws_check_shape(x, dim, R_NilValue, true);
+  return rws_span_needs_marker(x, rows);
+}
+
 typedef struct attribute_writer {
   rws_writer* w;
   SEXP x;
@@ -192,7 +206,7 @@ static SEXP write_attribute(SEXP name, SEXP value, void* data)
   }
 
   uint8_t flags = 0;
-  if (rws_attribute_error(name, value, state->has_dim) &&
+  if (stored_attribute(state->x, name, value, state->has_dim) &&
       rws_has_elements(state->x) && !Rf_isS4(state->x))
     flags = RWS_SLOT_VALUE;
   write_symbol(w, name, flags);
