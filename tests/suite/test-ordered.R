@@ -73,6 +73,23 @@ test_that("ordered doubles use block-local integer differences without changing 
     expect_identical(rws_unserialize(bytes), mixed)
     Sys.unsetenv(compression_switches)
 
+    # Make exactly 8 or 9 of the 32 sampled neighbours tie with
+    # their distant counterparts. Either block compresses well if tried.
+    for (hits in c(23L, 24L)) {
+      x <- times[1:32768]
+      offset <- 1024L * (seq_len(32L - hits) - 1L)
+      x[offset + 2L] <- x[offset + 513L]
+      Sys.setenv(RWS_ORDERED = 0)
+      before <- rws_serialize(x, "compact")
+      Sys.unsetenv("RWS_ORDERED")
+      after <- rws_serialize(x, "compact")
+      if (hits == 23L)
+        expect_true(identical(before, after))
+      else
+        expect_true(bitwAnd(as.integer(after[12]), 64L) != 0L)
+      expect_true(identical(writeBin(x, raw()), writeBin(rws_unserialize(after), raw())))
+    }
+
     for (x in list(sample(times), runif(n), rnorm(n))) {
       Sys.setenv(RWS_ORDERED = 0)
       before <- rws_serialize(x, "compact")
