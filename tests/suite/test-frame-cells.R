@@ -139,3 +139,37 @@ test_that("a wrapper cannot shorten the saved frame halfway through a write", {
   expect_false(exists("b", envir = e, inherits = FALSE))
   expect_identical(rws_read(file), "previous")
 })
+
+test_that("dimensions retained on a shortened frame are metadata", {
+  cells <- pairlist(a = 1, b = 2)
+  # dim<- would also clear the tags.
+  attr(cells, "dim") <- 2L
+  file <- tempfile()
+  on.exit(unlink(file))
+
+  for (labels in list(NULL, list(c("a", "b")))) {
+    if (!is.null(labels))
+      attr(cells, "dimnames") <- labels
+    e <- evalq(environment(), cells, baseenv())
+    rm(b, envir = e)
+    expected <- unserialize(serialize(e, NULL))
+    expect_serialized_alike(expected, e)
+
+    rws_write(e, file)
+    for (out in list(roundtrip(e), rws_read(file))) {
+      expect_serialized_alike(out, expected)
+      expect_identical(names(out), "a")
+      expect_identical(out$a, 1)
+      expect_false(exists("b", envir = out, inherits = FALSE))
+      rm(a, envir = out)
+      expect_identical(length(out), 0L)
+    }
+  }
+
+  # The same mismatch on a standalone pairlist still fails validation.
+  bytes <- rws_serialize(cells)
+  at <- grepRaw("dim", bytes, fixed = TRUE)[1L] + 5L
+  expect_identical(bytes[at], as.raw(2))
+  bytes[at] <- as.raw(3)
+  expect_error(rws_unserialize(bytes), "dims exceed")
+})

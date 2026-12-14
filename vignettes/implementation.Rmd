@@ -157,7 +157,11 @@ cells in order. Each record holds a tag (possibly `NULL`), a value,
 the binding flags and any attributes. A promise is written as an object.
 The reader creates the environment with all its cells in place and
 registers it before reading the values. A binding can therefore refer
-back to the environment. Ordinary frames keep their existing encoding.
+back to the environment. Removing a binding can leave dimensions on
+an earlier cell that no longer match the length of the frame. As in
+base R, the attributes of a binding cell are metadata. The shape
+checks for arrays and standalone pairlists still apply to those
+objects. Ordinary frames keep their existing encoding.
 
 Hashed environments still need their hash chains. A workspace must
 restore named variables into an existing environment. In these cases

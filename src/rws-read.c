@@ -541,7 +541,7 @@ static void remember_attribute(SEXP* saved, SEXP value, const char* duplicate)
    calls. Each cell owns the original value, including shared references.
    Return the minimum length required by names for a pairlist whose tail
    may still be on the wire. */
-static R_xlen_t read_attributes(rws_reader* r, SEXP x, bool s4)
+static R_xlen_t read_attributes(rws_reader* r, SEXP x, bool s4, bool elements)
 {
   R_xlen_t names = 0;
   SEXP head = R_NilValue;
@@ -553,7 +553,6 @@ static R_xlen_t read_attributes(rws_reader* r, SEXP x, bool s4)
   SEXP tsp = NULL;
   bool check_tsp = false;
   bool marked_tsp = false;
-  bool elements = rws_has_elements(x);
   bool check_slots = elements && !s4;
   for (;;) {
     uint8_t tag = rws_peek_u8(r);
@@ -695,7 +694,7 @@ static void begin(rws_reader* r, SEXP x, uint8_t tag)
 static void finish(rws_reader* r, SEXP x, uint8_t tag)
 {
   if (tag & RWS_FLAG_ATTR)
-    read_attributes(r, x, (tag & RWS_FLAG_S4) != 0);
+    read_attributes(r, x, (tag & RWS_FLAG_S4) != 0, rws_has_elements(x));
 }
 
 /*
@@ -709,7 +708,7 @@ static void finish_leaf(rws_reader* r, SEXP x, uint8_t tag)
     return;
 
   keep(r, x);
-  read_attributes(r, x, (tag & RWS_FLAG_S4) != 0);
+  read_attributes(r, x, (tag & RWS_FLAG_S4) != 0, rws_has_elements(x));
   release(r, 1);
 }
 
@@ -1116,7 +1115,7 @@ static SEXP read_cells(rws_reader* r, uint8_t tag, SEXP* last, R_xlen_t* needed)
     /* Names on this cell count from here. Carry only the number of
        cells still needed, even if successive runs have names. */
     if (flags & RWS_CELL_ATTR) {
-      R_xlen_t names = read_attributes(r, cell, (flags & RWS_CELL_S4) != 0);
+      R_xlen_t names = read_attributes(r, cell, (flags & RWS_CELL_S4) != 0, true);
       if (names > *needed)
         *needed = names;
     }
@@ -1565,7 +1564,7 @@ static SEXP read_frame_cells(rws_reader* r, SEXP parent, uint8_t tag)
   UNPROTECT(1);
   begin(r, env, tag | RWS_FLAG_SHARED);
 
-  for (SEXP cell = cells; cell != R_NilValue; cell = CDR(cell), n--) {
+  for (SEXP cell = cells; cell != R_NilValue; cell = CDR(cell)) {
     uint8_t flags = rws_get_u8(r);
     int levels = flags & RWS_FRAME_NOTE_MASK;
     if (flags & RWS_FRAME_S4)
@@ -1589,11 +1588,10 @@ static SEXP read_frame_cells(rws_reader* r, SEXP parent, uint8_t tag)
     SETCAR(cell, value);
     rws_r.setlevels(cell, levels);
 
-    if (flags & RWS_FRAME_ATTR) {
-      R_xlen_t names = read_attributes(r, cell, (flags & RWS_FRAME_S4) != 0);
-      if (names > n)
-        rws_corrupt("too many names");
-    }
+    /* Removing a binding can leave dim and dimnames on an earlier
+       cell. Like R, restore them as metadata on the frame. */
+    if (flags & RWS_FRAME_ATTR)
+      read_attributes(r, cell, (flags & RWS_FRAME_S4) != 0, false);
   }
   return env;
 }

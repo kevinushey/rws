@@ -171,6 +171,7 @@ static bool stored_attribute(SEXP x, SEXP name, SEXP value, bool has_dim)
 typedef struct attribute_writer {
   rws_writer* w;
   SEXP x;
+  bool elements;
   bool has_dim;
   SEXP dimnames;
   bool class_sets_object;
@@ -206,17 +207,17 @@ static SEXP write_attribute(SEXP name, SEXP value, void* data)
   }
 
   uint8_t flags = 0;
-  if (stored_attribute(state->x, name, value, state->has_dim) &&
-      rws_has_elements(state->x) && !Rf_isS4(state->x))
+  if (state->elements && stored_attribute(state->x, name, value, state->has_dim) &&
+      !Rf_isS4(state->x))
     flags = RWS_SLOT_VALUE;
   write_symbol(w, name, flags);
   write_item(w, value, false);
   return NULL;
 }
 
-static void write_attributes(rws_writer* w, SEXP x)
+static void write_stored_attributes(rws_writer* w, SEXP x, bool elements)
 {
-  attribute_writer state = { w, x, !rws_has_elements(x), NULL, false };
+  attribute_writer state = { w, x, elements, !elements, NULL, false };
   rws_map_attributes(x, write_attribute, &state);
 
   /* R can keep the object bit when subassignment drops the class.
@@ -227,6 +228,11 @@ static void write_attributes(rws_writer* w, SEXP x)
   if ((Rf_isObject(x) != 0) != state.class_sets_object)
     end |= RWS_NULL_INVERT_OBJECT;
   rws_put_u8(w, end);
+}
+
+static void write_attributes(rws_writer* w, SEXP x)
+{
+  write_stored_attributes(w, x, rws_has_elements(x));
 }
 
 /* ---- vectors ---- */
@@ -1268,8 +1274,10 @@ static void write_frame_cells(rws_writer* w, SEXP frame)
     rws_put_u8(w, flags);
     write_item(w, sym, false);
     write_item(w, value, false);
+    /* The cell belongs to the frame. Its metadata does not describe
+       the shape of a standalone pairlist. */
     if (flags & RWS_FRAME_ATTR)
-      write_attributes(w, cell);
+      write_stored_attributes(w, cell, false);
     cell = CDR(cell);
     UNPROTECT(2);
   }
