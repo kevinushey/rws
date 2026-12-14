@@ -453,9 +453,12 @@ static void remember_attribute(SEXP* saved, SEXP value, const char* duplicate)
 
 /* Like R's unserialize(), build the attribute pairlist in order and attach
    it once. Keep the head in the reader's roots across nested read_item()
-   calls. Each cell owns the original value, including shared references. */
-static void read_attributes(rws_reader* r, SEXP x)
+   calls. Each cell owns the original value, including shared references.
+   Return the minimum length required by names for a pairlist whose tail
+   may still be on the wire. */
+static R_xlen_t read_attributes(rws_reader* r, SEXP x)
 {
+  R_xlen_t names = 0;
   SEXP head = R_NilValue;
   SEXP tail = R_NilValue;
   SEXP swapped = NULL;
@@ -537,15 +540,19 @@ static void read_attributes(rws_reader* r, SEXP x)
       remember_attribute(&tsp, value, "duplicate tsp");
       check_tsp = !Rf_isS4(x) && !(tag & RWS_SLOT_VALUE);
     } else if (!Rf_isS4(x) && !(tag & RWS_SLOT_VALUE)) {
-      if (name == R_NamesSymbol && Rf_xlength(value) > Rf_xlength(x))
-        rws_corrupt("too many names");
-      else if (name == R_RowNamesSymbol && TYPEOF(value) != INTSXP && TYPEOF(value) != STRSXP)
+      if (name == R_NamesSymbol) {
+        R_xlen_t n = Rf_xlength(value);
+        if (n > names)
+          names = n;
+      } else if (name == R_RowNamesSymbol && TYPEOF(value) != INTSXP && TYPEOF(value) != STRSXP)
         rws_corrupt("invalid row names");
       else if (name == rws_comment_symbol() && TYPEOF(value) != STRSXP)
         rws_corrupt("invalid comment");
     }
   }
 
+  if (names && rws_vector_type(TYPEOF(x)) && names > XLENGTH(x))
+    rws_corrupt("too many names");
   if (swapped != NULL)
     rws_corrupt("missing dimnames after swapped dimensions");
   if (marked_slot && Rf_isObject(x))
@@ -562,6 +569,7 @@ static void read_attributes(rws_reader* r, SEXP x)
     bool empty = rows == 0 || (rows < 0 && rws_vector_type(TYPEOF(x)) && XLENGTH(x) == 0);
     check_time_span(x, tsp, empty);
   }
+  return names;
 }
 
 /*
@@ -941,7 +949,7 @@ static SEXP read_list(rws_reader* r, uint8_t tag, SEXPTYPE type)
 /* ---- pairlists ---- */
 
 /* Read one run of cells, keeping the first alive until the caller links it. */
-static SEXP read_cells(rws_reader* r, uint8_t tag, SEXP* last)
+static SEXP read_cells(rws_reader* r, uint8_t tag, SEXP* last, R_xlen_t* needed)
 {
   R_xlen_t n = rws_get_count(r, 2);
   if (n == 0)
@@ -1010,8 +1018,15 @@ static SEXP read_cells(rws_reader* r, uint8_t tag, SEXP* last)
       SET_TAG(cell, read_item(r));
 
     SETCAR(cell, read_item(r));
-    if (flags & RWS_CELL_ATTR)
-      read_attributes(r, cell);
+    /* Names on this cell count from here. Carry only the number of
+       cells still needed, even if successive runs have names. */
+    if (flags & RWS_CELL_ATTR) {
+      R_xlen_t names = read_attributes(r, cell);
+      if (names > *needed)
+        *needed = names;
+    }
+    if (*needed > 0)
+      (*needed)--;
     *last = cell;
   }
   return x;
@@ -1020,7 +1035,8 @@ static SEXP read_cells(rws_reader* r, uint8_t tag, SEXP* last)
 static RWS_NOINLINE SEXP read_pairlist(rws_reader* r, uint8_t tag)
 {
   SEXP last;
-  SEXP x = read_cells(r, tag, &last);
+  R_xlen_t needed = 0;
+  SEXP x = read_cells(r, tag, &last, &needed);
 
   /* A shared tail starts another run. As on write, don't recurse even
      when every cell has its own id. */
@@ -1031,7 +1047,7 @@ static RWS_NOINLINE SEXP read_pairlist(rws_reader* r, uint8_t tag)
       break;
 
     SEXP previous = last;
-    SEXP next = read_cells(r, rws_get_u8(r), &last);
+    SEXP next = read_cells(r, rws_get_u8(r), &last, &needed);
     SETCDR(previous, next);
     release(r, 1);
   }
@@ -1039,6 +1055,12 @@ static RWS_NOINLINE SEXP read_pairlist(rws_reader* r, uint8_t tag)
   SEXP tail = read_item(r);
   if (tail != R_NilValue)
     SETCDR(last, tail);
+
+  /* A reference can supply the rest. Only walk as far as required. */
+  for (; needed > 0; needed--, tail = CDR(tail)) {
+    if (TYPEOF(tail) != LISTSXP && TYPEOF(tail) != LANGSXP && TYPEOF(tail) != DOTSXP)
+      rws_corrupt("too many names");
+  }
 
   release(r, 1);
   return x;

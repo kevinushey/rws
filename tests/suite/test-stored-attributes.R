@@ -95,6 +95,24 @@ test_that("a stored names attribute leaves the tags of a pairlist alone", {
   out <- roundtrip(x)
   expect_identical(names(out), names(x))
   expect_serialized_alike(out, x)
+
+  # A shared tail can start a separate run or be read by reference.
+  items <- list(x, cdr(x))
+  for (pair in list(items, rev(items))) {
+    out <- roundtrip(pair)
+    expect_serialized_alike(out, pair)
+    if (length(out[[1L]]) == 1L)
+      out <- rev(out)
+    expect_true(same_object(cdr(out[[1L]]), out[[2L]]))
+    expect_identical(names(out[[1L]]), c("a", "b"))
+  }
+
+  x <- asS4(x)
+  methods::slot(x, "names", check = FALSE) <- c("left", "right", "excess")
+  x <- asS3(x)
+  items <- list(x, cdr(x))
+  for (pair in list(items, rev(items)))
+    expect_error(roundtrip(pair), "too many names")
 })
 
 test_that("checking dimnames respects the rank and the stored list type", {
