@@ -73,6 +73,12 @@ attribute list is empty. Older readers recognize the NULL kind in the
 low five bits. Like R, rws saves only the elements in use, so the
 restored vector has no spare capacity.
 
+An S4 vector can have its `dimnames` slot before `dim`. In that case the
+writer exchanges their positions and sets bit `20` on the symbol or
+reference naming `dim`. Older readers ignore the bit and can still check
+the dimensions before setting the labels. New readers also restore the
+original order, including any slots between the two.
+
 Lengths and IDs use a variable number of bytes. Each byte contributes
 seven bits, least significant group first, and its high bit says whether
 another byte follows. That puts IDs 0 through 127 in one byte each and
