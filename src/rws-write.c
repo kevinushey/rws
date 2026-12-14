@@ -191,7 +191,11 @@ static SEXP write_attribute(SEXP name, SEXP value, void* data)
     }
   }
 
-  write_item(w, name, false);
+  uint8_t flags = 0;
+  if (rws_slot_value(name, value, state->has_dim) && rws_vector_type(TYPEOF(state->x)) &&
+      !Rf_isS4(state->x) && !Rf_isObject(state->x))
+    flags = RWS_SLOT_VALUE;
+  write_symbol(w, name, flags);
   write_item(w, value, false);
   return NULL;
 }

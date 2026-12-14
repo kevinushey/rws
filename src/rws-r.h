@@ -170,6 +170,8 @@ struct R_inpstream_st {
   X(void, MARK_NOT_MUTABLE, (SEXP))                                               \
   X(SEXP, Rf_getAttrib, (SEXP, SEXP))                                             \
   X(SEXP, Rf_setAttrib, (SEXP, SEXP, SEXP))                                       \
+  X(SEXP, Rf_coerceVector, (SEXP, SEXPTYPE))                                      \
+  X(Rboolean, Rf_inherits, (SEXP, const char*))                                   \
   X(SEXP, Rf_shallow_duplicate, (SEXP))                                           \
   X(Rboolean, R_compute_identical, (SEXP, SEXP, int))                             \
   X(const char*, Rf_type2char, (SEXPTYPE))                                        \
@@ -187,7 +189,7 @@ struct R_inpstream_st {
   /* vectors */                                                                   \
   X(SEXP, Rf_allocVector, (SEXPTYPE, R_xlen_t))                                   \
   X(int, LENGTH, (SEXP))                                                          \
-  X(int, Rf_nrows, (SEXP))                                                        \
+  X(R_xlen_t, Rf_xlength, (SEXP))                                                 \
   X(R_xlen_t, XLENGTH, (SEXP))                                                    \
   X(const void*, DATAPTR_RO, (SEXP))                                              \
   X(int*, LOGICAL, (SEXP))                                                        \
@@ -350,6 +352,8 @@ struct R_inpstream_st {
 # define MARK_NOT_MUTABLE rws_r.r_MARK_NOT_MUTABLE
 # define Rf_getAttrib rws_r.r_Rf_getAttrib
 # define Rf_setAttrib rws_r.r_Rf_setAttrib
+# define Rf_coerceVector rws_r.r_Rf_coerceVector
+# define Rf_inherits rws_r.r_Rf_inherits
 # define Rf_shallow_duplicate rws_r.r_Rf_shallow_duplicate
 # define R_compute_identical rws_r.r_R_compute_identical
 # define Rf_type2char rws_r.r_Rf_type2char
@@ -365,7 +369,7 @@ struct R_inpstream_st {
 
 # define Rf_allocVector rws_r.r_Rf_allocVector
 # define LENGTH rws_r.r_LENGTH
-# define Rf_nrows rws_r.r_Rf_nrows
+# define Rf_xlength rws_r.r_Rf_xlength
 # define XLENGTH rws_r.r_XLENGTH
 # define DATAPTR_RO rws_r.r_DATAPTR_RO
 # define LOGICAL rws_r.r_LOGICAL

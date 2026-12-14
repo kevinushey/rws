@@ -231,6 +231,10 @@ enum {
    older reader ignores this bit and sets 'dim' before 'dimnames'. */
 #define RWS_DIM_SWAPPED 0x20
 
+/* On an attribute name only. A slot can outlive the S4 bit, leaving
+   metadata that R would reject as an ordinary attribute. */
+#define RWS_SLOT_VALUE 0x40
+
 #define RWS_MARKER_NEW 0
 #define RWS_MARKER_DEFINED 1 /* followed by the object's id */
 
@@ -371,15 +375,34 @@ static inline bool rws_vector_type(SEXPTYPE type)
   }
 }
 
-/*
- * Whether 'x' has elements: a vector, or a cell of a pairlist. R checks
- * some attributes against those elements. See use_slot_assignment() in
- * rws-read.c for the names that can be slots even on an S4 vector.
- */
+/* Vectors and pairlist cells have elements to check the shape against. */
 static inline bool rws_has_elements(SEXP x)
 {
   SEXPTYPE type = TYPEOF(x);
   return rws_vector_type(type) || type == LISTSXP || type == LANGSXP || type == DOTSXP;
+}
+
+static inline SEXP rws_comment_symbol(void)
+{
+  /* R has no variable for this symbol in its headers. */
+  static SEXP symbol = NULL;
+  if (symbol == NULL)
+    symbol = Rf_install("comment");
+  return symbol;
+}
+
+/* asS3() can leave a slot on a plain vector. Only these representations
+   need a marker to distinguish them from a damaged ordinary attribute.
+   If there are dimensions, the labels always go through the shape checks. */
+static inline bool rws_slot_value(SEXP name, SEXP value, bool has_dim)
+{
+  if (name == R_DimNamesSymbol)
+    return !has_dim;
+  if (name == R_RowNamesSymbol)
+    return TYPEOF(value) != INTSXP && TYPEOF(value) != STRSXP;
+  if (name == R_TspSymbol)
+    return TYPEOF(value) != REALSXP && TYPEOF(value) != INTSXP && TYPEOF(value) != LGLSXP;
+  return name == rws_comment_symbol() && TYPEOF(value) != STRSXP;
 }
 
 /* ---- pointer table ---- */

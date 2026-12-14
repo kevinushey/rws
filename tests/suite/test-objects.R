@@ -129,10 +129,11 @@ test_that("an S4 matrix keeps integer labels in its dimnames slot", {
     expect_true(same_object(pair[[1L]]@dimnames, pair[[2L]]))
   }
 
-  # An ordinary matrix with just the S4 bit still gets R's padding.
+  # Base R also preserves a short list on a matrix with only its S4 bit set.
   m <- asS4(matrix(1:2, 1, 2))
   methods::slot(m, "dimnames", check = FALSE) <- list("row")
-  expect_identical(dimnames(roundtrip(m)), list("row", NULL))
+  expect_identical(roundtrip(m), unserialize(serialize(m, NULL)))
+  expect_identical(dimnames(roundtrip(m)), list("row"))
 })
 
 test_that("S4 slots named as the attributes that R has rules for round-trip", {
@@ -224,6 +225,7 @@ test_that("an S4 matrix keeps double dimensions and empty dimnames slots", {
 
   x@dim <- c(2, 2.5)
   expect_error(roundtrip(x), "dimension")
+  expect_error(roundtrip(asS3(x)), "dimension")
   x@dim <- c(2, 3)
   expect_error(roundtrip(x), "dims")
   x@dim <- c(1, 4)

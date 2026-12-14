@@ -96,6 +96,7 @@ typedef struct rws_runtime {
   void (*set_prcode)(SEXP x, SEXP v);
   void (*set_prenv)(SEXP x, SEXP v);
   void (*set_prvalue)(SEXP x, SEXP v);
+  void (*set_attrib)(SEXP x, SEXP v);
   SEXP (*alloc_sexp)(SEXPTYPE type);
   rws_varloc (*find_var_loc_in_frame)(SEXP env, SEXP sym);
 

@@ -183,6 +183,43 @@ test_that("attributes that do not fit the elements of a vector are rejected", {
   x <- structure(c(1, 2), dim = 2L, NAMES = letters[1:3])
   expect_error(rws_unserialize(patched(x, charToRaw("NAMES"), charToRaw("names"))), "names")
 
+  # The writer always sends the dimensions first. Otherwise setting
+  # them would silently remove these labels before they were checked.
+  for (labels in list(list("a"), list(c("a", "b")))) {
+    x <- structure(c(4, 5), DIMNAMES = labels)
+    attr(x, "dim") <- 2L
+    bytes <- patched(x, charToRaw("DIMNAMES"), charToRaw("dimnames"))
+    expect_error(rws_unserialize(bytes), "dimnames")
+
+    # Marking the labels as dimensionless metadata does not permit a
+    # later dimension to erase them either.
+    at <- grepRaw("dimnames", bytes, fixed = TRUE) - 2L
+    expect_identical(bytes[[at]], as.raw(0x89))
+    bytes[[at]] <- as.raw(0xc9)
+    expect_error(rws_unserialize(bytes), "dimnames")
+  }
+
+  # Short names assigned to a 1D array would replace its labels.
+  x <- structure(c(4, 5), dim = 2L, DIMNAMES = list("bad"), NAMES = "replacement")
+  bytes <- patched(x, charToRaw("DIMNAMES"), charToRaw("dimnames"))
+  at <- grepRaw("NAMES", bytes, fixed = TRUE)
+  bytes[at + 0:4] <- charToRaw("names")
+  expect_error(rws_unserialize(bytes), "dimnames")
+
+  # A second set of labels must not replace the first before checking it.
+  x <- matrix(1:4, 2L, dimnames = list(c("a", "b"), NULL))
+  attr(x, "DIMNAMES") <- list(NULL, c("c", "d"))
+  bytes <- patched(x, charToRaw("DIMNAMES"), charToRaw("dimnames"))
+  expect_error(rws_unserialize(bytes), "duplicate dimnames")
+  # The first axis now has the wrong number of labels but the second
+  # list still fits. Both dimensions multiply out to four.
+  x <- matrix(1:4, 2L, dimnames = list(c("a", "b"), NULL))
+  attr(x, "DIMNAMES") <- list(NULL, NULL)
+  bytes <- patched(x, int_bytes(c(2, 2)), int_bytes(c(1, 4)))
+  at <- grepRaw("DIMNAMES", bytes, fixed = TRUE)
+  bytes[at + 0:7] <- charToRaw("dimnames")
+  expect_error(rws_unserialize(bytes), "duplicate dimnames")
+
   # A pairlist whose shape is checked after linking the shared tail.
   cells <- pairlist(NULL, NULL)
   dim(cells) <- c(2L, 1L)
@@ -219,7 +256,11 @@ test_that("attributes that do not fit the elements of a vector are rejected", {
   expect_identical(rws_unserialize(patched(shared, int_bytes(c(2, 3)), int_bytes(c(2, 3)))), shared)
   expect_error(rws_unserialize(patched(shared, int_bytes(c(2, 3)), int_bytes(c(3, 2)))), "dimnames")
 
-  # Two different shapes for one S4 array, each valid on its own.
+  # Two different shapes for one array, each valid on its own.
+  x <- matrix(1:4, 2)
+  attr(x, "DIM") <- c(1L, 4L)
+  expect_error(rws_unserialize(patched(x, charToRaw("DIM"), charToRaw("dim"))), "duplicate dimensions")
+
   x <- asS4(matrix(1:4, 2))
   for (first in list(c(2, 2), c(2L, 2L))) {
     methods::slot(x, "dim", check = FALSE) <- first
@@ -227,6 +268,12 @@ test_that("attributes that do not fit the elements of a vector are rejected", {
     bytes <- patched(x, charToRaw("DIM"), charToRaw("dim"))
     expect_error(rws_unserialize(bytes), "duplicate dimensions")
   }
+
+  # A class must be a character vector, and a factor must store integers.
+  x <- structure(c(1, 2), CLASS = 1L)
+  expect_error(rws_unserialize(patched(x, charToRaw("CLASS"), charToRaw("class"))), "invalid class")
+  x <- structure(c(1, 2), CLASS = "factor")
+  expect_error(rws_unserialize(patched(x, charToRaw("CLASS"), charToRaw("class"))), "invalid factor")
 
   # On an ordinary vector these names still have their usual rules.
   v <- structure(c(1, 2), COMMENT = 7L, ROW.NAMES = 1.5)
