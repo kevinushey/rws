@@ -97,19 +97,21 @@ attaches it with `SET_ATTRIB`. It sets the object bit separately with
 attribute again could coerce a slot, pad a list of axis labels, or
 replace the tags of a pairlist.
 
-The reader checks the shape and labels separately, without changing
-the values or their sharing. Labels may repeat within `dimnames`. The
-reader rejects duplicate keys for attributes checked together, such
-as two `dimnames` entries for one array. A time series can keep its
-span after losing its last observation.
+The reader checks the shape and labels without changing the values
+or their sharing. A list or expression can hold literal extents. The
+reader never evaluates them. An empty dimension slot requires empty
+data, and a single axis can store its labels directly. Labels may
+repeat within `dimnames`. The reader rejects duplicate keys for
+attributes checked together, such as two `dimnames` entries for one
+array. A time series can keep its span after losing its last observation.
 
-Even after `asS3()` removes the class, a vector can retain a slot named
-`comment`, `row.names` or `tsp` whose type the ordinary setter rejects,
-or `dimnames` without dimensions. The writer marks these values with
-bit `40` on the symbol or reference naming the attribute. The reader
-checks that the name and value qualify for this representation before
-restoring the value. Older readers ignore the bit and can still reject
-these unusual attributes.
+After `asS3()`, an object can retain a slot called `comment`, `row.names`
+or `tsp` whose type the ordinary setter rejects, or `dimnames` without
+dimensions. The value can survive a change of class or a conversion
+from a list to a pairlist or call. The writer sets bit `40` on the
+symbol or reference naming such an attribute. The reader uses the
+same test on the stored representation to check for a missing or
+misplaced marker. Older readers may reject these unusual attributes.
 
 Lengths and IDs use a variable number of bytes. Each byte contributes
 seven bits, least significant group first, and its high bit says
