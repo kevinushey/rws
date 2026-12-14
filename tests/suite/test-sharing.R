@@ -580,6 +580,81 @@ test_that("closures made from one template share its body", {
   expect_identical(out[[2]](1), 2)
 })
 
+# A class laid out as S7 before 1.0 laid one out: a constructor with the
+# rest of the definition in its attributes. Every object of the class holds
+# the class as an attribute, and R's own serialization writes it again for
+# each one, which made saved ggplot2 plots large:
+# https://github.com/tidyverse/ggplot2/issues/6784
+#
+# The class names are not S7's, so that no S7 method applies to these.
+carried_class <- function(name, parent = NULL, properties = character()) {
+  own <- lapply(properties, carried_property)
+  names(own) <- properties
+
+  constructor <- sourceless_fn()
+  structure(
+    constructor,
+    name = name,
+    parent = parent,
+    properties = c(attr(parent, "properties"), own),
+    constructor = constructor,
+    class = "rws_test_class"
+  )
+}
+
+# With a default of its own, so that no two properties are written alike.
+carried_property <- function(name) {
+  structure(
+    list(name = name, validator = sourceless_fn(), default = runif(16)),
+    class = "rws_test_property"
+  )
+}
+
+carrying_object <- function(class, ...) {
+  object <- .Call(rws:::r_rws_bare_object)
+  attributes(object) <- c(list(class = attr(class, "name"), S7_class = class), list(...))
+  object
+}
+
+test_that("objects that carry the definition of their class share one copy of it", {
+  element <- carried_class("element", properties = "inherit.blank")
+  element_text <- carried_class(
+    "element_text",
+    parent = element,
+    properties = c("family", "face", "colour", "size", "hjust", "vjust", "angle", "lineheight", "margin", "debug")
+  )
+
+  n <- 50L
+  texts <- lapply(seq_len(n), function(i) carrying_object(element_text, size = i, inherit.blank = TRUE))
+  objects <- c(list(carrying_object(element, inherit.blank = FALSE)), texts)
+  expect_true(same_object(attr(texts[[1]], "S7_class"), attr(texts[[n]], "S7_class")))
+
+  # The objects take the room they would take without their class, plus
+  # the room of one class. A class written for each would take 'n' of those.
+  without <- lapply(objects, `attr<-`, "S7_class", NULL)
+  one_class <- length(rws_serialize(element_text, compress = FALSE))
+  expect_lt(
+    length(rws_serialize(objects, compress = FALSE)),
+    length(rws_serialize(without, compress = FALSE)) + 2 * one_class
+  )
+
+  for (compress in c(FALSE, TRUE)) {
+    out <- rws_unserialize(rws_serialize(objects, compress = compress))
+    expect_serialized_alike(out, objects)
+
+    read <- lapply(out, attr, "S7_class")
+    for (i in seq_len(n))
+      expect_true(same_object(read[[i + 1L]], read[[2L]]))
+
+    # the class that the other inherits from is the one its own object has
+    expect_true(same_object(attr(read[[2L]], "parent"), read[[1L]]))
+    expect_true(same_object(
+      attr(read[[2L]], "properties")$inherit.blank,
+      attr(read[[1L]], "properties")$inherit.blank
+    ))
+  }
+})
+
 test_that("objects with identity are read once", {
   e <- new.env(parent = emptyenv())
   ptr <- .Call(rws:::r_rws_new_extptr, "tag", NULL)
