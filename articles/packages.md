@@ -1,17 +1,11 @@
 # Saving objects from other packages
 
-A graph from igraph and a document from xml2 both contain an external
-pointer. You can save either directly with rws. After loading, try
-asking for the shortest path between two vertices or looking up a title
-in the XML document.
-
 An external pointer refers to something outside R’s memory manager. The
-address itself is useless in another session. Some packages can rebuild
-what they need from the R objects saved alongside the pointer. For xml2
-and terra, rws also knows how to ask the package for a representation it
-can save. These defaults work regardless of which package you load
-first. Reading the file in a fresh session loads the required namespaces
-automatically.
+address itself is useless in another session. Some packages, such as
+igraph, can rebuild what they need from the R objects saved alongside
+the pointer. For terra, rws asks the package to pack the object before
+saving it and unpack it on read. This works regardless of which package
+you load first. Reading a packed object loads terra if needed.
 
 Each example below uses one optional package. Run the setup once, then
 try any example for which you have the package installed. Each one
@@ -40,35 +34,6 @@ igraph::distances(restored, v = 1, to = 6)
 
 On a ring of ten vertices, vertices 1 and 6 are five edges apart in
 either direction. The result is a one-by-one matrix containing 5.
-
-## Querying a restored XML document
-
-rws uses
-[`xml2::xml_serialize()`](http://xml2.r-lib.org/reference/xml_serialize.md)
-and
-[`xml2::xml_unserialize()`](http://xml2.r-lib.org/reference/xml_serialize.md)
-for documents, nodes and node sets. You can leave them inside other
-objects, as in this list.
-
-``` r
-
-doc <- xml2::read_xml("<book><title>The Tempest</title></book>")
-rws_write(list(book = doc), path)
-
-books <- rws_read(path)
-title <- xml2::xml_find_first(books$book, "/book/title")
-xml2::xml_text(title)
-```
-
-The query should return `"The Tempest"`. Saving the title element on its
-own gives it a separate tree. If you save the element and its document
-together, edits to the restored element are visible through the restored
-document.
-
-The XML parser can join adjacent text nodes when it reads a document. If
-the number of text nodes changes, rws keeps separately saved text nodes
-on their own trees to preserve their original values. To edit the text
-in the document, select it again after loading.
 
 ## Letting terra pack a raster
 
@@ -196,10 +161,9 @@ registers the methods again. The installed version of your package needs
 to understand the representation you saved. If you expect that format to
 change, include a version number in the value returned by `wrap`.
 
-Treat the values passed to both methods as read-only. For example, if
-your object stores an XML node, return that node from `wrap` and keep it
-in the object built by `unwrap`. Wait until loading finishes to navigate
-to its ancestors or edit the tree.
+Treat the values passed to both methods as read-only. Other objects may
+still refer to the same environments or external pointers while the
+workspace is being saved or restored.
 
 See
 [`?rws_register_wrapper`](https://kevinushey.github.io/rws/reference/rws_register_wrapper.md)

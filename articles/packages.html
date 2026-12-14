@@ -73,17 +73,12 @@
 
     
     
-<p>A graph from igraph and a document from xml2 both contain an external
-pointer. You can save either directly with rws. After loading, try
-asking for the shortest path between two vertices or looking up a title
-in the XML document.</p>
 <p>An external pointer refers to something outside R’s memory manager.
-The address itself is useless in another session. Some packages can
-rebuild what they need from the R objects saved alongside the pointer.
-For xml2 and terra, rws also knows how to ask the package for a
-representation it can save. These defaults work regardless of which
-package you load first. Reading the file in a fresh session loads the
-required namespaces automatically.</p>
+The address itself is useless in another session. Some packages, such as
+igraph, can rebuild what they need from the R objects saved alongside
+the pointer. For terra, rws asks the package to pack the object before
+saving it and unpack it on read. This works regardless of which package
+you load first. Reading a packed object loads terra if needed.</p>
 <p>Each example below uses one optional package. Run the setup once,
 then try any example for which you have the package installed. Each one
 replaces the same temporary file.</p>
@@ -107,28 +102,6 @@ edges.</p>
 either direction. The result is a one-by-one matrix containing 5.</p>
 </div>
 <div class="section level2">
-<h2 id="querying-a-restored-xml-document">Querying a restored XML document<a class="anchor" aria-label="anchor" href="#querying-a-restored-xml-document"></a>
-</h2>
-<p>rws uses <code><a href="http://xml2.r-lib.org/reference/xml_serialize.html" class="external-link">xml2::xml_serialize()</a></code> and
-<code><a href="http://xml2.r-lib.org/reference/xml_serialize.html" class="external-link">xml2::xml_unserialize()</a></code> for documents, nodes and node sets.
-You can leave them inside other objects, as in this list.</p>
-<div class="sourceCode" id="cb3"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="va">doc</span> <span class="op">&lt;-</span> <span class="fu">xml2</span><span class="fu">::</span><span class="fu"><a href="http://xml2.r-lib.org/reference/read_xml.html" class="external-link">read_xml</a></span><span class="op">(</span><span class="st">"&lt;book&gt;&lt;title&gt;The Tempest&lt;/title&gt;&lt;/book&gt;"</span><span class="op">)</span></span>
-<span><span class="fu"><a href="../reference/rws_write.html">rws_write</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span>book <span class="op">=</span> <span class="va">doc</span><span class="op">)</span>, <span class="va">path</span><span class="op">)</span></span>
-<span></span>
-<span><span class="va">books</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/rws_write.html">rws_read</a></span><span class="op">(</span><span class="va">path</span><span class="op">)</span></span>
-<span><span class="va">title</span> <span class="op">&lt;-</span> <span class="fu">xml2</span><span class="fu">::</span><span class="fu"><a href="http://xml2.r-lib.org/reference/xml_find_all.html" class="external-link">xml_find_first</a></span><span class="op">(</span><span class="va">books</span><span class="op">$</span><span class="va">book</span>, <span class="st">"/book/title"</span><span class="op">)</span></span>
-<span><span class="fu">xml2</span><span class="fu">::</span><span class="fu"><a href="http://xml2.r-lib.org/reference/xml_text.html" class="external-link">xml_text</a></span><span class="op">(</span><span class="va">title</span><span class="op">)</span></span></code></pre></div>
-<p>The query should return <code>"The Tempest"</code>. Saving the title
-element on its own gives it a separate tree. If you save the element and
-its document together, edits to the restored element are visible through
-the restored document.</p>
-<p>The XML parser can join adjacent text nodes when it reads a document.
-If the number of text nodes changes, rws keeps separately saved text
-nodes on their own trees to preserve their original values. To edit the
-text in the document, select it again after loading.</p>
-</div>
-<div class="section level2">
 <h2 id="letting-terra-pack-a-raster">Letting terra pack a raster<a class="anchor" aria-label="anchor" href="#letting-terra-pack-a-raster"></a>
 </h2>
 <p>For a <code>SpatRaster</code>, rws calls <code><a href="https://rspatial.github.io/terra/reference/wrap.html" class="external-link">terra::wrap()</a></code>
@@ -136,7 +109,7 @@ before writing and <code><a href="https://rspatial.github.io/terra/reference/wra
 applies to <code>SpatVector</code>, <code>SpatExtent</code>,
 <code>SpatRasterDataset</code> and <code>SpatRasterCollection</code>
 when your version of terra provides the corresponding methods.</p>
-<div class="sourceCode" id="cb4"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb3"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">raster</span> <span class="op">&lt;-</span> <span class="fu">terra</span><span class="fu">::</span><span class="fu"><a href="https://rspatial.github.io/terra/reference/rast.html" class="external-link">rast</a></span><span class="op">(</span>nrows <span class="op">=</span> <span class="fl">2</span>, ncols <span class="op">=</span> <span class="fl">3</span>, vals <span class="op">=</span> <span class="fl">1</span><span class="op">:</span><span class="fl">6</span>, crs <span class="op">=</span> <span class="st">"EPSG:4326"</span><span class="op">)</span></span>
 <span><span class="fu"><a href="../reference/rws_write.html">rws_write</a></span><span class="op">(</span><span class="va">raster</span>, <span class="va">path</span><span class="op">)</span></span>
 <span></span>
@@ -158,7 +131,7 @@ you the packed object, which you can pass to
 <p>An lme4 model fit holds pointers to C++ objects. Like igraph, lme4
 can rebuild what it needs from the rest of the fit. We can check this by
 predicting reaction times for two subjects from the study.</p>
-<div class="sourceCode" id="cb5"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb4"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">fit</span> <span class="op">&lt;-</span> <span class="fu">lme4</span><span class="fu">::</span><span class="fu">lmer</span><span class="op">(</span><span class="va">Reaction</span> <span class="op">~</span> <span class="va">Days</span> <span class="op">+</span> <span class="op">(</span><span class="va">Days</span> <span class="op">|</span> <span class="va">Subject</span><span class="op">)</span>, data <span class="op">=</span> <span class="fu">lme4</span><span class="fu">::</span><span class="va">sleepstudy</span><span class="op">)</span></span>
 <span><span class="va">subjects</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/data.frame.html" class="external-link">data.frame</a></span><span class="op">(</span>Days <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="fl">1</span>, <span class="fl">5</span><span class="op">)</span>, Subject <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"308"</span>, <span class="st">"309"</span><span class="op">)</span><span class="op">)</span></span>
 <span><span class="va">expected</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/stats/predict.html" class="external-link">predict</a></span><span class="op">(</span><span class="va">fit</span>, newdata <span class="op">=</span> <span class="va">subjects</span><span class="op">)</span></span>
@@ -176,7 +149,7 @@ random effects for each subject.</p>
 plots keep the same data frame. Save them together so rws can write the
 data once. Each separate call to <code><a href="../reference/rws_write.html">rws_write()</a></code> would start a
 new record of which objects it had seen.</p>
-<div class="sourceCode" id="cb6"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb5"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="kw"><a href="https://rdrr.io/r/base/library.html" class="external-link">library</a></span><span class="op">(</span><span class="va"><a href="https://ggplot2.tidyverse.org" class="external-link">ggplot2</a></span><span class="op">)</span></span>
 <span></span>
 <span><span class="va">plots</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span></span>
@@ -194,7 +167,7 @@ comparison checks the points it would draw.</p>
 <p>Do the two plots still share the fuel economy column? On builds of R
 with memory profiling, <code><a href="https://rdrr.io/r/base/tracemem.html" class="external-link">tracemem()</a></code> gives us an identifier
 for each vector. A match means both plots use the very same vector.</p>
-<div class="sourceCode" id="cb7"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb6"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="kw">if</span> <span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/capabilities.html" class="external-link">capabilities</a></span><span class="op">(</span><span class="st">"profmem"</span><span class="op">)</span><span class="op">)</span> <span class="op">{</span></span>
 <span>  <span class="va">x</span> <span class="op">&lt;-</span> <span class="va">restored</span><span class="op">$</span><span class="va">weight</span><span class="op">$</span><span class="va">data</span><span class="op">$</span><span class="va">mpg</span></span>
 <span>  <span class="va">y</span> <span class="op">&lt;-</span> <span class="va">restored</span><span class="op">$</span><span class="va">power</span><span class="op">$</span><span class="va">data</span><span class="op">$</span><span class="va">mpg</span></span>
@@ -212,7 +185,7 @@ the square of each value. You can save space by storing the values alone
 and recomputing the squares when the object is read. Add rws to
 <code>Imports</code> in your package’s <code>DESCRIPTION</code> and
 register the pair when your namespace loads.</p>
-<div class="sourceCode" id="cb8"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb7"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">squared</span> <span class="op">&lt;-</span> <span class="kw">function</span><span class="op">(</span><span class="va">x</span><span class="op">)</span> <span class="op">{</span></span>
 <span>  <span class="fu"><a href="https://rdrr.io/r/base/structure.html" class="external-link">structure</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span>x <span class="op">=</span> <span class="va">x</span>, square <span class="op">=</span> <span class="va">x</span><span class="op">^</span><span class="fl">2</span><span class="op">)</span>, class <span class="op">=</span> <span class="st">"squared"</span><span class="op">)</span></span>
 <span><span class="op">}</span></span>
@@ -230,10 +203,9 @@ which registers the methods again. The installed version of your package
 needs to understand the representation you saved. If you expect that
 format to change, include a version number in the value returned by
 <code>wrap</code>.</p>
-<p>Treat the values passed to both methods as read-only. For example, if
-your object stores an XML node, return that node from <code>wrap</code>
-and keep it in the object built by <code>unwrap</code>. Wait until
-loading finishes to navigate to its ancestors or edit the tree.</p>
+<p>Treat the values passed to both methods as read-only. Other objects
+may still refer to the same environments or external pointers while the
+workspace is being saved or restored.</p>
 <p>See <code><a href="../reference/rws_register_wrapper.html">?rws_register_wrapper</a></code> for how rws chooses a method
 when an object has several classes.</p>
 </div>

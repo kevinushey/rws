@@ -100,13 +100,9 @@ object or itself select the same wrapper. Objects written entirely by
 R's own serializer, such as constants inside bytecode, bypass these
 methods.</p>
 <p>Treat the input to each method as read-only. In particular, avoid
-changing shared environments, external pointers or XML trees in place.
+changing shared environments or external pointers in place.
 Other objects that refer to them may still be loading. A method can
 build and modify a new object of its own.</p>
-<p>An <code>unwrap</code> method can keep an XML node it receives. If you need a
-related node to stay linked to the same document, include it in the
-value returned by <code>wrap</code>, or look it up after loading finishes. A node
-selected during <code>unwrap</code> may belong to a temporary tree.</p>
 <p>rws saves the class name and the name of the package that registered
 the methods. On read, rws loads that namespace if necessary and looks
 up the matching registration. Methods registered outside a package
@@ -119,8 +115,7 @@ wrapped objects.</p>
     <h2 id="built-in-wrappers">Built-in wrappers<a class="anchor" aria-label="anchor" href="#built-in-wrappers"></a></h2>
 
 
-<p>rws uses xml2's serialization methods for <code>xml_document</code>, <code>xml_node</code>
-and <code>xml_nodeset</code>. It uses terra's <code>wrap()</code> and <code>unwrap()</code> methods for
+<p>rws uses terra's <code>wrap()</code> and <code>unwrap()</code> methods for
 <code>SpatRaster</code>, <code>SpatVector</code>, <code>SpatExtent</code>, <code>SpatRasterDataset</code> and
 <code>SpatRasterCollection</code> where available. A packed raster can still
 depend on its source files.</p>

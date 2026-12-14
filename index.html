@@ -162,10 +162,11 @@
 <li>Shared vectors stay shared, even across different lists or data frames. One exception is compiled code. rws uses R’s own serializer for it, so vectors inside compiled code can be duplicated. Another is a list that holds, inside an environment, a copy of itself with other attributes. Elements that nothing else refers to are written for both.</li>
 <li>rws records package namespaces by name. If R can’t load a namespace, it warns and substitutes the global environment.</li>
 <li>By default, external pointers come back as null pointers and weak references come back empty. A package can use <code><a href="reference/rws_register_wrapper.html">rws_register_wrapper()</a></code> to save the data it needs to rebuild an object, even when the object is nested inside a list or workspace.</li>
-<li>rws includes wrappers for xml2 documents, nodes and node sets, and terra rasters, vectors, extents, raster datasets and collections. Save these objects directly. Large rasters can still depend on external files.</li>
+<li>rws includes wrappers for terra rasters, vectors, extents, raster datasets and collections. Save these objects directly. Large rasters can still depend on external files.</li>
 <li>Reading a wrapped object can load a package and run its reconstruction method. Only read data you trust.</li>
 </ul>
-<p>See <code><a href="reference/rws_save.html">?rws_save</a></code> and <code><a href="reference/rws_write.html">?rws_write</a></code> for details and exceptions. For examples with igraph, xml2, terra, lme4 and ggplot2, see <a href="https://github.com/kevinushey/rws/blob/main/vignettes/packages.Rmd" class="external-link">Saving objects from other packages</a>.</p>
+<p>Earlier development versions included an xml2 wrapper. To recover files written with that wrapper, open them with the version that wrote them and export the XML before upgrading. Without a registered wrapper, saving an xml2 object loses its live pointers on reload.</p>
+<p>See <code><a href="reference/rws_save.html">?rws_save</a></code> and <code><a href="reference/rws_write.html">?rws_write</a></code> for details and exceptions. For examples with igraph, terra, lme4 and ggplot2, see <a href="https://github.com/kevinushey/rws/blob/main/vignettes/packages.Rmd" class="external-link">Saving objects from other packages</a>.</p>
 </div>
 <div class="section level2">
 <h2 id="use-from-c">Use from C<a class="anchor" aria-label="anchor" href="#use-from-c"></a>
