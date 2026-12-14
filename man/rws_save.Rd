@@ -5,7 +5,7 @@
 \alias{rws_load}
 \title{Save and load a workspace}
 \usage{
-rws_save(file, envir = globalenv(), compress = FALSE)
+rws_save(file, envir = globalenv(), compress = TRUE)
 
 rws_load(file, envir = globalenv())
 }
@@ -42,6 +42,13 @@ object, it checks whether each environment it encounters is a
 namespace before calling the rws serialization hook. This check can
 call an active binding named \code{.__NAMESPACE__.} or an active \code{spec}
 binding in the environment that \code{.__NAMESPACE__.} refers to.
+
+As an object, a plain evaluation frame keeps its binding cells,
+including unnamed cells and attributes on the cells. As the source
+of a workspace, \code{envir} supplies named bindings only. A cell without
+a name causes an error and cell attributes are omitted.
+If a name to load is already bound more than once in \code{envir},
+\code{rws_load()} stops before replacing that name.
 
 References to \code{envir} itself, such as the environments of functions
 defined in it, are stored symbolically. After \code{rws_load()} they refer to
@@ -98,11 +105,11 @@ A failed save leaves any existing file at \code{file} untouched.
 All modes are lossless. Choose how much work to spend reducing the
 size of a file or raw vector.
 \itemize{
-\item \code{"none"} (\code{FALSE}, the default) writes uncompressed data.
+\item \code{"none"} (\code{FALSE}) writes uncompressed data.
 \item \code{"fast"} uses Zstandard, numeric packing and byte shuffling. It
 reuses successful choices on similar blocks and skips extra passes
 to handle outliers or split blocks.
-\item \code{"balanced"} (\code{TRUE}) also checks whether setting aside outliers or
+\item \code{"balanced"} (\code{TRUE}, the default) also checks whether setting aside outliers or
 splitting a block into smaller ranges can save space. It samples
 numeric blocks to decide when to try storing differences between
 successive integers or aligning packed values to whole bytes.
@@ -118,8 +125,10 @@ only if it saves space.
 
 Readers detect compression automatically. Files that use newer
 encodings, including integer differences and string dictionaries,
-require a reader that supports them. Use \code{"none"} to share files
-with older versions of rws.
+require a reader that supports them. Use \code{"none"} to avoid these
+encodings. Even without compression, repeated names, unnamed cells
+and attributes on binding cells require a reader that supports the
+corresponding environment format.
 }
 
 \examples{

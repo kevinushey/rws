@@ -20,6 +20,13 @@
 #' call an active binding named `.__NAMESPACE__.` or an active `spec`
 #' binding in the environment that `.__NAMESPACE__.` refers to.
 #'
+#' As an object, a plain evaluation frame keeps its binding cells,
+#' including unnamed cells and attributes on the cells. As the source
+#' of a workspace, `envir` supplies named bindings only. A cell without
+#' a name causes an error and cell attributes are omitted.
+#' If a name to load is already bound more than once in `envir`,
+#' `rws_load()` stops before replacing that name.
+#'
 #' References to `envir` itself, such as the environments of functions
 #' defined in it, are stored symbolically. After `rws_load()` they refer to
 #' the environment that was loaded into.
@@ -70,11 +77,11 @@
 #' All modes are lossless. Choose how much work to spend reducing the
 #' size of a file or raw vector.
 #'
-#' * `"none"` (`FALSE`, the default) writes uncompressed data.
+#' * `"none"` (`FALSE`) writes uncompressed data.
 #' * `"fast"` uses Zstandard, numeric packing and byte shuffling. It
 #'   reuses successful choices on similar blocks and skips extra passes
 #'   to handle outliers or split blocks.
-#' * `"balanced"` (`TRUE`) also checks whether setting aside outliers or
+#' * `"balanced"` (`TRUE`, the default) also checks whether setting aside outliers or
 #'   splitting a block into smaller ranges can save space. It samples
 #'   numeric blocks to decide when to try storing differences between
 #'   successive integers or aligning packed values to whole bytes.
@@ -89,8 +96,10 @@
 #'
 #' Readers detect compression automatically. Files that use newer
 #' encodings, including integer differences and string dictionaries,
-#' require a reader that supports them. Use `"none"` to share files
-#' with older versions of rws.
+#' require a reader that supports them. Use `"none"` to avoid these
+#' encodings. Even without compression, repeated names, unnamed cells
+#' and attributes on binding cells require a reader that supports the
+#' corresponding environment format.
 #'
 #' @param file The path of the file to write or read.
 #' @param envir The environment to save, or to load into.
@@ -113,7 +122,7 @@
 #' identical(loaded$x, workspace$x)
 #'
 #' @export
-rws_save <- function(file, envir = globalenv(), compress = FALSE) {
+rws_save <- function(file, envir = globalenv(), compress = TRUE) {
   invisible(.Call(r_rws_save, envir, rws_path(file), compress))
 }
 
@@ -145,7 +154,7 @@ rws_load <- function(file, envir = globalenv()) {
 #' identical(rws_unserialize(rws_serialize(x)), x)
 #'
 #' @export
-rws_write <- function(x, file, compress = FALSE) {
+rws_write <- function(x, file, compress = TRUE) {
   invisible(.Call(r_rws_write, x, rws_path(file), compress))
 }
 
@@ -157,7 +166,7 @@ rws_read <- function(file) {
 
 #' @rdname rws_write
 #' @export
-rws_serialize <- function(x, compress = FALSE) {
+rws_serialize <- function(x, compress = TRUE) {
   .Call(r_rws_serialize, x, compress)
 }
 

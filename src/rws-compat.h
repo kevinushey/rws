@@ -90,6 +90,8 @@ typedef struct rws_runtime {
   int (*setlevels)(SEXP x, int v);
   void (*set_object)(SEXP x, int v);
   SEXP (*hashtab)(SEXP x);
+  SEXP (*frame)(SEXP x);
+  SEXP (*new_environment)(SEXP names, SEXP values, SEXP parent);
   SEXP (*prcode)(SEXP x);
   SEXP (*prenv)(SEXP x);
   SEXP (*prvalue)(SEXP x);
@@ -176,6 +178,8 @@ static inline bool rws_utf8_locale(void)
 }
 
 /* The flags that LEVELS() returns, as R's Defn.h has them. */
+#define RWS_LEVELS_LOCKED (1 << 14)       /* of a binding cell */
+#define RWS_LEVELS_ACTIVE (1 << 15)
 #define RWS_LEVELS_MISSING 0x0f           /* of a frame cell, or of an argument: see rws_cell_note() */
 #define RWS_LEVELS_S4 (1 << 4)            /* of any object: what Rf_isS4() returns */
 #define RWS_LEVELS_GROWABLE (1 << 5)      /* of a vector */

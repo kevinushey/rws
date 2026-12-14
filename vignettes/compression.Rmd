@@ -14,7 +14,7 @@ vignette: >
 If you save a workspace every few minutes, you may care most about
 how long each save takes. If you send the file to a colleague, a
 smaller file may be worth the wait. Start by comparing the default
-(`compress = FALSE`) with `compress = TRUE` on your own data.
+(`compress = TRUE`) with `compress = FALSE` on your own data.
 
 All four modes are lossless. Pass `compress` to `rws_save()`,
 `rws_write()` or `rws_serialize()`. Readers detect the encoding
@@ -22,9 +22,9 @@ automatically.
 
 | Mode | When to use it |
 | --------------- | ----------------------------------------- |
-| `"none"` or `FALSE` (default) | Leave compression off for quick saves and loads. |
+| `"none"` or `FALSE` | Leave compression off for quick saves and loads. |
 | `"fast"` | Save frequently and keep files small. This mode reuses decisions on similar blocks. |
-| `"balanced"` or `TRUE` | Spend more time checking for patterns in numeric data, such as small differences between successive integers. |
+| `"balanced"` or `TRUE` (default) | Spend more time checking for patterns in numeric data, such as small differences between successive integers. |
 | `"compact"` | Look for repeated data and patterns across columns when file size matters most. Writes can take longer, and both reads and writes can use more memory. |
 
 ## Compare two ways to record the same measurements
