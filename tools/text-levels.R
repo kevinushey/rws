@@ -37,6 +37,7 @@ x <- switch(name,
     tags = sample(letters, 3), n = sample.int(100L, 5)
   )),
   numeric = runif(n),
+  raw = charToRaw(paste(ids(seq_len(100000L)), collapse = "\n")),
   stop("unknown workload")
 )
 stopifnot(length(x) > 0L)
@@ -57,9 +58,9 @@ load_ms <- median(replicate(5, elapsed(rws_read(path))))
 bytes <- readBin(path, "raw", file.size(path))
 unlink(path)
 stopifnot(length(bytes) <= length(reference))
-if (name == "numeric" || trial == "6")
+if (name %in% c("numeric", "raw") || trial == "6")
   stopifnot(identical(bytes, reference))
-if (name == "shuffled" && trial != "6")
+if (name %in% c("shuffled", "records") && trial != "6")
   stopifnot(length(bytes) < length(reference))
 # Compare through the reader, including bytecode, without depending on
 # equality of newly constructed environments inside namespace objects.

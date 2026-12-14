@@ -27,7 +27,7 @@ mkdir "$work/src" "$work/lib"
 git archive e1c4fac1616bc524e4dfbb234386503648a92fed | tar -x -C "$work/src"
 patch -d "$work/src" -p1 < tools/text-levels.patch
 R CMD INSTALL --library="$work/lib" "$work/src"
-for object in shuffled ordered repeated timestamps news code tools records numeric
+for object in shuffled ordered repeated timestamps news code tools records numeric raw
 do
   for level in 6 15 btopt 19
   do
@@ -60,3 +60,4 @@ R 4.6.1 on Apple silicon, bundled Zstandard 1.6.0. Each cell gives
 | tools | 1,913,571 / 240.2 / 35.6 / 306.4 | 1,747,119 / 1627.9 / 35.0 / 306.4 | 1,781,686 / 1456.3 / 35.8 / 310.6 | 1,647,699 / 3628.8 / 37.4 / 306.3 |
 | records | 1,693,193 / 69.0 / 15.7 / 210.5 | 1,474,235 / 687.0 / 15.6 / 213.8 | 1,481,695 / 576.4 / 16.2 / 213.3 | 1,454,994 / 1398.5 / 16.7 / 216.2 |
 | numeric | 4,137,555 / 26.7 / 2.1 / 120.0 | 4,137,555 / 26.8 / 2.2 / 118.3 | 4,137,555 / 26.9 / 2.1 / 117.8 | 4,137,555 / 27.5 / 2.2 / 121.5 |
+| raw | 57,731 / 1.8 / 0.6 / 100.1 | 57,731 / 2.0 / 0.6 / 97.2 | 57,731 / 1.6 / 0.6 / 100.7 | 57,731 / 1.6 / 0.6 / 97.6 |
