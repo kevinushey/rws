@@ -2,7 +2,7 @@
 #define RWS_ZSTD_H
 
 /*
- * The only way into the bundled Zstandard library; see rws-zstd.c. Sizes
+ * The only way into the Zstandard library; see rws-zstd.c. Sizes
  * are at most RWS_BLOCK_SIZE.
  */
 

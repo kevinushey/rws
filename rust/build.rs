@@ -26,6 +26,13 @@ fn main() {
     build.include("inst/include");
     build.files(SOURCES);
 
+    #[cfg(feature = "system-zstd")]
+    {
+        let zstd = pkg_config::probe_library("libzstd").expect("system-zstd requires libzstd");
+        build.define("RWS_USE_SYSTEM_ZSTD", None);
+        build.includes(zstd.include_paths);
+    }
+
     if build.get_compiler().is_like_msvc() {
         // 'restrict' is not a keyword of the compiler's default language
         build.flag("/std:c11");

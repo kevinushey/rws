@@ -165,6 +165,51 @@ jobs:
         if: runner.os != 'Windows'
         run: R CMD cargo test --test embed
 
+  system-zstd:
+    runs-on: ubuntu-latest
+
+    name: external Zstandard
+
+    steps:
+      - uses: actions/checkout@v6
+      - uses: r-lib/actions/setup-r@v2
+
+      - name: Install Zstandard
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libzstd-dev pkg-config
+
+      - name: Build the R package with and without the bundled sources
+        run: |
+          mkdir "$RUNNER_TEMP/bundled" "$RUNNER_TEMP/system"
+          R CMD INSTALL --clean -l "$RUNNER_TEMP/bundled" .
+          # All three external builds must work without the bundled copy.
+          mv src/zstd "$RUNNER_TEMP/zstd"
+          RWS_USE_SYSTEM_ZSTD=1 R CMD INSTALL --preclean -l "$RUNNER_TEMP/system" .
+
+      - name: Read compressed files in both directions
+        run: |
+          cd "$RUNNER_TEMP"
+          for build in bundled system bundled; do
+            R_LIBS="$RUNNER_TEMP/$build" Rscript --vanilla - <<'RS'
+          library(rws)
+          x <- list(sin(seq_len(100000)), as.raw(rep(1:8, 50000)))
+          for (mode in c("fast", "balanced", "compact")) {
+            file <- paste0(mode, ".rws")
+            if (file.exists(file))
+              stopifnot(identical(rws_read(file), x))
+            rws_write(x, file, compress = mode)
+          }
+          RS
+          done
+
+      - name: Run the C and Rust embedding tests with system Zstandard
+        run: |
+          cmake -S . -B build -DRWS_USE_SYSTEM_ZSTD=ON
+          cmake --build build
+          ctest --test-dir build --output-on-failure
+          R CMD cargo test --features system-zstd
+
   # R for Windows is built with gcc, and so is the package. A program that
   # embeds R may be built with Microsoft's compiler, which takes neither all
   # of R's headers as C nor R.dll to link against: see inst/include/rws.h
