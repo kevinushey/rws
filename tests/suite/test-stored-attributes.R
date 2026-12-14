@@ -1,27 +1,5 @@
-# Attributes can outlive their original class and shape.
-check_stored_attribute <- function(x, name) {
-  value <- attr(x, name, exact = TRUE)
-  expect_false(is.null(value))
-  if (isS4(x))
-    expect_true(methods::validObject(x))
-
-  # Read the name and value as new items and again as references.
-  for (mode in c("none", "fast", "balanced", "compact")) {
-    pair <- list(x, value)
-    for (items in list(pair, list(as.name(name), value, x))) {
-      out <- rws_unserialize(rws_serialize(items, compress = mode))
-      expect_identical(out, items)
-      expect_serialized_alike(out, items)
-      y <- if (length(out) == 2L) out[[1L]] else out[[3L]]
-      expect_true(same_object(attr(y, name, exact = TRUE), out[[2L]]))
-      if (isS4(y))
-        expect_true(methods::validObject(y))
-    }
-  }
-}
-
 test_that("dimension slots keep their original representation after checking the extents", {
-  check <- function(value, n, invalid = NULL) {
+  check <- function(value, n, ...) {
     cls <- paste0("RwsStoredDim_", typeof(value))
     make <- methods::setClass(
       cls,
@@ -36,7 +14,7 @@ test_that("dimension slots keep their original representation after checking the
     x@dim <- value
     check_stored_attribute(x, "dim")
     check_stored_attribute(asS3(x), "dim")
-    if (!is.null(invalid)) {
+    for (invalid in list(...)) {
       x@dim <- invalid
       for (obj in list(x, asS3(x)))
         expect_error(suppressWarnings(roundtrip(obj)), "dimension")
@@ -47,7 +25,111 @@ test_that("dimension slots keep their original representation after checking the
   check(TRUE, 1L)
   check(as.raw(2), 2L)
   check(2 + 0i, 2L, 2 + 1i)
-  check(list(2L), 2L, list(2 + 1i))
+  check(list(2L), 2L, list(2 + 1i), list(c(2L, 3L)))
+  # An expression can contain literal extents. Never execute a call
+  # to obtain one, even when the result would be the right length.
+  check(expression(2L), 2L, expression(1L + 1L))
+})
+
+test_that("an empty data slot can have an empty dimension slot", {
+  make <- methods::setClass(
+    "RwsStoredEmptyDim",
+    contains = "numeric",
+    slots = c(dim = "integer"),
+    where = environment()
+  )
+  on.exit(methods::removeClass("RwsStoredEmptyDim", where = environment()))
+
+  x <- make()
+  expect_identical(x@dim, integer())
+  check_stored_attribute(x, "dim")
+  check_stored_attribute(asS3(x), "dim")
+})
+
+test_that("a single axis can store its labels directly", {
+  make <- methods::setClass(
+    "RwsStoredAxis",
+    contains = "numeric",
+    slots = c(dimnames = "character"),
+    where = environment()
+  )
+  on.exit(methods::removeClass("RwsStoredAxis", where = environment()))
+
+  x <- make()
+  x[1:2] <- c(4, 5)
+  dim(x) <- 2L
+  x@dimnames <- c("a", "b")
+  check_stored_attribute(x, "dimnames")
+  check_stored_attribute(asS3(x), "dimnames")
+
+  x@dimnames <- "a"
+  expect_error(roundtrip(x), "dimnames")
+  expect_error(roundtrip(asS3(x)), "dimnames")
+})
+
+test_that("a stored attribute can keep or acquire an S3 class", {
+  check <- function(base) {
+    cls <- paste0("RwsStoredNote_", base)
+    make <- methods::setClass(
+      cls,
+      contains = base,
+      slots = c(comment = "integer"),
+      where = environment()
+    )
+    on.exit(methods::removeClass(cls, where = environment()))
+
+    x <- make()
+    x@comment <- 7L
+    if (base == "numeric")
+      x[1:2] <- c(4, 5)
+    expect_true(methods::validObject(x))
+    y <- asS3(x)
+    if (base == "numeric") {
+      check_stored_attribute(ts(y), "comment")
+      # R 3.6's I() reassigns all the attributes and rejects the comment.
+      class(y) <- "AsIs"
+      check_stored_attribute(y, "comment")
+      expect_kept(data.frame(a = y))
+    } else {
+      expect_true(inherits(y, base))
+      check_stored_attribute(y, "comment")
+    }
+  }
+  for (base in c("data.frame", "factor", "ts", "numeric"))
+    check(base)
+})
+
+test_that("stored attributes follow a list into pairlists and calls", {
+  check <- function(name, value) {
+    cls <- paste0("RwsStoredCells_", name)
+    make <- methods::setClass(
+      cls,
+      contains = "list",
+      slots = setNames(class(value), name),
+      where = environment()
+    )
+    on.exit(methods::removeClass(cls, where = environment()))
+    x <- make()
+    x[1:3] <- list(quote(sum), 1, 2)
+    methods::slot(x, name) <- value
+    expect_true(methods::validObject(x))
+
+    cells <- as.pairlist(asS3(x))
+    check_stored_attribute(cells, name)
+    check_stored_attribute(as.call(cells), name)
+    expect_identical(eval(roundtrip(as.call(cells))), 3)
+
+    # Without the marker a call still needs an ordinary attribute.
+    bytes <- rws_serialize(as.call(cells), compress = "none")
+    at <- grepRaw(name, bytes, fixed = TRUE) - 2L
+    expect_identical(bytes[[at]], as.raw(0xc9))
+    bytes[[at]] <- as.raw(0x89)
+    expect_error(rws_unserialize(bytes), "invalid")
+  }
+
+  check("comment", 7L)
+  check("row.names", 1.5)
+  check("tsp", "sample")
 })
 
 test_that("each extent must be valid even when the product matches", {
@@ -117,7 +199,15 @@ test_that("a stored names attribute leaves the tags of a pairlist alone", {
 
 test_that("checking dimnames respects the rank and the stored list type", {
   x <- asS4(matrix(1:4, 2L))
-  for (bad in list("text", list(NULL, NULL, NULL), list(quote(a), NULL), pairlist("a", NULL))) {
+  # Flat labels still need a single axis, even if they fit the first one.
+  invalid <- list(
+    "text",
+    c("a", "b"),
+    list(NULL, NULL, NULL),
+    list(quote(a), NULL),
+    pairlist("a", NULL)
+  )
+  for (bad in invalid) {
     methods::slot(x, "dimnames", check = FALSE) <- bad
     expect_error(roundtrip(x), "dimnames")
   }
@@ -230,8 +320,7 @@ test_that("a slot marker only applies to metadata with a nonstandard type", {
   expect_error(rws_unserialize(mark(unclass(ts(c(1, 2))), "tsp")), "invalid slot marker")
   expect_error(rws_unserialize(mark(structure(1, comment = "x"), "comment")), "invalid slot marker")
 
-  # The class may come after the marked slot. Without it the same
-  # integer is metadata left by asS3().
+  # A later class does not change the meaning of an earlier marker.
   marked_comment <- function(x) {
     bytes <- mark(x, "COMMENT")
     at <- grepRaw("COMMENT", bytes, fixed = TRUE)
@@ -242,7 +331,10 @@ test_that("a slot marker only applies to metadata with a nonstandard type", {
   expect_identical(attr(rws_unserialize(marked_comment(x)), "comment"), 7L)
   class(x) <- "example"
   expect_identical(names(attributes(x)), c("COMMENT", "class"))
-  expect_error(rws_unserialize(marked_comment(x)), "slot marker on a classed object")
+  bytes <- marked_comment(x)
+  expect_identical(attr(rws_unserialize(bytes), "comment"), 7L)
+  bytes[[grepRaw("comment", bytes, fixed = TRUE) - 2L]] <- as.raw(0x89)
+  expect_error(rws_unserialize(bytes), "invalid comment")
 
   # An empty second class must not hide the original class.
   attr(x, "CLASS") <- character()
@@ -269,16 +361,37 @@ test_that("a time span can outlive the last observation", {
   x[[1L]] <- NULL
   check_stored_attribute(x, "tsp")
 
-  # A matrix with zero rows needs the ts class to keep a stale span.
+  # A matrix with zero rows retains a stale span after losing its ts class.
   dim(x) <- c(0L, 1L)
   check_stored_attribute(x, "tsp")
-  expect_error(roundtrip(unclass(x)), "time series")
+  bytes <- rws_serialize(x, compress = "none")
+  at <- grepRaw("tsp", bytes, fixed = TRUE) - 2L
+  expect_identical(bytes[[at]], as.raw(0x89))
+  expect_identical(rws_unserialize(bytes), x)
+  bytes[[at]] <- as.raw(0xc9)
+  expect_error(rws_unserialize(bytes), "invalid slot marker")
+  check_stored_attribute(unclass(x), "tsp")
 
   # A matrix with zero columns can still have observations on the time axis.
   y <- ts(matrix(1:4, 2L))[, FALSE, drop = FALSE]
   expect_identical(dim(y), c(2L, 0L))
   check_stored_attribute(y, "tsp")
   check_stored_attribute(unclass(y), "tsp")
+  plain <- unclass(y)
+  bytes <- rws_serialize(plain, compress = "none")
+  at <- grepRaw("tsp", bytes, fixed = TRUE) - 2L
+  expect_identical(bytes[[at]], as.raw(0x89))
+  expect_identical(rws_unserialize(bytes), plain)
+
+  # asS3() can keep the double dimension slot of an S4 matrix.
+  formal <- asS4(y)
+  methods::slot(formal, "dim", check = FALSE) <- c(2, 0)
+  plain <- asS3(formal)
+  expect_identical(typeof(dim(plain)), "double")
+  bytes <- rws_serialize(plain, compress = "none")
+  at <- grepRaw("tsp", bytes, fixed = TRUE) - 2L
+  expect_identical(bytes[[at]], as.raw(0x89))
+  expect_identical(rws_unserialize(bytes), plain)
 
   y <- ts(matrix(1:3, nrow = 1L))
   check_stored_attribute(drop(y[, FALSE, drop = FALSE]), "tsp")
