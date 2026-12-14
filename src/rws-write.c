@@ -159,6 +159,7 @@ typedef struct attribute_writer {
   SEXP x;
   bool has_dim;
   SEXP dimnames;
+  bool class_sets_object;
 } attribute_writer;
 
 /* An S4 constructor can put 'dimnames' before 'dim'. Older readers
@@ -168,6 +169,9 @@ static SEXP write_attribute(SEXP name, SEXP value, void* data)
 {
   attribute_writer* state = data;
   rws_writer* w = state->w;
+
+  if (name == R_ClassSymbol)
+    state->class_sets_object = TYPEOF(value) == STRSXP && XLENGTH(value) > 0;
 
   if (name == R_DimNamesSymbol && !state->has_dim) {
     SEXP dim = Rf_getAttrib(state->x, R_DimSymbol);
@@ -194,9 +198,17 @@ static SEXP write_attribute(SEXP name, SEXP value, void* data)
 
 static void write_attributes(rws_writer* w, SEXP x)
 {
-  attribute_writer state = { w, x, !rws_has_elements(x), NULL };
+  attribute_writer state = { w, x, !rws_has_elements(x), NULL, false };
   rws_map_attributes(x, write_attribute, &state);
-  rws_put_u8(w, keep_growable_bit(x) ? RWS_NULL_GROWABLE : RWS_NULL);
+
+  /* R can keep the object bit when subassignment drops the class.
+     Only write what setting the attributes will not restore. */
+  uint8_t end = RWS_NULL;
+  if (keep_growable_bit(x))
+    end |= RWS_NULL_GROWABLE;
+  if ((Rf_isObject(x) != 0) != state.class_sets_object)
+    end |= RWS_NULL_INVERT_OBJECT;
+  rws_put_u8(w, end);
 }
 
 /* ---- vectors ---- */
@@ -814,7 +826,7 @@ static SEXP write_cells(rws_writer* w, SEXP x, uint8_t tag)
     uint8_t flags = 0;
     if (TAG(cell) != R_NilValue)
       flags |= RWS_CELL_TAG;
-    if (rws_has_attributes(cell))
+    if (rws_has_attributes(cell) || Rf_isObject(cell))
       flags |= RWS_CELL_ATTR;
     /* asked for once: a list of code is mostly cells */
     int levels = rws_r.levels(cell);
@@ -1969,7 +1981,7 @@ static bool write_item(rws_writer* w, SEXP x, bool force_shared)
 
   if (shared)
     tag |= RWS_FLAG_SHARED;
-  if (rws_has_attributes(x) || keep_growable_bit(x))
+  if (rws_has_attributes(x) || keep_growable_bit(x) || Rf_isObject(x))
     tag |= RWS_FLAG_ATTR;
   if (Rf_isS4(x))
     tag |= RWS_FLAG_S4;

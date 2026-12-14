@@ -197,7 +197,6 @@ static struct {
   void (*set_cloenv)(SEXP closure, SEXP v);
   SEXP (*attrib)(SEXP x);
   void (*set_attrib)(SEXP x, SEXP v);
-  void (*set_object)(SEXP x, int v);
   void (*unset_s4_object)(SEXP x);
   SEXP namespace_registry;
   SEXP (*symvalue)(SEXP sym);
@@ -282,7 +281,7 @@ static SEXP map_attrib_of_list(SEXP x, rws_attribute_fn fn, void* data)
 static void clear_attrib_of_list(SEXP x)
 {
   parts.set_attrib(x, R_NilValue);
-  parts.set_object(x, 0);
+  rws_r.set_object(x, 0);
   parts.unset_s4_object(x);
 }
 
@@ -457,6 +456,7 @@ static void choose_internals(lookup* l)
 {
   need(l, &rws_r.levels, "LEVELS");
   need(l, &rws_r.setlevels, "SETLEVELS");
+  need(l, &rws_r.set_object, "SET_OBJECT");
   need(l, &rws_r.hashtab, "HASHTAB");
   need(l, &rws_r.prcode, "PRCODE");
   need(l, &rws_r.prenv, "PRENV");
@@ -540,7 +540,6 @@ static void choose_attributes(lookup* l)
 
   if (!find(l, &rws_r.clear_attrib, "CLEAR_ATTRIB")) {
     need(l, &parts.set_attrib, "SET_ATTRIB");
-    need(l, &parts.set_object, "SET_OBJECT");
     need(l, &parts.unset_s4_object, "UNSET_S4_OBJECT");
     rws_r.clear_attrib = clear_attrib_of_list;
   }

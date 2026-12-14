@@ -1,3 +1,32 @@
+test_that("the object bit survives independently of the class attribute", {
+  # Subassignment can turn a classed vector into a list or expression,
+  # dropping its class but keeping the bit that enables method dispatch.
+  x <- I(1:3)
+  x[1] <- list(4L)
+  y <- table(1:3)
+  y[1] <- expression(4L)
+  cells <- as.pairlist(x)
+  extended <- I(seq_len(19L))
+  extended[20L] <- list(20L)
+
+  # Slot assignment can also leave a class without setting the bit.
+  z <- asS4(list(1L))
+  methods::slot(z, "class", check = FALSE) <- "rws_test"
+
+  for (value in list(x, y, cells, as.call(cells), t(x), extended, z, unclass(x), I(1:3))) {
+    for (mode in c("none", "fast", "balanced", "compact")) {
+      pair <- rws_unserialize(rws_serialize(list(value, value), compress = mode))
+      expect_identical(pair[[1L]], value)
+      expect_serialized_alike(pair[[1L]], value)
+      expect_true(same_object(pair[[1L]], pair[[2L]]))
+    }
+  }
+
+  out <- roundtrip(x)
+  length.list <- function(x) 42L
+  expect_identical(length(out), length(x))
+})
+
 test_that("S4 objects round-trip", {
   point <- methods::setClass(
     "RwsTestPoint",
