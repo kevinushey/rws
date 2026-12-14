@@ -53,6 +53,17 @@ test_that("an entropy block needs its version, a valid table and a complete code
     }
     expect_error(rws_unserialize(replace(bytes, start + 4:7, raw(4))), "invalid entropy")
     expect_error(rws_unserialize(bytes[seq_len(start + 20L)]), "unexpected end of input")
+
+    # Give FALSE all 4096 slots. No bytes follow the four states, and
+    # each state stays unchanged throughout decoding, even a wrong one.
+    payload <- function(data) {
+      c(bytes[seq_len(start - 3L)], varints(length(data)), data, bytes[(start + size):length(bytes)])
+    }
+    header <- as.raw(c(0, 16, 0, 0, rep(c(0, 0, 128, 0), 4)))
+    expect_identical(rws_unserialize(payload(header)), rep(FALSE, 65536L))
+    expect_error(rws_unserialize(payload(header[-1L])), "invalid entropy header")
+    header[5L] <- as.raw(1)
+    expect_error(rws_unserialize(payload(header)), "invalid entropy state")
   })
 })
 
@@ -66,5 +77,26 @@ test_that("compact marks entropy coding selected by smaller blocks", {
     expect_identical(bitwAnd(as.integer(bytes[12]), 16L), 16L)
     expect_identical(rws_unserialize(bytes), x)
     expect_identical(written_bytes(x, "compact"), bytes)
+  })
+})
+
+test_that("a losing subdivision leaves no entropy version bit", {
+  compression_test({
+    Sys.unsetenv("RWS_ENTROPY")
+    set.seed(205)
+    part <- as.integer(runif(8192L) < .05)
+    child <- written_blocks(rws_serialize(part, "compact"))
+    expect_true(any(child$method %% 16L == 4L))
+
+    # Different ranges invite subdivision, but the repeated parts
+    # compress better together, after several children have been tried.
+    x <- rep(c(part, part + 1000000L), 4L)
+    bytes <- rws_serialize(x, "compact")
+    blocks <- written_blocks(bytes)
+    expect_true(any(blocks$size == 2^18))
+    expect_false(any(blocks$method %% 16L == 4L))
+    expect_identical(bitwAnd(as.integer(bytes[12]), 16L), 0L)
+    Sys.setenv(RWS_ENTROPY = "0")
+    expect_identical(bytes, rws_serialize(x, "compact"))
   })
 })
