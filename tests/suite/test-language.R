@@ -73,15 +73,26 @@ test_that("S4 calls keep their dimension and label slots", {
   # validObject() evaluates the data part, which must itself be a call.
   x <- asS4(structure(quote(quote(sum(1, 2))), class = "RwsTestCall"))
   x@dim <- c(2, 1)
-  for (labels in list(list(1:2, 3L), list())) {
+  for (labels in list(list(1:2, 3L), list(1:2), list())) {
     x@dimnames <- labels
     expect_true(methods::validObject(x))
-    items <- list(x, x@dim, x@dimnames)
-    out <- roundtrip(items)
-    expect_identical(out, items)
-    expect_true(same_object(out[[1]]@dim, out[[2]]))
-    expect_true(same_object(out[[1]]@dimnames, out[[3]]))
+    for (obj in list(x, asS3(x))) {
+      items <- list(obj, attr(obj, "dim"), attr(obj, "dimnames"))
+      out <- roundtrip(items)
+      expect_true(identical(out, items, attrib.as.set = FALSE))
+      expect_true(same_object(attr(out[[1]], "dim"), out[[2]]))
+      expect_true(same_object(attr(out[[1]], "dimnames"), out[[3]]))
+    }
   }
+
+  # A slot can remain after asS3() and precede the dimensions.
+  z <- asS4(quote(sum(1, 2)))
+  methods::slot(z, "dimnames", check = FALSE) <- list()
+  methods::slot(z, "dim", check = FALSE) <- 3L
+  z <- asS3(z)
+  out <- roundtrip(list(z, dimnames(z)))
+  expect_true(identical(out[[1]], z, attrib.as.set = FALSE))
+  expect_true(same_object(dimnames(out[[1]]), out[[2]]))
 
   x@dimnames <- list(1:3, 4L)
   expect_error(roundtrip(x), "dimnames")

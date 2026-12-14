@@ -197,6 +197,10 @@ test_that("attributes that do not fit the elements of a vector are rejected", {
   expect_error(rws_unserialize(patched(expr, int_bytes(c(3, 1)), int_bytes(c(4, 1)))), "dims")
   expect_error(rws_unserialize(patched(expr, int_bytes(c(3, 1)), int_bytes(c(1, 3)))), "dimnames")
 
+  attr(expr, "DIM") <- c(1L, 3L)
+  bytes <- patched(expr, charToRaw("DIM"), charToRaw("dim"))
+  expect_error(rws_unserialize(bytes), "duplicate dimensions")
+
   expr <- structure(quote(sum(1, 2)), DIMNAMES = list(c("fn", "a", "b")))
   bytes <- patched(expr, charToRaw("DIMNAMES"), charToRaw("dimnames"))
   expect_error(rws_unserialize(bytes), "dimnames without dimensions")

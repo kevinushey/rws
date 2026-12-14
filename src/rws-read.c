@@ -5,7 +5,6 @@
 #include "rws-internal.h"
 
 static SEXP read_item(rws_reader* r);
-static void set_s4(SEXP x, bool s4);
 
 /* ---- roots ---- */
 
@@ -407,13 +406,18 @@ static bool is_call_or_dots(SEXP x)
   return TYPEOF(x) == LANGSXP || TYPEOF(x) == DOTSXP;
 }
 
+/* asS3() can leave the dimension and label slots on a call. */
+static bool preserve_shape_slots(SEXP x)
+{
+  return is_call_or_dots(x) || (Rf_isS4(x) && rws_vector_type(TYPEOF(x)));
+}
+
 /* Assigning list() as dimnames normally removes the attribute. An S4
  * array can have a slot holding that list, with no labels to check. */
 static bool empty_dimnames_slot(SEXP x, SEXP name, SEXP value)
 {
   return name == R_DimNamesSymbol && TYPEOF(value) == VECSXP && XLENGTH(value) == 0 &&
-    Rf_isS4(x) && (rws_vector_type(TYPEOF(x)) || is_call_or_dots(x)) &&
-    Rf_getAttrib(x, R_DimSymbol) != R_NilValue;
+    preserve_shape_slots(x) && Rf_getAttrib(x, R_DimSymbol) != R_NilValue;
 }
 
 /* What R_compute_identical() takes to compare everything, bit for bit. */
@@ -425,13 +429,10 @@ static bool empty_dimnames_slot(SEXP x, SEXP name, SEXP value)
    otherwise replace the tags throughout the tail. */
 static SEXP call_shape(SEXP x, SEXP name)
 {
-  SEXP dim = Rf_getAttrib(x, R_DimSymbol);
-  if (name == R_DimSymbol) {
-    if (dim != R_NilValue)
-      rws_corrupt("duplicate dimensions");
+  if (name == R_DimSymbol)
     return Rf_cons(R_NilValue, CDR(x));
-  }
 
+  SEXP dim = Rf_getAttrib(x, R_DimSymbol);
   if (dim == R_NilValue)
     rws_corrupt("dimnames without dimensions");
 
@@ -465,27 +466,23 @@ static void set_attribute(SEXP x, SEXP name, SEXP value)
     return;
   }
 
-  if ((name == R_DimSymbol || name == R_DimNamesSymbol) && is_call_or_dots(x)) {
-    SEXP shape = PROTECT(call_shape(x, name));
-    set_s4(shape, Rf_isS4(x));
-    set_attribute(shape, name, value);
+  /* R can convert labels to character in place. Check a copy for S4
+     slots and calls, retaining the actual labels and their sharing.
+     Only a matrix needs R to extend a short list to the number of axes. */
+  bool labels = name == R_DimNamesSymbol && TYPEOF(value) == VECSXP;
+  bool call = (name == R_DimSymbol || name == R_DimNamesSymbol) && is_call_or_dots(x);
+  if (call || (labels && Rf_isS4(x))) {
+    SEXP shape = PROTECT(call ? call_shape(x, name) : x);
+    SEXP checked = PROTECT(labels ? Rf_shallow_duplicate(value) : value);
+    Rf_setAttrib(shape, name, checked);
     SEXP stored = Rf_getAttrib(shape, name);
-    if (stored != R_NilValue)
-      R_do_slot_assign(x, name, stored);
-    UNPROTECT(1);
-    return;
-  }
-
-  /* R can convert labels to character in place. Check an S4 matrix's
-     dimnames on a copy so the slot keeps the actual labels and sharing.
-     Leave short lists to R, which extends them to the number of axes. */
-  if (name == R_DimNamesSymbol && Rf_isS4(x) && TYPEOF(value) == VECSXP) {
-    SEXP copy = PROTECT(Rf_shallow_duplicate(value));
-    Rf_setAttrib(x, name, copy);
-    SEXP stored = Rf_getAttrib(x, name);
-    if (stored != R_NilValue && XLENGTH(stored) == XLENGTH(value))
-      R_do_slot_assign(x, name, value);
-    UNPROTECT(1);
+    if (stored != R_NilValue) {
+      if (labels && (call || XLENGTH(stored) == XLENGTH(value)))
+        R_do_slot_assign(x, name, value);
+      else if (call)
+        R_do_slot_assign(x, name, stored);
+    }
+    UNPROTECT(2);
     return;
   }
 
@@ -534,7 +531,7 @@ static void read_attributes(rws_reader* r, SEXP x)
 
     /* Keep a double slot until R has checked the shape and the labels
        using integer dimensions. Only one shape can be checked. */
-    if (name == R_DimSymbol && Rf_isS4(x) && (rws_vector_type(TYPEOF(x)) || is_call_or_dots(x))) {
+    if (name == R_DimSymbol && preserve_shape_slots(x)) {
       if (saw_dim)
         rws_corrupt("duplicate dimensions");
       saw_dim = true;
