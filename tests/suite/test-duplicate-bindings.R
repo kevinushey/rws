@@ -5,7 +5,21 @@ test_that("duplicate names in an evaluation frame keep each binding in order", {
 
   df <- data.frame(x = 1, x = 2, check.names = FALSE)
   from_df <- evalq(environment(), df, globalenv())
-  for (e in list(frame, from_df, attached_copy(as.list(frame)))) {
+  # Find a second name in x's chain. Its cell must stay between the
+  # two x cells, even though both are found through the same name.
+  chain <- function(name) {
+    probe <- new.env(parent = emptyenv(), size = 29L)
+    assign(name, 1, probe)
+    which(env.profile(probe)$counts == 1L)
+  }
+  pool <- sprintf("v%03d", 1:100)
+  other_name <- pool[match(chain("x"), vapply(pool, chain, integer(1)))]
+  interleaved <- c("x", other_name, "x")
+  hashed <- attached_copy(setNames(list(1, 2, 3), interleaved))
+  expect_identical(names(hashed), interleaved)
+  expect_identical(env.profile(hashed)$nchains, 1L)
+
+  for (e in list(frame, from_df, attached_copy(as.list(frame)), hashed)) {
     expected <- unserialize(serialize(e, NULL))
     for (mode in c("none", "fast", "balanced", "compact")) {
       out <- rws_unserialize(rws_serialize(e, compress = mode))
