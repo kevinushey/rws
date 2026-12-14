@@ -199,6 +199,13 @@ test_that("attributes that do not fit the elements of a vector are rejected", {
     expect_error(rws_unserialize(bytes), "dimnames")
   }
 
+  # Short names assigned to a 1D array would replace its labels.
+  x <- structure(c(4, 5), dim = 2L, DIMNAMES = list("bad"), NAMES = "replacement")
+  bytes <- patched(x, charToRaw("DIMNAMES"), charToRaw("dimnames"))
+  at <- grepRaw("NAMES", bytes, fixed = TRUE)
+  bytes[at + 0:4] <- charToRaw("names")
+  expect_error(rws_unserialize(bytes), "dimnames")
+
   # A second set of labels must not replace the first before checking it.
   x <- matrix(1:4, 2L, dimnames = list(c("a", "b"), NULL))
   attr(x, "DIMNAMES") <- list(NULL, c("c", "d"))

@@ -49,6 +49,22 @@ test_that("dimension slots keep their original representation after checking the
   check(list(2L), 2L)
 })
 
+test_that("labels and axis names can repeat within one dimnames attribute", {
+  x <- matrix(1:4, 2L)
+  dimnames(x) <- list(axis = c("a", "a"), axis = c("b", "b"))
+  check_stored_attribute(x, "dimnames")
+})
+
+test_that("a pairlist retains its integer dimension labels and their sharing", {
+  x <- asS4(pairlist(1, 2))
+  dim(x) <- c(2L, 1L)
+  methods::slot(x, "dimnames", check = FALSE) <- list(1:2, "column")
+  pair <- list(x, dimnames(x))
+  out <- roundtrip(pair)
+  expect_identical(out, pair)
+  expect_true(same_object(dimnames(out[[1L]]), out[[2L]]))
+})
+
 test_that("a declared dimnames slot can be metadata on a vector without dimensions", {
   labels <- methods::setClass(
     "RwsStoredLabels",
@@ -125,6 +141,7 @@ test_that("slot values survive asS3 and a round trip", {
   }
 
   check("names", 1:2)
+  check("names", "a")
   check("comment", character())
   check("comment", 7L)
   check("row.names", 1.5)
