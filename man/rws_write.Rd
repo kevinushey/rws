@@ -7,11 +7,11 @@
 \alias{rws_unserialize}
 \title{Write and read a single object}
 \usage{
-rws_write(x, file, compress = FALSE)
+rws_write(x, file, compress = TRUE)
 
 rws_read(file)
 
-rws_serialize(x, compress = FALSE)
+rws_serialize(x, compress = TRUE)
 
 rws_unserialize(bytes)
 }
@@ -50,11 +50,11 @@ run its method. Only read files and raw vectors you trust.
 All modes are lossless. Choose how much work to spend reducing the
 size of a file or raw vector.
 \itemize{
-\item \code{"none"} (\code{FALSE}, the default) writes uncompressed data.
+\item \code{"none"} (\code{FALSE}) writes uncompressed data.
 \item \code{"fast"} uses Zstandard, numeric packing and byte shuffling. It
 reuses successful choices on similar blocks and skips extra passes
 to handle outliers or split blocks.
-\item \code{"balanced"} (\code{TRUE}) also checks whether setting aside outliers or
+\item \code{"balanced"} (\code{TRUE}, the default) also checks whether setting aside outliers or
 splitting a block into smaller ranges can save space. It samples
 numeric blocks to decide when to try storing differences between
 successive integers or aligning packed values to whole bytes.
