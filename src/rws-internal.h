@@ -221,6 +221,10 @@ enum {
    see only the kind, RWS_NULL, and skip the growable bit. */
 #define RWS_NULL_GROWABLE (RWS_NULL | 0x20)
 
+/* On the symbol or reference naming 'dim' in an attribute list. An
+   older reader ignores this bit and sets 'dim' before 'dimnames'. */
+#define RWS_DIM_SWAPPED 0x20
+
 #define RWS_MARKER_NEW 0
 #define RWS_MARKER_DEFINED 1 /* followed by the object's id */
 

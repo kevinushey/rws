@@ -331,6 +331,46 @@ test_that("a time series keeps its attributes when tsp precedes dim", {
   }
 })
 
+test_that("an S4 vector keeps the order of dimnames, intervening slots and dim", {
+  ordered <- methods::setClass(
+    "RwsTestOrdered",
+    contains = "numeric",
+    slots = c(dimnames = "list", note = "character", dim = "integer"),
+    where = environment()
+  )
+  on.exit(methods::removeClass("RwsTestOrdered", where = environment()))
+
+  x <- ordered(dimnames = list(NULL, "a"), note = "between", dim = c(0L, 1L))
+  expect_true(methods::validObject(x))
+  expect_identical(names(attributes(x)), c("dimnames", "note", "dim", "class"))
+
+  pair <- list(x, x@dimnames)
+  for (mode in c("none", "fast", "balanced", "compact")) {
+    out <- rws_unserialize(rws_serialize(pair, compress = mode))
+    expect_true(identical(out, pair, attrib.as.set = FALSE))
+    expect_true(same_object(out[[1L]]@dimnames, out[[2L]]))
+    expect_true(methods::validObject(out[[1L]]))
+  }
+
+  # The name of 'dim' can itself be a reference to an earlier symbol.
+  ref <- list(quote(dim), x)
+  expect_true(identical(roundtrip(ref), ref, attrib.as.set = FALSE))
+
+  # Older readers ignore the marker on the symbol. They still see an
+  # ordinary matrix with 'dim' before 'dimnames'.
+  bytes <- rws_serialize(x, compress = "none")
+  at <- grepRaw("dim", bytes, fixed = TRUE) - 2L
+  expect_identical(bytes[[at]], as.raw(0xa9))
+  bytes[[at]] <- as.raw(0x89)
+  expect_identical(rws_unserialize(bytes), x)
+
+  # Both attributes are still checked against the shape of the vector.
+  x@dim <- c(0L, 2L)
+  expect_error(roundtrip(x), "dimnames")
+  x@dim <- c(1L, 1L)
+  expect_error(roundtrip(x), "dims")
+})
+
 test_that("what is known about a sorted vector is kept", {
   doubles <- sort(c(runif(100), NA))
   integers <- structure(sort(sample.int(1000L)), note = "n")
