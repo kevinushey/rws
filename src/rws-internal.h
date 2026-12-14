@@ -107,6 +107,9 @@
    without compressed blocks. Older readers must stop at the header. */
 #define RWS_VERSION_FRAME_CELLS (1u << 15)
 
+/* Announce nonzero promise states before any workspace bindings are read. */
+#define RWS_VERSION_PROMISE_STATE (1u << 16)
+
 /* A zero dictionary size introduces chunks of at most 65536 rows.
    Each starts with its label count. Zero means ordinary strings.
    Otherwise the count itself is the escape index, with escaped strings
@@ -277,10 +280,12 @@ enum {
 /*
  * A promise that has its value is followed by that after its code, and
  * with RWS_PROMISE_ENV by the environment it still holds. One that has
- * no value is followed by its environment.
+ * no value is followed by its environment. The remaining bits hold
+ * PRSEEN, zero unless RWS_VERSION_PROMISE_STATE is set.
  */
 #define RWS_PROMISE_FORCED 0x01
 #define RWS_PROMISE_ENV 0x02
+#define RWS_PROMISE_SEEN_SHIFT 2
 
 /* Whether R's JIT compiler has decided about a closure; see rws_closure_jit(). */
 #define RWS_CLOSURE_NOJIT 0x01
@@ -708,7 +713,7 @@ typedef struct rws_writer {
   bool blocks;
   size_t unpolled;  /* bytes in blocks since the last look for an interrupt */
   uint8_t* work;    /* a block being filtered and compressed */
-  uint32_t versions; /* extensions used by the winning blocks or frame cells */
+  uint32_t versions; /* format extensions used by this stream */
   bool try_palette;
   bool try_xor64;
   rws_search try_delta;
@@ -907,6 +912,7 @@ typedef struct rws_reader {
      decoded, which is in 'buffer' or in the memory being read. */
   bool blocks;
   bool frame_cells;  /* RWS_ENV_CELLS is allowed */
+  bool promise_state; /* nonzero PRSEEN is allowed */
   bool shadowed;     /* RWS_BINDING_DUPLICATES is allowed */
   bool dictionaries; /* RWS_STR_DICT is allowed */
   uint32_t block_versions;

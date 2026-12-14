@@ -934,7 +934,8 @@ static RWS_NOINLINE SEXP read_promise(rws_reader* r, uint8_t tag)
 {
   uint8_t flags = rws_get_u8(r);
   bool forced = (flags & RWS_PROMISE_FORCED) != 0;
-  if (flags & ~(RWS_PROMISE_FORCED | RWS_PROMISE_ENV))
+  int seen = flags >> RWS_PROMISE_SEEN_SHIFT;
+  if (seen && (!r->promise_state || forced || seen > 2))
     rws_corrupt("invalid promise flags");
   if ((flags & RWS_PROMISE_ENV) && !forced)
     rws_corrupt("invalid promise flags");
@@ -944,6 +945,8 @@ static RWS_NOINLINE SEXP read_promise(rws_reader* r, uint8_t tag)
   SEXP x = rws_new_promise();
   keep(r, x);
   begin(r, x, tag);
+  if (seen)
+    rws_r.setlevels(x, seen);
 
   rws_binding promise = { forced ? RWS_BINDING_FORCED : RWS_BINDING_DELAYED, R_NilValue, R_NilValue, R_NilValue, 0 };
   promise.code = read_item(r);
@@ -1556,13 +1559,17 @@ static RWS_NOINLINE SEXP read_wrapper(rws_reader* r, uint8_t tag)
     keep(r, x);
     begin(r, x, tag);
 
-    /* a new wrapper has metadata of its own, which says that nothing is known */
+    /* For a wrapper, R_tryWrap() makes a shallow copy with the same
+       data and metadata. The outer wrapper must point to the inner one
+       and keep only what it knew itself. */
     int* metadata = rws_wrapper_metadata(x);
-    if (metadata != NULL && flags != 0) {
-      if (sorted != 0)
-        metadata[0] = (int) sorted - RWS_WRAP_SORTED_BIAS;
-      if (flags & RWS_WRAP_NO_NA)
-        metadata[1] = 1;
+    if (metadata != NULL) {
+      metadata[0] = sorted == 0 ? NA_INTEGER : (int) sorted - RWS_WRAP_SORTED_BIAS;
+      metadata[1] = (flags & RWS_WRAP_NO_NA) != 0;
+      if (R_altrep_data1(x) != wrapped) {
+        R_set_altrep_data1(x, wrapped);
+        rws_mark_shared(wrapped);
+      }
     }
 
     finish(r, x, tag);
@@ -1869,7 +1876,8 @@ uint8_t rws_read_header(rws_reader* r)
                                   RWS_VERSION_DELTA | RWS_VERSION_PATCHES | RWS_VERSION_PREDICT |
                                   RWS_VERSION_COLUMNS | RWS_VERSION_DERIVED);
   r->frame_cells = (version & RWS_VERSION_FRAME_CELLS) != 0;
-  if ((version & ~(r->block_versions | RWS_VERSION_FRAME_CELLS)) != RWS_FORMAT_VERSION) {
+  r->promise_state = (version & RWS_VERSION_PROMISE_STATE) != 0;
+  if ((version & ~(r->block_versions | RWS_VERSION_FRAME_CELLS | RWS_VERSION_PROMISE_STATE)) != RWS_FORMAT_VERSION) {
     Rf_error(
       "rws: input has format version %u, but this version of rws reads version %u",
       (unsigned) version,

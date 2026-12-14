@@ -105,6 +105,48 @@ test_that("delayed promises are saved without being forced", {
   expect_false(exists("forced", envir = e, inherits = FALSE))
 })
 
+test_that("an interrupted promise warns once when evaluation restarts", {
+  e <- new.env(parent = baseenv())
+  e$ready <- FALSE
+  delayedAssign("x", if (ready) 42 else stop("boom"), eval.env = e, assign.env = e)
+  expect_identical(rws_serialize(e)[12L], as.raw(0))
+  expect_error(e$x, "boom")
+  e$ready <- TRUE
+
+  file <- tempfile()
+  on.exit(unlink(file))
+  for (mode in c("none", "fast", "balanced", "compact")) {
+    bytes <- rws_serialize(e, compress = mode)
+    expect_identical(bytes[12L], as.raw(1))
+    rws_save(file, e, compress = mode)
+    target <- new.env(parent = baseenv())
+    rws_load(file, target)
+    for (out in list(rws_unserialize(bytes), target)) {
+      expect_serialized_alike(out, e)
+      expect_warning(value <- out$x, "restarting interrupted promise evaluation")
+      expect_identical(value, 42)
+      expect_silent(out$x)
+    }
+  }
+})
+
+test_that("a snapshot taken while forcing a default cannot evaluate it again", {
+  f <- global_fn(function(x = list(serialize(environment(), NULL), rws_serialize(environment()))) x)
+  snapshot <- f()
+  out <- rws_unserialize(snapshot[[2L]])
+  expect_identical(serialize(out, NULL), snapshot[[1L]])
+  expect_true(evalq(missing(x), out))
+  expect_error(out$x, "promise already under evaluation")
+})
+
+test_that("an interrupted promise in dots keeps its state", {
+  f <- global_fn(function(...) {
+    try(..1, silent = TRUE)
+    environment()
+  })
+  expect_kept(global_call(f, quote(stop("boom"))))
+})
+
 test_that("forced promises keep their value and expression", {
   f <- capture(1 + 2)
   g <- roundtrip(f)

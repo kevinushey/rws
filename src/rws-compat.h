@@ -500,6 +500,14 @@ static inline void rws_promise_binding(SEXP promise, rws_binding* binding)
   }
 }
 
+/* R's PRSEEN is the gp field itself. forcePromise() sets it to 1
+   during evaluation, and a jump out of the evaluation leaves it at 2. */
+static inline int rws_promise_seen(SEXP promise)
+{
+  int seen = rws_r.levels(promise);
+  return seen == 1 || seen == 2 ? seen : 0;
+}
+
 /* A promise that has nothing in it yet, to be given what
    rws_promise_binding() describes. */
 static inline SEXP rws_new_promise(void)
