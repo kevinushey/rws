@@ -177,13 +177,23 @@ checked together, such as two <code>dimnames</code> entries for one
 array. A time series can keep its span after losing its last
 observation.</p>
 <p>After <code><a href="https://rdrr.io/r/base/isS4.html" class="external-link">asS3()</a></code>, an object can retain a slot called
-<code>comment</code>, <code>row.names</code> or <code>tsp</code> whose
-type the ordinary setter rejects, or <code>dimnames</code> without
-dimensions. The value can survive a change of class or a conversion from
-a list to a pairlist or call. The writer sets bit <code>40</code> on the
-symbol or reference naming such an attribute. The reader uses the same
-test on the stored representation to check for a missing or misplaced
-marker. Older readers may reject these unusual attributes.</p>
+<code>comment</code>, <code>row.names</code> or <code>tsp</code> with an
+unusual type or length, or <code>dimnames</code> without dimensions. The
+value can survive a change of class or conversion from a list to a
+pairlist or call. The writer sets bit <code>40</code> on the symbol or
+reference naming such an attribute. Older readers may reject these
+unusual values.</p>
+<p>On vectors, the writer also marks <code>names</code> longer than the
+data. It marks any non-NULL, non-vector <code>names</code> slot by type
+because a shared pairlist may still be missing its tail when the reader
+encounters it. The reader accepts unmarked pairlist names from older
+files when their length fits. On a pairlist or call, the number of names
+must still fit the number of cells.</p>
+<p>A numeric <code>tsp</code> of length three still has its frequency
+checked. If there are no rows and the object has lost its
+<code>ts</code> class, the marker records that it retained the span. A
+matrix with two rows and zero columns still has two observations on the
+time axis and needs no marker.</p>
 <p>Lengths and IDs use a variable number of bytes. Each byte contributes
 seven bits, least significant group first, and its high bit says whether
 another byte follows. That puts IDs 0 through 127 in one byte each and
