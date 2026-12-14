@@ -183,6 +183,22 @@ test_that("attributes that do not fit the elements of a vector are rejected", {
   x <- structure(c(1, 2), dim = 2L, NAMES = letters[1:3])
   expect_error(rws_unserialize(patched(x, charToRaw("NAMES"), charToRaw("names"))), "names")
 
+  # The writer always sends the dimensions first. Otherwise setting
+  # them would silently remove these labels before they were checked.
+  for (labels in list(list("a"), list(c("a", "b")))) {
+    x <- structure(c(4, 5), DIMNAMES = labels)
+    attr(x, "dim") <- 2L
+    bytes <- patched(x, charToRaw("DIMNAMES"), charToRaw("dimnames"))
+    expect_error(rws_unserialize(bytes), "dimnames")
+
+    # Marking the labels as dimensionless metadata does not permit a
+    # later dimension to erase them either.
+    at <- grepRaw("dimnames", bytes, fixed = TRUE) - 2L
+    expect_identical(bytes[[at]], as.raw(0x89))
+    bytes[[at]] <- as.raw(0xc9)
+    expect_error(rws_unserialize(bytes), "dimnames")
+  }
+
   # A pairlist whose shape is checked after linking the shared tail.
   cells <- pairlist(NULL, NULL)
   dim(cells) <- c(2L, 1L)

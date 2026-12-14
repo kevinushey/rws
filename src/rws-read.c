@@ -513,6 +513,10 @@ static void read_attributes(rws_reader* r, SEXP x)
         rws_corrupt("invalid swapped dimensions");
       if (saw_dim)
         rws_corrupt("duplicate dimensions");
+      /* Even for swapped attributes, the dimensions are first on the wire.
+         Setting them now would erase any labels already present. */
+      if (Rf_getAttrib(x, R_DimNamesSymbol) != R_NilValue)
+        rws_corrupt("dimensions after dimnames");
       saw_dim = true;
 
       if (rws_vector_type(TYPEOF(x)) && TYPEOF(value) != INTSXP) {
