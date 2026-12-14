@@ -105,5 +105,8 @@ test_that("reading an integer extent does not detach its ALTREP backing", {
 
   bytes <- rws_serialize(x)
   expect_true(same_object(altrep_data1(dim), backing))
-  expect_serialized_alike(rws_unserialize(bytes), x)
+  out <- rws_unserialize(bytes)
+  expect_identical(out, x)
+  if (getRversion() >= "4.1.1")
+    expect_serialized_alike(out, x)
 })

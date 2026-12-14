@@ -359,6 +359,9 @@ static void read_attributes(rws_reader* r, SEXP x)
   SEXP head = R_NilValue;
   SEXP tail = R_NilValue;
   SEXP swapped = NULL;
+  unsigned dimensions = 0;
+  unsigned labels = 0;
+  bool swapped_dimensions = false;
   for (;;) {
     uint8_t tag = rws_peek_u8(r);
     if ((tag & RWS_KIND_MASK) == RWS_NULL) {
@@ -378,6 +381,10 @@ static void read_attributes(rws_reader* r, SEXP x)
     SEXP name = read_item(r);
     if (TYPEOF(name) != SYMSXP)
       rws_corrupt("attribute name is not a symbol");
+    if (name == R_DimSymbol && dimensions < 2)
+      dimensions++;
+    if (name == R_DimNamesSymbol && labels < 2)
+      labels++;
 
     /* Link the cell before reading its value, as in read_cells(). */
     SEXP cell = Rf_cons(R_NilValue, R_NilValue);
@@ -399,6 +406,7 @@ static void read_attributes(rws_reader* r, SEXP x)
       if (!rws_has_elements(x) || name != R_DimSymbol || swapped != NULL || value == R_NilValue)
         rws_corrupt("invalid swapped dimensions");
       swapped = cell;
+      swapped_dimensions = true;
     } else if (name == R_DimNamesSymbol && swapped != NULL) {
       /* The writer exchanged these two positions to support old readers. */
       SET_TAG(swapped, R_DimNamesSymbol);
@@ -413,6 +421,9 @@ static void read_attributes(rws_reader* r, SEXP x)
 
   if (swapped != NULL)
     rws_corrupt("missing dimnames after swapped dimensions");
+  /* A marked swap cannot reconstruct duplicate keys from older streams. */
+  if (swapped_dimensions && (dimensions != 1 || labels != 1))
+    rws_corrupt("ambiguous swapped dimensions");
 
   rws_r.set_attrib(x, head);
   if (head != R_NilValue)

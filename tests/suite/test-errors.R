@@ -333,6 +333,24 @@ test_that("a swapped dimension requires a matching dimnames attribute", {
   expect_error(rws_unserialize(other), "invalid swapped dimensions")
 })
 
+test_that("a legacy dimension swap with duplicate keys is ambiguous", {
+  ordered <- methods::setClass(
+    "RwsLegacyDuplicateDimensions",
+    contains = "numeric",
+    slots = c(dimnames = "list", dim = "integer", DIMNAMES = "list"),
+    where = environment()
+  )
+  on.exit(methods::removeClass("RwsLegacyDuplicateDimensions", where = environment()))
+
+  x <- ordered(dimnames = list(NULL, NULL), dim = c(0L, 1L), DIMNAMES = list("other", NULL))
+  bytes <- rws_serialize(x, compress = "none")
+  expect_serialized_alike(rws_unserialize(bytes), x)
+
+  # The old writer could emit this after losing a second dim value.
+  bytes <- replace_raw_once(bytes, charToRaw("DIMNAMES"), charToRaw("dimnames"))
+  expect_error(rws_unserialize(bytes), "ambiguous swapped dimensions")
+})
+
 test_that("an encoding name that is not one is rejected", {
   bytes <- rws_serialize(1)
   rest <- bytes[-seq_along(file_header(bytes))]
