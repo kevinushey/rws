@@ -17,12 +17,17 @@ loading, try asking for the shortest path between two vertices or
 looking up a title in the XML document.
 
 An external pointer refers to something outside R's memory manager.
-The address itself is useless in another session. Some packages can
-rebuild what they need from the R objects saved alongside the pointer.
-For xml2 and terra, rws also knows how to ask the package for a
-representation it can save. These defaults work regardless of which
-package you load first. Reading the file in a fresh session loads the
-required namespaces automatically.
+The address itself is useless in another session. By default, external
+pointers come back as null pointers and weak references come back
+empty. Some packages can rebuild what they need from the R objects
+saved alongside the pointer.
+
+For xml2 and terra, rws asks the package for a representation it can
+save, even when the object is inside a list or workspace. These
+defaults work regardless of which package you load first. Other
+packages can register their own methods with `rws_register_wrapper()`.
+Reading a wrapped object can load the package and run its reconstruction
+method, so only read files and raw vectors you trust.
 
 Each example below uses one optional package. Run the setup once,
 then try any example for which you have the package installed. Each
