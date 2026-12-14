@@ -121,9 +121,9 @@ test_that("a slot marker only applies to metadata with a nonstandard type", {
     bytes[[at]] <- as.raw(0xc9)
     bytes
   }
-  expect_error(rws_unserialize(mark(matrix(1, 1, 1), "dim")), "slot marker")
-  expect_error(rws_unserialize(mark(ts(c(1, 2)), "tsp")), "slot marker")
-  expect_error(rws_unserialize(mark(structure(1, comment = "x"), "comment")), "slot marker")
+  expect_error(rws_unserialize(mark(matrix(1, 1, 1), "dim")), "invalid slot marker")
+  expect_error(rws_unserialize(mark(unclass(ts(c(1, 2))), "tsp")), "invalid slot marker")
+  expect_error(rws_unserialize(mark(structure(1, comment = "x"), "comment")), "invalid slot marker")
 
   # The class may come after the marked slot. Without it the same
   # integer is metadata left by asS3().
