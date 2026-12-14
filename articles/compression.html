@@ -69,7 +69,7 @@
 <p>If you save a workspace every few minutes, you may care most about
 how long each save takes. If you send the file to a colleague, a smaller
 file may be worth the wait. Start by comparing the default
-(<code>compress = FALSE</code>) with <code>compress = TRUE</code> on
+(<code>compress = TRUE</code>) with <code>compress = FALSE</code> on
 your own data.</p>
 <p>All four modes are lossless. Pass <code>compress</code> to
 <code><a href="../reference/rws_save.html">rws_save()</a></code>, <code><a href="../reference/rws_write.html">rws_write()</a></code> or
@@ -87,7 +87,8 @@ automatically.</p>
 <tbody>
 <tr class="odd">
 <td>
-<code>"none"</code> or <code>FALSE</code> (default)</td>
+<code>"none"</code> or <code>FALSE</code>
+</td>
 <td>Leave compression off for quick saves and loads.</td>
 </tr>
 <tr class="even">
@@ -97,8 +98,7 @@ similar blocks.</td>
 </tr>
 <tr class="odd">
 <td>
-<code>"balanced"</code> or <code>TRUE</code>
-</td>
+<code>"balanced"</code> or <code>TRUE</code> (default)</td>
 <td>Spend more time checking for patterns in numeric data, such as small
 differences between successive integers.</td>
 </tr>

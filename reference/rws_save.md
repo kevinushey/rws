@@ -6,7 +6,7 @@
 ## Usage
 
 ``` r
-rws_save(file, envir = globalenv(), compress = FALSE)
+rws_save(file, envir = globalenv(), compress = TRUE)
 
 rws_load(file, envir = globalenv())
 ```
@@ -112,16 +112,16 @@ A failed save leaves any existing file at `file` untouched.
 All modes are lossless. Choose how much work to spend reducing the size
 of a file or raw vector.
 
-- `"none"` (`FALSE`, the default) writes uncompressed data.
+- `"none"` (`FALSE`) writes uncompressed data.
 
 - `"fast"` uses Zstandard, numeric packing and byte shuffling. It reuses
   successful choices on similar blocks and skips extra passes to handle
   outliers or split blocks.
 
-- `"balanced"` (`TRUE`) also checks whether setting aside outliers or
-  splitting a block into smaller ranges can save space. It samples
-  numeric blocks to decide when to try storing differences between
-  successive integers or aligning packed values to whole bytes.
+- `"balanced"` (`TRUE`, the default) also checks whether setting aside
+  outliers or splitting a block into smaller ranges can save space. It
+  samples numeric blocks to decide when to try storing differences
+  between successive integers or aligning packed values to whole bytes.
 
 - `"compact"` compares encodings on each numeric block and tries
   additional methods, including prediction across columns, larger string

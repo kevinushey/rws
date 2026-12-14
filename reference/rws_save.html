@@ -48,7 +48,7 @@ rws_load() reads them back into an environment."></head><body>
 
     <div class="section level2">
     <h2 id="ref-usage">Usage<a class="anchor" aria-label="anchor" href="#ref-usage"></a></h2>
-    <div class="sourceCode"><pre class="sourceCode r"><code><span><span class="fu">rws_save</span><span class="op">(</span><span class="va">file</span>, envir <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/environment.html" class="external-link">globalenv</a></span><span class="op">(</span><span class="op">)</span>, compress <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span></span>
+    <div class="sourceCode"><pre class="sourceCode r"><code><span><span class="fu">rws_save</span><span class="op">(</span><span class="va">file</span>, envir <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/environment.html" class="external-link">globalenv</a></span><span class="op">(</span><span class="op">)</span>, compress <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span></span>
 <span></span>
 <span><span class="fu">rws_load</span><span class="op">(</span><span class="va">file</span>, envir <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/environment.html" class="external-link">globalenv</a></span><span class="op">(</span><span class="op">)</span><span class="op">)</span></span></code></pre></div>
     </div>
@@ -148,11 +148,11 @@ would choose for its bindings.</p>
 
 
 <p>All modes are lossless. Choose how much work to spend reducing the
-size of a file or raw vector.</p><ul><li><p><code>"none"</code> (<code>FALSE</code>, the default) writes uncompressed data.</p></li>
+size of a file or raw vector.</p><ul><li><p><code>"none"</code> (<code>FALSE</code>) writes uncompressed data.</p></li>
 <li><p><code>"fast"</code> uses Zstandard, numeric packing and byte shuffling. It
 reuses successful choices on similar blocks and skips extra passes
 to handle outliers or split blocks.</p></li>
-<li><p><code>"balanced"</code> (<code>TRUE</code>) also checks whether setting aside outliers or
+<li><p><code>"balanced"</code> (<code>TRUE</code>, the default) also checks whether setting aside outliers or
 splitting a block into smaller ranges can save space. It samples
 numeric blocks to decide when to try storing differences between
 successive integers or aligning packed values to whole bytes.</p></li>

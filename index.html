@@ -99,9 +99,9 @@
 </h2>
 <p>Use <code><a href="reference/rws_write.html">rws_write()</a></code> and <code><a href="reference/rws_write.html">rws_read()</a></code> for one object. Like <code><a href="https://rdrr.io/r/base/readRDS.html" class="external-link">readRDS()</a></code>, <code><a href="reference/rws_write.html">rws_read()</a></code> returns the object so you can choose its name.</p>
 <div class="sourceCode" id="cb5"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="fu"><a href="reference/rws_write.html">rws_write</a></span><span class="op">(</span><span class="va">mtcars</span>, <span class="st">"cars.rws"</span>, compress <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span></span>
+<code class="sourceCode R"><span><span class="fu"><a href="reference/rws_write.html">rws_write</a></span><span class="op">(</span><span class="va">mtcars</span>, <span class="st">"cars.rws"</span><span class="op">)</span></span>
 <span><span class="va">cars</span> <span class="op">&lt;-</span> <span class="fu"><a href="reference/rws_write.html">rws_read</a></span><span class="op">(</span><span class="st">"cars.rws"</span><span class="op">)</span></span></code></pre></div>
-<p>Compression is off by default. Set <code>compress = TRUE</code> for lossless compression with <code><a href="reference/rws_save.html">rws_save()</a></code>, <code><a href="reference/rws_write.html">rws_write()</a></code> or <code><a href="reference/rws_write.html">rws_serialize()</a></code>. Readers detect compression automatically.</p>
+<p><code><a href="reference/rws_save.html">rws_save()</a></code>, <code><a href="reference/rws_write.html">rws_write()</a></code> and <code><a href="reference/rws_write.html">rws_serialize()</a></code> use lossless compression by default. Set <code>compress = FALSE</code> for quicker, uncompressed saves. Readers detect compression automatically.</p>
 <p>To keep the data in memory, serialize the object to a raw vector.</p>
 <div class="sourceCode" id="cb6"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">bytes</span> <span class="op">&lt;-</span> <span class="fu"><a href="reference/rws_write.html">rws_serialize</a></span><span class="op">(</span><span class="va">mtcars</span><span class="op">)</span></span>
