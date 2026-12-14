@@ -427,7 +427,7 @@ static inline bool rws_span_needs_marker(SEXP x, int rows)
   return rows == 0 && !Rf_inherits(x, "ts");
 }
 
-int rws_check_shape(SEXP x, SEXP dim, SEXP labels);
+int rws_check_shape(SEXP x, SEXP dim, SEXP labels, bool writing);
 
 /* ---- pointer table ---- */
 

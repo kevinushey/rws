@@ -164,7 +164,7 @@ static bool stored_attribute(SEXP x, SEXP name, SEXP value, bool has_dim)
     return false;
 
   SEXP dim = Rf_getAttrib(x, R_DimSymbol);
-  int rows = dim == R_NilValue ? 0 : rws_check_shape(x, dim, R_NilValue);
+  int rows = dim == R_NilValue ? 0 : rws_check_shape(x, dim, R_NilValue, true);
   return rws_span_needs_marker(x, rows);
 }
 
