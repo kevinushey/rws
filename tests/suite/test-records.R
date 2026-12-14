@@ -87,24 +87,39 @@ test_that("record streams must describe exactly one block", {
   header <- file_header(rws_serialize(1L, TRUE))
   header[10:13] <- writeBin(1L + bitwShiftL(1L, 21L), raw())
   # A tag and a length, then 64 zero integers packed into a constant block.
-  record <- function(gap = 2L, bytes = 256L, stream = 1L, mask = 11L, method = 0x30, extra = raw()) {
+  record <- function(
+    gap = 2L,
+    bytes = 256L,
+    stream = 1L,
+    mask = 11L,
+    method = 0x30,
+    decoded = 258L,
+    extra = raw()
+  ) {
     map <- bitwShiftL(gap, 12L) + bytes + stream
     payload <- c(
       as.raw(c(mask, 4 * length(map), 0)), writeBin(as.integer(map), raw()),
       as.raw(c(2, 0, 0x8c, 64, 0x80, 2, method, 0, 0)), extra
     )
-    c(header, as.raw(c(0x82, 2, 6, length(payload))), payload, as.raw(c(1, 0, 31)))
+    size <- as.raw(c(0x80 + decoded %% 128L, decoded %/% 128L))
+    c(header, size, as.raw(c(6, length(payload))), payload, as.raw(c(1, 0, 31)))
   }
   expect_identical(rws_unserialize(record()), integer(64))
   expect_error(rws_unserialize(record(gap = 3L)), "invalid record map")
-  expect_error(rws_unserialize(record(bytes = 0L)), "invalid record map")
+  # The second entry consumes the entire stream, leaving just the
+  # zero-length first entry to reject.
+  empty <- record(gap = c(2L, 0L), bytes = c(0L, 256L))
+  expect_error(rws_unserialize(empty), "invalid record map")
   expect_error(rws_unserialize(record(bytes = 252L)), "invalid record map")
   expect_error(rws_unserialize(record(bytes = 260L)), "invalid record map")
   expect_error(rws_unserialize(record(stream = 3L, mask = 35L)), "invalid record map")
   # The two lengths fit the stream exactly, but each splits a double.
   split <- record(gap = c(2L, 0L), bytes = c(252L, 4L), stream = 2L, mask = 19L)
   expect_error(rws_unserialize(split), "invalid record map")
-  expect_error(rws_unserialize(record(mask = 10L)), "invalid record streams")
+  expect_error(rws_unserialize(record(decoded = 257L)), "invalid record streams")
+  expect_error(rws_unserialize(record(decoded = 259L)), "invalid record streams")
+  for (mask in c(3L, 9L, 10L, 75L))
+    expect_error(rws_unserialize(record(mask = mask)), "invalid record streams")
   expect_error(rws_unserialize(record(extra = raw(1L))), "invalid record streams")
   expect_error(rws_unserialize(record(method = 6L)), "invalid record block")
 })
