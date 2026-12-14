@@ -269,7 +269,7 @@ test_that("a time span can outlive the last observation", {
   x[[1L]] <- NULL
   check_stored_attribute(x, "tsp")
 
-  # A matrix with zero rows needs the ts class to keep a stale span.
+  # A matrix with zero rows retains a stale span after losing its ts class.
   dim(x) <- c(0L, 1L)
   check_stored_attribute(x, "tsp")
   check_stored_attribute(unclass(x), "tsp")
@@ -279,6 +279,11 @@ test_that("a time span can outlive the last observation", {
   expect_identical(dim(y), c(2L, 0L))
   check_stored_attribute(y, "tsp")
   check_stored_attribute(unclass(y), "tsp")
+  plain <- unclass(y)
+  bytes <- rws_serialize(plain, compress = "none")
+  at <- grepRaw("tsp", bytes, fixed = TRUE) - 2L
+  expect_identical(bytes[[at]], as.raw(0x89))
+  expect_identical(rws_unserialize(bytes), plain)
 
   y <- ts(matrix(1:3, nrow = 1L))
   check_stored_attribute(drop(y[, FALSE, drop = FALSE]), "tsp")

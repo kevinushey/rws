@@ -154,6 +154,17 @@ static void write_symbol(rws_writer* w, SEXP x, uint8_t flags)
   }
 }
 
+/* A matrix with positive rows and zero columns has an ordinary span,
+   even though its data vector is empty. Older readers already accept it. */
+static bool needs_empty_tsp_marker(SEXP x, SEXP name, SEXP value)
+{
+  if (!rws_empty_tsp(x, name, value))
+    return false;
+
+  SEXP dim = Rf_getAttrib(x, R_DimSymbol);
+  return dim == R_NilValue || TYPEOF(dim) != INTSXP || XLENGTH(dim) == 0 || INTEGER(dim)[0] == 0;
+}
+
 typedef struct attribute_writer {
   rws_writer* w;
   SEXP x;
@@ -193,7 +204,7 @@ static SEXP write_attribute(SEXP name, SEXP value, void* data)
 
   uint8_t flags = 0;
   if (rws_vector_type(TYPEOF(state->x)) && !Rf_isS4(state->x) && !Rf_isObject(state->x) &&
-      (rws_slot_value(name, value, state->has_dim) || rws_empty_tsp(state->x, name, value)))
+      (rws_slot_value(name, value, state->has_dim) || needs_empty_tsp_marker(state->x, name, value)))
     flags = RWS_SLOT_VALUE;
   write_symbol(w, name, flags);
   write_item(w, value, false);
