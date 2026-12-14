@@ -98,6 +98,22 @@ jobs:
           cmake --build "$RUNNER_TEMP/rws-shared"
           ctest --test-dir "$RUNNER_TEMP/rws-shared" --output-on-failure --parallel 4
 
+      - name: Run the shared library with external Zstandard under each R
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libzstd-dev pkg-config patchelf
+          prefix="$RUNNER_TEMP/external"
+          mkdir -p "$prefix/lib" "$prefix/include"
+          cp "$(pkg-config --variable=includedir libzstd)/zstd.h" "$prefix/include/"
+          cp "$(pkg-config --variable=libdir libzstd)/libzstd.so" "$prefix/lib/librws-zstd.so"
+          patchelf --set-soname librws-zstd.so "$prefix/lib/librws-zstd.so"
+          ln -s librws-zstd.so "$prefix/lib/libzstd.so"
+          homes=$(ls -d /opt/R/*/lib/R | paste -sd ';')
+          cmake -S tests/embed/parent -B build-external -DZSTD_PREFIX="$prefix" \
+            -DBUILD_SHARED_LIBS=ON -DR_HOME=/opt/R/devel/lib/R "-DRWS_TEST_R_HOMES=$homes"
+          cmake --build build-external
+          ctest --test-dir build-external --output-on-failure --parallel 4
+
       - name: Test a standalone writer calling back into the R package
         run: |
           export RWS_TEST_PACKAGE="$RUNNER_TEMP/rws-library"
