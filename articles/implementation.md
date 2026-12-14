@@ -86,6 +86,26 @@ reference naming `dim`. Older readers ignore the bit and can still check
 the dimensions before setting the labels. New readers also restore the
 original order, including any slots between the two.
 
+Like R’s serializer, the reader constructs an ordered pairlist and
+attaches it with `SET_ATTRIB`. It sets the object bit separately with
+`SET_OBJECT`. Both are R internals resolved at run time. Assigning each
+attribute again could coerce a slot, pad a list of axis labels, or
+replace the tags of a pairlist.
+
+The reader checks the shape and labels separately, without changing the
+values or their sharing. Labels may repeat within `dimnames`. The reader
+rejects duplicate keys for attributes checked together, such as two
+`dimnames` entries for one array. A time series can keep its span after
+losing its last observation.
+
+Even after [`asS3()`](https://rdrr.io/r/base/isS4.html) removes the
+class, a vector can retain a slot named `comment`, `row.names` or `tsp`
+whose type the ordinary setter rejects, or `dimnames` without
+dimensions. The writer marks these values with bit `40` on the symbol or
+reference naming the attribute. The reader checks that the name and
+value qualify for this representation before restoring the value. Older
+readers ignore the bit and can still reject these unusual attributes.
+
 Lengths and IDs use a variable number of bytes. Each byte contributes
 seven bits, least significant group first, and its high bit says whether
 another byte follows. That puts IDs 0 through 127 in one byte each and
