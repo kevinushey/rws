@@ -111,9 +111,12 @@ checks that the name and value qualify for this representation before
 restoring the value. Older readers ignore the bit and can still reject
 these unusual attributes.
 
-A `names` slot longer than the vector also needs this marker after
-`asS3()`. The reader still checks the length of unmarked names and
-counts the cells required by names on a pairlist.
+The writer also marks a `names` slot that outlives the class when
+the slot is longer than the vector or holds a non-vector value.
+In a cycle, a pairlist stored in this slot may still be missing its
+tail when the reader encounters the reference. Its type alone tells
+the reader it is metadata. The length checks on unmarked names and
+on names attached to pairlist cells still apply.
 
 Lengths and IDs use a variable number of bytes. Each byte contributes
 seven bits, least significant group first, and its high bit says

@@ -1,25 +1,3 @@
-# Attributes can outlive their original class and shape.
-check_stored_attribute <- function(x, name) {
-  value <- attr(x, name, exact = TRUE)
-  expect_false(is.null(value))
-  if (isS4(x))
-    expect_true(methods::validObject(x))
-
-  # Read the name and value as new items and again as references.
-  for (mode in c("none", "fast", "balanced", "compact")) {
-    pair <- list(x, value)
-    for (items in list(pair, list(as.name(name), value, x))) {
-      out <- rws_unserialize(rws_serialize(items, compress = mode))
-      expect_identical(out, items)
-      expect_serialized_alike(out, items)
-      y <- if (length(out) == 2L) out[[1L]] else out[[3L]]
-      expect_true(same_object(attr(y, name, exact = TRUE), out[[2L]]))
-      if (isS4(y))
-        expect_true(methods::validObject(y))
-    }
-  }
-}
-
 test_that("dimension slots keep their original representation after checking the extents", {
   check <- function(value, n, invalid = NULL) {
     cls <- paste0("RwsStoredDim_", typeof(value))

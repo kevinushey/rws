@@ -396,8 +396,13 @@ static inline SEXP rws_comment_symbol(void)
    If there are dimensions, the labels always go through the shape checks. */
 static inline bool rws_slot_value(SEXP x, SEXP name, SEXP value, bool has_dim)
 {
-  if (name == R_NamesSymbol)
-    return Rf_xlength(value) > XLENGTH(x);
+  if (name == R_NamesSymbol) {
+    /* A non-vector is slot metadata by type. In a cycle a pairlist
+       can still be missing its tail when this reference is read. */
+    if (!rws_vector_type(TYPEOF(value)))
+      return value != R_NilValue;
+    return XLENGTH(value) > XLENGTH(x);
+  }
   if (name == R_DimNamesSymbol)
     return !has_dim;
   if (name == R_RowNamesSymbol)

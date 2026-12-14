@@ -17,16 +17,7 @@ test_that("a names slot longer than the data survives asS3", {
       expect_identical(value, ids)
       expect_identical(unserialize(serialize(x, NULL)), x)
 
-      # The marker can appear on a new symbol or a reference to one.
-      for (items in list(list(x, value), list(quote(names), value, x))) {
-        for (mode in c("none", "fast", "balanced", "compact")) {
-          out <- rws_unserialize(rws_serialize(items, compress = mode))
-          expect_identical(out, items)
-          expect_serialized_alike(out, items)
-          y <- if (length(out) == 2L) out[[1L]] else out[[3L]]
-          expect_true(same_object(attr(y, "names", exact = TRUE), out[[2L]]))
-        }
-      }
+      check_stored_attribute(x, "names")
     }
   }
 
@@ -34,7 +25,31 @@ test_that("a names slot longer than the data survives asS3", {
   check(c("a", "b", "c"))
 })
 
-test_that("only excess names on plain vectors qualify for the slot marker", {
+test_that("a names slot can reference a pairlist whose tail is still loading", {
+  methods::setClass(
+    "RwsPairlistNames",
+    contains = "numeric",
+    slots = c(names = "ANY"),
+    where = environment()
+  )
+  on.exit(methods::removeClass("RwsPairlistNames", where = environment()))
+
+  env <- new.env(parent = emptyenv())
+  cells <- pairlist(env, 2)
+  x <- asS4(structure(1, class = "RwsPairlistNames"))
+  x@names <- cells
+  expect_true(methods::validObject(x))
+  env$x <- asS3(x)
+
+  # The shared tail starts a new run after the first cell's contents.
+  items <- list(cells, cdr(cells))
+  out <- roundtrip(items)
+  expect_serialized_alike(out, items)
+  expect_true(same_object(attr(out[[1L]][[1L]]$x, "names"), out[[1L]]))
+  expect_true(same_object(cdr(out[[1L]]), out[[2L]]))
+})
+
+test_that("the names marker distinguishes excess names from an ordinary names vector", {
   x <- asS4(c(1, 2))
   methods::slot(x, "names", check = FALSE) <- 1:3
   bytes <- rws_serialize(asS3(x))
