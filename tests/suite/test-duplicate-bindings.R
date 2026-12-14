@@ -56,6 +56,18 @@ test_that("shadowed bindings keep their values, locks, promises and sharing", {
   rm(a, envir = out)
   expect_true(evalq(missing(a), out))
   expect_error(out$a, "forced")
+
+  # Saving the frame itself as a workspace uses named bindings.
+  file <- tempfile()
+  on.exit(unlink(file))
+  rws_save(file, e)
+  into <- new.env(hash = FALSE, parent = baseenv())
+  rws_load(file, into)
+  expect_true(evalq(missing(a), into))
+  expect_identical(into$a, 1)
+  rm(a, envir = into)
+  expect_true(evalq(missing(a), into))
+  expect_error(into$a, "forced")
 })
 
 test_that("a workspace keeps a frame with duplicate names", {
@@ -208,4 +220,13 @@ test_that("a shadowed name cannot occupy another hash chain", {
   expect_identical(bytes[at + 0:3], as.raw(c(1, 2, 0xff, 1)))
   bytes[at] <- as.raw(2)
   expect_error(rws_unserialize(bytes), "invalid shadowed binding count")
+
+  # A declared table size of 2^21 is capped on read. The count of
+  # occupied chains still has to fit the number of visible bindings.
+  large <- c(bytes[seq_len(at - 2L)], as.raw(c(0x80, 0x80, 0x80, 1)), bytes[at:length(bytes)])
+  expect_error(rws_unserialize(large), "invalid shadowed binding count")
+  large[at + 3L] <- as.raw(1)
+  out <- rws_unserialize(large)
+  expect_identical(as.list(out), as.list(e))
+  expect_lt(env.profile(out)$size, 100L)
 })

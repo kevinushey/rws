@@ -122,3 +122,20 @@ test_that("workspace variables need names even when the frame can be saved as an
   expect_error(rws_save(file, e), "unnamed binding")
   expect_serialized_alike(rws_read(file), e)
 })
+
+test_that("a wrapper cannot shorten the saved frame halfway through a write", {
+  e <- evalq(environment(), structure(pairlist(a = 1, b = 2), note = "save"), baseenv())
+  e$a <- structure(1, class = "rws_shorten_frame")
+  wrap <- function(x) {
+    rm(b, envir = e)
+    unclass(x)
+  }
+  rws_register_wrapper("rws_shorten_frame", wrap, identity)
+  on.exit(rws_unregister_wrapper("rws_shorten_frame"))
+  file <- tempfile()
+  on.exit(unlink(file), add = TRUE)
+  rws_write("previous", file)
+  expect_error(rws_write(e, file), "frame changed")
+  expect_false(exists("b", envir = e, inherits = FALSE))
+  expect_identical(rws_read(file), "previous")
+})

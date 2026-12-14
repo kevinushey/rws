@@ -1247,6 +1247,7 @@ static RWS_NOINLINE SEXP read_closure(rws_reader* r, uint8_t tag)
 typedef struct hash_layout {
   uint64_t size;
   uint64_t chains; /* how many have a binding */
+  bool fitted;     /* use the chain count only for validation */
 } hash_layout;
 
 /*
@@ -1313,10 +1314,10 @@ static void restore_shadowed(SEXP env, SEXP names, SEXP cells, bool workspace)
 }
 
 /*
- * Read 'n' bindings into 'env', and return their names. With a 'layout',
- * 'env' is new, and its hash table stays at its size and is left with the
- * count that R's unserialize() leaves it with, which is the number of its
- * chains in use: see rws_env_hash_move().
+ * Read 'n' bindings into 'env', and return their names. Unless the
+ * table was resized to fit, keep the recorded layout and the number
+ * of chains in use that R's unserialize() would leave it with. See
+ * rws_env_hash_move().
  */
 static SEXP read_bindings(rws_reader* r, SEXP env, R_xlen_t n, const hash_layout* layout)
 {
@@ -1350,7 +1351,7 @@ static SEXP read_bindings(rws_reader* r, SEXP env, R_xlen_t n, const hash_layout
      into 'env' whenever it has as many as a table takes. */
   uint64_t room = 0;
   uint64_t direct = (uint64_t) n;
-  if (layout != NULL) {
+  if (layout != NULL && !layout->fitted) {
     room = rws_env_hash_room(layout->size);
     direct = layout->chains < room ? layout->chains : room;
   }
@@ -1599,7 +1600,7 @@ static SEXP read_frame_cells(rws_reader* r, SEXP parent, uint8_t tag)
 
 static SEXP read_named_frame(rws_reader* r, SEXP parent, uint8_t tag, uint8_t flags)
 {
-  hash_layout layout = { 0, 0 };
+  hash_layout layout = { 0 };
   if (flags & RWS_ENV_HASHED) {
     layout.size = rws_get_varint(r);
     layout.chains = rws_get_varint(r);
@@ -1613,7 +1614,7 @@ static SEXP read_named_frame(rws_reader* r, SEXP parent, uint8_t tag, uint8_t fl
     rws_corrupt("invalid hash table");
 
   /* R makes a table larger as soon as it has a binding, if it has no room for one */
-  bool fitted = layout.size > 0 && rws_env_hash_room(layout.size) == 0;
+  layout.fitted = layout.size > 0 && rws_env_hash_room(layout.size) == 0;
 
   /* An environment can have a table far larger than its bindings need,
      and far larger than the input, if it was made that way or has been
@@ -1622,14 +1623,14 @@ static SEXP read_named_frame(rws_reader* r, SEXP parent, uint8_t tag, uint8_t fl
   uint64_t limit = r->raw_size > ((uint64_t) 1 << 20) ? r->raw_size : ((uint64_t) 1 << 20);
   if (layout.size > limit) {
     layout.size = (uint64_t) n + 1 < limit ? (uint64_t) n + 1 : limit;
-    fitted = true;
+    layout.fitted = true;
   }
 
   SEXP x = rws_new_env(parent, layout.size > 0, (int) layout.size);
   keep(r, x);
   begin(r, x, tag | RWS_FLAG_SHARED);
 
-  read_bindings(r, x, n, layout.size > 0 && !fitted ? &layout : NULL);
+  read_bindings(r, x, n, layout.size > 0 ? &layout : NULL);
   return x;
 }
 

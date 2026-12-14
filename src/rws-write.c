@@ -1229,9 +1229,18 @@ static bool needs_frame_cells(SEXP frame)
 static void write_frame_cells(rws_writer* w, SEXP frame)
 {
   w->versions |= RWS_VERSION_FRAME_CELLS;
-  rws_put_varint(w, (uint64_t) Rf_xlength(frame));
+  R_xlen_t remaining = Rf_xlength(frame);
+  rws_put_varint(w, (uint64_t) remaining);
   SEXP probe = PROTECT(binding_probe());
-  for (SEXP cell = frame; cell != R_NilValue; cell = CDR(cell)) {
+  SEXP cell = frame;
+  while (cell != R_NilValue) {
+    if (remaining == 0)
+      Rf_error("rws: frame changed while writing");
+    remaining--;
+
+    /* A wrapper can remove this binding or one still to come. Keep
+       the current cell and its value alive and check the record count. */
+    PROTECT(cell);
     SEXP sym = TAG(cell);
     if (sym != R_NilValue) {
       if (TYPEOF(sym) != SYMSXP || sym == R_MissingArg)
@@ -1255,12 +1264,17 @@ static void write_frame_cells(rws_writer* w, SEXP frame)
     if (rws_has_attributes(cell) || Rf_isObject(cell))
       flags |= RWS_FRAME_ATTR;
 
+    SEXP value = PROTECT(CAR(cell));
     rws_put_u8(w, flags);
     write_item(w, sym, false);
-    write_item(w, CAR(cell), false);
+    write_item(w, value, false);
     if (flags & RWS_FRAME_ATTR)
       write_attributes(w, cell);
+    cell = CDR(cell);
+    UNPROTECT(2);
   }
+  if (remaining != 0)
+    Rf_error("rws: frame changed while writing");
   UNPROTECT(1);
 }
 
