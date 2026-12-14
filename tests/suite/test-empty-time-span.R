@@ -53,4 +53,8 @@ test_that("the row count determines how a retained span is stored", {
       expect_error(rws_unserialize(bytes), "invalid slot marker")
     }
   }
+
+  # A zero first extent must not hide an invalid later one on write.
+  obj <- make(tsp = c(1, 2, 1), dim = expression(0L, 2.5))
+  expect_error(rws_serialize(asS3(obj)), "dimension")
 })
