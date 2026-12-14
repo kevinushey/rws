@@ -105,6 +105,12 @@ share a promise, rws can give the promise itself an ID. That way,
 forcing either binding after loading computes the value just once for
 both.
 
+An active binding normally stays unevaluated. There is an exception when
+R serializes compiled code or the private state of an ALTREP object. To
+check whether an environment is a namespace, R can call an active
+`.__NAMESPACE__.` binding or an active `spec` binding in the environment
+it names.
+
 ``` r
 
 ws <- new.env(parent = baseenv())
@@ -138,6 +144,9 @@ such reference. The reader resolves it to the environment passed to
 By the time R evaluates `length(x)`, the new `x` has three elements. A
 function defined in `ws` gets its enclosing environment back the same
 way.
+
+rws records package namespaces by name. If R can’t load a namespace when
+reading the file, it warns and substitutes the global environment.
 
 Other environments can also refer to themselves. The reader first reads
 the parent, creates the environment and registers its ID. Only then does
@@ -240,9 +249,15 @@ instance, rws delegates bytecode, builtins and ALTREP classes other than
 base wrappers to R’s serializer. R can call back into rws to save an
 embedded environment as a regular item, recording its position in the
 serialized code. Vectors inside compiled code have no such callback and
-can appear again elsewhere in the file. See
+can appear again elsewhere in the file.
+
+A list and a copy with different attributes usually share their
+elements. Suppose the list contains an environment that in turn holds
+the copy. In this cycle, rws writes elements that nothing else refers to
+once for each list. The environment itself stays shared, as do elements
+that other objects refer to. See
 [`?rws_save`](https://kevinushey.github.io/rws/reference/rws_save.md)
-for the exceptions.
+for the full list of exceptions.
 
 ### Temporary storage
 

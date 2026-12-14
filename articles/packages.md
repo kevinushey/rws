@@ -1,11 +1,20 @@
 # Saving objects from other packages
 
 An external pointer refers to something outside R’s memory manager. The
-address itself is useless in another session. Some packages, such as
-igraph, can rebuild what they need from the R objects saved alongside
-the pointer. For terra, rws asks the package to pack the object before
-saving it and unpack it on read. This works regardless of which package
-you load first. Reading a packed object loads terra if needed.
+address itself is useless in another session. By default, external
+pointers come back as null pointers and weak references come back empty.
+Some packages, such as igraph, can rebuild what they need from the R
+objects saved alongside the pointer.
+
+For terra, rws asks the package to pack the object before saving it and
+unpack it on read, even inside a list or workspace. This works
+regardless of which package you load first. Reading a packed object
+loads terra if needed.
+
+Other packages can register their own methods with
+[`rws_register_wrapper()`](https://kevinushey.github.io/rws/reference/rws_register_wrapper.md).
+Reading a wrapped object can load the package and run its reconstruction
+method, so only read files and raw vectors you trust.
 
 Each example below uses one optional package. Run the setup once, then
 try any example for which you have the package installed. Each one

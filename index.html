@@ -31,14 +31,7 @@
     <div id="navbar" class="collapse navbar-collapse ms-3">
       <ul class="navbar-nav me-auto">
 <li class="nav-item"><a class="nav-link" href="reference/index.html">Reference</a></li>
-<li class="nav-item dropdown">
-  <button class="nav-link dropdown-toggle" type="button" id="dropdown-articles" data-bs-toggle="dropdown" aria-expanded="false" aria-haspopup="true">Articles</button>
-  <ul class="dropdown-menu" aria-labelledby="dropdown-articles">
-<li><a class="dropdown-item" href="articles/implementation.html">How rws saves and restores a workspace</a></li>
-    <li><a class="dropdown-item" href="articles/object-size.html">Why is my saved object so large?</a></li>
-    <li><a class="dropdown-item" href="articles/packages.html">Saving objects from other packages</a></li>
-  </ul>
-</li>
+<li class="nav-item"><a class="nav-link" href="articles/index.html">Articles</a></li>
       </ul>
 <ul class="navbar-nav">
 <li class="nav-item"><form class="form-inline" role="search">
@@ -66,7 +59,7 @@
 <!-- badges: start -->
 
 <p>rws saves and restores R workspaces while preserving shared objects. If two data frames share a column, rws writes that column once. When you load the workspace, the two data frames still share one copy in memory. As usual in R, editing a value in one data frame leaves the other unchanged.</p>
-<p>You can use rws as an R package, <a href="#use-from-c">from C</a>, or <a href="#use-from-rust">from Rust</a>. All require R 3.6 or later on a little-endian platform.</p>
+<p>rws requires R 3.6 or later on a little-endian platform. If your application embeds R, see <a href="https://kevinushey.github.io/rws/articles/embedding.html">Using rws from C and Rust</a>.</p>
 <div class="section level2">
 <h2 id="install-the-r-package">Install the R package<a class="anchor" aria-label="anchor" href="#install-the-r-package"></a>
 </h2>
@@ -87,6 +80,7 @@
 <span><span class="va">total</span> <span class="op">&lt;-</span> <span class="kw">function</span><span class="op">(</span><span class="op">)</span> <span class="fu"><a href="https://rdrr.io/r/base/sum.html" class="external-link">sum</a></span><span class="op">(</span><span class="va">sales</span><span class="op">)</span></span>
 <span></span>
 <span><span class="fu"><a href="reference/rws_save.html">rws_save</a></span><span class="op">(</span><span class="st">"workspace.rws"</span><span class="op">)</span></span></code></pre></div>
+<p>Only read files and raw vectors you trust. Restoring an object can load a package and run its reconstruction method.</p>
 <p><code>rws_load("workspace.rws")</code> restores the objects to the global environment and can overwrite objects with the same names. To inspect a workspace without replacing anything, load it into a new environment. <code><a href="reference/rws_save.html">rws_load()</a></code> invisibly returns the names of the restored objects in sorted order.</p>
 <div class="sourceCode" id="cb3"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">restored</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/environment.html" class="external-link">new.env</a></span><span class="op">(</span><span class="op">)</span></span>
@@ -107,146 +101,29 @@
 <div class="sourceCode" id="cb5"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="reference/rws_write.html">rws_write</a></span><span class="op">(</span><span class="va">mtcars</span>, <span class="st">"cars.rws"</span>, compress <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span></span>
 <span><span class="va">cars</span> <span class="op">&lt;-</span> <span class="fu"><a href="reference/rws_write.html">rws_read</a></span><span class="op">(</span><span class="st">"cars.rws"</span><span class="op">)</span></span></code></pre></div>
+<p>Compression is off by default. Set <code>compress = TRUE</code> for lossless compression with <code><a href="reference/rws_save.html">rws_save()</a></code>, <code><a href="reference/rws_write.html">rws_write()</a></code> or <code><a href="reference/rws_write.html">rws_serialize()</a></code>. Readers detect compression automatically.</p>
 <p>To keep the data in memory, serialize the object to a raw vector.</p>
 <div class="sourceCode" id="cb6"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">bytes</span> <span class="op">&lt;-</span> <span class="fu"><a href="reference/rws_write.html">rws_serialize</a></span><span class="op">(</span><span class="va">mtcars</span><span class="op">)</span></span>
 <span><span class="va">cars</span> <span class="op">&lt;-</span> <span class="fu"><a href="reference/rws_write.html">rws_unserialize</a></span><span class="op">(</span><span class="va">bytes</span><span class="op">)</span></span></code></pre></div>
-<p>rws uses its own file format. If someone needs to read your data with base R, use <code><a href="https://rdrr.io/r/base/save.html" class="external-link">save()</a></code> for an <code>.RData</code> file or <code><a href="https://rdrr.io/r/base/readRDS.html" class="external-link">saveRDS()</a></code> for an <code>.rds</code> file.</p>
-<p>A small model or function can keep a large dataset alive. <a href="https://github.com/kevinushey/rws/blob/main/vignettes/object-size.Rmd" class="external-link">Why is my saved object so large?</a> shows how to find the data and avoid saving it unnecessarily.</p>
+<p>The rws API and file format are still in development and may change. If someone needs to read your data with base R, use <code><a href="https://rdrr.io/r/base/save.html" class="external-link">save()</a></code> for an <code>.RData</code> file or <code><a href="https://rdrr.io/r/base/readRDS.html" class="external-link">saveRDS()</a></code> for an <code>.rds</code> file.</p>
 </div>
 <div class="section level2">
-<h2 id="when-to-use-compression">When to use compression<a class="anchor" aria-label="anchor" href="#when-to-use-compression"></a>
-</h2>
-<p>Choose a <code>compress</code> mode for <code><a href="reference/rws_save.html">rws_save()</a></code>, <code><a href="reference/rws_write.html">rws_write()</a></code> or <code><a href="reference/rws_write.html">rws_serialize()</a></code>. All four modes are lossless. Readers detect the encoding automatically.</p>
-<table class="table">
-<colgroup>
-<col width="50%">
-<col width="50%">
-</colgroup>
-<thead><tr>
-<th>Mode</th>
-<th>When to use it</th>
-</tr></thead>
-<tbody>
-<tr>
-<td>
-<code>"none"</code> or <code>FALSE</code> (default)</td>
-<td>Leave compression off for quick saves and loads.</td>
-</tr>
-<tr>
-<td><code>"fast"</code></td>
-<td>Compress quickly by reusing decisions on similar blocks and skipping extra passes for outliers and smaller blocks.</td>
-</tr>
-<tr>
-<td>
-<code>"balanced"</code> or <code>TRUE</code>
-</td>
-<td>Sample numeric data for savings from integer differences, byte alignment, handling outliers or splitting blocks.</td>
-</tr>
-<tr>
-<td><code>"compact"</code></td>
-<td>Spend more time and memory looking for smaller encodings, including patterns shared across columns and repeated data.</td>
-</tr>
-</tbody>
-</table>
-<p>rws bundles <a href="https://facebook.github.io/zstd/" class="external-link">Zstandard</a> for lossless compression. How much space you save depends on the data. In one benchmark, using <code>compress = TRUE</code>, a data frame with ten million rows and six columns of mixed types took <strong>22% of the uncompressed space</strong>. Saving took just over three times as long and loading took about 1.5 times as long. Random bytes barely compressed at all.</p>
-<p>All compressed modes use Zstandard level 1 for numeric data. Higher levels took several times longer to save and left numeric data no smaller in our measurements. Only text and code shrank further, by 12% to 20% at level 6. For eligible text and metadata blocks, <code>"compact"</code> also tries level 6 and keeps it only when smaller.</p>
-<p>Older readers reject files that use encodings they don’t support, such as integer differences, string dictionaries or prediction across columns. Leave compression off when writing files for those versions.</p>
-<p>You can read files across supported versions of R. If you exchange files with a build that lacks IEEE 754 double-precision division, leave compression off. Such builds can’t read some compressed numeric vectors.</p>
-</div>
-<div class="section level2">
-<h2 id="what-gets-restored">What gets restored<a class="anchor" aria-label="anchor" href="#what-gets-restored"></a>
+<h2 id="further-reading">Further reading<a class="anchor" aria-label="anchor" href="#further-reading"></a>
 </h2>
 <ul>
-<li>rws saves promises without forcing them and preserves active and locked bindings. Active bindings normally stay unevaluated. When R serializes compiled code or private ALTREP state, its namespace check can call an active <code>.__NAMESPACE__.</code> binding or an active <code>spec</code> binding in the environment it names.</li>
-<li>Shared vectors stay shared, even across different lists or data frames. One exception is compiled code. rws uses R’s own serializer for it, so vectors inside compiled code can be duplicated. Another is a list that holds, inside an environment, a copy of itself with other attributes. Elements that nothing else refers to are written for both.</li>
-<li>rws records package namespaces by name. If R can’t load a namespace, it warns and substitutes the global environment.</li>
-<li>By default, external pointers come back as null pointers and weak references come back empty. A package can use <code><a href="reference/rws_register_wrapper.html">rws_register_wrapper()</a></code> to save the data it needs to rebuild an object, even when the object is nested inside a list or workspace.</li>
-<li>rws includes wrappers for terra rasters, vectors, extents, raster datasets and collections. Save these objects directly. Large rasters can still depend on external files.</li>
-<li>Reading a wrapped object can load a package and run its reconstruction method. Only read data you trust.</li>
+<li>
+<a href="https://kevinushey.github.io/rws/articles/compression.html">Choosing a compression mode</a> compares file sizes and the time it takes to save and load your data.</li>
+<li>
+<a href="https://kevinushey.github.io/rws/articles/object-size.html">Why is my saved object so large?</a> shows how a small model or function can keep a large dataset alive.</li>
+<li>
+<a href="https://kevinushey.github.io/rws/articles/packages.html">Saving objects from other packages</a> covers igraph, terra, lme4 and ggplot2. It also shows how to register your own wrappers.</li>
+<li>
+<a href="https://kevinushey.github.io/rws/articles/implementation.html">How rws saves and restores a workspace</a> explains how sharing works and when objects can be duplicated.</li>
+<li>
+<a href="https://kevinushey.github.io/rws/articles/development.html">Building and testing rws</a> covers the R package, C library, Rust crate and website.</li>
 </ul>
-<p>Earlier development versions included an xml2 wrapper. To recover files written with that wrapper, open them with the version that wrote them and export the XML before upgrading. Without a registered wrapper, saving an xml2 object loses its live pointers on reload.</p>
-<p>See <code><a href="reference/rws_save.html">?rws_save</a></code> and <code><a href="reference/rws_write.html">?rws_write</a></code> for details and exceptions. For examples with igraph, terra, lme4 and ggplot2, see <a href="https://github.com/kevinushey/rws/blob/main/vignettes/packages.Rmd" class="external-link">Saving objects from other packages</a>.</p>
-</div>
-<div class="section level2">
-<h2 id="use-from-c">Use from C<a class="anchor" aria-label="anchor" href="#use-from-c"></a>
-</h2>
-<p>Call <code>rws_init()</code> after initializing R and before the first call to any other rws function. Make all calls on the thread running R. The R package handles initialization automatically.</p>
-<div class="sourceCode" id="cb7"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb7-1"><a href="#cb7-1" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;rws.h&gt;</span></span>
-<span id="cb7-2"><a href="#cb7-2" tabindex="-1"></a></span>
-<span id="cb7-3"><a href="#cb7-3" tabindex="-1"></a>SEXP save_and_load<span class="op">(</span>SEXP target<span class="op">)</span></span>
-<span id="cb7-4"><a href="#cb7-4" tabindex="-1"></a><span class="op">{</span></span>
-<span id="cb7-5"><a href="#cb7-5" tabindex="-1"></a>  rws_init<span class="op">();</span></span>
-<span id="cb7-6"><a href="#cb7-6" tabindex="-1"></a></span>
-<span id="cb7-7"><a href="#cb7-7" tabindex="-1"></a>  rws_options options <span class="op">=</span> <span class="op">{</span> <span class="dv">0</span> <span class="op">};</span></span>
-<span id="cb7-8"><a href="#cb7-8" tabindex="-1"></a>  options<span class="op">.</span>compress <span class="op">=</span> <span class="dv">1</span><span class="op">;</span></span>
-<span id="cb7-9"><a href="#cb7-9" tabindex="-1"></a>  rws_save<span class="op">(</span>R_GlobalEnv<span class="op">,</span> <span class="st">"workspace.rws"</span><span class="op">,</span> <span class="op">&amp;</span>options<span class="op">);</span></span>
-<span id="cb7-10"><a href="#cb7-10" tabindex="-1"></a>  <span class="cf">return</span> rws_load<span class="op">(</span><span class="st">"workspace.rws"</span><span class="op">,</span> target<span class="op">);</span></span>
-<span id="cb7-11"><a href="#cb7-11" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
-<p>Pass <code>NULL</code> in place of <code>&amp;options</code> for uncompressed output. The library signals failures as R errors. See the <a href="https://github.com/kevinushey/rws/blob/main/inst/include/rws.h" class="external-link">public header</a> for the full C API.</p>
-<p>The C library uses the wrappers registered in the running R session. Reading a file with wrapped objects requires the rws R package and the corresponding registrations.</p>
-<p>The library itself includes none of R’s headers and links against none of R’s symbols. It looks up R’s functions by name when you initialize it. <code>rws_init()</code> looks in the R your program is linked against. If your program instead loads R’s library at run time, call <code>rws_init_with()</code> and pass a function that looks up a name in that library.</p>
-<div class="sourceCode" id="cb8"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb8-1"><a href="#cb8-1" tabindex="-1"></a><span class="dt">static</span> <span class="dt">void</span><span class="op">*</span> lookup<span class="op">(</span><span class="dt">const</span> <span class="dt">char</span><span class="op">*</span> name<span class="op">,</span> <span class="dt">void</span><span class="op">*</span> data<span class="op">)</span></span>
-<span id="cb8-2"><a href="#cb8-2" tabindex="-1"></a><span class="op">{</span></span>
-<span id="cb8-3"><a href="#cb8-3" tabindex="-1"></a>  <span class="cf">return</span> dlsym<span class="op">(</span>data<span class="op">,</span> name<span class="op">);</span></span>
-<span id="cb8-4"><a href="#cb8-4" tabindex="-1"></a><span class="op">}</span></span>
-<span id="cb8-5"><a href="#cb8-5" tabindex="-1"></a></span>
-<span id="cb8-6"><a href="#cb8-6" tabindex="-1"></a>rws_init_with<span class="op">(</span>lookup<span class="op">,</span> r_library<span class="op">);</span></span></code></pre></div>
-<div class="section level3">
-<h3 id="link-with-cmake">Link with CMake<a class="anchor" aria-label="anchor" href="#link-with-cmake"></a>
-</h3>
-<p>If the rws source is in a subdirectory named <code>rws</code>, link your application to <code>rws::rws</code>.</p>
-<div class="sourceCode" id="cb9"><pre class="sourceCode cmake"><code class="sourceCode cmake"><span id="cb9-1"><a href="#cb9-1" tabindex="-1"></a><span class="kw">add_subdirectory</span>(rws)</span>
-<span id="cb9-2"><a href="#cb9-2" tabindex="-1"></a><span class="kw">target_link_libraries</span>(<span class="bn">app</span> <span class="ot">PRIVATE</span> <span class="bn">rws::rws</span>)</span></code></pre></div>
-<p>With Microsoft’s compiler, C code must include <code>rws.h</code> before any of R’s own headers, which that compiler does not otherwise accept as C. C++ code can include them in any order.</p>
-<p>The target is static by default and supplies R’s headers and shared library when available. <a href="https://github.com/kevinushey/rws/blob/main/cmake/FindR.cmake" class="external-link">FindR.cmake</a> checks the <code>R_HOME</code> CMake variable, then the <code>R_HOME</code> environment variable, then <code>PATH</code>. You can also define your own <code>R::R</code> target before adding rws.</p>
-<p>One build of rws works across supported R versions. Your application selects which R library to load, and <code>rws_init()</code> adapts to that version. The <a href="https://github.com/kevinushey/rws/blob/main/tests/embed/run-embed.cmake" class="external-link">embedding test</a> shows how to select an R installation on Linux, macOS, and Windows.</p>
-</div>
-</div>
-<div class="section level2">
-<h2 id="use-from-rust">Use from Rust<a class="anchor" aria-label="anchor" href="#use-from-rust"></a>
-</h2>
-<p>The <code>rws-sys</code> crate in this repository declares the C API and builds the library from source. You need a C compiler, but not R: the build looks for no R installation, and the result links into a program that loads R at run time.</p>
-<div class="sourceCode" id="cb10"><pre class="sourceCode toml"><code class="sourceCode toml"><span id="cb10-1"><a href="#cb10-1" tabindex="-1"></a><span class="kw">[dependencies]</span></span>
-<span id="cb10-2"><a href="#cb10-2" tabindex="-1"></a><span class="dt">rws-sys</span> <span class="op">=</span> <span class="st">"0.1"</span></span>
-<span id="cb10-3"><a href="#cb10-3" tabindex="-1"></a></span>
-<span id="cb10-4"><a href="#cb10-4" tabindex="-1"></a><span class="co"># Cargo otherwise builds the C code of a debug build without optimization.</span></span>
-<span id="cb10-5"><a href="#cb10-5" tabindex="-1"></a><span class="kw">[profile.dev.package.rws-sys]</span></span>
-<span id="cb10-6"><a href="#cb10-6" tabindex="-1"></a><span class="dt">opt-level</span> <span class="op">=</span> <span class="dv">3</span></span></code></pre></div>
-<p>To use the development version, replace the dependency above with <code>rws-sys = { git = "https://github.com/kevinushey/rws" }</code>. The <a href="https://github.com/kevinushey/rws/blob/main/rust/README.md" class="external-link">crate README</a> shows how to save a workspace.</p>
-<p>Initialize the library once R is running, on the thread that runs R. With R’s library opened by <a href="https://docs.rs/libloading" class="external-link">libloading</a>, the lookup function is a few lines.</p>
-<div class="sourceCode" id="cb11"><pre class="sourceCode rust"><code class="sourceCode rust"><span id="cb11-1"><a href="#cb11-1" tabindex="-1"></a><span class="kw">use</span> <span class="pp">std::ffi::</span><span class="op">{</span><span class="dt">c_char</span><span class="op">,</span> <span class="dt">c_void</span><span class="op">,</span> CStr<span class="op">};</span></span>
-<span id="cb11-2"><a href="#cb11-2" tabindex="-1"></a></span>
-<span id="cb11-3"><a href="#cb11-3" tabindex="-1"></a><span class="kw">unsafe</span> <span class="kw">extern</span> <span class="st">"C"</span> <span class="kw">fn</span> lookup(name<span class="op">:</span> <span class="op">*</span><span class="kw">const</span> <span class="dt">c_char</span><span class="op">,</span> data<span class="op">:</span> <span class="op">*</span><span class="kw">mut</span> <span class="dt">c_void</span>) <span class="op">-&gt;</span> <span class="op">*</span><span class="kw">mut</span> <span class="dt">c_void</span> <span class="op">{</span></span>
-<span id="cb11-4"><a href="#cb11-4" tabindex="-1"></a>    <span class="kw">let</span> library <span class="op">=</span> <span class="op">&amp;*</span>(data <span class="kw">as</span> <span class="op">*</span><span class="kw">const</span> <span class="pp">libloading::</span>Library)<span class="op">;</span></span>
-<span id="cb11-5"><a href="#cb11-5" tabindex="-1"></a>    <span class="cf">match</span> library<span class="op">.</span><span class="pp">get::</span><span class="op">&lt;*</span><span class="kw">mut</span> <span class="dt">c_void</span><span class="op">&gt;</span>(<span class="pp">CStr::</span>from_ptr(name)<span class="op">.</span>to_bytes_with_nul()) <span class="op">{</span></span>
-<span id="cb11-6"><a href="#cb11-6" tabindex="-1"></a>        <span class="cn">Ok</span>(symbol) <span class="op">=&gt;</span> <span class="op">*</span>symbol<span class="op">,</span></span>
-<span id="cb11-7"><a href="#cb11-7" tabindex="-1"></a>        <span class="cn">Err</span>(_) <span class="op">=&gt;</span> <span class="pp">std::ptr::</span>null_mut()<span class="op">,</span></span>
-<span id="cb11-8"><a href="#cb11-8" tabindex="-1"></a>    <span class="op">}</span></span>
-<span id="cb11-9"><a href="#cb11-9" tabindex="-1"></a><span class="op">}</span></span>
-<span id="cb11-10"><a href="#cb11-10" tabindex="-1"></a></span>
-<span id="cb11-11"><a href="#cb11-11" tabindex="-1"></a><span class="kw">unsafe</span> <span class="kw">fn</span> initialize(r<span class="op">:</span> <span class="op">&amp;</span><span class="pp">libloading::</span>Library) <span class="op">{</span></span>
-<span id="cb11-12"><a href="#cb11-12" tabindex="-1"></a>    <span class="pp">rws_sys::</span>rws_init_with(lookup<span class="op">,</span> r <span class="kw">as</span> <span class="op">*</span><span class="kw">const</span> <span class="pp">libloading::</span>Library <span class="kw">as</span> <span class="op">*</span><span class="kw">mut</span> <span class="dt">c_void</span>)<span class="op">;</span></span>
-<span id="cb11-13"><a href="#cb11-13" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
-<p>The functions then match the C API, for example <code>rws_sys::rws_save(env, path, options)</code>. Each one signals failure as an R error, which is a <code>longjmp</code>. Call them where your program already catches R errors, such as under <code>R_ToplevelExec()</code>, and from frames that hold nothing with a destructor. <code>rws_sys::SEXP</code> is a pointer type of its own, so cast it to and from the <code>SEXP</code> of whichever R bindings you use.</p>
-</div>
-<div class="section level2">
-<h2 id="development">Development<a class="anchor" aria-label="anchor" href="#development"></a>
-</h2>
-<p>After installing the R package, run its tests from the repository root.</p>
-<div class="sourceCode" id="cb12"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb12-1"><a href="#cb12-1" tabindex="-1"></a><span class="kw">(</span><span class="bu">cd</span> tests <span class="kw">&amp;&amp;</span> <span class="ex">Rscript</span> run.R<span class="kw">)</span></span></code></pre></div>
-<p>Build and test the standalone C library from the same directory.</p>
-<div class="sourceCode" id="cb13"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb13-1"><a href="#cb13-1" tabindex="-1"></a><span class="fu">cmake</span> <span class="at">-S</span> . <span class="at">-B</span> build</span>
-<span id="cb13-2"><a href="#cb13-2" tabindex="-1"></a><span class="fu">cmake</span> <span class="at">--build</span> build</span>
-<span id="cb13-3"><a href="#cb13-3" tabindex="-1"></a><span class="ex">ctest</span> <span class="at">--test-dir</span> build <span class="at">--output-on-failure</span></span></code></pre></div>
-<p>To test the same build with additional R installations, add their home directories to the first <code>cmake</code> command. For example, use <code>"-DRWS_TEST_R_HOMES=/opt/R/3.6.3/lib/R;/opt/R/4.4.3/lib/R"</code>.</p>
-<p>To check that files written under one version of R can be read under another, pass the home directories to the cross-version script. It installs the working tree for each R in a temporary library, writes a set of objects under each, and reads every file under every R.</p>
-<div class="sourceCode" id="cb14"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb14-1"><a href="#cb14-1" tabindex="-1"></a><span class="ex">Rscript</span> tools/cross-version.R /opt/R/3.6.3/lib/R /opt/R/4.4.3/lib/R</span></code></pre></div>
-<p>Test the Rust crate through R’s front-end, which sets <code>R_HOME</code> and the library paths that R needs. Without <code>R_HOME</code>, the test only checks that the crate links without R.</p>
-<div class="sourceCode" id="cb15"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb15-1"><a href="#cb15-1" tabindex="-1"></a><span class="ex">R</span> CMD cargo test</span></code></pre></div>
-<p>To preview the package website, run <code><a href="https://pkgdown.r-lib.org/reference/build_site.html" class="external-link">pkgdown::build_site()</a></code> from the repository root. The generated site goes in <code>docs/</code>.</p>
-<p>For a walkthrough of the implementation, see <a href="https://github.com/kevinushey/rws/blob/main/vignettes/implementation.Rmd" class="external-link">How rws saves and restores a workspace</a>. If you installed rws with vignettes, you can open it in R with <code><a href="articles/implementation.html">vignette("implementation", package = "rws")</a></code>.</p>
-<p>The source also describes the <a href="https://github.com/kevinushey/rws/blob/main/src/rws-internal.h" class="external-link">file format</a>, <a href="https://github.com/kevinushey/rws/blob/main/src/rws-filter.c" class="external-link">numeric compression</a>, <a href="https://github.com/kevinushey/rws/blob/main/src/rws-compat.c" class="external-link">R compatibility code</a>, and the <a href="https://github.com/kevinushey/rws/blob/main/src/rws-r.h" class="external-link">declarations of R</a> that stand in for R’s headers.</p>
+<p>See <code><a href="reference/rws_save.html">?rws_save</a></code> and <code><a href="reference/rws_write.html">?rws_write</a></code> for details and exceptions. If you installed rws with vignettes, use <code>vignette(package = "rws")</code> to list them in R.</p>
 </div>
 </div>
   </main><aside class="col-md-3"><div class="table-of-contents">
