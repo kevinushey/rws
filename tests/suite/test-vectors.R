@@ -55,21 +55,24 @@ test_that("extending a vector keeps the flags that R serializes", {
 
 test_that("the growable bit on an attribute terminator is specific to vectors", {
   # Read an older R's marker even on versions that no longer write it.
-  marked <- function(x) {
+  marked <- function(x, marker) {
     bytes <- rws_serialize(x)
     expect_identical(tail(bytes, 2L), as.raw(c(0x00, 0x1f)))
-    bytes[length(bytes) - 1L] <- as.raw(0x20)
+    bytes[length(bytes) - 1L] <- as.raw(marker)
     bytes
   }
 
   x <- structure(integer(20L), note = 1L)
-  out <- rws_unserialize(marked(x))
-  expect_identical(out, x)
-  end <- if (getRversion() < "4.6.0") 0x20 else 0x00
-  expect_identical(tail(rws_serialize(out), 2L), as.raw(c(end, 0x1f)))
-
   env <- structure(new.env(parent = emptyenv()), note = 1L)
-  expect_error(rws_unserialize(marked(env)), "growable flag on a non-vector")
+  for (marker in c(0x20, 0x60)) {
+    # Discarding the growable bit must leave the object bit alone.
+    out <- rws_unserialize(marked(x, marker))
+    expect_identical(is.object(out), marker == 0x60)
+    expect_identical(unclass(out), x)
+    end <- if (getRversion() < "4.6.0") marker else marker - 0x20
+    expect_identical(tail(rws_serialize(out), 2L), as.raw(c(end, 0x1f)))
+    expect_error(rws_unserialize(marked(env, marker)), "growable flag on a non-vector")
+  }
 })
 
 test_that("vectors larger than the I/O buffer round-trip", {

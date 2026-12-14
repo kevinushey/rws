@@ -222,9 +222,10 @@ enum {
 #define RWS_FLAG_S4 0x40
 #define RWS_FLAG_SHARED 0x80
 
-/* In place of the RWS_NULL ending a vector's attributes. Older readers
-   see only the kind, RWS_NULL, and skip the growable bit. */
-#define RWS_NULL_GROWABLE (RWS_NULL | 0x20)
+/* Flags on the RWS_NULL ending the attributes. Older readers can
+   still read the terminator by its kind alone. */
+#define RWS_NULL_GROWABLE 0x20
+#define RWS_NULL_INVERT_OBJECT 0x40 /* object bit differs from what setting class gives */
 
 /* On the symbol or reference naming 'dim' in an attribute list. An
    older reader ignores this bit and sets 'dim' before 'dimnames'. */

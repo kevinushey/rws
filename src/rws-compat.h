@@ -88,6 +88,7 @@ typedef struct rws_runtime {
   /* R internals: none is in R's API, and R 3.6 to 4.6 all export them */
   int (*levels)(SEXP x);
   int (*setlevels)(SEXP x, int v);
+  void (*set_object)(SEXP x, int v);
   SEXP (*hashtab)(SEXP x);
   SEXP (*prcode)(SEXP x);
   SEXP (*prenv)(SEXP x);
