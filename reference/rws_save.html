@@ -91,6 +91,12 @@ object, it checks whether each environment it encounters is a
 namespace before calling the rws serialization hook. This check can
 call an active binding named <code>.__NAMESPACE__.</code> or an active <code>spec</code>
 binding in the environment that <code>.__NAMESPACE__.</code> refers to.</p>
+<p>As an object, a plain evaluation frame keeps its binding cells,
+including unnamed cells and attributes on the cells. As the source
+of a workspace, <code>envir</code> supplies named bindings only. A cell without
+a name causes an error and cell attributes are omitted.
+If a name to load is already bound more than once in <code>envir</code>,
+<code>rws_load()</code> stops before replacing that name.</p>
 <p>References to <code>envir</code> itself, such as the environments of functions
 defined in it, are stored symbolically. After <code>rws_load()</code> they refer to
 the environment that was loaded into.</p>
@@ -159,8 +165,10 @@ For text and metadata, <code>"compact"</code> also tries level 6 and keeps it
 only if it saves space.</p>
 <p>Readers detect compression automatically. Files that use newer
 encodings, including integer differences and string dictionaries,
-require a reader that supports them. Use <code>"none"</code> to share files
-with older versions of rws.</p>
+require a reader that supports them. Use <code>"none"</code> to avoid these
+encodings. Even without compression, repeated names, unnamed cells
+and attributes on binding cells require a reader that supports the
+corresponding environment format.</p>
     </div>
 
     <div class="section level2">

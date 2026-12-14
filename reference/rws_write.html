@@ -122,8 +122,10 @@ For text and metadata, <code>"compact"</code> also tries level 6 and keeps it
 only if it saves space.</p>
 <p>Readers detect compression automatically. Files that use newer
 encodings, including integer differences and string dictionaries,
-require a reader that supports them. Use <code>"none"</code> to share files
-with older versions of rws.</p>
+require a reader that supports them. Use <code>"none"</code> to avoid these
+encodings. Even without compression, repeated names, unnamed cells
+and attributes on binding cells require a reader that supports the
+corresponding environment format.</p>
     </div>
 
     <div class="section level2">

@@ -217,6 +217,33 @@ function behind an active binding, and whether the binding is locked.
 When two bindings share a promise, rws can give the promise itself an
 ID. That way, forcing either binding after loading computes the value
 just once for both.</p>
+<p>An evaluation frame such as
+<code>with(list(x = 1, x = 2), environment())</code> has two bindings
+for <code>x</code>. Removing the first reveals the second. An
+environment made by evaluating an expression in a pairlist can even have
+a cell without a name, or an attribute on a cell. Looking up names alone
+loses this information.</p>
+<p>For a plain frame with any of these properties, the writer walks its
+cells in order. Each record holds a tag (possibly <code>NULL</code>), a
+value, the binding flags and any attributes. A promise is written as an
+object. The reader creates the environment with all its cells in place
+and registers it before reading the values. A binding can therefore
+refer back to the environment. Removing a binding can leave dimensions
+on an earlier cell that no longer match the length of the frame. As in
+base R, the attributes of a binding cell are metadata. The shape checks
+for arrays and standalone pairlists still apply to those objects.
+Ordinary frames keep their existing encoding.</p>
+<p>Hashed environments still need their hash chains. A workspace must
+restore named variables into an existing environment. In these cases the
+writer marks shadowed bindings and records their count. The reader makes
+each one in a temporary environment and inserts its cell in order. A
+workspace cannot assign an unnamed cell and does not carry attributes on
+the binding list itself. Save the environment as an object to keep the
+whole frame.</p>
+<p>Version bit 15 announces direct frame cells. Header flag
+<code>40</code> announces shadowed bindings in a block of named
+variables. Either lets older readers stop before restoring any workspace
+bindings. Old files that lost a hidden value cannot recover it.</p>
 <p>An active binding normally stays unevaluated. There is an exception
 when R serializes compiled code or the private state of an ALTREP
 object. To check whether an environment is a namespace, R can call an
