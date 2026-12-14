@@ -211,9 +211,9 @@ bool rws_zstd_decompress(rws_zstd_decoder* decoder, const void* source, size_t s
   return ZSTD_decompressDCtx((ZSTD_DCtx*) decoder, dest, n, source, source_size) == n;
 }
 
-/* The public dictionary API also works with older external Zstandard
-   libraries. Avoid the four bytes which identify a trained dictionary.
-   Both ends must interpret the preceding block as raw content. */
+/* The public decoder accepts either a trained dictionary or raw bytes.
+   Skip prefixes beginning with dictionary magic so it always interprets
+   the bytes in the same way as the encoder. */
 static bool raw_prefix(const void* bytes, size_t n)
 {
   return n >= 4 && memcmp(bytes, "\x37\xa4\x30\xec", 4) != 0;
@@ -231,7 +231,18 @@ size_t rws_zstd_prefix(
 {
   if (!raw_prefix(prefix, length))
     return 0;
-  size_t size = ZSTD_compress_usingDict((ZSTD_CCtx*) encoder, dest, capacity, source, n, prefix, length, 6);
+  /* A larger window alone cannot keep the earliest matches from
+     falling out of the level 6 hash table. Give a long prefix one
+     more hash bit, and room for both the prefix and the block. */
+  ZSTD_CCtx* ctx = (ZSTD_CCtx*) encoder;
+  if (ZSTD_isError(ZSTD_CCtx_reset(ctx, ZSTD_reset_session_and_parameters)) ||
+      ZSTD_isError(ZSTD_CCtx_setParameter(ctx, ZSTD_c_compressionLevel, 6)) ||
+      ZSTD_isError(ZSTD_CCtx_setParameter(ctx, ZSTD_c_windowLog, 22)) ||
+      (length > 1048576 && ZSTD_isError(ZSTD_CCtx_setParameter(ctx, ZSTD_c_hashLog, 20))) ||
+      ZSTD_isError(ZSTD_CCtx_refPrefix(ctx, prefix, length)))
+    return 0;
+
+  size_t size = ZSTD_compress2(ctx, dest, capacity, source, n);
   return ZSTD_isError(size) ? 0 : size;
 }
 

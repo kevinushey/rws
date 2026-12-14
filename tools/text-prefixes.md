@@ -34,9 +34,27 @@ five writes and reads on a warm file cache.
 | Timestamp strings | 1,926,521 / 92 / 41 | 1,926,516 / 157 / 44 | 1,926,521 / 240 / 43 |
 | Uniform doubles | 4,137,555 / 27 / 2.2 | 4,137,555 / 27 / 2.2 | 4,137,555 / 27 / 2.1 |
 
-The larger window costs an extra 1.75 MiB for each active reader or
-writer using the history. For the tools namespace the median peak
-resident size of three fresh R processes was 175, 176 and 181 MiB for
-in-memory serialization and 99, 98 and 100 MiB for file reads. These
-figures include the R session and objects. The main trade-off is write
-time, especially for shuffled identifiers where every trial lost.
+## Full-window search
+
+The prototype retained 2 MiB but the default match table often lost
+track of the earliest bytes. The final writer asks Zstandard for a
+window large enough for the prefix plus the current block and uses
+20 hash bits for histories longer than 1 MiB. A repeat exactly eight
+blocks back in a stream of random letters then took 2,599 bytes
+instead of 156,240. A repeat nine blocks back stayed independent.
+
+On this branch, one million ordered identifiers took 219,300 bytes
+and 319 ms to save, against 518,770 bytes and 114 ms with prefixes
+disabled. Shuffled identifiers stayed at 3,565,534 bytes and writes
+rose from 142 to 445 ms. A million uniform doubles took 4,137,555
+bytes and about 28 ms either way.
+
+The history itself costs at most 2 MiB per reader or writer. The
+writer also needs space for Zstandard's match tables. Median peak
+resident sizes in MiB across three fresh R processes, including the
+R session and objects, with prefixes disabled and enabled on this branch.
+
+| Object | In-memory serialization | File write | File read |
+| --- | ---: | ---: | ---: |
+| Ordered identifiers | 211 → 219 | 211 → 220 | 170 → 171 |
+| tools namespace | 178 → 185 | 175 → 182 | 98 → 98 |

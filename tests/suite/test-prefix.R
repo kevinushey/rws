@@ -29,6 +29,16 @@ test_that("compact can reuse the preceding text block and still decode independe
         bad[at + 0:3] <- writeBin(n, raw())
         expect_error(rws_unserialize(bad), "invalid text prefix")
       }
+      start <- length(file_header(bytes)) + 1L + sum(blocks$written[blocks$payload < at])
+      method <- varint_at(bytes, start)[2]
+      bad <- bytes
+      bad[method] <- as.raw(0x13)
+      expect_error(rws_unserialize(bad), "invalid text prefix")
+      for (n in 1:4) {
+        bad <- bytes
+        bad[method + 1L] <- as.raw(n)
+        expect_error(rws_unserialize(bad), "invalid text prefix")
+      }
       bad <- bytes
       bad[at + 4L] <- as.raw(0L)
       expect_error(rws_unserialize(bad), "invalid compressed block")
@@ -44,9 +54,19 @@ test_that("compact can reuse the preceding text block and still decode independe
     # A direct raw vector can look like unfiltered text to the reader.
     # Only the suffix requested by the next frame may be used.
     Sys.setenv(RWS_TEXT_PREFIX = 1)
-    mixed <- list(charToRaw(paste0(b, b)), paste0(a, a), charToRaw(b), paste0(b, b))
+    # The raw bytes start with dictionary magic, so treating the
+    # whole history as a raw prefix would also fail the magic check.
+    direct <- charToRaw(b)
+    direct[1:4] <- as.raw(c(0x37, 0xa4, 0x30, 0xec))
+    mixed <- list(direct, substr(b, 1, 12000), paste0(a, a))
     encoded <- rws_serialize(mixed, "compact")
-    expect_true(any(written_blocks(encoded)$method == 3L))
+    blocks <- written_blocks(encoded)
+    match <- utils::tail(which(blocks$method == 3L), 1)
+    expect_true(length(match) == 1L)
+    at <- blocks$payload[match]
+    used <- readBin(encoded[at + 0:3], integer(), 1L)
+    expect_identical(used, as.integer(sum(blocks$size[match - 1:2])))
+    expect_true(used < sum(blocks$size[match - 1:3]))
     expect_identical(rws_unserialize(encoded), mixed)
 
     for (control in list(a, runif(131072), charToRaw(paste0(a, a)))) {
@@ -63,14 +83,19 @@ test_that("text references span intervening blocks and roll over at two MiB", {
     set.seed(1202)
     make <- function() paste(sample(letters, 2^18, TRUE), collapse = "")
     pieces <- replicate(10L, make())
-    # The first match crosses two blocks. The other spans four blocks
-    # after the start of the window has moved.
-    x <- paste0(pieces[c(1:3, 1, 4:10, 7)], collapse = "")
+    # The last two blocks repeat exactly eight blocks back, after
+    # the window has rolled past the start of the string.
+    x <- paste0(pieces[c(1:10, 3, 4)], collapse = "")
     plain <- rws_serialize(x, "compact")
     Sys.setenv(RWS_TEXT_PREFIX = 1)
     bytes <- rws_serialize(x, "compact")
     expect_lt(length(bytes), length(plain) * 0.90)
-    expect_true(sum(written_blocks(bytes)$method == 3L) >= 2L)
+    blocks <- written_blocks(bytes)
+    at <- utils::tail(blocks$payload[blocks$size == 2^18], 1L)
+    expect_true(blocks$method[blocks$payload == at] == 3L)
+    expect_identical(readBin(bytes[at + 0:3], integer(), 1L), 2097152L)
     expect_identical(rws_unserialize(bytes), x)
+    bytes[at + 0:3] <- writeBin(2097153L, raw())
+    expect_error(rws_unserialize(bytes), "invalid text prefix")
   })
 })
