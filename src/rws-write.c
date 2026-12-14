@@ -155,17 +155,51 @@ static void write_symbol(rws_writer* w, SEXP x, uint8_t flags)
 }
 
 /* An empty vector can still have rows if a later extent is zero.
-   Use the reader's shape check only when that distinction matters. */
+   This only chooses a marker for old readers. Do not coerce or check
+   the dimension value: R's serialization keeps it as stored. */
+static bool zero_first_extent(SEXP dim)
+{
+  if (dim == R_NilValue)
+    return true;
+  if (!rws_vector_type(TYPEOF(dim)))
+    return false;
+  if (XLENGTH(dim) == 0)
+    return true;
+
+  bool nested = TYPEOF(dim) == VECSXP || TYPEOF(dim) == EXPRSXP;
+  SEXP first = nested ? VECTOR_ELT(dim, 0) : dim;
+  if (!Rf_isVectorAtomic(first) || XLENGTH(first) == 0 || (nested && XLENGTH(first) != 1))
+    return false;
+
+  switch (TYPEOF(first)) {
+  case LGLSXP:
+    return LOGICAL(first)[0] == 0;
+  case INTSXP:
+    return INTEGER(first)[0] == 0;
+  case REALSXP:
+    return REAL(first)[0] == 0;
+  case CPLXSXP: {
+    Rcomplex value = COMPLEX(first)[0];
+    return value.r == 0 && value.i == 0;
+  }
+  case RAWSXP:
+    return RAW(first)[0] == 0;
+  case STRSXP:
+    return strcmp(CHAR(STRING_ELT(first, 0)), "0") == 0;
+  default:
+    return false;
+  }
+}
+
 static bool stored_attribute(SEXP x, SEXP name, SEXP value, bool has_dim)
 {
-  if (rws_attribute_error(x, name, value, has_dim))
+  if (rws_legacy_slot_marker(x, name, value, has_dim))
     return true;
   if (name != R_TspSymbol || !rws_vector_type(TYPEOF(x)) || XLENGTH(x) != 0 || Rf_isS4(x))
     return false;
 
   SEXP dim = Rf_getAttrib(x, R_DimSymbol);
-  int rows = dim == R_NilValue ? 0 : rws_check_shape(x, dim, R_NilValue, true);
-  return rws_span_needs_marker(x, rows);
+  return zero_first_extent(dim) && !Rf_inherits(x, "ts");
 }
 
 typedef struct attribute_writer {

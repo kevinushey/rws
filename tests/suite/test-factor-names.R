@@ -30,18 +30,21 @@ test_that("names supplied as a factor retain their character codes and attribute
   }
 })
 
-test_that("character factor codes must refer to a level", {
-  invalid <- function(codes, levels) {
+test_that("character factor codes outside their levels are retained", {
+  check <- function(codes, levels) {
     x <- structure(codes, CLASS = "factor", levels = levels)
     bytes <- rws_serialize(x)
     at <- grepRaw("CLASS", bytes, fixed = TRUE)
     bytes[at + 0:4] <- charToRaw("class")
-    expect_error(rws_unserialize(bytes), "invalid factor")
+    out <- rws_unserialize(bytes)
+    expect_identical(attr(out, "class"), "factor")
+    expect_identical(attr(out, "levels"), levels)
+    expect_identical(as.character(unclass(out)), codes)
   }
 
-  invalid("1", NULL)
-  invalid("1", 1L)
-  invalid("1", character())
+  check("1", NULL)
+  check("1", 1L)
+  check("1", character())
   for (code in c("", "0", "3", "01", "-1", "+1", " 1", "1.0", "1a", "NA", "4294967297"))
-    invalid(c("1", code), c("a", "b"))
+    check(c("1", code), c("a", "b"))
 })

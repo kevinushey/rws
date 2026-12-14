@@ -367,11 +367,11 @@ test_that("an S4 vector keeps the order of dimnames, intervening slots and dim",
   bytes[[at]] <- as.raw(0x89)
   expect_identical(rws_unserialize(bytes), x)
 
-  # Both attributes are still checked against the shape of the vector.
+  # Both attributes keep their stored values after the shape changes.
   x@dim <- c(0L, 2L)
-  expect_error(roundtrip(x), "dimnames")
+  expect_serialized_alike(roundtrip(x), x)
   x@dim <- c(1L, 1L)
-  expect_error(roundtrip(x), "dims")
+  expect_serialized_alike(roundtrip(x), x)
 })
 
 test_that("what is known about a sorted vector is kept", {

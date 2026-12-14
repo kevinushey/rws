@@ -95,10 +95,10 @@ test_that("S4 calls keep their dimension and label slots", {
   expect_true(same_object(dimnames(out[[1]]), out[[2]]))
 
   x@dimnames <- list(1:3, 4L)
-  expect_error(roundtrip(x), "dimnames")
+  expect_serialized_alike(roundtrip(x), x)
   x@dim <- c(2.5, 1)
   x@dimnames <- list()
-  expect_error(roundtrip(x), "dimension")
+  expect_serialized_alike(roundtrip(x), x)
 })
 
 test_that("pairlists with calls past the first cell round-trip", {

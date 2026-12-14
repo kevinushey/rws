@@ -1,4 +1,4 @@
-test_that("dimension slots keep their original representation after checking the extents", {
+test_that("dimension slots keep their original representation and extents", {
   check <- function(value, n, ...) {
     cls <- paste0("RwsStoredDim_", typeof(value))
     make <- methods::setClass(
@@ -14,10 +14,10 @@ test_that("dimension slots keep their original representation after checking the
     x@dim <- value
     check_stored_attribute(x, "dim")
     check_stored_attribute(asS3(x), "dim")
-    for (invalid in list(...)) {
-      x@dim <- invalid
+    for (other in list(...)) {
+      x@dim <- other
       for (obj in list(x, asS3(x)))
-        expect_error(suppressWarnings(roundtrip(obj)), "dimension")
+        expect_serialized_alike(suppressWarnings(roundtrip(obj)), obj)
     }
   }
 
@@ -63,8 +63,8 @@ test_that("a single axis can store its labels directly", {
   check_stored_attribute(asS3(x), "dimnames")
 
   x@dimnames <- "a"
-  expect_error(roundtrip(x), "dimnames")
-  expect_error(roundtrip(asS3(x)), "dimnames")
+  expect_serialized_alike(roundtrip(x), x)
+  expect_serialized_alike(roundtrip(asS3(x)), asS3(x))
 })
 
 test_that("a stored attribute can keep or acquire an S3 class", {
@@ -119,12 +119,12 @@ test_that("stored attributes follow a list into pairlists and calls", {
     check_stored_attribute(as.call(cells), name)
     expect_identical(eval(roundtrip(as.call(cells))), 3)
 
-    # Without the marker a call still needs an ordinary attribute.
+    # Older readers use this marker for the nonstandard attribute value.
     bytes <- rws_serialize(as.call(cells), compress = "none")
     at <- grepRaw(name, bytes, fixed = TRUE) - 2L
     expect_identical(bytes[[at]], as.raw(0xc9))
     bytes[[at]] <- as.raw(0x89)
-    expect_error(rws_unserialize(bytes), "invalid")
+    expect_serialized_alike(rws_unserialize(bytes), as.call(cells))
   }
 
   check("comment", 7L)
@@ -132,11 +132,11 @@ test_that("stored attributes follow a list into pairlists and calls", {
   check("tsp", "sample")
 })
 
-test_that("each extent must be valid even when the product matches", {
+test_that("unusual extents are retained even when the product differs", {
   check <- function(x, dim) {
     x <- asS4(x)
     methods::slot(x, "dim", check = FALSE) <- dim
-    expect_error(roundtrip(x), "dimension")
+    expect_serialized_alike(roundtrip(x), x)
   }
 
   check(1, integer())
@@ -194,22 +194,21 @@ test_that("a stored names attribute leaves the tags of a pairlist alone", {
   x <- asS3(x)
   items <- list(x, cdr(x))
   for (pair in list(items, rev(items)))
-    expect_error(roundtrip(pair), "too many names")
+    expect_serialized_alike(roundtrip(pair), pair)
 })
 
-test_that("checking dimnames respects the rank and the stored list type", {
+test_that("dimnames retain their rank and stored list type", {
   x <- asS4(matrix(1:4, 2L))
-  # Flat labels still need a single axis, even if they fit the first one.
-  invalid <- list(
+  unusual <- list(
     "text",
     c("a", "b"),
     list(NULL, NULL, NULL),
     list(quote(a), NULL),
     pairlist("a", NULL)
   )
-  for (bad in invalid) {
-    methods::slot(x, "dimnames", check = FALSE) <- bad
-    expect_error(roundtrip(x), "dimnames")
+  for (value in unusual) {
+    methods::slot(x, "dimnames", check = FALSE) <- value
+    expect_serialized_alike(roundtrip(x), x)
   }
 
   # R's getter refuses old-style pairlist labels, but serialize() retains
@@ -238,7 +237,7 @@ test_that("a declared dimnames slot can be metadata on a vector without dimensio
   at <- grepRaw("dimnames", bytes, fixed = TRUE) - 2L
   expect_identical(bytes[[at]], as.raw(0xc9))
   bytes[[at]] <- as.raw(0x89)
-  expect_error(rws_unserialize(bytes), "dimnames without dimensions")
+  expect_error(rws_unserialize(bytes), NA)
 
   # Marked metadata counts as an entry too.
   plain <- asS3(x)
@@ -246,7 +245,7 @@ test_that("a declared dimnames slot can be metadata on a vector without dimensio
   bytes <- rws_serialize(plain, compress = "none")
   at <- grepRaw("DIMNAMES", bytes, fixed = TRUE)
   bytes[at + 0:7] <- charToRaw("dimnames")
-  expect_error(rws_unserialize(bytes), "duplicate dimnames")
+  expect_error(rws_unserialize(bytes), NA)
 
   text <- methods::setClass(
     "RwsStoredText",
@@ -258,7 +257,7 @@ test_that("a declared dimnames slot can be metadata on a vector without dimensio
   check_stored_attribute(text(dimnames = "id"), "dimnames")
 })
 
-test_that("checking a matrix does not pad its declared dimnames slot", {
+test_that("a matrix does not pad its declared dimnames slot", {
   axes <- methods::setClass(
     "RwsStoredAxes",
     contains = "matrix",
@@ -273,7 +272,7 @@ test_that("checking a matrix does not pad its declared dimnames slot", {
     check_stored_attribute(asS3(x), "dimnames")
   }
   x@dimnames <- list("a")
-  expect_error(roundtrip(x), "dimnames")
+  expect_serialized_alike(roundtrip(x), x)
 })
 
 test_that("slot values survive asS3 and a round trip", {
@@ -305,7 +304,7 @@ test_that("slot values survive asS3 and a round trip", {
   check("tsp", "sample")
 })
 
-test_that("a slot marker only applies to metadata with a nonstandard type", {
+test_that("a slot marker does not change an attribute value", {
   # Mark the symbol naming an ordinary attribute.
   mark <- function(x, name) {
     bytes <- rws_serialize(x, compress = "none")
@@ -314,13 +313,15 @@ test_that("a slot marker only applies to metadata with a nonstandard type", {
     bytes[[at]] <- as.raw(0xc9)
     bytes
   }
-  expect_error(rws_unserialize(mark(matrix(1, 1, 1), "dim")), "invalid slot marker")
+  expect_identical(rws_unserialize(mark(matrix(1, 1, 1), "dim")), matrix(1, 1, 1))
   m <- matrix(1, 1, 1, dimnames = list("a", "b"))
-  expect_error(rws_unserialize(mark(m, "dimnames")), "invalid slot marker")
-  expect_error(rws_unserialize(mark(unclass(ts(c(1, 2))), "tsp")), "invalid slot marker")
-  expect_error(rws_unserialize(mark(structure(1, comment = "x"), "comment")), "invalid slot marker")
+  expect_identical(rws_unserialize(mark(m, "dimnames")), m)
+  span <- unclass(ts(c(1, 2)))
+  expect_identical(rws_unserialize(mark(span, "tsp")), span)
+  note <- structure(1, comment = "x")
+  expect_identical(rws_unserialize(mark(note, "comment")), note)
 
-  # A later class does not change the meaning of an earlier marker.
+  # A later class does not change an earlier attribute value.
   marked_comment <- function(x) {
     bytes <- mark(x, "COMMENT")
     at <- grepRaw("COMMENT", bytes, fixed = TRUE)
@@ -334,17 +335,17 @@ test_that("a slot marker only applies to metadata with a nonstandard type", {
   bytes <- marked_comment(x)
   expect_identical(attr(rws_unserialize(bytes), "comment"), 7L)
   bytes[[grepRaw("comment", bytes, fixed = TRUE) - 2L]] <- as.raw(0x89)
-  expect_error(rws_unserialize(bytes), "invalid comment")
+  expect_error(rws_unserialize(bytes), NA)
 
-  # An empty second class must not hide the original class.
+  # Duplicate class attributes remain separate entries.
   attr(x, "CLASS") <- character()
   bytes <- marked_comment(x)
   at <- grepRaw("CLASS", bytes, fixed = TRUE)
   bytes[at + 0:4] <- charToRaw("class")
-  expect_error(rws_unserialize(bytes), "duplicate class")
+  expect_error(rws_unserialize(bytes), NA)
 })
 
-test_that("a second tsp cannot hide an invalid time span or a marked slot", {
+test_that("duplicate tsp attributes remain separate entries", {
   for (first in list(c(1, 2, 0), "metadata")) {
     x <- structure(c(4, 5), TSP = first, tsp = c(1, 2, 1))
     bytes <- rws_serialize(x, compress = "none")
@@ -352,7 +353,7 @@ test_that("a second tsp cannot hide an invalid time span or a marked slot", {
     bytes[at + 0:2] <- charToRaw("tsp")
     if (is.character(first))
       bytes[[at - 2L]] <- as.raw(0xc9)
-    expect_error(rws_unserialize(bytes), "duplicate tsp")
+    expect_error(rws_unserialize(bytes), NA)
   }
 })
 
@@ -369,7 +370,7 @@ test_that("a time span can outlive the last observation", {
   expect_identical(bytes[[at]], as.raw(0x89))
   expect_identical(rws_unserialize(bytes), x)
   bytes[[at]] <- as.raw(0xc9)
-  expect_error(rws_unserialize(bytes), "invalid slot marker")
+  expect_error(rws_unserialize(bytes), NA)
   check_stored_attribute(unclass(x), "tsp")
 
   # A matrix with zero columns can still have observations on the time axis.

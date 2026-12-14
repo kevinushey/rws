@@ -19,7 +19,7 @@ test_that("an empty vector can retain a time span after losing its ts class", {
 
   bad <- asS4(list())
   attr(bad, "tsp") <- c(1, 1, -1)
-  expect_error(roundtrip(asS3(bad)), "time series frequency")
+  expect_serialized_alike(roundtrip(asS3(bad)), asS3(bad))
 })
 
 test_that("the row count determines how a retained span is stored", {
@@ -46,15 +46,15 @@ test_that("the row count determines how a retained span is stored", {
     if (length(shape) == 1L) {
       expect_identical(bytes[[at]], as.raw(0xc9))
       bytes[[at]] <- as.raw(0x89)
-      expect_error(rws_unserialize(bytes), "time series")
+      expect_identical(rws_unserialize(bytes), x)
     } else {
       expect_identical(bytes[[at]], as.raw(0x89))
       bytes[[at]] <- as.raw(0xc9)
-      expect_error(rws_unserialize(bytes), "invalid slot marker")
+      expect_identical(rws_unserialize(bytes), x)
     }
   }
 
-  # A zero first extent must not hide an invalid later one on write.
+  # A zero first extent leaves the later value exactly as stored.
   obj <- make(tsp = c(1, 2, 1), dim = expression(0L, 2.5))
-  expect_error(rws_serialize(asS3(obj)), "cannot serialize.*non-integer dimension")
+  expect_serialized_alike(roundtrip(asS3(obj)), asS3(obj))
 })

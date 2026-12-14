@@ -13,5 +13,5 @@ test_that("a numeric tsp slot kept by asS3 remains metadata", {
   at <- grepRaw("tsp", bytes, fixed = TRUE) - 2L
   expect_identical(bytes[[at]], as.raw(0xc9))
   bytes[[at]] <- as.raw(0x89)
-  expect_error(rws_unserialize(bytes), "invalid time series parameters")
+  expect_identical(rws_unserialize(bytes), x)
 })

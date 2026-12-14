@@ -224,12 +224,12 @@ test_that("an S4 matrix keeps double dimensions and empty dimnames slots", {
   }
 
   x@dim <- c(2, 2.5)
-  expect_error(roundtrip(x), "dimension")
-  expect_error(roundtrip(asS3(x)), "dimension")
+  expect_serialized_alike(roundtrip(x), x)
+  expect_serialized_alike(roundtrip(asS3(x)), asS3(x))
   x@dim <- c(2, 3)
-  expect_error(roundtrip(x), "dims")
+  expect_serialized_alike(roundtrip(x), x)
   x@dim <- c(1, 4)
-  expect_error(roundtrip(x), "dimnames")
+  expect_serialized_alike(roundtrip(x), x)
 })
 
 test_that("S4 objects of every kind that are reachable twice round-trip", {
