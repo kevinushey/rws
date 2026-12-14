@@ -471,19 +471,21 @@ static R_xlen_t read_attributes(rws_reader* r, SEXP x)
   bool elements = rws_has_elements(x);
   for (;;) {
     uint8_t tag = rws_peek_u8(r);
-    if (tag == RWS_NULL_GROWABLE) {
+    if ((tag & RWS_KIND_MASK) == RWS_NULL) {
       r->cur++;
-      if (!rws_vector_type(TYPEOF(x)))
-        rws_corrupt("growable flag on a non-vector");
-      /* Like R, restore the bit alone. The vector has no spare capacity. */
-      if (rws_serializes_growable())
-        rws_r.setlevels(x, rws_r.levels(x) | RWS_LEVELS_GROWABLE);
+      if (tag & RWS_NULL_GROWABLE) {
+        if (!rws_vector_type(TYPEOF(x)))
+          rws_corrupt("growable flag on a non-vector");
+        /* Like R, restore the bit alone. The vector has no spare capacity. */
+        if (rws_serializes_growable())
+          rws_r.setlevels(x, rws_r.levels(x) | RWS_LEVELS_GROWABLE);
+      }
+      if (tag & RWS_NULL_INVERT_OBJECT)
+        rws_r.set_object(x, !Rf_isObject(x));
       break;
     }
 
     SEXP name = read_item(r);
-    if (name == R_NilValue)
-      break;
     if (TYPEOF(name) != SYMSXP)
       rws_corrupt("attribute name is not a symbol");
 
