@@ -23,7 +23,7 @@ test_that("pairlists and calls retain a time span without dimensions", {
   x <- as.pairlist(ts(list(quote(sum), 1, 2)))
   for (obj in list(x, as.call(x))) {
     items <- list(obj, attr(obj, "tsp"))
-    for (mode in compression_modes()) {
+    for (mode in c("none", "fast", "balanced", "compact")) {
       out <- rws_unserialize(rws_serialize(items, compress = mode))
       expect_true(identical(out, items, attrib.as.set = FALSE))
       expect_true(same_object(attr(out[[1]], "tsp"), out[[2]]))
@@ -50,7 +50,7 @@ test_that("a call keeps the dimensions and labels of its pairlist", {
 
   for (obj in list(as.call(x), as.call(y), asS3(z))) {
     items <- list(obj, dim(obj), dimnames(obj))
-    for (mode in compression_modes()) {
+    for (mode in c("none", "fast", "balanced", "compact")) {
       out <- rws_unserialize(rws_serialize(items, compress = mode))
       expect_true(identical(out, items, attrib.as.set = FALSE))
       expect_true(same_object(dim(out[[1]]), out[[2]]))
@@ -115,7 +115,7 @@ test_that("dotted pairs round-trip", {
 })
 
 test_that("a call shares its argument list and its contents in either order", {
-  for (compress in compression_flags()) {
+  for (compress in c(FALSE, TRUE)) {
     for (tail_first in c(FALSE, TRUE)) {
       # Looking at the argument before writing can raise its reference count.
       expr <- call("identity", runif(1000))
@@ -183,7 +183,7 @@ test_that("pairlist tags that are not symbols round-trip", {
   utils::sethash(h, "key", 1)
   utils::sethash(h, c(1, 2), "value")
 
-  for (compress in compression_flags()) {
+  for (compress in c(FALSE, TRUE)) {
     out <- rws_unserialize(rws_serialize(h, compress = compress))
     expect_identical(serialize(out, NULL), serialize(h, NULL))
     expect_identical(utils::numhash(out), 2L)

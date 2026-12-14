@@ -64,8 +64,6 @@ SEXP rws_write_to(SEXP target, const char* path, uint8_t content, rws_compressio
   rws_require_init();
   if (content == RWS_CONTENT_WORKSPACE)
     check_env(target);
-  if (!RWS_HAS_ZSTD && compression != RWS_NONE)
-    Rf_error("rws: cannot compress output without Zstandard support");
 
   write_call call;
   memset(&call, 0, sizeof(call));

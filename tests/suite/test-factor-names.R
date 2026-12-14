@@ -18,7 +18,7 @@ test_that("names supplied as a factor retain their character codes and attribute
     expect_identical(typeof(ids), "character")
     expect_identical(x, y)
     for (items in list(list(x, ids, z), list(ids, x, z))) {
-      for (mode in compression_modes()) {
+      for (mode in c("none", "fast", "balanced", "compact")) {
         out <- rws_unserialize(rws_serialize(items, compress = mode))
         expect_identical(out, items)
         expect_serialized_alike(out, items)

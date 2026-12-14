@@ -27,9 +27,7 @@ include = [
 path = "rust/lib.rs"
 
 [features]
-default = ["zstd"]
-zstd = []
-system-zstd = ["zstd", "dep:pkg-config"]
+system-zstd = ["dep:pkg-config"]
 
 [build-dependencies]
 cc = "1"

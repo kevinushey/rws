@@ -179,17 +179,6 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libzstd-dev pkg-config patchelf
 
-      - name: Reject conflicting Zstandard options
-        run: |
-          if RWS_ENABLE_ZSTD=0 RWS_USE_SYSTEM_ZSTD=1 ./configure > configure.log 2>&1; then
-            exit 1
-          fi
-          grep -F "RWS_USE_SYSTEM_ZSTD=1 requires RWS_ENABLE_ZSTD=1" configure.log
-          if cmake -S . -B build-conflict -DRWS_ENABLE_ZSTD=OFF -DRWS_USE_SYSTEM_ZSTD=ON > cmake.log 2>&1; then
-            exit 1
-          fi
-          grep -F "RWS_USE_SYSTEM_ZSTD requires RWS_ENABLE_ZSTD" cmake.log
-
       - name: Require discovery when an external library is requested
         run: |
           mkdir "$RUNNER_TEMP/empty"
@@ -218,7 +207,6 @@ jobs:
             R_LIBS="$RUNNER_TEMP/$build" Rscript --vanilla - <<'RS'
           library(rws)
           source("tests/suite/helper.R")
-          stopifnot(rws_has_zstd())
           x <- list(sin(seq_len(100000)), as.raw(rep(1:8, 50000)))
           for (mode in c("fast", "balanced", "compact")) {
             file <- file.path(Sys.getenv("RUNNER_TEMP"), paste0(mode, ".rws"))
@@ -231,29 +219,6 @@ jobs:
           }
           RS
           done
-
-      - name: Build and test without Zstandard
-        run: |
-          mkdir "$RUNNER_TEMP/plain" "$RUNNER_TEMP/no-headers"
-          echo '#error unexpected Zstandard dependency' > "$RUNNER_TEMP/no-headers/zstd.h"
-          export CPATH="$RUNNER_TEMP/no-headers" PKG_CONFIG_PATH="" PKG_CONFIG_LIBDIR="$RUNNER_TEMP/empty"
-          RWS_ENABLE_ZSTD=0 R CMD INSTALL --preclean -l "$RUNNER_TEMP/plain" .
-          export R_LIBS="$RUNNER_TEMP/plain"
-          Rscript --vanilla - <<'RS'
-          library(rws)
-          stopifnot(!rws_has_zstd())
-          for (mode in c("fast", "balanced", "compact")) {
-            file <- file.path(Sys.getenv("RUNNER_TEMP"), paste0(mode, ".rws"))
-            error <- tryCatch(rws_read(file), error = identity)
-            stopifnot(inherits(error, "error"), grepl("without Zstandard support", conditionMessage(error)))
-          }
-          RS
-          (cd tests && Rscript --vanilla run.R)
-          RWS_ENABLE_ZSTD=0 Rscript --vanilla tools/cross-version.R "$(R RHOME)"
-          cmake -S . -B build-plain -DRWS_ENABLE_ZSTD=OFF
-          cmake --build build-plain
-          ctest --test-dir build-plain --output-on-failure
-          R CMD cargo test --no-default-features
 
       - name: Run the C embedding test with system Zstandard
         run: |
@@ -312,10 +277,10 @@ jobs:
 
           export CARGO_TARGET_DIR="$RUNNER_TEMP/cargo"
           export CPATH="$prefix/fallback"
-          embed=$(cargo test --no-default-features --features system-zstd --test embed --no-run --message-format=json |
+          embed=$(cargo test --features system-zstd --test embed --no-run --message-format=json |
             jq -r 'select(.reason == "compiler-artifact" and .target.name == "embed") | .executable')
           patchelf --print-needed "$embed" | grep -Fx librws-zstd.so
-          LD_LIBRARY_PATH="$prefix/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" R CMD cargo test --no-default-features --features system-zstd
+          LD_LIBRARY_PATH="$prefix/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" R CMD cargo test --features system-zstd
 
   # R for Windows is built with gcc, and so is the package. A program that
   # embeds R may be built with Microsoft's compiler, which takes neither all

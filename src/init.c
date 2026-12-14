@@ -18,11 +18,6 @@ static const char* as_path(SEXP path)
   return Rf_translateChar(STRING_ELT(path, 0));
 }
 
-static SEXP r_rws_has_zstd(void)
-{
-  return Rf_ScalarLogical(RWS_HAS_ZSTD);
-}
-
 static rws_compression as_compression(SEXP compress)
 {
   if (TYPEOF(compress) == LGLSXP && XLENGTH(compress) == 1 && LOGICAL(compress)[0] != NA_LOGICAL)
@@ -474,7 +469,6 @@ static SEXP r_rws_zstd_frame(SEXP bytes, SEXP raw)
 }
 
 static const R_CallMethodDef call_methods[] = {
-  { "r_rws_has_zstd", (DL_FUNC) &r_rws_has_zstd, 0 },
   { "r_rws_save", (DL_FUNC) &r_rws_save, 3 },
   { "r_rws_load", (DL_FUNC) &r_rws_load, 2 },
   { "r_rws_write", (DL_FUNC) &r_rws_write, 3 },

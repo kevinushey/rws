@@ -249,13 +249,8 @@ run_suite <- function(dir, filter = "") {
   top$.packageName <- "rws"
 
   files <- sort(list.files(dir, pattern = "^test-.*[.]R$"))
-  compressed <- c("test-columns.R", "test-compression.R", "test-derived.R", "test-modes.R", "test-prediction.R")
 
   for (file in c("helper.R", grep(filter, files, value = TRUE))) {
-    if (file %in% compressed && !rws_has_zstd()) {
-      state$skipped <- c(state$skipped, paste(file, "requires Zstandard"))
-      next
-    }
     state$file <- file
     state$test <- "outside of a test"
 

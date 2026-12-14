@@ -5,7 +5,7 @@
 \alias{rws_load}
 \title{Save and load a workspace}
 \usage{
-rws_save(file, envir = globalenv(), compress = rws_has_zstd())
+rws_save(file, envir = globalenv(), compress = TRUE)
 
 rws_load(file, envir = globalenv())
 }
@@ -108,7 +108,7 @@ size of a file or raw vector.
 \item \code{"fast"} uses Zstandard, numeric packing and byte shuffling. It
 reuses successful choices on similar blocks and skips extra passes
 to handle outliers or split blocks.
-\item \code{"balanced"} (\code{TRUE}) also checks whether setting aside outliers or
+\item \code{"balanced"} (\code{TRUE}, the default) also checks whether setting aside outliers or
 splitting a block into smaller ranges can save space. It samples
 numeric blocks to decide when to try storing differences between
 successive integers or aligning packed values to whole bytes.
@@ -118,11 +118,7 @@ string dictionaries and reuse of repeated data. It can take much
 longer to write and use more memory when writing and reading.
 }
 
-The default is \code{"balanced"} when \code{\link[=rws_has_zstd]{rws_has_zstd()}} returns \code{TRUE}.
-A build without Zstandard defaults to \code{"none"} and raises an error
-if asked to compress output or read compressed input.
-
-Savings depend on the data. The compressed modes use Zstandard level 1.
+Savings depend on the data. The modes use Zstandard level 1.
 For text and metadata, \code{"compact"} also tries level 6 and keeps it
 only if it saves space.
 

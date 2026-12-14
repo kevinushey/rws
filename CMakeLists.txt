@@ -29,14 +29,8 @@ add_library(rws::rws ALIAS rws)
 
 target_include_directories(rws PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/inst/include")
 
-option(RWS_ENABLE_ZSTD "Support reading and writing compressed data" ON)
 option(RWS_USE_SYSTEM_ZSTD "Link against an external Zstandard library" OFF)
-if(NOT RWS_ENABLE_ZSTD)
-  if(RWS_USE_SYSTEM_ZSTD)
-    message(FATAL_ERROR "RWS_USE_SYSTEM_ZSTD requires RWS_ENABLE_ZSTD")
-  endif()
-  target_compile_definitions(rws PRIVATE RWS_NO_ZSTD)
-elseif(RWS_USE_SYSTEM_ZSTD)
+if(RWS_USE_SYSTEM_ZSTD)
   target_compile_definitions(rws PRIVATE RWS_USE_SYSTEM_ZSTD)
 
   # A parent project can supply the target, just as it can supply R::R.

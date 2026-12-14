@@ -1,6 +1,5 @@
 /*
- * Define RWS_NO_ZSTD to omit compression support, or
- * RWS_USE_SYSTEM_ZSTD to use an external Zstandard library.
+ * Define RWS_USE_SYSTEM_ZSTD to use an external Zstandard library.
  * Otherwise the bundled library (src/zstd, version 1.6.0) is compiled as
  * part of this file, and none of its symbols leave it under their own
  * names. R can be built with Zstandard, and a program that links rws may
@@ -23,55 +22,6 @@
 #include "rws-zstd.h"
 
 #include <string.h>
-
-#ifdef RWS_NO_ZSTD
-
-/* The public entry points reject compressed data before starting a block.
-   The package's internal diagnostics also call these functions directly. */
-#include "rws-compat.h"
-
-rws_zstd_encoder* rws_zstd_encoder_create(void)
-{
-  Rf_error("rws: cannot compress output without Zstandard support");
-  return NULL;
-}
-
-rws_zstd_decoder* rws_zstd_decoder_create(void)
-{
-  Rf_error("rws: cannot read compressed input without Zstandard support");
-  return NULL;
-}
-
-void rws_zstd_encoder_free(rws_zstd_encoder* encoder)
-{
-}
-
-void rws_zstd_decoder_free(rws_zstd_decoder* decoder)
-{
-}
-
-size_t rws_zstd_bound(size_t n)
-{
-  Rf_error("rws: cannot compress output without Zstandard support");
-  return 0;
-}
-
-size_t rws_zstd_compress(rws_zstd_encoder* encoder, const void* source, size_t n, void* dest, size_t capacity)
-{
-  return 0;
-}
-
-size_t rws_zstd_text(rws_zstd_encoder* encoder, const void* source, size_t n, void* dest, size_t capacity)
-{
-  return 0;
-}
-
-bool rws_zstd_decompress(rws_zstd_decoder* decoder, const void* source, size_t source_size, void* dest, size_t n)
-{
-  return false;
-}
-
-#else
 
 #ifdef RWS_USE_SYSTEM_ZSTD
 #include <zstd.h>
@@ -210,14 +160,6 @@ size_t rws_zstd_text(rws_zstd_encoder* encoder, const void* source, size_t n, vo
   return ZSTD_isError(size) ? 0 : size;
 }
 
-bool rws_zstd_decompress(rws_zstd_decoder* decoder, const void* source, size_t source_size, void* dest, size_t n)
-{
-  /* an error is a size that no output has */
-  return ZSTD_decompressDCtx((ZSTD_DCtx*) decoder, dest, n, source, source_size) == n;
-}
-
-#endif /* RWS_NO_ZSTD */
-
 /* What a frame of one raw block has ahead of the bytes that it holds: the
    magic number, a byte that says what follows, the size of the content in
    two bytes, and the header of the block in three. */
@@ -261,4 +203,10 @@ size_t rws_zstd_raw_frame(const void* source, size_t n, void* dest, size_t capac
 
   memcpy(frame + at, source, n);
   return at + n;
+}
+
+bool rws_zstd_decompress(rws_zstd_decoder* decoder, const void* source, size_t source_size, void* dest, size_t n)
+{
+  /* an error is a size that no output has */
+  return ZSTD_decompressDCtx((ZSTD_DCtx*) decoder, dest, n, source, source_size) == n;
 }

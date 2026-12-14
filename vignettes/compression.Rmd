@@ -20,10 +20,6 @@ All four modes are lossless. Pass `compress` to `rws_save()`,
 `rws_write()` or `rws_serialize()`. Readers detect the encoding
 automatically.
 
-These comparisons require Zstandard. If `rws_has_zstd()` returns
-`FALSE`, the only available mode is `"none"` and it is the default.
-Use this mode to share files with someone who has such a build.
-
 | Mode | When to use it |
 | --------------- | ----------------------------------------- |
 | `"none"` or `FALSE` | Leave compression off for quick saves and loads. |
@@ -49,7 +45,7 @@ head(cbind(usage, reading))
 Both vectors contain the same number of integers. To compare their
 sizes in bytes, we can serialize each one in all four modes.
 
-```{r sizes, eval=rws_has_zstd()}
+```{r sizes}
 modes <- c("none", "fast", "balanced", "compact")
 
 sizes <- function(x) {
@@ -66,7 +62,7 @@ The meter readings span a much wider range. Balanced mode can store
 the differences between successive readings, which puts us right
 back in the range of 0 to 5. We can read the original totals directly.
 
-```{r restore, eval=rws_has_zstd()}
+```{r restore}
 bytes <- rws_serialize(reading, compress = TRUE)
 identical(rws_unserialize(bytes), reading)
 ```

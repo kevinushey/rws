@@ -9,12 +9,6 @@
 #include <stdbool.h>
 #include <stddef.h>
 
-#ifdef RWS_NO_ZSTD
-# define RWS_HAS_ZSTD 0
-#else
-# define RWS_HAS_ZSTD 1
-#endif
-
 /* What Zstandard keeps from one block to the next, to save setting it up for each. */
 typedef struct rws_zstd_encoder rws_zstd_encoder;
 typedef struct rws_zstd_decoder rws_zstd_decoder;

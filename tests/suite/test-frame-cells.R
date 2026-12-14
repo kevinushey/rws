@@ -15,7 +15,7 @@ test_that("a frame keeps unnamed cells and attributes on its binding list", {
   on.exit(unlink(file))
   items <- list(plain, marked, e)
   source <- list2env(list(items = items), parent = emptyenv())
-  for (mode in compression_modes()) {
+  for (mode in c("none", "fast", "balanced", "compact")) {
     memory <- rws_unserialize(rws_serialize(items, compress = mode))
     rws_write(items, file, compress = mode)
     disk <- rws_read(file)

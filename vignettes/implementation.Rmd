@@ -387,7 +387,7 @@ Small payloads travel with the surrounding tags and lengths.
 Our two vectors contain exactly the same values in different orders.
 Each fills one block. We can now measure what the order costs.
 
-```{r compression, eval=rws_has_zstd()}
+```{r compression}
 mixed <- rws_serialize(list(x, x), compress = TRUE)
 ordered <- rws_serialize(list(runs, runs), compress = TRUE)
 

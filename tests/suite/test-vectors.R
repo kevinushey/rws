@@ -35,7 +35,7 @@ test_that("extending a vector keeps the flags that R serializes", {
         expect_identical(rws_serialize(x), rws_serialize(vector(type, n)))
 
       reference <- unserialize(serialize(x, NULL))
-      for (mode in compression_modes()) {
+      for (mode in c("none", "fast", "balanced", "compact")) {
         out <- rws_unserialize(rws_serialize(x, compress = mode))
         expect_identical(out, x)
         expect_serialized_alike(out, reference)
@@ -313,7 +313,7 @@ test_that("a saved time span does not depend on the reading session or the curre
 
   for (x in cases) {
     pair <- list(x, tsp(x))
-    for (mode in compression_modes()) {
+    for (mode in c("none", "fast", "balanced", "compact")) {
       out <- rws_unserialize(rws_serialize(pair, compress = mode))
       expect_true(identical(out, pair, attrib.as.set = FALSE))
       expect_true(same_object(tsp(out[[1]]), out[[2]]))
@@ -325,7 +325,7 @@ test_that("a time series keeps its attributes when tsp precedes dim", {
   series <- ts(matrix(1:4, 2L))
   for (x in list(series, series + 1, diff(EuStockMarkets))) {
     pair <- list(x, attr(x, "tsp"))
-    for (mode in compression_modes()) {
+    for (mode in c("none", "fast", "balanced", "compact")) {
       out <- rws_unserialize(rws_serialize(pair, compress = mode))
       expect_identical(out, pair)
       expect_identical(names(attributes(out[[1]])), names(attributes(x)))
@@ -348,7 +348,7 @@ test_that("an S4 vector keeps the order of dimnames, intervening slots and dim",
   expect_identical(names(attributes(x)), c("dimnames", "note", "dim", "class"))
 
   pair <- list(x, x@dimnames)
-  for (mode in compression_modes()) {
+  for (mode in c("none", "fast", "balanced", "compact")) {
     out <- rws_unserialize(rws_serialize(pair, compress = mode))
     expect_true(identical(out, pair, attrib.as.set = FALSE))
     expect_true(same_object(out[[1L]]@dimnames, out[[2L]]))
@@ -469,7 +469,7 @@ test_that("short references of mixed widths can run into a new string or a buffe
 
   file <- tempfile()
   on.exit(unlink(file))
-  for (compress in compression_flags()) {
+  for (compress in c(FALSE, TRUE)) {
     rws_write(x, file, compress = compress)
     expect_identical(rws_read(file), x)
     expect_serialized_as_written(x, compress)
@@ -531,10 +531,8 @@ test_that("strings that repeat round-trip where a buffer ends inside one of them
     expect_true(identical(readBin(file, "raw", file.size(file)), bytes))
     expect_true(identical(rws_read(file), x))
 
-    if (rws_has_zstd()) {
-      rws_write(x, file, compress = TRUE)
-      expect_true(identical(rws_read(file), x))
-    }
+    rws_write(x, file, compress = TRUE)
+    expect_true(identical(rws_read(file), x))
   }
 })
 
@@ -575,7 +573,7 @@ test_that("a one-dimensional array keeps names stored after dim", {
     attr(x, "dim") <- n
     expect_identical(names(attributes(x)), c("dim", "names"))
 
-    for (mode in compression_modes()) {
+    for (mode in c("none", "fast", "balanced", "compact")) {
       out <- rws_unserialize(rws_serialize(list(x, names(x)), compress = mode))
       expect_identical(out[[1]], x)
       expect_identical(attributes(out[[1]]), attributes(x))
@@ -606,7 +604,7 @@ test_that("integer row names keep their attributes and sharing", {
     x <- data.frame(x = seq_len(n), row.names = setNames(ids, paste0("r", ids)))
     rows <- .row_names_info(x, 0L)
 
-    for (mode in compression_modes()) {
+    for (mode in c("none", "fast", "balanced", "compact")) {
       out <- rws_unserialize(rws_serialize(list(x, rows), compress = mode))
       expect_identical(out[[1]], x)
       expect_identical(.row_names_info(out[[1]], 0L), rows)
@@ -644,7 +642,7 @@ test_that("objects and strings keep their own ids as the writer's table grows", 
   strings <- paste0("label-", seq_len(5000))
   x <- list(objects, strings, rev(objects), rev(strings))
 
-  for (compress in compression_flags()) {
+  for (compress in c(FALSE, TRUE)) {
     out <- rws_unserialize(rws_serialize(x, compress = compress))
     expect_identical(out, x)
     for (i in c(1L, 640L, 641L, 1280L, 1281L, 2000L))

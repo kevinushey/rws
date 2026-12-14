@@ -2110,8 +2110,6 @@ uint8_t rws_read_header(rws_reader* r)
   }
 
   uint8_t flags = header[RWS_MAGIC_SIZE + 5];
-  if (!RWS_HAS_ZSTD && (flags & RWS_HEADER_BLOCKS))
-    Rf_error("rws: cannot read compressed input without Zstandard support");
   if (r->block_versions && !(flags & RWS_HEADER_BLOCKS))
     rws_corrupt("block filters require compression");
   if (flags & ~(RWS_HEADER_BLOCKS | RWS_HEADER_ENCODING | RWS_HEADER_DICTIONARIES | RWS_HEADER_CUSTOM | RWS_HEADER_CHUNKS | RWS_HEADER_PAYLOADS | RWS_HEADER_SHADOWED))
