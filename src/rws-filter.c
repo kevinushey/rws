@@ -817,6 +817,29 @@ static inline bool as_decimal(double x, unsigned exponent, int64_t* whole)
   return true;
 }
 
+/* A reciprocal rounded once before multiplying is not the same as
+   dividing the whole number by the power of ten. Repeat the operation
+   that produced the input, including that first rounding. */
+static double grid_value(double whole, unsigned scale)
+{
+  if (scale <= 2 * RWS_MAX_EXPONENT)
+    return whole * (1.0 / powers_of_ten[scale - RWS_MAX_EXPONENT]);
+  return whole / (double) (scale - RWS_GRID_OFFSET);
+}
+
+static bool on_grid(double x, unsigned scale, int64_t* whole)
+{
+  double factor = scale <= 2 * RWS_MAX_EXPONENT
+    ? powers_of_ten[scale - RWS_MAX_EXPONENT]
+    : (double) (scale - RWS_GRID_OFFSET);
+  double scaled = x * factor;
+  if (!(fabs(scaled) <= RWS_WHOLE_LIMIT))
+    return false;
+  *whole = (int64_t) round(scaled);
+  double back = grid_value((double) *whole, scale);
+  return memcmp(&back, &x, sizeof(x)) == 0;
+}
+
 /* The index of the special element with these bits, or 'n_special'. */
 static unsigned find_special(const rws_packing* packing, uint64_t bits)
 {
@@ -825,6 +848,74 @@ static unsigned find_special(const rws_packing* packing, uint64_t bits)
     j++;
 
   return j;
+}
+
+/* Try the coarser grids first. Sampling is only a hint: every value
+   must subsequently match bit for bit or be written as an exception. */
+static unsigned sample_grid(const uint8_t* data, size_t count)
+{
+  for (unsigned scale = RWS_MAX_EXPONENT + 1; scale <= RWS_MAX_GRID; scale++) {
+    unsigned misses = 0;
+    for (size_t i = 0; i < 32; i++) {
+      double x;
+      int64_t whole;
+      memcpy(&x, data + 8 * (i * count / 32), 8);
+      if (!on_grid(x, scale, &whole) && ++misses > RWS_MAX_SPECIAL)
+        break;
+    }
+    if (misses <= RWS_MAX_SPECIAL)
+      return scale;
+  }
+  return 0;
+}
+
+#define PATCH_LIMIT 1024
+
+bool rws_plan_grid(rws_writer* w, const uint8_t* data, size_t n, rws_packing* plan, bool* patch)
+{
+  size_t count = n / 8;
+  unsigned scale = sample_grid(data, count);
+  if (!scale)
+    return false;
+
+  *plan = (rws_packing) { .exponent = (uint8_t) scale };
+  int64_t min = INT64_MAX, max = INT64_MIN;
+  unsigned exceptions = 0;
+  bool patches = false;
+  for (size_t i = 0; i < count; i++) {
+    double x;
+    memcpy(&x, data + 8 * i, 8);
+    int64_t whole;
+    if (on_grid(x, scale, &whole)) {
+      min = whole < min ? whole : min;
+      max = whole > max ? whole : max;
+      w->wholes[i] = whole;
+    } else {
+      uint64_t bits;
+      memcpy(&bits, data + 8 * i, 8);
+      w->wholes[i] = 0;
+      exceptions++;
+      if (find_special(plan, bits) == plan->n_special) {
+        if (plan->n_special < RWS_MAX_SPECIAL)
+          plan->special[plan->n_special++] = bits;
+        else
+          patches = true;
+      }
+      if (patches && (!w->try_patches || exceptions > PATCH_LIMIT))
+        return false;
+    }
+  }
+
+  if (min > max)
+    return false;
+  plan->base = min;
+  if (patches)
+    plan->n_special = 0;
+  if (!set_bits(plan, true, (uint64_t) (max - min)))
+    return false;
+
+  *patch = patches;
+  return true;
 }
 
 /* What a plan has made of the elements that it has looked at. */
@@ -1420,7 +1511,7 @@ static inline void decode_doubles(
   unsigned specials,
   bool divides
 ) {
-  double divisor = powers_of_ten[packing->exponent];
+  double divisor = packing->exponent <= RWS_MAX_EXPONENT ? powers_of_ten[packing->exponent] : 1;
   double base = (double) packing->base;
   uint32_t mask = code_mask(packing->bits);
 
@@ -1431,7 +1522,7 @@ static inline void decode_doubles(
   for (size_t i = 0; i < count; i++) {
     double x = base + (double) codes[i];
     if (divides)
-      x /= divisor;
+      x = packing->exponent <= RWS_MAX_EXPONENT ? x / divisor : grid_value(x, packing->exponent);
 
     uint64_t bits;
     memcpy(&bits, &x, sizeof(bits));
@@ -1795,7 +1886,6 @@ void rws_decode_delta(rws_reader* r, size_t bytes, size_t n, unsigned width, uin
    (16-bit position, original bytes) pairs, and one code per element.
    A patched element has a placeholder code of zero. */
 #define PATCH_HEADER 12
-#define PATCH_LIMIT 1024
 
 static size_t try_patches(rws_writer* w, const uint8_t* data, size_t n, unsigned width,
                           int64_t base, unsigned exponent, unsigned bits, uint8_t* dest)
@@ -1816,7 +1906,8 @@ static size_t try_patches(rws_writer* w, const uint8_t* data, size_t n, unsigned
     } else {
       double value;
       memcpy(&value, from, 8);
-      regular = as_decimal(value, exponent, &whole);
+      regular = exponent <= RWS_MAX_EXPONENT ? as_decimal(value, exponent, &whole)
+                                             : on_grid(value, exponent, &whole);
     }
     uint64_t code = (uint64_t) whole - (uint64_t) base;
     if (regular && code <= code_mask(bits)) {
@@ -1843,7 +1934,8 @@ static size_t try_patches(rws_writer* w, const uint8_t* data, size_t n, unsigned
   return size;
 }
 
-size_t rws_encode_patches(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest)
+size_t rws_encode_patches(rws_writer* w, const uint8_t* data, size_t n, unsigned width,
+                          const rws_packing* grid, uint8_t* dest)
 {
   /* Use several disjoint hints, then compare a narrow range and one
      with extra space on either side. Cost includes every exception. */
@@ -1856,7 +1948,7 @@ size_t rws_encode_patches(rws_writer* w, const uint8_t* data, size_t n, unsigned
       hint = sample;
   }
   if (hint.bits >= 32)
-    return 0;
+    return grid ? try_patches(w, data, n, width, grid->base, grid->exponent, grid->bits, dest) : 0;
 
   int64_t limit = width == 4 ? INT32_MAX : (int64_t) RWS_WHOLE_LIMIT;
   int64_t base = hint.base - ((int64_t) 1 << hint.bits) / 2;
@@ -1867,7 +1959,14 @@ size_t rws_encode_patches(rws_writer* w, const uint8_t* data, size_t n, unsigned
   size_t wide = try_patches(w, data, n, width, base, hint.exponent, hint.bits + 1, wider);
   if (wide && (!narrow || wide < narrow)) {
     memcpy(dest, wider, wide);
-    return wide;
+    narrow = wide;
+  }
+  if (grid) {
+    size_t size = try_patches(w, data, n, width, grid->base, grid->exponent, grid->bits, wider);
+    if (size && (!narrow || size < narrow)) {
+      memcpy(dest, wider, size);
+      return size;
+    }
   }
   return narrow;
 }
@@ -1884,7 +1983,8 @@ void rws_decode_patches(rws_reader* r, size_t bytes, size_t n, unsigned width, u
   size_t count = n / width;
   size_t offset = PATCH_HEADER + exceptions * (2 + width);
   int64_t limit = width == 4 ? INT32_MAX : (int64_t) RWS_WHOLE_LIMIT;
-  if (base < -limit || base > limit || bits > 32 || exponent > RWS_MAX_EXPONENT ||
+  if (base < -limit || base > limit || bits > 32 || exponent > RWS_MAX_GRID ||
+      (exponent > RWS_MAX_EXPONENT && !(r->block_versions & RWS_VERSION_GRID)) ||
       (exponent && (width == 4 || !RWS_EXACT_DIVISION)) ||
       !exceptions || exceptions > PATCH_LIMIT || exceptions > count ||
       bytes != offset + rws_packed_size(count, bits))
@@ -1899,7 +1999,8 @@ void rws_decode_patches(rws_reader* r, size_t bytes, size_t n, unsigned width, u
       int32_t value = (int32_t) whole;
       memcpy(dest + i * width, &value, width);
     } else {
-      double value = (double) whole / powers_of_ten[exponent];
+      double value = exponent <= RWS_MAX_EXPONENT ? (double) whole / powers_of_ten[exponent]
+                                                  : grid_value((double) whole, exponent);
       memcpy(dest + i * width, &value, width);
     }
   }
