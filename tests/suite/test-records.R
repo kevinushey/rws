@@ -1,0 +1,98 @@
+test_that("compact gathers short numeric payloads without changing the object graph", {
+  compression_test({
+    set.seed(206)
+    note <- runif(17)
+    records <- lapply(seq_len(5000), function(i) {
+      list(
+        id = i,
+        name = paste0("record-", i),
+        x = structure(round(runif(8), 2), note = note),
+        tags = sample(letters, 3),
+        active = sample(c(TRUE, FALSE, NA), 4, TRUE),
+        n = sample.int(100L, 5)
+      )
+    })
+    records[[5]] <- records[[2]]
+    plain <- rws_serialize(records, "compact")
+    balanced <- rws_serialize(records, "balanced")
+    fast <- rws_serialize(records, "fast")
+    Sys.unsetenv("RWS_RECORDS")
+    bytes <- rws_serialize(records, "compact")
+    expect_lt(length(bytes), length(plain) * 0.8)
+    expect_identical(rws_serialize(records, "balanced"), balanced)
+    expect_serialized_as_written(records, "compact")
+    blocks <- written_blocks(bytes)
+    expect_gt(sum(blocks$method == 6L), 1L)
+
+    Sys.setenv(RWS_RECORDS = 1)
+    expect_identical(rws_serialize(records, "fast"), fast)
+    measured <- rws_serialize(records, TRUE)
+    blocks <- written_blocks(measured)
+    stats <- .Call(rws:::r_rws_diagnostics, records)
+    expect_gt(stats[["record_blocks"]], 0)
+    expect_identical(stats[["record_bytes"]], sum(blocks$written[blocks$method == 6L]))
+    expect_identical(sum(stats[1:6]), as.numeric(length(measured)))
+
+    Sys.setenv(RWS_RECORDS = 0)
+    out <- rws_unserialize(bytes)
+    expect_identical(out, records)
+    expect_true(same_object(out[[2]], out[[5]]))
+    expect_true(same_object(attr(out[[1]]$x, "note"), attr(out[[5000]]$x, "note")))
+    bytes[10:13] <- plain[10:13]
+    expect_error(rws_unserialize(bytes), "invalid record block")
+  })
+})
+
+test_that("record blocks preserve exact bits and reset around long vectors", {
+  compression_test({
+    set.seed(206)
+    x <- lapply(1:3000, function(i) {
+      list(values = c(runif(i %% 11), -0, Inf, -Inf, NA_real_, NaN, -NaN), codes = sample.int(7L, 4, TRUE))
+    })
+    data <- list(x, random_raw(2^18), runif(512), integer(1023), rev(x), x)
+    Sys.setenv(RWS_RECORDS = 1)
+    bytes <- rws_serialize(data, "compact")
+    expect_true(any(written_blocks(bytes)$method == 6L))
+    expect_true(identical(rws_unserialize(bytes), data, num.eq = FALSE, single.NA = FALSE))
+    file <- tempfile()
+    on.exit(unlink(file))
+    rws_write(data, file, "compact")
+    out <- rws_read(file)
+    expect_true(identical(out, data, num.eq = FALSE, single.NA = FALSE))
+    expect_true(same_object(out[[1]], out[[6]]))
+    expect_true(same_object(out[[1]][[1]], out[[5]][[3000]]))
+  })
+})
+
+test_that("a losing record trial leaves the old stream and version intact", {
+  compression_test({
+    x <- lapply(1:3000, function(i) integer(8))
+    before <- rws_serialize(x, "compact")
+    Sys.setenv(RWS_RECORDS = 1)
+    expect_identical(rws_serialize(x, "compact"), before)
+    expect_identical(.Call(rws:::r_rws_diagnostics, x)[["record_blocks"]], 0)
+  })
+})
+
+test_that("record streams must describe exactly one block", {
+  header <- file_header(rws_serialize(1L, TRUE))
+  header[10:13] <- writeBin(1L + bitwShiftL(1L, 21L), raw())
+  # A tag and a length, then 64 zero integers packed into a constant block.
+  record <- function(gap = 2L, bytes = 256L, stream = 1L, mask = 11L, method = 0x30, extra = raw()) {
+    map <- bitwShiftL(gap, 12L) + bytes + stream
+    payload <- c(
+      as.raw(c(mask, 4, 0)), writeBin(as.integer(map), raw()),
+      as.raw(c(2, 0, 0x8c, 64, 0x80, 2, method, 0, 0)), extra
+    )
+    c(header, as.raw(c(0x82, 2, 6, length(payload))), payload, as.raw(c(1, 0, 31)))
+  }
+  expect_identical(rws_unserialize(record()), integer(64))
+  expect_error(rws_unserialize(record(gap = 3L)), "invalid record map")
+  expect_error(rws_unserialize(record(bytes = 0L)), "invalid record map")
+  expect_error(rws_unserialize(record(bytes = 252L)), "invalid record map")
+  expect_error(rws_unserialize(record(bytes = 260L)), "invalid record map")
+  expect_error(rws_unserialize(record(stream = 3L)), "invalid record map")
+  expect_error(rws_unserialize(record(mask = 10L)), "invalid record streams")
+  expect_error(rws_unserialize(record(extra = raw(1L))), "invalid record streams")
+  expect_error(rws_unserialize(record(method = 6L)), "invalid record block")
+})

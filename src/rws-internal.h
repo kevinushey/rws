@@ -56,7 +56,9 @@
  * A compressed block includes its stored size, smaller than the input
  * to the codec. The data of RWS_CODEC_ZSTD is one
  * Zstandard frame or several, one after another, which together decode to
- * what the codec was given. A block decodes to at most
+ * what the codec was given. RWS_CODEC_RECORDS contains a presence byte
+ * followed by blocks for a scatter map, the intervening bytes and up to
+ * four numeric streams. See encode_records(). A block decodes to at most
  * RWS_BLOCK_SIZE bytes. The payload of a vector starts a block of its own
  * unless it is small, so a reader can decode most of it straight into the
  * vector.
@@ -154,6 +156,8 @@
 
 #define RWS_CODEC_STORED 0
 #define RWS_CODEC_ZSTD 1
+#define RWS_CODEC_RECORDS 6
+#define RWS_VERSION_RECORDS (1u << 21)
 #define RWS_CODEC_MASK 0x0f
 
 #define RWS_FILTER_NONE 0
@@ -522,6 +526,7 @@ enum {
   RWS_STAT_patches_bytes,
   RWS_STAT_predict_bytes,
   RWS_STAT_column_bytes,
+  RWS_STAT_record_bytes,
   RWS_STAT_stored_blocks,
   RWS_STAT_plain_blocks,
   RWS_STAT_shuffled_blocks,
@@ -533,6 +538,7 @@ enum {
   RWS_STAT_patches_blocks,
   RWS_STAT_predict_blocks,
   RWS_STAT_column_blocks,
+  RWS_STAT_record_blocks,
   RWS_STAT_grouped,
   RWS_STAT_linear,
   RWS_STAT_radix,
@@ -735,6 +741,9 @@ typedef struct rws_writer {
   bool lookup_tried;
   uint8_t lookup[3]; /* one-based indices, zero for unused keys */
   bool text_zstd;   /* compare level 6 on text and metadata */
+  bool try_records;
+  size_t small_payloads;
+  struct rws_records* records;
   bool has_payload; /* the current buffer also holds atomic vector data */
   rws_payloads payloads;
   uint8_t* split;   /* whole block and possible subdivisions, allocated on demand */
@@ -820,7 +829,8 @@ void rws_put_bytes(rws_writer* w, const void* data, size_t n);
 /*
  * Write the data of a vector: 'n' bytes holding 32-bit integers if 'width'
  * is 4, doubles if it is 8, and plain bytes if it is 1. The width only
- * matters to compression, which treats each kind differently.
+ * matters to compression. The item kind distinguishes small logical and
+ * integer payloads when gathering them within a mixed block.
  *
  * A writer to memory that makes no blocks borrows the data rather than
  * copying it into its buffer, and copies it once, into the result, when it
@@ -830,7 +840,7 @@ void rws_put_bytes(rws_writer* w, const void* data, size_t n);
  * a vector does for as long as the object being written holds the vector,
  * or the writer does: see rws_writer_keep(). rws_put_bytes() always copies.
  */
-void rws_put_payload(rws_writer* w, const void* data, size_t n, unsigned width);
+void rws_put_payload(rws_writer* w, const void* data, size_t n, unsigned width, unsigned kind);
 
 static inline void rws_put_u8(rws_writer* w, uint8_t value)
 {
@@ -925,6 +935,7 @@ typedef struct rws_reader {
   const uint8_t* raw_cur;
   const uint8_t* raw_end;
   uint8_t* decoded;
+  uint8_t* records;
   uint8_t* work;    /* a decompressed block with its filter still to undo */
   rws_zstd_decoder* decoder;
   uint32_t* codes;  /* for rws_unpack() */
