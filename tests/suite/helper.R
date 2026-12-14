@@ -20,6 +20,12 @@ compression_test <- function(code) {
   force(code)
 }
 
+# Byte-level fixtures use the uncompressed wire format. Keep that choice
+# explicit here while the package's public default is balanced compression.
+rws_serialize <- function(x, compress = "none") rws::rws_serialize(x, compress)
+rws_write <- function(x, file, compress = "none") rws::rws_write(x, file, compress)
+rws_save <- function(file, envir = globalenv(), compress = "none") rws::rws_save(file, envir, compress)
+
 roundtrip <- function(x) {
   rws_unserialize(rws_serialize(x))
 }

@@ -166,12 +166,14 @@ test_that("dimensions retained on a shortened frame are metadata", {
     }
   }
 
-  # The same mismatch on a standalone pairlist still fails validation.
+  # A standalone pairlist also keeps dimensions that no longer fit.
   bytes <- rws_serialize(cells)
   at <- grepRaw("dim", bytes, fixed = TRUE)[1L] + 5L
   expect_identical(bytes[at], as.raw(2))
   bytes[at] <- as.raw(3)
-  expect_error(rws_unserialize(bytes), "dims exceed")
+  out <- rws_unserialize(bytes)
+  expect_identical(attr(out, "dim"), 3L)
+  expect_serialized_alike(roundtrip(out), out)
 })
 
 test_that("data borrowed from an earlier frame cell stays alive until commit", {
