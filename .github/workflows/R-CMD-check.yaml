@@ -15,15 +15,18 @@ permissions: read-all
 
 jobs:
   R-CMD-check:
-    runs-on: ${{ matrix.config.os }}
+    runs-on: ${{ github.event_name == 'pull_request' && matrix.config.pull-request-os || matrix.config.os }}
 
-    name: ${{ matrix.config.os }} (${{ matrix.config.r }})
+    name: ${{ github.event_name == 'pull_request' && matrix.config.pull-request-os || matrix.config.os }} (${{ matrix.config.r }})
 
     strategy:
       fail-fast: false
       matrix:
         config:
-          - {os: macos-latest,   r: 'release'}
+          # A pull request waits several times longer for an arm64 runner
+          # than for an Intel one, so it is checked on Intel, and arm64 is
+          # left to the push to main. No other job here runs on arm64.
+          - {os: macos-latest,   r: 'release', pull-request-os: macos-26-intel}
           - {os: windows-latest, r: 'release'}
           - {os: ubuntu-latest,  r: 'devel', http-user-agent: 'release'}
           - {os: ubuntu-latest,  r: 'release'}
