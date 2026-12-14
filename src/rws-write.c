@@ -141,54 +141,61 @@ static bool keep_growable_bit(SEXP x)
     (rws_r.levels(x) & RWS_LEVELS_GROWABLE);
 }
 
+static void write_symbol(rws_writer* w, SEXP x, uint8_t flags)
+{
+  uint32_t id;
+  if (rws_table_get(&w->table, x, &id)) {
+    rws_put_u8(w, RWS_REF | flags);
+    rws_put_varint(w, id);
+  } else {
+    rws_put_u8(w, RWS_SYMBOL | RWS_FLAG_SHARED | flags);
+    register_object(w, x);
+    write_string(w, PRINTNAME(x));
+  }
+}
+
 typedef struct attribute_writer {
   rws_writer* w;
-  bool has_dim;  /* or needs none: see write_attributes() */
-  SEXP dimnames; /* held back until 'dim' is written, or NULL */
+  SEXP x;
+  bool has_dim;
+  SEXP dimnames;
 } attribute_writer;
 
-/*
- * Attributes are written in the order R has them in, which is the order a
- * reader gives them back in. The one exception is a 'dimnames' that comes
- * before the 'dim' of an object with elements, which only C code can bring
- * about: a reader sets the attributes of such an object with
- * Rf_setAttrib(), which rejects 'dimnames' on one that has no 'dim' yet.
- */
+/* An S4 constructor can put 'dimnames' before 'dim'. Older readers
+   need to check 'dim' first. Exchange just those two positions and mark
+   the name of 'dim' so a new reader can put them back. */
 static SEXP write_attribute(SEXP name, SEXP value, void* data)
 {
   attribute_writer* state = data;
+  rws_writer* w = state->w;
 
   if (name == R_DimNamesSymbol && !state->has_dim) {
-    state->dimnames = value;
-    return NULL;
+    SEXP dim = Rf_getAttrib(state->x, R_DimSymbol);
+    if (dim != R_NilValue) {
+      state->dimnames = value;
+      write_symbol(w, R_DimSymbol, RWS_DIM_SWAPPED);
+      write_item(w, dim, false);
+      return NULL;
+    }
   }
-
-  write_item(state->w, name, false);
-  write_item(state->w, value, false);
 
   if (name == R_DimSymbol) {
     state->has_dim = true;
     if (state->dimnames != NULL) {
-      write_item(state->w, R_DimNamesSymbol, false);
-      write_item(state->w, state->dimnames, false);
-      state->dimnames = NULL;
+      name = R_DimNamesSymbol;
+      value = state->dimnames;
     }
   }
 
+  write_item(w, name, false);
+  write_item(w, value, false);
   return NULL;
 }
 
 static void write_attributes(rws_writer* w, SEXP x)
 {
-  /* a slot of that name is not held back: see rws_has_elements() */
-  attribute_writer state = { w, !rws_has_elements(x), NULL };
+  attribute_writer state = { w, x, !rws_has_elements(x), NULL };
   rws_map_attributes(x, write_attribute, &state);
-
-  if (state.dimnames != NULL) {
-    write_item(w, R_DimNamesSymbol, false);
-    write_item(w, state.dimnames, false);
-  }
-
   rws_put_u8(w, keep_growable_bit(x) ? RWS_NULL_GROWABLE : RWS_NULL);
 }
 
@@ -757,9 +764,15 @@ static SEXP length_attribute(SEXP name, SEXP value, void* data)
   return name == R_DimSymbol || name == R_TspSymbol ? name : NULL;
 }
 
+static bool shared_cell(rws_writer* w, SEXP cell)
+{
+  return rws_maybe_shared(cell) || cell == w->root_object;
+}
+
 /*
- * Only the first cell of a run gets an id. End the run before a cell
- * that can be reached another way and write that cell as the tail item.
+ * Only the first cell of a run can get an id or use its wrapper. End
+ * the run before a shared cell or a possible wrapper. An earlier cell
+ * can register the wrapper after we have counted the run.
  */
 static SEXP write_cells(rws_writer* w, SEXP x, uint8_t tag)
 {
@@ -772,8 +785,10 @@ static SEXP write_cells(rws_writer* w, SEXP x, uint8_t tag)
   bool full_length = false;
   SEXP tail = x;
   for (; is_cell(tail); tail = CDR(tail)) {
-    if (n > 0 && !full_length && (rws_maybe_shared(tail) || tail == w->root_object))
-      break;
+    if (n > 0 && !full_length) {
+      if (shared_cell(w, tail) || (w->wrappers != NULL && Rf_isObject(tail)))
+        break;
+    }
     /* R checks dimensions and time spans against the length of the list.
        Keep that suffix together so even an older reader has all its cells
        before checking the attributes, including through cycles. */
@@ -828,7 +843,8 @@ static void write_pairlist(rws_writer* w, SEXP x, uint8_t tag)
     if (write_ref(w, tail))
       return;
 
-    tail = write_cells(w, tail, RWS_PAIRLIST | RWS_FLAG_SHARED);
+    bool shared = shared_cell(w, tail);
+    tail = write_cells(w, tail, RWS_PAIRLIST | (shared ? RWS_FLAG_SHARED : 0));
   }
   write_item(w, tail, false);
 }
@@ -1626,8 +1642,6 @@ static uint8_t vector_kind(SEXPTYPE type);
 static uint8_t classify(SEXP x, SEXPTYPE type)
 {
   switch (type) {
-  case SYMSXP:
-    return RWS_SYMBOL;
   case LISTSXP:
   case LANGSXP:
   case DOTSXP:
@@ -1715,7 +1729,6 @@ static bool is_wrapped_kind(uint8_t kind)
 static bool always_shared(uint8_t kind)
 {
   switch (kind) {
-  case RWS_SYMBOL:
   case RWS_NAMESPACE:
   case RWS_PACKAGE_ENV:
   case RWS_ENV:
@@ -1750,15 +1763,6 @@ static void init_wrappers(rws_writer* w)
     w->wrapper_registry = registry;
     w->wrapper_source = methods;
     w->wrappers = methods;
-
-    /* Built-in methods can share state for just this write. */
-    SEXP start = Rf_install("start");
-    if (rws_has_binding(start, registry)) {
-      SEXP call = PROTECT(Rf_lang1(start));
-      w->wrappers = PROTECT(Rf_eval(call, registry));
-      rws_writer_keep(w, w->wrappers);
-      UNPROTECT(2);
-    }
   }
   UNPROTECT(2);
 }
@@ -1890,7 +1894,8 @@ static bool write_item(rws_writer* w, SEXP x, bool force_shared)
       rws_put_u8(w, RWS_MISSING_ARG);
       return false;
     }
-    break;
+    write_symbol(w, x, 0);
+    return true;
   case ENVSXP:
     if (write_special_env(w, x))
       return false;
@@ -1987,11 +1992,6 @@ static bool write_item(rws_writer* w, SEXP x, bool force_shared)
   SEXP elements = wrapped != NULL ? wrapped : x;
 
   switch (kind) {
-  case RWS_SYMBOL:
-    rws_put_u8(w, RWS_SYMBOL | RWS_FLAG_SHARED);
-    register_object(w, x);
-    write_string(w, PRINTNAME(x));
-    break;
   case RWS_LGL:
   case RWS_INT:
     write_atomic(w, x, elements, tag, sizeof(int), sizeof(int));

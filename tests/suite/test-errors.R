@@ -236,6 +236,37 @@ test_that("attributes that do not fit the elements of a vector are rejected", {
   expect_error(rws_unserialize(bytes), "time series")
 })
 
+test_that("a swapped dimension requires a matching dimnames attribute", {
+  mark <- function(bytes, name = "dim") {
+    at <- grepRaw(name, bytes, fixed = TRUE)
+    expect_identical(bytes[[at - 2L]], as.raw(0x89))
+    bytes[[at - 2L]] <- as.raw(0xa9)
+    bytes[at + 0:2] <- charToRaw("dim")
+    bytes
+  }
+
+  m <- matrix(1L, 1L, 1L)
+  bytes <- rws_serialize(m, compress = "none")
+  expect_identical(rws_unserialize(bytes), m)
+  marked <- mark(bytes)
+  expect_error(rws_unserialize(marked), "missing dimnames after swapped dimensions")
+
+  # Replace the dimension vector with NULL, keeping the two end tags.
+  end <- grepRaw("dim", marked, fixed = TRUE) + 2L
+  missing <- c(marked[seq_len(end)], as.raw(0), tail(marked, 2L))
+  expect_error(rws_unserialize(missing), "invalid swapped dimensions")
+
+  # Mark two dimensions on the same object, and one on a non-vector.
+  attr(m, "DIM") <- dim(m)
+  twice <- mark(mark(rws_serialize(m, compress = "none")), "DIM")
+  expect_error(rws_unserialize(twice), "invalid swapped dimensions")
+
+  f <- sourceless_fn()
+  attr(f, "DIM") <- c(1L, 1L)
+  other <- mark(rws_serialize(f, compress = "none"), "DIM")
+  expect_error(rws_unserialize(other), "invalid swapped dimensions")
+})
+
 test_that("an encoding name that is not one is rejected", {
   bytes <- rws_serialize(1)
   rest <- bytes[-seq_along(file_header(bytes))]

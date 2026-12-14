@@ -56,6 +56,56 @@ test_that("a representation is written once and shares data with other objects",
   }
 })
 
+test_that("an unshared pairlist tail uses its wrapper to restore a live pointer", {
+  make_tail <- function(value) {
+    ptr <- .Call(rws:::r_rws_new_extptr, NULL, NULL)
+    structure(pairlist(value), class = "rws_tail", handle = ptr)
+  }
+  wrap <- function(x) {
+    wrapped <<- wrapped + 1L
+    x[[1]]
+  }
+  unwrap <- function(value) {
+    unwrapped <<- unwrapped + 1L
+    make_tail(value)
+  }
+  register <- function(x) {
+    rws_register_wrapper("rws_tail", wrap, unwrap)
+    1
+  }
+  rws_register_wrapper("rws_head", register, identity)
+  on.exit({
+    rws_unregister_wrapper("rws_head")
+    rws_unregister_wrapper("rws_tail")
+  })
+
+  for (late in c(FALSE, TRUE)) {
+    wrapped <- unwrapped <- 0L
+    head <- if (late) structure(1, class = "rws_head") else register(1)
+    # Keeping a separate reference to the tail would already start a new run.
+    out <- roundtrip(cons(head, make_tail(42)))
+    rws_unregister_wrapper("rws_tail")
+    expect_identical(wrapped, 1L)
+    expect_identical(unwrapped, 1L)
+    expect_identical(cdr(out)[[1]], 42)
+    expect_false(.Call(rws:::r_rws_extptr_is_null, attr(cdr(out), "handle")))
+  }
+})
+
+test_that("an unwrapped classed pairlist tail keeps its attributes without an extra id", {
+  rws_register_wrapper("rws_other", function(x) stop("unexpected wrapper"), identity)
+  on.exit(rws_unregister_wrapper("rws_other"))
+
+  plain <- function() structure(pairlist(42), class = "rws_plain", label = "tail")
+  bytes <- rws_serialize(cons(NULL, plain()))
+  expect_identical(cdr(rws_unserialize(bytes)), plain())
+  if (getRversion() >= "4.0.0") {
+    # The first run has three header bytes, the cell flags and a NULL.
+    # The next tag is a pairlist without the shared bit.
+    expect_identical(bytes[[length(file_header(bytes)) + 6L]], as.raw(0x13))
+  }
+})
+
 test_that("a shared pairlist tail uses its wrapper once in either order", {
   make_tail <- function(x) structure(pairlist(x), class = "rws_tail")
   wrap <- function(x) {
@@ -296,7 +346,7 @@ test_that("malformed wrapper tags and names are rejected before unwrapping", {
 })
 
 test_that("only defaults can use their class and owner in the file", {
-  for (class in c("xml_document", "SpatRaster")) {
+  for (class in c("SpatRaster", "SpatVector")) {
     expr <- substitute(rws_register_wrapper(name, unclass, identity), list(name = class))
     expect_error(eval(expr, asNamespace("rws")), "reserved for its default wrapper")
     rws_register_wrapper(class, unclass, identity)
@@ -315,6 +365,22 @@ test_that("a different registration for the same class cannot read a package's d
 
   rws_register_wrapper("rws_owned", unclass, function(x) stop("wrong wrapper"))
   expect_error(rws_unserialize(bytes), "no wrapper registered.*rws_owned.*package 'rws'")
+})
+
+test_that("a caller's wrapper cannot read a former built-in XML representation", {
+  # Recreate the old representation of an empty node set without loading xml2.
+  evalq({
+    rws_register_wrapper("xml_nodeset", function(x) list(nodes = unclass(x)), identity)
+  }, asNamespace("rws"))
+  on.exit(rws_unregister_wrapper("xml_nodeset"))
+  x <- structure(list(), class = "xml_nodeset")
+  bytes <- rws_serialize(x)
+  rws_unregister_wrapper("xml_nodeset")
+
+  expect_error(rws_unserialize(bytes), "no wrapper registered.*xml_nodeset.*package 'rws'")
+  rws_register_wrapper("xml_nodeset", function(x) "custom", identity)
+  expect_identical(roundtrip(x), "custom")
+  expect_error(rws_unserialize(bytes), "no wrapper registered.*xml_nodeset.*package 'rws'")
 })
 
 test_that("a failed outer write leaves a nested write to the same file intact", {

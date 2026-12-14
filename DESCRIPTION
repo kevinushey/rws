@@ -27,8 +27,7 @@ Suggests:
     methods,
     R6
 Enhances:
-    terra,
-    xml2
+    terra
 VignetteBuilder: knitr
 Config/Needs/packages:
     Biobase,
@@ -55,7 +54,6 @@ Config/Needs/packages:
     terra,
     tibble,
     vctrs,
-    xml2,
     xts,
     zoo,
     R6,

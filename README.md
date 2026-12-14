@@ -90,8 +90,9 @@ bytes <- rws_serialize(mtcars)
 cars <- rws_unserialize(bytes)
 ```
 
-rws uses its own file format. If someone needs to read your data with
-base R, use `save()` for an `.RData` file or `saveRDS()` for an `.rds` file.
+The rws API and file format are still in development and may change.
+If someone needs to read your data with base R, use `save()` for an
+`.RData` file or `saveRDS()` for an `.rds` file.
 
 
 ## Further reading
@@ -101,8 +102,8 @@ base R, use `save()` for an `.RData` file or `saveRDS()` for an `.rds` file.
 - [Why is my saved object so large?](https://kevinushey.github.io/rws/articles/object-size.html)
   shows how a small model or function can keep a large dataset alive.
 - [Saving objects from other packages](https://kevinushey.github.io/rws/articles/packages.html)
-  covers igraph, xml2, terra, lme4 and ggplot2. It also shows how to
-  register your own wrappers.
+  covers igraph, terra, lme4 and ggplot2. It also shows how to register
+  your own wrappers.
 - [How rws saves and restores a workspace](https://kevinushey.github.io/rws/articles/implementation.html)
   explains how sharing works and when objects can be duplicated.
 - [Building and testing rws](https://kevinushey.github.io/rws/articles/development.html)
