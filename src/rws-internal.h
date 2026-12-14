@@ -101,6 +101,7 @@
 
 #define RWS_HEADER_CHUNKS 0x10
 #define RWS_HEADER_PAYLOADS 0x20
+#define RWS_HEADER_SHADOWED 0x40
 
 /* A zero dictionary size introduces chunks of at most 65536 rows.
    Each starts with its label count. Zero means ordinary strings.
@@ -917,6 +918,7 @@ typedef struct rws_reader {
      bytes in 'decoded', and 'raw_cur' and 'raw_end' the input not yet
      decoded, which is in 'buffer' or in the memory being read. */
   bool blocks;
+  bool shadowed;     /* RWS_BINDING_DUPLICATES is allowed */
   bool dictionaries; /* RWS_STR_DICT is allowed */
   uint32_t block_versions;
   bool chunks;       /* zero-size marker for a chunked dictionary */

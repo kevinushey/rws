@@ -1611,7 +1611,7 @@ void rws_writer_commit_file(rws_writer* w)
 
   /* Mark features only when used, so an older reader stops at the header
      before restoring any bindings if it cannot read the file. */
-  if (w->flags & (RWS_HEADER_DICTIONARIES | RWS_HEADER_CUSTOM | RWS_HEADER_PAYLOADS)) {
+  if (w->flags & (RWS_HEADER_DICTIONARIES | RWS_HEADER_CUSTOM | RWS_HEADER_PAYLOADS | RWS_HEADER_SHADOWED)) {
     if (fseek(w->file, RWS_HEADER_SIZE - 1, SEEK_SET) != 0 || fputc(w->flags, w->file) == EOF)
       Rf_error("rws: cannot write to '%s': %s", w->temp_path, strerror(errno));
   }

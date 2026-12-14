@@ -20,6 +20,9 @@
 #' call an active binding named `.__NAMESPACE__.` or an active `spec`
 #' binding in the environment that `.__NAMESPACE__.` refers to.
 #'
+#' If a name to load is already bound more than once in `envir`,
+#' `rws_load()` stops before replacing that name.
+#'
 #' References to `envir` itself, such as the environments of functions
 #' defined in it, are stored symbolically. After `rws_load()` they refer to
 #' the environment that was loaded into.
@@ -88,8 +91,9 @@
 #'
 #' Readers detect compression automatically. Files that use newer
 #' encodings, including integer differences and string dictionaries,
-#' require a reader that supports them. Use `"none"` to share files
-#' with older versions of rws.
+#' require a reader that supports them. Use `"none"` to avoid these
+#' encodings. Even without compression, environments with repeated
+#' names require a reader that supports shadowed bindings.
 #'
 #' @param file The path of the file to write or read.
 #' @param envir The environment to save, or to load into.

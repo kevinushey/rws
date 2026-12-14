@@ -76,6 +76,10 @@ test_that("only a repeated name can have a shadowed binding", {
   at <- length(file_header(bytes)) + 6L
   expect_identical(bytes[at + 0:2], as.raw(c(0xff, 1, 0x80)))
 
+  bad <- bytes
+  bad[14L] <- bad[14L] & as.raw(0xbf)
+  expect_error(rws_unserialize(bad), "invalid binding flags")
+
   for (count in c(0, 2)) {
     bad <- bytes
     bad[at + 1L] <- as.raw(count)
@@ -89,6 +93,7 @@ test_that("only a repeated name can have a shadowed binding", {
   # Change the later binding of y into a hidden one with no visible peer.
   e <- evalq(environment(), list(x = 1, y = 2), globalenv())
   bytes <- rws_serialize(e)
+  bytes[14L] <- bytes[14L] | as.raw(0x40)
   bad <- c(bytes[seq_len(at - 1L)], as.raw(c(0xff, 1, 0x80)), bytes[-seq_len(at)])
   expect_error(rws_unserialize(bad), "invalid shadowed binding")
 })
@@ -107,4 +112,46 @@ test_that("a shadowed active binding is inspected without calling it", {
   expect_true(bindingIsLocked("x", out))
   expect_true(bindingIsActive("x", out))
   expect_error(out$x, "active binding called")
+})
+
+test_that("a load cannot discard or strand existing shadowed bindings", {
+  file <- tempfile()
+  on.exit(unlink(file))
+  e <- evalq(environment(), list(x = 1, x = 2), globalenv())
+  ordinary <- list2env(list(x = 3))
+  active <- new.env()
+  makeActiveBinding("x", global_fn(function() 4), active)
+  for (hash in c(FALSE, TRUE)) {
+    into <- new.env(hash = hash, parent = emptyenv())
+    rws_save(file, e)
+    rws_load(file, into)
+    for (source in list(ordinary, active)) {
+      rws_save(file, source)
+      expect_error(rws_load(file, into), "target already has shadowed bindings")
+      expect_identical(as.list(into), list(x = 1, x = 2))
+    }
+  }
+})
+
+test_that("the header announces nested shadowed bindings before a workspace load", {
+  file <- tempfile()
+  on.exit(unlink(file))
+  frame <- evalq(environment(), list(x = 1, x = 2), globalenv())
+  ws <- list2env(list(a = 1, z = frame))
+  for (mode in c("none", "fast", "balanced", "compact")) {
+    rws_save(file, ws, compress = mode)
+    saved <- readBin(file, "raw", file.size(file))
+    expect_identical(saved[14L] & as.raw(0x40), as.raw(0x40))
+    repeated <- rws_serialize(frame, compress = mode)
+    ordinary <- rws_serialize(list2env(list(a = 1), parent = emptyenv()), compress = mode)
+    expect_identical(repeated[14L] & as.raw(0x40), as.raw(0x40))
+    expect_identical(ordinary[14L] & as.raw(0x40), as.raw(0))
+
+    # Simulate a reader that doesn't know the new bit.
+    saved[14L] <- (saved[14L] & as.raw(0xbf)) | as.raw(0x80)
+    writeBin(saved, file)
+    into <- list2env(list(a = 0))
+    expect_error(rws_load(file, into), "features that this version")
+    expect_identical(as.list(into), list(a = 0))
+  }
 })

@@ -1232,7 +1232,7 @@ static SEXP read_bindings(rws_reader* r, SEXP env, R_xlen_t n, const hash_layout
 
   SEXP cells = R_NilValue;
   R_xlen_t shadowed = 0;
-  if (n > 0 && rws_peek_u8(r) == RWS_BINDING_DUPLICATES) {
+  if (r->shadowed && n > 0 && rws_peek_u8(r) == RWS_BINDING_DUPLICATES) {
     rws_get_u8(r);
     shadowed = rws_get_count(r, 2);
     if (shadowed == 0 || shadowed >= n || n > INT_MAX ||
@@ -1287,7 +1287,7 @@ static SEXP read_bindings(rws_reader* r, SEXP env, R_xlen_t n, const hash_layout
       r->variable = CHAR(PRINTNAME(sym));
       /* Replacing the visible binding must not leave stale copies at
          the back of a chain, or silently remove locked bindings. */
-      if (cells != R_NilValue && !hidden) {
+      if (!hidden) {
         SEXP cell = rws_binding_cell(sym, env);
         if (cell != NULL)
           for (SEXP next = CDR(cell); next != R_NilValue; next = CDR(next))
@@ -1919,13 +1919,14 @@ uint8_t rws_read_header(rws_reader* r)
   uint8_t flags = header[RWS_MAGIC_SIZE + 5];
   if (r->block_versions && !(flags & RWS_HEADER_BLOCKS))
     rws_corrupt("block filters require compression");
-  if (flags & ~(RWS_HEADER_BLOCKS | RWS_HEADER_ENCODING | RWS_HEADER_DICTIONARIES | RWS_HEADER_CUSTOM | RWS_HEADER_CHUNKS | RWS_HEADER_PAYLOADS))
+  if (flags & ~(RWS_HEADER_BLOCKS | RWS_HEADER_ENCODING | RWS_HEADER_DICTIONARIES | RWS_HEADER_CUSTOM | RWS_HEADER_CHUNKS | RWS_HEADER_PAYLOADS | RWS_HEADER_SHADOWED))
     Rf_error("rws: input uses features that this version of rws does not know");
 
   r->payloads.enabled = (flags & RWS_HEADER_PAYLOADS) != 0;
   if (r->payloads.enabled && !(flags & RWS_HEADER_BLOCKS))
     rws_corrupt("payload references require compression");
 
+  r->shadowed = (flags & RWS_HEADER_SHADOWED) != 0;
   r->dictionaries = (flags & RWS_HEADER_DICTIONARIES) != 0;
   r->chunks = (flags & RWS_HEADER_CHUNKS) != 0;
   if (r->chunks && !r->dictionaries)

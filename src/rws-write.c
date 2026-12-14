@@ -1106,6 +1106,7 @@ static void write_bindings(rws_writer* w, SEXP env, SEXP names, bool reverse)
     probe = PROTECT(rws_new_env(R_EmptyEnv, true, 1));
     if (rws_env_hash_size(probe) != 1)
       Rf_error("rws: cannot inspect a shadowed binding");
+    w->flags |= RWS_HEADER_SHADOWED;
     rws_put_u8(w, RWS_BINDING_DUPLICATES);
     rws_put_varint(w, (uint64_t) count);
   }

@@ -43,6 +43,9 @@ namespace before calling the rws serialization hook. This check can
 call an active binding named \code{.__NAMESPACE__.} or an active \code{spec}
 binding in the environment that \code{.__NAMESPACE__.} refers to.
 
+If a name to load is already bound more than once in \code{envir},
+\code{rws_load()} stops before replacing that name.
+
 References to \code{envir} itself, such as the environments of functions
 defined in it, are stored symbolically. After \code{rws_load()} they refer to
 the environment that was loaded into.
@@ -117,8 +120,9 @@ only if it saves space.
 
 Readers detect compression automatically. Files that use newer
 encodings, including integer differences and string dictionaries,
-require a reader that supports them. Use \code{"none"} to share files
-with older versions of rws.
+require a reader that supports them. Use \code{"none"} to avoid these
+encodings. Even without compression, environments with repeated
+names require a reader that supports shadowed bindings.
 }
 
 \examples{

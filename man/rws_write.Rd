@@ -70,8 +70,9 @@ only if it saves space.
 
 Readers detect compression automatically. Files that use newer
 encodings, including integer differences and string dictionaries,
-require a reader that supports them. Use \code{"none"} to share files
-with older versions of rws.
+require a reader that supports them. Use \code{"none"} to avoid these
+encodings. Even without compression, environments with repeated
+names require a reader that supports shadowed bindings.
 }
 
 \examples{
