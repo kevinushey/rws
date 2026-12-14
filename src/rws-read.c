@@ -433,19 +433,23 @@ static void set_attribute(SEXP x, SEXP name, SEXP value)
    the list in place. Check a copy after reading the class and before
    restoring the original dimensions. Without dimensions the slot is
    metadata, and an empty list has no labels to check. */
-static void check_s4_labels(SEXP x)
+static void check_labels(SEXP x)
 {
   SEXP labels = Rf_getAttrib(x, R_DimNamesSymbol);
-  if (labels == R_NilValue || Rf_getAttrib(x, R_DimSymbol) == R_NilValue ||
-      (TYPEOF(labels) == VECSXP && XLENGTH(labels) == 0))
+  if (Rf_getAttrib(x, R_DimSymbol) == R_NilValue) {
+    if (!Rf_isS4(x))
+      rws_corrupt("dimnames without dimensions");
+    return;
+  }
+  if (TYPEOF(labels) == VECSXP && XLENGTH(labels) == 0)
     return;
 
   PROTECT(labels);
   SEXP copy = PROTECT(Rf_shallow_duplicate(labels));
   Rf_setAttrib(x, R_DimNamesSymbol, copy);
   /* An ordinary matrix with only its S4 bit set still gets R's padding. */
-  if (Rf_isObject(x) || (TYPEOF(labels) == VECSXP &&
-                         XLENGTH(Rf_getAttrib(x, R_DimNamesSymbol)) == XLENGTH(labels)))
+  if (TYPEOF(labels) == VECSXP && (!Rf_isS4(x) || Rf_isObject(x) ||
+      XLENGTH(Rf_getAttrib(x, R_DimNamesSymbol)) == XLENGTH(labels)))
     R_do_slot_assign(x, R_DimNamesSymbol, labels);
   UNPROTECT(2);
 }
@@ -453,7 +457,7 @@ static void check_s4_labels(SEXP x)
 /* A dimension slot may represent the extents in another type. Check
    the product using R's dimension setter and require exact extents,
    including for a vector of doubles or a list of scalar values. */
-static void check_s4_dimensions(SEXP x, SEXP value)
+static void check_dimensions(SEXP x, SEXP value)
 {
   /* Retain any imaginary part until we can reject it, even in a list. */
   SEXP extents = PROTECT(Rf_coerceVector(value, CPLXSXP));
@@ -475,6 +479,7 @@ static void read_attributes(rws_reader* r, SEXP x)
   bool check_tsp = false;
   bool saw_dim = false;
   bool marked_slot = false;
+  bool saw_labels = false;
   SEXP dim_slot = NULL;
   for (;;) {
     uint8_t tag = rws_peek_u8(r);
@@ -498,7 +503,7 @@ static void read_attributes(rws_reader* r, SEXP x)
 
     if (tag & RWS_SLOT_VALUE) {
       if ((tag & RWS_DIM_SWAPPED) || value == R_NilValue || !rws_vector_type(TYPEOF(x)) ||
-          Rf_isS4(x) || !rws_slot_value(name, value))
+          Rf_isS4(x) || !rws_slot_value(x, name, value))
         rws_corrupt("invalid slot marker");
       R_do_slot_assign(x, name, value);
       marked_slot = true;
@@ -510,10 +515,10 @@ static void read_attributes(rws_reader* r, SEXP x)
         rws_corrupt("duplicate dimensions");
       saw_dim = true;
 
-      if (Rf_isS4(x) && rws_vector_type(TYPEOF(x)) && TYPEOF(value) != INTSXP) {
+      if (rws_vector_type(TYPEOF(x)) && TYPEOF(value) != INTSXP) {
         keep(r, value);
         dim_slot = value;
-        check_s4_dimensions(x, value);
+        check_dimensions(x, value);
       } else {
         set_attribute(x, name, value);
       }
@@ -537,11 +542,12 @@ static void read_attributes(rws_reader* r, SEXP x)
         release(r, 1);
         pending_dim = NULL;
       }
-      if (name == R_DimNamesSymbol && Rf_isS4(x) && rws_vector_type(TYPEOF(x)) &&
-          value != R_NilValue)
+      if (name == R_DimNamesSymbol && rws_vector_type(TYPEOF(x)) && value != R_NilValue) {
         R_do_slot_assign(x, name, value);
-      else
+        saw_labels = true;
+      } else {
         set_attribute(x, name, value);
+      }
     }
     UNPROTECT(1);
   }
@@ -553,8 +559,8 @@ static void read_attributes(rws_reader* r, SEXP x)
     rws_corrupt("slot marker on a classed object");
   if (check_tsp)
     check_time_span(x, Rf_getAttrib(x, R_TspSymbol));
-  if (Rf_isS4(x) && rws_vector_type(TYPEOF(x)))
-    check_s4_labels(x);
+  if (saw_labels)
+    check_labels(x);
   if (dim_slot != NULL) {
     R_do_slot_assign(x, R_DimSymbol, dim_slot);
     release(r, 1);

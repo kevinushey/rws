@@ -35,6 +35,7 @@ test_that("dimension slots keep their original representation after checking the
     x[seq_len(n)] <- seq_len(n)
     x@dim <- value
     check_stored_attribute(x, "dim")
+    check_stored_attribute(asS3(x), "dim")
     if (is.complex(value)) {
       x@dim <- 2 + 1i
       expect_error(suppressWarnings(roundtrip(x)), "dimension")
@@ -57,7 +58,14 @@ test_that("a declared dimnames slot can be metadata on a vector without dimensio
   )
   on.exit(methods::removeClass("RwsStoredLabels", where = environment()))
   check_stored_attribute(labels(), "dimnames")
-  check_stored_attribute(labels(dimnames = list("id")), "dimnames")
+  x <- labels(dimnames = list("id"))
+  check_stored_attribute(x, "dimnames")
+  check_stored_attribute(asS3(x), "dimnames")
+  bytes <- rws_serialize(asS3(x), compress = "none")
+  at <- grepRaw("dimnames", bytes, fixed = TRUE) - 2L
+  expect_identical(bytes[[at]], as.raw(0xc9))
+  bytes[[at]] <- as.raw(0x89)
+  expect_error(rws_unserialize(bytes), "dimnames without dimensions")
 
   text <- methods::setClass(
     "RwsStoredText",
@@ -78,8 +86,11 @@ test_that("checking a matrix does not pad its declared dimnames slot", {
   )
   on.exit(methods::removeClass("RwsStoredAxes", where = environment()))
   x <- axes(matrix(1:4, 2, dimnames = list(c("a", "b"), NULL)))
-  x@dimnames <- list(c("a", "b"))
-  check_stored_attribute(x, "dimnames")
+  for (value in list(list(c("a", "b")), list(1:2, 3:4), list())) {
+    x@dimnames <- value
+    check_stored_attribute(x, "dimnames")
+    check_stored_attribute(asS3(x), "dimnames")
+  }
   x@dimnames <- list("a")
   expect_error(roundtrip(x), "dimnames")
 })
@@ -122,6 +133,8 @@ test_that("a slot marker only applies to metadata with a nonstandard type", {
     bytes
   }
   expect_error(rws_unserialize(mark(matrix(1, 1, 1), "dim")), "invalid slot marker")
+  m <- matrix(1, 1, 1, dimnames = list("a", "b"))
+  expect_error(rws_unserialize(mark(m, "dimnames")), "invalid slot marker")
   expect_error(rws_unserialize(mark(unclass(ts(c(1, 2))), "tsp")), "invalid slot marker")
   expect_error(rws_unserialize(mark(structure(1, comment = "x"), "comment")), "invalid slot marker")
 

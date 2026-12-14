@@ -226,7 +226,7 @@ enum {
 #define RWS_DIM_SWAPPED 0x20
 
 /* On an attribute name only. A slot can outlive the S4 bit, leaving
-   metadata whose type is invalid for an ordinary R attribute. */
+   metadata that R would reject as an ordinary attribute. */
 #define RWS_SLOT_VALUE 0x40
 
 #define RWS_MARKER_NEW 0
@@ -391,9 +391,11 @@ static inline SEXP rws_comment_symbol(void)
 
 /* asS3() can leave a slot on a plain vector. Only these representations
    need a marker to distinguish them from a damaged ordinary attribute.
-   Dimensions and labels always go through the shape checks. */
-static inline bool rws_slot_value(SEXP name, SEXP value)
+   If there are dimensions, the labels always go through the shape checks. */
+static inline bool rws_slot_value(SEXP x, SEXP name, SEXP value)
 {
+  if (name == R_DimNamesSymbol)
+    return Rf_getAttrib(x, R_DimSymbol) == R_NilValue;
   if (name == R_RowNamesSymbol)
     return TYPEOF(value) != INTSXP && TYPEOF(value) != STRSXP;
   if (name == R_TspSymbol)

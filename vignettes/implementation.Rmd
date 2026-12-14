@@ -91,9 +91,10 @@ the original slots. A time series can keep its span after losing its
 last observation.
 
 Even after `asS3()` removes the class, a vector can retain a slot named
-`comment`, `row.names` or `tsp` whose type the ordinary setter rejects.
-The writer marks these values with bit `40` on the symbol or reference
-naming the attribute. The reader checks the name and type before
+`comment`, `row.names` or `tsp` whose type the ordinary setter rejects,
+or `dimnames` without dimensions. The writer marks these values with
+bit `40` on the symbol or reference naming the attribute. The reader
+checks that the name and value qualify for this representation before
 restoring the value. Older readers ignore the bit and can still reject
 these unusual attributes.
 
