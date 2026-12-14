@@ -39,11 +39,34 @@ jobs:
     env:
       GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
       R_KEEP_PKG_SOURCE: yes
+      RWS_BUILD: ${{ matrix.config.r }}
 
     steps:
       - uses: actions/checkout@v6
 
       - uses: r-lib/actions/setup-pandoc@v2
+
+      - name: Identify the Ubuntu image
+        if: runner.os == 'Linux'
+        run: |
+          if test -f /etc/apt/apt-mirrors.txt; then
+            echo "APT_KEY=ubuntu-debs-$ImageOS-$ImageVersion-$RUNNER_ARCH" >> "$GITHUB_ENV"
+          fi
+
+      - name: Restore Ubuntu packages
+        if: env.APT_KEY != ''
+        id: archives
+        uses: actions/cache/restore@v5
+        with:
+          path: /tmp/ubuntu-mirror
+          key: ${{ env.APT_KEY }}
+
+      # Offer only .debs from the local mirror. apt still updates its indexes,
+      # chooses versions, verifies the downloads and falls back to Ubuntu.
+      - name: Try cached packages first
+        if: steps.archives.outputs.cache-hit == 'true'
+        run: |
+          printf 'file:/tmp/ubuntu-mirror/\tpriority:0 type:deb\n' | sudo tee -a /etc/apt/apt-mirrors.txt
 
       - uses: r-lib/actions/setup-r@v2
         with:
@@ -58,6 +81,73 @@ jobs:
           cache-version: check-1
           extra-packages: any::rcmdcheck
           needs: check
+
+      # R CMD build, check and cross-version.R each compile the same sources
+      # in fresh directories. Map only the debug path, leaving ccache to
+      # check the compiler, flags and headers on every build.
+      - &setup-ccache
+        name: Enable ccache
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y --no-install-recommends ccache
+          cat > "$RUNNER_TEMP/Makevars" <<'EOF'
+          CC := ccache $(CC)
+          CFLAGS += -fdebug-prefix-map=$(CURDIR)=.
+          EOF
+          {
+            echo "R_MAKEVARS_USER=$RUNNER_TEMP/Makevars"
+            echo "CCACHE_DIR=$RUNNER_TEMP/ccache"
+            echo 'CCACHE_COMPILERCHECK=content'
+            echo 'CCACHE_MAXSIZE=64M'
+            echo "CCACHE_KEY=ccache-$ImageOS-$ImageVersion-$RUNNER_ARCH-$RWS_BUILD"
+          } >> "$GITHUB_ENV"
+
+      - &cache-objects
+        name: Cache compiler output
+        if: runner.os == 'Linux'
+        uses: actions/cache@v5
+        with:
+          path: ${{ runner.temp }}/ccache
+          key: ${{ env.CCACHE_KEY }}-${{ hashFiles('src/**', 'inst/include/**', 'configure') }}
+          restore-keys: ${{ env.CCACHE_KEY }}-
+
+      - name: Check that R can reuse a compilation in a different directory
+        if: runner.os == 'Linux' && matrix.config.r == 'release'
+        run: |
+          export CCACHE_DIR="$RUNNER_TEMP/probe-cache"
+          for build in first second; do
+            mkdir "$RUNNER_TEMP/$build"
+            cd "$RUNNER_TEMP/$build" || exit 1
+            echo 'int probe(void) { return 42; }' > probe.c
+            ccache -z
+            R CMD SHLIB probe.c
+          done
+          ccache -s
+          ccache --print-stats | awk '/^(direct|preprocessed)_cache_hit/ { hits += $2 } END { exit !hits }'
+
+      - name: Test Ubuntu package selection
+        if: runner.os == 'Linux' && matrix.config.r == 'release'
+        run: /usr/bin/python3 -B tools/test-apt-mirror.py
+
+      # Seed one cache per runner image for the whole matrix.
+      - name: Collect packages under their Ubuntu mirror paths
+        id: mirror
+        continue-on-error: true
+        if: >-
+          env.APT_KEY != '' && steps.archives.outputs.cache-hit != 'true' &&
+          (matrix.config.r == 'release' || matrix.config.r == '3.6')
+        run: |
+          /usr/bin/python3 tools/apt_mirror.py
+          if test -d /tmp/ubuntu-mirror/pool; then
+            echo "populated=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Save Ubuntu packages
+        if: steps.mirror.outputs.populated == 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: /tmp/ubuntu-mirror
+          key: ${{ env.APT_KEY }}
 
       - uses: r-lib/actions/check-r-package@v2
         env:
@@ -78,6 +168,10 @@ jobs:
 
     name: one build, every version of R
 
+    env:
+      RWS_BUILD: all
+      CMAKE_C_COMPILER_LAUNCHER: ccache
+
     steps:
       - uses: actions/checkout@v6
 
@@ -88,6 +182,9 @@ jobs:
           for version in 3.6 4.0 4.1 4.2 4.3 4.4 4.5 release devel; do
             sudo rig add "$version" --without-pak
           done
+
+      - *setup-ccache
+      - *cache-objects
 
       - name: Build the static library and test it under each version
         run: |
