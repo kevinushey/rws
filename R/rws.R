@@ -102,6 +102,10 @@
 #'   It can take much longer to write and use more memory when writing
 #'   and reading.
 #'
+#' Prediction can use up to 24 MiB of column history when writing
+#' in balanced mode and 64 MiB in compact mode. Reading files that
+#' use all three prediction methods can also require up to 64 MiB.
+#'
 #' Balanced and compact modes can store the data of two independent
 #' vectors once if their types and bytes match. The vectors remain
 #' independent after loading, each with its own attributes. Both modes
@@ -113,10 +117,6 @@
 #' space in fitted models. Comparing the two layouts takes extra time
 #' even when the ordinary layout wins. Balanced mode skips sorting if
 #' the ordinary blocks use less than two bits per value.
-#'
-#' Prediction can use up to 24 MiB of column history when writing
-#' in balanced mode and 64 MiB in compact mode. Reading files that
-#' use all three prediction methods can also require up to 64 MiB.
 #'
 #' Savings depend on the data. The modes use Zstandard level 1.
 #' For text and metadata, `"compact"` also tries level 6 and keeps it
