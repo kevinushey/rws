@@ -1327,7 +1327,7 @@ static void account_block(rws_writer* w, const uint8_t* data, const encoding* be
     method = 4;
   else if (is_pack_filter(best->filter))
     method = best->codec == RWS_CODEC_STORED ? 3 : 4;
-  else if (best->filter != RWS_FILTER_NONE)
+  else if (best->filter != RWS_FILTER_NONE || best->codec == RWS_CODEC_STRING_PLANES)
     method = 2;
   else
     method = best->codec == RWS_CODEC_STORED ? 0 : 1;

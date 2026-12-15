@@ -18,7 +18,15 @@ test_that("fixed-width character vectors compete with ordinary text blocks", {
       }
     }
 
-    for (x in list(ids[1:20], rep(ids[1:100], 300), paste(state.name, 1:10000))) {
+    boundary <- ids[1:1024]
+    bytes <- rws_serialize(boundary)
+    expect_true(bitwAnd(as.integer(bytes[13]), 1L) != 0L)
+    stats <- .Call(rws:::r_rws_diagnostics, boundary)
+    expect_identical(stats[["shuffled_blocks"]], 1)
+    expect_identical(stats[["shuffled_bytes"]], as.numeric(length(bytes) - length(file_header(bytes))))
+    expect_identical(sum(stats[1:6]), as.numeric(length(bytes)))
+
+    for (x in list(ids[1:1023], ids[1:20], rep(ids[1:100], 300), paste(state.name, 1:10000))) {
       Sys.setenv(RWS_STRING_PLANES = 0)
       before <- rws_serialize(x)
       Sys.unsetenv("RWS_STRING_PLANES")
@@ -50,7 +58,9 @@ test_that("string planes preserve all headers, including references and encoding
 test_that("string planes validate the stride and the compressed bytes", {
   header <- file_header(rws_serialize(1, TRUE))
   header[13] <- as.raw(1)
-  block <- function(...) c(header, as.raw(c(100, 7, ...)))
+  block <- function(..., method = 7) c(header, as.raw(c(100, method, ...)))
+  expect_error(rws_unserialize(block(2, 6, 1, method = 0x17)), "invalid string planes")
+  expect_error(rws_unserialize(block(2, 1, 1)), "invalid string planes")
   expect_error(rws_unserialize(block(1, 6)), "invalid string planes")
   expect_error(rws_unserialize(block(2, 0, 1)), "invalid string planes")
   expect_error(rws_unserialize(block(2, 65, 1)), "invalid string planes")
