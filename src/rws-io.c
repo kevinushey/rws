@@ -958,9 +958,10 @@ static encoding encode_block(
     if (shuffled.size != 0)
       consider(&best, &shuffled, n, NULL);
 
-    /* Small atomic vectors can share a block with text and metadata.
-       Count only the latter toward the minimum size for a second frame. */
-    if (w->text_zstd && width == 1 && n - w->payload_bytes >= RWS_FILTER_MIN_SIZE) {
+    /* A few small vectors can share a text block. Avoid a second
+       compression pass on blocks dominated by record payloads. */
+    if (w->text_zstd && width == 1 && w->payload_bytes <= n / 4 &&
+        n - w->payload_bytes >= RWS_FILTER_MIN_SIZE) {
       encoding text = { recompressed, 0, RWS_CODEC_ZSTD, RWS_FILTER_NONE };
       text.size = rws_zstd_text(w->encoder, source, n, recompressed, bound);
       if (text.size != 0)

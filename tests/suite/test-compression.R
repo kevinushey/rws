@@ -1950,6 +1950,27 @@ test_that("compact compares text frames even when small payloads share a block",
   })
 })
 
+test_that("compact skips the text trial above a quarter of atomic data", {
+  compression_test({
+    set.seed(200)
+    text <- paste(sample(c(letters, state.name), 20000, TRUE), collapse = " ")
+    # Two buffered payloads together cross a quarter of the total when
+    # each exceeds a sixth of the text. Leave room for tags and lengths.
+    n <- nchar(text, type = "bytes") %/% 6L
+    below <- list(text, raw(n - 256L), raw(n - 256L))
+    above <- list(text, raw(n + 256L), raw(n + 256L))
+    encode <- function(x) rws_serialize(x, "compact")
+    small <- encode(below)
+    large <- encode(above)
+    Sys.unsetenv("RWS_TEXT_ZSTD")
+    bytes <- encode(below)
+    expect_lt(length(bytes), length(small))
+    expect_identical(rws_unserialize(bytes), below)
+    expect_identical(encode(above), large)
+    expect_identical(rws_unserialize(large), above)
+  })
+})
+
 test_that("compact compression compares encodings again when the distribution changes", {
   set.seed(6)
   n <- block_length(1L)
