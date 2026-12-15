@@ -159,12 +159,36 @@ to whole bytes. Compact mode tries more encodings on each block, even
 when the sample suggests little benefit.</p>
 </div>
 <div class="section level2">
+<h2 id="matrices-in-fitted-models">Matrices in fitted models<a class="anchor" aria-label="anchor" href="#matrices-in-fitted-models"></a>
+</h2>
+<p>A linear model keeps a QR matrix. When many observations have the
+same predictors, rows of this matrix can repeat. Balanced and compact
+modes can store each distinct row once and use an index to restore the
+original order. Sorting also groups matching values in the first few
+columns, even if a later predictor makes every row different.</p>
+<div class="sourceCode" id="cb7"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="va">group</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/factor.html" class="external-link">factor</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/sample.html" class="external-link">sample.int</a></span><span class="op">(</span><span class="fl">8</span>, <span class="fl">10000</span>, replace <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span><span class="op">)</span></span>
+<span><span class="va">response</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/stats/Normal.html" class="external-link">rnorm</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/length.html" class="external-link">length</a></span><span class="op">(</span><span class="va">group</span><span class="op">)</span><span class="op">)</span></span>
+<span><span class="va">fit</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/stats/lm.html" class="external-link">lm</a></span><span class="op">(</span><span class="va">response</span> <span class="op">~</span> <span class="va">group</span><span class="op">)</span></span>
+<span><span class="va">qr_matrix</span> <span class="op">&lt;-</span> <span class="va">fit</span><span class="op">$</span><span class="va">qr</span><span class="op">$</span><span class="va">qr</span></span>
+<span><span class="fu">sizes</span><span class="op">(</span><span class="va">qr_matrix</span><span class="op">)</span></span></code></pre></div>
+<pre><code><span><span class="co">##     none     fast balanced  compact </span></span>
+<span><span class="co">##   640426    44706     4930     4861</span></span></code></pre>
+<div class="sourceCode" id="cb9"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/base/identical.html" class="external-link">identical</a></span><span class="op">(</span><span class="fu"><a href="../reference/rws_write.html">rws_unserialize</a></span><span class="op">(</span><span class="fu"><a href="../reference/rws_write.html">rws_serialize</a></span><span class="op">(</span><span class="va">qr_matrix</span><span class="op">)</span><span class="op">)</span>, <span class="va">qr_matrix</span><span class="op">)</span></span></code></pre></div>
+<pre><code><span><span class="co">## [1] TRUE</span></span></code></pre>
+<p>Both modes compare the compressed sizes before choosing the row
+dictionary. The comparison can add time even when it saves no space.
+Balanced mode skips sorting when ordinary compression already uses less
+than two bits per value.</p>
+</div>
+<div class="section level2">
 <h2 id="measure-file-size-and-time">Measure file size and time<a class="anchor" aria-label="anchor" href="#measure-file-size-and-time"></a>
 </h2>
 <p>For a file on disk, measure save and load times separately. Replace
 <code>reading</code> below with a representative object. Times are in
 seconds and can round to zero for small objects.</p>
-<div class="sourceCode" id="cb7"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb11"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">measure</span> <span class="op">&lt;-</span> <span class="kw">function</span><span class="op">(</span><span class="va">x</span>, <span class="va">mode</span><span class="op">)</span> <span class="op">{</span></span>
 <span>  <span class="va">path</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/tempfile.html" class="external-link">tempfile</a></span><span class="op">(</span>fileext <span class="op">=</span> <span class="st">".rws"</span><span class="op">)</span></span>
 <span>  <span class="fu"><a href="https://rdrr.io/r/base/on.exit.html" class="external-link">on.exit</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/unlink.html" class="external-link">unlink</a></span><span class="op">(</span><span class="va">path</span><span class="op">)</span><span class="op">)</span></span>

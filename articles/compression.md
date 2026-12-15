@@ -81,6 +81,38 @@ outliers, split a block into smaller ranges or align packed values to
 whole bytes. Compact mode tries more encodings on each block, even when
 the sample suggests little benefit.
 
+## Matrices in fitted models
+
+A linear model keeps a QR matrix. When many observations have the same
+predictors, rows of this matrix can repeat. Balanced and compact modes
+can store each distinct row once and use an index to restore the
+original order. Sorting also groups matching values in the first few
+columns, even if a later predictor makes every row different.
+
+``` r
+
+group <- factor(sample.int(8, 10000, replace = TRUE))
+response <- rnorm(length(group))
+fit <- lm(response ~ group)
+qr_matrix <- fit$qr$qr
+sizes(qr_matrix)
+```
+
+    ##     none     fast balanced  compact 
+    ##   640426    44706     4930     4861
+
+``` r
+
+identical(rws_unserialize(rws_serialize(qr_matrix)), qr_matrix)
+```
+
+    ## [1] TRUE
+
+Both modes compare the compressed sizes before choosing the row
+dictionary. The comparison can add time even when it saves no space.
+Balanced mode skips sorting when ordinary compression already uses less
+than two bits per value.
+
 ## Measure file size and time
 
 For a file on disk, measure save and load times separately. Replace
