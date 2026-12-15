@@ -1355,6 +1355,9 @@ static void write_block(
   rws_packing alternative = { 0 };
   bool have_alternative = w->compression != RWS_FAST && width == 8 &&
                           rws_plan_outliers(data, n, plan, &alternative, w->wholes);
+  bool grid_patches = false;
+  if (w->try_grid && width == 8 && n >= RWS_FILTER_MIN_SIZE && !plan && !have_alternative)
+    have_alternative = rws_plan_grid(w, data, n, &alternative, &grid_patches) && !grid_patches;
   if (have_alternative) {
     size_t bound = rws_zstd_bound(RWS_BLOCK_SIZE);
     uint8_t* second = buffer + RWS_BLOCK_SIZE + BLOCK_HEADER_MAX;
@@ -1441,7 +1444,7 @@ static void write_block(
     size_t bound = rws_zstd_bound(RWS_BLOCK_SIZE);
     uint8_t* second = buffer + RWS_BLOCK_SIZE + BLOCK_HEADER_MAX;
     uint8_t* dest = best.data == second ? second + bound + BLOCK_HEADER_MAX : second;
-    size_t size = rws_encode_patches(w, data, n, width, dest);
+    size_t size = rws_encode_patches(w, data, n, width, grid_patches ? &alternative : NULL, dest);
     encoding candidate = { dest, size, RWS_CODEC_STORED, (width == 4 ? RWS_FILTER_PATCHES4 : RWS_FILTER_PATCHES8) };
     if (size != 0 && block_size(n, &candidate, NULL) < length + best.size) {
       best = candidate;
@@ -1482,23 +1485,30 @@ static void write_block(
   }
 
   /* Compare against the final whole-block winner, including outliers and
-     any enabled filters. Only the layout we emit contributes version bits. */
-  size_t step = w->compression == RWS_FAST ? 0 : subdivision(w, data, n, width, plan);
+     any enabled filters. A winning grid must still compete with the
+     subdivisions the failed decimal plan would have tried. */
+  bool decimal_alternative = have_alternative && alternative.exponent > 0 &&
+                             alternative.exponent <= RWS_MAX_EXPONENT;
+  const rws_packing* split_plan = width == 8 && plan && plan->exponent > RWS_MAX_EXPONENT ? NULL : plan;
+  size_t step = w->compression == RWS_FAST ? 0 : subdivision(w, data, n, width, split_plan);
   if (step != 0 && write_smaller_blocks(w, data, n, width, step, &best, header, length, stable)) {
     if (trial != NULL)
       memset(trial, 0, sizeof(*trial));
-    if (w->stats != NULL && have_alternative && alternative.exponent != 0)
+    if (w->stats != NULL && decimal_alternative)
       w->stats->values[RWS_STAT_decimal_plans]++;
     return;
   }
 
   uint32_t version = block_version(best.filter);
+  if ((best.filter == RWS_FILTER_PACK8 && plan->exponent > RWS_MAX_EXPONENT) ||
+      (best.filter == RWS_FILTER_PATCHES8 && best.data[8] > RWS_MAX_EXPONENT))
+    version |= RWS_VERSION_GRID;
   if (version == RWS_VERSION_COLUMNS && best.data[0] >= RWS_DERIVED_FIRST)
     version = RWS_VERSION_DERIVED;
   w->versions |= version;
   if (w->stats != NULL) {
     account_block(w, data, &best, length + best.size);
-    if (have_alternative && alternative.exponent != 0)
+    if (decimal_alternative)
       w->stats->values[RWS_STAT_decimal_plans]++;
     if ((plan != NULL || have_alternative) && !is_pack_filter(best.filter))
       w->stats->values[RWS_STAT_pack_lost]++;
@@ -1576,6 +1586,7 @@ void rws_writer_start_blocks(rws_writer* w)
   w->try_aligned = search_method(w, "RWS_ALIGN", RWS_SAMPLE);
   w->try_chunks = try_method(w, "RWS_LARGE_DICTIONARIES");
   w->try_patches = try_method(w, "RWS_PATCHES");
+  w->try_grid = RWS_EXACT_DIVISION && try_method(w, "RWS_GRID");
   w->text_zstd = try_method(w, "RWS_TEXT_ZSTD");
   w->payloads.enabled = try_method(w, "RWS_DEDUP_PAYLOADS");
   /* see write_block() for what goes where */
@@ -1980,7 +1991,8 @@ static void read_packing(rws_reader* r, block* b)
   packing->exponent = 0;
   if (b->filter == RWS_FILTER_PACK8) {
     packing->exponent = raw_u8(r);
-    if (packing->exponent > RWS_MAX_EXPONENT)
+    if (packing->exponent > RWS_MAX_GRID ||
+        (packing->exponent > RWS_MAX_EXPONENT && !(r->block_versions & RWS_VERSION_GRID)))
       rws_corrupt("invalid packing");
     if (packing->exponent != 0 && !RWS_EXACT_DIVISION)
       Rf_error("rws: input holds numbers in a form that cannot be read exactly on this platform");
