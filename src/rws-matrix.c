@@ -120,13 +120,19 @@ bool rws_write_matrix(rws_writer* w, const uint8_t* data, size_t n, unsigned wid
       !promising(data, rows, columns, width))
     return false;
 
+  /* A binary matrix can have many repeated values but very few repeated
+     rows. In balanced mode spare the sort and scratch space if ordinary
+     blocks already take less than two bits per element. */
+  size_t literal = rws_matrix_cost(w, data, n * width, width);
+  if (w->try_matrix_rows == RWS_SAMPLE && literal * 4 < n)
+    return false;
+
   SEXP numbers = PROTECT(Rf_allocVector(INTSXP, 2 * rows));
   SEXP scratch = PROTECT(Rf_allocVector(RAWSXP, rows * width));
   int* order = INTEGER(numbers);
   int* index = order + rows;
   uint8_t* column = RAW(scratch);
   size_t distinct = index_rows(data, n, rows, width, order, index);
-  size_t literal = rws_matrix_cost(w, data, n * width, width);
 
   /* Neither the map nor the shortened columns are standalone R vectors.
      Only the complete, untransformed matrix enters the three histories. */
@@ -147,6 +153,7 @@ bool rws_write_matrix(rws_writer* w, const uint8_t* data, size_t n, unsigned wid
     rws_put_varint(w, rows);
     rws_put_varint(w, columns);
     rws_put_varint(w, distinct);
+    rws_category(w, RWS_STAT_numeric);
     rws_writer_flush(w, 1);
     rws_matrix_blocks(w, (const uint8_t*) index, rows * 4, 4);
     for (size_t j = 0; j < n; j += rows) {

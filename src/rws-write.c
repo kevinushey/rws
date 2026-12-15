@@ -316,7 +316,8 @@ static void write_atomic(rws_writer* w, SEXP x, SEXP elements, uint8_t tag, size
     if (w->try_derived && (kind == RWS_INT || kind == RWS_REAL))
       w->derived_rows = (size_t) n;
     SEXP dim = NULL;
-    if (w->try_matrix_rows && (tag & RWS_FLAG_ATTR) && (kind == RWS_REAL || kind == RWS_INT))
+    if (w->try_matrix_rows && size >= RWS_FILTER_MIN_SIZE && (tag & RWS_FLAG_ATTR) &&
+        (kind == RWS_REAL || kind == RWS_INT))
       dim = rws_map_attributes(x, find_attribute, R_DimSymbol);
 
     if (dim == NULL || !rws_write_matrix(w, data, (size_t) n, width, dim)) {

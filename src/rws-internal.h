@@ -772,7 +772,7 @@ typedef struct rws_writer {
   rws_search try_aligned;
   bool try_predict;
   bool try_ordered;
-  bool try_matrix_rows;
+  rws_search try_matrix_rows;
   size_t* count_bytes; /* count a trial's block bytes without writing them */
   bool try_group;
   bool try_linear;

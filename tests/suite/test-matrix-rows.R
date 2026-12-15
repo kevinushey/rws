@@ -1,4 +1,4 @@
-test_that("compact stores the sorted rows and one index for the whole matrix", {
+test_that("balanced and compact store sorted rows and one index for the whole matrix", {
   compression_test({
     set.seed(125)
     ids <- sample.int(113L, 65539L, TRUE)
@@ -12,20 +12,22 @@ test_that("compact stores the sorted rows and one index for the whole matrix", {
 
     ints <- matrix(sample.int(1000000L, 113L * 4L, TRUE), ncol = 4)
     ints[1, 1] <- NA_integer_
-    for (m in list(x, ints[ids, ])) {
-      Sys.setenv(RWS_MATRIX_ROWS = 0)
-      before <- rws_serialize(m, "compact")
-      Sys.unsetenv("RWS_MATRIX_ROWS")
-      after <- rws_serialize(m, "compact")
-      expect_true(bitwAnd(as.integer(after[12]), 128L) != 0L)
-      expect_lt(length(after), length(before))
-      expect_identical(written_bytes(m, "compact"), after)
-      Sys.setenv(RWS_MATRIX_ROWS = 0)
-      restored <- rws_unserialize(after)
-      expect_true(identical(restored, m, num.eq = FALSE, single.NA = FALSE, attrib.as.set = FALSE))
-      expect_identical(writeBin(as.vector(restored), raw()), writeBin(as.vector(m), raw()))
-      after[12] <- as.raw(bitwAnd(as.integer(after[12]), 127L))
-      expect_error(rws_unserialize(after), "invalid matrix row dictionary")
+    for (mode in c("balanced", "compact")) {
+      for (m in list(x, ints[ids, ])) {
+        Sys.setenv(RWS_MATRIX_ROWS = 0)
+        before <- rws_serialize(m, mode)
+        Sys.unsetenv("RWS_MATRIX_ROWS")
+        after <- rws_serialize(m, mode)
+        expect_true(bitwAnd(as.integer(after[12]), 128L) != 0L)
+        expect_lt(length(after), length(before))
+        expect_identical(written_bytes(m, mode), after)
+        Sys.setenv(RWS_MATRIX_ROWS = 0)
+        restored <- rws_unserialize(after)
+        expect_true(identical(restored, m, num.eq = FALSE, single.NA = FALSE, attrib.as.set = FALSE))
+        expect_identical(writeBin(as.vector(restored), raw()), writeBin(as.vector(m), raw()))
+        after[12] <- as.raw(bitwAnd(as.integer(after[12]), 127L))
+        expect_error(rws_unserialize(after), "invalid matrix row dictionary")
+      }
     }
   })
 })
@@ -44,10 +46,56 @@ test_that("sorting can pay even when a final predictor makes every QR row distin
     fit <- lm(y ~ delay + airline + extra, flights)
     m <- fit$qr$qr
     expect_identical(length(unique(m[, ncol(m)])), nrow(m))
-    bytes <- rws_serialize(m, "compact")
+    for (mode in c("balanced", "compact")) {
+      Sys.unsetenv("RWS_MATRIX_ROWS")
+      bytes <- rws_serialize(m, mode)
+      Sys.setenv(RWS_MATRIX_ROWS = 0)
+      expect_lt(length(bytes), length(rws_serialize(m, mode)))
+      expect_true(identical(m, rws_unserialize(bytes), num.eq = FALSE, single.NA = FALSE))
+    }
+  })
+})
+
+test_that("balanced diagnostics count only the chosen matrix layout", {
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    set.seed(376)
+    check <- function(m, dictionary) {
+      bytes <- rws_serialize(m)
+      expect_identical(bytes, rws_serialize(m, TRUE))
+      expect_identical(bytes, rws_serialize(m, "balanced"))
+      expect_identical(bitwAnd(as.integer(bytes[12]), 128L) != 0L, dictionary)
+      stats <- .Call(rws:::r_rws_diagnostics, m)
+      expect_gt(stats[["numeric"]], 0)
+      expect_identical(sum(stats[1:6]), as.numeric(length(bytes)))
+      blocks <- sum(stats[grepl("_bytes$", names(stats))])
+      expect_identical(blocks, as.numeric(length(bytes) - length(file_header(bytes))))
+    }
+
+    check(matrix(rnorm(64 * 8), ncol = 8)[sample.int(64, 12001, TRUE), ], TRUE)
+    check(matrix(sample(0:31, 16384L * 16L, TRUE), ncol = 16), FALSE)
+  })
+})
+
+test_that("balanced skips the sort below two bits per element unless requested", {
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    set.seed(910)
+    x <- matrix(rep(sample(0:1, 16384L, TRUE), 16), ncol = 16)
     Sys.setenv(RWS_MATRIX_ROWS = 0)
-    expect_lt(length(bytes), length(rws_serialize(m, "compact")))
-    expect_true(identical(m, rws_unserialize(bytes), num.eq = FALSE, single.NA = FALSE))
+    ordinary <- rws_serialize(x)
+    expect_lt(length(ordinary) * 4, length(x))
+
+    Sys.unsetenv("RWS_MATRIX_ROWS")
+    expect_identical(rws_serialize(x), ordinary)
+    compact <- rws_serialize(x, "compact")
+    Sys.setenv(RWS_MATRIX_ROWS = 1)
+    expect_identical(rws_serialize(x, "compact"), compact)
+    for (bytes in list(compact, rws_serialize(x, "balanced"))) {
+      expect_true(bitwAnd(as.integer(bytes[12]), 128L) != 0L)
+      expect_lt(length(bytes), length(ordinary))
+      expect_identical(rws_unserialize(bytes), x)
+    }
   })
 })
 
@@ -78,7 +126,7 @@ test_that("matrix rows preserve sharing and advance ordinary histories just once
   })
 })
 
-test_that("a losing matrix trial leaves compact output unchanged", {
+test_that("a losing matrix trial leaves the ordinary blocks unchanged", {
   compression_test({
     Sys.unsetenv(compression_switches)
     set.seed(17)
@@ -86,14 +134,15 @@ test_that("a losing matrix trial leaves compact output unchanged", {
     noise <- matrix(rnorm(8192L * 4L), ncol = 4)
 
     check_fallback <- function(m) {
-      Sys.setenv(RWS_MATRIX_ROWS = 0)
-      before <- rws_serialize(m, "compact")
-      Sys.unsetenv("RWS_MATRIX_ROWS")
-      after <- rws_serialize(m, "compact")
-      expect_identical(after, before)
-      expect_identical(bitwAnd(as.integer(after[12]), 128L), 0L)
-      expect_identical(rws_unserialize(after), m)
-      before
+      for (mode in c("balanced", "compact")) {
+        Sys.setenv(RWS_MATRIX_ROWS = 0)
+        before <- rws_serialize(m, mode)
+        Sys.unsetenv("RWS_MATRIX_ROWS")
+        after <- rws_serialize(m, mode)
+        expect_identical(after, before)
+        expect_identical(bitwAnd(as.integer(after[12]), 128L), 0L)
+        expect_identical(rws_unserialize(after), m)
+      }
     }
 
     # Two constant blocks of row indexes and eight two-value columns
@@ -113,10 +162,11 @@ test_that("a losing matrix trial leaves compact output unchanged", {
     # The substring is still buffered when the matrix trial runs. It needs
     # the prefix from the full text block even after the trial loses.
     text <- paste(sample(letters, 2^18, TRUE), collapse = "")
-    before <- check_fallback(list(text, substr(text, 1L, 12000L), binary))
-    expect_true(any(written_blocks(before)$method == 3L))
+    buffered <- list(text, substr(text, 1L, 12000L), binary)
+    check_fallback(buffered)
+    expect_true(any(written_blocks(rws_serialize(buffered, "compact"))$method == 3L))
 
-    for (mode in c("none", "fast", "balanced")) {
+    for (mode in c("none", "fast")) {
       Sys.setenv(RWS_MATRIX_ROWS = 0)
       before <- rws_serialize(m, mode)
       Sys.setenv(RWS_MATRIX_ROWS = 1)
