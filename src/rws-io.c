@@ -1,3 +1,7 @@
+#if defined(__linux__) && !defined(_GNU_SOURCE)
+# define _GNU_SOURCE /* O_PATH */
+#endif
+
 #include <errno.h>
 #include <fcntl.h>
 #include <stdlib.h>
@@ -25,13 +29,13 @@ static int process_id(void)
 #endif
 }
 
-static bool replace_file(const char* from, const char* to)
+static bool replace_file(const rws_writer* w)
 {
 #ifdef _WIN32
   /* rename() on Windows fails when the destination exists */
-  return MoveFileExA(from, to, MOVEFILE_REPLACE_EXISTING) != 0;
+  return MoveFileExA(w->temp_path, w->path, MOVEFILE_REPLACE_EXISTING) != 0;
 #else
-  return rename(from, to) == 0;
+  return renameat(w->directory, w->temp_path, w->directory, w->path) == 0;
 #endif
 }
 
@@ -234,13 +238,13 @@ static size_t directory_length(const char* path)
 
 /*
  * Create a file that does not exist yet, named by the first 'prefix'
- * bytes of 'path', then 'stem', this process and a count. Its name is
+ * bytes of 'w->path', then 'stem', this process and a count. Its name is
  * left in 'temp', which has 'size' bytes. Returns a descriptor for
  * writing, or -1 with errno set.
  */
-static int create_temporary_file(char* temp, size_t size, const char* path, size_t prefix, const char* stem)
+static int create_temporary_file(const rws_writer* w, char* temp, size_t size, size_t prefix, const char* stem)
 {
-  memcpy(temp, path, prefix);
+  memcpy(temp, w->path, prefix);
 
   int pid = process_id();
   for (unsigned i = 0; i < 1024; i++) {
@@ -253,7 +257,7 @@ static int create_temporary_file(char* temp, size_t size, const char* path, size
 #ifdef _WIN32
     int fd = _open(temp, _O_WRONLY | _O_CREAT | _O_EXCL | _O_BINARY, _S_IREAD | _S_IWRITE);
 #else
-    int fd = open(temp, O_WRONLY | O_CREAT | O_EXCL, 0666);
+    int fd = openat(w->directory, temp, O_WRONLY | O_CREAT | O_EXCL, 0666);
 #endif
     if (fd >= 0 || errno != EEXIST)
       return fd;
@@ -276,9 +280,9 @@ static void open_temporary_file(rws_writer* w, size_t length)
      name may be when the destination's own is not. Platforms report
      that with different errors, so after any failure try a short name
      in the same directory. */
-  int fd = create_temporary_file(temp, size, w->path, length, "");
+  int fd = create_temporary_file(w, temp, size, length, "");
   if (fd < 0)
-    fd = create_temporary_file(temp, size, w->path, directory_length(w->path), "rws");
+    fd = create_temporary_file(w, temp, size, directory_length(w->path), "rws");
 
   if (fd < 0) {
     int error = errno;
@@ -304,47 +308,42 @@ static void open_temporary_file(rws_writer* w, size_t length)
 }
 
 /* A wrapper may change the working directory before we rename or
-   remove the temporary file. Resolve both names once, before opening it. */
-static char* destination_path(const char* path)
+   remove the temporary file. Keep the starting directory for all three
+   operations, without making a relative path longer on POSIX. */
+static void set_destination(rws_writer* w, const char* path)
 {
 #ifdef _WIN32
   /* Includes paths relative to the current directory on another drive. */
-  char* dest = _fullpath(NULL, path, 0);
-  if (dest == NULL)
+  w->path = _fullpath(NULL, path, 0);
+  if (w->path == NULL)
     Rf_error("rws: cannot open '%s' for writing: %s", path, strerror(errno));
-  return dest;
 #else
-  size_t length = strlen(path);
-  size_t prefix = path[0] == '/' ? 0 : 256;
-  for (;;) {
-    char* dest = malloc(prefix + length + 1);
-    if (dest == NULL)
-      Rf_error("rws: cannot allocate memory");
+  w->directory = AT_FDCWD;
+  size_t size = strlen(path) + 1;
+  w->path = malloc(size);
+  if (w->path == NULL)
+    Rf_error("rws: cannot allocate memory");
+  memcpy(w->path, path, size);
 
-    size_t offset = 0;
-    if (prefix) {
-      if (getcwd(dest, prefix) == NULL) {
-        int error = errno;
-        free(dest);
-        if (error != ERANGE)
-          Rf_error("rws: cannot open '%s' for writing: %s", path, strerror(error));
-        prefix *= 2;
-        continue;
-      }
-
-      offset = strlen(dest);
-      if (dest[offset - 1] != '/')
-        dest[offset++] = '/';
-    }
-    memcpy(dest + offset, path, length + 1);
-    return dest;
+  if (path[0] != '/') {
+    /* Searching a directory need not require permission to list it. */
+# if defined(O_PATH)
+    int mode = O_PATH;
+# elif defined(O_SEARCH)
+    int mode = O_SEARCH;
+# else
+    int mode = O_RDONLY;
+# endif
+    w->directory = open(".", mode | O_DIRECTORY | O_CLOEXEC);
+    if (w->directory < 0)
+      Rf_error("rws: cannot open '%s' for writing: %s", path, strerror(errno));
   }
 #endif
 }
 
 void rws_writer_open_file(rws_writer* w, const char* path, bool compress)
 {
-  w->path = destination_path(path);
+  set_destination(w, path);
   w->buffer = malloc(RWS_BUFFER_SIZE);
   if (compress)
     w->file_buffer = malloc(RWS_BUFFER_SIZE);
@@ -2132,7 +2131,7 @@ void rws_writer_commit_file(rws_writer* w)
   if (fclose(file) != 0)
     Rf_error("rws: cannot write to '%s': %s", w->temp_path, strerror(errno));
 
-  if (!replace_file(w->temp_path, w->path))
+  if (!replace_file(w))
     Rf_error("rws: cannot move '%s' to '%s'", w->temp_path, w->path);
 
   /* the temporary file is gone, so rws_writer_close() must not remove it */
@@ -2198,8 +2197,15 @@ void rws_writer_close(rws_writer* w)
   if (w->file != NULL)
     fclose(w->file);
 
+#ifdef _WIN32
   if (w->temp_path != NULL)
     remove(w->temp_path);
+#else
+  if (w->temp_path != NULL)
+    unlinkat(w->directory, w->temp_path, 0);
+  if (w->path != NULL && w->directory >= 0)
+    close(w->directory);
+#endif
 
   /* not before the file is closed, which writes what is left in it */
   free(w->file_buffer);

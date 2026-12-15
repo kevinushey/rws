@@ -102,6 +102,32 @@ test_that("a file with the longest name there can be is written and replaced", {
   expect_identical(list.files(dir), name)
 })
 
+test_that("a relative destination need not fit in an absolute path", {
+  skip_if(.Platform$OS.type == "windows")
+  old <- getwd()
+  dir <- tempfile()
+  dir.create(dir)
+  on.exit({
+    setwd(old)
+    unlink(dir, recursive = TRUE)
+  })
+
+  # Approach the 1024-byte limit on macOS, leaving the directory
+  # itself short enough for setwd() and cleanup.
+  deep <- dir
+  while (nchar(deep, "bytes") < 850L) {
+    deep <- file.path(deep, strrep("d", 80L))
+    skip_if_not(dir.create(deep))
+  }
+  setwd(deep)
+  file <- strrep("n", 200L)
+  skip_if_not(file.create(file))
+  on.exit(unlink(file), add = TRUE, after = FALSE)
+
+  rws_write(42, file)
+  expect_identical(rws_read(file), 42)
+})
+
 test_that("a workspace and an object are not confused", {
   file <- tempfile(fileext = ".rws")
   on.exit(unlink(file))
