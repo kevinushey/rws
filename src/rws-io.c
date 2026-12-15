@@ -415,6 +415,13 @@ void rws_writer_before_callback(rws_writer* w)
   }
 }
 
+/* Event hooks can run when R checks for an interrupt. */
+void rws_writer_poll(rws_writer* w)
+{
+  rws_writer_before_callback(w);
+  R_CheckUserInterrupt();
+}
+
 /* One way of writing a block, and the size it comes to. */
 typedef struct encoding {
   const uint8_t* data;
@@ -1454,7 +1461,7 @@ static void write_block(
   w->unpolled += n;
   if (w->unpolled >= RWS_INTERRUPT_BYTES) {
     w->unpolled = 0;
-    R_CheckUserInterrupt();
+    rws_writer_poll(w);
   }
 
   rws_packing packing;

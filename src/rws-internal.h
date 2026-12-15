@@ -836,6 +836,7 @@ void rws_writer_start_blocks(rws_writer* w);
 /* Send the buffer as bytes (width 1) or as dictionary indices (width 4). */
 void rws_writer_flush(rws_writer* w, unsigned width);
 void rws_writer_before_callback(rws_writer* w);
+void rws_writer_poll(rws_writer* w);
 void rws_writer_commit_file(rws_writer* w);
 SEXP rws_writer_commit_memory(rws_writer* w);
 void rws_writer_close(rws_writer* w);

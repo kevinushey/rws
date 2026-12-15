@@ -360,7 +360,7 @@ static choices choose(rws_writer* w, uint8_t* ids, unsigned matches, size_t coun
   unsigned single = UINT32_MAX;
   unsigned pair = UINT32_MAX;
   for (unsigned a = 0; a < used; a++) {
-    R_CheckUserInterrupt();
+    rws_writer_poll(w);
     if (numeric && w->try_linear) {
       int32_t slope = 0;
       bool integer_key = w->columns->keys[ids[a] - 1].integer;

@@ -275,7 +275,7 @@ static bool payload_reference(rws_writer* w, uint8_t tag, const uint8_t* data, s
     w->unpolled += size;
     if (w->unpolled >= RWS_INTERRUPT_BYTES) {
       w->unpolled = 0;
-      R_CheckUserInterrupt();
+      rws_writer_poll(w);
     }
     return true;
   }
@@ -450,7 +450,7 @@ static bool write_chunks(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_t
       }
     }
     start += (R_xlen_t) rows;
-    R_CheckUserInterrupt();
+    rws_writer_poll(w);
   }
   UNPROTECT(1);
   return true;
@@ -550,7 +550,7 @@ static bool write_dictionary(rws_writer* w, const SEXP* strings, R_xlen_t n, uin
   SEXP labels = PROTECT(Rf_allocVector(STRSXP, (R_xlen_t) limit));
   for (R_xlen_t i = 0; i < n; i++) {
     if (i != 0 && i % (RWS_INTERRUPT_BYTES / sizeof(SEXP)) == 0)
-      R_CheckUserInterrupt();
+      rws_writer_poll(w);
 
     if (table->keys[rws_table_index(table, strings[i])] == strings[i])
       continue;
@@ -599,7 +599,7 @@ static bool write_dictionary(rws_writer* w, const SEXP* strings, R_xlen_t n, uin
       size_t seen = 0;
       for (R_xlen_t i = 0; i < n; i++) {
         if (i != 0 && i % (RWS_INTERRUPT_BYTES / sizeof(SEXP)) == 0)
-          R_CheckUserInterrupt();
+          rws_writer_poll(w);
         SEXP s = strings[i];
         if (table->ids[rws_table_find(table, s)] == seen) {
           seen++;
