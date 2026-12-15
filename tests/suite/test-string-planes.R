@@ -93,3 +93,18 @@ test_that("a fresh block can select a different string stride", {
     expect_identical(rws_unserialize(bytes), x)
   })
 })
+
+test_that("a text prefix uses the reconstructed bytes of a string-plane block", {
+  compression_test({
+    Sys.unsetenv(c("RWS_STRING_PLANES", "RWS_TEXT_PREFIX"))
+    set.seed(236)
+    ids <- sprintf("id-%07d", sample.int(9999999, 20000))
+    # The header of a ten-byte ASCII literal is 82, the letter R.
+    # Repeat the encoded literals in a string larger than one block.
+    text <- strrep(paste0("R", ids, collapse = ""), 2)
+    x <- list(ids, text)
+    bytes <- rws_serialize(x, "compact")
+    expect_identical(written_blocks(bytes)$method[1:2], c(7L, 3L))
+    expect_identical(rws_unserialize(bytes), x)
+  })
+})
