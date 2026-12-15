@@ -1987,6 +1987,7 @@ void rws_writer_start_blocks(rws_writer* w)
   w->try_radix = try_method(w, "RWS_RADIX");
   w->try_aligned = search_method(w, "RWS_ALIGN", RWS_SAMPLE);
   w->try_chunks = try_method(w, "RWS_LARGE_DICTIONARIES");
+  w->try_string_deltas = search_method(w, "RWS_STRING_DELTAS", RWS_FULL) == RWS_FULL;
   w->try_patches = try_method(w, "RWS_PATCHES");
   w->try_grid = RWS_EXACT_DIVISION && search_method(w, "RWS_GRID", RWS_FULL) == RWS_FULL;
   w->try_records = search_method(w, "RWS_RECORDS", RWS_SAMPLE);

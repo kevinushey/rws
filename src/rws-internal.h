@@ -109,6 +109,12 @@
 #define RWS_HEADER_DICTIONARIES 0x04
 #define RWS_HEADER_CUSTOM 0x08
 
+/* A reserved RWS_STR length introduces a vector whose references are
+   zigzag differences from the last non-missing string id (initially 0).
+   New strings and NA retain their usual representation. */
+#define RWS_VERSION_STRING_DELTAS (1u << 25)
+#define RWS_STRING_DELTA_MARKER (UINT64_MAX - 3)
+
 #define RWS_HEADER_CHUNKS 0x10
 #define RWS_HEADER_PAYLOADS 0x20
 #define RWS_HEADER_SHADOWED 0x40
@@ -771,6 +777,7 @@ typedef struct rws_writer {
   bool try_patches;
   bool try_grid;
   bool try_chunks;
+  bool try_string_deltas;
   rws_search try_aligned;
   bool try_predict;
   bool try_ordered;
@@ -1105,13 +1112,17 @@ static inline uint64_t rws_get_varint(rws_reader* r)
  * input. Rejecting counts the input cannot hold keeps corrupt input from
  * driving an allocation out of proportion to its size.
  */
-static inline R_xlen_t rws_get_count(rws_reader* r, size_t min_size)
+static inline R_xlen_t rws_check_count(rws_reader* r, uint64_t count, size_t min_size)
 {
-  uint64_t count = rws_get_varint(r);
   if (count > r->input_size / min_size || count > (uint64_t) R_XLEN_T_MAX)
     rws_corrupt("length exceeds input size");
 
   return (R_xlen_t) count;
+}
+
+static inline R_xlen_t rws_get_count(rws_reader* r, size_t min_size)
+{
+  return rws_check_count(r, rws_get_varint(r), min_size);
 }
 
 uint8_t rws_read_header(rws_reader* r);

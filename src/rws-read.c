@@ -294,7 +294,7 @@ static inline SEXP string_at(const SEXP* const* pages, uint64_t id)
   return pages[id / RWS_PAGE_SIZE][id % RWS_PAGE_SIZE];
 }
 
-static SEXP read_string(rws_reader* r)
+static SEXP read_string_id(rws_reader* r, uint32_t* previous)
 {
   rws_reader_poll(r);
 
@@ -304,6 +304,13 @@ static SEXP read_string(rws_reader* r)
 
   if (value & 1) {
     uint64_t id = value >> 1;
+    if (previous != NULL) {
+      if (id > UINT32_MAX)
+        rws_corrupt("invalid string difference");
+      uint32_t code = (uint32_t) id;
+      *previous += (code >> 1) ^ (0u - (code & 1));
+      id = *previous;
+    }
     if (id >= (uint64_t) r->strings.count)
       rws_corrupt("reference to an unknown string");
 
@@ -344,9 +351,16 @@ static SEXP read_string(rws_reader* r)
   if (RWS_UNLIKELY(table->count == table->capacity))
     grow_table(r, table);
 
+  if (previous != NULL)
+    *previous = (uint32_t) table->count;
   SET_STRING_ELT(table->page, table->count++ % RWS_PAGE_SIZE, string);
   UNPROTECT(1);
   return string;
+}
+
+static SEXP read_string(rws_reader* r)
+{
+  return read_string_id(r, NULL);
 }
 
 /* ---- attributes ---- */
@@ -790,12 +804,24 @@ static RWS_NOINLINE SEXP read_character(rws_reader* r, uint8_t tag)
   bool dictionary = (tag & RWS_KIND_MASK) == RWS_STR_DICT;
   if (dictionary && !r->dictionaries)
     rws_corrupt("unexpected string dictionary");
-  R_xlen_t n = rws_get_count(r, dictionary && !r->chunks ? sizeof(uint32_t) : 1);
+  uint64_t length = rws_get_varint(r);
+  bool deltas = !dictionary && length == RWS_STRING_DELTA_MARKER;
+  if (deltas) {
+    if (!(r->block_versions & RWS_VERSION_STRING_DELTAS))
+      rws_corrupt("unexpected string differences");
+    length = rws_get_varint(r);
+  }
+  R_xlen_t n = rws_check_count(r, length, dictionary && !r->chunks ? sizeof(uint32_t) : 1);
   SEXP x = PROTECT(Rf_allocVector(STRSXP, n));
   begin(r, x, tag);
 
   if (dictionary) {
     read_dictionary(r, x, n);
+  } else if (deltas) {
+    /* The ordinary fast path assumes absolute ids. */
+    uint32_t previous = 0;
+    for (R_xlen_t i = 0; i < n; i++)
+      SET_STRING_ELT(x, i, read_string_id(r, &previous));
   } else {
     R_xlen_t i = 0;
     while (i < n) {
@@ -1884,7 +1910,7 @@ uint8_t rws_read_header(rws_reader* r)
                                   RWS_VERSION_DELTA | RWS_VERSION_PATCHES | RWS_VERSION_PREDICT |
                                   RWS_VERSION_COLUMNS | RWS_VERSION_DERIVED | RWS_VERSION_GRID |
                                   RWS_VERSION_RECORDS | RWS_VERSION_ORDERED | RWS_VERSION_PREFIX |
-                                  RWS_VERSION_MATRIX_ROWS);
+                                  RWS_VERSION_MATRIX_ROWS | RWS_VERSION_STRING_DELTAS);
   r->frame_cells = (version & RWS_VERSION_FRAME_CELLS) != 0;
   r->promise_state = (version & RWS_VERSION_PROMISE_STATE) != 0;
   if ((version & ~(r->block_versions | RWS_VERSION_FRAME_CELLS | RWS_VERSION_PROMISE_STATE)) != RWS_FORMAT_VERSION) {

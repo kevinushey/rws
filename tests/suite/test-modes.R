@@ -195,6 +195,7 @@ test_that("compact enables each size optimization by default", {
       RWS_RADIX = list(clock(i), clock(j), as.double(i - j)),
       RWS_GROUP = list(group, runif(3000L)[group]),
       RWS_TEXT_ZSTD = paste(sample(c(letters, state.name), 40000, TRUE), collapse = " "),
+      RWS_STRING_DELTAS = list(sprintf("key-%d", 1:20000), sprintf("key-%d", 20000:1)),
       RWS_LARGE_DICTIONARIES = sample(rep(sprintf("id-%05d", 1:5500), 11)),
       RWS_SCALES = signif(rlnorm(32768L, 0, 4), 3),
       RWS_DEDUP_PAYLOADS = list(noise, noise[]),
