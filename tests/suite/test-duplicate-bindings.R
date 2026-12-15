@@ -106,23 +106,26 @@ test_that("translating two names to one symbol cannot overwrite a binding", {
   })
 
   for (hash in c(FALSE, TRUE)) {
-    # A single occupied chain makes the reader stage the first
-    # binding in a scratch table before restoring the second.
-    src <- new.env(hash = hash, size = 2L, parent = baseenv())
-    src[["\u00e9"]] <- 1L
-    src[["<U+00E9>"]] <- 2L
-    if (hash)
+    # A common final byte puts both names in one chain in a table
+    # of size four. Let R recount the occupied chains so the reader
+    # stages the first binding in a scratch table.
+    src <- new.env(hash = hash, size = 4L, parent = baseenv())
+    src[["\u00e9x"]] <- 1L
+    src[["<U+00E9>x"]] <- 2L
+    if (hash) {
+      src <- unserialize(serialize(src, NULL))
       expect_identical(env.profile(src)$nchains, 1L)
+    }
     rws_save(file, src)
     bytes <- rws_serialize(src)
     expect_length(ls(rws_unserialize(bytes)), 2L)
     first <- src[[ls(src)[1L]]]
 
     Sys.setlocale("LC_CTYPE", "C")
-    skip_if_not(identical(suppressWarnings(as.name("\u00e9")), as.name("<U+00E9>")))
+    skip_if_not(identical(suppressWarnings(as.name("\u00e9x")), as.name("<U+00E9>x")))
     target <- new.env(hash = hash)
     expect_error(suppressWarnings(rws_load(file, target)), "binding names")
-    expect_identical(target[["<U+00E9>"]], first)
+    expect_identical(target[["<U+00E9>x"]], first)
     expect_error(suppressWarnings(rws_unserialize(bytes)), "binding names")
     Sys.setlocale("LC_CTYPE", initial)
   }
