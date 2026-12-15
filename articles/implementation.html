@@ -560,6 +560,11 @@ For example, if one column is twice another, a linear predictor can
 reduce the second column to a run of zeros. The writer also checks for
 slopes shared by nearby rows, even when the offset changes between
 groups.</p>
+<p>For ordered doubles such as fractional timestamps, nearby bit
+patterns often differ only in their low bits. Compact mode can treat the
+patterns as ordered integers and store the differences, or the changes
+in those differences. Each block starts afresh. The reader reverses the
+integer operations exactly, even for missing values and signed zero.</p>
 <p>For a conversion such as
 <code>fahrenheit = 1.8 * celsius + 32</code>, compact mode can store the
 slope and offset along with the bits that differ between the prediction
