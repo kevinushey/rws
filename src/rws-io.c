@@ -148,26 +148,31 @@ static bool stored_length(unsigned filter)
          filter == RWS_FILTER_SCALES8;
 }
 
-/* Snapshots stay valid across allocations and wrapper callbacks without
-   keeping the original object or changing its reference count. */
+/* A sampled writer can borrow the same bytes as rws_put_payload().
+   The reader and the full search keep snapshots across callbacks.
+   A skipped literal still takes a slot, but has no bytes to compare. */
 void rws_remember(rws_payloads* cache, uint8_t kind, const void* data, size_t size, uint64_t hash)
 {
   rws_payload* entry = &cache->slots[cache->next];
-  uint8_t* bytes = realloc(entry->data, size);
-  if (bytes == NULL)
-    Rf_error("rws: cannot allocate payload cache");
-  entry->data = bytes;
+  if (!cache->sampled && size != 0) {
+    uint8_t* bytes = realloc(entry->snapshot, size);
+    if (bytes == NULL)
+      Rf_error("rws: cannot allocate payload cache");
+    entry->snapshot = bytes;
+    memcpy(bytes, data, size);
+    data = bytes;
+  }
+  entry->data = data;
   entry->size = size;
   entry->hash = hash;
   entry->kind = kind;
-  memcpy(bytes, data, size);
   cache->next = (cache->next + 1) % RWS_PAYLOAD_SLOTS;
 }
 
 static void free_payloads(rws_payloads* cache)
 {
   for (size_t i = 0; i < RWS_PAYLOAD_SLOTS; i++)
-    free(cache->slots[i].data);
+    free(cache->slots[i].snapshot);
 }
 
 /* ---- writer ---- */
@@ -376,6 +381,38 @@ static void borrow(rws_writer* w, size_t offset, const void* data, size_t n)
   rws_borrowed entry = { offset, data, n };
   w->borrowed[w->n_borrowed++] = entry;
   w->borrowed_size += n;
+}
+
+/* A callback can modify an earlier vector by reference, even one
+   reached outside its data.table. Forget borrowed candidates without
+   changing the slot that the reader will assign to the next literal.
+   A payload reference already written must still get the original
+   bytes, so finish any borrowed blocks before giving control to R. */
+void rws_writer_before_callback(rws_writer* w)
+{
+  if (!w->payloads.enabled)
+    return;
+
+  if (w->payloads.sampled)
+    memset(w->payloads.slots, 0, sizeof(w->payloads.slots));
+
+  if (w->n_borrowed == 0)
+    return;
+
+  check_result_size(w, w->output_size);
+  grow(&w->output, &w->output_capacity, w->output_size, (size_t) w->borrowed_size);
+
+  /* Make room in place, moving only what followed the first span. */
+  size_t end = w->output_size;
+  w->output_size += (size_t) w->borrowed_size;
+  while (w->n_borrowed) {
+    const rws_borrowed* span = &w->borrowed[--w->n_borrowed];
+    uint8_t* from = w->output + span->offset;
+    memmove(from + w->borrowed_size, from, end - span->offset);
+    w->borrowed_size -= span->n;
+    memcpy(from + w->borrowed_size, span->data, span->n);
+    end = span->offset;
+  }
 }
 
 /* One way of writing a block, and the size it comes to. */
@@ -1811,7 +1848,11 @@ void rws_writer_start_blocks(rws_writer* w)
   w->try_grid = RWS_EXACT_DIVISION && search_method(w, "RWS_GRID", RWS_FULL) == RWS_FULL;
   w->try_records = search_method(w, "RWS_RECORDS", RWS_SAMPLE);
   w->text_zstd = try_method(w, "RWS_TEXT_ZSTD");
-  w->payloads.enabled = try_method(w, "RWS_DEDUP_PAYLOADS");
+
+  rws_search payloads = search_method(w, "RWS_DEDUP_PAYLOADS", RWS_SAMPLE);
+  w->payloads.enabled = payloads != RWS_SKIP;
+  w->payloads.sampled = payloads == RWS_SAMPLE;
+
   /* see write_block() for what goes where */
   w->work = malloc(RWS_BLOCK_SIZE + 3 * BLOCK_HEADER_MAX + 2 * rws_zstd_bound(RWS_BLOCK_SIZE));
   w->codes = malloc(RWS_BLOCK_SIZE);

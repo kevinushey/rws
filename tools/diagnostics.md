@@ -1,11 +1,13 @@
 # Compression diagnostics
 
 Diagnostics measure `compress = TRUE` (balanced). By default the writer
-looks for integer differences, byte alignment, [numeric grids](grid.md)
-and [short records](records.md). For a baseline without those trials,
-set `RWS_DELTA=0`, `RWS_ALIGN=0`, `RWS_GRID=0` and `RWS_RECORDS=0`.
-Set `RWS_DELTA`, `RWS_ALIGN` or `RWS_RECORDS` to `1` to bypass that
-method's balanced sampling check. Grid detection always uses a sample.
+looks for integer differences, byte alignment, [numeric grids](grid.md),
+[short records](records.md) and [repeated data](payloads.md). For a
+baseline without those trials, set `RWS_DELTA=0`, `RWS_ALIGN=0`,
+`RWS_GRID=0`, `RWS_RECORDS=0` and `RWS_DEDUP_PAYLOADS=0`.
+Set `RWS_DELTA`, `RWS_ALIGN`, `RWS_RECORDS` or `RWS_DEDUP_PAYLOADS`
+to `1` to bypass that method's balanced sampling check. Grid detection
+always uses a sample.
 Compact mode enables all these methods by default. Both modes honor `0`
 to disable individual methods. Fast mode and uncompressed writes ignore
 the switches.

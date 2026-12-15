@@ -1,14 +1,37 @@
 # Repeated atomic data
 
-Compact mode checks for repeated data by default. Set
-`RWS_DEDUP_PAYLOADS=0` to disable this in compact mode or
-`RWS_DEDUP_PAYLOADS=1` to try it in balanced mode.
-The last 16 literal atomic payloads of 16 KiB through 1 MiB are cached
-in stream order, up to 16 MiB per reader or writer. A writer hashes
-their contents and confirms matching type, byte length and every byte.
-The reader copies the earlier bytes into a new object. Attributes and
-ordinary references still follow the object graph.
+Balanced mode samples vectors for repeated data. Compact mode uses the
+full search. Set `RWS_DEDUP_PAYLOADS=0` to disable either search or
+`RWS_DEDUP_PAYLOADS=1` to use the full search in balanced mode. Fast
+and uncompressed writes skip both searches.
 
-Only a stream that actually uses a payload reference requires a new
-reader. Near-copies and data outside the window receive no benefit.
-Hashing and copying can slow workloads dominated by distinct data.
+The writer and reader advance through 16 slots in stream order. Each
+literal logical, integer, double, complex or raw payload of 16 KiB
+through 1 MiB takes the next slot before its attributes. References
+leave the slots alone. Changing the size limits or the slot count
+would change how an existing reader interprets a slot number.
+
+- Balanced mode borrows the original bytes and fingerprints nine
+  eight-byte words from the start through the end of each payload.
+  It checks the newest candidate with a matching type, length and
+  fingerprint. This limits the cost to one full comparison even when
+  many sparse columns agree on all the samples. A mismatch can hide
+  a duplicate further back in the window.
+- The full search copies the payloads and hashes all their bytes.
+  It checks all candidates with a matching type, length and hash.
+
+Both modes skip payload reuse inside a `data.table`, including its
+list columns and attributes. Each eligible literal there still
+advances the ring. An extracted column has no reliable marker of
+its origin. Before inspecting ALTREP metadata such as a class or
+namespace spec, calling a wrapper or invoking R's serializer, the
+sampled search discards borrowed candidates without resetting the
+ring position. Both modes finish copying any outstanding stored blocks
+so a later update by reference cannot change an earlier payload
+reference.
+
+Both searches require byte-for-byte equality before emitting a
+reference. Only a stream that uses a reference sets the payload flag.
+The reader then caches up to 16 MiB of payloads and copies the earlier
+bytes into a new vector on a hit. Attributes and ordinary references
+still follow the object graph.

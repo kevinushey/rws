@@ -246,6 +246,22 @@ test_that("methods receive calls and symbols without evaluation", {
   expect_identical(roundtrip(structure(1, class = "rws_symbol")), quote(not_bound))
 })
 
+test_that("borrowed blocks keep their positions across callbacks", {
+  set.seed(245)
+  rws_register_wrapper("rws_boundary", unclass, identity)
+  on.exit(rws_unregister_wrapper("rws_boundary"))
+  marker <- function(i) structure(i, class = "rws_boundary")
+  x <- random_raw(2^19)
+  y <- random_raw(2^18)
+  v <- list(x, 10L, y, x[], marker(1), y[], marker(2), x[], x[])
+  for (mode in c("balanced", "compact")) {
+    expect_serialized_as_written(v, mode)
+    out <- rws_unserialize(rws_serialize(v, mode))
+    expect_identical(out, list(x, 10L, y, x, 1, y, 2, x, x))
+    expect_false(same_object(out[[1]], out[[4]]))
+  }
+})
+
 test_that("temporary representations stay alive until borrowed bytes are copied", {
   rws_register_wrapper("rws_pattern", function(x) rep(as.raw(x), 5000), identity)
   on.exit(rws_unregister_wrapper("rws_pattern"))

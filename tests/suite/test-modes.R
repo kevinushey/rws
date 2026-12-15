@@ -28,8 +28,9 @@ test_that("all writers accept the same modes and logical aliases", {
       rws_write(x, file, mode)
       check(rws_read(file))
       workspace <- save_bytes(mode)
-      # Only compact should detect the separate copy of the values.
-      expect_identical(bitwAnd(as.integer(workspace[14]), 32L) != 0L, mode == "compact")
+      reused <- mode %in% c("balanced", "compact")
+      expect_identical(bitwAnd(as.integer(bytes[14]), 32L) != 0L, reused)
+      expect_identical(bitwAnd(as.integer(workspace[14]), 32L) != 0L, reused)
       out <- new.env()
       rws_load(file, out)
       check(out$x)
