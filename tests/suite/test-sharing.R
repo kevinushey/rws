@@ -1014,6 +1014,17 @@ test_that("data.table contents neither supply nor consume payload references", {
       expect_identical(rws_unserialize(bytes), mixed)
       expect_serialized_as_written(mixed, mode)
     }
+
+    # A wrapper's representation is still part of the table.
+    rws_register_wrapper("subclass", function(x) list(x$a, x$b), identity)
+    on.exit(rws_unregister_wrapper("subclass"))
+    for (mode in c("balanced", "compact")) {
+      bytes <- rws_serialize(table, mode)
+      expect_identical(bitwAnd(as.integer(bytes[14]), 32L), 0L)
+      out <- rws_unserialize(bytes)
+      expect_identical(out, list(x, x))
+      expect_false(same_object(out[[1]], out[[2]]))
+    }
   })
 })
 
