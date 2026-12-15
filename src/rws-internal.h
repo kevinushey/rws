@@ -42,7 +42,7 @@
  *
  *   packing  1 byte: bits per element, and the number of special elements
  *                    in the top two bits
- *            1 byte: power of ten (RWS_FILTER_PACK8 only)
+ *            1 byte: scale (RWS_FILTER_PACK8 only)
  *            base, a zigzag varint
  *            8 bytes for each special element (RWS_FILTER_PACK8 only)
  *
@@ -170,6 +170,12 @@
 
 /* The highest power of ten that packed doubles are divided by. */
 #define RWS_MAX_EXPONENT 9
+
+/* PACK8 and PATCHES8 share a scale byte. Codes 10..18 multiply by
+   10^-1..10^-9, and 19..80 divide by the integers 3..64. */
+#define RWS_VERSION_GRID (1u << 18)
+#define RWS_GRID_OFFSET 16
+#define RWS_MAX_GRID (RWS_GRID_OFFSET + 64)
 
 /* Whole numbers up to 2^53 are doubles exactly. */
 #define RWS_WHOLE_LIMIT 9007199254740992.0
@@ -571,7 +577,7 @@ typedef struct rws_packing {
   unsigned failure;  /* diagnostic counter for a rejected plan */
   int64_t base;
   uint8_t bits;      /* per element, at most 32 */
-  uint8_t exponent;  /* the power of ten that doubles are divided by */
+  uint8_t exponent;  /* decimal exponent or grid scale */
   uint8_t n_special;
   uint64_t special[RWS_MAX_SPECIAL]; /* the bits of each special double */
 } rws_packing;
@@ -718,6 +724,7 @@ typedef struct rws_writer {
   bool try_xor64;
   rws_search try_delta;
   bool try_patches;
+  bool try_grid;
   bool try_chunks;
   rws_search try_aligned;
   bool try_predict;
@@ -1048,7 +1055,9 @@ void rws_decode_xor64(rws_reader* r, size_t bytes, size_t n, unsigned width, uin
 size_t rws_encode_delta(rws_writer* w, const uint8_t* data, size_t n, unsigned width, size_t best, uint8_t* dest);
 void rws_decode_delta(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest);
 
-size_t rws_encode_patches(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest);
+bool rws_plan_grid(rws_writer* w, const uint8_t* data, size_t n, rws_packing* plan, bool* patch);
+size_t rws_encode_patches(rws_writer* w, const uint8_t* data, size_t n, unsigned width,
+                          const rws_packing* grid, uint8_t* dest);
 void rws_decode_patches(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest);
 
 size_t rws_encode_columns(
