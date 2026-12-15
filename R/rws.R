@@ -139,13 +139,13 @@
 #' identical(loaded$x, workspace$x)
 #'
 #' @export
-rws_save <- function(file, envir = globalenv(), compress = TRUE) {
+rws_save <- function(file = "workspace.rws", envir = globalenv(), compress = TRUE) {
   invisible(.Call(r_rws_save, envir, rws_path(file), compress))
 }
 
 #' @rdname rws_save
 #' @export
-rws_load <- function(file, envir = globalenv()) {
+rws_load <- function(file = "workspace.rws", envir = globalenv()) {
   invisible(.Call(r_rws_load, rws_path(file), envir))
 }
 

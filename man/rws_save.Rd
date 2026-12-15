@@ -5,9 +5,9 @@
 \alias{rws_load}
 \title{Save and load a workspace}
 \usage{
-rws_save(file, envir = globalenv(), compress = TRUE)
+rws_save(file = "workspace.rws", envir = globalenv(), compress = TRUE)
 
-rws_load(file, envir = globalenv())
+rws_load(file = "workspace.rws", envir = globalenv())
 }
 \arguments{
 \item{file}{The path of the file to write or read.}
