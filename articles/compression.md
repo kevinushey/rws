@@ -16,7 +16,7 @@ Readers detect the encoding automatically.
 |----|----|
 | `"none"` or `FALSE` | Leave compression off for quick saves and loads. |
 | `"fast"` | Save frequently and keep files small. This mode reuses decisions on similar blocks. |
-| `"balanced"` or `TRUE` (default) | Spend more time checking for patterns in numeric data, such as small differences between successive integers. |
+| `"balanced"` or `TRUE` (default) | Look for patterns such as small integer differences, common scales in doubles and short numeric fields in lists of records. |
 | `"compact"` | Look for repeated data and patterns across columns when file size matters most. Writes can take longer, and both reads and writes can use more memory. |
 
 ## Compare two ways to record the same measurements

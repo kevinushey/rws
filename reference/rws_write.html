@@ -112,7 +112,10 @@ to handle outliers or split blocks.</p></li>
 <li><p><code>"balanced"</code> (<code>TRUE</code>, the default) also checks whether setting aside outliers or
 splitting a block into smaller ranges can save space. It samples
 numeric blocks to decide when to try storing differences between
-successive integers or aligning packed values to whole bytes.</p></li>
+successive integers or aligning packed values to whole bytes.
+It looks for doubles produced by multiplying integers by a common
+factor or dividing by a small integer. It also tries grouping short
+numeric vectors in lists of records.</p></li>
 <li><p><code>"compact"</code> compares encodings on each numeric block and tries
 additional methods, including prediction across columns, larger
 string dictionaries and reuse of repeated data. It can take much
@@ -121,7 +124,7 @@ longer to write and use more memory when writing and reading.</p></li>
 For text and metadata, <code>"compact"</code> also tries level 6 and keeps it
 only if it saves space.</p>
 <p>Readers detect compression automatically. Files that use newer
-encodings, including integer differences and string dictionaries,
+encodings, including packed ratios and grouped record fields,
 require a reader that supports them. Use <code>"none"</code> to avoid these
 encodings. Even without compression, repeated names, unnamed cells,
 attributes on binding cells and promises whose evaluation was

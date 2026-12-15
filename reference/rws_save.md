@@ -122,6 +122,9 @@ of a file or raw vector.
   outliers or splitting a block into smaller ranges can save space. It
   samples numeric blocks to decide when to try storing differences
   between successive integers or aligning packed values to whole bytes.
+  It looks for doubles produced by multiplying integers by a common
+  factor or dividing by a small integer. It also tries grouping short
+  numeric vectors in lists of records.
 
 - `"compact"` compares encodings on each numeric block and tries
   additional methods, including prediction across columns, larger string
@@ -133,12 +136,11 @@ and metadata, `"compact"` also tries level 6 and keeps it only if it
 saves space.
 
 Readers detect compression automatically. Files that use newer
-encodings, including integer differences and string dictionaries,
-require a reader that supports them. Use `"none"` to avoid these
-encodings. Even without compression, repeated names, unnamed cells,
-attributes on binding cells and promises whose evaluation was
-interrupted or is in progress require a reader that supports those
-features.
+encodings, including packed ratios and grouped record fields, require a
+reader that supports them. Use `"none"` to avoid these encodings. Even
+without compression, repeated names, unnamed cells, attributes on
+binding cells and promises whose evaluation was interrupted or is in
+progress require a reader that supports those features.
 
 ## Examples
 
