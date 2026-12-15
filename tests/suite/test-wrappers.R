@@ -634,3 +634,27 @@ test_that("detaching a view in a callback keeps borrowed data and ids alive", {
   expect_true(identical(out[[2]][[1]], rep(2, n)))
   expect_true(is.environment(out[[2]][[2]]))
 })
+
+test_that("finishing a view keeps the backing id used in its attributes", {
+  data <- rep(1, 1000L)
+  class(data) <- "inner_data"
+  meta <- function(x) {
+    y <- .Internal(wrap_meta(x, 1L, 1L))
+    class(y) <- NULL
+    y
+  }
+  a <- meta(data)
+  b <- meta(data)
+  view <- unclass(data)
+  attr(view, "nested") <- a
+  for (x in list(a, b, view))
+    skip_if_not(is_altrep(x) && same_object(altrep_data1(x), data))
+
+  rws_register_wrapper("inner_data", function(x) NULL, function(x) new.env(parent = emptyenv()))
+  on.exit(rws_unregister_wrapper("inner_data"))
+  out <- roundtrip(list(view, b))
+  inside <- attr(out[[1]], "nested")
+  expect_true(same_object(altrep_data1(inside), altrep_data1(out[[2]])))
+  expect_false(same_object(altrep_data1(out[[2]]), out[[1]]))
+  expect_identical(out, list(view, b))
+})

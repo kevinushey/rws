@@ -1455,6 +1455,19 @@ typedef struct rws_pending {
   const struct rws_pending* previous;
 } rws_pending;
 
+/* A wrapper's attributes may already have established an id for
+   these data. Keep it when the outer wrapper finishes. A complete
+   list stands for itself, as before. */
+static void register_data(rws_writer* w, SEXP data, SEXP x)
+{
+  bool inserted;
+  uint32_t* id = rws_table_insert(&w->data_written, data, &inserted);
+  if (inserted || data == x) {
+    if (!rws_table_get(&w->table, x, id))
+      Rf_error("rws: internal error: a vector was written without an id");
+  }
+}
+
 static R_xlen_t wrapper_index(rws_writer* w, SEXP x);
 
 /* unclass() can leave the original, classed ALTREP vector inside a
@@ -1502,10 +1515,7 @@ static void write_wrapper_data(rws_writer* w, SEXP data)
   w->pending = &pending;
   write_item(w, twin, true);
   w->pending = pending.previous;
-  if (!rws_table_get(&w->table, twin, &id))
-    Rf_error("rws: internal error: a vector was written without an id");
-  bool inserted;
-  *rws_table_insert(&w->data_written, data, &inserted) = id;
+  register_data(w, data, twin);
   UNPROTECT(1);
 }
 
@@ -2456,14 +2466,8 @@ static bool write_item(rws_writer* w, SEXP x, bool force_shared)
   if (kind == RWS_LIST && wrapped == NULL && shared)
     written = x;
 
-  if (written != NULL) {
-    uint32_t id;
-    if (!rws_table_get(&w->table, x, &id))
-      Rf_error("rws: internal error: a vector was written without an id");
-
-    bool inserted;
-    *rws_table_insert(&w->data_written, written, &inserted) = id;
-  }
+  if (written != NULL)
+    register_data(w, written, x);
 
   return looked_up;
 }
