@@ -173,11 +173,20 @@ static bool write_wide(rws_writer* w, const uint8_t* data, size_t n, unsigned wi
       (w->try_matrix_rows == RWS_SAMPLE && (width != 4 || !narrow_row(data, rows, columns))))
     return false;
 
+  /* Both trials process the same bytes as the winning layout. While
+     events are deferred, count only the blocks we actually emit. An
+     extra poll could otherwise discard earlier payload candidates. */
+  size_t unpolled = w->unpolled;
+  bool pending = w->poll_pending;
   size_t literal = rws_matrix_cost(w, data, n * width, width);
   size_t predict = w->predict_rows, keys = w->column_rows, derived = w->derived_rows;
   w->predict_rows = w->column_rows = w->derived_rows = 0;
   SEXP scratch = PROTECT(Rf_allocVector(RAWSXP, RWS_BLOCK_SIZE));
   size_t size = wide_blocks(w, data, rows, columns, width, RAW(scratch), literal);
+  if (w->defer_poll) {
+    w->unpolled = unpolled;
+    w->poll_pending = pending;
+  }
   bool smaller = size + 3 * RWS_VARINT_MAX < literal && n * width <= size * (uint64_t) RWS_MAX_EXPANSION;
   if (smaller) {
     w->versions |= RWS_VERSION_WIDE;

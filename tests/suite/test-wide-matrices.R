@@ -107,3 +107,21 @@ test_that("wide matrix dimensions are checked before allocating scratch space", 
   expect_error(rws_unserialize(stream(rows = 16, columns = 2^20 + 1)), "invalid wide matrix")
   expect_error(rws_unserialize(stream(tag = 15)), "invalid wide matrix")
 })
+
+test_that("speculative row encodings do not consume the interrupt budget", {
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    set.seed(60)
+    x <- random_raw(2^20)
+    m <- matrix(rep(c(1L, 100L), 2^20), 2)
+    obj <- list(x, m, x[])
+    Sys.setenv(RWS_MATRIX_ROWS = 0)
+    ordinary <- rws_serialize(obj)
+    Sys.unsetenv("RWS_MATRIX_ROWS")
+    bytes <- rws_serialize(obj)
+    expect_identical(bitwAnd(as.integer(bytes[13]), 4L), 4L)
+    expect_identical(bitwAnd(as.integer(bytes[14]), 32L), 32L)
+    expect_lt(length(bytes), length(ordinary))
+    expect_identical(rws_unserialize(bytes), obj)
+  })
+})
