@@ -116,6 +116,42 @@ test_that("ggplot2 plots round-trip, and still build", {
     expect_identical(ggplot2::layer_data(out, i), ggplot2::layer_data(plot, i))
 })
 
+# https://github.com/tidyverse/ggplot2/issues/6784 is about plots saved with
+# S7 before 1.0, where every object held its class directly. test-sharing.R
+# has a test of that layout, which needs no package.
+test_that("ggplot2 themes and plots share the definitions of their classes", {
+  skip_if_not_installed("ggplot2")
+  skip_if_not_installed("S7")
+
+  theme <- ggplot2::theme_grey()
+  skip_if_not(S7::S7_inherits(theme), "the themes of this ggplot2 are not S7 objects")
+
+  out <- roundtrip(theme)
+  texts <- Filter(function(element) inherits(element, "ggplot2::element_text"), unclass(out))
+  expect_gt(length(texts), 10)
+  for (element in texts)
+    expect_true(same_object(S7::S7_class(element), S7::S7_class(texts[[1]])))
+
+  # Made by a function of the global environment, so that a plot holds the
+  # frame of a call and not the frame of this test, with the other plots.
+  make_plot <- global_fn(function(size) {
+    ggplot2::ggplot(mtcars, ggplot2::aes(wt, mpg)) +
+      ggplot2::geom_point(size = size) +
+      ggplot2::theme_bw() +
+      ggplot2::theme(panel.grid.major = ggplot2::element_blank())
+  })
+  plots <- lapply(1:8, function(size) global_call(make_plot, size))
+
+  # what the plots are made of is written once, whichever plot it is met in
+  one <- length(rws_serialize(plots[1], compress = FALSE))
+  expect_lt(length(rws_serialize(plots, compress = FALSE)), 1.5 * one)
+
+  out <- roundtrip(plots)
+  expect_true(same_object(S7::S7_class(out[[1]]), S7::S7_class(out[[8]])))
+  expect_true(same_object(S7::S7_class(out[[1]]$theme), S7::S7_class(out[[8]]$theme)))
+  expect_true(same_object(S7::S7_class(out[[1]]$theme$text), S7::S7_class(out[[8]]$theme$text)))
+})
+
 test_that("the data frames of other packages round-trip", {
   skip_if_not_installed("tibble")
   skip_if_not_installed("dplyr")
@@ -221,6 +257,33 @@ test_that("R6 and S7 objects from classes with parents round-trip", {
   expect_true(S7::S7_inherits(out[[2]], out[[1]]))
   expect_identical(out[[2]]@area, circle@area)
   expect_error(out[[1]](name = "c", r = -1), "must not be negative")
+})
+
+test_that("S7 objects share the definition of their class", {
+  skip_if_not_installed("S7")
+
+  # Made in an environment of its own, which the constructors of the classes
+  # hold in place of the frame of this test and what it has read.
+  scope <- new.env(parent = globalenv())
+  objects <- evalq(envir = scope, {
+    Shape <- S7::new_class("RwsTestShape", properties = list(name = S7::class_character))
+    Circle <- S7::new_class("RwsTestCircle", parent = Shape, properties = list(r = S7::class_double))
+
+    list(Shape(name = "s"), Circle(name = "a", r = 1), Circle(name = "b", r = 2), Circle(name = "c", r = 3))
+  })
+  expect_true(same_object(S7::S7_class(objects[[2]]), S7::S7_class(objects[[4]])))
+
+  for (compress in c(FALSE, TRUE)) {
+    out <- rws_unserialize(rws_serialize(objects, compress = compress))
+    expect_identical(out[[4]]@r, 3)
+
+    classes <- lapply(out, S7::S7_class)
+    expect_true(same_object(classes[[2]], classes[[3]]))
+    expect_true(same_object(classes[[2]], classes[[4]]))
+
+    # the class that the other inherits from is the one its own object has
+    expect_true(same_object(attr(classes[[2]], "parent"), classes[[1]]))
+  }
 })
 
 test_that("graphs round-trip, and are rebuilt from what they kept", {

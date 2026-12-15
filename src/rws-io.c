@@ -99,6 +99,7 @@ static unsigned filter_width(unsigned filter)
   case RWS_FILTER_DELTA8:
   case RWS_FILTER_PATCHES8:
   case RWS_FILTER_PACK8:
+  case RWS_FILTER_SCALES8:
     return 8;
   default:
     return 1;
@@ -116,6 +117,8 @@ static uint32_t block_version(unsigned filter)
   case RWS_FILTER_PALETTE4:
   case RWS_FILTER_PALETTE8:
     return RWS_VERSION_PALETTE;
+  case RWS_FILTER_SCALES8:
+    return RWS_VERSION_SCALES;
   case RWS_FILTER_XOR64:
     return RWS_VERSION_XOR64;
   case RWS_FILTER_DELTA4:
@@ -141,7 +144,8 @@ static bool stored_length(unsigned filter)
          filter == RWS_FILTER_DELTA4 || filter == RWS_FILTER_DELTA8 ||
          filter == RWS_FILTER_PATCHES4 || filter == RWS_FILTER_PATCHES8 ||
          filter == RWS_FILTER_PREDICT4 || filter == RWS_FILTER_PREDICT8 ||
-         filter == RWS_FILTER_COLUMNS4 || filter == RWS_FILTER_COLUMNS8;
+         filter == RWS_FILTER_COLUMNS4 || filter == RWS_FILTER_COLUMNS8 ||
+         filter == RWS_FILTER_SCALES8;
 }
 
 /* Snapshots stay valid across allocations and wrapper callbacks without
@@ -385,7 +389,9 @@ typedef struct encoding {
 static size_t encode_block_header(uint8_t* header, size_t n, const encoding* chosen, const rws_packing* packing)
 {
   size_t length = encode_varint(header, n);
-  header[length++] = (uint8_t) (chosen->codec | chosen->filter << 4);
+  header[length++] = chosen->filter == RWS_FILTER_SCALES8
+    ? RWS_METHOD_SCALES8
+    : (uint8_t) (chosen->codec | chosen->filter << 4);
 
   if (is_pack_filter(chosen->filter)) {
     header[length++] = (uint8_t) (packing->bits | packing->n_special << RWS_PACK_SPECIAL_SHIFT);
@@ -1022,6 +1028,136 @@ static encoding encode_block(
   return best;
 }
 
+/*
+ * Gather short numeric payloads within a block. The decoder restores the
+ * original byte order before reading any items, so objects, attributes and
+ * references keep their positions. Scalar integer ids often have a very
+ * different range from the other integers in the same record.
+ *
+ * A presence byte selects the parts below, each an independent block with
+ * no column history. A map entry holds the gap after the preceding payload
+ * in its high 20 bits, the byte length (a multiple of four below 4096)
+ * and the numeric stream relative to RECORD_LOGICAL in its low two bits.
+ */
+#define RECORD_LENGTH_MASK 0xffcu
+enum {
+  RECORD_MAP,
+  RECORD_BYTES,
+  RECORD_LOGICAL,
+  RECORD_INTEGER,
+  RECORD_DOUBLE,
+  RECORD_ID,
+  RECORD_PARTS
+};
+
+typedef struct rws_records {
+  uint32_t map[RWS_BLOCK_SIZE / 4];
+  uint8_t gathered[RWS_BLOCK_SIZE];
+  uint8_t encoded[RWS_BLOCK_SIZE];
+  size_t size[RECORD_PARTS];
+  size_t end;
+  size_t count;
+  rws_diagnostics stats;
+} rws_records;
+
+static void note_record(rws_writer* w, size_t n, unsigned kind)
+{
+  /* Leave the first few payloads in place. A small list or data frame
+     then needs neither an allocation nor a trial. */
+  if (++w->small_payloads <= 16)
+    return;
+  if (w->records == NULL) {
+    w->records = calloc(1, sizeof(rws_records));
+    if (w->records == NULL)
+      Rf_error("rws: cannot allocate memory");
+  }
+
+  rws_records* records = w->records;
+  unsigned part = kind == RWS_REAL ? RECORD_DOUBLE : RECORD_LOGICAL;
+  if (kind == RWS_INT)
+    part = n == 4 ? RECORD_ID : RECORD_INTEGER;
+  size_t gap = w->size - n - records->end;
+  records->map[records->count++] = (uint32_t) ((gap << 12) | n | (part - RECORD_LOGICAL));
+  records->size[part] += n;
+  records->end = w->size;
+}
+
+static size_t encode_records(rws_writer* w, size_t n)
+{
+  rws_records* records = w->records;
+  /* Filtering a few larger vectors in a model list cost a second
+     compression pass with no gain. Try at least one payload per 96 bytes. */
+  if (records->count < n / 96)
+    return 0;
+
+  size_t* size = records->size;
+  size_t bytes = 0;
+  for (unsigned i = RECORD_LOGICAL; i < RECORD_PARTS; i++)
+    bytes += size[i];
+  if (bytes < RWS_FILTER_MIN_SIZE)
+    return 0;
+  size[RECORD_MAP] = records->count * 4;
+  size[RECORD_BYTES] = n - bytes;
+
+  uint8_t* stream[RECORD_PARTS];
+  uint8_t* next[RECORD_PARTS];
+  stream[RECORD_MAP] = (uint8_t*) records->map;
+  size_t offset = 0;
+  for (unsigned i = RECORD_BYTES; i < RECORD_PARTS; i++) {
+    next[i] = stream[i] = records->gathered + offset;
+    offset += size[i];
+  }
+  const uint8_t* src = w->buffer;
+  for (size_t j = 0; j < records->count; j++) {
+    uint32_t entry = records->map[j];
+    size_t gap = entry >> 12;
+    size_t length = entry & RECORD_LENGTH_MASK;
+    unsigned i = (entry & 3) + RECORD_LOGICAL;
+    memcpy(next[RECORD_BYTES], src, gap);
+    next[RECORD_BYTES] += gap;
+    src += gap;
+    memcpy(next[i], src, length);
+    next[i] += length;
+    src += length;
+  }
+  memcpy(next[RECORD_BYTES], src, n - records->end);
+
+  uint8_t* out = records->encoded;
+  out[0] = 0;
+  size_t used = 1;
+  for (unsigned i = 0; i < RECORD_PARTS; i++) {
+    if (!size[i])
+      continue;
+
+    out[0] |= (uint8_t) (1u << i);
+    unsigned width = i < RECORD_LOGICAL ? 1 : i == RECORD_DOUBLE ? 8 : 4;
+    rws_packing packing;
+    bool packed = width != 1 && rws_pack_plan(stream[i], size[i], width, &packing, w->wholes);
+    const rws_packing* plan = packed ? &packing : NULL;
+    encoding plain = { 0 };
+    encoding child = encode_block(w, stream[i], size[i], width, NULL, false, plan, &plain);
+    if (w->stats != NULL && width != 1) {
+      if (!packed)
+        w->stats->values[packing.failure]++;
+      else {
+        if (packing.exponent != 0)
+          w->stats->values[RWS_STAT_decimal_plans]++;
+        if (!is_pack_filter(child.filter))
+          w->stats->values[RWS_STAT_pack_lost]++;
+      }
+    }
+    uint8_t header[BLOCK_HEADER_MAX];
+    size_t prefix = encode_block_header(header, size[i], &child, plan);
+    if (used + prefix + child.size >= n)
+      return 0;
+    memcpy(out + used, header, prefix);
+    memcpy(out + used + prefix, child.data, child.size);
+    used += prefix + child.size;
+  }
+
+  return used;
+}
+
 static void account_block(rws_writer* w, const uint8_t* data, const encoding* best, size_t size)
 {
   rws_diagnostics* stats = w->stats;
@@ -1040,7 +1176,9 @@ static void account_block(rws_writer* w, const uint8_t* data, const encoding* be
 
   /* Same ordering for bytes and counts. */
   unsigned method;
-  if (best->filter == RWS_FILTER_COLUMNS4 || best->filter == RWS_FILTER_COLUMNS8) {
+  if (best->codec == RWS_CODEC_RECORDS)
+    method = 11;
+  else if (best->filter == RWS_FILTER_COLUMNS4 || best->filter == RWS_FILTER_COLUMNS8) {
     method = 10;
     stats->values[rws_column_stat(best->data[0])]++;
   } else if (best->filter == RWS_FILTER_PREDICT4 || best->filter == RWS_FILTER_PREDICT8) {
@@ -1054,6 +1192,8 @@ static void account_block(rws_writer* w, const uint8_t* data, const encoding* be
     method = 7;
   else if (best->filter == RWS_FILTER_PATCHES4 || best->filter == RWS_FILTER_PATCHES8)
     method = 8;
+  else if (best->filter == RWS_FILTER_SCALES8)
+    method = 4;
   else if (is_pack_filter(best->filter))
     method = best->codec == RWS_CODEC_STORED ? 3 : 4;
   else if (best->filter != RWS_FILTER_NONE)
@@ -1280,6 +1420,22 @@ static void write_block(
       w->stats->values[RWS_STAT_decimal_plans]++;
   }
 
+  size_t records = 0;
+  if (w->records != NULL && data == w->buffer && width == 1) {
+    /* The text trial applies to the whole mixed block. Count the inner
+       packing plans only if their layout wins. */
+    bool text_zstd = w->text_zstd;
+    w->text_zstd = false;
+    rws_diagnostics* stats = w->stats;
+    if (stats != NULL) {
+      w->records->stats = *stats;
+      w->stats = &w->records->stats;
+    }
+    records = encode_records(w, n);
+    w->stats = stats;
+    w->text_zstd = text_zstd;
+  }
+
   bool recent = trial != NULL && trial->age + 1 < RWS_TRIAL_INTERVAL;
   bool follow = recent && trial->packed && plan != NULL;
 
@@ -1347,6 +1503,9 @@ static void write_block(
   rws_packing alternative = { 0 };
   bool have_alternative = w->compression != RWS_FAST && width == 8 &&
                           rws_plan_outliers(data, n, plan, &alternative, w->wholes);
+  bool grid_patches = false;
+  if (w->try_grid && width == 8 && n >= RWS_FILTER_MIN_SIZE && !plan && !have_alternative)
+    have_alternative = rws_plan_grid(w, data, n, &alternative, &grid_patches) && !grid_patches;
   if (have_alternative) {
     size_t bound = rws_zstd_bound(RWS_BLOCK_SIZE);
     uint8_t* second = buffer + RWS_BLOCK_SIZE + BLOCK_HEADER_MAX;
@@ -1369,6 +1528,20 @@ static void write_block(
       /* The next block must try its own scale. */
       if (trial != NULL)
         *trial = (block_trial) { 0 };
+    }
+  }
+
+  if (w->try_scales && width == 8 && n >= RWS_FILTER_MIN_SIZE && !plan && !have_alternative) {
+    size_t bound = rws_zstd_bound(RWS_BLOCK_SIZE);
+    uint8_t* second = buffer + RWS_BLOCK_SIZE + BLOCK_HEADER_MAX;
+    uint8_t* dest = best.data == second ? second + bound + BLOCK_HEADER_MAX : second;
+    size_t size = rws_encode_scales(w, data, n, dest);
+    encoding candidate = { dest, size, RWS_CODEC_STORED, RWS_FILTER_SCALES8 };
+    if (size && block_size(n, &candidate, NULL) < length + best.size) {
+      best = candidate;
+      length = encode_block_header(header, n, &best, NULL);
+      if (trial != NULL)
+        memset(trial, 0, sizeof(*trial));
     }
   }
 
@@ -1419,7 +1592,7 @@ static void write_block(
     size_t bound = rws_zstd_bound(RWS_BLOCK_SIZE);
     uint8_t* second = buffer + RWS_BLOCK_SIZE + BLOCK_HEADER_MAX;
     uint8_t* dest = best.data == second ? second + bound + BLOCK_HEADER_MAX : second;
-    size_t size = rws_encode_patches(w, data, n, width, dest);
+    size_t size = rws_encode_patches(w, data, n, width, grid_patches ? &alternative : NULL, dest);
     encoding candidate = { dest, size, RWS_CODEC_STORED, (width == 4 ? RWS_FILTER_PATCHES4 : RWS_FILTER_PATCHES8) };
     if (size != 0 && block_size(n, &candidate, NULL) < length + best.size) {
       best = candidate;
@@ -1459,24 +1632,64 @@ static void write_block(
     }
   }
 
+  if (w->try_ordered && width == 8 && n >= RWS_FILTER_MIN_SIZE && plan == NULL) {
+    uint8_t* second = buffer + RWS_BLOCK_SIZE + BLOCK_HEADER_MAX;
+    uint8_t* third = second + rws_zstd_bound(RWS_BLOCK_SIZE) + BLOCK_HEADER_MAX;
+    uint8_t* dest = best.data == buffer ? second : buffer;
+    uint8_t* scratch = best.data == third ? second : third;
+    size_t size = rws_encode_ordered(w, data, n, dest, scratch);
+    encoding candidate = { dest, size, RWS_CODEC_STORED, RWS_FILTER_PREDICT8 };
+    if (size && block_size(n, &candidate, NULL) < length + best.size) {
+      best = candidate;
+      length = encode_block_header(header, n, &best, NULL);
+      if (trial != NULL)
+        *trial = (block_trial) { 0 };
+    }
+  }
+
+  if (records) {
+    encoding gathered = { w->records->encoded, records, RWS_CODEC_RECORDS, RWS_FILTER_NONE };
+    size_t bytes = block_size(n, &gathered, NULL);
+    if (bytes < length + best.size) {
+      w->versions |= RWS_VERSION_RECORDS;
+      if (w->stats != NULL) {
+        *w->stats = w->records->stats;
+        account_block(w, data, &gathered, bytes);
+      }
+      length = encode_block_header(header, n, &gathered, NULL);
+      writer_write(w, header, length);
+      writer_write(w, gathered.data, gathered.size);
+      return;
+    }
+  }
+
   /* Compare against the final whole-block winner, including outliers and
-     any enabled filters. Only the layout we emit contributes version bits. */
-  size_t step = w->compression == RWS_FAST ? 0 : subdivision(w, data, n, width, plan);
+     any enabled filters. A winning grid must still compete with the
+     subdivisions the failed decimal plan would have tried. */
+  bool decimal_alternative = have_alternative && alternative.exponent > 0 &&
+                             alternative.exponent <= RWS_MAX_EXPONENT;
+  const rws_packing* split_plan = width == 8 && plan && plan->exponent > RWS_MAX_EXPONENT ? NULL : plan;
+  size_t step = w->compression == RWS_FAST ? 0 : subdivision(w, data, n, width, split_plan);
   if (step != 0 && write_smaller_blocks(w, data, n, width, step, &best, header, length, stable)) {
     if (trial != NULL)
       memset(trial, 0, sizeof(*trial));
-    if (w->stats != NULL && have_alternative && alternative.exponent != 0)
+    if (w->stats != NULL && decimal_alternative)
       w->stats->values[RWS_STAT_decimal_plans]++;
     return;
   }
 
   uint32_t version = block_version(best.filter);
+  if ((best.filter == RWS_FILTER_PACK8 && plan->exponent > RWS_MAX_EXPONENT) ||
+      (best.filter == RWS_FILTER_PATCHES8 && best.data[8] > RWS_MAX_EXPONENT))
+    version |= RWS_VERSION_GRID;
   if (version == RWS_VERSION_COLUMNS && best.data[0] >= RWS_DERIVED_FIRST)
     version = RWS_VERSION_DERIVED;
+  if (version == RWS_VERSION_PREDICT && best.data[0] >= RWS_ORDERED_FIRST)
+    version = RWS_VERSION_ORDERED;
   w->versions |= version;
   if (w->stats != NULL) {
     account_block(w, data, &best, length + best.size);
-    if (have_alternative && alternative.exponent != 0)
+    if (decimal_alternative)
       w->stats->values[RWS_STAT_decimal_plans]++;
     if ((plan != NULL || have_alternative) && !is_pack_filter(best.filter))
       w->stats->values[RWS_STAT_pack_lost]++;
@@ -1519,6 +1732,11 @@ void rws_writer_flush(rws_writer* w, unsigned width)
 
   w->size = 0;
   w->payload_bytes = 0;
+  w->small_payloads = 0;
+  if (w->records != NULL) {
+    w->records->count = w->records->end = 0;
+    memset(w->records->size, 0, sizeof(w->records->size));
+  }
 }
 
 /* Fast skips optional searches. An explicit switch bypasses the
@@ -1543,9 +1761,11 @@ static bool try_method(const rws_writer* w, const char* name)
 void rws_writer_start_blocks(rws_writer* w)
 {
   w->try_palette = try_method(w, "RWS_PALETTE");
+  w->try_scales = RWS_EXACT_DIVISION && try_method(w, "RWS_SCALES");
   w->try_xor64 = try_method(w, "RWS_XOR64");
   w->try_delta = search_method(w, "RWS_DELTA", RWS_SAMPLE);
   w->try_predict = try_method(w, "RWS_PREDICT");
+  w->try_ordered = try_method(w, "RWS_ORDERED");
   w->try_group = try_method(w, "RWS_GROUP");
   w->try_linear = try_method(w, "RWS_LINEAR");
   w->try_derived = try_method(w, "RWS_DERIVED");
@@ -1553,6 +1773,8 @@ void rws_writer_start_blocks(rws_writer* w)
   w->try_aligned = search_method(w, "RWS_ALIGN", RWS_SAMPLE);
   w->try_chunks = try_method(w, "RWS_LARGE_DICTIONARIES");
   w->try_patches = try_method(w, "RWS_PATCHES");
+  w->try_grid = RWS_EXACT_DIVISION && try_method(w, "RWS_GRID");
+  w->try_records = try_method(w, "RWS_RECORDS");
   w->text_zstd = try_method(w, "RWS_TEXT_ZSTD");
   w->payloads.enabled = try_method(w, "RWS_DEDUP_PAYLOADS");
   /* see write_block() for what goes where */
@@ -1627,7 +1849,7 @@ static void put(rws_writer* w, const void* data, size_t n, unsigned width, bool 
   w->size += n;
 }
 
-void rws_put_payload(rws_writer* w, const void* data, size_t n, unsigned width)
+void rws_put_payload(rws_writer* w, const void* data, size_t n, unsigned width, unsigned kind)
 {
   /* with blocks, what is borrowed is decided block by block */
   if (!w->blocks && writer_borrows(w, n)) {
@@ -1636,6 +1858,9 @@ void rws_put_payload(rws_writer* w, const void* data, size_t n, unsigned width)
   }
 
   put(w, data, n, width, true);
+  if (w->try_records && n && n < RWS_FILTER_MIN_SIZE && n <= RECORD_LENGTH_MASK &&
+      kind >= RWS_LGL && kind <= RWS_REAL)
+    note_record(w, n, kind);
 }
 
 void rws_put_bytes(rws_writer* w, const void* data, size_t n)
@@ -1745,6 +1970,7 @@ void rws_writer_close(rws_writer* w)
   free(w->temp_path);
   free_payloads(&w->payloads);
   free(w->split);
+  free(w->records);
   free(w->work);
   free(w->codes);
   free(w->wholes);
@@ -1809,6 +2035,7 @@ void rws_reader_close(rws_reader* r)
   free(r->buffer);
   free(r->scratch);
   free(r->decoded);
+  free(r->records);
   free_payloads(&r->payloads);
   free(r->work);
   free(r->codes);
@@ -1958,7 +2185,8 @@ static void read_packing(rws_reader* r, block* b)
   packing->exponent = 0;
   if (b->filter == RWS_FILTER_PACK8) {
     packing->exponent = raw_u8(r);
-    if (packing->exponent > RWS_MAX_EXPONENT)
+    if (packing->exponent > RWS_MAX_GRID ||
+        (packing->exponent > RWS_MAX_EXPONENT && !(r->block_versions & RWS_VERSION_GRID)))
       rws_corrupt("invalid packing");
     if (packing->exponent != 0 && !RWS_EXACT_DIVISION)
       Rf_error("rws: input holds numbers in a form that cannot be read exactly on this platform");
@@ -1997,10 +2225,16 @@ static void read_block_header(rws_reader* r, block* b)
   b->filtered_size = b->size;
   b->codec = method & RWS_CODEC_MASK;
   b->filter = method >> 4;
+  if (method == RWS_METHOD_SCALES8) {
+    b->filter = RWS_FILTER_SCALES8;
+    b->codec = RWS_CODEC_STORED;
+  }
 
   uint32_t version = block_version(b->filter);
   if (version == RWS_VERSION_COLUMNS)
     version |= RWS_VERSION_DERIVED;
+  if (b->filter == RWS_FILTER_PREDICT8)
+    version |= RWS_VERSION_ORDERED;
   if (b->filter > RWS_FILTER_PACK8 && !(version & r->block_versions))
     rws_corrupt("unknown block filter");
   if (b->size % filter_width(b->filter) != 0)
@@ -2028,6 +2262,10 @@ static void read_block_header(rws_reader* r, block* b)
     if (b->filter == RWS_FILTER_SHUFFLE4 || b->filter == RWS_FILTER_SHUFFLE8)
       rws_corrupt("invalid block");
     break;
+  case RWS_CODEC_RECORDS:
+    if (b->filter != RWS_FILTER_NONE || !(r->block_versions & RWS_VERSION_RECORDS))
+      rws_corrupt("invalid record block");
+    /* fall through */
   case RWS_CODEC_ZSTD: {
     uint64_t stored_size = raw_varint(r);
     if (stored_size == 0 || stored_size >= b->filtered_size)
@@ -2041,6 +2279,8 @@ static void read_block_header(rws_reader* r, block* b)
   }
 }
 
+static void read_records(rws_reader* r, const block* b, uint8_t* dest);
+
 /* Decode the data of the block whose header was just read into 'dest'. */
 static void read_block_data(rws_reader* r, const block* b, uint8_t* dest)
 {
@@ -2049,7 +2289,9 @@ static void read_block_data(rws_reader* r, const block* b, uint8_t* dest)
   /* a filter is undone from the work area */
   uint8_t* target = b->filter == RWS_FILTER_NONE ? dest : r->work;
 
-  if (b->codec == RWS_CODEC_STORED) {
+  if (b->codec == RWS_CODEC_RECORDS) {
+    read_records(r, b, dest);
+  } else if (b->codec == RWS_CODEC_STORED) {
     raw_read(r, target, b->filtered_size);
   } else {
     /* a stored size is smaller than RWS_BLOCK_SIZE, so the buffer can hold it */
@@ -2062,6 +2304,9 @@ static void read_block_data(rws_reader* r, const block* b, uint8_t* dest)
   }
 
   switch (b->filter) {
+  case RWS_FILTER_SCALES8:
+    rws_decode_scales(r, b->filtered_size, b->size, dest);
+    break;
   case RWS_FILTER_COLUMNS4:
   case RWS_FILTER_COLUMNS8:
     if (r->work[0] >= RWS_DERIVED_FIRST) {
@@ -2109,6 +2354,82 @@ static void read_block_data(rws_reader* r, const block* b, uint8_t* dest)
   default:
     break;
   }
+}
+
+/* Reverse the gathering before any item is read. Nested blocks use only
+   the original filters. Give them a bounded input and no version bits. */
+static void read_records(rws_reader* r, const block* b, uint8_t* dest)
+{
+  if (!raw_fill(r, b->stored_size))
+    rws_corrupt("unexpected end of input");
+  if (r->records == NULL) {
+    r->records = malloc(2 * RWS_BLOCK_SIZE);
+    if (r->records == NULL)
+      Rf_error("rws: cannot allocate memory");
+  }
+
+  rws_reader child = { 0 };
+  child.raw_cur = r->raw_cur;
+  r->raw_cur += b->stored_size;
+  child.raw_end = r->raw_cur;
+  child.work = r->work;
+  child.decoder = r->decoder;
+  child.codes = r->codes;
+
+  unsigned mask = raw_u8(&child);
+  if ((mask & 3) != 3 || mask <= 3 || mask >= (1u << RECORD_PARTS))
+    rws_corrupt("invalid record streams");
+
+  const uint8_t* stream[RECORD_PARTS] = { NULL };
+  size_t size[RECORD_PARTS] = { 0 };
+  size_t total = 0;
+  for (unsigned i = 0; i < RECORD_PARTS; i++) {
+    if (!(mask & (1u << i)))
+      continue;
+    block part;
+    read_block_header(&child, &part);
+    if (part.codec > RWS_CODEC_ZSTD || part.filter > RWS_FILTER_PACK8)
+      rws_corrupt("invalid record block");
+    if (i == RECORD_MAP) {
+      if (part.size % 4 || part.size > b->size)
+        rws_corrupt("invalid record map");
+    } else if (total + part.size > b->size) {
+      rws_corrupt("invalid record streams");
+    }
+    uint8_t* data = i == RECORD_MAP ? r->records : r->records + RWS_BLOCK_SIZE + total;
+    read_block_data(&child, &part, data);
+    stream[i] = data;
+    size[i] = part.size;
+    if (i != RECORD_MAP)
+      total += part.size;
+  }
+
+  if (total != b->size || child.raw_cur != child.raw_end)
+    rws_corrupt("invalid record streams");
+
+  for (size_t j = 0; j < size[RECORD_MAP]; j += 4) {
+    uint32_t entry;
+    memcpy(&entry, stream[RECORD_MAP] + j, 4);
+    size_t gap = entry >> 12;
+    size_t length = entry & RECORD_LENGTH_MASK;
+    unsigned i = (entry & 3) + RECORD_LOGICAL;
+    if (!length || (i == RECORD_ID && length != 4) || (i == RECORD_DOUBLE && length % 8) ||
+        gap > size[RECORD_BYTES] || length > size[i])
+      rws_corrupt("invalid record map");
+    memcpy(dest, stream[RECORD_BYTES], gap);
+    stream[RECORD_BYTES] += gap;
+    size[RECORD_BYTES] -= gap;
+    dest += gap;
+    memcpy(dest, stream[i], length);
+    stream[i] += length;
+    size[i] -= length;
+    dest += length;
+  }
+
+  for (unsigned i = RECORD_LOGICAL; i < RECORD_PARTS; i++)
+    if (size[i])
+      rws_corrupt("invalid record map");
+  memcpy(dest, stream[RECORD_BYTES], size[RECORD_BYTES]);
 }
 
 static void fill_from_blocks(rws_reader* r, size_t n)
