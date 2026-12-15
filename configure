@@ -28,11 +28,13 @@ if test "${RWS_USE_SYSTEM_ZSTD:-}" = 1; then
   fi
 
   # Check the actual header, including a manually supplied search path.
-  # Use make so quoted paths are interpreted as in src/Makevars.
+  # Match both the working directory and quoting of src/Makevars.
   R_HOME=${R_HOME:-$(R RHOME)}
   cc=$("$R_HOME/bin/R" CMD config CC)
   cpp=$("$R_HOME/bin/R" CMD config CPPFLAGS)
-  version=$(${MAKE:-make} -s -f - <<EOF
+  version=$(
+    cd src
+    ${MAKE:-make} -s -f - <<EOF
 check:
 	printf '%s\n' '#include <zstd.h>' '#if ZSTD_VERSION_NUMBER < 10400' 'rws_old_zstd' '#endif' | $cc $cflags $cpp -E -
 EOF

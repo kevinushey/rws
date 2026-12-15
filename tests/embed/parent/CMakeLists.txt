@@ -8,7 +8,7 @@ if(ZSTD_STATIC)
   set(library "${CMAKE_STATIC_LIBRARY_PREFIX}zstd${CMAKE_STATIC_LIBRARY_SUFFIX}")
   add_library(${provider} STATIC IMPORTED)
 else()
-  set(provider zstd::libzstd)
+  set(provider zstd::libzstd_shared)
   set(library "${CMAKE_SHARED_LIBRARY_PREFIX}zstd${CMAKE_SHARED_LIBRARY_SUFFIX}")
   add_library(${provider} SHARED IMPORTED)
 endif()
@@ -18,6 +18,11 @@ set_target_properties(
     IMPORTED_LOCATION "${ZSTD_PREFIX}/lib/${library}"
     INTERFACE_INCLUDE_DIRECTORIES "${ZSTD_PREFIX}/include"
 )
+if(NOT ZSTD_STATIC)
+  # The parent can supply the public target through a shared library.
+  add_library(zstd::libzstd INTERFACE IMPORTED)
+  target_link_libraries(zstd::libzstd INTERFACE ${provider})
+endif()
 set(CMAKE_DISABLE_FIND_PACKAGE_zstd TRUE)
 set(CMAKE_DISABLE_FIND_PACKAGE_PkgConfig TRUE)
 set(RWS_USE_SYSTEM_ZSTD ON)

@@ -54,7 +54,17 @@ if(RWS_USE_SYSTEM_ZSTD)
   function(rws_check_zstd target)
     include(CheckCSourceCompiles)
     set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)
-    get_target_property(CMAKE_REQUIRED_INCLUDES ${target} INTERFACE_INCLUDE_DIRECTORIES)
+    get_target_property(imported ${target} IMPORTED)
+    if(imported)
+      # Inherit transitive include paths and use the same search order
+      # as the library, including on hosts with multiple installations.
+      set(CMAKE_NO_SYSTEM_FROM_IMPORTED ON)
+      list(APPEND CMAKE_TRY_COMPILE_PLATFORM_VARIABLES CMAKE_NO_SYSTEM_FROM_IMPORTED)
+      set(CMAKE_REQUIRED_LIBRARIES ${target})
+    else()
+      # A build-tree target cannot be linked into a try_compile project.
+      get_target_property(CMAKE_REQUIRED_INCLUDES ${target} INTERFACE_INCLUDE_DIRECTORIES)
+    endif()
     unset(RWS_OLD_ZSTD CACHE)
     check_c_source_compiles("
       #include <zstd.h>

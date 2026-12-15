@@ -334,11 +334,17 @@ jobs:
           Libs: -lmissing_old_zstd
           EOF
           export PKG_CONFIG_PATH="$prefix/pkgconfig"
-          RWS_USE_SYSTEM_ZSTD=1 R CMD INSTALL --preclean -l "$prefix/rlib" .
+          # The override is relative to src/, where R invokes the compiler.
+          ln -s "$prefix/include" build-old-include
+          PKG_CONFIG_PATH="" RWS_ZSTD_CPPFLAGS="-I../build-old-include" RWS_USE_SYSTEM_ZSTD=1 \
+            R CMD INSTALL --preclean -l "$prefix/rlib" .
           (cd tests && R_LIBS="$prefix/rlib" RWS_TESTS=prefix Rscript --vanilla run.R)
           cmake -S . -B build-old -DRWS_USE_SYSTEM_ZSTD=ON -DCMAKE_DISABLE_FIND_PACKAGE_zstd=TRUE
           cmake --build build-old
           ctest --test-dir build-old --output-on-failure
+          cmake -S tests/embed/parent -B build-parent-old -DZSTD_PREFIX="$prefix"
+          cmake --build build-parent-old
+          ctest --test-dir build-parent-old --output-on-failure
           CARGO_TARGET_DIR="$prefix/cargo" R CMD cargo test --features system-zstd
 
       - name: Build the R package with and without the bundled sources
