@@ -755,6 +755,8 @@ typedef struct rws_writer {
      rather than written out, or grown, as it is. */
   bool blocks;
   size_t unpolled;  /* bytes in blocks since the last look for an interrupt */
+  bool defer_poll; /* finish an atomic vector and its history before events */
+  bool poll_pending;
   uint8_t* work;    /* a block being filtered and compressed */
   uint32_t versions; /* format extensions used by this stream */
   bool try_palette;
@@ -833,6 +835,13 @@ typedef struct rws_writer {
   SEXP root_object; /* the object being written; NULL when writing a workspace */
 } rws_writer;
 
+/* Balanced and compact can predict later columns from earlier vectors
+   even when the search for repeated payloads is turned off. */
+static inline bool rws_writer_guards_payloads(const rws_writer* w)
+{
+  return w->compression == RWS_BALANCED || w->compression == RWS_COMPACT;
+}
+
 /* Record a boundary without flushing or changing compression choices. */
 static inline void rws_category(rws_writer* w, unsigned category)
 {
@@ -854,6 +863,7 @@ void rws_writer_start_blocks(rws_writer* w);
 /* Send the buffer as bytes (width 1) or as dictionary indices (width 4). */
 void rws_writer_flush(rws_writer* w, unsigned width);
 void rws_writer_before_callback(rws_writer* w);
+void rws_writer_poll(rws_writer* w);
 void rws_writer_commit_file(rws_writer* w);
 SEXP rws_writer_commit_memory(rws_writer* w);
 void rws_writer_close(rws_writer* w);

@@ -422,11 +422,11 @@ static void borrow(rws_writer* w, size_t offset, const void* data, size_t n)
 /* A callback can modify an earlier vector by reference, even one
    reached outside its data.table. Forget borrowed candidates without
    changing the slot that the reader will assign to the next literal.
-   A payload reference already written must still get the original
-   bytes, so finish any borrowed blocks before giving control to R. */
+   Finish borrowed blocks before giving control to R so they still
+   agree with payload references and prediction histories. */
 void rws_writer_before_callback(rws_writer* w)
 {
-  if (!w->payloads.enabled)
+  if (!rws_writer_guards_payloads(w))
     return;
 
   if (w->payloads.sampled)
@@ -449,6 +449,19 @@ void rws_writer_before_callback(rws_writer* w)
     memcpy(from + w->borrowed_size, span->data, span->n);
     end = span->offset;
   }
+}
+
+/* Event hooks can run when R checks for an interrupt. */
+void rws_writer_poll(rws_writer* w)
+{
+  if (w->defer_poll) {
+    w->poll_pending = true;
+    return;
+  }
+
+  w->poll_pending = false;
+  rws_writer_before_callback(w);
+  R_CheckUserInterrupt();
 }
 
 /* One way of writing a block, and the size it comes to. */
@@ -1495,7 +1508,7 @@ static void write_block(
   w->unpolled += n;
   if (w->unpolled >= RWS_INTERRUPT_BYTES) {
     w->unpolled = 0;
-    R_CheckUserInterrupt();
+    rws_writer_poll(w);
   }
 
   /* A skipped block must also end the run used by later frames. */

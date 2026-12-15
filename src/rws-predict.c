@@ -155,7 +155,7 @@ static void choose_keys(rws_writer* w, const uint8_t* data, size_t count, unsign
   for (unsigned a = 1; a <= n; a++) {
     /* A short column can cost more than a million comparisons while
        barely advancing the writer's byte-based interrupt counter. */
-    R_CheckUserInterrupt();
+    rws_writer_poll(w);
     for (unsigned b = 0; b < a; b++) {
       for (unsigned c = 0; c < (b ? b : 1); c++) {
         const uint16_t* keys[] = {

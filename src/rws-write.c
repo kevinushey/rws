@@ -275,7 +275,7 @@ static bool payload_reference(rws_writer* w, uint8_t tag, const uint8_t* data, s
     w->unpolled += size;
     if (w->unpolled >= RWS_INTERRUPT_BYTES) {
       w->unpolled = 0;
-      R_CheckUserInterrupt();
+      rws_writer_poll(w);
     }
     return true;
   }
@@ -304,6 +304,11 @@ static void write_atomic(rws_writer* w, SEXP x, SEXP elements, uint8_t tag, size
   size_t size = (size_t) n * element_size;
   const void* data = DATAPTR_RO(elements);
   if (!payload_reference(w, tag, data, size)) {
+    /* A callback during this vector could change blocks already emitted
+       before its prediction histories are recorded. Process any pending
+       interrupt after both the literal and its histories are complete. */
+    w->defer_poll = rws_writer_guards_payloads(w);
+
     rws_put_varint(w, (uint64_t) n);
     rws_category(w, width == 1 ? RWS_STAT_raw : RWS_STAT_numeric);
     unsigned kind = tag & RWS_KIND_MASK;
@@ -331,6 +336,9 @@ static void write_atomic(rws_writer* w, SEXP x, SEXP elements, uint8_t tag, size
       rws_remember_keys(&w->history, data, (size_t) n, 0, (size_t) n, width);
     }
     rws_category(w, RWS_STAT_metadata);
+    w->defer_poll = false;
+    if (w->poll_pending)
+      rws_writer_poll(w);
   }
 
   if (tag & RWS_FLAG_ATTR)
@@ -450,7 +458,7 @@ static bool write_chunks(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_t
       }
     }
     start += (R_xlen_t) rows;
-    R_CheckUserInterrupt();
+    rws_writer_poll(w);
   }
   UNPROTECT(1);
   return true;
@@ -550,7 +558,7 @@ static bool write_dictionary(rws_writer* w, const SEXP* strings, R_xlen_t n, uin
   SEXP labels = PROTECT(Rf_allocVector(STRSXP, (R_xlen_t) limit));
   for (R_xlen_t i = 0; i < n; i++) {
     if (i != 0 && i % (RWS_INTERRUPT_BYTES / sizeof(SEXP)) == 0)
-      R_CheckUserInterrupt();
+      rws_writer_poll(w);
 
     if (table->keys[rws_table_index(table, strings[i])] == strings[i])
       continue;
@@ -599,7 +607,7 @@ static bool write_dictionary(rws_writer* w, const SEXP* strings, R_xlen_t n, uin
       size_t seen = 0;
       for (R_xlen_t i = 0; i < n; i++) {
         if (i != 0 && i % (RWS_INTERRUPT_BYTES / sizeof(SEXP)) == 0)
-          R_CheckUserInterrupt();
+          rws_writer_poll(w);
         SEXP s = strings[i];
         if (table->ids[rws_table_find(table, s)] == seen) {
           seen++;
@@ -1007,7 +1015,7 @@ static bool is_namespace(rws_writer* w, SEXP env)
 /* R_IsPackageEnv() can inspect the elements of the name attribute. */
 static bool is_package_env(rws_writer* w, SEXP env)
 {
-  if (w->payloads.enabled && rws_has_attributes(env))
+  if (rws_writer_guards_payloads(w) && rws_has_attributes(env))
     inspect_attribute(w, env, Rf_install("name"));
   return R_IsPackageEnv(env);
 }
@@ -1130,8 +1138,11 @@ static SEXP shadowed_bindings(SEXP env, SEXP names, SEXP* visible, R_xlen_t* cou
 
 /* A one-slot table lets R inspect any cell as a visible binding. In
    particular R can expand an immediate value before we read the cell. */
-static SEXP binding_probe(void)
+static SEXP binding_probe(rws_writer* w)
 {
+  /* If an older R lacks the C constructor, this evaluates
+     base::new.env(). A tracer can change an earlier vector. */
+  rws_writer_before_callback(w);
   SEXP probe = PROTECT(rws_new_env(R_EmptyEnv, true, 1));
   if (rws_env_hash_size(probe) != 1)
     Rf_error("rws: cannot inspect a binding cell");
@@ -1155,7 +1166,7 @@ static void write_bindings(rws_writer* w, SEXP env, SEXP names, bool reverse)
   if (count != 0) {
     PROTECT(cells);
     PROTECT(visible);
-    probe = PROTECT(binding_probe());
+    probe = PROTECT(binding_probe(w));
     w->flags |= RWS_HEADER_SHADOWED;
     rws_put_u8(w, RWS_BINDING_DUPLICATES);
     rws_put_varint(w, (uint64_t) count);
@@ -1273,7 +1284,7 @@ static void write_frame_cells(rws_writer* w, SEXP frame)
   w->versions |= RWS_VERSION_FRAME_CELLS;
   R_xlen_t remaining = Rf_xlength(frame);
   rws_put_varint(w, (uint64_t) remaining);
-  SEXP probe = PROTECT(binding_probe());
+  SEXP probe = PROTECT(binding_probe(w));
   /* A later callback can unbind a value whose data the writer has
      borrowed. The cell alone would not keep its old value alive. */
   SEXP values = PROTECT(Rf_allocVector(VECSXP, remaining));
