@@ -66,3 +66,14 @@ test_that("string planes validate the stride and the compressed bytes", {
   expect_error(rws_unserialize(block(2, 65, 1)), "invalid string planes")
   expect_error(rws_unserialize(block(2, 6, 1)), "invalid compressed block")
 })
+
+test_that("a fresh block can select a different string stride", {
+  compression_test({
+    Sys.unsetenv("RWS_STRING_PLANES")
+    x <- list(sprintf("id-%07d", 1:10000), numeric(50000), sprintf("timestamp-%09d", 1:10000))
+    bytes <- rws_serialize(x)
+    blocks <- written_blocks(bytes)
+    expect_identical(bytes[blocks$payload[blocks$method == 7]], as.raw(c(11, 21)))
+    expect_identical(rws_unserialize(bytes), x)
+  })
+})
