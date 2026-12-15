@@ -96,6 +96,53 @@ test_that("a workspace keeps a frame with duplicate names", {
   expect_identical(into$x, 0)
 })
 
+test_that("translating two names to one symbol cannot overwrite a binding", {
+  skip_if_not(.Platform$OS.type == "unix" && isTRUE(l10n_info()[["UTF-8"]]))
+  initial <- Sys.getlocale("LC_CTYPE")
+  file <- tempfile()
+  on.exit({
+    Sys.setlocale("LC_CTYPE", initial)
+    unlink(file)
+  })
+
+  for (hash in c(FALSE, TRUE)) {
+    src <- new.env(hash = hash, parent = baseenv())
+    src[["\u00e9"]] <- 1L
+    src[["<U+00E9>"]] <- 2L
+    rws_save(file, src)
+    bytes <- rws_serialize(src)
+    expect_length(ls(rws_unserialize(bytes)), 2L)
+    first <- src[[ls(src)[1L]]]
+
+    Sys.setlocale("LC_CTYPE", "C")
+    skip_if_not(identical(suppressWarnings(as.name("\u00e9")), as.name("<U+00E9>")))
+    target <- new.env(hash = hash)
+    expect_error(suppressWarnings(rws_load(file, target)), "binding names")
+    expect_identical(target[["<U+00E9>"]], first)
+    expect_error(suppressWarnings(rws_unserialize(bytes)), "binding names")
+    Sys.setlocale("LC_CTYPE", initial)
+  }
+})
+
+test_that("a change of encoding still allows intentional shadowed bindings", {
+  initial <- Sys.getlocale("LC_CTYPE")
+  on.exit(Sys.setlocale("LC_CTYPE", initial))
+  other <- locale_of_another_encoding()
+  skip_if(is.null(other), "no locale with another encoding")
+
+  file <- tempfile()
+  on.exit(unlink(file), add = TRUE)
+  src <- attached_copy(list(x = 1L, x = 2L))
+  bytes <- rws_serialize(src)
+  rws_save(file, src)
+  Sys.setlocale("LC_CTYPE", other)
+
+  expect_identical(as.list(rws_unserialize(bytes)), as.list(src))
+  target <- new.env()
+  expect_identical(rws_load(file, target), c("x", "x"))
+  expect_identical(as.list(target), as.list(src))
+})
+
 test_that("only a repeated name can have a shadowed binding", {
   e <- attached_copy(list(x = 1, x = 2))
   bytes <- rws_serialize(e, compress = FALSE)

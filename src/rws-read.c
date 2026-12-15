@@ -1131,12 +1131,15 @@ static SEXP read_bindings(rws_reader* r, SEXP env, R_xlen_t n, const hash_layout
       Rf_error("rws: cannot add shadowed bindings to a locked environment");
     cells = Rf_allocVector(VECSXP, n);
     keep(r, cells);
-    /* A workspace lists visible bindings first for each name. Check
-       that order as we go, before assigning into the caller's frame. */
-    if (env == r->root_env) {
-      seen = rws_new_env(R_EmptyEnv, true, 29);
-      keep(r, seen);
-    }
+  }
+
+  /* Translation can give two distinct names the same symbol. Track
+     visible names before assigning them, even in a frame being built
+     across several hash tables. A workspace with shadowed bindings
+     also needs the visible binding to precede each hidden one. */
+  if ((r->translate && n > 1) || (shadowed && env == r->root_env)) {
+    seen = rws_new_env(R_EmptyEnv, true, 29);
+    keep(r, seen);
   }
   R_xlen_t visible = n - shadowed;
 
@@ -1178,14 +1181,16 @@ static SEXP read_bindings(rws_reader* r, SEXP env, R_xlen_t n, const hash_layout
     R_xlen_t pos = cells != R_NilValue && env != r->root_env ? n - 1 - i : i;
     SET_STRING_ELT(names, pos, PRINTNAME(sym));
 
-    if (env == r->root_env) {
+    if (env == r->root_env)
       r->variable = CHAR(PRINTNAME(sym));
-      if (seen != R_NilValue) {
-        if (hidden != rws_has_binding(sym, seen))
-          rws_corrupt("invalid shadowed binding");
-        if (!hidden)
-          Rf_defineVar(sym, R_NilValue, seen);
+    if (seen != R_NilValue && (!hidden || env == r->root_env)) {
+      if (hidden != rws_has_binding(sym, seen)) {
+        if (!hidden && r->translate)
+          Rf_error("rws: binding names coincide in the current locale at '%s'", CHAR(PRINTNAME(sym)));
+        rws_corrupt("invalid shadowed binding");
       }
+      if (!hidden)
+        Rf_defineVar(sym, R_NilValue, seen);
     }
 
     bool is_direct = (uint64_t) visible <= direct;
