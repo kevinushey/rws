@@ -51,7 +51,7 @@ if test "${RWS_USE_SYSTEM_ZSTD:-}" = 1; then
     ${MAKE:-make} -s "$@" -f - rws-zstd-check <<EOF
 PKG_CPPFLAGS = $cppflags $cflags
 rws-zstd-check:
-	set -- \$(RWS_ZSTD_CPPFLAGS); \\
+	set -- \$(RWS_ZSTD_CPPFLAGS) \$(RWS_ZSTD_LDFLAGS); \\
 	if test "$old" = 1 && test "\$\$#" = 0; then \\
 	  echo rws_old_zstd; \\
 	else \\
