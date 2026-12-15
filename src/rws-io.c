@@ -1820,6 +1820,10 @@ static void write_block(
     if (bytes < length + best.size) {
       w->versions |= RWS_VERSION_RECORDS;
       if (w->stats != NULL) {
+        /* Keep counts for the whole-block trials run after the
+           record snapshot, even though the record layout won. */
+        w->records->stats.values[RWS_STAT_text_level5] = w->stats->values[RWS_STAT_text_level5];
+        w->records->stats.values[RWS_STAT_text_level6] = w->stats->values[RWS_STAT_text_level6];
         *w->stats = w->records->stats;
         account_block(w, data, &gathered, bytes);
       }

@@ -254,3 +254,17 @@ test_that("balanced compares text frames but skips dense runs of new labels", {
     expect_identical(rws_serialize(text), rws_serialize(text, "compact"))
   })
 })
+
+test_that("a winning record layout still counts the whole-block text comparison", {
+  compression_test({
+    Sys.unsetenv(c("RWS_TEXT_ZSTD", "RWS_RECORDS"))
+    x <- list(strrep("a", 2^16), as.list(seq_len(2000)))
+    for (level in 5:6) {
+      if (level == 6)
+        Sys.setenv(RWS_TEXT_ZSTD = 1)
+      stats <- .Call(rws:::r_rws_diagnostics, x)
+      expect_identical(stats[["record_blocks"]], 1)
+      expect_identical(stats[[paste0("text_level", level)]], 1)
+    }
+  })
+})
