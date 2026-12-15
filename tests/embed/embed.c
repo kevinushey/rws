@@ -16,6 +16,7 @@
 
 #include <Rembedded.h>
 #include <Rinternals.h>
+#include <R_ext/Altrep.h>
 #include <R_ext/Parse.h>
 
 static SEXP evaluate(const char* code, SEXP env)
@@ -142,35 +143,86 @@ static int round_trip_fails(SEXP saved, const rws_options* options)
   return failed;
 }
 
-/* Every nonzero option selects balanced compression. The middle vector
-   matches the sample but differs elsewhere. Only the full search in
-   compact mode should find the first vector again. */
-static int compression_fails(void)
+/* Every nonzero option selects balanced compression. In the flags
+   byte, bit 0 marks compression and bit 5 payload reuse. */
+static int compression_case_fails(SEXP object, int expected)
 {
-  SEXP object = PROTECT(evaluate(
-    "local({ set.seed(135); x <- cumsum(sample.int(8L, 65536L, TRUE)); "
-    "list(x, replace(x, 100L, -1L), x[]) })",
-    R_BaseEnv
-  ));
   rws_options one = { 1 }, other = { 3 };
   SEXP balanced = PROTECT(rws_serialize(object, &one));
   SEXP again = PROTECT(rws_serialize(object, &other));
   SEXP compact = PROTECT(rws_serialize_compact(object));
+  SEXP out = PROTECT(rws_unserialize(RAW(balanced), (size_t) XLENGTH(balanced)));
   SEXP restored = PROTECT(rws_unserialize(RAW(compact), (size_t) XLENGTH(compact)));
 
-  /* In the flags byte, bit 0 marks compression and bit 5 payload reuse. */
+  R_xlen_t last = XLENGTH(object) - 1;
   int failed = 0;
-  if (!R_compute_identical(balanced, again, 0) || (RAW(balanced)[13] & 0x21) != 0x01) {
+  if (!R_compute_identical(balanced, again, 0) || (RAW(balanced)[13] & 0x21) != expected ||
+      !R_compute_identical(object, out, 0) || VECTOR_ELT(out, 0) == VECTOR_ELT(out, last)) {
     printf("FAILED: nonzero compression options did not select balanced compression\n");
     failed = 1;
   }
   if ((RAW(compact)[13] & 0x21) != 0x21 || !R_compute_identical(object, restored, 0) ||
-      VECTOR_ELT(restored, 0) == VECTOR_ELT(restored, 2)) {
+      VECTOR_ELT(restored, 0) == VECTOR_ELT(restored, last)) {
     printf("FAILED: compact compression did not preserve distinct vectors with equal payloads\n");
     failed = 1;
   }
 
   UNPROTECT(5);
+  return failed;
+}
+
+/* Both searches find adjacent copies. Only the full search looks
+   past a vector that matches the sample but differs elsewhere. */
+static int compression_fails(void)
+{
+  SEXP cases = PROTECT(evaluate(
+    "local({ set.seed(135); x <- cumsum(sample.int(8L, 65536L, TRUE)); "
+    "list(list(x, x[]), list(x, replace(x, 100L, -1L), x[])) })",
+    R_BaseEnv
+  ));
+  int failed = compression_case_fails(VECTOR_ELT(cases, 0), 0x21)
+    || compression_case_fails(VECTOR_ELT(cases, 1), 0x01);
+  UNPROTECT(1);
+  return failed;
+}
+
+/* Looking up the class of a list can run code before the writer gets
+   to its elements. Change an unsampled element of the previous vector. */
+static R_xlen_t class_length(SEXP x)
+{
+  return 1;
+}
+
+static SEXP class_element(SEXP x, R_xlen_t i)
+{
+  INTEGER(R_altrep_data1(x))[99] = 1;
+  return Rf_mkChar("ordinary");
+}
+
+static int class_lookup_fails(void)
+{
+  R_altrep_class_t cls = R_make_altstring_class("classes", "rws.embed", R_getEmbeddingDllInfo());
+  R_set_altrep_Length_method(cls, class_length);
+  R_set_altstring_Elt_method(cls, class_element);
+
+  SEXP object = PROTECT(evaluate(
+    "local({ x <- integer(65536L); list(x, list(replace(x, 100L, 1L))) })",
+    R_BaseEnv
+  ));
+  SEXP x = VECTOR_ELT(object, 0);
+  SEXP classes = PROTECT(R_new_altrep(cls, x, R_NilValue));
+  Rf_setAttrib(VECTOR_ELT(object, 1), R_ClassSymbol, classes);
+  INTEGER(x)[99] = 0;
+
+  rws_options balanced = { 1 };
+  SEXP bytes = PROTECT(rws_serialize(object, &balanced));
+  SEXP out = PROTECT(rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes)));
+  int failed = INTEGER(x)[99] != 1 || INTEGER(VECTOR_ELT(out, 0))[99] != 0 ||
+    INTEGER(VECTOR_ELT(VECTOR_ELT(out, 1), 0))[99] != 1;
+  if (failed)
+    printf("FAILED: class lookup changed an independent vector\n");
+
+  UNPROTECT(4);
   return failed;
 }
 
@@ -279,10 +331,12 @@ static void run(void* data)
   SEXP saved = PROTECT(new_workspace());
   evaluate(workspace, saved);
 
+  /* Check the default searches even when running diagnostics. */
+  evaluate("Sys.unsetenv('RWS_DEDUP_PAYLOADS')", R_BaseEnv);
   rws_options compressed = { 1 };
   *failed = !refused || wrong_r || round_trip_fails(saved, NULL)
-    || round_trip_fails(saved, &compressed) || compression_fails() || pairlist_root_fails()
-    || nested_write_fails();
+    || round_trip_fails(saved, &compressed) || compression_fails() || class_lookup_fails()
+    || pairlist_root_fails() || nested_write_fails();
 
   /* which R this was shows in the test's output, as it need not be the one built with */
   SEXP version = evaluate("R.version.string", R_BaseEnv);

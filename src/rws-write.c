@@ -2044,13 +2044,20 @@ static void refresh_wrappers(rws_writer* w)
    how an object without a wrapper is written. */
 static SEXP class_attribute(SEXP name, SEXP value, void* data)
 {
-  return name == R_ClassSymbol ? value : NULL;
+  if (name != R_ClassSymbol)
+    return NULL;
+
+  /* Even asking for the length of an ALTREP class can run package
+     code before we write the object's elements and attributes. */
+  if (ALTREP(value))
+    rws_writer_before_callback(data);
+  return value;
 }
 
 /* Rf_inherits() can mark the class vector shared too. */
-static bool is_data_table(SEXP x)
+static bool is_data_table(rws_writer* w, SEXP x)
 {
-  SEXP classes = rws_map_attributes(x, class_attribute, NULL);
+  SEXP classes = rws_map_attributes(x, class_attribute, w);
   if (classes == NULL || TYPEOF(classes) != STRSXP)
     return false;
 
@@ -2063,7 +2070,7 @@ static bool is_data_table(SEXP x)
 /* Match the explicit classes in order, including names in another encoding. */
 static R_xlen_t wrapper_index(rws_writer* w, SEXP x)
 {
-  SEXP classes = rws_map_attributes(x, class_attribute, NULL);
+  SEXP classes = rws_map_attributes(x, class_attribute, w);
   if (classes == NULL || TYPEOF(classes) != STRSXP)
     return -1;
 
@@ -2175,7 +2182,7 @@ static bool write_item(rws_writer* w, SEXP x, bool force_shared)
   /* Exclude the whole table, including list columns, attributes and
      custom representations. Ordinary object IDs still apply. */
   if (type == VECSXP && w->payloads.enabled && !w->in_data_table &&
-      Rf_isObject(x) && is_data_table(x)) {
+      Rf_isObject(x) && is_data_table(w, x)) {
     w->in_data_table = true;
     bool looked_up = write_item(w, x, force_shared);
     w->in_data_table = false;
