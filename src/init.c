@@ -328,6 +328,8 @@ static SEXP r_rws_diagnostics(SEXP object)
     "dict_chunked",
     "dict_index_estimate",
     "dict_reference_estimate",
+    "text_level5",
+    "text_level6",
   };
   SEXP result = PROTECT(Rf_allocVector(REALSXP, RWS_STAT_COUNT));
   SEXP labels = PROTECT(Rf_allocVector(STRSXP, RWS_STAT_COUNT));

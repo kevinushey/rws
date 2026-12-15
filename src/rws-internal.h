@@ -593,6 +593,8 @@ enum {
   RWS_STAT_dict_chunked,
   RWS_STAT_dict_index_estimate,
   RWS_STAT_dict_reference_estimate,
+  RWS_STAT_text_level5,
+  RWS_STAT_text_level6,
   RWS_STAT_COUNT
 };
 

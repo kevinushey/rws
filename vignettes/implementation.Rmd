@@ -524,13 +524,18 @@ separate lines to consecutive groups of rows, or predict a quotient
 or remainder from a column of whole numbers.
 
 Compact mode keeps a bounded history of earlier columns, which can
-increase memory use on both write and read. It can also try Zstandard
-level 6 on text and metadata.
+increase memory use on both write and read.
 
-For the level 6 trials, a block must contain at least 4 KiB of text
-or metadata. Atomic vector data can occupy at most a quarter of the
-block. Compact mode tries compressing each eligible block on its own
-and using up to 2 MiB of preceding eligible blocks as a dictionary.
+For blocks with at least 4 KiB of text or metadata and at most a
+quarter atomic vector data, balanced mode also tries Zstandard level 5.
+The second pass costs time even when level 1 wins. To avoid that cost
+on columns of short identifiers, the writer skips blocks with more than
+one new string per 24 bytes. It estimates this density from the change
+in the number of string ids since the last block.
+
+Compact mode tries level 6 without this density check. It compares
+compressing each eligible block on its own
+with using up to 2 MiB of preceding eligible blocks as a dictionary.
 An ineligible block clears the writer's history. The writer uses the
 dictionary only if it saves space after counting the four bytes for
 the prefix length. The reader keeps this history only for streams

@@ -1064,6 +1064,8 @@ static encoding encode_block(
         (w->text_zstd == RWS_FULL || w->n_strings - w->block_strings <= n / 24)) {
       encoding text = { recompressed, 0, RWS_CODEC_ZSTD, RWS_FILTER_NONE };
       int level = w->text_zstd == RWS_FULL ? 6 : 5;
+      if (w->stats != NULL)
+        w->stats->values[level == 5 ? RWS_STAT_text_level5 : RWS_STAT_text_level6]++;
       text.size = rws_zstd_text(w->encoder, source, n, recompressed, bound, level);
       if (text.size != 0)
         consider(&best, &text, n, NULL);

@@ -128,8 +128,13 @@ rws bundles [Zstandard](https://facebook.github.io/zstd/). All
 compressed modes use level 1 for numeric data. In our measurements,
 higher levels took several times longer to save and left numeric
 data no smaller. Only text and code shrank further, by 12% to 20%
-at level 6. For eligible text and metadata blocks, `"compact"`
-also tries level 6 and keeps it only when smaller.
+at level 6.
+
+For eligible text and metadata blocks, `"balanced"` compares level 1
+with level 5 and `"compact"` compares it with level 6. The writer keeps
+the smaller result. The extra pass takes time even when the block stays
+at level 1. Balanced mode skips it on blocks with more than one new
+string per 24 bytes, such as many columns of short identifiers.
 
 ## Sharing compressed files
 

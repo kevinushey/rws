@@ -231,9 +231,10 @@ test_that("compact enables each size optimization by default", {
 test_that("balanced compares text frames but skips dense runs of new labels", {
   compression_test({
     set.seed(238)
-    text <- paste(sample(c(letters, state.name), 50000, TRUE), collapse = " ")
+    text <- paste(sample(c(letters, state.name), 20000, TRUE), collapse = " ")
     ids <- sprintf("id-%07d", sample.int(100000))
     payload <- list(runif(32768), charToRaw(text))
+    trials <- function(x, level) .Call(rws:::r_rws_diagnostics, x)[[paste0("text_level", level)]]
     level1 <- lapply(list(text, ids, payload), rws_serialize)
     Sys.unsetenv("RWS_TEXT_ZSTD")
     bytes <- rws_serialize(text)
@@ -241,9 +242,15 @@ test_that("balanced compares text frames but skips dense runs of new labels", {
     expect_identical(written_bytes(text, "balanced"), bytes)
     expect_identical(rws_unserialize(bytes), text)
     expect_identical(rws_serialize(ids), level1[[2]])
+    expect_identical(trials(text, 5), 1)
+    expect_identical(trials(ids, 5), 0)
+    expect_identical(trials(list(ids, numeric(50000), text), 5), 1)
     expect_identical(rws_serialize(payload), level1[[3]])
     expect_identical(rws_serialize(text, "fast"), level1[[1]])
     Sys.setenv(RWS_TEXT_ZSTD = 1)
+    expect_gt(trials(ids, 6), 0)
+    expect_identical(trials(text, 6), 1)
+    expect_false(identical(rws_serialize(text), bytes))
     expect_identical(rws_serialize(text), rws_serialize(text, "compact"))
   })
 })
