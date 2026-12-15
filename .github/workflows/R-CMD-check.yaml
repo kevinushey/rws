@@ -334,9 +334,10 @@ jobs:
           Libs: -lmissing_old_zstd
           EOF
           export PKG_CONFIG_PATH="$prefix/pkgconfig"
-          # The override is relative to src/, where R invokes the compiler.
+          # The Makevars override is relative to src/, where R compiles.
           ln -s "$prefix/include" build-old-include
-          PKG_CONFIG_PATH="" RWS_ZSTD_CPPFLAGS="-I../build-old-include" RWS_USE_SYSTEM_ZSTD=1 \
+          echo 'RWS_ZSTD_CPPFLAGS = -I../build-old-include' > "$prefix/Makevars"
+          PKG_CONFIG_PATH="" R_MAKEVARS_USER="$prefix/Makevars" RWS_USE_SYSTEM_ZSTD=1 \
             R CMD INSTALL --preclean -l "$prefix/rlib" .
           (cd tests && R_LIBS="$prefix/rlib" RWS_TESTS=prefix Rscript --vanilla run.R)
           cmake -S . -B build-old -DRWS_USE_SYSTEM_ZSTD=ON -DCMAKE_DISABLE_FIND_PACKAGE_zstd=TRUE
@@ -406,9 +407,10 @@ jobs:
           # CPATH is searched after explicit -I flags and before system headers.
           mkdir "$prefix/fallback"
           echo '#error expected the private zstd.h' > "$prefix/fallback/zstd.h"
+          echo "RWS_ZSTD_CPPFLAGS = -I$prefix/include" > "$prefix/Makevars"
+          echo "RWS_ZSTD_LDFLAGS = -L$prefix/lib -Wl,-rpath,$prefix/lib" >> "$prefix/Makevars"
           CPATH="$prefix/fallback" PKG_CONFIG_PATH="" PKG_CONFIG_LIBDIR="$prefix/pkgconfig" RWS_USE_SYSTEM_ZSTD=1 \
-            RWS_ZSTD_CPPFLAGS="-I$prefix/include" \
-            RWS_ZSTD_LDFLAGS="-L$prefix/lib -Wl,-rpath,$prefix/lib" \
+            R_MAKEVARS_USER="$prefix/Makevars" \
             R CMD INSTALL --preclean -l "$RUNNER_TEMP/system" .
           patchelf --print-needed "$RUNNER_TEMP/system/rws/libs/rws.so" | grep -Fx librws-zstd.so
 

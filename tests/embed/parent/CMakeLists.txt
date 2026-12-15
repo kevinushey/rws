@@ -20,7 +20,7 @@ set_target_properties(
 )
 if(ZSTD_LOCAL)
   add_library(local_zstd INTERFACE)
-  target_link_libraries(local_zstd INTERFACE ${provider})
+  target_link_libraries(local_zstd INTERFACE "$<BUILD_INTERFACE:${provider}>")
   add_library(zstd::libzstd ALIAS local_zstd)
 elseif(NOT ZSTD_STATIC)
   # The parent can supply the public target through a shared library.

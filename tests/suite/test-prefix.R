@@ -85,6 +85,16 @@ test_that("compact can reuse the preceding text block and still decode independe
     expect_true(used < sum(blocks$size[match - 1:3]))
     expect_identical(rws_unserialize(encoded), mixed)
 
+    # The final buffer mixes atomic data and text. The earlier string
+    # still supplies a prefix even though the integers share the block.
+    buffered <- list(a, c(1L, 2L), substr(a, 1, 12000))
+    encoded <- rws_serialize(buffered, "compact")
+    expect_identical(utils::tail(written_blocks(encoded)$method, 1L), 3L)
+    Sys.setenv(RWS_TEXT_PREFIX = 0)
+    expect_lt(length(encoded), length(rws_serialize(buffered, "compact")))
+    expect_identical(rws_unserialize(encoded), buffered)
+    Sys.setenv(RWS_TEXT_PREFIX = 1)
+
     magic <- rawToChar(c(direct, direct))
     Encoding(magic) <- "bytes"
     bytes <- rws_serialize(magic, "compact")
