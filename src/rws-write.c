@@ -1446,40 +1446,67 @@ static uint8_t wrapper_flags(SEXP x)
   return flags;
 }
 
+/* An ordinary object can be reached again before it has an id, for
+   instance through the parent of an environment. A registration made
+   along the way must not change how that object is written. */
+typedef struct rws_pending {
+  SEXP object;
+  SEXP twin; /* non-NULL only while writing hidden backing data */
+  const struct rws_pending* previous;
+} rws_pending;
+
 static R_xlen_t wrapper_index(rws_writer* w, SEXP x);
+
+/* unclass() can leave the original, classed ALTREP vector inside a
+   wrapper. Dispatching its method here could re-enter the very method
+   that returned this wrapper, or replace the data with another type. */
+static void write_wrapper_data(rws_writer* w, SEXP data)
+{
+  if (!ALTREP(data) || w->wrappers == NULL || !Rf_isObject(data) || wrapper_index(w, data) < 0) {
+    write_item(w, data, false);
+    return;
+  }
+
+  /* A registration mid-write can match an object already written in
+     full. Keep that id, or the id of an earlier attribute-free twin. */
+  uint32_t id;
+  if (rws_table_get(&w->table, data, &id) || rws_table_get(&w->data_written, data, &id)) {
+    rws_put_u8(w, RWS_REF);
+    rws_put_varint(w, id);
+    return;
+  }
+
+  /* A view reached before the id is known must use the same object
+     for the postorder marker to recognize it. */
+  for (const rws_pending* p = w->pending; p != NULL; p = p->previous) {
+    if (p->object == data) {
+      write_item(w, p->twin != NULL ? p->twin : data, true);
+      return;
+    }
+  }
+
+  /* Keep deferred conversions and other ALTREP state without the
+     hidden attributes. A direct reference to data still dispatches. */
+  R_altrep_class_t class = R_SUBTYPE_INIT(ALTREP_CLASS(data));
+  SEXP twin = PROTECT(R_new_altrep(class, R_altrep_data1(data), R_altrep_data2(data)));
+  rws_writer_keep(w, twin);
+  rws_pending pending = { data, twin, w->pending };
+  w->pending = &pending;
+  write_item(w, twin, true);
+  w->pending = pending.previous;
+  if (!rws_table_get(&w->table, twin, &id))
+    Rf_error("rws: internal error: a vector was written without an id");
+  bool inserted;
+  *rws_table_insert(&w->data_written, data, &inserted) = id;
+  UNPROTECT(1);
+}
 
 static void write_wrapper(rws_writer* w, SEXP x, uint8_t tag)
 {
   rws_put_u8(w, tag);
   rws_put_u8(w, wrapper_flags(x));
 
-  /* unclass() can leave the original, classed ALTREP vector inside a
-     wrapper. Dispatching its method here could re-enter the very method
-     that returned this wrapper, or replace the data with another type.
-     Keep the ALTREP state, including deferred conversions, without the
-     hidden attributes. Keep the twin alive like any object given an id. */
-  SEXP data = R_altrep_data1(x);
-  if (ALTREP(data) && w->wrappers != NULL && Rf_isObject(data) && wrapper_index(w, data) >= 0) {
-    uint32_t id;
-    /* A method registered mid-write can match an object already
-       written in full. In that case keep its original id. */
-    if (rws_table_get(&w->table, data, &id) || rws_table_get(&w->data_written, data, &id)) {
-      rws_put_u8(w, RWS_REF);
-      rws_put_varint(w, id);
-    } else {
-      R_altrep_class_t class = R_SUBTYPE_INIT(ALTREP_CLASS(data));
-      SEXP twin = PROTECT(R_new_altrep(class, R_altrep_data1(data), R_altrep_data2(data)));
-      rws_writer_keep(w, twin);
-      write_item(w, twin, true);
-      if (!rws_table_get(&w->table, twin, &id))
-        Rf_error("rws: internal error: a vector was written without an id");
-      bool inserted;
-      *rws_table_insert(&w->data_written, data, &inserted) = id;
-      UNPROTECT(1);
-    }
-  } else {
-    write_item(w, data, false);
-  }
+  write_wrapper_data(w, R_altrep_data1(x));
   if (write_postorder_marker(w, x, tag & RWS_FLAG_SHARED))
     return;
 
@@ -2157,14 +2184,6 @@ static R_xlen_t wrapper_index(rws_writer* w, SEXP x)
   return -1;
 }
 
-/* An ordinary object can be reached again before it has an id, for
-   instance through the parent of an environment. A registration made
-   along the way must not change how that object is written. */
-typedef struct rws_pending {
-  SEXP object;
-  const struct rws_pending* previous;
-} rws_pending;
-
 /* A custom object has an id only after its representation is complete.
    Reserve its address in the meantime to catch a cycle. Keep these ids
    out of 'table': a vector rebuilt by a method cannot be counted on to
@@ -2182,7 +2201,7 @@ static RWS_NOINLINE bool write_custom(rws_writer* w, SEXP x)
     return true;
 
   for (const rws_pending* p = w->pending; p != NULL; p = p->previous) {
-    if (p->object == x)
+    if (p->object == x && p->twin == NULL)
       return false;
   }
 
@@ -2341,7 +2360,7 @@ static bool write_item(rws_writer* w, SEXP x, bool force_shared)
     return looked_up;
   }
 
-  rws_pending pending = { x, w->pending };
+  rws_pending pending = { x, NULL, w->pending };
   if (w->wrappers != NULL && Rf_isObject(x)
       && (kind == RWS_ENV || kind == RWS_CLOSURE || kind == RWS_WRAP || kind == RWS_NATIVE))
     w->pending = &pending;

@@ -536,3 +536,41 @@ test_that("unclass does not dispatch a wrapper on the hidden ALTREP data", {
     expect_identical(out[[3]], unclass(x))
   }
 })
+
+test_that("a late registration keeps the id of a pending ordinary object", {
+  e <- new.env(hash = FALSE, parent = emptyenv())
+  x <- as.character(1:1000)
+  attr(x, "owner") <- e
+  class(x) <- "tagged"
+  e$trigger <- structure(1, class = "late")
+  e$view <- unclass(x)
+  skip_if_not(is_altrep(x) && is_altrep(e$view) && same_object(altrep_data1(e$view), x))
+
+  register <- function(value) {
+    rws_register_wrapper("tagged", unclass, identity)
+    NULL
+  }
+  rws_register_wrapper("late", register, identity)
+  on.exit({
+    rws_unregister_wrapper("late")
+    rws_unregister_wrapper("tagged")
+  })
+  out <- roundtrip(x)
+  expect_true(same_object(altrep_data1(attr(out, "owner")$view), out))
+})
+
+test_that("a wrapper reached while writing the hidden state shares that state", {
+  e <- new.env(parent = emptyenv())
+  x <- fresh_state(structure(seq_len(1000L) + 0L, owner = e))
+  class(x) <- "tagged"
+  e$view <- unclass(x)
+  a <- unclass(x)
+  skip_if_not(is_altrep(x) && is_altrep(a) && is_altrep(e$view))
+  skip_if_not(same_object(altrep_data1(a), x) && same_object(altrep_data1(e$view), x))
+
+  rws_register_wrapper("tagged", unclass, identity)
+  on.exit(rws_unregister_wrapper("tagged"))
+  data <- altrep_data1(roundtrip(a))
+  view <- attr(altrep_data1(data), "owner")$view
+  expect_true(same_object(altrep_data1(view), data))
+})
