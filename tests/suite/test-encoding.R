@@ -148,3 +148,41 @@ test_that("R is not asked for the encoding of a session that it takes to be in U
   expect_identical(large_allocations(rws_serialize(x)), numeric())
   expect_identical(large_allocations(rws_unserialize(bytes)), numeric())
 })
+
+test_that("an unrepresentable path never opens its escaped spelling", {
+  skip_if(.Platform$OS.type == "windows")
+  skip_if_not(isTRUE(l10n_info()[["UTF-8"]]))
+  initial <- Sys.getlocale("LC_CTYPE")
+  dir <- tempfile()
+  dir.create(dir)
+  on.exit({
+    Sys.setlocale("LC_CTYPE", initial)
+    unlink(dir, recursive = TRUE)
+  })
+
+  path <- file.path(dir, "\u00e9.rws")
+  escaped <- file.path(dir, "<U+00E9>.rws")
+  rws_write("first", path)
+  rws_write("second", escaped)
+  expect_identical(rws_read(iconv(path, "UTF-8", "latin1")), "first")
+
+  # R interprets the Latin-1 mark as Windows-1252.
+  euro <- file.path(dir, "\u20ac.rws")
+  latin1 <- iconv(euro, "UTF-8", "CP1252")
+  Encoding(latin1) <- "latin1"
+  if (identical(enc2utf8(latin1), euro)) {
+    rws_write("euro", euro)
+    expect_identical(rws_read(latin1), "euro")
+  }
+
+  skip_if_not(nzchar(Sys.setlocale("LC_CTYPE", "C")))
+  skip_if_not(is.na(iconv(path, "UTF-8", "")))
+  expect_error(rws_read(path), "native encoding")
+  expect_error(rws_write("new", path), "native encoding")
+  expect_error(rws_load(path, new.env()), "native encoding")
+  expect_error(rws_save(path, new.env()), "native encoding")
+
+  Sys.setlocale("LC_CTYPE", initial)
+  expect_identical(rws_read(path), "first")
+  expect_identical(rws_read(escaped), "second")
+})

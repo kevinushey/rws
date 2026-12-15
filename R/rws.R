@@ -197,6 +197,19 @@ rws_path <- function(file) {
   if (!is.character(file) || length(file) != 1L || is.na(file))
     stop("'file' must be a single string")
 
+  # path.expand() can substitute an escape for a character that the
+  # locale cannot represent. A file with that spelling may already exist.
+  encoding <- Encoding(file)
+  if (encoding %in% c("UTF-8", "latin1")) {
+    # R reads strings marked latin1 as Windows-1252.
+    if (encoding == "latin1")
+      encoding <- "CP1252"
+    native <- iconv(file, from = encoding, mark = FALSE)
+    if (is.na(native) || !identical(charToRaw(iconv(native, to = encoding)), charToRaw(file)))
+      stop("'file' cannot be represented in the native encoding")
+    file <- native
+  }
+
   path.expand(file)
 }
 
