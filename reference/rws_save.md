@@ -6,9 +6,9 @@
 ## Usage
 
 ``` r
-rws_save(file, envir = globalenv(), compress = TRUE)
+rws_save(file = "workspace.rws", envir = globalenv(), compress = TRUE)
 
-rws_load(file, envir = globalenv())
+rws_load(file = "workspace.rws", envir = globalenv())
 ```
 
 ## Arguments
