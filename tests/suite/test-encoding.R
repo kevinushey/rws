@@ -166,7 +166,8 @@ test_that("an unrepresentable path never opens its escaped spelling", {
   escaped <- "<U+00E9>.rws"
   rws_write("first", path)
   rws_write("second", escaped)
-  expect_identical(rws_read(iconv(path, "UTF-8", "latin1")), "first")
+  accented <- iconv(path, "UTF-8", "latin1")
+  expect_identical(rws_read(accented), "first")
 
   # R interprets the Latin-1 mark as Windows-1252.
   euro <- "\u20ac.rws"
@@ -182,6 +183,7 @@ test_that("an unrepresentable path never opens its escaped spelling", {
   skip_if(!is.na(native) && identical(iconv(native, to = "UTF-8"), path))
   expect_error(rws_read(path), "native encoding")
   expect_error(rws_write("new", path), "native encoding")
+  expect_error(rws_write("new", accented), "native encoding")
   expect_error(rws_load(path, new.env()), "native encoding")
   expect_error(rws_save(path, new.env()), "native encoding")
 
@@ -197,7 +199,7 @@ test_that("a converter that silently substitutes a character cannot redirect a w
   on.exit(unlink(other))
   rws_write("first", other)
   convert <- function(x, from = "", ...) {
-    if (from == "UTF-8")
+    if (from %in% c("UTF-8", "CP1252"))
       return(other)
     iconv(x, from, ...)
   }
@@ -209,6 +211,9 @@ test_that("a converter that silently substitutes a character cannot redirect a w
   environment(write) <- env
   env$iconv <- convert
   env$rws_path <- path
-  expect_error(write("second", "\u00e9.rws"), "native encoding")
-  expect_identical(rws_read(other), "first")
+  filename <- "\u00e9.rws"
+  for (file in list(filename, iconv(filename, "UTF-8", "latin1"))) {
+    expect_error(write("second", file), "native encoding")
+    expect_identical(rws_read(other), "first")
+  }
 })
