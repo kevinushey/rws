@@ -67,9 +67,9 @@
     
     
 <p>Run these commands from the root of the <a href="https://github.com/kevinushey/rws" class="external-link">rws repository</a>.</p>
-<p>All three builds use the bundled copy of Zstandard by default. You
-can link against an installed <code>libzstd</code> instead. The choice
-is made at build time and files can be read with either build.</p>
+<p>All three builds compile the bundled Zstandard sources in
+<code>src/zstd</code>. Keep that directory with the package so the
+reader and writer use the same compression APIs on every platform.</p>
 <div class="section level2">
 <h2 id="r-package">R package<a class="anchor" aria-label="anchor" href="#r-package"></a>
 </h2>
@@ -81,39 +81,19 @@ suite.</p>
 expression that matches the test file names. For example, to run the
 sharing tests, use
 <code>(cd tests &amp;&amp; RWS_TESTS=sharing Rscript run.R)</code>.</p>
-<p>To use an installed Zstandard library, set
-<code>RWS_USE_SYSTEM_ZSTD=1</code>. Use <code>--preclean</code> when
-switching between builds so R recompiles the compression code.</p>
-<div class="sourceCode" id="cb2"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb2-1"><a href="#cb2-1" tabindex="-1"></a><span class="va">RWS_USE_SYSTEM_ZSTD</span><span class="op">=</span>1 <span class="ex">R</span> CMD INSTALL <span class="at">--preclean</span> .</span></code></pre></div>
-<p>The build uses <code>pkg-config</code> when it can find
-<code>libzstd</code> and otherwise links with <code>-lzstd</code>. If
-you need to set the search paths yourself, use
-<code>RWS_ZSTD_CPPFLAGS</code> and <code>RWS_ZSTD_LDFLAGS</code>. For a
-shared library, the loader must also find it when R loads the package.
-This Linux example sets both the link-time and runtime search paths.</p>
-<div class="sourceCode" id="cb3"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb3-1"><a href="#cb3-1" tabindex="-1"></a><span class="va">RWS_USE_SYSTEM_ZSTD</span><span class="op">=</span>1 <span class="dt">\</span></span>
-<span id="cb3-2"><a href="#cb3-2" tabindex="-1"></a>  <span class="va">RWS_ZSTD_CPPFLAGS</span><span class="op">=</span><span class="st">"-I/opt/zstd/include"</span> <span class="dt">\</span></span>
-<span id="cb3-3"><a href="#cb3-3" tabindex="-1"></a>  <span class="va">RWS_ZSTD_LDFLAGS</span><span class="op">=</span><span class="st">"-L/opt/zstd/lib -Wl,-rpath,/opt/zstd/lib"</span> <span class="dt">\</span></span>
-<span id="cb3-4"><a href="#cb3-4" tabindex="-1"></a>  <span class="ex">R</span> CMD INSTALL <span class="at">--preclean</span> .</span></code></pre></div>
 </div>
 <div class="section level2">
 <h2 id="c-library">C library<a class="anchor" aria-label="anchor" href="#c-library"></a>
 </h2>
 <p>Build the standalone library with CMake and run its embedding
 tests.</p>
-<div class="sourceCode" id="cb4"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb4-1"><a href="#cb4-1" tabindex="-1"></a><span class="fu">cmake</span> <span class="at">-S</span> . <span class="at">-B</span> build</span>
-<span id="cb4-2"><a href="#cb4-2" tabindex="-1"></a><span class="fu">cmake</span> <span class="at">--build</span> build</span>
-<span id="cb4-3"><a href="#cb4-3" tabindex="-1"></a><span class="ex">ctest</span> <span class="at">--test-dir</span> build <span class="at">--output-on-failure</span></span></code></pre></div>
+<div class="sourceCode" id="cb2"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb2-1"><a href="#cb2-1" tabindex="-1"></a><span class="fu">cmake</span> <span class="at">-S</span> . <span class="at">-B</span> build</span>
+<span id="cb2-2"><a href="#cb2-2" tabindex="-1"></a><span class="fu">cmake</span> <span class="at">--build</span> build</span>
+<span id="cb2-3"><a href="#cb2-3" tabindex="-1"></a><span class="ex">ctest</span> <span class="at">--test-dir</span> build <span class="at">--output-on-failure</span></span></code></pre></div>
 <p>To test the same build with additional R installations, add their
 home directories to the first <code>cmake</code> command. For example,
 use
 <code>"-DRWS_TEST_R_HOMES=/opt/R/3.6.3/lib/R;/opt/R/4.4.3/lib/R"</code>.</p>
-<p>Add <code>-DRWS_USE_SYSTEM_ZSTD=ON</code> to the first
-<code>cmake</code> command to use an external library. CMake looks for
-the <code>zstd</code> package, then tries <code>pkg-config</code> for
-<code>libzstd</code>. A parent project can also supply a
-<code>zstd::libzstd</code> target before calling
-<code>add_subdirectory(rws)</code>.</p>
 </div>
 <div class="section level2">
 <h2 id="read-files-across-r-versions">Read files across R versions<a class="anchor" aria-label="anchor" href="#read-files-across-r-versions"></a>
@@ -122,7 +102,7 @@ the <code>zstd</code> package, then tries <code>pkg-config</code> for
 another, pass the home directories to the cross-version script. It
 installs the working tree for each R in a temporary library, writes a
 set of objects under each, and reads every file under every R.</p>
-<div class="sourceCode" id="cb5"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb5-1"><a href="#cb5-1" tabindex="-1"></a><span class="ex">Rscript</span> tools/cross-version.R /opt/R/3.6.3/lib/R /opt/R/4.4.3/lib/R</span></code></pre></div>
+<div class="sourceCode" id="cb3"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb3-1"><a href="#cb3-1" tabindex="-1"></a><span class="ex">Rscript</span> tools/cross-version.R /opt/R/3.6.3/lib/R /opt/R/4.4.3/lib/R</span></code></pre></div>
 </div>
 <div class="section level2">
 <h2 id="rust-crate">Rust crate<a class="anchor" aria-label="anchor" href="#rust-crate"></a>
@@ -131,10 +111,7 @@ set of objects under each, and reads every file under every R.</p>
 <code>R_HOME</code> and the library paths that R needs. Without
 <code>R_HOME</code>, the test only checks that the crate links without
 R.</p>
-<div class="sourceCode" id="cb6"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb6-1"><a href="#cb6-1" tabindex="-1"></a><span class="ex">R</span> CMD cargo test</span></code></pre></div>
-<p>Use <code>R CMD cargo test --features system-zstd</code> to test the
-crate with the <code>libzstd</code> found by
-<code>pkg-config</code>.</p>
+<div class="sourceCode" id="cb4"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb4-1"><a href="#cb4-1" tabindex="-1"></a><span class="ex">R</span> CMD cargo test</span></code></pre></div>
 </div>
 <div class="section level2">
 <h2 id="documentation">Documentation<a class="anchor" aria-label="anchor" href="#documentation"></a>

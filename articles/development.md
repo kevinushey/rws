@@ -3,9 +3,9 @@
 Run these commands from the root of the [rws
 repository](https://github.com/kevinushey/rws).
 
-All three builds use the bundled copy of Zstandard by default. You can
-link against an installed `libzstd` instead. The choice is made at build
-time and files can be read with either build.
+All three builds compile the bundled Zstandard sources in `src/zstd`.
+Keep that directory with the package so the reader and writer use the
+same compression APIs on every platform.
 
 ## R package
 
@@ -20,27 +20,6 @@ To run a subset of the tests, set `RWS_TESTS` to a regular expression
 that matches the test file names. For example, to run the sharing tests,
 use `(cd tests && RWS_TESTS=sharing Rscript run.R)`.
 
-To use an installed Zstandard library, set `RWS_USE_SYSTEM_ZSTD=1`. Use
-`--preclean` when switching between builds so R recompiles the
-compression code.
-
-``` sh
-RWS_USE_SYSTEM_ZSTD=1 R CMD INSTALL --preclean .
-```
-
-The build uses `pkg-config` when it can find `libzstd` and otherwise
-links with `-lzstd`. If you need to set the search paths yourself, use
-`RWS_ZSTD_CPPFLAGS` and `RWS_ZSTD_LDFLAGS`. For a shared library, the
-loader must also find it when R loads the package. This Linux example
-sets both the link-time and runtime search paths.
-
-``` sh
-RWS_USE_SYSTEM_ZSTD=1 \
-  RWS_ZSTD_CPPFLAGS="-I/opt/zstd/include" \
-  RWS_ZSTD_LDFLAGS="-L/opt/zstd/lib -Wl,-rpath,/opt/zstd/lib" \
-  R CMD INSTALL --preclean .
-```
-
 ## C library
 
 Build the standalone library with CMake and run its embedding tests.
@@ -54,11 +33,6 @@ ctest --test-dir build --output-on-failure
 To test the same build with additional R installations, add their home
 directories to the first `cmake` command. For example, use
 `"-DRWS_TEST_R_HOMES=/opt/R/3.6.3/lib/R;/opt/R/4.4.3/lib/R"`.
-
-Add `-DRWS_USE_SYSTEM_ZSTD=ON` to the first `cmake` command to use an
-external library. CMake looks for the `zstd` package, then tries
-`pkg-config` for `libzstd`. A parent project can also supply a
-`zstd::libzstd` target before calling `add_subdirectory(rws)`.
 
 ## Read files across R versions
 
@@ -80,9 +54,6 @@ the crate links without R.
 ``` sh
 R CMD cargo test
 ```
-
-Use `R CMD cargo test --features system-zstd` to test the crate with the
-`libzstd` found by `pkg-config`.
 
 ## Documentation
 
