@@ -50,13 +50,6 @@ test_that("compact can reuse the preceding text block and still decode independe
       bad <- bytes
       bad[at + 4L] <- as.raw(0L)
       expect_error(rws_unserialize(bad), "invalid compressed block")
-      # A filtered vector and its short metadata break the run.
-      # The final repeat can only use the two preceding full blocks.
-      bad <- bytes
-      last <- blocks$payload[utils::tail(matches, 1L)]
-      expect_identical(readBin(bytes[last + 0:3], integer(), 1L), 524288L)
-      bad[last + 0:3] <- writeBin(786432L, raw())
-      expect_error(rws_unserialize(bad), "invalid text prefix")
 
       # A dependent first block has no source for the prefix.
       bad <- bytes
@@ -67,6 +60,7 @@ test_that("compact can reuse the preceding text block and still decode independe
       bytes[12] <- as.raw(bitwAnd(as.integer(bytes[12]), 253L))
       expect_error(rws_unserialize(bytes), "invalid text prefix")
     }
+
     # A matching tail is eligible starting at 4 KiB.
     Sys.unsetenv("RWS_TEXT_PREFIX")
     for (n in 4095:4096) {
@@ -75,6 +69,36 @@ test_that("compact can reuse the preceding text block and still decode independe
       blocks <- written_blocks(bytes)
       expect_identical(blocks$method[blocks$size == n] == 3L, n == 4096L)
       expect_true(identical(rws_unserialize(bytes), text))
+      if (n == 4096L) {
+        # Ask for 4097 bytes from a frame that produces only 4096.
+        tail_block <- which(blocks$size == n)
+        start <- length(file_header(bytes)) + 1L + sum(blocks$written[seq_len(tail_block - 1L)])
+        expect_identical(varint_at(bytes, start)[1], 4096)
+        bytes[start] <- as.raw(0x81)
+        expect_error(rws_unserialize(bytes), "invalid compressed block")
+      }
+    }
+
+    # Each barrier alone must reset the history. Pad the metadata on
+    # both sides of the packed vector so only its filter breaks the run.
+    short <- list(a, paste0(b, b))
+    packed <- list(a, substr(b, 1, 12000), rep(1:4, 16384), substr(b, 1, 14000), paste0(b, b))
+    for (object in list(short, packed)) {
+      bytes <- rws_serialize(object, "compact")
+      expect_true(identical(rws_unserialize(bytes), object))
+      blocks <- written_blocks(bytes)
+      if (length(object) == 2L) {
+        expect_true(all(blocks$filter == "none"))
+        expect_lt(blocks$size[3], 4096)
+      } else {
+        expect_identical(blocks$filter[4], "pack")
+        expect_true(all(blocks$size[3:5] >= 4096))
+      }
+      last <- utils::tail(which(blocks$method == 3L), 1L)
+      at <- blocks$payload[last]
+      expect_lt(readBin(bytes[at + 0:3], integer(), 1L), 524288L)
+      bytes[at + 0:3] <- writeBin(524288L, raw())
+      expect_error(rws_unserialize(bytes), "invalid text prefix")
     }
 
     # A direct raw vector can look like unfiltered text to the reader.
