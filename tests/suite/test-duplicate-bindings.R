@@ -106,9 +106,13 @@ test_that("translating two names to one symbol cannot overwrite a binding", {
   })
 
   for (hash in c(FALSE, TRUE)) {
-    src <- new.env(hash = hash, parent = baseenv())
+    # A single occupied chain makes the reader stage the first
+    # binding in a scratch table before restoring the second.
+    src <- new.env(hash = hash, size = 2L, parent = baseenv())
     src[["\u00e9"]] <- 1L
     src[["<U+00E9>"]] <- 2L
+    if (hash)
+      expect_identical(env.profile(src)$nchains, 1L)
     rws_save(file, src)
     bytes <- rws_serialize(src)
     expect_length(ls(rws_unserialize(bytes)), 2L)
