@@ -1882,8 +1882,8 @@ void rws_writer_start_blocks(rws_writer* w)
   w->try_patches = try_method(w, "RWS_PATCHES");
   w->try_grid = RWS_EXACT_DIVISION && search_method(w, "RWS_GRID", RWS_FULL) == RWS_FULL;
   w->try_records = search_method(w, "RWS_RECORDS", RWS_SAMPLE);
-  w->text_zstd = try_method(w, "RWS_TEXT_ZSTD");
   w->try_prefix = try_method(w, "RWS_TEXT_PREFIX");
+  w->text_zstd = try_method(w, "RWS_TEXT_ZSTD");
   w->payloads.enabled = try_method(w, "RWS_DEDUP_PAYLOADS");
   /* see write_block() for what goes where */
   w->work = malloc(RWS_BLOCK_SIZE + 3 * BLOCK_HEADER_MAX + 2 * rws_zstd_bound(RWS_BLOCK_SIZE));
