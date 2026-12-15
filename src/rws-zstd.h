@@ -2,8 +2,9 @@
 #define RWS_ZSTD_H
 
 /*
- * The only way into the Zstandard library; see rws-zstd.c. Sizes
- * are at most RWS_BLOCK_SIZE.
+ * The only way into the Zstandard library. See rws-zstd.c.
+ * A block decodes to at most RWS_BLOCK_SIZE bytes. Its prefix
+ * can contain up to RWS_PREFIX_SIZE bytes.
  */
 
 #include <stdbool.h>
