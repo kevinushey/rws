@@ -154,6 +154,29 @@ static void write_symbol(rws_writer* w, SEXP x)
   }
 }
 
+/* Reading even the length of an ALTREP vector can run package code.
+   This applies to metadata inspected before writing the vector itself. */
+static void before_altrep_access(rws_writer* w, SEXP x)
+{
+  if (ALTREP(x))
+    rws_writer_before_callback(w);
+}
+
+/* Unlike Rf_getAttrib(), looking up an attribute this way does not
+   mark its value as shared and change how it is written. */
+static SEXP find_attribute(SEXP name, SEXP value, void* data)
+{
+  return name == data ? value : NULL;
+}
+
+static SEXP inspect_attribute(rws_writer* w, SEXP x, SEXP name)
+{
+  SEXP value = rws_map_attributes(x, find_attribute, name);
+  if (value != NULL)
+    before_altrep_access(w, value);
+  return value;
+}
+
 typedef struct attribute_writer {
   rws_writer* w;
   bool class_sets_object;
@@ -164,8 +187,10 @@ typedef struct attribute_writer {
 static SEXP write_attribute(SEXP name, SEXP value, void* data)
 {
   attribute_writer* state = data;
-  if (name == R_ClassSymbol)
+  if (name == R_ClassSymbol) {
+    before_altrep_access(state->w, value);
     state->class_sets_object = rws_class_sets_object(value);
+  }
 
   write_symbol(state->w, name);
   write_item(state->w, value, false);
@@ -962,7 +987,7 @@ static SEXP bound_value(SEXP sym, SEXP env)
  * an active binding of either name; a namespace has none, so one is left
  * alone here and the answer is no.
  */
-static bool is_namespace(SEXP env)
+static bool is_namespace(rws_writer* w, SEXP env)
 {
   if (env == R_BaseNamespace)
     return true;
@@ -972,7 +997,19 @@ static bool is_namespace(SEXP env)
     return false;
 
   SEXP spec = bound_value(R_SpecSymbol, info);
-  return spec != NULL && TYPEOF(spec) == STRSXP && LENGTH(spec) > 0;
+  if (spec == NULL || TYPEOF(spec) != STRSXP)
+    return false;
+
+  before_altrep_access(w, spec);
+  return LENGTH(spec) > 0;
+}
+
+/* R_IsPackageEnv() can inspect the elements of the name attribute. */
+static bool is_package_env(rws_writer* w, SEXP env)
+{
+  if (w->payloads.enabled && rws_has_attributes(env))
+    inspect_attribute(w, env, Rf_install("name"));
+  return R_IsPackageEnv(env);
 }
 
 static bool is_active(SEXP sym, SEXP env)
@@ -1339,6 +1376,7 @@ static void write_namespace(rws_writer* w, SEXP x)
   register_object(w, x);
 
   SEXP spec = PROTECT(R_NamespaceEnvSpec(x));
+  before_altrep_access(w, spec);
   R_xlen_t n = XLENGTH(spec);
   rws_put_varint(w, (uint64_t) n);
   for (R_xlen_t i = 0; i < n; i++)
@@ -1362,7 +1400,7 @@ static void write_package_env(rws_writer* w, SEXP x)
  * the wrapped vector's data. R's own serialization writes the two as
  * unrelated vectors.
  */
-static bool is_wrapper(SEXP x, SEXPTYPE type)
+static bool is_wrapper(rws_writer* w, SEXP x, SEXPTYPE type)
 {
   if (rws_altrep_class_package(x) != Rf_install("base"))
     return false;
@@ -1371,6 +1409,7 @@ static bool is_wrapper(SEXP x, SEXPTYPE type)
     return false;
 
   SEXP wrapped = R_altrep_data1(x);
+  before_altrep_access(w, wrapped);
   return TYPEOF(wrapped) == type && XLENGTH(wrapped) == XLENGTH(x);
 }
 
@@ -1477,12 +1516,12 @@ static SEXP native_persistent_name(SEXP object, SEXP handle)
  * R_IsNamespaceEnv(). Neither is for R's serialization to meet where it is
  * the environment being saved.
  */
-static bool is_named_by_r(SEXP env)
+static bool is_named_by_r(rws_writer* w, SEXP env)
 {
   return env == R_GlobalEnv
     || env == R_BaseEnv
-    || is_namespace(env)
-    || R_IsPackageEnv(env)
+    || is_namespace(w, env)
+    || is_package_env(w, env)
     || namespace_check_evaluates(env);
 }
 
@@ -1551,6 +1590,7 @@ static bool search_for_root(rws_writer* w, SEXP x)
     }
     case VECSXP:
     case EXPRSXP:
+      before_altrep_access(w, x);
       for (R_xlen_t i = 0; i < XLENGTH(x); i++) {
         if (refers_to_root(w, VECTOR_ELT(x, i)))
           return true;
@@ -1605,7 +1645,7 @@ static bool refers_to_root(rws_writer* w, SEXP x)
  */
 static void write_code(rws_writer* w, SEXP code)
 {
-  bool compiled = TYPEOF(code) == BCODESXP && w->root_env != NULL && is_named_by_r(w->root_env);
+  bool compiled = TYPEOF(code) == BCODESXP && w->root_env != NULL && is_named_by_r(w, w->root_env);
   if (compiled && refers_to_root(w, code)) {
     write_item(w, R_BytecodeExpr(code), rws_maybe_shared(code));
     return;
@@ -1893,7 +1933,7 @@ void rws_native_encoding(char* name, size_t size)
 
 static uint8_t vector_kind(SEXPTYPE type);
 
-static uint8_t classify(SEXP x, SEXPTYPE type)
+static uint8_t classify(rws_writer* w, SEXP x, SEXPTYPE type)
 {
   switch (type) {
   case LISTSXP:
@@ -1903,9 +1943,9 @@ static uint8_t classify(SEXP x, SEXPTYPE type)
   case CLOSXP:
     return RWS_CLOSURE;
   case ENVSXP:
-    if (is_namespace(x))
+    if (is_namespace(w, x))
       return RWS_NAMESPACE;
-    if (R_IsPackageEnv(x))
+    if (is_package_env(w, x))
       return RWS_PACKAGE_ENV;
     return RWS_ENV;
   case EXTPTRSXP:
@@ -1934,7 +1974,7 @@ static uint8_t classify(SEXP x, SEXPTYPE type)
   }
 
   if (ALTREP(x))
-    return is_wrapper(x, type) ? RWS_WRAP : RWS_NATIVE;
+    return is_wrapper(w, x, type) ? RWS_WRAP : RWS_NATIVE;
 
   return vector_kind(type);
 }
@@ -2040,24 +2080,10 @@ static void refresh_wrappers(rws_writer* w)
   UNPROTECT(2);
 }
 
-/* Rf_getAttrib() marks the class vector as shared, which would change
-   how an object without a wrapper is written. */
-static SEXP class_attribute(SEXP name, SEXP value, void* data)
-{
-  if (name != R_ClassSymbol)
-    return NULL;
-
-  /* Even asking for the length of an ALTREP class can run package
-     code before we write the object's elements and attributes. */
-  if (ALTREP(value))
-    rws_writer_before_callback(data);
-  return value;
-}
-
 /* Rf_inherits() can mark the class vector shared too. */
 static bool is_data_table(rws_writer* w, SEXP x)
 {
-  SEXP classes = rws_map_attributes(x, class_attribute, w);
+  SEXP classes = inspect_attribute(w, x, R_ClassSymbol);
   if (classes == NULL || TYPEOF(classes) != STRSXP)
     return false;
 
@@ -2070,7 +2096,7 @@ static bool is_data_table(rws_writer* w, SEXP x)
 /* Match the explicit classes in order, including names in another encoding. */
 static R_xlen_t wrapper_index(rws_writer* w, SEXP x)
 {
-  SEXP classes = rws_map_attributes(x, class_attribute, w);
+  SEXP classes = inspect_attribute(w, x, R_ClassSymbol);
   if (classes == NULL || TYPEOF(classes) != STRSXP)
     return -1;
 
@@ -2189,7 +2215,7 @@ static bool write_item(rws_writer* w, SEXP x, bool force_shared)
     return looked_up;
   }
 
-  uint8_t kind = classify(x, type);
+  uint8_t kind = classify(w, x, type);
   if (w->wrappers != NULL && Rf_isObject(x) && kind != RWS_NAMESPACE && kind != RWS_PACKAGE_ENV) {
     if (write_custom(w, x))
       return true;

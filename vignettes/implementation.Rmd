@@ -549,10 +549,10 @@ candidate until it finds a match.
 
 Both modes skip the search inside a `data.table`, where columns can
 change by reference. A column extracted from a table can look like
-an ordinary vector. Before inspecting an ALTREP class vector,
-calling a registered wrapper or invoking R's serializer, the balanced
-writer drops its borrowed candidates and both modes copy any blocks
-still waiting on the original data.
+an ordinary vector. Before inspecting ALTREP metadata such as a
+class or namespace spec, calling a registered wrapper or invoking R's
+serializer, the balanced writer drops its borrowed candidates and
+both modes copy any blocks still waiting on the original data.
 
 On a match, the writer records which of the 16 slots holds the data.
 The reader copies those bytes into a new vector and reads its own

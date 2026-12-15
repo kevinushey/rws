@@ -186,25 +186,25 @@ static int compression_fails(void)
   return failed;
 }
 
-/* Looking up the class of a list can run code before the writer gets
-   to its elements. Change an unsampled element of the previous vector. */
-static R_xlen_t class_length(SEXP x)
+/* A character vector whose element or length method changes an
+   unsampled integer in an earlier vector, held in data1 or data2. */
+static R_xlen_t metadata_length(SEXP x)
 {
+  if (R_altrep_data2(x) != R_NilValue)
+    INTEGER(R_altrep_data2(x))[99] = 1;
   return 1;
 }
 
-static SEXP class_element(SEXP x, R_xlen_t i)
+static SEXP metadata_element(SEXP x, R_xlen_t i)
 {
-  INTEGER(R_altrep_data1(x))[99] = 1;
-  return Rf_mkChar("ordinary");
+  if (R_altrep_data1(x) != R_NilValue)
+    INTEGER(R_altrep_data1(x))[99] = 1;
+  return Rf_mkChar("stats");
 }
 
-static int class_lookup_fails(void)
+/* Looking up the class of a list runs before writing its elements. */
+static int class_lookup_fails(R_altrep_class_t cls)
 {
-  R_altrep_class_t cls = R_make_altstring_class("classes", "rws.embed", R_getEmbeddingDllInfo());
-  R_set_altrep_Length_method(cls, class_length);
-  R_set_altstring_Elt_method(cls, class_element);
-
   SEXP object = PROTECT(evaluate(
     "local({ x <- integer(65536L); list(x, list(replace(x, 100L, 1L))) })",
     R_BaseEnv
@@ -223,6 +223,71 @@ static int class_lookup_fails(void)
     printf("FAILED: class lookup changed an independent vector\n");
 
   UNPROTECT(4);
+  return failed;
+}
+
+/* The class of an atomic object is first inspected while writing
+   its attributes. The first two vectors already share file bytes. */
+static int class_length_fails(R_altrep_class_t cls)
+{
+  SEXP object = PROTECT(evaluate(
+    "local({ set.seed(136); bytes <- as.raw(sample.int(256L, 2^18, TRUE) - 1L); "
+    "x <- readBin(bytes, 'integer', 65536L); "
+    "x[100L] <- 0L; list(x, x[], integer(1L)) })",
+    R_BaseEnv
+  ));
+  SEXP x = VECTOR_ELT(object, 0);
+  SEXP classes = PROTECT(R_new_altrep(cls, R_NilValue, x));
+  Rf_setAttrib(VECTOR_ELT(object, 2), R_ClassSymbol, classes);
+  INTEGER(x)[99] = 0;
+
+  rws_options balanced = { 1 };
+  SEXP bytes = PROTECT(rws_serialize(object, &balanced));
+  SEXP out = PROTECT(rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes)));
+  int failed = !(RAW(bytes)[13] & 0x20) || INTEGER(x)[99] != 1 ||
+    INTEGER(VECTOR_ELT(out, 0))[99] != 0 || INTEGER(VECTOR_ELT(out, 1))[99] != 0;
+  if (failed)
+    printf("FAILED: class length changed an earlier payload reference\n");
+
+  UNPROTECT(4);
+  return failed;
+}
+
+/* A namespace spec can change a compressed vector before a later
+   independent vector is compared with it. */
+static int namespace_length_fails(R_altrep_class_t cls)
+{
+  SEXP object = PROTECT(evaluate(
+    "local({ x <- integer(65536L); list(x, new.env(), replace(x, 100L, 1L)) })",
+    R_BaseEnv
+  ));
+  SEXP x = VECTOR_ELT(object, 0);
+  SEXP info = PROTECT(new_workspace());
+  SEXP spec = PROTECT(R_new_altrep(cls, R_NilValue, x));
+  Rf_defineVar(Rf_install("spec"), spec, info);
+  Rf_defineVar(Rf_install(".__NAMESPACE__."), info, VECTOR_ELT(object, 1));
+
+  rws_options balanced = { 1 };
+  SEXP bytes = PROTECT(rws_serialize(object, &balanced));
+  SEXP out = PROTECT(rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes)));
+  int failed = INTEGER(x)[99] != 1 || INTEGER(VECTOR_ELT(out, 0))[99] != 0 ||
+    INTEGER(VECTOR_ELT(out, 2))[99] != 1;
+  if (failed)
+    printf("FAILED: namespace length changed an independent vector\n");
+
+  UNPROTECT(5);
+  return failed;
+}
+
+static int metadata_fails(void)
+{
+  R_altrep_class_t cls = R_make_altstring_class("metadata", "rws.embed", R_getEmbeddingDllInfo());
+  R_set_altrep_Length_method(cls, metadata_length);
+  R_set_altstring_Elt_method(cls, metadata_element);
+
+  int failed = class_lookup_fails(cls);
+  failed |= class_length_fails(cls);
+  failed |= namespace_length_fails(cls);
   return failed;
 }
 
@@ -335,7 +400,7 @@ static void run(void* data)
   evaluate("Sys.unsetenv('RWS_DEDUP_PAYLOADS')", R_BaseEnv);
   rws_options compressed = { 1 };
   *failed = !refused || wrong_r || round_trip_fails(saved, NULL)
-    || round_trip_fails(saved, &compressed) || compression_fails() || class_lookup_fails()
+    || round_trip_fails(saved, &compressed) || compression_fails() || metadata_fails()
     || pairlist_root_fails() || nested_write_fails();
 
   /* which R this was shows in the test's output, as it need not be the one built with */

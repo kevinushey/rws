@@ -23,11 +23,12 @@ would change how an existing reader interprets a slot number.
 Both modes skip payload reuse inside a `data.table`, including its
 list columns and attributes. Each eligible literal there still
 advances the ring. An extracted column has no reliable marker of
-its origin. Before inspecting an ALTREP class vector, calling a
-wrapper or invoking R's serializer, the sampled search discards
-borrowed candidates without resetting the ring position. Both modes
-finish copying any outstanding stored blocks so a later update by
-reference cannot change an earlier payload reference.
+its origin. Before inspecting ALTREP metadata such as a class or
+namespace spec, calling a wrapper or invoking R's serializer, the
+sampled search discards borrowed candidates without resetting the
+ring position. Both modes finish copying any outstanding stored blocks
+so a later update by reference cannot change an earlier payload
+reference.
 
 Both searches require byte-for-byte equality before emitting a
 reference. Only a stream that uses a reference sets the payload flag.
