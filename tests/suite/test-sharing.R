@@ -909,6 +909,16 @@ test_that("a matching sample still needs the same type, size and every byte", {
     Sys.unsetenv("RWS_DEDUP_PAYLOADS")
     expect_true(identical(rws_serialize(v), plain))
     expect_false(reused(plain))
+
+    # The last sampled word ends at the final byte, even for an odd
+    # length. A difference there leaves the older match visible.
+    last <- length(x)
+    z <- replace(x, last, as.raw(255L - as.integer(x[last])))
+    triplet <- list(x, z, x[])
+    bytes <- rws_serialize(triplet)
+    expect_true(reused(bytes))
+    expect_identical(rws_unserialize(bytes), triplet)
+
     kinds <- list(integer(4096), logical(4096), raw(16384), raw(16385))
     outside <- list(raw(16383), raw(16383), raw(2^20 + 1), raw(2^20 + 1))
     expect_false(reused(rws_serialize(kinds)))
