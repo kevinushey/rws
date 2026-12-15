@@ -17,7 +17,8 @@ Balanced and compact modes try a compressed dictionary for blocks of
 and uncompressed modes skip it. Set `RWS_DOUBLE_DICTIONARY=0` to
 disable this trial. Only streams that use it set version bit 27.
 
-The writer skips blocks with a packing plan. It samples 1,024 evenly
+The writer skips blocks with a packing plan and blocks already encoded
+in at most 12 bits per element. It samples 1,024 evenly
 spaced values and requires four exact matches in a small hash table.
 Noise usually stops here. Otherwise the writer indexes all values by
 their original bytes and gives up at the first value past the cap.

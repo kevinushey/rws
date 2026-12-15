@@ -1727,7 +1727,9 @@ static void write_block(
     }
   }
 
-  if (w->try_double_dictionary && width == 8 && !plan && !have_alternative) {
+  /* Even the smallest large dictionary needs 12 bits per index. */
+  if (w->try_double_dictionary && width == 8 && !plan && !have_alternative &&
+      length + best.size > rws_packed_size(n / 8, 12)) {
     size_t bound = rws_zstd_bound(RWS_BLOCK_SIZE);
     uint8_t* second = buffer + RWS_BLOCK_SIZE + BLOCK_HEADER_MAX;
     uint8_t* dest = best.data == second ? second + bound + BLOCK_HEADER_MAX : second;

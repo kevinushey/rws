@@ -55,11 +55,16 @@ test_that("readers check the double dictionary and every packed index", {
     for (n in c(0L, 1L, 2048L, 16385L)) {
       bad <- bytes
       bad[at + 0:1] <- writeBin(n, raw(), size = 2)
-      expect_error(rws_unserialize(bad), "invalid double dictionary")
+      expect_error(rws_unserialize(bad), "invalid double dictionary size")
     }
     bad <- bytes
     bad[at + 2L] <- as.raw(0)
-    expect_error(rws_unserialize(bad), "invalid double dictionary")
+    expect_error(rws_unserialize(bad), "invalid double dictionary frame")
+    # The same index width with one fewer value changes only the required
+    # length of the decoded frame.
+    bad <- bytes
+    bad[at + 0:1] <- writeBin(length(unique(x)) - 1L, raw(), size = 2)
+    expect_error(rws_unserialize(bad), "invalid double dictionary frame")
     bad <- bytes
     bad[blocks$written[1] + blocks$written[2] + length(file_header(bytes)) - 0:2] <- as.raw(255)
     expect_error(rws_unserialize(bad), "invalid double dictionary index")
@@ -77,5 +82,34 @@ test_that("double dictionaries respect both cardinality limits", {
       expect_identical(any(written_blocks(bytes)$method == 0x52), n > 2048L && n <= 16384L)
       expect_identical(writeBin(rws_unserialize(bytes), raw()), writeBin(x, raw()))
     }
+  })
+})
+
+test_that("the double dictionary needs four sampled matches and 4096 rows", {
+  compression_test({
+    set.seed(244)
+    values <- rnorm(2049L)
+    vector <- function(rows, matches) {
+      # Only the initial run repeats at the sampled positions. Keep
+      # every dictionary value in the rest of the block.
+      at <- 1L + (0:1023 * rows) %/% 1024L
+      x <- numeric(rows)
+      x[at] <- values[pmax(1L, seq_along(at) - matches)]
+      x[-at] <- sample(rep_len(values, rows - length(at)))
+      x
+    }
+    for (x in list(vector(4095L, 4L), vector(4096L, 3L))) {
+      Sys.setenv(RWS_DOUBLE_DICTIONARY = 0)
+      before <- rws_serialize(x)
+      Sys.setenv(RWS_DOUBLE_DICTIONARY = 1)
+      expect_identical(rws_serialize(x), before)
+    }
+    x <- vector(4096L, 4L)
+    bytes <- rws_serialize(x)
+    blocks <- written_blocks(bytes)
+    expect_identical(blocks$method[2], 0x52L)
+    expect_identical(rws_unserialize(bytes), x)
+    bytes[blocks$payload[2] + 0:1] <- writeBin(4097L, raw(), size = 2)
+    expect_error(rws_unserialize(bytes), "invalid double dictionary size")
   })
 })
