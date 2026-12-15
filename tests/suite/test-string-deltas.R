@@ -38,12 +38,14 @@ test_that("ordered references use differences within a character vector", {
 test_that("differences cannot point outside the string table", {
   header <- file_header(rws_serialize(1, TRUE))
   header[13] <- as.raw(2)
-  item <- function(code) {
+  item <- function(code, n = 2) {
     marker <- c(252, rep(255, 8), 1)
-    data <- as.raw(c(0x90, marker, 2, 10, 97, code, 31))
+    data <- as.raw(c(0x90, marker, n, 10, 97, code, 31))
     c(header, as.raw(c(length(data), 0)), data)
   }
   expect_identical(rws_unserialize(item(1)), c("a", "a"))
+  expect_identical(rws_unserialize(item(c(10, 98, 0, 3, 5), 5)), c("a", "b", NA, "a", "b"))
+  expect_error(rws_unserialize(item(1, c(rep(255, 9), 1))), "length exceeds input size")
   expect_error(rws_unserialize(item(3)), "unknown string")
   expect_error(rws_unserialize(item(5)), "unknown string")
   expect_error(rws_unserialize(item(c(129, 128, 128, 128, 32))), "invalid string difference")
