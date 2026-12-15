@@ -17,6 +17,10 @@
 #include <Rembedded.h>
 #include <Rinternals.h>
 #include <R_ext/Altrep.h>
+#ifndef _WIN32
+#define R_INTERFACE_PTRS
+#include <Rinterface.h>
+#endif
 #include <R_ext/Parse.h>
 
 static SEXP evaluate(const char* code, SEXP env)
@@ -291,6 +295,54 @@ static int metadata_fails(void)
   return failed;
 }
 
+#ifndef _WIN32
+static SEXP event_target;
+static int event_called;
+
+static void update_during_poll(void)
+{
+  if (event_target != R_NilValue && !event_called) {
+    event_called = 1;
+    RAW(event_target)[99] = 1;
+  }
+}
+
+/* The payload reference reaches the writer's interrupt threshold.
+   The event hook changes an unsampled value in the first vector. */
+static int interrupt_poll_fails(void)
+{
+  SEXP object = PROTECT(evaluate(
+    "local({ set.seed(137); x <- as.raw(sample.int(256L, 2^20, TRUE) - 1L); "
+    "x[100L] <- as.raw(0); "
+    "c(list(x), lapply(1:32, function(i) x[]), "
+    "list(replace(x, 100L, as.raw(1)))) })",
+    R_BaseEnv
+  ));
+  event_target = VECTOR_ELT(object, 0);
+  event_called = 0;
+  void (*old_events)(void) = ptr_R_ProcessEvents;
+  ptr_R_ProcessEvents = update_during_poll;
+  rws_options balanced = { 1 };
+  SEXP bytes = PROTECT(rws_serialize(object, &balanced));
+  ptr_R_ProcessEvents = old_events;
+  event_target = R_NilValue;
+
+  SEXP out = PROTECT(rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes)));
+  int failed = !event_called || RAW(VECTOR_ELT(out, 0))[99] != 0 ||
+    RAW(VECTOR_ELT(out, 33))[99] != 1;
+  if (failed)
+    printf("FAILED: an interrupt event changed a borrowed payload\n");
+
+  UNPROTECT(3);
+  return failed;
+}
+#else
+static int interrupt_poll_fails(void)
+{
+  return 0;
+}
+#endif
+
 /* PROTECT() does not count as a reference. The only one R counts to
    the object being saved is from the tail of the list in the environment. */
 static int pairlist_root_fails(void)
@@ -401,7 +453,7 @@ static void run(void* data)
   rws_options compressed = { 1 };
   *failed = !refused || wrong_r || round_trip_fails(saved, NULL)
     || round_trip_fails(saved, &compressed) || compression_fails() || metadata_fails()
-    || pairlist_root_fails() || nested_write_fails();
+    || interrupt_poll_fails() || pairlist_root_fails() || nested_write_fails();
 
   /* which R this was shows in the test's output, as it need not be the one built with */
   SEXP version = evaluate("R.version.string", R_BaseEnv);
