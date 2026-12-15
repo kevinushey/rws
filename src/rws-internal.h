@@ -666,7 +666,7 @@ static inline SEXP rws_call_method(SEXP method, SEXP value)
 
 typedef struct rws_payload {
   const void* data;
-  uint8_t* snapshot; /* owned by the reader or the full search */
+  uint8_t* snapshot; /* owned storage, reused when this slot wraps */
   size_t size;
   uint64_t hash;
   uint8_t kind;

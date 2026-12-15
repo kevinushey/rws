@@ -963,22 +963,38 @@ test_that("only eligible literals advance the sampled payload history", {
   })
 })
 
-test_that("only owned payloads can be reused across native serialization", {
+test_that("payloads are saved for reuse across native serialization", {
   compression_test({
     Sys.unsetenv("RWS_DEDUP_PAYLOADS")
     set.seed(246)
     x <- random_raw(2^18)
     # A builtin makes the writer call R's serializer. Both modes must
-    # finish copying x first. Only compact keeps a snapshot to compare.
+    # finish copying x first and keep its original bytes to compare.
     v <- list(x, base::sum, x[])
     for (mode in c("balanced", "compact")) {
       expect_identical(borrowed_size(x, mode), 2^18)
       expect_identical(borrowed_size(list(x, base::sum), mode), 0)
       bytes <- rws_serialize(v, mode)
       reused <- bitwAnd(as.integer(bytes[14]), 32L) != 0L
-      expect_identical(reused, mode == "compact")
+      expect_true(reused)
+      expect_serialized_as_written(v, mode)
       expect_identical(rws_unserialize(bytes), v)
     }
+
+    # Two callbacks followed by wraparound. The first snapshot is
+    # replaced with a new literal and the last reference uses that slot.
+    f <- compiler::cmpfun(as.function(c(alist(a = ), list(quote(a + 1))), envir = globalenv()))
+    gap <- lapply(seq_len(15L), function(i) random_raw(16384L))
+    y <- random_raw(32768L)
+    items <- c(list(x, f, base::sum, x[]), gap, list(y, base::sum, y[]))
+    bytes <- rws_serialize(items)
+    # Only x, the 15 intervening vectors and y are literals.
+    expect_identical(sum(written_blocks(bytes)$size) %/% 16384, 16 + 15 + 2)
+    expect_serialized_as_written(items, TRUE)
+    out <- rws_unserialize(bytes)
+    expect_identical(out[[4]], x)
+    expect_false(same_object(out[[1]], out[[4]]))
+    expect_identical(out[[length(out)]], y)
 
     Sys.setenv(RWS_DEDUP_PAYLOADS = "0")
     for (mode in c("balanced", "compact"))
