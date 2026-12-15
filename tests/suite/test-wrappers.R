@@ -488,6 +488,27 @@ test_that("different wrappers keep sharing the same deferred data", {
   expect_identical(out, list(a, b))
 })
 
+test_that("a late registration keeps the original ALTREP backing vector", {
+  x <- as.character(1:1000)
+  class(x) <- "tagged"
+  a <- unclass(x)
+  b <- unclass(x)
+  skip_if_not(is_altrep(x) && is_altrep(a) && is_altrep(b))
+  skip_if_not(same_object(altrep_data1(a), x) && same_object(altrep_data1(b), x))
+
+  register <- function(value) {
+    rws_register_wrapper("tagged", unclass, identity)
+    NULL
+  }
+  rws_register_wrapper("late", register, identity)
+  on.exit({
+    rws_unregister_wrapper("late")
+    rws_unregister_wrapper("tagged")
+  })
+  out <- roundtrip(list(a, structure(1, class = "late"), b))
+  expect_true(same_object(altrep_data1(out[[1]]), altrep_data1(out[[3]])))
+})
+
 test_that("unclass does not dispatch a wrapper on the hidden ALTREP data", {
   calls <- 0L
   wrap <- function(x) {

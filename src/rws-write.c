@@ -1461,7 +1461,9 @@ static void write_wrapper(rws_writer* w, SEXP x, uint8_t tag)
   SEXP data = R_altrep_data1(x);
   if (ALTREP(data) && w->wrappers != NULL && Rf_isObject(data) && wrapper_index(w, data) >= 0) {
     uint32_t id;
-    if (rws_table_get(&w->data_written, data, &id)) {
+    /* A method registered mid-write can match an object already
+       written in full. In that case keep its original id. */
+    if (rws_table_get(&w->table, data, &id) || rws_table_get(&w->data_written, data, &id)) {
       rws_put_u8(w, RWS_REF);
       rws_put_varint(w, id);
     } else {
