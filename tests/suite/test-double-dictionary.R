@@ -37,6 +37,18 @@ test_that("the double dictionary keeps the smaller encoding and skips noise", {
         expect_identical(rws_serialize(x, mode), before)
       }
     }
+    # Two ordered copies compress better together than the dictionary
+    # would. Shuffling them changes the indices but not the dictionary
+    # or its total cost.
+    x <- rep(rnorm(4096L), 2)
+    Sys.setenv(RWS_DOUBLE_DICTIONARY = 0)
+    ordinary <- rws_serialize(x)
+    Sys.unsetenv("RWS_DOUBLE_DICTIONARY")
+    shuffled <- rws_serialize(sample(x))
+    expect_identical(written_blocks(shuffled)$method[2], 0x52L)
+    expect_gt(written_blocks(ordinary)$written[2], 12 * length(x) / 8)
+    expect_lt(length(ordinary), length(shuffled))
+    expect_identical(rws_serialize(x), ordinary)
     x <- sample(rnorm(5000L), 32768L, TRUE)
     for (mode in c("none", "fast"))
       expect_identical(bitwAnd(as.integer(rws_serialize(x, mode)[13]), 8L), 0L)
@@ -52,6 +64,15 @@ test_that("readers check the double dictionary and every packed index", {
     blocks <- written_blocks(bytes)
     expect_identical(blocks$method[2], 0x52L)
     at <- blocks$payload[2]
+    # Change just the stored length before the dictionary. The remaining
+    # bytes are still available, so the decoder sees a short payload.
+    short <- function(size) {
+      method <- length(file_header(bytes)) + blocks$written[1] + 1L
+      method <- varint_at(bytes, method)[2]
+      c(bytes[seq_len(method)], varints(size), bytes[at:length(bytes)])
+    }
+    expect_error(rws_unserialize(short(1L)), "invalid double dictionary length")
+    expect_error(rws_unserialize(short(2L + 12L * length(x) / 8L)), "invalid double dictionary frame")
     for (n in c(0L, 1L, 2048L, 16385L)) {
       bad <- bytes
       bad[at + 0:1] <- writeBin(n, raw(), size = 2)

@@ -1713,11 +1713,13 @@ static void write_block(
   }
 
   /* Keep the normal winner intact while testing a block-local alternative. */
+  bool fits_palette = false;
   if (w->try_palette && is_element_width(width) && n >= RWS_FILTER_MIN_SIZE) {
     size_t bound = rws_zstd_bound(RWS_BLOCK_SIZE);
     uint8_t* second = buffer + RWS_BLOCK_SIZE + BLOCK_HEADER_MAX;
     uint8_t* dest = best.data == second ? second + bound + BLOCK_HEADER_MAX : second;
     size_t size = rws_encode_palette(w, data, n, width, dest);
+    fits_palette = size != 0;
     encoding candidate = { dest, size, RWS_CODEC_STORED, (width == 4 ? RWS_FILTER_PALETTE4 : RWS_FILTER_PALETTE8) };
     if (size != 0 && block_size(n, &candidate, NULL) < length + best.size) {
       best = candidate;
@@ -1728,7 +1730,7 @@ static void write_block(
   }
 
   /* Even the smallest large dictionary needs 12 bits per index. */
-  if (w->try_double_dictionary && width == 8 && !plan && !have_alternative &&
+  if (w->try_double_dictionary && width == 8 && !fits_palette && !plan && !have_alternative &&
       length + best.size > rws_packed_size(n / 8, 12)) {
     size_t bound = rws_zstd_bound(RWS_BLOCK_SIZE);
     uint8_t* second = buffer + RWS_BLOCK_SIZE + BLOCK_HEADER_MAX;
