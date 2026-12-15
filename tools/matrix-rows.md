@@ -92,3 +92,40 @@ for (mode in c("balanced", "compact")) {
   print(data.frame(mode, before = length(before), after = length(after)))
 }
 ```
+
+## Matrices with few rows
+
+The opposite shape benefits from a different layout (#239). A matrix
+with 2 to 16 rows, at least 1,024 columns and 256 KiB to 64 MiB of data
+can store each row as a separate run of numeric blocks. The writer
+gathers one block of a row at a time. The reader scatters it back into
+its original column-major positions. Both use up to 256 KiB of scratch
+space. The marker (the largest unsigned 64-bit integer minus two) is
+followed by the row and column counts. Only winning trials set version
+bit 26. The ordinary attributes follow the payload.
+
+Balanced mode samples 64 columns of integer matrices and tries row
+runs if any row's range is less than a quarter of the overall range.
+Compact mode also tries doubles and rows with similar ranges. As for
+tall matrices, `RWS_MATRIX_ROWS=0` disables the search and
+`RWS_MATRIX_ROWS=1` enables the full trial. It must beat the ordinary
+blocks by more than the space for the three counts.
+
+For the examples in [#239](https://github.com/kevinushey/rws/issues/239)
+on Apple silicon with R 4.6.1, these are bytes written to memory.
+The last columns are the minimum milliseconds per save over three
+batches of five writes.
+
+| Input | Mode | Before | After | Before (ms) | After (ms) |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Four integer rows | Balanced | 171,014 | 65,930 | 0.4 | 2.2 |
+| Parse data | Balanced | 122,118 | 56,539 | 0.6 | 2.4 |
+| Four integer rows | Compact | 171,014 | 65,238 | 4.6 | 11.8 |
+| Parse data | Compact | 122,118 | 56,058 | 2.6 | 7.8 |
+| Coordinates | Compact | 1,002,920 | 887,468 | 2.6 | 10.4 |
+
+The pixel matrix, the transpose of the four integer rows, and a
+4 by 50,000 matrix of random integers retained their sizes in both
+modes. The extra passes cost time even on a losing trial. Compact
+writes of the random integers went from 2.4 to 6.4 ms, while balanced
+mode skipped the trial and took 0.4 ms in both cases.

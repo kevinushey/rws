@@ -154,6 +154,10 @@
 #define RWS_VERSION_MATRIX_ROWS (1u << 23)
 #define RWS_MATRIX_MARKER (UINT64_MAX - 1)
 
+/* Row-major data for a wide matrix, preceded by its two dimensions. */
+#define RWS_VERSION_WIDE (1u << 26)
+#define RWS_WIDE_MARKER (UINT64_MAX - 2)
+
 #define RWS_VERSION_ORDERED (1u << 22)
 #define RWS_ORDERED_FIRST 4
 #define RWS_VERSION_PREDICT (1u << 12)
@@ -1031,6 +1035,8 @@ typedef struct rws_reader {
   size_t translated_capacity;
 } rws_reader;
 
+size_t rws_wide_shape(rws_reader* r, size_t* rows, unsigned width);
+void rws_read_wide(rws_reader* r, uint8_t* data, size_t n, unsigned width, size_t rows);
 size_t rws_matrix_shape(rws_reader* r, size_t* rows, size_t* distinct, unsigned width);
 void rws_read_matrix(rws_reader* r, uint8_t* data, size_t n, unsigned width, size_t rows, size_t distinct);
 

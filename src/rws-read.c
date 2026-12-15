@@ -502,7 +502,11 @@ static SEXP read_atomic(rws_reader* r, uint8_t tag, SEXPTYPE type, size_t elemen
   uint8_t kind = tag & RWS_KIND_MASK;
   const rws_payload* source = NULL;
   size_t rows = 0, distinct = 0;
-  if (length == RWS_MATRIX_MARKER) {
+  if (length == RWS_WIDE_MARKER) {
+    if (!(r->block_versions & RWS_VERSION_WIDE) || (type != REALSXP && type != INTSXP))
+      rws_corrupt("invalid wide matrix");
+    length = rws_wide_shape(r, &rows, (unsigned) element_size);
+  } else if (length == RWS_MATRIX_MARKER) {
     if (!(r->block_versions & RWS_VERSION_MATRIX_ROWS) || (type != REALSXP && type != INTSXP))
       rws_corrupt("invalid matrix row dictionary");
     length = rws_matrix_shape(r, &rows, &distinct, (unsigned) element_size);
@@ -544,7 +548,9 @@ static SEXP read_atomic(rws_reader* r, uint8_t tag, SEXPTYPE type, size_t elemen
     r->unpolled += size;
     rws_reader_poll(r);
   } else if (size != 0) {
-    if (rows != 0)
+    if (rows != 0 && distinct == 0)
+      rws_read_wide(r, data, (size_t) n, (unsigned) element_size, rows);
+    else if (rows != 0)
       rws_read_matrix(r, data, (size_t) n, (unsigned) element_size, rows, distinct);
     else
       rws_get_bytes(r, data, size);
@@ -1884,7 +1890,7 @@ uint8_t rws_read_header(rws_reader* r)
                                   RWS_VERSION_DELTA | RWS_VERSION_PATCHES | RWS_VERSION_PREDICT |
                                   RWS_VERSION_COLUMNS | RWS_VERSION_DERIVED | RWS_VERSION_GRID |
                                   RWS_VERSION_RECORDS | RWS_VERSION_ORDERED | RWS_VERSION_PREFIX |
-                                  RWS_VERSION_MATRIX_ROWS);
+                                  RWS_VERSION_MATRIX_ROWS | RWS_VERSION_WIDE);
   r->frame_cells = (version & RWS_VERSION_FRAME_CELLS) != 0;
   r->promise_state = (version & RWS_VERSION_PROMISE_STATE) != 0;
   if ((version & ~(r->block_versions | RWS_VERSION_FRAME_CELLS | RWS_VERSION_PROMISE_STATE)) != RWS_FORMAT_VERSION) {
