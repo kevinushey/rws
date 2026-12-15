@@ -574,3 +574,31 @@ test_that("a wrapper reached while writing the hidden state shares that state", 
   view <- attr(altrep_data1(data), "owner")$view
   expect_true(same_object(altrep_data1(view), data))
 })
+
+test_that("a metadata wrapper hides the classes of both inner vectors", {
+  data <- c(1, 2, 3)
+  class(data) <- "inner_data"
+  inner <- .Internal(wrap_meta(data, 1L, 1L))
+  class(inner) <- "inner_view"
+  outer <- .Internal(wrap_meta(inner, 1L, 1L))
+  class(outer) <- NULL
+  skip_if_not(!is_altrep(data) && is_altrep(inner) && is_altrep(outer))
+  skip_if_not(same_object(altrep_data1(outer), inner) && same_object(altrep_data1(inner), data))
+
+  calls <- character()
+  wrap <- function(x) {
+    calls <<- c(calls, class(x))
+    NULL
+  }
+  rws_register_wrapper("inner_data", wrap, function(x) new.env(parent = emptyenv()))
+  rws_register_wrapper("inner_view", wrap, function(x) c(1, 2, 3))
+  on.exit({
+    rws_unregister_wrapper("inner_view")
+    rws_unregister_wrapper("inner_data")
+  })
+  out <- roundtrip(list(outer, data, inner))
+  expect_identical(out[[1]], c(1, 2, 3))
+  expect_true(is.environment(out[[2]]))
+  expect_identical(out[[3]], c(1, 2, 3))
+  expect_identical(calls, c("inner_data", "inner_view"))
+})

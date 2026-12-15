@@ -1462,7 +1462,7 @@ static R_xlen_t wrapper_index(rws_writer* w, SEXP x);
    that returned this wrapper, or replace the data with another type. */
 static void write_wrapper_data(rws_writer* w, SEXP data)
 {
-  if (!ALTREP(data) || w->wrappers == NULL || !Rf_isObject(data) || wrapper_index(w, data) < 0) {
+  if (w->wrappers == NULL || !Rf_isObject(data) || wrapper_index(w, data) < 0) {
     write_item(w, data, false);
     return;
   }
@@ -1487,8 +1487,14 @@ static void write_wrapper_data(rws_writer* w, SEXP data)
 
   /* Keep deferred conversions and other ALTREP state without the
      hidden attributes. A direct reference to data still dispatches. */
-  R_altrep_class_t class = R_SUBTYPE_INIT(ALTREP_CLASS(data));
-  SEXP twin = PROTECT(R_new_altrep(class, R_altrep_data1(data), R_altrep_data2(data)));
+  rws_writer_keep(w, data);
+  SEXP twin;
+  if (ALTREP(data)) {
+    R_altrep_class_t class = R_SUBTYPE_INIT(ALTREP_CLASS(data));
+    twin = PROTECT(R_new_altrep(class, R_altrep_data1(data), R_altrep_data2(data)));
+  } else {
+    twin = PROTECT(rws_wrap(data));
+  }
   rws_writer_keep(w, twin);
   rws_pending pending = { data, twin, w->pending };
   w->pending = &pending;
