@@ -739,6 +739,8 @@ typedef struct rws_writer {
      rather than written out, or grown, as it is. */
   bool blocks;
   size_t unpolled;  /* bytes in blocks since the last look for an interrupt */
+  bool defer_poll; /* finish an atomic vector and its history before events */
+  bool poll_pending;
   uint8_t* work;    /* a block being filtered and compressed */
   uint32_t versions; /* format extensions used by this stream */
   bool try_palette;

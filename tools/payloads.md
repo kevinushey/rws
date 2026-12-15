@@ -30,6 +30,10 @@ ring position. Both modes finish copying any outstanding stored blocks
 so a later update by reference cannot change an earlier payload
 reference.
 
+Interrupt checks wait until the current atomic vector and its
+prediction history are complete. This can delay an interrupt while a
+large vector is being written.
+
 Both searches require byte-for-byte equality before emitting a
 reference. Only a stream that uses a reference sets the payload flag.
 The reader then caches up to 16 MiB of payloads and copies the earlier

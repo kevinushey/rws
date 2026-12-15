@@ -298,12 +298,16 @@ static int metadata_fails(void)
 #ifndef _WIN32
 static SEXP event_target;
 static int event_called;
+static int event_integer;
 
 static void update_during_poll(void)
 {
   if (event_target != R_NilValue && !event_called) {
     event_called = 1;
-    RAW(event_target)[99] = 1;
+    if (event_integer)
+      INTEGER(event_target)[99] = 1;
+    else
+      RAW(event_target)[99] = 1;
   }
 }
 
@@ -320,6 +324,7 @@ static int interrupt_poll_fails(void)
   ));
   event_target = VECTOR_ELT(object, 0);
   event_called = 0;
+  event_integer = 0;
   void (*old_events)(void) = ptr_R_ProcessEvents;
   ptr_R_ProcessEvents = update_during_poll;
   rws_options balanced = { 1 };
@@ -350,6 +355,7 @@ static int compact_poll_fails(void)
   ));
   event_target = VECTOR_ELT(object, 2);
   event_called = 0;
+  event_integer = 0;
   void (*old_events)(void) = ptr_R_ProcessEvents;
   ptr_R_ProcessEvents = update_during_poll;
   SEXP bytes = PROTECT(rws_serialize_compact(object));
@@ -365,12 +371,46 @@ static int compact_poll_fails(void)
   UNPROTECT(3);
   return failed;
 }
+/* A poll while x is split into blocks can freeze an early block
+   before the writer records x for derived columns. */
+static int dependent_poll_fails(void)
+{
+  SEXP object = PROTECT(evaluate(
+    "local({ set.seed(139); "
+    "padding <- as.raw(sample.int(256L, 30L * 2^19, TRUE) - 1L); "
+    "x <- readBin(as.raw(sample.int(256L, 2^21, TRUE) - 1L), "
+    "'integer', 2^19); x[100L] <- 0L; "
+    "list(padding, x, x %% 10L) })",
+    R_BaseEnv
+  ));
+  event_target = VECTOR_ELT(object, 1);
+  event_called = 0;
+  event_integer = 1;
+  void (*old_events)(void) = ptr_R_ProcessEvents;
+  ptr_R_ProcessEvents = update_during_poll;
+  SEXP bytes = PROTECT(rws_serialize_compact(object));
+  ptr_R_ProcessEvents = old_events;
+  event_target = R_NilValue;
+
+  SEXP out = PROTECT(rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes)));
+  int failed = !event_called || INTEGER(VECTOR_ELT(out, 1))[99] != 0 ||
+    !R_compute_identical(VECTOR_ELT(out, 2), VECTOR_ELT(object, 2), 0);
+  if (failed)
+    printf("FAILED: interrupt changed the source of a dependent column\n");
+
+  UNPROTECT(3);
+  return failed;
+}
 #else
 static int interrupt_poll_fails(void)
 {
   return 0;
 }
 static int compact_poll_fails(void)
+{
+  return 0;
+}
+static int dependent_poll_fails(void)
 {
   return 0;
 }
@@ -486,7 +526,7 @@ static void run(void* data)
   rws_options compressed = { 1 };
   *failed = !refused || wrong_r || round_trip_fails(saved, NULL)
     || round_trip_fails(saved, &compressed) || compression_fails() || metadata_fails()
-    || interrupt_poll_fails() || compact_poll_fails()
+    || interrupt_poll_fails() || compact_poll_fails() || dependent_poll_fails()
     || pairlist_root_fails() || nested_write_fails();
 
   /* which R this was shows in the test's output, as it need not be the one built with */

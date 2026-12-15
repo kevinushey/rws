@@ -304,6 +304,11 @@ static void write_atomic(rws_writer* w, SEXP x, SEXP elements, uint8_t tag, size
   size_t size = (size_t) n * element_size;
   const void* data = DATAPTR_RO(elements);
   if (!payload_reference(w, tag, data, size)) {
+    /* A callback during this vector could change blocks already emitted
+       before its prediction histories are recorded. Process any pending
+       interrupt after both the literal and its histories are complete. */
+    w->defer_poll = w->payloads.enabled;
+
     /* Compact mode already owns a copy for future comparisons. Encode
        that copy so an event during compression cannot change the literal
        while leaving its saved candidate unchanged. */
@@ -340,6 +345,9 @@ static void write_atomic(rws_writer* w, SEXP x, SEXP elements, uint8_t tag, size
       rws_remember_keys(&w->history, data, (size_t) n, 0, (size_t) n, width);
     }
     rws_category(w, RWS_STAT_metadata);
+    w->defer_poll = false;
+    if (w->poll_pending)
+      rws_writer_poll(w);
   }
 
   if (tag & RWS_FLAG_ATTR)

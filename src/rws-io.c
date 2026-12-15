@@ -418,6 +418,12 @@ void rws_writer_before_callback(rws_writer* w)
 /* Event hooks can run when R checks for an interrupt. */
 void rws_writer_poll(rws_writer* w)
 {
+  if (w->defer_poll) {
+    w->poll_pending = true;
+    return;
+  }
+
+  w->poll_pending = false;
   rws_writer_before_callback(w);
   R_CheckUserInterrupt();
 }
