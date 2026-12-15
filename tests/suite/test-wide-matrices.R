@@ -62,6 +62,21 @@ test_that("balanced samples fractional range thresholds from the first full bloc
   })
 })
 
+test_that("the full trial can override the balanced row sample", {
+  compression_test({
+    set.seed(59)
+    m <- matrix(sample(0:1, 65536L, TRUE), 4L) + c(0L, 3L, 0L, 3L)
+    ordinary <- rws_serialize(m)
+    Sys.unsetenv("RWS_MATRIX_ROWS")
+    expect_identical(rws_serialize(m), ordinary)
+    Sys.setenv(RWS_MATRIX_ROWS = 1)
+    bytes <- rws_serialize(m)
+    expect_lt(length(bytes), length(ordinary))
+    expect_identical(bitwAnd(as.integer(bytes[13]), 4L), 4L)
+    expect_identical(rws_unserialize(bytes), m)
+  })
+})
+
 test_that("similar rows and short matrices retain ordinary encodings", {
   compression_test({
     set.seed(8)
