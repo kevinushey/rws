@@ -195,8 +195,15 @@ test_that("an unrepresentable path never opens its escaped spelling", {
 test_that("a converter that silently substitutes a character cannot redirect a write", {
   # Some converters substitute a similar character instead of returning
   # NA. Simulate this locally, independent of the installed locales.
-  other <- tempfile()
-  on.exit(unlink(other))
+  dir <- tempfile()
+  dir.create(dir)
+  old <- setwd(dir)
+  on.exit({
+    setwd(old)
+    unlink(dir, recursive = TRUE)
+  })
+
+  other <- "e.rws"
   rws_write("first", other)
   convert <- function(x, from = "", ...) {
     if (from %in% c("UTF-8", "CP1252"))
