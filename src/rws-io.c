@@ -386,11 +386,11 @@ static void borrow(rws_writer* w, size_t offset, const void* data, size_t n)
 /* A callback can modify an earlier vector by reference, even one
    reached outside its data.table. Forget borrowed candidates without
    changing the slot that the reader will assign to the next literal.
-   A payload reference already written must still get the original
-   bytes, so finish any borrowed blocks before giving control to R. */
+   Finish borrowed blocks before giving control to R so they still
+   agree with payload references and prediction histories. */
 void rws_writer_before_callback(rws_writer* w)
 {
-  if (!w->payloads.enabled)
+  if (!rws_writer_guards_payloads(w))
     return;
 
   if (w->payloads.sampled)

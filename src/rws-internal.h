@@ -817,6 +817,13 @@ typedef struct rws_writer {
   SEXP root_object; /* the object being written; NULL when writing a workspace */
 } rws_writer;
 
+/* Balanced and compact can predict later columns from earlier vectors
+   even when the search for repeated payloads is turned off. */
+static inline bool rws_writer_guards_payloads(const rws_writer* w)
+{
+  return w->compression == RWS_BALANCED || w->compression == RWS_COMPACT;
+}
+
 /* Record a boundary without flushing or changing compression choices. */
 static inline void rws_category(rws_writer* w, unsigned category)
 {

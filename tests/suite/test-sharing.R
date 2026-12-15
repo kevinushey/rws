@@ -979,6 +979,10 @@ test_that("only owned payloads can be reused across native serialization", {
       expect_identical(reused, mode == "compact")
       expect_identical(rws_unserialize(bytes), v)
     }
+
+    Sys.setenv(RWS_DEDUP_PAYLOADS = "0")
+    for (mode in c("balanced", "compact"))
+      expect_identical(borrowed_size(list(x, base::sum), mode), 0)
   })
 })
 

@@ -307,7 +307,7 @@ static void write_atomic(rws_writer* w, SEXP x, SEXP elements, uint8_t tag, size
     /* A callback during this vector could change blocks already emitted
        before its prediction histories are recorded. Process any pending
        interrupt after both the literal and its histories are complete. */
-    w->defer_poll = w->payloads.enabled;
+    w->defer_poll = rws_writer_guards_payloads(w);
 
     rws_put_varint(w, (uint64_t) n);
     rws_category(w, width == 1 ? RWS_STAT_raw : RWS_STAT_numeric);
@@ -1015,7 +1015,7 @@ static bool is_namespace(rws_writer* w, SEXP env)
 /* R_IsPackageEnv() can inspect the elements of the name attribute. */
 static bool is_package_env(rws_writer* w, SEXP env)
 {
-  if (w->payloads.enabled && rws_has_attributes(env))
+  if (rws_writer_guards_payloads(w) && rws_has_attributes(env))
     inspect_attribute(w, env, Rf_install("name"));
   return R_IsPackageEnv(env);
 }

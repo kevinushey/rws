@@ -26,13 +26,13 @@ advances the ring. An extracted column has no reliable marker of
 its origin. Before inspecting ALTREP metadata such as a class or
 namespace spec, calling a wrapper or invoking R's serializer, the
 sampled search discards borrowed candidates without resetting the
-ring position. Both modes finish copying any outstanding stored blocks
-so a later update by reference cannot change an earlier payload
-reference.
+ring position.
 
-Interrupt checks wait until the current atomic vector and its
-prediction history are complete. This can delay an interrupt while a
-large vector is being written.
+Even with `RWS_DEDUP_PAYLOADS=0`, balanced and compact modes finish
+copying borrowed blocks before callbacks can change their source
+vectors. Interrupt checks wait until the current atomic vector and
+its prediction history are complete. This can delay an interrupt
+while a large vector is being written.
 
 Both searches require byte-for-byte equality before emitting a
 reference. Only a stream that uses a reference sets the payload flag.

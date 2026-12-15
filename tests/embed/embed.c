@@ -311,7 +311,7 @@ static void update_during_poll(void)
   }
 }
 
-/* The payload reference reaches the writer's interrupt threshold.
+/* Repeated payloads reach the writer's interrupt threshold.
    The event hook changes an unsampled value in the first vector. */
 static int interrupt_poll_fails(void)
 {
@@ -341,6 +341,7 @@ static int interrupt_poll_fails(void)
   UNPROTECT(3);
   return failed;
 }
+
 /* An event during a compact literal must wait until its encoding and
    prediction histories are complete. Later references use saved bytes. */
 static int compact_poll_fails(void)
@@ -365,11 +366,12 @@ static int compact_poll_fails(void)
   int failed = !event_called || RAW(VECTOR_ELT(out, 2))[99] != 0 ||
     RAW(VECTOR_ELT(out, 3))[99] != 0;
   if (failed)
-    printf("FAILED: compact interrupt event changed a payload reference\n");
+    printf("FAILED: compact interrupt event changed a payload\n");
 
   UNPROTECT(3);
   return failed;
 }
+
 /* A poll while x is split into blocks can freeze an early block
    before the writer records x for derived columns. */
 static int dependent_poll_fails(void)
@@ -400,16 +402,28 @@ static int dependent_poll_fails(void)
   UNPROTECT(3);
   return failed;
 }
+
+static int poll_cases_fail(void)
+{
+  int failed = interrupt_poll_fails();
+  failed |= compact_poll_fails();
+  failed |= dependent_poll_fails();
+  return failed;
+}
+
+static int poll_fails(void)
+{
+  if (poll_cases_fail())
+    return 1;
+
+  /* Disabling payload reuse leaves borrowing and prediction enabled. */
+  evaluate("Sys.setenv(RWS_DEDUP_PAYLOADS = '0')", R_BaseEnv);
+  int failed = poll_cases_fail();
+  evaluate("Sys.unsetenv('RWS_DEDUP_PAYLOADS')", R_BaseEnv);
+  return failed;
+}
 #else
-static int interrupt_poll_fails(void)
-{
-  return 0;
-}
-static int compact_poll_fails(void)
-{
-  return 0;
-}
-static int dependent_poll_fails(void)
+static int poll_fails(void)
 {
   return 0;
 }
@@ -525,8 +539,7 @@ static void run(void* data)
   rws_options compressed = { 1 };
   *failed = !refused || wrong_r || round_trip_fails(saved, NULL)
     || round_trip_fails(saved, &compressed) || compression_fails() || metadata_fails()
-    || interrupt_poll_fails() || compact_poll_fails() || dependent_poll_fails()
-    || pairlist_root_fails() || nested_write_fails();
+    || poll_fails() || pairlist_root_fails() || nested_write_fails();
 
   /* which R this was shows in the test's output, as it need not be the one built with */
   SEXP version = evaluate("R.version.string", R_BaseEnv);
