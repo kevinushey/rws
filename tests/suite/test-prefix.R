@@ -67,6 +67,16 @@ test_that("compact can reuse the preceding text block and still decode independe
       bytes[12] <- as.raw(bitwAnd(as.integer(bytes[12]), 253L))
       expect_error(rws_unserialize(bytes), "invalid text prefix")
     }
+    # A matching tail is eligible starting at 4 KiB.
+    Sys.unsetenv("RWS_TEXT_PREFIX")
+    for (n in 4095:4096) {
+      text <- paste0(a, substr(a, 1, n))
+      bytes <- rws_serialize(text, "compact")
+      blocks <- written_blocks(bytes)
+      expect_identical(blocks$method[blocks$size == n] == 3L, n == 4096L)
+      expect_true(identical(rws_unserialize(bytes), text))
+    }
+
     # A direct raw vector can look like unfiltered text to the reader.
     # Only the suffix requested by the next frame may be used.
     Sys.setenv(RWS_TEXT_PREFIX = 1)

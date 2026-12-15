@@ -26,24 +26,6 @@ fn main() {
     build.include("inst/include");
     build.files(SOURCES);
 
-    #[cfg(feature = "system-zstd")]
-    {
-        if let Ok(zstd) = pkg_config::Config::new()
-            .atleast_version("1.4.0")
-            .probe("libzstd")
-        {
-            build.define("RWS_USE_SYSTEM_ZSTD", None);
-            build.includes(zstd.include_paths);
-        } else {
-            // Distinguish an old library from a missing one without linking it.
-            pkg_config::Config::new()
-                .cargo_metadata(false)
-                .probe("libzstd")
-                .expect("system-zstd requires libzstd");
-            println!("cargo:warning=libzstd is older than 1.4.0, using bundled Zstandard");
-        }
-    }
-
     if build.get_compiler().is_like_msvc() {
         // 'restrict' is not a keyword of the compiler's default language
         build.flag("/std:c11");
