@@ -40,6 +40,22 @@ test_that("compact can separate double rows without changing any bits", {
   })
 })
 
+test_that("balanced samples fractional range thresholds from the first full block", {
+  compression_test({
+    Sys.unsetenv("RWS_MATRIX_ROWS")
+    set.seed(58)
+    m <- matrix(sample(0:1, 65536L, TRUE), 4L) + c(0L, 4L, 0L, 4L)
+    expect_identical(bitwAnd(as.integer(rws_serialize(m)[13]), 4L), 4L)
+    short <- m[, -1L]
+    for (mode in c("balanced", "compact")) {
+      Sys.unsetenv("RWS_MATRIX_ROWS")
+      bytes <- rws_serialize(short, mode)
+      Sys.setenv(RWS_MATRIX_ROWS = 0)
+      expect_identical(bytes, rws_serialize(short, mode))
+    }
+  })
+})
+
 test_that("similar rows and short matrices retain ordinary encodings", {
   compression_test({
     set.seed(8)
@@ -67,6 +83,6 @@ test_that("wide matrix dimensions are checked before allocating scratch space", 
   expect_error(rws_unserialize(stream(1)), "invalid wide matrix")
   expect_error(rws_unserialize(stream(17)), "invalid wide matrix")
   expect_error(rws_unserialize(stream(columns = 0)), "invalid wide matrix")
-  expect_error(rws_unserialize(stream(columns = 2^24)), "invalid wide matrix")
+  expect_error(rws_unserialize(stream(rows = 16, columns = 2^20 + 1)), "invalid wide matrix")
   expect_error(rws_unserialize(stream(tag = 15)), "invalid wide matrix")
 })

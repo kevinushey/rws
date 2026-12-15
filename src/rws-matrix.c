@@ -139,7 +139,7 @@ static bool narrow_row(const uint8_t* data, size_t rows, size_t columns)
     if (min <= max && max - min < narrow)
       narrow = max - min;
   }
-  return narrow < (high - low) / 4;
+  return narrow != INT64_MAX && 4 * narrow < high - low;
 }
 
 static size_t wide_blocks(rws_writer* w, const uint8_t* data, size_t rows, size_t columns,
