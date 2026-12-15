@@ -1282,9 +1282,13 @@ static SEXP read_bindings(rws_reader* r, SEXP env, R_xlen_t n, const hash_layout
 
       if (target == r->root_env)
         check_workspace_target(sym, target);
-      /* R refuses to turn an ordinary binding into an active one */
-      if (rws_has_binding(sym, target) && !R_BindingIsActive(sym, target))
+      /* R refuses to turn an ordinary binding into an active one,
+         but removing the old binding would discard its lock. */
+      if (rws_has_binding(sym, target) && !R_BindingIsActive(sym, target)) {
+        if (R_BindingIsLocked(sym, target))
+          Rf_error("rws: cannot replace locked binding for '%s'", CHAR(PRINTNAME(sym)));
         rws_remove_binding(sym, target);
+      }
 
       R_MakeActiveBinding(sym, fun, target);
       may_be_active = true;
