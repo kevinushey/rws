@@ -304,8 +304,6 @@ static void write_atomic(rws_writer* w, SEXP x, SEXP elements, uint8_t tag, size
   size_t size = (size_t) n * element_size;
   const void* data = DATAPTR_RO(elements);
   if (!payload_reference(w, tag, data, size)) {
-    rws_put_varint(w, (uint64_t) n);
-    rws_category(w, width == 1 ? RWS_STAT_raw : RWS_STAT_numeric);
     unsigned kind = tag & RWS_KIND_MASK;
     bool predict = w->try_predict && (kind == RWS_INT || kind == RWS_REAL);
     if (predict) {
@@ -317,7 +315,15 @@ static void write_atomic(rws_writer* w, SEXP x, SEXP elements, uint8_t tag, size
       w->column_rows = (size_t) n;
     if (w->try_derived && (kind == RWS_INT || kind == RWS_REAL))
       w->derived_rows = (size_t) n;
-    rws_put_payload(w, data, size, width, kind);
+    SEXP dim = NULL;
+    if (w->try_matrix_rows && (tag & RWS_FLAG_ATTR) && (kind == RWS_REAL || kind == RWS_INT))
+      dim = rws_map_attributes(x, find_attribute, R_DimSymbol);
+
+    if (dim == NULL || !rws_write_matrix(w, data, (size_t) n, width, dim)) {
+      rws_put_varint(w, (uint64_t) n);
+      rws_category(w, width == 1 ? RWS_STAT_raw : RWS_STAT_numeric);
+      rws_put_payload(w, data, size, width, kind);
+    }
     if (w->derived_rows) {
       rws_cache_derived(&w->derived, data, (size_t) n, width);
       w->derived_rows = 0;

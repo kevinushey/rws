@@ -368,6 +368,11 @@ static void writer_write(rws_writer* w, const void* data, size_t n)
   if (n == 0)
     return;
 
+  if (w->count_bytes != NULL) {
+    *w->count_bytes += n;
+    return;
+  }
+
   if (w->file == NULL) {
     grow(&w->output, &w->output_capacity, w->output_size, n);
     memcpy(w->output + w->output_size, data, n);
@@ -1857,6 +1862,34 @@ static void write_block(
   writer_write(w, start, length + best.size);
 }
 
+/* Run the ordinary compact block search without flushing pending metadata.
+   The data may be a temporary index or column, so never borrow it. */
+void rws_matrix_blocks(rws_writer* w, const uint8_t* data, size_t n, unsigned width)
+{
+  for (size_t offset = 0; offset < n; offset += RWS_BLOCK_SIZE) {
+    size_t size = n - offset < RWS_BLOCK_SIZE ? n - offset : RWS_BLOCK_SIZE;
+    w->predict_start = offset / width;
+    write_block(w, data + offset, size, width, NULL, false);
+  }
+}
+
+/* Numeric blocks end the text prefix but never modify its bytes. Histories
+   advance once, on the original payload, after we choose the layout. */
+size_t rws_matrix_cost(rws_writer* w, const uint8_t* data, size_t n, unsigned width)
+{
+  size_t bytes = 0;
+  size_t prefix = w->prefix.size;
+  uint32_t versions = w->versions;
+  w->count_bytes = &bytes;
+  rws_matrix_blocks(w, data, n, width);
+  w->count_bytes = NULL;
+  w->versions = versions;
+  w->prefix.size = prefix;
+  w->lookup_tried = false;
+  memset(w->lookup, 0, sizeof(w->lookup));
+  return bytes;
+}
+
 /* Whether a full buffer is sent on its way, rather than grown. */
 static bool writer_streams(const rws_writer* w)
 {
@@ -1909,6 +1942,7 @@ void rws_writer_start_blocks(rws_writer* w)
   w->try_xor64 = try_method(w, "RWS_XOR64");
   w->try_delta = search_method(w, "RWS_DELTA", RWS_SAMPLE);
   w->try_predict = try_method(w, "RWS_PREDICT");
+  w->try_matrix_rows = w->compression == RWS_COMPACT && try_method(w, "RWS_MATRIX_ROWS");
   w->try_ordered = try_method(w, "RWS_ORDERED");
   w->try_group = try_method(w, "RWS_GROUP");
   w->try_linear = try_method(w, "RWS_LINEAR");

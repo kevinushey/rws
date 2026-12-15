@@ -501,7 +501,12 @@ static SEXP read_atomic(rws_reader* r, uint8_t tag, SEXPTYPE type, size_t elemen
   uint64_t length = rws_get_varint(r);
   uint8_t kind = tag & RWS_KIND_MASK;
   const rws_payload* source = NULL;
-  if (length == UINT64_MAX && r->payloads.enabled) {
+  size_t rows = 0, distinct = 0;
+  if (length == RWS_MATRIX_MARKER) {
+    if (!(r->block_versions & RWS_VERSION_MATRIX_ROWS) || (type != REALSXP && type != INTSXP))
+      rws_corrupt("invalid matrix row dictionary");
+    length = rws_matrix_shape(r, &rows, &distinct, (unsigned) element_size);
+  } else if (length == UINT64_MAX && r->payloads.enabled) {
     unsigned slot = rws_get_u8(r);
     if (slot >= RWS_PAYLOAD_SLOTS || r->payloads.slots[slot].kind != kind)
       rws_corrupt("invalid payload reference");
@@ -539,7 +544,10 @@ static SEXP read_atomic(rws_reader* r, uint8_t tag, SEXPTYPE type, size_t elemen
     r->unpolled += size;
     rws_reader_poll(r);
   } else if (size != 0) {
-    rws_get_bytes(r, data, size);
+    if (rows != 0)
+      rws_read_matrix(r, data, (size_t) n, (unsigned) element_size, rows, distinct);
+    else
+      rws_get_bytes(r, data, size);
     if (r->payloads.enabled && size >= RWS_PAYLOAD_MIN && size <= RWS_PAYLOAD_MAX)
       rws_remember(&r->payloads, kind, data, size, 0);
     if ((r->block_versions & RWS_VERSION_PREDICT) && (type == INTSXP || type == REALSXP))
@@ -1875,7 +1883,8 @@ uint8_t rws_read_header(rws_reader* r)
   r->block_versions = version & (RWS_VERSION_PALETTE | RWS_VERSION_XOR64 | RWS_VERSION_SCALES |
                                   RWS_VERSION_DELTA | RWS_VERSION_PATCHES | RWS_VERSION_PREDICT |
                                   RWS_VERSION_COLUMNS | RWS_VERSION_DERIVED | RWS_VERSION_GRID |
-                                  RWS_VERSION_RECORDS | RWS_VERSION_ORDERED | RWS_VERSION_PREFIX);
+                                  RWS_VERSION_RECORDS | RWS_VERSION_ORDERED | RWS_VERSION_PREFIX |
+                                  RWS_VERSION_MATRIX_ROWS);
   r->frame_cells = (version & RWS_VERSION_FRAME_CELLS) != 0;
   r->promise_state = (version & RWS_VERSION_PROMISE_STATE) != 0;
   if ((version & ~(r->block_versions | RWS_VERSION_FRAME_CELLS | RWS_VERSION_PROMISE_STATE)) != RWS_FORMAT_VERSION) {

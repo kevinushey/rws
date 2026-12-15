@@ -1,0 +1,115 @@
+test_that("compact stores the sorted rows and one index for the whole matrix", {
+  compression_test({
+    set.seed(125)
+    ids <- sample.int(113L, 65539L, TRUE)
+    values <- matrix(rnorm(113L * 6L), ncol = 6)
+    values[1:8, 1] <- c(0, -0, NA_real_, NaN, -NaN, Inf, -Inf, pi)
+    values[1:8, -1] <- 0
+    values[9:20, 2] <- random_doubles(12)
+    colnames(values) <- letters[1:6]
+    x <- values[ids, ]
+    attr(x, "note") <- "keep the original order"
+
+    ints <- matrix(sample.int(1000000L, 113L * 4L, TRUE), ncol = 4)
+    ints[1, 1] <- NA_integer_
+    for (m in list(x, ints[ids, ])) {
+      Sys.setenv(RWS_MATRIX_ROWS = 0)
+      before <- rws_serialize(m, "compact")
+      Sys.unsetenv("RWS_MATRIX_ROWS")
+      after <- rws_serialize(m, "compact")
+      expect_true(bitwAnd(as.integer(after[12]), 128L) != 0L)
+      expect_lt(length(after), length(before))
+      expect_identical(written_bytes(m, "compact"), after)
+      Sys.setenv(RWS_MATRIX_ROWS = 0)
+      restored <- rws_unserialize(after)
+      expect_true(identical(restored, m, num.eq = FALSE, single.NA = FALSE, attrib.as.set = FALSE))
+      expect_identical(writeBin(as.vector(restored), raw()), writeBin(as.vector(m), raw()))
+      after[12] <- as.raw(bitwAnd(as.integer(after[12]), 127L))
+      expect_error(rws_unserialize(after), "invalid matrix row dictionary")
+    }
+  })
+})
+
+test_that("sorting can pay even when a final predictor makes every QR row distinct", {
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    set.seed(18)
+    ids <- sample.int(127L, 16384L, TRUE)
+    flights <- data.frame(
+      y = rnorm(length(ids)),
+      delay = ids,
+      airline = factor(ids %% 6L),
+      extra = runif(length(ids))
+    )
+    fit <- lm(y ~ delay + airline + extra, flights)
+    m <- fit$qr$qr
+    expect_identical(length(unique(m[, ncol(m)])), nrow(m))
+    bytes <- rws_serialize(m, "compact")
+    Sys.setenv(RWS_MATRIX_ROWS = 0)
+    expect_lt(length(bytes), length(rws_serialize(m, "compact")))
+    expect_true(identical(m, rws_unserialize(bytes), num.eq = FALSE, single.NA = FALSE))
+  })
+})
+
+test_that("matrix rows preserve sharing and advance ordinary histories just once", {
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    set.seed(7)
+    m <- matrix(rnorm(64 * 8), ncol = 8)[sample.int(64, 12001, TRUE), ]
+    copy <- m + 0
+    attr(copy, "note") <- "independent"
+    x <- list(m, m, copy, m[, 1], as.numeric(m) + 10)
+    bytes <- rws_serialize(x, "compact")
+    expect_true(bitwAnd(as.integer(bytes[12]), 128L) != 0L)
+    expect_true(bitwAnd(as.integer(bytes[14]), 32L) != 0L)
+    expect_identical(bytes, written_bytes(x, "compact"))
+    y <- rws_unserialize(bytes)
+    expect_identical(y, x)
+    expect_true(same_object(y[[1]], y[[2]]))
+    expect_false(same_object(y[[1]], y[[3]]))
+  })
+})
+
+test_that("a losing matrix trial leaves compact output unchanged", {
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    set.seed(17)
+    binary <- matrix(sample(0:1, 16384L * 20L, TRUE), ncol = 20)
+    noise <- matrix(rnorm(8192L * 4L), ncol = 4)
+    for (m in list(binary, noise, matrix(1, 1023L, 2), array(binary, c(4096, 4, 20)))) {
+      Sys.setenv(RWS_MATRIX_ROWS = 0)
+      before <- rws_serialize(m, "compact")
+      Sys.setenv(RWS_MATRIX_ROWS = 1)
+      expect_identical(rws_serialize(m, "compact"), before)
+    }
+    m <- noise[rep(1:64, 256), ]
+    for (mode in c("none", "fast", "balanced")) {
+      Sys.setenv(RWS_MATRIX_ROWS = 0)
+      before <- rws_serialize(m, mode)
+      Sys.setenv(RWS_MATRIX_ROWS = 1)
+      expect_identical(rws_serialize(m, mode), before)
+    }
+  })
+})
+
+test_that("matrix dimensions, row counts and indexes are checked before use", {
+  header <- file_header(rws_serialize(1L, TRUE))
+  header[12] <- as.raw(128L)
+  marker <- as.raw(c(254, rep(255, 8), 1))
+  stream <- function(n = 1024, columns = 2, count = 1, index = 0L, tag = 12) {
+    data <- c(
+      as.raw(tag), marker, varints(c(n, columns, count)),
+      writeBin(rep(index, 1024), raw()), writeBin(c(2L, 3L), raw()), as.raw(31)
+    )
+    c(header, varints(length(data)), as.raw(0), data)
+  }
+  expect_identical(rws_unserialize(stream()), rep(2:3, each = 1024))
+  expect_error(rws_unserialize(stream(index = 1L)), "invalid matrix row index")
+  expect_error(rws_unserialize(stream(index = -1L)), "invalid matrix row index")
+  expect_error(rws_unserialize(stream(count = 0)), "invalid matrix row counts")
+  expect_error(rws_unserialize(stream(count = 1025)), "invalid matrix row counts")
+  expect_error(rws_unserialize(stream(n = 524289)), "invalid matrix row counts")
+  expect_error(rws_unserialize(stream(n = 524288, columns = 64)), "invalid matrix row counts")
+  expect_error(rws_unserialize(stream(columns = 0)), "invalid matrix row counts")
+  expect_error(rws_unserialize(stream(tag = 15)), "invalid matrix row dictionary")
+})
