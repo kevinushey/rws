@@ -184,6 +184,11 @@ test_that("a wrapper changing a column by reference cannot change an independent
   rws_register_wrapper("rws_update_column", wrap, identity)
   on.exit(rws_unregister_wrapper("rws_update_column"))
 
+  old <- Sys.getenv("RWS_DEDUP_PAYLOADS", unset = NA_character_)
+  Sys.unsetenv("RWS_DEDUP_PAYLOADS")
+  if (!is.na(old))
+    on.exit(Sys.setenv(RWS_DEDUP_PAYLOADS = old), add = TRUE)
+
   # An extracted column has no data.table class. Test both a block
   # borrowed until commit and a compressed block already written.
   for (x in list(random_integers(65536L), rep(1:11, length.out = 65536L))) {
