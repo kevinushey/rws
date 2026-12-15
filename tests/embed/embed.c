@@ -403,11 +403,42 @@ static int dependent_poll_fails(void)
   return failed;
 }
 
+/* The literal trial reaches the poll threshold. A direct interrupt
+   check during the row sort would let the event change the matrix
+   before the writer emits the chosen layout. */
+static int matrix_poll_fails(void)
+{
+  SEXP x = PROTECT(evaluate(
+    "local({ set.seed(140); "
+    "rows <- matrix(sample.int(1000000L, 128L * 64L, TRUE), ncol = 64L); "
+    "x <- rows[sample.int(128L, 65536L, TRUE), ]; x[100L] <- 0L; x })",
+    R_BaseEnv
+  ));
+  event_target = x;
+  event_called = 0;
+  event_integer = 1;
+  void (*old_events)(void) = ptr_R_ProcessEvents;
+  ptr_R_ProcessEvents = update_during_poll;
+  rws_options balanced = { 1 };
+  SEXP bytes = PROTECT(rws_serialize(x, &balanced));
+  ptr_R_ProcessEvents = old_events;
+  event_target = R_NilValue;
+
+  SEXP out = PROTECT(rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes)));
+  int failed = !event_called || INTEGER(out)[99] != 0;
+  if (failed)
+    printf("FAILED: interrupt changed a matrix during row sorting\n");
+
+  UNPROTECT(3);
+  return failed;
+}
+
 static int poll_cases_fail(void)
 {
   int failed = interrupt_poll_fails();
   failed |= compact_poll_fails();
   failed |= dependent_poll_fails();
+  failed |= matrix_poll_fails();
   return failed;
 }
 

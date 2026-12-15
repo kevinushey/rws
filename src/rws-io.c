@@ -368,6 +368,11 @@ static void writer_write(rws_writer* w, const void* data, size_t n)
   if (n == 0)
     return;
 
+  if (w->count_bytes != NULL) {
+    *w->count_bytes += n;
+    return;
+  }
+
   if (w->file == NULL) {
     grow(&w->output, &w->output_capacity, w->output_size, n);
     memcpy(w->output + w->output_size, data, n);
@@ -1870,6 +1875,58 @@ static void write_block(
   writer_write(w, start, length + best.size);
 }
 
+/* Use the same block trials when measuring a matrix as when writing it.
+   A trial can run while the previous metadata block is still buffered. */
+static void write_payload_blocks(rws_writer* w, const void* data, size_t n, unsigned width, bool stable)
+{
+  size_t buffered = w->payload_bytes;
+  const uint8_t* bytes = data;
+  block_trial trial = { 0 };
+  for (size_t offset = 0; offset < n; offset += RWS_BLOCK_SIZE) {
+    size_t size = n - offset < RWS_BLOCK_SIZE ? n - offset : RWS_BLOCK_SIZE;
+
+    /* the last full block has none to hand a trial on to, and is spared
+       sampling itself for the next; many a vector is a single block */
+    trial.lost.final = n - offset < 2 * RWS_BLOCK_SIZE;
+
+    if (w->predict_rows || w->column_rows || w->derived_rows)
+      w->predict_start = offset / width;
+
+    w->payload_bytes = stable ? size : 0;
+
+    /* a last block that is shorter is tried every way: its size says
+       nothing next to that of the others */
+    write_block(w, bytes + offset, size, width, size == RWS_BLOCK_SIZE ? &trial : NULL, stable);
+  }
+  w->payload_bytes = buffered;
+}
+
+/* The data may be a temporary index or column, so never borrow it. */
+void rws_matrix_blocks(rws_writer* w, const uint8_t* data, size_t n, unsigned width)
+{
+  write_payload_blocks(w, data, n, width, false);
+}
+
+/* Numeric blocks end the text prefix but never modify its bytes. Histories
+   advance once, on the original payload, after we choose the layout. */
+size_t rws_matrix_cost(rws_writer* w, const uint8_t* data, size_t n, unsigned width)
+{
+  size_t bytes = 0;
+  size_t prefix = w->prefix.size;
+  uint32_t versions = w->versions;
+  rws_diagnostics* stats = w->stats;
+  w->stats = NULL;
+  w->count_bytes = &bytes;
+  rws_matrix_blocks(w, data, n, width);
+  w->count_bytes = NULL;
+  w->stats = stats;
+  w->versions = versions;
+  w->prefix.size = prefix;
+  w->lookup_tried = false;
+  memset(w->lookup, 0, sizeof(w->lookup));
+  return bytes;
+}
+
 /* Whether a full buffer is sent on its way, rather than grown. */
 static bool writer_streams(const rws_writer* w)
 {
@@ -1922,6 +1979,7 @@ void rws_writer_start_blocks(rws_writer* w)
   w->try_xor64 = try_method(w, "RWS_XOR64");
   w->try_delta = search_method(w, "RWS_DELTA", RWS_SAMPLE);
   w->try_predict = try_method(w, "RWS_PREDICT");
+  w->try_matrix_rows = search_method(w, "RWS_MATRIX_ROWS", RWS_SAMPLE);
   w->try_ordered = try_method(w, "RWS_ORDERED");
   w->try_group = try_method(w, "RWS_GROUP");
   w->try_linear = try_method(w, "RWS_LINEAR");
@@ -1982,25 +2040,7 @@ static void put(rws_writer* w, const void* data, size_t n, unsigned width, bool 
       return;
     }
 
-    const uint8_t* bytes = data;
-    block_trial trial = { 0 };
-    for (size_t offset = 0; offset < n; offset += RWS_BLOCK_SIZE) {
-      size_t size = n - offset < RWS_BLOCK_SIZE ? n - offset : RWS_BLOCK_SIZE;
-
-      /* the last full block has none to hand a trial on to, and is spared
-         sampling itself for the next; many a vector is a single block */
-      trial.lost.final = n - offset < 2 * RWS_BLOCK_SIZE;
-
-      if (w->predict_rows || w->column_rows || w->derived_rows)
-        w->predict_start = offset / width;
-
-      w->payload_bytes = stable ? size : 0;
-
-      /* a last block that is shorter is tried every way: its size says
-         nothing next to that of the others */
-      write_block(w, bytes + offset, size, width, size == RWS_BLOCK_SIZE ? &trial : NULL, stable);
-    }
-    w->payload_bytes = 0;
+    write_payload_blocks(w, data, n, width, stable);
     return;
   }
 

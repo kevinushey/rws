@@ -149,6 +149,11 @@
 #define RWS_FILTER_PATCHES4 5
 #define RWS_FILTER_PATCHES8 6
 
+/* A matrix row dictionary replaces the length and data of an integer
+   or double vector. Its attributes follow in the usual order. */
+#define RWS_VERSION_MATRIX_ROWS (1u << 23)
+#define RWS_MATRIX_MARKER (UINT64_MAX - 1)
+
 #define RWS_VERSION_ORDERED (1u << 22)
 #define RWS_ORDERED_FIRST 4
 #define RWS_VERSION_PREDICT (1u << 12)
@@ -769,6 +774,8 @@ typedef struct rws_writer {
   rws_search try_aligned;
   bool try_predict;
   bool try_ordered;
+  rws_search try_matrix_rows;
+  size_t* count_bytes; /* count a trial's block bytes without writing them */
   bool try_group;
   bool try_linear;
   bool try_radix;
@@ -896,6 +903,10 @@ void rws_put_bytes(rws_writer* w, const void* data, size_t n);
  */
 void rws_put_payload(rws_writer* w, const void* data, size_t n, unsigned width, unsigned kind);
 
+void rws_matrix_blocks(rws_writer* w, const uint8_t* data, size_t n, unsigned width);
+size_t rws_matrix_cost(rws_writer* w, const uint8_t* data, size_t n, unsigned width);
+bool rws_write_matrix(rws_writer* w, const uint8_t* data, size_t n, unsigned width, SEXP dim);
+
 static inline void rws_put_u8(rws_writer* w, uint8_t value)
 {
   if (RWS_UNLIKELY(w->size == w->capacity))
@@ -1019,6 +1030,9 @@ typedef struct rws_reader {
   char* translated;
   size_t translated_capacity;
 } rws_reader;
+
+size_t rws_matrix_shape(rws_reader* r, size_t* rows, size_t* distinct, unsigned width);
+void rws_read_matrix(rws_reader* r, uint8_t* data, size_t n, unsigned width, size_t rows, size_t distinct);
 
 void rws_reader_open_file(rws_reader* r, const char* path);
 void rws_reader_open_memory(rws_reader* r, const void* data, size_t size);

@@ -19,6 +19,7 @@ add_library(
   src/rws-derived.c
   src/rws-filter.c
   src/rws-io.c
+  src/rws-matrix.c
   src/rws-predict.c
   src/rws-read.c
   src/rws-table.c
