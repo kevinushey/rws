@@ -84,19 +84,38 @@ test_that("a losing matrix trial leaves compact output unchanged", {
     set.seed(17)
     binary <- matrix(sample(0:1, 16384L * 20L, TRUE), ncol = 20)
     noise <- matrix(rnorm(8192L * 4L), ncol = 4)
-    # Two constant blocks of row indexes and eight two-value columns
-    # beat literal blocks but would exceed the reader's expansion limit.
-    runs <- matrix(rep(c(0, 1), each = 65536L, times = 8L), ncol = 8)
-    for (m in list(runs, binary, noise, matrix(1, 1023L, 2), array(binary, c(4096, 4, 20)))) {
+
+    check_fallback <- function(m) {
       Sys.setenv(RWS_MATRIX_ROWS = 0)
       before <- rws_serialize(m, "compact")
-      Sys.setenv(RWS_MATRIX_ROWS = 1)
+      Sys.unsetenv("RWS_MATRIX_ROWS")
       after <- rws_serialize(m, "compact")
       expect_identical(after, before)
       expect_identical(bitwAnd(as.integer(after[12]), 128L), 0L)
       expect_identical(rws_unserialize(after), m)
+      before
     }
-    m <- noise[rep(1:64, 256), ]
+
+    # Two constant blocks of row indexes and eight two-value columns
+    # beat literal blocks but would exceed the reader's expansion limit.
+    check_fallback(matrix(rep(c(0, 1), each = 65536L, times = 8L), ncol = 8))
+    check_fallback(binary)
+    check_fallback(noise)
+    check_fallback(array(binary, c(4096, 4, 20)))
+
+    # The same rows compress well as soon as the matrix reaches 1,024 rows.
+    m <- noise[sample.int(64L, 1024L, TRUE), ]
+    check_fallback(m[-1L, ])
+    bytes <- rws_serialize(m, "compact")
+    expect_true(bitwAnd(as.integer(bytes[12]), 128L) != 0L)
+    expect_identical(rws_unserialize(bytes), m)
+
+    # The substring is still buffered when the matrix trial runs. It needs
+    # the prefix from the full text block even after the trial loses.
+    text <- paste(sample(letters, 2^18, TRUE), collapse = "")
+    before <- check_fallback(list(text, substr(text, 1L, 12000L), binary))
+    expect_true(any(written_blocks(before)$method == 3L))
+
     for (mode in c("none", "fast", "balanced")) {
       Sys.setenv(RWS_MATRIX_ROWS = 0)
       before <- rws_serialize(m, mode)
@@ -122,8 +141,11 @@ test_that("matrix dimensions, row counts and indexes are checked before use", {
   expect_error(rws_unserialize(stream(index = -1L)), "invalid matrix row index")
   expect_error(rws_unserialize(stream(count = 0)), "invalid matrix row counts")
   expect_error(rws_unserialize(stream(count = 1025)), "invalid matrix row counts")
+  expect_error(rws_unserialize(stream(n = 1023)), "invalid matrix row counts")
   expect_error(rws_unserialize(stream(n = 524289)), "invalid matrix row counts")
   expect_error(rws_unserialize(stream(n = 524288, columns = 64)), "invalid matrix row counts")
   expect_error(rws_unserialize(stream(columns = 0)), "invalid matrix row counts")
+  expect_error(rws_unserialize(stream(columns = 1)), "invalid matrix row counts")
+  expect_error(rws_unserialize(stream(columns = 257)), "invalid matrix row counts")
   expect_error(rws_unserialize(stream(tag = 15)), "invalid matrix row dictionary")
 })
