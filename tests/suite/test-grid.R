@@ -188,7 +188,7 @@ test_that("both grid forms require exact arithmetic", {
     expect_identical(rws_unserialize(patched), c(pi, rep(1 / 64, 7)))
   } else {
     expect_error(rws_unserialize(packed), "cannot be read exactly")
-    expect_error(rws_unserialize(patched), "invalid patch parameters")
+    expect_error(rws_unserialize(patched), "cannot be read exactly")
   }
 })
 

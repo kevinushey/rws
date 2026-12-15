@@ -523,6 +523,10 @@ static int rounding_fails(void)
   if (fesetround(FE_TONEAREST))
     Rf_error("cannot restore the rounding mode");
 
+  evaluate(
+    "Sys.unsetenv(c('RWS_GRID', 'RWS_PATCHES', 'RWS_SCALES', 'RWS_DELTA', 'RWS_LINEAR'))",
+    R_BaseEnv
+  );
   SEXP cases = PROTECT(evaluate(
     "local({ set.seed(203); k <- sample.int(10000L, 32768L, TRUE); "
     "list(rep(c(0.1, 0.3), 10000), k / 3, "
@@ -535,7 +539,7 @@ static int rounding_fails(void)
   /* Ordinary decimals, grids, patches, scales, deltas, a linear column
      and whole numbers that must retain positive zero. */
   unsigned flags[] = { 0, 1u << 18, 1u << 8, 1u << 19, 1u << 10, 1u << 13, 0 };
-  int compare_bits = IDENT_NUM_AS_BITS | IDENT_NA_AS_BITS;
+  int compare_bits = 3; /* num.eq = FALSE, single.NA = FALSE, including on R 3.6 */
   int modes[] = {
     FE_DOWNWARD,
 #ifdef FE_UPWARD
