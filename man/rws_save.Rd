@@ -97,6 +97,11 @@ both a million chains and the file, is given a table of the size R
 would choose for its bindings.
 
 A failed save leaves any existing file at \code{file} untouched.
+
+\code{rws_load()} assigns each binding as it reads it. If the load fails,
+earlier assignments can remain in \code{envir}. To keep your workspace
+intact, load into a fresh environment created with \code{new.env()} and
+use that environment only after \code{rws_load()} succeeds.
 }
 
 \section{Compression}{
