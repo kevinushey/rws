@@ -9,6 +9,7 @@
  */
 
 #include <fenv.h>
+#include <float.h>
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -504,44 +505,99 @@ static SEXP read_under_rounding(void* data)
   return rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes));
 }
 
+/* A class lookup changes the mode partway through a write. */
+static R_xlen_t round_down(SEXP x)
+{
+  (void) x;
+  if (fesetround(FE_DOWNWARD))
+    Rf_error("cannot set the rounding mode");
+  return 1;
+}
+
 /* Native code can change the rounding mode between saving and loading.
    A reader can refuse a block but must never return different bits. */
 static int rounding_fails(void)
 {
-  if (fegetround() != FE_TONEAREST)
+  if (fegetround() != FE_TONEAREST || fesetround(FE_DOWNWARD))
     return 0;
+  if (fesetround(FE_TONEAREST))
+    Rf_error("cannot restore the rounding mode");
 
-  SEXP x = PROTECT(evaluate("rep(0.1, 10000)", R_BaseEnv));
-  SEXP zeros = PROTECT(evaluate("rep(c(-1, 0, 1), 10000)", R_BaseEnv));
-  rws_options balanced = { 1 };
-  SEXP bytes = PROTECT(rws_serialize(x, &balanced));
-  SEXP packed = PROTECT(rws_serialize_compact(zeros));
-  if (fesetround(FE_DOWNWARD)) {
-    UNPROTECT(4);
-    return 0;
+  SEXP cases = PROTECT(evaluate(
+    "local({ set.seed(203); k <- sample.int(10000L, 32768L, TRUE); "
+    "list(rep(c(0.1, 0.3), 10000), k / 3, "
+    "replace(k / 3, c(1, 7000, 15000, 22000), c(NA_real_, NaN, Inf, -Inf)), "
+    "signif(stats::rlnorm(32768L, 0, 4), 3), "
+    "(1e11 + cumsum(sample.int(8L, 32768L, TRUE))) / 100, "
+    "list(k, (3 * k + sample(-2:2, length(k), TRUE)) / 100), "
+    "rep(c(-1, 0, 1), 10000)) })", R_BaseEnv
+  ));
+  /* Ordinary decimals, grids, patches, scales, deltas, a linear column
+     and whole numbers that must retain positive zero. */
+  unsigned flags[] = { 0, 1u << 18, 1u << 8, 1u << 19, 1u << 10, 1u << 13, 0 };
+  int compare_bits = IDENT_NUM_AS_BITS | IDENT_NA_AS_BITS;
+  int modes[] = {
+    FE_DOWNWARD,
+#ifdef FE_UPWARD
+    FE_UPWARD,
+#endif
+  };
+  int failed = 0;
+  for (R_xlen_t i = 0; i < XLENGTH(cases); i++) {
+    SEXP x = VECTOR_ELT(cases, i);
+    SEXP bytes = PROTECT(rws_serialize_compact(x));
+#if defined(FLT_EVAL_METHOD) && FLT_EVAL_METHOD == 0 && !defined(__FAST_MATH__)
+    unsigned version;
+    memcpy(&version, RAW(bytes) + 9, 4);
+    if ((version & flags[i]) != flags[i]) {
+      printf("FAILED: decimal fixture %d did not select its encoding\n", (int) i);
+      failed = 1;
+    }
+#endif
+    for (size_t j = 0; j < sizeof(modes) / sizeof(modes[0]); j++) {
+      if (fesetround(modes[j]))
+        continue;
+      int caught = 0;
+      SEXP y = PROTECT(R_tryCatchError(read_under_rounding, bytes, note_error, &caught));
+      SEXP directed = PROTECT(rws_serialize_compact(x));
+      if (fegetround() != modes[j])
+        failed = 1;
+      if (fesetround(FE_TONEAREST))
+        Rf_error("cannot restore the rounding mode");
+      SEXP out = PROTECT(read_under_rounding(directed));
+      if ((!caught && !R_compute_identical(x, y, compare_bits)) ||
+          (caught && i == XLENGTH(cases) - 1) || !R_compute_identical(x, out, compare_bits))
+        failed = 1;
+      UNPROTECT(3);
+    }
+    UNPROTECT(1);
   }
 
-  int caught = 0;
-  SEXP y = PROTECT(R_tryCatchError(read_under_rounding, bytes, note_error, &caught));
-  SEXP out = PROTECT(read_under_rounding(packed));
-  /* The next double below 0.1 is exactly what a downward division of
-     1 by 10 would give. Do not encode it as that division. */
-  SEXP smaller = PROTECT(Rf_allocVector(REALSXP, XLENGTH(x)));
-  volatile double one = 1;
+  /* The next double below 0.1 is what a downward division of 1 by 10
+     gives. A writer must not encode it as that division. */
+  SEXP object = PROTECT(evaluate("list(list(), numeric(10000))", R_BaseEnv));
+  SEXP smaller = VECTOR_ELT(object, 1);
   for (R_xlen_t i = 0; i < XLENGTH(smaller); i++)
-    REAL(smaller)[i] = one / 10;
-  SEXP down = PROTECT(rws_serialize(smaller, &balanced));
-  int failed = fegetround() != FE_DOWNWARD;
+    REAL(smaller)[i] = 0.09999999999999999;
+  R_altrep_class_t cls = R_make_altstring_class("round", "rws.embed", R_getEmbeddingDllInfo());
+  R_set_altrep_Length_method(cls, round_down);
+  R_set_altstring_Elt_method(cls, metadata_element);
+  SEXP classes = PROTECT(R_new_altrep(cls, R_NilValue, R_NilValue));
+  Rf_setAttrib(VECTOR_ELT(object, 0), R_ClassSymbol, classes);
   if (fesetround(FE_TONEAREST))
-    Rf_error("could not restore the rounding mode");
-  SEXP restored = PROTECT(read_under_rounding(down));
-  if ((!caught && memcmp(REAL(x), REAL(y), 8 * XLENGTH(x))) ||
-      memcmp(REAL(zeros), REAL(out), 8 * XLENGTH(zeros)) ||
-      memcmp(REAL(smaller), REAL(restored), 8 * XLENGTH(smaller)))
+    Rf_error("cannot restore the rounding mode");
+  rws_options balanced = { 1 };
+  SEXP bytes = PROTECT(rws_serialize(object, &balanced));
+  if (fegetround() != FE_DOWNWARD)
+    failed = 1;
+  if (fesetround(FE_TONEAREST))
+    Rf_error("cannot restore the rounding mode");
+  SEXP restored = PROTECT(read_under_rounding(bytes));
+  if (!R_compute_identical(smaller, VECTOR_ELT(restored, 1), compare_bits))
     failed = 1;
   if (failed)
     printf("FAILED: a change of rounding mode changed packed doubles\n");
-  UNPROTECT(9);
+  UNPROTECT(5);
   return failed;
 }
 #endif
