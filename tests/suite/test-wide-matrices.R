@@ -17,8 +17,14 @@ test_that("wide matrices separate rows when their ranges differ", {
       expect_identical(rws_unserialize(bytes), m)
       bytes[13] <- as.raw(0)
       expect_error(rws_unserialize(bytes), "invalid wide matrix")
-      obj <- list(m, m, m + 0L, as.vector(m) + 1L)
-      out <- rws_unserialize(rws_serialize(obj, mode))
+
+      # Keep the independent copy within the 1 MiB payload cache limit.
+      small <- m[1:3, ]
+      obj <- list(small, small, small + 0L, as.vector(small) + 1L)
+      shared <- rws_serialize(obj, mode)
+      expect_identical(bitwAnd(as.integer(shared[13]), 4L), 4L)
+      expect_identical(bitwAnd(as.integer(shared[14]), 32L), 32L)
+      out <- rws_unserialize(shared)
       expect_identical(out, obj)
       expect_true(same_object(out[[1]], out[[2]]))
       expect_false(same_object(out[[1]], out[[3]]))
