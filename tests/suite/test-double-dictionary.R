@@ -63,6 +63,10 @@ test_that("readers check the double dictionary and every packed index", {
     bytes <- rws_serialize(x)
     blocks <- written_blocks(bytes)
     expect_identical(blocks$method[2], 0x52L)
+    selected <- blocks$method == 0x52
+    stats <- .Call(rws:::r_rws_diagnostics, x)
+    expect_identical(stats[["palette_blocks"]], as.numeric(sum(selected)))
+    expect_identical(stats[["palette_bytes"]], as.numeric(sum(blocks$written[selected])))
     at <- blocks$payload[2]
     # Change just the stored length before the dictionary. The remaining
     # bytes are still available, so the decoder sees a short payload.
@@ -132,5 +136,20 @@ test_that("the double dictionary needs four sampled matches and 4096 rows", {
     expect_identical(rws_unserialize(bytes), x)
     bytes[blocks$payload[2] + 0:1] <- writeBin(4097L, raw(), size = 2)
     expect_error(rws_unserialize(bytes), "invalid double dictionary size")
+  })
+})
+
+test_that("the index must leave room for the dictionary frame", {
+  compression_test({
+    set.seed(246)
+    x <- random_doubles(4096L)
+    # Pass the sample with four repeats. Almost all of the dictionary
+    # is noise, so it cannot fit alongside 4,096 twelve-bit indices.
+    x[c(5L, 9L, 13L, 17L)] <- x[1L]
+    before <- rws_serialize(x)
+    Sys.setenv(RWS_DOUBLE_DICTIONARY = 1)
+    bytes <- rws_serialize(x)
+    expect_identical(bytes, before)
+    expect_identical(writeBin(rws_unserialize(bytes), raw()), writeBin(x, raw()))
   })
 })
