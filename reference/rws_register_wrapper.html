@@ -94,11 +94,14 @@ other objects with wrappers, but it must not lead back to the original
 object or itself select the same wrapper. Objects written entirely by
 R's own serializer, such as constants inside bytecode, bypass these
 methods.</p>
-<p>Treat the input to each method as read-only. Methods must not change
-shared environments or external pointers in place, including the
-environment being saved or loaded into. Other objects that refer to
-them may still be loading. A method can build and modify a new
-object of its own.</p>
+<p>Treat each method's input as read-only. A <code>wrap</code> method must leave
+all objects being saved unchanged, even those it can reach through
+another reference. For example, updating a <code>data.table</code> by reference
+can change a column that rws has already processed.</p>
+<p>Methods must not change shared environments or external pointers in
+place, including the environment being saved or loaded into. Other
+objects that refer to them may still be loading. A method can build
+and modify a new object of its own.</p>
 <p>rws saves the class name and the name of the package that registered
 the methods. On read, rws loads that namespace if necessary and looks
 up the matching registration. Methods registered outside a package
