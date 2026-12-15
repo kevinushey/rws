@@ -123,6 +123,20 @@ static SEXP r_rws_cons(SEXP car, SEXP cdr, SEXP call)
   return Rf_asLogical(call) ? Rf_lcons(car, cdr) : Rf_cons(car, cdr);
 }
 
+static SEXP r_rws_car(SEXP x)
+{
+  return TYPEOF(x) == LISTSXP ? CAR(x) : R_NilValue;
+}
+
+static SEXP r_rws_force_strings(SEXP x)
+{
+  if (TYPEOF(x) != STRSXP)
+    Rf_error("'x' must be a character vector");
+
+  (void) DATAPTR_RO(x);
+  return R_NilValue;
+}
+
 static SEXP r_rws_cdr(SEXP x)
 {
   return CDR(x);
@@ -276,6 +290,7 @@ static SEXP r_rws_diagnostics(SEXP object)
     "patches_bytes",
     "predict_bytes",
     "column_bytes",
+    "record_bytes",
     "stored_blocks",
     "plain_blocks",
     "shuffled_blocks",
@@ -287,6 +302,7 @@ static SEXP r_rws_diagnostics(SEXP object)
     "patches_blocks",
     "predict_blocks",
     "column_blocks",
+    "record_blocks",
     "grouped",
     "linear",
     "radix",
@@ -486,6 +502,8 @@ static const R_CallMethodDef call_methods[] = {
   { "r_rws_extptr_is_null", (DL_FUNC) &r_rws_extptr_is_null, 1 },
   { "r_rws_new_weakref", (DL_FUNC) &r_rws_new_weakref, 2 },
   { "r_rws_cons", (DL_FUNC) &r_rws_cons, 3 },
+  { "r_rws_car", (DL_FUNC) &r_rws_car, 1 },
+  { "r_rws_force_strings", (DL_FUNC) &r_rws_force_strings, 1 },
   { "r_rws_cdr", (DL_FUNC) &r_rws_cdr, 1 },
   { "r_rws_exact_division", (DL_FUNC) &r_rws_exact_division, 0 },
   { "r_rws_bare_object", (DL_FUNC) &r_rws_bare_object, 0 },

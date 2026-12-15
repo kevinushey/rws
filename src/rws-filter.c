@@ -787,6 +787,17 @@ static const double powers_of_ten[RWS_MAX_EXPONENT + 1] = {
   1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9
 };
 
+static inline int64_t nearest_whole(double scaled)
+{
+  /* To the nearest whole number. Adding a half to 'scaled' first would
+     round the sum, which above 2^52 turns an odd number into an even
+     one; the fraction of a number this size is exact. */
+  int64_t rounded = (int64_t) scaled;
+  double fraction = scaled - (double) rounded;
+  rounded += (fraction >= 0.5) - (fraction <= -0.5);
+  return rounded;
+}
+
 /*
  * Whether 'x' is exactly 'whole / 10^exponent' as a reader will compute it.
  * This is the only test of what gets packed: however 'whole' was arrived
@@ -801,12 +812,7 @@ static inline bool as_decimal(double x, unsigned exponent, int64_t* whole)
   if (!(fabs(scaled) <= RWS_WHOLE_LIMIT))
     return false; /* too large, infinite, or not a number */
 
-  /* To the nearest whole number. Adding a half to 'scaled' first would
-     round the sum, which above 2^52 turns an odd number into an even
-     one; the fraction of a number this size is exact. */
-  int64_t rounded = (int64_t) scaled;
-  double fraction = scaled - (double) rounded;
-  rounded += (fraction >= 0.5) - (fraction <= -0.5);
+  int64_t rounded = nearest_whole(scaled);
 
   /* whole numbers are the common case, and need no division */
   double back = exponent == 0 ? (double) rounded : (double) rounded / powers_of_ten[exponent];
@@ -817,6 +823,29 @@ static inline bool as_decimal(double x, unsigned exponent, int64_t* whole)
   return true;
 }
 
+/* A reciprocal rounded once before multiplying is not the same as
+   dividing the whole number by the power of ten. Repeat the operation
+   that produced the input, including that first rounding. */
+static double grid_value(double whole, unsigned scale)
+{
+  if (scale <= 2 * RWS_MAX_EXPONENT)
+    return whole * (1.0 / powers_of_ten[scale - RWS_MAX_EXPONENT]);
+  return whole / (double) (scale - RWS_GRID_OFFSET);
+}
+
+static bool on_grid(double x, unsigned scale, int64_t* whole)
+{
+  double factor = scale <= 2 * RWS_MAX_EXPONENT
+    ? powers_of_ten[scale - RWS_MAX_EXPONENT]
+    : (double) (scale - RWS_GRID_OFFSET);
+  double scaled = x * factor;
+  if (!(fabs(scaled) <= RWS_WHOLE_LIMIT))
+    return false;
+  *whole = (int64_t) nearest_whole(scaled);
+  double back = grid_value((double) *whole, scale);
+  return memcmp(&back, &x, sizeof(x)) == 0;
+}
+
 /* The index of the special element with these bits, or 'n_special'. */
 static unsigned find_special(const rws_packing* packing, uint64_t bits)
 {
@@ -825,6 +854,81 @@ static unsigned find_special(const rws_packing* packing, uint64_t bits)
     j++;
 
   return j;
+}
+
+/* Try the coarser grids first. Sampling is only a hint: every value
+   must subsequently match bit for bit or be written as an exception. */
+static unsigned sample_grid(const uint8_t* data, size_t count)
+{
+  for (unsigned scale = RWS_MAX_EXPONENT + 1; scale <= RWS_MAX_GRID; scale++) {
+    unsigned misses = 0;
+    int64_t min = INT64_MAX, max = INT64_MIN;
+    for (size_t i = 0; i < 32; i++) {
+      double x;
+      int64_t whole;
+      memcpy(&x, data + 8 * (i * count / 32), 8);
+      if (on_grid(x, scale, &whole)) {
+        min = whole < min ? whole : min;
+        max = whole > max ? whole : max;
+      } else if (++misses > RWS_MAX_SPECIAL) {
+        break;
+      }
+    }
+    /* A finer multiplier can reproduce all the samples, yet need
+       more than 32 bits where a simple quotient would fit. */
+    if (misses <= RWS_MAX_SPECIAL && max - min <= UINT32_MAX)
+      return scale;
+  }
+  return 0;
+}
+
+#define PATCH_LIMIT 1024
+
+bool rws_plan_grid(rws_writer* w, const uint8_t* data, size_t n, rws_packing* plan, bool* patch)
+{
+  size_t count = n / 8;
+  unsigned scale = sample_grid(data, count);
+  if (!scale)
+    return false;
+
+  *plan = (rws_packing) { .exponent = (uint8_t) scale };
+  int64_t min = INT64_MAX, max = INT64_MIN;
+  unsigned exceptions = 0;
+  bool patches = false;
+  for (size_t i = 0; i < count; i++) {
+    double x;
+    memcpy(&x, data + 8 * i, 8);
+    int64_t whole;
+    if (on_grid(x, scale, &whole)) {
+      min = whole < min ? whole : min;
+      max = whole > max ? whole : max;
+      w->wholes[i] = whole;
+    } else {
+      uint64_t bits;
+      memcpy(&bits, data + 8 * i, 8);
+      w->wholes[i] = 0;
+      exceptions++;
+      if (find_special(plan, bits) == plan->n_special) {
+        if (plan->n_special < RWS_MAX_SPECIAL)
+          plan->special[plan->n_special++] = bits;
+        else
+          patches = true;
+      }
+      if (patches && (!w->try_patches || exceptions > PATCH_LIMIT))
+        return false;
+    }
+  }
+
+  if (min > max)
+    return false;
+  plan->base = min;
+  if (patches)
+    plan->n_special = 0;
+  if (!set_bits(plan, true, (uint64_t) (max - min)))
+    return false;
+
+  *patch = patches;
+  return true;
 }
 
 /* What a plan has made of the elements that it has looked at. */
@@ -1420,7 +1524,7 @@ static inline void decode_doubles(
   unsigned specials,
   bool divides
 ) {
-  double divisor = powers_of_ten[packing->exponent];
+  double divisor = packing->exponent <= RWS_MAX_EXPONENT ? powers_of_ten[packing->exponent] : 1;
   double base = (double) packing->base;
   uint32_t mask = code_mask(packing->bits);
 
@@ -1431,7 +1535,7 @@ static inline void decode_doubles(
   for (size_t i = 0; i < count; i++) {
     double x = base + (double) codes[i];
     if (divides)
-      x /= divisor;
+      x = packing->exponent <= RWS_MAX_EXPONENT ? x / divisor : grid_value(x, packing->exponent);
 
     uint64_t bits;
     memcpy(&bits, &x, sizeof(bits));
@@ -1795,7 +1899,6 @@ void rws_decode_delta(rws_reader* r, size_t bytes, size_t n, unsigned width, uin
    (16-bit position, original bytes) pairs, and one code per element.
    A patched element has a placeholder code of zero. */
 #define PATCH_HEADER 12
-#define PATCH_LIMIT 1024
 
 static size_t try_patches(rws_writer* w, const uint8_t* data, size_t n, unsigned width,
                           int64_t base, unsigned exponent, unsigned bits, uint8_t* dest)
@@ -1816,7 +1919,8 @@ static size_t try_patches(rws_writer* w, const uint8_t* data, size_t n, unsigned
     } else {
       double value;
       memcpy(&value, from, 8);
-      regular = as_decimal(value, exponent, &whole);
+      regular = exponent <= RWS_MAX_EXPONENT ? as_decimal(value, exponent, &whole)
+                                             : on_grid(value, exponent, &whole);
     }
     uint64_t code = (uint64_t) whole - (uint64_t) base;
     if (regular && code <= code_mask(bits)) {
@@ -1843,7 +1947,8 @@ static size_t try_patches(rws_writer* w, const uint8_t* data, size_t n, unsigned
   return size;
 }
 
-size_t rws_encode_patches(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest)
+size_t rws_encode_patches(rws_writer* w, const uint8_t* data, size_t n, unsigned width,
+                          const rws_packing* grid, uint8_t* dest)
 {
   /* Use several disjoint hints, then compare a narrow range and one
      with extra space on either side. Cost includes every exception. */
@@ -1856,7 +1961,7 @@ size_t rws_encode_patches(rws_writer* w, const uint8_t* data, size_t n, unsigned
       hint = sample;
   }
   if (hint.bits >= 32)
-    return 0;
+    return grid ? try_patches(w, data, n, width, grid->base, grid->exponent, grid->bits, dest) : 0;
 
   int64_t limit = width == 4 ? INT32_MAX : (int64_t) RWS_WHOLE_LIMIT;
   int64_t base = hint.base - ((int64_t) 1 << hint.bits) / 2;
@@ -1867,7 +1972,14 @@ size_t rws_encode_patches(rws_writer* w, const uint8_t* data, size_t n, unsigned
   size_t wide = try_patches(w, data, n, width, base, hint.exponent, hint.bits + 1, wider);
   if (wide && (!narrow || wide < narrow)) {
     memcpy(dest, wider, wide);
-    return wide;
+    narrow = wide;
+  }
+  if (grid) {
+    size_t size = try_patches(w, data, n, width, grid->base, grid->exponent, grid->bits, wider);
+    if (size && (!narrow || size < narrow)) {
+      memcpy(dest, wider, size);
+      return size;
+    }
   }
   return narrow;
 }
@@ -1884,7 +1996,8 @@ void rws_decode_patches(rws_reader* r, size_t bytes, size_t n, unsigned width, u
   size_t count = n / width;
   size_t offset = PATCH_HEADER + exceptions * (2 + width);
   int64_t limit = width == 4 ? INT32_MAX : (int64_t) RWS_WHOLE_LIMIT;
-  if (base < -limit || base > limit || bits > 32 || exponent > RWS_MAX_EXPONENT ||
+  if (base < -limit || base > limit || bits > 32 || exponent > RWS_MAX_GRID ||
+      (exponent > RWS_MAX_EXPONENT && !(r->block_versions & RWS_VERSION_GRID)) ||
       (exponent && (width == 4 || !RWS_EXACT_DIVISION)) ||
       !exceptions || exceptions > PATCH_LIMIT || exceptions > count ||
       bytes != offset + rws_packed_size(count, bits))
@@ -1899,7 +2012,8 @@ void rws_decode_patches(rws_reader* r, size_t bytes, size_t n, unsigned width, u
       int32_t value = (int32_t) whole;
       memcpy(dest + i * width, &value, width);
     } else {
-      double value = (double) whole / powers_of_ten[exponent];
+      double value = exponent <= RWS_MAX_EXPONENT ? (double) whole / powers_of_ten[exponent]
+                                                  : grid_value((double) whole, exponent);
       memcpy(dest + i * width, &value, width);
     }
   }
@@ -1913,4 +2027,163 @@ void rws_decode_patches(rws_reader* r, size_t bytes, size_t n, unsigned width, u
     memcpy(dest + position * width, next + 2, width);
     previous = position;
   }
+}
+
+/* ---- packing: a decimal scale per double ---- */
+
+/* Every power up to 10^22 is an exact binary64 integer. A negative
+   exponent divides by the corresponding integer, a positive one
+   multiplies. The next code introduces an exceptional bit pattern. */
+#define SCALE_LIMIT 22
+#define SCALE_EXCEPTION (2 * SCALE_LIMIT + 1)
+#define SCALES_HEADER 7
+
+static const double scale_powers[SCALE_LIMIT + 1] = {
+  1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11,
+  1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22
+};
+
+static double at_scale(int32_t digits, int power)
+{
+  return power < 0 ? digits / scale_powers[-power] : digits * scale_powers[power];
+}
+
+/* Look for the coarsest exact scale. A match stays exact at a finer
+   scale until the digits overflow: the exact real quantity rounded by
+   the reader is unchanged. At this precision the nearest candidate
+   integer is unambiguous. Only a bitwise match is ever accepted. */
+static bool short_decimal(const uint8_t* from, int32_t* digits, uint8_t* scale)
+{
+  double x;
+  memcpy(&x, from, 8);
+  int low = -SCALE_LIMIT, high = SCALE_LIMIT;
+  bool found = false;
+  while (low <= high) {
+    int power = low + (high - low) / 2;
+    double shifted = power < 0 ? x * scale_powers[-power] : x / scale_powers[power];
+    if (!(fabs(shifted) <= RWS_WHOLE_LIMIT)) {
+      low = power + 1;
+      continue;
+    }
+    int64_t rounded = nearest_whole(shifted);
+    if (rounded < INT32_MIN || rounded > INT32_MAX) {
+      low = power + 1;
+      continue;
+    }
+    int32_t whole = (int32_t) rounded;
+    double back = at_scale(whole, power);
+    if (memcmp(&back, from, 8) != 0) {
+      high = power - 1;
+      continue;
+    }
+    *digits = whole;
+    *scale = (uint8_t) (power + SCALE_LIMIT);
+    found = true;
+    low = power + 1;
+  }
+  return found;
+}
+
+/* Signed 32-bit minimum, one byte for the bit width, 16-bit count
+   and the original bytes of exceptions in encounter order. Separate
+   Zstandard frames hold packed digit offsets (if any) and a byte per
+   scale. A sentinel scale consumes an exception and has offset zero. */
+size_t rws_encode_scales(rws_writer* w, const uint8_t* data, size_t n, uint8_t* dest)
+{
+  size_t count = n / 8;
+  unsigned misses = 0;
+  for (size_t i = 0; i < 32; i++) {
+    int32_t digits;
+    uint8_t scale;
+    if (!short_decimal(data + 8 * (i * count / 32), &digits, &scale) && ++misses > 3)
+      return 0;
+  }
+
+  /* Reserve up to four bytes per packed offset before the scales. */
+  uint8_t* scales = (uint8_t*) w->wholes + 4 * count;
+  uint16_t exceptions = 0;
+  int32_t min = INT32_MAX, max = INT32_MIN;
+  for (size_t i = 0; i < count; i++) {
+    int32_t digits;
+    const uint8_t* from = data + 8 * i;
+    if (short_decimal(from, &digits, &scales[i])) {
+      min = digits < min ? digits : min;
+      max = digits > max ? digits : max;
+      w->codes[i] = (uint32_t) digits;
+    } else {
+      if (exceptions == PATCH_LIMIT)
+        return 0;
+      memcpy(dest + SCALES_HEADER + 8 * exceptions++, from, 8);
+      scales[i] = SCALE_EXCEPTION;
+    }
+  }
+
+  size_t header = SCALES_HEADER + 8 * exceptions;
+  if (min > max || header >= n)
+    return 0;
+  for (size_t i = 0; i < count; i++)
+    w->codes[i] = scales[i] == SCALE_EXCEPTION ? 0 : w->codes[i] - (uint32_t) min;
+  unsigned bits = bits_for((uint64_t) ((int64_t) max - min));
+  size_t packed = rws_packed_size(count, bits);
+  pack_bits(w->codes, count, bits, scales - packed);
+  size_t bytes = 0;
+  if (packed) {
+    bytes = rws_zstd_compress(w->encoder, scales - packed, packed, dest + header, n - header);
+    if (!bytes)
+      return 0;
+  }
+  size_t offset = header + bytes;
+  size_t last = rws_zstd_compress(w->encoder, scales, count, dest + offset, n - offset);
+  if (!last)
+    return 0;
+
+  memcpy(dest, &min, 4);
+  dest[4] = (uint8_t) bits;
+  memcpy(dest + 5, &exceptions, 2);
+  return offset + last;
+}
+
+void rws_decode_scales(rws_reader* r, size_t bytes, size_t n, uint8_t* dest)
+{
+  if (!RWS_EXACT_DIVISION)
+    Rf_error("rws: input holds numbers in a form that cannot be read exactly on this platform");
+  if (bytes < SCALES_HEADER)
+    rws_corrupt("invalid scale header");
+  int32_t min;
+  uint16_t exceptions;
+  memcpy(&min, r->work, 4);
+  unsigned bits = r->work[4];
+  memcpy(&exceptions, r->work + 5, 2);
+  size_t header = SCALES_HEADER + 8 * exceptions;
+  size_t count = n / 8;
+  if (bits > 32 || exceptions > PATCH_LIMIT || exceptions > count || header >= bytes ||
+      count < RWS_PACK_SLACK)
+    rws_corrupt("invalid scale parameters");
+
+  /* Offsets and scales fit in five bytes per element. Decode them
+     into the output buffer and retain both in the codes buffer while
+     rebuilding the doubles. The scales supply unpack_bits()'s slack. */
+  size_t packed = rws_packed_size(count, bits);
+  if (!rws_zstd_decompress(r->decoder, r->work + header, bytes - header, dest, packed + count))
+    rws_corrupt("invalid scale stream");
+  unpack_bits(dest, count, bits, r->codes);
+  uint8_t* scales = (uint8_t*) (r->codes + count);
+  memcpy(scales, dest + packed, count);
+
+  size_t used = 0;
+  for (size_t i = 0; i < count; i++) {
+    if (scales[i] == SCALE_EXCEPTION) {
+      if (used == exceptions || r->codes[i] != 0)
+        rws_corrupt("invalid scale exception");
+      memcpy(dest + 8 * i, r->work + SCALES_HEADER + 8 * used++, 8);
+    } else {
+      int64_t digits = (int64_t) min + r->codes[i];
+      if (scales[i] >= SCALE_EXCEPTION || digits > INT32_MAX)
+        rws_corrupt("invalid scaled decimal");
+      double value = at_scale((int32_t) digits, (int) scales[i] - SCALE_LIMIT);
+      memcpy(dest + 8 * i, &value, 8);
+    }
+  }
+  if (used != exceptions)
+    rws_corrupt("invalid scale exception count");
 }
