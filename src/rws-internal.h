@@ -50,8 +50,8 @@
  *            8 bytes for each special element (RWS_FILTER_PACK8 only)
  *
  * Stored blocks with a variable-length filter payload include its byte count.
- * PREDICT4 and PREDICT8 contain a prediction header and a Zstandard
- * frame of shuffled residuals. They may refer to earlier payloads by
+ * PREDICT4 and PREDICT8 contain a prediction header and one or more
+ * Zstandard frames of shuffled residuals. They may refer to earlier payloads by
  * position in a bounded history. See rws-predict.c for the layout.
  * COLUMNS4 and COLUMNS8 carry a separate header and frame for grouping,
  * linear residuals, mixed-radix values or derived columns. See
@@ -144,6 +144,8 @@
 #define RWS_FILTER_PATCHES4 5
 #define RWS_FILTER_PATCHES8 6
 
+#define RWS_VERSION_ORDERED (1u << 22)
+#define RWS_ORDERED_FIRST 4
 #define RWS_VERSION_PREDICT (1u << 12)
 #define RWS_FILTER_PREDICT4 12
 #define RWS_FILTER_PREDICT8 13
@@ -562,6 +564,8 @@ enum {
   RWS_STAT_stride,
   RWS_STAT_difference,
   RWS_STAT_lookup,
+  RWS_STAT_first_order,
+  RWS_STAT_second_order,
   RWS_STAT_pack_width,
   RWS_STAT_pack_precision,
   RWS_STAT_pack_exceptions,
@@ -744,6 +748,7 @@ typedef struct rws_writer {
   bool try_chunks;
   rws_search try_aligned;
   bool try_predict;
+  bool try_ordered;
   bool try_group;
   bool try_linear;
   bool try_radix;
@@ -1097,6 +1102,7 @@ unsigned rws_column_stat(unsigned method);
 size_t rws_encode_derived(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest);
 void rws_decode_derived(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest);
 
+size_t rws_encode_ordered(rws_writer* w, const uint8_t* data, size_t n, uint8_t* dest, uint8_t* scratch);
 size_t rws_encode_prediction(
   rws_writer* w,
   const uint8_t* data,

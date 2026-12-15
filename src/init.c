@@ -311,6 +311,8 @@ static SEXP r_rws_diagnostics(SEXP object)
     "stride",
     "difference",
     "lookup",
+    "first_order",
+    "second_order",
     "pack_width",
     "pack_precision",
     "pack_exceptions",

@@ -39,8 +39,9 @@ First occurrences are common to both.
 The estimates exclude framing and do not predict final byte savings.
 
 With [prediction](prediction.md) enabled, `predict_blocks` and
-`predict_bytes` cover the four prediction methods together. The counters
-`adjacent`, `stride`, `difference` and `lookup` count winning blocks by
+`predict_bytes` cover all prediction methods together. The counters
+`adjacent`, `stride`, `difference`, `lookup`, `first_order` and
+`second_order` count winning blocks by
 method. Byte-aligned blocks use the existing repacked counters.
 
 The [column methods](columns.md) report `column_blocks` and

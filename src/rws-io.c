@@ -1632,6 +1632,21 @@ static void write_block(
     }
   }
 
+  if (w->try_ordered && width == 8 && n >= RWS_FILTER_MIN_SIZE && plan == NULL) {
+    uint8_t* second = buffer + RWS_BLOCK_SIZE + BLOCK_HEADER_MAX;
+    uint8_t* third = second + rws_zstd_bound(RWS_BLOCK_SIZE) + BLOCK_HEADER_MAX;
+    uint8_t* dest = best.data == buffer ? second : buffer;
+    uint8_t* scratch = best.data == third ? second : third;
+    size_t size = rws_encode_ordered(w, data, n, dest, scratch);
+    encoding candidate = { dest, size, RWS_CODEC_STORED, RWS_FILTER_PREDICT8 };
+    if (size && block_size(n, &candidate, NULL) < length + best.size) {
+      best = candidate;
+      length = encode_block_header(header, n, &best, NULL);
+      if (trial != NULL)
+        *trial = (block_trial) { 0 };
+    }
+  }
+
   if (records) {
     encoding gathered = { w->records->encoded, records, RWS_CODEC_RECORDS, RWS_FILTER_NONE };
     size_t bytes = block_size(n, &gathered, NULL);
@@ -1669,6 +1684,8 @@ static void write_block(
     version |= RWS_VERSION_GRID;
   if (version == RWS_VERSION_COLUMNS && best.data[0] >= RWS_DERIVED_FIRST)
     version = RWS_VERSION_DERIVED;
+  if (version == RWS_VERSION_PREDICT && best.data[0] >= RWS_ORDERED_FIRST)
+    version = RWS_VERSION_ORDERED;
   w->versions |= version;
   if (w->stats != NULL) {
     account_block(w, data, &best, length + best.size);
@@ -1748,6 +1765,7 @@ void rws_writer_start_blocks(rws_writer* w)
   w->try_xor64 = try_method(w, "RWS_XOR64");
   w->try_delta = search_method(w, "RWS_DELTA", RWS_SAMPLE);
   w->try_predict = try_method(w, "RWS_PREDICT");
+  w->try_ordered = try_method(w, "RWS_ORDERED");
   w->try_group = try_method(w, "RWS_GROUP");
   w->try_linear = try_method(w, "RWS_LINEAR");
   w->try_derived = try_method(w, "RWS_DERIVED");
@@ -2214,6 +2232,8 @@ static void read_block_header(rws_reader* r, block* b)
   uint32_t version = block_version(b->filter);
   if (version == RWS_VERSION_COLUMNS)
     version |= RWS_VERSION_DERIVED;
+  if (b->filter == RWS_FILTER_PREDICT8)
+    version |= RWS_VERSION_ORDERED;
   if (b->filter > RWS_FILTER_PACK8 && !(version & r->block_versions))
     rws_corrupt("unknown block filter");
   if (b->size % filter_width(b->filter) != 0)
