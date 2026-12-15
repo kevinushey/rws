@@ -1,10 +1,18 @@
 # Round-trips objects as other packages make them: model fits, plots,
 # Bioconductor's containers, spatial data. See tests/suite/test-packages.R,
 # which is left out of the built package because of what it needs installed.
+#
+# Not run for pull requests, which would wait on it longer than on any
+# other check. For a branch that changes that file, run it by hand:
+#
+#   gh workflow run packages.yaml --ref <branch>
 on:
   push:
     branches: [main, master]
-  pull_request:
+  schedule:
+    # Mondays at 07:23 UTC, to catch new releases of the packages
+    - cron: '23 7 * * 1'
+  workflow_dispatch:
 
 name: packages.yaml
 
