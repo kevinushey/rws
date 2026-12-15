@@ -71,6 +71,20 @@ test_that("string planes preserve all headers, including references and encoding
   })
 })
 
+test_that("string planes run from the first column through the last partial row", {
+  x <- sprintf("%03d", 1:100)
+  bytes <- rws_serialize(x, FALSE)
+  body <- bytes[-seq_along(file_header(bytes))]
+  stride <- 4L
+  expect_true(length(body) %% stride != 0)
+  indices <- seq_along(body) - 1L
+  frame <- zstd_frame(body[order(indices %% stride, indices)])
+  header <- file_header(rws_serialize(x, TRUE))
+  header[13] <- as.raw(1)
+  block <- c(varints(length(body)), as.raw(7), varints(length(frame) + 1), as.raw(stride), frame)
+  expect_identical(rws_unserialize(c(header, block)), x)
+})
+
 test_that("string planes validate the stride and the compressed bytes", {
   header <- file_header(rws_serialize(1, TRUE))
   header[13] <- as.raw(1)

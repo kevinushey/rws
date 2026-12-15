@@ -2,9 +2,10 @@
 
 Balanced and compact compare one additional Zstandard frame when a
 block consists mostly of new character vector entries of the same
-encoded width. Each literal in a vector with at least 1,024 elements
-votes for its width, including the varint header. Different widths
-cancel in pairs. If the remaining votes account for more than half a
+encoded width. A new literal votes only if the vector has at least
+1,024 elements and the literal fits entirely in this block. Its width
+must be 2 through 64 bytes including the varint header. Different
+widths cancel in pairs. If the remaining votes account for more than half a
 block of at least 4 KiB, the writer tries that stride. The trial uses
 existing scratch space. Fast mode skips it, as does
 `RWS_STRING_PLANES=0`.
