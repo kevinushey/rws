@@ -418,10 +418,13 @@ jobs:
           echo '#error expected the private zstd.h' > "$prefix/fallback/zstd.h"
           echo "RWS_ZSTD_CPPFLAGS = -I$prefix/include" > "$prefix/Makevars"
           echo "RWS_ZSTD_LDFLAGS = -L$prefix/lib -Wl,-rpath,$prefix/lib" >> "$prefix/Makevars"
-          CPATH="$prefix/fallback" PKG_CONFIG_PATH="" PKG_CONFIG_LIBDIR="$prefix/pkgconfig" RWS_USE_SYSTEM_ZSTD=1 \
-            R_MAKEVARS_USER="$prefix/Makevars" \
-            R CMD INSTALL --preclean -l "$RUNNER_TEMP/system" .
-          patchelf --print-needed "$RUNNER_TEMP/system/rws/libs/rws.so" | grep -Fx librws-zstd.so
+          # Makevars selects the private copy with or without an old system .pc.
+          for pc in "$prefix/pkgconfig" "$RUNNER_TEMP/old/pkgconfig"; do
+            CPATH="$prefix/fallback" PKG_CONFIG_PATH="" PKG_CONFIG_LIBDIR="$pc" RWS_USE_SYSTEM_ZSTD=1 \
+              R_MAKEVARS_USER="$prefix/Makevars" \
+              R CMD INSTALL --preclean -l "$RUNNER_TEMP/system" .
+            patchelf --print-needed "$RUNNER_TEMP/system/rws/libs/rws.so" | grep -Fx librws-zstd.so
+          done
 
           sed -e "s|^libdir=.*|libdir=$prefix/lib|" -e "s|^includedir=.*|includedir=$prefix/include|" \
             "$(pkg-config --variable=pcfiledir libzstd)/libzstd.pc" > "$prefix/pkgconfig/libzstd.pc"

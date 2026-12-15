@@ -20,7 +20,13 @@ libs=""
 if test "${RWS_USE_SYSTEM_ZSTD:-}" = 1; then
   cflags='$(RWS_ZSTD_CPPFLAGS)'
   ldflags='$(RWS_ZSTD_LDFLAGS)'
-  if pkg-config --exists libzstd 2>/dev/null; then
+  # A private installation can supersede an obsolete system package.
+  # Keep the old package's include and link flags out of that build.
+  old=0
+  if pkg-config --exists 'libzstd < 1.4.0' 2>/dev/null; then
+    old=1
+    ldflags="$ldflags -lzstd"
+  elif pkg-config --exists libzstd 2>/dev/null; then
     cflags="$cflags $(zstd_flags includedir --cflags)"
     ldflags="$ldflags $(zstd_flags libdir --libs)"
   else
@@ -45,11 +51,15 @@ if test "${RWS_USE_SYSTEM_ZSTD:-}" = 1; then
     ${MAKE:-make} -s "$@" -f - rws-zstd-check <<EOF
 PKG_CPPFLAGS = $cppflags $cflags
 rws-zstd-check:
-	printf '%s\n' '#include <zstd.h>' '#if ZSTD_VERSION_NUMBER < 10400' 'rws_old_zstd' '#endif' | \$(CC) \$(ALL_CPPFLAGS) \$(ALL_CFLAGS) -E -
+	set -- \$(RWS_ZSTD_CPPFLAGS); \\
+	if test "$old" = 1 && test "\$\$#" = 0; then \\
+	  echo rws_old_zstd; \\
+	else \\
+	  printf '%s\n' '#include <zstd.h>' '#if ZSTD_VERSION_NUMBER < 10400' 'rws_old_zstd' '#endif' | \$(CC) \$(ALL_CPPFLAGS) \$(ALL_CFLAGS) -E -; \\
+	fi
 EOF
   )
-  if printf '%s\n' "$version" | grep -q '^rws_old_zstd' ||
-     { test -z "${RWS_ZSTD_CPPFLAGS:-}" && pkg-config --exists 'libzstd < 1.4.0' 2>/dev/null; }; then
+  if printf '%s\n' "$version" | grep -q '^rws_old_zstd'; then
     echo "libzstd is older than 1.4.0, using bundled Zstandard"
   else
     cppflags="$cppflags -DRWS_USE_SYSTEM_ZSTD $cflags"
