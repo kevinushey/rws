@@ -71,7 +71,8 @@ static int compare_rows(const uint8_t* data, size_t n, size_t rows, unsigned wid
 }
 
 /* Merge row numbers, then reuse the two buffers for the dictionary's
-   representatives and the inverse mapping. */
+   representatives and the inverse mapping. The block trials account for
+   interrupt polling. Running R event hooks here could change the rows. */
 static size_t index_rows(const uint8_t* data, size_t n, size_t rows, unsigned width,
                          int* order, int* index)
 {
@@ -79,7 +80,6 @@ static size_t index_rows(const uint8_t* data, size_t n, size_t rows, unsigned wi
     order[i] = (int) i;
 
   for (size_t step = 1; step < rows; step *= 2) {
-    R_CheckUserInterrupt();
     for (size_t start = 0; start < rows; start += step * 2) {
       size_t mid = start + step < rows ? start + step : rows;
       size_t end = mid + step < rows ? mid + step : rows;

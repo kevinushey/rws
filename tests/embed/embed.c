@@ -17,6 +17,10 @@
 #include <Rembedded.h>
 #include <Rinternals.h>
 #include <R_ext/Altrep.h>
+#ifndef _WIN32
+#define R_INTERFACE_PTRS
+#include <Rinterface.h>
+#endif
 #include <R_ext/Parse.h>
 
 static SEXP evaluate(const char* code, SEXP env)
@@ -291,6 +295,171 @@ static int metadata_fails(void)
   return failed;
 }
 
+#ifndef _WIN32
+static SEXP event_target;
+static int event_called;
+static int event_integer;
+
+static void update_during_poll(void)
+{
+  if (event_target != R_NilValue && !event_called) {
+    event_called = 1;
+    if (event_integer)
+      INTEGER(event_target)[99] = 1;
+    else
+      RAW(event_target)[99] = 1;
+  }
+}
+
+/* Repeated payloads reach the writer's interrupt threshold.
+   The event hook changes an unsampled value in the first vector. */
+static int interrupt_poll_fails(void)
+{
+  SEXP object = PROTECT(evaluate(
+    "local({ set.seed(137); x <- as.raw(sample.int(256L, 2^20, TRUE) - 1L); "
+    "x[100L] <- as.raw(0); "
+    "c(list(x), lapply(1:32, function(i) x[]), "
+    "list(replace(x, 100L, as.raw(1)))) })",
+    R_BaseEnv
+  ));
+  event_target = VECTOR_ELT(object, 0);
+  event_called = 0;
+  event_integer = 0;
+  void (*old_events)(void) = ptr_R_ProcessEvents;
+  ptr_R_ProcessEvents = update_during_poll;
+  rws_options balanced = { 1 };
+  SEXP bytes = PROTECT(rws_serialize(object, &balanced));
+  ptr_R_ProcessEvents = old_events;
+  event_target = R_NilValue;
+
+  SEXP out = PROTECT(rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes)));
+  int failed = !event_called || RAW(VECTOR_ELT(out, 0))[99] != 0 ||
+    RAW(VECTOR_ELT(out, 33))[99] != 1;
+  if (failed)
+    printf("FAILED: an interrupt event changed a borrowed payload\n");
+
+  UNPROTECT(3);
+  return failed;
+}
+
+/* An event during a compact literal must wait until its encoding and
+   prediction histories are complete. Later references use saved bytes. */
+static int compact_poll_fails(void)
+{
+  SEXP object = PROTECT(evaluate(
+    "local({ set.seed(138); "
+    "padding <- as.raw(sample.int(256L, 31L * 2^19, TRUE) - 1L); "
+    "table <- structure(list(a = raw(2^18)), class = 'data.table'); "
+    "x <- raw(2^18); list(padding, table, x, x[]) })",
+    R_BaseEnv
+  ));
+  event_target = VECTOR_ELT(object, 2);
+  event_called = 0;
+  event_integer = 0;
+  void (*old_events)(void) = ptr_R_ProcessEvents;
+  ptr_R_ProcessEvents = update_during_poll;
+  SEXP bytes = PROTECT(rws_serialize_compact(object));
+  ptr_R_ProcessEvents = old_events;
+  event_target = R_NilValue;
+
+  SEXP out = PROTECT(rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes)));
+  int failed = !event_called || RAW(VECTOR_ELT(out, 2))[99] != 0 ||
+    RAW(VECTOR_ELT(out, 3))[99] != 0;
+  if (failed)
+    printf("FAILED: compact interrupt event changed a payload\n");
+
+  UNPROTECT(3);
+  return failed;
+}
+
+/* A poll while x is split into blocks can freeze an early block
+   before the writer records x for derived columns. */
+static int dependent_poll_fails(void)
+{
+  SEXP object = PROTECT(evaluate(
+    "local({ set.seed(139); "
+    "padding <- as.raw(sample.int(256L, 30L * 2^19, TRUE) - 1L); "
+    "x <- readBin(as.raw(sample.int(256L, 2^21, TRUE) - 1L), "
+    "'integer', 2^19); x[100L] <- 0L; "
+    "list(padding, x, x %% 10L) })",
+    R_BaseEnv
+  ));
+  event_target = VECTOR_ELT(object, 1);
+  event_called = 0;
+  event_integer = 1;
+  void (*old_events)(void) = ptr_R_ProcessEvents;
+  ptr_R_ProcessEvents = update_during_poll;
+  SEXP bytes = PROTECT(rws_serialize_compact(object));
+  ptr_R_ProcessEvents = old_events;
+  event_target = R_NilValue;
+
+  SEXP out = PROTECT(rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes)));
+  int failed = !event_called || INTEGER(VECTOR_ELT(out, 1))[99] != 0 ||
+    !R_compute_identical(VECTOR_ELT(out, 2), VECTOR_ELT(object, 2), 0);
+  if (failed)
+    printf("FAILED: interrupt changed the source of a dependent column\n");
+
+  UNPROTECT(3);
+  return failed;
+}
+
+/* The literal trial reaches the poll threshold. A direct interrupt
+   check during the row sort would let the event change the matrix
+   before the writer emits the chosen layout. */
+static int matrix_poll_fails(void)
+{
+  SEXP x = PROTECT(evaluate(
+    "local({ set.seed(140); "
+    "rows <- matrix(sample.int(1000000L, 128L * 64L, TRUE), ncol = 64L); "
+    "x <- rows[sample.int(128L, 65536L, TRUE), ]; x[100L] <- 0L; x })",
+    R_BaseEnv
+  ));
+  event_target = x;
+  event_called = 0;
+  event_integer = 1;
+  void (*old_events)(void) = ptr_R_ProcessEvents;
+  ptr_R_ProcessEvents = update_during_poll;
+  rws_options balanced = { 1 };
+  SEXP bytes = PROTECT(rws_serialize(x, &balanced));
+  ptr_R_ProcessEvents = old_events;
+  event_target = R_NilValue;
+
+  SEXP out = PROTECT(rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes)));
+  int failed = !event_called || INTEGER(out)[99] != 0;
+  if (failed)
+    printf("FAILED: interrupt changed a matrix during row sorting\n");
+
+  UNPROTECT(3);
+  return failed;
+}
+
+static int poll_cases_fail(void)
+{
+  int failed = interrupt_poll_fails();
+  failed |= compact_poll_fails();
+  failed |= dependent_poll_fails();
+  failed |= matrix_poll_fails();
+  return failed;
+}
+
+static int poll_fails(void)
+{
+  if (poll_cases_fail())
+    return 1;
+
+  /* Disabling payload reuse leaves borrowing and prediction enabled. */
+  evaluate("Sys.setenv(RWS_DEDUP_PAYLOADS = '0')", R_BaseEnv);
+  int failed = poll_cases_fail();
+  evaluate("Sys.unsetenv('RWS_DEDUP_PAYLOADS')", R_BaseEnv);
+  return failed;
+}
+#else
+static int poll_fails(void)
+{
+  return 0;
+}
+#endif
+
 /* PROTECT() does not count as a reference. The only one R counts to
    the object being saved is from the tail of the list in the environment. */
 static int pairlist_root_fails(void)
@@ -401,7 +570,7 @@ static void run(void* data)
   rws_options compressed = { 1 };
   *failed = !refused || wrong_r || round_trip_fails(saved, NULL)
     || round_trip_fails(saved, &compressed) || compression_fails() || metadata_fails()
-    || pairlist_root_fails() || nested_write_fails();
+    || poll_fails() || pairlist_root_fails() || nested_write_fails();
 
   /* which R this was shows in the test's output, as it need not be the one built with */
   SEXP version = evaluate("R.version.string", R_BaseEnv);

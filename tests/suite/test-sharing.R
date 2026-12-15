@@ -979,7 +979,24 @@ test_that("only owned payloads can be reused across native serialization", {
       expect_identical(reused, mode == "compact")
       expect_identical(rws_unserialize(bytes), v)
     }
+
+    Sys.setenv(RWS_DEDUP_PAYLOADS = "0")
+    for (mode in c("balanced", "compact"))
+      expect_identical(borrowed_size(list(x, base::sum), mode), 0)
   })
+})
+
+test_that("payload cache wrap preserves borrowed literals", {
+  set.seed(244)
+  vectors <- lapply(seq_len(17L), function(i) random_raw(2^18))
+  old <- Sys.getenv("RWS_DEDUP_PAYLOADS", unset = NA_character_)
+  on.exit(if (is.na(old)) Sys.unsetenv("RWS_DEDUP_PAYLOADS") else Sys.setenv(RWS_DEDUP_PAYLOADS = old))
+  Sys.setenv(RWS_DEDUP_PAYLOADS = "1")
+
+  for (mode in c("compact", "balanced")) {
+    out <- rws_unserialize(rws_serialize(vectors, mode))
+    expect_identical(out, vectors)
+  }
 })
 
 test_that("checking for data.table leaves an unshared class vector alone", {
@@ -1023,6 +1040,15 @@ test_that("data.table contents neither supply nor consume payload references", {
       expect_identical(bitwAnd(as.integer(bytes[14]), 32L), 32L)
       expect_identical(rws_unserialize(bytes), mixed)
       expect_serialized_as_written(mixed, mode)
+
+      # Fill the history, then replace slot zero with a table column.
+      # The earlier candidate must be cleared when the ring wraps.
+      history <- lapply(1:16, function(i) random_raw(16384))
+      overwritten <- structure(list(a = z[]), class = "data.table")
+      wrapped <- c(history, list(overwritten, history[[1]][]))
+      bytes <- rws_serialize(wrapped, mode)
+      expect_identical(bitwAnd(as.integer(bytes[14]), 32L), 0L)
+      expect_identical(rws_unserialize(bytes), wrapped)
     }
 
     # A wrapper's representation is still part of the table.
