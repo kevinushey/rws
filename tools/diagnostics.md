@@ -1,9 +1,11 @@
 # Compression diagnostics
 
 Diagnostics measure `compress = TRUE` (balanced). By default the writer
-samples blocks for integer differences and byte alignment. Set
-`RWS_DELTA=0` and `RWS_ALIGN=0` to measure a baseline without either.
-Set an individual switch to `1` to try that method on all eligible blocks.
+looks for integer differences, byte alignment, [numeric grids](grid.md)
+and [short records](records.md). For a baseline without those trials,
+set `RWS_DELTA=0`, `RWS_ALIGN=0`, `RWS_GRID=0` and `RWS_RECORDS=0`.
+Set `RWS_DELTA`, `RWS_ALIGN` or `RWS_RECORDS` to `1` to bypass that
+method's balanced sampling check. Grid detection always uses a sample.
 Compact mode enables all these methods by default. Both modes honor `0`
 to disable individual methods. Fast mode and uncompressed writes ignore
 the switches.
