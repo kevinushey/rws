@@ -33,8 +33,10 @@
 #'
 #' @section Class-specific serialization:
 #' rws automatically wraps terra rasters, vectors, extents, raster
-#' datasets and collections. Without a wrapper, external pointers
-#' are restored as null pointers.
+#' datasets and collections. Save raster layer units and custom R
+#' attributes separately if you need them, as terra can omit them
+#' when packing the raster. Without a wrapper, external pointers are
+#' restored as null pointers.
 #' See [rws_register_wrapper()] for details and how to supply methods
 #' for other classes. Reading a wrapped object can load a package and
 #' run its method. Only read files and raw vectors you trust.

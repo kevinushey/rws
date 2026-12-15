@@ -64,7 +64,11 @@ wrapped objects.
 rws uses terra's \code{wrap()} and \code{unwrap()} methods for
 \code{SpatRaster}, \code{SpatVector}, \code{SpatExtent}, \code{SpatRasterDataset} and
 \code{SpatRasterCollection} where available. A packed raster can still
-depend on its source files.
+depend on its source files. Depending on the version of terra,
+packing a \code{SpatRaster} can drop the units of all layers if any layer
+has no unit. It can also omit custom R attributes. Save any that
+you need alongside the raster, for example in a list with
+\code{terra::units(x)} and \code{attr(x, "provenance")}.
 
 Defaults become available when the corresponding namespace loads.
 An explicit registration for the same class takes precedence when
