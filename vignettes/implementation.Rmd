@@ -527,6 +527,15 @@ Compact mode keeps a bounded history of earlier columns, which can
 increase memory use on both write and read. It can also try Zstandard
 level 6 on text and metadata.
 
+For the level 6 trials, a block must contain at least 4 KiB of text
+or metadata. Atomic vector data can occupy at most a quarter of the
+block. Compact mode tries compressing each eligible block on its own
+and using up to 2 MiB of preceding eligible blocks as a dictionary.
+An ineligible block clears the writer's history. The writer uses the
+dictionary only if it saves space after counting the four bytes for
+the prefix length. The reader keeps this history only for streams
+that use it.
+
 The reader gets the chosen method from each block header. It can
 decode a whole block that fits in the requested span into the final
 vector, using reusable scratch space to undo any filter. This keeps

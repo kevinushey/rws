@@ -76,12 +76,6 @@ jobs:
           r-version: ${{ matrix.config.r }}
           http-user-agent: ${{ matrix.config.http-user-agent }}
 
-      # setup-r leaves its Homebrew utilities out on Intel macOS, and
-      # R CMD check warns about a configure script it cannot check
-      - name: Install checkbashisms
-        if: runner.os == 'macOS' && runner.arch == 'X64'
-        run: brew install checkbashisms
-
       - uses: r-lib/actions/setup-r-dependencies@v2
         with:
           # packages.yaml tests terra. Including Enhances here would install
@@ -117,7 +111,7 @@ jobs:
         uses: actions/cache@v5
         with:
           path: ${{ runner.temp }}/ccache
-          key: ${{ env.CCACHE_KEY }}-${{ hashFiles('src/**', 'inst/include/**', 'configure') }}
+          key: ${{ env.CCACHE_KEY }}-${{ hashFiles('src/**', 'inst/include/**') }}
           restore-keys: ${{ env.CCACHE_KEY }}-
 
       - name: Check that R can reuse a compilation in a different directory
@@ -210,22 +204,6 @@ jobs:
           cmake --build "$RUNNER_TEMP/rws-shared" --parallel 4
           ctest --test-dir "$RUNNER_TEMP/rws-shared" --output-on-failure --parallel 4
 
-      - name: Run the shared library with external Zstandard under each R
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libzstd-dev pkg-config patchelf
-          prefix="$RUNNER_TEMP/external"
-          mkdir -p "$prefix/lib" "$prefix/include"
-          cp "$(pkg-config --variable=includedir libzstd)/zstd.h" "$prefix/include/"
-          cp "$(pkg-config --variable=libdir libzstd)/libzstd.so" "$prefix/lib/librws-zstd.so"
-          patchelf --set-soname librws-zstd.so "$prefix/lib/librws-zstd.so"
-          ln -s librws-zstd.so "$prefix/lib/libzstd.so"
-          homes=$(ls -d /opt/R/*/lib/R | paste -sd ';')
-          cmake -S tests/embed/parent -B build-external -DZSTD_PREFIX="$prefix" \
-            -DBUILD_SHARED_LIBS=ON -DR_HOME=/opt/R/devel/lib/R "-DRWS_TEST_R_HOMES=$homes"
-          cmake --build build-external
-          ctest --test-dir build-external --output-on-failure --parallel 4
-
       - name: Test a standalone writer calling back into the R package
         env:
           MAKEFLAGS: -j4
@@ -301,123 +279,6 @@ jobs:
         if: runner.os != 'Windows'
         run: R CMD cargo test --test embed
 
-  system-zstd:
-    runs-on: ubuntu-latest
-
-    name: external Zstandard
-
-    steps:
-      - uses: actions/checkout@v6
-      - uses: r-lib/actions/setup-r@v2
-
-      - name: Install Zstandard
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libzstd-dev pkg-config patchelf
-
-      - name: Require discovery when an external library is requested
-        run: |
-          mkdir "$RUNNER_TEMP/empty"
-          export PKG_CONFIG_PATH="" PKG_CONFIG_LIBDIR="$RUNNER_TEMP/empty"
-          if cmake -S . -B build-missing -DRWS_USE_SYSTEM_ZSTD=ON \
-              -DCMAKE_DISABLE_FIND_PACKAGE_zstd=TRUE > cmake.log 2>&1; then
-            exit 1
-          fi
-          grep -i "libzstd.*not found" cmake.log
-          if cargo build --features system-zstd > cargo.log 2>&1; then
-            exit 1
-          fi
-          grep -F "system-zstd requires libzstd" cargo.log
-
-      - name: Build the R package with and without the bundled sources
-        run: |
-          mkdir "$RUNNER_TEMP/bundled" "$RUNNER_TEMP/system"
-          R CMD INSTALL --clean -l "$RUNNER_TEMP/bundled" .
-          # All three external builds must work without the bundled copy.
-          mv src/zstd "$RUNNER_TEMP/zstd"
-          RWS_USE_SYSTEM_ZSTD=1 R CMD INSTALL --preclean -l "$RUNNER_TEMP/system" .
-
-      - name: Read compressed files in both directions
-        run: |
-          for build in bundled system bundled; do
-            R_LIBS="$RUNNER_TEMP/$build" Rscript --vanilla - <<'RS'
-          library(rws)
-          source("tests/suite/helper.R")
-          x <- list(sin(seq_len(100000)), as.raw(rep(1:8, 50000)))
-          for (mode in c("fast", "balanced", "compact")) {
-            file <- file.path(Sys.getenv("RUNNER_TEMP"), paste0(mode, ".rws"))
-            if (file.exists(file))
-              stopifnot(identical(rws_read(file), x))
-            rws_write(x, file, compress = mode)
-            # The full block of raw bytes must use Zstandard without a filter.
-            blocks <- written_blocks(readBin(file, "raw", file.size(file)))
-            stopifnot(any(blocks$size == 2^18 & blocks$filter == "none" & blocks$compressed))
-          }
-          RS
-          done
-
-      - name: Run the C embedding test with system Zstandard
-        run: |
-          cmake -S . -B build -DRWS_USE_SYSTEM_ZSTD=ON
-          cmake --build build
-          ctest --test-dir build --output-on-failure
-
-      - name: Test all three builds with a private Zstandard installation
-        run: |
-          # Give this copy a distinct name so the loader cannot pick up the
-          # system library if the runtime search path is missing.
-          prefix="$RUNNER_TEMP/prefix"
-          mkdir -p "$prefix/lib" "$prefix/include" "$prefix/pkgconfig"
-          cp "$(pkg-config --variable=includedir libzstd)/zstd.h" "$prefix/include/"
-          cp "$(pkg-config --variable=libdir libzstd)/libzstd.so" "$prefix/lib/librws-zstd.so"
-          cp "$(pkg-config --variable=libdir libzstd)/libzstd.a" "$prefix/lib/"
-          patchelf --set-soname librws-zstd.so "$prefix/lib/librws-zstd.so"
-          ln -s librws-zstd.so "$prefix/lib/libzstd.so"
-
-          # CPATH is searched after explicit -I flags and before system headers.
-          mkdir "$prefix/fallback"
-          echo '#error expected the private zstd.h' > "$prefix/fallback/zstd.h"
-          CPATH="$prefix/fallback" PKG_CONFIG_PATH="" PKG_CONFIG_LIBDIR="$prefix/pkgconfig" RWS_USE_SYSTEM_ZSTD=1 \
-            RWS_ZSTD_CPPFLAGS="-I$prefix/include" \
-            RWS_ZSTD_LDFLAGS="-L$prefix/lib -Wl,-rpath,$prefix/lib" \
-            R CMD INSTALL --preclean -l "$RUNNER_TEMP/system" .
-          patchelf --print-needed "$RUNNER_TEMP/system/rws/libs/rws.so" | grep -Fx librws-zstd.so
-
-          sed -e "s|^libdir=.*|libdir=$prefix/lib|" -e "s|^includedir=.*|includedir=$prefix/include|" \
-            "$(pkg-config --variable=pcfiledir libzstd)/libzstd.pc" > "$prefix/pkgconfig/libzstd.pc"
-          export PKG_CONFIG_PATH="$prefix/pkgconfig"
-          # R must preserve spaces in the paths reported by pkg-config.
-          ln -s "$prefix" "$RUNNER_TEMP/with spaces"
-          mkdir "$RUNNER_TEMP/r-pkgconfig"
-          sed "s|$prefix/|$RUNNER_TEMP/with spaces/|g" "$prefix/pkgconfig/libzstd.pc" > "$RUNNER_TEMP/r-pkgconfig/libzstd.pc"
-          CPATH="$prefix/fallback" PKG_CONFIG_PATH="$RUNNER_TEMP/r-pkgconfig" RWS_USE_SYSTEM_ZSTD=1 \
-            LD_LIBRARY_PATH="$prefix/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
-            R CMD INSTALL --preclean -l "$RUNNER_TEMP/system" .
-          patchelf --print-needed "$RUNNER_TEMP/system/rws/libs/rws.so" | grep -Fx librws-zstd.so
-
-          cmake -S . -B build-pkgconfig \
-            -DRWS_USE_SYSTEM_ZSTD=ON -DCMAKE_DISABLE_FIND_PACKAGE_zstd=TRUE
-          cmake --build build-pkgconfig
-          patchelf --print-needed build-pkgconfig/tests/embed/rws-embed | grep -Fx librws-zstd.so
-          ctest --test-dir build-pkgconfig --output-on-failure
-
-          cmake -S tests/embed/parent -B build-parent -DZSTD_PREFIX="$prefix"
-          cmake --build build-parent
-          patchelf --print-needed build-parent/rws/tests/embed/rws-embed | grep -Fx librws-zstd.so
-          ctest --test-dir build-parent --output-on-failure
-
-          cmake -S tests/embed/parent -B build-static -DZSTD_PREFIX="$prefix" -DZSTD_STATIC=ON
-          cmake --build build-static
-          nm build-static/rws/tests/embed/rws-embed | grep ' [Tt] ZSTD_compressBound$'
-          ctest --test-dir build-static --output-on-failure
-
-          export CARGO_TARGET_DIR="$RUNNER_TEMP/cargo"
-          export CPATH="$prefix/fallback"
-          embed=$(cargo test --features system-zstd --test embed --no-run --message-format=json |
-            jq -r 'select(.reason == "compiler-artifact" and .target.name == "embed") | .executable')
-          patchelf --print-needed "$embed" | grep -Fx librws-zstd.so
-          LD_LIBRARY_PATH="$prefix/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" R CMD cargo test --features system-zstd
-
   # R for Windows is built with gcc, and so is the package. A program that
   # embeds R may be built with Microsoft's compiler, which takes neither all
   # of R's headers as C nor R.dll to link against: see inst/include/rws.h
@@ -448,10 +309,6 @@ jobs:
         shell: cmd
         run: Rscript -e "cat('R_NEWEST=', R.home(), '\n', sep = '', file = Sys.getenv('GITHUB_ENV'), append = TRUE)"
 
-      - name: Install a Zstandard DLL outside the search path
-        shell: cmd
-        run: vcpkg install zstd:x64-windows pkgconf:x64-windows --x-install-root="%RUNNER_TEMP%\deps"
-
       - name: Build the embedding test against each version and test it under both
         shell: cmd
         run: |
@@ -462,14 +319,3 @@ jobs:
           cmake -S . -B "%RUNNER_TEMP%\rws-newest" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=cl "-DR_HOME=%R_NEWEST%" "-DRWS_TEST_R_HOMES=%R_OLDEST%" || exit /b 1
           cmake --build "%RUNNER_TEMP%\rws-newest" || exit /b 1
           ctest --test-dir "%RUNNER_TEMP%\rws-newest" --output-on-failure || exit /b 1
-
-          rem Discover the DLL through the CMake package and through pkg-config.
-          set "prefix=%RUNNER_TEMP%\deps\x64-windows"
-          set "options=-G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=cl -DRWS_USE_SYSTEM_ZSTD=ON"
-          cmake -S . -B build %options% "-Dzstd_DIR=%prefix%\share\zstd" "-DR_HOME=%R_NEWEST%" "-DRWS_TEST_R_HOMES=%R_OLDEST%" || exit /b 1
-          cmake --build build || exit /b 1
-          ctest --test-dir build --output-on-failure || exit /b 1
-          set "PKG_CONFIG_PATH=%prefix%\lib\pkgconfig"
-          cmake -S . -B build-pkgconfig %options% -DCMAKE_DISABLE_FIND_PACKAGE_zstd=TRUE "-DPKG_CONFIG_EXECUTABLE=%prefix%\tools\pkgconf\pkgconf.exe" "-DR_HOME=%R_NEWEST%" "-DRWS_TEST_R_HOMES=%R_OLDEST%" || exit /b 1
-          cmake --build build-pkgconfig || exit /b 1
-          ctest --test-dir build-pkgconfig --output-on-failure || exit /b 1

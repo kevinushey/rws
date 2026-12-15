@@ -198,7 +198,8 @@ test_that("compact enables each size optimization by default", {
       RWS_LARGE_DICTIONARIES = sample(rep(sprintf("id-%05d", 1:5500), 11)),
       RWS_SCALES = signif(rlnorm(32768L, 0, 4), 3),
       RWS_DEDUP_PAYLOADS = list(noise, noise[]),
-      RWS_RECORDS = lapply(1:2000, function(i) list(i, sample.int(100L, 5)))
+      RWS_RECORDS = lapply(1:2000, function(i) list(i, sample.int(100L, 5))),
+      RWS_TEXT_PREFIX = strrep(paste(sample(letters, 2^18, TRUE), collapse = ""), 2)
     )
     expect_setequal(names(cases), compression_switches)
     if (!packs_decimals())

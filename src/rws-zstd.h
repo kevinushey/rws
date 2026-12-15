@@ -2,8 +2,9 @@
 #define RWS_ZSTD_H
 
 /*
- * The only way into the Zstandard library; see rws-zstd.c. Sizes
- * are at most RWS_BLOCK_SIZE.
+ * The only way into the Zstandard library. See rws-zstd.c.
+ * A block decodes to at most RWS_BLOCK_SIZE bytes. Its prefix
+ * can contain up to RWS_PREFIX_SIZE bytes.
  */
 
 #include <stdbool.h>
@@ -54,5 +55,26 @@ size_t rws_zstd_raw_frame(const void* source, size_t n, void* dest, size_t capac
  * one after another.
  */
 bool rws_zstd_decompress(rws_zstd_decoder* decoder, const void* source, size_t source_size, void* dest, size_t n);
+
+/* As above, using the preceding bytes as a raw dictionary. */
+size_t rws_zstd_prefix(
+  rws_zstd_encoder* encoder,
+  const void* source,
+  size_t n,
+  const void* prefix,
+  size_t length,
+  void* dest,
+  size_t capacity
+);
+
+bool rws_zstd_unprefix(
+  rws_zstd_decoder* decoder,
+  const void* source,
+  size_t size,
+  const void* prefix,
+  size_t length,
+  void* dest,
+  size_t n
+);
 
 #endif /* RWS_ZSTD_H */

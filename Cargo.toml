@@ -26,12 +26,8 @@ include = [
 [lib]
 path = "rust/lib.rs"
 
-[features]
-system-zstd = ["dep:pkg-config"]
-
 [build-dependencies]
 cc = "1"
-pkg-config = { version = "0.3", optional = true }
 
 # A program of its own, and not one of the test harness: R is to run on
 # the thread that the program started on.

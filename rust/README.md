@@ -19,14 +19,6 @@ rws-sys = "0.1"
 opt-level = 3
 ```
 
-To link against an installed Zstandard library, enable the `system-zstd`
-feature on `rws-sys`. The build uses `pkg-config` to find `libzstd` and
-its headers. Set `PKG_CONFIG_PATH` if `libzstd.pc` is outside the usual
-search path. This sets the build-time search path. For a shared library,
-the runtime loader also needs to find it when your program starts.
-For example, on Linux you can run your program with
-`LD_LIBRARY_PATH="/opt/zstd/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" ./app`.
-
 ## Save a workspace
 
 Call `rws_init_from` with the address of any function or variable in the
