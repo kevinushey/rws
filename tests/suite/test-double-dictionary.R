@@ -68,6 +68,13 @@ test_that("readers check the double dictionary and every packed index", {
     expect_identical(stats[["palette_blocks"]], as.numeric(sum(selected)))
     expect_identical(stats[["palette_bytes"]], as.numeric(sum(blocks$written[selected])))
     at <- blocks$payload[2]
+    # Sort the little-endian patterns from the most significant byte
+    # down, then compare the stored frame with the shuffled result.
+    patterns <- matrix(writeBin(unique(x), raw()), 8L)
+    ids <- do.call(order, lapply(8:1, function(i) as.integer(patterns[i, ])))
+    frame <- zstd_frame(as.vector(t(patterns[, ids])))
+    expect_true(identical(bytes[at + 1L + seq_along(frame)], frame))
+
     # Change just the stored length before the dictionary. The remaining
     # bytes are still available, so the decoder sees a short payload.
     short <- function(size) {
