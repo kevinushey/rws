@@ -1473,13 +1473,13 @@ static R_xlen_t wrapper_index(rws_writer* w, SEXP x);
 /* unclass() can leave the original, classed ALTREP vector inside a
    wrapper. Dispatching its method here could re-enter the very method
    that returned this wrapper, or replace the data with another type. */
-static void write_wrapper_data(rws_writer* w, SEXP data)
+static void write_wrapper_data(rws_writer* w, SEXP x)
 {
-  /* A callback can detach a wrapper from shared data. Keep the
-     address and any borrowed bytes valid until commit. Private data
-     stay with the wrapper, and on R >= 4.6.2 a locked wrapper must
-     remain their only reference. */
-  if (rws_maybe_shared(data))
+  SEXP data = R_altrep_data1(x);
+  /* A callback can make even private data shared, then detach the
+     wrapper. Keep the address and borrowed bytes valid until commit.
+     Locked wrappers cannot detach or acquire a second owner. */
+  if (!rws_wrapper_data_locked(x))
     rws_writer_keep(w, data);
   if (w->wrappers == NULL || !Rf_isObject(data) || wrapper_index(w, data) < 0) {
     write_item(w, data, false);
@@ -1529,7 +1529,7 @@ static void write_wrapper(rws_writer* w, SEXP x, uint8_t tag)
   rws_put_u8(w, tag);
   rws_put_u8(w, wrapper_flags(x));
 
-  write_wrapper_data(w, R_altrep_data1(x));
+  write_wrapper_data(w, x);
   if (write_postorder_marker(w, x, tag & RWS_FLAG_SHARED))
     return;
 
@@ -2389,7 +2389,7 @@ static bool write_item(rws_writer* w, SEXP x, bool force_shared)
     w->pending = &pending;
 
   /* Keep only detachable data, as in write_wrapper_data(). */
-  if (shares_data)
+  if (wrapped != NULL && !rws_wrapper_data_locked(x))
     rws_writer_keep(w, wrapped);
   SEXP elements = wrapped != NULL ? wrapped : x;
 

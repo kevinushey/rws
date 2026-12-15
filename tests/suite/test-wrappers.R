@@ -682,3 +682,26 @@ test_that("a wrapper whose data pointer was read keeps exclusive access", {
     expect_identical(out, x)
   }
 })
+
+test_that("an initially private wrapper can begin sharing in a callback", {
+  n <- 200000L
+  view <- .Internal(wrap_meta(rep(1, n), NA_integer_, 0L))
+  skip_if_not(is_altrep(view))
+  gc()
+
+  replace <- function(x) {
+    # A shallow copy shares the data. Reading the pointer then detaches
+    # the original wrapper, leaving the copy as the only owner.
+    copy <- .Internal(wrap_meta(view, NA_integer_, 0L))
+    c(view)
+    copy <- NULL
+    gc()
+    rep(2, n)
+  }
+  rws_register_wrapper("trigger", replace, identity)
+  on.exit(rws_unregister_wrapper("trigger"))
+
+  out <- roundtrip(list(view, structure(1, class = "trigger")))
+  expect_true(identical(out[[1]], rep(1, n)))
+  expect_true(identical(out[[2]], rep(2, n)))
+})
