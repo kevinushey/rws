@@ -77,6 +77,19 @@ test_that("compact can reuse the preceding text block and still decode independe
         bytes[start] <- as.raw(0x81)
         expect_error(rws_unserialize(bytes), "invalid compressed block")
       }
+
+      # Now vary the history instead of the tail. The first block
+      # includes the vector header and both string lengths (2 + 3 + 4 bytes).
+      text <- c(substr(a, 1, n - 9L), a)
+      bytes <- rws_serialize(text, "compact")
+      blocks <- written_blocks(bytes)
+      expect_true(blocks$size[1] == n)
+      expect_identical(blocks$method[2] == 3L, n == 4096L)
+      if (n == 4096L) {
+        at <- blocks$payload[2]
+        expect_identical(readBin(bytes[at + 0:3], integer(), 1L), n)
+      }
+      expect_identical(rws_unserialize(bytes), text)
     }
 
     # Each barrier alone must reset the history. Pad the metadata on
