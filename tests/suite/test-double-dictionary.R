@@ -98,7 +98,10 @@ test_that("readers check the double dictionary and every packed index", {
     bad[at + 0:1] <- writeBin(length(unique(x)) - 1L, raw(), size = 2)
     expect_error(rws_unserialize(bad), "invalid double dictionary frame")
     bad <- bytes
-    bad[blocks$written[1] + blocks$written[2] + length(file_header(bytes)) - 0:2] <- as.raw(255)
+    # Keep the penultimate index valid. Only the last one is out of
+    # bounds, by exactly one.
+    last <- blocks$written[1] + blocks$written[2] + length(file_header(bytes))
+    bad[last - 2:0] <- packed_codes(c(0L, length(unique(x))), 12L)
     expect_error(rws_unserialize(bad), "invalid double dictionary index")
   })
 })
