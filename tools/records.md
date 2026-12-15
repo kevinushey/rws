@@ -5,7 +5,7 @@ compared two ways of gathering the numbers in a list of small records.
 
 ## Bounded side streams
 
-Compact mode compares each eligible mixed block with a second layout.
+Balanced and compact modes compare eligible mixed blocks with a second layout.
 Within that block, the writer gathers logical, integer and double payloads
 shorter than 4 KiB into separate streams. Single integers have a fourth
 stream because a sequence of ids often spans a much wider range than the
@@ -26,10 +26,19 @@ items. The object table and the order of object creation stay unchanged.
 The extra working space is bounded by three 256 KiB buffers plus counters
 for the writer and two buffers of that size for the reader.
 
-Set `RWS_RECORDS=0` to disable the trial or `RWS_RECORDS=1` to include
-it in balanced mode. The latter also enables measurements with
-[the diagnostic writer](diagnostics.md). The counters `record_blocks`
-and `record_bytes` count the outer block once, including its header.
+In balanced mode, if the eligible payloads are all doubles or all
+nonscalar integer vectors, the writer checks the first 32 values
+across payloads before gathering the block. It tries the layout only
+if those values pack into at most 24 bits each. This avoids a second
+compression pass on many lists of random numbers. A noisy prefix can
+hide savings later in a block. Scalar integer ids, logicals and mixed
+streams skip this extra check.
+
+Set `RWS_RECORDS=0` to disable the trial or `RWS_RECORDS=1` to bypass
+the sample in balanced mode. Compact mode skips the sample and fast
+mode skips the trial. In [the diagnostic writer](diagnostics.md),
+`record_blocks` and `record_bytes` count the outer block once, including
+its header.
 
 ## Full columns
 

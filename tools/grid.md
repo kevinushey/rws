@@ -1,8 +1,8 @@
 # Products and ratios of small integers
 
-Compact mode tries this encoding after both the ordinary decimal plan and
-the outlier plan fail. Set `RWS_GRID=0` to disable it, or `RWS_GRID=1`
-to try it in balanced mode. Fast mode ignores the switch.
+Balanced and compact modes try this encoding after both the ordinary
+decimal plan and the outlier plan fail. Set `RWS_GRID=0` to disable it
+in either mode. Fast mode skips the trial even with `RWS_GRID=1`.
 
 A sample of 32 values suggests a scale. The writer rounds to an integer
 and checks that applying the scale gives back the original bits. The two
