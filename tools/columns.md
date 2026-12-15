@@ -79,11 +79,12 @@ needs exceptions, the writer drops the arithmetic trial.
 
 ## Costs and limits
 
-In balanced mode the writer keeps the four newest fixed-point keys
-(up to 8 MiB) and up to 12 MiB of full-precision keys. A shorter
-history only drops older keys. The most recent key has the same
-index in both histories. Short columns still advance them even
-when their blocks are too small for a trial.
+By default the balanced writer keeps the four newest fixed-point keys
+(up to 8 MiB) and up to 12 MiB of full-precision keys. Both histories
+number keys newest first, just as the reader does. Short columns still
+advance them even when their blocks are too small for a trial.
+Enabling grouping or mixed radix expands the fixed-point history
+but sampled linear prediction still checks only its four newest keys.
 
 In the full search and on read the first three methods share up to 20 MiB of keys
 and 512 KiB of sorting space. This is in addition to the separate history
@@ -100,10 +101,10 @@ Integer and dictionary keys retain their signed 32-bit values. Doubles in
 Other doubles contribute zero. Loss of key precision affects how well
 prediction works. The residuals and stable tie order preserve the values.
 
-Derived columns have a separate 24 MiB budget for up to 16 earlier literal
-integer and double vectors with at least 1,024 rows. A long key can use
-space that would otherwise hold several short ones. Only its first 24 MiB
-are retained if it exceeds the whole budget. Older keys leave first.
+Derived columns use up to 16 earlier literal integer and double vectors
+with at least 1,024 rows. Older keys leave first. A source larger than
+the whole budget contributes only its first 12 MiB in sampled mode or
+its first 24 MiB in the full search and on read.
 The writer tries the first promising key of the same length, newest first.
 Dictionary indices and references do not advance this history. The reader
 only keeps it when the file uses a derived block.

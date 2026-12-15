@@ -366,6 +366,8 @@ void rws_remember(rws_payloads* cache, uint8_t kind, const void* data, size_t si
    Each slot owns its keys. No R object or address is used by the decoder. */
 #define RWS_KEY_COLUMNS 20
 #define RWS_KEY_ROWS 524288
+#define RWS_SAMPLE_KEYS 4
+#define RWS_SAMPLE_ROWS 8192
 
 typedef struct rws_keys {
   uint16_t* values;

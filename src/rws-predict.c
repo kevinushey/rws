@@ -43,7 +43,7 @@ void rws_remember_keys(
   size_t limit = rows < RWS_KEY_ROWS ? rows : RWS_KEY_ROWS;
   rws_keys* keys = history->keys;
   if (start == 0) {
-    unsigned slots = sampled ? 4 : RWS_KEY_COLUMNS;
+    unsigned slots = sampled ? RWS_SAMPLE_KEYS : RWS_KEY_COLUMNS;
     uint16_t* values = realloc(keys[slots - 1].values, limit * sizeof(uint16_t));
     if (values == NULL)
       Rf_error("rws: cannot allocate prediction keys");

@@ -1782,7 +1782,7 @@ static void write_block(
       w->try_derived
     };
     for (unsigned i = 0; i < 3; i++) {
-      if (!rows[i] || (searches[i] == RWS_SAMPLE && n / width < 8192))
+      if (!rows[i] || (searches[i] == RWS_SAMPLE && n / width < RWS_SAMPLE_ROWS))
         continue;
       uint8_t* dest = search.best.data == buffer ? second : buffer;
       uint8_t* scratch = search.best.data == third ? second : third;

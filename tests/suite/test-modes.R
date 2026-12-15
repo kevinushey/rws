@@ -217,6 +217,91 @@ test_that("short columns still advance the sampled prediction history", {
   })
 })
 
+test_that("sampled prediction can reject a useful full trial", {
+  compression_test({
+    set.seed(2351)
+    n <- 65536L
+    check <- function(x, method, sampled = FALSE) {
+      Sys.setenv(RWS_PREDICT = 0)
+      plain <- rws_serialize(x)
+      Sys.unsetenv("RWS_PREDICT")
+      trial <- rws_serialize(x)
+      if (sampled) {
+        expect_gt(.Call(rws:::r_rws_diagnostics, x)[[method]], 0)
+        expect_lt(length(trial), length(plain))
+      } else {
+        expect_identical(trial, plain)
+      }
+      expect_identical(rws_unserialize(trial), x)
+      Sys.setenv(RWS_PREDICT = 1)
+      full <- rws_serialize(x)
+      expect_lt(length(full), length(plain))
+      expect_gt(.Call(rws:::r_rws_diagnostics, x)[[method]], 0)
+      expect_identical(rws_unserialize(full), x)
+    }
+
+    missed <- 1L + (0:32) * (n %/% 64L)
+    walk <- cumsum(sample.int(5L, n, TRUE))
+    check(replace(walk, missed, NA_integer_), "adjacent")
+    a <- sample.int(2000L, n, TRUE)
+    b <- sample.int(2000L, n, TRUE)
+    check(list(a, b, replace(a - b, missed, NA_integer_)), "difference")
+
+    a <- sample.int(4L, n, TRUE)
+    b <- sample.int(4L, n, TRUE)
+    d <- sample.int(4L, n, TRUE)
+    pair <- a + 4L * (b - 1L)
+    check(list(a, b, runif(16L)[pair]), "lookup", TRUE)
+    check(list(a, b, d, runif(64L)[pair + 16L * (d - 1L)]), "lookup")
+
+    # Fewer than half the 256 samples match. The full sample includes
+    # three times as many unaffected rows.
+    values <- runif(4L)[a]
+    values[1L + (0:135) * (n %/% 256L)] <- runif(136L)
+    check(list(a, values), "lookup")
+  })
+})
+
+test_that("sampled linear limits hold when other column methods are enabled", {
+  compression_test({
+    set.seed(2352)
+    key <- -sample.int(4096L, 32768L, TRUE)
+    short <- key[1:2048]
+    recent <- list(key, runif(1024L), runif(1024L), runif(1024L), 3L * key)
+    older <- append(recent, list(runif(1024L)), after = 4L)
+    linear <- function(x) .Call(rws:::r_rws_diagnostics, x)[["linear"]]
+    for (radix in 0:1) {
+      Sys.setenv(RWS_RADIX = radix)
+      Sys.unsetenv("RWS_LINEAR")
+      expect_gt(linear(recent), 0)
+      expect_identical(rws_unserialize(rws_serialize(recent)), recent)
+      for (x in list(older, list(short, 3L * short))) {
+        Sys.unsetenv("RWS_LINEAR")
+        expect_identical(linear(x), 0)
+        expect_identical(rws_unserialize(rws_serialize(x)), x)
+        Sys.setenv(RWS_LINEAR = 1)
+        expect_gt(linear(x), 0)
+        expect_identical(rws_unserialize(rws_serialize(x)), x)
+      }
+    }
+  })
+})
+
+test_that("sampled derived prediction evicts older keys at 12 MiB", {
+  compression_test({
+    set.seed(2353)
+    key <- sample.int(10000L, 32768L, TRUE)
+    # A real 12 MiB literal fills the sampled budget on its own.
+    x <- list(key, numeric(12L * 131072L), key %% 100L)
+    Sys.unsetenv("RWS_DERIVED")
+    expect_identical(.Call(rws:::r_rws_diagnostics, x)[["derived"]], 0)
+    expect_identical(rws_unserialize(rws_serialize(x)), x)
+    Sys.setenv(RWS_DERIVED = 1)
+    expect_gt(.Call(rws:::r_rws_diagnostics, x)[["derived"]], 0)
+    expect_identical(rws_unserialize(rws_serialize(x)), x)
+  })
+})
+
 test_that("compact enables each size optimization by default", {
   compression_test({
     Sys.unsetenv(compression_switches)
