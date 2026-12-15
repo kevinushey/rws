@@ -134,6 +134,12 @@ test_that("the double dictionary needs four sampled matches and 4096 rows", {
     blocks <- written_blocks(bytes)
     expect_identical(blocks$method[2], 0x52L)
     expect_identical(rws_unserialize(bytes), x)
+    # Extra bytes that do not form a whole double must be rejected
+    # before converting the decoded size to a row count.
+    bad <- bytes
+    size <- length(file_header(bytes)) + blocks$written[1] + 1L
+    bad[size + 0:2] <- varints(32772L)
+    expect_error(rws_unserialize(bad), "invalid block\\)")
     bytes[blocks$payload[2] + 0:1] <- writeBin(4097L, raw(), size = 2)
     expect_error(rws_unserialize(bytes), "invalid double dictionary size")
   })
