@@ -982,6 +982,19 @@ test_that("only owned payloads can be reused across native serialization", {
   })
 })
 
+test_that("payload cache wrap preserves borrowed literals", {
+  set.seed(244)
+  vectors <- lapply(seq_len(17L), function(i) random_raw(2^18))
+  old <- Sys.getenv("RWS_DEDUP_PAYLOADS", unset = NA_character_)
+  on.exit(if (is.na(old)) Sys.unsetenv("RWS_DEDUP_PAYLOADS") else Sys.setenv(RWS_DEDUP_PAYLOADS = old))
+  Sys.setenv(RWS_DEDUP_PAYLOADS = "1")
+
+  for (mode in c("compact", "balanced")) {
+    out <- rws_unserialize(rws_serialize(vectors, mode))
+    expect_identical(out, vectors)
+  }
+})
+
 test_that("checking for data.table leaves an unshared class vector alone", {
   compression_test({
     # A round trip gives the class vector a single owner.

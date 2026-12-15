@@ -341,9 +341,8 @@ static int interrupt_poll_fails(void)
   UNPROTECT(3);
   return failed;
 }
-/* Compact keeps a snapshot of the first eligible vector. An event
-   during its encoding can change the source before those bytes are
-   emitted, so the snapshot and output must remain consistent. */
+/* An event during a compact literal must wait until its encoding and
+   prediction histories are complete. Later references use saved bytes. */
 static int compact_poll_fails(void)
 {
   SEXP object = PROTECT(evaluate(

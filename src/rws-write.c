@@ -309,15 +309,6 @@ static void write_atomic(rws_writer* w, SEXP x, SEXP elements, uint8_t tag, size
        interrupt after both the literal and its histories are complete. */
     w->defer_poll = w->payloads.enabled;
 
-    /* Compact mode already owns a copy for future comparisons. Encode
-       that copy so an event during compression cannot change the literal
-       while leaving its saved candidate unchanged. */
-    if (w->payloads.enabled && !w->payloads.sampled && !w->in_data_table &&
-        size >= RWS_PAYLOAD_MIN && size <= RWS_PAYLOAD_MAX) {
-      unsigned slot = (w->payloads.next + RWS_PAYLOAD_SLOTS - 1) % RWS_PAYLOAD_SLOTS;
-      data = w->payloads.slots[slot].data;
-    }
-
     rws_put_varint(w, (uint64_t) n);
     rws_category(w, width == 1 ? RWS_STAT_raw : RWS_STAT_numeric);
     unsigned kind = tag & RWS_KIND_MASK;
