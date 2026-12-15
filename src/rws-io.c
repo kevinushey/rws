@@ -1609,6 +1609,28 @@ static void write_block(
     keep_prefix(&w->prefix, data, n);
   }
 
+  /* Transpose the whole block, headers and all, when most bytes
+     belong to literals of the same width. Their starting offset only
+     rotates the planes. A partial row simply leaves shorter planes. */
+  if (data == w->buffer && width == 1 && n >= RWS_FILTER_MIN_SIZE &&
+      w->string_votes * w->string_stride > n / 2) {
+    size_t stride = w->string_stride;
+    uint8_t* planes = (uint8_t*) w->codes;
+    size_t at = 0;
+    for (size_t j = 0; j < stride; j++)
+      for (size_t i = j; i < n; i += stride)
+        planes[at++] = data[i];
+
+    /* The prefix frame, if it won, occupies the first buffer. */
+    uint8_t* dest = best.data == buffer ? buffer + RWS_BLOCK_SIZE + BLOCK_HEADER_MAX : buffer;
+    dest[0] = (uint8_t) stride;
+    size_t size = rws_zstd_compress(w->encoder, planes, n, dest + 1, n - 1);
+    if (size != 0) {
+      encoding candidate = { dest, size + 1, RWS_CODEC_STRING_PLANES, RWS_FILTER_NONE };
+      consider(&best, &candidate, n, NULL);
+    }
+  }
+
   /* The unshuffled frame is independent of whether the block packed.
      Use a buffer that the winner no longer needs. */
   if (w->compression == RWS_COMPACT && is_element_width(width)) {
@@ -1848,6 +1870,8 @@ static void write_block(
     version = RWS_VERSION_ORDERED;
   if (best.codec == RWS_CODEC_PREFIX)
     version = RWS_VERSION_PREFIX;
+  if (best.codec == RWS_CODEC_STRING_PLANES)
+    version = RWS_VERSION_STRING_PLANES;
   w->versions |= version;
   if (w->stats != NULL) {
     account_block(w, data, &best, length + best.size);
@@ -1945,6 +1969,7 @@ void rws_writer_flush(rws_writer* w, unsigned width)
     writer_write(w, w->buffer, w->size);
 
   w->size = 0;
+  w->string_votes = 0;
   w->payload_bytes = 0;
   w->small_payloads = 0;
   if (w->records != NULL) {
@@ -1991,6 +2016,7 @@ void rws_writer_start_blocks(rws_writer* w)
   w->try_grid = RWS_EXACT_DIVISION && search_method(w, "RWS_GRID", RWS_FULL) == RWS_FULL;
   w->try_records = search_method(w, "RWS_RECORDS", RWS_SAMPLE);
   w->try_prefix = try_method(w, "RWS_TEXT_PREFIX");
+  w->try_string_planes = search_method(w, "RWS_STRING_PLANES", RWS_FULL) == RWS_FULL;
   w->text_zstd = try_method(w, "RWS_TEXT_ZSTD");
 
   rws_search payloads = search_method(w, "RWS_DEDUP_PAYLOADS", RWS_SAMPLE);
@@ -2434,6 +2460,10 @@ static void read_block_header(rws_reader* r, block* b)
     b->codec = RWS_CODEC_STORED;
   }
 
+  if (b->codec == RWS_CODEC_STRING_PLANES &&
+      (!(r->block_versions & RWS_VERSION_STRING_PLANES) || b->filter != RWS_FILTER_NONE))
+    rws_corrupt("invalid string planes");
+
   if (b->codec == RWS_CODEC_PREFIX &&
       (!(r->block_versions & RWS_VERSION_PREFIX) || b->filter != RWS_FILTER_NONE || !r->prefix.size))
     rws_corrupt("invalid text prefix");
@@ -2474,6 +2504,7 @@ static void read_block_header(rws_reader* r, block* b)
     if (b->filter != RWS_FILTER_NONE || !(r->block_versions & RWS_VERSION_RECORDS))
       rws_corrupt("invalid record block");
     /* fall through */
+  case RWS_CODEC_STRING_PLANES:
   case RWS_CODEC_PREFIX:
   case RWS_CODEC_ZSTD: {
     uint64_t stored_size = raw_varint(r);
@@ -2507,7 +2538,18 @@ static void read_block_data(rws_reader* r, const block* b, uint8_t* dest)
     if (!raw_fill(r, b->stored_size))
       rws_corrupt("unexpected end of input");
     bool ok;
-    if (b->codec == RWS_CODEC_PREFIX) {
+    if (b->codec == RWS_CODEC_STRING_PLANES) {
+      unsigned stride = r->raw_cur[0];
+      if (b->stored_size <= 1 || stride < 2 || stride > RWS_MAX_STRING_STRIDE)
+        rws_corrupt("invalid string planes");
+      ok = rws_zstd_decompress(r->decoder, r->raw_cur + 1, b->stored_size - 1, r->work, b->size);
+      if (ok) {
+        size_t at = 0;
+        for (size_t j = 0; j < stride; j++)
+          for (size_t i = j; i < b->size; i += stride)
+            dest[i] = r->work[at++];
+      }
+    } else if (b->codec == RWS_CODEC_PREFIX) {
       uint32_t length;
       if (b->stored_size <= sizeof(length))
         rws_corrupt("invalid text prefix");

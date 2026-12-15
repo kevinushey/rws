@@ -1,0 +1,58 @@
+test_that("fixed-width character vectors compete with ordinary text blocks", {
+  compression_test({
+    set.seed(212)
+    ids <- sprintf("id-%07d", 1:60000)
+    times <- format(as.POSIXct("2024-01-01", tz = "UTC") + sort(sample.int(3e7, 60000)))
+    for (mode in c("balanced", "compact")) {
+      for (x in list(ids, sample(ids), times, sample(times))) {
+        Sys.setenv(RWS_STRING_PLANES = 0)
+        before <- rws_serialize(x, mode)
+        Sys.unsetenv("RWS_STRING_PLANES")
+        after <- rws_serialize(x, mode)
+        expect_lt(length(after), length(before) * 0.85)
+        expect_true(bitwAnd(as.integer(after[13]), 1L) != 0L)
+        expect_identical(after, written_bytes(x, mode))
+        expect_identical(rws_unserialize(after), x)
+        after[13] <- as.raw(bitwAnd(as.integer(after[13]), 254L))
+        expect_error(rws_unserialize(after), "invalid string planes")
+      }
+    }
+
+    for (x in list(ids[1:20], rep(ids[1:100], 300), paste(state.name, 1:10000))) {
+      Sys.setenv(RWS_STRING_PLANES = 0)
+      before <- rws_serialize(x)
+      Sys.unsetenv("RWS_STRING_PLANES")
+      expect_identical(rws_serialize(x), before)
+    }
+    expect_identical(bitwAnd(as.integer(rws_serialize(ids, "fast")[13]), 1L), 0L)
+  })
+})
+
+test_that("string planes preserve all headers, including references and encoding marks", {
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    ids <- sprintf("id-%07d", 1:60000)
+    ids[c(7, 101, 102)] <- c("", NA, ids[10])
+    ids[1001] <- paste0("x", intToUtf8(233L))
+    attr(ids, "sample") <- ids[1:2000]
+    x <- list(1L, ids, ids[1:1000], ids, rep("other", 512))
+    for (mode in c("balanced", "compact")) {
+      bytes <- rws_serialize(x, mode)
+      expect_true(bitwAnd(as.integer(bytes[13]), 1L) != 0L)
+      out <- rws_unserialize(bytes)
+      expect_identical(out, x)
+      expect_true(same_object(out[[2]], out[[4]]))
+      expect_identical(Encoding(out[[2]]), Encoding(ids))
+    }
+  })
+})
+
+test_that("string planes validate the stride and the compressed bytes", {
+  header <- file_header(rws_serialize(1, TRUE))
+  header[13] <- as.raw(1)
+  block <- function(...) c(header, as.raw(c(100, 7, ...)))
+  expect_error(rws_unserialize(block(1, 6)), "invalid string planes")
+  expect_error(rws_unserialize(block(2, 0, 1)), "invalid string planes")
+  expect_error(rws_unserialize(block(2, 65, 1)), "invalid string planes")
+  expect_error(rws_unserialize(block(2, 6, 1)), "invalid compressed block")
+})

@@ -747,7 +747,21 @@ static void write_strings(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_
     }
 
     w->size = (size_t) (out - w->buffer);
+    size_t start = w->size;
     write_new_string(w, string, id);
+    /* Cancel unlike widths in pairs to find a majority without a
+       histogram. Ignore literals split by a block boundary. */
+    if (w->try_string_planes && n >= 1024 && w->size > start) {
+      size_t stride = w->size - start;
+      if (stride >= 2 && stride <= RWS_MAX_STRING_STRIDE) {
+        if (!w->string_votes)
+          w->string_stride = stride;
+        if (w->string_stride == stride)
+          w->string_votes++;
+        else
+          w->string_votes--;
+      }
+    }
     out = w->buffer + w->size;
     end = w->buffer + w->capacity;
   }
