@@ -658,3 +658,27 @@ test_that("finishing a view keeps the backing id used in its attributes", {
   expect_false(same_object(altrep_data1(out[[2]]), out[[1]]))
   expect_identical(out, list(view, b))
 })
+
+test_that("a wrapper whose data pointer was read keeps exclusive access", {
+  rws_register_wrapper("inner_view", unclass, identity)
+  on.exit(rws_unregister_wrapper("inner_view"))
+
+  for (nested in c(FALSE, TRUE)) {
+    data <- rep(1, 1000L)
+    view <- .Internal(wrap_meta(data, 1L, 1L))
+    if (nested)
+      class(view) <- "inner_view"
+
+    # Reading the data pointer locks the wrapper's private copy from
+    # R 4.6.2 on. A second read checks it still has just one reference.
+    expected <- c(view)
+    x <- view
+    if (nested) {
+      x <- .Internal(wrap_meta(view, 1L, 1L))
+      class(x) <- NULL
+    }
+    out <- roundtrip(x)
+    expect_identical(c(view), expected)
+    expect_identical(out, x)
+  }
+})

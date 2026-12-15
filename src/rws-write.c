@@ -1475,9 +1475,12 @@ static R_xlen_t wrapper_index(rws_writer* w, SEXP x);
    that returned this wrapper, or replace the data with another type. */
 static void write_wrapper_data(rws_writer* w, SEXP data)
 {
-  /* A callback can detach the wrapper from this vector. Its address
-     and any borrowed bytes must stay valid until commit. */
-  rws_writer_keep(w, data);
+  /* A callback can detach a wrapper from shared data. Keep the
+     address and any borrowed bytes valid until commit. Private data
+     stay with the wrapper, and on R >= 4.6.2 a locked wrapper must
+     remain their only reference. */
+  if (rws_maybe_shared(data))
+    rws_writer_keep(w, data);
   if (w->wrappers == NULL || !Rf_isObject(data) || wrapper_index(w, data) < 0) {
     write_item(w, data, false);
     return;
@@ -1504,10 +1507,12 @@ static void write_wrapper_data(rws_writer* w, SEXP data)
   /* Keep deferred conversions and other ALTREP state without the
      hidden attributes. A direct reference to data still dispatches. */
   SEXP twin;
-  if (ALTREP(data)) {
+  if (ALTREP(data) && !is_wrapper(w, data, TYPEOF(data))) {
     R_altrep_class_t class = R_SUBTYPE_INIT(ALTREP_CLASS(data));
     twin = PROTECT(R_new_altrep(class, R_altrep_data1(data), R_altrep_data2(data)));
   } else {
+    /* Let R duplicate a nested wrapper. Only R knows whether its
+       backing data are locked and need a private copy. */
     twin = PROTECT(rws_wrap(data));
   }
   rws_writer_keep(w, twin);
@@ -2383,8 +2388,8 @@ static bool write_item(rws_writer* w, SEXP x, bool force_shared)
       && (kind == RWS_ENV || kind == RWS_CLOSURE || kind == RWS_WRAP || kind == RWS_NATIVE))
     w->pending = &pending;
 
-  /* A flattened wrapper can also detach during a callback. */
-  if (wrapped != NULL)
+  /* Keep only detachable data, as in write_wrapper_data(). */
+  if (shares_data)
     rws_writer_keep(w, wrapped);
   SEXP elements = wrapped != NULL ? wrapped : x;
 
