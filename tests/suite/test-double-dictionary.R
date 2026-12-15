@@ -1,0 +1,81 @@
+test_that("large double dictionaries save full-precision values and preserve exact patterns", {
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    set.seed(240)
+    values <- rnorm(5000L)
+    values[1:9] <- c(0, -0, NaN, -NaN, NA_real_, Inf, -Inf, random_doubles(2))
+    x <- c(values, sample(values, 90001L, TRUE))
+    attr(x, "unit") <- "kg"
+    for (mode in c("balanced", "compact")) {
+      Sys.setenv(RWS_DOUBLE_DICTIONARY = 0)
+      before <- rws_serialize(x, mode)
+      Sys.unsetenv("RWS_DOUBLE_DICTIONARY")
+      bytes <- rws_serialize(x, mode)
+      expect_lt(length(bytes), 0.65 * length(before))
+      expect_identical(bitwAnd(as.integer(bytes[13]), 8L), 8L)
+      expect_true(any(written_blocks(bytes)$method == 0x52))
+      expect_identical(written_bytes(x, mode), bytes)
+      restored <- rws_unserialize(bytes)
+      expect_identical(attributes(restored), attributes(x))
+      expect_true(identical(writeBin(as.vector(restored), raw()), writeBin(as.vector(x), raw())))
+      bytes[13] <- as.raw(0)
+      expect_error(rws_unserialize(bytes), "unknown block filter")
+    }
+  })
+})
+
+test_that("the double dictionary keeps the smaller encoding and skips noise", {
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    set.seed(241)
+    for (x in list(rnorm(32768L), sample.int(128L, 32768L, TRUE) / 10,
+                   rep(pi, 32768L), runif(256L), rep(c(pi, sqrt(2)), 16384L))) {
+      for (mode in c("balanced", "compact")) {
+        Sys.setenv(RWS_DOUBLE_DICTIONARY = 0)
+        before <- rws_serialize(x, mode)
+        Sys.unsetenv("RWS_DOUBLE_DICTIONARY")
+        expect_identical(rws_serialize(x, mode), before)
+      }
+    }
+    x <- sample(rnorm(5000L), 32768L, TRUE)
+    for (mode in c("none", "fast"))
+      expect_identical(bitwAnd(as.integer(rws_serialize(x, mode)[13]), 8L), 0L)
+  })
+})
+
+test_that("readers check the double dictionary and every packed index", {
+  compression_test({
+    Sys.setenv(RWS_DOUBLE_DICTIONARY = 1)
+    set.seed(242)
+    x <- sample(rnorm(3000L), 32768L, TRUE)
+    bytes <- rws_serialize(x)
+    blocks <- written_blocks(bytes)
+    expect_identical(blocks$method[2], 0x52L)
+    at <- blocks$payload[2]
+    for (n in c(0L, 1L, 2048L, 16385L)) {
+      bad <- bytes
+      bad[at + 0:1] <- writeBin(n, raw(), size = 2)
+      expect_error(rws_unserialize(bad), "invalid double dictionary")
+    }
+    bad <- bytes
+    bad[at + 2L] <- as.raw(0)
+    expect_error(rws_unserialize(bad), "invalid double dictionary")
+    bad <- bytes
+    bad[blocks$written[1] + blocks$written[2] + length(file_header(bytes)) - 0:2] <- as.raw(255)
+    expect_error(rws_unserialize(bad), "invalid double dictionary index")
+  })
+})
+
+test_that("double dictionaries respect both cardinality limits", {
+  compression_test({
+    Sys.setenv(RWS_DOUBLE_DICTIONARY = 1)
+    set.seed(243)
+    for (n in c(2048L, 2049L, 16384L, 16385L)) {
+      values <- rnorm(n)
+      x <- sample(rep_len(values, 32768L))
+      bytes <- rws_serialize(x)
+      expect_identical(any(written_blocks(bytes)$method == 0x52), n > 2048L && n <= 16384L)
+      expect_identical(writeBin(rws_unserialize(bytes), raw()), writeBin(x, raw()))
+    }
+  })
+})

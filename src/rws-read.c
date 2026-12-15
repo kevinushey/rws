@@ -1884,7 +1884,7 @@ uint8_t rws_read_header(rws_reader* r)
                                   RWS_VERSION_DELTA | RWS_VERSION_PATCHES | RWS_VERSION_PREDICT |
                                   RWS_VERSION_COLUMNS | RWS_VERSION_DERIVED | RWS_VERSION_GRID |
                                   RWS_VERSION_RECORDS | RWS_VERSION_ORDERED | RWS_VERSION_PREFIX |
-                                  RWS_VERSION_MATRIX_ROWS);
+                                  RWS_VERSION_DOUBLE_DICTIONARY | RWS_VERSION_MATRIX_ROWS);
   r->frame_cells = (version & RWS_VERSION_FRAME_CELLS) != 0;
   r->promise_state = (version & RWS_VERSION_PROMISE_STATE) != 0;
   if ((version & ~(r->block_versions | RWS_VERSION_FRAME_CELLS | RWS_VERSION_PROMISE_STATE)) != RWS_FORMAT_VERSION) {

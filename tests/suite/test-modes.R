@@ -182,6 +182,7 @@ test_that("compact enables each size optimization by default", {
     noise <- runif(32768L)
     cases <- list(
       RWS_PALETTE = sample(runif(1000L), 32768L, TRUE),
+      RWS_DOUBLE_DICTIONARY = sample(runif(5000L), 32768L, TRUE),
       # Each step flips just one bit. Small additive steps favour differences.
       RWS_XOR64 = 1 + Reduce(bitwXor, 2^sample(0:26, 32768, TRUE), accumulate = TRUE) * 2^-40,
       RWS_ORDERED = 1.7e9 + cumsum(rexp(32768, 10)),

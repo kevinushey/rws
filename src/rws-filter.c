@@ -1655,30 +1655,38 @@ void rws_unpack(
    fixed-width indices. The count determines the width. */
 #define PALETTE_LIMIT 2048
 
-size_t rws_encode_palette(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest)
+static uint16_t index_patterns(rws_writer* w, const uint8_t* data, size_t rows, unsigned width,
+                               uint8_t* entries, unsigned limit)
 {
   /* The packing scratch is idle. Store ids plus one in a half-full table. */
+  unsigned shift = 64 - bits_for(2 * limit - 1);
   int64_t* slots = w->wholes;
-  memset(slots, 0, 2 * PALETTE_LIMIT * sizeof(*slots));
+  memset(slots, 0, 2 * limit * sizeof(*slots));
   uint16_t count = 0;
-  uint8_t* entries = dest + sizeof(count);
-  for (size_t i = 0; i < n / width; i++) {
+  for (size_t i = 0; i < rows; i++) {
     const uint8_t* value = data + i * width;
     uint64_t key = 0;
     memcpy(&key, value, width);
     key ^= key >> 32;
-    size_t at = (size_t) ((key * UINT64_C(0x9e3779b97f4a7c15)) >> 52);
+    size_t at = (size_t) ((key * UINT64_C(0x9e3779b97f4a7c15)) >> shift);
     while (slots[at] != 0 && memcmp(entries + (slots[at] - 1) * width, value, width) != 0)
-      at = (at + 1) % (2 * PALETTE_LIMIT);
+      at = (at + 1) % (2 * limit);
 
     if (slots[at] == 0) {
-      if (count == PALETTE_LIMIT)
+      if (count == limit)
         return 0;
       memcpy(entries + count * width, value, width);
       slots[at] = ++count;
     }
     w->codes[i] = (uint32_t) slots[at] - 1;
   }
+  return count;
+}
+
+size_t rws_encode_palette(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest)
+{
+  uint8_t* entries = dest + sizeof(uint16_t);
+  uint16_t count = index_patterns(w, data, n / width, width, entries, PALETTE_LIMIT);
   if (count < 2)
     return 0;
   unsigned bits = bits_for(count - 1);
@@ -1708,6 +1716,116 @@ void rws_decode_palette(rws_reader* r, size_t bytes, size_t n, unsigned width, u
     if (r->codes[i] >= count)
       rws_corrupt("invalid palette index");
     memcpy(dest + i * width, entries + r->codes[i] * width, width);
+  }
+}
+
+/* Wider double dictionaries use a shuffled Zstandard frame for the
+   sorted patterns, then the same fixed-width indices as a palette.
+   Requiring a few exact repeats in a sample spares high-cardinality
+   blocks the full hash table. */
+#define DOUBLE_LIMIT 16384
+typedef char rws_double_table_fits[DOUBLE_LIMIT * 16 <= RWS_BLOCK_SIZE ? 1 : -1];
+
+static bool repeated_doubles(const uint8_t* data, size_t count)
+{
+  uint16_t seen[1024] = { 0 };
+  unsigned hits = 0;
+  for (size_t i = 0; i < 1024; i++) {
+    size_t j = i * count / 1024;
+    uint64_t key;
+    memcpy(&key, data + 8 * j, 8);
+    size_t slot = ((key ^ (key >> 32)) * UINT64_C(0x9e3779b97f4a7c15)) >> 54;
+    if (seen[slot] && memcmp(data + 8 * j, data + 8 * (seen[slot] - 1), 8) == 0 && ++hits == 4)
+      return true;
+    seen[slot] = (uint16_t) (j + 1);
+  }
+  return false;
+}
+
+/* Sort by unsigned pattern, so negative values are in reverse order
+   and no comparisons can merge signed zeros or NaNs. The table is no
+   longer needed. Reuse it for a stable radix sort of the original ids. */
+static void sort_dictionary(rws_writer* w, const uint8_t* entries, size_t count, size_t rows)
+{
+  int64_t* order = w->wholes;
+  int64_t* next = order + DOUBLE_LIMIT;
+  for (size_t i = 0; i < count; i++)
+    order[i] = (int64_t) i;
+  for (size_t byte = 0; byte < 8; byte++) {
+    size_t offsets[256] = { 0 };
+    for (size_t i = 0; i < count; i++)
+      offsets[entries[8 * i + byte]]++;
+    size_t total = 0;
+    for (size_t i = 0; i < 256; i++) {
+      size_t size = offsets[i];
+      offsets[i] = total;
+      total += size;
+    }
+    for (size_t i = 0; i < count; i++) {
+      int64_t id = order[i];
+      next[offsets[entries[8 * id + byte]]++] = id;
+    }
+    int64_t* swap = order;
+    order = next;
+    next = swap;
+  }
+
+  /* The sorted bytes fit after the codes. Use the other half of the
+     sort buffer as the inverse permutation. */
+  uint8_t* sorted = (uint8_t*) (w->codes + rows);
+  for (size_t i = 0; i < count; i++) {
+    memcpy(sorted + 8 * i, entries + 8 * order[i], 8);
+    next[order[i]] = (int64_t) i;
+  }
+  for (size_t i = 0; i < rows; i++)
+    w->codes[i] = (uint32_t) next[w->codes[i]];
+  rws_shuffle(sorted, (uint8_t*) w->wholes, 8 * count, 8);
+}
+
+size_t rws_encode_double_dictionary(rws_writer* w, const uint8_t* data, size_t n, uint8_t* dest)
+{
+  size_t rows = n / 8;
+  if (rows < 4096 || !repeated_doubles(data, rows))
+    return 0;
+  uint16_t count = index_patterns(w, data, rows, 8, dest, DOUBLE_LIMIT);
+  if (count <= PALETTE_LIMIT)
+    return 0;
+
+  unsigned bits = bits_for(count - 1);
+  size_t packed = rws_packed_size(rows, bits);
+  sort_dictionary(w, dest, count, rows);
+  size_t bytes = rws_zstd_compress(w->encoder, (uint8_t*) w->wholes, count * 8,
+                                   dest + sizeof(count), n - sizeof(count) - packed);
+  if (!bytes)
+    return 0;
+  memcpy(dest, &count, sizeof(count));
+  pack_bits(w->codes, rows, bits, dest + sizeof(count) + bytes);
+  return sizeof(count) + bytes + packed;
+}
+
+void rws_decode_double_dictionary(rws_reader* r, size_t bytes, size_t n, uint8_t* dest)
+{
+  uint16_t count;
+  size_t rows = n / 8;
+  if (bytes < sizeof(count))
+    rws_corrupt("invalid double dictionary length");
+  memcpy(&count, r->work, sizeof(count));
+  if (count <= PALETTE_LIMIT || count > DOUBLE_LIMIT || count > rows)
+    rws_corrupt("invalid double dictionary size");
+  unsigned bits = bits_for(count - 1);
+  size_t packed = rws_packed_size(rows, bits);
+  if (bytes <= sizeof(count) + packed ||
+      !rws_zstd_decompress(r->decoder, r->work + sizeof(count), bytes - sizeof(count) - packed,
+                           dest, count * 8))
+    rws_corrupt("invalid double dictionary frame");
+
+  uint8_t* entries = (uint8_t*) (r->codes + rows);
+  rws_unshuffle(dest, entries, count * 8, 8);
+  unpack_bits(r->work + bytes - packed, rows, bits, r->codes);
+  for (size_t i = 0; i < rows; i++) {
+    if (r->codes[i] >= count)
+      rws_corrupt("invalid double dictionary index");
+    memcpy(dest + 8 * i, entries + 8 * r->codes[i], 8);
   }
 }
 
