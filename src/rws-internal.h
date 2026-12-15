@@ -376,15 +376,15 @@ typedef struct rws_history {
   rws_keys keys[RWS_KEY_COLUMNS];
 } rws_history;
 
-void rws_remember_keys(rws_history* history, const void* data, size_t rows, size_t start, size_t count, unsigned width);
+void rws_remember_keys(rws_history* history, const void* data, size_t rows, size_t start, size_t count, unsigned width, bool sampled);
 void rws_forget_keys(rws_history* history);
 
 typedef struct rws_columns rws_columns;
-void rws_cache_column(rws_columns** columns, const void* data, size_t rows, size_t start, size_t count, unsigned width);
+void rws_cache_column(rws_columns** columns, const void* data, size_t rows, size_t start, size_t count, unsigned width, bool sampled);
 void rws_free_columns(rws_columns* columns);
 
 typedef struct rws_derived rws_derived;
-void rws_cache_derived(rws_derived** cache, const void* data, size_t rows, unsigned width);
+void rws_cache_derived(rws_derived** cache, const void* data, size_t rows, unsigned width, bool sampled);
 void rws_free_derived(rws_derived* cache);
 
 /* ---- writer ---- */
@@ -461,16 +461,16 @@ typedef struct rws_writer {
   bool try_chunks;
   bool try_string_deltas;
   rws_search try_aligned;
-  bool try_predict;
+  rws_search try_predict;
   bool try_ordered;
   rws_search try_matrix_rows;
   size_t* count_bytes; /* count a trial's block bytes without writing them */
   bool try_group;
-  bool try_linear;
+  rws_search try_linear;
   bool try_radix;
   rws_columns* columns;
   size_t column_rows;
-  bool try_derived;
+  rws_search try_derived;
   rws_derived* derived;
   size_t derived_rows;
   rws_history history;

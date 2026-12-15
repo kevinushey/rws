@@ -233,8 +233,7 @@ test_that("column trials compete with the earlier numeric predictor on the same 
     before <- rws_serialize(x, TRUE)
     Sys.setenv(RWS_PREDICT = 1)
     predicted <- rws_serialize(x, TRUE)
-    Sys.unsetenv("RWS_PREDICT")
-    Sys.setenv(RWS_LINEAR = 1)
+    Sys.setenv(RWS_PREDICT = 0, RWS_LINEAR = 1)
     linear <- rws_serialize(x, TRUE)
     Sys.setenv(RWS_PREDICT = 1)
     both <- rws_serialize(x, TRUE)
@@ -266,8 +265,8 @@ test_that("later column trials preserve the smaller frame and its diagnostics", 
     switches <- c("RWS_GROUP", "RWS_LINEAR", "RWS_RADIX")
     compare <- function(x, winner, method) {
       separate <- lapply(switches, function(option) {
-        Sys.unsetenv(switches)
-        do.call(Sys.setenv, as.list(setNames("1", option)))
+        set_compression_switches("0", switches)
+        set_compression_switches("1", option)
         rws_serialize(x, TRUE)
       })
       do.call(Sys.setenv, as.list(setNames(rep("1", 3), switches)))

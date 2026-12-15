@@ -47,17 +47,26 @@ void rws_free_columns(rws_columns* columns)
    hashes. Here doubles contribute a signed fixed-point approximation.
    Scaling by a power of two and truncating is reproducible. Even a poor
    approximation only affects the size of the residuals. */
-void rws_cache_column(rws_columns** cache, const void* data, size_t rows, size_t start, size_t count, unsigned width)
+void rws_cache_column(
+  rws_columns** cache,
+  const void* data,
+  size_t rows,
+  size_t start,
+  size_t count,
+  unsigned width,
+  bool sampled
+)
 {
   if (rows < 1024 || start >= RWS_KEY_ROWS)
     return;
   size_t limit = rows < RWS_KEY_ROWS ? rows : RWS_KEY_ROWS;
   column* keys = workspace(cache)->keys;
   if (start == 0) {
-    int32_t* values = realloc(keys[COLUMNS - 1].data, limit * sizeof(int32_t));
+    unsigned slots = sampled ? 4 : COLUMNS;
+    int32_t* values = realloc(keys[slots - 1].data, limit * sizeof(int32_t));
     if (values == NULL)
       Rf_error("rws: cannot allocate column keys");
-    memmove(keys + 1, keys, (COLUMNS - 1) * sizeof(column));
+    memmove(keys + 1, keys, (slots - 1) * sizeof(column));
     keys->data = values;
     keys->integer = width == 4;
     keys->rows = 0;
@@ -360,7 +369,10 @@ static choices choose(rws_writer* w, uint8_t* ids, unsigned matches, size_t coun
   unsigned single = UINT32_MAX;
   unsigned pair = UINT32_MAX;
   for (unsigned a = 0; a < used; a++) {
-    rws_writer_poll(w);
+    /* Only the full search sorts and tries pairs of keys. The
+       bounded linear sample uses the writer's normal block polls. */
+    if (w->try_group || w->try_linear == RWS_FULL)
+      rws_writer_poll(w);
     if (numeric && w->try_linear) {
       int32_t slope = 0;
       bool integer_key = w->columns->keys[ids[a] - 1].integer;

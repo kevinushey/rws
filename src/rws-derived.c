@@ -39,7 +39,13 @@ void rws_free_derived(rws_derived* cache)
 
 /* Give a long vector the space that several shorter vectors could use.
    Evict oldest first and truncate only a key larger than the entire budget. */
-void rws_cache_derived(rws_derived** cache, const void* data, size_t rows, unsigned width)
+void rws_cache_derived(
+  rws_derived** cache,
+  const void* data,
+  size_t rows,
+  unsigned width,
+  bool sampled
+)
 {
   if (rows < 1024)
     return;
@@ -49,8 +55,9 @@ void rws_cache_derived(rws_derived** cache, const void* data, size_t rows, unsig
       Rf_error("rws: cannot allocate derived column history");
   }
   rws_derived* h = *cache;
-  size_t bytes = rows > BUDGET / width ? BUDGET : rows * width;
-  while (h->count == KEYS || h->used + bytes > BUDGET) {
+  size_t budget = sampled ? BUDGET / 2 : BUDGET;
+  size_t bytes = rows > budget / width ? budget : rows * width;
+  while (h->count == KEYS || h->used + bytes > budget) {
     source* oldest = &h->keys[--h->count];
     h->used -= oldest->bytes;
     free(oldest->data);

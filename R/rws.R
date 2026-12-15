@@ -94,9 +94,10 @@
 #'   It looks for doubles produced by multiplying integers by a common
 #'   factor or dividing by a small integer. It also tries grouping short
 #'   numeric vectors in lists of records and samples vectors to find
-#'   repeated data.
+#'   repeated data. On long columns it samples values to decide when
+#'   to try predictions from nearby values or earlier columns.
 #' * `"compact"` compares encodings on each numeric block and tries
-#'   additional methods, including prediction across columns, larger
+#'   additional methods, including grouping by earlier columns, larger
 #'   string dictionaries and a more thorough search for repeated data.
 #'   It can take much longer to write and use more memory when writing
 #'   and reading.
@@ -112,6 +113,10 @@
 #' space in fitted models. Comparing the two layouts takes extra time
 #' even when the ordinary layout wins. Balanced mode skips sorting if
 #' the ordinary blocks use less than two bits per value.
+#'
+#' Prediction can use up to 24 MiB of column history when writing
+#' in balanced mode and 64 MiB in compact mode. Reading files that
+#' use all three prediction methods can also require up to 64 MiB.
 #'
 #' Savings depend on the data. The modes use Zstandard level 1.
 #' For text and metadata, `"compact"` also tries level 6 and keeps it

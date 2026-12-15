@@ -3,8 +3,9 @@
 Compact mode tries all four methods by default, along with
 [alignment and numeric prediction](prediction.md). Set a switch to
 `0` to disable that method in compact mode. This example adds the
-column methods to the balanced defaults, which already sample
-blocks for integer differences and byte alignment.
+full column searches to the balanced defaults. Balanced mode samples
+linear and derived relationships on blocks of at least 8,192 values.
+It skips grouping and mixed radix unless explicitly enabled.
 
 ```r
 Sys.setenv(RWS_GROUP = "1", RWS_LINEAR = "1", RWS_RADIX = "1", RWS_DERIVED = "1")
@@ -78,7 +79,13 @@ needs exceptions, the writer drops the arithmetic trial.
 
 ## Costs and limits
 
-The first three methods share up to 20 MiB of keys per writer or reader
+In balanced mode the writer keeps the four newest fixed-point keys
+(up to 8 MiB) and up to 12 MiB of full-precision keys. A shorter
+history only drops older keys. The most recent key has the same
+index in both histories. Short columns still advance them even
+when their blocks are too small for a trial.
+
+In the full search and on read the first three methods share up to 20 MiB of keys
 and 512 KiB of sorting space. This is in addition to the separate history
 used by `RWS_PREDICT` when enabled. The history keeps the first 524,288
 rows of the last ten eligible literal payloads of at least 1,024 rows.

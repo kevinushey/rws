@@ -167,6 +167,56 @@ test_that("balanced samples byte alignment before comparing complete frames", {
   })
 })
 
+test_that("balanced samples related columns and skips short tables", {
+  compression_test({
+    set.seed(235)
+    key <- sample.int(8192L, 65536L, TRUE)
+    other <- sample.int(8192L, length(key), TRUE)
+    id <- sample.int(20L, length(key), TRUE)
+    cases <- list(
+      linear = list(key, 3L * key),
+      derived = list(key, key %% 100L),
+      difference = list(key, other, key - other),
+      lookup = list(letters[id], runif(20L)[id]),
+      adjacent = list(cumsum(sample.int(7L, length(key), TRUE))),
+      stride = list(as.double(key) * 3600)
+    )
+    for (method in names(cases)) {
+      option <- switch(method, linear = "RWS_LINEAR", derived = "RWS_DERIVED", "RWS_PREDICT")
+      x <- cases[[method]]
+      short <- lapply(x, function(col) col[1:2048])
+      plain <- rws_serialize(x, TRUE)
+      small <- rws_serialize(short, TRUE)
+      Sys.unsetenv(option)
+      bytes <- rws_serialize(x, "balanced")
+      expect_lt(length(bytes), length(plain))
+      expect_gt(.Call(rws:::r_rws_diagnostics, x)[[method]], 0)
+      expect_identical(bytes, written_bytes(x, TRUE))
+      expect_identical(rws_unserialize(bytes), x)
+      expect_identical(rws_serialize(short, TRUE), small)
+      set_compression_switches("0", option)
+    }
+  })
+})
+
+test_that("short columns still advance the sampled prediction history", {
+  compression_test({
+    set.seed(236)
+    id <- sample.int(20L, 65536L, TRUE)
+    values <- runif(20L)[id]
+    recent <- list(letters[id], runif(2048L), runif(4096L), runif(1024L), values)
+    older <- append(recent, list(runif(4096L)), after = 4L)
+    lookup <- function(x) .Call(rws:::r_rws_diagnostics, x)[["lookup"]]
+    Sys.unsetenv("RWS_PREDICT")
+    expect_gt(lookup(recent), 0)
+    expect_identical(lookup(older), 0)
+    expect_identical(rws_unserialize(rws_serialize(recent)), recent)
+    Sys.setenv(RWS_PREDICT = 1)
+    expect_gt(lookup(older), 0)
+    expect_identical(rws_unserialize(rws_serialize(older)), older)
+  })
+})
+
 test_that("compact enables each size optimization by default", {
   compression_test({
     Sys.unsetenv(compression_switches)

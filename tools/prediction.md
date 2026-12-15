@@ -1,7 +1,7 @@
 # Byte alignment and numeric prediction
 
-Balanced mode samples blocks for byte alignment. Compact mode tries
-both methods without the alignment sample. Set either switch to `0`
+Balanced mode samples blocks for byte alignment and prediction.
+Compact mode runs both full searches. Set either switch to `0`
 to disable that method in either mode. Set both to `1` for the full
 search in balanced mode. Reading needs no switches.
 
@@ -58,7 +58,15 @@ bit pattern, such as NA, negative zero or a fractional outlier. Ineligible
 blocks can still use keyed lookup. All four methods shuffle residual bytes
 and compress them with Zstandard.
 
-The writer and reader each keep up to 20 MiB of keys. The history holds
+Balanced mode skips prediction trials on blocks shorter than 8,192
+values. It tries single keys and pairs on 256 sampled rows, requiring
+more than half to hit. For adjacent values and column differences it
+compares 64 prediction errors with differences between distant rows.
+At least 32 errors must be at most one eighth of a nonzero difference.
+A common stride still gets a trial whenever it exceeds one.
+
+The balanced writer keeps the four newest keys (up to 4 MiB). The full
+search and the reader keep up to 20 MiB of keys. The full history holds
 the first 524,288 rows of the last 20 integer, double or ordinary string
 dictionary payloads with at least 1,024 rows. Payload references do not
 advance this history. Whole numbers in range and dictionary indices

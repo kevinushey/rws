@@ -761,6 +761,11 @@ test_that("blocks of one element over and over round-trip bit for bit", {
 })
 
 test_that("blocks that pack as the one before them did are only packed", {
+  # Prediction can also encode the runs in the double blocks below.
+  old <- Sys.getenv("RWS_PREDICT", unset = NA_character_)
+  on.exit(if (is.na(old)) Sys.unsetenv("RWS_PREDICT") else Sys.setenv(RWS_PREDICT = old))
+  Sys.setenv(RWS_PREDICT = 0)
+
   set.seed(6)
   block <- block_length(1L)
 
@@ -1002,6 +1007,11 @@ test_that("a block that is not like one that was not packed is written as it wou
 })
 
 test_that("planes between two that still do not compress are written as they are", {
+  # An adjacent predictor can see the counting bytes in these planes.
+  old <- Sys.getenv("RWS_PREDICT", unset = NA_character_)
+  on.exit(if (is.na(old)) Sys.unsetenv("RWS_PREDICT") else Sys.setenv(RWS_PREDICT = old))
+  Sys.setenv(RWS_PREDICT = 0)
+
   set.seed(36)
   doubles <- block_length(1)
   integers <- block_length(1L)

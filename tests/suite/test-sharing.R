@@ -867,8 +867,14 @@ test_that("identical payloads preserve independent objects and genuine aliases",
   z <- replace(x, 1, 0)
   expect_false(same_object(x, y))
   v <- list(x, y, x, z, y)
-  old <- Sys.getenv("RWS_DEDUP_PAYLOADS", unset = NA_character_)
-  on.exit(if (is.na(old)) Sys.unsetenv("RWS_DEDUP_PAYLOADS") else Sys.setenv(RWS_DEDUP_PAYLOADS = old))
+  # A derived column can also encode y and the one-bit change in z.
+  old <- Sys.getenv(c("RWS_DERIVED", "RWS_DEDUP_PAYLOADS"), unset = NA_character_)
+  on.exit({
+    Sys.unsetenv(names(old))
+    if (any(!is.na(old)))
+      do.call(Sys.setenv, as.list(old[!is.na(old)]))
+  })
+  Sys.setenv(RWS_DERIVED = 0)
   Sys.setenv(RWS_DEDUP_PAYLOADS = "0")
   before <- rws_serialize(v, TRUE)
   Sys.unsetenv("RWS_DEDUP_PAYLOADS")
