@@ -483,7 +483,7 @@ test_that("different wrappers keep sharing the same deferred data", {
   expect_false(same_object(out[[1]], out[[2]]))
   data <- altrep_data1(out[[1]])
   expect_true(is_altrep(data))
-  expect_true(is.pairlist(altrep_data1(data)))
+  expect_identical(typeof(altrep_data1(data)), "pairlist")
   expect_true(same_object(data, altrep_data1(out[[2]])))
   expect_identical(out, list(a, b))
 })
