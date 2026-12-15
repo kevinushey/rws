@@ -1120,6 +1120,37 @@ static void note_record(rws_writer* w, size_t n, unsigned kind)
   records->end = w->size;
 }
 
+/* A list of short vectors can be dense enough for a record trial even
+   when the numbers are noise. For a single stream of doubles or integer
+   vectors, try the first 32 values before gathering the whole block.
+   Mixed records, scalar ids and logicals keep the ordinary trial. */
+static bool promising_records(rws_writer* w, size_t bytes)
+{
+  const rws_records* records = w->records;
+  if (bytes != records->size[RECORD_DOUBLE] && bytes != records->size[RECORD_INTEGER])
+    return true;
+
+  unsigned width = records->size[RECORD_DOUBLE] ? 8 : 4;
+  uint8_t sample[32 * 8];
+  size_t n = 32 * width;
+  size_t used = 0;
+  const uint8_t* src = w->buffer;
+  for (size_t i = 0; i < records->count && used < n; i++) {
+    uint32_t entry = records->map[i];
+    src += entry >> 12;
+    size_t length = entry & RECORD_LENGTH_MASK;
+    size_t take = length < n - used ? length : n - used;
+    memcpy(sample + used, src, take);
+    used += take;
+    src += length;
+  }
+
+  /* Require a saving of at least one byte per integer, or five per
+     double, before paying for the map and a second compression pass. */
+  rws_packing plan;
+  return used == n && rws_pack_plan(sample, n, width, &plan, w->wholes) && plan.bits <= 24;
+}
+
 static size_t encode_records(rws_writer* w, size_t n)
 {
   rws_records* records = w->records;
@@ -1134,6 +1165,9 @@ static size_t encode_records(rws_writer* w, size_t n)
     bytes += size[i];
   if (bytes < RWS_FILTER_MIN_SIZE)
     return 0;
+  if (w->try_records == RWS_SAMPLE && !promising_records(w, bytes))
+    return 0;
+
   size[RECORD_MAP] = records->count * 4;
   size[RECORD_BYTES] = n - bytes;
 
@@ -1811,8 +1845,8 @@ void rws_writer_start_blocks(rws_writer* w)
   w->try_aligned = search_method(w, "RWS_ALIGN", RWS_SAMPLE);
   w->try_chunks = try_method(w, "RWS_LARGE_DICTIONARIES");
   w->try_patches = try_method(w, "RWS_PATCHES");
-  w->try_grid = RWS_EXACT_DIVISION && try_method(w, "RWS_GRID");
-  w->try_records = try_method(w, "RWS_RECORDS");
+  w->try_grid = RWS_EXACT_DIVISION && search_method(w, "RWS_GRID", RWS_FULL) == RWS_FULL;
+  w->try_records = search_method(w, "RWS_RECORDS", RWS_SAMPLE);
   w->text_zstd = try_method(w, "RWS_TEXT_ZSTD");
 
   rws_search payloads = search_method(w, "RWS_DEDUP_PAYLOADS", RWS_SAMPLE);

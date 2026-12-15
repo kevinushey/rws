@@ -765,7 +765,7 @@ typedef struct rws_writer {
   bool lookup_tried;
   uint8_t lookup[3]; /* one-based indices, zero for unused keys */
   bool text_zstd;   /* compare level 6 on text and metadata */
-  bool try_records;
+  rws_search try_records;
   size_t small_payloads;
   struct rws_records* records;
   size_t payload_bytes; /* atomic vector data in the current block */

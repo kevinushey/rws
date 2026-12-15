@@ -1,4 +1,4 @@
-test_that("compact gathers short numeric payloads without changing the object graph", {
+test_that("balanced and compact gather short numeric payloads without changing the object graph", {
   compression_test({
     set.seed(206)
     note <- runif(17)
@@ -14,12 +14,15 @@ test_that("compact gathers short numeric payloads without changing the object gr
     })
     records[[5]] <- records[[2]]
     plain <- rws_serialize(records, "compact")
-    balanced <- rws_serialize(records, "balanced")
+    before <- rws_serialize(records, "balanced")
     fast <- rws_serialize(records, "fast")
     Sys.unsetenv("RWS_RECORDS")
     bytes <- rws_serialize(records, "compact")
     expect_lt(length(bytes), length(plain) * 0.8)
-    expect_identical(rws_serialize(records, "balanced"), balanced)
+    balanced <- rws_serialize(records, "balanced")
+    expect_lt(length(balanced), length(before) * 0.8)
+    expect_serialized_as_written(records, TRUE)
+    expect_identical(rws_unserialize(balanced), records)
     expect_serialized_as_written(records, "compact")
     blocks <- written_blocks(bytes)
     expect_gt(sum(blocks$method == 6L), 1L)
@@ -27,6 +30,7 @@ test_that("compact gathers short numeric payloads without changing the object gr
     Sys.setenv(RWS_RECORDS = 1)
     expect_identical(rws_serialize(records, "fast"), fast)
     measured <- rws_serialize(records, TRUE)
+    expect_identical(measured, balanced)
     blocks <- written_blocks(measured)
     stats <- .Call(rws:::r_rws_diagnostics, records)
     expect_gt(stats[["record_blocks"]], 0)
@@ -42,6 +46,45 @@ test_that("compact gathers short numeric payloads without changing the object gr
     expect_true(same_object(attr(out[[1]]$x, "note"), attr(out[[5000]]$x, "note")))
     bytes[10:13] <- plain[10:13]
     expect_error(rws_unserialize(bytes), "invalid record block")
+  })
+})
+
+test_that("balanced samples short numeric payloads before gathering a single stream", {
+  compression_test({
+    set.seed(206)
+    check <- function(x, gather) {
+      Sys.setenv(RWS_RECORDS = 0)
+      plain <- rws_serialize(x, TRUE)
+      Sys.setenv(RWS_RECORDS = 1)
+      full <- rws_serialize(x, TRUE)
+      expect_lt(length(full), length(plain))
+      expect_true(any(written_blocks(full)$method == 6L))
+
+      Sys.unsetenv("RWS_RECORDS")
+      bytes <- rws_serialize(x, "balanced")
+      expect_identical(bytes, if (gather) full else plain)
+      # Compact can choose a different encoding within each stream.
+      compact <- rws_serialize(x, "compact")
+      expect_true(any(written_blocks(compact)$method == 6L))
+      expect_identical(rws_unserialize(compact), x)
+      expect_true(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE))
+    }
+
+    # The first 16 payloads stay in place. The last of the next 32
+    # values determines whether the sample fits in 24 bits.
+    x <- lapply(1:2000, function(i) sample.int(100L, 6L, TRUE))
+    x[[17]][1] <- 0L
+    x[[22]][2] <- 16777215L
+    check(x, TRUE)
+    x[[22]][2] <- 16777216L
+    check(x, FALSE)
+    x[[22]][2] <- 0L
+    x[[22]][3] <- 16777216L
+    check(x, TRUE)
+
+    check(lapply(1:2000, function(i) rnorm(8)), FALSE)
+    if (packs_decimals())
+      check(lapply(1:2000, function(i) round(runif(8), 2)), TRUE)
   })
 })
 
