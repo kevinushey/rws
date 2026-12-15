@@ -32,8 +32,8 @@ size_t rws_zstd_bound(size_t n);
  */
 size_t rws_zstd_compress(rws_zstd_encoder* encoder, const void* source, size_t n, void* dest, size_t capacity);
 
-/* Also try level 6 for text and metadata. */
-size_t rws_zstd_text(rws_zstd_encoder* encoder, const void* source, size_t n, void* dest, size_t capacity);
+/* Also try level 5 or 6 for text and metadata. */
+size_t rws_zstd_text(rws_zstd_encoder* encoder, const void* source, size_t n, void* dest, size_t capacity, int level);
 
 /* The fewest and the most bytes that rws_zstd_raw_frame() writes a frame for. */
 #define RWS_ZSTD_RAW_FRAME_MIN_SIZE ((size_t) 256)

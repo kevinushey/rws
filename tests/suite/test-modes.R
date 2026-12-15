@@ -227,3 +227,23 @@ test_that("compact enables each size optimization by default", {
     expect_true(identical(rws_unserialize(compact), cases, num.eq = FALSE, single.NA = FALSE))
   })
 })
+
+test_that("balanced compares text frames but skips dense runs of new labels", {
+  compression_test({
+    set.seed(238)
+    text <- paste(sample(c(letters, state.name), 50000, TRUE), collapse = " ")
+    ids <- sprintf("id-%07d", sample.int(100000))
+    payload <- list(runif(32768), charToRaw(text))
+    level1 <- lapply(list(text, ids, payload), rws_serialize)
+    Sys.unsetenv("RWS_TEXT_ZSTD")
+    bytes <- rws_serialize(text)
+    expect_lt(length(bytes), length(level1[[1]]))
+    expect_identical(written_bytes(text, "balanced"), bytes)
+    expect_identical(rws_unserialize(bytes), text)
+    expect_identical(rws_serialize(ids), level1[[2]])
+    expect_identical(rws_serialize(payload), level1[[3]])
+    expect_identical(rws_serialize(text, "fast"), level1[[1]])
+    Sys.setenv(RWS_TEXT_ZSTD = 1)
+    expect_identical(rws_serialize(text), rws_serialize(text, "compact"))
+  })
+})

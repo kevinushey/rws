@@ -147,9 +147,9 @@ size_t rws_zstd_compress(rws_zstd_encoder* encoder, const void* source, size_t n
   return ZSTD_isError(size) ? 0 : size;
 }
 
-size_t rws_zstd_text(rws_zstd_encoder* encoder, const void* source, size_t n, void* dest, size_t capacity)
+size_t rws_zstd_text(rws_zstd_encoder* encoder, const void* source, size_t n, void* dest, size_t capacity, int level)
 {
-  size_t size = ZSTD_compressCCtx((ZSTD_CCtx*) encoder, dest, capacity, source, n, 6);
+  size_t size = ZSTD_compressCCtx((ZSTD_CCtx*) encoder, dest, capacity, source, n, level);
   return ZSTD_isError(size) ? 0 : size;
 }
 

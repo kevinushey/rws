@@ -789,7 +789,8 @@ typedef struct rws_writer {
   size_t predict_start;
   bool lookup_tried;
   uint8_t lookup[3]; /* one-based indices, zero for unused keys */
-  bool text_zstd;   /* compare level 6 on text and metadata */
+  rws_search text_zstd; /* compare level 5 or 6 on text and metadata */
+  uint32_t block_strings; /* number of strings before this block */
   rws_search try_records;
   size_t small_payloads;
   struct rws_records* records;

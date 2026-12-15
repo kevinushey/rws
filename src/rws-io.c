@@ -970,7 +970,7 @@ static bool plain_like_trial(rws_writer* w, block_trial* trial, const uint8_t* d
   return probe != 0 && probe <= trial_limit(trial->probe) && trial->probe <= trial_limit(probe);
 }
 
-/* Both level 6 trials allow small vectors to share a text block.
+/* Text trials allow small vectors to share a text block.
    Count only text and metadata towards the minimum. Blocks dominated
    by numeric payloads may already have a record layout to compare. */
 static bool text_block(const rws_writer* w, size_t n, unsigned width)
@@ -1057,9 +1057,14 @@ static encoding encode_block(
     if (shuffled.size != 0)
       consider(&best, &shuffled, n, NULL);
 
-    if (w->text_zstd && text_block(w, n, width)) {
+    /* A block with many short new strings is often a column of ids.
+       A second pass on shuffled ids costs more than the whole write
+       at level 1 and seldom saves anything. */
+    if (w->text_zstd != RWS_SKIP && text_block(w, n, width) &&
+        (w->text_zstd == RWS_FULL || w->n_strings - w->block_strings <= n / 24)) {
       encoding text = { recompressed, 0, RWS_CODEC_ZSTD, RWS_FILTER_NONE };
-      text.size = rws_zstd_text(w->encoder, source, n, recompressed, bound);
+      int level = w->text_zstd == RWS_FULL ? 6 : 5;
+      text.size = rws_zstd_text(w->encoder, source, n, recompressed, bound, level);
       if (text.size != 0)
         consider(&best, &text, n, NULL);
     }
@@ -1560,8 +1565,8 @@ static void write_block(
   if (w->records != NULL && data == w->buffer && width == 1) {
     /* The text trial applies to the whole mixed block. Count the inner
        packing plans only if their layout wins. */
-    bool text_zstd = w->text_zstd;
-    w->text_zstd = false;
+    rws_search text_zstd = w->text_zstd;
+    w->text_zstd = RWS_SKIP;
     rws_diagnostics* stats = w->stats;
     if (stats != NULL) {
       w->records->stats = *stats;
@@ -1947,6 +1952,7 @@ void rws_writer_flush(rws_writer* w, unsigned width)
   w->size = 0;
   w->payload_bytes = 0;
   w->small_payloads = 0;
+  w->block_strings = w->n_strings;
   if (w->records != NULL) {
     w->records->count = w->records->end = 0;
     memset(w->records->size, 0, sizeof(w->records->size));
@@ -1991,7 +1997,7 @@ void rws_writer_start_blocks(rws_writer* w)
   w->try_grid = RWS_EXACT_DIVISION && search_method(w, "RWS_GRID", RWS_FULL) == RWS_FULL;
   w->try_records = search_method(w, "RWS_RECORDS", RWS_SAMPLE);
   w->try_prefix = try_method(w, "RWS_TEXT_PREFIX");
-  w->text_zstd = try_method(w, "RWS_TEXT_ZSTD");
+  w->text_zstd = search_method(w, "RWS_TEXT_ZSTD", RWS_SAMPLE);
 
   rws_search payloads = search_method(w, "RWS_DEDUP_PAYLOADS", RWS_SAMPLE);
   w->payloads.enabled = payloads != RWS_SKIP;

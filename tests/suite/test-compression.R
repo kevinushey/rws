@@ -1923,7 +1923,7 @@ test_that("the text experiment compares frames and leaves numeric and raw payloa
   encode <- function(x) rws_serialize(x, TRUE)
   old <- Sys.getenv("RWS_TEXT_ZSTD", unset = NA_character_)
   on.exit(if (is.na(old)) Sys.unsetenv("RWS_TEXT_ZSTD") else Sys.setenv(RWS_TEXT_ZSTD = old))
-  Sys.unsetenv("RWS_TEXT_ZSTD")
+  Sys.setenv(RWS_TEXT_ZSTD = "0")
   before <- lapply(values, encode)
   fast <- encode(text)
   Sys.setenv(RWS_TEXT_ZSTD = "1")
