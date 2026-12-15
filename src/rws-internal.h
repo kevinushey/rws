@@ -774,6 +774,9 @@ typedef struct rws_writer {
   rws_search try_delta;
   bool try_patches;
   bool try_grid;
+  bool try_string_planes;
+  size_t string_stride; /* candidate literal width including the header */
+  size_t string_votes;
   bool try_chunks;
   rws_search try_aligned;
   bool try_predict;
@@ -794,9 +797,6 @@ typedef struct rws_writer {
   bool lookup_tried;
   uint8_t lookup[3]; /* one-based indices, zero for unused keys */
   bool text_zstd;   /* compare level 6 on text and metadata */
-  bool try_string_planes;
-  size_t string_stride; /* candidate literal width including the header */
-  size_t string_votes;
   rws_search try_records;
   size_t small_payloads;
   struct rws_records* records;

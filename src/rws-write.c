@@ -749,6 +749,9 @@ static void write_strings(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_
     w->size = (size_t) (out - w->buffer);
     size_t start = w->size;
     write_new_string(w, string, id);
+    out = w->buffer + w->size;
+    end = w->buffer + w->capacity;
+
     /* Cancel unlike widths in pairs to find a majority without a
        histogram. Ignore literals split by a block boundary. */
     if (w->try_string_planes && n >= 1024 && w->size > start) {
@@ -762,8 +765,6 @@ static void write_strings(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_
           w->string_votes--;
       }
     }
-    out = w->buffer + w->size;
-    end = w->buffer + w->capacity;
   }
 
   w->size = (size_t) (out - w->buffer);
