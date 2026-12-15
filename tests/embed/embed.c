@@ -336,8 +336,41 @@ static int interrupt_poll_fails(void)
   UNPROTECT(3);
   return failed;
 }
+/* Compact keeps a snapshot of the first eligible vector. An event
+   during its encoding can change the source before those bytes are
+   emitted, so the snapshot and output must remain consistent. */
+static int compact_poll_fails(void)
+{
+  SEXP object = PROTECT(evaluate(
+    "local({ set.seed(138); "
+    "padding <- as.raw(sample.int(256L, 31L * 2^19, TRUE) - 1L); "
+    "table <- structure(list(a = raw(2^18)), class = 'data.table'); "
+    "x <- raw(2^18); list(padding, table, x, x[]) })",
+    R_BaseEnv
+  ));
+  event_target = VECTOR_ELT(object, 2);
+  event_called = 0;
+  void (*old_events)(void) = ptr_R_ProcessEvents;
+  ptr_R_ProcessEvents = update_during_poll;
+  SEXP bytes = PROTECT(rws_serialize_compact(object));
+  ptr_R_ProcessEvents = old_events;
+  event_target = R_NilValue;
+
+  SEXP out = PROTECT(rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes)));
+  int failed = !event_called || RAW(VECTOR_ELT(out, 2))[99] != 0 ||
+    RAW(VECTOR_ELT(out, 3))[99] != 0;
+  if (failed)
+    printf("FAILED: compact interrupt event changed a payload reference\n");
+
+  UNPROTECT(3);
+  return failed;
+}
 #else
 static int interrupt_poll_fails(void)
+{
+  return 0;
+}
+static int compact_poll_fails(void)
 {
   return 0;
 }
@@ -453,7 +486,8 @@ static void run(void* data)
   rws_options compressed = { 1 };
   *failed = !refused || wrong_r || round_trip_fails(saved, NULL)
     || round_trip_fails(saved, &compressed) || compression_fails() || metadata_fails()
-    || interrupt_poll_fails() || pairlist_root_fails() || nested_write_fails();
+    || interrupt_poll_fails() || compact_poll_fails()
+    || pairlist_root_fails() || nested_write_fails();
 
   /* which R this was shows in the test's output, as it need not be the one built with */
   SEXP version = evaluate("R.version.string", R_BaseEnv);
