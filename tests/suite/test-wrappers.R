@@ -602,3 +602,35 @@ test_that("a metadata wrapper hides the classes of both inner vectors", {
   expect_identical(out[[3]], c(1, 2, 3))
   expect_identical(calls, c("inner_data", "inner_view"))
 })
+
+test_that("detaching a view in a callback keeps borrowed data and ids alive", {
+  n <- 100000L
+  data <- rep(1, n)
+  class(data) <- "inner_data"
+  view <- unclass(data)
+  skip_if_not(is_altrep(view) && same_object(altrep_data1(view), data))
+
+  replace <- function(x) {
+    # On R versions which detach the backing data when read, this
+    # releases its last reference and allows its address to be reused.
+    c(view)
+    data <<- NULL
+    gc()
+    other <- rep(2, n)
+    class(other) <- "inner_data"
+    meta <- .Internal(wrap_meta(other, 1L, 1L))
+    class(meta) <- NULL
+    list(meta, other)
+  }
+  rws_register_wrapper("inner_data", function(x) NULL, function(x) new.env(parent = emptyenv()))
+  rws_register_wrapper("trigger", replace, identity)
+  on.exit({
+    rws_unregister_wrapper("trigger")
+    rws_unregister_wrapper("inner_data")
+  })
+
+  out <- roundtrip(list(view, structure(1, class = "trigger")))
+  expect_true(identical(out[[1]], rep(1, n)))
+  expect_true(identical(out[[2]][[1]], rep(2, n)))
+  expect_true(is.environment(out[[2]][[2]]))
+})

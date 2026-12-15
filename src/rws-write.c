@@ -1462,6 +1462,9 @@ static R_xlen_t wrapper_index(rws_writer* w, SEXP x);
    that returned this wrapper, or replace the data with another type. */
 static void write_wrapper_data(rws_writer* w, SEXP data)
 {
+  /* A callback can detach the wrapper from this vector. Its address
+     and any borrowed bytes must stay valid until commit. */
+  rws_writer_keep(w, data);
   if (w->wrappers == NULL || !Rf_isObject(data) || wrapper_index(w, data) < 0) {
     write_item(w, data, false);
     return;
@@ -1487,7 +1490,6 @@ static void write_wrapper_data(rws_writer* w, SEXP data)
 
   /* Keep deferred conversions and other ALTREP state without the
      hidden attributes. A direct reference to data still dispatches. */
-  rws_writer_keep(w, data);
   SEXP twin;
   if (ALTREP(data)) {
     R_altrep_class_t class = R_SUBTYPE_INIT(ALTREP_CLASS(data));
@@ -2371,6 +2373,9 @@ static bool write_item(rws_writer* w, SEXP x, bool force_shared)
       && (kind == RWS_ENV || kind == RWS_CLOSURE || kind == RWS_WRAP || kind == RWS_NATIVE))
     w->pending = &pending;
 
+  /* A flattened wrapper can also detach during a callback. */
+  if (wrapped != NULL)
+    rws_writer_keep(w, wrapped);
   SEXP elements = wrapped != NULL ? wrapped : x;
 
   switch (kind) {
