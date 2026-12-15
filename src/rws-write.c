@@ -1130,8 +1130,11 @@ static SEXP shadowed_bindings(SEXP env, SEXP names, SEXP* visible, R_xlen_t* cou
 
 /* A one-slot table lets R inspect any cell as a visible binding. In
    particular R can expand an immediate value before we read the cell. */
-static SEXP binding_probe(void)
+static SEXP binding_probe(rws_writer* w)
 {
+  /* On older R, constructing the probe evaluates base::new.env().
+     A tracer can change an earlier borrowed vector. */
+  rws_writer_before_callback(w);
   SEXP probe = PROTECT(rws_new_env(R_EmptyEnv, true, 1));
   if (rws_env_hash_size(probe) != 1)
     Rf_error("rws: cannot inspect a binding cell");
@@ -1155,7 +1158,7 @@ static void write_bindings(rws_writer* w, SEXP env, SEXP names, bool reverse)
   if (count != 0) {
     PROTECT(cells);
     PROTECT(visible);
-    probe = PROTECT(binding_probe());
+    probe = PROTECT(binding_probe(w));
     w->flags |= RWS_HEADER_SHADOWED;
     rws_put_u8(w, RWS_BINDING_DUPLICATES);
     rws_put_varint(w, (uint64_t) count);
@@ -1273,7 +1276,7 @@ static void write_frame_cells(rws_writer* w, SEXP frame)
   w->versions |= RWS_VERSION_FRAME_CELLS;
   R_xlen_t remaining = Rf_xlength(frame);
   rws_put_varint(w, (uint64_t) remaining);
-  SEXP probe = PROTECT(binding_probe());
+  SEXP probe = PROTECT(binding_probe(w));
   /* A later callback can unbind a value whose data the writer has
      borrowed. The cell alone would not keep its old value alive. */
   SEXP values = PROTECT(Rf_allocVector(VECSXP, remaining));

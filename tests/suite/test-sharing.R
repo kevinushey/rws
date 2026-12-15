@@ -1023,6 +1023,15 @@ test_that("data.table contents neither supply nor consume payload references", {
       expect_identical(bitwAnd(as.integer(bytes[14]), 32L), 32L)
       expect_identical(rws_unserialize(bytes), mixed)
       expect_serialized_as_written(mixed, mode)
+
+      # Fill the history, then replace slot zero with a table column.
+      # The earlier candidate must be cleared when the ring wraps.
+      history <- lapply(1:16, function(i) random_raw(16384))
+      overwritten <- structure(list(a = z[]), class = "data.table")
+      wrapped <- c(history, list(overwritten, history[[1]][]))
+      bytes <- rws_serialize(wrapped, mode)
+      expect_identical(bitwAnd(as.integer(bytes[14]), 32L), 0L)
+      expect_identical(rws_unserialize(bytes), wrapped)
     }
 
     # A wrapper's representation is still part of the table.
