@@ -58,15 +58,23 @@ test_that("matrix rows preserve sharing and advance ordinary histories just once
     m <- matrix(rnorm(64 * 8), ncol = 8)[sample.int(64, 12001, TRUE), ]
     copy <- m + 0
     attr(copy, "note") <- "independent"
-    x <- list(m, m, copy, m[, 1], as.numeric(m) + 10)
+    key <- sample.int(1000000L, 8192L, TRUE)
+    x <- list(key, original = m, key %% 100L, alias = m, copy = copy, m[, 1], as.numeric(m) + 10)
     bytes <- rws_serialize(x, "compact")
     expect_true(bitwAnd(as.integer(bytes[12]), 128L) != 0L)
     expect_true(bitwAnd(as.integer(bytes[14]), 32L) != 0L)
     expect_identical(bytes, written_bytes(x, "compact"))
+
+    # Only the complete matrix should move the earlier key to slot two.
+    blocks <- written_blocks(bytes)
+    at <- blocks$payload[blocks$filter == "column"]
+    remainder <- at[bytes[at] == as.raw(8)]
+    expect_identical(bytes[remainder + 1L], as.raw(2))
+
     y <- rws_unserialize(bytes)
     expect_identical(y, x)
-    expect_true(same_object(y[[1]], y[[2]]))
-    expect_false(same_object(y[[1]], y[[3]]))
+    expect_true(same_object(y$original, y$alias))
+    expect_false(same_object(y$original, y$copy))
   })
 })
 
@@ -76,11 +84,17 @@ test_that("a losing matrix trial leaves compact output unchanged", {
     set.seed(17)
     binary <- matrix(sample(0:1, 16384L * 20L, TRUE), ncol = 20)
     noise <- matrix(rnorm(8192L * 4L), ncol = 4)
-    for (m in list(binary, noise, matrix(1, 1023L, 2), array(binary, c(4096, 4, 20)))) {
+    # Two constant blocks of row indexes and eight two-value columns
+    # beat literal blocks but would exceed the reader's expansion limit.
+    runs <- matrix(rep(c(0, 1), each = 65536L, times = 8L), ncol = 8)
+    for (m in list(runs, binary, noise, matrix(1, 1023L, 2), array(binary, c(4096, 4, 20)))) {
       Sys.setenv(RWS_MATRIX_ROWS = 0)
       before <- rws_serialize(m, "compact")
       Sys.setenv(RWS_MATRIX_ROWS = 1)
-      expect_identical(rws_serialize(m, "compact"), before)
+      after <- rws_serialize(m, "compact")
+      expect_identical(after, before)
+      expect_identical(bitwAnd(as.integer(after[12]), 128L), 0L)
+      expect_identical(rws_unserialize(after), m)
     }
     m <- noise[rep(1:64, 256), ]
     for (mode in c("none", "fast", "balanced")) {
