@@ -223,6 +223,16 @@
 # define RWS_EXACT_DIVISION 0
 #endif
 
+/* Native callbacks can change the rounding mode during a read or write.
+   Check the arithmetic at the point of use, including ties, without
+   changing the caller's rounding mode. */
+static inline bool rws_exact_division(void)
+{
+  volatile double one = 1;
+  return RWS_EXACT_DIVISION && one + DBL_EPSILON / 2 == 1 &&
+         one + 3 * DBL_EPSILON / 4 > 1;
+}
+
 enum {
   RWS_NULL = 0,
   RWS_REF = 1,         /* id */

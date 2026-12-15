@@ -8,7 +8,9 @@
  * rws_init() chooses how to do: see src/rws-compat.c.
  */
 
+#include <fenv.h>
 #include <stdio.h>
+#include <string.h>
 #include <stdlib.h>
 
 /* Ahead of R's headers, which MSVC would otherwise not take as C. */
@@ -495,6 +497,55 @@ static SEXP note_error(SEXP condition, void* data)
   return R_NilValue;
 }
 
+#if defined(FE_DOWNWARD) && defined(FE_TONEAREST)
+static SEXP read_under_rounding(void* data)
+{
+  SEXP bytes = data;
+  return rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes));
+}
+
+/* Native code can change the rounding mode between saving and loading.
+   A reader can refuse a block but must never return different bits. */
+static int rounding_fails(void)
+{
+  if (fegetround() != FE_TONEAREST)
+    return 0;
+
+  SEXP x = PROTECT(evaluate("rep(0.1, 10000)", R_BaseEnv));
+  SEXP zeros = PROTECT(evaluate("rep(c(-1, 0, 1), 10000)", R_BaseEnv));
+  rws_options balanced = { 1 };
+  SEXP bytes = PROTECT(rws_serialize(x, &balanced));
+  SEXP packed = PROTECT(rws_serialize_compact(zeros));
+  if (fesetround(FE_DOWNWARD)) {
+    UNPROTECT(4);
+    return 0;
+  }
+
+  int caught = 0;
+  SEXP y = PROTECT(R_tryCatchError(read_under_rounding, bytes, note_error, &caught));
+  SEXP out = PROTECT(read_under_rounding(packed));
+  /* The next double below 0.1 is exactly what a downward division of
+     1 by 10 would give. Do not encode it as that division. */
+  SEXP smaller = PROTECT(Rf_allocVector(REALSXP, XLENGTH(x)));
+  volatile double one = 1;
+  for (R_xlen_t i = 0; i < XLENGTH(smaller); i++)
+    REAL(smaller)[i] = one / 10;
+  SEXP down = PROTECT(rws_serialize(smaller, &balanced));
+  int failed = fegetround() != FE_DOWNWARD;
+  if (fesetround(FE_TONEAREST))
+    Rf_error("could not restore the rounding mode");
+  SEXP restored = PROTECT(read_under_rounding(down));
+  if ((!caught && memcmp(REAL(x), REAL(y), 8 * XLENGTH(x))) ||
+      memcmp(REAL(zeros), REAL(out), 8 * XLENGTH(zeros)) ||
+      memcmp(REAL(smaller), REAL(restored), 8 * XLENGTH(smaller)))
+    failed = 1;
+  if (failed)
+    printf("FAILED: a change of rounding mode changed packed doubles\n");
+  UNPROTECT(9);
+  return failed;
+}
+#endif
+
 /* This copy of the library writes the outer file. A wrapper calls the
    copy in the R package, then another fails after the outer writer has
    flushed at least one buffer. */
@@ -570,6 +621,9 @@ static void run(void* data)
   rws_options compressed = { 1 };
   *failed = !refused || wrong_r || round_trip_fails(saved, NULL)
     || round_trip_fails(saved, &compressed) || compression_fails() || metadata_fails()
+#if defined(FE_DOWNWARD) && defined(FE_TONEAREST)
+    || rounding_fails()
+#endif
     || poll_fails() || pairlist_root_fails() || nested_write_fails();
 
   /* which R this was shows in the test's output, as it need not be the one built with */

@@ -6,6 +6,7 @@ set_target_properties(rws-embed PROPERTIES SKIP_BUILD_RPATH ON)
 
 # GNU ld also needs to find the libraries that R's own library needs.
 if(UNIX AND NOT APPLE)
+  target_link_libraries(rws-embed PRIVATE m)
   target_link_options(rws-embed PRIVATE "-Wl,-rpath-link,${R_HOME}/lib")
 endif()
 
