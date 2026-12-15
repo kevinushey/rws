@@ -155,6 +155,23 @@ test_that("compact can reuse the preceding text block and still decode independe
   })
 })
 
+test_that("a stored block supplies a prefix after its own prefix trial runs out of space", {
+  compression_test({
+    set.seed(202)
+    Sys.unsetenv("RWS_TEXT_PREFIX")
+
+    # The first block starts the history. The noise cannot fit in a
+    # prefix frame, but its repeat can reuse the stored bytes.
+    noise <- as.raw(sample.int(255L, 2^18, replace = TRUE))
+    x <- rawToChar(c(rep(as.raw(0x61), 2^18), noise, noise))
+    Encoding(x) <- "bytes"
+    bytes <- rws_serialize(x, "compact")
+    blocks <- written_blocks(bytes)
+    expect_identical(blocks$method[blocks$size == 2^18], c(1L, 0L, 3L))
+    expect_identical(rws_unserialize(bytes), x)
+  })
+})
+
 test_that("text prefixes stop at mixed blocks outside the level 6 limits", {
   compression_test({
     set.seed(202)
