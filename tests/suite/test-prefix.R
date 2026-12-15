@@ -155,6 +155,41 @@ test_that("compact can reuse the preceding text block and still decode independe
   })
 })
 
+test_that("text prefixes stop at mixed blocks outside the level 6 limits", {
+  compression_test({
+    set.seed(202)
+    text <- paste(sample(letters, 2^18, TRUE), collapse = "")
+    Sys.unsetenv("RWS_TEXT_PREFIX")
+
+    # All three mixed blocks exceed 4 KiB and repeat earlier text.
+    # Only the first meets both limits once raw bytes are accounted for.
+    check <- function(payload, chars, eligible) {
+      x <- list(text, raw(payload), substr(text, 1, chars))
+      bytes <- rws_serialize(x, "compact")
+      blocks <- written_blocks(bytes)
+      expect_true(utils::tail(blocks$size, 1L) >= 4096L)
+      expect_identical(any(blocks$method == 3L), eligible)
+      expect_identical(rws_unserialize(bytes), x)
+
+      if (!eligible) {
+        # The first copy must start a fresh history. The second can
+        # refer to that copy, even if the reader retained older bytes.
+        y <- c(x, list(paste0(text, text)))
+        bytes <- rws_serialize(y, "compact")
+        blocks <- written_blocks(bytes)
+        at <- blocks$payload[blocks$method == 3L]
+        expect_length(at, 1L)
+        expect_identical(readBin(bytes[at[1] + 0:3], integer(), 1L), 262144L)
+        expect_identical(rws_unserialize(bytes), y)
+        expect_serialized_as_written(y, "compact")
+      }
+    }
+    check(3968L, 12000L, TRUE)
+    check(4032L, 12000L, FALSE)
+    check(800L, 3500L, FALSE)
+  })
+})
+
 test_that("text references span intervening blocks and roll over at two MiB", {
   compression_test({
     set.seed(1202)

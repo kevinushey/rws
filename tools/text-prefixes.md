@@ -3,9 +3,11 @@
 Compact mode compares an independent block with a level 6 Zstandard
 frame using a suffix of the preceding text or mixed blocks. It keeps
 the smaller complete block, including the four bytes naming the prefix
-length. This trial skips direct atomic data. A block shorter than 4 KiB
-or a direct atomic payload ends the writer's run. Set `RWS_TEXT_PREFIX=0`
-to exclude the method or `RWS_TEXT_PREFIX=1` to try it in balanced mode.
+length. Like the independent [level 6 trial](text-compression.md), this
+requires at least 4 KiB of text or metadata. Atomic vector payloads
+can occupy at most a quarter of the block. Other blocks end the writer's
+run. Set `RWS_TEXT_PREFIX=0` to disable the prefix trial or
+`RWS_TEXT_PREFIX=1` to try it in balanced mode.
 
 Version bit 17 announces that at least one block needs a prefix.
 Older readers reject those files at the header. The reader retains up
@@ -13,6 +15,19 @@ to 2 MiB of consecutive unfiltered blocks of at least 4 KiB, including
 any raw payloads it cannot distinguish from text. A block with codec 3
 chooses the exact suffix it needs. The prefix must already be available.
 The reader copies bytes before its caller can reuse or modify them.
+
+## Mixed blocks after the record and text changes
+
+On main at 6753fb1, record streams already won on 50,000 records with
+decimal values, tags and counts. Trying a prefix on every mixed block
+took 137 ms against 38 ms on main. Applying the level 6 limits to
+prefixes took 36 ms. All three wrote 876,820 bytes.
+
+The same limits preserved the reduction from 518,770 to 219,300 bytes
+on a million ordered identifiers and from 1,913,571 to 1,721,007 bytes
+on the tools namespace. Shuffled identifiers stayed at 3,565,862 bytes
+and still cost 417 ms against 151 ms on main. These are medians of
+five in-memory writes after warm-up on macOS arm64 with R 4.6.1.
 
 ## Choosing the window
 

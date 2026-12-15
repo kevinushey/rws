@@ -915,6 +915,14 @@ static bool plain_like_trial(rws_writer* w, block_trial* trial, const uint8_t* d
   return probe != 0 && probe <= trial_limit(trial->probe) && trial->probe <= trial_limit(probe);
 }
 
+/* Both level 6 trials allow small vectors to share a text block.
+   Count only text and metadata towards the minimum. Blocks dominated
+   by numeric payloads may already have a record layout to compare. */
+static bool text_block(const rws_writer* w, size_t n, unsigned width)
+{
+  return width == 1 && w->payload_bytes <= n / 4 && n - w->payload_bytes >= RWS_FILTER_MIN_SIZE;
+}
+
 /*
  * Find the smallest way of writing 'n' bytes, at most RWS_BLOCK_SIZE, as
  * one block:
@@ -994,10 +1002,7 @@ static encoding encode_block(
     if (shuffled.size != 0)
       consider(&best, &shuffled, n, NULL);
 
-    /* A few small vectors can share a text block. Avoid a second
-       compression pass on blocks dominated by record payloads. */
-    if (w->text_zstd && width == 1 && w->payload_bytes <= n / 4 &&
-        n - w->payload_bytes >= RWS_FILTER_MIN_SIZE) {
+    if (w->text_zstd && text_block(w, n, width)) {
       encoding text = { recompressed, 0, RWS_CODEC_ZSTD, RWS_FILTER_NONE };
       text.size = rws_zstd_text(w->encoder, source, n, recompressed, bound);
       if (text.size != 0)
@@ -1456,9 +1461,8 @@ static void write_block(
     R_CheckUserInterrupt();
   }
 
-  /* Only a complete run of text or mixed blocks is eligible. In
-     particular, don't save or try a prefix for a direct raw payload. */
-  bool text = w->try_prefix && width == 1 && !stable && n >= RWS_FILTER_MIN_SIZE;
+  /* A skipped block must also end the run used by later frames. */
+  bool text = w->try_prefix && !stable && text_block(w, n, width);
   if (!text)
     w->prefix.size = 0;
 
