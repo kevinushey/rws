@@ -986,7 +986,7 @@ test_that("payloads are saved for reuse across native serialization", {
     f <- compiler::cmpfun(as.function(c(alist(a = ), list(quote(a + 1))), envir = globalenv()))
     gap <- lapply(seq_len(15L), function(i) random_raw(16384L))
     y <- random_raw(32768L)
-    items <- c(list(x, f, base::sum, x[]), gap, list(y, base::sum, y[]))
+    items <- c(list(x, f, base::sum, x[]), gap, list(y, base::prod, y[]))
     bytes <- rws_serialize(items)
     # Only x, the 15 intervening vectors and y are literals.
     expect_identical(sum(written_blocks(bytes)$size) %/% 16384, 16 + 15 + 2)
