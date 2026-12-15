@@ -869,14 +869,16 @@ test_that("identical payloads preserve independent objects and genuine aliases",
   v <- list(x, y, x, z, y)
   old <- Sys.getenv("RWS_DEDUP_PAYLOADS", unset = NA_character_)
   on.exit(if (is.na(old)) Sys.unsetenv("RWS_DEDUP_PAYLOADS") else Sys.setenv(RWS_DEDUP_PAYLOADS = old))
-  Sys.unsetenv("RWS_DEDUP_PAYLOADS")
+  Sys.setenv(RWS_DEDUP_PAYLOADS = "0")
   before <- rws_serialize(v, TRUE)
-  Sys.setenv(RWS_DEDUP_PAYLOADS = "1")
+  Sys.unsetenv("RWS_DEDUP_PAYLOADS")
   after <- rws_serialize(v, TRUE)
   expect_lt(length(after), 0.75 * length(before))
   expect_serialized_as_written(v, TRUE)
   expect_true(bitwAnd(as.integer(after[14]), 32L) != 0L)
   expect_identical(rws_serialize(list(x, x, z), TRUE)[14], before[14])
+  Sys.setenv(RWS_DEDUP_PAYLOADS = "1")
+  expect_true(identical(rws_serialize(v, TRUE), after))
   Sys.unsetenv("RWS_DEDUP_PAYLOADS")
   out <- rws_unserialize(after)
   expect_true(identical(v, out, num.eq = FALSE, single.NA = FALSE))
@@ -891,6 +893,109 @@ test_that("identical payloads preserve independent objects and genuine aliases",
   raw <- random_raw(16385)
   more <- lapply(1:18, function(i) random_raw(16385))
   expect_compressed_roundtrip(c(list(raw), more, list(raw[], raw[], more[[17]][])))
+})
+
+test_that("a matching sample still needs the same type, size and every byte", {
+  compression_test({
+    set.seed(241)
+    x <- random_raw(16385)
+    y <- replace(x, 16000L, as.raw(255L - as.integer(x[16000L])))
+    reused <- function(bytes) bitwAnd(as.integer(bytes[14]), 32L) != 0L
+
+    # The change lies between sampled words. The newest candidate can
+    # hide an older match, but it must never supply the wrong bytes.
+    v <- list(x, y, x[])
+    plain <- rws_serialize(v)
+    Sys.unsetenv("RWS_DEDUP_PAYLOADS")
+    expect_true(identical(rws_serialize(v), plain))
+    expect_false(reused(plain))
+    kinds <- list(integer(4096), logical(4096), raw(16384), raw(16385))
+    outside <- list(raw(16383), raw(16383), raw(2^20 + 1), raw(2^20 + 1))
+    expect_false(reused(rws_serialize(kinds)))
+    expect_false(reused(rws_serialize(outside)))
+    for (n in c(16384, 16385, 2^20)) {
+      a <- random_raw(n)
+      pair <- list(a, a[])
+      bytes <- rws_serialize(pair)
+      expect_true(reused(bytes))
+      expect_identical(rws_unserialize(bytes), pair)
+    }
+
+    Sys.setenv(RWS_DEDUP_PAYLOADS = "1")
+    full <- rws_serialize(v)
+    expect_true(reused(full))
+    expect_identical(rws_unserialize(full), v)
+    Sys.unsetenv("RWS_DEDUP_PAYLOADS")
+    expect_identical(rws_serialize(v, "compact"), full)
+  })
+})
+
+test_that("only eligible literals advance the sampled payload history", {
+  compression_test({
+    Sys.unsetenv("RWS_DEDUP_PAYLOADS")
+    set.seed(242)
+    x <- random_raw(16384)
+    gap <- lapply(1:16, function(i) random_raw(16384))
+    # An alias, an ineligible vector and a payload reference all leave
+    # the first literal in slot zero, until the 16th new literal.
+    v <- c(list(x), gap[1:15], list(x, raw(1), gap[[15]][], x[]))
+    bytes <- rws_serialize(v)
+    expect_serialized_as_written(v, TRUE)
+    out <- rws_unserialize(bytes)
+    expect_identical(out, v)
+    expect_true(same_object(out[[1]], out[[17]]))
+    expect_false(same_object(out[[1]], out[[20]]))
+    # Count decoded bytes because Zstandard can also compress two raw
+    # vectors together. The headers and references take less than 16 KiB.
+    expect_identical(sum(written_blocks(bytes)$size) %/% 16384, 16)
+    evicted <- c(list(x), gap, list(x[]))
+    expect_identical(bitwAnd(as.integer(rws_serialize(evicted)[14]), 32L), 0L)
+  })
+})
+
+test_that("checking for data.table leaves an unshared class vector alone", {
+  compression_test({
+    # A round trip gives the class vector a single owner.
+    x <- roundtrip(structure(list(1L), class = c("ordinary", "other")))
+    plain <- rws_serialize(x)
+    Sys.unsetenv("RWS_DEDUP_PAYLOADS")
+    expect_identical(rws_serialize(x), plain)
+    Sys.setenv(RWS_DEDUP_PAYLOADS = "0")
+    expect_identical(rws_serialize(x), plain)
+  })
+})
+
+test_that("data.table contents neither supply nor consume payload references", {
+  compression_test({
+    Sys.unsetenv("RWS_DEDUP_PAYLOADS")
+    set.seed(243)
+    x <- random_raw(16384)
+    y <- random_raw(16384)
+    z <- random_raw(16384)
+    # Include a subclass, a list column, an attribute and a real alias.
+    table <- structure(
+      list(a = x[], b = x[], c = list(y, y[])),
+      class = c("subclass", "data.table"),
+      note = y[]
+    )
+    v <- list(x, table, table$a, y[])
+    for (mode in c("balanced", "compact")) {
+      bytes <- rws_serialize(v, mode)
+      expect_identical(bitwAnd(as.integer(bytes[14]), 32L), 0L)
+      out <- rws_unserialize(bytes)
+      expect_identical(out, v)
+      expect_true(same_object(out[[2]]$a, out[[3]]))
+      expect_false(same_object(out[[2]]$a, out[[2]]$b))
+
+      # The reader still advances a slot for each literal in the table.
+      # Check that the first reference after the table finds the right one.
+      mixed <- c(v, list(z, z[]))
+      bytes <- rws_serialize(mixed, mode)
+      expect_identical(bitwAnd(as.integer(bytes[14]), 32L), 32L)
+      expect_identical(rws_unserialize(bytes), mixed)
+      expect_serialized_as_written(mixed, mode)
+    }
+  })
 })
 
 test_that("deferred strings share their numbers and keep R's formatting state", {

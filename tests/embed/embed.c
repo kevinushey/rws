@@ -142,12 +142,14 @@ static int round_trip_fails(SEXP saved, const rws_options* options)
   return failed;
 }
 
-/* Every nonzero option selects balanced compression. Only the compact
-   entry point should reuse the bytes of the second, distinct vector. */
+/* Every nonzero option selects balanced compression. The middle vector
+   matches the sample but differs elsewhere. Only the full search in
+   compact mode should find the first vector again. */
 static int compression_fails(void)
 {
   SEXP object = PROTECT(evaluate(
-    "local({ set.seed(135); x <- cumsum(sample.int(8L, 65536L, TRUE)); list(x, x[]) })",
+    "local({ set.seed(135); x <- cumsum(sample.int(8L, 65536L, TRUE)); "
+    "list(x, replace(x, 100L, -1L), x[]) })",
     R_BaseEnv
   ));
   rws_options one = { 1 }, other = { 3 };
@@ -163,7 +165,7 @@ static int compression_fails(void)
     failed = 1;
   }
   if ((RAW(compact)[13] & 0x21) != 0x21 || !R_compute_identical(object, restored, 0) ||
-      VECTOR_ELT(restored, 0) == VECTOR_ELT(restored, 1)) {
+      VECTOR_ELT(restored, 0) == VECTOR_ELT(restored, 2)) {
     printf("FAILED: compact compression did not preserve distinct vectors with equal payloads\n");
     failed = 1;
   }

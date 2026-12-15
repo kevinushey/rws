@@ -112,11 +112,19 @@ to handle outliers or split blocks.
 splitting a block into smaller ranges can save space. It samples
 numeric blocks to decide when to try storing differences between
 successive integers or aligning packed values to whole bytes.
+It also samples vectors to find repeated data.
 \item \code{"compact"} compares encodings on each numeric block and tries
 additional methods, including prediction across columns, larger
-string dictionaries and reuse of repeated data. It can take much
-longer to write and use more memory when writing and reading.
+string dictionaries and a more thorough search for repeated data.
+It can take much longer to write and use more memory when writing
+and reading.
 }
+
+Balanced and compact modes can store the data of two independent
+vectors once if their types and bytes match. The vectors remain
+independent after loading, each with its own attributes. Both modes
+skip this search inside a \code{data.table}, whose columns can change by
+reference. Repeated references to the same object still share it.
 
 Savings depend on the data. The modes use Zstandard level 1.
 For text and metadata, \code{"compact"} also tries level 6 and keeps it

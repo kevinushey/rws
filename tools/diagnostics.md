@@ -1,8 +1,10 @@
 # Compression diagnostics
 
 Diagnostics measure `compress = TRUE` (balanced). By default the writer
-samples blocks for integer differences and byte alignment. Set
-`RWS_DELTA=0` and `RWS_ALIGN=0` to measure a baseline without either.
+samples blocks for integer differences and byte alignment and checks
+vectors for [repeated data](payloads.md). Set `RWS_DELTA=0`,
+`RWS_ALIGN=0` and `RWS_DEDUP_PAYLOADS=0` for a baseline without these
+searches.
 Set an individual switch to `1` to try that method on all eligible blocks.
 Compact mode enables all these methods by default. Both modes honor `0`
 to disable individual methods. Fast mode and uncompressed writes ignore

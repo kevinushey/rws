@@ -24,8 +24,8 @@ automatically.
 | --------------- | ----------------------------------------- |
 | `"none"` or `FALSE` | Leave compression off for quick saves and loads. |
 | `"fast"` | Save frequently and keep files small. This mode reuses decisions on similar blocks. |
-| `"balanced"` or `TRUE` (default) | Spend more time checking for patterns in numeric data, such as small differences between successive integers. |
-| `"compact"` | Look for repeated data and patterns across columns when file size matters most. Writes can take longer, and both reads and writes can use more memory. |
+| `"balanced"` or `TRUE` (default) | Check for repeated vectors and patterns in numeric data, such as small differences between successive integers. |
+| `"compact"` | Search more thoroughly for repeated data and patterns across columns when file size matters most. Writes can take longer, and both reads and writes can use more memory. |
 
 ## Compare two ways to record the same measurements
 

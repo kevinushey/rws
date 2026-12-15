@@ -653,7 +653,8 @@ static inline SEXP rws_call_method(SEXP method, SEXP value)
 #define RWS_PAYLOAD_MAX 1048576
 
 typedef struct rws_payload {
-  uint8_t* data;
+  const void* data;
+  uint8_t* snapshot; /* owned by the reader or the full search */
   size_t size;
   uint64_t hash;
   uint8_t kind;
@@ -661,6 +662,7 @@ typedef struct rws_payload {
 
 typedef struct rws_payloads {
   bool enabled;
+  bool sampled; /* borrow the literal's bytes until the next callback */
   unsigned next;
   rws_payload slots[RWS_PAYLOAD_SLOTS];
 } rws_payloads;
@@ -768,6 +770,7 @@ typedef struct rws_writer {
   struct rws_records* records;
   size_t payload_bytes; /* atomic vector data in the current block */
   rws_payloads payloads;
+  bool in_data_table; /* its columns can change by reference */
   uint8_t* split;   /* whole block and possible subdivisions, allocated on demand */
   rws_zstd_encoder* encoder;
   uint32_t* codes;  /* for rws_pack() */
@@ -832,6 +835,7 @@ void rws_writer_start_blocks(rws_writer* w);
 
 /* Send the buffer as bytes (width 1) or as dictionary indices (width 4). */
 void rws_writer_flush(rws_writer* w, unsigned width);
+void rws_writer_before_callback(rws_writer* w);
 void rws_writer_commit_file(rws_writer* w);
 SEXP rws_writer_commit_memory(rws_writer* w);
 void rws_writer_close(rws_writer* w);
