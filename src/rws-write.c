@@ -1140,8 +1140,8 @@ static SEXP shadowed_bindings(SEXP env, SEXP names, SEXP* visible, R_xlen_t* cou
    particular R can expand an immediate value before we read the cell. */
 static SEXP binding_probe(rws_writer* w)
 {
-  /* On older R, constructing the probe evaluates base::new.env().
-     A tracer can change an earlier borrowed vector. */
+  /* If an older R lacks the C constructor, this evaluates
+     base::new.env(). A tracer can change an earlier vector. */
   rws_writer_before_callback(w);
   SEXP probe = PROTECT(rws_new_env(R_EmptyEnv, true, 1));
   if (rws_env_hash_size(probe) != 1)

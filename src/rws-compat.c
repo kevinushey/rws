@@ -200,6 +200,7 @@ static struct {
   SEXP namespace_registry;
   SEXP (*symvalue)(SEXP sym);
   SEXP (*find_var_in_frame3)(SEXP env, SEXP sym, Rboolean get);
+  SEXP (*new_hashed_env_old)(SEXP parent, SEXP size);
 
   /* R 4.6: what describe_binding_by_type() is made of */
   int (*get_binding_type)(SEXP sym, SEXP env);
@@ -228,6 +229,19 @@ static SEXP registered_namespace_by_name(const char* name)
     return R_NilValue;
 
   return Rf_eval(sym, parts.namespace_registry);
+}
+
+/* Before R_NewEnv was exported, R_NewHashedEnv took an R integer
+   for its size. Keep that ABI separate from the newer int argument. */
+static SEXP new_env_by_old_api(SEXP parent, int hash, int size)
+{
+  if (!hash)
+    return rws_r.new_environment(R_NilValue, R_NilValue, parent);
+
+  SEXP size_arg = PROTECT(Rf_ScalarInteger(size));
+  SEXP env = parts.new_hashed_env_old(parent, size_arg);
+  UNPROTECT(1);
+  return env;
 }
 
 static SEXP new_env_by_call(SEXP parent, int hash, int size)
@@ -488,15 +502,20 @@ static void choose_references(lookup* l)
   }
 }
 
-static void choose_environments(lookup* l)
+static void choose_environments(lookup* l, int version)
 {
   if (!find(l, &rws_r.registered_namespace, "R_getRegisteredNamespace")) {
     need_value(l, &parts.namespace_registry, sizeof(SEXP), "R_NamespaceRegistry");
     rws_r.registered_namespace = registered_namespace_by_name;
   }
 
-  if (!find(l, &rws_r.new_env, "R_NewEnv"))
-    rws_r.new_env = new_env_by_call;
+  if (!find(l, &rws_r.new_env, "R_NewEnv")) {
+    if (version < RWS_R_VERSION(4, 1, 0) &&
+        find(l, &parts.new_hashed_env_old, "R_NewHashedEnv"))
+      rws_r.new_env = new_env_by_old_api;
+    else
+      rws_r.new_env = new_env_by_call;
+  }
 
   if (!find(l, &rws_r.parent_env, "R_ParentEnv"))
     need(l, &rws_r.parent_env, "ENCLOS");
@@ -599,7 +618,7 @@ static int choose(lookup* l)
 
   choose_internals(l);
   choose_references(l);
-  choose_environments(l);
+  choose_environments(l, version);
   choose_closures(l);
   choose_attributes(l);
   choose_bindings(l);
