@@ -1,0 +1,147 @@
+test_that("short decimals at different magnitudes keep their exact bits", {
+  skip_if_not(packs_decimals(), "a build with binary64 arithmetic")
+  compression_test({
+    set.seed(204)
+    x <- signif(rlnorm(32768L, 0, 4), 3)
+    y <- signif(rnorm(32768L) * 10^runif(32768L, -8, 8), 4)
+    payload <- readBin(as.raw(c(1, 2, 3, 4, 5, 6, 248, 127)), "double", 1)
+    y[1:13] <- c(NA_real_, Inf, -Inf, -0, payload, pi, 0, 1e-22, 1e22, 1e-23, 1e100, 1e-200, -1e200)
+    for (value in list(x, y, c(x, y, x[1:1025]), 10^sample(-22:22, 32768L, TRUE))) {
+      Sys.setenv(RWS_SCALES = 0)
+      before <- rws_serialize(value, "compact")
+      Sys.unsetenv("RWS_SCALES")
+      bytes <- rws_serialize(value, "compact")
+      expect_lt(length(bytes), length(before))
+      expect_identical(bitwAnd(as.integer(bytes[12]), 8L), 8L)
+      expect_true(any(written_blocks(bytes)$method == 0x42))
+      expect_true(identical(writeBin(rws_unserialize(bytes), raw()), writeBin(value, raw())))
+      expect_true(identical(written_bytes(value, "compact"), bytes))
+      bytes[12] <- as.raw(0)
+      expect_error(rws_unserialize(bytes), "unknown block filter")
+    }
+  })
+})
+
+test_that("the scale trial respects the mode and falls back without changing the stream", {
+  compression_test({
+    set.seed(204)
+    x <- signif(rlnorm(32768L, 0, 4), 3)
+    # Each sampled value is a short decimal and all 384 exceptions
+    # fit. A complete scale trial still loses to plain compression.
+    repeated <- rep(c(1e20, 2e20, 3e20, 4e20, rep(pi, 12)), 32)
+    for (value in list(runif(32768L), sample.int(10000L, 32768L, TRUE) / 100, repeated)) {
+      Sys.setenv(RWS_SCALES = 0)
+      before <- rws_serialize(value, "compact")
+      Sys.setenv(RWS_SCALES = 1)
+      expect_true(identical(rws_serialize(value, "compact"), before))
+    }
+    Sys.unsetenv("RWS_SCALES")
+    before <- rws_serialize(x, TRUE)
+    fast <- rws_serialize(x, "fast")
+    Sys.setenv(RWS_SCALES = 1)
+    expect_true(identical(rws_serialize(x, "fast"), fast))
+    if (packs_decimals()) {
+      bytes <- rws_serialize(x, TRUE)
+      expect_lt(length(bytes), length(before))
+      blocks <- written_blocks(bytes)
+      scales <- blocks$method == 0x42
+      stats <- .Call(rws:::r_rws_diagnostics, x)
+      expect_identical(stats[["repacked_blocks"]], as.double(sum(scales)))
+      expect_identical(stats[["repacked_bytes"]], sum(blocks$written[scales]))
+    }
+  })
+})
+
+test_that("a block with a scale per double must describe every value and exception", {
+  header <- file_header(rws_serialize(0.5, TRUE))
+  header[12] <- as.raw(8)
+  plain <- rws_serialize(0.5, FALSE)
+  tag <- plain[length(file_header(plain)) + 1L]
+  block <- function(
+    first = 22, bits = 1, code = 1, base = 5L, exceptions = numeric(),
+    count = 8, truncate = FALSE
+  ) {
+    offsets <- if (bits > 0) code else NULL
+    frame <- zstd_frame(as.raw(c(offsets, first, rep(22, count - 1))))
+    payload <- c(
+      writeBin(base, raw()), as.raw(c(bits, length(exceptions), 0)),
+      writeBin(exceptions, raw()), frame
+    )
+    if (truncate)
+      payload <- payload[1:6]
+    c(
+      header, as.raw(c(2, 0)), tag, as.raw(c(count, 8 * count, 0x42, length(payload))),
+      payload, as.raw(c(1, 0, 31))
+    )
+  }
+  if (!packs_decimals()) {
+    expect_error(rws_unserialize(block()), "cannot be read exactly")
+  } else {
+    expect_identical(rws_unserialize(block()), c(6, rep(5, 7)))
+    expect_identical(rws_unserialize(block(bits = 0)), rep(5, 8))
+    expect_error(rws_unserialize(block(bits = 0, count = 7)), "invalid scale parameters")
+    expect_error(rws_unserialize(block(truncate = TRUE)), "invalid scale header")
+    expect_identical(rws_unserialize(block(45, code = 0, exceptions = pi)), c(pi, rep(5, 7)))
+    expect_error(rws_unserialize(block(bits = 33)), "invalid scale parameters")
+    expect_error(rws_unserialize(block(bits = 2)), "invalid scale stream")
+    expect_error(rws_unserialize(block(46)), "invalid scaled decimal")
+    expect_error(rws_unserialize(block(base = .Machine$integer.max)), "invalid scaled decimal")
+    expect_error(rws_unserialize(block(45, code = 0)), "invalid scale exception")
+    expect_error(rws_unserialize(block(45, exceptions = pi)), "invalid scale exception")
+    expect_error(rws_unserialize(block(exceptions = pi)), "invalid scale exception count")
+  }
+})
+
+test_that("the smallest signed digit needs no exceptions at any scale", {
+  skip_if_not(packs_decimals(), "a build with binary64 arithmetic")
+  compression_test({
+    set.seed(204)
+    x <- -2^31 * 10^sample(-22:22, 32768L, TRUE)
+    Sys.setenv(RWS_SCALES = 1)
+    bytes <- rws_serialize(x, TRUE)
+    blocks <- written_blocks(bytes)
+    expect_identical(blocks$method[2], 0x42L)
+    expect_identical(bytes[blocks$payload[2] + 4:6], raw(3))
+    expect_true(identical(writeBin(x, raw()), writeBin(rws_unserialize(bytes), raw())))
+  })
+})
+
+test_that("scale sampling and exception limits are inclusive", {
+  skip_if_not(packs_decimals(), "a build with binary64 arithmetic")
+  compression_test({
+    set.seed(204)
+    x <- signif(rlnorm(32768L, 0, 4), 3)
+    # A sample takes the first value of every 1,024. Miss three of
+    # them and 1,021 unsampled values, then exceed each limit alone.
+    at <- c(1L, 1025L, 2049L, 2:1022)
+    y <- replace(x, at, runif(1024L))
+    Sys.setenv(RWS_SCALES = 1)
+    bytes <- rws_serialize(y, "compact")
+    blocks <- written_blocks(bytes)
+    expect_identical(blocks$method[2], 0x42L)
+    expect_identical(bytes[blocks$payload[2] + 5:6], as.raw(c(0, 4)))
+    expect_true(identical(writeBin(y, raw()), writeBin(rws_unserialize(bytes), raw())))
+
+    for (value in list(replace(y, 1023, pi), replace(y, c(1022, 3073), c(x[1022], pi)))) {
+      Sys.setenv(RWS_SCALES = 0)
+      before <- rws_serialize(value, "compact")
+      Sys.setenv(RWS_SCALES = 1)
+      expect_true(identical(rws_serialize(value, "compact"), before))
+    }
+  })
+})
+
+test_that("digit offsets span the full unsigned 32-bit range", {
+  skip_if_not(packs_decimals(), "a build with binary64 arithmetic")
+  compression_test({
+    set.seed(204)
+    x <- 10^sample(-22:22, 32768L, TRUE)
+    x[1:2] <- c(-2^31, 2^31 - 1)
+    Sys.setenv(RWS_SCALES = 1)
+    bytes <- rws_serialize(x, TRUE)
+    blocks <- written_blocks(bytes)
+    expect_identical(blocks$method[2], 0x42L)
+    expect_identical(bytes[blocks$payload[2] + 4], as.raw(32))
+    expect_true(identical(writeBin(x, raw()), writeBin(rws_unserialize(bytes), raw())))
+  })
+})
