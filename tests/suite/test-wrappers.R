@@ -469,6 +469,25 @@ test_that("errors and cycles in wrappers leave the writer and reader usable", {
   expect_roundtrip(1:10)
 })
 
+test_that("different wrappers keep sharing the same deferred data", {
+  rws_register_wrapper("tagged", unclass, identity)
+  on.exit(rws_unregister_wrapper("tagged"))
+  x <- as.character(1:1000)
+  class(x) <- "tagged"
+  a <- unclass(x)
+  b <- unclass(x)
+  skip_if_not(is_altrep(x) && is_altrep(a) && is_altrep(b))
+  skip_if_not(same_object(altrep_data1(a), x) && same_object(altrep_data1(b), x))
+
+  out <- roundtrip(list(a, b))
+  expect_false(same_object(out[[1]], out[[2]]))
+  data <- altrep_data1(out[[1]])
+  expect_true(is_altrep(data))
+  expect_true(is.pairlist(altrep_data1(data)))
+  expect_true(same_object(data, altrep_data1(out[[2]])))
+  expect_identical(out, list(a, b))
+})
+
 test_that("unclass does not dispatch a wrapper on the hidden ALTREP data", {
   calls <- 0L
   wrap <- function(x) {

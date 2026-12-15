@@ -1460,12 +1460,24 @@ static void write_wrapper(rws_writer* w, SEXP x, uint8_t tag)
      hidden attributes. Keep the twin alive like any object given an id. */
   SEXP data = R_altrep_data1(x);
   if (ALTREP(data) && w->wrappers != NULL && Rf_isObject(data) && wrapper_index(w, data) >= 0) {
-    R_altrep_class_t class = R_SUBTYPE_INIT(ALTREP_CLASS(data));
-    data = PROTECT(R_new_altrep(class, R_altrep_data1(data), R_altrep_data2(data)));
-    rws_writer_keep(w, data);
-    UNPROTECT(1);
+    uint32_t id;
+    if (rws_table_get(&w->data_written, data, &id)) {
+      rws_put_u8(w, RWS_REF);
+      rws_put_varint(w, id);
+    } else {
+      R_altrep_class_t class = R_SUBTYPE_INIT(ALTREP_CLASS(data));
+      SEXP twin = PROTECT(R_new_altrep(class, R_altrep_data1(data), R_altrep_data2(data)));
+      rws_writer_keep(w, twin);
+      write_item(w, twin, true);
+      if (!rws_table_get(&w->table, twin, &id))
+        Rf_error("rws: internal error: a vector was written without an id");
+      bool inserted;
+      *rws_table_insert(&w->data_written, data, &inserted) = id;
+      UNPROTECT(1);
+    }
+  } else {
+    write_item(w, data, false);
   }
-  write_item(w, data, false);
   if (write_postorder_marker(w, x, tag & RWS_FLAG_SHARED))
     return;
 
