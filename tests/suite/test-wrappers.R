@@ -468,3 +468,31 @@ test_that("errors and cycles in wrappers leave the writer and reader usable", {
   expect_error(roundtrip(x), "method failed")
   expect_roundtrip(1:10)
 })
+
+test_that("unclass does not dispatch a wrapper on the hidden ALTREP data", {
+  calls <- 0L
+  wrap <- function(x) {
+    calls <<- calls + 1L
+    unclass(x)
+  }
+  rws_register_wrapper("tagged", wrap, function(x) structure(x, class = "tagged"))
+  on.exit(rws_unregister_wrapper("tagged"))
+
+  for (compress in c(FALSE, TRUE)) {
+    x <- as.character(1:1000)
+    class(x) <- "tagged"
+    plain <- unclass(x)
+    calls <- 0L
+    out <- rws_unserialize(rws_serialize(plain, compress))
+    expect_identical(calls, 0L)
+    expect_identical(out, plain)
+
+    x <- as.character(1:1000)
+    class(x) <- "tagged"
+    out <- rws_unserialize(rws_serialize(list(x, x, unclass(x)), compress))
+    expect_identical(calls, 1L)
+    expect_true(same_object(out[[1]], out[[2]]))
+    expect_identical(out[[1]], x)
+    expect_identical(out[[3]], unclass(x))
+  }
+})

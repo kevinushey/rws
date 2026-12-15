@@ -1446,12 +1446,26 @@ static uint8_t wrapper_flags(SEXP x)
   return flags;
 }
 
+static R_xlen_t wrapper_index(rws_writer* w, SEXP x);
+
 static void write_wrapper(rws_writer* w, SEXP x, uint8_t tag)
 {
   rws_put_u8(w, tag);
   rws_put_u8(w, wrapper_flags(x));
 
-  write_item(w, R_altrep_data1(x), false);
+  /* unclass() can leave the original, classed ALTREP vector inside a
+     wrapper. Dispatching its method here could re-enter the very method
+     that returned this wrapper, or replace the data with another type.
+     Keep the ALTREP state, including deferred conversions, without the
+     hidden attributes. Keep the twin alive like any object given an id. */
+  SEXP data = R_altrep_data1(x);
+  if (ALTREP(data) && w->wrappers != NULL && Rf_isObject(data) && wrapper_index(w, data) >= 0) {
+    R_altrep_class_t class = R_SUBTYPE_INIT(ALTREP_CLASS(data));
+    data = PROTECT(R_new_altrep(class, R_altrep_data1(data), R_altrep_data2(data)));
+    rws_writer_keep(w, data);
+    UNPROTECT(1);
+  }
+  write_item(w, data, false);
   if (write_postorder_marker(w, x, tag & RWS_FLAG_SHARED))
     return;
 
