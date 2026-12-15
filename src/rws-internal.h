@@ -766,7 +766,7 @@ typedef struct rws_writer {
   bool try_records;
   size_t small_payloads;
   struct rws_records* records;
-  bool has_payload; /* the current buffer also holds atomic vector data */
+  size_t payload_bytes; /* atomic vector data in the current block */
   rws_payloads payloads;
   uint8_t* split;   /* whole block and possible subdivisions, allocated on demand */
   rws_zstd_encoder* encoder;
