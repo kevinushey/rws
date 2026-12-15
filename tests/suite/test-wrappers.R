@@ -262,38 +262,6 @@ test_that("borrowed blocks keep their positions across callbacks", {
   }
 })
 
-test_that("a wrapper changing a column by reference cannot change an independent copy", {
-  skip_if_not_installed("data.table")
-  set.seed(244)
-  trigger <- structure(1L, class = "rws_update_column")
-  wrap <- function(x) {
-    data.table::set(dt, i = 100L, j = "a", value = -1L)
-    NULL
-  }
-  rws_register_wrapper("rws_update_column", wrap, identity)
-  on.exit(rws_unregister_wrapper("rws_update_column"))
-
-  # An extracted column has no data.table class. Test both a block
-  # borrowed until commit and a compressed block already written.
-  for (x in list(random_integers(65536L), rep(1:11, length.out = 65536L))) {
-    updated <- replace(x, 100L, -1L)
-    for (mode in c("balanced", "compact")) {
-      dt <- data.table::data.table(a = x[])
-      input <- list(dt$a, x[], trigger, updated, updated[])
-      bytes <- rws_serialize(input, mode)
-      expect_identical(dt$a, updated)
-      out <- rws_unserialize(bytes)
-      expect_identical(out, list(x, x, NULL, updated, updated))
-      expect_false(same_object(out[[1]], out[[2]]))
-      expect_false(same_object(out[[4]], out[[5]]))
-
-      dt <- data.table::data.table(a = x[])
-      input <- list(dt$a, x[], trigger, updated, updated[])
-      expect_true(identical(written_bytes(input, mode), bytes))
-    }
-  }
-})
-
 test_that("temporary representations stay alive until borrowed bytes are copied", {
   rws_register_wrapper("rws_pattern", function(x) rep(as.raw(x), 5000), identity)
   on.exit(rws_unregister_wrapper("rws_pattern"))

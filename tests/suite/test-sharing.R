@@ -953,6 +953,25 @@ test_that("only eligible literals advance the sampled payload history", {
   })
 })
 
+test_that("only owned payloads can be reused across native serialization", {
+  compression_test({
+    Sys.unsetenv("RWS_DEDUP_PAYLOADS")
+    set.seed(246)
+    x <- random_raw(2^18)
+    # A builtin makes the writer call R's serializer. Both modes must
+    # finish copying x first. Only compact keeps a snapshot to compare.
+    v <- list(x, base::sum, x[])
+    for (mode in c("balanced", "compact")) {
+      expect_identical(borrowed_size(x, mode), 2^18)
+      expect_identical(borrowed_size(list(x, base::sum), mode), 0)
+      bytes <- rws_serialize(v, mode)
+      reused <- bitwAnd(as.integer(bytes[14]), 32L) != 0L
+      expect_identical(reused, mode == "compact")
+      expect_identical(rws_unserialize(bytes), v)
+    }
+  })
+})
+
 test_that("checking for data.table leaves an unshared class vector alone", {
   compression_test({
     # A round trip gives the class vector a single owner.
