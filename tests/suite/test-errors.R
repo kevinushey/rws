@@ -47,6 +47,61 @@ test_that("a failed replacement leaves the destination intact and removes the te
   }
 })
 
+test_that("a file with the longest name there can be is written and replaced", {
+  old <- getwd()
+  dir <- tempfile()
+  dir.create(dir)
+  on.exit({
+    setwd(old)
+    unlink(dir, recursive = TRUE)
+  })
+
+  # No suffix fits after a name of 255 bytes, the limit of most file
+  # systems. Windows before R 4.3 has no path that long to begin with.
+  name <- strrep("n", 255L)
+  file <- file.path(dir, name)
+  skip_if_not(suppressWarnings(file.create(file)), "no file can have a name of 255 bytes here")
+  unlink(file)
+
+  # with a directory ahead of the name, in each spelling, and without one
+  paths <- c(file, name)
+  if (.Platform$OS.type == "windows")
+    paths <- c(paths, chartr("/", "\\", file))
+  setwd(dir)
+
+  value <- 0
+  for (path in paths) {
+    for (compress in c(FALSE, TRUE)) {
+      value <- value + 1
+      rws_write(value, path, compress)
+      expect_identical(rws_read(path), value)
+      expect_identical(list.files(dir), name)
+    }
+  }
+
+  env <- new.env(parent = emptyenv())
+  env$x <- "workspace"
+  rws_save(file, env)
+  into <- new.env(parent = emptyenv())
+  rws_load(file, into)
+  expect_identical(into$x, "workspace")
+  expect_identical(list.files(dir), name)
+
+  # the short name is taken by another writer
+  temp <- file.path(dir, sprintf("rws.%d.0.tmp", Sys.getpid()))
+  writeLines("other writer", temp)
+  rws_write("after", file)
+  expect_identical(rws_read(file), "after")
+  expect_identical(readLines(temp), "other writer")
+  expect_setequal(list.files(dir), c(name, basename(temp)))
+  unlink(c(file, temp))
+
+  # a replacement that fails removes the temporary file of either name
+  dir.create(file)
+  expect_error(rws_write(42, file), "cannot move")
+  expect_identical(list.files(dir), name)
+})
+
 test_that("a workspace and an object are not confused", {
   file <- tempfile(fileext = ".rws")
   on.exit(unlink(file))
