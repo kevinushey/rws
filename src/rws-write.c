@@ -756,7 +756,7 @@ static void write_strings(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_
        histogram. Ignore literals split by a block boundary. */
     if (w->try_string_planes && n >= 1024 && w->size > start) {
       size_t stride = w->size - start;
-      if (stride >= 2 && stride <= RWS_MAX_STRING_STRIDE) {
+      if (stride >= 2 && stride <= RWS_MAX_STRING_STRIDE && stride > (size_t) LENGTH(string)) {
         if (!w->string_votes)
           w->string_stride = stride;
         if (w->string_stride == stride)

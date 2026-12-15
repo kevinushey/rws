@@ -36,6 +36,22 @@ test_that("fixed-width character vectors compete with ordinary text blocks", {
   })
 })
 
+test_that("shuffling a block cannot displace a smaller ordinary frame", {
+  compression_test({
+    # Windows in random order share long substrings within rows.
+    set.seed(200)
+    text <- paste(sample(letters, 6000, TRUE), collapse = "")
+    starts <- sample.int(5000)
+    x <- substring(text, starts, starts + 60L)
+    expect_identical(length(unique(x)), 5000L)
+    before <- rws_serialize(x)
+    Sys.unsetenv("RWS_STRING_PLANES")
+    after <- rws_serialize(x)
+    expect_identical(after, before)
+    expect_identical(rws_unserialize(after), x)
+  })
+})
+
 test_that("string planes preserve all headers, including references and encoding marks", {
   compression_test({
     Sys.unsetenv(compression_switches)
