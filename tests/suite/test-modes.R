@@ -217,6 +217,31 @@ test_that("short columns still advance the sampled prediction history", {
   })
 })
 
+test_that("the sampled length limit applies to each trailing block", {
+  compression_test({
+    set.seed(235)
+    for (tail in 8191:8192) {
+      n <- 32768L + tail
+      key <- sample.int(8192L, n, TRUE)
+      id <- sample.int(20L, n, TRUE)
+      cases <- list(
+        lookup = list(letters[id], runif(20L)[id]),
+        linear = list(key, as.double(3L * key)),
+        derived = list(key, as.double(key %% 100L))
+      )
+      for (method in names(cases)) {
+        option <- switch(method, linear = "RWS_LINEAR", derived = "RWS_DERIVED", "RWS_PREDICT")
+        Sys.unsetenv(option)
+        x <- cases[[method]]
+        expected <- if (tail == 8191L) 1 else 2
+        expect_identical(.Call(rws:::r_rws_diagnostics, x)[[method]], expected)
+        expect_identical(rws_unserialize(rws_serialize(x)), x)
+        set_compression_switches("0", option)
+      }
+    }
+  })
+})
+
 test_that("sampled prediction can reject a useful full trial", {
   compression_test({
     set.seed(2351)
