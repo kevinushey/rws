@@ -36,19 +36,22 @@
  *   block    decoded size, method byte, [packing], [stored size], data
  *
  * The method byte holds RWS_CODEC_* in its low four bits and RWS_FILTER_*
- * in its high four. A filter is what was done to the block's elements
+ * in its high four. The pair 0x42 denotes packing doubles with a
+ * different scale for each element, with a stored length and its own
+ * header as described in rws-filter.c.
+ * A filter is what was done to the block's elements
  * before the codec saw them, and is undone after it; see rws-filter.c. A
  * packing filter says how in the block's header:
  *
  *   packing  1 byte: bits per element, and the number of special elements
  *                    in the top two bits
- *            1 byte: power of ten (RWS_FILTER_PACK8 only)
+ *            1 byte: scale (RWS_FILTER_PACK8 only)
  *            base, a zigzag varint
  *            8 bytes for each special element (RWS_FILTER_PACK8 only)
  *
  * Stored blocks with a variable-length filter payload include its byte count.
- * PREDICT4 and PREDICT8 contain a prediction header and a Zstandard
- * frame of shuffled residuals. They may refer to earlier payloads by
+ * PREDICT4 and PREDICT8 contain a prediction header and one or more
+ * Zstandard frames of shuffled residuals. They may refer to earlier payloads by
  * position in a bounded history. See rws-predict.c for the layout.
  * COLUMNS4 and COLUMNS8 carry a separate header and frame for grouping,
  * linear residuals, mixed-radix values or derived columns. See
@@ -56,13 +59,15 @@
  * A compressed block includes its stored size, smaller than the input
  * to the codec. The data of RWS_CODEC_ZSTD is one
  * Zstandard frame or several, one after another, which together decode to
- * what the codec was given. RWS_CODEC_PREFIX stores a four-byte
- * little-endian prefix length and a frame using that many bytes from
- * the end of the preceding unfiltered blocks. These blocks each have
- * at least RWS_FILTER_MIN_SIZE decoded bytes. The prefix length counts
- * towards the stored size when comparing encodings.
- * A block decodes to at most
- * RWS_BLOCK_SIZE bytes. The payload of a vector starts a block of its own
+ * what the codec was given. RWS_CODEC_RECORDS contains a presence byte
+ * followed by blocks for a scatter map, the intervening bytes and up to
+ * four numeric streams. See encode_records().
+ * RWS_CODEC_PREFIX stores a four-byte little-endian prefix length and
+ * a frame using that many bytes from the end of the preceding unfiltered
+ * blocks. These blocks each have at least RWS_FILTER_MIN_SIZE decoded
+ * bytes. The prefix length counts towards the stored size when comparing
+ * encodings. A block decodes to at most RWS_BLOCK_SIZE bytes.
+ * The payload of a vector starts a block of its own
  * unless it is small, so a reader can decode most of it straight into the
  * vector.
  *
@@ -127,6 +132,12 @@
 #define RWS_FILTER_PALETTE4 7
 #define RWS_FILTER_PALETTE8 8
 
+/* All four-bit filter tags are occupied. Translate this method byte
+   to an internal filter number at the block header boundary. */
+#define RWS_VERSION_SCALES (1u << 19)
+#define RWS_METHOD_SCALES8 0x42
+#define RWS_FILTER_SCALES8 16
+
 #define RWS_VERSION_XOR64 (1u << 11)
 #define RWS_FILTER_XOR64 11
 
@@ -138,6 +149,8 @@
 #define RWS_FILTER_PATCHES4 5
 #define RWS_FILTER_PATCHES8 6
 
+#define RWS_VERSION_ORDERED (1u << 22)
+#define RWS_ORDERED_FIRST 4
 #define RWS_VERSION_PREDICT (1u << 12)
 #define RWS_FILTER_PREDICT4 12
 #define RWS_FILTER_PREDICT8 13
@@ -159,6 +172,8 @@
 
 #define RWS_CODEC_STORED 0
 #define RWS_CODEC_ZSTD 1
+#define RWS_CODEC_RECORDS 6
+#define RWS_VERSION_RECORDS (1u << 21)
 #define RWS_CODEC_PREFIX 3
 #define RWS_VERSION_PREFIX (1u << 17)
 #define RWS_CODEC_MASK 0x0f
@@ -177,6 +192,12 @@
 
 /* The highest power of ten that packed doubles are divided by. */
 #define RWS_MAX_EXPONENT 9
+
+/* PACK8 and PATCHES8 share a scale byte. Codes 10..18 multiply by
+   10^-1..10^-9, and 19..80 divide by the integers 3..64. */
+#define RWS_VERSION_GRID (1u << 18)
+#define RWS_GRID_OFFSET 16
+#define RWS_MAX_GRID (RWS_GRID_OFFSET + 64)
 
 /* Whole numbers up to 2^53 are doubles exactly. */
 #define RWS_WHOLE_LIMIT 9007199254740992.0
@@ -529,6 +550,7 @@ enum {
   RWS_STAT_patches_bytes,
   RWS_STAT_predict_bytes,
   RWS_STAT_column_bytes,
+  RWS_STAT_record_bytes,
   RWS_STAT_stored_blocks,
   RWS_STAT_plain_blocks,
   RWS_STAT_shuffled_blocks,
@@ -540,6 +562,7 @@ enum {
   RWS_STAT_patches_blocks,
   RWS_STAT_predict_blocks,
   RWS_STAT_column_blocks,
+  RWS_STAT_record_blocks,
   RWS_STAT_grouped,
   RWS_STAT_linear,
   RWS_STAT_radix,
@@ -548,6 +571,8 @@ enum {
   RWS_STAT_stride,
   RWS_STAT_difference,
   RWS_STAT_lookup,
+  RWS_STAT_first_order,
+  RWS_STAT_second_order,
   RWS_STAT_pack_width,
   RWS_STAT_pack_precision,
   RWS_STAT_pack_exceptions,
@@ -578,7 +603,7 @@ typedef struct rws_packing {
   unsigned failure;  /* diagnostic counter for a rejected plan */
   int64_t base;
   uint8_t bits;      /* per element, at most 32 */
-  uint8_t exponent;  /* the power of ten that doubles are divided by */
+  uint8_t exponent;  /* decimal exponent or grid scale */
   uint8_t n_special;
   uint64_t special[RWS_MAX_SPECIAL]; /* the bits of each special double */
 } rws_packing;
@@ -731,12 +756,15 @@ typedef struct rws_writer {
   uint8_t* work;    /* a block being filtered and compressed */
   uint32_t versions; /* format extensions used by this stream */
   bool try_palette;
+  bool try_scales;
   bool try_xor64;
   rws_search try_delta;
   bool try_patches;
+  bool try_grid;
   bool try_chunks;
   rws_search try_aligned;
   bool try_predict;
+  bool try_ordered;
   bool try_group;
   bool try_linear;
   bool try_radix;
@@ -751,7 +779,10 @@ typedef struct rws_writer {
   bool lookup_tried;
   uint8_t lookup[3]; /* one-based indices, zero for unused keys */
   bool text_zstd;   /* compare level 6 on text and metadata */
-  bool has_payload; /* the current buffer also holds atomic vector data */
+  rws_search try_records;
+  size_t small_payloads;
+  struct rws_records* records;
+  size_t payload_bytes; /* atomic vector data in the current block */
   rws_payloads payloads;
   uint8_t* split;   /* whole block and possible subdivisions, allocated on demand */
   bool try_prefix;
@@ -838,7 +869,8 @@ void rws_put_bytes(rws_writer* w, const void* data, size_t n);
 /*
  * Write the data of a vector: 'n' bytes holding 32-bit integers if 'width'
  * is 4, doubles if it is 8, and plain bytes if it is 1. The width only
- * matters to compression, which treats each kind differently.
+ * matters to compression. The item kind distinguishes small logical and
+ * integer payloads when gathering them within a mixed block.
  *
  * A writer to memory that makes no blocks borrows the data rather than
  * copying it into its buffer, and copies it once, into the result, when it
@@ -848,7 +880,7 @@ void rws_put_bytes(rws_writer* w, const void* data, size_t n);
  * a vector does for as long as the object being written holds the vector,
  * or the writer does: see rws_writer_keep(). rws_put_bytes() always copies.
  */
-void rws_put_payload(rws_writer* w, const void* data, size_t n, unsigned width);
+void rws_put_payload(rws_writer* w, const void* data, size_t n, unsigned width, unsigned kind);
 
 static inline void rws_put_u8(rws_writer* w, uint8_t value)
 {
@@ -943,6 +975,7 @@ typedef struct rws_reader {
   const uint8_t* raw_cur;
   const uint8_t* raw_end;
   uint8_t* decoded;
+  uint8_t* records;
   uint8_t* work;    /* a decompressed block with its filter still to undo */
   rws_prefix prefix;
   rws_zstd_decoder* decoder;
@@ -1061,13 +1094,17 @@ void rws_read_end(rws_reader* r);
 size_t rws_encode_palette(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest);
 void rws_decode_palette(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest);
 
+size_t rws_encode_scales(rws_writer* w, const uint8_t* data, size_t n, uint8_t* dest);
+void rws_decode_scales(rws_reader* r, size_t bytes, size_t n, uint8_t* dest);
 size_t rws_encode_xor64(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest);
 void rws_decode_xor64(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest);
 
 size_t rws_encode_delta(rws_writer* w, const uint8_t* data, size_t n, unsigned width, size_t best, uint8_t* dest);
 void rws_decode_delta(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest);
 
-size_t rws_encode_patches(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest);
+bool rws_plan_grid(rws_writer* w, const uint8_t* data, size_t n, rws_packing* plan, bool* patch);
+size_t rws_encode_patches(rws_writer* w, const uint8_t* data, size_t n, unsigned width,
+                          const rws_packing* grid, uint8_t* dest);
 void rws_decode_patches(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest);
 
 size_t rws_encode_columns(
@@ -1084,6 +1121,7 @@ unsigned rws_column_stat(unsigned method);
 size_t rws_encode_derived(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest);
 void rws_decode_derived(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest);
 
+size_t rws_encode_ordered(rws_writer* w, const uint8_t* data, size_t n, uint8_t* dest, uint8_t* scratch);
 size_t rws_encode_prediction(
   rws_writer* w,
   const uint8_t* data,

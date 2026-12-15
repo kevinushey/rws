@@ -586,11 +586,13 @@ test_that("a frame of one raw block is the frame that Zstandard gives bytes that
 })
 
 test_that("elements that compress to very little are compressed as a whole", {
-  # A frame costs some tens of bytes, which is most of what there is to
-  # one here.
-  expect_identical(zstd_frames(seq(0, by = 0.25, length.out = 5000)), 1L)
-  expect_identical(zstd_frames(rep(c(3L, 1000000L, -7L), each = 1000, length.out = 60000)), 1L)
-  expect_identical(zstd_frames(seq_len(30000) / 7), 1L)
+  compression_test({
+    # A frame costs some tens of bytes, which is most of what there is to
+    # one here.
+    expect_identical(zstd_frames(seq(0, by = 0.25, length.out = 5000)), 1L)
+    expect_identical(zstd_frames(rep(c(3L, 1000000L, -7L), each = 1000, length.out = 60000)), 1L)
+    expect_identical(zstd_frames(seq_len(30000) / 7), 1L)
+  })
 })
 
 test_that("a block of one element over and over is written as its header", {
@@ -1711,29 +1713,29 @@ test_that("Numeric palettes preserve distinct bit patterns", {
 })
 
 test_that("XOR prediction resets at every block and preserves special values", {
-  set.seed(99)
-  old <- Sys.getenv("RWS_XOR64", unset = NA_character_)
-  on.exit(if (is.na(old)) Sys.unsetenv("RWS_XOR64") else Sys.setenv(RWS_XOR64 = old))
-  Sys.setenv(RWS_XOR64 = "1")
-  compare <- function(x) {
-    Sys.unsetenv("RWS_XOR64")
-    before <- rws_serialize(x, TRUE)
+  compression_test({
+    set.seed(99)
     Sys.setenv(RWS_XOR64 = "1")
-    expect_true(identical(rws_unserialize(before), x, num.eq = FALSE, single.NA = FALSE))
-    after <- rws_serialize(x, TRUE)
-    expect_gt(.Call(rws:::r_rws_diagnostics, x)[["xor64_blocks"]], 0)
-    expect_lt(length(after), length(before))
-    expect_true(identical(rws_unserialize(after), x, num.eq = FALSE, single.NA = FALSE))
-    expect_serialized_as_written(x, TRUE)
-    after[10:13] <- before[10:13]
-    expect_error(rws_unserialize(after), "unknown block filter")
-  }
-  series <- 1 + cumsum(sample(1:8, 65540, TRUE)) * 2^-40
-  series[c(1, 1000, 5000, 32768, 32769, 50000)] <- c(-0, NA_real_, NaN, Inf, -Inf, -NaN)
-  compare(series)
-  expect_compressed_roundtrip(sample(series))
-  expect_compressed_roundtrip(c(runif(32768), series, rep(pi, 32768)))
-  expect_compressed_roundtrip(random_doubles(65536))
+    compare <- function(x) {
+      Sys.unsetenv("RWS_XOR64")
+      before <- rws_serialize(x, TRUE)
+      Sys.setenv(RWS_XOR64 = "1")
+      expect_true(identical(rws_unserialize(before), x, num.eq = FALSE, single.NA = FALSE))
+      after <- rws_serialize(x, TRUE)
+      expect_gt(.Call(rws:::r_rws_diagnostics, x)[["xor64_blocks"]], 0)
+      expect_lt(length(after), length(before))
+      expect_true(identical(rws_unserialize(after), x, num.eq = FALSE, single.NA = FALSE))
+      expect_serialized_as_written(x, TRUE)
+      after[10:13] <- before[10:13]
+      expect_error(rws_unserialize(after), "unknown block filter")
+    }
+    series <- 1 + cumsum(sample(1:8, 65540, TRUE)) * 2^-40
+    series[c(1, 1000, 5000, 32768, 32769, 50000)] <- c(-0, NA_real_, NaN, Inf, -Inf, -NaN)
+    compare(series)
+    expect_compressed_roundtrip(sample(series))
+    expect_compressed_roundtrip(c(runif(32768), series, rep(pi, 32768)))
+    expect_compressed_roundtrip(random_doubles(65536))
+  })
 })
 
 test_that("Ordered integers and exact decimals can use adjacent differences", {
@@ -1889,33 +1891,29 @@ test_that("patch records must describe valid positions and lengths", {
 })
 
 test_that("a stream marks all the numeric filters selected across its blocks", {
-  options <- c("RWS_PALETTE", "RWS_XOR64", "RWS_DELTA", "RWS_PATCHES", "RWS_PREDICT")
-  old <- Sys.getenv(options, unset = NA_character_)
-  on.exit({
+  compression_test({
+    options <- c("RWS_PALETTE", "RWS_XOR64", "RWS_DELTA", "RWS_PATCHES", "RWS_PREDICT")
+    set_compression_switches("1", options)
+    set.seed(112)
+    counts <- sample.int(511L, 65536L, TRUE)
+    counts[1:2] <- c(1L, 511L)
+    counts[c(101, 30001, 60001)] <- c(NA_integer_, -2000000000L, 2000000000L)
+    x <- list(
+      sample(runif(1000L), 32768L, TRUE),
+      1 + cumsum(sample.int(8L, 32768L, TRUE)) * 2^-40,
+      cumsum(sample.int(8L, 65536L, TRUE)),
+      counts,
+      as.double(sample.int(10000L, 32768L, TRUE)) * 3600
+    )
+    bytes <- rws_serialize(x, TRUE)
+    stats <- .Call(rws:::r_rws_diagnostics, x)
+    expect_true(all(stats[c("palette_blocks", "xor64_blocks", "delta_blocks", "patches_blocks")] > 0))
+    expect_gt(stats[["predict_blocks"]], 0)
+    expect_identical(as.integer(bytes[11]), 31L)
+    expect_serialized_as_written(x, TRUE)
     Sys.unsetenv(options)
-    if (any(!is.na(old)))
-      do.call(Sys.setenv, as.list(old[!is.na(old)]))
+    expect_true(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE))
   })
-  do.call(Sys.setenv, as.list(setNames(rep("1", length(options)), options)))
-  set.seed(112)
-  counts <- sample.int(511L, 65536L, TRUE)
-  counts[1:2] <- c(1L, 511L)
-  counts[c(101, 30001, 60001)] <- c(NA_integer_, -2000000000L, 2000000000L)
-  x <- list(
-    sample(runif(1000L), 32768L, TRUE),
-    1 + cumsum(sample.int(8L, 32768L, TRUE)) * 2^-40,
-    cumsum(sample.int(8L, 65536L, TRUE)),
-    counts,
-    as.double(sample.int(10000L, 32768L, TRUE)) * 3600
-  )
-  bytes <- rws_serialize(x, TRUE)
-  stats <- .Call(rws:::r_rws_diagnostics, x)
-  expect_true(all(stats[c("palette_blocks", "xor64_blocks", "delta_blocks", "patches_blocks")] > 0))
-  expect_gt(stats[["predict_blocks"]], 0)
-  expect_identical(as.integer(bytes[11]), 31L)
-  expect_serialized_as_written(x, TRUE)
-  Sys.unsetenv(options)
-  expect_true(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE))
 })
 
 test_that("the text experiment compares frames and leaves numeric and raw payloads alone", {
@@ -1932,6 +1930,45 @@ test_that("the text experiment compares frames and leaves numeric and raw payloa
   expect_identical(lapply(values, encode), before)
   expect_lt(length(encode(text)), length(fast))
   expect_compressed_roundtrip(list(text, values, text, seq_len(35) / 3))
+})
+
+test_that("compact compares text frames even when small payloads share a block", {
+  compression_test({
+    set.seed(200)
+    text <- paste(sample(c(letters, state.name), 20000, TRUE), collapse = " ")
+    mixed <- list(text, 1L)
+    # The same bytes as two buffered raw vectors only have a few tags.
+    raw <- list(charToRaw(substr(text, 1, 50000)), charToRaw(substring(text, 50001)))
+    encode <- function(x) rws_serialize(x, "compact")
+    before <- encode(mixed)
+    payload <- encode(raw)
+    Sys.unsetenv("RWS_TEXT_ZSTD")
+    bytes <- encode(mixed)
+    expect_lt(length(bytes), length(before))
+    expect_identical(rws_unserialize(bytes), mixed)
+    expect_identical(encode(raw), payload)
+  })
+})
+
+test_that("compact skips the text trial above a quarter of atomic data", {
+  compression_test({
+    set.seed(200)
+    text <- paste(sample(c(letters, state.name), 20000, TRUE), collapse = " ")
+    # Two buffered payloads together cross a quarter of the total when
+    # each exceeds a sixth of the text. Leave room for tags and lengths.
+    n <- nchar(text, type = "bytes") %/% 6L
+    below <- list(text, raw(n - 256L), raw(n - 256L))
+    above <- list(text, raw(n + 256L), raw(n + 256L))
+    encode <- function(x) rws_serialize(x, "compact")
+    small <- encode(below)
+    large <- encode(above)
+    Sys.unsetenv("RWS_TEXT_ZSTD")
+    bytes <- encode(below)
+    expect_lt(length(bytes), length(small))
+    expect_identical(rws_unserialize(bytes), below)
+    expect_identical(encode(above), large)
+    expect_identical(rws_unserialize(large), above)
+  })
 })
 
 test_that("compact compression compares encodings again when the distribution changes", {

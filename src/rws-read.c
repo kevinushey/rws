@@ -1872,9 +1872,10 @@ uint8_t rws_read_header(rws_reader* r)
 
   uint32_t version;
   memcpy(&version, header + RWS_MAGIC_SIZE + 1, sizeof(version));
-  r->block_versions = version & (RWS_VERSION_PALETTE | RWS_VERSION_XOR64 |
+  r->block_versions = version & (RWS_VERSION_PALETTE | RWS_VERSION_XOR64 | RWS_VERSION_SCALES |
                                   RWS_VERSION_DELTA | RWS_VERSION_PATCHES | RWS_VERSION_PREDICT |
-                                  RWS_VERSION_COLUMNS | RWS_VERSION_DERIVED | RWS_VERSION_PREFIX);
+                                  RWS_VERSION_COLUMNS | RWS_VERSION_DERIVED | RWS_VERSION_GRID |
+                                  RWS_VERSION_RECORDS | RWS_VERSION_ORDERED | RWS_VERSION_PREFIX);
   r->frame_cells = (version & RWS_VERSION_FRAME_CELLS) != 0;
   r->promise_state = (version & RWS_VERSION_PROMISE_STATE) != 0;
   if ((version & ~(r->block_versions | RWS_VERSION_FRAME_CELLS | RWS_VERSION_PROMISE_STATE)) != RWS_FORMAT_VERSION) {

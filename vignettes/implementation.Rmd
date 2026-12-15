@@ -497,6 +497,24 @@ is twice another, a linear predictor can reduce the second column
 to a run of zeros. The writer also checks for slopes shared by nearby
 rows, even when the offset changes between groups.
 
+Both balanced and compact modes look for doubles produced by multiplying
+integers by a common factor such as `0.01` or dividing by a small integer
+such as `3`. A sample suggests a scale. The writer checks the original
+bits of each value before using that scale.
+
+For lists of small records, both modes can gather short numeric fields
+into separate streams within a block. A map puts the fields back into
+their original positions on read. When the fields to gather are all
+doubles or all nonscalar integer vectors, balanced mode first checks
+that the first 32 values pack into at most 24 bits each. Compact mode
+tries the layout without that check.
+
+For ordered doubles such as fractional timestamps, nearby bit patterns
+often differ only in their low bits. Compact mode can treat the patterns
+as ordered integers and store the differences, or the changes in those
+differences. Each block starts afresh. The reader reverses the integer
+operations exactly, even for missing values and signed zero.
+
 For a conversion such as `fahrenheit = 1.8 * celsius + 32`, compact
 mode can store the slope and offset along with the bits that differ
 between the prediction and the original values. Those corrections

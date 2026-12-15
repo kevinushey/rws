@@ -257,7 +257,7 @@ static void write_atomic(rws_writer* w, SEXP x, SEXP elements, uint8_t tag, size
       w->column_rows = (size_t) n;
     if (w->try_derived && (kind == RWS_INT || kind == RWS_REAL))
       w->derived_rows = (size_t) n;
-    rws_put_payload(w, data, size, width);
+    rws_put_payload(w, data, size, width, kind);
     if (w->derived_rows) {
       rws_cache_derived(&w->derived, data, (size_t) n, width);
       w->derived_rows = 0;
@@ -1601,13 +1601,13 @@ typedef struct twin_maker {
   bool is_object;
 } twin_maker;
 
-static bool stands_for_attribute(SEXP object, SEXP handle)
+static bool is_stand_in(SEXP object, SEXP handle)
 {
   return TYPEOF(object) == EXTPTRSXP && R_ExternalPtrTag(object) == handle;
 }
 
-/* The attribute, which the pointer lets go of: it is held by the object it is an attribute of. */
-static SEXP take_attribute(SEXP pointer)
+/* The value is held elsewhere, so the pointer can let go of it. */
+static SEXP take_stand_in(SEXP pointer)
 {
   SEXP value = R_ExternalPtrProtected(pointer);
   R_SetExternalPtrProtected(pointer, R_NilValue);
@@ -1641,8 +1641,8 @@ static SEXP add_stand_in(SEXP name, SEXP value, void* data)
 
 static SEXP drop_stand_in(SEXP name, SEXP value, void* data)
 {
-  if (stands_for_attribute(value, data))
-    take_attribute(value);
+  if (is_stand_in(value, data))
+    take_stand_in(value);
 
   return NULL;
 }
@@ -1655,13 +1655,39 @@ static void release_twin(SEXP twin)
 }
 
 /*
- * What R's serialization is to be given for 'x': the twin described above,
- * or 'x' itself if it has no attributes or is not an ALTREP object, or if
- * a twin cannot be given what 'x' has.
+ * A deferred conversion is serialized as a pair of the numbers and
+ * formatting information. Let the numbers use the same hook as attributes,
+ * so the ordinary vector writer can filter them and recognize references.
+ * Leave compact sequences, expanded strings and other states to R. In
+ * particular R drops any attributes it finds on the numbers themselves.
  */
-static SEXP native_subject(SEXP x, SEXP handle)
+static bool deferred_numbers(SEXP x)
 {
-  if (!ALTREP(x) || !rws_has_attributes(x))
+  if (TYPEOF(x) != STRSXP || rws_altrep_class_package(x) != Rf_install("base") ||
+      rws_altrep_class_name(x) != Rf_install("deferred_string"))
+    return false;
+
+  SEXP state = R_altrep_data1(x);
+  if (TYPEOF(state) != LISTSXP || TAG(state) != R_NilValue || rws_has_attributes(state) ||
+      TYPEOF(CDR(state)) != INTSXP || XLENGTH(CDR(state)) != 1)
+    return false;
+
+  SEXP numbers = CAR(state);
+  if (ALTREP(numbers) || rws_has_attributes(numbers))
+    return false;
+
+  return (TYPEOF(numbers) == INTSXP && XLENGTH(numbers) >= RWS_FILTER_MIN_SIZE / sizeof(int)) ||
+         (TYPEOF(numbers) == REALSXP && XLENGTH(numbers) >= RWS_FILTER_MIN_SIZE / sizeof(double));
+}
+
+/* The twin described above, or 'x' if it does not need or cannot use one. */
+static SEXP native_subject(rws_writer* w, SEXP x, SEXP handle)
+{
+  if (!ALTREP(x))
+    return x;
+
+  bool deferred = w->blocks && deferred_numbers(x);
+  if (!deferred && !rws_has_attributes(x))
     return x;
 
   R_altrep_class_t class = R_SUBTYPE_INIT(ALTREP_CLASS(x));
@@ -1675,6 +1701,17 @@ static SEXP native_subject(SEXP x, SEXP handle)
     rws_map_attributes(twin, drop_stand_in, handle);
     release_twin(twin);
     twin = x;
+  } else if (deferred) {
+    /* Install the stand-in last. While adding attributes R may ask the
+       twin for its length, which needs the actual numbers. */
+    SEXP state = R_altrep_data1(twin);
+    /* A later callback may expand 'x' and release its numbers while
+       the writer is still borrowing their bytes. */
+    rws_writer_keep(w, CAR(state));
+    SEXP pointer = PROTECT(R_MakeExternalPtr(NULL, handle, CAR(state)));
+    SEXP pair = PROTECT(Rf_cons(pointer, CDR(state)));
+    R_set_altrep_data1(twin, pair);
+    UNPROTECT(2);
   }
 
   UNPROTECT(1);
@@ -1683,9 +1720,8 @@ static SEXP native_subject(SEXP x, SEXP handle)
 
 /*
  * Bytecode, builtins and ALTREP objects other than wrappers are written
- * with R's own serialization, which knows how. Vectors inside such an
- * object are not shared with the rest of the file; the attributes of an
- * ALTREP object are.
+ * with R's own serialization. Only vectors passed through the hook, such
+ * as attributes and deferred numbers, are shared with the rest of the file.
  */
 static void write_native(rws_writer* w, SEXP x)
 {
@@ -1693,7 +1729,7 @@ static void write_native(rws_writer* w, SEXP x)
   PROTECT_WITH_INDEX(out.bytes = Rf_allocVector(RAWSXP, 256), &out.bytes_index);
   PROTECT_WITH_INDEX(out.hooks = Rf_allocVector(VECSXP, 4), &out.hooks_index);
   SEXP handle = PROTECT(R_MakeExternalPtr(&out, R_NilValue, R_NilValue));
-  SEXP subject = PROTECT(native_subject(x, handle));
+  SEXP subject = PROTECT(native_subject(w, x, handle));
 
   struct R_outpstream_st stream;
   R_InitOutPStream(
@@ -1716,16 +1752,16 @@ static void write_native(rws_writer* w, SEXP x)
   bool found_inside = false;
   for (R_xlen_t i = 0; i < out.n_hooks; i++) {
     SEXP object = VECTOR_ELT(out.hooks, i);
-    bool attribute = stands_for_attribute(object, handle);
-    if (attribute)
-      object = take_attribute(object);
+    bool stand_in = is_stand_in(object, handle);
+    if (stand_in)
+      object = take_stand_in(object);
     else
       found_inside = true;
 
-    /* An attribute has an id whatever its references. One that leads
+    /* A stand-in has an id whatever its references. One that leads
        back to 'x' has 'x' written from inside it, attributes and all,
        before 'x' is known: what comes ahead of it is then met again. */
-    write_item(w, object, attribute);
+    write_item(w, object, stand_in);
   }
 
   if (!write_postorder_marker(w, x, true)) {
@@ -1739,7 +1775,7 @@ static void write_native(rws_writer* w, SEXP x)
      may make that up on the spot. Nothing but 'out.hooks' then holds what
      was found in it, which is given ids and borrowed from like anything
      else, so the writer holds 'out.hooks' for as long as that matters.
-     An attribute is held by the object. */
+     The attributes and deferred numbers are held separately. */
   if (found_inside)
     rws_writer_keep(w, out.hooks);
 
