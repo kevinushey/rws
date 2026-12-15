@@ -207,6 +207,21 @@ test_that("text prefixes stop at mixed blocks outside the level 6 limits", {
   })
 })
 
+test_that("a text prefix can refer to a reconstructed record block", {
+  compression_test({
+    set.seed(202)
+    Sys.unsetenv(c("RWS_RECORDS", "RWS_TEXT_PREFIX"))
+
+    # The short integers favor gathering records. The full string
+    # starts a new block and repeats the text before those integers.
+    text <- paste(sample(letters, 2^18, TRUE), collapse = "")
+    x <- list(substr(text, 1, 2^16), as.list(seq_len(2000)), text)
+    bytes <- rws_serialize(x, "compact")
+    expect_identical(written_blocks(bytes)$method[1:2], c(6L, 3L))
+    expect_identical(rws_unserialize(bytes), x)
+  })
+})
+
 test_that("text references span intervening blocks and roll over at two MiB", {
   compression_test({
     set.seed(1202)
