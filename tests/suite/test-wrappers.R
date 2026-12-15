@@ -406,6 +406,49 @@ test_that("a caller's wrapper cannot read a former built-in XML representation",
   expect_error(rws_unserialize(bytes), "no wrapper registered.*xml_nodeset.*package 'rws'")
 })
 
+test_that("a wrapper changing directory cannot redirect a write or its cleanup", {
+  old <- getwd()
+  dir <- tempfile()
+  other <- tempfile()
+  dir.create(dir)
+  dir.create(other)
+  on.exit({
+    setwd(old)
+    unlink(c(dir, other), recursive = TRUE)
+    rws_unregister_wrapper("rws_move")
+  })
+
+  wrap <- function(x) {
+    setwd(other)
+    if (fail)
+      stop("wrapper failed")
+    unclass(x)
+  }
+  rws_register_wrapper("rws_move", wrap, identity)
+  x <- structure(42, class = "rws_move")
+  file <- file.path(dir, "object.rws")
+  # The same relative temporary name in the other directory belongs
+  # to someone else. Neither cleanup nor rename may touch it.
+  temp <- file.path(other, sprintf("object.rws.%d.0.tmp", Sys.getpid()))
+  writeLines("other writer", temp)
+  for (compress in c(FALSE, TRUE)) {
+    rws_write("before", file)
+    setwd(dir)
+    fail <- TRUE
+    expect_error(rws_write(x, "object.rws", compress), "wrapper failed")
+    expect_identical(list.files(dir), "object.rws")
+    expect_identical(rws_read(file), "before")
+
+    setwd(dir)
+    fail <- FALSE
+    rws_write(x, "object.rws", compress)
+    expect_identical(rws_read(file), 42)
+    expect_identical(list.files(dir), "object.rws")
+    expect_identical(list.files(other), basename(temp))
+    expect_identical(readLines(temp), "other writer")
+  }
+})
+
 test_that("a failed outer write leaves a nested write to the same file intact", {
   dir <- tempfile()
   dir.create(dir)

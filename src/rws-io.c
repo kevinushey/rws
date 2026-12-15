@@ -303,19 +303,56 @@ static void open_temporary_file(rws_writer* w, size_t length)
   }
 }
 
+/* A wrapper may change the working directory before we rename or
+   remove the temporary file. Resolve both names once, before opening it. */
+static char* destination_path(const char* path)
+{
+#ifdef _WIN32
+  /* Includes paths relative to the current directory on another drive. */
+  char* dest = _fullpath(NULL, path, 0);
+  if (dest == NULL)
+    Rf_error("rws: cannot open '%s' for writing: %s", path, strerror(errno));
+  return dest;
+#else
+  size_t length = strlen(path);
+  size_t prefix = path[0] == '/' ? 0 : 256;
+  for (;;) {
+    char* dest = malloc(prefix + length + 1);
+    if (dest == NULL)
+      Rf_error("rws: cannot allocate memory");
+
+    size_t offset = 0;
+    if (prefix) {
+      if (getcwd(dest, prefix) == NULL) {
+        int error = errno;
+        free(dest);
+        if (error != ERANGE)
+          Rf_error("rws: cannot open '%s' for writing: %s", path, strerror(error));
+        prefix *= 2;
+        continue;
+      }
+
+      offset = strlen(dest);
+      if (dest[offset - 1] != '/')
+        dest[offset++] = '/';
+    }
+    memcpy(dest + offset, path, length + 1);
+    return dest;
+  }
+#endif
+}
+
 void rws_writer_open_file(rws_writer* w, const char* path, bool compress)
 {
-  size_t length = strlen(path);
-  w->path = malloc(length + 1);
+  w->path = destination_path(path);
   w->buffer = malloc(RWS_BUFFER_SIZE);
   if (compress)
     w->file_buffer = malloc(RWS_BUFFER_SIZE);
-  if (w->path == NULL || w->buffer == NULL || (compress && w->file_buffer == NULL))
+  if (w->buffer == NULL || (compress && w->file_buffer == NULL))
     Rf_error("rws: cannot allocate memory");
 
-  memcpy(w->path, path, length + 1);
   w->capacity = RWS_BUFFER_SIZE;
-  open_temporary_file(w, length);
+  open_temporary_file(w, strlen(w->path));
 
   /* Without compression the writer does its own buffering: what reaches
      the file is a full buffer, or a payload larger than one, and each is
