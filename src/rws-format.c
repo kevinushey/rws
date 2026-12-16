@@ -38,10 +38,17 @@ rws_header rws_decode_header(const uint8_t* bytes)
   }
 
   uint8_t flags = bytes[RWS_FLAGS_OFFSET];
-  if (flags & ~RWS_KNOWN_FLAGS)
-    Rf_error("rws: input uses features that this version of rws does not know");
   if ((extensions & RWS_BLOCK_VERSIONS) && !(flags & RWS_HEADER_BLOCKS))
     rws_corrupt("block filters require compression");
+
+  uint8_t allowed = RWS_BASE_FLAGS;
+  if (extensions & RWS_VERSION_PAYLOAD_WINDOW) {
+    if (!(flags & RWS_HEADER_PAYLOADS))
+      rws_corrupt("payload window requires payload references");
+    allowed |= RWS_HEADER_LARGE_WINDOW;
+  }
+  if (flags & ~allowed)
+    Rf_error("rws: input uses features that this version of rws does not know");
   if ((flags & RWS_HEADER_PAYLOADS) && !(flags & RWS_HEADER_BLOCKS))
     rws_corrupt("payload references require compression");
   if ((flags & RWS_HEADER_CHUNKS) && !(flags & RWS_HEADER_DICTIONARIES))

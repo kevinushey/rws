@@ -48,6 +48,8 @@ test_that("invalid header requirements fail before restoring bindings", {
   check(11:13, c(1, 0, 0x80), "format version 1 with unsupported extensions 0x80000000")
   check(11, 1, "block filters require compression")
   check(14, 0x20, "payload references require compression")
+  check(13:14, c(0x10, 0x01), "payload window requires payload references")
+  check(14, 0xa1, "does not know") # large window flag without the extension
   check(14, 0x11, "chunked dictionaries require dictionaries")
   check(14, 0x04, "string dictionaries require compression")
 })

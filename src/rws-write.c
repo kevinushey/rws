@@ -249,7 +249,7 @@ static bool payload_reference(rws_writer* w, uint8_t kind, const uint8_t* data, 
 
   bool sample = cache->sampled;
   *hash = sample ? payload_sample(data, size) : payload_hash(data, size);
-  for (unsigned i = 0; i < RWS_PAYLOAD_SLOTS; i++) {
+  for (unsigned i = 0; i < cache->count; i++) {
     unsigned slot = (cache->next + RWS_PAYLOAD_SLOTS - 1 - i) % RWS_PAYLOAD_SLOTS;
     const rws_payload* entry = &cache->slots[slot];
     if (entry->size != size || entry->kind != kind || entry->hash != *hash)
@@ -264,6 +264,11 @@ static bool payload_reference(rws_writer* w, uint8_t kind, const uint8_t* data, 
     }
 
     w->flags |= RWS_HEADER_PAYLOADS;
+    if (cache->extended) {
+      w->versions |= RWS_VERSION_PAYLOAD_WINDOW;
+      if (cache->budget == RWS_PAYLOAD_LARGE_BUDGET)
+        w->flags |= RWS_HEADER_LARGE_WINDOW;
+    }
     rws_put_varint(w, UINT64_MAX);
     rws_put_u8(w, (uint8_t) slot);
     rws_writer_progress(w, size);

@@ -114,7 +114,8 @@ typedef struct rws_header {
 #define RWS_HEADER_PAYLOADS 0x20
 #define RWS_HEADER_SHADOWED 0x40
 
-#define RWS_KNOWN_FLAGS ( \
+/* The large window flag is valid only with RWS_VERSION_PAYLOAD_WINDOW. */
+#define RWS_BASE_FLAGS ( \
   RWS_HEADER_BLOCKS | RWS_HEADER_ENCODING | RWS_HEADER_DICTIONARIES | \
   RWS_HEADER_CUSTOM | RWS_HEADER_CHUNKS | RWS_HEADER_PAYLOADS | RWS_HEADER_SHADOWED \
 )
@@ -124,6 +125,11 @@ typedef struct rws_header {
    New strings and NA retain their usual representation. */
 #define RWS_VERSION_STRING_DELTAS (1u << 25)
 #define RWS_STRING_DELTA_MARKER (UINT64_MAX - 3)
+
+/* Extended payload references still use one slot byte. With version
+   bit 28 the ring holds up to 256 literals within 16 or 64 MiB. */
+#define RWS_VERSION_PAYLOAD_WINDOW (1u << 28)
+#define RWS_HEADER_LARGE_WINDOW 0x80
 
 /* A plain environment can carry its frame as cells, even in a stream
    without compressed blocks. Older readers must stop at the header. */
@@ -403,7 +409,7 @@ enum {
   RWS_VERSION_PREDICT | RWS_VERSION_DOUBLE_DICTIONARY | RWS_VERSION_COLUMNS | \
   RWS_VERSION_DERIVED | RWS_VERSION_GRID | RWS_VERSION_WIDE | \
   RWS_VERSION_RECORDS | RWS_VERSION_ORDERED | RWS_VERSION_PREFIX | \
-  RWS_VERSION_MATRIX_ROWS | RWS_VERSION_STRING_DELTAS \
+  RWS_VERSION_MATRIX_ROWS | RWS_VERSION_STRING_DELTAS | RWS_VERSION_PAYLOAD_WINDOW \
 )
 
 /* Room for everything a block has ahead of its data. */

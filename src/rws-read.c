@@ -526,9 +526,11 @@ static SEXP read_atomic(rws_reader* r, uint8_t tag, SEXPTYPE type, size_t elemen
     length = rws_matrix_shape(r, &rows, &distinct, (unsigned) element_size);
   } else if (length == UINT64_MAX && r->histories.payloads.enabled) {
     unsigned slot = rws_get_u8(r);
-    if (slot >= RWS_PAYLOAD_SLOTS || r->histories.payloads.slots[slot].kind != kind)
+    const rws_payloads* cache = &r->histories.payloads;
+    if (!cache->slots || (!cache->budget && slot >= RWS_LEGACY_PAYLOAD_SLOTS) ||
+        cache->slots[slot].kind != kind)
       rws_corrupt("invalid payload reference");
-    source = &r->histories.payloads.slots[slot];
+    source = &cache->slots[slot];
     length = source->size / element_size;
   }
   if (length > r->input_size / element_size || length > (uint64_t) R_XLEN_T_MAX)
@@ -1924,6 +1926,10 @@ uint8_t rws_read_header(rws_reader* r)
   r->histories.transform = (r->block_versions & RWS_VERSION_COLUMNS) != 0;
   r->histories.derive = (r->block_versions & RWS_VERSION_DERIVED) != 0;
   r->histories.payloads.enabled = (flags & RWS_HEADER_PAYLOADS) != 0;
+  if (r->block_versions & RWS_VERSION_PAYLOAD_WINDOW) {
+    bool large = (flags & RWS_HEADER_LARGE_WINDOW) != 0;
+    r->histories.payloads.budget = large ? RWS_PAYLOAD_LARGE_BUDGET : RWS_PAYLOAD_BUDGET;
+  }
 
   if (flags & RWS_HEADER_ENCODING) {
     size_t size = rws_get_u8(r);

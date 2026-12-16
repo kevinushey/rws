@@ -21,7 +21,7 @@ test_that("wide matrices separate rows when their ranges differ", {
       bytes[13] <- as.raw(0)
       expect_error(rws_unserialize(bytes), "invalid wide matrix")
 
-      # Keep the independent copy within the 1 MiB payload cache limit.
+      # Keep the independent copy within the original 1 MiB payload limit.
       small <- m[1:3, ]
       obj <- list(small, small, small + 0L, as.vector(small) + 1L)
       shared <- rws_serialize(obj, mode)

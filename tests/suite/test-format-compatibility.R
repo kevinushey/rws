@@ -23,7 +23,8 @@ test_that("the version 1 baseline matches its manifest", {
 
   # All 19 extension bits and seven header flags in the initial snapshot.
   # Bytes 10-13 contain the little-endian version word, byte 14 the flags.
-  headers <- lapply(files, function(file) readBin(file, "raw", 14L)[10:14])
+  initial <- files[manifest$writer == "afe854b"]
+  headers <- lapply(initial, function(file) readBin(file, "raw", 14L)[10:14])
   expect_identical(Reduce(`|`, headers), as.raw(c(1, 0xff, 0xef, 0x0f, 0x7f)))
 })
 
@@ -115,6 +116,18 @@ test_that("a version 1 wrapper reconstructs one object for both references", {
   for (out in v1_objects("wrapper")) {
     expect_identical(out[[1L]], list(value = 7L, square = 49))
     expect_true(same_object(out[[1L]], out[[2L]]))
+  }
+})
+
+test_that("version 1 reads a large payload from the extended history", {
+  header <- readBin(v1_path("payload-window"), "raw", 14L)
+  expect_identical(header[13L] & as.raw(0x10), as.raw(0x10))
+  expect_identical(header[14L] & as.raw(0xa0), as.raw(0xa0))
+  expected <- v1_payload_window()
+  for (out in v1_objects("payload-window")) {
+    expect_identical(out, expected)
+    expect_false(same_object(out[[2L]], out[[3L]]))
+    expect_true(same_object(out[[2L]], out[[4L]]))
   }
 })
 
