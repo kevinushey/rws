@@ -337,9 +337,14 @@ static void write_atomic(
       dim = rws_map_attributes(x, find_attribute, R_DimSymbol);
 
     if (dim != NULL || !name || !rws_write_rows(w, name, data, (size_t) n, width)) {
-      bool written = dim != NULL && rws_write_matrix(w, data, (size_t) n, width, dim);
+      /* A losing matrix trial may already have measured the full literal
+         with the current predictors. Zero means it skipped that pass. */
+      size_t cost = 0;
+      bool written = dim != NULL && rws_write_matrix(w, data, (size_t) n, width, dim, &cost);
       if (!written && size >= RWS_VECTOR_CHUNKS_MIN)
         written = rws_write_vector_chunks(w, data, (size_t) n, size, kind, width);
+      if (!written && w->policy.try_masks)
+        written = rws_write_masked(w, data, (size_t) n, kind, cost);
       if (!written) {
         rws_put_varint(w, (uint64_t) n);
         rws_category(w, width == 1 ? RWS_STAT_raw : RWS_STAT_numeric);

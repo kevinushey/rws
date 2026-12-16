@@ -164,12 +164,13 @@ static rws_prediction suspend_prediction(rws_writer* w)
 }
 
 static bool write_wide(rws_writer* w, const uint8_t* data, size_t n, unsigned width,
-                       size_t rows, size_t columns)
+                       size_t rows, size_t columns, size_t* cost)
 {
   if (w->policy.try_matrix_rows != RWS_FULL || n * width < RWS_BLOCK_SIZE || columns < 1024)
     return false;
 
   size_t literal = rws_matrix_cost(w, data, n * width, width);
+  *cost = literal;
   rws_prediction saved = suspend_prediction(w);
   SEXP scratch = PROTECT(Rf_allocVector(RAWSXP, RWS_BLOCK_SIZE));
   size_t size = wide_blocks(w, data, rows, columns, width, RAW(scratch), MEASURE_ROWS, literal);
@@ -216,14 +217,14 @@ void rws_read_wide(rws_reader* r, uint8_t* data, size_t n, unsigned width, size_
   UNPROTECT(1);
 }
 
-bool rws_write_matrix(rws_writer* w, const uint8_t* data, size_t n, unsigned width, SEXP dim)
+bool rws_write_matrix(rws_writer* w, const uint8_t* data, size_t n, unsigned width, SEXP dim, size_t* cost)
 {
   if (TYPEOF(dim) != INTSXP || ALTREP(dim) || XLENGTH(dim) != 2)
     return false;
   const int* shape = DATAPTR_RO(dim);
   size_t rows = (size_t) shape[0], columns = (size_t) shape[1];
   if (wide_shape(rows, columns, width) && rows * columns == n)
-    return write_wide(w, data, n, width, rows, columns);
+    return write_wide(w, data, n, width, rows, columns, cost);
   if (!valid_shape(rows, columns, width) || rows * columns != n ||
       !promising(data, rows, columns, width))
     return false;
@@ -232,6 +233,7 @@ bool rws_write_matrix(rws_writer* w, const uint8_t* data, size_t n, unsigned wid
      rows. In balanced mode spare the sort and scratch space if ordinary
      blocks already take less than two bits per element. */
   size_t literal = rws_matrix_cost(w, data, n * width, width);
+  *cost = literal;
   if (w->policy.try_matrix_rows == RWS_SAMPLE && literal * 4 < n)
     return false;
 

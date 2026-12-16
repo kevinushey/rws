@@ -14,6 +14,7 @@ const SOURCES: &[&str] = &[
     "src/rws-format.c",
     "src/rws-history.c",
     "src/rws-io.c",
+    "src/rws-masks.c",
     "src/rws-matrix.c",
     "src/rws-policy.c",
     "src/rws-predict.c",

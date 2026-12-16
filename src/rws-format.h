@@ -196,6 +196,11 @@ typedef struct rws_header {
 #define RWS_VERSION_ROW_MAPS (1u << 30)
 #define RWS_ROW_MAP_MARKER (UINT64_MAX - 6)
 
+/* The slot byte identifies a previous literal's missing positions.
+   Only the other elements follow, in their original order. */
+#define RWS_VERSION_MISSING_MASKS (1u << 20)
+#define RWS_MASK_MARKER (UINT64_MAX - 7)
+
 #define RWS_VERSION_ORDERED (1u << 22)
 #define RWS_ORDERED_FIRST 4
 #define RWS_VERSION_PREDICT (1u << 12)
@@ -466,6 +471,12 @@ enum {
 #define RWS_ROW_BUDGET (48u * 1024 * 1024)
 #define RWS_ROW_MAX_ROWS 524288
 
+/* Both sides derive the mask slots from ordinary literals in stream order.
+   The row limits are inclusive. */
+#define RWS_MASK_SLOTS 8
+#define RWS_MASK_MIN_ROWS 4096
+#define RWS_MASK_MAX_ROWS 1048576
+
 /* A double dictionary starts above the palette limit. Patches and
    per-element decimal scales share the bound on verbatim exceptions.
    Scale codes bias the exponent by RWS_SCALE_LIMIT. */
@@ -489,7 +500,7 @@ enum {
   RWS_VERSION_DERIVED | RWS_VERSION_GRID | RWS_VERSION_WIDE | RWS_VERSION_VECTOR_CHUNKS | \
   RWS_VERSION_RECORDS | RWS_VERSION_ORDERED | RWS_VERSION_PREFIX | \
   RWS_VERSION_MATRIX_ROWS | RWS_VERSION_STRING_DELTAS | RWS_VERSION_PAYLOAD_WINDOW | \
-  RWS_VERSION_ROW_MAPS \
+  RWS_VERSION_ROW_MAPS | RWS_VERSION_MISSING_MASKS \
 )
 
 /* Room for everything a block has ahead of its data. */

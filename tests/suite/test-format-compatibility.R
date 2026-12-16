@@ -180,6 +180,17 @@ check_v1("strings", v1_strings())
 check_v1("wide", v1_wide())
 check_v1("doubles", v1_doubles())
 
+test_that("version 1 reuses a mask across widths and preserves sharing", {
+  header <- readBin(v1_path("masks"), "raw", 14L)
+  expect_identical(header[12] & as.raw(0x10), as.raw(0x10))
+  expected <- v1_masks()
+  for (out in v1_objects("masks")) {
+    expect_true(same_object(out[[2L]], out[[3L]]))
+    expect_false(same_object(out[[2L]], out[[4L]]))
+    expect_true(identical(out, expected, num.eq = FALSE, single.NA = FALSE))
+  }
+})
+
 if (packs_decimals()) {
   check_v1("decimals", v1_decimals())
 } else {

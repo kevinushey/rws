@@ -17,3 +17,4 @@ text.rws	afe854b	compact	e832f4b7a047f0e6781fa4bf2a370f7c	Ordinary and chunked d
 strings.rws	afe854b	balanced	de0af5764b433fb493b97acd7fbbc33d	String planes and differences between string IDs
 wide.rws	afe854b	compact	3c0593d698c85c4ac6d56de982aa5ea8	Wide matrix rows
 doubles.rws	afe854b	compact	f286a105bf78464594a657fb539b529e	Large double dictionary
+masks.rws	21c5cc5	compact	066b82a487339e2d3670f99a35dad2a7	Shared integer and double missing positions, aliases and payload reuse
