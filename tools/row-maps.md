@@ -1,0 +1,74 @@
+# Sharing row selections across data frames
+
+Compact mode looks for a common selection in earlier integer and double
+columns. Set `RWS_ROW_MAPS=0` to skip this trial or `RWS_ROW_MAPS=1` to
+try it in balanced mode. Fast and uncompressed writes skip it. Readers
+need no switch. A file uses version bit 30 only when it contains a row
+map, so older readers reject such a file before restoring any bindings.
+
+## Finding a selection
+
+For a data frame with 2 to 256 columns, match vectors without dimensions to
+full-precision numeric snapshots by name and type. Try the pair of
+source and target lengths with the most matches, at least two.
+The source must have 1,024 to 524,288 rows. A target may have the
+same number of rows or fewer, down to 1,024. Skip data.table objects
+and leave ALTREP columns to their usual serialization path.
+
+Combine the columns into one fingerprint per row and try to match
+the target fingerprints in order. If this fails, use a hash table to
+find a permutation, allowing repeated rows. If neither works, try
+two smaller sets of keys, taking alternate columns in case a field
+has changed. Duplicate keys can hide a match. A candidate always
+needs byte-for-byte verification of each column at the point where
+that column is written. This also catches changes made by callbacks.
+
+The first column using a map must cover its entire cost. Charge a
+selection bitmap at its raw size. For reordered rows or subsets so
+sparse that raw row numbers are smaller than the bitmap, measure the
+compressed cost of a zero-based integer index. Include room for
+the marker, length, source slot and mode. Subsequent references carry
+just a marker, slot and mode. This can miss a saving spread across
+several small columns. Matching a column leaves its attributes, object
+ID and references intact. Each mapped payload decodes into a fresh
+vector and advances none of the literal histories.
+
+## History and memory
+
+The trial reuses the [derived column history](columns.md). From the
+first eligible data frame the writer can keep up to 32 snapshots
+totalling 48 MiB. Derived predictors still see only the first 16 keys
+within 24 MiB. Each literal contributes at most 24 MiB. The reader
+keeps the extended history from the start of the file when bit 30 is
+set. Keys are numbered newest first, so any extra older keys on read
+cannot change the slot of a referenced column.
+
+The writer uses up to 12 MiB of scratch space for fingerprints and the
+lookup table. Both sides need at most 2 MiB for the current row numbers
+and 64 KiB for a bitmap. While a frame uses the one available map,
+nested frames keep their ordinary layout. The next selection replaces
+the previous map. Unrelated tables can cost extra time and memory
+even when the output is identical.
+
+## Measurements
+
+File bytes and minimum write/read milliseconds over three runs in
+compact mode on Apple silicon with R 4.6.1. The flight data are the
+four tables in [#272](https://github.com/kevinushey/rws/issues/272).
+The other pairs start with 100,000 rows, one shuffled integer ID and
+three columns of independent normal draws.
+
+| Data | Bytes off | Bytes on | Write off / on | Read off / on |
+| --- | ---: | ---: | ---: | ---: |
+| Flights, completed, train, test | 6,917,941 | 4,570,386 | 1,157 / 721 | 99 / 72 |
+| Same tables in reverse order | 6,918,237 | 6,918,237 | 1,178 / 1,154 | 98 / 98 |
+| Sorted by ID | 4,662,476 | 2,756,373 | 29 / 34 | 1 / 1 |
+| Sampled with replacement | 4,969,617 | 3,063,874 | 47 / 55 | 6 / 6 |
+| Odd rows with one changed value | 3,496,819 | 2,684,457 | 16 / 19 | 1 / 1 |
+| Independent table with the same names | 4,662,381 | 4,662,381 | 28 / 33 | 1 / 1 |
+
+Peak resident memory measured by `/usr/bin/time -l` in separate R
+processes writing the flight tables grew from 361 to 382 MiB.
+Writing two unrelated tables of ten double columns and 336,776 rows
+each took 224 and 254 MiB respectively. These totals include R and
+the source data.

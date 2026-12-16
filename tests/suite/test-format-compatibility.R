@@ -162,6 +162,18 @@ test_that("version 1 vector chunks preserve shifted data and aliases", {
 check_v1("filters", v1_filters())
 check_v1("records", v1_records())
 check_v1("columns", v1_columns())
+
+test_that("version 1 restores row selections and independent columns", {
+  expect_true(has_row_map(readBin(v1_path("row-maps"), "raw", 14L)))
+  for (out in v1_objects("row-maps")) {
+    expect_identical(out, v1_row_maps())
+    expect_true(same_object(out[[2]]$id, out[[4]]))
+    expect_true(same_object(out[[3]]$value, out[[5]]))
+    expect_false(same_object(out[[1]]$id, out[[2]]$id))
+    expect_false(same_object(out[[2]]$value, out[[3]]$value))
+  }
+})
+
 check_v1("ordered", v1_ordered())
 check_v1("text", v1_text())
 check_v1("strings", v1_strings())

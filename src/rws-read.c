@@ -517,11 +517,16 @@ static SEXP read_atomic(rws_reader* r, uint8_t tag, SEXPTYPE type, size_t elemen
   const rws_payload* source = NULL;
   bool chunks = length == RWS_VECTOR_CHUNKS_MARKER;
   size_t rows = 0, distinct = 0;
+  const uint8_t* mapped = NULL;
   if (chunks) {
     length = rws_get_varint(r);
     if (r->histories.vector_chunks != RWS_CHUNKS_READ || r->histories.chunk_source.kind != kind ||
         length < RWS_VECTOR_CHUNKS_MIN / element_size || length > RWS_VECTOR_CHUNKS_MAX / element_size)
       rws_corrupt("invalid vector chunk reference");
+  } else if (length == RWS_ROW_MAP_MARKER) {
+    if (!(r->block_versions & RWS_VERSION_ROW_MAPS) || (type != REALSXP && type != INTSXP))
+      rws_corrupt("invalid row map");
+    length = rws_row_shape(r, (unsigned) element_size, &mapped);
   } else if (length == RWS_WIDE_MARKER) {
     if (!(r->block_versions & RWS_VERSION_WIDE) || (type != REALSXP && type != INTSXP))
       rws_corrupt("invalid wide matrix");
@@ -565,7 +570,9 @@ static SEXP read_atomic(rws_reader* r, uint8_t tag, SEXPTYPE type, size_t elemen
   }
 
   size_t size = (size_t) n * element_size;
-  if (source != NULL) {
+  if (mapped != NULL) {
+    rws_read_rows(r, data, mapped, (unsigned) element_size);
+  } else if (source != NULL) {
     memcpy(data, source->data, size);
     r->unpolled += size;
     rws_reader_poll(r);
@@ -1935,6 +1942,7 @@ uint8_t rws_read_header(rws_reader* r)
   r->histories.derive = (r->block_versions & RWS_VERSION_DERIVED) != 0;
   if (r->block_versions & RWS_VERSION_VECTOR_CHUNKS)
     r->histories.vector_chunks = RWS_CHUNKS_READ;
+  r->histories.row_maps = (r->block_versions & RWS_VERSION_ROW_MAPS) != 0;
   r->histories.payloads.enabled = (flags & RWS_HEADER_PAYLOADS) != 0;
   if (r->block_versions & RWS_VERSION_PAYLOAD_WINDOW) {
     bool large = (flags & RWS_HEADER_LARGE_WINDOW) != 0;

@@ -374,8 +374,31 @@ typedef struct rws_columns rws_columns;
 void rws_cache_column(rws_columns** columns, const void* data, size_t rows, size_t start, size_t count, unsigned width);
 void rws_free_columns(rws_columns* columns);
 
-typedef struct rws_derived rws_derived;
-void rws_cache_derived(rws_derived** cache, const void* data, size_t rows, unsigned width);
+/* Derived columns and row maps share the same bounded history of exact
+   numeric bytes. Names are writer-only hints, never object references. */
+typedef struct rws_source {
+  uint8_t* data;
+  size_t rows;
+  size_t bytes;
+  unsigned width;
+  uintptr_t name;
+} rws_source;
+
+typedef struct rws_row_map {
+  uint32_t* index;
+  size_t rows;
+  size_t source_rows;
+  size_t index_cost; /* writer only, zero before the first measurement */
+  unsigned mode;
+} rws_row_map;
+
+typedef struct rws_derived {
+  rws_source keys[RWS_ROW_KEYS];
+  size_t used;
+  unsigned kept;    /* all keys available for row maps */
+  unsigned count;   /* prefix available to older predictors */
+  rws_row_map map;
+} rws_derived;
 void rws_free_derived(rws_derived* cache);
 
 /* Each cache retains its own slot numbering, precision and bounds.
@@ -391,7 +414,10 @@ typedef struct rws_histories {
   bool predict;
   bool transform;
   bool derive;
+  bool row_maps;
 } rws_histories;
+
+void rws_cache_derived(rws_histories* histories, const void* data, size_t rows, unsigned width);
 
 void rws_remember_literal(
   rws_histories* histories,
@@ -464,6 +490,7 @@ typedef struct rws_compression_policy {
   bool try_linear;
   bool try_radix;
   bool try_derived;
+  bool try_row_maps;
   bool text_zstd;   /* compare level 6 on text and metadata */
   rws_search try_records;
   bool try_prefix;
@@ -671,6 +698,10 @@ void rws_put_bytes(rws_writer* w, const void* data, size_t n);
  * or the writer does: see rws_writer_keep(). rws_put_bytes() always copies.
  */
 void rws_put_payload(rws_writer* w, const void* data, size_t n, unsigned width, unsigned kind);
+
+bool rws_row_column(SEXP x);
+void rws_plan_rows(rws_derived* h, SEXP names, const SEXP* items, size_t n);
+bool rws_write_rows(rws_writer* w, uintptr_t name, const uint8_t* data, size_t n, unsigned width);
 
 void rws_matrix_blocks(rws_writer* w, const uint8_t* data, size_t n, unsigned width);
 bool rws_write_vector_chunks(rws_writer* w, const uint8_t* data, size_t n, size_t size, uint8_t kind, unsigned width);
@@ -906,6 +937,9 @@ static inline R_xlen_t rws_get_count(rws_reader* r, size_t min_size)
 {
   return rws_check_count(r, rws_get_varint(r), min_size);
 }
+
+size_t rws_row_shape(rws_reader* r, unsigned width, const uint8_t** source);
+void rws_read_rows(rws_reader* r, uint8_t* data, const uint8_t* source, unsigned width);
 
 uint8_t rws_read_header(rws_reader* r);
 SEXP rws_read_object(rws_reader* r);

@@ -38,6 +38,7 @@ rws_compression_policy rws_policy_for(rws_compression mode)
   policy.try_ordered = try_method(mode, "RWS_ORDERED");
   policy.try_group = try_method(mode, "RWS_GROUP");
   policy.try_linear = try_method(mode, "RWS_LINEAR");
+  policy.try_row_maps = try_method(mode, "RWS_ROW_MAPS");
   policy.try_derived = try_method(mode, "RWS_DERIVED");
   policy.try_radix = try_method(mode, "RWS_RADIX");
   policy.try_aligned = search_method(mode, "RWS_ALIGN", RWS_SAMPLE);

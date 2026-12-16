@@ -173,6 +173,35 @@ test_that("the data frames of other packages round-trip", {
   expect_identical(out[data.table::J(3L), b], "c")
 })
 
+test_that("a callback can change a column after a row map is planned", {
+  skip_if_not_installed("data.table")
+  compression_test({
+    Sys.setenv(RWS_ROW_MAPS = 1)
+    set.seed(917)
+    d <- data.frame(id = sample.int(4096L), x = rnorm(4096L), y = rnorm(4096L))
+    sub <- d[4096:100, ]
+    dt <- data.table::data.table(x = sub$x)
+    sub$x <- dt$x
+    attr(sub$id, "trigger") <- structure(1L, class = "rws_edit_subset")
+    rws_register_wrapper("rws_edit_subset", function(x) {
+      data.table::set(dt, i = 100L, j = "x", value = 42)
+      1L
+    }, identity)
+    on.exit(rws_unregister_wrapper("rws_edit_subset"))
+    bytes <- rws_serialize(list(d, sub), "compact")
+    expect_true(has_row_map(bytes))
+    expect_identical(sub$x[100L], 42)
+    restored <- rws_unserialize(bytes)
+    expect_identical(restored[[2]]$x, sub$x)
+    expect_identical(restored[[2]]$y, sub$y)
+
+    # With whole-payload reuse disabled, data.table still opts out.
+    mutable <- data.table::as.data.table(d)
+    expect_false(has_row_map(rws_serialize(list(d, mutable[-1L]), "compact")))
+    expect_false(has_row_map(rws_serialize(list(mutable, d[-1L, ]), "compact")))
+  })
+})
+
 test_that("a wrapper changing a column by reference cannot change an independent copy", {
   skip_if_not_installed("data.table")
   set.seed(244)

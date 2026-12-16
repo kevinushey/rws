@@ -180,6 +180,7 @@ test_that("compact enables each size optimization by default", {
     j <- sample.int(1440L, 32768L, TRUE) - 1L
     clock <- function(m) m %/% 60L * 100L + m %% 60L
     noise <- runif(32768L)
+    frame <- data.frame(id = key, value = noise)
     cases <- list(
       RWS_PALETTE = sample(runif(1000L), 32768L, TRUE),
       RWS_DOUBLE_DICTIONARY = sample(runif(5000L), 32768L, TRUE),
@@ -195,6 +196,7 @@ test_that("compact enables each size optimization by default", {
       RWS_DERIVED = list(key, key %% 100L),
       RWS_RADIX = list(clock(i), clock(j), as.double(i - j)),
       RWS_GROUP = list(group, runif(3000L)[group]),
+      RWS_ROW_MAPS = list(frame, frame[-1L, ]),
       RWS_TEXT_ZSTD = paste(sample(c(letters, state.name), 40000, TRUE), collapse = " "),
       RWS_STRING_DELTAS = list(sprintf("key-%d", 1:20000), sprintf("key-%d", 20000:1)),
       RWS_LARGE_DICTIONARIES = sample(rep(sprintf("id-%05d", 1:5500), 11)),

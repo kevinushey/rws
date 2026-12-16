@@ -32,6 +32,15 @@ v1_columns <- function() {
   list(a, b, as.double(a - b), a %/% 100L, k, time, as.double(time))
 }
 
+v1_row_maps <- function() {
+  id <- v1_keys(1025L)
+  d <- data.frame(id = id, value = (id %% 193L) * 2^-10)
+  filtered <- d[2:1025, ]
+  reversed <- d[1024:1, ]
+  row.names(filtered) <- row.names(reversed) <- NULL
+  list(d, filtered, reversed, filtered$id, reversed$value)
+}
+
 v1_decimals <- function() {
   a <- v1_keys()
   exponent <- a %% 31L - 15L
