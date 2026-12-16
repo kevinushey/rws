@@ -2271,7 +2271,7 @@ void rws_decode_patches(rws_reader* r, size_t bytes, size_t n, unsigned width, u
   size_t offset = PATCH_HEADER + exceptions * (2 + width);
   int64_t limit = width == 4 ? INT32_MAX : (int64_t) RWS_WHOLE_LIMIT;
   if (base < -limit || base > limit || bits > 32 || exponent > RWS_MAX_GRID ||
-      (exponent > RWS_MAX_EXPONENT && !(r->header.extensions & RWS_VERSION_GRID)) ||
+      (exponent > RWS_MAX_EXPONENT && !(r->block_versions & RWS_VERSION_GRID)) ||
       (exponent && width == 4) ||
       !exceptions || exceptions > PATCH_LIMIT || exceptions > count ||
       bytes != offset + rws_packed_size(count, bits))

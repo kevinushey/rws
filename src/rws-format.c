@@ -227,7 +227,7 @@ static void read_packing(rws_reader* r, rws_block* b)
   if (b->filter == RWS_FILTER_PACK8) {
     packing->exponent = rws_raw_u8(r);
     if (packing->exponent > RWS_MAX_GRID ||
-        (packing->exponent > RWS_MAX_EXPONENT && !(r->header.extensions & RWS_VERSION_GRID)))
+        (packing->exponent > RWS_MAX_EXPONENT && !(r->block_versions & RWS_VERSION_GRID)))
       rws_corrupt("invalid packing");
     if (packing->exponent != 0 && !rws_exact_division())
       Rf_error("rws: input holds numbers in a form that cannot be read exactly on this platform");
@@ -279,12 +279,11 @@ void rws_read_block_header(rws_reader* r, rws_block* b)
   const filter_info* info = &filters[b->filter];
 
   if (b->codec == RWS_CODEC_STRING_PLANES &&
-      (!(r->header.extensions & RWS_VERSION_STRING_PLANES) || b->filter != RWS_FILTER_NONE))
+      (!(r->block_versions & RWS_VERSION_STRING_PLANES) || b->filter != RWS_FILTER_NONE))
     rws_corrupt("invalid string planes");
 
   if (b->codec == RWS_CODEC_PREFIX &&
-      (!(r->header.extensions & RWS_VERSION_PREFIX) ||
-       b->filter != RWS_FILTER_NONE || !r->prefix.size))
+      (!(r->block_versions & RWS_VERSION_PREFIX) || b->filter != RWS_FILTER_NONE || !r->prefix.size))
     rws_corrupt("invalid text prefix");
 
   uint32_t version = info->version;
@@ -292,7 +291,7 @@ void rws_read_block_header(rws_reader* r, rws_block* b)
     version |= RWS_VERSION_DERIVED;
   if (b->filter == RWS_FILTER_PREDICT8)
     version |= RWS_VERSION_ORDERED;
-  if (version != 0 && !(version & r->header.extensions))
+  if (version != 0 && !(version & r->block_versions))
     rws_corrupt("unknown block filter");
   if (b->size % info->width != 0)
     rws_corrupt("invalid block");
@@ -319,7 +318,7 @@ void rws_read_block_header(rws_reader* r, rws_block* b)
       rws_corrupt("invalid block");
     break;
   case RWS_CODEC_RECORDS:
-    if (b->filter != RWS_FILTER_NONE || !(r->header.extensions & RWS_VERSION_RECORDS))
+    if (b->filter != RWS_FILTER_NONE || !(r->block_versions & RWS_VERSION_RECORDS))
       rws_corrupt("invalid record block");
     /* fall through */
   case RWS_CODEC_STRING_PLANES:

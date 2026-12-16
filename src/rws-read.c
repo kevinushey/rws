@@ -517,11 +517,11 @@ static SEXP read_atomic(rws_reader* r, uint8_t tag, SEXPTYPE type, size_t elemen
   const rws_payload* source = NULL;
   size_t rows = 0, distinct = 0;
   if (length == RWS_WIDE_MARKER) {
-    if (!(r->header.extensions & RWS_VERSION_WIDE) || (type != REALSXP && type != INTSXP))
+    if (!(r->block_versions & RWS_VERSION_WIDE) || (type != REALSXP && type != INTSXP))
       rws_corrupt("invalid wide matrix");
     length = rws_wide_shape(r, &rows, (unsigned) element_size);
   } else if (length == RWS_MATRIX_MARKER) {
-    if (!(r->header.extensions & RWS_VERSION_MATRIX_ROWS) || (type != REALSXP && type != INTSXP))
+    if (!(r->block_versions & RWS_VERSION_MATRIX_ROWS) || (type != REALSXP && type != INTSXP))
       rws_corrupt("invalid matrix row dictionary");
     length = rws_matrix_shape(r, &rows, &distinct, (unsigned) element_size);
   } else if (length == UINT64_MAX && r->histories.payloads.enabled) {
@@ -763,7 +763,7 @@ static void read_chunks(rws_reader* r, SEXP x, R_xlen_t n)
 static void read_dictionary(rws_reader* r, SEXP x, R_xlen_t n)
 {
   uint64_t count = rws_get_varint(r);
-  if (count == 0 && (r->header.flags & RWS_HEADER_CHUNKS) && n != 0) {
+  if (count == 0 && r->chunks && n != 0) {
     read_chunks(r, x, n);
     return;
   }
@@ -801,17 +801,16 @@ static void read_dictionary(rws_reader* r, SEXP x, R_xlen_t n)
 static RWS_NOINLINE SEXP read_character(rws_reader* r, uint8_t tag)
 {
   bool dictionary = (tag & RWS_KIND_MASK) == RWS_STR_DICT;
-  if (dictionary && !(r->header.flags & RWS_HEADER_DICTIONARIES))
+  if (dictionary && !r->dictionaries)
     rws_corrupt("unexpected string dictionary");
   uint64_t length = rws_get_varint(r);
   bool deltas = !dictionary && length == RWS_STRING_DELTA_MARKER;
   if (deltas) {
-    if (!(r->header.extensions & RWS_VERSION_STRING_DELTAS))
+    if (!(r->block_versions & RWS_VERSION_STRING_DELTAS))
       rws_corrupt("unexpected string differences");
     length = rws_get_varint(r);
   }
-  bool indices = dictionary && !(r->header.flags & RWS_HEADER_CHUNKS);
-  R_xlen_t n = rws_check_count(r, length, indices ? sizeof(uint32_t) : 1);
+  R_xlen_t n = rws_check_count(r, length, dictionary && !r->chunks ? sizeof(uint32_t) : 1);
   SEXP x = PROTECT(Rf_allocVector(STRSXP, n));
   begin(r, x, tag);
 
@@ -969,7 +968,7 @@ static RWS_NOINLINE SEXP read_promise(rws_reader* r, uint8_t tag)
   uint8_t flags = rws_get_u8(r);
   bool forced = (flags & RWS_PROMISE_FORCED) != 0;
   int seen = flags >> RWS_PROMISE_SEEN_SHIFT;
-  if (seen && (!(r->header.extensions & RWS_VERSION_PROMISE_STATE) || forced || seen > 2))
+  if (seen && (!r->promise_state || forced || seen > 2))
     rws_corrupt("invalid promise flags");
   if ((flags & RWS_PROMISE_ENV) && !forced)
     rws_corrupt("invalid promise flags");
@@ -1147,7 +1146,7 @@ static SEXP read_bindings(rws_reader* r, SEXP env, R_xlen_t n, const hash_layout
   SEXP cells = R_NilValue;
   SEXP seen = R_NilValue;
   R_xlen_t shadowed = 0;
-  if ((r->header.flags & RWS_HEADER_SHADOWED) && n > 0 && rws_peek_u8(r) == RWS_BINDING_DUPLICATES) {
+  if (r->shadowed && n > 0 && rws_peek_u8(r) == RWS_BINDING_DUPLICATES) {
     rws_get_u8(r);
     shadowed = rws_get_count(r, 2);
     if (shadowed == 0 || shadowed >= n || n > INT_MAX ||
@@ -1483,8 +1482,7 @@ static RWS_NOINLINE SEXP read_env(rws_reader* r, uint8_t tag)
 
   uint8_t flags = rws_get_u8(r);
   if (flags & RWS_ENV_CELLS) {
-    if (!(r->header.extensions & RWS_VERSION_FRAME_CELLS) ||
-        (flags & ~(RWS_ENV_LOCKED | RWS_ENV_CELLS)))
+    if (!r->frame_cells || (flags & ~(RWS_ENV_LOCKED | RWS_ENV_CELLS)))
       rws_corrupt("invalid environment flags");
     x = read_frame_cells(r, parent, tag);
   } else {
@@ -1911,12 +1909,20 @@ uint8_t rws_read_header(rws_reader* r)
 {
   uint8_t bytes[RWS_HEADER_SIZE];
   rws_get_bytes(r, bytes, sizeof(bytes));
-  r->header = rws_decode_header(bytes);
+  rws_header header = rws_decode_header(bytes);
 
-  uint8_t flags = r->header.flags;
-  r->histories.predict = (r->header.extensions & RWS_VERSION_PREDICT) != 0;
-  r->histories.transform = (r->header.extensions & RWS_VERSION_COLUMNS) != 0;
-  r->histories.derive = (r->header.extensions & RWS_VERSION_DERIVED) != 0;
+  /* Configure the reader once, after validating the complete feature set. */
+  uint8_t flags = header.flags;
+  r->frame_cells = (header.extensions & RWS_VERSION_FRAME_CELLS) != 0;
+  r->promise_state = (header.extensions & RWS_VERSION_PROMISE_STATE) != 0;
+  r->shadowed = (flags & RWS_HEADER_SHADOWED) != 0;
+  r->dictionaries = (flags & RWS_HEADER_DICTIONARIES) != 0;
+  r->chunks = (flags & RWS_HEADER_CHUNKS) != 0;
+
+  r->block_versions = header.extensions & RWS_BLOCK_VERSIONS;
+  r->histories.predict = (r->block_versions & RWS_VERSION_PREDICT) != 0;
+  r->histories.transform = (r->block_versions & RWS_VERSION_COLUMNS) != 0;
+  r->histories.derive = (r->block_versions & RWS_VERSION_DERIVED) != 0;
   r->histories.payloads.enabled = (flags & RWS_HEADER_PAYLOADS) != 0;
 
   if (flags & RWS_HEADER_ENCODING) {
@@ -1937,7 +1943,7 @@ uint8_t rws_read_header(rws_reader* r)
   if (flags & RWS_HEADER_BLOCKS)
     rws_reader_start_blocks(r);
 
-  return r->header.content;
+  return header.content;
 }
 
 SEXP rws_read_object(rws_reader* r)

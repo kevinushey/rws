@@ -758,7 +758,12 @@ typedef struct rws_reader {
      bytes in 'decoded', and 'raw_cur' and 'raw_end' the input not yet
      decoded, which is in 'buffer' or in the memory being read. */
   bool blocks;
-  rws_header header;
+  bool frame_cells;  /* RWS_ENV_CELLS is allowed */
+  bool promise_state; /* nonzero PRSEEN is allowed */
+  bool shadowed;     /* RWS_BINDING_DUPLICATES is allowed */
+  bool dictionaries; /* RWS_STR_DICT is allowed */
+  uint32_t block_versions;
+  bool chunks;       /* zero-size marker for a chunked dictionary */
   rws_histories histories;
   SEXP find_unwrap;  /* NULL unless the header allows RWS_CUSTOM */
   const uint8_t* raw_cur;

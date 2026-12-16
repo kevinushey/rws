@@ -57,7 +57,7 @@ void rws_read_block_data(rws_reader* r, const rws_block* b, uint8_t* dest)
     r->raw_cur += b->stored_size;
   }
 
-  if (r->header.extensions & RWS_VERSION_PREFIX) {
+  if (r->block_versions & RWS_VERSION_PREFIX) {
     if (b->filter == RWS_FILTER_NONE && b->size >= RWS_FILTER_MIN_SIZE)
       rws_keep_prefix(&r->prefix, dest, b->size);
     else
@@ -75,11 +75,11 @@ void rws_read_block_data(rws_reader* r, const rws_block* b, uint8_t* dest)
   case RWS_FILTER_COLUMNS4:
   case RWS_FILTER_COLUMNS8:
     if (r->work[0] >= RWS_DERIVED_FIRST) {
-      if (!(r->header.extensions & RWS_VERSION_DERIVED))
+      if (!(r->block_versions & RWS_VERSION_DERIVED))
         rws_corrupt("invalid column transform");
       rws_decode_derived(r, b->filtered_size, b->size, rws_filter_width(b->filter), dest);
     } else {
-      if (!(r->header.extensions & RWS_VERSION_COLUMNS))
+      if (!(r->block_versions & RWS_VERSION_COLUMNS))
         rws_corrupt("invalid column transform");
       rws_decode_columns(r, b->filtered_size, b->size, rws_filter_width(b->filter), dest);
     }
