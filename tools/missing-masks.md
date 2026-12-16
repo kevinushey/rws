@@ -30,7 +30,7 @@ column predictors. The reader fills the beginning of the output vector
 and expands backwards in place.
 
 The comparison includes the marker, slot and block headers. The writer
-skips the trial for fewer than one run of missing values per 256 rows.
+skips the trial for fewer than one run of missing values per 128 rows.
 In the sparse and clustered examples below, trying dense blocks saved
 less than 0.1% and added over 20 ms per save. This cutoff can miss useful
 patterns. Only the writer uses it.
@@ -46,7 +46,7 @@ has ten columns of 100,000 rows unless specified. The shared mask is
 | Columns | Bytes off | Bytes on | Save off / on | Load off / on |
 | --- | ---: | ---: | ---: | ---: |
 | Doubles | 5,839,362 | 5,708,376 | 65.90 / 92.13 | 12.38 / 4.82 |
-| Two doubles | 1,216,734 | 1,201,184 | 8.39 / 11.76 | 1.62 / 1.28 |
+| Two double columns | 1,216,734 | 1,201,184 | 8.39 / 11.76 | 1.62 / 1.28 |
 | Integers, 20 values | 464,084 | 456,946 | 66.26 / 89.61 | 5.53 / 3.62 |
 | Logicals | 193,769 | 109,394 | 17.87 / 42.66 | 0.34 / 3.03 |
 | Doubles, 50% missing | 3,653,196 | 3,565,500 | 119.09 / 142.88 | 14.70 / 5.77 |
@@ -56,6 +56,12 @@ has ten columns of 100,000 rows unless specified. The shared mask is
 | One bit changed per mask | 5,839,497 | 5,839,497 | 65.61 / 67.69 | 12.41 / 12.40 |
 | All missing | 116 | 116 | 2.75 / 2.79 | 0.13 / 0.12 |
 | No missing values | 7,061,539 | 7,061,539 | 42.01 / 43.25 | 2.16 / 2.14 |
+
+On `nycflights13::flights`, `arr_delay` and `air_time` share a pattern
+with one missing run per 225 rows. Trying these columns took save time
+from 370 to 424 ms with no change in size. The 128-row cutoff avoids
+that trial. Repeating the comparison gave 386 ms with the switch off
+and on, both at 2,241,788 bytes.
 
 The first ordinary column accounts for most of the difference between
 the shared double result and the hand-built estimate in #275. Logical

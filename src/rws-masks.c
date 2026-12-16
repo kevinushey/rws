@@ -157,7 +157,7 @@ bool rws_write_masked(rws_writer* w, const uint8_t* data, size_t n, uint8_t kind
   const rws_mask* m = &masks->slots[slot];
   /* Sparse or clustered gaps already compress well. Keep this cutoff
      out of the slot rules so it can change without affecting readers. */
-  if (m->runs * 256 < n)
+  if (m->runs * 128 < n)
     return false;
 
   if (masks->block == NULL) {

@@ -77,7 +77,9 @@ test_that("missingness masks require exact agreement and expire in insertion ord
       expect_false(uses_mask(bytes))
       expect_identical(rws_unserialize(bytes), x)
     }
-    x <- c(list(a), others[1:7], list(b), others[8], list(b[], a[]))
+    kept <- c(list(a), others[1:7], list(b))
+    expect_true(uses_mask(rws_serialize(kept, "compact")))
+    x <- c(kept, others[8], list(b[], a[]))
     bytes <- rws_serialize(x, "compact")
     expect_true(uses_mask(bytes))
     expect_identical(rws_unserialize(bytes), x)
@@ -87,7 +89,7 @@ test_that("missingness masks require exact agreement and expire in insertion ord
 test_that("sparse and clustered masks skip the dense trial", {
   compression_test({
     set.seed(275)
-    for (at in list(1:4000, seq(1, 8192, 512))) {
+    for (at in list(1:4000, seq(1, 8192, 512), seq(1, 8192, 192))) {
       x <- replicate(2, replace(rnorm(8192), at, NA_real_), simplify = FALSE)
       Sys.setenv(RWS_MISSING_MASKS = 0)
       ordinary <- rws_serialize(x, "compact")
