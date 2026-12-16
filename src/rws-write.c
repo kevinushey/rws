@@ -1784,6 +1784,8 @@ static SEXP attribute_refers_to_root(SEXP name, SEXP value, void* data)
 
 static bool search_for_root(rws_writer* w, SEXP x)
 {
+  R_CheckStack();
+
   /* a loop for the cells of a list, of which there can be many */
   for (;;) {
     switch (TYPEOF(x)) {

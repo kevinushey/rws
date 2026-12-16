@@ -80,6 +80,26 @@ test_that("compiled code that refers to the global environment goes where that i
   expect_identical(target$nested(), "loaded")
 })
 
+test_that("searching compiled constants stops at the C stack limit", {
+  skip_if_not(length(setdiff(ls(globalenv(), all.names = TRUE), ".Random.seed")) == 0L)
+  skip_if(is.na(Cstack_info()[["size"]]), "R does not check the C stack")
+
+  # Saving the global environment searches the constants before asking
+  # R to serialize the bytecode. The nested list is only in the code.
+  x <- NULL
+  for (i in 1:100000)
+    x <- list(x)
+  f <- compiler::cmpfun(as.function(list(call("quote", x)), envir = globalenv()))
+  assign("f", f, globalenv())
+  on.exit(rm(f, envir = globalenv()))
+
+  file <- tempfile()
+  on.exit(unlink(file), add = TRUE)
+  # A stack overflow can bypass the calling handlers in expect_error().
+  error <- tryCatch(rws_save(file, globalenv()), error = identity)
+  expect_match(conditionMessage(error), "C stack")
+})
+
 test_that("a function in an attribute of an ALTREP vector goes where the global environment is loaded", {
   # all of the global environment is saved
   skip_if_not(length(setdiff(ls(globalenv(), all.names = TRUE), ".Random.seed")) == 0L)
