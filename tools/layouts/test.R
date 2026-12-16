@@ -37,15 +37,14 @@ Sys.unsetenv("RWS_LAYOUTS")
 out <- rws_unserialize(trial)
 stopifnot(identical(out, input, num.eq = FALSE, single.NA = FALSE, attrib.as.set = FALSE))
 r <- out[[1]]
-addr <- lobstr::obj_addr
 stopifnot(
   is.object(r[[510]]), isS4(r[[550]]),
-  addr(out[[2]]) == addr(r[[513]]),
-  addr(out[[3]]) == addr(r[[520]]$value),
-  addr(out[[4]]) == addr(names(r[[517]])),
-  addr(out[[5]]) == addr(r[[503]]), addr(r[[503]]) == addr(r[[508]]),
-  identical(r[[560]], r[[561]]), addr(r[[560]]) != addr(r[[561]]),
-  addr(r[[560]]$value) != addr(r[[561]]$value)
+  same_object(out[[2]], r[[513]]),
+  same_object(out[[3]], r[[520]]$value),
+  same_object(out[[4]], names(r[[517]])),
+  same_object(out[[5]], r[[503]]), same_object(r[[503]], r[[508]]),
+  identical(r[[560]], r[[561]]), !same_object(r[[560]], r[[561]]),
+  !same_object(r[[560]]$value, r[[561]]$value)
 )
 
 # A large payload flushes the block. Use fresh allocations after the boundary.

@@ -82,8 +82,8 @@ This keeps every object id and string reference in place.
 ## Reproduce
 
 Run from the repository root. Measurements used R 4.6.1 on Apple
-Silicon with bench 1.1.4, nycflights13 1.0.2, jsonlite 2.0.0 and
-lobstr 1.2.2. The package build excludes this directory. Apply the
+Silicon with bench 1.1.4, nycflights13 1.0.2 and jsonlite 2.0.0.
+The package build excludes this directory. Apply the
 patch only to the temporary archive below. It uses the high bit of
 the record stream mask privately, with no public feature assignment.
 Use self-generated inputs and discard the temporary streams.
