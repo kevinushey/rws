@@ -1446,12 +1446,90 @@ static uint8_t wrapper_flags(SEXP x)
   return flags;
 }
 
+/* An ordinary object can be reached again before it has an id, for
+   instance through the parent of an environment. A registration made
+   along the way must not change how that object is written. */
+typedef struct rws_pending {
+  SEXP object;
+  SEXP twin; /* non-NULL only while writing hidden backing data */
+  const struct rws_pending* previous;
+} rws_pending;
+
+/* A wrapper's attributes may already have established an id for
+   these data. Keep it when the outer wrapper finishes. A complete
+   list stands for itself, as before. */
+static void register_data(rws_writer* w, SEXP data, SEXP x)
+{
+  bool inserted;
+  uint32_t* id = rws_table_insert(&w->data_written, data, &inserted);
+  if (inserted || data == x) {
+    if (!rws_table_get(&w->table, x, id))
+      Rf_error("rws: internal error: a vector was written without an id");
+  }
+}
+
+static R_xlen_t wrapper_index(rws_writer* w, SEXP x);
+
+/* unclass() can leave the original, classed ALTREP vector inside a
+   wrapper. Dispatching its method here could re-enter the very method
+   that returned this wrapper, or replace the data with another type. */
+static void write_wrapper_data(rws_writer* w, SEXP x)
+{
+  SEXP data = R_altrep_data1(x);
+  /* A callback can make even private data shared, then detach the
+     wrapper. Keep the address and borrowed bytes valid until commit.
+     Locked wrappers cannot detach or acquire a second owner. */
+  if (!rws_wrapper_data_locked(x))
+    rws_writer_keep(w, data);
+  if (w->wrappers == NULL || !Rf_isObject(data) || wrapper_index(w, data) < 0) {
+    write_item(w, data, false);
+    return;
+  }
+
+  /* A registration mid-write can match an object already written in
+     full. Keep that id, or the id of an earlier attribute-free twin. */
+  uint32_t id;
+  if (rws_table_get(&w->table, data, &id) || rws_table_get(&w->data_written, data, &id)) {
+    rws_put_u8(w, RWS_REF);
+    rws_put_varint(w, id);
+    return;
+  }
+
+  /* A view reached before the id is known must use the same object
+     for the postorder marker to recognize it. */
+  for (const rws_pending* p = w->pending; p != NULL; p = p->previous) {
+    if (p->object == data) {
+      write_item(w, p->twin != NULL ? p->twin : data, true);
+      return;
+    }
+  }
+
+  /* Keep deferred conversions and other ALTREP state without the
+     hidden attributes. A direct reference to data still dispatches. */
+  SEXP twin;
+  if (ALTREP(data) && !is_wrapper(w, data, TYPEOF(data))) {
+    R_altrep_class_t class = R_SUBTYPE_INIT(ALTREP_CLASS(data));
+    twin = PROTECT(R_new_altrep(class, R_altrep_data1(data), R_altrep_data2(data)));
+  } else {
+    /* Let R duplicate a nested wrapper. Only R knows whether its
+       backing data are locked and need a private copy. */
+    twin = PROTECT(rws_wrap(data));
+  }
+  rws_writer_keep(w, twin);
+  rws_pending pending = { data, twin, w->pending };
+  w->pending = &pending;
+  write_item(w, twin, true);
+  w->pending = pending.previous;
+  register_data(w, data, twin);
+  UNPROTECT(1);
+}
+
 static void write_wrapper(rws_writer* w, SEXP x, uint8_t tag)
 {
   rws_put_u8(w, tag);
   rws_put_u8(w, wrapper_flags(x));
 
-  write_item(w, R_altrep_data1(x), false);
+  write_wrapper_data(w, x);
   if (write_postorder_marker(w, x, tag & RWS_FLAG_SHARED))
     return;
 
@@ -2129,14 +2207,6 @@ static R_xlen_t wrapper_index(rws_writer* w, SEXP x)
   return -1;
 }
 
-/* An ordinary object can be reached again before it has an id, for
-   instance through the parent of an environment. A registration made
-   along the way must not change how that object is written. */
-typedef struct rws_pending {
-  SEXP object;
-  const struct rws_pending* previous;
-} rws_pending;
-
 /* A custom object has an id only after its representation is complete.
    Reserve its address in the meantime to catch a cycle. Keep these ids
    out of 'table': a vector rebuilt by a method cannot be counted on to
@@ -2154,7 +2224,7 @@ static RWS_NOINLINE bool write_custom(rws_writer* w, SEXP x)
     return true;
 
   for (const rws_pending* p = w->pending; p != NULL; p = p->previous) {
-    if (p->object == x)
+    if (p->object == x && p->twin == NULL)
       return false;
   }
 
@@ -2313,11 +2383,14 @@ static bool write_item(rws_writer* w, SEXP x, bool force_shared)
     return looked_up;
   }
 
-  rws_pending pending = { x, w->pending };
+  rws_pending pending = { x, NULL, w->pending };
   if (w->wrappers != NULL && Rf_isObject(x)
       && (kind == RWS_ENV || kind == RWS_CLOSURE || kind == RWS_WRAP || kind == RWS_NATIVE))
     w->pending = &pending;
 
+  /* Keep only detachable data, as in write_wrapper_data(). */
+  if (wrapped != NULL && !rws_wrapper_data_locked(x))
+    rws_writer_keep(w, wrapped);
   SEXP elements = wrapped != NULL ? wrapped : x;
 
   switch (kind) {
@@ -2398,14 +2471,8 @@ static bool write_item(rws_writer* w, SEXP x, bool force_shared)
   if (kind == RWS_LIST && wrapped == NULL && shared)
     written = x;
 
-  if (written != NULL) {
-    uint32_t id;
-    if (!rws_table_get(&w->table, x, &id))
-      Rf_error("rws: internal error: a vector was written without an id");
-
-    bool inserted;
-    *rws_table_insert(&w->data_written, written, &inserted) = id;
-  }
+  if (written != NULL)
+    register_data(w, written, x);
 
   return looked_up;
 }

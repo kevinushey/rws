@@ -511,3 +511,240 @@ test_that("errors and cycles in wrappers leave the writer and reader usable", {
   expect_error(roundtrip(x), "method failed")
   expect_roundtrip(1:10)
 })
+
+test_that("different wrappers keep sharing the same deferred data", {
+  rws_register_wrapper("tagged", unclass, identity)
+  on.exit(rws_unregister_wrapper("tagged"))
+  x <- as.character(1:1000)
+  class(x) <- "tagged"
+  a <- unclass(x)
+  b <- unclass(x)
+  skip_if_not(is_altrep(x) && is_altrep(a) && is_altrep(b))
+  skip_if_not(same_object(altrep_data1(a), x) && same_object(altrep_data1(b), x))
+
+  out <- roundtrip(list(a, b))
+  expect_false(same_object(out[[1]], out[[2]]))
+  data <- altrep_data1(out[[1]])
+  expect_true(is_altrep(data))
+  expect_identical(typeof(altrep_data1(data)), "pairlist")
+  expect_true(same_object(data, altrep_data1(out[[2]])))
+  expect_identical(out, list(a, b))
+})
+
+test_that("a late registration keeps the original ALTREP backing vector", {
+  x <- as.character(1:1000)
+  class(x) <- "tagged"
+  a <- unclass(x)
+  b <- unclass(x)
+  skip_if_not(is_altrep(x) && is_altrep(a) && is_altrep(b))
+  skip_if_not(same_object(altrep_data1(a), x) && same_object(altrep_data1(b), x))
+
+  register <- function(value) {
+    rws_register_wrapper("tagged", unclass, identity)
+    NULL
+  }
+  rws_register_wrapper("late", register, identity)
+  on.exit({
+    rws_unregister_wrapper("late")
+    rws_unregister_wrapper("tagged")
+  })
+  out <- roundtrip(list(a, structure(1, class = "late"), b))
+  expect_true(same_object(altrep_data1(out[[1]]), altrep_data1(out[[3]])))
+})
+
+test_that("unclass does not dispatch a wrapper on the hidden ALTREP data", {
+  calls <- 0L
+  wrap <- function(x) {
+    calls <<- calls + 1L
+    unclass(x)
+  }
+  rws_register_wrapper("tagged", wrap, function(x) structure(x, class = "tagged"))
+  on.exit(rws_unregister_wrapper("tagged"))
+
+  for (compress in c(FALSE, TRUE)) {
+    x <- as.character(1:1000)
+    class(x) <- "tagged"
+    plain <- unclass(x)
+    calls <- 0L
+    out <- rws_unserialize(rws_serialize(plain, compress))
+    expect_identical(calls, 0L)
+    expect_identical(out, plain)
+
+    x <- as.character(1:1000)
+    class(x) <- "tagged"
+    out <- rws_unserialize(rws_serialize(list(x, x, unclass(x)), compress))
+    expect_identical(calls, 1L)
+    expect_true(same_object(out[[1]], out[[2]]))
+    expect_identical(out[[1]], x)
+    expect_identical(out[[3]], unclass(x))
+  }
+})
+
+test_that("a late registration keeps the id of a pending ordinary object", {
+  e <- new.env(hash = FALSE, parent = emptyenv())
+  x <- as.character(1:1000)
+  attr(x, "owner") <- e
+  class(x) <- "tagged"
+  e$trigger <- structure(1, class = "late")
+  e$view <- unclass(x)
+  skip_if_not(is_altrep(x) && is_altrep(e$view) && same_object(altrep_data1(e$view), x))
+
+  register <- function(value) {
+    rws_register_wrapper("tagged", unclass, identity)
+    NULL
+  }
+  rws_register_wrapper("late", register, identity)
+  on.exit({
+    rws_unregister_wrapper("late")
+    rws_unregister_wrapper("tagged")
+  })
+  out <- roundtrip(x)
+  expect_true(same_object(altrep_data1(attr(out, "owner")$view), out))
+})
+
+test_that("a wrapper reached while writing the hidden state shares that state", {
+  e <- new.env(parent = emptyenv())
+  x <- fresh_state(structure(seq_len(1000L) + 0L, owner = e))
+  class(x) <- "tagged"
+  e$view <- unclass(x)
+  a <- unclass(x)
+  skip_if_not(is_altrep(x) && is_altrep(a) && is_altrep(e$view))
+  skip_if_not(same_object(altrep_data1(a), x) && same_object(altrep_data1(e$view), x))
+
+  rws_register_wrapper("tagged", unclass, identity)
+  on.exit(rws_unregister_wrapper("tagged"))
+  data <- altrep_data1(roundtrip(a))
+  view <- attr(altrep_data1(data), "owner")$view
+  expect_true(same_object(altrep_data1(view), data))
+})
+
+test_that("a metadata wrapper hides the classes of both inner vectors", {
+  data <- c(1, 2, 3)
+  class(data) <- "inner_data"
+  inner <- .Internal(wrap_meta(data, 1L, 1L))
+  class(inner) <- "inner_view"
+  outer <- .Internal(wrap_meta(inner, 1L, 1L))
+  class(outer) <- NULL
+  skip_if_not(!is_altrep(data) && is_altrep(inner) && is_altrep(outer))
+  skip_if_not(same_object(altrep_data1(outer), inner) && same_object(altrep_data1(inner), data))
+
+  calls <- character()
+  wrap <- function(x) {
+    calls <<- c(calls, class(x))
+    NULL
+  }
+  rws_register_wrapper("inner_data", wrap, function(x) new.env(parent = emptyenv()))
+  rws_register_wrapper("inner_view", wrap, function(x) c(1, 2, 3))
+  on.exit({
+    rws_unregister_wrapper("inner_view")
+    rws_unregister_wrapper("inner_data")
+  })
+  out <- roundtrip(list(outer, data, inner))
+  expect_identical(out[[1]], c(1, 2, 3))
+  expect_true(is.environment(out[[2]]))
+  expect_identical(out[[3]], c(1, 2, 3))
+  expect_identical(calls, c("inner_data", "inner_view"))
+})
+
+test_that("detaching a view in a callback keeps borrowed data and ids alive", {
+  n <- 100000L
+  data <- rep(1, n)
+  class(data) <- "inner_data"
+  view <- unclass(data)
+  skip_if_not(is_altrep(view) && same_object(altrep_data1(view), data))
+
+  replace <- function(x) {
+    # On R versions which detach the backing data when read, this
+    # releases its last reference and allows its address to be reused.
+    c(view)
+    data <<- NULL
+    gc()
+    other <- rep(2, n)
+    class(other) <- "inner_data"
+    meta <- .Internal(wrap_meta(other, 1L, 1L))
+    class(meta) <- NULL
+    list(meta, other)
+  }
+  rws_register_wrapper("inner_data", function(x) NULL, function(x) new.env(parent = emptyenv()))
+  rws_register_wrapper("trigger", replace, identity)
+  on.exit({
+    rws_unregister_wrapper("trigger")
+    rws_unregister_wrapper("inner_data")
+  })
+
+  out <- roundtrip(list(view, structure(1, class = "trigger")))
+  expect_true(identical(out[[1]], rep(1, n)))
+  expect_true(identical(out[[2]][[1]], rep(2, n)))
+  expect_true(is.environment(out[[2]][[2]]))
+})
+
+test_that("finishing a view keeps the backing id used in its attributes", {
+  data <- rep(1, 1000L)
+  class(data) <- "inner_data"
+  meta <- function(x) {
+    y <- .Internal(wrap_meta(x, 1L, 1L))
+    class(y) <- NULL
+    y
+  }
+  a <- meta(data)
+  b <- meta(data)
+  view <- unclass(data)
+  attr(view, "nested") <- a
+  for (x in list(a, b, view))
+    skip_if_not(is_altrep(x) && same_object(altrep_data1(x), data))
+
+  rws_register_wrapper("inner_data", function(x) NULL, function(x) new.env(parent = emptyenv()))
+  on.exit(rws_unregister_wrapper("inner_data"))
+  out <- roundtrip(list(view, b))
+  inside <- attr(out[[1]], "nested")
+  expect_true(same_object(altrep_data1(inside), altrep_data1(out[[2]])))
+  expect_false(same_object(altrep_data1(out[[2]]), out[[1]]))
+  expect_identical(out, list(view, b))
+})
+
+test_that("a wrapper whose data pointer was read keeps exclusive access", {
+  rws_register_wrapper("inner_view", unclass, identity)
+  on.exit(rws_unregister_wrapper("inner_view"))
+
+  for (nested in c(FALSE, TRUE)) {
+    data <- rep(1, 1000L)
+    view <- .Internal(wrap_meta(data, 1L, 1L))
+    if (nested)
+      class(view) <- "inner_view"
+
+    # Reading the data pointer locks the wrapper's private copy from
+    # R 4.6.2 on. A second read checks it still has just one reference.
+    expected <- c(view)
+    x <- view
+    if (nested) {
+      x <- .Internal(wrap_meta(view, 1L, 1L))
+      class(x) <- NULL
+    }
+    out <- roundtrip(x)
+    expect_identical(c(view), expected)
+    expect_identical(out, x)
+  }
+})
+
+test_that("an initially private wrapper can begin sharing in a callback", {
+  n <- 200000L
+  view <- .Internal(wrap_meta(rep(1, n), NA_integer_, 0L))
+  skip_if_not(is_altrep(view))
+  gc()
+
+  replace <- function(x) {
+    # A shallow copy shares the data. Reading the pointer then detaches
+    # the original wrapper, leaving the copy as the only owner.
+    copy <- .Internal(wrap_meta(view, NA_integer_, 0L))
+    c(view)
+    copy <- NULL
+    gc()
+    rep(2, n)
+  }
+  rws_register_wrapper("trigger", replace, identity)
+  on.exit(rws_unregister_wrapper("trigger"))
+
+  out <- roundtrip(list(view, structure(1, class = "trigger")))
+  expect_true(identical(out[[1]], rep(1, n)))
+  expect_true(identical(out[[2]], rep(2, n)))
+})

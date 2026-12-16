@@ -481,6 +481,14 @@ static inline int* rws_wrapper_metadata(SEXP x)
   return INTEGER(metadata);
 }
 
+/* From R 4.6.2, WRAPPER_DATA_LOCK in altclasses.c uses PRSEEN,
+   the gp field of the metadata. Once locked, the wrapper keeps its
+   data pointer and can require that it be the only owner. */
+static inline bool rws_wrapper_data_locked(SEXP x)
+{
+  return rws_r.version >= RWS_R_VERSION(4, 6, 2) && rws_r.levels(R_altrep_data2(x)) > 0;
+}
+
 /*
  * Describe a promise as it is, which is how R's serialization writes
  * it: a promise can have another one as its code, can have compiled code,
