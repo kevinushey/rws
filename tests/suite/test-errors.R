@@ -260,6 +260,7 @@ test_that("a vector cannot contain itself through its elements or attributes", {
   expect_error(rws_unserialize(item(0x91, 1, 0x01, 0)), "recursive vector")
   expect_error(rws_unserialize(item(0x91, 1, 0x1b, 0)), "recursive vector")
   expect_error(rws_unserialize(item(0x92, 1, 0x11, 1, 0x01, 0)), "recursive vector")
+  expect_error(rws_unserialize(item(0x91, 1, 0x91, 1, 0x01, 0)), "recursive vector")
 
   # A shared empty list or integer vector with an attribute named a.
   for (tag in c(0xb1, 0xac))
@@ -268,11 +269,17 @@ test_that("a vector cannot contain itself through its elements or attributes", {
   # Returning through an environment is legitimate, as is a reference
   # to a list whose elements and attributes have already been read.
   env <- new.env(parent = emptyenv())
-  x <- list(env)
+  x <- list(env, NULL)
   env$x <- x
   out <- roundtrip(list(x, x))
   expect_true(same_object(out[[1]], out[[2]]))
   expect_true(same_object(out[[1]], out[[1]][[1]]$x))
+
+  # Replace the trailing NULL with a direct reference to the list.
+  # The exception for the environment no longer applies to this element.
+  bytes <- rws_serialize(x, "none")
+  bad <- c(bytes[seq_len(length(bytes) - 2L)], as.raw(c(0x01, 0, 0x1f)))
+  expect_error(rws_unserialize(bad), "recursive vector")
 })
 
 test_that("attribute names must be symbols and the list must end correctly", {
