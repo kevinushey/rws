@@ -182,6 +182,62 @@ the reader. That check catches missing feature examples. The object
 tests check what the reader actually restores.</p></li>
 </ol>
 </div>
+<div class="section level3">
+<h3 id="adding-an-item-kind">Adding an item kind<a class="anchor" aria-label="anchor" href="#adding-an-item-kind"></a>
+</h3>
+<p>All 32 values of the five-bit kind field are assigned. Format 2
+reserves the exact tag byte <code>0x3f</code> for future kinds. No
+current writer uses this tag. Compare the whole byte before masking off
+the flags. Only <code>0x1f</code> ends the stream. Where an attribute
+name or the end of an attribute list is expected, <code>0x3f</code> is
+invalid. An attribute <em>value</em> is an ordinary item position.</p>
+<p>After <code>0x3f</code>, write the kind ID (32 or higher) as an
+unsigned LEB128 integer, then one flags byte, then the payload. Keep the
+low five bits of the flags byte zero. The flag <code>0x20</code> puts
+attributes after the payload, <code>0x40</code> marks an S4 object and
+<code>0x80</code> gives a shared item the next object ID before any
+children. If the item can only be constructed after its children,
+specify where it uses the existing postorder marker and takes its ID
+instead. References use the ordinary <code>RWS_REF</code> tag and object
+ID.</p>
+<p>Allocate a required feature bit for each new kind and set it whenever
+that kind occurs. A reader missing any of those bits must stop at the
+header, before assigning workspace bindings. A reader that encounters an
+unknown kind or a kind without its required bit must reject the
+item.</p>
+<p>For example, suppose kind 32 stored a single byte. Here are two list
+bodies in hexadecimal, including the end marker. Both elements refer to
+the same one-byte raw vector.</p>
+<table class="table">
+<thead><tr class="header">
+<th align="left">Encoding</th>
+<th align="left">List</th>
+<th align="left">First element</th>
+<th align="left">Second element</th>
+<th align="left">End</th>
+</tr></thead>
+<tbody>
+<tr class="odd">
+<td align="left">Existing raw vector</td>
+<td align="left"><code>91 02</code></td>
+<td align="left"><code>8f 01 2a</code></td>
+<td align="left"><code>01 01</code></td>
+<td align="left"><code>1f</code></td>
+</tr>
+<tr class="even">
+<td align="left">Hypothetical kind 32</td>
+<td align="left"><code>91 02</code></td>
+<td align="left"><code>3f 20 80 2a</code></td>
+<td align="left"><code>01 01</code></td>
+<td align="left"><code>1f</code></td>
+</tr>
+</tbody>
+</table>
+<p>The shared list takes ID 0. In the second row, <code>20</code>
+encodes kind 32, <code>80</code> gives the vector ID 1 and
+<code>2a</code> is the value. The second element still refers to ID 1.
+Only the second row would require the new bit.</p>
+</div>
 </div>
 <div class="section level2">
 <h2 id="rust-crate">Rust crate<a class="anchor" aria-label="anchor" href="#rust-crate"></a>

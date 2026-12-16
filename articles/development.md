@@ -126,6 +126,42 @@ enter a history and when they leave it.
     That check catches missing feature examples. The object tests check
     what the reader actually restores.
 
+### Adding an item kind
+
+All 32 values of the five-bit kind field are assigned. Format 2 reserves
+the exact tag byte `0x3f` for future kinds. No current writer uses this
+tag. Compare the whole byte before masking off the flags. Only `0x1f`
+ends the stream. Where an attribute name or the end of an attribute list
+is expected, `0x3f` is invalid. An attribute *value* is an ordinary item
+position.
+
+After `0x3f`, write the kind ID (32 or higher) as an unsigned LEB128
+integer, then one flags byte, then the payload. Keep the low five bits
+of the flags byte zero. The flag `0x20` puts attributes after the
+payload, `0x40` marks an S4 object and `0x80` gives a shared item the
+next object ID before any children. If the item can only be constructed
+after its children, specify where it uses the existing postorder marker
+and takes its ID instead. References use the ordinary `RWS_REF` tag and
+object ID.
+
+Allocate a required feature bit for each new kind and set it whenever
+that kind occurs. A reader missing any of those bits must stop at the
+header, before assigning workspace bindings. A reader that encounters an
+unknown kind or a kind without its required bit must reject the item.
+
+For example, suppose kind 32 stored a single byte. Here are two list
+bodies in hexadecimal, including the end marker. Both elements refer to
+the same one-byte raw vector.
+
+| Encoding             | List    | First element | Second element | End  |
+|:---------------------|:--------|:--------------|:---------------|:-----|
+| Existing raw vector  | `91 02` | `8f 01 2a`    | `01 01`        | `1f` |
+| Hypothetical kind 32 | `91 02` | `3f 20 80 2a` | `01 01`        | `1f` |
+
+The shared list takes ID 0. In the second row, `20` encodes kind 32,
+`80` gives the vector ID 1 and `2a` is the value. The second element
+still refers to ID 1. Only the second row would require the new bit.
+
 ## Rust crate
 
 Test the Rust crate through R’s front-end, which sets `R_HOME` and the
