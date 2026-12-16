@@ -17,13 +17,17 @@ the values restored from compressed files. If your application embeds R, see
 
 ## Install the R package
 
-To install rws from GitHub, you'll need a C compiler and the `remotes`
-package.
+To install the development version of rws from GitHub, you'll need
+a C compiler and the `remotes` package.
 
 ```r
 install.packages("remotes")  # if needed
 remotes::install_github("kevinushey/rws")
 ```
+
+To install rws 0.2.0, set the `ref` argument of `install_github()` to
+the full SHA of the merge commit for
+[PR #311](https://github.com/kevinushey/rws/pull/311).
 
 If you already have a local checkout, run `R CMD INSTALL .` from the
 repository root. All builds compile the bundled copy of Zstandard.
