@@ -68,13 +68,11 @@ Rscript tools/cross-version.R /opt/R/3.6.3/lib/R /opt/R/4.4.3/lib/R
 
 ## Check format compatibility
 
-The first release designated stable will set the compatibility boundary.
-Every subsequent release must still read files and raw vectors produced
-by earlier stable releases, including their documented sharing and
-binding behavior. At that first release, record the release name here
-and in the user documentation and verify the fixture suite with the
-release build. The format version and the package version are
-independent.
+rws 0.2.0 is the first release with a stable file format (format 2).
+Each new release must read files and raw vectors from earlier stable
+releases starting with 0.2.0, preserving the documented sharing and
+binding behavior. The format version and the package version are
+independent. Run the fixture suite against each release build.
 
 The suite reads frozen format 2 files in `tests/fixtures/v2/` and checks
 them against the object definitions in `tests/fixtures/values.R`. The

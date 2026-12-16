@@ -19,7 +19,7 @@
 
     <a class="navbar-brand me-2" href="../index.html">rws</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.1.0</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.2.0</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -150,16 +150,16 @@ Windows.</p>
 <p>The <code>rws-sys</code> crate declares the C API and builds the
 library from source. Building the crate requires a C compiler. You can
 build and link without installing R.</p>
+<p>This example uses the development version from GitHub. To use rws
+0.2.0, set <code>rev</code> in the <code>rws-sys</code> dependency to
+the full SHA of the merge commit for <a href="https://github.com/kevinushey/rws/pull/311" class="external-link">PR #311</a>.</p>
 <div class="sourceCode" id="cb4"><pre class="sourceCode toml"><code class="sourceCode toml"><span id="cb4-1"><a href="#cb4-1" tabindex="-1"></a><span class="kw">[dependencies]</span></span>
-<span id="cb4-2"><a href="#cb4-2" tabindex="-1"></a><span class="dt">rws-sys</span> <span class="op">=</span> <span class="st">"0.1"</span></span>
+<span id="cb4-2"><a href="#cb4-2" tabindex="-1"></a><span class="dt">rws-sys</span> <span class="op">=</span> <span class="op">{ </span><span class="dt">git</span><span class="op"> =</span> <span class="st">"https://github.com/kevinushey/rws"</span><span class="op"> }</span></span>
 <span id="cb4-3"><a href="#cb4-3" tabindex="-1"></a><span class="dt">libloading</span> <span class="op">=</span> <span class="st">"0.8"</span></span>
 <span id="cb4-4"><a href="#cb4-4" tabindex="-1"></a></span>
 <span id="cb4-5"><a href="#cb4-5" tabindex="-1"></a><span class="co"># Optimize the C library even in debug builds.</span></span>
 <span id="cb4-6"><a href="#cb4-6" tabindex="-1"></a><span class="kw">[profile.dev.package.rws-sys]</span></span>
 <span id="cb4-7"><a href="#cb4-7" tabindex="-1"></a><span class="dt">opt-level</span> <span class="op">=</span> <span class="dv">3</span></span></code></pre></div>
-<p>To use the development version, replace the <code>rws-sys</code> line
-with
-<code>rws-sys = { git = "https://github.com/kevinushey/rws" }</code>.</p>
 <p>If you opened R’s library with <a href="https://docs.rs/libloading/" class="external-link">libloading</a>, pass it to
 <code>initialize()</code> once R is running.</p>
 <div class="sourceCode" id="cb5"><pre class="sourceCode rust"><code class="sourceCode rust"><span id="cb5-1"><a href="#cb5-1" tabindex="-1"></a><span class="kw">use</span> <span class="pp">libloading::</span>Library<span class="op">;</span></span>

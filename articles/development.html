@@ -19,7 +19,7 @@
 
     <a class="navbar-brand me-2" href="../index.html">rws</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.1.0</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.2.0</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -130,13 +130,11 @@ set of objects under each, and reads every file under every R.</p>
 <div class="section level2">
 <h2 id="check-format-compatibility">Check format compatibility<a class="anchor" aria-label="anchor" href="#check-format-compatibility"></a>
 </h2>
-<p>The first release designated stable will set the compatibility
-boundary. Every subsequent release must still read files and raw vectors
-produced by earlier stable releases, including their documented sharing
-and binding behavior. At that first release, record the release name
-here and in the user documentation and verify the fixture suite with the
-release build. The format version and the package version are
-independent.</p>
+<p>rws 0.2.0 is the first release with a stable file format (format 2).
+Each new release must read files and raw vectors from earlier stable
+releases starting with 0.2.0, preserving the documented sharing and
+binding behavior. The format version and the package version are
+independent. Run the fixture suite against each release build.</p>
 <p>The suite reads frozen format 2 files in
 <code>tests/fixtures/v2/</code> and checks them against the object
 definitions in <code>tests/fixtures/values.R</code>. The manifest

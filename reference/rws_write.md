@@ -55,9 +55,8 @@ and raw vectors you trust.
 
 ## Format compatibility
 
-This development build reads and writes only format 2, even with
-compression off. It rejects other format versions before restoring any
-workspace bindings.
+rws 0.2.0 reads and writes only format 2, even with compression off. It
+rejects other format versions before restoring any workspace bindings.
 
 A file or raw vector must contain exactly one stream. Readers reject
 trailing bytes, including a second stream. This check happens at the
@@ -66,12 +65,13 @@ end, so
 may already have assigned bindings. There is no checksum for the whole
 stream. A change to a value can go undetected.
 
-Starting with the first release designated stable, later releases will
-read files and raw vectors written by earlier stable releases in any
-compression mode. The guarantee covers the documented behavior of
-restored objects on supported platforms. It excludes development builds.
-Objects that rely on R's own serialization, packages or registered
-wrappers still require compatible versions of those dependencies.
+Format 2 is stable as of rws 0.2.0. Files and raw vectors written by rws
+0.2.0 or a later stable release in any compression mode will be readable
+by all subsequent releases. This covers restored values and documented
+sharing and binding behavior on supported platforms. It excludes
+development builds. Objects that rely on R's own serialization, packages
+or registered wrappers still require compatible versions of those
+dependencies.
 
 An older reader can reject a newer format or an unknown required
 feature. Writers may change compression choices and produce different

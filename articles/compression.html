@@ -19,7 +19,7 @@
 
     <a class="navbar-brand me-2" href="../index.html">rws</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.1.0</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.2.0</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -239,7 +239,7 @@ level 6 and keeps it only when smaller.</p>
 <div class="section level2">
 <h2 id="sharing-compressed-files">Sharing compressed files<a class="anchor" aria-label="anchor" href="#sharing-compressed-files"></a>
 </h2>
-<p>This development build reads and writes only format 2, even with
+<p>rws 0.2.0 reads and writes only format 2, even with
 <code>compress = FALSE</code>. Within format 2, upgrade readers before
 writers. A newer writer can use an encoding that an older reader
 lacks.</p>
@@ -251,12 +251,12 @@ are in format 2, you can switch to this build.</p>
 <p>The reader checks the format version and required features before
 restoring workspace bindings. Other errors can occur later in a load, so
 use a fresh environment if partial results would be a problem.</p>
-<p>Starting with the first stable release, newer releases will read
-files and raw vectors from earlier stable releases in all compression
-modes. A writer may choose a different encoding for the same object. The
-guarantee concerns the restored values and documented sharing behavior.
-It excludes development builds and assumes a supported platform and
-compatible R, packages and wrapper methods.</p>
+<p>If you save a file or raw vector with rws 0.2.0 or a later stable
+release, every subsequent release will be able to read it, in any
+compression mode. A writer may choose a different encoding for the same
+object. The guarantee covers restored values and documented sharing and
+binding behavior. It excludes development builds and assumes a supported
+platform and compatible R, packages and wrapper methods.</p>
 <p>Some compressed numeric vectors require IEEE 754 double-precision
 division with rounding to nearest. Use <code>compress = FALSE</code> to
 exchange files with a build that evaluates expressions in extended

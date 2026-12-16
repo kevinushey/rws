@@ -13,7 +13,7 @@ rws_save()."></head><body>
 
     <a class="navbar-brand me-2" href="../index.html">rws</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.1.0</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.2.0</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -106,20 +106,20 @@ run its method. Only read files and raw vectors you trust.</p>
     <h2 id="format-compatibility">Format compatibility<a class="anchor" aria-label="anchor" href="#format-compatibility"></a></h2>
 
 
-<p>This development build reads and writes only format 2, even with
-compression off. It rejects other format versions before restoring
-any workspace bindings.</p>
+<p>rws 0.2.0 reads and writes only format 2, even with compression off.
+It rejects other format versions before restoring any workspace
+bindings.</p>
 <p>A file or raw vector must contain exactly one stream. Readers reject
 trailing bytes, including a second stream. This check happens at the
 end, so <code><a href="rws_save.html">rws_load()</a></code> may already have assigned bindings. There is no
 checksum for the whole stream. A change to a value can go undetected.</p>
-<p>Starting with the first release designated stable, later releases
-will read files and raw vectors written by earlier stable releases
-in any compression mode. The guarantee covers the documented behavior
-of restored objects on supported platforms. It excludes development
-builds. Objects that rely on R's own serialization, packages or
-registered wrappers still require compatible versions of those
-dependencies.</p>
+<p>Format 2 is stable as of rws 0.2.0. Files and raw vectors written by
+rws 0.2.0 or a later stable release in any compression mode will be
+readable by all subsequent releases. This covers restored values and
+documented sharing and binding behavior on supported platforms.
+It excludes development builds. Objects that rely on R's own
+serialization, packages or registered wrappers still require
+compatible versions of those dependencies.</p>
 <p>An older reader can reject a newer format or an unknown required
 feature. Writers may change compression choices and produce different
 bytes for the same object.</p>

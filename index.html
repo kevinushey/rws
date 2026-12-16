@@ -21,7 +21,7 @@
 
     <a class="navbar-brand me-2" href="index.html">rws</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.1.0</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.2.0</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -63,10 +63,11 @@
 <div class="section level2">
 <h2 id="install-the-r-package">Install the R package<a class="anchor" aria-label="anchor" href="#install-the-r-package"></a>
 </h2>
-<p>To install rws from GitHub, you’ll need a C compiler and the <code>remotes</code> package.</p>
+<p>To install the development version of rws from GitHub, you’ll need a C compiler and the <code>remotes</code> package.</p>
 <div class="sourceCode" id="cb1"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/utils/install.packages.html" class="external-link">install.packages</a></span><span class="op">(</span><span class="st">"remotes"</span><span class="op">)</span>  <span class="co"># if needed</span></span>
 <span><span class="fu">remotes</span><span class="fu">::</span><span class="fu">install_github</span><span class="op">(</span><span class="st">"kevinushey/rws"</span><span class="op">)</span></span></code></pre></div>
+<p>To install rws 0.2.0, set the <code>ref</code> argument of <code>install_github()</code> to the full SHA of the merge commit for <a href="https://github.com/kevinushey/rws/pull/311" class="external-link">PR #311</a>.</p>
 <p>If you already have a local checkout, run <code>R CMD INSTALL .</code> from the repository root. All builds compile the bundled copy of Zstandard. See <a href="https://kevinushey.github.io/rws/articles/development.html">Building and testing rws</a> for instructions.</p>
 </div>
 <div class="section level2">
@@ -110,8 +111,10 @@
 <div class="section level2">
 <h2 id="format-compatibility">Format compatibility<a class="anchor" aria-label="anchor" href="#format-compatibility"></a>
 </h2>
-<p>The API and file format are still in development. This build reads and writes <strong>format 2 only</strong>, in all compression modes. It cannot read files or raw vectors saved in format 1 by earlier development builds.</p>
-<p>Starting with the first release designated stable, each later release will read files and raw vectors written by earlier stable releases. This applies to all compression modes on supported platforms, subject to the R and package dependencies of the saved objects. Development builds are outside this guarantee.</p>
+<p><strong>Format 2 is stable as of rws 0.2.0.</strong> The API may still change.</p>
+<p>If you save a file or raw vector with rws 0.2.0 or a later stable release, every subsequent release will be able to read it. In all compression modes, readers will preserve the saved values and the documented behavior of shared objects and environment bindings.</p>
+<p>The guarantee applies on supported platforms with compatible versions of R, packages and any registered wrappers your objects use. It excludes development builds.</p>
+<p>rws 0.2.0 reads and writes only format 2. It cannot read files or raw vectors saved in format 1.</p>
 <p>An older reader can reject a newer file that needs a feature it lacks. Writers can change compression choices and produce different bytes for the same object. See <a href="https://kevinushey.github.io/rws/articles/compression.html">Choosing a compression mode</a> for details.</p>
 <p>If someone needs to read your data with base R, use <code><a href="https://rdrr.io/r/base/save.html" class="external-link">save()</a></code> for an <code>.RData</code> file or <code><a href="https://rdrr.io/r/base/readRDS.html" class="external-link">saveRDS()</a></code> for an <code>.rds</code> file.</p>
 </div>

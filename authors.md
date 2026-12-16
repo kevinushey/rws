@@ -20,12 +20,12 @@ Source:
 [`DESCRIPTION`](https://github.com/kevinushey/rws/blob/main/DESCRIPTION)
 
 Ushey K (2026). *rws: R Workspace Serialization*. R package version
-0.1.0, <https://kevinushey.github.io/rws/>.
+0.2.0, <https://kevinushey.github.io/rws/>.
 
     @Manual{,
       title = {rws: R Workspace Serialization},
       author = {Kevin Ushey},
       year = {2026},
-      note = {R package version 0.1.0},
+      note = {R package version 0.2.0},
       url = {https://kevinushey.github.io/rws/},
     }
