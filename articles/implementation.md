@@ -494,12 +494,13 @@ Zstandard. If none saves space, the block stays unfiltered and
 uncompressed. Block headers can therefore make incompressible input
 slightly larger.
 
-For doubles that don’t pack, the writer looks for repeated values in the
-first 4 KiB. If many values repeat or a few account for most of the
-sample, it also tries Zstandard without shuffling. This lets the
-compressor match all eight bytes of a value at once. A column with
-mostly missing values and a few measurements can benefit even when the
-measurements themselves are all different.
+In `"fast"` and `"balanced"` modes, the writer looks for repeated values
+in the first 4 KiB of doubles that don’t pack. If many values repeat or
+a few account for at least half of the sample, it also tries Zstandard
+without shuffling. This lets the compressor match all eight bytes of a
+value at once. A column with mostly missing values and a few
+measurements can benefit even when the measurements themselves are all
+different.
 
 Trying every method on every block of a long column would repeat a lot
 of work. When packing wins, the writer can try just the packed forms on
@@ -528,12 +529,26 @@ current best size for the whole block, including its header. Fast mode
 skips these extra searches.
 
 With `"compact"`, the writer tries both methods on all eligible blocks,
-including differences between exact decimals. It compares the ordinary
-encodings afresh on each numeric block and tries local palettes, sparse
-patches and predictions based on earlier columns. For example, if one
-column is twice another, a linear predictor can reduce the second column
-to a run of zeros. The writer also checks for slopes shared by nearby
-rows, even when the offset changes between groups.
+including differences between exact decimals. It considers each numeric
+block independently of the preceding block’s choice of encoding.
+
+For double blocks of at least 64 KiB, compact mode samples the first and
+last 4 KiB and short runs spread over the interior. It looks for repeats
+of the low four bytes of a double. Model residuals, for example, can
+share these bytes even when the values differ. Matches can trigger a
+trial without shuffling, even for values that pack.
+
+The writer also checks whether to compress all eight shuffled planes
+together. It tries a single frame if the separate frames total less than
+8 KiB, save at most one plane’s worth of bytes, or have matching runs at
+sampled positions. These checks can miss savings between samples.
+Integers and shorter double blocks still get both trials.
+
+Compact mode also tries local palettes, sparse patches and predictions
+based on earlier columns. For example, if one column is twice another, a
+linear predictor can reduce the second column to a run of zeros. The
+writer also checks for slopes shared by nearby rows, even when the
+offset changes between groups.
 
 Both balanced and compact modes look for doubles produced by multiplying
 integers by a common factor such as `0.01` or dividing by a small
