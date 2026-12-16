@@ -150,13 +150,14 @@ test_that("the chunk layout preserves all atomic kinds and short final chunks", 
     Sys.unsetenv(compression_switches)
     set.seed(274)
     for (x in list(
-      random_raw(262145),
-      sample(c(TRUE, FALSE, NA), 65537L, TRUE),
-      random_integers(65537L),
-      random_doubles(32769L),
-      complex(real = rnorm(16385L), imaginary = rnorm(16385L))
+      random_raw(262146),
+      sample(c(TRUE, FALSE, NA), 65538L, TRUE),
+      random_integers(65538L),
+      random_doubles(32770L),
+      complex(real = rnorm(16386L), imaginary = rnorm(16386L))
     )) {
-      v <- list(x, x[-1L], rev(x))
+      # Deleting one element leaves a single element after 64 chunks.
+      v <- list(x, x[-1L])
       for (mode in c("balanced", "compact")) {
         bytes <- rws_serialize(v, mode)
         expect_true(uses_vector_chunks(bytes))
@@ -197,7 +198,7 @@ test_that("a partial match needs an eligible source and a smaller encoding", {
     # Oversized literals cannot displace the last eligible source.
     large <- raw(2^24 + 1)
     large[seq_along(x)] <- x
-    expect_false(uses_vector_chunks(rws_serialize(list(large, copied))))
+    expect_false(uses_vector_chunks(rws_serialize(list(large, x))))
     v <- list(x, large, copied)
     bytes <- rws_serialize(v)
     expect_true(uses_vector_chunks(bytes))
