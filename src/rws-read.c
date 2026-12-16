@@ -145,6 +145,15 @@ static void register_object(rws_reader* r, SEXP x)
   SET_VECTOR_ELT(table->page, table->count++ % RWS_PAGE_SIZE, x);
 }
 
+/* A shared vector needs its id before its elements or attributes are
+   read so an environment among them can refer back to it. Without a
+   reference object in between, that would put the vector inside itself.
+   Each entry lives in the stack frame reading the vector. */
+typedef struct rws_open_vector {
+  SEXP value;
+  const struct rws_open_vector* previous;
+} rws_open_vector;
+
 static SEXP read_ref(rws_reader* r)
 {
   uint64_t id = rws_get_varint(r);
@@ -153,6 +162,9 @@ static SEXP read_ref(rws_reader* r)
 
   SEXP page = object_page(r, (R_xlen_t) (id / RWS_PAGE_SIZE));
   SEXP x = VECTOR_ELT(page, (R_xlen_t) (id % RWS_PAGE_SIZE));
+  for (const rws_open_vector* p = r->open_vectors; p != NULL; p = p->previous)
+    if (p->value == x)
+      rws_corrupt("recursive vector");
   rws_mark_shared(x);
 
   return x;
@@ -377,6 +389,9 @@ static SEXP read_string(rws_reader* r)
    of the object they describe may be unknown until a shared tail arrives. */
 static void read_attributes(rws_reader* r, SEXP x)
 {
+  rws_open_vector owner = { x, r->open_vectors };
+  const rws_open_vector* path = rws_vector_type(TYPEOF(x)) ? &owner : owner.previous;
+
   SEXP head = R_NilValue;
   SEXP tail = R_NilValue;
   for (;;) {
@@ -416,7 +431,9 @@ static void read_attributes(rws_reader* r, SEXP x)
     }
     tail = cell;
     SET_TAG(cell, name);
+    r->open_vectors = path;
     SEXP value = read_item(r);
+    r->open_vectors = owner.previous;
     SETCAR(cell, value);
 
     if (name == R_ClassSymbol)
@@ -851,8 +868,12 @@ static SEXP read_list(rws_reader* r, uint8_t tag, SEXPTYPE type)
   keep(r, x);
   begin(r, x, tag);
 
+  rws_open_vector list = { x, r->open_vectors };
+  if (tag & RWS_FLAG_SHARED)
+    r->open_vectors = &list;
   for (R_xlen_t i = 0; i < n; i++)
     SET_VECTOR_ELT(x, i, read_item(r));
+  r->open_vectors = list.previous;
 
   finish(r, x, tag);
   release(r, 1);
@@ -1484,6 +1505,8 @@ static RWS_NOINLINE SEXP read_env(rws_reader* r, uint8_t tag)
     return x;
   }
 
+  const rws_open_vector* outer = r->open_vectors;
+  r->open_vectors = NULL;
   uint8_t flags = rws_get_u8(r);
   if (flags & RWS_ENV_CELLS) {
     if (!r->frame_cells || (flags & ~(RWS_ENV_LOCKED | RWS_ENV_CELLS)))
@@ -1498,6 +1521,7 @@ static RWS_NOINLINE SEXP read_env(rws_reader* r, uint8_t tag)
     R_LockEnvironment(x, FALSE);
 
   finish(r, x, tag);
+  r->open_vectors = outer;
   release(r, 2);
   return x;
 }
@@ -1544,6 +1568,8 @@ static RWS_NOINLINE SEXP read_extptr(rws_reader* r, uint8_t tag)
 {
   /* an address means nothing outside the process that saved it */
   SEXP x = R_MakeExternalPtr(NULL, R_NilValue, R_NilValue);
+  const rws_open_vector* outer = r->open_vectors;
+  r->open_vectors = NULL;
   keep(r, x);
   begin(r, x, tag | RWS_FLAG_SHARED);
 
@@ -1551,6 +1577,7 @@ static RWS_NOINLINE SEXP read_extptr(rws_reader* r, uint8_t tag)
   R_SetExternalPtrProtected(x, read_item(r));
 
   finish(r, x, tag);
+  r->open_vectors = outer;
   release(r, 1);
   return x;
 }
@@ -1558,10 +1585,13 @@ static RWS_NOINLINE SEXP read_extptr(rws_reader* r, uint8_t tag)
 static RWS_NOINLINE SEXP read_weakref(rws_reader* r, uint8_t tag)
 {
   SEXP x = R_MakeWeakRef(R_NilValue, R_NilValue, R_NilValue, FALSE);
+  const rws_open_vector* outer = r->open_vectors;
+  r->open_vectors = NULL;
   keep(r, x);
   begin(r, x, tag | RWS_FLAG_SHARED);
 
   finish(r, x, tag);
+  r->open_vectors = outer;
   release(r, 1);
   return x;
 }
