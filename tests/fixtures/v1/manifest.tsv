@@ -8,6 +8,7 @@ wrapper.rws	afe854b	none	d1861454ceb668f379ec2da95b0743a7	Shared custom represen
 payloads.rws	afe854b	balanced	405426d340970b7bd1cdb9398a06b41c	Payload history wraparound, matrix row dictionary
 records.rws	afe854b	balanced	3ce2433640014f129741bb17e2fb4b26	Record blocks
 columns.rws	afe854b	compact	4ec76cb0e0a70d9a39494d51b3b72517	Prediction, linear and derived columns
+row-maps.rws	300ced2	compact	9475d190734c0117f3c360d28a8cf178	Row bitmap and permutation, shared column references
 decimals.rws	afe854b	compact	9ce71487601576618c3d387e1941a5cf	Grid packing and per-element scales
 ordered.rws	afe854b	compact	bfb915a90a47f07b8f499428e110d169	First and second differences of ordered doubles
 text.rws	afe854b	compact	e832f4b7a047f0e6781fa4bf2a370f7c	Ordinary and chunked dictionaries, text prefixes

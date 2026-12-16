@@ -23,7 +23,8 @@ test_that("the version 1 baseline matches its manifest", {
 
   # All 19 extension bits and seven header flags in the initial snapshot.
   # Bytes 10-13 contain the little-endian version word, byte 14 the flags.
-  headers <- lapply(files, function(file) readBin(file, "raw", 14L)[10:14])
+  initial <- files[manifest$writer == "afe854b"]
+  headers <- lapply(initial, function(file) readBin(file, "raw", 14L)[10:14])
   expect_identical(Reduce(`|`, headers), as.raw(c(1, 0xff, 0xef, 0x0f, 0x7f)))
 })
 
@@ -138,6 +139,18 @@ check_v1 <- function(name, expected) {
 check_v1("filters", v1_filters())
 check_v1("records", v1_records())
 check_v1("columns", v1_columns())
+
+test_that("version 1 restores row selections and independent columns", {
+  expect_true(has_row_map(readBin(v1_path("row-maps"), "raw", 14L)))
+  for (out in v1_objects("row-maps")) {
+    expect_identical(out, v1_row_maps())
+    expect_true(same_object(out[[2]]$id, out[[4]]))
+    expect_true(same_object(out[[3]]$value, out[[5]]))
+    expect_false(same_object(out[[1]]$id, out[[2]]$id))
+    expect_false(same_object(out[[2]]$value, out[[3]]$value))
+  }
+})
+
 check_v1("ordered", v1_ordered())
 check_v1("text", v1_text())
 check_v1("strings", v1_strings())
