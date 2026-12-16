@@ -993,6 +993,26 @@ test_that("old and extended streams interpret the same slot in the correct histo
   expect_error(rws_unserialize(c(header, body, ref(0))), "payload window requires")
 })
 
+test_that("only a reference after the seventeenth literal changes the payload format", {
+  compression_test({
+    Sys.unsetenv("RWS_DEDUP_PAYLOADS")
+    values <- lapply(1:17, function(i) rep(as.raw(i), 16384))
+    before <- c(values[1:16], list(values[[1]][]))
+    after <- c(before, values[17])
+    both <- c(after, list(values[[1]][]))
+    for (mode in c("balanced", "compact")) {
+      for (v in list(before, after, both)) {
+        bytes <- rws_serialize(v, mode)
+        expect_identical(bytes[14] & as.raw(32), as.raw(32))
+        expect_identical(bytes[13] & as.raw(16), as.raw(if (length(v) == 19) 16 else 0))
+        expect_identical(rws_unserialize(bytes), v)
+        expect_serialized_as_written(v, mode)
+      }
+      expect_identical(sum(written_blocks(bytes)$size) %/% 16384, 17)
+    }
+  })
+})
+
 test_that("the payload byte budget counts skipped literals and evicts oldest first", {
   compression_test({
     Sys.unsetenv("RWS_DEDUP_PAYLOADS")
@@ -1013,6 +1033,14 @@ test_that("the payload byte budget counts skipped literals and evicts oldest fir
         bytes[14] <- bytes[14] & as.raw(127)
         expect_error(rws_unserialize(bytes), "invalid payload reference")
       }
+
+      # Adding 3 MiB to a full window has to evict both a and b before
+      # testing the next copy of b. The compact window still fits both.
+      multiple <- list(a, b, table, raw(3 * 2^20), base::sum, b[])
+      bytes <- rws_serialize(multiple, mode)
+      mib <- sum(written_blocks(bytes)$size) %/% 2^20
+      expect_identical(mib, if (mode == "balanced") 21 else 19)
+      expect_identical(rws_unserialize(bytes), multiple)
     }
   })
 })
