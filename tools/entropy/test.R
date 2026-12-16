@@ -98,6 +98,9 @@ reject <- function(index, value, message) {
   error <- tryCatch(rws_unserialize(altered), error = conditionMessage)
   stopifnot(is.character(error), grepl(message, error, fixed = TRUE))
 }
+# One byte each for packing and base precedes the two-byte payload size.
+stopifnot(data[at - 4L] == as.raw(1L))
+reject(at - 4L, 0, "invalid entropy parameters")
 reject(at, 3, "invalid entropy parameters")
 reject(at + 3:6, 0, "incomplete entropy table")
 reject(at + 7:10, 0, "invalid entropy state")

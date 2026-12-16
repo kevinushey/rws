@@ -1,9 +1,12 @@
 /* Local benchmark only. The other filters keep their original headers.
    Try all splits leaving at most eight coded high bits and select one
    by its histogram, including the low bits, table and initial states. */
+#include <limits.h>
 #include <math.h>
 #include "rws-internal.h"
 
+/* Only residuals lack a second width in the enclosing block header. */
+#define RESIDUAL_WIDTH UINT_MAX
 #define SCALE 12
 #define SLOTS (1u << SCALE)
 #define MIN_STATE (1u << 23)
@@ -267,7 +270,7 @@ void rws_entropy_read(const uint8_t* data, size_t bytes, size_t count, unsigned 
     rws_corrupt("short entropy header");
   unsigned lanes = data[0], bits = data[1], low = data[2];
   if ((lanes != 1 && lanes != 2 && lanes != 4) || bits > 24 || low >= bits ||
-      bits - low > 8 || (width && width != bits))
+      bits - low > 8 || (width != RESIDUAL_WIDTH && width != bits))
     rws_corrupt("invalid entropy parameters");
   unsigned symbols = 1u << (bits - low);
   size_t start = 3 + 2 * symbols + 4 * lanes;
@@ -322,7 +325,7 @@ void rws_entropy_residual(rws_reader* r, size_t bytes, size_t count, size_t extr
   if (bytes <= 20 + extra || !count)
     rws_corrupt("short residual header");
   memcpy(r->codes, r->work + 16, 4);
-  rws_entropy_read(r->work + 20, bytes - 20 - extra, count - 1, 0, r->codes + 1);
+  rws_entropy_read(r->work + 20, bytes - 20 - extra, count - 1, RESIDUAL_WIDTH, r->codes + 1);
   if (extra)
     memcpy((uint8_t*) r->codes + count * 4, r->work + bytes - extra, extra);
   for (size_t i = 1; i < count; i++)
