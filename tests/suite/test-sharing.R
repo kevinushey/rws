@@ -923,6 +923,16 @@ test_that("a matching sample still needs the same type, size and every byte", {
     outside <- list(raw(16383), raw(16383), raw(2^24 + 1), raw(2^24 + 1))
     expect_false(reused(rws_serialize(kinds)))
     expect_false(reused(rws_serialize(outside)))
+
+    # The compact budget also applies to a single literal over 16 MiB.
+    large <- outside[3:4]
+    bytes <- rws_serialize(large, "compact")
+    expect_true(reused(bytes))
+    expect_identical(bytes[14] & as.raw(128), as.raw(128))
+    out <- rws_unserialize(bytes)
+    expect_identical(out, large)
+    expect_false(same_object(out[[1]], out[[2]]))
+
     for (n in c(16384, 16385, 2^20, 2^20 + 1)) {
       a <- random_raw(n)
       pair <- list(a, a[])
