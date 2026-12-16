@@ -106,9 +106,8 @@ static double number(const uint8_t* data, unsigned width, size_t i)
    without changing the caller's floating-point environment. */
 static bool exact_arithmetic(void)
 {
-  volatile double one = 1, tiny = DBL_MIN;
-  return RWS_EXACT_DIVISION && one + DBL_EPSILON / 2 == 1 &&
-         one + 3 * DBL_EPSILON / 4 > 1 && tiny * 0.5 > 0;
+  volatile double tiny = DBL_MIN;
+  return rws_exact_division() && tiny * 0.5 > 0;
 }
 
 static double affine(double x, const segment* s)

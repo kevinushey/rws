@@ -196,7 +196,7 @@ static int32_t decimal(const uint8_t* bytes, double scale)
 static int choose_scale(const uint8_t* data, size_t count)
 {
   double scale = 1;
-  for (int exponent = 0; exponent <= (RWS_EXACT_DIVISION ? RWS_MAX_EXPONENT : 0); exponent++) {
+  for (int exponent = 0; exponent <= (rws_exact_division() ? RWS_MAX_EXPONENT : 0); exponent++) {
     unsigned missed = 0;
     for (size_t i = 0; i < 64; i++)
       if (decimal(data + 8 * (i * count / 64), scale) == INT32_MIN)
@@ -620,7 +620,7 @@ static void validate(const rws_columns* cols, const transform* p, size_t count, 
       p->exceptions > count / 8 || ((width == 4 || raw) && (p->exponent || p->exceptions)) ||
       (p->method == LINEAR) != (p->slope != 0))
     rws_corrupt("invalid column transform");
-  if (p->exponent && !RWS_EXACT_DIVISION)
+  if (p->exponent && !rws_exact_division())
     Rf_error("rws: input holds numbers in a form that cannot be read exactly on this platform");
 
   if (p->method == RADIX || p->method == RADIX_DELTA) {

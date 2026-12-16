@@ -953,7 +953,7 @@ static bool plan_each(
   double_plan* plan,
   int64_t* wholes
 ) {
-  unsigned max_exponent = RWS_EXACT_DIVISION ? RWS_MAX_EXPONENT : 0;
+  unsigned max_exponent = rws_exact_division() ? RWS_MAX_EXPONENT : 0;
 
   /* The plan is worked on in variables of its own, which a compiler can
      keep in registers: it cannot tell that the whole numbers are not
@@ -1385,7 +1385,7 @@ static bool plan_run(
 static bool plans_runs(const double_plan* plan)
 {
   const int64_t limit = (int64_t) RWS_PAIR_LIMIT;
-  return RWS_EXACT_DIVISION && plan->min > -limit && plan->max < limit;
+  return rws_exact_division() && plan->min > -limit && plan->max < limit;
 }
 
 /* Leaves in 'wholes' the whole number of each regular element. */
@@ -1513,8 +1513,8 @@ static void double_codes(
   }
 }
 
-/* A base and a code are both exact as doubles. Their sum rounds once,
-   as it would if added up first and then converted. Select the bits
+/* Add as integers so cancellation gives positive zero even when rounding
+   downward. The base is at most 2^53 in magnitude. Select the bits
    after the arithmetic to preserve signed zeros and NaN payloads. */
 static inline void decode_doubles(
   const uint32_t* restrict codes,
@@ -1525,7 +1525,7 @@ static inline void decode_doubles(
   bool divides
 ) {
   double divisor = packing->exponent <= RWS_MAX_EXPONENT ? powers_of_ten[packing->exponent] : 1;
-  double base = (double) packing->base;
+  int64_t base = packing->base;
   uint32_t mask = code_mask(packing->bits);
 
   uint64_t first = specials >= 1 ? packing->special[0] : 0;
@@ -1533,7 +1533,7 @@ static inline void decode_doubles(
   uint64_t third = specials >= 3 ? packing->special[2] : 0;
 
   for (size_t i = 0; i < count; i++) {
-    double x = base + (double) codes[i];
+    double x = (double) (base + codes[i]);
     if (divides)
       x = packing->exponent <= RWS_MAX_EXPONENT ? x / divisor : grid_value(x, packing->exponent);
 
@@ -1795,7 +1795,7 @@ size_t rws_encode_delta(rws_writer* w, const uint8_t* data, size_t n, unsigned w
       }
       if (i == count)
         break;
-      if (!RWS_EXACT_DIVISION || ++exponent > RWS_MAX_EXPONENT)
+      if (!rws_exact_division() || ++exponent > RWS_MAX_EXPONENT)
         return 0;
     }
   }
@@ -1861,9 +1861,11 @@ void rws_decode_delta(rws_reader* r, size_t bytes, size_t n, unsigned width, uin
     rws_corrupt("invalid delta header");
   unsigned bits = r->work[16], exponent = r->work[17], missing = r->work[18];
   if (bits > 32 || bytes != DELTA_HEADER + rws_packed_size(count - 1, bits) ||
-      exponent > RWS_MAX_EXPONENT || (exponent && (width == 4 || !RWS_EXACT_DIVISION)) ||
+      exponent > RWS_MAX_EXPONENT || (exponent && width == 4) ||
       missing > 1 || (missing && (width == 8 || bits == 0)))
     rws_corrupt("invalid delta packing");
+  if (exponent && !rws_exact_division())
+    Rf_error("rws: input holds numbers in a form that cannot be read exactly on this platform");
 
   int64_t value, low;
   memcpy(&value, r->work, 8);
@@ -1998,10 +2000,12 @@ void rws_decode_patches(rws_reader* r, size_t bytes, size_t n, unsigned width, u
   int64_t limit = width == 4 ? INT32_MAX : (int64_t) RWS_WHOLE_LIMIT;
   if (base < -limit || base > limit || bits > 32 || exponent > RWS_MAX_GRID ||
       (exponent > RWS_MAX_EXPONENT && !(r->block_versions & RWS_VERSION_GRID)) ||
-      (exponent && (width == 4 || !RWS_EXACT_DIVISION)) ||
+      (exponent && width == 4) ||
       !exceptions || exceptions > PATCH_LIMIT || exceptions > count ||
       bytes != offset + rws_packed_size(count, bits))
     rws_corrupt("invalid patch parameters");
+  if (exponent && !rws_exact_division())
+    Rf_error("rws: input holds numbers in a form that cannot be read exactly on this platform");
 
   unpack_bits(r->work + offset, count, bits, r->codes);
   for (size_t i = 0; i < count; i++) {
@@ -2091,6 +2095,8 @@ static bool short_decimal(const uint8_t* from, int32_t* digits, uint8_t* scale)
 size_t rws_encode_scales(rws_writer* w, const uint8_t* data, size_t n, uint8_t* dest)
 {
   size_t count = n / 8;
+  if (!rws_exact_division())
+    return 0;
   unsigned misses = 0;
   for (size_t i = 0; i < 32; i++) {
     int32_t digits;
@@ -2145,7 +2151,7 @@ size_t rws_encode_scales(rws_writer* w, const uint8_t* data, size_t n, uint8_t* 
 
 void rws_decode_scales(rws_reader* r, size_t bytes, size_t n, uint8_t* dest)
 {
-  if (!RWS_EXACT_DIVISION)
+  if (!rws_exact_division())
     Rf_error("rws: input holds numbers in a form that cannot be read exactly on this platform");
   if (bytes < SCALES_HEADER)
     rws_corrupt("invalid scale header");

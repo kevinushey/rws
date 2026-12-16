@@ -1700,7 +1700,8 @@ static void write_block(
   bool have_alternative = w->compression != RWS_FAST && width == 8 &&
                           rws_plan_outliers(data, n, plan, &alternative, w->wholes);
   bool grid_patches = false;
-  if (w->try_grid && width == 8 && n >= RWS_FILTER_MIN_SIZE && !plan && !have_alternative)
+  if (w->try_grid && width == 8 && n >= RWS_FILTER_MIN_SIZE && !plan && !have_alternative &&
+      rws_exact_division())
     have_alternative = rws_plan_grid(w, data, n, &alternative, &grid_patches) && !grid_patches;
   if (have_alternative) {
     size_t bound = rws_zstd_bound(RWS_BLOCK_SIZE);
@@ -2435,7 +2436,7 @@ static void read_packing(rws_reader* r, block* b)
     if (packing->exponent > RWS_MAX_GRID ||
         (packing->exponent > RWS_MAX_EXPONENT && !(r->block_versions & RWS_VERSION_GRID)))
       rws_corrupt("invalid packing");
-    if (packing->exponent != 0 && !RWS_EXACT_DIVISION)
+    if (packing->exponent != 0 && !rws_exact_division())
       Rf_error("rws: input holds numbers in a form that cannot be read exactly on this platform");
   } else if (packing->n_special > 1) {
     rws_corrupt("invalid packing");
