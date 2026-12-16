@@ -42,7 +42,13 @@ class Snapshots(unittest.TestCase):
                     export(db, i, target)
                     self.assertEqual(target.read_bytes(), data + bytes([i]))
                     target.unlink()
+                tail = db.execute("""SELECT piece FROM parts WHERE version = 1
+                                     ORDER BY pos DESC LIMIT 1""").fetchone()[0]
                 prune(db, [3, 8])
+                missing = db.execute("SELECT id FROM pieces WHERE id = ?", (tail,))
+                self.assertIsNone(missing.fetchone())
+                unused = db.execute("SELECT id FROM pieces EXCEPT SELECT piece FROM parts")
+                self.assertEqual(unused.fetchall(), [])
                 for i in (3, 8):
                     export(db, i, target)
                     self.assertEqual(target.read_bytes(), data + bytes([i]))
@@ -60,6 +66,36 @@ class Snapshots(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "checksum"):
                     export(db, 11, target)
                 self.assertFalse(target.exists())
+                db.close()
+
+    def test_reuse(self):
+        first, middle, last = [c * 5000 + b"\x00\x01" for c in (b"a", b"b", b"c")]
+        base = first + middle + last
+        shifted = first + b"insert" + middle + last
+        for scheme in ("delta", "chunks"):
+            with self.subTest(scheme=scheme), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                db = create(root / "history", scheme)
+                parts = {}
+                for value in (base, shifted, shifted, base, base, base, base):
+                    (root / "input").write_bytes(value)
+                    i = save(db, root / "input")
+                    rows = db.execute("SELECT piece FROM parts WHERE version = ? ORDER BY pos", (i,))
+                    parts[i] = [row[0] for row in rows]
+                    export(db, i, root / str(i))
+                    self.assertEqual((root / str(i)).read_bytes(), value)
+
+                self.assertEqual(len(parts[1]), 3)
+                self.assertEqual(parts[2][2], parts[1][2])
+                self.assertNotEqual(parts[2][1], parts[1][1])
+                self.assertEqual(parts[1], parts[5])
+                self.assertEqual(parts[6], parts[7])
+                if scheme == "delta":
+                    self.assertNotEqual(parts[2][1], parts[3][1])
+                    self.assertTrue(set(parts[5]).isdisjoint(parts[6]))
+                else:
+                    self.assertEqual(parts[2], parts[3])
+                    self.assertEqual(parts[5], parts[6])
                 db.close()
 
     def test_collision(self):
