@@ -4,12 +4,13 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <stdlib.h>
+#include <sys/stat.h>
 
 #ifdef _WIN32
 # include <io.h>
 # include <process.h>
-# include <sys/stat.h>
 # include <windows.h>
 #else
 # include <sys/types.h>
@@ -126,13 +127,69 @@ static size_t directory_length(const char* path)
   return length;
 }
 
+#ifndef _WIN32
+/*
+ * renameat() replaces a final symlink itself. Follow it first so the
+ * temporary file is created alongside the target, even if the target
+ * does not exist yet. Keep relative paths relative to w->directory.
+ * Return the permissions to preserve, or -1 for a new file.
+ */
+static int resolve_destination(rws_writer* w)
+{
+  struct stat st;
+  for (int links = 0;; links++) {
+    if (fstatat(w->directory, w->path, &st, AT_SYMLINK_NOFOLLOW) != 0) {
+      if (errno == ENOENT)
+        return -1;
+      Rf_error("rws: cannot open '%s' for writing: %s", w->path, strerror(errno));
+    }
+    if (!S_ISLNK(st.st_mode))
+      break;
+
+    if (links == 40)
+      Rf_error("rws: cannot open '%s' for writing: %s", w->path, strerror(ELOOP));
+    char target[PATH_MAX];
+    ssize_t n = readlinkat(w->directory, w->path, target, sizeof(target));
+    if (n <= 0 || (size_t) n == sizeof(target)) {
+      int error = n < 0 ? errno : (n == 0 ? ENOENT : ENAMETOOLONG);
+      Rf_error("rws: cannot open '%s' for writing: %s", w->path, strerror(error));
+    }
+
+    size_t prefix = target[0] == '/' ? 0 : directory_length(w->path);
+    char* path = malloc(prefix + (size_t) n + 1);
+    if (path == NULL)
+      Rf_error("rws: cannot allocate memory");
+    memcpy(path, w->path, prefix);
+    memcpy(path + prefix, target, (size_t) n);
+    path[prefix + (size_t) n] = '\0';
+    free(w->path);
+    w->path = path;
+  }
+
+  if (S_ISDIR(st.st_mode))
+    return -1; /* let the rename fail as before */
+  if (!S_ISREG(st.st_mode))
+    Rf_error("rws: cannot open '%s' for writing: not a regular file", w->path);
+  if (!(st.st_mode & 0222) || faccessat(w->directory, w->path, W_OK, 0) != 0)
+    Rf_error("rws: cannot open '%s' for writing: %s", w->path, strerror(EACCES));
+  return st.st_mode & 0777;
+}
+#endif
+
 /*
  * Create a file that does not exist yet, named by the first 'prefix'
  * bytes of 'w->path', then 'stem', this process and a count. Its name is
  * left in 'temp', which has 'size' bytes. Returns a descriptor for
  * writing, or -1 with errno set.
  */
-static int create_temporary_file(const rws_writer* w, char* temp, size_t size, size_t prefix, const char* stem)
+static int create_temporary_file(
+  const rws_writer* w,
+  char* temp,
+  size_t size,
+  size_t prefix,
+  const char* stem,
+  int mode
+)
 {
   memcpy(temp, w->path, prefix);
 
@@ -145,9 +202,9 @@ static int create_temporary_file(const rws_writer* w, char* temp, size_t size, s
     }
 
 #ifdef _WIN32
-    int fd = _open(temp, _O_WRONLY | _O_CREAT | _O_EXCL | _O_BINARY, _S_IREAD | _S_IWRITE);
+    int fd = _open(temp, _O_WRONLY | _O_CREAT | _O_EXCL | _O_BINARY, mode);
 #else
-    int fd = openat(w->directory, temp, O_WRONLY | O_CREAT | O_EXCL, 0666);
+    int fd = openat(w->directory, temp, O_WRONLY | O_CREAT | O_EXCL, mode < 0 ? 0666 : mode);
 #endif
     if (fd >= 0 || errno != EEXIST)
       return fd;
@@ -159,8 +216,14 @@ static int create_temporary_file(const rws_writer* w, char* temp, size_t size, s
 /* The R package and a program embedding R may both be writing the
    same file from a callback. Only the writer that created a temporary
    file may write to it or remove it during cleanup. */
-static void open_temporary_file(rws_writer* w, size_t length)
+static void open_temporary_file(rws_writer* w)
 {
+#ifdef _WIN32
+  int mode = _S_IREAD | _S_IWRITE;
+#else
+  int mode = resolve_destination(w);
+#endif
+  size_t length = strlen(w->path);
   size_t size = length + RWS_TEMP_SUFFIX_MAX;
   char* temp = malloc(size);
   if (temp == NULL)
@@ -170,9 +233,9 @@ static void open_temporary_file(rws_writer* w, size_t length)
      name may be when the destination's own is not. Platforms report
      that with different errors, so after any failure try a short name
      in the same directory. */
-  int fd = create_temporary_file(w, temp, size, length, "");
+  int fd = create_temporary_file(w, temp, size, length, "", mode);
   if (fd < 0)
-    fd = create_temporary_file(w, temp, size, directory_length(w->path), "rws");
+    fd = create_temporary_file(w, temp, size, directory_length(w->path), "rws", mode);
 
   if (fd < 0) {
     int error = errno;
@@ -184,6 +247,13 @@ static void open_temporary_file(rws_writer* w, size_t length)
 #ifdef _WIN32
   w->file = _fdopen(fd, "wb");
 #else
+  /* The umask applies only to new files. Restore any bits it removed
+     from the existing permissions before writing the first byte. */
+  if (mode >= 0 && fchmod(fd, (mode_t) mode) != 0) {
+    int error = errno;
+    close(fd);
+    Rf_error("rws: cannot set permissions on '%s': %s", temp, strerror(error));
+  }
   w->file = fdopen(fd, "wb");
 #endif
   if (w->file == NULL) {
@@ -241,7 +311,7 @@ void rws_writer_open_file(rws_writer* w, const char* path, bool compress)
   if (w->buffer == NULL || (compress && w->file_buffer == NULL))
     Rf_error("rws: cannot allocate memory");
 
-  open_temporary_file(w, strlen(w->path));
+  open_temporary_file(w);
 
   /* Without compression the writer does its own buffering: what reaches
      the file is a full buffer, or a payload larger than one, and each is

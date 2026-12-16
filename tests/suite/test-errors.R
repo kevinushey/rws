@@ -31,6 +31,77 @@ test_that("a write never uses or removes another writer's temporary file", {
   }
 })
 
+test_that("saving over a file respects its permissions", {
+  skip_if(.Platform$OS.type == "windows")
+  dir <- tempfile()
+  dir.create(dir)
+  file <- file.path(dir, "private.rws")
+  mask <- Sys.umask("022")
+  on.exit({
+    Sys.umask(mask)
+    unlink(dir, recursive = TRUE)
+  })
+
+  rws_write("before", file)
+  Sys.chmod(file, "600")
+  rws_save(file, list2env(list(x = 1)))
+  expect_identical(format(file.info(file)$mode), "600")
+
+  # The umask applies to a new file, even when updating would keep
+  # permissions that it would otherwise remove.
+  Sys.chmod(file, "640")
+  Sys.umask("077")
+  rws_write("after", file)
+  expect_identical(format(file.info(file)$mode), "640")
+  fresh <- file.path(dir, "new.rws")
+  rws_write(1, fresh)
+  expect_identical(format(file.info(fresh)$mode), "600")
+
+  Sys.chmod(file, "444", use_umask = FALSE)
+  expect_error(rws_write("replaced", file), "cannot open")
+  expect_identical(rws_read(file), "after")
+  expect_identical(format(file.info(file)$mode), "444")
+  expect_setequal(list.files(dir), basename(c(file, fresh)))
+})
+
+test_that("a save through symbolic links replaces the target and keeps the links", {
+  skip_if(.Platform$OS.type == "windows")
+  dir <- tempfile()
+  links <- file.path(dir, "links")
+  dir.create(links, recursive = TRUE)
+  on.exit(unlink(dir, recursive = TRUE))
+  real <- file.path(dir, "real.rws")
+  link <- file.path(links, "relative.rws")
+  via <- file.path(dir, "absolute.rws")
+  rws_write("before", real)
+  Sys.chmod(real, "600")
+  skip_if_not(file.symlink("../real.rws", link))
+  skip_if_not(file.symlink(link, via))
+
+  rws_write("after", via)
+  expect_identical(Sys.readlink(via), link)
+  expect_identical(Sys.readlink(link), "../real.rws")
+  expect_identical(rws_read(real), "after")
+  expect_identical(format(file.info(real)$mode), "600")
+
+  # A link to a file that does not exist yet still names its target.
+  unlink(real)
+  rws_save(link, list2env(list(x = 2)))
+  expect_identical(Sys.readlink(link), "../real.rws")
+  target <- new.env()
+  rws_load(real, target)
+  expect_identical(target$x, 2)
+  expect_identical(list.files(links), "relative.rws")
+
+  # A cycle must fail without replacing either link.
+  unlink(real)
+  skip_if_not(file.symlink("absolute.rws", real))
+  expect_error(rws_write(3, via), "cannot open")
+  expect_identical(Sys.readlink(real), "absolute.rws")
+  expect_identical(Sys.readlink(via), link)
+  expect_identical(Sys.readlink(link), "../real.rws")
+})
+
 test_that("a failed replacement leaves the destination intact and removes the temporary file", {
   dir <- tempfile()
   dir.create(dir)
