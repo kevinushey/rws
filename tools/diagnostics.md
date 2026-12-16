@@ -39,6 +39,11 @@ lose, and a block can have multiple attempts. Decimal plans include
 alternatives that encode outliers separately. Only the final winner
 contributes to the block and byte totals.
 
+Balanced and compact modes also compare [string planes](string-planes.md)
+for blocks dominated by fixed-width character vectors. To exclude this
+trial from the baseline set `RWS_STRING_PLANES=0`. Winning frames count
+toward `shuffled_blocks` and `shuffled_bytes`.
+
 `dict_cost` counts eligible columns rejected by the cost comparison.
 For accepted dictionaries the estimates compare packed indices with
 subsequent global references at actual widths before compression.

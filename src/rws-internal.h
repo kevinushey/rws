@@ -179,6 +179,10 @@
 #define RWS_CODEC_ZSTD 1
 #define RWS_CODEC_RECORDS 6
 #define RWS_VERSION_RECORDS (1u << 21)
+/* A one-byte stride and one frame of bytes in stride order. */
+#define RWS_CODEC_STRING_PLANES 7
+#define RWS_VERSION_STRING_PLANES (1u << 24)
+#define RWS_MAX_STRING_STRIDE 64
 #define RWS_CODEC_PREFIX 3
 #define RWS_VERSION_PREFIX (1u << 17)
 #define RWS_CODEC_MASK 0x0f
@@ -783,6 +787,9 @@ typedef struct rws_writer {
   rws_search try_delta;
   bool try_patches;
   bool try_grid;
+  bool try_string_planes;
+  size_t string_stride; /* candidate literal width including the header */
+  size_t string_votes;
   bool try_chunks;
   rws_search try_aligned;
   bool try_predict;
