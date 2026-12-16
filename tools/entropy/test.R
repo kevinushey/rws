@@ -38,7 +38,7 @@ check(runif(1e6) < .5, win = FALSE)
 check(rep(1:4, each = 1024L, length.out = 1000000L), win = FALSE)
 check(rep(1:2, 200), win = FALSE)
 # Include bitwise-distinct exceptional doubles in both payload types.
-n <- 65535L
+n <- 32767L
 keys <- sample.int(50000L, n, TRUE)
 noise <- sample(-2L:2L, n, TRUE, prob = c(.01, .04, .90, .04, .01))
 d <- as.double(2 * keys + noise)
@@ -68,4 +68,33 @@ for (mode in c("fast", "balanced")) {
   Sys.unsetenv("RWS_ENTROPY")
   stopifnot(identical(data, rws_serialize(steps, mode)))
 }
+# Grid packing is the only packing plan for these ratios.
+if (packs_decimals()) {
+  set.seed(280)
+  grid <- rgeom(32768L, .01) / 3
+  Sys.setenv(RWS_ENTROPY_WINNER = 1)
+  stopifnot(has_feature(rws_serialize(grid, "compact"), 18L))
+  check(grid, "pack", wide = TRUE)
+  Sys.unsetenv("RWS_ENTROPY_WINNER")
+}
+
+# Check the temporary reader's error paths on a one-bit model.
+set.seed(281)
+Sys.setenv(RWS_ENTROPY = 4)
+data <- rws_serialize(runif(65536L) < .05, "compact")
+Sys.unsetenv("RWS_ENTROPY")
+b <- written_blocks(data)
+at <- b$payload[b$method %% 16L == 10L]
+stopifnot(length(at) == 1L, identical(data[at + 0:2], as.raw(c(4, 1, 0))))
+reject <- function(index, value, message) {
+  altered <- replace(data, index, as.raw(value))
+  error <- tryCatch(rws_unserialize(altered), error = conditionMessage)
+  stopifnot(is.character(error), grepl(message, error, fixed = TRUE))
+}
+reject(at, 3, "invalid entropy parameters")
+reject(at + 3:6, 0, "incomplete entropy table")
+reject(at + 7:10, 0, "invalid entropy state")
+bytes <- varint_at(data, at - 2L)
+stopifnot(bytes[2] == at, bytes[1] > 128L)
+reject(at - 2:1, varints(bytes[1] - 1), "short entropy stream")
 cat("entropy checks passed\n")

@@ -43,7 +43,38 @@
    if (text) {
      if (w->prefix.size) {
        /* A width-one block has no packed candidate in the first buffer. */
-@@ -1439,6 +1445,8 @@
+@@ -1348,10 +1354,11 @@
+
+   /* A little padding can give Zstandard whole bytes to match. Try only
+      if compressing already beats straight packing on this block. */
++  rws_packing aligned;
+   if (w->policy.try_aligned && width == 8 && plan && n >= RWS_FILTER_MIN_SIZE &&
+       plan->bits >= 5 && plan->bits < 16 && plan->bits != 8 &&
+       best.size < rws_packed_size(n / width, plan->bits)) {
+-    rws_packing aligned = *plan;
++    aligned = *plan;
+     aligned.bits = aligned.bits < 8 ? 8 : 16;
+     size_t bound = rws_zstd_bound(RWS_BLOCK_SIZE);
+     uint8_t* second = buffer + RWS_BLOCK_SIZE + RWS_BLOCK_HEADER_MAX;
+@@ -1363,6 +1370,8 @@
+     if (size && block_size(n, &candidate, &aligned) < length + best.size) {
+       best = candidate;
+       length = rws_encode_block_header(header, n, &best, &aligned);
++      if (entropy && entropy->defer)
++        rws_entropy_plan(space, n, width, length + best.size, &aligned);
+     }
+   }
+
+@@ -1394,6 +1403,8 @@
+       best = candidate;
+       length = rws_encode_block_header(header, n, &best, &alternative);
+       plan = &alternative;
++      if (entropy && entropy->defer)
++        rws_entropy_plan(space, n, width, length + best.size, plan);
+       /* The next block must try its own scale. */
+       if (trial != NULL)
+         *trial = (block_trial) { 0 };
+@@ -1439,6 +1450,8 @@
      size_t size = rws_encode_delta(space, w->policy.try_delta, data, n, width, plan, search.best.size, dest);
      unsigned filter = width == 4 ? RWS_FILTER_DELTA4 : RWS_FILTER_DELTA8;
      consider_filter(&search, dest, size, RWS_CODEC_STORED, filter, trial);
@@ -52,7 +83,7 @@
    }
 
    if (w->policy.try_patches && rws_is_element_width(width) && n >= RWS_FILTER_MIN_SIZE) {
-@@ -1480,6 +1488,17 @@
+@@ -1480,6 +1493,17 @@
 
    best = search.best;
    length = search.length;

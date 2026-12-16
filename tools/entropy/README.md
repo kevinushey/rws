@@ -2,7 +2,7 @@
 
 **Keep the current compact format.** In [#280](https://github.com/kevinushey/rws/issues/280)
 we found good cases for an entropy coder, especially walks with a few
-likely step sizes. The full flights table saved 1,354 bytes for 59 ms of
+likely step sizes. The full flights table saved 1,354 bytes for 55 ms of
 additional save time. Restricting trials to the winning filter saved no
 bytes there. Even successful trials usually made loading slower. That
 trade-off does not warrant a new reader requirement.
@@ -24,23 +24,23 @@ outside the timers. All enabled rows here use four interleaved states.
 
 | Input | Bytes off → on | Saved | Save ms | Load ms |
 | --- | ---: | ---: | ---: | ---: |
-| 1% TRUE | 17,646 → 10,700 | 39.4% | 7.30 → 11.95 | 0.40 → 1.11 |
-| Five skewed integers | 282,437 → 250,666 | 11.2% | 30.22 → 36.15 | 0.38 → 3.08 |
-| Geometric counts, p = 0.01 | 1,075,575 → 1,013,430 | 5.8% | 22.98 → 27.53 | 2.08 → 3.64 |
-| Departure delays | 285,025 → 251,541 | 11.7% | 15.97 → 17.97 | 0.84 → 1.44 |
-| Positive steps | 251,712 → 172,318 | 31.5% | 20.63 → 26.12 | 1.92 → 2.88 |
-| Walk with 90% zero steps | 153,489 → 81,177 | 47.1% | 17.12 → 26.01 | 1.83 → 2.20 |
-| Key and noisy linear response | 1,194,571 → 1,156,900 | 3.2% | 28.50 → 34.94 | 1.47 → 1.78 |
-| Uniform logicals | 125,130 → 125,130 | 0 | 15.87 → 18.82 | 0.17 → 0.17 |
-| Runs of 1,024 equal integers | 2,214 → 2,214 | 0 | 8.44 → 17.82 | 0.20 → 0.20 |
+| 1% TRUE | 17,646 → 10,700 | 39.4% | 7.08 → 11.48 | 0.38 → 1.08 |
+| Five skewed integers | 282,437 → 250,666 | 11.2% | 27.55 → 34.40 | 0.36 → 2.72 |
+| Geometric counts, p = 0.01 | 1,075,575 → 1,013,430 | 5.8% | 22.24 → 26.76 | 1.93 → 3.55 |
+| Departure delays | 285,025 → 251,541 | 11.7% | 15.50 → 17.48 | 0.81 → 1.42 |
+| Positive steps | 251,712 → 172,318 | 31.5% | 20.02 → 25.64 | 1.81 → 2.83 |
+| Walk with 90% zero steps | 153,489 → 81,177 | 47.1% | 16.98 → 25.63 | 1.80 → 2.12 |
+| Key and noisy linear response | 1,194,571 → 1,156,900 | 3.2% | 28.02 → 33.74 | 1.42 → 1.75 |
+| Uniform logicals | 125,130 → 125,130 | 0 | 15.57 → 18.77 | 0.17 → 0.18 |
+| Runs of 1,024 equal integers | 2,214 → 2,214 | 0 | 8.13 → 17.22 | 0.19 → 0.19 |
 | Short vector, 37 integers | 101 → 101 | 0 | 0.01 → 0.01 | <0.01 → <0.01 |
-| Entire flights table | 2,241,787 → 2,240,433 | 0.06% | 417.88 → 476.83 | 36.59 → 35.16 |
+| Entire flights table | 2,241,787 → 2,240,433 | 0.06% | 411.26 → 465.77 | 34.71 → 34.81 |
 
 The synthetic vectors have one million elements except for the pair of
 524,288-element columns and the short control. On the wide geometric
-counts, throughput in uncompressed MiB/s fell from 166 to 139 on save
-and 1,834 to 1,048 on load. For positive steps it fell from 185 to 146
-and 1,987 to 1,325. The departure delay column alone saves about 33 KiB,
+counts, throughput in uncompressed MiB/s fell from 172 to 143 on save
+and 1,977 to 1,075 on load. For positive steps it fell from 191 to 149
+and 2,108 to 1,348. The departure delay column alone saves about 33 KiB,
 but the whole table already has predictors that use earlier columns.
 
 ### Interleaving
@@ -52,11 +52,11 @@ symbol's result.
 
 | Input | Bytes with 1 / 2 / 4 states | Save ms | Load ms |
 | --- | ---: | ---: | ---: |
-| 1% TRUE | 10,529 / 10,586 / 10,700 | 14.78 / 12.76 / 11.95 | 3.71 / 1.95 / 1.11 |
-| Geometric counts | 1,013,263 / 1,013,316 / 1,013,430 | 30.71 / 28.59 / 27.53 | 5.60 / 4.30 / 3.64 |
-| Departure delays | 251,427 / 251,467 / 251,541 | 18.98 / 18.29 / 17.97 | 2.01 / 1.63 / 1.44 |
-| Positive steps | 172,149 / 172,205 / 172,318 | 28.88 / 27.08 / 26.12 | 4.83 / 3.48 / 2.88 |
-| Key and response | 1,156,817 / 1,156,847 / 1,156,900 | 39.08 / 36.23 / 34.94 | 3.01 / 2.16 / 1.78 |
+| 1% TRUE | 10,529 / 10,586 / 10,700 | 14.19 / 12.31 / 11.48 | 3.59 / 1.85 / 1.08 |
+| Geometric counts | 1,013,263 / 1,013,316 / 1,013,430 | 29.55 / 27.65 / 26.76 | 5.34 / 4.14 / 3.55 |
+| Departure delays | 251,427 / 251,467 / 251,541 | 18.35 / 17.81 / 17.48 | 1.92 / 1.58 / 1.42 |
+| Positive steps | 172,149 / 172,205 / 172,318 | 28.70 / 26.61 / 25.64 | 4.77 / 3.52 / 2.83 |
+| Key and response | 1,156,817 / 1,156,847 / 1,156,900 | 38.31 / 35.50 / 33.74 | 2.98 / 2.15 / 1.75 |
 
 ### Cost of searching
 
@@ -64,17 +64,18 @@ The full search chose delta codes on both walks and column prediction
 on the noisy linear pair. We also retained the ordinary winning filter
 and tried entropy coding only on its codes, using four states. This
 selects the arithmetic predictor on the walks and exposes its actual
-residuals, including block resets.
+residuals, including block resets. When an aligned, outlier or grid
+plan wins, this restricted search uses the codes and width of that plan.
 
 | Input | Winner-only bytes | Save ms | Load ms |
 | --- | ---: | ---: | ---: |
-| Positive steps | 172,590 | 24.63 | 3.07 |
-| Walk with 90% zero steps | 81,194 | 20.59 | 2.43 |
-| Key and response | 1,156,900 | 32.35 | 1.78 |
-| Departure delays | 285,025 | 17.21 | 0.83 |
-| Geometric counts | 1,075,575 | 23.07 | 2.08 |
-| Runs | 2,214 | 10.29 | 0.20 |
-| Entire flights table | 2,241,787 | 428.55 | 36.41 |
+| Positive steps | 172,590 | 24.41 | 3.11 |
+| Walk with 90% zero steps | 81,194 | 20.29 | 2.39 |
+| Key and response | 1,156,900 | 31.68 | 1.76 |
+| Departure delays | 285,025 | 16.59 | 0.82 |
+| Geometric counts | 1,075,575 | 22.47 | 1.89 |
+| Runs | 2,214 | 9.87 | 0.18 |
+| Entire flights table | 2,241,787 | 414.82 | 34.54 |
 
 Searching less preserved much of the benefit on the walks. It lost the
 savings on the wide counts and delays. Long runs illustrate the risk of
@@ -95,14 +96,14 @@ guide to incremental memory.
 
 | Input | Save off → four states | Load off → four states |
 | --- | ---: | ---: |
-| 1% TRUE | 75.5 → 75.0 | 70.7 → 70.6 |
-| Five skewed integers | 83.2 → 83.2 | 71.5 → 70.9 |
-| Geometric counts | 84.7 → 85.0 | 71.5 → 71.1 |
-| Departure delays | 78.3 → 77.8 | 71.3 → 69.6 |
-| Positive steps | 83.6 → 83.2 | 72.3 → 70.0 |
-| Walk with 90% zero steps | 82.6 → 83.4 | 71.8 → 71.1 |
-| Key and response | 87.9 → 87.7 | 71.5 → 71.7 |
-| Entire flights table | 198.9 → 198.4 | 160.7 → 160.6 |
+| 1% TRUE | 77.4 → 76.7 | 72.1 → 72.2 |
+| Five skewed integers | 84.1 → 84.6 | 72.6 → 72.2 |
+| Geometric counts | 86.4 → 86.4 | 72.9 → 72.9 |
+| Departure delays | 79.2 → 79.6 | 72.9 → 71.8 |
+| Positive steps | 85.1 → 84.6 | 73.7 → 72.9 |
+| Walk with 90% zero steps | 84.2 → 84.4 | 73.3 → 72.5 |
+| Key and response | 89.4 → 89.5 | 73.4 → 73.5 |
+| Entire flights table | 200.0 → 200.7 | 162.0 → 161.8 |
 
 ## Scope of the prototype
 
@@ -150,8 +151,10 @@ Rscript --vanilla "$root/bench.R"
 
 `test.R` checks the selected filters and state counts, wide remainders,
 partial interleaving groups, exceptional doubles and missing integers.
-It also exercises the restricted search, controls that should keep
-their original bytes, and other compression modes.
+It also exercises grid packing in the restricted search, checks that
+controls and other modes retain their original bytes, and verifies
+rejection of invalid states, model parameters, tables and truncated
+streams.
 
 For peak RSS, continue in the same shell. On macOS read the maximum
 resident set size in bytes from `time -l`. Repeat three times and take
