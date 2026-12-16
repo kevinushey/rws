@@ -1,0 +1,127 @@
+test_that("compact finds repeated groups in dictionary and numeric columns", {
+  compression_test({
+    set.seed(276)
+    n <- 2L * 65536L + 12000L
+    id <- sample.int(4000L, n, TRUE)
+    labels <- sprintf("group%04d", id)
+    values <- runif(4000L)[id]
+    kinds <- sprintf("item%03d", sample.int(500L, 4000L, TRUE)[id])
+    labels[id == 1L] <- NA_character_
+    kinds[id == 2L] <- NA_character_
+    # The first block of ids sees the original key in slot one.
+    # Publishing the partial dictionary pushes it to slot two.
+    Sys.setenv(RWS_PREDICT = 1)
+    check <- function(x) {
+      Sys.setenv(RWS_GROUP_LOOKUP = 0)
+      before <- rws_serialize(x, "compact")
+      Sys.setenv(RWS_GROUP_LOOKUP = 1)
+      bytes <- rws_serialize(x, "compact")
+      expect_lt(length(bytes), length(before))
+      expect_true(has_feature(bytes, 12))
+      expect_true(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE))
+      expect_serialized_as_written(x, "compact")
+      blocks <- written_blocks(bytes)
+      at <- blocks$payload[blocks$filter == "predict"]
+      at <- at[bytes[at] == as.raw(3)]
+      as.integer(bytes[at + 1L])
+    }
+    expect_identical(check(list(labels, kinds)), c(1L, 2L, 2L))
+    expect_identical(check(list(labels, values)), rep(1L, 5L))
+  })
+})
+
+test_that("group lookup preserves exceptions, attributes and shared columns", {
+  compression_test({
+    set.seed(2761)
+    key <- sample.int(3500L, 131072L, TRUE)
+    y <- runif(3500L)[key]
+    label <- sprintf("id%04d", key)
+    # All of these exceptions are off the first sample. Including a
+    # conflicting value must still preserve every byte in the result.
+    key[2L] <- key[3L] <- NA_integer_
+    y[2:7] <- c(NA_real_, NaN, -0, Inf, -Inf, pi)
+    label[8L] <- NA_character_
+    frame <- data.frame(key = key, label = label, value = y, stringsAsFactors = FALSE)
+    row.names(frame) <- sprintf("r%d", rev(seq_along(y)))
+    attr(frame, "units") <- "metres"
+    x <- list(frame, frame$label, frame$value, frame$value[])
+    Sys.setenv(RWS_PREDICT = 1, RWS_GROUP_LOOKUP = 1)
+    bytes <- rws_serialize(x, "compact")
+    expect_true(has_feature(bytes, 12))
+    out <- rws_unserialize(bytes)
+    expect_true(identical(out, x, num.eq = FALSE, single.NA = FALSE, attrib.as.set = FALSE))
+    expect_true(same_object(out[[1]]$label, out[[2]]))
+    expect_true(same_object(out[[1]]$value, out[[3]]))
+    expect_false(same_object(out[[3]], out[[4]]))
+    expect_serialized_as_written(x, "compact")
+
+    # An explicit full prediction search also permits the new trial
+    # in balanced mode, with the existing lookup diagnostics.
+    stats <- .Call(rws:::r_rws_diagnostics, x)
+    expect_gt(stats[["lookup"]], 0)
+    expect_identical(sum(stats[1:6]), as.numeric(length(rws_serialize(x, TRUE))))
+  })
+})
+
+test_that("dictionary lookup respects history eviction and the row limit", {
+  compression_test({
+    set.seed(2762)
+    Sys.setenv(RWS_PREDICT = 1, RWS_GROUP_LOOKUP = 1)
+    slots <- function(x) {
+      bytes <- rws_serialize(x, "compact")
+      expect_identical(rws_unserialize(bytes), x)
+      blocks <- written_blocks(bytes)
+      at <- blocks$payload[blocks$filter == "predict"]
+      at <- at[bytes[at] == as.raw(3)]
+      as.integer(bytes[at + 1L])
+    }
+    key <- sample.int(3000L, 9L * 65536L, TRUE)
+    labels <- sprintf("type%04d", key)
+    # The ninth block is beyond the 524288-row history.
+    expect_identical(slots(list(key, labels)), c(1L, rep(2L, 7L)))
+    key <- key[1:131072]
+    labels <- labels[1:131072]
+    gap <- lapply(1:20, function(i) integer(1024 + i))
+    # The oldest key is present for the first block only.
+    expect_identical(slots(c(list(key), gap[1:19], list(labels))), 20L)
+    expect_length(slots(c(list(key), gap, list(labels))), 0L)
+  })
+})
+
+test_that("a marginal dictionary win does not activate prediction history", {
+  compression_test({
+    set.seed(761)
+    Sys.unsetenv(compression_switches)
+    key <- sample.int(4000L, 131072L, TRUE)
+    label <- sprintf("k%04d", key)
+    word <- sprintf("s%03d", sample.int(300L, 4000L, TRUE)[key])
+    x <- list(label, word)
+    Sys.setenv(RWS_GROUP_LOOKUP = 0)
+    before <- rws_serialize(x, "compact")
+    Sys.unsetenv("RWS_GROUP_LOOKUP")
+    bytes <- rws_serialize(x, "compact")
+    expect_false(has_feature(bytes, 12))
+    expect_true(identical(bytes, before))
+  })
+})
+
+test_that("group lookup needs a full history and skips runs and unrelated values", {
+  compression_test({
+    set.seed(2763)
+    key <- sample.int(4000L, 65536L, TRUE)
+    values <- rnorm(4000L)[key]
+    unchanged <- function(x, mode) {
+      Sys.setenv(RWS_GROUP_LOOKUP = 0)
+      before <- rws_serialize(x, mode)
+      Sys.setenv(RWS_GROUP_LOOKUP = 1)
+      expect_true(identical(rws_serialize(x, mode), before))
+    }
+
+    unchanged(list(key, values), "compact") # RWS_PREDICT disabled
+    Sys.unsetenv("RWS_PREDICT")
+    unchanged(list(key, values), "balanced")
+    unchanged(list(key, sample(values)), "compact")
+    i <- order(key)
+    unchanged(list(key[i], values[i]), "compact")
+  })
+})

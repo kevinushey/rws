@@ -369,7 +369,10 @@ test_that("compact enables each size optimization by default", {
       RWS_LINEAR = list(key, as.double(2L * key)),
       RWS_DERIVED = list(key, key %% 100L),
       RWS_RADIX = list(clock(i), clock(j), as.double(i - j)),
-      RWS_GROUP = list(group, runif(3000L)[group]),
+      # Disagreements among sampled rows leave sorting useful even
+      # when the new single-key lookup trial declines the column.
+      RWS_GROUP = list(group, replace(runif(3000L)[group], seq(1L, length(group), 128L), pi)),
+      RWS_GROUP_LOOKUP = list(group, noise[1:3000][group]),
       RWS_ROW_MAPS = list(frame, frame[-1L, ]),
       RWS_HEX = hex_keys(5000L),
       RWS_TEXT_ZSTD = paste(sample(c(letters, state.name), 40000, TRUE), collapse = " "),
