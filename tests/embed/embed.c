@@ -581,6 +581,43 @@ static int pairlist_root_fails(void)
   return failed;
 }
 
+/* NULL selects memory internally, but is never a file name. */
+static SEXP null_path(void* data)
+{
+  switch (*(int*) data) {
+  case 0: rws_save(R_GlobalEnv, NULL, NULL); break;
+  case 1: rws_save_compact(R_GlobalEnv, NULL); break;
+  case 2: rws_write(R_NilValue, NULL, NULL); break;
+  case 3: rws_write_compact(R_NilValue, NULL); break;
+  case 4: return rws_load(NULL, R_GlobalEnv);
+  case 5: return rws_read(NULL);
+  }
+  return R_NilValue;
+}
+
+static SEXP path_error(SEXP condition, void* data)
+{
+  SEXP call = PROTECT(Rf_lang2(Rf_install("conditionMessage"), condition));
+  SEXP message = PROTECT(Rf_eval(call, R_BaseEnv));
+  *(int*) data = !strcmp(CHAR(STRING_ELT(message, 0)), "rws: path must not be NULL");
+  UNPROTECT(2);
+  return R_NilValue;
+}
+
+static int null_path_fails(void)
+{
+  int failed = 0;
+  for (int i = 0; i < 6; i++) {
+    int caught = 0;
+    R_tryCatchError(null_path, &i, path_error, &caught);
+    if (!caught) {
+      printf("FAILED: missing path error in file operation %d\n", i);
+      failed = 1;
+    }
+  }
+  return failed;
+}
+
 /* Called before rws_init() is, which is to be an R error. */
 static SEXP use_uninitialized(void* data)
 {
@@ -806,7 +843,7 @@ static void run(void* data)
   /* Check the default searches even when running diagnostics. */
   evaluate("Sys.unsetenv(c('RWS_DEDUP_PAYLOADS', 'RWS_VECTOR_CHUNKS'))", R_BaseEnv);
   rws_options compressed = { 1 };
-  *failed = !refused || wrong_r || round_trip_fails(saved, NULL)
+  *failed = !refused || wrong_r || null_path_fails() || round_trip_fails(saved, NULL)
     || round_trip_fails(saved, &compressed) || compression_fails() || metadata_fails()
 #if defined(FE_DOWNWARD) && defined(FE_TONEAREST)
     || rounding_fails()
@@ -820,8 +857,18 @@ static void run(void* data)
   UNPROTECT(1);
 }
 
-int main(void)
+int main(int argc, char** argv)
 {
+  if (argc == 2 && !strcmp(argv[1], "--early-init")) {
+    rws_init();
+    return EXIT_SUCCESS;
+  }
+
+  if (argc == 2 && !strcmp(argv[1], "--early-read")) {
+    rws_read(NULL);
+    return EXIT_SUCCESS;
+  }
+
   /* "-s" rather than "--no-echo", which R 3.6 does not know */
   char* args[] = { "rws-embed", "--vanilla", "--quiet", "-s" };
   Rf_initEmbeddedR(sizeof(args) / sizeof(args[0]), args);
