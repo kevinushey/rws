@@ -47,6 +47,25 @@ test_that("a failed replacement leaves the destination intact and removes the te
   }
 })
 
+test_that("a directory that cannot be synced leaves the previous file intact", {
+  skip_if(.Platform$OS.type == "windows")
+  dir <- tempfile()
+  dir.create(dir)
+  on.exit({
+    Sys.chmod(dir, "700")
+    unlink(dir, recursive = TRUE)
+  })
+  file <- file.path(dir, "object.rws")
+  rws_write("before", file)
+  Sys.chmod(dir, "300")
+  skip_if(file.access(dir, 4L) == 0L, "directory is still readable")
+
+  expect_error(rws_write("after", file), "cannot sync directory")
+  expect_identical(rws_read(file), "before")
+  Sys.chmod(dir, "700")
+  expect_identical(list.files(dir), "object.rws")
+})
+
 test_that("a file with the longest name there can be is written and replaced", {
   old <- getwd()
   dir <- tempfile()

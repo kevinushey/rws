@@ -98,7 +98,10 @@ An environment whose hash table has a single chain, or is larger than
 both a million chains and the file, is given a table of the size R
 would choose for its bindings.
 
-A failed save leaves any existing file at \code{file} untouched.
+A save that fails before replacement leaves any existing file at \code{file}
+untouched. On POSIX systems, rws syncs the temporary file before
+replacement, then syncs its directory. If that last sync fails, it warns
+that the new file is in place but its survival after a crash is uncertain.
 
 \code{rws_load()} assigns each binding as it reads it. If the load fails,
 earlier assignments can remain in \code{envir}. To keep your workspace

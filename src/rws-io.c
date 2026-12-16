@@ -51,13 +51,13 @@ static bool replace_file(const rws_writer* w)
    new name to survive a crash. Relative paths use the directory captured
    when the writer opened, since callbacks can change the working directory. */
 #ifndef _WIN32
-static bool sync_destination_directory(const rws_writer* w)
+static int open_destination_directory(const rws_writer* w)
 {
   size_t length = directory_length(w->path);
   char* path = malloc(length + 2);
   if (path == NULL) {
     errno = ENOMEM;
-    return false;
+    return -1;
   }
   if (length == 0) {
     memcpy(path, ".", 2);
@@ -67,17 +67,8 @@ static bool sync_destination_directory(const rws_writer* w)
   }
 
   int fd = openat(w->directory, path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-  int error = fd < 0 ? errno : 0;
-  if (fd >= 0) {
-    if (fsync(fd) != 0)
-      error = errno;
-    if (close(fd) != 0 && error == 0)
-      error = errno;
-  }
   free(path);
-  if (error != 0)
-    errno = error;
-  return error == 0;
+  return fd;
 }
 #endif
 
@@ -573,16 +564,34 @@ void rws_writer_commit_file(rws_writer* w)
   if (closed != 0)
     Rf_error("rws: cannot write to '%s': %s", w->temp_path, strerror(errno));
 
+#ifndef _WIN32
+  /* Open before replacement, while an error can still leave the old file
+     untouched. A later sync failure means the new file is already in place. */
+  int directory = open_destination_directory(w);
+  if (directory < 0)
+    Rf_error("rws: cannot sync directory of '%s': %s", w->path, strerror(errno));
+#endif
+
+#ifndef _WIN32
+  if (!replace_file(w)) {
+    close(directory);
+    Rf_error("rws: cannot move '%s' to '%s'", w->temp_path, w->path);
+  }
+#else
   if (!replace_file(w))
     Rf_error("rws: cannot move '%s' to '%s'", w->temp_path, w->path);
+#endif
 
   /* the temporary file is gone, so rws_writer_close() must not remove it */
   free(w->temp_path);
   w->temp_path = NULL;
 
 #ifndef _WIN32
-  if (!sync_destination_directory(w))
-    Rf_error("rws: cannot sync directory of '%s': %s", w->path, strerror(errno));
+  int error = fsync(directory) == 0 ? 0 : errno;
+  if (close(directory) != 0 && error == 0)
+    error = errno;
+  if (error != 0)
+    Rf_warning("rws: saved '%s', but cannot sync its directory: %s", w->path, strerror(error));
 #endif
 }
 
