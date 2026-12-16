@@ -695,9 +695,37 @@ static inline uint8_t* encode_reference(uint8_t* out, uint32_t id, uint32_t coun
   return out + 1 + second + third;
 }
 
+/* Sample pairs across the vector. Small nonzero steps distinguish an
+   ordered subset from shuffled ids and runs of the same string. */
+static bool ordered_references(rws_writer* w, const SEXP* strings, R_xlen_t n)
+{
+  if (!w->try_string_deltas || n < 1024 || w->n_strings < 1024)
+    return false;
+
+  /* Vary the offset within each interval so a periodic pattern does
+     not put the same kind of pair at every sample point. */
+  R_xlen_t width = n / 32;
+  unsigned hits = 0;
+  for (unsigned i = 0; i < 32; i++) {
+    uint32_t hash = (i + 1) * 2654435761u;
+    const SEXP* pair = strings + width * i + hash % (width - 1);
+    uint32_t a, b;
+    if (pair[0] != pair[1] && rws_table_get(&w->table, pair[0], &a) &&
+        rws_table_get(&w->table, pair[1], &b) && (a > b ? a - b : b - a) <= 256)
+      hits++;
+  }
+  return hits >= 24;
+}
+
 static void write_strings(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_t tag)
 {
+  bool deltas = ordered_references(w, strings, n);
+  uint32_t previous = 0;
   rws_put_u8(w, tag);
+  if (deltas) {
+    w->versions |= RWS_VERSION_STRING_DELTAS;
+    rws_put_varint(w, RWS_STRING_DELTA_MARKER);
+  }
   rws_put_varint(w, (uint64_t) n);
 
   /*
@@ -742,13 +770,21 @@ static void write_strings(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_
     bool inserted;
     uint32_t* id = rws_table_insert(&w->table, string, &inserted);
     if (!inserted) {
-      out = encode_reference(out, *id, w->n_strings);
+      if (deltas) {
+        uint32_t step = *id - previous;
+        uint32_t code = (step << 1) ^ (0u - (step >> 31));
+        out = rws_encode_varint(out, ((uint64_t) code << 1) | 1);
+        previous = *id;
+      } else {
+        out = encode_reference(out, *id, w->n_strings);
+      }
       continue;
     }
 
     w->size = (size_t) (out - w->buffer);
     size_t start = w->size;
     write_new_string(w, string, id);
+    previous = w->n_strings - 1;
     out = w->buffer + w->size;
     end = w->buffer + w->capacity;
 

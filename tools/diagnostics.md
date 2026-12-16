@@ -13,7 +13,11 @@ ordinary blocks use less than two bits per element. The counters include
 only the chosen matrix layout.
 Compact mode enables all these methods by default. Both modes honor `0`
 to disable individual methods. Fast mode and uncompressed writes ignore
-the switches.
+those switches.
+
+All three compressed modes sample [ordered string references](string-deltas.md).
+Set `RWS_STRING_DELTAS=0` to exclude that sample from a baseline, including
+in fast mode.
 
 Run `Rscript tools/diagnostics.R --equal-payloads results.csv`
 after installing the package. The optional equality probe counts duplicate

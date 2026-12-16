@@ -2068,6 +2068,11 @@ void rws_writer_start_blocks(rws_writer* w)
   w->try_prefix = try_method(w, "RWS_TEXT_PREFIX");
   w->text_zstd = try_method(w, "RWS_TEXT_ZSTD");
 
+  /* The fixed sample of string references is cheap enough for fast
+     mode too. Only the explicit opt-out disables it. */
+  const char* deltas = getenv("RWS_STRING_DELTAS");
+  w->try_string_deltas = deltas == NULL || strcmp(deltas, "0") != 0;
+
   rws_search payloads = search_method(w, "RWS_DEDUP_PAYLOADS", RWS_SAMPLE);
   w->payloads.enabled = payloads != RWS_SKIP;
   w->payloads.sampled = payloads == RWS_SAMPLE;
