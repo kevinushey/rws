@@ -329,6 +329,7 @@ static void begin_literal(rws_writer* w, uint8_t kind, size_t rows)
   if (kind == RWS_INT || kind == RWS_REAL) {
     rws_prediction* p = &w->prediction;
     p->key_rows = w->histories.predict ? rows : 0;
+    p->group_rows = w->policy.try_group_lookup ? rows : 0;
     p->column_rows = w->histories.transform ? rows : 0;
     p->derived_rows = w->histories.derive ? rows : 0;
   }
@@ -684,20 +685,22 @@ static bool write_dictionary(rws_writer* w, const SEXP* strings, R_xlen_t n, uin
     uint32_t* ids = (uint32_t*) w->buffer;
     if (w->histories.transform)
       w->prediction.column_rows = (size_t) n;
+    if (w->policy.try_group_lookup)
+      w->prediction.group_rows = (size_t) n;
     for (R_xlen_t i = 0; i < n; ) {
       size_t count = (size_t) (n - i);
       if (count > RWS_BLOCK_SIZE / sizeof(uint32_t))
         count = RWS_BLOCK_SIZE / sizeof(uint32_t);
       for (size_t j = 0; j < count; j++)
         ids[j] = table->ids[rws_table_find(table, strings[i + j])];
-      /* These indices may use column transforms. Publish the column
-         only after emitting its block. Lookup keys cannot predict it. */
-      if (w->histories.predict)
-        rws_remember_indices(&w->histories.lookup, ids, (size_t) n, (size_t) i, count);
-      if (w->prediction.column_rows)
+      /* Publish each piece after emitting it, as on read. The first
+         piece shifts the slots, so choose a key again for each block. */
+      if (w->prediction.column_rows || w->prediction.group_rows)
         w->prediction.start = (size_t) i;
       w->size = count * sizeof(uint32_t);
       rws_writer_flush(w, sizeof(uint32_t));
+      if (w->histories.predict)
+        rws_remember_indices(&w->histories.lookup, ids, (size_t) n, (size_t) i, count);
       if (w->prediction.column_rows)
         rws_cache_column(&w->histories.columns, ids, (size_t) n, (size_t) i, count, 4);
       i += (R_xlen_t) count;

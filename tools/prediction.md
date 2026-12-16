@@ -96,6 +96,32 @@ history eviction and the row limit can all affect the savings. On unrelated
 data the extra work may save nothing. Use the [compression diagnostics](diagnostics.md)
 to see which methods win on a particular dataset.
 
+## Repeated groups in compact mode
+
+A column joined by aircraft registration can contain the same model for
+every flight of a plane. With thousands of planes, fewer than a quarter
+of the sampled rows may repeat a registration. Compact mode tries one
+extra lookup on numeric blocks and ordinary string dictionary indices.
+This works in the original row order, with the same lookup method and
+feature bit 12. The [stable grouping](columns.md) trial remains separate.
+
+For a block of at least 4,096 values, sample 1,024 evenly spaced rows.
+Consider earlier keys of the same length. All sampled repeats of a key
+must agree on the target bits. Count a repeat only when its key differs
+from the immediately preceding row, since runs already compress well.
+Try the key with the most such repeats, at least 16. The full trial
+corrects every miss, including hash collisions and exceptions outside
+the sample. A dictionary joins the history one block at a time, so the
+writer checks key positions again for each block.
+
+Require at least 4 KiB saved against the best other whole block, including
+headers, before comparing with subdivisions. The trial reuses the writer's
+packing buffer. The first winning prediction anywhere in the file can
+activate up to 20 MiB of keys on read, even for earlier columns. Set
+`RWS_GROUP_LOOKUP=0` to skip the extra trial or `RWS_PREDICT=0` to
+exclude all four prediction methods. To test the extra trial in balanced
+mode set both `RWS_GROUP_LOOKUP=1` and `RWS_PREDICT=1`.
+
 ## Differences of ordered double patterns
 
 Compact mode also samples double blocks of at least 4 KiB that have

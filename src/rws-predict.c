@@ -464,6 +464,78 @@ static size_t compress_prediction(
   return HEADER_SIZE + length;
 }
 
+static size_t encode_lookup(
+  rws_writer* w,
+  const uint8_t* data,
+  size_t n,
+  unsigned width,
+  const uint8_t* indices,
+  uint8_t* dest
+) {
+  prediction p = { LOOKUP, { 0 }, (uint32_t) w->prediction.start, 0 };
+  memcpy(p.keys, indices, 3);
+  const uint16_t* keys[3];
+  resolve(&w->histories.lookup, &p, n / width, keys);
+  uint8_t* codes = (uint8_t*) w->workspace.codes;
+  lookup(keys, data, n / width, width, (uint32_t*) w->workspace.wholes, codes, false);
+  rws_shuffle(codes, (uint8_t*) w->workspace.wholes, n, width);
+  return compress_prediction(w, &p, n, n, dest, codes);
+}
+
+typedef char rws_groups_fit[(1u << 16) * sizeof(uint32_t) <= RWS_BLOCK_SIZE ? 1 : -1];
+
+/* A key with thousands of groups may have few repeats in the sample
+   even when it determines every value. Require agreement on the repeats,
+   then try ordinary lookup. The XOR residual covers all unsampled misses
+   and collisions. Reuse the packing scratch for the 16-bit key indices. */
+size_t rws_encode_group_lookup(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest)
+{
+  size_t count = n / width;
+  size_t start = w->prediction.start;
+  if (count < 4096 || start >= RWS_KEY_ROWS || count > RWS_KEY_ROWS - start)
+    return 0;
+
+  unsigned best = 15; /* need at least 16 repeated keys */
+  uint8_t chosen = 0;
+  uint32_t* last = NULL;
+  for (unsigned j = 0; j < RWS_KEY_COLUMNS; j++) {
+    const rws_keys* key = &w->histories.lookup.keys[j];
+    if (key->rows != w->prediction.group_rows)
+      continue;
+    if (!last) {
+      last = w->workspace.codes;
+      memset(last, 0, (1u << 16) * sizeof(*last));
+    }
+    /* Disjoint ranges of row numbers avoid clearing the table again. */
+    const uint16_t* group = key->values + start;
+    uint32_t base = j * (uint32_t) count;
+    unsigned repeats = 0;
+    for (size_t k = 0; k < 1024; k++) {
+      size_t i = k * count / 1024;
+      uint32_t prev = last[group[i]];
+      if (prev > base) {
+        if (word(data, prev - base - 1, width) != word(data, i, width)) {
+          repeats = 0;
+          break;
+        }
+        /* Runs already compress well. Count a repeat only on a change. */
+        repeats += group[i] != group[i - 1];
+      }
+      last[group[i]] = base + (uint32_t) i + 1;
+    }
+    if (repeats > best) {
+      chosen = (uint8_t) (j + 1);
+      best = repeats;
+    }
+  }
+  /* The regular lookup search may already have tried this key. */
+  if (!chosen || (w->prediction.lookup[0] == chosen && !w->prediction.lookup[1]))
+    return 0;
+  uint8_t indices[3] = { chosen, 0, 0 };
+  size_t size = encode_lookup(w, data, n, width, indices, dest);
+  return size < n ? size : 0;
+}
+
 typedef struct {
   bool adjacent;
   bool stride;
@@ -544,14 +616,8 @@ size_t rws_encode_prediction(
     w->prediction.lookup_tried = true;
   }
 
-  if (start + count <= RWS_KEY_ROWS && w->prediction.lookup[0]) {
-    prediction p = { LOOKUP, { 0 }, (uint32_t) start, 0 };
-    memcpy(p.keys, w->prediction.lookup, 3);
-    resolve(&w->histories.lookup, &p, count, keys);
-    lookup(keys, data, count, width, (uint32_t*) w->workspace.wholes, (uint8_t*) w->workspace.codes, false);
-    rws_shuffle((uint8_t*) w->workspace.codes, (uint8_t*) w->workspace.wholes, n, width);
-    best = compress_prediction(w, &p, n, best, dest, scratch);
-  }
+  if (start + count <= RWS_KEY_ROWS && w->prediction.lookup[0])
+    best = encode_lookup(w, data, n, width, w->prediction.lookup, dest);
 
   /* Select the two most recent equal-length keys before sampling. */
   prediction diff = { DIFFERENCE, { 0 }, (uint32_t) start, 0 };
