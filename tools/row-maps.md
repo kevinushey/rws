@@ -24,8 +24,9 @@ needs byte-for-byte verification of each column at the point where
 that column is written. This also catches changes made by callbacks.
 
 The first column using a map must cover its entire cost. Charge a
-selection bitmap at its raw size, or use the actual compressed cost
-of a zero-based integer index for reordered rows. Include room for
+selection bitmap at its raw size. For reordered rows or subsets so
+sparse that raw row numbers are smaller than the bitmap, measure the
+compressed cost of a zero-based integer index. Include room for
 the marker, length, source slot and mode. Subsequent references carry
 just a marker, slot and mode. This can miss a saving spread across
 several small columns. Matching a column leaves its attributes, object

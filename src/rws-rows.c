@@ -47,8 +47,11 @@ static unsigned find_rows(
     if (from[i] == to[j])
       map->index[j++] = (uint32_t) i;
   }
-  if (j == n)
-    return BITMAP;
+  if (j == n) {
+    /* An ordered subset can be so sparse that even uncompressed
+       row numbers take less space than one bit per source row. */
+    return (rows + 7) / 8 > n * sizeof(uint32_t) ? INDEX : BITMAP;
+  }
 
   /* A permutation or repeated rows. Keep the first representative of
      a duplicate key and stop searching if a chain grows too long. */

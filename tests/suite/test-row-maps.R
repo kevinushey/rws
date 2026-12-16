@@ -219,3 +219,33 @@ test_that("a permutation can first pay off after several short code widths", {
     expect_identical(rws_unserialize(bytes), input)
   })
 })
+
+test_that("a sparse ordered subset can pay for row numbers but not a full bitmap", {
+  compression_test({
+    set.seed(934)
+    d <- data.frame(x = rnorm(131072L), y = rnorm(131072L))
+    input <- list(d, d[1:1024, ])
+    ordinary <- rws_serialize(input, "compact")
+    Sys.setenv(RWS_ROW_MAPS = 1)
+    bytes <- rws_serialize(input, "compact")
+    expect_true(has_row_map(bytes))
+    expect_lt(length(bytes), length(ordinary))
+    expect_identical(rws_unserialize(bytes), input)
+  })
+})
+
+test_that("attributes between mapped columns can evict a pending source", {
+  compression_test({
+    Sys.setenv(RWS_ROW_MAPS = 1)
+    set.seed(986)
+    d <- data.frame(a = rnorm(8192), b = rnorm(8192))
+    sub <- d[1:4096, ]
+    attr(sub$a, "padding") <- lapply(1:32, function(i) integer(1024 + i))
+    input <- list(d, sub)
+    bytes <- rws_serialize(input, "compact")
+    expect_true(has_row_map(bytes))
+    # Only b needs a full 4,096-element double payload.
+    expect_identical(sum(written_blocks(bytes)$size == 4096L * 8L), 1L)
+    expect_identical(rws_unserialize(bytes), input)
+  })
+})
