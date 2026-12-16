@@ -145,11 +145,45 @@ static void register_object(rws_reader* r, SEXP x)
   SET_VECTOR_ELT(table->page, table->count++ % RWS_PAGE_SIZE, x);
 }
 
+/* A shared vector needs its id before its elements or attributes are
+   read so an environment among them can refer back to it. Without a
+   reference object in between, that would put the vector inside itself.
+   Check by id so a reference to a completed sibling takes constant
+   time even in a deeply nested list. */
+static void open_vector(rws_reader* r, R_xlen_t id)
+{
+  if (id < 0)
+    return;
+
+  size_t byte = (size_t) id / 8;
+  if (byte >= r->open_size) {
+    size_t size = byte < 32 ? 64 : 2 * (byte + 1);
+    uint8_t* bits = realloc(r->open_vectors, size);
+    if (bits == NULL)
+      Rf_error("rws: cannot allocate memory");
+    memset(bits + r->open_size, 0, size - r->open_size);
+    r->open_vectors = bits;
+    r->open_size = size;
+  }
+
+  r->open_vectors[byte] |= 1u << (id % 8);
+}
+
+static void close_vector(rws_reader* r, R_xlen_t id)
+{
+  if (id >= 0)
+    r->open_vectors[id / 8] &= ~(1u << (id % 8));
+}
+
 static SEXP read_ref(rws_reader* r)
 {
   uint64_t id = rws_get_varint(r);
   if (id >= (uint64_t) r->objects.count)
     rws_corrupt("reference to an unknown object");
+
+  if (id >= (uint64_t) r->open_from && id / 8 < r->open_size &&
+      (r->open_vectors[id / 8] & (1u << (id % 8))))
+    rws_corrupt("recursive vector");
 
   SEXP page = object_page(r, (R_xlen_t) (id / RWS_PAGE_SIZE));
   SEXP x = VECTOR_ELT(page, (R_xlen_t) (id % RWS_PAGE_SIZE));
@@ -375,7 +409,7 @@ static SEXP read_string(rws_reader* r)
 /* Like R's unserialize(), build the attribute pairlist in order and
    attach it once. Attribute values are ordinary items. Even the length
    of the object they describe may be unknown until a shared tail arrives. */
-static void read_attributes(rws_reader* r, SEXP x)
+static void read_attributes(rws_reader* r, SEXP x, R_xlen_t vector_id)
 {
   SEXP head = R_NilValue;
   SEXP tail = R_NilValue;
@@ -416,7 +450,9 @@ static void read_attributes(rws_reader* r, SEXP x)
     }
     tail = cell;
     SET_TAG(cell, name);
+    open_vector(r, vector_id);
     SEXP value = read_item(r);
+    close_vector(r, vector_id);
     SETCAR(cell, value);
 
     if (name == R_ClassSymbol)
@@ -443,20 +479,23 @@ static void set_s4(SEXP x, bool s4)
 }
 
 /* Give a new object its S4 bit and its id. 'x' must be protected or kept. */
-static void begin(rws_reader* r, SEXP x, uint8_t tag)
+static R_xlen_t begin(rws_reader* r, SEXP x, uint8_t tag)
 {
   /* first, while the object has no more than the one reference that
      keeping it gives it; see set_s4() */
   set_s4(x, (tag & RWS_FLAG_S4) != 0);
 
-  if (tag & RWS_FLAG_SHARED)
-    register_object(r, x);
+  if (!(tag & RWS_FLAG_SHARED))
+    return -1;
+
+  register_object(r, x);
+  return r->objects.count - 1;
 }
 
-static void finish(rws_reader* r, SEXP x, uint8_t tag)
+static void finish(rws_reader* r, SEXP x, uint8_t tag, R_xlen_t vector_id)
 {
   if (tag & RWS_FLAG_ATTR)
-    read_attributes(r, x);
+    read_attributes(r, x, vector_id);
 }
 
 /*
@@ -464,13 +503,13 @@ static void finish(rws_reader* r, SEXP x, uint8_t tag)
  * therefore not kept. Most vectors have no attributes, and keeping every
  * one of them shows in the time it takes to read a list of small vectors.
  */
-static void finish_leaf(rws_reader* r, SEXP x, uint8_t tag)
+static void finish_leaf(rws_reader* r, SEXP x, uint8_t tag, R_xlen_t vector_id)
 {
   if ((tag & RWS_FLAG_ATTR) == 0)
     return;
 
   keep(r, x);
-  read_attributes(r, x);
+  read_attributes(r, x, vector_id);
   release(r, 1);
 }
 
@@ -527,7 +566,7 @@ static SEXP read_atomic(rws_reader* r, uint8_t tag, SEXPTYPE type, size_t elemen
     rws_corrupt("length exceeds input size");
   R_xlen_t n = (R_xlen_t) length;
   SEXP x = PROTECT(Rf_allocVector(type, n));
-  begin(r, x, tag);
+  R_xlen_t id = begin(r, x, tag);
 
   void* data;
   switch (type) {
@@ -576,7 +615,7 @@ static SEXP read_atomic(rws_reader* r, uint8_t tag, SEXPTYPE type, size_t elemen
   }
 
   UNPROTECT(1);
-  finish_leaf(r, x, tag);
+  finish_leaf(r, x, tag, id);
   return x;
 }
 
@@ -816,7 +855,7 @@ static RWS_NOINLINE SEXP read_character(rws_reader* r, uint8_t tag)
   }
   R_xlen_t n = rws_check_count(r, length, dictionary && !r->chunks ? sizeof(uint32_t) : 1);
   SEXP x = PROTECT(Rf_allocVector(STRSXP, n));
-  begin(r, x, tag);
+  R_xlen_t id = begin(r, x, tag);
 
   if (dictionary) {
     read_dictionary(r, x, n);
@@ -840,7 +879,7 @@ static RWS_NOINLINE SEXP read_character(rws_reader* r, uint8_t tag)
   }
 
   UNPROTECT(1);
-  finish_leaf(r, x, tag);
+  finish_leaf(r, x, tag, id);
   return x;
 }
 
@@ -849,12 +888,14 @@ static SEXP read_list(rws_reader* r, uint8_t tag, SEXPTYPE type)
   R_xlen_t n = rws_get_count(r, 1);
   SEXP x = Rf_allocVector(type, n);
   keep(r, x);
-  begin(r, x, tag);
+  R_xlen_t id = begin(r, x, tag);
 
+  open_vector(r, id);
   for (R_xlen_t i = 0; i < n; i++)
     SET_VECTOR_ELT(x, i, read_item(r));
+  close_vector(r, id);
 
-  finish(r, x, tag);
+  finish(r, x, tag, id);
   release(r, 1);
   return x;
 }
@@ -932,7 +973,7 @@ static SEXP read_cells(rws_reader* r, uint8_t tag, SEXP* last)
 
     SETCAR(cell, read_item(r));
     if (flags & RWS_CELL_ATTR)
-      read_attributes(r, cell);
+      read_attributes(r, cell, -1);
     *last = cell;
   }
   return x;
@@ -1001,7 +1042,7 @@ static RWS_NOINLINE SEXP read_promise(rws_reader* r, uint8_t tag)
   rws_set_promise(x, &promise);
   release(r, forced ? 2 : 1);
 
-  finish(r, x, tag);
+  finish(r, x, tag, -1);
   release(r, 1);
   return x;
 }
@@ -1040,7 +1081,7 @@ static RWS_NOINLINE SEXP read_closure(rws_reader* r, uint8_t tag)
     if (jit != 0)
       rws_set_closure_jit(x, jit);
 
-    finish(r, x, tag);
+    finish(r, x, tag, -1);
     release(r, 1);
   }
 
@@ -1435,7 +1476,7 @@ static SEXP read_frame_cells(rws_reader* r, SEXP parent, uint8_t tag)
     /* Removing a binding can leave dim and dimnames on an earlier
        cell. Like R, restore them as metadata on the frame. */
     if (flags & RWS_FRAME_ATTR)
-      read_attributes(r, cell);
+      read_attributes(r, cell, -1);
   }
 
   SEXP next = rws_r.frame(env);
@@ -1499,6 +1540,8 @@ static RWS_NOINLINE SEXP read_env(rws_reader* r, uint8_t tag)
     return x;
   }
 
+  R_xlen_t outer = r->open_from;
+  r->open_from = r->objects.count;
   uint8_t flags = rws_get_u8(r);
   if (flags & RWS_ENV_CELLS) {
     if (!r->frame_cells || (flags & ~(RWS_ENV_LOCKED | RWS_ENV_CELLS)))
@@ -1512,7 +1555,8 @@ static RWS_NOINLINE SEXP read_env(rws_reader* r, uint8_t tag)
   if (flags & RWS_ENV_LOCKED)
     R_LockEnvironment(x, FALSE);
 
-  finish(r, x, tag);
+  finish(r, x, tag, -1);
+  r->open_from = outer;
   release(r, 2);
   return x;
 }
@@ -1559,13 +1603,16 @@ static RWS_NOINLINE SEXP read_extptr(rws_reader* r, uint8_t tag)
 {
   /* an address means nothing outside the process that saved it */
   SEXP x = R_MakeExternalPtr(NULL, R_NilValue, R_NilValue);
+  R_xlen_t outer = r->open_from;
+  r->open_from = r->objects.count;
   keep(r, x);
   begin(r, x, tag | RWS_FLAG_SHARED);
 
   R_SetExternalPtrTag(x, read_item(r));
   R_SetExternalPtrProtected(x, read_item(r));
 
-  finish(r, x, tag);
+  finish(r, x, tag, -1);
+  r->open_from = outer;
   release(r, 1);
   return x;
 }
@@ -1573,10 +1620,13 @@ static RWS_NOINLINE SEXP read_extptr(rws_reader* r, uint8_t tag)
 static RWS_NOINLINE SEXP read_weakref(rws_reader* r, uint8_t tag)
 {
   SEXP x = R_MakeWeakRef(R_NilValue, R_NilValue, R_NilValue, FALSE);
+  R_xlen_t outer = r->open_from;
+  r->open_from = r->objects.count;
   keep(r, x);
   begin(r, x, tag | RWS_FLAG_SHARED);
 
-  finish(r, x, tag);
+  finish(r, x, tag, -1);
+  r->open_from = outer;
   release(r, 1);
   return x;
 }
@@ -1587,7 +1637,7 @@ static RWS_NOINLINE SEXP read_bare_object(rws_reader* r, uint8_t tag)
   keep(r, x);
   begin(r, x, tag);
 
-  finish(r, x, tag);
+  finish(r, x, tag, -1);
   release(r, 1);
   return x;
 }
@@ -1618,7 +1668,7 @@ static RWS_NOINLINE SEXP read_wrapper(rws_reader* r, uint8_t tag)
   if (!read_postorder_marker(r, tag, &x)) {
     x = rws_wrap(wrapped);
     keep(r, x);
-    begin(r, x, tag);
+    R_xlen_t id = begin(r, x, tag);
 
     /* For a wrapper, R_tryWrap() makes a shallow copy with the same
        data and metadata. The outer wrapper must point to the inner one
@@ -1633,7 +1683,7 @@ static RWS_NOINLINE SEXP read_wrapper(rws_reader* r, uint8_t tag)
       }
     }
 
-    finish(r, x, tag);
+    finish(r, x, tag, id);
     release(r, 1);
   }
 
@@ -1660,8 +1710,8 @@ static RWS_NOINLINE SEXP read_same_data(rws_reader* r, uint8_t tag)
 
   SEXP x = rws_wrap(data);
   keep(r, x);
-  begin(r, x, tag);
-  finish(r, x, tag);
+  R_xlen_t id = begin(r, x, tag);
+  finish(r, x, tag, id);
   release(r, 1);
   return x;
 }

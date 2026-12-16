@@ -478,6 +478,43 @@ test_that("a name that is bound twice does not have reading run a function", {
   expect_setequal(read_first, c("active hashed", "ordinary hashed", "active unhashed", "ordinary unhashed"))
 })
 
+test_that("a vector cannot contain itself through its elements or attributes", {
+  header <- file_header(rws_serialize(NULL, "none"))
+  item <- function(...) c(header, as.raw(c(..., 0x1f)))
+
+  # The outer object has id zero. Neither an ordinary reference nor
+  # a copy sharing its data can be one of its own elements.
+  expect_error(rws_unserialize(item(0x91, 1, 0x01, 0)), "recursive vector")
+  expect_error(rws_unserialize(item(0x91, 1, 0x1b, 0)), "recursive vector")
+  expect_error(rws_unserialize(item(0x92, 1, 0x11, 1, 0x01, 0)), "recursive vector")
+  expect_error(rws_unserialize(item(0x91, 1, 0x91, 1, 0x01, 0)), "recursive vector")
+
+  # A shared empty list or integer vector with an attribute named a.
+  for (tag in c(0xb1, 0xac))
+    expect_error(rws_unserialize(item(tag, 0, 0x89, 0x0a, 0x61, 0x01, 0, 0)), "recursive vector")
+
+  # The second vector (id one) shares data with the first (id zero).
+  # Its attribute can refer to the first vector or another completed id.
+  shared <- function(id) item(0x11, 2, 0x8c, 0, 0xbb, 0, 0x89, 0x0a, 0x61, 0x01, id, 0)
+  expect_error(rws_unserialize(shared(1)), "recursive vector")
+  expect_identical(rws_unserialize(shared(0)), list(integer(), structure(integer(), a = integer())))
+
+  # Returning through an environment is legitimate, as is a reference
+  # to a list whose elements and attributes have already been read.
+  env <- new.env(parent = emptyenv())
+  x <- list(env, NULL)
+  env$x <- x
+  out <- roundtrip(list(x, x))
+  expect_true(same_object(out[[1]], out[[2]]))
+  expect_true(same_object(out[[1]], out[[1]][[1]]$x))
+
+  # Replace the trailing NULL with a direct reference to the list.
+  # The exception for the environment no longer applies to this element.
+  bytes <- rws_serialize(x, "none")
+  bad <- c(bytes[seq_len(length(bytes) - 2L)], as.raw(c(0x01, 0, 0x1f)))
+  expect_error(rws_unserialize(bad), "recursive vector")
+})
+
 test_that("attribute names must be symbols and the list must end correctly", {
   header <- file_header(rws_serialize(NULL, compress = "none"))
   # A shared empty integer vector with attributes. Its own ID is zero.
