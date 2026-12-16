@@ -329,6 +329,10 @@ jobs:
         shell: cmd
         run: |
           for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvarsall.bat" x64 || exit /b 1
+          rem A direct build must reject /fp:fast. CMake overrides it for rws below.
+          cl /nologo /std:c11 /fp:fast /Zs /Iinst/include src/rws-api.c > "%RUNNER_TEMP%\fast-math.log" 2>&1
+          if not errorlevel 1 exit /b 1
+          findstr /L /C:"rws requires IEEE 754" "%RUNNER_TEMP%\fast-math.log" || (type "%RUNNER_TEMP%\fast-math.log" & exit /b 1)
           cmake -S . -B "%RUNNER_TEMP%\rws-oldest" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=cl "-DR_HOME=%R_OLDEST%" "-DRWS_TEST_R_HOMES=%R_NEWEST%" || exit /b 1
           cmake --build "%RUNNER_TEMP%\rws-oldest" || exit /b 1
           ctest --test-dir "%RUNNER_TEMP%\rws-oldest" --output-on-failure || exit /b 1
