@@ -1478,6 +1478,18 @@ static size_t process_block(
     consider_filter(&search, dest, size, RWS_CODEC_STORED, RWS_FILTER_PREDICT8, trial);
   }
 
+  /* A first prediction can activate the reader's key history for the
+     whole file. Require a 4 KiB gain over the other whole-block trials. */
+  const size_t group_gain = 4096;
+  if (w->prediction.group_rows && rws_is_element_width(width) && search.best.size > group_gain) {
+    uint8_t* dest = candidate_buffer(&search);
+    size_t size = rws_encode_group_lookup(w, data, n, width, dest);
+    unsigned filter = width == 4 ? RWS_FILTER_PREDICT4 : RWS_FILTER_PREDICT8;
+    rws_encoding group = { dest, size, RWS_CODEC_STORED, filter };
+    if (size && block_size(n, &group, NULL) + group_gain <= search.length + search.best.size)
+      consider_filter(&search, dest, size, RWS_CODEC_STORED, filter, NULL);
+  }
+
   best = search.best;
   length = search.length;
 

@@ -515,6 +515,7 @@ typedef struct rws_compression_policy {
   rws_search try_matrix_rows;
   bool try_masks;
   bool try_group;
+  bool try_group_lookup;
   bool try_linear;
   bool try_radix;
   bool try_derived;
@@ -538,10 +539,11 @@ typedef struct rws_block_workspace {
   uint8_t* split;   /* whole block and possible subdivisions, allocated on demand */
 } rws_block_workspace;
 
-/* Active only while encoding one payload. A trial may select different
-   lookup keys, but the histories supplying the keys stay fixed. */
+/* Active only while encoding one payload. A dictionary can advance
+   the histories between blocks. Each trial sees fixed key positions. */
 typedef struct rws_prediction {
   size_t key_rows;
+  size_t group_rows;
   size_t column_rows;
   size_t derived_rows;
   size_t start;
@@ -1031,6 +1033,7 @@ size_t rws_encode_derived(rws_writer* w, const uint8_t* data, size_t n, unsigned
 void rws_decode_derived(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest);
 
 size_t rws_encode_ordered(rws_writer* w, const uint8_t* data, size_t n, uint8_t* dest, uint8_t* scratch);
+size_t rws_encode_group_lookup(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest);
 size_t rws_encode_prediction(
   rws_writer* w,
   const uint8_t* data,
