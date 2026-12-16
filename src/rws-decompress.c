@@ -4,6 +4,51 @@
 
 static void read_records(rws_reader* r, const rws_block* b, uint8_t* dest);
 
+/* Restore the whole block before interpreting any strings or references. */
+static void read_hex(rws_reader* r, const rws_block* b, uint8_t* dest)
+{
+  uint32_t header[2];
+  if (b->stored_size <= sizeof(header))
+    rws_corrupt("invalid hex block");
+  memcpy(header, r->raw_cur, sizeof(header));
+  size_t packed = header[0];
+  size_t used = header[1];
+  if (packed <= 8 || packed >= b->stored_size || (packed - 8) % 16 || used > b->size ||
+      !rws_zstd_decompress(r->decoder, r->raw_cur + packed, b->stored_size - packed, r->work, used))
+    rws_corrupt("invalid hex block");
+
+  size_t at = 0;
+  size_t key = 8;
+  for (size_t i = 0; i < used;) {
+    unsigned command = r->work[i++];
+    if (command > 3) {
+      size_t run = command - 3;
+      if (run > used - i || run > b->size - at)
+        rws_corrupt("invalid hex run");
+      memcpy(dest + at, r->work + i, run);
+      i += run;
+      at += run;
+      continue;
+    }
+
+    bool dashed = command & 1;
+    if (key == packed || b->size - at < (dashed ? 38u : 34u))
+      rws_corrupt("invalid hex key");
+    const char* alphabet = command & 2 ? "0123456789ABCDEF" : "0123456789abcdef";
+    dest[at++] = dashed ? 0xa2 : 0x82;
+    dest[at++] = 2;
+    for (unsigned j = 0; j < 16; j++) {
+      if (dashed && (j == 4 || j == 6 || j == 8 || j == 10))
+        dest[at++] = '-';
+      unsigned byte = r->raw_cur[key++];
+      dest[at++] = (uint8_t) alphabet[byte >> 4];
+      dest[at++] = (uint8_t) alphabet[byte & 15];
+    }
+  }
+  if (at != b->size || key != packed)
+    rws_corrupt("invalid hex block");
+}
+
 /* Decode the data of the block whose header was just read into 'dest'. */
 void rws_read_block_data(rws_reader* r, const rws_block* b, uint8_t* dest)
 {
@@ -21,7 +66,10 @@ void rws_read_block_data(rws_reader* r, const rws_block* b, uint8_t* dest)
     if (!rws_raw_fill(r, b->stored_size))
       rws_corrupt("unexpected end of input");
     bool ok;
-    if (b->codec == RWS_CODEC_STRING_PLANES) {
+    if (b->codec == RWS_CODEC_HEX) {
+      read_hex(r, b, dest);
+      ok = true;
+    } else if (b->codec == RWS_CODEC_STRING_PLANES) {
       unsigned stride = r->raw_cur[0];
       if (b->stored_size <= 1 || stride < 2 || stride > RWS_MAX_STRING_STRIDE)
         rws_corrupt("invalid string planes");

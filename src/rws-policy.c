@@ -43,6 +43,7 @@ rws_compression_policy rws_policy_for(rws_compression mode)
   policy.try_derived = try_method(mode, "RWS_DERIVED");
   policy.try_radix = try_method(mode, "RWS_RADIX");
   policy.try_aligned = search_method(mode, "RWS_ALIGN", RWS_SAMPLE);
+  policy.try_hex = search_method(mode, "RWS_HEX", RWS_FULL) == RWS_FULL;
   policy.try_string_planes = search_method(mode, "RWS_STRING_PLANES", RWS_FULL) == RWS_FULL;
   policy.try_chunks = try_method(mode, "RWS_LARGE_DICTIONARIES");
   policy.try_patches = try_method(mode, "RWS_PATCHES");

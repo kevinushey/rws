@@ -150,6 +150,13 @@ test_that("payload references keep separate vectors distinct", {
   }
 })
 
+test_that("hex blocks keep the original digits, punctuation, references and exceptions", {
+  bits <- fixture_features(fixture_path("hex"))
+  expect_identical(bits[5] & as.raw(1), as.raw(1))
+  for (out in read_fixture("hex"))
+    expect_identical(out, fixture_hex())
+})
+
 check_fixture <- function(name, expected) {
   test_that(paste("restores", name), {
     for (out in read_fixture(name))

@@ -96,6 +96,17 @@ fixture_payloads <- function() {
   list(prefix, rep.int(-1L, 4095L), m, m, m + 0, prefix[[17L]] + 0L)
 }
 
+fixture_hex <- function() {
+  # Four deterministic groups of eight hexadecimal digits per key.
+  i <- as.double(1:1024)
+  parts <- sprintf("%08x", as.integer((i * (i + 1e6) * 40181) %% 2147483647))
+  ids <- do.call(paste0, split(parts, rep(1:4, each = 256L)))
+  uuid <- sub("^(.{8})(.{4})(.{4})(.{4})(.{12})$", "\\1-\\2-\\3-\\4-\\5", ids)
+  x <- ifelse(i[1:256] %% 2L == 0L, ids, uuid)
+  x[1:4] <- c(NA_character_, ".", x[10], toupper(x[5]))
+  x
+}
+
 fixture_text <- function() {
   labels <- c(letters, NA_character_)[1L + fixture_keys(4096L) %% 27L]
   block <- paste(letters[1L + fixture_keys() %% 23L], collapse = "")
