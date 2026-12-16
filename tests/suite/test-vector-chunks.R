@@ -122,8 +122,16 @@ test_that("chunk references compose with the payload and prediction histories", 
     expect_true(uses_vector_chunks(bytes))
     expect_identical(rws_unserialize(bytes), items)
 
-    # A vector rebuilt from chunks can supply a whole-payload reference.
+    # The literal enters the history before its attributes, so b
+    # replaces a and supplies the shifted vector.
     shifted <- b[-1L]
+    items <- list(structure(a, note = b), shifted)
+    bytes <- rws_serialize(items)
+    expect_true(uses_vector_chunks(bytes))
+    expect_identical(rws_unserialize(bytes), items)
+    expect_identical(written_bytes(items, TRUE), bytes)
+
+    # A vector rebuilt from chunks can supply a whole-payload reference.
     items <- list(b, shifted, shifted[])
     bytes <- rws_serialize(items)
     expect_true(uses_vector_chunks(bytes))
