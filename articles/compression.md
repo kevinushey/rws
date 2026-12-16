@@ -30,6 +30,11 @@ double columns. The reader restores separate vectors for the copied
 columns. The extra search can use more time and memory even when the
 tables turn out to be unrelated.
 
+If several measurements are missing on the same rows, compact mode can
+use an earlier column’s missing positions to restore later columns. It
+compares the cost of storing just the remaining values and a reference
+to those positions with the cost of storing each full column.
+
 ## Compare two ways to record the same measurements
 
 Suppose a meter records how many units of electricity a household uses
