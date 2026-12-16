@@ -71,6 +71,16 @@ test_that("chunk references compose with the payload and prediction histories", 
     Sys.unsetenv(compression_switches)
     Sys.setenv(RWS_PREDICT = 1)
     set.seed(273)
+    # A whole-payload reference leaves the last literal in place.
+    # Only b can supply the final shifted vector.
+    a <- random_raw(262145L)
+    b <- random_raw(262145L)
+    items <- list(a, b, a[], b[-1L])
+    bytes <- rws_serialize(items)
+    expect_true(bitwAnd(as.integer(bytes[14]), 32L) != 0L)
+    expect_true(uses_vector_chunks(bytes))
+    expect_identical(rws_unserialize(bytes), items)
+
     x <- sample.int(20L, 100000L, replace = TRUE)
     y <- x[-1L]
     lookup <- runif(20L)[y]
@@ -164,6 +174,31 @@ test_that("a callback cannot change the chunk source after it is written", {
         expect_true(uses_vector_chunks(bytes))
         expect_identical(rws_unserialize(bytes), list(x, NULL, edited))
       }
+    }
+  })
+})
+
+test_that("a read callback cannot change the snapshot for a later shifted vector", {
+  skip_if_not_installed("data.table")
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    set.seed(278)
+    x <- sample.int(1000L, 300000L, TRUE)
+    wrapped <- structure(list(a = x), class = "rws_edit_restored_chunk")
+    unwrap <- function(a) {
+      d <- structure(list(a = a), class = "data.frame", row.names = .set_row_names(length(a)))
+      data.table::set(d, i = 100L, j = "a", value = -1L)
+      NULL
+    }
+    rws_register_wrapper("rws_edit_restored_chunk", function(obj) obj$a, unwrap)
+    on.exit(rws_unregister_wrapper("rws_edit_restored_chunk"))
+
+    for (mode in c("balanced", "compact")) {
+      bytes <- rws_serialize(list(x, wrapped, x[-1L]), mode)
+      expect_true(uses_vector_chunks(bytes))
+      out <- rws_unserialize(bytes)
+      expect_identical(out[[1]][100L], -1L)
+      expect_identical(out[[3]], x[-1L])
     }
   })
 })
