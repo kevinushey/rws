@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
-# Run from the repository root with R, CMake and clang on PATH.
+# Run from the repository root with R, CMake, GCC and clang on PATH.
+# On macOS, set GCC to a versioned executable such as gcc-16.
 set -euo pipefail
 
 dir=$(mktemp -d)
 trap 'rm -rf "$dir"' EXIT
 
-for flag in -ffast-math -ffinite-math-only; do
-  if cc "$flag" -Iinst/include -fsyntax-only src/rws-api.c 2>"$dir/error"; then
+# GCC exposes individual macros for reciprocal math and signed zeros.
+for flag in -ffast-math -ffinite-math-only -freciprocal-math -fno-signed-zeros; do
+  if "${GCC:-gcc}" "$flag" -Iinst/include -fsyntax-only src/rws-api.c 2>"$dir/error"; then
     echo "rws compiled with $flag" >&2
     exit 1
   fi
