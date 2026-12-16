@@ -246,6 +246,12 @@ typedef struct rws_header {
 #define RWS_CODEC_STRING_PLANES 7
 #define RWS_VERSION_STRING_PLANES RWS_FEATURE(24)
 #define RWS_MAX_STRING_STRIDE 64
+/* The offset of a compressed command frame and its decoded size, as
+   two uint32_t values, then 16 bytes per key. Commands 0..3 give
+   dashes in bit 0 and uppercase in bit 1. A larger command copies
+   that value minus three literal bytes from the frame. */
+#define RWS_CODEC_HEX 8
+#define RWS_VERSION_HEX RWS_FEATURE(32)
 #define RWS_CODEC_PREFIX 3
 #define RWS_VERSION_PREFIX RWS_FEATURE(17)
 #define RWS_CODEC_MASK 0x0f
@@ -510,7 +516,7 @@ enum {
 
 #define RWS_BLOCK_VERSIONS ( \
   RWS_VERSION_PALETTE | RWS_VERSION_XOR64 | RWS_VERSION_SCALES | \
-  RWS_VERSION_STRING_PLANES | RWS_VERSION_DELTA | RWS_VERSION_PATCHES | \
+  RWS_VERSION_STRING_PLANES | RWS_VERSION_HEX | RWS_VERSION_DELTA | RWS_VERSION_PATCHES | \
   RWS_VERSION_PREDICT | RWS_VERSION_DOUBLE_DICTIONARY | RWS_VERSION_COLUMNS | \
   RWS_VERSION_DERIVED | RWS_VERSION_GRID | RWS_VERSION_WIDE | RWS_VERSION_VECTOR_CHUNKS | \
   RWS_VERSION_RECORDS | RWS_VERSION_ORDERED | RWS_VERSION_PREFIX | \

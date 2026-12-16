@@ -1,5 +1,5 @@
 compression_switches <- c(
-  "RWS_STRING_PLANES", "RWS_ROW_MAPS",
+  "RWS_STRING_PLANES", "RWS_HEX", "RWS_ROW_MAPS",
   "RWS_MATRIX_ROWS", "RWS_SCALES",
   "RWS_GROUP", "RWS_LINEAR", "RWS_RADIX", "RWS_DERIVED", "RWS_ALIGN", "RWS_PREDICT",
   "RWS_GRID", "RWS_TEXT_PREFIX", "RWS_STRING_DELTAS",
@@ -22,6 +22,13 @@ compression_test <- function(code) {
   })
   set_compression_switches("0")
   force(code)
+}
+
+hex_keys <- function(n) {
+  b <- as.raw(sample.int(256L, n * 16L, replace = TRUE) - 1L)
+  id <- do.call(paste0, as.data.frame(matrix(format(b), ncol = 16L, byrow = TRUE)))
+  uuid <- sub("^(.{8})(.{4})(.{4})(.{4})(.{12})$", "\\1-\\2-\\3-\\4-\\5", id)
+  ifelse(sample(c(TRUE, FALSE), n, replace = TRUE), id, uuid)
 }
 
 has_row_map <- function(bytes) has_feature(bytes, 30)

@@ -87,7 +87,7 @@ rws_header rws_decode_header(rws_reader* r)
 
 /* A shuffled or XOR block always uses Zstandard. A sized filter stores
    its own variable-length payload verbatim. Only unfiltered blocks can
-   use the record, prefix and string-plane codecs. */
+   use the record, prefix, hex and string-plane codecs. */
 enum { UNFILTERED, ZSTD_ONLY, PACKED, SIZED };
 
 typedef struct counters {
@@ -142,6 +142,8 @@ void rws_account_method(rws_diagnostics* stats, const rws_encoding* chosen, size
   if (info->layout == UNFILTERED) {
     if (chosen->codec == RWS_CODEC_RECORDS)
       count = (counters) COUNTERS(record);
+    else if (chosen->codec == RWS_CODEC_HEX)
+      count = (counters) COUNTERS(packed);
     else if (chosen->codec == RWS_CODEC_STRING_PLANES)
       count = (counters) COUNTERS(shuffled);
     else if (chosen->codec != RWS_CODEC_STORED)
@@ -174,6 +176,8 @@ rws_features rws_block_version(const rws_encoding* best, const rws_packing* plan
     version = RWS_VERSION_ORDERED;
   if (best->codec == RWS_CODEC_PREFIX)
     version = RWS_VERSION_PREFIX;
+  if (best->codec == RWS_CODEC_HEX)
+    version = RWS_VERSION_HEX;
   if (best->codec == RWS_CODEC_STRING_PLANES)
     version = RWS_VERSION_STRING_PLANES;
   if (best->codec == RWS_CODEC_RECORDS)
@@ -307,6 +311,10 @@ void rws_read_block_header(rws_reader* r, rws_block* b)
   }
   const filter_info* info = &filters[b->filter];
 
+  if (b->codec == RWS_CODEC_HEX &&
+      (!(r->block_versions & RWS_VERSION_HEX) || b->filter != RWS_FILTER_NONE))
+    rws_corrupt("invalid hex block");
+
   if (b->codec == RWS_CODEC_STRING_PLANES &&
       (!(r->block_versions & RWS_VERSION_STRING_PLANES) || b->filter != RWS_FILTER_NONE))
     rws_corrupt("invalid string planes");
@@ -350,6 +358,7 @@ void rws_read_block_header(rws_reader* r, rws_block* b)
     if (b->filter != RWS_FILTER_NONE || !(r->block_versions & RWS_VERSION_RECORDS))
       rws_corrupt("invalid record block");
     /* fall through */
+  case RWS_CODEC_HEX:
   case RWS_CODEC_STRING_PLANES:
   case RWS_CODEC_PREFIX:
   case RWS_CODEC_ZSTD: {

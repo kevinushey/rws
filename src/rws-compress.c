@@ -571,6 +571,103 @@ static bool plain_like_trial(rws_writer* w, block_trial* trial, const uint8_t* d
   return probe != 0 && probe <= trial_limit(trial->probe) && trial->probe <= trial_limit(probe);
 }
 
+/* Recognize the bytes of one new 32-digit key, with or without UUID
+   punctuation. The two-byte length and encoding are part of the match.
+   Return its width including that header, or zero for a literal. */
+static unsigned hex_key(const uint8_t* p, size_t left, uint8_t* packed, uint8_t* style)
+{
+  if (left < 34 || (p[0] != 0x82 && p[0] != 0xa2) || p[1] != 2)
+    return 0;
+  bool dashed = p[0] == 0xa2;
+  p += 2;
+
+  uint8_t digits[32];
+  if (dashed) {
+    if (left < 38 || p[8] != '-' || p[13] != '-' || p[18] != '-' || p[23] != '-')
+      return 0;
+    memcpy(digits, p, 8);
+    memcpy(digits + 8, p + 9, 4);
+    memcpy(digits + 12, p + 14, 4);
+    memcpy(digits + 16, p + 19, 4);
+    memcpy(digits + 20, p + 24, 12);
+    p = digits;
+  }
+
+  /* Bit 4 marks a valid digit, bits 5 and 6 mark lower and upper case. */
+  static const uint8_t values[256] = {
+    ['0'] = 0x10, ['1'] = 0x11, ['2'] = 0x12, ['3'] = 0x13, ['4'] = 0x14,
+    ['5'] = 0x15, ['6'] = 0x16, ['7'] = 0x17, ['8'] = 0x18, ['9'] = 0x19,
+    ['a'] = 0x3a, ['b'] = 0x3b, ['c'] = 0x3c, ['d'] = 0x3d, ['e'] = 0x3e, ['f'] = 0x3f,
+    ['A'] = 0x5a, ['B'] = 0x5b, ['C'] = 0x5c, ['D'] = 0x5d, ['E'] = 0x5e, ['F'] = 0x5f
+  };
+  unsigned valid = 0x10;
+  unsigned cases = 0;
+  for (unsigned i = 0; i < 16; i++) {
+    unsigned a = values[p[2 * i]];
+    unsigned b = values[p[2 * i + 1]];
+    valid &= a & b;
+    cases |= a | b;
+    packed[i] = (uint8_t) ((a << 4) | (b & 15));
+  }
+
+  if (!valid || (cases & 0x60) == 0x60)
+    return 0;
+  *style = (uint8_t) (dashed | ((cases & 0x40) >> 5));
+  return dashed ? 38 : 34;
+}
+
+/* The high-entropy digits stay raw. Compress just their styles and the
+   intervening bytes, including references or parts of a split literal.
+   A missed key costs space only in this trial. */
+static size_t encode_hex(rws_block_workspace* space, const uint8_t* data, size_t n, uint8_t* dest)
+{
+  /* A length alone would also match ordinary text of that width.
+     Look for complete keys in a KiB spread over the text block. */
+  unsigned hits = 0;
+  for (size_t i = 0; i < 8; i++) {
+    size_t start = i * (n / 8);
+    for (size_t j = start; j < start + 128; j++) {
+      uint8_t style;
+      if ((data[j] == 0x82 || data[j] == 0xa2) && hex_key(data + j, n - j, dest, &style))
+        hits++;
+    }
+  }
+  if (hits < 16)
+    return 0;
+
+  uint8_t* commands = (uint8_t*) space->codes;
+  size_t used = 0;
+  /* With at least 34 bytes consumed per 16-byte key, the keys plus
+     their eight-byte header always fit in a block of at least 4 KiB. */
+  size_t packed = 8;
+  unsigned run = 0;
+  for (size_t i = 0; i < n;) {
+    uint8_t style;
+    unsigned width = hex_key(data + i, n - i, dest + packed, &style);
+    if (used + 2 > n)
+      return 0;
+    if (width) {
+      packed += 16;
+      commands[used++] = style;
+      i += width;
+      run = 0;
+    } else {
+      if (!run)
+        commands[used++] = 3;
+      commands[used - run - 1]++;
+      commands[used++] = data[i++];
+      if (++run == 252)
+        run = 0;
+    }
+  }
+  if (packed == 8)
+    return 0;
+  uint32_t header[] = { (uint32_t) packed, (uint32_t) used };
+  memcpy(dest, header, sizeof(header));
+  size_t size = rws_zstd_compress(space->encoder, commands, used, dest + packed, n - packed);
+  return size ? packed + size : 0;
+}
+
 /* Both level 6 trials allow small vectors to share a text block.
    Count only text and metadata towards the minimum. Blocks dominated
    by numeric payloads may already have a record layout to compare. */
@@ -1201,6 +1298,18 @@ static size_t process_block(
     size_t size = rws_zstd_compress(space->encoder, planes, n, dest + 1, n - 1);
     if (size != 0) {
       rws_encoding candidate = { dest, size + 1, RWS_CODEC_STRING_PLANES, RWS_FILTER_NONE };
+      consider(&best, &candidate, n, NULL);
+    }
+  }
+
+  /* Skip blocks already near 16 bytes per key. For string planes the
+     first byte gives the stride, including the two literal header bytes. */
+  if (w->policy.try_hex && eligible && data == w->buffer && best.size > n * 2 / 5 &&
+      (best.codec != RWS_CODEC_STRING_PLANES || best.size * best.data[0] > n * 33 / 2)) {
+    uint8_t* dest = best.data == buffer ? buffer + RWS_BLOCK_SIZE + RWS_BLOCK_HEADER_MAX : buffer;
+    size_t size = encode_hex(space, data, n, dest);
+    if (size) {
+      rws_encoding candidate = { dest, size, RWS_CODEC_HEX, RWS_FILTER_NONE };
       consider(&best, &candidate, n, NULL);
     }
   }
