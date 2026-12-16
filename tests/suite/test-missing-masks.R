@@ -242,12 +242,21 @@ test_that("mask slots and dense payload lengths are checked before expansion", {
   expect_error(rws_unserialize(stream(tag = 15)), "invalid missingness mask")
   expect_error(rws_unserialize(stream(dense = 2L)), "corrupt or truncated")
 
+  integer_item <- function(x) c(as.raw(12), varints(length(x)), writeBin(x, raw()))
+  check_slot <- function(prefix, slot) {
+    items <- do.call(c, lapply(prefix, integer_item))
+    payload <- c(as.raw(c(17, length(prefix) + 1L)), items, as.raw(12), marker,
+                 as.raw(slot), writeBin(rep(2L, 2048), raw()), as.raw(31))
+    bytes <- c(header, varints(length(payload)), as.raw(0), payload)
+    expect_identical(rws_unserialize(bytes), c(prefix, list(b)))
+  }
+
+  # Only mixed masks take slots. A repeated mask leaves the next slot free.
+  check_slot(list(integer(4096), rep(NA_integer_, 4096), a), 0L)
+
   # The writer may skip a trial for a single run, but the corresponding
   # literal still occupies slot zero. The alternating mask is in slot one.
   clustered <- sort(a, na.last = TRUE)
-  integer_item <- function(x) c(as.raw(12), varints(length(x)), writeBin(x, raw()))
-  payload <- c(as.raw(c(17, 3)), integer_item(clustered), integer_item(a),
-               as.raw(12), marker, as.raw(1), writeBin(rep(2L, 2048), raw()), as.raw(31))
-  bytes <- c(header, varints(length(payload)), as.raw(0), payload)
-  expect_identical(rws_unserialize(bytes), list(clustered, a, b))
+  check_slot(list(clustered, a), 1L)
+  check_slot(list(clustered, clustered + 1L, a), 1L)
 })
