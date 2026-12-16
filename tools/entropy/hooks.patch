@@ -1,0 +1,309 @@
+--- a/src/rws-columns.c
++++ b/src/rws-columns.c
+@@ -435,6 +435,8 @@
+   memcpy(dest + 4, &p->start, 4);
+   memcpy(dest + 8, &p->slope, 4);
+   memcpy(dest + 12, &p->exceptions, 4);
++  if (t->space->entropy && p->method != GROUP_RAW)
++    rws_entropy_frame(t->space, dest, p->exceptions * 8, true, size + HEADER);
+   memcpy(dest + HEADER, t->scratch, size);
+   t->best = size + HEADER;
+ }
+@@ -655,9 +657,15 @@
+
+   bool raw = p.method == GROUP_RAW;
+   size_t length = raw ? n : count * 4 + p.exceptions * 8;
+-  if (!rws_zstd_decompress(r->decoder, r->work + HEADER, bytes - HEADER, r->codes, length))
+-    rws_corrupt("invalid column frame");
+-  rws_unshuffle((const uint8_t*) r->codes, r->work, raw ? n : count * 4, raw ? width : 4);
++  if (r->entropy) {
++    if (raw)
++      rws_corrupt("invalid entropy column");
++    rws_entropy_residual(r, bytes, count, p.exceptions * 8);
++  } else {
++    if (!rws_zstd_decompress(r->decoder, r->work + HEADER, bytes - HEADER, r->codes, length))
++      rws_corrupt("invalid column frame");
++    rws_unshuffle((const uint8_t*) r->codes, r->work, raw ? n : count * 4, raw ? width : 4);
++  }
+
+   const int32_t* a = key_at(cols, p.first, p.start);
+   const int32_t* b = key_at(cols, p.second, p.start);
+--- a/src/rws-compress.c
++++ b/src/rws-compress.c
+@@ -1256,6 +1256,12 @@
+   bool use_plain = plain.size != 0 && recent && trial->plain && plain_like_trial(w, trial, data, &plain);
+   rws_encoding best = use_plain ? plain : encode_block(w, stats, data, n, width, trial, follow, text_zstd, plan, &plain);
+
++  /* In compact mode encode_block has just produced the ordinary codes. */
++  rws_entropy* entropy = space->entropy && rws_is_element_width(width) && n >= RWS_FILTER_MIN_SIZE ?
++                         space->entropy : NULL;
++  if (entropy)
++    rws_entropy_plan(space, n, width, block_size(n, &best, plan), plan);
++
+   if (text) {
+     if (w->prefix.size) {
+       /* A width-one block has no packed candidate in the first buffer. */
+@@ -1439,6 +1445,8 @@
+     size_t size = rws_encode_delta(space, w->policy.try_delta, data, n, width, plan, search.best.size, dest);
+     unsigned filter = width == 4 ? RWS_FILTER_DELTA4 : RWS_FILTER_DELTA8;
+     consider_filter(&search, dest, size, RWS_CODEC_STORED, filter, trial);
++    if (entropy && entropy->defer && search.best.filter == filter)
++      memcpy(entropy->codes, space->codes, 4 * (n / width - 1));
+   }
+
+   if (w->policy.try_patches && rws_is_element_width(width) && n >= RWS_FILTER_MIN_SIZE) {
+@@ -1480,6 +1488,17 @@
+
+   best = search.best;
+   length = search.length;
++  if (entropy && entropy->defer)
++    rws_entropy_finish(entropy, &best, length);
++  if (entropy && entropy->winner.data && 100 * entropy->limit <= 97 * (length + best.size)) {
++    best = entropy->winner;
++    uint8_t* dest = candidate_buffer(&search);
++    memcpy(dest, best.data, best.size);
++    best.data = dest;
++    if (rws_is_pack_filter(best.filter))
++      plan = entropy->plan;
++    length = rws_encode_block_header(header, n, &best, plan);
++  }
+
+   if (records) {
+     rws_encoding gathered = { w->records->encoded, records, RWS_CODEC_RECORDS, RWS_FILTER_NONE };
+--- a/src/rws-decompress.c
++++ b/src/rws-decompress.c
+@@ -53,13 +53,14 @@
+ void rws_read_block_data(rws_reader* r, const rws_block* b, uint8_t* dest)
+ {
+   r->unpolled += b->size;
++  r->entropy = b->codec == RWS_CODEC_ENTROPY;
+
+   /* a filter is undone from the work area */
+   uint8_t* target = b->filter == RWS_FILTER_NONE ? dest : r->work;
+
+   if (b->codec == RWS_CODEC_RECORDS) {
+     read_records(r, b, dest);
+-  } else if (b->codec == RWS_CODEC_STORED) {
++  } else if (b->codec == RWS_CODEC_STORED || r->entropy) {
+     rws_raw_read(r, target, b->filtered_size);
+   } else {
+     /* a stored size is smaller than RWS_BLOCK_SIZE, so the buffer can hold it */
+@@ -162,7 +163,10 @@
+   case RWS_FILTER_PACK4:
+   case RWS_FILTER_PACK8:
+     memset(r->work + b->filtered_size, 0, RWS_PACK_SLACK);
+-    rws_unpack(r->work, b->size, rws_filter_width(b->filter), &b->packing, r->codes, dest);
++    if (r->entropy)
++      rws_entropy_unpack(r, b, dest);
++    else
++      rws_unpack(r->work, b->size, rws_filter_width(b->filter), &b->packing, r->codes, dest);
+     break;
+   default:
+     break;
+--- a/src/rws-filter.c
++++ b/src/rws-filter.c
+@@ -1720,6 +1720,17 @@
+     integers_from_codes(codes, count, packing, dest);
+   else
+     doubles_from_codes(codes, count, packing, dest);
++}
++
++void rws_entropy_unpack(rws_reader* r, const rws_block* b, uint8_t* dest)
++{
++  unsigned width = rws_filter_width(b->filter);
++  size_t count = b->size / width;
++  rws_entropy_read(r->work, b->stored_size, count, b->packing.bits, r->codes);
++  if (width == 4)
++    integers_from_codes(r->codes, count, &b->packing, dest);
++  else
++    doubles_from_codes(r->codes, count, &b->packing, dest);
+ }
+
+ /* A 16-bit count, distinct original patterns in first-use order, then
+@@ -2187,6 +2198,8 @@
+   dest[16] = (uint8_t) bits;
+   dest[17] = (uint8_t) exponent;
+   dest[18] = (uint8_t) missing;
++  if (w->entropy)
++    rws_entropy_delta(w, dest);
+   pack_codes(w->codes, count - 1, bits, dest + DELTA_HEADER);
+   return bytes;
+ }
+@@ -2197,7 +2210,7 @@
+   if (bytes < DELTA_HEADER)
+     rws_corrupt("invalid delta header");
+   unsigned bits = r->work[16], exponent = r->work[17], missing = r->work[18];
+-  if (bits > 32 || bytes != DELTA_HEADER + rws_packed_size(count - 1, bits) ||
++  if (bits > 32 || (!r->entropy && bytes != DELTA_HEADER + rws_packed_size(count - 1, bits)) ||
+       exponent > RWS_MAX_EXPONENT || (exponent && width == 4) ||
+       missing > 1 || (missing && (width == 8 || bits == 0)))
+     rws_corrupt("invalid delta packing");
+@@ -2211,7 +2224,10 @@
+   if (low < -2 * limit || low > 2 * limit)
+     rws_corrupt("invalid delta minimum");
+
+-  unpack_codes(r->work + DELTA_HEADER, count - 1, bits, r->codes);
++  if (r->entropy)
++    rws_entropy_read(r->work + DELTA_HEADER, bytes - DELTA_HEADER, count - 1, bits, r->codes);
++  else
++    unpack_codes(r->work + DELTA_HEADER, count - 1, bits, r->codes);
+   for (size_t i = 0; i < count; i++) {
+     if (i != 0) {
+       uint32_t code = r->codes[i - 1];
+--- a/src/rws-format.c
++++ b/src/rws-format.c
+@@ -174,6 +174,8 @@
+     version = RWS_VERSION_DERIVED;
+   if (version == RWS_VERSION_PREDICT && best->data[0] >= RWS_ORDERED_FIRST)
+     version = RWS_VERSION_ORDERED;
++  if (best->codec == RWS_CODEC_ENTROPY)
++    version |= RWS_VERSION_ENTROPY;
+   if (best->codec == RWS_CODEC_PREFIX)
+     version = RWS_VERSION_PREFIX;
+   if (best->codec == RWS_CODEC_HEX)
+@@ -340,6 +342,18 @@
+
+   if (b->filter == RWS_FILTER_XOR64 && b->codec != RWS_CODEC_ZSTD)
+     rws_corrupt("invalid xor64 block");
++
++  if (b->codec == RWS_CODEC_ENTROPY) {
++    if (!(r->block_versions & RWS_VERSION_ENTROPY) ||
++        !(info->layout == PACKED || version == RWS_VERSION_DELTA ||
++          (version & (RWS_VERSION_PREDICT | RWS_VERSION_COLUMNS))))
++      rws_corrupt("invalid entropy filter");
++    uint64_t bytes = raw_varint(r);
++    if (bytes == 0 || bytes >= b->size)
++      rws_corrupt("invalid entropy length");
++    b->stored_size = b->filtered_size = (size_t) bytes;
++    return;
++  }
+
+   if (info->layout == SIZED) {
+     uint64_t bytes = raw_varint(r);
+--- a/src/rws-format.h
++++ b/src/rws-format.h
+@@ -254,6 +254,8 @@
+ #define RWS_VERSION_HEX RWS_FEATURE(32)
+ #define RWS_CODEC_PREFIX 3
+ #define RWS_VERSION_PREFIX RWS_FEATURE(17)
++#define RWS_CODEC_ENTROPY 10
++#define RWS_VERSION_ENTROPY RWS_FEATURE(34)
+ #define RWS_CODEC_MASK 0x0f
+
+ /*
+@@ -515,7 +517,7 @@
+ #define RWS_MATRIX_MAX_BYTES (64u << 20)
+
+ #define RWS_BLOCK_VERSIONS ( \
+-  RWS_VERSION_PALETTE | RWS_VERSION_XOR64 | RWS_VERSION_SCALES | \
++  RWS_VERSION_ENTROPY | RWS_VERSION_PALETTE | RWS_VERSION_XOR64 | RWS_VERSION_SCALES | \
+   RWS_VERSION_STRING_PLANES | RWS_VERSION_HEX | RWS_VERSION_DELTA | RWS_VERSION_PATCHES | \
+   RWS_VERSION_PREDICT | RWS_VERSION_DOUBLE_DICTIONARY | RWS_VERSION_COLUMNS | \
+   RWS_VERSION_DERIVED | RWS_VERSION_GRID | RWS_VERSION_WIDE | RWS_VERSION_VECTOR_CHUNKS | \
+--- a/src/rws-internal.h
++++ b/src/rws-internal.h
+@@ -530,7 +530,24 @@
+ rws_compression_policy rws_policy_for(rws_compression mode);
+
+ /* Scratch shared by successive candidates. No predictor history lives here. */
++typedef struct rws_entropy {
++  unsigned lanes;
++  bool defer;
++  size_t frame_size;
++  unsigned frame_filter;
++  size_t extra;
++  uint8_t frame[16];
++  unsigned width;
++  size_t n;
++  size_t limit;
++  const rws_packing* plan;
++  rws_encoding winner;
++  uint8_t data[2][RWS_BLOCK_SIZE];
++  uint32_t codes[RWS_BLOCK_SIZE / 4];
++} rws_entropy;
++
+ typedef struct rws_block_workspace {
++  rws_entropy* entropy;
+   uint8_t* work;    /* a block being filtered and compressed */
+   uint32_t* codes;  /* for rws_pack() */
+   int64_t* wholes;  /* for rws_pack_plan() */
+@@ -801,6 +818,7 @@
+ } rws_id_table;
+
+ typedef struct rws_reader {
++  bool entropy;
+   const uint8_t* cur;
+   const uint8_t* end;
+
+@@ -1002,6 +1020,14 @@
+   size_t best,
+   uint8_t* dest
+ );
++void rws_entropy_plan(rws_block_workspace*, size_t, unsigned, size_t, const rws_packing*);
++void rws_entropy_delta(rws_block_workspace*, const uint8_t*);
++void rws_entropy_frame(rws_block_workspace*, const uint8_t*, size_t, bool, size_t);
++void rws_entropy_finish(rws_entropy*, const rws_encoding*, size_t);
++void rws_entropy_read(const uint8_t*, size_t, size_t, unsigned, uint32_t*);
++void rws_entropy_residual(rws_reader*, size_t, size_t, size_t);
++void rws_entropy_unpack(rws_reader*, const rws_block*, uint8_t*);
++
+ void rws_decode_delta(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest);
+
+ bool rws_plan_grid(
+--- a/src/rws-io.c
++++ b/src/rws-io.c
+@@ -422,6 +422,7 @@
+
+ static void free_workspace(rws_block_workspace* space)
+ {
++  free(space->entropy);
+   free(space->split);
+   free(space->work);
+   free(space->codes);
+@@ -432,6 +433,16 @@
+ void rws_writer_start_blocks(rws_writer* w)
+ {
+   init_workspace(&w->workspace);
++  const char* lanes = getenv("RWS_ENTROPY");
++  if (w->policy.mode == RWS_COMPACT && lanes &&
++      (!strcmp(lanes, "1") || !strcmp(lanes, "2") || !strcmp(lanes, "4"))) {
++    w->workspace.entropy = malloc(sizeof(rws_entropy));
++    if (!w->workspace.entropy)
++      Rf_error("rws: cannot allocate memory");
++    w->workspace.entropy->lanes = lanes[0] - '0';
++    const char* winner = getenv("RWS_ENTROPY_WINNER");
++    w->workspace.entropy->defer = winner && !strcmp(winner, "1");
++  }
+   w->histories.predict = w->policy.try_predict != RWS_SKIP;
+   w->histories.lookup.stats = w->stats;
+   w->histories.lookup.sampled = w->policy.try_predict == RWS_SAMPLE;
+--- a/src/rws-predict.c
++++ b/src/rws-predict.c
+@@ -460,6 +460,8 @@
+   memcpy(dest + 1, p->keys, 3);
+   memcpy(dest + 4, &p->parameter, 4);
+   memcpy(dest + 8, &p->special, 8);
++  if (w->workspace.entropy && p->method != LOOKUP)
++    rws_entropy_frame(&w->workspace, dest, 0, false, length + HEADER_SIZE);
+   memcpy(dest + HEADER_SIZE, scratch, length);
+   return HEADER_SIZE + length;
+ }
+@@ -727,9 +729,15 @@
+   }
+
+   unsigned size = p.method == LOOKUP ? width : 4;
+-  if (!rws_zstd_decompress(r->decoder, r->work + HEADER_SIZE, bytes - HEADER_SIZE, r->codes, count * size))
+-    rws_corrupt("invalid prediction frame");
+-  rws_unshuffle((uint8_t*) r->codes, r->work, count * size, size);
++  if (r->entropy) {
++    if (p.method == LOOKUP)
++      rws_corrupt("invalid entropy predictor");
++    rws_entropy_residual(r, bytes, count, 0);
++  } else {
++    if (!rws_zstd_decompress(r->decoder, r->work + HEADER_SIZE, bytes - HEADER_SIZE, r->codes, count * size))
++      rws_corrupt("invalid prediction frame");
++    rws_unshuffle((uint8_t*) r->codes, r->work, count * size, size);
++  }
+
+   if (p.method == LOOKUP) {
+     lookup(keys, r->work, count, width, r->codes, dest, true);

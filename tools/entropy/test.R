@@ -1,0 +1,71 @@
+# Run in a checkout against the temporary #280 benchmark build.
+library(rws)
+source("tests/suite/helper.R")
+set.seed(280)
+Sys.unsetenv(c(compression_switches, "RWS_ENTROPY_WINNER", "RWS_ENTROPY"))
+prefix <- c(pack = 0L, delta = 19L, predict = 20L, column = 20L)
+check <- function(x, kind = NULL, win = TRUE, wide = FALSE) {
+  Sys.unsetenv("RWS_ENTROPY")
+  base <- rws_serialize(x, "compact")
+  for (states in c(1L, 2L, 4L)) {
+    Sys.setenv(RWS_ENTROPY = states)
+    data <- rws_serialize(x, "compact")
+    Sys.unsetenv("RWS_ENTROPY")
+    stopifnot(identical(x, rws_unserialize(data), num.eq = FALSE, single.NA = FALSE))
+    if (win) {
+      stopifnot(length(data) < length(base), has_feature(data, 34))
+      b <- written_blocks(data)
+      active <- b$method %% 16L == 10L
+      stopifnot(any(active & b$filter == kind))
+      at <- b$payload[active] + prefix[b$filter[active]]
+      stopifnot(all(as.integer(data[at]) == states))
+      if (wide)
+        stopifnot(any(as.integer(data[at + 1]) > 8 & as.integer(data[at + 2]) > 0))
+    } else {
+      stopifnot(identical(data, base))
+    }
+  }
+}
+for (n in 65533:65536) {
+  check(runif(n) < .05, "pack")
+  check(as.integer(rgeom(n, .01)), "pack", wide = TRUE)
+  check(cumsum(sample(c(1L, 1L, 1L, 2L, 7L), n, TRUE)), "delta")
+  keys <- sample.int(100000L, n, TRUE)
+  noise <- sample(-2L:2L, n, TRUE, prob = c(.01, .04, .9, .04, .01))
+  check(list(keys, 2L * keys + noise), "column")
+}
+check(runif(1e6) < .5, win = FALSE)
+check(rep(1:4, each = 1024L, length.out = 1000000L), win = FALSE)
+check(rep(1:2, 200), win = FALSE)
+# Include bitwise-distinct exceptional doubles in both payload types.
+n <- 65535L
+keys <- sample.int(50000L, n, TRUE)
+noise <- sample(-2L:2L, n, TRUE, prob = c(.01, .04, .90, .04, .01))
+d <- as.double(2 * keys + noise)
+d[c(2, 13, 18, 80, 30406)] <- c(-0, Inf, -Inf, NA_real_, NaN)
+check(list(keys, d), "column")
+d <- as.double(rgeom(n, .01))
+d[c(2, 13, 18)] <- c(-0, NaN, NA_real_)
+check(d, "pack", wide = TRUE)
+steps <- cumsum(sample(c(1L, 1L, 1L, 2L, 7L), n, TRUE))
+steps[c(3, 33, 37)] <- NA_integer_
+check(steps, "delta")
+Sys.setenv(RWS_DELTA = 0)
+check(cumsum(noise), "predict")
+Sys.unsetenv("RWS_DELTA")
+
+# A narrower search keeps the ordinary predictor despite losing the
+# delta trial, and each decoder reads its own lane count from the stream.
+Sys.setenv(RWS_ENTROPY_WINNER = 1)
+check(cumsum(noise), "predict")
+check(list(keys, 2L * keys + noise), "column")
+Sys.unsetenv("RWS_ENTROPY_WINNER")
+
+# Compact is the only mode in this experiment.
+for (mode in c("fast", "balanced")) {
+  Sys.setenv(RWS_ENTROPY = 4)
+  data <- rws_serialize(steps, mode)
+  Sys.unsetenv("RWS_ENTROPY")
+  stopifnot(identical(data, rws_serialize(steps, mode)))
+}
+cat("entropy checks passed\n")
