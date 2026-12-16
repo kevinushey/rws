@@ -262,15 +262,33 @@ static SEXP r_rws_borrowed_size(SEXP object, SEXP compress)
 }
 
 /* A separate, untimed run of the compressed memory writer. */
-static SEXP r_rws_diagnostics(SEXP object)
+static void collect_diagnostics(SEXP object, rws_compression compression, rws_diagnostics* stats)
 {
   borrowed_call call;
   memset(&call, 0, sizeof(call));
-  rws_diagnostics stats = { 0 };
-  call.writer.stats = &stats;
+  call.writer.stats = stats;
   call.object = object;
-  call.writer.compression = RWS_BALANCED;
+  call.writer.compression = compression;
   R_UnwindProtect(borrowed_body, &call, borrowed_cleanup, &call, NULL);
+}
+
+/* Count both extra frame attempts on a single block of doubles, even
+   when they lose to the separate frames. */
+static SEXP r_rws_compact_trials(SEXP object)
+{
+  rws_diagnostics stats = { 0 };
+  collect_diagnostics(object, RWS_COMPACT, &stats);
+  SEXP result = PROTECT(Rf_allocVector(REALSXP, 2));
+  REAL(result)[0] = (double) stats.plain_trials;
+  REAL(result)[1] = (double) stats.whole_trials;
+  UNPROTECT(1);
+  return result;
+}
+
+static SEXP r_rws_diagnostics(SEXP object)
+{
+  rws_diagnostics stats = { 0 };
+  collect_diagnostics(object, RWS_BALANCED, &stats);
 
   static const char* names[] = {
     "metadata",
@@ -509,6 +527,7 @@ static const R_CallMethodDef call_methods[] = {
   { "r_rws_bare_object", (DL_FUNC) &r_rws_bare_object, 0 },
   { "r_rws_fresh_state", (DL_FUNC) &r_rws_fresh_state, 1 },
   { "r_rws_diagnostics", (DL_FUNC) &r_rws_diagnostics, 1 },
+  { "r_rws_compact_trials", (DL_FUNC) &r_rws_compact_trials, 1 },
   { "r_rws_borrowed_size", (DL_FUNC) &r_rws_borrowed_size, 2 },
   { "r_rws_shuffle", (DL_FUNC) &r_rws_shuffle, 5 },
   { "r_rws_pack", (DL_FUNC) &r_rws_pack, 2 },

@@ -753,6 +753,8 @@ static size_t compress_planes(
       return size;
   }
 
+  if (w->stats != NULL && planes == 8)
+    w->stats->whole_trials++;
   size_t whole = rws_zstd_compress(w->encoder, source, n, spare, bound);
   if (whole == 0 || whole >= size)
     return size;
@@ -1746,6 +1748,8 @@ static void write_block(
   /* The unshuffled frame is independent of whether the block packed.
      Use a buffer that the winner no longer needs. */
   if (w->compression == RWS_COMPACT && is_element_width(width) && try_plain_frame(data, n, width, best.size)) {
+    if (w->stats != NULL && width == 8)
+      w->stats->plain_trials++;
     uint8_t* dest = best.data == buffer ? buffer + RWS_BLOCK_SIZE + BLOCK_HEADER_MAX : buffer;
     encoding frame = { dest, rws_zstd_compress(w->encoder, data, n, dest, n), RWS_CODEC_ZSTD, RWS_FILTER_NONE };
     if (frame.size != 0)

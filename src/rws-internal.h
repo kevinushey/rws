@@ -565,7 +565,7 @@ static inline uint32_t* rws_table_insert(rws_table* table, SEXP key, bool* inser
 void rws_shuffle(const uint8_t* restrict source, uint8_t* restrict dest, size_t n, unsigned width);
 void rws_unshuffle(const uint8_t* restrict source, uint8_t* restrict dest, size_t n, unsigned width);
 
-/* Only the developer benchmark attaches counters to a writer. */
+/* Only the developer benchmark and tests attach counters to a writer. */
 enum {
   RWS_STAT_metadata,
   RWS_STAT_numeric,
@@ -630,6 +630,8 @@ typedef struct rws_diagnostics {
   unsigned category;
   unsigned mask;
   size_t start;
+  size_t plain_trials;
+  size_t whole_trials;
 } rws_diagnostics;
 
 /* How the elements of one block are packed; see rws-filter.c. */

@@ -559,13 +559,21 @@ test_that("compact can match double planes that differ at the start", {
   })
 })
 
-test_that("compact round-trips double blocks around the frame sampling threshold", {
-  set.seed(196)
-  for (n in 8191:8193) {
-    x <- rnorm(n)
-    bytes <- rws_serialize(x, "compact")
-    expect_true(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE))
-  }
+test_that("compact skips both extra frames starting at 64 KiB of unrelated doubles", {
+  compression_test({
+    set.seed(196)
+    # The high four bytes are different constants (0x3ff01234).
+    # The low four vary independently of them and never repeat as a group.
+    values <- 1 + 0x1234 * 2^-20 + sample.int(2^30, 8193L) * 2^-52
+    for (n in 8191:8193) {
+      x <- values[seq_len(n)]
+      trials <- .Call(rws:::r_rws_compact_trials, x)
+      expect_identical(trials, if (n < 8192) c(1, 1) else c(0, 0))
+
+      bytes <- rws_serialize(x, "compact")
+      expect_true(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE))
+    }
+  })
 })
 
 test_that("plain compression of repeated doubles is tried again when the values change", {
