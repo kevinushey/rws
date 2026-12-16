@@ -576,6 +576,40 @@ test_that("compact skips both extra frames starting at 64 KiB of unrelated doubl
   })
 })
 
+test_that("compact tries more frames when separate planes save little", {
+  compression_test({
+    set.seed(831)
+    n <- 8192L
+    low <- sample.int(2^30, n)
+    noisy <- sample.int(0x7fe00000, n, replace = TRUE)
+    steady <- rep(0x3ff01234L, n)
+
+    # Put repeats only at the end. These words are outside the sample
+    # above and have different bytes, so the planes still don't match.
+    words <- 0x44332210L + 1:8
+    trials <- function(high, suffix) {
+      bits <- low
+      bits[n - length(suffix) + seq_along(suffix)] <- suffix
+      bytes <- writeBin(as.vector(rbind(bits, high)), raw(), endian = "little")
+      x <- readBin(bytes, "double", n, endian = "little")
+      .Call(rws:::r_rws_compact_trials, x)
+    }
+
+    # With noisy high bytes, try a combined frame even without a match
+    # and an unshuffled one as soon as two distinct low words repeat.
+    two <- rep(words[1:2], each = 2L)
+    expect_identical(trials(noisy, rep(words[1], 2)), c(0, 1))
+    expect_identical(trials(noisy, two), c(1, 1))
+    expect_identical(trials(steady, two), c(0, 0))
+
+    # Otherwise ask for eight distinct matches or 24 repeats of one word.
+    expect_identical(trials(steady, rep(words[1:7], each = 2L)), c(0, 0))
+    expect_identical(trials(steady, rep(words, each = 2L)), c(1, 0))
+    expect_identical(trials(steady, rep(words[1], 24)), c(0, 0))
+    expect_identical(trials(steady, rep(words[1], 25)), c(1, 0))
+  })
+})
+
 test_that("plain compression of repeated doubles is tried again when the values change", {
   set.seed(129)
   n <- block_length(1)
