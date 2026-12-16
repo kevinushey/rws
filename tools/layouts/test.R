@@ -1,9 +1,10 @@
 library(rws)
+source("tests/suite/helper.R")
 
 # Exercise multiple shapes, object flags, aliases and literal exceptions in
 # the same block. Repeated shapes must actually change the encoded stream.
 set.seed(279)
-shape <- sample.int(16, 24000, replace = TRUE)
+shape <- sample.int(16, 3000, replace = TRUE)
 rows <- lapply(shape, function(i) {
   x <- list(value = runif(1), count = sample.int(100L, 1), code = sample(letters, 1))
   attr(x, "unit") <- paste0("unit", i)
@@ -11,13 +12,16 @@ rows <- lapply(shape, function(i) {
   if (i %% 2 == 0) attributes(x) <- rev(attributes(x))
   x
 })
-rows[[8]] <- rows[[3]]
-rows[[11]] <- list(id = c(-0, 0, NA_real_, -NaN), x = NULL)
-rows[[122]] <- list(first = rows[[4]], second = runif(32768), third = rows[[5]])
-rows[[123]] <- list(long = rep("a", 256), num = 12)
-rows[[150]] <- asS4(rows[[151]])
-rows[[160]] <- unserialize(serialize(rows[[161]], NULL))
-input <- list(rows, rows[[13]], rows[[20]]$value, names(rows[[17]]), rows[[3]])
+# Stay past the first 16 payloads, which the record layout leaves in place.
+rows[[508]] <- rows[[503]]
+rows[[510]]$value <- -0
+rows[[511]]$value <- NA_real_
+rows[[512]]$value <- -NaN
+rows[[522]] <- list(id = 2L, x = NULL)
+rows[[523]] <- list(long = rep("a", 256), num = 12)
+rows[[550]] <- asS4(rows[[551]])
+rows[[560]] <- unserialize(serialize(rows[[561]], NULL))
+input <- list(rows, rows[[513]], rows[[520]]$value, names(rows[[517]]), rows[[503]])
 
 encode <- function(x, enabled, mode = "compact") {
   Sys.setenv(RWS_LAYOUTS = as.integer(enabled))
@@ -27,20 +31,33 @@ encode <- function(x, enabled, mode = "compact") {
 base <- encode(input, FALSE)
 trial <- encode(input, TRUE)
 stopifnot(length(trial) < length(base))
+blocks <- written_blocks(trial)
+stopifnot(nrow(blocks) == 1L, blocks$method == 6L, as.integer(trial[blocks$payload]) >= 128L)
 Sys.unsetenv("RWS_LAYOUTS")
 out <- rws_unserialize(trial)
 stopifnot(identical(out, input, num.eq = FALSE, single.NA = FALSE, attrib.as.set = FALSE))
 r <- out[[1]]
 addr <- lobstr::obj_addr
 stopifnot(
-  is.object(r[[10]]), isS4(r[[150]]),
-  addr(out[[2]]) == addr(r[[13]]),
-  addr(out[[3]]) == addr(r[[20]]$value),
-  addr(out[[4]]) == addr(names(r[[17]])),
-  addr(out[[5]]) == addr(r[[3]]), addr(r[[3]]) == addr(r[[8]]),
-  identical(r[[160]], r[[161]]), addr(r[[160]]) != addr(r[[161]]),
-  addr(r[[160]]$value) != addr(r[[161]]$value)
+  is.object(r[[510]]), isS4(r[[550]]),
+  addr(out[[2]]) == addr(r[[513]]),
+  addr(out[[3]]) == addr(r[[520]]$value),
+  addr(out[[4]]) == addr(names(r[[517]])),
+  addr(out[[5]]) == addr(r[[503]]), addr(r[[503]]) == addr(r[[508]]),
+  identical(r[[560]], r[[561]]), addr(r[[560]]) != addr(r[[561]]),
+  addr(r[[560]]$value) != addr(r[[561]]$value)
 )
+
+# A large payload flushes the block. Use fresh allocations after the boundary.
+boundary <- list(first = input, large = runif(32768), last = unserialize(serialize(rows, NULL)))
+bytes <- encode(boundary, TRUE)
+blocks <- written_blocks(bytes)
+stopifnot(
+  nrow(blocks) == 3L, blocks$size[2] == 2^18,
+  all(blocks$method[c(1, 3)] == 6L),
+  all(as.integer(bytes[blocks$payload[c(1, 3)]]) >= 128L)
+)
+stopifnot(identical(boundary, rws_unserialize(bytes), num.eq = FALSE, single.NA = FALSE))
 for (mode in c("fast", "balanced")) {
   stopifnot(identical(encode(input, FALSE, mode), encode(input, TRUE, mode)))
 }

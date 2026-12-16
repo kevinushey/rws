@@ -98,6 +98,7 @@ git archive 7976eaeaa844825d8ba175e4385d33aa409f87aa | tar -xf - -C "$scratch/sr
 cp "$root/rws-layouts.c" "$scratch/src/src/"
 R CMD INSTALL -l "$scratch/lib" "$scratch/src"
 export R_LIBS="$scratch/lib"
+cd "$scratch/src"
 Rscript --vanilla "$root/test.R"
 Rscript --vanilla "$root/bench.R" > "$scratch/timings.csv"
 Rscript --vanilla "$root/summary.R" "$scratch/timings.csv"
@@ -108,3 +109,24 @@ The focused test requires a smaller stream on a mixed fixture and
 checks sharing across records and outside the list, equal but distinct
 allocations, attribute order, signed zero, missing values, S4 and
 object flags, and unchanged controls in other modes.
+
+To repeat the manual attribute comparison, run in a fresh R process
+with the temporary library on the search path.
+
+```r
+size <- function(x) length(rws::rws_serialize(x, "compact"))
+set.seed(9)
+records <- lapply(seq_len(50000), function(i) {
+  structure(list(estimate = rnorm(1), stderr = runif(1), pvalue = runif(1)),
+            class = "result", unit = "ms")
+})
+bare <- lapply(records, function(x) {
+  attributes(x) <- NULL
+  x
+})
+Sys.unsetenv(c("RWS_LAYOUTS", "RWS_RECORDS"))
+print(c(full = size(records), once = size(list(attributes(records[[1]]), bare))))
+Sys.setenv(RWS_RECORDS = 0)
+print(c(full = size(records), once = size(list(attributes(records[[1]]), bare))))
+Sys.unsetenv("RWS_RECORDS")
+```
