@@ -214,7 +214,7 @@ test_that("bindings keep their kind in a workspace", {
   expect_error(target$delayed, "forced")
 })
 
-test_that("a locked binding stops a second load before it changes the workspace", {
+test_that("a workspace with a locked binding can be loaded twice", {
   workspace <- list2env(list(a = 1, b = 2))
   lockBinding("b", workspace)
   file <- tempfile()
@@ -225,19 +225,22 @@ test_that("a locked binding stops a second load before it changes the workspace"
     target <- new.env(hash = hash)
     rws_load(file, target)
     target$a <- 10
-    expect_error(rws_load(file, target), "locked binding for 'b'")
-    expect_identical(target$a, 10)
-    expect_true(bindingIsLocked("b", target))
-    expect_identical(target$b, 2)
-
-    # An unrelated lock is no obstacle to loading the same bindings.
-    unlockBinding("b", target)
-    target$other <- 3
-    lockBinding("other", target)
     expect_identical(rws_load(file, target), c("a", "b"))
     expect_identical(target$a, 1)
+    expect_identical(target$b, 2)
     expect_true(bindingIsLocked("b", target))
-    expect_true(bindingIsLocked("other", target))
+
+    # A matching lock set by the caller has the same effect.
+    unlockBinding("b", target)
+    target$b <- 20
+    lockBinding("b", target)
+    rws_load(file, target)
+    expect_identical(target$b, 2)
+    expect_true(bindingIsLocked("b", target))
+
+    lockEnvironment(target, bindings = FALSE)
+    expect_error(rws_load(file, target), "locked binding")
+    expect_true(bindingIsLocked("b", target))
   }
 })
 
@@ -256,38 +259,78 @@ test_that("a locked workspace name stops the load before reading later values", 
 
   target <- list2env(list(a = 0))
   lockBinding("a", target)
-  expect_error(rws_load(file, target), "locked binding for 'a'")
+  expect_error(rws_load(file, target), "locked binding")
   expect_identical(calls, 0L)
+  expect_identical(target$a, 0)
+  expect_true(bindingIsLocked("a", target))
 })
 
-test_that("checking workspace locks preserves promises, active bindings and references", {
-  workspace <- global_fn(function(absent) environment())()
-  workspace$self <- workspace
-  delayedAssign("lazy", self, eval.env = workspace, assign.env = workspace)
+test_that("a locked replacement is decoded before unlocking and locked again immediately", {
+  file <- tempfile()
+  on.exit(unlink(file))
+  workspace <- new.env()
+  workspace$a <- 1
+  workspace$b <- structure(list(root = workspace), class = "check_lock")
+  workspace$c <- workspace$b
+  workspace$c$second <- TRUE
+  lockBinding("b", workspace)
+  fail <- FALSE
+  unwrap <- function(x) {
+    expect_true(bindingIsLocked("b", x$root))
+    if (fail)
+      stop("unwrap failed")
+    if (isTRUE(x$second))
+      x$root$b
+    else
+      x$root$a
+  }
+  rws_register_wrapper("check_lock", unclass, unwrap)
+  on.exit(rws_unregister_wrapper("check_lock"), add = TRUE)
+  rws_save(file, workspace)
+
+  target <- list2env(list(a = 10, b = 20))
+  lockBinding("b", target)
+  fail <- TRUE
+  expect_error(rws_load(file, target), "unwrap failed")
+  expect_identical(target$b, 20)
+  expect_true(bindingIsLocked("b", target))
+
+  target$a <- 10
+  fail <- FALSE
+  rws_load(file, target)
+  expect_identical(target$b, 1)
+  expect_identical(target$c, 1)
+  expect_true(bindingIsLocked("b", target))
+})
+
+test_that("reloading keeps locked active bindings and promises", {
+  workspace <- new.env(parent = baseenv())
   workspace$original <- 42
   delayedAssign("forced", original + 1, eval.env = workspace, assign.env = workspace)
   force(workspace$forced)
   makeActiveBinding("active", global_fn(function() "loaded"), workspace)
+  lockBinding("forced", workspace)
+  lockBinding("active", workspace)
   file <- tempfile()
   on.exit(unlink(file))
   rws_save(file, workspace)
 
   target <- new.env()
-  target$other <- 1
-  lockBinding("other", target)
-  target$active <- 0
-  makeActiveBinding("forced", function() stop("old active binding called"), target)
   rws_load(file, target)
-  expect_true(evalq(missing(absent), target))
+  rws_load(file, target)
   expect_true(bindingIsActive("active", target))
+  expect_true(bindingIsLocked("active", target))
   expect_identical(target$active, "loaded")
-  expect_false(bindingIsActive("forced", target))
   target$original <- 0
   expect_identical(target$forced, 43)
   expect_identical(evalq(substitute(forced), target), quote(original + 1))
-  expect_identical(target$self, target)
-  target$self <- 3
-  expect_identical(target$lazy, 3)
+  expect_true(bindingIsLocked("forced", target))
+
+  target <- list2env(list(active = 1))
+  lockBinding("active", target)
+  expect_error(rws_load(file, target), "locked binding")
+  expect_false(bindingIsActive("active", target))
+  expect_true(bindingIsLocked("active", target))
 })
 
 test_that("an active binding replaces one that is already there", {

@@ -13,6 +13,11 @@
 #'
 #' rws saves promises without forcing them and records the functions of
 #' active bindings without calling them. Locked bindings stay locked.
+#' To allow a second load, `rws_load()` can replace a locked binding in
+#' an unlocked environment if the saved binding is also locked and both
+#' bindings are active or both are ordinary. This includes a lock set by
+#' the caller. The replacement is locked again immediately. An unlocked
+#' binding in the file cannot replace a locked binding in `envir`.
 #'
 #' When R serializes compiled code or the private state of an ALTREP
 #' object, it checks whether each environment it encounters is a
@@ -74,13 +79,10 @@
 #'
 #' A failed save leaves any existing file at `file` untouched.
 #'
-#' If a name to load is already locked in `envir`, `rws_load()` stops
-#' before assigning any bindings. This can happen on a second load,
-#' since the first load restores the locks saved with the workspace.
-#'
-#' Other errors can leave earlier assignments in `envir`. To keep your
-#' workspace intact, load into a fresh environment created with `new.env()`
-#' and use that environment only after `rws_load()` succeeds.
+#' `rws_load()` assigns each binding as it reads it. If the load fails,
+#' earlier assignments can remain in `envir`. To keep your workspace
+#' intact, load into a fresh environment created with `new.env()` and
+#' use that environment only after `rws_load()` succeeds.
 #'
 #' @section Format compatibility:
 #' rws 0.2.0 reads and writes only format 2, even with compression off.

@@ -126,7 +126,10 @@ static SEXP read_body(void* data)
 static void read_cleanup(void* data, Rboolean jump)
 {
   read_call* call = data;
+  SEXP unlocked = call->reader.unlocked;
   rws_reader_close(&call->reader);
+  if (unlocked != NULL)
+    R_LockBinding(unlocked, call->env);
 }
 
 static SEXP read_from(SEXP env, const char* path, const void* data, size_t size)
