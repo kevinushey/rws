@@ -436,27 +436,49 @@ static int matrix_poll_fails(void)
   return failed;
 }
 
-/* An 8 MiB binary matrix loses its row trial in balanced mode. Counting
-   both the trial and the ordinary payload would reach the 16 MiB poll. */
-static int discarded_matrix_poll_fails(void)
+static int check_matrix_poll(SEXP object, SEXP matrix, int expect_event, int expect_wide)
 {
-  SEXP x = PROTECT(evaluate(
-    "local({ set.seed(262); matrix(sample(0:1, 65536L * 32L, TRUE), ncol = 32L) })",
-    R_BaseEnv
-  ));
-  event_target = x;
+  event_target = matrix;
   event_called = 0;
   event_integer = 1;
   void (*old_events)(void) = ptr_R_ProcessEvents;
   ptr_R_ProcessEvents = update_during_poll;
   rws_options balanced = { 1 };
-  SEXP bytes = PROTECT(rws_serialize(x, &balanced));
+  SEXP bytes = PROTECT(rws_serialize(object, &balanced));
   ptr_R_ProcessEvents = old_events;
   event_target = R_NilValue;
 
-  int failed = event_called || XLENGTH(bytes) == 0;
+  int wide = XLENGTH(bytes) >= 13 && (RAW(bytes)[12] & 4) != 0;
+  int failed = event_called != expect_event || wide != expect_wide;
   if (failed)
-    printf("FAILED: discarded matrix trial triggered an interrupt event\n");
+    printf("FAILED: expected event %d and wide layout %d, got %d and %d\n",
+           expect_event, expect_wide, event_called, wide);
+  UNPROTECT(1);
+  return failed;
+}
+
+static int discarded_matrix_poll_fails(void)
+{
+  /* Counting this 8 MiB binary matrix twice would reach the 16 MiB poll. */
+  SEXP tall = PROTECT(evaluate(
+    "local({ set.seed(262); matrix(sample(0:1, 65536L * 32L, TRUE), ncol = 32L) })",
+    R_BaseEnv
+  ));
+  int failed = check_matrix_poll(tall, tall, 0, 0);
+
+  /* An equal-length key makes the ordinary predictor request a poll.
+     Only an ordinary layout should deliver that deferred callback. */
+  SEXP object = PROTECT(evaluate(
+    "local({ set.seed(262); m <- matrix(sample.int(8L, 65536L, TRUE), 2L) + c(0L, 1000L); "
+    "list(sample.int(32L, length(m), TRUE), m) })",
+    R_BaseEnv
+  ));
+  SEXP matrix = VECTOR_ELT(object, 1);
+  evaluate("Sys.setenv(RWS_PREDICT = '1', RWS_MATRIX_ROWS = '1')", R_BaseEnv);
+  failed |= check_matrix_poll(object, matrix, 0, 1);
+  evaluate("Sys.setenv(RWS_MATRIX_ROWS = '0')", R_BaseEnv);
+  failed |= check_matrix_poll(object, matrix, 1, 0);
+  evaluate("Sys.unsetenv(c('RWS_PREDICT', 'RWS_MATRIX_ROWS'))", R_BaseEnv);
 
   UNPROTECT(2);
   return failed;

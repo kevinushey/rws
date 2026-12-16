@@ -1482,12 +1482,15 @@ void rws_matrix_blocks(rws_writer* w, const uint8_t* data, size_t n, unsigned wi
   process_payload(w, data, n, width, EMIT_BLOCK);
 }
 
-/* Only per-vector prediction decisions can outlive the local block trial.
-   Keep them for the duration of the measurement, then discard them. */
+/* Matrix search runs inside a deferred literal. Predictor selection can
+   request a poll independently of the byte count. Discard requests made
+   by this measurement and keep any already pending on entry. */
 size_t rws_matrix_cost(rws_writer* w, const uint8_t* data, size_t n, unsigned width)
 {
   rws_prediction saved = w->prediction;
+  bool pending = w->poll_pending;
   size_t bytes = process_payload(w, data, n, width, MEASURE_MATRIX);
+  w->poll_pending = pending;
   w->prediction = saved;
   return bytes;
 }

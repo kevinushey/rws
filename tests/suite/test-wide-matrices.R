@@ -105,6 +105,19 @@ test_that("a wide layout enters prediction history as one original vector", {
     expect_identical(bytes[at + 1L], as.raw(c(1, 1)))
     expect_identical(bytes, written_bytes(x, TRUE))
     expect_identical(rws_unserialize(bytes), x)
+
+    # The earlier key moves exactly one slot. Temporary rows, a duplicate
+    # insertion of m or its payload reference would move it further.
+    earlier <- sample.int(31L, 8192L, TRUE)
+    x <- list(earlier, m, m[], runif(31L)[earlier])
+    bytes <- rws_serialize(x)
+    expect_identical(bitwAnd(as.integer(bytes[13]), 4L), 4L)
+    expect_identical(bitwAnd(as.integer(bytes[14]), 32L), 32L)
+    blocks <- written_blocks(bytes)
+    at <- blocks$payload[blocks$filter == "predict"]
+    expect_length(at, 1L)
+    expect_identical(bytes[at + 1L], as.raw(2))
+    expect_identical(rws_unserialize(bytes), x)
   })
 })
 
