@@ -15,18 +15,18 @@ test_that("wide matrices separate rows when their ranges differ", {
       bytes <- rws_serialize(m, mode)
       expect_identical(default, if (mode == "compact") bytes else before)
       expect_lt(length(bytes), 0.7 * length(before))
-      expect_identical(bitwAnd(as.integer(bytes[13]), 4L), 4L)
+      expect_true(has_feature(bytes, 26))
       expect_identical(written_bytes(m, mode), bytes)
       expect_identical(rws_unserialize(bytes), m)
-      bytes[13] <- as.raw(0)
+      bytes[extension_bytes[3]] <- as.raw(0)
       expect_error(rws_unserialize(bytes), "invalid wide matrix")
 
       # Keep the independent copy within the original 1 MiB payload limit.
       small <- m[1:3, ]
       obj <- list(small, small, small + 0L, as.vector(small) + 1L)
       shared <- rws_serialize(obj, mode)
-      expect_identical(bitwAnd(as.integer(shared[13]), 4L), 4L)
-      expect_identical(bitwAnd(as.integer(shared[14]), 32L), 32L)
+      expect_true(has_feature(shared, 26))
+      expect_true(has_feature(shared, 5))
       expect_identical(written_bytes(obj, mode), shared)
       out <- rws_unserialize(shared)
       expect_identical(out, obj)
@@ -43,10 +43,10 @@ test_that("compact can separate double rows without changing any bits", {
     m <- rbind(cumsum(rnorm(100000, sd = 1e-4)) - 73, cumsum(rnorm(100000, sd = 1e-4)) + 40)
     m[1, 1:6] <- c(0, -0, NA_real_, NaN, -Inf, Inf)
     bytes <- rws_serialize(m, "compact")
-    expect_identical(bitwAnd(as.integer(bytes[13]), 4L), 4L)
+    expect_true(has_feature(bytes, 26))
     expect_identical(writeBin(as.vector(rws_unserialize(bytes)), raw()), writeBin(as.vector(m), raw()))
     for (mode in c("none", "fast", "balanced"))
-      expect_identical(bitwAnd(as.integer(rws_serialize(m, mode)[13]), 4L), 0L)
+      expect_false(has_feature(rws_serialize(m, mode), 26))
   })
 })
 
@@ -67,7 +67,7 @@ test_that("only the full search separates wide rows from the first full block", 
       expect_identical(rws_serialize(short, mode), small)
       if (mode %in% c("balanced", "compact")) {
         expect_lt(length(enabled), length(ordinary))
-        expect_identical(bitwAnd(as.integer(enabled[13]), 4L), 4L)
+        expect_true(has_feature(enabled, 26))
         expect_identical(rws_unserialize(enabled), m)
       } else {
         expect_identical(enabled, ordinary)
@@ -98,8 +98,8 @@ test_that("a wide layout enters prediction history as one original vector", {
     m <- matrix(sample.int(8L, 65536L, TRUE), 2L) + c(0L, 1000L)
     x <- list(m, m[], runif(1008L)[as.vector(m)])
     bytes <- rws_serialize(x)
-    expect_identical(bitwAnd(as.integer(bytes[13]), 4L), 4L)
-    expect_identical(bitwAnd(as.integer(bytes[14]), 32L), 32L)
+    expect_true(has_feature(bytes, 26))
+    expect_true(has_feature(bytes, 5))
     blocks <- written_blocks(bytes)
     at <- blocks$payload[blocks$filter == "predict"]
     expect_identical(bytes[at + 1L], as.raw(c(1, 1)))
@@ -111,8 +111,8 @@ test_that("a wide layout enters prediction history as one original vector", {
     earlier <- sample.int(31L, 8192L, TRUE)
     x <- list(earlier, m, m[], runif(31L)[earlier])
     bytes <- rws_serialize(x)
-    expect_identical(bitwAnd(as.integer(bytes[13]), 4L), 4L)
-    expect_identical(bitwAnd(as.integer(bytes[14]), 32L), 32L)
+    expect_true(has_feature(bytes, 26))
+    expect_true(has_feature(bytes, 5))
     blocks <- written_blocks(bytes)
     at <- blocks$payload[blocks$filter == "predict"]
     expect_length(at, 1L)
@@ -123,7 +123,7 @@ test_that("a wide layout enters prediction history as one original vector", {
 
 test_that("wide matrix dimensions are checked before allocating scratch space", {
   header <- file_header(rws_serialize(1L, TRUE))
-  header[13] <- as.raw(4L)
+  header[extension_bytes[3]] <- as.raw(4L)
   marker <- as.raw(c(253, rep(255, 8), 1))
   stream <- function(rows = 2, columns = 2, tag = 12) {
     data <- c(as.raw(tag), marker, varints(c(rows, columns)), writeBin(1:4, raw()), as.raw(31))
@@ -148,8 +148,8 @@ test_that("speculative row encodings do not consume the interrupt budget", {
     ordinary <- rws_serialize(obj)
     Sys.setenv(RWS_MATRIX_ROWS = 1)
     bytes <- rws_serialize(obj)
-    expect_identical(bitwAnd(as.integer(bytes[13]), 4L), 4L)
-    expect_identical(bitwAnd(as.integer(bytes[14]), 32L), 32L)
+    expect_true(has_feature(bytes, 26))
+    expect_true(has_feature(bytes, 5))
     expect_lt(length(bytes), length(ordinary))
     expect_identical(rws_unserialize(bytes), obj)
   })

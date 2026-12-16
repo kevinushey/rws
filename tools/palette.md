@@ -2,7 +2,7 @@
 
 Compact mode tries this method by default. Set `RWS_PALETTE=0` to
 disable it in compact mode or `RWS_PALETTE=1` to try it in balanced
-mode. Only streams where the encoding wins use the extra version bit.
+mode. Only streams where the encoding wins use the extra feature bit.
 Earlier readers reject those streams before loading any bindings.
 
 Each block has at most 2,048 entries and a 16-bit count. A bounded hash
@@ -17,7 +17,7 @@ Compact mode tries a compressed dictionary for blocks of 4,096 to
 `RWS_DOUBLE_DICTIONARY=0` to disable the trial in compact mode or
 `RWS_DOUBLE_DICTIONARY=1` to enable it in balanced mode. Fast and
 uncompressed modes always skip it. Only streams that use it set
-version bit 27.
+feature bit 27.
 
 The writer skips blocks with a packing plan and blocks already encoded
 in at most 12 bits per element. It samples 1,024 evenly

@@ -9,7 +9,7 @@ can occupy at most a quarter of the block. Other blocks end the writer's
 run. Set `RWS_TEXT_PREFIX=0` to disable the prefix trial or
 `RWS_TEXT_PREFIX=1` to try it in balanced mode.
 
-Version bit 17 announces that at least one block needs a prefix.
+Feature bit 17 announces that at least one block needs a prefix.
 Older readers reject those files at the header. The reader retains up
 to 2 MiB of consecutive unfiltered blocks of at least 4 KiB, including
 any raw payloads it cannot distinguish from text. A block with codec 3

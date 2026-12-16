@@ -2,42 +2,77 @@
 
 void rws_encode_header(uint8_t* bytes, const rws_writer* w)
 {
-  uint32_t version = RWS_FORMAT_VERSION | w->versions;
+  rws_features features = w->versions | w->initial_flags | w->flags;
   memcpy(bytes, RWS_MAGIC, RWS_MAGIC_SIZE);
   bytes[RWS_CONTENT_OFFSET] = w->content;
-  memcpy(bytes + RWS_VERSION_OFFSET, &version, sizeof(version));
-  bytes[RWS_FLAGS_OFFSET] = w->initial_flags | w->flags;
+  bytes[RWS_VERSION_OFFSET] = RWS_FORMAT_VERSION;
+  bytes[RWS_LENGTH_OFFSET] = RWS_BITMAP_BYTES;
+  memcpy(bytes + RWS_BITMAP_OFFSET, &features, RWS_BITMAP_BYTES);
 }
 
-/* Validate all requirements before initializing a decoder or restoring
-   any bindings. A version 1 extension is distinct from a new version. */
-rws_header rws_decode_header(const uint8_t* bytes)
+/* The length is bounded by one byte. Check every required bit, including
+   those beyond this build's feature word, before reading the encoding. */
+static rws_features read_bitmap(rws_reader* r)
 {
+  size_t n = rws_get_u8(r);
+  const uint8_t* bytes = rws_get_span(r, n);
+  rws_features features = 0;
+  for (size_t i = sizeof(features); i < n; i++) {
+    if (bytes[i]) {
+      Rf_error(
+        "rws: input has format version 2 with unsupported features in bitmap byte %u",
+        (unsigned) i + 1
+      );
+    }
+  }
+  memcpy(&features, bytes, n < sizeof(features) ? n : sizeof(features));
+  return features;
+}
+
+/* Version 1 stored extensions in the high three bytes of the version
+   word, with flags in a separate byte. Freeze the assigned bits here so
+   a new version 2 feature cannot change the meaning of a version 1 file. */
+static rws_features read_v1_features(rws_reader* r)
+{
+  uint8_t bytes[4];
+  rws_get_bytes(r, bytes + 1, 3);
+  bytes[0] = rws_get_u8(r);
+  uint32_t features;
+  memcpy(&features, bytes, sizeof(features));
+  if (features & ~RWS_V1_FEATURES)
+    Rf_error("rws: input has format version 1 with unsupported features");
+  return features;
+}
+
+/* Validate the requirements before initializing a decoder or restoring
+   any bindings. Both layouts describe the same payload encodings. */
+rws_header rws_decode_header(rws_reader* r)
+{
+  uint8_t bytes[RWS_VERSION_OFFSET + 1];
+  rws_get_bytes(r, bytes, sizeof(bytes));
   if (memcmp(bytes, RWS_MAGIC, RWS_MAGIC_SIZE) != 0)
     Rf_error("rws: input was not written by rws");
 
-  uint32_t word;
-  memcpy(&word, bytes + RWS_VERSION_OFFSET, sizeof(word));
-  unsigned version = word & RWS_VERSION_MASK;
-  if (version != RWS_FORMAT_VERSION) {
-    Rf_error(
-      "rws: input has format version %u, but this version of rws reads version %u",
-      version,
-      (unsigned) RWS_FORMAT_VERSION
-    );
-  }
+  unsigned version = bytes[RWS_VERSION_OFFSET];
+  rws_features features;
+  if (version == 1)
+    features = read_v1_features(r);
+  else if (version == 2)
+    features = read_bitmap(r);
+  else
+    Rf_error("rws: input has format version %u, but rws reads versions 1 and 2", version);
 
-  uint32_t extensions = word & ~RWS_VERSION_MASK;
-  uint32_t unknown = extensions & ~RWS_KNOWN_EXTENSIONS;
+  uint8_t flags = (uint8_t) features;
+  rws_features extensions = features & ~UINT64_C(0xff);
+  rws_features unknown = extensions & ~RWS_KNOWN_EXTENSIONS;
   if (unknown) {
     Rf_error(
-      "rws: input has format version %u with unsupported extensions 0x%08x",
+      "rws: input has format version %u with unsupported extensions 0x%08llx",
       version,
-      (unsigned) unknown
+      (unsigned long long) unknown
     );
   }
 
-  uint8_t flags = bytes[RWS_FLAGS_OFFSET];
   if ((extensions & RWS_BLOCK_VERSIONS) && !(flags & RWS_HEADER_BLOCKS))
     rws_corrupt("block filters require compression");
 
@@ -77,7 +112,7 @@ typedef struct filter_info {
   unsigned width;
   unsigned layout;
   uint8_t method; /* nonzero for extensions outside the four-bit filter space */
-  uint32_t version;
+  rws_features version;
   counters stats;
 } filter_info;
 
@@ -140,9 +175,9 @@ void rws_account_method(rws_diagnostics* stats, const rws_encoding* chosen, size
 
 /* Only the winning encoding determines the features a reader needs.
    The packing plan or the first bytes disambiguate shared filter tags. */
-uint32_t rws_block_version(const rws_encoding* best, const rws_packing* plan)
+rws_features rws_block_version(const rws_encoding* best, const rws_packing* plan)
 {
-  uint32_t version = filters[best->filter].version;
+  rws_features version = filters[best->filter].version;
   if ((best->filter == RWS_FILTER_PACK8 && plan->exponent > RWS_MAX_EXPONENT) ||
       (best->filter == RWS_FILTER_PATCHES8 && best->data[8] > RWS_MAX_EXPONENT))
     version |= RWS_VERSION_GRID;
@@ -293,7 +328,7 @@ void rws_read_block_header(rws_reader* r, rws_block* b)
       (!(r->block_versions & RWS_VERSION_PREFIX) || b->filter != RWS_FILTER_NONE || !r->prefix.size))
     rws_corrupt("invalid text prefix");
 
-  uint32_t version = info->version;
+  rws_features version = info->version;
   if (version == RWS_VERSION_COLUMNS)
     version |= RWS_VERSION_DERIVED;
   if (b->filter == RWS_FILTER_PREDICT8)

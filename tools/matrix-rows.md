@@ -4,7 +4,7 @@ Balanced (the default) and compact modes try a row dictionary for
 integer and double matrices. Set `RWS_MATRIX_ROWS=0` to disable the
 trial in either mode. Fast and uncompressed writes skip it.
 The reader always recognizes the layout. Only a file that uses it sets
-version bit 23, so older readers reject those files before restoring
+feature bit 23, so older readers reject those files before restoring
 workspace bindings.
 
 ## Why sort the rows?
@@ -101,7 +101,7 @@ can store each row as a separate run of numeric blocks. The writer
 gathers one block of a row at a time. The reader scatters it back into
 its original column-major positions. Both use up to 256 KiB of scratch
 space. The marker (the largest unsigned 64-bit integer minus two) is
-followed by the row and column counts. Only winning trials set version
+followed by the row and column counts. Only winning trials set feature
 bit 26. The ordinary attributes follow the payload.
 
 Only compact mode tries this layout by default, for both integer and

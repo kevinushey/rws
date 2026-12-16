@@ -17,7 +17,7 @@ The writer packs the differences from the minimum digit value and
 compresses these separately from the scale bytes. A trial wins only if
 the whole block, including its header and exceptions, is smaller. These
 blocks count toward the repacked totals in the compression diagnostics.
-Only streams using this encoding need its version bit. Older readers
+Only streams using this encoding need its feature bit. Older readers
 reject them at the header. Building without exact binary64 arithmetic
 disables the trial and reading these blocks.
 

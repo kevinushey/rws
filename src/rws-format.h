@@ -9,7 +9,10 @@
  * File layout
  * -----------
  *
- *   header   8 magic bytes, 1 content byte, format version (u32), 1 flag byte
+ *   header   8 magic bytes, 1 content byte, version byte
+ *   v2       1 byte giving the length in bytes of the required feature
+ *            bitmap, then the bitmap, least significant byte first
+ *   v1       3 extension bytes followed by the flag byte
  *   encoding with RWS_HEADER_ENCODING: 1 byte for its length, and the name
  *            of the native encoding of the session that wrote the file
  *   content  a binding block (workspace) or one item (object)
@@ -91,17 +94,30 @@
 #define RWS_CONTENT_WORKSPACE 'W'
 #define RWS_CONTENT_OBJECT 'O'
 
-/* The low byte of the version word is the format version. Its other
-   bits and the flag byte announce features required by this stream.
-   Encode the fields individually, never the padded C structure. */
-#define RWS_VERSION_MASK 0xffu
+/* Version 2 numbers the old flags 0..7 and keeps the other bits at
+   their version 1 positions. Missing high bytes are zero. Only set bits
+   require reader support. The wire length is independent of the integer
+   used to track features in this build. */
+typedef uint64_t rws_features;
+#define RWS_FEATURE(bit) (UINT64_C(1) << (bit))
+
+/* The v1 flag byte and assigned extensions, in bitmap order. Future
+   assignments in v2 must never make reserved v1 bits valid. */
+#define RWS_V1_FEATURES UINT32_C(0x7fffffff)
+
 #define RWS_CONTENT_OFFSET RWS_MAGIC_SIZE
 #define RWS_VERSION_OFFSET (RWS_CONTENT_OFFSET + 1)
-#define RWS_FLAGS_OFFSET (RWS_VERSION_OFFSET + 4)
-#define RWS_HEADER_SIZE (RWS_FLAGS_OFFSET + 1)
+#define RWS_LENGTH_OFFSET (RWS_VERSION_OFFSET + 1)
+#define RWS_BITMAP_OFFSET (RWS_LENGTH_OFFSET + 1)
+
+/* Reserve the same space before and after the last block is flushed.
+   A writer with more features can grow the bitmap without moving data
+   already written or changing the format version. */
+#define RWS_BITMAP_BYTES (RWS_KNOWN_EXTENSIONS > UINT32_MAX ? 8 : 4)
+#define RWS_HEADER_SIZE (RWS_BITMAP_OFFSET + RWS_BITMAP_BYTES)
 
 typedef struct rws_header {
-  uint32_t extensions;
+  rws_features extensions;
   uint8_t flags;
   uint8_t content;
 } rws_header;
@@ -123,16 +139,16 @@ typedef struct rws_header {
 /* A reserved RWS_STR length introduces a vector whose references are
    zigzag differences from the last non-missing string id (initially 0).
    New strings and NA retain their usual representation. */
-#define RWS_VERSION_STRING_DELTAS (1u << 25)
+#define RWS_VERSION_STRING_DELTAS RWS_FEATURE(25)
 #define RWS_STRING_DELTA_MARKER (UINT64_MAX - 3)
 
-/* Extended payload references still use one slot byte. With version
+/* Extended payload references still use one slot byte. With feature
    bit 28 the ring holds up to 256 literals within 16 or 64 MiB. */
-#define RWS_VERSION_PAYLOAD_WINDOW (1u << 28)
+#define RWS_VERSION_PAYLOAD_WINDOW RWS_FEATURE(28)
 #define RWS_HEADER_LARGE_WINDOW 0x80
 /* A length and a byte per 4 KiB of vector data, followed by the
    unmatched runs. References use the previous eligible literal. */
-#define RWS_VERSION_VECTOR_CHUNKS (1u << 29)
+#define RWS_VERSION_VECTOR_CHUNKS RWS_FEATURE(29)
 #define RWS_VECTOR_CHUNKS_MARKER (UINT64_MAX - 5)
 #define RWS_VECTOR_CHUNK_SIZE 4096u
 #define RWS_VECTOR_CHUNKS_MIN (256u << 10)
@@ -140,10 +156,10 @@ typedef struct rws_header {
 
 /* A plain environment can carry its frame as cells, even in a stream
    without compressed blocks. Older readers must stop at the header. */
-#define RWS_VERSION_FRAME_CELLS (1u << 15)
+#define RWS_VERSION_FRAME_CELLS RWS_FEATURE(15)
 
 /* Announce nonzero promise states before any workspace bindings are read. */
-#define RWS_VERSION_PROMISE_STATE (1u << 16)
+#define RWS_VERSION_PROMISE_STATE RWS_FEATURE(16)
 
 #define RWS_KNOWN_EXTENSIONS ( \
   RWS_BLOCK_VERSIONS | RWS_VERSION_FRAME_CELLS | RWS_VERSION_PROMISE_STATE \
@@ -157,60 +173,60 @@ typedef struct rws_header {
 #define RWS_CHUNK_LABELS 16384
 
 /* Mark streams only if a block uses this extension. */
-#define RWS_VERSION_PALETTE (1u << 9)
+#define RWS_VERSION_PALETTE RWS_FEATURE(9)
 #define RWS_FILTER_PALETTE4 7
 #define RWS_FILTER_PALETTE8 8
 
 /* All four-bit filter tags are occupied. Translate this method byte
    to an internal filter number at the block header boundary. */
-#define RWS_VERSION_SCALES (1u << 19)
+#define RWS_VERSION_SCALES RWS_FEATURE(19)
 #define RWS_METHOD_SCALES8 0x42
 #define RWS_FILTER_SCALES8 16
 
-#define RWS_VERSION_DOUBLE_DICTIONARY (1u << 27)
+#define RWS_VERSION_DOUBLE_DICTIONARY RWS_FEATURE(27)
 #define RWS_METHOD_DOUBLE_DICTIONARY 0x52
 #define RWS_FILTER_DOUBLE_DICTIONARY 17
 
-#define RWS_VERSION_XOR64 (1u << 11)
+#define RWS_VERSION_XOR64 RWS_FEATURE(11)
 #define RWS_FILTER_XOR64 11
 
-#define RWS_VERSION_DELTA (1u << 10)
+#define RWS_VERSION_DELTA RWS_FEATURE(10)
 #define RWS_FILTER_DELTA4 9
 #define RWS_FILTER_DELTA8 10
 
-#define RWS_VERSION_PATCHES (1u << 8)
+#define RWS_VERSION_PATCHES RWS_FEATURE(8)
 #define RWS_FILTER_PATCHES4 5
 #define RWS_FILTER_PATCHES8 6
 
 /* A matrix row dictionary replaces the length and data of an integer
    or double vector. Its attributes follow in the usual order. */
-#define RWS_VERSION_MATRIX_ROWS (1u << 23)
+#define RWS_VERSION_MATRIX_ROWS RWS_FEATURE(23)
 #define RWS_MATRIX_MARKER (UINT64_MAX - 1)
 
 /* Row-major data for a wide matrix, preceded by its two dimensions. */
-#define RWS_VERSION_WIDE (1u << 26)
+#define RWS_VERSION_WIDE RWS_FEATURE(26)
 #define RWS_WIDE_MARKER (UINT64_MAX - 2)
 
 /* An integer or double column selected from a full-precision earlier
    payload. The same selection can supply several independent vectors. */
-#define RWS_VERSION_ROW_MAPS (1u << 30)
+#define RWS_VERSION_ROW_MAPS RWS_FEATURE(30)
 #define RWS_ROW_MAP_MARKER (UINT64_MAX - 6)
 
 /* The slot byte identifies a previous literal's missing positions.
    Only the other elements follow, in their original order. */
-#define RWS_VERSION_MISSING_MASKS (1u << 20)
+#define RWS_VERSION_MISSING_MASKS RWS_FEATURE(20)
 #define RWS_MASK_MARKER (UINT64_MAX - 7)
 
-#define RWS_VERSION_ORDERED (1u << 22)
+#define RWS_VERSION_ORDERED RWS_FEATURE(22)
 #define RWS_ORDERED_FIRST 4
-#define RWS_VERSION_PREDICT (1u << 12)
+#define RWS_VERSION_PREDICT RWS_FEATURE(12)
 #define RWS_FILTER_PREDICT4 12
 #define RWS_FILTER_PREDICT8 13
 
-#define RWS_VERSION_COLUMNS (1u << 13)
+#define RWS_VERSION_COLUMNS RWS_FEATURE(13)
 /* The two column filters share their tags. The first payload byte
-   determines which version bit and which history are required. */
-#define RWS_VERSION_DERIVED (1u << 14)
+   determines which feature bit and which history are required. */
+#define RWS_VERSION_DERIVED RWS_FEATURE(14)
 #define RWS_DERIVED_FIRST 6
 #define RWS_FILTER_COLUMNS4 14
 #define RWS_FILTER_COLUMNS8 15
@@ -226,13 +242,13 @@ typedef struct rws_header {
 #define RWS_CODEC_ZSTD 1
 #define RWS_CODEC_EXTENSION 2 /* the high bits select a sized filter */
 #define RWS_CODEC_RECORDS 6
-#define RWS_VERSION_RECORDS (1u << 21)
+#define RWS_VERSION_RECORDS RWS_FEATURE(21)
 /* A one-byte stride and one frame of bytes in stride order. */
 #define RWS_CODEC_STRING_PLANES 7
-#define RWS_VERSION_STRING_PLANES (1u << 24)
+#define RWS_VERSION_STRING_PLANES RWS_FEATURE(24)
 #define RWS_MAX_STRING_STRIDE 64
 #define RWS_CODEC_PREFIX 3
-#define RWS_VERSION_PREFIX (1u << 17)
+#define RWS_VERSION_PREFIX RWS_FEATURE(17)
 #define RWS_CODEC_MASK 0x0f
 
 /*
@@ -274,7 +290,7 @@ enum {
 
 /* PACK8 and PATCHES8 share a scale byte. Codes 10..18 multiply by
    10^-1..10^-9, and 19..80 divide by the integers 3..64. */
-#define RWS_VERSION_GRID (1u << 18)
+#define RWS_VERSION_GRID RWS_FEATURE(18)
 #define RWS_GRID_OFFSET 16
 #define RWS_MAX_GRID (RWS_GRID_OFFSET + 64)
 
@@ -416,8 +432,8 @@ enum {
 #define RWS_ENC_BYTES 3
 
 /*
- * Version 1 limits
- * ----------------
+ * Shared payload limits
+ * ---------------------
  * Some of these bounds are checked on input. Others determine the meaning
  * of an index into history that is never written out. Changing either can
  * require a new format feature. Keep search thresholds and I/O buffer

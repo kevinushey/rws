@@ -1,5 +1,5 @@
 # Read the frozen inputs even if a later writer chooses a different
-# encoding. See tools/write-v1-fixtures.R for how they were captured.
+# encoding. See tools/write-format-fixtures.R for how they were captured.
 source("fixtures/v1/values.R", local = TRUE)
 
 v1_path <- function(name) {
@@ -164,7 +164,8 @@ check_v1("records", v1_records())
 check_v1("columns", v1_columns())
 
 test_that("version 1 restores row selections and independent columns", {
-  expect_true(has_row_map(readBin(v1_path("row-maps"), "raw", 14L)))
+  header <- readBin(v1_path("row-maps"), "raw", 14L)
+  expect_identical(header[13L] & as.raw(64), as.raw(64))
   for (out in v1_objects("row-maps")) {
     expect_identical(out, v1_row_maps())
     expect_true(same_object(out[[2]]$id, out[[4]]))

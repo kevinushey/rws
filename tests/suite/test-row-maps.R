@@ -26,7 +26,7 @@ test_that("a shared selection restores independent columns, their aliases and at
       expect_true(same_object(restored[[2]]$x, restored[[3]]))
       expect_true(same_object(restored[[1]]$x, restored[[4]]))
       expect_false(same_object(restored[[2]]$x, restored[[4]]))
-      after[13L] <- as.raw(bitwAnd(as.integer(after[13L]), 191L))
+      after[extension_bytes[3]] <- as.raw(bitwAnd(as.integer(after[extension_bytes[3]]), 191L))
       expect_error(rws_unserialize(after), "invalid row map[)]")
     }
   })
@@ -71,13 +71,13 @@ test_that("a row map shares the exact history without changing older predictor s
     Sys.setenv(RWS_ROW_MAPS = 1)
     only <- rws_serialize(input, "compact")
     expect_true(has_row_map(only))
-    expect_identical(bitwAnd(as.integer(only[11]), 64L), 0L)
+    expect_false(has_feature(only, 14))
     expect_identical(rws_unserialize(only), input)
 
     Sys.setenv(RWS_DERIVED = 1)
     both <- rws_serialize(input, "compact")
     expect_true(has_row_map(both))
-    expect_identical(bitwAnd(as.integer(both[11]), 64L), 64L)
+    expect_true(has_feature(both, 14))
     expect_identical(rws_unserialize(both), input)
     # Neither the map nor any mapped column may shift x out of slot one.
     blocks <- written_blocks(both)
@@ -92,7 +92,7 @@ test_that("a row map shares the exact history without changing older predictor s
       Sys.setenv(RWS_ROW_MAPS = 1)
       bytes <- rws_serialize(legacy, "compact")
       expect_false(has_row_map(bytes))
-      expect_identical(bitwAnd(as.integer(bytes[11]), 64L), 64L)
+      expect_true(has_feature(bytes, 14))
       Sys.setenv(RWS_ROW_MAPS = 0)
       expect_identical(bytes, rws_serialize(legacy, "compact"))
       expect_identical(rws_unserialize(bytes), legacy)
@@ -118,8 +118,8 @@ test_that("mapped columns leave whole-payload references in their original slots
       input <- c(prefix, list(sub, x[]))
       bytes <- rws_serialize(input, "compact")
       expect_true(has_row_map(bytes))
-      expect_identical(bytes[14] & as.raw(32), as.raw(32))
-      expect_identical(bytes[13], plain[13] | as.raw(64))
+      expect_true(has_feature(bytes, 5))
+      expect_identical(bytes[extension_bytes[3]], plain[extension_bytes[3]] | as.raw(64))
       out <- rws_unserialize(bytes)
       expect_identical(out, input)
       expect_false(same_object(out[[1]], out[[length(out)]]))
@@ -129,7 +129,7 @@ test_that("mapped columns leave whole-payload references in their original slots
 
 test_that("row maps check the key, prior map, counts and selected positions", {
   header <- file_header(rws_serialize(1L, TRUE))
-  header[13L] <- as.raw(64)
+  header[extension_bytes[3]] <- as.raw(64)
   marker <- as.raw(c(249, rep(255, 8), 1))
   stored <- function(data) c(varints(length(data)), as.raw(0), data)
   item <- c(as.raw(12), marker, as.raw(c(0, 0, 31)))

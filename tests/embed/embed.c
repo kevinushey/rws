@@ -42,6 +42,17 @@ static SEXP evaluate(const char* code, SEXP env)
   return result;
 }
 
+/* The first 32 feature bits in the version 2 output of this writer. */
+static unsigned header_features(SEXP bytes)
+{
+  if (XLENGTH(bytes) < 15 || RAW(bytes)[9] != RWS_FORMAT_VERSION || RAW(bytes)[10] < 4)
+    Rf_error("unexpected rws header");
+
+  unsigned features;
+  memcpy(&features, RAW(bytes) + 11, 4);
+  return features;
+}
+
 static SEXP new_workspace(void)
 {
   return evaluate("new.env(parent = globalenv())", R_BaseEnv);
@@ -163,12 +174,12 @@ static int compression_case_fails(SEXP object, int expected)
 
   R_xlen_t last = XLENGTH(object) - 1;
   int failed = 0;
-  if (!R_compute_identical(balanced, again, 0) || (RAW(balanced)[13] & 0x21) != expected ||
+  if (!R_compute_identical(balanced, again, 0) || (header_features(balanced) & 0x21) != expected ||
       !R_compute_identical(object, out, 0) || VECTOR_ELT(out, 0) == VECTOR_ELT(out, last)) {
     printf("FAILED: nonzero compression options did not select balanced compression\n");
     failed = 1;
   }
-  if ((RAW(compact)[13] & 0x21) != 0x21 || !R_compute_identical(object, restored, 0) ||
+  if ((header_features(compact) & 0x21) != 0x21 || !R_compute_identical(object, restored, 0) ||
       VECTOR_ELT(restored, 0) == VECTOR_ELT(restored, last)) {
     printf("FAILED: compact compression did not preserve distinct vectors with equal payloads\n");
     failed = 1;
@@ -251,7 +262,7 @@ static int class_length_fails(R_altrep_class_t cls)
   rws_options balanced = { 1 };
   SEXP bytes = PROTECT(rws_serialize(object, &balanced));
   SEXP out = PROTECT(rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes)));
-  int failed = !(RAW(bytes)[13] & 0x20) || INTEGER(x)[99] != 1 ||
+  int failed = !(header_features(bytes) & 0x20) || INTEGER(x)[99] != 1 ||
     INTEGER(VECTOR_ELT(out, 0))[99] != 0 || INTEGER(VECTOR_ELT(out, 1))[99] != 0;
   if (failed)
     printf("FAILED: class length changed an earlier payload reference\n");
@@ -448,7 +459,7 @@ static int check_matrix_poll(SEXP object, SEXP matrix, int expect_event, int exp
   ptr_R_ProcessEvents = old_events;
   event_target = R_NilValue;
 
-  int wide = XLENGTH(bytes) >= 13 && (RAW(bytes)[12] & 4) != 0;
+  int wide = (header_features(bytes) & (1u << 26)) != 0;
   int failed = event_called != expect_event || wide != expect_wide;
   if (failed)
     printf("FAILED: expected event %d and wide layout %d, got %d and %d\n",
@@ -510,7 +521,7 @@ static int chunk_poll_fails(void)
     event_called = 0;
     rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes));
     ptr_R_ProcessEvents = old_events;
-    int chunks = XLENGTH(bytes) >= 13 && (RAW(bytes)[12] & 32) != 0;
+    int chunks = (header_features(bytes) & (1u << 29)) != 0;
     if (!chunks || wrote != expected || event_called != expected) {
       printf("FAILED: expected chunk polls %d, got write %d, read %d, chunks %d\n",
              expected, wrote, event_called, chunks);
@@ -638,9 +649,7 @@ static int rounding_fails(void)
     SEXP x = VECTOR_ELT(cases, i);
     SEXP bytes = PROTECT(rws_serialize_compact(x));
 #if defined(FLT_EVAL_METHOD) && FLT_EVAL_METHOD == 0 && !defined(__FAST_MATH__)
-    unsigned version;
-    memcpy(&version, RAW(bytes) + 9, 4);
-    if ((version & flags[i]) != flags[i]) {
+    if ((header_features(bytes) & flags[i]) != flags[i]) {
       printf("FAILED: decimal fixture %d did not select its encoding\n", (int) i);
       failed = 1;
     }

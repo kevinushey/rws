@@ -246,7 +246,7 @@ test_that("a wrapper changing a column by reference cannot change an independent
         dt <- data.table::data.table(a = x[])
         input <- c(history, list(base::sum, dt$a, other, trigger, x[], updated))
         bytes <- write(input, mode)
-        expect_identical(bitwAnd(as.integer(bytes[14]), 32L), 32L)
+        expect_true(has_feature(bytes, 5))
         expect_identical(dt$a, updated)
         out <- tail(rws_unserialize(bytes), 5L)
         expect_identical(out, list(x, other, NULL, x, updated))

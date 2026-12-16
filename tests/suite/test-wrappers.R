@@ -333,7 +333,7 @@ test_that("a wrapper needs a valid registration to write and read", {
   expect_error(rws_unserialize(bytes), "no wrapper registered.*rws_test")
   expect_identical(rws_serialize(x), plain)
 
-  bytes[[14]] <- plain[[14]]
+  bytes[flags_byte] <- plain[flags_byte]
   expect_error(rws_unserialize(bytes), "invalid wrapped object")
 })
 

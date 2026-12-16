@@ -12,11 +12,11 @@ test_that("short decimals at different magnitudes keep their exact bits", {
       Sys.unsetenv("RWS_SCALES")
       bytes <- rws_serialize(value, "compact")
       expect_lt(length(bytes), length(before))
-      expect_identical(bitwAnd(as.integer(bytes[12]), 8L), 8L)
+      expect_true(has_feature(bytes, 19))
       expect_true(any(written_blocks(bytes)$method == 0x42))
       expect_true(identical(writeBin(rws_unserialize(bytes), raw()), writeBin(value, raw())))
       expect_true(identical(written_bytes(value, "compact"), bytes))
-      bytes[12] <- as.raw(0)
+      bytes[extension_bytes[2]] <- as.raw(0)
       expect_error(rws_unserialize(bytes), "unknown block filter")
     }
   })
@@ -54,7 +54,7 @@ test_that("the scale trial respects the mode and falls back without changing the
 
 test_that("a block with a scale per double must describe every value and exception", {
   header <- file_header(rws_serialize(0.5, TRUE))
-  header[12] <- as.raw(8)
+  header[extension_bytes[2]] <- as.raw(8)
   plain <- rws_serialize(0.5, FALSE)
   tag <- plain[length(file_header(plain)) + 1L]
   block <- function(
