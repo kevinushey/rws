@@ -694,6 +694,13 @@ reader copies those bytes into a new vector and reads its own
 attributes. The two vectors still occupy separate memory after loading.
 A reference to the same object, as in <code>list(x, x)</code>, still
 uses an object ID and restores a single vector.</p>
+<p>An integer or double matrix can also supply its transpose. The writer
+checks the dimensions, samples nine positions and verifies every byte of
+the first candidate that passes. It records the slot and the new row
+count. The reader transposes the stored data in tiles directly into the
+new vector. If a stream uses only transposed references, the reader
+needs copies only of integer and double payloads with attributes. Set
+<code>RWS_TRANSPOSE=0</code> to skip this search.</p>
 </div>
 <div class="section level3">
 <h3 id="partial-copies">Partial copies<a class="anchor" aria-label="anchor" href="#partial-copies"></a>
