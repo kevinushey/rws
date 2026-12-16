@@ -254,7 +254,10 @@ test_that("borrowed blocks keep their positions across callbacks", {
   x <- random_raw(2^19)
   y <- random_raw(2^18)
   v <- list(x, 10L, y, x[], marker(1), y[], marker(2), x[], x[])
-  for (mode in c("balanced", "compact")) {
+  for (mode in c("none", "fast", "balanced", "compact")) {
+    # A callback can release the only reference to a borrowed vector.
+    expect_identical(borrowed_size(x, mode), 2^19)
+    expect_identical(borrowed_size(list(x, marker(1)), mode), 0)
     expect_serialized_as_written(v, mode)
     out <- rws_unserialize(rws_serialize(v, mode))
     expect_identical(out, list(x, 10L, y, x, 1, y, 2, x, x))

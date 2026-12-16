@@ -297,6 +297,29 @@ static int namespace_length_fails(R_altrep_class_t cls)
   return failed;
 }
 
+/* Inspecting an environment's ALTREP name can change a borrowed vector
+   before an uncompressed memory stream commits its pending bytes. */
+static int package_name_fails(R_altrep_class_t cls)
+{
+  SEXP object = PROTECT(evaluate(
+    "local({ x <- integer(65536L); list(x, new.env(), replace(x, 100L, 1L)) })",
+    R_BaseEnv
+  ));
+  SEXP x = VECTOR_ELT(object, 0);
+  SEXP name = PROTECT(R_new_altrep(cls, x, R_NilValue));
+  Rf_setAttrib(VECTOR_ELT(object, 1), Rf_install("name"), name);
+
+  SEXP bytes = PROTECT(rws_serialize(object, NULL));
+  SEXP out = PROTECT(rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes)));
+  int failed = INTEGER(x)[99] != 1 || INTEGER(VECTOR_ELT(out, 0))[99] != 0 ||
+    INTEGER(VECTOR_ELT(out, 2))[99] != 1;
+  if (failed)
+    printf("FAILED: package name changed an uncompressed borrowed vector\n");
+
+  UNPROTECT(4);
+  return failed;
+}
+
 static int metadata_fails(void)
 {
   R_altrep_class_t cls = R_make_altstring_class("metadata", "rws.embed", R_getEmbeddingDllInfo());
@@ -306,6 +329,7 @@ static int metadata_fails(void)
   int failed = class_lookup_fails(cls);
   failed |= class_length_fails(cls);
   failed |= namespace_length_fails(cls);
+  failed |= package_name_fails(cls);
   return failed;
 }
 
@@ -352,6 +376,45 @@ static int interrupt_poll_fails(void)
   if (failed)
     printf("FAILED: an interrupt event changed a borrowed payload\n");
 
+  UNPROTECT(3);
+  return failed;
+}
+
+static void change_ends(void)
+{
+  event_called = 1;
+  RAW(event_target)[0] = 1;
+  RAW(event_target)[XLENGTH(event_target) - 1] = 1;
+}
+
+/* Fast mode is available through the R package. The padding puts the
+   next poll between the first and last blocks of the raw vector. */
+static int fast_poll_fails(void)
+{
+  if (getenv("RWS_TEST_PACKAGE") == NULL)
+    return 0;
+
+  SEXP env = PROTECT(new_workspace());
+  evaluate(
+    "loadNamespace('rws', lib.loc = Sys.getenv('RWS_TEST_PACKAGE'));"
+    "set.seed(141); x <- as.raw(sample.int(256L, 2^20, TRUE) - 1L);"
+    "x[c(1L, length(x))] <- as.raw(0);"
+    "input <- list(raw(2^24 - 2^19), x)",
+    env
+  );
+  event_target = Rf_eval(Rf_install("x"), env);
+  event_called = 0;
+  void (*old_events)(void) = ptr_R_ProcessEvents;
+  ptr_R_ProcessEvents = change_ends;
+  SEXP bytes = PROTECT(evaluate("rws::rws_serialize(input, 'fast')", env));
+  ptr_R_ProcessEvents = old_events;
+  event_target = R_NilValue;
+
+  SEXP out = PROTECT(rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes)));
+  SEXP x = VECTOR_ELT(out, 1);
+  int failed = !event_called || RAW(x)[0] != 0 || RAW(x)[XLENGTH(x) - 1] != 0;
+  if (failed)
+    printf("FAILED: fast interrupt event changed a borrowed vector\n");
   UNPROTECT(3);
   return failed;
 }
@@ -613,7 +676,7 @@ static int poll_fails(void)
   evaluate("Sys.setenv(RWS_DEDUP_PAYLOADS = '0')", R_BaseEnv);
   int failed = poll_cases_fail();
   evaluate("Sys.unsetenv('RWS_DEDUP_PAYLOADS')", R_BaseEnv);
-  return failed;
+  return failed || fast_poll_fails();
 }
 #else
 static int poll_fails(void)

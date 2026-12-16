@@ -325,7 +325,7 @@ static bool payload_reference(
    agree, including a layout that borrows blocks from the input. */
 static void begin_literal(rws_writer* w, uint8_t kind, size_t rows)
 {
-  w->defer_poll = rws_writer_guards_payloads(w);
+  w->defer_poll = w->file == NULL || rws_writer_guards_payloads(w);
   if (kind == RWS_INT || kind == RWS_REAL) {
     rws_prediction* p = &w->prediction;
     p->key_rows = w->histories.predict ? rows : 0;
@@ -1184,7 +1184,7 @@ static bool is_namespace(rws_writer* w, SEXP env)
 /* R_IsPackageEnv() can inspect the elements of the name attribute. */
 static bool is_package_env(rws_writer* w, SEXP env)
 {
-  if (rws_writer_guards_payloads(w) && rws_has_attributes(env))
+  if ((w->n_borrowed || rws_writer_guards_payloads(w)) && rws_has_attributes(env))
     inspect_attribute(w, env, Rf_install("name"));
   return R_IsPackageEnv(env);
 }
