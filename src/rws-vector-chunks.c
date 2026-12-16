@@ -26,6 +26,18 @@ static size_t chunk_bytes(size_t remaining)
   return remaining < RWS_VECTOR_CHUNK_SIZE ? remaining : RWS_VECTOR_CHUNK_SIZE;
 }
 
+/* Reading one run at a time lets the decoder put a whole block in
+   its final location, even when the run ends with a short chunk. */
+static size_t run_bytes(const uint8_t* map, size_t size, size_t offset)
+{
+  size_t end = offset;
+  uint8_t code = map[offset / RWS_VECTOR_CHUNK_SIZE];
+  do {
+    end += chunk_bytes(size - end);
+  } while (end < size && map[end / RWS_VECTOR_CHUNK_SIZE] == code);
+  return end - offset;
+}
+
 /* Compress adjacent literals together. The unmodified input can be
    borrowed as usual. Only the completed vector enters the histories. */
 static size_t literal_runs(
@@ -40,18 +52,14 @@ static size_t literal_runs(
   memset(&w->prediction, 0, sizeof(w->prediction));
   size_t cost = 0;
   for (size_t offset = 0; offset < size;) {
-    if (map[offset / RWS_VECTOR_CHUNK_SIZE] != LITERAL) {
-      offset += RWS_VECTOR_CHUNK_SIZE;
-      continue;
+    size_t n = run_bytes(map, size, offset);
+    if (map[offset / RWS_VECTOR_CHUNK_SIZE] == LITERAL) {
+      if (emit)
+        rws_compress_payload(w, data + offset, n, width, true);
+      else
+        cost += rws_payload_cost(w, data + offset, n, width, SIZE_MAX);
     }
-    size_t start = offset;
-    do {
-      offset += chunk_bytes(size - offset);
-    } while (offset < size && map[offset / RWS_VECTOR_CHUNK_SIZE] == LITERAL);
-    if (emit)
-      rws_compress_payload(w, data + start, offset - start, width, true);
-    else
-      cost += rws_payload_cost(w, data + start, offset - start, width, SIZE_MAX);
+    offset += n;
   }
   w->prediction = saved;
   return cost;
@@ -120,8 +128,8 @@ void rws_read_vector_chunks(rws_reader* r, uint8_t* data, size_t size)
   uint8_t map[MAX_CHUNKS];
   rws_get_bytes(r, map, (size + RWS_VECTOR_CHUNK_SIZE - 1) / RWS_VECTOR_CHUNK_SIZE);
   size_t copied = 0;
-  for (size_t offset = 0; offset < size; offset += RWS_VECTOR_CHUNK_SIZE) {
-    size_t n = chunk_bytes(size - offset);
+  for (size_t offset = 0; offset < size;) {
+    size_t n = run_bytes(map, size, offset);
     uint8_t code = map[offset / RWS_VECTOR_CHUNK_SIZE];
     if (code == LITERAL) {
       rws_get_bytes(r, data + offset, n);
@@ -132,6 +140,7 @@ void rws_read_vector_chunks(rws_reader* r, uint8_t* data, size_t size)
       memcpy(data + offset, from, n);
       copied += n;
     }
+    offset += n;
   }
   r->unpolled += copied;
   rws_reader_poll(r);

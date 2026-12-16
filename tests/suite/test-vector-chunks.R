@@ -52,6 +52,20 @@ test_that("matching from either end recovers an insertion or deletion", {
   })
 })
 
+test_that("a literal run can span several blocks and end in a short chunk", {
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    set.seed(277)
+    x <- random_raw(2^20 + 17L)
+    y <- c(x[seq_len(2^19)], random_raw(2^19 + 17L))
+    v <- list(x, y)
+    bytes <- rws_serialize(v)
+    expect_true(uses_vector_chunks(bytes))
+    expect_identical(rws_unserialize(bytes), v)
+    expect_identical(written_bytes(v, TRUE), bytes)
+  })
+})
+
 test_that("chunk references compose with the payload and prediction histories", {
   compression_test({
     Sys.unsetenv(compression_switches)
@@ -106,6 +120,7 @@ test_that("a partial match needs an eligible source and a smaller encoding", {
       list(x, x[-(1:2)]),
       list(integer(65537), integer(65536)),
       list(table, copied),
+      list(x, structure(list(a = other), class = "data.table"), copied),
       list(x, structure(list(a = copied), class = "data.table"))
     )) {
       bytes <- rws_serialize(v)
@@ -172,6 +187,9 @@ test_that("the reader checks the vector chunk marker and both source bounds", {
   first[13] <- as.raw(0)
   expect_error(rws_unserialize(first), "invalid vector chunk reference")
   expect_error(rws_unserialize(fixture(n - 1, 1)), "invalid vector chunk reference")
+  # 16 MiB plus one needs a fourth byte in its varint.
+  oversized <- stored(c(as.raw(15), marker, as.raw(c(129, 128, 128, 8))))
+  expect_error(rws_unserialize(c(header, stored(items), stored(x), oversized)), "invalid vector chunk reference")
   expect_error(rws_unserialize(fixture(n / 4, 1, kind = 12L)), "invalid vector chunk reference")
   expect_error(rws_unserialize(fixture(n, rep(3, 64))), "invalid vector chunk offset")
   expect_error(rws_unserialize(fixture(n + 1, rep(1, 65))), "invalid vector chunk offset")
