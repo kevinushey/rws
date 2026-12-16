@@ -350,11 +350,6 @@ enum {
 #define RWS_NULL_GROWABLE 0x20
 #define RWS_NULL_INVERT_OBJECT 0x40 /* object bit differs from what setting class gives */
 
-/* Older writers exchanged dim and dimnames and marked the name of
-   dim. The slot bit on an attribute name never changed its layout. */
-#define RWS_DIM_SWAPPED 0x20
-#define RWS_SLOT_VALUE 0x40
-
 #define RWS_MARKER_NEW 0
 #define RWS_MARKER_DEFINED 1 /* followed by the object's id */
 

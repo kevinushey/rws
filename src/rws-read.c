@@ -365,39 +365,6 @@ static SEXP read_string(rws_reader* r)
 
 /* ---- attributes ---- */
 
-/* Older writers sometimes exchanged dim and dimnames to put dim
-   first. Only a marked list needs this second pass. With duplicate
-   keys the old encoding cannot identify the original pair. */
-static void restore_dimension_order(SEXP x, SEXP head, SEXP dim)
-{
-  SEXPTYPE type = TYPEOF(x);
-  if (!rws_vector_type(type) && type != LISTSXP && type != LANGSXP && type != DOTSXP)
-    rws_corrupt("invalid swapped dimensions");
-
-  SEXP labels = NULL;
-  bool seen = false;
-  for (SEXP cell = head; cell != R_NilValue; cell = CDR(cell)) {
-    if (cell == dim)
-      seen = true;
-    else if (TAG(cell) == R_DimSymbol)
-      rws_corrupt("ambiguous swapped dimensions");
-    else if (TAG(cell) == R_DimNamesSymbol) {
-      if (!seen || labels != NULL)
-        rws_corrupt("ambiguous swapped dimensions");
-      labels = cell;
-    }
-  }
-  if (labels == NULL)
-    rws_corrupt("missing dimnames after swapped dimensions");
-
-  SEXP value = PROTECT(CAR(dim));
-  SET_TAG(dim, R_DimNamesSymbol);
-  SET_TAG(labels, R_DimSymbol);
-  SETCAR(dim, CAR(labels));
-  SETCAR(labels, value);
-  UNPROTECT(1);
-}
-
 /* Like R's unserialize(), build the attribute pairlist in order and
    attach it once. Attribute values are ordinary items. Even the length
    of the object they describe may be unknown until a shared tail arrives. */
@@ -405,7 +372,6 @@ static void read_attributes(rws_reader* r, SEXP x)
 {
   SEXP head = R_NilValue;
   SEXP tail = R_NilValue;
-  SEXP swapped = NULL;
   for (;;) {
     uint8_t tag = rws_peek_u8(r);
     uint8_t kind = tag & RWS_KIND_MASK;
@@ -425,7 +391,9 @@ static void read_attributes(rws_reader* r, SEXP x)
       break;
     }
 
-    if (kind != RWS_SYMBOL && kind != RWS_REF)
+    /* Format 1 used these two bits on names to mark swapped dimensions
+       and slot values. Format 2 always writes attributes in order. */
+    if ((kind != RWS_SYMBOL && kind != RWS_REF) || (tag & (RWS_FLAG_ATTR | RWS_FLAG_S4)))
       rws_corrupt("invalid attribute name");
     SEXP name = read_item(r);
     if (TYPEOF(name) != SYMSXP)
@@ -446,16 +414,7 @@ static void read_attributes(rws_reader* r, SEXP x)
 
     if (name == R_ClassSymbol)
       rws_r.set_object(x, rws_class_sets_object(value));
-
-    if (tag & RWS_DIM_SWAPPED) {
-      if (name != R_DimSymbol || swapped != NULL || value == R_NilValue || (tag & RWS_SLOT_VALUE))
-        rws_corrupt("invalid swapped dimensions");
-      swapped = cell;
-    }
   }
-
-  if (swapped != NULL)
-    restore_dimension_order(x, head, swapped);
 
   rws_r.set_attrib(x, head);
   if (head != R_NilValue)

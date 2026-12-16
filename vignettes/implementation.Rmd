@@ -111,14 +111,12 @@ it holds a factor. In both cases the stored values and their sharing
 survive a round trip. As with base R, successful loading does not
 guarantee that every operation on the object will work.
 
-Older writers sometimes exchanged `dim` and `dimnames` to put the
-dimensions first. Bit `20` on the symbol or reference naming `dim`
-tells the reader to undo the exchange. A marked exchange with
-duplicate keys is ambiguous and is rejected. Unmarked attributes
-retain their order even when a key repeats. The reader also accepts the
-old slot marker (bit `40` on an attribute name). New writers need
-neither marker. Older readers may reject files containing unusual
-attributes or dimensions on a pairlist with a shared tail.
+Format 2 preserves attribute order even when `dimnames` precedes
+`dim` or a name occurs more than once. Some format 1 writers used
+bits `20` and `40` on attribute names to mark exchanged dimensions
+and stored slot values. Format 2 rejects either bit on a symbol or
+reference naming an attribute. Both bits keep their meanings on
+the NULL tag that ends the list.
 
 Lengths and IDs use a variable number of bytes. Each byte contributes
 seven bits, least significant group first, and its high bit says

@@ -284,42 +284,18 @@ test_that("slot values survive asS3 and a round trip", {
   check("tsp", "sample")
 })
 
-test_that("older streams with reordered dimensions and marked slots still load", {
-  # Encode the old order with a slot between dim and dimnames. Older
-  # writers could put the flags on new symbols or on references to them.
+test_that("attribute names can be references when dimnames precedes dim", {
   x <- asS4(c(1L, 2L))
-  methods::slot(x, "dim", check = FALSE) <- 2L
-  methods::slot(x, "comment", check = FALSE) <- 7L
   methods::slot(x, "dimnames", check = FALSE) <- list(c("a", "b"))
+  methods::slot(x, "comment", check = FALSE) <- 7L
+  methods::slot(x, "dim", check = FALSE) <- 2L
   x <- asS3(x)
-  expected <- c("dimnames", "comment", "dim")
 
-  bytes <- rws_serialize(x, compress = "none")
-  mark <- function(name, tag) {
-    at <- grepRaw(name, bytes, fixed = TRUE) - 2L
-    expect_identical(bytes[[at]], as.raw(0x89))
-    bytes[[at]] <<- as.raw(tag)
-  }
-  mark("dim", 0xa9)
-  mark("comment", 0xc9)
-  out <- rws_unserialize(bytes)
-  expect_identical(names(attributes(out)), expected)
-  expect_identical(out, x)
-
-  # Body of list(quote(dim), quote(comment), x, dimnames(x)) as written
-  # by 8c93042. The names refer to IDs 1 and 2, the labels to ID 7.
-  body <- c(
-    0x91, 4, 0x89, 0x1a, utf8ToInt("dim"), 0x89, 0x3a, utf8ToInt("comment"),
-    0xac, 2, 1, 0, 0, 0, 2, 0, 0, 0,
-    0x21, 1, 0x8c, 1, 2, 0, 0, 0,
-    0x41, 2, 0x8c, 1, 7, 0, 0, 0,
-    0x89, 0x42, utf8ToInt("dimnames"), 0x91, 1, 0x10, 2, 0x0a, 97, 0x0a, 98,
-    0, 1, 7, 0x1f
-  )
-  items <- rws_unserialize(c(file_header(bytes), as.raw(body)))
-  expect_identical(names(attributes(items[[3L]])), expected)
-  expect_identical(items[[3L]], x)
-  expect_true(same_object(dimnames(items[[3L]]), items[[4L]]))
+  items <- list(quote(dim), quote(comment), x, dimnames(x))
+  out <- roundtrip(items)
+  expect_identical(names(attributes(out[[3L]])), c("dimnames", "comment", "dim"))
+  expect_identical(out, items)
+  expect_true(same_object(dimnames(out[[3L]]), out[[4L]]))
 })
 
 test_that("a time span can outlive the last observation", {
