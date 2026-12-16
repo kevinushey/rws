@@ -3,7 +3,7 @@
 // none of its symbols. See src/rws-r.h.
 
 // Not src/init.c, which is the glue of the R package and does need R.
-const SOURCES: [&str; 17] = [
+const SOURCES: [&str; 18] = [
     "src/rws-api.c",
     "src/rws-columns.c",
     "src/rws-compat.c",
@@ -14,6 +14,7 @@ const SOURCES: [&str; 17] = [
     "src/rws-format.c",
     "src/rws-history.c",
     "src/rws-io.c",
+    "src/rws-masks.c",
     "src/rws-matrix.c",
     "src/rws-policy.c",
     "src/rws-predict.c",

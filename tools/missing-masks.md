@@ -1,0 +1,86 @@
+# Sharing missing positions across columns
+
+Compact mode can store the missing positions of several columns once.
+It applies to ordinary logical, integer and double literals with 4,096
+through 1,048,576 rows. Set `RWS_MISSING_MASKS=0` to disable the trial
+or `RWS_MISSING_MASKS=1` to enable it in balanced mode. Fast mode skips it.
+
+## Stream layout
+
+The first column uses its ordinary encoding. Both sides recover a bitmap
+from that literal. The first row is bit zero of the first byte. A set bit
+means the original pattern was `0x80000000` for an integer or logical, or
+`0x7ff00000000007a2` for a double. Other NaNs, including quieted NAs, stay
+in the data. The writer checks the row count, a fingerprint of the missing
+positions and every bitmap byte before reusing a mask across types.
+
+Each new mixed pattern takes the next of eight slots, starting at zero
+and wrapping after seven. A previously seen mask leaves the slots alone
+even when ordinary compression wins. All-present and all-missing literals,
+object and payload references, and special matrix layouts skip this history.
+The slots own their bits across callbacks. A masked column still enters
+the ordinary payload and prediction histories with its original values.
+
+A winning layout sets version bit 20. Earlier readers reject it before
+restoring workspace bindings. Instead of the vector length, the writer
+emits the varint `UINT64_MAX - 7` and a one-byte slot number. The slot
+gives both the original length and the number of remaining values.
+Those values follow in row order, compressed in numeric blocks without
+column predictors. The reader fills the beginning of the output vector
+and expands backwards in place.
+
+The comparison includes the marker, slot and block headers. The writer
+skips the trial for fewer than one run of missing values per 256 rows.
+In the sparse and clustered examples below, trying dense blocks saved
+less than 0.1% and added over 20 ms per save. This cutoff can miss useful
+patterns. Only the writer uses it.
+
+## Measurements
+
+[Issue #275](https://github.com/kevinushey/rws/issues/275) on R 4.6.1,
+macOS arm64, compact mode with the switch off and on. Times in ms are
+medians of five file writes and reads on a warm filesystem. Each case
+has ten columns of 100,000 rows unless specified. The shared mask is
+20% missing by default.
+
+| Columns | Bytes off | Bytes on | Save off / on | Load off / on |
+| --- | ---: | ---: | ---: | ---: |
+| Doubles | 5,839,362 | 5,708,376 | 65.90 / 92.13 | 12.38 / 4.82 |
+| Two doubles | 1,216,734 | 1,201,184 | 8.39 / 11.76 | 1.62 / 1.28 |
+| Integers, 20 values | 464,084 | 456,946 | 66.26 / 89.61 | 5.53 / 3.62 |
+| Logicals | 193,769 | 109,394 | 17.87 / 42.66 | 0.34 / 3.03 |
+| Doubles, 50% missing | 3,653,196 | 3,565,500 | 119.09 / 142.88 | 14.70 / 5.77 |
+| Doubles, 0.1% missing | 7,062,595 | 7,062,595 | 42.04 / 45.07 | 2.14 / 2.29 |
+| First 20,000 rows missing | 5,651,441 | 5,651,441 | 55.32 / 58.08 | 2.03 / 2.08 |
+| Independent masks | 6,391,908 | 6,391,908 | 66.49 / 67.87 | 5.64 / 5.64 |
+| One bit changed per mask | 5,839,497 | 5,839,497 | 65.61 / 67.69 | 12.41 / 12.40 |
+| All missing | 116 | 116 | 2.75 / 2.79 | 0.13 / 0.12 |
+| No missing values | 7,061,539 | 7,061,539 | 42.01 / 43.25 | 2.16 / 2.14 |
+
+The first ordinary column accounts for most of the difference between
+the shared double result and the hand-built estimate in #275. Logical
+columns save the most space but take longer to expand than ordinary
+packed values. A successful search measures both layouts and encodes the
+winner again to bound memory.
+
+The eight bitmaps and one temporary bitmap take at most 1,152 KiB plus
+slot metadata. The writer reuses one additional 256 KiB block. Median
+peak resident memory across three fresh processes, including R, data,
+one save and one load, went from 114.4 to 114.7 MiB for shared doubles,
+125.9 to 126.1 MiB for independent masks and 118.5 to 118.9 MiB for the
+one-bit changes.
+
+To repeat the size comparison in a fresh session, run
+
+```r
+set.seed(5)
+missing <- runif(1e5) < 0.2
+columns <- replicate(10, replace(rnorm(1e5), missing, NA_real_), simplify = FALSE)
+for (enabled in 0:1) {
+  Sys.setenv(RWS_MISSING_MASKS = enabled)
+  bytes <- rws::rws_serialize(columns, "compact")
+  print(length(bytes))
+  stopifnot(identical(rws::rws_unserialize(bytes), columns))
+}
+Sys.unsetenv("RWS_MISSING_MASKS")
+```
