@@ -110,6 +110,10 @@ writes can use more memory.</td>
 </tr>
 </tbody>
 </table>
+<p>All three compressed modes can save space when character vectors
+share keys in similar order. For example, if you save a table and a
+subset of its rows together, rws can store the small steps between
+successive string IDs in the subset.</p>
 <div class="section level2">
 <h2 id="compare-two-ways-to-record-the-same-measurements">Compare two ways to record the same measurements<a class="anchor" aria-label="anchor" href="#compare-two-ways-to-record-the-same-measurements"></a>
 </h2>

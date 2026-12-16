@@ -459,6 +459,16 @@ cost time on save. The reader looks up each index directly in the
 dictionary. A flag in the file header tells older readers to stop before
 restoring any bindings if the file uses a dictionary.
 
+### Storing differences between string IDs
+
+If a second vector contains a sorted subset of the first, consecutive
+string IDs often differ by only one or two. When the writer skips a
+local dictionary, all compressed modes sample adjacent pairs at varying
+offsets throughout the vector. If most of the sampled steps are small,
+the writer stores differences from the previous ID, starting from zero.
+A missing value leaves that ID unchanged. New strings still enter the
+global table in order, so later vectors can refer to them as usual.
+
 ### Shuffling bytes
 
 For `runs`, the order gives the compressor more to work with. Shuffling
