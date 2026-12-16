@@ -42,9 +42,8 @@ test_that("invalid header requirements fail before restoring bindings", {
   check(9, 0, "unknown content type")
   # Reject the content byte before reading the zero-length encoding name.
   check(c(9, flags_byte, bitmap_end(saved) + 1L), c(0, 2, 0), "unknown content type")
-  check(10, 99, "format version 99,")
-  # The high bit of the third extension byte was reserved in version 1.
-  check(10:14, c(1, 0, 0, 0x80, 0), "format version 1 with unsupported features")
+  check(10, 1, "format version 1, but rws reads only version 2")
+  check(10, 99, "format version 99, but rws reads only version 2")
   check(13:15, c(1, 0, 0x80), "format version 2 with unsupported extensions 0x80000000")
   check(13, 1, "block filters require compression")
   check(flags_byte, 0x20, "payload references require compression")

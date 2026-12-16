@@ -20,7 +20,8 @@ static rws_features read_bitmap(rws_reader* r)
   for (size_t i = sizeof(features); i < n; i++) {
     if (bytes[i]) {
       Rf_error(
-        "rws: input has format version 2 with unsupported features in bitmap byte %u",
+        "rws: input has format version %u with unsupported features in bitmap byte %u",
+        (unsigned) RWS_FORMAT_VERSION,
         (unsigned) i + 1
       );
     }
@@ -29,23 +30,8 @@ static rws_features read_bitmap(rws_reader* r)
   return features;
 }
 
-/* Version 1 stored extensions in the high three bytes of the version
-   word, with flags in a separate byte. Freeze the assigned bits here so
-   a new version 2 feature cannot change the meaning of a version 1 file. */
-static rws_features read_v1_features(rws_reader* r)
-{
-  uint8_t bytes[4];
-  rws_get_bytes(r, bytes + 1, 3);
-  bytes[0] = rws_get_u8(r);
-  uint32_t features;
-  memcpy(&features, bytes, sizeof(features));
-  if (features & ~RWS_V1_FEATURES)
-    Rf_error("rws: input has format version 1 with unsupported features");
-  return features;
-}
-
 /* Validate the requirements before initializing a decoder or restoring
-   any bindings. Both layouts describe the same payload encodings. */
+   any bindings. */
 rws_header rws_decode_header(rws_reader* r)
 {
   uint8_t bytes[RWS_VERSION_OFFSET + 1];
@@ -54,14 +40,15 @@ rws_header rws_decode_header(rws_reader* r)
     Rf_error("rws: input was not written by rws");
 
   unsigned version = bytes[RWS_VERSION_OFFSET];
-  rws_features features;
-  if (version == 1)
-    features = read_v1_features(r);
-  else if (version == 2)
-    features = read_bitmap(r);
-  else
-    Rf_error("rws: input has format version %u, but rws reads versions 1 and 2", version);
+  if (version != RWS_FORMAT_VERSION) {
+    Rf_error(
+      "rws: input has format version %u, but rws reads only version %u",
+      version,
+      (unsigned) RWS_FORMAT_VERSION
+    );
+  }
 
+  rws_features features = read_bitmap(r);
   uint8_t flags = (uint8_t) features;
   rws_features extensions = features & ~UINT64_C(0xff);
   rws_features unknown = extensions & ~RWS_KNOWN_EXTENSIONS;

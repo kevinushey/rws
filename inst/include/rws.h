@@ -56,7 +56,7 @@ extern "C" {
 #define RWS_VERSION_MINOR 1
 #define RWS_VERSION_PATCH 0
 
-/* On-disk format written by this library. The reader also accepts version 1. */
+/* On-disk format read and written by this library. */
 #define RWS_FORMAT_VERSION 2
 
 /*

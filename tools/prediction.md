@@ -36,9 +36,8 @@ separate switch and set bit 22. Readers reject unknown required
 features before restoring bindings.
 
 For a format 2 reader that supports neither feature, disable both with
-`Sys.setenv(RWS_PREDICT = 0, RWS_ORDERED = 0)`. The reader still needs
-to support the other features the file uses. Disabling encodings
-cannot produce a format 1 file.
+`Sys.setenv(RWS_PREDICT = 0, RWS_ORDERED = 0)`. The file still uses
+format 2 and the reader must support its other required features.
 
 * **Adjacent values.** Store differences from the previous nonmissing
   value in the block. A common divisor can reduce the differences further.
