@@ -51,6 +51,15 @@ static bool replace_file(const rws_writer* w)
 #endif
 }
 
+/* Reopen the pinned destination directory with a descriptor that can sync.
+   The directory used to resolve the destination may be O_PATH on Linux. */
+#ifndef _WIN32
+static int open_destination_directory(const rws_writer* w)
+{
+  return openat(w->directory, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+}
+#endif
+
 static bool file_size(FILE* file, uint64_t* size)
 {
 #ifdef _WIN32
@@ -641,16 +650,48 @@ void rws_writer_commit_file(rws_writer* w)
   /* Closing the file writes what it still holds, and is where an error in
      writing that shows. Nothing is moved to 'path' unless it worked. */
   FILE* file = w->file;
+  if (fflush(file) != 0)
+    Rf_error("rws: cannot write to '%s': %s", w->requested_path, strerror(errno));
+#ifdef _WIN32
+  if (_commit(_fileno(file)) != 0)
+#else
+  if (fsync(fileno(file)) != 0)
+#endif
+    Rf_error("rws: cannot sync '%s': %s", w->requested_path, strerror(errno));
+  int closed = fclose(file);
   w->file = NULL;
-  if (fclose(file) != 0)
+  if (closed != 0)
     Rf_error("rws: cannot write to '%s': %s", w->requested_path, strerror(errno));
 
+#ifndef _WIN32
+  /* Open before replacement, while an error can still leave the old file
+     untouched. A later sync failure means the new file is already in place. */
+  int directory = open_destination_directory(w);
+  if (directory < 0)
+    Rf_error("rws: cannot sync directory of '%s': %s", w->requested_path, strerror(errno));
+#endif
+
+#ifndef _WIN32
+  if (!replace_file(w)) {
+    close(directory);
+    Rf_error("rws: cannot move '%s' to '%s'", w->temp_path, w->requested_path);
+  }
+#else
   if (!replace_file(w))
     Rf_error("rws: cannot move '%s' to '%s'", w->temp_path, w->requested_path);
+#endif
 
   /* the temporary file is gone, so rws_writer_close() must not remove it */
   free(w->temp_path);
   w->temp_path = NULL;
+
+#ifndef _WIN32
+  int error = fsync(directory) == 0 ? 0 : errno;
+  if (close(directory) != 0 && error == 0)
+    error = errno;
+  if (error != 0)
+    Rf_warning("rws: saved '%s', but cannot sync its directory: %s", w->requested_path, strerror(error));
+#endif
 }
 
 SEXP rws_writer_commit_memory(rws_writer* w)
