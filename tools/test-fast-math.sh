@@ -22,12 +22,25 @@ cmake --build "$dir" --parallel 4
 read -ra includes <<< "$(R CMD config --cppflags)"
 clang -fPIC -Iinst/include "${includes[@]}" -c src/init.c -o "$dir/init.o"
 clang -fPIC -Iinst/include -O2 -freciprocal-math -c src/rws-filter.c -o "$dir/reciprocal.o"
+helper="$PWD/tests/suite/helper.R"
 cd "$dir"
 R CMD SHLIB -o rws.so init.o librws.a
-Rscript --vanilla - <<'RS'
+Rscript --vanilla - "$helper" <<'RS'
+source(commandArgs(TRUE)[1])
 calls <- getDLLRegisteredRoutines(dyn.load("rws.so"))$.Call
-x <- rep(0.3, 10000)
+set.seed(1)
+x <- list(rep(0.3, 10000), c(0.3, sample.int(9L, 9999L, TRUE) / 10, 0.3))
+saveRDS(x, "expected.rds")
 .Call(calls$r_rws_write, x, "decimal.rws", TRUE)
+# The constant block decodes just one element. The second must exercise
+# the vector loop and a scalar tail, with 3 / 10 in both.
+blocks <- written_blocks(readBin("decimal.rws", "raw", file.size("decimal.rws")))
+packed <- blocks[blocks$filter == "pack", ]
+stopifnot(
+  identical(packed$size, 8 * lengths(x)),
+  all(packed$exponent == 1), all(packed$special == 0),
+  packed$bits[1] == 0, packed$bits[2] > 0
+)
 stopifnot(identical(.Call(calls$r_rws_read, "decimal.rws"), x, num.eq = FALSE))
 RS
 
@@ -42,6 +55,6 @@ if (is.character(dll)) {
 } else {
   calls <- getDLLRegisteredRoutines(dll)$.Call
   x <- .Call(calls$r_rws_read, "decimal.rws")
-  stopifnot(identical(x, rep(0.3, 10000), num.eq = FALSE))
+  stopifnot(identical(x, readRDS("expected.rds"), num.eq = FALSE))
 }
 RS

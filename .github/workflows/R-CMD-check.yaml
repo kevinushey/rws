@@ -289,6 +289,12 @@ jobs:
           CFLAGS: -ffast-math
         run: R CMD cargo test --release --test embed
 
+      - name: Link with fast-math inherited from an MSVC application
+        if: runner.os == 'Windows'
+        env:
+          CFLAGS: /fp:fast
+        run: cargo test --release --test embed
+
   # R for Windows is built with gcc, and so is the package. A program that
   # embeds R may be built with Microsoft's compiler, which takes neither all
   # of R's headers as C nor R.dll to link against: see inst/include/rws.h
@@ -326,6 +332,6 @@ jobs:
           cmake -S . -B "%RUNNER_TEMP%\rws-oldest" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=cl "-DR_HOME=%R_OLDEST%" "-DRWS_TEST_R_HOMES=%R_NEWEST%" || exit /b 1
           cmake --build "%RUNNER_TEMP%\rws-oldest" || exit /b 1
           ctest --test-dir "%RUNNER_TEMP%\rws-oldest" --output-on-failure || exit /b 1
-          cmake -S . -B "%RUNNER_TEMP%\rws-newest" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=cl "-DR_HOME=%R_NEWEST%" "-DRWS_TEST_R_HOMES=%R_OLDEST%" || exit /b 1
+          cmake -S . -B "%RUNNER_TEMP%\rws-newest" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=cl -DCMAKE_C_FLAGS=/fp:fast "-DR_HOME=%R_NEWEST%" "-DRWS_TEST_R_HOMES=%R_OLDEST%" || exit /b 1
           cmake --build "%RUNNER_TEMP%\rws-newest" || exit /b 1
           ctest --test-dir "%RUNNER_TEMP%\rws-newest" --output-on-failure || exit /b 1
