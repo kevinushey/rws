@@ -118,6 +118,15 @@ test_that("row maps check the key, prior map, counts and selected positions", {
   mask[129] <- as.raw(2)
   expect_error(rws_unserialize(stream(n = 1025)), "invalid row map bitmap")
   expect_error(rws_unserialize(stream(mode = 2, body = writeBin(2:1025, raw()))), "invalid row map index")
+
+  # An existing map for 1,025 rows cannot index a shorter key.
+  data <- c(
+    as.raw(c(17, 4, 12)), varints(1025), writeBin(1:1025, raw()),
+    as.raw(12), marker, as.raw(c(0, 1)), varints(1024), as.raw(c(rep(255, 128), 0)),
+    as.raw(12), varints(1024), writeBin(1:1024, raw()),
+    as.raw(12), marker, as.raw(c(0, 0, 31))
+  )
+  expect_error(rws_unserialize(c(header, varints(length(data)), as.raw(0), data)), "invalid row map reuse")
 })
 
 test_that("the newest matching columns share just one index across a permutation", {
@@ -135,6 +144,42 @@ test_that("the newest matching columns share just one index across a permutation
       bytes <- rws_serialize(input, "compact")
       expect_true(has_row_map(bytes))
       expect_identical(sum(written_blocks(bytes)$size == n * 4L), 1L)
+      expect_identical(rws_unserialize(bytes), input)
+    }
+  })
+})
+
+test_that("a nested frame leaves an enclosing selection available until the last column", {
+  compression_test({
+    Sys.setenv(RWS_ROW_MAPS = 1)
+    set.seed(773)
+    d <- data.frame(a = rnorm(5000), b = rnorm(5000), c = rnorm(5000))
+    sub <- d[-1L, ]
+    child <- data.frame(x = rep(TRUE, nrow(sub)), y = rep(FALSE, nrow(sub)))
+    for (column in list(child, c(list(child), vector("list", nrow(sub) - 1L)))) {
+      sub$nested <- column
+      input <- list(d, sub[c("nested", "a", "b", "c")])
+      bytes <- rws_serialize(input, "compact")
+      expect_true(has_row_map(bytes))
+      expect_identical(rws_unserialize(bytes), input)
+    }
+  })
+})
+
+test_that("a new selection replaces the previous map in the same stream", {
+  compression_test({
+    Sys.setenv(RWS_ROW_MAPS = 1)
+    set.seed(285)
+    d <- data.frame(a = rnorm(8192), b = rnorm(8192), c = rnorm(8192))
+    sub <- d[1:4096, ]
+    perm <- d[sample.int(nrow(d), 6144), ]
+    row.names(sub) <- row.names(perm) <- NULL
+    for (input in list(list(d, sub, perm), list(d, perm, sub))) {
+      bytes <- rws_serialize(input, "compact")
+      blocks <- written_blocks(bytes)
+      # Only the three source columns and one packed index need blocks.
+      expect_identical(sum(blocks$size >= 4096), 4L)
+      expect_identical(sum(blocks$size == 6144L * 4), 1L)
       expect_identical(rws_unserialize(bytes), input)
     }
   })

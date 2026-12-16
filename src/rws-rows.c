@@ -89,7 +89,6 @@ void rws_plan_rows(rws_derived* h, SEXP names, const SEXP* items, size_t n)
   if (!h)
     return;
   rws_row_map* map = &h->map;
-  map->rows = 0;
 
   /* Match names by interned string address. Reused addresses can
      cause extra trials, never a match without verifying the bytes. */

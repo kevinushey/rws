@@ -44,8 +44,10 @@ cannot change the slot of a referenced column.
 
 The writer uses up to 12 MiB of scratch space for fingerprints and the
 lookup table. Both sides need at most 2 MiB for the current row numbers
-and 64 KiB for a bitmap. A new map replaces the previous one. Unrelated
-tables can cost extra time and memory even when the output is identical.
+and 64 KiB for a bitmap. While a frame uses the one available map,
+nested frames keep their ordinary layout. The next selection replaces
+the previous map. Unrelated tables can cost extra time and memory
+even when the output is identical.
 
 ## Measurements
 

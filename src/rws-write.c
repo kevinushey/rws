@@ -857,7 +857,11 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
   /* through a pointer, so that looking ahead is not a second call into R
      for each element */
   const SEXP* items = DATAPTR_RO(elements);
-  SEXP names = w->policy.try_row_maps && !w->in_data_table ? frame_names(x, n) : NULL;
+  /* A leading list column can contain another data frame. Give the
+     single map to the enclosing selection until its last column, so a
+     nested plan cannot replace either its pending or emitted index. */
+  bool available = !w->histories.derived || !w->histories.derived->map.rows;
+  SEXP names = w->policy.try_row_maps && available && !w->in_data_table ? frame_names(x, n) : NULL;
   if (names != NULL) {
     PROTECT(names);
     w->histories.row_maps = true;
@@ -878,8 +882,11 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
     uintptr_t name = names && !ALTREP(items[i]) ? (uintptr_t) STRING_ELT(names, i) : 0;
     looked_up = write_value(w, items[i], false, name);
   }
-  if (names != NULL)
+  if (names != NULL) {
+    if (w->histories.derived)
+      w->histories.derived->map.rows = 0;
     UNPROTECT(1);
+  }
 
   if (tag & RWS_FLAG_ATTR)
     write_attributes(w, x);
