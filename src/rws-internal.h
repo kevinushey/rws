@@ -518,7 +518,14 @@ typedef struct rws_writer {
   size_t unpolled;  /* bytes in blocks since the last look for an interrupt */
   bool defer_poll; /* finish an atomic vector and its history before events */
   bool poll_pending;
-  uint32_t versions; /* format extensions used by this stream */
+
+  /* The initial header is known before writing any content. Features
+     accumulate in flags and versions until the final block is flushed. */
+  uint8_t content;
+  uint8_t initial_flags;
+  uint8_t flags;
+  uint32_t versions;
+
   size_t string_stride; /* candidate literal width including the header */
   size_t string_votes;
   rws_histories histories;
@@ -563,7 +570,6 @@ typedef struct rws_writer {
   uint32_t n_strings;
 
   rws_table dictionary; /* string to index, for one character vector */
-  uint8_t flags;        /* header flags, including features used while writing */
 
   SEXP root_env;    /* written as RWS_ROOT_ENV; NULL when writing an object */
   SEXP root_object; /* the object being written; NULL when writing a workspace */
@@ -795,7 +801,10 @@ typedef struct rws_reader {
   size_t translated_capacity;
 } rws_reader;
 
-/* ---- block format ---- */
+/* ---- stream and block format ---- */
+
+void rws_encode_header(uint8_t* bytes, const rws_writer* w);
+rws_header rws_decode_header(const uint8_t* bytes);
 
 bool rws_raw_fill(rws_reader* r, size_t n);
 void rws_raw_read(rws_reader* r, uint8_t* data, size_t n);

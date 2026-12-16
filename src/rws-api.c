@@ -101,14 +101,11 @@ static SEXP read_body(void* data)
   r->tables = PROTECT(Rf_allocVector(VECSXP, 3));
   rws_reader_init_tables(r);
 
-  uint8_t expected = call->env != NULL ? RWS_CONTENT_WORKSPACE : RWS_CONTENT_OBJECT;
   uint8_t content = rws_read_header(r);
-  if (content != expected && content == RWS_CONTENT_WORKSPACE)
+  if (content == RWS_CONTENT_WORKSPACE && call->env == NULL)
     Rf_error("rws: input holds a workspace, not a single object");
-  if (content != expected && content == RWS_CONTENT_OBJECT)
+  if (content == RWS_CONTENT_OBJECT && call->env != NULL)
     Rf_error("rws: input holds a single object, not a workspace");
-  if (content != expected)
-    rws_corrupt("unknown content type");
 
   SEXP result;
   if (call->env != NULL) {

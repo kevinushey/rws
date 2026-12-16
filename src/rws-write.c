@@ -2525,26 +2525,19 @@ void rws_write_header(rws_writer* w, uint8_t content)
   init_wrappers(w);
   bool compress = w->policy.mode != RWS_NONE;
 
-  uint8_t header[RWS_HEADER_SIZE];
-  memcpy(header, RWS_MAGIC, RWS_MAGIC_SIZE);
-  header[RWS_MAGIC_SIZE] = content;
-
-  uint32_t version = RWS_FORMAT_VERSION;
-  memcpy(header + RWS_MAGIC_SIZE + 1, &version, sizeof(version));
-
   char encoding[RWS_ENCODING_MAX + 1];
   rws_native_encoding(encoding, sizeof(encoding));
   size_t encoding_size = strlen(encoding);
 
-  uint8_t flags = 0;
+  w->content = content;
   if (compress)
-    flags |= RWS_HEADER_BLOCKS;
+    w->initial_flags |= RWS_HEADER_BLOCKS;
   if (encoding_size > 0)
-    flags |= RWS_HEADER_ENCODING;
-  header[RWS_MAGIC_SIZE + 5] = flags;
-  w->flags = flags;
+    w->initial_flags |= RWS_HEADER_ENCODING;
 
-  rws_put_bytes(w, header, sizeof(header));
+  uint8_t bytes[RWS_HEADER_SIZE];
+  rws_encode_header(bytes, w);
+  rws_put_bytes(w, bytes, sizeof(bytes));
   if (encoding_size > 0) {
     rws_put_u8(w, (uint8_t) encoding_size);
     rws_put_bytes(w, encoding, encoding_size);
