@@ -97,16 +97,19 @@ rws_write(fixture_transpose(), path("transpose"), "balanced")
 rws_write(fixture_wide(), path("wide"), "compact")
 rws_write(fixture_doubles(), path("doubles"), "compact")
 rws_write(fixture_masks(), path("masks"), "compact")
+rws_write(fixture_radix(), path("radix"), "compact")
+
+# Linear and affine prediction can displace grouped deltas. Grouping
+# can also beat lookup for the two blocks of dictionary indices.
+Sys.setenv(RWS_LINEAR = 0)
+rws_write(fixture_derived(), path("derived"), "compact")
+Sys.setenv(RWS_DERIVED = 0)
+rws_write(fixture_groups(), path("groups"), "compact")
+Sys.setenv(RWS_GROUP = 0)
+rws_write(fixture_lookup(), path("lookup"), "compact")
 
 # Keep competing predictors from displacing the individual filters.
-Sys.setenv(
-  RWS_GROUP = 0,
-  RWS_LINEAR = 0,
-  RWS_RADIX = 0,
-  RWS_DERIVED = 0,
-  RWS_PREDICT = 0,
-  RWS_ORDERED = 0
-)
+Sys.setenv(RWS_RADIX = 0, RWS_PREDICT = 0, RWS_ORDERED = 0)
 rws_write(fixture_filters(), path("filters"), "compact")
 
 # Show which features each candidate actually uses before selecting

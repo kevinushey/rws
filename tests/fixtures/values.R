@@ -39,6 +39,40 @@ fixture_columns <- function() {
   list(a, b, as.double(a - b), a %/% 100L, k, time, as.double(time))
 }
 
+fixture_lookup <- function() {
+  # Nineteen intervening columns leave the first key in the last slot.
+  k <- fixture_keys() %% 23L + 1L
+  gap <- lapply(1:19, function(i) integer(1024L + i))
+  oldest <- c(list(k), gap, list((1:23 * 2^-32)[k]))
+
+  # Publishing the first block of dictionary indices shifts the key
+  # from slot one to slot two for the second block.
+  key <- rep_len(fixture_keys(8191L) %% 53L, 131072L)
+  labels <- paste0("id", key)
+  times <- (fixture_keys() %% 10000L) * 3600
+  list(oldest, key, labels, labels, times)
+}
+
+fixture_groups <- function() {
+  a <- fixture_keys()
+  k <- a %% 23L + 1L
+  list(k, (1:23 * 2^-32)[k], a, 2L * a)
+}
+
+fixture_radix <- function() {
+  clock <- function(m) m %/% 60L * 100L + m %% 60L
+  start <- (fixture_keys() %% 128L) * 128L
+  end <- seq_along(start)
+  list(clock(start), clock(end), start - end)
+}
+
+fixture_derived <- function() {
+  a <- fixture_keys() - 50000L
+  y <- 1.5 * a + 0.25
+  y[2:4] <- c(fixture_negative_zero, fixture_nan, NA_real_)
+  list(a, a %% 100L, y)
+}
+
 fixture_row_maps <- function() {
   id <- fixture_keys(1025L)
   d <- data.frame(id = id, value = (id %% 193L) * 2^-10)
