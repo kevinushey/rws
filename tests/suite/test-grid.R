@@ -6,7 +6,7 @@ test_that("compact packs products and ratios only when every bit comes back", {
     payload <- readBin(as.raw(c(1, 2, 3, 4, 5, 6, 248, 127)), "double", 1)
     special <- c(NA_real_, -0, payload, -Inf, Inf, pi)
     for (x in list(k * 0.1, k * 0.01, k * 1e-9, k / 3, k / 7, k / 60)) {
-      for (count in c(0L, 3L, 6L)) {
+      for (count in c(0:3, 6L)) {
         y <- replace(x, 101L * seq_len(count), special[seq_len(count)])
         Sys.setenv(RWS_GRID = 0, RWS_PATCHES = 1)
         before <- rws_serialize(y, "compact")

@@ -1520,6 +1520,12 @@ static void double_codes(
   }
 }
 
+typedef enum {
+  SCALE_NONE,
+  SCALE_DIVIDE,
+  SCALE_MULTIPLY
+} scale_operation;
+
 /* Add as integers so cancellation gives positive zero even when rounding
    downward. The base is at most 2^53 in magnitude. Select the bits
    after the arithmetic to preserve signed zeros and NaN payloads. */
@@ -1529,9 +1535,9 @@ static inline void decode_doubles(
   const rws_packing* packing,
   uint8_t* restrict dest,
   unsigned specials,
-  bool divides
+  scale_operation operation,
+  double factor
 ) {
-  double divisor = packing->exponent <= RWS_MAX_EXPONENT ? powers_of_ten[packing->exponent] : 1;
   int64_t base = packing->base;
   uint32_t mask = code_mask(packing->bits);
 
@@ -1541,8 +1547,10 @@ static inline void decode_doubles(
 
   for (size_t i = 0; i < count; i++) {
     double x = (double) (base + codes[i]);
-    if (divides)
-      x = packing->exponent <= RWS_MAX_EXPONENT ? x / divisor : grid_value(x, packing->exponent);
+    if (operation == SCALE_DIVIDE)
+      x /= factor;
+    else if (operation == SCALE_MULTIPLY)
+      x *= factor;
 
     uint64_t bits;
     memcpy(&bits, &x, sizeof(bits));
@@ -1556,6 +1564,12 @@ static inline void decode_doubles(
   }
 }
 
+/* Keep both the operation and the number of special values constant in
+   each loop. Otherwise clang can merge the four special-value cases and
+   test for all three patterns even on blocks that have none. */
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((always_inline))
+#endif
 static inline void decode_at_scale(
   const uint32_t* restrict codes,
   size_t count,
@@ -1563,10 +1577,17 @@ static inline void decode_at_scale(
   uint8_t* restrict dest,
   unsigned specials
 ) {
-  if (packing->exponent == 0)
-    decode_doubles(codes, count, packing, dest, specials, false);
-  else
-    decode_doubles(codes, count, packing, dest, specials, true);
+  unsigned scale = packing->exponent;
+  if (scale == 0) {
+    decode_doubles(codes, count, packing, dest, specials, SCALE_NONE, 1);
+  } else if (scale > RWS_MAX_EXPONENT && scale <= 2 * RWS_MAX_EXPONENT) {
+    /* Only a product grid uses a rounded reciprocal. See grid_value(). */
+    double multiplier = 1.0 / powers_of_ten[scale - RWS_MAX_EXPONENT];
+    decode_doubles(codes, count, packing, dest, specials, SCALE_MULTIPLY, multiplier);
+  } else {
+    double divisor = scale <= RWS_MAX_EXPONENT ? powers_of_ten[scale] : (double) (scale - RWS_GRID_OFFSET);
+    decode_doubles(codes, count, packing, dest, specials, SCALE_DIVIDE, divisor);
+  }
 }
 
 static void doubles_from_codes(
