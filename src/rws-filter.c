@@ -709,6 +709,30 @@ static void unpack_bits(const uint8_t* restrict source, size_t count, unsigned b
   }
 }
 
+/* The packed stream starts at a byte boundary even when a filter has
+   written its own header or dictionary first. Only the remaining codes
+   need the scalar loops. As for unpack_bits(), allow RWS_PACK_SLACK
+   readable bytes after the stream. */
+static void pack_codes(const uint32_t* codes, size_t count, unsigned bits, uint8_t* dest)
+{
+  if (bits == 0)
+    return;
+
+  size_t done = pack_bytes(codes, count, bits, dest);
+  pack_bits(codes + done, count - done, bits, dest + rws_packed_size(done, bits));
+}
+
+static void unpack_codes(const uint8_t* source, size_t count, unsigned bits, uint32_t* codes)
+{
+  if (bits == 0) {
+    memset(codes, 0, count * sizeof(*codes));
+    return;
+  }
+
+  size_t done = unpack_bytes(source, count, bits, codes);
+  unpack_bits(source + rws_packed_size(done, bits), count - done, bits, codes + done);
+}
+
 /* ---- packing: integers and logical values ---- */
 
 /* NA is the one special element, and is not written out with the block. */
@@ -1629,9 +1653,7 @@ void rws_pack(
   else
     double_codes(data, count, packing, wholes, codes);
 
-  unsigned bits = packing->bits;
-  size_t done = pack_bytes(codes, count, bits, dest);
-  pack_bits(codes + done, count - done, bits, dest + rws_packed_size(done, bits));
+  pack_codes(codes, count, packing->bits, dest);
 }
 
 /*
@@ -1670,8 +1692,7 @@ void rws_unpack(
     return;
   }
 
-  size_t done = unpack_bytes(source, count, bits, codes);
-  unpack_bits(source + rws_packed_size(done, bits), count - done, bits, codes + done);
+  unpack_codes(source, count, bits, codes);
 
   if (width == 4)
     integers_from_codes(codes, count, packing, dest);
@@ -1732,7 +1753,7 @@ size_t rws_encode_palette(rws_block_workspace* w, const uint8_t* data, size_t n,
   if (size >= n)
     return 0;
   memcpy(dest, &count, sizeof(count));
-  pack_bits(w->codes, n / width, bits, entries + count * width);
+  pack_codes(w->codes, n / width, bits, entries + count * width);
   return size;
 }
 
@@ -1766,7 +1787,7 @@ void rws_decode_palette(rws_reader* r, size_t bytes, size_t n, unsigned width, u
   if (bytes != sizeof(count) + count * width + rws_packed_size(n / width, bits))
     rws_corrupt("invalid palette length");
   const uint8_t* entries = r->work + sizeof(count);
-  unpack_bits(entries + count * width, n / width, bits, r->codes);
+  unpack_codes(entries + count * width, n / width, bits, r->codes);
   if (width == 4)
     expand_palette(entries, count, r->codes, n / 4, 4, dest);
   else
@@ -1853,7 +1874,7 @@ size_t rws_encode_double_dictionary(rws_block_workspace* w, const uint8_t* data,
   if (!bytes)
     return 0;
   memcpy(dest, &count, sizeof(count));
-  pack_bits(w->codes, rows, bits, dest + sizeof(count) + bytes);
+  pack_codes(w->codes, rows, bits, dest + sizeof(count) + bytes);
   return sizeof(count) + bytes + packed;
 }
 
@@ -1875,7 +1896,7 @@ void rws_decode_double_dictionary(rws_reader* r, size_t bytes, size_t n, uint8_t
 
   uint8_t* entries = (uint8_t*) (r->codes + rows);
   rws_unshuffle(dest, entries, count * 8, 8);
-  unpack_bits(r->work + bytes - packed, rows, bits, r->codes);
+  unpack_codes(r->work + bytes - packed, rows, bits, r->codes);
   for (size_t i = 0; i < rows; i++) {
     if (r->codes[i] >= count)
       rws_corrupt("invalid double dictionary index");
@@ -2058,7 +2079,7 @@ size_t rws_encode_delta(
   dest[16] = (uint8_t) bits;
   dest[17] = (uint8_t) exponent;
   dest[18] = (uint8_t) missing;
-  pack_bits(w->codes, count - 1, bits, dest + DELTA_HEADER);
+  pack_codes(w->codes, count - 1, bits, dest + DELTA_HEADER);
   return bytes;
 }
 
@@ -2082,7 +2103,7 @@ void rws_decode_delta(rws_reader* r, size_t bytes, size_t n, unsigned width, uin
   if (low < -2 * limit || low > 2 * limit)
     rws_corrupt("invalid delta minimum");
 
-  unpack_bits(r->work + DELTA_HEADER, count - 1, bits, r->codes);
+  unpack_codes(r->work + DELTA_HEADER, count - 1, bits, r->codes);
   for (size_t i = 0; i < count; i++) {
     if (i != 0) {
       uint32_t code = r->codes[i - 1];
@@ -2153,7 +2174,7 @@ static size_t try_patches(rws_block_workspace* w, const uint8_t* data, size_t n,
   dest[8] = (uint8_t) exponent;
   dest[9] = (uint8_t) bits;
   memcpy(dest + 10, &exceptions, 2);
-  pack_bits(w->codes, count, bits, next);
+  pack_codes(w->codes, count, bits, next);
   return size;
 }
 
@@ -2215,7 +2236,7 @@ void rws_decode_patches(rws_reader* r, size_t bytes, size_t n, unsigned width, u
   if (exponent && !rws_exact_division())
     Rf_error("rws: input holds numbers in a form that cannot be read exactly on this platform");
 
-  unpack_bits(r->work + offset, count, bits, r->codes);
+  unpack_codes(r->work + offset, count, bits, r->codes);
   for (size_t i = 0; i < count; i++) {
     int64_t whole = base + r->codes[i];
     if (whole > limit)
@@ -2339,7 +2360,7 @@ size_t rws_encode_scales(rws_block_workspace* w, const uint8_t* data, size_t n, 
     w->codes[i] = scales[i] == SCALE_EXCEPTION ? 0 : w->codes[i] - (uint32_t) min;
   unsigned bits = bits_for((uint64_t) ((int64_t) max - min));
   size_t packed = rws_packed_size(count, bits);
-  pack_bits(w->codes, count, bits, scales - packed);
+  pack_codes(w->codes, count, bits, scales - packed);
   size_t bytes = 0;
   if (packed) {
     bytes = rws_zstd_compress(w->encoder, scales - packed, packed, dest + header, n - header);
@@ -2380,7 +2401,7 @@ void rws_decode_scales(rws_reader* r, size_t bytes, size_t n, uint8_t* dest)
   size_t packed = rws_packed_size(count, bits);
   if (!rws_zstd_decompress(r->decoder, r->work + header, bytes - header, dest, packed + count))
     rws_corrupt("invalid scale stream");
-  unpack_bits(dest, count, bits, r->codes);
+  unpack_codes(dest, count, bits, r->codes);
   uint8_t* scales = (uint8_t*) (r->codes + count);
   memcpy(scales, dest + packed, count);
 

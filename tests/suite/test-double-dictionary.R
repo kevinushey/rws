@@ -96,6 +96,8 @@ test_that("readers check the double dictionary and every packed index", {
     ids <- do.call(order, lapply(8:1, function(i) as.integer(patterns[i, ])))
     frame <- zstd_frame(as.vector(t(patterns[, ids])))
     expect_true(identical(bytes[at + 1L + seq_along(frame)], frame))
+    codes <- packed_codes(match(x, unique(x)[ids]) - 1L, 12L)
+    expect_identical(bytes[at + 1L + length(frame) + seq_along(codes)], codes)
 
     # Change just the stored length before the dictionary. The remaining
     # bytes are still available, so the decoder sees a short payload.
