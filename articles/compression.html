@@ -114,6 +114,11 @@ writes can use more memory.</td>
 share keys in similar order. For example, if you save a table and a
 subset of its rows together, rws can store the small steps between
 successive string IDs in the subset.</p>
+<p>When you save a data frame followed by a filtered or sorted copy,
+<code>"compact"</code> can also store one selection for several matching
+integer or double columns. The reader restores separate vectors for the
+copied columns. The extra search can use more time and memory even when
+the tables turn out to be unrelated.</p>
 <div class="section level2">
 <h2 id="compare-two-ways-to-record-the-same-measurements">Compare two ways to record the same measurements<a class="anchor" aria-label="anchor" href="#compare-two-ways-to-record-the-same-measurements"></a>
 </h2>
@@ -177,7 +182,7 @@ columns, even if a later predictor makes every row different.</p>
 <span><span class="va">qr_matrix</span> <span class="op">&lt;-</span> <span class="va">fit</span><span class="op">$</span><span class="va">qr</span><span class="op">$</span><span class="va">qr</span></span>
 <span><span class="fu">sizes</span><span class="op">(</span><span class="va">qr_matrix</span><span class="op">)</span></span></code></pre></div>
 <pre><code><span><span class="co">##     none     fast balanced  compact </span></span>
-<span><span class="co">##   640426    44183     4930     4861</span></span></code></pre>
+<span><span class="co">##   640426    44706     4930     4861</span></span></code></pre>
 <div class="sourceCode" id="cb9"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/base/identical.html" class="external-link">identical</a></span><span class="op">(</span><span class="fu"><a href="../reference/rws_write.html">rws_unserialize</a></span><span class="op">(</span><span class="fu"><a href="../reference/rws_write.html">rws_serialize</a></span><span class="op">(</span><span class="va">qr_matrix</span><span class="op">)</span><span class="op">)</span>, <span class="va">qr_matrix</span><span class="op">)</span></span></code></pre></div>
 <pre><code><span><span class="co">## [1] TRUE</span></span></code></pre>
