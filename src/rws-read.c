@@ -1459,9 +1459,10 @@ static SEXP read_named_frame(rws_reader* r, SEXP parent, uint8_t tag, uint8_t fl
     /* Even if a compressed count claims many bindings, do not allocate
        their table until the bindings themselves have been read. */
     uint64_t fitted = needed < limit ? needed : limit;
-    if (fitted < layout.size)
+    if (fitted < layout.size) {
       layout.size = fitted;
-    layout.fitted = true;
+      layout.fitted = true;
+    }
   }
   if (UINT64_MAX - r->hash_table_used < layout.size)
     r->hash_table_used = UINT64_MAX;

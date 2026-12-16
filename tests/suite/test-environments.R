@@ -329,6 +329,15 @@ test_that("an environment with more bindings than a new table takes keeps its la
   expect_identical(length(from), length(to))
   bytes[at + seq_along(to) - 1L] <- to
   expect_error(rws_unserialize(bytes), "duplicate binding")
+
+  # An earlier empty table can consume the stream's size allowance.
+  # The later table must still reject a repeated visible binding.
+  outer <- list(new.env(parent = emptyenv(), size = 2^20), crowded)
+  bytes <- rws_serialize(outer, compress = FALSE)
+  at <- grepRaw(from, bytes, fixed = TRUE, all = TRUE)
+  expect_length(at, 1L)
+  bytes[at + seq_along(to) - 1L] <- to
+  expect_error(rws_unserialize(bytes), "duplicate binding")
 })
 
 test_that("a forced promise keeps its environment, or the lack of one", {
