@@ -273,12 +273,19 @@ static SEXP read_native_string(rws_reader* r, const char* data, size_t n)
       return string;
   }
 
-  Rf_warning(
-    "rws: input string '%.*s' cannot be translated to UTF-8, is it valid in '%s'?",
-    (int) n,
-    data,
-    r->encoding
-  );
+  if (r->to_native == (void*) -1 && r->to_utf8 == (void*) -1) {
+    if (!r->warned_untranslatable) {
+      r->warned_untranslatable = true;
+      Rf_warning("rws: strings not representable in native encoding will not be translated");
+    }
+  } else {
+    Rf_warning(
+      "rws: input string '%.*s' cannot be translated to UTF-8, is it valid in '%s'?",
+      (int) n,
+      data,
+      r->encoding
+    );
+  }
   return Rf_mkCharLenCE(data, (int) n, CE_NATIVE);
 }
 
@@ -1052,13 +1059,26 @@ typedef struct hash_layout {
 
 /* An unwrap method may have loaded bindings into the same workspace.
    Check at the point of assignment, after reading the incoming value. */
-static void check_workspace_target(SEXP sym, SEXP env)
+static void prepare_workspace_target(rws_reader* r, SEXP sym, uint8_t flags)
 {
+  SEXP env = r->root_env;
   SEXP cell = rws_binding_cell(sym, env);
-  if (cell != NULL)
-    for (SEXP next = CDR(cell); next != R_NilValue; next = CDR(next))
-      if (TAG(next) == sym)
-        Rf_error("rws: target already has shadowed bindings for '%s'", CHAR(PRINTNAME(sym)));
+  if (cell == NULL)
+    return;
+  for (SEXP next = CDR(cell); next != R_NilValue; next = CDR(next))
+    if (TAG(next) == sym)
+      Rf_error("rws: target already has shadowed bindings for '%s'", CHAR(PRINTNAME(sym)));
+
+  /* A second load can encounter the lock restored by the first. Only
+     replace a locked binding with another locked one, and only in place.
+     Switching to or from an active binding would require removing it. */
+  if ((flags & RWS_BINDING_LOCKED) && !R_EnvironmentIsLocked(env) && R_BindingIsLocked(sym, env)) {
+    bool active = (flags & RWS_BINDING_TYPE_MASK) == RWS_BINDING_ACTIVE;
+    if (active == (bool) R_BindingIsActive(sym, env)) {
+      R_unLockBinding(sym, env);
+      r->unlocked = sym; /* read_cleanup() restores the lock on error */
+    }
+  }
 }
 
 /*
@@ -1069,13 +1089,13 @@ static void check_workspace_target(SEXP sym, SEXP env)
  * loaded into, that function is whatever was there. In a new one, it can
  * only come from input that binds a name twice, and reading would run it.
  *
- * A locked binding is left for R to refuse, as it refuses to change one
- * that is not active, and a locked environment has R refuse the removal.
+ * R refuses to change a binding that is still locked and to remove
+ * one from a locked environment.
  */
-static void make_way(rws_reader* r, SEXP sym, SEXP env)
+static void make_way(rws_reader* r, SEXP sym, SEXP env, uint8_t flags)
 {
   if (env == r->root_env)
-    check_workspace_target(sym, env);
+    prepare_workspace_target(r, sym, flags);
   if (!rws_has_binding(sym, env) || !R_BindingIsActive(sym, env) || R_BindingIsLocked(sym, env))
     return;
 
@@ -1250,14 +1270,14 @@ static SEXP read_bindings(rws_reader* r, SEXP env, R_xlen_t n, const hash_layout
     case RWS_BINDING_VALUE: {
       SEXP value = PROTECT(read_item(r));
       if (may_be_active)
-        make_way(r, sym, target);
+        make_way(r, sym, target, flags);
       Rf_defineVar(sym, value, target);
       UNPROTECT(1);
       break;
     }
     case RWS_BINDING_MISSING:
       if (may_be_active)
-        make_way(r, sym, target);
+        make_way(r, sym, target, flags);
       Rf_defineVar(sym, R_MissingArg, target);
       break;
     case RWS_BINDING_DELAYED: {
@@ -1268,7 +1288,7 @@ static SEXP read_bindings(rws_reader* r, SEXP env, R_xlen_t n, const hash_layout
         rws_corrupt("invalid promise environment");
 
       if (may_be_active)
-        make_way(r, sym, target);
+        make_way(r, sym, target, flags);
 
       /* A shared default carries its own environment. See share_promise(). */
       if (missing != 0 && eval_env == R_EmptyEnv && TYPEOF(code) == PROMSXP)
@@ -1294,7 +1314,7 @@ static SEXP read_bindings(rws_reader* r, SEXP env, R_xlen_t n, const hash_layout
 
       PROTECT(eval_env);
       if (may_be_active)
-        make_way(r, sym, target);
+        make_way(r, sym, target, flags);
       rws_make_forced_binding(sym, code, value, target);
       if (eval_env != R_NilValue)
         rws_set_promise_env(sym, target, eval_env);
@@ -1308,7 +1328,7 @@ static SEXP read_bindings(rws_reader* r, SEXP env, R_xlen_t n, const hash_layout
         rws_corrupt("active binding is not a function");
 
       if (target == r->root_env)
-        check_workspace_target(sym, target);
+        prepare_workspace_target(r, sym, flags);
       /* R refuses to turn an ordinary binding into an active one,
          but removing the old binding would discard its lock. */
       if (rws_has_binding(sym, target) && !R_BindingIsActive(sym, target)) {
@@ -1328,8 +1348,10 @@ static SEXP read_bindings(rws_reader* r, SEXP env, R_xlen_t n, const hash_layout
 
     if (missing != 0)
       rws_set_binding_missing(sym, target, missing);
-    if (flags & RWS_BINDING_LOCKED)
+    if (flags & RWS_BINDING_LOCKED) {
       R_LockBinding(sym, target);
+      r->unlocked = NULL;
+    }
 
     if (hidden) {
       SEXP cell = rws_binding_cell(sym, target);

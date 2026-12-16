@@ -96,7 +96,8 @@ test_that("serializing to memory leaves the data of large vectors where it is", 
   x <- runif(1e4)
   y <- sample.int(1e4)
   expect_identical(borrowed_size(list(x, 1, y, x, list(y))), 8e4 + 4e4)
-  frame <- data.frame(x = x, y = y, z = as.character(y), stringsAsFactors = FALSE)
+  # Deferred strings would call R and finish copying x and y.
+  frame <- data.frame(x = x, y = y, z = paste(y), stringsAsFactors = FALSE)
   expect_identical(borrowed_size(frame), 8e4 + 4e4)
 
   # strings are written one by one, however long

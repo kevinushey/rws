@@ -4,12 +4,18 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <stdlib.h>
+#include <sys/stat.h>
+
+#ifdef __linux__
+# include <linux/magic.h>
+# include <sys/vfs.h>
+#endif
 
 #ifdef _WIN32
 # include <io.h>
 # include <process.h>
-# include <sys/stat.h>
 # include <windows.h>
 #else
 # include <sys/types.h>
@@ -35,8 +41,6 @@ static int process_id(void)
 #endif
 }
 
-static size_t directory_length(const char* path);
-
 static bool replace_file(const rws_writer* w)
 {
 #ifdef _WIN32
@@ -47,28 +51,12 @@ static bool replace_file(const rws_writer* w)
 #endif
 }
 
-/* A successful rename must be followed by a sync of its directory for the
-   new name to survive a crash. Relative paths use the directory captured
-   when the writer opened, since callbacks can change the working directory. */
+/* Reopen the pinned destination directory with a descriptor that can sync.
+   The directory used to resolve the destination may be O_PATH on Linux. */
 #ifndef _WIN32
 static int open_destination_directory(const rws_writer* w)
 {
-  size_t length = directory_length(w->path);
-  char* path = malloc(length + 2);
-  if (path == NULL) {
-    errno = ENOMEM;
-    return -1;
-  }
-  if (length == 0) {
-    memcpy(path, ".", 2);
-  } else {
-    memcpy(path, w->path, length);
-    path[length] = '\0';
-  }
-
-  int fd = openat(w->directory, path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-  free(path);
-  return fd;
+  return openat(w->directory, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
 }
 #endif
 
@@ -153,13 +141,116 @@ static size_t directory_length(const char* path)
   return length;
 }
 
+#ifndef _WIN32
+/* Pin the directory and leave just the basename in w->path. A wrapper
+   can change the working directory or redirect a directory symlink. */
+static void open_parent(rws_writer* w)
+{
+  size_t prefix = directory_length(w->path);
+  if (prefix == 0 && w->directory != AT_FDCWD)
+    return;
+
+  /* Searching a directory need not require permission to list it. */
+# if defined(O_PATH)
+  int mode = O_PATH;
+# elif defined(O_SEARCH)
+  int mode = O_SEARCH;
+# else
+  int mode = O_RDONLY;
+# endif
+  char* name = w->path + prefix;
+  char first = *name;
+  *name = '\0';
+  int fd = openat(w->directory, prefix ? w->path : ".", mode | O_DIRECTORY | O_CLOEXEC);
+  *name = first;
+  if (fd < 0)
+    Rf_error("rws: cannot open '%s' for writing: %s", w->requested_path, strerror(errno));
+
+  if (w->directory >= 0)
+    close(w->directory);
+  w->directory = fd;
+  memmove(w->path, name, strlen(name) + 1);
+}
+
+/*
+ * renameat() replaces a final symlink itself. Follow it before creating
+ * the temporary file, resolving each target relative to its own parent.
+ * On commit, refuse a new link and recheck permissions in case a wrapper
+ * changed the file. Return -1 when there are no permissions to preserve.
+ */
+static int destination_mode(rws_writer* w, bool resolve)
+{
+  struct stat st;
+  /* Honor the system's limit across the whole path, including links in
+     directory components. A dangling link can still name a new file. */
+  struct stat original;
+  bool exists = resolve && fstatat(w->directory, w->path, &original, 0) == 0;
+  if (resolve && !exists && errno != ENOENT)
+    Rf_error("rws: cannot open '%s' for writing: %s", w->requested_path, strerror(errno));
+
+  for (int links = 0;; links++) {
+    if (resolve)
+      open_parent(w);
+    if (fstatat(w->directory, w->path, &st, AT_SYMLINK_NOFOLLOW) != 0) {
+      if (errno == ENOENT && !exists)
+        return -1;
+      Rf_error("rws: cannot open '%s' for writing: %s", w->requested_path, strerror(errno));
+    }
+    if (!resolve || !S_ISLNK(st.st_mode))
+      break;
+
+#ifdef __linux__
+    /* A procfs link can name an open file, even one already unlinked.
+       Its displayed target is not a pathname we can replace. */
+    struct statfs fs;
+    if (fstatfs(w->directory, &fs) != 0 || fs.f_type == PROC_SUPER_MAGIC)
+      Rf_error("rws: cannot open '%s' for writing through this link", w->requested_path);
+#endif
+
+    /* Also bound the loop if links change during resolution. */
+    if (links == 40)
+      Rf_error("rws: cannot open '%s' for writing: %s", w->requested_path, strerror(ELOOP));
+    char target[PATH_MAX];
+    ssize_t n = readlinkat(w->directory, w->path, target, sizeof(target));
+    if (n <= 0 || (size_t) n == sizeof(target)) {
+      int error = n < 0 ? errno : (n == 0 ? ENOENT : ENAMETOOLONG);
+      Rf_error("rws: cannot open '%s' for writing: %s", w->requested_path, strerror(error));
+    }
+    char* path = malloc((size_t) n + 1);
+    if (path == NULL)
+      Rf_error("rws: cannot allocate memory");
+    memcpy(path, target, (size_t) n);
+    path[n] = '\0';
+    free(w->path);
+    w->path = path;
+  }
+
+  if (resolve && (!exists || original.st_dev != st.st_dev || original.st_ino != st.st_ino))
+    Rf_error("rws: cannot open '%s' for writing: destination changed", w->requested_path);
+  if (S_ISDIR(st.st_mode))
+    return -1; /* let the rename fail as before */
+  if (!S_ISREG(st.st_mode))
+    Rf_error("rws: cannot open '%s' for writing: not a regular file", w->requested_path);
+  if (!(st.st_mode & 0222) || faccessat(w->directory, w->path, W_OK, 0) != 0)
+    Rf_error("rws: cannot open '%s' for writing: %s", w->requested_path, strerror(EACCES));
+  return st.st_mode & 0777;
+}
+#endif
+
 /*
  * Create a file that does not exist yet, named by the first 'prefix'
  * bytes of 'w->path', then 'stem', this process and a count. Its name is
  * left in 'temp', which has 'size' bytes. Returns a descriptor for
  * writing, or -1 with errno set.
  */
-static int create_temporary_file(const rws_writer* w, char* temp, size_t size, size_t prefix, const char* stem)
+static int create_temporary_file(
+  const rws_writer* w,
+  char* temp,
+  size_t size,
+  size_t prefix,
+  const char* stem,
+  int mode
+)
 {
   memcpy(temp, w->path, prefix);
 
@@ -172,9 +263,9 @@ static int create_temporary_file(const rws_writer* w, char* temp, size_t size, s
     }
 
 #ifdef _WIN32
-    int fd = _open(temp, _O_WRONLY | _O_CREAT | _O_EXCL | _O_BINARY, _S_IREAD | _S_IWRITE);
+    int fd = _open(temp, _O_WRONLY | _O_CREAT | _O_EXCL | _O_BINARY, mode);
 #else
-    int fd = openat(w->directory, temp, O_WRONLY | O_CREAT | O_EXCL, 0666);
+    int fd = openat(w->directory, temp, O_WRONLY | O_CREAT | O_EXCL, mode < 0 ? 0666 : 0600);
 #endif
     if (fd >= 0 || errno != EEXIST)
       return fd;
@@ -186,8 +277,14 @@ static int create_temporary_file(const rws_writer* w, char* temp, size_t size, s
 /* The R package and a program embedding R may both be writing the
    same file from a callback. Only the writer that created a temporary
    file may write to it or remove it during cleanup. */
-static void open_temporary_file(rws_writer* w, size_t length)
+static void open_temporary_file(rws_writer* w)
 {
+#ifdef _WIN32
+  int mode = _S_IREAD | _S_IWRITE;
+#else
+  int mode = destination_mode(w, true);
+#endif
+  size_t length = strlen(w->path);
   size_t size = length + RWS_TEMP_SUFFIX_MAX;
   char* temp = malloc(size);
   if (temp == NULL)
@@ -197,14 +294,14 @@ static void open_temporary_file(rws_writer* w, size_t length)
      name may be when the destination's own is not. Platforms report
      that with different errors, so after any failure try a short name
      in the same directory. */
-  int fd = create_temporary_file(w, temp, size, length, "");
+  int fd = create_temporary_file(w, temp, size, length, "", mode);
   if (fd < 0)
-    fd = create_temporary_file(w, temp, size, directory_length(w->path), "rws");
+    fd = create_temporary_file(w, temp, size, directory_length(w->path), "rws", mode);
 
   if (fd < 0) {
     int error = errno;
     free(temp);
-    Rf_error("rws: cannot open '%s' for writing: %s", w->path, strerror(error));
+    Rf_error("rws: cannot open '%s' for writing: %s", w->requested_path, strerror(error));
   }
 
   w->temp_path = temp;
@@ -220,15 +317,18 @@ static void open_temporary_file(rws_writer* w, size_t length)
 #else
     close(fd);
 #endif
-    Rf_error("rws: cannot open '%s' for writing: %s", w->path, strerror(error));
+    Rf_error("rws: cannot open '%s' for writing: %s", w->requested_path, strerror(error));
   }
 }
 
-/* A wrapper may change the working directory before we rename or
-   remove the temporary file. Keep the starting directory for all three
-   operations, without making a relative path longer on POSIX. */
 static void set_destination(rws_writer* w, const char* path)
 {
+  size_t size = strlen(path) + 1;
+  w->requested_path = malloc(size);
+  if (w->requested_path == NULL)
+    Rf_error("rws: cannot allocate memory");
+  memcpy(w->requested_path, path, size);
+
 #ifdef _WIN32
   /* Includes paths relative to the current directory on another drive. */
   w->path = _fullpath(NULL, path, 0);
@@ -236,25 +336,10 @@ static void set_destination(rws_writer* w, const char* path)
     Rf_error("rws: cannot open '%s' for writing: %s", path, strerror(errno));
 #else
   w->directory = AT_FDCWD;
-  size_t size = strlen(path) + 1;
   w->path = malloc(size);
   if (w->path == NULL)
     Rf_error("rws: cannot allocate memory");
   memcpy(w->path, path, size);
-
-  if (path[0] != '/') {
-    /* Searching a directory need not require permission to list it. */
-# if defined(O_PATH)
-    int mode = O_PATH;
-# elif defined(O_SEARCH)
-    int mode = O_SEARCH;
-# else
-    int mode = O_RDONLY;
-# endif
-    w->directory = open(".", mode | O_DIRECTORY | O_CLOEXEC);
-    if (w->directory < 0)
-      Rf_error("rws: cannot open '%s' for writing: %s", path, strerror(errno));
-  }
 #endif
 }
 
@@ -268,7 +353,7 @@ void rws_writer_open_file(rws_writer* w, const char* path, bool compress)
   if (w->buffer == NULL || (compress && w->file_buffer == NULL))
     Rf_error("rws: cannot allocate memory");
 
-  open_temporary_file(w, strlen(w->path));
+  open_temporary_file(w);
 
   /* Without compression the writer does its own buffering: what reaches
      the file is a full buffer, or a payload larger than one, and each is
@@ -328,7 +413,7 @@ void rws_writer_write(rws_writer* w, const void* data, size_t n)
   }
 
   if (fwrite(data, 1, n, w->file) != n)
-    Rf_error("rws: cannot write to '%s': %s", w->temp_path, strerror(errno));
+    Rf_error("rws: cannot write to '%s': %s", w->requested_path, strerror(errno));
   /* Keep a lower bound even on hosts where a file can exceed SIZE_MAX. */
   w->output_size = n > SIZE_MAX - w->output_size ? SIZE_MAX : w->output_size + n;
 }
@@ -366,37 +451,43 @@ void rws_writer_borrow(rws_writer* w, const void* data, size_t n)
   w->borrowed_size += n;
 }
 
-/* A callback can modify an earlier vector by reference, even one
-   reached outside its data.table. Save the original bytes for later
-   comparisons without changing the reader's slot order.
-   Finish borrowed blocks before giving control to R so they still
-   agree with payload references and prediction histories. */
-void rws_writer_before_callback(rws_writer* w)
+/* Make room in place, moving only what followed the first span. */
+static void finish_borrowed(rws_writer* w, uint8_t** buffer, size_t* capacity, size_t* size)
 {
-  if (!rws_writer_guards_payloads(w))
-    return;
+  check_result_size(w, *size);
+  grow(buffer, capacity, *size, (size_t) w->borrowed_size);
 
-  rws_snapshot_payloads(&w->histories.payloads);
-  rws_snapshot_payload(&w->histories.chunk_source);
-  rws_snapshot_keys(&w->histories.lookup);
-
-  if (w->n_borrowed == 0)
-    return;
-
-  check_result_size(w, w->output_size);
-  grow(&w->output, &w->output_capacity, w->output_size, (size_t) w->borrowed_size);
-
-  /* Make room in place, moving only what followed the first span. */
-  size_t end = w->output_size;
-  w->output_size += (size_t) w->borrowed_size;
+  size_t end = *size;
+  *size += (size_t) w->borrowed_size;
   while (w->n_borrowed) {
     const rws_borrowed* span = &w->borrowed[--w->n_borrowed];
-    uint8_t* from = w->output + span->offset;
+    uint8_t* from = *buffer + span->offset;
     memmove(from + w->borrowed_size, from, end - span->offset);
     w->borrowed_size -= span->n;
     memcpy(from + w->borrowed_size, span->data, span->n);
     end = span->offset;
   }
+}
+
+/* A callback can change an earlier vector by reference or drop the
+   last binding that keeps it alive. Only balanced and compact keep
+   histories for later comparisons, but every mode can borrow bytes. */
+void rws_writer_before_callback(rws_writer* w)
+{
+  if (rws_writer_guards_payloads(w)) {
+    rws_snapshot_payloads(&w->histories.payloads);
+    rws_snapshot_payload(&w->histories.chunk_source);
+    rws_snapshot_keys(&w->histories.lookup);
+  }
+
+  if (w->n_borrowed == 0)
+    return;
+
+  /* Match the offsets recorded by rws_writer_borrow(). */
+  if (w->blocks)
+    finish_borrowed(w, &w->output, &w->output_capacity, &w->output_size);
+  else
+    finish_borrowed(w, &w->buffer, &w->capacity, &w->size);
 }
 
 /* Event hooks can run when R checks for an interrupt. */
@@ -545,41 +636,49 @@ void rws_writer_commit_file(rws_writer* w)
     rws_encode_header(bytes, w);
     if (fseek(w->file, 0, SEEK_SET) != 0 ||
         fwrite(bytes, 1, sizeof(bytes), w->file) != sizeof(bytes))
-      Rf_error("rws: cannot write to '%s': %s", w->temp_path, strerror(errno));
+      Rf_error("rws: cannot write to '%s': %s", w->requested_path, strerror(errno));
   }
+
+#ifndef _WIN32
+  /* Replacements start private. Apply the current permissions of the
+     destination, including bits that the umask would have removed. */
+  int mode = destination_mode(w, false);
+  if (mode >= 0 && fchmod(fileno(w->file), (mode_t) mode) != 0)
+    Rf_error("rws: cannot set permissions on '%s': %s", w->requested_path, strerror(errno));
+#endif
 
   /* Closing the file writes what it still holds, and is where an error in
      writing that shows. Nothing is moved to 'path' unless it worked. */
   FILE* file = w->file;
   if (fflush(file) != 0)
-    Rf_error("rws: cannot write to '%s': %s", w->temp_path, strerror(errno));
+    Rf_error("rws: cannot write to '%s': %s", w->requested_path, strerror(errno));
 #ifdef _WIN32
   if (_commit(_fileno(file)) != 0)
 #else
   if (fsync(fileno(file)) != 0)
 #endif
-    Rf_error("rws: cannot sync '%s': %s", w->temp_path, strerror(errno));
+    Rf_error("rws: cannot sync '%s': %s", w->requested_path, strerror(errno));
   int closed = fclose(file);
   w->file = NULL;
   if (closed != 0)
-    Rf_error("rws: cannot write to '%s': %s", w->temp_path, strerror(errno));
+    Rf_error("rws: cannot write to '%s': %s", w->requested_path, strerror(errno));
 
 #ifndef _WIN32
   /* Open before replacement, while an error can still leave the old file
      untouched. A later sync failure means the new file is already in place. */
   int directory = open_destination_directory(w);
   if (directory < 0)
-    Rf_error("rws: cannot sync directory of '%s': %s", w->path, strerror(errno));
+    Rf_error("rws: cannot sync directory of '%s': %s", w->requested_path, strerror(errno));
 #endif
 
 #ifndef _WIN32
   if (!replace_file(w)) {
     close(directory);
-    Rf_error("rws: cannot move '%s' to '%s'", w->temp_path, w->path);
+    Rf_error("rws: cannot move '%s' to '%s'", w->temp_path, w->requested_path);
   }
 #else
   if (!replace_file(w))
-    Rf_error("rws: cannot move '%s' to '%s'", w->temp_path, w->path);
+    Rf_error("rws: cannot move '%s' to '%s'", w->temp_path, w->requested_path);
 #endif
 
   /* the temporary file is gone, so rws_writer_close() must not remove it */
@@ -591,7 +690,7 @@ void rws_writer_commit_file(rws_writer* w)
   if (close(directory) != 0 && error == 0)
     error = errno;
   if (error != 0)
-    Rf_warning("rws: saved '%s', but cannot sync its directory: %s", w->path, strerror(error));
+    Rf_warning("rws: saved '%s', but cannot sync its directory: %s", w->requested_path, strerror(error));
 #endif
 }
 
@@ -663,6 +762,7 @@ void rws_writer_close(rws_writer* w)
   free(w->file_buffer);
 
   free(w->buffer);
+  free(w->requested_path);
   free(w->path);
   free(w->temp_path);
   rws_free_histories(&w->histories);

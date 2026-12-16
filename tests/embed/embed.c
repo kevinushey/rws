@@ -412,6 +412,29 @@ static int namespace_length_fails(R_altrep_class_t cls)
   return failed;
 }
 
+/* Inspecting an environment's ALTREP name can change a borrowed vector
+   before an uncompressed memory stream commits its pending bytes. */
+static int package_name_fails(R_altrep_class_t cls)
+{
+  SEXP object = PROTECT(evaluate(
+    "local({ x <- integer(65536L); list(x, new.env(), replace(x, 100L, 1L)) })",
+    R_BaseEnv
+  ));
+  SEXP x = VECTOR_ELT(object, 0);
+  SEXP name = PROTECT(R_new_altrep(cls, x, R_NilValue));
+  Rf_setAttrib(VECTOR_ELT(object, 1), Rf_install("name"), name);
+
+  SEXP bytes = PROTECT(rws_serialize(object, NULL));
+  SEXP out = PROTECT(rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes)));
+  int failed = INTEGER(x)[99] != 1 || INTEGER(VECTOR_ELT(out, 0))[99] != 0 ||
+    INTEGER(VECTOR_ELT(out, 2))[99] != 1;
+  if (failed)
+    printf("FAILED: package name changed an uncompressed borrowed vector\n");
+
+  UNPROTECT(4);
+  return failed;
+}
+
 static int metadata_fails(void)
 {
   R_altrep_class_t cls = R_make_altstring_class("metadata", "rws.embed", R_getEmbeddingDllInfo());
@@ -421,6 +444,7 @@ static int metadata_fails(void)
   int failed = class_lookup_fails(cls);
   failed |= class_length_fails(cls);
   failed |= namespace_length_fails(cls);
+  failed |= package_name_fails(cls);
   return failed;
 }
 
@@ -467,6 +491,45 @@ static int interrupt_poll_fails(void)
   if (failed)
     printf("FAILED: an interrupt event changed a borrowed payload\n");
 
+  UNPROTECT(3);
+  return failed;
+}
+
+static void change_ends(void)
+{
+  event_called = 1;
+  RAW(event_target)[0] = 1;
+  RAW(event_target)[XLENGTH(event_target) - 1] = 1;
+}
+
+/* Fast mode is available through the R package. The padding puts the
+   next poll between the first and last blocks of the raw vector. */
+static int fast_poll_fails(void)
+{
+  if (getenv("RWS_TEST_PACKAGE") == NULL)
+    return 0;
+
+  SEXP env = PROTECT(new_workspace());
+  evaluate(
+    "loadNamespace('rws', lib.loc = Sys.getenv('RWS_TEST_PACKAGE'));"
+    "set.seed(141); x <- as.raw(sample.int(256L, 2^20, TRUE) - 1L);"
+    "x[c(1L, length(x))] <- as.raw(0);"
+    "input <- list(raw(2^24 - 2^19), x)",
+    env
+  );
+  event_target = Rf_eval(Rf_install("x"), env);
+  event_called = 0;
+  void (*old_events)(void) = ptr_R_ProcessEvents;
+  ptr_R_ProcessEvents = change_ends;
+  SEXP bytes = PROTECT(evaluate("rws::rws_serialize(input, 'fast')", env));
+  ptr_R_ProcessEvents = old_events;
+  event_target = R_NilValue;
+
+  SEXP out = PROTECT(rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes)));
+  SEXP x = VECTOR_ELT(out, 1);
+  int failed = !event_called || RAW(x)[0] != 0 || RAW(x)[XLENGTH(x) - 1] != 0;
+  if (failed)
+    printf("FAILED: fast interrupt event changed a borrowed vector\n");
   UNPROTECT(3);
   return failed;
 }
@@ -648,6 +711,67 @@ static int chunk_poll_fails(void)
   return failed;
 }
 
+static void change_label(void)
+{
+  event_called = 1;
+  SET_STRING_ELT(event_target, 1, NA_STRING);
+}
+
+/* Turn an escaped singleton into a label that already has an index. */
+static void replace_escape(void)
+{
+  event_called = 1;
+  SET_STRING_ELT(event_target, 1, STRING_ELT(event_target, XLENGTH(event_target) - 1));
+}
+
+static int check_dictionary_poll(const char* input, void (*hook)(void), unsigned expected)
+{
+  SEXP object = PROTECT(evaluate(input, R_BaseEnv));
+  event_target = VECTOR_ELT(object, 1);
+  SEXP original = PROTECT(Rf_duplicate(event_target));
+  event_called = 0;
+  void (*old_events)(void) = ptr_R_ProcessEvents;
+  ptr_R_ProcessEvents = hook;
+  SEXP bytes = PROTECT(rws_serialize_compact(object));
+  ptr_R_ProcessEvents = old_events;
+  event_target = R_NilValue;
+
+  SEXP out = PROTECT(rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes)));
+  unsigned flags = header_features(bytes) & 0x14;
+  int failed = !event_called || flags != expected || !R_compute_identical(VECTOR_ELT(out, 1), original, 0);
+  if (failed)
+    printf("FAILED: dictionary poll (event %d, flags %u) for %s\n", event_called, flags, input);
+  UNPROTECT(4);
+  return failed;
+}
+
+static int dictionary_poll_fails(void)
+{
+  /* Exceed 16 MiB of pointers while collecting the ordinary dictionary. */
+  int failed = check_dictionary_poll(
+    "list(NULL, rep(sprintf('label-%05d', 1:128), 2^17 / .Machine$sizeof.pointer + 1))",
+    change_label,
+    0x04
+  );
+
+  /* Leave 64 KiB to the next poll. The first chunk's labels cross it. */
+  failed |= check_dictionary_poll(
+    "list(raw(2^24 - 2^16), rep(sprintf('label-%05d', 1:8192), 8L))",
+    change_label,
+    0x14
+  );
+
+  /* Just 128 frequent labels fit here. Flushing the indices crosses the
+     threshold before the writer emits the 16384 singletons as escapes. */
+  failed |= check_dictionary_poll(
+    "list(raw(2^24 - 2^16), c(sprintf('once-%05d', 1:16384), "
+    "rep(sprintf('label-%05d', 1:128), 384L)))",
+    replace_escape,
+    0x14
+  );
+  return failed;
+}
+
 static int poll_cases_fail(void)
 {
   int failed = interrupt_poll_fails();
@@ -660,14 +784,14 @@ static int poll_cases_fail(void)
 
 static int poll_fails(void)
 {
-  if (chunk_poll_fails() || poll_cases_fail())
+  if (dictionary_poll_fails() || chunk_poll_fails() || poll_cases_fail())
     return 1;
 
   /* Disabling payload reuse leaves borrowing and prediction enabled. */
   evaluate("Sys.setenv(RWS_DEDUP_PAYLOADS = '0')", R_BaseEnv);
   int failed = poll_cases_fail();
   evaluate("Sys.unsetenv('RWS_DEDUP_PAYLOADS')", R_BaseEnv);
-  return failed;
+  return failed || fast_poll_fails();
 }
 #else
 static int poll_fails(void)
@@ -693,6 +817,43 @@ static int pairlist_root_fails(void)
     printf("FAILED: a pairlist tail no longer refers to the root\n");
 
   UNPROTECT(5);
+  return failed;
+}
+
+/* NULL selects memory internally, but is never a file name. */
+static SEXP null_path(void* data)
+{
+  switch (*(int*) data) {
+  case 0: rws_save(R_GlobalEnv, NULL, NULL); break;
+  case 1: rws_save_compact(R_GlobalEnv, NULL); break;
+  case 2: rws_write(R_NilValue, NULL, NULL); break;
+  case 3: rws_write_compact(R_NilValue, NULL); break;
+  case 4: return rws_load(NULL, R_GlobalEnv);
+  case 5: return rws_read(NULL);
+  }
+  return R_NilValue;
+}
+
+static SEXP path_error(SEXP condition, void* data)
+{
+  SEXP call = PROTECT(Rf_lang2(Rf_install("conditionMessage"), condition));
+  SEXP message = PROTECT(Rf_eval(call, R_BaseEnv));
+  *(int*) data = !strcmp(CHAR(STRING_ELT(message, 0)), "rws: path must not be NULL");
+  UNPROTECT(2);
+  return R_NilValue;
+}
+
+static int null_path_fails(void)
+{
+  int failed = 0;
+  for (int i = 0; i < 6; i++) {
+    int caught = 0;
+    R_tryCatchError(null_path, &i, path_error, &caught);
+    if (!caught) {
+      printf("FAILED: missing path error in file operation %d\n", i);
+      failed = 1;
+    }
+  }
   return failed;
 }
 
@@ -919,9 +1080,12 @@ static void run(void* data)
   evaluate(workspace, saved);
 
   /* Check the default searches even when running diagnostics. */
-  evaluate("Sys.unsetenv(c('RWS_DEDUP_PAYLOADS', 'RWS_VECTOR_CHUNKS'))", R_BaseEnv);
+  evaluate(
+    "Sys.unsetenv(c('RWS_DEDUP_PAYLOADS', 'RWS_VECTOR_CHUNKS', 'RWS_LARGE_DICTIONARIES'))",
+    R_BaseEnv
+  );
   rws_options compressed = { 1 };
-  *failed = !refused || wrong_r || round_trip_fails(saved, NULL)
+  *failed = !refused || wrong_r || null_path_fails() || round_trip_fails(saved, NULL)
     || round_trip_fails(saved, &compressed) || compression_fails() || metadata_fails()
 #if defined(FE_DOWNWARD) && defined(FE_TONEAREST)
     || rounding_fails()
@@ -938,8 +1102,18 @@ static void run(void* data)
   UNPROTECT(1);
 }
 
-int main(void)
+int main(int argc, char** argv)
 {
+  if (argc == 2 && !strcmp(argv[1], "--early-init")) {
+    rws_init();
+    return EXIT_SUCCESS;
+  }
+
+  if (argc == 2 && !strcmp(argv[1], "--early-read")) {
+    rws_read(NULL);
+    return EXIT_SUCCESS;
+  }
+
   /* "-s" rather than "--no-echo", which R 3.6 does not know */
   char* args[] = { "rws-embed", "--vanilla", "--quiet", "-s" };
   Rf_initEmbeddedR(sizeof(args) / sizeof(args[0]), args);

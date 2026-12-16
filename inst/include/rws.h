@@ -14,7 +14,8 @@
  * C++ callers should call these through R_UnwindProtect() or R_ToplevelExec()
  * if they have frames that must be unwound.
  *
- * Paths are in the native encoding and are not tilde-expanded.
+ * Paths must be non-NULL. They are in the native encoding and are not
+ * tilde-expanded.
  * Readers require exactly one stream per file or memory span. By the
  * time rws_load() reports trailing bytes it may have installed bindings.
  *
@@ -52,6 +53,14 @@
 
 #ifdef __cplusplus
 extern "C" {
+#endif
+
+/* CMake defines rws_EXPORTS while compiling the shared library.
+   MSVC needs to be told which functions to export from its DLL. */
+#if defined(_MSC_VER) && defined(rws_EXPORTS)
+# define RWS_EXPORT __declspec(dllexport)
+#else
+# define RWS_EXPORT
 #endif
 
 #define RWS_VERSION_MAJOR 0
@@ -105,17 +114,17 @@ typedef void* (*rws_lookup_fn)(const char* name, void* data);
  * their own.
  *
  * A function here that is called before the library is initialized also
- * fails with an R error, as long as the process has R loaded where a
- * search of the whole process finds it. In a process that has not, there
- * is no R to signal an error to, and the program is stopped.
+ * fails with an R error, as long as R is initialized and a search of the
+ * whole process finds it. Before R starts, there is no R to signal an
+ * error to, so the program stops with a diagnostic.
  */
-void rws_init_with(rws_lookup_fn lookup, void* data);
+RWS_EXPORT void rws_init_with(rws_lookup_fn lookup, void* data);
 
 /*
  * As rws_init_with(), looking names up in the library that 'address' is
  * in: the address of any of R's functions or variables will do.
  */
-void rws_init_from(const void* address);
+RWS_EXPORT void rws_init_from(const void* address);
 
 #ifndef RWS_R_H
 
@@ -139,32 +148,34 @@ static inline void rws_init(void)
  * are not evaluated. References to 'env' itself are stored symbolically,
  * and resolve to whichever environment the file is later loaded into.
  */
-void rws_save(SEXP env, const char* path, const rws_options* options);
+RWS_EXPORT void rws_save(SEXP env, const char* path, const rws_options* options);
 
 /*
  * Load the bindings saved by rws_save() into 'env'. Returns a character
  * vector naming the bindings that were created.
  */
-SEXP rws_load(const char* path, SEXP env);
+RWS_EXPORT SEXP rws_load(const char* path, SEXP env);
 
 /* Write a single object to the file at 'path'. */
-void rws_write(SEXP object, const char* path, const rws_options* options);
+RWS_EXPORT void rws_write(SEXP object, const char* path, const rws_options* options);
 
 /* Read an object written by rws_write(). */
-SEXP rws_read(const char* path);
+RWS_EXPORT SEXP rws_read(const char* path);
 
 /* Serialize a single object to a raw vector. */
-SEXP rws_serialize(SEXP object, const rws_options* options);
+RWS_EXPORT SEXP rws_serialize(SEXP object, const rws_options* options);
 
 /* As above, with compact compression. Try all optional encodings by
    default, including those that use extra memory for earlier columns and
    payloads. Older readers may not support the selected encodings. */
-void rws_save_compact(SEXP env, const char* path);
-void rws_write_compact(SEXP object, const char* path);
-SEXP rws_serialize_compact(SEXP object);
+RWS_EXPORT void rws_save_compact(SEXP env, const char* path);
+RWS_EXPORT void rws_write_compact(SEXP object, const char* path);
+RWS_EXPORT SEXP rws_serialize_compact(SEXP object);
 
 /* Reconstruct an object from bytes produced by rws_serialize(). */
-SEXP rws_unserialize(const void* data, size_t size);
+RWS_EXPORT SEXP rws_unserialize(const void* data, size_t size);
+
+#undef RWS_EXPORT
 
 #ifdef __cplusplus
 }

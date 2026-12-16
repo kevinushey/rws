@@ -36,6 +36,11 @@ the exceptions below.
 
 rws saves promises without forcing them and records the functions of
 active bindings without calling them. Locked bindings stay locked.
+To allow a second load, \code{rws_load()} can replace a locked binding in
+an unlocked environment if the saved binding is also locked and both
+bindings are active or both are ordinary. This includes a lock set by
+the caller. The replacement is locked again immediately. An unlocked
+binding in the file cannot replace a locked binding in \code{envir}.
 
 When R serializes compiled code or the private state of an ALTREP
 object, it checks whether each environment it encounters is a
@@ -107,6 +112,20 @@ that the new file is in place but its survival after a crash is uncertain.
 earlier assignments can remain in \code{envir}. To keep your workspace
 intact, load into a fresh environment created with \code{new.env()} and
 use that environment only after \code{rws_load()} succeeds.
+}
+
+\section{Replacing files}{
+
+\code{rws_save()} and \code{rws_write()} create a temporary file in the
+destination directory and rename it into place. The directory must
+be writable. If the file has other hard links, those names still
+refer to the old file.
+
+On Unix, both functions follow symbolic links, refuse to replace a
+read-only file and keep an existing file's read, write and execute
+permissions. The new file can have a different owner, group or
+access control list. Linux links to open file descriptors, such as
+\verb{/proc/self/fd/1}, cannot be replaced this way.
 }
 
 \section{Format compatibility}{

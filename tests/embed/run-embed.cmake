@@ -62,6 +62,20 @@ else()
   set(command "${R_HOME}/bin/R" CMD "${PROGRAM}")
 endif()
 
+# The library cannot signal an R error before R starts. Check that it
+# stops the process with a diagnostic, both during and before rws_init().
+foreach(arg --early-init --early-read)
+  execute_process(
+    COMMAND ${command} ${arg}
+    RESULT_VARIABLE early_status
+    ERROR_VARIABLE early_error
+  )
+  if(NOT early_status STREQUAL "1" OR NOT early_error MATCHES "rws: R has not been initialized")
+    set(early_failure "unexpected result for ${arg}: ${early_status} ${early_error}")
+    break()
+  endif()
+endforeach()
+
 execute_process(COMMAND ${command} RESULT_VARIABLE status)
 if(DEFINED copies)
   file(REMOVE_RECURSE "${copies}")
@@ -69,4 +83,8 @@ endif()
 
 if(NOT status EQUAL 0)
   message(FATAL_ERROR "rws-embed failed under the R at ${R_HOME}: ${status}")
+endif()
+
+if(early_failure)
+  message(FATAL_ERROR "${early_failure}")
 endif()

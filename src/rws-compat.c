@@ -154,6 +154,18 @@ static void need_value(lookup* l, void* slot, size_t size, const char* name)
 # define RWS_TRAP() abort()
 #endif
 
+/* Until R creates its NULL object, even Rf_error() cannot be called.
+   Only an embedding application can reach this before R starts. */
+static RWS_NORETURN void no_running_r(void)
+{
+#ifdef RWS_R_PACKAGE
+  RWS_TRAP();
+#else
+  fputs("rws: R has not been initialized\n", stderr);
+  exit(EXIT_FAILURE);
+#endif
+}
+
 /*
  * Signal an R error from where 'rws_r' may not have R's entry point for
  * that: from a library that is not initialized, or that the entry point
@@ -164,6 +176,12 @@ static void need_value(lookup* l, void* slot, size_t size, const char* name)
  */
 static RWS_NORETURN void fail(const char* format, const char* detail)
 {
+  if (R_NilValue == NULL) {
+    const SEXP* nil = process_symbol("R_NilValue");
+    if (nil == NULL || *nil == NULL)
+      no_running_r();
+  }
+
   void (*error)(const char*, ...) = rws_r.r_Rf_error;
   if (error == NULL) {
     void* address = process_symbol("Rf_error");
@@ -611,6 +629,9 @@ static int choose(lookup* l)
 
   if (l->missing[0] != '\0')
     return 0;
+
+  if (R_NilValue == NULL)
+    no_running_r();
 
   int version = running_version();
   rws_r.counts_references = version >= RWS_R_VERSION(4, 0, 0);

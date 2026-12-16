@@ -126,7 +126,10 @@ static SEXP read_body(void* data)
 static void read_cleanup(void* data, Rboolean jump)
 {
   read_call* call = data;
+  SEXP unlocked = call->reader.unlocked;
   rws_reader_close(&call->reader);
+  if (unlocked != NULL)
+    R_LockBinding(unlocked, call->env);
 }
 
 static SEXP read_from(SEXP env, const char* path, const void* data, size_t size)
@@ -149,28 +152,36 @@ static rws_compression compression_mode(const rws_options* options)
   return options != NULL && options->compress != 0 ? RWS_BALANCED : RWS_NONE;
 }
 
+/* Only the in-memory entry points may pass a NULL path to the helpers. */
+static void check_path(const char* path)
+{
+  rws_require_init();
+  if (path == NULL)
+    Rf_error("rws: path must not be NULL");
+}
+
 void rws_save(SEXP env, const char* path, const rws_options* options)
 {
+  check_path(path);
   rws_write_to(env, path, RWS_CONTENT_WORKSPACE, compression_mode(options));
 }
 
 SEXP rws_load(const char* path, SEXP env)
 {
-  rws_require_init();
-
+  check_path(path);
   check_env(env);
   return read_from(env, path, NULL, 0);
 }
 
 void rws_write(SEXP object, const char* path, const rws_options* options)
 {
+  check_path(path);
   rws_write_to(object, path, RWS_CONTENT_OBJECT, compression_mode(options));
 }
 
 SEXP rws_read(const char* path)
 {
-  rws_require_init();
-
+  check_path(path);
   return read_from(NULL, path, NULL, 0);
 }
 
@@ -188,11 +199,13 @@ SEXP rws_unserialize(const void* data, size_t size)
 
 void rws_save_compact(SEXP env, const char* path)
 {
+  check_path(path);
   rws_write_to(env, path, RWS_CONTENT_WORKSPACE, RWS_COMPACT);
 }
 
 void rws_write_compact(SEXP object, const char* path)
 {
+  check_path(path);
   rws_write_to(object, path, RWS_CONTENT_OBJECT, RWS_COMPACT);
 }
 

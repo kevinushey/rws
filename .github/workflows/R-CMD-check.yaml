@@ -163,6 +163,58 @@ jobs:
           upload-snapshots: true
           build_args: 'c("--no-manual","--compact-vignettes=gs+qpdf")'
 
+  sanitizers:
+    runs-on: ubuntu-latest
+    name: AddressSanitizer and UndefinedBehaviorSanitizer
+
+    env:
+      SANITIZER_FLAGS: -g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined
+      # R keeps allocations until the process exits.
+      ASAN_OPTIONS: detect_leaks=0:abort_on_error=1:allocator_may_return_null=1
+      UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: release
+          use-public-rspm: true
+
+      - uses: r-lib/actions/setup-r-dependencies@v2
+        with:
+          dependencies: 'c("Depends", "Imports", "LinkingTo", "Suggests")'
+
+      - name: Build and test the R package
+        run: |
+          cat > "$RUNNER_TEMP/Makevars" <<EOF
+          CC = clang
+          CFLAGS = $SANITIZER_FLAGS
+          LDFLAGS += -fsanitize=address,undefined
+          EOF
+          export R_LIBS="$RUNNER_TEMP/rws-library"
+          mkdir "$R_LIBS"
+          R_MAKEVARS_USER="$RUNNER_TEMP/Makevars" MAKEFLAGS=-j4 R CMD INSTALL --no-test-load -l "$R_LIBS" .
+
+          # Verify that R picked up the compiler flags from Makevars.
+          nm -D "$R_LIBS/rws/libs/rws.so" > "$RUNNER_TEMP/symbols"
+          grep -q __asan_init "$RUNNER_TEMP/symbols"
+          grep -q __ubsan_handle_ "$RUNNER_TEMP/symbols"
+
+          # R itself was built without the sanitizers. Load the runtime
+          # before R starts, including in the fresh sessions the tests run.
+          runtime=$(clang -print-file-name="libclang_rt.asan-$(uname -m).so")
+          test -f "$runtime"
+          cd tests
+          LD_PRELOAD="$runtime" Rscript --vanilla run.R
+
+      - name: Build and test the embedding program
+        run: |
+          build="$RUNNER_TEMP/rws-sanitized"
+          cmake -S . -B "$build" -DCMAKE_C_COMPILER=clang "-DCMAKE_C_FLAGS=$SANITIZER_FLAGS"
+          cmake --build "$build" --parallel 4
+          RWS_TEST_PACKAGE="$RUNNER_TEMP/rws-library" ctest --test-dir "$build" --output-on-failure -R '^rws-embed$'
+
   # The package build leaves out the CMake build of the static library and
   # its tests: a program that embeds R, and a check that the bundled
   # Zstandard exports nothing under its own names. The library is built
@@ -307,7 +359,8 @@ jobs:
   # of R's headers as C nor R.dll to link against: see inst/include/rws.h
   # and cmake/FindR.cmake. Build the program against the oldest version
   # of R and against the newest, whose headers differ the most, and run
-  # it under both each time.
+  # it under both each time. Link the newer build against the DLL to
+  # check that it exports the public API.
   msvc:
     runs-on: windows-latest
 
@@ -343,6 +396,14 @@ jobs:
           cmake -S . -B "%RUNNER_TEMP%\rws-oldest" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=cl "-DR_HOME=%R_OLDEST%" "-DRWS_TEST_R_HOMES=%R_NEWEST%" || exit /b 1
           cmake --build "%RUNNER_TEMP%\rws-oldest" || exit /b 1
           ctest --test-dir "%RUNNER_TEMP%\rws-oldest" --output-on-failure || exit /b 1
-          cmake -S . -B "%RUNNER_TEMP%\rws-newest" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=cl -DCMAKE_C_FLAGS=/fp:fast "-DR_HOME=%R_NEWEST%" "-DRWS_TEST_R_HOMES=%R_OLDEST%" || exit /b 1
+          cmake -S . -B "%RUNNER_TEMP%\rws-newest" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=cl -DBUILD_SHARED_LIBS=ON -DCMAKE_C_FLAGS=/fp:fast "-DR_HOME=%R_NEWEST%" "-DRWS_TEST_R_HOMES=%R_OLDEST%" || exit /b 1
           cmake --build "%RUNNER_TEMP%\rws-newest" || exit /b 1
+          rem The embedding program does not call every public function.
+          link /dump /nologo /exports "%RUNNER_TEMP%\rws-newest\rws.dll" > "%RUNNER_TEMP%\exports.txt" || exit /b 1
+          for %%f in (
+            rws_init_with rws_init_from rws_save rws_load rws_write rws_read
+            rws_serialize rws_unserialize rws_save_compact rws_write_compact rws_serialize_compact
+          ) do (
+            findstr /R /C:"\<%%f\>" "%RUNNER_TEMP%\exports.txt" || (echo Missing export %%f & exit /b 1)
+          )
           ctest --test-dir "%RUNNER_TEMP%\rws-newest" --output-on-failure || exit /b 1
