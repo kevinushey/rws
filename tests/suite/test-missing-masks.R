@@ -103,14 +103,25 @@ test_that("masked columns enter prediction history at their original length", {
     Sys.setenv(RWS_MISSING_MASKS = 1, RWS_DERIVED = 1)
     n <- 65536L
     missing <- runif(n) < 0.25
+    # Keep the 64 samples of the integer remainder predictor complete.
+    missing[seq.int(1L, n, by = 1024L)] <- FALSE
     source <- replace(sample.int(20L, n, TRUE), missing, NA_integer_)
-    y <- replace(rnorm(n), missing, NA_real_)
-    x <- list(source, base::sum, y, y[])
+    y <- replace(sample.int(50000L, n, TRUE), missing, NA_integer_)
+    x <- list(source, base::sum, y, y %% 100L)
     bytes <- rws_serialize(x)
     expect_true(uses_mask(bytes))
     expect_identical(bitwAnd(as.integer(bytes[11]), 64L), 64L)
     expect_identical(written_bytes(x, TRUE), bytes)
     expect_identical(rws_unserialize(bytes), x)
+
+    # Here only the last column is a candidate. Its remainder prediction
+    # beats the mask, so the stream should stay unchanged.
+    pair <- x[3:4]
+    Sys.setenv(RWS_MISSING_MASKS = 0)
+    ordinary <- rws_serialize(pair)
+    expect_identical(bitwAnd(as.integer(ordinary[11]), 64L), 64L)
+    Sys.setenv(RWS_MISSING_MASKS = 1)
+    expect_identical(rws_serialize(pair), ordinary)
   })
 })
 
@@ -156,7 +167,7 @@ test_that("mask history bounds apply to rows of both widths", {
   })
 })
 
-test_that("the mask switch respects each mode and a losing trial leaves the stream unchanged", {
+test_that("the mask switch respects each mode", {
   compression_test({
     set.seed(275)
     missing <- runif(8192) < 0.25
@@ -171,14 +182,22 @@ test_that("the mask switch respects each mode and a losing trial leaves the stre
       expect_identical(default, if (mode == "compact") enabled else ordinary)
       expect_identical(uses_mask(enabled), mode %in% c("balanced", "compact"))
     }
-    # A derived column already captures all the repeated values.
-    a <- replace(rnorm(32768), runif(32768) < 0.25, NA_real_)
-    x <- list(a, a[])
-    Sys.setenv(RWS_MISSING_MASKS = 0, RWS_DERIVED = 1)
+  })
+})
+
+test_that("a tiny dense block cannot exceed the reader's expansion limit", {
+  compression_test({
+    set.seed(275)
+    a <- b <- rep(NA_real_, 131072L)
+    present <- sample.int(length(a), 32768L)
+    a[present] <- rnorm(length(present))
+    # One constant dense block would expand to a full MiB after scattering.
+    b[present] <- 0
+    x <- list(a, b)
     ordinary <- rws_serialize(x)
-    expect_identical(bitwAnd(as.integer(ordinary[11]), 64L), 64L)
     Sys.setenv(RWS_MISSING_MASKS = 1)
     expect_identical(rws_serialize(x), ordinary)
+    expect_identical(rws_unserialize(ordinary), x)
   })
 })
 
@@ -186,6 +205,9 @@ test_that("mask slots and dense payload lengths are checked before expansion", {
   header <- file_header(rws_serialize(1L, TRUE))
   header[12] <- as.raw(16)
   marker <- as.raw(c(248, rep(255, 8), 1))
+  first <- c(as.raw(12), marker, as.raw(c(0, 31)))
+  bytes <- c(header, varints(length(first)), as.raw(0), first)
+  expect_error(rws_unserialize(bytes), "invalid missingness mask")
   a <- rep(c(NA_integer_, 1L), 2048)
   b <- rep(c(NA_integer_, 2L), 2048)
   stream <- function(slot = 0, tag = 12, dense = rep(2L, 2048)) {
