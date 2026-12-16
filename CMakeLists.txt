@@ -19,6 +19,7 @@ add_library(
   src/rws-derived.c
   src/rws-filter.c
   src/rws-format.c
+  src/rws-decompress.c
   src/rws-io.c
   src/rws-policy.c
   src/rws-matrix.c

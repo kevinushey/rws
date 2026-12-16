@@ -422,6 +422,9 @@ typedef struct rws_prefix {
   size_t next;
 } rws_prefix;
 
+const uint8_t* rws_prefix_suffix(rws_prefix* prefix, size_t n, uint8_t* scratch);
+void rws_keep_prefix(rws_prefix* prefix, const uint8_t* data, size_t n);
+
 /* Resolved once, before the first block. Restrictions on a particular
    candidate belong to its trial and leave this policy unchanged. */
 typedef struct rws_compression_policy {
@@ -738,11 +741,13 @@ typedef struct rws_reader {
 /* ---- block format ---- */
 
 bool rws_raw_fill(rws_reader* r, size_t n);
+void rws_raw_read(rws_reader* r, uint8_t* data, size_t n);
 uint8_t rws_raw_u8(rws_reader* r);
 unsigned rws_filter_width(unsigned filter);
 uint32_t rws_block_version(const rws_encoding* chosen, const rws_packing* plan);
 size_t rws_encode_block_header(uint8_t* header, size_t n, const rws_encoding* chosen, const rws_packing* packing);
 void rws_read_block_header(rws_reader* r, rws_block* b);
+void rws_read_block_data(rws_reader* r, const rws_block* b, uint8_t* dest);
 void rws_account_method(rws_diagnostics* stats, const rws_encoding* chosen, size_t size);
 unsigned rws_prediction_stat(unsigned method);
 
