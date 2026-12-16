@@ -1158,11 +1158,12 @@ static SEXP read_bindings(rws_reader* r, SEXP env, R_xlen_t n, const hash_layout
     keep(r, cells);
   }
 
-  /* Translation can give two distinct names the same symbol. Track
-     visible names before assigning them, even in a frame being built
-     across several hash tables. A workspace with shadowed bindings
-     also needs the visible binding to precede each hidden one. */
-  if ((r->translate && n > 1) || (shadowed && env == r->root_env)) {
+  /* Translation can give two distinct names the same symbol. A fitted
+     table also needs this check because it has no scratch table to catch
+     duplicates. Track visible names before assigning them, while allowing
+     explicitly shadowed bindings after their visible names. */
+  if ((n > 1 && (r->translate || (layout != NULL && layout->fitted))) ||
+      (shadowed && env == r->root_env)) {
     seen = rws_new_env(R_EmptyEnv, true, 29);
     keep(r, seen);
   }
