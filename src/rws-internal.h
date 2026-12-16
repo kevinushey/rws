@@ -360,7 +360,10 @@ typedef struct rws_payloads {
   rws_payload slots[RWS_PAYLOAD_SLOTS];
 } rws_payloads;
 
-void rws_remember(rws_payloads* cache, uint8_t kind, const void* data, size_t size, uint64_t hash);
+static inline bool rws_tracks_payload(const rws_payloads* cache, size_t size)
+{
+  return cache->enabled && size >= RWS_PAYLOAD_MIN && size <= RWS_PAYLOAD_MAX;
+}
 
 /* A bounded history of numeric columns and ordinary dictionary indices.
    Each slot owns its keys. No R object or address is used by the decoder. */
@@ -372,12 +375,12 @@ typedef struct rws_keys {
   size_t rows;
 } rws_keys;
 
-typedef struct rws_history {
+typedef struct rws_key_history {
   rws_keys keys[RWS_KEY_COLUMNS];
-} rws_history;
+} rws_key_history;
 
-void rws_remember_keys(rws_history* history, const void* data, size_t rows, size_t start, size_t count, unsigned width);
-void rws_forget_keys(rws_history* history);
+void rws_remember_keys(rws_key_history* history, const void* data, size_t rows, size_t start, size_t count, unsigned width);
+void rws_forget_keys(rws_key_history* history);
 
 typedef struct rws_columns rws_columns;
 void rws_cache_column(rws_columns** columns, const void* data, size_t rows, size_t start, size_t count, unsigned width);
@@ -386,6 +389,30 @@ void rws_free_columns(rws_columns* columns);
 typedef struct rws_derived rws_derived;
 void rws_cache_derived(rws_derived** cache, const void* data, size_t rows, unsigned width);
 void rws_free_derived(rws_derived* cache);
+
+/* Each cache retains its own slot numbering, precision and bounds.
+   Writers enable potential predictors by policy. Readers need only
+   the histories named by the stream header. */
+typedef struct rws_histories {
+  rws_payloads payloads;
+  rws_key_history lookup;
+  rws_columns* columns;
+  rws_derived* derived;
+  bool predict;
+  bool transform;
+  bool derive;
+} rws_histories;
+
+void rws_remember_literal(
+  rws_histories* histories,
+  uint8_t kind,
+  const void* data,
+  size_t size,
+  uint64_t hash,
+  bool in_data_table
+);
+void rws_snapshot_payloads(rws_payloads* cache);
+void rws_free_histories(rws_histories* histories);
 
 /* ---- writer ---- */
 
@@ -464,6 +491,17 @@ typedef struct rws_block_workspace {
   uint8_t* split;   /* whole block and possible subdivisions, allocated on demand */
 } rws_block_workspace;
 
+/* Active only while encoding one payload. A trial may select different
+   lookup keys, but the histories supplying the keys stay fixed. */
+typedef struct rws_prediction {
+  size_t key_rows;
+  size_t column_rows;
+  size_t derived_rows;
+  size_t start;
+  bool lookup_tried;
+  uint8_t lookup[3]; /* one-based indices, zero for unused keys */
+} rws_prediction;
+
 typedef struct rws_writer {
   rws_compression_policy policy;
   rws_block_workspace workspace;
@@ -492,20 +530,11 @@ typedef struct rws_writer {
   uint32_t versions; /* format extensions used by this stream */
   size_t string_stride; /* candidate literal width including the header */
   size_t string_votes;
-  size_t* count_bytes; /* count a trial's block bytes without writing them */
-  rws_columns* columns;
-  size_t column_rows;
-  rws_derived* derived;
-  size_t derived_rows;
-  rws_history history;
-  size_t predict_rows; /* nonzero only inside an eligible vector's payload */
-  size_t predict_start;
-  bool lookup_tried;
-  uint8_t lookup[3]; /* one-based indices, zero for unused keys */
+  rws_histories histories;
+  rws_prediction prediction;
   size_t small_payloads;
   struct rws_records* records;
   size_t payload_bytes; /* atomic vector data in the current block */
-  rws_payloads payloads;
   bool in_data_table; /* its columns can change by reference */
   rws_prefix prefix;
   uint8_t* output;  /* the blocks written so far, when writing to memory */
@@ -557,15 +586,19 @@ static inline bool rws_writer_guards_payloads(const rws_writer* w)
 }
 
 /* Record a boundary without flushing or changing compression choices. */
-static inline void rws_category(rws_writer* w, unsigned category)
+static inline void rws_mark_category(rws_diagnostics* stats, size_t size, unsigned category)
 {
-  rws_diagnostics* stats = w->stats;
   if (stats != NULL) {
-    if (w->size > stats->start)
+    if (size > stats->start)
       stats->mask |= 1u << stats->category;
-    stats->start = w->size;
+    stats->start = size;
     stats->category = category;
   }
+}
+
+static inline void rws_category(rws_writer* w, unsigned category)
+{
+  rws_mark_category(w->stats, w->size, category);
 }
 
 void rws_writer_open_file(rws_writer* w, const char* path, bool compress);
@@ -598,6 +631,18 @@ void rws_writer_start_blocks(rws_writer* w);
 void rws_writer_flush(rws_writer* w, unsigned width);
 void rws_writer_before_callback(rws_writer* w);
 void rws_writer_poll(rws_writer* w);
+
+/* Charge input bytes once, after choosing their layout. An atomic payload
+   can defer the callback until its original data has entered the histories. */
+static inline void rws_writer_progress(rws_writer* w, size_t n)
+{
+  w->unpolled += n;
+  if (w->unpolled >= RWS_INTERRUPT_BYTES) {
+    w->unpolled = 0;
+    rws_writer_poll(w);
+  }
+}
+
 void rws_writer_commit_file(rws_writer* w);
 SEXP rws_writer_commit_memory(rws_writer* w);
 void rws_writer_close(rws_writer* w);
@@ -719,10 +764,7 @@ typedef struct rws_reader {
   bool dictionaries; /* RWS_STR_DICT is allowed */
   uint32_t block_versions;
   bool chunks;       /* zero-size marker for a chunked dictionary */
-  rws_payloads payloads;
-  rws_history history;
-  rws_columns* columns;
-  rws_derived* derived;
+  rws_histories histories;
   SEXP find_unwrap;  /* NULL unless the header allows RWS_CUSTOM */
   const uint8_t* raw_cur;
   const uint8_t* raw_end;

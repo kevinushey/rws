@@ -150,6 +150,22 @@ test_that("prediction competes with subdivision in both compression modes", {
       expect_identical(rws_unserialize(bytes), pair)
       expect_serialized_as_written(pair, mode)
     }
+    # The losing split leaves one key, followed by its attribute key.
+    Sys.setenv(RWS_DEDUP_PAYLOADS = 1)
+    attribute_key <- sample.int(16L, length(key), TRUE)
+    attr(values, "key") <- attribute_key
+    dependent <- runif(16L)[attribute_key]
+    copy <- as.integer(values)
+    # Only key, values, its attribute and dependent should move earlier.
+    earlier <- sample.int(31L, 8192L, TRUE)
+    later <- list(earlier, key, values, copy, dependent, runif(31L)[earlier])
+    bytes <- rws_serialize(later)
+    blocks <- written_blocks(bytes)
+    at <- blocks$payload[blocks$filter == "predict"]
+    expect_identical(bitwAnd(as.integer(bytes[14]), 32L), 32L)
+    expect_identical(bytes[at + 1L], as.raw(c(1, 1, 1, 5)))
+    expect_identical(bytes, written_bytes(later, TRUE))
+    expect_identical(rws_unserialize(bytes), later)
     expect_identical(.Call(rws:::r_rws_diagnostics, pair)[["lookup"]], 1)
   })
 })

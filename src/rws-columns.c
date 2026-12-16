@@ -338,8 +338,8 @@ static choices choose(rws_writer* w, uint8_t* ids, unsigned matches, size_t coun
 
   /* Compact the matching ids in place as we discard constant samples. */
   for (unsigned j = 0; j < matches; j++) {
-    const column* col = &w->columns->keys[ids[j] - 1];
-    const int32_t* key = col->data + w->predict_start;
+    const column* col = &w->histories.columns->keys[ids[j] - 1];
+    const int32_t* key = col->data + w->prediction.start;
     if (numeric && w->policy.try_linear) {
       linear_fit local = local_fit(key, values, count, col->integer);
       if (local.score > choice.local.score) {
@@ -363,7 +363,7 @@ static choices choose(rws_writer* w, uint8_t* ids, unsigned matches, size_t coun
     rws_writer_poll(w);
     if (numeric && w->policy.try_linear) {
       int32_t slope = 0;
-      bool integer_key = w->columns->keys[ids[a] - 1].integer;
+      bool integer_key = w->histories.columns->keys[ids[a] - 1].integer;
       double score = fit_linear(x[a], y, n, integer_key, &slope);
       /* Keep ties newest first. A reserved code outside the sample
          can disqualify an otherwise good predictor. */
@@ -380,8 +380,8 @@ static choices choose(rws_writer* w, uint8_t* ids, unsigned matches, size_t coun
       continue;
 
     uint32_t sorted[SAMPLE];
-    uint32_t* order = w->columns->order;
-    uint32_t* temp = w->columns->temp;
+    uint32_t* order = w->histories.columns->order;
+    uint32_t* temp = w->histories.columns->temp;
     for (size_t i = 0; i < n; i++)
       sorted[i] = (uint32_t) i;
     /* Start with the original order. Only a cheaper single key wins. */
@@ -513,19 +513,19 @@ size_t rws_encode_columns(
   uint8_t* scratch
 ) {
   size_t count = n / width;
-  size_t start = w->predict_start;
-  trial t = { &w->workspace, w->columns, dest, scratch, n };
+  size_t start = w->prediction.start;
+  trial t = { &w->workspace, w->histories.columns, dest, scratch, n };
   transform p = { 0 };
 
   /* Find usable keys before copying integers or scaling doubles. Only
      the two standalone radix trials can run without a matching key. */
   uint8_t ids[COLUMNS];
   unsigned matches = 0;
-  if (w->columns && start < RWS_KEY_ROWS && count <= RWS_KEY_ROWS - start) {
+  if (w->histories.columns && start < RWS_KEY_ROWS && count <= RWS_KEY_ROWS - start) {
     p.start = (uint32_t) start;
     for (unsigned j = 0; j < COLUMNS; j++) {
-      const column* key = &w->columns->keys[j];
-      if (key->rows != w->column_rows)
+      const column* key = &w->histories.columns->keys[j];
+      if (key->rows != w->prediction.column_rows)
         continue;
       uint8_t id = (uint8_t) (j + 1);
       if (w->policy.try_group || w->policy.try_linear)
@@ -650,7 +650,7 @@ void rws_decode_columns(rws_reader* r, size_t bytes, size_t n, unsigned width, u
   memcpy(&p.slope, r->work + 8, 4);
   memcpy(&p.exceptions, r->work + 12, 4);
   size_t count = n / width;
-  rws_columns* cols = r->columns;
+  rws_columns* cols = r->histories.columns;
   validate(cols, &p, count, width);
 
   bool raw = p.method == GROUP_RAW;

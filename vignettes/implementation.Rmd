@@ -561,6 +561,13 @@ dictionary only if it saves space after counting the four bytes for
 the prefix length. The reader keeps this history only for streams
 that use it.
 
+A matrix can have several possible layouts. The writer measures their
+sizes one block at a time and writes the chosen layout once. Measuring
+leaves the stream's version flags, text prefix, block totals and
+interrupt count alone. For a proposed split of one block, the writer
+keeps the original candidate and stops once the smaller blocks would
+cost at least as much. It can still borrow unchanged parts of the input.
+
 The reader gets the chosen method from each block header. It can
 decode a whole block that fits in the requested span into the final
 vector, using reusable scratch space to undo any filter. This keeps
@@ -589,6 +596,13 @@ serializer or checking for interrupts, the balanced writer copies any
 candidates it still borrows. It can then compare against their original
 bytes even if the callback changes a vector. Both modes finish copying
 any blocks still waiting on the original data.
+
+The reader and writer use the same rules in `src/rws-history.c` to
+remember a literal before its attributes. A matrix enters each eligible
+history once, in its original column order. Temporary row indices and
+payload references add no entries. Ordinary string dictionary indices
+supply lookup and column keys one block at a time. The writer finishes
+updating the histories before running a deferred interrupt check.
 
 On a match, the writer records which of the 16 slots holds the data.
 The reader copies those bytes into a new vector and reads its own

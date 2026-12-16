@@ -63,43 +63,6 @@ static bool file_size(FILE* file, uint64_t* size)
 
 /* ---- blocks ---- */
 
-/* Copy a candidate at most once, even across several callbacks. An
-   empty slot can still have storage left over from an earlier literal. */
-static void snapshot_payload(rws_payload* entry)
-{
-  if (entry->size == 0 || entry->data == entry->snapshot)
-    return;
-
-  uint8_t* bytes = realloc(entry->snapshot, entry->size);
-  if (bytes == NULL)
-    Rf_error("rws: cannot allocate payload cache");
-
-  entry->snapshot = bytes;
-  memcpy(bytes, entry->data, entry->size);
-  entry->data = bytes;
-}
-
-/* A sampled writer can borrow the same bytes as rws_put_payload().
-   The reader and the full search copy them immediately.
-   A skipped literal still takes a slot, but has no bytes to compare. */
-void rws_remember(rws_payloads* cache, uint8_t kind, const void* data, size_t size, uint64_t hash)
-{
-  rws_payload* entry = &cache->slots[cache->next];
-  entry->data = data;
-  entry->size = size;
-  entry->hash = hash;
-  entry->kind = kind;
-  if (!cache->sampled)
-    snapshot_payload(entry);
-  cache->next = (cache->next + 1) % RWS_PAYLOAD_SLOTS;
-}
-
-static void free_payloads(rws_payloads* cache)
-{
-  for (size_t i = 0; i < RWS_PAYLOAD_SLOTS; i++)
-    free(cache->slots[i].snapshot);
-}
-
 void rws_keep_prefix(rws_prefix* prefix, const uint8_t* data, size_t n)
 {
   if (prefix->bytes == NULL) {
@@ -325,11 +288,6 @@ void rws_writer_write(rws_writer* w, const void* data, size_t n)
   if (n == 0)
     return;
 
-  if (w->count_bytes != NULL) {
-    *w->count_bytes += n;
-    return;
-  }
-
   if (w->file == NULL) {
     grow(&w->output, &w->output_capacity, w->output_size, n);
     memcpy(w->output + w->output_size, data, n);
@@ -384,10 +342,7 @@ void rws_writer_before_callback(rws_writer* w)
   if (!rws_writer_guards_payloads(w))
     return;
 
-  if (w->payloads.sampled) {
-    for (unsigned i = 0; i < RWS_PAYLOAD_SLOTS; i++)
-      snapshot_payload(&w->payloads.slots[i]);
-  }
+  rws_snapshot_payloads(&w->histories.payloads);
 
   if (w->n_borrowed == 0)
     return;
@@ -468,8 +423,11 @@ static void free_workspace(rws_block_workspace* space)
 void rws_writer_start_blocks(rws_writer* w)
 {
   init_workspace(&w->workspace);
-  w->payloads.enabled = w->policy.try_payloads != RWS_SKIP;
-  w->payloads.sampled = w->policy.try_payloads == RWS_SAMPLE;
+  w->histories.predict = w->policy.try_predict;
+  w->histories.transform = w->policy.try_group || w->policy.try_linear || w->policy.try_radix;
+  w->histories.derive = w->policy.try_derived;
+  w->histories.payloads.enabled = w->policy.try_payloads != RWS_SKIP;
+  w->histories.payloads.sampled = w->policy.try_payloads == RWS_SAMPLE;
 
   if (w->stats != NULL)
     w->stats->values[RWS_STAT_metadata] += w->size;
@@ -642,13 +600,10 @@ void rws_writer_close(rws_writer* w)
   free(w->buffer);
   free(w->path);
   free(w->temp_path);
-  free_payloads(&w->payloads);
+  rws_free_histories(&w->histories);
   free_workspace(&w->workspace);
   free(w->records);
   free(w->prefix.bytes);
-  rws_forget_keys(&w->history);
-  rws_free_columns(w->columns);
-  rws_free_derived(w->derived);
   free(w->output);
   free(w->borrowed);
 
@@ -708,12 +663,9 @@ void rws_reader_close(rws_reader* r)
   free(r->decoded);
   free(r->records);
   free(r->prefix.bytes);
-  free_payloads(&r->payloads);
+  rws_free_histories(&r->histories);
   free(r->work);
   free(r->codes);
-  rws_forget_keys(&r->history);
-  rws_free_columns(r->columns);
-  rws_free_derived(r->derived);
   free(r->translated);
   free(r->string_pages);
   rws_zstd_decoder_free(r->decoder);

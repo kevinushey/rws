@@ -27,7 +27,7 @@ static inline int32_t whole_number(const uint8_t* bytes)
    index vectors of at least 1024 rows, newest first. Keep only the first
    524288 keys of each, at most 20 MiB. Record dictionary ids before R's
    string conversion can change which labels compare equal. */
-void rws_remember_keys(rws_history* history, const void* data, size_t rows, size_t start, size_t count, unsigned width)
+void rws_remember_keys(rws_key_history* history, const void* data, size_t rows, size_t start, size_t count, unsigned width)
 {
   if (rows < 1024 || start >= RWS_KEY_ROWS)
     return;
@@ -68,7 +68,7 @@ void rws_remember_keys(rws_history* history, const void* data, size_t rows, size
     keys->rows = rows;
 }
 
-void rws_forget_keys(rws_history* history)
+void rws_forget_keys(rws_key_history* history)
 {
   for (unsigned i = 0; i < RWS_KEY_COLUMNS && history->keys[i].values; i++)
     free(history->keys[i].values);
@@ -134,7 +134,7 @@ static void choose_keys(rws_writer* w, const uint8_t* data, size_t count, unsign
   uint8_t choices[RWS_KEY_COLUMNS + 1] = { 0 };
   unsigned n = 0;
   for (unsigned i = 0; i < RWS_KEY_COLUMNS; i++)
-    if (w->history.keys[i].rows == w->predict_rows)
+    if (w->histories.lookup.keys[i].rows == w->prediction.key_rows)
       choices[++n] = (uint8_t) (i + 1);
 
   if (!n)
@@ -170,13 +170,13 @@ static void choose_keys(rws_writer* w, const uint8_t* data, size_t count, unsign
     for (unsigned b = 0; b < a; b++) {
       for (unsigned c = 0; c < (b ? b : 1); c++) {
         const uint16_t* keys[] = {
-          w->history.keys[choices[a] - 1].values,
-          b ? w->history.keys[choices[b] - 1].values : NULL,
-          c ? w->history.keys[choices[c] - 1].values : NULL
+          w->histories.lookup.keys[choices[a] - 1].values,
+          b ? w->histories.lookup.keys[choices[b] - 1].values : NULL,
+          c ? w->histories.lookup.keys[choices[c] - 1].values : NULL
         };
         size_t hits = 0;
         for (size_t j = 0; j < samples; j++) {
-          size_t i = w->predict_start + j * count / samples;
+          size_t i = w->prediction.start + j * count / samples;
           uint32_t at = slot(keys, i);
           uint32_t prev = last[at];
           if (prev > base && values[prev - base - 1] == values[j])
@@ -185,9 +185,9 @@ static void choose_keys(rws_writer* w, const uint8_t* data, size_t count, unsign
         }
         base += (uint32_t) samples;
         if (hits > best) {
-          w->lookup[0] = choices[a];
-          w->lookup[1] = choices[b];
-          w->lookup[2] = choices[c];
+          w->prediction.lookup[0] = choices[a];
+          w->prediction.lookup[1] = choices[b];
+          w->prediction.lookup[2] = choices[c];
           best = hits;
           if (best == possible)
             return;
@@ -198,7 +198,7 @@ static void choose_keys(rws_writer* w, const uint8_t* data, size_t count, unsign
 }
 
 /* Resolve all indices and bounds before using any column. */
-static void resolve(const rws_history* history, const prediction* p, size_t count, const uint16_t** keys)
+static void resolve(const rws_key_history* history, const prediction* p, size_t count, const uint16_t** keys)
 {
   size_t start = p->parameter;
   if (start >= RWS_KEY_ROWS || count > RWS_KEY_ROWS - start)
@@ -355,18 +355,18 @@ size_t rws_encode_prediction(
   uint8_t* scratch
 ) {
   size_t count = n / width;
-  size_t start = w->predict_start;
+  size_t start = w->prediction.start;
   size_t best = n;
   const uint16_t* keys[3] = { NULL };
-  if (!w->lookup_tried && start + count <= RWS_KEY_ROWS) {
+  if (!w->prediction.lookup_tried && start + count <= RWS_KEY_ROWS) {
     choose_keys(w, data, count, width);
-    w->lookup_tried = true;
+    w->prediction.lookup_tried = true;
   }
 
-  if (start + count <= RWS_KEY_ROWS && w->lookup[0]) {
+  if (start + count <= RWS_KEY_ROWS && w->prediction.lookup[0]) {
     prediction p = { LOOKUP, { 0 }, (uint32_t) start, 0 };
-    memcpy(p.keys, w->lookup, 3);
-    resolve(&w->history, &p, count, keys);
+    memcpy(p.keys, w->prediction.lookup, 3);
+    resolve(&w->histories.lookup, &p, count, keys);
     lookup(keys, data, count, width, (uint32_t*) w->workspace.wholes, (uint8_t*) w->workspace.codes, false);
     rws_shuffle((uint8_t*) w->workspace.codes, (uint8_t*) w->workspace.wholes, n, width);
     best = compress_prediction(w, &p, n, best, dest, scratch);
@@ -394,12 +394,12 @@ size_t rws_encode_prediction(
     if (start + count <= RWS_KEY_ROWS) {
       unsigned found = 0;
       for (unsigned i = 0; i < RWS_KEY_COLUMNS && found < 2; i++)
-        if (w->history.keys[i].rows == w->predict_rows)
+        if (w->histories.lookup.keys[i].rows == w->prediction.key_rows)
           p.keys[1 - found++] = (uint8_t) (i + 1);
       if (found == 2) {
         p.method = DIFFERENCE;
         p.parameter = (uint32_t) start;
-        resolve(&w->history, &p, count, keys);
+        resolve(&w->histories.lookup, &p, count, keys);
         if (arithmetic(&p, keys, w->workspace.codes, count, (uint8_t*) w->workspace.wholes))
           best = compress_prediction(w, &p, count * 4, best, dest, scratch);
       }
@@ -529,7 +529,7 @@ void rws_decode_prediction(rws_reader* r, size_t bytes, size_t n, unsigned width
     if (!p.keys[0] || p.keys[0] <= p.keys[1] || (p.keys[2] && p.keys[1] <= p.keys[2]) ||
         (p.method == DIFFERENCE && (!p.keys[1] || p.keys[2])))
       rws_corrupt("invalid prediction keys");
-    resolve(&r->history, &p, count, keys);
+    resolve(&r->histories.lookup, &p, count, keys);
   } else {
     rws_corrupt("unknown prediction method");
   }
