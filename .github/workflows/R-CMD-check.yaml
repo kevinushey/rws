@@ -163,6 +163,58 @@ jobs:
           upload-snapshots: true
           build_args: 'c("--no-manual","--compact-vignettes=gs+qpdf")'
 
+  sanitizers:
+    runs-on: ubuntu-latest
+    name: AddressSanitizer and UndefinedBehaviorSanitizer
+
+    env:
+      SANITIZER_FLAGS: -g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined
+      # R keeps allocations until the process exits.
+      ASAN_OPTIONS: detect_leaks=0:abort_on_error=1:allocator_may_return_null=1
+      UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: release
+          use-public-rspm: true
+
+      - uses: r-lib/actions/setup-r-dependencies@v2
+        with:
+          dependencies: 'c("Depends", "Imports", "LinkingTo", "Suggests")'
+
+      - name: Build and test the R package
+        run: |
+          cat > "$RUNNER_TEMP/Makevars" <<EOF
+          CC = clang
+          CFLAGS = $SANITIZER_FLAGS
+          LDFLAGS += -fsanitize=address,undefined
+          EOF
+          export R_LIBS="$RUNNER_TEMP/rws-library"
+          mkdir "$R_LIBS"
+          R_MAKEVARS_USER="$RUNNER_TEMP/Makevars" MAKEFLAGS=-j4 R CMD INSTALL --no-test-load -l "$R_LIBS" .
+
+          # Verify that R picked up the compiler flags from Makevars.
+          nm -D "$R_LIBS/rws/libs/rws.so" > "$RUNNER_TEMP/symbols"
+          grep -q __asan_init "$RUNNER_TEMP/symbols"
+          grep -q __ubsan_handle_ "$RUNNER_TEMP/symbols"
+
+          # R itself was built without the sanitizers. Load the runtime
+          # before R starts, including in the fresh sessions the tests run.
+          runtime=$(clang -print-file-name="libclang_rt.asan-$(uname -m).so")
+          test -f "$runtime"
+          cd tests
+          LD_PRELOAD="$runtime" Rscript --vanilla run.R
+
+      - name: Build and test the embedding program
+        run: |
+          build="$RUNNER_TEMP/rws-sanitized"
+          cmake -S . -B "$build" -DCMAKE_C_COMPILER=clang "-DCMAKE_C_FLAGS=$SANITIZER_FLAGS"
+          cmake --build "$build" --parallel 4
+          RWS_TEST_PACKAGE="$RUNNER_TEMP/rws-library" ctest --test-dir "$build" --output-on-failure -R '^rws-embed$'
+
   # The package build leaves out the CMake build of the static library and
   # its tests: a program that embeds R, and a check that the bundled
   # Zstandard exports nothing under its own names. The library is built
