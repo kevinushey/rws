@@ -206,6 +206,20 @@ test_that("a wrapper changing a column by reference cannot change an independent
       dt <- data.table::data.table(a = x[])
       input <- list(dt$a, x[], trigger, updated, updated[])
       expect_true(identical(written_bytes(input, mode), bytes))
+
+      # The callback changes a byte between the sampled words. The
+      # original bytes must still match a copy that follows the callback.
+      # Fill and snapshot all 16 slots first so the column replaces one.
+      history <- lapply(seq_len(16L), function(i) random_raw(16384L))
+      for (write in list(rws_serialize, written_bytes)) {
+        dt <- data.table::data.table(a = x[])
+        input <- c(history, list(base::sum, dt$a, trigger, x[], updated))
+        bytes <- write(input, mode)
+        expect_identical(bitwAnd(as.integer(bytes[14]), 32L), 32L)
+        out <- tail(rws_unserialize(bytes), 4L)
+        expect_identical(out, list(x, NULL, x, updated))
+        expect_false(same_object(out[[1]], out[[3]]))
+      }
     }
   }
 })

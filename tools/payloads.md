@@ -24,9 +24,11 @@ Both modes skip payload reuse inside a `data.table`, including its
 list columns and attributes. Each eligible literal there still
 advances the ring. An extracted column has no reliable marker of
 its origin. Before inspecting ALTREP metadata such as a class or
-namespace spec, calling a wrapper or invoking R's serializer, the
-sampled search discards borrowed candidates without resetting the
-ring position.
+namespace spec, calling a wrapper, invoking R's serializer or checking
+for interrupts, the sampled search copies any candidates it still
+borrows. Each is copied at most once, so another callback costs no
+more copies until a new literal enters the ring. As in the full
+search, these snapshots occupy at most 16 MiB.
 
 Even with `RWS_DEDUP_PAYLOADS=0`, balanced and compact modes finish
 copying borrowed blocks before callbacks can change their source

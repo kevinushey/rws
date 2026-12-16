@@ -152,24 +152,34 @@ static bool stored_length(unsigned filter)
          filter == RWS_FILTER_SCALES8;
 }
 
+/* Copy a candidate at most once, even across several callbacks. An
+   empty slot can still have storage left over from an earlier literal. */
+static void snapshot_payload(rws_payload* entry)
+{
+  if (entry->size == 0 || entry->data == entry->snapshot)
+    return;
+
+  uint8_t* bytes = realloc(entry->snapshot, entry->size);
+  if (bytes == NULL)
+    Rf_error("rws: cannot allocate payload cache");
+
+  entry->snapshot = bytes;
+  memcpy(bytes, entry->data, entry->size);
+  entry->data = bytes;
+}
+
 /* A sampled writer can borrow the same bytes as rws_put_payload().
-   The reader and the full search keep snapshots across callbacks.
+   The reader and the full search copy them immediately.
    A skipped literal still takes a slot, but has no bytes to compare. */
 void rws_remember(rws_payloads* cache, uint8_t kind, const void* data, size_t size, uint64_t hash)
 {
   rws_payload* entry = &cache->slots[cache->next];
-  if (!cache->sampled && size != 0) {
-    uint8_t* bytes = realloc(entry->snapshot, size);
-    if (bytes == NULL)
-      Rf_error("rws: cannot allocate payload cache");
-    entry->snapshot = bytes;
-    memcpy(bytes, data, size);
-    data = bytes;
-  }
   entry->data = data;
   entry->size = size;
   entry->hash = hash;
   entry->kind = kind;
+  if (!cache->sampled)
+    snapshot_payload(entry);
   cache->next = (cache->next + 1) % RWS_PAYLOAD_SLOTS;
 }
 
@@ -461,8 +471,8 @@ static void borrow(rws_writer* w, size_t offset, const void* data, size_t n)
 }
 
 /* A callback can modify an earlier vector by reference, even one
-   reached outside its data.table. Forget borrowed candidates without
-   changing the slot that the reader will assign to the next literal.
+   reached outside its data.table. Save the original bytes for later
+   comparisons without changing the reader's slot order.
    Finish borrowed blocks before giving control to R so they still
    agree with payload references and prediction histories. */
 void rws_writer_before_callback(rws_writer* w)
@@ -470,8 +480,10 @@ void rws_writer_before_callback(rws_writer* w)
   if (!rws_writer_guards_payloads(w))
     return;
 
-  if (w->payloads.sampled)
-    memset(w->payloads.slots, 0, sizeof(w->payloads.slots));
+  if (w->payloads.sampled) {
+    for (unsigned i = 0; i < RWS_PAYLOAD_SLOTS; i++)
+      snapshot_payload(&w->payloads.slots[i]);
+  }
 
   if (w->n_borrowed == 0)
     return;
