@@ -307,7 +307,8 @@ jobs:
   # of R's headers as C nor R.dll to link against: see inst/include/rws.h
   # and cmake/FindR.cmake. Build the program against the oldest version
   # of R and against the newest, whose headers differ the most, and run
-  # it under both each time.
+  # it under both each time. Link the newer build against the DLL to
+  # check that it exports the public API.
   msvc:
     runs-on: windows-latest
 
@@ -343,6 +344,14 @@ jobs:
           cmake -S . -B "%RUNNER_TEMP%\rws-oldest" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=cl "-DR_HOME=%R_OLDEST%" "-DRWS_TEST_R_HOMES=%R_NEWEST%" || exit /b 1
           cmake --build "%RUNNER_TEMP%\rws-oldest" || exit /b 1
           ctest --test-dir "%RUNNER_TEMP%\rws-oldest" --output-on-failure || exit /b 1
-          cmake -S . -B "%RUNNER_TEMP%\rws-newest" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=cl -DCMAKE_C_FLAGS=/fp:fast "-DR_HOME=%R_NEWEST%" "-DRWS_TEST_R_HOMES=%R_OLDEST%" || exit /b 1
+          cmake -S . -B "%RUNNER_TEMP%\rws-newest" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=cl -DBUILD_SHARED_LIBS=ON -DCMAKE_C_FLAGS=/fp:fast "-DR_HOME=%R_NEWEST%" "-DRWS_TEST_R_HOMES=%R_OLDEST%" || exit /b 1
           cmake --build "%RUNNER_TEMP%\rws-newest" || exit /b 1
+          rem The embedding program does not call every public function.
+          link /dump /nologo /exports "%RUNNER_TEMP%\rws-newest\rws.dll" > "%RUNNER_TEMP%\exports.txt" || exit /b 1
+          for %%f in (
+            rws_init_with rws_init_from rws_save rws_load rws_write rws_read
+            rws_serialize rws_unserialize rws_save_compact rws_write_compact rws_serialize_compact
+          ) do (
+            findstr /R /C:"\<%%f\>" "%RUNNER_TEMP%\exports.txt" || (echo Missing export %%f & exit /b 1)
+          )
           ctest --test-dir "%RUNNER_TEMP%\rws-newest" --output-on-failure || exit /b 1
