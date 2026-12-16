@@ -19,3 +19,4 @@ strings.rws	395b94a	balanced	62810d2bd75ef81b581802bd8861d82e	String planes and 
 wide.rws	395b94a	compact	43ac02656be37e8a01650e96a24d3fa7	Wide matrix rows
 doubles.rws	395b94a	compact	e6a70f5debeede779a379d20aaf50b7d	Large double dictionary
 masks.rws	b08ae80	compact	657205e016e2a7f3adb882a2eae2e232	Shared integer and double missing positions, aliases and payload reuse
+transpose.rws	8f93343	balanced	25134677e41ef40581c8c1055c90ab75	Transposed integer matrix, distinct attributes and shared references

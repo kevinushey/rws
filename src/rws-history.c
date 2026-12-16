@@ -20,7 +20,14 @@ void rws_snapshot_payload(rws_payload* entry)
 /* A sampled writer can borrow the same bytes as rws_put_payload().
    The reader and the full search copy them immediately.
    A skipped literal still takes a slot, but has no bytes to compare. */
-static void remember_payload(rws_payloads* cache, uint8_t kind, const void* data, size_t size, uint64_t hash)
+static void remember_payload(
+  rws_payloads* cache,
+  uint8_t kind,
+  const void* data,
+  size_t size,
+  uint64_t hash,
+  uint32_t rows
+)
 {
   unsigned capacity = cache->budget ? RWS_PAYLOAD_SLOTS : RWS_LEGACY_PAYLOAD_SLOTS;
   if (cache->slots == NULL) {
@@ -44,7 +51,7 @@ static void remember_payload(rws_payloads* cache, uint8_t kind, const void* data
   }
 
   rws_payload* entry = &cache->slots[cache->next];
-  *entry = (rws_payload) { data, NULL, size, hash, kind };
+  *entry = (rws_payload) { data, NULL, size, hash, kind, rows };
   cache->used += size;
   cache->count++;
   cache->next = (cache->next + 1) % capacity;
@@ -81,19 +88,24 @@ static void remember_chunk_source(
    updates and never enter the payload ring or the derived cache. */
 void rws_remember_literal(
   rws_histories* histories,
-  uint8_t kind,
+  uint8_t tag,
   const void* data,
   size_t size,
   uint64_t hash,
+  uint32_t matrix_rows,
   bool in_data_table
 ) {
+  uint8_t kind = tag & RWS_KIND_MASK;
   rws_payloads* cache = &histories->payloads;
   if (rws_tracks_payload(cache, size)) {
-    /* A mutable column reserves the reader's slot without lending bytes. */
-    if (in_data_table)
-      remember_payload(cache, 0, NULL, size, 0);
+    /* A mutable column still reserves a slot on write. If the only
+       references are transposes, the reader can also reserve a slot
+       without copying bytes for literals that cannot be matrices. */
+    bool possible_matrix = (tag & RWS_FLAG_ATTR) && (kind == RWS_INT || kind == RWS_REAL);
+    if (in_data_table || (cache->transposes_only && !possible_matrix))
+      remember_payload(cache, 0, NULL, size, 0, 0);
     else
-      remember_payload(cache, kind, data, size, hash);
+      remember_payload(cache, kind, data, size, hash, matrix_rows);
   }
 
   if (histories->vector_chunks && size >= RWS_VECTOR_CHUNKS_MIN && size <= RWS_VECTOR_CHUNKS_MAX)

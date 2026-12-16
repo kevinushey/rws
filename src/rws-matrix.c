@@ -217,16 +217,12 @@ void rws_read_wide(rws_reader* r, uint8_t* data, size_t n, unsigned width, size_
   UNPROTECT(1);
 }
 
-bool rws_write_matrix(rws_writer* w, const uint8_t* data, size_t n, unsigned width, SEXP dim, size_t* cost)
+bool rws_write_matrix(rws_writer* w, const uint8_t* data, size_t n, unsigned width, size_t rows, size_t* cost)
 {
-  if (TYPEOF(dim) != INTSXP || ALTREP(dim) || XLENGTH(dim) != 2)
-    return false;
-  const int* shape = DATAPTR_RO(dim);
-  size_t rows = (size_t) shape[0], columns = (size_t) shape[1];
-  if (wide_shape(rows, columns, width) && rows * columns == n)
+  size_t columns = n / rows;
+  if (wide_shape(rows, columns, width))
     return write_wide(w, data, n, width, rows, columns, cost);
-  if (!valid_shape(rows, columns, width) || rows * columns != n ||
-      !promising(data, rows, columns, width))
+  if (!valid_shape(rows, columns, width) || !promising(data, rows, columns, width))
     return false;
 
   /* A binary matrix can have many repeated values but very few repeated
@@ -309,4 +305,74 @@ void rws_read_matrix(rws_reader* r, uint8_t* data, size_t n, unsigned width, siz
     rws_reader_poll(r);
   }
   UNPROTECT(2);
+}
+
+/* Compare the proposed transpose or reconstruct it in the final vector.
+   Keep both sides of a tile hot without a temporary matrix. Always work
+   with the original bytes, including signed zeros and NaN payloads. */
+static inline bool transpose(
+  const uint8_t* source,
+  const uint8_t* expected,
+  uint8_t* out,
+  size_t rows,
+  size_t columns,
+  unsigned width
+) {
+  const size_t tile = 32;
+  for (size_t j = 0; j < columns; j += tile) {
+    size_t right = j + tile < columns ? j + tile : columns;
+    for (size_t i = 0; i < rows; i += tile) {
+      size_t bottom = i + tile < rows ? i + tile : rows;
+      for (size_t col = j; col < right; col++) {
+        for (size_t row = i; row < bottom; row++) {
+          const uint8_t* value = source + (row * columns + col) * width;
+          size_t offset = (col * rows + row) * width;
+          if (out)
+            memcpy(out + offset, value, width);
+          else if (memcmp(expected + offset, value, width) != 0)
+            return false;
+        }
+      }
+    }
+  }
+  return true;
+}
+
+int rws_find_transpose(const rws_payloads* cache, uint8_t kind, const uint8_t* data, size_t size, size_t rows)
+{
+  unsigned width = kind == RWS_INT ? 4 : 8;
+  size_t n = size / width;
+  size_t columns = n / rows;
+  for (unsigned i = 0; i < cache->count; i++) {
+    unsigned slot = (cache->next + RWS_PAYLOAD_SLOTS - 1 - i) % RWS_PAYLOAD_SLOTS;
+    const rws_payload* entry = &cache->slots[slot];
+    if (entry->rows != columns || entry->kind != kind || entry->size != size)
+      continue;
+
+    const uint8_t* source = entry->data;
+    size_t k = 0;
+    for (; k <= 8; k++) {
+      size_t index = k * (n - 1) / 8;
+      size_t other = (index % rows) * columns + index / rows;
+      if (memcmp(data + index * width, source + other * width, width))
+        break;
+    }
+    if (k <= 8)
+      continue;
+
+    /* Many sparse matrices can pass every sample. Bound the cost of
+       a miss to one full comparison even in compact mode. */
+    bool equal = width == 4 ? transpose(source, data, NULL, rows, columns, 4) :
+                              transpose(source, data, NULL, rows, columns, 8);
+    return equal ? (int) slot : -1;
+  }
+  return -1;
+}
+
+void rws_read_transpose(const uint8_t* source, uint8_t* out, size_t n, size_t rows, unsigned width)
+{
+  if (width == 4)
+    transpose(source, NULL, out, rows, n / rows, 4);
+  else
+    transpose(source, NULL, out, rows, n / rows, 8);
 }

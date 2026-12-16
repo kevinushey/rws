@@ -1,0 +1,180 @@
+test_that("a transposed matrix reuses data but retains its own aliases and attributes", {
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    set.seed(277)
+    for (a in list(matrix(rnorm(200000L), 1000L), matrix(sample.int(4489L), 67L))) {
+      b <- t(a)
+      dimnames(b) <- list(paste0("r", seq_len(nrow(b))), NULL)
+      attr(a, "units") <- "ms"
+      for (mode in c("balanced", "compact")) {
+        for (v in list(list(a, b, b, a), list(b, a, a, b))) {
+          bytes <- rws_serialize(v, mode)
+          expect_true(has_feature(bytes, 31))
+          expect_false(has_feature(bytes, 5))
+          expect_identical(has_feature(bytes, 28), is.double(a))
+          expect_identical(written_bytes(v, mode), bytes)
+          out <- rws_unserialize(bytes)
+          expect_identical(v, out)
+          expect_true(same_object(out[[1]], out[[4]]))
+          expect_true(same_object(out[[2]], out[[3]]))
+          expect_false(same_object(out[[1]], out[[2]]))
+          Sys.setenv(RWS_TRANSPOSE = 0)
+          expect_lt(length(bytes), 0.65 * length(rws_serialize(v, mode)))
+          Sys.unsetenv("RWS_TRANSPOSE")
+        }
+      }
+    }
+  })
+})
+
+test_that("the writer checks every transposed bit and prefers ordinary reuse", {
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    set.seed(378)
+    # Construct signed zero and NaNs with two different low bytes.
+    special <- readBin(as.raw(c(
+      0, 0, 0, 0, 0, 0, 0, 128,
+      1, 0, 0, 0, 0, 0, 248, 127,
+      2, 0, 0, 0, 0, 0, 248, 127
+    )), "double", 3, endian = "little")
+    a <- matrix(runif(8192), 128)
+    a[2:6] <- c(special, NA_real_, Inf)
+    b <- t(a)
+    for (mode in c("balanced", "compact")) {
+      bytes <- rws_serialize(list(a, b), mode)
+      expect_true(has_feature(bytes, 31))
+      out <- rws_unserialize(bytes)
+      expect_identical(writeBin(as.vector(out[[2]]), raw()), writeBin(as.vector(b), raw()))
+
+      # Neither of these changes is at a sampled position.
+      for (changed in list(replace(b, 65L, 0), replace(b, 129L, special[3L]),
+                           replace(b, length(b) - 1L, 42), matrix(runif(length(b)), 64))) {
+        v <- list(a, changed)
+        bytes <- rws_serialize(v, mode)
+        expect_false(has_feature(bytes, 31))
+        expect_identical(writeBin(as.vector(rws_unserialize(bytes)[[2]]), raw()),
+                         writeBin(as.vector(changed), raw()))
+      }
+
+      symmetric <- a[, 1:64][1:64, ]
+      symmetric <- symmetric + t(symmetric)
+      bytes <- rws_serialize(list(symmetric, t(symmetric)), mode)
+      expect_false(has_feature(bytes, 31))
+      expect_true(has_feature(bytes, 5))
+      expect_false(has_feature(rws_serialize(list(a, as.vector(b)), mode), 31))
+      expect_false(has_feature(rws_serialize(list(a, matrix(b, 128)), mode), 31))
+      expect_false(has_feature(rws_serialize(list(as.vector(a), b), mode), 31))
+    }
+    Sys.setenv(RWS_TRANSPOSE = 1)
+    for (mode in c("none", "fast"))
+      expect_false(has_feature(rws_serialize(list(a, b), mode), 31))
+    Sys.setenv(RWS_DEDUP_PAYLOADS = 0)
+    expect_false(has_feature(rws_serialize(list(a, b), "compact"), 31))
+  })
+})
+
+test_that("slot numbering survives skipped snapshots, callbacks and ring wraparound", {
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    set.seed(477)
+    prefix <- lapply(seq_len(256L), function(i) rep(as.raw(i - 1L), 16384L))
+    a <- matrix(sample.int(4096L), 128L)
+    b <- t(a)
+    small <- a[-1, ]
+    earlier <- runif(2048)
+    for (mode in c("balanced", "compact")) {
+      expect_false(has_feature(rws_serialize(list(small, t(small)), mode), 31))
+      v <- list(earlier, prefix, a, base::sum, runif(2048), b, b[])
+      bytes <- rws_serialize(v, mode)
+      expect_true(has_feature(bytes, 31))
+      expect_true(has_feature(bytes, 28))
+      expect_false(has_feature(bytes, 5))
+      out <- rws_unserialize(bytes)
+      expect_identical(out, v)
+      expect_false(same_object(out[[6]], out[[7]]))
+
+      # An ordinary reference after a transpose must still find its
+      # original source, including vectors without attributes.
+      both <- c(v, list(v[[5]][], a[]))
+      bytes <- rws_serialize(both, mode)
+      expect_true(has_feature(bytes, 31))
+      expect_true(has_feature(bytes, 5))
+      expect_identical(rws_unserialize(bytes), both)
+      expect_identical(written_bytes(both, mode), bytes)
+      expect_false(has_feature(rws_serialize(list(a, prefix, b), mode), 31))
+    }
+  })
+})
+
+test_that("a transpose checks its feature bit, slot, kind and stride", {
+  # The wire layout uses a slot and the target row count. The latter
+  # has to divide the number of elements in that slot.
+  header <- file_header(rws_serialize(1L, TRUE))
+  header[extension_bytes[3]] <- as.raw(128)
+  a <- rep_len(1:17, 4096L)
+  stream <- function(rows = 32, slot = 0, kind = 12, first = 247, attributes = TRUE) {
+    payload <- c(
+      as.raw(c(17, 2, if (attributes) 44 else 12)), varints(length(a)), writeBin(a, raw()),
+      if (attributes) as.raw(0), as.raw(c(kind, first, rep(255, 8), 1, slot)), varints(rows), as.raw(31)
+    )
+    c(header, varints(length(payload)), as.raw(0), payload)
+  }
+  expect_identical(rws_unserialize(stream()), list(a, as.vector(t(matrix(a, 128)))))
+  expect_error(rws_unserialize(stream(slot = 16)), "invalid payload reference")
+  expect_error(rws_unserialize(stream(slot = 1)), "invalid payload reference")
+  expect_error(rws_unserialize(stream(kind = 13)), "invalid payload reference")
+  expect_error(rws_unserialize(stream(kind = 15)), "invalid transpose reference")
+  expect_error(rws_unserialize(stream(first = 255)), "invalid payload reference")
+  expect_error(rws_unserialize(stream(attributes = FALSE)), "invalid payload reference")
+  for (rows in c(0, 1, 3, length(a), length(a) + 1))
+    expect_error(rws_unserialize(stream(rows)), "invalid transpose dimensions")
+  header[extension_bytes[3]] <- as.raw(0)
+  header[flags_byte] <- header[flags_byte] | as.raw(32L)
+  expect_error(rws_unserialize(stream()), "invalid transpose reference")
+})
+
+test_that("a transpose leaves slot one for the next literal", {
+  # Build the stream without the writer. Even if both sides advanced
+  # the ring for a transpose, the final slot byte here would catch it.
+  header <- file_header(rws_serialize(1L, TRUE))
+  header[flags_byte] <- header[flags_byte] | as.raw(32)
+  header[extension_bytes[3]] <- as.raw(128)
+  a <- matrix(rep_len(1:17, 4096L), 128L)
+  b <- rep_len(31:39, 4096L)
+  # The dim symbol is the first object with an ID. Its second use
+  # names object zero, independently of the two payload slots.
+  shape <- function(d) c(as.raw(c(12, 2)), writeBin(d, raw()), as.raw(0))
+  payload <- c(
+    as.raw(c(17, 4, 44)), varints(length(a)), writeBin(as.vector(a), raw()),
+    as.raw(c(137, 26)), charToRaw("dim"), shape(dim(a)),
+    as.raw(c(44, 247, rep(255, 8), 1, 0, 32, 1, 0)), shape(rev(dim(a))),
+    as.raw(12), varints(length(b)), writeBin(b, raw()),
+    as.raw(c(12, rep(255, 9), 1, 1, 31))
+  )
+  out <- rws_unserialize(c(header, varints(length(payload)), as.raw(0), payload))
+  expect_identical(out, list(a, t(a), b, b))
+  expect_false(same_object(out[[3]], out[[4]]))
+})
+
+test_that("only the first candidate passing the transpose sample gets a full comparison", {
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    set.seed(377)
+    a <- matrix(runif(8192L), 128L)
+    for (mode in c("balanced", "compact")) {
+      # A change at the first probe rejects the newer matrix cheaply.
+      # The matching older matrix can still supply the transpose.
+      v <- list(a, replace(a, 1L, -1), t(a))
+      bytes <- rws_serialize(v, mode)
+      expect_true(has_feature(bytes, 31))
+      expect_identical(rws_unserialize(bytes), v)
+
+      # Element two of the source is element 65 of its transpose.
+      # The sample misses it, so this comparison spends the budget.
+      v <- list(a, replace(a, 2L, -1), t(a))
+      bytes <- rws_serialize(v, mode)
+      expect_false(has_feature(bytes, 31))
+      expect_identical(rws_unserialize(bytes), v)
+    }
+  })
+})

@@ -377,6 +377,7 @@ test_that("compact enables each size optimization by default", {
       RWS_LARGE_DICTIONARIES = sample(rep(sprintf("id-%05d", 1:5500), 11)),
       RWS_SCALES = signif(rlnorm(32768L, 0, 4), 3),
       RWS_DEDUP_PAYLOADS = list(noise, noise[]),
+      RWS_TRANSPOSE = list(matrix(noise, 128), t(matrix(noise, 128))),
       RWS_VECTOR_CHUNKS = list(noise, c(0, noise)),
       RWS_MISSING_MASKS = list(replace(key, noise < 0.25, NA_integer_), replace(i, noise < 0.25, NA_integer_)),
       RWS_MATRIX_ROWS = matrix(noise[1:1024], ncol = 8)[key[1:4096] %% 128L + 1L, ],

@@ -65,7 +65,7 @@ rws_header rws_decode_header(rws_reader* r)
 
   uint8_t allowed = RWS_BASE_FLAGS;
   if (extensions & RWS_VERSION_PAYLOAD_WINDOW) {
-    if (!(flags & RWS_HEADER_PAYLOADS))
+    if (!(flags & RWS_HEADER_PAYLOADS) && !(extensions & RWS_VERSION_TRANSPOSE))
       rws_corrupt("payload window requires payload references");
     allowed |= RWS_HEADER_LARGE_WINDOW;
   }

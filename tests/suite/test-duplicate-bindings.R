@@ -232,7 +232,9 @@ test_that("the header announces nested frames before a workspace load", {
 
     # Simulate a reader that doesn't know the new bit.
     saved[extension_bytes[1]] <- saved[extension_bytes[1]] & as.raw(0x7f)
-    saved[extension_bytes[3]] <- as.raw(0x80)
+    end <- bitmap_end(saved)
+    saved <- append(saved, as.raw(0x80), after = end)
+    saved[11] <- as.raw(as.integer(saved[11]) + 1L)
     writeBin(saved, file)
     into <- list2env(list(a = 0))
     expect_error(rws_load(file, into), "format version")

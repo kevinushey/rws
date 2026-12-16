@@ -538,14 +538,24 @@ static SEXP read_atomic(rws_reader* r, uint8_t tag, SEXPTYPE type, size_t elemen
     if (!(r->block_versions & RWS_VERSION_MATRIX_ROWS) || (type != REALSXP && type != INTSXP))
       rws_corrupt("invalid matrix row dictionary");
     length = rws_matrix_shape(r, &rows, &distinct, (unsigned) element_size);
-  } else if (length == UINT64_MAX && r->histories.payloads.enabled) {
+  } else if ((length == UINT64_MAX || length == RWS_TRANSPOSE_MARKER) && r->histories.payloads.enabled) {
+    bool transposed = length == RWS_TRANSPOSE_MARKER;
+    if (transposed && (!(r->block_versions & RWS_VERSION_TRANSPOSE) || (type != REALSXP && type != INTSXP)))
+      rws_corrupt("invalid transpose reference");
     unsigned slot = rws_get_u8(r);
     const rws_payloads* cache = &r->histories.payloads;
-    if (!cache->slots || (!cache->budget && slot >= RWS_LEGACY_PAYLOAD_SLOTS) ||
+    if ((!transposed && cache->transposes_only) || !cache->slots ||
+        (!cache->budget && slot >= RWS_LEGACY_PAYLOAD_SLOTS) ||
         cache->slots[slot].kind != kind)
       rws_corrupt("invalid payload reference");
     source = &cache->slots[slot];
     length = source->size / element_size;
+    if (transposed) {
+      uint64_t count = rws_get_varint(r);
+      if (count < 2 || count > length / 2 || length % count)
+        rws_corrupt("invalid transpose dimensions");
+      rows = (size_t) count;
+    }
   }
   if (length > r->input_size / element_size || length > (uint64_t) R_XLEN_T_MAX)
     rws_corrupt("length exceeds input size");
@@ -576,7 +586,10 @@ static SEXP read_atomic(rws_reader* r, uint8_t tag, SEXPTYPE type, size_t elemen
   if (mapped != NULL) {
     rws_read_rows(r, data, mapped, (unsigned) element_size);
   } else if (source != NULL) {
-    memcpy(data, source->data, size);
+    if (rows)
+      rws_read_transpose(source->data, data, (size_t) n, rows, (unsigned) element_size);
+    else
+      memcpy(data, source->data, size);
     r->unpolled += size;
     rws_reader_poll(r);
   } else if (size != 0) {
@@ -593,7 +606,7 @@ static SEXP read_atomic(rws_reader* r, uint8_t tag, SEXPTYPE type, size_t elemen
       if (r->block_versions & RWS_VERSION_MISSING_MASKS)
         rws_remember_mask(r, data, (size_t) n, kind);
     }
-    rws_remember_literal(&r->histories, kind, data, size, 0, false);
+    rws_remember_literal(&r->histories, tag, data, size, 0, 0, false);
   }
 
   UNPROTECT(1);
@@ -1949,7 +1962,9 @@ uint8_t rws_read_header(rws_reader* r)
   if (r->block_versions & RWS_VERSION_VECTOR_CHUNKS)
     r->histories.vector_chunks = RWS_CHUNKS_READ;
   r->histories.row_maps = (r->block_versions & RWS_VERSION_ROW_MAPS) != 0;
-  r->histories.payloads.enabled = (flags & RWS_HEADER_PAYLOADS) != 0;
+  bool plain = (flags & RWS_HEADER_PAYLOADS) != 0;
+  r->histories.payloads.enabled = plain || (r->block_versions & RWS_VERSION_TRANSPOSE);
+  r->histories.payloads.transposes_only = !plain;
   if (r->block_versions & RWS_VERSION_PAYLOAD_WINDOW) {
     bool large = (flags & RWS_HEADER_LARGE_WINDOW) != 0;
     r->histories.payloads.budget = large ? RWS_PAYLOAD_LARGE_BUDGET : RWS_PAYLOAD_BUDGET;
