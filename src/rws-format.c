@@ -1,5 +1,61 @@
 #include "rws-internal.h"
 
+void rws_encode_header(uint8_t* bytes, const rws_header* header)
+{
+  uint32_t version = RWS_FORMAT_VERSION | header->extensions;
+  memcpy(bytes, RWS_MAGIC, RWS_MAGIC_SIZE);
+  bytes[RWS_CONTENT_OFFSET] = header->content;
+  memcpy(bytes + RWS_VERSION_OFFSET, &version, sizeof(version));
+  bytes[RWS_FLAGS_OFFSET] = header->flags;
+}
+
+/* Validate all requirements before initializing a decoder or restoring
+   any bindings. A version 1 extension is distinct from a new version. */
+rws_header rws_decode_header(const uint8_t* bytes)
+{
+  if (memcmp(bytes, RWS_MAGIC, RWS_MAGIC_SIZE) != 0)
+    Rf_error("rws: input was not written by rws");
+
+  uint32_t word;
+  memcpy(&word, bytes + RWS_VERSION_OFFSET, sizeof(word));
+  unsigned version = word & RWS_VERSION_MASK;
+  if (version != RWS_FORMAT_VERSION) {
+    Rf_error(
+      "rws: input has format version %u, but this version of rws reads version %u",
+      version,
+      (unsigned) RWS_FORMAT_VERSION
+    );
+  }
+
+  uint32_t extensions = word & ~RWS_VERSION_MASK;
+  uint32_t unknown = extensions & ~RWS_KNOWN_EXTENSIONS;
+  if (unknown) {
+    Rf_error(
+      "rws: input has format version %u with unsupported extensions 0x%08x",
+      version,
+      (unsigned) unknown
+    );
+  }
+
+  uint8_t flags = bytes[RWS_FLAGS_OFFSET];
+  if (flags & ~RWS_KNOWN_FLAGS)
+    Rf_error("rws: input uses features that this version of rws does not know");
+  if ((extensions & RWS_BLOCK_VERSIONS) && !(flags & RWS_HEADER_BLOCKS))
+    rws_corrupt("block filters require compression");
+  if ((flags & RWS_HEADER_PAYLOADS) && !(flags & RWS_HEADER_BLOCKS))
+    rws_corrupt("payload references require compression");
+  if ((flags & RWS_HEADER_CHUNKS) && !(flags & RWS_HEADER_DICTIONARIES))
+    rws_corrupt("chunked dictionaries require dictionaries");
+  if ((flags & RWS_HEADER_DICTIONARIES) && !(flags & RWS_HEADER_BLOCKS))
+    rws_corrupt("string dictionaries require compression");
+
+  uint8_t content = bytes[RWS_CONTENT_OFFSET];
+  if (content != RWS_CONTENT_WORKSPACE && content != RWS_CONTENT_OBJECT)
+    rws_corrupt("unknown content type");
+
+  return (rws_header) { extensions, flags, content };
+}
+
 /* A shuffled or XOR block always uses Zstandard. A sized filter stores
    its own variable-length payload verbatim. Only unfiltered blocks can
    use the record, prefix and string-plane codecs. */
@@ -171,7 +227,7 @@ static void read_packing(rws_reader* r, rws_block* b)
   if (b->filter == RWS_FILTER_PACK8) {
     packing->exponent = rws_raw_u8(r);
     if (packing->exponent > RWS_MAX_GRID ||
-        (packing->exponent > RWS_MAX_EXPONENT && !(r->block_versions & RWS_VERSION_GRID)))
+        (packing->exponent > RWS_MAX_EXPONENT && !(r->header.extensions & RWS_VERSION_GRID)))
       rws_corrupt("invalid packing");
     if (packing->exponent != 0 && !rws_exact_division())
       Rf_error("rws: input holds numbers in a form that cannot be read exactly on this platform");
@@ -223,11 +279,12 @@ void rws_read_block_header(rws_reader* r, rws_block* b)
   const filter_info* info = &filters[b->filter];
 
   if (b->codec == RWS_CODEC_STRING_PLANES &&
-      (!(r->block_versions & RWS_VERSION_STRING_PLANES) || b->filter != RWS_FILTER_NONE))
+      (!(r->header.extensions & RWS_VERSION_STRING_PLANES) || b->filter != RWS_FILTER_NONE))
     rws_corrupt("invalid string planes");
 
   if (b->codec == RWS_CODEC_PREFIX &&
-      (!(r->block_versions & RWS_VERSION_PREFIX) || b->filter != RWS_FILTER_NONE || !r->prefix.size))
+      (!(r->header.extensions & RWS_VERSION_PREFIX) ||
+       b->filter != RWS_FILTER_NONE || !r->prefix.size))
     rws_corrupt("invalid text prefix");
 
   uint32_t version = info->version;
@@ -235,7 +292,7 @@ void rws_read_block_header(rws_reader* r, rws_block* b)
     version |= RWS_VERSION_DERIVED;
   if (b->filter == RWS_FILTER_PREDICT8)
     version |= RWS_VERSION_ORDERED;
-  if (version != 0 && !(version & r->block_versions))
+  if (version != 0 && !(version & r->header.extensions))
     rws_corrupt("unknown block filter");
   if (b->size % info->width != 0)
     rws_corrupt("invalid block");
@@ -262,7 +319,7 @@ void rws_read_block_header(rws_reader* r, rws_block* b)
       rws_corrupt("invalid block");
     break;
   case RWS_CODEC_RECORDS:
-    if (b->filter != RWS_FILTER_NONE || !(r->block_versions & RWS_VERSION_RECORDS))
+    if (b->filter != RWS_FILTER_NONE || !(r->header.extensions & RWS_VERSION_RECORDS))
       rws_corrupt("invalid record block");
     /* fall through */
   case RWS_CODEC_STRING_PLANES:

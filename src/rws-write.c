@@ -263,7 +263,7 @@ static bool payload_reference(rws_writer* w, uint8_t kind, const uint8_t* data, 
       continue;
     }
 
-    w->flags |= RWS_HEADER_PAYLOADS;
+    w->header.flags |= RWS_HEADER_PAYLOADS;
     rws_put_varint(w, UINT64_MAX);
     rws_put_u8(w, (uint8_t) slot);
     rws_writer_progress(w, size);
@@ -418,7 +418,7 @@ static bool write_chunks(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_t
         UNPROTECT(1);
         return false;
       }
-      w->flags |= RWS_HEADER_DICTIONARIES | RWS_HEADER_CHUNKS;
+      w->header.flags |= RWS_HEADER_DICTIONARIES | RWS_HEADER_CHUNKS;
       if (w->stats != NULL)
         w->stats->values[RWS_STAT_dict_chunked]++;
       rws_put_u8(w, (tag & ~RWS_KIND_MASK) | RWS_STR_DICT);
@@ -581,7 +581,7 @@ static bool write_dictionary(rws_writer* w, const SEXP* strings, R_xlen_t n, uin
   }
 
   if (use) {
-    w->flags |= RWS_HEADER_DICTIONARIES;
+    w->header.flags |= RWS_HEADER_DICTIONARIES;
     rws_put_u8(w, (tag & ~RWS_KIND_MASK) | RWS_STR_DICT);
     rws_put_varint(w, (uint64_t) n);
     rws_put_varint(w, table->count);
@@ -705,7 +705,7 @@ static void write_strings(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_
   uint32_t previous = 0;
   rws_put_u8(w, tag);
   if (deltas) {
-    w->versions |= RWS_VERSION_STRING_DELTAS;
+    w->header.extensions |= RWS_VERSION_STRING_DELTAS;
     rws_put_varint(w, RWS_STRING_DELTA_MARKER);
   }
   rws_put_varint(w, (uint64_t) n);
@@ -967,7 +967,7 @@ static void write_promise(rws_writer* w, SEXP x, uint8_t tag)
   } else {
     int seen = rws_promise_seen(x);
     if (seen) {
-      w->versions |= RWS_VERSION_PROMISE_STATE;
+      w->header.extensions |= RWS_VERSION_PROMISE_STATE;
       flags |= (uint8_t) (seen << RWS_PROMISE_SEEN_SHIFT);
     }
   }
@@ -1207,7 +1207,7 @@ static void write_bindings(rws_writer* w, SEXP env, SEXP names, bool reverse)
     PROTECT(cells);
     PROTECT(visible);
     probe = PROTECT(binding_probe(w));
-    w->flags |= RWS_HEADER_SHADOWED;
+    w->header.flags |= RWS_HEADER_SHADOWED;
     rws_put_u8(w, RWS_BINDING_DUPLICATES);
     rws_put_varint(w, (uint64_t) count);
   }
@@ -1321,7 +1321,7 @@ static bool needs_frame_cells(SEXP frame)
    supplied pairlist and cannot have been assigned an immediate by name. */
 static void write_frame_cells(rws_writer* w, SEXP frame)
 {
-  w->versions |= RWS_VERSION_FRAME_CELLS;
+  w->header.extensions |= RWS_VERSION_FRAME_CELLS;
   R_xlen_t remaining = Rf_xlength(frame);
   rws_put_varint(w, (uint64_t) remaining);
   SEXP probe = PROTECT(binding_probe(w));
@@ -2286,7 +2286,7 @@ static RWS_NOINLINE bool write_custom(rws_writer* w, SEXP x)
   rws_writer_keep(w, value);
   UNPROTECT(1);
 
-  w->flags |= RWS_HEADER_CUSTOM;
+  w->header.flags |= RWS_HEADER_CUSTOM;
   rws_put_u8(w, RWS_CUSTOM | RWS_FLAG_SHARED);
   write_string(w, name);
   write_string(w, STRING_ELT(package, 0));
@@ -2517,13 +2517,6 @@ void rws_write_header(rws_writer* w, uint8_t content)
   init_wrappers(w);
   bool compress = w->policy.mode != RWS_NONE;
 
-  uint8_t header[RWS_HEADER_SIZE];
-  memcpy(header, RWS_MAGIC, RWS_MAGIC_SIZE);
-  header[RWS_MAGIC_SIZE] = content;
-
-  uint32_t version = RWS_FORMAT_VERSION;
-  memcpy(header + RWS_MAGIC_SIZE + 1, &version, sizeof(version));
-
   char encoding[RWS_ENCODING_MAX + 1];
   rws_native_encoding(encoding, sizeof(encoding));
   size_t encoding_size = strlen(encoding);
@@ -2533,10 +2526,12 @@ void rws_write_header(rws_writer* w, uint8_t content)
     flags |= RWS_HEADER_BLOCKS;
   if (encoding_size > 0)
     flags |= RWS_HEADER_ENCODING;
-  header[RWS_MAGIC_SIZE + 5] = flags;
-  w->flags = flags;
+  w->header = (rws_header) { 0, flags, content };
+  w->initial_flags = flags;
 
-  rws_put_bytes(w, header, sizeof(header));
+  uint8_t bytes[RWS_HEADER_SIZE];
+  rws_encode_header(bytes, &w->header);
+  rws_put_bytes(w, bytes, sizeof(bytes));
   if (encoding_size > 0) {
     rws_put_u8(w, (uint8_t) encoding_size);
     rws_put_bytes(w, encoding, encoding_size);

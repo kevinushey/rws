@@ -91,11 +91,33 @@
 #define RWS_CONTENT_WORKSPACE 'W'
 #define RWS_CONTENT_OBJECT 'O'
 
-#define RWS_HEADER_SIZE (RWS_MAGIC_SIZE + 6)
+/* The low byte of the version word is the format version. Its other
+   bits and the flag byte announce features required by this stream.
+   Encode the fields individually, never the padded C structure. */
+#define RWS_VERSION_MASK 0xffu
+#define RWS_CONTENT_OFFSET RWS_MAGIC_SIZE
+#define RWS_VERSION_OFFSET (RWS_CONTENT_OFFSET + 1)
+#define RWS_FLAGS_OFFSET (RWS_VERSION_OFFSET + 4)
+#define RWS_HEADER_SIZE (RWS_FLAGS_OFFSET + 1)
+
+typedef struct rws_header {
+  uint32_t extensions;
+  uint8_t flags;
+  uint8_t content;
+} rws_header;
+
 #define RWS_HEADER_BLOCKS 0x01
 #define RWS_HEADER_ENCODING 0x02
 #define RWS_HEADER_DICTIONARIES 0x04
 #define RWS_HEADER_CUSTOM 0x08
+#define RWS_HEADER_CHUNKS 0x10
+#define RWS_HEADER_PAYLOADS 0x20
+#define RWS_HEADER_SHADOWED 0x40
+
+#define RWS_KNOWN_FLAGS ( \
+  RWS_HEADER_BLOCKS | RWS_HEADER_ENCODING | RWS_HEADER_DICTIONARIES | \
+  RWS_HEADER_CUSTOM | RWS_HEADER_CHUNKS | RWS_HEADER_PAYLOADS | RWS_HEADER_SHADOWED \
+)
 
 /* A reserved RWS_STR length introduces a vector whose references are
    zigzag differences from the last non-missing string id (initially 0).
@@ -103,16 +125,16 @@
 #define RWS_VERSION_STRING_DELTAS (1u << 25)
 #define RWS_STRING_DELTA_MARKER (UINT64_MAX - 3)
 
-#define RWS_HEADER_CHUNKS 0x10
-#define RWS_HEADER_PAYLOADS 0x20
-#define RWS_HEADER_SHADOWED 0x40
-
 /* A plain environment can carry its frame as cells, even in a stream
    without compressed blocks. Older readers must stop at the header. */
 #define RWS_VERSION_FRAME_CELLS (1u << 15)
 
 /* Announce nonzero promise states before any workspace bindings are read. */
 #define RWS_VERSION_PROMISE_STATE (1u << 16)
+
+#define RWS_KNOWN_EXTENSIONS ( \
+  RWS_BLOCK_VERSIONS | RWS_VERSION_FRAME_CELLS | RWS_VERSION_PROMISE_STATE \
+)
 
 /* A zero dictionary size introduces chunks of at most 65536 rows.
    Each starts with its label count. Zero means ordinary strings.

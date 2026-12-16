@@ -178,7 +178,7 @@ static bool write_wide(rws_writer* w, const uint8_t* data, size_t n, unsigned wi
   size_t size = wide_blocks(w, data, rows, columns, width, RAW(scratch), MEASURE_ROWS, literal);
   bool smaller = size + 3 * RWS_VARINT_MAX < literal && n * width <= size * (uint64_t) RWS_MAX_EXPANSION;
   if (smaller) {
-    w->versions |= RWS_VERSION_WIDE;
+    w->header.extensions |= RWS_VERSION_WIDE;
     rws_put_varint(w, RWS_WIDE_MARKER);
     rws_put_varint(w, rows);
     rws_put_varint(w, columns);
@@ -258,7 +258,7 @@ bool rws_write_matrix(rws_writer* w, const uint8_t* data, size_t n, unsigned wid
      reader's expansion bound even for exceptionally repetitive matrices. */
   bool smaller = size + 4 * RWS_VARINT_MAX < literal && n * width <= size * (uint64_t) RWS_MAX_EXPANSION;
   if (smaller) {
-    w->versions |= RWS_VERSION_MATRIX_ROWS;
+    w->header.extensions |= RWS_VERSION_MATRIX_ROWS;
     rws_put_varint(w, RWS_MATRIX_MARKER);
     rws_put_varint(w, rows);
     rws_put_varint(w, columns);

@@ -527,7 +527,8 @@ typedef struct rws_writer {
   size_t unpolled;  /* bytes in blocks since the last look for an interrupt */
   bool defer_poll; /* finish an atomic vector and its history before events */
   bool poll_pending;
-  uint32_t versions; /* format extensions used by this stream */
+  rws_header header; /* features accumulate until the final block is flushed */
+  uint8_t initial_flags;
   size_t string_stride; /* candidate literal width including the header */
   size_t string_votes;
   rws_histories histories;
@@ -572,7 +573,6 @@ typedef struct rws_writer {
   uint32_t n_strings;
 
   rws_table dictionary; /* string to index, for one character vector */
-  uint8_t flags;        /* header flags, including features used while writing */
 
   SEXP root_env;    /* written as RWS_ROOT_ENV; NULL when writing an object */
   SEXP root_object; /* the object being written; NULL when writing a workspace */
@@ -758,12 +758,7 @@ typedef struct rws_reader {
      bytes in 'decoded', and 'raw_cur' and 'raw_end' the input not yet
      decoded, which is in 'buffer' or in the memory being read. */
   bool blocks;
-  bool frame_cells;  /* RWS_ENV_CELLS is allowed */
-  bool promise_state; /* nonzero PRSEEN is allowed */
-  bool shadowed;     /* RWS_BINDING_DUPLICATES is allowed */
-  bool dictionaries; /* RWS_STR_DICT is allowed */
-  uint32_t block_versions;
-  bool chunks;       /* zero-size marker for a chunked dictionary */
+  rws_header header;
   rws_histories histories;
   SEXP find_unwrap;  /* NULL unless the header allows RWS_CUSTOM */
   const uint8_t* raw_cur;
@@ -800,7 +795,10 @@ typedef struct rws_reader {
   size_t translated_capacity;
 } rws_reader;
 
-/* ---- block format ---- */
+/* ---- stream and block format ---- */
+
+void rws_encode_header(uint8_t* bytes, const rws_header* header);
+rws_header rws_decode_header(const uint8_t* bytes);
 
 bool rws_raw_fill(rws_reader* r, size_t n);
 void rws_raw_read(rws_reader* r, uint8_t* data, size_t n);

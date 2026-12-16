@@ -497,17 +497,13 @@ void rws_writer_commit_file(rws_writer* w)
 {
   rws_writer_flush(w, 1);
 
-  if (w->versions) {
-    uint32_t version = RWS_FORMAT_VERSION | w->versions;
-    if (fseek(w->file, RWS_MAGIC_SIZE + 1, SEEK_SET) != 0 ||
-        fwrite(&version, 1, sizeof(version), w->file) != sizeof(version))
-      Rf_error("rws: cannot write to '%s': %s", w->temp_path, strerror(errno));
-  }
-
-  /* Mark features only when used, so an older reader stops at the header
-     before restoring any bindings if it cannot read the file. */
-  if (w->flags & (RWS_HEADER_DICTIONARIES | RWS_HEADER_CUSTOM | RWS_HEADER_PAYLOADS | RWS_HEADER_SHADOWED)) {
-    if (fseek(w->file, RWS_HEADER_SIZE - 1, SEEK_SET) != 0 || fputc(w->flags, w->file) == EOF)
+  /* The last flush can select another block method. Rewrite just the
+     fixed header if anything was added since rws_write_header(). */
+  if (w->header.extensions || w->header.flags != w->initial_flags) {
+    uint8_t bytes[RWS_HEADER_SIZE];
+    rws_encode_header(bytes, &w->header);
+    if (fseek(w->file, 0, SEEK_SET) != 0 ||
+        fwrite(bytes, 1, sizeof(bytes), w->file) != sizeof(bytes))
       Rf_error("rws: cannot write to '%s': %s", w->temp_path, strerror(errno));
   }
 
@@ -536,11 +532,7 @@ SEXP rws_writer_commit_memory(rws_writer* w)
     size = w->output_size;
   }
 
-  if (w->versions) {
-    uint32_t version = RWS_FORMAT_VERSION | w->versions;
-    memcpy(data + RWS_MAGIC_SIZE + 1, &version, sizeof(version));
-  }
-  data[RWS_HEADER_SIZE - 1] = w->flags;
+  rws_encode_header(data, &w->header);
   check_result_size(w, size);
 
   SEXP bytes = Rf_allocVector(RAWSXP, (R_xlen_t) (size + w->borrowed_size));
