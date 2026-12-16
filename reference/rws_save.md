@@ -113,8 +113,6 @@ its share of a per-stream allowance, is given a table sized for its
 bindings. The allowance is at least a million chains, or the file's size
 if larger, shared across all hashed environments in the stream.
 
-A failed save leaves any existing file at `file` untouched.
-
 `rws_load()` assigns each binding as it reads it. If the load fails,
 earlier assignments can remain in `envir`. To keep your workspace
 intact, load into a fresh environment created with
@@ -126,8 +124,13 @@ environment only after `rws_load()` succeeds.
 `rws_save()` and
 [`rws_write()`](https://kevinushey.github.io/rws/reference/rws_write.md)
 create a temporary file in the destination directory and rename it into
-place. The directory must be writable. If the file has other hard links,
-those names still refer to the old file.
+place. The directory must be writable and, on POSIX, readable for the
+durability sync. If the file has other hard links, those names still
+refer to the old file. A save that fails before replacement leaves the
+existing file untouched. On POSIX, rws syncs the temporary file before
+replacement, then syncs the directory. If that last sync fails, it warns
+that the new file is in place but its survival after a crash is
+uncertain.
 
 On Unix, both functions follow symbolic links, refuse to replace a
 read-only file and keep an existing file's read, write and execute

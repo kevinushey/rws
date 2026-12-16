@@ -38,8 +38,10 @@ instructions.
 By default,
 [`rws_save()`](https://kevinushey.github.io/rws/reference/rws_save.md)
 saves everything in the global environment, including hidden names such
-as `.Random.seed`. If the save fails, any existing file at the
-destination stays intact.
+as `.Random.seed`. If the save fails before replacement, any existing
+file at the destination stays intact. On POSIX systems, a warning that
+the directory could not be synced means the new file is in place, but
+its survival after a crash is uncertain.
 
 ``` r
 

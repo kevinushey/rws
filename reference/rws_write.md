@@ -57,8 +57,13 @@ and raw vectors you trust.
 
 [`rws_save()`](https://kevinushey.github.io/rws/reference/rws_save.md)
 and `rws_write()` create a temporary file in the destination directory
-and rename it into place. The directory must be writable. If the file
-has other hard links, those names still refer to the old file.
+and rename it into place. The directory must be writable and, on POSIX,
+readable for the durability sync. If the file has other hard links,
+those names still refer to the old file. A save that fails before
+replacement leaves the existing file untouched. On POSIX, rws syncs the
+temporary file before replacement, then syncs the directory. If that
+last sync fails, it warns that the new file is in place but its survival
+after a crash is uncertain.
 
 On Unix, both functions follow symbolic links, refuse to replace a
 read-only file and keep an existing file's read, write and execute

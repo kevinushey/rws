@@ -73,7 +73,7 @@
 <div class="section level2">
 <h2 id="save-and-load-a-workspace">Save and load a workspace<a class="anchor" aria-label="anchor" href="#save-and-load-a-workspace"></a>
 </h2>
-<p>By default, <code><a href="reference/rws_save.html">rws_save()</a></code> saves everything in the global environment, including hidden names such as <code>.Random.seed</code>. If the save fails, any existing file at the destination stays intact.</p>
+<p>By default, <code><a href="reference/rws_save.html">rws_save()</a></code> saves everything in the global environment, including hidden names such as <code>.Random.seed</code>. If the save fails before replacement, any existing file at the destination stays intact. On POSIX systems, a warning that the directory could not be synced means the new file is in place, but its survival after a crash is uncertain.</p>
 <div class="sourceCode" id="cb2"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="kw"><a href="https://rdrr.io/r/base/library.html" class="external-link">library</a></span><span class="op">(</span><span class="va"><a href="https://kevinushey.github.io/rws/">rws</a></span><span class="op">)</span></span>
 <span></span>
