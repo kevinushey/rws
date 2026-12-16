@@ -507,6 +507,67 @@ test_that("each byte of the elements of a block is compressed by itself", {
   expect_lt(compression_ratio(runif(1e5)), 0.53)
 })
 
+test_that("compact finds repeated doubles in the middle of a block", {
+  compression_test({
+    set.seed(125)
+    n <- block_length(1)
+    x <- rnorm(n)
+    # Leave distinct values at both ends and around the one-third marks.
+    interior <- c(1025:10000, 12001:21000, 23001:31000)
+    x[sample(interior, 17000)] <- 0
+    x[1:6] <- c(NA_real_, -0, NaN, -NaN, Inf, -Inf)
+
+    bytes <- rws_serialize(x, "compact")
+    blocks <- written_blocks(bytes)
+    expect_identical(blocks$filter[blocks$size == 8 * n], "none")
+    expect_true(blocks$compressed[blocks$size == 8 * n])
+    expect_true(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE))
+  })
+})
+
+test_that("compact matches the fractional parts of distinct doubles", {
+  compression_test({
+    set.seed(124)
+    n <- block_length(1)
+    # Like residuals for integer observations with repeated fitted values.
+    # Each integer and fraction pair occurs only once.
+    k <- sample.int(256L * 512L, n) - 1L
+    x <- 256 + k %/% 512L + runif(512L)[1L + k %% 512L]
+    expect_identical(anyDuplicated(x), 0L)
+
+    bytes <- rws_serialize(x, "compact")
+    blocks <- written_blocks(bytes)
+    expect_identical(blocks$filter[blocks$size == 8 * n], "none")
+    expect_true(blocks$compressed[blocks$size == 8 * n])
+    expect_true(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE))
+  })
+})
+
+test_that("compact can match double planes that differ at the start", {
+  compression_test({
+    set.seed(411)
+    n <- block_length(1)
+    # Six noisy planes, two of which agree in the middle half.
+    bytes <- matrix(random_raw(8 * n), nrow = 8L)
+    bytes[7:8, ] <- as.raw(c(240, 63))
+    middle <- (n / 4 + 1):(3 * n / 4)
+    bytes[2, middle] <- bytes[1, middle]
+    x <- readBin(as.vector(bytes), "double", n, endian = "little")
+    result <- rws_serialize(x, "compact")
+    expect_lt(length(result), 5.75 * n)
+    expect_true(identical(rws_unserialize(result), x, num.eq = FALSE, single.NA = FALSE))
+  })
+})
+
+test_that("compact round-trips double blocks around the frame sampling threshold", {
+  set.seed(196)
+  for (n in 8191:8193) {
+    x <- rnorm(n)
+    bytes <- rws_serialize(x, "compact")
+    expect_true(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE))
+  }
+})
+
 test_that("plain compression of repeated doubles is tried again when the values change", {
   set.seed(129)
   n <- block_length(1)

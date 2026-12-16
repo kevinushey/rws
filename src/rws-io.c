@@ -625,6 +625,24 @@ static unsigned planes_between(const plane_trial* trial, const uint8_t* data)
   return trial->raw & trial->raw << 1 & trial->raw >> 1;
 }
 
+/* On shorter blocks compact mode always tries both extra frames. */
+#define RWS_FRAME_SAMPLE_MIN ((size_t) 65536)
+
+/* A single frame can refer back to another plane. Look for matching
+   runs at the same position in two planes, including partway through
+   the block. Called only for large blocks of doubles. */
+static bool matching_planes(const uint8_t* source, size_t plane)
+{
+  for (size_t i = 0; i < 16; i++) {
+    const uint8_t* at = source + i * (plane - 4) / 15;
+    for (unsigned a = 0; a < 8; a++)
+      for (unsigned b = a + 1; b < 8; b++)
+        if (memcmp(at + a * plane, at + b * plane, 4) == 0)
+          return true;
+  }
+  return false;
+}
+
 /*
  * Compress 'n' bytes that are 'planes' parts of equal size into 'dest', and
  * return the size, or zero if that cannot be done. 'dest' and 'spare' each
@@ -725,8 +743,15 @@ static size_t compress_planes(
     trial->raw = raw;
   }
 
-  if (w->compression != RWS_COMPACT && size >= planes * RWS_PLANE_MIN_SIZE)
-    return size;
+  if (size >= planes * RWS_PLANE_MIN_SIZE) {
+    if (w->compression != RWS_COMPACT)
+      return size;
+
+    /* When the separate frames save at most a plane, even a match
+       at different positions can be worth more than all those savings. */
+    if (planes == 8 && n >= RWS_FRAME_SAMPLE_MIN && size < 7 * plane && !matching_planes(source, plane))
+      return size;
+  }
 
   size_t whole = rws_zstd_compress(w->encoder, source, n, spare, bound);
   if (whole == 0 || whole >= size)
@@ -958,19 +983,18 @@ static bool may_lose_like_before(const pack_loss* lost, const uint8_t* data, siz
  * together. This matters for sparse vectors and for measurements drawn
  * from a small set of values that do not pack.
  *
- * Look for repeats in the first 4 KiB before compressing the block a
- * second time. A few missing values among otherwise distinct numbers
- * are common and seldom worth it. Ask for repeats at several different
- * hashes, or for half the sample to repeat.
+ * In a 4 KiB sample, ask for repeats at several different hashes,
+ * or for a minimum number of repeats even at a single hash. Compact
+ * mode compares only the low four bytes. For example, subtracting the
+ * same fitted value from different integers can leave long matches in
+ * the mantissa even when the residuals are distinct.
  *
  * Only the last value at each hash is kept, so a collision can hide
  * a repeat. A zero can count once too often.
  */
-static bool repeated_doubles(const uint8_t* data, size_t n)
+static bool sample_repeats(const uint8_t* data, bool compact, unsigned distinct)
 {
-  if (n < RWS_PROBE_SIZE)
-    return false;
-
+  unsigned minimum = compact ? 24 : RWS_PROBE_SIZE / 16;
   uint64_t seen[256] = { 0 };
   bool matched[256] = { false };
   unsigned repeats = 0;
@@ -978,18 +1002,51 @@ static bool repeated_doubles(const uint8_t* data, size_t n)
   for (size_t i = 0; i < RWS_PROBE_SIZE; i += 8) {
     uint64_t bits;
     memcpy(&bits, data + i, sizeof(bits));
+    if (compact)
+      bits &= UINT32_MAX;
     unsigned slot = (unsigned) ((bits * UINT64_C(0x9E3779B97F4A7C15)) >> 56);
     if (seen[slot] == bits) {
       repeats++;
       matches += !matched[slot];
       matched[slot] = true;
-      if (matches >= 8 || repeats >= RWS_PROBE_SIZE / 16)
+      if (matches >= distinct || repeats >= minimum)
         return true;
     }
     seen[slot] = bits;
   }
 
   return false;
+}
+
+/* Fast and balanced look only at the start. A few missing values
+   among otherwise distinct numbers seldom justify a second frame. */
+static bool repeated_doubles(const uint8_t* data, size_t n)
+{
+  return n >= RWS_PROBE_SIZE && sample_repeats(data, false, 8);
+}
+
+/* In compact mode a sparser set of repeats can justify a trial. Check
+   both ends and take short runs throughout the interior so that a
+   concentration of repeats between the ends can qualify too. If the
+   best encoding so far saves at most one byte per double, even a few
+   repeated values can make the unshuffled frame smaller. */
+static bool try_plain_frame(const uint8_t* data, size_t n, unsigned width, size_t best)
+{
+  if (width != 8 || n < RWS_FRAME_SAMPLE_MIN)
+    return true;
+
+  unsigned distinct = best >= 7 * (n / 8) ? 2 : 8;
+  if (sample_repeats(data, true, distinct) || sample_repeats(data + n - RWS_PROBE_SIZE, true, distinct))
+    return true;
+
+  uint8_t sample[RWS_PROBE_SIZE];
+  size_t part = RWS_PROBE_SIZE / 32;
+  for (size_t i = 0; i < 32; i++) {
+    size_t offset = RWS_PROBE_SIZE + i * (n - 2 * RWS_PROBE_SIZE - part) / 31;
+    offset -= offset % 8;
+    memcpy(sample + i * part, data + offset, part);
+  }
+  return sample_repeats(sample, true, distinct);
 }
 
 /* The first few repeats can hide a change further into the block.
@@ -1688,7 +1745,7 @@ static void write_block(
 
   /* The unshuffled frame is independent of whether the block packed.
      Use a buffer that the winner no longer needs. */
-  if (w->compression == RWS_COMPACT && is_element_width(width)) {
+  if (w->compression == RWS_COMPACT && is_element_width(width) && try_plain_frame(data, n, width, best.size)) {
     uint8_t* dest = best.data == buffer ? buffer + RWS_BLOCK_SIZE + BLOCK_HEADER_MAX : buffer;
     encoding frame = { dest, rws_zstd_compress(w->encoder, data, n, dest, n), RWS_CODEC_ZSTD, RWS_FILTER_NONE };
     if (frame.size != 0)
