@@ -53,7 +53,7 @@ static unsigned find_rows(
     return (rows + 7) / 8 > n * sizeof(uint32_t) ? INDEX : BITMAP;
   }
 
-  /* A permutation or repeated rows. Keep the first representative of
+  /* A permutation or repeated rows. Keep the last representative of
      a duplicate key and stop searching if a chain grows too long. */
   memset(table, 0, capacity * sizeof(uint32_t));
   for (size_t i = 0; i < rows + n; i++) {
