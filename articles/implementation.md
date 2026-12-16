@@ -579,6 +579,12 @@ linear predictor can reduce the second column to a run of zeros. The
 writer also checks for slopes shared by nearby rows, even when the
 offset changes between groups.
 
+When rows with the same key have matching values, compact mode can
+predict a number or string dictionary index from its last occurrence
+under that key. For example, a plane’s registration may predict its
+model across many flights. The writer keeps the original row order and
+records the exact differences for any exceptions.
+
 Both balanced and compact modes look for doubles produced by multiplying
 integers by a common factor such as `0.01` or dividing by a small
 integer such as `3`. A sample suggests a scale. The writer checks the
