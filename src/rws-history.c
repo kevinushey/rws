@@ -62,8 +62,8 @@ void rws_remember_literal(
     rws_remember_keys(&histories->lookup, data, rows, 0, rows, width);
   if (histories->transform)
     rws_cache_column(&histories->columns, data, rows, 0, rows, width);
-  if (histories->derive)
-    rws_cache_derived(&histories->derived, data, rows, width);
+  if (histories->derive || histories->row_maps)
+    rws_cache_derived(histories, data, rows, width);
 }
 
 void rws_snapshot_payloads(rws_payloads* cache)

@@ -156,6 +156,11 @@
 #define RWS_VERSION_WIDE (1u << 26)
 #define RWS_WIDE_MARKER (UINT64_MAX - 2)
 
+/* An integer or double column selected from a full-precision earlier
+   payload. The same selection can supply several independent vectors. */
+#define RWS_VERSION_ROW_MAPS (1u << 30)
+#define RWS_ROW_MAP_MARKER (UINT64_MAX - 6)
+
 #define RWS_VERSION_ORDERED (1u << 22)
 #define RWS_ORDERED_FIRST 4
 #define RWS_VERSION_PREDICT (1u << 12)
@@ -381,7 +386,7 @@ enum {
   RWS_VERSION_PREDICT | RWS_VERSION_DOUBLE_DICTIONARY | RWS_VERSION_COLUMNS | \
   RWS_VERSION_DERIVED | RWS_VERSION_GRID | RWS_VERSION_WIDE | \
   RWS_VERSION_RECORDS | RWS_VERSION_ORDERED | RWS_VERSION_PREFIX | \
-  RWS_VERSION_MATRIX_ROWS | RWS_VERSION_STRING_DELTAS \
+  RWS_VERSION_MATRIX_ROWS | RWS_VERSION_STRING_DELTAS | RWS_VERSION_ROW_MAPS \
 )
 
 /* Room for everything a block has ahead of its data. */

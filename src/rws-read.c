@@ -516,7 +516,12 @@ static SEXP read_atomic(rws_reader* r, uint8_t tag, SEXPTYPE type, size_t elemen
   uint8_t kind = tag & RWS_KIND_MASK;
   const rws_payload* source = NULL;
   size_t rows = 0, distinct = 0;
-  if (length == RWS_WIDE_MARKER) {
+  const uint8_t* mapped = NULL;
+  if (length == RWS_ROW_MAP_MARKER) {
+    if (!(r->block_versions & RWS_VERSION_ROW_MAPS) || (type != REALSXP && type != INTSXP))
+      rws_corrupt("invalid row map");
+    length = rws_row_shape(r, (unsigned) element_size, &mapped);
+  } else if (length == RWS_WIDE_MARKER) {
     if (!(r->block_versions & RWS_VERSION_WIDE) || (type != REALSXP && type != INTSXP))
       rws_corrupt("invalid wide matrix");
     length = rws_wide_shape(r, &rows, (unsigned) element_size);
@@ -557,7 +562,9 @@ static SEXP read_atomic(rws_reader* r, uint8_t tag, SEXPTYPE type, size_t elemen
   }
 
   size_t size = (size_t) n * element_size;
-  if (source != NULL) {
+  if (mapped != NULL) {
+    rws_read_rows(r, data, mapped, (unsigned) element_size);
+  } else if (source != NULL) {
     memcpy(data, source->data, size);
     r->unpolled += size;
     rws_reader_poll(r);
@@ -1934,6 +1941,7 @@ uint8_t rws_read_header(rws_reader* r)
   r->histories.predict = (r->block_versions & RWS_VERSION_PREDICT) != 0;
   r->histories.transform = (r->block_versions & RWS_VERSION_COLUMNS) != 0;
   r->histories.derive = (r->block_versions & RWS_VERSION_DERIVED) != 0;
+  r->histories.row_maps = (r->block_versions & RWS_VERSION_ROW_MAPS) != 0;
   r->histories.payloads.enabled = (flags & RWS_HEADER_PAYLOADS) != 0;
   if (r->histories.payloads.enabled && !(flags & RWS_HEADER_BLOCKS))
     rws_corrupt("payload references require compression");

@@ -18,6 +18,7 @@ const SOURCES: [&str; 17] = [
     "src/rws-policy.c",
     "src/rws-predict.c",
     "src/rws-read.c",
+    "src/rws-rows.c",
     "src/rws-table.c",
     "src/rws-write.c",
     "src/rws-zstd.c",

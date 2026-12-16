@@ -10,38 +10,28 @@
 
 #include "rws-internal.h"
 
-#define KEYS 16
 #define BUDGET (24u * 1024 * 1024)
 #define SEGMENTS 16
 #define SAMPLE 64
 
-typedef struct source {
-  uint8_t* data;
-  size_t rows;
-  size_t bytes;
-  unsigned width;
-} source;
-
-struct rws_derived {
-  source keys[KEYS];
-  size_t used;
-  unsigned count;
-};
+typedef rws_source source;
 
 void rws_free_derived(rws_derived* cache)
 {
   if (!cache)
     return;
-  for (unsigned j = 0; j < cache->count; j++)
+  for (unsigned j = 0; j < cache->kept; j++)
     free(cache->keys[j].data);
+  free(cache->map.index);
   free(cache);
 }
 
 /* Give a long vector the space that several shorter vectors could use.
    Evict oldest first and truncate only a key larger than the entire budget. */
-void rws_cache_derived(rws_derived** cache, const void* data, size_t rows, unsigned width)
+void rws_cache_derived(rws_histories* histories, const void* data, size_t rows, unsigned width)
 {
-  if (rows < 1024)
+  rws_derived** cache = &histories->derived;
+  if (rows < RWS_DERIVED_MIN)
     return;
   if (!*cache) {
     *cache = calloc(1, sizeof(rws_derived));
@@ -50,8 +40,10 @@ void rws_cache_derived(rws_derived** cache, const void* data, size_t rows, unsig
   }
   rws_derived* h = *cache;
   size_t bytes = rows > BUDGET / width ? BUDGET : rows * width;
-  while (h->count == KEYS || h->used + bytes > BUDGET) {
-    source* oldest = &h->keys[--h->count];
+  size_t budget = histories->row_maps ? 2 * BUDGET : BUDGET;
+  unsigned limit = histories->row_maps ? RWS_ROW_KEYS : RWS_DERIVED_KEYS;
+  while (h->kept == limit || h->used + bytes > budget) {
+    source* oldest = &h->keys[--h->kept];
     h->used -= oldest->bytes;
     free(oldest->data);
   }
@@ -60,10 +52,21 @@ void rws_cache_derived(rws_derived** cache, const void* data, size_t rows, unsig
   if (!copy)
     Rf_error("rws: cannot allocate derived column key");
   memcpy(copy, data, bytes);
-  memmove(h->keys + 1, h->keys, h->count * sizeof(source));
-  h->keys[0] = (source) { copy, rows, bytes, width };
-  h->count++;
+  memmove(h->keys + 1, h->keys, h->kept * sizeof(source));
+  h->keys[0] = (source) { copy, rows, bytes, width, 0 };
+  h->kept++;
   h->used += bytes;
+
+  /* Even when a table needs a longer history, derived blocks must
+     refer only to keys retained by readers of the original format. */
+  size_t total = 0;
+  h->count = 0;
+  while (h->count < h->kept && h->count < RWS_DERIVED_KEYS) {
+    total += h->keys[h->count].bytes;
+    if (total > BUDGET)
+      break;
+    h->count++;
+  }
 }
 
 /* Header: method, one-based key, u16 divisor or segment count, u32 row
