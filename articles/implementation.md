@@ -343,7 +343,10 @@ integer, double, complex and raw vectors, the uncompressed writer
 *borrows* payloads of at least 4 KiB. It records each address, length
 and position in the output and keeps the data alive. Once it knows the
 final size, it allocates the raw vector and copies each borrowed span
-directly into place.
+directly into place. Before any callback into R, it copies pending
+borrowed spans into intermediate storage so a callback cannot change or
+release their data. Spans still borrowed at commit are copied directly
+into the result.
 
 In our example, the writer holds a few bytes of metadata and a
 description of where to find the 256 KiB of integers. This saves a 256
