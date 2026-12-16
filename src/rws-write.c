@@ -319,8 +319,11 @@ static void write_atomic(rws_writer* w, SEXP x, SEXP elements, uint8_t tag, size
         (kind == RWS_REAL || kind == RWS_INT))
       dim = rws_map_attributes(x, find_attribute, R_DimSymbol);
 
-    if ((dim == NULL || !rws_write_matrix(w, data, (size_t) n, width, dim)) &&
-        (!w->policy.try_masks || !rws_write_masked(w, data, (size_t) n, kind))) {
+    /* A losing matrix trial may already have measured the full literal
+       with the current predictors. Zero means it skipped that pass. */
+    size_t cost = 0;
+    bool matrix = dim != NULL && rws_write_matrix(w, data, (size_t) n, width, dim, &cost);
+    if (!matrix && (!w->policy.try_masks || !rws_write_masked(w, data, (size_t) n, kind, cost))) {
       rws_put_varint(w, (uint64_t) n);
       rws_category(w, width == 1 ? RWS_STAT_raw : RWS_STAT_numeric);
       rws_put_payload(w, data, size, width, kind);

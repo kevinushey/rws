@@ -203,6 +203,25 @@ test_that("a tiny dense block cannot exceed the reader's expansion limit", {
   })
 })
 
+test_that("discarded matrix layouts share their ordinary cost with mask trials", {
+  compression_test({
+    set.seed(275)
+    n <- 65536L
+    missing <- runif(n) < 0.25
+    source <- replace(sample.int(20L, n, TRUE), missing, NA_integer_)
+    y <- replace(rnorm(n), missing, NA_real_)
+    for (rows in c(2L, 8192L)) {
+      x <- list(source, matrix(y, nrow = rows))
+      Sys.setenv(RWS_MISSING_MASKS = 1, RWS_MATRIX_ROWS = 1)
+      bytes <- rws_serialize(x)
+      Sys.setenv(RWS_MATRIX_ROWS = 0)
+      expect_true(uses_mask(bytes))
+      expect_identical(bytes, rws_serialize(x))
+      expect_identical(rws_unserialize(bytes), x)
+    }
+  })
+})
+
 test_that("mask slots and dense payload lengths are checked before expansion", {
   header <- file_header(rws_serialize(1L, TRUE))
   header[12] <- as.raw(16)
@@ -222,4 +241,13 @@ test_that("mask slots and dense payload lengths are checked before expansion", {
   expect_error(rws_unserialize(stream(slot = 8)), "invalid missingness mask slot")
   expect_error(rws_unserialize(stream(tag = 15)), "invalid missingness mask")
   expect_error(rws_unserialize(stream(dense = 2L)), "corrupt or truncated")
+
+  # The writer may skip a trial for a single run, but the corresponding
+  # literal still occupies slot zero. The alternating mask is in slot one.
+  clustered <- sort(a, na.last = TRUE)
+  integer_item <- function(x) c(as.raw(12), varints(length(x)), writeBin(x, raw()))
+  payload <- c(as.raw(c(17, 3)), integer_item(clustered), integer_item(a),
+               as.raw(12), marker, as.raw(1), writeBin(rep(2L, 2048), raw()), as.raw(31))
+  bytes <- c(header, varints(length(payload)), as.raw(0), payload)
+  expect_identical(rws_unserialize(bytes), list(clustered, a, b))
 })

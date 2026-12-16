@@ -147,7 +147,7 @@ static size_t dense_blocks(
   return size;
 }
 
-bool rws_write_masked(rws_writer* w, const uint8_t* data, size_t n, uint8_t kind)
+bool rws_write_masked(rws_writer* w, const uint8_t* data, size_t n, uint8_t kind, size_t literal)
 {
   int slot = find_mask(&w->histories.masks, data, n, kind);
   if (slot < 0)
@@ -166,7 +166,8 @@ bool rws_write_masked(rws_writer* w, const uint8_t* data, size_t n, uint8_t kind
       Rf_error("rws: cannot allocate dense block");
   }
   unsigned width = kind == RWS_REAL ? 8 : 4;
-  size_t literal = rws_matrix_cost(w, data, n * width, width);
+  if (!literal)
+    literal = rws_matrix_cost(w, data, n * width, width);
   rws_prediction saved = w->prediction;
   memset(&w->prediction, 0, sizeof(w->prediction));
   size_t size = dense_blocks(w, m, data, width, masks->block, literal);

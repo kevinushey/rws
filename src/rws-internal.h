@@ -683,8 +683,8 @@ void rws_put_payload(rws_writer* w, const void* data, size_t n, unsigned width, 
 
 void rws_matrix_blocks(rws_writer* w, const uint8_t* data, size_t n, unsigned width);
 size_t rws_matrix_cost(rws_writer* w, const uint8_t* data, size_t n, unsigned width);
-bool rws_write_matrix(rws_writer* w, const uint8_t* data, size_t n, unsigned width, SEXP dim);
-bool rws_write_masked(rws_writer* w, const uint8_t* data, size_t n, uint8_t kind);
+bool rws_write_matrix(rws_writer* w, const uint8_t* data, size_t n, unsigned width, SEXP dim, size_t* cost);
+bool rws_write_masked(rws_writer* w, const uint8_t* data, size_t n, uint8_t kind, size_t literal);
 
 static inline void rws_put_u8(rws_writer* w, uint8_t value)
 {
