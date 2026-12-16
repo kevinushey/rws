@@ -39,6 +39,9 @@ test_that("invalid header requirements fail before restoring bindings", {
   }
 
   check(9, 0, "unknown content type")
+  # Reject the content byte before reading the zero-length encoding name.
+  check(c(9, 14, 15), c(0, 2, 0), "unknown content type")
+
   # A known extension does not change the reported base version or the
   # mask of unknown requirements.
   check(10:11, c(99, 1), "format version 99,")
