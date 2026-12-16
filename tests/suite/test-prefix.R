@@ -157,7 +157,7 @@ test_that("compact can reuse the preceding text block and still decode independe
     expect_true(identical(rws_unserialize(bytes), wrapped))
 
     # The second block compresses well on its own. A losing prefix
-    # trial must leave even the version bits unchanged.
+    # trial must leave even the feature bits unchanged.
     separate <- paste0(strrep("a", 2^18), strrep("b", 2^18))
     for (control in list(a, separate, runif(131072), charToRaw(paste0(a, a)))) {
       Sys.setenv(RWS_TEXT_PREFIX = 0)

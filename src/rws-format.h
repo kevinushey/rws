@@ -142,7 +142,7 @@ typedef struct rws_header {
 #define RWS_VERSION_STRING_DELTAS RWS_FEATURE(25)
 #define RWS_STRING_DELTA_MARKER (UINT64_MAX - 3)
 
-/* Extended payload references still use one slot byte. With version
+/* Extended payload references still use one slot byte. With feature
    bit 28 the ring holds up to 256 literals within 16 or 64 MiB. */
 #define RWS_VERSION_PAYLOAD_WINDOW RWS_FEATURE(28)
 #define RWS_HEADER_LARGE_WINDOW 0x80
@@ -225,7 +225,7 @@ typedef struct rws_header {
 
 #define RWS_VERSION_COLUMNS RWS_FEATURE(13)
 /* The two column filters share their tags. The first payload byte
-   determines which version bit and which history are required. */
+   determines which feature bit and which history are required. */
 #define RWS_VERSION_DERIVED RWS_FEATURE(14)
 #define RWS_DERIVED_FIRST 6
 #define RWS_FILTER_COLUMNS4 14

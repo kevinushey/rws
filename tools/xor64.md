@@ -2,7 +2,7 @@
 
 Compact mode tries this method by default. Set `RWS_XOR64=0` to
 disable it in compact mode or `RWS_XOR64=1` to try it in balanced
-mode. Only streams where the encoding wins use the extra version bit.
+mode. Only streams where the encoding wins use the extra feature bit.
 Earlier readers reject those streams before loading any bindings.
 
 The first 64-bit pattern starts a block. Following patterns are XORed

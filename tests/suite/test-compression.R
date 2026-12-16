@@ -2009,7 +2009,7 @@ test_that("Sparse numeric patches keep the exact bytes of exceptions", {
       compare(replace(prices, seq_len(k), rep_len(special, k)))
 
     # When all the exceptions fit in the first child, splitting can
-    # beat patches. A discarded patch must leave no version bit behind.
+    # beat patches. A discarded patch must leave no feature bit behind.
     for (k in c(64L, 1024L)) {
       clustered <- replace(prices, seq_len(k), rep_len(special, k))
       Sys.unsetenv("RWS_PATCHES")
