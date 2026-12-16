@@ -52,7 +52,7 @@
  * four numeric streams. See encode_records().
  * RWS_CODEC_PREFIX stores a four-byte little-endian prefix length and
  * a frame using that many bytes from the end of the preceding unfiltered
- * blocks. These blocks each have at least RWS_FILTER_MIN_SIZE decoded
+ * blocks. These blocks each have at least RWS_PREFIX_MIN_SIZE decoded
  * bytes. The prefix length counts towards the stored size when comparing
  * encodings. A block decodes to at most RWS_BLOCK_SIZE bytes.
  * The payload of a vector starts a block of its own
@@ -370,10 +370,66 @@ enum {
 #define RWS_ENC_LATIN1 2
 #define RWS_ENC_BYTES 3
 
-#define RWS_BUFFER_SIZE ((size_t) 1 << 18)
+/*
+ * Version 1 limits
+ * ----------------
+ * Some of these bounds are checked on input. Others determine the meaning
+ * of an index into history that is never written out. Changing either can
+ * require a new format feature. Keep search thresholds and I/O buffer
+ * sizes separate: a writer can change its choices without changing these.
+ */
+#define RWS_VARINT_MAX 10
+#define RWS_BLOCK_SIZE ((size_t) 1 << 18)
 
-/* A writer cuts a block from its buffer, and a reader decodes one into its own. */
-#define RWS_BLOCK_SIZE RWS_BUFFER_SIZE
+/* Even a constant block with no payload takes at least four bytes
+   when it decodes to more than one byte. */
+#define RWS_MAX_EXPANSION (RWS_BLOCK_SIZE / 4)
+
+/* Keep the suffix of consecutive unfiltered blocks of at least this
+   size. A prefix reference names at least this many bytes as well. */
+#define RWS_PREFIX_MIN_SIZE ((size_t) 4096)
+#define RWS_PREFIX_SIZE (8 * RWS_BLOCK_SIZE)
+
+/* Compressed atomic records can use UINT64_MAX instead of their length,
+   followed by a slot number. Both sides advance the ring on eligible
+   literals only, before attributes. The byte bounds are inclusive. */
+#define RWS_PAYLOAD_SLOTS 16
+#define RWS_PAYLOAD_MIN 16384
+#define RWS_PAYLOAD_MAX 1048576
+
+/* Prediction keys are numbered newest first. The 16-bit keys in
+   rws-predict.c and fixed-point keys in rws-columns.c retain only the
+   first RWS_KEY_ROWS rows. Key conversion, lookup hashing and collision
+   handling must agree even when a writer changes how it picks a method. */
+#define RWS_KEY_MIN_ROWS 1024
+#define RWS_KEY_ROWS 524288
+#define RWS_KEY_COLUMNS 20
+#define RWS_LOOKUP_BITS 14
+#define RWS_COLUMN_KEYS 10
+#define RWS_COLUMN_SCALE 1024
+#define RWS_SLOPE_SCALE 65536
+
+/* Full-precision keys in rws-derived.c have a separate history. Evict
+   oldest first until both limits hold, truncating a single oversized key. */
+#define RWS_DERIVED_KEYS 16
+#define RWS_DERIVED_BUDGET (24u * 1024 * 1024)
+#define RWS_DERIVED_SEGMENTS 16
+
+/* A double dictionary starts above the palette limit. Patches and
+   per-element decimal scales share the bound on verbatim exceptions.
+   Scale codes bias the exponent by RWS_SCALE_LIMIT. */
+#define RWS_PALETTE_LIMIT 2048
+#define RWS_DOUBLE_LIMIT 16384
+#define RWS_PATCH_LIMIT 1024
+#define RWS_SCALE_LIMIT 22
+#define RWS_SCALE_EXCEPTION (2 * RWS_SCALE_LIMIT + 1)
+
+/* Row dictionaries and wide matrices share the decoded byte limit. */
+#define RWS_MATRIX_MIN_ROWS 1024
+#define RWS_MATRIX_MAX_ROWS 524288
+#define RWS_MATRIX_MAX_COLUMNS 256
+#define RWS_WIDE_MAX_ROWS 16
+#define RWS_MATRIX_MAX_BYTES (64u << 20)
 
 #define RWS_BLOCK_VERSIONS ( \
   RWS_VERSION_PALETTE | RWS_VERSION_XOR64 | RWS_VERSION_SCALES | \

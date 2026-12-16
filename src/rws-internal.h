@@ -66,14 +66,6 @@ static inline bool rws_exact_division(void)
 #define RWS_PLANE_MIN_SIZE ((size_t) 1024)
 
 /*
- * No block decodes to more than this many times its own size. The limit is
- * a loose one, because a block of elements that are all the same packs
- * into its header: a block that decodes to more than one byte takes at
- * least four.
- */
-#define RWS_MAX_EXPANSION (RWS_BLOCK_SIZE / 4)
-
-/*
  * RWS_PREFETCH() starts bringing in memory that is read a few steps from
  * now, and RWS_PREFETCH_L2() does the same without putting it in the
  * first-level cache, for what is read later than that. Neither reads the
@@ -338,13 +330,6 @@ static inline SEXP rws_call_method(SEXP method, SEXP value)
   return result;
 }
 
-/* Compressed atomic records can use UINT64_MAX instead of their length,
-   followed by a slot number. Slots contain bytes, never R objects. Both
-   sides advance the ring on eligible literals only, before attributes. */
-#define RWS_PAYLOAD_SLOTS 16
-#define RWS_PAYLOAD_MIN 16384
-#define RWS_PAYLOAD_MAX 1048576
-
 typedef struct rws_payload {
   const void* data;
   uint8_t* snapshot; /* owned storage, reused when this slot wraps */
@@ -367,9 +352,6 @@ static inline bool rws_tracks_payload(const rws_payloads* cache, size_t size)
 
 /* A bounded history of numeric columns and ordinary dictionary indices.
    Each slot owns its keys. No R object or address is used by the decoder. */
-#define RWS_KEY_COLUMNS 20
-#define RWS_KEY_ROWS 524288
-
 typedef struct rws_keys {
   uint16_t* values;
   size_t rows;
@@ -442,7 +424,6 @@ typedef struct rws_borrowed {
 
 /* The most recent 2 MiB of consecutive unfiltered blocks, owned
    independently of the buffers used for direct reads and reassembly. */
-#define RWS_PREFIX_SIZE (8 * RWS_BLOCK_SIZE)
 typedef struct rws_prefix {
   uint8_t* bytes;
   size_t size;
@@ -655,7 +636,7 @@ void rws_writer_close(rws_writer* w);
  */
 void rws_writer_keep(rws_writer* w, SEXP x);
 
-/* Make room for 'n' more bytes in the buffer; 'n' is at most RWS_BUFFER_SIZE. */
+/* Make room for 'n' more bytes in the buffer; 'n' is at most the buffer capacity. */
 void rws_writer_reserve(rws_writer* w, size_t n);
 void rws_put_bytes(rws_writer* w, const void* data, size_t n);
 
@@ -686,9 +667,6 @@ static inline void rws_put_u8(rws_writer* w, uint8_t value)
 
   w->buffer[w->size++] = value;
 }
-
-/* The most bytes that a varint takes. */
-#define RWS_VARINT_MAX 10
 
 /* Write 'value' as a varint at 'p', where there is room for RWS_VARINT_MAX
    bytes. Returns where it ends. */
@@ -829,7 +807,7 @@ void rws_reader_close(rws_reader* r);
 
 RWS_NORETURN void rws_corrupt(const char* what);
 
-/* Make at least 'n' bytes available at 'cur'; 'n' is at most RWS_BUFFER_SIZE. */
+/* Make at least 'n' bytes available at 'cur'; 'n' is at most the buffer capacity. */
 void rws_reader_fill(rws_reader* r, size_t n);
 void rws_get_bytes(rws_reader* r, void* data, size_t n);
 

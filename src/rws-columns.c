@@ -8,7 +8,6 @@
 
 #include "rws-internal.h"
 
-#define COLUMNS 10
 #define SAMPLE 512
 #define MAX_ROWS (RWS_BLOCK_SIZE / 4)
 
@@ -19,7 +18,7 @@ typedef struct column {
 } column;
 
 struct rws_columns {
-  column keys[COLUMNS];
+  column keys[RWS_COLUMN_KEYS];
   uint32_t order[MAX_ROWS];
   uint32_t temp[MAX_ROWS];
 };
@@ -38,7 +37,7 @@ void rws_free_columns(rws_columns* columns)
 {
   if (columns == NULL)
     return;
-  for (unsigned j = 0; j < COLUMNS; j++)
+  for (unsigned j = 0; j < RWS_COLUMN_KEYS; j++)
     free(columns->keys[j].data);
   free(columns);
 }
@@ -49,15 +48,15 @@ void rws_free_columns(rws_columns* columns)
    approximation only affects the size of the residuals. */
 void rws_cache_column(rws_columns** cache, const void* data, size_t rows, size_t start, size_t count, unsigned width)
 {
-  if (rows < 1024 || start >= RWS_KEY_ROWS)
+  if (rows < RWS_KEY_MIN_ROWS || start >= RWS_KEY_ROWS)
     return;
   size_t limit = rows < RWS_KEY_ROWS ? rows : RWS_KEY_ROWS;
   column* keys = workspace(cache)->keys;
   if (start == 0) {
-    int32_t* values = realloc(keys[COLUMNS - 1].data, limit * sizeof(int32_t));
+    int32_t* values = realloc(keys[RWS_COLUMN_KEYS - 1].data, limit * sizeof(int32_t));
     if (values == NULL)
       Rf_error("rws: cannot allocate column keys");
-    memmove(keys + 1, keys, (COLUMNS - 1) * sizeof(column));
+    memmove(keys + 1, keys, (RWS_COLUMN_KEYS - 1) * sizeof(column));
     keys->data = values;
     keys->integer = width == 4;
     keys->rows = 0;
@@ -69,10 +68,11 @@ void rws_cache_column(rws_columns** cache, const void* data, size_t rows, size_t
   if (width == 4) {
     memcpy(out, data, count * 4);
   } else {
+    const double bound = -(double) INT32_MIN / RWS_COLUMN_SCALE;
     for (size_t i = 0; i < count; i++) {
       double x;
       memcpy(&x, (const uint8_t*) data + i * 8, 8);
-      out[i] = x >= -2097152.0 && x < 2097152.0 ? (int32_t) (x * 1024) : 0;
+      out[i] = x >= -bound && x < bound ? (int32_t) (x * RWS_COLUMN_SCALE) : 0;
     }
   }
   /* A dictionary arrives in pieces. Never predict from a partial key. */
@@ -157,7 +157,7 @@ static inline uint32_t zigzag(uint32_t value)
 
 static inline uint32_t predict(int32_t key, int32_t slope)
 {
-  return (uint32_t) (((int64_t) key * slope) / 65536);
+  return (uint32_t) (((int64_t) key * slope) / RWS_SLOPE_SCALE);
 }
 
 /* Preserve integer NA and treat it as zero in a difference. */
@@ -231,7 +231,7 @@ typedef struct choices {
   uint8_t first;
   uint8_t second;
   unsigned fits;
-  linear_fit linear[COLUMNS];
+  linear_fit linear[RWS_COLUMN_KEYS];
   linear_fit local;
 } choices;
 
@@ -281,7 +281,7 @@ static double fit_linear(const int32_t* x, const int32_t* y, size_t n, bool inte
   }
   if (xx == 0 || yy == 0)
     return 0;
-  double scaled = xy / xx * 65536;
+  double scaled = xy / xx * RWS_SLOPE_SCALE;
   if (scaled < INT32_MIN || scaled > INT32_MAX)
     return 0;
   *slope = (int32_t) (scaled + (scaled < 0 ? -0.5 : 0.5));
@@ -302,7 +302,7 @@ static linear_fit local_fit(const int32_t* x, const int32_t* y, size_t count, bo
         (integer_key && (x[i] == INT32_MIN || x[i + 1] == INT32_MIN)))
       continue;
     double dx = (double) x[i + 1] - x[i];
-    double scaled = ((double) y[i + 1] - y[i]) * 65536 / dx;
+    double scaled = ((double) y[i + 1] - y[i]) * RWS_SLOPE_SCALE / dx;
     int32_t slope = 0;
     if (scaled >= INT32_MIN && scaled <= INT32_MAX)
       slope = (int32_t) (scaled + (scaled < 0 ? -0.5 : 0.5));
@@ -519,11 +519,11 @@ size_t rws_encode_columns(
 
   /* Find usable keys before copying integers or scaling doubles. Only
      the two standalone radix trials can run without a matching key. */
-  uint8_t ids[COLUMNS];
+  uint8_t ids[RWS_COLUMN_KEYS];
   unsigned matches = 0;
   if (w->histories.columns && start < RWS_KEY_ROWS && count <= RWS_KEY_ROWS - start) {
     p.start = (uint32_t) start;
-    for (unsigned j = 0; j < COLUMNS; j++) {
+    for (unsigned j = 0; j < RWS_COLUMN_KEYS; j++) {
       const column* key = &w->histories.columns->keys[j];
       if (key->rows != w->prediction.column_rows)
         continue;
@@ -628,7 +628,7 @@ static void validate(const rws_columns* cols, const transform* p, size_t count, 
       rws_corrupt("invalid mixed-radix block");
     return;
   }
-  if (!cols || !p->first || p->first > COLUMNS || p->second > COLUMNS || p->first == p->second ||
+  if (!cols || !p->first || p->first > RWS_COLUMN_KEYS || p->second > RWS_COLUMN_KEYS || p->first == p->second ||
       (p->method == LINEAR && p->second) ||
       (p->method == RADIX_DIFFERENCE && (!p->second || p->exponent)))
     rws_corrupt("invalid column keys");

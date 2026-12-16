@@ -11,15 +11,11 @@
  * These limits are part of the format. The writer needs two row index
  * arrays and a single column, the reader one index array and one column.
  */
-#define MATRIX_MAX_ROWS 524288
-#define MATRIX_MAX_COLUMNS 256
-#define MATRIX_MAX_BYTES (64u << 20)
-
 static bool valid_shape(uint64_t rows, uint64_t columns, unsigned width)
 {
-  return rows >= 1024 && rows <= MATRIX_MAX_ROWS &&
-         columns >= 2 && columns <= MATRIX_MAX_COLUMNS &&
-         rows * columns <= MATRIX_MAX_BYTES / width;
+  return rows >= RWS_MATRIX_MIN_ROWS && rows <= RWS_MATRIX_MAX_ROWS &&
+         columns >= 2 && columns <= RWS_MATRIX_MAX_COLUMNS &&
+         rows * columns <= RWS_MATRIX_MAX_BYTES / width;
 }
 
 /* Order signed integers and binary64 patterns without floating-point
@@ -116,7 +112,8 @@ static void gather(const uint8_t* data, const int* order, size_t distinct, unsig
    in prediction histories. */
 static bool wide_shape(uint64_t rows, uint64_t columns, unsigned width)
 {
-  return rows >= 2 && rows <= 16 && columns && columns <= MATRIX_MAX_BYTES / width / rows;
+  return rows >= 2 && rows <= RWS_WIDE_MAX_ROWS && columns &&
+         columns <= RWS_MATRIX_MAX_BYTES / width / rows;
 }
 
 typedef enum wide_pass {

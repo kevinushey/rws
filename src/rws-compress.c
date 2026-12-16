@@ -1099,7 +1099,7 @@ static size_t process_block(
   size_t payload_bytes = data == w->buffer ? w->payload_bytes : stable ? n : 0;
   bool eligible = emit && text_block(payload_bytes, n, width);
   bool text_zstd = w->policy.text_zstd && eligible;
-  bool text = w->policy.try_prefix && !stable && eligible;
+  bool text = w->policy.try_prefix && !stable && eligible && n >= RWS_PREFIX_MIN_SIZE;
   if (emit && !text)
     w->prefix.size = 0;
 
