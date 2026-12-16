@@ -244,6 +244,7 @@ struct R_inpstream_st {
   X(Rboolean, R_BindingIsActive, (SEXP, SEXP))                                    \
   X(Rboolean, R_BindingIsLocked, (SEXP, SEXP))                                    \
   X(void, R_LockBinding, (SEXP, SEXP))                                            \
+  X(void, R_unLockBinding, (SEXP, SEXP))                                          \
   X(void, R_MakeActiveBinding, (SEXP, SEXP, SEXP))                                \
   X(Rboolean, R_EnvironmentIsLocked, (SEXP))                                      \
   X(void, R_LockEnvironment, (SEXP, Rboolean))                                    \
@@ -424,6 +425,7 @@ struct R_inpstream_st {
 # define R_BindingIsActive rws_r.r_R_BindingIsActive
 # define R_BindingIsLocked rws_r.r_R_BindingIsLocked
 # define R_LockBinding rws_r.r_R_LockBinding
+# define R_unLockBinding rws_r.r_R_unLockBinding
 # define R_MakeActiveBinding rws_r.r_R_MakeActiveBinding
 # define R_EnvironmentIsLocked rws_r.r_R_EnvironmentIsLocked
 # define R_LockEnvironment rws_r.r_R_LockEnvironment

@@ -245,6 +245,125 @@ test_that("bindings keep their kind in a workspace", {
   expect_error(target$delayed, "forced")
 })
 
+test_that("a workspace with a locked binding can be loaded twice", {
+  workspace <- list2env(list(a = 1, b = 2))
+  lockBinding("b", workspace)
+  file <- tempfile()
+  on.exit(unlink(file))
+  rws_save(file, workspace)
+
+  for (hash in c(TRUE, FALSE)) {
+    target <- new.env(hash = hash)
+    rws_load(file, target)
+    target$a <- 10
+    expect_identical(rws_load(file, target), c("a", "b"))
+    expect_identical(target$a, 1)
+    expect_identical(target$b, 2)
+    expect_true(bindingIsLocked("b", target))
+
+    # A matching lock set by the caller has the same effect.
+    unlockBinding("b", target)
+    target$b <- 20
+    lockBinding("b", target)
+    rws_load(file, target)
+    expect_identical(target$b, 2)
+    expect_true(bindingIsLocked("b", target))
+
+    lockEnvironment(target, bindings = FALSE)
+    expect_error(rws_load(file, target), "locked binding")
+    expect_true(bindingIsLocked("b", target))
+  }
+})
+
+test_that("a locked workspace name stops the load before reading later values", {
+  calls <- 0L
+  unwrap <- function(x) {
+    calls <<- calls + 1L
+    x
+  }
+  rws_register_wrapper("after_lock", unclass, unwrap)
+  on.exit(rws_unregister_wrapper("after_lock"))
+  file <- tempfile()
+  on.exit(unlink(file), add = TRUE)
+  wrapped <- structure(2, class = "after_lock")
+  rws_save(file, list2env(list(a = 1, b = wrapped)))
+
+  target <- list2env(list(a = 0))
+  lockBinding("a", target)
+  expect_error(rws_load(file, target), "locked binding")
+  expect_identical(calls, 0L)
+  expect_identical(target$a, 0)
+  expect_true(bindingIsLocked("a", target))
+})
+
+test_that("a locked replacement is decoded before unlocking and locked again immediately", {
+  file <- tempfile()
+  on.exit(unlink(file))
+  workspace <- new.env()
+  workspace$a <- 1
+  workspace$b <- structure(list(root = workspace), class = "check_lock")
+  workspace$c <- workspace$b
+  workspace$c$second <- TRUE
+  lockBinding("b", workspace)
+  fail <- FALSE
+  unwrap <- function(x) {
+    expect_true(bindingIsLocked("b", x$root))
+    if (fail)
+      stop("unwrap failed")
+    if (isTRUE(x$second))
+      x$root$b
+    else
+      x$root$a
+  }
+  rws_register_wrapper("check_lock", unclass, unwrap)
+  on.exit(rws_unregister_wrapper("check_lock"), add = TRUE)
+  rws_save(file, workspace)
+
+  target <- list2env(list(a = 10, b = 20))
+  lockBinding("b", target)
+  fail <- TRUE
+  expect_error(rws_load(file, target), "unwrap failed")
+  expect_identical(target$b, 20)
+  expect_true(bindingIsLocked("b", target))
+
+  target$a <- 10
+  fail <- FALSE
+  rws_load(file, target)
+  expect_identical(target$b, 1)
+  expect_identical(target$c, 1)
+  expect_true(bindingIsLocked("b", target))
+})
+
+test_that("reloading keeps locked active bindings and promises", {
+  workspace <- new.env(parent = baseenv())
+  workspace$original <- 42
+  delayedAssign("forced", original + 1, eval.env = workspace, assign.env = workspace)
+  force(workspace$forced)
+  makeActiveBinding("active", global_fn(function() "loaded"), workspace)
+  lockBinding("forced", workspace)
+  lockBinding("active", workspace)
+  file <- tempfile()
+  on.exit(unlink(file))
+  rws_save(file, workspace)
+
+  target <- new.env()
+  rws_load(file, target)
+  rws_load(file, target)
+  expect_true(bindingIsActive("active", target))
+  expect_true(bindingIsLocked("active", target))
+  expect_identical(target$active, "loaded")
+  target$original <- 0
+  expect_identical(target$forced, 43)
+  expect_identical(evalq(substitute(forced), target), quote(original + 1))
+  expect_true(bindingIsLocked("forced", target))
+
+  target <- list2env(list(active = 1))
+  lockBinding("active", target)
+  expect_error(rws_load(file, target), "locked binding")
+  expect_false(bindingIsActive("active", target))
+  expect_true(bindingIsLocked("active", target))
+})
+
 test_that("an active binding replaces one that is already there", {
   workspace <- new.env(parent = globalenv())
   makeActiveBinding("active", global_fn(function() "loaded"), workspace)

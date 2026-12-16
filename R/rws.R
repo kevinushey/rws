@@ -13,6 +13,11 @@
 #'
 #' rws saves promises without forcing them and records the functions of
 #' active bindings without calling them. Locked bindings stay locked.
+#' To allow a second load, `rws_load()` can replace a locked binding in
+#' an unlocked environment if the saved binding is also locked and both
+#' bindings are active or both are ordinary. This includes a lock set by
+#' the caller. The replacement is locked again immediately. An unlocked
+#' binding in the file cannot replace a locked binding in `envir`.
 #'
 #' When R serializes compiled code or the private state of an ALTREP
 #' object, it checks whether each environment it encounters is a

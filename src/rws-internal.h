@@ -850,6 +850,7 @@ typedef struct rws_reader {
   R_xlen_t n_roots;
 
   SEXP root_env;    /* RWS_ROOT_ENV resolves to this; NULL when reading an object */
+  SEXP unlocked;    /* workspace binding to lock again if assignment fails */
 
 
   /* The variable of a workspace that is being read, for a message. */
