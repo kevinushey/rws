@@ -75,8 +75,8 @@ rbind(usage = sizes(usage), reading = sizes(reading))
 ```
 
     ##           none  fast balanced compact
-    ## usage   262170 23136    23136   23136
-    ## reading 262170 66758    24632   24284
+    ## usage   262174 23140    23140   23140
+    ## reading 262174 66762    24636   24288
 
 Without compression, both vectors take the same space. In fast mode the
 hourly values take less space because they all fit in three bits. The
@@ -115,7 +115,7 @@ sizes(qr_matrix)
 ```
 
     ##     none     fast balanced  compact 
-    ##   640427    44707     4931     4862
+    ##   640431    44711     4935     4866
 
 ``` r
 

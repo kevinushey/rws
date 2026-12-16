@@ -85,7 +85,7 @@ later.</p>
 <span></span>
 <span><span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span>once <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/length.html" class="external-link">length</a></span><span class="op">(</span><span class="va">once</span><span class="op">)</span>, shared <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/length.html" class="external-link">length</a></span><span class="op">(</span><span class="va">shared</span><span class="op">)</span>, separate <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/length.html" class="external-link">length</a></span><span class="op">(</span><span class="va">separate</span><span class="op">)</span><span class="op">)</span></span></code></pre></div>
 <pre><code><span><span class="co">##     once   shared separate </span></span>
-<span><span class="co">##   262172   262174   524320</span></span></code></pre>
+<span><span class="co">##   262176   262178   524324</span></span></code></pre>
 <p>The second reference to <code>x</code> costs <strong>two
 bytes</strong> here. Adding zero produces a separate vector with the
 same values, so the third call writes another 256 KiB of integers.
@@ -460,7 +460,7 @@ Each fills one block. We can now measure what the order costs.</p>
 <span></span>
 <span><span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span>plain <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/length.html" class="external-link">length</a></span><span class="op">(</span><span class="va">shared</span><span class="op">)</span>, mixed <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/length.html" class="external-link">length</a></span><span class="op">(</span><span class="va">mixed</span><span class="op">)</span>, ordered <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/length.html" class="external-link">length</a></span><span class="op">(</span><span class="va">ordered</span><span class="op">)</span><span class="op">)</span></span></code></pre></div>
 <pre><code><span><span class="co">##   plain   mixed ordered </span></span>
-<span><span class="co">##  262174   16425      93</span></span></code></pre>
+<span><span class="co">##  262178   16429      97</span></span></code></pre>
 <div class="sourceCode" id="cb15"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/base/identical.html" class="external-link">identical</a></span><span class="op">(</span><span class="fu"><a href="../reference/rws_write.html">rws_unserialize</a></span><span class="op">(</span><span class="va">mixed</span><span class="op">)</span>, <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span><span class="va">x</span>, <span class="va">x</span><span class="op">)</span><span class="op">)</span></span></code></pre></div>
 <pre><code><span><span class="co">## [1] TRUE</span></span></code></pre>
@@ -516,6 +516,18 @@ offsets throughout the vector. If most of the sampled steps are small,
 the writer stores differences from the previous ID, starting from zero.
 A missing value leaves that ID unchanged. New strings still enter the
 global table in order, so later vectors can refer to them as usual.</p>
+</div>
+<div class="section level3">
+<h3 id="packing-hexadecimal-keys">Packing hexadecimal keys<a class="anchor" aria-label="anchor" href="#packing-hexadecimal-keys"></a>
+</h3>
+<p>A vector can mix 32-digit hexadecimal keys with UUIDs or references
+to earlier strings. That makes it difficult to group the digits at the
+same position across keys. Balanced and compact modes sample text blocks
+for these keys and try storing the digits as 16 bytes. They compress the
+punctuation and case choices together with all intervening bytes. A key
+with mixed case stays in that intervening stream. The reader
+reconstructs the whole block before processing any strings, so the order
+of string IDs stays the same.</p>
 </div>
 <div class="section level3">
 <h3 id="shuffling-bytes">Shuffling bytes<a class="anchor" aria-label="anchor" href="#shuffling-bytes"></a>

@@ -23,7 +23,7 @@ c(once = length(once), shared = length(shared), separate = length(separate))
 ```
 
     ##     once   shared separate 
-    ##   262172   262174   524320
+    ##   262176   262178   524324
 
 The second reference to `x` costs **two bytes** here. Adding zero
 produces a separate vector with the same values, so the third call
@@ -417,7 +417,7 @@ c(plain = length(shared), mixed = length(mixed), ordered = length(ordered))
 ```
 
     ##   plain   mixed ordered 
-    ##  262174   16425      93
+    ##  262178   16429      97
 
 ``` r
 
@@ -478,6 +478,17 @@ offsets throughout the vector. If most of the sampled steps are small,
 the writer stores differences from the previous ID, starting from zero.
 A missing value leaves that ID unchanged. New strings still enter the
 global table in order, so later vectors can refer to them as usual.
+
+### Packing hexadecimal keys
+
+A vector can mix 32-digit hexadecimal keys with UUIDs or references to
+earlier strings. That makes it difficult to group the digits at the same
+position across keys. Balanced and compact modes sample text blocks for
+these keys and try storing the digits as 16 bytes. They compress the
+punctuation and case choices together with all intervening bytes. A key
+with mixed case stays in that intervening stream. The reader
+reconstructs the whole block before processing any strings, so the order
+of string IDs stays the same.
 
 ### Shuffling bytes
 
