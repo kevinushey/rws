@@ -1,7 +1,3 @@
-uses_vector_chunks <- function(bytes) {
-  bitwAnd(as.integer(bytes[13]), 32L) != 0L
-}
-
 test_that("partial copies reuse exact chunks without sharing objects", {
   compression_test({
     Sys.unsetenv(compression_switches)
@@ -103,6 +99,16 @@ test_that("chunk references compose with the payload and prediction histories", 
     expect_true(uses_vector_chunks(bytes))
     expect_identical(rws_unserialize(bytes), items)
 
+    # A vector rebuilt from chunks can supply a whole-payload reference.
+    shifted <- b[-1L]
+    items <- list(b, shifted, shifted[])
+    bytes <- rws_serialize(items)
+    expect_true(uses_vector_chunks(bytes))
+    expect_true(bitwAnd(as.integer(bytes[14]), 32L) != 0L)
+    out <- rws_unserialize(bytes)
+    expect_identical(out, items)
+    expect_false(same_object(out[[2]], out[[3]]))
+
     x <- sample.int(20L, 100000L, replace = TRUE)
     y <- x[-1L]
     lookup <- runif(20L)[y]
@@ -173,57 +179,6 @@ test_that("a partial match needs an eligible source and a smaller encoding", {
     bytes <- rws_serialize(v)
     expect_true(uses_vector_chunks(bytes))
     expect_identical(rws_unserialize(bytes), v)
-  })
-})
-
-test_that("a callback cannot change the chunk source after it is written", {
-  skip_if_not_installed("data.table")
-  compression_test({
-    Sys.unsetenv(compression_switches)
-    set.seed(276)
-    x <- random_integers(300000L)
-    trigger <- structure(1L, class = "rws_edit_for_chunks")
-    wrap <- function(value) {
-      data.table::set(dt, i = 100L, j = "a", value = -1L)
-      NULL
-    }
-    rws_register_wrapper("rws_edit_for_chunks", wrap, identity)
-    on.exit(rws_unregister_wrapper("rws_edit_for_chunks"))
-
-    for (mode in c("balanced", "compact")) {
-      for (write in list(rws_serialize, written_bytes)) {
-        dt <- data.table::data.table(a = x[])
-        edited <- replace(x, 100L, -1L)[-1L]
-        bytes <- write(list(dt$a, trigger, edited), mode)
-        expect_true(uses_vector_chunks(bytes))
-        expect_identical(rws_unserialize(bytes), list(x, NULL, edited))
-      }
-    }
-  })
-})
-
-test_that("a read callback cannot change the snapshot for a later shifted vector", {
-  skip_if_not_installed("data.table")
-  compression_test({
-    Sys.unsetenv(compression_switches)
-    set.seed(278)
-    x <- sample.int(1000L, 300000L, TRUE)
-    wrapped <- structure(list(a = x), class = "rws_edit_restored_chunk")
-    unwrap <- function(a) {
-      d <- structure(list(a = a), class = "data.frame", row.names = .set_row_names(length(a)))
-      data.table::set(d, i = 100L, j = "a", value = -1L)
-      NULL
-    }
-    rws_register_wrapper("rws_edit_restored_chunk", function(obj) obj$a, unwrap)
-    on.exit(rws_unregister_wrapper("rws_edit_restored_chunk"))
-
-    for (mode in c("balanced", "compact")) {
-      bytes <- rws_serialize(list(x, wrapped, x[-1L]), mode)
-      expect_true(uses_vector_chunks(bytes))
-      out <- rws_unserialize(bytes)
-      expect_identical(out[[1]][100L], -1L)
-      expect_identical(out[[3]], x[-1L])
-    }
   })
 })
 

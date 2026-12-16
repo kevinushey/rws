@@ -495,6 +495,10 @@ varint_at <- function(bytes, at) {
   }
 }
 
+uses_vector_chunks <- function(bytes) {
+  bitwAnd(as.integer(bytes[13]), 32L) != 0L
+}
+
 # The blocks of what was written with 'compress = TRUE', one to a row: the
 # size that each decodes to, how it was written, and what that came to
 # with its header. A block that was packed also has how: the bits of an
