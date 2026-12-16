@@ -55,6 +55,13 @@ v1_records <- function() {
   })
 }
 
+v1_payload_window <- function() {
+  # Slot 16 is the first new slot. Its payload exceeds the old 1 MiB limit.
+  prefix <- lapply(1:16, function(i) rep(as.raw(i), 16384L))
+  x <- rep(as.raw(0:255), length.out = 1048577L)
+  list(prefix, x, x[], x)
+}
+
 v1_payloads <- function() {
   # Wrap the 16-slot payload history. The shorter vector takes no slot.
   prefix <- lapply(1:17, function(i) rep.int(i, 4096L))
