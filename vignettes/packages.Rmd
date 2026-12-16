@@ -73,6 +73,28 @@ in the packed object. For a large raster backed by files, terra can
 keep the source paths. Keep those files accessible at the same paths
 if you move the `.rws` file to another machine.
 
+In some versions of terra, if even one layer has no unit, packing
+the raster drops the units of every layer. Custom R attributes can
+also be lost. Save these fields alongside the raster and restore them
+after reading.
+
+```{r raster-metadata, eval=FALSE}
+raster <- terra::rast(nrows = 2, ncols = 3, nlyrs = 2, vals = 1:12)
+terra::units(raster) <- c("kg", "")
+attr(raster, "provenance") <- "manual"
+saved <- list(
+  raster = raster,
+  units = terra::units(raster),
+  provenance = attr(raster, "provenance")
+)
+rws_write(saved, path)
+
+saved <- rws_read(path)
+restored <- saved$raster
+terra::units(restored) <- saved$units
+attr(restored, "provenance") <- saved$provenance
+```
+
 To choose packing options yourself, you can still save the result of
 `terra::wrap(raster, proxy = TRUE)`. Reading that file gives you the
 packed object, which you can pass to `terra::unwrap()`.

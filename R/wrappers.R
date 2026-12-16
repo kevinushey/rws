@@ -62,7 +62,11 @@ wrapper_registry$extend <- function(previous) {
 #' rws uses terra's `wrap()` and `unwrap()` methods for
 #' `SpatRaster`, `SpatVector`, `SpatExtent`, `SpatRasterDataset` and
 #' `SpatRasterCollection` where available. A packed raster can still
-#' depend on its source files.
+#' depend on its source files. Depending on the version of terra,
+#' packing a `SpatRaster` can drop the units of all layers if any layer
+#' has no unit. It can also omit custom R attributes. Save any that
+#' you need alongside the raster, for example in a list with
+#' `terra::units(x)` and `attr(x, "provenance")`.
 #'
 #' Defaults become available when the corresponding namespace loads.
 #' An explicit registration for the same class takes precedence when
