@@ -18,6 +18,13 @@
 # error "rws does not support big-endian platforms"
 #endif
 
+/* These options can also discard signed zeros or assume that NA, NaN and
+   infinities never occur, even outside the decimal filters. */
+#if defined(__FAST_MATH__) || defined(_M_FP_FAST) || defined(__RECIPROCAL_MATH__) || \
+    defined(__NO_SIGNED_ZEROS__) || (defined(__FINITE_MATH_ONLY__) && __FINITE_MATH_ONLY__)
+# error "rws requires IEEE 754 arithmetic. Disable fast-math when compiling rws."
+#endif
+
 #include "rws-format.h"
 
 /*
@@ -27,7 +34,7 @@
  * precision and by the rules of IEEE 754. Where it is not, such blocks are
  * neither written nor read.
  */
-#if defined(FLT_EVAL_METHOD) && FLT_EVAL_METHOD == 0 && !defined(__FAST_MATH__)
+#if defined(FLT_EVAL_METHOD) && FLT_EVAL_METHOD == 0
 # define RWS_EXACT_DIVISION 1
 #else
 # define RWS_EXACT_DIVISION 0
@@ -288,6 +295,9 @@ typedef struct rws_diagnostics {
 
 /* The number of bytes that 'count' elements of 'bits' bits each pack into. */
 size_t rws_packed_size(size_t count, unsigned bits);
+
+/* Check the compiled decoder once, before marking the library initialized. */
+void rws_check_decimal_decoder(void);
 
 /*
  * Work out how to pack 'n' bytes of elements, which are 32-bit integers if

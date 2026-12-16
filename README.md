@@ -9,8 +9,9 @@ two data frames share a column, rws writes that column once. When you
 load the workspace, the two data frames still share one copy in memory.
 As usual in R, editing a value in one data frame leaves the other unchanged.
 
-rws requires R 3.6 or later on a little-endian platform. If your
-application embeds R, see
+rws requires R 3.6 or later on a little-endian platform. Compile rws
+with standard IEEE 754 arithmetic. Fast-math optimizations can change
+the values restored from compressed files. If your application embeds R, see
 [Using rws from C and Rust](https://kevinushey.github.io/rws/articles/embedding.html).
 
 

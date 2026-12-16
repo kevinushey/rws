@@ -138,6 +138,15 @@ test_that("doubles that are whole numbers or short decimals are packed", {
   expect_lt(compression_ratio(halves), 1.01 * 7 / 64)
 })
 
+test_that("packed tenths distinguish division from multiplication by a reciprocal", {
+  skip_if_not(packs_decimals())
+  # 3 / 10 and 3 * 0.1 differ by one bit. Exercise both a constant
+  # block and the vector loop with a scalar tail.
+  expect_compressed_roundtrip(rep(0.3, 10000))
+  set.seed(1)
+  expect_compressed_roundtrip(sample.int(9L, 10001L, TRUE) / 10)
+})
+
 test_that("packing does not make sorted values or runs larger", {
   n <- 2e5
   sorted <- sort(sample.int(n %/% 10L, n, replace = TRUE))

@@ -586,6 +586,32 @@ static SEXP note_error(SEXP condition, void* data)
 }
 
 #if defined(FE_DOWNWARD) && defined(FE_TONEAREST)
+#if defined(FLT_EVAL_METHOD) && FLT_EVAL_METHOD == 0
+static SEXP initialize(void* data)
+{
+  (void) data;
+  rws_init();
+  return R_NilValue;
+}
+
+/* A failed decoder check must leave the library uninitialized. The
+   ordinary calls to rws_init() below then retry with rounding restored. */
+static int initialization_fails(void)
+{
+  if (fegetround() != FE_TONEAREST || fesetround(FE_DOWNWARD))
+    return 0;
+  int caught = 0;
+  R_tryCatchError(initialize, NULL, note_error, &caught);
+  if (fesetround(FE_TONEAREST))
+    Rf_error("cannot restore the rounding mode");
+  int refused = 0;
+  R_tryCatchError(use_uninitialized, NULL, note_error, &refused);
+  if (!caught || !refused)
+    printf("FAILED: initialization succeeded under downward rounding\n");
+  return !caught || !refused;
+}
+#endif
+
 static SEXP read_under_rounding(void* data)
 {
   SEXP bytes = data;
@@ -751,6 +777,11 @@ static void run(void* data)
   R_tryCatchError(use_uninitialized, NULL, note_error, &refused);
   if (!refused)
     printf("FAILED: no R error from a call made before rws_init()\n");
+
+#if defined(FE_DOWNWARD) && defined(FE_TONEAREST) && defined(FLT_EVAL_METHOD) && FLT_EVAL_METHOD == 0
+  if (initialization_fails())
+    return;
+#endif
 
   /* a second call is to change nothing */
   rws_init();

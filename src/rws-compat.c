@@ -16,8 +16,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "rws-compat.h"
-#include "rws.h"
+#include "rws-internal.h"
 
 rws_runtime rws_r;
 
@@ -642,6 +641,7 @@ static void finish(const lookup* l, int version)
     );
   }
 
+  rws_check_decimal_decoder();
   rws_r.version = version;
 }
 

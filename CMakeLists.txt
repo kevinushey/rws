@@ -52,9 +52,13 @@ set_target_properties(
     POSITION_INDEPENDENT_CODE ON
 )
 
+# An embedding application can use fast-math in its own sources.
 if(MSVC)
+  target_compile_options(rws PRIVATE /fp:precise)
   # fopen() and strerror() are what is meant, whatever MSVC says of them
   target_compile_definitions(rws PRIVATE _CRT_SECURE_NO_WARNINGS)
+elseif(CMAKE_C_COMPILER_ID MATCHES "^(GNU|Clang|AppleClang)$")
+  target_compile_options(rws PRIVATE -fno-fast-math)
 endif()
 
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)

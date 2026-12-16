@@ -153,6 +153,9 @@ The file format can change between versions of rws. A reader rejects
 files that use encodings it doesn't support, such as integer differences,
 string dictionaries or prediction across columns.
 
-If you exchange files with a build that lacks IEEE 754 double-precision
-arithmetic, leave compression off. Such builds can't read some compressed
-numeric vectors.
+Some compressed numeric vectors require IEEE 754 double-precision
+division with rounding to nearest. Use `compress = FALSE` to exchange
+files with a build that evaluates expressions in extended precision.
+Compile rws without fast-math in all cases. See
+[Building and testing rws](https://kevinushey.github.io/rws/articles/development.html)
+for compiler options.

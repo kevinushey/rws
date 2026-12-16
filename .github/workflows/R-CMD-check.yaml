@@ -132,6 +132,10 @@ jobs:
         if: runner.os == 'Linux' && matrix.config.r == 'release'
         run: /usr/bin/python3 -B tools/test-apt-mirror.py
 
+      - name: Check floating-point compiler options
+        if: runner.os == 'Linux' && matrix.config.r == 'release'
+        run: bash tools/test-fast-math.sh
+
       # Seed one cache per runner image for the whole matrix.
       - name: Collect packages under their Ubuntu mirror paths
         id: mirror
@@ -278,6 +282,12 @@ jobs:
       - name: Run the test program under R
         if: runner.os != 'Windows'
         run: R CMD cargo test --test embed
+
+      - name: Build with fast-math inherited from the application
+        if: runner.os == 'Linux'
+        env:
+          CFLAGS: -ffast-math
+        run: R CMD cargo test --release --test embed
 
   # R for Windows is built with gcc, and so is the package. A program that
   # embeds R may be built with Microsoft's compiler, which takes neither all
