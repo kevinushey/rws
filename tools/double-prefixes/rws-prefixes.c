@@ -74,7 +74,8 @@ static void consider(plan* best, const uint32_t* sample, unsigned k, size_t rows
       entries[count++] = sample[i] >> shift;
       misses -= freq;
     }
-    size_t size = body_size(rows, width, bits) + (misses * rows * width / k + 7) / 8;
+    size_t exceptions = (misses * rows * width + 8 * k - 1) / (8 * k);
+    size_t size = body_size(rows, width, bits) + exceptions;
     if (size < best->size) {
       best->size = size;
       best->width = width;
