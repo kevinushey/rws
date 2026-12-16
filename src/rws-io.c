@@ -431,6 +431,7 @@ void rws_writer_start_blocks(rws_writer* w)
   w->histories.derive = w->policy.try_derived;
   w->histories.payloads.enabled = w->policy.try_payloads != RWS_SKIP;
   w->histories.payloads.sampled = w->policy.try_payloads == RWS_SAMPLE;
+  w->histories.payloads.budget = w->policy.mode == RWS_COMPACT ? RWS_PAYLOAD_LARGE_BUDGET : RWS_PAYLOAD_BUDGET;
   if (w->policy.try_vector_chunks)
     w->histories.vector_chunks = RWS_CHUNKS_WRITE;
 

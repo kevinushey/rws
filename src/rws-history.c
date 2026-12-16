@@ -2,11 +2,10 @@
 
 #include "rws-internal.h"
 
-/* Copy a candidate at most once, even across several callbacks. An
-   empty slot can still have storage left over from an earlier literal. */
+/* A skipped literal has a size but no bytes to copy. */
 void rws_snapshot_payload(rws_payload* entry)
 {
-  if (entry->size == 0 || entry->data == entry->snapshot)
+  if (entry->data == NULL || entry->data == entry->snapshot)
     return;
 
   uint8_t* bytes = realloc(entry->snapshot, entry->size);
@@ -23,14 +22,40 @@ void rws_snapshot_payload(rws_payload* entry)
    A skipped literal still takes a slot, but has no bytes to compare. */
 static void remember_payload(rws_payloads* cache, uint8_t kind, const void* data, size_t size, uint64_t hash)
 {
+  unsigned capacity = cache->budget ? RWS_PAYLOAD_SLOTS : RWS_LEGACY_PAYLOAD_SLOTS;
+  if (cache->slots == NULL) {
+    cache->slots = calloc(capacity, sizeof(rws_payload));
+    if (cache->slots == NULL)
+      Rf_error("rws: cannot allocate payload history");
+  }
+
+  /* Before either event every slot number agrees with the old ring.
+     Earlier references stay valid if a later one sets the version bit. */
+  if (size > RWS_LEGACY_PAYLOAD_MAX || cache->count >= RWS_LEGACY_PAYLOAD_SLOTS)
+    cache->extended = true;
+
+  while (cache->count == capacity || (cache->budget && cache->used + size > cache->budget)) {
+    unsigned oldest = (cache->next + capacity - cache->count) % capacity;
+    rws_payload* entry = &cache->slots[oldest];
+    cache->used -= entry->size;
+    free(entry->snapshot);
+    *entry = (rws_payload) { 0 };
+    cache->count--;
+  }
+
   rws_payload* entry = &cache->slots[cache->next];
-  entry->data = data;
-  entry->size = size;
-  entry->hash = hash;
-  entry->kind = kind;
+  *entry = (rws_payload) { data, NULL, size, hash, kind };
+  cache->used += size;
+  cache->count++;
+  cache->next = (cache->next + 1) % capacity;
   if (!cache->sampled)
     rws_snapshot_payload(entry);
-  cache->next = (cache->next + 1) % RWS_PAYLOAD_SLOTS;
+  else {
+    /* Pending borrows form a suffix. Eviction can remove part of it. */
+    cache->pending++;
+    if (cache->pending > cache->count)
+      cache->pending = cache->count;
+  }
 }
 
 static void remember_chunk_source(
@@ -66,7 +91,7 @@ void rws_remember_literal(
   if (rws_tracks_payload(cache, size)) {
     /* A mutable column reserves the reader's slot without lending bytes. */
     if (in_data_table)
-      remember_payload(cache, 0, NULL, 0, 0);
+      remember_payload(cache, 0, NULL, size, 0);
     else
       remember_payload(cache, kind, data, size, hash);
   }
@@ -88,17 +113,23 @@ void rws_remember_literal(
 
 void rws_snapshot_payloads(rws_payloads* cache)
 {
-  if (cache->sampled) {
-    for (unsigned i = 0; i < RWS_PAYLOAD_SLOTS; i++)
-      rws_snapshot_payload(&cache->slots[i]);
+  while (cache->pending) {
+    unsigned slot = (cache->next + RWS_PAYLOAD_SLOTS - cache->pending) % RWS_PAYLOAD_SLOTS;
+    rws_snapshot_payload(&cache->slots[slot]);
+    cache->pending--;
   }
 }
 
 void rws_free_histories(rws_histories* histories)
 {
+  rws_payloads* cache = &histories->payloads;
+  if (cache->slots != NULL) {
+    unsigned capacity = cache->budget ? RWS_PAYLOAD_SLOTS : RWS_LEGACY_PAYLOAD_SLOTS;
+    for (unsigned i = 0; i < capacity; i++)
+      free(cache->slots[i].snapshot);
+    free(cache->slots);
+  }
   free(histories->chunk_source.snapshot);
-  for (size_t i = 0; i < RWS_PAYLOAD_SLOTS; i++)
-    free(histories->payloads.slots[i].snapshot);
   rws_forget_keys(&histories->lookup);
   rws_free_columns(histories->columns);
   rws_free_derived(histories->derived);

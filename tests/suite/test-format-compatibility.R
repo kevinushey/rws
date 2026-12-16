@@ -119,6 +119,18 @@ test_that("a version 1 wrapper reconstructs one object for both references", {
   }
 })
 
+test_that("version 1 reads a large payload from the extended history", {
+  header <- readBin(v1_path("payload-window"), "raw", 14L)
+  expect_identical(header[13L] & as.raw(0x10), as.raw(0x10))
+  expect_identical(header[14L] & as.raw(0xa0), as.raw(0xa0))
+  expected <- v1_payload_window()
+  for (out in v1_objects("payload-window")) {
+    expect_identical(out, expected)
+    expect_false(same_object(out[[2L]], out[[3L]]))
+    expect_true(same_object(out[[2L]], out[[4L]]))
+  }
+})
+
 test_that("version 1 payload references keep separate vectors distinct", {
   expected <- v1_payloads()
   for (out in v1_objects("payloads")) {

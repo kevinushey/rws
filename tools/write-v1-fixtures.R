@@ -82,6 +82,7 @@ rws_register_wrapper("v1_square", function(x) x$value, identity)
 wrapped <- structure(list(value = 7L), class = "v1_square")
 rws_write(list(wrapped, wrapped), path("wrapper"), "none")
 
+rws_write(v1_payload_window(), path("payload-window"), "compact")
 rws_write(v1_payloads(), path("payloads"), "balanced")
 rws_write(v1_records(), path("records"), "balanced")
 rws_write(v1_vector_chunks(), path("vector-chunks"), "balanced")
