@@ -1,12 +1,12 @@
 #include "rws-internal.h"
 
-void rws_encode_header(uint8_t* bytes, const rws_header* header)
+void rws_encode_header(uint8_t* bytes, const rws_writer* w)
 {
-  uint32_t version = RWS_FORMAT_VERSION | header->extensions;
+  uint32_t version = RWS_FORMAT_VERSION | w->versions;
   memcpy(bytes, RWS_MAGIC, RWS_MAGIC_SIZE);
-  bytes[RWS_CONTENT_OFFSET] = header->content;
+  bytes[RWS_CONTENT_OFFSET] = w->content;
   memcpy(bytes + RWS_VERSION_OFFSET, &version, sizeof(version));
-  bytes[RWS_FLAGS_OFFSET] = header->flags;
+  bytes[RWS_FLAGS_OFFSET] = w->initial_flags | w->flags;
 }
 
 /* Validate all requirements before initializing a decoder or restoring

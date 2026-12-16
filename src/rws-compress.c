@@ -1376,7 +1376,7 @@ static size_t process_block(
     rws_encoding gathered = { w->records->encoded, records, RWS_CODEC_RECORDS, RWS_FILTER_NONE };
     size_t bytes = block_size(n, &gathered, NULL);
     if (bytes < length + best.size) {
-      w->header.extensions |= rws_block_version(&gathered, NULL);
+      w->versions |= rws_block_version(&gathered, NULL);
       if (stats != NULL) {
         *stats = w->records->stats;
         account_block(w, stats, data, &gathered, bytes);
@@ -1411,7 +1411,7 @@ static size_t process_block(
 
   if (!emit)
     return length + best.size;
-  w->header.extensions |= rws_block_version(&best, plan);
+  w->versions |= rws_block_version(&best, plan);
   if (stats != NULL) {
     account_block(w, stats, data, &best, length + best.size);
     if (decimal_alternative)

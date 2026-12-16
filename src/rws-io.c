@@ -499,9 +499,9 @@ void rws_writer_commit_file(rws_writer* w)
 
   /* The last flush can select another block method. Rewrite just the
      fixed header if anything was added since rws_write_header(). */
-  if (w->header.extensions || w->header.flags != w->initial_flags) {
+  if (w->versions || w->flags) {
     uint8_t bytes[RWS_HEADER_SIZE];
-    rws_encode_header(bytes, &w->header);
+    rws_encode_header(bytes, w);
     if (fseek(w->file, 0, SEEK_SET) != 0 ||
         fwrite(bytes, 1, sizeof(bytes), w->file) != sizeof(bytes))
       Rf_error("rws: cannot write to '%s': %s", w->temp_path, strerror(errno));
@@ -532,7 +532,7 @@ SEXP rws_writer_commit_memory(rws_writer* w)
     size = w->output_size;
   }
 
-  rws_encode_header(data, &w->header);
+  rws_encode_header(data, w);
   check_result_size(w, size);
 
   SEXP bytes = Rf_allocVector(RAWSXP, (R_xlen_t) (size + w->borrowed_size));
