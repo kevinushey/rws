@@ -75,8 +75,14 @@ The balanced writer reserves four recent key slots (up to 4 MiB).
 A short column still advances the history, so the reader uses the same
 key numbers. For doubles the writer only retains keys if at least 32
 of 64 samples are whole numbers or a 256-row sample finds two repeat
-hits. This lets repeated fractional values serve as lookup keys without
-hashing every value in a column of unrelated doubles.
+hits. NA and other NaNs do not count as repeats.
+
+The writer samples eligible numeric columns directly. It builds the
+16-bit keys when a lookup or difference passes its sample, or before
+a callback can change the original bytes. Eviction can therefore
+discard an unused column without converting it. The writer copies
+dictionary indices from the reusable block buffer immediately and
+also converts columns inside a `data.table` immediately.
 
 The full search and the reader keep up to 20 MiB of keys. The full history holds
 the first 524,288 rows of the last 20 integer, double or ordinary string

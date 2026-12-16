@@ -225,6 +225,57 @@ test_that("sampled lookup keeps repeated fractional keys across skipped keys", {
   })
 })
 
+test_that("balanced converts only the keys that reach a trial", {
+  compression_test({
+    Sys.unsetenv("RWS_PREDICT")
+    set.seed(253)
+    stats <- function(x) .Call(rws:::r_rws_diagnostics, x)
+    n <- 131072L
+    noise <- replicate(6L, sample.int(5000L, n, TRUE), simplify = FALSE)
+    expect_identical(stats(noise)[["predict_key_rows"]], 0)
+
+    # Even with payload reuse off, a mutable table cannot lend its columns.
+    table <- structure(noise, class = "data.table")
+    expect_identical(stats(table)[["predict_key_rows"]], length(noise) * as.double(n))
+
+    # Only the last key is useful. A second block can reuse its codes.
+    id <- sample.int(20L, n, TRUE)
+    x <- c(noise, list(id, runif(20L)[id]))
+    counts <- stats(x)
+    expect_gt(counts[["lookup"]], 1)
+    expect_identical(counts[["predict_key_rows"]], as.double(n))
+    expect_identical(rws_unserialize(rws_serialize(x)), x)
+
+    # First use of a pair on a later block must include the row offset.
+    a <- noise[[1L]]
+    b <- noise[[2L]]
+    x <- list(a, b, replace(a - b, seq_len(n / 2), 0L))
+    counts <- stats(x)
+    expect_gt(counts[["difference"]], 0)
+    expect_identical(counts[["predict_key_rows"]], 2 * n)
+    expect_identical(rws_unserialize(rws_serialize(x)), x)
+
+    Sys.setenv(RWS_PREDICT = 1)
+    expect_identical(stats(noise)[["predict_key_rows"]], length(noise) * as.double(n))
+  })
+})
+
+test_that("missing values alone do not qualify a fractional key", {
+  compression_test({
+    Sys.unsetenv("RWS_PREDICT")
+    # Serializing a primitive forces the writer to finish pending keys.
+    key_rows <- function(x) .Call(rws:::r_rws_diagnostics, list(x, base::sum))[["predict_key_rows"]]
+    x <- seq_len(65536L) + 0.125
+    sample_rows <- 1L + (0:255) * 256L
+    for (missing in list(NA_real_, NaN)) {
+      x[sample_rows[1:12]] <- missing
+      expect_identical(key_rows(x), 0)
+      x[sample_rows[1:3]] <- 0.25
+      expect_identical(key_rows(x), 65536)
+    }
+  })
+})
+
 test_that("the sampled length limit applies to each trailing block", {
   compression_test({
     set.seed(235)

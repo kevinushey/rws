@@ -64,7 +64,10 @@ With [prediction](prediction.md) enabled, `predict_blocks` and
 `predict_bytes` cover all prediction methods together. The counters
 `adjacent`, `stride`, `difference`, `lookup`, `first_order` and
 `second_order` count winning blocks by
-method. Byte-aligned blocks use the existing repacked counters.
+method. `predict_key_rows` counts the rows converted to 16-bit keys,
+including dictionary indices and keys saved before callbacks. It
+excludes rows inspected only by a sample. Byte-aligned blocks use
+the existing repacked counters.
 
 The [column methods](columns.md) report `column_blocks` and
 `column_bytes` in total. The counts `grouped`, `linear`, `radix` and

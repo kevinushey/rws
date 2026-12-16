@@ -806,7 +806,7 @@ static void read_dictionary(rws_reader* r, SEXP x, R_xlen_t n)
       take = RWS_BLOCK_SIZE / sizeof(uint32_t);
     const uint8_t* data = rws_get_span(r, take * sizeof(uint32_t));
     if (r->histories.predict)
-      rws_remember_keys(&r->histories.lookup, data, (size_t) n, (size_t) i, take, 4);
+      rws_remember_indices(&r->histories.lookup, data, (size_t) n, (size_t) i, take);
     if (r->histories.transform)
       rws_cache_column(&r->histories.columns, data, (size_t) n, (size_t) i, take, 4);
     rws_reader_poll(r);

@@ -104,7 +104,7 @@ void rws_remember_literal(
   unsigned width = kind == RWS_INT ? 4 : 8;
   size_t rows = size / width;
   if (histories->predict)
-    rws_remember_keys(&histories->lookup, data, rows, 0, rows, width);
+    rws_remember_keys(&histories->lookup, data, rows, width, !in_data_table);
   if (histories->transform)
     rws_cache_column(&histories->columns, data, rows, 0, rows, width);
   if (histories->derive || histories->row_maps)

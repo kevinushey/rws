@@ -4,6 +4,7 @@
  * lossy: it selects a prediction, and the residual corrects every miss.
  */
 
+#include <math.h>
 #include <stdlib.h>
 
 #include "rws-internal.h"
@@ -42,8 +43,12 @@ static bool useful_key(const uint8_t* data, size_t count)
   bool used[256] = { false };
   unsigned repeats = 0;
   for (size_t j = 0; j < LOOKUP_SAMPLE; j++) {
+    double x;
+    memcpy(&x, data + 8 * (j * count / LOOKUP_SAMPLE), 8);
+    if (isnan(x)) /* NA and other NaNs alone do not make a useful key */
+      continue;
     uint64_t bits;
-    memcpy(&bits, data + 8 * (j * count / LOOKUP_SAMPLE), 8);
+    memcpy(&bits, &x, 8);
     size_t slot = ((bits ^ (bits >> 32)) * UINT64_C(0x9e3779b97f4a7c15)) >> 56;
     if (used[slot] && values[slot] == bits && ++repeats == 2)
       return true;
@@ -53,57 +58,115 @@ static bool useful_key(const uint8_t* data, size_t count)
   return false;
 }
 
-/* Integer vectors, real vectors and ordinary dictionary index vectors
-   share this history. Record dictionary ids before R's string conversion
-   can change which labels compare equal. */
-void rws_remember_keys(rws_key_history* history, const void* data, size_t rows, size_t start, size_t count, unsigned width)
+/* A skipped column still advances the history. Reuse the oldest buffer
+   without retaining its row count or a pointer into the original vector. */
+static rws_keys* next_key(rws_key_history* history)
+{
+  unsigned slots = history->sampled ? SAMPLE_KEYS : RWS_KEY_COLUMNS;
+  rws_keys* keys = history->keys;
+  uint16_t* values = keys[slots - 1].values;
+  memmove(keys + 1, keys, (slots - 1) * sizeof(*keys));
+  keys[0] = (rws_keys) { .values = values };
+  return keys;
+}
+
+static void reserve_keys(rws_key_history* history, rws_keys* key, size_t limit)
+{
+  uint16_t* values = realloc(key->values, limit * sizeof(uint16_t));
+  if (values == NULL)
+    Rf_error("rws: cannot allocate prediction keys");
+  key->values = values;
+  if (history->stats)
+    history->stats->values[RWS_STAT_predict_key_rows] += limit;
+}
+
+/* The sample and the full conversion must use the same 16-bit codes. */
+static inline uint16_t integer_key(const uint8_t* data, size_t i)
+{
+  uint16_t value;
+  memcpy(&value, data + 4 * i, 2);
+  return value;
+}
+
+static inline uint16_t double_key(const uint8_t* data, size_t i)
+{
+  int32_t whole = whole_number(data + 8 * i);
+  if (whole != INT32_MIN)
+    return (uint16_t) whole;
+
+  uint64_t bits;
+  memcpy(&bits, data + 8 * i, 8);
+  bits ^= bits >> 32;
+  return (uint16_t) ((bits * UINT64_C(0x9e3779b97f4a7c15)) >> 48);
+}
+
+static inline uint16_t sample_key(const rws_keys* key, size_t i)
+{
+  if (!key->source)
+    return key->values[i];
+  return key->width == 4 ? integer_key(key->source, i) : double_key(key->source, i);
+}
+
+static void materialize_keys(rws_key_history* history, rws_keys* key)
+{
+  if (!key->source)
+    return;
+
+  size_t limit = key->rows < RWS_KEY_ROWS ? key->rows : RWS_KEY_ROWS;
+  reserve_keys(history, key, limit);
+  if (key->width == 4) {
+    for (size_t i = 0; i < limit; i++)
+      key->values[i] = integer_key(key->source, i);
+  } else {
+    for (size_t i = 0; i < limit; i++)
+      key->values[i] = double_key(key->source, i);
+  }
+  key->source = NULL;
+}
+
+void rws_snapshot_keys(rws_key_history* history)
+{
+  if (!history->sampled)
+    return;
+  for (unsigned i = 0; i < SAMPLE_KEYS; i++)
+    materialize_keys(history, &history->keys[i]);
+}
+
+void rws_remember_keys(rws_key_history* history, const void* data, size_t rows, unsigned width, bool borrow)
+{
+  if (rows < RWS_KEY_MIN_ROWS)
+    return;
+
+  rws_keys* key = next_key(history);
+  size_t limit = rows < RWS_KEY_ROWS ? rows : RWS_KEY_ROWS;
+  if (history->sampled && (rows < SAMPLE_ROWS || (width == 8 && !useful_key(data, limit))))
+    return;
+  key->rows = rows;
+  key->source = data;
+  key->width = width;
+  if (!history->sampled || !borrow)
+    materialize_keys(history, key);
+}
+
+/* Dictionary ids arrive in a reusable block buffer. Copy each piece
+   before the buffer changes or R converts any labels. */
+void rws_remember_indices(rws_key_history* history, const void* data, size_t rows, size_t start, size_t count)
 {
   if (rows < RWS_KEY_MIN_ROWS || start >= RWS_KEY_ROWS)
     return;
 
-  size_t limit = rows < RWS_KEY_ROWS ? rows : RWS_KEY_ROWS;
-  rws_keys* keys = history->keys;
-  /* Only dictionary ids arrive in pieces. Even an omitted key must
-     advance the history so the reader resolves exactly the same ids. */
-  bool skip = history->sampled && (rows < SAMPLE_ROWS || (width == 8 && !useful_key(data, limit)));
-  if (start == 0) {
-    unsigned slots = history->sampled ? SAMPLE_KEYS : RWS_KEY_COLUMNS;
-    uint16_t* values = keys[slots - 1].values;
-    if (!skip) {
-      values = realloc(values, limit * sizeof(uint16_t));
-      if (values == NULL)
-        Rf_error("rws: cannot allocate prediction keys");
-    }
-    memmove(keys + 1, keys, (slots - 1) * sizeof(*keys));
-    keys->values = values;
-    keys->rows = 0; /* a dictionary can arrive in several pieces */
-  }
-
-  if (skip)
+  rws_keys* key = start == 0 ? next_key(history) : history->keys;
+  if (history->sampled && rows < SAMPLE_ROWS)
     return;
+  size_t limit = rows < RWS_KEY_ROWS ? rows : RWS_KEY_ROWS;
+  if (start == 0)
+    reserve_keys(history, key, limit);
   if (count > limit - start)
     count = limit - start;
-  const uint8_t* bytes = data;
-  uint16_t* out = keys->values + start;
-  if (width == 4) {
-    for (size_t i = 0; i < count; i++)
-      memcpy(out + i, bytes + i * 4, 2);
-  } else {
-    /* Keep small whole numbers useful for subtraction too. */
-    for (size_t i = 0; i < count; i++) {
-      int32_t whole = whole_number(bytes + i * 8);
-      if (whole != INT32_MIN) {
-        out[i] = (uint16_t) whole;
-      } else {
-        uint64_t bits;
-        memcpy(&bits, bytes + i * 8, 8);
-        bits ^= bits >> 32;
-        out[i] = (uint16_t) ((bits * UINT64_C(0x9e3779b97f4a7c15)) >> 48);
-      }
-    }
-  }
+  for (size_t i = 0; i < count; i++)
+    key->values[start + i] = integer_key(data, i);
   if (start + count == limit)
-    keys->rows = rows;
+    key->rows = rows;
 }
 
 void rws_forget_keys(rws_key_history* history)
@@ -168,9 +231,11 @@ static inline uint64_t word(const uint8_t* data, size_t i, unsigned width)
    without building a table proportional to the number of tuples. */
 static void choose_keys(rws_writer* w, const uint8_t* data, size_t count, unsigned width)
 {
+  bool sampled = w->histories.lookup.sampled;
+  unsigned slots = sampled ? SAMPLE_KEYS : RWS_KEY_COLUMNS;
   uint8_t choices[RWS_KEY_COLUMNS + 1] = { 0 };
   unsigned n = 0;
-  for (unsigned i = 0; i < RWS_KEY_COLUMNS; i++)
+  for (unsigned i = 0; i < slots; i++)
     if (w->histories.lookup.keys[i].rows == w->prediction.key_rows)
       choices[++n] = (uint8_t) (i + 1);
 
@@ -180,7 +245,6 @@ static void choose_keys(rws_writer* w, const uint8_t* data, size_t count, unsign
   /* A lookup cannot hit more often than its target repeats. Counting
      occupied buckets gives an upper bound even when two values collide.
      Reuse the packing scratch for the samples and the most recent rows. */
-  bool sampled = w->histories.lookup.sampled;
   size_t limit = sampled ? LOOKUP_SAMPLE : 1024;
   size_t samples = count < limit ? count : limit;
   size_t best = samples / (sampled ? 2 : 4);
@@ -198,6 +262,22 @@ static void choose_keys(rws_writer* w, const uint8_t* data, size_t count, unsign
   if (possible <= best)
     return;
 
+  /* Gather at most four 256-row samples after the target values in
+     the packing scratch. Pairs can reuse the same sampled keys. */
+  uint16_t* gathered = (uint16_t*) (values + samples);
+  const uint16_t* columns[RWS_KEY_COLUMNS + 1] = { NULL };
+  for (unsigned a = 1; a <= n; a++) {
+    const rws_keys* key = &w->histories.lookup.keys[choices[a] - 1];
+    if (sampled) {
+      for (size_t j = 0; j < samples; j++)
+        gathered[j] = sample_key(key, w->prediction.start + j * count / samples);
+      columns[a] = gathered;
+      gathered += samples;
+    } else {
+      columns[a] = key->values;
+    }
+  }
+
   /* Assign each trial a disjoint range of row numbers, so stale slots
      are recognizable without clearing the whole table for each tuple. */
   memset(last, 0, SLOTS * sizeof(*last));
@@ -210,14 +290,10 @@ static void choose_keys(rws_writer* w, const uint8_t* data, size_t count, unsign
     for (unsigned b = 0; b < a; b++) {
       /* Balanced searches single keys and pairs. */
       for (unsigned c = 0; c < (b && !sampled ? b : 1); c++) {
-        const uint16_t* keys[] = {
-          w->histories.lookup.keys[choices[a] - 1].values,
-          b ? w->histories.lookup.keys[choices[b] - 1].values : NULL,
-          c ? w->histories.lookup.keys[choices[c] - 1].values : NULL
-        };
+        const uint16_t* keys[] = { columns[a], columns[b], columns[c] };
         size_t hits = 0;
         for (size_t j = 0; j < samples; j++) {
-          size_t i = w->prediction.start + j * count / samples;
+          size_t i = sampled ? j : w->prediction.start + j * count / samples;
           uint32_t at = slot(keys, i);
           uint32_t prev = last[at];
           if (prev > base && values[prev - base - 1] == values[j])
@@ -239,7 +315,7 @@ static void choose_keys(rws_writer* w, const uint8_t* data, size_t count, unsign
 }
 
 /* Resolve all indices and bounds before using any column. */
-static void resolve(const rws_key_history* history, const prediction* p, size_t count, const uint16_t** keys)
+static void resolve(rws_key_history* history, const prediction* p, size_t count, const uint16_t** keys)
 {
   size_t start = p->parameter;
   if (start >= RWS_KEY_ROWS || count > RWS_KEY_ROWS - start)
@@ -254,10 +330,11 @@ static void resolve(const rws_key_history* history, const prediction* p, size_t 
     }
     if (id > RWS_KEY_COLUMNS)
       rws_corrupt("invalid prediction key");
-    const rws_keys* column = &history->keys[id - 1];
+    rws_keys* column = &history->keys[id - 1];
     if (column->rows < start + count || (rows && column->rows != rows))
       rws_corrupt("unavailable prediction key");
     rows = column->rows;
+    materialize_keys(history, column);
     keys[j] = column->values + start;
   }
 }
@@ -417,7 +494,8 @@ static arithmetic_trials sample_arithmetic(
   const uint8_t* data,
   size_t count,
   unsigned width,
-  const uint16_t* const* keys
+  const rws_keys* const* keys,
+  size_t start
 ) {
   unsigned adjacent = 0, difference = 0;
   uint32_t stride = 0;
@@ -433,8 +511,11 @@ static arithmetic_trials sample_arithmetic(
       continue;
     uint32_t cutoff = distance(x, y) / 8;
     adjacent += distance(x, sample_value(data, i + 1, width)) <= cutoff;
-    if (keys[0])
-      difference += distance(x, (uint32_t) keys[0][i] - keys[1][i]) <= cutoff;
+    if (keys[0]) {
+      uint32_t a = sample_key(keys[0], start + i);
+      uint32_t b = sample_key(keys[1], start + i);
+      difference += distance(x, a - b) <= cutoff;
+    }
   }
   return (arithmetic_trials) { adjacent >= 48, stride >= 32, difference >= 24 };
 }
@@ -474,19 +555,22 @@ size_t rws_encode_prediction(
 
   /* Select the two most recent equal-length keys before sampling. */
   prediction diff = { DIFFERENCE, { 0 }, (uint32_t) start, 0 };
-  const uint16_t* pair[3] = { NULL };
+  const rws_keys* pair[2] = { NULL };
   if (start + count <= RWS_KEY_ROWS) {
+    unsigned slots = sampled ? SAMPLE_KEYS : RWS_KEY_COLUMNS;
     unsigned found = 0;
-    for (unsigned i = 0; i < RWS_KEY_COLUMNS && found < 2; i++)
-      if (w->histories.lookup.keys[i].rows == w->prediction.key_rows)
+    for (unsigned i = 0; i < slots && found < 2; i++) {
+      const rws_keys* key = &w->histories.lookup.keys[i];
+      if (key->rows == w->prediction.key_rows) {
+        pair[1 - found] = key;
         diff.keys[1 - found++] = (uint8_t) (i + 1);
-    if (found == 2)
-      resolve(&w->histories.lookup, &diff, count, pair);
+      }
+    }
   }
 
   arithmetic_trials trial = { true, true, true };
   if (sampled) {
-    trial = sample_arithmetic(data, count, width, pair);
+    trial = sample_arithmetic(data, count, width, pair, start);
     if (!trial.adjacent && !trial.stride && !trial.difference)
       return best < n ? best : 0;
   }
@@ -508,7 +592,8 @@ size_t rws_encode_prediction(
 
     if (trial.difference && pair[0]) {
       diff.special = p.special;
-      if (arithmetic(&diff, pair, w->workspace.codes, count, (uint8_t*) w->workspace.wholes))
+      resolve(&w->histories.lookup, &diff, count, keys);
+      if (arithmetic(&diff, keys, w->workspace.codes, count, (uint8_t*) w->workspace.wholes))
         best = compress_prediction(w, &diff, count * 4, best, dest, scratch);
     }
   }

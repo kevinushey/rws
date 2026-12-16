@@ -275,7 +275,8 @@ void rws_unshuffle(const uint8_t* restrict source, uint8_t* restrict dest, size_
   X(dict_used) \
   X(dict_chunked) \
   X(dict_index_estimate) \
-  X(dict_reference_estimate)
+  X(dict_reference_estimate) \
+  X(predict_key_rows)
 
 #define RWS_STAT_INDEX(name) RWS_STAT_##name,
 enum {
@@ -367,18 +368,24 @@ static inline bool rws_tracks_payload(const rws_payloads* cache, size_t size)
 }
 
 /* A bounded history of numeric columns and ordinary dictionary indices.
-   Each slot owns its keys. No R object or address is used by the decoder. */
+   A sampled writer can borrow numeric bytes until the next callback.
+   Dictionary indices and the decoder always use owned keys. */
 typedef struct rws_keys {
   uint16_t* values;
   size_t rows;
+  const uint8_t* source;
+  unsigned width;
 } rws_keys;
 
 typedef struct rws_key_history {
   rws_keys keys[RWS_KEY_COLUMNS];
+  rws_diagnostics* stats;
   bool sampled; /* writer only; readers retain the full history */
 } rws_key_history;
 
-void rws_remember_keys(rws_key_history* history, const void* data, size_t rows, size_t start, size_t count, unsigned width);
+void rws_remember_keys(rws_key_history* history, const void* data, size_t rows, unsigned width, bool borrow);
+void rws_remember_indices(rws_key_history* history, const void* data, size_t rows, size_t start, size_t count);
+void rws_snapshot_keys(rws_key_history* history);
 void rws_forget_keys(rws_key_history* history);
 
 typedef struct rws_columns rws_columns;
