@@ -300,6 +300,25 @@ test_that("an active binding that cannot be replaced is left as it was", {
   expect_identical(calls, 0L)
 })
 
+test_that("loading an active binding leaves a locked ordinary binding alone", {
+  workspace <- new.env(parent = globalenv())
+  makeActiveBinding("x", global_fn(function() "loaded"), workspace)
+  file <- tempfile(fileext = ".rws")
+  on.exit(unlink(file))
+  rws_save(file, workspace)
+
+  for (hash in c(TRUE, FALSE)) {
+    target <- new.env(hash = hash, parent = globalenv())
+    target$x <- "ordinary"
+    lockBinding("x", target)
+
+    expect_error(rws_load(file, target), "locked binding")
+    expect_true(bindingIsLocked("x", target))
+    expect_false(bindingIsActive("x", target))
+    expect_identical(target$x, "ordinary")
+  }
+})
+
 test_that("a binding that cannot be removed is left as it was", {
   workspace <- new.env(parent = globalenv())
   makeActiveBinding("active", global_fn(function() "loaded"), workspace)
