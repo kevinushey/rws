@@ -924,6 +924,14 @@ test_that("a matching sample still needs the same type, size and every byte", {
     expect_false(reused(rws_serialize(kinds)))
     expect_false(reused(rws_serialize(outside)))
 
+    # A literal above the balanced budget must leave earlier slots intact.
+    eligible <- raw(2^20 + 1)
+    around <- list(eligible, outside[[3L]], eligible[])
+    bytes <- rws_serialize(around, "balanced")
+    expect_true(reused(bytes))
+    expect_identical(bytes[13] & as.raw(16), as.raw(16))
+    expect_identical(rws_unserialize(bytes), around)
+
     # The compact budget also applies to a single literal over 16 MiB.
     large <- outside[3:4]
     bytes <- rws_serialize(large, "compact")
