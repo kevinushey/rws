@@ -178,8 +178,10 @@ place. For another format version, start a new directory.</p></li>
 <code>tests/suite/test-format-compatibility.R</code> and add rejection
 cases to <code>tests/suite/test-header.R</code>. The suite compares the
 union of the frozen version 2 bitmaps with the features recognized by
-the reader. That check catches missing feature examples. The object
-tests check what the reader actually restores.</p></li>
+the reader. That check catches missing feature examples. One feature bit
+can cover several prediction or column methods. The suite checks their
+method IDs in the block payloads as well. The object tests check what
+the reader actually restores.</p></li>
 </ol>
 </div>
 <div class="section level3">
