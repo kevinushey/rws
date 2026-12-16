@@ -335,13 +335,18 @@ static void begin_literal(rws_writer* w, uint8_t kind, size_t rows)
   }
 }
 
+static void resume_polling(rws_writer* w)
+{
+  w->defer_poll = false;
+  if (w->poll_pending)
+    rws_writer_poll(w);
+}
+
 static void finish_literal(rws_writer* w)
 {
   memset(&w->prediction, 0, sizeof(w->prediction));
   rws_category(w, RWS_STAT_metadata);
-  w->defer_poll = false;
-  if (w->poll_pending)
-    rws_writer_poll(w);
+  resume_polling(w);
 }
 
 /* 'width' says what an element is made of, for compression; see rws_put_payload(). */
@@ -483,11 +488,15 @@ static bool write_chunks(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_t
     const SEXP* from = strings + start;
     size_t rows = n - start > RWS_CHUNK_ROWS ? RWS_CHUNK_ROWS : (size_t) (n - start);
     size_t count = plan_chunk(w, from, rows, labels);
+    if (start == 0 && count == 0) {
+      UNPROTECT(1);
+      return false;
+    }
+
+    /* Keep the indices and escaped strings in step with this chunk's
+       labels. An event hook can change a string during a flush. */
+    w->defer_poll = count != 0;
     if (start == 0) {
-      if (count == 0) {
-        UNPROTECT(1);
-        return false;
-      }
       w->flags |= RWS_HEADER_DICTIONARIES | RWS_HEADER_CHUNKS;
       if (w->stats != NULL)
         w->stats->values[RWS_STAT_dict_chunked]++;
@@ -514,6 +523,7 @@ static bool write_chunks(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_t
       }
     }
     start += (R_xlen_t) rows;
+    w->defer_poll = false;
     rws_writer_poll(w);
   }
   UNPROTECT(1);
@@ -613,6 +623,10 @@ static bool write_dictionary(rws_writer* w, const SEXP* strings, R_xlen_t n, uin
   rws_table* table = &w->dictionary;
   rws_table_reset(table, RWS_DICTIONARY_BITS + 2);
   SEXP labels = PROTECT(Rf_allocVector(STRSXP, (R_xlen_t) limit));
+
+  /* The second pass looks up every string in the first pass's table.
+     An event hook between them could introduce a string with no id. */
+  w->defer_poll = true;
   for (R_xlen_t i = 0; i < n; i++) {
     if (i != 0 && i % (RWS_INTERRUPT_BYTES / sizeof(SEXP)) == 0)
       rws_writer_poll(w);
@@ -709,6 +723,7 @@ static bool write_dictionary(rws_writer* w, const SEXP* strings, R_xlen_t n, uin
   }
 
   UNPROTECT(1);
+  resume_polling(w);
   return use;
 }
 

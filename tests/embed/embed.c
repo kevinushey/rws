@@ -533,6 +533,42 @@ static int chunk_poll_fails(void)
   return failed;
 }
 
+static void change_label(void)
+{
+  event_called = 1;
+  SET_STRING_ELT(event_target, 1, NA_STRING);
+}
+
+/* A poll while collecting labels, or while flushing a chunk's labels,
+   can introduce a string that has no index in the dictionary. */
+static int dictionary_poll_fails(int chunked)
+{
+  SEXP object = PROTECT(evaluate(
+    chunked
+      ? "list(raw(2^24 - 2^16), rep(sprintf('label-%05d', 1:8192), 8L))"
+      : "list(NULL, rep(sprintf('label-%05d', 1:128), 16385L))",
+    R_BaseEnv
+  ));
+  event_target = VECTOR_ELT(object, 1);
+  SEXP original = PROTECT(STRING_ELT(event_target, 1));
+  event_called = 0;
+  void (*old_events)(void) = ptr_R_ProcessEvents;
+  ptr_R_ProcessEvents = change_label;
+  SEXP bytes = PROTECT(rws_serialize_compact(object));
+  ptr_R_ProcessEvents = old_events;
+  event_target = R_NilValue;
+
+  SEXP out = PROTECT(rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes)));
+  unsigned flags = header_features(bytes) & 0x14;
+  int failed = !event_called || flags != (chunked ? 0x14 : 0x04) ||
+    STRING_ELT(VECTOR_ELT(out, 1), 1) != original;
+  if (failed)
+    printf("FAILED: dictionary poll (chunked %d, event %d, flags %u) restored %s instead of %s\n",
+           chunked, event_called, flags, CHAR(STRING_ELT(VECTOR_ELT(out, 1), 1)), CHAR(original));
+  UNPROTECT(4);
+  return failed;
+}
+
 static int poll_cases_fail(void)
 {
   int failed = interrupt_poll_fails();
@@ -545,7 +581,9 @@ static int poll_cases_fail(void)
 
 static int poll_fails(void)
 {
-  if (chunk_poll_fails() || poll_cases_fail())
+  int dictionaries_failed = dictionary_poll_fails(0);
+  dictionaries_failed |= dictionary_poll_fails(1);
+  if (dictionaries_failed || chunk_poll_fails() || poll_cases_fail())
     return 1;
 
   /* Disabling payload reuse leaves borrowing and prediction enabled. */
