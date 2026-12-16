@@ -37,6 +37,18 @@ test_that("compact finds repeated groups in dictionary and numeric columns", {
     newer <- older + sample(0:1, length(older), TRUE) * 4000L
     newer[rows] <- c(1:992, 1:16, 4017:4032)
     expect_identical(check(list(older, newer, runif(4000L)[older])), 2L)
+
+    # First visits fill the table, then every remaining row repeats.
+    # Both samples have enough repeats, but a block needs 4,096 values.
+    set.seed(2765)
+    key <- c(1:2000, sample.int(2000L, 2096L, TRUE))
+    target <- rnorm(2000L)[key]
+    short <- list(key[-4096L], target[-4096L])
+    Sys.setenv(RWS_GROUP_LOOKUP = 0)
+    before <- rws_serialize(short, "compact")
+    Sys.setenv(RWS_GROUP_LOOKUP = 1)
+    expect_true(identical(rws_serialize(short, "compact"), before))
+    expect_identical(check(list(key, target)), 1L)
   })
 })
 
