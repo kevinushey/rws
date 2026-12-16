@@ -702,9 +702,13 @@ static bool ordered_references(rws_writer* w, const SEXP* strings, R_xlen_t n)
   if (!w->try_string_deltas || n < 1024 || w->n_strings < 1024)
     return false;
 
+  /* Vary the offset within each interval so a periodic pattern does
+     not put the same kind of pair at every sample point. */
+  R_xlen_t width = n / 32;
   unsigned hits = 0;
-  for (int i = 0; i < 32; i++) {
-    const SEXP* pair = strings + (n / 32) * i;
+  for (unsigned i = 0; i < 32; i++) {
+    uint32_t hash = (i + 1) * 2654435761u;
+    const SEXP* pair = strings + width * i + hash % (width - 1);
     uint32_t a, b;
     if (pair[0] != pair[1] && rws_table_get(&w->table, pair[0], &a) &&
         rws_table_get(&w->table, pair[1], &b) && (a > b ? a - b : b - a) <= 256)

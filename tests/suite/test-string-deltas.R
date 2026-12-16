@@ -9,9 +9,10 @@ test_that("ordered references use differences within a character vector", {
     mixed[1000] <- NA
     attr(mixed, "last") <- ids[10]
     x <- list(ids, copy, subset, mixed, mixed, c("first", "", ids[9]))
-    for (mode in c("balanced", "compact")) {
+    for (mode in c("fast", "balanced", "compact")) {
       Sys.setenv(RWS_STRING_DELTAS = 0)
       before <- rws_serialize(x, mode)
+      expect_identical(bitwAnd(as.integer(before[13]), 2L), 0L)
       Sys.unsetenv("RWS_STRING_DELTAS")
       bytes <- rws_serialize(x, mode)
       expect_true(bitwAnd(as.integer(bytes[13]), 2L) != 0L)
@@ -24,14 +25,32 @@ test_that("ordered references use differences within a character vector", {
       expect_error(rws_unserialize(bytes), "unexpected string differences")
     }
 
-    for (value in list(ids, list(ids, sample(ids)), list(ids, rep(ids[1], 10000)))) {
-      Sys.setenv(RWS_STRING_DELTAS = 0)
-      before <- rws_serialize(value)
-      Sys.unsetenv("RWS_STRING_DELTAS")
-      expect_identical(rws_serialize(value), before)
+    expect_identical(bitwAnd(as.integer(rws_serialize(x, "none")[13]), 2L), 0L)
+  })
+})
+
+test_that("the ordered reference sample skips shuffled ids and runs", {
+  compression_test({
+    set.seed(3)
+    n <- 200000L
+    ids <- sprintf("id-%07d", sample.int(9999999L, n))
+
+    # Taking the first pair of every interval would see 32 small steps
+    # even though the rest of the vector is shuffled.
+    set.seed(112)
+    j <- sample.int(n)
+    at <- 1L + (0:31) * (n %/% 32L)
+    j[at] <- 1:32
+    j[at + 1L] <- 2:33
+    cases <- list(ids, list(ids, ids[j]), list(ids, sample(ids)), list(ids, rep(ids[1], 10000)))
+    for (mode in c("fast", "balanced", "compact")) {
+      for (value in cases) {
+        Sys.setenv(RWS_STRING_DELTAS = 0)
+        before <- rws_serialize(value, mode)
+        Sys.unsetenv("RWS_STRING_DELTAS")
+        expect_true(identical(rws_serialize(value, mode), before))
+      }
     }
-    for (mode in c("none", "fast"))
-      expect_identical(bitwAnd(as.integer(rws_serialize(x, mode)[13]), 2L), 0L)
   })
 })
 

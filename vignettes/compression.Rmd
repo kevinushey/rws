@@ -27,6 +27,11 @@ automatically.
 | `"balanced"` or `TRUE` (default) | Look for repeated vector data, small integer differences, common scales in doubles and short numeric fields in lists of records. |
 | `"compact"` | Search more thoroughly for repeated data and patterns across columns when file size matters most. Writes can take longer, and both reads and writes can use more memory. |
 
+All three compressed modes can save space when character vectors share
+keys in similar order. For example, if you save a table and a subset of
+its rows together, rws can store the small steps between successive
+string IDs in the subset.
+
 ## Compare two ways to record the same measurements
 
 Suppose a meter records how many units of electricity a household
