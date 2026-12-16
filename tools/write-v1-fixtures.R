@@ -91,6 +91,7 @@ rws_write(v1_text(), path("text"), "compact")
 rws_write(v1_strings(), path("strings"), "balanced")
 rws_write(v1_wide(), path("wide"), "compact")
 rws_write(v1_doubles(), path("doubles"), "compact")
+rws_write(v1_masks(), path("masks"), "compact")
 
 # Keep competing predictors from displacing the individual filters.
 Sys.setenv(
