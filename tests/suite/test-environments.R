@@ -329,6 +329,50 @@ test_that("an environment with more bindings than a new table takes keeps its la
   expect_identical(length(from), length(to))
   bytes[at + seq_along(to) - 1L] <- to
   expect_error(rws_unserialize(bytes), "duplicate binding")
+
+  # An earlier empty table can consume the stream's size allowance.
+  # The later table must still reject a repeated visible binding.
+  outer <- list(new.env(parent = emptyenv(), size = 2^20), crowded)
+  bytes <- rws_serialize(outer, compress = FALSE)
+  at <- grepRaw(from, bytes, fixed = TRUE, all = TRUE)
+  expect_length(at, 1L)
+  bytes[at + seq_along(to) - 1L] <- to
+  expect_error(rws_unserialize(bytes), "duplicate binding")
+})
+
+test_that("a fitted table still rejects duplicate visible bindings", {
+  candidates <- character()
+  for (i in 1:1200) {
+    name <- sprintf("v%04d", i)
+    probe <- new.env(parent = emptyenv(), size = 29L)
+    assign(name, i, probe)
+    if (which(env.profile(probe)$counts == 1L) == 1L)
+      candidates <- c(candidates, name)
+    if (length(candidates) == 27L)
+      break
+  }
+  skip_if(length(candidates) < 27L, "not enough names share one hash chain")
+
+  crowded <- new.env(parent = emptyenv(), size = 29L)
+  for (i in seq_along(candidates)) {
+    if (i %% 5L == 0L)
+      crowded <- unserialize(serialize(crowded, NULL))
+    assign(candidates[[i]], i, crowded)
+  }
+  expect_identical(env.profile(crowded)$size, 29L)
+  expect_identical(which(env.profile(crowded)$counts > 0L), 1L)
+
+  outer <- list(new.env(parent = emptyenv(), size = 2^20), crowded)
+  bytes <- rws_serialize(outer, compress = FALSE)
+  # The fitted table grows while R inserts these bindings.
+  expect_gt(env.profile(rws_unserialize(bytes)[[2L]])$size, 29L)
+  nms <- names(crowded)
+  from <- charToRaw(nms[[length(nms) - 24L]])
+  to <- charToRaw(nms[[length(nms)]])
+  at <- grepRaw(from, bytes, fixed = TRUE, all = TRUE)
+  expect_length(at, 1L)
+  bytes[at + seq_along(to) - 1L] <- to
+  expect_error(rws_unserialize(bytes), "binding")
 })
 
 test_that("a forced promise keeps its environment, or the lack of one", {
