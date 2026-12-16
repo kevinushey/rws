@@ -168,12 +168,20 @@ and keeps it only when smaller.
 
 ## Sharing compressed files
 
-The current development build writes format 2. Upgrade readers before
-writers when sharing files. A format 1 reader cannot read format 2, even
-with `compress = FALSE`. Within format 2 a newer writer can use an
-encoding that an older reader lacks. The reader checks required features
-before restoring workspace bindings. Other errors can occur later in a
-load, so use a fresh environment if partial results would be a problem.
+This development build reads and writes only format 2, even with
+`compress = FALSE`. Within format 2, upgrade readers before writers. A
+newer writer can use an encoding that an older reader lacks.
+
+If you still use format 1, first move your readers and then your writers
+to a build such as
+[`d7687a1`](https://github.com/kevinushey/rws/tree/d7687a135228553677e16e7953297cdcfc315010)
+that reads both formats and writes format 2. Use that build to read and
+resave any format 1 files or raw vectors you need. Once all your inputs
+are in format 2, you can switch to this build.
+
+The reader checks the format version and required features before
+restoring workspace bindings. Other errors can occur later in a load, so
+use a fresh environment if partial results would be a problem.
 
 Starting with the first stable release, newer releases will read files
 and raw vectors from earlier stable releases in all compression modes. A

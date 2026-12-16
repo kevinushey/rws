@@ -110,9 +110,9 @@ cars <- rws_unserialize(bytes)
 
 ## Format compatibility
 
-The API and file format are still in development. This build writes
-format 2. It also reads format 1, but a reader that only knows format 1
-cannot read new files, even with compression off.
+The API and file format are still in development. This build reads and
+writes **format 2 only**, in all compression modes. It cannot read files
+or raw vectors saved in format 1 by earlier development builds.
 
 Starting with the first release designated stable, each later release
 will read files and raw vectors written by earlier stable releases. This

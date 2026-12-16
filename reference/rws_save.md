@@ -117,9 +117,9 @@ environment only after `rws_load()` succeeds.
 
 ## Format compatibility
 
-This development build writes format 2 and reads formats 1 and 2. A
-reader that only supports format 1 cannot read format 2, even with
-compression off.
+This development build reads and writes only format 2, even with
+compression off. It rejects other format versions before restoring any
+workspace bindings.
 
 Starting with the first release designated stable, later releases will
 read files and raw vectors written by earlier stable releases in any

@@ -137,14 +137,14 @@ and binding behavior. At that first release, record the release name
 here and in the user documentation and verify the fixture suite with the
 release build. The format version and the package version are
 independent.</p>
-<p>The suite already reads frozen development snapshots for formats 1
-and 2. These are regression inputs. Keeping them does not extend the
-release guarantee to development builds. The first format 2 snapshot
-used commit <code>395b94a</code>, R 4.6.1,
-<code>aarch64-apple-darwin23</code> and <code>C.UTF-8</code>. The two
-snapshots share the object definitions in
-<code>tests/fixtures/v1/values.R</code>. Each has its own manifest and
-checksums.</p>
+<p>The suite reads frozen format 2 files in
+<code>tests/fixtures/v2/</code> and checks them against the object
+definitions in <code>tests/fixtures/values.R</code>. The manifest
+records each file’s writer commit and checksum. The first snapshot used
+commit <code>395b94a</code>, R 4.6.1,
+<code>aarch64-apple-darwin23</code> and <code>C.UTF-8</code>. Keeping
+these regression inputs does not extend the release guarantee to
+development builds.</p>
 <p>After installing the package under test, run the compatibility and
 header tests from the repository root.</p>
 <div class="sourceCode" id="cb4"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb4-1"><a href="#cb4-1" tabindex="-1"></a><span class="kw">(</span><span class="bu">cd</span> tests <span class="kw">&amp;&amp;</span> <span class="va">RWS_TESTS</span><span class="op">=</span><span class="st">'format-compatibility|header'</span> <span class="ex">Rscript</span> run.R<span class="kw">)</span></span></code></pre></div>

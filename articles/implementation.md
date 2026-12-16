@@ -46,16 +46,13 @@ byte and a one-byte count of the bytes in the required feature bitmap.
 Bit zero is the low bit of the first byte. The writer reserves space for
 every feature it can emit and sets bits only for features the stream
 uses. This lets it finish the header after the last block without moving
-the payload. The reader treats omitted high bytes as zero and rejects
-any unknown set bit before restoring bindings.
+the payload. The native encoding name, when present, follows the bitmap.
 
-Version 1 stored features 8 through 31 in the high three bytes of the
-version word, followed by a separate flag byte for features 0 through 7.
-The reader still recognizes this layout. In both versions the native
-encoding name, when present, follows the features.
+The reader accepts only version 2. It treats omitted high bytes as zero
+and rejects any unknown set bit before restoring bindings.
 
-Here is the complete layout of `shared` after the header in both
-versions. The bytes in the left column are hexadecimal.
+Here is the complete layout of `shared` after the header. The bytes in
+the left column are hexadecimal.
 
 | Bytes           | Meaning                                           |
 |:----------------|:--------------------------------------------------|

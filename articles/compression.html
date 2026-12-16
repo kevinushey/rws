@@ -235,13 +235,18 @@ level 6 and keeps it only when smaller.</p>
 <div class="section level2">
 <h2 id="sharing-compressed-files">Sharing compressed files<a class="anchor" aria-label="anchor" href="#sharing-compressed-files"></a>
 </h2>
-<p>The current development build writes format 2. Upgrade readers before
-writers when sharing files. A format 1 reader cannot read format 2, even
-with <code>compress = FALSE</code>. Within format 2 a newer writer can
-use an encoding that an older reader lacks. The reader checks required
-features before restoring workspace bindings. Other errors can occur
-later in a load, so use a fresh environment if partial results would be
-a problem.</p>
+<p>This development build reads and writes only format 2, even with
+<code>compress = FALSE</code>. Within format 2, upgrade readers before
+writers. A newer writer can use an encoding that an older reader
+lacks.</p>
+<p>If you still use format 1, first move your readers and then your
+writers to a build such as <a href="https://github.com/kevinushey/rws/tree/d7687a135228553677e16e7953297cdcfc315010" class="external-link"><code>d7687a1</code></a>
+that reads both formats and writes format 2. Use that build to read and
+resave any format 1 files or raw vectors you need. Once all your inputs
+are in format 2, you can switch to this build.</p>
+<p>The reader checks the format version and required features before
+restoring workspace bindings. Other errors can occur later in a load, so
+use a fresh environment if partial results would be a problem.</p>
 <p>Starting with the first stable release, newer releases will read
 files and raw vectors from earlier stable releases in all compression
 modes. A writer may choose a different encoding for the same object. The

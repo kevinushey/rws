@@ -106,9 +106,9 @@ run its method. Only read files and raw vectors you trust.</p>
     <h2 id="format-compatibility">Format compatibility<a class="anchor" aria-label="anchor" href="#format-compatibility"></a></h2>
 
 
-<p>This development build writes format 2 and reads formats 1 and 2.
-A reader that only supports format 1 cannot read format 2, even with
-compression off.</p>
+<p>This development build reads and writes only format 2, even with
+compression off. It rejects other format versions before restoring
+any workspace bindings.</p>
 <p>Starting with the first release designated stable, later releases
 will read files and raw vectors written by earlier stable releases
 in any compression mode. The guarantee covers the documented behavior
