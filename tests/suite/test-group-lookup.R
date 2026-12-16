@@ -46,6 +46,15 @@ test_that("group lookup preserves exceptions, attributes and shared columns", {
     attr(frame, "units") <- "metres"
     x <- list(frame, frame$label, frame$value, frame$value[])
     Sys.setenv(RWS_PREDICT = 1, RWS_GROUP_LOOKUP = 1)
+    # Isolate the first numeric block so no dictionary or later block
+    # can account for the lookup that handles the exceptions.
+    first <- list(key[1:32768], y[1:32768])
+    bytes <- rws_serialize(first, "compact")
+    blocks <- written_blocks(bytes)
+    at <- blocks$payload[blocks$filter == "predict"]
+    expect_identical(bytes[at], as.raw(3))
+    expect_true(identical(rws_unserialize(bytes), first, num.eq = FALSE, single.NA = FALSE))
+
     bytes <- rws_serialize(x, "compact")
     expect_true(has_feature(bytes, 12))
     out <- rws_unserialize(bytes)
@@ -105,7 +114,7 @@ test_that("a marginal dictionary win does not activate prediction history", {
   })
 })
 
-test_that("group lookup needs a full history and skips runs and unrelated values", {
+test_that("group lookup needs a full history and skips sorted and unrelated values", {
   compression_test({
     set.seed(2763)
     key <- sample.int(4000L, 65536L, TRUE)
@@ -123,5 +132,30 @@ test_that("group lookup needs a full history and skips runs and unrelated values
     unchanged(list(key, sample(values)), "compact")
     i <- order(key)
     unchanged(list(key[i], values[i]), "compact")
+  })
+})
+
+test_that("sampled repeats within runs do not count toward the lookup threshold", {
+  compression_test({
+    set.seed(2764)
+    key <- sample.int(4000L, 32768L, TRUE)
+    values <- rnorm(4000L)
+    # A full double block samples every 32nd row. Give it exactly
+    # 16 repeats and make each a continuation of a run.
+    rows <- 1L + (0:1023) * 32L
+    key[rows] <- c(1:1008, 1:16)
+    previous <- utils::tail(rows, 16L) - 1L
+    key[previous] <- 1:16
+    Sys.setenv(RWS_PREDICT = 1, RWS_GROUP_LOOKUP = 1)
+    lookup <- function(key) {
+      bytes <- rws_serialize(list(key, values[key]), "compact")
+      blocks <- written_blocks(bytes)
+      bytes[blocks$payload[blocks$filter == "predict"]]
+    }
+    expect_length(lookup(key), 0L)
+
+    # Changing only the preceding rows makes all 16 repeats eligible.
+    key[previous] <- 2:17
+    expect_identical(lookup(key), as.raw(3))
   })
 })
