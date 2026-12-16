@@ -486,9 +486,9 @@ matches usually saves little.
 
 ### Deciding how much to try
 
-The writer in `src/rws-io.c` starts with the cost of storing the
-original bytes. It compares candidate sizes **including the block
-header**. Candidates for a numeric block include shuffled bytes
+The block encoder in `src/rws-compress.c` starts with the cost of
+storing the original bytes. It compares candidate sizes **including the
+block header**. Candidates for a numeric block include shuffled bytes
 compressed with Zstandard, packed bits, and packed bits compressed with
 Zstandard. If none saves space, the block stays unfiltered and
 uncompressed. Block headers can therefore make incompressible input

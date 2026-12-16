@@ -526,8 +526,8 @@ searching longer for matches usually saves little.</p>
 <div class="section level3">
 <h3 id="deciding-how-much-to-try">Deciding how much to try<a class="anchor" aria-label="anchor" href="#deciding-how-much-to-try"></a>
 </h3>
-<p>The writer in <code>src/rws-io.c</code> starts with the cost of
-storing the original bytes. It compares candidate sizes
+<p>The block encoder in <code>src/rws-compress.c</code> starts with the
+cost of storing the original bytes. It compares candidate sizes
 <strong>including the block header</strong>. Candidates for a numeric
 block include shuffled bytes compressed with Zstandard, packed bits, and
 packed bits compressed with Zstandard. If none saves space, the block
