@@ -113,7 +113,7 @@ Lengths and IDs use a variable number of bytes. Each byte contributes
 seven bits, least significant group first, and its high bit says
 whether another byte follows. That puts IDs 0 through 127 in one
 byte each and explains the three bytes `80 80 04` for the length
-(`4 * 128^2`). The format is laid out in `src/rws-internal.h`.
+(`4 * 128^2`). The format is laid out in `src/rws-format.h`.
 
 ## Restoring a workspace
 

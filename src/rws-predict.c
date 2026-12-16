@@ -79,13 +79,24 @@ void rws_forget_keys(rws_history* history)
  * shuffled residuals. The header holds the method, three one-based key
  * positions (zero if unused), a 32-bit stride or row offset, and one
  * optional double pattern. Every block resets its predictor.
- *
- * Keep this order in sync with RWS_STAT_adjacent through RWS_STAT_lookup.
  */
 enum { ADJACENT, STRIDE, DIFFERENCE, LOOKUP };
 #define HEADER_SIZE 16
 #define SLOT_BITS 14
 #define SLOTS (1u << SLOT_BITS)
+
+unsigned rws_prediction_stat(unsigned method)
+{
+  static const unsigned counters[] = {
+    [ADJACENT] = RWS_STAT_adjacent,
+    [STRIDE] = RWS_STAT_stride,
+    [DIFFERENCE] = RWS_STAT_difference,
+    [LOOKUP] = RWS_STAT_lookup,
+    [RWS_ORDERED_FIRST] = RWS_STAT_first_order,
+    [RWS_ORDERED_FIRST + 1] = RWS_STAT_second_order
+  };
+  return counters[method];
+}
 
 typedef struct prediction {
   uint8_t method;

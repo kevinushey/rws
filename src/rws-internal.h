@@ -18,216 +18,7 @@
 # error "rws does not support big-endian platforms"
 #endif
 
-/*
- * File layout
- * -----------
- *
- *   header   8 magic bytes, 1 content byte, format version (u32), 1 flag byte
- *   encoding with RWS_HEADER_ENCODING: 1 byte for its length, and the name
- *            of the native encoding of the session that wrote the file
- *   content  a binding block (workspace) or one item (object)
- *   RWS_END
- *
- * Counts and IDs outside vector payloads are LEB128 varints.
- *
- * With RWS_HEADER_BLOCKS, everything after the header is a sequence of
- * blocks, which decode to the content and RWS_END:
- *
- *   block    decoded size, method byte, [packing], [stored size], data
- *
- * The method byte holds RWS_CODEC_* in its low four bits and RWS_FILTER_*
- * in its high four. The pair 0x42 denotes packing doubles with a
- * different scale for each element, with a stored length and its own
- * header as described in rws-filter.c. The pair 0x52 denotes a
- * compressed double dictionary with a stored length.
- * A filter is what was done to the block's elements
- * before the codec saw them, and is undone after it; see rws-filter.c. A
- * packing filter says how in the block's header:
- *
- *   packing  1 byte: bits per element, and the number of special elements
- *                    in the top two bits
- *            1 byte: scale (RWS_FILTER_PACK8 only)
- *            base, a zigzag varint
- *            8 bytes for each special element (RWS_FILTER_PACK8 only)
- *
- * Stored blocks with a variable-length filter payload include its byte count.
- * PREDICT4 and PREDICT8 contain a prediction header and one or more
- * Zstandard frames of shuffled residuals. They may refer to earlier payloads by
- * position in a bounded history. See rws-predict.c for the layout.
- * COLUMNS4 and COLUMNS8 carry a separate header and frame for grouping,
- * linear residuals, mixed-radix values or derived columns. See
- * rws-columns.c and rws-derived.c.
- * A compressed block includes its stored size, smaller than the input
- * to the codec. The data of RWS_CODEC_ZSTD is one
- * Zstandard frame or several, one after another, which together decode to
- * what the codec was given. RWS_CODEC_RECORDS contains a presence byte
- * followed by blocks for a scatter map, the intervening bytes and up to
- * four numeric streams. See encode_records().
- * RWS_CODEC_PREFIX stores a four-byte little-endian prefix length and
- * a frame using that many bytes from the end of the preceding unfiltered
- * blocks. These blocks each have at least RWS_FILTER_MIN_SIZE decoded
- * bytes. The prefix length counts towards the stored size when comparing
- * encodings. A block decodes to at most RWS_BLOCK_SIZE bytes.
- * The payload of a vector starts a block of its own
- * unless it is small, so a reader can decode most of it straight into the
- * vector.
- *
- * An item starts with a tag byte: an item kind in the low five bits and
- * RWS_FLAG_* in the rest. An item with RWS_FLAG_SHARED is given the next
- * object id, and later occurrences of the same object are written as
- * RWS_REF to that id. Most kinds take their id as soon as the tag is read;
- * RWS_CLOSURE, RWS_ENV, RWS_WRAP and RWS_NATIVE can only be created once their
- * children are known, so they take it after those children, and write a
- * byte there saying whether a child already defined the object (see
- * write_postorder_marker()).
- *
- * RWS_CUSTOM stores the class and package of a registered wrapper and one
- * item for the representation it returned. The restored object takes the
- * next id after that item. A representation cannot refer back to it.
- *
- * RWS_SAME_DATA is a vector with the contents of the object with the given
- * id, sharing its data, and attributes of its own: what was a vector and a
- * wrapper around it, in whichever order they were written; see
- * write_item().
- *
- * Strings have their own id space; see write_string(). With
- * RWS_HEADER_BLOCKS and RWS_HEADER_DICTIONARIES a character vector can
- * also be RWS_STR_DICT.
- * Its entries are ordinary strings (including NA), written once in
- * order of first use. Each element is a 32-bit index into that
- * dictionary, starting at zero, compressed like an integer payload.
- */
-
-#define RWS_MAGIC "\x89RWS\r\n\x1a\n"
-#define RWS_MAGIC_SIZE 8
-
-#define RWS_CONTENT_WORKSPACE 'W'
-#define RWS_CONTENT_OBJECT 'O'
-
-#define RWS_HEADER_SIZE (RWS_MAGIC_SIZE + 6)
-#define RWS_HEADER_BLOCKS 0x01
-#define RWS_HEADER_ENCODING 0x02
-#define RWS_HEADER_DICTIONARIES 0x04
-#define RWS_HEADER_CUSTOM 0x08
-
-/* A reserved RWS_STR length introduces a vector whose references are
-   zigzag differences from the last non-missing string id (initially 0).
-   New strings and NA retain their usual representation. */
-#define RWS_VERSION_STRING_DELTAS (1u << 25)
-#define RWS_STRING_DELTA_MARKER (UINT64_MAX - 3)
-
-#define RWS_HEADER_CHUNKS 0x10
-#define RWS_HEADER_PAYLOADS 0x20
-#define RWS_HEADER_SHADOWED 0x40
-
-/* A plain environment can carry its frame as cells, even in a stream
-   without compressed blocks. Older readers must stop at the header. */
-#define RWS_VERSION_FRAME_CELLS (1u << 15)
-
-/* Announce nonzero promise states before any workspace bindings are read. */
-#define RWS_VERSION_PROMISE_STATE (1u << 16)
-
-/* A zero dictionary size introduces chunks of at most 65536 rows.
-   Each starts with its label count. Zero means ordinary strings.
-   Otherwise the count itself is the escape index, with escaped strings
-   in row order after all indices. */
-#define RWS_CHUNK_ROWS 65536
-#define RWS_CHUNK_LABELS 16384
-
-/* Mark streams only if a block uses this extension. */
-#define RWS_VERSION_PALETTE (1u << 9)
-#define RWS_FILTER_PALETTE4 7
-#define RWS_FILTER_PALETTE8 8
-
-/* All four-bit filter tags are occupied. Translate this method byte
-   to an internal filter number at the block header boundary. */
-#define RWS_VERSION_SCALES (1u << 19)
-#define RWS_METHOD_SCALES8 0x42
-#define RWS_FILTER_SCALES8 16
-
-#define RWS_VERSION_DOUBLE_DICTIONARY (1u << 27)
-#define RWS_METHOD_DOUBLE_DICTIONARY 0x52
-#define RWS_FILTER_DOUBLE_DICTIONARY 17
-
-#define RWS_VERSION_XOR64 (1u << 11)
-#define RWS_FILTER_XOR64 11
-
-#define RWS_VERSION_DELTA (1u << 10)
-#define RWS_FILTER_DELTA4 9
-#define RWS_FILTER_DELTA8 10
-
-#define RWS_VERSION_PATCHES (1u << 8)
-#define RWS_FILTER_PATCHES4 5
-#define RWS_FILTER_PATCHES8 6
-
-/* A matrix row dictionary replaces the length and data of an integer
-   or double vector. Its attributes follow in the usual order. */
-#define RWS_VERSION_MATRIX_ROWS (1u << 23)
-#define RWS_MATRIX_MARKER (UINT64_MAX - 1)
-
-/* Row-major data for a wide matrix, preceded by its two dimensions. */
-#define RWS_VERSION_WIDE (1u << 26)
-#define RWS_WIDE_MARKER (UINT64_MAX - 2)
-
-#define RWS_VERSION_ORDERED (1u << 22)
-#define RWS_ORDERED_FIRST 4
-#define RWS_VERSION_PREDICT (1u << 12)
-#define RWS_FILTER_PREDICT4 12
-#define RWS_FILTER_PREDICT8 13
-
-#define RWS_VERSION_COLUMNS (1u << 13)
-/* The two column filters share their tags. The first payload byte
-   determines which version bit and which history are required. */
-#define RWS_VERSION_DERIVED (1u << 14)
-#define RWS_DERIVED_FIRST 6
-#define RWS_FILTER_COLUMNS4 14
-#define RWS_FILTER_COLUMNS8 15
-
-/* The most entries in the dictionary of one character vector. */
-#define RWS_DICTIONARY_BITS 12
-#define RWS_DICTIONARY_MAX (1u << RWS_DICTIONARY_BITS)
-
-/* The longest name of an encoding that is written or read. */
-#define RWS_ENCODING_MAX 63
-
-#define RWS_CODEC_STORED 0
-#define RWS_CODEC_ZSTD 1
-#define RWS_CODEC_RECORDS 6
-#define RWS_VERSION_RECORDS (1u << 21)
-/* A one-byte stride and one frame of bytes in stride order. */
-#define RWS_CODEC_STRING_PLANES 7
-#define RWS_VERSION_STRING_PLANES (1u << 24)
-#define RWS_MAX_STRING_STRIDE 64
-#define RWS_CODEC_PREFIX 3
-#define RWS_VERSION_PREFIX (1u << 17)
-#define RWS_CODEC_MASK 0x0f
-
-#define RWS_FILTER_NONE 0
-#define RWS_FILTER_SHUFFLE4 1 /* bytes of 4-byte elements, shuffled */
-#define RWS_FILTER_SHUFFLE8 2
-#define RWS_FILTER_PACK4 3    /* 32-bit integers, bit-packed */
-#define RWS_FILTER_PACK8 4    /* doubles, bit-packed */
-
-#define RWS_PACK_BITS_MASK 0x3f
-#define RWS_PACK_SPECIAL_SHIFT 6
-
-/* The most that a packed block can have of elements kept as they are. */
-#define RWS_MAX_SPECIAL 3
-
-/* The highest power of ten that packed doubles are divided by. */
-#define RWS_MAX_EXPONENT 9
-
-/* PACK8 and PATCHES8 share a scale byte. Codes 10..18 multiply by
-   10^-1..10^-9, and 19..80 divide by the integers 3..64. */
-#define RWS_VERSION_GRID (1u << 18)
-#define RWS_GRID_OFFSET 16
-#define RWS_MAX_GRID (RWS_GRID_OFFSET + 64)
-
-/* Whole numbers up to 2^53 are doubles exactly. */
-#define RWS_WHOLE_LIMIT 9007199254740992.0
-
-/* Unpacking may read this far past the packed elements. */
-#define RWS_PACK_SLACK 8
+#include "rws-format.h"
 
 /*
  * Doubles packed with a power of ten other than zero come back as they
@@ -251,142 +42,6 @@ static inline bool rws_exact_division(void)
   return RWS_EXACT_DIVISION && one + DBL_EPSILON / 2 == 1 &&
          one + 3 * DBL_EPSILON / 4 > 1;
 }
-
-enum {
-  RWS_NULL = 0,
-  RWS_REF = 1,         /* id */
-  RWS_MISSING_ARG = 2,
-  RWS_GLOBAL_ENV = 3,
-  RWS_BASE_ENV = 4,
-  RWS_EMPTY_ENV = 5,
-  RWS_ROOT_ENV = 6,    /* the environment being saved, or loaded into */
-  RWS_NAMESPACE = 7,   /* n, n strings: the namespace spec */
-  RWS_PACKAGE_ENV = 8, /* string: the environment's name */
-  RWS_SYMBOL = 9,      /* string */
-  RWS_CHAR = 10,       /* string */
-  RWS_LGL = 11,        /* n, payload */
-  RWS_INT = 12,
-  RWS_REAL = 13,
-  RWS_CPLX = 14,
-  RWS_RAW = 15,
-  RWS_STR = 16,        /* n, n strings */
-  RWS_LIST = 17,       /* n, n items */
-  RWS_EXPR = 18,
-  RWS_PAIRLIST = 19,   /* n, shape, [n cell types], n cells, tail item */
-  RWS_CLOSURE = 20,    /* RWS_CLOSURE_*, formals, body, env, [marker] */
-  RWS_ENV = 21,        /* parent, marker, RWS_ENV_*, [hash table size, chains], binding block or frame cells */
-  RWS_EXTPTR = 22,     /* tag, protected */
-  RWS_WEAKREF = 23,
-  RWS_OBJECT = 24,
-  RWS_WRAP = 25,       /* RWS_WRAP_*, wrapped vector, [marker] */
-  RWS_NATIVE = 26,     /* n, n hook items, marker, size, R serialization */
-  RWS_SAME_DATA = 27,  /* id */
-  RWS_PROMISE = 28,    /* RWS_PROMISE_*, code, then env, or value and [env] */
-  RWS_STR_DICT = 29,   /* n, k, k strings, n indices */
-  RWS_CUSTOM = 30,     /* class string, package string, item */
-  RWS_END = 31
-};
-
-#define RWS_KIND_MASK 0x1f
-#define RWS_FLAG_ATTR 0x20   /* attributes follow, ended by RWS_NULL */
-#define RWS_FLAG_S4 0x40
-#define RWS_FLAG_SHARED 0x80
-
-/* Flags on the RWS_NULL ending the attributes. Older readers can
-   still read the terminator by its kind alone. */
-#define RWS_NULL_GROWABLE 0x20
-#define RWS_NULL_INVERT_OBJECT 0x40 /* object bit differs from what setting class gives */
-
-/* Older writers exchanged dim and dimnames and marked the name of
-   dim. The slot bit on an attribute name never changed its layout. */
-#define RWS_DIM_SWAPPED 0x20
-#define RWS_SLOT_VALUE 0x40
-
-#define RWS_MARKER_NEW 0
-#define RWS_MARKER_DEFINED 1 /* followed by the object's id */
-
-/* Which cells of a pairlist are LANGSXP or DOTSXP rather than LISTSXP. */
-#define RWS_SHAPE_LIST 0  /* none */
-#define RWS_SHAPE_CALL 1  /* the first is LANGSXP */
-#define RWS_SHAPE_MIXED 2 /* given by a byte per cell: one of the other three */
-#define RWS_SHAPE_DOTS 3  /* the first is DOTSXP */
-
-/* The high four bits of a cell's flag byte hold what rws_cell_note() returns. */
-#define RWS_CELL_TAG 0x01
-#define RWS_CELL_ATTR 0x02
-#define RWS_CELL_S4 0x04
-#define RWS_CELL_NOTE_SHIFT 4
-
-/*
- * The low bits of a binding's flag byte hold its rws_binding_type. Two
- * more hold what rws_binding_missing() returns. A forced binding with
- * RWS_BINDING_PROMISE_ENV is followed, after its value, by the environment
- * that its promise still holds.
- *
- * The value of an RWS_BINDING_VALUE binding can be an RWS_PROMISE, which
- * makes the binding a delayed or a forced one. A shared default argument
- * is an RWS_BINDING_DELAYED with the missing bits set, the promise as
- * its code and RWS_EMPTY_ENV as its environment. See share_promise().
- */
-#define RWS_BINDING_TYPE_MASK 0x07
-#define RWS_BINDING_LOCKED 0x08
-#define RWS_BINDING_MISSING_SHIFT 4
-#define RWS_BINDING_MISSING_MASK 0x03
-#define RWS_BINDING_PROMISE_ENV 0x40
-#define RWS_BINDING_SHADOWED 0x80
-
-/* Only when names repeat, the count of bindings is followed by this
-   otherwise invalid flags byte and the count of shadowed bindings. */
-#define RWS_BINDING_DUPLICATES 0xff
-
-/*
- * A promise that has its value is followed by that after its code, and
- * with RWS_PROMISE_ENV by the environment it still holds. One that has
- * no value is followed by its environment. The remaining bits hold
- * PRSEEN, zero unless RWS_VERSION_PROMISE_STATE is set.
- */
-#define RWS_PROMISE_FORCED 0x01
-#define RWS_PROMISE_ENV 0x02
-#define RWS_PROMISE_SEEN_SHIFT 2
-
-/* Whether R's JIT compiler has decided about a closure; see rws_closure_jit(). */
-#define RWS_CLOSURE_NOJIT 0x01
-#define RWS_CLOSURE_MAYBEJIT 0x02
-
-/* RWS_ENV_HASHED is followed by the size of the hash table, and by how
-   many of its chains have a binding. */
-#define RWS_ENV_LOCKED 0x01
-#define RWS_ENV_HASHED 0x02
-#define RWS_ENV_CELLS 0x04
-
-/* RWS_ENV_CELLS is followed by a count and that many cells in frame
-   order. Each has a flags byte, a symbol or NULL, its value (including
-   a promise as such) and, with RWS_FRAME_ATTR, its attributes. */
-#define RWS_FRAME_NOTE_MASK 0x0f
-#define RWS_FRAME_S4 0x10
-#define RWS_FRAME_ATTR 0x20
-#define RWS_FRAME_LOCKED 0x40
-#define RWS_FRAME_ACTIVE 0x80
-
-/*
- * What a wrapper knows about its vector; see rws_wrapper_metadata(). The
- * low bits are 0 if nothing is known about its order, and R's code for
- * the order plus three otherwise.
- */
-#define RWS_WRAP_SORTED_MASK 0x07
-#define RWS_WRAP_SORTED_BIAS 3
-#define RWS_WRAP_NO_NA 0x08
-
-/* In the encoding that the header names, which matters for other than ASCII. */
-#define RWS_ENC_NATIVE 0
-#define RWS_ENC_UTF8 1
-#define RWS_ENC_LATIN1 2
-#define RWS_ENC_BYTES 3
-
-#define RWS_BUFFER_SIZE ((size_t) 1 << 18)
-
-/* A writer cuts a block from its buffer, and a reader decodes one into its own. */
-#define RWS_BLOCK_SIZE RWS_BUFFER_SIZE
 
 /*
  * A writer or a reader of blocks looks for an interrupt each time this
@@ -566,64 +221,69 @@ void rws_shuffle(const uint8_t* restrict source, uint8_t* restrict dest, size_t 
 void rws_unshuffle(const uint8_t* restrict source, uint8_t* restrict dest, size_t n, unsigned width);
 
 /* Only the developer benchmark and tests attach counters to a writer. */
+#define RWS_DIAGNOSTICS(X) \
+  X(metadata) \
+  X(numeric) \
+  X(character) \
+  X(native) \
+  X(raw) \
+  X(mixed) \
+  X(stored_bytes) \
+  X(plain_bytes) \
+  X(shuffled_bytes) \
+  X(packed_bytes) \
+  X(repacked_bytes) \
+  X(palette_bytes) \
+  X(xor64_bytes) \
+  X(delta_bytes) \
+  X(patches_bytes) \
+  X(predict_bytes) \
+  X(column_bytes) \
+  X(record_bytes) \
+  X(stored_blocks) \
+  X(plain_blocks) \
+  X(shuffled_blocks) \
+  X(packed_blocks) \
+  X(repacked_blocks) \
+  X(palette_blocks) \
+  X(xor64_blocks) \
+  X(delta_blocks) \
+  X(patches_blocks) \
+  X(predict_blocks) \
+  X(column_blocks) \
+  X(record_blocks) \
+  X(grouped) \
+  X(linear) \
+  X(radix) \
+  X(derived) \
+  X(adjacent) \
+  X(stride) \
+  X(difference) \
+  X(lookup) \
+  X(first_order) \
+  X(second_order) \
+  X(pack_width) \
+  X(pack_precision) \
+  X(pack_exceptions) \
+  X(pack_skipped) \
+  X(pack_lost) \
+  X(decimal_plans) \
+  X(dict_short) \
+  X(dict_periodic) \
+  X(dict_limit) \
+  X(dict_single) \
+  X(dict_cost) \
+  X(dict_used) \
+  X(dict_chunked) \
+  X(dict_index_estimate) \
+  X(dict_reference_estimate)
+
+#define RWS_STAT_INDEX(name) RWS_STAT_##name,
 enum {
-  RWS_STAT_metadata,
-  RWS_STAT_numeric,
-  RWS_STAT_character,
-  RWS_STAT_native,
-  RWS_STAT_raw,
-  RWS_STAT_mixed,
-  RWS_STAT_stored_bytes,
-  RWS_STAT_plain_bytes,
-  RWS_STAT_shuffled_bytes,
-  RWS_STAT_packed_bytes,
-  RWS_STAT_repacked_bytes,
-  RWS_STAT_palette_bytes,
-  RWS_STAT_xor64_bytes,
-  RWS_STAT_delta_bytes,
-  RWS_STAT_patches_bytes,
-  RWS_STAT_predict_bytes,
-  RWS_STAT_column_bytes,
-  RWS_STAT_record_bytes,
-  RWS_STAT_stored_blocks,
-  RWS_STAT_plain_blocks,
-  RWS_STAT_shuffled_blocks,
-  RWS_STAT_packed_blocks,
-  RWS_STAT_repacked_blocks,
-  RWS_STAT_palette_blocks,
-  RWS_STAT_xor64_blocks,
-  RWS_STAT_delta_blocks,
-  RWS_STAT_patches_blocks,
-  RWS_STAT_predict_blocks,
-  RWS_STAT_column_blocks,
-  RWS_STAT_record_blocks,
-  RWS_STAT_grouped,
-  RWS_STAT_linear,
-  RWS_STAT_radix,
-  RWS_STAT_derived,
-  RWS_STAT_adjacent,
-  RWS_STAT_stride,
-  RWS_STAT_difference,
-  RWS_STAT_lookup,
-  RWS_STAT_first_order,
-  RWS_STAT_second_order,
-  RWS_STAT_pack_width,
-  RWS_STAT_pack_precision,
-  RWS_STAT_pack_exceptions,
-  RWS_STAT_pack_skipped,
-  RWS_STAT_pack_lost,
-  RWS_STAT_decimal_plans,
-  RWS_STAT_dict_short,
-  RWS_STAT_dict_periodic,
-  RWS_STAT_dict_limit,
-  RWS_STAT_dict_single,
-  RWS_STAT_dict_cost,
-  RWS_STAT_dict_used,
-  RWS_STAT_dict_chunked,
-  RWS_STAT_dict_index_estimate,
-  RWS_STAT_dict_reference_estimate,
+  RWS_DIAGNOSTICS(RWS_STAT_INDEX)
   RWS_STAT_COUNT
 };
+#undef RWS_STAT_INDEX
 
 typedef struct rws_diagnostics {
   double values[RWS_STAT_COUNT];
@@ -633,16 +293,6 @@ typedef struct rws_diagnostics {
   size_t plain_trials;
   size_t whole_trials;
 } rws_diagnostics;
-
-/* How the elements of one block are packed; see rws-filter.c. */
-typedef struct rws_packing {
-  unsigned failure;  /* diagnostic counter for a rejected plan */
-  int64_t base;
-  uint8_t bits;      /* per element, at most 32 */
-  uint8_t exponent;  /* decimal exponent or grid scale */
-  uint8_t n_special;
-  uint64_t special[RWS_MAX_SPECIAL]; /* the bits of each special double */
-} rws_packing;
 
 /* The number of bytes that 'count' elements of 'bits' bits each pack into. */
 size_t rws_packed_size(size_t count, unsigned bits);
@@ -1070,6 +720,17 @@ typedef struct rws_reader {
   char* translated;
   size_t translated_capacity;
 } rws_reader;
+
+/* ---- block format ---- */
+
+bool rws_raw_fill(rws_reader* r, size_t n);
+uint8_t rws_raw_u8(rws_reader* r);
+unsigned rws_filter_width(unsigned filter);
+uint32_t rws_block_version(const rws_encoding* chosen, const rws_packing* plan);
+size_t rws_encode_block_header(uint8_t* header, size_t n, const rws_encoding* chosen, const rws_packing* packing);
+void rws_read_block_header(rws_reader* r, rws_block* b);
+void rws_account_method(rws_diagnostics* stats, const rws_encoding* chosen, size_t size);
+unsigned rws_prediction_stat(unsigned method);
 
 size_t rws_wide_shape(rws_reader* r, size_t* rows, unsigned width);
 void rws_read_wide(rws_reader* r, uint8_t* data, size_t n, unsigned width, size_t rows);
