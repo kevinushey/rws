@@ -37,6 +37,24 @@ test_that("version 2 fixtures match their manifest and cover all features", {
   expect_identical(covered, known)
 })
 
+# The first byte of each prediction or column payload selects a method.
+# The header alone cannot tell us which of a family's methods we decoded.
+test_that("version 2 fixtures cover the prediction and column methods", {
+  predictions <- columns <- integer()
+  for (file in list.files(fixture_dir, pattern = "[.]rws$", full.names = TRUE)) {
+    bytes <- readBin(file, "raw", file.size(file))
+    if (!has_feature(bytes, 0))
+      next
+
+    blocks <- written_blocks(bytes)
+    methods <- function(filter) as.integer(bytes[blocks$payload[blocks$filter == filter]])
+    predictions <- c(predictions, methods("predict"))
+    columns <- c(columns, methods("column"))
+  }
+  expect_setequal(predictions, 0:5) # Predictors 0..3 and ordered differences 4..5
+  expect_setequal(columns, 0:8)     # Column transforms 0..5 and derived columns 6..8
+})
+
 test_that("objects retain their values, sharing and cycles", {
   for (out in read_fixture("objects")) {
     expect_identical(out$v, c(1L, NA_integer_, -3L))
@@ -178,6 +196,23 @@ test_that("vector chunks preserve shifted data and aliases", {
 check_fixture("filters", fixture_filters())
 check_fixture("records", fixture_records())
 check_fixture("columns", fixture_columns())
+check_fixture("radix", fixture_radix())
+check_fixture("groups", fixture_groups())
+
+test_that("lookup uses the oldest slot and shifts keys between dictionary blocks", {
+  file <- fixture_path("lookup")
+  bytes <- readBin(file, "raw", file.size(file))
+  blocks <- written_blocks(bytes)
+  at <- blocks$payload[blocks$filter == "predict"]
+  lookup <- at[bytes[at] == as.raw(3)]
+  expect_identical(bytes[lookup + 1L], as.raw(c(20, 1, 2)))
+
+  expected <- fixture_lookup()
+  for (out in read_fixture("lookup")) {
+    expect_true(identical(out, expected, num.eq = FALSE, single.NA = FALSE))
+    expect_true(same_object(out[[3L]], out[[4L]]))
+  }
+})
 
 test_that("restores row selections and independent columns", {
   bits <- fixture_features(fixture_path("row-maps"))
@@ -209,8 +244,12 @@ test_that("reuses a mask across widths and preserves sharing", {
 })
 
 if (packs_decimals()) {
+  check_fixture("derived", fixture_derived())
   check_fixture("decimals", fixture_decimals())
 } else {
+  test_that("affine prediction requires exact arithmetic", {
+    expect_error(rws_read(fixture_path("derived")), "cannot be read exactly")
+  })
   test_that("decimals require exact arithmetic", {
     expect_error(rws_read(fixture_path("decimals")), "cannot be read exactly")
   })

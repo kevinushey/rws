@@ -20,3 +20,7 @@ wide.rws	395b94a	compact	43ac02656be37e8a01650e96a24d3fa7	Wide matrix rows
 doubles.rws	395b94a	compact	e6a70f5debeede779a379d20aaf50b7d	Large double dictionary
 masks.rws	b08ae80	compact	657205e016e2a7f3adb882a2eae2e232	Shared integer and double missing positions, aliases and payload reuse
 transpose.rws	8f93343	balanced	25134677e41ef40581c8c1055c90ab75	Transposed integer matrix, distinct attributes and shared references
+derived.rws	7976eae	compact	a3294d6af59973f2306538ff62492be2	Remainders and affine predictions with signed zero, NA and NaN
+groups.rws	7976eae	compact	c648f14e70301f0ee8ab294976984cb9	Raw grouping and grouped integer deltas
+lookup.rws	7976eae	compact	3d8abefc7097655836cc0e966ce6729a	Oldest prediction key, shifts between dictionary blocks, aliases and stride
+radix.rws	7976eae	compact	6dcedaf4f1ca33f7f77931942b518476	Mixed-radix values, deltas and differences between clock times
