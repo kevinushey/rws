@@ -230,3 +230,23 @@ test_that("compact enables each size optimization by default", {
     expect_true(identical(rws_unserialize(compact), cases, num.eq = FALSE, single.NA = FALSE))
   })
 })
+
+test_that("a wrapper changing a compression switch affects only subsequent writes", {
+  compression_test({
+    wrap <- function(x) {
+      Sys.setenv(RWS_PALETTE = "0")
+      NULL
+    }
+    rws_register_wrapper("change_palette", wrap, identity)
+    on.exit(rws_unregister_wrapper("change_palette"), add = TRUE)
+
+    set.seed(27)
+    x <- list(structure(list(), class = "change_palette"), sample(runif(1000L), 32768L, TRUE))
+    filters <- function() written_blocks(rws_serialize(x, "balanced"))$filter
+
+    Sys.setenv(RWS_PALETTE = "1")
+    expect_true("palette" %in% filters())
+    expect_identical(Sys.getenv("RWS_PALETTE"), "0")
+    expect_false("palette" %in% filters())
+  })
+})

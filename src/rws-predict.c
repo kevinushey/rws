@@ -145,8 +145,8 @@ static void choose_keys(rws_writer* w, const uint8_t* data, size_t count, unsign
      Reuse the packing scratch for the samples and the most recent rows. */
   size_t samples = count < 1024 ? count : 1024;
   size_t best = samples / 4;
-  uint32_t* last = w->codes;
-  uint64_t* values = (uint64_t*) w->wholes;
+  uint32_t* last = w->workspace.codes;
+  uint64_t* values = (uint64_t*) w->workspace.wholes;
   memset(last, 0, SLOTS * sizeof(*last));
   size_t possible = 0;
   for (size_t j = 0; j < samples; j++) {
@@ -334,7 +334,7 @@ static size_t compress_prediction(
   uint8_t* dest,
   uint8_t* scratch
 ) {
-  size_t length = rws_zstd_compress(w->encoder, w->wholes, bytes, scratch, best - HEADER_SIZE);
+  size_t length = rws_zstd_compress(w->workspace.encoder, w->workspace.wholes, bytes, scratch, best - HEADER_SIZE);
   if (!length || length + HEADER_SIZE >= best)
     return best;
 
@@ -367,24 +367,24 @@ size_t rws_encode_prediction(
     prediction p = { LOOKUP, { 0 }, (uint32_t) start, 0 };
     memcpy(p.keys, w->lookup, 3);
     resolve(&w->history, &p, count, keys);
-    lookup(keys, data, count, width, (uint32_t*) w->wholes, (uint8_t*) w->codes, false);
-    rws_shuffle((uint8_t*) w->codes, (uint8_t*) w->wholes, n, width);
+    lookup(keys, data, count, width, (uint32_t*) w->workspace.wholes, (uint8_t*) w->workspace.codes, false);
+    rws_shuffle((uint8_t*) w->workspace.codes, (uint8_t*) w->workspace.wholes, n, width);
     best = compress_prediction(w, &p, n, best, dest, scratch);
   }
 
   uint32_t stride;
   prediction p = { ADJACENT, { 0 }, 1, 0 };
-  if (integers(data, count, width, w->codes, &stride, &p.special)) {
+  if (integers(data, count, width, w->workspace.codes, &stride, &p.special)) {
     /* A common unit, e.g. 3600 seconds, can help both before and after
        differencing. Adjacent predictions skip missing values. */
     if (stride > 1)
       p.parameter = stride;
-    if (arithmetic(&p, keys, w->codes, count, (uint8_t*) w->wholes))
+    if (arithmetic(&p, keys, w->workspace.codes, count, (uint8_t*) w->workspace.wholes))
       best = compress_prediction(w, &p, count * 4, best, dest, scratch);
 
     if (stride > 1) {
       p.method = STRIDE;
-      if (arithmetic(&p, keys, w->codes, count, (uint8_t*) w->wholes))
+      if (arithmetic(&p, keys, w->workspace.codes, count, (uint8_t*) w->workspace.wholes))
         best = compress_prediction(w, &p, count * 4, best, dest, scratch);
     }
 
@@ -400,7 +400,7 @@ size_t rws_encode_prediction(
         p.method = DIFFERENCE;
         p.parameter = (uint32_t) start;
         resolve(&w->history, &p, count, keys);
-        if (arithmetic(&p, keys, w->codes, count, (uint8_t*) w->wholes))
+        if (arithmetic(&p, keys, w->workspace.codes, count, (uint8_t*) w->workspace.wholes))
           best = compress_prediction(w, &p, count * 4, best, dest, scratch);
       }
     }
@@ -449,7 +449,7 @@ size_t rws_encode_ordered(rws_writer* w, const uint8_t* data, size_t n, uint8_t*
     return 0;
 
   size_t best = n;
-  uint8_t* planes = (uint8_t*) w->wholes;
+  uint8_t* planes = (uint8_t*) w->workspace.wholes;
   for (unsigned order = 1; order <= 2; order++) {
     uint64_t previous = 0, step = 0;
     for (size_t i = 0; i < n; i += 8) {
@@ -457,14 +457,14 @@ size_t rws_encode_ordered(rws_writer* w, const uint8_t* data, size_t n, uint8_t*
       uint64_t diff = key - previous;
       uint64_t error = order == 1 ? diff : diff - step;
       uint64_t code = (error << 1) ^ (0 - (error >> 63));
-      memcpy((uint8_t*) w->codes + i, &code, 8);
+      memcpy((uint8_t*) w->workspace.codes + i, &code, 8);
       previous = key;
       step = diff;
     }
-    rws_shuffle((uint8_t*) w->codes, planes, n, 8);
+    rws_shuffle((uint8_t*) w->workspace.codes, planes, n, 8);
     size_t used = 1;
     for (size_t i = 0; i < n; i += count) {
-      size_t size = rws_zstd_compress(w->encoder, planes + i, count, scratch + used, best - used);
+      size_t size = rws_zstd_compress(w->workspace.encoder, planes + i, count, scratch + used, best - used);
       if (!size) {
         used = best;
         break;
