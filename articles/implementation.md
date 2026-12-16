@@ -604,9 +604,11 @@ for decompression independent of the length of the column.
 
 In balanced and compact modes, the two vectors in `list(x, x + 0L)` from
 the opening example can cost almost as little to save as `list(x, x)`.
-The writer looks back at the last 16 eligible vectors whose data the
-writer stored in full. Logical, integer, double, complex and raw vectors
-with 16 KiB to 1 MiB of element data qualify.
+The writer keeps up to 256 recent literal payloads. They can occupy at
+most 16 MiB together in balanced mode and 64 MiB in compact mode.
+Logical, integer, double, complex and raw vectors qualify when their
+element data occupies at least 16 KiB and fits the budget. Each new
+entry displaces the oldest entries until it fits.
 
 Balanced mode samples nine eight-byte words spread across each vector.
 It compares every byte of the most recent vector with a matching type,
@@ -630,11 +632,11 @@ payload references add no entries. Ordinary string dictionary indices
 supply lookup and column keys one block at a time. The writer finishes
 updating the histories before running a deferred interrupt check.
 
-On a match, the writer records which of the 16 slots holds the data. The
-reader copies those bytes into a new vector and reads its own
-attributes. The two vectors still occupy separate memory after loading.
-A reference to the same object, as in `list(x, x)`, still uses an object
-ID and restores a single vector.
+On a match, the writer records the slot number in one byte. The reader
+copies those bytes into a new vector and reads its own attributes. The
+two vectors still occupy separate memory after loading. A reference to
+the same object, as in `list(x, x)`, still uses an object ID and
+restores a single vector.
 
 ## Choosing what to measure
 
