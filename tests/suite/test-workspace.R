@@ -82,22 +82,33 @@ test_that("compiled code that refers to the global environment goes where that i
 
 test_that("searching compiled constants stops at the C stack limit", {
   skip_if_not(length(setdiff(ls(globalenv(), all.names = TRUE), ".Random.seed")) == 0L)
-  skip_if(is.na(Cstack_info()[["size"]]), "R does not check the C stack")
+  size <- Cstack_info()[["size"]]
+  skip_if(is.na(size) || size > 8e6, "the C stack limit is unknown or too large")
+  depth <- 100000L
 
-  # Saving the global environment searches the constants before asking
-  # R to serialize the bytecode. The nested list is only in the code.
-  x <- NULL
-  for (i in 1:100000)
-    x <- list(x)
-  f <- compiler::cmpfun(as.function(list(call("quote", x)), envir = globalenv()))
-  assign("f", f, globalenv())
-  on.exit(rm(f, envir = globalenv()))
-
+  # The global environment at the end of the constant makes the writer
+  # write the expression if the search finishes. A wrapper at the front
+  # stops it before it could overflow while writing the list instead.
+  rws_register_wrapper("rws_search", function(x) stop("finished the search"), identity)
+  on.exit(rws_unregister_wrapper("rws_search"))
   file <- tempfile()
   on.exit(unlink(file), add = TRUE)
-  # A stack overflow can bypass the calling handlers in expect_error().
-  error <- tryCatch(rws_save(file, globalenv()), error = identity)
-  expect_match(conditionMessage(error), "C stack")
+  save <- function(x) {
+    constant <- list(structure(1L, class = "rws_search"), x, globalenv())
+    f <- compiler::cmpfun(as.function(list(call("quote", constant)), envir = globalenv()))
+    assign("f", f, globalenv())
+    on.exit(rm(f, envir = globalenv()))
+    # A stack overflow can bypass the calling handlers in expect_error().
+    tryCatch(rws_save(file, globalenv()), error = conditionMessage)
+  }
+
+  expect_match(save(list()), "finished the search")
+  x <- NULL
+  for (i in seq_len(depth))
+    x <- list(x)
+  result <- save(x)
+  skip_if(identical(result, "finished the search"), "the search fits this C stack")
+  expect_match(result, "C stack")
 })
 
 test_that("a function in an attribute of an ALTREP vector goes where the global environment is loaded", {
