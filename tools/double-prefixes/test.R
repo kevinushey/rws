@@ -36,7 +36,8 @@ for (n in 32761:32769) {
 }
 check(rep(x, 3L), 1L)
 check(rep(c(1, 2, 3, NA_real_), 8192L), 1L, FALSE)
-check(x[1:100], 1L, FALSE)
+check(x[1:4095], 25L, FALSE)
+check(x[1:4096], 25L)
 set.seed(3)
 check(40 + rnorm(32768, sd = .5), 16L, FALSE)
 
