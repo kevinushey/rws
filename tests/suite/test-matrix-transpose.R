@@ -132,3 +132,26 @@ test_that("a transpose checks its feature bit, slot, kind and stride", {
   header[flags_byte] <- header[flags_byte] | as.raw(32L)
   expect_error(rws_unserialize(stream()), "invalid transpose reference")
 })
+
+test_that("a transpose leaves slot one for the next literal", {
+  # Build the stream without the writer. Even if both sides advanced
+  # the ring for a transpose, the final slot byte here would catch it.
+  header <- file_header(rws_serialize(1L, TRUE))
+  header[flags_byte] <- header[flags_byte] | as.raw(32)
+  header[extension_bytes[3]] <- as.raw(128)
+  a <- matrix(rep_len(1:17, 4096L), 128L)
+  b <- rep_len(31:39, 4096L)
+  # The dim symbol is the first object with an ID. Its second use
+  # names object zero, independently of the two payload slots.
+  shape <- function(d) c(as.raw(c(12, 2)), writeBin(d, raw()), as.raw(0))
+  payload <- c(
+    as.raw(c(17, 4, 44)), varints(length(a)), writeBin(as.vector(a), raw()),
+    as.raw(c(137, 26)), charToRaw("dim"), shape(dim(a)),
+    as.raw(c(44, 247, rep(255, 8), 1, 0, 32, 1, 0)), shape(rev(dim(a))),
+    as.raw(12), varints(length(b)), writeBin(b, raw()),
+    as.raw(c(12, rep(255, 9), 1, 1, 31))
+  )
+  out <- rws_unserialize(c(header, varints(length(payload)), as.raw(0), payload))
+  expect_identical(out, list(a, t(a), b, b))
+  expect_false(same_object(out[[3]], out[[4]]))
+})
