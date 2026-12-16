@@ -106,18 +106,19 @@ The `rws-sys` crate declares the C API and builds the library from
 source. Building the crate requires a C compiler. You can build
 and link without installing R.
 
+This example uses the development version from GitHub. To use rws
+0.2.0, set `rev` in the `rws-sys` dependency to the full SHA of the
+merge commit for [PR #311](https://github.com/kevinushey/rws/pull/311).
+
 ```toml
 [dependencies]
-rws-sys = "0.1"
+rws-sys = { git = "https://github.com/kevinushey/rws" }
 libloading = "0.8"
 
 # Optimize the C library even in debug builds.
 [profile.dev.package.rws-sys]
 opt-level = 3
 ```
-
-To use the development version, replace the `rws-sys` line with
-`rws-sys = { git = "https://github.com/kevinushey/rws" }`.
 
 If you opened R's library with [libloading](https://docs.rs/libloading/),
 pass it to `initialize()` once R is running.

@@ -55,7 +55,7 @@ extern "C" {
 #endif
 
 #define RWS_VERSION_MAJOR 0
-#define RWS_VERSION_MINOR 1
+#define RWS_VERSION_MINOR 2
 #define RWS_VERSION_PATCH 0
 
 /* On-disk format read and written by this library. */

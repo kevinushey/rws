@@ -154,9 +154,9 @@ also tries level 6 and keeps it only when smaller.
 
 ## Sharing compressed files
 
-This development build reads and writes only format 2, even with
-`compress = FALSE`. Within format 2, upgrade readers before writers.
-A newer writer can use an encoding that an older reader lacks.
+rws 0.2.0 reads and writes only format 2, even with `compress = FALSE`.
+Within format 2, upgrade readers before writers. A newer writer can
+use an encoding that an older reader lacks.
 
 If you still use format 1, first move your readers and then your writers
 to a build such as [`d7687a1`](https://github.com/kevinushey/rws/tree/d7687a135228553677e16e7953297cdcfc315010)
@@ -168,12 +168,12 @@ The reader checks the format version and required features before
 restoring workspace bindings. Other errors can occur later in a load,
 so use a fresh environment if partial results would be a problem.
 
-Starting with the first stable release, newer releases will read files
-and raw vectors from earlier stable releases in all compression modes.
-A writer may choose a different encoding for the same object. The
-guarantee concerns the restored values and documented sharing behavior.
-It excludes development builds and assumes a supported platform and
-compatible R, packages and wrapper methods.
+If you save a file or raw vector with rws 0.2.0 or a later stable
+release, every subsequent release will be able to read it, in any
+compression mode. A writer may choose a different encoding for the same
+object. The guarantee covers restored values and documented sharing
+and binding behavior. It excludes development builds and assumes a
+supported platform and compatible R, packages and wrapper methods.
 
 Some compressed numeric vectors require IEEE 754 double-precision
 division with rounding to nearest. Use `compress = FALSE` to exchange

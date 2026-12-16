@@ -17,13 +17,17 @@ the values restored from compressed files. If your application embeds R, see
 
 ## Install the R package
 
-To install rws from GitHub, you'll need a C compiler and the `remotes`
-package.
+To install the development version of rws from GitHub, you'll need
+a C compiler and the `remotes` package.
 
 ```r
 install.packages("remotes")  # if needed
 remotes::install_github("kevinushey/rws")
 ```
+
+To install rws 0.2.0, set the `ref` argument of `install_github()` to
+the full SHA of the merge commit for
+[PR #311](https://github.com/kevinushey/rws/pull/311).
 
 If you already have a local checkout, run `R CMD INSTALL .` from the
 repository root. All builds compile the bundled copy of Zstandard.
@@ -97,15 +101,19 @@ cars <- rws_unserialize(bytes)
 
 ## Format compatibility
 
-The API and file format are still in development. This build reads and
-writes **format 2 only**, in all compression modes. It cannot read files
-or raw vectors saved in format 1 by earlier development builds.
+**Format 2 is stable as of rws 0.2.0.** The API may still change.
 
-Starting with the first release designated stable, each later release
-will read files and raw vectors written by earlier stable releases.
-This applies to all compression modes on supported platforms, subject
-to the R and package dependencies of the saved objects. Development
-builds are outside this guarantee.
+If you save a file or raw vector with rws 0.2.0 or a later stable
+release, every subsequent release will be able to read it. In all
+compression modes, readers will preserve the saved values and the
+documented behavior of shared objects and environment bindings.
+
+The guarantee applies on supported platforms with compatible versions
+of R, packages and any registered wrappers your objects use. It excludes
+development builds.
+
+rws 0.2.0 reads and writes only format 2. It cannot read files or raw
+vectors saved in format 1.
 
 An older reader can reject a newer file that needs a feature it lacks.
 Writers can change compression choices and produce different bytes for
