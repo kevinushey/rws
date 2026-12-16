@@ -77,11 +77,6 @@
 #' both a million chains and the file, is given a table of the size R
 #' would choose for its bindings.
 #'
-#' A save that fails before replacement leaves any existing file at `file`
-#' untouched. On POSIX systems, rws syncs the temporary file before
-#' replacement, then syncs its directory. If that last sync fails, it warns
-#' that the new file is in place but its survival after a crash is uncertain.
-#'
 #' `rws_load()` assigns each binding as it reads it. If the load fails,
 #' earlier assignments can remain in `envir`. To keep your workspace
 #' intact, load into a fresh environment created with `new.env()` and
@@ -90,8 +85,12 @@
 #' @section Replacing files:
 #' `rws_save()` and `rws_write()` create a temporary file in the
 #' destination directory and rename it into place. The directory must
-#' be writable. If the file has other hard links, those names still
-#' refer to the old file.
+#' be writable and, on POSIX, readable for the durability sync. If the file
+#' has other hard links, those names still refer to the old file.
+#' A save that fails before replacement leaves the existing file untouched.
+#' On POSIX, rws syncs the temporary file before replacement, then syncs
+#' the directory. If that last sync fails, it warns that the new file is
+#' in place but its survival after a crash is uncertain.
 #'
 #' On Unix, both functions follow symbolic links, refuse to replace a
 #' read-only file and keep an existing file's read, write and execute

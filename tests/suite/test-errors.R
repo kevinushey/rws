@@ -260,9 +260,21 @@ test_that("a directory that cannot be synced leaves the previous file intact", {
   rws_write("before", file)
   Sys.chmod(dir, "300")
   skip_if(file.access(dir, 4L) == 0L, "directory is still readable")
+  Sys.chmod(dir, "700")
 
-  expect_error(rws_write("after", file), "cannot sync directory")
-  expect_identical(rws_read(file), "before")
+  wrap <- function(x) {
+    Sys.chmod(dir, "300")
+    unclass(x)
+  }
+  rws_register_wrapper("remove_directory_read", wrap, identity)
+  on.exit(rws_unregister_wrapper("remove_directory_read"), add = TRUE)
+
+  for (compress in c(FALSE, TRUE)) {
+    Sys.chmod(dir, "700")
+    x <- structure("after", class = "remove_directory_read")
+    expect_error(rws_write(x, file, compress), "cannot sync directory")
+    expect_identical(rws_read(file), "before")
+  }
   Sys.chmod(dir, "700")
   expect_identical(list.files(dir), "object.rws")
 })
