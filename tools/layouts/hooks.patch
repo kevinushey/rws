@@ -1,0 +1,187 @@
+--- a/src/rws-compress.c
++++ b/src/rws-compress.c
+@@ -860,6 +860,8 @@
+   records->map[records->count++] = (uint32_t) ((gap << 12) | n | (part - RWS_RECORD_LOGICAL));
+   records->size[part] += n;
+   records->end = w->size;
++  if (w->layouts)
++    w->layouts->removed += n;
+ }
+
+ /* A list of short vectors can be dense enough for a record trial even
+@@ -972,7 +974,21 @@
+       return 0;
+     memcpy(out + used, header, prefix);
+     memcpy(out + used + prefix, child.data, child.size);
+-    used += prefix + child.size;
++    size_t length = prefix + child.size;
++    if (i == RWS_RECORD_BYTES && w->layouts && w->layouts->count > 1) {
++      size_t total = rws_templates(w->layouts, stream[i], size[i]);
++      if (total) {
++        rws_encoding alt = encode_block(w, stats, w->layouts->bytes, total, 1, NULL, false, false, NULL, &plain);
++        prefix = rws_encode_block_header(header, total, &alt, NULL);
++        if (prefix + alt.size < length) {
++          out[0] |= 128;
++          memcpy(out + used, header, prefix);
++          memcpy(out + used + prefix, alt.data, alt.size);
++          length = prefix + alt.size;
++        }
++      }
++    }
++    used += length;
+   }
+
+   return used;
+@@ -1561,6 +1577,10 @@
+ void rws_compress_buffer(rws_writer* w, unsigned width)
+ {
+   process_block(w, w->buffer, w->size, width, NULL, EMIT_BLOCK);
++  if (w->layouts) {
++    w->layouts->count = w->layouts->removed = 0;
++    w->layouts->block++;
++  }
+   if (w->records != NULL) {
+     w->records->count = w->records->end = 0;
+     memset(w->records->size, 0, sizeof(w->records->size));
+--- a/src/rws-decompress.c
++++ b/src/rws-decompress.c
+@@ -190,6 +190,8 @@
+   child.codes = r->codes;
+
+   unsigned mask = rws_raw_u8(&child);
++  bool layouts = (mask & 128) != 0;
++  mask &= 127;
+   if ((mask & 3) != 3 || mask <= 3 || mask >= (1u << RWS_RECORD_PARTS))
+     rws_corrupt("invalid record streams");
+
+@@ -210,11 +212,16 @@
+       rws_corrupt("invalid record streams");
+     }
+     uint8_t* data = i == RWS_RECORD_MAP ? r->records : r->records + RWS_BLOCK_SIZE + total;
+-    rws_read_block_data(&child, &part, data);
++    if (layouts && i == RWS_RECORD_BYTES) {
++      rws_read_block_data(&child, &part, dest);
++      size[i] = rws_expand(dest, part.size, data, b->size - total);
++    } else {
++      rws_read_block_data(&child, &part, data);
++      size[i] = part.size;
++    }
+     stream[i] = data;
+-    size[i] = part.size;
+     if (i != RWS_RECORD_MAP)
+-      total += part.size;
++      total += size[i];
+   }
+
+   if (total != b->size || child.raw_cur != child.raw_end)
+--- a/src/rws-internal.h
++++ b/src/rws-internal.h
+@@ -550,8 +550,29 @@
+   bool lookup_tried;
+   uint8_t lookup[3]; /* one-based indices, zero for unused keys */
+ } rws_prediction;
++
++/* Offsets here refer to the byte stream after numeric gathering. */
++#define LAYOUT_FIELDS 16
++typedef struct {
++  uint32_t start;
++  uint8_t fields;
++  uint8_t attributes;
++  uint8_t sizes[LAYOUT_FIELDS];
++} rws_span;
+
++typedef struct {
++  rws_span spans[8192];
++  size_t count;
++  size_t removed;
++  size_t block;
++  uint8_t bytes[RWS_BLOCK_SIZE];
++} rws_layouts;
++
++size_t rws_templates(rws_layouts* layouts, const uint8_t* src, size_t size);
++size_t rws_expand(const uint8_t* src, size_t size, uint8_t* dst, size_t capacity);
++
+ typedef struct rws_writer {
++  rws_layouts* layouts;
+   rws_compression_policy policy;
+   rws_block_workspace workspace;
+   rws_diagnostics* stats;
+--- a/src/rws-io.c
++++ b/src/rws-io.c
+@@ -432,6 +432,12 @@
+ void rws_writer_start_blocks(rws_writer* w)
+ {
+   init_workspace(&w->workspace);
++  const char* flag = getenv("RWS_LAYOUTS");
++  if (w->policy.mode == RWS_COMPACT && flag && !strcmp(flag, "1")) {
++    w->layouts = calloc(1, sizeof(rws_layouts));
++    if (!w->layouts)
++      Rf_error("rws: cannot allocate layouts");
++  }
+   w->histories.predict = w->policy.try_predict != RWS_SKIP;
+   w->histories.lookup.stats = w->stats;
+   w->histories.lookup.sampled = w->policy.try_predict == RWS_SAMPLE;
+@@ -608,6 +614,7 @@
+   free(w->temp_path);
+   rws_free_histories(&w->histories);
+   free_workspace(&w->workspace);
++  free(w->layouts);
+   free(w->records);
+   free(w->prefix.bytes);
+   free(w->output);
+--- a/src/rws-write.c
++++ b/src/rws-write.c
+@@ -906,6 +906,10 @@
+ /* 'elements' as for write_atomic() */
+ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
+ {
++  rws_layouts* layouts = w->layouts;
++  size_t block = layouts ? layouts->block : 0;
++  size_t count = layouts ? layouts->count : 0;
++  size_t start = layouts ? w->size - layouts->removed : 0;
+   rws_put_u8(w, tag);
+   if (tag & RWS_FLAG_SHARED)
+     register_object(w, x);
+@@ -920,6 +924,11 @@
+   /* through a pointer, so that looking ahead is not a second call into R
+      for each element */
+   const SEXP* items = DATAPTR_RO(elements);
++  rws_span span = { 0 };
++  if (!layouts || !(tag & RWS_FLAG_ATTR) || !n || n > LAYOUT_FIELDS || w->small_payloads < 16 ||
++      count == sizeof(layouts->spans) / sizeof(*layouts->spans))
++    layouts = NULL;
++  size_t offset = start + 2;
+   /* A leading list column can contain another data frame. Give the
+      single map to the enclosing selection until its last column, so a
+      nested plan cannot replace either its pending or emitted index. */
+@@ -944,6 +953,14 @@
+
+     uintptr_t name = names && rws_row_column(items[i]) ? (uintptr_t) STRING_ELT(names, i) : 0;
+     looked_up = write_value(w, items[i], false, name);
++    if (layouts) {
++      size_t end = w->size - layouts->removed;
++      if (block != layouts->block || count != layouts->count || end - offset < 2 || end - offset > 255)
++        layouts = NULL;
++      else
++        span.sizes[i] = (uint8_t) (end - offset);
++      offset = end;
++    }
+   }
+   if (names != NULL) {
+     if (w->histories.derived)
+@@ -953,6 +970,15 @@
+
+   if (tag & RWS_FLAG_ATTR)
+     write_attributes(w, x);
++  if (layouts && block == layouts->block && count == layouts->count) {
++    size_t length = w->size - layouts->removed - offset;
++    if (length <= 255) {
++      span.start = (uint32_t) start;
++      span.fields = (uint8_t) n;
++      span.attributes = (uint8_t) length;
++      layouts->spans[layouts->count++] = span;
++    }
++  }
+ }
+
+ /* ---- pairlists ---- */
