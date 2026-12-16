@@ -84,6 +84,7 @@ rws_write(list(wrapped, wrapped), path("wrapper"), "none")
 
 rws_write(fixture_payload_window(), path("payload-window"), "compact")
 rws_write(fixture_payloads(), path("payloads"), "balanced")
+rws_write(fixture_hex(), path("hex"), "balanced")
 rws_write(fixture_records(), path("records"), "balanced")
 rws_write(fixture_vector_chunks(), path("vector-chunks"), "balanced")
 rws_write(fixture_columns(), path("columns"), "compact")

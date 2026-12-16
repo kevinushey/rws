@@ -502,6 +502,7 @@ typedef struct rws_compression_policy {
   rws_search try_delta;
   bool try_patches;
   bool try_grid;
+  bool try_hex;
   bool try_string_planes;
   bool try_chunks;
   bool try_string_deltas;
