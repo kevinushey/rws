@@ -71,6 +71,29 @@
 <code>src/zstd</code>. Keep that directory with the package so the
 reader and writer use the same compression APIs on every platform.</p>
 <div class="section level2">
+<h2 id="floating-point-compiler-options">Floating-point compiler options<a class="anchor" aria-label="anchor" href="#floating-point-compiler-options"></a>
+</h2>
+<p>Compile rws with standard IEEE 754 arithmetic. For example, rws can
+store <code>0.3</code> as the integer 3 and a divisor of 10. Replacing
+division with multiplication by a rounded reciprocal gives the next
+double above <code>0.3</code>. Fast-math can also make the compiler
+assume that values such as <code>NA_real_</code>, <code>NaN</code> and
+infinity never occur.</p>
+<p>For the R package, remove <code>-ffast-math</code>,
+<code>-Ofast</code>, <code>-ffp-model=fast</code>,
+<code>-funsafe-math-optimizations</code>,
+<code>-freciprocal-math</code>, <code>-fno-signed-zeros</code> and
+<code>-ffinite-math-only</code> from your C compiler flags. Check
+<code>~/.R/Makevars</code> if you see these flags during installation.
+You can still use <code>-O2</code> or <code>-O3</code>.</p>
+<p>The CMake and Cargo builds disable fast-math for rws without changing
+how the application is compiled. The compiler rejects known incompatible
+settings. Since some optimizations have no corresponding compiler macro,
+rws also checks the bits produced by its decimal decoder at
+initialization. If that check fails, rebuild the library with standard
+floating-point options and restart R.</p>
+</div>
+<div class="section level2">
 <h2 id="r-package">R package<a class="anchor" aria-label="anchor" href="#r-package"></a>
 </h2>
 <p>Install the package from your checkout before running the test

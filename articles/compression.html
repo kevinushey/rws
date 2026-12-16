@@ -187,7 +187,7 @@ columns, even if a later predictor makes every row different.</p>
 <span><span class="va">qr_matrix</span> <span class="op">&lt;-</span> <span class="va">fit</span><span class="op">$</span><span class="va">qr</span><span class="op">$</span><span class="va">qr</span></span>
 <span><span class="fu">sizes</span><span class="op">(</span><span class="va">qr_matrix</span><span class="op">)</span></span></code></pre></div>
 <pre><code><span><span class="co">##     none     fast balanced  compact </span></span>
-<span><span class="co">##   640427    44184     4931     4862</span></span></code></pre>
+<span><span class="co">##   640427    44707     4931     4862</span></span></code></pre>
 <div class="sourceCode" id="cb9"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/base/identical.html" class="external-link">identical</a></span><span class="op">(</span><span class="fu"><a href="../reference/rws_write.html">rws_unserialize</a></span><span class="op">(</span><span class="fu"><a href="../reference/rws_write.html">rws_serialize</a></span><span class="op">(</span><span class="va">qr_matrix</span><span class="op">)</span><span class="op">)</span>, <span class="va">qr_matrix</span><span class="op">)</span></span></code></pre></div>
 <pre><code><span><span class="co">## [1] TRUE</span></span></code></pre>
@@ -248,9 +248,11 @@ modes. A writer may choose a different encoding for the same object. The
 guarantee concerns the restored values and documented sharing behavior.
 It excludes development builds and assumes a supported platform and
 compatible R, packages and wrapper methods.</p>
-<p>If you exchange files with a build that lacks IEEE 754
-double-precision arithmetic, leave compression off. Such builds can’t
-read some compressed numeric vectors.</p>
+<p>Some compressed numeric vectors require IEEE 754 double-precision
+division with rounding to nearest. Use <code>compress = FALSE</code> to
+exchange files with a build that evaluates expressions in extended
+precision. Compile rws without fast-math in all cases. See <a href="https://kevinushey.github.io/rws/articles/development.html">Building
+and testing rws</a> for compiler options.</p>
 </div>
   </main><aside class="col-md-3"><nav id="toc" aria-label="Table of contents"><h2>On this page</h2>
     </nav></aside>

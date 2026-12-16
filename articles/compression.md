@@ -115,7 +115,7 @@ sizes(qr_matrix)
 ```
 
     ##     none     fast balanced  compact 
-    ##   640427    44184     4931     4862
+    ##   640427    44707     4931     4862
 
 ``` r
 
@@ -182,6 +182,9 @@ guarantee concerns the restored values and documented sharing behavior.
 It excludes development builds and assumes a supported platform and
 compatible R, packages and wrapper methods.
 
-If you exchange files with a build that lacks IEEE 754 double-precision
-arithmetic, leave compression off. Such builds can’t read some
-compressed numeric vectors.
+Some compressed numeric vectors require IEEE 754 double-precision
+division with rounding to nearest. Use `compress = FALSE` to exchange
+files with a build that evaluates expressions in extended precision.
+Compile rws without fast-math in all cases. See [Building and testing
+rws](https://kevinushey.github.io/rws/articles/development.html) for
+compiler options.
