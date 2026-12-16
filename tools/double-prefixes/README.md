@@ -35,9 +35,9 @@ can differ from subtracting the separate medians.
 The issue example has three 16-bit prefixes. Two-bit indices plus
 48-bit suffixes alone would need 204,800 bytes. This split never wins.
 Sampling picked 22 bits and predicted 1,152 exceptions. The block
-had 1,999. Fixing the
-prefix width at 19 saved 2,287 bytes instead of 800. Fixing it at 25
-saved 13,981 bytes on the clusters. Neither helped the flight residuals.
+had 1,999. Fixing the prefix width at 19 saved 2,287 bytes instead
+of 800. Fixing it at 25 saved 13,981 bytes on the clusters. Neither
+helped the flight residuals.
 
 A fixed 13-bit prefix with five-bit indices saved 19,946 bytes on
 residuals for 0.079 ms extra, or 4.1 ms per MiB saved. It also saved

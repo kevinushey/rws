@@ -39,6 +39,17 @@ check(rep(c(1, 2, 3, NA_real_), 8192L), 1L, FALSE)
 check(x[1:100], 1L, FALSE)
 set.seed(3)
 check(40 + rnorm(32768, sd = .5), 16L, FALSE)
+
+# All sampled rows agree at 32 bits. Once the other rows escape,
+# the writer has to abandon the candidate part way through the block.
+biased <- rnorm(32768L)
+biased[seq(1L, 32768L, 32L)] <- 40
+fallback <- written_blocks(check(biased, 32L, FALSE))
+sizes <- fallback$written[fallback$size == 2^18]
+# The 33-bit pairs fit, but the full cost with 31,744 exceptions does not.
+estimate <- 22L + 32768L * 33L / 8L
+stopifnot(length(sizes) == 1L, sizes > estimate + 7L, sizes < estimate + 31744L * 4L)
+
 for (mode in c("fast", "balanced")) {
   Sys.setenv(RWS_DOUBLE_PREFIX = 1L)
   bytes <- rws_serialize(x, mode)
@@ -59,3 +70,10 @@ reject <- function(index, value, message) {
 reject(at, 33L, "invalid prefix widths")
 reject(at + 1L, 0L, "invalid prefix widths")
 reject(at, 13L, "short prefix block")
+
+# Corrupt the most frequent prefix, then vary the exception length.
+reject(at + 2:5, rep(255L, 4), "invalid prefix")
+size <- varint_at(bytes, at - 3L)
+stopifnot(size[2L] == at, size[1L] > 16384L)
+reject(at - 3:1, varints(size[1L] - 1L), "missing prefix exception")
+reject(at - 3:1, varints(size[1L] + 1L), "extra prefix data")
