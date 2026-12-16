@@ -343,6 +343,7 @@ void rws_writer_before_callback(rws_writer* w)
     return;
 
   rws_snapshot_payloads(&w->histories.payloads);
+  rws_snapshot_payload(&w->histories.chunk_source);
 
   if (w->n_borrowed == 0)
     return;
@@ -428,6 +429,8 @@ void rws_writer_start_blocks(rws_writer* w)
   w->histories.derive = w->policy.try_derived;
   w->histories.payloads.enabled = w->policy.try_payloads != RWS_SKIP;
   w->histories.payloads.sampled = w->policy.try_payloads == RWS_SAMPLE;
+  if (w->policy.try_vector_chunks)
+    w->histories.vector_chunks = RWS_CHUNKS_WRITE;
 
   if (w->stats != NULL)
     w->stats->values[RWS_STAT_metadata] += w->size;

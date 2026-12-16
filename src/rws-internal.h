@@ -395,6 +395,8 @@ void rws_free_derived(rws_derived* cache);
    the histories named by the stream header. */
 typedef struct rws_histories {
   rws_payloads payloads;
+  rws_payload chunk_source;
+  enum { RWS_CHUNKS_OFF, RWS_CHUNKS_WRITE, RWS_CHUNKS_READ } vector_chunks;
   rws_key_history lookup;
   rws_columns* columns;
   rws_derived* derived;
@@ -411,6 +413,7 @@ void rws_remember_literal(
   uint64_t hash,
   bool in_data_table
 );
+void rws_snapshot_payload(rws_payload* entry);
 void rws_snapshot_payloads(rws_payloads* cache);
 void rws_free_histories(rws_histories* histories);
 
@@ -478,6 +481,7 @@ typedef struct rws_compression_policy {
   rws_search try_records;
   bool try_prefix;
   rws_search try_payloads;
+  bool try_vector_chunks;
 } rws_compression_policy;
 
 rws_compression_policy rws_policy_for(rws_compression mode);
@@ -676,7 +680,14 @@ void rws_put_bytes(rws_writer* w, const void* data, size_t n);
 void rws_put_payload(rws_writer* w, const void* data, size_t n, unsigned width, unsigned kind);
 
 void rws_matrix_blocks(rws_writer* w, const uint8_t* data, size_t n, unsigned width);
-size_t rws_matrix_cost(rws_writer* w, const uint8_t* data, size_t n, unsigned width);
+bool rws_write_vector_chunks(rws_writer* w, const uint8_t* data, size_t n, size_t size, uint8_t kind, unsigned width);
+size_t rws_payload_cost(rws_writer* w, const uint8_t* data, size_t n, unsigned width, size_t limit);
+
+static inline size_t rws_matrix_cost(rws_writer* w, const uint8_t* data, size_t n, unsigned width)
+{
+  return rws_payload_cost(w, data, n, width, SIZE_MAX);
+}
+
 bool rws_write_matrix(rws_writer* w, const uint8_t* data, size_t n, unsigned width, SEXP dim);
 
 static inline void rws_put_u8(rws_writer* w, uint8_t value)
@@ -815,6 +826,7 @@ unsigned rws_prediction_stat(unsigned method);
 
 size_t rws_wide_shape(rws_reader* r, size_t* rows, unsigned width);
 void rws_read_wide(rws_reader* r, uint8_t* data, size_t n, unsigned width, size_t rows);
+void rws_read_vector_chunks(rws_reader* r, uint8_t* data, size_t size);
 size_t rws_matrix_shape(rws_reader* r, size_t* rows, size_t* distinct, unsigned width);
 void rws_read_matrix(rws_reader* r, uint8_t* data, size_t n, unsigned width, size_t rows, size_t distinct);
 

@@ -515,8 +515,14 @@ static SEXP read_atomic(rws_reader* r, uint8_t tag, SEXPTYPE type, size_t elemen
   uint64_t length = rws_get_varint(r);
   uint8_t kind = tag & RWS_KIND_MASK;
   const rws_payload* source = NULL;
+  bool chunks = length == RWS_VECTOR_CHUNKS_MARKER;
   size_t rows = 0, distinct = 0;
-  if (length == RWS_WIDE_MARKER) {
+  if (chunks) {
+    length = rws_get_varint(r);
+    if (r->histories.vector_chunks != RWS_CHUNKS_READ || r->histories.chunk_source.kind != kind ||
+        length < RWS_VECTOR_CHUNKS_MIN / element_size || length > RWS_VECTOR_CHUNKS_MAX / element_size)
+      rws_corrupt("invalid vector chunk reference");
+  } else if (length == RWS_WIDE_MARKER) {
     if (!(r->block_versions & RWS_VERSION_WIDE) || (type != REALSXP && type != INTSXP))
       rws_corrupt("invalid wide matrix");
     length = rws_wide_shape(r, &rows, (unsigned) element_size);
@@ -562,7 +568,9 @@ static SEXP read_atomic(rws_reader* r, uint8_t tag, SEXPTYPE type, size_t elemen
     r->unpolled += size;
     rws_reader_poll(r);
   } else if (size != 0) {
-    if (rows != 0 && distinct == 0)
+    if (chunks)
+      rws_read_vector_chunks(r, data, size);
+    else if (rows != 0 && distinct == 0)
       rws_read_wide(r, data, (size_t) n, (unsigned) element_size, rows);
     else if (rows != 0)
       rws_read_matrix(r, data, (size_t) n, (unsigned) element_size, rows, distinct);
@@ -1934,6 +1942,8 @@ uint8_t rws_read_header(rws_reader* r)
   r->histories.predict = (r->block_versions & RWS_VERSION_PREDICT) != 0;
   r->histories.transform = (r->block_versions & RWS_VERSION_COLUMNS) != 0;
   r->histories.derive = (r->block_versions & RWS_VERSION_DERIVED) != 0;
+  if (r->block_versions & RWS_VERSION_VECTOR_CHUNKS)
+    r->histories.vector_chunks = RWS_CHUNKS_READ;
   r->histories.payloads.enabled = (flags & RWS_HEADER_PAYLOADS) != 0;
   if (r->histories.payloads.enabled && !(flags & RWS_HEADER_BLOCKS))
     rws_corrupt("payload references require compression");
