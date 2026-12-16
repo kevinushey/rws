@@ -332,7 +332,7 @@ static inline SEXP rws_call_method(SEXP method, SEXP value)
 
 typedef struct rws_payload {
   const void* data;
-  uint8_t* snapshot; /* owned storage, reused when this slot wraps */
+  uint8_t* snapshot; /* owned until eviction */
   size_t size;
   uint64_t hash;
   uint8_t kind;
@@ -341,13 +341,19 @@ typedef struct rws_payload {
 typedef struct rws_payloads {
   bool enabled;
   bool sampled; /* borrow the literal's bytes until the next callback */
+  bool extended; /* a subsequent reference needs the new slot rules */
+  size_t budget; /* zero for a legacy reader */
+  size_t used;
+  unsigned count;
   unsigned next;
-  rws_payload slots[RWS_PAYLOAD_SLOTS];
+  unsigned pending; /* newest entries still borrowed by a sampled writer */
+  rws_payload* slots;
 } rws_payloads;
 
 static inline bool rws_tracks_payload(const rws_payloads* cache, size_t size)
 {
-  return cache->enabled && size >= RWS_PAYLOAD_MIN && size <= RWS_PAYLOAD_MAX;
+  size_t limit = cache->budget ? cache->budget : RWS_LEGACY_PAYLOAD_MAX;
+  return cache->enabled && size >= RWS_PAYLOAD_MIN && size <= limit;
 }
 
 /* A bounded history of numeric columns and ordinary dictionary indices.

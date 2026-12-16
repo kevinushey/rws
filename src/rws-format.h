@@ -107,6 +107,11 @@
 #define RWS_HEADER_PAYLOADS 0x20
 #define RWS_HEADER_SHADOWED 0x40
 
+/* Extended payload references still use one slot byte. With version
+   bit 28 the ring holds up to 256 literals within 16 or 64 MiB. */
+#define RWS_VERSION_PAYLOAD_WINDOW (1u << 28)
+#define RWS_HEADER_LARGE_WINDOW 0x80
+
 /* A plain environment can carry its frame as cells, even in a stream
    without compressed blocks. Older readers must stop at the header. */
 #define RWS_VERSION_FRAME_CELLS (1u << 15)
@@ -392,10 +397,15 @@ enum {
 
 /* Compressed atomic records can use UINT64_MAX instead of their length,
    followed by a slot number. Both sides advance the ring on eligible
-   literals only, before attributes. The byte bounds are inclusive. */
-#define RWS_PAYLOAD_SLOTS 16
+   literals only, before attributes. The byte bounds are inclusive.
+   RWS_VERSION_PAYLOAD_WINDOW replaces the original 16 slots and
+   per-literal maximum with a larger ring and a total byte budget. */
 #define RWS_PAYLOAD_MIN 16384
-#define RWS_PAYLOAD_MAX 1048576
+#define RWS_LEGACY_PAYLOAD_SLOTS 16
+#define RWS_LEGACY_PAYLOAD_MAX 1048576
+#define RWS_PAYLOAD_SLOTS 256
+#define RWS_PAYLOAD_BUDGET (16u << 20)
+#define RWS_PAYLOAD_LARGE_BUDGET (64u << 20)
 
 /* Prediction keys are numbered newest first. The 16-bit keys in
    rws-predict.c and fixed-point keys in rws-columns.c retain only the
@@ -437,7 +447,7 @@ enum {
   RWS_VERSION_PREDICT | RWS_VERSION_DOUBLE_DICTIONARY | RWS_VERSION_COLUMNS | \
   RWS_VERSION_DERIVED | RWS_VERSION_GRID | RWS_VERSION_WIDE | \
   RWS_VERSION_RECORDS | RWS_VERSION_ORDERED | RWS_VERSION_PREFIX | \
-  RWS_VERSION_MATRIX_ROWS | RWS_VERSION_STRING_DELTAS \
+  RWS_VERSION_MATRIX_ROWS | RWS_VERSION_STRING_DELTAS | RWS_VERSION_PAYLOAD_WINDOW \
 )
 
 /* Room for everything a block has ahead of its data. */
