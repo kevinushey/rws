@@ -208,3 +208,13 @@ if (packs_decimals()) {
     expect_error(rws_read(fixture_path("decimals")), "cannot be read exactly")
   })
 }
+
+test_that("a transpose has its own dimensions, attributes and aliases", {
+  bits <- fixture_features(fixture_path("transpose"))
+  expect_identical(bits[4] & as.raw(128), as.raw(128))
+  for (out in read_fixture("transpose")) {
+    expect_identical(out, fixture_transpose())
+    expect_true(same_object(out[[2]], out[[3]]))
+    expect_false(same_object(out[[1]], out[[2]]))
+  }
+})

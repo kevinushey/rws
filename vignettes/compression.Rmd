@@ -32,6 +32,11 @@ keys in similar order. For example, if you save a table and a subset of
 its rows together, rws can store the small steps between successive
 string IDs in the subset.
 
+When a workspace holds both an integer or double matrix and its
+transpose, balanced and compact modes can store the data once.
+The restored matrices keep their own dimensions and labels. Reading
+these files can require extra memory to retain the earlier data.
+
 When you save a data frame followed by a filtered or sorted copy,
 `"compact"` can also store one selection for several matching integer
 or double columns. The reader restores separate vectors for the copied

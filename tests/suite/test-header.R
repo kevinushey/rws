@@ -44,7 +44,6 @@ test_that("invalid header requirements fail before restoring bindings", {
   check(c(9, flags_byte, bitmap_end(saved) + 1L), c(0, 2, 0), "unknown content type")
   check(10, 1, "format version 1, but rws reads only version 2")
   check(10, 99, "format version 99, but rws reads only version 2")
-  check(13:15, c(1, 0, 0x80), "format version 2 with unsupported extensions 0x80000000")
   check(13, 1, "block filters require compression")
   check(flags_byte, 0x20, "payload references require compression")
   check(c(flags_byte, 15), c(0x01, 0x10), "payload window requires payload references")
@@ -102,7 +101,8 @@ test_that("unknown and truncated bitmaps stop before the first workspace binding
 
   for (n in c(5L, 8L, 9L, 255L)) {
     bits <- c(saved[flags_byte], raw(n - 2L), as.raw(0x80))
-    reject(with_bitmap(saved, bits), "unsupported")
+    message <- if (n == 5L) "format version 2 with unsupported extensions 0x8000000000" else "unsupported"
+    reject(with_bitmap(saved, bits), message)
   }
   for (n in 10:14)
     reject(saved[seq_len(n)], "unexpected end of input")

@@ -128,3 +128,10 @@ fixture_masks <- function() {
   values[!missing] <- rep_len(c(0, fixture_negative_zero, fixture_nan, 1), sum(!missing))
   list(first, values, values, values[])
 }
+
+fixture_transpose <- function() {
+  a <- matrix(rep_len(1:17, 4096L), 128L)
+  b <- t(a)
+  attr(b, "note") <- "transposed"
+  list(a, b, b)
+}

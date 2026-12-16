@@ -57,6 +57,8 @@ rws_compression_policy rws_policy_for(rws_compression mode)
   policy.try_string_deltas = deltas == NULL || strcmp(deltas, "0") != 0;
 
   policy.try_payloads = search_method(mode, "RWS_DEDUP_PAYLOADS", RWS_SAMPLE);
+  policy.try_transpose = policy.try_payloads != RWS_SKIP &&
+                         search_method(mode, "RWS_TRANSPOSE", RWS_FULL) == RWS_FULL;
   policy.try_vector_chunks = policy.try_payloads != RWS_SKIP &&
                              search_method(mode, "RWS_VECTOR_CHUNKS", RWS_FULL) == RWS_FULL;
   return policy;

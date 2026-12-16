@@ -631,6 +631,14 @@ attributes. The two vectors still occupy separate memory after loading.
 A reference to the same object, as in `list(x, x)`, still uses an object
 ID and restores a single vector.
 
+An integer or double matrix can also supply its transpose. The writer
+checks the dimensions, samples nine positions and verifies every byte
+of the first candidate that passes. It records the slot and the new
+row count. The reader transposes the stored data in tiles directly
+into the new vector. If a stream uses only transposed references,
+the reader needs copies only of integer and double payloads with
+attributes. Set `RWS_TRANSPOSE=0` to skip this search.
+
 ### Partial copies
 
 If you change a few elements of a large vector, the writer can reuse

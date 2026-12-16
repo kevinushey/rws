@@ -148,6 +148,11 @@ typedef struct rws_header {
 #define RWS_VECTOR_CHUNKS_MIN (256u << 10)
 #define RWS_VECTOR_CHUNKS_MAX (16u << 20)
 
+/* A transposed payload reference carries a slot and the number of
+   rows in the result. Reuse the ordinary payload history. */
+#define RWS_VERSION_TRANSPOSE RWS_FEATURE(31)
+#define RWS_TRANSPOSE_MARKER (UINT64_MAX - 8)
+
 /* A plain environment can carry its frame as cells, even in a stream
    without compressed blocks. Older readers must stop at the header. */
 #define RWS_VERSION_FRAME_CELLS RWS_FEATURE(15)
@@ -510,7 +515,7 @@ enum {
   RWS_VERSION_DERIVED | RWS_VERSION_GRID | RWS_VERSION_WIDE | RWS_VERSION_VECTOR_CHUNKS | \
   RWS_VERSION_RECORDS | RWS_VERSION_ORDERED | RWS_VERSION_PREFIX | \
   RWS_VERSION_MATRIX_ROWS | RWS_VERSION_STRING_DELTAS | RWS_VERSION_PAYLOAD_WINDOW | \
-  RWS_VERSION_ROW_MAPS | RWS_VERSION_MISSING_MASKS \
+  RWS_VERSION_ROW_MAPS | RWS_VERSION_MISSING_MASKS | RWS_VERSION_TRANSPOSE \
 )
 
 /* Room for everything a block has ahead of its data. */

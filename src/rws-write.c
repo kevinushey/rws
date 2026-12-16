@@ -244,9 +244,47 @@ static uint64_t payload_hash(const uint8_t* data, size_t size)
   return hash;
 }
 
+/* Inspect only ordinary dimensions. The serializer still writes the
+   attributes as supplied, including any nonstandard shape. */
+static uint32_t matrix_rows(SEXP dim, size_t n)
+{
+  if (dim == NULL || TYPEOF(dim) != INTSXP || ALTREP(dim) || XLENGTH(dim) != 2)
+    return 0;
+  const int* shape = DATAPTR_RO(dim);
+  if (shape[0] < 2 || shape[1] < 2 || (uint64_t) shape[0] * shape[1] != n)
+    return 0;
+  return (uint32_t) shape[0];
+}
+
+static void write_payload_reference(rws_writer* w, unsigned slot, size_t size, uint32_t rows)
+{
+  const rws_payloads* cache = &w->histories.payloads;
+  if (cache->extended) {
+    w->versions |= RWS_VERSION_PAYLOAD_WINDOW;
+    if (cache->budget == RWS_PAYLOAD_LARGE_BUDGET)
+      w->flags |= RWS_HEADER_LARGE_WINDOW;
+  }
+  if (rows)
+    w->versions |= RWS_VERSION_TRANSPOSE;
+  else
+    w->flags |= RWS_HEADER_PAYLOADS;
+  rws_put_varint(w, rows ? RWS_TRANSPOSE_MARKER : UINT64_MAX);
+  rws_put_u8(w, (uint8_t) slot);
+  if (rows)
+    rws_put_varint(w, rows);
+  rws_writer_progress(w, size);
+}
+
 /* The data pointer was needed for writing in any case. Never ask R to
    compare objects, force promises, or materialize another vector here. */
-static bool payload_reference(rws_writer* w, uint8_t kind, const uint8_t* data, size_t size, uint64_t* hash)
+static bool payload_reference(
+  rws_writer* w,
+  uint8_t kind,
+  const uint8_t* data,
+  size_t size,
+  uint32_t rows,
+  uint64_t* hash
+)
 {
   const rws_payloads* cache = &w->histories.payloads;
   if (!rws_tracks_payload(cache, size) || w->in_data_table)
@@ -268,16 +306,16 @@ static bool payload_reference(rws_writer* w, uint8_t kind, const uint8_t* data, 
       continue;
     }
 
-    w->flags |= RWS_HEADER_PAYLOADS;
-    if (cache->extended) {
-      w->versions |= RWS_VERSION_PAYLOAD_WINDOW;
-      if (cache->budget == RWS_PAYLOAD_LARGE_BUDGET)
-        w->flags |= RWS_HEADER_LARGE_WINDOW;
-    }
-    rws_put_varint(w, UINT64_MAX);
-    rws_put_u8(w, (uint8_t) slot);
-    rws_writer_progress(w, size);
+    write_payload_reference(w, slot, size, 0);
     return true;
+  }
+
+  if (rows && w->policy.try_transpose) {
+    int slot = rws_find_transpose(cache, kind, data, size, rows);
+    if (slot >= 0) {
+      write_payload_reference(w, (unsigned) slot, size, rows);
+      return true;
+    }
   }
 
   return false;
@@ -328,19 +366,20 @@ static void write_atomic(
   size_t size = (size_t) n * element_size;
   const void* data = DATAPTR_RO(elements);
   uint8_t kind = tag & RWS_KIND_MASK;
+  SEXP dim = NULL;
+  if ((w->policy.try_matrix_rows || w->policy.try_transpose) && size >= RWS_FILTER_MIN_SIZE &&
+      (tag & RWS_FLAG_ATTR) && (kind == RWS_REAL || kind == RWS_INT))
+    dim = rws_map_attributes(x, find_attribute, R_DimSymbol);
+  uint32_t rows = matrix_rows(dim, (size_t) n);
   uint64_t hash = 0;
-  if (!payload_reference(w, kind, data, size, &hash)) {
+  if (!payload_reference(w, kind, data, size, rows, &hash)) {
     begin_literal(w, kind, (size_t) n);
-    SEXP dim = NULL;
-    if (w->policy.try_matrix_rows && size >= RWS_FILTER_MIN_SIZE && (tag & RWS_FLAG_ATTR) &&
-        (kind == RWS_REAL || kind == RWS_INT))
-      dim = rws_map_attributes(x, find_attribute, R_DimSymbol);
-
     if (dim != NULL || !name || !rws_write_rows(w, name, data, (size_t) n, width)) {
       /* A losing matrix trial may already have measured the full literal
          with the current predictors. Zero means it skipped that pass. */
       size_t cost = 0;
-      bool written = dim != NULL && rws_write_matrix(w, data, (size_t) n, width, dim, &cost);
+      bool written = rows && w->policy.try_matrix_rows &&
+                     rws_write_matrix(w, data, (size_t) n, width, rows, &cost);
       if (!written && size >= RWS_VECTOR_CHUNKS_MIN)
         written = rws_write_vector_chunks(w, data, (size_t) n, size, kind, width);
       if (!written && w->policy.try_masks)
@@ -350,7 +389,7 @@ static void write_atomic(
         rws_category(w, width == 1 ? RWS_STAT_raw : RWS_STAT_numeric);
         rws_put_payload(w, data, size, width, kind);
       }
-      rws_remember_literal(&w->histories, kind, data, size, hash, w->in_data_table);
+      rws_remember_literal(&w->histories, tag, data, size, hash, rows, w->in_data_table);
       if (name && n >= RWS_KEY_MIN_ROWS)
         w->histories.derived->keys[0].name = name;
     }

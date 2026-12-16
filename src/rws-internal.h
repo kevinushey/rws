@@ -347,11 +347,13 @@ typedef struct rws_payload {
   size_t size;
   uint64_t hash;
   uint8_t kind;
+  uint32_t rows; /* writer only, zero unless eligible for a transpose */
 } rws_payload;
 
 typedef struct rws_payloads {
   bool enabled;
   bool sampled; /* borrow the literal's bytes until the next callback */
+  bool transposes_only; /* reader can skip non-matrix snapshots */
   bool extended; /* a subsequent reference needs the new slot rules */
   size_t budget; /* zero for a legacy reader */
   size_t used;
@@ -444,10 +446,11 @@ void rws_cache_derived(rws_histories* histories, const void* data, size_t rows, 
 
 void rws_remember_literal(
   rws_histories* histories,
-  uint8_t kind,
+  uint8_t tag,
   const void* data,
   size_t size,
   uint64_t hash,
+  uint32_t matrix_rows,
   bool in_data_table
 );
 void rws_snapshot_payload(rws_payload* entry);
@@ -519,6 +522,7 @@ typedef struct rws_compression_policy {
   rws_search try_records;
   bool try_prefix;
   rws_search try_payloads;
+  bool try_transpose;
   bool try_vector_chunks;
 } rws_compression_policy;
 
@@ -736,7 +740,9 @@ static inline size_t rws_matrix_cost(rws_writer* w, const uint8_t* data, size_t 
   return rws_payload_cost(w, data, n, width, SIZE_MAX);
 }
 
-bool rws_write_matrix(rws_writer* w, const uint8_t* data, size_t n, unsigned width, SEXP dim, size_t* cost);
+bool rws_write_matrix(rws_writer* w, const uint8_t* data, size_t n, unsigned width, size_t rows, size_t* cost);
+int rws_find_transpose(const rws_payloads* cache, uint8_t kind, const uint8_t* data, size_t size, size_t rows);
+void rws_read_transpose(const uint8_t* source, uint8_t* out, size_t n, size_t rows, unsigned width);
 bool rws_write_masked(rws_writer* w, const uint8_t* data, size_t n, uint8_t kind, size_t literal);
 
 static inline void rws_put_u8(rws_writer* w, uint8_t value)

@@ -24,6 +24,10 @@ fingerprint search checks occupied slots from newest to oldest.
 - The full search copies the payloads and hashes all their bytes.
   It checks all candidates with a matching type, length and hash.
 
+After checking for equality, both modes can also search the same
+history for a [transposed matrix](matrix-transpose.md). Transposed
+references set bit 31. Ordinary equal-data references set bit 5.
+
 Both modes skip payload reuse inside a `data.table`, including its
 list columns and attributes. Each eligible literal there still
 advances the ring and counts against the byte budget. An extracted
@@ -42,8 +46,8 @@ while a large vector is being written.
 
 ## Compatibility
 
-Both searches require byte-for-byte equality before emitting a
-reference. The writer sets the payload flag only on a hit. The reader
+Both searches require byte-for-byte equality in the proposed order.
+The writer marks only the reference types actually used. The reader
 copies the earlier bytes into a new vector. Attributes and ordinary
 references still follow the object graph.
 
