@@ -1908,6 +1908,8 @@ static SEXP read_item(rws_reader* r)
   case RWS_CUSTOM:
     return read_custom(r, tag);
   default:
+    if (tag == RWS_ITEM_ESCAPE)
+      rws_corrupt("unannounced extended item");
     rws_corrupt("unknown item kind");
   }
 }
