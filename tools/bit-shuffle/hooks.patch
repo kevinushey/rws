@@ -1,0 +1,119 @@
+diff --git a/src/rws-compress.c b/src/rws-compress.c
+index c4dca7a..44e0e2c 100644
+--- a/src/rws-compress.c
++++ b/src/rws-compress.c
+@@ -1144,6 +1144,8 @@ static size_t compress_aligned(
+   return rws_zstd_compress(w->workspace.encoder, packed, bytes, frame, best);
+ }
+
++#include "../tools/bit-shuffle/trials.h"
++
+ typedef enum block_target {
+   MEASURE_PAYLOAD, /* no stream or interrupt effects */
+   EMIT_BLOCK,
+@@ -1224,6 +1226,12 @@ static size_t process_block(
+   if (w->policy.mode == RWS_COMPACT)
+     trial = NULL;
+
++  const char* mode = w->policy.mode == RWS_COMPACT && rws_is_element_width(width) &&
++                     n >= RWS_FILTER_MIN_SIZE ? getenv("RWS_BIT_SHUFFLE") : NULL;
++  if (mode && (!strcmp(mode, "raw") || !strcmp(mode, "byte") ||
++               !strcmp(mode, "bit") || !strcmp(mode, "planes")))
++    return force_layout(w, mode, data, n, width, emit);
++
+   /* planned once, for a block that is looked at twice */
+   const rws_packing* plan = NULL;
+   if (rws_is_element_width(width) && rws_pack_plan(data, n, width, &packing, space->wholes))
+@@ -1490,6 +1498,10 @@ static size_t process_block(
+       consider_filter(&search, dest, size, RWS_CODEC_STORED, filter, NULL);
+   }
+
++  if (mode && (!strcmp(mode, "full") || !strcmp(mode, "sample") ||
++               !strcmp(mode, "one") || !strcmp(mode, "trace")))
++    try_bits(space, &search, mode, data, width);
++
+   best = search.best;
+   length = search.length;
+
+diff --git a/src/rws-decompress.c b/src/rws-decompress.c
+index b8ec331..8d4f95a 100644
+--- a/src/rws-decompress.c
++++ b/src/rws-decompress.c
+@@ -1,6 +1,7 @@
+ #include <stdlib.h>
+
+ #include "rws-internal.h"
++#include "../tools/bit-shuffle/transpose.h"
+
+ static void read_records(rws_reader* r, const rws_block* b, uint8_t* dest);
+
+@@ -157,7 +158,13 @@ void rws_read_block_data(rws_reader* r, const rws_block* b, uint8_t* dest)
+     break;
+   case RWS_FILTER_SHUFFLE4:
+   case RWS_FILTER_SHUFFLE8:
+-    rws_unshuffle(r->work, dest, b->size, rws_filter_width(b->filter));
++    if (b->codec == RWS_CODEC_BIT) {
++      unsigned width = rws_filter_width(b->filter);
++      transpose_planes(r->work, (uint8_t*) r->codes, b->size, width, true);
++      rws_unshuffle((uint8_t*) r->codes, dest, b->size, width);
++    } else {
++      rws_unshuffle(r->work, dest, b->size, rws_filter_width(b->filter));
++    }
+     break;
+   case RWS_FILTER_PACK4:
+   case RWS_FILTER_PACK8:
+diff --git a/src/rws-format.c b/src/rws-format.c
+index 622cd36..bfe4082 100644
+--- a/src/rws-format.c
++++ b/src/rws-format.c
+@@ -174,6 +174,8 @@ rws_features rws_block_version(const rws_encoding* best, const rws_packing* plan
+     version = RWS_VERSION_DERIVED;
+   if (version == RWS_VERSION_PREDICT && best->data[0] >= RWS_ORDERED_FIRST)
+     version = RWS_VERSION_ORDERED;
++  if (best->codec == RWS_CODEC_BIT)
++    version = RWS_VERSION_BIT;
+   if (best->codec == RWS_CODEC_PREFIX)
+     version = RWS_VERSION_PREFIX;
+   if (best->codec == RWS_CODEC_HEX)
+@@ -311,6 +313,11 @@ void rws_read_block_header(rws_reader* r, rws_block* b)
+   }
+   const filter_info* info = &filters[b->filter];
+
++  if (b->codec == RWS_CODEC_BIT &&
++      (!(r->block_versions & RWS_VERSION_BIT) ||
++       (b->filter != RWS_FILTER_SHUFFLE4 && b->filter != RWS_FILTER_SHUFFLE8)))
++    rws_corrupt("invalid bit planes");
++
+   if (b->codec == RWS_CODEC_HEX &&
+       (!(r->block_versions & RWS_VERSION_HEX) || b->filter != RWS_FILTER_NONE))
+     rws_corrupt("invalid hex block");
+@@ -361,6 +368,7 @@ void rws_read_block_header(rws_reader* r, rws_block* b)
+   case RWS_CODEC_HEX:
+   case RWS_CODEC_STRING_PLANES:
+   case RWS_CODEC_PREFIX:
++  case RWS_CODEC_BIT:
+   case RWS_CODEC_ZSTD: {
+     uint64_t stored_size = raw_varint(r);
+     if (stored_size == 0 || stored_size >= b->filtered_size)
+diff --git a/src/rws-format.h b/src/rws-format.h
+index 6cf0e10..69c4bca 100644
+--- a/src/rws-format.h
++++ b/src/rws-format.h
+@@ -254,6 +254,8 @@ typedef struct rws_header {
+ #define RWS_VERSION_HEX RWS_FEATURE(32)
+ #define RWS_CODEC_PREFIX 3
+ #define RWS_VERSION_PREFIX RWS_FEATURE(17)
++#define RWS_CODEC_BIT 10
++#define RWS_VERSION_BIT RWS_FEATURE(34)
+ #define RWS_CODEC_MASK 0x0f
+
+ /*
+@@ -515,7 +517,7 @@ enum {
+ #define RWS_MATRIX_MAX_BYTES (64u << 20)
+
+ #define RWS_BLOCK_VERSIONS ( \
+-  RWS_VERSION_PALETTE | RWS_VERSION_XOR64 | RWS_VERSION_SCALES | \
++  RWS_VERSION_BIT | RWS_VERSION_PALETTE | RWS_VERSION_XOR64 | RWS_VERSION_SCALES | \
+   RWS_VERSION_STRING_PLANES | RWS_VERSION_HEX | RWS_VERSION_DELTA | RWS_VERSION_PATCHES | \
+   RWS_VERSION_PREDICT | RWS_VERSION_DOUBLE_DICTIONARY | RWS_VERSION_COLUMNS | \
+   RWS_VERSION_DERIVED | RWS_VERSION_GRID | RWS_VERSION_WIDE | RWS_VERSION_VECTOR_CHUNKS | \
