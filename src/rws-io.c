@@ -576,6 +576,23 @@ static void consider(encoding* best, const encoding* candidate, size_t n, const 
     *best = *candidate;
 }
 
+/* The optional filters compete against an already encoded block. Keep
+   its header with the winner, since the original packing plan may have
+   been superseded. Both larger work buffers can hold a Zstandard frame. */
+typedef struct block_search {
+  encoding best;
+  uint8_t* header;
+  size_t length;
+  size_t n;
+  uint8_t* second;
+  uint8_t* third;
+} block_search;
+
+static uint8_t* candidate_buffer(const block_search* search)
+{
+  return search->best.data == search->second ? search->third : search->second;
+}
+
 /* One block in this many is tried every way, however the others did. */
 #define RWS_TRIAL_INTERVAL 8
 
@@ -815,6 +832,32 @@ typedef struct block_trial {
   pack_loss lost;      /* kept from one trial to the next */
   plane_trial planes;  /* kept from one trial to the next; see compress_planes() */
 } block_trial;
+
+/* A zero size declines an optional filter. A tie keeps the earlier
+   encoding. Pass the previous trial only if a win invalidates it. */
+static void consider_filter(
+  block_search* search,
+  const uint8_t* data,
+  size_t size,
+  unsigned codec,
+  unsigned filter,
+  block_trial* trial
+) {
+  if (size == 0)
+    return;
+
+  encoding candidate = { data, size, codec, filter };
+  uint8_t header[BLOCK_HEADER_MAX];
+  size_t length = encode_block_header(header, search->n, &candidate, NULL);
+  if (length + size >= search->length + search->best.size)
+    return;
+
+  search->best = candidate;
+  memcpy(search->header, header, length);
+  search->length = length;
+  if (trial != NULL)
+    *trial = (block_trial) { 0 };
+}
 
 /* A block is like the block of a trial while what is measured of it is
    within a quarter of the same for that block: the most that may be, for
@@ -1830,108 +1873,64 @@ static void write_block(
     }
   }
 
+  uint8_t* second = buffer + RWS_BLOCK_SIZE + BLOCK_HEADER_MAX;
+  uint8_t* third = second + rws_zstd_bound(RWS_BLOCK_SIZE) + BLOCK_HEADER_MAX;
+  block_search search = { best, header, length, n, second, third };
+
   if (w->try_scales && width == 8 && n >= RWS_FILTER_MIN_SIZE && !plan && !have_alternative) {
-    size_t bound = rws_zstd_bound(RWS_BLOCK_SIZE);
-    uint8_t* second = buffer + RWS_BLOCK_SIZE + BLOCK_HEADER_MAX;
-    uint8_t* dest = best.data == second ? second + bound + BLOCK_HEADER_MAX : second;
+    uint8_t* dest = candidate_buffer(&search);
     size_t size = rws_encode_scales(w, data, n, dest);
-    encoding candidate = { dest, size, RWS_CODEC_STORED, RWS_FILTER_SCALES8 };
-    if (size && block_size(n, &candidate, NULL) < length + best.size) {
-      best = candidate;
-      length = encode_block_header(header, n, &best, NULL);
-      if (trial != NULL)
-        memset(trial, 0, sizeof(*trial));
-    }
+    consider_filter(&search, dest, size, RWS_CODEC_STORED, RWS_FILTER_SCALES8, trial);
   }
 
   /* Keep the normal winner intact while testing a block-local alternative. */
   bool fits_palette = false;
   if (w->try_palette && is_element_width(width) && n >= RWS_FILTER_MIN_SIZE) {
-    size_t bound = rws_zstd_bound(RWS_BLOCK_SIZE);
-    uint8_t* second = buffer + RWS_BLOCK_SIZE + BLOCK_HEADER_MAX;
-    uint8_t* dest = best.data == second ? second + bound + BLOCK_HEADER_MAX : second;
+    uint8_t* dest = candidate_buffer(&search);
     size_t size = rws_encode_palette(w, data, n, width, dest);
     fits_palette = size != 0;
-    encoding candidate = { dest, size, RWS_CODEC_STORED, (width == 4 ? RWS_FILTER_PALETTE4 : RWS_FILTER_PALETTE8) };
-    if (size != 0 && block_size(n, &candidate, NULL) < length + best.size) {
-      best = candidate;
-      length = encode_block_header(header, n, &best, NULL);
-      if (trial != NULL)
-        memset(trial, 0, sizeof(*trial));
-    }
+    unsigned filter = width == 4 ? RWS_FILTER_PALETTE4 : RWS_FILTER_PALETTE8;
+    consider_filter(&search, dest, size, RWS_CODEC_STORED, filter, trial);
   }
 
   /* Even the smallest large dictionary needs 12 bits per index. */
   if (w->try_double_dictionary && width == 8 && !fits_palette && !plan && !have_alternative &&
-      length + best.size > rws_packed_size(n / 8, 12)) {
-    size_t bound = rws_zstd_bound(RWS_BLOCK_SIZE);
-    uint8_t* second = buffer + RWS_BLOCK_SIZE + BLOCK_HEADER_MAX;
-    uint8_t* dest = best.data == second ? second + bound + BLOCK_HEADER_MAX : second;
+      search.length + search.best.size > rws_packed_size(n / 8, 12)) {
+    uint8_t* dest = candidate_buffer(&search);
     size_t size = rws_encode_double_dictionary(w, data, n, dest);
-    encoding candidate = { dest, size, RWS_CODEC_STORED, RWS_FILTER_DOUBLE_DICTIONARY };
-    if (size && block_size(n, &candidate, NULL) < length + best.size) {
-      best = candidate;
-      length = encode_block_header(header, n, &best, NULL);
-      if (trial != NULL)
-        memset(trial, 0, sizeof(*trial));
-    }
+    consider_filter(&search, dest, size, RWS_CODEC_STORED, RWS_FILTER_DOUBLE_DICTIONARY, trial);
   }
 
   if (w->try_xor64 && width == 8 && n >= RWS_FILTER_MIN_SIZE) {
-    size_t bound = rws_zstd_bound(RWS_BLOCK_SIZE);
-    uint8_t* second = buffer + RWS_BLOCK_SIZE + BLOCK_HEADER_MAX;
-    uint8_t* dest = best.data == second ? second + bound + BLOCK_HEADER_MAX : second;
+    uint8_t* dest = candidate_buffer(&search);
     size_t size = rws_encode_xor64(w, data, n, width, dest);
-    encoding candidate = { dest, size, RWS_CODEC_ZSTD, RWS_FILTER_XOR64 };
-    if (size != 0 && block_size(n, &candidate, NULL) < length + best.size) {
-      best = candidate;
-      length = encode_block_header(header, n, &best, NULL);
-      if (trial != NULL)
-        memset(trial, 0, sizeof(*trial));
-    }
+    consider_filter(&search, dest, size, RWS_CODEC_ZSTD, RWS_FILTER_XOR64, trial);
   }
 
   if (w->try_delta && is_element_width(width) && n >= RWS_FILTER_MIN_SIZE) {
-    size_t bound = rws_zstd_bound(RWS_BLOCK_SIZE);
-    uint8_t* second = buffer + RWS_BLOCK_SIZE + BLOCK_HEADER_MAX;
-    uint8_t* dest = best.data == second ? second + bound + BLOCK_HEADER_MAX : second;
-    size_t size = rws_encode_delta(w, data, n, width, best.size, dest);
-    encoding candidate = { dest, size, RWS_CODEC_STORED, (width == 4 ? RWS_FILTER_DELTA4 : RWS_FILTER_DELTA8) };
-    if (size != 0 && block_size(n, &candidate, NULL) < length + best.size) {
-      best = candidate;
-      length = encode_block_header(header, n, &best, NULL);
-      if (trial != NULL)
-        memset(trial, 0, sizeof(*trial));
-    }
+    uint8_t* dest = candidate_buffer(&search);
+    size_t size = rws_encode_delta(w, data, n, width, search.best.size, dest);
+    unsigned filter = width == 4 ? RWS_FILTER_DELTA4 : RWS_FILTER_DELTA8;
+    consider_filter(&search, dest, size, RWS_CODEC_STORED, filter, trial);
   }
 
   if (w->try_patches && is_element_width(width) && n >= RWS_FILTER_MIN_SIZE) {
-    size_t bound = rws_zstd_bound(RWS_BLOCK_SIZE);
-    uint8_t* second = buffer + RWS_BLOCK_SIZE + BLOCK_HEADER_MAX;
-    uint8_t* dest = best.data == second ? second + bound + BLOCK_HEADER_MAX : second;
+    uint8_t* dest = candidate_buffer(&search);
     size_t size = rws_encode_patches(w, data, n, width, grid_patches ? &alternative : NULL, dest);
-    encoding candidate = { dest, size, RWS_CODEC_STORED, (width == 4 ? RWS_FILTER_PATCHES4 : RWS_FILTER_PATCHES8) };
-    if (size != 0 && block_size(n, &candidate, NULL) < length + best.size) {
-      best = candidate;
-      length = encode_block_header(header, n, &best, NULL);
-      if (trial != NULL)
-        memset(trial, 0, sizeof(*trial));
-    }
+    unsigned filter = width == 4 ? RWS_FILTER_PATCHES4 : RWS_FILTER_PATCHES8;
+    consider_filter(&search, dest, size, RWS_CODEC_STORED, filter, trial);
   }
 
   if ((w->predict_rows || w->column_rows || w->derived_rows) &&
       is_element_width(width) && n >= RWS_FILTER_MIN_SIZE) {
-    size_t bound = rws_zstd_bound(RWS_BLOCK_SIZE);
-    uint8_t* second = buffer + RWS_BLOCK_SIZE + BLOCK_HEADER_MAX;
-    uint8_t* third = second + bound + BLOCK_HEADER_MAX;
     /* Preserve the current winner while the next trial uses the other
        two buffers. A trial can itself compare several frames. */
     size_t rows[] = { w->predict_rows, w->column_rows, w->derived_rows };
     for (unsigned i = 0; i < 3; i++) {
       if (!rows[i])
         continue;
-      uint8_t* dest = best.data == buffer ? second : buffer;
-      uint8_t* scratch = best.data == third ? second : third;
+      uint8_t* dest = search.best.data == buffer ? second : buffer;
+      uint8_t* scratch = search.best.data == third ? second : third;
       size_t size;
       if (i == 0)
         size = rws_encode_prediction(w, data, n, width, dest, scratch);
@@ -1941,28 +1940,19 @@ static void write_block(
         size = rws_encode_derived(w, data, n, width, dest);
       unsigned filter = i ? (width == 4 ? RWS_FILTER_COLUMNS4 : RWS_FILTER_COLUMNS8)
                           : (width == 4 ? RWS_FILTER_PREDICT4 : RWS_FILTER_PREDICT8);
-      encoding candidate = { dest, size, RWS_CODEC_STORED, filter };
-      if (size && block_size(n, &candidate, NULL) < length + best.size) {
-        best = candidate;
-        length = encode_block_header(header, n, &best, NULL);
-      }
+      consider_filter(&search, dest, size, RWS_CODEC_STORED, filter, NULL);
     }
   }
 
   if (w->try_ordered && width == 8 && n >= RWS_FILTER_MIN_SIZE && plan == NULL) {
-    uint8_t* second = buffer + RWS_BLOCK_SIZE + BLOCK_HEADER_MAX;
-    uint8_t* third = second + rws_zstd_bound(RWS_BLOCK_SIZE) + BLOCK_HEADER_MAX;
-    uint8_t* dest = best.data == buffer ? second : buffer;
-    uint8_t* scratch = best.data == third ? second : third;
+    uint8_t* dest = search.best.data == buffer ? second : buffer;
+    uint8_t* scratch = search.best.data == third ? second : third;
     size_t size = rws_encode_ordered(w, data, n, dest, scratch);
-    encoding candidate = { dest, size, RWS_CODEC_STORED, RWS_FILTER_PREDICT8 };
-    if (size && block_size(n, &candidate, NULL) < length + best.size) {
-      best = candidate;
-      length = encode_block_header(header, n, &best, NULL);
-      if (trial != NULL)
-        *trial = (block_trial) { 0 };
-    }
+    consider_filter(&search, dest, size, RWS_CODEC_STORED, RWS_FILTER_PREDICT8, trial);
   }
+
+  best = search.best;
+  length = search.length;
 
   if (records) {
     encoding gathered = { w->records->encoded, records, RWS_CODEC_RECORDS, RWS_FILTER_NONE };
