@@ -1017,6 +1017,29 @@ test_that("old and extended streams interpret the same slot in the correct histo
   expect_error(rws_unserialize(c(header, body, ref(0))), "payload window requires")
 })
 
+test_that("a large literal shifts the slots of later small payloads", {
+  compression_test({
+    Sys.unsetenv("RWS_DEDUP_PAYLOADS")
+    a <- rep(as.raw(1), 16384)
+    b <- rep(as.raw(2), 16384)
+    for (n in c(2^20, 2^20 + 1)) {
+      large <- raw(n)
+      for (mode in c("balanced", "compact")) {
+        # The large vector is never referenced. Only the extended reader
+        # counts it above 1 MiB, so a legacy reader would copy b for a.
+        v <- list(large, a, b, a[])
+        bytes <- rws_serialize(v, mode)
+        expect_identical(bytes[14] & as.raw(32), as.raw(32))
+        expect_identical(bytes[13] & as.raw(16), as.raw(if (n > 2^20) 16 else 0))
+        expect_identical(rws_unserialize(bytes), v)
+        expect_serialized_as_written(v, mode)
+        earlier <- rws_serialize(list(a, a[], large, b), mode)
+        expect_identical(earlier[13] & as.raw(16), as.raw(0))
+      }
+    }
+  })
+})
+
 test_that("only a reference after the seventeenth literal changes the payload format", {
   compression_test({
     Sys.unsetenv("RWS_DEDUP_PAYLOADS")
