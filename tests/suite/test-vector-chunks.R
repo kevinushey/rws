@@ -128,8 +128,10 @@ test_that("chunk references compose with the payload and prediction histories", 
     items <- list(structure(a, note = b), shifted)
     bytes <- rws_serialize(items)
     expect_true(uses_vector_chunks(bytes))
-    expect_identical(rws_unserialize(bytes), items)
+    # Compare both writers before identical() can make the wrapper
+    # created by structure() copy its backing data.
     expect_identical(written_bytes(items, TRUE), bytes)
+    expect_identical(rws_unserialize(bytes), items)
 
     # A vector rebuilt from chunks can supply a whole-payload reference.
     items <- list(b, shifted, shifted[])
