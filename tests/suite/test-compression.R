@@ -1909,10 +1909,22 @@ test_that("integer deltas preserve signed differences and partial groups of code
     expect_identical(bytes[blocks$payload[2] + 18L + seq_along(codes)], codes)
     expect_identical(rws_unserialize(bytes), x)
 
-    # The span needs all 32 bits even though the differences are small.
-    wide <- as.integer(cumsum(c(-1500000000, 350000 + steps)))
-    expect_identical(written_blocks(rws_serialize(wide))$filter[2], "delta")
-    expect_compressed_roundtrip(wide)
+    # The span needs all 32 bits. Move the minimum through all four lanes
+    # and put the maximum at the end of each possible tail.
+    for (n in 8192:8195) {
+      offsets <- sample(1:3, n, TRUE)
+      offsets[n - 7L] <- 0L
+      offsets[n] <- 4L
+      wide <- as.integer(cumsum(c(-1500000000, 350000 + offsets)))
+      for (sign in c(1L, -1L)) {
+        bytes <- rws_serialize(sign * wide)
+        blocks <- written_blocks(bytes)
+        expect_identical(blocks$filter[2], "delta")
+        codes <- packed_codes(if (sign > 0) offsets else 4L - offsets, 3)
+        expect_identical(bytes[blocks$payload[2] + 18L + seq_along(codes)], codes)
+        expect_identical(rws_unserialize(bytes), sign * wide)
+      }
+    }
 
     # The missing value does not advance the predictor.
     expect_compressed_roundtrip(append(x, NA_integer_, after = 4096L))

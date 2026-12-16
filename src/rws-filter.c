@@ -1977,6 +1977,48 @@ static inline int32_t delta_integer(const uint8_t* data, size_t i)
   return value;
 }
 
+#if defined(__x86_64__) && !defined(__SSE4_2__)
+
+/* SSE2 cannot compare packed signed 64-bit integers. Two doubles hold
+   both the 32-bit inputs and their 33-bit differences exactly. */
+static inline __m128d delta_pair(const uint8_t* data)
+{
+  __m128i pair = _mm_setzero_si128();
+  memcpy(&pair, data, 8);
+  return _mm_cvtepi32_pd(pair);
+}
+
+/* Keep two independent reductions over four differences at a time.
+   Each group reads five integers and shares the last with the next.
+   Return the number of differences covered. */
+static size_t wide_delta_range(const uint8_t* data, size_t pairs, int64_t* low, int64_t* high)
+{
+  if (pairs < 4)
+    return 0;
+
+  __m128d lo0 = _mm_set1_pd(INFINITY), lo1 = lo0;
+  __m128d hi0 = _mm_set1_pd(-INFINITY), hi1 = hi0;
+  size_t i = 0;
+  for (; i + 4 <= pairs; i += 4) {
+    const uint8_t* p = data + 4 * i;
+    __m128d a = _mm_sub_pd(delta_pair(p + 4), delta_pair(p));
+    __m128d b = _mm_sub_pd(delta_pair(p + 12), delta_pair(p + 8));
+    lo0 = _mm_min_pd(lo0, a);
+    hi0 = _mm_max_pd(hi0, a);
+    lo1 = _mm_min_pd(lo1, b);
+    hi1 = _mm_max_pd(hi1, b);
+  }
+
+  double min[2], max[2];
+  _mm_storeu_pd(min, _mm_min_pd(lo0, lo1));
+  _mm_storeu_pd(max, _mm_max_pd(hi0, hi1));
+  *low = (int64_t) (min[0] < min[1] ? min[0] : min[1]);
+  *high = (int64_t) (max[0] > max[1] ? max[0] : max[1]);
+  return i;
+}
+
+#endif
+
 /* Without NAs, a plan of at most 31 bits bounds the span by INT32_MAX,
    so every difference fits in a signed 32-bit lane. Otherwise widen
    before subtracting. */
@@ -2065,6 +2107,10 @@ size_t rws_encode_delta(
     const size_t group = 256;
     size_t pairs = count - 1;
     size_t i = 0;
+#if defined(__x86_64__) && !defined(__SSE4_2__)
+    if (plan->bits == 32)
+      i = wide_delta_range(data, pairs, &low, &high);
+#endif
     for (; i + group <= pairs; i += group)
       delta_range(data + 4 * i, group, plan->bits < 32, &low, &high);
     delta_range(data + 4 * i, pairs - i, false, &low, &high);
