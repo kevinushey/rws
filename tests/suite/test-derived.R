@@ -107,7 +107,7 @@ test_that("derived keys cover later rows and evict by payload count", {
   })
 })
 
-test_that("version bits track winning filters in a workspace with payload references", {
+test_that("feature bits track winning filters in a workspace with payload references", {
   compression_test({
     skip_if_not(packs_decimals())
     set.seed(163)

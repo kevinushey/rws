@@ -47,12 +47,12 @@ reference. The writer sets the payload flag only on a hit. The reader
 copies the earlier bytes into a new vector. Attributes and ordinary
 references still follow the object graph.
 
-The slot number still occupies one byte. Without version bit 28 the
+The slot number still occupies one byte. Without feature bit 28 the
 reader uses the original 16 slots and 16 KiB through 1 MiB size range.
 The first 16 eligible literals have the same slot numbers under both
 rules as long as none exceeds 1 MiB. A reference after a larger eligible
-literal or a seventeenth entry sets version bit 28 for the whole stream.
-Earlier references still name the same slots. Header flag `0x80` selects
+literal or a seventeenth entry sets feature bit 28 for the whole stream.
+Earlier references still name the same slots. Feature bit 7 selects
 64 MiB instead of 16 MiB for that extended history. Older readers
 reject either extension at the header.
 

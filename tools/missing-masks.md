@@ -21,7 +21,7 @@ object and payload references, and special matrix layouts skip this history.
 The slots own their bits across callbacks. A masked column still enters
 the ordinary payload and prediction histories with its original values.
 
-A winning layout sets version bit 20. Earlier readers reject it before
+A winning layout sets feature bit 20. Earlier readers reject it before
 restoring workspace bindings. Instead of the vector length, the writer
 emits the varint `UINT64_MAX - 7` and a one-byte slot number. The slot
 gives both the original length and the number of remaining values.

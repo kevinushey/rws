@@ -15,7 +15,7 @@ multiplier or an accumulated rounding error can also prevent packing.
 Up to three distinct exceptions fit in the ordinary special slots. With
 patches enabled, up to 1,024 exceptional elements can instead be saved
 with their positions. Each trial competes on total bytes including the
-header. Only winning blocks require the grid version bit. Earlier readers
+header. Only winning blocks require the grid feature bit. Earlier readers
 reject such streams before restoring any bindings, and a build without
 exact binary64 arithmetic skips the trial and cannot read these blocks.
 

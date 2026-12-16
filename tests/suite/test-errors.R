@@ -176,7 +176,7 @@ test_that("promises and lists that make no sense are rejected", {
   # of a promise that is not in an environment depends on its version.
   expect_error(rws_unserialize(item(0x9c, 0x01, 0x00, 0x00)), NA)
 
-  # An evaluation state without its version bit, and an environment
+  # An evaluation state without its feature bit, and an environment
   # that only a promise with a value says it has.
   expect_error(rws_unserialize(item(0x9c, 0x04, 0x00, 0x00)), "invalid promise flags")
   expect_error(rws_unserialize(item(0x9c, 0x02, 0x00, 0x05)), "invalid promise flags")

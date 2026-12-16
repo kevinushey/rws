@@ -13,12 +13,14 @@ Sys.unsetenv(c("RWS_GROUP", "RWS_LINEAR", "RWS_RADIX", "RWS_DERIVED"))
 ```
 
 Only a smaller block, counting headers, can replace the current winner.
-The writer still compares that result with any proposed subdivision. If a
-grouping, linear or mixed-radix block wins, the file sets bit 13 of the
-version. Derived blocks set bit 14. Older readers reject unsupported
-versions before restoring bindings. Reading needs no switches. Set
-`RWS_DERIVED=0` to share files with readers that support only the first
-three methods.
+The writer still compares that result with any proposed subdivision.
+Grouping, linear and mixed-radix blocks set bit 13 in the feature
+bitmap. Derived blocks set bit 14. Readers check the required features
+before restoring bindings and need no switches.
+
+For a format 2 reader that supports only the first three methods, set
+`RWS_DERIVED=0` when writing. The file still uses format 2 and requires
+support for any other features it uses. A format 1 reader cannot read it.
 
 ## What the writer tries
 

@@ -122,7 +122,7 @@ void rws_read_block_data(rws_reader* r, const rws_block* b, uint8_t* dest)
 }
 
 /* Reverse the gathering before any item is read. Nested blocks use only
-   the original filters. Give them a bounded input and no version bits. */
+   the original filters. Give them a bounded input and no feature bits. */
 static void read_records(rws_reader* r, const rws_block* b, uint8_t* dest)
 {
   if (!rws_raw_fill(r, b->stored_size))
