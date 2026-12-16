@@ -121,6 +121,11 @@ This development build reads and writes only format 2, even with
 compression off. It rejects other format versions before restoring any
 workspace bindings.
 
+A file or raw vector must contain exactly one stream. Readers reject
+trailing bytes, including a second stream. This check happens at the
+end, so `rws_load()` may already have assigned bindings. There is no
+checksum for the whole stream. A change to a value can go undetected.
+
 Starting with the first release designated stable, later releases will
 read files and raw vectors written by earlier stable releases in any
 compression mode. The guarantee covers the documented behavior of
