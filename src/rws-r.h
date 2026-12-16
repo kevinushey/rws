@@ -333,7 +333,6 @@ struct R_inpstream_st {
   X(SEXP, R_NamesSymbol)   \
   X(SEXP, R_ClassSymbol)   \
   X(SEXP, R_DimSymbol)     \
-  X(SEXP, R_DimNamesSymbol) \
   X(SEXP, R_RowNamesSymbol) \
   X(SEXP, R_TspSymbol)     \
   X(SEXP, R_NamespaceEnvSymbol) \
@@ -477,7 +476,6 @@ struct R_inpstream_st {
 # define R_NamesSymbol rws_r.r_R_NamesSymbol
 # define R_ClassSymbol rws_r.r_R_ClassSymbol
 # define R_DimSymbol rws_r.r_R_DimSymbol
-# define R_DimNamesSymbol rws_r.r_R_DimNamesSymbol
 # define R_RowNamesSymbol rws_r.r_R_RowNamesSymbol
 # define R_TspSymbol rws_r.r_R_TspSymbol
 # define R_NamespaceEnvSymbol rws_r.r_R_NamespaceEnvSymbol

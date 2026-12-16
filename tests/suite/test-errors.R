@@ -295,33 +295,30 @@ test_that("non-character and repeated class attributes keep their values and obj
   expect_false(is.object(rws_unserialize(bytes)))
 })
 
-test_that("a swapped dimension requires a matching dimnames attribute", {
-  mark <- function(bytes, name = "dim") {
-    at <- grepRaw(name, bytes, fixed = TRUE)
-    expect_identical(bytes[[at - 2L]], as.raw(0x89))
-    bytes[[at - 2L]] <- as.raw(0xa9)
-    bytes[at + 0:2] <- charToRaw("dim")
-    bytes
+test_that("format 2 rejects old attribute markers on symbols and references", {
+  check <- function(x, offset, tag) {
+    bytes <- rws_serialize(x, compress = "none")
+    at <- length(file_header(bytes)) + offset
+    expect_identical(bytes[[at]], as.raw(tag))
+    expect_true(identical(rws_unserialize(bytes), x, attrib.as.set = FALSE))
+
+    # A valid dim and dimnames pair used to make the reader act on
+    # the swap marker (0x20). The slot marker (0x40) was ignored.
+    for (flags in as.raw(c(0x20, 0x40, 0x60))) {
+      marked <- bytes
+      marked[at] <- bytes[at] | flags
+      expect_error(rws_unserialize(marked), "invalid attribute name")
+    }
   }
 
-  m <- matrix(1L, 1L, 1L)
-  bytes <- rws_serialize(m, compress = "none")
-  expect_identical(rws_unserialize(bytes), m)
-  marked <- mark(bytes)
-  expect_error(rws_unserialize(marked), "missing dimnames after swapped dimensions")
+  # The first name follows the tag, length and one integer. Putting
+  # the dim symbol first adds a list header and the five-byte symbol.
+  x <- matrix(1L, 1L, 1L, dimnames = list("r", "c"))
+  check(x, 7L, 0x89)
+  check(list(quote(dim), x), 14L, 0x01)
+})
 
-  # Replace the dimension vector with NULL, keeping the two end tags.
-  end <- grepRaw("dim", marked, fixed = TRUE) + 2L
-  missing <- c(marked[seq_len(end)], as.raw(0), tail(marked, 2L))
-  expect_error(rws_unserialize(missing), "invalid swapped dimensions")
-
-  # A name cannot carry both of the old attribute markers.
-  both <- marked
-  both[[grepRaw("dim", both, fixed = TRUE) - 2L]] <- as.raw(0xe9)
-  expect_error(rws_unserialize(both), "invalid swapped dimensions")
-
-  # The old writer could not represent a swap unambiguously when
-  # another dimension or another set of labels was present.
+test_that("repeated dimension and dimnames attributes retain their stored order", {
   # R-devel checks each dim on read, so both shapes must fit the data.
   extra <- list(DIM = c(3L, 2L), DIMNAMES = list(c("a", "b"), NULL))
   for (name in names(extra)) {
@@ -336,23 +333,7 @@ test_that("a swapped dimension requires a matching dimnames attribute", {
     expect_identical(names(attributes(out)), c("dim", "dimnames", tag))
     expect_serialized_alike(out, expected)
     expect_serialized_alike(roundtrip(out), out)
-    expect_error(rws_unserialize(mark(bytes)), "ambiguous swapped dimensions")
   }
-
-  f <- sourceless_fn()
-  attr(f, "DIM") <- c(1L, 1L)
-  other <- mark(rws_serialize(f, compress = "none"), "DIM")
-  expect_error(rws_unserialize(other), "invalid swapped dimensions")
-
-  # Mark two dimensions on the same object, and mark an unrelated name.
-  attr(m, "DIM") <- dim(m)
-  twice <- mark(mark(rws_serialize(m, compress = "none")), "DIM")
-  expect_error(rws_unserialize(twice), "invalid swapped dimensions")
-
-  other <- marked
-  at <- grepRaw("dim", other, fixed = TRUE)
-  other[at + 0:2] <- charToRaw("xyz")
-  expect_error(rws_unserialize(other), "invalid swapped dimensions")
 })
 
 test_that("an encoding name that is not one is rejected", {
