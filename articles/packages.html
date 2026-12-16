@@ -120,6 +120,25 @@ when your version of terra provides the corresponding methods.</p>
 values fit in the packed object. For a large raster backed by files,
 terra can keep the source paths. Keep those files accessible at the same
 paths if you move the <code>.rws</code> file to another machine.</p>
+<p>In some versions of terra, if even one layer has no unit, packing the
+raster drops the units of every layer. Custom R attributes can also be
+lost. Save these fields alongside the raster and restore them after
+reading.</p>
+<div class="sourceCode" id="cb4"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="va">raster</span> <span class="op">&lt;-</span> <span class="fu">terra</span><span class="fu">::</span><span class="fu"><a href="https://rspatial.github.io/terra/reference/rast.html" class="external-link">rast</a></span><span class="op">(</span>nrows <span class="op">=</span> <span class="fl">2</span>, ncols <span class="op">=</span> <span class="fl">3</span>, nlyrs <span class="op">=</span> <span class="fl">2</span>, vals <span class="op">=</span> <span class="fl">1</span><span class="op">:</span><span class="fl">12</span><span class="op">)</span></span>
+<span><span class="fu">terra</span><span class="fu">::</span><span class="fu"><a href="https://rspatial.github.io/terra/reference/units.html" class="external-link">units</a></span><span class="op">(</span><span class="va">raster</span><span class="op">)</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"kg"</span>, <span class="st">""</span><span class="op">)</span></span>
+<span><span class="fu"><a href="https://rdrr.io/r/base/attr.html" class="external-link">attr</a></span><span class="op">(</span><span class="va">raster</span>, <span class="st">"provenance"</span><span class="op">)</span> <span class="op">&lt;-</span> <span class="st">"manual"</span></span>
+<span><span class="va">saved</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span></span>
+<span>  raster <span class="op">=</span> <span class="va">raster</span>,</span>
+<span>  units <span class="op">=</span> <span class="fu">terra</span><span class="fu">::</span><span class="fu"><a href="https://rspatial.github.io/terra/reference/units.html" class="external-link">units</a></span><span class="op">(</span><span class="va">raster</span><span class="op">)</span>,</span>
+<span>  provenance <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/attr.html" class="external-link">attr</a></span><span class="op">(</span><span class="va">raster</span>, <span class="st">"provenance"</span><span class="op">)</span></span>
+<span><span class="op">)</span></span>
+<span><span class="fu"><a href="../reference/rws_write.html">rws_write</a></span><span class="op">(</span><span class="va">saved</span>, <span class="va">path</span><span class="op">)</span></span>
+<span></span>
+<span><span class="va">saved</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/rws_write.html">rws_read</a></span><span class="op">(</span><span class="va">path</span><span class="op">)</span></span>
+<span><span class="va">restored</span> <span class="op">&lt;-</span> <span class="va">saved</span><span class="op">$</span><span class="va">raster</span></span>
+<span><span class="fu">terra</span><span class="fu">::</span><span class="fu"><a href="https://rspatial.github.io/terra/reference/units.html" class="external-link">units</a></span><span class="op">(</span><span class="va">restored</span><span class="op">)</span> <span class="op">&lt;-</span> <span class="va">saved</span><span class="op">$</span><span class="va">units</span></span>
+<span><span class="fu"><a href="https://rdrr.io/r/base/attr.html" class="external-link">attr</a></span><span class="op">(</span><span class="va">restored</span>, <span class="st">"provenance"</span><span class="op">)</span> <span class="op">&lt;-</span> <span class="va">saved</span><span class="op">$</span><span class="va">provenance</span></span></code></pre></div>
 <p>To choose packing options yourself, you can still save the result of
 <code>terra::wrap(raster, proxy = TRUE)</code>. Reading that file gives
 you the packed object, which you can pass to
@@ -131,7 +150,7 @@ you the packed object, which you can pass to
 <p>An lme4 model fit holds pointers to C++ objects. Like igraph, lme4
 can rebuild what it needs from the rest of the fit. We can check this by
 predicting reaction times for two subjects from the study.</p>
-<div class="sourceCode" id="cb4"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb5"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">fit</span> <span class="op">&lt;-</span> <span class="fu">lme4</span><span class="fu">::</span><span class="fu">lmer</span><span class="op">(</span><span class="va">Reaction</span> <span class="op">~</span> <span class="va">Days</span> <span class="op">+</span> <span class="op">(</span><span class="va">Days</span> <span class="op">|</span> <span class="va">Subject</span><span class="op">)</span>, data <span class="op">=</span> <span class="fu">lme4</span><span class="fu">::</span><span class="va">sleepstudy</span><span class="op">)</span></span>
 <span><span class="va">subjects</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/data.frame.html" class="external-link">data.frame</a></span><span class="op">(</span>Days <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="fl">1</span>, <span class="fl">5</span><span class="op">)</span>, Subject <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"308"</span>, <span class="st">"309"</span><span class="op">)</span><span class="op">)</span></span>
 <span><span class="va">expected</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/stats/predict.html" class="external-link">predict</a></span><span class="op">(</span><span class="va">fit</span>, newdata <span class="op">=</span> <span class="va">subjects</span><span class="op">)</span></span>
@@ -149,7 +168,7 @@ random effects for each subject.</p>
 plots keep the same data frame. Save them together so rws can write the
 data once. Each separate call to <code><a href="../reference/rws_write.html">rws_write()</a></code> would start a
 new record of which objects it had seen.</p>
-<div class="sourceCode" id="cb5"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb6"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="kw"><a href="https://rdrr.io/r/base/library.html" class="external-link">library</a></span><span class="op">(</span><span class="va"><a href="https://ggplot2.tidyverse.org" class="external-link">ggplot2</a></span><span class="op">)</span></span>
 <span></span>
 <span><span class="va">plots</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span></span>
@@ -167,7 +186,7 @@ comparison checks the points it would draw.</p>
 <p>Do the two plots still share the fuel economy column? On builds of R
 with memory profiling, <code><a href="https://rdrr.io/r/base/tracemem.html" class="external-link">tracemem()</a></code> gives us an identifier
 for each vector. A match means both plots use the very same vector.</p>
-<div class="sourceCode" id="cb6"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb7"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="kw">if</span> <span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/capabilities.html" class="external-link">capabilities</a></span><span class="op">(</span><span class="st">"profmem"</span><span class="op">)</span><span class="op">)</span> <span class="op">{</span></span>
 <span>  <span class="va">x</span> <span class="op">&lt;-</span> <span class="va">restored</span><span class="op">$</span><span class="va">weight</span><span class="op">$</span><span class="va">data</span><span class="op">$</span><span class="va">mpg</span></span>
 <span>  <span class="va">y</span> <span class="op">&lt;-</span> <span class="va">restored</span><span class="op">$</span><span class="va">power</span><span class="op">$</span><span class="va">data</span><span class="op">$</span><span class="va">mpg</span></span>
@@ -185,7 +204,7 @@ the square of each value. You can save space by storing the values alone
 and recomputing the squares when the object is read. Add rws to
 <code>Imports</code> in your package’s <code>DESCRIPTION</code> and
 register the pair when your namespace loads.</p>
-<div class="sourceCode" id="cb7"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb8"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">squared</span> <span class="op">&lt;-</span> <span class="kw">function</span><span class="op">(</span><span class="va">x</span><span class="op">)</span> <span class="op">{</span></span>
 <span>  <span class="fu"><a href="https://rdrr.io/r/base/structure.html" class="external-link">structure</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span>x <span class="op">=</span> <span class="va">x</span>, square <span class="op">=</span> <span class="va">x</span><span class="op">^</span><span class="fl">2</span><span class="op">)</span>, class <span class="op">=</span> <span class="st">"squared"</span><span class="op">)</span></span>
 <span><span class="op">}</span></span>

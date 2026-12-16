@@ -617,9 +617,11 @@ candidate until it finds a match.</p>
 <p>Both modes skip the search inside a <code>data.table</code>, where
 columns can change by reference. A column extracted from a table can
 look like an ordinary vector. Before inspecting ALTREP metadata such as
-a class or namespace spec, calling a registered wrapper or invoking R’s
-serializer, the balanced writer drops its borrowed candidates and both
-modes copy any blocks still waiting on the original data.</p>
+a class or namespace spec, calling a registered wrapper, invoking R’s
+serializer or checking for interrupts, the balanced writer copies any
+candidates it still borrows. It can then compare against their original
+bytes even if the callback changes a vector. Both modes finish copying
+any blocks still waiting on the original data.</p>
 <p>On a match, the writer records which of the 16 slots holds the data.
 The reader copies those bytes into a new vector and reads its own
 attributes. The two vectors still occupy separate memory after loading.
