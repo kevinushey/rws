@@ -266,6 +266,12 @@ test_that("a vector cannot contain itself through its elements or attributes", {
   for (tag in c(0xb1, 0xac))
     expect_error(rws_unserialize(item(tag, 0, 0x89, 0x0a, 0x61, 0x01, 0, 0)), "recursive vector")
 
+  # The second vector (id one) shares data with the first (id zero).
+  # Its attribute can refer to the first vector or another completed id.
+  shared <- function(id) item(0x11, 2, 0x8c, 0, 0xbb, 0, 0x89, 0x0a, 0x61, 0x01, id, 0)
+  expect_error(rws_unserialize(shared(1)), "recursive vector")
+  expect_identical(rws_unserialize(shared(0)), list(integer(), structure(integer(), a = integer())))
+
   # Returning through an environment is legitimate, as is a reference
   # to a list whose elements and attributes have already been read.
   env <- new.env(parent = emptyenv())
