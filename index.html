@@ -106,7 +106,14 @@
 <div class="sourceCode" id="cb6"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">bytes</span> <span class="op">&lt;-</span> <span class="fu"><a href="reference/rws_write.html">rws_serialize</a></span><span class="op">(</span><span class="va">mtcars</span><span class="op">)</span></span>
 <span><span class="va">cars</span> <span class="op">&lt;-</span> <span class="fu"><a href="reference/rws_write.html">rws_unserialize</a></span><span class="op">(</span><span class="va">bytes</span><span class="op">)</span></span></code></pre></div>
-<p>The rws API and file format are still in development and may change. If someone needs to read your data with base R, use <code><a href="https://rdrr.io/r/base/save.html" class="external-link">save()</a></code> for an <code>.RData</code> file or <code><a href="https://rdrr.io/r/base/readRDS.html" class="external-link">saveRDS()</a></code> for an <code>.rds</code> file.</p>
+</div>
+<div class="section level2">
+<h2 id="format-compatibility">Format compatibility<a class="anchor" aria-label="anchor" href="#format-compatibility"></a>
+</h2>
+<p>The API and file format are still in development. This build writes format 2. It also reads format 1, but a reader that only knows format 1 cannot read new files, even with compression off.</p>
+<p>Starting with the first release designated stable, each later release will read files and raw vectors written by earlier stable releases. This applies to all compression modes on supported platforms, subject to the R and package dependencies of the saved objects. Development builds are outside this guarantee.</p>
+<p>An older reader can reject a newer file that needs a feature it lacks. Writers can change compression choices and produce different bytes for the same object. See <a href="https://kevinushey.github.io/rws/articles/compression.html">Choosing a compression mode</a> for details.</p>
+<p>If someone needs to read your data with base R, use <code><a href="https://rdrr.io/r/base/save.html" class="external-link">save()</a></code> for an <code>.RData</code> file or <code><a href="https://rdrr.io/r/base/readRDS.html" class="external-link">saveRDS()</a></code> for an <code>.rds</code> file.</p>
 </div>
 <div class="section level2">
 <h2 id="further-reading">Further reading<a class="anchor" aria-label="anchor" href="#further-reading"></a>

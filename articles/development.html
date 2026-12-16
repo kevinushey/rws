@@ -107,21 +107,58 @@ set of objects under each, and reads every file under every R.</p>
 <div class="section level2">
 <h2 id="check-format-compatibility">Check format compatibility<a class="anchor" aria-label="anchor" href="#check-format-compatibility"></a>
 </h2>
-<p>The test suite reads a fixed set of files and raw vectors captured
-starting at commit <code>afe854b</code>. This gives us a baseline for
-future changes to rws. The tests check the restored values, sharing and
-binding behavior. The writer can change how it compresses the same
-data.</p>
-<div class="sourceCode" id="cb4"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb4-1"><a href="#cb4-1" tabindex="-1"></a><span class="kw">(</span><span class="bu">cd</span> tests <span class="kw">&amp;&amp;</span> <span class="va">RWS_TESTS</span><span class="op">=</span>format-compatibility <span class="ex">Rscript</span> run.R<span class="kw">)</span></span></code></pre></div>
-<p>When adding an encoding, add a small example to
-<code>tools/write-format-fixtures.R</code> and run it in an empty output
-directory with the intended writer installed. Check that the example
-actually uses the encoding. Keep the existing files and copy the new
-example into the directory for the writer’s format under
-<code>tests/fixtures/</code>. Record the writer commit, compression
-mode, checksum and coverage in <code>manifest.tsv</code> and add a
-reader test in <code>tests/suite/test-format-compatibility.R</code>. For
-a new format version, start a separate fixture directory.</p>
+<p>The first release designated stable will set the compatibility
+boundary. Every subsequent release must still read files and raw vectors
+produced by earlier stable releases, including their documented sharing
+and binding behavior. At that first release, record the release name
+here and in the user documentation and verify the fixture suite with the
+release build. The format version and the package version are
+independent.</p>
+<p>The suite already reads frozen development snapshots for formats 1
+and 2. These are regression inputs. Keeping them does not extend the
+release guarantee to development builds. The first format 2 snapshot
+used commit <code>395b94a</code>, R 4.6.1,
+<code>aarch64-apple-darwin23</code> and <code>C.UTF-8</code>. The two
+snapshots share the object definitions in
+<code>tests/fixtures/v1/values.R</code>. Each has its own manifest and
+checksums.</p>
+<p>After installing the package under test, run the compatibility and
+header tests from the repository root.</p>
+<div class="sourceCode" id="cb4"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb4-1"><a href="#cb4-1" tabindex="-1"></a><span class="kw">(</span><span class="bu">cd</span> tests <span class="kw">&amp;&amp;</span> <span class="va">RWS_TESTS</span><span class="op">=</span><span class="st">'format-compatibility|header'</span> <span class="ex">Rscript</span> run.R<span class="kw">)</span></span></code></pre></div>
+<div class="section level3">
+<h3 id="changing-the-writer">Changing the writer<a class="anchor" aria-label="anchor" href="#changing-the-writer"></a>
+</h3>
+<p>A change to compression level, sampling or the choice between
+existing encodings can change output bytes. It must preserve the meaning
+of every existing encoding. This includes implicit rules such as which
+payloads enter a history and when they leave it.</p>
+<ol style="list-style-type: decimal">
+<li><p>If decoding requires a new rule, allocate an unused feature bit
+in <code>src/rws-format.h</code>. Keep existing assignments and decoding
+rules. Mark the feature only when the writer uses it. Validate
+dependencies in <code>src/rws-format.c</code> before restoring bindings.
+A change to the header layout itself needs a new format version and a
+reader for the previous layout.</p></li>
+<li>
+<p>Add a small example to
+<code>tools/write-format-fixtures.R</code>. With the intended writer
+installed, generate candidates in an empty directory.</p>
+<div class="sourceCode" id="cb5"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb5-1"><a href="#cb5-1" tabindex="-1"></a><span class="va">out</span><span class="op">=</span><span class="va">$(</span><span class="fu">mktemp</span> <span class="at">-d</span><span class="va">)</span></span>
+<span id="cb5-2"><a href="#cb5-2" tabindex="-1"></a><span class="ex">Rscript</span> <span class="at">--vanilla</span> tools/write-format-fixtures.R <span class="st">"</span><span class="va">$out</span><span class="st">"</span></span></code></pre></div>
+</li>
+<li><p>Check that the new file requires the intended feature. Add only
+the new example to <code>tests/fixtures/v2/</code> and record its writer
+commit, compression mode, checksum and coverage in
+<code>manifest.tsv</code>. Never regenerate the checked-in files in
+place. For another format version, start a new directory.</p></li>
+<li><p>Test the restored objects in
+<code>tests/suite/test-format-compatibility.R</code> and add rejection
+cases to <code>tests/suite/test-header.R</code>. The suite compares the
+union of the frozen version 2 bitmaps with the features recognized by
+the reader. That check catches missing feature examples. The object
+tests check what the reader actually restores.</p></li>
+</ol>
+</div>
 </div>
 <div class="section level2">
 <h2 id="rust-crate">Rust crate<a class="anchor" aria-label="anchor" href="#rust-crate"></a>
@@ -130,7 +167,7 @@ a new format version, start a separate fixture directory.</p>
 <code>R_HOME</code> and the library paths that R needs. Without
 <code>R_HOME</code>, the test only checks that the crate links without
 R.</p>
-<div class="sourceCode" id="cb5"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb5-1"><a href="#cb5-1" tabindex="-1"></a><span class="ex">R</span> CMD cargo test</span></code></pre></div>
+<div class="sourceCode" id="cb6"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb6-1"><a href="#cb6-1" tabindex="-1"></a><span class="ex">R</span> CMD cargo test</span></code></pre></div>
 </div>
 <div class="section level2">
 <h2 id="documentation">Documentation<a class="anchor" aria-label="anchor" href="#documentation"></a>

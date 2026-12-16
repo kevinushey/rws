@@ -103,6 +103,24 @@ for other classes. Reading a wrapped object can load a package and
 run its method. Only read files and raw vectors you trust.</p>
     </div>
     <div class="section level2">
+    <h2 id="format-compatibility">Format compatibility<a class="anchor" aria-label="anchor" href="#format-compatibility"></a></h2>
+
+
+<p>This development build writes format 2 and reads formats 1 and 2.
+A reader that only supports format 1 cannot read format 2, even with
+compression off.</p>
+<p>Starting with the first release designated stable, later releases
+will read files and raw vectors written by earlier stable releases
+in any compression mode. The guarantee covers the documented behavior
+of restored objects on supported platforms. It excludes development
+builds. Objects that rely on R's own serialization, packages or
+registered wrappers still require compatible versions of those
+dependencies.</p>
+<p>An older reader can reject a newer format or an unknown required
+feature. Writers may change compression choices and produce different
+bytes for the same object.</p>
+    </div>
+    <div class="section level2">
     <h2 id="compression">Compression<a class="anchor" aria-label="anchor" href="#compression"></a></h2>
 
 
@@ -137,13 +155,10 @@ the ordinary blocks use less than two bits per value.</p>
 <p>Savings depend on the data. The modes use Zstandard level 1.
 For text and metadata, <code>"compact"</code> also tries level 6 and keeps it
 only if it saves space.</p>
-<p>Readers detect compression automatically. Files that use newer
-encodings, including packed ratios, grouped record fields and matrix
-row dictionaries, require a reader that supports them. Use <code>"none"</code> to
-avoid these encodings. Even without compression, repeated names,
-unnamed cells, attributes on binding cells and promises whose
-evaluation was interrupted or is in progress require a reader that
-supports those features.</p>
+<p>Readers detect compression automatically. Using <code>"none"</code> avoids
+features such as packed ratios and matrix row dictionaries. Repeated
+names, unnamed cells, attributes on binding cells and interrupted
+promises can still require features of a newer reader.</p>
     </div>
 
     <div class="section level2">

@@ -47,23 +47,63 @@ Rscript tools/cross-version.R /opt/R/3.6.3/lib/R /opt/R/4.4.3/lib/R
 
 ## Check format compatibility
 
-The test suite reads a fixed set of files and raw vectors captured
-starting at commit `afe854b`. This gives us a baseline for future
-changes to rws. The tests check the restored values, sharing and binding
-behavior. The writer can change how it compresses the same data.
+The first release designated stable will set the compatibility boundary.
+Every subsequent release must still read files and raw vectors produced
+by earlier stable releases, including their documented sharing and
+binding behavior. At that first release, record the release name here
+and in the user documentation and verify the fixture suite with the
+release build. The format version and the package version are
+independent.
+
+The suite already reads frozen development snapshots for formats 1 and
+2. These are regression inputs. Keeping them does not extend the release
+guarantee to development builds. The first format 2 snapshot used commit
+`395b94a`, R 4.6.1, `aarch64-apple-darwin23` and `C.UTF-8`. The two
+snapshots share the object definitions in `tests/fixtures/v1/values.R`.
+Each has its own manifest and checksums.
+
+After installing the package under test, run the compatibility and
+header tests from the repository root.
 
 ``` sh
-(cd tests && RWS_TESTS=format-compatibility Rscript run.R)
+(cd tests && RWS_TESTS='format-compatibility|header' Rscript run.R)
 ```
 
-When adding an encoding, add a small example to
-`tools/write-format-fixtures.R` and run it in an empty output directory
-with the intended writer installed. Check that the example actually uses
-the encoding. Keep the existing files and copy the new example into the
-directory for the writer’s format under `tests/fixtures/`. Record the
-writer commit, compression mode, checksum and coverage in `manifest.tsv`
-and add a reader test in `tests/suite/test-format-compatibility.R`. For
-a new format version, start a separate fixture directory.
+### Changing the writer
+
+A change to compression level, sampling or the choice between existing
+encodings can change output bytes. It must preserve the meaning of every
+existing encoding. This includes implicit rules such as which payloads
+enter a history and when they leave it.
+
+1.  If decoding requires a new rule, allocate an unused feature bit in
+    `src/rws-format.h`. Keep existing assignments and decoding rules.
+    Mark the feature only when the writer uses it. Validate dependencies
+    in `src/rws-format.c` before restoring bindings. A change to the
+    header layout itself needs a new format version and a reader for the
+    previous layout.
+
+2.  Add a small example to `tools/write-format-fixtures.R`. With the
+    intended writer installed, generate candidates in an empty
+    directory.
+
+    ``` sh
+    out=$(mktemp -d)
+    Rscript --vanilla tools/write-format-fixtures.R "$out"
+    ```
+
+3.  Check that the new file requires the intended feature. Add only the
+    new example to `tests/fixtures/v2/` and record its writer commit,
+    compression mode, checksum and coverage in `manifest.tsv`. Never
+    regenerate the checked-in files in place. For another format
+    version, start a new directory.
+
+4.  Test the restored objects in
+    `tests/suite/test-format-compatibility.R` and add rejection cases to
+    `tests/suite/test-header.R`. The suite compares the union of the
+    frozen version 2 bitmaps with the features recognized by the reader.
+    That check catches missing feature examples. The object tests check
+    what the reader actually restores.
 
 ## Rust crate
 
