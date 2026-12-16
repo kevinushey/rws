@@ -72,6 +72,11 @@
 #'
 #' A failed save leaves any existing file at `file` untouched.
 #'
+#' `rws_load()` assigns each binding as it reads it. If the load fails,
+#' earlier assignments can remain in `envir`. To keep your workspace
+#' intact, load into a fresh environment created with `new.env()` and
+#' use that environment only after `rws_load()` succeeds.
+#'
 #' @section Compression:
 #' All modes are lossless. Choose how much work to spend reducing the
 #' size of a file or raw vector.
