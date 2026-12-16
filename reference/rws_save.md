@@ -107,6 +107,12 @@ choose for its bindings.
 
 A failed save leaves any existing file at `file` untouched.
 
+`rws_load()` assigns each binding as it reads it. If the load fails,
+earlier assignments can remain in `envir`. To keep your workspace
+intact, load into a fresh environment created with
+[`new.env()`](https://rdrr.io/r/base/environment.html) and use that
+environment only after `rws_load()` succeeds.
+
 ## Compression
 
 All modes are lossless. Choose how much work to spend reducing the size

@@ -142,6 +142,10 @@ environment of that name.</p>
 both a million chains and the file, is given a table of the size R
 would choose for its bindings.</p>
 <p>A failed save leaves any existing file at <code>file</code> untouched.</p>
+<p><code>rws_load()</code> assigns each binding as it reads it. If the load fails,
+earlier assignments can remain in <code>envir</code>. To keep your workspace
+intact, load into a fresh environment created with <code><a href="https://rdrr.io/r/base/environment.html" class="external-link">new.env()</a></code> and
+use that environment only after <code>rws_load()</code> succeeds.</p>
     </div>
     <div class="section level2">
     <h2 id="compression">Compression<a class="anchor" aria-label="anchor" href="#compression"></a></h2>
