@@ -35,6 +35,8 @@ static int process_id(void)
 #endif
 }
 
+static size_t directory_length(const char* path);
+
 static bool replace_file(const rws_writer* w)
 {
 #ifdef _WIN32
@@ -44,6 +46,40 @@ static bool replace_file(const rws_writer* w)
   return renameat(w->directory, w->temp_path, w->directory, w->path) == 0;
 #endif
 }
+
+/* A successful rename must be followed by a sync of its directory for the
+   new name to survive a crash. Relative paths use the directory captured
+   when the writer opened, since callbacks can change the working directory. */
+#ifndef _WIN32
+static bool sync_destination_directory(const rws_writer* w)
+{
+  size_t length = directory_length(w->path);
+  char* path = malloc(length + 2);
+  if (path == NULL) {
+    errno = ENOMEM;
+    return false;
+  }
+  if (length == 0) {
+    memcpy(path, ".", 2);
+  } else {
+    memcpy(path, w->path, length);
+    path[length] = '\0';
+  }
+
+  int fd = openat(w->directory, path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+  int error = fd < 0 ? errno : 0;
+  if (fd >= 0) {
+    if (fsync(fd) != 0)
+      error = errno;
+    if (close(fd) != 0 && error == 0)
+      error = errno;
+  }
+  free(path);
+  if (error != 0)
+    errno = error;
+  return error == 0;
+}
+#endif
 
 static bool file_size(FILE* file, uint64_t* size)
 {
@@ -524,8 +560,17 @@ void rws_writer_commit_file(rws_writer* w)
   /* Closing the file writes what it still holds, and is where an error in
      writing that shows. Nothing is moved to 'path' unless it worked. */
   FILE* file = w->file;
+  if (fflush(file) != 0)
+    Rf_error("rws: cannot write to '%s': %s", w->temp_path, strerror(errno));
+#ifdef _WIN32
+  if (_commit(_fileno(file)) != 0)
+#else
+  if (fsync(fileno(file)) != 0)
+#endif
+    Rf_error("rws: cannot sync '%s': %s", w->temp_path, strerror(errno));
+  int closed = fclose(file);
   w->file = NULL;
-  if (fclose(file) != 0)
+  if (closed != 0)
     Rf_error("rws: cannot write to '%s': %s", w->temp_path, strerror(errno));
 
   if (!replace_file(w))
@@ -534,6 +579,11 @@ void rws_writer_commit_file(rws_writer* w)
   /* the temporary file is gone, so rws_writer_close() must not remove it */
   free(w->temp_path);
   w->temp_path = NULL;
+
+#ifndef _WIN32
+  if (!sync_destination_directory(w))
+    Rf_error("rws: cannot sync directory of '%s': %s", w->path, strerror(errno));
+#endif
 }
 
 SEXP rws_writer_commit_memory(rws_writer* w)
