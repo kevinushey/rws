@@ -14,7 +14,7 @@ row-maps.rws	395b94a	compact	9b694c9867add32f84499dbf6338c6a4	Row bitmap and per
 decimals.rws	395b94a	compact	89a714a38e9778506dd2ffcc4b08eac6	Grid packing and per-element scales
 ordered.rws	395b94a	compact	651710ed3827547a6225ef271ebb2565	First and second differences of ordered doubles
 text.rws	395b94a	compact	56f3e460c979b2a489be44c7ca9b9f30	Ordinary and chunked dictionaries, text prefixes
-hex.rws	529ee62+#278	balanced	191f052ab75dfb80669daff2afa71a3e	Hex and UUID keys, uppercase, references and missing strings
+hex.rws	e57ba03	balanced	191f052ab75dfb80669daff2afa71a3e	Hex and UUID keys, uppercase, references and missing strings
 strings.rws	395b94a	balanced	62810d2bd75ef81b581802bd8861d82e	String planes and differences between string IDs
 wide.rws	395b94a	compact	43ac02656be37e8a01650e96a24d3fa7	Wide matrix rows
 doubles.rws	395b94a	compact	e6a70f5debeede779a379d20aaf50b7d	Large double dictionary

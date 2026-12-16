@@ -54,6 +54,10 @@ for blocks dominated by fixed-width character vectors. To exclude this
 trial from the baseline set `RWS_STRING_PLANES=0`. Winning frames count
 toward `shuffled_blocks` and `shuffled_bytes`.
 
+Both modes can [pack hexadecimal keys](hex.md) in mixed text blocks.
+Set `RWS_HEX=0` to exclude this trial. Winning blocks count toward
+`packed_blocks` and `packed_bytes`.
+
 `dict_cost` counts eligible columns rejected by the cost comparison.
 For accepted dictionaries the estimates compare packed indices with
 subsequent global references at actual widths before compression.
