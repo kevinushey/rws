@@ -14,6 +14,10 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
+#ifdef RWS_TEST_WRAP_FSYNC
+#include <sys/stat.h>
+#include <sys/types.h>
+#endif
 
 /* Ahead of R's headers, which MSVC would otherwise not take as C. */
 #include "rws.h"
@@ -48,11 +52,38 @@ static SEXP new_workspace(void);
 static SEXP note_error(SEXP condition, void* data);
 static int fail_next_sync;
 static int sync_calls;
+static const char* sync_path;
+static dev_t old_device;
+static ino_t old_inode;
+static dev_t new_device;
+static ino_t new_inode;
+static int sync_stage;
+static int sync_order_ok;
 int __real_fsync(int fd);
 
 int __wrap_fsync(int fd)
 {
   sync_calls++;
+  if (sync_path != NULL) {
+    struct stat synced, destination;
+    if (fstat(fd, &synced) != 0 || stat(sync_path, &destination) != 0) {
+      sync_order_ok = 0;
+    } else if (S_ISREG(synced.st_mode)) {
+      if (sync_stage != 0 || destination.st_dev != old_device ||
+          destination.st_ino != old_inode || synced.st_ino == old_inode)
+        sync_order_ok = 0;
+      new_device = synced.st_dev;
+      new_inode = synced.st_ino;
+      sync_stage = 1;
+    } else if (S_ISDIR(synced.st_mode)) {
+      if (sync_stage != 1 || destination.st_dev != new_device ||
+          destination.st_ino != new_inode)
+        sync_order_ok = 0;
+      sync_stage = 2;
+    } else {
+      sync_order_ok = 0;
+    }
+  }
   if (fail_next_sync) {
     fail_next_sync = 0;
     errno = EIO;
@@ -91,6 +122,26 @@ static int sync_failure_fails(void)
     if (!caught || sync_calls != 1 || !R_compute_identical(old, old_value, 0))
       failed = 1;
     UNPROTECT(1);
+
+    struct stat previous;
+    if (stat(CHAR(STRING_ELT(path, 0)), &previous) != 0)
+      Rf_error("cannot stat the saved file");
+    old_device = previous.st_dev;
+    old_inode = previous.st_ino;
+    sync_calls = 0;
+    sync_stage = 0;
+    sync_order_ok = 1;
+    sync_path = CHAR(STRING_ELT(path, 0));
+    rws_options compressed = { 1 };
+    rws_write(Rf_eval(Rf_install("value"), env), sync_path, mode ? &compressed : NULL);
+    sync_path = NULL;
+    if (sync_calls != 2 || sync_stage != 2 || !sync_order_ok)
+      failed = 1;
+    SEXP written = PROTECT(rws_read(CHAR(STRING_ELT(path, 0))));
+    if (!R_compute_identical(written, Rf_eval(Rf_install("value"), env), 0))
+      failed = 1;
+    UNPROTECT(1);
+    rws_write(old_value, CHAR(STRING_ELT(path, 0)), NULL);
   }
   SEXP no_temps = PROTECT(evaluate(
     "length(list.files(dirname(path), pattern = paste0('^', basename(path), '[.]'))) == 0L",
@@ -100,7 +151,7 @@ static int sync_failure_fails(void)
     failed = 1;
   evaluate("unlink(path)", env);
   if (failed)
-    printf("FAILED: a file sync error replaced the destination or left a temporary file\n");
+    printf("FAILED: file and directory sync order or failed-sync cleanup\n");
   UNPROTECT(3);
   return failed;
 }
