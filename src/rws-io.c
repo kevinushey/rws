@@ -18,6 +18,12 @@
 
 #include "rws-internal.h"
 
+/* File buffering is tunable. The compressed writer stages one block,
+   and the reader must be able to fetch a whole stored block at once. */
+#define RWS_IO_BUFFER_SIZE ((size_t) 1 << 18)
+#define RWS_INPUT_BUFFER_SIZE \
+  (RWS_IO_BUFFER_SIZE < RWS_BLOCK_SIZE ? RWS_BLOCK_SIZE : RWS_IO_BUFFER_SIZE)
+
 /* ---- platform ---- */
 
 static int process_id(void)
@@ -228,13 +234,13 @@ static void set_destination(rws_writer* w, const char* path)
 void rws_writer_open_file(rws_writer* w, const char* path, bool compress)
 {
   set_destination(w, path);
-  w->buffer = malloc(RWS_BUFFER_SIZE);
+  w->capacity = compress ? RWS_BLOCK_SIZE : RWS_IO_BUFFER_SIZE;
+  w->buffer = malloc(w->capacity);
   if (compress)
-    w->file_buffer = malloc(RWS_BUFFER_SIZE);
+    w->file_buffer = malloc(RWS_IO_BUFFER_SIZE);
   if (w->buffer == NULL || (compress && w->file_buffer == NULL))
     Rf_error("rws: cannot allocate memory");
 
-  w->capacity = RWS_BUFFER_SIZE;
   open_temporary_file(w, strlen(w->path));
 
   /* Without compression the writer does its own buffering: what reaches
@@ -250,18 +256,17 @@ void rws_writer_open_file(rws_writer* w, const char* path, bool compress)
      size that comes without one. An error may then not show until the
      file is closed; see rws_writer_commit_file(). */
   if (compress)
-    setvbuf(w->file, w->file_buffer, _IOFBF, RWS_BUFFER_SIZE);
+    setvbuf(w->file, w->file_buffer, _IOFBF, RWS_IO_BUFFER_SIZE);
   else
     setvbuf(w->file, NULL, _IONBF, 0);
 }
 
 void rws_writer_open_memory(rws_writer* w)
 {
-  w->buffer = malloc(RWS_BUFFER_SIZE);
+  w->capacity = RWS_BLOCK_SIZE;
+  w->buffer = malloc(w->capacity);
   if (w->buffer == NULL)
     Rf_error("rws: cannot allocate memory");
-
-  w->capacity = RWS_BUFFER_SIZE;
 }
 
 /* Make room for 'n' bytes after the 'size' bytes in use. */
@@ -643,7 +648,7 @@ void rws_reader_open_file(rws_reader* r, const char* path)
 
   r->input_size = r->raw_size;
 
-  r->buffer = malloc(RWS_BUFFER_SIZE);
+  r->buffer = malloc(RWS_INPUT_BUFFER_SIZE);
   if (r->buffer == NULL)
     Rf_error("rws: cannot allocate memory");
 
@@ -695,7 +700,7 @@ static void reader_read(rws_reader* r, void* data, size_t n)
 void rws_reader_start_blocks(rws_reader* r)
 {
   /* rws_reader_fill() decodes whole blocks behind what is left of the last one */
-  r->decoded = malloc(RWS_BUFFER_SIZE + RWS_BLOCK_SIZE);
+  r->decoded = malloc(RWS_INPUT_BUFFER_SIZE + RWS_BLOCK_SIZE);
   r->work = malloc(RWS_BLOCK_SIZE + RWS_PACK_SLACK);
   r->codes = malloc(RWS_BLOCK_SIZE);
   r->decoder = rws_zstd_decoder_create();
@@ -716,7 +721,7 @@ void rws_reader_start_blocks(rws_reader* r)
 }
 
 /*
- * Make 'n' bytes of undecoded input, at most RWS_BUFFER_SIZE, available at
+ * Make 'n' bytes of undecoded input, at most RWS_INPUT_BUFFER_SIZE, available at
  * 'raw_cur'. Returns false if the input ends first.
  */
 bool rws_raw_fill(rws_reader* r, size_t n)
@@ -730,7 +735,7 @@ bool rws_raw_fill(rws_reader* r, size_t n)
   memmove(r->buffer, r->raw_cur, available);
   r->raw_cur = r->buffer;
   while (available < n) {
-    size_t count = fread(r->buffer + available, 1, RWS_BUFFER_SIZE - available, r->file);
+    size_t count = fread(r->buffer + available, 1, RWS_INPUT_BUFFER_SIZE - available, r->file);
     if (count == 0)
       break;
 
@@ -820,7 +825,7 @@ void rws_reader_fill(rws_reader* r, size_t n)
   r->end = r->buffer + available;
 
   while (available < n) {
-    size_t count = fread(r->buffer + available, 1, RWS_BUFFER_SIZE - available, r->file);
+    size_t count = fread(r->buffer + available, 1, RWS_INPUT_BUFFER_SIZE - available, r->file);
     if (count == 0)
       rws_corrupt(ferror(r->file) ? "read error" : "unexpected end of input");
 
@@ -851,7 +856,7 @@ void rws_get_bytes(rws_reader* r, void* data, size_t n)
     return;
   }
 
-  if (n >= RWS_BUFFER_SIZE) {
+  if (n >= RWS_INPUT_BUFFER_SIZE) {
     /* a large payload is read straight into its destination */
     reader_read(r, data, n);
     return;
@@ -865,7 +870,7 @@ void rws_get_bytes(rws_reader* r, void* data, size_t n)
 const void* rws_get_span(rws_reader* r, size_t n)
 {
   if (n > (size_t) (r->end - r->cur)) {
-    if (n > RWS_BUFFER_SIZE) {
+    if (n > RWS_INPUT_BUFFER_SIZE) {
       if (n > r->scratch_capacity) {
         uint8_t* scratch = realloc(r->scratch, n);
         if (scratch == NULL)

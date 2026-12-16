@@ -37,7 +37,7 @@ void rws_read_block_data(rws_reader* r, const rws_block* b, uint8_t* dest)
       if (b->stored_size <= sizeof(length))
         rws_corrupt("invalid text prefix");
       memcpy(&length, r->raw_cur, sizeof(length));
-      if (length < RWS_FILTER_MIN_SIZE || length > r->prefix.size)
+      if (length < RWS_PREFIX_MIN_SIZE || length > r->prefix.size)
         rws_corrupt("invalid text prefix");
       ok = rws_zstd_unprefix(
         r->decoder,
@@ -58,7 +58,7 @@ void rws_read_block_data(rws_reader* r, const rws_block* b, uint8_t* dest)
   }
 
   if (r->block_versions & RWS_VERSION_PREFIX) {
-    if (b->filter == RWS_FILTER_NONE && b->size >= RWS_FILTER_MIN_SIZE)
+    if (b->filter == RWS_FILTER_NONE && b->size >= RWS_PREFIX_MIN_SIZE)
       rws_keep_prefix(&r->prefix, dest, b->size);
     else
       r->prefix.size = 0;

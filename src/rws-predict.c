@@ -23,13 +23,12 @@ static inline int32_t whole_number(const uint8_t* bytes)
   return memcmp(&exact, bytes, 8) == 0 ? value : INT32_MIN;
 }
 
-/* The last twenty integer vectors, real vectors and ordinary dictionary
-   index vectors of at least 1024 rows, newest first. Keep only the first
-   524288 keys of each, at most 20 MiB. Record dictionary ids before R's
-   string conversion can change which labels compare equal. */
+/* Integer vectors, real vectors and ordinary dictionary index vectors
+   share this history. Record dictionary ids before R's string conversion
+   can change which labels compare equal. */
 void rws_remember_keys(rws_key_history* history, const void* data, size_t rows, size_t start, size_t count, unsigned width)
 {
-  if (rows < 1024 || start >= RWS_KEY_ROWS)
+  if (rows < RWS_KEY_MIN_ROWS || start >= RWS_KEY_ROWS)
     return;
 
   size_t limit = rows < RWS_KEY_ROWS ? rows : RWS_KEY_ROWS;
@@ -82,8 +81,7 @@ void rws_forget_keys(rws_key_history* history)
  */
 enum { ADJACENT, STRIDE, DIFFERENCE, LOOKUP };
 #define HEADER_SIZE 16
-#define SLOT_BITS 14
-#define SLOTS (1u << SLOT_BITS)
+#define SLOTS (1u << RWS_LOOKUP_BITS)
 
 unsigned rws_prediction_stat(unsigned method)
 {
@@ -114,7 +112,7 @@ static inline uint32_t slot(const uint16_t* const* keys, size_t i)
     value = value * UINT32_C(0x85ebca6b) + keys[1][i];
   if (keys[2] != NULL)
     value = value * UINT32_C(0x85ebca6b) + keys[2][i];
-  return (value * UINT32_C(0x9e3779b9)) >> (32 - SLOT_BITS);
+  return (value * UINT32_C(0x9e3779b9)) >> (32 - RWS_LOOKUP_BITS);
 }
 
 static inline uint64_t word(const uint8_t* data, size_t i, unsigned width)
@@ -152,7 +150,7 @@ static void choose_keys(rws_writer* w, const uint8_t* data, size_t count, unsign
   for (size_t j = 0; j < samples; j++) {
     uint64_t value = word(data, j * count / samples, width);
     values[j] = value;
-    size_t at = ((value ^ (value >> 32)) * UINT64_C(0x9e3779b97f4a7c15)) >> (64 - SLOT_BITS);
+    size_t at = ((value ^ (value >> 32)) * UINT64_C(0x9e3779b97f4a7c15)) >> (64 - RWS_LOOKUP_BITS);
     if (last[at]++)
       possible++;
   }
