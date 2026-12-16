@@ -209,8 +209,8 @@ test_that("a wrapper changing a column by reference cannot change an independent
 
       # The callback changes a byte between the sampled words. The
       # original bytes must still match a copy that follows the callback.
-      # Fill and snapshot all 16 slots first so the column replaces one.
-      history <- lapply(seq_len(16L), function(i) random_raw(16384L))
+      # Fill and snapshot all 256 slots first so the column replaces one.
+      history <- lapply(seq_len(256L), function(i) random_raw(16384L))
       for (write in list(rws_serialize, written_bytes)) {
         dt <- data.table::data.table(a = x[])
         input <- c(history, list(base::sum, dt$a, trigger, x[], updated))

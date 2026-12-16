@@ -920,10 +920,10 @@ test_that("a matching sample still needs the same type, size and every byte", {
     expect_identical(rws_unserialize(bytes), triplet)
 
     kinds <- list(integer(4096), logical(4096), raw(16384), raw(16385))
-    outside <- list(raw(16383), raw(16383), raw(2^20 + 1), raw(2^20 + 1))
+    outside <- list(raw(16383), raw(16383), raw(2^24 + 1), raw(2^24 + 1))
     expect_false(reused(rws_serialize(kinds)))
     expect_false(reused(rws_serialize(outside)))
-    for (n in c(16384, 16385, 2^20)) {
+    for (n in c(16384, 16385, 2^20, 2^20 + 1)) {
       a <- random_raw(n)
       pair <- list(a, a[])
       bytes <- rws_serialize(pair)
@@ -940,24 +940,90 @@ test_that("a matching sample still needs the same type, size and every byte", {
   })
 })
 
+test_that("larger payloads keep their own attributes and aliases across callbacks", {
+  compression_test({
+    Sys.unsetenv("RWS_DEDUP_PAYLOADS")
+    set.seed(270)
+    x <- runif(336776)
+    x[1:6] <- c(0, -0, NA_real_, NaN, -NaN, Inf)
+    y <- structure(x[], note = "independent")
+    v <- list(x, base::sum, y, x, y)
+    for (mode in c("balanced", "compact")) {
+      bytes <- rws_serialize(v, mode)
+      expect_lt(length(bytes), length(rws_serialize(x, mode)) + 1024)
+      expect_identical(bytes[13] & as.raw(16), as.raw(16))
+      expect_serialized_as_written(v, mode)
+      out <- rws_unserialize(bytes)
+      expect_true(identical(v, out, num.eq = FALSE, single.NA = FALSE))
+      expect_false(same_object(out[[1]], out[[3]]))
+      expect_true(same_object(out[[1]], out[[4]]))
+      expect_true(same_object(out[[3]], out[[5]]))
+      expect_identical(rws_serialize(list(x, x), mode)[13] & as.raw(16), as.raw(0))
+    }
+    Sys.setenv(RWS_DEDUP_PAYLOADS = "0")
+    expect_identical(rws_serialize(v)[13] & as.raw(16), as.raw(0))
+  })
+})
+
+test_that("old and extended streams interpret the same slot in the correct history", {
+  # Construct stored blocks independently of the writer. In an old
+  # stream, the seventeenth literal has already replaced slot zero.
+  values <- lapply(1:17, function(i) rep(as.raw(i), 16384))
+  block <- function(data) c(varints(length(data)), as.raw(0), data)
+  literal <- function(x) block(c(as.raw(15), varints(length(x)), x))
+  body <- c(block(as.raw(c(17, 18))), do.call(c, lapply(values, literal)))
+  ref <- function(slot) block(as.raw(c(15, rep(255, 9), 1, slot, 31)))
+  header <- file_header(rws_serialize(1L))
+  header[14] <- header[14] | as.raw(32)
+  old <- rws_unserialize(c(header, body, ref(0)))
+  expect_identical(old, c(values, values[17]))
+  expect_error(rws_unserialize(c(header, body, ref(16))), "invalid payload reference")
+  header[13] <- header[13] | as.raw(16)
+  expect_identical(rws_unserialize(c(header, body, ref(0))), c(values, values[1]))
+  expect_identical(rws_unserialize(c(header, body, ref(16))), old)
+  expect_error(rws_unserialize(c(header, body, ref(17))), "invalid payload reference")
+  expect_error(rws_unserialize(c(header, ref(0))), "invalid payload reference")
+  header[14] <- header[14] & as.raw(223)
+  expect_error(rws_unserialize(c(header, body, ref(0))), "payload window requires")
+})
+
+test_that("the payload byte budget counts skipped literals and evicts oldest first", {
+  compression_test({
+    Sys.unsetenv("RWS_DEDUP_PAYLOADS")
+    # Exactly 16 MiB, then one more eligible literal. A mutable column
+    # consumes budget even though its bytes cannot supply a reference.
+    a <- raw(2^20)
+    b <- raw(2^21)
+    table <- structure(list(x = raw(13 * 2^20)), class = "data.table")
+    v <- list(a, b, table, a[], raw(16384), b[], a[])
+    for (mode in c("balanced", "compact")) {
+      bytes <- rws_serialize(v, mode)
+      literals <- sum(written_blocks(bytes)$size) %/% 16384
+      expect_identical(literals, 1025 + if (mode == "balanced") 64 else 0)
+      expect_identical(rws_unserialize(bytes), v)
+      expect_serialized_as_written(v, mode)
+    }
+  })
+})
+
 test_that("only eligible literals advance the sampled payload history", {
   compression_test({
     Sys.unsetenv("RWS_DEDUP_PAYLOADS")
     set.seed(242)
     x <- random_raw(16384)
-    gap <- lapply(1:16, function(i) random_raw(16384))
+    gap <- lapply(1:256, function(i) random_raw(16384))
     # An alias, an ineligible vector and a payload reference all leave
-    # the first literal in slot zero, until the 16th new literal.
-    v <- c(list(x), gap[1:15], list(x, raw(1), gap[[15]][], x[]))
+    # the first literal in slot zero, until the 256th new literal.
+    v <- c(list(x), gap[1:255], list(x, raw(1), gap[[255]][], x[]))
     bytes <- rws_serialize(v)
     expect_serialized_as_written(v, TRUE)
     out <- rws_unserialize(bytes)
     expect_identical(out, v)
-    expect_true(same_object(out[[1]], out[[17]]))
-    expect_false(same_object(out[[1]], out[[20]]))
+    expect_true(same_object(out[[1]], out[[257]]))
+    expect_false(same_object(out[[1]], out[[260]]))
     # Count decoded bytes because Zstandard can also compress two raw
     # vectors together. The headers and references take less than 16 KiB.
-    expect_identical(sum(written_blocks(bytes)$size) %/% 16384, 16)
+    expect_identical(sum(written_blocks(bytes)$size) %/% 16384, 256)
     evicted <- c(list(x), gap, list(x[]))
     expect_identical(bitwAnd(as.integer(rws_serialize(evicted)[14]), 32L), 0L)
   })
@@ -984,12 +1050,12 @@ test_that("payloads are saved for reuse across native serialization", {
     # Two callbacks followed by wraparound. The first snapshot is
     # replaced with a new literal and the last reference uses that slot.
     f <- compiler::cmpfun(as.function(c(alist(a = ), list(quote(a + 1))), envir = globalenv()))
-    gap <- lapply(seq_len(15L), function(i) random_raw(16384L))
+    gap <- lapply(seq_len(255L), function(i) random_raw(16384L))
     y <- random_raw(32768L)
     items <- c(list(x, f, base::sum, x[]), gap, list(y, base::prod, y[]))
     bytes <- rws_serialize(items)
-    # Only x, the 15 intervening vectors and y are literals.
-    expect_identical(sum(written_blocks(bytes)$size) %/% 16384, 16 + 15 + 2)
+    # Only x, the 255 intervening vectors and y are literals.
+    expect_identical(sum(written_blocks(bytes)$size) %/% 16384, 16 + 255 + 2)
     expect_serialized_as_written(items, TRUE)
     out <- rws_unserialize(bytes)
     expect_identical(out[[4]], x)
@@ -1004,7 +1070,7 @@ test_that("payloads are saved for reuse across native serialization", {
 
 test_that("payload cache wrap preserves borrowed literals", {
   set.seed(244)
-  vectors <- lapply(seq_len(17L), function(i) random_raw(2^18))
+  vectors <- lapply(seq_len(257L), function(i) random_raw(2^14))
   old <- Sys.getenv("RWS_DEDUP_PAYLOADS", unset = NA_character_)
   on.exit(if (is.na(old)) Sys.unsetenv("RWS_DEDUP_PAYLOADS") else Sys.setenv(RWS_DEDUP_PAYLOADS = old))
   Sys.setenv(RWS_DEDUP_PAYLOADS = "1")
@@ -1059,7 +1125,7 @@ test_that("data.table contents neither supply nor consume payload references", {
 
       # Fill the history, then replace slot zero with a table column.
       # The earlier candidate must be cleared when the ring wraps.
-      history <- lapply(1:16, function(i) random_raw(16384))
+      history <- lapply(1:256, function(i) random_raw(16384))
       overwritten <- structure(list(a = z[]), class = "data.table")
       wrapped <- c(history, list(overwritten, history[[1]][]))
       bytes <- rws_serialize(wrapped, mode)
