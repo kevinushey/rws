@@ -1169,7 +1169,7 @@ static bool is_namespace(rws_writer* w, SEXP env)
 /* R_IsPackageEnv() can inspect the elements of the name attribute. */
 static bool is_package_env(rws_writer* w, SEXP env)
 {
-  if (rws_writer_guards_payloads(w) && rws_has_attributes(env))
+  if ((w->n_borrowed || rws_writer_guards_payloads(w)) && rws_has_attributes(env))
     inspect_attribute(w, env, Rf_install("name"));
   return R_IsPackageEnv(env);
 }

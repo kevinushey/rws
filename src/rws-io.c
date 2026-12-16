@@ -339,37 +339,43 @@ void rws_writer_borrow(rws_writer* w, const void* data, size_t n)
   w->borrowed_size += n;
 }
 
-/* A callback can modify an earlier vector by reference, even one
-   reached outside its data.table. Save the original bytes for later
-   comparisons without changing the reader's slot order.
-   Finish borrowed blocks before giving control to R so they still
-   agree with payload references and prediction histories. */
-void rws_writer_before_callback(rws_writer* w)
+/* Make room in place, moving only what followed the first span. */
+static void finish_borrowed(rws_writer* w, uint8_t** buffer, size_t* capacity, size_t* size)
 {
-  if (!rws_writer_guards_payloads(w))
-    return;
+  check_result_size(w, *size);
+  grow(buffer, capacity, *size, (size_t) w->borrowed_size);
 
-  rws_snapshot_payloads(&w->histories.payloads);
-  rws_snapshot_payload(&w->histories.chunk_source);
-  rws_snapshot_keys(&w->histories.lookup);
-
-  if (w->n_borrowed == 0)
-    return;
-
-  check_result_size(w, w->output_size);
-  grow(&w->output, &w->output_capacity, w->output_size, (size_t) w->borrowed_size);
-
-  /* Make room in place, moving only what followed the first span. */
-  size_t end = w->output_size;
-  w->output_size += (size_t) w->borrowed_size;
+  size_t end = *size;
+  *size += (size_t) w->borrowed_size;
   while (w->n_borrowed) {
     const rws_borrowed* span = &w->borrowed[--w->n_borrowed];
-    uint8_t* from = w->output + span->offset;
+    uint8_t* from = *buffer + span->offset;
     memmove(from + w->borrowed_size, from, end - span->offset);
     w->borrowed_size -= span->n;
     memcpy(from + w->borrowed_size, span->data, span->n);
     end = span->offset;
   }
+}
+
+/* A callback can change an earlier vector by reference or drop the
+   last binding that keeps it alive. Only balanced and compact keep
+   histories for later comparisons, but every mode can borrow bytes. */
+void rws_writer_before_callback(rws_writer* w)
+{
+  if (rws_writer_guards_payloads(w)) {
+    rws_snapshot_payloads(&w->histories.payloads);
+    rws_snapshot_payload(&w->histories.chunk_source);
+    rws_snapshot_keys(&w->histories.lookup);
+  }
+
+  if (w->n_borrowed == 0)
+    return;
+
+  /* Match the offsets recorded by rws_writer_borrow(). */
+  if (w->blocks)
+    finish_borrowed(w, &w->output, &w->output_capacity, &w->output_size);
+  else
+    finish_borrowed(w, &w->buffer, &w->capacity, &w->size);
 }
 
 /* Event hooks can run when R checks for an interrupt. */
