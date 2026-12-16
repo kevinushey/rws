@@ -241,24 +241,18 @@ static uint64_t payload_hash(const uint8_t* data, size_t size)
 
 /* The data pointer was needed for writing in any case. Never ask R to
    compare objects, force promises, or materialize another vector here. */
-static bool payload_reference(rws_writer* w, uint8_t tag, const uint8_t* data, size_t size)
+static bool payload_reference(rws_writer* w, uint8_t kind, const uint8_t* data, size_t size, uint64_t* hash)
 {
-  rws_payloads* cache = &w->payloads;
-  if (!cache->enabled || size < RWS_PAYLOAD_MIN || size > RWS_PAYLOAD_MAX)
+  const rws_payloads* cache = &w->histories.payloads;
+  if (!rws_tracks_payload(cache, size) || w->in_data_table)
     return false;
-
-  if (w->in_data_table) {
-    rws_remember(cache, 0, NULL, 0, 0);
-    return false;
-  }
 
   bool sample = cache->sampled;
-  uint64_t hash = sample ? payload_sample(data, size) : payload_hash(data, size);
-  uint8_t kind = tag & RWS_KIND_MASK;
+  *hash = sample ? payload_sample(data, size) : payload_hash(data, size);
   for (unsigned i = 0; i < RWS_PAYLOAD_SLOTS; i++) {
     unsigned slot = (cache->next + RWS_PAYLOAD_SLOTS - 1 - i) % RWS_PAYLOAD_SLOTS;
     const rws_payload* entry = &cache->slots[slot];
-    if (entry->size != size || entry->kind != kind || entry->hash != hash)
+    if (entry->size != size || entry->kind != kind || entry->hash != *hash)
       continue;
 
     /* Many sparse columns can agree on every sample. In balanced mode
@@ -276,13 +270,30 @@ static bool payload_reference(rws_writer* w, uint8_t tag, const uint8_t* data, s
     return true;
   }
 
-  rws_remember(cache, kind, data, size, hash);
   return false;
 }
 
-static bool try_columns(const rws_writer* w)
+/* Hold off event hooks until the complete literal and its histories
+   agree, including a layout that borrows blocks from the input. */
+static void begin_literal(rws_writer* w, uint8_t kind, size_t rows)
 {
-  return w->policy.try_group || w->policy.try_linear || w->policy.try_radix;
+  w->defer_poll = rws_writer_guards_payloads(w);
+  if (kind == RWS_INT || kind == RWS_REAL) {
+    rws_prediction* p = &w->prediction;
+    p->key_rows = w->histories.predict ? rows : 0;
+    p->column_rows = w->histories.transform ? rows : 0;
+    p->derived_rows = w->histories.derive ? rows : 0;
+  }
+}
+
+static void finish_literal(rws_writer* w, uint8_t kind, const void* data, size_t size, uint64_t hash)
+{
+  rws_remember_literal(&w->histories, kind, data, size, hash, w->in_data_table);
+  memset(&w->prediction, 0, sizeof(w->prediction));
+  rws_category(w, RWS_STAT_metadata);
+  w->defer_poll = false;
+  if (w->poll_pending)
+    rws_writer_poll(w);
 }
 
 /* 'width' says what an element is made of, for compression; see rws_put_payload(). */
@@ -299,23 +310,10 @@ static void write_atomic(rws_writer* w, SEXP x, SEXP elements, uint8_t tag, size
   R_xlen_t n = XLENGTH(elements);
   size_t size = (size_t) n * element_size;
   const void* data = DATAPTR_RO(elements);
-  if (!payload_reference(w, tag, data, size)) {
-    /* A callback during this vector could change blocks already emitted
-       before its prediction histories are recorded. Process any pending
-       interrupt after both the literal and its histories are complete. */
-    w->defer_poll = rws_writer_guards_payloads(w);
-
-    unsigned kind = tag & RWS_KIND_MASK;
-    bool predict = w->policy.try_predict && (kind == RWS_INT || kind == RWS_REAL);
-    if (predict) {
-      w->prediction.key_rows = (size_t) n;
-      w->prediction.lookup_tried = false;
-      memset(w->prediction.lookup, 0, sizeof(w->prediction.lookup));
-    }
-    if (try_columns(w) && (kind == RWS_INT || kind == RWS_REAL))
-      w->prediction.column_rows = (size_t) n;
-    if (w->policy.try_derived && (kind == RWS_INT || kind == RWS_REAL))
-      w->prediction.derived_rows = (size_t) n;
+  uint8_t kind = tag & RWS_KIND_MASK;
+  uint64_t hash = 0;
+  if (!payload_reference(w, kind, data, size, &hash)) {
+    begin_literal(w, kind, (size_t) n);
     SEXP dim = NULL;
     if (w->policy.try_matrix_rows && size >= RWS_FILTER_MIN_SIZE && (tag & RWS_FLAG_ATTR) &&
         (kind == RWS_REAL || kind == RWS_INT))
@@ -326,22 +324,7 @@ static void write_atomic(rws_writer* w, SEXP x, SEXP elements, uint8_t tag, size
       rws_category(w, width == 1 ? RWS_STAT_raw : RWS_STAT_numeric);
       rws_put_payload(w, data, size, width, kind);
     }
-    if (w->prediction.derived_rows) {
-      rws_cache_derived(&w->derived, data, (size_t) n, width);
-      w->prediction.derived_rows = 0;
-    }
-    if (w->prediction.column_rows) {
-      rws_cache_column(&w->columns, data, (size_t) n, 0, (size_t) n, width);
-      w->prediction.column_rows = 0;
-    }
-    if (predict) {
-      w->prediction.key_rows = 0;
-      rws_remember_keys(&w->history, data, (size_t) n, 0, (size_t) n, width);
-    }
-    rws_category(w, RWS_STAT_metadata);
-    w->defer_poll = false;
-    if (w->poll_pending)
-      rws_writer_poll(w);
+    finish_literal(w, kind, data, size, hash);
   }
 
   if (tag & RWS_FLAG_ATTR)
@@ -630,7 +613,7 @@ static bool write_dictionary(rws_writer* w, const SEXP* strings, R_xlen_t n, uin
        take no space proportional to the length of the column. */
     rws_writer_flush(w, 1);
     uint32_t* ids = (uint32_t*) w->buffer;
-    if (try_columns(w))
+    if (w->histories.transform)
       w->prediction.column_rows = (size_t) n;
     for (R_xlen_t i = 0; i < n; ) {
       size_t count = (size_t) (n - i);
@@ -638,17 +621,19 @@ static bool write_dictionary(rws_writer* w, const SEXP* strings, R_xlen_t n, uin
         count = RWS_BLOCK_SIZE / sizeof(uint32_t);
       for (size_t j = 0; j < count; j++)
         ids[j] = table->ids[rws_table_find(table, strings[i + j])];
-      if (w->policy.try_predict)
-        rws_remember_keys(&w->history, ids, (size_t) n, (size_t) i, count, 4);
+      /* These indices may use column transforms. Publish the column
+         only after emitting its block. Lookup keys cannot predict it. */
+      if (w->histories.predict)
+        rws_remember_keys(&w->histories.lookup, ids, (size_t) n, (size_t) i, count, 4);
       if (w->prediction.column_rows)
         w->prediction.start = (size_t) i;
       w->size = count * sizeof(uint32_t);
       rws_writer_flush(w, sizeof(uint32_t));
       if (w->prediction.column_rows)
-        rws_cache_column(&w->columns, ids, (size_t) n, (size_t) i, count, 4);
+        rws_cache_column(&w->histories.columns, ids, (size_t) n, (size_t) i, count, 4);
       i += (R_xlen_t) count;
     }
-    w->prediction.column_rows = 0;
+    memset(&w->prediction, 0, sizeof(w->prediction));
   }
 
   UNPROTECT(1);
@@ -2343,7 +2328,7 @@ static bool write_item(rws_writer* w, SEXP x, bool force_shared)
 
   /* Exclude the whole table, including list columns, attributes and
      custom representations. Ordinary object IDs still apply. */
-  if (type == VECSXP && w->payloads.enabled && !w->in_data_table &&
+  if (type == VECSXP && w->histories.payloads.enabled && !w->in_data_table &&
       Rf_isObject(x) && is_data_table(w, x)) {
     w->in_data_table = true;
     bool looked_up = write_item(w, x, force_shared);

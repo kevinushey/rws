@@ -524,11 +524,11 @@ static SEXP read_atomic(rws_reader* r, uint8_t tag, SEXPTYPE type, size_t elemen
     if (!(r->block_versions & RWS_VERSION_MATRIX_ROWS) || (type != REALSXP && type != INTSXP))
       rws_corrupt("invalid matrix row dictionary");
     length = rws_matrix_shape(r, &rows, &distinct, (unsigned) element_size);
-  } else if (length == UINT64_MAX && r->payloads.enabled) {
+  } else if (length == UINT64_MAX && r->histories.payloads.enabled) {
     unsigned slot = rws_get_u8(r);
-    if (slot >= RWS_PAYLOAD_SLOTS || r->payloads.slots[slot].kind != kind)
+    if (slot >= RWS_PAYLOAD_SLOTS || r->histories.payloads.slots[slot].kind != kind)
       rws_corrupt("invalid payload reference");
-    source = &r->payloads.slots[slot];
+    source = &r->histories.payloads.slots[slot];
     length = source->size / element_size;
   }
   if (length > r->input_size / element_size || length > (uint64_t) R_XLEN_T_MAX)
@@ -568,14 +568,7 @@ static SEXP read_atomic(rws_reader* r, uint8_t tag, SEXPTYPE type, size_t elemen
       rws_read_matrix(r, data, (size_t) n, (unsigned) element_size, rows, distinct);
     else
       rws_get_bytes(r, data, size);
-    if (r->payloads.enabled && size >= RWS_PAYLOAD_MIN && size <= RWS_PAYLOAD_MAX)
-      rws_remember(&r->payloads, kind, data, size, 0);
-    if ((r->block_versions & RWS_VERSION_PREDICT) && (type == INTSXP || type == REALSXP))
-      rws_remember_keys(&r->history, data, (size_t) n, 0, (size_t) n, (unsigned) element_size);
-    if ((r->block_versions & RWS_VERSION_COLUMNS) && (type == INTSXP || type == REALSXP))
-      rws_cache_column(&r->columns, data, (size_t) n, 0, (size_t) n, (unsigned) element_size);
-    if ((r->block_versions & RWS_VERSION_DERIVED) && (type == INTSXP || type == REALSXP))
-      rws_cache_derived(&r->derived, data, (size_t) n, (unsigned) element_size);
+    rws_remember_literal(&r->histories, kind, data, size, 0, false);
   }
 
   UNPROTECT(1);
@@ -787,10 +780,10 @@ static void read_dictionary(rws_reader* r, SEXP x, R_xlen_t n)
     if (take > RWS_BLOCK_SIZE / sizeof(uint32_t))
       take = RWS_BLOCK_SIZE / sizeof(uint32_t);
     const uint8_t* data = rws_get_span(r, take * sizeof(uint32_t));
-    if (r->block_versions & RWS_VERSION_PREDICT)
-      rws_remember_keys(&r->history, data, (size_t) n, (size_t) i, take, 4);
-    if (r->block_versions & RWS_VERSION_COLUMNS)
-      rws_cache_column(&r->columns, data, (size_t) n, (size_t) i, take, 4);
+    if (r->histories.predict)
+      rws_remember_keys(&r->histories.lookup, data, (size_t) n, (size_t) i, take, 4);
+    if (r->histories.transform)
+      rws_cache_column(&r->histories.columns, data, (size_t) n, (size_t) i, take, 4);
     rws_reader_poll(r);
     for (size_t j = 0; j < take; j++) {
       uint32_t id;
@@ -1938,8 +1931,11 @@ uint8_t rws_read_header(rws_reader* r)
   if (flags & ~(RWS_HEADER_BLOCKS | RWS_HEADER_ENCODING | RWS_HEADER_DICTIONARIES | RWS_HEADER_CUSTOM | RWS_HEADER_CHUNKS | RWS_HEADER_PAYLOADS | RWS_HEADER_SHADOWED))
     Rf_error("rws: input uses features that this version of rws does not know");
 
-  r->payloads.enabled = (flags & RWS_HEADER_PAYLOADS) != 0;
-  if (r->payloads.enabled && !(flags & RWS_HEADER_BLOCKS))
+  r->histories.predict = (r->block_versions & RWS_VERSION_PREDICT) != 0;
+  r->histories.transform = (r->block_versions & RWS_VERSION_COLUMNS) != 0;
+  r->histories.derive = (r->block_versions & RWS_VERSION_DERIVED) != 0;
+  r->histories.payloads.enabled = (flags & RWS_HEADER_PAYLOADS) != 0;
+  if (r->histories.payloads.enabled && !(flags & RWS_HEADER_BLOCKS))
     rws_corrupt("payload references require compression");
 
   r->shadowed = (flags & RWS_HEADER_SHADOWED) != 0;

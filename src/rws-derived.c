@@ -311,7 +311,7 @@ static size_t header_size(const plan* p)
 
 size_t rws_encode_derived(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest)
 {
-  const rws_derived* h = w->derived;
+  const rws_derived* h = w->histories.derived;
   size_t start = w->prediction.start;
   size_t count = n / width;
   if (!h || start >= BUDGET / 4 || count < SAMPLE)
@@ -368,9 +368,9 @@ void rws_decode_derived(rws_reader* r, size_t bytes, size_t n, unsigned width, u
       (p.method == AFFINE ? p.parameter > SEGMENTS : p.parameter < 2))
     rws_corrupt("invalid derived column transform");
   size_t count = n / width;
-  if (!r->derived || !p.key || p.key > r->derived->count)
+  if (!r->histories.derived || !p.key || p.key > r->histories.derived->count)
     rws_corrupt("invalid derived column key");
-  const source* key = &r->derived->keys[p.key - 1];
+  const source* key = &r->histories.derived->keys[p.key - 1];
   size_t limit = key->bytes / key->width;
   if (p.start >= limit || count > limit - p.start)
     rws_corrupt("invalid derived column offset");

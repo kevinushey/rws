@@ -21,6 +21,7 @@ add_library(
   src/rws-derived.c
   src/rws-filter.c
   src/rws-format.c
+  src/rws-history.c
   src/rws-io.c
   src/rws-matrix.c
   src/rws-policy.c
