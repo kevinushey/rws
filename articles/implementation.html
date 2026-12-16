@@ -636,16 +636,15 @@ space for decompression independent of the length of the column.</p>
 <p>In balanced and compact modes, the two vectors in
 <code>list(x, x + 0L)</code> from the opening example can cost almost as
 little to save as <code>list(x, x)</code>. The writer keeps up to 256
-recent literal payloads. They can occupy at most 16 MiB together in
-balanced mode and 64 MiB in compact mode. Logical, integer, double,
-complex and raw vectors qualify when their element data occupies at
-least 16 KiB and fits the budget. Each new entry displaces the oldest
-entries until it fits.</p>
+recent literal payloads, including vectors reconstructed from chunks.
+They can occupy at most 16 MiB together in balanced mode and 64 MiB in
+compact mode. Logical, integer, double, complex and raw vectors qualify
+when their element data occupies at least 16 KiB and fits the budget.
+Each new entry displaces the oldest entries until it fits.</p>
 <p>Balanced mode samples nine eight-byte words spread across each
 vector. It compares every byte of the most recent vector with a matching
-type, length and sample fingerprint. If the comparison fails, it writes
-the new data in full. Compact mode hashes all the bytes and checks every
-candidate until it finds a match.</p>
+type, length and sample fingerprint. Compact mode hashes all the bytes
+and checks every candidate until it finds a match.</p>
 <p>Both modes skip the search inside a <code>data.table</code>, where
 columns can change by reference. A column extracted from a table can
 look like an ordinary vector. Before inspecting ALTREP metadata such as
@@ -657,15 +656,32 @@ any blocks still waiting on the original data.</p>
 <p>The reader and writer use the same rules in
 <code>src/rws-history.c</code> to remember a literal before its
 attributes. A matrix enters each eligible history once, in its original
-column order. Temporary row indices and payload references add no
-entries. Ordinary string dictionary indices supply lookup and column
-keys one block at a time. The writer finishes updating the histories
-before running a deferred interrupt check.</p>
+column order. Temporary row indices, object references and whole-payload
+references add no entries. Ordinary string dictionary indices supply
+lookup and column keys one block at a time. The writer finishes updating
+the histories before running a deferred interrupt check.</p>
 <p>On a match, the writer records the slot number in one byte. The
 reader copies those bytes into a new vector and reads its own
 attributes. The two vectors still occupy separate memory after loading.
 A reference to the same object, as in <code>list(x, x)</code>, still
 uses an object ID and restores a single vector.</p>
+</div>
+<div class="section level3">
+<h3 id="partial-copies">Partial copies<a class="anchor" aria-label="anchor" href="#partial-copies"></a>
+</h3>
+<p>If you change a few elements of a large vector, the writer can reuse
+unchanged parts of the earlier vector. Balanced and compact modes keep
+one candidate, the most recent literal with 256 KiB to 16 MiB of data.
+They compare 4 KiB chunks at the same distance from the start of each
+vector. When lengths differ, they also try the same distance from the
+end. For example, after deleting one row in the middle, the chunks
+before it match from the start and those after it match from the
+end.</p>
+<p>The writer may need up to 16 MiB of extra memory for a snapshot, even
+if it finds no match. The reader needs that extra memory only for
+streams that use the layout. Set <code>RWS_VECTOR_CHUNKS=0</code> to
+skip the trial. The two objects still have separate data after
+loading.</p>
 </div>
 </div>
 <div class="section level2">
