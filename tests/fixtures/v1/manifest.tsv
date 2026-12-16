@@ -7,6 +7,7 @@ bindings.rws	afe854b	fast	c0fa215e9e2fc425df057f6ef5c5ddcf	Shadowed bindings, fr
 wrapper.rws	afe854b	none	d1861454ceb668f379ec2da95b0743a7	Shared custom representation
 payloads.rws	afe854b	balanced	405426d340970b7bd1cdb9398a06b41c	Payload history wraparound, matrix row dictionary
 records.rws	afe854b	balanced	3ce2433640014f129741bb17e2fb4b26	Record blocks
+vector-chunks.rws	aa97871	balanced	3e61afb0ca7b8c1d825e2363e527ef50	Vector chunks from both ends, a literal run and aliases
 columns.rws	afe854b	compact	4ec76cb0e0a70d9a39494d51b3b72517	Prediction, linear and derived columns
 decimals.rws	afe854b	compact	9ce71487601576618c3d387e1941a5cf	Grid packing and per-element scales
 ordered.rws	afe854b	compact	bfb915a90a47f07b8f499428e110d169	First and second differences of ordered doubles
