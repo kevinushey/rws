@@ -577,15 +577,16 @@ the space for decompression independent of the length of the column.
 
 In balanced and compact modes, the two vectors in `list(x, x + 0L)`
 from the opening example can cost almost as little to save as
-`list(x, x)`. The writer looks back at the last 16
-eligible vectors whose data the writer stored in full. Logical,
-integer, double, complex and raw vectors with 16 KiB to 1 MiB of
-element data qualify.
+`list(x, x)`. The writer keeps up to 256 recent literal payloads,
+including vectors reconstructed from chunks.
+They can occupy at most 16 MiB together in balanced mode and 64 MiB
+in compact mode. Logical, integer, double, complex and raw vectors
+qualify when their element data occupies at least 16 KiB and fits
+the budget. Each new entry displaces the oldest entries until it fits.
 
 Balanced mode samples nine eight-byte words spread across each vector.
 It compares every byte of the most recent vector with a matching type,
-length and sample fingerprint. If the comparison fails, it writes the
-new data in full. Compact mode hashes all the bytes and checks every
+length and sample fingerprint. Compact mode hashes all the bytes and checks every
 candidate until it finds a match.
 
 Both modes skip the search inside a `data.table`, where columns can
@@ -599,16 +600,32 @@ any blocks still waiting on the original data.
 
 The reader and writer use the same rules in `src/rws-history.c` to
 remember a literal before its attributes. A matrix enters each eligible
-history once, in its original column order. Temporary row indices and
-payload references add no entries. Ordinary string dictionary indices
+history once, in its original column order. Temporary row indices,
+object references and whole-payload references add no entries.
+Ordinary string dictionary indices
 supply lookup and column keys one block at a time. The writer finishes
 updating the histories before running a deferred interrupt check.
 
-On a match, the writer records which of the 16 slots holds the data.
+On a match, the writer records the slot number in one byte.
 The reader copies those bytes into a new vector and reads its own
 attributes. The two vectors still occupy separate memory after loading.
 A reference to the same object, as in `list(x, x)`, still uses an object
 ID and restores a single vector.
+
+### Partial copies
+
+If you change a few elements of a large vector, the writer can reuse
+unchanged parts of the earlier vector. Balanced and compact modes keep
+one candidate, the most recent literal with 256 KiB to 16 MiB of data.
+They compare 4 KiB chunks at the same distance from the start of each
+vector. When lengths differ, they also try the same distance from the
+end. For example, after deleting one row in the middle, the chunks
+before it match from the start and those after it match from the end.
+
+The writer may need up to 16 MiB of extra memory for a snapshot,
+even if it finds no match. The reader needs that extra memory only
+for streams that use the layout. Set `RWS_VECTOR_CHUNKS=0` to skip
+the trial. The two objects still have separate data after loading.
 
 ## Choosing what to measure
 

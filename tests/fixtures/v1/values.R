@@ -56,12 +56,28 @@ v1_ordered <- function() {
   )
 }
 
+v1_vector_chunks <- function() {
+  x <- rep_len(as.raw(0:255), 262145L)
+  # One literal chunk followed by matches from the start and the end.
+  y <- x[-131073L]
+  y[1:4096] <- as.raw(0)
+  attr(y, "note") <- "shifted"
+  list(x, y, y, x)
+}
+
 v1_records <- function() {
   a <- v1_keys()
   k <- a %% 23L
   lapply(seq_len(512L), function(i) {
     list(id = i, y = a[i + 0:6], x = k[i + 0:4])
   })
+}
+
+v1_payload_window <- function() {
+  # Slot 16 is the first new slot. Its payload exceeds the old 1 MiB limit.
+  prefix <- lapply(1:16, function(i) rep(as.raw(i), 16384L))
+  x <- rep(as.raw(0:255), length.out = 1048577L)
+  list(prefix, x, x[], x)
 }
 
 v1_payloads <- function() {

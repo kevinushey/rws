@@ -341,13 +341,16 @@ static inline SEXP rws_call_method(SEXP method, SEXP value)
 /* Compressed atomic records can use UINT64_MAX instead of their length,
    followed by a slot number. Slots contain bytes, never R objects. Both
    sides advance the ring on eligible literals only, before attributes. */
-#define RWS_PAYLOAD_SLOTS 16
 #define RWS_PAYLOAD_MIN 16384
-#define RWS_PAYLOAD_MAX 1048576
+#define RWS_LEGACY_PAYLOAD_SLOTS 16
+#define RWS_LEGACY_PAYLOAD_MAX 1048576
+#define RWS_PAYLOAD_SLOTS 256
+#define RWS_PAYLOAD_BUDGET (16u << 20)
+#define RWS_PAYLOAD_LARGE_BUDGET (64u << 20)
 
 typedef struct rws_payload {
   const void* data;
-  uint8_t* snapshot; /* owned storage, reused when this slot wraps */
+  uint8_t* snapshot; /* owned until eviction */
   size_t size;
   uint64_t hash;
   uint8_t kind;
@@ -356,13 +359,19 @@ typedef struct rws_payload {
 typedef struct rws_payloads {
   bool enabled;
   bool sampled; /* borrow the literal's bytes until the next callback */
+  bool extended; /* a subsequent reference needs the new slot rules */
+  size_t budget; /* zero for a legacy reader */
+  size_t used;
+  unsigned count;
   unsigned next;
-  rws_payload slots[RWS_PAYLOAD_SLOTS];
+  unsigned pending; /* newest entries still borrowed by a sampled writer */
+  rws_payload* slots;
 } rws_payloads;
 
 static inline bool rws_tracks_payload(const rws_payloads* cache, size_t size)
 {
-  return cache->enabled && size >= RWS_PAYLOAD_MIN && size <= RWS_PAYLOAD_MAX;
+  size_t limit = cache->budget ? cache->budget : RWS_LEGACY_PAYLOAD_MAX;
+  return cache->enabled && size >= RWS_PAYLOAD_MIN && size <= limit;
 }
 
 /* A bounded history of numeric columns and ordinary dictionary indices.
@@ -421,6 +430,8 @@ void rws_free_derived(rws_derived* cache);
    the histories named by the stream header. */
 typedef struct rws_histories {
   rws_payloads payloads;
+  rws_payload chunk_source;
+  enum { RWS_CHUNKS_OFF, RWS_CHUNKS_WRITE, RWS_CHUNKS_READ } vector_chunks;
   rws_key_history lookup;
   rws_columns* columns;
   rws_derived* derived;
@@ -440,6 +451,7 @@ void rws_remember_literal(
   uint64_t hash,
   bool in_data_table
 );
+void rws_snapshot_payload(rws_payload* entry);
 void rws_snapshot_payloads(rws_payloads* cache);
 void rws_free_histories(rws_histories* histories);
 
@@ -508,6 +520,7 @@ typedef struct rws_compression_policy {
   rws_search try_records;
   bool try_prefix;
   rws_search try_payloads;
+  bool try_vector_chunks;
 } rws_compression_policy;
 
 rws_compression_policy rws_policy_for(rws_compression mode);
@@ -568,7 +581,7 @@ typedef struct rws_writer {
   bool in_data_table; /* its columns can change by reference */
   rws_prefix prefix;
   uint8_t* output;  /* the blocks written so far, when writing to memory */
-  size_t output_size;
+  size_t output_size; /* bytes emitted, excluding spans still borrowed */
   size_t output_capacity;
 
   /* When writing to memory: the payloads that were left where they are, or
@@ -710,7 +723,14 @@ void rws_plan_rows(rws_derived* h, SEXP names, const SEXP* items, size_t n);
 bool rws_write_rows(rws_writer* w, uintptr_t name, const uint8_t* data, size_t n, unsigned width);
 
 void rws_matrix_blocks(rws_writer* w, const uint8_t* data, size_t n, unsigned width);
-size_t rws_matrix_cost(rws_writer* w, const uint8_t* data, size_t n, unsigned width);
+bool rws_write_vector_chunks(rws_writer* w, const uint8_t* data, size_t n, size_t size, uint8_t kind, unsigned width);
+size_t rws_payload_cost(rws_writer* w, const uint8_t* data, size_t n, unsigned width, size_t limit);
+
+static inline size_t rws_matrix_cost(rws_writer* w, const uint8_t* data, size_t n, unsigned width)
+{
+  return rws_payload_cost(w, data, n, width, SIZE_MAX);
+}
+
 bool rws_write_matrix(rws_writer* w, const uint8_t* data, size_t n, unsigned width, SEXP dim);
 
 static inline void rws_put_u8(rws_writer* w, uint8_t value)
@@ -849,6 +869,7 @@ unsigned rws_prediction_stat(unsigned method);
 
 size_t rws_wide_shape(rws_reader* r, size_t* rows, unsigned width);
 void rws_read_wide(rws_reader* r, uint8_t* data, size_t n, unsigned width, size_t rows);
+void rws_read_vector_chunks(rws_reader* r, uint8_t* data, size_t size);
 size_t rws_matrix_shape(rws_reader* r, size_t* rows, size_t* distinct, unsigned width);
 void rws_read_matrix(rws_reader* r, uint8_t* data, size_t n, unsigned width, size_t rows, size_t distinct);
 

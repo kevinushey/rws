@@ -254,7 +254,7 @@ static bool payload_reference(rws_writer* w, uint8_t kind, const uint8_t* data, 
 
   bool sample = cache->sampled;
   *hash = sample ? payload_sample(data, size) : payload_hash(data, size);
-  for (unsigned i = 0; i < RWS_PAYLOAD_SLOTS; i++) {
+  for (unsigned i = 0; i < cache->count; i++) {
     unsigned slot = (cache->next + RWS_PAYLOAD_SLOTS - 1 - i) % RWS_PAYLOAD_SLOTS;
     const rws_payload* entry = &cache->slots[slot];
     if (entry->size != size || entry->kind != kind || entry->hash != *hash)
@@ -269,6 +269,11 @@ static bool payload_reference(rws_writer* w, uint8_t kind, const uint8_t* data, 
     }
 
     w->flags |= RWS_HEADER_PAYLOADS;
+    if (cache->extended) {
+      w->versions |= RWS_VERSION_PAYLOAD_WINDOW;
+      if (cache->budget == RWS_PAYLOAD_LARGE_BUDGET)
+        w->flags |= RWS_HEADER_LARGE_WINDOW;
+    }
     rws_put_varint(w, UINT64_MAX);
     rws_put_u8(w, (uint8_t) slot);
     rws_writer_progress(w, size);
@@ -332,7 +337,10 @@ static void write_atomic(
       dim = rws_map_attributes(x, find_attribute, R_DimSymbol);
 
     if (dim != NULL || !name || !rws_write_rows(w, name, data, (size_t) n, width)) {
-      if (dim == NULL || !rws_write_matrix(w, data, (size_t) n, width, dim)) {
+      bool written = dim != NULL && rws_write_matrix(w, data, (size_t) n, width, dim);
+      if (!written && size >= RWS_VECTOR_CHUNKS_MIN)
+        written = rws_write_vector_chunks(w, data, (size_t) n, size, kind, width);
+      if (!written) {
         rws_put_varint(w, (uint64_t) n);
         rws_category(w, width == 1 ? RWS_STAT_raw : RWS_STAT_numeric);
         rws_put_payload(w, data, size, width, kind);

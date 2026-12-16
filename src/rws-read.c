@@ -515,9 +515,15 @@ static SEXP read_atomic(rws_reader* r, uint8_t tag, SEXPTYPE type, size_t elemen
   uint64_t length = rws_get_varint(r);
   uint8_t kind = tag & RWS_KIND_MASK;
   const rws_payload* source = NULL;
+  bool chunks = length == RWS_VECTOR_CHUNKS_MARKER;
   size_t rows = 0, distinct = 0;
   const uint8_t* mapped = NULL;
-  if (length == RWS_ROW_MAP_MARKER) {
+  if (chunks) {
+    length = rws_get_varint(r);
+    if (r->histories.vector_chunks != RWS_CHUNKS_READ || r->histories.chunk_source.kind != kind ||
+        length < RWS_VECTOR_CHUNKS_MIN / element_size || length > RWS_VECTOR_CHUNKS_MAX / element_size)
+      rws_corrupt("invalid vector chunk reference");
+  } else if (length == RWS_ROW_MAP_MARKER) {
     if (!(r->block_versions & RWS_VERSION_ROW_MAPS) || (type != REALSXP && type != INTSXP))
       rws_corrupt("invalid row map");
     length = rws_row_shape(r, (unsigned) element_size, &mapped);
@@ -531,9 +537,11 @@ static SEXP read_atomic(rws_reader* r, uint8_t tag, SEXPTYPE type, size_t elemen
     length = rws_matrix_shape(r, &rows, &distinct, (unsigned) element_size);
   } else if (length == UINT64_MAX && r->histories.payloads.enabled) {
     unsigned slot = rws_get_u8(r);
-    if (slot >= RWS_PAYLOAD_SLOTS || r->histories.payloads.slots[slot].kind != kind)
+    const rws_payloads* cache = &r->histories.payloads;
+    if (!cache->slots || (!cache->budget && slot >= RWS_LEGACY_PAYLOAD_SLOTS) ||
+        cache->slots[slot].kind != kind)
       rws_corrupt("invalid payload reference");
-    source = &r->histories.payloads.slots[slot];
+    source = &cache->slots[slot];
     length = source->size / element_size;
   }
   if (length > r->input_size / element_size || length > (uint64_t) R_XLEN_T_MAX)
@@ -569,7 +577,9 @@ static SEXP read_atomic(rws_reader* r, uint8_t tag, SEXPTYPE type, size_t elemen
     r->unpolled += size;
     rws_reader_poll(r);
   } else if (size != 0) {
-    if (rows != 0 && distinct == 0)
+    if (chunks)
+      rws_read_vector_chunks(r, data, size);
+    else if (rows != 0 && distinct == 0)
       rws_read_wide(r, data, (size_t) n, (unsigned) element_size, rows);
     else if (rows != 0)
       rws_read_matrix(r, data, (size_t) n, (unsigned) element_size, rows, distinct);
@@ -1935,12 +1945,20 @@ uint8_t rws_read_header(rws_reader* r)
   uint8_t flags = header[RWS_MAGIC_SIZE + 5];
   if (r->block_versions && !(flags & RWS_HEADER_BLOCKS))
     rws_corrupt("block filters require compression");
-  if (flags & ~(RWS_HEADER_BLOCKS | RWS_HEADER_ENCODING | RWS_HEADER_DICTIONARIES | RWS_HEADER_CUSTOM | RWS_HEADER_CHUNKS | RWS_HEADER_PAYLOADS | RWS_HEADER_SHADOWED))
+  if (r->block_versions & RWS_VERSION_PAYLOAD_WINDOW) {
+    if (!(flags & RWS_HEADER_PAYLOADS))
+      rws_corrupt("payload window requires payload references");
+    bool large = (flags & RWS_HEADER_LARGE_WINDOW) != 0;
+    r->histories.payloads.budget = large ? RWS_PAYLOAD_LARGE_BUDGET : RWS_PAYLOAD_BUDGET;
+  } else if (flags & RWS_HEADER_LARGE_WINDOW) {
     Rf_error("rws: input uses features that this version of rws does not know");
+  }
 
   r->histories.predict = (r->block_versions & RWS_VERSION_PREDICT) != 0;
   r->histories.transform = (r->block_versions & RWS_VERSION_COLUMNS) != 0;
   r->histories.derive = (r->block_versions & RWS_VERSION_DERIVED) != 0;
+  if (r->block_versions & RWS_VERSION_VECTOR_CHUNKS)
+    r->histories.vector_chunks = RWS_CHUNKS_READ;
   r->histories.row_maps = (r->block_versions & RWS_VERSION_ROW_MAPS) != 0;
   r->histories.payloads.enabled = (flags & RWS_HEADER_PAYLOADS) != 0;
   if (r->histories.payloads.enabled && !(flags & RWS_HEADER_BLOCKS))
