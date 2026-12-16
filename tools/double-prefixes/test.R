@@ -51,6 +51,13 @@ sizes <- fallback$written[fallback$size == 2^18]
 estimate <- 22L + 32768L * 33L / 8L
 stopifnot(length(sizes) == 1L, sizes > estimate + 7L, sizes < estimate + 31744L * 4L)
 
+# Hide all but one prefix from the 256-value sample. The additional
+# rows in the 1,024-value sample reveal the other clusters.
+sparse <- x[1:32768]
+sparse[seq(1L, 32768L, 128L)] <- 40
+check(sparse, 2L, FALSE)
+check(sparse, 1L)
+
 for (mode in c("fast", "balanced")) {
   Sys.setenv(RWS_DOUBLE_PREFIX = 1L)
   bytes <- rws_serialize(x, mode)
