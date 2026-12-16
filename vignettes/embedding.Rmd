@@ -108,16 +108,13 @@ and link without installing R.
 
 ```toml
 [dependencies]
-rws-sys = "0.1"
+rws-sys = { git = "https://github.com/kevinushey/rws", version = "0.2" }
 libloading = "0.8"
 
 # Optimize the C library even in debug builds.
 [profile.dev.package.rws-sys]
 opt-level = 3
 ```
-
-To use the development version, replace the `rws-sys` line with
-`rws-sys = { git = "https://github.com/kevinushey/rws" }`.
 
 If you opened R's library with [libloading](https://docs.rs/libloading/),
 pass it to `initialize()` once R is running.

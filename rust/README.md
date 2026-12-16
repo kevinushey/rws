@@ -14,7 +14,7 @@ decimals exactly. Initialize rws with floating-point rounding set to nearest.
 
 ```toml
 [dependencies]
-rws-sys = "0.1"
+rws-sys = { git = "https://github.com/kevinushey/rws", version = "0.2" }
 
 # Optional. Optimize the C library even in debug builds.
 [profile.dev.package.rws-sys]

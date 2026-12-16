@@ -1,6 +1,6 @@
 [package]
 name = "rws-sys"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 rust-version = "1.71"
 description = "Raw bindings to rws, a C library that saves and loads R workspaces"
