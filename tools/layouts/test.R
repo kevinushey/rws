@@ -62,3 +62,13 @@ for (mode in c("fast", "balanced")) {
   stopifnot(identical(encode(input, FALSE, mode), encode(input, TRUE, mode)))
 }
 stopifnot(identical(encode(iris, FALSE), encode(iris, TRUE)))
+
+# The issue's regular metadata already compresses well in record blocks.
+set.seed(9)
+regular <- lapply(seq_len(50000), function(i) {
+  structure(list(estimate = rnorm(1), stderr = runif(1), pvalue = runif(1)),
+            class = "result", unit = "ms")
+})
+ordinary <- encode(regular, FALSE)
+stopifnot(any(written_blocks(ordinary)$method == 6L))
+stopifnot(identical(ordinary, encode(regular, TRUE)))
