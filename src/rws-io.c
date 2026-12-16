@@ -8,6 +8,11 @@
 #include <stdlib.h>
 #include <sys/stat.h>
 
+#ifdef __linux__
+# include <linux/magic.h>
+# include <sys/vfs.h>
+#endif
+
 #ifdef _WIN32
 # include <io.h>
 # include <process.h>
@@ -169,19 +174,29 @@ static int destination_mode(rws_writer* w, bool resolve)
   struct stat st;
   /* Honor the system's limit across the whole path, including links in
      directory components. A dangling link can still name a new file. */
-  if (resolve && fstatat(w->directory, w->path, &st, 0) != 0 && errno != ENOENT)
+  struct stat original;
+  bool exists = resolve && fstatat(w->directory, w->path, &original, 0) == 0;
+  if (resolve && !exists && errno != ENOENT)
     Rf_error("rws: cannot open '%s' for writing: %s", w->path, strerror(errno));
 
   for (int links = 0;; links++) {
     if (resolve)
       open_parent(w);
     if (fstatat(w->directory, w->path, &st, AT_SYMLINK_NOFOLLOW) != 0) {
-      if (errno == ENOENT)
+      if (errno == ENOENT && !exists)
         return -1;
       Rf_error("rws: cannot open '%s' for writing: %s", w->path, strerror(errno));
     }
     if (!resolve || !S_ISLNK(st.st_mode))
       break;
+
+#ifdef __linux__
+    /* A procfs link can name an open file, even one already unlinked.
+       Its displayed target is not a pathname we can replace. */
+    struct statfs fs;
+    if (fstatfs(w->directory, &fs) != 0 || fs.f_type == PROC_SUPER_MAGIC)
+      Rf_error("rws: cannot open '%s' for writing through this link", w->path);
+#endif
 
     /* Also bound the loop if links change during resolution. */
     if (links == 40)
@@ -201,6 +216,8 @@ static int destination_mode(rws_writer* w, bool resolve)
     w->path = path;
   }
 
+  if (resolve && (!exists || original.st_dev != st.st_dev || original.st_ino != st.st_ino))
+    Rf_error("rws: cannot open '%s' for writing: destination changed", w->path);
   if (S_ISDIR(st.st_mode))
     return -1; /* let the rename fail as before */
   if (!S_ISREG(st.st_mode))

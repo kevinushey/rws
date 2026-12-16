@@ -88,7 +88,8 @@
 #' On Unix, both functions follow symbolic links, refuse to replace a
 #' read-only file and keep an existing file's read, write and execute
 #' permissions. The new file can have a different owner, group or
-#' access control list.
+#' access control list. Linux links to open file descriptors, such as
+#' `/proc/self/fd/1`, cannot be replaced this way.
 #'
 #' @section Format compatibility:
 #' rws 0.2.0 reads and writes only format 2, even with compression off.

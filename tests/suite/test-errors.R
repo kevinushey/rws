@@ -43,6 +43,7 @@ test_that("saving over a file respects its permissions", {
   })
 
   rws_write("before", file)
+  expect_identical(format(file.info(file)$mode), "644")
   Sys.chmod(file, "600")
   rws_save(file, list2env(list(x = 1)))
   expect_identical(format(file.info(file)$mode), "600")
@@ -175,6 +176,32 @@ test_that("a save respects permissions changed by a wrapper", {
   expect_identical(rws_read(file), 1)
   expect_identical(format(file.info(file)$mode), mode)
   expect_identical(list.files(dir), "object.rws")
+})
+
+test_that("a save cannot replace a Linux descriptor link or its displayed pathname", {
+  skip_if_not(identical(unname(Sys.info()["sysname"]), "Linux"))
+  skip_if_not(dir.exists("/proc/self/fd"))
+  dir <- tempfile()
+  dir.create(dir)
+  on.exit(unlink(dir, recursive = TRUE))
+  path <- file.path(dir, "object")
+  rws_write(1, path)
+  con <- file(path, "rb")
+  on.exit(close(con), add = TRUE, after = FALSE)
+  entries <- list.files("/proc/self/fd", full.names = TRUE)
+  fd <- entries[which(Sys.readlink(entries) == normalizePath(path))]
+  skip_if_not(length(fd) == 1L)
+  link <- file.path(dir, "link")
+  skip_if_not(file.symlink(fd, link))
+  expect_error(rws_write(2, fd), "cannot open")
+  expect_identical(rws_read(path), 1)
+
+  unlink(path)
+  displayed <- paste0(path, " (deleted)")
+  rws_write(3, displayed)
+  expect_error(rws_write(4, link), "cannot open")
+  expect_identical(rws_read(displayed), 3)
+  expect_identical(rws_read(fd), 1)
 })
 
 test_that("a save leaves a named pipe alone", {
