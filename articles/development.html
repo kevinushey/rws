@@ -114,14 +114,14 @@ binding behavior. The writer can change how it compresses the same
 data.</p>
 <div class="sourceCode" id="cb4"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb4-1"><a href="#cb4-1" tabindex="-1"></a><span class="kw">(</span><span class="bu">cd</span> tests <span class="kw">&amp;&amp;</span> <span class="va">RWS_TESTS</span><span class="op">=</span>format-compatibility <span class="ex">Rscript</span> run.R<span class="kw">)</span></span></code></pre></div>
 <p>When adding an encoding, add a small example to
-<code>tools/write-v1-fixtures.R</code> and run it in an empty output
+<code>tools/write-format-fixtures.R</code> and run it in an empty output
 directory with the intended writer installed. Check that the example
 actually uses the encoding. Keep the existing files and copy the new
-example into <code>tests/fixtures/v1/</code>. Record the writer commit,
-compression mode, checksum and coverage in <code>manifest.tsv</code> and
-add a reader test in
-<code>tests/suite/test-format-compatibility.R</code>. For a new format
-version, start a separate fixture directory.</p>
+example into the directory for the writer’s format under
+<code>tests/fixtures/</code>. Record the writer commit, compression
+mode, checksum and coverage in <code>manifest.tsv</code> and add a
+reader test in <code>tests/suite/test-format-compatibility.R</code>. For
+a new format version, start a separate fixture directory.</p>
 </div>
 <div class="section level2">
 <h2 id="rust-crate">Rust crate<a class="anchor" aria-label="anchor" href="#rust-crate"></a>

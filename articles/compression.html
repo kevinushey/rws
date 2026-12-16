@@ -156,8 +156,8 @@ sizes in bytes, we can serialize each one in all four modes.</p>
 <span></span>
 <span><span class="fu"><a href="https://rdrr.io/r/base/cbind.html" class="external-link">rbind</a></span><span class="op">(</span>usage <span class="op">=</span> <span class="fu">sizes</span><span class="op">(</span><span class="va">usage</span><span class="op">)</span>, reading <span class="op">=</span> <span class="fu">sizes</span><span class="op">(</span><span class="va">reading</span><span class="op">)</span><span class="op">)</span></span></code></pre></div>
 <pre><code><span><span class="co">##           none  fast balanced compact</span></span>
-<span><span class="co">## usage   262169 23135    23135   23135</span></span>
-<span><span class="co">## reading 262169 66757    24631   24283</span></span></code></pre>
+<span><span class="co">## usage   262170 23136    23136   23136</span></span>
+<span><span class="co">## reading 262170 66758    24632   24284</span></span></code></pre>
 <p>Without compression, both vectors take the same space. In fast mode
 the hourly values take less space because they all fit in three bits.
 The meter readings span a much wider range. Balanced mode can store the
@@ -187,7 +187,7 @@ columns, even if a later predictor makes every row different.</p>
 <span><span class="va">qr_matrix</span> <span class="op">&lt;-</span> <span class="va">fit</span><span class="op">$</span><span class="va">qr</span><span class="op">$</span><span class="va">qr</span></span>
 <span><span class="fu">sizes</span><span class="op">(</span><span class="va">qr_matrix</span><span class="op">)</span></span></code></pre></div>
 <pre><code><span><span class="co">##     none     fast balanced  compact </span></span>
-<span><span class="co">##   640426    44706     4930     4861</span></span></code></pre>
+<span><span class="co">##   640427    44184     4931     4862</span></span></code></pre>
 <div class="sourceCode" id="cb9"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/base/identical.html" class="external-link">identical</a></span><span class="op">(</span><span class="fu"><a href="../reference/rws_write.html">rws_unserialize</a></span><span class="op">(</span><span class="fu"><a href="../reference/rws_write.html">rws_serialize</a></span><span class="op">(</span><span class="va">qr_matrix</span><span class="op">)</span><span class="op">)</span>, <span class="va">qr_matrix</span><span class="op">)</span></span></code></pre></div>
 <pre><code><span><span class="co">## [1] TRUE</span></span></code></pre>

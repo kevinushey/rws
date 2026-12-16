@@ -23,7 +23,7 @@ c(once = length(once), shared = length(shared), separate = length(separate))
 ```
 
     ##     once   shared separate 
-    ##   262171   262173   524319
+    ##   262172   262174   524320
 
 The second reference to `x` costs **two bytes** here. Adding zero
 produces a separate vector with the same values, so the third call
@@ -41,8 +41,21 @@ header tells the reader what to expect next. A workspace (`W`) contains
 a set of bindings. A single object (`O`) contains one item, which can
 itself contain other items. An end marker follows the content.
 
-Here is the complete layout of `shared` after the header in format
-version 1. The bytes in the left column are hexadecimal.
+Version 2 starts with eight magic bytes, the content byte, the version
+byte and a one-byte count of the bytes in the required feature bitmap.
+Bit zero is the low bit of the first byte. The writer reserves space for
+every feature it can emit and sets bits only for features the stream
+uses. This lets it finish the header after the last block without moving
+the payload. The reader treats omitted high bytes as zero and rejects
+any unknown set bit before restoring bindings.
+
+Version 1 stored features 8 through 31 in the high three bytes of the
+version word, followed by a separate flag byte for features 0 through 7.
+The reader still recognizes this layout. In both versions the native
+encoding name, when present, follows the features.
+
+Here is the complete layout of `shared` after the header in both
+versions. The bytes in the left column are hexadecimal.
 
 | Bytes           | Meaning                                           |
 |:----------------|:--------------------------------------------------|
@@ -135,7 +148,7 @@ R also records whether it was evaluating a promise when the frame was
 saved or a previous evaluation was interrupted. In either case rws
 writes the promise as an object, with that state in its flags. Trying to
 force it after loading gives R’s usual error in the first case and a
-warning before restarting in the second. Version bit 16 lets older
+warning before restarting in the second. Feature bit 16 lets older
 readers stop before restoring any workspace bindings.
 
 An evaluation frame such as `with(list(x = 1, x = 2), environment())`
@@ -162,7 +175,7 @@ workspace cannot assign an unnamed cell and does not carry attributes on
 the binding list itself. Save the environment as an object to keep the
 whole frame.
 
-Version bit 15 announces direct frame cells. Header flag `40` announces
+Feature bit 15 announces direct frame cells. Feature bit 6 announces
 shadowed bindings in a block of named variables. Either lets older
 readers stop before restoring any workspace bindings. Old files that
 lost a hidden value cannot recover it.
@@ -407,7 +420,7 @@ c(plain = length(shared), mixed = length(mixed), ordered = length(ordered))
 ```
 
     ##   plain   mixed ordered 
-    ##  262173   16424      92
+    ##  262174   16425      93
 
 ``` r
 

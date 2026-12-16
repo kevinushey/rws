@@ -85,7 +85,7 @@ later.</p>
 <span></span>
 <span><span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span>once <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/length.html" class="external-link">length</a></span><span class="op">(</span><span class="va">once</span><span class="op">)</span>, shared <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/length.html" class="external-link">length</a></span><span class="op">(</span><span class="va">shared</span><span class="op">)</span>, separate <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/length.html" class="external-link">length</a></span><span class="op">(</span><span class="va">separate</span><span class="op">)</span><span class="op">)</span></span></code></pre></div>
 <pre><code><span><span class="co">##     once   shared separate </span></span>
-<span><span class="co">##   262171   262173   524319</span></span></code></pre>
+<span><span class="co">##   262172   262174   524320</span></span></code></pre>
 <p>The second reference to <code>x</code> costs <strong>two
 bytes</strong> here. Adding zero produces a separate vector with the
 same values, so the third call writes another 256 KiB of integers.
@@ -102,8 +102,19 @@ single byte in the header tells the reader what to expect next. A
 workspace (<code>W</code>) contains a set of bindings. A single object
 (<code>O</code>) contains one item, which can itself contain other
 items. An end marker follows the content.</p>
+<p>Version 2 starts with eight magic bytes, the content byte, the
+version byte and a one-byte count of the bytes in the required feature
+bitmap. Bit zero is the low bit of the first byte. The writer reserves
+space for every feature it can emit and sets bits only for features the
+stream uses. This lets it finish the header after the last block without
+moving the payload. The reader treats omitted high bytes as zero and
+rejects any unknown set bit before restoring bindings.</p>
+<p>Version 1 stored features 8 through 31 in the high three bytes of the
+version word, followed by a separate flag byte for features 0 through 7.
+The reader still recognizes this layout. In both versions the native
+encoding name, when present, follows the features.</p>
 <p>Here is the complete layout of <code>shared</code> after the header
-in format version 1. The bytes in the left column are hexadecimal.</p>
+in both versions. The bytes in the left column are hexadecimal.</p>
 <table class="table">
 <thead><tr class="header">
 <th align="left">Bytes</th>
@@ -206,7 +217,7 @@ just once for both.</p>
 saved or a previous evaluation was interrupted. In either case rws
 writes the promise as an object, with that state in its flags. Trying to
 force it after loading gives R’s usual error in the first case and a
-warning before restarting in the second. Version bit 16 lets older
+warning before restarting in the second. Feature bit 16 lets older
 readers stop before restoring any workspace bindings.</p>
 <p>An evaluation frame such as
 <code>with(list(x = 1, x = 2), environment())</code> has two bindings
@@ -230,10 +241,10 @@ each one in a temporary environment and inserts its cell in order. A
 workspace cannot assign an unnamed cell and does not carry attributes on
 the binding list itself. Save the environment as an object to keep the
 whole frame.</p>
-<p>Version bit 15 announces direct frame cells. Header flag
-<code>40</code> announces shadowed bindings in a block of named
-variables. Either lets older readers stop before restoring any workspace
-bindings. Old files that lost a hidden value cannot recover it.</p>
+<p>Feature bit 15 announces direct frame cells. Feature bit 6 announces
+shadowed bindings in a block of named variables. Either lets older
+readers stop before restoring any workspace bindings. Old files that
+lost a hidden value cannot recover it.</p>
 <p>An active binding normally stays unevaluated. There is an exception
 when R serializes compiled code or the private state of an ALTREP
 object. To check whether an environment is a namespace, R can call an
@@ -451,7 +462,7 @@ Each fills one block. We can now measure what the order costs.</p>
 <span></span>
 <span><span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span>plain <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/length.html" class="external-link">length</a></span><span class="op">(</span><span class="va">shared</span><span class="op">)</span>, mixed <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/length.html" class="external-link">length</a></span><span class="op">(</span><span class="va">mixed</span><span class="op">)</span>, ordered <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/length.html" class="external-link">length</a></span><span class="op">(</span><span class="va">ordered</span><span class="op">)</span><span class="op">)</span></span></code></pre></div>
 <pre><code><span><span class="co">##   plain   mixed ordered </span></span>
-<span><span class="co">##  262173   16424      92</span></span></code></pre>
+<span><span class="co">##  262174   16425      93</span></span></code></pre>
 <div class="sourceCode" id="cb15"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/base/identical.html" class="external-link">identical</a></span><span class="op">(</span><span class="fu"><a href="../reference/rws_write.html">rws_unserialize</a></span><span class="op">(</span><span class="va">mixed</span><span class="op">)</span>, <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span><span class="va">x</span>, <span class="va">x</span><span class="op">)</span><span class="op">)</span></span></code></pre></div>
 <pre><code><span><span class="co">## [1] TRUE</span></span></code></pre>
