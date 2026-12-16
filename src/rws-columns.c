@@ -339,7 +339,7 @@ static choices choose(rws_writer* w, uint8_t* ids, unsigned matches, size_t coun
   /* Compact the matching ids in place as we discard constant samples. */
   for (unsigned j = 0; j < matches; j++) {
     const column* col = &w->columns->keys[ids[j] - 1];
-    const int32_t* key = col->data + w->predict_start;
+    const int32_t* key = col->data + w->prediction.start;
     if (numeric && w->policy.try_linear) {
       linear_fit local = local_fit(key, values, count, col->integer);
       if (local.score > choice.local.score) {
@@ -513,7 +513,7 @@ size_t rws_encode_columns(
   uint8_t* scratch
 ) {
   size_t count = n / width;
-  size_t start = w->predict_start;
+  size_t start = w->prediction.start;
   trial t = { &w->workspace, w->columns, dest, scratch, n };
   transform p = { 0 };
 
@@ -525,7 +525,7 @@ size_t rws_encode_columns(
     p.start = (uint32_t) start;
     for (unsigned j = 0; j < COLUMNS; j++) {
       const column* key = &w->columns->keys[j];
-      if (key->rows != w->column_rows)
+      if (key->rows != w->prediction.column_rows)
         continue;
       uint8_t id = (uint8_t) (j + 1);
       if (w->policy.try_group || w->policy.try_linear)

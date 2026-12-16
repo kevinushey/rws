@@ -27,6 +27,7 @@ test_that("wide matrices separate rows when their ranges differ", {
       shared <- rws_serialize(obj, mode)
       expect_identical(bitwAnd(as.integer(shared[13]), 4L), 4L)
       expect_identical(bitwAnd(as.integer(shared[14]), 32L), 32L)
+      expect_identical(written_bytes(obj, mode), shared)
       out <- rws_unserialize(shared)
       expect_identical(out, obj)
       expect_true(same_object(out[[1]], out[[2]]))
@@ -87,6 +88,23 @@ test_that("similar rows and short matrices retain ordinary encodings", {
         expect_identical(rws_serialize(m, mode), before)
       }
     }
+  })
+})
+
+test_that("a wide layout enters prediction history as one original vector", {
+  compression_test({
+    set.seed(262)
+    Sys.setenv(RWS_MATRIX_ROWS = 1, RWS_PREDICT = 1, RWS_DEDUP_PAYLOADS = 1)
+    m <- matrix(sample.int(8L, 65536L, TRUE), 2L) + c(0L, 1000L)
+    x <- list(m, m[], runif(1008L)[as.vector(m)])
+    bytes <- rws_serialize(x)
+    expect_identical(bitwAnd(as.integer(bytes[13]), 4L), 4L)
+    expect_identical(bitwAnd(as.integer(bytes[14]), 32L), 32L)
+    blocks <- written_blocks(bytes)
+    at <- blocks$payload[blocks$filter == "predict"]
+    expect_identical(bytes[at + 1L], as.raw(c(1, 1)))
+    expect_identical(bytes, written_bytes(x, TRUE))
+    expect_identical(rws_unserialize(bytes), x)
   })
 })
 

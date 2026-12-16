@@ -272,11 +272,7 @@ static bool payload_reference(rws_writer* w, uint8_t tag, const uint8_t* data, s
     w->flags |= RWS_HEADER_PAYLOADS;
     rws_put_varint(w, UINT64_MAX);
     rws_put_u8(w, (uint8_t) slot);
-    w->unpolled += size;
-    if (w->unpolled >= RWS_INTERRUPT_BYTES) {
-      w->unpolled = 0;
-      rws_writer_poll(w);
-    }
+    rws_writer_progress(w, size);
     return true;
   }
 
@@ -312,14 +308,14 @@ static void write_atomic(rws_writer* w, SEXP x, SEXP elements, uint8_t tag, size
     unsigned kind = tag & RWS_KIND_MASK;
     bool predict = w->policy.try_predict && (kind == RWS_INT || kind == RWS_REAL);
     if (predict) {
-      w->predict_rows = (size_t) n;
-      w->lookup_tried = false;
-      memset(w->lookup, 0, sizeof(w->lookup));
+      w->prediction.key_rows = (size_t) n;
+      w->prediction.lookup_tried = false;
+      memset(w->prediction.lookup, 0, sizeof(w->prediction.lookup));
     }
     if (try_columns(w) && (kind == RWS_INT || kind == RWS_REAL))
-      w->column_rows = (size_t) n;
+      w->prediction.column_rows = (size_t) n;
     if (w->policy.try_derived && (kind == RWS_INT || kind == RWS_REAL))
-      w->derived_rows = (size_t) n;
+      w->prediction.derived_rows = (size_t) n;
     SEXP dim = NULL;
     if (w->policy.try_matrix_rows && size >= RWS_FILTER_MIN_SIZE && (tag & RWS_FLAG_ATTR) &&
         (kind == RWS_REAL || kind == RWS_INT))
@@ -330,16 +326,16 @@ static void write_atomic(rws_writer* w, SEXP x, SEXP elements, uint8_t tag, size
       rws_category(w, width == 1 ? RWS_STAT_raw : RWS_STAT_numeric);
       rws_put_payload(w, data, size, width, kind);
     }
-    if (w->derived_rows) {
+    if (w->prediction.derived_rows) {
       rws_cache_derived(&w->derived, data, (size_t) n, width);
-      w->derived_rows = 0;
+      w->prediction.derived_rows = 0;
     }
-    if (w->column_rows) {
+    if (w->prediction.column_rows) {
       rws_cache_column(&w->columns, data, (size_t) n, 0, (size_t) n, width);
-      w->column_rows = 0;
+      w->prediction.column_rows = 0;
     }
     if (predict) {
-      w->predict_rows = 0;
+      w->prediction.key_rows = 0;
       rws_remember_keys(&w->history, data, (size_t) n, 0, (size_t) n, width);
     }
     rws_category(w, RWS_STAT_metadata);
@@ -635,7 +631,7 @@ static bool write_dictionary(rws_writer* w, const SEXP* strings, R_xlen_t n, uin
     rws_writer_flush(w, 1);
     uint32_t* ids = (uint32_t*) w->buffer;
     if (try_columns(w))
-      w->column_rows = (size_t) n;
+      w->prediction.column_rows = (size_t) n;
     for (R_xlen_t i = 0; i < n; ) {
       size_t count = (size_t) (n - i);
       if (count > RWS_BLOCK_SIZE / sizeof(uint32_t))
@@ -644,15 +640,15 @@ static bool write_dictionary(rws_writer* w, const SEXP* strings, R_xlen_t n, uin
         ids[j] = table->ids[rws_table_find(table, strings[i + j])];
       if (w->policy.try_predict)
         rws_remember_keys(&w->history, ids, (size_t) n, (size_t) i, count, 4);
-      if (w->column_rows)
-        w->predict_start = (size_t) i;
+      if (w->prediction.column_rows)
+        w->prediction.start = (size_t) i;
       w->size = count * sizeof(uint32_t);
       rws_writer_flush(w, sizeof(uint32_t));
-      if (w->column_rows)
+      if (w->prediction.column_rows)
         rws_cache_column(&w->columns, ids, (size_t) n, (size_t) i, count, 4);
       i += (R_xlen_t) count;
     }
-    w->column_rows = 0;
+    w->prediction.column_rows = 0;
   }
 
   UNPROTECT(1);

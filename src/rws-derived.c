@@ -312,7 +312,7 @@ static size_t header_size(const plan* p)
 size_t rws_encode_derived(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest)
 {
   const rws_derived* h = w->derived;
-  size_t start = w->predict_start;
+  size_t start = w->prediction.start;
   size_t count = n / width;
   if (!h || start >= BUDGET / 4 || count < SAMPLE)
     return 0;
@@ -321,7 +321,7 @@ size_t rws_encode_derived(rws_writer* w, const uint8_t* data, size_t n, unsigned
   p.start = (uint32_t) start;
   for (unsigned j = 0; j < h->count; j++) {
     const source* key = &h->keys[j];
-    if (key->rows != w->derived_rows || start + count > key->bytes / key->width)
+    if (key->rows != w->prediction.derived_rows || start + count > key->bytes / key->width)
       continue;
     block b = { key, data, width, start, count };
     sample pairs;

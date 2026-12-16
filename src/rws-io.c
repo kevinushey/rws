@@ -325,11 +325,6 @@ void rws_writer_write(rws_writer* w, const void* data, size_t n)
   if (n == 0)
     return;
 
-  if (w->count_bytes != NULL) {
-    *w->count_bytes += n;
-    return;
-  }
-
   if (w->file == NULL) {
     grow(&w->output, &w->output_capacity, w->output_size, n);
     memcpy(w->output + w->output_size, data, n);

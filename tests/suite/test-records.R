@@ -126,6 +126,25 @@ test_that("a losing record trial leaves the old stream and version intact", {
   })
 })
 
+test_that("a later payload can use the same key across winning and losing record trials", {
+  compression_test({
+    set.seed(262)
+    Sys.setenv(RWS_RECORDS = 1, RWS_PREDICT = 1, RWS_DEDUP_PAYLOADS = 1)
+    key <- sample.int(31L, 8192L, TRUE)
+    for (win in c(FALSE, TRUE)) {
+      records <- lapply(1:2000, function(i) if (win) sample.int(100L, 6L, TRUE) else integer(8))
+      x <- list(key, records, key[], runif(31L)[key])
+      bytes <- rws_serialize(x)
+      blocks <- written_blocks(bytes)
+      expect_identical(any(blocks$method == 6L), win)
+      expect_identical(bitwAnd(as.integer(bytes[14]), 32L), 32L)
+      expect_identical(.Call(rws:::r_rws_diagnostics, x)[["lookup"]], 1)
+      expect_identical(bytes, written_bytes(x, TRUE))
+      expect_identical(rws_unserialize(bytes), x)
+    }
+  })
+})
+
 test_that("record streams must describe exactly one block", {
   header <- file_header(rws_serialize(1L, TRUE))
   header[10:13] <- writeBin(1L + bitwShiftL(1L, 21L), raw())

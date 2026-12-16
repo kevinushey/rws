@@ -464,6 +464,17 @@ typedef struct rws_block_workspace {
   uint8_t* split;   /* whole block and possible subdivisions, allocated on demand */
 } rws_block_workspace;
 
+/* Active only while encoding one payload. A trial may select different
+   lookup keys, but the histories supplying the keys stay fixed. */
+typedef struct rws_prediction {
+  size_t key_rows;
+  size_t column_rows;
+  size_t derived_rows;
+  size_t start;
+  bool lookup_tried;
+  uint8_t lookup[3]; /* one-based indices, zero for unused keys */
+} rws_prediction;
+
 typedef struct rws_writer {
   rws_compression_policy policy;
   rws_block_workspace workspace;
@@ -492,16 +503,10 @@ typedef struct rws_writer {
   uint32_t versions; /* format extensions used by this stream */
   size_t string_stride; /* candidate literal width including the header */
   size_t string_votes;
-  size_t* count_bytes; /* count a trial's block bytes without writing them */
   rws_columns* columns;
-  size_t column_rows;
   rws_derived* derived;
-  size_t derived_rows;
   rws_history history;
-  size_t predict_rows; /* nonzero only inside an eligible vector's payload */
-  size_t predict_start;
-  bool lookup_tried;
-  uint8_t lookup[3]; /* one-based indices, zero for unused keys */
+  rws_prediction prediction;
   size_t small_payloads;
   struct rws_records* records;
   size_t payload_bytes; /* atomic vector data in the current block */
@@ -557,15 +562,19 @@ static inline bool rws_writer_guards_payloads(const rws_writer* w)
 }
 
 /* Record a boundary without flushing or changing compression choices. */
-static inline void rws_category(rws_writer* w, unsigned category)
+static inline void rws_mark_category(rws_diagnostics* stats, size_t size, unsigned category)
 {
-  rws_diagnostics* stats = w->stats;
   if (stats != NULL) {
-    if (w->size > stats->start)
+    if (size > stats->start)
       stats->mask |= 1u << stats->category;
-    stats->start = w->size;
+    stats->start = size;
     stats->category = category;
   }
+}
+
+static inline void rws_category(rws_writer* w, unsigned category)
+{
+  rws_mark_category(w->stats, w->size, category);
 }
 
 void rws_writer_open_file(rws_writer* w, const char* path, bool compress);
@@ -598,6 +607,18 @@ void rws_writer_start_blocks(rws_writer* w);
 void rws_writer_flush(rws_writer* w, unsigned width);
 void rws_writer_before_callback(rws_writer* w);
 void rws_writer_poll(rws_writer* w);
+
+/* Charge input bytes once, after choosing their layout. An atomic payload
+   can defer the callback until its original data has entered the histories. */
+static inline void rws_writer_progress(rws_writer* w, size_t n)
+{
+  w->unpolled += n;
+  if (w->unpolled >= RWS_INTERRUPT_BYTES) {
+    w->unpolled = 0;
+    rws_writer_poll(w);
+  }
+}
+
 void rws_writer_commit_file(rws_writer* w);
 SEXP rws_writer_commit_memory(rws_writer* w);
 void rws_writer_close(rws_writer* w);
