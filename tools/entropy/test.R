@@ -107,4 +107,15 @@ reject(at + 7:10, 0, "invalid entropy state")
 bytes <- varint_at(data, at - 2L)
 stopifnot(bytes[2] == at, bytes[1] > 128L)
 reject(at - 2:1, varints(bytes[1] - 1), "short entropy stream")
+
+# With the 3% gate relaxed to 0%, the complete 8,198-byte packed block
+# becomes 8,053, 8,056 or 8,064 bytes for one, two or four states. All
+# three improvements are too small to justify replacing the ordinary block.
+set.seed(282)
+draws <- runif(65536L)
+borderline <- draws < .42
+ordinary <- written_blocks(rws_serialize(borderline, "compact"))
+stopifnot(sum(ordinary$filter == "pack") == 1L, ordinary$written[ordinary$filter == "pack"] == 8198)
+check(borderline, win = FALSE)
+check(draws < .05, "pack")
 cat("entropy checks passed\n")
