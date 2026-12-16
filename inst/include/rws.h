@@ -15,6 +15,8 @@
  * if they have frames that must be unwound.
  *
  * Paths are in the native encoding and are not tilde-expanded.
+ * Readers require exactly one stream per file or memory span. By the
+ * time rws_load() reports trailing bytes it may have installed bindings.
  *
  * The library itself is built without R's headers and refers to none of
  * R's symbols: it finds R's entry points when it is initialized. A program

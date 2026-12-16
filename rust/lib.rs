@@ -80,13 +80,14 @@ extern "C-unwind" {
     pub fn rws_save(env: SEXP, path: *const c_char, options: *const rws_options);
 
     /// Load the bindings saved by [`rws_save`] into `env`. Returns a
-    /// character vector naming the bindings that were created.
+    /// character vector naming the bindings that were created. Trailing
+    /// bytes are an error detected after installing the bindings.
     pub fn rws_load(path: *const c_char, env: SEXP) -> SEXP;
 
     /// Write a single object to the file at `path`.
     pub fn rws_write(object: SEXP, path: *const c_char, options: *const rws_options);
 
-    /// Read an object written by [`rws_write`].
+    /// Read an object written by [`rws_write`]. Reject trailing bytes.
     pub fn rws_read(path: *const c_char) -> SEXP;
 
     /// Serialize a single object to a raw vector.
@@ -101,6 +102,6 @@ extern "C-unwind" {
     /// Serialize with compact compression, trying all optional encodings by default.
     pub fn rws_serialize_compact(object: SEXP) -> SEXP;
 
-    /// Reconstruct an object from bytes produced by [`rws_serialize`].
+    /// Reconstruct an object from exactly the bytes produced by [`rws_serialize`].
     pub fn rws_unserialize(data: *const c_void, size: usize) -> SEXP;
 }

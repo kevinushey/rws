@@ -1961,6 +1961,8 @@ void rws_read_end(rws_reader* r)
 {
   if (rws_get_u8(r) != RWS_END)
     rws_corrupt("missing end marker");
+  if (!rws_reader_at_end(r))
+    rws_corrupt("trailing data after end marker");
 
   /* See grow_table() for why the references are dropped. */
   R_xlen_t left = r->objects.count;
