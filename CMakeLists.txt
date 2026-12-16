@@ -16,13 +16,14 @@ add_library(
   src/rws-api.c
   src/rws-columns.c
   src/rws-compat.c
+  src/rws-compress.c
+  src/rws-decompress.c
   src/rws-derived.c
   src/rws-filter.c
   src/rws-format.c
-  src/rws-decompress.c
   src/rws-io.c
-  src/rws-policy.c
   src/rws-matrix.c
+  src/rws-policy.c
   src/rws-predict.c
   src/rws-read.c
   src/rws-table.c

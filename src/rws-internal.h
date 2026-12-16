@@ -571,6 +571,26 @@ static inline void rws_category(rws_writer* w, unsigned category)
 void rws_writer_open_file(rws_writer* w, const char* path, bool compress);
 void rws_writer_open_memory(rws_writer* w);
 
+/* The filters that apply to the elements of a vector, rather than to bytes. */
+static inline bool rws_is_element_width(unsigned width)
+{
+  return width == 4 || width == 8;
+}
+
+/* Whether 'n' bytes that stay where they are until the writer commits are
+   borrowed rather than copied; see rws_put_payload(). */
+static inline bool rws_writer_borrows(const rws_writer* w, size_t n)
+{
+  return w->file == NULL && n >= RWS_BORROW_MIN_SIZE;
+}
+
+/* Block encoders hand bytes and stable spans back to the transport. */
+void rws_writer_write(rws_writer* w, const void* data, size_t n);
+void rws_writer_borrow(rws_writer* w, const void* data, size_t n);
+void rws_note_record(rws_writer* w, size_t n, unsigned kind);
+void rws_compress_buffer(rws_writer* w, unsigned width);
+void rws_compress_payload(rws_writer* w, const void* data, size_t n, unsigned width, bool stable);
+
 /* Write what follows as blocks. What has been written so far, the header, is not part of one. */
 void rws_writer_start_blocks(rws_writer* w);
 
