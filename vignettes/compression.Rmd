@@ -149,12 +149,12 @@ also tries level 6 and keeps it only when smaller.
 
 ## Sharing compressed files
 
-The current development build writes format 2. Upgrade readers before
-writers when sharing files. A format 1 reader cannot read format 2,
-even with `compress = FALSE`. Within format 2 a newer writer can use an
-encoding that an older reader lacks. The reader checks required features
-before restoring workspace bindings. Other errors can occur later in a
-load, so use a fresh environment if partial results would be a problem.
+This development build reads and writes only format 2, even with
+`compress = FALSE`. Upgrade readers before writers when sharing files.
+A newer writer can use an encoding that an older reader lacks. The
+reader checks the format version and required features before restoring
+workspace bindings. Other errors can occur later in a load, so use a
+fresh environment if partial results would be a problem.
 
 Starting with the first stable release, newer releases will read files
 and raw vectors from earlier stable releases in all compression modes.

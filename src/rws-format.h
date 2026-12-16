@@ -10,9 +10,8 @@
  * -----------
  *
  *   header   8 magic bytes, 1 content byte, version byte
- *   v2       1 byte giving the length in bytes of the required feature
+ *   features 1 byte giving the length in bytes of the required feature
  *            bitmap, then the bitmap, least significant byte first
- *   v1       3 extension bytes followed by the flag byte
  *   encoding with RWS_HEADER_ENCODING: 1 byte for its length, and the name
  *            of the native encoding of the session that wrote the file
  *   content  a binding block (workspace) or one item (object)
@@ -94,16 +93,11 @@
 #define RWS_CONTENT_WORKSPACE 'W'
 #define RWS_CONTENT_OBJECT 'O'
 
-/* Version 2 numbers the old flags 0..7 and keeps the other bits at
-   their version 1 positions. Missing high bytes are zero. Only set bits
-   require reader support. The wire length is independent of the integer
-   used to track features in this build. */
+/* Bits 0..7 are flags. Higher bits identify extensions. Missing high
+   bytes are zero. Only set bits require reader support. The wire length
+   is independent of the integer used to track features in this build. */
 typedef uint64_t rws_features;
 #define RWS_FEATURE(bit) (UINT64_C(1) << (bit))
-
-/* The v1 flag byte and assigned extensions, in bitmap order. Future
-   assignments in v2 must never make reserved v1 bits valid. */
-#define RWS_V1_FEATURES UINT32_C(0x7fffffff)
 
 #define RWS_CONTENT_OFFSET RWS_MAGIC_SIZE
 #define RWS_VERSION_OFFSET (RWS_CONTENT_OFFSET + 1)

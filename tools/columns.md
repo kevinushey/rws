@@ -20,7 +20,7 @@ before restoring bindings and need no switches.
 
 For a format 2 reader that supports only the first three methods, set
 `RWS_DERIVED=0` when writing. The file still uses format 2 and requires
-support for any other features it uses. A format 1 reader cannot read it.
+support for any other features it uses.
 
 ## What the writer tries
 

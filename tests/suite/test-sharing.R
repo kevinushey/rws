@@ -829,7 +829,7 @@ test_that("sharing is read back from what other versions of R write", {
   # is object 1. R 3.6 cannot tell, makes it one, and 'v' is object 2.
   header <- c(
     as.raw(c(0x89, 0x52, 0x57, 0x53, 0x0d, 0x0a, 0x1a, 0x0a)), # magic
-    as.raw(c(0x4f, 0x01, 0x00, 0x00, 0x00)),                   # an object, format 1
+    as.raw(c(0x4f, 0x02, 0x01)),                               # object, format 2, one bitmap byte
     as.raw(c(0x02, 0x05)), charToRaw("UTF-8"),                 # strings are in UTF-8
     as.raw(c(0x91, 0x03))                                      # shared list of 3
   )
@@ -989,9 +989,9 @@ test_that("larger payloads keep their own attributes and aliases across callback
   })
 })
 
-test_that("old and extended streams interpret the same slot in the correct history", {
-  # Construct stored blocks independently of the writer. In an old
-  # stream, the seventeenth literal has already replaced slot zero.
+test_that("feature bit 28 selects the extended payload history", {
+  # Construct stored blocks independently of the writer. Without bit 28
+  # the seventeenth literal replaces slot zero in the 16-slot history.
   values <- lapply(1:17, function(i) rep(as.raw(i), 16384))
   block <- function(data) c(varints(length(data)), as.raw(0), data)
   literal <- function(x) block(c(as.raw(15), varints(length(x)), x))
@@ -999,18 +999,26 @@ test_that("old and extended streams interpret the same slot in the correct histo
   ref <- function(slot) block(as.raw(c(15, rep(255, 9), 1, slot, 31)))
   header <- file_header(rws_serialize(1L))
   header[flags_byte] <- header[flags_byte] | as.raw(32)
-  old <- rws_unserialize(c(header, body, ref(0)))
-  expect_identical(old, c(values, values[17]))
+  expect_false(has_feature(header, 28))
+  bytes <- c(header, body, ref(0))
+  file <- tempfile()
+  on.exit(unlink(file))
+  writeBin(bytes, file)
+  for (out in list(rws_unserialize(bytes), rws_read(file))) {
+    expect_identical(out, c(values, values[17]))
+    expect_false(same_object(out[[17]], out[[18]]))
+  }
   expect_error(rws_unserialize(c(header, body, ref(16))), "invalid payload reference")
-  # A legacy writer never gave a slot to a literal over 1 MiB.
+
+  # The 16-slot history skips literals over 1 MiB.
   big <- c(rep(block(raw(2^18)), 4L), block(as.raw(1)))
   start <- block(c(as.raw(c(17, 3, 15)), varints(2^20 + 1)))
-  legacy <- rws_unserialize(c(header, start, big, literal(values[[1]]), ref(0)))
-  expect_identical(legacy, list(c(raw(2^20), as.raw(1)), values[[1]], values[[1]]))
+  out <- rws_unserialize(c(header, start, big, literal(values[[1]]), ref(0)))
+  expect_identical(out, list(c(raw(2^20), as.raw(1)), values[[1]], values[[1]]))
 
   header[extension_bytes[3]] <- header[extension_bytes[3]] | as.raw(16)
   expect_identical(rws_unserialize(c(header, body, ref(0))), c(values, values[1]))
-  expect_identical(rws_unserialize(c(header, body, ref(16))), old)
+  expect_identical(rws_unserialize(c(header, body, ref(16))), c(values, values[17]))
   expect_error(rws_unserialize(c(header, body, ref(17))), "invalid payload reference")
   expect_error(rws_unserialize(c(header, ref(0))), "invalid payload reference")
   header[flags_byte] <- header[flags_byte] & as.raw(223)
