@@ -333,9 +333,9 @@ size_t rws_encode_derived(rws_writer* w, const uint8_t* data, size_t n, unsigned
        against the other filters and any proposed split in write_block(). */
     p.key = (uint8_t) (j + 1);
     size_t header = header_size(&p);
-    apply(&p, key, data, (uint8_t*) w->codes, count, width);
-    rws_shuffle((uint8_t*) w->codes, (uint8_t*) w->wholes, n, width);
-    size_t bytes = rws_zstd_compress(w->encoder, w->wholes, n, dest + header, n - header);
+    apply(&p, key, data, (uint8_t*) w->workspace.codes, count, width);
+    rws_shuffle((uint8_t*) w->workspace.codes, (uint8_t*) w->workspace.wholes, n, width);
+    size_t bytes = rws_zstd_compress(w->workspace.encoder, w->workspace.wholes, n, dest + header, n - header);
     if (!bytes)
       return 0;
     dest[0] = p.method;

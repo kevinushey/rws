@@ -20,6 +20,7 @@ add_library(
   src/rws-filter.c
   src/rws-format.c
   src/rws-io.c
+  src/rws-policy.c
   src/rws-matrix.c
   src/rws-predict.c
   src/rws-read.c

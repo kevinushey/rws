@@ -286,7 +286,7 @@ static bool payload_reference(rws_writer* w, uint8_t tag, const uint8_t* data, s
 
 static bool try_columns(const rws_writer* w)
 {
-  return w->try_group || w->try_linear || w->try_radix;
+  return w->policy.try_group || w->policy.try_linear || w->policy.try_radix;
 }
 
 /* 'width' says what an element is made of, for compression; see rws_put_payload(). */
@@ -310,7 +310,7 @@ static void write_atomic(rws_writer* w, SEXP x, SEXP elements, uint8_t tag, size
     w->defer_poll = rws_writer_guards_payloads(w);
 
     unsigned kind = tag & RWS_KIND_MASK;
-    bool predict = w->try_predict && (kind == RWS_INT || kind == RWS_REAL);
+    bool predict = w->policy.try_predict && (kind == RWS_INT || kind == RWS_REAL);
     if (predict) {
       w->predict_rows = (size_t) n;
       w->lookup_tried = false;
@@ -318,10 +318,10 @@ static void write_atomic(rws_writer* w, SEXP x, SEXP elements, uint8_t tag, size
     }
     if (try_columns(w) && (kind == RWS_INT || kind == RWS_REAL))
       w->column_rows = (size_t) n;
-    if (w->try_derived && (kind == RWS_INT || kind == RWS_REAL))
+    if (w->policy.try_derived && (kind == RWS_INT || kind == RWS_REAL))
       w->derived_rows = (size_t) n;
     SEXP dim = NULL;
-    if (w->try_matrix_rows && size >= RWS_FILTER_MIN_SIZE && (tag & RWS_FLAG_ATTR) &&
+    if (w->policy.try_matrix_rows && size >= RWS_FILTER_MIN_SIZE && (tag & RWS_FLAG_ATTR) &&
         (kind == RWS_REAL || kind == RWS_INT))
       dim = rws_map_attributes(x, find_attribute, R_DimSymbol);
 
@@ -361,7 +361,7 @@ static size_t plan_chunk(rws_writer* w, const SEXP* strings, size_t n, SEXP labe
 {
   rws_table* table = &w->dictionary;
   rws_table_reset(table, 17);
-  uint32_t* freq = w->codes;
+  uint32_t* freq = w->workspace.codes;
   for (size_t i = 0; i < n; i++) {
     bool inserted;
     uint32_t* id = rws_table_insert(table, strings[i], &inserted);
@@ -426,7 +426,7 @@ static size_t plan_chunk(rws_writer* w, const SEXP* strings, size_t n, SEXP labe
 
 static bool write_chunks(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_t tag)
 {
-  if (!w->try_chunks || n < 4096 || periodic_strings(strings, n))
+  if (!w->policy.try_chunks || n < 4096 || periodic_strings(strings, n))
     return false;
 
   SEXP labels = PROTECT(Rf_allocVector(STRSXP, RWS_CHUNK_LABELS));
@@ -500,6 +500,7 @@ static bool periodic_strings(const SEXP* strings, R_xlen_t n)
  */
 static bool dictionary_saves(rws_writer* w, const SEXP* strings, R_xlen_t n, SEXP labels)
 {
+  rws_block_workspace* space = &w->workspace;
   size_t count = w->dictionary.count;
   unsigned bits = 0;
   while (((size_t) 1 << bits) < count)
@@ -509,12 +510,12 @@ static bool dictionary_saves(rws_writer* w, const SEXP* strings, R_xlen_t n, SEX
   uint32_t next = w->n_strings;
   for (size_t j = 0; j < count; j++) {
     SEXP label = STRING_ELT(labels, j);
-    if (label != NA_STRING && !rws_table_get(&w->table, label, &w->codes[j]))
-      w->codes[j] = next++;
+    if (label != NA_STRING && !rws_table_get(&w->table, label, &space->codes[j]))
+      space->codes[j] = next++;
   }
 
   size_t seen = 0;
-  uint8_t* end = w->work;
+  uint8_t* end = space->work;
   for (R_xlen_t i = 0; i < n; i++) {
     SEXP s = strings[i];
     uint32_t id = w->dictionary.ids[rws_table_find(&w->dictionary, s)];
@@ -522,16 +523,16 @@ static bool dictionary_saves(rws_writer* w, const SEXP* strings, R_xlen_t n, SEX
       seen++;
       continue;
     }
-    if ((size_t) (end - w->work) > RWS_BLOCK_SIZE - RWS_VARINT_MAX)
+    if ((size_t) (end - space->work) > RWS_BLOCK_SIZE - RWS_VARINT_MAX)
       break;
-    uint64_t ref = s == NA_STRING ? 0 : ((uint64_t) w->codes[id] << 1) | 1;
+    uint64_t ref = s == NA_STRING ? 0 : ((uint64_t) space->codes[id] << 1) | 1;
     end = rws_encode_varint(end, ref);
   }
 
-  size_t bytes = (size_t) (end - w->work);
+  size_t bytes = (size_t) (end - space->work);
   if (bytes <= cost)
     return false;
-  size_t size = rws_zstd_compress(w->encoder, w->work, bytes, w->work + RWS_BLOCK_SIZE, bytes);
+  size_t size = rws_zstd_compress(space->encoder, space->work, bytes, space->work + RWS_BLOCK_SIZE, bytes);
   return size == 0 || size > cost;
 }
 
@@ -641,7 +642,7 @@ static bool write_dictionary(rws_writer* w, const SEXP* strings, R_xlen_t n, uin
         count = RWS_BLOCK_SIZE / sizeof(uint32_t);
       for (size_t j = 0; j < count; j++)
         ids[j] = table->ids[rws_table_find(table, strings[i + j])];
-      if (w->try_predict)
+      if (w->policy.try_predict)
         rws_remember_keys(&w->history, ids, (size_t) n, (size_t) i, count, 4);
       if (w->column_rows)
         w->predict_start = (size_t) i;
@@ -699,7 +700,7 @@ static inline uint8_t* encode_reference(uint8_t* out, uint32_t id, uint32_t coun
    ordered subset from shuffled ids and runs of the same string. */
 static bool ordered_references(rws_writer* w, const SEXP* strings, R_xlen_t n)
 {
-  if (!w->try_string_deltas || n < 1024 || w->n_strings < 1024)
+  if (!w->policy.try_string_deltas || n < 1024 || w->n_strings < 1024)
     return false;
 
   /* Vary the offset within each interval so a periodic pattern does
@@ -790,7 +791,7 @@ static void write_strings(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_
 
     /* Cancel unlike widths in pairs to find a majority without a
        histogram. Ignore literals split by a block boundary. */
-    if (w->try_string_planes && n >= 1024 && w->size > start) {
+    if (w->policy.try_string_planes && n >= 1024 && w->size > start) {
       size_t stride = w->size - start;
       if (stride >= 2 && stride <= RWS_MAX_STRING_STRIDE && stride > (size_t) LENGTH(string)) {
         if (!w->string_votes)
@@ -2533,7 +2534,7 @@ static bool write_item(rws_writer* w, SEXP x, bool force_shared)
 void rws_write_header(rws_writer* w, uint8_t content)
 {
   init_wrappers(w);
-  bool compress = w->compression != RWS_NONE;
+  bool compress = w->policy.mode != RWS_NONE;
 
   uint8_t header[RWS_HEADER_SIZE];
   memcpy(header, RWS_MAGIC, RWS_MAGIC_SIZE);

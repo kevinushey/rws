@@ -25,7 +25,7 @@ static SEXP write_body(void* data)
   rws_writer* w = &call->writer;
 
   if (call->path != NULL)
-    rws_writer_open_file(w, call->path, w->compression != RWS_NONE);
+    rws_writer_open_file(w, call->path, w->policy.mode != RWS_NONE);
   else
     rws_writer_open_memory(w);
 
@@ -70,7 +70,7 @@ SEXP rws_write_to(SEXP target, const char* path, uint8_t content, rws_compressio
   call.target = target;
   call.path = path;
   call.content = content;
-  call.writer.compression = compression;
+  call.writer.policy = rws_policy_for(compression);
   call.result = R_NilValue;
 
   /* nothing allocates between the work storing its result and this

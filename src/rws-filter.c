@@ -884,7 +884,14 @@ static unsigned sample_grid(const uint8_t* data, size_t count)
 
 #define PATCH_LIMIT 1024
 
-bool rws_plan_grid(rws_writer* w, const uint8_t* data, size_t n, rws_packing* plan, bool* patch)
+bool rws_plan_grid(
+  rws_block_workspace* w,
+  bool allow_patches,
+  const uint8_t* data,
+  size_t n,
+  rws_packing* plan,
+  bool* patch
+)
 {
   size_t count = n / 8;
   unsigned scale = sample_grid(data, count);
@@ -914,7 +921,7 @@ bool rws_plan_grid(rws_writer* w, const uint8_t* data, size_t n, rws_packing* pl
         else
           patches = true;
       }
-      if (patches && (!w->try_patches || exceptions > PATCH_LIMIT))
+      if (patches && (!allow_patches || exceptions > PATCH_LIMIT))
         return false;
     }
   }
@@ -1655,7 +1662,7 @@ void rws_unpack(
    fixed-width indices. The count determines the width. */
 #define PALETTE_LIMIT 2048
 
-static uint16_t index_patterns(rws_writer* w, const uint8_t* data, size_t rows, unsigned width,
+static uint16_t index_patterns(rws_block_workspace* w, const uint8_t* data, size_t rows, unsigned width,
                                uint8_t* entries, unsigned limit)
 {
   /* The packing scratch is idle. Store ids plus one in a half-full table. */
@@ -1683,7 +1690,7 @@ static uint16_t index_patterns(rws_writer* w, const uint8_t* data, size_t rows, 
   return count;
 }
 
-size_t rws_encode_palette(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest)
+size_t rws_encode_palette(rws_block_workspace* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest)
 {
   uint8_t* entries = dest + sizeof(uint16_t);
   uint16_t count = index_patterns(w, data, n / width, width, entries, PALETTE_LIMIT);
@@ -1745,7 +1752,7 @@ static bool repeated_doubles(const uint8_t* data, size_t count)
 /* Sort by unsigned pattern, so negative values are in reverse order
    and no comparisons can merge signed zeros or NaNs. The table is no
    longer needed. Reuse it for a stable radix sort of the original ids. */
-static void sort_dictionary(rws_writer* w, const uint8_t* entries, size_t count, size_t rows)
+static void sort_dictionary(rws_block_workspace* w, const uint8_t* entries, size_t count, size_t rows)
 {
   int64_t* order = w->wholes;
   int64_t* next = order + DOUBLE_LIMIT;
@@ -1782,7 +1789,7 @@ static void sort_dictionary(rws_writer* w, const uint8_t* entries, size_t count,
   rws_shuffle(sorted, (uint8_t*) w->wholes, 8 * count, 8);
 }
 
-size_t rws_encode_double_dictionary(rws_writer* w, const uint8_t* data, size_t n, uint8_t* dest)
+size_t rws_encode_double_dictionary(rws_block_workspace* w, const uint8_t* data, size_t n, uint8_t* dest)
 {
   size_t rows = n / 8;
   if (rows < 4096 || !repeated_doubles(data, rows))
@@ -1831,7 +1838,7 @@ void rws_decode_double_dictionary(rws_reader* r, size_t bytes, size_t n, uint8_t
 
 /* The predictor resets to zero at every block. Its first residual is
    the original pattern. No floating-point operation is involved. */
-size_t rws_encode_xor64(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest)
+size_t rws_encode_xor64(rws_block_workspace* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest)
 {
   uint8_t* residuals = (uint8_t*) w->codes;
   uint8_t* planes = (uint8_t*) w->wholes;
@@ -1893,10 +1900,18 @@ static bool promising_deltas(const uint8_t* data, size_t count, size_t best)
   return DELTA_HEADER + rws_packed_size(count - 1, bits) <= best * 7 / 8;
 }
 
-size_t rws_encode_delta(rws_writer* w, const uint8_t* data, size_t n, unsigned width, size_t best, uint8_t* dest)
+size_t rws_encode_delta(
+  rws_block_workspace* w,
+  rws_search search,
+  const uint8_t* data,
+  size_t n,
+  unsigned width,
+  size_t best,
+  uint8_t* dest
+)
 {
   size_t count = n / width;
-  if (w->try_delta == RWS_SAMPLE && (width != 4 || !promising_deltas(data, count, best)))
+  if (search == RWS_SAMPLE && (width != 4 || !promising_deltas(data, count, best)))
     return 0;
 
   unsigned exponent = 0;
@@ -2020,7 +2035,7 @@ void rws_decode_delta(rws_reader* r, size_t bytes, size_t n, unsigned width, uin
    A patched element has a placeholder code of zero. */
 #define PATCH_HEADER 12
 
-static size_t try_patches(rws_writer* w, const uint8_t* data, size_t n, unsigned width,
+static size_t try_patches(rws_block_workspace* w, const uint8_t* data, size_t n, unsigned width,
                           int64_t base, unsigned exponent, unsigned bits, uint8_t* dest)
 {
   size_t count = n / width;
@@ -2067,7 +2082,7 @@ static size_t try_patches(rws_writer* w, const uint8_t* data, size_t n, unsigned
   return size;
 }
 
-size_t rws_encode_patches(rws_writer* w, const uint8_t* data, size_t n, unsigned width,
+size_t rws_encode_patches(rws_block_workspace* w, const uint8_t* data, size_t n, unsigned width,
                           const rws_packing* grid, uint8_t* dest)
 {
   /* Use several disjoint hints, then compare a narrow range and one
@@ -2210,7 +2225,7 @@ static bool short_decimal(const uint8_t* from, int32_t* digits, uint8_t* scale)
    and the original bytes of exceptions in encounter order. Separate
    Zstandard frames hold packed digit offsets (if any) and a byte per
    scale. A sentinel scale consumes an exception and has offset zero. */
-size_t rws_encode_scales(rws_writer* w, const uint8_t* data, size_t n, uint8_t* dest)
+size_t rws_encode_scales(rws_block_workspace* w, const uint8_t* data, size_t n, uint8_t* dest)
 {
   size_t count = n / 8;
   if (!rws_exact_division())

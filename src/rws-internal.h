@@ -422,8 +422,48 @@ typedef struct rws_prefix {
   size_t next;
 } rws_prefix;
 
+/* Resolved once, before the first block. Restrictions on a particular
+   candidate belong to its trial and leave this policy unchanged. */
+typedef struct rws_compression_policy {
+  rws_compression mode;
+  bool try_palette;
+  bool try_double_dictionary;
+  bool try_scales;
+  bool try_xor64;
+  rws_search try_delta;
+  bool try_patches;
+  bool try_grid;
+  bool try_string_planes;
+  bool try_chunks;
+  bool try_string_deltas;
+  rws_search try_aligned;
+  bool try_predict;
+  bool try_ordered;
+  rws_search try_matrix_rows;
+  bool try_group;
+  bool try_linear;
+  bool try_radix;
+  bool try_derived;
+  bool text_zstd;   /* compare level 6 on text and metadata */
+  rws_search try_records;
+  bool try_prefix;
+  rws_search try_payloads;
+} rws_compression_policy;
+
+rws_compression_policy rws_policy_for(rws_compression mode);
+
+/* Scratch shared by successive candidates. No predictor history lives here. */
+typedef struct rws_block_workspace {
+  uint8_t* work;    /* a block being filtered and compressed */
+  uint32_t* codes;  /* for rws_pack() */
+  int64_t* wholes;  /* for rws_pack_plan() */
+  rws_zstd_encoder* encoder;
+  uint8_t* split;   /* whole block and possible subdivisions, allocated on demand */
+} rws_block_workspace;
+
 typedef struct rws_writer {
-  rws_compression compression;
+  rws_compression_policy policy;
+  rws_block_workspace workspace;
   rws_diagnostics* stats;
   uint8_t* buffer;
   size_t size;
@@ -446,31 +486,12 @@ typedef struct rws_writer {
   size_t unpolled;  /* bytes in blocks since the last look for an interrupt */
   bool defer_poll; /* finish an atomic vector and its history before events */
   bool poll_pending;
-  uint8_t* work;    /* a block being filtered and compressed */
   uint32_t versions; /* format extensions used by this stream */
-  bool try_palette;
-  bool try_double_dictionary;
-  bool try_scales;
-  bool try_xor64;
-  rws_search try_delta;
-  bool try_patches;
-  bool try_grid;
-  bool try_string_planes;
   size_t string_stride; /* candidate literal width including the header */
   size_t string_votes;
-  bool try_chunks;
-  bool try_string_deltas;
-  rws_search try_aligned;
-  bool try_predict;
-  bool try_ordered;
-  rws_search try_matrix_rows;
   size_t* count_bytes; /* count a trial's block bytes without writing them */
-  bool try_group;
-  bool try_linear;
-  bool try_radix;
   rws_columns* columns;
   size_t column_rows;
-  bool try_derived;
   rws_derived* derived;
   size_t derived_rows;
   rws_history history;
@@ -478,19 +499,12 @@ typedef struct rws_writer {
   size_t predict_start;
   bool lookup_tried;
   uint8_t lookup[3]; /* one-based indices, zero for unused keys */
-  bool text_zstd;   /* compare level 6 on text and metadata */
-  rws_search try_records;
   size_t small_payloads;
   struct rws_records* records;
   size_t payload_bytes; /* atomic vector data in the current block */
   rws_payloads payloads;
   bool in_data_table; /* its columns can change by reference */
-  uint8_t* split;   /* whole block and possible subdivisions, allocated on demand */
-  bool try_prefix;
   rws_prefix prefix;
-  rws_zstd_encoder* encoder;
-  uint32_t* codes;  /* for rws_pack() */
-  int64_t* wholes;  /* for rws_pack_plan() */
   uint8_t* output;  /* the blocks written so far, when writing to memory */
   size_t output_size;
   size_t output_capacity;
@@ -536,7 +550,7 @@ typedef struct rws_writer {
    even when the search for repeated payloads is turned off. */
 static inline bool rws_writer_guards_payloads(const rws_writer* w)
 {
-  return w->compression == RWS_BALANCED || w->compression == RWS_COMPACT;
+  return w->policy.mode == RWS_BALANCED || w->policy.mode == RWS_COMPACT;
 }
 
 /* Record a boundary without flushing or changing compression choices. */
@@ -826,22 +840,37 @@ SEXP rws_read_object(rws_reader* r);
 SEXP rws_read_bindings(rws_reader* r, SEXP env);
 void rws_read_end(rws_reader* r);
 
-size_t rws_encode_palette(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest);
+size_t rws_encode_palette(rws_block_workspace* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest);
 void rws_decode_palette(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest);
 
-size_t rws_encode_double_dictionary(rws_writer* w, const uint8_t* data, size_t n, uint8_t* dest);
+size_t rws_encode_double_dictionary(rws_block_workspace* w, const uint8_t* data, size_t n, uint8_t* dest);
 void rws_decode_double_dictionary(rws_reader* r, size_t bytes, size_t n, uint8_t* dest);
 
-size_t rws_encode_scales(rws_writer* w, const uint8_t* data, size_t n, uint8_t* dest);
+size_t rws_encode_scales(rws_block_workspace* w, const uint8_t* data, size_t n, uint8_t* dest);
 void rws_decode_scales(rws_reader* r, size_t bytes, size_t n, uint8_t* dest);
-size_t rws_encode_xor64(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest);
+size_t rws_encode_xor64(rws_block_workspace* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest);
 void rws_decode_xor64(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest);
 
-size_t rws_encode_delta(rws_writer* w, const uint8_t* data, size_t n, unsigned width, size_t best, uint8_t* dest);
+size_t rws_encode_delta(
+  rws_block_workspace* w,
+  rws_search search,
+  const uint8_t* data,
+  size_t n,
+  unsigned width,
+  size_t best,
+  uint8_t* dest
+);
 void rws_decode_delta(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest);
 
-bool rws_plan_grid(rws_writer* w, const uint8_t* data, size_t n, rws_packing* plan, bool* patch);
-size_t rws_encode_patches(rws_writer* w, const uint8_t* data, size_t n, unsigned width,
+bool rws_plan_grid(
+  rws_block_workspace* w,
+  bool allow_patches,
+  const uint8_t* data,
+  size_t n,
+  rws_packing* plan,
+  bool* patch
+);
+size_t rws_encode_patches(rws_block_workspace* w, const uint8_t* data, size_t n, unsigned width,
                           const rws_packing* grid, uint8_t* dest);
 void rws_decode_patches(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest);
 

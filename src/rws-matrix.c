@@ -146,7 +146,7 @@ static size_t wide_blocks(rws_writer* w, const uint8_t* data, size_t rows, size_
 static bool write_wide(rws_writer* w, const uint8_t* data, size_t n, unsigned width,
                        size_t rows, size_t columns)
 {
-  if (w->try_matrix_rows != RWS_FULL || n * width < RWS_BLOCK_SIZE || columns < 1024)
+  if (w->policy.try_matrix_rows != RWS_FULL || n * width < RWS_BLOCK_SIZE || columns < 1024)
     return false;
 
   /* Both trials process the same bytes as the winning layout. While
@@ -224,7 +224,7 @@ bool rws_write_matrix(rws_writer* w, const uint8_t* data, size_t n, unsigned wid
      rows. In balanced mode spare the sort and scratch space if ordinary
      blocks already take less than two bits per element. */
   size_t literal = rws_matrix_cost(w, data, n * width, width);
-  if (w->try_matrix_rows == RWS_SAMPLE && literal * 4 < n)
+  if (w->policy.try_matrix_rows == RWS_SAMPLE && literal * 4 < n)
     return false;
 
   SEXP numbers = PROTECT(Rf_allocVector(INTSXP, 2 * rows));
