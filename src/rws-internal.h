@@ -902,6 +902,8 @@ void rws_reader_close(rws_reader* r);
 
 RWS_NORETURN void rws_corrupt(const char* what);
 
+bool rws_reader_at_end(rws_reader* r);
+
 /* Make at least 'n' bytes available at 'cur'; 'n' is at most the buffer capacity. */
 void rws_reader_fill(rws_reader* r, size_t n);
 void rws_get_bytes(rws_reader* r, void* data, size_t n);

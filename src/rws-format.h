@@ -15,7 +15,8 @@
  *   encoding with RWS_HEADER_ENCODING: 1 byte for its length, and the name
  *            of the native encoding of the session that wrote the file
  *   content  a binding block (workspace) or one item (object)
- *   RWS_END
+ *   RWS_END  last decoded byte of the last block, or last input byte
+ *            without blocks. No bytes follow the stream.
  *
  * Counts and IDs outside vector payloads are LEB128 varints.
  *

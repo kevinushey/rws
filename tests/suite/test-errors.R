@@ -479,7 +479,7 @@ test_that("truncated input is an error", {
   for (n in seq_len(length(bytes) - 1L))
     expect_error(rws_unserialize(bytes[seq_len(n)]), "rws: |unserialize|ReadItem|read")
 
-  expect_error(rws_unserialize(c(bytes, as.raw(0))), NA)
+  expect_error(rws_unserialize(c(bytes, as.raw(0))), "trailing")
 })
 
 test_that("a run of short string references stops at an unknown or longer id", {

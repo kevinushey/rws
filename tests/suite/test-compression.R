@@ -1465,7 +1465,7 @@ test_that("truncated compressed input is an error", {
   for (n in seq_len(length(bytes) - 1L))
     expect_error(rws_unserialize(bytes[seq_len(n)]), "rws: |unserialize|ReadItem|read")
 
-  expect_error(rws_unserialize(c(bytes, as.raw(0))), NA)
+  expect_error(rws_unserialize(c(bytes, as.raw(0))), "trailing")
 })
 
 test_that("corrupt compressed input does not crash", {

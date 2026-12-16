@@ -804,6 +804,22 @@ static void read_from_blocks(rws_reader* r, uint8_t* data, size_t n)
 
 /* ---- reader: input ---- */
 
+/* The end marker must exhaust both the decoded block and the input.
+   At a buffer boundary the next byte can still be on disk. */
+bool rws_reader_at_end(rws_reader* r)
+{
+  if (r->cur != r->end || (r->blocks && r->raw_cur != r->raw_end))
+    return false;
+  if (r->file == NULL)
+    return true;
+
+  int byte = fgetc(r->file);
+  if (ferror(r->file))
+    rws_corrupt("read error");
+
+  return byte == EOF;
+}
+
 void rws_reader_fill(rws_reader* r, size_t n)
 {
   if (r->blocks) {
