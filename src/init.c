@@ -142,6 +142,16 @@ static SEXP r_rws_cdr(SEXP x)
   return CDR(x);
 }
 
+/* The compatibility suite compares these bits with the union of the
+   required features in the frozen version 2 files. */
+static SEXP r_rws_format_features(void)
+{
+  rws_features features = RWS_KNOWN_EXTENSIONS | RWS_BASE_FLAGS | RWS_HEADER_LARGE_WINDOW;
+  SEXP bytes = Rf_allocVector(RAWSXP, RWS_BITMAP_BYTES);
+  memcpy(RAW(bytes), &features, RWS_BITMAP_BYTES);
+  return bytes;
+}
+
 /* Whether this build packs doubles as decimals, and reads those that are. */
 static SEXP r_rws_exact_division(void)
 {
@@ -469,6 +479,7 @@ static const R_CallMethodDef call_methods[] = {
   { "r_rws_car", (DL_FUNC) &r_rws_car, 1 },
   { "r_rws_force_strings", (DL_FUNC) &r_rws_force_strings, 1 },
   { "r_rws_cdr", (DL_FUNC) &r_rws_cdr, 1 },
+  { "r_rws_format_features", (DL_FUNC) &r_rws_format_features, 0 },
   { "r_rws_exact_division", (DL_FUNC) &r_rws_exact_division, 0 },
   { "r_rws_bare_object", (DL_FUNC) &r_rws_bare_object, 0 },
   { "r_rws_fresh_state", (DL_FUNC) &r_rws_fresh_state, 1 },

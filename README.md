@@ -94,7 +94,23 @@ bytes <- rws_serialize(mtcars)
 cars <- rws_unserialize(bytes)
 ```
 
-The rws API and file format are still in development and may change.
+## Format compatibility
+
+The API and file format are still in development. This build writes
+format 2. It also reads format 1, but a reader that only knows format 1
+cannot read new files, even with compression off.
+
+Starting with the first release designated stable, each later release
+will read files and raw vectors written by earlier stable releases.
+This applies to all compression modes on supported platforms, subject
+to the R and package dependencies of the saved objects. Development
+builds are outside this guarantee.
+
+An older reader can reject a newer file that needs a feature it lacks.
+Writers can change compression choices and produce different bytes for
+the same object. See [Choosing a compression mode](https://kevinushey.github.io/rws/articles/compression.html)
+for details.
+
 If someone needs to read your data with base R, use `save()` for an
 `.RData` file or `saveRDS()` for an `.rds` file.
 

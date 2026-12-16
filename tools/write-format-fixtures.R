@@ -35,7 +35,7 @@ value <- list(
   data = data,
   labelled = labelled,
   logical = c(TRUE, NA, FALSE),
-  real = c(0, -0, NA_real_, v1_nan, -Inf, Inf),
+  real = c(0, v1_negative_zero, NA_real_, v1_nan, -Inf, Inf),
   complex = c(1+2i, NA_complex_),
   raw = as.raw(0:255),
   strings = c("", NA_character_, intToUtf8(233), "abc", "abc"),

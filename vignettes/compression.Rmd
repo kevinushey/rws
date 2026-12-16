@@ -149,9 +149,19 @@ also tries level 6 and keeps it only when smaller.
 
 ## Sharing compressed files
 
-The file format can change between versions of rws. A reader rejects
-files that use encodings it doesn't support, such as integer differences,
-string dictionaries or prediction across columns.
+The current development build writes format 2. Upgrade readers before
+writers when sharing files. A format 1 reader cannot read format 2,
+even with `compress = FALSE`. Within format 2 a newer writer can use an
+encoding that an older reader lacks. The reader checks required features
+before restoring workspace bindings. Other errors can occur later in a
+load, so use a fresh environment if partial results would be a problem.
+
+Starting with the first stable release, newer releases will read files
+and raw vectors from earlier stable releases in all compression modes.
+A writer may choose a different encoding for the same object. The
+guarantee concerns the restored values and documented sharing behavior.
+It excludes development builds and assumes a supported platform and
+compatible R, packages and wrapper methods.
 
 If you exchange files with a build that lacks IEEE 754 double-precision
 arithmetic, leave compression off. Such builds can't read some compressed
