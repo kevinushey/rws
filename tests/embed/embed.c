@@ -77,7 +77,8 @@ static int sync_failure_fails(void)
   SEXP env = PROTECT(new_workspace());
   evaluate("path <- tempfile(); value <- 'after'; compressed <- FALSE", env);
   SEXP path = Rf_eval(Rf_install("path"), env);
-  rws_write(Rf_mkString("before"), CHAR(STRING_ELT(path, 0)), NULL);
+  SEXP old_value = PROTECT(Rf_mkString("before"));
+  rws_write(old_value, CHAR(STRING_ELT(path, 0)), NULL);
 
   int failed = 0;
   for (int mode = 0; mode < 2; mode++) {
@@ -87,7 +88,7 @@ static int sync_failure_fails(void)
     fail_next_sync = 1;
     R_tryCatchError(write_with_sync_failure, env, note_error, &caught);
     SEXP old = PROTECT(rws_read(CHAR(STRING_ELT(path, 0))));
-    if (!caught || sync_calls != 1 || !R_compute_identical(old, Rf_mkString("before"), 0))
+    if (!caught || sync_calls != 1 || !R_compute_identical(old, old_value, 0))
       failed = 1;
     UNPROTECT(1);
   }
@@ -100,7 +101,7 @@ static int sync_failure_fails(void)
   evaluate("unlink(path)", env);
   if (failed)
     printf("FAILED: a file sync error replaced the destination or left a temporary file\n");
-  UNPROTECT(2);
+  UNPROTECT(3);
   return failed;
 }
 #endif
@@ -893,8 +894,10 @@ int main(void)
   Rf_initEmbeddedR(sizeof(args) / sizeof(args[0]), args);
 
   int failed = 1;
-  if (!R_ToplevelExec(run, &failed))
+  if (!R_ToplevelExec(run, &failed)) {
     printf("FAILED: an R error\n");
+    failed = 1;
+  }
 
   Rf_endEmbeddedR(0);
 
