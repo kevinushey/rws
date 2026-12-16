@@ -9,6 +9,7 @@
  */
 
 #include <fenv.h>
+#include <errno.h>
 #include <float.h>
 #include <stdio.h>
 #include <string.h>
@@ -41,6 +42,68 @@ static SEXP evaluate(const char* code, SEXP env)
   UNPROTECT(2);
   return result;
 }
+
+#ifdef RWS_TEST_WRAP_FSYNC
+static SEXP new_workspace(void);
+static SEXP note_error(SEXP condition, void* data);
+static int fail_next_sync;
+static int sync_calls;
+int __real_fsync(int fd);
+
+int __wrap_fsync(int fd)
+{
+  sync_calls++;
+  if (fail_next_sync) {
+    fail_next_sync = 0;
+    errno = EIO;
+    return -1;
+  }
+  return __real_fsync(fd);
+}
+
+static SEXP write_with_sync_failure(void* data)
+{
+  SEXP env = data;
+  SEXP path = Rf_eval(Rf_install("path"), env);
+  SEXP value = Rf_eval(Rf_install("value"), env);
+  rws_options compressed = { 1 };
+  rws_write(value, CHAR(STRING_ELT(path, 0)),
+            Rf_asLogical(Rf_eval(Rf_install("compressed"), env)) ? &compressed : NULL);
+  return R_NilValue;
+}
+
+static int sync_failure_fails(void)
+{
+  SEXP env = PROTECT(new_workspace());
+  evaluate("path <- tempfile(); value <- 'after'; compressed <- FALSE", env);
+  SEXP path = Rf_eval(Rf_install("path"), env);
+  rws_write(Rf_mkString("before"), CHAR(STRING_ELT(path, 0)), NULL);
+
+  int failed = 0;
+  for (int mode = 0; mode < 2; mode++) {
+    Rf_defineVar(Rf_install("compressed"), Rf_ScalarLogical(mode), env);
+    int caught = 0;
+    sync_calls = 0;
+    fail_next_sync = 1;
+    R_tryCatchError(write_with_sync_failure, env, note_error, &caught);
+    SEXP old = PROTECT(rws_read(CHAR(STRING_ELT(path, 0))));
+    if (!caught || sync_calls != 1 || !R_compute_identical(old, Rf_mkString("before"), 0))
+      failed = 1;
+    UNPROTECT(1);
+  }
+  SEXP no_temps = PROTECT(evaluate(
+    "length(list.files(dirname(path), pattern = paste0('^', basename(path), '[.]'))) == 0L",
+    env
+  ));
+  if (Rf_asLogical(no_temps) != TRUE)
+    failed = 1;
+  evaluate("unlink(path)", env);
+  if (failed)
+    printf("FAILED: a file sync error replaced the destination or left a temporary file\n");
+  UNPROTECT(2);
+  return failed;
+}
+#endif
 
 /* The first 32 feature bits in the version 2 output of this writer. */
 static unsigned header_features(SEXP bytes)
@@ -812,6 +875,9 @@ static void run(void* data)
     || rounding_fails()
 #endif
     || poll_fails() || pairlist_root_fails() || nested_write_fails();
+#ifdef RWS_TEST_WRAP_FSYNC
+  *failed = *failed || sync_failure_fails();
+#endif
 
   /* which R this was shows in the test's output, as it need not be the one built with */
   SEXP version = evaluate("R.version.string", R_BaseEnv);

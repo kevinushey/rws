@@ -11,6 +11,11 @@ if(UNIX AND NOT APPLE)
 endif()
 
 get_target_property(_rws_type rws TYPE)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND _rws_type STREQUAL "STATIC_LIBRARY")
+  # Intercept the library's sync call to test the failed-save guarantee.
+  target_compile_definitions(rws-embed PRIVATE RWS_TEST_WRAP_FSYNC=1)
+  target_link_options(rws-embed PRIVATE "-Wl,--wrap=fsync")
+endif()
 set(_rws_test_library "")
 if(_rws_type STREQUAL "SHARED_LIBRARY")
   set(_rws_test_library "-DLIBRARY=$<TARGET_FILE:rws>")
