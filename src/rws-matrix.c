@@ -119,29 +119,6 @@ static bool wide_shape(uint64_t rows, uint64_t columns, unsigned width)
   return rows >= 2 && rows <= 16 && columns && columns <= MATRIX_MAX_BYTES / width / rows;
 }
 
-/* If at least one row spans a much smaller range than the matrix,
-   packing it separately can save several bits per element. */
-static bool narrow_row(const uint8_t* data, size_t rows, size_t columns)
-{
-  int64_t low = INT32_MAX, high = INT32_MIN, narrow = INT64_MAX;
-  for (size_t i = 0; i < rows; i++) {
-    int64_t min = INT32_MAX, max = INT32_MIN;
-    for (size_t j = 0; j < 64; j++) {
-      int32_t x;
-      memcpy(&x, data + 4 * (i + rows * (j * columns / 64)), 4);
-      if (x == INT32_MIN)
-        continue;
-      min = x < min ? x : min;
-      max = x > max ? x : max;
-    }
-    low = min < low ? min : low;
-    high = max > high ? max : high;
-    if (min <= max && max - min < narrow)
-      narrow = max - min;
-  }
-  return narrow != INT64_MAX && 4 * narrow < high - low;
-}
-
 static size_t wide_blocks(rws_writer* w, const uint8_t* data, size_t rows, size_t columns,
                           unsigned width, uint8_t* block, size_t limit)
 {
@@ -169,8 +146,7 @@ static size_t wide_blocks(rws_writer* w, const uint8_t* data, size_t rows, size_
 static bool write_wide(rws_writer* w, const uint8_t* data, size_t n, unsigned width,
                        size_t rows, size_t columns)
 {
-  if (n * width < RWS_BLOCK_SIZE || columns < 1024 ||
-      (w->try_matrix_rows == RWS_SAMPLE && (width != 4 || !narrow_row(data, rows, columns))))
+  if (w->try_matrix_rows != RWS_FULL || n * width < RWS_BLOCK_SIZE || columns < 1024)
     return false;
 
   /* Both trials process the same bytes as the winning layout. While

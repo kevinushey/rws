@@ -10,7 +10,10 @@ test_that("wide matrices separate rows when their ranges differ", {
       Sys.setenv(RWS_MATRIX_ROWS = 0)
       before <- rws_serialize(m, mode)
       Sys.unsetenv("RWS_MATRIX_ROWS")
+      default <- rws_serialize(m, mode)
+      Sys.setenv(RWS_MATRIX_ROWS = 1)
       bytes <- rws_serialize(m, mode)
+      expect_identical(default, if (mode == "compact") bytes else before)
       expect_lt(length(bytes), 0.7 * length(before))
       expect_identical(bitwAnd(as.integer(bytes[13]), 4L), 4L)
       expect_identical(written_bytes(m, mode), bytes)
@@ -46,34 +49,29 @@ test_that("compact can separate double rows without changing any bits", {
   })
 })
 
-test_that("balanced samples fractional range thresholds from the first full block", {
+test_that("only the full search separates wide rows from the first full block", {
   compression_test({
-    Sys.unsetenv("RWS_MATRIX_ROWS")
     set.seed(58)
     m <- matrix(sample(0:1, 65536L, TRUE), 4L) + c(0L, 4L, 0L, 4L)
-    expect_identical(bitwAnd(as.integer(rws_serialize(m)[13]), 4L), 4L)
     short <- m[, -1L]
-    for (mode in c("balanced", "compact")) {
-      Sys.unsetenv("RWS_MATRIX_ROWS")
-      bytes <- rws_serialize(short, mode)
+    for (mode in c("none", "fast", "balanced", "compact")) {
       Sys.setenv(RWS_MATRIX_ROWS = 0)
-      expect_identical(bytes, rws_serialize(short, mode))
+      ordinary <- rws_serialize(m, mode)
+      small <- rws_serialize(short, mode)
+      Sys.unsetenv("RWS_MATRIX_ROWS")
+      default <- rws_serialize(m, mode)
+      Sys.setenv(RWS_MATRIX_ROWS = 1)
+      enabled <- rws_serialize(m, mode)
+      expect_identical(default, if (mode == "compact") enabled else ordinary)
+      expect_identical(rws_serialize(short, mode), small)
+      if (mode %in% c("balanced", "compact")) {
+        expect_lt(length(enabled), length(ordinary))
+        expect_identical(bitwAnd(as.integer(enabled[13]), 4L), 4L)
+        expect_identical(rws_unserialize(enabled), m)
+      } else {
+        expect_identical(enabled, ordinary)
+      }
     }
-  })
-})
-
-test_that("the full trial can override the balanced row sample", {
-  compression_test({
-    set.seed(59)
-    m <- matrix(sample(0:1, 65536L, TRUE), 4L) + c(0L, 3L, 0L, 3L)
-    ordinary <- rws_serialize(m)
-    Sys.unsetenv("RWS_MATRIX_ROWS")
-    expect_identical(rws_serialize(m), ordinary)
-    Sys.setenv(RWS_MATRIX_ROWS = 1)
-    bytes <- rws_serialize(m)
-    expect_lt(length(bytes), length(ordinary))
-    expect_identical(bitwAnd(as.integer(bytes[13]), 4L), 4L)
-    expect_identical(rws_unserialize(bytes), m)
   })
 })
 
@@ -117,7 +115,7 @@ test_that("speculative row encodings do not consume the interrupt budget", {
     obj <- list(x, m, x[])
     Sys.setenv(RWS_MATRIX_ROWS = 0)
     ordinary <- rws_serialize(obj)
-    Sys.unsetenv("RWS_MATRIX_ROWS")
+    Sys.setenv(RWS_MATRIX_ROWS = 1)
     bytes <- rws_serialize(obj)
     expect_identical(bitwAnd(as.integer(bytes[13]), 4L), 4L)
     expect_identical(bitwAnd(as.integer(bytes[14]), 32L), 32L)
