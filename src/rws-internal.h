@@ -66,14 +66,6 @@ static inline bool rws_exact_division(void)
 #define RWS_PLANE_MIN_SIZE ((size_t) 1024)
 
 /*
- * No block decodes to more than this many times its own size. The limit is
- * a loose one, because a block of elements that are all the same packs
- * into its header: a block that decodes to more than one byte takes at
- * least four.
- */
-#define RWS_MAX_EXPANSION (RWS_BLOCK_SIZE / 4)
-
-/*
  * RWS_PREFETCH() starts bringing in memory that is read a few steps from
  * now, and RWS_PREFETCH_L2() does the same without putting it in the
  * first-level cache, for what is read later than that. Neither reads the
@@ -338,16 +330,9 @@ static inline SEXP rws_call_method(SEXP method, SEXP value)
   return result;
 }
 
-/* Compressed atomic records can use UINT64_MAX instead of their length,
-   followed by a slot number. Slots contain bytes, never R objects. Both
-   sides advance the ring on eligible literals only, before attributes. */
-#define RWS_PAYLOAD_SLOTS 16
-#define RWS_PAYLOAD_MIN 16384
-#define RWS_PAYLOAD_MAX 1048576
-
 typedef struct rws_payload {
   const void* data;
-  uint8_t* snapshot; /* owned storage, reused when this slot wraps */
+  uint8_t* snapshot; /* owned until eviction */
   size_t size;
   uint64_t hash;
   uint8_t kind;
@@ -356,20 +341,23 @@ typedef struct rws_payload {
 typedef struct rws_payloads {
   bool enabled;
   bool sampled; /* borrow the literal's bytes until the next callback */
+  bool extended; /* a subsequent reference needs the new slot rules */
+  size_t budget; /* zero for a legacy reader */
+  size_t used;
+  unsigned count;
   unsigned next;
-  rws_payload slots[RWS_PAYLOAD_SLOTS];
+  unsigned pending; /* newest entries still borrowed by a sampled writer */
+  rws_payload* slots;
 } rws_payloads;
 
 static inline bool rws_tracks_payload(const rws_payloads* cache, size_t size)
 {
-  return cache->enabled && size >= RWS_PAYLOAD_MIN && size <= RWS_PAYLOAD_MAX;
+  size_t limit = cache->budget ? cache->budget : RWS_LEGACY_PAYLOAD_MAX;
+  return cache->enabled && size >= RWS_PAYLOAD_MIN && size <= limit;
 }
 
 /* A bounded history of numeric columns and ordinary dictionary indices.
    Each slot owns its keys. No R object or address is used by the decoder. */
-#define RWS_KEY_COLUMNS 20
-#define RWS_KEY_ROWS 524288
-
 typedef struct rws_keys {
   uint16_t* values;
   size_t rows;
@@ -386,8 +374,31 @@ typedef struct rws_columns rws_columns;
 void rws_cache_column(rws_columns** columns, const void* data, size_t rows, size_t start, size_t count, unsigned width);
 void rws_free_columns(rws_columns* columns);
 
-typedef struct rws_derived rws_derived;
-void rws_cache_derived(rws_derived** cache, const void* data, size_t rows, unsigned width);
+/* Derived columns and row maps share the same bounded history of exact
+   numeric bytes. Names are writer-only hints, never object references. */
+typedef struct rws_source {
+  uint8_t* data;
+  size_t rows;
+  size_t bytes;
+  unsigned width;
+  uintptr_t name;
+} rws_source;
+
+typedef struct rws_row_map {
+  uint32_t* index;
+  size_t rows;
+  size_t source_rows;
+  size_t index_cost; /* writer only, zero before the first measurement */
+  unsigned mode;
+} rws_row_map;
+
+typedef struct rws_derived {
+  rws_source keys[RWS_ROW_KEYS];
+  size_t used;
+  unsigned kept;    /* all keys available for row maps */
+  unsigned count;   /* prefix available to older predictors */
+  rws_row_map map;
+} rws_derived;
 void rws_free_derived(rws_derived* cache);
 
 typedef struct rws_masks rws_masks;
@@ -399,6 +410,8 @@ void rws_free_masks(rws_masks* masks);
    the histories named by the stream header. */
 typedef struct rws_histories {
   rws_payloads payloads;
+  rws_payload chunk_source;
+  enum { RWS_CHUNKS_OFF, RWS_CHUNKS_WRITE, RWS_CHUNKS_READ } vector_chunks;
   rws_key_history lookup;
   rws_columns* columns;
   rws_derived* derived;
@@ -406,7 +419,10 @@ typedef struct rws_histories {
   bool predict;
   bool transform;
   bool derive;
+  bool row_maps;
 } rws_histories;
+
+void rws_cache_derived(rws_histories* histories, const void* data, size_t rows, unsigned width);
 
 void rws_remember_literal(
   rws_histories* histories,
@@ -416,6 +432,7 @@ void rws_remember_literal(
   uint64_t hash,
   bool in_data_table
 );
+void rws_snapshot_payload(rws_payload* entry);
 void rws_snapshot_payloads(rws_payloads* cache);
 void rws_free_histories(rws_histories* histories);
 
@@ -447,7 +464,6 @@ typedef struct rws_borrowed {
 
 /* The most recent 2 MiB of consecutive unfiltered blocks, owned
    independently of the buffers used for direct reads and reassembly. */
-#define RWS_PREFIX_SIZE (8 * RWS_BLOCK_SIZE)
 typedef struct rws_prefix {
   uint8_t* bytes;
   size_t size;
@@ -480,10 +496,12 @@ typedef struct rws_compression_policy {
   bool try_linear;
   bool try_radix;
   bool try_derived;
+  bool try_row_maps;
   bool text_zstd;   /* compare level 6 on text and metadata */
   rws_search try_records;
   bool try_prefix;
   rws_search try_payloads;
+  bool try_vector_chunks;
 } rws_compression_policy;
 
 rws_compression_policy rws_policy_for(rws_compression mode);
@@ -533,7 +551,14 @@ typedef struct rws_writer {
   size_t unpolled;  /* bytes in blocks since the last look for an interrupt */
   bool defer_poll; /* finish an atomic vector and its history before events */
   bool poll_pending;
-  uint32_t versions; /* format extensions used by this stream */
+
+  /* The initial header is known before writing any content. Features
+     accumulate in flags and versions until the final block is flushed. */
+  uint8_t content;
+  uint8_t initial_flags;
+  uint8_t flags;
+  uint32_t versions;
+
   size_t string_stride; /* candidate literal width including the header */
   size_t string_votes;
   rws_histories histories;
@@ -544,7 +569,7 @@ typedef struct rws_writer {
   bool in_data_table; /* its columns can change by reference */
   rws_prefix prefix;
   uint8_t* output;  /* the blocks written so far, when writing to memory */
-  size_t output_size;
+  size_t output_size; /* bytes emitted, excluding spans still borrowed */
   size_t output_capacity;
 
   /* When writing to memory: the payloads that were left where they are, or
@@ -578,7 +603,6 @@ typedef struct rws_writer {
   uint32_t n_strings;
 
   rws_table dictionary; /* string to index, for one character vector */
-  uint8_t flags;        /* header flags, including features used while writing */
 
   SEXP root_env;    /* written as RWS_ROOT_ENV; NULL when writing an object */
   SEXP root_object; /* the object being written; NULL when writing a workspace */
@@ -661,7 +685,7 @@ void rws_writer_close(rws_writer* w);
  */
 void rws_writer_keep(rws_writer* w, SEXP x);
 
-/* Make room for 'n' more bytes in the buffer; 'n' is at most RWS_BUFFER_SIZE. */
+/* Make room for 'n' more bytes in the buffer; 'n' is at most the buffer capacity. */
 void rws_writer_reserve(rws_writer* w, size_t n);
 void rws_put_bytes(rws_writer* w, const void* data, size_t n);
 
@@ -681,8 +705,19 @@ void rws_put_bytes(rws_writer* w, const void* data, size_t n);
  */
 void rws_put_payload(rws_writer* w, const void* data, size_t n, unsigned width, unsigned kind);
 
+bool rws_row_column(SEXP x);
+void rws_plan_rows(rws_derived* h, SEXP names, const SEXP* items, size_t n);
+bool rws_write_rows(rws_writer* w, uintptr_t name, const uint8_t* data, size_t n, unsigned width);
+
 void rws_matrix_blocks(rws_writer* w, const uint8_t* data, size_t n, unsigned width);
-size_t rws_matrix_cost(rws_writer* w, const uint8_t* data, size_t n, unsigned width);
+bool rws_write_vector_chunks(rws_writer* w, const uint8_t* data, size_t n, size_t size, uint8_t kind, unsigned width);
+size_t rws_payload_cost(rws_writer* w, const uint8_t* data, size_t n, unsigned width, size_t limit);
+
+static inline size_t rws_matrix_cost(rws_writer* w, const uint8_t* data, size_t n, unsigned width)
+{
+  return rws_payload_cost(w, data, n, width, SIZE_MAX);
+}
+
 bool rws_write_matrix(rws_writer* w, const uint8_t* data, size_t n, unsigned width, SEXP dim, size_t* cost);
 bool rws_write_masked(rws_writer* w, const uint8_t* data, size_t n, uint8_t kind, size_t literal);
 
@@ -693,9 +728,6 @@ static inline void rws_put_u8(rws_writer* w, uint8_t value)
 
   w->buffer[w->size++] = value;
 }
-
-/* The most bytes that a varint takes. */
-#define RWS_VARINT_MAX 10
 
 /* Write 'value' as a varint at 'p', where there is room for RWS_VARINT_MAX
    bytes. Returns where it ends. */
@@ -807,7 +839,10 @@ typedef struct rws_reader {
   size_t translated_capacity;
 } rws_reader;
 
-/* ---- block format ---- */
+/* ---- stream and block format ---- */
+
+void rws_encode_header(uint8_t* bytes, const rws_writer* w);
+rws_header rws_decode_header(const uint8_t* bytes);
 
 bool rws_raw_fill(rws_reader* r, size_t n);
 void rws_raw_read(rws_reader* r, uint8_t* data, size_t n);
@@ -822,6 +857,7 @@ unsigned rws_prediction_stat(unsigned method);
 
 size_t rws_wide_shape(rws_reader* r, size_t* rows, unsigned width);
 void rws_read_wide(rws_reader* r, uint8_t* data, size_t n, unsigned width, size_t rows);
+void rws_read_vector_chunks(rws_reader* r, uint8_t* data, size_t size);
 size_t rws_matrix_shape(rws_reader* r, size_t* rows, size_t* distinct, unsigned width);
 void rws_read_matrix(rws_reader* r, uint8_t* data, size_t n, unsigned width, size_t rows, size_t distinct);
 size_t rws_mask_shape(rws_reader* r, uint8_t kind, const rws_mask** mask);
@@ -839,7 +875,7 @@ void rws_reader_close(rws_reader* r);
 
 RWS_NORETURN void rws_corrupt(const char* what);
 
-/* Make at least 'n' bytes available at 'cur'; 'n' is at most RWS_BUFFER_SIZE. */
+/* Make at least 'n' bytes available at 'cur'; 'n' is at most the buffer capacity. */
 void rws_reader_fill(rws_reader* r, size_t n);
 void rws_get_bytes(rws_reader* r, void* data, size_t n);
 
@@ -911,6 +947,9 @@ static inline R_xlen_t rws_get_count(rws_reader* r, size_t min_size)
 {
   return rws_check_count(r, rws_get_varint(r), min_size);
 }
+
+size_t rws_row_shape(rws_reader* r, unsigned width, const uint8_t** source);
+void rws_read_rows(rws_reader* r, uint8_t* data, const uint8_t* source, unsigned width);
 
 uint8_t rws_read_header(rws_reader* r);
 SEXP rws_read_object(rws_reader* r);

@@ -18,6 +18,12 @@
 
 #include "rws-internal.h"
 
+/* File buffering is tunable. The compressed writer stages one block,
+   and the reader must be able to fetch a whole stored block at once. */
+#define RWS_IO_BUFFER_SIZE ((size_t) 1 << 18)
+#define RWS_INPUT_BUFFER_SIZE \
+  (RWS_IO_BUFFER_SIZE < RWS_BLOCK_SIZE ? RWS_BLOCK_SIZE : RWS_IO_BUFFER_SIZE)
+
 /* ---- platform ---- */
 
 static int process_id(void)
@@ -228,13 +234,13 @@ static void set_destination(rws_writer* w, const char* path)
 void rws_writer_open_file(rws_writer* w, const char* path, bool compress)
 {
   set_destination(w, path);
-  w->buffer = malloc(RWS_BUFFER_SIZE);
+  w->capacity = compress ? RWS_BLOCK_SIZE : RWS_IO_BUFFER_SIZE;
+  w->buffer = malloc(w->capacity);
   if (compress)
-    w->file_buffer = malloc(RWS_BUFFER_SIZE);
+    w->file_buffer = malloc(RWS_IO_BUFFER_SIZE);
   if (w->buffer == NULL || (compress && w->file_buffer == NULL))
     Rf_error("rws: cannot allocate memory");
 
-  w->capacity = RWS_BUFFER_SIZE;
   open_temporary_file(w, strlen(w->path));
 
   /* Without compression the writer does its own buffering: what reaches
@@ -250,18 +256,17 @@ void rws_writer_open_file(rws_writer* w, const char* path, bool compress)
      size that comes without one. An error may then not show until the
      file is closed; see rws_writer_commit_file(). */
   if (compress)
-    setvbuf(w->file, w->file_buffer, _IOFBF, RWS_BUFFER_SIZE);
+    setvbuf(w->file, w->file_buffer, _IOFBF, RWS_IO_BUFFER_SIZE);
   else
     setvbuf(w->file, NULL, _IONBF, 0);
 }
 
 void rws_writer_open_memory(rws_writer* w)
 {
-  w->buffer = malloc(RWS_BUFFER_SIZE);
+  w->capacity = RWS_BLOCK_SIZE;
+  w->buffer = malloc(w->capacity);
   if (w->buffer == NULL)
     Rf_error("rws: cannot allocate memory");
-
-  w->capacity = RWS_BUFFER_SIZE;
 }
 
 /* Make room for 'n' bytes after the 'size' bytes in use. */
@@ -297,6 +302,8 @@ void rws_writer_write(rws_writer* w, const void* data, size_t n)
 
   if (fwrite(data, 1, n, w->file) != n)
     Rf_error("rws: cannot write to '%s': %s", w->temp_path, strerror(errno));
+  /* Keep a lower bound even on hosts where a file can exceed SIZE_MAX. */
+  w->output_size = n > SIZE_MAX - w->output_size ? SIZE_MAX : w->output_size + n;
 }
 
 /*
@@ -343,6 +350,7 @@ void rws_writer_before_callback(rws_writer* w)
     return;
 
   rws_snapshot_payloads(&w->histories.payloads);
+  rws_snapshot_payload(&w->histories.chunk_source);
 
   if (w->n_borrowed == 0)
     return;
@@ -428,6 +436,9 @@ void rws_writer_start_blocks(rws_writer* w)
   w->histories.derive = w->policy.try_derived;
   w->histories.payloads.enabled = w->policy.try_payloads != RWS_SKIP;
   w->histories.payloads.sampled = w->policy.try_payloads == RWS_SAMPLE;
+  w->histories.payloads.budget = w->policy.mode == RWS_COMPACT ? RWS_PAYLOAD_LARGE_BUDGET : RWS_PAYLOAD_BUDGET;
+  if (w->policy.try_vector_chunks)
+    w->histories.vector_chunks = RWS_CHUNKS_WRITE;
 
   if (w->stats != NULL)
     w->stats->values[RWS_STAT_metadata] += w->size;
@@ -497,17 +508,13 @@ void rws_writer_commit_file(rws_writer* w)
 {
   rws_writer_flush(w, 1);
 
-  if (w->versions) {
-    uint32_t version = RWS_FORMAT_VERSION | w->versions;
-    if (fseek(w->file, RWS_MAGIC_SIZE + 1, SEEK_SET) != 0 ||
-        fwrite(&version, 1, sizeof(version), w->file) != sizeof(version))
-      Rf_error("rws: cannot write to '%s': %s", w->temp_path, strerror(errno));
-  }
-
-  /* Mark features only when used, so an older reader stops at the header
-     before restoring any bindings if it cannot read the file. */
-  if (w->flags & (RWS_HEADER_DICTIONARIES | RWS_HEADER_CUSTOM | RWS_HEADER_PAYLOADS | RWS_HEADER_SHADOWED)) {
-    if (fseek(w->file, RWS_HEADER_SIZE - 1, SEEK_SET) != 0 || fputc(w->flags, w->file) == EOF)
+  /* The last flush can select another block method. Rewrite just the
+     fixed header if anything was added since rws_write_header(). */
+  if (w->versions || w->flags) {
+    uint8_t bytes[RWS_HEADER_SIZE];
+    rws_encode_header(bytes, w);
+    if (fseek(w->file, 0, SEEK_SET) != 0 ||
+        fwrite(bytes, 1, sizeof(bytes), w->file) != sizeof(bytes))
       Rf_error("rws: cannot write to '%s': %s", w->temp_path, strerror(errno));
   }
 
@@ -536,11 +543,7 @@ SEXP rws_writer_commit_memory(rws_writer* w)
     size = w->output_size;
   }
 
-  if (w->versions) {
-    uint32_t version = RWS_FORMAT_VERSION | w->versions;
-    memcpy(data + RWS_MAGIC_SIZE + 1, &version, sizeof(version));
-  }
-  data[RWS_HEADER_SIZE - 1] = w->flags;
+  rws_encode_header(data, w);
   check_result_size(w, size);
 
   SEXP bytes = Rf_allocVector(RAWSXP, (R_xlen_t) (size + w->borrowed_size));
@@ -637,7 +640,7 @@ void rws_reader_open_file(rws_reader* r, const char* path)
 
   r->input_size = r->raw_size;
 
-  r->buffer = malloc(RWS_BUFFER_SIZE);
+  r->buffer = malloc(RWS_INPUT_BUFFER_SIZE);
   if (r->buffer == NULL)
     Rf_error("rws: cannot allocate memory");
 
@@ -689,7 +692,7 @@ static void reader_read(rws_reader* r, void* data, size_t n)
 void rws_reader_start_blocks(rws_reader* r)
 {
   /* rws_reader_fill() decodes whole blocks behind what is left of the last one */
-  r->decoded = malloc(RWS_BUFFER_SIZE + RWS_BLOCK_SIZE);
+  r->decoded = malloc(RWS_INPUT_BUFFER_SIZE + RWS_BLOCK_SIZE);
   r->work = malloc(RWS_BLOCK_SIZE + RWS_PACK_SLACK);
   r->codes = malloc(RWS_BLOCK_SIZE);
   r->decoder = rws_zstd_decoder_create();
@@ -710,7 +713,7 @@ void rws_reader_start_blocks(rws_reader* r)
 }
 
 /*
- * Make 'n' bytes of undecoded input, at most RWS_BUFFER_SIZE, available at
+ * Make 'n' bytes of undecoded input, at most RWS_INPUT_BUFFER_SIZE, available at
  * 'raw_cur'. Returns false if the input ends first.
  */
 bool rws_raw_fill(rws_reader* r, size_t n)
@@ -724,7 +727,7 @@ bool rws_raw_fill(rws_reader* r, size_t n)
   memmove(r->buffer, r->raw_cur, available);
   r->raw_cur = r->buffer;
   while (available < n) {
-    size_t count = fread(r->buffer + available, 1, RWS_BUFFER_SIZE - available, r->file);
+    size_t count = fread(r->buffer + available, 1, RWS_INPUT_BUFFER_SIZE - available, r->file);
     if (count == 0)
       break;
 
@@ -814,7 +817,7 @@ void rws_reader_fill(rws_reader* r, size_t n)
   r->end = r->buffer + available;
 
   while (available < n) {
-    size_t count = fread(r->buffer + available, 1, RWS_BUFFER_SIZE - available, r->file);
+    size_t count = fread(r->buffer + available, 1, RWS_INPUT_BUFFER_SIZE - available, r->file);
     if (count == 0)
       rws_corrupt(ferror(r->file) ? "read error" : "unexpected end of input");
 
@@ -845,7 +848,7 @@ void rws_get_bytes(rws_reader* r, void* data, size_t n)
     return;
   }
 
-  if (n >= RWS_BUFFER_SIZE) {
+  if (n >= RWS_INPUT_BUFFER_SIZE) {
     /* a large payload is read straight into its destination */
     reader_read(r, data, n);
     return;
@@ -859,7 +862,7 @@ void rws_get_bytes(rws_reader* r, void* data, size_t n)
 const void* rws_get_span(rws_reader* r, size_t n)
 {
   if (n > (size_t) (r->end - r->cur)) {
-    if (n > RWS_BUFFER_SIZE) {
+    if (n > RWS_INPUT_BUFFER_SIZE) {
       if (n > r->scratch_capacity) {
         uint8_t* scratch = realloc(r->scratch, n);
         if (scratch == NULL)

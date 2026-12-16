@@ -7,7 +7,12 @@
  */
 #define RWS_PREFETCH_AHEAD 8
 
-static bool write_item(rws_writer* w, SEXP x, bool force_shared);
+static bool write_value(rws_writer* w, SEXP x, bool force_shared, uintptr_t name);
+static bool write_item(rws_writer* w, SEXP x, bool force_shared)
+{
+  return write_value(w, x, force_shared, 0);
+}
+
 static bool write_custom(rws_writer* w, SEXP x);
 static void write_code(rws_writer* w, SEXP code);
 
@@ -249,7 +254,7 @@ static bool payload_reference(rws_writer* w, uint8_t kind, const uint8_t* data, 
 
   bool sample = cache->sampled;
   *hash = sample ? payload_sample(data, size) : payload_hash(data, size);
-  for (unsigned i = 0; i < RWS_PAYLOAD_SLOTS; i++) {
+  for (unsigned i = 0; i < cache->count; i++) {
     unsigned slot = (cache->next + RWS_PAYLOAD_SLOTS - 1 - i) % RWS_PAYLOAD_SLOTS;
     const rws_payload* entry = &cache->slots[slot];
     if (entry->size != size || entry->kind != kind || entry->hash != *hash)
@@ -264,6 +269,11 @@ static bool payload_reference(rws_writer* w, uint8_t kind, const uint8_t* data, 
     }
 
     w->flags |= RWS_HEADER_PAYLOADS;
+    if (cache->extended) {
+      w->versions |= RWS_VERSION_PAYLOAD_WINDOW;
+      if (cache->budget == RWS_PAYLOAD_LARGE_BUDGET)
+        w->flags |= RWS_HEADER_LARGE_WINDOW;
+    }
     rws_put_varint(w, UINT64_MAX);
     rws_put_u8(w, (uint8_t) slot);
     rws_writer_progress(w, size);
@@ -286,9 +296,8 @@ static void begin_literal(rws_writer* w, uint8_t kind, size_t rows)
   }
 }
 
-static void finish_literal(rws_writer* w, uint8_t kind, const void* data, size_t size, uint64_t hash)
+static void finish_literal(rws_writer* w)
 {
-  rws_remember_literal(&w->histories, kind, data, size, hash, w->in_data_table);
   memset(&w->prediction, 0, sizeof(w->prediction));
   rws_category(w, RWS_STAT_metadata);
   w->defer_poll = false;
@@ -301,7 +310,15 @@ static void finish_literal(rws_writer* w, uint8_t kind, const void* data, size_t
  * 'elements' is 'x', or the vector inside 'x' if 'x' is a wrapper: asking a
  * wrapper for its data makes it copy the data it shares, as of R 4.6.2.
  */
-static void write_atomic(rws_writer* w, SEXP x, SEXP elements, uint8_t tag, size_t element_size, unsigned width)
+static void write_atomic(
+  rws_writer* w,
+  SEXP x,
+  SEXP elements,
+  uint8_t tag,
+  size_t element_size,
+  unsigned width,
+  uintptr_t name
+)
 {
   rws_put_u8(w, tag);
   if (tag & RWS_FLAG_SHARED)
@@ -319,16 +336,25 @@ static void write_atomic(rws_writer* w, SEXP x, SEXP elements, uint8_t tag, size
         (kind == RWS_REAL || kind == RWS_INT))
       dim = rws_map_attributes(x, find_attribute, R_DimSymbol);
 
-    /* A losing matrix trial may already have measured the full literal
-       with the current predictors. Zero means it skipped that pass. */
-    size_t cost = 0;
-    bool matrix = dim != NULL && rws_write_matrix(w, data, (size_t) n, width, dim, &cost);
-    if (!matrix && (!w->policy.try_masks || !rws_write_masked(w, data, (size_t) n, kind, cost))) {
-      rws_put_varint(w, (uint64_t) n);
-      rws_category(w, width == 1 ? RWS_STAT_raw : RWS_STAT_numeric);
-      rws_put_payload(w, data, size, width, kind);
+    if (dim != NULL || !name || !rws_write_rows(w, name, data, (size_t) n, width)) {
+      /* A losing matrix trial may already have measured the full literal
+         with the current predictors. Zero means it skipped that pass. */
+      size_t cost = 0;
+      bool written = dim != NULL && rws_write_matrix(w, data, (size_t) n, width, dim, &cost);
+      if (!written && size >= RWS_VECTOR_CHUNKS_MIN)
+        written = rws_write_vector_chunks(w, data, (size_t) n, size, kind, width);
+      if (!written && w->policy.try_masks)
+        written = rws_write_masked(w, data, (size_t) n, kind, cost);
+      if (!written) {
+        rws_put_varint(w, (uint64_t) n);
+        rws_category(w, width == 1 ? RWS_STAT_raw : RWS_STAT_numeric);
+        rws_put_payload(w, data, size, width, kind);
+      }
+      rws_remember_literal(&w->histories, kind, data, size, hash, w->in_data_table);
+      if (name && n >= RWS_KEY_MIN_ROWS)
+        w->histories.derived->keys[0].name = name;
     }
-    finish_literal(w, kind, data, size, hash);
+    finish_literal(w);
   }
 
   if (tag & RWS_FLAG_ATTR)
@@ -809,6 +835,32 @@ static void write_character(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
     write_attributes(w, x);
 }
 
+/* A matrix-valued column has its own layout trial and its flattened
+   length can differ from the number of rows in the enclosing frame. */
+bool rws_row_column(SEXP x)
+{
+  return !ALTREP(x) && (TYPEOF(x) == INTSXP || TYPEOF(x) == REALSXP) &&
+         rws_map_attributes(x, find_attribute, R_DimSymbol) == NULL;
+}
+
+/* Leave ALTREP classes and names to their ordinary serialization path. */
+static SEXP frame_names(SEXP x, R_xlen_t n)
+{
+  if (n < 2 || n > 256 || !Rf_isObject(x))
+    return NULL;
+  SEXP classes = rws_map_attributes(x, find_attribute, R_ClassSymbol);
+  if (!classes || TYPEOF(classes) != STRSXP || ALTREP(classes))
+    return NULL;
+  for (R_xlen_t i = 0; i < XLENGTH(classes); i++) {
+    if (strcmp(CHAR(STRING_ELT(classes, i)), "data.frame") == 0) {
+      SEXP names = rws_map_attributes(x, find_attribute, R_NamesSymbol);
+      if (names && TYPEOF(names) == STRSXP && !ALTREP(names) && XLENGTH(names) == n)
+        return names;
+    }
+  }
+  return NULL;
+}
+
 /* 'elements' as for write_atomic() */
 static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
 {
@@ -826,6 +878,16 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
   /* through a pointer, so that looking ahead is not a second call into R
      for each element */
   const SEXP* items = DATAPTR_RO(elements);
+  /* A leading list column can contain another data frame. Give the
+     single map to the enclosing selection until its last column, so a
+     nested plan cannot replace either its pending or emitted index. */
+  bool available = !w->histories.derived || !w->histories.derived->map.rows;
+  SEXP names = w->policy.try_row_maps && available && !w->in_data_table ? frame_names(x, n) : NULL;
+  if (names != NULL) {
+    PROTECT(names);
+    w->histories.row_maps = true;
+    rws_plan_rows(w->histories.derived, names, items, (size_t) n);
+  }
   for (R_xlen_t i = 0; i < n; i++) {
     if (i + RWS_PREFETCH_AHEAD < n) {
       SEXP ahead = items[i + RWS_PREFETCH_AHEAD];
@@ -838,7 +900,13 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
       RWS_PREFETCH_L2(ahead);
     }
 
-    looked_up = write_item(w, items[i], false);
+    uintptr_t name = names && rws_row_column(items[i]) ? (uintptr_t) STRING_ELT(names, i) : 0;
+    looked_up = write_value(w, items[i], false, name);
+  }
+  if (names != NULL) {
+    if (w->histories.derived)
+      w->histories.derived->map.rows = 0;
+    UNPROTECT(1);
   }
 
   if (tag & RWS_FLAG_ATTR)
@@ -2304,7 +2372,7 @@ static RWS_NOINLINE bool write_custom(rws_writer* w, SEXP x)
 }
 
 /* Returns whether 'x' was looked up, by its address or as a string. */
-static bool write_item(rws_writer* w, SEXP x, bool force_shared)
+static bool write_value(rws_writer* w, SEXP x, bool force_shared, uintptr_t name)
 {
   SEXPTYPE type = TYPEOF(x);
   switch (type) {
@@ -2332,7 +2400,7 @@ static bool write_item(rws_writer* w, SEXP x, bool force_shared)
 
   /* Exclude the whole table, including list columns, attributes and
      custom representations. Ordinary object IDs still apply. */
-  if (type == VECSXP && w->histories.payloads.enabled && !w->in_data_table &&
+  if (type == VECSXP && (w->histories.payloads.enabled || w->policy.try_row_maps) && !w->in_data_table &&
       Rf_isObject(x) && is_data_table(w, x)) {
     w->in_data_table = true;
     bool looked_up = write_item(w, x, force_shared);
@@ -2433,17 +2501,17 @@ static bool write_item(rws_writer* w, SEXP x, bool force_shared)
   switch (kind) {
   case RWS_LGL:
   case RWS_INT:
-    write_atomic(w, x, elements, tag, sizeof(int), sizeof(int));
+    write_atomic(w, x, elements, tag, sizeof(int), sizeof(int), kind == RWS_INT ? name : 0);
     break;
   case RWS_REAL:
-    write_atomic(w, x, elements, tag, sizeof(double), sizeof(double));
+    write_atomic(w, x, elements, tag, sizeof(double), sizeof(double), name);
     break;
   case RWS_CPLX:
     /* a complex number is two doubles */
-    write_atomic(w, x, elements, tag, sizeof(Rcomplex), sizeof(double));
+    write_atomic(w, x, elements, tag, sizeof(Rcomplex), sizeof(double), 0);
     break;
   case RWS_RAW:
-    write_atomic(w, x, elements, tag, 1, 1);
+    write_atomic(w, x, elements, tag, 1, 1, 0);
     break;
   case RWS_STR:
     write_character(w, x, elements, tag);
@@ -2521,26 +2589,19 @@ void rws_write_header(rws_writer* w, uint8_t content)
   init_wrappers(w);
   bool compress = w->policy.mode != RWS_NONE;
 
-  uint8_t header[RWS_HEADER_SIZE];
-  memcpy(header, RWS_MAGIC, RWS_MAGIC_SIZE);
-  header[RWS_MAGIC_SIZE] = content;
-
-  uint32_t version = RWS_FORMAT_VERSION;
-  memcpy(header + RWS_MAGIC_SIZE + 1, &version, sizeof(version));
-
   char encoding[RWS_ENCODING_MAX + 1];
   rws_native_encoding(encoding, sizeof(encoding));
   size_t encoding_size = strlen(encoding);
 
-  uint8_t flags = 0;
+  w->content = content;
   if (compress)
-    flags |= RWS_HEADER_BLOCKS;
+    w->initial_flags |= RWS_HEADER_BLOCKS;
   if (encoding_size > 0)
-    flags |= RWS_HEADER_ENCODING;
-  header[RWS_MAGIC_SIZE + 5] = flags;
-  w->flags = flags;
+    w->initial_flags |= RWS_HEADER_ENCODING;
 
-  rws_put_bytes(w, header, sizeof(header));
+  uint8_t bytes[RWS_HEADER_SIZE];
+  rws_encode_header(bytes, w);
+  rws_put_bytes(w, bytes, sizeof(bytes));
   if (encoding_size > 0) {
     rws_put_u8(w, (uint8_t) encoding_size);
     rws_put_bytes(w, encoding, encoding_size);

@@ -8,10 +8,6 @@
  * the dense layout lost. Hits, object and payload references, and special
  * matrix layouts all leave the slots alone.
  */
-#define MASK_SLOTS 8
-#define MASK_MIN_ROWS 4096
-#define MASK_MAX_ROWS 1048576
-
 struct rws_mask {
   size_t rows;
   size_t dense;
@@ -21,16 +17,16 @@ struct rws_mask {
 };
 
 struct rws_masks {
-  rws_mask slots[MASK_SLOTS];
+  rws_mask slots[RWS_MASK_SLOTS];
   unsigned next;
   uint8_t* block;
-  uint8_t scratch[MASK_MAX_ROWS / 8];
+  uint8_t scratch[RWS_MASK_MAX_ROWS / 8];
 };
 
 void rws_free_masks(rws_masks* masks)
 {
   if (masks != NULL) {
-    for (unsigned i = 0; i < MASK_SLOTS; i++)
+    for (unsigned i = 0; i < RWS_MASK_SLOTS; i++)
       free(masks->slots[i].bits);
     free(masks->block);
     free(masks);
@@ -57,7 +53,7 @@ static bool missing(const uint8_t* p, unsigned width)
 
 static int find_mask(rws_masks** cache, const uint8_t* data, size_t n, uint8_t kind)
 {
-  if (!eligible(kind) || n < MASK_MIN_ROWS || n > MASK_MAX_ROWS)
+  if (!eligible(kind) || n < RWS_MASK_MIN_ROWS || n > RWS_MASK_MAX_ROWS)
     return -1;
 
   unsigned width = kind == RWS_REAL ? 8 : 4;
@@ -91,7 +87,7 @@ static int find_mask(rws_masks** cache, const uint8_t* data, size_t n, uint8_t k
   if (count == n)
     return -1;
 
-  for (unsigned j = 0; j < MASK_SLOTS; j++) {
+  for (unsigned j = 0; j < RWS_MASK_SLOTS; j++) {
     const rws_mask* m = &masks->slots[j];
     if (m->rows == n && m->hash == hash && memcmp(m->bits, masks->scratch, bytes) == 0)
       return (int) j;
@@ -107,7 +103,7 @@ static int find_mask(rws_masks** cache, const uint8_t* data, size_t n, uint8_t k
   m->dense = n - count;
   m->runs = runs;
   m->hash = hash;
-  masks->next = (masks->next + 1) % MASK_SLOTS;
+  masks->next = (masks->next + 1) % RWS_MASK_SLOTS;
   return -1;
 }
 
@@ -198,7 +194,7 @@ size_t rws_mask_shape(rws_reader* r, uint8_t kind, const rws_mask** mask)
   if (!(r->block_versions & RWS_VERSION_MISSING_MASKS) || masks == NULL || !eligible(kind))
     rws_corrupt("invalid missingness mask");
   unsigned slot = rws_get_u8(r);
-  if (slot >= MASK_SLOTS || masks->slots[slot].rows == 0)
+  if (slot >= RWS_MASK_SLOTS || masks->slots[slot].rows == 0)
     rws_corrupt("invalid missingness mask slot");
   *mask = &masks->slots[slot];
   return (*mask)->rows;

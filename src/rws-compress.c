@@ -1048,7 +1048,7 @@ static size_t compress_aligned(
 }
 
 typedef enum block_target {
-  MEASURE_MATRIX, /* numeric block, no stream or interrupt effects */
+  MEASURE_PAYLOAD, /* no stream or interrupt effects */
   EMIT_BLOCK,
   EMIT_STABLE     /* the input may be borrowed until commit */
 } block_target;
@@ -1089,7 +1089,7 @@ static size_t process_block(
   block_target target
 ) {
   rws_block_workspace* space = &w->workspace;
-  bool emit = target != MEASURE_MATRIX;
+  bool emit = target != MEASURE_PAYLOAD;
   bool stable = target == EMIT_STABLE;
   rws_diagnostics* stats = emit ? w->stats : NULL;
   if (emit)
@@ -1099,7 +1099,7 @@ static size_t process_block(
   size_t payload_bytes = data == w->buffer ? w->payload_bytes : stable ? n : 0;
   bool eligible = emit && text_block(payload_bytes, n, width);
   bool text_zstd = w->policy.text_zstd && eligible;
-  bool text = w->policy.try_prefix && !stable && eligible;
+  bool text = w->policy.try_prefix && !stable && eligible && n >= RWS_PREFIX_MIN_SIZE;
   if (emit && !text)
     w->prefix.size = 0;
 
@@ -1446,10 +1446,16 @@ void rws_compress_buffer(rws_writer* w, unsigned width)
   }
 }
 
-/* Use the same block trials when measuring a matrix as when writing it.
+/* Use the same block trials when measuring a payload as when writing it.
    A trial can run while the previous metadata block is still buffered. */
-static size_t process_payload(rws_writer* w, const void* data, size_t n, unsigned width, block_target target)
-{
+static size_t process_payload(
+  rws_writer* w,
+  const void* data,
+  size_t n,
+  unsigned width,
+  block_target target,
+  size_t limit
+) {
   size_t total = 0;
   const uint8_t* bytes = data;
   block_trial trial = { 0 };
@@ -1467,29 +1473,31 @@ static size_t process_payload(rws_writer* w, const void* data, size_t n, unsigne
        nothing next to that of the others */
     block_trial* current = size == RWS_BLOCK_SIZE ? &trial : NULL;
     total += process_block(w, bytes + offset, size, width, current, target);
+    if (target == MEASURE_PAYLOAD && total > limit)
+      break;
   }
   return total;
 }
 
 void rws_compress_payload(rws_writer* w, const void* data, size_t n, unsigned width, bool stable)
 {
-  process_payload(w, data, n, width, stable ? EMIT_STABLE : EMIT_BLOCK);
+  process_payload(w, data, n, width, stable ? EMIT_STABLE : EMIT_BLOCK, SIZE_MAX);
 }
 
 /* The data may be a temporary index or column, so never borrow it. */
 void rws_matrix_blocks(rws_writer* w, const uint8_t* data, size_t n, unsigned width)
 {
-  process_payload(w, data, n, width, EMIT_BLOCK);
+  process_payload(w, data, n, width, EMIT_BLOCK, SIZE_MAX);
 }
 
-/* Matrix search runs inside a deferred literal. Predictor selection can
+/* Layout search runs inside a deferred literal. Predictor selection can
    request a poll independently of the byte count. Discard requests made
    by this measurement and keep any already pending on entry. */
-size_t rws_matrix_cost(rws_writer* w, const uint8_t* data, size_t n, unsigned width)
+size_t rws_payload_cost(rws_writer* w, const uint8_t* data, size_t n, unsigned width, size_t limit)
 {
   rws_prediction saved = w->prediction;
   bool pending = w->poll_pending;
-  size_t bytes = process_payload(w, data, n, width, MEASURE_MATRIX);
+  size_t bytes = process_payload(w, data, n, width, MEASURE_PAYLOAD, limit);
   w->poll_pending = pending;
   w->prediction = saved;
   return bytes;
