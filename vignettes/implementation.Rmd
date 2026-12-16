@@ -457,7 +457,7 @@ longer for matches usually saves little.
 
 ### Deciding how much to try
 
-The writer in `src/rws-io.c` starts with the cost of storing
+The block encoder in `src/rws-compress.c` starts with the cost of storing
 the original bytes. It compares candidate sizes **including the
 block header**. Candidates for a numeric block include shuffled
 bytes compressed with Zstandard, packed bits, and packed bits

@@ -166,3 +166,26 @@ test_that("record streams must describe exactly one block", {
   expect_error(rws_unserialize(record(extra = raw(1L))), "invalid record streams")
   expect_error(rws_unserialize(record(method = 6L)), "invalid record block")
 })
+
+test_that("record blocks frame a direct payload with a partial final block", {
+  compression_test({
+    Sys.setenv(RWS_RECORDS = 1)
+    set.seed(261)
+    records <- function() lapply(1:2000, function(i) sample.int(100L, 6L, TRUE))
+    bytes <- as.raw(sample.int(256L, 2L * 262144L + 73L, TRUE) - 1L)
+    x <- list(records(), bytes, records(), bytes)
+
+    file <- tempfile()
+    on.exit(unlink(file), add = TRUE)
+    encoded <- rws_serialize(x, "balanced")
+    blocks <- written_blocks(encoded)
+    expect_identical(blocks$method[c(1L, nrow(blocks))], c(6L, 6L))
+    expect_identical(blocks$size[2:4], c(262144, 262144, 73))
+    rws_write(x, file, "balanced")
+    expect_identical(readBin(file, "raw", file.size(file)), encoded)
+    for (out in list(rws_unserialize(encoded), rws_read(file))) {
+      expect_identical(out, x)
+      expect_true(same_object(out[[2]], out[[4]]))
+    }
+  })
+})

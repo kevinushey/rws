@@ -190,6 +190,28 @@
 #define RWS_VERSION_PREFIX (1u << 17)
 #define RWS_CODEC_MASK 0x0f
 
+/*
+ * Gather short numeric payloads within a block. The decoder restores the
+ * original byte order before reading any items, so objects, attributes and
+ * references keep their positions. Scalar integer ids often have a very
+ * different range from the other integers in the same record.
+ *
+ * A presence byte selects the parts below, each an independent block with
+ * no column history. A map entry holds the gap after the preceding payload
+ * in its high 20 bits, the byte length (a multiple of four below 4096)
+ * and the numeric stream relative to RWS_RECORD_LOGICAL in its low two bits.
+ */
+#define RWS_RECORD_LENGTH_MASK 0xffcu
+enum {
+  RWS_RECORD_MAP,
+  RWS_RECORD_BYTES,
+  RWS_RECORD_LOGICAL,
+  RWS_RECORD_INTEGER,
+  RWS_RECORD_DOUBLE,
+  RWS_RECORD_ID,
+  RWS_RECORD_PARTS
+};
+
 #define RWS_FILTER_NONE 0
 #define RWS_FILTER_SHUFFLE4 1 /* bytes of 4-byte elements, shuffled */
 #define RWS_FILTER_SHUFFLE8 2

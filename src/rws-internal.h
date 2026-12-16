@@ -422,6 +422,9 @@ typedef struct rws_prefix {
   size_t next;
 } rws_prefix;
 
+const uint8_t* rws_prefix_suffix(rws_prefix* prefix, size_t n, uint8_t* scratch);
+void rws_keep_prefix(rws_prefix* prefix, const uint8_t* data, size_t n);
+
 /* Resolved once, before the first block. Restrictions on a particular
    candidate belong to its trial and leave this policy unchanged. */
 typedef struct rws_compression_policy {
@@ -567,6 +570,26 @@ static inline void rws_category(rws_writer* w, unsigned category)
 
 void rws_writer_open_file(rws_writer* w, const char* path, bool compress);
 void rws_writer_open_memory(rws_writer* w);
+
+/* The filters that apply to the elements of a vector, rather than to bytes. */
+static inline bool rws_is_element_width(unsigned width)
+{
+  return width == 4 || width == 8;
+}
+
+/* Whether 'n' bytes that stay where they are until the writer commits are
+   borrowed rather than copied; see rws_put_payload(). */
+static inline bool rws_writer_borrows(const rws_writer* w, size_t n)
+{
+  return w->file == NULL && n >= RWS_BORROW_MIN_SIZE;
+}
+
+/* Block encoders hand bytes and stable spans back to the transport. */
+void rws_writer_write(rws_writer* w, const void* data, size_t n);
+void rws_writer_borrow(rws_writer* w, const void* data, size_t n);
+void rws_note_record(rws_writer* w, size_t n, unsigned kind);
+void rws_compress_buffer(rws_writer* w, unsigned width);
+void rws_compress_payload(rws_writer* w, const void* data, size_t n, unsigned width, bool stable);
 
 /* Write what follows as blocks. What has been written so far, the header, is not part of one. */
 void rws_writer_start_blocks(rws_writer* w);
@@ -738,11 +761,13 @@ typedef struct rws_reader {
 /* ---- block format ---- */
 
 bool rws_raw_fill(rws_reader* r, size_t n);
+void rws_raw_read(rws_reader* r, uint8_t* data, size_t n);
 uint8_t rws_raw_u8(rws_reader* r);
 unsigned rws_filter_width(unsigned filter);
 uint32_t rws_block_version(const rws_encoding* chosen, const rws_packing* plan);
 size_t rws_encode_block_header(uint8_t* header, size_t n, const rws_encoding* chosen, const rws_packing* packing);
 void rws_read_block_header(rws_reader* r, rws_block* b);
+void rws_read_block_data(rws_reader* r, const rws_block* b, uint8_t* dest);
 void rws_account_method(rws_diagnostics* stats, const rws_encoding* chosen, size_t size);
 unsigned rws_prediction_stat(unsigned method);
 
