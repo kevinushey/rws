@@ -27,7 +27,7 @@ test_that("a shared selection restores independent columns, their aliases and at
       expect_true(same_object(restored[[1]]$x, restored[[4]]))
       expect_false(same_object(restored[[2]]$x, restored[[4]]))
       after[13L] <- as.raw(bitwAnd(as.integer(after[13L]), 191L))
-      expect_error(rws_unserialize(after), "invalid row map")
+      expect_error(rws_unserialize(after), "invalid row map[)]")
     }
   })
 })
@@ -153,7 +153,10 @@ test_that("row maps check the key, prior map, counts and selected positions", {
   expect_identical(rws_unserialize(stream()), list(1:1025, 1:1024))
   expect_error(rws_unserialize(stream(slot = 1)), "invalid row map source")
   expect_error(rws_unserialize(stream(tag = 13)), "invalid row map source")
-  expect_error(rws_unserialize(stream(tag = 15)), "invalid row map")
+  # Logical vectors have the same width as the integer source, so this
+  # must reject their type before checking the key.
+  for (tag in c(11, 14, 15))
+    expect_error(rws_unserialize(stream(tag = tag)), "invalid row map[)]")
   expect_error(rws_unserialize(stream(mode = 0)), "invalid row map reuse")
   expect_error(rws_unserialize(stream(mode = 3)), "invalid row map dimensions")
   expect_error(rws_unserialize(stream(n = 1023)), "invalid row map dimensions")
