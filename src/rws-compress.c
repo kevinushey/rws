@@ -574,9 +574,9 @@ static bool plain_like_trial(rws_writer* w, block_trial* trial, const uint8_t* d
 /* Both level 6 trials allow small vectors to share a text block.
    Count only text and metadata towards the minimum. Blocks dominated
    by numeric payloads may already have a record layout to compare. */
-static bool text_block(const rws_writer* w, size_t n, unsigned width)
+static bool text_block(size_t payload_bytes, size_t n, unsigned width)
 {
-  return width == 1 && w->payload_bytes <= n / 4 && n - w->payload_bytes >= RWS_FILTER_MIN_SIZE;
+  return width == 1 && payload_bytes <= n / 4 && n - payload_bytes >= RWS_FILTER_MIN_SIZE;
 }
 
 /*
@@ -903,6 +903,8 @@ static void account_block(
   rws_account_method(stats, best, size);
 }
 
+#define MIN_SPLIT_STEP 8192
+
 /* A failed plan can hide packable stretches. A wide one can cover
    several different narrow ranges. Try a single subdivision only when
    a local sample suggests one of those cases. */
@@ -917,7 +919,7 @@ static size_t subdivision(rws_writer* w, const uint8_t* data, size_t n, unsigned
     rws_packing local;
     if (rws_pack_plan(data + offset, 2048, width, &local, w->workspace.wholes) &&
         (plan == NULL || local.bits + 4 < plan->bits))
-      return plan == NULL ? 8192 : 32768;
+      return plan == NULL ? MIN_SPLIT_STEP : 32768;
   }
   return 0;
 }
@@ -926,7 +928,7 @@ static size_t subdivision(rws_writer* w, const uint8_t* data, size_t n, unsigned
 typedef struct split_blocks {
   uint8_t* children;
   size_t count;
-  rws_borrowed spans[RWS_BLOCK_SIZE / 8192];
+  rws_borrowed spans[RWS_BLOCK_SIZE / MIN_SPLIT_STEP];
 } split_blocks;
 
 /* Preserve the whole block before reusing its buffers. Return the size
@@ -1094,7 +1096,8 @@ static size_t process_block(
     rws_writer_progress(w, n);
 
   /* A skipped block ends the prefix run only if it is emitted. */
-  bool eligible = emit && text_block(w, n, width);
+  size_t payload_bytes = data == w->buffer ? w->payload_bytes : stable ? n : 0;
+  bool eligible = emit && text_block(payload_bytes, n, width);
   bool text_zstd = w->policy.text_zstd && eligible;
   bool text = w->policy.try_prefix && !stable && eligible;
   if (emit && !text)
@@ -1448,7 +1451,6 @@ void rws_compress_buffer(rws_writer* w, unsigned width)
 static size_t process_payload(rws_writer* w, const void* data, size_t n, unsigned width, block_target target)
 {
   size_t total = 0;
-  size_t buffered = w->payload_bytes;
   const uint8_t* bytes = data;
   block_trial trial = { 0 };
   for (size_t offset = 0; offset < n; offset += RWS_BLOCK_SIZE) {
@@ -1461,15 +1463,11 @@ static size_t process_payload(rws_writer* w, const void* data, size_t n, unsigne
     if (w->prediction.key_rows || w->prediction.column_rows || w->prediction.derived_rows)
       w->prediction.start = offset / width;
 
-    if (width == 1)
-      w->payload_bytes = target == EMIT_STABLE ? size : 0;
-
     /* a last block that is shorter is tried every way: its size says
        nothing next to that of the others */
     block_trial* current = size == RWS_BLOCK_SIZE ? &trial : NULL;
     total += process_block(w, bytes + offset, size, width, current, target);
   }
-  w->payload_bytes = buffered;
   return total;
 }
 
