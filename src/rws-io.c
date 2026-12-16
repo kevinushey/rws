@@ -63,96 +63,10 @@ static bool file_size(FILE* file, uint64_t* size)
 
 /* ---- blocks ---- */
 
-/* Room for everything a block has ahead of its data. */
-#define BLOCK_HEADER_MAX 64
-
-static size_t encode_varint(uint8_t* p, uint64_t value)
-{
-  size_t n = 0;
-  while (value >= 0x80) {
-    p[n++] = (uint8_t) (value | 0x80);
-    value >>= 7;
-  }
-  p[n++] = (uint8_t) value;
-
-  return n;
-}
-
 /* The filters that apply to the elements of a vector, rather than to bytes. */
 static bool is_element_width(unsigned width)
 {
   return width == 4 || width == 8;
-}
-
-static unsigned filter_width(unsigned filter)
-{
-  switch (filter) {
-  case RWS_FILTER_SHUFFLE4:
-  case RWS_FILTER_COLUMNS4:
-  case RWS_FILTER_PREDICT4:
-  case RWS_FILTER_PALETTE4:
-  case RWS_FILTER_DELTA4:
-  case RWS_FILTER_PATCHES4:
-  case RWS_FILTER_PACK4:
-    return 4;
-  case RWS_FILTER_SHUFFLE8:
-  case RWS_FILTER_COLUMNS8:
-  case RWS_FILTER_PREDICT8:
-  case RWS_FILTER_PALETTE8:
-  case RWS_FILTER_XOR64:
-  case RWS_FILTER_DELTA8:
-  case RWS_FILTER_PATCHES8:
-  case RWS_FILTER_PACK8:
-  case RWS_FILTER_SCALES8:
-  case RWS_FILTER_DOUBLE_DICTIONARY:
-    return 8;
-  default:
-    return 1;
-  }
-}
-
-static bool is_pack_filter(unsigned filter)
-{
-  return filter == RWS_FILTER_PACK4 || filter == RWS_FILTER_PACK8;
-}
-
-static uint32_t block_version(unsigned filter)
-{
-  switch (filter) {
-  case RWS_FILTER_PALETTE4:
-  case RWS_FILTER_PALETTE8:
-    return RWS_VERSION_PALETTE;
-  case RWS_FILTER_SCALES8:
-    return RWS_VERSION_SCALES;
-  case RWS_FILTER_DOUBLE_DICTIONARY:
-    return RWS_VERSION_DOUBLE_DICTIONARY;
-  case RWS_FILTER_XOR64:
-    return RWS_VERSION_XOR64;
-  case RWS_FILTER_DELTA4:
-  case RWS_FILTER_DELTA8:
-    return RWS_VERSION_DELTA;
-  case RWS_FILTER_PATCHES4:
-  case RWS_FILTER_PATCHES8:
-    return RWS_VERSION_PATCHES;
-  case RWS_FILTER_PREDICT4:
-  case RWS_FILTER_PREDICT8:
-    return RWS_VERSION_PREDICT;
-  case RWS_FILTER_COLUMNS4:
-  case RWS_FILTER_COLUMNS8:
-    return RWS_VERSION_COLUMNS;
-  default:
-    return 0;
-  }
-}
-
-static bool stored_length(unsigned filter)
-{
-  return filter == RWS_FILTER_PALETTE4 || filter == RWS_FILTER_PALETTE8 ||
-         filter == RWS_FILTER_DELTA4 || filter == RWS_FILTER_DELTA8 ||
-         filter == RWS_FILTER_PATCHES4 || filter == RWS_FILTER_PATCHES8 ||
-         filter == RWS_FILTER_PREDICT4 || filter == RWS_FILTER_PREDICT8 ||
-         filter == RWS_FILTER_COLUMNS4 || filter == RWS_FILTER_COLUMNS8 ||
-         filter == RWS_FILTER_SCALES8 || filter == RWS_FILTER_DOUBLE_DICTIONARY;
 }
 
 /* Copy a candidate at most once, even across several callbacks. An
@@ -520,57 +434,19 @@ void rws_writer_poll(rws_writer* w)
   R_CheckUserInterrupt();
 }
 
-/* One way of writing a block, and the size it comes to. */
-typedef struct encoding {
-  const uint8_t* data;
-  size_t size;
-  unsigned codec;
-  unsigned filter;
-} encoding;
-
-static size_t encode_block_header(uint8_t* header, size_t n, const encoding* chosen, const rws_packing* packing)
-{
-  size_t length = encode_varint(header, n);
-  if (chosen->filter == RWS_FILTER_SCALES8)
-    header[length++] = RWS_METHOD_SCALES8;
-  else if (chosen->filter == RWS_FILTER_DOUBLE_DICTIONARY)
-    header[length++] = RWS_METHOD_DOUBLE_DICTIONARY;
-  else
-    header[length++] = (uint8_t) (chosen->codec | chosen->filter << 4);
-
-  if (is_pack_filter(chosen->filter)) {
-    header[length++] = (uint8_t) (packing->bits | packing->n_special << RWS_PACK_SPECIAL_SHIFT);
-    if (chosen->filter == RWS_FILTER_PACK8)
-      header[length++] = packing->exponent;
-
-    uint64_t base = (uint64_t) packing->base;
-    length += encode_varint(header + length, (base << 1) ^ (packing->base < 0 ? UINT64_MAX : 0));
-
-    if (chosen->filter == RWS_FILTER_PACK8) {
-      memcpy(header + length, packing->special, packing->n_special * sizeof(uint64_t));
-      length += packing->n_special * sizeof(uint64_t);
-    }
-  }
-
-  if (chosen->codec != RWS_CODEC_STORED || stored_length(chosen->filter))
-    length += encode_varint(header + length, chosen->size);
-
-  return length;
-}
-
 /*
  * The size of a whole block of 'n' bytes written this way. The headers
  * differ by up to some tens of bytes, which is what decides it for a block
  * of a few elements.
  */
-static size_t block_size(size_t n, const encoding* chosen, const rws_packing* packing)
+static size_t block_size(size_t n, const rws_encoding* chosen, const rws_packing* packing)
 {
-  uint8_t header[BLOCK_HEADER_MAX];
-  return encode_block_header(header, n, chosen, packing) + chosen->size;
+  uint8_t header[RWS_BLOCK_HEADER_MAX];
+  return rws_encode_block_header(header, n, chosen, packing) + chosen->size;
 }
 
 /* Make 'candidate' the way to write a block of 'n' bytes if it is the smaller. */
-static void consider(encoding* best, const encoding* candidate, size_t n, const rws_packing* packing)
+static void consider(rws_encoding* best, const rws_encoding* candidate, size_t n, const rws_packing* packing)
 {
   if (block_size(n, candidate, packing) < block_size(n, best, packing))
     *best = *candidate;
@@ -580,7 +456,7 @@ static void consider(encoding* best, const encoding* candidate, size_t n, const 
    its header with the winner, since the original packing plan may have
    been superseded. Both larger work buffers can hold a Zstandard frame. */
 typedef struct block_search {
-  encoding best;
+  rws_encoding best;
   uint8_t* header;
   size_t length;
   size_t n;
@@ -846,9 +722,9 @@ static void consider_filter(
   if (size == 0)
     return;
 
-  encoding candidate = { data, size, codec, filter };
-  uint8_t header[BLOCK_HEADER_MAX];
-  size_t length = encode_block_header(header, search->n, &candidate, NULL);
+  rws_encoding candidate = { data, size, codec, filter };
+  uint8_t header[RWS_BLOCK_HEADER_MAX];
+  size_t length = rws_encode_block_header(header, search->n, &candidate, NULL);
   if (length + size >= search->length + search->best.size)
     return;
 
@@ -926,9 +802,9 @@ static bool packs_like_trial(
  * they were then, and not much larger. A block that did not is no longer
  * like that one, and there is no telling which way is smallest for it.
  */
-static bool packed_like_trial(const block_trial* trial, const encoding* found, size_t size)
+static bool packed_like_trial(const block_trial* trial, const rws_encoding* found, size_t size)
 {
-  return is_pack_filter(found->filter) && found->codec == trial->codec && size <= trial_limit(trial->size);
+  return rws_is_pack_filter(found->filter) && found->codec == trial->codec && size <= trial_limit(trial->size);
 }
 
 /* a sample is of a full block, which a trial is for; see probe_packed() */
@@ -1113,7 +989,7 @@ static size_t probe_doubles(rws_writer* w, const uint8_t* data, unsigned age)
 /* Require similar shuffled sizes in both directions. A lower one can
    mean the values now share many bytes and a higher one that they no
    longer repeat as often. */
-static bool plain_like_trial(rws_writer* w, block_trial* trial, const uint8_t* data, const encoding* plain)
+static bool plain_like_trial(rws_writer* w, block_trial* trial, const uint8_t* data, const rws_encoding* plain)
 {
   size_t size = block_size(RWS_BLOCK_SIZE, plain, NULL);
   if (size >= RWS_BLOCK_SIZE || size > trial_limit(trial->size))
@@ -1164,7 +1040,7 @@ static bool text_block(const rws_writer* w, size_t n, unsigned width)
  * What is found is the block itself or in the writer's work area,
  * where it stays until the next block is looked at.
  */
-static encoding encode_block(
+static rws_encoding encode_block(
   rws_writer* w,
   const uint8_t* data,
   size_t n,
@@ -1172,7 +1048,7 @@ static encoding encode_block(
   block_trial* trial,
   bool follow,
   const rws_packing* packing,
-  const encoding* plain
+  const rws_encoding* plain
 ) {
   pack_loss* lost = trial != NULL ? &trial->lost : NULL;
   plane_trial* planes = trial != NULL ? &trial->planes : NULL;
@@ -1180,12 +1056,12 @@ static encoding encode_block(
   /* Each candidate has room for the header in front of it, so that the
      two leave in one write. */
   size_t bound = rws_zstd_bound(RWS_BLOCK_SIZE);
-  uint8_t* filtered = w->work + BLOCK_HEADER_MAX;
-  uint8_t* compressed = filtered + RWS_BLOCK_SIZE + BLOCK_HEADER_MAX;
-  uint8_t* recompressed = compressed + bound + BLOCK_HEADER_MAX;
+  uint8_t* filtered = w->work + RWS_BLOCK_HEADER_MAX;
+  uint8_t* compressed = filtered + RWS_BLOCK_SIZE + RWS_BLOCK_HEADER_MAX;
+  uint8_t* recompressed = compressed + bound + RWS_BLOCK_HEADER_MAX;
 
-  encoding best = { data, n, RWS_CODEC_STORED, RWS_FILTER_NONE };
-  encoding shuffled = { compressed, 0, RWS_CODEC_ZSTD, RWS_FILTER_NONE };
+  rws_encoding best = { data, n, RWS_CODEC_STORED, RWS_FILTER_NONE };
+  rws_encoding shuffled = { compressed, 0, RWS_CODEC_ZSTD, RWS_FILTER_NONE };
 
   if (!follow) {
     const uint8_t* source = data;
@@ -1203,7 +1079,7 @@ static encoding encode_block(
       w,
       source,
       n,
-      filter_width(shuffled.filter),
+      rws_filter_width(shuffled.filter),
       compressed,
       recompressed,
       bound,
@@ -1214,7 +1090,7 @@ static encoding encode_block(
       consider(&best, &shuffled, n, NULL);
 
     if (w->text_zstd && text_block(w, n, width)) {
-      encoding text = { recompressed, 0, RWS_CODEC_ZSTD, RWS_FILTER_NONE };
+      rws_encoding text = { recompressed, 0, RWS_CODEC_ZSTD, RWS_FILTER_NONE };
       text.size = rws_zstd_text(w->encoder, source, n, recompressed, bound);
       if (text.size != 0)
         consider(&best, &text, n, NULL);
@@ -1225,7 +1101,7 @@ static encoding encode_block(
   }
 
   if (packing != NULL) {
-    encoding packed = { filtered, 0, RWS_CODEC_STORED, width == 4 ? RWS_FILTER_PACK4 : RWS_FILTER_PACK8 };
+    rws_encoding packed = { filtered, 0, RWS_CODEC_STORED, width == 4 ? RWS_FILTER_PACK4 : RWS_FILTER_PACK8 };
     packed.size = rws_packed_size(n / width, packing->bits);
 
     /* Where plain compression has already done twice as well as packing
@@ -1256,7 +1132,7 @@ static encoding encode_block(
       rws_pack(data, n, width, packing, w->wholes, w->codes, filtered);
       consider(&best, &packed, n, packing);
 
-      encoding repacked = { recompressed, 0, RWS_CODEC_ZSTD, packed.filter };
+      rws_encoding repacked = { recompressed, 0, RWS_CODEC_ZSTD, packed.filter };
       repacked.size = rws_zstd_compress(w->encoder, filtered, packed.size, recompressed, bound);
       if (repacked.size != 0)
         consider(&best, &repacked, n, packing);
@@ -1421,20 +1297,20 @@ static size_t encode_records(rws_writer* w, size_t n)
     rws_packing packing;
     bool packed = width != 1 && rws_pack_plan(stream[i], size[i], width, &packing, w->wholes);
     const rws_packing* plan = packed ? &packing : NULL;
-    encoding plain = { 0 };
-    encoding child = encode_block(w, stream[i], size[i], width, NULL, false, plan, &plain);
+    rws_encoding plain = { 0 };
+    rws_encoding child = encode_block(w, stream[i], size[i], width, NULL, false, plan, &plain);
     if (w->stats != NULL && width != 1) {
       if (!packed)
         w->stats->values[packing.failure]++;
       else {
         if (packing.exponent != 0)
           w->stats->values[RWS_STAT_decimal_plans]++;
-        if (!is_pack_filter(child.filter))
+        if (!rws_is_pack_filter(child.filter))
           w->stats->values[RWS_STAT_pack_lost]++;
       }
     }
-    uint8_t header[BLOCK_HEADER_MAX];
-    size_t prefix = encode_block_header(header, size[i], &child, plan);
+    uint8_t header[RWS_BLOCK_HEADER_MAX];
+    size_t prefix = rws_encode_block_header(header, size[i], &child, plan);
     if (used + prefix + child.size >= n)
       return 0;
     memcpy(out + used, header, prefix);
@@ -1445,7 +1321,7 @@ static size_t encode_records(rws_writer* w, size_t n)
   return used;
 }
 
-static void account_block(rws_writer* w, const uint8_t* data, const encoding* best, size_t size)
+static void account_block(rws_writer* w, const uint8_t* data, const rws_encoding* best, size_t size)
 {
   rws_diagnostics* stats = w->stats;
   unsigned category = stats->category;
@@ -1460,36 +1336,7 @@ static void account_block(rws_writer* w, const uint8_t* data, const encoding* be
     stats->mask = 0;
   }
   stats->values[category] += size;
-
-  /* Same ordering for bytes and counts. */
-  unsigned method;
-  if (best->codec == RWS_CODEC_RECORDS)
-    method = 11;
-  else if (best->filter == RWS_FILTER_COLUMNS4 || best->filter == RWS_FILTER_COLUMNS8) {
-    method = 10;
-    stats->values[rws_column_stat(best->data[0])]++;
-  } else if (best->filter == RWS_FILTER_PREDICT4 || best->filter == RWS_FILTER_PREDICT8) {
-    method = 9;
-    stats->values[RWS_STAT_adjacent + best->data[0]]++;
-  } else if (best->filter == RWS_FILTER_PALETTE4 || best->filter == RWS_FILTER_PALETTE8 ||
-             best->filter == RWS_FILTER_DOUBLE_DICTIONARY)
-    method = 5;
-  else if (best->filter == RWS_FILTER_XOR64)
-    method = 6;
-  else if (best->filter == RWS_FILTER_DELTA4 || best->filter == RWS_FILTER_DELTA8)
-    method = 7;
-  else if (best->filter == RWS_FILTER_PATCHES4 || best->filter == RWS_FILTER_PATCHES8)
-    method = 8;
-  else if (best->filter == RWS_FILTER_SCALES8)
-    method = 4;
-  else if (is_pack_filter(best->filter))
-    method = best->codec == RWS_CODEC_STORED ? 3 : 4;
-  else if (best->filter != RWS_FILTER_NONE || best->codec == RWS_CODEC_STRING_PLANES)
-    method = 2;
-  else
-    method = best->codec == RWS_CODEC_STORED ? 0 : 1;
-  stats->values[RWS_STAT_stored_bytes + method] += size;
-  stats->values[RWS_STAT_stored_blocks + method]++;
+  rws_account_method(stats, best, size);
 }
 
 /* A failed plan can hide packable stretches. A wide one can cover
@@ -1515,11 +1362,11 @@ static size_t subdivision(rws_writer* w, const uint8_t* data, size_t n, unsigned
    reusing them, then stage at most that many bytes of child blocks. No
    child inherits a trial from a different part of the vector. */
 static bool write_smaller_blocks(rws_writer* w, const uint8_t* data, size_t n,
-                                 unsigned width, size_t step, encoding* best,
+                                 unsigned width, size_t step, rws_encoding* best,
                                  const uint8_t* header, size_t length, bool stable)
 {
   if (w->split == NULL) {
-    w->split = malloc(2 * (RWS_BLOCK_SIZE + BLOCK_HEADER_MAX));
+    w->split = malloc(2 * (RWS_BLOCK_SIZE + RWS_BLOCK_HEADER_MAX));
     if (w->split == NULL)
       Rf_error("rws: cannot allocate memory");
   }
@@ -1544,21 +1391,21 @@ static bool write_smaller_blocks(rws_writer* w, const uint8_t* data, size_t n,
     size_t size = n - offset < step ? n - offset : step;
     rws_packing packing;
     bool packed = rws_pack_plan(from, size, width, &packing, w->wholes);
-    encoding plain = { w->work + BLOCK_HEADER_MAX, 0, RWS_CODEC_ZSTD, RWS_FILTER_NONE };
+    rws_encoding plain = { w->work + RWS_BLOCK_HEADER_MAX, 0, RWS_CODEC_ZSTD, RWS_FILTER_NONE };
     if (w->compression != RWS_COMPACT && !packed && width == 8 && repeated_doubles(from, size))
-      plain.size = rws_zstd_compress(w->encoder, from, size, w->work + BLOCK_HEADER_MAX, size);
+      plain.size = rws_zstd_compress(w->encoder, from, size, w->work + RWS_BLOCK_HEADER_MAX, size);
 
     const rws_packing* plan = packed ? &packing : NULL;
-    encoding child = encode_block(w, from, size, width, NULL, false, plan, &plain);
+    rws_encoding child = encode_block(w, from, size, width, NULL, false, plan, &plain);
     if (w->compression == RWS_COMPACT) {
-      uint8_t* buffer = w->work + BLOCK_HEADER_MAX;
-      uint8_t* dest = child.data == buffer ? buffer + RWS_BLOCK_SIZE + BLOCK_HEADER_MAX : buffer;
-      encoding frame = { dest, rws_zstd_compress(w->encoder, from, size, dest, size), RWS_CODEC_ZSTD, RWS_FILTER_NONE };
+      uint8_t* buffer = w->work + RWS_BLOCK_HEADER_MAX;
+      uint8_t* dest = child.data == buffer ? buffer + RWS_BLOCK_SIZE + RWS_BLOCK_HEADER_MAX : buffer;
+      rws_encoding frame = { dest, rws_zstd_compress(w->encoder, from, size, dest, size), RWS_CODEC_ZSTD, RWS_FILTER_NONE };
       if (frame.size != 0)
         consider(&child, &frame, size, plan);
     }
-    uint8_t prefix[BLOCK_HEADER_MAX];
-    size_t bytes = encode_block_header(prefix, size, &child, plan);
+    uint8_t prefix[RWS_BLOCK_HEADER_MAX];
+    size_t bytes = rws_encode_block_header(prefix, size, &child, plan);
     if (used + bytes + child.size >= limit) {
       if (w->stats != NULL)
         *w->stats = original_stats;
@@ -1574,7 +1421,7 @@ static bool write_smaller_blocks(rws_writer* w, const uint8_t* data, size_t n,
       else {
         if (packing.exponent != 0)
           w->stats->values[RWS_STAT_decimal_plans]++;
-        if (!is_pack_filter(child.filter))
+        if (!rws_is_pack_filter(child.filter))
           w->stats->values[RWS_STAT_pack_lost]++;
       }
     }
@@ -1679,11 +1526,11 @@ static void write_block(
     w->prefix.size = 0;
 
   rws_packing packing;
-  uint8_t header[BLOCK_HEADER_MAX];
+  uint8_t header[RWS_BLOCK_HEADER_MAX];
   if (is_constant(data, n, width) && rws_pack_plan(data, width, width, &packing, w->wholes) && packing.bits == 0) {
     /* the header says what the element is, and nothing follows it */
-    encoding constant = { data, 0, RWS_CODEC_STORED, width == 4 ? RWS_FILTER_PACK4 : RWS_FILTER_PACK8 };
-    size_t bytes = encode_block_header(header, n, &constant, &packing);
+    rws_encoding constant = { data, 0, RWS_CODEC_STORED, width == 4 ? RWS_FILTER_PACK4 : RWS_FILTER_PACK8 };
+    size_t bytes = rws_encode_block_header(header, n, &constant, &packing);
     if (w->stats != NULL) {
       account_block(w, data, &constant, bytes);
       if (packing.exponent != 0)
@@ -1734,13 +1581,13 @@ static void write_block(
 
   /* Keep this candidate for the full comparison if the trial fails.
      Only a frame smaller than the input can win. */
-  uint8_t* buffer = w->work + BLOCK_HEADER_MAX;
-  encoding plain = { buffer, 0, RWS_CODEC_ZSTD, RWS_FILTER_NONE };
+  uint8_t* buffer = w->work + RWS_BLOCK_HEADER_MAX;
+  rws_encoding plain = { buffer, 0, RWS_CODEC_ZSTD, RWS_FILTER_NONE };
   if (w->compression != RWS_COMPACT && width == 8 && plan == NULL && repeated_doubles(data, n))
     plain.size = rws_zstd_compress(w->encoder, data, n, buffer, n);
 
   bool use_plain = plain.size != 0 && recent && trial->plain && plain_like_trial(w, trial, data, &plain);
-  encoding best = use_plain ? plain : encode_block(w, data, n, width, trial, follow, plan, &plain);
+  rws_encoding best = use_plain ? plain : encode_block(w, data, n, width, trial, follow, plan, &plain);
 
   if (text) {
     if (w->prefix.size) {
@@ -1759,7 +1606,7 @@ static void write_block(
         /* A reader can have extra bytes from a direct raw block, which
            looks the same as text on disk. Name the exact suffix used. */
         memcpy(buffer, &length, sizeof(length));
-        encoding candidate = { buffer, sizeof(length) + size, RWS_CODEC_PREFIX, RWS_FILTER_NONE };
+        rws_encoding candidate = { buffer, sizeof(length) + size, RWS_CODEC_PREFIX, RWS_FILTER_NONE };
         consider(&best, &candidate, n, NULL);
       }
     }
@@ -1779,11 +1626,11 @@ static void write_block(
         planes[at++] = data[i];
 
     /* The prefix frame, if it won, occupies the first buffer. */
-    uint8_t* dest = best.data == buffer ? buffer + RWS_BLOCK_SIZE + BLOCK_HEADER_MAX : buffer;
+    uint8_t* dest = best.data == buffer ? buffer + RWS_BLOCK_SIZE + RWS_BLOCK_HEADER_MAX : buffer;
     dest[0] = (uint8_t) stride;
     size_t size = rws_zstd_compress(w->encoder, planes, n, dest + 1, n - 1);
     if (size != 0) {
-      encoding candidate = { dest, size + 1, RWS_CODEC_STRING_PLANES, RWS_FILTER_NONE };
+      rws_encoding candidate = { dest, size + 1, RWS_CODEC_STRING_PLANES, RWS_FILTER_NONE };
       consider(&best, &candidate, n, NULL);
     }
   }
@@ -1793,24 +1640,24 @@ static void write_block(
   if (w->compression == RWS_COMPACT && is_element_width(width) && try_plain_frame(data, n, width, best.size)) {
     if (w->stats != NULL && width == 8)
       w->stats->plain_trials++;
-    uint8_t* dest = best.data == buffer ? buffer + RWS_BLOCK_SIZE + BLOCK_HEADER_MAX : buffer;
-    encoding frame = { dest, rws_zstd_compress(w->encoder, data, n, dest, n), RWS_CODEC_ZSTD, RWS_FILTER_NONE };
+    uint8_t* dest = best.data == buffer ? buffer + RWS_BLOCK_SIZE + RWS_BLOCK_HEADER_MAX : buffer;
+    rws_encoding frame = { dest, rws_zstd_compress(w->encoder, data, n, dest, n), RWS_CODEC_ZSTD, RWS_FILTER_NONE };
     if (frame.size != 0)
       consider(&best, &frame, n, plan);
   }
-  size_t length = encode_block_header(header, n, &best, plan);
+  size_t length = rws_encode_block_header(header, n, &best, plan);
 
   if (follow && !packed_like_trial(trial, &best, length + best.size)) {
     follow = false;
     best = encode_block(w, data, n, width, trial, follow, plan, &plain);
-    length = encode_block_header(header, n, &best, plan);
+    length = rws_encode_block_header(header, n, &best, plan);
   }
 
   if (use_plain || follow) {
     trial->age++;
   } else if (trial != NULL) {
     trial->data = data;
-    trial->packed = is_pack_filter(best.filter);
+    trial->packed = rws_is_pack_filter(best.filter);
     trial->plain = plain.size != 0 && best.data == plain.data;
     trial->codec = best.codec;
     trial->packed_size = trial->packed ? rws_packed_size(n / width, packing.bits) : 0;
@@ -1827,15 +1674,15 @@ static void write_block(
     rws_packing aligned = *plan;
     aligned.bits = aligned.bits < 8 ? 8 : 16;
     size_t bound = rws_zstd_bound(RWS_BLOCK_SIZE);
-    uint8_t* second = buffer + RWS_BLOCK_SIZE + BLOCK_HEADER_MAX;
-    uint8_t* third = second + bound + BLOCK_HEADER_MAX;
+    uint8_t* second = buffer + RWS_BLOCK_SIZE + RWS_BLOCK_HEADER_MAX;
+    uint8_t* third = second + bound + RWS_BLOCK_HEADER_MAX;
     uint8_t* packed = best.data == buffer ? second : buffer;
     uint8_t* frame = best.data == third ? second : third;
     size_t size = compress_aligned(w, data, n, &aligned, packed, frame, best.size);
-    encoding candidate = { frame, size, RWS_CODEC_ZSTD, RWS_FILTER_PACK8 };
+    rws_encoding candidate = { frame, size, RWS_CODEC_ZSTD, RWS_FILTER_PACK8 };
     if (size && block_size(n, &candidate, &aligned) < length + best.size) {
       best = candidate;
-      length = encode_block_header(header, n, &best, &aligned);
+      length = rws_encode_block_header(header, n, &best, &aligned);
     }
   }
 
@@ -1850,22 +1697,22 @@ static void write_block(
     have_alternative = rws_plan_grid(w, data, n, &alternative, &grid_patches) && !grid_patches;
   if (have_alternative) {
     size_t bound = rws_zstd_bound(RWS_BLOCK_SIZE);
-    uint8_t* second = buffer + RWS_BLOCK_SIZE + BLOCK_HEADER_MAX;
-    uint8_t* third = second + bound + BLOCK_HEADER_MAX;
+    uint8_t* second = buffer + RWS_BLOCK_SIZE + RWS_BLOCK_HEADER_MAX;
+    uint8_t* third = second + bound + RWS_BLOCK_HEADER_MAX;
     uint8_t* packed = best.data == buffer ? second : buffer;
     uint8_t* frame = best.data == third ? second : third;
     rws_pack(data, n, width, &alternative, w->wholes, w->codes, packed);
 
     size_t size = rws_packed_size(n / width, alternative.bits);
-    encoding candidate = { packed, size, RWS_CODEC_STORED, RWS_FILTER_PACK8 };
+    rws_encoding candidate = { packed, size, RWS_CODEC_STORED, RWS_FILTER_PACK8 };
     size_t compressed = rws_zstd_compress(w->encoder, packed, size, frame, bound);
     if (compressed != 0) {
-      encoding smaller = { frame, compressed, RWS_CODEC_ZSTD, RWS_FILTER_PACK8 };
+      rws_encoding smaller = { frame, compressed, RWS_CODEC_ZSTD, RWS_FILTER_PACK8 };
       consider(&candidate, &smaller, n, &alternative);
     }
     if (block_size(n, &candidate, &alternative) < length + best.size) {
       best = candidate;
-      length = encode_block_header(header, n, &best, &alternative);
+      length = rws_encode_block_header(header, n, &best, &alternative);
       plan = &alternative;
       /* The next block must try its own scale. */
       if (trial != NULL)
@@ -1873,8 +1720,8 @@ static void write_block(
     }
   }
 
-  uint8_t* second = buffer + RWS_BLOCK_SIZE + BLOCK_HEADER_MAX;
-  uint8_t* third = second + rws_zstd_bound(RWS_BLOCK_SIZE) + BLOCK_HEADER_MAX;
+  uint8_t* second = buffer + RWS_BLOCK_SIZE + RWS_BLOCK_HEADER_MAX;
+  uint8_t* third = second + rws_zstd_bound(RWS_BLOCK_SIZE) + RWS_BLOCK_HEADER_MAX;
   block_search search = { best, header, length, n, second, third };
 
   if (w->try_scales && width == 8 && n >= RWS_FILTER_MIN_SIZE && !plan && !have_alternative) {
@@ -1955,15 +1802,15 @@ static void write_block(
   length = search.length;
 
   if (records) {
-    encoding gathered = { w->records->encoded, records, RWS_CODEC_RECORDS, RWS_FILTER_NONE };
+    rws_encoding gathered = { w->records->encoded, records, RWS_CODEC_RECORDS, RWS_FILTER_NONE };
     size_t bytes = block_size(n, &gathered, NULL);
     if (bytes < length + best.size) {
-      w->versions |= RWS_VERSION_RECORDS;
+      w->versions |= rws_block_version(&gathered, NULL);
       if (w->stats != NULL) {
         *w->stats = w->records->stats;
         account_block(w, data, &gathered, bytes);
       }
-      length = encode_block_header(header, n, &gathered, NULL);
+      length = rws_encode_block_header(header, n, &gathered, NULL);
       writer_write(w, header, length);
       writer_write(w, gathered.data, gathered.size);
       return;
@@ -1985,24 +1832,12 @@ static void write_block(
     return;
   }
 
-  uint32_t version = block_version(best.filter);
-  if ((best.filter == RWS_FILTER_PACK8 && plan->exponent > RWS_MAX_EXPONENT) ||
-      (best.filter == RWS_FILTER_PATCHES8 && best.data[8] > RWS_MAX_EXPONENT))
-    version |= RWS_VERSION_GRID;
-  if (version == RWS_VERSION_COLUMNS && best.data[0] >= RWS_DERIVED_FIRST)
-    version = RWS_VERSION_DERIVED;
-  if (version == RWS_VERSION_PREDICT && best.data[0] >= RWS_ORDERED_FIRST)
-    version = RWS_VERSION_ORDERED;
-  if (best.codec == RWS_CODEC_PREFIX)
-    version = RWS_VERSION_PREFIX;
-  if (best.codec == RWS_CODEC_STRING_PLANES)
-    version = RWS_VERSION_STRING_PLANES;
-  w->versions |= version;
+  w->versions |= rws_block_version(&best, plan);
   if (w->stats != NULL) {
     account_block(w, data, &best, length + best.size);
     if (decimal_alternative)
       w->stats->values[RWS_STAT_decimal_plans]++;
-    if ((plan != NULL || have_alternative) && !is_pack_filter(best.filter))
+    if ((plan != NULL || have_alternative) && !rws_is_pack_filter(best.filter))
       w->stats->values[RWS_STAT_pack_lost]++;
   }
 
@@ -2155,7 +1990,7 @@ void rws_writer_start_blocks(rws_writer* w)
   w->payloads.sampled = payloads == RWS_SAMPLE;
 
   /* see write_block() for what goes where */
-  w->work = malloc(RWS_BLOCK_SIZE + 3 * BLOCK_HEADER_MAX + 2 * rws_zstd_bound(RWS_BLOCK_SIZE));
+  w->work = malloc(RWS_BLOCK_SIZE + 3 * RWS_BLOCK_HEADER_MAX + 2 * rws_zstd_bound(RWS_BLOCK_SIZE));
   w->codes = malloc(RWS_BLOCK_SIZE);
   w->wholes = malloc(RWS_BLOCK_SIZE);
   w->encoder = rws_zstd_encoder_create();
@@ -2457,7 +2292,7 @@ void rws_reader_start_blocks(rws_reader* r)
  * Make 'n' bytes of undecoded input, at most RWS_BUFFER_SIZE, available at
  * 'raw_cur'. Returns false if the input ends first.
  */
-static bool raw_fill(rws_reader* r, size_t n)
+bool rws_raw_fill(rws_reader* r, size_t n)
 {
   size_t available = (size_t) (r->raw_end - r->raw_cur);
   if (available >= n)
@@ -2482,33 +2317,6 @@ static bool raw_fill(rws_reader* r, size_t n)
   return available >= n;
 }
 
-static uint8_t raw_u8(rws_reader* r)
-{
-  if (r->raw_cur == r->raw_end && !raw_fill(r, 1))
-    rws_corrupt("unexpected end of input");
-
-  return *r->raw_cur++;
-}
-
-static uint64_t raw_varint(rws_reader* r)
-{
-  uint64_t value = 0;
-
-  for (int shift = 0; shift < 63; shift += 7) {
-    uint8_t byte = raw_u8(r);
-    value |= (uint64_t) (byte & 0x7f) << shift;
-    if ((byte & 0x80) == 0)
-      return value;
-  }
-
-  /* as in rws_get_varint() */
-  uint8_t last = raw_u8(r);
-  if (last > 1)
-    rws_corrupt("overlong integer");
-
-  return value | (uint64_t) last << 63;
-}
-
 static void raw_read(rws_reader* r, uint8_t* data, size_t n)
 {
   size_t available = (size_t) (r->raw_end - r->raw_cur);
@@ -2524,146 +2332,10 @@ static void raw_read(rws_reader* r, uint8_t* data, size_t n)
   reader_read(r, data + count, n - count);
 }
 
-typedef struct block {
-  size_t size;          /* decoded */
-  size_t filtered_size; /* what the codec was given */
-  size_t stored_size;
-  unsigned codec;
-  unsigned filter;
-  rws_packing packing;
-} block;
-
-static void read_packing(rws_reader* r, block* b)
-{
-  rws_packing* packing = &b->packing;
-
-  uint8_t byte = raw_u8(r);
-  packing->bits = byte & RWS_PACK_BITS_MASK;
-  packing->n_special = byte >> RWS_PACK_SPECIAL_SHIFT;
-  if (packing->bits > 32)
-    rws_corrupt("invalid packing");
-
-  /* each kind of special element has a code of its own, and is the
-     value of an element */
-  if (packing->n_special > (uint64_t) 1 << packing->bits)
-    rws_corrupt("invalid packing");
-  if (packing->n_special > b->size / filter_width(b->filter))
-    rws_corrupt("invalid packing");
-
-  packing->exponent = 0;
-  if (b->filter == RWS_FILTER_PACK8) {
-    packing->exponent = raw_u8(r);
-    if (packing->exponent > RWS_MAX_GRID ||
-        (packing->exponent > RWS_MAX_EXPONENT && !(r->block_versions & RWS_VERSION_GRID)))
-      rws_corrupt("invalid packing");
-    if (packing->exponent != 0 && !rws_exact_division())
-      Rf_error("rws: input holds numbers in a form that cannot be read exactly on this platform");
-  } else if (packing->n_special > 1) {
-    rws_corrupt("invalid packing");
-  }
-
-  uint64_t base = raw_varint(r);
-  packing->base = (int64_t) ((base >> 1) ^ (base & 1 ? UINT64_MAX : 0));
-
-  /* the smallest of a block's regular elements: an integer that is not
-     NA, or a whole number that a double has exactly */
-  int64_t limit = b->filter == RWS_FILTER_PACK8 ? (int64_t) RWS_WHOLE_LIMIT : INT32_MAX;
-  if (packing->base < -limit || packing->base > limit)
-    rws_corrupt("invalid packing");
-
-  if (b->filter == RWS_FILTER_PACK8) {
-    for (unsigned j = 0; j < packing->n_special; j++) {
-      uint8_t bytes[sizeof(uint64_t)];
-      for (size_t k = 0; k < sizeof(bytes); k++)
-        bytes[k] = raw_u8(r);
-
-      memcpy(&packing->special[j], bytes, sizeof(bytes));
-    }
-  }
-}
-
-static void read_block_header(rws_reader* r, block* b)
-{
-  uint64_t size = raw_varint(r);
-  if (size == 0 || size > RWS_BLOCK_SIZE)
-    rws_corrupt("invalid block size");
-
-  uint8_t method = raw_u8(r);
-  b->size = (size_t) size;
-  b->filtered_size = b->size;
-  b->codec = method & RWS_CODEC_MASK;
-  b->filter = method >> 4;
-  if (method == RWS_METHOD_SCALES8) {
-    b->filter = RWS_FILTER_SCALES8;
-    b->codec = RWS_CODEC_STORED;
-  } else if (method == RWS_METHOD_DOUBLE_DICTIONARY) {
-    b->filter = RWS_FILTER_DOUBLE_DICTIONARY;
-    b->codec = RWS_CODEC_STORED;
-  }
-
-  if (b->codec == RWS_CODEC_STRING_PLANES &&
-      (!(r->block_versions & RWS_VERSION_STRING_PLANES) || b->filter != RWS_FILTER_NONE))
-    rws_corrupt("invalid string planes");
-
-  if (b->codec == RWS_CODEC_PREFIX &&
-      (!(r->block_versions & RWS_VERSION_PREFIX) || b->filter != RWS_FILTER_NONE || !r->prefix.size))
-    rws_corrupt("invalid text prefix");
-
-  uint32_t version = block_version(b->filter);
-  if (version == RWS_VERSION_COLUMNS)
-    version |= RWS_VERSION_DERIVED;
-  if (b->filter == RWS_FILTER_PREDICT8)
-    version |= RWS_VERSION_ORDERED;
-  if (b->filter > RWS_FILTER_PACK8 && !(version & r->block_versions))
-    rws_corrupt("unknown block filter");
-  if (b->size % filter_width(b->filter) != 0)
-    rws_corrupt("invalid block");
-
-  if (is_pack_filter(b->filter)) {
-    read_packing(r, b);
-    b->filtered_size = rws_packed_size(b->size / filter_width(b->filter), b->packing.bits);
-  }
-
-  if (b->filter == RWS_FILTER_XOR64 && b->codec != RWS_CODEC_ZSTD)
-    rws_corrupt("invalid xor64 block");
-
-  if (stored_length(b->filter)) {
-    uint64_t bytes = raw_varint(r);
-    if (b->codec != RWS_CODEC_STORED || bytes == 0 || bytes >= b->size)
-      rws_corrupt("invalid stored filter block");
-    b->filtered_size = (size_t) bytes;
-  }
-
-  b->stored_size = b->filtered_size;
-  switch (b->codec) {
-  case RWS_CODEC_STORED:
-    /* shuffling only rearranges, so it is never all that was done */
-    if (b->filter == RWS_FILTER_SHUFFLE4 || b->filter == RWS_FILTER_SHUFFLE8)
-      rws_corrupt("invalid block");
-    break;
-  case RWS_CODEC_RECORDS:
-    if (b->filter != RWS_FILTER_NONE || !(r->block_versions & RWS_VERSION_RECORDS))
-      rws_corrupt("invalid record block");
-    /* fall through */
-  case RWS_CODEC_STRING_PLANES:
-  case RWS_CODEC_PREFIX:
-  case RWS_CODEC_ZSTD: {
-    uint64_t stored_size = raw_varint(r);
-    if (stored_size == 0 || stored_size >= b->filtered_size)
-      rws_corrupt("invalid block size");
-
-    b->stored_size = (size_t) stored_size;
-    break;
-  }
-  default:
-    rws_corrupt("unknown compression method");
-  }
-}
-
-static void read_records(rws_reader* r, const block* b, uint8_t* dest);
+static void read_records(rws_reader* r, const rws_block* b, uint8_t* dest);
 
 /* Decode the data of the block whose header was just read into 'dest'. */
-static void read_block_data(rws_reader* r, const block* b, uint8_t* dest)
+static void read_block_data(rws_reader* r, const rws_block* b, uint8_t* dest)
 {
   r->unpolled += b->size;
 
@@ -2676,7 +2348,7 @@ static void read_block_data(rws_reader* r, const block* b, uint8_t* dest)
     raw_read(r, target, b->filtered_size);
   } else {
     /* a stored size is smaller than RWS_BLOCK_SIZE, so the buffer can hold it */
-    if (!raw_fill(r, b->stored_size))
+    if (!rws_raw_fill(r, b->stored_size))
       rws_corrupt("unexpected end of input");
     bool ok;
     if (b->codec == RWS_CODEC_STRING_PLANES) {
@@ -2735,44 +2407,44 @@ static void read_block_data(rws_reader* r, const block* b, uint8_t* dest)
     if (r->work[0] >= RWS_DERIVED_FIRST) {
       if (!(r->block_versions & RWS_VERSION_DERIVED))
         rws_corrupt("invalid column transform");
-      rws_decode_derived(r, b->filtered_size, b->size, filter_width(b->filter), dest);
+      rws_decode_derived(r, b->filtered_size, b->size, rws_filter_width(b->filter), dest);
     } else {
       if (!(r->block_versions & RWS_VERSION_COLUMNS))
         rws_corrupt("invalid column transform");
-      rws_decode_columns(r, b->filtered_size, b->size, filter_width(b->filter), dest);
+      rws_decode_columns(r, b->filtered_size, b->size, rws_filter_width(b->filter), dest);
     }
     break;
   case RWS_FILTER_PREDICT4:
   case RWS_FILTER_PREDICT8:
-    rws_decode_prediction(r, b->filtered_size, b->size, filter_width(b->filter), dest);
+    rws_decode_prediction(r, b->filtered_size, b->size, rws_filter_width(b->filter), dest);
     break;
   case RWS_FILTER_PALETTE4:
   case RWS_FILTER_PALETTE8:
     memset(r->work + b->filtered_size, 0, RWS_PACK_SLACK);
-    rws_decode_palette(r, b->filtered_size, b->size, filter_width(b->filter), dest);
+    rws_decode_palette(r, b->filtered_size, b->size, rws_filter_width(b->filter), dest);
     break;
   case RWS_FILTER_XOR64:
     memset(r->work + b->filtered_size, 0, RWS_PACK_SLACK);
-    rws_decode_xor64(r, b->filtered_size, b->size, filter_width(b->filter), dest);
+    rws_decode_xor64(r, b->filtered_size, b->size, rws_filter_width(b->filter), dest);
     break;
   case RWS_FILTER_DELTA4:
   case RWS_FILTER_DELTA8:
     memset(r->work + b->filtered_size, 0, RWS_PACK_SLACK);
-    rws_decode_delta(r, b->filtered_size, b->size, filter_width(b->filter), dest);
+    rws_decode_delta(r, b->filtered_size, b->size, rws_filter_width(b->filter), dest);
     break;
   case RWS_FILTER_PATCHES4:
   case RWS_FILTER_PATCHES8:
     memset(r->work + b->filtered_size, 0, RWS_PACK_SLACK);
-    rws_decode_patches(r, b->filtered_size, b->size, filter_width(b->filter), dest);
+    rws_decode_patches(r, b->filtered_size, b->size, rws_filter_width(b->filter), dest);
     break;
   case RWS_FILTER_SHUFFLE4:
   case RWS_FILTER_SHUFFLE8:
-    rws_unshuffle(r->work, dest, b->size, filter_width(b->filter));
+    rws_unshuffle(r->work, dest, b->size, rws_filter_width(b->filter));
     break;
   case RWS_FILTER_PACK4:
   case RWS_FILTER_PACK8:
     memset(r->work + b->filtered_size, 0, RWS_PACK_SLACK);
-    rws_unpack(r->work, b->size, filter_width(b->filter), &b->packing, r->codes, dest);
+    rws_unpack(r->work, b->size, rws_filter_width(b->filter), &b->packing, r->codes, dest);
     break;
   default:
     break;
@@ -2781,9 +2453,9 @@ static void read_block_data(rws_reader* r, const block* b, uint8_t* dest)
 
 /* Reverse the gathering before any item is read. Nested blocks use only
    the original filters. Give them a bounded input and no version bits. */
-static void read_records(rws_reader* r, const block* b, uint8_t* dest)
+static void read_records(rws_reader* r, const rws_block* b, uint8_t* dest)
 {
-  if (!raw_fill(r, b->stored_size))
+  if (!rws_raw_fill(r, b->stored_size))
     rws_corrupt("unexpected end of input");
   if (r->records == NULL) {
     r->records = malloc(2 * RWS_BLOCK_SIZE);
@@ -2799,7 +2471,7 @@ static void read_records(rws_reader* r, const block* b, uint8_t* dest)
   child.decoder = r->decoder;
   child.codes = r->codes;
 
-  unsigned mask = raw_u8(&child);
+  unsigned mask = rws_raw_u8(&child);
   if ((mask & 3) != 3 || mask <= 3 || mask >= (1u << RECORD_PARTS))
     rws_corrupt("invalid record streams");
 
@@ -2809,8 +2481,8 @@ static void read_records(rws_reader* r, const block* b, uint8_t* dest)
   for (unsigned i = 0; i < RECORD_PARTS; i++) {
     if (!(mask & (1u << i)))
       continue;
-    block part;
-    read_block_header(&child, &part);
+    rws_block part;
+    rws_read_block_header(&child, &part);
     if (part.codec > RWS_CODEC_ZSTD || part.filter > RWS_FILTER_PACK8)
       rws_corrupt("invalid record block");
     if (i == RECORD_MAP) {
@@ -2863,8 +2535,8 @@ static void fill_from_blocks(rws_reader* r, size_t n)
   r->end = r->decoded + available;
 
   while (available < n) {
-    block b;
-    read_block_header(r, &b);
+    rws_block b;
+    rws_read_block_header(r, &b);
     read_block_data(r, &b, r->decoded + available);
 
     available += b.size;
@@ -2876,8 +2548,8 @@ static void fill_from_blocks(rws_reader* r, size_t n)
 static void read_from_blocks(rws_reader* r, uint8_t* data, size_t n)
 {
   while (n > 0) {
-    block b;
-    read_block_header(r, &b);
+    rws_block b;
+    rws_read_block_header(r, &b);
 
     if (b.size <= n) {
       /* a block that lies within what is wanted is decoded where it belongs */

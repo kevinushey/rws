@@ -500,7 +500,7 @@ varint_at <- function(bytes, at) {
 # with its header. A block that was packed also has how: the bits of an
 # element, the number of its special elements, the power of ten that its
 # elements are divided by, and its base. See the layout of a block in
-# src/rws-internal.h.
+# src/rws-format.h.
 written_blocks <- function(bytes) {
   filters <- c(
     "none", "shuffle", "shuffle", "pack", "pack", "patches", "patches",

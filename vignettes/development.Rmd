@@ -77,7 +77,7 @@ If you installed rws with vignettes, you can open it in R with
 `vignette("implementation", package = "rws")`.
 
 The source also describes the
-[file format](https://github.com/kevinushey/rws/blob/main/src/rws-internal.h),
+[file format](https://github.com/kevinushey/rws/blob/main/src/rws-format.h),
 [numeric compression](https://github.com/kevinushey/rws/blob/main/src/rws-filter.c),
 [R compatibility code](https://github.com/kevinushey/rws/blob/main/src/rws-compat.c),
 and the [declarations of R](https://github.com/kevinushey/rws/blob/main/src/rws-r.h)
