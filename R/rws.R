@@ -79,6 +79,23 @@
 #' intact, load into a fresh environment created with `new.env()` and
 #' use that environment only after `rws_load()` succeeds.
 #'
+#' @section Format compatibility:
+#' This development build writes format 2 and reads formats 1 and 2.
+#' A reader that only supports format 1 cannot read format 2, even with
+#' compression off.
+#'
+#' Starting with the first release designated stable, later releases
+#' will read files and raw vectors written by earlier stable releases
+#' in any compression mode. The guarantee covers the documented behavior
+#' of restored objects on supported platforms. It excludes development
+#' builds. Objects that rely on R's own serialization, packages or
+#' registered wrappers still require compatible versions of those
+#' dependencies.
+#'
+#' An older reader can reject a newer format or an unknown required
+#' feature. Writers may change compression choices and produce different
+#' bytes for the same object.
+#'
 #' @section Compression:
 #' All modes are lossless. Choose how much work to spend reducing the
 #' size of a file or raw vector.
@@ -117,13 +134,10 @@
 #' For text and metadata, `"compact"` also tries level 6 and keeps it
 #' only if it saves space.
 #'
-#' Readers detect compression automatically. Files that use newer
-#' encodings, including packed ratios, grouped record fields and matrix
-#' row dictionaries, require a reader that supports them. Use `"none"` to
-#' avoid these encodings. Even without compression, repeated names,
-#' unnamed cells, attributes on binding cells and promises whose
-#' evaluation was interrupted or is in progress require a reader that
-#' supports those features.
+#' Readers detect compression automatically. Using `"none"` avoids
+#' features such as packed ratios and matrix row dictionaries. Repeated
+#' names, unnamed cells, attributes on binding cells and interrupted
+#' promises can still require features of a newer reader.
 #'
 #' @param file The path of the file to write or read.
 #' @param envir The environment to save, or to load into.
@@ -168,6 +182,7 @@ rws_load <- function(file = "workspace.rws", envir = globalenv()) {
 #' @param bytes A raw vector produced by `rws_serialize()`.
 #' @inheritParams rws_save
 #' @inheritSection rws_save Class-specific serialization
+#' @inheritSection rws_save Format compatibility
 #' @inheritSection rws_save Compression
 #'
 #' @return `rws_write()` returns `NULL`, invisibly. `rws_serialize()` returns a

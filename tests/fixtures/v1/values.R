@@ -1,4 +1,4 @@
-# Inputs to tools/write-v1-fixtures.R and expected values for the reader.
+# Inputs to tools/write-format-fixtures.R and expected values for the reader.
 # Use small, deterministic integer calculations so that checking every
 # element needs neither a reference file nor a particular R random seed.
 v1_keys <- function(n = 1024L) {
@@ -8,6 +8,9 @@ v1_keys <- function(n = 1024L) {
 # Use the NaN bits in the snapshot, including the sign, on every platform.
 v1_nan <- readBin(as.raw(c(0, 0, 0, 0, 0, 0, 248, 127)), "double", 1L, endian = "little")
 
+# The byte compiler can pool the literals 0 and -0 into one constant.
+v1_negative_zero <- readBin(as.raw(c(0, 0, 0, 0, 0, 0, 0, 128)), "double", 1L, endian = "little")
+
 v1_filters <- function() {
   a <- v1_keys()
   k <- a %% 23L + 1L
@@ -15,9 +18,9 @@ v1_filters <- function() {
   delta <- cumsum(steps - 3L)
   list(
     replace(a %% 511L, c(1, 777, 1024), c(NA_integer_, -2000000000L, 2000000000L)),
-    replace(as.double(a), 1 + 180 * (0:5), c(NA_real_, v1_nan, -0, Inf, -Inf, pi)),
+    replace(as.double(a), 1 + 180 * (0:5), c(NA_real_, v1_nan, v1_negative_zero, Inf, -Inf, pi)),
     c(NA_integer_, a[1:22] * 1000L)[k],
-    c(0, -0, v1_nan, Inf, -Inf, NA_real_, pi, (1:16) * pi)[k],
+    c(0, v1_negative_zero, v1_nan, Inf, -Inf, NA_real_, pi, (1:16) * pi)[k],
     delta,
     as.double(delta),
     1 + cumsum(steps + 1L) * 2^-40
@@ -118,6 +121,6 @@ v1_masks <- function() {
   missing <- v1_keys(4096L) %% 3L == 0L
   first <- replace(integer(4096L), missing, NA_integer_)
   values <- rep(NA_real_, 4096L)
-  values[!missing] <- rep_len(c(0, -0, v1_nan, 1), sum(!missing))
+  values[!missing] <- rep_len(c(0, v1_negative_zero, v1_nan, 1), sum(!missing))
   list(first, values, values, values[])
 }
