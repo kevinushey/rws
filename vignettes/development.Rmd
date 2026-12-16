@@ -18,6 +18,27 @@ All three builds compile the bundled Zstandard sources in `src/zstd`.
 Keep that directory with the package so the reader and writer use
 the same compression APIs on every platform.
 
+## Floating-point compiler options
+
+Compile rws with standard IEEE 754 arithmetic. For example, rws can
+store `0.3` as the integer 3 and a divisor of 10. Replacing division
+with multiplication by a rounded reciprocal gives the next double
+above `0.3`. Fast-math can also make the compiler assume that values
+such as `NA_real_`, `NaN` and infinity never occur.
+
+For the R package, remove `-ffast-math`, `-Ofast`, `-ffp-model=fast`,
+`-funsafe-math-optimizations`, `-freciprocal-math`, `-fno-signed-zeros`
+and `-ffinite-math-only` from your C compiler flags. Check
+`~/.R/Makevars` if you see these flags during installation.
+You can still use `-O2` or `-O3`.
+
+The CMake and Cargo builds disable fast-math for rws without changing
+how the application is compiled. The compiler rejects known incompatible
+settings. Since some optimizations have no corresponding compiler macro,
+rws also checks the bits produced by its decimal decoder at initialization.
+If that check fails, rebuild the library with standard floating-point
+options and restart R.
+
 ## R package
 
 Install the package from your checkout before running the test suite.

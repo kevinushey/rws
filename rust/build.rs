@@ -31,11 +31,24 @@ fn main() {
     println!("cargo:rerun-if-changed=src");
     println!("cargo:rerun-if-changed=inst/include/rws.h");
 
+    // cc reads CFLAGS after Build::flag(). Since cc 1.2.15 it combines
+    // all CFLAGS variants, with CFLAGS_<target> last. Append only for this
+    // build script, before creating the Build that snapshots its environment.
+    let compiler = cc::Build::new().get_compiler();
+    let key = format!("CFLAGS_{}", std::env::var("TARGET").unwrap());
+    let mut flags = std::env::var_os(&key).unwrap_or_default();
+    flags.push(if compiler.is_like_msvc() {
+        " /fp:precise"
+    } else {
+        " -fno-fast-math"
+    });
+    std::env::set_var(key, flags);
+
     let mut build = cc::Build::new();
     build.include("inst/include");
     build.files(SOURCES);
 
-    if build.get_compiler().is_like_msvc() {
+    if compiler.is_like_msvc() {
         // 'restrict' is not a keyword of the compiler's default language
         build.flag("/std:c11");
         // fopen() and strerror() are used as the C standard has them

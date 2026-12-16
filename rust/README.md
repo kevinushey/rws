@@ -7,6 +7,8 @@ rws writes it once and restores it as a single shared column.
 The crate builds rws and its bundled copy of Zstandard with a C compiler.
 You can build and link your program without installing R. At run time,
 your program must initialize R 3.6 or later on a little-endian platform.
+The crate disables fast-math for the C library so it can restore packed
+decimals exactly. Initialize rws with floating-point rounding set to nearest.
 
 ## Add the dependency
 

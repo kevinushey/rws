@@ -86,8 +86,10 @@ typedef void* (*rws_lookup_fn)(const char* name, void* data);
 /*
  * Initialize the library: find R's entry points with 'lookup', find out
  * which version of R is running, and choose how to do what differs
- * between versions of R. Call this once R is initialized. Calling it
- * again does nothing.
+ * between versions of R. Call this once R is initialized, with rounding
+ * set to nearest. Initialization checks the decimal decoder and signals
+ * an R error if it cannot reproduce the expected bits. Calling this again
+ * after successful initialization does nothing.
  *
  * This is for a program that loads R's library itself, and has a handle
  * to look names up with: around dlsym() or GetProcAddress(), 'lookup' is
