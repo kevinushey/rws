@@ -944,9 +944,15 @@ test_that("a matching sample still needs the same type, size and every byte", {
     for (n in c(16384, 16385, 2^20, 2^20 + 1)) {
       a <- random_raw(n)
       pair <- list(a, a[])
-      bytes <- rws_serialize(pair)
-      expect_true(reused(bytes))
-      expect_identical(rws_unserialize(bytes), pair)
+      for (mode in c("balanced", "compact")) {
+        bytes <- rws_serialize(pair, mode)
+        expect_true(reused(bytes))
+        extended <- n > 2^20
+        expect_identical(bytes[13] & as.raw(16), as.raw(if (extended) 16 else 0))
+        wide <- extended && mode == "compact"
+        expect_identical(bytes[14] & as.raw(128), as.raw(if (wide) 128 else 0))
+        expect_identical(rws_unserialize(bytes), pair)
+      }
     }
 
     Sys.setenv(RWS_DEDUP_PAYLOADS = "1")
