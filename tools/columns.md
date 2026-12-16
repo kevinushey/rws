@@ -4,7 +4,7 @@ Compact mode tries all four methods by default, along with
 [alignment and numeric prediction](prediction.md). Set a switch to
 `0` to disable that method in compact mode. This example adds the
 column methods to the balanced defaults, which already sample
-blocks for integer differences and byte alignment.
+blocks for integer differences, byte alignment and numeric prediction.
 
 ```r
 Sys.setenv(RWS_GROUP = "1", RWS_LINEAR = "1", RWS_RADIX = "1", RWS_DERIVED = "1")

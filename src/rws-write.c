@@ -654,7 +654,7 @@ static bool write_dictionary(rws_writer* w, const SEXP* strings, R_xlen_t n, uin
       /* These indices may use column transforms. Publish the column
          only after emitting its block. Lookup keys cannot predict it. */
       if (w->histories.predict)
-        rws_remember_keys(&w->histories.lookup, ids, (size_t) n, (size_t) i, count, 4);
+        rws_remember_indices(&w->histories.lookup, ids, (size_t) n, (size_t) i, count);
       if (w->prediction.column_rows)
         w->prediction.start = (size_t) i;
       w->size = count * sizeof(uint32_t);
@@ -2400,7 +2400,8 @@ static bool write_value(rws_writer* w, SEXP x, bool force_shared, uintptr_t name
 
   /* Exclude the whole table, including list columns, attributes and
      custom representations. Ordinary object IDs still apply. */
-  if (type == VECSXP && (w->histories.payloads.enabled || w->policy.try_row_maps) && !w->in_data_table &&
+  if (type == VECSXP && !w->in_data_table &&
+      (w->histories.payloads.enabled || w->histories.lookup.sampled || w->policy.try_row_maps) &&
       Rf_isObject(x) && is_data_table(w, x)) {
     w->in_data_table = true;
     bool looked_up = write_item(w, x, force_shared);

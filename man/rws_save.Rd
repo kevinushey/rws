@@ -141,13 +141,18 @@ successive integers or aligning packed values to whole bytes.
 It looks for doubles produced by multiplying integers by a common
 factor or dividing by a small integer. It also tries grouping short
 numeric vectors in lists of records and samples vectors to find
-repeated data.
+repeated data. On long columns it samples values to decide when
+to try predictions from nearby values or earlier columns.
 \item \code{"compact"} compares encodings on each numeric block and tries
-additional methods, including prediction across columns, larger
+additional methods, including grouping by earlier columns, larger
 string dictionaries and a more thorough search for repeated data.
 It can take much longer to write and use more memory when writing
 and reading.
 }
+
+Numeric prediction can use up to 4 MiB of column history when
+writing in balanced mode and 20 MiB when reading. Compact mode
+can use up to 64 MiB of history on both write and read.
 
 Balanced and compact modes can store the data of two independent
 vectors once if their types and bytes match. The vectors remain

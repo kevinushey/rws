@@ -167,6 +167,180 @@ test_that("balanced samples byte alignment before comparing complete frames", {
   })
 })
 
+test_that("balanced samples related columns and skips short tables", {
+  compression_test({
+    set.seed(235)
+    key <- sample.int(8192L, 65536L, TRUE)
+    other <- sample.int(8192L, length(key), TRUE)
+    id <- sample.int(20L, length(key), TRUE)
+    cases <- list(
+      difference = list(key, other, key - other),
+      lookup = list(letters[id], runif(20L)[id]),
+      adjacent = list(cumsum(sample.int(7L, length(key), TRUE))),
+      stride = list(as.double(key) * 3600)
+    )
+    for (method in names(cases)) {
+      x <- cases[[method]]
+      short <- lapply(x, function(col) col[1:2048])
+      plain <- rws_serialize(x, TRUE)
+      small <- rws_serialize(short, TRUE)
+      Sys.unsetenv("RWS_PREDICT")
+      bytes <- rws_serialize(x, "balanced")
+      expect_lt(length(bytes), length(plain))
+      expect_gt(.Call(rws:::r_rws_diagnostics, x)[[method]], 0)
+      expect_identical(bytes, written_bytes(x, TRUE))
+      expect_identical(rws_unserialize(bytes), x)
+      expect_identical(rws_serialize(short, TRUE), small)
+      Sys.setenv(RWS_PREDICT = 0)
+    }
+  })
+})
+
+test_that("short columns still advance the sampled prediction history", {
+  compression_test({
+    set.seed(236)
+    id <- sample.int(20L, 65536L, TRUE)
+    values <- runif(20L)[id]
+    recent <- list(letters[id], runif(2048L), runif(4096L), runif(1024L), values)
+    older <- append(recent, list(runif(4096L)), after = 4L)
+    lookup <- function(x) .Call(rws:::r_rws_diagnostics, x)[["lookup"]]
+    Sys.unsetenv("RWS_PREDICT")
+    expect_gt(lookup(recent), 0)
+    expect_identical(lookup(older), 0)
+    expect_identical(rws_unserialize(rws_serialize(recent)), recent)
+    Sys.setenv(RWS_PREDICT = 1)
+    expect_gt(lookup(older), 0)
+    expect_identical(rws_unserialize(rws_serialize(older)), older)
+  })
+})
+
+test_that("sampled lookup keeps repeated fractional keys across skipped keys", {
+  compression_test({
+    set.seed(240)
+    id <- sample.int(20L, 65536L, TRUE)
+    x <- list(id + 0.125, runif(length(id)), rnorm(20L)[id])
+    Sys.unsetenv("RWS_PREDICT")
+    expect_gt(.Call(rws:::r_rws_diagnostics, x)[["lookup"]], 0)
+    expect_identical(rws_unserialize(rws_serialize(x)), x)
+  })
+})
+
+test_that("balanced converts only the keys that reach a trial", {
+  compression_test({
+    Sys.unsetenv("RWS_PREDICT")
+    set.seed(253)
+    stats <- function(x) .Call(rws:::r_rws_diagnostics, x)
+    n <- 131072L
+    noise <- replicate(6L, sample.int(5000L, n, TRUE), simplify = FALSE)
+    expect_identical(stats(noise)[["predict_key_rows"]], 0)
+
+    # Even with payload reuse off, a mutable table cannot lend its columns.
+    table <- structure(noise, class = "data.table")
+    expect_identical(stats(table)[["predict_key_rows"]], length(noise) * as.double(n))
+
+    # Only the last key is useful. A second block can reuse its codes.
+    id <- sample.int(20L, n, TRUE)
+    x <- c(noise, list(id, runif(20L)[id]))
+    counts <- stats(x)
+    expect_gt(counts[["lookup"]], 1)
+    expect_identical(counts[["predict_key_rows"]], as.double(n))
+    expect_identical(rws_unserialize(rws_serialize(x)), x)
+
+    # First use of a pair on a later block must include the row offset.
+    a <- noise[[1L]]
+    b <- noise[[2L]]
+    x <- list(a, b, replace(a - b, seq_len(n / 2), 0L))
+    counts <- stats(x)
+    expect_gt(counts[["difference"]], 0)
+    expect_identical(counts[["predict_key_rows"]], 2 * n)
+    expect_identical(rws_unserialize(rws_serialize(x)), x)
+
+    Sys.setenv(RWS_PREDICT = 1)
+    expect_identical(stats(noise)[["predict_key_rows"]], length(noise) * as.double(n))
+  })
+})
+
+test_that("missing values alone do not qualify a fractional key", {
+  compression_test({
+    Sys.unsetenv("RWS_PREDICT")
+    # Serializing a primitive forces the writer to finish pending keys.
+    key_rows <- function(x) .Call(rws:::r_rws_diagnostics, list(x, base::sum))[["predict_key_rows"]]
+    x <- seq_len(65536L) + 0.125
+    sample_rows <- 1L + (0:255) * 256L
+    for (missing in list(NA_real_, NaN)) {
+      x[sample_rows[1:12]] <- missing
+      expect_identical(key_rows(x), 0)
+      x[sample_rows[1:3]] <- 0.25
+      expect_identical(key_rows(x), 65536)
+    }
+  })
+})
+
+test_that("the sampled length limit applies to each trailing block", {
+  compression_test({
+    set.seed(235)
+    for (tail in 8191:8192) {
+      n <- 32768L + tail
+      id <- sample.int(20L, n, TRUE)
+      Sys.unsetenv("RWS_PREDICT")
+      x <- list(letters[id], runif(20L)[id])
+      expected <- if (tail == 8191L) 1 else 2
+      expect_identical(.Call(rws:::r_rws_diagnostics, x)[["lookup"]], expected)
+      expect_identical(rws_unserialize(rws_serialize(x)), x)
+    }
+  })
+})
+
+test_that("sampled prediction can reject a useful full trial", {
+  compression_test({
+    set.seed(2351)
+    n <- 65536L
+    check <- function(x, method, sampled = FALSE) {
+      Sys.setenv(RWS_PREDICT = 0)
+      plain <- rws_serialize(x)
+      Sys.unsetenv("RWS_PREDICT")
+      trial <- rws_serialize(x)
+      if (sampled) {
+        expect_gt(.Call(rws:::r_rws_diagnostics, x)[[method]], 0)
+        expect_lt(length(trial), length(plain))
+      } else {
+        expect_identical(trial, plain)
+      }
+      expect_identical(rws_unserialize(trial), x)
+      Sys.setenv(RWS_PREDICT = 1)
+      full <- rws_serialize(x)
+      expect_lt(length(full), length(plain))
+      expect_gt(.Call(rws:::r_rws_diagnostics, x)[[method]], 0)
+      expect_identical(rws_unserialize(full), x)
+    }
+
+    sample_rows <- 1L + (0:63) * (n %/% 64L)
+    walk <- cumsum(sample.int(5L, n, TRUE))
+    # Adjacent trials need 48 hits. Column differences need only 24.
+    check(replace(walk, sample_rows[1:16], NA_integer_), "adjacent", TRUE)
+    check(replace(walk, sample_rows[1:17], NA_integer_), "adjacent")
+    a <- sample.int(2000L, n, TRUE)
+    b <- sample.int(2000L, n, TRUE)
+    check(list(a, b, replace(a - b, sample_rows[1:40], NA_integer_)), "difference", TRUE)
+    check(list(a, b, replace(a - b, sample_rows[1:41], NA_integer_)), "difference")
+
+    a <- sample.int(4L, n, TRUE)
+    b <- sample.int(4L, n, TRUE)
+    d <- sample.int(4L, n, TRUE)
+    # The second column is predictable, but already takes two bits per value.
+    check(list(a, 5L - a), "lookup")
+    pair <- a + 4L * (b - 1L)
+    check(list(a, b, runif(16L)[pair]), "lookup", TRUE)
+    check(list(a, b, d, runif(64L)[pair + 16L * (d - 1L)]), "lookup")
+
+    # Fewer than half the 256 samples match. The full sample includes
+    # three times as many unaffected rows.
+    values <- runif(4L)[a]
+    values[1L + (0:135) * (n %/% 256L)] <- runif(136L)
+    check(list(a, values), "lookup")
+  })
+})
+
 test_that("compact enables each size optimization by default", {
   compression_test({
     Sys.unsetenv(compression_switches)

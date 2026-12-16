@@ -40,7 +40,7 @@ test_that("byte alignment can help Zstandard without changing the format", {
 })
 
 check_prediction <- function(x, method) {
-  Sys.unsetenv("RWS_PREDICT")
+  Sys.setenv(RWS_PREDICT = 0)
   before <- rws_serialize(x, TRUE)
   Sys.setenv(RWS_PREDICT = 1)
   bytes <- rws_serialize(x, TRUE)

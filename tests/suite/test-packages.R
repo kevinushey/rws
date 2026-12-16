@@ -256,6 +256,34 @@ test_that("a wrapper changing a column by reference cannot change an independent
   }
 })
 
+test_that("a callback cannot change deferred prediction keys", {
+  skip_if_not_installed("data.table")
+  compression_test({
+    # Make an extracted column the only predictor, without payload reuse.
+    Sys.unsetenv("RWS_PREDICT")
+    set.seed(254)
+    id <- sample.int(20L, 65536L, TRUE)
+    values <- rnorm(20L)[id]
+    trigger <- structure(1L, class = "rws_edit_key")
+    wrap <- function(x) {
+      data.table::set(dt, i = 100L, j = "a", value = -1L)
+      NULL
+    }
+    rws_register_wrapper("rws_edit_key", wrap, identity)
+    on.exit(rws_unregister_wrapper("rws_edit_key"))
+
+    for (key in list(id, id + 0.125)) {
+      for (write in list(rws_serialize, written_bytes)) {
+        dt <- data.table::data.table(a = key[])
+        bytes <- write(list(dt$a, trigger, values), "balanced")
+        expect_true(dt$a[100L] == -1L)
+        expect_true("predict" %in% written_blocks(bytes)$filter)
+        expect_identical(rws_unserialize(bytes), list(key, NULL, values))
+      }
+    }
+  })
+})
+
 test_that("a callback cannot change the chunk source after it is written", {
   skip_if_not_installed("data.table")
   compression_test({

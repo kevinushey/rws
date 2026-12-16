@@ -11,6 +11,12 @@ to `1` to bypass that method's balanced sampling check. Grid detection
 always uses a sample. Set `RWS_MATRIX_ROWS=1` to try sorting even when
 ordinary blocks use less than two bits per element. The counters include
 only the chosen matrix layout.
+
+Balanced mode also samples [numeric prediction](prediction.md).
+Set `RWS_PREDICT=0` to exclude it from the baseline or `RWS_PREDICT=1`
+for the full search. [Linear and derived columns](columns.md) remain
+off by default in balanced mode.
+
 Compact mode enables all these methods by default. Both modes honor `0`
 to disable individual methods. Fast mode and uncompressed writes ignore
 those switches.
@@ -58,7 +64,10 @@ With [prediction](prediction.md) enabled, `predict_blocks` and
 `predict_bytes` cover all prediction methods together. The counters
 `adjacent`, `stride`, `difference`, `lookup`, `first_order` and
 `second_order` count winning blocks by
-method. Byte-aligned blocks use the existing repacked counters.
+method. `predict_key_rows` counts the rows converted to 16-bit keys,
+including dictionary indices and keys saved before callbacks. It
+excludes rows inspected only by a sample. Byte-aligned blocks use
+the existing repacked counters.
 
 The [column methods](columns.md) report `column_blocks` and
 `column_bytes` in total. The counts `grouped`, `linear`, `radix` and

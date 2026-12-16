@@ -33,7 +33,7 @@ rws_compression_policy rws_policy_for(rws_compression mode)
   policy.try_scales = RWS_EXACT_DIVISION && try_method(mode, "RWS_SCALES");
   policy.try_xor64 = try_method(mode, "RWS_XOR64");
   policy.try_delta = search_method(mode, "RWS_DELTA", RWS_SAMPLE);
-  policy.try_predict = try_method(mode, "RWS_PREDICT");
+  policy.try_predict = search_method(mode, "RWS_PREDICT", RWS_SAMPLE);
   policy.try_matrix_rows = search_method(mode, "RWS_MATRIX_ROWS", RWS_SAMPLE);
   policy.try_masks = try_method(mode, "RWS_MISSING_MASKS");
   policy.try_ordered = try_method(mode, "RWS_ORDERED");

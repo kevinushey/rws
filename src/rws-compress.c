@@ -1351,7 +1351,7 @@ static size_t process_block(
       uint8_t* scratch = search.best.data == third ? second : third;
       size_t size;
       if (i == 0)
-        size = rws_encode_prediction(w, data, n, width, dest, scratch);
+        size = rws_encode_prediction(w, data, n, width, search.best.size, dest, scratch);
       else if (i == 1)
         size = rws_encode_columns(w, data, n, width, dest, scratch);
       else

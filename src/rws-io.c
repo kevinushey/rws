@@ -351,6 +351,7 @@ void rws_writer_before_callback(rws_writer* w)
 
   rws_snapshot_payloads(&w->histories.payloads);
   rws_snapshot_payload(&w->histories.chunk_source);
+  rws_snapshot_keys(&w->histories.lookup);
 
   if (w->n_borrowed == 0)
     return;
@@ -431,7 +432,9 @@ static void free_workspace(rws_block_workspace* space)
 void rws_writer_start_blocks(rws_writer* w)
 {
   init_workspace(&w->workspace);
-  w->histories.predict = w->policy.try_predict;
+  w->histories.predict = w->policy.try_predict != RWS_SKIP;
+  w->histories.lookup.stats = w->stats;
+  w->histories.lookup.sampled = w->policy.try_predict == RWS_SAMPLE;
   w->histories.transform = w->policy.try_group || w->policy.try_linear || w->policy.try_radix;
   w->histories.derive = w->policy.try_derived;
   w->histories.payloads.enabled = w->policy.try_payloads != RWS_SKIP;
