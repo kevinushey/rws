@@ -59,7 +59,14 @@ Sys.unsetenv("RWS_DELTA")
 Sys.setenv(RWS_ENTROPY_WINNER = 1)
 check(cumsum(noise), "predict")
 check(list(keys, 2L * keys + noise), "column")
-Sys.unsetenv("RWS_ENTROPY_WINNER")
+
+# Force the ordinary walk to keep fixed-width differences. The deferred
+# search must copy those codes before subsequent filters reuse them.
+Sys.setenv(RWS_PREDICT = 0)
+ordinary <- written_blocks(rws_serialize(steps, "compact"))
+stopifnot(any(ordinary$filter == "delta"))
+check(steps, "delta")
+Sys.unsetenv(c("RWS_PREDICT", "RWS_ENTROPY_WINNER"))
 
 # Compact is the only mode in this experiment.
 for (mode in c("fast", "balanced")) {
