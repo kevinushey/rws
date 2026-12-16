@@ -104,13 +104,24 @@ test_that("row maps check the key, prior map, counts and selected positions", {
   header <- file_header(rws_serialize(1L, TRUE))
   header[13L] <- as.raw(64)
   marker <- as.raw(c(249, rep(255, 8), 1))
+  stored <- function(data) c(varints(length(data)), as.raw(0), data)
+  item <- c(as.raw(12), marker, as.raw(c(0, 0, 31)))
+  expect_error(rws_unserialize(c(header, stored(item))), "invalid row map source")
+
+  # Eight constant-packed blocks of 65,536 zeros and one more integer
+  # make a literal just above the source limit.
+  prefix <- stored(c(as.raw(c(17, 2, 12)), varints(524289)))
+  zeros <- c(varints(2^18), as.raw(c(48, 0, 0)))
+  large <- c(header, prefix, rep(zeros, 8L), stored(c(raw(4), item)))
+  expect_error(rws_unserialize(large), "invalid row map source")
+
   mask <- as.raw(c(rep(255, 128), 0))
   stream <- function(slot = 0L, mode = 1L, n = 1024L, body = mask, tag = 12L) {
     data <- c(
       as.raw(c(17, 2, 12)), varints(1025), writeBin(1:1025, raw()),
       as.raw(tag), marker, as.raw(c(slot, mode)), varints(n), body, as.raw(31)
     )
-    c(header, varints(length(data)), as.raw(0), data)
+    c(header, stored(data))
   }
   expect_identical(rws_unserialize(stream()), list(1:1025, 1:1024))
   expect_error(rws_unserialize(stream(slot = 1)), "invalid row map source")
@@ -134,7 +145,7 @@ test_that("row maps check the key, prior map, counts and selected positions", {
     as.raw(12), varints(1024), writeBin(1:1024, raw()),
     as.raw(12), marker, as.raw(c(0, 0, 31))
   )
-  expect_error(rws_unserialize(c(header, varints(length(data)), as.raw(0), data)), "invalid row map reuse")
+  expect_error(rws_unserialize(c(header, stored(data))), "invalid row map reuse")
 })
 
 test_that("the newest matching columns share just one index across a permutation", {
