@@ -542,7 +542,7 @@ typedef struct rws_writer {
   bool in_data_table; /* its columns can change by reference */
   rws_prefix prefix;
   uint8_t* output;  /* the blocks written so far, when writing to memory */
-  size_t output_size;
+  size_t output_size; /* bytes emitted, excluding spans still borrowed */
   size_t output_capacity;
 
   /* When writing to memory: the payloads that were left where they are, or

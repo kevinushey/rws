@@ -77,6 +77,13 @@ bool rws_write_vector_chunks(
   if (source->kind != kind || w->in_data_table || size > RWS_VECTOR_CHUNKS_MAX)
     return false;
 
+  /* Two runs can reuse the same source bytes, making a larger vector
+     than the stream so far could restore. The map itself may compress
+     to almost nothing. Count only bytes already committed to output. */
+  if (size > source->size &&
+      w->output_size + w->borrowed_size < (size + RWS_MAX_EXPANSION - 1) / RWS_MAX_EXPANSION)
+    return false;
+
   uint8_t map[MAX_CHUNKS];
   size_t chunks = 0, copied = 0;
   for (size_t offset = 0; offset < size; offset += RWS_VECTOR_CHUNK_SIZE) {

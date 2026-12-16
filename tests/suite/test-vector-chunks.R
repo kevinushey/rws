@@ -9,7 +9,7 @@ test_that("partial copies reuse exact chunks without sharing objects", {
     x <- runif(200000)
     x[1:6] <- c(-0, NA_real_, NaN, -NaN, Inf, -Inf)
     y <- x
-    y[c(32768L, 32769L)] <- c(42, 43)
+    y[c(32768L, 32769L, 65537L)] <- c(42, 43, 44)
     attr(y, "note") <- "edited"
     z <- y
     z[1] <- 0
@@ -63,6 +63,28 @@ test_that("a literal run can span several blocks and end in a short chunk", {
     expect_true(uses_vector_chunks(bytes))
     expect_identical(rws_unserialize(bytes), v)
     expect_identical(written_bytes(v, TRUE), bytes)
+  })
+})
+
+test_that("a growing chunk layout respects the reader's expansion limit", {
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    set.seed(1)
+    m <- matrix(sample(c(0, 109), 128L, TRUE), 131072L, 8L)
+    # The row dictionary can make m smaller than 256 bytes. Both halves
+    # of the next vector match, so its map can cost very little too.
+    v <- list(m, c(m, m))
+    bytes <- rws_serialize(v, "compact")
+    expect_true(length(bytes) * 65536 >= 8 * length(v[[2]]))
+    expect_identical(written_bytes(v, "compact"), bytes)
+    expect_identical(rws_unserialize(bytes), v)
+
+    # With enough earlier bytes the growing layout can still win.
+    padded <- c(list(random_raw(500L)), v)
+    bytes <- rws_serialize(padded, "compact")
+    expect_true(uses_vector_chunks(bytes))
+    expect_identical(written_bytes(padded, "compact"), bytes)
+    expect_identical(rws_unserialize(bytes), padded)
   })
 })
 
@@ -124,7 +146,9 @@ test_that("a partial match needs an eligible source and a smaller encoding", {
     other <- random_raw(length(x))
     copied <- x[-1L]
     table <- structure(list(a = x), class = "data.table")
+    ints <- random_integers(65536L)
     for (v in list(
+      list(ints, writeBin(ints, raw())),
       list(x, other),
       list(x, other, copied),
       list(x, x[-(1:2)]),

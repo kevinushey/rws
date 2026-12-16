@@ -25,6 +25,9 @@ The ordinary trial stops once the alternative is already smaller.
 Fewer than a quarter of bytes matching skips the trial. So does an
 aligned numeric copy when derived prediction is enabled and the first
 256 KiB already compress to fewer than 512 bytes.
+A vector larger than its source must fit within the reader's expansion
+limit using bytes already emitted. A map can compress to only a few
+bytes even when it describes two copies of the entire source.
 
 Each literal of 256 KiB through 16 MiB replaces the single source before
 its attributes. This includes matrices in original order and vectors

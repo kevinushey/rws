@@ -297,6 +297,8 @@ void rws_writer_write(rws_writer* w, const void* data, size_t n)
 
   if (fwrite(data, 1, n, w->file) != n)
     Rf_error("rws: cannot write to '%s': %s", w->temp_path, strerror(errno));
+  /* Keep a lower bound even on hosts where a file can exceed SIZE_MAX. */
+  w->output_size = n > SIZE_MAX - w->output_size ? SIZE_MAX : w->output_size + n;
 }
 
 /*
