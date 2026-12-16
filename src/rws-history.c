@@ -5,10 +5,10 @@
 /* A skipped literal has a size but no bytes to copy. */
 static void snapshot_payload(rws_payload* entry)
 {
-  if (entry->data == NULL)
+  if (entry->data == NULL || entry->data == entry->snapshot)
     return;
 
-  uint8_t* bytes = malloc(entry->size);
+  uint8_t* bytes = realloc(entry->snapshot, entry->size);
   if (bytes == NULL)
     Rf_error("rws: cannot allocate payload cache");
 

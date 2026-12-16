@@ -978,6 +978,12 @@ test_that("old and extended streams interpret the same slot in the correct histo
   old <- rws_unserialize(c(header, body, ref(0)))
   expect_identical(old, c(values, values[17]))
   expect_error(rws_unserialize(c(header, body, ref(16))), "invalid payload reference")
+  # A legacy writer never gave a slot to a literal over 1 MiB.
+  big <- c(rep(block(raw(2^18)), 4L), block(as.raw(1)))
+  start <- block(c(as.raw(c(17, 3, 15)), varints(2^20 + 1)))
+  legacy <- rws_unserialize(c(header, start, big, literal(values[[1]]), ref(0)))
+  expect_identical(legacy, list(c(raw(2^20), as.raw(1)), values[[1]], values[[1]]))
+
   header[13] <- header[13] | as.raw(16)
   expect_identical(rws_unserialize(c(header, body, ref(0))), c(values, values[1]))
   expect_identical(rws_unserialize(c(header, body, ref(16))), old)
@@ -1002,6 +1008,11 @@ test_that("the payload byte budget counts skipped literals and evicts oldest fir
       expect_identical(literals, 1025 + if (mode == "balanced") 64 else 0)
       expect_identical(rws_unserialize(bytes), v)
       expect_serialized_as_written(v, mode)
+      if (mode == "compact") {
+        # With only 16 MiB the final reference names an evicted slot.
+        bytes[14] <- bytes[14] & as.raw(127)
+        expect_error(rws_unserialize(bytes), "invalid payload reference")
+      }
     }
   })
 })
@@ -1070,12 +1081,15 @@ test_that("payloads are saved for reuse across native serialization", {
 
 test_that("payload cache wrap preserves borrowed literals", {
   set.seed(244)
-  vectors <- lapply(seq_len(257L), function(i) random_raw(2^14))
+  # Only the first vector fills a block that can be borrowed. Its slot
+  # wraps before the output is assembled.
+  vectors <- lapply(c(2^18, rep(2^14, 256)), random_raw)
   old <- Sys.getenv("RWS_DEDUP_PAYLOADS", unset = NA_character_)
   on.exit(if (is.na(old)) Sys.unsetenv("RWS_DEDUP_PAYLOADS") else Sys.setenv(RWS_DEDUP_PAYLOADS = old))
   Sys.setenv(RWS_DEDUP_PAYLOADS = "1")
 
   for (mode in c("compact", "balanced")) {
+    expect_identical(borrowed_size(vectors, mode), 2^18)
     out <- rws_unserialize(rws_serialize(vectors, mode))
     expect_identical(out, vectors)
   }

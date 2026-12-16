@@ -60,23 +60,24 @@ reject either extension at the header.
 
 File writes and reads from [#270](https://github.com/kevinushey/rws/issues/270)
 on R 4.6.1, macOS arm64. Each pair compares `afe854b` with the extended
-history. Times are median milliseconds over seven repetitions (three
-for 32 columns), rounded to the nearest millisecond. Peak RSS is for
-a fresh process per case including inputs and restored values, measured
-with `/usr/bin/time -l`. Small timing and RSS differences can be noise.
+history. Times are median milliseconds from `bench::hires_time()` over
+nine repetitions after warmup (five for 32 columns). Peak RSS comes
+from separate runs of seven repetitions (three for 32 columns), with
+`/usr/bin/time -l` and a fresh process per case including inputs and
+restored values. Small timing and RSS differences can be noise.
 
 | Input | Mode | Bytes before / after | Save ms | Load ms | Peak MiB |
 | --- | --- | ---: | ---: | ---: | ---: |
-| Equal pair | balanced | 2,787,423 / 1,393,736 | 3 / 2 | 2 / 1 | 81.1 / 82.7 |
-| Equal pair | compact | 1,394,375 / 1,393,736 | 21 / 11 | 2 / 1 | 89.4 / 84.2 |
-| 32 intervening vectors | balanced | 584,126 / 566,934 | 2 / 1 | 0 / 1 | 74.7 / 79.2 |
-| 32 intervening vectors | compact | 584,126 / 566,934 | 20 / 19 | 0 / 1 | 75.5 / 76.2 |
-| Large equal pair | balanced | 24,823,375 / 24,823,375 | 26 / 26 | 11 / 12 | 161.9 / 161.5 |
-| Large equal pair | compact | 12,417,135 / 12,411,712 | 167 / 96 | 13 / 7 | 196.5 / 186.7 |
-| 32 unrelated columns | balanced | 44,596,568 / 44,596,568 | 48 / 50 | 21 / 22 | 237.3 / 236.3 |
-| 32 unrelated columns | compact | 44,596,568 / 44,596,568 | 634 / 671 | 22 / 22 | 262.2 / 294.8 |
-| Flights | balanced | 5,027,957 / 5,027,957 | 29 / 30 | 12 / 12 | 276.0 / 264.9 |
-| Flights | compact | 2,241,788 / 2,241,788 | 388 / 401 | 35 / 36 | 357.7 / 367.3 |
+| Equal pair | balanced | 2,787,423 / 1,393,736 | 3.49 / 2.03 | 1.34 / 0.79 | 81.1 / 82.7 |
+| Equal pair | compact | 1,394,375 / 1,393,736 | 21.21 / 11.27 | 1.54 / 0.76 | 89.4 / 84.2 |
+| 32 intervening vectors | balanced | 584,126 / 566,934 | 1.47 / 1.43 | 0.46 / 0.48 | 74.7 / 79.2 |
+| 32 intervening vectors | compact | 584,126 / 566,934 | 20.53 / 20.42 | 0.46 / 0.47 | 75.5 / 76.2 |
+| Large equal pair | balanced | 24,823,375 / 24,823,375 | 26.61 / 26.36 | 11.89 / 11.87 | 161.9 / 161.5 |
+| Large equal pair | compact | 12,417,135 / 12,411,712 | 165.62 / 91.72 | 13.35 / 6.51 | 196.5 / 186.7 |
+| 32 unrelated columns | balanced | 44,596,568 / 44,596,568 | 47.81 / 51.20 | 21.14 / 22.45 | 237.3 / 236.3 |
+| 32 unrelated columns | compact | 44,596,568 / 44,596,568 | 638.68 / 672.37 | 21.86 / 22.33 | 262.2 / 294.8 |
+| Flights | balanced | 5,027,957 / 5,027,957 | 28.38 / 28.72 | 11.71 / 12.00 | 276.0 / 264.9 |
+| Flights | compact | 2,241,788 / 2,241,788 | 377.01 / 383.19 | 34.04 / 33.54 | 357.7 / 367.3 |
 
 Start each example with `set.seed(270)`. The pairs use `list(x, x + 0)`
 with `x <- runif(336776)` or `x <- runif(3000000)` for the large pair.
