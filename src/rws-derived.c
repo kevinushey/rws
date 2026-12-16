@@ -10,8 +10,6 @@
 
 #include "rws-internal.h"
 
-#define BUDGET (24u * 1024 * 1024)
-#define SEGMENTS 16
 #define SAMPLE 64
 
 typedef rws_source source;
@@ -31,7 +29,7 @@ void rws_free_derived(rws_derived* cache)
 void rws_cache_derived(rws_histories* histories, const void* data, size_t rows, unsigned width)
 {
   rws_derived** cache = &histories->derived;
-  if (rows < RWS_DERIVED_MIN)
+  if (rows < RWS_KEY_MIN_ROWS)
     return;
   if (!*cache) {
     *cache = calloc(1, sizeof(rws_derived));
@@ -39,8 +37,8 @@ void rws_cache_derived(rws_histories* histories, const void* data, size_t rows, 
       Rf_error("rws: cannot allocate derived column history");
   }
   rws_derived* h = *cache;
-  size_t bytes = rows > BUDGET / width ? BUDGET : rows * width;
-  size_t budget = histories->row_maps ? 2 * BUDGET : BUDGET;
+  size_t bytes = rows > RWS_DERIVED_BUDGET / width ? RWS_DERIVED_BUDGET : rows * width;
+  size_t budget = histories->row_maps ? RWS_ROW_BUDGET : RWS_DERIVED_BUDGET;
   unsigned limit = histories->row_maps ? RWS_ROW_KEYS : RWS_DERIVED_KEYS;
   while (h->kept == limit || h->used + bytes > budget) {
     source* oldest = &h->keys[--h->kept];
@@ -63,7 +61,7 @@ void rws_cache_derived(rws_histories* histories, const void* data, size_t rows, 
   h->count = 0;
   while (h->count < h->kept && h->count < RWS_DERIVED_KEYS) {
     total += h->keys[h->count].bytes;
-    if (total > BUDGET)
+    if (total > RWS_DERIVED_BUDGET)
       break;
     h->count++;
   }
@@ -88,7 +86,7 @@ typedef struct plan {
   uint8_t key;
   uint16_t parameter;
   uint32_t start;
-  segment pieces[SEGMENTS];
+  segment pieces[RWS_DERIVED_SEGMENTS];
 } plan;
 
 static double number(const uint8_t* data, unsigned width, size_t i)
@@ -280,7 +278,7 @@ static bool affine_plan(plan* p, const block* b, sample* pairs)
     return true;
   }
   size_t from = 0;
-  for (unsigned j = 0; j < SEGMENTS; j++) {
+  for (unsigned j = 0; j < RWS_DERIVED_SEGMENTS; j++) {
     segment* s = &p->pieces[j];
     collect(pairs, b, from, SAMPLE);
     if (!fit(pairs, s))
@@ -317,7 +315,7 @@ size_t rws_encode_derived(rws_writer* w, const uint8_t* data, size_t n, unsigned
   const rws_derived* h = w->histories.derived;
   size_t start = w->prediction.start;
   size_t count = n / width;
-  if (!h || start >= BUDGET / 4 || count < SAMPLE)
+  if (!h || start >= RWS_DERIVED_BUDGET / 4 || count < SAMPLE)
     return 0;
 
   plan p;
@@ -368,7 +366,7 @@ void rws_decode_derived(rws_reader* r, size_t bytes, size_t n, unsigned width, u
   memcpy(&p.parameter, r->work + 2, 2);
   memcpy(&p.start, r->work + 4, 4);
   if (p.method > REMAINDER || !p.parameter ||
-      (p.method == AFFINE ? p.parameter > SEGMENTS : p.parameter < 2))
+      (p.method == AFFINE ? p.parameter > RWS_DERIVED_SEGMENTS : p.parameter < 2))
     rws_corrupt("invalid derived column transform");
   size_t count = n / width;
   if (!r->histories.derived || !p.key || p.key > r->histories.derived->count)

@@ -7,7 +7,6 @@
    selection bitmap or a packed column of zero-based source row numbers.
    Later vectors can use that map with any key of the same length. */
 enum { REUSE, BITMAP, INDEX };
-#define MAX_ROWS 524288
 
 typedef struct pair {
   const rws_source* key;
@@ -101,7 +100,7 @@ void rws_plan_rows(rws_derived* h, SEXP names, const SEXP* items, size_t n)
   unsigned best = 0;
   for (unsigned k = 0; k < h->kept; k++) {
     const rws_source* key = &h->keys[k];
-    if (!key->name || key->rows > MAX_ROWS || newest_key(h, key->name, key->rows, key->width) != k)
+    if (!key->name || key->rows > RWS_ROW_MAX_ROWS || newest_key(h, key->name, key->rows, key->width) != k)
       continue;
     for (size_t i = 0; i < n; i++) {
       if ((uintptr_t) STRING_ELT(names, i) != key->name)
@@ -110,7 +109,7 @@ void rws_plan_rows(rws_derived* h, SEXP names, const SEXP* items, size_t n)
       if (!rws_row_column(x) || TYPEOF(x) != (key->width == 4 ? INTSXP : REALSXP))
         continue;
       size_t size = (size_t) XLENGTH(x);
-      if (size < RWS_DERIVED_MIN || size > key->rows)
+      if (size < RWS_KEY_MIN_ROWS || size > key->rows)
         continue;
       unsigned matches = 1;
       for (unsigned j = 0; j < found; j++)
@@ -229,7 +228,7 @@ size_t rws_row_shape(rws_reader* r, unsigned width, const uint8_t** source)
   rws_derived* h = r->histories.derived;
   unsigned slot = rws_get_u8(r);
   unsigned mode = rws_get_u8(r);
-  if (!h || slot >= h->kept || h->keys[slot].width != width || h->keys[slot].rows > MAX_ROWS)
+  if (!h || slot >= h->kept || h->keys[slot].width != width || h->keys[slot].rows > RWS_ROW_MAX_ROWS)
     rws_corrupt("invalid row map source");
   *source = h->keys[slot].data;
   size_t rows = h->keys[slot].rows;
@@ -240,7 +239,7 @@ size_t rws_row_shape(rws_reader* r, unsigned width, const uint8_t** source)
     return map->rows;
   }
   uint64_t n = rws_get_varint(r);
-  if (mode > INDEX || n < RWS_DERIVED_MIN || n > rows)
+  if (mode > INDEX || n < RWS_KEY_MIN_ROWS || n > rows)
     rws_corrupt("invalid row map dimensions");
   map->rows = (size_t) n;
   map->source_rows = rows;

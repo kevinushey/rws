@@ -1924,36 +1924,19 @@ static void set_translation(rws_reader* r)
 
 uint8_t rws_read_header(rws_reader* r)
 {
-  uint8_t header[RWS_MAGIC_SIZE + 6];
-  rws_get_bytes(r, header, sizeof(header));
-  if (memcmp(header, RWS_MAGIC, RWS_MAGIC_SIZE) != 0)
-    Rf_error("rws: input was not written by rws");
+  uint8_t bytes[RWS_HEADER_SIZE];
+  rws_get_bytes(r, bytes, sizeof(bytes));
+  rws_header header = rws_decode_header(bytes);
 
-  uint32_t version;
-  memcpy(&version, header + RWS_MAGIC_SIZE + 1, sizeof(version));
-  r->block_versions = version & RWS_BLOCK_VERSIONS;
-  r->frame_cells = (version & RWS_VERSION_FRAME_CELLS) != 0;
-  r->promise_state = (version & RWS_VERSION_PROMISE_STATE) != 0;
-  if ((version & ~(r->block_versions | RWS_VERSION_FRAME_CELLS | RWS_VERSION_PROMISE_STATE)) != RWS_FORMAT_VERSION) {
-    Rf_error(
-      "rws: input has format version %u, but this version of rws reads version %u",
-      (unsigned) version,
-      (unsigned) RWS_FORMAT_VERSION
-    );
-  }
+  /* Configure the reader once, after validating the complete feature set. */
+  uint8_t flags = header.flags;
+  r->frame_cells = (header.extensions & RWS_VERSION_FRAME_CELLS) != 0;
+  r->promise_state = (header.extensions & RWS_VERSION_PROMISE_STATE) != 0;
+  r->shadowed = (flags & RWS_HEADER_SHADOWED) != 0;
+  r->dictionaries = (flags & RWS_HEADER_DICTIONARIES) != 0;
+  r->chunks = (flags & RWS_HEADER_CHUNKS) != 0;
 
-  uint8_t flags = header[RWS_MAGIC_SIZE + 5];
-  if (r->block_versions && !(flags & RWS_HEADER_BLOCKS))
-    rws_corrupt("block filters require compression");
-  if (r->block_versions & RWS_VERSION_PAYLOAD_WINDOW) {
-    if (!(flags & RWS_HEADER_PAYLOADS))
-      rws_corrupt("payload window requires payload references");
-    bool large = (flags & RWS_HEADER_LARGE_WINDOW) != 0;
-    r->histories.payloads.budget = large ? RWS_PAYLOAD_LARGE_BUDGET : RWS_PAYLOAD_BUDGET;
-  } else if (flags & RWS_HEADER_LARGE_WINDOW) {
-    Rf_error("rws: input uses features that this version of rws does not know");
-  }
-
+  r->block_versions = header.extensions & RWS_BLOCK_VERSIONS;
   r->histories.predict = (r->block_versions & RWS_VERSION_PREDICT) != 0;
   r->histories.transform = (r->block_versions & RWS_VERSION_COLUMNS) != 0;
   r->histories.derive = (r->block_versions & RWS_VERSION_DERIVED) != 0;
@@ -1961,16 +1944,10 @@ uint8_t rws_read_header(rws_reader* r)
     r->histories.vector_chunks = RWS_CHUNKS_READ;
   r->histories.row_maps = (r->block_versions & RWS_VERSION_ROW_MAPS) != 0;
   r->histories.payloads.enabled = (flags & RWS_HEADER_PAYLOADS) != 0;
-  if (r->histories.payloads.enabled && !(flags & RWS_HEADER_BLOCKS))
-    rws_corrupt("payload references require compression");
-
-  r->shadowed = (flags & RWS_HEADER_SHADOWED) != 0;
-  r->dictionaries = (flags & RWS_HEADER_DICTIONARIES) != 0;
-  r->chunks = (flags & RWS_HEADER_CHUNKS) != 0;
-  if (r->chunks && !r->dictionaries)
-    rws_corrupt("chunked dictionaries require dictionaries");
-  if (r->dictionaries && !(flags & RWS_HEADER_BLOCKS))
-    rws_corrupt("string dictionaries require compression");
+  if (r->block_versions & RWS_VERSION_PAYLOAD_WINDOW) {
+    bool large = (flags & RWS_HEADER_LARGE_WINDOW) != 0;
+    r->histories.payloads.budget = large ? RWS_PAYLOAD_LARGE_BUDGET : RWS_PAYLOAD_BUDGET;
+  }
 
   if (flags & RWS_HEADER_ENCODING) {
     size_t size = rws_get_u8(r);
@@ -1990,7 +1967,7 @@ uint8_t rws_read_header(rws_reader* r)
   if (flags & RWS_HEADER_BLOCKS)
     rws_reader_start_blocks(r);
 
-  return header[RWS_MAGIC_SIZE];
+  return header.content;
 }
 
 SEXP rws_read_object(rws_reader* r)
