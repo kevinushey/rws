@@ -1,11 +1,33 @@
 # Keeping several workspace snapshots
 
-**Try shared chunks in a separate, opt-in archive. Keep ordinary saves
-self-contained.** For [#281](https://github.com/kevinushey/rws/issues/281),
+**Keep ordinary session saves self-contained. Only consider shared
+chunks for users who retain several versions.** For [#281](https://github.com/kevinushey/rws/issues/281),
 ten compact workspaces with the same 25,000 flights and ten different fits
 occupied 688,128 bytes together, down from 2,031,335. The extra work to
 archive and restore them came to 14 ms per MiB saved. With ten fresh random
 vectors the archive grew by 4.3% and pruning took 26 ms.
+
+## One session or one remote job
+
+When the next session only needs the latest workspace, compare against
+**one** file. The `latest` trial adds each completed file to the shared
+store, prunes all older manifests immediately and exports the current
+version once. It checks each export against its standalone input. Here
+are final sizes and median additional times from a separate seven-round
+run, including pruning on each update.
+
+| History | Latest file, bytes | Store, bytes | Extra update, ms | Extra restore, ms |
+| --- | ---: | ---: | ---: | ---: |
+| Same vector | 706,231 | 745,472 | 1.87 | 0.73 |
+| One edit | 706,224 | 753,664 | 2.57 | 0.71 |
+| Rewrites | 706,290 | 757,760 | 8.08 | 0.79 |
+| Flights | 203,207 | 245,760 | 1.64 | 0.32 |
+| Million doubles | 7,060,155 | 7,327,744 | 10.79 | 5.63 |
+
+The extra index and database pages made each case larger. A standalone
+export for a remote machine is byte-identical to the original file, so
+it saves no transfer time. Sending only new pieces would require a cache
+at the destination and a protocol to agree on which pieces it holds.
 
 ## Where reuse happens
 
@@ -125,10 +147,12 @@ python3 -B tools/snapshots/bench.py > histories.csv
 Measurements used R 4.6.1 on macOS arm64, nycflights13 1.0.2,
 lobstr 1.2.2, Python 3.15.3 and SQLite 3.55.0. Tables give medians
 of seven histories. Within each, later saves and shuffled restores are
-means over nine and ten operations respectively. In the CSV the two
-store rows give additional time. The ratio uses each round's
+means over nine and ten operations respectively. In the CSV the three
+store rows give additional time. Compare `latest` with `latest_file_bytes`.
+For `latest` the update time includes pruning and restores are sequential.
+The other two stores use shuffled restores. The ratio uses each round's
 `initial_ms + 9 * update_ms + 10 * restore_ms` before taking the median.
-The two store runs use the same files in randomized scheme order.
+Store runs use the same files in randomized scheme order.
 R checks bindings, values, a locked alias, separate copies and a
 self-reference. Every export is compared with the complete original
 file outside the timer. Worker startup, opening the database for reads,

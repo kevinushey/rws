@@ -43,15 +43,6 @@ def history(root, kind, scheme, seed):
 
     path = root / scheme
     target = root / "export.rws"
-    writes, reads = [], []
-    start = perf_counter()
-    with closing(create(path, scheme)) as db:
-        for i, file in files.items():
-            if save(db, file) != i:
-                raise ValueError("unexpected version number")
-            writes.append(ms(start))
-            start = perf_counter()
-    size = path.stat().st_size
 
     def check(i):
         start = perf_counter()
@@ -62,6 +53,24 @@ def history(root, kind, scheme, seed):
             raise ValueError(f"version {i} changed")
         target.unlink()
         return duration
+
+    writes, reads = [], []
+    start = perf_counter()
+    with closing(create(path, "chunks" if scheme == "latest" else scheme)) as db:
+        for i, file in files.items():
+            if save(db, file) != i:
+                raise ValueError("unexpected version number")
+            if scheme == "latest":
+                prune(db, [i])
+            writes.append(ms(start))
+            if scheme == "latest":
+                reads.append(check(i))
+            start = perf_counter()
+    size = path.stat().st_size
+
+    if scheme == "latest":
+        return (size, writes[0], mean(writes[1:]), mean(reads),
+                None, size, peak(resource.RUSAGE_SELF))
 
     with closing(sqlite3.connect(path)) as db:
         for i in order:
@@ -79,17 +88,17 @@ def history(root, kind, scheme, seed):
 def main():
     writer = csv.writer(sys.stdout)
     writer.writerow(["case", "round", "scheme", "bytes", "initial_ms", "update_ms",
-                     "restore_ms", "prune_ms", "retained_bytes", "peak_mib"])
+                     "restore_ms", "prune_ms", "retained_bytes", "peak_mib", "latest_file_bytes"])
     rng = random.Random(281)
     for kind in ("unchanged", "edit", "bindings", "rewrite", "flights", "sharing", "large"):
         for trial in range(1, 8):
             with TemporaryDirectory() as tmp:
                 root = Path(tmp) / "files"
-                for scheme in ["files"] + rng.sample(["chunks", "delta"], 2):
+                for scheme in ["files"] + rng.sample(["chunks", "delta", "latest"], 3):
                     # A fresh process for each peak. Exclude startup from timings.
                     with ProcessPoolExecutor(1, mp_context=get_context("spawn")) as pool:
                         result = pool.submit(history, root, kind, scheme, trial).result()
-                    writer.writerow([kind, trial, scheme, *result])
+                    writer.writerow([kind, trial, scheme, *result, (root / "10.rws").stat().st_size])
                     sys.stdout.flush()
 
 
