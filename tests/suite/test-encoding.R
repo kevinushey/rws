@@ -3,6 +3,27 @@
 # knows it, and the library has to say what R says without asking R for it
 # each time.
 
+test_that("an unsupported native encoding warns once for all strings", {
+  skip_if_not(isTRUE(l10n_info()[["UTF-8"]]))
+  strings <- c("caf\u00e9", "na\u00efve", "\u00e0 la", "r\u00e9sum\u00e9")
+  Encoding(strings) <- "unknown"
+
+  bytes <- rws_serialize(strings, "none")
+  at <- grepRaw("UTF-8", bytes, fixed = TRUE)
+  skip_if(length(at) != 1L, "header does not name UTF-8")
+  bytes[at:(at + 4L)] <- charToRaw("XXXXX")
+
+  warnings <- character()
+  restored <- withCallingHandlers(rws_unserialize(bytes), warning = function(w) {
+    warnings <<- c(warnings, conditionMessage(w))
+    invokeRestart("muffleWarning")
+  })
+
+  expect_identical(restored, strings)
+  expect_length(warnings, 3L)
+  expect_identical(warnings[3L], "rws: strings not representable in native encoding will not be translated")
+})
+
 test_that("a header names the encoding that R's serialization names, as the locale changes", {
   initial <- Sys.getlocale("LC_CTYPE")
   on.exit(Sys.setlocale("LC_CTYPE", initial))
