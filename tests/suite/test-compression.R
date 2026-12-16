@@ -1815,6 +1815,28 @@ test_that("Numeric palettes preserve distinct bit patterns", {
   expect_compressed_roundtrip(sample(runif(2049), 131072, TRUE))
 })
 
+test_that("palettes keep first-use order and check the last index at both widths", {
+  compression_test({
+    Sys.setenv(RWS_PALETTE = 1)
+    set.seed(264)
+    ids <- c(0:8, sample(0:8, 8194L, TRUE))
+    for (values in list(sample.int(2^30, 9L), c(runif(5), -0, 0, NA_real_, NaN))) {
+      x <- values[ids + 1L]
+      bytes <- rws_serialize(x)
+      blocks <- written_blocks(bytes)
+      expect_identical(blocks$filter[2], "palette")
+      payload <- c(writeBin(9L, raw(), size = 2), writeBin(values, raw()), packed_codes(ids, 4))
+      at <- blocks$payload[2] - 1L
+      expect_identical(bytes[at + seq_along(payload)], payload)
+      expect_identical(writeBin(rws_unserialize(bytes), raw()), writeBin(x, raw()))
+
+      # An odd number of four-bit indices leaves one in the last byte.
+      bytes[at + length(payload)] <- as.raw(9)
+      expect_error(rws_unserialize(bytes), "invalid palette index")
+    }
+  })
+})
+
 test_that("XOR prediction resets at every block and preserves special values", {
   compression_test({
     set.seed(99)

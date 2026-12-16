@@ -1662,11 +1662,20 @@ void rws_unpack(
    fixed-width indices. The count determines the width. */
 #define PALETTE_LIMIT 2048
 
-static uint16_t index_patterns(rws_block_workspace* w, const uint8_t* data, size_t rows, unsigned width,
-                               uint8_t* entries, unsigned limit)
+/* Pass a constant width so the unaligned copies and comparisons become
+   single loads and stores. Both dictionary limits are powers of two. */
+static inline uint16_t index_patterns(
+  rws_block_workspace* w,
+  const uint8_t* data,
+  size_t rows,
+  unsigned width,
+  uint8_t* entries,
+  unsigned limit
+)
 {
   /* The packing scratch is idle. Store ids plus one in a half-full table. */
-  unsigned shift = 64 - bits_for(2 * limit - 1);
+  unsigned mask = 2 * limit - 1;
+  unsigned shift = 64 - bits_for(mask);
   int64_t* slots = w->wholes;
   memset(slots, 0, 2 * limit * sizeof(*slots));
   uint16_t count = 0;
@@ -1677,7 +1686,7 @@ static uint16_t index_patterns(rws_block_workspace* w, const uint8_t* data, size
     key ^= key >> 32;
     size_t at = (size_t) ((key * UINT64_C(0x9e3779b97f4a7c15)) >> shift);
     while (slots[at] != 0 && memcmp(entries + (slots[at] - 1) * width, value, width) != 0)
-      at = (at + 1) % (2 * limit);
+      at = (at + 1) & mask;
 
     if (slots[at] == 0) {
       if (count == limit)
@@ -1693,7 +1702,8 @@ static uint16_t index_patterns(rws_block_workspace* w, const uint8_t* data, size
 size_t rws_encode_palette(rws_block_workspace* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest)
 {
   uint8_t* entries = dest + sizeof(uint16_t);
-  uint16_t count = index_patterns(w, data, n / width, width, entries, PALETTE_LIMIT);
+  uint16_t count = width == 4 ? index_patterns(w, data, n / 4, 4, entries, PALETTE_LIMIT)
+                              : index_patterns(w, data, n / 8, 8, entries, PALETTE_LIMIT);
   if (count < 2)
     return 0;
   unsigned bits = bits_for(count - 1);
@@ -1703,6 +1713,23 @@ size_t rws_encode_palette(rws_block_workspace* w, const uint8_t* data, size_t n,
   memcpy(dest, &count, sizeof(count));
   pack_bits(w->codes, n / width, bits, entries + count * width);
   return size;
+}
+
+static inline void expand_palette(
+  const uint8_t* entries,
+  uint16_t count,
+  const uint32_t* codes,
+  size_t rows,
+  unsigned width,
+  uint8_t* dest
+)
+{
+  for (size_t i = 0; i < rows; i++) {
+    uint32_t index = codes[i];
+    if (index >= count)
+      rws_corrupt("invalid palette index");
+    memcpy(dest + i * width, entries + index * width, width);
+  }
 }
 
 void rws_decode_palette(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest)
@@ -1719,11 +1746,10 @@ void rws_decode_palette(rws_reader* r, size_t bytes, size_t n, unsigned width, u
     rws_corrupt("invalid palette length");
   const uint8_t* entries = r->work + sizeof(count);
   unpack_bits(entries + count * width, n / width, bits, r->codes);
-  for (size_t i = 0; i < n / width; i++) {
-    if (r->codes[i] >= count)
-      rws_corrupt("invalid palette index");
-    memcpy(dest + i * width, entries + r->codes[i] * width, width);
-  }
+  if (width == 4)
+    expand_palette(entries, count, r->codes, n / 4, 4, dest);
+  else
+    expand_palette(entries, count, r->codes, n / 8, 8, dest);
 }
 
 /* Wider double dictionaries use a shuffled Zstandard frame for the
