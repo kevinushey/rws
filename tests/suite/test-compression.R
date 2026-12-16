@@ -1825,6 +1825,28 @@ test_that("Numeric palettes preserve distinct bit patterns", {
   expect_compressed_roundtrip(sample(runif(2049), 131072, TRUE))
 })
 
+test_that("palettes keep first-use order and check the last index at both widths", {
+  compression_test({
+    Sys.setenv(RWS_PALETTE = 1)
+    set.seed(264)
+    ids <- c(0:8, sample(0:8, 8194L, TRUE))
+    for (values in list(sample.int(2^30, 9L), c(runif(5), -0, 0, NA_real_, NaN))) {
+      x <- values[ids + 1L]
+      bytes <- rws_serialize(x)
+      blocks <- written_blocks(bytes)
+      expect_identical(blocks$filter[2], "palette")
+      payload <- c(writeBin(9L, raw(), size = 2), writeBin(values, raw()), packed_codes(ids, 4))
+      at <- blocks$payload[2] - 1L
+      expect_identical(bytes[at + seq_along(payload)], payload)
+      expect_identical(writeBin(rws_unserialize(bytes), raw()), writeBin(x, raw()))
+
+      # An odd number of four-bit indices leaves one in the last byte.
+      bytes[at + length(payload)] <- as.raw(9)
+      expect_error(rws_unserialize(bytes), "invalid palette index")
+    }
+  })
+})
+
 test_that("XOR prediction resets at every block and preserves special values", {
   compression_test({
     set.seed(99)
@@ -1878,6 +1900,51 @@ test_that("Ordered integers and exact decimals can use adjacent differences", {
   expect_compressed_roundtrip(c(-2147483647L, 2147483647L, ids, NA_integer_))
   expect_compressed_roundtrip(c(-0, Inf, ids / 10, NA_real_, NaN, runif(40000)))
   expect_compressed_roundtrip(sample(ids))
+})
+
+test_that("integer deltas preserve signed differences and partial groups of codes", {
+  compression_test({
+    Sys.setenv(RWS_DELTA = 1)
+    set.seed(264)
+    # Only the first group contains the minimum and only the tail contains
+    # the maximum. Losing either would leave a two-bit range.
+    steps <- sample(-2:0, 8197L, TRUE)
+    steps[256L] <- -3L
+    steps[length(steps)] <- 1L
+    x <- cumsum(c(-100L, steps))
+    bytes <- rws_serialize(x)
+    blocks <- written_blocks(bytes)
+    expect_identical(blocks$filter[2], "delta")
+    codes <- packed_codes(steps + 3L, 3)
+    expect_identical(bytes[blocks$payload[2] + 18L + seq_along(codes)], codes)
+    expect_identical(rws_unserialize(bytes), x)
+
+    # The span needs all 32 bits. Move the minimum through all four lanes
+    # and put the maximum at the end of each possible tail.
+    for (n in 8192:8195) {
+      offsets <- sample(1:3, n, TRUE)
+      offsets[n - 7L] <- 0L
+      offsets[n] <- 4L
+      wide <- as.integer(cumsum(c(-1500000000, 350000 + offsets)))
+      for (sign in c(1L, -1L)) {
+        bytes <- rws_serialize(sign * wide)
+        blocks <- written_blocks(bytes)
+        expect_identical(blocks$filter[2], "delta")
+        codes <- packed_codes(if (sign > 0) offsets else 4L - offsets, 3)
+        expect_identical(bytes[blocks$payload[2] + 18L + seq_along(codes)], codes)
+        expect_identical(rws_unserialize(bytes), sign * wide)
+      }
+    }
+
+    # The missing value does not advance the predictor.
+    expect_compressed_roundtrip(append(x, NA_integer_, after = 4096L))
+    # Subtracting in 32 bits would make the two huge jumps look like
+    # small steps that fit in the same few bits as the rest.
+    edge <- -2147483647L
+    extremes <- c(edge, -edge, edge, edge + cumsum(steps + 3L))
+    expect_false(any(written_blocks(rws_serialize(extremes))$filter == "delta"))
+    expect_compressed_roundtrip(extremes)
+  })
 })
 
 test_that("delta headers and reconstructed ranges are checked independently", {

@@ -709,6 +709,30 @@ static void unpack_bits(const uint8_t* restrict source, size_t count, unsigned b
   }
 }
 
+/* The packed stream starts at a byte boundary even when a filter has
+   written its own header or dictionary first. Only the remaining codes
+   need the scalar loops. As for unpack_bits(), allow RWS_PACK_SLACK
+   readable bytes after the stream. */
+static void pack_codes(const uint32_t* codes, size_t count, unsigned bits, uint8_t* dest)
+{
+  if (bits == 0)
+    return;
+
+  size_t done = pack_bytes(codes, count, bits, dest);
+  pack_bits(codes + done, count - done, bits, dest + rws_packed_size(done, bits));
+}
+
+static void unpack_codes(const uint8_t* source, size_t count, unsigned bits, uint32_t* codes)
+{
+  if (bits == 0) {
+    memset(codes, 0, count * sizeof(*codes));
+    return;
+  }
+
+  size_t done = unpack_bytes(source, count, bits, codes);
+  unpack_bits(source + rws_packed_size(done, bits), count - done, bits, codes + done);
+}
+
 /* ---- packing: integers and logical values ---- */
 
 /* NA is the one special element, and is not written out with the block. */
@@ -882,9 +906,14 @@ static unsigned sample_grid(const uint8_t* data, size_t count)
   return 0;
 }
 
-#define PATCH_LIMIT 1024
-
-bool rws_plan_grid(rws_writer* w, const uint8_t* data, size_t n, rws_packing* plan, bool* patch)
+bool rws_plan_grid(
+  rws_block_workspace* w,
+  bool allow_patches,
+  const uint8_t* data,
+  size_t n,
+  rws_packing* plan,
+  bool* patch
+)
 {
   size_t count = n / 8;
   unsigned scale = sample_grid(data, count);
@@ -914,7 +943,7 @@ bool rws_plan_grid(rws_writer* w, const uint8_t* data, size_t n, rws_packing* pl
         else
           patches = true;
       }
-      if (patches && (!w->try_patches || exceptions > PATCH_LIMIT))
+      if (patches && (!allow_patches || exceptions > RWS_PATCH_LIMIT))
         return false;
     }
   }
@@ -1513,6 +1542,12 @@ static void double_codes(
   }
 }
 
+typedef enum {
+  SCALE_NONE,
+  SCALE_DIVIDE,
+  SCALE_MULTIPLY
+} scale_operation;
+
 /* Add as integers so cancellation gives positive zero even when rounding
    downward. The base is at most 2^53 in magnitude. Select the bits
    after the arithmetic to preserve signed zeros and NaN payloads. */
@@ -1522,9 +1557,9 @@ static inline void decode_doubles(
   const rws_packing* packing,
   uint8_t* restrict dest,
   unsigned specials,
-  bool divides
+  scale_operation operation,
+  double factor
 ) {
-  double divisor = packing->exponent <= RWS_MAX_EXPONENT ? powers_of_ten[packing->exponent] : 1;
   int64_t base = packing->base;
   uint32_t mask = code_mask(packing->bits);
 
@@ -1534,8 +1569,10 @@ static inline void decode_doubles(
 
   for (size_t i = 0; i < count; i++) {
     double x = (double) (base + codes[i]);
-    if (divides)
-      x = packing->exponent <= RWS_MAX_EXPONENT ? x / divisor : grid_value(x, packing->exponent);
+    if (operation == SCALE_DIVIDE)
+      x /= factor;
+    else if (operation == SCALE_MULTIPLY)
+      x *= factor;
 
     uint64_t bits;
     memcpy(&bits, &x, sizeof(bits));
@@ -1549,6 +1586,12 @@ static inline void decode_doubles(
   }
 }
 
+/* Keep both the operation and the number of special values constant in
+   each loop. Otherwise clang can merge the four special-value cases and
+   test for all three patterns even on blocks that have none. */
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((always_inline))
+#endif
 static inline void decode_at_scale(
   const uint32_t* restrict codes,
   size_t count,
@@ -1556,10 +1599,17 @@ static inline void decode_at_scale(
   uint8_t* restrict dest,
   unsigned specials
 ) {
-  if (packing->exponent == 0)
-    decode_doubles(codes, count, packing, dest, specials, false);
-  else
-    decode_doubles(codes, count, packing, dest, specials, true);
+  unsigned scale = packing->exponent;
+  if (scale == 0) {
+    decode_doubles(codes, count, packing, dest, specials, SCALE_NONE, 1);
+  } else if (scale > RWS_MAX_EXPONENT && scale <= 2 * RWS_MAX_EXPONENT) {
+    /* Only a product grid uses a rounded reciprocal. See grid_value(). */
+    double multiplier = 1.0 / powers_of_ten[scale - RWS_MAX_EXPONENT];
+    decode_doubles(codes, count, packing, dest, specials, SCALE_MULTIPLY, multiplier);
+  } else {
+    double divisor = scale <= RWS_MAX_EXPONENT ? powers_of_ten[scale] : (double) (scale - RWS_GRID_OFFSET);
+    decode_doubles(codes, count, packing, dest, specials, SCALE_DIVIDE, divisor);
+  }
 }
 
 static void doubles_from_codes(
@@ -1601,9 +1651,7 @@ void rws_pack(
   else
     double_codes(data, count, packing, wholes, codes);
 
-  unsigned bits = packing->bits;
-  size_t done = pack_bytes(codes, count, bits, dest);
-  pack_bits(codes + done, count - done, bits, dest + rws_packed_size(done, bits));
+  pack_codes(codes, count, packing->bits, dest);
 }
 
 /*
@@ -1642,8 +1690,7 @@ void rws_unpack(
     return;
   }
 
-  size_t done = unpack_bytes(source, count, bits, codes);
-  unpack_bits(source + rws_packed_size(done, bits), count - done, bits, codes + done);
+  unpack_codes(source, count, bits, codes);
 
   if (width == 4)
     integers_from_codes(codes, count, packing, dest);
@@ -1652,14 +1699,21 @@ void rws_unpack(
 }
 
 /* A 16-bit count, distinct original patterns in first-use order, then
-   fixed-width indices. The count determines the width. */
-#define PALETTE_LIMIT 2048
-
-static uint16_t index_patterns(rws_writer* w, const uint8_t* data, size_t rows, unsigned width,
-                               uint8_t* entries, unsigned limit)
+   fixed-width indices. The count determines the width.
+   Pass a constant width so the unaligned copies and comparisons become
+   single loads and stores. Both dictionary limits are powers of two. */
+static inline uint16_t index_patterns(
+  rws_block_workspace* w,
+  const uint8_t* data,
+  size_t rows,
+  unsigned width,
+  uint8_t* entries,
+  unsigned limit
+)
 {
   /* The packing scratch is idle. Store ids plus one in a half-full table. */
-  unsigned shift = 64 - bits_for(2 * limit - 1);
+  unsigned mask = 2 * limit - 1;
+  unsigned shift = 64 - bits_for(mask);
   int64_t* slots = w->wholes;
   memset(slots, 0, 2 * limit * sizeof(*slots));
   uint16_t count = 0;
@@ -1670,7 +1724,7 @@ static uint16_t index_patterns(rws_writer* w, const uint8_t* data, size_t rows, 
     key ^= key >> 32;
     size_t at = (size_t) ((key * UINT64_C(0x9e3779b97f4a7c15)) >> shift);
     while (slots[at] != 0 && memcmp(entries + (slots[at] - 1) * width, value, width) != 0)
-      at = (at + 1) % (2 * limit);
+      at = (at + 1) & mask;
 
     if (slots[at] == 0) {
       if (count == limit)
@@ -1683,10 +1737,11 @@ static uint16_t index_patterns(rws_writer* w, const uint8_t* data, size_t rows, 
   return count;
 }
 
-size_t rws_encode_palette(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest)
+size_t rws_encode_palette(rws_block_workspace* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest)
 {
   uint8_t* entries = dest + sizeof(uint16_t);
-  uint16_t count = index_patterns(w, data, n / width, width, entries, PALETTE_LIMIT);
+  uint16_t count = width == 4 ? index_patterns(w, data, n / 4, 4, entries, RWS_PALETTE_LIMIT)
+                              : index_patterns(w, data, n / 8, 8, entries, RWS_PALETTE_LIMIT);
   if (count < 2)
     return 0;
   unsigned bits = bits_for(count - 1);
@@ -1694,8 +1749,25 @@ size_t rws_encode_palette(rws_writer* w, const uint8_t* data, size_t n, unsigned
   if (size >= n)
     return 0;
   memcpy(dest, &count, sizeof(count));
-  pack_bits(w->codes, n / width, bits, entries + count * width);
+  pack_codes(w->codes, n / width, bits, entries + count * width);
   return size;
+}
+
+static inline void expand_palette(
+  const uint8_t* entries,
+  uint16_t count,
+  const uint32_t* codes,
+  size_t rows,
+  unsigned width,
+  uint8_t* dest
+)
+{
+  for (size_t i = 0; i < rows; i++) {
+    uint32_t index = codes[i];
+    if (index >= count)
+      rws_corrupt("invalid palette index");
+    memcpy(dest + i * width, entries + index * width, width);
+  }
 }
 
 void rws_decode_palette(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest)
@@ -1704,27 +1776,25 @@ void rws_decode_palette(rws_reader* r, size_t bytes, size_t n, unsigned width, u
   if (bytes < sizeof(count))
     rws_corrupt("invalid palette length");
   memcpy(&count, r->work, sizeof(count));
-  if (count < 2 || count > PALETTE_LIMIT || count > n / width)
+  if (count < 2 || count > RWS_PALETTE_LIMIT || count > n / width)
     rws_corrupt("invalid palette size");
 
   unsigned bits = bits_for(count - 1);
   if (bytes != sizeof(count) + count * width + rws_packed_size(n / width, bits))
     rws_corrupt("invalid palette length");
   const uint8_t* entries = r->work + sizeof(count);
-  unpack_bits(entries + count * width, n / width, bits, r->codes);
-  for (size_t i = 0; i < n / width; i++) {
-    if (r->codes[i] >= count)
-      rws_corrupt("invalid palette index");
-    memcpy(dest + i * width, entries + r->codes[i] * width, width);
-  }
+  unpack_codes(entries + count * width, n / width, bits, r->codes);
+  if (width == 4)
+    expand_palette(entries, count, r->codes, n / 4, 4, dest);
+  else
+    expand_palette(entries, count, r->codes, n / 8, 8, dest);
 }
 
 /* Wider double dictionaries use a shuffled Zstandard frame for the
    sorted patterns, then the same fixed-width indices as a palette.
    Requiring a few exact repeats in a sample spares high-cardinality
    blocks the full hash table. */
-#define DOUBLE_LIMIT 16384
-typedef char rws_double_table_fits[DOUBLE_LIMIT * 16 <= RWS_BLOCK_SIZE ? 1 : -1];
+typedef char rws_double_table_fits[RWS_DOUBLE_LIMIT * 16 <= RWS_BLOCK_SIZE ? 1 : -1];
 
 static bool repeated_doubles(const uint8_t* data, size_t count)
 {
@@ -1745,10 +1815,10 @@ static bool repeated_doubles(const uint8_t* data, size_t count)
 /* Sort by unsigned pattern, so negative values are in reverse order
    and no comparisons can merge signed zeros or NaNs. The table is no
    longer needed. Reuse it for a stable radix sort of the original ids. */
-static void sort_dictionary(rws_writer* w, const uint8_t* entries, size_t count, size_t rows)
+static void sort_dictionary(rws_block_workspace* w, const uint8_t* entries, size_t count, size_t rows)
 {
   int64_t* order = w->wholes;
-  int64_t* next = order + DOUBLE_LIMIT;
+  int64_t* next = order + RWS_DOUBLE_LIMIT;
   for (size_t i = 0; i < count; i++)
     order[i] = (int64_t) i;
   for (size_t byte = 0; byte < 8; byte++) {
@@ -1782,13 +1852,13 @@ static void sort_dictionary(rws_writer* w, const uint8_t* entries, size_t count,
   rws_shuffle(sorted, (uint8_t*) w->wholes, 8 * count, 8);
 }
 
-size_t rws_encode_double_dictionary(rws_writer* w, const uint8_t* data, size_t n, uint8_t* dest)
+size_t rws_encode_double_dictionary(rws_block_workspace* w, const uint8_t* data, size_t n, uint8_t* dest)
 {
   size_t rows = n / 8;
   if (rows < 4096 || !repeated_doubles(data, rows))
     return 0;
-  uint16_t count = index_patterns(w, data, rows, 8, dest, DOUBLE_LIMIT);
-  if (count <= PALETTE_LIMIT)
+  uint16_t count = index_patterns(w, data, rows, 8, dest, RWS_DOUBLE_LIMIT);
+  if (count <= RWS_PALETTE_LIMIT)
     return 0;
 
   unsigned bits = bits_for(count - 1);
@@ -1799,7 +1869,7 @@ size_t rws_encode_double_dictionary(rws_writer* w, const uint8_t* data, size_t n
   if (!bytes)
     return 0;
   memcpy(dest, &count, sizeof(count));
-  pack_bits(w->codes, rows, bits, dest + sizeof(count) + bytes);
+  pack_codes(w->codes, rows, bits, dest + sizeof(count) + bytes);
   return sizeof(count) + bytes + packed;
 }
 
@@ -1810,7 +1880,7 @@ void rws_decode_double_dictionary(rws_reader* r, size_t bytes, size_t n, uint8_t
   if (bytes < sizeof(count))
     rws_corrupt("invalid double dictionary length");
   memcpy(&count, r->work, sizeof(count));
-  if (count <= PALETTE_LIMIT || count > DOUBLE_LIMIT || count > rows)
+  if (count <= RWS_PALETTE_LIMIT || count > RWS_DOUBLE_LIMIT || count > rows)
     rws_corrupt("invalid double dictionary size");
   unsigned bits = bits_for(count - 1);
   size_t packed = rws_packed_size(rows, bits);
@@ -1821,7 +1891,7 @@ void rws_decode_double_dictionary(rws_reader* r, size_t bytes, size_t n, uint8_t
 
   uint8_t* entries = (uint8_t*) (r->codes + rows);
   rws_unshuffle(dest, entries, count * 8, 8);
-  unpack_bits(r->work + bytes - packed, rows, bits, r->codes);
+  unpack_codes(r->work + bytes - packed, rows, bits, r->codes);
   for (size_t i = 0; i < rows; i++) {
     if (r->codes[i] >= count)
       rws_corrupt("invalid double dictionary index");
@@ -1831,7 +1901,7 @@ void rws_decode_double_dictionary(rws_reader* r, size_t bytes, size_t n, uint8_t
 
 /* The predictor resets to zero at every block. Its first residual is
    the original pattern. No floating-point operation is involved. */
-size_t rws_encode_xor64(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest)
+size_t rws_encode_xor64(rws_block_workspace* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest)
 {
   uint8_t* residuals = (uint8_t*) w->codes;
   uint8_t* planes = (uint8_t*) w->wholes;
@@ -1893,10 +1963,112 @@ static bool promising_deltas(const uint8_t* data, size_t count, size_t best)
   return DELTA_HEADER + rws_packed_size(count - 1, bits) <= best * 7 / 8;
 }
 
-size_t rws_encode_delta(rws_writer* w, const uint8_t* data, size_t n, unsigned width, size_t best, uint8_t* dest)
+/* Load each integer separately. An eight-byte load at a four-byte
+   stride prevents GCC from vectorizing the adjacent differences. */
+static inline int32_t delta_integer(const uint8_t* data, size_t i)
+{
+  int32_t value;
+  memcpy(&value, data + 4 * i, sizeof(value));
+  return value;
+}
+
+#if defined(__x86_64__) && !defined(__SSE4_2__)
+
+/* SSE2 cannot compare packed signed 64-bit integers. Two doubles hold
+   both the 32-bit inputs and their 33-bit differences exactly. */
+static inline __m128d delta_pair(const uint8_t* data)
+{
+  __m128i pair = _mm_setzero_si128();
+  memcpy(&pair, data, 8);
+  return _mm_cvtepi32_pd(pair);
+}
+
+/* Keep two independent reductions over four differences at a time.
+   Each group reads five integers and shares the last with the next.
+   Return the number of differences covered. */
+static size_t wide_delta_range(const uint8_t* data, size_t pairs, int64_t* low, int64_t* high)
+{
+  if (pairs < 4)
+    return 0;
+
+  __m128d lo0 = _mm_set1_pd(INFINITY), lo1 = lo0;
+  __m128d hi0 = _mm_set1_pd(-INFINITY), hi1 = hi0;
+  size_t i = 0;
+  for (; i + 4 <= pairs; i += 4) {
+    const uint8_t* p = data + 4 * i;
+    __m128d a = _mm_sub_pd(delta_pair(p + 4), delta_pair(p));
+    __m128d b = _mm_sub_pd(delta_pair(p + 12), delta_pair(p + 8));
+    lo0 = _mm_min_pd(lo0, a);
+    hi0 = _mm_max_pd(hi0, a);
+    lo1 = _mm_min_pd(lo1, b);
+    hi1 = _mm_max_pd(hi1, b);
+  }
+
+  double min[2], max[2];
+  _mm_storeu_pd(min, _mm_min_pd(lo0, lo1));
+  _mm_storeu_pd(max, _mm_max_pd(hi0, hi1));
+  *low = (int64_t) (min[0] < min[1] ? min[0] : min[1]);
+  *high = (int64_t) (max[0] > max[1] ? max[0] : max[1]);
+  return i;
+}
+
+#endif
+
+/* Without NAs, a plan of at most 31 bits bounds the span by INT32_MAX,
+   so every difference fits in a signed 32-bit lane. Otherwise widen
+   before subtracting. */
+static inline void delta_range(
+  const uint8_t* data,
+  size_t pairs,
+  bool narrow,
+  int64_t* low,
+  int64_t* high
+) {
+  if (narrow) {
+    int32_t min = INT32_MAX, max = INT32_MIN;
+    for (size_t i = 0; i < pairs; i++) {
+      int32_t diff = delta_integer(data, i + 1) - delta_integer(data, i);
+      min = diff < min ? diff : min;
+      max = diff > max ? diff : max;
+    }
+    *low = min < *low ? min : *low;
+    *high = max > *high ? max : *high;
+  } else {
+    int64_t min = *low, max = *high;
+    for (size_t i = 0; i < pairs; i++) {
+      int64_t diff = (int64_t) delta_integer(data, i + 1) - delta_integer(data, i);
+      min = diff < min ? diff : min;
+      max = diff > max ? diff : max;
+    }
+    *low = min;
+    *high = max;
+  }
+}
+
+/* Each offset fits in 32 bits, so unsigned subtraction gives its exact bits. */
+static inline void delta_codes(
+  const uint8_t* restrict data,
+  size_t pairs,
+  uint32_t low,
+  uint32_t* restrict codes
+) {
+  for (size_t i = 0; i < pairs; i++)
+    codes[i] = (uint32_t) delta_integer(data, i + 1) - (uint32_t) delta_integer(data, i) - low;
+}
+
+size_t rws_encode_delta(
+  rws_block_workspace* w,
+  rws_search search,
+  const uint8_t* data,
+  size_t n,
+  unsigned width,
+  const rws_packing* plan,
+  size_t best,
+  uint8_t* dest
+)
 {
   size_t count = n / width;
-  if (w->try_delta == RWS_SAMPLE && (width != 4 || !promising_deltas(data, count, best)))
+  if (search == RWS_SAMPLE && (width != 4 || !promising_deltas(data, count, best)))
     return 0;
 
   unsigned exponent = 0;
@@ -1920,43 +2092,66 @@ size_t rws_encode_delta(rws_writer* w, const uint8_t* data, size_t n, unsigned w
 
   int64_t first = 0, low = 0, high = 0;
   bool missing = false;
-  for (int pass = 0; pass < 2; pass++) {
-    int64_t previous = 0;
-    bool any = false;
-    for (size_t i = 0; i < count; i++) {
-      int64_t whole;
-      if (width == 4) {
-        int32_t value;
-        memcpy(&value, data + 4 * i, 4);
-        if (value == NA_INTEGER) {
-          if (i == 0)
-            return 0;
-          missing = true;
-          if (pass)
-            w->codes[i - 1] = code_mask(bits_for((uint64_t) (high - low) + 1));
+  if (width == 4 && plan && plan->n_special == 0 && count > 1) {
+    first = delta_integer(data, 0);
+    low = INT64_MAX;
+    high = INT64_MIN;
+
+    /* A fixed number of pairs lets GCC vectorize the reduction at -O2.
+       Consecutive groups share the integer at their boundary. */
+    const size_t group = 256;
+    size_t pairs = count - 1;
+    size_t i = 0;
+#if defined(__x86_64__) && !defined(__SSE4_2__)
+    if (plan->bits == 32)
+      i = wide_delta_range(data, pairs, &low, &high);
+#endif
+    for (; i + group <= pairs; i += group)
+      delta_range(data + 4 * i, group, plan->bits < 32, &low, &high);
+    delta_range(data + 4 * i, pairs - i, false, &low, &high);
+    if (high - low > UINT32_MAX)
+      return 0;
+
+    delta_codes(data, pairs, (uint32_t) low, w->codes);
+  } else {
+    for (int pass = 0; pass < 2; pass++) {
+      int64_t previous = 0;
+      bool any = false;
+      for (size_t i = 0; i < count; i++) {
+        int64_t whole;
+        if (width == 4) {
+          int32_t value;
+          memcpy(&value, data + 4 * i, 4);
+          if (value == NA_INTEGER) {
+            if (i == 0)
+              return 0;
+            missing = true;
+            if (pass)
+              w->codes[i - 1] = code_mask(bits_for((uint64_t) (high - low) + 1));
+            continue;
+          }
+          whole = value;
+        } else {
+          whole = w->wholes[i];
+        }
+        if (i == 0) {
+          first = previous = whole;
           continue;
         }
-        whole = value;
-      } else {
-        whole = w->wholes[i];
+        /* Both operands lie in [-2^53, 2^53]. */
+        int64_t diff = whole - previous;
+        previous = whole;
+        if (pass) {
+          w->codes[i - 1] = (uint32_t) (diff - low);
+        } else {
+          low = !any || diff < low ? diff : low;
+          high = !any || diff > high ? diff : high;
+          any = true;
+        }
       }
-      if (i == 0) {
-        first = previous = whole;
-        continue;
-      }
-      /* Both operands lie in [-2^53, 2^53]. */
-      int64_t diff = whole - previous;
-      previous = whole;
-      if (pass) {
-        w->codes[i - 1] = (uint32_t) (diff - low);
-      } else {
-        low = !any || diff < low ? diff : low;
-        high = !any || diff > high ? diff : high;
-        any = true;
-      }
+      if ((uint64_t) (high - low) + missing > UINT32_MAX)
+        return 0;
     }
-    if ((uint64_t) (high - low) + missing > UINT32_MAX)
-      return 0;
   }
 
   unsigned bits = bits_for((uint64_t) (high - low) + missing);
@@ -1968,7 +2163,7 @@ size_t rws_encode_delta(rws_writer* w, const uint8_t* data, size_t n, unsigned w
   dest[16] = (uint8_t) bits;
   dest[17] = (uint8_t) exponent;
   dest[18] = (uint8_t) missing;
-  pack_bits(w->codes, count - 1, bits, dest + DELTA_HEADER);
+  pack_codes(w->codes, count - 1, bits, dest + DELTA_HEADER);
   return bytes;
 }
 
@@ -1992,7 +2187,7 @@ void rws_decode_delta(rws_reader* r, size_t bytes, size_t n, unsigned width, uin
   if (low < -2 * limit || low > 2 * limit)
     rws_corrupt("invalid delta minimum");
 
-  unpack_bits(r->work + DELTA_HEADER, count - 1, bits, r->codes);
+  unpack_codes(r->work + DELTA_HEADER, count - 1, bits, r->codes);
   for (size_t i = 0; i < count; i++) {
     if (i != 0) {
       uint32_t code = r->codes[i - 1];
@@ -2020,7 +2215,7 @@ void rws_decode_delta(rws_reader* r, size_t bytes, size_t n, unsigned width, uin
    A patched element has a placeholder code of zero. */
 #define PATCH_HEADER 12
 
-static size_t try_patches(rws_writer* w, const uint8_t* data, size_t n, unsigned width,
+static size_t try_patches(rws_block_workspace* w, const uint8_t* data, size_t n, unsigned width,
                           int64_t base, unsigned exponent, unsigned bits, uint8_t* dest)
 {
   size_t count = n / width;
@@ -2046,7 +2241,7 @@ static size_t try_patches(rws_writer* w, const uint8_t* data, size_t n, unsigned
     if (regular && code <= code_mask(bits)) {
       w->codes[i] = (uint32_t) code;
     } else {
-      if (exceptions == PATCH_LIMIT)
+      if (exceptions == RWS_PATCH_LIMIT)
         return 0;
       uint16_t position = (uint16_t) i;
       memcpy(next, &position, 2);
@@ -2063,11 +2258,11 @@ static size_t try_patches(rws_writer* w, const uint8_t* data, size_t n, unsigned
   dest[8] = (uint8_t) exponent;
   dest[9] = (uint8_t) bits;
   memcpy(dest + 10, &exceptions, 2);
-  pack_bits(w->codes, count, bits, next);
+  pack_codes(w->codes, count, bits, next);
   return size;
 }
 
-size_t rws_encode_patches(rws_writer* w, const uint8_t* data, size_t n, unsigned width,
+size_t rws_encode_patches(rws_block_workspace* w, const uint8_t* data, size_t n, unsigned width,
                           const rws_packing* grid, uint8_t* dest)
 {
   /* Use several disjoint hints, then compare a narrow range and one
@@ -2119,13 +2314,13 @@ void rws_decode_patches(rws_reader* r, size_t bytes, size_t n, unsigned width, u
   if (base < -limit || base > limit || bits > 32 || exponent > RWS_MAX_GRID ||
       (exponent > RWS_MAX_EXPONENT && !(r->block_versions & RWS_VERSION_GRID)) ||
       (exponent && width == 4) ||
-      !exceptions || exceptions > PATCH_LIMIT || exceptions > count ||
+      !exceptions || exceptions > RWS_PATCH_LIMIT || exceptions > count ||
       bytes != offset + rws_packed_size(count, bits))
     rws_corrupt("invalid patch parameters");
   if (exponent && !rws_exact_division())
     Rf_error("rws: input holds numbers in a form that cannot be read exactly on this platform");
 
-  unpack_bits(r->work + offset, count, bits, r->codes);
+  unpack_codes(r->work + offset, count, bits, r->codes);
   for (size_t i = 0; i < count; i++) {
     int64_t whole = base + r->codes[i];
     if (whole > limit)
@@ -2156,11 +2351,9 @@ void rws_decode_patches(rws_reader* r, size_t bytes, size_t n, unsigned width, u
 /* Every power up to 10^22 is an exact binary64 integer. A negative
    exponent divides by the corresponding integer, a positive one
    multiplies. The next code introduces an exceptional bit pattern. */
-#define SCALE_LIMIT 22
-#define SCALE_EXCEPTION (2 * SCALE_LIMIT + 1)
 #define SCALES_HEADER 7
 
-static const double scale_powers[SCALE_LIMIT + 1] = {
+static const double scale_powers[RWS_SCALE_LIMIT + 1] = {
   1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11,
   1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22
 };
@@ -2178,7 +2371,7 @@ static bool short_decimal(const uint8_t* from, int32_t* digits, uint8_t* scale)
 {
   double x;
   memcpy(&x, from, 8);
-  int low = -SCALE_LIMIT, high = SCALE_LIMIT;
+  int low = -RWS_SCALE_LIMIT, high = RWS_SCALE_LIMIT;
   bool found = false;
   while (low <= high) {
     int power = low + (high - low) / 2;
@@ -2199,7 +2392,7 @@ static bool short_decimal(const uint8_t* from, int32_t* digits, uint8_t* scale)
       continue;
     }
     *digits = whole;
-    *scale = (uint8_t) (power + SCALE_LIMIT);
+    *scale = (uint8_t) (power + RWS_SCALE_LIMIT);
     found = true;
     low = power + 1;
   }
@@ -2210,7 +2403,7 @@ static bool short_decimal(const uint8_t* from, int32_t* digits, uint8_t* scale)
    and the original bytes of exceptions in encounter order. Separate
    Zstandard frames hold packed digit offsets (if any) and a byte per
    scale. A sentinel scale consumes an exception and has offset zero. */
-size_t rws_encode_scales(rws_writer* w, const uint8_t* data, size_t n, uint8_t* dest)
+size_t rws_encode_scales(rws_block_workspace* w, const uint8_t* data, size_t n, uint8_t* dest)
 {
   size_t count = n / 8;
   if (!rws_exact_division())
@@ -2235,10 +2428,10 @@ size_t rws_encode_scales(rws_writer* w, const uint8_t* data, size_t n, uint8_t* 
       max = digits > max ? digits : max;
       w->codes[i] = (uint32_t) digits;
     } else {
-      if (exceptions == PATCH_LIMIT)
+      if (exceptions == RWS_PATCH_LIMIT)
         return 0;
       memcpy(dest + SCALES_HEADER + 8 * exceptions++, from, 8);
-      scales[i] = SCALE_EXCEPTION;
+      scales[i] = RWS_SCALE_EXCEPTION;
     }
   }
 
@@ -2246,10 +2439,10 @@ size_t rws_encode_scales(rws_writer* w, const uint8_t* data, size_t n, uint8_t* 
   if (min > max || header >= n)
     return 0;
   for (size_t i = 0; i < count; i++)
-    w->codes[i] = scales[i] == SCALE_EXCEPTION ? 0 : w->codes[i] - (uint32_t) min;
+    w->codes[i] = scales[i] == RWS_SCALE_EXCEPTION ? 0 : w->codes[i] - (uint32_t) min;
   unsigned bits = bits_for((uint64_t) ((int64_t) max - min));
   size_t packed = rws_packed_size(count, bits);
-  pack_bits(w->codes, count, bits, scales - packed);
+  pack_codes(w->codes, count, bits, scales - packed);
   size_t bytes = 0;
   if (packed) {
     bytes = rws_zstd_compress(w->encoder, scales - packed, packed, dest + header, n - header);
@@ -2280,7 +2473,7 @@ void rws_decode_scales(rws_reader* r, size_t bytes, size_t n, uint8_t* dest)
   memcpy(&exceptions, r->work + 5, 2);
   size_t header = SCALES_HEADER + 8 * exceptions;
   size_t count = n / 8;
-  if (bits > 32 || exceptions > PATCH_LIMIT || exceptions > count || header >= bytes ||
+  if (bits > 32 || exceptions > RWS_PATCH_LIMIT || exceptions > count || header >= bytes ||
       count < RWS_PACK_SLACK)
     rws_corrupt("invalid scale parameters");
 
@@ -2290,21 +2483,21 @@ void rws_decode_scales(rws_reader* r, size_t bytes, size_t n, uint8_t* dest)
   size_t packed = rws_packed_size(count, bits);
   if (!rws_zstd_decompress(r->decoder, r->work + header, bytes - header, dest, packed + count))
     rws_corrupt("invalid scale stream");
-  unpack_bits(dest, count, bits, r->codes);
+  unpack_codes(dest, count, bits, r->codes);
   uint8_t* scales = (uint8_t*) (r->codes + count);
   memcpy(scales, dest + packed, count);
 
   size_t used = 0;
   for (size_t i = 0; i < count; i++) {
-    if (scales[i] == SCALE_EXCEPTION) {
+    if (scales[i] == RWS_SCALE_EXCEPTION) {
       if (used == exceptions || r->codes[i] != 0)
         rws_corrupt("invalid scale exception");
       memcpy(dest + 8 * i, r->work + SCALES_HEADER + 8 * used++, 8);
     } else {
       int64_t digits = (int64_t) min + r->codes[i];
-      if (scales[i] >= SCALE_EXCEPTION || digits > INT32_MAX)
+      if (scales[i] >= RWS_SCALE_EXCEPTION || digits > INT32_MAX)
         rws_corrupt("invalid scaled decimal");
-      double value = at_scale((int32_t) digits, (int) scales[i] - SCALE_LIMIT);
+      double value = at_scale((int32_t) digits, (int) scales[i] - RWS_SCALE_LIMIT);
       memcpy(dest + 8 * i, &value, 8);
     }
   }

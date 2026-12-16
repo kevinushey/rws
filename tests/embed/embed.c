@@ -436,18 +436,105 @@ static int matrix_poll_fails(void)
   return failed;
 }
 
+static int check_matrix_poll(SEXP object, SEXP matrix, int expect_event, int expect_wide)
+{
+  event_target = matrix;
+  event_called = 0;
+  event_integer = 1;
+  void (*old_events)(void) = ptr_R_ProcessEvents;
+  ptr_R_ProcessEvents = update_during_poll;
+  rws_options balanced = { 1 };
+  SEXP bytes = PROTECT(rws_serialize(object, &balanced));
+  ptr_R_ProcessEvents = old_events;
+  event_target = R_NilValue;
+
+  int wide = XLENGTH(bytes) >= 13 && (RAW(bytes)[12] & 4) != 0;
+  int failed = event_called != expect_event || wide != expect_wide;
+  if (failed)
+    printf("FAILED: expected event %d and wide layout %d, got %d and %d\n",
+           expect_event, expect_wide, event_called, wide);
+  UNPROTECT(1);
+  return failed;
+}
+
+static int discarded_matrix_poll_fails(void)
+{
+  /* Counting this 8 MiB binary matrix twice would reach the 16 MiB poll. */
+  SEXP tall = PROTECT(evaluate(
+    "local({ set.seed(262); matrix(sample(0:1, 65536L * 32L, TRUE), ncol = 32L) })",
+    R_BaseEnv
+  ));
+  int failed = check_matrix_poll(tall, tall, 0, 0);
+
+  /* An equal-length key makes the ordinary predictor request a poll.
+     Only an ordinary layout should deliver that deferred callback. */
+  SEXP object = PROTECT(evaluate(
+    "local({ set.seed(262); m <- matrix(sample.int(8L, 65536L, TRUE), 2L) + c(0L, 1000L); "
+    "list(sample.int(32L, length(m), TRUE), m) })",
+    R_BaseEnv
+  ));
+  SEXP matrix = VECTOR_ELT(object, 1);
+  evaluate("Sys.setenv(RWS_PREDICT = '1', RWS_MATRIX_ROWS = '1')", R_BaseEnv);
+  failed |= check_matrix_poll(object, matrix, 0, 1);
+  evaluate("Sys.setenv(RWS_MATRIX_ROWS = '0')", R_BaseEnv);
+  failed |= check_matrix_poll(object, matrix, 1, 0);
+  evaluate("Sys.unsetenv(c('RWS_PREDICT', 'RWS_MATRIX_ROWS'))", R_BaseEnv);
+
+  UNPROTECT(2);
+  return failed;
+}
+
+static void note_chunk_poll(void)
+{
+  event_called = 1;
+}
+
+/* The literal data alone stays below 16 MiB in both cases. Counting
+   the changed 256 KiB twice would trigger a poll even in the first. */
+static int chunk_poll_fails(void)
+{
+  SEXP pairs = PROTECT(evaluate(
+    "local({ set.seed(271); lapply(c(2^23 - 2^16, 2^23), function(n) { "
+    "x <- as.raw(sample.int(256L, n, TRUE) - 1L); "
+    "list(x, replace(x, 1:262144, as.raw(0))) }) })",
+    R_BaseEnv
+  ));
+  int failed = 0;
+  rws_options balanced = { 1 };
+  for (int expected = 0; expected <= 1; expected++) {
+    void (*old_events)(void) = ptr_R_ProcessEvents;
+    ptr_R_ProcessEvents = note_chunk_poll;
+    event_called = 0;
+    SEXP bytes = PROTECT(rws_serialize(VECTOR_ELT(pairs, expected), &balanced));
+    int wrote = event_called;
+    event_called = 0;
+    rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes));
+    ptr_R_ProcessEvents = old_events;
+    int chunks = XLENGTH(bytes) >= 13 && (RAW(bytes)[12] & 32) != 0;
+    if (!chunks || wrote != expected || event_called != expected) {
+      printf("FAILED: expected chunk polls %d, got write %d, read %d, chunks %d\n",
+             expected, wrote, event_called, chunks);
+      failed = 1;
+    }
+    UNPROTECT(1);
+  }
+  UNPROTECT(1);
+  return failed;
+}
+
 static int poll_cases_fail(void)
 {
   int failed = interrupt_poll_fails();
   failed |= compact_poll_fails();
   failed |= dependent_poll_fails();
   failed |= matrix_poll_fails();
+  failed |= discarded_matrix_poll_fails();
   return failed;
 }
 
 static int poll_fails(void)
 {
-  if (poll_cases_fail())
+  if (chunk_poll_fails() || poll_cases_fail())
     return 1;
 
   /* Disabling payload reuse leaves borrowing and prediction enabled. */
@@ -677,7 +764,7 @@ static void run(void* data)
   evaluate(workspace, saved);
 
   /* Check the default searches even when running diagnostics. */
-  evaluate("Sys.unsetenv('RWS_DEDUP_PAYLOADS')", R_BaseEnv);
+  evaluate("Sys.unsetenv(c('RWS_DEDUP_PAYLOADS', 'RWS_VECTOR_CHUNKS'))", R_BaseEnv);
   rws_options compressed = { 1 };
   *failed = !refused || wrong_r || round_trip_fails(saved, NULL)
     || round_trip_fails(saved, &compressed) || compression_fails() || metadata_fails()

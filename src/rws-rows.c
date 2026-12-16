@@ -1,0 +1,279 @@
+#include <stdlib.h>
+
+#include "rws-internal.h"
+
+/* The marker in place of a numeric length is followed by a zero-based
+   derived key and a mode. A new map carries the target length and a
+   selection bitmap or a packed column of zero-based source row numbers.
+   Later vectors can use that map with any key of the same length. */
+enum { REUSE, BITMAP, INDEX };
+
+typedef struct pair {
+  const rws_source* key;
+  const uint8_t* to;
+  size_t rows;
+} pair;
+
+static void allocate_index(rws_row_map* map, size_t n)
+{
+  uint32_t* index = realloc(map->index, n * sizeof(uint32_t));
+  if (!index)
+    Rf_error("rws: cannot allocate row map");
+  map->index = index;
+}
+
+/* Hashes only suggest an order. Each column is verified independently
+   when it is actually written, even after a callback or key eviction. */
+static void combine(uint64_t* hashes, const uint8_t* data, size_t n, unsigned width)
+{
+  for (size_t i = 0; i < n; i++) {
+    uint64_t bits = 0;
+    memcpy(&bits, data + i * width, width);
+    hashes[i] = (hashes[i] ^ bits) * UINT64_C(0x9e3779b97f4a7c15);
+  }
+}
+
+static unsigned find_rows(
+  rws_row_map* map,
+  const uint64_t* from,
+  const uint64_t* to,
+  uint32_t* table,
+  size_t capacity
+) {
+  size_t rows = map->source_rows, n = map->rows;
+  size_t j = 0;
+  for (size_t i = 0; i < rows && j < n; i++) {
+    if (from[i] == to[j])
+      map->index[j++] = (uint32_t) i;
+  }
+  if (j == n) {
+    /* An ordered subset can be so sparse that even uncompressed
+       row numbers take less space than one bit per source row. */
+    return (rows + 7) / 8 > n * sizeof(uint32_t) ? INDEX : BITMAP;
+  }
+
+  /* A permutation or repeated rows. Keep the last representative of
+     a duplicate key and stop searching if a chain grows too long. */
+  memset(table, 0, capacity * sizeof(uint32_t));
+  for (size_t i = 0; i < rows + n; i++) {
+    uint64_t key = i < rows ? from[i] : to[i - rows];
+    size_t slot = ((key ^ (key >> 32)) * UINT64_C(0x9e3779b97f4a7c15) >> 32) & (capacity - 1);
+    unsigned probes = 0;
+    while (table[slot] && from[table[slot] - 1] != key) {
+      if (++probes == 64)
+        return 0;
+      slot = (slot + 1) & (capacity - 1);
+    }
+    if (i < rows)
+      table[slot] = (uint32_t) i + 1;
+    else if (table[slot])
+      map->index[i - rows] = table[slot] - 1;
+    else
+      return 0;
+  }
+  return INDEX;
+}
+
+/* Only the most recent key of each shape can supply a given column.
+   Keep older tables with the same schema out of the row fingerprints. */
+static unsigned newest_key(const rws_derived* h, uintptr_t name, size_t rows, unsigned width)
+{
+  for (unsigned i = 0; i < h->kept; i++) {
+    const rws_source* key = &h->keys[i];
+    if (key->name == name && key->rows == rows && key->width == width)
+      return i;
+  }
+  return h->kept;
+}
+
+void rws_plan_rows(rws_derived* h, SEXP names, const SEXP* items, size_t n)
+{
+  if (!h)
+    return;
+  rws_row_map* map = &h->map;
+
+  /* Match names by interned string address. Reused addresses can
+     cause extra trials, never a match without verifying the bytes. */
+  pair pairs[RWS_ROW_KEYS];
+  unsigned found = 0;
+  size_t source_rows = 0, rows = 0;
+  unsigned best = 0;
+  for (unsigned k = 0; k < h->kept; k++) {
+    const rws_source* key = &h->keys[k];
+    if (!key->name || key->rows > RWS_ROW_MAX_ROWS || newest_key(h, key->name, key->rows, key->width) != k)
+      continue;
+    for (size_t i = 0; i < n; i++) {
+      if ((uintptr_t) STRING_ELT(names, i) != key->name)
+        continue;
+      SEXP x = items[i];
+      if (!rws_row_column(x) || TYPEOF(x) != (key->width == 4 ? INTSXP : REALSXP))
+        continue;
+      size_t size = (size_t) XLENGTH(x);
+      if (size < RWS_KEY_MIN_ROWS || size > key->rows)
+        continue;
+      unsigned matches = 1;
+      for (unsigned j = 0; j < found; j++)
+        if (pairs[j].key->rows == key->rows && pairs[j].rows == size)
+          matches++;
+      pairs[found++] = (pair) { key, DATAPTR_RO(x), size };
+      if (matches > best) {
+        best = matches;
+        rows = size;
+        source_rows = key->rows;
+      }
+      break;
+    }
+  }
+  if (best < 2)
+    return;
+  unsigned count = 0;
+  for (unsigned j = 0; j < found; j++)
+    if (pairs[j].key->rows == source_rows && pairs[j].rows == rows)
+      pairs[count++] = pairs[j];
+
+  size_t capacity = 1;
+  while (capacity < 2 * source_rows)
+    capacity *= 2;
+  size_t bytes = (source_rows + rows) * sizeof(uint64_t);
+  SEXP scratch = PROTECT(Rf_allocVector(RAWSXP, bytes + capacity * sizeof(uint32_t)));
+  uint64_t* from = (uint64_t*) RAW(scratch);
+  uint64_t* to = from + source_rows;
+  uint32_t* table = (uint32_t*) (to + rows);
+  allocate_index(map, rows);
+  map->rows = rows;
+  map->source_rows = source_rows;
+  map->index_cost = 0;
+
+  /* An edited field can spoil the combined key. Try alternating
+     columns separately so one edit still leaves a usable key. */
+  for (unsigned pass = 0; pass < 3; pass++) {
+    memset(from, 0, bytes);
+    for (unsigned i = pass == 2; i < count; i += pass ? 2 : 1) {
+      combine(from, pairs[i].key->data, source_rows, pairs[i].key->width);
+      combine(to, pairs[i].to, rows, pairs[i].key->width);
+    }
+    map->mode = find_rows(map, from, to, table, capacity);
+    if (map->mode)
+      break;
+  }
+  if (!map->mode)
+    map->rows = 0;
+  UNPROTECT(1);
+}
+
+bool rws_write_rows(rws_writer* w, uintptr_t name, const uint8_t* data, size_t n, unsigned width)
+{
+  rws_derived* h = w->histories.derived;
+  if (!h || !n || n != h->map.rows)
+    return false;
+
+  rws_row_map* map = &h->map;
+  unsigned slot = newest_key(h, name, map->source_rows, width);
+  if (slot == h->kept)
+    return false;
+  const uint8_t* source = h->keys[slot].data;
+  for (size_t i = 0; i < n; i++) {
+    if (memcmp(data + i * width, source + map->index[i] * width, width))
+      return false;
+  }
+
+  /* Four full blocks cost at least sixteen header bytes, more than
+     a twelve-byte reference even if every block is constant. */
+  size_t literal = map->mode == REUSE && n * width >= 4 * RWS_BLOCK_SIZE
+    ? 16 : rws_matrix_cost(w, data, n * width, width);
+  rws_prediction saved = w->prediction;
+  memset(&w->prediction, 0, sizeof(w->prediction));
+  size_t bytes = (map->source_rows + 7) / 8;
+  size_t cost = RWS_VARINT_MAX + 2;
+  if (map->mode == BITMAP)
+    cost += RWS_VARINT_MAX + bytes;
+  else if (map->mode == INDEX) {
+    /* The index uses no column predictors. Its cost stays fixed even
+       if several columns lose before one can pay for the whole map. */
+    if (!map->index_cost)
+      map->index_cost = rws_matrix_cost(w, (const uint8_t*) map->index, n * 4, 4);
+    cost += RWS_VARINT_MAX + map->index_cost;
+  }
+
+  if (cost < literal) {
+    w->versions |= RWS_VERSION_ROW_MAPS;
+    rws_put_varint(w, RWS_ROW_MAP_MARKER);
+    rws_put_u8(w, (uint8_t) slot);
+    rws_put_u8(w, (uint8_t) map->mode);
+    if (map->mode != REUSE) {
+      rws_put_varint(w, n);
+      rws_category(w, RWS_STAT_numeric);
+      if (map->mode == BITMAP) {
+        SEXP mask = PROTECT(Rf_allocVector(RAWSXP, bytes));
+        uint8_t* bits = RAW(mask);
+        memset(bits, 0, bytes);
+        for (size_t i = 0; i < n; i++)
+          bits[map->index[i] / 8] |= 1u << (map->index[i] % 8);
+        rws_put_bytes(w, bits, bytes);
+        UNPROTECT(1);
+      } else {
+        rws_writer_flush(w, 1);
+        rws_matrix_blocks(w, (const uint8_t*) map->index, n * 4, 4);
+      }
+      map->mode = REUSE;
+    }
+    rws_writer_progress(w, n * width);
+  }
+  w->prediction = saved;
+  return cost < literal;
+}
+
+size_t rws_row_shape(rws_reader* r, unsigned width, const uint8_t** source)
+{
+  rws_derived* h = r->histories.derived;
+  unsigned slot = rws_get_u8(r);
+  unsigned mode = rws_get_u8(r);
+  if (!h || slot >= h->kept || h->keys[slot].width != width || h->keys[slot].rows > RWS_ROW_MAX_ROWS)
+    rws_corrupt("invalid row map source");
+  *source = h->keys[slot].data;
+  size_t rows = h->keys[slot].rows;
+  rws_row_map* map = &h->map;
+  if (mode == REUSE) {
+    if (map->source_rows != rows)
+      rws_corrupt("invalid row map reuse");
+    return map->rows;
+  }
+  uint64_t n = rws_get_varint(r);
+  if (mode > INDEX || n < RWS_KEY_MIN_ROWS || n > rows)
+    rws_corrupt("invalid row map dimensions");
+  map->rows = (size_t) n;
+  map->source_rows = rows;
+  allocate_index(map, map->rows);
+  if (mode == BITMAP) {
+    size_t bytes = (rows + 7) / 8;
+    SEXP mask = PROTECT(Rf_allocVector(RAWSXP, bytes));
+    uint8_t* bits = RAW(mask);
+    rws_get_bytes(r, bits, bytes);
+    size_t count = 0;
+    for (size_t i = 0; i < bytes * 8; i++) {
+      if (bits[i / 8] & (1u << (i % 8))) {
+        if (i >= rows || count >= map->rows)
+          rws_corrupt("invalid row map bitmap");
+        map->index[count++] = (uint32_t) i;
+      }
+    }
+    if (count != map->rows)
+      rws_corrupt("invalid row map bitmap");
+    UNPROTECT(1);
+  } else {
+    rws_get_bytes(r, map->index, map->rows * 4);
+    for (size_t i = 0; i < map->rows; i++)
+      if (map->index[i] >= rows)
+        rws_corrupt("invalid row map index");
+  }
+  return map->rows;
+}
+
+void rws_read_rows(rws_reader* r, uint8_t* data, const uint8_t* source, unsigned width)
+{
+  const rws_row_map* map = &r->histories.derived->map;
+  for (size_t i = 0; i < map->rows; i++)
+    memcpy(data + i * width, source + map->index[i] * width, width);
+  r->unpolled += map->rows * width;
+  rws_reader_poll(r);
+}

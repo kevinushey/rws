@@ -1,5 +1,68 @@
 #include "rws-internal.h"
 
+void rws_encode_header(uint8_t* bytes, const rws_writer* w)
+{
+  uint32_t version = RWS_FORMAT_VERSION | w->versions;
+  memcpy(bytes, RWS_MAGIC, RWS_MAGIC_SIZE);
+  bytes[RWS_CONTENT_OFFSET] = w->content;
+  memcpy(bytes + RWS_VERSION_OFFSET, &version, sizeof(version));
+  bytes[RWS_FLAGS_OFFSET] = w->initial_flags | w->flags;
+}
+
+/* Validate all requirements before initializing a decoder or restoring
+   any bindings. A version 1 extension is distinct from a new version. */
+rws_header rws_decode_header(const uint8_t* bytes)
+{
+  if (memcmp(bytes, RWS_MAGIC, RWS_MAGIC_SIZE) != 0)
+    Rf_error("rws: input was not written by rws");
+
+  uint32_t word;
+  memcpy(&word, bytes + RWS_VERSION_OFFSET, sizeof(word));
+  unsigned version = word & RWS_VERSION_MASK;
+  if (version != RWS_FORMAT_VERSION) {
+    Rf_error(
+      "rws: input has format version %u, but this version of rws reads version %u",
+      version,
+      (unsigned) RWS_FORMAT_VERSION
+    );
+  }
+
+  uint32_t extensions = word & ~RWS_VERSION_MASK;
+  uint32_t unknown = extensions & ~RWS_KNOWN_EXTENSIONS;
+  if (unknown) {
+    Rf_error(
+      "rws: input has format version %u with unsupported extensions 0x%08x",
+      version,
+      (unsigned) unknown
+    );
+  }
+
+  uint8_t flags = bytes[RWS_FLAGS_OFFSET];
+  if ((extensions & RWS_BLOCK_VERSIONS) && !(flags & RWS_HEADER_BLOCKS))
+    rws_corrupt("block filters require compression");
+
+  uint8_t allowed = RWS_BASE_FLAGS;
+  if (extensions & RWS_VERSION_PAYLOAD_WINDOW) {
+    if (!(flags & RWS_HEADER_PAYLOADS))
+      rws_corrupt("payload window requires payload references");
+    allowed |= RWS_HEADER_LARGE_WINDOW;
+  }
+  if (flags & ~allowed)
+    Rf_error("rws: input uses features that this version of rws does not know");
+  if ((flags & RWS_HEADER_PAYLOADS) && !(flags & RWS_HEADER_BLOCKS))
+    rws_corrupt("payload references require compression");
+  if ((flags & RWS_HEADER_CHUNKS) && !(flags & RWS_HEADER_DICTIONARIES))
+    rws_corrupt("chunked dictionaries require dictionaries");
+  if ((flags & RWS_HEADER_DICTIONARIES) && !(flags & RWS_HEADER_BLOCKS))
+    rws_corrupt("string dictionaries require compression");
+
+  uint8_t content = bytes[RWS_CONTENT_OFFSET];
+  if (content != RWS_CONTENT_WORKSPACE && content != RWS_CONTENT_OBJECT)
+    rws_corrupt("unknown content type");
+
+  return (rws_header) { extensions, flags, content };
+}
+
 /* A shuffled or XOR block always uses Zstandard. A sized filter stores
    its own variable-length payload verbatim. Only unfiltered blocks can
    use the record, prefix and string-plane codecs. */

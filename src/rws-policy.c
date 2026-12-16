@@ -1,0 +1,63 @@
+#include <stdlib.h>
+
+#include "rws-internal.h"
+
+/* Fast skips optional searches. An explicit switch bypasses the
+   balanced sampling policy so each method can be measured in isolation. */
+static rws_search search_method(rws_compression mode, const char* name, rws_search balanced)
+{
+  if (mode == RWS_FAST)
+    return RWS_SKIP;
+  const char* value = getenv(name);
+  if (value != NULL && strcmp(value, "0") == 0)
+    return RWS_SKIP;
+  if (mode == RWS_COMPACT || (value != NULL && strcmp(value, "1") == 0))
+    return RWS_FULL;
+  return balanced;
+}
+
+static bool try_method(rws_compression mode, const char* name)
+{
+  return search_method(mode, name, RWS_SKIP) == RWS_FULL;
+}
+
+rws_compression_policy rws_policy_for(rws_compression mode)
+{
+  rws_compression_policy policy = { 0 };
+  policy.mode = mode;
+  if (mode == RWS_NONE)
+    return policy;
+
+  policy.try_palette = try_method(mode, "RWS_PALETTE");
+  policy.try_double_dictionary = try_method(mode, "RWS_DOUBLE_DICTIONARY");
+  policy.try_scales = RWS_EXACT_DIVISION && try_method(mode, "RWS_SCALES");
+  policy.try_xor64 = try_method(mode, "RWS_XOR64");
+  policy.try_delta = search_method(mode, "RWS_DELTA", RWS_SAMPLE);
+  policy.try_predict = search_method(mode, "RWS_PREDICT", RWS_SAMPLE);
+  policy.try_matrix_rows = search_method(mode, "RWS_MATRIX_ROWS", RWS_SAMPLE);
+  policy.try_masks = try_method(mode, "RWS_MISSING_MASKS");
+  policy.try_ordered = try_method(mode, "RWS_ORDERED");
+  policy.try_group = try_method(mode, "RWS_GROUP");
+  policy.try_linear = try_method(mode, "RWS_LINEAR");
+  policy.try_row_maps = try_method(mode, "RWS_ROW_MAPS");
+  policy.try_derived = try_method(mode, "RWS_DERIVED");
+  policy.try_radix = try_method(mode, "RWS_RADIX");
+  policy.try_aligned = search_method(mode, "RWS_ALIGN", RWS_SAMPLE);
+  policy.try_string_planes = search_method(mode, "RWS_STRING_PLANES", RWS_FULL) == RWS_FULL;
+  policy.try_chunks = try_method(mode, "RWS_LARGE_DICTIONARIES");
+  policy.try_patches = try_method(mode, "RWS_PATCHES");
+  policy.try_grid = RWS_EXACT_DIVISION && search_method(mode, "RWS_GRID", RWS_FULL) == RWS_FULL;
+  policy.try_records = search_method(mode, "RWS_RECORDS", RWS_SAMPLE);
+  policy.try_prefix = try_method(mode, "RWS_TEXT_PREFIX");
+  policy.text_zstd = try_method(mode, "RWS_TEXT_ZSTD");
+
+  /* The fixed sample of string references is cheap enough for fast
+     mode too. Only the explicit opt-out disables it. */
+  const char* deltas = getenv("RWS_STRING_DELTAS");
+  policy.try_string_deltas = deltas == NULL || strcmp(deltas, "0") != 0;
+
+  policy.try_payloads = search_method(mode, "RWS_DEDUP_PAYLOADS", RWS_SAMPLE);
+  policy.try_vector_chunks = policy.try_payloads != RWS_SKIP &&
+                             search_method(mode, "RWS_VECTOR_CHUNKS", RWS_FULL) == RWS_FULL;
+  return policy;
+}

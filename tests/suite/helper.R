@@ -1,11 +1,11 @@
 compression_switches <- c(
-  "RWS_STRING_PLANES",
+  "RWS_STRING_PLANES", "RWS_ROW_MAPS",
   "RWS_MATRIX_ROWS", "RWS_SCALES",
   "RWS_GROUP", "RWS_LINEAR", "RWS_RADIX", "RWS_DERIVED", "RWS_ALIGN", "RWS_PREDICT",
   "RWS_GRID", "RWS_TEXT_PREFIX", "RWS_STRING_DELTAS",
   "RWS_DELTA", "RWS_PATCHES", "RWS_PALETTE", "RWS_XOR64",
   "RWS_ORDERED", "RWS_LARGE_DICTIONARIES", "RWS_DEDUP_PAYLOADS", "RWS_TEXT_ZSTD", "RWS_RECORDS",
-  "RWS_DOUBLE_DICTIONARY"
+  "RWS_DOUBLE_DICTIONARY", "RWS_VECTOR_CHUNKS", "RWS_MISSING_MASKS"
 )
 
 set_compression_switches <- function(value, switches = compression_switches) {
@@ -23,6 +23,8 @@ compression_test <- function(code) {
   set_compression_switches("0")
   force(code)
 }
+
+has_row_map <- function(bytes) bitwAnd(as.integer(bytes[13L]), 64L) != 0L
 
 roundtrip <- function(x) {
   rws_unserialize(rws_serialize(x, compress = FALSE))
@@ -493,6 +495,10 @@ varint_at <- function(bytes, at) {
     if (byte < 128L)
       return(c(value, at))
   }
+}
+
+uses_vector_chunks <- function(bytes) {
+  bitwAnd(as.integer(bytes[13]), 32L) != 0L
 }
 
 # The blocks of what was written with 'compress = TRUE', one to a row: the

@@ -166,6 +166,19 @@ test_that("a losing matrix trial leaves the ordinary blocks unchanged", {
     check_fallback(buffered)
     expect_true(any(written_blocks(rws_serialize(buffered, "compact"))$method == 3L))
 
+    # A discarded sort must not move a later reference or predictor key.
+    key <- sample.int(31L, 4096L, TRUE)
+    later <- list(key, binary, key[], runif(31L)[key])
+    Sys.setenv(RWS_MATRIX_ROWS = 0, RWS_PREDICT = 1, RWS_DEDUP_PAYLOADS = 1)
+    ordinary <- rws_serialize(later)
+    totals <- .Call(rws:::r_rws_diagnostics, later)
+    Sys.setenv(RWS_MATRIX_ROWS = 1)
+    expect_identical(rws_serialize(later), ordinary)
+    expect_identical(written_bytes(later, TRUE), ordinary)
+    expect_identical(.Call(rws:::r_rws_diagnostics, later), totals)
+    expect_gt(totals[["lookup"]], 0)
+    expect_identical(rws_unserialize(ordinary), later)
+
     for (mode in c("none", "fast")) {
       Sys.setenv(RWS_MATRIX_ROWS = 0)
       before <- rws_serialize(m, mode)

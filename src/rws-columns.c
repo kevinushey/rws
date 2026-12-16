@@ -8,7 +8,6 @@
 
 #include "rws-internal.h"
 
-#define COLUMNS 10
 #define SAMPLE 512
 #define MAX_ROWS (RWS_BLOCK_SIZE / 4)
 
@@ -19,7 +18,7 @@ typedef struct column {
 } column;
 
 struct rws_columns {
-  column keys[COLUMNS];
+  column keys[RWS_COLUMN_KEYS];
   uint32_t order[MAX_ROWS];
   uint32_t temp[MAX_ROWS];
 };
@@ -38,7 +37,7 @@ void rws_free_columns(rws_columns* columns)
 {
   if (columns == NULL)
     return;
-  for (unsigned j = 0; j < COLUMNS; j++)
+  for (unsigned j = 0; j < RWS_COLUMN_KEYS; j++)
     free(columns->keys[j].data);
   free(columns);
 }
@@ -49,15 +48,15 @@ void rws_free_columns(rws_columns* columns)
    approximation only affects the size of the residuals. */
 void rws_cache_column(rws_columns** cache, const void* data, size_t rows, size_t start, size_t count, unsigned width)
 {
-  if (rows < 1024 || start >= RWS_KEY_ROWS)
+  if (rows < RWS_KEY_MIN_ROWS || start >= RWS_KEY_ROWS)
     return;
   size_t limit = rows < RWS_KEY_ROWS ? rows : RWS_KEY_ROWS;
   column* keys = workspace(cache)->keys;
   if (start == 0) {
-    int32_t* values = realloc(keys[COLUMNS - 1].data, limit * sizeof(int32_t));
+    int32_t* values = realloc(keys[RWS_COLUMN_KEYS - 1].data, limit * sizeof(int32_t));
     if (values == NULL)
       Rf_error("rws: cannot allocate column keys");
-    memmove(keys + 1, keys, (COLUMNS - 1) * sizeof(column));
+    memmove(keys + 1, keys, (RWS_COLUMN_KEYS - 1) * sizeof(column));
     keys->data = values;
     keys->integer = width == 4;
     keys->rows = 0;
@@ -69,10 +68,11 @@ void rws_cache_column(rws_columns** cache, const void* data, size_t rows, size_t
   if (width == 4) {
     memcpy(out, data, count * 4);
   } else {
+    const double bound = -(double) INT32_MIN / RWS_COLUMN_SCALE;
     for (size_t i = 0; i < count; i++) {
       double x;
       memcpy(&x, (const uint8_t*) data + i * 8, 8);
-      out[i] = x >= -2097152.0 && x < 2097152.0 ? (int32_t) (x * 1024) : 0;
+      out[i] = x >= -bound && x < bound ? (int32_t) (x * RWS_COLUMN_SCALE) : 0;
     }
   }
   /* A dictionary arrives in pieces. Never predict from a partial key. */
@@ -157,7 +157,7 @@ static inline uint32_t zigzag(uint32_t value)
 
 static inline uint32_t predict(int32_t key, int32_t slope)
 {
-  return (uint32_t) (((int64_t) key * slope) / 65536);
+  return (uint32_t) (((int64_t) key * slope) / RWS_SLOPE_SCALE);
 }
 
 /* Preserve integer NA and treat it as zero in a difference. */
@@ -231,7 +231,7 @@ typedef struct choices {
   uint8_t first;
   uint8_t second;
   unsigned fits;
-  linear_fit linear[COLUMNS];
+  linear_fit linear[RWS_COLUMN_KEYS];
   linear_fit local;
 } choices;
 
@@ -281,7 +281,7 @@ static double fit_linear(const int32_t* x, const int32_t* y, size_t n, bool inte
   }
   if (xx == 0 || yy == 0)
     return 0;
-  double scaled = xy / xx * 65536;
+  double scaled = xy / xx * RWS_SLOPE_SCALE;
   if (scaled < INT32_MIN || scaled > INT32_MAX)
     return 0;
   *slope = (int32_t) (scaled + (scaled < 0 ? -0.5 : 0.5));
@@ -302,7 +302,7 @@ static linear_fit local_fit(const int32_t* x, const int32_t* y, size_t count, bo
         (integer_key && (x[i] == INT32_MIN || x[i + 1] == INT32_MIN)))
       continue;
     double dx = (double) x[i + 1] - x[i];
-    double scaled = ((double) y[i + 1] - y[i]) * 65536 / dx;
+    double scaled = ((double) y[i + 1] - y[i]) * RWS_SLOPE_SCALE / dx;
     int32_t slope = 0;
     if (scaled >= INT32_MIN && scaled <= INT32_MAX)
       slope = (int32_t) (scaled + (scaled < 0 ? -0.5 : 0.5));
@@ -330,17 +330,17 @@ static choices choose(rws_writer* w, uint8_t* ids, unsigned matches, size_t coun
   size_t n = count < SAMPLE ? count : SAMPLE;
   int32_t y[SAMPLE];
   /* The input planes are idle until we have chosen a transform. */
-  int32_t (*x)[SAMPLE] = (int32_t (*)[SAMPLE]) w->wholes;
-  const int32_t* values = (const int32_t*) w->codes;
+  int32_t (*x)[SAMPLE] = (int32_t (*)[SAMPLE]) w->workspace.wholes;
+  const int32_t* values = (const int32_t*) w->workspace.codes;
   unsigned used = 0;
   for (size_t i = 0; i < n; i++)
     y[i] = values[i * count / n];
 
   /* Compact the matching ids in place as we discard constant samples. */
   for (unsigned j = 0; j < matches; j++) {
-    const column* col = &w->columns->keys[ids[j] - 1];
-    const int32_t* key = col->data + w->predict_start;
-    if (numeric && w->try_linear) {
+    const column* col = &w->histories.columns->keys[ids[j] - 1];
+    const int32_t* key = col->data + w->prediction.start;
+    if (numeric && w->policy.try_linear) {
       linear_fit local = local_fit(key, values, count, col->integer);
       if (local.score > choice.local.score) {
         local.id = ids[j];
@@ -361,9 +361,9 @@ static choices choose(rws_writer* w, uint8_t* ids, unsigned matches, size_t coun
   unsigned pair = UINT32_MAX;
   for (unsigned a = 0; a < used; a++) {
     rws_writer_poll(w);
-    if (numeric && w->try_linear) {
+    if (numeric && w->policy.try_linear) {
       int32_t slope = 0;
-      bool integer_key = w->columns->keys[ids[a] - 1].integer;
+      bool integer_key = w->histories.columns->keys[ids[a] - 1].integer;
       double score = fit_linear(x[a], y, n, integer_key, &slope);
       /* Keep ties newest first. A reserved code outside the sample
          can disqualify an otherwise good predictor. */
@@ -376,12 +376,12 @@ static choices choose(rws_writer* w, uint8_t* ids, unsigned matches, size_t coun
         choice.linear[j] = (linear_fit) { score, slope, ids[a] };
       }
     }
-    if (!w->try_group)
+    if (!w->policy.try_group)
       continue;
 
     uint32_t sorted[SAMPLE];
-    uint32_t* order = w->columns->order;
-    uint32_t* temp = w->columns->temp;
+    uint32_t* order = w->histories.columns->order;
+    uint32_t* temp = w->histories.columns->temp;
     for (size_t i = 0; i < n; i++)
       sorted[i] = (uint32_t) i;
     /* Start with the original order. Only a cheaper single key wins. */
@@ -415,7 +415,8 @@ static choices choose(rws_writer* w, uint8_t* ids, unsigned matches, size_t coun
 /* Keep the winning bytes separate from the scratch frame and from the
    ordinary block encoding that the caller is comparing against. */
 typedef struct trial {
-  rws_writer* writer;
+  rws_block_workspace* space;
+  rws_columns* columns;
   uint8_t* dest;
   uint8_t* scratch;
   size_t best;
@@ -423,7 +424,7 @@ typedef struct trial {
 
 static void compress_trial(trial* t, const transform* p, size_t bytes)
 {
-  size_t size = rws_zstd_compress(t->writer->encoder, t->writer->wholes, bytes, t->scratch, t->best - HEADER);
+  size_t size = rws_zstd_compress(t->space->encoder, t->space->wholes, bytes, t->scratch, t->best - HEADER);
   if (!size || size + HEADER >= t->best)
     return;
   uint8_t* dest = t->dest;
@@ -450,11 +451,10 @@ enum trial_result { TRIAL_REJECTED, TRIAL_COLLISION, TRIAL_ENCODED };
 
 static enum trial_result encode(trial* t, transform p, const uint8_t* data, size_t count, unsigned width)
 {
-  rws_writer* w = t->writer;
-  rws_columns* cols = w->columns;
+  rws_columns* cols = t->columns;
   const int32_t* a = key_at(cols, p.first, p.start);
   const int32_t* b = key_at(cols, p.second, p.start);
-  uint8_t* planes = (uint8_t*) w->wholes;
+  uint8_t* planes = (uint8_t*) t->space->wholes;
 
   if (p.method == GROUP_RAW) {
     order_rows(cols, count, a, b);
@@ -469,7 +469,7 @@ static enum trial_result encode(trial* t, transform p, const uint8_t* data, size
   uint32_t previous = 0;
   for (size_t j = 0; j < count; j++) {
     size_t i = p.method == GROUP_DELTA ? cols->order[j] : j;
-    uint32_t value = w->codes[i];
+    uint32_t value = t->space->codes[i];
     uint32_t code = UINT32_MAX;
     if (width == 8 && value == (uint32_t) INT32_MIN) {
       if (p.exceptions >= count / 8)
@@ -513,24 +513,24 @@ size_t rws_encode_columns(
   uint8_t* scratch
 ) {
   size_t count = n / width;
-  size_t start = w->predict_start;
-  trial t = { w, dest, scratch, n };
+  size_t start = w->prediction.start;
+  trial t = { &w->workspace, w->histories.columns, dest, scratch, n };
   transform p = { 0 };
 
   /* Find usable keys before copying integers or scaling doubles. Only
      the two standalone radix trials can run without a matching key. */
-  uint8_t ids[COLUMNS];
+  uint8_t ids[RWS_COLUMN_KEYS];
   unsigned matches = 0;
-  if (w->columns && start < RWS_KEY_ROWS && count <= RWS_KEY_ROWS - start) {
+  if (w->histories.columns && start < RWS_KEY_ROWS && count <= RWS_KEY_ROWS - start) {
     p.start = (uint32_t) start;
-    for (unsigned j = 0; j < COLUMNS; j++) {
-      const column* key = &w->columns->keys[j];
-      if (key->rows != w->column_rows)
+    for (unsigned j = 0; j < RWS_COLUMN_KEYS; j++) {
+      const column* key = &w->histories.columns->keys[j];
+      if (key->rows != w->prediction.column_rows)
         continue;
       uint8_t id = (uint8_t) (j + 1);
-      if (w->try_group || w->try_linear)
+      if (w->policy.try_group || w->policy.try_linear)
         ids[matches++] = id;
-      if (w->try_radix && !p.first && key->integer && clock_column(key->data + start, count)) {
+      if (w->policy.try_radix && !p.first && key->integer && clock_column(key->data + start, count)) {
         if (p.second)
           p.first = id;
         else
@@ -538,13 +538,13 @@ size_t rws_encode_columns(
       }
     }
   }
-  if (!matches && !p.first && !(width == 4 && w->try_radix))
+  if (!matches && !p.first && !(width == 4 && w->policy.try_radix))
     return 0;
 
   bool numeric = true;
   if (width == 4) {
-    memcpy(w->codes, data, n);
-    if (w->try_radix) {
+    memcpy(w->workspace.codes, data, n);
+    if (w->policy.try_radix) {
       transform direct = { 0 };
       direct.method = RADIX;
       if (encode(&t, direct, data, count, width) == TRIAL_ENCODED) {
@@ -555,18 +555,18 @@ size_t rws_encode_columns(
   } else {
     int exponent = choose_scale(data, count);
     numeric = exponent >= 0;
-    if ((!numeric && !w->try_group) || (!matches && exponent != 0))
+    if ((!numeric && !w->policy.try_group) || (!matches && exponent != 0))
       return 0;
     p.exponent = numeric ? (uint8_t) exponent : 0;
     double scale = power10(p.exponent);
     for (size_t i = 0; i < count; i++) {
       if (numeric) {
-        w->codes[i] = (uint32_t) decimal(data + 8 * i, scale);
+        w->workspace.codes[i] = (uint32_t) decimal(data + 8 * i, scale);
       } else {
         /* For raw grouping, equal bit patterns should sort together. */
         uint64_t bits;
         memcpy(&bits, data + 8 * i, 8);
-        w->codes[i] = (uint32_t) (bits ^ (bits >> 32));
+        w->workspace.codes[i] = (uint32_t) (bits ^ (bits >> 32));
       }
     }
   }
@@ -628,7 +628,7 @@ static void validate(const rws_columns* cols, const transform* p, size_t count, 
       rws_corrupt("invalid mixed-radix block");
     return;
   }
-  if (!cols || !p->first || p->first > COLUMNS || p->second > COLUMNS || p->first == p->second ||
+  if (!cols || !p->first || p->first > RWS_COLUMN_KEYS || p->second > RWS_COLUMN_KEYS || p->first == p->second ||
       (p->method == LINEAR && p->second) ||
       (p->method == RADIX_DIFFERENCE && (!p->second || p->exponent)))
     rws_corrupt("invalid column keys");
@@ -650,7 +650,7 @@ void rws_decode_columns(rws_reader* r, size_t bytes, size_t n, unsigned width, u
   memcpy(&p.slope, r->work + 8, 4);
   memcpy(&p.exceptions, r->work + 12, 4);
   size_t count = n / width;
-  rws_columns* cols = r->columns;
+  rws_columns* cols = r->histories.columns;
   validate(cols, &p, count, width);
 
   bool raw = p.method == GROUP_RAW;

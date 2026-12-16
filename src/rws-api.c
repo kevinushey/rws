@@ -25,7 +25,7 @@ static SEXP write_body(void* data)
   rws_writer* w = &call->writer;
 
   if (call->path != NULL)
-    rws_writer_open_file(w, call->path, w->compression != RWS_NONE);
+    rws_writer_open_file(w, call->path, w->policy.mode != RWS_NONE);
   else
     rws_writer_open_memory(w);
 
@@ -70,7 +70,7 @@ SEXP rws_write_to(SEXP target, const char* path, uint8_t content, rws_compressio
   call.target = target;
   call.path = path;
   call.content = content;
-  call.writer.compression = compression;
+  call.writer.policy = rws_policy_for(compression);
   call.result = R_NilValue;
 
   /* nothing allocates between the work storing its result and this
@@ -101,14 +101,11 @@ static SEXP read_body(void* data)
   r->tables = PROTECT(Rf_allocVector(VECSXP, 3));
   rws_reader_init_tables(r);
 
-  uint8_t expected = call->env != NULL ? RWS_CONTENT_WORKSPACE : RWS_CONTENT_OBJECT;
   uint8_t content = rws_read_header(r);
-  if (content != expected && content == RWS_CONTENT_WORKSPACE)
+  if (content == RWS_CONTENT_WORKSPACE && call->env == NULL)
     Rf_error("rws: input holds a workspace, not a single object");
-  if (content != expected && content == RWS_CONTENT_OBJECT)
+  if (content == RWS_CONTENT_OBJECT && call->env != NULL)
     Rf_error("rws: input holds a single object, not a workspace");
-  if (content != expected)
-    rws_corrupt("unknown content type");
 
   SEXP result;
   if (call->env != NULL) {

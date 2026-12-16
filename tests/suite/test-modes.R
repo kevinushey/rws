@@ -303,6 +303,7 @@ test_that("compact enables each size optimization by default", {
     j <- sample.int(1440L, 32768L, TRUE) - 1L
     clock <- function(m) m %/% 60L * 100L + m %% 60L
     noise <- runif(32768L)
+    frame <- data.frame(id = key, value = noise)
     cases <- list(
       RWS_PALETTE = sample(runif(1000L), 32768L, TRUE),
       RWS_DOUBLE_DICTIONARY = sample(runif(5000L), 32768L, TRUE),
@@ -318,11 +319,14 @@ test_that("compact enables each size optimization by default", {
       RWS_DERIVED = list(key, key %% 100L),
       RWS_RADIX = list(clock(i), clock(j), as.double(i - j)),
       RWS_GROUP = list(group, runif(3000L)[group]),
+      RWS_ROW_MAPS = list(frame, frame[-1L, ]),
       RWS_TEXT_ZSTD = paste(sample(c(letters, state.name), 40000, TRUE), collapse = " "),
       RWS_STRING_DELTAS = list(sprintf("key-%d", 1:20000), sprintf("key-%d", 20000:1)),
       RWS_LARGE_DICTIONARIES = sample(rep(sprintf("id-%05d", 1:5500), 11)),
       RWS_SCALES = signif(rlnorm(32768L, 0, 4), 3),
       RWS_DEDUP_PAYLOADS = list(noise, noise[]),
+      RWS_VECTOR_CHUNKS = list(noise, c(0, noise)),
+      RWS_MISSING_MASKS = list(replace(key, noise < 0.25, NA_integer_), replace(i, noise < 0.25, NA_integer_)),
       RWS_MATRIX_ROWS = matrix(noise[1:1024], ncol = 8)[key[1:4096] %% 128L + 1L, ],
       RWS_RECORDS = lapply(1:2000, function(i) list(i, sample.int(100L, 5))),
       RWS_STRING_PLANES = sprintf("id-%07d", 1:20000),
@@ -351,5 +355,25 @@ test_that("compact enables each size optimization by default", {
     expect_true(identical(rws_serialize(cases, "compact"), compact))
     expect_true(identical(rws_serialize(cases, "balanced"), rws_serialize(cases, TRUE)))
     expect_true(identical(rws_unserialize(compact), cases, num.eq = FALSE, single.NA = FALSE))
+  })
+})
+
+test_that("a wrapper changing a compression switch affects only subsequent writes", {
+  compression_test({
+    wrap <- function(x) {
+      Sys.setenv(RWS_PALETTE = "0")
+      NULL
+    }
+    rws_register_wrapper("change_palette", wrap, identity)
+    on.exit(rws_unregister_wrapper("change_palette"), add = TRUE)
+
+    set.seed(27)
+    x <- list(structure(list(), class = "change_palette"), sample(runif(1000L), 32768L, TRUE))
+    filters <- function() written_blocks(rws_serialize(x, "balanced"))$filter
+
+    Sys.setenv(RWS_PALETTE = "1")
+    expect_true("palette" %in% filters())
+    expect_identical(Sys.getenv("RWS_PALETTE"), "0")
+    expect_false("palette" %in% filters())
   })
 })

@@ -11,15 +11,11 @@
  * These limits are part of the format. The writer needs two row index
  * arrays and a single column, the reader one index array and one column.
  */
-#define MATRIX_MAX_ROWS 524288
-#define MATRIX_MAX_COLUMNS 256
-#define MATRIX_MAX_BYTES (64u << 20)
-
 static bool valid_shape(uint64_t rows, uint64_t columns, unsigned width)
 {
-  return rows >= 1024 && rows <= MATRIX_MAX_ROWS &&
-         columns >= 2 && columns <= MATRIX_MAX_COLUMNS &&
-         rows * columns <= MATRIX_MAX_BYTES / width;
+  return rows >= RWS_MATRIX_MIN_ROWS && rows <= RWS_MATRIX_MAX_ROWS &&
+         columns >= 2 && columns <= RWS_MATRIX_MAX_COLUMNS &&
+         rows * columns <= RWS_MATRIX_MAX_BYTES / width;
 }
 
 /* Order signed integers and binary64 patterns without floating-point
@@ -71,8 +67,8 @@ static int compare_rows(const uint8_t* data, size_t n, size_t rows, unsigned wid
 }
 
 /* Merge row numbers, then reuse the two buffers for the dictionary's
-   representatives and the inverse mapping. The block trials account for
-   interrupt polling. Running R event hooks here could change the rows. */
+   representatives and the inverse mapping. Only the chosen layout counts
+   toward interrupt polling. Running R event hooks here could change the rows. */
 static size_t index_rows(const uint8_t* data, size_t n, size_t rows, unsigned width,
                          int* order, int* index)
 {
@@ -116,12 +112,27 @@ static void gather(const uint8_t* data, const int* order, size_t distinct, unsig
    in prediction histories. */
 static bool wide_shape(uint64_t rows, uint64_t columns, unsigned width)
 {
-  return rows >= 2 && rows <= 16 && columns && columns <= MATRIX_MAX_BYTES / width / rows;
+  return rows >= 2 && rows <= RWS_WIDE_MAX_ROWS && columns &&
+         columns <= RWS_MATRIX_MAX_BYTES / width / rows;
 }
 
-static size_t wide_blocks(rws_writer* w, const uint8_t* data, size_t rows, size_t columns,
-                          unsigned width, uint8_t* block, size_t limit)
-{
+typedef enum wide_pass {
+  MEASURE_ROWS,
+  EMIT_ROWS
+} wide_pass;
+
+/* Gather the same bounded batches for both passes. Measurement can
+   stop as soon as the layout cannot win. */
+static size_t wide_blocks(
+  rws_writer* w,
+  const uint8_t* data,
+  size_t rows,
+  size_t columns,
+  unsigned width,
+  uint8_t* block,
+  wide_pass pass,
+  size_t limit
+) {
   size_t size = 0;
   for (size_t i = 0; i < rows; i++) {
     for (size_t j = 0; j < columns;) {
@@ -130,7 +141,7 @@ static size_t wide_blocks(rws_writer* w, const uint8_t* data, size_t rows, size_
         count = RWS_BLOCK_SIZE / width;
       for (size_t k = 0; k < count; k++)
         memcpy(block + k * width, data + (i + (j + k) * rows) * width, width);
-      if (limit) {
+      if (pass == MEASURE_ROWS) {
         size += rws_matrix_cost(w, block, count * width, width);
         if (size >= limit)
           return size;
@@ -143,26 +154,26 @@ static size_t wide_blocks(rws_writer* w, const uint8_t* data, size_t rows, size_
   return size;
 }
 
-static bool write_wide(rws_writer* w, const uint8_t* data, size_t n, unsigned width,
-                       size_t rows, size_t columns)
+/* Row fragments and temporary indices cannot use the original vector's
+   predictor dimensions or its lookup decisions. */
+static rws_prediction suspend_prediction(rws_writer* w)
 {
-  if (w->try_matrix_rows != RWS_FULL || n * width < RWS_BLOCK_SIZE || columns < 1024)
+  rws_prediction saved = w->prediction;
+  memset(&w->prediction, 0, sizeof(w->prediction));
+  return saved;
+}
+
+static bool write_wide(rws_writer* w, const uint8_t* data, size_t n, unsigned width,
+                       size_t rows, size_t columns, size_t* cost)
+{
+  if (w->policy.try_matrix_rows != RWS_FULL || n * width < RWS_BLOCK_SIZE || columns < 1024)
     return false;
 
-  /* Both trials process the same bytes as the winning layout. While
-     events are deferred, count only the blocks we actually emit. An
-     extra poll could otherwise discard earlier payload candidates. */
-  size_t unpolled = w->unpolled;
-  bool pending = w->poll_pending;
   size_t literal = rws_matrix_cost(w, data, n * width, width);
-  size_t predict = w->predict_rows, keys = w->column_rows, derived = w->derived_rows;
-  w->predict_rows = w->column_rows = w->derived_rows = 0;
+  *cost = literal;
+  rws_prediction saved = suspend_prediction(w);
   SEXP scratch = PROTECT(Rf_allocVector(RAWSXP, RWS_BLOCK_SIZE));
-  size_t size = wide_blocks(w, data, rows, columns, width, RAW(scratch), literal);
-  if (w->defer_poll) {
-    w->unpolled = unpolled;
-    w->poll_pending = pending;
-  }
+  size_t size = wide_blocks(w, data, rows, columns, width, RAW(scratch), MEASURE_ROWS, literal);
   bool smaller = size + 3 * RWS_VARINT_MAX < literal && n * width <= size * (uint64_t) RWS_MAX_EXPANSION;
   if (smaller) {
     w->versions |= RWS_VERSION_WIDE;
@@ -171,12 +182,10 @@ static bool write_wide(rws_writer* w, const uint8_t* data, size_t n, unsigned wi
     rws_put_varint(w, columns);
     rws_category(w, RWS_STAT_numeric);
     rws_writer_flush(w, 1);
-    wide_blocks(w, data, rows, columns, width, RAW(scratch), 0);
+    wide_blocks(w, data, rows, columns, width, RAW(scratch), EMIT_ROWS, 0);
   }
   UNPROTECT(1);
-  w->predict_rows = predict;
-  w->column_rows = keys;
-  w->derived_rows = derived;
+  w->prediction = saved;
   return smaller;
 }
 
@@ -208,14 +217,14 @@ void rws_read_wide(rws_reader* r, uint8_t* data, size_t n, unsigned width, size_
   UNPROTECT(1);
 }
 
-bool rws_write_matrix(rws_writer* w, const uint8_t* data, size_t n, unsigned width, SEXP dim)
+bool rws_write_matrix(rws_writer* w, const uint8_t* data, size_t n, unsigned width, SEXP dim, size_t* cost)
 {
   if (TYPEOF(dim) != INTSXP || ALTREP(dim) || XLENGTH(dim) != 2)
     return false;
   const int* shape = DATAPTR_RO(dim);
   size_t rows = (size_t) shape[0], columns = (size_t) shape[1];
   if (wide_shape(rows, columns, width) && rows * columns == n)
-    return write_wide(w, data, n, width, rows, columns);
+    return write_wide(w, data, n, width, rows, columns, cost);
   if (!valid_shape(rows, columns, width) || rows * columns != n ||
       !promising(data, rows, columns, width))
     return false;
@@ -224,7 +233,8 @@ bool rws_write_matrix(rws_writer* w, const uint8_t* data, size_t n, unsigned wid
      rows. In balanced mode spare the sort and scratch space if ordinary
      blocks already take less than two bits per element. */
   size_t literal = rws_matrix_cost(w, data, n * width, width);
-  if (w->try_matrix_rows == RWS_SAMPLE && literal * 4 < n)
+  *cost = literal;
+  if (w->policy.try_matrix_rows == RWS_SAMPLE && literal * 4 < n)
     return false;
 
   SEXP numbers = PROTECT(Rf_allocVector(INTSXP, 2 * rows));
@@ -236,8 +246,7 @@ bool rws_write_matrix(rws_writer* w, const uint8_t* data, size_t n, unsigned wid
 
   /* Neither the map nor the shortened columns are standalone R vectors.
      Only the complete, untransformed matrix enters the three histories. */
-  size_t predict = w->predict_rows, keys = w->column_rows, derived = w->derived_rows;
-  w->predict_rows = w->column_rows = w->derived_rows = 0;
+  rws_prediction saved = suspend_prediction(w);
   size_t size = rws_matrix_cost(w, (const uint8_t*) index, rows * 4, 4);
   for (size_t j = 0; j < n && size < literal; j += rows) {
     gather(data + j * width, order, distinct, width, column);
@@ -260,10 +269,11 @@ bool rws_write_matrix(rws_writer* w, const uint8_t* data, size_t n, unsigned wid
       gather(data + j * width, order, distinct, width, column);
       rws_matrix_blocks(w, column, distinct * width, width);
     }
+    /* As on read, include the rows reconstructed from the dictionary.
+       Even a very small dictionary can stand for a large matrix. */
+    rws_writer_progress(w, (rows - distinct) * columns * width);
   }
-  w->predict_rows = predict;
-  w->column_rows = keys;
-  w->derived_rows = derived;
+  w->prediction = saved;
   UNPROTECT(2);
   return smaller;
 }

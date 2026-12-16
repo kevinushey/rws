@@ -515,8 +515,22 @@ static SEXP read_atomic(rws_reader* r, uint8_t tag, SEXPTYPE type, size_t elemen
   uint64_t length = rws_get_varint(r);
   uint8_t kind = tag & RWS_KIND_MASK;
   const rws_payload* source = NULL;
+  bool chunks = length == RWS_VECTOR_CHUNKS_MARKER;
   size_t rows = 0, distinct = 0;
-  if (length == RWS_WIDE_MARKER) {
+  const uint8_t* mapped = NULL;
+  const rws_mask* mask = NULL;
+  if (chunks) {
+    length = rws_get_varint(r);
+    if (r->histories.vector_chunks != RWS_CHUNKS_READ || r->histories.chunk_source.kind != kind ||
+        length < RWS_VECTOR_CHUNKS_MIN / element_size || length > RWS_VECTOR_CHUNKS_MAX / element_size)
+      rws_corrupt("invalid vector chunk reference");
+  } else if (length == RWS_ROW_MAP_MARKER) {
+    if (!(r->block_versions & RWS_VERSION_ROW_MAPS) || (type != REALSXP && type != INTSXP))
+      rws_corrupt("invalid row map");
+    length = rws_row_shape(r, (unsigned) element_size, &mapped);
+  } else if (length == RWS_MASK_MARKER) {
+    length = rws_mask_shape(r, kind, &mask);
+  } else if (length == RWS_WIDE_MARKER) {
     if (!(r->block_versions & RWS_VERSION_WIDE) || (type != REALSXP && type != INTSXP))
       rws_corrupt("invalid wide matrix");
     length = rws_wide_shape(r, &rows, (unsigned) element_size);
@@ -524,11 +538,13 @@ static SEXP read_atomic(rws_reader* r, uint8_t tag, SEXPTYPE type, size_t elemen
     if (!(r->block_versions & RWS_VERSION_MATRIX_ROWS) || (type != REALSXP && type != INTSXP))
       rws_corrupt("invalid matrix row dictionary");
     length = rws_matrix_shape(r, &rows, &distinct, (unsigned) element_size);
-  } else if (length == UINT64_MAX && r->payloads.enabled) {
+  } else if (length == UINT64_MAX && r->histories.payloads.enabled) {
     unsigned slot = rws_get_u8(r);
-    if (slot >= RWS_PAYLOAD_SLOTS || r->payloads.slots[slot].kind != kind)
+    const rws_payloads* cache = &r->histories.payloads;
+    if (!cache->slots || (!cache->budget && slot >= RWS_LEGACY_PAYLOAD_SLOTS) ||
+        cache->slots[slot].kind != kind)
       rws_corrupt("invalid payload reference");
-    source = &r->payloads.slots[slot];
+    source = &cache->slots[slot];
     length = source->size / element_size;
   }
   if (length > r->input_size / element_size || length > (uint64_t) R_XLEN_T_MAX)
@@ -557,25 +573,27 @@ static SEXP read_atomic(rws_reader* r, uint8_t tag, SEXPTYPE type, size_t elemen
   }
 
   size_t size = (size_t) n * element_size;
-  if (source != NULL) {
+  if (mapped != NULL) {
+    rws_read_rows(r, data, mapped, (unsigned) element_size);
+  } else if (source != NULL) {
     memcpy(data, source->data, size);
     r->unpolled += size;
     rws_reader_poll(r);
   } else if (size != 0) {
-    if (rows != 0 && distinct == 0)
+    if (chunks)
+      rws_read_vector_chunks(r, data, size);
+    else if (mask != NULL)
+      rws_read_masked(r, data, mask, (unsigned) element_size);
+    else if (rows != 0 && distinct == 0)
       rws_read_wide(r, data, (size_t) n, (unsigned) element_size, rows);
     else if (rows != 0)
       rws_read_matrix(r, data, (size_t) n, (unsigned) element_size, rows, distinct);
-    else
+    else {
       rws_get_bytes(r, data, size);
-    if (r->payloads.enabled && size >= RWS_PAYLOAD_MIN && size <= RWS_PAYLOAD_MAX)
-      rws_remember(&r->payloads, kind, data, size, 0);
-    if ((r->block_versions & RWS_VERSION_PREDICT) && (type == INTSXP || type == REALSXP))
-      rws_remember_keys(&r->history, data, (size_t) n, 0, (size_t) n, (unsigned) element_size, false);
-    if ((r->block_versions & RWS_VERSION_COLUMNS) && (type == INTSXP || type == REALSXP))
-      rws_cache_column(&r->columns, data, (size_t) n, 0, (size_t) n, (unsigned) element_size);
-    if ((r->block_versions & RWS_VERSION_DERIVED) && (type == INTSXP || type == REALSXP))
-      rws_cache_derived(&r->derived, data, (size_t) n, (unsigned) element_size);
+      if (r->block_versions & RWS_VERSION_MISSING_MASKS)
+        rws_remember_mask(r, data, (size_t) n, kind);
+    }
+    rws_remember_literal(&r->histories, kind, data, size, 0, false);
   }
 
   UNPROTECT(1);
@@ -787,10 +805,10 @@ static void read_dictionary(rws_reader* r, SEXP x, R_xlen_t n)
     if (take > RWS_BLOCK_SIZE / sizeof(uint32_t))
       take = RWS_BLOCK_SIZE / sizeof(uint32_t);
     const uint8_t* data = rws_get_span(r, take * sizeof(uint32_t));
-    if (r->block_versions & RWS_VERSION_PREDICT)
-      rws_remember_keys(&r->history, data, (size_t) n, (size_t) i, take, 4, false);
-    if (r->block_versions & RWS_VERSION_COLUMNS)
-      rws_cache_column(&r->columns, data, (size_t) n, (size_t) i, take, 4);
+    if (r->histories.predict)
+      rws_remember_keys(&r->histories.lookup, data, (size_t) n, (size_t) i, take, 4);
+    if (r->histories.transform)
+      rws_cache_column(&r->histories.columns, data, (size_t) n, (size_t) i, take, 4);
     rws_reader_poll(r);
     for (size_t j = 0; j < take; j++) {
       uint32_t id;
@@ -1914,41 +1932,30 @@ static void set_translation(rws_reader* r)
 
 uint8_t rws_read_header(rws_reader* r)
 {
-  uint8_t header[RWS_MAGIC_SIZE + 6];
-  rws_get_bytes(r, header, sizeof(header));
-  if (memcmp(header, RWS_MAGIC, RWS_MAGIC_SIZE) != 0)
-    Rf_error("rws: input was not written by rws");
+  uint8_t bytes[RWS_HEADER_SIZE];
+  rws_get_bytes(r, bytes, sizeof(bytes));
+  rws_header header = rws_decode_header(bytes);
 
-  uint32_t version;
-  memcpy(&version, header + RWS_MAGIC_SIZE + 1, sizeof(version));
-  r->block_versions = version & RWS_BLOCK_VERSIONS;
-  r->frame_cells = (version & RWS_VERSION_FRAME_CELLS) != 0;
-  r->promise_state = (version & RWS_VERSION_PROMISE_STATE) != 0;
-  if ((version & ~(r->block_versions | RWS_VERSION_FRAME_CELLS | RWS_VERSION_PROMISE_STATE)) != RWS_FORMAT_VERSION) {
-    Rf_error(
-      "rws: input has format version %u, but this version of rws reads version %u",
-      (unsigned) version,
-      (unsigned) RWS_FORMAT_VERSION
-    );
-  }
-
-  uint8_t flags = header[RWS_MAGIC_SIZE + 5];
-  if (r->block_versions && !(flags & RWS_HEADER_BLOCKS))
-    rws_corrupt("block filters require compression");
-  if (flags & ~(RWS_HEADER_BLOCKS | RWS_HEADER_ENCODING | RWS_HEADER_DICTIONARIES | RWS_HEADER_CUSTOM | RWS_HEADER_CHUNKS | RWS_HEADER_PAYLOADS | RWS_HEADER_SHADOWED))
-    Rf_error("rws: input uses features that this version of rws does not know");
-
-  r->payloads.enabled = (flags & RWS_HEADER_PAYLOADS) != 0;
-  if (r->payloads.enabled && !(flags & RWS_HEADER_BLOCKS))
-    rws_corrupt("payload references require compression");
-
+  /* Configure the reader once, after validating the complete feature set. */
+  uint8_t flags = header.flags;
+  r->frame_cells = (header.extensions & RWS_VERSION_FRAME_CELLS) != 0;
+  r->promise_state = (header.extensions & RWS_VERSION_PROMISE_STATE) != 0;
   r->shadowed = (flags & RWS_HEADER_SHADOWED) != 0;
   r->dictionaries = (flags & RWS_HEADER_DICTIONARIES) != 0;
   r->chunks = (flags & RWS_HEADER_CHUNKS) != 0;
-  if (r->chunks && !r->dictionaries)
-    rws_corrupt("chunked dictionaries require dictionaries");
-  if (r->dictionaries && !(flags & RWS_HEADER_BLOCKS))
-    rws_corrupt("string dictionaries require compression");
+
+  r->block_versions = header.extensions & RWS_BLOCK_VERSIONS;
+  r->histories.predict = (r->block_versions & RWS_VERSION_PREDICT) != 0;
+  r->histories.transform = (r->block_versions & RWS_VERSION_COLUMNS) != 0;
+  r->histories.derive = (r->block_versions & RWS_VERSION_DERIVED) != 0;
+  if (r->block_versions & RWS_VERSION_VECTOR_CHUNKS)
+    r->histories.vector_chunks = RWS_CHUNKS_READ;
+  r->histories.row_maps = (r->block_versions & RWS_VERSION_ROW_MAPS) != 0;
+  r->histories.payloads.enabled = (flags & RWS_HEADER_PAYLOADS) != 0;
+  if (r->block_versions & RWS_VERSION_PAYLOAD_WINDOW) {
+    bool large = (flags & RWS_HEADER_LARGE_WINDOW) != 0;
+    r->histories.payloads.budget = large ? RWS_PAYLOAD_LARGE_BUDGET : RWS_PAYLOAD_BUDGET;
+  }
 
   if (flags & RWS_HEADER_ENCODING) {
     size_t size = rws_get_u8(r);
@@ -1968,7 +1975,7 @@ uint8_t rws_read_header(rws_reader* r)
   if (flags & RWS_HEADER_BLOCKS)
     rws_reader_start_blocks(r);
 
-  return header[RWS_MAGIC_SIZE];
+  return header.content;
 }
 
 SEXP rws_read_object(rws_reader* r)

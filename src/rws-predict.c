@@ -53,30 +53,21 @@ static bool useful_key(const uint8_t* data, size_t count)
   return false;
 }
 
-/* The last twenty integer vectors, real vectors and ordinary dictionary
-   index vectors of at least 1024 rows, newest first. Keep only the first
-   524288 keys of each, at most 20 MiB. Record dictionary ids before R's
-   string conversion can change which labels compare equal. */
-void rws_remember_keys(
-  rws_history* history,
-  const void* data,
-  size_t rows,
-  size_t start,
-  size_t count,
-  unsigned width,
-  bool sampled
-)
+/* Integer vectors, real vectors and ordinary dictionary index vectors
+   share this history. Record dictionary ids before R's string conversion
+   can change which labels compare equal. */
+void rws_remember_keys(rws_key_history* history, const void* data, size_t rows, size_t start, size_t count, unsigned width)
 {
-  if (rows < 1024 || start >= RWS_KEY_ROWS)
+  if (rows < RWS_KEY_MIN_ROWS || start >= RWS_KEY_ROWS)
     return;
 
   size_t limit = rows < RWS_KEY_ROWS ? rows : RWS_KEY_ROWS;
   rws_keys* keys = history->keys;
   /* Only dictionary ids arrive in pieces. Even an omitted key must
      advance the history so the reader resolves exactly the same ids. */
-  bool skip = sampled && (rows < SAMPLE_ROWS || (width == 8 && !useful_key(data, limit)));
+  bool skip = history->sampled && (rows < SAMPLE_ROWS || (width == 8 && !useful_key(data, limit)));
   if (start == 0) {
-    unsigned slots = sampled ? SAMPLE_KEYS : RWS_KEY_COLUMNS;
+    unsigned slots = history->sampled ? SAMPLE_KEYS : RWS_KEY_COLUMNS;
     uint16_t* values = keys[slots - 1].values;
     if (!skip) {
       values = realloc(values, limit * sizeof(uint16_t));
@@ -115,7 +106,7 @@ void rws_remember_keys(
     keys->rows = rows;
 }
 
-void rws_forget_keys(rws_history* history)
+void rws_forget_keys(rws_key_history* history)
 {
   for (unsigned i = 0; i < RWS_KEY_COLUMNS; i++)
     free(history->keys[i].values);
@@ -129,8 +120,7 @@ void rws_forget_keys(rws_history* history)
  */
 enum { ADJACENT, STRIDE, DIFFERENCE, LOOKUP };
 #define HEADER_SIZE 16
-#define SLOT_BITS 14
-#define SLOTS (1u << SLOT_BITS)
+#define SLOTS (1u << RWS_LOOKUP_BITS)
 
 unsigned rws_prediction_stat(unsigned method)
 {
@@ -161,7 +151,7 @@ static inline uint32_t slot(const uint16_t* const* keys, size_t i)
     value = value * UINT32_C(0x85ebca6b) + keys[1][i];
   if (keys[2] != NULL)
     value = value * UINT32_C(0x85ebca6b) + keys[2][i];
-  return (value * UINT32_C(0x9e3779b9)) >> (32 - SLOT_BITS);
+  return (value * UINT32_C(0x9e3779b9)) >> (32 - RWS_LOOKUP_BITS);
 }
 
 static inline uint64_t word(const uint8_t* data, size_t i, unsigned width)
@@ -181,7 +171,7 @@ static void choose_keys(rws_writer* w, const uint8_t* data, size_t count, unsign
   uint8_t choices[RWS_KEY_COLUMNS + 1] = { 0 };
   unsigned n = 0;
   for (unsigned i = 0; i < RWS_KEY_COLUMNS; i++)
-    if (w->history.keys[i].rows == w->predict_rows)
+    if (w->histories.lookup.keys[i].rows == w->prediction.key_rows)
       choices[++n] = (uint8_t) (i + 1);
 
   if (!n)
@@ -190,18 +180,18 @@ static void choose_keys(rws_writer* w, const uint8_t* data, size_t count, unsign
   /* A lookup cannot hit more often than its target repeats. Counting
      occupied buckets gives an upper bound even when two values collide.
      Reuse the packing scratch for the samples and the most recent rows. */
-  bool sampled = w->try_predict == RWS_SAMPLE;
+  bool sampled = w->histories.lookup.sampled;
   size_t limit = sampled ? LOOKUP_SAMPLE : 1024;
   size_t samples = count < limit ? count : limit;
   size_t best = samples / (sampled ? 2 : 4);
-  uint32_t* last = w->codes;
-  uint64_t* values = (uint64_t*) w->wholes;
+  uint32_t* last = w->workspace.codes;
+  uint64_t* values = (uint64_t*) w->workspace.wholes;
   memset(last, 0, SLOTS * sizeof(*last));
   size_t possible = 0;
   for (size_t j = 0; j < samples; j++) {
     uint64_t value = word(data, j * count / samples, width);
     values[j] = value;
-    size_t at = ((value ^ (value >> 32)) * UINT64_C(0x9e3779b97f4a7c15)) >> (64 - SLOT_BITS);
+    size_t at = ((value ^ (value >> 32)) * UINT64_C(0x9e3779b97f4a7c15)) >> (64 - RWS_LOOKUP_BITS);
     if (last[at]++)
       possible++;
   }
@@ -221,13 +211,13 @@ static void choose_keys(rws_writer* w, const uint8_t* data, size_t count, unsign
       /* Balanced searches single keys and pairs. */
       for (unsigned c = 0; c < (b && !sampled ? b : 1); c++) {
         const uint16_t* keys[] = {
-          w->history.keys[choices[a] - 1].values,
-          b ? w->history.keys[choices[b] - 1].values : NULL,
-          c ? w->history.keys[choices[c] - 1].values : NULL
+          w->histories.lookup.keys[choices[a] - 1].values,
+          b ? w->histories.lookup.keys[choices[b] - 1].values : NULL,
+          c ? w->histories.lookup.keys[choices[c] - 1].values : NULL
         };
         size_t hits = 0;
         for (size_t j = 0; j < samples; j++) {
-          size_t i = w->predict_start + j * count / samples;
+          size_t i = w->prediction.start + j * count / samples;
           uint32_t at = slot(keys, i);
           uint32_t prev = last[at];
           if (prev > base && values[prev - base - 1] == values[j])
@@ -236,9 +226,9 @@ static void choose_keys(rws_writer* w, const uint8_t* data, size_t count, unsign
         }
         base += (uint32_t) samples;
         if (hits > best) {
-          w->lookup[0] = choices[a];
-          w->lookup[1] = choices[b];
-          w->lookup[2] = choices[c];
+          w->prediction.lookup[0] = choices[a];
+          w->prediction.lookup[1] = choices[b];
+          w->prediction.lookup[2] = choices[c];
           best = hits;
           if (best == possible)
             return;
@@ -249,7 +239,7 @@ static void choose_keys(rws_writer* w, const uint8_t* data, size_t count, unsign
 }
 
 /* Resolve all indices and bounds before using any column. */
-static void resolve(const rws_history* history, const prediction* p, size_t count, const uint16_t** keys)
+static void resolve(const rws_key_history* history, const prediction* p, size_t count, const uint16_t** keys)
 {
   size_t start = p->parameter;
   if (start >= RWS_KEY_ROWS || count > RWS_KEY_ROWS - start)
@@ -385,7 +375,7 @@ static size_t compress_prediction(
   uint8_t* dest,
   uint8_t* scratch
 ) {
-  size_t length = rws_zstd_compress(w->encoder, w->wholes, bytes, scratch, best - HEADER_SIZE);
+  size_t length = rws_zstd_compress(w->workspace.encoder, w->workspace.wholes, bytes, scratch, best - HEADER_SIZE);
   if (!length || length + HEADER_SIZE >= best)
     return best;
 
@@ -459,26 +449,26 @@ size_t rws_encode_prediction(
   uint8_t* scratch
 ) {
   size_t count = n / width;
-  bool sampled = w->try_predict == RWS_SAMPLE;
+  bool sampled = w->histories.lookup.sampled;
   /* Short blocks and those already below four bits per value leave
      little room to pay for the trial and the reader's key history. */
   if (sampled && (count < SAMPLE_ROWS || 2 * current < count))
     return 0;
 
-  size_t start = w->predict_start;
+  size_t start = w->prediction.start;
   size_t best = n;
   const uint16_t* keys[3] = { NULL };
-  if (!w->lookup_tried && start + count <= RWS_KEY_ROWS) {
+  if (!w->prediction.lookup_tried && start + count <= RWS_KEY_ROWS) {
     choose_keys(w, data, count, width);
-    w->lookup_tried = true;
+    w->prediction.lookup_tried = true;
   }
 
-  if (start + count <= RWS_KEY_ROWS && w->lookup[0]) {
+  if (start + count <= RWS_KEY_ROWS && w->prediction.lookup[0]) {
     prediction p = { LOOKUP, { 0 }, (uint32_t) start, 0 };
-    memcpy(p.keys, w->lookup, 3);
-    resolve(&w->history, &p, count, keys);
-    lookup(keys, data, count, width, (uint32_t*) w->wholes, (uint8_t*) w->codes, false);
-    rws_shuffle((uint8_t*) w->codes, (uint8_t*) w->wholes, n, width);
+    memcpy(p.keys, w->prediction.lookup, 3);
+    resolve(&w->histories.lookup, &p, count, keys);
+    lookup(keys, data, count, width, (uint32_t*) w->workspace.wholes, (uint8_t*) w->workspace.codes, false);
+    rws_shuffle((uint8_t*) w->workspace.codes, (uint8_t*) w->workspace.wholes, n, width);
     best = compress_prediction(w, &p, n, best, dest, scratch);
   }
 
@@ -488,10 +478,10 @@ size_t rws_encode_prediction(
   if (start + count <= RWS_KEY_ROWS) {
     unsigned found = 0;
     for (unsigned i = 0; i < RWS_KEY_COLUMNS && found < 2; i++)
-      if (w->history.keys[i].rows == w->predict_rows)
+      if (w->histories.lookup.keys[i].rows == w->prediction.key_rows)
         diff.keys[1 - found++] = (uint8_t) (i + 1);
     if (found == 2)
-      resolve(&w->history, &diff, count, pair);
+      resolve(&w->histories.lookup, &diff, count, pair);
   }
 
   arithmetic_trials trial = { true, true, true };
@@ -503,22 +493,22 @@ size_t rws_encode_prediction(
 
   uint32_t stride;
   prediction p = { ADJACENT, { 0 }, 1, 0 };
-  if (integers(data, count, width, w->codes, &stride, &p.special)) {
+  if (integers(data, count, width, w->workspace.codes, &stride, &p.special)) {
     /* Adjacent prediction already factors out any common stride. */
     if (stride > 1)
       p.parameter = stride;
-    if (trial.adjacent && arithmetic(&p, keys, w->codes, count, (uint8_t*) w->wholes))
+    if (trial.adjacent && arithmetic(&p, keys, w->workspace.codes, count, (uint8_t*) w->workspace.wholes))
       best = compress_prediction(w, &p, count * 4, best, dest, scratch);
 
     if (stride > 1 && (!sampled || (trial.stride && stride >= 32 && best == n))) {
       p.method = STRIDE;
-      if (arithmetic(&p, keys, w->codes, count, (uint8_t*) w->wholes))
+      if (arithmetic(&p, keys, w->workspace.codes, count, (uint8_t*) w->workspace.wholes))
         best = compress_prediction(w, &p, count * 4, best, dest, scratch);
     }
 
     if (trial.difference && pair[0]) {
       diff.special = p.special;
-      if (arithmetic(&diff, pair, w->codes, count, (uint8_t*) w->wholes))
+      if (arithmetic(&diff, pair, w->workspace.codes, count, (uint8_t*) w->workspace.wholes))
         best = compress_prediction(w, &diff, count * 4, best, dest, scratch);
     }
   }
@@ -566,7 +556,7 @@ size_t rws_encode_ordered(rws_writer* w, const uint8_t* data, size_t n, uint8_t*
     return 0;
 
   size_t best = n;
-  uint8_t* planes = (uint8_t*) w->wholes;
+  uint8_t* planes = (uint8_t*) w->workspace.wholes;
   for (unsigned order = 1; order <= 2; order++) {
     uint64_t previous = 0, step = 0;
     for (size_t i = 0; i < n; i += 8) {
@@ -574,14 +564,14 @@ size_t rws_encode_ordered(rws_writer* w, const uint8_t* data, size_t n, uint8_t*
       uint64_t diff = key - previous;
       uint64_t error = order == 1 ? diff : diff - step;
       uint64_t code = (error << 1) ^ (0 - (error >> 63));
-      memcpy((uint8_t*) w->codes + i, &code, 8);
+      memcpy((uint8_t*) w->workspace.codes + i, &code, 8);
       previous = key;
       step = diff;
     }
-    rws_shuffle((uint8_t*) w->codes, planes, n, 8);
+    rws_shuffle((uint8_t*) w->workspace.codes, planes, n, 8);
     size_t used = 1;
     for (size_t i = 0; i < n; i += count) {
-      size_t size = rws_zstd_compress(w->encoder, planes + i, count, scratch + used, best - used);
+      size_t size = rws_zstd_compress(w->workspace.encoder, planes + i, count, scratch + used, best - used);
       if (!size) {
         used = best;
         break;
@@ -646,7 +636,7 @@ void rws_decode_prediction(rws_reader* r, size_t bytes, size_t n, unsigned width
     if (!p.keys[0] || p.keys[0] <= p.keys[1] || (p.keys[2] && p.keys[1] <= p.keys[2]) ||
         (p.method == DIFFERENCE && (!p.keys[1] || p.keys[2])))
       rws_corrupt("invalid prediction keys");
-    resolve(&r->history, &p, count, keys);
+    resolve(&r->histories.lookup, &p, count, keys);
   } else {
     rws_corrupt("unknown prediction method");
   }

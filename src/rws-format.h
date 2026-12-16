@@ -52,7 +52,7 @@
  * four numeric streams. See encode_records().
  * RWS_CODEC_PREFIX stores a four-byte little-endian prefix length and
  * a frame using that many bytes from the end of the preceding unfiltered
- * blocks. These blocks each have at least RWS_FILTER_MIN_SIZE decoded
+ * blocks. These blocks each have at least RWS_PREFIX_MIN_SIZE decoded
  * bytes. The prefix length counts towards the stored size when comparing
  * encodings. A block decodes to at most RWS_BLOCK_SIZE bytes.
  * The payload of a vector starts a block of its own
@@ -91,11 +91,34 @@
 #define RWS_CONTENT_WORKSPACE 'W'
 #define RWS_CONTENT_OBJECT 'O'
 
-#define RWS_HEADER_SIZE (RWS_MAGIC_SIZE + 6)
+/* The low byte of the version word is the format version. Its other
+   bits and the flag byte announce features required by this stream.
+   Encode the fields individually, never the padded C structure. */
+#define RWS_VERSION_MASK 0xffu
+#define RWS_CONTENT_OFFSET RWS_MAGIC_SIZE
+#define RWS_VERSION_OFFSET (RWS_CONTENT_OFFSET + 1)
+#define RWS_FLAGS_OFFSET (RWS_VERSION_OFFSET + 4)
+#define RWS_HEADER_SIZE (RWS_FLAGS_OFFSET + 1)
+
+typedef struct rws_header {
+  uint32_t extensions;
+  uint8_t flags;
+  uint8_t content;
+} rws_header;
+
 #define RWS_HEADER_BLOCKS 0x01
 #define RWS_HEADER_ENCODING 0x02
 #define RWS_HEADER_DICTIONARIES 0x04
 #define RWS_HEADER_CUSTOM 0x08
+#define RWS_HEADER_CHUNKS 0x10
+#define RWS_HEADER_PAYLOADS 0x20
+#define RWS_HEADER_SHADOWED 0x40
+
+/* The large window flag is valid only with RWS_VERSION_PAYLOAD_WINDOW. */
+#define RWS_BASE_FLAGS ( \
+  RWS_HEADER_BLOCKS | RWS_HEADER_ENCODING | RWS_HEADER_DICTIONARIES | \
+  RWS_HEADER_CUSTOM | RWS_HEADER_CHUNKS | RWS_HEADER_PAYLOADS | RWS_HEADER_SHADOWED \
+)
 
 /* A reserved RWS_STR length introduces a vector whose references are
    zigzag differences from the last non-missing string id (initially 0).
@@ -103,9 +126,17 @@
 #define RWS_VERSION_STRING_DELTAS (1u << 25)
 #define RWS_STRING_DELTA_MARKER (UINT64_MAX - 3)
 
-#define RWS_HEADER_CHUNKS 0x10
-#define RWS_HEADER_PAYLOADS 0x20
-#define RWS_HEADER_SHADOWED 0x40
+/* Extended payload references still use one slot byte. With version
+   bit 28 the ring holds up to 256 literals within 16 or 64 MiB. */
+#define RWS_VERSION_PAYLOAD_WINDOW (1u << 28)
+#define RWS_HEADER_LARGE_WINDOW 0x80
+/* A length and a byte per 4 KiB of vector data, followed by the
+   unmatched runs. References use the previous eligible literal. */
+#define RWS_VERSION_VECTOR_CHUNKS (1u << 29)
+#define RWS_VECTOR_CHUNKS_MARKER (UINT64_MAX - 5)
+#define RWS_VECTOR_CHUNK_SIZE 4096u
+#define RWS_VECTOR_CHUNKS_MIN (256u << 10)
+#define RWS_VECTOR_CHUNKS_MAX (16u << 20)
 
 /* A plain environment can carry its frame as cells, even in a stream
    without compressed blocks. Older readers must stop at the header. */
@@ -113,6 +144,10 @@
 
 /* Announce nonzero promise states before any workspace bindings are read. */
 #define RWS_VERSION_PROMISE_STATE (1u << 16)
+
+#define RWS_KNOWN_EXTENSIONS ( \
+  RWS_BLOCK_VERSIONS | RWS_VERSION_FRAME_CELLS | RWS_VERSION_PROMISE_STATE \
+)
 
 /* A zero dictionary size introduces chunks of at most 65536 rows.
    Each starts with its label count. Zero means ordinary strings.
@@ -156,6 +191,16 @@
 #define RWS_VERSION_WIDE (1u << 26)
 #define RWS_WIDE_MARKER (UINT64_MAX - 2)
 
+/* An integer or double column selected from a full-precision earlier
+   payload. The same selection can supply several independent vectors. */
+#define RWS_VERSION_ROW_MAPS (1u << 30)
+#define RWS_ROW_MAP_MARKER (UINT64_MAX - 6)
+
+/* The slot byte identifies a previous literal's missing positions.
+   Only the other elements follow, in their original order. */
+#define RWS_VERSION_MISSING_MASKS (1u << 20)
+#define RWS_MASK_MARKER (UINT64_MAX - 7)
+
 #define RWS_VERSION_ORDERED (1u << 22)
 #define RWS_ORDERED_FIRST 4
 #define RWS_VERSION_PREDICT (1u << 12)
@@ -189,6 +234,28 @@
 #define RWS_CODEC_PREFIX 3
 #define RWS_VERSION_PREFIX (1u << 17)
 #define RWS_CODEC_MASK 0x0f
+
+/*
+ * Gather short numeric payloads within a block. The decoder restores the
+ * original byte order before reading any items, so objects, attributes and
+ * references keep their positions. Scalar integer ids often have a very
+ * different range from the other integers in the same record.
+ *
+ * A presence byte selects the parts below, each an independent block with
+ * no column history. A map entry holds the gap after the preceding payload
+ * in its high 20 bits, the byte length (a multiple of four below 4096)
+ * and the numeric stream relative to RWS_RECORD_LOGICAL in its low two bits.
+ */
+#define RWS_RECORD_LENGTH_MASK 0xffcu
+enum {
+  RWS_RECORD_MAP,
+  RWS_RECORD_BYTES,
+  RWS_RECORD_LOGICAL,
+  RWS_RECORD_INTEGER,
+  RWS_RECORD_DOUBLE,
+  RWS_RECORD_ID,
+  RWS_RECORD_PARTS
+};
 
 #define RWS_FILTER_NONE 0
 #define RWS_FILTER_SHUFFLE4 1 /* bytes of 4-byte elements, shuffled */
@@ -348,18 +415,92 @@ enum {
 #define RWS_ENC_LATIN1 2
 #define RWS_ENC_BYTES 3
 
-#define RWS_BUFFER_SIZE ((size_t) 1 << 18)
+/*
+ * Version 1 limits
+ * ----------------
+ * Some of these bounds are checked on input. Others determine the meaning
+ * of an index into history that is never written out. Changing either can
+ * require a new format feature. Keep search thresholds and I/O buffer
+ * sizes separate: a writer can change its choices without changing these.
+ */
+#define RWS_VARINT_MAX 10
+#define RWS_BLOCK_SIZE ((size_t) 1 << 18)
 
-/* A writer cuts a block from its buffer, and a reader decodes one into its own. */
-#define RWS_BLOCK_SIZE RWS_BUFFER_SIZE
+/* Even a constant block with no payload takes at least four bytes
+   when it decodes to more than one byte. */
+#define RWS_MAX_EXPANSION (RWS_BLOCK_SIZE / 4)
+
+/* Keep the suffix of consecutive unfiltered blocks of at least this
+   size. A prefix reference names at least this many bytes as well. */
+#define RWS_PREFIX_MIN_SIZE ((size_t) 4096)
+#define RWS_PREFIX_SIZE (8 * RWS_BLOCK_SIZE)
+
+/* Compressed atomic records can use UINT64_MAX instead of their length,
+   followed by a slot number. Both sides advance the ring on eligible
+   literals only, before attributes. The byte bounds are inclusive.
+   RWS_VERSION_PAYLOAD_WINDOW replaces the original 16 slots and
+   per-literal maximum with a larger ring and a total byte budget. */
+#define RWS_PAYLOAD_MIN 16384
+#define RWS_LEGACY_PAYLOAD_SLOTS 16
+#define RWS_LEGACY_PAYLOAD_MAX 1048576
+#define RWS_PAYLOAD_SLOTS 256
+#define RWS_PAYLOAD_BUDGET (16u << 20)
+#define RWS_PAYLOAD_LARGE_BUDGET (64u << 20)
+
+/* Prediction keys are numbered newest first. The 16-bit keys in
+   rws-predict.c and fixed-point keys in rws-columns.c retain only the
+   first RWS_KEY_ROWS rows. Key conversion, lookup hashing and collision
+   handling must agree even when a writer changes how it picks a method. */
+#define RWS_KEY_MIN_ROWS 1024
+#define RWS_KEY_ROWS 524288
+#define RWS_KEY_COLUMNS 20
+#define RWS_LOOKUP_BITS 14
+#define RWS_COLUMN_KEYS 10
+#define RWS_COLUMN_SCALE 1024
+#define RWS_SLOPE_SCALE 65536
+
+/* Full-precision keys in rws-derived.c have a separate history. Evict
+   oldest first until both limits hold, truncating a single oversized key. */
+#define RWS_DERIVED_KEYS 16
+#define RWS_DERIVED_BUDGET (24u * 1024 * 1024)
+#define RWS_DERIVED_SEGMENTS 16
+
+/* Row maps extend the same history. Earlier derived blocks can only
+   refer to the prefix that fits the original limits. */
+#define RWS_ROW_KEYS 32
+#define RWS_ROW_BUDGET (48u * 1024 * 1024)
+#define RWS_ROW_MAX_ROWS 524288
+
+/* Both sides derive the mask slots from ordinary literals in stream order.
+   The row limits are inclusive. */
+#define RWS_MASK_SLOTS 8
+#define RWS_MASK_MIN_ROWS 4096
+#define RWS_MASK_MAX_ROWS 1048576
+
+/* A double dictionary starts above the palette limit. Patches and
+   per-element decimal scales share the bound on verbatim exceptions.
+   Scale codes bias the exponent by RWS_SCALE_LIMIT. */
+#define RWS_PALETTE_LIMIT 2048
+#define RWS_DOUBLE_LIMIT 16384
+#define RWS_PATCH_LIMIT 1024
+#define RWS_SCALE_LIMIT 22
+#define RWS_SCALE_EXCEPTION (2 * RWS_SCALE_LIMIT + 1)
+
+/* Row dictionaries and wide matrices share the decoded byte limit. */
+#define RWS_MATRIX_MIN_ROWS 1024
+#define RWS_MATRIX_MAX_ROWS 524288
+#define RWS_MATRIX_MAX_COLUMNS 256
+#define RWS_WIDE_MAX_ROWS 16
+#define RWS_MATRIX_MAX_BYTES (64u << 20)
 
 #define RWS_BLOCK_VERSIONS ( \
   RWS_VERSION_PALETTE | RWS_VERSION_XOR64 | RWS_VERSION_SCALES | \
   RWS_VERSION_STRING_PLANES | RWS_VERSION_DELTA | RWS_VERSION_PATCHES | \
   RWS_VERSION_PREDICT | RWS_VERSION_DOUBLE_DICTIONARY | RWS_VERSION_COLUMNS | \
-  RWS_VERSION_DERIVED | RWS_VERSION_GRID | RWS_VERSION_WIDE | \
+  RWS_VERSION_DERIVED | RWS_VERSION_GRID | RWS_VERSION_WIDE | RWS_VERSION_VECTOR_CHUNKS | \
   RWS_VERSION_RECORDS | RWS_VERSION_ORDERED | RWS_VERSION_PREFIX | \
-  RWS_VERSION_MATRIX_ROWS | RWS_VERSION_STRING_DELTAS \
+  RWS_VERSION_MATRIX_ROWS | RWS_VERSION_STRING_DELTAS | RWS_VERSION_PAYLOAD_WINDOW | \
+  RWS_VERSION_ROW_MAPS | RWS_VERSION_MISSING_MASKS \
 )
 
 /* Room for everything a block has ahead of its data. */
