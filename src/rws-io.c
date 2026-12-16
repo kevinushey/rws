@@ -155,7 +155,7 @@ static void open_parent(rws_writer* w)
   int fd = openat(w->directory, prefix ? w->path : ".", mode | O_DIRECTORY | O_CLOEXEC);
   *name = first;
   if (fd < 0)
-    Rf_error("rws: cannot open '%s' for writing: %s", w->path, strerror(errno));
+    Rf_error("rws: cannot open '%s' for writing: %s", w->requested_path, strerror(errno));
 
   if (w->directory >= 0)
     close(w->directory);
@@ -177,7 +177,7 @@ static int destination_mode(rws_writer* w, bool resolve)
   struct stat original;
   bool exists = resolve && fstatat(w->directory, w->path, &original, 0) == 0;
   if (resolve && !exists && errno != ENOENT)
-    Rf_error("rws: cannot open '%s' for writing: %s", w->path, strerror(errno));
+    Rf_error("rws: cannot open '%s' for writing: %s", w->requested_path, strerror(errno));
 
   for (int links = 0;; links++) {
     if (resolve)
@@ -185,7 +185,7 @@ static int destination_mode(rws_writer* w, bool resolve)
     if (fstatat(w->directory, w->path, &st, AT_SYMLINK_NOFOLLOW) != 0) {
       if (errno == ENOENT && !exists)
         return -1;
-      Rf_error("rws: cannot open '%s' for writing: %s", w->path, strerror(errno));
+      Rf_error("rws: cannot open '%s' for writing: %s", w->requested_path, strerror(errno));
     }
     if (!resolve || !S_ISLNK(st.st_mode))
       break;
@@ -195,17 +195,17 @@ static int destination_mode(rws_writer* w, bool resolve)
        Its displayed target is not a pathname we can replace. */
     struct statfs fs;
     if (fstatfs(w->directory, &fs) != 0 || fs.f_type == PROC_SUPER_MAGIC)
-      Rf_error("rws: cannot open '%s' for writing through this link", w->path);
+      Rf_error("rws: cannot open '%s' for writing through this link", w->requested_path);
 #endif
 
     /* Also bound the loop if links change during resolution. */
     if (links == 40)
-      Rf_error("rws: cannot open '%s' for writing: %s", w->path, strerror(ELOOP));
+      Rf_error("rws: cannot open '%s' for writing: %s", w->requested_path, strerror(ELOOP));
     char target[PATH_MAX];
     ssize_t n = readlinkat(w->directory, w->path, target, sizeof(target));
     if (n <= 0 || (size_t) n == sizeof(target)) {
       int error = n < 0 ? errno : (n == 0 ? ENOENT : ENAMETOOLONG);
-      Rf_error("rws: cannot open '%s' for writing: %s", w->path, strerror(error));
+      Rf_error("rws: cannot open '%s' for writing: %s", w->requested_path, strerror(error));
     }
     char* path = malloc((size_t) n + 1);
     if (path == NULL)
@@ -217,13 +217,13 @@ static int destination_mode(rws_writer* w, bool resolve)
   }
 
   if (resolve && (!exists || original.st_dev != st.st_dev || original.st_ino != st.st_ino))
-    Rf_error("rws: cannot open '%s' for writing: destination changed", w->path);
+    Rf_error("rws: cannot open '%s' for writing: destination changed", w->requested_path);
   if (S_ISDIR(st.st_mode))
     return -1; /* let the rename fail as before */
   if (!S_ISREG(st.st_mode))
-    Rf_error("rws: cannot open '%s' for writing: not a regular file", w->path);
+    Rf_error("rws: cannot open '%s' for writing: not a regular file", w->requested_path);
   if (!(st.st_mode & 0222) || faccessat(w->directory, w->path, W_OK, 0) != 0)
-    Rf_error("rws: cannot open '%s' for writing: %s", w->path, strerror(EACCES));
+    Rf_error("rws: cannot open '%s' for writing: %s", w->requested_path, strerror(EACCES));
   return st.st_mode & 0777;
 }
 #endif
@@ -292,7 +292,7 @@ static void open_temporary_file(rws_writer* w)
   if (fd < 0) {
     int error = errno;
     free(temp);
-    Rf_error("rws: cannot open '%s' for writing: %s", w->path, strerror(error));
+    Rf_error("rws: cannot open '%s' for writing: %s", w->requested_path, strerror(error));
   }
 
   w->temp_path = temp;
@@ -308,12 +308,18 @@ static void open_temporary_file(rws_writer* w)
 #else
     close(fd);
 #endif
-    Rf_error("rws: cannot open '%s' for writing: %s", w->path, strerror(error));
+    Rf_error("rws: cannot open '%s' for writing: %s", w->requested_path, strerror(error));
   }
 }
 
 static void set_destination(rws_writer* w, const char* path)
 {
+  size_t size = strlen(path) + 1;
+  w->requested_path = malloc(size);
+  if (w->requested_path == NULL)
+    Rf_error("rws: cannot allocate memory");
+  memcpy(w->requested_path, path, size);
+
 #ifdef _WIN32
   /* Includes paths relative to the current directory on another drive. */
   w->path = _fullpath(NULL, path, 0);
@@ -321,7 +327,6 @@ static void set_destination(rws_writer* w, const char* path)
     Rf_error("rws: cannot open '%s' for writing: %s", path, strerror(errno));
 #else
   w->directory = AT_FDCWD;
-  size_t size = strlen(path) + 1;
   w->path = malloc(size);
   if (w->path == NULL)
     Rf_error("rws: cannot allocate memory");
@@ -399,7 +404,7 @@ void rws_writer_write(rws_writer* w, const void* data, size_t n)
   }
 
   if (fwrite(data, 1, n, w->file) != n)
-    Rf_error("rws: cannot write to '%s': %s", w->temp_path, strerror(errno));
+    Rf_error("rws: cannot write to '%s': %s", w->requested_path, strerror(errno));
   /* Keep a lower bound even on hosts where a file can exceed SIZE_MAX. */
   w->output_size = n > SIZE_MAX - w->output_size ? SIZE_MAX : w->output_size + n;
 }
@@ -616,7 +621,7 @@ void rws_writer_commit_file(rws_writer* w)
     rws_encode_header(bytes, w);
     if (fseek(w->file, 0, SEEK_SET) != 0 ||
         fwrite(bytes, 1, sizeof(bytes), w->file) != sizeof(bytes))
-      Rf_error("rws: cannot write to '%s': %s", w->temp_path, strerror(errno));
+      Rf_error("rws: cannot write to '%s': %s", w->requested_path, strerror(errno));
   }
 
 #ifndef _WIN32
@@ -624,7 +629,7 @@ void rws_writer_commit_file(rws_writer* w)
      destination, including bits that the umask would have removed. */
   int mode = destination_mode(w, false);
   if (mode >= 0 && fchmod(fileno(w->file), (mode_t) mode) != 0)
-    Rf_error("rws: cannot set permissions on '%s': %s", w->temp_path, strerror(errno));
+    Rf_error("rws: cannot set permissions on '%s': %s", w->requested_path, strerror(errno));
 #endif
 
   /* Closing the file writes what it still holds, and is where an error in
@@ -632,10 +637,10 @@ void rws_writer_commit_file(rws_writer* w)
   FILE* file = w->file;
   w->file = NULL;
   if (fclose(file) != 0)
-    Rf_error("rws: cannot write to '%s': %s", w->temp_path, strerror(errno));
+    Rf_error("rws: cannot write to '%s': %s", w->requested_path, strerror(errno));
 
   if (!replace_file(w))
-    Rf_error("rws: cannot move '%s' to '%s'", w->temp_path, w->path);
+    Rf_error("rws: cannot move '%s' to '%s'", w->temp_path, w->requested_path);
 
   /* the temporary file is gone, so rws_writer_close() must not remove it */
   free(w->temp_path);
@@ -710,6 +715,7 @@ void rws_writer_close(rws_writer* w)
   free(w->file_buffer);
 
   free(w->buffer);
+  free(w->requested_path);
   free(w->path);
   free(w->temp_path);
   rws_free_histories(&w->histories);

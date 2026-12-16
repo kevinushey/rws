@@ -42,8 +42,13 @@ test_that("saving over a file respects its permissions", {
     unlink(dir, recursive = TRUE)
   })
 
+  # Use a reference file in the same directory so that any default
+  # ACL applies to both files, along with the current umask.
+  reference <- file.path(dir, "reference")
+  stopifnot(file.create(reference))
   rws_write("before", file)
-  expect_identical(format(file.info(file)$mode), "644")
+  expect_identical(file.info(file)$mode, file.info(reference)$mode)
+  unlink(reference)
   Sys.chmod(file, "600")
   rws_save(file, list2env(list(x = 1)))
   expect_identical(format(file.info(file)$mode), "600")
@@ -55,8 +60,10 @@ test_that("saving over a file respects its permissions", {
   rws_write("after", file)
   expect_identical(format(file.info(file)$mode), "640")
   fresh <- file.path(dir, "new.rws")
+  stopifnot(file.create(reference))
   rws_write(1, fresh)
-  expect_identical(format(file.info(fresh)$mode), "600")
+  expect_identical(file.info(fresh)$mode, file.info(reference)$mode)
+  unlink(reference)
 
   Sys.chmod(file, "751", use_umask = FALSE)
   rws_write("after", file)
@@ -94,6 +101,10 @@ test_that("a save through symbolic links replaces the target and keeps the links
   expect_identical(Sys.readlink(link), "../real.rws")
   expect_identical(rws_read(real), "after")
   expect_identical(format(file.info(real)$mode), "600")
+
+  Sys.chmod(real, "444", use_umask = FALSE)
+  message <- signalled(rws_write(3, via), "error")
+  expect_true(grepl(via, message, fixed = TRUE))
 
   # A link to a file that does not exist yet still names its target.
   unlink(real)
