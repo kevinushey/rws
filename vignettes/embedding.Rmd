@@ -17,8 +17,15 @@ up R's functions when you initialize it, so one build works across
 supported versions of R. You'll need R 3.6 or later on a little-endian
 platform at run time.
 
-Initialize rws after starting R and make all calls on the thread
-running R. The R package handles initialization automatically.
+Initialize rws after starting R, with floating-point rounding set to
+nearest. Make all calls on the thread running R. The R package handles
+initialization automatically.
+
+Your application can use fast-math in its own sources. The CMake and
+Cargo builds disable it for rws. If you build the C sources yourself,
+use standard IEEE 754 arithmetic (`-fno-fast-math` with GCC or Clang,
+or `/fp:precise` with MSVC). Initialization raises an R error if the
+decimal decoder fails its check for exact reconstruction.
 
 ## Use from C
 

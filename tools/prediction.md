@@ -30,13 +30,15 @@ This uses the existing format.
 `RWS_PREDICT=1` tries four ways of predicting integer or double values.
 Each block competes with the existing encodings, including byte alignment
 if enabled. The writer compares the winning block with any smaller
-subdivision before committing to a format. Files that use prediction set
-bit 12 of the format version.
-Older readers reject them before restoring any bindings. Set
-`RWS_PREDICT=0` to exclude these four methods (0–3). Ordered doubles
-use an independent switch and version bit 22. When sharing files with
-readers that support neither extension, disable both with
-`Sys.setenv(RWS_PREDICT = 0, RWS_ORDERED = 0)`.
+subdivision. Methods 0–3 set bit 12 in the feature bitmap.
+`RWS_PREDICT=0` excludes these four methods. Ordered doubles use a
+separate switch and set bit 22. Readers reject unknown required
+features before restoring bindings.
+
+For a format 2 reader that supports neither feature, disable both with
+`Sys.setenv(RWS_PREDICT = 0, RWS_ORDERED = 0)`. The reader still needs
+to support the other features the file uses. Disabling encodings
+cannot produce a format 1 file.
 
 * **Adjacent values.** Store differences from the previous nonmissing
   value in the block. A common divisor can reduce the differences further.
@@ -103,5 +105,5 @@ ones. Differences of these keys wrap modulo 2^64. Both the previous
 key and the previous difference start at zero in each block. Methods 4
 and 5 of PREDICT8 use a one-byte method followed by Zstandard frames
 for the eight byte planes of the zigzag codes. These methods require
-version bit 22 only when selected. They need no earlier column and
+feature bit 22 only when selected. They need no earlier column and
 reuse the existing block buffers.

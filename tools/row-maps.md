@@ -3,7 +3,7 @@
 Compact mode looks for a common selection in earlier integer and double
 columns. Set `RWS_ROW_MAPS=0` to skip this trial or `RWS_ROW_MAPS=1` to
 try it in balanced mode. Fast and uncompressed writes skip it. Readers
-need no switch. A file uses version bit 30 only when it contains a row
+need no switch. A file uses feature bit 30 only when it contains a row
 map, so older readers reject such a file before restoring any bindings.
 
 ## Finding a selection

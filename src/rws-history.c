@@ -30,7 +30,7 @@ static void remember_payload(rws_payloads* cache, uint8_t kind, const void* data
   }
 
   /* Before either event every slot number agrees with the old ring.
-     Earlier references stay valid if a later one sets the version bit. */
+     Earlier references stay valid if a later one sets the feature bit. */
   if (size > RWS_LEGACY_PAYLOAD_MAX || cache->count >= RWS_LEGACY_PAYLOAD_SLOTS)
     cache->extended = true;
 

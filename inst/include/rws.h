@@ -56,8 +56,8 @@ extern "C" {
 #define RWS_VERSION_MINOR 1
 #define RWS_VERSION_PATCH 0
 
-/* Version of the on-disk format that this library writes and reads. */
-#define RWS_FORMAT_VERSION 1
+/* On-disk format written by this library. The reader also accepts version 1. */
+#define RWS_FORMAT_VERSION 2
 
 /*
  * How to write. A function that takes options accepts NULL for the
@@ -86,8 +86,10 @@ typedef void* (*rws_lookup_fn)(const char* name, void* data);
 /*
  * Initialize the library: find R's entry points with 'lookup', find out
  * which version of R is running, and choose how to do what differs
- * between versions of R. Call this once R is initialized. Calling it
- * again does nothing.
+ * between versions of R. Call this once R is initialized, with rounding
+ * set to nearest. Initialization checks the decimal decoder and signals
+ * an R error if it cannot reproduce the expected bits. Calling this again
+ * after successful initialization does nothing.
  *
  * This is for a program that loads R's library itself, and has a handle
  * to look names up with: around dlsym() or GetProcAddress(), 'lookup' is

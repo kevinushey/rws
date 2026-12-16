@@ -1,7 +1,7 @@
-# Capture a version 1 baseline in an empty directory. From the repository
+# Capture format fixtures in an empty directory. From the repository
 # root, with the intended writer installed in a private library, run
 #
-#   R_LIBS=/path/to/library Rscript --vanilla tools/write-v1-fixtures.R /path/to/output
+#   R_LIBS=/path/to/library Rscript --vanilla tools/write-format-fixtures.R /path/to/output
 #
 # The first snapshot used afe854b70bba9be46f966902113e0ef91577ba17,
 # R 4.6.1, aarch64-apple-darwin23 and C.UTF-8. Tests only read the
@@ -35,7 +35,7 @@ value <- list(
   data = data,
   labelled = labelled,
   logical = c(TRUE, NA, FALSE),
-  real = c(0, -0, NA_real_, v1_nan, -Inf, Inf),
+  real = c(0, v1_negative_zero, NA_real_, v1_nan, -Inf, Inf),
   complex = c(1+2i, NA_complex_),
   raw = as.raw(0:255),
   strings = c("", NA_character_, intToUtf8(233), "abc", "abc"),
@@ -107,10 +107,14 @@ Sys.setenv(
 )
 rws_write(v1_filters(), path("filters"), "compact")
 
-# Show which extension bits each candidate actually uses before selecting
+# Show which features each candidate actually uses before selecting
 # files for the manifest. Never replace the manifest during generation.
 files <- list.files(args[[1L]], pattern = "[.]rws$", full.names = TRUE)
 headers <- vapply(files, function(file) {
-  paste(readBin(file, "raw", 14L)[10:14], collapse = " ")
+  bytes <- readBin(file, "raw", 11L + 255L)
+  version <- as.integer(bytes[10])
+  stopifnot(version %in% 1:2)
+  end <- if (version == 1L) 14L else 11L + as.integer(bytes[11])
+  paste(bytes[10:end], collapse = " ")
 }, character(1))
 print(data.frame(file = basename(files), md5 = tools::md5sum(files), header = headers), row.names = FALSE)

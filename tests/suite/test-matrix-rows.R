@@ -18,14 +18,14 @@ test_that("balanced and compact store sorted rows and one index for the whole ma
         before <- rws_serialize(m, mode)
         Sys.unsetenv("RWS_MATRIX_ROWS")
         after <- rws_serialize(m, mode)
-        expect_true(bitwAnd(as.integer(after[12]), 128L) != 0L)
+        expect_true(has_feature(after, 23))
         expect_lt(length(after), length(before))
         expect_identical(written_bytes(m, mode), after)
         Sys.setenv(RWS_MATRIX_ROWS = 0)
         restored <- rws_unserialize(after)
         expect_true(identical(restored, m, num.eq = FALSE, single.NA = FALSE, attrib.as.set = FALSE))
         expect_identical(writeBin(as.vector(restored), raw()), writeBin(as.vector(m), raw()))
-        after[12] <- as.raw(bitwAnd(as.integer(after[12]), 127L))
+        after[extension_bytes[2]] <- as.raw(bitwAnd(as.integer(after[extension_bytes[2]]), 127L))
         expect_error(rws_unserialize(after), "invalid matrix row dictionary")
       }
     }
@@ -64,7 +64,7 @@ test_that("balanced diagnostics count only the chosen matrix layout", {
       bytes <- rws_serialize(m)
       expect_identical(bytes, rws_serialize(m, TRUE))
       expect_identical(bytes, rws_serialize(m, "balanced"))
-      expect_identical(bitwAnd(as.integer(bytes[12]), 128L) != 0L, dictionary)
+      expect_identical(has_feature(bytes, 23), dictionary)
       stats <- .Call(rws:::r_rws_diagnostics, m)
       expect_gt(stats[["numeric"]], 0)
       expect_identical(sum(stats[1:6]), as.numeric(length(bytes)))
@@ -92,7 +92,7 @@ test_that("balanced skips the sort below two bits per element unless requested",
     Sys.setenv(RWS_MATRIX_ROWS = 1)
     expect_identical(rws_serialize(x, "compact"), compact)
     for (bytes in list(compact, rws_serialize(x, "balanced"))) {
-      expect_true(bitwAnd(as.integer(bytes[12]), 128L) != 0L)
+      expect_true(has_feature(bytes, 23))
       expect_lt(length(bytes), length(ordinary))
       expect_identical(rws_unserialize(bytes), x)
     }
@@ -109,8 +109,8 @@ test_that("matrix rows preserve sharing and advance ordinary histories just once
     key <- sample.int(1000000L, 8192L, TRUE)
     x <- list(key, original = m, key %% 100L, alias = m, copy = copy, m[, 1], as.numeric(m) + 10)
     bytes <- rws_serialize(x, "compact")
-    expect_true(bitwAnd(as.integer(bytes[12]), 128L) != 0L)
-    expect_true(bitwAnd(as.integer(bytes[14]), 32L) != 0L)
+    expect_true(has_feature(bytes, 23))
+    expect_true(has_feature(bytes, 5))
     expect_identical(bytes, written_bytes(x, "compact"))
 
     # Only the complete matrix should move the earlier key to slot two.
@@ -140,7 +140,7 @@ test_that("a losing matrix trial leaves the ordinary blocks unchanged", {
         Sys.unsetenv("RWS_MATRIX_ROWS")
         after <- rws_serialize(m, mode)
         expect_identical(after, before)
-        expect_identical(bitwAnd(as.integer(after[12]), 128L), 0L)
+        expect_false(has_feature(after, 23))
         expect_identical(rws_unserialize(after), m)
       }
     }
@@ -156,7 +156,7 @@ test_that("a losing matrix trial leaves the ordinary blocks unchanged", {
     m <- noise[sample.int(64L, 1024L, TRUE), ]
     check_fallback(m[-1L, ])
     bytes <- rws_serialize(m, "compact")
-    expect_true(bitwAnd(as.integer(bytes[12]), 128L) != 0L)
+    expect_true(has_feature(bytes, 23))
     expect_identical(rws_unserialize(bytes), m)
 
     # The substring is still buffered when the matrix trial runs. It needs
@@ -190,7 +190,7 @@ test_that("a losing matrix trial leaves the ordinary blocks unchanged", {
 
 test_that("matrix dimensions, row counts and indexes are checked before use", {
   header <- file_header(rws_serialize(1L, TRUE))
-  header[12] <- as.raw(128L)
+  header[extension_bytes[2]] <- as.raw(128L)
   marker <- as.raw(c(254, rep(255, 8), 1))
   stream <- function(n = 1024, columns = 2, count = 1, index = 0L, tag = 12) {
     data <- c(

@@ -132,6 +132,10 @@ jobs:
         if: runner.os == 'Linux' && matrix.config.r == 'release'
         run: /usr/bin/python3 -B tools/test-apt-mirror.py
 
+      - name: Check floating-point compiler options
+        if: runner.os == 'Linux' && matrix.config.r == 'release'
+        run: bash tools/test-fast-math.sh
+
       # Seed one cache per runner image for the whole matrix.
       - name: Collect packages under their Ubuntu mirror paths
         id: mirror
@@ -279,6 +283,25 @@ jobs:
         if: runner.os != 'Windows'
         run: R CMD cargo test --test embed
 
+      - name: Build with fast-math inherited from the application
+        if: runner.os == 'Linux'
+        run: |
+          # The build script must append to the target's flags without losing them.
+          cat > "$RUNNER_TEMP/flags.h" <<'EOF'
+          #ifndef RWS_TARGET_FLAGS
+          #error "missing target-specific compiler flags"
+          #endif
+          EOF
+          target=$(rustc -vV | sed -n 's/^host: //p')
+          export CFLAGS="-ffast-math -include $RUNNER_TEMP/flags.h"
+          R CMD env "CFLAGS_$target=-ffast-math -DRWS_TARGET_FLAGS" cargo test --release --test embed
+
+      - name: Link with fast-math inherited from an MSVC application
+        if: runner.os == 'Windows'
+        env:
+          CFLAGS: /fp:fast
+        run: cargo test --release --test embed
+
   # R for Windows is built with gcc, and so is the package. A program that
   # embeds R may be built with Microsoft's compiler, which takes neither all
   # of R's headers as C nor R.dll to link against: see inst/include/rws.h
@@ -313,9 +336,13 @@ jobs:
         shell: cmd
         run: |
           for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvarsall.bat" x64 || exit /b 1
+          rem A direct build must reject /fp:fast. CMake overrides it for rws below.
+          cl /nologo /std:c11 /fp:fast /Zs /Iinst/include src/rws-api.c > "%RUNNER_TEMP%\fast-math.log" 2>&1
+          if not errorlevel 1 exit /b 1
+          findstr /L /C:"rws requires IEEE 754" "%RUNNER_TEMP%\fast-math.log" || (type "%RUNNER_TEMP%\fast-math.log" & exit /b 1)
           cmake -S . -B "%RUNNER_TEMP%\rws-oldest" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=cl "-DR_HOME=%R_OLDEST%" "-DRWS_TEST_R_HOMES=%R_NEWEST%" || exit /b 1
           cmake --build "%RUNNER_TEMP%\rws-oldest" || exit /b 1
           ctest --test-dir "%RUNNER_TEMP%\rws-oldest" --output-on-failure || exit /b 1
-          cmake -S . -B "%RUNNER_TEMP%\rws-newest" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=cl "-DR_HOME=%R_NEWEST%" "-DRWS_TEST_R_HOMES=%R_OLDEST%" || exit /b 1
+          cmake -S . -B "%RUNNER_TEMP%\rws-newest" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=cl -DCMAKE_C_FLAGS=/fp:fast "-DR_HOME=%R_NEWEST%" "-DRWS_TEST_R_HOMES=%R_OLDEST%" || exit /b 1
           cmake --build "%RUNNER_TEMP%\rws-newest" || exit /b 1
           ctest --test-dir "%RUNNER_TEMP%\rws-newest" --output-on-failure || exit /b 1

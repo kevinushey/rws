@@ -118,7 +118,7 @@ test_that("chunk references compose with the payload and prediction histories", 
     b <- random_raw(262145L)
     items <- list(a, b, a[], b[-1L])
     bytes <- rws_serialize(items)
-    expect_true(bitwAnd(as.integer(bytes[14]), 32L) != 0L)
+    expect_true(has_feature(bytes, 5))
     expect_true(uses_vector_chunks(bytes))
     expect_identical(rws_unserialize(bytes), items)
 
@@ -137,7 +137,7 @@ test_that("chunk references compose with the payload and prediction histories", 
     items <- list(b, shifted, shifted[])
     bytes <- rws_serialize(items)
     expect_true(uses_vector_chunks(bytes))
-    expect_true(bitwAnd(as.integer(bytes[14]), 32L) != 0L)
+    expect_true(has_feature(bytes, 5))
     out <- rws_unserialize(bytes)
     expect_identical(out, items)
     expect_false(same_object(out[[2]], out[[3]]))
@@ -148,7 +148,7 @@ test_that("chunk references compose with the payload and prediction histories", 
     v <- list(x, y, x[], y[-1L], lookup)
     bytes <- rws_serialize(v)
     expect_true(uses_vector_chunks(bytes))
-    expect_true(bitwAnd(as.integer(bytes[14]), 32L) != 0L)
+    expect_true(has_feature(bytes, 5))
     expect_true("predict" %in% written_blocks(bytes)$filter)
     expect_identical(rws_unserialize(bytes), v)
     expect_identical(written_bytes(v, TRUE), bytes)
@@ -218,7 +218,7 @@ test_that("a partial match needs an eligible source and a smaller encoding", {
 
 test_that("the reader checks the vector chunk marker and both source bounds", {
   header <- file_header(rws_serialize(1L, TRUE))
-  header[10:13] <- writeBin(1L + bitwShiftL(1L, 29L), raw())
+  header[extension_bytes[3]] <- as.raw(32)
   stored <- function(bytes) c(varints(length(bytes)), as.raw(0), bytes)
   marker <- as.raw(c(250, rep(255, 8), 1))
   x <- rep(as.raw(0:255), 1024)
@@ -232,7 +232,7 @@ test_that("the reader checks the vector chunk marker and both source bounds", {
   expect_identical(rws_unserialize(first), list(x, c(x, as.raw(42))))
   last <- fixture(n + 1, c(0, rep(2, 64)), raw(4096))
   expect_identical(rws_unserialize(last), list(x, c(raw(4096), x[-seq_len(4095)])))
-  first[13] <- as.raw(0)
+  first[extension_bytes[3]] <- as.raw(0)
   expect_error(rws_unserialize(first), "invalid vector chunk reference")
   expect_error(rws_unserialize(fixture(n - 1, 1)), "invalid vector chunk reference")
   # 16 MiB plus one needs a fourth byte in its varint.

@@ -27,7 +27,7 @@ include = [
 path = "rust/lib.rs"
 
 [build-dependencies]
-cc = "1"
+cc = "1.2.15"
 
 # A program of its own, and not one of the test harness: R is to run on
 # the thread that the program started on.

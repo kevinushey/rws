@@ -24,7 +24,7 @@ compression_test <- function(code) {
   force(code)
 }
 
-has_row_map <- function(bytes) bitwAnd(as.integer(bytes[13L]), 64L) != 0L
+has_row_map <- function(bytes) has_feature(bytes, 30)
 
 roundtrip <- function(x) {
   rws_unserialize(rws_serialize(x, compress = FALSE))
@@ -141,12 +141,24 @@ zstd_frames <- function(x) {
   )
 }
 
-# The header of a serialized object: 14 bytes, and the name of the native
-# encoding with a byte for its length if the flag byte says it is there.
+# Version 2 places the bitmap after the magic, content, version and
+# bitmap length. The first four bytes cover the original feature set.
+flags_byte <- 12L
+extension_bytes <- 13:15
+
+has_feature <- function(bytes, bit) {
+  i <- bit %/% 8L
+  i < as.integer(bytes[11]) && bitwAnd(as.integer(bytes[flags_byte + i]), 2^(bit %% 8L)) != 0L
+}
+
+bitmap_end <- function(bytes) {
+  11L + as.integer(bytes[11])
+}
+
 file_header <- function(bytes) {
-  size <- 14L
-  if (bitwAnd(as.integer(bytes[[14]]), 2L) != 0L)
-    size <- 15L + as.integer(bytes[[15]])
+  size <- bitmap_end(bytes)
+  if (has_feature(bytes, 1L))
+    size <- size + 1L + as.integer(bytes[size + 1L])
 
   bytes[seq_len(size)]
 }
@@ -215,7 +227,7 @@ set_latin1_locale <- function() {
 # The name of the native encoding in the header of what rws wrote, and ""
 # where the header has none.
 written_encoding <- function(bytes) {
-  rawToChar(file_header(bytes)[-seq_len(15L)])
+  rawToChar(file_header(bytes)[-seq_len(bitmap_end(bytes) + 1L)])
 }
 
 # The name that R's own serialization puts in its header: two bytes for the
@@ -498,7 +510,7 @@ varint_at <- function(bytes, at) {
 }
 
 uses_vector_chunks <- function(bytes) {
-  bitwAnd(as.integer(bytes[13]), 32L) != 0L
+  has_feature(bytes, 29)
 }
 
 # The blocks of what was written with 'compress = TRUE', one to a row: the

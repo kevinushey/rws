@@ -510,7 +510,7 @@ void rws_writer_commit_file(rws_writer* w)
   rws_writer_flush(w, 1);
 
   /* The last flush can select another block method. Rewrite just the
-     fixed header if anything was added since rws_write_header(). */
+     reserved header if anything was added since rws_write_header(). */
   if (w->versions || w->flags) {
     uint8_t bytes[RWS_HEADER_SIZE];
     rws_encode_header(bytes, w);

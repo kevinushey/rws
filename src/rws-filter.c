@@ -1626,6 +1626,30 @@ static void doubles_from_codes(
   }
 }
 
+/* Some compilers allow multiplication by a rounded reciprocal without
+   defining __FAST_MATH__. For 3 / 10 this gives the next double above
+   the correct one. Call the same loop as a reader, through a volatile
+   pointer so the compiler cannot specialize it for these constants.
+   Include enough elements for vector instructions and a scalar tail. */
+void rws_check_decimal_decoder(void)
+{
+  if (!RWS_EXACT_DIVISION)
+    return;
+  if (!rws_exact_division())
+    Rf_error("rws: initialize the library with rounding to nearest");
+
+  enum { count = 33 };
+  const uint32_t codes[count] = { 0 };
+  const rws_packing packing = { .base = 3, .bits = 1, .exponent = 1 };
+  uint64_t bits[count];
+  void (*volatile decode)(const uint32_t*, size_t, const rws_packing*, uint8_t*) = doubles_from_codes;
+  decode(codes, count, &packing, (uint8_t*) bits);
+  for (size_t i = 0; i < count; i++) {
+    if (bits[i] != UINT64_C(0x3fd3333333333333))
+      Rf_error("rws: decimal decoding is inexact. Rebuild rws without fast-math or reciprocal math.");
+  }
+}
+
 /* ---- packing ---- */
 
 bool rws_pack_plan(const void* data, size_t n, unsigned width, rws_packing* packing, int64_t* wholes)

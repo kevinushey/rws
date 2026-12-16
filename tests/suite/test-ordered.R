@@ -15,7 +15,7 @@ test_that("ordered doubles use block-local integer differences without changing 
       Sys.unsetenv("RWS_ORDERED")
       after <- rws_serialize(x, "compact")
       expect_lt(length(after), length(before))
-      expect_true(bitwAnd(as.integer(after[12]), 64L) != 0L)
+      expect_true(has_feature(after, 22))
       blocks <- written_blocks(after)
       methods <- as.integer(after[blocks$payload[blocks$filter == "predict"]])
       expect_true(method %in% methods)
@@ -35,16 +35,16 @@ test_that("ordered doubles use block-local integer differences without changing 
       # An older prediction bit permits entry to the decoder, but
       # cannot authorize the new methods or the wrong element width.
       legacy <- after
-      legacy[11] <- as.raw(bitwOr(as.integer(legacy[11]), 16L))
+      legacy[extension_bytes[1]] <- as.raw(bitwOr(as.integer(legacy[extension_bytes[1]]), 16L))
       wrong <- legacy
       start <- length(file_header(after)) + 1L + sum(blocks$written[blocks$payload < at])
       offset <- varint_at(after, start)[2]
       expect_identical(wrong[offset], as.raw(0xd0))
       wrong[offset] <- as.raw(0xc0)
       expect_error(rws_unserialize(wrong), "unknown prediction method")
-      legacy[12] <- as.raw(bitwAnd(as.integer(legacy[12]), 191L))
+      legacy[extension_bytes[2]] <- as.raw(bitwAnd(as.integer(legacy[extension_bytes[2]]), 191L))
       expect_error(rws_unserialize(legacy), "unknown prediction method")
-      after[12] <- as.raw(bitwAnd(as.integer(after[12]), 191L))
+      after[extension_bytes[2]] <- as.raw(bitwAnd(as.integer(after[extension_bytes[2]]), 191L))
       expect_error(rws_unserialize(after), "unknown block filter|invalid prediction")
 
       disabled <- rws_serialize(x, TRUE)
@@ -68,8 +68,8 @@ test_that("ordered doubles use block-local integer differences without changing 
     Sys.setenv(RWS_ORDERED = 1, RWS_PREDICT = 1)
     mixed <- list(times, as.double(sample.int(10000L, 32768L, TRUE)) * 3600)
     bytes <- rws_serialize(mixed, TRUE)
-    expect_true(bitwAnd(as.integer(bytes[11]), 16L) != 0L)
-    expect_true(bitwAnd(as.integer(bytes[12]), 64L) != 0L)
+    expect_true(has_feature(bytes, 12))
+    expect_true(has_feature(bytes, 22))
     expect_identical(rws_unserialize(bytes), mixed)
     Sys.unsetenv(compression_switches)
 
@@ -86,7 +86,7 @@ test_that("ordered doubles use block-local integer differences without changing 
       if (hits == 23L)
         expect_true(identical(before, after))
       else
-        expect_true(bitwAnd(as.integer(after[12]), 64L) != 0L)
+        expect_true(has_feature(after, 22))
       expect_true(identical(writeBin(x, raw()), writeBin(rws_unserialize(after), raw())))
     }
 
@@ -104,7 +104,7 @@ test_that("ordered predictions decode known zigzag codes in little-endian planes
   # 8000000000000000 and bff0000000000000. All following keys equal +1's.
   # Construct the two sets of residuals independently of the writer.
   header <- file_header(rws_serialize(1L, TRUE))
-  header[10:13] <- writeBin(4194305L, raw())
+  header[extension_bytes[2]] <- as.raw(64)
   expected <- c(-1, -0, 0, rep(1, 125))
   check <- function(method, words) {
     codes <- matrix(raw(1024), nrow = 128)

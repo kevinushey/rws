@@ -9,7 +9,7 @@ the whole block.
 Compact mode skips the sample and also tries exact decimals. Set
 `RWS_DELTA=1` to do the same in balanced mode or `RWS_DELTA=0` to
 disable the method in either mode. Only streams where the encoding
-wins use the extra version bit.
+wins use the extra feature bit.
 Earlier readers reject those streams before loading any bindings.
 
 Each block starts with an initial signed 64-bit integer and a minimum

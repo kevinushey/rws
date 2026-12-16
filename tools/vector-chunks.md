@@ -6,7 +6,7 @@ to skip just this trial or `RWS_DEDUP_PAYLOADS=0` to skip both searches.
 
 ## Format
 
-Only a stream that uses this layout sets version bit 29. The marker
+Only a stream that uses this layout sets feature bit 29. The marker
 `UINT64_MAX - 5` in place of a length precedes the actual element count,
 one byte per 4 KiB chunk including a short tail, then the literal data.
 The reader copies from the most recent eligible literal of any atomic

@@ -138,6 +138,15 @@ test_that("doubles that are whole numbers or short decimals are packed", {
   expect_lt(compression_ratio(halves), 1.01 * 7 / 64)
 })
 
+test_that("packed tenths distinguish division from multiplication by a reciprocal", {
+  skip_if_not(packs_decimals())
+  # 3 / 10 and 3 * 0.1 differ by one bit. Exercise both a constant
+  # block and the vector loop with a scalar tail.
+  expect_compressed_roundtrip(rep(0.3, 10000))
+  set.seed(1)
+  expect_compressed_roundtrip(sample.int(9L, 10001L, TRUE) / 10)
+})
+
 test_that("packing does not make sorted values or runs larger", {
   n <- 2e5
   sorted <- sort(sample.int(n %/% 10L, n, replace = TRUE))
@@ -1617,7 +1626,7 @@ test_that("blocks with a filter that makes no sense are rejected", {
 
 test_that("header flags that are not known are rejected", {
   bytes <- rws_serialize(1)
-  bytes[[14]] <- as.raw(0x80)
+  bytes[flags_byte] <- as.raw(0x80)
   expect_error(rws_unserialize(bytes), "does not know")
 })
 
@@ -1629,7 +1638,7 @@ test_that("a column of labels uses its own indices and the stream's strings", {
   attr(x, "note") <- "new"
   values <- list(before, x, x, rev(x), c("new", before[4096]))
   bytes <- rws_serialize(values, compress = TRUE)
-  expect_true(bitwAnd(as.integer(bytes[[14]]), 4L) != 0L)
+  expect_true(has_feature(bytes, 2))
   # Even this far into the global string table the indices take two bits.
   expect_lt(length(bytes) - length(rws_serialize(before, compress = TRUE)), 2 * 0.26 * length(x))
   out <- rws_unserialize(bytes)
@@ -1666,7 +1675,7 @@ test_that("the dictionary is bounded and falls back without changing the stream'
   set.seed(76)
   uses_dictionary <- function(x, compress = TRUE) {
     bytes <- rws_serialize(x, compress = compress)
-    bitwAnd(as.integer(bytes[[14]]), 4L) != 0L
+    has_feature(bytes, 2)
   }
   labels <- sprintf("label-%04d", 1:4096)
   x <- c(labels, sample(labels, 2^16 - length(labels), replace = TRUE))
@@ -1687,12 +1696,12 @@ test_that("the dictionary is bounded and falls back without changing the stream'
 
 test_that("a string dictionary needs its flag, a valid size and indices in range", {
   plain <- rws_serialize(1, compress = FALSE)
-  plain[[14]] <- as.raw(bitwOr(as.integer(plain[[14]]), 4L))
+  plain[flags_byte] <- as.raw(bitwOr(as.integer(plain[flags_byte]), 4L))
   expect_error(rws_unserialize(plain), "dictionaries require compression")
 
   header <- file_header(rws_serialize(1, compress = TRUE))
   flagged <- header
-  flagged[[14]] <- as.raw(bitwOr(as.integer(header[[14]]), 4L))
+  flagged[flags_byte] <- as.raw(bitwOr(as.integer(header[flags_byte]), 4L))
   # A stored block with three indices into a dictionary of 'a' and NA.
   item <- function(k = 2, index = 0L, prefix = flagged) {
     data <- c(
@@ -1751,11 +1760,11 @@ test_that("a short column can save bytes even with few uses per label", {
   values <- list(before, x, "fresh", rev(x), before[1:2])
   expect_compressed_roundtrip(values)
   bytes <- rws_serialize(values, TRUE)
-  expect_true(bitwAnd(as.integer(bytes[14]), 4L) != 0L)
+  expect_true(has_feature(bytes, 2))
   expect_gt(.Call(rws:::r_rws_diagnostics, values)[["dict_used"]], 0)
 
   runs <- rep(letters, each = 100L)
-  expect_identical(bitwAnd(as.integer(rws_serialize(runs, TRUE)[14]), 4L), 0L)
+  expect_false(has_feature(rws_serialize(runs, TRUE), 2))
   expect_compressed_roundtrip(list(runs, before, x))
   expect_identical(.Call(rws:::r_rws_diagnostics, runs)[["dict_cost"]], 1)
 })
@@ -1815,7 +1824,7 @@ test_that("Numeric palettes preserve distinct bit patterns", {
     expect_lt(length(after), length(before))
     expect_true(identical(rws_unserialize(after), x, num.eq = FALSE, single.NA = FALSE))
     expect_serialized_as_written(x, TRUE)
-    after[10:13] <- before[10:13]
+    after[extension_bytes] <- before[extension_bytes]
     expect_error(rws_unserialize(after), "unknown block filter")
   }
   values <- c(runif(1000L), 0, -0, Inf, -Inf, NA_real_, NaN, -NaN)
@@ -1861,7 +1870,7 @@ test_that("XOR prediction resets at every block and preserves special values", {
       expect_lt(length(after), length(before))
       expect_true(identical(rws_unserialize(after), x, num.eq = FALSE, single.NA = FALSE))
       expect_serialized_as_written(x, TRUE)
-      after[10:13] <- before[10:13]
+      after[extension_bytes] <- before[extension_bytes]
       expect_error(rws_unserialize(after), "unknown block filter")
     }
     series <- 1 + cumsum(sample(1:8, 65540, TRUE)) * 2^-40
@@ -1888,7 +1897,7 @@ test_that("Ordered integers and exact decimals can use adjacent differences", {
     expect_lt(length(after), length(before))
     expect_true(identical(rws_unserialize(after), x, num.eq = FALSE, single.NA = FALSE))
     expect_serialized_as_written(x, TRUE)
-    after[10:13] <- before[10:13]
+    after[extension_bytes] <- before[extension_bytes]
     expect_error(rws_unserialize(after), "unknown block filter")
   }
   ids <- cumsum(sample.int(8L, 131079, TRUE))
@@ -1949,7 +1958,7 @@ test_that("integer deltas preserve signed differences and partial groups of code
 
 test_that("delta headers and reconstructed ranges are checked independently", {
   header <- file_header(rws_serialize(1L, TRUE))
-  header[10:13] <- writeBin(1025L, raw())
+  header[extension_bytes[1]] <- as.raw(4)
   delta <- function(bits = 0, exponent = 0, missing = 0, first = 0L, real = FALSE, codes = raw()) {
     # Eight elements starting at 'first', with a minimum difference of one.
     start <- writeBin(c(first, 0L, 1L, 0L), raw())
@@ -1982,14 +1991,14 @@ test_that("large and long-tailed dictionaries have bounded chunks and explicit e
     attr(x, "note") <- "chunked"
     expect_identical(.Call(rws:::r_rws_diagnostics, x)[["dict_chunked"]], 1)
     bytes <- rws_serialize(x, TRUE)
-    expect_true(bitwAnd(as.integer(bytes[14]), 16L) != 0L)
+    expect_true(has_feature(bytes, 4))
     expect_identical(rws_unserialize(bytes), x)
     expect_serialized_as_written(x, TRUE)
-    bytes[14] <- as.raw(bitwAnd(as.integer(bytes[14]), 239L))
+    bytes[flags_byte] <- as.raw(bitwAnd(as.integer(bytes[flags_byte]), 239L))
     expect_error(rws_unserialize(bytes), "dictionary size")
   }
   expect_compressed_roundtrip(list(tail, tail, labels, rev(large)))
-  expect_identical(bitwAnd(as.integer(rws_serialize(labels, TRUE)[14]), 16L), 0L)
+  expect_false(has_feature(rws_serialize(labels, TRUE), 4))
 })
 
 test_that("Sparse numeric patches keep the exact bytes of exceptions", {
@@ -2007,7 +2016,7 @@ test_that("Sparse numeric patches keep the exact bytes of exceptions", {
     expect_lt(length(after), length(before))
     expect_true(identical(rws_unserialize(after), x, num.eq = FALSE, single.NA = FALSE))
     expect_serialized_as_written(x, TRUE)
-    after[10:13] <- before[10:13]
+    after[extension_bytes] <- before[extension_bytes]
     expect_error(rws_unserialize(after), "unknown block filter")
   }
   counts <- sample.int(511L, 65536, TRUE)
@@ -2019,7 +2028,7 @@ test_that("Sparse numeric patches keep the exact bytes of exceptions", {
       compare(replace(prices, seq_len(k), rep_len(special, k)))
 
     # When all the exceptions fit in the first child, splitting can
-    # beat patches. A discarded patch must leave no version bit behind.
+    # beat patches. A discarded patch must leave no feature bit behind.
     for (k in c(64L, 1024L)) {
       clustered <- replace(prices, seq_len(k), rep_len(special, k))
       Sys.unsetenv("RWS_PATCHES")
@@ -2045,7 +2054,7 @@ test_that("Sparse numeric patches keep the exact bytes of exceptions", {
 
 test_that("patch records must describe valid positions and lengths", {
   header <- file_header(rws_serialize(1L, TRUE))
-  header[10:13] <- writeBin(257L, raw())
+  header[extension_bytes[1]] <- as.raw(1)
   patched <- function(a = 0, b = 7, count = 2, bits = 0, extra = raw()) {
     # Eight zeros, with two four-byte replacements.
     payload <- c(
@@ -2089,7 +2098,7 @@ test_that("a stream marks all the numeric filters selected across its blocks", {
     stats <- .Call(rws:::r_rws_diagnostics, x)
     expect_true(all(stats[c("palette_blocks", "xor64_blocks", "delta_blocks", "patches_blocks")] > 0))
     expect_gt(stats[["predict_blocks"]], 0)
-    expect_identical(as.integer(bytes[11]), 31L)
+    expect_identical(as.integer(bytes[extension_bytes[1]]), 31L)
     expect_serialized_as_written(x, TRUE)
     Sys.unsetenv(options)
     expect_true(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE))
