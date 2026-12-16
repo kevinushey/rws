@@ -345,6 +345,13 @@ enum {
 #define RWS_FLAG_S4 0x40
 #define RWS_FLAG_SHARED 0x80
 
+/* Reserve this exact byte in item position for future format 2 kinds.
+   It introduces an unsigned LEB128 kind ID >= 32, a byte of RWS_FLAG_*
+   with the low five bits clear, then the kind's payload. Each new kind
+   requires its own feature bit. No such kind is assigned yet.
+   Only 0x1f ends a stream. See vignettes/development.Rmd. */
+#define RWS_ITEM_ESCAPE 0x3f
+
 /* Flags on the RWS_NULL ending the attributes. Older readers can
    still read the terminator by its kind alone. */
 #define RWS_NULL_GROWABLE 0x20

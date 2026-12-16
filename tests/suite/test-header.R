@@ -108,3 +108,46 @@ test_that("unknown and truncated bitmaps stop before the first workspace binding
     reject(saved[seq_len(n)], "unexpected end of input")
   reject(c(saved[1:10], as.raw(255), raw(254)), "unexpected end of input")
 })
+
+test_that("the extended item escape is distinct from existing tags and terminators", {
+  header <- file_header(rws_serialize(NULL, "none"))
+  object <- function(...) c(header, as.raw(c(..., 0x1f)))
+
+  # The example in development.Rmd replaces a shared one-byte raw vector
+  # with a hypothetical kind 32. The same reference follows both.
+  x <- as.raw(42)
+  ordinary <- object(0x91, 2, 0x8f, 1, 42, 1, 1)
+  expect_identical(rws_serialize(list(x, x), "none"), ordinary)
+  out <- rws_unserialize(ordinary)
+  expect_identical(out, list(x, x))
+  expect_true(same_object(out[[1]], out[[2]]))
+  extended <- c(0x3f, 32, 0x80, 42)
+  expect_error(rws_unserialize(object(0x91, 2, extended, 1, 1)), "unannounced extended item")
+
+  # A pairlist tail and an attribute value both take ordinary items.
+  expect_error(rws_unserialize(object(0x13, 1, 0, 0, 0, extended)), "unannounced extended item")
+  expect_error(rws_unserialize(object(0xac, 0, 0x89, 10, 97, extended, 0)), "unannounced extended item")
+
+  # Attribute lists and streams still require their own terminators.
+  expect_identical(rws_unserialize(object(0xac, 0, 0)), integer())
+  expect_error(rws_unserialize(object(0xac, 0, extended)), "invalid attribute name")
+  expect_error(rws_unserialize(object(0, 0x3f)), "missing end marker")
+  expect_error(rws_unserialize(object(0x1f)), "unknown item kind")
+})
+
+test_that("an unsupported item feature stops the load before the first binding", {
+  file <- tempfile()
+  on.exit(unlink(file))
+  rws_save(file, list2env(list(a = NULL, b = NULL)), "none")
+  saved <- readBin(file, "raw", file.size(file))
+
+  # Replace the second NULL with the example item and require a feature
+  # beyond the reader's bitmap. The first binding alone could overwrite a value.
+  expect_identical(tail(saved, 2L), as.raw(c(0, 0x1f)))
+  bytes <- c(head(saved, -2L), as.raw(c(0x3f, 32, 0x80, 42, 0x1f)))
+  writeBin(with_bitmap(bytes, c(saved[flags_byte], raw(7), as.raw(1))), file)
+  into <- list2env(list(a = 1, b = 2))
+  expect_error(rws_load(file, into), "unsupported")
+  expect_identical(into$a, 1)
+  expect_identical(into$b, 2)
+})
