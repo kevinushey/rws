@@ -74,10 +74,13 @@
 #'
 #' A failed save leaves any existing file at `file` untouched.
 #'
-#' `rws_load()` assigns each binding as it reads it. If the load fails,
-#' earlier assignments can remain in `envir`. To keep your workspace
-#' intact, load into a fresh environment created with `new.env()` and
-#' use that environment only after `rws_load()` succeeds.
+#' If a name to load is already locked in `envir`, `rws_load()` stops
+#' before assigning any bindings. This can happen on a second load,
+#' since the first load restores the locks saved with the workspace.
+#'
+#' Other errors can leave earlier assignments in `envir`. To keep your
+#' workspace intact, load into a fresh environment created with `new.env()`
+#' and use that environment only after `rws_load()` succeeds.
 #'
 #' @section Format compatibility:
 #' rws 0.2.0 reads and writes only format 2, even with compression off.

@@ -214,6 +214,60 @@ test_that("bindings keep their kind in a workspace", {
   expect_error(target$delayed, "forced")
 })
 
+test_that("a locked binding stops a second load before it changes the workspace", {
+  workspace <- list2env(list(a = 1, b = 2))
+  lockBinding("b", workspace)
+  file <- tempfile()
+  on.exit(unlink(file))
+  rws_save(file, workspace)
+
+  for (hash in c(TRUE, FALSE)) {
+    target <- new.env(hash = hash)
+    rws_load(file, target)
+    target$a <- 10
+    expect_error(rws_load(file, target), "locked binding for 'b'")
+    expect_identical(target$a, 10)
+    expect_true(bindingIsLocked("b", target))
+    expect_identical(target$b, 2)
+
+    # An unrelated lock is no obstacle to loading the same bindings.
+    unlockBinding("b", target)
+    target$other <- 3
+    lockBinding("other", target)
+    expect_identical(rws_load(file, target), c("a", "b"))
+    expect_identical(target$a, 1)
+    expect_true(bindingIsLocked("b", target))
+    expect_true(bindingIsLocked("other", target))
+  }
+})
+
+test_that("checking workspace locks preserves promises, active bindings and references", {
+  workspace <- global_fn(function(absent) environment())()
+  workspace$self <- workspace
+  delayedAssign("lazy", self, eval.env = workspace, assign.env = workspace)
+  delayedAssign("forced", 42, eval.env = workspace, assign.env = workspace)
+  force(workspace$forced)
+  makeActiveBinding("active", global_fn(function() "loaded"), workspace)
+  file <- tempfile()
+  on.exit(unlink(file))
+  rws_save(file, workspace)
+
+  target <- new.env()
+  target$other <- 1
+  lockBinding("other", target)
+  target$active <- 0
+  makeActiveBinding("forced", function() stop("old active binding called"), target)
+  rws_load(file, target)
+  expect_true(evalq(missing(absent), target))
+  expect_true(bindingIsActive("active", target))
+  expect_identical(target$active, "loaded")
+  expect_false(bindingIsActive("forced", target))
+  expect_identical(target$forced, 42)
+  expect_identical(target$self, target)
+  target$self <- 3
+  expect_identical(target$lazy, 3)
+})
+
 test_that("an active binding replaces one that is already there", {
   workspace <- new.env(parent = globalenv())
   makeActiveBinding("active", global_fn(function() "loaded"), workspace)
