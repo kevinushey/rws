@@ -403,6 +403,7 @@ typedef struct rws_row_map {
   uint32_t* index;
   size_t rows;
   size_t source_rows;
+  size_t index_cost; /* writer only, zero before the first measurement */
   unsigned mode;
 } rws_row_map;
 
@@ -704,6 +705,7 @@ void rws_put_bytes(rws_writer* w, const void* data, size_t n);
  */
 void rws_put_payload(rws_writer* w, const void* data, size_t n, unsigned width, unsigned kind);
 
+bool rws_row_column(SEXP x);
 void rws_plan_rows(rws_derived* h, SEXP names, const SEXP* items, size_t n);
 bool rws_write_rows(rws_writer* w, uintptr_t name, const uint8_t* data, size_t n, unsigned width);
 

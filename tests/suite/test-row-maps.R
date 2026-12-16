@@ -66,7 +66,8 @@ test_that("a row map shares the exact history without changing older predictor s
     sub <- d[4096:1, ]
     before <- integer(2^20)
     gap <- lapply(1:16, function(i) integer(1024 + i))
-    input <- c(list(before, d), gap, list(sub, x, x %% 10L))
+    row.names(sub) <- NULL
+    input <- c(list(before, d), gap, list(x, sub, x %% 10L))
     Sys.setenv(RWS_ROW_MAPS = 1)
     only <- rws_serialize(input, "compact")
     expect_true(has_row_map(only))
@@ -78,17 +79,24 @@ test_that("a row map shares the exact history without changing older predictor s
     expect_true(has_row_map(both))
     expect_identical(bitwAnd(as.integer(both[11]), 64L), 64L)
     expect_identical(rws_unserialize(both), input)
+    # Neither the map nor any mapped column may shift x out of slot one.
+    blocks <- written_blocks(both)
+    at <- blocks$payload[blocks$filter == "column"]
+    expect_identical(both[at + 1L], as.raw(1L))
 
     # The combined cache holds x across the gap, but an older reader
     # would evict it. A newer key still supports a derived block.
     y <- sample.int(1000000L, 8192L, TRUE)
-    legacy <- c(list(d, x), gap, list(x %% 10L, y, y %% 10L))
-    bytes <- rws_serialize(legacy, "compact")
-    expect_false(has_row_map(bytes))
-    expect_identical(bitwAnd(as.integer(bytes[11]), 64L), 64L)
-    Sys.setenv(RWS_ROW_MAPS = 0)
-    expect_identical(bytes, rws_serialize(legacy, "compact"))
-    expect_identical(rws_unserialize(bytes), legacy)
+    for (padding in list(gap, list(numeric(3 * 2^20)))) {
+      legacy <- c(list(d, x), padding, list(x %% 10L, y, y %% 10L))
+      Sys.setenv(RWS_ROW_MAPS = 1)
+      bytes <- rws_serialize(legacy, "compact")
+      expect_false(has_row_map(bytes))
+      expect_identical(bitwAnd(as.integer(bytes[11]), 64L), 64L)
+      Sys.setenv(RWS_ROW_MAPS = 0)
+      expect_identical(bytes, rws_serialize(legacy, "compact"))
+      expect_identical(rws_unserialize(bytes), legacy)
+    }
   })
 })
 
@@ -182,5 +190,32 @@ test_that("a new selection replaces the previous map in the same stream", {
       expect_identical(sum(blocks$size == 6144L * 4), 1L)
       expect_identical(rws_unserialize(bytes), input)
     }
+  })
+})
+
+test_that("matrix fields do not outweigh the ordinary columns in a frame", {
+  compression_test({
+    Sys.setenv(RWS_ROW_MAPS = 1, RWS_MATRIX_ROWS = 1)
+    set.seed(2725)
+    d <- data.frame(a = rnorm(8192), b = rnorm(8192))
+    for (field in c("c", "d", "e"))
+      d[[field]] <- matrix(rnorm(16384), ncol = 2)
+    input <- list(d, d[-1L, ])
+    bytes <- rws_serialize(input, "compact")
+    expect_true(has_row_map(bytes))
+    expect_identical(rws_unserialize(bytes), input)
+  })
+})
+
+test_that("a permutation can first pay off after several short code widths", {
+  compression_test({
+    Sys.setenv(RWS_ROW_MAPS = 1)
+    set.seed(2726)
+    d <- as.data.frame(replicate(6, sample.int(4, 8192, TRUE)))
+    d$x <- rnorm(nrow(d))
+    input <- list(d, d[sample.int(nrow(d)), ])
+    bytes <- rws_serialize(input, "compact")
+    expect_true(has_row_map(bytes))
+    expect_identical(rws_unserialize(bytes), input)
   })
 })

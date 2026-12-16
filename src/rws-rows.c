@@ -104,7 +104,7 @@ void rws_plan_rows(rws_derived* h, SEXP names, const SEXP* items, size_t n)
       if ((uintptr_t) STRING_ELT(names, i) != key->name)
         continue;
       SEXP x = items[i];
-      if (ALTREP(x) || TYPEOF(x) != (key->width == 4 ? INTSXP : REALSXP))
+      if (!rws_row_column(x) || TYPEOF(x) != (key->width == 4 ? INTSXP : REALSXP))
         continue;
       size_t size = (size_t) XLENGTH(x);
       if (size < RWS_DERIVED_MIN || size > key->rows)
@@ -140,6 +140,7 @@ void rws_plan_rows(rws_derived* h, SEXP names, const SEXP* items, size_t n)
   allocate_index(map, rows);
   map->rows = rows;
   map->source_rows = source_rows;
+  map->index_cost = 0;
 
   /* An edited field can spoil the combined key. Try alternating
      columns separately so one edit still leaves a usable key. */
@@ -174,8 +175,6 @@ bool rws_write_rows(rws_writer* w, uintptr_t name, const uint8_t* data, size_t n
       return false;
   }
 
-  /* Charge the entire map to its first use. A speculative index must
-     never use the column's dimensions or predictor selection. */
   /* Four full blocks cost at least sixteen header bytes, more than
      a twelve-byte reference even if every block is constant. */
   size_t literal = map->mode == REUSE && n * width >= 4 * RWS_BLOCK_SIZE
@@ -186,8 +185,13 @@ bool rws_write_rows(rws_writer* w, uintptr_t name, const uint8_t* data, size_t n
   size_t cost = RWS_VARINT_MAX + 2;
   if (map->mode == BITMAP)
     cost += RWS_VARINT_MAX + bytes;
-  else if (map->mode == INDEX)
-    cost += RWS_VARINT_MAX + rws_matrix_cost(w, (const uint8_t*) map->index, n * 4, 4);
+  else if (map->mode == INDEX) {
+    /* The index uses no column predictors. Its cost stays fixed even
+       if several columns lose before one can pay for the whole map. */
+    if (!map->index_cost)
+      map->index_cost = rws_matrix_cost(w, (const uint8_t*) map->index, n * 4, 4);
+    cost += RWS_VARINT_MAX + map->index_cost;
+  }
 
   if (cost < literal) {
     w->versions |= RWS_VERSION_ROW_MAPS;

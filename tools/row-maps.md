@@ -8,7 +8,7 @@ map, so older readers reject such a file before restoring any bindings.
 
 ## Finding a selection
 
-For a data frame with 2 to 256 columns, match ordinary columns to
+For a data frame with 2 to 256 columns, match vectors without dimensions to
 full-precision numeric snapshots by name and type. Try the pair of
 source and target lengths with the most matches, at least two.
 The source must have 1,024 to 524,288 rows. A target may have the

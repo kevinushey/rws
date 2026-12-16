@@ -822,6 +822,14 @@ static void write_character(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
     write_attributes(w, x);
 }
 
+/* A matrix-valued column has its own layout trial and its flattened
+   length can differ from the number of rows in the enclosing frame. */
+bool rws_row_column(SEXP x)
+{
+  return !ALTREP(x) && (TYPEOF(x) == INTSXP || TYPEOF(x) == REALSXP) &&
+         rws_map_attributes(x, find_attribute, R_DimSymbol) == NULL;
+}
+
 /* Leave ALTREP classes and names to their ordinary serialization path. */
 static SEXP frame_names(SEXP x, R_xlen_t n)
 {
@@ -879,7 +887,7 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
       RWS_PREFETCH_L2(ahead);
     }
 
-    uintptr_t name = names && !ALTREP(items[i]) ? (uintptr_t) STRING_ELT(names, i) : 0;
+    uintptr_t name = names && rws_row_column(items[i]) ? (uintptr_t) STRING_ELT(names, i) : 0;
     looked_up = write_value(w, items[i], false, name);
   }
   if (names != NULL) {
