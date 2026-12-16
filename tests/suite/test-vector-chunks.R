@@ -61,6 +61,15 @@ test_that("a literal run can span several blocks and end in a short chunk", {
     expect_identical(utils::tail(written_blocks(bytes)$size, 4L), c(2^18, 2^18, 17, 1))
     expect_identical(rws_unserialize(bytes), v)
     expect_identical(written_bytes(v, TRUE), bytes)
+
+    # Only y can supply the second half of z. Each link must save a
+    # half-vector, leaving about two full vectors in the stream.
+    z <- c(random_raw(2^19), y[-seq_len(2^19)])
+    chain <- list(x, y, z)
+    bytes <- rws_serialize(chain)
+    expect_lt(length(bytes), 2.01 * length(x))
+    expect_identical(rws_unserialize(bytes), chain)
+    expect_identical(written_bytes(chain, TRUE), bytes)
   })
 })
 
