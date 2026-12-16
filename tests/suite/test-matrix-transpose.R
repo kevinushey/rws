@@ -155,3 +155,26 @@ test_that("a transpose leaves slot one for the next literal", {
   expect_identical(out, list(a, t(a), b, b))
   expect_false(same_object(out[[3]], out[[4]]))
 })
+
+test_that("only the first candidate passing the transpose sample gets a full comparison", {
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    set.seed(377)
+    a <- matrix(runif(8192L), 128L)
+    for (mode in c("balanced", "compact")) {
+      # A change at the first probe rejects the newer matrix cheaply.
+      # The matching older matrix can still supply the transpose.
+      v <- list(a, replace(a, 1L, -1), t(a))
+      bytes <- rws_serialize(v, mode)
+      expect_true(has_feature(bytes, 31))
+      expect_identical(rws_unserialize(bytes), v)
+
+      # Element two of the source is element 65 of its transpose.
+      # The sample misses it, so this comparison spends the budget.
+      v <- list(a, replace(a, 2L, -1), t(a))
+      bytes <- rws_serialize(v, mode)
+      expect_false(has_feature(bytes, 31))
+      expect_identical(rws_unserialize(bytes), v)
+    }
+  })
+})
