@@ -21,6 +21,12 @@ test_that("mixed hex and UUID keys pack alongside references and other strings",
       expect_true(same_object(out[[2]], out[[4]]))
     }
     expect_false(has_feature(rws_serialize(ids, "fast"), 32))
+    blocks <- written_blocks(rws_serialize(ids, "balanced"))
+    packed <- blocks$method == 8
+    expect_true(any(packed))
+    stats <- .Call(rws:::r_rws_diagnostics, ids)
+    expect_identical(stats[["packed_blocks"]], as.numeric(sum(packed)))
+    expect_identical(stats[["packed_bytes"]], as.numeric(sum(blocks$written[packed])))
   })
 })
 
@@ -86,7 +92,8 @@ test_that("hex blocks require their feature and complete key and literal streams
       data <- c(u32(offset), u32(length(commands)), raw(16L), zstd_frame(as.raw(commands)))
       c(header, varints(n), as.raw(method), varints(length(data)), data)
     }
-    expect_error(rws_unserialize(block(1, method = 0x18, n = 64)), "invalid hex block")
+    # A filtered block is rejected before the incomplete literal run.
+    expect_error(rws_unserialize(block(5, method = 0x18, n = 64)), "invalid hex block")
     expect_error(rws_unserialize(block(1, offset = 25, n = 64)), "invalid hex block")
     expect_error(rws_unserialize(block(1, offset = 8, n = 64)), "invalid hex block")
     expect_error(rws_unserialize(block(1, offset = 104, n = 64)), "invalid hex block")
@@ -105,7 +112,14 @@ test_that("a hex block restores all four styles in key order", {
   # A literal tag and length, four styles, then the end marker.
   commands <- as.raw(c(5, 16, 4, 0:3, 4, 31))
   frame <- zstd_frame(commands)
-  data <- c(writeBin(c(72L, length(commands)), raw(), endian = "little"), rep(key, 4), frame)
-  block <- c(varints(147), as.raw(8), varints(length(data)), data)
-  expect_identical(rws_unserialize(c(header, block)), c(id, uuid, toupper(id), toupper(uuid)))
+  block <- function(n, keys = 4L) {
+    offset <- 8L + 16L * keys
+    data <- c(writeBin(c(offset, length(commands)), raw(), endian = "little"), rep(key, keys), frame)
+    c(header, varints(n), as.raw(8), varints(length(data)), data)
+  }
+  expect_identical(rws_unserialize(block(147)), c(id, uuid, toupper(id), toupper(uuid)))
+  # The final dashed key ends at 146, and the literal end marker at 147.
+  expect_error(rws_unserialize(block(145)), "invalid hex key")
+  expect_error(rws_unserialize(block(146)), "invalid hex run")
+  expect_error(rws_unserialize(block(147, keys = 5L)), "invalid hex block")
 })
