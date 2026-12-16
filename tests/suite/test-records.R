@@ -133,7 +133,8 @@ test_that("a later payload can use the same key across winning and losing record
     key <- sample.int(31L, 8192L, TRUE)
     for (win in c(FALSE, TRUE)) {
       records <- lapply(1:2000, function(i) if (win) sample.int(100L, 6L, TRUE) else integer(8))
-      x <- list(key, records, key[], runif(31L)[key])
+      # The dependent vector flushes the records before the copy looks up key.
+      x <- list(key, records, runif(31L)[key], key[])
       bytes <- rws_serialize(x)
       blocks <- written_blocks(bytes)
       expect_identical(any(blocks$method == 6L), win)
