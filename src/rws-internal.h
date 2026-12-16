@@ -401,6 +401,10 @@ typedef struct rws_derived {
 } rws_derived;
 void rws_free_derived(rws_derived* cache);
 
+typedef struct rws_masks rws_masks;
+typedef struct rws_mask rws_mask;
+void rws_free_masks(rws_masks* masks);
+
 /* Each cache retains its own slot numbering, precision and bounds.
    Writers enable potential predictors by policy. Readers need only
    the histories named by the stream header. */
@@ -411,6 +415,7 @@ typedef struct rws_histories {
   rws_key_history lookup;
   rws_columns* columns;
   rws_derived* derived;
+  rws_masks* masks;
   bool predict;
   bool transform;
   bool derive;
@@ -486,6 +491,7 @@ typedef struct rws_compression_policy {
   bool try_predict;
   bool try_ordered;
   rws_search try_matrix_rows;
+  bool try_masks;
   bool try_group;
   bool try_linear;
   bool try_radix;
@@ -712,7 +718,8 @@ static inline size_t rws_matrix_cost(rws_writer* w, const uint8_t* data, size_t 
   return rws_payload_cost(w, data, n, width, SIZE_MAX);
 }
 
-bool rws_write_matrix(rws_writer* w, const uint8_t* data, size_t n, unsigned width, SEXP dim);
+bool rws_write_matrix(rws_writer* w, const uint8_t* data, size_t n, unsigned width, SEXP dim, size_t* cost);
+bool rws_write_masked(rws_writer* w, const uint8_t* data, size_t n, uint8_t kind, size_t literal);
 
 static inline void rws_put_u8(rws_writer* w, uint8_t value)
 {
@@ -853,6 +860,9 @@ void rws_read_wide(rws_reader* r, uint8_t* data, size_t n, unsigned width, size_
 void rws_read_vector_chunks(rws_reader* r, uint8_t* data, size_t size);
 size_t rws_matrix_shape(rws_reader* r, size_t* rows, size_t* distinct, unsigned width);
 void rws_read_matrix(rws_reader* r, uint8_t* data, size_t n, unsigned width, size_t rows, size_t distinct);
+size_t rws_mask_shape(rws_reader* r, uint8_t kind, const rws_mask** mask);
+void rws_read_masked(rws_reader* r, uint8_t* data, const rws_mask* mask, unsigned width);
+void rws_remember_mask(rws_reader* r, const uint8_t* data, size_t n, uint8_t kind);
 
 void rws_reader_open_file(rws_reader* r, const char* path);
 void rws_reader_open_memory(rws_reader* r, const void* data, size_t size);

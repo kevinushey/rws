@@ -113,3 +113,11 @@ v1_doubles <- function() {
   values <- (1:2050) * pi
   c(values, values[1L + v1_keys(4096L) %% 2050L])
 }
+
+v1_masks <- function() {
+  missing <- v1_keys(4096L) %% 3L == 0L
+  first <- replace(integer(4096L), missing, NA_integer_)
+  values <- rep(NA_real_, 4096L)
+  values[!missing] <- rep_len(c(0, -0, v1_nan, 1), sum(!missing))
+  list(first, values, values, values[])
+}
