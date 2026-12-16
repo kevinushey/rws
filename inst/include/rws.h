@@ -14,7 +14,8 @@
  * C++ callers should call these through R_UnwindProtect() or R_ToplevelExec()
  * if they have frames that must be unwound.
  *
- * Paths are in the native encoding and are not tilde-expanded.
+ * Paths must be non-NULL. They are in the native encoding and are not
+ * tilde-expanded.
  * Readers require exactly one stream per file or memory span. By the
  * time rws_load() reports trailing bytes it may have installed bindings.
  *
@@ -105,9 +106,9 @@ typedef void* (*rws_lookup_fn)(const char* name, void* data);
  * their own.
  *
  * A function here that is called before the library is initialized also
- * fails with an R error, as long as the process has R loaded where a
- * search of the whole process finds it. In a process that has not, there
- * is no R to signal an error to, and the program is stopped.
+ * fails with an R error, as long as R is initialized and a search of the
+ * whole process finds it. Before R starts, there is no R to signal an
+ * error to, so the program stops with a diagnostic.
  */
 void rws_init_with(rws_lookup_fn lookup, void* data);
 

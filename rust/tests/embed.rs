@@ -6,7 +6,8 @@
 //! That this program links at all is a check of its own: nothing it is
 //! built from may refer to a symbol of R's.
 //!
-//! R is the one at `R_HOME`, and the test is skipped if that is not set.
+//! The first check runs without R. The remaining checks use the R
+//! at `R_HOME`, and are skipped if that is not set.
 //! Run it as R's front-end runs a command, which sets `R_HOME` and what
 //! else R needs to find its own libraries:
 //!
@@ -14,15 +15,31 @@
 //! R CMD cargo test
 //! ```
 
-#[cfg(not(unix))]
 fn main() {
-    // What is left is that the program links. Starting R takes more on
-    // Windows, where tests/embed has a program that does.
+    // The CMake test links against R. Here it has not even been loaded.
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--early-read")) {
+        unsafe { rws_sys::rws_read(std::ptr::null()) };
+        return;
+    }
+
+    let child = std::process::Command::new(std::env::current_exe().unwrap())
+        .arg("--early-read")
+        .output()
+        .unwrap();
+    assert_eq!(child.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&child.stderr).contains("rws: R has not been initialized"));
+
+    embed();
+}
+
+#[cfg(not(unix))]
+fn embed() {
+    // Starting R takes more on Windows, where tests/embed has a program that does.
     println!("skipped: R is only loaded by this test on Unix");
 }
 
 #[cfg(unix)]
-fn main() {
+fn embed() {
     let Some(home) = std::env::var_os("R_HOME") else {
         println!("skipped: R_HOME is not set");
         return;
