@@ -7,10 +7,13 @@ test_that("large double dictionaries save full-precision values and preserve exa
     x <- c(values, sample(values, 90001L, TRUE))
     attr(x, "unit") <- "kg"
     for (mode in c("balanced", "compact")) {
+      Sys.unsetenv("RWS_DOUBLE_DICTIONARY")
+      default <- rws_serialize(x, mode)
       Sys.setenv(RWS_DOUBLE_DICTIONARY = 0)
       before <- rws_serialize(x, mode)
-      Sys.unsetenv("RWS_DOUBLE_DICTIONARY")
+      Sys.setenv(RWS_DOUBLE_DICTIONARY = 1)
       bytes <- rws_serialize(x, mode)
+      expect_identical(default, if (mode == "compact") bytes else before)
       expect_lt(length(bytes), 0.65 * length(before))
       expect_identical(bitwAnd(as.integer(bytes[13]), 8L), 8L)
       expect_true(any(written_blocks(bytes)$method == 0x52))
@@ -33,7 +36,7 @@ test_that("the double dictionary keeps the smaller encoding and skips noise", {
       for (mode in c("balanced", "compact")) {
         Sys.setenv(RWS_DOUBLE_DICTIONARY = 0)
         before <- rws_serialize(x, mode)
-        Sys.unsetenv("RWS_DOUBLE_DICTIONARY")
+        Sys.setenv(RWS_DOUBLE_DICTIONARY = 1)
         expect_identical(rws_serialize(x, mode), before)
       }
     }
@@ -43,7 +46,7 @@ test_that("the double dictionary keeps the smaller encoding and skips noise", {
     x <- rep(rnorm(4096L), 2)
     Sys.setenv(RWS_DOUBLE_DICTIONARY = 0)
     ordinary <- rws_serialize(x)
-    Sys.unsetenv("RWS_DOUBLE_DICTIONARY")
+    Sys.setenv(RWS_DOUBLE_DICTIONARY = 1)
     shuffled <- rws_serialize(sample(x))
     expect_identical(written_blocks(shuffled)$method[2], 0x52L)
     expect_gt(written_blocks(ordinary)$written[2], 12 * length(x) / 8)

@@ -2000,7 +2000,7 @@ static bool try_method(const rws_writer* w, const char* name)
 void rws_writer_start_blocks(rws_writer* w)
 {
   w->try_palette = try_method(w, "RWS_PALETTE");
-  w->try_double_dictionary = search_method(w, "RWS_DOUBLE_DICTIONARY", RWS_FULL) == RWS_FULL;
+  w->try_double_dictionary = try_method(w, "RWS_DOUBLE_DICTIONARY");
   w->try_scales = RWS_EXACT_DIVISION && try_method(w, "RWS_SCALES");
   w->try_xor64 = try_method(w, "RWS_XOR64");
   w->try_delta = search_method(w, "RWS_DELTA", RWS_SAMPLE);
