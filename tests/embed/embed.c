@@ -297,6 +297,29 @@ static int namespace_length_fails(R_altrep_class_t cls)
   return failed;
 }
 
+/* Inspecting an environment's ALTREP name can change a borrowed vector
+   before an uncompressed memory stream commits its pending bytes. */
+static int package_name_fails(R_altrep_class_t cls)
+{
+  SEXP object = PROTECT(evaluate(
+    "local({ x <- integer(65536L); list(x, new.env(), replace(x, 100L, 1L)) })",
+    R_BaseEnv
+  ));
+  SEXP x = VECTOR_ELT(object, 0);
+  SEXP name = PROTECT(R_new_altrep(cls, x, R_NilValue));
+  Rf_setAttrib(VECTOR_ELT(object, 1), Rf_install("name"), name);
+
+  SEXP bytes = PROTECT(rws_serialize(object, NULL));
+  SEXP out = PROTECT(rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes)));
+  int failed = INTEGER(x)[99] != 1 || INTEGER(VECTOR_ELT(out, 0))[99] != 0 ||
+    INTEGER(VECTOR_ELT(out, 2))[99] != 1;
+  if (failed)
+    printf("FAILED: package name changed an uncompressed borrowed vector\n");
+
+  UNPROTECT(4);
+  return failed;
+}
+
 static int metadata_fails(void)
 {
   R_altrep_class_t cls = R_make_altstring_class("metadata", "rws.embed", R_getEmbeddingDllInfo());
@@ -306,6 +329,7 @@ static int metadata_fails(void)
   int failed = class_lookup_fails(cls);
   failed |= class_length_fails(cls);
   failed |= namespace_length_fails(cls);
+  failed |= package_name_fails(cls);
   return failed;
 }
 
