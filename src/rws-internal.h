@@ -862,6 +862,7 @@ typedef struct rws_reader {
   cetype_t native_mark;
   void* to_native; /* iconv descriptors: NULL until needed, -1 if there is none */
   void* to_utf8;
+  bool warned_untranslatable;
   char* translated;
   size_t translated_capacity;
 } rws_reader;

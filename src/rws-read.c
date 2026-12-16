@@ -273,12 +273,19 @@ static SEXP read_native_string(rws_reader* r, const char* data, size_t n)
       return string;
   }
 
-  Rf_warning(
-    "rws: input string '%.*s' cannot be translated to UTF-8, is it valid in '%s'?",
-    (int) n,
-    data,
-    r->encoding
-  );
+  if (r->to_native == (void*) -1 && r->to_utf8 == (void*) -1) {
+    if (!r->warned_untranslatable) {
+      r->warned_untranslatable = true;
+      Rf_warning("rws: strings not representable in native encoding will not be translated");
+    }
+  } else {
+    Rf_warning(
+      "rws: input string '%.*s' cannot be translated to UTF-8, is it valid in '%s'?",
+      (int) n,
+      data,
+      r->encoding
+    );
+  }
   return Rf_mkCharLenCE(data, (int) n, CE_NATIVE);
 }
 
