@@ -19,7 +19,7 @@ test_that("compact can reuse the preceding text block and still decode independe
     Sys.unsetenv("RWS_TEXT_PREFIX")
     bytes <- rws_serialize(x, "compact")
     expect_lt(length(bytes), 0.8 * length(independent))
-    expect_true(bitwAnd(as.integer(bytes[12]), 2L) != 0L)
+    expect_true(has_feature(bytes, 17))
     expect_true(identical(bytes, written_bytes(x, "compact")))
     Sys.setenv(RWS_TEXT_PREFIX = 0)
     expect_identical(rws_unserialize(bytes), x)
@@ -57,7 +57,7 @@ test_that("compact can reuse the preceding text block and still decode independe
       method <- varint_at(bytes, start)[2]
       bad[method] <- as.raw(3L)
       expect_error(rws_unserialize(bad), "invalid text prefix")
-      bytes[12] <- as.raw(bitwAnd(as.integer(bytes[12]), 253L))
+      bytes[extension_bytes[2]] <- as.raw(bitwAnd(as.integer(bytes[extension_bytes[2]]), 253L))
       expect_error(rws_unserialize(bytes), "invalid text prefix")
     }
 

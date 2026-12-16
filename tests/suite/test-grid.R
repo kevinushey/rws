@@ -13,11 +13,11 @@ test_that("compact packs products and ratios only when every bit comes back", {
         Sys.unsetenv("RWS_GRID")
         bytes <- rws_serialize(y, "compact")
         expect_lt(length(bytes), length(before))
-        expect_identical(bitwAnd(as.integer(bytes[12]), 4L), 4L)
+        expect_true(has_feature(bytes, 18))
         expect_identical(written_blocks(bytes)$filter[2], if (count > 3) "patches" else "pack")
         expect_true(identical(writeBin(rws_unserialize(bytes), raw()), writeBin(y, raw())))
         expect_true(identical(written_bytes(y, "compact"), bytes))
-        bytes[12] <- as.raw(0)
+        bytes[extension_bytes[2]] <- as.raw(0)
         expect_error(rws_unserialize(bytes), if (count > 3) "invalid patch" else "invalid packing")
       }
     }
@@ -45,7 +45,7 @@ test_that("the grid trial leaves ordinary decimals and unprofitable blocks alone
     Sys.unsetenv("RWS_GRID")
     bytes <- rws_serialize(x, "balanced")
     expect_lt(length(bytes), length(before))
-    expect_identical(bitwAnd(as.integer(bytes[12]), 4L), 4L)
+    expect_true(has_feature(bytes, 18))
     expect_identical(rws_serialize(x, TRUE), bytes)
     expect_identical(written_bytes(x, TRUE), bytes)
     expect_identical(writeBin(rws_unserialize(bytes), raw()), writeBin(x, raw()))
@@ -93,7 +93,7 @@ test_that("a winning grid still competes with each ordinary subdivision", {
       Sys.setenv(RWS_GRID = 1)
       bytes <- rws_serialize(x, "compact")
       expect_true(identical(bytes, before))
-      expect_identical(bitwAnd(as.integer(bytes[12]), 4L), 0L)
+      expect_false(has_feature(bytes, 18))
       expect_identical(rws_unserialize(bytes), x)
     }
   })
@@ -114,7 +114,7 @@ test_that("a wider grid patch loses to the ordinary patch", {
     Sys.setenv(RWS_GRID = 1)
     bytes <- rws_serialize(x, "compact")
     expect_true(identical(bytes, before))
-    expect_identical(bitwAnd(as.integer(bytes[12]), 4L), 0L)
+    expect_false(has_feature(bytes, 18))
     expect_true(identical(writeBin(rws_unserialize(bytes), raw()), writeBin(x, raw())))
   })
 })
@@ -137,7 +137,7 @@ test_that("the grid patch can also beat a valid ordinary patch", {
     bytes <- rws_serialize(x, "compact")
     expect_lt(length(bytes), length(before))
     expect_identical(written_blocks(bytes)$filter[2], "patches")
-    expect_identical(bitwAnd(as.integer(bytes[12]), 4L), 4L)
+    expect_true(has_feature(bytes, 18))
     expect_true(identical(writeBin(rws_unserialize(bytes), raw()), writeBin(x, raw())))
   })
 })
@@ -173,14 +173,14 @@ test_that("a sampled grid too wide for packing leaves room for a coarser ratio",
 
 test_that("both grid forms require exact arithmetic", {
   header <- file_header(rws_serialize(0.5, TRUE))
-  header[12] <- as.raw(4)
+  header[extension_bytes[2]] <- as.raw(4)
   plain <- rws_serialize(0.5, FALSE)
   tag <- plain[length(file_header(plain)) + 1L]
   start <- c(header, as.raw(c(2, 0)), tag, as.raw(c(8, 64)))
   end <- as.raw(c(1, 0, 31))
   # Eight sixty-fourths with zero-bit offsets. One patch replaces the first.
   packed <- c(start, as.raw(c(0x40, 0, 80, 2)), end)
-  start[11] <- as.raw(1)
+  start[extension_bytes[1]] <- as.raw(1)
   patch <- c(as.raw(1), raw(7), as.raw(c(80, 0, 1, 0)), raw(2), writeBin(pi, raw()))
   patched <- c(start, as.raw(c(0x60, length(patch))), patch, end)
   if (packs_decimals()) {
@@ -204,12 +204,12 @@ test_that("grid patches take at most 1,024 exceptional elements", {
     blocks <- written_blocks(bytes)
     expect_identical(blocks$filter[2], "patches")
     expect_identical(bytes[blocks$payload[2] + 10:11], as.raw(c(0, 4)))
-    expect_identical(bitwAnd(as.integer(bytes[12]), 4L), 4L)
+    expect_true(has_feature(bytes, 18))
     expect_true(identical(writeBin(x, raw()), writeBin(rws_unserialize(bytes), raw())))
 
     x[3] <- pi
     bytes <- rws_serialize(x, "compact")
-    expect_identical(bitwAnd(as.integer(bytes[12]), 4L), 0L)
+    expect_false(has_feature(bytes, 18))
     expect_true(identical(writeBin(x, raw()), writeBin(rws_unserialize(bytes), raw())))
     Sys.setenv(RWS_GRID = 0)
     expect_true(identical(rws_serialize(x, "compact"), bytes))

@@ -44,7 +44,7 @@ test_that("balanced and compact gather short numeric payloads without changing t
     expect_identical(out, records)
     expect_true(same_object(out[[2]], out[[5]]))
     expect_true(same_object(attr(out[[1]]$x, "note"), attr(out[[5000]]$x, "note")))
-    bytes[10:13] <- plain[10:13]
+    bytes[extension_bytes] <- plain[extension_bytes]
     expect_error(rws_unserialize(bytes), "invalid record block")
   })
 })
@@ -138,7 +138,7 @@ test_that("a later payload can use the same key across winning and losing record
       bytes <- rws_serialize(x)
       blocks <- written_blocks(bytes)
       expect_identical(any(blocks$method == 6L), win)
-      expect_identical(bitwAnd(as.integer(bytes[14]), 32L), 32L)
+      expect_true(has_feature(bytes, 5))
       expect_identical(.Call(rws:::r_rws_diagnostics, x)[["lookup"]], 1)
       expect_identical(bytes, written_bytes(x, TRUE))
       expect_identical(rws_unserialize(bytes), x)
@@ -148,7 +148,7 @@ test_that("a later payload can use the same key across winning and losing record
 
 test_that("record streams must describe exactly one block", {
   header <- file_header(rws_serialize(1L, TRUE))
-  header[10:13] <- writeBin(1L + bitwShiftL(1L, 21L), raw())
+  header[extension_bytes[2]] <- as.raw(32)
   # A tag and a length, then 64 zero integers packed into a constant block.
   record <- function(
     gap = 2L,

@@ -551,7 +551,7 @@ typedef struct rws_writer {
   uint8_t content;
   uint8_t initial_flags;
   uint8_t flags;
-  uint32_t versions;
+  rws_features versions;
 
   size_t string_stride; /* candidate literal width including the header */
   size_t string_votes;
@@ -794,7 +794,7 @@ typedef struct rws_reader {
   bool promise_state; /* nonzero PRSEEN is allowed */
   bool shadowed;     /* RWS_BINDING_DUPLICATES is allowed */
   bool dictionaries; /* RWS_STR_DICT is allowed */
-  uint32_t block_versions;
+  rws_features block_versions;
   bool chunks;       /* zero-size marker for a chunked dictionary */
   rws_histories histories;
   SEXP find_unwrap;  /* NULL unless the header allows RWS_CUSTOM */
@@ -835,13 +835,13 @@ typedef struct rws_reader {
 /* ---- stream and block format ---- */
 
 void rws_encode_header(uint8_t* bytes, const rws_writer* w);
-rws_header rws_decode_header(const uint8_t* bytes);
+rws_header rws_decode_header(rws_reader* r);
 
 bool rws_raw_fill(rws_reader* r, size_t n);
 void rws_raw_read(rws_reader* r, uint8_t* data, size_t n);
 uint8_t rws_raw_u8(rws_reader* r);
 unsigned rws_filter_width(unsigned filter);
-uint32_t rws_block_version(const rws_encoding* chosen, const rws_packing* plan);
+rws_features rws_block_version(const rws_encoding* chosen, const rws_packing* plan);
 size_t rws_encode_block_header(uint8_t* header, size_t n, const rws_encoding* chosen, const rws_packing* packing);
 void rws_read_block_header(rws_reader* r, rws_block* b);
 void rws_read_block_data(rws_reader* r, const rws_block* b, uint8_t* dest);

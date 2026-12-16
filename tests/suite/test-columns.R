@@ -12,14 +12,14 @@ check_column <- function(x, option, stat, methods = NULL) {
     set_compression_switches("1", option)
     bytes <- rws_serialize(x, mode)
     expect_lt(length(bytes), length(before))
-    expect_true(bitwAnd(as.integer(bytes[11]), 32L) != 0L)
+    expect_true(has_feature(bytes, 13))
     expect_true(any(as.integer(bytes[column_headers(bytes)]) %in% methods))
     expect_true(identical(bytes, written_bytes(x, mode)))
     set_compression_switches("0", option)
     y <- rws_unserialize(bytes)
     expect_true(identical(y, x, num.eq = FALSE, single.NA = FALSE, attrib.as.set = FALSE))
     unmarked <- bytes
-    unmarked[10:13] <- before[10:13]
+    unmarked[extension_bytes] <- before[extension_bytes]
     expect_error(rws_unserialize(unmarked), "unknown block filter")
     bytes
   }
@@ -376,7 +376,7 @@ test_that("column history is bounded and only emitted trials change the format",
     Sys.setenv(RWS_DEDUP_PAYLOADS = 1)
     bytes <- check_column(repeated, "RWS_LINEAR", "linear")
     Sys.unsetenv("RWS_DEDUP_PAYLOADS")
-    expect_true(bitwAnd(as.integer(bytes[14]), 32L) != 0L)
+    expect_true(has_feature(bytes, 5))
     expect_identical(bytes[column_headers(bytes) + 1L], as.raw(10))
 
     base <- rws_serialize(lost, TRUE)
@@ -411,7 +411,7 @@ test_that("a linear trial that loses to one-bit packing leaves the version uncha
 
 test_that("column blocks have independent decoding examples and validate their headers", {
   header <- file_header(rws_serialize(1L, TRUE))
-  header[10:13] <- writeBin(8193L, raw())
+  header[extension_bytes[1]] <- as.raw(32)
   block <- function(method, keys = c(0, 0), columns = list(), real = FALSE,
                     exponent = 0, start = 0L, slope = 0L, exceptions = 0L,
                     frame = zstd_frame(raw(64))) {

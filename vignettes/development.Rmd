@@ -68,10 +68,10 @@ The writer can change how it compresses the same data.
 ```
 
 When adding an encoding, add a small example to
-`tools/write-v1-fixtures.R` and run it in an empty output directory
+`tools/write-format-fixtures.R` and run it in an empty output directory
 with the intended writer installed. Check that the example actually
 uses the encoding. Keep the existing files and copy the new example
-into `tests/fixtures/v1/`. Record the writer commit, compression mode,
+into the directory for the writer's format under `tests/fixtures/`. Record the writer commit, compression mode,
 checksum and coverage in `manifest.tsv` and add a reader test in
 `tests/suite/test-format-compatibility.R`. For a new format version,
 start a separate fixture directory.

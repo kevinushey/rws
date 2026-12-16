@@ -875,8 +875,8 @@ test_that("identical payloads preserve independent objects and genuine aliases",
   after <- rws_serialize(v, TRUE)
   expect_lt(length(after), 0.75 * length(before))
   expect_serialized_as_written(v, TRUE)
-  expect_true(bitwAnd(as.integer(after[14]), 32L) != 0L)
-  expect_identical(rws_serialize(list(x, x, z), TRUE)[14], before[14])
+  expect_true(has_feature(after, 5))
+  expect_identical(rws_serialize(list(x, x, z), TRUE)[flags_byte], before[flags_byte])
   Sys.setenv(RWS_DEDUP_PAYLOADS = "1")
   expect_true(identical(rws_serialize(v, TRUE), after))
   Sys.unsetenv("RWS_DEDUP_PAYLOADS")
@@ -886,7 +886,7 @@ test_that("identical payloads preserve independent objects and genuine aliases",
   expect_true(same_object(out[[2]], out[[5]]))
   expect_false(same_object(out[[1]], out[[2]]))
   expect_false(same_object(out[[1]], out[[4]]))
-  after[14] <- before[14]
+  after[flags_byte] <- before[flags_byte]
   expect_error(rws_unserialize(after), "length exceeds input size")
 
   Sys.setenv(RWS_DEDUP_PAYLOADS = "1")
@@ -900,7 +900,7 @@ test_that("a matching sample still needs the same type, size and every byte", {
     set.seed(241)
     x <- random_raw(16385)
     y <- replace(x, 16000L, as.raw(255L - as.integer(x[16000L])))
-    reused <- function(bytes) bitwAnd(as.integer(bytes[14]), 32L) != 0L
+    reused <- function(bytes) has_feature(bytes, 5)
 
     # The change lies between sampled words. The newest candidate can
     # hide an older match, but it must never supply the wrong bytes.
@@ -929,14 +929,14 @@ test_that("a matching sample still needs the same type, size and every byte", {
     around <- list(eligible, outside[[3L]], eligible[])
     bytes <- rws_serialize(around, "balanced")
     expect_true(reused(bytes))
-    expect_identical(bytes[13] & as.raw(16), as.raw(16))
+    expect_true(has_feature(bytes, 28))
     expect_identical(rws_unserialize(bytes), around)
 
     # The compact budget also applies to a single literal over 16 MiB.
     large <- outside[3:4]
     bytes <- rws_serialize(large, "compact")
     expect_true(reused(bytes))
-    expect_identical(bytes[14] & as.raw(128), as.raw(128))
+    expect_true(has_feature(bytes, 7))
     out <- rws_unserialize(bytes)
     expect_identical(out, large)
     expect_false(same_object(out[[1]], out[[2]]))
@@ -948,9 +948,9 @@ test_that("a matching sample still needs the same type, size and every byte", {
         bytes <- rws_serialize(pair, mode)
         expect_true(reused(bytes))
         extended <- n > 2^20
-        expect_identical(bytes[13] & as.raw(16), as.raw(if (extended) 16 else 0))
+        expect_identical(bytes[extension_bytes[3]] & as.raw(16), as.raw(if (extended) 16 else 0))
         wide <- extended && mode == "compact"
-        expect_identical(bytes[14] & as.raw(128), as.raw(if (wide) 128 else 0))
+        expect_identical(bytes[flags_byte] & as.raw(128), as.raw(if (wide) 128 else 0))
         expect_identical(rws_unserialize(bytes), pair)
       }
     }
@@ -975,17 +975,17 @@ test_that("larger payloads keep their own attributes and aliases across callback
     for (mode in c("balanced", "compact")) {
       bytes <- rws_serialize(v, mode)
       expect_lt(length(bytes), length(rws_serialize(x, mode)) + 1024)
-      expect_identical(bytes[13] & as.raw(16), as.raw(16))
+      expect_true(has_feature(bytes, 28))
       expect_serialized_as_written(v, mode)
       out <- rws_unserialize(bytes)
       expect_true(identical(v, out, num.eq = FALSE, single.NA = FALSE))
       expect_false(same_object(out[[1]], out[[3]]))
       expect_true(same_object(out[[1]], out[[4]]))
       expect_true(same_object(out[[3]], out[[5]]))
-      expect_identical(rws_serialize(list(x, x), mode)[13] & as.raw(16), as.raw(0))
+      expect_false(has_feature(rws_serialize(list(x, x), mode), 28))
     }
     Sys.setenv(RWS_DEDUP_PAYLOADS = "0")
-    expect_identical(rws_serialize(v)[13] & as.raw(16), as.raw(0))
+    expect_false(has_feature(rws_serialize(v), 28))
   })
 })
 
@@ -998,7 +998,7 @@ test_that("old and extended streams interpret the same slot in the correct histo
   body <- c(block(as.raw(c(17, 18))), do.call(c, lapply(values, literal)))
   ref <- function(slot) block(as.raw(c(15, rep(255, 9), 1, slot, 31)))
   header <- file_header(rws_serialize(1L))
-  header[14] <- header[14] | as.raw(32)
+  header[flags_byte] <- header[flags_byte] | as.raw(32)
   old <- rws_unserialize(c(header, body, ref(0)))
   expect_identical(old, c(values, values[17]))
   expect_error(rws_unserialize(c(header, body, ref(16))), "invalid payload reference")
@@ -1008,12 +1008,12 @@ test_that("old and extended streams interpret the same slot in the correct histo
   legacy <- rws_unserialize(c(header, start, big, literal(values[[1]]), ref(0)))
   expect_identical(legacy, list(c(raw(2^20), as.raw(1)), values[[1]], values[[1]]))
 
-  header[13] <- header[13] | as.raw(16)
+  header[extension_bytes[3]] <- header[extension_bytes[3]] | as.raw(16)
   expect_identical(rws_unserialize(c(header, body, ref(0))), c(values, values[1]))
   expect_identical(rws_unserialize(c(header, body, ref(16))), old)
   expect_error(rws_unserialize(c(header, body, ref(17))), "invalid payload reference")
   expect_error(rws_unserialize(c(header, ref(0))), "invalid payload reference")
-  header[14] <- header[14] & as.raw(223)
+  header[flags_byte] <- header[flags_byte] & as.raw(223)
   expect_error(rws_unserialize(c(header, body, ref(0))), "payload window requires")
 })
 
@@ -1029,12 +1029,12 @@ test_that("a large literal shifts the slots of later small payloads", {
         # counts it above 1 MiB, so a legacy reader would copy b for a.
         v <- list(large, a, b, a[])
         bytes <- rws_serialize(v, mode)
-        expect_identical(bytes[14] & as.raw(32), as.raw(32))
-        expect_identical(bytes[13] & as.raw(16), as.raw(if (n > 2^20) 16 else 0))
+        expect_true(has_feature(bytes, 5))
+        expect_identical(bytes[extension_bytes[3]] & as.raw(16), as.raw(if (n > 2^20) 16 else 0))
         expect_identical(rws_unserialize(bytes), v)
         expect_serialized_as_written(v, mode)
         earlier <- rws_serialize(list(a, a[], large, b), mode)
-        expect_identical(earlier[13] & as.raw(16), as.raw(0))
+        expect_false(has_feature(earlier, 28))
       }
     }
   })
@@ -1050,8 +1050,8 @@ test_that("only a reference after the seventeenth literal changes the payload fo
     for (mode in c("balanced", "compact")) {
       for (v in list(before, after, both)) {
         bytes <- rws_serialize(v, mode)
-        expect_identical(bytes[14] & as.raw(32), as.raw(32))
-        expect_identical(bytes[13] & as.raw(16), as.raw(if (length(v) == 19) 16 else 0))
+        expect_true(has_feature(bytes, 5))
+        expect_identical(bytes[extension_bytes[3]] & as.raw(16), as.raw(if (length(v) == 19) 16 else 0))
         expect_identical(rws_unserialize(bytes), v)
         expect_serialized_as_written(v, mode)
       }
@@ -1077,7 +1077,7 @@ test_that("the payload byte budget counts skipped literals and evicts oldest fir
       expect_serialized_as_written(v, mode)
       if (mode == "compact") {
         # With only 16 MiB the final reference names an evicted slot.
-        bytes[14] <- bytes[14] & as.raw(127)
+        bytes[flags_byte] <- bytes[flags_byte] & as.raw(127)
         expect_error(rws_unserialize(bytes), "invalid payload reference")
       }
 
@@ -1111,7 +1111,7 @@ test_that("only eligible literals advance the sampled payload history", {
     # vectors together. The headers and references take less than 16 KiB.
     expect_identical(sum(written_blocks(bytes)$size) %/% 16384, 256)
     evicted <- c(list(x), gap, list(x[]))
-    expect_identical(bitwAnd(as.integer(rws_serialize(evicted)[14]), 32L), 0L)
+    expect_false(has_feature(rws_serialize(evicted), 5))
   })
 })
 
@@ -1127,7 +1127,7 @@ test_that("payloads are saved for reuse across native serialization", {
       expect_identical(borrowed_size(x, mode), 2^18)
       expect_identical(borrowed_size(list(x, base::sum), mode), 0)
       bytes <- rws_serialize(v, mode)
-      reused <- bitwAnd(as.integer(bytes[14]), 32L) != 0L
+      reused <- has_feature(bytes, 5)
       expect_true(reused)
       expect_serialized_as_written(v, mode)
       expect_identical(rws_unserialize(bytes), v)
@@ -1198,7 +1198,7 @@ test_that("data.table contents neither supply nor consume payload references", {
     v <- list(x, table, table$a, y[])
     for (mode in c("balanced", "compact")) {
       bytes <- rws_serialize(v, mode)
-      expect_identical(bitwAnd(as.integer(bytes[14]), 32L), 0L)
+      expect_false(has_feature(bytes, 5))
       out <- rws_unserialize(bytes)
       expect_identical(out, v)
       expect_true(same_object(out[[2]]$a, out[[3]]))
@@ -1208,7 +1208,7 @@ test_that("data.table contents neither supply nor consume payload references", {
       # Check that the first reference after the table finds the right one.
       mixed <- c(v, list(z, z[]))
       bytes <- rws_serialize(mixed, mode)
-      expect_identical(bitwAnd(as.integer(bytes[14]), 32L), 32L)
+      expect_true(has_feature(bytes, 5))
       expect_identical(rws_unserialize(bytes), mixed)
       expect_serialized_as_written(mixed, mode)
 
@@ -1218,7 +1218,7 @@ test_that("data.table contents neither supply nor consume payload references", {
       overwritten <- structure(list(a = z[]), class = "data.table")
       wrapped <- c(history, list(overwritten, history[[1]][]))
       bytes <- rws_serialize(wrapped, mode)
-      expect_identical(bitwAnd(as.integer(bytes[14]), 32L), 0L)
+      expect_false(has_feature(bytes, 5))
       expect_identical(rws_unserialize(bytes), wrapped)
     }
 
@@ -1227,7 +1227,7 @@ test_that("data.table contents neither supply nor consume payload references", {
     on.exit(rws_unregister_wrapper("subclass"))
     for (mode in c("balanced", "compact")) {
       bytes <- rws_serialize(table, mode)
-      expect_identical(bitwAnd(as.integer(bytes[14]), 32L), 0L)
+      expect_false(has_feature(bytes, 5))
       out <- rws_unserialize(bytes)
       expect_identical(out, list(x, x))
       expect_false(same_object(out[[1]], out[[2]]))

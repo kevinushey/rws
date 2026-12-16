@@ -10,17 +10,17 @@ test_that("fixed-width character vectors compete with ordinary text blocks", {
         Sys.unsetenv("RWS_STRING_PLANES")
         after <- rws_serialize(x, mode)
         expect_lt(length(after), length(before) * 0.85)
-        expect_true(bitwAnd(as.integer(after[13]), 1L) != 0L)
+        expect_true(has_feature(after, 24))
         expect_identical(after, written_bytes(x, mode))
         expect_identical(rws_unserialize(after), x)
-        after[13] <- as.raw(bitwAnd(as.integer(after[13]), 254L))
+        after[extension_bytes[3]] <- as.raw(bitwAnd(as.integer(after[extension_bytes[3]]), 254L))
         expect_error(rws_unserialize(after), "invalid string planes")
       }
     }
 
     boundary <- ids[1:1024]
     bytes <- rws_serialize(boundary)
-    expect_true(bitwAnd(as.integer(bytes[13]), 1L) != 0L)
+    expect_true(has_feature(bytes, 24))
     stats <- .Call(rws:::r_rws_diagnostics, boundary)
     expect_identical(stats[["shuffled_blocks"]], 1)
     expect_identical(stats[["shuffled_bytes"]], as.numeric(length(bytes) - length(file_header(bytes))))
@@ -32,7 +32,7 @@ test_that("fixed-width character vectors compete with ordinary text blocks", {
       Sys.unsetenv("RWS_STRING_PLANES")
       expect_identical(rws_serialize(x), before)
     }
-    expect_identical(bitwAnd(as.integer(rws_serialize(ids, "fast")[13]), 1L), 0L)
+    expect_false(has_feature(rws_serialize(ids, "fast"), 24))
   })
 })
 
@@ -62,7 +62,7 @@ test_that("string planes preserve all headers, including references and encoding
     x <- list(1L, ids, ids[1:1000], ids, rep("other", 512))
     for (mode in c("balanced", "compact")) {
       bytes <- rws_serialize(x, mode)
-      expect_true(bitwAnd(as.integer(bytes[13]), 1L) != 0L)
+      expect_true(has_feature(bytes, 24))
       out <- rws_unserialize(bytes)
       expect_identical(out, x)
       expect_true(same_object(out[[2]], out[[4]]))
@@ -80,14 +80,14 @@ test_that("string planes run from the first column through the last partial row"
   indices <- seq_along(body) - 1L
   frame <- zstd_frame(body[order(indices %% stride, indices)])
   header <- file_header(rws_serialize(x, TRUE))
-  header[13] <- as.raw(1)
+  header[extension_bytes[3]] <- as.raw(1)
   block <- c(varints(length(body)), as.raw(7), varints(length(frame) + 1), as.raw(stride), frame)
   expect_identical(rws_unserialize(c(header, block)), x)
 })
 
 test_that("string planes validate the stride and the compressed bytes", {
   header <- file_header(rws_serialize(1, TRUE))
-  header[13] <- as.raw(1)
+  header[extension_bytes[3]] <- as.raw(1)
   block <- function(..., method = 7) c(header, as.raw(c(100, method, ...)))
   expect_error(rws_unserialize(block(2, 6, 1, method = 0x17)), "invalid string planes")
   expect_error(rws_unserialize(block(2, 1, 1)), "invalid string planes")

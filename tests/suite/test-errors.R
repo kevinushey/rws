@@ -183,10 +183,10 @@ test_that("promises and lists that make no sense are rejected", {
 
   # A promise with its value cannot still be under evaluation or
   # interrupted. R knows only two nonzero states.
-  header[12L] <- as.raw(1)
+  header[extension_bytes[2]] <- as.raw(1)
   for (flags in c(0x05, 0x09, 0x0c, 0x10))
     expect_error(rws_unserialize(item(0x9c, flags, 0x00, 0x05)), "invalid promise flags")
-  header[12L] <- as.raw(0)
+  header[extension_bytes[2]] <- as.raw(0)
 
   # a promise without a value, to be evaluated in NULL, and one with a
   # value that still has NULL to be evaluated in
@@ -360,19 +360,19 @@ test_that("an encoding name that is not one is rejected", {
   rest <- bytes[-seq_along(file_header(bytes))]
 
   # a header that says a name follows, whatever this session wrote
-  header <- bytes[1:14]
-  header[[14]] <- as.raw(bitwOr(as.integer(header[[14]]), 0x02L))
+  header <- bytes[seq_len(bitmap_end(bytes))]
+  header[flags_byte] <- as.raw(bitwOr(as.integer(header[flags_byte]), 0x02L))
 
   # two names that are names
-  expect_identical(rws_unserialize(c(header[1:14], as.raw(0x05), charToRaw("UTF-8"), rest)), 1)
-  expect_identical(rws_unserialize(c(header[1:14], as.raw(0x06), charToRaw("latin1"), rest)), 1)
+  expect_identical(rws_unserialize(c(header, as.raw(0x05), charToRaw("UTF-8"), rest)), 1)
+  expect_identical(rws_unserialize(c(header, as.raw(0x06), charToRaw("latin1"), rest)), 1)
 
   # no name, a name longer than there is room for, and names with a
   # byte that ends them early or is not ASCII
-  expect_error(rws_unserialize(c(header[1:14], as.raw(0x00), rest)), "invalid encoding name")
-  expect_error(rws_unserialize(c(header[1:14], as.raw(0x40), rep(charToRaw("A"), 64), rest)), "invalid encoding name")
-  expect_error(rws_unserialize(c(header[1:14], as.raw(c(0x05, 0x55, 0x54, 0x00, 0x2d, 0x38)), rest)), "invalid encoding name")
-  expect_error(rws_unserialize(c(header[1:14], as.raw(c(0x05, 0x55, 0x54, 0xe9, 0x2d, 0x38)), rest)), "invalid encoding name")
+  expect_error(rws_unserialize(c(header, as.raw(0x00), rest)), "invalid encoding name")
+  expect_error(rws_unserialize(c(header, as.raw(0x40), rep(charToRaw("A"), 64), rest)), "invalid encoding name")
+  expect_error(rws_unserialize(c(header, as.raw(c(0x05, 0x55, 0x54, 0x00, 0x2d, 0x38)), rest)), "invalid encoding name")
+  expect_error(rws_unserialize(c(header, as.raw(c(0x05, 0x55, 0x54, 0xe9, 0x2d, 0x38)), rest)), "invalid encoding name")
 })
 
 test_that("flags of closures, environments and wrappers that are not known are rejected", {

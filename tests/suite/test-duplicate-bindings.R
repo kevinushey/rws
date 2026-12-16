@@ -157,7 +157,7 @@ test_that("only a repeated name can have a shadowed binding", {
   expect_identical(bytes[at + 0:2], as.raw(c(0xff, 1, 0x80)))
 
   bad <- bytes
-  bad[14L] <- bad[14L] & as.raw(0xbf)
+  bad[flags_byte] <- bad[flags_byte] & as.raw(0xbf)
   expect_error(rws_unserialize(bad), "invalid binding flags")
 
   for (count in c(0, 2)) {
@@ -174,7 +174,7 @@ test_that("only a repeated name can have a shadowed binding", {
   e <- evalq(environment(), list(x = 1, y = 2), globalenv())
   bytes <- rws_serialize(e, compress = FALSE)
   at <- length(file_header(bytes)) + 6L
-  bytes[14L] <- bytes[14L] | as.raw(0x40)
+  bytes[flags_byte] <- bytes[flags_byte] | as.raw(0x40)
   bad <- c(bytes[seq_len(at - 1L)], as.raw(c(0xff, 1, 0x80)), bytes[-seq_len(at)])
   expect_error(rws_unserialize(bad), "invalid shadowed binding")
 })
@@ -223,16 +223,16 @@ test_that("the header announces nested frames before a workspace load", {
   for (mode in c("none", "fast", "balanced", "compact")) {
     rws_save(file, ws, compress = mode)
     saved <- readBin(file, "raw", file.size(file))
-    expect_identical(saved[11L] & as.raw(0x80), as.raw(0x80))
+    expect_true(has_feature(saved, 15))
     repeated <- rws_serialize(frame, compress = mode)
     ordinary <- rws_serialize(list2env(list(a = 1), parent = emptyenv()), compress = mode)
-    expect_identical(repeated[11L] & as.raw(0x80), as.raw(0x80))
-    expect_identical(ordinary[11L] & as.raw(0x80), as.raw(0))
-    expect_identical(ordinary[14L] & as.raw(0x40), as.raw(0))
+    expect_true(has_feature(repeated, 15))
+    expect_false(has_feature(ordinary, 15))
+    expect_false(has_feature(ordinary, 6))
 
     # Simulate a reader that doesn't know the new bit.
-    saved[11L] <- saved[11L] & as.raw(0x7f)
-    saved[13L] <- as.raw(0x80)
+    saved[extension_bytes[1]] <- saved[extension_bytes[1]] & as.raw(0x7f)
+    saved[extension_bytes[3]] <- as.raw(0x80)
     writeBin(saved, file)
     into <- list2env(list(a = 0))
     expect_error(rws_load(file, into), "format version")

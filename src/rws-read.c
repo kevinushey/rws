@@ -1924,9 +1924,7 @@ static void set_translation(rws_reader* r)
 
 uint8_t rws_read_header(rws_reader* r)
 {
-  uint8_t bytes[RWS_HEADER_SIZE];
-  rws_get_bytes(r, bytes, sizeof(bytes));
-  rws_header header = rws_decode_header(bytes);
+  rws_header header = rws_decode_header(r);
 
   /* Configure the reader once, after validating the complete feature set. */
   uint8_t flags = header.flags;

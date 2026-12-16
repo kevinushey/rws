@@ -12,20 +12,20 @@ test_that("ordered references use differences within a character vector", {
     for (mode in c("fast", "balanced", "compact")) {
       Sys.setenv(RWS_STRING_DELTAS = 0)
       before <- rws_serialize(x, mode)
-      expect_identical(bitwAnd(as.integer(before[13]), 2L), 0L)
+      expect_false(has_feature(before, 25))
       Sys.unsetenv("RWS_STRING_DELTAS")
       bytes <- rws_serialize(x, mode)
-      expect_true(bitwAnd(as.integer(bytes[13]), 2L) != 0L)
+      expect_true(has_feature(bytes, 25))
       expect_lt(length(bytes), length(before) * 0.6)
       expect_identical(bytes, written_bytes(x, mode))
       y <- rws_unserialize(bytes)
       expect_identical(y, x)
       expect_true(same_object(y[[4]], y[[5]]))
-      bytes[13] <- as.raw(bitwAnd(as.integer(bytes[13]), 253L))
+      bytes[extension_bytes[3]] <- as.raw(bitwAnd(as.integer(bytes[extension_bytes[3]]), 253L))
       expect_error(rws_unserialize(bytes), "unexpected string differences")
     }
 
-    expect_identical(bitwAnd(as.integer(rws_serialize(x, "none")[13]), 2L), 0L)
+    expect_false(has_feature(rws_serialize(x, "none"), 25))
   })
 })
 
@@ -56,7 +56,7 @@ test_that("the ordered reference sample skips shuffled ids and runs", {
 
 test_that("differences cannot point outside the string table", {
   header <- file_header(rws_serialize(1, TRUE))
-  header[13] <- as.raw(2)
+  header[extension_bytes[3]] <- as.raw(2)
   item <- function(code, n = 2) {
     marker <- c(252, rep(255, 8), 1)
     data <- as.raw(c(0x90, marker, n, 10, 97, code, 31))
