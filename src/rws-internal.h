@@ -751,6 +751,9 @@ typedef struct rws_writer {
   FILE* file;       /* NULL when writing to memory */
   char* path;
   char* temp_path;
+#ifndef _WIN32
+  int directory;    /* working directory for relative paths, else AT_FDCWD */
+#endif
 
   /* What 'file' gathers its writes in, or NULL if it writes each as it
      comes; see rws_writer_open_file(). */
