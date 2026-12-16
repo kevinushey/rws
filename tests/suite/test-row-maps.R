@@ -100,6 +100,33 @@ test_that("a row map shares the exact history without changing older predictor s
   })
 })
 
+test_that("mapped columns leave whole-payload references in their original slots", {
+  compression_test({
+    Sys.setenv(RWS_ROW_MAPS = 1, RWS_DEDUP_PAYLOADS = 1)
+    set.seed(131)
+    x <- random_raw(16384)
+    d <- data.frame(a = rnorm(8192), b = rnorm(8192))
+    # x, thirteen intervening literals and both source columns fill
+    # the original payload ring. Even the index is large enough to count
+    # if it were mistakenly remembered as an ordinary literal.
+    gap <- lapply(1:13, function(i) random_raw(16384))
+    prefix <- c(list(x), gap, list(d))
+    plain <- rws_serialize(c(prefix, list(x[])), "compact")
+    for (rows in list(1:4096, 4096:1)) {
+      sub <- d[rows, ]
+      row.names(sub) <- NULL
+      input <- c(prefix, list(sub, x[]))
+      bytes <- rws_serialize(input, "compact")
+      expect_true(has_row_map(bytes))
+      expect_identical(bytes[14] & as.raw(32), as.raw(32))
+      expect_identical(bytes[13], plain[13] | as.raw(64))
+      out <- rws_unserialize(bytes)
+      expect_identical(out, input)
+      expect_false(same_object(out[[1]], out[[length(out)]]))
+    }
+  })
+})
+
 test_that("row maps check the key, prior map, counts and selected positions", {
   header <- file_header(rws_serialize(1L, TRUE))
   header[13L] <- as.raw(64)
