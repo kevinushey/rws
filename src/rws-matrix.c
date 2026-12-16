@@ -110,12 +110,112 @@ static void gather(const uint8_t* data, const int* order, size_t distinct, unsig
     memcpy(out + i * width, data + order[i] * width, width);
 }
 
+/* A wide matrix has only a few interleaved rows. Separate them in
+   blocks of at most RWS_BLOCK_SIZE bytes, keeping one block of scratch
+   space regardless of row length. Only the original vector participates
+   in prediction histories. */
+static bool wide_shape(uint64_t rows, uint64_t columns, unsigned width)
+{
+  return rows >= 2 && rows <= 16 && columns && columns <= MATRIX_MAX_BYTES / width / rows;
+}
+
+static size_t wide_blocks(rws_writer* w, const uint8_t* data, size_t rows, size_t columns,
+                          unsigned width, uint8_t* block, size_t limit)
+{
+  size_t size = 0;
+  for (size_t i = 0; i < rows; i++) {
+    for (size_t j = 0; j < columns;) {
+      size_t count = columns - j;
+      if (count > RWS_BLOCK_SIZE / width)
+        count = RWS_BLOCK_SIZE / width;
+      for (size_t k = 0; k < count; k++)
+        memcpy(block + k * width, data + (i + (j + k) * rows) * width, width);
+      if (limit) {
+        size += rws_matrix_cost(w, block, count * width, width);
+        if (size >= limit)
+          return size;
+      } else {
+        rws_matrix_blocks(w, block, count * width, width);
+      }
+      j += count;
+    }
+  }
+  return size;
+}
+
+static bool write_wide(rws_writer* w, const uint8_t* data, size_t n, unsigned width,
+                       size_t rows, size_t columns)
+{
+  if (w->try_matrix_rows != RWS_FULL || n * width < RWS_BLOCK_SIZE || columns < 1024)
+    return false;
+
+  /* Both trials process the same bytes as the winning layout. While
+     events are deferred, count only the blocks we actually emit. An
+     extra poll could otherwise discard earlier payload candidates. */
+  size_t unpolled = w->unpolled;
+  bool pending = w->poll_pending;
+  size_t literal = rws_matrix_cost(w, data, n * width, width);
+  size_t predict = w->predict_rows, keys = w->column_rows, derived = w->derived_rows;
+  w->predict_rows = w->column_rows = w->derived_rows = 0;
+  SEXP scratch = PROTECT(Rf_allocVector(RAWSXP, RWS_BLOCK_SIZE));
+  size_t size = wide_blocks(w, data, rows, columns, width, RAW(scratch), literal);
+  if (w->defer_poll) {
+    w->unpolled = unpolled;
+    w->poll_pending = pending;
+  }
+  bool smaller = size + 3 * RWS_VARINT_MAX < literal && n * width <= size * (uint64_t) RWS_MAX_EXPANSION;
+  if (smaller) {
+    w->versions |= RWS_VERSION_WIDE;
+    rws_put_varint(w, RWS_WIDE_MARKER);
+    rws_put_varint(w, rows);
+    rws_put_varint(w, columns);
+    rws_category(w, RWS_STAT_numeric);
+    rws_writer_flush(w, 1);
+    wide_blocks(w, data, rows, columns, width, RAW(scratch), 0);
+  }
+  UNPROTECT(1);
+  w->predict_rows = predict;
+  w->column_rows = keys;
+  w->derived_rows = derived;
+  return smaller;
+}
+
+size_t rws_wide_shape(rws_reader* r, size_t* rows, unsigned width)
+{
+  uint64_t nr = rws_get_varint(r);
+  uint64_t nc = rws_get_varint(r);
+  if (!wide_shape(nr, nc, width))
+    rws_corrupt("invalid wide matrix dimensions");
+  *rows = (size_t) nr;
+  return (size_t) (nr * nc);
+}
+
+void rws_read_wide(rws_reader* r, uint8_t* data, size_t n, unsigned width, size_t rows)
+{
+  size_t columns = n / rows;
+  size_t capacity = columns < RWS_BLOCK_SIZE / width ? columns : RWS_BLOCK_SIZE / width;
+  SEXP scratch = PROTECT(Rf_allocVector(RAWSXP, capacity * width));
+  uint8_t* block = RAW(scratch);
+  for (size_t i = 0; i < rows; i++) {
+    for (size_t j = 0; j < columns;) {
+      size_t count = columns - j < capacity ? columns - j : capacity;
+      rws_get_bytes(r, block, count * width);
+      for (size_t k = 0; k < count; k++)
+        memcpy(data + (i + (j + k) * rows) * width, block + k * width, width);
+      j += count;
+    }
+  }
+  UNPROTECT(1);
+}
+
 bool rws_write_matrix(rws_writer* w, const uint8_t* data, size_t n, unsigned width, SEXP dim)
 {
   if (TYPEOF(dim) != INTSXP || ALTREP(dim) || XLENGTH(dim) != 2)
     return false;
   const int* shape = DATAPTR_RO(dim);
   size_t rows = (size_t) shape[0], columns = (size_t) shape[1];
+  if (wide_shape(rows, columns, width) && rows * columns == n)
+    return write_wide(w, data, n, width, rows, columns);
   if (!valid_shape(rows, columns, width) || rows * columns != n ||
       !promising(data, rows, columns, width))
     return false;
