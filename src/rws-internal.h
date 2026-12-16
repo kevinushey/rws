@@ -721,8 +721,10 @@ void rws_put_bytes(rws_writer* w, const void* data, size_t n);
  * integer payloads when gathering them within a mixed block.
  *
  * A writer to memory that makes no blocks borrows the data rather than
- * copying it into its buffer, and copies it once, into the result, when it
- * commits. One that makes blocks does the same for each block of the data
+ * copying it into its buffer. If no R callback intervenes, it copies the
+ * data once, into the result, when it commits. Before a callback, it copies
+ * any pending borrowed data into its buffer so the callback cannot change
+ * it. One that makes blocks does the same for each block of the data
  * that it writes as it is, which is known once the block has been looked
  * at. The data has to stay where it is until then, which the data of
  * a vector does for as long as the object being written holds the vector,
