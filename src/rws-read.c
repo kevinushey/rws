@@ -1071,6 +1071,12 @@ static bool has_locked_binding(SEXP env)
   return false;
 }
 
+static void check_workspace_lock(SEXP sym, SEXP env)
+{
+  if (rws_has_binding(sym, env) && R_BindingIsLocked(sym, env))
+    Rf_error("rws: cannot replace locked binding for '%s'", CHAR(PRINTNAME(sym)));
+}
+
 /* An unwrap method may have loaded bindings into the same workspace.
    Check at the point of assignment, after reading the incoming value. */
 static void check_workspace_target(SEXP sym, SEXP env)
@@ -1130,8 +1136,7 @@ static void install_workspace_bindings(rws_reader* r, SEXP pending)
     if (cell == R_NilValue)
       continue;
     SEXP sym = TAG(cell);
-    if (rws_has_binding(sym, env) && R_BindingIsLocked(sym, env))
-      Rf_error("rws: cannot replace locked binding for '%s'", CHAR(PRINTNAME(sym)));
+    check_workspace_lock(sym, env);
   }
 
   for (R_xlen_t i = 0; i < n; i++) {
@@ -1282,8 +1287,11 @@ static SEXP read_bindings(rws_reader* r, SEXP env, R_xlen_t n, const hash_layout
     R_xlen_t pos = cells != R_NilValue && env != r->root_env ? n - 1 - i : i;
     SET_STRING_ELT(names, pos, PRINTNAME(sym));
 
-    if (env == r->root_env)
+    if (env == r->root_env) {
+      if (!hidden)
+        check_workspace_lock(sym, env);
       r->variable = CHAR(PRINTNAME(sym));
+    }
     if (seen != R_NilValue && (!hidden || env == r->root_env)) {
       if (hidden != rws_has_binding(sym, seen)) {
         if (!hidden && r->translate)

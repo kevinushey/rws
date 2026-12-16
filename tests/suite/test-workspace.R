@@ -241,11 +241,31 @@ test_that("a locked binding stops a second load before it changes the workspace"
   }
 })
 
+test_that("a locked workspace name stops the load before reading later values", {
+  calls <- 0L
+  unwrap <- function(x) {
+    calls <<- calls + 1L
+    x
+  }
+  rws_register_wrapper("after_lock", unclass, unwrap)
+  on.exit(rws_unregister_wrapper("after_lock"))
+  file <- tempfile()
+  on.exit(unlink(file), add = TRUE)
+  wrapped <- structure(2, class = "after_lock")
+  rws_save(file, list2env(list(a = 1, b = wrapped)))
+
+  target <- list2env(list(a = 0))
+  lockBinding("a", target)
+  expect_error(rws_load(file, target), "locked binding for 'a'")
+  expect_identical(calls, 0L)
+})
+
 test_that("checking workspace locks preserves promises, active bindings and references", {
   workspace <- global_fn(function(absent) environment())()
   workspace$self <- workspace
   delayedAssign("lazy", self, eval.env = workspace, assign.env = workspace)
-  delayedAssign("forced", 42, eval.env = workspace, assign.env = workspace)
+  workspace$original <- 42
+  delayedAssign("forced", original + 1, eval.env = workspace, assign.env = workspace)
   force(workspace$forced)
   makeActiveBinding("active", global_fn(function() "loaded"), workspace)
   file <- tempfile()
@@ -262,7 +282,9 @@ test_that("checking workspace locks preserves promises, active bindings and refe
   expect_true(bindingIsActive("active", target))
   expect_identical(target$active, "loaded")
   expect_false(bindingIsActive("forced", target))
-  expect_identical(target$forced, 42)
+  target$original <- 0
+  expect_identical(target$forced, 43)
+  expect_identical(evalq(substitute(forced), target), quote(original + 1))
   expect_identical(target$self, target)
   target$self <- 3
   expect_identical(target$lazy, 3)
