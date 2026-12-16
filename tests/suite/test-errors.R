@@ -31,6 +31,207 @@ test_that("a write never uses or removes another writer's temporary file", {
   }
 })
 
+test_that("saving over a file respects its permissions", {
+  skip_if(.Platform$OS.type == "windows")
+  dir <- tempfile()
+  dir.create(dir)
+  file <- file.path(dir, "private.rws")
+  mask <- Sys.umask("022")
+  on.exit({
+    Sys.umask(mask)
+    unlink(dir, recursive = TRUE)
+  })
+
+  # Use a reference file in the same directory so that any default
+  # ACL applies to both files, along with the current umask.
+  reference <- file.path(dir, "reference")
+  stopifnot(file.create(reference))
+  rws_write("before", file)
+  expect_identical(file.info(file)$mode, file.info(reference)$mode)
+  unlink(reference)
+  Sys.chmod(file, "600")
+  rws_save(file, list2env(list(x = 1)))
+  expect_identical(format(file.info(file)$mode), "600")
+
+  # The umask applies to a new file, even when updating would keep
+  # permissions that it would otherwise remove.
+  Sys.chmod(file, "640")
+  Sys.umask("077")
+  rws_write("after", file)
+  expect_identical(format(file.info(file)$mode), "640")
+  fresh <- file.path(dir, "new.rws")
+  stopifnot(file.create(reference))
+  rws_write(1, fresh)
+  expect_identical(file.info(fresh)$mode, file.info(reference)$mode)
+  unlink(reference)
+
+  Sys.chmod(file, "751", use_umask = FALSE)
+  rws_write("after", file)
+  expect_identical(format(file.info(file)$mode), "751")
+
+  # The owner may have no write permission when the other classes do.
+  Sys.chmod(file, "466", use_umask = FALSE)
+  if (file.access(file, 2L) != 0L) {
+    expect_error(rws_write("replaced", file), "cannot open")
+    expect_identical(format(file.info(file)$mode), "466")
+  }
+  Sys.chmod(file, "444", use_umask = FALSE)
+  expect_error(rws_write("replaced", file), "cannot open")
+  expect_identical(rws_read(file), "after")
+  expect_identical(format(file.info(file)$mode), "444")
+  expect_setequal(list.files(dir), basename(c(file, fresh)))
+})
+
+test_that("a save through symbolic links replaces the target and keeps the links", {
+  skip_if(.Platform$OS.type == "windows")
+  dir <- tempfile()
+  links <- file.path(dir, "links")
+  dir.create(links, recursive = TRUE)
+  on.exit(unlink(dir, recursive = TRUE))
+  real <- file.path(dir, "real.rws")
+  link <- file.path(links, "relative.rws")
+  via <- file.path(dir, "absolute.rws")
+  rws_write("before", real)
+  Sys.chmod(real, "600")
+  skip_if_not(file.symlink("../real.rws", link))
+  skip_if_not(file.symlink(link, via))
+
+  rws_write("after", via)
+  expect_identical(Sys.readlink(via), link)
+  expect_identical(Sys.readlink(link), "../real.rws")
+  expect_identical(rws_read(real), "after")
+  expect_identical(format(file.info(real)$mode), "600")
+
+  Sys.chmod(real, "444", use_umask = FALSE)
+  message <- signalled(rws_write(3, via), "error")
+  expect_true(grepl(via, message, fixed = TRUE))
+
+  # A link to a file that does not exist yet still names its target.
+  unlink(real)
+  rws_save(link, list2env(list(x = 2)))
+  expect_identical(Sys.readlink(link), "../real.rws")
+  target <- new.env()
+  rws_load(real, target)
+  expect_identical(target$x, 2)
+  expect_identical(list.files(links), "relative.rws")
+
+  # A cycle must fail without replacing either link.
+  unlink(real)
+  skip_if_not(file.symlink("absolute.rws", real))
+  expect_error(rws_write(3, via), "cannot open")
+  expect_identical(Sys.readlink(real), "absolute.rws")
+  expect_identical(Sys.readlink(via), link)
+  expect_identical(Sys.readlink(link), "../real.rws")
+})
+
+test_that("a wrapper cannot redirect a replacement or its cleanup through a directory link", {
+  skip_if(.Platform$OS.type == "windows")
+  dir <- tempfile()
+  a <- file.path(dir, "a")
+  b <- file.path(dir, "b")
+  dir.create(a, recursive = TRUE)
+  dir.create(b)
+  on.exit(unlink(dir, recursive = TRUE))
+  path <- file.path(dir, "link")
+  via <- file.path(dir, "via")
+  skip_if_not(file.symlink("link/object", via))
+  skip_if_not(file.symlink(a, path))
+  wrap <- function(x) {
+    unlink(path)
+    stopifnot(file.symlink(b, path))
+    if (fail)
+      stop("wrapper failed")
+    unclass(x)
+  }
+  rws_register_wrapper("move_directory_link", wrap, identity)
+  on.exit(rws_unregister_wrapper("move_directory_link"), add = TRUE)
+  x <- structure(42, class = "move_directory_link")
+  temp <- file.path(b, sprintf("object.%d.0.tmp", Sys.getpid()))
+  for (fail in c(TRUE, FALSE)) {
+    unlink(path)
+    stopifnot(file.symlink(a, path))
+    rws_write(1, file.path(a, "object"))
+    rws_write(2, file.path(b, "object"))
+    writeLines("other writer", temp)
+    if (fail)
+      expect_error(rws_write(x, via), "wrapper failed")
+    else
+      rws_write(x, via)
+    expect_identical(rws_read(file.path(a, "object")), if (fail) 1 else 42)
+    expect_identical(list.files(a), "object")
+    expect_identical(rws_read(file.path(b, "object")), 2)
+    expect_identical(readLines(temp), "other writer")
+  }
+})
+
+test_that("a save respects permissions changed by a wrapper", {
+  skip_if(.Platform$OS.type == "windows")
+  dir <- tempfile()
+  dir.create(dir)
+  on.exit(unlink(dir, recursive = TRUE))
+  file <- file.path(dir, "object.rws")
+  wrap <- function(x) {
+    Sys.chmod(file, mode, use_umask = FALSE)
+    unclass(x)
+  }
+  rws_register_wrapper("change_mode", wrap, identity)
+  on.exit(rws_unregister_wrapper("change_mode"), add = TRUE)
+  x <- structure(1, class = "change_mode")
+  rws_write(0, file)
+  Sys.chmod(file, "644", use_umask = FALSE)
+  mode <- "600"
+  rws_write(x, file)
+  expect_identical(format(file.info(file)$mode), mode)
+  mode <- "444"
+  expect_error(rws_write(structure(2, class = "change_mode"), file), "cannot open")
+  expect_identical(rws_read(file), 1)
+  expect_identical(format(file.info(file)$mode), mode)
+  expect_identical(list.files(dir), "object.rws")
+})
+
+test_that("a save cannot replace a Linux descriptor link or its displayed pathname", {
+  skip_if_not(identical(unname(Sys.info()["sysname"]), "Linux"))
+  skip_if_not(dir.exists("/proc/self/fd"))
+  dir <- tempfile()
+  dir.create(dir)
+  on.exit(unlink(dir, recursive = TRUE))
+  path <- file.path(dir, "object")
+  rws_write(1, path)
+  con <- file(path, "rb")
+  on.exit(close(con), add = TRUE, after = FALSE)
+  entries <- list.files("/proc/self/fd", full.names = TRUE)
+  fd <- entries[which(Sys.readlink(entries) == normalizePath(path))]
+  skip_if_not(length(fd) == 1L)
+  link <- file.path(dir, "link")
+  skip_if_not(file.symlink(fd, link))
+  expect_error(rws_write(2, fd), "cannot open")
+  expect_identical(rws_read(path), 1)
+
+  unlink(path)
+  displayed <- paste0(path, " (deleted)")
+  rws_write(3, displayed)
+  expect_error(rws_write(4, link), "cannot open")
+  expect_identical(rws_read(displayed), 3)
+  expect_identical(rws_read(fd), 1)
+})
+
+test_that("a save leaves a named pipe alone", {
+  skip_if(.Platform$OS.type == "windows")
+  mkfifo <- Sys.which("mkfifo")
+  skip_if_not(nzchar(mkfifo))
+  dir <- tempfile()
+  dir.create(dir)
+  on.exit(unlink(dir, recursive = TRUE))
+  pipe <- file.path(dir, "pipe")
+  link <- file.path(dir, "link")
+  skip_if_not(system2(mkfifo, shQuote(pipe)) == 0)
+  skip_if_not(file.symlink("pipe", link))
+  expect_error(rws_write(1, pipe), "cannot open")
+  expect_error(rws_write(2, link), "cannot open")
+  expect_identical(Sys.readlink(link), "pipe")
+  expect_identical(list.files(dir), c("link", "pipe"))
+})
+
 test_that("a failed replacement leaves the destination intact and removes the temporary file", {
   dir <- tempfile()
   dir.create(dir)
@@ -126,6 +327,32 @@ test_that("a relative destination need not fit in an absolute path", {
 
   rws_write(42, file)
   expect_identical(rws_read(file), 42)
+
+  # The link's own path fits, but spelling out its target need not.
+  link <- file.path(deep, "link")
+  skip_if_not(file.symlink(file, link))
+  skip_if_not(file.exists(link))
+  rws_write(43, link)
+  expect_identical(rws_read(file), 43)
+  expect_identical(Sys.readlink(link), file)
+})
+
+test_that("a directory link counts towards the system's link limit", {
+  skip_if_not(identical(unname(Sys.info()["sysname"]), "Linux"))
+  dir <- tempfile()
+  files <- file.path(dir, "files")
+  via <- file.path(dir, "via")
+  dir.create(files, recursive = TRUE)
+  on.exit(unlink(dir, recursive = TRUE))
+  skip_if_not(file.symlink(files, via))
+  real <- file.path(files, "0")
+  rws_write(1, real)
+  for (i in 1:40)
+    stopifnot(file.symlink(as.character(i - 1L), file.path(files, i)))
+  link <- file.path(via, "40")
+  skip_if(file.exists(link))
+  expect_error(rws_write(2, link), "cannot open")
+  expect_identical(rws_read(real), 1)
 })
 
 test_that("a workspace and an object are not confused", {

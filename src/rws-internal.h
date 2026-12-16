@@ -560,10 +560,11 @@ typedef struct rws_writer {
   size_t capacity;
 
   FILE* file;       /* NULL when writing to memory */
+  char* requested_path; /* original name for diagnostics */
   char* path;
   char* temp_path;
 #ifndef _WIN32
-  int directory;    /* working directory for relative paths, else AT_FDCWD */
+  int directory;    /* parent of both paths, AT_FDCWD until resolved */
 #endif
 
   /* What 'file' gathers its writes in, or NULL if it writes each as it
