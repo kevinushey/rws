@@ -1953,6 +1953,7 @@ size_t rws_encode_delta(
   const uint8_t* data,
   size_t n,
   unsigned width,
+  const rws_packing* plan,
   size_t best,
   uint8_t* dest
 )
@@ -1982,43 +1983,70 @@ size_t rws_encode_delta(
 
   int64_t first = 0, low = 0, high = 0;
   bool missing = false;
-  for (int pass = 0; pass < 2; pass++) {
-    int64_t previous = 0;
-    bool any = false;
-    for (size_t i = 0; i < count; i++) {
-      int64_t whole;
-      if (width == 4) {
-        int32_t value;
-        memcpy(&value, data + 4 * i, 4);
-        if (value == NA_INTEGER) {
-          if (i == 0)
-            return 0;
-          missing = true;
-          if (pass)
-            w->codes[i - 1] = code_mask(bits_for((uint64_t) (high - low) + 1));
+  if (width == 4 && plan && plan->n_special == 0 && count > 1) {
+    /* With no NA to skip, adjacent pairs are independent. Widen before
+       subtracting since a difference can span the entire integer range. */
+    int32_t initial;
+    memcpy(&initial, data, 4);
+    first = initial;
+    low = INT64_MAX;
+    high = INT64_MIN;
+    for (size_t i = 1; i < count; i++) {
+      int32_t pair[2];
+      memcpy(pair, data + 4 * (i - 1), sizeof(pair));
+      int64_t diff = (int64_t) pair[1] - pair[0];
+      low = diff < low ? diff : low;
+      high = diff > high ? diff : high;
+    }
+    if (high - low > UINT32_MAX)
+      return 0;
+
+    /* Each offset now fits, so unsigned subtraction gives its exact bits. */
+    uint32_t* codes = w->codes;
+    for (size_t i = 1; i < count; i++) {
+      uint32_t pair[2];
+      memcpy(pair, data + 4 * (i - 1), sizeof(pair));
+      codes[i - 1] = pair[1] - pair[0] - (uint32_t) low;
+    }
+  } else {
+    for (int pass = 0; pass < 2; pass++) {
+      int64_t previous = 0;
+      bool any = false;
+      for (size_t i = 0; i < count; i++) {
+        int64_t whole;
+        if (width == 4) {
+          int32_t value;
+          memcpy(&value, data + 4 * i, 4);
+          if (value == NA_INTEGER) {
+            if (i == 0)
+              return 0;
+            missing = true;
+            if (pass)
+              w->codes[i - 1] = code_mask(bits_for((uint64_t) (high - low) + 1));
+            continue;
+          }
+          whole = value;
+        } else {
+          whole = w->wholes[i];
+        }
+        if (i == 0) {
+          first = previous = whole;
           continue;
         }
-        whole = value;
-      } else {
-        whole = w->wholes[i];
+        /* Both operands lie in [-2^53, 2^53]. */
+        int64_t diff = whole - previous;
+        previous = whole;
+        if (pass) {
+          w->codes[i - 1] = (uint32_t) (diff - low);
+        } else {
+          low = !any || diff < low ? diff : low;
+          high = !any || diff > high ? diff : high;
+          any = true;
+        }
       }
-      if (i == 0) {
-        first = previous = whole;
-        continue;
-      }
-      /* Both operands lie in [-2^53, 2^53]. */
-      int64_t diff = whole - previous;
-      previous = whole;
-      if (pass) {
-        w->codes[i - 1] = (uint32_t) (diff - low);
-      } else {
-        low = !any || diff < low ? diff : low;
-        high = !any || diff > high ? diff : high;
-        any = true;
-      }
+      if ((uint64_t) (high - low) + missing > UINT32_MAX)
+        return 0;
     }
-    if ((uint64_t) (high - low) + missing > UINT32_MAX)
-      return 0;
   }
 
   unsigned bits = bits_for((uint64_t) (high - low) + missing);

@@ -1892,6 +1892,28 @@ test_that("Ordered integers and exact decimals can use adjacent differences", {
   expect_compressed_roundtrip(sample(ids))
 })
 
+test_that("integer deltas preserve signed differences and partial groups of codes", {
+  compression_test({
+    Sys.setenv(RWS_DELTA = 1)
+    set.seed(264)
+    steps <- sample(-3:4, 8197L, TRUE)
+    x <- cumsum(c(-100L, steps))
+    bytes <- rws_serialize(x)
+    blocks <- written_blocks(bytes)
+    expect_identical(blocks$filter[2], "delta")
+    codes <- packed_codes(steps + 3L, 3)
+    expect_identical(bytes[blocks$payload[2] + 18L + seq_along(codes)], codes)
+    expect_identical(rws_unserialize(bytes), x)
+
+    # The missing value does not advance the predictor.
+    expect_compressed_roundtrip(append(x, NA_integer_, after = 4096L))
+    # Neither the largest difference nor the range of differences fits in an int.
+    extremes <- c(-2147483647L, 2147483647L, -2147483647L, x)
+    expect_false(any(written_blocks(rws_serialize(extremes))$filter == "delta"))
+    expect_compressed_roundtrip(extremes)
+  })
+})
+
 test_that("delta headers and reconstructed ranges are checked independently", {
   header <- file_header(rws_serialize(1L, TRUE))
   header[10:13] <- writeBin(1025L, raw())

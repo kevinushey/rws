@@ -924,6 +924,7 @@ size_t rws_encode_delta(
   const uint8_t* data,
   size_t n,
   unsigned width,
+  const rws_packing* plan,
   size_t best,
   uint8_t* dest
 );

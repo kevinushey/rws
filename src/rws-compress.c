@@ -1327,7 +1327,7 @@ static size_t process_block(
 
   if (w->policy.try_delta && rws_is_element_width(width) && n >= RWS_FILTER_MIN_SIZE) {
     uint8_t* dest = candidate_buffer(&search);
-    size_t size = rws_encode_delta(space, w->policy.try_delta, data, n, width, search.best.size, dest);
+    size_t size = rws_encode_delta(space, w->policy.try_delta, data, n, width, plan, search.best.size, dest);
     unsigned filter = width == 4 ? RWS_FILTER_DELTA4 : RWS_FILTER_DELTA8;
     consider_filter(&search, dest, size, RWS_CODEC_STORED, filter, trial);
   }
