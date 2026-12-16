@@ -27,8 +27,8 @@ above `0.3`. Fast-math can also make the compiler assume that values
 such as `NA_real_`, `NaN` and infinity never occur.
 
 For the R package, remove `-ffast-math`, `-Ofast`, `-ffp-model=fast`,
-`-funsafe-math-optimizations`, `-freciprocal-math` and
-`-ffinite-math-only` from your C compiler flags. Check
+`-funsafe-math-optimizations`, `-freciprocal-math`, `-fno-signed-zeros`
+and `-ffinite-math-only` from your C compiler flags. Check
 `~/.R/Makevars` if you see these flags during installation.
 You can still use `-O2` or `-O3`.
 
