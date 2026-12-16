@@ -1968,6 +1968,57 @@ static bool promising_deltas(const uint8_t* data, size_t count, size_t best)
   return DELTA_HEADER + rws_packed_size(count - 1, bits) <= best * 7 / 8;
 }
 
+/* Load each integer separately. An eight-byte load at a four-byte
+   stride prevents GCC from vectorizing the adjacent differences. */
+static inline int32_t delta_integer(const uint8_t* data, size_t i)
+{
+  int32_t value;
+  memcpy(&value, data + 4 * i, sizeof(value));
+  return value;
+}
+
+/* Without NAs, a plan of at most 31 bits bounds the span by INT32_MAX,
+   so every difference fits in a signed 32-bit lane. Otherwise widen
+   before subtracting. */
+static inline void delta_range(
+  const uint8_t* data,
+  size_t pairs,
+  bool narrow,
+  int64_t* low,
+  int64_t* high
+) {
+  if (narrow) {
+    int32_t min = INT32_MAX, max = INT32_MIN;
+    for (size_t i = 0; i < pairs; i++) {
+      int32_t diff = delta_integer(data, i + 1) - delta_integer(data, i);
+      min = diff < min ? diff : min;
+      max = diff > max ? diff : max;
+    }
+    *low = min < *low ? min : *low;
+    *high = max > *high ? max : *high;
+  } else {
+    int64_t min = *low, max = *high;
+    for (size_t i = 0; i < pairs; i++) {
+      int64_t diff = (int64_t) delta_integer(data, i + 1) - delta_integer(data, i);
+      min = diff < min ? diff : min;
+      max = diff > max ? diff : max;
+    }
+    *low = min;
+    *high = max;
+  }
+}
+
+/* Each offset fits in 32 bits, so unsigned subtraction gives its exact bits. */
+static inline void delta_codes(
+  const uint8_t* restrict data,
+  size_t pairs,
+  uint32_t low,
+  uint32_t* restrict codes
+) {
+  for (size_t i = 0; i < pairs; i++)
+    codes[i] = (uint32_t) delta_integer(data, i + 1) - (uint32_t) delta_integer(data, i) - low;
+}
+
 size_t rws_encode_delta(
   rws_block_workspace* w,
   rws_search search,
@@ -2005,30 +2056,22 @@ size_t rws_encode_delta(
   int64_t first = 0, low = 0, high = 0;
   bool missing = false;
   if (width == 4 && plan && plan->n_special == 0 && count > 1) {
-    /* With no NA to skip, adjacent pairs are independent. Widen before
-       subtracting since a difference can span the entire integer range. */
-    int32_t initial;
-    memcpy(&initial, data, 4);
-    first = initial;
+    first = delta_integer(data, 0);
     low = INT64_MAX;
     high = INT64_MIN;
-    for (size_t i = 1; i < count; i++) {
-      int32_t pair[2];
-      memcpy(pair, data + 4 * (i - 1), sizeof(pair));
-      int64_t diff = (int64_t) pair[1] - pair[0];
-      low = diff < low ? diff : low;
-      high = diff > high ? diff : high;
-    }
+
+    /* A fixed number of pairs lets GCC vectorize the reduction at -O2.
+       Consecutive groups share the integer at their boundary. */
+    const size_t group = 256;
+    size_t pairs = count - 1;
+    size_t i = 0;
+    for (; i + group <= pairs; i += group)
+      delta_range(data + 4 * i, group, plan->bits < 32, &low, &high);
+    delta_range(data + 4 * i, pairs - i, false, &low, &high);
     if (high - low > UINT32_MAX)
       return 0;
 
-    /* Each offset now fits, so unsigned subtraction gives its exact bits. */
-    uint32_t* codes = w->codes;
-    for (size_t i = 1; i < count; i++) {
-      uint32_t pair[2];
-      memcpy(pair, data + 4 * (i - 1), sizeof(pair));
-      codes[i - 1] = pair[1] - pair[0] - (uint32_t) low;
-    }
+    delta_codes(data, pairs, (uint32_t) low, w->codes);
   } else {
     for (int pass = 0; pass < 2; pass++) {
       int64_t previous = 0;
