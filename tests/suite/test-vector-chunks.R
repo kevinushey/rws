@@ -57,8 +57,22 @@ test_that("a literal run can span several blocks and end in a short chunk", {
     v <- list(x, y)
     bytes <- rws_serialize(v)
     expect_true(uses_vector_chunks(bytes))
+    # The two literal blocks and tail precede the one-byte end marker.
+    expect_identical(utils::tail(written_blocks(bytes)$size, 4L), c(2^18, 2^18, 17, 1))
     expect_identical(rws_unserialize(bytes), v)
     expect_identical(written_bytes(v, TRUE), bytes)
+  })
+})
+
+test_that("at least one quarter of the bytes must match", {
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    set.seed(279)
+    x <- random_raw(2^18)
+    y <- c(x[seq_len(2^16)], random_raw(3 * 2^16))
+    expect_true(uses_vector_chunks(rws_serialize(list(x, y))))
+    pair <- list(c(x, as.raw(0)), c(y, as.raw(1)))
+    expect_false(uses_vector_chunks(rws_serialize(pair)))
   })
 })
 

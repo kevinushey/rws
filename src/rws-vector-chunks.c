@@ -105,18 +105,23 @@ bool rws_write_vector_chunks(
   /* Avoid extra compression passes for occasional matches. On aligned
      numeric copies derived prediction can already give tiny residuals.
      Check the actual first block, since its key may have been evicted. */
-  if (copied < size / 4)
+  if (copied * 4 < size)
     return false;
-  if (w->prediction.derived_rows && source->size == size &&
-      rws_payload_cost(w, data, RWS_BLOCK_SIZE, width, SIZE_MAX) < 512)
-    return false;
+  size_t ordinary = 0;
+  if (w->prediction.derived_rows && source->size == size) {
+    ordinary = rws_payload_cost(w, data, size, width, 0);
+    if (ordinary < 512)
+      return false;
+  }
 
   /* Only the ordinary vector can use its original row positions.
      Once its measured cost exceeds the complete alternative, the
      remaining blocks cannot change the outcome. */
   size_t cost = chunks + 2 * RWS_VARINT_MAX + RWS_BLOCK_HEADER_MAX;
   cost += literal_runs(w, data, size, width, map, false);
-  if (cost >= rws_payload_cost(w, data, size, width, cost))
+  if (ordinary <= cost && (ordinary == 0 || size > RWS_BLOCK_SIZE))
+    ordinary = rws_payload_cost(w, data, size, width, cost);
+  if (cost >= ordinary)
     return false;
 
   w->versions |= RWS_VERSION_VECTOR_CHUNKS;
