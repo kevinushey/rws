@@ -1896,7 +1896,11 @@ test_that("integer deltas preserve signed differences and partial groups of code
   compression_test({
     Sys.setenv(RWS_DELTA = 1)
     set.seed(264)
-    steps <- sample(-3:4, 8197L, TRUE)
+    # Only the first group contains the minimum and only the tail contains
+    # the maximum. Losing either would leave a two-bit range.
+    steps <- sample(-2:0, 8197L, TRUE)
+    steps[256L] <- -3L
+    steps[length(steps)] <- 1L
     x <- cumsum(c(-100L, steps))
     bytes <- rws_serialize(x)
     blocks <- written_blocks(bytes)
@@ -1905,10 +1909,17 @@ test_that("integer deltas preserve signed differences and partial groups of code
     expect_identical(bytes[blocks$payload[2] + 18L + seq_along(codes)], codes)
     expect_identical(rws_unserialize(bytes), x)
 
+    # The span needs all 32 bits even though the differences are small.
+    wide <- as.integer(cumsum(c(-1500000000, 350000 + steps)))
+    expect_identical(written_blocks(rws_serialize(wide))$filter[2], "delta")
+    expect_compressed_roundtrip(wide)
+
     # The missing value does not advance the predictor.
     expect_compressed_roundtrip(append(x, NA_integer_, after = 4096L))
-    # Neither the largest difference nor the range of differences fits in an int.
-    extremes <- c(-2147483647L, 2147483647L, -2147483647L, x)
+    # Subtracting in 32 bits would make the two huge jumps look like
+    # small steps that fit in the same few bits as the rest.
+    edge <- -2147483647L
+    extremes <- c(edge, -edge, edge, edge + cumsum(steps + 3L))
     expect_false(any(written_blocks(rws_serialize(extremes))$filter == "delta"))
     expect_compressed_roundtrip(extremes)
   })
