@@ -58,15 +58,25 @@ bit pattern, such as NA, negative zero or a fractional outlier. Ineligible
 blocks can still use keyed lookup. All four methods shuffle residual bytes
 and compress them with Zstandard.
 
-Balanced mode skips prediction trials on blocks shorter than 8,192
-values. It tries single keys and pairs on 256 sampled rows, requiring
-more than half to hit. For adjacent values and column differences it
-compares 64 prediction errors with differences between distant rows.
-At least 32 errors must be at most one eighth of a nonzero difference.
-A common stride still gets a trial whenever it exceeds one.
+Balanced mode skips blocks with fewer than 8,192 values or an existing
+encoding below four bits per value. For lookup it tries single keys and
+pairs on 256 sampled rows, requiring more than half to hit.
 
-The balanced writer keeps the four newest keys (up to 4 MiB). The full
-search and the reader keep up to 20 MiB of keys. The full history holds
+Before converting a whole block to integers, the writer samples 64 rows.
+A hit means the prediction error is at most one eighth of the nonzero
+gap to a distant row. Adjacent prediction needs 48 hits and column
+differences need 24. The writer tries a separate stride only if the
+common divisor is at least 32 and neither lookup nor adjacent prediction
+has produced a smaller frame than the raw block.
+
+The balanced writer reserves four recent key slots (up to 4 MiB).
+A short column still advances the history, so the reader uses the same
+key numbers. For doubles the writer only retains keys if at least 32
+of 64 samples are whole numbers or a 256-row sample finds two repeat
+hits. This lets repeated fractional values serve as lookup keys without
+hashing every value in a column of unrelated doubles.
+
+The full search and the reader keep up to 20 MiB of keys. The full history holds
 the first 524,288 rows of the last 20 integer, double or ordinary string
 dictionary payloads with at least 1,024 rows. Payload references do not
 advance this history. Whole numbers in range and dictionary indices

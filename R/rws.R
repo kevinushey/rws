@@ -102,9 +102,9 @@
 #'   It can take much longer to write and use more memory when writing
 #'   and reading.
 #'
-#' Prediction can use up to 24 MiB of column history when writing
-#' in balanced mode and 64 MiB in compact mode. Reading files that
-#' use all three prediction methods can also require up to 64 MiB.
+#' Numeric prediction can use up to 4 MiB of column history when
+#' writing in balanced mode and 20 MiB when reading. Compact mode
+#' can use up to 64 MiB of history on both write and read.
 #'
 #' Balanced and compact modes can store the data of two independent
 #' vectors once if their types and bytes match. The vectors remain

@@ -12,10 +12,10 @@ always uses a sample. Set `RWS_MATRIX_ROWS=1` to try sorting even when
 ordinary blocks use less than two bits per element. The counters include
 only the chosen matrix layout.
 
-Balanced mode also samples [numeric prediction](prediction.md) and
-[linear and derived columns](columns.md). To exclude those trials from
-the baseline, set `RWS_PREDICT=0`, `RWS_LINEAR=0` and `RWS_DERIVED=0`.
-Set any of the three to `1` for that method's full search.
+Balanced mode also samples [numeric prediction](prediction.md).
+Set `RWS_PREDICT=0` to exclude it from the baseline or `RWS_PREDICT=1`
+for the full search. [Linear and derived columns](columns.md) remain
+off by default in balanced mode.
 
 Compact mode enables all these methods by default. Both modes honor `0`
 to disable individual methods. Fast mode and uncompressed writes ignore

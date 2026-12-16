@@ -23,6 +23,36 @@ static inline int32_t whole_number(const uint8_t* bytes)
   return memcmp(&exact, bytes, 8) == 0 ? value : INT32_MIN;
 }
 
+#define SAMPLE_KEYS 4
+#define SAMPLE_ROWS 8192
+#define LOOKUP_SAMPLE 256
+
+/* Fractional doubles are expensive to turn into keys. Keep them if a
+   small sample shows repeats (useful for lookup), or at least half the
+   sample consists of whole numbers (useful for subtraction). */
+static bool useful_key(const uint8_t* data, size_t count)
+{
+  unsigned whole = 0;
+  for (size_t j = 0; j < 64; j++)
+    whole += whole_number(data + 8 * (j * count / 64)) != INT32_MIN;
+  if (whole >= 32)
+    return true;
+
+  uint64_t values[256];
+  bool used[256] = { false };
+  unsigned repeats = 0;
+  for (size_t j = 0; j < LOOKUP_SAMPLE; j++) {
+    uint64_t bits;
+    memcpy(&bits, data + 8 * (j * count / LOOKUP_SAMPLE), 8);
+    size_t slot = ((bits ^ (bits >> 32)) * UINT64_C(0x9e3779b97f4a7c15)) >> 56;
+    if (used[slot] && values[slot] == bits && ++repeats == 2)
+      return true;
+    values[slot] = bits;
+    used[slot] = true;
+  }
+  return false;
+}
+
 /* The last twenty integer vectors, real vectors and ordinary dictionary
    index vectors of at least 1024 rows, newest first. Keep only the first
    524288 keys of each, at most 20 MiB. Record dictionary ids before R's
@@ -42,16 +72,24 @@ void rws_remember_keys(
 
   size_t limit = rows < RWS_KEY_ROWS ? rows : RWS_KEY_ROWS;
   rws_keys* keys = history->keys;
+  /* Only dictionary ids arrive in pieces. Even an omitted key must
+     advance the history so the reader resolves exactly the same ids. */
+  bool skip = sampled && (rows < SAMPLE_ROWS || (width == 8 && !useful_key(data, limit)));
   if (start == 0) {
-    unsigned slots = sampled ? RWS_SAMPLE_KEYS : RWS_KEY_COLUMNS;
-    uint16_t* values = realloc(keys[slots - 1].values, limit * sizeof(uint16_t));
-    if (values == NULL)
-      Rf_error("rws: cannot allocate prediction keys");
+    unsigned slots = sampled ? SAMPLE_KEYS : RWS_KEY_COLUMNS;
+    uint16_t* values = keys[slots - 1].values;
+    if (!skip) {
+      values = realloc(values, limit * sizeof(uint16_t));
+      if (values == NULL)
+        Rf_error("rws: cannot allocate prediction keys");
+    }
     memmove(keys + 1, keys, (slots - 1) * sizeof(*keys));
     keys->values = values;
     keys->rows = 0; /* a dictionary can arrive in several pieces */
   }
 
+  if (skip)
+    return;
   if (count > limit - start)
     count = limit - start;
   const uint8_t* bytes = data;
@@ -79,7 +117,7 @@ void rws_remember_keys(
 
 void rws_forget_keys(rws_history* history)
 {
-  for (unsigned i = 0; i < RWS_KEY_COLUMNS && history->keys[i].values; i++)
+  for (unsigned i = 0; i < RWS_KEY_COLUMNS; i++)
     free(history->keys[i].values);
 }
 
@@ -153,7 +191,7 @@ static void choose_keys(rws_writer* w, const uint8_t* data, size_t count, unsign
      occupied buckets gives an upper bound even when two values collide.
      Reuse the packing scratch for the samples and the most recent rows. */
   bool sampled = w->try_predict == RWS_SAMPLE;
-  size_t limit = sampled ? 256 : 1024;
+  size_t limit = sampled ? LOOKUP_SAMPLE : 1024;
   size_t samples = count < limit ? count : limit;
   size_t best = samples / (sampled ? 2 : 4);
   uint32_t* last = w->codes;
@@ -359,29 +397,56 @@ static size_t compress_prediction(
   return HEADER_SIZE + length;
 }
 
-/* Compare prediction errors with differences between distant rows.
-   Count small residuals rather than letting one outlier decide. Values
-   and differences wrap modulo 2^32, just as in arithmetic(). */
-static bool promising(const uint32_t* values, size_t count, const uint16_t* const* keys)
+typedef struct {
+  bool adjacent;
+  bool stride;
+  bool difference;
+} arithmetic_trials;
+
+static inline uint32_t sample_value(const uint8_t* data, size_t i, unsigned width)
 {
-  unsigned wins = 0;
+  if (width == 8)
+    return (uint32_t) whole_number(data + i * 8);
+  uint32_t value;
+  memcpy(&value, data + i * 4, 4);
+  return value;
+}
+
+/* Match the unsigned wraparound used by arithmetic(). */
+static inline uint32_t distance(uint32_t x, uint32_t y)
+{
+  uint32_t d = x - y;
+  return d >> 31 ? 0u - d : d;
+}
+
+/* Before converting a whole block, compare prediction errors with gaps
+   between distant rows. Subtraction can pay off with fewer hits because
+   its residuals are often exactly zero. A large common stride must also
+   divide the sample. The full pass checks every value before encoding. */
+static arithmetic_trials sample_arithmetic(
+  const uint8_t* data,
+  size_t count,
+  unsigned width,
+  const uint16_t* const* keys
+) {
+  unsigned adjacent = 0, difference = 0;
+  uint32_t stride = 0;
   for (size_t j = 0; j < 64; j++) {
     size_t i = j * count / 64;
-    uint32_t x = values[i];
-    uint32_t y = values[(i + count / 3) % count];
-    if (x == (uint32_t) INT32_MIN || y == (uint32_t) INT32_MIN || x == y)
+    uint32_t x = sample_value(data, i, width);
+    if (x == (uint32_t) INT32_MIN)
       continue;
-    uint32_t predicted = keys ? (uint32_t) keys[0][i] - keys[1][i] : values[i + 1];
-    uint32_t delta = x - predicted;
-    uint32_t gap = x - y;
-    if (delta >> 31)
-      delta = 0u - delta;
-    if (gap >> 31)
-      gap = 0u - gap;
-    if (delta <= gap / 8)
-      wins++;
+    if (stride != 1)
+      stride = gcd(stride, distance(x, 0));
+    uint32_t y = sample_value(data, (i + count / 3) % count, width);
+    if (y == (uint32_t) INT32_MIN || x == y)
+      continue;
+    uint32_t cutoff = distance(x, y) / 8;
+    adjacent += distance(x, sample_value(data, i + 1, width)) <= cutoff;
+    if (keys[0])
+      difference += distance(x, (uint32_t) keys[0][i] - keys[1][i]) <= cutoff;
   }
-  return wins >= 32;
+  return (arithmetic_trials) { adjacent >= 48, stride >= 32, difference >= 24 };
 }
 
 size_t rws_encode_prediction(
@@ -389,10 +454,17 @@ size_t rws_encode_prediction(
   const uint8_t* data,
   size_t n,
   unsigned width,
+  size_t current,
   uint8_t* dest,
   uint8_t* scratch
 ) {
   size_t count = n / width;
+  bool sampled = w->try_predict == RWS_SAMPLE;
+  /* Short blocks and those already below four bits per value leave
+     little room to pay for the trial and the reader's key history. */
+  if (sampled && (count < SAMPLE_ROWS || 2 * current < count))
+    return 0;
+
   size_t start = w->predict_start;
   size_t best = n;
   const uint16_t* keys[3] = { NULL };
@@ -410,39 +482,44 @@ size_t rws_encode_prediction(
     best = compress_prediction(w, &p, n, best, dest, scratch);
   }
 
+  /* Select the two most recent equal-length keys before sampling. */
+  prediction diff = { DIFFERENCE, { 0 }, (uint32_t) start, 0 };
+  const uint16_t* pair[3] = { NULL };
+  if (start + count <= RWS_KEY_ROWS) {
+    unsigned found = 0;
+    for (unsigned i = 0; i < RWS_KEY_COLUMNS && found < 2; i++)
+      if (w->history.keys[i].rows == w->predict_rows)
+        diff.keys[1 - found++] = (uint8_t) (i + 1);
+    if (found == 2)
+      resolve(&w->history, &diff, count, pair);
+  }
+
+  arithmetic_trials trial = { true, true, true };
+  if (sampled) {
+    trial = sample_arithmetic(data, count, width, pair);
+    if (!trial.adjacent && !trial.stride && !trial.difference)
+      return best < n ? best : 0;
+  }
+
   uint32_t stride;
   prediction p = { ADJACENT, { 0 }, 1, 0 };
   if (integers(data, count, width, w->codes, &stride, &p.special)) {
-    /* A common unit, e.g. 3600 seconds, can help both before and after
-       differencing. Adjacent predictions skip missing values. */
+    /* Adjacent prediction already factors out any common stride. */
     if (stride > 1)
       p.parameter = stride;
-    if ((w->try_predict == RWS_FULL || promising(w->codes, count, NULL)) &&
-        arithmetic(&p, keys, w->codes, count, (uint8_t*) w->wholes))
+    if (trial.adjacent && arithmetic(&p, keys, w->codes, count, (uint8_t*) w->wholes))
       best = compress_prediction(w, &p, count * 4, best, dest, scratch);
 
-    if (stride > 1) {
+    if (stride > 1 && (!sampled || (trial.stride && stride >= 32 && best == n))) {
       p.method = STRIDE;
       if (arithmetic(&p, keys, w->codes, count, (uint8_t*) w->wholes))
         best = compress_prediction(w, &p, count * 4, best, dest, scratch);
     }
 
-    /* Try the difference of the two most recent equal-length columns.
-       The codes, including any truncation to 16 bits, are the same on
-       both sides. Unsuitable predictors lose the size comparison. */
-    if (start + count <= RWS_KEY_ROWS) {
-      unsigned found = 0;
-      for (unsigned i = 0; i < RWS_KEY_COLUMNS && found < 2; i++)
-        if (w->history.keys[i].rows == w->predict_rows)
-          p.keys[1 - found++] = (uint8_t) (i + 1);
-      if (found == 2) {
-        p.method = DIFFERENCE;
-        p.parameter = (uint32_t) start;
-        resolve(&w->history, &p, count, keys);
-        if ((w->try_predict == RWS_FULL || promising(w->codes, count, keys)) &&
-            arithmetic(&p, keys, w->codes, count, (uint8_t*) w->wholes))
-          best = compress_prediction(w, &p, count * 4, best, dest, scratch);
-      }
+    if (trial.difference && pair[0]) {
+      diff.special = p.special;
+      if (arithmetic(&diff, pair, w->codes, count, (uint8_t*) w->wholes))
+        best = compress_prediction(w, &diff, count * 4, best, dest, scratch);
     }
   }
   return best < n ? best : 0;

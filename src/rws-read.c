@@ -573,9 +573,9 @@ static SEXP read_atomic(rws_reader* r, uint8_t tag, SEXPTYPE type, size_t elemen
     if ((r->block_versions & RWS_VERSION_PREDICT) && (type == INTSXP || type == REALSXP))
       rws_remember_keys(&r->history, data, (size_t) n, 0, (size_t) n, (unsigned) element_size, false);
     if ((r->block_versions & RWS_VERSION_COLUMNS) && (type == INTSXP || type == REALSXP))
-      rws_cache_column(&r->columns, data, (size_t) n, 0, (size_t) n, (unsigned) element_size, false);
+      rws_cache_column(&r->columns, data, (size_t) n, 0, (size_t) n, (unsigned) element_size);
     if ((r->block_versions & RWS_VERSION_DERIVED) && (type == INTSXP || type == REALSXP))
-      rws_cache_derived(&r->derived, data, (size_t) n, (unsigned) element_size, false);
+      rws_cache_derived(&r->derived, data, (size_t) n, (unsigned) element_size);
   }
 
   UNPROTECT(1);
@@ -790,7 +790,7 @@ static void read_dictionary(rws_reader* r, SEXP x, R_xlen_t n)
     if (r->block_versions & RWS_VERSION_PREDICT)
       rws_remember_keys(&r->history, data, (size_t) n, (size_t) i, take, 4, false);
     if (r->block_versions & RWS_VERSION_COLUMNS)
-      rws_cache_column(&r->columns, data, (size_t) n, (size_t) i, take, 4, false);
+      rws_cache_column(&r->columns, data, (size_t) n, (size_t) i, take, 4);
     rws_reader_poll(r);
     for (size_t j = 0; j < take; j++) {
       uint32_t id;

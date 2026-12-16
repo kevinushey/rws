@@ -174,27 +174,24 @@ test_that("balanced samples related columns and skips short tables", {
     other <- sample.int(8192L, length(key), TRUE)
     id <- sample.int(20L, length(key), TRUE)
     cases <- list(
-      linear = list(key, 3L * key),
-      derived = list(key, key %% 100L),
       difference = list(key, other, key - other),
       lookup = list(letters[id], runif(20L)[id]),
       adjacent = list(cumsum(sample.int(7L, length(key), TRUE))),
       stride = list(as.double(key) * 3600)
     )
     for (method in names(cases)) {
-      option <- switch(method, linear = "RWS_LINEAR", derived = "RWS_DERIVED", "RWS_PREDICT")
       x <- cases[[method]]
       short <- lapply(x, function(col) col[1:2048])
       plain <- rws_serialize(x, TRUE)
       small <- rws_serialize(short, TRUE)
-      Sys.unsetenv(option)
+      Sys.unsetenv("RWS_PREDICT")
       bytes <- rws_serialize(x, "balanced")
       expect_lt(length(bytes), length(plain))
       expect_gt(.Call(rws:::r_rws_diagnostics, x)[[method]], 0)
       expect_identical(bytes, written_bytes(x, TRUE))
       expect_identical(rws_unserialize(bytes), x)
       expect_identical(rws_serialize(short, TRUE), small)
-      set_compression_switches("0", option)
+      Sys.setenv(RWS_PREDICT = 0)
     }
   })
 })
@@ -217,27 +214,28 @@ test_that("short columns still advance the sampled prediction history", {
   })
 })
 
+test_that("sampled lookup keeps repeated fractional keys across skipped keys", {
+  compression_test({
+    set.seed(240)
+    id <- sample.int(20L, 65536L, TRUE)
+    x <- list(id + 0.125, runif(length(id)), rnorm(20L)[id])
+    Sys.unsetenv("RWS_PREDICT")
+    expect_gt(.Call(rws:::r_rws_diagnostics, x)[["lookup"]], 0)
+    expect_identical(rws_unserialize(rws_serialize(x)), x)
+  })
+})
+
 test_that("the sampled length limit applies to each trailing block", {
   compression_test({
     set.seed(235)
     for (tail in 8191:8192) {
       n <- 32768L + tail
-      key <- sample.int(8192L, n, TRUE)
       id <- sample.int(20L, n, TRUE)
-      cases <- list(
-        lookup = list(letters[id], runif(20L)[id]),
-        linear = list(key, as.double(3L * key)),
-        derived = list(key, as.double(key %% 100L))
-      )
-      for (method in names(cases)) {
-        option <- switch(method, linear = "RWS_LINEAR", derived = "RWS_DERIVED", "RWS_PREDICT")
-        Sys.unsetenv(option)
-        x <- cases[[method]]
-        expected <- if (tail == 8191L) 1 else 2
-        expect_identical(.Call(rws:::r_rws_diagnostics, x)[[method]], expected)
-        expect_identical(rws_unserialize(rws_serialize(x)), x)
-        set_compression_switches("0", option)
-      }
+      Sys.unsetenv("RWS_PREDICT")
+      x <- list(letters[id], runif(20L)[id])
+      expected <- if (tail == 8191L) 1 else 2
+      expect_identical(.Call(rws:::r_rws_diagnostics, x)[["lookup"]], expected)
+      expect_identical(rws_unserialize(rws_serialize(x)), x)
     }
   })
 })
@@ -265,16 +263,21 @@ test_that("sampled prediction can reject a useful full trial", {
       expect_identical(rws_unserialize(full), x)
     }
 
-    missed <- 1L + (0:32) * (n %/% 64L)
+    sample_rows <- 1L + (0:63) * (n %/% 64L)
     walk <- cumsum(sample.int(5L, n, TRUE))
-    check(replace(walk, missed, NA_integer_), "adjacent")
+    # Adjacent trials need 48 hits. Column differences need only 24.
+    check(replace(walk, sample_rows[1:16], NA_integer_), "adjacent", TRUE)
+    check(replace(walk, sample_rows[1:17], NA_integer_), "adjacent")
     a <- sample.int(2000L, n, TRUE)
     b <- sample.int(2000L, n, TRUE)
-    check(list(a, b, replace(a - b, missed, NA_integer_)), "difference")
+    check(list(a, b, replace(a - b, sample_rows[1:40], NA_integer_)), "difference", TRUE)
+    check(list(a, b, replace(a - b, sample_rows[1:41], NA_integer_)), "difference")
 
     a <- sample.int(4L, n, TRUE)
     b <- sample.int(4L, n, TRUE)
     d <- sample.int(4L, n, TRUE)
+    # The second column is predictable, but already takes two bits per value.
+    check(list(a, 5L - a), "lookup")
     pair <- a + 4L * (b - 1L)
     check(list(a, b, runif(16L)[pair]), "lookup", TRUE)
     check(list(a, b, d, runif(64L)[pair + 16L * (d - 1L)]), "lookup")
@@ -284,46 +287,6 @@ test_that("sampled prediction can reject a useful full trial", {
     values <- runif(4L)[a]
     values[1L + (0:135) * (n %/% 256L)] <- runif(136L)
     check(list(a, values), "lookup")
-  })
-})
-
-test_that("sampled linear limits hold when other column methods are enabled", {
-  compression_test({
-    set.seed(2352)
-    key <- -sample.int(4096L, 32768L, TRUE)
-    short <- key[1:2048]
-    recent <- list(key, runif(1024L), runif(1024L), runif(1024L), 3L * key)
-    older <- append(recent, list(runif(1024L)), after = 4L)
-    linear <- function(x) .Call(rws:::r_rws_diagnostics, x)[["linear"]]
-    for (radix in 0:1) {
-      Sys.setenv(RWS_RADIX = radix)
-      Sys.unsetenv("RWS_LINEAR")
-      expect_gt(linear(recent), 0)
-      expect_identical(rws_unserialize(rws_serialize(recent)), recent)
-      for (x in list(older, list(short, 3L * short))) {
-        Sys.unsetenv("RWS_LINEAR")
-        expect_identical(linear(x), 0)
-        expect_identical(rws_unserialize(rws_serialize(x)), x)
-        Sys.setenv(RWS_LINEAR = 1)
-        expect_gt(linear(x), 0)
-        expect_identical(rws_unserialize(rws_serialize(x)), x)
-      }
-    }
-  })
-})
-
-test_that("sampled derived prediction evicts older keys at 12 MiB", {
-  compression_test({
-    set.seed(2353)
-    key <- sample.int(10000L, 32768L, TRUE)
-    # A real 12 MiB literal fills the sampled budget on its own.
-    x <- list(key, numeric(12L * 131072L), key %% 100L)
-    Sys.unsetenv("RWS_DERIVED")
-    expect_identical(.Call(rws:::r_rws_diagnostics, x)[["derived"]], 0)
-    expect_identical(rws_unserialize(rws_serialize(x)), x)
-    Sys.setenv(RWS_DERIVED = 1)
-    expect_gt(.Call(rws:::r_rws_diagnostics, x)[["derived"]], 0)
-    expect_identical(rws_unserialize(rws_serialize(x)), x)
   })
 })
 

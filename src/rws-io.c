@@ -1772,23 +1772,15 @@ static void write_block(
       is_element_width(width) && n >= RWS_FILTER_MIN_SIZE) {
     /* Preserve the current winner while the next trial uses the other
        two buffers. A trial can itself compare several frames. */
-    /* On short columns the cost of trying keys can exceed that of
-       writing the whole table. The histories still advance on every
-       eligible literal so that the reader sees the same key numbers. */
     size_t rows[] = { w->predict_rows, w->column_rows, w->derived_rows };
-    rws_search searches[] = {
-      w->try_predict,
-      w->try_group || w->try_radix ? RWS_FULL : w->try_linear,
-      w->try_derived
-    };
     for (unsigned i = 0; i < 3; i++) {
-      if (!rows[i] || (searches[i] == RWS_SAMPLE && n / width < RWS_SAMPLE_ROWS))
+      if (!rows[i])
         continue;
       uint8_t* dest = search.best.data == buffer ? second : buffer;
       uint8_t* scratch = search.best.data == third ? second : third;
       size_t size;
       if (i == 0)
-        size = rws_encode_prediction(w, data, n, width, dest, scratch);
+        size = rws_encode_prediction(w, data, n, width, search.best.size, dest, scratch);
       else if (i == 1)
         size = rws_encode_columns(w, data, n, width, dest, scratch);
       else
@@ -1976,8 +1968,8 @@ void rws_writer_start_blocks(rws_writer* w)
   w->try_matrix_rows = search_method(w, "RWS_MATRIX_ROWS", RWS_SAMPLE);
   w->try_ordered = try_method(w, "RWS_ORDERED");
   w->try_group = try_method(w, "RWS_GROUP");
-  w->try_linear = search_method(w, "RWS_LINEAR", RWS_SAMPLE);
-  w->try_derived = search_method(w, "RWS_DERIVED", RWS_SAMPLE);
+  w->try_linear = try_method(w, "RWS_LINEAR");
+  w->try_derived = try_method(w, "RWS_DERIVED");
   w->try_radix = try_method(w, "RWS_RADIX");
   w->try_aligned = search_method(w, "RWS_ALIGN", RWS_SAMPLE);
   w->try_string_planes = search_method(w, "RWS_STRING_PLANES", RWS_FULL) == RWS_FULL;

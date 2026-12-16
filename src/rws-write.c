@@ -284,13 +284,6 @@ static bool payload_reference(rws_writer* w, uint8_t tag, const uint8_t* data, s
   return false;
 }
 
-/* A shorter history is a prefix of the reader's newest-first keys.
-   Every eligible literal still advances the same slots. */
-static bool sample_columns(const rws_writer* w)
-{
-  return w->try_linear == RWS_SAMPLE && !w->try_group && !w->try_radix;
-}
-
 static bool try_columns(const rws_writer* w)
 {
   return w->try_group || w->try_linear || w->try_radix;
@@ -338,11 +331,11 @@ static void write_atomic(rws_writer* w, SEXP x, SEXP elements, uint8_t tag, size
       rws_put_payload(w, data, size, width, kind);
     }
     if (w->derived_rows) {
-      rws_cache_derived(&w->derived, data, (size_t) n, width, w->try_derived == RWS_SAMPLE);
+      rws_cache_derived(&w->derived, data, (size_t) n, width);
       w->derived_rows = 0;
     }
     if (w->column_rows) {
-      rws_cache_column(&w->columns, data, (size_t) n, 0, (size_t) n, width, sample_columns(w));
+      rws_cache_column(&w->columns, data, (size_t) n, 0, (size_t) n, width);
       w->column_rows = 0;
     }
     if (predict) {
@@ -655,7 +648,7 @@ static bool write_dictionary(rws_writer* w, const SEXP* strings, R_xlen_t n, uin
       w->size = count * sizeof(uint32_t);
       rws_writer_flush(w, sizeof(uint32_t));
       if (w->column_rows)
-        rws_cache_column(&w->columns, ids, (size_t) n, (size_t) i, count, 4, sample_columns(w));
+        rws_cache_column(&w->columns, ids, (size_t) n, (size_t) i, count, 4);
       i += (R_xlen_t) count;
     }
     w->column_rows = 0;

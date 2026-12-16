@@ -516,6 +516,14 @@ less than 8 KiB, save at most one plane's worth of bytes, or have matching
 runs at sampled positions. These checks can miss savings between samples.
 Integers and shorter double blocks still get both trials.
 
+Balanced mode samples long numeric columns for patterns such as a
+common stride, small changes between neighbours or a value predictable
+from earlier columns. For example, a flight delay may be close to the
+difference between two time columns. The writer skips blocks shorter
+than 8,192 values and blocks already below four bits per value. It
+keeps up to 4 MiB of keys from recent columns. Readers of files using
+numeric prediction keep up to 20 MiB of keys.
+
 Compact mode also tries local palettes, sparse patches and predictions
 based on earlier columns. For example, if one column is twice another,
 a linear predictor can reduce the second column to a run of zeros. The

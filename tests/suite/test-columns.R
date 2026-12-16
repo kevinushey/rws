@@ -265,8 +265,8 @@ test_that("later column trials preserve the smaller frame and its diagnostics", 
     switches <- c("RWS_GROUP", "RWS_LINEAR", "RWS_RADIX")
     compare <- function(x, winner, method) {
       separate <- lapply(switches, function(option) {
-        set_compression_switches("0", switches)
-        set_compression_switches("1", option)
+        Sys.unsetenv(switches)
+        do.call(Sys.setenv, as.list(setNames("1", option)))
         rws_serialize(x, TRUE)
       })
       do.call(Sys.setenv, as.list(setNames(rep("1", 3), switches)))

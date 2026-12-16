@@ -366,8 +366,6 @@ void rws_remember(rws_payloads* cache, uint8_t kind, const void* data, size_t si
    Each slot owns its keys. No R object or address is used by the decoder. */
 #define RWS_KEY_COLUMNS 20
 #define RWS_KEY_ROWS 524288
-#define RWS_SAMPLE_KEYS 4
-#define RWS_SAMPLE_ROWS 8192
 
 typedef struct rws_keys {
   uint16_t* values;
@@ -378,15 +376,23 @@ typedef struct rws_history {
   rws_keys keys[RWS_KEY_COLUMNS];
 } rws_history;
 
-void rws_remember_keys(rws_history* history, const void* data, size_t rows, size_t start, size_t count, unsigned width, bool sampled);
+void rws_remember_keys(
+  rws_history* history,
+  const void* data,
+  size_t rows,
+  size_t start,
+  size_t count,
+  unsigned width,
+  bool sampled
+);
 void rws_forget_keys(rws_history* history);
 
 typedef struct rws_columns rws_columns;
-void rws_cache_column(rws_columns** columns, const void* data, size_t rows, size_t start, size_t count, unsigned width, bool sampled);
+void rws_cache_column(rws_columns** columns, const void* data, size_t rows, size_t start, size_t count, unsigned width);
 void rws_free_columns(rws_columns* columns);
 
 typedef struct rws_derived rws_derived;
-void rws_cache_derived(rws_derived** cache, const void* data, size_t rows, unsigned width, bool sampled);
+void rws_cache_derived(rws_derived** cache, const void* data, size_t rows, unsigned width);
 void rws_free_derived(rws_derived* cache);
 
 /* ---- writer ---- */
@@ -468,11 +474,11 @@ typedef struct rws_writer {
   rws_search try_matrix_rows;
   size_t* count_bytes; /* count a trial's block bytes without writing them */
   bool try_group;
-  rws_search try_linear;
+  bool try_linear;
   bool try_radix;
   rws_columns* columns;
   size_t column_rows;
-  rws_search try_derived;
+  bool try_derived;
   rws_derived* derived;
   size_t derived_rows;
   rws_history history;
@@ -867,6 +873,7 @@ size_t rws_encode_prediction(
   const uint8_t* data,
   size_t n,
   unsigned width,
+  size_t current,
   uint8_t* dest,
   uint8_t* scratch
 );
