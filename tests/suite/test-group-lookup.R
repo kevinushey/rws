@@ -27,6 +27,16 @@ test_that("compact finds repeated groups in dictionary and numeric columns", {
     }
     expect_identical(check(list(labels, kinds)), c(1L, 2L, 2L))
     expect_identical(check(list(labels, values)), rep(1L, 5L))
+
+    # Both keys predict the target. Split half the sampled repeats
+    # in the newer key so slot two has 32 repeats and slot one has 16.
+    rows <- 1L + (0:1023) * 32L
+    older <- id[1:32768]
+    older[rows] <- c(1:992, 1:32)
+    older[utils::tail(rows, 32L) - 1L] <- 4000L
+    newer <- older + sample(0:1, length(older), TRUE) * 4000L
+    newer[rows] <- c(1:992, 1:16, 4017:4032)
+    expect_identical(check(list(older, newer, runif(4000L)[older])), 2L)
   })
 })
 
