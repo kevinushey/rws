@@ -148,3 +148,79 @@ test_that("R is not asked for the encoding of a session that it takes to be in U
   expect_identical(large_allocations(rws_serialize(x)), numeric())
   expect_identical(large_allocations(rws_unserialize(bytes)), numeric())
 })
+
+test_that("an unrepresentable path never opens its escaped spelling", {
+  skip_if(.Platform$OS.type == "windows")
+  skip_if_not(isTRUE(l10n_info()[["UTF-8"]]))
+  initial <- Sys.getlocale("LC_CTYPE")
+  dir <- tempfile()
+  dir.create(dir)
+  old <- setwd(dir)
+  on.exit({
+    Sys.setlocale("LC_CTYPE", initial)
+    setwd(old)
+    unlink(dir, recursive = TRUE)
+  })
+
+  path <- "\u00e9.rws"
+  escaped <- "<U+00E9>.rws"
+  rws_write("first", path)
+  rws_write("second", escaped)
+  accented <- iconv(path, "UTF-8", "latin1")
+  expect_identical(rws_read(accented), "first")
+
+  # R interprets the Latin-1 mark as Windows-1252.
+  euro <- "\u20ac.rws"
+  latin1 <- iconv(euro, "UTF-8", "CP1252")
+  Encoding(latin1) <- "latin1"
+  if (identical(enc2utf8(latin1), euro)) {
+    rws_write("euro", euro)
+    expect_identical(rws_read(latin1), "euro")
+  }
+
+  skip_if_not(nzchar(Sys.setlocale("LC_CTYPE", "C")))
+  native <- iconv(path, "UTF-8", "")
+  skip_if(!is.na(native) && identical(iconv(native, to = "UTF-8"), path))
+  expect_error(rws_read(path), "native encoding")
+  expect_error(rws_write("new", path), "native encoding")
+  expect_error(rws_write("new", accented), "native encoding")
+  expect_error(rws_load(path, new.env()), "native encoding")
+  expect_error(rws_save(path, new.env()), "native encoding")
+
+  Sys.setlocale("LC_CTYPE", initial)
+  expect_identical(rws_read(path), "first")
+  expect_identical(rws_read(escaped), "second")
+})
+
+test_that("a converter that silently substitutes a character cannot redirect a write", {
+  # Some converters substitute a similar character instead of returning
+  # NA. Simulate this locally, independent of the installed locales.
+  dir <- tempfile()
+  dir.create(dir)
+  old <- setwd(dir)
+  on.exit({
+    setwd(old)
+    unlink(dir, recursive = TRUE)
+  })
+
+  other <- "e.rws"
+  rws_write("first", other)
+  convert <- function(x, from = "", ...) {
+    if (from %in% c("UTF-8", "CP1252"))
+      return(other)
+    iconv(x, from, ...)
+  }
+
+  path <- rws:::rws_path
+  write <- rws_write
+  env <- new.env(parent = environment(path))
+  environment(path) <- env
+  environment(write) <- env
+  env$iconv <- convert
+  env$rws_path <- path
+  filename <- "\u00e9.rws"
+  for (file in list(filename, iconv(filename, "UTF-8", "latin1"))) {
+    expect_error(write("second", file), "native encoding")
+    expect_identical(rws_read(other), "first")
+  }
+})
