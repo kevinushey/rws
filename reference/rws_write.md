@@ -53,6 +53,19 @@ for details and how to supply methods for other classes. Reading a
 wrapped object can load a package and run its method. Only read files
 and raw vectors you trust.
 
+## Replacing files
+
+[`rws_save()`](https://kevinushey.github.io/rws/reference/rws_save.md)
+and `rws_write()` create a temporary file in the destination directory
+and rename it into place. The directory must be writable. If the file
+has other hard links, those names still refer to the old file.
+
+On Unix, both functions follow symbolic links, refuse to replace a
+read-only file and keep an existing file's read, write and execute
+permissions. The new file can have a different owner, group or access
+control list. Linux links to open file descriptors, such as
+`/proc/self/fd/1`, cannot be replaced this way.
+
 ## Format compatibility
 
 rws 0.2.0 reads and writes only format 2, even with compression off. It

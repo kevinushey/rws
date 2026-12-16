@@ -155,6 +155,20 @@ intact, load into a fresh environment created with <code><a href="https://rdrr.i
 use that environment only after <code>rws_load()</code> succeeds.</p>
     </div>
     <div class="section level2">
+    <h2 id="replacing-files">Replacing files<a class="anchor" aria-label="anchor" href="#replacing-files"></a></h2>
+
+
+<p><code>rws_save()</code> and <code><a href="rws_write.html">rws_write()</a></code> create a temporary file in the
+destination directory and rename it into place. The directory must
+be writable. If the file has other hard links, those names still
+refer to the old file.</p>
+<p>On Unix, both functions follow symbolic links, refuse to replace a
+read-only file and keep an existing file's read, write and execute
+permissions. The new file can have a different owner, group or
+access control list. Linux links to open file descriptors, such as
+<code>/proc/self/fd/1</code>, cannot be replaced this way.</p>
+    </div>
+    <div class="section level2">
     <h2 id="format-compatibility">Format compatibility<a class="anchor" aria-label="anchor" href="#format-compatibility"></a></h2>
 
 

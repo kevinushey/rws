@@ -103,6 +103,20 @@ for other classes. Reading a wrapped object can load a package and
 run its method. Only read files and raw vectors you trust.</p>
     </div>
     <div class="section level2">
+    <h2 id="replacing-files">Replacing files<a class="anchor" aria-label="anchor" href="#replacing-files"></a></h2>
+
+
+<p><code><a href="rws_save.html">rws_save()</a></code> and <code>rws_write()</code> create a temporary file in the
+destination directory and rename it into place. The directory must
+be writable. If the file has other hard links, those names still
+refer to the old file.</p>
+<p>On Unix, both functions follow symbolic links, refuse to replace a
+read-only file and keep an existing file's read, write and execute
+permissions. The new file can have a different owner, group or
+access control list. Linux links to open file descriptors, such as
+<code>/proc/self/fd/1</code>, cannot be replaced this way.</p>
+    </div>
+    <div class="section level2">
     <h2 id="format-compatibility">Format compatibility<a class="anchor" aria-label="anchor" href="#format-compatibility"></a></h2>
 
 
