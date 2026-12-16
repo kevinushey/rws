@@ -58,6 +58,25 @@ test_that("the double dictionary keeps the smaller encoding and skips noise", {
   })
 })
 
+test_that("a packing plan rules out a smaller double dictionary", {
+  compression_test({
+    set.seed(245)
+    values <- as.double(sample.int(2^30, 3000L, useHash = TRUE))
+    x <- sample(rep_len(values, 32768L))
+    Sys.setenv(RWS_DOUBLE_DICTIONARY = 0)
+    before <- rws_serialize(x)
+    blocks <- written_blocks(before)
+    expect_identical(blocks$bits[2], 30)
+    # Positive whole numbers sort in bit order. A dictionary needs
+    # the shuffled frame, a two-byte count and 12 bits per index.
+    patterns <- matrix(writeBin(sort(values), raw()), 8L)
+    frame <- zstd_frame(as.vector(t(patterns)))
+    expect_lt(length(frame) + 2L + 12 * length(x) / 8, blocks$written[2])
+    Sys.setenv(RWS_DOUBLE_DICTIONARY = 1)
+    expect_identical(rws_serialize(x), before)
+  })
+})
+
 test_that("readers check the double dictionary and every packed index", {
   compression_test({
     Sys.setenv(RWS_DOUBLE_DICTIONARY = 1)
