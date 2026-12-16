@@ -620,9 +620,10 @@ vector. When lengths differ, they also try the same distance from the
 end. For example, after deleting one row in the middle, the chunks
 before it match from the start and those after it match from the end.
 
-This adds up to 16 MiB of working memory on write and again on read
-for streams that use the layout. Set `RWS_VECTOR_CHUNKS=0` to skip the
-trial. The two objects still have separate data after loading.
+The writer may need up to 16 MiB of extra memory for a snapshot,
+even if it finds no match. The reader needs that extra memory only
+for streams that use the layout. Set `RWS_VECTOR_CHUNKS=0` to skip
+the trial. The two objects still have separate data after loading.
 
 ## Choosing what to measure
 

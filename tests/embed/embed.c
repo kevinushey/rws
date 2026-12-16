@@ -484,6 +484,44 @@ static int discarded_matrix_poll_fails(void)
   return failed;
 }
 
+static void note_chunk_poll(void)
+{
+  event_called = 1;
+}
+
+/* The literal data alone stays below 16 MiB in both cases. Counting
+   the changed 256 KiB twice would trigger a poll even in the first. */
+static int chunk_poll_fails(void)
+{
+  SEXP pairs = PROTECT(evaluate(
+    "local({ set.seed(271); lapply(c(2^23 - 2^16, 2^23), function(n) { "
+    "x <- as.raw(sample.int(256L, n, TRUE) - 1L); "
+    "list(x, replace(x, 1:262144, as.raw(0))) }) })",
+    R_BaseEnv
+  ));
+  int failed = 0;
+  rws_options balanced = { 1 };
+  for (int expected = 0; expected <= 1; expected++) {
+    void (*old_events)(void) = ptr_R_ProcessEvents;
+    ptr_R_ProcessEvents = note_chunk_poll;
+    event_called = 0;
+    SEXP bytes = PROTECT(rws_serialize(VECTOR_ELT(pairs, expected), &balanced));
+    int wrote = event_called;
+    event_called = 0;
+    rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes));
+    ptr_R_ProcessEvents = old_events;
+    int chunks = XLENGTH(bytes) >= 13 && (RAW(bytes)[12] & 32) != 0;
+    if (!chunks || wrote != expected || event_called != expected) {
+      printf("FAILED: expected chunk polls %d, got write %d, read %d, chunks %d\n",
+             expected, wrote, event_called, chunks);
+      failed = 1;
+    }
+    UNPROTECT(1);
+  }
+  UNPROTECT(1);
+  return failed;
+}
+
 static int poll_cases_fail(void)
 {
   int failed = interrupt_poll_fails();
@@ -496,7 +534,7 @@ static int poll_cases_fail(void)
 
 static int poll_fails(void)
 {
-  if (poll_cases_fail())
+  if (chunk_poll_fails() || poll_cases_fail())
     return 1;
 
   /* Disabling payload reuse leaves borrowing and prediction enabled. */
@@ -726,7 +764,7 @@ static void run(void* data)
   evaluate(workspace, saved);
 
   /* Check the default searches even when running diagnostics. */
-  evaluate("Sys.unsetenv('RWS_DEDUP_PAYLOADS')", R_BaseEnv);
+  evaluate("Sys.unsetenv(c('RWS_DEDUP_PAYLOADS', 'RWS_VECTOR_CHUNKS'))", R_BaseEnv);
   rws_options compressed = { 1 };
   *failed = !refused || wrong_r || round_trip_fails(saved, NULL)
     || round_trip_fails(saved, &compressed) || compression_fails() || metadata_fails()
