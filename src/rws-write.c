@@ -324,7 +324,10 @@ static void write_atomic(rws_writer* w, SEXP x, SEXP elements, uint8_t tag, size
         (kind == RWS_REAL || kind == RWS_INT))
       dim = rws_map_attributes(x, find_attribute, R_DimSymbol);
 
-    if (dim == NULL || !rws_write_matrix(w, data, (size_t) n, width, dim)) {
+    bool written = dim != NULL && rws_write_matrix(w, data, (size_t) n, width, dim);
+    if (!written && size >= RWS_VECTOR_CHUNKS_MIN)
+      written = rws_write_vector_chunks(w, data, (size_t) n, size, kind, width);
+    if (!written) {
       rws_put_varint(w, (uint64_t) n);
       rws_category(w, width == 1 ? RWS_STAT_raw : RWS_STAT_numeric);
       rws_put_payload(w, data, size, width, kind);

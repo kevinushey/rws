@@ -3,7 +3,7 @@
 #include "rws-internal.h"
 
 /* A skipped literal has a size but no bytes to copy. */
-static void snapshot_payload(rws_payload* entry)
+void rws_snapshot_payload(rws_payload* entry)
 {
   if (entry->data == NULL || entry->data == entry->snapshot)
     return;
@@ -49,13 +49,30 @@ static void remember_payload(rws_payloads* cache, uint8_t kind, const void* data
   cache->count++;
   cache->next = (cache->next + 1) % capacity;
   if (!cache->sampled)
-    snapshot_payload(entry);
+    rws_snapshot_payload(entry);
   else {
     /* Pending borrows form a suffix. Eviction can remove part of it. */
     cache->pending++;
     if (cache->pending > cache->count)
       cache->pending = cache->count;
   }
+}
+
+static void remember_chunk_source(
+  rws_histories* histories,
+  uint8_t kind,
+  const void* data,
+  size_t size,
+  bool in_data_table
+) {
+  /* Occupy the same position as on read even when mutation by reference
+     rules out using this source. Writers borrow until the next callback. */
+  rws_payload* source = &histories->chunk_source;
+  source->kind = in_data_table ? 0 : kind;
+  source->size = in_data_table ? 0 : size;
+  source->data = in_data_table ? NULL : data;
+  if (histories->vector_chunks == RWS_CHUNKS_READ)
+    rws_snapshot_payload(source);
 }
 
 /* Called once per complete literal, before attributes and any deferred
@@ -79,6 +96,9 @@ void rws_remember_literal(
       remember_payload(cache, kind, data, size, hash);
   }
 
+  if (histories->vector_chunks && size >= RWS_VECTOR_CHUNKS_MIN && size <= RWS_VECTOR_CHUNKS_MAX)
+    remember_chunk_source(histories, kind, data, size, in_data_table);
+
   if (kind != RWS_INT && kind != RWS_REAL)
     return;
   unsigned width = kind == RWS_INT ? 4 : 8;
@@ -95,7 +115,7 @@ void rws_snapshot_payloads(rws_payloads* cache)
 {
   while (cache->pending) {
     unsigned slot = (cache->next + RWS_PAYLOAD_SLOTS - cache->pending) % RWS_PAYLOAD_SLOTS;
-    snapshot_payload(&cache->slots[slot]);
+    rws_snapshot_payload(&cache->slots[slot]);
     cache->pending--;
   }
 }
@@ -109,6 +129,7 @@ void rws_free_histories(rws_histories* histories)
       free(cache->slots[i].snapshot);
     free(cache->slots);
   }
+  free(histories->chunk_source.snapshot);
   rws_forget_keys(&histories->lookup);
   rws_free_columns(histories->columns);
   rws_free_derived(histories->derived);

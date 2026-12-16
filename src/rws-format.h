@@ -111,6 +111,13 @@
    bit 28 the ring holds up to 256 literals within 16 or 64 MiB. */
 #define RWS_VERSION_PAYLOAD_WINDOW (1u << 28)
 #define RWS_HEADER_LARGE_WINDOW 0x80
+/* A length and a byte per 4 KiB of vector data, followed by the
+   unmatched runs. References use the previous eligible literal. */
+#define RWS_VERSION_VECTOR_CHUNKS (1u << 29)
+#define RWS_VECTOR_CHUNKS_MARKER (UINT64_MAX - 5)
+#define RWS_VECTOR_CHUNK_SIZE 4096u
+#define RWS_VECTOR_CHUNKS_MIN (256u << 10)
+#define RWS_VECTOR_CHUNKS_MAX (16u << 20)
 
 /* A plain environment can carry its frame as cells, even in a stream
    without compressed blocks. Older readers must stop at the header. */
@@ -384,7 +391,7 @@ enum {
   RWS_VERSION_PALETTE | RWS_VERSION_XOR64 | RWS_VERSION_SCALES | \
   RWS_VERSION_STRING_PLANES | RWS_VERSION_DELTA | RWS_VERSION_PATCHES | \
   RWS_VERSION_PREDICT | RWS_VERSION_DOUBLE_DICTIONARY | RWS_VERSION_COLUMNS | \
-  RWS_VERSION_DERIVED | RWS_VERSION_GRID | RWS_VERSION_WIDE | \
+  RWS_VERSION_DERIVED | RWS_VERSION_GRID | RWS_VERSION_WIDE | RWS_VERSION_VECTOR_CHUNKS | \
   RWS_VERSION_RECORDS | RWS_VERSION_ORDERED | RWS_VERSION_PREFIX | \
   RWS_VERSION_MATRIX_ROWS | RWS_VERSION_STRING_DELTAS | RWS_VERSION_PAYLOAD_WINDOW \
 )

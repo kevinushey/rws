@@ -148,6 +148,17 @@ check_v1 <- function(name, expected) {
   })
 }
 
+test_that("version 1 vector chunks preserve shifted data and aliases", {
+  header <- readBin(v1_path("vector-chunks"), "raw", 14L)
+  expect_identical(header[13L] & as.raw(32), as.raw(32))
+  for (out in v1_objects("vector-chunks")) {
+    expect_identical(out, v1_vector_chunks())
+    expect_true(same_object(out[[1L]], out[[4L]]))
+    expect_true(same_object(out[[2L]], out[[3L]]))
+    expect_false(same_object(out[[1L]], out[[2L]]))
+  }
+})
+
 check_v1("filters", v1_filters())
 check_v1("records", v1_records())
 check_v1("columns", v1_columns())
