@@ -118,4 +118,34 @@ ordinary <- written_blocks(rws_serialize(borderline, "compact"))
 stopifnot(sum(ordinary$filter == "pack") == 1L, ordinary$written[ordinary$filter == "pack"] == 8198)
 check(borderline, win = FALSE)
 check(draws < .05, "pack")
+
+# Both double vectors pass the numeric block threshold. Only the second
+# reaches 1,024 codes. Delta blocks exclude the separately stored first value.
+set.seed(283)
+sparse <- as.double(runif(1024L) < .05)
+check(sparse[-1024L], win = FALSE)
+check(sparse, "pack")
+compression_test({
+  Sys.setenv(RWS_DELTA = 1, RWS_ENTROPY_WINNER = 1)
+  walk <- cumsum(sample(c(1L, 1L, 1L, 2L, 7L), 1025L, TRUE))
+  check(walk[-1025L], win = FALSE)
+  check(walk, "delta")
+
+  # Use exact double differences to cross the 24-bit limit without
+  # integer overflow. The two extremes fix the range of the codes.
+  set.seed(284)
+  low <- sample.int(65536L, 32767L, TRUE) - 1L
+  high <- runif(32767L) < .2
+  for (width in 24:25) {
+    steps <- low + high * (2^width - 65536)
+    steps[1:2] <- c(0, 2^width - 1)
+    walk <- cumsum(c(0, steps))
+    base <- rws_serialize(walk, "compact")
+    b <- written_blocks(base)
+    at <- b$payload[b$filter == "delta"]
+    stopifnot(length(at) == 1L, as.integer(base[at + 16L]) == width)
+    check(walk, "delta", win = width == 24L, wide = TRUE)
+  }
+  Sys.unsetenv("RWS_ENTROPY_WINNER")
+})
 cat("entropy checks passed\n")
