@@ -24,6 +24,8 @@ compression_test <- function(code) {
   force(code)
 }
 
+has_row_map <- function(bytes) bitwAnd(as.integer(bytes[13L]), 64L) != 0L
+
 roundtrip <- function(x) {
   rws_unserialize(rws_serialize(x, compress = FALSE))
 }

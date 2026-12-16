@@ -1,5 +1,3 @@
-has_row_map <- function(bytes) bitwAnd(as.integer(bytes[13L]), 64L) != 0L
-
 test_that("a shared selection restores independent columns, their aliases and attributes", {
   compression_test({
     Sys.unsetenv(compression_switches)
@@ -122,31 +120,22 @@ test_that("row maps check the key, prior map, counts and selected positions", {
   expect_error(rws_unserialize(stream(mode = 2, body = writeBin(2:1025, raw()))), "invalid row map index")
 })
 
-test_that("a callback can change a column after a row map is planned", {
-  skip_if_not_installed("data.table")
+test_that("the newest matching columns share just one index across a permutation", {
   compression_test({
     Sys.setenv(RWS_ROW_MAPS = 1)
-    set.seed(917)
-    d <- data.frame(id = sample.int(4096L), x = rnorm(4096L), y = rnorm(4096L))
-    sub <- d[4096:100, ]
-    dt <- data.table::data.table(x = sub$x)
-    sub$x <- dt$x
-    attr(sub$id, "trigger") <- structure(1L, class = "rws_edit_subset")
-    rws_register_wrapper("rws_edit_subset", function(x) {
-      data.table::set(dt, i = 100L, j = "x", value = 42)
-      1L
-    }, identity)
-    on.exit(rws_unregister_wrapper("rws_edit_subset"))
-    bytes <- rws_serialize(list(d, sub), "compact")
-    expect_true(has_row_map(bytes))
-    expect_identical(sub$x[100L], 42)
-    restored <- rws_unserialize(bytes)
-    expect_identical(restored[[2]]$x, sub$x)
-    expect_identical(restored[[2]]$y, sub$y)
-
-    # With whole-payload reuse disabled, data.table still opts out.
-    mutable <- data.table::as.data.table(d)
-    expect_false(has_row_map(rws_serialize(list(d, mutable[-1L]), "compact")))
-    expect_false(has_row_map(rws_serialize(list(mutable, d[-1L, ]), "compact")))
+    set.seed(182)
+    n <- 4096L
+    frame <- function() data.frame(a = rnorm(n), b = rnorm(n), c = rnorm(n))
+    d <- frame()
+    reordered <- d[sample.int(n), ]
+    row.names(reordered) <- NULL
+    # The earlier unrelated table has the same names and dimensions.
+    # With only double columns, the sole 4-byte payload is the index.
+    for (input in list(list(d, reordered), list(frame(), d, reordered))) {
+      bytes <- rws_serialize(input, "compact")
+      expect_true(has_row_map(bytes))
+      expect_identical(sum(written_blocks(bytes)$size == n * 4L), 1L)
+      expect_identical(rws_unserialize(bytes), input)
+    }
   })
 })

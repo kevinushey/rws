@@ -72,6 +72,18 @@ static unsigned find_rows(
   return INDEX;
 }
 
+/* Only the most recent key of each shape can supply a given column.
+   Keep older tables with the same schema out of the row fingerprints. */
+static unsigned newest_key(const rws_derived* h, uintptr_t name, size_t rows, unsigned width)
+{
+  for (unsigned i = 0; i < h->kept; i++) {
+    const rws_source* key = &h->keys[i];
+    if (key->name == name && key->rows == rows && key->width == width)
+      return i;
+  }
+  return h->kept;
+}
+
 void rws_plan_rows(rws_derived* h, SEXP names, const SEXP* items, size_t n)
 {
   if (!h)
@@ -87,7 +99,7 @@ void rws_plan_rows(rws_derived* h, SEXP names, const SEXP* items, size_t n)
   unsigned best = 0;
   for (unsigned k = 0; k < h->kept; k++) {
     const rws_source* key = &h->keys[k];
-    if (!key->name || key->rows > MAX_ROWS)
+    if (!key->name || key->rows > MAX_ROWS || newest_key(h, key->name, key->rows, key->width) != k)
       continue;
     for (size_t i = 0; i < n; i++) {
       if ((uintptr_t) STRING_ELT(names, i) != key->name)
@@ -154,12 +166,7 @@ bool rws_write_rows(rws_writer* w, uintptr_t name, const uint8_t* data, size_t n
     return false;
 
   rws_row_map* map = &h->map;
-  unsigned slot = 0;
-  for (; slot < h->kept; slot++) {
-    const rws_source* key = &h->keys[slot];
-    if (key->name == name && key->rows == map->source_rows && key->width == width)
-      break;
-  }
+  unsigned slot = newest_key(h, name, map->source_rows, width);
   if (slot == h->kept)
     return false;
   const uint8_t* source = h->keys[slot].data;
