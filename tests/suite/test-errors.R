@@ -534,3 +534,45 @@ test_that("corrupt input does not crash", {
 
   succeed()
 })
+
+test_that("a truncated pairlist creates cells only as they are read", {
+  varint <- function(v) {
+    out <- raw()
+    repeat {
+      b <- v %% 128
+      v <- v %/% 128
+      if (v == 0)
+        return(c(out, as.raw(b)))
+      out <- c(out, as.raw(b + 128))
+    }
+  }
+  header <- rws_serialize(NULL, "fast")[1:25]
+  data <- c(as.raw(0x13), varint(10000), as.raw(c(0x00, 0x00, 0x1f)))
+  data <- c(data, raw(100 - length(header) - 4 - length(data)))
+  bytes <- c(header, varint(length(data)), as.raw(0x00), data)
+
+  before <- gc(reset = TRUE)["Ncells", "used"]
+  error <- tryCatch(rws_unserialize(bytes), error = conditionMessage)
+  peak <- gc()["Ncells", "max used"] - before
+  expect_match(error, "unknown item kind")
+  expect_lt(peak, 2000)
+})
+
+test_that("empty hashed environments share a table-size budget", {
+  varint <- function(v) {
+    out <- raw()
+    repeat {
+      b <- v %% 128
+      v <- v %/% 128
+      if (v == 0)
+        return(c(out, as.raw(b)))
+      out <- c(out, as.raw(b + 128))
+    }
+  }
+  header <- rws_serialize(NULL, "none")[1:25]
+  env <- c(as.raw(c(0x15, 0x05, 0x00, 0x02)), varint(1e6), as.raw(c(0x00, 0x00)))
+  bytes <- c(header, as.raw(c(0x11, 2)), rep(env, 2), as.raw(0x1f))
+  x <- rws_unserialize(bytes)
+  expect_identical(env.profile(x[[1]])$size, 1000000L)
+  expect_lt(env.profile(x[[2]])$size, 1000000)
+})

@@ -861,6 +861,18 @@ static SEXP read_list(rws_reader* r, uint8_t tag, SEXPTYPE type)
 
 /* ---- pairlists ---- */
 
+static SEXP new_cell(uint8_t type)
+{
+  switch (type) {
+  case RWS_SHAPE_CALL:
+    return Rf_lcons(R_NilValue, R_NilValue);
+  case RWS_SHAPE_DOTS:
+    return rws_dots_cons(R_NilValue);
+  default:
+    return Rf_cons(R_NilValue, R_NilValue);
+  }
+}
+
 /* Read one run of cells, keeping the first alive until the caller links it. */
 static SEXP read_cells(rws_reader* r, uint8_t tag, SEXP* last)
 {
@@ -874,8 +886,7 @@ static SEXP read_cells(rws_reader* r, uint8_t tag, SEXP* last)
 
   SEXP types = R_NilValue;
   if (shape == RWS_SHAPE_MIXED) {
-    types = Rf_allocVector(RAWSXP, n);
-    keep(r, types);
+    types = PROTECT(Rf_allocVector(RAWSXP, n));
     rws_get_bytes(r, RAW(types), (size_t) n);
 
     for (R_xlen_t i = 0; i < n; i++) {
@@ -884,37 +895,14 @@ static SEXP read_cells(rws_reader* r, uint8_t tag, SEXP* last)
     }
   }
 
-  /* The cells are created up front, last to first, so that the list has
-     its id before its elements are read. */
-  SEXP x = R_NilValue;
-  PROTECT_INDEX index;
-  PROTECT_WITH_INDEX(x, &index);
-  for (R_xlen_t i = n; i-- > 0;) {
-    uint8_t type = RWS_SHAPE_LIST;
-    if (shape == RWS_SHAPE_MIXED)
-      type = RAW(types)[i];
-    else if (i == 0)
-      type = shape;
-
-    switch (type) {
-    case RWS_SHAPE_CALL:
-      REPROTECT(x = Rf_lcons(R_NilValue, x), index);
-      break;
-    case RWS_SHAPE_DOTS:
-      REPROTECT(x = rws_dots_cons(x), index);
-      break;
-    default:
-      REPROTECT(x = Rf_cons(R_NilValue, x), index);
-      break;
-    }
-  }
-
-  if (types != R_NilValue)
-    release(r, 1);
+  /* Register the head before reading its contents, then make later cells
+     as their contents are read. A truncated run creates only a short list. */
+  SEXP x = PROTECT(new_cell(types != R_NilValue ? RAW(types)[0] : shape));
   keep(r, x);
   UNPROTECT(1);
 
-  for (SEXP cell = x; cell != R_NilValue; cell = CDR(cell)) {
+  SEXP cell = x;
+  for (R_xlen_t i = 0; i < n; i++) {
     uint8_t flags = rws_get_u8(r);
     set_s4(cell, (flags & RWS_CELL_S4) != 0);
     if (flags >> RWS_CELL_NOTE_SHIFT)
@@ -934,7 +922,15 @@ static SEXP read_cells(rws_reader* r, uint8_t tag, SEXP* last)
     if (flags & RWS_CELL_ATTR)
       read_attributes(r, cell);
     *last = cell;
+    if (i + 1 < n) {
+      uint8_t type = types != R_NilValue ? RAW(types)[i + 1] : RWS_SHAPE_LIST;
+      SEXP next = new_cell(type);
+      SETCDR(cell, next);
+      cell = next;
+    }
   }
+  if (types != R_NilValue)
+    UNPROTECT(1);
   return x;
 }
 
@@ -1453,15 +1449,21 @@ static SEXP read_named_frame(rws_reader* r, SEXP parent, uint8_t tag, uint8_t fl
   /* R makes a table larger as soon as it has a binding, if it has no room for one */
   layout.fitted = layout.size > 0 && rws_env_hash_room(layout.size) == 0;
 
-  /* An environment can have a table far larger than its bindings need,
-     and far larger than the input, if it was made that way or has been
-     emptied. One that corrupt input could ask for at no cost is where
-     the line is drawn: past it, the table is made to fit as well. */
+  /* Empty environments can have large tables. Bound their combined table
+     space by the input, while allowing room for each environment's actual
+     bindings. The allowance is shared across the whole stream. */
   uint64_t limit = r->raw_size > ((uint64_t) 1 << 20) ? r->raw_size : ((uint64_t) 1 << 20);
-  if (layout.size > limit) {
-    layout.size = (uint64_t) n + 1 < limit ? (uint64_t) n + 1 : limit;
+  uint64_t remaining = r->hash_table_used < limit ? limit - r->hash_table_used : 0;
+  uint64_t needed = (uint64_t) n + 1;
+  if (layout.size > remaining) {
+    if (needed < layout.size)
+      layout.size = needed;
     layout.fitted = true;
   }
+  if (UINT64_MAX - r->hash_table_used < layout.size)
+    r->hash_table_used = UINT64_MAX;
+  else
+    r->hash_table_used += layout.size;
 
   SEXP x = rws_new_env(parent, layout.size > 0, (int) layout.size);
   keep(r, x);

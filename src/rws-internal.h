@@ -816,6 +816,7 @@ typedef struct rws_reader {
 
   /* The size of the input as it is stored. */
   uint64_t raw_size;
+  uint64_t hash_table_used; /* chains retained across all hashed environments */
 
   /* No more than this many bytes can follow the header once decoded. */
   uint64_t input_size;

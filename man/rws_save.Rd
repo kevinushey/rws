@@ -95,8 +95,9 @@ Compiled code that is a value, such as the result of
 environment of that name.
 
 An environment whose hash table has a single chain, or is larger than
-both a million chains and the file, is given a table of the size R
-would choose for its bindings.
+its share of a per-stream allowance, is given a table sized for its
+bindings. The allowance is at least a million chains, or the file's
+size if larger, shared across all hashed environments in the stream.
 
 A failed save leaves any existing file at \code{file} untouched.
 
