@@ -507,6 +507,109 @@ test_that("each byte of the elements of a block is compressed by itself", {
   expect_lt(compression_ratio(runif(1e5)), 0.53)
 })
 
+test_that("compact finds repeated doubles in the middle of a block", {
+  compression_test({
+    set.seed(125)
+    n <- block_length(1)
+    x <- rnorm(n)
+    # Leave distinct values at both ends and around the one-third marks.
+    interior <- c(1025:10000, 12001:21000, 23001:31000)
+    x[sample(interior, 17000)] <- 0
+    x[1:6] <- c(NA_real_, -0, NaN, -NaN, Inf, -Inf)
+
+    bytes <- rws_serialize(x, "compact")
+    blocks <- written_blocks(bytes)
+    expect_identical(blocks$filter[blocks$size == 8 * n], "none")
+    expect_true(blocks$compressed[blocks$size == 8 * n])
+    expect_true(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE))
+  })
+})
+
+test_that("compact matches the fractional parts of distinct doubles", {
+  compression_test({
+    set.seed(124)
+    n <- block_length(1)
+    # Like residuals for integer observations with repeated fitted values.
+    # Each integer and fraction pair occurs only once.
+    k <- sample.int(256L * 512L, n) - 1L
+    x <- 256 + k %/% 512L + runif(512L)[1L + k %% 512L]
+    expect_identical(anyDuplicated(x), 0L)
+
+    bytes <- rws_serialize(x, "compact")
+    blocks <- written_blocks(bytes)
+    expect_identical(blocks$filter[blocks$size == 8 * n], "none")
+    expect_true(blocks$compressed[blocks$size == 8 * n])
+    expect_true(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE))
+  })
+})
+
+test_that("compact can match double planes that differ at the start", {
+  compression_test({
+    set.seed(411)
+    n <- block_length(1)
+    # Six noisy planes, two of which agree in the middle half.
+    bytes <- matrix(random_raw(8 * n), nrow = 8L)
+    bytes[7:8, ] <- as.raw(c(240, 63))
+    middle <- (n / 4 + 1):(3 * n / 4)
+    bytes[2, middle] <- bytes[1, middle]
+    x <- readBin(as.vector(bytes), "double", n, endian = "little")
+    result <- rws_serialize(x, "compact")
+    expect_lt(length(result), 5.75 * n)
+    expect_true(identical(rws_unserialize(result), x, num.eq = FALSE, single.NA = FALSE))
+  })
+})
+
+test_that("compact skips both extra frames starting at 64 KiB of unrelated doubles", {
+  compression_test({
+    set.seed(196)
+    # The high four bytes are different constants (0x3ff01234).
+    # The low four vary independently of them and never repeat as a group.
+    values <- 1 + 0x1234 * 2^-20 + sample.int(2^30, 8193L) * 2^-52
+    for (n in 8191:8193) {
+      x <- values[seq_len(n)]
+      trials <- .Call(rws:::r_rws_compact_trials, x)
+      expect_identical(trials, if (n < 8192) c(1, 1) else c(0, 0))
+
+      bytes <- rws_serialize(x, "compact")
+      expect_true(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE))
+    }
+  })
+})
+
+test_that("compact tries more frames when separate planes save little", {
+  compression_test({
+    set.seed(831)
+    n <- 8192L
+    low <- sample.int(2^30, n)
+    noisy <- sample.int(0x7fe00000, n, replace = TRUE)
+    steady <- rep(0x3ff01234L, n)
+
+    # Put repeats only at the end. These words are outside the sample
+    # above and have different bytes, so the planes still don't match.
+    words <- 0x44332210L + 1:8
+    trials <- function(high, suffix) {
+      bits <- low
+      bits[n - length(suffix) + seq_along(suffix)] <- suffix
+      bytes <- writeBin(as.vector(rbind(bits, high)), raw(), endian = "little")
+      x <- readBin(bytes, "double", n, endian = "little")
+      .Call(rws:::r_rws_compact_trials, x)
+    }
+
+    # With noisy high bytes, try a combined frame even without a match
+    # and an unshuffled one as soon as two distinct low words repeat.
+    two <- rep(words[1:2], each = 2L)
+    expect_identical(trials(noisy, rep(words[1], 2)), c(0, 1))
+    expect_identical(trials(noisy, two), c(1, 1))
+    expect_identical(trials(steady, two), c(0, 0))
+
+    # Otherwise ask for eight distinct matches or 24 repeats of one word.
+    expect_identical(trials(steady, rep(words[1:7], each = 2L)), c(0, 0))
+    expect_identical(trials(steady, rep(words, each = 2L)), c(1, 0))
+    expect_identical(trials(steady, rep(words[1], 24)), c(0, 0))
+    expect_identical(trials(steady, rep(words[1], 25)), c(1, 0))
+  })
+})
+
 test_that("plain compression of repeated doubles is tried again when the values change", {
   set.seed(129)
   n <- block_length(1)
