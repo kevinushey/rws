@@ -128,24 +128,62 @@ static size_t directory_length(const char* path)
 }
 
 #ifndef _WIN32
+/* Pin the directory and leave just the basename in w->path. A wrapper
+   can change the working directory or redirect a directory symlink. */
+static void open_parent(rws_writer* w)
+{
+  size_t prefix = directory_length(w->path);
+  if (prefix == 0 && w->directory != AT_FDCWD)
+    return;
+
+  /* Searching a directory need not require permission to list it. */
+# if defined(O_PATH)
+  int mode = O_PATH;
+# elif defined(O_SEARCH)
+  int mode = O_SEARCH;
+# else
+  int mode = O_RDONLY;
+# endif
+  char* name = w->path + prefix;
+  char first = *name;
+  *name = '\0';
+  int fd = openat(w->directory, prefix ? w->path : ".", mode | O_DIRECTORY | O_CLOEXEC);
+  *name = first;
+  if (fd < 0)
+    Rf_error("rws: cannot open '%s' for writing: %s", w->path, strerror(errno));
+
+  if (w->directory >= 0)
+    close(w->directory);
+  w->directory = fd;
+  memmove(w->path, name, strlen(name) + 1);
+}
+
 /*
- * renameat() replaces a final symlink itself. Follow it first so the
- * temporary file is created alongside the target, even if the target
- * does not exist yet. Keep relative paths relative to w->directory.
- * Return the permissions to preserve, or -1 for a new file.
+ * renameat() replaces a final symlink itself. Follow it before creating
+ * the temporary file, resolving each target relative to its own parent.
+ * On commit, refuse a new link and recheck permissions in case a wrapper
+ * changed the file. Return -1 when there are no permissions to preserve.
  */
-static int resolve_destination(rws_writer* w)
+static int destination_mode(rws_writer* w, bool resolve)
 {
   struct stat st;
+  /* Honor the system's limit across the whole path, including links in
+     directory components. A dangling link can still name a new file. */
+  if (resolve && fstatat(w->directory, w->path, &st, 0) != 0 && errno != ENOENT)
+    Rf_error("rws: cannot open '%s' for writing: %s", w->path, strerror(errno));
+
   for (int links = 0;; links++) {
+    if (resolve)
+      open_parent(w);
     if (fstatat(w->directory, w->path, &st, AT_SYMLINK_NOFOLLOW) != 0) {
       if (errno == ENOENT)
         return -1;
       Rf_error("rws: cannot open '%s' for writing: %s", w->path, strerror(errno));
     }
-    if (!S_ISLNK(st.st_mode))
+    if (!resolve || !S_ISLNK(st.st_mode))
       break;
 
+    /* Also bound the loop if links change during resolution. */
     if (links == 40)
       Rf_error("rws: cannot open '%s' for writing: %s", w->path, strerror(ELOOP));
     char target[PATH_MAX];
@@ -154,14 +192,11 @@ static int resolve_destination(rws_writer* w)
       int error = n < 0 ? errno : (n == 0 ? ENOENT : ENAMETOOLONG);
       Rf_error("rws: cannot open '%s' for writing: %s", w->path, strerror(error));
     }
-
-    size_t prefix = target[0] == '/' ? 0 : directory_length(w->path);
-    char* path = malloc(prefix + (size_t) n + 1);
+    char* path = malloc((size_t) n + 1);
     if (path == NULL)
       Rf_error("rws: cannot allocate memory");
-    memcpy(path, w->path, prefix);
-    memcpy(path + prefix, target, (size_t) n);
-    path[prefix + (size_t) n] = '\0';
+    memcpy(path, target, (size_t) n);
+    path[n] = '\0';
     free(w->path);
     w->path = path;
   }
@@ -204,7 +239,7 @@ static int create_temporary_file(
 #ifdef _WIN32
     int fd = _open(temp, _O_WRONLY | _O_CREAT | _O_EXCL | _O_BINARY, mode);
 #else
-    int fd = openat(w->directory, temp, O_WRONLY | O_CREAT | O_EXCL, mode < 0 ? 0666 : mode);
+    int fd = openat(w->directory, temp, O_WRONLY | O_CREAT | O_EXCL, mode < 0 ? 0666 : 0600);
 #endif
     if (fd >= 0 || errno != EEXIST)
       return fd;
@@ -221,7 +256,7 @@ static void open_temporary_file(rws_writer* w)
 #ifdef _WIN32
   int mode = _S_IREAD | _S_IWRITE;
 #else
-  int mode = resolve_destination(w);
+  int mode = destination_mode(w, true);
 #endif
   size_t length = strlen(w->path);
   size_t size = length + RWS_TEMP_SUFFIX_MAX;
@@ -247,13 +282,6 @@ static void open_temporary_file(rws_writer* w)
 #ifdef _WIN32
   w->file = _fdopen(fd, "wb");
 #else
-  /* The umask applies only to new files. Restore any bits it removed
-     from the existing permissions before writing the first byte. */
-  if (mode >= 0 && fchmod(fd, (mode_t) mode) != 0) {
-    int error = errno;
-    close(fd);
-    Rf_error("rws: cannot set permissions on '%s': %s", temp, strerror(error));
-  }
   w->file = fdopen(fd, "wb");
 #endif
   if (w->file == NULL) {
@@ -267,9 +295,6 @@ static void open_temporary_file(rws_writer* w)
   }
 }
 
-/* A wrapper may change the working directory before we rename or
-   remove the temporary file. Keep the starting directory for all three
-   operations, without making a relative path longer on POSIX. */
 static void set_destination(rws_writer* w, const char* path)
 {
 #ifdef _WIN32
@@ -284,20 +309,6 @@ static void set_destination(rws_writer* w, const char* path)
   if (w->path == NULL)
     Rf_error("rws: cannot allocate memory");
   memcpy(w->path, path, size);
-
-  if (path[0] != '/') {
-    /* Searching a directory need not require permission to list it. */
-# if defined(O_PATH)
-    int mode = O_PATH;
-# elif defined(O_SEARCH)
-    int mode = O_SEARCH;
-# else
-    int mode = O_RDONLY;
-# endif
-    w->directory = open(".", mode | O_DIRECTORY | O_CLOEXEC);
-    if (w->directory < 0)
-      Rf_error("rws: cannot open '%s' for writing: %s", path, strerror(errno));
-  }
 #endif
 }
 
@@ -590,6 +601,14 @@ void rws_writer_commit_file(rws_writer* w)
         fwrite(bytes, 1, sizeof(bytes), w->file) != sizeof(bytes))
       Rf_error("rws: cannot write to '%s': %s", w->temp_path, strerror(errno));
   }
+
+#ifndef _WIN32
+  /* Replacements start private. Apply the current permissions of the
+     destination, including bits that the umask would have removed. */
+  int mode = destination_mode(w, false);
+  if (mode >= 0 && fchmod(fileno(w->file), (mode_t) mode) != 0)
+    Rf_error("rws: cannot set permissions on '%s': %s", w->temp_path, strerror(errno));
+#endif
 
   /* Closing the file writes what it still holds, and is where an error in
      writing that shows. Nothing is moved to 'path' unless it worked. */
