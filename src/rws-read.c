@@ -1924,6 +1924,7 @@ uint8_t rws_read_header(rws_reader* r)
   r->block_versions = version & (RWS_VERSION_PALETTE | RWS_VERSION_XOR64 | RWS_VERSION_SCALES |
                                   RWS_VERSION_STRING_PLANES |
                                   RWS_VERSION_DELTA | RWS_VERSION_PATCHES | RWS_VERSION_PREDICT |
+                                  RWS_VERSION_DOUBLE_DICTIONARY |
                                   RWS_VERSION_COLUMNS | RWS_VERSION_DERIVED | RWS_VERSION_GRID |
                                   RWS_VERSION_WIDE |
                                   RWS_VERSION_RECORDS | RWS_VERSION_ORDERED | RWS_VERSION_PREFIX |

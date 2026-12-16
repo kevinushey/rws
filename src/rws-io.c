@@ -104,6 +104,7 @@ static unsigned filter_width(unsigned filter)
   case RWS_FILTER_PATCHES8:
   case RWS_FILTER_PACK8:
   case RWS_FILTER_SCALES8:
+  case RWS_FILTER_DOUBLE_DICTIONARY:
     return 8;
   default:
     return 1;
@@ -123,6 +124,8 @@ static uint32_t block_version(unsigned filter)
     return RWS_VERSION_PALETTE;
   case RWS_FILTER_SCALES8:
     return RWS_VERSION_SCALES;
+  case RWS_FILTER_DOUBLE_DICTIONARY:
+    return RWS_VERSION_DOUBLE_DICTIONARY;
   case RWS_FILTER_XOR64:
     return RWS_VERSION_XOR64;
   case RWS_FILTER_DELTA4:
@@ -149,7 +152,7 @@ static bool stored_length(unsigned filter)
          filter == RWS_FILTER_PATCHES4 || filter == RWS_FILTER_PATCHES8 ||
          filter == RWS_FILTER_PREDICT4 || filter == RWS_FILTER_PREDICT8 ||
          filter == RWS_FILTER_COLUMNS4 || filter == RWS_FILTER_COLUMNS8 ||
-         filter == RWS_FILTER_SCALES8;
+         filter == RWS_FILTER_SCALES8 || filter == RWS_FILTER_DOUBLE_DICTIONARY;
 }
 
 /* Copy a candidate at most once, even across several callbacks. An
@@ -528,9 +531,12 @@ typedef struct encoding {
 static size_t encode_block_header(uint8_t* header, size_t n, const encoding* chosen, const rws_packing* packing)
 {
   size_t length = encode_varint(header, n);
-  header[length++] = chosen->filter == RWS_FILTER_SCALES8
-    ? RWS_METHOD_SCALES8
-    : (uint8_t) (chosen->codec | chosen->filter << 4);
+  if (chosen->filter == RWS_FILTER_SCALES8)
+    header[length++] = RWS_METHOD_SCALES8;
+  else if (chosen->filter == RWS_FILTER_DOUBLE_DICTIONARY)
+    header[length++] = RWS_METHOD_DOUBLE_DICTIONARY;
+  else
+    header[length++] = (uint8_t) (chosen->codec | chosen->filter << 4);
 
   if (is_pack_filter(chosen->filter)) {
     header[length++] = (uint8_t) (packing->bits | packing->n_special << RWS_PACK_SPECIAL_SHIFT);
@@ -1363,7 +1369,8 @@ static void account_block(rws_writer* w, const uint8_t* data, const encoding* be
   } else if (best->filter == RWS_FILTER_PREDICT4 || best->filter == RWS_FILTER_PREDICT8) {
     method = 9;
     stats->values[RWS_STAT_adjacent + best->data[0]]++;
-  } else if (best->filter == RWS_FILTER_PALETTE4 || best->filter == RWS_FILTER_PALETTE8)
+  } else if (best->filter == RWS_FILTER_PALETTE4 || best->filter == RWS_FILTER_PALETTE8 ||
+             best->filter == RWS_FILTER_DOUBLE_DICTIONARY)
     method = 5;
   else if (best->filter == RWS_FILTER_XOR64)
     method = 6;
@@ -1777,13 +1784,31 @@ static void write_block(
   }
 
   /* Keep the normal winner intact while testing a block-local alternative. */
+  bool fits_palette = false;
   if (w->try_palette && is_element_width(width) && n >= RWS_FILTER_MIN_SIZE) {
     size_t bound = rws_zstd_bound(RWS_BLOCK_SIZE);
     uint8_t* second = buffer + RWS_BLOCK_SIZE + BLOCK_HEADER_MAX;
     uint8_t* dest = best.data == second ? second + bound + BLOCK_HEADER_MAX : second;
     size_t size = rws_encode_palette(w, data, n, width, dest);
+    fits_palette = size != 0;
     encoding candidate = { dest, size, RWS_CODEC_STORED, (width == 4 ? RWS_FILTER_PALETTE4 : RWS_FILTER_PALETTE8) };
     if (size != 0 && block_size(n, &candidate, NULL) < length + best.size) {
+      best = candidate;
+      length = encode_block_header(header, n, &best, NULL);
+      if (trial != NULL)
+        memset(trial, 0, sizeof(*trial));
+    }
+  }
+
+  /* Even the smallest large dictionary needs 12 bits per index. */
+  if (w->try_double_dictionary && width == 8 && !fits_palette && !plan && !have_alternative &&
+      length + best.size > rws_packed_size(n / 8, 12)) {
+    size_t bound = rws_zstd_bound(RWS_BLOCK_SIZE);
+    uint8_t* second = buffer + RWS_BLOCK_SIZE + BLOCK_HEADER_MAX;
+    uint8_t* dest = best.data == second ? second + bound + BLOCK_HEADER_MAX : second;
+    size_t size = rws_encode_double_dictionary(w, data, n, dest);
+    encoding candidate = { dest, size, RWS_CODEC_STORED, RWS_FILTER_DOUBLE_DICTIONARY };
+    if (size && block_size(n, &candidate, NULL) < length + best.size) {
       best = candidate;
       length = encode_block_header(header, n, &best, NULL);
       if (trial != NULL)
@@ -2049,6 +2074,7 @@ static bool try_method(const rws_writer* w, const char* name)
 void rws_writer_start_blocks(rws_writer* w)
 {
   w->try_palette = try_method(w, "RWS_PALETTE");
+  w->try_double_dictionary = try_method(w, "RWS_DOUBLE_DICTIONARY");
   w->try_scales = RWS_EXACT_DIVISION && try_method(w, "RWS_SCALES");
   w->try_xor64 = try_method(w, "RWS_XOR64");
   w->try_delta = search_method(w, "RWS_DELTA", RWS_SAMPLE);
@@ -2519,6 +2545,9 @@ static void read_block_header(rws_reader* r, block* b)
   if (method == RWS_METHOD_SCALES8) {
     b->filter = RWS_FILTER_SCALES8;
     b->codec = RWS_CODEC_STORED;
+  } else if (method == RWS_METHOD_DOUBLE_DICTIONARY) {
+    b->filter = RWS_FILTER_DOUBLE_DICTIONARY;
+    b->codec = RWS_CODEC_STORED;
   }
 
   if (b->codec == RWS_CODEC_STRING_PLANES &&
@@ -2643,6 +2672,10 @@ static void read_block_data(rws_reader* r, const block* b, uint8_t* dest)
   }
 
   switch (b->filter) {
+  case RWS_FILTER_DOUBLE_DICTIONARY:
+    memset(r->work + b->filtered_size, 0, RWS_PACK_SLACK);
+    rws_decode_double_dictionary(r, b->filtered_size, b->size, dest);
+    break;
   case RWS_FILTER_SCALES8:
     rws_decode_scales(r, b->filtered_size, b->size, dest);
     break;
