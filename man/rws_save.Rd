@@ -53,7 +53,7 @@ including unnamed cells and attributes on the cells. As the source
 of a workspace, \code{envir} supplies named bindings only. A cell without
 a name causes an error and cell attributes are omitted.
 If a name to load is already bound more than once in \code{envir},
-\code{rws_load()} stops before replacing that name.
+\code{rws_load()} stops without assigning anything.
 
 References to \code{envir} itself, such as the environments of functions
 defined in it, are stored symbolically. After \code{rws_load()} they refer to
@@ -104,10 +104,17 @@ its share of a per-stream allowance, is given a table sized for its
 bindings. The allowance is at least a million chains, or the file's
 size if larger, shared across all hashed environments in the stream.
 
-\code{rws_load()} assigns each binding as it reads it. If the load fails,
-earlier assignments can remain in \code{envir}. To keep your workspace
-intact, load into a fresh environment created with \code{new.env()} and
-use that environment only after \code{rws_load()} succeeds.
+\code{rws_load()} reads the whole file before it assigns anything to
+\code{envir}, and then checks that it can assign every binding. If reading
+or a check fails, \code{envir} is left as it was. Reading can still load
+packages and run the methods of registered wrappers, and what they do
+is not undone. Those methods see \code{envir} as it was before the load.
+Past the checks, two things can still stop the assignments partway,
+leaving the bindings assigned before the error: running out of
+memory, and, in R 3.6, R code run by the \code{rm()} call that removes a
+binding to make way for one of the other kind (active or ordinary),
+if it changes \code{envir} so that a later binding can no longer be
+assigned.
 }
 
 \section{Replacing files}{
@@ -134,14 +141,15 @@ The file format is provisional until the first CRAN release of rws.
 This build reads and writes only format 1, even with compression off.
 It rejects other format versions before restoring any workspace
 bindings. It cannot read files or raw vectors saved by earlier builds,
-and those that predate format 2 can fail partway through a load.
+and those that predate format 2 can be rejected only after part of
+them has been read.
 Until the first CRAN release, a later build may not read files and raw
 vectors written by this one.
 
 A file or raw vector must contain exactly one stream. Readers reject
 trailing bytes, including a second stream. This check happens at the
-end, so \code{rws_load()} may already have assigned bindings. There is no
-checksum for the whole stream. A change to a value can go undetected.
+end, before \code{rws_load()} assigns any bindings. There is no checksum
+for the whole stream. A change to a value can go undetected.
 
 Starting with the first CRAN release, files and raw vectors written
 by a release in any compression mode will be readable by all

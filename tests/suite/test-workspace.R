@@ -275,7 +275,7 @@ test_that("a workspace with a locked binding can be loaded twice", {
   }
 })
 
-test_that("a locked workspace name stops the load before reading later values", {
+test_that("a locked workspace name stops the load before reading its value or later ones", {
   calls <- 0L
   unwrap <- function(x) {
     calls <<- calls + 1L
@@ -290,6 +290,12 @@ test_that("a locked workspace name stops the load before reading later values", 
 
   target <- list2env(list(a = 0))
   lockBinding("a", target)
+  expect_error(rws_load(file, target), "locked binding")
+  expect_identical(calls, 0L)
+  expect_identical(target$a, 0)
+  expect_true(bindingIsLocked("a", target))
+
+  rws_save(file, list2env(list(a = wrapped)))
   expect_error(rws_load(file, target), "locked binding")
   expect_identical(calls, 0L)
   expect_identical(target$a, 0)
@@ -323,15 +329,156 @@ test_that("a locked replacement is decoded before unlocking and locked again imm
   lockBinding("b", target)
   fail <- TRUE
   expect_error(rws_load(file, target), "unwrap failed")
+  expect_identical(target$a, 10)
   expect_identical(target$b, 20)
   expect_true(bindingIsLocked("b", target))
 
-  target$a <- 10
+  # The methods see the destination as it was before the load.
   fail <- FALSE
   rws_load(file, target)
-  expect_identical(target$b, 1)
-  expect_identical(target$c, 1)
+  expect_identical(target$a, 1)
+  expect_identical(target$b, 10)
+  expect_identical(target$c, 20)
   expect_true(bindingIsLocked("b", target))
+})
+
+test_that("a load that cannot assign every binding assigns none", {
+  file <- tempfile()
+  on.exit(unlink(file))
+
+  for (mode in c("none", "fast", "balanced", "compact")) {
+    rws_save(file, list2env(list(a = "new", z = "new")), mode)
+    for (hash in c(TRUE, FALSE)) {
+      target <- new.env(hash = hash)
+      target$a <- "old"
+      target$z <- "old"
+      lockBinding("z", target)
+      expect_error(rws_load(file, target), "locked binding for 'z'")
+      expect_identical(c(target$a, target$z), c("old", "old"))
+      expect_identical(sort(ls(target)), c("a", "z"))
+    }
+  }
+
+  # In a locked environment, 'z' can be neither added nor changed between
+  # an ordinary binding and an active one, and 'a' is assigned first.
+  ordinary <- list2env(list(a = "new", z = "new"))
+  active <- list2env(list(a = "new"))
+  makeActiveBinding("z", global_fn(function() "new"), active)
+  for (hash in c(TRUE, FALSE)) {
+    rws_save(file, ordinary)
+    target <- new.env(hash = hash)
+    target$a <- "old"
+    lockEnvironment(target)
+    expect_error(rws_load(file, target), "cannot add binding of 'z' to a locked environment")
+    expect_identical(ls(target), "a")
+    expect_identical(target$a, "old")
+
+    target <- new.env(hash = hash)
+    target$a <- "old"
+    makeActiveBinding("z", global_fn(function() "old"), target)
+    lockEnvironment(target)
+    expect_error(rws_load(file, target), "cannot remove binding of 'z' from a locked environment")
+    expect_identical(c(target$a, target$z), c("old", "old"))
+    expect_true(bindingIsActive("z", target))
+
+    # bindings of the same kind can still be replaced
+    target <- new.env(hash = hash)
+    target$a <- "old"
+    target$z <- "old"
+    lockEnvironment(target)
+    expect_identical(rws_load(file, target), c("a", "z"))
+    expect_identical(c(target$a, target$z), c("new", "new"))
+
+    rws_save(file, active)
+    target <- new.env(hash = hash)
+    target$a <- "old"
+    target$z <- "old"
+    lockEnvironment(target)
+    expect_error(rws_load(file, target), "cannot remove binding of 'z' from a locked environment")
+    expect_identical(c(target$a, target$z), c("old", "old"))
+    expect_false(bindingIsActive("z", target))
+
+    target <- new.env(hash = hash)
+    target$a <- "old"
+    makeActiveBinding("z", global_fn(function() "old"), target)
+    lockEnvironment(target)
+    expect_identical(rws_load(file, target), c("a", "z"))
+    expect_identical(c(target$a, target$z), c("new", "new"))
+    expect_true(bindingIsActive("z", target))
+  }
+})
+
+test_that("a method that changes the destination while reading stops the load before any assignment", {
+  file <- tempfile()
+  on.exit(unlink(file))
+  target <- list2env(list(a = "old", b = "old"))
+  unwrap <- function(x) {
+    lockBinding("b", target)
+    unclass(x)
+  }
+  rws_register_wrapper("lock_destination", unclass, unwrap)
+  on.exit(rws_unregister_wrapper("lock_destination"), add = TRUE)
+
+  # 'b' can be replaced when its name is read, but not once 'c' is read,
+  # and 'a' is assigned before it.
+  c <- structure("new", class = "lock_destination")
+  rws_save(file, list2env(list(a = "new", b = "new", c = c)))
+  expect_error(rws_load(file, target), "locked binding for 'b'")
+  expect_identical(sort(ls(target)), c("a", "b"))
+  expect_identical(c(target$a, target$b), c("old", "old"))
+})
+
+test_that("what R code does while the bindings are assigned is checked", {
+  # Where R has no R_removeVarFromFrame(), rws removes a binding by
+  # calling rm(), and a tracer on rm() runs between two assignments:
+  # here, between replacing the active binding of 'a' and assigning 'b'.
+  file <- tempfile()
+  nested <- tempfile()
+  on.exit(unlink(c(file, nested)))
+  rws_save(file, list2env(list(a = "new", b = "new")))
+  rws_save(nested, evalq(environment(), list(b = 1, b = 2), baseenv()))
+
+  called <- FALSE
+  action <- function() NULL
+  tracer <- function() {
+    called <<- TRUE
+    action()
+  }
+  suppressMessages(trace("rm", as.call(list(tracer)), print = FALSE, where = baseenv()))
+  on.exit(suppressMessages(untrace("rm", where = baseenv())), add = TRUE)
+
+  # The code locks 'b'.
+  target <- new.env()
+  makeActiveBinding("a", global_fn(function() "old"), target)
+  target$b <- "old"
+  action <- function() lockBinding("b", target)
+  error <- tryCatch(rws_load(file, target), error = conditionMessage)
+  skip_if_not(called, "bindings are removed without calling rm()")
+  expect_match(error, "locked binding for 'b'")
+  expect_true(bindingIsLocked("b", target))
+  expect_identical(target$b, "old")
+
+  # The code loads two bindings of 'b', and replacing the visible one
+  # would strand the other.
+  target <- new.env()
+  makeActiveBinding("a", global_fn(function() "old"), target)
+  target$b <- "old"
+  action <- function() rws_load(nested, target)
+  expect_error(rws_load(file, target), "target already has shadowed bindings for 'b'")
+  values <- as.list(target)
+  expect_identical(values[names(values) == "b"], list(b = 1, b = 2))
+})
+
+test_that("loaded values are not left looking shared", {
+  skip_if(getRversion() < "4.0.0")
+  file <- tempfile()
+  on.exit(unlink(file))
+  rws_save(file, list2env(list(x = runif(10), y = list(1, 2))))
+
+  target <- new.env()
+  rws_load(file, target)
+  expect_false(.Call(rws:::r_rws_maybe_shared, target[["x"]]))
+  expect_false(.Call(rws:::r_rws_maybe_shared, target[["y"]]))
 })
 
 test_that("reloading keeps locked active bindings and promises", {

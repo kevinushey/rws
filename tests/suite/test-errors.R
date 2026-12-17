@@ -982,3 +982,19 @@ test_that("a declared binding count cannot enlarge the initial table past the in
   expect_match(error, "binding name is not a symbol")
   expect_lt(peak, 3.5e6 * .Machine$sizeof.pointer / 8)
 })
+
+test_that("a declared workspace binding count cannot enlarge what is staged past the input allowance", {
+  file <- tempfile()
+  on.exit(unlink(file))
+  rws_save(file, new.env(), "fast")
+  header <- file_header(readBin(file, "raw", file.size(file)))
+  count <- 2e6
+  data <- c(varints(count), as.raw(0x01), varints(count), as.raw(0x1f), raw(70))
+  writeBin(c(header, varints(length(data)), as.raw(0x00), data), file)
+
+  before <- gc(reset = TRUE)["Vcells", "used"]
+  error <- tryCatch(rws_load(file, new.env()), error = conditionMessage)
+  peak <- gc()["Vcells", "max used"] - before
+  expect_match(error, "binding name is not a symbol")
+  expect_lt(peak, 3.5e6 * .Machine$sizeof.pointer / 8)
+})
