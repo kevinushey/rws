@@ -248,7 +248,7 @@ wrappers, code and environments do:
 | Internal | What needs it |
 |----------|---------------|
 | `SET_ATTRIB`, `SET_OBJECT` | Reading any object with attributes. Every R must have these. |
-| `LEVELS` | Calls, pairlists, closures, promises, missing arguments and environments saved cell by cell: writing them, and reading what R noted on them. Writing ALTREP wrappers from R 4.6.2. Writing any vector before R 4.6, where R must have it. |
+| `LEVELS` | Writing calls, pairlists, closures, promises, missing arguments and environments saved cell by cell. Reading what R noted on calls, pairlists, closures and missing arguments. Writing ALTREP wrappers from R 4.6.2. Writing any vector before R 4.6, where R must have it. |
 | `SETLEVELS` | Reading what R noted on calls, pairlists, closures, promises and missing arguments. Reading environments saved cell by cell. Before R 4.6, reading a vector that had room to grow. |
 | `HASHTAB` | Writing environments. Reading a hashed environment with more bindings than chains in use. Writing shadowed bindings, and reading them anywhere but into a workspace. |
 | `FRAME` | Writing an environment without a hash table. Reading environments saved cell by cell. |
