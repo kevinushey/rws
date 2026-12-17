@@ -331,11 +331,13 @@ test_that("a workspace writes its tables first, longer before shorter", {
     Sys.setenv(RWS_ROW_MAPS = 1)
     set.seed(3691)
     d <- data.frame(a = rnorm(8192), b = rnorm(8192))
-    # The selection sorts before its source, and so does a list that holds
-    # it. The source's shadowed binding has to stay right behind it.
+    # The selection sorts before its source, and a plain list holding its
+    # columns before both. The source's shadowed binding has to stay right
+    # behind it.
     workspace <- evalq(environment(), list(source = d, source = 1L), baseenv())
     workspace$held <- list(model = d[1:4096, ])
     workspace$early <- workspace$held$model
+    workspace$columns <- list(workspace$early$a, workspace$early$b)
     workspace$.hidden <- "a"
     rws_save(file, workspace, "compact")
     expect_true(has_row_map(readBin(file, "raw", file.size(file))))
@@ -345,6 +347,8 @@ test_that("a workspace writes its tables first, longer before shorter", {
     expect_identical(target$source, d)
     expect_identical(target$early, d[1:4096, ])
     expect_true(same_object(target$held$model, target$early))
+    expect_true(same_object(target$columns[[1]], target$early$a))
+    expect_true(same_object(target$columns[[2]], target$early$b))
     rm(source, envir = target)
     expect_identical(target$source, 1L)
 
