@@ -64,6 +64,7 @@ static unsigned filter_layout(unsigned filter, unsigned* width)
   case RWS_FILTER_PATCHES8:
   case RWS_FILTER_PALETTE8:
   case RWS_FILTER_DELTA8:
+  case RWS_FILTER_FLOAT32:
   case RWS_FILTER_PREDICT8:
   case RWS_FILTER_COLUMNS8:
   case RWS_FILTER_SCALES8:

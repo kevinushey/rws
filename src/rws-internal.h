@@ -233,6 +233,7 @@ void rws_unshuffle(const uint8_t* restrict source, uint8_t* restrict dest, size_
   X(packed_bytes) \
   X(repacked_bytes) \
   X(palette_bytes) \
+  X(float32_bytes) \
   X(delta_bytes) \
   X(patches_bytes) \
   X(predict_bytes) \
@@ -244,6 +245,7 @@ void rws_unshuffle(const uint8_t* restrict source, uint8_t* restrict dest, size_
   X(packed_blocks) \
   X(repacked_blocks) \
   X(palette_blocks) \
+  X(float32_blocks) \
   X(delta_blocks) \
   X(patches_blocks) \
   X(predict_blocks) \
@@ -499,6 +501,7 @@ typedef struct rws_compression_policy {
   bool try_palette;
   bool try_double_dictionary;
   bool try_scales;
+  bool try_float32;
   rws_search try_delta;
   bool try_patches;
   bool try_grid;
@@ -1108,6 +1111,16 @@ void rws_decode_double_dictionary(rws_reader* r, size_t bytes, size_t n, uint8_t
 
 size_t rws_encode_scales(rws_block_workspace* w, const uint8_t* data, size_t n, uint8_t* dest);
 void rws_decode_scales(rws_reader* r, size_t bytes, size_t n, uint8_t* dest);
+size_t rws_encode_float32(
+  rws_block_workspace* w,
+  const uint8_t* data,
+  size_t n,
+  bool try_keys,
+  size_t limit,
+  uint8_t* dest,
+  uint8_t* scratch
+);
+void rws_decode_float32(rws_reader* r, size_t bytes, size_t n, uint8_t* dest);
 
 size_t rws_encode_delta(
   rws_block_workspace* w,

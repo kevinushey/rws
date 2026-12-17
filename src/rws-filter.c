@@ -1923,6 +1923,189 @@ void rws_decode_double_dictionary(rws_reader* r, size_t bytes, size_t n, uint8_t
   }
 }
 
+/*
+ * Doubles read from float32 arrays, as in netCDF files and rasters. Each
+ * becomes the 32-bit pattern of the float equal to it, turned into a key
+ * in the order of the values, as for ordered doubles in rws-predict.c.
+ * The four bytes of each code are planes, each with its own frame:
+ *
+ *   method   1 byte: FLOAT32_KEYS or FLOAT32_DIFFERENCES, the keys or
+ *            their zigzag differences from the previous key
+ *   special  8 bytes: the double that the code UINT32_MAX stands for
+ *   frames   one or more, which decode to the four planes in turn
+ *
+ * One double pattern that is not a float, most often NA, can take the
+ * reserved code. It leaves the previous key as it was. The float whose
+ * key is UINT32_MAX can only be that special pattern, which is that
+ * float's double when nothing else needs the code.
+ */
+enum { FLOAT32_KEYS, FLOAT32_DIFFERENCES };
+#define FLOAT32_HEADER 9
+#define FLOAT32_SIGN UINT32_C(0x80000000)
+#define FLOAT32_LOW_BITS ((UINT64_C(1) << 29) - 1)
+#define FLOAT32_RESERVED UINT64_C(0x7fffffffe0000000)
+
+/* No floating-point operation is involved, so that neither the rounding
+   mode nor flushing subnormals to zero can change which doubles narrow. */
+static inline bool narrow_float(uint64_t bits, uint32_t* pattern)
+{
+  uint32_t sign = (uint32_t) (bits >> 32) & FLOAT32_SIGN;
+  int exponent = (int) ((bits >> 52) & 0x7ff);
+  uint64_t fraction = bits & ((UINT64_C(1) << 52) - 1);
+
+  if (exponent == 0x7ff || (exponent >= 1023 - 126 && exponent <= 1023 + 127)) {
+    if (fraction & FLOAT32_LOW_BITS)
+      return false;
+    unsigned biased = exponent == 0x7ff ? 0xff : (unsigned) (exponent - 1023 + 127);
+    *pattern = sign | (uint32_t) biased << 23 | (uint32_t) (fraction >> 29);
+    return true;
+  }
+  if (exponent == 0) {
+    *pattern = sign;
+    return fraction == 0;
+  }
+
+  /* A float subnormal keeps the implicit bit and fewer of the others. */
+  if (exponent < 1023 - 149 || exponent > 1023 + 127)
+    return false;
+  unsigned shift = (unsigned) (1023 - 97 - exponent);
+  uint64_t significand = fraction | UINT64_C(1) << 52;
+  if (significand & ((UINT64_C(1) << shift) - 1))
+    return false;
+  *pattern = sign | (uint32_t) (significand >> shift);
+  return true;
+}
+
+static inline uint64_t widen_float(uint32_t pattern)
+{
+  uint64_t sign = (uint64_t) (pattern & FLOAT32_SIGN) << 32;
+  unsigned exponent = (pattern >> 23) & 0xff;
+  uint32_t fraction = pattern & 0x7fffff;
+  if (exponent == 0xff)
+    return sign | UINT64_C(0x7ff) << 52 | (uint64_t) fraction << 29;
+  if (exponent != 0)
+    return sign | (uint64_t) (exponent - 127 + 1023) << 52 | (uint64_t) fraction << 29;
+  if (fraction == 0)
+    return sign;
+
+  unsigned biased = 1023 - 126;
+  while (!(fraction & 0x800000)) {
+    fraction <<= 1;
+    biased--;
+  }
+  return sign | (uint64_t) biased << 52 | (uint64_t) (fraction & 0x7fffff) << 29;
+}
+
+static inline uint32_t float_key(uint32_t pattern)
+{
+  return pattern ^ (pattern & FLOAT32_SIGN ? UINT32_MAX : FLOAT32_SIGN);
+}
+
+static inline uint32_t float_pattern(uint32_t key)
+{
+  return key ^ (key & FLOAT32_SIGN ? FLOAT32_SIGN : UINT32_MAX);
+}
+
+/* Return zero unless the payload is smaller than both 'n' and 'limit'.
+   Differences won most blocks of real grids. The keys themselves won
+   some where the fastest dimension was time, for under 2% overall. */
+size_t rws_encode_float32(
+  rws_block_workspace* w,
+  const uint8_t* data,
+  size_t n,
+  bool try_keys,
+  size_t limit,
+  uint8_t* dest,
+  uint8_t* scratch
+) {
+  size_t count = n / 8;
+  uint32_t* keys = w->codes;
+  uint64_t special = FLOAT32_RESERVED;
+  bool seen = false;
+  for (size_t i = 0; i < count; i++) {
+    uint64_t bits;
+    memcpy(&bits, data + 8 * i, 8);
+    uint32_t pattern;
+    if (narrow_float(bits, &pattern) && float_key(pattern) != UINT32_MAX) {
+      keys[i] = float_key(pattern);
+      continue;
+    }
+    if (seen && bits != special)
+      return 0;
+    special = bits;
+    seen = true;
+    keys[i] = UINT32_MAX;
+  }
+
+  size_t best = n < limit ? n : limit;
+  uint8_t* planes = (uint8_t*) w->wholes;
+  for (unsigned method = try_keys ? FLOAT32_KEYS : FLOAT32_DIFFERENCES; method <= FLOAT32_DIFFERENCES; method++) {
+    uint32_t previous = 0;
+    bool reserved = false;
+    for (size_t i = 0; i < count; i++) {
+      uint32_t code = keys[i];
+      if (method == FLOAT32_DIFFERENCES && code != UINT32_MAX) {
+        uint32_t diff = code - previous;
+        previous = code;
+        code = (diff << 1) ^ (0u - (diff >> 31));
+        reserved |= code == UINT32_MAX;
+      }
+      for (unsigned j = 0; j < 4; j++)
+        planes[j * count + i] = (uint8_t) (code >> (8 * j));
+    }
+    if (reserved)
+      continue;
+
+    size_t used = FLOAT32_HEADER;
+    for (unsigned j = 0; j < 4 && used < best; j++) {
+      size_t size = rws_zstd_compress(w->encoder, planes + j * count, count, scratch + used, best - used);
+      used = size ? used + size : best;
+    }
+    if (used < best) {
+      dest[0] = (uint8_t) method;
+      memcpy(dest + 1, &special, 8);
+      memcpy(dest + FLOAT32_HEADER, scratch + FLOAT32_HEADER, used - FLOAT32_HEADER);
+      best = used;
+    }
+  }
+  return best < n && best < limit ? best : 0;
+}
+
+void rws_decode_float32(rws_reader* r, size_t bytes, size_t n, uint8_t* dest)
+{
+  size_t count = n / 8;
+  unsigned method = r->work[0];
+  if (bytes <= FLOAT32_HEADER || method > FLOAT32_DIFFERENCES)
+    rws_corrupt("invalid float32 block");
+
+  /* Only one double can stand for the reserved code. */
+  uint64_t special;
+  memcpy(&special, r->work + 1, 8);
+  uint32_t pattern;
+  if (narrow_float(special, &pattern) && float_key(pattern) != UINT32_MAX)
+    rws_corrupt("invalid float32 block");
+
+  uint8_t* planes = (uint8_t*) r->codes;
+  if (!rws_zstd_decompress(r->decoder, r->work + FLOAT32_HEADER, bytes - FLOAT32_HEADER, planes, 4 * count))
+    rws_corrupt("invalid float32 frame");
+
+  uint32_t previous = 0;
+  for (size_t i = 0; i < count; i++) {
+    uint32_t code = (uint32_t) planes[i] | (uint32_t) planes[count + i] << 8 |
+                    (uint32_t) planes[2 * count + i] << 16 | (uint32_t) planes[3 * count + i] << 24;
+    uint64_t bits = special;
+    if (code != UINT32_MAX) {
+      uint32_t key = code;
+      if (method == FLOAT32_DIFFERENCES) {
+        key = previous + ((code >> 1) ^ (0u - (code & 1)));
+        previous = key;
+      }
+      bits = widen_float(float_pattern(key));
+    }
+    memcpy(dest + 8 * i, &bits, 8);
+  }
+}
+
 /* The first whole number, the minimum adjacent difference, bits per
    difference, exponent, and whether the top code is reserved for NA. */
 #define DELTA_HEADER 19

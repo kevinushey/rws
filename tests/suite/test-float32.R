@@ -1,0 +1,138 @@
+test_that("doubles that are floats are written as 32-bit keys without changing bits", {
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    set.seed(380)
+    # The floats nearest hundredths of a slowly changing series, as a
+    # float32 grid holds them. Two full blocks and a short final one.
+    n <- 65536L + 1024L
+    x <- as_float32(round(280 + cumsum(rnorm(n, 0, 0.3)), 2))
+    x[1:8] <- c(-0, NaN, -NaN, Inf, -Inf, 2^-149, -2^-130, 2^-126)
+    x[c(40000, 40001)] <- NA
+    x[65537] <- (2 - 2^-23) * 2^127
+    for (mode in c("balanced", "compact")) {
+      Sys.setenv(RWS_FLOAT32 = 0)
+      before <- rws_serialize(x, mode)
+      Sys.unsetenv("RWS_FLOAT32")
+      after <- rws_serialize(x, mode)
+      expect_lt(length(after), length(before))
+      expect_false(has_feature(before, 11))
+      expect_true(has_feature(after, 11))
+      expect_true(identical(after, written_bytes(x, mode)))
+      blocks <- written_blocks(after)
+      float32 <- blocks$filter == "float32"
+      expect_identical(sum(float32), 3L)
+      if (mode == "balanced")
+        expect_identical(as.integer(after[blocks$payload[float32]]), rep(1L, 3))
+      expect_true(identical(writeBin(x, raw()), writeBin(rws_unserialize(after), raw())))
+    }
+    expect_false(has_feature(rws_serialize(x, "fast"), 11))
+
+    bytes <- rws_serialize(x, TRUE)
+    blocks <- written_blocks(bytes)
+    float32 <- blocks$filter == "float32"
+    stats <- .Call(rws:::r_rws_diagnostics, x)
+    expect_identical(stats[["float32_blocks"]], as.double(sum(float32)))
+    expect_identical(stats[["float32_bytes"]], as.double(sum(blocks$written[float32])))
+
+    # Two doubles that are not floats leave nothing to stand for one of them.
+    y <- x[1:32768]
+    y[c(10, 20)] <- c(NA, 0.1)
+    expect_false(has_feature(rws_serialize(y, "compact"), 11))
+    expect_true(identical(writeBin(y, raw()), writeBin(rws_unserialize(rws_serialize(y, "compact")), raw())))
+
+    # The float whose key is reserved is itself the one exception.
+    reserved <- readBin(as.raw(c(0, 0, 0, 0xe0, 0xff, 0xff, 0xff, 0x7f)), "double", 1L, endian = "little")
+    z <- x[1:32768]
+    z[c(10, 20)] <- reserved
+    bytes <- rws_serialize(z, "compact")
+    expect_true(has_feature(bytes, 11))
+    expect_true(identical(writeBin(z, raw()), writeBin(rws_unserialize(bytes), raw())))
+    z[30] <- NA
+    bytes <- rws_serialize(z, "compact")
+    expect_false(has_feature(bytes, 11))
+    expect_true(identical(writeBin(z, raw()), writeBin(rws_unserialize(bytes), raw())))
+  })
+})
+
+test_that("float32 blocks are rejected when their header or payload is invalid", {
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    set.seed(381)
+    x <- as_float32(round(280 + cumsum(rnorm(32768, 0, 0.3)), 2))
+    x[100] <- NA
+    after <- rws_serialize(x, "compact")
+    blocks <- written_blocks(after)
+    at <- blocks$payload[blocks$filter == "float32"][1L]
+    start <- length(file_header(after)) + 1L + sum(blocks$written[blocks$payload < at])
+    method <- varint_at(after, start)[2]
+    expect_identical(after[method], as.raw(0xb0))
+
+    bad <- after
+    bad[at] <- as.raw(2L)
+    expect_error(rws_unserialize(redigest(bad)), "invalid float32 block")
+    # Only a double that is no other float can stand for the reserved code.
+    bad <- after
+    bad[at + 1:8] <- writeBin(1, raw(), endian = "little")
+    expect_error(rws_unserialize(redigest(bad)), "invalid float32 block")
+    bad <- after
+    bad[at + 9L] <- as.raw(0L)
+    expect_error(rws_unserialize(redigest(bad)), "invalid float32 frame")
+
+    # Development builds wrote XOR blocks with this tag and bit, always
+    # compressed with Zstandard (#368).
+    bad <- after
+    bad[method] <- as.raw(0xb1)
+    expect_error(rws_unserialize(redigest(bad)), "invalid stored filter block")
+    bad <- after
+    bad[extension_bytes[1]] <- as.raw(bitwAnd(as.integer(bad[extension_bytes[1]]), 0xf7))
+    expect_error(rws_unserialize(redigest(bad)), "unknown block filter")
+  })
+})
+
+test_that("doubles that are not all floats are written as before", {
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    set.seed(382)
+    # Halves and whole numbers are floats too, but pack better.
+    for (x in list(runif(40000), rnorm(40000), as.double(1:40000), (1:40000) / 2)) {
+      for (mode in c("balanced", "compact")) {
+        Sys.setenv(RWS_FLOAT32 = 0)
+        before <- rws_serialize(x, mode)
+        Sys.unsetenv("RWS_FLOAT32")
+        expect_true(identical(before, rws_serialize(x, mode)))
+      }
+    }
+  })
+})
+
+test_that("float32 blocks decode known codes in little-endian planes", {
+  # The keys of -1, -0, +0, +1, 2^-149 and Inf are 407fffff, 7fffffff,
+  # 80000000, bf800000, 80000001 and ff800000. NA takes ffffffff, and all
+  # following elements are +1. Construct both methods' codes independently
+  # of the writer.
+  header <- file_header(rws_serialize(1L, TRUE))
+  header[extension_bytes[1]] <- as.raw(8)
+  expected <- c(-1, -0, 0, 1, NA, 2^-149, Inf, rep(1, 121))
+  check <- function(method, words, frames) {
+    codes <- matrix(raw(512), nrow = 128)
+    for (i in seq_along(words)) {
+      starts <- seq.int(7L, 1L, -2L)
+      codes[i, ] <- as.raw(strtoi(substring(words[i], starts, starts + 1L), 16L))
+    }
+    planes <- if (frames == 4) lapply(1:4, function(j) zstd_frame(codes[, j])) else list(zstd_frame(as.vector(codes)))
+    payload <- c(as.raw(method), writeBin(NA_real_, raw(), endian = "little"), do.call(c, planes))
+    bytes <- with_digest(c(
+      header,
+      as.raw(c(3, 0, 0x8d)), varints(128),
+      varints(1024), as.raw(0xb0), varints(length(payload)), payload,
+      as.raw(c(1, 0, 31))
+    ))
+    expect_identical(writeBin(rws_unserialize(bytes), raw()), writeBin(expected, raw()))
+  }
+  keys <- c("407fffff", "7fffffff", "80000000", "bf800000", "ffffffff", "80000001", "ff800000", rep("bf800000", 121))
+  check(0, keys, 4)
+  check(0, keys, 1)
+  check(1, c(
+    "80fffffe", "7f000000", "00000002", "7f000000", "ffffffff", "7efffffd", "fefffffe", "7fffffff"
+  ), 4)
+})

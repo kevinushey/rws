@@ -1705,7 +1705,7 @@ test_that("blocks with a filter that makes no sense are rejected", {
   expect_error(rws_unserialize(block(0x08, 0x50)), "unknown block filter")
   expect_error(rws_unserialize(block(0x08, 0xf1, 0x04)), "unknown block filter")
 
-  # Tag 11 was the XOR encoding, removed in #368.
+  # Tag 11, the float32 filter, needs its feature bit.
   expect_error(rws_unserialize(block(0x08, 0xb0)), "unknown block filter")
   expect_error(rws_unserialize(block(0x08, 0xb1)), "unknown block filter")
 

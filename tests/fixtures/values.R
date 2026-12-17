@@ -97,6 +97,21 @@ fixture_ordered <- function() {
   )
 }
 
+# The floats nearest hundredths, as a float32 grid holds them: a series
+# in small steps, whose differences win, and values within a narrow
+# range, whose keys win. Each has floats at the edges of their range,
+# and the second has missing values.
+fixture_float32 <- function() {
+  a <- fixture_keys()
+  values <- c((28000L + cumsum(a %% 21L - 10L)) / 100, (28000L + a %% 1000L) / 100)
+  floats <- readBin(writeBin(values, raw(), size = 4L), "double", length(values), size = 4L)
+  smooth <- floats[seq_along(a)]
+  narrow <- floats[-seq_along(a)]
+  smooth[c(1, 100, 500)] <- c(fixture_negative_zero, 2^-149, -Inf)
+  narrow[c(2, 300, 900)] <- c(NA_real_, NA_real_, fixture_nan)
+  list(smooth, narrow)
+}
+
 fixture_vector_chunks <- function() {
   x <- rep_len(as.raw(0:255), 262145L)
   # One literal chunk followed by matches from the start and the end.
