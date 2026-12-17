@@ -123,6 +123,14 @@ skipped. Their repeats already sit together. The other rules above apply
 unchanged, including the size check, the two-bit cutoff in balanced mode
 and the prediction history.
 
+A vector that takes the dictionary skips the trial of missing masks,
+which would otherwise come next. The reader records masks only for
+ordinary literals, so trying masks first would need a way to measure
+them without changing their history. On the flights with
+`na.action = na.exclude` model output, masks saved nothing on top of
+`arr_delay` in compact mode, while the dictionary saved 27% of the
+fitted values and 38% of the residuals.
+
 A single column sorts 64-bit keys with a stable radix sort of 11 bits
 per pass, skipping passes where every key shares a digit. Its two key
 arrays take the place of the column buffer, so the writer's extra arrays
