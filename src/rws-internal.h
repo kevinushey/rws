@@ -408,7 +408,7 @@ typedef struct rws_row_map {
   uint32_t* index;
   size_t rows;
   size_t source_rows;
-  size_t index_cost; /* writer only, zero before the first measurement */
+  size_t cost; /* writer only, zero before the first measurement */
   unsigned mode;
 } rws_row_map;
 

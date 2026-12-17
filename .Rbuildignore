@@ -23,3 +23,5 @@
 ^\.Rproj\.user$
 ^test\.rds$
 ^workspace\.rws$
+^\.clusterfuzzlite$
+^tests/fuzz$

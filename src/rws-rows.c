@@ -142,7 +142,7 @@ void rws_plan_rows(rws_derived* h, SEXP names, const SEXP* items, size_t n)
   allocate_index(map, rows);
   map->rows = rows;
   map->source_rows = source_rows;
-  map->index_cost = 0;
+  map->cost = 0;
 
   /* An edited field can spoil the combined key. Try alternating
      columns separately so one edit still leaves a usable key. */
@@ -159,6 +159,19 @@ void rws_plan_rows(rws_derived* h, SEXP names, const SEXP* items, size_t n)
   if (!map->mode)
     map->rows = 0;
   UNPROTECT(1);
+}
+
+/* One bit per source row, set for each selected row. */
+static SEXP selection(const rws_row_map* map)
+{
+  size_t bytes = (map->source_rows + 7) / 8;
+  SEXP mask = PROTECT(Rf_allocVector(RAWSXP, bytes));
+  uint8_t* bits = RAW(mask);
+  memset(bits, 0, bytes);
+  for (size_t i = 0; i < map->rows; i++)
+    bits[map->index[i] / 8] |= 1u << (map->index[i] % 8);
+  UNPROTECT(1);
+  return mask;
 }
 
 bool rws_write_rows(rws_writer* w, uintptr_t name, const uint8_t* data, size_t n, unsigned width)
@@ -183,16 +196,20 @@ bool rws_write_rows(rws_writer* w, uintptr_t name, const uint8_t* data, size_t n
     ? 16 : rws_matrix_cost(w, data, n * width, width);
   rws_prediction saved = w->prediction;
   memset(&w->prediction, 0, sizeof(w->prediction));
-  size_t bytes = (map->source_rows + 7) / 8;
   size_t cost = RWS_VARINT_MAX + 2;
-  if (map->mode == BITMAP)
-    cost += RWS_VARINT_MAX + bytes;
-  else if (map->mode == INDEX) {
-    /* The index uses no column predictors. Its cost stays fixed even
-       if several columns lose before one can pay for the whole map. */
-    if (!map->index_cost)
-      map->index_cost = rws_matrix_cost(w, (const uint8_t*) map->index, n * 4, 4);
-    cost += RWS_VARINT_MAX + map->index_cost;
+  if (map->mode != REUSE) {
+    /* Neither the bitmap nor the index uses column predictors. The cost
+       stays fixed even if several columns lose before one can pay for
+       the whole map. A contiguous selection compresses to a few bytes. */
+    if (!map->cost) {
+      if (map->mode == BITMAP) {
+        SEXP mask = PROTECT(selection(map));
+        map->cost = rws_matrix_cost(w, RAW(mask), (size_t) XLENGTH(mask), 1);
+        UNPROTECT(1);
+      } else
+        map->cost = rws_matrix_cost(w, (const uint8_t*) map->index, n * 4, 4);
+    }
+    cost += RWS_VARINT_MAX + map->cost;
   }
 
   if (cost < literal) {
@@ -204,12 +221,8 @@ bool rws_write_rows(rws_writer* w, uintptr_t name, const uint8_t* data, size_t n
       rws_put_varint(w, n);
       rws_category(w, RWS_STAT_numeric);
       if (map->mode == BITMAP) {
-        SEXP mask = PROTECT(Rf_allocVector(RAWSXP, bytes));
-        uint8_t* bits = RAW(mask);
-        memset(bits, 0, bytes);
-        for (size_t i = 0; i < n; i++)
-          bits[map->index[i] / 8] |= 1u << (map->index[i] % 8);
-        rws_put_bytes(w, bits, bytes);
+        SEXP mask = PROTECT(selection(map));
+        rws_put_bytes(w, RAW(mask), (size_t) XLENGTH(mask));
         UNPROTECT(1);
       } else {
         rws_writer_flush(w, 1);

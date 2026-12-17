@@ -1,0 +1,499 @@
+/*
+ * A libFuzzer target for rws_unserialize(). .clusterfuzzlite/build.sh
+ * builds it, and "Fuzz the reader" in vignettes/development.Rmd says how
+ * to run it.
+ *
+ * An R error is a clean rejection of the input. A crash, a hang, a
+ * sanitizer report or a leak is a finding, and so is
+ *
+ * - an object returned that contains itself other than through an
+ *   environment, external pointer or weak reference, which R's own
+ *   functions recurse into without end (#318, #339), and
+ * - reaching the limit on cons cells set below.
+ */
+
+#include <limits.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+#include "rws.h"
+
+#include <Rembedded.h>
+#include <Rinternals.h>
+#define R_INTERFACE_PTRS
+#include <Rinterface.h>
+
+#include "mutator.h"
+
+/* Not in R's API, but R exports them, and rws looks them up itself:
+   see choose_internals() in src/rws-compat.c. */
+SEXP (ATTRIB)(SEXP x);
+SEXP (FRAME)(SEXP x);
+SEXP (HASHTAB)(SEXP x);
+SEXP (PRCODE)(SEXP x);
+SEXP (PRENV)(SEXP x);
+SEXP (PRVALUE)(SEXP x);
+
+/* ---- R ---- */
+
+/* R is copied next to the fuzzer, which is all there is of it where
+   ClusterFuzzLite runs the fuzzer. */
+static void set_r_home(void)
+{
+  if (getenv("R_HOME") != NULL)
+    return;
+
+  char exe[PATH_MAX];
+  ssize_t n = readlink("/proc/self/exe", exe, sizeof(exe) - 1);
+  if (n <= 0)
+    return;
+  exe[n] = '\0';
+
+  char* slash = strrchr(exe, '/');
+  if (slash == NULL)
+    return;
+  *slash = '\0';
+
+  char home[PATH_MAX];
+  snprintf(home, sizeof(home), "%s/R/lib/R", exe);
+  setenv("R_HOME", home, 1);
+}
+
+static void discard(const char* text, int length, int stream)
+{
+  (void) text;
+  (void) length;
+  (void) stream;
+}
+
+/*
+ * R uses about 500,000 cons cells with every base package attached. A
+ * stream can describe millions more only through megabytes of decoded
+ * items, which mutation rarely builds; reaching the limit more likely
+ * means that the reader allocated cells before reading them, as in #340.
+ * A vector is different: by design a stream may ask for one 65536 times
+ * its size (#317), and R_MAX_VSIZE below makes that a clean rejection.
+ */
+#define CONS_LIMIT "4e6"
+#define CONS_LIMIT_ERROR "cons memory limit"
+
+/*
+ * The reader asks the rws package for the method of each wrapped object
+ * (init_wrappers() in src/rws-read.c). The package is not installed here,
+ * where its namespace would load a second copy of rws's C code, so without
+ * this stand-in the reader rejects any stream with wrapped objects before
+ * reading it. Its methods return what a wrapped object holds.
+ */
+#define STAND_IN_NAMESPACE \
+  "local({" \
+  "  ns <- new.env(parent = baseenv());" \
+  "  ns$find_unwrap <- function(class, package) function(x) x;" \
+  "  .Internal(registerNamespace('rws', ns))" \
+  "})"
+
+static void setup(void* unused)
+{
+  (void) unused;
+  rws_init();
+  R_ParseEvalString("options(warn = -1)", R_GlobalEnv);
+  R_ParseEvalString("invisible(mem.maxNSize(" CONS_LIMIT "))", R_GlobalEnv);
+  R_ParseEvalString(STAND_IN_NAMESPACE, R_GlobalEnv);
+}
+
+int LLVMFuzzerInitialize(int* argc, char*** argv)
+{
+  (void) argc;
+  (void) argv;
+
+  set_r_home();
+
+  /* By design a stream may ask for a vector 65536 times its own size
+     (#317). A cap makes the largest of those a clean rejection rather
+     than the fuzzer's out-of-memory report. */
+  setenv("R_MAX_VSIZE", "256Mb", 0);
+
+  /* R's handlers would hide a crash from the sanitizers and wait for an
+     answer to "Selection:". */
+  R_SignalHandlers = 0;
+
+  char* args[] = { "rws-fuzz", "--vanilla", "--quiet", "--no-echo" };
+  Rf_initEmbeddedR(sizeof(args) / sizeof(args[0]), args);
+
+  /* An input can name any package, and R reports each one it fails to
+     attach, which slows the fuzzer and buries its own output. The
+     sanitizers and this file write to stderr directly. */
+  R_Outputfile = NULL;
+  R_Consolefile = NULL;
+  ptr_R_WriteConsole = NULL;
+  ptr_R_WriteConsoleEx = discard;
+
+  if (!R_ToplevelExec(setup, NULL)) {
+    fprintf(stderr, "rws-fuzz: cannot initialize rws\n");
+    abort();
+  }
+
+  return 0;
+}
+
+/* ---- objects that contain themselves ---- */
+
+/*
+ * A depth-first walk of what the reader returned, in colours: an object
+ * on the path from the root is grey, and one whose children have all
+ * been walked is black. Reaching a grey object again is a cycle.
+ * References (environments, external pointers and weak references) are
+ * not on the path: R's own walkers do not go through them, and the reader
+ * lets a cycle pass through one (#335). Their children are walked as roots
+ * of their own once the walk from the object is done.
+ */
+
+enum { WHITE, GREY, BLACK };
+
+typedef struct entry {
+  SEXP key;
+  uint32_t generation;
+  uint8_t colour;
+} entry;
+
+/* Entries of earlier inputs are free, so nothing is cleared between them. */
+static entry* table;
+static size_t table_size;
+static size_t table_used;
+static uint32_t generation;
+
+typedef struct step {
+  SEXP x;
+  R_xlen_t next;
+} step;
+
+static step* path;
+static size_t path_size;
+static size_t path_used;
+
+static SEXP* pending;
+static size_t pending_size;
+static size_t pending_used;
+
+static void* grow(void* data, size_t* size, size_t element)
+{
+  size_t n = *size ? 2 * *size : 1024;
+  data = realloc(data, n * element);
+  if (data == NULL) {
+    fprintf(stderr, "rws-fuzz: out of memory\n");
+    abort();
+  }
+  *size = n;
+  return data;
+}
+
+static size_t slot_of(SEXP x, size_t size)
+{
+  uintptr_t h = (uintptr_t) x;
+  h ^= h >> 17;
+  h *= (uintptr_t) UINT64_C(0x9e3779b97f4a7c15);
+  return (size_t) (h >> 7) & (size - 1);
+}
+
+static entry* find_entry(SEXP x)
+{
+  size_t i = slot_of(x, table_size);
+  while (table[i].generation == generation && table[i].key != x)
+    i = (i + 1) & (table_size - 1);
+  return &table[i];
+}
+
+static void rehash(void)
+{
+  entry* old = table;
+  size_t old_size = table_size;
+  table_size = old_size ? 2 * old_size : 1 << 16;
+  table = calloc(table_size, sizeof(entry));
+  if (table == NULL) {
+    fprintf(stderr, "rws-fuzz: out of memory\n");
+    abort();
+  }
+
+  for (size_t i = 0; i < old_size; i++) {
+    if (old[i].generation == generation)
+      *find_entry(old[i].key) = old[i];
+  }
+  free(old);
+}
+
+static uint8_t colour_of(SEXP x)
+{
+  entry* e = find_entry(x);
+  return e->generation == generation ? e->colour : WHITE;
+}
+
+static void set_colour(SEXP x, uint8_t colour)
+{
+  entry* e = find_entry(x);
+  if (e->generation != generation) {
+    if (2 * (table_used + 1) > table_size) {
+      rehash();
+      e = find_entry(x);
+    }
+    table_used++;
+    e->key = x;
+    e->generation = generation;
+  }
+  e->colour = colour;
+}
+
+/* Whether an object can lead anywhere: as R's own walkers do, this
+   leaves out what a symbol or a string refers to, which is R's. */
+static int has_children(SEXP x)
+{
+  switch (TYPEOF(x)) {
+  case NILSXP:
+  case SYMSXP:
+  case CHARSXP:
+  case SPECIALSXP:
+  case BUILTINSXP:
+    return 0;
+  case LGLSXP:
+  case INTSXP:
+  case REALSXP:
+  case CPLXSXP:
+  case RAWSXP:
+  case STRSXP:
+    return ATTRIB(x) != R_NilValue;
+  default:
+    return 1;
+  }
+}
+
+static int is_reference(SEXP x)
+{
+  return TYPEOF(x) == ENVSXP || TYPEOF(x) == EXTPTRSXP || TYPEOF(x) == WEAKREFSXP;
+}
+
+/* The child of 'x' at 'i', or NULL past the last one. */
+static SEXP child(SEXP x, R_xlen_t i)
+{
+  if (i == 0)
+    return ATTRIB(x);
+  i--;
+
+  switch (TYPEOF(x)) {
+  case ENVSXP:
+    return i == 0 ? R_ParentEnv(x) : i == 1 ? FRAME(x) : i == 2 ? HASHTAB(x) : NULL;
+  case LISTSXP:
+  case LANGSXP:
+  case DOTSXP:
+  case BCODESXP:
+    return i == 0 ? TAG(x) : i == 1 ? CAR(x) : i == 2 ? CDR(x) : NULL;
+  case CLOSXP:
+    return i == 0 ? R_ClosureFormals(x) : i == 1 ? R_ClosureBody(x) : i == 2 ? R_ClosureEnv(x) : NULL;
+  case PROMSXP:
+    return i == 0 ? PRCODE(x) : i == 1 ? PRVALUE(x) : i == 2 ? PRENV(x) : NULL;
+  case EXTPTRSXP:
+    return i == 0 ? R_ExternalPtrTag(x) : i == 1 ? R_ExternalPtrProtected(x) : NULL;
+  case WEAKREFSXP:
+    return i == 0 ? R_WeakRefKey(x) : i == 1 ? R_WeakRefValue(x) : NULL;
+  case VECSXP:
+  case EXPRSXP:
+    return i < XLENGTH(x) ? VECTOR_ELT(x, i) : NULL;
+  default:
+    return NULL;
+  }
+}
+
+static SEXP find_cell(SEXP cells, SEXP sym)
+{
+  for (; cells != R_NilValue; cells = CDR(cells)) {
+    if (TAG(cells) == sym)
+      return cells;
+  }
+  return NULL;
+}
+
+/* What a binding holds, as it is: a promise is not forced. NULL if the
+   symbol is unbound or the binding is active. */
+static SEXP plain_value(SEXP sym, SEXP env)
+{
+  SEXP cell = NULL;
+  SEXP table = HASHTAB(env);
+  if (table == R_NilValue) {
+    cell = find_cell(FRAME(env), sym);
+  } else {
+    for (R_xlen_t i = 0; cell == NULL && i < XLENGTH(table); i++)
+      cell = find_cell(VECTOR_ELT(table, i), sym);
+  }
+
+  if (cell == NULL || R_BindingIsActive(sym, env))
+    return NULL;
+  return CAR(cell);
+}
+
+/*
+ * R_IsNamespaceEnv() looks up '.__NAMESPACE__.' and its 'spec' by value,
+ * which calls the function of an active binding of either name: here, R
+ * code from the input, run outside any R context; so would forcing a
+ * promise. A namespace has neither. As is_namespace() in src/rws-write.c.
+ */
+static int is_namespace(SEXP env)
+{
+  SEXP info = plain_value(R_NamespaceEnvSymbol, env);
+  if (info == NULL || TYPEOF(info) != ENVSXP)
+    return 0;
+
+  SEXP spec = plain_value(R_SpecSymbol, info);
+  return spec != NULL && TYPEOF(spec) == STRSXP && XLENGTH(spec) > 0;
+}
+
+/* R's own environments are left out: their contents are not the input's. */
+static void note_reference(SEXP x)
+{
+  if (colour_of(x) != WHITE)
+    return;
+  if (TYPEOF(x) == ENVSXP &&
+      (x == R_GlobalEnv || x == R_BaseEnv || x == R_EmptyEnv || x == R_BaseNamespace ||
+       is_namespace(x) || R_IsPackageEnv(x)))
+    return;
+
+  set_colour(x, BLACK);
+  if (pending_used == pending_size)
+    pending = grow(pending, &pending_size, sizeof(SEXP));
+  pending[pending_used++] = x;
+}
+
+static void report_cycle(SEXP x)
+{
+  fprintf(
+    stderr,
+    "rws-fuzz: rws_unserialize() returned an object that contains itself: "
+    "a %s is reached again from inside itself\n",
+    Rf_type2char(TYPEOF(x))
+  );
+  abort();
+}
+
+static void walk(SEXP root)
+{
+  if (is_reference(root)) {
+    note_reference(root);
+    return;
+  }
+  if (!has_children(root) || colour_of(root) != WHITE)
+    return;
+
+  set_colour(root, GREY);
+  path_used = 0;
+  if (path_size == 0)
+    path = grow(path, &path_size, sizeof(step));
+  path[path_used++] = (step) { root, 0 };
+
+  while (path_used > 0) {
+    step* top = &path[path_used - 1];
+    SEXP x = child(top->x, top->next++);
+    if (x == NULL) {
+      set_colour(top->x, BLACK);
+      path_used--;
+      continue;
+    }
+
+    if (is_reference(x)) {
+      note_reference(x);
+      continue;
+    }
+    if (!has_children(x))
+      continue;
+
+    uint8_t colour = colour_of(x);
+    if (colour == GREY)
+      report_cycle(x);
+    if (colour == BLACK)
+      continue;
+
+    set_colour(x, GREY);
+    if (path_used == path_size)
+      path = grow(path, &path_size, sizeof(step));
+    path[path_used++] = (step) { x, 0 };
+  }
+}
+
+static void check_result(SEXP x)
+{
+  if (++generation == 0) {
+    memset(table, 0, table_size * sizeof(entry));
+    generation = 1;
+  }
+  table_used = 0;
+  if (table == NULL)
+    rehash();
+  pending_used = 0;
+
+  walk(x);
+
+  while (pending_used > 0) {
+    SEXP x = pending[--pending_used];
+    SEXP c;
+    for (R_xlen_t i = 0; (c = child(x, i)) != NULL; i++)
+      walk(c);
+  }
+}
+
+/* ---- inputs ---- */
+
+typedef struct input {
+  const uint8_t* data;
+  size_t size;
+} input;
+
+static SEXP read_input(void* data)
+{
+  input* in = data;
+  return rws_unserialize(in->data, in->size);
+}
+
+/* R returns this through a closure, so it has to be an R object. */
+static SEXP reject(SEXP condition, void* data)
+{
+  const char* message = "";
+  if (TYPEOF(condition) == VECSXP && XLENGTH(condition) > 0) {
+    SEXP text = VECTOR_ELT(condition, 0);
+    if (TYPEOF(text) == STRSXP && XLENGTH(text) > 0)
+      message = CHAR(STRING_ELT(text, 0));
+  }
+
+  if (strncmp(message, CONS_LIMIT_ERROR, strlen(CONS_LIMIT_ERROR)) == 0) {
+    fprintf(stderr, "rws-fuzz: reading the input reached the limit on cons cells: %s\n", message);
+    abort();
+  }
+
+  *(int*) data = 1;
+  return R_NilValue;
+}
+
+int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
+{
+  input in = { data, size };
+  int rejected = 0;
+  SEXP result = PROTECT(R_tryCatchError(read_input, &in, reject, &rejected));
+  if (!rejected)
+    check_result(result);
+  UNPROTECT(1);
+  return 0;
+}
+
+/*
+ * R loses some of what it allocates with R_Calloc() when an error unwinds
+ * past it: when the input ends inside a long string, ReadItem() in R's
+ * serialize.c, which read_native() calls, leaves the string's buffer:
+ * https://bugs.r-project.org/show_bug.cgi?id=19157. rws never calls
+ * R_Calloc(), so a leak through it is R's.
+ */
+const char* __lsan_default_suppressions(void)
+{
+  return "leak:R_chk_calloc\n";
+}
+
+size_t LLVMFuzzerCustomMutator(uint8_t* data, size_t size, size_t max_size, unsigned int seed)
+{
+  return rws_fuzz_mutate(data, size, max_size, seed);
+}
