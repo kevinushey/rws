@@ -191,7 +191,7 @@ columns, even if a later predictor makes every row different.</p>
 <span><span class="va">qr_matrix</span> <span class="op">&lt;-</span> <span class="va">fit</span><span class="op">$</span><span class="va">qr</span><span class="op">$</span><span class="va">qr</span></span>
 <span><span class="fu">sizes</span><span class="op">(</span><span class="va">qr_matrix</span><span class="op">)</span></span></code></pre></div>
 <pre><code><span><span class="co">##     none     fast balanced  compact </span></span>
-<span><span class="co">##   640431    44711     4935     4866</span></span></code></pre>
+<span><span class="co">##   640431    44188     4935     4866</span></span></code></pre>
 <div class="sourceCode" id="cb9"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/base/identical.html" class="external-link">identical</a></span><span class="op">(</span><span class="fu"><a href="../reference/rws_write.html">rws_unserialize</a></span><span class="op">(</span><span class="fu"><a href="../reference/rws_write.html">rws_serialize</a></span><span class="op">(</span><span class="va">qr_matrix</span><span class="op">)</span><span class="op">)</span>, <span class="va">qr_matrix</span><span class="op">)</span></span></code></pre></div>
 <pre><code><span><span class="co">## [1] TRUE</span></span></code></pre>
@@ -239,24 +239,22 @@ level 6 and keeps it only when smaller.</p>
 <div class="section level2">
 <h2 id="sharing-compressed-files">Sharing compressed files<a class="anchor" aria-label="anchor" href="#sharing-compressed-files"></a>
 </h2>
-<p>rws 0.2.0 reads and writes only format 2, even with
-<code>compress = FALSE</code>. Within format 2, upgrade readers before
-writers. A newer writer can use an encoding that an older reader
+<p>This build reads and writes only format 1, even with
+<code>compress = FALSE</code>. From this build on, upgrade readers
+before writers. A newer writer can use an encoding that an older reader
 lacks.</p>
-<p>If you still use format 1, first move your readers and then your
-writers to a build such as <a href="https://github.com/kevinushey/rws/tree/d7687a135228553677e16e7953297cdcfc315010" class="external-link"><code>d7687a1</code></a>
-that reads both formats and writes format 2. Use that build to read and
-resave any format 1 files or raw vectors you need. Once all your inputs
-are in format 2, you can switch to this build.</p>
 <p>The reader checks the format version and required features before
 restoring workspace bindings. Other errors can occur later in a load, so
 use a fresh environment if partial results would be a problem.</p>
-<p>If you save a file or raw vector with rws 0.2.0 or a later stable
-release, every subsequent release will be able to read it, in any
-compression mode. A writer may choose a different encoding for the same
-object. The guarantee covers restored values and documented sharing and
-binding behavior. It excludes development builds and assumes a supported
-platform and compatible R, packages and wrapper methods.</p>
+<p>The format is provisional until the first CRAN release of rws. Until
+then, a later build may not read files or raw vectors written now, and
+this build cannot read those saved by earlier builds. Starting with the
+first CRAN release, every subsequent release will be able to read files
+and raw vectors from earlier releases, in any compression mode. A writer
+may choose a different encoding for the same object. The guarantee
+covers restored values and documented sharing and binding behavior. It
+excludes development builds and assumes a supported platform and
+compatible R, packages and wrapper methods.</p>
 <p>Some compressed numeric vectors require IEEE 754 double-precision
 division with rounding to nearest. Use <code>compress = FALSE</code> to
 exchange files with a build that evaluates expressions in extended

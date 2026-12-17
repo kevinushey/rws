@@ -102,14 +102,14 @@ single byte in the header tells the reader what to expect next. A
 workspace (<code>W</code>) contains a set of bindings. A single object
 (<code>O</code>) contains one item, which can itself contain other
 items. An end marker follows the content.</p>
-<p>Version 2 starts with eight magic bytes, the content byte, the
-version byte and a one-byte count of the bytes in the required feature
-bitmap. Bit zero is the low bit of the first byte. The writer reserves
-space for every feature it can emit and sets bits only for features the
-stream uses. This lets it finish the header after the last block without
-moving the payload. The native encoding name, when present, follows the
+<p>Format 1 starts with eight magic bytes, the content byte, the version
+byte and a one-byte count of the bytes in the required feature bitmap.
+Bit zero is the low bit of the first byte. The writer reserves space for
+every feature it can emit and sets bits only for features the stream
+uses. This lets it finish the header after the last block without moving
+the payload. The native encoding name, when present, follows the
 bitmap.</p>
-<p>The reader accepts only version 2. It treats omitted high bytes as
+<p>The reader accepts only version 1. It treats omitted high bytes as
 zero and rejects any unknown set bit before restoring bindings.</p>
 <p>Here is the complete layout of <code>shared</code> after the header.
 The bytes in the left column are hexadecimal.</p>
@@ -179,12 +179,11 @@ place. A slot named <code>tsp</code> can survive <code><a href="https://rdrr.io/
 even when it holds a factor. In both cases the stored values and their
 sharing survive a round trip. As with base R, successful loading does
 not guarantee that every operation on the object will work.</p>
-<p>Format 2 preserves attribute order even when <code>dimnames</code>
-precedes <code>dim</code> or a name occurs more than once. Some format 1
-writers used bits <code>20</code> and <code>40</code> on attribute names
-to mark exchanged dimensions and stored slot values. Format 2 rejects
-either bit on a symbol or reference naming an attribute. Both bits keep
-their meanings on the NULL tag that ends the list.</p>
+<p>Format 1 preserves attribute order even when <code>dimnames</code>
+precedes <code>dim</code> or a name occurs more than once. The reader
+rejects bits <code>20</code> and <code>40</code> on a symbol or
+reference naming an attribute. Both bits keep their meanings on the NULL
+tag that ends the list.</p>
 <p>Lengths and IDs use a variable number of bytes. Each byte contributes
 seven bits, least significant group first, and its high bit says whether
 another byte follows. That puts IDs 0 through 127 in one byte each and

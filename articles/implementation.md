@@ -41,14 +41,14 @@ header tells the reader what to expect next. A workspace (`W`) contains
 a set of bindings. A single object (`O`) contains one item, which can
 itself contain other items. An end marker follows the content.
 
-Version 2 starts with eight magic bytes, the content byte, the version
+Format 1 starts with eight magic bytes, the content byte, the version
 byte and a one-byte count of the bytes in the required feature bitmap.
 Bit zero is the low bit of the first byte. The writer reserves space for
 every feature it can emit and sets bits only for features the stream
 uses. This lets it finish the header after the last block without moving
 the payload. The native encoding name, when present, follows the bitmap.
 
-The reader accepts only version 2. It treats omitted high bytes as zero
+The reader accepts only version 1. It treats omitted high bytes as zero
 and rejects any unknown set bit before restoring bindings.
 
 Here is the complete layout of `shared` after the header. The bytes in
@@ -106,12 +106,10 @@ factor. In both cases the stored values and their sharing survive a
 round trip. As with base R, successful loading does not guarantee that
 every operation on the object will work.
 
-Format 2 preserves attribute order even when `dimnames` precedes `dim`
-or a name occurs more than once. Some format 1 writers used bits `20`
-and `40` on attribute names to mark exchanged dimensions and stored slot
-values. Format 2 rejects either bit on a symbol or reference naming an
-attribute. Both bits keep their meanings on the NULL tag that ends the
-list.
+Format 1 preserves attribute order even when `dimnames` precedes `dim`
+or a name occurs more than once. The reader rejects bits `20` and `40`
+on a symbol or reference naming an attribute. Both bits keep their
+meanings on the NULL tag that ends the list.
 
 Lengths and IDs use a variable number of bytes. Each byte contributes
 seven bits, least significant group first, and its high bit says whether

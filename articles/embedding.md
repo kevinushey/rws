@@ -96,9 +96,7 @@ The `rws-sys` crate declares the C API and builds the library from
 source. Building the crate requires a C compiler. You can build and link
 without installing R.
 
-This example uses the development version from GitHub. To use rws 0.2.0,
-set `rev` in the `rws-sys` dependency to the full SHA of the merge
-commit for [PR \#311](https://github.com/kevinushey/rws/pull/311).
+This example uses the development version from GitHub.
 
 ``` toml
 [dependencies]

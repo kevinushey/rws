@@ -130,16 +130,21 @@ set of objects under each, and reads every file under every R.</p>
 <div class="section level2">
 <h2 id="check-format-compatibility">Check format compatibility<a class="anchor" aria-label="anchor" href="#check-format-compatibility"></a>
 </h2>
-<p>rws 0.2.0 is the first release with a stable file format (format 2).
-Each new release must read files and raw vectors from earlier stable
-releases starting with 0.2.0, preserving the documented sharing and
-binding behavior. The format version and the package version are
-independent. Run the fixture suite against each release build.</p>
-<p>The suite reads frozen format 2 files in
-<code>tests/fixtures/v2/</code> and checks them against the object
+<p>Format 1 is provisional until the first CRAN release of rws. That
+release sets the compatibility boundary: every subsequent release must
+read files and raw vectors written by earlier releases, preserving the
+documented sharing and binding behavior. At that release, record its
+version here and in the user documentation, and run the fixture suite
+against the release build. Until then the format may still change, but
+only on purpose; the fixtures catch accidental changes. The format
+version and the package version are independent.</p>
+<p>The suite reads frozen format 1 files in
+<code>tests/fixtures/v1/</code> and checks them against the object
 definitions in <code>tests/fixtures/values.R</code>. The manifest
-records each file’s writer commit and checksum. The first snapshot used
-commit <code>395b94a</code>, R 4.6.1,
+records each file’s writer commit and checksum. Those commits wrote
+format 2, which was renumbered as format 1 without other changes, so the
+version byte of each file was rewritten from 2 to 1. The first snapshot
+used commit <code>395b94a</code>, R 4.6.1,
 <code>aarch64-apple-darwin23</code> and <code>C.UTF-8</code>. Keeping
 these regression inputs does not extend the release guarantee to
 development builds.</p>
@@ -168,14 +173,14 @@ installed, generate candidates in an empty directory.</p>
 <span id="cb5-2"><a href="#cb5-2" tabindex="-1"></a><span class="ex">Rscript</span> <span class="at">--vanilla</span> tools/write-format-fixtures.R <span class="st">"</span><span class="va">$out</span><span class="st">"</span></span></code></pre></div>
 </li>
 <li><p>Check that the new file requires the intended feature. Add only
-the new example to <code>tests/fixtures/v2/</code> and record its writer
+the new example to <code>tests/fixtures/v1/</code> and record its writer
 commit, compression mode, checksum and coverage in
 <code>manifest.tsv</code>. Never regenerate the checked-in files in
 place. For another format version, start a new directory.</p></li>
 <li><p>Test the restored objects in
 <code>tests/suite/test-format-compatibility.R</code> and add rejection
 cases to <code>tests/suite/test-header.R</code>. The suite compares the
-union of the frozen version 2 bitmaps with the features recognized by
+union of the frozen version 1 bitmaps with the features recognized by
 the reader. That check catches missing feature examples. One feature bit
 can cover several prediction or column methods. The suite checks their
 method IDs in the block payloads as well. The object tests check what
@@ -185,7 +190,7 @@ the reader actually restores.</p></li>
 <div class="section level3">
 <h3 id="adding-an-item-kind">Adding an item kind<a class="anchor" aria-label="anchor" href="#adding-an-item-kind"></a>
 </h3>
-<p>All 32 values of the five-bit kind field are assigned. Format 2
+<p>All 32 values of the five-bit kind field are assigned. Format 1
 reserves the exact tag byte <code>0x3f</code> for future kinds. No
 current writer uses this tag. Compare the whole byte before masking off
 the flags. Only <code>0x1f</code> ends the stream. Where an attribute

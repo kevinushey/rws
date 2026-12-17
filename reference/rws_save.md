@@ -140,21 +140,25 @@ control list. Linux links to open file descriptors, such as
 
 ## Format compatibility
 
-rws 0.2.0 reads and writes only format 2, even with compression off. It
+The file format is provisional until the first CRAN release of rws. This
+build reads and writes only format 1, even with compression off. It
 rejects other format versions before restoring any workspace bindings.
+It cannot read files or raw vectors saved by earlier builds, and those
+that predate format 2 can fail partway through a load. Until the first
+CRAN release, a later build may not read files and raw vectors written
+by this one.
 
 A file or raw vector must contain exactly one stream. Readers reject
 trailing bytes, including a second stream. This check happens at the
 end, so `rws_load()` may already have assigned bindings. There is no
 checksum for the whole stream. A change to a value can go undetected.
 
-Format 2 is stable as of rws 0.2.0. Files and raw vectors written by rws
-0.2.0 or a later stable release in any compression mode will be readable
-by all subsequent releases. This covers restored values and documented
-sharing and binding behavior on supported platforms. It excludes
-development builds. Objects that rely on R's own serialization, packages
-or registered wrappers still require compatible versions of those
-dependencies.
+Starting with the first CRAN release, files and raw vectors written by a
+release in any compression mode will be readable by all subsequent
+releases. This covers restored values and documented sharing and binding
+behavior on supported platforms. It excludes development builds. Objects
+that rely on R's own serialization, packages or registered wrappers
+still require compatible versions of those dependencies.
 
 An older reader can reject a newer format or an unknown required
 feature. Writers may change compression choices and produce different
