@@ -1173,6 +1173,161 @@ static int nested_write_fails(void)
   return !caught || intact != TRUE;
 }
 
+/* ---- an R without some of its internals ---- */
+
+void* embed_r_symbol(const char* name);
+
+/* The internal of R's that the lookup below acts as if R did not have. */
+static const char* hidden;
+
+static void* lookup_without(const char* name, void* data)
+{
+  (void) data;
+  return strcmp(name, hidden) == 0 ? NULL : embed_r_symbol(name);
+}
+
+/* An object that needs the internal a run leaves out: the note that 'b'
+   was left to its default needs every internal of R's that it names. */
+#define EMBED_MISSING_ARGUMENT "f <- function(a, b = 2) environment(); environment(f) <- baseenv(); f(1)"
+
+/* The internals that a run can leave out: R code for whether the running
+   R is to have it for rws to start, and for an object that writing or
+   reading needs it for, if there is one. */
+static const struct {
+  const char* name;
+  const char* required;
+  const char* object;
+} internals[] = {
+  { "SETLEVELS", "FALSE", EMBED_MISSING_ARGUMENT },
+  { "HASHTAB", "FALSE", "new.env(parent = emptyenv())" },
+  { "R_tryWrap", "FALSE", NULL },
+  /* the growable bit, which R's serialization writes before 4.6 */
+  { "LEVELS", "getRversion() < '4.6.0'", "quote(f(x))" },
+  /* the stand-ins for R_MakeDelayedBinding() and R_MakeForcedBinding() before 4.6 */
+  { "Rf_allocSExp", "getRversion() < '4.6.0'", "f <- function(...) { list(...); environment() }; environment(f) <- baseenv(); f(1 + 1)" },
+  /* the stand-in for R_existsVarInFrame() before 4.2 */
+  { "R_findVarLocInFrame", "getRversion() < '4.2.0'", EMBED_MISSING_ARGUMENT },
+  { "SET_ATTRIB", "TRUE", NULL }
+};
+
+static SEXP init_without(void* data)
+{
+  (void) data;
+  rws_init_with(lookup_without, NULL);
+  return R_NilValue;
+}
+
+static SEXP write_and_read(void* data)
+{
+  SEXP bytes = PROTECT(rws_serialize(data, NULL));
+  SEXP object = rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes));
+  UNPROTECT(1);
+  return object;
+}
+
+static SEXP note_message(SEXP condition, void* data)
+{
+  SEXP message = TYPEOF(condition) == VECSXP && XLENGTH(condition) > 0 ? VECTOR_ELT(condition, 0) : R_NilValue;
+  if (TYPEOF(message) == STRSXP && XLENGTH(message) == 1)
+    snprintf(data, 256, "%s", CHAR(STRING_ELT(message, 0)));
+  else
+    snprintf(data, 256, "an error without a message");
+  return R_NilValue;
+}
+
+/* Whether plain data, saved and loaded, comes back as it was. */
+static int plain_data_fails(void)
+{
+  SEXP saved = PROTECT(new_workspace());
+  evaluate(
+    "df <- data.frame(a = 1:3, b = letters[1:3], c = c(0.5, NA, 2));"
+    "f <- factor(c('low', 'high', NA));"
+    "l <- list(1L, 'a', NULL, list(TRUE));"
+    "m <- matrix(1:6, 2, dimnames = list(c('a', 'b'), NULL))",
+    saved
+  );
+
+  SEXP df = Rf_eval(Rf_install("df"), saved);
+  SEXP copy = PROTECT(write_and_read(df));
+  int fails = !R_compute_identical(copy, df, 0);
+
+  SEXP path = PROTECT(evaluate("tempfile(fileext = '.rws')", R_BaseEnv));
+  rws_save(saved, CHAR(STRING_ELT(path, 0)), NULL);
+  SEXP loaded = PROTECT(new_workspace());
+  rws_load(CHAR(STRING_ELT(path, 0)), loaded);
+  remove(CHAR(STRING_ELT(path, 0)));
+  Rf_defineVar(Rf_install("saved"), saved, loaded);
+  SEXP same = evaluate("identical(mget(ls(saved), environment()), mget(ls(saved), saved))", loaded);
+  if (Rf_asLogical(same) != TRUE)
+    fails = 1;
+
+  UNPROTECT(4);
+  return fails;
+}
+
+/*
+ * Run under an R that acts as if it did not have the internal 'hidden'.
+ * Initializing fails, naming it, if the running R is to have it. If not,
+ * plain data is saved and loaded as ever, and an object that needs the
+ * internal fails with an R error that names it.
+ */
+static void run_without(void* data)
+{
+  int* failed = data;
+  *failed = 0;
+
+  size_t i = 0;
+  while (i < sizeof(internals) / sizeof(internals[0]) && strcmp(internals[i].name, hidden) != 0)
+    i++;
+  if (i == sizeof(internals) / sizeof(internals[0])) {
+    printf("FAILED: no test leaves out %s\n", hidden);
+    *failed = 1;
+    return;
+  }
+
+  int required = Rf_asLogical(evaluate(internals[i].required, R_BaseEnv)) == TRUE;
+  char message[256] = "";
+  R_tryCatchError(init_without, NULL, note_message, message);
+  if (required) {
+    /* naming it once, though more than one choice can need it */
+    const char* lacks = "does not have what rws needs of it: ";
+    const char* named = strstr(message, lacks);
+    *failed = named == NULL || strcmp(named + strlen(lacks), hidden) != 0;
+    if (*failed)
+      printf("FAILED: initializing without %s: '%s', where an error naming it was expected\n", hidden, message);
+  } else if (message[0] != '\0') {
+    printf("FAILED: initializing without %s: '%s'\n", hidden, message);
+    *failed = 1;
+  } else {
+    if (plain_data_fails()) {
+      printf("FAILED: plain data without %s\n", hidden);
+      *failed = 1;
+    }
+
+    if (internals[i].object != NULL) {
+      SEXP object = PROTECT(evaluate(internals[i].object, R_GlobalEnv));
+      R_tryCatchError(write_and_read, object, note_message, message);
+      UNPROTECT(1);
+
+      char expected[128];
+      snprintf(expected, sizeof(expected), "does not have %s, which rws needs for", hidden);
+      if (strstr(message, expected) == NULL) {
+        printf("FAILED: without %s: '%s', where an error naming it was expected\n", hidden, message);
+        *failed = 1;
+      }
+    }
+  }
+
+  SEXP version = evaluate("R.version.string", R_BaseEnv);
+  printf(
+    "%s: without %s, which rws %s: %s\n",
+    *failed ? "FAILED" : "ok",
+    hidden,
+    required ? "needs to start" : "can start without",
+    CHAR(STRING_ELT(version, 0))
+  );
+}
+
 /* Run under R_ToplevelExec(), which is where an R error from the library ends up. */
 static void run(void* data)
 {
@@ -1237,12 +1392,18 @@ int main(int argc, char** argv)
     return EXIT_SUCCESS;
   }
 
+  void (*body)(void*) = run;
+  if (argc == 3 && !strcmp(argv[1], "--without")) {
+    hidden = argv[2];
+    body = run_without;
+  }
+
   /* "-s" rather than "--no-echo", which R 3.6 does not know */
   char* args[] = { "rws-embed", "--vanilla", "--quiet", "-s" };
   Rf_initEmbeddedR(sizeof(args) / sizeof(args[0]), args);
 
   int failed = 1;
-  if (!R_ToplevelExec(run, &failed)) {
+  if (!R_ToplevelExec(body, &failed)) {
     printf("FAILED: an R error\n");
     failed = 1;
   }

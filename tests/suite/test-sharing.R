@@ -178,6 +178,45 @@ test_that("a wrapper and the vector inside it make no loop", {
   expect_lt(length(utils::capture.output(.Internal(inspect(out)))), 10)
 })
 
+test_that("a vector after a wrapper whose attributes lead to what holds it makes no loop", {
+  # The wrapper is read first, inside an environment, and has the data.
+  # Its attribute is the list that holds the vector, so a wrapper around
+  # it would put the vector inside itself, whether the vector is read in
+  # that list, beside the wrapper, or in another environment. The vector
+  # takes the contents alone, sharing the elements of a list.
+  for (x in list(runif(1000), lapply(1:100, function(i) runif(10)))) {
+    for (shape in c("in the list", "beside", "apart")) {
+      e1 <- new.env(parent = emptyenv())
+      e2 <- new.env(parent = emptyenv())
+      outer <- if (shape == "apart") list(e1, e2, x) else list(e1, x)
+      w <- x
+      attr(w, "back") <- outer
+      if (!is_altrep(w))
+        next
+      if (shape == "beside")
+        e1$pair <- list(w, x)
+      else
+        e1$w <- w
+      if (shape == "apart")
+        e2$x <- x
+
+      out <- roundtrip(outer)
+      w_out <- if (shape == "beside") out[[1]]$pair[[1]] else out[[1]]$w
+      x_out <- out[[length(out)]]
+      expect_true(same_object(attr(w_out, "back"), out))
+      expect_false(is_altrep(x_out) && same_object(altrep_data1(x_out), w_out))
+      expect_identical(x_out[], x)
+      expect_identical(c(w_out), x)
+      if (shape == "beside")
+        expect_true(same_object(out[[1]]$pair[[2]], x_out))
+      if (shape == "apart")
+        expect_true(same_object(out[[2]]$x, x_out))
+      if (is.list(x))
+        expect_true(same_object(x_out[[100]], w_out[[100]]))
+    }
+  }
+})
+
 test_that("a list and a wrapper around it share their elements", {
   # vectors that nothing but the list refers to
   l <- lapply(1:100, function(i) runif(10))

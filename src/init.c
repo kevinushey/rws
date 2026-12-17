@@ -177,6 +177,34 @@ static SEXP r_rws_exact_division(void)
   return Rf_ScalarLogical(RWS_EXACT_DIVISION);
 }
 
+/* The names of the internals of R's that rws can do without. */
+static SEXP r_rws_optional_internals(void)
+{
+  R_xlen_t n = 0;
+  while (rws_optional_internal((size_t) n) != NULL)
+    n++;
+
+  SEXP names = PROTECT(Rf_allocVector(STRSXP, n));
+  for (R_xlen_t i = 0; i < n; i++)
+    SET_STRING_ELT(names, i, Rf_mkChar(rws_optional_internal((size_t) i)));
+
+  UNPROTECT(1);
+  return names;
+}
+
+/* Take each internal of 'names' away from rws, or give it back; which of
+   them rws can do without under this R. */
+static SEXP r_rws_forget_internals(SEXP names, SEXP forget)
+{
+  R_xlen_t n = XLENGTH(names);
+  SEXP forgotten = PROTECT(Rf_allocVector(LGLSXP, n));
+  for (R_xlen_t i = 0; i < n; i++)
+    LOGICAL(forgotten)[i] = rws_forget_internal(CHAR(STRING_ELT(names, i)), Rf_asLogical(forget) == TRUE);
+
+  UNPROTECT(1);
+  return forgotten;
+}
+
 /* An object of type "object" without the S4 bit, as S7 creates. */
 static SEXP r_rws_bare_object(void)
 {
@@ -502,6 +530,8 @@ static const R_CallMethodDef call_methods[] = {
   { "r_rws_format_features", (DL_FUNC) &r_rws_format_features, 0 },
   { "r_rws_digest", (DL_FUNC) &r_rws_digest, 1 },
   { "r_rws_exact_division", (DL_FUNC) &r_rws_exact_division, 0 },
+  { "r_rws_optional_internals", (DL_FUNC) &r_rws_optional_internals, 0 },
+  { "r_rws_forget_internals", (DL_FUNC) &r_rws_forget_internals, 2 },
   { "r_rws_bare_object", (DL_FUNC) &r_rws_bare_object, 0 },
   { "r_rws_fresh_state", (DL_FUNC) &r_rws_fresh_state, 1 },
   { "r_rws_diagnostics", (DL_FUNC) &r_rws_diagnostics, 1 },

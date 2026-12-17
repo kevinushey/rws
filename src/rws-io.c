@@ -1012,8 +1012,13 @@ void rws_reader_close(rws_reader* r)
   free(r->codes);
   free(r->translated);
   free(r->string_pages);
-  free(r->open_objects);
+  free(r->object_bits);
   free(r->open_ids);
+  free(r->open_reach);
+  free(r->reach.pending);
+  free(r->reach.entries);
+  free(r->reach.nodes);
+  free(r->reach.stack);
   rws_zstd_decoder_free(r->decoder);
 
   if (r->to_native != NULL && r->to_native != (void*) -1)

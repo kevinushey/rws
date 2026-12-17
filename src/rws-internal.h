@@ -854,6 +854,35 @@ typedef struct rws_id_table {
   R_xlen_t capacity; /* entries across all pages */
 } rws_id_table;
 
+/* A completed object that still reaches an unfinished one; see settle_reach(). */
+typedef struct rws_reach_node {
+  R_xlen_t id;      /* -1 for an empty slot */
+  R_xlen_t highest; /* see reached() */
+  size_t start;     /* its entries in rws_reach.entries */
+  size_t count;
+  size_t contents;  /* how many of them come from other than its attributes */
+} rws_reach_node;
+
+typedef struct rws_reach_frame {
+  size_t slot;
+  size_t next;
+} rws_reach_frame;
+
+/* What objects reach other than through a reference object, by id. */
+typedef struct rws_reach {
+  R_xlen_t* pending;     /* for the objects being read, innermost last */
+  size_t n_pending;
+  size_t pending_capacity;
+  R_xlen_t* entries;     /* for completed objects */
+  size_t n_entries;
+  size_t entries_capacity;
+  rws_reach_node* nodes; /* open addressing on the id */
+  size_t n_nodes;
+  size_t node_capacity;  /* zero or a power of two */
+  rws_reach_frame* stack; /* for update_reach() */
+  size_t stack_capacity;
+} rws_reach;
+
 typedef struct rws_reader {
   const uint8_t* cur;
   const uint8_t* end;
@@ -906,22 +935,26 @@ typedef struct rws_reader {
   rws_zstd_decoder* decoder;
   uint32_t* codes;  /* for rws_unpack() */
 
-  SEXP tables;      /* protected list holding the two tables and the roots */
+  SEXP tables;      /* protected list holding the two tables, the roots and target_names */
   rws_id_table objects;
   rws_id_table strings;
   const SEXP* first_strings; /* STRING_PTR_RO() of the first page */
   const SEXP** string_pages; /* cached pointers for all pages once there are several */
-  uint8_t* open_objects; /* one bit per unfinished object id; see open_object() */
-  size_t open_size;      /* in bytes */
+  uint8_t* object_bits;  /* two per object id: unfinished, and has a node; see open_object() */
+  size_t object_bits_size; /* in bytes */
   R_xlen_t* open_ids;    /* the ids set there, in the order they were opened */
+  size_t* open_reach;    /* reach.n_pending when each was opened */
   size_t n_open;
   size_t open_capacity;
   R_xlen_t open_from;    /* older ids are reachable through a reference object */
+  rws_reach reach;
   SEXP roots;       /* the objects that are being read; see keep() */
   R_xlen_t n_roots;
 
   SEXP root_env;    /* RWS_ROOT_ENV resolves to this; NULL when reading an object */
   SEXP unlocked;    /* workspace binding to lock again if assignment fails */
+  SEXP target_names; /* NULL until shadowed_by_name() lists them */
+  const struct rws_filling* filling; /* lists whose elements are being read; see read_list() */
 
 
   /* The variable of a workspace that is being read, for a message. */

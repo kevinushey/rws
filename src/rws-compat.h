@@ -20,10 +20,13 @@
  * and newer ones no longer export. How it chooses is in rws-compat.c.
  *
  * What R's own serialization keeps and its API cannot reach is reached
- * through R's internals: see "R internals" below. A version of R that
- * takes one of those away makes initializing fail, with an error that
- * names what is missing, rather than keeping the program that uses this
- * library from starting.
+ * through R's internals: see "R internals" below. Initializing needs only
+ * those that every object may need under the running R, and those that a
+ * stand-in for a newer R's API is made of, which from R 4.6 on leaves the
+ * two that attach attributes: see require_internal(). A version of R that
+ * takes another one away makes reading or writing an object that needs it
+ * fail, with an error that names the internal and what it was needed for,
+ * and leaves every other object as it was.
  *
  * R's headers define some of R's entry points as macros, and not the same
  * ones in every version (MAYBE_SHARED, for one). The glue of the R package
@@ -72,7 +75,8 @@ typedef struct rws_varloc {
 /*
  * What initializing found out about the running R. Each function is either
  * R's entry point of that name or a stand-in for it from rws-compat.c,
- * and none is NULL once the library is initialized.
+ * and only the R internals that some objects need can be NULL once the
+ * library is initialized.
  */
 typedef struct rws_runtime {
   /* RWS_R_VERSION() of the running R, and zero until the library is initialized */
@@ -85,10 +89,15 @@ typedef struct rws_runtime {
   /* R 4.0 and later; see rws_maybe_shared() */
   bool counts_references;
 
-  /* R internals: none is in R's API, and R 3.6 to 4.6 all export them */
+  /* R internals that every object with attributes needs */
+  void (*set_attrib)(SEXP x, SEXP v);
+  void (*set_object)(SEXP x, int v);
+
+  /* R internals that only some objects need, and NULL under an R that
+     does not have them: reached only through the functions below that
+     check, such as rws_levels(). R 3.6 to 4.6 have them all. */
   int (*levels)(SEXP x);
   int (*setlevels)(SEXP x, int v);
-  void (*set_object)(SEXP x, int v);
   SEXP (*hashtab)(SEXP x);
   SEXP (*frame)(SEXP x);
   SEXP (*new_environment)(SEXP names, SEXP values, SEXP parent);
@@ -98,13 +107,13 @@ typedef struct rws_runtime {
   void (*set_prcode)(SEXP x, SEXP v);
   void (*set_prenv)(SEXP x, SEXP v);
   void (*set_prvalue)(SEXP x, SEXP v);
-  void (*set_attrib)(SEXP x, SEXP v);
   SEXP (*alloc_sexp)(SEXPTYPE type);
   rws_varloc (*find_var_loc_in_frame)(SEXP env, SEXP sym);
 
-  /* R's 'utf8locale', and NULL under an R that does not export it; see
-     rws_utf8_locale() */
-  const unsigned char* utf8_locale;
+  /* R internals that there is doing without, and NULL under an R that
+     does not have them: see rws_wrap() and rws_utf8_locale() */
+  SEXP (*try_wrap)(SEXP x);
+  const unsigned char* utf8_locale; /* R's 'utf8locale' */
 
   /* R's API, by version: after each is the version whose entry point it is */
   int (*maybe_shared)(SEXP x);                                    /* 4.5 */
@@ -157,6 +166,170 @@ static inline void rws_require_init(void)
 /* ---- R internals ---- */
 
 /*
+ * What an internal of R's that the running R lacks was needed for: the
+ * error names it, and the internal. See vignettes/implementation.Rmd for
+ * which internals each of these needs.
+ */
+typedef enum rws_use {
+  RWS_USE_GROWABLE,     /* the growable bit, which R serializes before 4.6 */
+  RWS_USE_WRAPPERS,     /* the lock R 4.6.2 puts on the data of an ALTREP wrapper */
+  RWS_USE_CELLS,        /* what R notes on the cells of calls and pairlists */
+  RWS_USE_CLOSURES,     /* JIT flags */
+  RWS_USE_PROMISES,
+  RWS_USE_DOTS,
+  RWS_USE_MISSING,      /* whether an argument was given */
+  RWS_USE_SHADOWED,     /* a binding that another of the same name hides */
+  RWS_USE_ENVIRONMENTS, /* the hash table and frame of an environment */
+  RWS_USE_FRAME_CELLS   /* an environment saved cell by cell; see write_env() */
+} rws_use;
+
+/* Signal the R error of an R that does not have the internal 'name', which 'use' needs. */
+RWS_NORETURN void rws_lacks_internal(const char* name, rws_use use);
+
+/*
+ * For the package's tests, which act out an R without some internals: the
+ * name of each internal that rws can do without, by index, and NULL past
+ * the last; and taking one away from rws or giving it back. Returns false,
+ * and does nothing, for one that the running R is needed to have.
+ */
+const char* rws_optional_internal(size_t i);
+bool rws_forget_internal(const char* name, bool forget);
+
+/*
+ * The internals that some objects need, called only through these: each
+ * signals that error under an R that does not have it.
+ */
+
+static inline int rws_levels(SEXP x, rws_use use)
+{
+  if (rws_r.levels == NULL)
+    rws_lacks_internal("LEVELS", use);
+
+  return rws_r.levels(x);
+}
+
+static inline void rws_setlevels(SEXP x, int levels, rws_use use)
+{
+  if (rws_r.setlevels == NULL)
+    rws_lacks_internal("SETLEVELS", use);
+
+  rws_r.setlevels(x, levels);
+}
+
+static inline SEXP rws_hashtab(SEXP env, rws_use use)
+{
+  if (rws_r.hashtab == NULL)
+    rws_lacks_internal("HASHTAB", use);
+
+  return rws_r.hashtab(env);
+}
+
+static inline SEXP rws_frame(SEXP env, rws_use use)
+{
+  if (rws_r.frame == NULL)
+    rws_lacks_internal("FRAME", use);
+
+  return rws_r.frame(env);
+}
+
+static inline bool rws_has_frames(void)
+{
+  return rws_r.frame != NULL;
+}
+
+/* An environment whose frame is the list of cells 'values', which becomes
+   the environment's own when 'names' is R_NilValue. */
+static inline SEXP rws_new_frame_env(SEXP values, SEXP parent, rws_use use)
+{
+  if (rws_r.new_environment == NULL)
+    rws_lacks_internal("Rf_NewEnvironment", use);
+
+  return rws_r.new_environment(R_NilValue, values, parent);
+}
+
+static inline SEXP rws_alloc_sexp(SEXPTYPE type, rws_use use)
+{
+  if (rws_r.alloc_sexp == NULL)
+    rws_lacks_internal("Rf_allocSExp", use);
+
+  return rws_r.alloc_sexp(type);
+}
+
+static inline SEXP rws_prcode(SEXP promise)
+{
+  if (rws_r.prcode == NULL)
+    rws_lacks_internal("PRCODE", RWS_USE_PROMISES);
+
+  return rws_r.prcode(promise);
+}
+
+static inline SEXP rws_prenv(SEXP promise)
+{
+  if (rws_r.prenv == NULL)
+    rws_lacks_internal("PRENV", RWS_USE_PROMISES);
+
+  return rws_r.prenv(promise);
+}
+
+static inline SEXP rws_prvalue(SEXP promise)
+{
+  if (rws_r.prvalue == NULL)
+    rws_lacks_internal("PRVALUE", RWS_USE_PROMISES);
+
+  return rws_r.prvalue(promise);
+}
+
+static inline void rws_set_prcode(SEXP promise, SEXP code)
+{
+  if (rws_r.set_prcode == NULL)
+    rws_lacks_internal("SET_PRCODE", RWS_USE_PROMISES);
+
+  rws_r.set_prcode(promise, code);
+}
+
+static inline void rws_set_prenv(SEXP promise, SEXP env)
+{
+  if (rws_r.set_prenv == NULL)
+    rws_lacks_internal("SET_PRENV", RWS_USE_PROMISES);
+
+  rws_r.set_prenv(promise, env);
+}
+
+static inline void rws_set_prvalue(SEXP promise, SEXP value)
+{
+  if (rws_r.set_prvalue == NULL)
+    rws_lacks_internal("SET_PRVALUE", RWS_USE_PROMISES);
+
+  rws_r.set_prvalue(promise, value);
+}
+
+/*
+ * The cell of the frame of 'env' that holds the binding of 'sym', or NULL.
+ * rws_has_binding_cells() tells whether the running R has what this needs.
+ */
+static inline SEXP rws_binding_cell(SEXP sym, SEXP env, rws_use use)
+{
+  /* a binding in base is in its symbol, and has no cell to find */
+  if (env == R_BaseEnv || env == R_BaseNamespace)
+    return NULL;
+  if (rws_r.find_var_loc_in_frame == NULL)
+    rws_lacks_internal("R_findVarLocInFrame", use);
+
+  SEXP cell = rws_r.find_var_loc_in_frame(env, sym).cell;
+
+  /* in the base environment, a symbol is its own cell */
+  if (cell == NULL || TYPEOF(cell) != LISTSXP)
+    return NULL;
+
+  return cell;
+}
+
+static inline bool rws_has_binding_cells(void)
+{
+  return rws_r.find_var_loc_in_frame != NULL;
+}
+
+/*
  * Whether R takes the session's encoding to be UTF-8, in which case the
  * name that its serialization gives the encoding is "UTF-8": R sets the
  * two together, when it starts and each time Sys.setlocale() is called,
@@ -192,16 +365,16 @@ static inline bool rws_serializes_growable(void)
   return rws_r.version < RWS_R_VERSION(4, 6, 0);
 }
 
-/* The cell of the frame of 'env' that holds the binding of 'sym', or NULL. */
-static inline SEXP rws_binding_cell(SEXP sym, SEXP env)
+/* Whether the vector 'x' has the growable bit; only where R serializes it. */
+static inline bool rws_growable(SEXP x)
 {
-  SEXP cell = rws_r.find_var_loc_in_frame(env, sym).cell;
+  return (rws_levels(x, RWS_USE_GROWABLE) & RWS_LEVELS_GROWABLE) != 0;
+}
 
-  /* in the base environment, a symbol is its own cell */
-  if (cell == NULL || TYPEOF(cell) != LISTSXP)
-    return NULL;
-
-  return cell;
+/* Restore the bit alone, as R does: the vector has no spare capacity. */
+static inline void rws_set_growable(SEXP x)
+{
+  rws_setlevels(x, rws_levels(x, RWS_USE_GROWABLE) | RWS_LEVELS_GROWABLE, RWS_USE_GROWABLE);
 }
 
 /*
@@ -212,14 +385,15 @@ static inline SEXP rws_binding_cell(SEXP sym, SEXP env)
  * where the arguments are in the call, and leave there. Nothing reads the
  * second kind once the call is done, but R's serialization writes it.
  */
-static inline int rws_cell_note(SEXP cell)
+static inline int rws_cell_note(SEXP cell, rws_use use)
 {
-  return rws_r.levels(cell) & RWS_LEVELS_MISSING;
+  return rws_levels(cell, use) & RWS_LEVELS_MISSING;
 }
 
-static inline void rws_set_cell_note(SEXP cell, int note)
+static inline void rws_set_cell_note(SEXP cell, int note, rws_use use)
 {
-  rws_r.setlevels(cell, (rws_r.levels(cell) & ~RWS_LEVELS_MISSING) | (note & RWS_LEVELS_MISSING));
+  int levels = rws_levels(cell, use);
+  rws_setlevels(cell, (levels & ~RWS_LEVELS_MISSING) | (note & RWS_LEVELS_MISSING), use);
 }
 
 /*
@@ -228,43 +402,55 @@ static inline void rws_set_cell_note(SEXP cell, int note)
  * was not and its default stands in for it. missing() goes by this, and
  * for an argument with a default it is all that missing() has to go by.
  */
-static inline int rws_binding_missing(SEXP sym, SEXP env)
+static inline int rws_binding_missing(SEXP sym, SEXP env, rws_use use)
 {
-  SEXP cell = rws_binding_cell(sym, env);
-  return cell != NULL ? rws_cell_note(cell) : 0;
+  SEXP cell = rws_binding_cell(sym, env, use);
+  return cell != NULL ? rws_cell_note(cell, use) : 0;
+}
+
+/* Signal the error that rws_set_binding_missing() would, before there is a binding to set. */
+static inline void rws_check_binding_missing(void)
+{
+  if (!rws_has_binding_cells())
+    rws_lacks_internal("R_findVarLocInFrame", RWS_USE_MISSING);
+  if (rws_r.levels == NULL)
+    rws_lacks_internal("LEVELS", RWS_USE_MISSING);
+  if (rws_r.setlevels == NULL)
+    rws_lacks_internal("SETLEVELS", RWS_USE_MISSING);
 }
 
 /* Assigning to a variable clears the note, so this comes after the binding is made. */
 static inline void rws_set_binding_missing(SEXP sym, SEXP env, int missing)
 {
-  SEXP cell = rws_binding_cell(sym, env);
+  SEXP cell = rws_binding_cell(sym, env, RWS_USE_MISSING);
   if (cell != NULL)
-    rws_set_cell_note(cell, missing);
+    rws_set_cell_note(cell, missing, RWS_USE_MISSING);
 }
 
 /* The flags that say whether R's JIT compiler may still compile a closure. */
 static inline int rws_closure_jit(SEXP closure)
 {
-  return rws_r.levels(closure) & (RWS_LEVELS_NOJIT | RWS_LEVELS_MAYBEJIT);
+  return rws_levels(closure, RWS_USE_CLOSURES) & (RWS_LEVELS_NOJIT | RWS_LEVELS_MAYBEJIT);
 }
 
 static inline void rws_set_closure_jit(SEXP closure, int jit)
 {
   int mask = RWS_LEVELS_NOJIT | RWS_LEVELS_MAYBEJIT;
-  rws_r.setlevels(closure, (rws_r.levels(closure) & ~mask) | (jit & mask));
+  int levels = rws_levels(closure, RWS_USE_CLOSURES);
+  rws_setlevels(closure, (levels & ~mask) | (jit & mask), RWS_USE_CLOSURES);
 }
 
 /* The size of the hash table of 'env', or 0 if its frame is a plain list. */
 static inline int rws_env_hash_size(SEXP env)
 {
-  SEXP table = rws_r.hashtab(env);
+  SEXP table = rws_hashtab(env, RWS_USE_ENVIRONMENTS);
   return table == R_NilValue ? 0 : LENGTH(table);
 }
 
 /* The number of chains of the hash table of 'env' that have a binding. */
 static inline R_xlen_t rws_env_hash_chains(SEXP env)
 {
-  SEXP table = rws_r.hashtab(env);
+  SEXP table = rws_hashtab(env, RWS_USE_ENVIRONMENTS);
   if (table == R_NilValue)
     return 0;
 
@@ -301,8 +487,8 @@ static inline uint64_t rws_env_hash_room(uint64_t size)
 /* Put what 'from' holds ahead of what 'to' holds, as if it had been added to 'to' later. */
 static inline void rws_env_hash_move(SEXP from, SEXP to)
 {
-  SEXP source = rws_r.hashtab(from);
-  SEXP target = rws_r.hashtab(to);
+  SEXP source = rws_hashtab(from, RWS_USE_ENVIRONMENTS);
+  SEXP target = rws_hashtab(to, RWS_USE_ENVIRONMENTS);
   if (TYPEOF(source) != VECSXP || TYPEOF(target) != VECSXP || XLENGTH(source) != XLENGTH(target))
     Rf_error("rws: the hash table of an environment is not as R is known to make it");
 
@@ -431,11 +617,11 @@ static inline SEXP rws_altrep_class_package(SEXP x)
 /*
  * Return a new vector with the contents of 'x' and no attributes, sharing
  * the data of 'x' (through an ALTREP wrapper) when R is willing to do so
- * and copying it otherwise.
+ * and copying it otherwise, as under an R without R_tryWrap().
  */
 static inline SEXP rws_wrap(SEXP x)
 {
-  SEXP wrapper = R_tryWrap(x);
+  SEXP wrapper = rws_r.try_wrap != NULL ? rws_r.try_wrap(x) : x;
   if (wrapper == x)
     wrapper = Rf_shallow_duplicate(x);
 
@@ -444,6 +630,20 @@ static inline SEXP rws_wrap(SEXP x)
   UNPROTECT(1);
 
   return wrapper;
+}
+
+/*
+ * Return a new vector with the contents of 'x' and no attributes, holding
+ * nothing of 'x' but what its contents hold: a wrapper becomes another
+ * around the same vector, and other vectors are copied.
+ */
+static inline SEXP rws_copy_contents(SEXP x)
+{
+  SEXP copy = PROTECT(Rf_shallow_duplicate(x));
+  rws_clear_attributes(copy);
+  UNPROTECT(1);
+
+  return copy;
 }
 
 /* Whether 'sym' is bound in the frame of 'env'. */
@@ -486,7 +686,7 @@ static inline int* rws_wrapper_metadata(SEXP x)
    data pointer and can require that it be the only owner. */
 static inline bool rws_wrapper_data_locked(SEXP x)
 {
-  return rws_r.version >= RWS_R_VERSION(4, 6, 2) && rws_r.levels(R_altrep_data2(x)) > 0;
+  return rws_r.version >= RWS_R_VERSION(4, 6, 2) && rws_levels(R_altrep_data2(x), RWS_USE_WRAPPERS) > 0;
 }
 
 /*
@@ -498,13 +698,13 @@ static inline bool rws_wrapper_data_locked(SEXP x)
  */
 static inline void rws_promise_binding(SEXP promise, rws_binding* binding)
 {
-  binding->code = rws_r.prcode(promise);
-  binding->env = rws_r.prenv(promise);
-  if (rws_r.prvalue(promise) == R_UnboundValue) {
+  binding->code = rws_prcode(promise);
+  binding->env = rws_prenv(promise);
+  if (rws_prvalue(promise) == R_UnboundValue) {
     binding->type = RWS_BINDING_DELAYED;
   } else {
     binding->type = RWS_BINDING_FORCED;
-    binding->value = rws_r.prvalue(promise);
+    binding->value = rws_prvalue(promise);
   }
 }
 
@@ -512,16 +712,21 @@ static inline void rws_promise_binding(SEXP promise, rws_binding* binding)
    during evaluation, and a jump out of the evaluation leaves it at 2. */
 static inline int rws_promise_seen(SEXP promise)
 {
-  int seen = rws_r.levels(promise);
+  int seen = rws_levels(promise, RWS_USE_PROMISES);
   return seen == 1 || seen == 2 ? seen : 0;
+}
+
+static inline void rws_set_promise_seen(SEXP promise, int seen)
+{
+  rws_setlevels(promise, seen, RWS_USE_PROMISES);
 }
 
 /* A promise that has nothing in it yet, to be given what
    rws_promise_binding() describes. */
 static inline SEXP rws_new_promise(void)
 {
-  SEXP promise = PROTECT(rws_r.alloc_sexp(PROMSXP));
-  rws_r.set_prvalue(promise, R_UnboundValue);
+  SEXP promise = PROTECT(rws_alloc_sexp(PROMSXP, RWS_USE_PROMISES));
+  rws_set_prvalue(promise, R_UnboundValue);
   UNPROTECT(1);
 
   return promise;
@@ -529,16 +734,16 @@ static inline SEXP rws_new_promise(void)
 
 static inline void rws_set_promise(SEXP promise, const rws_binding* binding)
 {
-  rws_r.set_prcode(promise, binding->code);
-  rws_r.set_prenv(promise, binding->env);
+  rws_set_prcode(promise, binding->code);
+  rws_set_prenv(promise, binding->env);
   if (binding->type == RWS_BINDING_FORCED)
-    rws_r.set_prvalue(promise, binding->value);
+    rws_set_prvalue(promise, binding->value);
 }
 
 /* The first cell of a '...' list, ahead of the cells in 'rest'. */
 static inline SEXP rws_dots_cons(SEXP rest)
 {
-  SEXP cell = PROTECT(rws_r.alloc_sexp(DOTSXP));
+  SEXP cell = PROTECT(rws_alloc_sexp(DOTSXP, RWS_USE_DOTS));
   SETCDR(cell, rest);
   UNPROTECT(1);
 
@@ -562,9 +767,12 @@ static inline void rws_get_binding(SEXP sym, SEXP env, rws_binding* binding)
      call put there can still have it */
   switch (binding->type) {
   case RWS_BINDING_MISSING:
+    binding->missing = rws_binding_missing(sym, env, RWS_USE_MISSING);
+    break;
   case RWS_BINDING_DELAYED:
   case RWS_BINDING_FORCED:
-    binding->missing = rws_binding_missing(sym, env);
+    /* a default, or any other promise */
+    binding->missing = rws_binding_missing(sym, env, RWS_USE_PROMISES);
     break;
   default:
     break;
@@ -589,11 +797,20 @@ static inline void rws_make_forced_binding(SEXP sym, SEXP code, SEXP value, SEXP
  */
 static inline SEXP rws_binding_promise(SEXP sym, SEXP env)
 {
-  SEXP cell = rws_binding_cell(sym, env);
+  SEXP cell = rws_binding_cell(sym, env, RWS_USE_PROMISES);
   if (cell == NULL || TYPEOF(CAR(cell)) != PROMSXP)
     return NULL;
 
   return CAR(cell);
+}
+
+/* Signal the error that rws_set_promise_env() would, before there is a binding to give it to. */
+static inline void rws_check_promise_env(void)
+{
+  if (!rws_has_binding_cells())
+    rws_lacks_internal("R_findVarLocInFrame", RWS_USE_PROMISES);
+  if (rws_r.set_prenv == NULL)
+    rws_lacks_internal("SET_PRENV", RWS_USE_PROMISES);
 }
 
 /* Give the promise of a forced binding back the environment it had along with its value. */
@@ -603,7 +820,7 @@ static inline void rws_set_promise_env(SEXP sym, SEXP env, SEXP eval_env)
   if (promise == NULL)
     Rf_error("rws: internal error: a forced binding has no promise");
 
-  rws_r.set_prenv(promise, eval_env);
+  rws_set_prenv(promise, eval_env);
 }
 
 #endif /* RWS_COMPAT_H */
