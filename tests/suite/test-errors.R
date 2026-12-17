@@ -689,6 +689,13 @@ test_that("an object read inside an environment cannot then hold what holds it d
     expect_null(attributes(out[[2]]))
   }
 
+  # B can lead back through both its contents, a list of its own, and an
+  # attribute. Then the copy still leads back through the contents.
+  both <- c(0xb1, 1, 0x91, 1, back, attribute(back), 0)
+  expect_error(rws_unserialize(item(0x91, 2, env(both), 0)), NA)
+  expect_error(rws_unserialize(sharing(both)), "object contains itself")
+  expect_error(rws_unserialize(beside(both, id = 7)), "object contains itself")
+
   # The same with a pairlist (id zero) of one cell holding the environment,
   # and B as its tail.
   pairlist <- item(0x93, 1, 0, 0, env(0x93, 1, 0, 0, 0, back), 0x01, 3)
