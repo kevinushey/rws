@@ -1192,7 +1192,7 @@ test_that("serializing to memory leaves blocks that are stored as they are in th
 })
 
 test_that("serializing to memory leaves blocks in their vectors past a look for an interrupt", {
-  # The writer looks for one each time 16 MiB have gone through it. No R
+  # The writer looks for one once 16 MiB have gone through it. No R
   # code runs at a look that finds none, so nothing has to be copied
   # out of the way of R code. test-internals.R has the look of an R whose
   # interrupt flags rws cannot find, which does copy.

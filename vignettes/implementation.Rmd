@@ -423,17 +423,19 @@ Before any callback into R, it copies pending borrowed spans into
 intermediate storage so a callback cannot change or release their data.
 Spans still borrowed at commit are copied directly into the result.
 
-When it compresses, the writer looks for an interrupt each time 16 MiB
-have gone through it; an uncompressed write does not look. To look, it
-reads the flags in which R notes one, without running R's event handlers
-first as `R_CheckUserInterrupt()` does: they can run R code, and every
-look would then be a callback that copies what is borrowed so far. A
-look is a callback only when it finds an interrupt, since R code that
-handles one can resume the write. Ctrl-C in a terminal notes an
-interrupt in those flags, and so do RStudio and Positron, from outside
-R's event loop. What a look misses is an interrupt that only an event
-handler notes, as Rgui does for its Stop button, and the time limits of
-`setTimeLimit()`. The reader still calls `R_CheckUserInterrupt()`.
+When it compresses, the writer looks for an interrupt once 16 MiB have
+gone through it since its last look, but it can put a look off until it
+is done with the vector it is writing and its histories. An uncompressed
+write does not look. To look, it reads the flags in which R notes an
+interrupt, without running R's event handlers first as
+`R_CheckUserInterrupt()` does: they can run R code, and every look would
+then be a callback that copies what is borrowed so far. A look is a
+callback only when it finds an interrupt, since R code that handles one
+can resume the write. Ctrl-C in a terminal notes an interrupt in those
+flags, and so do RStudio and Positron, from outside R's event loop. What
+a look misses is an interrupt that only an event handler notes, as Rgui
+does for its Stop button, and the time limits of `setTimeLimit()`. The
+reader still calls `R_CheckUserInterrupt()`.
 
 In our example, the writer holds a few bytes of metadata and a
 description of where to find the 256 KiB of integers. This saves a
