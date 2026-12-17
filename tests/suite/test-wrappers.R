@@ -418,6 +418,26 @@ test_that("a list dropped in a callback while it is written is written whole", {
   }
 })
 
+test_that("an object written inline is held across a callback while it is written", {
+  skip_if(getRversion() < "4.0.0")
+  holder <- new.env(parent = emptyenv())
+  seen <- new.env(parent = emptyenv())
+  rws_register_wrapper("rws_look", function(x) {
+    seen$during <- .Call(rws:::r_rws_maybe_shared, holder$value[[1]])
+    NULL
+  }, identity)
+  on.exit(rws_unregister_wrapper("rws_look"))
+
+  # Only the outer list, which is what the binding holds, refers to the
+  # inner one.
+  holder$value <- list(list(structure(0, class = "rws_look"), 1))
+  skip_if(.Call(rws:::r_rws_maybe_shared, holder$value[[1]]))
+
+  rws_serialize(holder)
+  expect_true(seen$during)
+  expect_false(.Call(rws:::r_rws_maybe_shared, holder$value[[1]]))
+})
+
 test_that("a forced binding removed while its code is written keeps its value", {
   holder <- new.env(parent = emptyenv())
   taken <- new.env(parent = emptyenv())
