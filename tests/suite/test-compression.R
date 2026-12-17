@@ -1416,6 +1416,38 @@ test_that("a long compressed write can be interrupted", {
   expect_identical(list.files(directory, all.files = TRUE, no.. = TRUE), character())
 })
 
+test_that("a write takes an interrupt that a front end notes once, and goes on if it is resumed", {
+  # Front ends note one in UserBreak on Windows, and in
+  # R_interrupts_pending elsewhere. The write looks for one once.
+  x <- random_raw(2^24 + 2^20)
+  taken <- 0
+  resume <- function(condition) {
+    taken <<- taken + 1
+    invokeRestart("resume")
+  }
+
+  for (mode in c("fast", "balanced")) {
+    expected <- rws_serialize(x, mode)
+    result <- withCallingHandlers(
+      .Call(rws:::r_rws_serialize_interrupted, x, mode, FALSE),
+      interrupt = resume
+    )
+    expect_identical(taken, 1)
+    expect_false(result[[2]])
+    expect_true(identical(result[[1]], expected))
+    taken <- 0
+
+    # While R holds interrupts off, the write leaves one to R.
+    result <- withCallingHandlers(
+      .Call(rws:::r_rws_serialize_interrupted, x, mode, TRUE),
+      interrupt = resume
+    )
+    expect_identical(taken, 0)
+    expect_true(result[[2]])
+    expect_true(identical(result[[1]], expected))
+  }
+})
+
 test_that("a time limit takes effect once a compressed write is done", {
   workspace <- long_workspace()
   file <- tempfile(fileext = ".rws")

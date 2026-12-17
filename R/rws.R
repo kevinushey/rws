@@ -95,13 +95,14 @@
 #' destination directory and rename it into place. The directory must
 #' be writable and, on POSIX, readable for the durability sync. If the file
 #' has other hard links, those names still refer to the old file.
-#' A save that fails before replacement leaves the existing file untouched.
-#' So does an interrupt, such as Ctrl-C, that a compressed save notices
-#' while it writes. It looks for one in the flags in which R notes an
-#' interrupt, without running R's event handlers. An interrupt that a
-#' front end notes only through them, as Rgui does for its Stop button, a
+#' A save that fails or is interrupted before replacement leaves the
+#' existing file untouched. While it writes, a compressed save looks for
+#' an interrupt, such as Ctrl-C, without running R's event handlers, and
+#' an uncompressed save does not look. So an interrupt that a front end
+#' notes only through those handlers, as Rgui does for its Stop button, a
 #' limit set with [setTimeLimit()], and an interrupt during an
-#' uncompressed save take effect once the new file is in place.
+#' uncompressed save usually take effect only once the new file is in
+#' place.
 #' On POSIX, rws syncs the temporary file before replacement, then syncs
 #' the directory. If that last sync fails, it warns that the new file is
 #' in place but its survival after a crash is uncertain.
