@@ -275,7 +275,7 @@ test_that("a workspace with a locked binding can be loaded twice", {
   }
 })
 
-test_that("a locked workspace name stops the load before reading later values", {
+test_that("a locked workspace name stops the load before reading its value or later ones", {
   calls <- 0L
   unwrap <- function(x) {
     calls <<- calls + 1L
@@ -290,6 +290,12 @@ test_that("a locked workspace name stops the load before reading later values", 
 
   target <- list2env(list(a = 0))
   lockBinding("a", target)
+  expect_error(rws_load(file, target), "locked binding")
+  expect_identical(calls, 0L)
+  expect_identical(target$a, 0)
+  expect_true(bindingIsLocked("a", target))
+
+  rws_save(file, list2env(list(a = wrapped)))
   expect_error(rws_load(file, target), "locked binding")
   expect_identical(calls, 0L)
   expect_identical(target$a, 0)
