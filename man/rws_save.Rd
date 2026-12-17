@@ -109,6 +109,12 @@ size if larger, shared across all hashed environments in the stream.
 or a check fails, \code{envir} is left as it was. Reading can still load
 packages and run the methods of registered wrappers, and what they do
 is not undone. Those methods see \code{envir} as it was before the load.
+Past the checks, two things can still stop the assignments partway,
+leaving the bindings assigned before the error: running out of
+memory, and, in R 3.6, R code run by the \code{rm()} call that removes a
+binding to make way for one of the other kind (active or ordinary),
+if it changes \code{envir} so that a later binding can no longer be
+assigned.
 }
 
 \section{Replacing files}{

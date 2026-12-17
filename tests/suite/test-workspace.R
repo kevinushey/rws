@@ -358,6 +358,54 @@ test_that("a load that cannot assign every binding assigns none", {
       expect_identical(sort(ls(target)), c("a", "z"))
     }
   }
+
+  # In a locked environment, 'z' can be neither added nor changed between
+  # an ordinary binding and an active one, and 'a' is assigned first.
+  ordinary <- list2env(list(a = "new", z = "new"))
+  active <- list2env(list(a = "new"))
+  makeActiveBinding("z", global_fn(function() "new"), active)
+  for (hash in c(TRUE, FALSE)) {
+    rws_save(file, ordinary)
+    target <- new.env(hash = hash)
+    target$a <- "old"
+    lockEnvironment(target)
+    expect_error(rws_load(file, target), "cannot add binding of 'z' to a locked environment")
+    expect_identical(ls(target), "a")
+    expect_identical(target$a, "old")
+
+    target <- new.env(hash = hash)
+    target$a <- "old"
+    makeActiveBinding("z", global_fn(function() "old"), target)
+    lockEnvironment(target)
+    expect_error(rws_load(file, target), "cannot remove binding of 'z' from a locked environment")
+    expect_identical(c(target$a, target$z), c("old", "old"))
+    expect_true(bindingIsActive("z", target))
+
+    # bindings of the same kind can still be replaced
+    target <- new.env(hash = hash)
+    target$a <- "old"
+    target$z <- "old"
+    lockEnvironment(target)
+    expect_identical(rws_load(file, target), c("a", "z"))
+    expect_identical(c(target$a, target$z), c("new", "new"))
+
+    rws_save(file, active)
+    target <- new.env(hash = hash)
+    target$a <- "old"
+    target$z <- "old"
+    lockEnvironment(target)
+    expect_error(rws_load(file, target), "cannot remove binding of 'z' from a locked environment")
+    expect_identical(c(target$a, target$z), c("old", "old"))
+    expect_false(bindingIsActive("z", target))
+
+    target <- new.env(hash = hash)
+    target$a <- "old"
+    makeActiveBinding("z", global_fn(function() "old"), target)
+    lockEnvironment(target)
+    expect_identical(rws_load(file, target), c("a", "z"))
+    expect_identical(c(target$a, target$z), c("new", "new"))
+    expect_true(bindingIsActive("z", target))
+  }
 })
 
 test_that("a method that changes the destination while reading stops the load before any assignment", {

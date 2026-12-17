@@ -83,6 +83,12 @@
 #' or a check fails, `envir` is left as it was. Reading can still load
 #' packages and run the methods of registered wrappers, and what they do
 #' is not undone. Those methods see `envir` as it was before the load.
+#' Past the checks, two things can still stop the assignments partway,
+#' leaving the bindings assigned before the error: running out of
+#' memory, and, in R 3.6, R code run by the `rm()` call that removes a
+#' binding to make way for one of the other kind (active or ordinary),
+#' if it changes `envir` so that a later binding can no longer be
+#' assigned.
 #'
 #' @section Replacing files:
 #' `rws_save()` and `rws_write()` create a temporary file in the

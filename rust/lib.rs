@@ -84,7 +84,10 @@ extern "C-unwind" {
     /// stream is read, trailing bytes rejected and every binding checked
     /// before any is assigned: if reading or a check fails, `env` is left
     /// as it was. What R code run while reading does, such as loading a
-    /// package or a wrapper method, is not undone.
+    /// package or a wrapper method, is not undone. Past the checks, running
+    /// out of memory, or in R 3.6 R code run by the `rm()` that removes a
+    /// binding to make way for one of the other kind, can still stop the
+    /// load with some bindings assigned.
     pub fn rws_load(path: *const c_char, env: SEXP) -> SEXP;
 
     /// Write a single object to the file at `path`.

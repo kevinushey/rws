@@ -1602,7 +1602,8 @@ SEXP rws_read_workspace(rws_reader* r)
  * any. Methods run while reading values can have changed r->root_env
  * since the checks made as each name was read. Past the checks, the
  * assignments can stop partway only for want of memory, or where R code
- * run by a removal changes r->root_env; see assign_binding().
+ * run by a removal changes r->root_env; see assign_binding(). R runs
+ * finalizers only from eval() and gc(), not from the allocations here.
  */
 SEXP rws_assign_workspace(rws_reader* r, SEXP staged)
 {
