@@ -299,11 +299,14 @@ code and environments do:
 | `Rf_allocSExp` | Reading promises, as the three above, and `...` lists. Before R 4.6, R must have it. |
 | `R_findVarLocInFrame` | Writing bindings to promises or missing arguments. Reading missing arguments, and forced bindings whose promise kept its environment, which need `SET_PRENV` as well. Shadowed bindings. Before R 4.2, R must have it. |
 
-Two more have stand-ins. Without `R_tryWrap`, the reader copies the data
-of an ALTREP wrapper instead of sharing it. That fails for a wrapper
+More have stand-ins. Without `R_tryWrap`, the reader copies the data of
+an ALTREP wrapper instead of sharing it. That fails for a wrapper
 reached from inside the list it wraps, as its copy would miss the
 elements not yet read. Without `utf8locale`, rws asks R for the name of
-the native encoding.
+the native encoding. Without `R_interrupts_pending` and
+`R_interrupts_suspended`, and `UserBreak` on Windows, the writer looks
+for an interrupt as R’s own loops do, running R’s event handlers, and
+each look is then a callback (see “Temporary storage” below).
 
 ## Saving memory
 
@@ -336,7 +339,7 @@ ID, since a C caller can hold a reference that R doesn’t count.
 
 Keying the table by address assumes that an address keeps naming the
 same object. R code can run during a write: a wrapper method, an ALTREP
-method, or an event handler while the writer checks for an interrupt. If
+method, or R code that handles an interrupt and lets the write go on. If
 that code drops an object that already has an ID, R can give its address
 to a new object, which the table would then take for the old one. So
 before each callback the writer holds the objects and strings that have
@@ -437,6 +440,21 @@ directly into place. Before any callback into R, it copies pending
 borrowed spans into intermediate storage so a callback cannot change or
 release their data. Spans still borrowed at commit are copied directly
 into the result.
+
+When it compresses, the writer looks for an interrupt once 16 MiB have
+gone through it since its last look, but it can put a look off until it
+is done with the vector it is writing and its histories. An uncompressed
+write does not look. To look, it reads the flags in which R notes an
+interrupt, without running R’s event handlers first as
+`R_CheckUserInterrupt()` does: they can run R code, and every look would
+then be a callback that copies what is borrowed so far. A look is a
+callback only when it finds an interrupt, since R code that handles one
+can resume the write. Ctrl-C in a terminal notes an interrupt in those
+flags, and so do RStudio and Positron, from outside R’s event loop. What
+a look misses is an interrupt that only an event handler notes, as Rgui
+does for its Stop button, and the time limits of
+[`setTimeLimit()`](https://rdrr.io/r/base/setTimeLimit.html). The reader
+still calls `R_CheckUserInterrupt()`.
 
 In our example, the writer holds a few bytes of metadata and a
 description of where to find the 256 KiB of integers. This saves a 256
@@ -746,7 +764,7 @@ Both modes skip the search inside a `data.table`, where columns can
 change by reference. A column extracted from a table can look like an
 ordinary vector. Before inspecting ALTREP metadata such as a class or
 namespace spec, calling a registered wrapper, invoking R’s serializer or
-checking for interrupts, the balanced writer copies any candidates it
+handling an interrupt, the balanced writer copies any candidates it
 still borrows. It can then compare against their original bytes even if
 the callback changes a vector. Both modes finish copying any blocks
 still waiting on the original data.
