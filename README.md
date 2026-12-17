@@ -98,4 +98,5 @@ releases.
 - [Saving objects from other packages](https://kevinushey.github.io/rws/articles/packages.html)
 - [Using rws from C and Rust](https://kevinushey.github.io/rws/articles/embedding.html)
 - [How rws saves and restores a workspace](https://kevinushey.github.io/rws/articles/implementation.html)
+- [Encodings and what they save](https://kevinushey.github.io/rws/articles/encodings.html)
 - [Building and testing rws](https://kevinushey.github.io/rws/articles/development.html)
