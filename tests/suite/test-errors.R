@@ -515,19 +515,19 @@ test_that("a vector cannot contain itself through its elements or attributes", {
 
   # The outer object has id zero. Neither an ordinary reference nor
   # a copy sharing its data can be one of its own elements.
-  expect_error(rws_unserialize(item(0x91, 1, 0x01, 0)), "recursive vector")
-  expect_error(rws_unserialize(item(0x91, 1, 0x1b, 0)), "recursive vector")
-  expect_error(rws_unserialize(item(0x92, 1, 0x11, 1, 0x01, 0)), "recursive vector")
-  expect_error(rws_unserialize(item(0x91, 1, 0x91, 1, 0x01, 0)), "recursive vector")
+  expect_error(rws_unserialize(item(0x91, 1, 0x01, 0)), "object contains itself")
+  expect_error(rws_unserialize(item(0x91, 1, 0x1b, 0)), "object contains itself")
+  expect_error(rws_unserialize(item(0x92, 1, 0x11, 1, 0x01, 0)), "object contains itself")
+  expect_error(rws_unserialize(item(0x91, 1, 0x91, 1, 0x01, 0)), "object contains itself")
 
   # A shared empty list or integer vector with an attribute named a.
   for (tag in c(0xb1, 0xac))
-    expect_error(rws_unserialize(item(tag, 0, 0x89, 0x0a, 0x61, 0x01, 0, 0)), "recursive vector")
+    expect_error(rws_unserialize(item(tag, 0, 0x89, 0x0a, 0x61, 0x01, 0, 0)), "object contains itself")
 
   # The second vector (id one) shares data with the first (id zero).
   # Its attribute can refer to the first vector or another completed id.
   shared <- function(id) item(0x11, 2, 0x8c, 0, 0xbb, 0, 0x89, 0x0a, 0x61, 0x01, id, 0)
-  expect_error(rws_unserialize(shared(1)), "recursive vector")
+  expect_error(rws_unserialize(shared(1)), "object contains itself")
   expect_identical(rws_unserialize(shared(0)), list(integer(), structure(integer(), a = integer())))
 
   # Returning through an environment is legitimate, as is a reference
@@ -543,7 +543,76 @@ test_that("a vector cannot contain itself through its elements or attributes", {
   # The exception for the environment no longer applies to this element.
   bytes <- rws_serialize(x, "none")
   bad <- c(bytes[seq_len(length(bytes) - 2L)], as.raw(c(0x01, 0, 0x1f)))
-  expect_error(rws_unserialize(bad), "recursive vector")
+  expect_error(rws_unserialize(bad), "object contains itself")
+})
+
+test_that("no other object can contain itself except through an environment", {
+  header <- file_header(rws_serialize(NULL, "none"))
+  item <- function(...) c(header, as.raw(c(..., 0x1f)))
+  # An environment whose one binding, x, is the given item.
+  env <- function(...) c(0x15, 0x05, 0, 0, 1, 0, 0x89, 0x0a, 0x78, ...)
+  # An attribute named a.
+  attribute <- function(...) c(0x89, 0x0a, 0x61, ...)
+
+  # A shared S4 object or closure (id zero) with an attribute that is
+  # the object itself, or an environment that holds it.
+  s4 <- function(...) item(0xf8, attribute(...), 0)
+  closure <- function(...) item(0xb4, 0, 0, 0, 0x03, 0, attribute(...), 0)
+  expect_error(rws_unserialize(s4(0x01, 0)), "object contains itself")
+  expect_error(rws_unserialize(closure(0x01, 0)), "object contains itself")
+  out <- rws_unserialize(s4(env(0x01, 0)))
+  expect_true(isS4(out) && same_object(attr(out, "a")$x, out))
+  out <- rws_unserialize(closure(env(0x01, 0)))
+  expect_true(is.function(out) && same_object(attr(out, "a")$x, out))
+
+  # A promise with its value, whose value or attribute is the promise
+  # itself; one without, whose code is. Its environment can hold it.
+  expect_error(rws_unserialize(item(0x9c, 0x01, 0, 0x01, 0)), "object contains itself")
+  expect_error(rws_unserialize(item(0xbc, 0x01, 0, 0, attribute(0x01, 0), 0)), "object contains itself")
+  expect_error(rws_unserialize(item(0x9c, 0x00, 0x01, 0, 0x03)), "object contains itself")
+  expect_error(rws_unserialize(item(0x9c, 0x00, 0, env(0x01, 0))), NA)
+
+  # A pairlist (id zero) of one cell, or one whose cell is a call, with
+  # the pairlist as its value, tag, attribute or tail.
+  expect_error(rws_unserialize(item(0x93, 1, 0, 0, 0x01, 0, 0)), "object contains itself")
+  expect_error(rws_unserialize(item(0x93, 1, 1, 0, 0x01, 0, 0)), "object contains itself")
+  expect_error(rws_unserialize(item(0x93, 1, 0, 0x01, 0x01, 0, 0, 0)), "object contains itself")
+  expect_error(rws_unserialize(item(0x93, 1, 0, 0x02, 0, attribute(0x01, 0), 0, 0)), "object contains itself")
+  expect_error(rws_unserialize(item(0x93, 1, 0, 0, 0, 0x01, 0)), "object contains itself")
+
+  # The second of two runs of cells (id one) holds the first, or is the
+  # tail of the second. An element of the first run with an id (one) is
+  # complete by then and can be in the second (id two) too, and a list
+  # that is complete can be in another list twice.
+  expect_error(rws_unserialize(item(0x93, 1, 0, 0, 0, 0x93, 1, 0, 0, 0x01, 0, 0)), "object contains itself")
+  expect_error(rws_unserialize(item(0x93, 1, 0, 0, 0, 0x93, 1, 0, 0, 0, 0x01, 1)), "object contains itself")
+  out <- rws_unserialize(item(0x93, 1, 0, 0, 0x8c, 0, 0x93, 1, 0, 0, 0x01, 1, 0))
+  expect_identical(out, pairlist(integer(), integer()))
+  expect_true(same_object(out[[1]], out[[2]]))
+  out <- rws_unserialize(item(0x11, 2, 0x93, 1, 0, 0, 0, 0, 0x01, 0))
+  expect_identical(out, list(pairlist(NULL), pairlist(NULL)))
+  expect_true(same_object(out[[1]], out[[2]]))
+
+  # Through an environment, a pairlist can hold itself.
+  out <- rws_unserialize(item(0x93, 1, 0, 0, env(0x01, 0), 0))
+  expect_true(same_object(out[[1]]$x, out))
+
+  # A cell tagged a (id one) whose value is a closure with the pairlist
+  # being read as its formals. They are a valid list of formals while the
+  # closure is made, and could be given any tail after it.
+  expect_error(
+    rws_unserialize(item(0x93, 1, 0, 0x01, 0x89, 0x0a, 0x61, 0x14, 0, 0x01, 0, 0, 0x03, 0)),
+    "object contains itself"
+  )
+
+  # What the writer makes of a closure held by an environment in its
+  # attributes still reads.
+  f <- as.function(alist(NULL), envir = globalenv())
+  holder <- new.env(parent = emptyenv())
+  attr(f, "holder") <- holder
+  holder$f <- f
+  out <- roundtrip(f)
+  expect_true(same_object(attr(out, "holder")$f, out))
 })
 
 test_that("attribute names must be symbols and the list must end correctly", {
@@ -567,14 +636,14 @@ test_that("closure formals must be a pairlist of symbols that ends in NULL", {
   b <- c(0x01, 0x89, 0x0a, 0x62, 0x02)
   expect_identical(rws_unserialize(closure(1, 0, a, 0)), as.function(alist(a = , NULL), envir = globalenv()))
 
-  # A tail that is the integer 5, that is the head of one or two cells,
-  # or that is a second run of cells (id two) which is its own tail.
-  # R_mkClosure() follows these into the vector's data or around the
-  # cycle forever.
+  # A tail that is the integer 5, which R_mkClosure() follows into the
+  # vector's data. One that is the head of one or two cells, or a second
+  # run of cells (id two) that is its own tail, would have it go around
+  # the cycle forever; the list is refused before the closure is made.
   expect_error(rws_unserialize(closure(1, 0, a, 0x0c, 1, 5, 0, 0, 0)), "invalid closure formals")
-  expect_error(rws_unserialize(closure(1, 0, a, 0x01, 0)), "invalid closure formals")
-  expect_error(rws_unserialize(closure(2, 0, a, b, 0x01, 0)), "invalid closure formals")
-  expect_error(rws_unserialize(closure(1, 0, a, 0x93, 1, 0, b, 0x01, 2)), "invalid closure formals")
+  expect_error(rws_unserialize(closure(1, 0, a, 0x01, 0)), "object contains itself")
+  expect_error(rws_unserialize(closure(2, 0, a, b, 0x01, 0)), "object contains itself")
+  expect_error(rws_unserialize(closure(1, 0, a, 0x93, 1, 0, b, 0x01, 2)), "object contains itself")
 
   # a tag that is the integer 5, no tag, and a call cell after the first
   expect_error(rws_unserialize(closure(1, 0, 0x01, 0x0c, 1, 5, 0, 0, 0, 0x02, 0)), "invalid closure formals")
