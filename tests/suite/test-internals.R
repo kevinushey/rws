@@ -141,7 +141,6 @@ test_that("objects that need an internal say which one the running R lacks", {
     SET_PRCODE = dots_frame(),
     SET_PRENV = dots_frame(),
     SET_PRVALUE = dots_frame(),
-    Rf_NewEnvironment = eval(quote(environment()), list(x = 1, x = 2), baseenv()),
     # more bindings than the table has chains in use
     HASHTAB = list2env(as.list(setNames(1:100, paste0("v", 1:100))), envir = new.env(parent = emptyenv()))
   )
@@ -159,6 +158,32 @@ test_that("objects that need an internal say which one the running R lacks", {
       sort(ls(read[[name]], all.names = TRUE))
     )
   }
+})
+
+test_that("an environment saved cell by cell needs three internals to be read", {
+  cells <- rws_serialize(eval(quote(environment()), list(x = 1, x = 2), baseenv()))
+  for (name in c("Rf_NewEnvironment", "SETLEVELS", "FRAME")) {
+    if (!forget_internals(name)) {
+      forget_internals(name, FALSE)
+      next
+    }
+
+    expect_error(rws_unserialize(cells), paste0(lacks_internal(name), " environments saved cell by cell$"))
+    forget_internals(name, FALSE)
+    expect_identical(as.list(rws_unserialize(cells)), list(x = 1, x = 2))
+  }
+})
+
+test_that("a binding in base needs no cell lookup", {
+  skip_unless_optional("R_findVarLocInFrame")
+  forget_internals("R_findVarLocInFrame")
+  on.exit(forget_internals("R_findVarLocInFrame", FALSE))
+
+  # It is in its symbol, which is what a promise there is found through.
+  # Saving the whole of base still needs the lookup: the frames that its
+  # lazy-load promises are evaluated in are bound to promises themselves.
+  expect_false(same_promise("paste", baseenv(), baseenv()))
+  expect_false(same_promise("paste", .BaseNamespaceEnv, .BaseNamespaceEnv))
 })
 
 test_that("the error names what needed the internal", {

@@ -309,6 +309,9 @@ static inline void rws_set_prvalue(SEXP promise, SEXP value)
  */
 static inline SEXP rws_binding_cell(SEXP sym, SEXP env, rws_use use)
 {
+  /* a binding in base is in its symbol, and has no cell to find */
+  if (env == R_BaseEnv || env == R_BaseNamespace)
+    return NULL;
   if (rws_r.find_var_loc_in_frame == NULL)
     rws_lacks_internal("R_findVarLocInFrame", use);
 
