@@ -41,7 +41,7 @@ before updating the text prefix or reading strings.
 
 Both sides reuse existing block scratch buffers. The writer reserves
 eight bytes for the feature bitmap, adding four bytes per stream relative
-to `529ee62`, even for modes that skip packing. Earlier format 2 readers
+to `529ee62`, even for modes that skip packing. Earlier readers
 accept the longer bitmap if all unknown bits are clear.
 
 ## Measurements

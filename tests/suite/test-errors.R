@@ -590,7 +590,7 @@ test_that("non-character and repeated class attributes keep their values and obj
   expect_false(is.object(rws_unserialize(bytes)))
 })
 
-test_that("format 2 rejects old attribute markers on symbols and references", {
+test_that("the reader rejects attribute and S4 flags on attribute names", {
   check <- function(x, offset, tag) {
     bytes <- rws_serialize(x, compress = "none")
     at <- length(file_header(bytes)) + offset

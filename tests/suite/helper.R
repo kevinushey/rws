@@ -149,7 +149,7 @@ zstd_frames <- function(x) {
   )
 }
 
-# Version 2 places the bitmap after the magic, content, version and
+# The header places the bitmap after the magic, content, version and
 # bitmap length. The first four bytes cover the original feature set.
 flags_byte <- 12L
 extension_bytes <- 13:15

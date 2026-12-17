@@ -3,9 +3,12 @@
 #
 #   R_LIBS=/path/to/library Rscript --vanilla tools/write-format-fixtures.R /path/to/output
 #
-# The first format 2 snapshot used 395b94a51492dc664d466b282fb9536558d7d79b,
-# R 4.6.1, aarch64-apple-darwin23 and C.UTF-8. Tests only read the
-# checked-in files. Add new cases without replacing existing snapshots.
+# The first snapshot used 395b94a51492dc664d466b282fb9536558d7d79b,
+# R 4.6.1, aarch64-apple-darwin23 and C.UTF-8. The writers named in the
+# manifest wrote format 2. It became format 1 with only the version byte
+# changed, and that byte was rewritten in each checked-in file. Tests
+# only read the checked-in files. Add new cases without replacing
+# existing snapshots.
 args <- commandArgs(TRUE)
 stopifnot(length(args) == 1L, dir.exists(args[[1L]]))
 library(rws)
@@ -117,7 +120,7 @@ rws_write(fixture_filters(), path("filters"), "compact")
 files <- list.files(args[[1L]], pattern = "[.]rws$", full.names = TRUE)
 headers <- vapply(files, function(file) {
   bytes <- readBin(file, "raw", 11L + 255L)
-  stopifnot(bytes[10] == as.raw(2))
+  stopifnot(bytes[10] == as.raw(1))
   end <- 11L + as.integer(bytes[11])
   paste(bytes[10:end], collapse = " ")
 }, character(1))

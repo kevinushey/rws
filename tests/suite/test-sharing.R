@@ -880,7 +880,7 @@ test_that("sharing is read back from what other versions of R write", {
   # is object 1. R 3.6 cannot tell, makes it one, and 'v' is object 2.
   header <- c(
     as.raw(c(0x89, 0x52, 0x57, 0x53, 0x0d, 0x0a, 0x1a, 0x0a)), # magic
-    as.raw(c(0x4f, 0x02, 0x01)),                               # object, format 2, one bitmap byte
+    as.raw(c(0x4f, 0x01, 0x01)),                               # object, format 1, one bitmap byte
     as.raw(c(0x02, 0x05)), charToRaw("UTF-8"),                 # strings are in UTF-8
     as.raw(c(0x91, 0x03))                                      # shared list of 3
   )

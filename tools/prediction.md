@@ -35,9 +35,9 @@ subdivision. Methods 0–3 set bit 12 in the feature bitmap.
 separate switch and set bit 22. Readers reject unknown required
 features before restoring bindings.
 
-For a format 2 reader that supports neither feature, disable both with
+For a format 1 reader that supports neither feature, disable both with
 `Sys.setenv(RWS_PREDICT = 0, RWS_ORDERED = 0)`. The file still uses
-format 2 and the reader must support its other required features.
+format 1 and the reader must support its other required features.
 
 * **Adjacent values.** Store differences from the previous nonmissing
   value in the block. A common divisor can reduce the differences further.

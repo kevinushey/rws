@@ -18,8 +18,8 @@ Grouping, linear and mixed-radix blocks set bit 13 in the feature
 bitmap. Derived blocks set bit 14. Readers check the required features
 before restoring bindings and need no switches.
 
-For a format 2 reader that supports only the first three methods, set
-`RWS_DERIVED=0` when writing. The file still uses format 2 and requires
+For a format 1 reader that supports only the first three methods, set
+`RWS_DERIVED=0` when writing. The file still uses format 1 and requires
 support for any other features it uses.
 
 ## What the writer tries
