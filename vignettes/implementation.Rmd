@@ -406,8 +406,8 @@ returning to the general reader for a new string or more input.
 
 ## How compression trades time for space
 
-With `compress = TRUE` (also called `"balanced"`), rws leaves the header uncompressed and
-divides the rest of the stream into blocks. Each decodes to at most
+With `compress = TRUE` (also called `"balanced"`), rws leaves the header and the checksum
+uncompressed and divides what lies between them into blocks. Each decodes to at most
 256 KiB. Logical, integer, double and complex payloads of at least
 4 KiB start a fresh block so rws can exploit the element type.
 Small payloads travel with the surrounding tags and lengths.
