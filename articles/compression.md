@@ -120,7 +120,7 @@ sizes(qr_matrix)
 ```
 
     ##     none     fast balanced  compact 
-    ##   640439    44196     4943     4874
+    ##   640439    44719     4943     4874
 
 ``` r
 
