@@ -4,3 +4,13 @@ object="O\x01"
 workspace="W\x01"
 encoding="\x05UTF-8"
 zstd="\x28\xb5\x2f\xfd"
+
+# References to the first ids given out, which can be objects still being
+# read (#339).
+ref0="\x01\x00"
+ref1="\x01\x01"
+ref2="\x01\x02"
+
+# A count of 8,388,608, as LEB128: far more items than an input holds
+# (#340).
+count="\x80\x80\x80\x04"
