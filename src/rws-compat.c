@@ -273,6 +273,19 @@ static SEXP registered_namespace_by_name(const char* name)
   return Rf_eval(sym, parts.namespace_registry);
 }
 
+/* Before R_NewEnv was exported, R_NewHashedEnv took an R integer
+   for its size. Keep that ABI separate from the newer int argument. */
+static SEXP new_env_by_old_api(SEXP parent, int hash, int size)
+{
+  if (!hash)
+    return rws_r.new_environment(R_NilValue, R_NilValue, parent);
+
+  SEXP size_arg = PROTECT(Rf_ScalarInteger(size));
+  SEXP env = parts.new_hashed_env_old(parent, size_arg);
+  UNPROTECT(1);
+  return env;
+}
+
 static SEXP new_env_by_call(SEXP parent, int hash, int size)
 {
   SEXP hash_arg = PROTECT(Rf_ScalarLogical(hash));
@@ -292,25 +305,9 @@ static SEXP new_env_by_call(SEXP parent, int hash, int size)
   return env;
 }
 
-/* Before R_NewEnv was exported, R_NewHashedEnv took an R integer
-   for its size. Keep that ABI separate from the newer int argument. */
-static SEXP new_env_by_old_api(SEXP parent, int hash, int size)
-{
-  /* an R without Rf_NewEnvironment has it evaluate new.env() instead */
-  if (!hash && rws_r.new_environment == NULL)
-    return new_env_by_call(parent, hash, size);
-  if (!hash)
-    return rws_new_frame_env(R_NilValue, parent, RWS_USE_ENVIRONMENTS);
-
-  SEXP size_arg = PROTECT(Rf_ScalarInteger(size));
-  SEXP env = parts.new_hashed_env_old(parent, size_arg);
-  UNPROTECT(1);
-  return env;
-}
-
 static SEXP mk_closure_of_parts(SEXP formals, SEXP body, SEXP env)
 {
-  SEXP closure = PROTECT(rws_alloc_sexp(CLOSXP, RWS_USE_CLOSURES));
+  SEXP closure = PROTECT(rws_r.alloc_sexp(CLOSXP));
   parts.set_formals(closure, formals);
   parts.set_body(closure, body);
   parts.set_cloenv(closure, env);
@@ -395,20 +392,20 @@ static SEXP active_binding_function_of_cell(SEXP sym, SEXP env)
 
 static void make_delayed_binding_of_promise(SEXP sym, SEXP code, SEXP eval_env, SEXP env)
 {
-  SEXP promise = PROTECT(rws_alloc_sexp(PROMSXP, RWS_USE_PROMISES));
-  rws_set_prcode(promise, code);
-  rws_set_prenv(promise, eval_env);
-  rws_set_prvalue(promise, R_UnboundValue);
+  SEXP promise = PROTECT(rws_r.alloc_sexp(PROMSXP));
+  rws_r.set_prcode(promise, code);
+  rws_r.set_prenv(promise, eval_env);
+  rws_r.set_prvalue(promise, R_UnboundValue);
   Rf_defineVar(sym, promise, env);
   UNPROTECT(1);
 }
 
 static void make_forced_binding_of_promise(SEXP sym, SEXP code, SEXP value, SEXP env)
 {
-  SEXP promise = PROTECT(rws_alloc_sexp(PROMSXP, RWS_USE_PROMISES));
-  rws_set_prcode(promise, code);
-  rws_set_prenv(promise, R_NilValue);
-  rws_set_prvalue(promise, value);
+  SEXP promise = PROTECT(rws_r.alloc_sexp(PROMSXP));
+  rws_r.set_prcode(promise, code);
+  rws_r.set_prenv(promise, R_NilValue);
+  rws_r.set_prvalue(promise, value);
   Rf_defineVar(sym, promise, env);
   UNPROTECT(1);
 }
@@ -569,7 +566,9 @@ static size_t optional_index(const char* name)
 }
 
 /* Have initializing fail without this internal, which rws can do without
-   under other versions of R but not under this one. */
+   under other versions of R but not under this one: one that every object
+   can need, or that a stand-in chosen for this R is made of. R versions
+   that need a stand-in are released ones, which all have their internals. */
 static void require_internal(lookup* l, const char* name)
 {
   size_t i = optional_index(name);
@@ -648,9 +647,10 @@ static void choose_environments(lookup* l, int version)
 
   if (!find(l, &rws_r.new_env, "R_NewEnv")) {
     if (version < RWS_R_VERSION(4, 1, 0) &&
-        find(l, &parts.new_hashed_env_old, "R_NewHashedEnv"))
+        find(l, &parts.new_hashed_env_old, "R_NewHashedEnv")) {
+      require_internal(l, "Rf_NewEnvironment");
       rws_r.new_env = new_env_by_old_api;
-    else
+    } else
       rws_r.new_env = new_env_by_call;
   }
 
@@ -673,6 +673,7 @@ static void choose_closures(lookup* l)
     need(l, &parts.set_formals, "SET_FORMALS");
     need(l, &parts.set_body, "SET_BODY");
     need(l, &parts.set_cloenv, "SET_CLOENV");
+    require_internal(l, "Rf_allocSExp");
     rws_r.mk_closure = mk_closure_of_parts;
   }
 }
@@ -718,10 +719,17 @@ static void choose_bindings(lookup* l)
     rws_r.active_binding_function = active_binding_function_of_cell;
   }
 
-  if (!find(l, &rws_r.make_delayed_binding, "R_MakeDelayedBinding"))
+  bool delayed = find(l, &rws_r.make_delayed_binding, "R_MakeDelayedBinding");
+  bool forced = find(l, &rws_r.make_forced_binding, "R_MakeForcedBinding");
+  if (!delayed || !forced) {
+    require_internal(l, "Rf_allocSExp");
+    require_internal(l, "SET_PRCODE");
+    require_internal(l, "SET_PRENV");
+    require_internal(l, "SET_PRVALUE");
+  }
+  if (!delayed)
     rws_r.make_delayed_binding = make_delayed_binding_of_promise;
-
-  if (!find(l, &rws_r.make_forced_binding, "R_MakeForcedBinding"))
+  if (!forced)
     rws_r.make_forced_binding = make_forced_binding_of_promise;
 
   if (find(l, &parts.get_binding_type, "R_GetBindingType")) {

@@ -1203,6 +1203,8 @@ static const struct {
   { "R_tryWrap", "FALSE", NULL },
   /* the growable bit, which R's serialization writes before 4.6 */
   { "LEVELS", "getRversion() < '4.6.0'", "quote(f(x))" },
+  /* the stand-ins for R_MakeDelayedBinding() and R_MakeForcedBinding() before 4.6 */
+  { "Rf_allocSExp", "getRversion() < '4.6.0'", "f <- function(...) { list(...); environment() }; environment(f) <- baseenv(); f(1 + 1)" },
   /* the stand-in for R_existsVarInFrame() before 4.2 */
   { "R_findVarLocInFrame", "getRversion() < '4.2.0'", EMBED_MISSING_ARGUMENT },
   { "SET_ATTRIB", "TRUE", NULL }

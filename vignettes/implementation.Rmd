@@ -225,8 +225,9 @@ supplies its ID and the two paths lead to the same function.
 rws finds each of R's functions by name in the running R, instead of
 linking against it. Most of them are in R's C API. Where R has added
 an API function since R 3.6, rws uses it when the running R has it
-and falls back on the older function otherwise. `src/rws-compat.c`
-makes these choices.
+and falls back on the older function otherwise. Some fallbacks are
+made of R's internals, which an older R must then have.
+`src/rws-compat.c` makes these choices.
 
 Some of what R's own serialization keeps is out of the API's reach:
 the promise behind a delayed assignment, whether an argument was
@@ -251,10 +252,10 @@ wrappers, code and environments do:
 | `SETLEVELS` | Reading what R noted on calls, closures, promises and missing arguments. Reading environments saved cell by cell. Before R 4.6, reading a vector that had room to grow. |
 | `HASHTAB` | Writing environments. Reading a hashed environment with more bindings than chains in use. Shadowed bindings. |
 | `FRAME` | Writing an environment without a hash table. Reading environments saved cell by cell. |
-| `Rf_NewEnvironment` | Reading environments saved cell by cell. |
+| `Rf_NewEnvironment` | Reading environments saved cell by cell. Before R 4.1, R must have it. |
 | `PRCODE`, `PRENV`, `PRVALUE` | Writing promises, and bindings to them. |
-| `SET_PRCODE`, `SET_PRENV`, `SET_PRVALUE` | Reading promises. From R 4.6, most variables bound to promises need none of them. |
-| `Rf_allocSExp` | Reading promises, as the three above, and `...` lists. Before R 4.5, reading any closure. |
+| `SET_PRCODE`, `SET_PRENV`, `SET_PRVALUE` | Reading promises. From R 4.6, most variables bound to promises need none of them. Before R 4.6, R must have them. |
+| `Rf_allocSExp` | Reading promises, as the three above, and `...` lists. Before R 4.6, R must have it. |
 | `R_findVarLocInFrame` | Writing bindings to promises or missing arguments. Reading missing arguments, and forced bindings whose promise kept its environment, which need `SET_PRENV` as well. Shadowed bindings. Before R 4.2, R must have it. |
 
 Two more have stand-ins. Without `R_tryWrap`, the reader copies the

@@ -19,6 +19,16 @@ skip_unless_optional <- function(names) {
   skip_if_not(all(optional), paste("R", getRversion(), "needs", paste(names, collapse = ", ")))
 }
 
+# The internals that rws needs to start under this R: as every object may
+# need them, or a stand-in for a newer R's API is made of them.
+required_internals <- function() {
+  c(
+    if (getRversion() < "4.6.0") c("LEVELS", "SET_PRCODE", "SET_PRENV", "SET_PRVALUE", "Rf_allocSExp"),
+    if (getRversion() < "4.2.0") "R_findVarLocInFrame",
+    if (getRversion() < "4.1.0") "Rf_NewEnvironment"
+  )
+}
+
 lacks_internal <- function(name) {
   sprintf("R %s does not have %s, which rws needs for", getRversion(), name)
 }
@@ -46,17 +56,17 @@ test_that("an internal that the running R needs cannot be taken away", {
   expect_false(forget_internals("SET_OBJECT"))
   expect_false(forget_internals("not an entry point of R"))
 
-  # R's serialization writes the growable bit of every vector before 4.6
-  expect_identical(forget_internals("LEVELS"), getRversion() >= "4.6.0")
-  forget_internals("LEVELS", FALSE)
+  names <- optional_internals()
+  forgotten <- forget_internals(names)
+  forget_internals(names, FALSE)
+  expect_setequal(names[!forgotten], required_internals())
 })
 
 test_that("plain data needs none of the internals that rws can do without", {
   values <- plain_values()
   names <- optional_internals()
-  forgotten <- forget_internals(names)
+  forget_internals(names)
   on.exit(forget_internals(names, FALSE))
-  expect_true(all(forgotten[!names %in% c("LEVELS", "R_findVarLocInFrame")]))
 
   for (compress in c(FALSE, TRUE)) {
     for (name in names(values)) {

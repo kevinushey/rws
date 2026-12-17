@@ -21,11 +21,12 @@
  *
  * What R's own serialization keeps and its API cannot reach is reached
  * through R's internals: see "R internals" below. Initializing needs only
- * those that every object may need under the running R, which from R 4.6
- * on are the two that attach attributes: see choose_internals(). A
- * version of R that takes another one away makes reading or writing an
- * object that needs it fail, with an error that names the internal and
- * what it was needed for, and leaves every other object as it was.
+ * those that every object may need under the running R, and those that a
+ * stand-in for a newer R's API is made of, which from R 4.6 on leaves the
+ * two that attach attributes: see require_internal(). A version of R that
+ * takes another one away makes reading or writing an object that needs it
+ * fail, with an error that names the internal and what it was needed for,
+ * and leaves every other object as it was.
  *
  * R's headers define some of R's entry points as macros, and not the same
  * ones in every version (MAYBE_SHARED, for one). The glue of the R package
@@ -173,7 +174,7 @@ typedef enum rws_use {
   RWS_USE_GROWABLE,     /* the growable bit, which R serializes before 4.6 */
   RWS_USE_WRAPPERS,     /* the lock R 4.6.2 puts on the data of an ALTREP wrapper */
   RWS_USE_CELLS,        /* what R notes on the cells of calls and pairlists */
-  RWS_USE_CLOSURES,     /* JIT flags, and making a closure before R 4.5 */
+  RWS_USE_CLOSURES,     /* JIT flags */
   RWS_USE_PROMISES,
   RWS_USE_DOTS,
   RWS_USE_MISSING,      /* whether an argument was given */
