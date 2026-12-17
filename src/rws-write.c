@@ -1385,6 +1385,12 @@ static void write_bindings(rws_writer* w, SEXP env, SEXP names, bool reverse)
 
     share_promise(sym, source, &binding);
 
+    /* What the binding holds is written after its name, and a forced
+       value after its code. R code that a callback runs in between can
+       remove the binding, and with it the last reference to both. */
+    PROTECT(binding.value);
+    PROTECT(binding.code);
+
     /* As for plain frames, keeping a binding cell does not keep its
        contents alive if a later callback removes that binding. */
     if (count != 0) {
@@ -1436,6 +1442,8 @@ static void write_bindings(rws_writer* w, SEXP env, SEXP names, bool reverse)
     default:
       break;
     }
+
+    UNPROTECT(2);
   }
 
   if (count != 0)
@@ -2490,8 +2498,12 @@ static bool takes_postorder_id(uint8_t kind)
   return kind == RWS_ENV || kind == RWS_CLOSURE || kind == RWS_WRAP || kind == RWS_NATIVE;
 }
 
-/* Returns whether 'x' was looked up, by its address or as a string. */
-static bool write_value(rws_writer* w, SEXP x, bool force_shared, uintptr_t name)
+/*
+ * write_value() once 'x' is where a callback finds it. Out of line: inlined
+ * into write_value(), it made lists of small vectors up to 8% slower to
+ * write, as the compiler laid the code out differently.
+ */
+static RWS_NOINLINE bool write_held(rws_writer* w, SEXP x, bool force_shared, uintptr_t name)
 {
   SEXPTYPE type = TYPEOF(x);
   switch (type) {
@@ -2702,6 +2714,19 @@ static bool write_value(rws_writer* w, SEXP x, bool force_shared, uintptr_t name
   if (written != NULL)
     register_data(w, written, x);
 
+  return looked_up;
+}
+
+/* Returns whether 'x' was looked up, by its address or as a string. */
+static bool write_value(rws_writer* w, SEXP x, bool force_shared, uintptr_t name)
+{
+  /* R code that a callback runs can drop the last reference to 'x' while
+     the writer still reads its data or goes through its elements. The
+     callback holds it first: see rws_writer_before_callback(). */
+  rws_in_progress in_progress = { x, false, w->in_progress };
+  w->in_progress = &in_progress;
+  bool looked_up = write_held(w, x, force_shared, name);
+  w->in_progress = in_progress.outer;
   return looked_up;
 }
 

@@ -296,16 +296,26 @@ static int any_attrib_of_list(SEXP x)
   return parts.attrib(x) != R_NilValue;
 }
 
-/* As R_mapAttrib() does, stop at the first call that returns other than NULL. */
+/* As R_mapAttrib() does, stop at the first call that returns other than
+   NULL, and protect the cell and the value: 'fn' can run R code that
+   removes the attribute, and only the cell leads on to the rest. */
 static SEXP map_attrib_of_list(SEXP x, rws_attribute_fn fn, void* data)
 {
-  for (SEXP a = parts.attrib(x); a != R_NilValue; a = CDR(a)) {
-    SEXP result = fn(TAG(a), CAR(a), data);
+  PROTECT_INDEX index;
+  SEXP a = parts.attrib(x);
+  PROTECT_WITH_INDEX(a, &index);
+
+  SEXP result = NULL;
+  for (; a != R_NilValue; REPROTECT(a = CDR(a), index)) {
+    SEXP value = PROTECT(CAR(a));
+    result = fn(TAG(a), value, data);
+    UNPROTECT(1);
     if (result != NULL)
-      return result;
+      break;
   }
 
-  return NULL;
+  UNPROTECT(1);
+  return result;
 }
 
 static void clear_attrib_of_list(SEXP x)
