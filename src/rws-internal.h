@@ -561,6 +561,14 @@ typedef struct rws_pins {
   size_t used; /* of the newest vector */
 } rws_pins;
 
+/* An object that the writer is in the middle of, or has read and is about
+   to write; see hold_in_progress(). */
+typedef struct rws_in_progress {
+  SEXP object;
+  bool held; /* in 'pinned_objects' */
+  struct rws_in_progress* outer;
+} rws_in_progress;
+
 typedef struct rws_writer {
   rws_compression_policy policy;
   rws_block_workspace workspace;
@@ -641,6 +649,7 @@ typedef struct rws_writer {
   /* The keys of the four tables above; see rws_writer_track(). */
   rws_pins pinned_objects;
   rws_pins pinned_strings;
+  rws_in_progress* in_progress; /* the innermost, or NULL */
 
   rws_table dictionary; /* string to index, for one character vector */
 

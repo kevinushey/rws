@@ -396,6 +396,121 @@ test_that("objects dropped in a callback do not lend their ids to new objects", 
   }
 })
 
+test_that("a list dropped in a callback while it is written is written whole", {
+  holder <- new.env(parent = emptyenv())
+  taken <- new.env(parent = emptyenv())
+  rws_register_wrapper("rws_drop", function(x) {
+    rm("value", envir = holder)
+    gc()
+    taken$filler <- lapply(1:20000, function(i) c(-i, -i))
+    NULL
+  }, identity)
+  on.exit(rws_unregister_wrapper("rws_drop"))
+
+  # Only 'holder' refers to the list, so it is written inline, and the
+  # elements after the first are written after the callback.
+  make <- function() c(list(structure(0, class = "rws_drop")), lapply(1:20000, function(i) c(i, i)))
+  for (mode in c("none", "fast", "balanced", "compact")) {
+    holder$value <- make()
+    read <- rws_unserialize(rws_serialize(holder, mode))
+    expect_false(exists("value", envir = holder, inherits = FALSE))
+    expect_identical(read$value[-1], make()[-1])
+  }
+})
+
+test_that("an object written inline is held across a callback while it is written", {
+  skip_if(getRversion() < "4.0.0")
+  holder <- new.env(parent = emptyenv())
+  seen <- new.env(parent = emptyenv())
+  rws_register_wrapper("rws_look", function(x) {
+    seen$during <- .Call(rws:::r_rws_maybe_shared, holder$value[[1]])
+    NULL
+  }, identity)
+  on.exit(rws_unregister_wrapper("rws_look"))
+
+  # Only the outer list, which is what the binding holds, refers to the
+  # inner one.
+  holder$value <- list(list(structure(0, class = "rws_look"), 1))
+  skip_if(.Call(rws:::r_rws_maybe_shared, holder$value[[1]]))
+
+  rws_serialize(holder)
+  expect_true(seen$during)
+  expect_false(.Call(rws:::r_rws_maybe_shared, holder$value[[1]]))
+})
+
+test_that("a forced binding removed while its code is written keeps its value", {
+  holder <- new.env(parent = emptyenv())
+  taken <- new.env(parent = emptyenv())
+  rws_register_wrapper("rws_drop", function(x) {
+    rm("value", envir = holder)
+    gc()
+    taken$filler <- lapply(1:20000, function(i) c(-i, -i))
+    NULL
+  }, identity)
+  on.exit(rws_unregister_wrapper("rws_drop"))
+
+  # The writer looks at the binding, writes the code of its promise, which
+  # makes the callback, and only then writes the value.
+  code <- bquote(identity(.(structure(0, class = "rws_drop"))))
+  make <- function() lapply(1:20000, function(i) c(i, i))
+  eval(bquote(delayedAssign("value", { .(code); make() }, assign.env = holder)))
+  get("value", envir = holder)
+
+  read <- rws_unserialize(rws_serialize(holder))
+  expect_false(exists("value", envir = holder, inherits = FALSE))
+  expect_identical(get("value", envir = read), make())
+})
+
+test_that("a pairlist changed in a callback while it is written is written as it was", {
+  holder <- new.env(parent = emptyenv())
+  taken <- new.env(parent = emptyenv())
+  rws_register_wrapper("rws_splice", function(x) {
+    # In place if nothing else refers to the pairlist, which takes the cell
+    # being written out of it.
+    p <- holder$value
+    holder$value <- NULL
+    p[["b"]] <- NULL
+    holder$value <- p
+    gc()
+    taken$filler <- lapply(1:20000, function(i) pairlist(-i))
+    NULL
+  }, identity)
+  on.exit(rws_unregister_wrapper("rws_splice"))
+
+  # The callback comes while the writer is at the cell 'b'.
+  make <- function() {
+    elements <- c(list(a = 1, b = structure(0, class = "rws_splice")), as.list(1:2000))
+    as.pairlist(setNames(elements, c("a", "b", paste0("x", 1:2000))))
+  }
+  holder$value <- make()
+  read <- rws_unserialize(rws_serialize(holder))
+  expect_false("b" %in% names(holder$value))
+  expect_identical(as.list(read$value)[-2], as.list(make())[-2])
+})
+
+test_that("an attribute removed in a callback still leads to the rest", {
+  holder <- new.env(parent = emptyenv())
+  taken <- new.env(parent = emptyenv())
+  rws_register_wrapper("rws_unset", function(x) {
+    # R changes the attributes of an environment in place, however many
+    # refer to it.
+    attr(holder$value, "a") <- NULL
+    gc()
+    taken$filler <- lapply(1:20000, function(i) pairlist(-i))
+    NULL
+  }, identity)
+  on.exit(rws_unregister_wrapper("rws_unset"))
+
+  # Before R 4.6, which has R_mapAttrib(), rws goes through the attribute
+  # cells itself.
+  make <- function() lapply(1:2000, function(i) c(i, i))
+  holder$value <- new.env(parent = emptyenv())
+  attributes(holder$value) <- list(a = structure(0, class = "rws_unset"), b = make(), c = "end")
+  read <- rws_unserialize(rws_serialize(holder))
+  expect_null(attr(holder$value, "a"))
+  expect_identical(attributes(read$value)[c("b", "c")], list(b = make(), c = "end"))
+})
+
 test_that("a wrapper needs a valid registration to write and read", {
   for (name in list(NULL, 1L, "", NA_character_, c("a", "b")))
     expect_error(rws_register_wrapper(name, identity, identity), "class")
@@ -802,6 +917,32 @@ test_that("a wrapper whose data pointer was read keeps exclusive access", {
     out <- roundtrip(x)
     expect_identical(c(view), expected)
     expect_identical(out, x)
+  }
+})
+
+test_that("the locked data of a wrapper is not held while it is written", {
+  # R 4.6.2 locks the data of a wrapper whose data pointer was read, and
+  # refuses the pointer once the data has a second owner.
+  skip_if(getRversion() < "4.6.2")
+  peeked <- new.env(parent = emptyenv())
+  rws_register_wrapper("rws_peek", function(x) {
+    peeked$value <- c(view)
+    NULL
+  }, identity)
+  on.exit(rws_unregister_wrapper("rws_peek"))
+
+  # Reading the data pointer clears a wrapper's metadata, and a wrapper
+  # without any around a plain vector is written as that vector. Around
+  # another wrapper it is written as a wrapper with data of its own, more
+  # than the writer reads between checks for an interrupt, which are
+  # callbacks too.
+  view <- .Internal(wrap_meta(.Internal(wrap_meta(runif(3e6), NA_integer_, 0L)), 1L, 1L))
+  expected <- c(view)
+  for (mode in c("fast", "balanced")) {
+    peeked$value <- NULL
+    read <- rws_unserialize(rws_serialize(list(view, structure(0, class = "rws_peek")), mode))
+    expect_identical(peeked$value, expected)
+    expect_identical(read[[1]], expected)
   }
 })
 
