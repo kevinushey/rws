@@ -290,3 +290,21 @@ test_that("attributes between mapped columns can evict a pending source", {
     expect_identical(rws_unserialize(bytes), input)
   })
 })
+
+test_that("a contiguous selection pays for its bitmap at its compressed size", {
+  compression_test({
+    set.seed(369)
+    n <- 131072L
+    d <- data.frame(a = sample.int(16L, n, TRUE), b = sample.int(16L, n, TRUE))
+    last <- (n - 8191L):n
+    # No column of the selection saves as much as the raw bitmap.
+    expect_lt(length(rws_serialize(d$a[last], "compact")), n / 8)
+    input <- list(d, d[last, ])
+    ordinary <- rws_serialize(input, "compact")
+    Sys.setenv(RWS_ROW_MAPS = 1)
+    bytes <- rws_serialize(input, "compact")
+    expect_true(has_row_map(bytes))
+    expect_lt(length(bytes), length(ordinary))
+    expect_identical(rws_unserialize(bytes), input)
+  })
+})

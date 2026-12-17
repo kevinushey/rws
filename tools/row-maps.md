@@ -23,15 +23,17 @@ has changed. Duplicate keys can hide a match. A candidate always
 needs byte-for-byte verification of each column at the point where
 that column is written. This also catches changes made by callbacks.
 
-The first column using a map must cover its entire cost. Charge a
-selection bitmap at its raw size. For reordered rows or subsets so
-sparse that raw row numbers are smaller than the bitmap, measure the
-compressed cost of a zero-based integer index. Include room for
-the marker, length, source slot and mode. Subsequent references carry
-just a marker, slot and mode. This can miss a saving spread across
-several small columns. Matching a column leaves its attributes, object
-ID and references intact. Each mapped payload decodes into a fresh
-vector and advances none of the literal histories.
+The first column using a map must cover its entire cost. Measure the
+compressed cost of a selection bitmap, or, for reordered rows or
+subsets so sparse that raw row numbers are smaller than the bitmap,
+of a zero-based integer index. A contiguous selection compresses to
+a few bytes, so even a short table of low-entropy columns can pay
+for it. Include room for the marker, length, source slot and mode.
+Subsequent references carry just a marker, slot and mode. This can
+miss a saving spread across several small columns. Matching a column
+leaves its attributes, object ID and references intact. Each mapped
+payload decodes into a fresh vector and advances none of the literal
+histories.
 
 ## History and memory
 
@@ -60,7 +62,8 @@ three columns of independent normal draws.
 
 | Data | Bytes off | Bytes on | Write off / on | Read off / on |
 | --- | ---: | ---: | ---: | ---: |
-| Flights, completed, train, test | 6,917,941 | 4,570,386 | 1,157 / 721 | 99 / 72 |
+| Flights, completed, train, test | 6,917,960 | 4,468,764 | 1,204 / 703 | 125 / 70 |
+| Completed, test | 2,550,149 | 2,427,067 | 434 / 429 | 37 / 35 |
 | Same tables in reverse order | 6,918,237 | 6,918,237 | 1,178 / 1,154 | 98 / 98 |
 | Sorted by ID | 4,662,476 | 2,756,373 | 29 / 34 | 1 / 1 |
 | Sampled with replacement | 4,969,617 | 3,063,874 | 47 / 55 | 6 / 6 |
