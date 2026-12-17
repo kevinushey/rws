@@ -604,6 +604,59 @@ static int fast_poll_fails(void)
   return failed;
 }
 
+static SEXP drop_env;
+
+static void drop_value(void)
+{
+  if (event_called)
+    return;
+
+  event_called = 1;
+  evaluate(
+    "rm('value', envir = holder); invisible(gc());"
+    "filler <- lapply(1:8, function(i) as.raw(rep_len(c(7, 9), 2^20)))",
+    drop_env
+  );
+}
+
+/* A file writer in fast mode polls between blocks of a vector, so R code
+   can drop the last reference to it while the rest is still to be read.
+   The padding puts the poll there, as in fast_poll_fails(). */
+static int fast_drop_fails(void)
+{
+  if (getenv("RWS_TEST_PACKAGE") == NULL)
+    return 0;
+
+  SEXP env = PROTECT(new_workspace());
+  evaluate(
+    "loadNamespace('rws', lib.loc = Sys.getenv('RWS_TEST_PACKAGE'));"
+    "make <- function() {"
+    "  set.seed(337);"
+    "  list(raw(2^24 - 2^19), as.raw(sample.int(256L, 2^20, TRUE) - 1L))"
+    "};"
+    "holder <- new.env(); holder$value <- make(); path <- tempfile(fileext = '.rws')",
+    env
+  );
+  drop_env = env;
+  event_called = 0;
+  void (*old_events)(void) = ptr_R_ProcessEvents;
+  ptr_R_ProcessEvents = drop_value;
+  evaluate("rws::rws_write(holder, path, 'fast')", env);
+  ptr_R_ProcessEvents = old_events;
+  drop_env = R_NilValue;
+
+  SEXP intact = PROTECT(evaluate(
+    "read <- rws::rws_read(path); unlink(path);"
+    "!exists('value', envir = holder, inherits = FALSE) && identical(read$value, make())",
+    env
+  ));
+  int failed = !event_called || !LOGICAL(intact)[0];
+  if (failed)
+    printf("FAILED: a vector dropped by an interrupt event was written wrong\n");
+  UNPROTECT(2);
+  return failed;
+}
+
 /* An event during a compact literal must wait until its encoding and
    prediction histories are complete. Later references use saved bytes. */
 static int compact_poll_fails(void)
@@ -861,7 +914,7 @@ static int poll_fails(void)
   evaluate("Sys.setenv(RWS_DEDUP_PAYLOADS = '0')", R_BaseEnv);
   int failed = poll_cases_fail();
   evaluate("Sys.unsetenv('RWS_DEDUP_PAYLOADS')", R_BaseEnv);
-  return failed || fast_poll_fails();
+  return failed || fast_poll_fails() || fast_drop_fails();
 }
 #else
 static int poll_fails(void)
