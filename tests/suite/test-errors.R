@@ -709,6 +709,17 @@ test_that("an object read inside an environment cannot then hold what holds it d
   expect_true(same_object(out[[2]], out[[1]]$x[[1]]$x))
   expect_true(same_object(out[[2]][[1]][[1]], out[[1]]$x))
 
+  # An external pointer, through what it protects, or a weak reference,
+  # through an attribute, is between the outer list and B (id one) as an
+  # environment is. The list can hold B twice, unless B also holds the
+  # list directly.
+  for (via in list(c(0x16, 0, back), c(0x37, attribute(back), 0))) {
+    out <- rws_unserialize(item(0x91, 2, 0x91, 1, via, 0x01, 1))
+    expect_true(same_object(out[[1]], out[[2]]))
+    expect_error(rws_unserialize(item(0x91, 2, 0x91, 2, via, back, 0x01, 1)), "object contains itself")
+  }
+  expect_true(same_object(attr(out[[1]][[1]], "a"), out))
+
   # What R can make of these shapes reads: every cycle passes through an
   # environment. Here B holds the outer list and a list held by the first
   # of its environments, and the second environment holds B as well.
