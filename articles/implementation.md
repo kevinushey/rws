@@ -514,6 +514,11 @@ complex payloads of at least 4 KiB start a fresh block so rws can
 exploit the element type. Small payloads travel with the surrounding
 tags and lengths.
 
+[Encodings and what they
+save](https://kevinushey.github.io/rws/articles/encodings.html) lists
+every encoding described below, the modes that try it and what it saved
+on a suitable input.
+
 Our two vectors contain exactly the same values in different orders.
 Each fills one block. We can now measure what the order costs.
 

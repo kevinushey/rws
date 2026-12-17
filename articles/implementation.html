@@ -620,6 +620,9 @@ decodes to at most 256 KiB. Logical, integer, double and complex
 payloads of at least 4 KiB start a fresh block so rws can exploit the
 element type. Small payloads travel with the surrounding tags and
 lengths.</p>
+<p><a href="https://kevinushey.github.io/rws/articles/encodings.html">Encodings
+and what they save</a> lists every encoding described below, the modes
+that try it and what it saved on a suitable input.</p>
 <p>Our two vectors contain exactly the same values in different orders.
 Each fills one block. We can now measure what the order costs.</p>
 <div class="sourceCode" id="cb14"><pre class="downlit sourceCode r">

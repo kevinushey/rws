@@ -19,6 +19,10 @@ Readers detect the encoding automatically.
 | `"balanced"` or `TRUE` (default) | Look for repeated vector data, small integer differences, common scales in doubles and short numeric fields in lists of records. |
 | `"compact"` | Search more thoroughly for repeated data and patterns across columns when file size matters most. Writes can take longer, and both reads and writes can use more memory. |
 
+[Encodings and what they
+save](https://kevinushey.github.io/rws/articles/encodings.html) lists
+the encodings each mode tries.
+
 All three compressed modes can save space when character vectors share
 keys in similar order. For example, if you save a table and a subset of
 its rows together, rws can store the small steps between successive

@@ -15,5 +15,7 @@
   Rust](https://kevinushey.github.io/rws/articles/embedding.md):
 - [How rws saves and restores a
   workspace](https://kevinushey.github.io/rws/articles/implementation.md):
+- [Encodings and what they
+  save](https://kevinushey.github.io/rws/articles/encodings.md):
 - [Building and testing
   rws](https://kevinushey.github.io/rws/articles/development.md):
