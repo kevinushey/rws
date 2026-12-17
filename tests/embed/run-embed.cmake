@@ -78,8 +78,8 @@ endforeach()
 
 execute_process(COMMAND ${command} RESULT_VARIABLE status)
 
-# Again, as if R did not have one of the internals that only some objects need.
-foreach(internal SETLEVELS HASHTAB)
+# Again, as if R did not have one of its internals: see run_without() in embed.c.
+foreach(internal SETLEVELS HASHTAB R_tryWrap LEVELS R_findVarLocInFrame SET_ATTRIB)
   execute_process(COMMAND ${command} --without ${internal} RESULT_VARIABLE without_status)
   if(NOT without_status EQUAL 0)
     set(without_failure "rws-embed --without ${internal} failed under the R at ${R_HOME}: ${without_status}")

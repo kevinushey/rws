@@ -404,6 +404,17 @@ static inline int rws_binding_missing(SEXP sym, SEXP env)
   return cell != NULL ? rws_cell_note(cell, RWS_USE_MISSING) : 0;
 }
 
+/* Signal the error that rws_set_binding_missing() would, before there is a binding to set. */
+static inline void rws_check_binding_missing(void)
+{
+  if (!rws_has_binding_cells())
+    rws_lacks_internal("R_findVarLocInFrame", RWS_USE_MISSING);
+  if (rws_r.levels == NULL)
+    rws_lacks_internal("LEVELS", RWS_USE_MISSING);
+  if (rws_r.setlevels == NULL)
+    rws_lacks_internal("SETLEVELS", RWS_USE_MISSING);
+}
+
 /* Assigning to a variable clears the note, so this comes after the binding is made. */
 static inline void rws_set_binding_missing(SEXP sym, SEXP env, int missing)
 {
@@ -770,6 +781,15 @@ static inline SEXP rws_binding_promise(SEXP sym, SEXP env)
     return NULL;
 
   return CAR(cell);
+}
+
+/* Signal the error that rws_set_promise_env() would, before there is a binding to give it to. */
+static inline void rws_check_promise_env(void)
+{
+  if (!rws_has_binding_cells())
+    rws_lacks_internal("R_findVarLocInFrame", RWS_USE_PROMISES);
+  if (rws_r.set_prenv == NULL)
+    rws_lacks_internal("SET_PRENV", RWS_USE_PROMISES);
 }
 
 /* Give the promise of a forced binding back the environment it had along with its value. */

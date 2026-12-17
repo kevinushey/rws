@@ -255,7 +255,7 @@ wrappers, code and environments do:
 | `PRCODE`, `PRENV`, `PRVALUE` | Writing promises, and bindings to them. |
 | `SET_PRCODE`, `SET_PRENV`, `SET_PRVALUE` | Reading promises. From R 4.6, most variables bound to promises need none of them. |
 | `Rf_allocSExp` | Reading promises, as the three above, and `...` lists. Before R 4.5, reading any closure. |
-| `R_findVarLocInFrame` | Writing bindings to promises or missing arguments. Reading missing arguments. Shadowed bindings. Before R 4.2, R must have it. |
+| `R_findVarLocInFrame` | Writing bindings to promises or missing arguments. Reading missing arguments, and forced bindings whose promise kept its environment, which need `SET_PRENV` as well. Shadowed bindings. Before R 4.2, R must have it. |
 
 Two more have stand-ins. Without `R_tryWrap`, the reader copies the
 data of an ALTREP wrapper instead of sharing it. Without `utf8locale`,

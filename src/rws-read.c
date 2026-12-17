@@ -1149,23 +1149,49 @@ typedef struct hash_layout {
   bool fitted;     /* use the chain count only for validation */
 } hash_layout;
 
+/*
+ * Whether the target binds 'sym' more than once, under an R without the
+ * internal that finds a binding's cell: its names, as R lists them, then
+ * have 'sym' twice. They are listed once, as only R's internals can shadow
+ * a binding, and so an unwrap method cannot without them either.
+ */
+static bool shadowed_by_name(rws_reader* r, SEXP sym)
+{
+  if (r->target_names == NULL) {
+    SEXP names = PROTECT(R_lsInternal3(r->root_env, TRUE, FALSE));
+    if (Rf_any_duplicated(names, FALSE) == 0)
+      names = Rf_allocVector(STRSXP, 0);
+    SET_VECTOR_ELT(r->tables, 3, r->target_names = names);
+    UNPROTECT(1);
+  }
+
+  int count = 0;
+  for (R_xlen_t i = 0; i < XLENGTH(r->target_names) && count < 2; i++)
+    count += STRING_ELT(r->target_names, i) == PRINTNAME(sym);
+
+  return count == 2;
+}
+
 /* An unwrap method may have loaded bindings into the same workspace.
    Check at the point of assignment, after reading the incoming value. */
 static void prepare_workspace_target(rws_reader* r, SEXP sym, uint8_t flags)
 {
   SEXP env = r->root_env;
+  bool shadowed = false;
   if (rws_has_binding_cells()) {
     SEXP cell = rws_binding_cell(sym, env, RWS_USE_SHADOWED);
     if (cell == NULL)
       return;
-    for (SEXP next = CDR(cell); next != R_NilValue; next = CDR(next))
-      if (TAG(next) == sym)
-        Rf_error("rws: target already has shadowed bindings for '%s'", CHAR(PRINTNAME(sym)));
-  } else if (!rws_has_binding(sym, env)) {
-    /* An unwrap method cannot have shadowed a binding without the
-       internal either: see restore_shadowed(). */
+    for (SEXP next = CDR(cell); next != R_NilValue && !shadowed; next = CDR(next))
+      shadowed = TAG(next) == sym;
+  } else if (rws_has_binding(sym, env)) {
+    shadowed = shadowed_by_name(r, sym);
+  } else {
     return;
   }
+
+  if (shadowed)
+    Rf_error("rws: target already has shadowed bindings for '%s'", CHAR(PRINTNAME(sym)));
 
   /* A second load can encounter the lock restored by the first. Only
      replace a locked binding with another locked one, and only in place.
@@ -1315,6 +1341,13 @@ static SEXP read_bindings(rws_reader* r, SEXP env, R_xlen_t n, const hash_layout
       rws_corrupt("invalid binding flags");
     if ((flags & RWS_BINDING_PROMISE_ENV) && type != RWS_BINDING_FORCED)
       rws_corrupt("invalid binding flags");
+
+    /* what is done to the binding once it is made, checked before anything
+       changes: rws_set_binding_missing() and rws_set_promise_env() below */
+    if (missing != 0)
+      rws_check_binding_missing();
+    if (flags & RWS_BINDING_PROMISE_ENV)
+      rws_check_promise_env();
 
     SEXP sym = read_item(r);
     if (TYPEOF(sym) != SYMSXP || sym == R_MissingArg)

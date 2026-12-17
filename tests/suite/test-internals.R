@@ -178,3 +178,58 @@ test_that("a wrapper is read as a copy under an R without R_tryWrap", {
   expect_false(is_altrep(out$labelled))
   expect_identical(out, list(data = data, labelled = labelled))
 })
+
+test_that("a workspace stops at a target's shadowed binding without the cell lookup", {
+  skip_unless_optional("R_findVarLocInFrame")
+  file <- tempfile()
+  on.exit(unlink(file))
+  rws_save(file, list2env(list(x = 3, y = 4), parent = emptyenv()))
+
+  forget_internals("R_findVarLocInFrame")
+  on.exit(forget_internals("R_findVarLocInFrame", FALSE), add = TRUE)
+  into <- evalq(environment(), list(x = 1, x = 2), baseenv())
+  expect_error(rws_load(file, into), "^rws: target already has shadowed bindings for 'x'$")
+  expect_identical(as.list(into), list(x = 1, x = 2))
+
+  # a name that is bound once is replaced
+  into <- list2env(list(x = 0), parent = emptyenv())
+  expect_identical(rws_load(file, into), c("x", "y"))
+  expect_identical(mget(c("x", "y"), into), list(x = 3, y = 4))
+})
+
+test_that("a binding that needs an internal is not made without it", {
+  skip_unless_optional("SETLEVELS")
+  file <- tempfile()
+  on.exit(unlink(file))
+  # 'a' is given and 'b' is left to its default, which R notes
+  rws_save(file, missing_frame())
+
+  forget_internals("SETLEVELS")
+  on.exit(forget_internals("SETLEVELS", FALSE), add = TRUE)
+  into <- new.env(parent = emptyenv())
+  expect_error(rws_load(file, into), lacks_internal("SETLEVELS"))
+  expect_identical(ls(into), "a")
+})
+
+test_that("the twin of an S4 ALTREP vector keeps the S4 bit without LEVELS", {
+  x <- as.character(1:10)
+  attr(x, "last") <- list(2)
+  # R's serialization of the vector, with the S4 bit set in its flags
+  bytes <- serialize(x, NULL)
+  flags <- 18L + readBin(bytes[15:18], "integer", endian = "big")
+  expect_identical(bytes[flags + 1:4], as.raw(c(0, 0, 0, 0xee)))
+  bytes[flags + 2L] <- as.raw(1)
+  x <- unserialize(bytes)
+  skip_if_not(is_altrep(x) && isS4(x))
+
+  internals <- c("LEVELS", "SETLEVELS")
+  forget_internals(internals)
+  on.exit(forget_internals(internals, FALSE))
+  pair <- list(x, attr(x, "last"))
+  out <- rws_unserialize(rws_serialize(pair))
+  expect_true(is_altrep(out[[1]]))
+  expect_true(isS4(out[[1]]))
+  expect_identical(out, pair)
+  # which R's serialization of the vector itself would not keep
+  expect_true(same_object(attr(out[[1]], "last"), out[[2]]))
+})
