@@ -265,10 +265,11 @@ test_that("the growable bit needs SETLEVELS only where R serializes it", {
   skip_unless_optional("SETLEVELS")
   x <- structure(integer(20L), note = 1L)
   bytes <- rws_serialize(x, compress = FALSE)
-  expect_identical(tail(bytes, 2L), as.raw(c(0x00, 0x1f)))
+  body <- without_digest(bytes)
+  expect_identical(tail(body, 2L), as.raw(c(0x00, 0x1f)))
   # the marker of an R that wrote the bit, on the end of the attributes
-  marked <- bytes
-  marked[length(marked) - 1L] <- as.raw(0x20)
+  body[length(body) - 1L] <- as.raw(0x20)
+  marked <- with_digest(body)
 
   forget_internals("SETLEVELS")
   on.exit(forget_internals("SETLEVELS", FALSE))
@@ -375,7 +376,7 @@ test_that("a workspace stops at a target's shadowed binding without the cell loo
   expect_identical(mget(c("x", "y"), into), list(x = 3, y = 4))
 })
 
-test_that("a binding that needs an internal is not made without it", {
+test_that("a workspace binding that needs an internal changes nothing without it", {
   skip_unless_optional("SETLEVELS")
   file <- tempfile()
   on.exit(unlink(file))
@@ -384,9 +385,9 @@ test_that("a binding that needs an internal is not made without it", {
 
   forget_internals("SETLEVELS")
   on.exit(forget_internals("SETLEVELS", FALSE), add = TRUE)
-  into <- new.env(parent = emptyenv())
+  into <- list2env(list(a = "old"), parent = emptyenv())
   expect_error(rws_load(file, into), lacks_internal("SETLEVELS"))
-  expect_identical(ls(into), "a")
+  expect_identical(as.list(into), list(a = "old"))
 })
 
 test_that("the twin of an S4 ALTREP vector keeps the S4 bit without LEVELS", {

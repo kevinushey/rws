@@ -1262,12 +1262,49 @@ static void check_assignable(rws_reader* r, SEXP env, SEXP sym, uint8_t flags)
 }
 
 /*
- * Bind 'x' to 'sym' in 'env' as a binding with these flags, once
- * check_assignable() has passed. Returns whether it removed the old
- * binding, which can run R code: where R has no R_removeVarFromFrame(),
- * rws_remove_binding() calls rm().
+ * Bind 'sym' in 'env' as the binding that 'flags' describe, made of what
+ * was read for it: 'x' is its value, or the function of an active
+ * binding, and 'code' and 'eval_env' are a promise's. The caller has
+ * made way for it.
  */
-static bool assign_binding(rws_reader* r, SEXP env, SEXP sym, SEXP x, uint8_t flags)
+static void make_binding(SEXP sym, uint8_t flags, SEXP x, SEXP code, SEXP eval_env, SEXP env)
+{
+  int missing = (flags >> RWS_BINDING_MISSING_SHIFT) & RWS_BINDING_MISSING_MASK;
+  switch (flags & RWS_BINDING_TYPE_MASK) {
+  case RWS_BINDING_VALUE:
+  case RWS_BINDING_MISSING:
+    Rf_defineVar(sym, x, env);
+    break;
+  case RWS_BINDING_DELAYED:
+    /* A shared default carries its own environment. See share_promise(). */
+    if (missing != 0 && eval_env == R_EmptyEnv && TYPEOF(code) == PROMSXP)
+      Rf_defineVar(sym, code, env);
+    else
+      rws_make_delayed_binding(sym, code, eval_env, env);
+    break;
+  case RWS_BINDING_FORCED:
+    rws_make_forced_binding(sym, code, x, env);
+    if (eval_env != R_NilValue)
+      rws_set_promise_env(sym, env, eval_env);
+    break;
+  case RWS_BINDING_ACTIVE:
+    R_MakeActiveBinding(sym, x, env);
+    break;
+  }
+
+  if (missing != 0)
+    rws_set_binding_missing(sym, env, missing);
+  if (flags & RWS_BINDING_LOCKED)
+    R_LockBinding(sym, env);
+}
+
+/*
+ * Bind 'sym' in 'env' as make_binding() does, once check_assignable() has
+ * passed. Returns whether it removed the old binding, which can run R
+ * code: where R has no R_removeVarFromFrame(), rws_remove_binding()
+ * calls rm().
+ */
+static bool assign_binding(rws_reader* r, SEXP env, SEXP sym, uint8_t flags, SEXP x, SEXP code, SEXP eval_env)
 {
   bool active = (flags & RWS_BINDING_TYPE_MASK) == RWS_BINDING_ACTIVE;
   bool removed = false;
@@ -1282,16 +1319,7 @@ static bool assign_binding(rws_reader* r, SEXP env, SEXP sym, SEXP x, uint8_t fl
     }
   }
 
-  if (active)
-    R_MakeActiveBinding(sym, x, env);
-  else
-    Rf_defineVar(sym, x, env);
-
-  int missing = (flags >> RWS_BINDING_MISSING_SHIFT) & RWS_BINDING_MISSING_MASK;
-  if (missing != 0)
-    rws_set_binding_missing(sym, env, missing);
-  if (flags & RWS_BINDING_LOCKED)
-    R_LockBinding(sym, env);
+  make_binding(sym, flags, x, code, eval_env, env);
   r->unlocked = NULL;
   return removed;
 }
@@ -1344,21 +1372,14 @@ static void restore_shadowed(SEXP env, SEXP names, SEXP cells, bool workspace)
   UNPROTECT(1);
 }
 
-/* The flags of the binding in 'cell' that assign_binding() goes by. */
-static uint8_t cell_flags(SEXP cell)
-{
-  int levels = rws_levels(cell, RWS_USE_ENVIRONMENTS);
-  uint8_t flags = (levels & RWS_LEVELS_ACTIVE) ? RWS_BINDING_ACTIVE : RWS_BINDING_VALUE;
-  if (levels & RWS_LEVELS_LOCKED)
-    flags |= RWS_BINDING_LOCKED;
-  int missing = rws_cell_note(cell, RWS_USE_ENVIRONMENTS) & RWS_BINDING_MISSING_MASK;
-  return flags | (uint8_t) (missing << RWS_BINDING_MISSING_SHIFT);
-}
-
-/* Add the cell of the 'i'th visible binding of a workspace to 'staged'.
-   The list starts short and doubles, so a count that corrupt input
-   claims costs memory only as its bindings are read. */
-static void stage_cell(SEXP staged, R_xlen_t i, SEXP cell)
+/*
+ * Add the 'i'th visible binding of a workspace to 'staged', as what
+ * make_binding() makes it of: a cell tagged with its name, holding 'x',
+ * and for a promise also its code and environment. Its flags go in a
+ * list of their own. The lists start short and double, so a count that
+ * corrupt input claims costs memory only as its bindings are read.
+ */
+static void stage_binding(SEXP staged, R_xlen_t i, SEXP sym, uint8_t flags, SEXP x, SEXP code, SEXP eval_env)
 {
   SEXP cells = VECTOR_ELT(staged, 1);
   R_xlen_t capacity = XLENGTH(cells);
@@ -1369,9 +1390,19 @@ static void stage_cell(SEXP staged, R_xlen_t i, SEXP cell)
     SET_VECTOR_ELT(staged, 1, grown);
     UNPROTECT(1);
     cells = grown;
+
+    SEXP grown_flags = Rf_allocVector(RAWSXP, 2 * capacity);
+    memcpy(RAW(grown_flags), RAW(VECTOR_ELT(staged, 3)), (size_t) capacity);
+    SET_VECTOR_ELT(staged, 3, grown_flags);
   }
 
+  unsigned type = flags & RWS_BINDING_TYPE_MASK;
+  bool promise = type == RWS_BINDING_DELAYED || type == RWS_BINDING_FORCED;
+  SEXP parts = promise ? Rf_cons(code, Rf_cons(eval_env, R_NilValue)) : R_NilValue;
+  SEXP cell = Rf_cons(x, parts);
+  SET_TAG(cell, sym);
   SET_VECTOR_ELT(cells, i, cell);
+  RAW(VECTOR_ELT(staged, 3))[i] = flags;
 }
 
 /* The hash table space that the input allows the tables it makes; see
@@ -1388,10 +1419,10 @@ static uint64_t hash_allowance(const rws_reader* r)
  * rws_env_hash_move().
  *
  * A workspace is read into 'staged' instead, and 'env' is left alone
- * until rws_assign_workspace(). The visible bindings are read into one
- * new environment and each shadowed one into another, and their cells
- * are kept: the visible ones in the order read, and the shadowed ones
- * at the positions of their names, as restore_shadowed() takes them.
+ * until rws_assign_workspace(). The visible bindings are kept as what
+ * they are made of, in the order read; see stage_binding(). Each
+ * shadowed one is read into a new environment of its own, and its cell
+ * is kept at the position of its name, as restore_shadowed() takes them.
  */
 static SEXP read_bindings(rws_reader* r, SEXP env, R_xlen_t n, const hash_layout* layout, SEXP staged)
 {
@@ -1403,6 +1434,7 @@ static SEXP read_bindings(rws_reader* r, SEXP env, R_xlen_t n, const hash_layout
   if (workspace) {
     SET_VECTOR_ELT(staged, 0, names);
     SET_VECTOR_ELT(staged, 1, Rf_allocVector(VECSXP, n < 64 ? n : 64));
+    SET_VECTOR_ELT(staged, 3, Rf_allocVector(RAWSXP, n < 64 ? n : 64));
   }
 
   SEXP cells = R_NilValue;
@@ -1430,9 +1462,8 @@ static SEXP read_bindings(rws_reader* r, SEXP env, R_xlen_t n, const hash_layout
   /* Translation can give two distinct names the same symbol. A fitted
      table also needs this check because it has no scratch table to catch
      duplicates. Track visible names before assigning them, while allowing
-     explicitly shadowed bindings after their visible names. The visible
-     bindings of a workspace are read into a table of their own, which
-     also serves for this, and is sized for them so R need not grow it. */
+     explicitly shadowed bindings after their visible names. A workspace
+     always tracks them, in a table sized for them so R need not grow it. */
   if (workspace) {
     uint64_t size = (uint64_t) n;
     if (size > hash_allowance(r))
@@ -1498,7 +1529,7 @@ static SEXP read_bindings(rws_reader* r, SEXP env, R_xlen_t n, const hash_layout
           Rf_error("rws: binding names coincide in the current locale at '%s'", CHAR(PRINTNAME(sym)));
         rws_corrupt(hidden ? "invalid shadowed binding" : "duplicate binding");
       }
-      if (!hidden && !workspace)
+      if (!hidden)
         Rf_defineVar(sym, R_NilValue, seen);
     }
 
@@ -1518,7 +1549,7 @@ static SEXP read_bindings(rws_reader* r, SEXP env, R_xlen_t n, const hash_layout
       count = 0;
     }
 
-    SEXP target = workspace ? seen : env;
+    SEXP target = env;
     if (hidden) {
       /* Let R make a normal binding cell, including its lock and any
          promise, without assigning to the visible one. */
@@ -1537,100 +1568,77 @@ static SEXP read_bindings(rws_reader* r, SEXP env, R_xlen_t n, const hash_layout
       count++;
     }
 
+    /* what the binding is made of; see make_binding() */
+    SEXP x = R_NilValue;
+    SEXP code = R_NilValue;
+    SEXP eval_env = R_NilValue;
+    int kept = 0;
     switch (type) {
-    case RWS_BINDING_VALUE: {
-      SEXP value = PROTECT(read_item(r));
-      if (may_be_active)
-        make_way(sym, target);
-      Rf_defineVar(sym, value, target);
-      UNPROTECT(1);
+    case RWS_BINDING_VALUE:
+      x = read_item(r);
       break;
-    }
     case RWS_BINDING_MISSING:
-      if (may_be_active)
-        make_way(sym, target);
-      Rf_defineVar(sym, R_MissingArg, target);
+      x = R_MissingArg;
       break;
-    case RWS_BINDING_DELAYED: {
-      SEXP code = read_item(r);
+    case RWS_BINDING_DELAYED:
+      code = read_item(r);
       keep(r, code);
-      SEXP eval_env = PROTECT(read_item(r));
+      kept = 1;
+      eval_env = read_item(r);
       if (TYPEOF(eval_env) != ENVSXP)
         rws_corrupt("invalid promise environment");
-
-      if (may_be_active)
-        make_way(sym, target);
-
-      /* A shared default carries its own environment. See share_promise(). */
-      if (missing != 0 && eval_env == R_EmptyEnv && TYPEOF(code) == PROMSXP)
-        Rf_defineVar(sym, code, target);
-      else
-        rws_make_delayed_binding(sym, code, eval_env, target);
-      UNPROTECT(1);
-      release(r, 1);
       break;
-    }
-    case RWS_BINDING_FORCED: {
-      SEXP code = read_item(r);
+    case RWS_BINDING_FORCED:
+      code = read_item(r);
       keep(r, code);
-      SEXP value = read_item(r);
-      keep(r, value);
-
-      SEXP eval_env = R_NilValue;
+      x = read_item(r);
+      keep(r, x);
+      kept = 2;
       if (flags & RWS_BINDING_PROMISE_ENV) {
         eval_env = read_item(r);
         if (TYPEOF(eval_env) != ENVSXP)
           rws_corrupt("invalid promise environment");
       }
-
-      PROTECT(eval_env);
-      if (may_be_active)
-        make_way(sym, target);
-      rws_make_forced_binding(sym, code, value, target);
-      if (eval_env != R_NilValue)
-        rws_set_promise_env(sym, target, eval_env);
-      UNPROTECT(1);
-      release(r, 2);
       break;
-    }
-    case RWS_BINDING_ACTIVE: {
-      SEXP fun = PROTECT(read_item(r));
-      if (!Rf_isFunction(fun))
+    case RWS_BINDING_ACTIVE:
+      x = read_item(r);
+      if (!Rf_isFunction(x))
         rws_corrupt("active binding is not a function");
-
-      /* R refuses to turn an ordinary binding into an active one,
-         but removing the old binding would discard its lock. */
-      if (rws_has_binding(sym, target) && !R_BindingIsActive(sym, target)) {
-        if (R_BindingIsLocked(sym, target))
-          Rf_error("rws: cannot replace locked binding for '%s'", CHAR(PRINTNAME(sym)));
-        rws_remove_binding(sym, target);
-      }
-
-      R_MakeActiveBinding(sym, fun, target);
-      may_be_active = true;
-      UNPROTECT(1);
       break;
-    }
     default:
       rws_corrupt("invalid binding type");
     }
+    PROTECT(x);
+    PROTECT(code);
+    PROTECT(eval_env);
+    release(r, kept);
 
-    if (missing != 0)
-      rws_set_binding_missing(sym, target, missing);
-    if (flags & RWS_BINDING_LOCKED)
-      R_LockBinding(sym, target);
+    if (workspace && !hidden) {
+      stage_binding(staged, staged_count++, sym, flags, x, code, eval_env);
+    } else {
+      if (type == RWS_BINDING_ACTIVE) {
+        /* R refuses to turn an ordinary binding into an active one,
+           but removing the old binding would discard its lock. */
+        if (rws_has_binding(sym, target) && !R_BindingIsActive(sym, target)) {
+          if (R_BindingIsLocked(sym, target))
+            Rf_error("rws: cannot replace locked binding for '%s'", CHAR(PRINTNAME(sym)));
+          rws_remove_binding(sym, target);
+        }
+        may_be_active = true;
+      } else if (may_be_active) {
+        make_way(sym, target);
+      }
+      make_binding(sym, flags, x, code, eval_env, target);
+    }
+    UNPROTECT(3);
 
-    if (hidden || workspace) {
+    if (hidden) {
       SEXP cell = rws_binding_cell(sym, target, RWS_USE_SHADOWED);
       if (cell == NULL)
         rws_corrupt("invalid shadowed binding");
-      if (hidden)
-        SET_VECTOR_ELT(cells, pos, cell);
-      else
-        stage_cell(staged, staged_count++, cell);
-    }
-    if (hidden)
+      SET_VECTOR_ELT(cells, pos, cell);
       release(r, 1);
+    }
 
     if (workspace)
       r->variable = NULL;
@@ -1655,7 +1663,7 @@ static SEXP read_bindings(rws_reader* r, SEXP env, R_xlen_t n, const hash_layout
 SEXP rws_read_workspace(rws_reader* r)
 {
   R_xlen_t n = rws_get_count(r, 2);
-  SEXP staged = PROTECT(Rf_allocVector(VECSXP, 3));
+  SEXP staged = PROTECT(Rf_allocVector(VECSXP, 4));
   read_bindings(r, r->root_env, n, NULL, staged);
   UNPROTECT(1);
   return staged;
@@ -1675,16 +1683,15 @@ SEXP rws_assign_workspace(rws_reader* r, SEXP staged)
   SEXP names = VECTOR_ELT(staged, 0);
   SEXP cells = VECTOR_ELT(staged, 1);
   SEXP shadowed = VECTOR_ELT(staged, 2);
+  const Rbyte* flags = RAW(VECTOR_ELT(staged, 3));
 
   /* past the last cell is room that the list grew into but did not use */
   R_xlen_t n = 0;
   while (n < XLENGTH(cells) && VECTOR_ELT(cells, n) != R_NilValue)
     n++;
 
-  for (R_xlen_t i = 0; i < n; i++) {
-    SEXP cell = VECTOR_ELT(cells, i);
-    check_assignable(r, env, TAG(cell), cell_flags(cell));
-  }
+  for (R_xlen_t i = 0; i < n; i++)
+    check_assignable(r, env, TAG(VECTOR_ELT(cells, i)), flags[i]);
   if (shadowed != R_NilValue && R_EnvironmentIsLocked(env))
     Rf_error("rws: cannot add shadowed bindings to a locked environment");
 
@@ -1692,17 +1699,19 @@ SEXP rws_assign_workspace(rws_reader* r, SEXP staged)
   for (R_xlen_t i = 0; i < n; i++) {
     SEXP cell = VECTOR_ELT(cells, i);
     SEXP sym = TAG(cell);
-    uint8_t flags = cell_flags(cell);
     if (check_again)
-      check_assignable(r, env, sym, flags);
+      check_assignable(r, env, sym, flags[i]);
 
-    /* Move the value out of the cell it was read into. R does not drop
+    /* Move the value out of the cell it was staged in. R does not drop
        that reference when it collects the cell, and a second reference
        would cause a copy on first modification. */
     SEXP x = PROTECT(CAR(cell));
     SETCAR(cell, R_NilValue);
+    SEXP parts = CDR(cell);
+    SEXP code = parts != R_NilValue ? CAR(parts) : R_NilValue;
+    SEXP eval_env = parts != R_NilValue ? CADR(parts) : R_NilValue;
 
-    if (assign_binding(r, env, sym, x, flags))
+    if (assign_binding(r, env, sym, flags[i], x, code, eval_env))
       check_again = true;
     UNPROTECT(1);
   }
