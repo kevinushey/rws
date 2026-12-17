@@ -1208,21 +1208,25 @@ static void check_unshadowed(SEXP env, SEXP sym)
       Rf_error("rws: target already has shadowed bindings for '%s'", CHAR(PRINTNAME(sym)));
 }
 
-/* Bind 'x' to 'sym' in 'env' as a binding with these flags, once
-   check_replaceable() has passed. */
-static void assign_binding(rws_reader* r, SEXP env, SEXP sym, SEXP x, uint8_t flags)
+/*
+ * Bind 'x' to 'sym' in 'env' as a binding with these flags, once
+ * check_replaceable() has passed. Returns whether it removed the old
+ * binding, which can run R code: where R has no R_removeVarFromFrame(),
+ * rws_remove_binding() calls rm().
+ */
+static bool assign_binding(rws_reader* r, SEXP env, SEXP sym, SEXP x, uint8_t flags)
 {
   bool active = (flags & RWS_BINDING_TYPE_MASK) == RWS_BINDING_ACTIVE;
+  bool removed = false;
   if (rws_has_binding(sym, env)) {
     if (R_BindingIsLocked(sym, env)) {
-      /* Where R has no R_removeVarFromFrame(), an earlier removal ran
-         rm(), and R code can have locked this binding since the check. */
-      check_replaceable(env, sym, flags);
       R_unLockBinding(sym, env);
       r->unlocked = sym; /* read_cleanup() restores the lock on error */
     }
-    if (active != (bool) R_BindingIsActive(sym, env))
+    if (active != (bool) R_BindingIsActive(sym, env)) {
       rws_remove_binding(sym, env);
+      removed = true;
+    }
   }
 
   if (active)
@@ -1236,6 +1240,7 @@ static void assign_binding(rws_reader* r, SEXP env, SEXP sym, SEXP x, uint8_t fl
   if (flags & RWS_BINDING_LOCKED)
     R_LockBinding(sym, env);
   r->unlocked = NULL;
+  return removed;
 }
 
 /*
@@ -1596,8 +1601,8 @@ SEXP rws_read_workspace(rws_reader* r)
  * Check every binding that rws_read_workspace() read before assigning
  * any. Methods run while reading values can have changed r->root_env
  * since the checks made as each name was read. Past the checks, the
- * assignments can stop partway only for want of memory, or where R has
- * no R_removeVarFromFrame() and R code run by rm() changes r->root_env.
+ * assignments can stop partway only for want of memory, or where R code
+ * run by a removal changes r->root_env; see assign_binding().
  */
 SEXP rws_assign_workspace(rws_reader* r, SEXP staged)
 {
@@ -1619,16 +1624,24 @@ SEXP rws_assign_workspace(rws_reader* r, SEXP staged)
   if (shadowed != R_NilValue && R_EnvironmentIsLocked(env))
     Rf_error("rws: cannot add shadowed bindings to a locked environment");
 
+  bool check_again = false;
   for (R_xlen_t i = 0; i < n; i++) {
+    SEXP cell = VECTOR_ELT(cells, i);
+    SEXP sym = TAG(cell);
+    uint8_t flags = cell_flags(cell);
+    if (check_again) {
+      check_replaceable(env, sym, flags);
+      check_unshadowed(env, sym);
+    }
+
     /* Move the value out of the cell it was read into. R does not drop
        that reference when it collects the cell, and a second reference
        would cause a copy on first modification. */
-    SEXP cell = VECTOR_ELT(cells, i);
-    uint8_t flags = cell_flags(cell);
     SEXP x = PROTECT(CAR(cell));
     SETCAR(cell, R_NilValue);
 
-    assign_binding(r, env, TAG(cell), x, flags);
+    if (assign_binding(r, env, sym, x, flags))
+      check_again = true;
     UNPROTECT(1);
   }
 

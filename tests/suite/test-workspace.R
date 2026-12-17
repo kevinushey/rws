@@ -374,28 +374,45 @@ test_that("a method that changes the destination while reading stops the load be
   expect_identical(c(target$a, target$b), c("old", "old"))
 })
 
-test_that("a lock taken while the bindings are assigned is not undone", {
+test_that("what R code does while the bindings are assigned is checked", {
   # Where R has no R_removeVarFromFrame(), rws removes a binding by
-  # calling rm(), and a tracer on rm() runs between two assignments.
+  # calling rm(), and a tracer on rm() runs between two assignments:
+  # here, between replacing the active binding of 'a' and assigning 'b'.
   file <- tempfile()
-  on.exit(unlink(file))
+  nested <- tempfile()
+  on.exit(unlink(c(file, nested)))
   rws_save(file, list2env(list(a = "new", b = "new")))
+  rws_save(nested, evalq(environment(), list(b = 1, b = 2), baseenv()))
 
+  called <- FALSE
+  action <- function() NULL
+  tracer <- function() {
+    called <<- TRUE
+    action()
+  }
+  suppressMessages(trace("rm", as.call(list(tracer)), print = FALSE, where = baseenv()))
+  on.exit(suppressMessages(untrace("rm", where = baseenv())), add = TRUE)
+
+  # The code locks 'b'.
   target <- new.env()
   makeActiveBinding("a", global_fn(function() "old"), target)
   target$b <- "old"
-  called <- FALSE
-  lock <- function() {
-    called <<- TRUE
-    lockBinding("b", target)
-  }
-  suppressMessages(trace("rm", as.call(list(lock)), print = FALSE, where = baseenv()))
-  on.exit(suppressMessages(untrace("rm", where = baseenv())), add = TRUE)
+  action <- function() lockBinding("b", target)
   error <- tryCatch(rws_load(file, target), error = conditionMessage)
   skip_if_not(called, "bindings are removed without calling rm()")
   expect_match(error, "locked binding for 'b'")
   expect_true(bindingIsLocked("b", target))
   expect_identical(target$b, "old")
+
+  # The code loads two bindings of 'b', and replacing the visible one
+  # would strand the other.
+  target <- new.env()
+  makeActiveBinding("a", global_fn(function() "old"), target)
+  target$b <- "old"
+  action <- function() rws_load(nested, target)
+  expect_error(rws_load(file, target), "target already has shadowed bindings for 'b'")
+  values <- as.list(target)
+  expect_identical(values[names(values) == "b"], list(b = 1, b = 2))
 })
 
 test_that("loaded values are not left looking shared", {
