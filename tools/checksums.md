@@ -7,8 +7,11 @@ mistake. It cannot detect a changed value that still has a valid encoding.
 
 For [#304](https://github.com/kevinushey/rws/issues/304), keep the
 writer unchanged and defer an optional checksum. The cost of hashing
-depends heavily on the data. A check at the end also comes too late to
-prevent a workspace load from installing bindings. Applications that
+depends heavily on the data. At the time, a check at the end also came
+too late to prevent a workspace load from installing bindings. Since
+[#347](https://github.com/kevinushey/rws/issues/347), `rws_load()`
+assigns nothing until it has read the end marker, so a digest checked
+there would stop a damaged load before any assignment. Applications that
 need to verify a file before loading it can compare a separately stored
 checksum first.
 

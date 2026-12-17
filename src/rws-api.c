@@ -110,13 +110,13 @@ static SEXP read_body(void* data)
   SEXP result;
   if (call->env != NULL) {
     r->root_env = call->env;
-    result = rws_read_bindings(r, call->env);
+    SEXP staged = PROTECT(rws_read_workspace(r));
+    rws_read_end(r);
+    result = rws_assign_workspace(r, staged);
   } else {
-    result = rws_read_object(r);
+    result = PROTECT(rws_read_object(r));
+    rws_read_end(r);
   }
-
-  PROTECT(result);
-  rws_read_end(r);
   UNPROTECT(2);
 
   call->result = result;

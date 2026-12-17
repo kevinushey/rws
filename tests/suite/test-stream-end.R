@@ -19,19 +19,21 @@ test_that("file and memory readers require exactly one stream", {
       expect_error(rws_unserialize(long), "trailing")
     }
 
-    rws_save(file, list2env(list(x = 42L)), mode)
+    rws_save(file, list2env(list(x = 42L, y = 58L)), mode)
     saved <- readBin(file, "raw", file.size(file))
     into <- new.env()
-    expect_identical(rws_load(file, into), "x")
+    expect_identical(rws_load(file, into), c("x", "y"))
     expect_identical(into$x, 42L)
+
+    # A load that fails leaves the destination as it was.
+    into <- list2env(list(x = 0L))
     writeBin(saved[-length(saved)], file)
-    expect_error(rws_load(file, new.env()), "unexpected end")
+    expect_error(rws_load(file, into), "unexpected end")
+    expect_identical(as.list(into), list(x = 0L))
     for (extra in list(as.raw(0), saved)) {
       writeBin(c(saved, extra), file)
-      into <- new.env()
       expect_error(rws_load(file, into), "trailing")
-      # Binding installation precedes the final check.
-      expect_identical(into$x, 42L)
+      expect_identical(as.list(into), list(x = 0L))
     }
   }
 })

@@ -71,14 +71,15 @@ The file format is provisional until the first CRAN release of rws.
 This build reads and writes only format 1, even with compression off.
 It rejects other format versions before restoring any workspace
 bindings. It cannot read files or raw vectors saved by earlier builds,
-and those that predate format 2 can fail partway through a load.
+and those that predate format 2 can be rejected only after part of
+them has been read.
 Until the first CRAN release, a later build may not read files and raw
 vectors written by this one.
 
 A file or raw vector must contain exactly one stream. Readers reject
 trailing bytes, including a second stream. This check happens at the
-end, so \code{rws_load()} may already have assigned bindings. There is no
-checksum for the whole stream. A change to a value can go undetected.
+end, before \code{rws_load()} assigns any bindings. There is no checksum
+for the whole stream. A change to a value can go undetected.
 
 Starting with the first CRAN release, files and raw vectors written
 by a release in any compression mode will be readable by all
