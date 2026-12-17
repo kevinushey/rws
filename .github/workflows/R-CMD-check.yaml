@@ -8,6 +8,10 @@ on:
   push:
     branches: [main, master]
   pull_request:
+  schedule:
+    # daily at 06:41 UTC, for arm64 macOS: see the matrix
+    - cron: '41 6 * * *'
+  workflow_dispatch:
 
 name: R-CMD-check.yaml
 
@@ -15,18 +19,25 @@ permissions: read-all
 
 jobs:
   R-CMD-check:
-    runs-on: ${{ github.event_name == 'pull_request' && matrix.config.pull-request-os || matrix.config.os }}
+    runs-on: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && matrix.config.scheduled-os || matrix.config.os }}
 
-    name: ${{ github.event_name == 'pull_request' && matrix.config.pull-request-os || matrix.config.os }} (${{ matrix.config.r }})
+    name: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && matrix.config.scheduled-os || matrix.config.os }} (${{ matrix.config.r }})
+
+    # for a runner that hangs, or that GitHub loses contact with, which
+    # otherwise holds the job for most of an hour
+    timeout-minutes: 20
 
     strategy:
       fail-fast: false
       matrix:
         config:
-          # A pull request waits several times longer for an arm64 runner
-          # than for an Intel one, so it is checked on Intel, and arm64 is
-          # left to the push to main. No other job here runs on arm64.
-          - {os: macos-latest,   r: 'release', pull-request-os: macos-26-intel}
+          # GitHub often leaves a job for an arm64 macOS runner waiting until
+          # it gives up, and the run fails without having checked anything.
+          # Pushes and pull requests are checked on Intel, which also lets a
+          # pull request start from the caches that main saves. The daily
+          # run, and a run started by hand, check on arm64; no other job
+          # here runs on it.
+          - {os: macos-26-intel, r: 'release', scheduled-os: macos-latest}
           - {os: windows-latest, r: 'release'}
           - {os: ubuntu-latest,  r: 'devel', http-user-agent: 'release'}
           - {os: ubuntu-latest,  r: 'release'}
@@ -46,8 +57,6 @@ jobs:
 
     steps:
       - uses: actions/checkout@v6
-
-      - uses: r-lib/actions/setup-pandoc@v2
 
       - name: Identify the Ubuntu image
         if: runner.os == 'Linux'
@@ -77,6 +86,7 @@ jobs:
           http-user-agent: ${{ matrix.config.http-user-agent }}
 
       - uses: r-lib/actions/setup-r-dependencies@v2
+        if: runner.os != 'macOS'
         with:
           # packages.yaml tests terra. Including Enhances here would install
           # GDAL and its system dependencies even on an R package cache hit.
@@ -84,6 +94,45 @@ jobs:
           cache-version: check-1
           extra-packages: any::rcmdcheck
           needs: check
+
+      # setup-r-dependencies keys its cache on the versions that pak
+      # resolves, and so resolves on every run, which takes a minute or
+      # more on Intel macOS. This key is known before anything is resolved.
+      # Its month brings in new releases of the packages, which nothing
+      # else here would while R and DESCRIPTION stay the same.
+      - name: Name the R package cache
+        if: runner.os == 'macOS'
+        run: |
+          version=$(Rscript -e 'cat(format(getRversion()))')
+          echo "R_PACKAGES_KEY=r-packages-$RUNNER_OS-$RUNNER_ARCH-$version-$(date -u +%Y-%m)" >> "$GITHUB_ENV"
+
+      - name: Restore R packages
+        if: runner.os == 'macOS'
+        id: r-packages
+        uses: actions/cache@v5
+        with:
+          path: ${{ env.R_LIBS_USER }}
+          key: ${{ env.R_PACKAGES_KEY }}-${{ hashFiles('DESCRIPTION') }}
+
+      # binaries, with no system requirements to install on macOS
+      - name: Install R packages
+        if: runner.os == 'macOS' && steps.r-packages.outputs.cache-hit != 'true'
+        shell: Rscript {0}
+        run: |
+          fields <- read.dcf("DESCRIPTION", c("Depends", "Imports", "LinkingTo", "Suggests"))
+          needs <- trimws(sub("[(].*", "", unlist(strsplit(fields[!is.na(fields)], ","))))
+          base <- rownames(installed.packages(priority = "base"))
+          packages <- setdiff(c(needs, "rcmdcheck"), c("R", base))
+
+          lib <- Sys.getenv("R_LIBS_USER")
+          dir.create(lib, recursive = TRUE, showWarnings = FALSE)
+          install.packages(packages, lib = lib)
+
+          # install.packages() only warns about a package that it could not
+          # install, and the cache would keep the library without it.
+          missing <- setdiff(packages, rownames(installed.packages(lib.loc = lib)))
+          if (length(missing) > 0)
+            stop("could not install ", paste(missing, collapse = ", "))
 
       # R CMD build, check and cross-version.R each compile the same sources
       # in fresh directories. Map only the debug path, leaving ccache to
@@ -160,16 +209,21 @@ jobs:
           path: /tmp/ubuntu-mirror
           key: ${{ env.APT_KEY }}
 
+      # Building the vignettes installs, and so compiles, the package a
+      # second time, which is slow on Intel macOS. Every other check here
+      # builds and checks them.
       - uses: r-lib/actions/check-r-package@v2
         env:
           MAKEFLAGS: -j4
         with:
           upload-snapshots: true
-          build_args: 'c("--no-manual","--compact-vignettes=gs+qpdf")'
+          build_args: ${{ runner.os == 'macOS' && 'c("--no-manual","--no-build-vignettes")' || 'c("--no-manual","--compact-vignettes=gs+qpdf")' }}
+          args: ${{ runner.os == 'macOS' && 'c("--no-manual","--as-cran","--ignore-vignettes")' || 'c("--no-manual","--as-cran")' }}
 
   sanitizers:
     runs-on: ubuntu-latest
     name: AddressSanitizer and UndefinedBehaviorSanitizer
+    timeout-minutes: 20
 
     env:
       SANITIZER_FLAGS: -g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined
@@ -230,6 +284,7 @@ jobs:
     runs-on: ubuntu-latest
 
     name: one build, every version of R
+    timeout-minutes: 20
 
     env:
       RWS_BUILD: all
@@ -322,6 +377,7 @@ jobs:
     runs-on: ${{ matrix.os }}
 
     name: cargo (${{ matrix.os }})
+    timeout-minutes: 20
 
     strategy:
       fail-fast: false
@@ -378,6 +434,7 @@ jobs:
     runs-on: windows-latest
 
     name: MSVC, built against the oldest version of R and the newest
+    timeout-minutes: 20
 
     steps:
       - uses: actions/checkout@v6
