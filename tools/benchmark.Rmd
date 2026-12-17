@@ -13,7 +13,7 @@ params:
 ```{r setup, include = FALSE}
 knitr::opts_chunk$set(message = FALSE, fig.width = 7, fig.height = 4.5)
 
-# Both methods save the global environment. Use a fresh R session so the
+# Every method saves the global environment. Use a fresh R session so the
 # benchmark only includes this analysis. From the repository root, run:
 #   Rscript --vanilla -e 'rmarkdown::render("tools/benchmark.Rmd")'
 if (!identical(environment(), globalenv())) {
@@ -27,6 +27,7 @@ library(dplyr)
 library(forcats)
 library(ggplot2)
 library(tidyr)
+library(qs2)
 library(rws)
 ```
 
@@ -34,9 +35,10 @@ If a flight leaves New York 30 minutes late, how late will it arrive?
 We use flights from 2013 to see how much we can learn from the departure
 delay alone and whether other flight details improve the forecast.
 
-Then we save the whole analysis with `save.image()` and three compression
-modes of `rws_save()`. Alongside save time and file size, we check which
-objects still share data when we load each workspace.
+Then we save the whole analysis with `save.image()`, with the qs2 package
+and with three compression modes of `rws_save()`. Alongside save time and
+file size, we check which objects still share data when we load each
+workspace.
 
 # Predicting arrival delays
 
@@ -168,15 +170,28 @@ The `iterations` parameter (currently **`r params$iterations`**) controls how
 many times we save the workspace with each method. We load the files and
 check for shared data outside the timed runs.
 
+qs2 has no counterpart to `save.image()`. Like `save()`, its `qs_savem()`
+takes the objects to save as arguments, puts them in a named list and
+passes that list to `qs_save()`. To save the workspace, we pass
+`qs_save()` the global environment as a list ourselves. `qs_readm()`
+loads the file like `load()`. By default, qs2 uses Zstandard level 3 and
+one thread. rws also uses one thread, with Zstandard level 1. Its compact
+mode also tries level 6 on text and metadata and keeps it only if it
+saves space.
+
 ```{r benchmark}
 bench_dir <- tempfile("rws-bench-")
 dir.create(bench_dir)
 
 bm <- bench::mark(
-  ".RData"       = save.image(file.path(bench_dir, ".RData")),
-  "fast.rws"     = rws_save(file.path(bench_dir, "fast.rws"), compress = "fast"),
-  "balanced.rws" = rws_save(file.path(bench_dir, "balanced.rws"), compress = "balanced"),
-  "compact.rws"  = rws_save(file.path(bench_dir, "compact.rws"), compress = "compact"),
+  ".RData"        = save.image(file.path(bench_dir, ".RData")),
+  "workspace.qs2" = qs_save(
+    as.list(globalenv(), all.names = TRUE),
+    file.path(bench_dir, "workspace.qs2")
+  ),
+  "fast.rws"      = rws_save(file.path(bench_dir, "fast.rws"), compress = "fast"),
+  "balanced.rws"  = rws_save(file.path(bench_dir, "balanced.rws"), compress = "balanced"),
+  "compact.rws"   = rws_save(file.path(bench_dir, "compact.rws"), compress = "compact"),
   iterations = params$iterations,
   filter_gc = FALSE,
   memory = FALSE,
@@ -195,7 +210,11 @@ results |>
   mutate(
     seconds = round(seconds, 2),
     size = scales::label_bytes()(size),
-    method = if_else(file == ".RData", "save.image()", "rws_save()")
+    method = case_when(
+      file == ".RData" ~ "save.image()",
+      file == "workspace.qs2" ~ "qs_save()",
+      .default = "rws_save()"
+    )
   ) |>
   select(method, file, seconds, size) |>
   knitr::kable(col.names = c("Method", "File", "Median time (s)", "File size"))
@@ -233,6 +252,8 @@ restored <- lapply(results$file, function(file) {
   ws <- new.env()
   if (file == ".RData") {
     load(path, envir = ws)
+  } else if (file == "workspace.qs2") {
+    qs_readm(path, env = ws)
   } else {
     rws_load(path, envir = ws)
   }
@@ -245,9 +266,30 @@ bind_rows(shared_data(globalenv()), restored) |>
 ```
 
 Base R writes these ordinary vectors and data frames each time it
-encounters them. rws writes each shared object once and restores the
+encounters them. So does qs2, which compresses the output of R's own
+serializer. rws writes each shared object once and restores the
 references to it. Compression also affects file size, so the sizes alone
 cannot tell us which objects are shared.
+
+To see whether qs2's compression removes repeated copies, we save the
+training table once and twice.
+
+```{r qs2-copies}
+qs2_size <- function(x) {
+  path <- tempfile(fileext = ".qs2")
+  qs_save(x, path)
+  file.size(path)
+}
+
+copies_ratio <- qs2_size(list(train, train)) / qs2_size(list(train))
+qs2_vs_rdata <- with(results, size[file == "workspace.qs2"] / size[file == ".RData"])
+```
+
+The file with two copies is `r sprintf("%.2f", copies_ratio)` times as large, so
+qs2's compression does not find the second copy. The workspace repeats
+the training columns several times, which helps explain why
+`workspace.qs2` is only `r scales::percent(1 - qs2_vs_rdata, accuracy = 1)`
+smaller than `.RData`.
 
 ## Elapsed time
 
