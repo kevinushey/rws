@@ -844,7 +844,11 @@ test_that("objects held across a callback are not left looking shared", {
 
 test_that("the writer lowers every count it raised, whether or not the write fails", {
   skip_if(getRversion() < "4.0.0")
-  rws_register_wrapper("rws_marker", unclass, identity)
+  calls <- 0
+  rws_register_wrapper("rws_marker", function(x) {
+    calls <<- calls + 1
+    unclass(x)
+  }, identity)
   rws_register_wrapper("rws_failing", function(x) stop("the callback failed"), identity)
   on.exit({
     rws_unregister_wrapper("rws_marker")
@@ -856,13 +860,14 @@ test_that("the writer lowers every count it raised, whether or not the write fai
   envs <- lapply(1:5000, function(i) new.env(parent = emptyenv()))
   skip_if(.Call(rws:::r_rws_maybe_shared, envs[[1]]) || .Call(rws:::r_rws_maybe_shared, envs[[5000]]))
 
-  marker <- structure(1, class = "rws_marker")
-  rws_serialize(list(marker, envs, marker))
+  # A second reference to one marker would make no callback.
+  rws_serialize(list(structure(1, class = "rws_marker"), envs, structure(2, class = "rws_marker")))
+  expect_identical(calls, 2)
   for (i in c(1, 5000))
     expect_false(.Call(rws:::r_rws_maybe_shared, envs[[i]]))
 
   expect_error(
-    rws_serialize(list(marker, envs, structure(1, class = "rws_failing"))),
+    rws_serialize(list(structure(1, class = "rws_marker"), envs, structure(1, class = "rws_failing"))),
     "the callback failed"
   )
   for (i in c(1, 5000))
