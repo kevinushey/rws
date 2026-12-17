@@ -205,3 +205,12 @@ test_that("removing the cell being read cannot leave a dangling frame reference"
   on.exit(rws_unregister_wrapper("rws_remove_current"))
   expect_error(roundtrip(e), "frame changed while reading")
 })
+
+test_that("a frame longer than the first batch of cells keeps its order", {
+  named <- setNames(as.list(seq_len(1000L)), sprintf("v%04d", seq_len(1000L)))
+  e <- evalq(environment(), as.pairlist(c(list(0L), named)), baseenv())
+  expect_kept(e)
+  out <- roundtrip(e)
+  expect_identical(out$v0001, 1L)
+  expect_identical(out$v1000, 1000L)
+})

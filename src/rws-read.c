@@ -1448,9 +1448,28 @@ SEXP rws_read_bindings(rws_reader* r, SEXP env)
   return read_bindings(r, env, rws_get_count(r, 2), NULL);
 }
 
+/* A copy of 'cells' with room for more of them, but for no more than 'n'. */
+static SEXP grow_cells(SEXP cells, R_xlen_t n)
+{
+  R_xlen_t length = XLENGTH(cells);
+  R_xlen_t size = length < n - length ? 2 * length : n;
+  SEXP grown = PROTECT(Rf_allocVector(VECSXP, size));
+  for (R_xlen_t i = 0; i < length; i++) {
+    SET_VECTOR_ELT(grown, i, VECTOR_ELT(cells, i));
+
+    /* see grow_table() for why the old list lets go */
+    SET_VECTOR_ELT(cells, i, R_NilValue);
+  }
+
+  UNPROTECT(1);
+  return grown;
+}
+
 /* Rf_NewEnvironment takes ownership of the list of values without
-   retagging it when the names list is NULL. Install all the cells before
-   reading their contents. A value can refer to the environment itself. */
+   retagging it when the names list is NULL. A value can refer to the
+   environment itself, so make the environment with the first cell, then
+   make later cells as their contents are read. A truncated frame creates
+   only a short list. */
 static SEXP read_frame_cells(rws_reader* r, SEXP parent, uint8_t tag)
 {
   R_xlen_t n = rws_get_count(r, 3);
@@ -1459,18 +1478,16 @@ static SEXP read_frame_cells(rws_reader* r, SEXP parent, uint8_t tag)
 
   /* An unwrap method can see the environment through a back reference.
      Root each cell independently of links the method might remove. */
-  SEXP cells = PROTECT(Rf_allocVector(VECSXP, n));
-  SEXP head = R_NilValue;
-  for (R_xlen_t i = n; i-- > 0;) {
-    head = Rf_cons(R_NilValue, head);
-    SET_VECTOR_ELT(cells, i, head);
-  }
-  SEXP env = rws_r.new_environment(R_NilValue, head, parent);
+  SEXP cells = Rf_allocVector(VECSXP, n < 64 ? n : 64);
+  PROTECT_INDEX index;
+  PROTECT_WITH_INDEX(cells, &index);
+  SEXP cell = Rf_cons(R_NilValue, R_NilValue);
+  SET_VECTOR_ELT(cells, 0, cell);
+  SEXP env = rws_r.new_environment(R_NilValue, cell, parent);
   keep(r, env);
   begin(r, env, tag | RWS_FLAG_SHARED);
 
   for (R_xlen_t i = 0; i < n; i++) {
-    SEXP cell = VECTOR_ELT(cells, i);
     uint8_t flags = rws_get_u8(r);
     int levels = flags & RWS_FRAME_NOTE_MASK;
     if (flags & RWS_FRAME_S4)
@@ -1498,6 +1515,15 @@ static SEXP read_frame_cells(rws_reader* r, SEXP parent, uint8_t tag)
        cell. Like R, restore them as metadata on the frame. */
     if (flags & RWS_FRAME_ATTR)
       read_attributes(r, cell, -1);
+
+    if (i + 1 < n) {
+      if (i + 1 == XLENGTH(cells))
+        REPROTECT(cells = grow_cells(cells, n), index);
+      SEXP next = Rf_cons(R_NilValue, R_NilValue);
+      SET_VECTOR_ELT(cells, i + 1, next);
+      SETCDR(cell, next);
+      cell = next;
+    }
   }
 
   SEXP next = rws_r.frame(env);

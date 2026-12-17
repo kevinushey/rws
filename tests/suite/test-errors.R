@@ -868,6 +868,25 @@ test_that("a truncated pairlist creates cells only as they are read", {
   expect_lt(peak, 2000)
 })
 
+test_that("a truncated frame creates cells only as they are read", {
+  frame <- evalq(environment(), pairlist(1, x = 2), baseenv())
+  full <- rws_serialize(frame, "fast")
+  expect_true(has_feature(full, 15L))
+
+  # An environment in the empty environment claiming 2e6 frame cells,
+  # whose first cell has a name of no known item kind.
+  header <- file_header(full)
+  data <- c(as.raw(c(0x15, 0x05, 0x00, 0x04)), varints(2e6), as.raw(c(0x00, 0x1f)), raw(64))
+  bytes <- c(header, varints(length(data)), as.raw(0x00), data)
+
+  before <- gc(reset = TRUE)[, "used"]
+  error <- tryCatch(rws_unserialize(bytes), error = conditionMessage)
+  peak <- gc()[, "max used"] - before
+  expect_match(error, "unknown item kind")
+  expect_lt(peak[["Ncells"]], 2000)
+  expect_lt(peak[["Vcells"]], 2000)
+})
+
 test_that("empty hashed environments share a table-size budget", {
   header <- file_header(rws_serialize(NULL, "none"))
   env <- c(as.raw(c(0x15, 0x05, 0x00, 0x02)), varints(1e6), as.raw(c(0x00, 0x00)))
