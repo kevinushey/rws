@@ -1672,7 +1672,8 @@ static void register_data(rws_writer* w, SEXP data, SEXP x)
 {
   bool inserted;
   uint32_t* id = rws_table_insert(&w->data_written, data, &inserted);
-  if (inserted)
+  /* register_object() tracked 'x', which the check below requires */
+  if (inserted && data != x)
     rws_writer_track(w, data);
   if (inserted || data == x) {
     if (!rws_table_get(&w->table, x, id))
