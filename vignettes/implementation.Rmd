@@ -133,10 +133,14 @@ byte each and explains the three bytes `80 80 04` for the length
 ## Restoring a workspace
 
 To save a workspace, `rws_save()` lists all the names in the
-environment, including hidden ones, in sorted order. That's also
-the order in which `rws_load()` returns them. The writer uses one
-table of object IDs across all the bindings, so two data frames
-under different names can share a column just as in our list.
+environment, including hidden ones, in sorted order. It moves data
+frames with 2 to 256 columns and at least 1,024 rows to the front,
+longer before shorter, so that a smaller table can refer to the rows
+of a larger one it was selected from even when a model or plot
+holding its columns sorts first. `rws_load()` returns the names in
+sorted order. The writer uses one table of object IDs across all the
+bindings, so two data frames under different names can share a
+column just as in our list.
 
 Looking up each name to get its value could run code, for example
 by forcing a delayed assignment. Instead, `write_bindings()` in
