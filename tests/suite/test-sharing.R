@@ -178,6 +178,30 @@ test_that("a wrapper and the vector inside it make no loop", {
   expect_lt(length(utils::capture.output(.Internal(inspect(out)))), 10)
 })
 
+test_that("a vector after a wrapper whose attributes lead to what holds it makes no loop", {
+  # The wrapper is read first, inside the environment, and has the data.
+  # Its attribute is the list that holds the vector, so a wrapper around
+  # it would put the vector inside itself. The vector takes the contents
+  # alone, sharing the elements of a list.
+  for (x in list(runif(1000), lapply(1:100, function(i) runif(10)))) {
+    e <- new.env(parent = emptyenv())
+    outer <- list(e, x)
+    w <- x
+    attr(w, "back") <- outer
+    e$w <- w
+    if (!is_altrep(w))
+      next
+
+    out <- roundtrip(outer)
+    expect_true(same_object(attr(out[[1]]$w, "back"), out))
+    expect_false(is_altrep(out[[2]]) && same_object(altrep_data1(out[[2]]), out[[1]]$w))
+    expect_identical(out[[2]][], x)
+    expect_identical(c(out[[1]]$w), x)
+    if (is.list(x))
+      expect_true(same_object(out[[2]][[100]], out[[1]]$w[[100]]))
+  }
+})
+
 test_that("a list and a wrapper around it share their elements", {
   # vectors that nothing but the list refers to
   l <- lapply(1:100, function(i) runif(10))

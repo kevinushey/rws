@@ -381,10 +381,12 @@ static inline R_xlen_t reached(rws_reader* r, R_xlen_t id)
   return -1;
 }
 
-static RWS_NOINLINE void make_node(rws_reader* r, R_xlen_t id, size_t mark)
+/* 'attributes' is where in reach.pending the entries for its attributes
+   start; see read_same_data(). */
+static RWS_NOINLINE void make_node(rws_reader* r, R_xlen_t id, size_t mark, size_t attributes)
 {
   rws_reach* reach = &r->reach;
-  rws_reach_node node = { id, -1, reach->n_entries, 0 };
+  rws_reach_node node = { id, -1, reach->n_entries, 0, 0 };
 
   for (size_t i = mark; i < reach->n_pending; i++) {
     R_xlen_t entry = reach->pending[i];
@@ -401,6 +403,8 @@ static RWS_NOINLINE void make_node(rws_reader* r, R_xlen_t id, size_t mark)
       reach->entries = grow_array(reach->entries, &reach->entries_capacity, sizeof(*reach->entries));
     reach->entries[reach->n_entries++] = entry;
     node.count++;
+    if (i < attributes)
+      node.contents++;
   }
 
   reach->n_pending = mark;
@@ -412,12 +416,50 @@ static RWS_NOINLINE void make_node(rws_reader* r, R_xlen_t id, size_t mark)
   note_reach(r, id);
 }
 
-/* Once the object 'id' (-1 for one without an id) is complete. 'mark' is
-   reach.n_pending from before anything it holds was read. */
-static inline void settle_reach(rws_reader* r, R_xlen_t id, size_t mark)
+/* Once the vector 'id' (-1 for one without an id) is complete. 'mark' is
+   reach.n_pending from before anything it holds was read, and
+   'attributes' from before its attributes were. */
+static inline void settle_vector_reach(rws_reader* r, R_xlen_t id, size_t mark, size_t attributes)
 {
   if (RWS_UNLIKELY(r->reach.n_pending != mark) && id >= 0)
-    make_node(r, id, mark);
+    make_node(r, id, mark, attributes);
+}
+
+/* The same for any other object, of which all counts as contents. */
+static inline void settle_reach(rws_reader* r, R_xlen_t id, size_t mark)
+{
+  settle_vector_reach(r, id, mark, r->reach.n_pending);
+}
+
+/* reached() for what the completed object 'id' holds other than its
+   attributes, noting what it reaches by. */
+static RWS_NOINLINE R_xlen_t note_contents_reach(rws_reader* r, R_xlen_t id)
+{
+  if (!(object_bits(r, id) & RWS_NODE_BIT))
+    return -1;
+
+  rws_reach_node node = *find_node(&r->reach, id);
+  R_xlen_t highest = -1;
+  for (size_t i = 0; i < node.contents; i++) {
+    R_xlen_t entry = r->reach.entries[node.start + i];
+    R_xlen_t reached_by_entry = reached(r, entry);
+    if (reached_by_entry < 0)
+      continue;
+    if (reached_by_entry > highest)
+      highest = reached_by_entry;
+    note_reach(r, entry);
+  }
+
+  return highest;
+}
+
+static inline SEXP referenced_object(rws_reader* r, uint64_t id)
+{
+  SEXP page = object_page(r, (R_xlen_t) (id / RWS_PAGE_SIZE));
+  SEXP x = VECTOR_ELT(page, (R_xlen_t) (id % RWS_PAGE_SIZE));
+  rws_mark_shared(x);
+
+  return x;
 }
 
 static SEXP read_ref(rws_reader* r)
@@ -433,11 +475,7 @@ static SEXP read_ref(rws_reader* r)
     note_reach(r, (R_xlen_t) id);
   }
 
-  SEXP page = object_page(r, (R_xlen_t) (id / RWS_PAGE_SIZE));
-  SEXP x = VECTOR_ELT(page, (R_xlen_t) (id % RWS_PAGE_SIZE));
-  rws_mark_shared(x);
-
-  return x;
+  return referenced_object(r, id);
 }
 
 /* Whether a child already defined the object being read; see write_postorder_marker(). */
@@ -760,7 +798,7 @@ static void finish_leaf(rws_reader* r, SEXP x, uint8_t tag, R_xlen_t id)
   keep(r, x);
   read_attributes(r, x, id);
   release(r, 1);
-  settle_reach(r, id, reach);
+  settle_vector_reach(r, id, reach, reach);
 }
 
 /* ---- vectors ---- */
@@ -1146,8 +1184,9 @@ static SEXP read_list(rws_reader* r, uint8_t tag, SEXPTYPE type)
     SET_VECTOR_ELT(x, i, read_item(r));
   close_objects(r, mark);
 
+  size_t attributes = r->reach.n_pending;
   finish(r, x, tag, id);
-  settle_reach(r, id, reach);
+  settle_vector_reach(r, id, reach, attributes);
   release(r, 1);
   return x;
 }
@@ -2009,6 +2048,7 @@ static RWS_NOINLINE SEXP read_wrapper(rws_reader* r, uint8_t tag)
 
   SEXP x;
   if (!read_postorder_marker(r, tag, &x)) {
+    size_t attributes = r->reach.n_pending;
     x = rws_wrap(wrapped);
     keep(r, x);
     R_xlen_t id = begin(r, x, tag);
@@ -2027,7 +2067,7 @@ static RWS_NOINLINE SEXP read_wrapper(rws_reader* r, uint8_t tag)
     }
 
     finish(r, x, tag, id);
-    settle_reach(r, id, reach);
+    settle_vector_reach(r, id, reach, attributes);
     release(r, 1);
   }
 
@@ -2039,7 +2079,12 @@ static RWS_NOINLINE SEXP read_wrapper(rws_reader* r, uint8_t tag)
 static RWS_NOINLINE SEXP read_same_data(rws_reader* r, uint8_t tag)
 {
   size_t reach = r->reach.n_pending;
-  SEXP data = read_ref(r);
+  uint64_t ref = rws_get_varint(r);
+  if (ref >= (uint64_t) r->objects.count)
+    rws_corrupt("reference to an unknown object");
+
+  R_xlen_t provider = (R_xlen_t) ref;
+  SEXP data = referenced_object(r, ref);
   switch (TYPEOF(data)) {
   case LGLSXP:
   case INTSXP:
@@ -2053,11 +2098,28 @@ static RWS_NOINLINE SEXP read_same_data(rws_reader* r, uint8_t tag)
     rws_corrupt("invalid shared data");
   }
 
-  SEXP x = rws_wrap(data);
+  /* A wrapper around 'data' holds its attributes too. When a wrapper is
+     written before the vector inside it, the writer gives the wrapper the
+     data, and its attributes can lead back through an environment to what
+     holds the vector. Then the vector is a copy that holds only what the
+     contents of 'data' hold. */
+  SEXP x;
+  R_xlen_t highest = reached(r, provider);
+  if (highest < r->open_from) {
+    if (highest >= 0)
+      note_reach(r, provider);
+    x = rws_wrap(data);
+  } else {
+    if (is_open(r, provider) || note_contents_reach(r, provider) >= r->open_from)
+      rws_corrupt("object contains itself");
+    x = rws_copy_contents(data);
+  }
+
   keep(r, x);
+  size_t attributes = r->reach.n_pending;
   R_xlen_t id = begin(r, x, tag);
   finish(r, x, tag, id);
-  settle_reach(r, id, reach);
+  settle_vector_reach(r, id, reach, attributes);
   release(r, 1);
   return x;
 }
