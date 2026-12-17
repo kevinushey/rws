@@ -22,7 +22,7 @@ test_that("ordered references use differences within a character vector", {
       expect_identical(y, x)
       expect_true(same_object(y[[4]], y[[5]]))
       bytes[extension_bytes[3]] <- as.raw(bitwAnd(as.integer(bytes[extension_bytes[3]]), 253L))
-      expect_error(rws_unserialize(bytes), "unexpected string differences")
+      expect_error(rws_unserialize(redigest(bytes)), "unexpected string differences")
     }
 
     expect_false(has_feature(rws_serialize(x, "none"), 25))
@@ -60,7 +60,7 @@ test_that("differences cannot point outside the string table", {
   item <- function(code, n = 2) {
     marker <- c(252, rep(255, 8), 1)
     data <- as.raw(c(0x90, marker, n, 10, 97, code, 31))
-    c(header, as.raw(c(length(data), 0)), data)
+    with_digest(c(header, as.raw(c(length(data), 0)), data))
   }
   expect_identical(rws_unserialize(item(1)), c("a", "a"))
   expect_identical(rws_unserialize(item(c(10, 98, 0, 3, 5), 5)), c("a", "b", NA, "a", "b"))

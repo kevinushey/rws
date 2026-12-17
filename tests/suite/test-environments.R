@@ -255,9 +255,9 @@ test_that("a hash table with chains in use that its bindings cannot fill is reje
 
   # a binding and no chain, and a binding in two chains
   bytes[[at + 1L]] <- as.raw(0)
-  expect_error(rws_unserialize(bytes), "invalid hash table")
+  expect_error(rws_unserialize(redigest(bytes)), "invalid hash table")
   bytes[[at + 1L]] <- as.raw(2)
-  expect_error(rws_unserialize(bytes), "invalid hash table")
+  expect_error(rws_unserialize(redigest(bytes)), "invalid hash table")
 
   # a chain and no binding
   bytes <- rws_serialize(new.env(parent = emptyenv(), size = 29L), compress = FALSE)
@@ -266,7 +266,7 @@ test_that("a hash table with chains in use that its bindings cannot fill is reje
   expect_identical(env.profile(rws_unserialize(bytes))$size, 29L)
 
   bytes[[at + 1L]] <- as.raw(1)
-  expect_error(rws_unserialize(bytes), "invalid hash table")
+  expect_error(rws_unserialize(redigest(bytes)), "invalid hash table")
 })
 
 test_that("an environment with more bindings than a new table takes keeps its layout", {
@@ -328,7 +328,7 @@ test_that("an environment with more bindings than a new table takes keeps its la
   expect_length(at, 1L)
   expect_identical(length(from), length(to))
   bytes[at + seq_along(to) - 1L] <- to
-  expect_error(rws_unserialize(bytes), "duplicate binding")
+  expect_error(rws_unserialize(redigest(bytes)), "duplicate binding")
 
   # An earlier empty table can consume the stream's size allowance.
   # The later table must still reject a repeated visible binding.
@@ -337,7 +337,7 @@ test_that("an environment with more bindings than a new table takes keeps its la
   at <- grepRaw(from, bytes, fixed = TRUE, all = TRUE)
   expect_length(at, 1L)
   bytes[at + seq_along(to) - 1L] <- to
-  expect_error(rws_unserialize(bytes), "duplicate binding")
+  expect_error(rws_unserialize(redigest(bytes)), "duplicate binding")
 })
 
 test_that("a fitted table still rejects duplicate visible bindings", {
@@ -372,7 +372,7 @@ test_that("a fitted table still rejects duplicate visible bindings", {
   at <- grepRaw(from, bytes, fixed = TRUE, all = TRUE)
   expect_length(at, 1L)
   bytes[at + seq_along(to) - 1L] <- to
-  expect_error(rws_unserialize(bytes), "binding")
+  expect_error(rws_unserialize(redigest(bytes)), "binding")
 })
 
 test_that("a forced promise keeps its environment, or the lack of one", {

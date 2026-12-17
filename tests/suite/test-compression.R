@@ -433,27 +433,27 @@ test_that("packed codes are read from the bits that they were written to", {
   header <- file_header(rws_serialize(1L, compress = TRUE))
   items <- c(as.raw(c(0x02, 0x00)), plain[[length(file_header(plain)) + 1L]], as.raw(0x08))
 
-  expect_identical(rws_unserialize(c(header, items, as.raw(c(0x20, 0x30, 0x03, 0x00)), codes, end)), 0:7)
-  expect_identical(rws_unserialize(c(header, items, as.raw(c(0x20, 0x30, 0x03, 0x13)), codes, end)), -10:-3)
+  expect_identical(rws_unserialize(with_digest(c(header, items, as.raw(c(0x20, 0x30, 0x03, 0x00)), codes, end))), 0:7)
+  expect_identical(rws_unserialize(with_digest(c(header, items, as.raw(c(0x20, 0x30, 0x03, 0x13)), codes, end))), -10:-3)
 
   # with a special element, which for integers is NA and has the highest code
-  expect_identical(rws_unserialize(c(header, items, as.raw(c(0x20, 0x30, 0x43, 0x14)), codes, end)), c(10:16, NA))
+  expect_identical(rws_unserialize(with_digest(c(header, items, as.raw(c(0x20, 0x30, 0x43, 0x14)), codes, end))), c(10:16, NA))
 
   # doubles also say what power of ten they are divided by
   plain <- rws_serialize(0.5, compress = FALSE)
   items <- c(as.raw(c(0x02, 0x00)), plain[[length(file_header(plain)) + 1L]], as.raw(0x08))
 
-  expect_identical(rws_unserialize(c(header, items, as.raw(c(0x40, 0x40, 0x03, 0x00, 0x00)), codes, end)), as.numeric(0:7))
-  expect_identical(rws_unserialize(c(header, items, as.raw(c(0x40, 0x40, 0x03, 0x00, 0x13)), codes, end)), as.numeric(-10:-3))
+  expect_identical(rws_unserialize(with_digest(c(header, items, as.raw(c(0x40, 0x40, 0x03, 0x00, 0x00)), codes, end))), as.numeric(0:7))
+  expect_identical(rws_unserialize(with_digest(c(header, items, as.raw(c(0x40, 0x40, 0x03, 0x00, 0x13)), codes, end))), as.numeric(-10:-3))
 
   special <- writeBin(-Inf, raw())
   expect_identical(
-    rws_unserialize(c(header, items, as.raw(c(0x40, 0x40, 0x43, 0x00, 0x14)), special, codes, end)),
+    rws_unserialize(with_digest(c(header, items, as.raw(c(0x40, 0x40, 0x43, 0x00, 0x14)), special, codes, end))),
     c(10:16, -Inf)
   )
 
   skip_if_not(packs_decimals(), "a build that packs decimals")
-  expect_identical(rws_unserialize(c(header, items, as.raw(c(0x40, 0x40, 0x03, 0x02, 0x00)), codes, end)), 0:7 / 100)
+  expect_identical(rws_unserialize(with_digest(c(header, items, as.raw(c(0x40, 0x40, 0x03, 0x02, 0x00)), codes, end))), 0:7 / 100)
 })
 
 test_that("codes are packed into the same bytes at every number of bits, however many there are, and wherever", {
@@ -715,26 +715,26 @@ test_that("a block of one element over and over is written as its header", {
 
   # The method, then no bits to an element and no special element, a power
   # of ten for doubles, and the base.
-  expect_identical(utils::tail(rws_serialize(numeric(2^15), compress = TRUE), 10), c(size, as.raw(c(0x40, 0x00, 0x00, 0x00)), end))
-  expect_identical(utils::tail(rws_serialize(rep(-7L, 2^16), compress = TRUE), 9), c(size, as.raw(c(0x30, 0x00, 0x0d)), end))
-  expect_identical(utils::tail(rws_serialize(rep(TRUE, 2^16), compress = TRUE), 9), c(size, as.raw(c(0x30, 0x00, 0x02)), end))
+  expect_identical(utils::tail(without_digest(rws_serialize(numeric(2^15), compress = TRUE)), 10), c(size, as.raw(c(0x40, 0x00, 0x00, 0x00)), end))
+  expect_identical(utils::tail(without_digest(rws_serialize(rep(-7L, 2^16), compress = TRUE)), 9), c(size, as.raw(c(0x30, 0x00, 0x0d)), end))
+  expect_identical(utils::tail(without_digest(rws_serialize(rep(TRUE, 2^16), compress = TRUE)), 9), c(size, as.raw(c(0x30, 0x00, 0x02)), end))
 
   # An element that is special: for integers and logical values that is
   # NA, and for doubles its bits come after the base.
-  expect_identical(utils::tail(rws_serialize(rep(NA, 2^16), compress = TRUE), 9), c(size, as.raw(c(0x30, 0x40, 0x00)), end))
+  expect_identical(utils::tail(without_digest(rws_serialize(rep(NA, 2^16), compress = TRUE)), 9), c(size, as.raw(c(0x30, 0x40, 0x00)), end))
   expect_identical(
-    utils::tail(rws_serialize(rep(-0, 2^15), compress = TRUE), 18),
+    utils::tail(without_digest(rws_serialize(rep(-0, 2^15), compress = TRUE)), 18),
     c(size, as.raw(c(0x40, 0x40, 0x00, 0x00)), writeBin(-0, raw()), end)
   )
 
   # each block of a vector has a header of its own, and nothing else
   block <- c(size, as.raw(c(0x30, 0x00, 0x02)))
-  bytes <- rws_serialize(rep(1L, 3 * 2^16), compress = TRUE)
+  bytes <- without_digest(rws_serialize(rep(1L, 3 * 2^16), compress = TRUE))
   expect_identical(utils::tail(bytes, 21), c(block, block, block, end))
   expect_length(bytes, length(file_header(bytes)) + 6L + 21L)
 
   skip_if_not(packs_decimals(), "a build that packs decimals")
-  expect_identical(utils::tail(rws_serialize(rep(0.25, 2^15), compress = TRUE), 10), c(size, as.raw(c(0x40, 0x00, 0x02, 0x32)), end))
+  expect_identical(utils::tail(without_digest(rws_serialize(rep(0.25, 2^15), compress = TRUE)), 10), c(size, as.raw(c(0x40, 0x00, 0x02, 0x32)), end))
 })
 
 test_that("blocks of one element over and over round-trip bit for bit", {
@@ -1461,11 +1461,12 @@ test_that("truncated compressed input is an error", {
   decimals <- c(NA, -0, round(seq_len(600) / 7, 2))
   x <- list(rep(1:4, 300), "a", quote(f(x)), e, sourceless_fn(), runif(600), decimals, sum)
 
-  bytes <- rws_serialize(x, compress = TRUE)
-  for (n in seq_len(length(bytes) - 1L))
-    expect_error(rws_unserialize(bytes[seq_len(n)]), "rws: |unserialize|ReadItem|read")
+  # Each cut gets a digest, so that the decoder is what finds it.
+  stream <- without_digest(rws_serialize(x, compress = TRUE))
+  for (n in seq_len(length(stream) - 1L))
+    expect_error(rws_unserialize(with_digest(stream[seq_len(n)])), "rws: |unserialize|ReadItem|read")
 
-  expect_error(rws_unserialize(c(bytes, as.raw(0))), "trailing")
+  expect_error(rws_unserialize(with_digest(c(stream, as.raw(0)))), "trailing")
 })
 
 test_that("corrupt compressed input does not crash", {
@@ -1476,12 +1477,13 @@ test_that("corrupt compressed input does not crash", {
   decimals <- c(NA, -0, round(seq_len(600) / 7, 2))
   x <- list(rep(c(1:4, NA), 300), c("a", "b", "a"), quote(f(x, y = 1)), e, sourceless_fn(), numeric(600), decimals, runif(600))
 
-  bytes <- rws_serialize(x, compress = TRUE)
-  for (i in seq_along(bytes)) {
+  # Each change gets a digest, so that the decoder reads it.
+  stream <- without_digest(rws_serialize(x, compress = TRUE))
+  for (i in seq_along(stream)) {
     for (value in as.raw(c(0, 1, 127, 128, 255))) {
-      corrupt <- bytes
+      corrupt <- stream
       corrupt[[i]] <- value
-      suppressMessages(suppressWarnings(try(rws_unserialize(corrupt), silent = TRUE)))
+      suppressMessages(suppressWarnings(try(rws_unserialize(with_digest(corrupt)), silent = TRUE)))
     }
   }
 
@@ -1508,23 +1510,24 @@ test_that("a compressed block has to decode to the size it claims", {
   # one block: its decoded size in two bytes, the method, the stored
   # size, and a Zstandard frame
   expect_identical(bytes[[at + 3L]], as.raw(0x01))
-  expect_identical(as.integer(bytes[[at + 4L]]), length(bytes) - at - 4L)
+  expect_identical(as.integer(bytes[[at + 4L]]), length(without_digest(bytes)) - at - 4L)
   expect_identical(rws_unserialize(bytes), x)
 
   for (change in c(-1L, 1L)) {
     resized <- bytes
     resized[[at + 1L]] <- as.raw(as.integer(bytes[[at + 1L]]) + change)
-    expect_error(rws_unserialize(resized), "invalid compressed block")
+    expect_error(rws_unserialize(redigest(resized)), "invalid compressed block")
   }
 
   # a frame without its magic number, and one cut short
   garbled <- bytes
   garbled[[at + 5L]] <- as.raw(0x00)
-  expect_error(rws_unserialize(garbled), "invalid compressed block")
+  expect_error(rws_unserialize(redigest(garbled)), "invalid compressed block")
 
-  short <- bytes[-length(bytes)]
+  stream <- without_digest(bytes)
+  short <- stream[-length(stream)]
   short[[at + 4L]] <- as.raw(as.integer(bytes[[at + 4L]]) - 1L)
-  expect_error(rws_unserialize(short), "invalid compressed block")
+  expect_error(rws_unserialize(with_digest(short)), "invalid compressed block")
 })
 
 test_that("doubles packed as decimals are read where division is exact, and refused elsewhere", {
@@ -1537,8 +1540,8 @@ test_that("doubles packed as decimals are read where division is exact, and refu
   # packed with no bits to an element, a power of ten, and a base of 5.
   items <- c(as.raw(c(0x02, 0x00)), tag, as.raw(0x01))
   end <- as.raw(c(0x01, 0x00, 0x1f))
-  whole <- c(header, items, as.raw(c(0x08, 0x40, 0x00, 0x00, 0x0a)), end)
-  tenths <- c(header, items, as.raw(c(0x08, 0x40, 0x00, 0x01, 0x0a)), end)
+  whole <- with_digest(c(header, items, as.raw(c(0x08, 0x40, 0x00, 0x00, 0x0a)), end))
+  tenths <- with_digest(c(header, items, as.raw(c(0x08, 0x40, 0x00, 0x01, 0x0a)), end))
 
   expect_identical(rws_unserialize(whole), 5)
   if (packs_decimals())
@@ -1550,45 +1553,45 @@ test_that("doubles packed as decimals are read where division is exact, and refu
   # that all doubles up to them have exactly, and the ones past them.
   largest <- as.raw(c(rep(0x80, 7), 0x20))
   smallest <- as.raw(c(rep(0xff, 7), 0x1f))
-  expect_identical(rws_unserialize(c(header, items, as.raw(c(0x08, 0x40, 0x00, 0x00)), largest, end)), 2^53)
-  expect_identical(rws_unserialize(c(header, items, as.raw(c(0x08, 0x40, 0x00, 0x00)), smallest, end)), -2^53)
+  expect_identical(rws_unserialize(with_digest(c(header, items, as.raw(c(0x08, 0x40, 0x00, 0x00)), largest, end))), 2^53)
+  expect_identical(rws_unserialize(with_digest(c(header, items, as.raw(c(0x08, 0x40, 0x00, 0x00)), smallest, end))), -2^53)
 
   # Two doubles that are both special, with a bit each to say which, and
   # one double that cannot be both.
   special <- writeBin(c(Inf, NA_real_), raw())
   pair <- c(as.raw(c(0x02, 0x00)), tag, as.raw(0x02))
   expect_identical(
-    rws_unserialize(c(header, pair, as.raw(c(0x10, 0x40, 0x81, 0x00, 0x00)), special, as.raw(0x01), end)),
+    rws_unserialize(with_digest(c(header, pair, as.raw(c(0x10, 0x40, 0x81, 0x00, 0x00)), special, as.raw(0x01), end))),
     c(Inf, NA_real_)
   )
   expect_error(
-    rws_unserialize(c(header, items, as.raw(c(0x08, 0x40, 0x81, 0x00, 0x00)), special, as.raw(0x01), end)),
+    rws_unserialize(with_digest(c(header, items, as.raw(c(0x08, 0x40, 0x81, 0x00, 0x00)), special, as.raw(0x01), end))),
     "invalid packing"
   )
 
   above <- as.raw(c(0x82, rep(0x80, 6), 0x20))
   below <- as.raw(c(0x81, rep(0x80, 6), 0x20))
-  expect_error(rws_unserialize(c(header, items, as.raw(c(0x08, 0x40, 0x00, 0x00)), above, end)), "invalid packing")
-  expect_error(rws_unserialize(c(header, items, as.raw(c(0x08, 0x40, 0x00, 0x00)), below, end)), "invalid packing")
+  expect_error(rws_unserialize(with_digest(c(header, items, as.raw(c(0x08, 0x40, 0x00, 0x00)), above, end))), "invalid packing")
+  expect_error(rws_unserialize(with_digest(c(header, items, as.raw(c(0x08, 0x40, 0x00, 0x00)), below, end))), "invalid packing")
 })
 
 test_that("a block cannot claim to be larger than a block", {
   header <- file_header(rws_serialize(numeric(1e5), compress = TRUE))
 
   # a decoded size of 2^18 + 1, stored
-  oversized <- c(header, as.raw(c(0x81, 0x80, 0x10, 0x00)), raw(2^18 + 1))
+  oversized <- with_digest(c(header, as.raw(c(0x81, 0x80, 0x10, 0x00)), raw(2^18 + 1)))
   expect_error(rws_unserialize(oversized), "invalid block size")
 
-  empty <- c(header, as.raw(c(0x00, 0x00)))
+  empty <- with_digest(c(header, as.raw(c(0x00, 0x00))))
   expect_error(rws_unserialize(empty), "invalid block size")
 
-  unknown <- c(header, as.raw(c(0x01, 0x0f, 0x00)))
+  unknown <- with_digest(c(header, as.raw(c(0x01, 0x0f, 0x00))))
   expect_error(rws_unserialize(unknown), "unknown compression method")
 })
 
 test_that("blocks with a filter that makes no sense are rejected", {
   header <- file_header(rws_serialize(1, compress = TRUE))
-  block <- function(...) c(header, as.raw(c(...)), raw(16))
+  block <- function(...) with_digest(c(header, as.raw(c(...)), raw(16)))
 
   # each block claims to decode to 8 bytes; the method byte has the filter
   # in its high four bits
@@ -1709,7 +1712,7 @@ test_that("a string dictionary needs its flag, a valid size and indices in range
       writeBin(c(1L, index, 1L), raw()),
       as.raw(0x1f)
     )
-    c(prefix, as.raw(c(length(data), 0)), data)
+    with_digest(c(prefix, as.raw(c(length(data), 0)), data))
   }
   expect_identical(rws_unserialize(item()), c(NA, "a", NA))
   expect_error(rws_unserialize(item(prefix = header)), "unexpected string dictionary")
@@ -1776,7 +1779,7 @@ test_that("diagnostics account for exactly the compressed stream", {
     stats <- .Call(rws:::r_rws_diagnostics, x)
     categories <- c("metadata", "numeric", "character", "native", "raw", "mixed")
     expect_identical(sum(stats[categories]), as.numeric(length(bytes)))
-    expect_identical(sum(stats[grepl("_bytes$", names(stats))]), length(bytes) - as.numeric(length(file_header(bytes))))
+    expect_identical(sum(stats[grepl("_bytes$", names(stats))]), length(without_digest(bytes)) - as.numeric(length(file_header(bytes))))
     expect_identical(sum(stats[grepl("_blocks$", names(stats))]), as.numeric(nrow(written_blocks(bytes))))
     expect_identical(bytes, rws_serialize(x, TRUE))
     stats
@@ -1825,7 +1828,7 @@ test_that("Numeric palettes preserve distinct bit patterns", {
     expect_true(identical(rws_unserialize(after), x, num.eq = FALSE, single.NA = FALSE))
     expect_serialized_as_written(x, TRUE)
     after[extension_bytes] <- before[extension_bytes]
-    expect_error(rws_unserialize(after), "unknown block filter")
+    expect_error(rws_unserialize(redigest(after)), "unknown block filter")
   }
   values <- c(runif(1000L), 0, -0, Inf, -Inf, NA_real_, NaN, -NaN)
   compare(sample(values, 65539, TRUE))
@@ -1851,7 +1854,7 @@ test_that("palettes keep first-use order and check the last index at both widths
 
       # An odd number of four-bit indices leaves one in the last byte.
       bytes[at + length(payload)] <- as.raw(9)
-      expect_error(rws_unserialize(bytes), "invalid palette index")
+      expect_error(rws_unserialize(redigest(bytes)), "invalid palette index")
     }
   })
 })
@@ -1871,7 +1874,7 @@ test_that("XOR prediction resets at every block and preserves special values", {
       expect_true(identical(rws_unserialize(after), x, num.eq = FALSE, single.NA = FALSE))
       expect_serialized_as_written(x, TRUE)
       after[extension_bytes] <- before[extension_bytes]
-      expect_error(rws_unserialize(after), "unknown block filter")
+      expect_error(rws_unserialize(redigest(after)), "unknown block filter")
     }
     series <- 1 + cumsum(sample(1:8, 65540, TRUE)) * 2^-40
     series[c(1, 1000, 5000, 32768, 32769, 50000)] <- c(-0, NA_real_, NaN, Inf, -Inf, -NaN)
@@ -1898,7 +1901,7 @@ test_that("Ordered integers and exact decimals can use adjacent differences", {
     expect_true(identical(rws_unserialize(after), x, num.eq = FALSE, single.NA = FALSE))
     expect_serialized_as_written(x, TRUE)
     after[extension_bytes] <- before[extension_bytes]
-    expect_error(rws_unserialize(after), "unknown block filter")
+    expect_error(rws_unserialize(redigest(after)), "unknown block filter")
   }
   ids <- cumsum(sample.int(8L, 131079, TRUE))
   compare(ids)
@@ -1965,7 +1968,7 @@ test_that("delta headers and reconstructed ranges are checked independently", {
     payload <- c(start, as.raw(c(bits, exponent, missing)), codes)
     tag <- if (real) 0x8d else 0x8c
     block <- if (real) c(64, 0xa0) else c(32, 0x90)
-    c(header, as.raw(c(2, 0, tag, 8, block, length(payload))), payload, as.raw(c(1, 0, 31)))
+    with_digest(c(header, as.raw(c(2, 0, tag, 8, block, length(payload))), payload, as.raw(c(1, 0, 31))))
   }
   expect_identical(rws_unserialize(delta()), 0:7)
   expect_identical(rws_unserialize(delta(real = TRUE)), as.numeric(0:7))
@@ -1995,7 +1998,7 @@ test_that("large and long-tailed dictionaries have bounded chunks and explicit e
     expect_identical(rws_unserialize(bytes), x)
     expect_serialized_as_written(x, TRUE)
     bytes[flags_byte] <- as.raw(bitwAnd(as.integer(bytes[flags_byte]), 239L))
-    expect_error(rws_unserialize(bytes), "dictionary size")
+    expect_error(rws_unserialize(redigest(bytes)), "dictionary size")
   }
   expect_compressed_roundtrip(list(tail, tail, labels, rev(large)))
   expect_false(has_feature(rws_serialize(labels, TRUE), 4))
@@ -2017,7 +2020,7 @@ test_that("Sparse numeric patches keep the exact bytes of exceptions", {
     expect_true(identical(rws_unserialize(after), x, num.eq = FALSE, single.NA = FALSE))
     expect_serialized_as_written(x, TRUE)
     after[extension_bytes] <- before[extension_bytes]
-    expect_error(rws_unserialize(after), "unknown block filter")
+    expect_error(rws_unserialize(redigest(after)), "unknown block filter")
   }
   counts <- sample.int(511L, 65536, TRUE)
   compare(replace(counts, c(1L, 777L, 65536L), c(NA_integer_, -2000000000L, 2000000000L)))
@@ -2062,7 +2065,7 @@ test_that("patch records must describe valid positions and lengths", {
       as.raw(c(a, 0)), writeBin(100L, raw()),
       as.raw(c(b, 0)), writeBin(-7L, raw()), extra
     )
-    c(header, as.raw(c(2, 0, 0x8c, 8, 32, 0x50, length(payload))), payload, as.raw(c(1, 0, 31)))
+    with_digest(c(header, as.raw(c(2, 0, 0x8c, 8, 32, 0x50, length(payload))), payload, as.raw(c(1, 0, 31))))
   }
   expect_identical(rws_unserialize(patched()), c(100L, integer(6), -7L))
   expect_identical(

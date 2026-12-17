@@ -136,6 +136,10 @@ jobs:
         if: runner.os == 'Linux' && matrix.config.r == 'release'
         run: bash tools/test-fast-math.sh
 
+      - name: Check that a header change rebuilds the objects that include it
+        if: runner.os == 'Linux' && matrix.config.r == 'release'
+        run: Rscript tools/test-header-dependencies.R
+
       # Seed one cache per runner image for the whole matrix.
       - name: Collect packages under their Ubuntu mirror paths
         id: mirror
@@ -284,9 +288,18 @@ jobs:
           rws_write("before", file)
           for (compress in c(FALSE, TRUE)) {
             error <- tryCatch(rws_write(runif(4000), file, compress), error = conditionMessage)
-            stopifnot(grepl("cannot write", error))
+            stopifnot(isTRUE(grepl("cannot write", error)))
             stopifnot(identical(list.files(dir), "object.rws"), identical(rws_read(file), "before"))
           }
+
+          # The content of this stream fits under the limit, 4 KiB in
+          # bash's units, and only the digest after it crosses it. The
+          # file is unbuffered, so only writing the digest sees the error.
+          n <- 4100L - (length(rws_serialize(raw(4000), FALSE)) - 4000L)
+          stopifnot(length(rws_serialize(raw(n), FALSE)) == 4100L)
+          error <- tryCatch(rws_write(raw(n), file, FALSE), error = conditionMessage)
+          stopifnot(isTRUE(grepl("cannot write", error)))
+          stopifnot(identical(list.files(dir), "object.rws"), identical(rws_read(file), "before"))
           RS
 
       # Not one build: the package is installed for each version, as its

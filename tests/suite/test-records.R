@@ -45,7 +45,7 @@ test_that("balanced and compact gather short numeric payloads without changing t
     expect_true(same_object(out[[2]], out[[5]]))
     expect_true(same_object(attr(out[[1]]$x, "note"), attr(out[[5000]]$x, "note")))
     bytes[extension_bytes] <- plain[extension_bytes]
-    expect_error(rws_unserialize(bytes), "invalid record block")
+    expect_error(rws_unserialize(redigest(bytes)), "invalid record block")
   })
 })
 
@@ -165,7 +165,7 @@ test_that("record streams must describe exactly one block", {
       as.raw(c(2, 0, 0x8c, 64, 0x80, 2, method, 0, 0)), extra
     )
     size <- as.raw(c(0x80 + decoded %% 128L, decoded %/% 128L))
-    c(header, size, as.raw(c(6, length(payload))), payload, as.raw(c(1, 0, 31)))
+    with_digest(c(header, size, as.raw(c(6, length(payload))), payload, as.raw(c(1, 0, 31))))
   }
   expect_identical(rws_unserialize(record()), integer(64))
   expect_error(rws_unserialize(record(gap = 3L)), "invalid record map")

@@ -1,26 +1,26 @@
 file	writer	compress	md5	coverage
-objects.rws	395b94a	none	bff86169e06111db23d808e74dfe0b66	Sharing, cycles, native R serialization, encoding marks
-workspace.rws	395b94a	balanced	5c5ea7d41ec84e181fd3b8356fbdb854	Root references, promises, active and locked bindings
-attributes.rws	395b94a	none	9e3914a30b9cd8e41a1b7ffdf338c5b6	Attribute order, shared dimnames, independent object bit
-filters.rws	395b94a	compact	6d0ae911e673171255ec0e4cc90ae8ac	Patches, palettes and deltas at both widths, XOR64
-bindings.rws	395b94a	fast	3e38dde62974737e75c82a1b6767f059	Shadowed bindings, frame cells, interrupted promise
-wrapper.rws	395b94a	none	8440796e605a3c9e4f7887a386fb0bd7	Shared custom representation
-payload-window.rws	395b94a	compact	1d25f7e39d4775e25929b7a0822f531f	Extended payload history, compact budget and separate copies
-payloads.rws	395b94a	balanced	21a9695c70a188cadf9f22c126463421	Balanced payload window, separate copies and matrix row dictionary
-records.rws	395b94a	balanced	f0424fec49b1f0407bb992d97d554cd7	Record blocks
-vector-chunks.rws	395b94a	balanced	dc5444e0b24e4917d195bda4a58da403	Vector chunks from both ends, a literal run and aliases
-columns.rws	395b94a	compact	8e3daced857610200fd7e85576462e6d	Prediction, linear and derived columns
-row-maps.rws	395b94a	compact	8668abe8ce0b93add83945099987327b	Row bitmap and permutation, shared column references
-decimals.rws	395b94a	compact	789536972e8c230aff8343f61cacf5d1	Grid packing and per-element scales
-ordered.rws	395b94a	compact	c1b844c12e86af7170757b4aa9521010	First and second differences of ordered doubles
-text.rws	395b94a	compact	8f514061a3b92c49cd611c23a56951f3	Ordinary and chunked dictionaries, text prefixes
-hex.rws	e57ba03	balanced	272b699386613d4a94ca2510318b0168	Hex and UUID keys, uppercase, references and missing strings
-strings.rws	395b94a	balanced	205521e540fa84f6d78de827f8bfce75	String planes and differences between string IDs
-wide.rws	395b94a	compact	2fbaf400f715cd1649f2677902c41f52	Wide matrix rows
-doubles.rws	395b94a	compact	e31e99e96209cc754e5c282597688b7f	Large double dictionary
-masks.rws	b08ae80	compact	0e2cd0633839996babdf620c2f97fd01	Shared integer and double missing positions, aliases and payload reuse
-transpose.rws	8f93343	balanced	12ad71b413289ad3e0d968643009d422	Transposed integer matrix, distinct attributes and shared references
-derived.rws	7976eae	compact	1e75ffc826ef6dd4f21fc0b7a2df7430	Remainders and affine predictions with signed zero, NA and NaN
-groups.rws	7976eae	compact	9831c0f2c699c72716d67147272261dc	Raw grouping and grouped integer deltas
-lookup.rws	7976eae	compact	bbccb01dbcd5d4349c917843e6eb3e88	Oldest prediction key, shifts between dictionary blocks, aliases and stride
-radix.rws	7976eae	compact	caba734fd72bf022931ee80dfcb5f9db	Mixed-radix values, deltas and differences between clock times
+objects.rws	395b94a	none	3e96956592b3275b0989e77e14cc1030	Sharing, cycles, native R serialization, encoding marks
+workspace.rws	395b94a	balanced	fe3d873c39482e364743195cdb38314c	Root references, promises, active and locked bindings
+attributes.rws	395b94a	none	d678d1eef59cc9be27c55e112ba6cf33	Attribute order, shared dimnames, independent object bit
+filters.rws	395b94a	compact	1238f2783a04fa7f7257ae0b7d8937ee	Patches, palettes and deltas at both widths, XOR64
+bindings.rws	395b94a	fast	ceb877cba1f4ea06144bdfd99e0bcda9	Shadowed bindings, frame cells, interrupted promise
+wrapper.rws	395b94a	none	5db73d6bbdf7bfe45d42f1565a51eec0	Shared custom representation
+payload-window.rws	395b94a	compact	241dab50f45c174b5b595d706d704b55	Extended payload history, compact budget and separate copies
+payloads.rws	395b94a	balanced	1803351b800067d8f6be72e464624238	Balanced payload window, separate copies and matrix row dictionary
+records.rws	395b94a	balanced	c83ab305dfd8309b2608e353488bf34a	Record blocks
+vector-chunks.rws	395b94a	balanced	9fc89a7f74f36d607e6e3057fc514e35	Vector chunks from both ends, a literal run and aliases
+columns.rws	395b94a	compact	541d1af4d98a76a493719ab7a06f80f1	Prediction, linear and derived columns
+row-maps.rws	395b94a	compact	4a85a88f2094bcd67d94ab8b071bcbf0	Row bitmap and permutation, shared column references
+decimals.rws	395b94a	compact	020a215f5de109f4c116f4057c87be9c	Grid packing and per-element scales
+ordered.rws	395b94a	compact	1eb019d235b431b903fb5372d349e690	First and second differences of ordered doubles
+text.rws	395b94a	compact	0972b60020ece534ac89284410709626	Ordinary and chunked dictionaries, text prefixes
+hex.rws	e57ba03	balanced	b485a734a756dba7901ec7c6a6711047	Hex and UUID keys, uppercase, references and missing strings
+strings.rws	395b94a	balanced	4b09c378568ab5b57c71fed154e0d603	String planes and differences between string IDs
+wide.rws	395b94a	compact	0f4554a8eda0fec25b382d47fac7ea0c	Wide matrix rows
+doubles.rws	395b94a	compact	598b62d15ff48f359a425109432904e3	Large double dictionary
+masks.rws	b08ae80	compact	9ca53f064e3eb694af25880d296d2aa1	Shared integer and double missing positions, aliases and payload reuse
+transpose.rws	8f93343	balanced	f6432c307503e4095f65ccaad8483ef2	Transposed integer matrix, distinct attributes and shared references
+derived.rws	7976eae	compact	eb20aa965c230111958b2027757ff0bb	Remainders and affine predictions with signed zero, NA and NaN
+groups.rws	7976eae	compact	fa7e165dbb172d88207a7bad5548c09a	Raw grouping and grouped integer deltas
+lookup.rws	7976eae	compact	8a767c91f9701b3d70b99480df4159bd	Oldest prediction key, shifts between dictionary blocks, aliases and stride
+radix.rws	7976eae	compact	a231bdb8cc2e456a894c0e045e8dfe32	Mixed-radix values, deltas and differences between clock times

@@ -415,20 +415,20 @@ test_that("an integer that does not fit in 64 bits is rejected", {
   # the length of a vector in ten bytes, the last of which has one bit
   # left to give
   nine <- as.raw(rep(0xff, 9))
-  expect_error(rws_unserialize(c(header, tag, nine, as.raw(0x02), raw(16))), "overlong integer")
-  expect_error(rws_unserialize(c(header, tag, nine, as.raw(0x7e), raw(16))), "overlong integer")
-  expect_error(rws_unserialize(c(header, tag, nine, as.raw(0x81), raw(16))), "overlong integer")
-  expect_error(rws_unserialize(c(header, tag, nine, as.raw(0x01), raw(16))), "length exceeds input size")
+  expect_error(rws_unserialize(with_digest(c(header, tag, nine, as.raw(0x02), raw(16)))), "overlong integer")
+  expect_error(rws_unserialize(with_digest(c(header, tag, nine, as.raw(0x7e), raw(16)))), "overlong integer")
+  expect_error(rws_unserialize(with_digest(c(header, tag, nine, as.raw(0x81), raw(16)))), "overlong integer")
+  expect_error(rws_unserialize(with_digest(c(header, tag, nine, as.raw(0x01), raw(16)))), "length exceeds input size")
 
   # and the size of a block
   header <- file_header(rws_serialize(c(1, 2), compress = TRUE))
-  expect_error(rws_unserialize(c(header, nine, as.raw(0x02), raw(16))), "overlong integer")
-  expect_error(rws_unserialize(c(header, nine, as.raw(0x01), raw(16))), "invalid block size")
+  expect_error(rws_unserialize(with_digest(c(header, nine, as.raw(0x02), raw(16)))), "overlong integer")
+  expect_error(rws_unserialize(with_digest(c(header, nine, as.raw(0x01), raw(16)))), "invalid block size")
 })
 
 test_that("promises and lists that make no sense are rejected", {
   header <- file_header(rws_serialize(1, compress = FALSE))
-  item <- function(...) c(header, as.raw(c(...)), as.raw(0x1f))
+  item <- function(...) with_digest(c(header, as.raw(c(...)), as.raw(0x1f)))
 
   # A promise with its value after its code, which is read. What R makes
   # of a promise that is not in an environment depends on its version.
@@ -497,7 +497,7 @@ test_that("a name that is bound twice does not have reading run a function", {
 
     # both names become the first one
     bytes[at + 8L] <- charToRaw("A")
-    expect_error(out <- rws_unserialize(bytes), NA)
+    expect_error(out <- rws_unserialize(redigest(bytes)), NA)
     expect_identical(ls(out), "rwsBoundA")
 
     # the binding that is read last is the one that the name has
@@ -511,7 +511,7 @@ test_that("a name that is bound twice does not have reading run a function", {
 
 test_that("a vector cannot contain itself through its elements or attributes", {
   header <- file_header(rws_serialize(NULL, "none"))
-  item <- function(...) c(header, as.raw(c(..., 0x1f)))
+  item <- function(...) with_digest(c(header, as.raw(c(..., 0x1f))))
 
   # The outer object has id zero. Neither an ordinary reference nor
   # a copy sharing its data can be one of its own elements.
@@ -541,14 +541,14 @@ test_that("a vector cannot contain itself through its elements or attributes", {
 
   # Replace the trailing NULL with a direct reference to the list.
   # The exception for the environment no longer applies to this element.
-  bytes <- rws_serialize(x, "none")
-  bad <- c(bytes[seq_len(length(bytes) - 2L)], as.raw(c(0x01, 0, 0x1f)))
+  bytes <- without_digest(rws_serialize(x, "none"))
+  bad <- with_digest(c(bytes[seq_len(length(bytes) - 2L)], as.raw(c(0x01, 0, 0x1f))))
   expect_error(rws_unserialize(bad), "object contains itself")
 })
 
 test_that("no other object can contain itself except through an environment", {
   header <- file_header(rws_serialize(NULL, "none"))
-  item <- function(...) c(header, as.raw(c(..., 0x1f)))
+  item <- function(...) with_digest(c(header, as.raw(c(..., 0x1f))))
   # An environment whose one binding, x, is the given item.
   env <- function(...) c(0x15, 0x05, 0, 0, 1, 0, 0x89, 0x0a, 0x78, ...)
   # An attribute named a.
@@ -618,7 +618,7 @@ test_that("no other object can contain itself except through an environment", {
 test_that("attribute names must be symbols and the list must end correctly", {
   header <- file_header(rws_serialize(NULL, compress = "none"))
   # A shared empty integer vector with attributes. Its own ID is zero.
-  item <- function(...) c(header, as.raw(c(0xac, 0, ..., 0x1f)))
+  item <- function(...) with_digest(c(header, as.raw(c(0xac, 0, ..., 0x1f))))
   expect_identical(rws_unserialize(item(0)), integer())
   expect_error(rws_unserialize(item(0x80)), "invalid attribute terminator")
   expect_error(rws_unserialize(item(0x0c, 0, 0, 0)), "invalid attribute name")
@@ -631,7 +631,7 @@ test_that("closure formals must be a pairlist of symbols that ends in NULL", {
   # are a shared pairlist (id zero) of the given count, shape, cells and
   # tail. Each of 'a' and 'b' is a cell tagged with that symbol, which
   # takes the next id, and has an empty default.
-  closure <- function(...) c(header, as.raw(c(0x14, 0, 0x93, ..., 0, 0x03, 0x1f)))
+  closure <- function(...) with_digest(c(header, as.raw(c(0x14, 0, 0x93, ..., 0, 0x03, 0x1f))))
   a <- c(0x01, 0x89, 0x0a, 0x61, 0x02)
   b <- c(0x01, 0x89, 0x0a, 0x62, 0x02)
   expect_identical(rws_unserialize(closure(1, 0, a, 0)), as.function(alist(a = , NULL), envir = globalenv()))
@@ -681,7 +681,7 @@ test_that("non-character and repeated class attributes keep their values and obj
   # the default. Changing the same tag here leaves the object bit off.
   x <- structure(1L, class = "first", CLASS = 7L)
   check(x, TRUE)
-  bytes <- rename_tag(rws_serialize(x, compress = FALSE), "CLASS", "class")
+  bytes <- redigest(rename_tag(rws_serialize(x, compress = FALSE), "CLASS", "class"))
   expect_false(is.object(rws_unserialize(bytes)))
 })
 
@@ -697,7 +697,7 @@ test_that("the reader rejects attribute and S4 flags on attribute names", {
     for (flags in as.raw(c(0x20, 0x40, 0x60))) {
       marked <- bytes
       marked[at] <- bytes[at] | flags
-      expect_error(rws_unserialize(marked), "invalid attribute name")
+      expect_error(rws_unserialize(redigest(marked)), "invalid attribute name")
     }
   }
 
@@ -715,7 +715,7 @@ test_that("repeated dimension and dimnames attributes retain their stored order"
     x <- matrix(1L, 2L, 3L, dimnames = list(NULL, NULL))
     attr(x, name) <- extra[[name]]
     tag <- chartr("A-Z", "a-z", name)
-    bytes <- rename_tag(rws_serialize(x, compress = "none"), name, tag)
+    bytes <- redigest(rename_tag(rws_serialize(x, compress = "none"), name, tag))
     # attributes() can return the first value twice for a repeated tag.
     # R's serialization records both values in their stored order.
     expected <- unserialize(rename_tag(serialize(x, NULL), name, tag))
@@ -728,22 +728,22 @@ test_that("repeated dimension and dimnames attributes retain their stored order"
 
 test_that("an encoding name that is not one is rejected", {
   bytes <- rws_serialize(1)
-  rest <- bytes[-seq_along(file_header(bytes))]
+  rest <- without_digest(bytes)[-seq_along(file_header(bytes))]
 
   # a header that says a name follows, whatever this session wrote
   header <- bytes[seq_len(bitmap_end(bytes))]
   header[flags_byte] <- as.raw(bitwOr(as.integer(header[flags_byte]), 0x02L))
 
   # two names that are names
-  expect_identical(rws_unserialize(c(header, as.raw(0x05), charToRaw("UTF-8"), rest)), 1)
-  expect_identical(rws_unserialize(c(header, as.raw(0x06), charToRaw("latin1"), rest)), 1)
+  expect_identical(rws_unserialize(with_digest(c(header, as.raw(0x05), charToRaw("UTF-8"), rest))), 1)
+  expect_identical(rws_unserialize(with_digest(c(header, as.raw(0x06), charToRaw("latin1"), rest))), 1)
 
   # no name, a name longer than there is room for, and names with a
   # byte that ends them early or is not ASCII
-  expect_error(rws_unserialize(c(header, as.raw(0x00), rest)), "invalid encoding name")
-  expect_error(rws_unserialize(c(header, as.raw(0x40), rep(charToRaw("A"), 64), rest)), "invalid encoding name")
-  expect_error(rws_unserialize(c(header, as.raw(c(0x05, 0x55, 0x54, 0x00, 0x2d, 0x38)), rest)), "invalid encoding name")
-  expect_error(rws_unserialize(c(header, as.raw(c(0x05, 0x55, 0x54, 0xe9, 0x2d, 0x38)), rest)), "invalid encoding name")
+  expect_error(rws_unserialize(with_digest(c(header, as.raw(0x00), rest))), "invalid encoding name")
+  expect_error(rws_unserialize(with_digest(c(header, as.raw(0x40), rep(charToRaw("A"), 64), rest))), "invalid encoding name")
+  expect_error(rws_unserialize(with_digest(c(header, as.raw(c(0x05, 0x55, 0x54, 0x00, 0x2d, 0x38)), rest))), "invalid encoding name")
+  expect_error(rws_unserialize(with_digest(c(header, as.raw(c(0x05, 0x55, 0x54, 0xe9, 0x2d, 0x38)), rest))), "invalid encoding name")
 })
 
 test_that("flags of closures, environments and wrappers that are not known are rejected", {
@@ -753,7 +753,7 @@ test_that("flags of closures, environments and wrappers that are not known are r
   expect_identical(bytes[[at]], as.raw(0x00))
 
   bytes[[at]] <- as.raw(0x04)
-  expect_error(rws_unserialize(bytes), "invalid closure flags")
+  expect_error(rws_unserialize(redigest(bytes)), "invalid closure flags")
 
   # after the environment's parent, and a byte that says it is not yet read
   bytes <- rws_serialize(new.env(hash = FALSE, parent = emptyenv()), compress = FALSE)
@@ -761,7 +761,7 @@ test_that("flags of closures, environments and wrappers that are not known are r
   expect_identical(bytes[at - 2:0], as.raw(c(0x05, 0x00, 0x00)))
 
   bytes[[at]] <- as.raw(0x04)
-  expect_error(rws_unserialize(bytes), "invalid environment flags")
+  expect_error(rws_unserialize(redigest(bytes)), "invalid environment flags")
 
   # a vector that is sorted upwards and has no NA
   sorted <- sort(runif(100))
@@ -774,7 +774,7 @@ test_that("flags of closures, environments and wrappers that are not known are r
   for (flags in as.raw(c(0x1c, 0x0e, 0x0f))) {
     corrupt <- bytes
     corrupt[[at]] <- flags
-    expect_error(rws_unserialize(corrupt), "invalid wrapper flags")
+    expect_error(rws_unserialize(redigest(corrupt)), "invalid wrapper flags")
   }
 })
 
@@ -792,13 +792,13 @@ test_that("binding flags that make no sense are rejected", {
   for (flags in as.raw(c(0x10, 0x14, 0x40, 0x80))) {
     corrupt <- bytes
     corrupt[[at]] <- flags
-    expect_error(rws_unserialize(corrupt), "invalid binding flags")
+    expect_error(rws_unserialize(redigest(corrupt)), "invalid binding flags")
   }
 
   # and a delayed promise with the environment of a forced one
   corrupt <- bytes
   corrupt[[at]] <- as.raw(0x42)
-  expect_error(rws_unserialize(corrupt), "invalid binding flags")
+  expect_error(rws_unserialize(redigest(corrupt)), "invalid binding flags")
 
   # A default must keep the flags of a delayed binding even when its
   # promise is shared. An ordinary binding cannot carry the missing bits.
@@ -811,11 +811,11 @@ test_that("binding flags that make no sense are rejected", {
   for (missing in as.raw(c(0x02, 0x12))) {
     noted <- promise
     noted[[at]] <- missing
-    expect_identical(ls(rws_unserialize(noted)), "a")
+    expect_identical(ls(rws_unserialize(redigest(noted))), "a")
   }
 
   promise[[at]] <- as.raw(0x32)
-  expect_error(rws_unserialize(promise), "invalid binding flags")
+  expect_error(rws_unserialize(redigest(promise)), "invalid binding flags")
 
   # in a workspace, where the binding is then not made
   file <- tempfile(fileext = ".rws")
@@ -846,36 +846,37 @@ test_that("truncated input is an error", {
   e$x <- c(a = 1)
   x <- list(1:10, "a", quote(f(x)), e, sourceless_fn(), 1:3 + 0L, sum)
 
-  bytes <- rws_serialize(x, compress = FALSE)
-  for (n in seq_len(length(bytes) - 1L))
-    expect_error(rws_unserialize(bytes[seq_len(n)]), "rws: |unserialize|ReadItem|read")
+  # Each cut gets a digest, so that the decoder is what finds it.
+  stream <- without_digest(rws_serialize(x, compress = FALSE))
+  for (n in seq_len(length(stream) - 1L))
+    expect_error(rws_unserialize(with_digest(stream[seq_len(n)])), "rws: |unserialize|ReadItem|read")
 
-  expect_error(rws_unserialize(c(bytes, as.raw(0))), "trailing")
+  expect_error(rws_unserialize(with_digest(c(stream, as.raw(0)))), "trailing")
 })
 
 test_that("a run of short string references stops at an unknown or longer id", {
   for (count in c(128L, 16384L)) {
     distinct <- sprintf("ref-%d", seq_len(count))
     x <- c(distinct, rep(distinct[[1L]], 64L))
-    bytes <- rws_serialize(x, compress = FALSE)
+    bytes <- without_digest(rws_serialize(x, compress = FALSE))
 
     # Replace a one-byte reference in the middle of the run. A fourth
     # byte can still name the first string, or change the id entirely.
     at <- length(bytes) - 32L
     before <- bytes[seq_len(at - 1L)]
     after <- bytes[(at + 1L):length(bytes)]
-    expect_error(rws_unserialize(c(before, varints(2 * count + 1), after)), "unknown string")
+    expect_error(rws_unserialize(with_digest(c(before, varints(2 * count + 1), after))), "unknown string")
 
     more <- as.raw(c(0x81, 0x80, 0x80))
-    expect_identical(rws_unserialize(c(before, more, as.raw(0), after)), x)
-    expect_error(rws_unserialize(c(before, more, as.raw(1), after)), "unknown string")
-    expect_error(rws_unserialize(c(before, more)), "corrupt or truncated")
+    expect_identical(rws_unserialize(with_digest(c(before, more, as.raw(0), after))), x)
+    expect_error(rws_unserialize(with_digest(c(before, more, as.raw(1), after))), "unknown string")
+    expect_error(rws_unserialize(with_digest(c(before, more))), "corrupt or truncated")
   }
 })
 
 test_that("a reference to a string that was not read is rejected wherever it is", {
   x <- c("a", "b", "a", "b", "a", "b", NA)
-  bytes <- rws_serialize(x, compress = FALSE)
+  bytes <- without_digest(rws_serialize(x, compress = FALSE))
   n <- length(bytes)
 
   # four references, NA, and the end of the input
@@ -886,23 +887,23 @@ test_that("a reference to a string that was not read is rejected wherever it is"
     after <- bytes[(at + 1L):n]
 
     # the third string, of two
-    expect_error(rws_unserialize(c(before, as.raw(0x05), after)), "unknown string")
+    expect_error(rws_unserialize(with_digest(c(before, as.raw(0x05), after))), "unknown string")
 
     # the same in two bytes, and a string far from any, in five and in six
-    expect_error(rws_unserialize(c(before, as.raw(c(0x85, 0x00)), after)), "unknown string")
-    expect_error(rws_unserialize(c(before, as.raw(c(0x81, 0x80, 0x80, 0x80, 0x08)), after)), "unknown string")
-    expect_error(rws_unserialize(c(before, as.raw(c(0x81, 0x80, 0x80, 0x80, 0x80, 0x01)), after)), "unknown string")
+    expect_error(rws_unserialize(with_digest(c(before, as.raw(c(0x85, 0x00)), after))), "unknown string")
+    expect_error(rws_unserialize(with_digest(c(before, as.raw(c(0x81, 0x80, 0x80, 0x80, 0x08)), after))), "unknown string")
+    expect_error(rws_unserialize(with_digest(c(before, as.raw(c(0x81, 0x80, 0x80, 0x80, 0x80, 0x01)), after))), "unknown string")
 
     # the first string in two bytes and in six, which is longer than the
     # reference to any string that a writer has: it is read all the same
     first <- replace(x, at - (n - 6L) + 2L, "a")
-    expect_identical(rws_unserialize(c(before, as.raw(c(0x81, 0x00)), after)), first)
-    expect_identical(rws_unserialize(c(before, as.raw(c(0x81, 0x80, 0x80, 0x80, 0x80, 0x00)), after)), first)
+    expect_identical(rws_unserialize(with_digest(c(before, as.raw(c(0x81, 0x00)), after))), first)
+    expect_identical(rws_unserialize(with_digest(c(before, as.raw(c(0x81, 0x80, 0x80, 0x80, 0x80, 0x00)), after))), first)
 
     # input that ends inside a reference, and after one
-    expect_error(rws_unserialize(c(before, as.raw(c(0x81, 0x80)))), "corrupt or truncated")
-    expect_error(rws_unserialize(c(before, as.raw(0x81))), "corrupt or truncated")
-    expect_error(rws_unserialize(before), "corrupt or truncated")
+    expect_error(rws_unserialize(with_digest(c(before, as.raw(c(0x81, 0x80))))), "corrupt or truncated")
+    expect_error(rws_unserialize(with_digest(c(before, as.raw(0x81)))), "corrupt or truncated")
+    expect_error(rws_unserialize(with_digest(before)), "corrupt or truncated")
   }
 })
 
@@ -913,12 +914,13 @@ test_that("corrupt input does not crash", {
   e$x <- c(a = 1)
   x <- list(c(1L, 5L, 3L), c("a", "b", "a"), quote(f(x, y = 1)), e, sourceless_fn(), mtcars[1:2, 1:2])
 
-  bytes <- rws_serialize(x, compress = FALSE)
-  for (i in seq_along(bytes)) {
+  # Each change gets a digest, so that the decoder reads it.
+  stream <- without_digest(rws_serialize(x, compress = FALSE))
+  for (i in seq_along(stream)) {
     for (value in as.raw(c(0, 1, 127, 128, 255))) {
-      corrupt <- bytes
+      corrupt <- stream
       corrupt[[i]] <- value
-      suppressMessages(suppressWarnings(try(rws_unserialize(corrupt), silent = TRUE)))
+      suppressMessages(suppressWarnings(try(rws_unserialize(with_digest(corrupt)), silent = TRUE)))
     }
   }
 
@@ -928,7 +930,7 @@ test_that("corrupt input does not crash", {
 test_that("a truncated pairlist creates cells only as they are read", {
   header <- file_header(rws_serialize(NULL, "fast"))
   data <- c(as.raw(0x13), varints(10000), as.raw(c(0x00, 0x00, 0x1f)), raw(64))
-  bytes <- c(header, varints(length(data)), as.raw(0x00), data)
+  bytes <- with_digest(c(header, varints(length(data)), as.raw(0x00), data))
 
   before <- gc(reset = TRUE)["Ncells", "used"]
   error <- tryCatch(rws_unserialize(bytes), error = conditionMessage)
@@ -937,10 +939,33 @@ test_that("a truncated pairlist creates cells only as they are read", {
   expect_lt(peak, 2000)
 })
 
+test_that("a truncated frame creates cells only as they are read", {
+  frame <- evalq(environment(), pairlist(1, x = 2), baseenv())
+  full <- rws_serialize(frame, "fast")
+  expect_true(has_feature(full, 15L))
+
+  # An environment in the empty environment claiming 2e6 frame cells. The
+  # first 'valid' cells are unnamed and NULL, and the next one has a name
+  # of no known item kind. 100 cells take the reader past its first batch.
+  header <- file_header(full)
+  for (valid in c(0L, 100L)) {
+    cells <- c(rep(as.raw(0x00), 3L * valid), as.raw(c(0x00, 0x1f)))
+    data <- c(as.raw(c(0x15, 0x05, 0x00, 0x04)), varints(2e6), cells, raw(64))
+    bytes <- with_digest(c(header, varints(length(data)), as.raw(0x00), data))
+
+    before <- gc(reset = TRUE)[, "used"]
+    error <- tryCatch(rws_unserialize(bytes), error = conditionMessage)
+    peak <- gc()[, "max used"] - before
+    expect_match(error, "unknown item kind")
+    expect_lt(peak[["Ncells"]], 2000)
+    expect_lt(peak[["Vcells"]], 2000)
+  }
+})
+
 test_that("empty hashed environments share a table-size budget", {
   header <- file_header(rws_serialize(NULL, "none"))
   env <- c(as.raw(c(0x15, 0x05, 0x00, 0x02)), varints(1e6), as.raw(c(0x00, 0x00)))
-  bytes <- c(header, as.raw(c(0x11, 2)), rep(env, 2), as.raw(0x1f))
+  bytes <- with_digest(c(header, as.raw(c(0x11, 2)), rep(env, 2), as.raw(0x1f)))
   x <- rws_unserialize(bytes)
   expect_identical(env.profile(x[[1]])$size, 1000000L)
   expect_lt(env.profile(x[[2]])$size, 1000000)
@@ -951,10 +976,26 @@ test_that("a declared binding count cannot enlarge the initial table past the in
   count <- 2e6
   data <- c(as.raw(c(0x15, 0x05, 0x00, 0x02)), varints(count),
             as.raw(0x01), varints(count), as.raw(0x1f), raw(70))
-  bytes <- c(header, varints(length(data)), as.raw(0x00), data)
+  bytes <- with_digest(c(header, varints(length(data)), as.raw(0x00), data))
 
   before <- gc(reset = TRUE)["Vcells", "used"]
   error <- tryCatch(rws_unserialize(bytes), error = conditionMessage)
+  peak <- gc()["Vcells", "max used"] - before
+  expect_match(error, "binding name is not a symbol")
+  expect_lt(peak, 3.5e6 * .Machine$sizeof.pointer / 8)
+})
+
+test_that("a declared workspace binding count cannot enlarge what is staged past the input allowance", {
+  file <- tempfile()
+  on.exit(unlink(file))
+  rws_save(file, new.env(), "fast")
+  header <- file_header(readBin(file, "raw", file.size(file)))
+  count <- 2e6
+  data <- c(varints(count), as.raw(0x01), varints(count), as.raw(0x1f), raw(70))
+  writeBin(with_digest(c(header, varints(length(data)), as.raw(0x00), data)), file)
+
+  before <- gc(reset = TRUE)["Vcells", "used"]
+  error <- tryCatch(rws_load(file, new.env()), error = conditionMessage)
   peak <- gc()["Vcells", "max used"] - before
   expect_match(error, "binding name is not a symbol")
   expect_lt(peak, 3.5e6 * .Machine$sizeof.pointer / 8)

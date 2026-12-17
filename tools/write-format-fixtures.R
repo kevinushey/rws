@@ -6,9 +6,10 @@
 # The first snapshot used 395b94a51492dc664d466b282fb9536558d7d79b,
 # R 4.6.1, aarch64-apple-darwin23 and C.UTF-8. The writers named in the
 # manifest wrote format 2. It became format 1 with only the version byte
-# changed, and that byte was rewritten in each checked-in file. Tests
-# only read the checked-in files. Add new cases without replacing
-# existing snapshots.
+# changed, and that byte was rewritten in each checked-in file. Later
+# every stream gained a digest, which was appended to each checked-in
+# file. Tests only read the checked-in files. Add new cases without
+# replacing existing snapshots.
 args <- commandArgs(TRUE)
 stopifnot(length(args) == 1L, dir.exists(args[[1L]]))
 library(rws)

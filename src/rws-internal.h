@@ -589,6 +589,9 @@ typedef struct rws_writer {
      comes; see rws_writer_open_file(). */
   char* file_buffer;
 
+  /* What has gone to 'file' after the header; see RWS_DIGEST_SIZE. */
+  rws_hash* hash;
+
   /* Set by rws_writer_start_blocks(): the buffer is then cut into blocks
      rather than written out, or grown, as it is. */
   bool blocks;
@@ -857,6 +860,18 @@ typedef struct rws_reader {
 
   FILE* file;       /* NULL when reading from memory */
   uint8_t* buffer;  /* input read from the file */
+
+  /* Reading a file: the bytes before its digest, how many of them have been
+     read, and the header up to the end of its bitmap, which is hashed after
+     the rest. See RWS_DIGEST_SIZE. */
+  uint64_t stream_size;
+  uint64_t offset;
+  rws_hash* hash;
+  uint8_t header[RWS_HEADER_MAX];
+  size_t header_size;
+
+  /* Reading memory: where it starts. */
+  const uint8_t* data;
   uint8_t* scratch; /* for spans too large for the buffer */
   size_t scratch_capacity;
 
@@ -962,7 +977,8 @@ void rws_reader_close(rws_reader* r);
 
 RWS_NORETURN void rws_corrupt(const char* what);
 
-bool rws_reader_at_end(rws_reader* r);
+void rws_reader_check_memory(rws_reader* r);
+void rws_reader_check_end(rws_reader* r);
 
 /* Make at least 'n' bytes available at 'cur'; 'n' is at most the buffer capacity. */
 void rws_reader_fill(rws_reader* r, size_t n);
@@ -1042,7 +1058,10 @@ void rws_read_rows(rws_reader* r, uint8_t* data, const uint8_t* source, unsigned
 
 uint8_t rws_read_header(rws_reader* r);
 SEXP rws_read_object(rws_reader* r);
-SEXP rws_read_bindings(rws_reader* r, SEXP env);
+/* A workspace is read in full and the end marker checked before any of
+   it is assigned to the environment it is loaded into. */
+SEXP rws_read_workspace(rws_reader* r);
+SEXP rws_assign_workspace(rws_reader* r, SEXP staged);
 void rws_read_end(rws_reader* r);
 
 size_t rws_encode_palette(rws_block_workspace* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest);

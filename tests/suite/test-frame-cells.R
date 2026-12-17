@@ -55,19 +55,19 @@ test_that("frame cells require the format extension and a plain environment", {
 
   bad <- bytes
   bad[extension_bytes[1]] <- bad[extension_bytes[1]] & as.raw(0x7f)
-  expect_error(rws_unserialize(bad), "invalid environment flags")
+  expect_error(rws_unserialize(redigest(bad)), "invalid environment flags")
   bad <- bytes
   bad[at] <- as.raw(6)
-  expect_error(rws_unserialize(bad), "invalid environment flags")
+  expect_error(rws_unserialize(redigest(bad)), "invalid environment flags")
   bad <- bytes
   bad[at + 1L] <- as.raw(0)
-  expect_error(rws_unserialize(bad), "empty frame")
+  expect_error(rws_unserialize(redigest(bad)), "empty frame")
   bad <- bytes
   bad[at + 2L] <- as.raw(0x80)
-  expect_error(rws_unserialize(bad), "active binding")
+  expect_error(rws_unserialize(redigest(bad)), "active binding")
   bad <- bytes
   bad[at + 3L] <- as.raw(0x02)
-  expect_error(rws_unserialize(bad), "frame tag")
+  expect_error(rws_unserialize(redigest(bad)), "frame tag")
 })
 
 test_that("a plain frame can hide a locked active binding", {
@@ -78,7 +78,7 @@ test_that("a plain frame can hide a locked active binding", {
   at <- length(file_header(bytes)) + 11L
   expect_identical(bytes[at], as.raw(0))
   bytes[at] <- as.raw(0xc0)
-  out <- roundtrip(rws_unserialize(bytes))
+  out <- roundtrip(rws_unserialize(redigest(bytes)))
   expect_null(out$x)
   rm(x, envir = out)
   expect_true(bindingIsLocked("x", out))
@@ -203,5 +203,31 @@ test_that("removing the cell being read cannot leave a dangling frame reference"
   }
   rws_register_wrapper("rws_remove_current", function(x) x[[1L]], unwrap)
   on.exit(rws_unregister_wrapper("rws_remove_current"))
+  expect_error(roundtrip(e), "frame changed while reading")
+})
+
+test_that("a frame longer than the first batch of cells keeps its order", {
+  named <- setNames(as.list(seq_len(1000L)), sprintf("v%04d", seq_len(1000L)))
+  e <- evalq(environment(), as.pairlist(c(list(0L), named)), baseenv())
+  expect_kept(e)
+  out <- roundtrip(e)
+  expect_identical(out$v0001, 1L)
+  expect_identical(out$v1000, 1000L)
+})
+
+test_that("a binding loaded after the cell being read is not dropped", {
+  nested <- tempfile()
+  on.exit(unlink(nested))
+  rws_save(nested, evalq(environment(), list(x = 1, x = 2), baseenv()))
+
+  # The shadowed x is spliced in after the cell for x, before y is read.
+  e <- evalq(environment(), structure(pairlist(x = 1, y = 2), note = "frame"), baseenv())
+  e$x <- structure(list(e), class = "rws_load_shadowed")
+  unwrap <- function(frame) {
+    rws_load(nested, frame)
+    3
+  }
+  rws_register_wrapper("rws_load_shadowed", function(x) x[[1L]], unwrap)
+  on.exit(rws_unregister_wrapper("rws_load_shadowed"), add = TRUE)
   expect_error(roundtrip(e), "frame changed while reading")
 })

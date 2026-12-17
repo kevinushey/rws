@@ -350,7 +350,8 @@ void rws_writer_open_file(rws_writer* w, const char* path, bool compress)
   w->buffer = malloc(w->capacity);
   if (compress)
     w->file_buffer = malloc(RWS_IO_BUFFER_SIZE);
-  if (w->buffer == NULL || (compress && w->file_buffer == NULL))
+  w->hash = rws_hash_create();
+  if (w->buffer == NULL || (compress && w->file_buffer == NULL) || w->hash == NULL)
     Rf_error("rws: cannot allocate memory");
 
   open_temporary_file(w);
@@ -414,6 +415,13 @@ void rws_writer_write(rws_writer* w, const void* data, size_t n)
 
   if (fwrite(data, 1, n, w->file) != n)
     Rf_error("rws: cannot write to '%s': %s", w->requested_path, strerror(errno));
+
+  /* The header is hashed at the end, once its bitmap is final. */
+  size_t header = 0;
+  if (w->output_size < RWS_HEADER_SIZE)
+    header = RWS_HEADER_SIZE - w->output_size < n ? RWS_HEADER_SIZE - w->output_size : n;
+  rws_hash_update(w->hash, (const uint8_t*) data + header, n - header);
+
   /* Keep a lower bound even on hosts where a file can exceed SIZE_MAX. */
   w->output_size = n > SIZE_MAX - w->output_size ? SIZE_MAX : w->output_size + n;
 }
@@ -724,11 +732,17 @@ void rws_writer_commit_file(rws_writer* w)
 {
   rws_writer_flush(w, 1);
 
-  /* The last flush can select another block method. Rewrite just the
-     reserved header if anything was added since rws_write_header(). */
+  /* The last flush can select another block method. */
+  uint8_t bytes[RWS_HEADER_SIZE];
+  rws_encode_header(bytes, w);
+  rws_hash_update(w->hash, bytes, sizeof(bytes));
+  uint64_t digest = rws_hash_digest(w->hash);
+  if (fwrite(&digest, 1, sizeof(digest), w->file) != sizeof(digest))
+    Rf_error("rws: cannot write to '%s': %s", w->requested_path, strerror(errno));
+
+  /* Rewrite just the reserved header if anything was added since
+     rws_write_header(). */
   if (w->versions || w->flags) {
-    uint8_t bytes[RWS_HEADER_SIZE];
-    rws_encode_header(bytes, w);
     if (fseek(w->file, 0, SEEK_SET) != 0 ||
         fwrite(bytes, 1, sizeof(bytes), w->file) != sizeof(bytes))
       Rf_error("rws: cannot write to '%s': %s", w->requested_path, strerror(errno));
@@ -800,9 +814,10 @@ SEXP rws_writer_commit_memory(rws_writer* w)
   }
 
   rws_encode_header(data, w);
-  check_result_size(w, size);
+  check_result_size(w, size + RWS_DIGEST_SIZE);
 
-  SEXP bytes = Rf_allocVector(RAWSXP, (R_xlen_t) (size + w->borrowed_size));
+  size_t stream_size = size + (size_t) w->borrowed_size;
+  SEXP bytes = Rf_allocVector(RAWSXP, (R_xlen_t) (stream_size + RWS_DIGEST_SIZE));
   uint8_t* out = RAW(bytes);
 
   /* what the writer holds, with all that it borrowed where it belongs */
@@ -822,6 +837,8 @@ SEXP rws_writer_commit_memory(rws_writer* w)
   if (size != done)
     memcpy(out, data + done, size - done);
 
+  uint64_t digest = rws_hash_stream(RAW(bytes), stream_size, RWS_HEADER_SIZE);
+  memcpy(RAW(bytes) + stream_size, &digest, sizeof(digest));
   return bytes;
 }
 
@@ -865,6 +882,7 @@ void rws_writer_close(rws_writer* w)
 
   /* not before the file is closed, which writes what is left in it */
   free(w->file_buffer);
+  rws_hash_free(w->hash);
 
   free(w->buffer);
   free(w->requested_path);
@@ -897,6 +915,27 @@ void rws_corrupt(const char* what)
   Rf_error("rws: input is corrupt or truncated (%s)", what);
 }
 
+/* Read what there is of the file before 'limit', up to 'n' bytes. */
+static size_t read_before(rws_reader* r, uint8_t* data, size_t n, uint64_t limit)
+{
+  uint64_t left = limit > r->offset ? limit - r->offset : 0;
+  if (n > left)
+    n = (size_t) left;
+
+  size_t count = fread(data, 1, n, r->file);
+  r->offset += count;
+  return count;
+}
+
+/* The only way bytes after the header come in from a file: what there is
+   of the stream, without its digest. */
+static size_t read_hashed(rws_reader* r, uint8_t* data, size_t n)
+{
+  size_t count = read_before(r, data, n, r->stream_size);
+  rws_hash_update(r->hash, data, count);
+  return count;
+}
+
 void rws_reader_open_file(rws_reader* r, const char* path)
 {
   r->file = fopen(path, "rb");
@@ -910,19 +949,51 @@ void rws_reader_open_file(rws_reader* r, const char* path)
   r->input_size = r->raw_size;
 
   r->buffer = malloc(RWS_INPUT_BUFFER_SIZE);
-  if (r->buffer == NULL)
+  r->hash = rws_hash_create();
+  if (r->buffer == NULL || r->hash == NULL)
     Rf_error("rws: cannot allocate memory");
 
+  /* A file too short for a digest is read as one that ends early. */
+  r->stream_size = r->raw_size > RWS_DIGEST_SIZE ? r->raw_size - RWS_DIGEST_SIZE : 0;
+
+  /* Read up to the end of the bitmap on its own, so that the rest is hashed
+     as it is read. What is wrong with the header is for rws_decode_header()
+     to find, even in a file too short to have a digest after it: such a
+     file is reported as not being rws's, if it is not. */
+  size_t n = read_before(r, r->buffer, RWS_BITMAP_OFFSET, r->raw_size);
+  if (n == RWS_BITMAP_OFFSET)
+    n += read_before(r, r->buffer + n, r->buffer[RWS_LENGTH_OFFSET], r->raw_size);
+  if (ferror(r->file))
+    rws_corrupt("read error");
+
+  memcpy(r->header, r->buffer, n);
+  r->header_size = n;
   r->cur = r->buffer;
-  r->end = r->buffer;
+  r->end = r->buffer + n;
 }
 
 void rws_reader_open_memory(rws_reader* r, const void* data, size_t size)
 {
+  r->data = data;
   r->cur = data;
   r->end = r->cur + size;
   r->raw_size = size;
   r->input_size = size;
+}
+
+/* Memory is all there at once: check it before decoding what follows the
+   bitmap, which 'cur' is at, and leave the digest out of what is read. */
+void rws_reader_check_memory(rws_reader* r)
+{
+  size_t header_size = (size_t) (r->cur - r->data);
+  if ((size_t) (r->end - r->cur) < RWS_DIGEST_SIZE)
+    rws_corrupt("unexpected end of input");
+
+  r->end -= RWS_DIGEST_SIZE;
+  uint64_t digest;
+  memcpy(&digest, r->end, sizeof(digest));
+  if (rws_hash_stream(r->data, (size_t) (r->end - r->data), header_size) != digest)
+    rws_corrupt("checksum mismatch");
 }
 
 void rws_reader_close(rws_reader* r)
@@ -931,6 +1002,7 @@ void rws_reader_close(rws_reader* r)
     fclose(r->file);
 
   free(r->buffer);
+  rws_hash_free(r->hash);
   free(r->scratch);
   free(r->decoded);
   free(r->records);
@@ -954,7 +1026,7 @@ void rws_reader_close(rws_reader* r)
 
 static void reader_read(rws_reader* r, void* data, size_t n)
 {
-  if (fread(data, 1, n, r->file) != n)
+  if (read_hashed(r, data, n) != n)
     rws_corrupt(ferror(r->file) ? "read error" : "unexpected end of input");
 }
 
@@ -998,7 +1070,7 @@ bool rws_raw_fill(rws_reader* r, size_t n)
   memmove(r->buffer, r->raw_cur, available);
   r->raw_cur = r->buffer;
   while (available < n) {
-    size_t count = fread(r->buffer + available, 1, RWS_INPUT_BUFFER_SIZE - available, r->file);
+    size_t count = read_hashed(r, r->buffer + available, RWS_INPUT_BUFFER_SIZE - available);
     if (count == 0)
       break;
 
@@ -1072,20 +1144,33 @@ static void read_from_blocks(rws_reader* r, uint8_t* data, size_t n)
 
 /* ---- reader: input ---- */
 
-/* The end marker must exhaust both the decoded block and the input.
-   At a buffer boundary the next byte can still be on disk. */
-bool rws_reader_at_end(rws_reader* r)
+/* After the end marker: nothing may be left of the decoded block or of
+   the stream, and a file's digest has to match what was read of it.
+   A digest in memory was checked before anything was decoded. */
+void rws_reader_check_end(rws_reader* r)
 {
   if (r->cur != r->end || (r->blocks && r->raw_cur != r->raw_end))
-    return false;
+    rws_corrupt("trailing data after end marker");
   if (r->file == NULL)
-    return true;
+    return;
 
-  int byte = fgetc(r->file);
+  if (r->offset != r->stream_size)
+    rws_corrupt("trailing data after end marker");
+
+  /* The size of the file was taken when it was opened. */
+  uint64_t digest;
+  size_t count = fread(&digest, 1, sizeof(digest), r->file);
+  int byte = count == sizeof(digest) ? fgetc(r->file) : EOF;
   if (ferror(r->file))
     rws_corrupt("read error");
+  if (count != sizeof(digest))
+    rws_corrupt("unexpected end of input");
+  if (byte != EOF)
+    rws_corrupt("trailing data after end marker");
 
-  return byte == EOF;
+  rws_hash_update(r->hash, r->header, r->header_size);
+  if (rws_hash_digest(r->hash) != digest)
+    rws_corrupt("checksum mismatch");
 }
 
 void rws_reader_fill(rws_reader* r, size_t n)
@@ -1104,7 +1189,7 @@ void rws_reader_fill(rws_reader* r, size_t n)
   r->end = r->buffer + available;
 
   while (available < n) {
-    size_t count = fread(r->buffer + available, 1, RWS_INPUT_BUFFER_SIZE - available, r->file);
+    size_t count = read_hashed(r, r->buffer + available, RWS_INPUT_BUFFER_SIZE - available);
     if (count == 0)
       rws_corrupt(ferror(r->file) ? "read error" : "unexpected end of input");
 
