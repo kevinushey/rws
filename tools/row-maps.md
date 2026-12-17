@@ -35,6 +35,18 @@ leaves its attributes, object ID and references intact. Each mapped
 payload decodes into a fresh vector and advances none of the literal
 histories.
 
+## Order of a workspace
+
+A table written before its source never finds it. `rws_save()` writes
+bindings in the order of their names, and a model frame or plot
+whose name sorts first holds the columns of a table and writes them
+before the table they were selected from. So a workspace's tables of
+at least 1,024 rows come first, longer before shorter, followed by
+the other bindings in the order of their names. Shadowed bindings stay
+behind the visible binding of their name. `rws_load()` sorts the names
+it returns, so they still come back in the order `ls()` gives them.
+Objects nested inside one binding keep their order.
+
 ## History and memory
 
 The trial reuses the [derived column history](columns.md). From the
@@ -56,7 +68,10 @@ even when the output is identical.
 
 File bytes and minimum write/read milliseconds over three runs in
 compact mode on Apple silicon with R 4.6.1. The flight data are the
-four tables in [#272](https://github.com/kevinushey/rws/issues/272).
+four tables in [#272](https://github.com/kevinushey/rws/issues/272)
+and the workspace that [`benchmark.Rmd`](benchmark.Rmd) saves. Written
+in the order of its names, that workspace took 27,650,492 bytes with
+or without maps.
 The other pairs start with 100,000 rows, one shuffled integer ID and
 three columns of independent normal draws.
 
@@ -64,6 +79,7 @@ three columns of independent normal draws.
 | --- | ---: | ---: | ---: | ---: |
 | Flights, completed, train, test | 6,917,960 | 4,468,764 | 1,204 / 703 | 125 / 70 |
 | Completed, test | 2,550,149 | 2,427,067 | 434 / 429 | 37 / 35 |
+| Benchmark workspace, `rws_save()` | 27,147,876 | 24,725,335 | 1,823 / 1,323 | 194 / 158 |
 | Same tables in reverse order | 6,918,237 | 6,918,237 | 1,178 / 1,154 | 98 / 98 |
 | Sorted by ID | 4,662,476 | 2,756,373 | 29 / 34 | 1 / 1 |
 | Sampled with replacement | 4,969,617 | 3,063,874 | 47 / 55 | 6 / 6 |
