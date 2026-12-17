@@ -141,10 +141,6 @@ void rws_read_block_data(rws_reader* r, const rws_block* b, uint8_t* dest)
     memset(r->work + b->filtered_size, 0, RWS_PACK_SLACK);
     rws_decode_palette(r, b->filtered_size, b->size, rws_filter_width(b->filter), dest);
     break;
-  case RWS_FILTER_XOR64:
-    memset(r->work + b->filtered_size, 0, RWS_PACK_SLACK);
-    rws_decode_xor64(r, b->filtered_size, b->size, rws_filter_width(b->filter), dest);
-    break;
   case RWS_FILTER_DELTA4:
   case RWS_FILTER_DELTA8:
     memset(r->work + b->filtered_size, 0, RWS_PACK_SLACK);
