@@ -103,9 +103,9 @@ cars <- rws_unserialize(bytes)
 API may also still change.
 
 This build reads and writes only format 1. It cannot read files or raw
-vectors saved in format 2 by earlier builds. Until rws is on CRAN, a
-later build may not be able to read what you save now, so don't make an
-rws file the only copy of data you can't recreate.
+vectors saved by earlier builds. Until rws is on CRAN, a later build may
+not be able to read what you save now, so don't make an rws file the
+only copy of data you can't recreate.
 
 Starting with the first CRAN release, every subsequent release will be
 able to read files and raw vectors saved by earlier releases. In all

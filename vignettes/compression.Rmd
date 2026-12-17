@@ -155,7 +155,7 @@ also tries level 6 and keeps it only when smaller.
 ## Sharing compressed files
 
 This build reads and writes only format 1, even with `compress = FALSE`.
-Within format 1, upgrade readers before writers. A newer writer can
+From this build on, upgrade readers before writers. A newer writer can
 use an encoding that an older reader lacks.
 
 The reader checks the format version and required features before
@@ -164,7 +164,7 @@ so use a fresh environment if partial results would be a problem.
 
 The format is provisional until the first CRAN release of rws. Until
 then, a later build may not read files or raw vectors written now, and
-this build cannot read format 2 from earlier builds. Starting with the
+this build cannot read those saved by earlier builds. Starting with the
 first CRAN release, every subsequent release will be able to read files
 and raw vectors from earlier releases, in any compression mode. A writer
 may choose a different encoding for the same object. The guarantee

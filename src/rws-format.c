@@ -39,6 +39,9 @@ rws_header rws_decode_header(rws_reader* r)
   if (memcmp(bytes, RWS_MAGIC, RWS_MAGIC_SIZE) != 0)
     Rf_error("rws: input was not written by rws");
 
+  /* Development builds before format 2 was renumbered as format 1 wrote
+     a different layout with this same version byte. Such input passes
+     this check and fails later as corrupt. */
   unsigned version = bytes[RWS_VERSION_OFFSET];
   if (version != RWS_FORMAT_VERSION) {
     Rf_error(

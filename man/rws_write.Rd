@@ -69,10 +69,10 @@ access control list. Linux links to open file descriptors, such as
 
 The file format is provisional until the first CRAN release of rws.
 This build reads and writes only format 1, even with compression off.
-It rejects other format versions, including format 2 from earlier
-builds, before restoring any workspace bindings. Until the first CRAN
-release, a later build may not read files and raw vectors written by
-this one.
+It rejects other format versions before restoring any workspace
+bindings. It cannot read files or raw vectors saved by earlier builds.
+Until the first CRAN release, a later build may not read files and raw
+vectors written by this one.
 
 A file or raw vector must contain exactly one stream. Readers reject
 trailing bytes, including a second stream. This check happens at the
