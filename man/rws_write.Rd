@@ -54,10 +54,12 @@ destination directory and rename it into place. The directory must
 be writable and, on POSIX, readable for the durability sync. If the file
 has other hard links, those names still refer to the old file.
 A save that fails before replacement leaves the existing file untouched.
-So does an interrupt, such as Ctrl-C. Writing looks for one without
-running R's event handlers, so an interrupt that a front end notes
-only through them, as Rgui does for its Stop button, and a limit set
-with \code{\link[=setTimeLimit]{setTimeLimit()}} take effect once writing is done.
+So does an interrupt, such as Ctrl-C, that a compressed save notices
+while it writes. It looks for one in the flags in which R notes an
+interrupt, without running R's event handlers. An interrupt that a
+front end notes only through them, as Rgui does for its Stop button, a
+limit set with \code{\link[=setTimeLimit]{setTimeLimit()}}, and an interrupt during an
+uncompressed save take effect once the new file is in place.
 On POSIX, rws syncs the temporary file before replacement, then syncs
 the directory. If that last sync fails, it warns that the new file is
 in place but its survival after a crash is uncertain.

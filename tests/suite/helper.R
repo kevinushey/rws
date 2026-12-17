@@ -376,6 +376,15 @@ large_allocations <- function(expr) {
   as.numeric(sub(" .*$", "", grep("^[0-9]", lines, value = TRUE)))
 }
 
+# A workspace of 160 MB in vectors that are each well short of what goes
+# by between two looks for an interrupt.
+long_workspace <- function() {
+  workspace <- new.env(parent = emptyenv())
+  for (i in 1:40)
+    assign(paste0("v", i), runif(5e5), envir = workspace)
+  workspace
+}
+
 # Bytes that no compressor can make smaller.
 random_raw <- function(n) {
   as.raw(sample.int(256L, n, replace = TRUE) - 1L)
