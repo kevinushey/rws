@@ -40,12 +40,15 @@ histories.
 A table written before its source never finds it. `rws_save()` writes
 bindings in the order of their names, and a model frame or plot
 whose name sorts first holds the columns of a table and writes them
-before the table they were selected from. So a workspace's tables of
-at least 1,024 rows come first, longer before shorter, followed by
-the other bindings in the order of their names. Shadowed bindings stay
-behind the visible binding of their name. `rws_load()` sorts the names
-it returns, so they still come back in the order `ls()` gives them.
-Objects nested inside one binding keep their order.
+before the table they were selected from. So the tables a map can
+use, data frames with 2 to 256 columns and at least 1,024 rows, come
+first, longer before shorter, followed by the other bindings in the
+order of their names. A table that is ALTREP, has ALTREP row names, or
+is bound to an unforced promise or an active binding is left in place:
+looking at it could run R code before anything is written. Shadowed
+bindings stay behind the visible binding of their name. `rws_load()`
+sorts the names it returns, so they still come back in the order
+`ls()` gives them. Objects nested inside one binding keep their order.
 
 ## History and memory
 

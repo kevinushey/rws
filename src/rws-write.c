@@ -1455,19 +1455,20 @@ static void write_bindings(rws_writer* w, SEXP env, SEXP names, bool reverse)
     UNPROTECT(3);
 }
 
-/* The rows of a table long enough for a row map, or zero. */
+/* The rows of a table long enough for a row map, or zero. Nothing is
+   written yet, so no ALTREP method may run: one could change a binding. */
 static R_xlen_t table_rows(SEXP x)
 {
-  if (x == NULL || TYPEOF(x) != VECSXP || frame_names(x, XLENGTH(x)) == NULL)
+  if (TYPEOF(x) != VECSXP || ALTREP(x) || frame_names(x, XLENGTH(x)) == NULL)
     return 0;
 
   SEXP row_names = rws_map_attributes(x, find_attribute, R_RowNamesSymbol);
-  if (row_names == NULL)
+  if (row_names == NULL || ALTREP(row_names))
     return 0;
 
   R_xlen_t rows = XLENGTH(row_names);
   /* the compact form, c(NA, n) or c(NA, -n) */
-  if (rows == 2 && TYPEOF(row_names) == INTSXP && !ALTREP(row_names) &&
+  if (rows == 2 && TYPEOF(row_names) == INTSXP &&
       INTEGER(row_names)[0] == NA_INTEGER && INTEGER(row_names)[1] != NA_INTEGER)
     rows = INTEGER(row_names)[1] < 0 ? -(R_xlen_t) INTEGER(row_names)[1] : INTEGER(row_names)[1];
 
@@ -1504,7 +1505,11 @@ static SEXP tables_first(SEXP env, SEXP names)
   bool any = false;
   for (R_xlen_t i = 0; i < n; i++) {
     SEXP sym = Rf_installTrChar(STRING_ELT(names, i));
-    ranks[i] = (ranked_name) { table_rows(bound_value(sym, env)), i };
+    rws_binding binding;
+    rws_get_binding(sym, env, &binding);
+    /* a forced promise holds its value, which takes no evaluation to see */
+    bool held = binding.type == RWS_BINDING_VALUE || binding.type == RWS_BINDING_FORCED;
+    ranks[i] = (ranked_name) { held ? table_rows(binding.value) : 0, i };
     any = any || ranks[i].rows != 0;
   }
 

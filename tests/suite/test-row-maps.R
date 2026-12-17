@@ -291,7 +291,7 @@ test_that("attributes between mapped columns can evict a pending source", {
   })
 })
 
-test_that("a contiguous selection pays for its bitmap at its compressed size", {
+test_that("a selection pays for its bitmap at its compressed size", {
   compression_test({
     set.seed(369)
     n <- 131072L
@@ -306,6 +306,21 @@ test_that("a contiguous selection pays for its bitmap at its compressed size", {
     expect_true(has_row_map(bytes))
     expect_lt(length(bytes), length(ordinary))
     expect_identical(rws_unserialize(bytes), input)
+
+    # The bitmap of a scattered half hardly compresses from its n / 8
+    # bytes, and costs more than either column saves. No selected row
+    # has the value of an excluded one, so the selection is found where
+    # it was made.
+    picked <- sort(sample.int(n, n / 2))
+    d <- data.frame(a = rep(2L, n), b = rep(2L, n))
+    d$a[picked] <- sample(0:1, length(picked), TRUE)
+    d$b[picked] <- sample(0:1, length(picked), TRUE)
+    expect_lt(length(rws_serialize(d$a[picked], "compact")), n / 10)
+    input <- list(d, d[picked, ])
+    Sys.setenv(RWS_ROW_MAPS = 0)
+    ordinary <- rws_serialize(input, "compact")
+    Sys.setenv(RWS_ROW_MAPS = 1)
+    expect_identical(rws_serialize(input, "compact"), ordinary)
   })
 })
 
@@ -332,5 +347,18 @@ test_that("a workspace writes its tables first, longer before shorter", {
     expect_true(same_object(target$held$model, target$early))
     rm(source, envir = target)
     expect_identical(target$source, 1L)
+
+    # A forced promise ranks by its value, without being evaluated again.
+    workspace <- new.env(parent = baseenv())
+    delayedAssign("a", d, eval.env = environment(), assign.env = workspace)
+    force(workspace$a)
+    workspace$z <- d[1:4096, ]
+    rws_save(file, workspace, "compact")
+    expect_true(has_row_map(readBin(file, "raw", file.size(file))))
+    target <- new.env(parent = baseenv())
+    expect_identical(rws_load(file, target), c("a", "z"))
+    expect_identical(substitute(a, target), quote(d))
+    expect_identical(target$a, d)
+    expect_identical(target$z, d[1:4096, ])
   })
 })
