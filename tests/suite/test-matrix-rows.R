@@ -105,25 +105,30 @@ test_that("a vector needs four repeats in an unsorted, mostly present sample to 
     set.seed(376)
     # Values repeat far apart, except at the 2,048 sampled elements.
     values <- rnorm(30000L)
-    x <- values[sample.int(30000L, 65536L, TRUE)]
+    ids <- sample.int(30000L, 65536L, TRUE)
     sampled <- seq(1L, 65536L, by = 32L)
-    x[sampled] <- values[1:2048]
+    ids[sampled] <- 1:2048
+    x <- values[ids]
+    wide <- sample.int(2^30, 30000L)[ids]
     quiet_na <- readBin(as.raw(c(0xa2, 0x07, 0, 0, 0, 0, 0xf8, 0x7f)), "double", 1L, endian = "little")
     cases <- list(
       three = 3L, four = 4L, ascending = 4L, descending = 4L,
-      half = 4L, most = 4L, quieted = 4L
+      half = 4L, most = 4L, quieted = 4L, half_integer = 4L, most_integer = 4L
     )
     for (case in names(cases)) {
       pairs <- seq_len(cases[[case]]) * 2L
-      y <- x
+      y <- if (endsWith(case, "integer")) wide else x
       y[sampled[pairs]] <- y[sampled[pairs - 1L]]
       # Sorting keeps each planted pair together.
       if (case %in% c("ascending", "descending"))
         y[sampled] <- sort(y[sampled], decreasing = case == "descending")
       # NA leaves the sample, quieted or not. Half of the sample can be NA.
-      missing <- c(half = 1024L, most = 1025L, quieted = 1024L)[case]
+      missing <- c(
+        half = 1024L, most = 1025L, quieted = 1024L,
+        half_integer = 1024L, most_integer = 1025L
+      )[case]
       if (!is.na(missing))
-        y[sampled[2049L - seq_len(missing)]] <- NA_real_
+        y[sampled[2049L - seq_len(missing)]] <- NA
       if (case == "quieted")
         y[sampled[1024L]] <- quiet_na
       for (mode in c("balanced", "compact")) {
@@ -131,7 +136,7 @@ test_that("a vector needs four repeats in an unsorted, mostly present sample to 
         before <- rws_serialize(y, mode)
         Sys.setenv(RWS_MATRIX_ROWS = 1)
         after <- rws_serialize(y, mode)
-        tried <- case %in% c("four", "half")
+        tried <- case %in% c("four", "half", "half_integer")
         expect_identical(has_feature(after, 33), tried)
         expect_identical(identical(after, before), !tried)
         expect_true(identical(rws_unserialize(after), y, num.eq = FALSE, single.NA = FALSE))
