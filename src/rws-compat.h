@@ -656,20 +656,6 @@ static inline SEXP rws_wrap(SEXP x)
   return wrapper;
 }
 
-/*
- * Return a new vector with the contents of 'x' and no attributes, holding
- * nothing of 'x' but what its contents hold: a wrapper becomes another
- * around the same vector, and other vectors are copied.
- */
-static inline SEXP rws_copy_contents(SEXP x)
-{
-  SEXP copy = PROTECT(Rf_shallow_duplicate(x));
-  rws_clear_attributes(copy);
-  UNPROTECT(1);
-
-  return copy;
-}
-
 /* Whether 'sym' is bound in the frame of 'env'. */
 static inline bool rws_has_binding(SEXP sym, SEXP env)
 {
