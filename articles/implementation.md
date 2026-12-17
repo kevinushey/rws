@@ -268,9 +268,11 @@ before each callback the writer holds the objects and strings that have
 been given IDs since the previous one, as R’s serializer holds every
 object in its reference table. An object whose ID comes after its
 contents, such as an environment after its enclosure, is held from when
-the writer reaches it. When the write ends, it releases them and lowers
-their reference counts again, so that the next write sees the same
-owners as this one.
+the writer reaches it. The writer also holds what it is in the middle of
+writing, whether or not it has an ID, or R code could drop a vector
+whose data the writer is still reading. When the write ends, it releases
+them and lowers their reference counts again, so that the next write
+sees the same owners as this one.
 
 ### Sharing after a read
 
