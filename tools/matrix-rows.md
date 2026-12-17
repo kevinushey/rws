@@ -102,17 +102,18 @@ observations share predictors, these vectors repeat thousands of distinct
 doubles far apart. Blocks of 256 KiB see each value only a few times,
 and their dictionaries hold at most 16,384 values. The writer can instead
 store any integer or double vector without dimensions of 1,024 to 524,288
-elements as a matrix of one column, in the same layout as above. Only
-the column count differs, so files that use it need no new feature bit.
-Readers before this change reject a single column as an invalid matrix.
+elements as a matrix of one column, in the same layout as above. A file
+that uses it sets feature bit 33 as well as bit 23, so earlier readers
+reject it before restoring workspace bindings. Without bit 33, a reader
+rejects a single column as an invalid matrix.
 
 The trial runs after vector chunks and before missing masks. It samples
-up to 2,048 elements, leaving out `NA`. It needs four or more exact
-repeats, but repeats among at most two in five sampled values: with
-fewer distinct values, the usual blocks already pack or match most of
-what a dictionary saves. At least a quarter of sampled neighbors must
-rise and a quarter fall, so nearly sorted vectors such as times and
-dates are skipped. Their repeats already sit together. The other rules
+up to 2,048 elements and skips a vector when most of them are `NA`.
+Leaving out `NA`, it needs four or more exact repeats, but repeats among
+at most two in five sampled values: with fewer distinct values, the
+usual blocks already pack or match most of what a dictionary saves. At
+least a quarter of sampled neighbors must rise and a quarter fall, so
+nearly sorted vectors such as times and dates are skipped. Their repeats already sit together. The other rules
 above apply unchanged, including the size check, the two-bit cutoff in
 balanced mode and the prediction history.
 

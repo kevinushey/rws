@@ -183,7 +183,7 @@ fixture_transpose <- function() {
 
 fixture_vector_dictionary <- function() {
   # Hundreds of distinct values repeat far apart, as fitted values do.
-  keys <- 1L + fixture_keys() %% 768L
+  keys <- c(1:6, 1L + fixture_keys(1018L) %% 768L)
   values <- c(0, fixture_negative_zero, NA_real_, fixture_nan, -Inf, Inf, fixture_keys(762L) * pi)
   doubles <- values[keys]
   integers <- c(NA_integer_, fixture_keys(767L) * 1000L)[keys]

@@ -19,6 +19,7 @@ test_that("balanced and compact store sorted rows and one index for the whole ma
         Sys.unsetenv("RWS_MATRIX_ROWS")
         after <- rws_serialize(m, mode)
         expect_true(has_feature(after, 23))
+        expect_false(has_feature(after, 33))
         expect_lt(length(after), length(before))
         expect_identical(written_bytes(m, mode), after)
         Sys.setenv(RWS_MATRIX_ROWS = 0)
@@ -55,6 +56,7 @@ test_that("a vector whose values repeat far apart takes a dictionary of one colu
         Sys.unsetenv("RWS_MATRIX_ROWS")
         after <- rws_serialize(x, mode)
         expect_true(has_feature(after, 23))
+        expect_true(has_feature(after, 33))
         expect_lt(length(after), length(before))
         expect_identical(written_bytes(x, mode), after)
         restored <- rws_unserialize(after)
@@ -256,16 +258,22 @@ test_that("a losing matrix trial leaves the ordinary blocks unchanged", {
 test_that("matrix dimensions, row counts and indexes are checked before use", {
   header <- file_header(rws_serialize(1L, TRUE))
   header[extension_bytes[2]] <- as.raw(128L)
+  # Feature bit 33 permits a single column.
+  column <- header
+  column[flags_byte + 4L] <- as.raw(2L)
   marker <- as.raw(c(254, rep(255, 8), 1))
-  stream <- function(n = 1024, columns = 2, count = 1, index = 0L, tag = 12, values = c(2L, 3L)) {
+  stream <- function(n = 1024, columns = 2, count = 1, index = 0L, tag = 12, values = c(2L, 3L),
+                     prefix = header) {
     data <- c(
       as.raw(tag), marker, varints(c(n, columns, count)),
       writeBin(rep(index, 1024), raw()), writeBin(values, raw()), as.raw(31)
     )
-    with_digest(c(header, varints(length(data)), as.raw(0), data))
+    with_digest(c(prefix, varints(length(data)), as.raw(0), data))
   }
   expect_identical(rws_unserialize(stream()), rep(2:3, each = 1024))
-  expect_identical(rws_unserialize(stream(columns = 1, values = 2L)), rep(2L, 1024))
+  expect_identical(rws_unserialize(stream(columns = 1, values = 2L, prefix = column)), rep(2L, 1024))
+  expect_identical(rws_unserialize(stream(prefix = column)), rep(2:3, each = 1024))
+  expect_error(rws_unserialize(stream(columns = 1, values = 2L)), "invalid matrix row counts")
   expect_error(rws_unserialize(stream(index = 1L)), "invalid matrix row index")
   expect_error(rws_unserialize(stream(index = -1L)), "invalid matrix row index")
   expect_error(rws_unserialize(stream(count = 0)), "invalid matrix row counts")

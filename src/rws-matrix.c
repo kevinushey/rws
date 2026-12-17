@@ -61,8 +61,8 @@ static bool promising(const uint8_t* data, size_t rows, size_t columns, unsigned
    apart, as fitted values and residuals do. In the same sample, require
    repeats, but for at most two in five values: with fewer distinct values,
    blocks already pack or match most of what a dictionary would save. Leave
-   out NA, whose repeats blocks and missing masks already store. Also skip a
-   column in nearly sorted order. Its repeats sit together and its blocks
+   out NA, whose repeats blocks and missing masks already store, and skip a
+   column that is mostly NA. Also skip a column in nearly sorted order. Its repeats sit together and its blocks
    already store differences. Either kind would double its save time. */
 static bool promising_column(const uint8_t* data, size_t rows, unsigned width)
 {
@@ -88,7 +88,8 @@ static bool promising_column(const uint8_t* data, size_t rows, unsigned width)
     }
     previous = bits;
   }
-  return hits >= 4 && hits * 5 <= sampled * 2 && rises * 4 >= sampled && falls * 4 >= sampled;
+  return sampled * 2 >= count && hits >= 4 && hits * 5 <= sampled * 2 &&
+         rises * 4 >= sampled && falls * 4 >= sampled;
 }
 
 static int compare_rows(const uint8_t* data, size_t n, size_t rows, unsigned width, int a, int b)
@@ -350,7 +351,7 @@ bool rws_write_matrix(rws_writer* w, const uint8_t* data, size_t n, unsigned wid
      reader's expansion bound even for exceptionally repetitive matrices. */
   bool smaller = size + 4 * RWS_VARINT_MAX < literal && n * width <= size * (uint64_t) RWS_MAX_EXPANSION;
   if (smaller) {
-    w->versions |= RWS_VERSION_MATRIX_ROWS;
+    w->versions |= RWS_VERSION_MATRIX_ROWS | (columns == 1 ? RWS_VERSION_MATRIX_COLUMN : 0);
     rws_put_varint(w, RWS_MATRIX_MARKER);
     rws_put_varint(w, rows);
     rws_put_varint(w, columns);
@@ -376,7 +377,8 @@ size_t rws_matrix_shape(rws_reader* r, size_t* rows, size_t* distinct, unsigned 
   uint64_t nr = rws_get_varint(r);
   uint64_t nc = rws_get_varint(r);
   uint64_t count = rws_get_varint(r);
-  if (!valid_shape(nr, nc, width) || count == 0 || count > nr)
+  if (!valid_shape(nr, nc, width) || count == 0 || count > nr ||
+      (nc == 1 && !(r->block_versions & RWS_VERSION_MATRIX_COLUMN)))
     rws_corrupt("invalid matrix row counts");
   *rows = (size_t) nr;
   *distinct = (size_t) count;
