@@ -4,7 +4,7 @@ compression_switches <- c(
   "RWS_GROUP_LOOKUP",
   "RWS_GROUP", "RWS_LINEAR", "RWS_RADIX", "RWS_DERIVED", "RWS_ALIGN", "RWS_PREDICT",
   "RWS_GRID", "RWS_TEXT_PREFIX", "RWS_STRING_DELTAS",
-  "RWS_DELTA", "RWS_PATCHES", "RWS_PALETTE", "RWS_XOR64",
+  "RWS_DELTA", "RWS_PATCHES", "RWS_PALETTE",
   "RWS_ORDERED", "RWS_LARGE_DICTIONARIES", "RWS_DEDUP_PAYLOADS", "RWS_TEXT_ZSTD", "RWS_RECORDS",
   "RWS_DOUBLE_DICTIONARY", "RWS_VECTOR_CHUNKS", "RWS_MISSING_MASKS", "RWS_TRANSPOSE"
 )
@@ -376,6 +376,15 @@ large_allocations <- function(expr) {
   as.numeric(sub(" .*$", "", grep("^[0-9]", lines, value = TRUE)))
 }
 
+# A workspace of 160 MB in vectors that are each well short of what goes
+# by between two looks for an interrupt.
+long_workspace <- function() {
+  workspace <- new.env(parent = emptyenv())
+  for (i in 1:40)
+    assign(paste0("v", i), runif(5e5), envir = workspace)
+  workspace
+}
+
 # Bytes that no compressor can make smaller.
 random_raw <- function(n) {
   as.raw(sample.int(256L, n, replace = TRUE) - 1L)
@@ -548,7 +557,7 @@ uses_vector_chunks <- function(bytes) {
 written_blocks <- function(bytes) {
   filters <- c(
     "none", "shuffle", "shuffle", "pack", "pack", "patches", "patches",
-    "palette", "palette", "delta", "delta", "xor64", "predict", "predict", "column", "column", "scales", "double dictionary"
+    "palette", "palette", "delta", "delta", "unassigned", "predict", "predict", "column", "column", "scales", "double dictionary"
   )
   widths <- c(1, 4, 8, 4, 8)
 

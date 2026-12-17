@@ -233,7 +233,6 @@ void rws_unshuffle(const uint8_t* restrict source, uint8_t* restrict dest, size_
   X(packed_bytes) \
   X(repacked_bytes) \
   X(palette_bytes) \
-  X(xor64_bytes) \
   X(delta_bytes) \
   X(patches_bytes) \
   X(predict_bytes) \
@@ -245,7 +244,6 @@ void rws_unshuffle(const uint8_t* restrict source, uint8_t* restrict dest, size_
   X(packed_blocks) \
   X(repacked_blocks) \
   X(palette_blocks) \
-  X(xor64_blocks) \
   X(delta_blocks) \
   X(patches_blocks) \
   X(predict_blocks) \
@@ -408,7 +406,7 @@ typedef struct rws_row_map {
   uint32_t* index;
   size_t rows;
   size_t source_rows;
-  size_t index_cost; /* writer only, zero before the first measurement */
+  size_t cost; /* writer only, zero before the first measurement */
   unsigned mode;
 } rws_row_map;
 
@@ -501,7 +499,6 @@ typedef struct rws_compression_policy {
   bool try_palette;
   bool try_double_dictionary;
   bool try_scales;
-  bool try_xor64;
   rws_search try_delta;
   bool try_patches;
   bool try_grid;
@@ -596,7 +593,7 @@ typedef struct rws_writer {
      rather than written out, or grown, as it is. */
   bool blocks;
   size_t unpolled;  /* bytes in blocks since the last look for an interrupt */
-  bool defer_poll; /* finish an atomic vector and its history before events */
+  bool defer_poll; /* finish an atomic vector and its history before an interrupt */
   bool poll_pending;
 
   /* The initial header is known before writing any content. Features
@@ -1103,8 +1100,6 @@ void rws_decode_double_dictionary(rws_reader* r, size_t bytes, size_t n, uint8_t
 
 size_t rws_encode_scales(rws_block_workspace* w, const uint8_t* data, size_t n, uint8_t* dest);
 void rws_decode_scales(rws_reader* r, size_t bytes, size_t n, uint8_t* dest);
-size_t rws_encode_xor64(rws_block_workspace* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest);
-void rws_decode_xor64(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest);
 
 size_t rws_encode_delta(
   rws_block_workspace* w,

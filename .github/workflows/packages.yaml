@@ -24,6 +24,9 @@ jobs:
 
     name: objects of other packages
 
+    # for a runner that hangs, or that GitHub loses contact with
+    timeout-minutes: 25
+
     env:
       GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
 

@@ -68,7 +68,8 @@ static int compare_rows(const uint8_t* data, size_t n, size_t rows, unsigned wid
 
 /* Merge row numbers, then reuse the two buffers for the dictionary's
    representatives and the inverse mapping. Only the chosen layout counts
-   toward interrupt polling. Running R event hooks here could change the rows. */
+   toward interrupt polling. R code that handles an interrupt here could change
+   the rows. */
 static size_t index_rows(const uint8_t* data, size_t n, size_t rows, unsigned width,
                          int* order, int* index)
 {

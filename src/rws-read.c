@@ -1953,6 +1953,23 @@ SEXP rws_read_workspace(rws_reader* r)
   return staged;
 }
 
+/* 'names' in the order ls() lists them, as before the writer put tables
+   first; see rws_write_workspace(). */
+static SEXP listed_order(SEXP names)
+{
+  R_xlen_t n = XLENGTH(names);
+  if (n < 2 || n > INT_MAX)
+    return names;
+
+  SEXP order = PROTECT(Rf_allocVector(INTSXP, n));
+  R_orderVector1(INTEGER(order), (int) n, names, TRUE, FALSE);
+  SEXP sorted = Rf_allocVector(STRSXP, n);
+  for (R_xlen_t i = 0; i < n; i++)
+    SET_STRING_ELT(sorted, i, STRING_ELT(names, INTEGER(order)[i]));
+  UNPROTECT(1);
+  return sorted;
+}
+
 /*
  * Check every binding that rws_read_workspace() read before assigning
  * any. Methods run while reading values can have changed r->root_env
@@ -1978,6 +1995,9 @@ SEXP rws_assign_workspace(rws_reader* r, SEXP staged)
     check_assignable(r, env, TAG(VECTOR_ELT(cells, i)), flags[i]);
   if (shadowed != R_NilValue && R_EnvironmentIsLocked(env))
     Rf_error("rws: cannot add shadowed bindings to a locked environment");
+
+  /* allocated before any binding is assigned */
+  SEXP listed = PROTECT(listed_order(names));
 
   bool check_again = false;
   for (R_xlen_t i = 0; i < n; i++) {
@@ -2005,7 +2025,8 @@ SEXP rws_assign_workspace(rws_reader* r, SEXP staged)
 
   /* see the note on the value above */
   SET_VECTOR_ELT(staged, 0, R_NilValue);
-  return names;
+  UNPROTECT(1);
+  return listed;
 }
 
 /* A copy of 'cells' with room for more of them, but for no more than 'n'. */

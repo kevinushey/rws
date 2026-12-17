@@ -31,8 +31,8 @@ Mac with R 4.6.1:
 | `save.image()` | 9.4 s | 100 MB | No |
 | qs2 `qs_save()` | 0.88 s | 95 MB | No |
 | `rws_save(compress = "fast")` | 0.15 s | 65 MB | Yes |
-| `rws_save()` | 0.35 s | 34 MB | Yes |
-| `rws_save(compress = "compact")` | 1.8 s | 28 MB | Yes |
+| `rws_save()` | 0.34 s | 33 MB | Yes |
+| `rws_save(compress = "compact")` | 1.3 s | 25 MB | Yes |
 
 See [`tools/benchmark.Rmd`](https://github.com/kevinushey/rws/blob/main/tools/benchmark.Rmd)
 to run it yourself.

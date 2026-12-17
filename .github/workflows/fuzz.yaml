@@ -1,0 +1,71 @@
+# Fuzzes the reader with ClusterFuzzLite: see tests/fuzz/unserialize.c
+# and "Fuzz the reader" in vignettes/development.Rmd.
+#
+# A pull request that can change the reader is fuzzed for five minutes,
+# and fails on a crash that the last scheduled build does not also have.
+# The scheduled run fuzzes for an hour, keeps the inputs that reached
+# something new for the next run to start from, and uploads its build for
+# pull requests to compare with. Hangs and running out of memory count as
+# crashes: the reader has to reject input that would take either.
+on:
+  pull_request:
+    paths:
+      - 'src/**'
+      - 'inst/include/**'
+      - 'CMakeLists.txt'
+      - 'cmake/**'
+      - 'tests/fuzz/**'
+      - 'tests/fixtures/v1/**'
+      - 'tests/fixtures/fuzz/**'
+      - '.clusterfuzzlite/**'
+      - '.github/workflows/fuzz.yaml'
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+
+name: fuzz.yaml
+
+permissions: read-all
+
+jobs:
+  fuzz:
+    runs-on: ubuntu-latest
+
+    name: ${{ matrix.sanitizer }}
+
+    concurrency:
+      group: ${{ github.workflow }}-${{ matrix.sanitizer }}-${{ github.ref }}
+      cancel-in-progress: true
+
+    strategy:
+      fail-fast: false
+      matrix:
+        sanitizer: [address, undefined]
+
+    steps:
+      - name: Build the fuzzer
+        id: build
+        uses: google/clusterfuzzlite/actions/build_fuzzers@v1
+        with:
+          language: c
+          sanitizer: ${{ matrix.sanitizer }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          upload-build: ${{ github.event_name != 'pull_request' }}
+
+      - name: Fuzz
+        uses: google/clusterfuzzlite/actions/run_fuzzers@v1
+        env:
+          REPORT_TIMEOUTS: true
+        with:
+          language: c
+          sanitizer: ${{ matrix.sanitizer }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          mode: ${{ github.event_name == 'pull_request' && 'code-change' || 'batch' }}
+          fuzz-seconds: ${{ github.event_name == 'pull_request' && 300 || 3600 }}
+
+      - name: Upload what failed
+        if: failure() && steps.build.outcome == 'success'
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.sanitizer }}-artifacts
+          path: out/artifacts

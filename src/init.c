@@ -205,6 +205,61 @@ static SEXP r_rws_forget_internals(SEXP names, SEXP forget)
   return forgotten;
 }
 
+typedef struct interrupted_call {
+  SEXP object;
+  SEXP compress;
+  unsigned char suspended;
+} interrupted_call;
+
+static SEXP interrupted_body(void* data)
+{
+  interrupted_call* call = data;
+  return r_rws_serialize(call->object, call->compress);
+}
+
+static void interrupted_cleanup(void* data, Rboolean jump)
+{
+  interrupted_call* call = data;
+  *rws_r.interrupts_suspended = call->suspended;
+  if (jump) {
+    *rws_r.interrupts_pending = 0;
+#ifdef _WIN32
+    *rws_r.user_break = 0;
+#endif
+  }
+}
+
+/* rws_serialize() with an interrupt noted where front ends note one on
+   this platform, and with R's interrupts suspended if 'suspend'. Returns
+   the bytes and whether an interrupt is still noted, which it then
+   clears, so that R takes none later. */
+static SEXP r_rws_serialize_interrupted(SEXP object, SEXP compress, SEXP suspend)
+{
+#ifdef _WIN32
+  volatile unsigned char* noted = rws_r.user_break;
+#else
+  volatile unsigned char* noted = rws_r.interrupts_pending;
+#endif
+  if (noted == NULL || rws_r.interrupts_pending == NULL || rws_r.interrupts_suspended == NULL)
+    Rf_error("rws: R's interrupt flags are not known");
+
+  interrupted_call call = { object, compress, *rws_r.interrupts_suspended };
+  if (Rf_asLogical(suspend) == TRUE)
+    *rws_r.interrupts_suspended = 1;
+  *noted = 1;
+  SEXP bytes = PROTECT(R_UnwindProtect(interrupted_body, &call, interrupted_cleanup, &call, NULL));
+
+  bool left = *noted != 0 || *rws_r.interrupts_pending != 0;
+  *noted = 0;
+  *rws_r.interrupts_pending = 0;
+
+  SEXP result = PROTECT(Rf_allocVector(VECSXP, 2));
+  SET_VECTOR_ELT(result, 0, bytes);
+  SET_VECTOR_ELT(result, 1, Rf_ScalarLogical(left));
+  UNPROTECT(2);
+  return result;
+}
+
 /* An object of type "object" without the S4 bit, as S7 creates. */
 static SEXP r_rws_bare_object(void)
 {
@@ -532,6 +587,7 @@ static const R_CallMethodDef call_methods[] = {
   { "r_rws_exact_division", (DL_FUNC) &r_rws_exact_division, 0 },
   { "r_rws_optional_internals", (DL_FUNC) &r_rws_optional_internals, 0 },
   { "r_rws_forget_internals", (DL_FUNC) &r_rws_forget_internals, 2 },
+  { "r_rws_serialize_interrupted", (DL_FUNC) &r_rws_serialize_interrupted, 3 },
   { "r_rws_bare_object", (DL_FUNC) &r_rws_bare_object, 0 },
   { "r_rws_fresh_state", (DL_FUNC) &r_rws_fresh_state, 1 },
   { "r_rws_diagnostics", (DL_FUNC) &r_rws_diagnostics, 1 },

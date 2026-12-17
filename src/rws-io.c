@@ -593,7 +593,9 @@ void rws_writer_before_callback(rws_writer* w)
     finish_borrowed(w, &w->buffer, &w->capacity, &w->size);
 }
 
-/* Event hooks can run when R checks for an interrupt. */
+/* Look for an interrupt without running R's event handlers, so that only
+   an interrupt is a callback here, and not every look: before one, the
+   writer copies what it borrows and snapshots its histories (#370). */
 void rws_writer_poll(rws_writer* w)
 {
   if (w->defer_poll) {
@@ -602,8 +604,12 @@ void rws_writer_poll(rws_writer* w)
   }
 
   w->poll_pending = false;
+  if (!rws_interrupt_requested())
+    return;
+
+  /* R code that handles the interrupt can resume the write */
   rws_writer_before_callback(w);
-  R_CheckUserInterrupt();
+  rws_take_interrupt();
 }
 
 /* Whether a full buffer is sent on its way, rather than grown. */

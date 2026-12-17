@@ -521,9 +521,10 @@ static int running_version(void)
 /*
  * R's internals that rws can do without until an object needs one, each
  * NULL in 'rws_r' under an R that does not have it. Some have a stand-in
- * as well: R_tryWrap (see rws_wrap()) and utf8locale (R is then asked
- * for the name of the encoding; see rws_native_encoding()). What needs
- * each one is in vignettes/implementation.Rmd.
+ * as well: R_tryWrap (see rws_wrap()), utf8locale (R is then asked for
+ * the name of the encoding; see rws_native_encoding()) and the flags of
+ * an interrupt (see rws_interrupt_requested()). What needs each one is in
+ * vignettes/implementation.Rmd.
  */
 static const struct {
   const char* name;
@@ -543,7 +544,12 @@ static const struct {
   { "Rf_allocSExp", offsetof(rws_runtime, alloc_sexp) },
   { "R_findVarLocInFrame", offsetof(rws_runtime, find_var_loc_in_frame) },
   { "R_tryWrap", offsetof(rws_runtime, try_wrap) },
-  { "utf8locale", offsetof(rws_runtime, utf8_locale) }
+  { "utf8locale", offsetof(rws_runtime, utf8_locale) },
+  { "R_interrupts_pending", offsetof(rws_runtime, interrupts_pending) },
+  { "R_interrupts_suspended", offsetof(rws_runtime, interrupts_suspended) },
+#ifdef _WIN32
+  { "UserBreak", offsetof(rws_runtime, user_break) },
+#endif
 };
 
 #define RWS_OPTIONAL_INTERNALS (sizeof(optional_internals) / sizeof(optional_internals[0]))
@@ -624,6 +630,50 @@ bool rws_forget_internal(const char* name, bool forget)
   }
 
   return true;
+}
+
+/* ---- interrupts ---- */
+
+static bool has_interrupt_flags(void)
+{
+#ifdef _WIN32
+  if (rws_r.user_break == NULL)
+    return false;
+#endif
+
+  return rws_r.interrupts_pending != NULL && rws_r.interrupts_suspended != NULL;
+}
+
+bool rws_interrupt_requested(void)
+{
+  if (!has_interrupt_flags())
+    return true;
+
+  /* R acts on an interrupt once they are no longer suspended */
+  if (*rws_r.interrupts_suspended != 0)
+    return false;
+
+#ifdef _WIN32
+  /* where R for Windows notes Ctrl-C, and where front ends do */
+  if (*rws_r.user_break != 0)
+    return true;
+#endif
+
+  return *rws_r.interrupts_pending != 0;
+}
+
+void rws_take_interrupt(void)
+{
+  if (!has_interrupt_flags()) {
+    R_CheckUserInterrupt();
+    return;
+  }
+
+#ifdef _WIN32
+  /* as R_ProcessEvents() does on Windows before Rf_onintr() */
+  *rws_r.user_break = 0;
+#endif
+  Rf_onintr();
 }
 
 static void choose_references(lookup* l)
