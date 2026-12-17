@@ -257,7 +257,7 @@ our measurements and took the longest to expand on load
 rows of an earlier one as a bitmap or index of those rows. On the four
 flight tables of issue
 [#272](https://github.com/kevinushey/rws/issues/272), row maps took the
-file from 6.9 MB to 4.6 MB and the save from 1.16 to 0.72 seconds
+file from 6.9 MB to 4.5 MB and the save from 1.20 to 0.70 seconds
 ([row-maps.md](https://github.com/kevinushey/rws/blob/main/tools/row-maps.md)).
 
 These encodings keep a bounded history of earlier columns on both
