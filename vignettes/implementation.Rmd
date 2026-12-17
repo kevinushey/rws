@@ -260,7 +260,9 @@ interrupt. If that code drops an object that already has an ID, R
 can give its address to a new object, which the table would then
 take for the old one. So before each callback the writer holds the
 objects and strings that have been given IDs since the previous one,
-as R's serializer holds every object in its reference table. When the
+as R's serializer holds every object in its reference table. An
+object whose ID comes after its contents, such as an environment after
+its enclosure, is held from when the writer reaches it. When the
 write ends, it releases them and lowers their reference counts again,
 so that the next write sees the same owners as this one.
 
