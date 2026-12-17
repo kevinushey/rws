@@ -81,10 +81,12 @@ The suite reads frozen format 1 files in `tests/fixtures/v1/` and checks
 them against the object definitions in `tests/fixtures/values.R`. The
 manifest records each file’s writer commit and checksum. Those commits
 wrote format 2, which was renumbered as format 1 without other changes,
-so the version byte of each file was rewritten from 2 to 1. The first
-snapshot used commit `395b94a`, R 4.6.1, `aarch64-apple-darwin23` and
-`C.UTF-8`. Keeping these regression inputs does not extend the release
-guarantee to development builds.
+so the version byte of each file was rewritten from 2 to 1. Format 1
+then gained the digest that ends every stream, which was appended to
+each file without changing its other bytes. The first snapshot used
+commit `395b94a`, R 4.6.1, `aarch64-apple-darwin23` and `C.UTF-8`.
+Keeping these regression inputs does not extend the release guarantee to
+development builds.
 
 After installing the package under test, run the compatibility and
 header tests from the repository root.

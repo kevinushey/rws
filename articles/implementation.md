@@ -23,7 +23,7 @@ c(once = length(once), shared = length(shared), separate = length(separate))
 ```
 
     ##     once   shared separate 
-    ##   262176   262178   524324
+    ##   262184   262186   524332
 
 The second reference to `x` costs **two bytes** here. Adding zero
 produces a separate vector with the same values, so the third call
@@ -39,7 +39,8 @@ records the format version, whether compression is on and, when
 available, the writer’s native character encoding. A single byte in the
 header tells the reader what to expect next. A workspace (`W`) contains
 a set of bindings. A single object (`O`) contains one item, which can
-itself contain other items. An end marker follows the content.
+itself contain other items. An end marker follows the content, and a
+checksum of all the bytes before it ends the stream.
 
 Format 1 starts with eight magic bytes, the content byte, the version
 byte and a one-byte count of the bytes in the required feature bitmap.
@@ -51,6 +52,13 @@ the payload. The native encoding name, when present, follows the bitmap.
 The reader accepts only version 1. It treats omitted high bytes as zero
 and rejects any unknown set bit before restoring bindings.
 
+The checksum is an XXH64 digest, which Zstandard already bundles. It
+covers what follows the bitmap first and the header up to the end of the
+bitmap last, because a writer to a file rewrites the bitmap after
+everything else. A reader checks a raw vector before decoding it. It
+hashes a file as it reads it, and checks the digest after the end
+marker.
+
 Here is the complete layout of `shared` after the header. The bytes in
 the left column are hexadecimal.
 
@@ -61,13 +69,14 @@ the left column are hexadecimal.
 | *262,144 bytes* | The elements of `x`, four bytes each.             |
 | `01 01`         | The reference tag (`RWS_REF`) and object ID 1.    |
 | `1f`            | End of stream.                                    |
+| *8 bytes*       | The checksum.                                     |
 
 ``` r
 
-tail(shared, 3)
+tail(shared, 11)
 ```
 
-    ## [1] 01 01 1f
+    ##  [1] 01 01 1f 36 17 83 d4 53 e8 0d 8c
 
 The first byte of an item is its *tag*. The low five bits identify the
 kind of item. The other three indicate attributes, an S4 object and an
@@ -435,11 +444,11 @@ new string or more input.
 ## How compression trades time for space
 
 With `compress = TRUE` (also called `"balanced"`), rws leaves the header
-uncompressed and divides the rest of the stream into blocks. Each
-decodes to at most 256 KiB. Logical, integer, double and complex
-payloads of at least 4 KiB start a fresh block so rws can exploit the
-element type. Small payloads travel with the surrounding tags and
-lengths.
+and the checksum uncompressed and divides what lies between them into
+blocks. Each decodes to at most 256 KiB. Logical, integer, double and
+complex payloads of at least 4 KiB start a fresh block so rws can
+exploit the element type. Small payloads travel with the surrounding
+tags and lengths.
 
 Our two vectors contain exactly the same values in different orders.
 Each fills one block. We can now measure what the order costs.
@@ -453,7 +462,7 @@ c(plain = length(shared), mixed = length(mixed), ordered = length(ordered))
 ```
 
     ##   plain   mixed ordered 
-    ##  262178   16429      97
+    ##  262186   16437     105
 
 ``` r
 

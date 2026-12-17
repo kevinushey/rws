@@ -85,7 +85,7 @@ later.</p>
 <span></span>
 <span><span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span>once <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/length.html" class="external-link">length</a></span><span class="op">(</span><span class="va">once</span><span class="op">)</span>, shared <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/length.html" class="external-link">length</a></span><span class="op">(</span><span class="va">shared</span><span class="op">)</span>, separate <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/length.html" class="external-link">length</a></span><span class="op">(</span><span class="va">separate</span><span class="op">)</span><span class="op">)</span></span></code></pre></div>
 <pre><code><span><span class="co">##     once   shared separate </span></span>
-<span><span class="co">##   262176   262178   524324</span></span></code></pre>
+<span><span class="co">##   262184   262186   524332</span></span></code></pre>
 <p>The second reference to <code>x</code> costs <strong>two
 bytes</strong> here. Adding zero produces a separate vector with the
 same values, so the third call writes another 256 KiB of integers.
@@ -101,7 +101,8 @@ is on and, when available, the writer’s native character encoding. A
 single byte in the header tells the reader what to expect next. A
 workspace (<code>W</code>) contains a set of bindings. A single object
 (<code>O</code>) contains one item, which can itself contain other
-items. An end marker follows the content.</p>
+items. An end marker follows the content, and a checksum of all the
+bytes before it ends the stream.</p>
 <p>Format 1 starts with eight magic bytes, the content byte, the version
 byte and a one-byte count of the bytes in the required feature bitmap.
 Bit zero is the low bit of the first byte. The writer reserves space for
@@ -111,6 +112,12 @@ the payload. The native encoding name, when present, follows the
 bitmap.</p>
 <p>The reader accepts only version 1. It treats omitted high bytes as
 zero and rejects any unknown set bit before restoring bindings.</p>
+<p>The checksum is an XXH64 digest, which Zstandard already bundles. It
+covers what follows the bitmap first and the header up to the end of the
+bitmap last, because a writer to a file rewrites the bitmap after
+everything else. A reader checks a raw vector before decoding it. It
+hashes a file as it reads it, and checks the digest after the end
+marker.</p>
 <p>Here is the complete layout of <code>shared</code> after the header.
 The bytes in the left column are hexadecimal.</p>
 <table class="table">
@@ -140,11 +147,15 @@ The bytes in the left column are hexadecimal.</p>
 <td align="left"><code>1f</code></td>
 <td align="left">End of stream.</td>
 </tr>
+<tr class="even">
+<td align="left"><em>8 bytes</em></td>
+<td align="left">The checksum.</td>
+</tr>
 </tbody>
 </table>
 <div class="sourceCode" id="cb3"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/utils/head.html" class="external-link">tail</a></span><span class="op">(</span><span class="va">shared</span>, <span class="fl">3</span><span class="op">)</span></span></code></pre></div>
-<pre><code><span><span class="co">## [1] 01 01 1f</span></span></code></pre>
+<code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/utils/head.html" class="external-link">tail</a></span><span class="op">(</span><span class="va">shared</span>, <span class="fl">11</span><span class="op">)</span></span></code></pre></div>
+<pre><code><span><span class="co">##  [1] 01 01 1f 36 17 83 d4 53 e8 0d 8c</span></span></code></pre>
 <p>The first byte of an item is its <em>tag</em>. The low five bits
 identify the kind of item. The other three indicate attributes, an S4
 object and an object that gets an ID. For example, <code>8c</code>
@@ -480,11 +491,12 @@ general reader for a new string or more input.</p>
 <h2 id="how-compression-trades-time-for-space">How compression trades time for space<a class="anchor" aria-label="anchor" href="#how-compression-trades-time-for-space"></a>
 </h2>
 <p>With <code>compress = TRUE</code> (also called
-<code>"balanced"</code>), rws leaves the header uncompressed and divides
-the rest of the stream into blocks. Each decodes to at most 256 KiB.
-Logical, integer, double and complex payloads of at least 4 KiB start a
-fresh block so rws can exploit the element type. Small payloads travel
-with the surrounding tags and lengths.</p>
+<code>"balanced"</code>), rws leaves the header and the checksum
+uncompressed and divides what lies between them into blocks. Each
+decodes to at most 256 KiB. Logical, integer, double and complex
+payloads of at least 4 KiB start a fresh block so rws can exploit the
+element type. Small payloads travel with the surrounding tags and
+lengths.</p>
 <p>Our two vectors contain exactly the same values in different orders.
 Each fills one block. We can now measure what the order costs.</p>
 <div class="sourceCode" id="cb13"><pre class="downlit sourceCode r">
@@ -493,7 +505,7 @@ Each fills one block. We can now measure what the order costs.</p>
 <span></span>
 <span><span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span>plain <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/length.html" class="external-link">length</a></span><span class="op">(</span><span class="va">shared</span><span class="op">)</span>, mixed <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/length.html" class="external-link">length</a></span><span class="op">(</span><span class="va">mixed</span><span class="op">)</span>, ordered <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/length.html" class="external-link">length</a></span><span class="op">(</span><span class="va">ordered</span><span class="op">)</span><span class="op">)</span></span></code></pre></div>
 <pre><code><span><span class="co">##   plain   mixed ordered </span></span>
-<span><span class="co">##  262178   16429      97</span></span></code></pre>
+<span><span class="co">##  262186   16437     105</span></span></code></pre>
 <div class="sourceCode" id="cb15"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/base/identical.html" class="external-link">identical</a></span><span class="op">(</span><span class="fu"><a href="../reference/rws_write.html">rws_unserialize</a></span><span class="op">(</span><span class="va">mixed</span><span class="op">)</span>, <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span><span class="va">x</span>, <span class="va">x</span><span class="op">)</span><span class="op">)</span></span></code></pre></div>
 <pre><code><span><span class="co">## [1] TRUE</span></span></code></pre>
