@@ -1,0 +1,318 @@
+# Measure what each optional encoding saves: see vignettes/encodings.Rmd.
+#
+# From the repository root, after installing the working tree:
+#
+#   Rscript tools/encodings.R [results.csv]
+#
+# Each case compares two in-memory writes of one input. The first turns
+# the encoding off with its switch, or writes in a mode that skips it. The
+# second uses the defaults of the mode that enables it. Times are the
+# minimum of several runs in milliseconds. A case whose sizes match means
+# the encoding never won on that input. Needs bench.
+
+library(rws)
+
+if (any(startsWith(names(Sys.getenv()), "RWS_")))
+  stop("unset the RWS_ environment variables before measuring")
+
+runs <- 7L
+args <- commandArgs(trailingOnly = TRUE)
+output <- if (length(args) > 0) args[[1]] else NA_character_
+
+serialize_with <- function(x, mode, switches) {
+  if (length(switches) > 0) {
+    do.call(Sys.setenv, as.list(switches))
+    on.exit(Sys.unsetenv(names(switches)))
+  }
+
+  rws_serialize(x, compress = mode)
+}
+
+# The fastest of 'runs' writes, or reads when 'bytes' is given, in ms.
+time_ms <- function(x, mode, switches, bytes = NULL) {
+  best <- Inf
+  for (i in seq_len(runs)) {
+    start <- bench::hires_time()
+    if (is.null(bytes))
+      serialize_with(x, mode, switches)
+    else
+      rws_unserialize(bytes)
+    best <- min(best, bench::hires_time() - start)
+  }
+  best * 1000
+}
+
+# The first write turns the encoding off, either with its switch or by
+# writing in the baseline mode. The 'extra' switches apply to both.
+measure <- function(case, x) {
+  before <- case$extra
+  if (!is.na(case$switch))
+    before[[case$switch]] <- "0"
+
+  off <- serialize_with(x, case$baseline, before)
+  on <- serialize_with(x, case$mode, case$extra)
+  for (bytes in list(off, on))
+    stopifnot(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE))
+
+  data.frame(
+    encoding = case$name,
+    switch = case$switch,
+    baseline = case$baseline,
+    mode = case$mode,
+    extra = paste(names(case$extra), case$extra, sep = "=", collapse = " "),
+    input = case$input,
+    bytes_off = length(off),
+    bytes_on = length(on),
+    saved = 1 - length(on) / length(off),
+    save_off = time_ms(x, case$baseline, before),
+    save_on = time_ms(x, case$mode, case$extra),
+    load_off = time_ms(bytes = off),
+    load_on = time_ms(bytes = on)
+  )
+}
+
+# Inputs --------------------------------------------------------------------
+
+n <- 200000L
+inputs <- list()
+
+set.seed(1)
+inputs$meter <- cumsum(sample(0:5, n, replace = TRUE))
+
+set.seed(2)
+hours <- sample(0:8759, n, replace = TRUE)
+inputs$hourly <- 1704067200 + hours * 3600
+
+set.seed(3)
+scheduled <- 1704067200 + sort(sample(0:(365 * 1440), n, replace = TRUE)) * 60
+actual <- scheduled + 60 * pmax(-10, round(rexp(n, 1 / 15)) - 5)
+inputs$departures <- data.frame(
+  scheduled = scheduled,
+  actual = actual,
+  delay = (actual - scheduled) / 60
+)
+
+set.seed(4)
+inputs$timestamps <- 1.7e9 + cumsum(rexp(n, 10))
+
+set.seed(5)
+inputs$thirds <- sample.int(10000L, n, replace = TRUE) / 3
+
+set.seed(6)
+inputs$significant <- signif(rlnorm(n, 0, 4), 3)
+
+set.seed(7)
+inputs$palette <- sample(rnorm(1000), n, replace = TRUE)
+
+set.seed(8)
+inputs$ratios <- sample.int(80L, n, replace = TRUE) / sample.int(80L, n, replace = TRUE)
+
+set.seed(9)
+counts <- sample(0:15, n, replace = TRUE)
+counts[sample(n, 400)] <- sample.int(1e9, 400)
+inputs$counts <- counts
+
+set.seed(11)
+missing <- runif(1e5) < 0.2
+inputs$masked <- replicate(
+  10,
+  replace(rnorm(1e5), missing, NA_real_),
+  simplify = FALSE
+)
+inputs$masked_logical <- replicate(
+  10,
+  replace(runif(1e5) < 0.5, missing, NA),
+  simplify = FALSE
+)
+
+set.seed(12)
+flight <- sample.int(2000L, n, replace = TRUE)
+usual <- sample(300:1300, 2000, replace = TRUE)
+inputs$grouped <- data.frame(
+  flight = flight,
+  minute = usual[flight] + sample(-5:5, n, replace = TRUE)
+)
+
+set.seed(13)
+length_mm <- sample(3000:9000, n, replace = TRUE)
+inputs$linear <- data.frame(
+  length = length_mm,
+  width = as.integer(length_mm * 1.01) + sample(-20:20, n, replace = TRUE)
+)
+
+set.seed(14)
+minutes <- sort(sample(0:1439, n, replace = TRUE))
+departed <- pmin(1439L, minutes + sample(0:30, n, replace = TRUE))
+hhmm <- function(m) as.integer((m %/% 60) * 100 + m %% 60)
+inputs$clock <- data.frame(
+  scheduled = hhmm(minutes),
+  departed = hhmm(departed),
+  delay = departed - minutes
+)
+
+set.seed(15)
+celsius <- round(rnorm(n, 15, 8), 1)
+inputs$derived <- data.frame(celsius = celsius, fahrenheit = celsius * 1.8 + 32)
+
+set.seed(16)
+plane <- sample.int(5000L, n, replace = TRUE)
+inputs$planes <- data.frame(
+  plane = plane,
+  model = sample.int(50L, 5000L, replace = TRUE)[plane]
+)
+
+set.seed(206)
+inputs$records <- lapply(seq_len(20000), function(i) list(
+  id = i,
+  name = paste0("record-", i),
+  x = round(runif(8), 2),
+  tags = sample(letters, 3),
+  n = sample.int(100L, 5)
+))
+
+inputs$code <- unlist(lapply(
+  Filter(is.function, as.list(asNamespace("tools"))),
+  deparse
+), use.names = FALSE)
+
+set.seed(20)
+decimals <- round(runif(n, 0, 100), 2)
+decimals[sample(n, 20)] <- 1e9 + 0.5
+inputs$outliers <- decimals
+inputs$ranges <- rep(c(0, 1e6), each = 16384, length.out = n) + round(runif(n), 1)
+
+set.seed(17)
+inputs$phones <- sprintf(
+  "(%03d) 555-%04d",
+  sample(200:999, n, replace = TRUE),
+  sample(0:9999, n, replace = TRUE)
+)
+
+set.seed(8)
+bytes <- as.raw(sample.int(256L, 16L * 50000L, replace = TRUE) - 1L)
+hex <- do.call(paste0, as.data.frame(matrix(format(bytes), ncol = 16, byrow = TRUE)))
+uuid <- sub("^(.{8})(.{4})(.{4})(.{4})(.{12})$", "\\1-\\2-\\3-\\4-\\5", hex)
+inputs$hex <- ifelse(sample(c(TRUE, FALSE), length(hex), TRUE), hex, uuid)
+
+set.seed(18)
+ids <- sprintf("id%07d", sample.int(1e7, n))
+inputs$subset <- list(ids, ids[sort(sample(n, n / 2))])
+
+set.seed(19)
+inputs$labels <- list(
+  sprintf("x%07d", seq_len(1e5)),
+  sample(sprintf("label%05d", 1:8000), n, replace = TRUE)
+)
+
+set.seed(270)
+x <- runif(336776)
+inputs$copies <- list(x, x + 0)
+
+set.seed(7)
+m <- matrix(rnorm(2e5), nrow = 1000)
+inputs$transpose <- list(m, t(m))
+
+set.seed(271)
+x <- runif(5e5)
+inputs$shifted <- list(x, x[-1])
+
+set.seed(1)
+group <- factor(sample.int(8, 50000, replace = TRUE))
+site <- factor(sample.int(5, 50000, replace = TRUE))
+inputs$qr <- lm(rnorm(50000) ~ group + site)$qr$qr
+
+set.seed(239)
+k <- 50000L
+inputs$wide <- rbind(
+  seq_len(k),
+  rep(1:50, length.out = k),
+  sample(0:3, k, replace = TRUE),
+  cumsum(sample(0:2, k, replace = TRUE))
+)
+storage.mode(inputs$wide) <- "integer"
+
+set.seed(272)
+table <- data.frame(id = sample(1e5), a = rnorm(1e5), b = rnorm(1e5), c = rnorm(1e5))
+inputs$selection <- list(table, table[order(table$id), ])
+
+# Cases ---------------------------------------------------------------------
+
+case <- function(
+  name,
+  mode,
+  input,
+  switch = NA_character_,
+  baseline = mode,
+  extra = character()
+) {
+  list(
+    name = name,
+    mode = mode,
+    input = input,
+    switch = switch,
+    baseline = baseline,
+    extra = extra
+  )
+}
+
+cases <- list(
+  case("outlier plan", "balanced", "outliers", baseline = "fast"),
+  case("subdivision", "balanced", "ranges", baseline = "fast"),
+  case("integer differences", "balanced", "meter", "RWS_DELTA"),
+  case(
+    "integer differences",
+    "balanced",
+    "meter",
+    "RWS_DELTA",
+    extra = c(RWS_PREDICT = "0")
+  ),
+  case("prediction: stride", "balanced", "hourly", "RWS_PREDICT"),
+  case(
+    "prediction: column difference",
+    "balanced",
+    "departures",
+    "RWS_PREDICT"
+  ),
+  case("ordered doubles", "compact", "timestamps", "RWS_ORDERED"),
+  case("grid", "balanced", "thirds", "RWS_GRID"),
+  case("per-element scales", "compact", "significant", "RWS_SCALES"),
+  case("palette", "compact", "palette", "RWS_PALETTE"),
+  case("double dictionary", "compact", "ratios", "RWS_DOUBLE_DICTIONARY"),
+  case("patches", "compact", "counts", "RWS_PATCHES"),
+  case("missing masks", "compact", "masked", "RWS_MISSING_MASKS"),
+  case("missing masks", "compact", "masked_logical", "RWS_MISSING_MASKS"),
+  case("stable grouping", "compact", "grouped", "RWS_GROUP"),
+  case("linear prediction", "compact", "linear", "RWS_LINEAR"),
+  case("mixed radix", "compact", "clock", "RWS_RADIX"),
+  case("derived columns", "compact", "derived", "RWS_DERIVED"),
+  case("group lookup", "compact", "planes", "RWS_GROUP_LOOKUP"),
+  case(
+    "group lookup",
+    "compact",
+    "planes",
+    "RWS_GROUP_LOOKUP",
+    extra = c(RWS_GROUP = "0")
+  ),
+  case("records", "balanced", "records", "RWS_RECORDS"),
+  case("level 6 text", "compact", "code", "RWS_TEXT_ZSTD"),
+  case("text prefix", "compact", "code", "RWS_TEXT_PREFIX"),
+  case("string planes", "balanced", "phones", "RWS_STRING_PLANES"),
+  case("hexadecimal keys", "balanced", "hex", "RWS_HEX"),
+  case("string deltas", "balanced", "subset", "RWS_STRING_DELTAS"),
+  case("large dictionaries", "compact", "labels", "RWS_LARGE_DICTIONARIES"),
+  case("equal payloads", "balanced", "copies", "RWS_DEDUP_PAYLOADS"),
+  case("transposed matrices", "balanced", "transpose", "RWS_TRANSPOSE"),
+  case("vector chunks", "balanced", "shifted", "RWS_VECTOR_CHUNKS"),
+  case("matrix row dictionary", "balanced", "qr", "RWS_MATRIX_ROWS"),
+  case("wide matrices", "compact", "wide", "RWS_MATRIX_ROWS"),
+  case("row maps", "compact", "selection", "RWS_ROW_MAPS")
+)
+
+results <- do.call(rbind, lapply(cases, function(case) {
+  message(case$name)
+  measure(case, inputs[[case$input]])
+}))
+
+print(results, digits = 3, row.names = FALSE)
+if (!is.na(output))
+  utils::write.csv(results, output, row.names = FALSE)

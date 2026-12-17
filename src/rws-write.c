@@ -333,8 +333,9 @@ static bool payload_reference(
   return false;
 }
 
-/* Hold off event hooks until the complete literal and its histories
-   agree, including a layout that borrows blocks from the input. */
+/* Hold off R code that handles an interrupt until the complete literal
+   and its histories agree, including a layout that borrows blocks from
+   the input. */
 static void begin_literal(rws_writer* w, uint8_t kind, size_t rows)
 {
   w->defer_poll = w->file == NULL || rws_writer_guards_payloads(w);
@@ -506,7 +507,8 @@ static bool write_chunks(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_t
     }
 
     /* Keep the indices and escaped strings in step with this chunk's
-       labels. An event hook can change a string during a flush. */
+       labels. R code that handles an interrupt can change a string
+       during a flush. */
     w->defer_poll = count != 0;
     if (start == 0) {
       w->flags |= RWS_HEADER_DICTIONARIES | RWS_HEADER_CHUNKS;
@@ -637,7 +639,8 @@ static bool write_dictionary(rws_writer* w, const SEXP* strings, R_xlen_t n, uin
   SEXP labels = PROTECT(Rf_allocVector(STRSXP, (R_xlen_t) limit));
 
   /* The second pass looks up every string in the first pass's table.
-     An event hook between them could introduce a string with no id. */
+     R code that handles an interrupt between them could introduce a
+     string with no id. */
   w->defer_poll = true;
   for (R_xlen_t i = 0; i < n; i++) {
     if (i != 0 && i % (RWS_INTERRUPT_BYTES / sizeof(SEXP)) == 0)

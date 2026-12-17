@@ -961,8 +961,11 @@ test_that("the locked data of a wrapper is not held while it is written", {
   # Reading the data pointer clears a wrapper's metadata, and a wrapper
   # without any around a plain vector is written as that vector. Around
   # another wrapper it is written as a wrapper with data of its own, more
-  # than the writer reads between checks for an interrupt, which are
-  # callbacks too.
+  # than the writer reads between looks for an interrupt. Without R's
+  # interrupt flags, each look is a callback.
+  flags <- c("R_interrupts_pending", "R_interrupts_suspended", "UserBreak")
+  .Call(rws:::r_rws_forget_internals, flags, TRUE)
+  on.exit(.Call(rws:::r_rws_forget_internals, flags, FALSE), add = TRUE)
   view <- .Internal(wrap_meta(.Internal(wrap_meta(runif(3e6), NA_integer_, 0L)), 1L, 1L))
   expected <- c(view)
   for (mode in c("fast", "balanced")) {

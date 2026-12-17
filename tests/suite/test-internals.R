@@ -89,6 +89,43 @@ test_that("plain data needs none of the internals that rws can do without", {
   }
 })
 
+test_that("without R's interrupt flags, a write looks for an interrupt as R does", {
+  flags <- c("R_interrupts_pending", "R_interrupts_suspended", "UserBreak")
+  forget_internals(flags)
+  on.exit(forget_internals(flags, FALSE))
+
+  # Each look runs R's event handlers, which can run R code, so the writer
+  # copies what it borrows first.
+  x <- random_raw(2^24 + 2^20)
+  for (mode in c("fast", "balanced"))
+    expect_identical(borrowed_size(x, mode), 0)
+
+  # and balanced makes the prediction keys it put off
+  compression_test({
+    Sys.unsetenv("RWS_PREDICT")
+    set.seed(253)
+    keys <- sample.int(5000L, 131072L, TRUE)
+    expect_identical(.Call(rws:::r_rws_diagnostics, list(keys, x))[["predict_key_rows"]], 131072)
+  })
+
+  # They include R's look at a time limit.
+  workspace <- long_workspace()
+  file <- tempfile(fileext = ".rws")
+  on.exit({
+    setTimeLimit()
+    unlink(file)
+  }, add = TRUE)
+  expect_error(
+    {
+      setTimeLimit(elapsed = 0.005, transient = TRUE)
+      rws_save(file, workspace, compress = TRUE)
+    },
+    "time limit"
+  )
+  setTimeLimit()
+  expect_false(any(grepl(basename(file), list.files(dirname(file)), fixed = TRUE)))
+})
+
 # Frames whose parent is the base environment, so that what is written
 # holds no more than the frame: a function's own frame, with an argument
 # left to its default, and one with a '...' list.
