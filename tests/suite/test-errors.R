@@ -671,38 +671,28 @@ test_that("an object read inside an environment cannot then hold what holds it d
   out <- rws_unserialize(item(0x91, 2, env(b[[13]]), 0))
   expect_true(same_object(out[[1]]$x[[1]], out))
 
-  # A vector that shares the data of B instead holds what B holds other
-  # than its attributes: earlier writers gave the data to a wrapper written
-  # before the vector inside it, whose attributes can lead back.
+  # A vector that shares the data of B counts as holding what B holds,
+  # attributes included. It cannot be in the list itself, nor can the list
+  # refer to it where it is read beside B (id four) in the environment, as
+  # the vector with id six, or five after B without an attribute. There it
+  # is a wrapper around B, unless B is a wrapper itself, or a list under an
+  # R before 4.4.0, which copies lists.
   sharing <- function(...) item(0x91, 2, env(...), 0x1b, 3)
-  for (bytes in b[c(1, 2, 10, 12, 13)])
+  beside <- function(..., after) item(0x91, 2, env(0x91, 2, ..., 0x9b, 4), after)
+  attributed <- list(b[[6]], c(0xb1, 1, 0, attribute(back), 0), b[[11]])
+  for (bytes in c(b[c(1, 2, 10, 12, 13)], attributed))
     expect_error(rws_unserialize(sharing(bytes)), "object contains itself")
-  for (bytes in list(b[[6]], b[[11]], c(0xb1, 1, 0, attribute(back), 0))) {
-    out <- rws_unserialize(sharing(bytes))
-    expect_true(same_object(attr(out[[1]]$x, "a"), out))
-    expect_null(attributes(out[[2]]))
-    expect_identical(out[[2]][], c(out[[1]]$x))
-  }
-
-  # That holds where the vector (id six, or five after B without an
-  # attribute) is read beside B (id four) in the environment, and the
-  # outer list refers to it after.
-  beside <- function(..., id) item(0x91, 2, env(0x91, 2, ..., 0x9b, 4), 0x01, id)
   for (bytes in b[c(1, 12)])
-    expect_error(rws_unserialize(beside(bytes, id = 5)), "object contains itself")
-  for (bytes in list(b[[6]], b[[11]], c(0xb1, 1, 0, attribute(back), 0))) {
-    out <- rws_unserialize(beside(bytes, id = 6))
-    expect_true(same_object(attr(out[[1]]$x[[1]], "a"), out))
-    expect_true(same_object(out[[1]]$x[[2]], out[[2]]))
-    expect_null(attributes(out[[2]]))
+    expect_error(rws_unserialize(beside(bytes, after = c(0x01, 5))), "object contains itself")
+  for (bytes in attributed)
+    expect_error(rws_unserialize(beside(bytes, after = c(0x01, 6))), "object contains itself")
+  for (bytes in attributed[1:2]) {
+    pair <- rws_unserialize(beside(bytes, after = 0))[[1]]$x
+    if (is.list(pair[[2]]) && getRversion() < "4.4.0")
+      expect_null(attributes(pair[[2]]))
+    else
+      expect_true(same_object(altrep_data1(pair[[2]]), pair[[1]]))
   }
-
-  # B can lead back through both its contents, a list of its own, and an
-  # attribute. Then the copy still leads back through the contents.
-  both <- c(0xb1, 1, 0x91, 1, back, attribute(back), 0)
-  expect_error(rws_unserialize(item(0x91, 2, env(both), 0)), NA)
-  expect_error(rws_unserialize(sharing(both)), "object contains itself")
-  expect_error(rws_unserialize(beside(both, id = 7)), "object contains itself")
 
   # The same with a pairlist (id zero) of one cell holding the environment,
   # and B as its tail.

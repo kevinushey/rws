@@ -218,6 +218,32 @@ test_that("a vector after a wrapper whose attributes lead to what holds it makes
   }
 })
 
+test_that("a wrapper after a vector whose attributes lead to what holds it wraps that vector", {
+  # The vector is read first, inside an environment, and its attribute is
+  # the list that holds the environment. The wrapper is made afterwards, as
+  # attr<- makes one, and is held through a second environment in that
+  # list, so in R it holds the vector and that attribute as well.
+  e1 <- new.env(parent = emptyenv())
+  e2 <- new.env(parent = emptyenv())
+  outer <- list(e1, e2)
+  x <- runif(1000)
+  attr(x, "back") <- outer
+  e1$x <- x
+  w <- x
+  attr(w, "note") <- "b"
+  skip_if_not(is_altrep(w) && same_object(altrep_data1(w), x))
+  e2$w <- w
+
+  out <- roundtrip(outer)
+  x_out <- out[[1]]$x
+  w_out <- out[[2]]$w
+  expect_true(same_object(altrep_data1(w_out), x_out))
+  expect_true(same_object(attr(x_out, "back"), out))
+  expect_true(same_object(attr(w_out, "back"), out))
+  expect_identical(attr(w_out, "note"), "b")
+  expect_identical(c(w_out), c(x))
+})
+
 test_that("vectors after a wrapper whose attributes lead back share its data without them", {
   # The wrapper is written first, then the vector inside it and another
   # wrapper around that. The data is written once, all three share it, and

@@ -381,12 +381,10 @@ static inline R_xlen_t reached(rws_reader* r, R_xlen_t id)
   return -1;
 }
 
-/* 'attributes' is where in reach.pending the entries for its attributes
-   start; see read_same_data(). */
-static RWS_NOINLINE void make_node(rws_reader* r, R_xlen_t id, size_t mark, size_t attributes)
+static RWS_NOINLINE void make_node(rws_reader* r, R_xlen_t id, size_t mark)
 {
   rws_reach* reach = &r->reach;
-  rws_reach_node node = { id, -1, reach->n_entries, 0, 0 };
+  rws_reach_node node = { id, -1, reach->n_entries, 0 };
 
   for (size_t i = mark; i < reach->n_pending; i++) {
     R_xlen_t entry = reach->pending[i];
@@ -403,8 +401,6 @@ static RWS_NOINLINE void make_node(rws_reader* r, R_xlen_t id, size_t mark, size
       reach->entries = grow_array(reach->entries, &reach->entries_capacity, sizeof(*reach->entries));
     reach->entries[reach->n_entries++] = entry;
     node.count++;
-    if (i < attributes)
-      node.contents++;
   }
 
   reach->n_pending = mark;
@@ -416,45 +412,12 @@ static RWS_NOINLINE void make_node(rws_reader* r, R_xlen_t id, size_t mark, size
   note_reach(r, id);
 }
 
-/* Once the vector 'id' (-1 for one without an id) is complete. 'mark' is
-   reach.n_pending from before anything it holds was read, and
-   'attributes' from before its attributes were. */
-static inline void settle_vector_reach(rws_reader* r, R_xlen_t id, size_t mark, size_t attributes)
-{
-  if (RWS_UNLIKELY(r->reach.n_pending != mark) && id >= 0)
-    make_node(r, id, mark, attributes);
-}
-
-/* The same for any other object, of which all counts as contents. */
+/* Once the object 'id' (-1 for one without an id) is complete. 'mark' is
+   reach.n_pending from before anything it holds was read. */
 static inline void settle_reach(rws_reader* r, R_xlen_t id, size_t mark)
 {
-  settle_vector_reach(r, id, mark, r->reach.n_pending);
-}
-
-/* reached() for what the object 'id' holds through its attributes, or
-   for what it holds otherwise; -1 until it is complete. Noting what the
-   latter reaches by is for a copy of the object without its attributes. */
-static RWS_NOINLINE R_xlen_t reached_through(rws_reader* r, R_xlen_t id, bool attributes, bool note)
-{
-  if (!(object_bits(r, id) & RWS_NODE_BIT))
-    return -1;
-
-  rws_reach_node node = *find_node(&r->reach, id);
-  size_t from = attributes ? node.contents : 0;
-  size_t to = attributes ? node.count : node.contents;
-  R_xlen_t highest = -1;
-  for (size_t i = from; i < to; i++) {
-    R_xlen_t entry = r->reach.entries[node.start + i];
-    R_xlen_t reached_by_entry = reached(r, entry);
-    if (reached_by_entry < 0)
-      continue;
-    if (reached_by_entry > highest)
-      highest = reached_by_entry;
-    if (note)
-      note_reach(r, entry);
-  }
-
-  return highest;
+  if (RWS_UNLIKELY(r->reach.n_pending != mark) && id >= 0)
+    make_node(r, id, mark);
 }
 
 static inline SEXP referenced_object(rws_reader* r, uint64_t id)
@@ -802,7 +765,7 @@ static void finish_leaf(rws_reader* r, SEXP x, uint8_t tag, R_xlen_t id)
   keep(r, x);
   read_attributes(r, x, id);
   release(r, 1);
-  settle_vector_reach(r, id, reach, reach);
+  settle_reach(r, id, reach);
 }
 
 /* ---- vectors ---- */
@@ -1191,9 +1154,8 @@ static SEXP read_list(rws_reader* r, uint8_t tag, SEXPTYPE type)
   r->filling = filling.previous;
   close_objects(r, mark);
 
-  size_t attributes = r->reach.n_pending;
   finish(r, x, tag, id);
-  settle_vector_reach(r, id, reach, attributes);
+  settle_reach(r, id, reach);
   release(r, 1);
   return x;
 }
@@ -2328,7 +2290,6 @@ static RWS_NOINLINE SEXP read_wrapper(rws_reader* r, uint8_t tag)
 
   SEXP x;
   if (!read_postorder_marker(r, tag, &x)) {
-    size_t attributes = r->reach.n_pending;
     x = wrap_data(r, wrapped);
     keep(r, x);
     R_xlen_t id = begin(r, x, tag);
@@ -2347,7 +2308,7 @@ static RWS_NOINLINE SEXP read_wrapper(rws_reader* r, uint8_t tag)
     }
 
     finish(r, x, tag, id);
-    settle_vector_reach(r, id, reach, attributes);
+    settle_reach(r, id, reach);
     release(r, 1);
   }
 
@@ -2355,16 +2316,23 @@ static RWS_NOINLINE SEXP read_wrapper(rws_reader* r, uint8_t tag)
   return x;
 }
 
-/* A vector that shares the data of one read earlier; see RWS_SAME_DATA. */
+/*
+ * A vector that shares the data of one read earlier; see RWS_SAME_DATA.
+ * It is a wrapper around that object, so it holds the object's attributes
+ * as well, and is refused where a reference to the object would be. That
+ * is R's own object when the one read earlier is the vector inside. When
+ * it was the wrapper, the writer gives it the data only if its attributes
+ * are plain values, which cannot lead back: see write_held(). Earlier
+ * writers gave it the data whatever they were.
+ *
+ * R_tryWrap() wraps what a wrapper wraps instead, so around an object read
+ * as one, the vector holds less than it is refused for. The writer gives
+ * the data only to an object it writes as a vector.
+ */
 static RWS_NOINLINE SEXP read_same_data(rws_reader* r, uint8_t tag)
 {
   size_t reach = r->reach.n_pending;
-  uint64_t ref = rws_get_varint(r);
-  if (ref >= (uint64_t) r->objects.count)
-    rws_corrupt("reference to an unknown object");
-
-  R_xlen_t provider = (R_xlen_t) ref;
-  SEXP data = referenced_object(r, ref);
+  SEXP data = read_ref(r);
   switch (TYPEOF(data)) {
   case LGLSXP:
   case INTSXP:
@@ -2378,33 +2346,11 @@ static RWS_NOINLINE SEXP read_same_data(rws_reader* r, uint8_t tag)
     rws_corrupt("invalid shared data");
   }
 
-  /* A wrapper around 'data' holds its attributes too. The writer gives
-     shared data to a wrapper written before the vector inside it only when
-     the wrapper's attributes are plain values, but earlier writers did
-     whatever they were, and other attributes can lead back through an
-     environment to what holds the vector, wherever that is read. So when
-     they lead to an open object, the vector is a copy that holds only what
-     the contents of 'data' hold. */
-  SEXP x;
-  R_xlen_t highest = reached(r, provider);
-  if (highest < 0 || reached_through(r, provider, true, false) < 0) {
-    if (highest >= 0) {
-      if (highest >= r->open_from)
-        rws_corrupt("object contains itself");
-      note_reach(r, provider);
-    }
-    x = wrap_data(r, data);
-  } else {
-    if (reached_through(r, provider, false, true) >= r->open_from)
-      rws_corrupt("object contains itself");
-    x = rws_copy_contents(data);
-  }
-
+  SEXP x = wrap_data(r, data);
   keep(r, x);
-  size_t attributes = r->reach.n_pending;
   R_xlen_t id = begin(r, x, tag);
   finish(r, x, tag, id);
-  settle_vector_reach(r, id, reach, attributes);
+  settle_reach(r, id, reach);
   release(r, 1);
   return x;
 }
