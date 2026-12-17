@@ -1930,7 +1930,8 @@ void rws_decode_double_dictionary(rws_reader* r, size_t bytes, size_t n, uint8_t
  * The four bytes of each code are planes, each with its own frame:
  *
  *   method   1 byte: FLOAT32_KEYS or FLOAT32_DIFFERENCES, the keys or
- *            their zigzag differences from the previous key
+ *            their zigzag differences from the previous key, the first
+ *            from the key of +0
  *   special  8 bytes: the double that the code UINT32_MAX stands for
  *   frames   one or more, which decode to the four planes in turn
  *
@@ -2038,7 +2039,8 @@ size_t rws_encode_float32(
   size_t best = n < limit ? n : limit;
   uint8_t* planes = (uint8_t*) w->wholes;
   for (unsigned method = try_keys ? FLOAT32_KEYS : FLOAT32_DIFFERENCES; method <= FLOAT32_DIFFERENCES; method++) {
-    uint32_t previous = 0;
+    /* From zero, the key of +0 would be the reserved code. */
+    uint32_t previous = FLOAT32_SIGN;
     bool reserved = false;
     for (size_t i = 0; i < count; i++) {
       uint32_t code = keys[i];
@@ -2087,7 +2089,7 @@ void rws_decode_float32(rws_reader* r, size_t bytes, size_t n, uint8_t* dest)
   if (!rws_zstd_decompress(r->decoder, r->work + FLOAT32_HEADER, bytes - FLOAT32_HEADER, planes, 4 * count))
     rws_corrupt("invalid float32 frame");
 
-  uint32_t previous = 0;
+  uint32_t previous = FLOAT32_SIGN;
   for (size_t i = 0; i < count; i++) {
     uint32_t code = (uint32_t) planes[i] | (uint32_t) planes[count + i] << 8 |
                     (uint32_t) planes[2 * count + i] << 16 | (uint32_t) planes[3 * count + i] << 24;

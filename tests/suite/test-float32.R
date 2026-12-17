@@ -54,6 +54,24 @@ test_that("doubles that are floats are written as 32-bit keys without changing b
   })
 })
 
+test_that("a block that starts at zero takes differences in both modes", {
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    set.seed(383)
+    # Larger steps than a double dictionary can hold.
+    x <- as_float32(round(cumsum(rnorm(32768, 0, 2)), 2))
+    for (start in list(0, c(NA, 0), c(NA, -0))) {
+      x[seq_along(start)] <- start
+      for (mode in c("balanced", "compact")) {
+        bytes <- rws_serialize(x, mode)
+        blocks <- written_blocks(bytes)
+        expect_identical(as.integer(bytes[blocks$payload[blocks$filter == "float32"]]), 1L)
+        expect_true(identical(writeBin(x, raw()), writeBin(rws_unserialize(bytes), raw())))
+      }
+    }
+  })
+})
+
 test_that("float32 blocks are rejected when their header or payload is invalid", {
   compression_test({
     Sys.unsetenv(compression_switches)
@@ -108,8 +126,8 @@ test_that("doubles that are not all floats are written as before", {
 test_that("float32 blocks decode known codes in little-endian planes", {
   # The keys of -1, -0, +0, +1, 2^-149 and Inf are 407fffff, 7fffffff,
   # 80000000, bf800000, 80000001 and ff800000. NA takes ffffffff, and all
-  # following elements are +1. Construct both methods' codes independently
-  # of the writer.
+  # following elements are +1. Differences start from the key of +0.
+  # Construct both methods' codes independently of the writer.
   header <- file_header(rws_serialize(1L, TRUE))
   header[extension_bytes[1]] <- as.raw(8)
   expected <- c(-1, -0, 0, 1, NA, 2^-149, Inf, rep(1, 121))
@@ -133,6 +151,6 @@ test_that("float32 blocks decode known codes in little-endian planes", {
   check(0, keys, 4)
   check(0, keys, 1)
   check(1, c(
-    "80fffffe", "7f000000", "00000002", "7f000000", "ffffffff", "7efffffd", "fefffffe", "7fffffff"
+    "7f000001", "7f000000", "00000002", "7f000000", "ffffffff", "7efffffd", "fefffffe", "7fffffff"
   ), 4)
 })
