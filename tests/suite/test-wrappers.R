@@ -413,6 +413,7 @@ test_that("a list dropped in a callback while it is written is written whole", {
   for (mode in c("none", "fast", "balanced", "compact")) {
     holder$value <- make()
     read <- rws_unserialize(rws_serialize(holder, mode))
+    expect_false(exists("value", envir = holder, inherits = FALSE))
     expect_identical(read$value[-1], make()[-1])
   }
 })
@@ -436,6 +437,7 @@ test_that("a forced binding removed while its code is written keeps its value", 
   get("value", envir = holder)
 
   read <- rws_unserialize(rws_serialize(holder))
+  expect_false(exists("value", envir = holder, inherits = FALSE))
   expect_identical(get("value", envir = read), make())
 })
 
@@ -462,6 +464,7 @@ test_that("a pairlist changed in a callback while it is written is written as it
   }
   holder$value <- make()
   read <- rws_unserialize(rws_serialize(holder))
+  expect_false("b" %in% names(holder$value))
   expect_identical(as.list(read$value)[-2], as.list(make())[-2])
 })
 
@@ -484,6 +487,7 @@ test_that("an attribute removed in a callback still leads to the rest", {
   holder$value <- new.env(parent = emptyenv())
   attributes(holder$value) <- list(a = structure(0, class = "rws_unset"), b = make(), c = "end")
   read <- rws_unserialize(rws_serialize(holder))
+  expect_null(attr(holder$value, "a"))
   expect_identical(attributes(read$value)[c("b", "c")], list(b = make(), c = "end"))
 })
 
