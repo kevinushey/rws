@@ -657,6 +657,9 @@ test_that("an object read inside an environment cannot then hold what holds it d
     expect_error(rws_unserialize(outside(bytes)), "object contains itself")
   }
   expect_error(rws_unserialize(outside(b[[5]], id = 4)), "object contains itself")
+
+  # What B held before an environment of its own still counts after it.
+  expect_error(rws_unserialize(outside(c(0x91, 2, back, env(0)))), "object contains itself")
   out <- rws_unserialize(item(0x91, 2, env(b[[13]]), 0))
   expect_true(same_object(out[[1]]$x[[1]], out))
 
