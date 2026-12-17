@@ -19,10 +19,11 @@ static void write_code(rws_writer* w, SEXP code);
 /* ---- ids ---- */
 
 /*
- * Only objects that are still reachable when writing ends may be given an
+ * Only objects that stay reachable until the next callback may be given an
  * id: the table is keyed by address, and the address of a temporary can be
- * reused by a different object once the temporary is collected. See
- * write_native() for the objects that the writer has to hold for that.
+ * reused by a different object once the temporary is collected. From that
+ * callback on the writer holds them; see rws_writer_track(). See
+ * write_native() for the temporaries that the writer has to hold itself.
  */
 static void register_object(rws_writer* w, SEXP x)
 {
@@ -35,6 +36,7 @@ static void register_object(rws_writer* w, SEXP x)
     Rf_error("rws: internal error: object registered twice");
 
   *id = w->n_objects++;
+  rws_writer_track(w, x);
 }
 
 static bool write_ref(rws_writer* w, SEXP x)
@@ -93,6 +95,7 @@ static void write_new_string(rws_writer* w, SEXP string, uint32_t* id)
   if (w->n_strings == UINT32_MAX)
     Rf_error("rws: too many distinct strings");
   *id = w->n_strings++;
+  rws_pins_add(&w->pinned_strings, string);
 
   const char* data = CHAR(string);
   size_t n = (size_t) LENGTH(string);
@@ -1624,6 +1627,8 @@ static void register_data(rws_writer* w, SEXP data, SEXP x)
 {
   bool inserted;
   uint32_t* id = rws_table_insert(&w->data_written, data, &inserted);
+  if (inserted)
+    rws_writer_track(w, data);
   if (inserted || data == x) {
     if (!rws_table_get(&w->table, x, id))
       Rf_error("rws: internal error: a vector was written without an id");
@@ -1889,6 +1894,8 @@ static bool refers_to_root(rws_writer* w, SEXP x)
   bool found = search_for_root(w, x);
   bool inserted;
   *rws_table_insert(&w->searched, x, &inserted) = found;
+  if (inserted)
+    rws_writer_track(w, x);
 
   return found;
 }
@@ -2404,6 +2411,7 @@ static RWS_NOINLINE bool write_custom(rws_writer* w, SEXP x)
     return true;
   }
   *id = UINT32_MAX;
+  rws_writer_track(w, x);
 
   SEXP methods = VECTOR_ELT(w->wrappers, index);
   SEXP package = VECTOR_ELT(methods, 0);

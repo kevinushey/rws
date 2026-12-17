@@ -253,6 +253,17 @@ identity that must survive a cycle. The outer list in our example
 also gets an ID, since a C caller can hold a reference that R
 doesn't count.
 
+Keying the table by address assumes that an address keeps naming the
+same object. R code can run during a write: a wrapper method, an
+ALTREP method, or an event handler while the writer checks for an
+interrupt. If that code drops an object that already has an ID, R
+can give its address to a new object, which the table would then
+take for the old one. So before each callback the writer holds the
+objects and strings that have been given IDs since the previous one,
+as R's serializer holds every object in its reference table. When the
+write ends, it releases them and lowers their reference counts again,
+so that the next write sees the same owners as this one.
+
 ### Sharing after a read
 
 On builds of R with memory profiling, `tracemem()` lets us check

@@ -320,6 +320,42 @@ test_that("a promise environment stays alive until borrowed bytes are copied", {
   expect_identical(rws_unserialize(bytes)[[1]]$p, TRUE)
 })
 
+test_that("objects dropped in a callback do not lend their ids to new objects", {
+  # Each makes objects that the writer looks up by address. Strings of one
+  # length, and vectors of one size, can be put where the old ones were.
+  makers <- list(
+    strings = function(sign) sprintf("x%+07d", sign * 1:20000),
+    vectors = function(sign) {
+      vectors <- lapply(1:20000, function(i) c(i, sign * i))
+      list(vectors, lapply(vectors, identity))
+    },
+    wrapped = function(sign) lapply(1:5000, function(i) structure(sign * i, class = "rws_item"))
+  )
+
+  before <- new.env(parent = emptyenv())
+  after <- new.env(parent = emptyenv())
+  rws_register_wrapper("rws_recycle", function(x) {
+    rm("value", envir = before)
+    gc()
+    after$value <- make(-1)
+    NULL
+  }, identity)
+  on.exit(rws_unregister_wrapper("rws_recycle"))
+  rws_register_wrapper("rws_item", unclass, function(x) structure(x, class = "rws_item"))
+  on.exit(rws_unregister_wrapper("rws_item"), add = TRUE)
+
+  for (make in makers) {
+    for (mode in c("none", "fast", "balanced", "compact")) {
+      # R keeps one string of each content. If the last round's were
+      # still held, the callback would get those instead of new ones.
+      after$value <- NULL
+      before$value <- make(1)
+      x <- list(before, structure(0, class = "rws_recycle"), after)
+      expect_identical(rws_unserialize(rws_serialize(x, mode))[[3]]$value, after$value)
+    }
+  }
+})
+
 test_that("a wrapper needs a valid registration to write and read", {
   for (name in list(NULL, 1L, "", NA_character_, c("a", "b")))
     expect_error(rws_register_wrapper(name, identity, identity), "class")

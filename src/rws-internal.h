@@ -551,6 +551,16 @@ typedef struct rws_prediction {
   uint8_t lookup[3]; /* one-based indices, zero for unused keys */
 } rws_prediction;
 
+/* Keys added to a writer's tables since the last callback, and the vectors
+   that hold those added before it; see rws_writer_track(). */
+typedef struct rws_pins {
+  SEXP* added;
+  size_t n_added;
+  size_t capacity;
+  SEXP held;   /* a cell that R preserves, whose CDR lists the vectors, newest first */
+  size_t used; /* of the newest vector */
+} rws_pins;
+
 typedef struct rws_writer {
   rws_compression_policy policy;
   rws_block_workspace workspace;
@@ -627,6 +637,10 @@ typedef struct rws_writer {
      whether it was found; see refers_to_root(). */
   rws_table searched;
   uint32_t n_strings;
+
+  /* The keys of the four tables above; see rws_writer_track(). */
+  rws_pins pinned_objects;
+  rws_pins pinned_strings;
 
   rws_table dictionary; /* string to index, for one character vector */
 
@@ -710,6 +724,29 @@ void rws_writer_close(rws_writer* w);
  * it is, and what it does not is kept here.
  */
 void rws_writer_keep(rws_writer* w, SEXP x);
+
+void rws_pins_grow(rws_pins* pins);
+static inline void rws_pins_add(rws_pins* pins, SEXP key)
+{
+  if (RWS_UNLIKELY(pins->n_added == pins->capacity))
+    rws_pins_grow(pins);
+
+  pins->added[pins->n_added++] = key;
+}
+
+/*
+ * Note that 'key' was added to one of the writer's tables. The object being
+ * written holds it, but R code that a callback runs can drop it, and a
+ * collection then lets a new object take its address and its entry. So
+ * rws_writer_before_callback() holds what was added before each callback,
+ * as R's serializer holds every object it gives a reference. A new string
+ * goes in 'pinned_strings' instead: nothing goes by the reference count of
+ * a string, so the writer need not lower it again.
+ */
+static inline void rws_writer_track(rws_writer* w, SEXP key)
+{
+  rws_pins_add(&w->pinned_objects, key);
+}
 
 /* Make room for 'n' more bytes in the buffer; 'n' is at most the buffer capacity. */
 void rws_writer_reserve(rws_writer* w, size_t n);

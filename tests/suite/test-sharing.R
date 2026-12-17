@@ -823,6 +823,25 @@ test_that("serializing does not leave large vectors looking shared", {
   expect_identical(rws_serialize(l), bytes)
 })
 
+test_that("objects held across a callback are not left looking shared", {
+  skip_if(getRversion() < "4.0.0")
+  rws_register_wrapper("rws_marker", unclass, identity)
+  on.exit(rws_unregister_wrapper("rws_marker"))
+
+  # The environment always has an id, and the list has one as the object
+  # asked for. The writer holds both across the callback for the marker.
+  l <- list(e = new.env(parent = emptyenv()), x = list(1, structure(2, class = "rws_marker")))
+  skip_if(.Call(rws:::r_rws_maybe_shared, l$e) || .Call(rws:::r_rws_maybe_shared, l$x))
+
+  bytes <- rws_serialize(l)
+  expect_false(.Call(rws:::r_rws_maybe_shared, l$e))
+  rws_serialize(l$x)
+  expect_false(.Call(rws:::r_rws_maybe_shared, l$x))
+
+  # and so 'x' is not given an id the next time
+  expect_identical(rws_serialize(l), bytes)
+})
+
 test_that("sharing is read back from what other versions of R write", {
   # list(c(9, 9), v, v), where v is c(1, 2, 3), as two writers put it. From
   # R 4.0 on the first vector has one owner and is not a shared item, so 'v'
