@@ -82,7 +82,9 @@ extern "C-unwind" {
     /// Load the bindings saved by [`rws_save`] into `env`. Returns a
     /// character vector naming the bindings that were created. The whole
     /// stream is read, trailing bytes rejected and every binding checked
-    /// before any is assigned: if the load fails, `env` is left as it was.
+    /// before any is assigned: if reading or a check fails, `env` is left
+    /// as it was. What R code run while reading does, such as loading a
+    /// package or a wrapper method, is not undone.
     pub fn rws_load(path: *const c_char, env: SEXP) -> SEXP;
 
     /// Write a single object to the file at `path`.

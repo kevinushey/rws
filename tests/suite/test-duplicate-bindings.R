@@ -321,6 +321,11 @@ test_that("a workspace locked by an unwrap method cannot gain a hidden binding",
   rws_save(file, e)
   expect_error(rws_load(file, into), "locked environment")
   expect_identical(as.list(into), list())
+
+  # A visible binding that can still be replaced waits for the check.
+  into <- list2env(list(x = 0), parent = emptyenv())
+  expect_error(rws_load(file, into), "shadowed bindings to a locked environment")
+  expect_identical(as.list(into), list(x = 0))
 })
 
 test_that("an unwrap method cannot strand a new shadowed binding", {

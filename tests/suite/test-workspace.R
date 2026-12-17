@@ -357,18 +357,21 @@ test_that("a load that cannot assign every binding assigns none", {
 test_that("a method that changes the destination while reading stops the load before any assignment", {
   file <- tempfile()
   on.exit(unlink(file))
-  target <- list2env(list(a = "old"))
+  target <- list2env(list(a = "old", b = "old"))
   unwrap <- function(x) {
-    lockBinding("a", target)
+    lockBinding("b", target)
     unclass(x)
   }
   rws_register_wrapper("lock_destination", unclass, unwrap)
   on.exit(rws_unregister_wrapper("lock_destination"), add = TRUE)
 
-  # 'a' can be replaced when its name is read, but not after 'b' is.
-  rws_save(file, list2env(list(a = "new", b = structure("new", class = "lock_destination"))))
-  expect_error(rws_load(file, target), "locked binding for 'a'")
-  expect_identical(as.list(target), list(a = "old"))
+  # 'b' can be replaced when its name is read, but not once 'c' is read,
+  # and 'a' is assigned before it.
+  c <- structure("new", class = "lock_destination")
+  rws_save(file, list2env(list(a = "new", b = "new", c = c)))
+  expect_error(rws_load(file, target), "locked binding for 'b'")
+  expect_identical(sort(ls(target)), c("a", "b"))
+  expect_identical(c(target$a, target$b), c("old", "old"))
 })
 
 test_that("loaded values are not left looking shared", {

@@ -154,8 +154,9 @@ RWS_EXPORT void rws_save(SEXP env, const char* path, const rws_options* options)
 /*
  * Load the bindings saved by rws_save() into 'env'. Returns a character
  * vector naming the bindings that were created. The whole stream is read,
- * and every binding checked, before any is assigned: if the load fails,
- * 'env' is left as it was.
+ * and every binding checked, before any is assigned: if reading or a check
+ * fails, 'env' is left as it was. What R code run while reading does, such
+ * as loading a package or a wrapper method, is not undone.
  */
 RWS_EXPORT SEXP rws_load(const char* path, SEXP env);
 
