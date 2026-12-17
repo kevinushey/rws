@@ -1,3 +1,5 @@
+source("fixtures/values.R", local = TRUE)
+
 test_that("doubles that are floats are written as 32-bit keys without changing bits", {
   compression_test({
     Sys.unsetenv(compression_switches)
@@ -51,6 +53,24 @@ test_that("doubles that are floats are written as 32-bit keys without changing b
     bytes <- rws_serialize(z, "compact")
     expect_false(has_feature(bytes, 11))
     expect_true(identical(writeBin(z, raw()), writeBin(rws_unserialize(bytes), raw())))
+  })
+})
+
+test_that("compact mode alone writes the keys when they are smaller", {
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    # Values that jump within a narrow range, as when time is the fastest
+    # dimension of a grid.
+    x <- fixture_float32()[[2]]
+    methods <- list()
+    for (mode in c("balanced", "compact")) {
+      bytes <- rws_serialize(x, mode)
+      blocks <- written_blocks(bytes)
+      methods[[mode]] <- as.integer(bytes[blocks$payload[blocks$filter == "float32"]])
+      expect_true(identical(writeBin(x, raw()), writeBin(rws_unserialize(bytes), raw())))
+    }
+    expect_identical(methods$compact, 0L)
+    expect_false(0L %in% methods$balanced)
   })
 })
 
