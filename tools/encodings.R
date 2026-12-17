@@ -221,6 +221,10 @@ group <- factor(sample.int(8, 50000, replace = TRUE))
 site <- factor(sample.int(5, 50000, replace = TRUE))
 inputs$qr <- lm(rnorm(50000) ~ group + site)$qr$qr
 
+set.seed(374)
+dose <- sample(1:3000 / 10, 100000, replace = TRUE)
+inputs$fitted <- unname(fitted(lm(log(dose) + rnorm(length(dose)) ~ log(dose))))
+
 set.seed(239)
 k <- 50000L
 inputs$wide <- rbind(
@@ -304,6 +308,7 @@ cases <- list(
   case("transposed matrices", "balanced", "transpose", "RWS_TRANSPOSE"),
   case("vector chunks", "balanced", "shifted", "RWS_VECTOR_CHUNKS"),
   case("matrix row dictionary", "balanced", "qr", "RWS_MATRIX_ROWS"),
+  case("one-column row dictionary", "balanced", "fitted", "RWS_MATRIX_ROWS"),
   case("wide matrices", "compact", "wide", "RWS_MATRIX_ROWS"),
   case("row maps", "compact", "selection", "RWS_ROW_MAPS")
 )

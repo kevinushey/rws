@@ -95,13 +95,14 @@ its header when it uses the encoding.
 | Transposed matrices | — | yes | yes | `RWS_TRANSPOSE` | 31 |
 | Vector chunks | — | yes | yes | `RWS_VECTOR_CHUNKS` | 29 |
 | Matrix row dictionary | — | sampled | yes | `RWS_MATRIX_ROWS` | 23 |
+| One-column row dictionary | — | sampled | yes | `RWS_MATRIX_ROWS` | 23, 33 |
 | Wide matrices | — | opt-in | yes | `RWS_MATRIX_ROWS` | 26 |
 
 A few switches depend on others. Transposed matrices and vector chunks
 use the history of equal payloads, so `RWS_DEDUP_PAYLOADS=0` turns all
 three off. Group lookup needs the full prediction search, so trying it
 in balanced mode takes both `RWS_GROUP_LOOKUP=1` and `RWS_PREDICT=1`.
-`RWS_MATRIX_ROWS=0` disables both matrix layouts. A build without
+`RWS_MATRIX_ROWS=0` disables all three matrix layouts. A build without
 exact IEEE 754 double division skips the grid and per-element scales.
 
 ## What each encoding saved
@@ -151,13 +152,15 @@ still costs the time of its trial.
 | Transposed matrices | balanced | `list(m, t(m))` | 2,824,351 | 1,412,182 | 50% | 1.9 → 1.0 | 0.9 → 0.6 |
 | Vector chunks | balanced | `list(x, x[-1])` | 4,138,310 | 2,069,223 | 50% | 4.7 → 2.4 | 2.1 → 1.1 |
 | Matrix row dictionary | balanced | QR matrix of a model with two factors | 428,716 | 37,183 | 91% | 16.0 → 25.0 | 2.8 → 1.1 |
+| One-column row dictionary | balanced | fitted values for 3,000 doses | 342,553 | 177,198 | 48% | 1.9 → 4.3 | 0.5 → 0.3 |
 | Wide matrices | compact | four rows of 50,000 integers | 176,799 | 25,210 | 86% | 4.8 → 9.7 | 0.2 → 0.5 |
 
 These measurements come from commit `e5db931` with R 4.6.1 and the
 bundled Zstandard on an Apple M4 Pro. Sizes depend only on the build and
 the input. Each time is the median over three R processes of the fastest
-of seven runs. `tools/encodings.R` in the source repository builds the
-inputs and repeats the measurements.
+of seven runs. The one-column row dictionary was measured the same way
+at commit `47690bb`. `tools/encodings.R` in the source repository builds
+the inputs and repeats the measurements.
 
 ### When encodings overlap
 
@@ -330,8 +333,11 @@ the most recent vector of 256 KiB to 16 MiB
 The **matrix row dictionary** stores each distinct row of a tall
 integer or double matrix once, sorted, with an index per row. On the
 flight analysis in the benchmark, it took the QR matrix of a linear
-model from 39.8 MB to 12.1 MB in balanced mode. **Wide matrices** of 2
-to 16 rows store each row as its own run of blocks
+model from 39.8 MB to 12.1 MB in balanced mode. The **one-column row
+dictionary** stores other integer and double vectors the same way, when
+a sample shows many distinct values repeating far apart, as fitted
+values and residuals do. **Wide matrices** of 2 to 16 rows store each
+row as its own run of blocks
 ([matrix-rows.md](https://github.com/kevinushey/rws/blob/main/tools/matrix-rows.md)).
 
 ## Measuring an encoding on your own data
