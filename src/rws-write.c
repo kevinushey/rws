@@ -1167,6 +1167,21 @@ static SEXP bound_value(SEXP sym, SEXP env)
   return binding.type == RWS_BINDING_VALUE ? binding.value : NULL;
 }
 
+/* The 'spec' of a namespace, as R_NamespaceEnvSpec() finds it, but without
+   running R code; or NULL. */
+static SEXP namespace_spec(SEXP env)
+{
+  if (env == R_BaseNamespace)
+    return R_NamespaceEnvSpec(env);
+
+  SEXP info = bound_value(R_NamespaceEnvSymbol, env);
+  if (info == NULL || TYPEOF(info) != ENVSXP)
+    return NULL;
+
+  SEXP spec = bound_value(R_SpecSymbol, info);
+  return spec != NULL && TYPEOF(spec) == STRSXP ? spec : NULL;
+}
+
 /*
  * What R_IsNamespaceEnv() tells, by what it goes by: a namespace has an
  * environment as its '.__NAMESPACE__.', which has a character vector as its
@@ -1179,12 +1194,8 @@ static bool is_namespace(rws_writer* w, SEXP env)
   if (env == R_BaseNamespace)
     return true;
 
-  SEXP info = bound_value(R_NamespaceEnvSymbol, env);
-  if (info == NULL || TYPEOF(info) != ENVSXP)
-    return false;
-
-  SEXP spec = bound_value(R_SpecSymbol, info);
-  if (spec == NULL || TYPEOF(spec) != STRSXP)
+  SEXP spec = namespace_spec(env);
+  if (spec == NULL)
     return false;
 
   before_altrep_access(w, spec);
@@ -1194,7 +1205,7 @@ static bool is_namespace(rws_writer* w, SEXP env)
 /* R_IsPackageEnv() can inspect the elements of the name attribute. */
 static bool is_package_env(rws_writer* w, SEXP env)
 {
-  if ((w->n_borrowed || rws_writer_guards_payloads(w)) && rws_has_attributes(env))
+  if (rws_has_attributes(env))
     inspect_attribute(w, env, Rf_install("name"));
   return R_IsPackageEnv(env);
 }
@@ -1560,17 +1571,35 @@ static void write_env(rws_writer* w, SEXP x, uint8_t tag)
     write_attributes(w, x);
 }
 
+/* An element of an ALTREP vector can run package code, and can be made up
+   on the spot and held by nothing else. */
+static SEXP metadata_string(rws_writer* w, SEXP x, R_xlen_t i)
+{
+  if (!ALTREP(x))
+    return STRING_ELT(x, i);
+
+  rws_writer_before_callback(w);
+  SEXP string = PROTECT(STRING_ELT(x, i));
+  rws_writer_keep(w, string);
+  UNPROTECT(1);
+  return string;
+}
+
 static void write_namespace(rws_writer* w, SEXP x)
 {
   rws_put_u8(w, RWS_NAMESPACE | RWS_FLAG_SHARED);
   register_object(w, x);
 
-  SEXP spec = PROTECT(R_NamespaceEnvSpec(x));
+  SEXP spec = namespace_spec(x);
+  if (spec == NULL)
+    Rf_error("rws: internal error: namespace without a spec");
+
+  PROTECT(spec);
   before_altrep_access(w, spec);
   R_xlen_t n = XLENGTH(spec);
   rws_put_varint(w, (uint64_t) n);
   for (R_xlen_t i = 0; i < n; i++)
-    write_string(w, STRING_ELT(spec, i));
+    write_string(w, metadata_string(w, spec, i));
 
   UNPROTECT(1);
 }
@@ -1579,7 +1608,16 @@ static void write_package_env(rws_writer* w, SEXP x)
 {
   rws_put_u8(w, RWS_PACKAGE_ENV | RWS_FLAG_SHARED);
   register_object(w, x);
-  write_string(w, STRING_ELT(R_PackageEnvName(x), 0));
+
+  /* is_package_env() checked the name as R_PackageEnvName() would, which
+     would run the methods of an ALTREP name again here. */
+  SEXP name = rws_map_attributes(x, find_attribute, Rf_install("name"));
+  if (name == NULL)
+    Rf_error("rws: internal error: package environment without a name");
+
+  PROTECT(name);
+  write_string(w, metadata_string(w, name, 0));
+  UNPROTECT(1);
 }
 
 /* ---- ALTREP wrappers ---- */

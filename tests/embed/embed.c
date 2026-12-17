@@ -435,6 +435,75 @@ static int package_name_fails(R_altrep_class_t cls)
   return failed;
 }
 
+/* A name whose length drops the only binding of an environment written
+   before it, which a collection then frees unless the writer holds it.
+   R collects nothing while an element method runs. */
+static int victim_dropped;
+static int victim_collected;
+
+static void note_victim_collected(SEXP victim)
+{
+  victim_collected = 1;
+}
+
+static R_xlen_t dropping_length(SEXP x)
+{
+  if (!victim_dropped) {
+    victim_dropped = 1;
+    /* gc() runs the finalizers of what it collects */
+    SEXP drop = PROTECT(evaluate(
+      "function(e) { rm(list = 'victim', envir = e); invisible(gc()) }",
+      R_BaseEnv
+    ));
+    SEXP call = PROTECT(Rf_lang2(drop, R_altrep_data1(x)));
+    Rf_eval(call, R_BaseEnv);
+    UNPROTECT(2);
+  }
+  return 1;
+}
+
+static SEXP dropping_element(SEXP x, R_xlen_t i)
+{
+  return Rf_mkChar("dropping");
+}
+
+/* An uncompressed stream with no borrowed bytes still holds the
+   environment, and lets it go when it is done. */
+static int package_name_drop_fails(void)
+{
+  R_altrep_class_t cls = R_make_altstring_class("dropping", "rws.embed", R_getEmbeddingDllInfo());
+  R_set_altrep_Length_method(cls, dropping_length);
+  R_set_altstring_Elt_method(cls, dropping_element);
+
+  SEXP holder = PROTECT(evaluate("new.env(parent = emptyenv())", R_BaseEnv));
+  SEXP victim = PROTECT(evaluate("new.env(parent = emptyenv())", R_BaseEnv));
+  Rf_defineVar(Rf_install("victim"), victim, holder);
+  R_RegisterCFinalizer(victim, note_victim_collected);
+  UNPROTECT(1);
+
+  SEXP named = PROTECT(evaluate("new.env(parent = emptyenv())", R_BaseEnv));
+  SEXP name = PROTECT(R_new_altrep(cls, holder, R_NilValue));
+  Rf_setAttrib(named, Rf_install("name"), name);
+  SEXP object = PROTECT(Rf_allocVector(VECSXP, 2));
+  SET_VECTOR_ELT(object, 0, holder);
+  SET_VECTOR_ELT(object, 1, named);
+
+  victim_dropped = victim_collected = 0;
+  rws_serialize(object, NULL);
+  int failed = !victim_dropped || victim_collected;
+  if (failed)
+    printf("FAILED: an environment dropped by an ALTREP name was collected during the write\n");
+
+  evaluate("invisible(gc())", R_BaseEnv);
+  if (!victim_collected) {
+    printf("FAILED: the writer kept an environment after the write\n");
+    failed = 1;
+  }
+
+  UNPROTECT(4);
+  return failed;
+}
+
 static int metadata_fails(void)
 {
   R_altrep_class_t cls = R_make_altstring_class("metadata", "rws.embed", R_getEmbeddingDllInfo());
@@ -445,6 +514,7 @@ static int metadata_fails(void)
   failed |= class_length_fails(cls);
   failed |= namespace_length_fails(cls);
   failed |= package_name_fails(cls);
+  failed |= package_name_drop_fails();
   return failed;
 }
 
