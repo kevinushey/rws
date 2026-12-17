@@ -84,7 +84,8 @@ static bool missing_value(const uint8_t* p, unsigned width)
    store differences. Each kind would double its save time. */
 static bool promising_column(const uint8_t* data, size_t rows, unsigned width)
 {
-  uint32_t seen[2048] = { 0 };
+  /* Open addressing at most half full, so every distinct value counts. */
+  uint32_t seen[4096] = { 0 };
   size_t count = rows < 2048 ? rows : 2048;
   size_t sampled = 0, hits = 0, rises = 0, falls = 0;
   uint64_t previous = 0, low = UINT64_MAX, high = 0;
@@ -94,10 +95,13 @@ static bool promising_column(const uint8_t* data, size_t rows, unsigned width)
       continue;
 
     uint64_t bits = key(data + row * width, width);
-    size_t slot = ((bits ^ (bits >> 32)) * UINT64_C(0x9e3779b97f4a7c15)) >> 53;
-    if (seen[slot] && key(data + (seen[slot] - 1) * width, width) == bits)
+    size_t slot = ((bits ^ (bits >> 32)) * UINT64_C(0x9e3779b97f4a7c15)) >> 52;
+    while (seen[slot] && key(data + (seen[slot] - 1) * width, width) != bits)
+      slot = (slot + 1) % 4096;
+    if (seen[slot])
       hits++;
-    seen[slot] = (uint32_t) row + 1;
+    else
+      seen[slot] = (uint32_t) row + 1;
     if (sampled++) {
       rises += bits > previous;
       falls += bits < previous;

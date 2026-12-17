@@ -49,7 +49,12 @@ test_that("a vector whose values repeat far apart takes a dictionary of one colu
       replace(sample.int(2^30, 5000L)[ids], 7L, NA_integer_),
       # Few values in a narrow range still need fewer bits as an index.
       sample.int(60000L, 5000L)[ids],
-      matrix(values[ids], ncol = 1)
+      matrix(values[ids], ncol = 1),
+      # The fewest elements, all of them sampled, a third of them repeats.
+      local({
+        v <- rnorm(680L)
+        sample(c(v, v[sample.int(680L, 344L)]))
+      })
     )
     for (mode in c("balanced", "compact")) {
       for (x in cases) {
