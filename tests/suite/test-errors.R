@@ -951,7 +951,7 @@ test_that("a truncated frame creates cells only as they are read", {
   for (valid in c(0L, 100L)) {
     cells <- c(rep(as.raw(0x00), 3L * valid), as.raw(c(0x00, 0x1f)))
     data <- c(as.raw(c(0x15, 0x05, 0x00, 0x04)), varints(2e6), cells, raw(64))
-    bytes <- c(header, varints(length(data)), as.raw(0x00), data)
+    bytes <- with_digest(c(header, varints(length(data)), as.raw(0x00), data))
 
     before <- gc(reset = TRUE)[, "used"]
     error <- tryCatch(rws_unserialize(bytes), error = conditionMessage)
