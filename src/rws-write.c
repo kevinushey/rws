@@ -1700,6 +1700,17 @@ static void register_data(rws_writer* w, SEXP data, SEXP x)
 
 static R_xlen_t wrapper_index(rws_writer* w, SEXP x);
 
+/* Whether the elements of the list 'data' are being written. */
+static bool list_in_progress(rws_writer* w, SEXP data)
+{
+  for (const rws_filling* f = w->filling; f != NULL; f = f->previous) {
+    if (f->list == data)
+      return true;
+  }
+
+  return false;
+}
+
 /* unclass() can leave the original, classed ALTREP vector inside a
    wrapper. Dispatching its method here could re-enter the very method
    that returned this wrapper, or replace the data with another type.
@@ -1707,10 +1718,12 @@ static R_xlen_t wrapper_index(rws_writer* w, SEXP x);
    A wrapper with 'flags' 0 around a vector that is not ALTREP is written
    as one only to keep its attributes from a vector that shares its data
    later, because they can lead back to it: see write_held(). The vector
-   inside is written here, or referred to if it has an id: write_held()
-   does not come here while its elements are being written. One that has
-   attributes, which would come before this wrapper has an id and can
-   lead back to it, is written as an attribute-free twin instead. */
+   inside is written here, or referred to if it has an id. It is written
+   as an attribute-free twin instead if it has attributes, which would
+   come before this wrapper has an id and can lead back to it, or if it
+   is a list whose elements are being written, which a reader with no
+   wrappers for lists would copy as far as it has read. Wrappers after
+   this one share the twin. */
 static void write_wrapper_data(rws_writer* w, SEXP x, uint8_t flags)
 {
   SEXP data = R_altrep_data1(x);
@@ -1723,8 +1736,9 @@ static void write_wrapper_data(rws_writer* w, SEXP x, uint8_t flags)
 
   bool hidden = w->wrappers != NULL && Rf_isObject(data) && wrapper_index(w, data) >= 0;
   uint32_t id;
-  bool bare = flags == 0 && !ALTREP(data) && (rws_has_attributes(data) || Rf_isS4(data)) &&
-    !rws_table_get(&w->table, data, &id);
+  bool bare = flags == 0 && !ALTREP(data) &&
+    (list_in_progress(w, data) ||
+     ((rws_has_attributes(data) || Rf_isS4(data)) && !rws_table_get(&w->table, data, &id)));
   if (!hidden && !bare) {
     /* Nor may a callback hold locked data while it is written, or R
        refuses R code the wrapper's data pointer. 'x' is in progress, and
@@ -2457,17 +2471,12 @@ static bool attributes_hold_values(SEXP x)
   return rws_map_attributes(x, attribute_holds_more, &budget) == NULL;
 }
 
-/* Whether the elements of the list 'data' are being written, as its own
-   or as those of an attribute-free twin, which can be a copy. */
-static bool list_in_progress(rws_writer* w, SEXP data)
+/* Whether the wrapper 'x' around the list 'data' is reached again while
+   it is written, or while an attribute-free twin of 'data' is. */
+static bool wrapper_reentered(rws_writer* w, SEXP x, SEXP data)
 {
-  for (const rws_filling* f = w->filling; f != NULL; f = f->previous) {
-    if (f->list == data)
-      return true;
-  }
-
   for (const rws_pending* p = w->pending; p != NULL; p = p->previous) {
-    if (p->object == data && p->twin != NULL)
+    if (p->twin == NULL ? p->object == x : p->object == data)
       return true;
   }
 
@@ -2752,14 +2761,14 @@ static RWS_NOINLINE bool write_held(rws_writer* w, SEXP x, bool force_shared, ui
      write_wrapper_data(). That reads back as ALTREP, and the item's
      encodings do not see the wrapper's dimensions or class.
 
-     A wrapper takes its id after what it wraps, so one reached again from
-     the elements of a list that are still being written could not be
-     referred to, and would be written in full each time. There it is
-     written as before but keeps the data to itself, and the list is with
-     the data once it is all written. */
+     A wrapper takes its id after what it wraps, so one reached again while
+     that is written could not be referred to, and would be written around
+     another twin of its data each time, as would any other wrapper of the
+     data reached from a twin of it. There it is written as before but
+     keeps the data to itself. */
   if (lend_data && rws_has_attributes(x) && !attributes_hold_values(x)) {
     lend_data = false;
-    if (kind != RWS_LIST || !list_in_progress(w, wrapped)) {
+    if (!wrapper_reentered(w, x, wrapped)) {
       kind = RWS_WRAP;
       tag = (uint8_t) ((tag & ~RWS_KIND_MASK) | RWS_WRAP);
       wrapped = NULL;
@@ -2780,8 +2789,9 @@ static RWS_NOINLINE bool write_held(rws_writer* w, SEXP x, bool force_shared, ui
   if (shared && postorder)
     rws_writer_track(w, x);
 
+  /* see write_custom() and wrapper_reentered() */
   rws_pending pending = { x, NULL, w->pending };
-  if (w->wrappers != NULL && Rf_isObject(x) && postorder)
+  if (kind == RWS_WRAP || (w->wrappers != NULL && Rf_isObject(x) && postorder))
     w->pending = &pending;
 
   /* Keep only detachable data, as in write_wrapper_data(). */

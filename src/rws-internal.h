@@ -641,7 +641,7 @@ typedef struct rws_writer {
   SEXP wrapper_registry; /* the R package's registry, when wrappers are in use */
   SEXP wrapper_source;   /* the last method list seen there */
   SEXP wrappers;         /* methods for this write, or NULL */
-  const struct rws_pending* pending; /* classed objects waiting for a postorder id */
+  const struct rws_pending* pending; /* wrappers and classed objects waiting for a postorder id */
   const rws_filling* filling;        /* lists whose elements are being written */
   rws_table custom;  /* wrapped objects, separate from vectors that can lend their data */
   rws_table table;   /* objects and strings; their addresses never collide */

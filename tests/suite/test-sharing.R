@@ -322,6 +322,38 @@ test_that("wrappers whose attributes lead back, reached from the attributes of t
   expect_identical(unclass(out)[1:100], unclass(l)[1:100])
 })
 
+test_that("wrappers whose attributes lead back, reached from the elements of their list, share one copy", {
+  # The first is written around a twin of the list without its attributes,
+  # as the list is not all written yet, and the others share the twin.
+  # The elements are held by the list alone, so nothing else shares them.
+  holder <- new.env(parent = emptyenv())
+  l <- vector("list", 100)
+  l[[1]] <- holder
+  for (i in 2:100)
+    l[[i]] <- runif(100)
+  for (i in 1:5) {
+    view <- l
+    attr(view, "back") <- new.env(parent = emptyenv())
+    skip_if_not(is_altrep(view) && same_object(altrep_data1(view), l))
+    assign(paste0("view", i), view, envir = holder)
+  }
+
+  bytes <- rws_serialize(l, compress = FALSE)
+  expect_lt(length(bytes), 2 * 8 * 100 * 99 * 1.1)
+
+  out <- rws_unserialize(bytes)
+  views <- mget(paste0("view", 1:5), envir = out[[1]])
+  data <- altrep_data1(views[[1]])
+  expect_null(attributes(data))
+  for (view in views) {
+    expect_true(same_object(altrep_data1(view), data))
+    expect_true(is.environment(attr(view, "back")))
+  }
+  expect_false(same_object(attr(views[[1]], "back"), attr(views[[2]], "back")))
+  expect_identical(unclass(out)[2:100], l[2:100])
+  expect_identical(unclass(views[[5]])[2:100], l[2:100])
+})
+
 test_that("a wrapper whose attributes hold plain values keeps the data", {
   # as R writes it: the vector after it is a wrapper around it. A list in
   # the attributes is looked into, but only so far, and so are R's compact
