@@ -874,6 +874,58 @@ test_that("the writer lowers every count it raised, whether or not the write fai
     expect_false(.Call(rws:::r_rws_maybe_shared, envs[[i]]))
 })
 
+# Objects with parts that only one other object holds, and that the writer
+# keeps until it is done: see rws_writer_keep(). Each call makes them anew.
+kept_parts <- function() {
+  x <- list()
+  x$a <- structure(sample.int(10L, 300L, TRUE), names = paste0("k", 1:300))
+
+  frame <- data.frame(x = runif(100))
+  frame$y <- structure(runif(100), label = "y")
+
+  closure <- local({
+    data <- runif(5)
+    function() data
+  })
+
+  promise <- new.env(parent = emptyenv())
+  delayedAssign("lazy", runif(3), eval.env = list2env(list(z = runif(4))), assign.env = promise)
+
+  list(wrapped = x, frame = frame, closure = closure, promise = promise)
+}
+
+test_that("what the writer keeps is not left looking shared", {
+  skip_if(getRversion() < "4.0.0")
+
+  # A part left looking shared after the first write would be given an id
+  # in every later one.
+  for (mode in c("none", "fast", "balanced", "compact")) {
+    same <- vapply(names(kept_parts()), function(name) {
+      x <- kept_parts()[[name]]
+      first <- rws_serialize(x, mode)
+      identical(rws_serialize(x, mode), first)
+    }, logical(1))
+    expect_identical(same, c(wrapped = TRUE, frame = TRUE, closure = TRUE, promise = TRUE))
+  }
+
+  file <- tempfile()
+  on.exit(unlink(file))
+  env <- list2env(kept_parts())
+  rws_save(file, env)
+  first <- readBin(file, "raw", file.size(file))
+  rws_save(file, env)
+  expect_identical(readBin(file, "raw", file.size(file)), first)
+
+  # also when the write fails after the data inside a wrapper were kept
+  rws_register_wrapper("rws_failing", function(x) stop("the callback failed"), identity)
+  on.exit(rws_unregister_wrapper("rws_failing"), add = TRUE)
+  x <- kept_parts()$wrapped
+  skip_if_not(is_altrep(x$a))
+  skip_if(.Call(rws:::r_rws_maybe_shared, .Call(rws:::r_rws_altrep_data1, x$a)))
+  expect_error(rws_serialize(list(x, structure(1, class = "rws_failing"))), "the callback failed")
+  expect_false(.Call(rws:::r_rws_maybe_shared, .Call(rws:::r_rws_altrep_data1, x$a)))
+})
+
 test_that("sharing is read back from what other versions of R write", {
   # list(c(9, 9), v, v), where v is c(1, 2, 3), as two writers put it. From
   # R 4.0 on the first vector has one owner and is not a shared item, so 'v'
