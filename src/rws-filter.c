@@ -1923,20 +1923,6 @@ void rws_decode_double_dictionary(rws_reader* r, size_t bytes, size_t n, uint8_t
   }
 }
 
-/* The predictor resets to zero at every block. Its first residual is
-   the original pattern. No floating-point operation is involved. */
-void rws_decode_xor64(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest)
-{
-  rws_unshuffle(r->work, dest, bytes, width);
-  uint64_t previous = 0;
-  for (size_t i = 0; i < n; i += width) {
-    uint64_t delta;
-    memcpy(&delta, dest + i, sizeof(delta));
-    previous ^= delta;
-    memcpy(dest + i, &previous, sizeof(previous));
-  }
-}
-
 /* The first whole number, the minimum adjacent difference, bits per
    difference, exponent, and whether the top code is reserved for NA. */
 #define DELTA_HEADER 19

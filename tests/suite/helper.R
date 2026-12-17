@@ -548,7 +548,7 @@ uses_vector_chunks <- function(bytes) {
 written_blocks <- function(bytes) {
   filters <- c(
     "none", "shuffle", "shuffle", "pack", "pack", "patches", "patches",
-    "palette", "palette", "delta", "delta", "xor64", "predict", "predict", "column", "column", "scales", "double dictionary"
+    "palette", "palette", "delta", "delta", "unassigned", "predict", "predict", "column", "column", "scales", "double dictionary"
   )
   widths <- c(1, 4, 8, 4, 8)
 

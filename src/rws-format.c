@@ -88,7 +88,7 @@ rws_header rws_decode_header(rws_reader* r)
   return (rws_header) { extensions, flags, content };
 }
 
-/* A shuffled or XOR block always uses Zstandard. A sized filter stores
+/* A shuffled block always uses Zstandard. A sized filter stores
    its own variable-length payload verbatim. Only unfiltered blocks can
    use the record, prefix, hex and string-plane codecs. */
 enum { UNFILTERED, ZSTD_ONLY, PACKED, SIZED };
@@ -120,7 +120,6 @@ static const filter_info filters[] = {
   [RWS_FILTER_PALETTE8] = { 8, SIZED, 0, RWS_VERSION_PALETTE, COUNTERS(palette) },
   [RWS_FILTER_DELTA4]   = { 4, SIZED, 0, RWS_VERSION_DELTA, COUNTERS(delta) },
   [RWS_FILTER_DELTA8]   = { 8, SIZED, 0, RWS_VERSION_DELTA, COUNTERS(delta) },
-  [RWS_FILTER_XOR64]    = { 8, ZSTD_ONLY, 0, RWS_VERSION_XOR64, COUNTERS(xor64) },
   [RWS_FILTER_PREDICT4] = { 4, SIZED, 0, RWS_VERSION_PREDICT, COUNTERS(predict) },
   [RWS_FILTER_PREDICT8] = { 8, SIZED, 0, RWS_VERSION_PREDICT, COUNTERS(predict) },
   [RWS_FILTER_COLUMNS4] = { 4, SIZED, 0, RWS_VERSION_COLUMNS, COUNTERS(column) },
@@ -326,6 +325,10 @@ void rws_read_block_header(rws_reader* r, rws_block* b)
       (!(r->block_versions & RWS_VERSION_PREFIX) || b->filter != RWS_FILTER_NONE || !r->prefix.size))
     rws_corrupt("invalid text prefix");
 
+  /* An unassigned tag has no entry. */
+  if (info->width == 0)
+    rws_corrupt("unknown block filter");
+
   rws_features version = info->version;
   if (version == RWS_VERSION_COLUMNS)
     version |= RWS_VERSION_DERIVED;
@@ -340,9 +343,6 @@ void rws_read_block_header(rws_reader* r, rws_block* b)
     read_packing(r, b);
     b->filtered_size = rws_packed_size(b->size / info->width, b->packing.bits);
   }
-
-  if (b->filter == RWS_FILTER_XOR64 && b->codec != RWS_CODEC_ZSTD)
-    rws_corrupt("invalid xor64 block");
 
   if (info->layout == SIZED) {
     uint64_t bytes = raw_varint(r);
