@@ -838,6 +838,16 @@ void rws_writer_keep(rws_writer* w, SEXP x)
   SETCDR(w->kept, Rf_cons(x, CDR(w->kept)));
 }
 
+/* As with unpin(): R does not lower the counts of what a collected cell
+   held, and a later write would take a kept object for a shared one. */
+static void release_kept(SEXP kept)
+{
+  for (SEXP cell = CDR(kept); cell != R_NilValue; cell = CDR(cell))
+    SETCAR(cell, R_NilValue);
+
+  R_ReleaseObject(kept);
+}
+
 void rws_writer_close(rws_writer* w)
 {
   if (w->file != NULL)
@@ -868,7 +878,7 @@ void rws_writer_close(rws_writer* w)
   free(w->borrowed);
 
   if (w->kept != NULL)
-    R_ReleaseObject(w->kept);
+    release_kept(w->kept);
   release_pins(&w->pinned_objects, true);
   release_pins(&w->pinned_strings, false);
 
