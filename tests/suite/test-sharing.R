@@ -388,7 +388,7 @@ test_that("the elements of a list with two references are given no ids", {
   l <- list(c(1L, 2L), c(3, 4))
   bytes <- rws_serialize(l, compress = FALSE)
 
-  expect_identical(bytes[-seq_along(file_header(bytes))], c(
+  expect_identical(without_digest(bytes)[-seq_along(file_header(bytes))], c(
     as.raw(c(0x91, 0x02)),                                   # shared list of 2
     as.raw(c(0x0c, 0x02)), writeBin(1:2, raw(), endian = "little"),
     as.raw(c(0x0d, 0x02)), writeBin(c(3, 4), raw(), endian = "little"),
@@ -544,7 +544,7 @@ test_that("a shared default argument stays missing and is evaluated once", {
   expect_identical(bytes[[at]], as.raw(0x22))
   bytes[[at]] <- as.raw(0x02)
   for (first in 1:2) {
-    out <- rws_unserialize(bytes)
+    out <- rws_unserialize(redigest(bytes))
     expect_false(same_promise("x", out[[1]], out[[2]]))
     expect_identical(out[[1]]$n, 0)
     expect_identical(out[[first]]$x, 1)
@@ -987,8 +987,8 @@ test_that("sharing is read back from what other versions of R write", {
 
   # each: the first vector's tag and length, then a reference to 'v'
   streams <- list(
-    c(header, as.raw(c(0x0d, 0x02)), first, v, as.raw(c(0x01, 0x01)), end),
-    c(header, as.raw(c(0x8d, 0x02)), first, v, as.raw(c(0x01, 0x02)), end)
+    with_digest(c(header, as.raw(c(0x0d, 0x02)), first, v, as.raw(c(0x01, 0x01)), end)),
+    with_digest(c(header, as.raw(c(0x8d, 0x02)), first, v, as.raw(c(0x01, 0x02)), end))
   )
 
   for (bytes in streams) {
@@ -1032,7 +1032,7 @@ test_that("identical payloads preserve independent objects and genuine aliases",
   expect_false(same_object(out[[1]], out[[2]]))
   expect_false(same_object(out[[1]], out[[4]]))
   after[flags_byte] <- before[flags_byte]
-  expect_error(rws_unserialize(after), "length exceeds input size")
+  expect_error(rws_unserialize(redigest(after)), "length exceeds input size")
 
   Sys.setenv(RWS_DEDUP_PAYLOADS = "1")
   raw <- random_raw(16385)
@@ -1145,7 +1145,7 @@ test_that("feature bit 28 selects the extended payload history", {
   header <- file_header(rws_serialize(1L))
   header[flags_byte] <- header[flags_byte] | as.raw(32)
   expect_false(has_feature(header, 28))
-  bytes <- c(header, body, ref(0))
+  bytes <- with_digest(c(header, body, ref(0)))
   file <- tempfile()
   on.exit(unlink(file))
   writeBin(bytes, file)
@@ -1153,21 +1153,21 @@ test_that("feature bit 28 selects the extended payload history", {
     expect_identical(out, c(values, values[17]))
     expect_false(same_object(out[[17]], out[[18]]))
   }
-  expect_error(rws_unserialize(c(header, body, ref(16))), "invalid payload reference")
+  expect_error(rws_unserialize(with_digest(c(header, body, ref(16)))), "invalid payload reference")
 
   # The 16-slot history skips literals over 1 MiB.
   big <- c(rep(block(raw(2^18)), 4L), block(as.raw(1)))
   start <- block(c(as.raw(c(17, 3, 15)), varints(2^20 + 1)))
-  out <- rws_unserialize(c(header, start, big, literal(values[[1]]), ref(0)))
+  out <- rws_unserialize(with_digest(c(header, start, big, literal(values[[1]]), ref(0))))
   expect_identical(out, list(c(raw(2^20), as.raw(1)), values[[1]], values[[1]]))
 
   header[extension_bytes[3]] <- header[extension_bytes[3]] | as.raw(16)
-  expect_identical(rws_unserialize(c(header, body, ref(0))), c(values, values[1]))
-  expect_identical(rws_unserialize(c(header, body, ref(16))), c(values, values[17]))
-  expect_error(rws_unserialize(c(header, body, ref(17))), "invalid payload reference")
-  expect_error(rws_unserialize(c(header, ref(0))), "invalid payload reference")
+  expect_identical(rws_unserialize(with_digest(c(header, body, ref(0)))), c(values, values[1]))
+  expect_identical(rws_unserialize(with_digest(c(header, body, ref(16)))), c(values, values[17]))
+  expect_error(rws_unserialize(with_digest(c(header, body, ref(17)))), "invalid payload reference")
+  expect_error(rws_unserialize(with_digest(c(header, ref(0)))), "invalid payload reference")
   header[flags_byte] <- header[flags_byte] & as.raw(223)
-  expect_error(rws_unserialize(c(header, body, ref(0))), "payload window requires")
+  expect_error(rws_unserialize(with_digest(c(header, body, ref(0)))), "payload window requires")
 })
 
 test_that("a large literal shifts the slots of later small payloads", {
@@ -1231,7 +1231,7 @@ test_that("the payload byte budget counts skipped literals and evicts oldest fir
       if (mode == "compact") {
         # With only 16 MiB the final reference names an evicted slot.
         bytes[flags_byte] <- bytes[flags_byte] & as.raw(127)
-        expect_error(rws_unserialize(bytes), "invalid payload reference")
+        expect_error(rws_unserialize(redigest(bytes)), "invalid payload reference")
       }
 
       # Adding 3 MiB to a full window has to evict both a and b before

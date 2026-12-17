@@ -85,12 +85,12 @@ test_that("hex blocks require their feature and complete key and literal streams
     expect_true(has_feature(bytes, 32))
     header <- file_header(bytes)
     bytes[flags_byte + 4L] <- as.raw(0)
-    expect_error(rws_unserialize(bytes), "invalid hex block")
+    expect_error(rws_unserialize(redigest(bytes)), "invalid hex block")
 
     u32 <- function(x) writeBin(as.integer(x), raw(), endian = "little")
     block <- function(commands, offset = 24L, n = 34L, method = 8L) {
       data <- c(u32(offset), u32(length(commands)), raw(16L), zstd_frame(as.raw(commands)))
-      c(header, varints(n), as.raw(method), varints(length(data)), data)
+      with_digest(c(header, varints(n), as.raw(method), varints(length(data)), data))
     }
     # A filtered block is rejected before the incomplete literal run.
     expect_error(rws_unserialize(block(5, method = 0x18, n = 64)), "invalid hex block")
@@ -115,7 +115,7 @@ test_that("a hex block restores all four styles in key order", {
   block <- function(n, keys = 4L) {
     offset <- 8L + 16L * keys
     data <- c(writeBin(c(offset, length(commands)), raw(), endian = "little"), rep(key, keys), frame)
-    c(header, varints(n), as.raw(8), varints(length(data)), data)
+    with_digest(c(header, varints(n), as.raw(8), varints(length(data)), data))
   }
   expect_identical(rws_unserialize(block(147)), c(id, uuid, toupper(id), toupper(uuid)))
   # The final dashed key ends at 146, and the literal end marker at 147.

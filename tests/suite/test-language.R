@@ -382,7 +382,7 @@ test_that("a namespace that cannot be loaded is replaced by the global environme
   rename <- function(bytes) {
     at <- grepRaw("tools", bytes, fixed = TRUE)
     bytes[at:(at + 4)] <- charToRaw("t00ls")
-    bytes
+    redigest(bytes)
   }
 
   # before R 4.0.4, R warns whatever the variable says

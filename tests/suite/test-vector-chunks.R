@@ -225,7 +225,7 @@ test_that("the reader checks the vector chunk marker and both source bounds", {
   items <- c(as.raw(c(0x91, 2, 15)), varints(length(x)))
   fixture <- function(n, map, tail = raw(), kind = 15L) {
     record <- c(as.raw(kind), marker, varints(n), as.raw(map), tail, as.raw(31))
-    c(header, stored(items), stored(x), stored(record))
+    with_digest(c(header, stored(items), stored(x), stored(record)))
   }
   n <- length(x)
   first <- fixture(n + 1, c(rep(1, 64), 0), as.raw(42))
@@ -233,11 +233,11 @@ test_that("the reader checks the vector chunk marker and both source bounds", {
   last <- fixture(n + 1, c(0, rep(2, 64)), raw(4096))
   expect_identical(rws_unserialize(last), list(x, c(raw(4096), x[-seq_len(4095)])))
   first[extension_bytes[3]] <- as.raw(0)
-  expect_error(rws_unserialize(first), "invalid vector chunk reference")
+  expect_error(rws_unserialize(redigest(first)), "invalid vector chunk reference")
   expect_error(rws_unserialize(fixture(n - 1, 1)), "invalid vector chunk reference")
   # 16 MiB plus one needs a fourth byte in its varint.
   oversized <- stored(c(as.raw(15), marker, as.raw(c(129, 128, 128, 8))))
-  expect_error(rws_unserialize(c(header, stored(items), stored(x), oversized)), "invalid vector chunk reference")
+  expect_error(rws_unserialize(with_digest(c(header, stored(items), stored(x), oversized))), "invalid vector chunk reference")
   expect_error(rws_unserialize(fixture(n / 4, 1, kind = 12L)), "invalid vector chunk reference")
   expect_error(rws_unserialize(fixture(n, rep(3, 64))), "invalid vector chunk offset")
   expect_error(rws_unserialize(fixture(n + 1, rep(1, 65))), "invalid vector chunk offset")

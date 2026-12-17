@@ -528,7 +528,7 @@ test_that("a wrapper needs a valid registration to write and read", {
   expect_identical(rws_serialize(x), plain)
 
   bytes[flags_byte] <- plain[flags_byte]
-  expect_error(rws_unserialize(bytes), "invalid wrapped object")
+  expect_error(rws_unserialize(redigest(bytes)), "invalid wrapped object")
 })
 
 test_that("malformed wrapper tags and names are rejected before unwrapping", {
@@ -546,7 +546,7 @@ test_that("malformed wrapper tags and names are rejected before unwrapping", {
   for (flag in as.raw(c(0x80, 0x20, 0x40))) {
     bad <- bytes
     bad[[tag]] <- as.raw(bitwXor(as.integer(bytes[[tag]]), as.integer(flag)))
-    expect_error(rws_unserialize(bad), "invalid wrapped object")
+    expect_error(rws_unserialize(redigest(bad)), "invalid wrapped object")
   }
 
   # Both names here have one-byte lengths. Replace the class by NA or
@@ -554,11 +554,11 @@ test_that("malformed wrapper tags and names are rejected before unwrapping", {
   package <- tag + 2L + nchar("rws_test")
   for (name in as.raw(c(0, 2))) {
     bad <- c(bytes[seq_len(tag)], name, bytes[package:length(bytes)])
-    expect_error(rws_unserialize(bad), "invalid wrapper name")
+    expect_error(rws_unserialize(redigest(bad)), "invalid wrapper name")
   }
   bad <- bytes
   bad[[package]] <- as.raw(0)
-  expect_error(rws_unserialize(bad), "invalid wrapper name")
+  expect_error(rws_unserialize(redigest(bad)), "invalid wrapper name")
   expect_identical(calls, 0L)
 })
 

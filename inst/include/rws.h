@@ -16,7 +16,9 @@
  *
  * Paths must be non-NULL. They are in the native encoding and are not
  * tilde-expanded.
- * Readers require exactly one stream per file or memory span.
+ * Readers require exactly one stream per file or memory span, ending
+ * with a checksum of its bytes. Memory is checked before it is decoded,
+ * and a file at the end, before rws_load() installs any binding.
  *
  * The library itself is built without R's headers and refers to none of
  * R's symbols: it finds R's entry points when it is initialized. A program
@@ -112,7 +114,12 @@ typedef void* (*rws_lookup_fn)(const char* name, void* data);
  * where it adapts to the one it finds. The error for a
  * version of R that lacks something the library needs names what is
  * missing, and leaves the other functions here failing with an error of
- * their own.
+ * their own. Of R's internals, only those that every object can need
+ * under the running R are needed here, and those that rws stands in for
+ * an API function of a newer R with. From R 4.6 on, that leaves two. An
+ * R without one of the others makes only the objects that need it fail,
+ * with an error that names it: see "Relying on R's internals" in
+ * vignettes/implementation.Rmd.
  *
  * A function here that is called before the library is initialized also
  * fails with an R error, as long as R is initialized and a search of the

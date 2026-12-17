@@ -1,5 +1,5 @@
-add_executable(rws-embed embed.c)
-target_link_libraries(rws-embed PRIVATE rws::rws)
+add_executable(rws-embed embed.c lookup.c)
+target_link_libraries(rws-embed PRIVATE rws::rws ${CMAKE_DL_LIBS})
 
 # Let the test environment select R.
 set_target_properties(rws-embed PROPERTIES SKIP_BUILD_RPATH ON)

@@ -22,7 +22,7 @@ test_that("large double dictionaries save full-precision values and preserve exa
       expect_identical(attributes(restored), attributes(x))
       expect_true(identical(writeBin(as.vector(restored), raw()), writeBin(as.vector(x), raw())))
       bytes[extension_bytes[3]] <- as.raw(0)
-      expect_error(rws_unserialize(bytes), "unknown block filter")
+      expect_error(rws_unserialize(redigest(bytes)), "unknown block filter")
     }
   })
 })
@@ -104,29 +104,29 @@ test_that("readers check the double dictionary and every packed index", {
     short <- function(size) {
       method <- length(file_header(bytes)) + blocks$written[1] + 1L
       method <- varint_at(bytes, method)[2]
-      c(bytes[seq_len(method)], varints(size), bytes[at:length(bytes)])
+      redigest(c(bytes[seq_len(method)], varints(size), bytes[at:length(bytes)]))
     }
     expect_error(rws_unserialize(short(1L)), "invalid double dictionary length")
     expect_error(rws_unserialize(short(2L + 12L * length(x) / 8L)), "invalid double dictionary frame")
     for (n in c(0L, 1L, 2048L, 16385L)) {
       bad <- bytes
       bad[at + 0:1] <- writeBin(n, raw(), size = 2)
-      expect_error(rws_unserialize(bad), "invalid double dictionary size")
+      expect_error(rws_unserialize(redigest(bad)), "invalid double dictionary size")
     }
     bad <- bytes
     bad[at + 2L] <- as.raw(0)
-    expect_error(rws_unserialize(bad), "invalid double dictionary frame")
+    expect_error(rws_unserialize(redigest(bad)), "invalid double dictionary frame")
     # The same index width with one fewer value changes only the required
     # length of the decoded frame.
     bad <- bytes
     bad[at + 0:1] <- writeBin(length(unique(x)) - 1L, raw(), size = 2)
-    expect_error(rws_unserialize(bad), "invalid double dictionary frame")
+    expect_error(rws_unserialize(redigest(bad)), "invalid double dictionary frame")
     bad <- bytes
     # Keep the penultimate index valid. Only the last one is out of
     # bounds, by exactly one.
     last <- blocks$written[1] + blocks$written[2] + length(file_header(bytes))
     bad[last - 2:0] <- packed_codes(c(0L, length(unique(x))), 12L)
-    expect_error(rws_unserialize(bad), "invalid double dictionary index")
+    expect_error(rws_unserialize(redigest(bad)), "invalid double dictionary index")
   })
 })
 
@@ -173,9 +173,9 @@ test_that("the double dictionary needs four sampled matches and 4096 rows", {
     bad <- bytes
     size <- length(file_header(bytes)) + blocks$written[1] + 1L
     bad[size + 0:2] <- varints(32772L)
-    expect_error(rws_unserialize(bad), "invalid block\\)")
+    expect_error(rws_unserialize(redigest(bad)), "invalid block\\)")
     bytes[blocks$payload[2] + 0:1] <- writeBin(4097L, raw(), size = 2)
-    expect_error(rws_unserialize(bytes), "invalid double dictionary size")
+    expect_error(rws_unserialize(redigest(bytes)), "invalid double dictionary size")
   })
 })
 

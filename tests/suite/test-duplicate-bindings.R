@@ -157,17 +157,17 @@ test_that("only a repeated name can have a shadowed binding", {
 
   bad <- bytes
   bad[flags_byte] <- bad[flags_byte] & as.raw(0xbf)
-  expect_error(rws_unserialize(bad), "invalid binding flags")
+  expect_error(rws_unserialize(redigest(bad)), "invalid binding flags")
 
   for (count in c(0, 2)) {
     bad <- bytes
     bad[at + 1L] <- as.raw(count)
-    expect_error(rws_unserialize(bad), "invalid shadowed binding count")
+    expect_error(rws_unserialize(redigest(bad)), "invalid shadowed binding count")
   }
 
   bad <- bytes
   bad[at + 2L] <- as.raw(0)
-  expect_error(rws_unserialize(bad), "invalid binding flags")
+  expect_error(rws_unserialize(redigest(bad)), "invalid binding flags")
 
   # Change the later binding of y into a hidden one with no visible peer.
   e <- evalq(environment(), list(x = 1, y = 2), globalenv())
@@ -175,7 +175,7 @@ test_that("only a repeated name can have a shadowed binding", {
   at <- length(file_header(bytes)) + 6L
   bytes[flags_byte] <- bytes[flags_byte] | as.raw(0x40)
   bad <- c(bytes[seq_len(at - 1L)], as.raw(c(0xff, 1, 0x80)), bytes[-seq_len(at)])
-  expect_error(rws_unserialize(bad), "invalid shadowed binding")
+  expect_error(rws_unserialize(redigest(bad)), "invalid shadowed binding")
 })
 
 test_that("a shadowed active binding is inspected without calling it", {
@@ -187,7 +187,7 @@ test_that("a shadowed active binding is inspected without calling it", {
   at <- length(file_header(bytes)) + 10L
   expect_identical(bytes[at], as.raw(0x80))
   bytes[at] <- as.raw(0x8c)
-  out <- roundtrip(rws_unserialize(bytes))
+  out <- roundtrip(rws_unserialize(redigest(bytes)))
   expect_identical(out$x, 1)
   rm(x, envir = out)
   expect_true(bindingIsLocked("x", out))
@@ -320,14 +320,14 @@ test_that("a shadowed name cannot occupy another hash chain", {
   at <- length(file_header(bytes)) + 6L
   expect_identical(bytes[at + 0:3], as.raw(c(1, 2, 0xff, 1)))
   bytes[at] <- as.raw(2)
-  expect_error(rws_unserialize(bytes), "invalid shadowed binding count")
+  expect_error(rws_unserialize(redigest(bytes)), "invalid shadowed binding count")
 
   # A declared table size of 2^21 is capped on read. The count of
   # occupied chains still has to fit the number of visible bindings.
   large <- c(bytes[seq_len(at - 2L)], as.raw(c(0x80, 0x80, 0x80, 1)), bytes[at:length(bytes)])
-  expect_error(rws_unserialize(large), "invalid shadowed binding count")
+  expect_error(rws_unserialize(redigest(large)), "invalid shadowed binding count")
   large[at + 3L] <- as.raw(1)
-  out <- rws_unserialize(large)
+  out <- rws_unserialize(redigest(large))
   expect_identical(as.list(out), as.list(e))
   expect_lt(env.profile(out)$size, 100L)
 })

@@ -589,6 +589,9 @@ typedef struct rws_writer {
      comes; see rws_writer_open_file(). */
   char* file_buffer;
 
+  /* What has gone to 'file' after the header; see RWS_DIGEST_SIZE. */
+  rws_hash* hash;
+
   /* Set by rws_writer_start_blocks(): the buffer is then cut into blocks
      rather than written out, or grown, as it is. */
   bool blocks;
@@ -886,6 +889,18 @@ typedef struct rws_reader {
 
   FILE* file;       /* NULL when reading from memory */
   uint8_t* buffer;  /* input read from the file */
+
+  /* Reading a file: the bytes before its digest, how many of them have been
+     read, and the header up to the end of its bitmap, which is hashed after
+     the rest. See RWS_DIGEST_SIZE. */
+  uint64_t stream_size;
+  uint64_t offset;
+  rws_hash* hash;
+  uint8_t header[RWS_HEADER_MAX];
+  size_t header_size;
+
+  /* Reading memory: where it starts. */
+  const uint8_t* data;
   uint8_t* scratch; /* for spans too large for the buffer */
   size_t scratch_capacity;
 
@@ -920,7 +935,7 @@ typedef struct rws_reader {
   rws_zstd_decoder* decoder;
   uint32_t* codes;  /* for rws_unpack() */
 
-  SEXP tables;      /* protected list holding the two tables and the roots */
+  SEXP tables;      /* protected list holding the two tables, the roots and target_names */
   rws_id_table objects;
   rws_id_table strings;
   const SEXP* first_strings; /* STRING_PTR_RO() of the first page */
@@ -938,6 +953,8 @@ typedef struct rws_reader {
 
   SEXP root_env;    /* RWS_ROOT_ENV resolves to this; NULL when reading an object */
   SEXP unlocked;    /* workspace binding to lock again if assignment fails */
+  SEXP target_names; /* NULL until shadowed_by_name() lists them */
+  const struct rws_filling* filling; /* lists whose elements are being read; see read_list() */
 
 
   /* The variable of a workspace that is being read, for a message. */
@@ -991,7 +1008,8 @@ void rws_reader_close(rws_reader* r);
 
 RWS_NORETURN void rws_corrupt(const char* what);
 
-bool rws_reader_at_end(rws_reader* r);
+void rws_reader_check_memory(rws_reader* r);
+void rws_reader_check_end(rws_reader* r);
 
 /* Make at least 'n' bytes available at 'cur'; 'n' is at most the buffer capacity. */
 void rws_reader_fill(rws_reader* r, size_t n);

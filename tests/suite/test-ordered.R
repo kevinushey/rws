@@ -26,12 +26,12 @@ test_that("ordered doubles use block-local integer differences without changing 
       at <- blocks$payload[blocks$filter == "predict"][1L]
       bad <- after
       bad[at] <- as.raw(6L)
-      expect_error(rws_unserialize(bad), "unknown prediction method")
+      expect_error(rws_unserialize(redigest(bad)), "unknown prediction method")
       bad[at] <- as.raw(0L)
-      expect_error(rws_unserialize(bad), "invalid prediction method")
+      expect_error(rws_unserialize(redigest(bad)), "invalid prediction method")
       bad <- after
       bad[at + 1L] <- as.raw(0L)
-      expect_error(rws_unserialize(bad), "invalid prediction frame")
+      expect_error(rws_unserialize(redigest(bad)), "invalid prediction frame")
       # An older prediction bit permits entry to the decoder, but
       # cannot authorize the new methods or the wrong element width.
       legacy <- after
@@ -41,11 +41,11 @@ test_that("ordered doubles use block-local integer differences without changing 
       offset <- varint_at(after, start)[2]
       expect_identical(wrong[offset], as.raw(0xd0))
       wrong[offset] <- as.raw(0xc0)
-      expect_error(rws_unserialize(wrong), "unknown prediction method")
+      expect_error(rws_unserialize(redigest(wrong)), "unknown prediction method")
       legacy[extension_bytes[2]] <- as.raw(bitwAnd(as.integer(legacy[extension_bytes[2]]), 191L))
-      expect_error(rws_unserialize(legacy), "unknown prediction method")
+      expect_error(rws_unserialize(redigest(legacy)), "unknown prediction method")
       after[extension_bytes[2]] <- as.raw(bitwAnd(as.integer(after[extension_bytes[2]]), 191L))
-      expect_error(rws_unserialize(after), "unknown block filter|invalid prediction")
+      expect_error(rws_unserialize(redigest(after)), "unknown block filter|invalid prediction")
 
       disabled <- rws_serialize(x, TRUE)
       Sys.unsetenv("RWS_ORDERED")
@@ -114,12 +114,12 @@ test_that("ordered predictions decode known zigzag codes in little-endian planes
     }
     frames <- lapply(1:8, function(j) zstd_frame(codes[, j]))
     payload <- c(as.raw(method), do.call(c, frames))
-    bytes <- c(
+    bytes <- with_digest(c(
       header,
       as.raw(c(3, 0, 0x8d)), varints(128),
       varints(1024), as.raw(0xd0), varints(length(payload)), payload,
       as.raw(c(1, 0, 31))
-    )
+    ))
     expect_identical(writeBin(rws_unserialize(bytes), raw()), writeBin(expected, raw()))
   }
   check(4, c("801ffffffffffffe", "7fe0000000000000", "0000000000000002", "7fe0000000000000"))

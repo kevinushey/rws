@@ -20,7 +20,7 @@ check_column <- function(x, option, stat, methods = NULL) {
     expect_true(identical(y, x, num.eq = FALSE, single.NA = FALSE, attrib.as.set = FALSE))
     unmarked <- bytes
     unmarked[extension_bytes] <- before[extension_bytes]
-    expect_error(rws_unserialize(unmarked), "unknown block filter")
+    expect_error(rws_unserialize(redigest(unmarked)), "unknown block filter")
     bytes
   }
   bytes <- compare(TRUE)
@@ -427,7 +427,7 @@ test_that("column blocks have independent decoding examples and validate their h
     params <- writeBin(as.integer(c(start, slope, exceptions)), raw())
     payload <- c(as.raw(c(method, keys, exponent)), params, frame)
     tag <- if (real) c(varints(128), as.raw(0xf0)) else as.raw(c(64, 0xe0))
-    c(header, prefix, tag, varints(length(payload)), payload, as.raw(c(1, 0, 31)))
+    with_digest(c(header, prefix, tag, varints(length(payload)), payload, as.raw(c(1, 0, 31))))
   }
 
   # Stable signed order by (a, b) visits the fourth, second, third
