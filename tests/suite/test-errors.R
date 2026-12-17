@@ -673,6 +673,19 @@ test_that("an object read inside an environment cannot then hold what holds it d
     expect_identical(out[[2]][], c(out[[1]]$x))
   }
 
+  # That holds where the vector (id six, or five after B without an
+  # attribute) is read beside B (id four) in the environment, and the
+  # outer list refers to it after.
+  beside <- function(..., id) item(0x91, 2, env(0x91, 2, ..., 0x9b, 4), 0x01, id)
+  for (bytes in b[c(1, 12)])
+    expect_error(rws_unserialize(beside(bytes, id = 5)), "object contains itself")
+  for (bytes in list(b[[6]], b[[11]], c(0xb1, 1, 0, attribute(back), 0))) {
+    out <- rws_unserialize(beside(bytes, id = 6))
+    expect_true(same_object(attr(out[[1]]$x[[1]], "a"), out))
+    expect_true(same_object(out[[1]]$x[[2]], out[[2]]))
+    expect_null(attributes(out[[2]]))
+  }
+
   # The same with a pairlist (id zero) of one cell holding the environment,
   # and B as its tail.
   pairlist <- item(0x93, 1, 0, 0, env(0x93, 1, 0, 0, 0, back), 0x01, 3)

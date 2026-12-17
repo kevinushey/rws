@@ -179,26 +179,41 @@ test_that("a wrapper and the vector inside it make no loop", {
 })
 
 test_that("a vector after a wrapper whose attributes lead to what holds it makes no loop", {
-  # The wrapper is read first, inside the environment, and has the data.
+  # The wrapper is read first, inside an environment, and has the data.
   # Its attribute is the list that holds the vector, so a wrapper around
-  # it would put the vector inside itself. The vector takes the contents
-  # alone, sharing the elements of a list.
+  # it would put the vector inside itself, whether the vector is read in
+  # that list, beside the wrapper, or in another environment. The vector
+  # takes the contents alone, sharing the elements of a list.
   for (x in list(runif(1000), lapply(1:100, function(i) runif(10)))) {
-    e <- new.env(parent = emptyenv())
-    outer <- list(e, x)
-    w <- x
-    attr(w, "back") <- outer
-    e$w <- w
-    if (!is_altrep(w))
-      next
+    for (shape in c("in the list", "beside", "apart")) {
+      e1 <- new.env(parent = emptyenv())
+      e2 <- new.env(parent = emptyenv())
+      outer <- if (shape == "apart") list(e1, e2, x) else list(e1, x)
+      w <- x
+      attr(w, "back") <- outer
+      if (!is_altrep(w))
+        next
+      if (shape == "beside")
+        e1$pair <- list(w, x)
+      else
+        e1$w <- w
+      if (shape == "apart")
+        e2$x <- x
 
-    out <- roundtrip(outer)
-    expect_true(same_object(attr(out[[1]]$w, "back"), out))
-    expect_false(is_altrep(out[[2]]) && same_object(altrep_data1(out[[2]]), out[[1]]$w))
-    expect_identical(out[[2]][], x)
-    expect_identical(c(out[[1]]$w), x)
-    if (is.list(x))
-      expect_true(same_object(out[[2]][[100]], out[[1]]$w[[100]]))
+      out <- roundtrip(outer)
+      w_out <- if (shape == "beside") out[[1]]$pair[[1]] else out[[1]]$w
+      x_out <- out[[length(out)]]
+      expect_true(same_object(attr(w_out, "back"), out))
+      expect_false(is_altrep(x_out) && same_object(altrep_data1(x_out), w_out))
+      expect_identical(x_out[], x)
+      expect_identical(c(w_out), x)
+      if (shape == "beside")
+        expect_true(same_object(out[[1]]$pair[[2]], x_out))
+      if (shape == "apart")
+        expect_true(same_object(out[[2]]$x, x_out))
+      if (is.list(x))
+        expect_true(same_object(x_out[[100]], w_out[[100]]))
+    }
   }
 })
 

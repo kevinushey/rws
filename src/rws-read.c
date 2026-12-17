@@ -431,23 +431,27 @@ static inline void settle_reach(rws_reader* r, R_xlen_t id, size_t mark)
   settle_vector_reach(r, id, mark, r->reach.n_pending);
 }
 
-/* reached() for what the completed object 'id' holds other than its
-   attributes, noting what it reaches by. */
-static RWS_NOINLINE R_xlen_t note_contents_reach(rws_reader* r, R_xlen_t id)
+/* reached() for what the object 'id' holds through its attributes, or
+   for what it holds otherwise; -1 until it is complete. Noting what the
+   latter reaches by is for a copy of the object without its attributes. */
+static RWS_NOINLINE R_xlen_t reached_through(rws_reader* r, R_xlen_t id, bool attributes, bool note)
 {
   if (!(object_bits(r, id) & RWS_NODE_BIT))
     return -1;
 
   rws_reach_node node = *find_node(&r->reach, id);
+  size_t from = attributes ? node.contents : 0;
+  size_t to = attributes ? node.count : node.contents;
   R_xlen_t highest = -1;
-  for (size_t i = 0; i < node.contents; i++) {
+  for (size_t i = from; i < to; i++) {
     R_xlen_t entry = r->reach.entries[node.start + i];
     R_xlen_t reached_by_entry = reached(r, entry);
     if (reached_by_entry < 0)
       continue;
     if (reached_by_entry > highest)
       highest = reached_by_entry;
-    note_reach(r, entry);
+    if (note)
+      note_reach(r, entry);
   }
 
   return highest;
@@ -2101,16 +2105,20 @@ static RWS_NOINLINE SEXP read_same_data(rws_reader* r, uint8_t tag)
   /* A wrapper around 'data' holds its attributes too. When a wrapper is
      written before the vector inside it, the writer gives the wrapper the
      data, and its attributes can lead back through an environment to what
-     holds the vector. Then the vector is a copy that holds only what the
-     contents of 'data' hold. */
+     holds the vector, wherever that is read. So when they lead to an open
+     object, the vector is a copy that holds only what the contents of
+     'data' hold. */
   SEXP x;
-  R_xlen_t highest = reached(r, provider);
-  if (highest < r->open_from) {
-    if (highest >= 0)
+  if (reached_through(r, provider, true, false) < 0) {
+    R_xlen_t highest = reached(r, provider);
+    if (highest >= 0) {
+      if (highest >= r->open_from)
+        rws_corrupt("object contains itself");
       note_reach(r, provider);
+    }
     x = rws_wrap(data);
   } else {
-    if (is_open(r, provider) || note_contents_reach(r, provider) >= r->open_from)
+    if (reached_through(r, provider, false, true) >= r->open_from)
       rws_corrupt("object contains itself");
     x = rws_copy_contents(data);
   }
