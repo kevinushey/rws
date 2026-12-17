@@ -572,6 +572,8 @@ static size_t optional_index(const char* name)
 static void require_internal(lookup* l, const char* name)
 {
   size_t i = optional_index(name);
+  if (required_internals[i])
+    return;
   required_internals[i] = true;
 
   void* address;

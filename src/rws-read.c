@@ -1151,14 +1151,32 @@ typedef struct hash_layout {
 
 /*
  * Whether the target binds 'sym' more than once, under an R without the
- * internal that finds a binding's cell: its names, as R lists them, then
+ * internal that finds a binding's cell: the names of its bindings then
  * have 'sym' twice. They are listed once, as only R's internals can shadow
  * a binding, and so an unwrap method cannot without them either.
  */
 static bool shadowed_by_name(rws_reader* r, SEXP sym)
 {
   if (r->target_names == NULL) {
-    SEXP names = PROTECT(R_lsInternal3(r->root_env, TRUE, FALSE));
+    SEXP env = r->root_env;
+    SEXP frame = rws_has_frames() ? rws_frame(env, RWS_USE_SHADOWED) : R_NilValue;
+    SEXP names;
+    if (frame != R_NilValue) {
+      /* not R_lsInternal3(), which fails on a cell without a name */
+      R_xlen_t n = 0;
+      for (SEXP cell = frame; cell != R_NilValue; cell = CDR(cell))
+        n += TAG(cell) != R_NilValue;
+
+      names = PROTECT(Rf_allocVector(STRSXP, n));
+      R_xlen_t i = 0;
+      for (SEXP cell = frame; cell != R_NilValue; cell = CDR(cell))
+        if (TAG(cell) != R_NilValue)
+          SET_STRING_ELT(names, i++, PRINTNAME(TAG(cell)));
+    } else {
+      /* a hashed table, whose cells all have names */
+      names = PROTECT(R_lsInternal3(env, TRUE, FALSE));
+    }
+
     if (Rf_any_duplicated(names, FALSE) == 0)
       names = Rf_allocVector(STRSXP, 0);
     SET_VECTOR_ELT(r->tables, 3, r->target_names = names);

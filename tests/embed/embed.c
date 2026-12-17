@@ -1289,7 +1289,10 @@ static void run_without(void* data)
   char message[256] = "";
   R_tryCatchError(init_without, NULL, note_message, message);
   if (required) {
-    *failed = strstr(message, "does not have what rws needs of it") == NULL || strstr(message, hidden) == NULL;
+    /* naming it once, though more than one choice can need it */
+    const char* lacks = "does not have what rws needs of it: ";
+    const char* named = strstr(message, lacks);
+    *failed = named == NULL || strcmp(named + strlen(lacks), hidden) != 0;
     if (*failed)
       printf("FAILED: initializing without %s: '%s', where an error naming it was expected\n", hidden, message);
   } else if (message[0] != '\0') {

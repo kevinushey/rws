@@ -187,6 +187,36 @@ test_that("a wrapper is read as a copy under an R without R_tryWrap", {
   out <- rws_unserialize(bytes)
   expect_false(is_altrep(out$labelled))
   expect_identical(out, list(data = data, labelled = labelled))
+
+  # a wrapper with metadata, around data that is reachable as well
+  wrapped <- .Internal(wrap_meta(data, 1L, 1L))
+  attr(wrapped, "note") <- "sorted"
+  skip_if_not(is_altrep(wrapped) && same_object(altrep_data1(wrapped), data))
+  value <- list(wrapped = wrapped, data = data)
+  out <- rws_unserialize(rws_serialize(value))
+  expect_false(is_altrep(out$wrapped))
+  expect_identical(out, value)
+})
+
+test_that("ALTREP wrappers need LEVELS from R 4.6.2 on", {
+  skip_unless_optional("LEVELS")
+  data <- rep(c(1, 2, 3), 100L)
+  wrapped <- .Internal(wrap_meta(data, 1L, 1L))
+  skip_if_not(is_altrep(wrapped))
+  value <- list(wrapped = wrapped, data = data)
+
+  forget_internals("LEVELS")
+  on.exit(forget_internals("LEVELS", FALSE))
+  if (getRversion() >= "4.6.2") {
+    expect_error(
+      rws_serialize(value),
+      sprintf("^rws: R %s does not have LEVELS, which rws needs for ALTREP wrappers$", getRversion())
+    )
+  } else {
+    out <- rws_unserialize(rws_serialize(value))
+    expect_true(is_altrep(out$wrapped))
+    expect_identical(out, value)
+  }
 })
 
 test_that("a workspace stops at a target's shadowed binding without the cell lookup", {
@@ -201,8 +231,11 @@ test_that("a workspace stops at a target's shadowed binding without the cell loo
   expect_error(rws_load(file, into), "^rws: target already has shadowed bindings for 'x'$")
   expect_identical(as.list(into), list(x = 1, x = 2))
 
-  # a name that is bound once is replaced
+  # a name that is bound once is replaced, beside a cell without a name
   into <- list2env(list(x = 0), parent = emptyenv())
+  expect_identical(rws_load(file, into), c("x", "y"))
+  expect_identical(mget(c("x", "y"), into), list(x = 3, y = 4))
+  into <- evalq(environment(), pairlist(1, x = 2), baseenv())
   expect_identical(rws_load(file, into), c("x", "y"))
   expect_identical(mget(c("x", "y"), into), list(x = 3, y = 4))
 })
