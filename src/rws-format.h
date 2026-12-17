@@ -22,8 +22,8 @@
  *
  * Counts and IDs outside vector payloads are LEB128 varints.
  *
- * With RWS_HEADER_BLOCKS, everything after the header is a sequence of
- * blocks, which decode to the content and RWS_END:
+ * With RWS_HEADER_BLOCKS, everything between the header and the digest is
+ * a sequence of blocks, which decode to the content and RWS_END:
  *
  *   block    decoded size, method byte, [packing], [stored size], data
  *

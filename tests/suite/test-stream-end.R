@@ -134,31 +134,39 @@ test_that("a damaged raw vector is rejected before any unwrap callback runs", {
   }
 })
 
-test_that("a file that grows while it is read has trailing data", {
+test_that("a file that changes size while it is read is rejected", {
   file <- tempfile()
-  grow <- FALSE
+  change <- "none"
   unwrap <- function(value) {
-    if (grow)
+    if (change == "grow")
       cat("x", file = file, append = TRUE)
+    if (change == "shrink")
+      writeBin(head(bytes, -1L), file)
 
-    structure(list(value = value), class = "rws_growing")
+    structure(list(value = value), class = "rws_resized")
   }
-  rws_register_wrapper("rws_growing", function(x) x$value, unwrap)
+  rws_register_wrapper("rws_resized", function(x) x$value, unwrap)
   on.exit({
-    rws_unregister_wrapper("rws_growing")
+    rws_unregister_wrapper("rws_resized")
     unlink(file)
   })
 
-  # The reader takes the size of the file when it opens it, so only its
-  # last check, for the end of the file, sees a byte appended since.
-  x <- structure(list(value = 1:10), class = "rws_growing")
+  # The reader takes the size of the file when it opens it, and reads up
+  # to the digest. Only reading the digest and looking for the end of the
+  # file see a change since.
+  x <- structure(list(value = 1:10), class = "rws_resized")
   for (mode in c("none", "balanced")) {
     rws_write(x, file, mode)
-    grow <- FALSE
+    bytes <- readBin(file, "raw", file.size(file))
+    change <- "none"
     expect_identical(rws_read(file), x)
 
-    grow <- TRUE
+    change <- "grow"
     expect_error(rws_read(file), "trailing")
+
+    writeBin(bytes, file)
+    change <- "shrink"
+    expect_error(rws_read(file), "unexpected end")
   }
 })
 
