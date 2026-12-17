@@ -1,0 +1,62 @@
+R's check of a serialized ALTREP class, from R's trunk (r90650, R bug
+19047: "Loading a malicious .rds file can crash R"). R 4.6.2 does not have
+it: an input that rws reads with R's own serializer can make R index past
+its table of types in type2char(), or take the name of a package that is
+not a symbol. altrep-serialized-class.rws is such an input; the fuzzer
+starts from it, so it fails at once without this. Drop both once the R in
+Dockerfile has the fix.
+
+--- a/src/main/altrep.c
++++ b/src/main/altrep.c
+@@ -276,6 +276,41 @@ ALTREP_SERIALIZED_CLASS(SEXP x)
+ static SEXP find_namespace(void *data) { return R_FindNamespace((SEXP) data); }
+ static SEXP handle_namespace_error(SEXP cond, void *data) { return R_NilValue; }
+ 
++static bool valid_altrep_serialized_type(int type)
++{
++    switch(type) {
++    case LGLSXP:
++    case INTSXP:
++    case REALSXP:
++    case CPLXSXP:
++    case STRSXP:
++    case RAWSXP:
++    case VECSXP:
++    case EXPRSXP:
++	return true;
++    default:
++	return false;
++    }
++}
++
++static bool valid_altrep_serialized_class(SEXP info)
++{
++    if (TYPEOF(info) != LISTSXP)
++	return FALSE;
++    SEXP rest = CDR(info);
++    if (TYPEOF(rest) != LISTSXP)
++	return FALSE;
++    rest = CDR(rest);
++    if (TYPEOF(rest) != LISTSXP || CDR(rest) != R_NilValue)
++	return FALSE;
++
++    SEXP stype = CAR(rest);
++    return TYPEOF(CAR(info)) == SYMSXP &&
++	TYPEOF(CADR(info)) == SYMSXP &&
++	TYPEOF(stype) == INTSXP && XLENGTH(stype) == 1 &&
++	valid_altrep_serialized_type(INTEGER0(stype)[0]);
++}
++
+ static SEXP ALTREP_UNSERIALIZE_CLASS(SEXP info)
+ {
+     if (TYPEOF(info) == LISTSXP) {
+@@ -298,6 +333,9 @@ static SEXP ALTREP_UNSERIALIZE_CLASS(SEXP info)
+ attribute_hidden SEXP
+ ALTREP_UNSERIALIZE_EX(SEXP info, SEXP state, SEXP attr, int objf, int levs)
+ {
++    if (! valid_altrep_serialized_class(info))
++	error("invalid ALTREP serialized class");
++
+     SEXP csym = ALTREP_SERIALIZED_CLASS_CLSSYM(info);
+     SEXP psym = ALTREP_SERIALIZED_CLASS_PKGSYM(info);
+     int type = ALTREP_SERIALIZED_CLASS_TYPE(info);

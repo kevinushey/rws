@@ -1,0 +1,3 @@
+language: c
+# The same Ubuntu as the image the fuzzer is built in: see Dockerfile.
+base_os_version: ubuntu-24-04
