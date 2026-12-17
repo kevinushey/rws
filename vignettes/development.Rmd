@@ -238,6 +238,13 @@ These inputs are bytes of the format as it was when they were added: a
 change to the format makes the test name the ones to write again, as a
 change to the digest did.
 
+rws reads some objects with R's own serializer, so the fuzzer also
+reaches bugs in R. A finding whose stack is in R's code below
+`R_Unserialize()` is one of those. If R has fixed it since the version
+in `.clusterfuzzlite/Dockerfile`, add the fix to
+`.clusterfuzzlite/r-patches/`, with the input beside it, and drop both
+once that version of R has the fix. Otherwise, report it to R.
+
 ## Rust crate
 
 Test the Rust crate through R's front-end, which sets `R_HOME` and the

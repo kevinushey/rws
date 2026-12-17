@@ -22,11 +22,16 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         zlib1g-dev \
     && rm -rf /var/lib/apt/lists/*
 
+# r-patches/ holds fixes that R has made since this version to code that
+# rws reaches, as R's own serializer, which rws reads some objects with.
+# Without them the fuzzer would report those bugs of R again.
 ARG R_VERSION=4.6.2
+COPY .clusterfuzzlite/r-patches /tmp/r-patches
 RUN curl -fsSL --retry 5 "https://cloud.r-project.org/src/base/R-4/R-$R_VERSION.tar.gz" -o /tmp/R.tar.gz \
     && mkdir /tmp/R \
     && tar -xzf /tmp/R.tar.gz -C /tmp/R --strip-components=1 \
     && cd /tmp/R \
+    && for patch in /tmp/r-patches/*.patch; do patch -p1 --forward --no-backup-if-mismatch < "$patch" || exit 1; done \
     && ./configure \
         CC=gcc CFLAGS="-g -O2 -fno-omit-frame-pointer" \
         CXX=g++ CXXFLAGS="-g -O2 -fno-omit-frame-pointer" \
@@ -47,7 +52,7 @@ RUN curl -fsSL --retry 5 "https://cloud.r-project.org/src/base/R-4/R-$R_VERSION.
     && make -j"$(nproc)" \
     && make install \
     && cd / \
-    && rm -rf /tmp/R /tmp/R.tar.gz
+    && rm -rf /tmp/R /tmp/R.tar.gz /tmp/r-patches
 
 COPY . $SRC/rws
 COPY .clusterfuzzlite/build.sh $SRC/build.sh
