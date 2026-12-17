@@ -111,9 +111,13 @@ typedef struct rws_runtime {
   rws_varloc (*find_var_loc_in_frame)(SEXP env, SEXP sym);
 
   /* R internals that there is doing without, and NULL under an R that
-     does not have them: see rws_wrap() and rws_utf8_locale() */
+     does not have them: see rws_wrap(), rws_utf8_locale() and
+     rws_interrupt_requested() */
   SEXP (*try_wrap)(SEXP x);
   const unsigned char* utf8_locale; /* R's 'utf8locale' */
+  volatile unsigned char* interrupts_pending;   /* R's 'R_interrupts_pending' */
+  volatile unsigned char* interrupts_suspended; /* R's 'R_interrupts_suspended' */
+  volatile unsigned char* user_break;           /* R's 'UserBreak', which R has only on Windows */
 
   /* R's API, by version: after each is the version whose entry point it is */
   int (*maybe_shared)(SEXP x);                                    /* 4.5 */
@@ -349,6 +353,26 @@ static inline bool rws_utf8_locale(void)
 {
   return rws_r.utf8_locale != NULL && *rws_r.utf8_locale != 0;
 }
+
+/*
+ * Look for an interrupt as R_CheckUserInterrupt() does, but without running
+ * R's event handlers first. They can run R code, which would make every
+ * look a callback for the writer to ready itself for. Ctrl-C in a terminal
+ * notes an interrupt in the flags that are read instead, and so do the
+ * front ends of RStudio and Positron, from outside R's event loop. What
+ * goes unseen is an interrupt that only an event handler notes, as the Stop
+ * button of R.app or of Rgui does, and the time limits of setTimeLimit().
+ *
+ * Returns whether to call rws_take_interrupt(), which can run R code: R
+ * code that handles an interrupt can resume what it interrupted, and then
+ * rws_take_interrupt() returns. Under an R whose flags rws cannot find,
+ * that is every time, and rws_take_interrupt() calls R_CheckUserInterrupt().
+ *
+ * The flags are as wide as an int, or one byte if R makes them bools. One
+ * byte of each is read, the lowest, as in rws_utf8_locale().
+ */
+bool rws_interrupt_requested(void);
+void rws_take_interrupt(void);
 
 /* The flags that LEVELS() returns, as R's Defn.h has them. */
 #define RWS_LEVELS_LOCKED (1 << 14)       /* of a binding cell */
