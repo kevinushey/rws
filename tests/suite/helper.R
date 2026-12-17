@@ -163,6 +163,24 @@ bitmap_end <- function(bytes) {
   11L + as.integer(bytes[11])
 }
 
+# Every stream ends with a digest of the bytes before it; see
+# RWS_DIGEST_SIZE in src/rws-format.h. A test that changes a stream, or
+# makes one, gives it the digest that it would have been written with,
+# so that the reader decodes it.
+digest_size <- 8L
+
+without_digest <- function(bytes) {
+  bytes[seq_len(length(bytes) - digest_size)]
+}
+
+with_digest <- function(stream) {
+  c(stream, .Call(rws:::r_rws_digest, stream))
+}
+
+redigest <- function(bytes) {
+  with_digest(without_digest(bytes))
+}
+
 file_header <- function(bytes) {
   size <- bitmap_end(bytes)
   if (has_feature(bytes, 1L))
@@ -537,7 +555,7 @@ written_blocks <- function(bytes) {
   blocks <- list()
   at <- length(file_header(bytes)) + 1L
 
-  while (at <= length(bytes)) {
+  while (at <= length(bytes) - digest_size) {
     start <- at
 
     size <- varint_at(bytes, at)

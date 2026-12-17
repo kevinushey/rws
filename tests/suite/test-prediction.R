@@ -48,7 +48,7 @@ check_prediction <- function(x, method) {
   expect_gt(stats[[method]], 0)
   expect_lt(length(bytes), length(before))
   expect_identical(sum(stats[c("adjacent", "stride", "difference", "lookup")]), stats[["predict_blocks"]])
-  expect_identical(sum(stats[grepl("_bytes$", names(stats))]), length(bytes) - as.numeric(length(file_header(bytes))))
+  expect_identical(sum(stats[grepl("_bytes$", names(stats))]), length(without_digest(bytes)) - as.numeric(length(file_header(bytes))))
   blocks <- written_blocks(bytes)
   expect_identical(sum(blocks$written[blocks$filter == "predict"]), stats[["predict_bytes"]])
   expect_serialized_as_written(x, TRUE)
@@ -56,7 +56,7 @@ check_prediction <- function(x, method) {
   y <- rws_unserialize(bytes)
   expect_true(identical(x, y, num.eq = FALSE, single.NA = FALSE))
   bytes[extension_bytes] <- before[extension_bytes]
-  expect_error(rws_unserialize(bytes), "unknown block filter")
+  expect_error(rws_unserialize(redigest(bytes)), "unknown block filter")
   y
 }
 
@@ -268,7 +268,7 @@ test_that("prediction blocks require valid keys, strides and residuals", {
     items <- c(items, as.raw(c(0x8c, 16)))
     prefix <- c(varints(length(items)), as.raw(0), items)
     payload <- c(as.raw(c(method, keys)), writeBin(parameter, raw()), special, frame)
-    c(header, prefix, as.raw(c(64, 0xc0, length(payload))), payload, as.raw(c(1, 0, 31)))
+    with_digest(c(header, prefix, as.raw(c(64, 0xc0, length(payload))), payload, as.raw(c(1, 0, 31))))
   }
   expect_identical(rws_unserialize(block()), integer(16))
   # Pin the on-disk key hashes independently of the writer. The first

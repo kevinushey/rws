@@ -15,7 +15,7 @@ test_that("compact shares irregular missing positions across double columns", {
     expect_identical(written_bytes(x, "compact"), bytes)
     expect_identical(rws_unserialize(bytes), x)
     bytes[extension_bytes[2]] <- as.raw(bitwAnd(as.integer(bytes[extension_bytes[2]]), 239L))
-    expect_error(rws_unserialize(bytes), "invalid missingness mask")
+    expect_error(rws_unserialize(redigest(bytes)), "invalid missingness mask")
   })
 })
 
@@ -227,14 +227,14 @@ test_that("mask slots and dense payload lengths are checked before expansion", {
   header[extension_bytes[2]] <- as.raw(16)
   marker <- as.raw(c(248, rep(255, 8), 1))
   first <- c(as.raw(12), marker, as.raw(c(0, 31)))
-  bytes <- c(header, varints(length(first)), as.raw(0), first)
+  bytes <- with_digest(c(header, varints(length(first)), as.raw(0), first))
   expect_error(rws_unserialize(bytes), "invalid missingness mask")
   a <- rep(c(NA_integer_, 1L), 2048)
   b <- rep(c(NA_integer_, 2L), 2048)
   stream <- function(slot = 0, tag = 12, dense = rep(2L, 2048)) {
     payload <- c(as.raw(c(17, 2, 12)), varints(length(a)), writeBin(a, raw()),
                  as.raw(tag), marker, as.raw(slot), writeBin(dense, raw()), as.raw(31))
-    c(header, varints(length(payload)), as.raw(0), payload)
+    with_digest(c(header, varints(length(payload)), as.raw(0), payload))
   }
   expect_identical(rws_unserialize(stream()), list(a, b))
   expect_error(rws_unserialize(stream(slot = 1)), "invalid missingness mask slot")
@@ -247,7 +247,7 @@ test_that("mask slots and dense payload lengths are checked before expansion", {
     items <- do.call(c, lapply(prefix, integer_item))
     payload <- c(as.raw(c(17, length(prefix) + 1L)), items, as.raw(12), marker,
                  as.raw(slot), writeBin(rep(2L, 2048), raw()), as.raw(31))
-    bytes <- c(header, varints(length(payload)), as.raw(0), payload)
+    bytes <- with_digest(c(header, varints(length(payload)), as.raw(0), payload))
     expect_identical(rws_unserialize(bytes), c(prefix, list(b)))
   }
 

@@ -14,7 +14,7 @@ test_that("fixed-width character vectors compete with ordinary text blocks", {
         expect_identical(after, written_bytes(x, mode))
         expect_identical(rws_unserialize(after), x)
         after[extension_bytes[3]] <- as.raw(bitwAnd(as.integer(after[extension_bytes[3]]), 254L))
-        expect_error(rws_unserialize(after), "invalid string planes")
+        expect_error(rws_unserialize(redigest(after)), "invalid string planes")
       }
     }
 
@@ -23,7 +23,7 @@ test_that("fixed-width character vectors compete with ordinary text blocks", {
     expect_true(has_feature(bytes, 24))
     stats <- .Call(rws:::r_rws_diagnostics, boundary)
     expect_identical(stats[["shuffled_blocks"]], 1)
-    expect_identical(stats[["shuffled_bytes"]], as.numeric(length(bytes) - length(file_header(bytes))))
+    expect_identical(stats[["shuffled_bytes"]], as.numeric(length(bytes) - length(file_header(bytes)) - digest_size))
     expect_identical(sum(stats[1:6]), as.numeric(length(bytes)))
 
     for (x in list(ids[1:1023], ids[1:20], rep(ids[1:100], 300), paste(state.name, 1:10000))) {
@@ -74,7 +74,7 @@ test_that("string planes preserve all headers, including references and encoding
 test_that("string planes run from the first column through the last partial row", {
   x <- sprintf("%03d", 1:100)
   bytes <- rws_serialize(x, FALSE)
-  body <- bytes[-seq_along(file_header(bytes))]
+  body <- without_digest(bytes)[-seq_along(file_header(bytes))]
   stride <- 4L
   expect_true(length(body) %% stride != 0)
   indices <- seq_along(body) - 1L
@@ -82,13 +82,13 @@ test_that("string planes run from the first column through the last partial row"
   header <- file_header(rws_serialize(x, TRUE))
   header[extension_bytes[3]] <- as.raw(1)
   block <- c(varints(length(body)), as.raw(7), varints(length(frame) + 1), as.raw(stride), frame)
-  expect_identical(rws_unserialize(c(header, block)), x)
+  expect_identical(rws_unserialize(with_digest(c(header, block))), x)
 })
 
 test_that("string planes validate the stride and the compressed bytes", {
   header <- file_header(rws_serialize(1, TRUE))
   header[extension_bytes[3]] <- as.raw(1)
-  block <- function(..., method = 7) c(header, as.raw(c(100, method, ...)))
+  block <- function(..., method = 7) with_digest(c(header, as.raw(c(100, method, ...))))
   expect_error(rws_unserialize(block(2, 6, 1, method = 0x17)), "invalid string planes")
   expect_error(rws_unserialize(block(2, 1, 1)), "invalid string planes")
   expect_error(rws_unserialize(block(1, 6)), "invalid string planes")

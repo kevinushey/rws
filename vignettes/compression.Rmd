@@ -159,8 +159,8 @@ From this build on, upgrade readers before writers. A newer writer can
 use an encoding that an older reader lacks.
 
 The reader checks the format version and required features before
-restoring workspace bindings. Other errors can occur later in a load,
-so use a fresh environment if partial results would be a problem.
+it reads any values. Other errors can occur later in a load, but
+`rws_load()` assigns nothing until it has read the whole file.
 
 The format is provisional until the first CRAN release of rws. Until
 then, a later build may not read files or raw vectors written now, and

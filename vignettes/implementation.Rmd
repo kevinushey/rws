@@ -47,7 +47,7 @@ available, the writer's native character encoding. A single byte in
 the header tells the reader what to expect next. A workspace (`W`)
 contains a set of bindings. A single object (`O`) contains one item,
 which can itself contain other items. An end marker follows the
-content.
+content, and a checksum of all the bytes before it ends the stream.
 
 Format 1 starts with eight magic bytes, the content byte, the version
 byte and a one-byte count of the bytes in the required feature bitmap.
@@ -60,6 +60,13 @@ follows the bitmap.
 The reader accepts only version 1. It treats omitted high bytes as
 zero and rejects any unknown set bit before restoring bindings.
 
+The checksum is an XXH64 digest, which Zstandard already bundles. It
+covers what follows the bitmap first and the header up to the end of
+the bitmap last, because a writer to a file rewrites the bitmap after
+everything else. A reader checks a raw vector before decoding it. It
+hashes a file as it reads it, and checks the digest after the end
+marker.
+
 Here is the complete layout of `shared` after the header. The bytes in
 the left column are hexadecimal.
 
@@ -70,9 +77,10 @@ the left column are hexadecimal.
 | *262,144 bytes* | The elements of `x`, four bytes each. |
 | `01 01` | The reference tag (`RWS_REF`) and object ID 1. |
 | `1f` | End of stream. |
+| *8 bytes* | The checksum. |
 
 ```{r last-bytes}
-tail(shared, 3)
+tail(shared, 11)
 ```
 
 The first byte of an item is its *tag*. The low five bits identify
@@ -176,6 +184,26 @@ Feature bit 15 announces direct frame cells. Feature bit 6 announces
 shadowed bindings in a block of named variables. Either lets older
 readers stop before restoring any workspace bindings. Old files that
 lost a hidden value cannot recover it.
+
+`rws_load()` leaves the destination alone until it has read the end
+marker. The visible bindings are read into one new environment, where
+R makes each cell with any promise, lock or active function, and where
+a name that comes twice without being marked as shadowed is rejected.
+Each shadowed binding gets a temporary environment of its own, as
+above. Once the stream has ended, the reader checks that every binding
+can take the place of what the destination has, and only then assigns
+them all and inserts the shadowed cells. A damaged value, trailing
+data or a locked binding that cannot be replaced leaves the
+destination as it was. Wrapper methods run during the read and see the
+destination as it was before the load.
+
+Past the checks, the assignments can stop partway only for want of
+memory, or in R 3.6. R 3.6 has no `R_removeVarFromFrame()`, so to make
+way for a binding of the other kind, active or ordinary, rws removes
+the old one by calling `rm()`, and R code run there (a trace, for
+instance) can change the destination. After such a removal rws checks
+each later binding again and stops at the first that can no longer be
+assigned.
 
 An active binding normally stays unevaluated. There is an exception
 when R serializes compiled code or the private state of an ALTREP
@@ -398,8 +426,8 @@ returning to the general reader for a new string or more input.
 
 ## How compression trades time for space
 
-With `compress = TRUE` (also called `"balanced"`), rws leaves the header uncompressed and
-divides the rest of the stream into blocks. Each decodes to at most
+With `compress = TRUE` (also called `"balanced"`), rws leaves the header and the checksum
+uncompressed and divides what lies between them into blocks. Each decodes to at most
 256 KiB. Logical, integer, double and complex payloads of at least
 4 KiB start a fresh block so rws can exploit the element type.
 Small payloads travel with the surrounding tags and lengths.

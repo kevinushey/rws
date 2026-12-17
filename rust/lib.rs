@@ -80,14 +80,21 @@ extern "C-unwind" {
     pub fn rws_save(env: SEXP, path: *const c_char, options: *const rws_options);
 
     /// Load the bindings saved by [`rws_save`] into `env`. Returns a
-    /// character vector naming the bindings that were created. Trailing
-    /// bytes are an error detected after installing the bindings.
+    /// character vector naming the bindings that were created. The whole
+    /// stream is read, trailing bytes and a checksum mismatch rejected and
+    /// every binding checked before any is assigned: if reading or a check
+    /// fails, `env` is left as it was. What R code run while reading does,
+    /// such as loading a package or a wrapper method, is not undone. Past
+    /// the checks, running out of memory, or in R 3.6 R code run by the
+    /// `rm()` that removes a binding to make way for one of the other kind,
+    /// can still stop the load with some bindings assigned.
     pub fn rws_load(path: *const c_char, env: SEXP) -> SEXP;
 
     /// Write a single object to the file at `path`.
     pub fn rws_write(object: SEXP, path: *const c_char, options: *const rws_options);
 
-    /// Read an object written by [`rws_write`]. Reject trailing bytes.
+    /// Read an object written by [`rws_write`]. Reject trailing bytes and
+    /// a checksum mismatch.
     pub fn rws_read(path: *const c_char) -> SEXP;
 
     /// Serialize a single object to a raw vector.
@@ -103,5 +110,6 @@ extern "C-unwind" {
     pub fn rws_serialize_compact(object: SEXP) -> SEXP;
 
     /// Reconstruct an object from exactly the bytes produced by [`rws_serialize`].
+    /// Their checksum is verified before anything is decoded.
     pub fn rws_unserialize(data: *const c_void, size: usize) -> SEXP;
 }

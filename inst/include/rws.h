@@ -16,8 +16,9 @@
  *
  * Paths must be non-NULL. They are in the native encoding and are not
  * tilde-expanded.
- * Readers require exactly one stream per file or memory span. By the
- * time rws_load() reports trailing bytes it may have installed bindings.
+ * Readers require exactly one stream per file or memory span, ending
+ * with a checksum of its bytes. Memory is checked before it is decoded,
+ * and a file at the end, before rws_load() installs any binding.
  *
  * The library itself is built without R's headers and refers to none of
  * R's symbols: it finds R's entry points when it is initialized. A program
@@ -154,7 +155,13 @@ RWS_EXPORT void rws_save(SEXP env, const char* path, const rws_options* options)
 
 /*
  * Load the bindings saved by rws_save() into 'env'. Returns a character
- * vector naming the bindings that were created.
+ * vector naming the bindings that were created. The whole stream is read,
+ * and every binding checked, before any is assigned: if reading or a check
+ * fails, 'env' is left as it was. What R code run while reading does, such
+ * as loading a package or a wrapper method, is not undone. Past the checks,
+ * running out of memory, or in R 3.6 R code run by the rm() that removes a
+ * binding to make way for one of the other kind, can still stop the load
+ * with some bindings assigned.
  */
 RWS_EXPORT SEXP rws_load(const char* path, SEXP env);
 

@@ -19,7 +19,7 @@ test_that("wide matrices separate rows when their ranges differ", {
       expect_identical(written_bytes(m, mode), bytes)
       expect_identical(rws_unserialize(bytes), m)
       bytes[extension_bytes[3]] <- as.raw(0)
-      expect_error(rws_unserialize(bytes), "invalid wide matrix")
+      expect_error(rws_unserialize(redigest(bytes)), "invalid wide matrix")
 
       # Keep the independent copy within the original 1 MiB payload limit.
       small <- m[1:3, ]
@@ -127,7 +127,7 @@ test_that("wide matrix dimensions are checked before allocating scratch space", 
   marker <- as.raw(c(253, rep(255, 8), 1))
   stream <- function(rows = 2, columns = 2, tag = 12) {
     data <- c(as.raw(tag), marker, varints(c(rows, columns)), writeBin(1:4, raw()), as.raw(31))
-    c(header, varints(length(data)), as.raw(0), data)
+    with_digest(c(header, varints(length(data)), as.raw(0), data))
   }
   expect_identical(rws_unserialize(stream()), c(1L, 3L, 2L, 4L))
   expect_error(rws_unserialize(stream(1)), "invalid wide matrix")

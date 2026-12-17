@@ -35,30 +35,30 @@ test_that("compact can reuse the preceding text block and still decode independe
       at <- blocks$payload[matches[1]]
       for (n in c(0L, 4095L, 2097153L)) {
         bad[at + 0:3] <- writeBin(n, raw())
-        expect_error(rws_unserialize(bad), "invalid text prefix")
+        expect_error(rws_unserialize(redigest(bad)), "invalid text prefix")
       }
       start <- length(file_header(bytes)) + 1L + sum(blocks$written[blocks$payload < at])
       method <- varint_at(bytes, start)[2]
       bad <- bytes
       bad[method] <- as.raw(0x13)
-      expect_error(rws_unserialize(bad), "invalid text prefix")
+      expect_error(rws_unserialize(redigest(bad)), "invalid text prefix")
       for (n in 1:4) {
         bad <- bytes
         bad[method + 1L] <- as.raw(n)
-        expect_error(rws_unserialize(bad), "invalid text prefix")
+        expect_error(rws_unserialize(redigest(bad)), "invalid text prefix")
       }
       bad <- bytes
       bad[at + 4L] <- as.raw(0L)
-      expect_error(rws_unserialize(bad), "invalid compressed block")
+      expect_error(rws_unserialize(redigest(bad)), "invalid compressed block")
 
       # A dependent first block has no source for the prefix.
       bad <- bytes
       start <- length(file_header(bytes)) + 1L
       method <- varint_at(bytes, start)[2]
       bad[method] <- as.raw(3L)
-      expect_error(rws_unserialize(bad), "invalid text prefix")
+      expect_error(rws_unserialize(redigest(bad)), "invalid text prefix")
       bytes[extension_bytes[2]] <- as.raw(bitwAnd(as.integer(bytes[extension_bytes[2]]), 253L))
-      expect_error(rws_unserialize(bytes), "invalid text prefix")
+      expect_error(rws_unserialize(redigest(bytes)), "invalid text prefix")
     }
 
     # A matching tail is eligible starting at 4 KiB.
@@ -75,7 +75,7 @@ test_that("compact can reuse the preceding text block and still decode independe
         start <- length(file_header(bytes)) + 1L + sum(blocks$written[seq_len(tail_block - 1L)])
         expect_identical(varint_at(bytes, start)[1], 4096)
         bytes[start] <- as.raw(0x81)
-        expect_error(rws_unserialize(bytes), "invalid compressed block")
+        expect_error(rws_unserialize(redigest(bytes)), "invalid compressed block")
       }
 
       # Now vary the history instead of the tail. The first block
@@ -111,7 +111,7 @@ test_that("compact can reuse the preceding text block and still decode independe
       at <- blocks$payload[last]
       expect_lt(readBin(bytes[at + 0:3], integer(), 1L), 524288L)
       bytes[at + 0:3] <- writeBin(524288L, raw())
-      expect_error(rws_unserialize(bytes), "invalid text prefix")
+      expect_error(rws_unserialize(redigest(bytes)), "invalid text prefix")
     }
 
     # A direct raw vector can look like unfiltered text to the reader.
@@ -253,6 +253,6 @@ test_that("text references span intervening blocks and roll over at two MiB", {
     expect_identical(readBin(bytes[at + 0:3], integer(), 1L), 2097152L)
     expect_identical(rws_unserialize(bytes), x)
     bytes[at + 0:3] <- writeBin(2097153L, raw())
-    expect_error(rws_unserialize(bytes), "invalid text prefix")
+    expect_error(rws_unserialize(redigest(bytes)), "invalid text prefix")
   })
 })
