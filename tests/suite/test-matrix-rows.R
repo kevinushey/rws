@@ -82,6 +82,23 @@ test_that("a vector whose values repeat far apart takes a dictionary of one colu
   })
 })
 
+test_that("a one-column dictionary leaves missing masks to later columns", {
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    set.seed(379)
+    fitted <- rnorm(5000L)[sample.int(5000L, 65536L, TRUE)]
+    fitted[sample.int(65536L, 3000L)] <- NA
+    # The reader records masks only for ordinary literals, so the writer
+    # must not record the dictionary's gaps either.
+    gaps <- runif(65536L) < 0.3
+    x <- list(fitted, replace(runif(65536L), gaps, NA), replace(runif(65536L), gaps, NA))
+    bytes <- rws_serialize(x, "compact")
+    expect_true(has_feature(bytes, 33))
+    expect_true(has_feature(bytes, 20))
+    expect_true(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE))
+  })
+})
+
 test_that("a vector needs four repeats in an unsorted, mostly present sample to try a dictionary", {
   compression_test({
     Sys.unsetenv(compression_switches)
