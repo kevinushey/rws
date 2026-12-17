@@ -1056,7 +1056,10 @@ void rws_read_rows(rws_reader* r, uint8_t* data, const uint8_t* source, unsigned
 
 uint8_t rws_read_header(rws_reader* r);
 SEXP rws_read_object(rws_reader* r);
-SEXP rws_read_bindings(rws_reader* r, SEXP env);
+/* A workspace is read in full and the end marker checked before any of
+   it is assigned to the environment it is loaded into. */
+SEXP rws_read_workspace(rws_reader* r);
+SEXP rws_assign_workspace(rws_reader* r, SEXP staged);
 void rws_read_end(rws_reader* r);
 
 size_t rws_encode_palette(rws_block_workspace* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest);

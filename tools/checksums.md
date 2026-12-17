@@ -8,12 +8,16 @@ stream appended by mistake, a stream cut short and, through the digest,
 a changed byte that still has a valid encoding.
 
 [#304](https://github.com/kevinushey/rws/issues/304) required one
-stream per input and deferred the checksum.
+stream per input and deferred the checksum: the cost of hashing depends
+heavily on the data, and a check at the end came too late to prevent a
+workspace load from installing bindings.
 [#347](https://github.com/kevinushey/rws/issues/347) asked to revisit
-it. The format was still provisional, so the digest went into format 1
-itself. No feature bit announces it, and every stream has one. Files
-and raw vectors from development builds without it fail near their end,
-as other files from earlier builds can.
+it, and made `rws_load()` assign nothing until it has read the end
+marker, so a digest checked there stops a damaged load before any
+assignment. The format was still provisional, so the digest went into
+format 1 itself. No feature bit announces it, and every stream has one.
+Files and raw vectors from development builds without it fail near
+their end, as other files from earlier builds can.
 
 ## What the digest covers
 
@@ -69,13 +73,12 @@ end of the bitmap on its own, keeps it, and hashes everything after it
 as it comes in. It stops reading the stream where the digest starts,
 going by the size of the file when it was opened. After the end marker,
 it reads the digest and compares. A damaged file can therefore still
-fail in the decoder first, and `rws_load()` may already have assigned
-bindings when it reports a mismatch. Leaving the destination untouched
-on failure is #347's own change, which would cover this as well as the
-other late failures.
+fail in the decoder first. Either way `rws_load()` has assigned nothing
+yet, since it reads the end of the stream before assigning, but R code
+run while reading, such as an unwrap callback, has already run.
 
 Hashing a file before decoding it was considered and not taken. It
-detects damage before any binding is assigned but reads the file twice.
+detects damage before any R code runs while reading, but reads the file twice.
 For the uncompressed draws below, reading the file again and hashing it
 took 128% of the time of a load without a digest.
 

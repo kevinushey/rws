@@ -119,13 +119,12 @@ test_that("translating two names to one symbol cannot overwrite a binding", {
     rws_save(file, src)
     bytes <- rws_serialize(src)
     expect_length(ls(rws_unserialize(bytes)), 2L)
-    first <- src[[ls(src)[1L]]]
 
     Sys.setlocale("LC_CTYPE", "C")
     skip_if_not(identical(suppressWarnings(as.name("\u00e9x")), as.name("<U+00E9>x")))
     target <- new.env(hash = hash)
     expect_error(suppressWarnings(rws_load(file, target)), "binding names")
-    expect_identical(target[["<U+00E9>x"]], first)
+    expect_identical(ls(target), character())
     expect_error(suppressWarnings(rws_unserialize(bytes)), "binding names")
     Sys.setlocale("LC_CTYPE", initial)
   }
@@ -200,18 +199,46 @@ test_that("a load cannot discard or strand existing shadowed bindings", {
   file <- tempfile()
   on.exit(unlink(file))
   e <- evalq(environment(), list(x = 1, x = 2), globalenv())
-  ordinary <- list2env(list(x = 3))
-  active <- new.env()
+  # 'a' comes first, and is not to be assigned either
+  ordinary <- list2env(list(a = "new", x = 3))
+  active <- list2env(list(a = "new"))
   makeActiveBinding("x", global_fn(function() 4), active)
   for (hash in c(FALSE, TRUE)) {
     into <- new.env(hash = hash, parent = emptyenv())
     rws_save(file, e)
     rws_load(file, into)
+    into$a <- "old"
     for (source in list(ordinary, active)) {
       rws_save(file, source)
       expect_error(rws_load(file, into), "target already has shadowed bindings")
-      expect_identical(as.list(into), list(x = 1, x = 2))
+      expect_identical(into$a, "old")
+      values <- as.list(into)
+      expect_identical(values[names(values) == "x"], list(x = 1, x = 2))
     }
+  }
+})
+
+test_that("a name with shadowed bindings in the target stops the load before later values are read", {
+  calls <- 0L
+  unwrap <- function(x) {
+    calls <<- calls + 1L
+    x
+  }
+  rws_register_wrapper("after_shadowed", unclass, unwrap)
+  on.exit(rws_unregister_wrapper("after_shadowed"))
+  file <- tempfile()
+  on.exit(unlink(file), add = TRUE)
+
+  e <- evalq(environment(), list(x = 1, x = 2), globalenv())
+  workspace <- list2env(list(x = 3, z = structure(4, class = "after_shadowed")))
+  for (hash in c(FALSE, TRUE)) {
+    into <- new.env(hash = hash, parent = emptyenv())
+    rws_save(file, e)
+    rws_load(file, into)
+    rws_save(file, workspace)
+    expect_error(rws_load(file, into), "target already has shadowed bindings for 'x'")
+    expect_identical(calls, 0L)
+    expect_identical(as.list(into), list(x = 1, x = 2))
   }
 })
 
@@ -264,8 +291,26 @@ test_that("a shadowed workspace binding must follow its visible binding", {
   expect_identical(saved[flags], as.raw(c(0x80, 0)))
   saved[flags] <- rev(saved[flags])
   writeBin(saved, file)
-  expect_error(rws_load(file, into), "invalid shadowed binding")
-  expect_identical(into$x, 1)
+  expect_error(rws_load(file, into), "duplicate binding")
+  expect_identical(as.list(into), list(x = 3))
+})
+
+test_that("a workspace cannot bind a name twice without marking one binding as shadowed", {
+  file <- tempfile()
+  on.exit(unlink(file))
+  e <- list2env(list(qq = 1, qr = 2))
+  lockBinding("qq", e)
+  rws_save(file, e, compress = FALSE)
+  saved <- readBin(file, "raw", file.size(file))
+  at <- grepRaw("qr", saved, fixed = TRUE, all = TRUE)
+  expect_length(at, 1L)
+  saved[at + 1L] <- charToRaw("q")
+  writeBin(saved, file)
+
+  # The second binding would otherwise replace the first, and its lock.
+  into <- list2env(list(z = 0))
+  expect_error(rws_load(file, into), "duplicate binding")
+  expect_identical(as.list(into), list(z = 0))
 })
 
 test_that("a shadowed name cannot occupy another hash chain", {
@@ -303,7 +348,12 @@ test_that("a workspace locked by an unwrap method cannot gain a hidden binding",
   on.exit(unlink(file), add = TRUE)
   rws_save(file, e)
   expect_error(rws_load(file, into), "locked environment")
-  expect_identical(as.list(into), list(x = 1))
+  expect_identical(as.list(into), list())
+
+  # A visible binding that can still be replaced waits for the check.
+  into <- list2env(list(x = 0), parent = emptyenv())
+  expect_error(rws_load(file, into), "shadowed bindings to a locked environment")
+  expect_identical(as.list(into), list(x = 0))
 })
 
 test_that("an unwrap method cannot strand a new shadowed binding", {

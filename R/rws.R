@@ -30,7 +30,7 @@
 #' of a workspace, `envir` supplies named bindings only. A cell without
 #' a name causes an error and cell attributes are omitted.
 #' If a name to load is already bound more than once in `envir`,
-#' `rws_load()` stops before replacing that name.
+#' `rws_load()` stops without assigning anything.
 #'
 #' References to `envir` itself, such as the environments of functions
 #' defined in it, are stored symbolically. After `rws_load()` they refer to
@@ -78,10 +78,17 @@
 #' bindings. The allowance is at least a million chains, or the file's
 #' size if larger, shared across all hashed environments in the stream.
 #'
-#' `rws_load()` assigns each binding as it reads it. If the load fails,
-#' earlier assignments can remain in `envir`. To keep your workspace
-#' intact, load into a fresh environment created with `new.env()` and
-#' use that environment only after `rws_load()` succeeds.
+#' `rws_load()` reads the whole file before it assigns anything to
+#' `envir`, and then checks that it can assign every binding. If reading
+#' or a check fails, `envir` is left as it was. Reading can still load
+#' packages and run the methods of registered wrappers, and what they do
+#' is not undone. Those methods see `envir` as it was before the load.
+#' Past the checks, two things can still stop the assignments partway,
+#' leaving the bindings assigned before the error: running out of
+#' memory, and, in R 3.6, R code run by the `rm()` call that removes a
+#' binding to make way for one of the other kind (active or ordinary),
+#' if it changes `envir` so that a later binding can no longer be
+#' assigned.
 #'
 #' @section Replacing files:
 #' `rws_save()` and `rws_write()` create a temporary file in the
@@ -104,7 +111,8 @@
 #' This build reads and writes only format 1, even with compression off.
 #' It rejects other format versions before restoring any workspace
 #' bindings. It cannot read files or raw vectors saved by earlier builds,
-#' and those that predate format 2 can fail partway through a load.
+#' and those that predate format 2 can be rejected only after part of
+#' them has been read.
 #' Until the first CRAN release, a later build may not read files and raw
 #' vectors written by this one.
 #'
@@ -113,9 +121,8 @@
 #' trailing bytes, including a second stream, and a stream whose
 #' checksum does not match. A raw vector is checked before anything in
 #' it is decoded. A file is hashed as it is read and checked at the end,
-#' so `rws_load()` may already have assigned bindings when it reports a
-#' damaged file or trailing bytes. The checksum detects accidental
-#' damage, such as an interrupted copy, not deliberate changes.
+#' before `rws_load()` assigns any bindings. The checksum detects
+#' accidental damage, such as an interrupted copy, not deliberate changes.
 #'
 #' Starting with the first CRAN release, files and raw vectors written
 #' by a release in any compression mode will be readable by all
