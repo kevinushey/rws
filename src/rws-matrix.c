@@ -57,6 +57,21 @@ static bool promising(const uint8_t* data, size_t rows, size_t columns, unsigned
   return false;
 }
 
+/* NA_integer_, or as R_IsNA() any NaN whose low word is 1954, quieted
+   or not. */
+static bool missing_value(const uint8_t* p, unsigned width)
+{
+  if (width == 4) {
+    int32_t value;
+    memcpy(&value, p, 4);
+    return value == INT32_MIN;
+  }
+
+  uint64_t bits;
+  memcpy(&bits, p, 8);
+  return (bits >> 52 & 0x7ff) == 0x7ff && (uint32_t) bits == 1954;
+}
+
 /* A single column pays for its sort when many distinct values repeat far
    apart, as fitted values and residuals do. In the same sample, require
    repeats, but for at most two in five values: with fewer distinct values,
@@ -69,18 +84,16 @@ static bool promising(const uint8_t* data, size_t rows, size_t columns, unsigned
    store differences. Each kind would double its save time. */
 static bool promising_column(const uint8_t* data, size_t rows, unsigned width)
 {
-  /* The keys of NA_integer_ and of R's NA_real_ pattern. */
-  const uint64_t na = width == 4 ? 0 : UINT64_C(0xfff00000000007a2);
   uint32_t seen[2048] = { 0 };
   size_t count = rows < 2048 ? rows : 2048;
   size_t sampled = 0, hits = 0, rises = 0, falls = 0;
   uint64_t previous = 0, low = UINT64_MAX, high = 0;
   for (size_t i = 0; i < count; i++) {
     size_t row = i * rows / count;
-    uint64_t bits = key(data + row * width, width);
-    if (bits == na)
+    if (missing_value(data + row * width, width))
       continue;
 
+    uint64_t bits = key(data + row * width, width);
     size_t slot = ((bits ^ (bits >> 32)) * UINT64_C(0x9e3779b97f4a7c15)) >> 53;
     if (seen[slot] && key(data + (seen[slot] - 1) * width, width) == bits)
       hits++;

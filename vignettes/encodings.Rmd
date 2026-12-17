@@ -94,16 +94,19 @@ its header when it uses the encoding.
 | Equal payloads | — | sampled | yes | `RWS_DEDUP_PAYLOADS` | 5, 7, 28 |
 | Transposed matrices | — | yes | yes | `RWS_TRANSPOSE` | 31 |
 | Vector chunks | — | yes | yes | `RWS_VECTOR_CHUNKS` | 29 |
-| Matrix row dictionary | — | sampled | yes | `RWS_MATRIX_ROWS` | 23 |
-| One-column row dictionary | — | sampled | yes | `RWS_MATRIX_ROWS` | 23, 33 |
+| Matrix row dictionary | — | sampled | sampled | `RWS_MATRIX_ROWS` | 23 |
+| One-column row dictionary | — | sampled | sampled | `RWS_MATRIX_ROWS` | 23, 33 |
 | Wide matrices | — | opt-in | yes | `RWS_MATRIX_ROWS` | 26 |
 
 A few switches depend on others. Transposed matrices and vector chunks
 use the history of equal payloads, so `RWS_DEDUP_PAYLOADS=0` turns all
 three off. Group lookup needs the full prediction search, so trying it
 in balanced mode takes both `RWS_GROUP_LOOKUP=1` and `RWS_PREDICT=1`.
-`RWS_MATRIX_ROWS=0` disables all three matrix layouts. A build without
-exact IEEE 754 double division skips the grid and per-element scales.
+`RWS_MATRIX_ROWS=0` disables all three matrix layouts. For the row
+dictionaries, `RWS_MATRIX_ROWS=1` keeps the sample but tries blocks of
+under two bits per element, which balanced mode otherwise skips. A build
+without exact IEEE 754 double division skips the grid and per-element
+scales.
 
 ## What each encoding saved
 

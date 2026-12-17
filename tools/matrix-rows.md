@@ -110,17 +110,18 @@ reject it before restoring workspace bindings. Without bit 33, a reader
 rejects a single column as an invalid matrix.
 
 The trial runs after vector chunks and before missing masks. It samples
-up to 2,048 elements and skips a vector when most of them are `NA`.
-Leaving out `NA`, it needs four or more exact repeats, but repeats among
-at most two in five sampled values: with fewer distinct values, the
-usual blocks already pack or match most of what a dictionary saves. It
-skips integers whose distinct sampled values fill an eighth of their
-sampled range, as flight numbers do, since blocks pack them into at
-most three bits more than their index would take. At least a quarter of
-sampled neighbors must rise and a quarter fall, so nearly sorted vectors
-such as times and dates are skipped. Their repeats already sit together.
-The other rules above apply unchanged, including the size check, the
-two-bit cutoff in balanced mode and the prediction history.
+up to 2,048 elements and skips a vector when most of them are `NA`,
+including `NA` quieted by arithmetic. Leaving out `NA`, it needs four or
+more exact repeats, but repeats among at most two in five sampled
+values: with fewer distinct values, the usual blocks already pack or
+match most of what a dictionary saves. It skips integers whose distinct
+sampled values fill an eighth of their sampled range, as flight numbers
+do, since blocks pack them into at most three bits more than their index
+would take. At least a quarter of sampled neighbors must rise and a
+quarter fall, so nearly sorted vectors such as times and dates are
+skipped. Their repeats already sit together. The other rules above apply
+unchanged, including the size check, the two-bit cutoff in balanced mode
+and the prediction history.
 
 A single column sorts 64-bit keys with a stable radix sort of 11 bits
 per pass, skipping passes where every key shares a digit. Its two key
