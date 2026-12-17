@@ -709,6 +709,29 @@ test_that("an object read inside an environment cannot then hold what holds it d
   expect_true(same_object(out[[2]], out[[1]]$x[[1]]$x))
   expect_true(same_object(out[[2]][[1]][[1]], out[[1]]$x))
 
+  # B (id six) refers only to C (id three), which goes on to hold the
+  # outer list directly: once C is complete, B leads back through it.
+  expect_error(
+    rws_unserialize(item(0x91, 2, env(0x91, 2, env(0x91, 1, 0x01, 3), back), 0x01, 6)),
+    "object contains itself"
+  )
+  out <- rws_unserialize(item(0x91, 2, env(0x91, 2, env(0x91, 1, 0x01, 3), 0), 0x01, 6))
+  expect_true(same_object(out[[2]], out[[1]]$x[[1]]$x))
+  expect_true(same_object(out[[2]][[1]], out[[1]]$x))
+
+  # What an unwrap method returns can hold what it was given: here a list
+  # (id three) of the outer list, under a header that allows the method.
+  rws_register_wrapper("rws_held", unclass, function(x) list(x))
+  on.exit(rws_unregister_wrapper("rws_held"))
+  custom_header <- file_header(rws_serialize(structure(1, class = "rws_held"), compress = FALSE))
+  held <- c(0x9e, 0x42, as.integer(charToRaw("rws_held")), 0x02, back)
+  out <- rws_unserialize(c(custom_header, as.raw(c(0x91, 2, env(held), 0, 0x1f))))
+  expect_true(same_object(out[[1]]$x[[1]], out))
+  expect_error(
+    rws_unserialize(c(custom_header, as.raw(c(0x91, 2, env(held), 0x01, 3, 0x1f)))),
+    "object contains itself"
+  )
+
   # An external pointer, through what it protects, or a weak reference,
   # through an attribute, is between the outer list and B (id one) as an
   # environment is. The list can hold B twice, unless B also holds the
