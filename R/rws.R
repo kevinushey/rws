@@ -103,7 +103,8 @@
 #' The file format is provisional until the first CRAN release of rws.
 #' This build reads and writes only format 1, even with compression off.
 #' It rejects other format versions before restoring any workspace
-#' bindings. It cannot read files or raw vectors saved by earlier builds.
+#' bindings. It cannot read files or raw vectors saved by earlier builds,
+#' and those that predate format 2 can fail partway through a load.
 #' Until the first CRAN release, a later build may not read files and raw
 #' vectors written by this one.
 #'
