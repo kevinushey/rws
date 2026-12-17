@@ -52,6 +52,7 @@ test_that("compiled code that refers to the global environment goes where that i
   empty <- tempfile(fileext = ".rws")
   on.exit(unlink(c(file, empty)), add = TRUE)
   rws_save(file, globalenv())
+  rws_save(empty, new.env())
 
   # The best of three, so that a machine that is busy for a moment does
   # not fail this, and never less than was allowed when the limit was fixed.
