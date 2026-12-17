@@ -1,0 +1,365 @@
+---
+title: "Encodings and what they save"
+output:
+  markdown::html_format:
+    options:
+      toc: true
+      js_highlight: false
+vignette: >
+  %\VignetteIndexEntry{Encodings and what they save}
+  %\VignetteEngine{knitr::knitr}
+  %\VignetteEncoding{UTF-8}
+---
+
+A compressed rws stream can store a block of integers as packed bits,
+as shuffled bytes or as differences from a prediction. It can store a
+whole vector as a reference to an earlier one or as the rows it shares
+with another table. The writer tries several of these encodings and
+keeps the smallest, counting every header. This article lists the
+encodings, the compression modes that try each one and how much each
+saved on data chosen to suit it.
+
+For how the writer divides a stream into blocks and compares
+candidates, see
+[How rws saves and restores a workspace](https://kevinushey.github.io/rws/articles/implementation.html).
+For advice on choosing a mode, see
+[Choosing a compression mode](https://kevinushey.github.io/rws/articles/compression.html).
+
+All encodings are lossless. The reader learns the encoding from each
+block header or vector marker and needs no settings. A stream sets a
+bit in its header for each extension it uses. A reader that lacks one
+stops before restoring any bindings.
+
+## Which modes try each encoding
+
+Every compressed mode starts from the same pipeline. A numeric vector
+of at least 4 KiB starts its own blocks, whose bytes are shuffled into
+planes and compressed with Zstandard level 1, or whose values are packed
+into a narrow range of bits. The modes differ in which other encodings
+they also try.
+
+In the table below
+
+- **yes** means the writer tries the encoding on every eligible block
+  or vector.
+- **sampled** means it tries the encoding when a quick sample suggests
+  a saving.
+- **opt-in** means it skips the encoding unless the switch is `1`.
+- **—** means the mode never tries it.
+
+Writes with `compress = FALSE` use none of these encodings. Each switch is
+an environment variable read when a write starts. Setting it to `0`
+disables the encoding in every mode. In balanced mode, `1` turns on an
+opt-in encoding or skips the sample. Fast mode ignores every switch except
+`RWS_STRING_DELTAS`. The last column gives the bits a stream sets in
+its header when it uses the encoding.
+
+| Encoding | Fast | Balanced | Compact | Switch | Bit |
+|:---------|:----:|:--------:|:-------:|:-------|----:|
+| **Numeric blocks** | | | | | |
+| Shuffled bytes and Zstandard | yes | yes | yes | | |
+| Packed bits, with a decimal scale and up to three exceptions | yes | yes | yes | | |
+| Doubles left unshuffled | sampled | sampled | sampled | | |
+| Reusing a choice on similar blocks | yes | yes | — | | |
+| Outlier plan | — | yes | yes | | |
+| Subdivision | — | yes | yes | | |
+| Integer differences | — | sampled | yes | `RWS_DELTA` | 10 |
+| Byte alignment | — | sampled | yes | `RWS_ALIGN` | |
+| Prediction | — | sampled | yes | `RWS_PREDICT` | 12 |
+| Ordered doubles | — | opt-in | yes | `RWS_ORDERED` | 22 |
+| Grid of products and ratios | — | yes | yes | `RWS_GRID` | 18 |
+| Per-element scales | — | opt-in | yes | `RWS_SCALES` | 19 |
+| Palette | — | opt-in | yes | `RWS_PALETTE` | 9 |
+| Double dictionary | — | opt-in | yes | `RWS_DOUBLE_DICTIONARY` | 27 |
+| Patches | — | opt-in | yes | `RWS_PATCHES` | 8 |
+| **Columns** | | | | | |
+| Stable grouping | — | opt-in | yes | `RWS_GROUP` | 13 |
+| Linear prediction | — | opt-in | yes | `RWS_LINEAR` | 13 |
+| Mixed radix | — | opt-in | yes | `RWS_RADIX` | 13 |
+| Derived columns | — | opt-in | yes | `RWS_DERIVED` | 14 |
+| Group lookup | — | opt-in | yes | `RWS_GROUP_LOOKUP` | 12 |
+| Missing masks | — | opt-in | yes | `RWS_MISSING_MASKS` | 20 |
+| Row maps | — | opt-in | yes | `RWS_ROW_MAPS` | 30 |
+| **Strings and text** | | | | | |
+| Local string dictionaries | yes | yes | yes | | 2 |
+| Large dictionaries | — | opt-in | yes | `RWS_LARGE_DICTIONARIES` | 2, 4 |
+| String deltas | sampled | sampled | sampled | `RWS_STRING_DELTAS` | 25 |
+| String planes | — | yes | yes | `RWS_STRING_PLANES` | 24 |
+| Hexadecimal keys | — | yes | yes | `RWS_HEX` | 32 |
+| Zstandard level 6 for text | — | opt-in | yes | `RWS_TEXT_ZSTD` | |
+| Text prefix | — | opt-in | yes | `RWS_TEXT_PREFIX` | 17 |
+| **Mixed blocks** | | | | | |
+| Records | — | sampled | yes | `RWS_RECORDS` | 21 |
+| **Whole vectors** | | | | | |
+| Equal payloads | — | sampled | yes | `RWS_DEDUP_PAYLOADS` | 5, 7, 28 |
+| Transposed matrices | — | yes | yes | `RWS_TRANSPOSE` | 31 |
+| Vector chunks | — | yes | yes | `RWS_VECTOR_CHUNKS` | 29 |
+| Matrix row dictionary | — | sampled | yes | `RWS_MATRIX_ROWS` | 23 |
+| Wide matrices | — | opt-in | yes | `RWS_MATRIX_ROWS` | 26 |
+
+A few switches depend on others. Transposed matrices and vector chunks
+use the history of equal payloads, so `RWS_DEDUP_PAYLOADS=0` turns all
+three off. Group lookup needs the full prediction search, so trying it
+in balanced mode takes both `RWS_GROUP_LOOKUP=1` and `RWS_PREDICT=1`.
+`RWS_MATRIX_ROWS=0` disables both matrix layouts. A build without
+exact IEEE 754 double division skips the grid and per-element scales.
+
+## What each encoding saved
+
+Each row compares two in-memory writes of one input. The first turns the
+encoding off with its switch. The second uses the defaults of the mode
+shown. The outlier plan and subdivision have no switch, so their rows
+compare fast mode with balanced mode. Where another switch also applies,
+the row names it.
+
+The inputs are built to give each encoding something to find. The
+savings show what an encoding can do, not what to expect on typical
+data. On data without the pattern, an encoding usually saves nothing and
+still costs the time of its trial.
+
+| Encoding | Mode | Input | Bytes before | Bytes after | Saved | Save ms | Load ms |
+|:---------|:-----|:------|-------:|------:|------:|-------:|-------:|
+| Outlier plan | fast → balanced | decimals with 20 outliers | 782,594 | 350,139 | 55% | 2.9 → 3.4 | 1.1 → 0.1 |
+| Subdivision | fast → balanced | decimals whose range changes | 147,381 | 89,470 | 39% | 2.0 → 9.7 | 0.6 → 0.2 |
+| Integer differences | balanced | running total of small steps | 77,432 | 75,144 | 3% | 1.0 → 0.4 | 0.3 → 0.1 |
+| Integer differences | balanced, `RWS_PREDICT=0` | running total of small steps | 203,759 | 75,144 | 63% | 0.6 → 0.4 | 0.1 → 0.1 |
+| Prediction (stride) | balanced | hourly timestamps | 525,029 | 365,854 | 30% | 1.1 → 2.2 | 0.5 → 0.6 |
+| Prediction (column difference) | balanced | delay = actual − scheduled | 764,682 | 387,197 | 49% | 6.0 → 6.0 | 0.9 → 1.1 |
+| Ordered doubles | compact | sorted fractional timestamps | 590,414 | 506,110 | 14% | 2.3 → 3.0 | 0.6 → 0.6 |
+| Grid | balanced | integers divided by 3 | 581,414 | 350,091 | 40% | 4.1 → 4.7 | 1.5 → 0.1 |
+| Per-element scales | compact | three significant digits | 472,960 | 328,658 | 31% | 11.0 → 16.7 | 0.2 → 0.4 |
+| Palette | compact | 1,000 distinct doubles | 421,110 | 305,800 | 27% | 6.9 → 6.8 | 1.2 → 0.1 |
+| Double dictionary | compact | ratios of integers from 1 to 80 | 634,676 | 440,488 | 31% | 9.2 → 10.0 | 1.2 → 0.2 |
+| Patches | compact | 0 to 15 with 400 large outliers | 108,300 | 102,516 | 5% | 7.4 → 7.4 | 0.2 → 0.4 |
+| Stable grouping | compact | departure minute by flight | 525,165 | 399,703 | 24% | 9.3 → 11.5 | 0.1 → 1.2 |
+| Linear prediction | compact | width close to length | 470,998 | 454,439 | 4% | 9.7 → 9.9 | 1.1 → 0.6 |
+| Mixed radix | compact | HHMM times and delays | 181,963 | 180,272 | 1% | 11.1 → 13.8 | 1.6 → 1.6 |
+| Derived columns | compact | Fahrenheit from Celsius | 288,906 | 241,541 | 16% | 24.1 → 25.5 | 2.4 → 0.6 |
+| Group lookup | compact | aircraft model by plane | 341,867 | 341,867 | 0% | 10.1 → 11.5 | 1.3 → 1.2 |
+| Group lookup | compact, `RWS_GROUP=0` | aircraft model by plane | 452,350 | 332,311 | 27% | 7.8 → 8.9 | 0.3 → 0.9 |
+| Missing masks | compact | 10 double columns sharing NAs | 5,856,376 | 5,724,944 | 2% | 77.8 → 106.8 | 15.8 → 5.2 |
+| Missing masks | compact | 10 logical columns sharing NAs | 193,509 | 109,629 | 43% | 18.6 → 46.4 | 0.4 → 3.4 |
+| Row maps | compact | table and a sorted copy | 4,662,489 | 2,756,386 | 41% | 34.1 → 38.1 | 1.4 → 1.4 |
+| Large dictionaries | compact | 8,000 labels after 100,000 strings | 440,357 | 383,793 | 13% | 24.5 → 20.5 | 3.7 → 3.6 |
+| String deltas | balanced | identifiers and a sorted half | 870,458 | 647,998 | 26% | 11.0 → 10.5 | 21.8 → 21.0 |
+| String planes | balanced | phone numbers | 924,884 | 708,835 | 23% | 9.8 → 13.9 | 17.7 → 15.9 |
+| Hexadecimal keys | balanced | mixed keys and UUIDs | 968,800 | 810,531 | 16% | 2.5 → 3.2 | 6.7 → 7.0 |
+| Zstandard level 6 for text | compact | deparsed functions | 182,114 | 169,332 | 7% | 6.3 → 11.0 | 1.3 → 1.2 |
+| Text prefix | compact | deparsed functions | 179,948 | 169,332 | 6% | 6.9 → 10.9 | 1.4 → 1.3 |
+| Records | balanced | 20,000 small records | 766,888 | 335,250 | 56% | 9.9 → 12.8 | 7.0 → 6.1 |
+| Equal payloads | balanced | `list(x, x + 0)` | 2,787,436 | 1,393,749 | 50% | 3.1 → 1.5 | 1.4 → 1.0 |
+| Transposed matrices | balanced | `list(m, t(m))` | 2,824,351 | 1,412,182 | 50% | 1.9 → 1.0 | 0.9 → 0.6 |
+| Vector chunks | balanced | `list(x, x[-1])` | 4,138,310 | 2,069,223 | 50% | 4.7 → 2.4 | 2.1 → 1.1 |
+| Matrix row dictionary | balanced | QR matrix of a model with two factors | 428,716 | 37,183 | 91% | 16.0 → 25.0 | 2.8 → 1.1 |
+| Wide matrices | compact | four rows of 50,000 integers | 176,799 | 25,210 | 86% | 4.8 → 9.7 | 0.2 → 0.5 |
+
+These measurements come from commit `e5db931` with R 4.6.1 and the
+bundled Zstandard on an Apple M4 Pro. Sizes depend only on the build and
+the input. Each time is the median over three R processes of the fastest
+of seven runs. `tools/encodings.R` in the source repository builds the
+inputs and repeats the measurements.
+
+### When encodings overlap
+
+Several encodings can find the same pattern. Turning one of them off
+then lets another one win, and the row shows only what the first adds
+to the rest. A running total of small steps saves 3% from integer
+differences in balanced mode because prediction from adjacent values
+already finds most of the pattern. With prediction off, integer
+differences save 63%.
+
+One compact encoding saved nothing on any input we tried with the
+compact defaults: stable grouping won wherever group lookup would have
+helped. Without grouping, group lookup saved 27% when each of 5,000
+planes appears about 40 times, but only 9% with 20,000 planes and
+nothing with 50,000.
+
+## Notes on each encoding
+
+The notes in the `tools` folder of the source repository describe the
+trials and their limits and give earlier measurements. They are linked
+below.
+
+### Numeric blocks
+
+A block of numbers is first **shuffled** so the first byte of every
+element is followed by the second byte of every element, and so on.
+Each byte plane gets its own Zstandard frame unless a single frame for
+all of them is smaller, which compact mode checks more often. Doubles
+with repeated values are also tried unshuffled. **Packing** subtracts
+the smallest value and stores each element in as few bits as the range
+needs. Doubles with up to nine decimal places pack as whole numbers
+over a power of ten. Up to three distinct exceptions, such as `NA` or
+negative zero, keep their exact bits.
+Fast and balanced modes reuse the choice made on a full block for up
+to seven blocks that look similar. Compact mode considers every block
+on its own.
+
+For blocks of at least 8,192 doubles, the **outlier plan** packs a
+narrower range and keeps up to three outlying values as exceptions.
+**Subdivision** splits a block into smaller blocks with their own ranges
+when a sample finds that the range changes inside it. It encodes every
+smaller block to compare the total with the whole block, which costs
+time on save.
+
+**Integer differences** pack the differences between successive
+integers, and in compact mode exact decimals
+([delta.md](https://github.com/kevinushey/rws/blob/main/tools/delta.md)).
+**Byte alignment** pads packed doubles of 5 to 7 bits or 9 to 15 bits
+to whole bytes so that Zstandard can match repeated values. It uses
+the existing format. **Prediction** tries four methods: adjacent values,
+a common stride, the difference between two earlier columns and a
+lookup keyed on earlier columns. Balanced mode skips blocks of fewer
+than 8,192 values and samples the rest. The reader keeps up to 20 MiB
+of keys from earlier columns
+([prediction.md](https://github.com/kevinushey/rws/blob/main/tools/prediction.md)).
+**Ordered doubles** store first or second differences of the bit
+patterns of nearly sorted doubles, treated as integers.
+
+The **grid** expresses doubles as integers multiplied by the reciprocal
+of a power of ten or divided by an integer from 3 to 64. **Per-element
+scales** give each double its own power of ten when the values have few
+significant digits but different magnitudes
+([grid.md](https://github.com/kevinushey/rws/blob/main/tools/grid.md),
+[scales.md](https://github.com/kevinushey/rws/blob/main/tools/scales.md)).
+Both check that the result gives back the original bits.
+
+A **palette** replaces up to 2,048 distinct values in a block with
+codes. A **double dictionary** does the same for 2,049 to 16,384
+distinct doubles and compresses the dictionary. In balanced mode the
+double dictionary added 37 ms to a save and a load of the flight
+workspace in the benchmark for 1.1% less space, which is why balanced
+mode skips it
+([palette.md](https://github.com/kevinushey/rws/blob/main/tools/palette.md)).
+**Patches** pack a narrow range and store up to 1,024 exceptions
+with their positions
+([patches.md](https://github.com/kevinushey/rws/blob/main/tools/patches.md)).
+
+### Columns
+
+The column encodings use earlier vectors with the same number of rows.
+**Stable grouping** sorts values by one or two earlier columns, without
+storing the order. The reader repeats the sort, so loading takes
+longer. **Linear prediction** subtracts a multiple of an earlier
+column. **Mixed radix** reads integers such as 1359 as hours and minutes,
+so that 1359 and 1400 become consecutive. **Derived columns** predict a
+column as a quotient, a remainder or a linear function of an earlier
+one and store the XOR of the predicted and actual bits
+([columns.md](https://github.com/kevinushey/rws/blob/main/tools/columns.md)).
+**Group lookup** predicts a value from the last row with the same key
+when too few sampled keys repeat for ordinary lookup.
+
+**Missing masks** store the positions of missing values once for
+several columns of the same length. Logical columns saved the most in
+our measurements and took the longest to expand on load
+([missing-masks.md](https://github.com/kevinushey/rws/blob/main/tools/missing-masks.md)).
+**Row maps** store a data frame whose columns are a selection of the
+rows of an earlier one as a bitmap or index of those rows. On the four
+flight tables of issue
+[#272](https://github.com/kevinushey/rws/issues/272), row maps took the
+file from 6.9 MB to 4.5 MB and the save from 1.20 to 0.70 seconds
+([row-maps.md](https://github.com/kevinushey/rws/blob/main/tools/row-maps.md)).
+
+These encodings keep a bounded history of earlier columns on both
+sides: up to 20 MiB of keys for grouping, linear prediction and mixed
+radix, 24 MiB for derived columns and 48 MiB for row maps.
+
+### Strings and text
+
+Every compressed mode can give a character vector of at least 1,024
+elements a **local dictionary**: each distinct string once, then an
+index per element packed like integers. The indices take only as many
+bits as the column has labels, however many strings came before it.
+The writer skips the dictionary for long runs or short cycles, which
+ordinary references already compress well. A local dictionary holds up
+to 4,096 labels and at most one for every two elements. For short
+columns, or columns with fewer than 16 elements per label, the writer
+estimates the cost before using one. **Large dictionaries** allow up
+to 16,384 labels for each region of 65,536 rows
+([large-dictionaries.md](https://github.com/kevinushey/rws/blob/main/tools/large-dictionaries.md)).
+
+**String deltas** store references to earlier strings as small steps
+from the previous one, which suits a sorted subset of an earlier
+vector. The sample looks at 32 pairs of adjacent elements, so even
+fast mode takes it
+([string-deltas.md](https://github.com/kevinushey/rws/blob/main/tools/string-deltas.md)).
+**String planes** shuffle the bytes of a block of new strings that all
+have the same width, such as phone numbers or timestamps
+([string-planes.md](https://github.com/kevinushey/rws/blob/main/tools/string-planes.md)).
+**Hexadecimal keys** pack 32-digit keys and UUIDs into 16 bytes each
+([hex.md](https://github.com/kevinushey/rws/blob/main/tools/hex.md)).
+
+All modes compress with Zstandard level 1. At levels 6 and 9, filtered
+numeric data came out within 1% of the same size and took two to six
+times as long to write. For blocks with at least 4 KiB of text or
+metadata, compact mode also tries **level 6**, and a **text prefix**
+from up to 2 MiB of the preceding text blocks
+([text-compression.md](https://github.com/kevinushey/rws/blob/main/tools/text-compression.md),
+[text-prefixes.md](https://github.com/kevinushey/rws/blob/main/tools/text-prefixes.md)).
+On a million ordered identifiers, the prefix took the file from 518,770
+to 219,300 bytes and the save from 114 to 319 ms.
+
+### Mixed blocks
+
+**Records** gather the short numeric fields of small lists into separate
+streams within a block, so a list of records compresses more like a
+table. Balanced mode first checks that the first 32 values pack into at
+most 24 bits each when the fields are all doubles or all nonscalar
+integer vectors
+([records.md](https://github.com/kevinushey/rws/blob/main/tools/records.md)).
+
+### Whole vectors
+
+These encodings store a vector by reference to an earlier one. The
+restored vectors still occupy separate memory.
+
+**Equal payloads** refer to an earlier vector with the same bytes. Both
+sides keep up to 256 recent vectors of at least 16 KiB, within 16 MiB in
+balanced mode and 64 MiB in compact mode. A stream that refers beyond
+the first 16 vectors, or to one larger than 1 MiB, also sets bit 28, and
+bit 7 for the larger budget. Balanced mode compares a sample of nine
+words before checking every byte
+([payloads.md](https://github.com/kevinushey/rws/blob/main/tools/payloads.md)).
+**Transposed matrices** refer to an earlier integer or double matrix
+whose transpose has the same bytes
+([matrix-transpose.md](https://github.com/kevinushey/rws/blob/main/tools/matrix-transpose.md)).
+**Vector chunks** copy matching 4 KiB chunks from the start or the end of
+the most recent vector of 256 KiB to 16 MiB
+([vector-chunks.md](https://github.com/kevinushey/rws/blob/main/tools/vector-chunks.md)).
+
+The **matrix row dictionary** stores each distinct row of a tall
+integer or double matrix once, sorted, with an index per row. On the
+flight analysis in the benchmark, it took the QR matrix of a linear
+model from 39.8 MB to 12.1 MB in balanced mode. **Wide matrices** of 2
+to 16 rows store each row as its own run of blocks
+([matrix-rows.md](https://github.com/kevinushey/rws/blob/main/tools/matrix-rows.md)).
+
+## Measuring an encoding on your own data
+
+Because the switches are read when a write starts, you can compare an
+encoding on and off in one session. Here the grid stores integers
+divided by three.
+
+```{r grid}
+library(rws)
+
+compare <- function(x, mode, switch) {
+  on.exit(Sys.unsetenv(switch))
+  do.call(Sys.setenv, setNames(list("0"), switch))
+  off <- rws_serialize(x, compress = mode)
+
+  Sys.unsetenv(switch)
+  on <- rws_serialize(x, compress = mode)
+
+  stopifnot(identical(rws_unserialize(on), x))
+  c(off = length(off), on = length(on))
+}
+
+set.seed(1)
+thirds <- sample.int(10000L, 65536, replace = TRUE) / 3
+compare(thirds, "balanced", "RWS_GRID")
+```
+
+Use the encoding's switch and the mode that tries it from the table
+above. A switch set to `1` shows what an opt-in encoding would save in
+balanced mode.

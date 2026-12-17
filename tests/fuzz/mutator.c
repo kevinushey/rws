@@ -46,7 +46,6 @@ static unsigned filter_layout(unsigned filter, unsigned* width)
     *width = 4;
     return ZSTD_ONLY;
   case RWS_FILTER_SHUFFLE8:
-  case RWS_FILTER_XOR64:
     *width = 8;
     return ZSTD_ONLY;
   case RWS_FILTER_PACK4:

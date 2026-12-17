@@ -174,8 +174,8 @@ static void merge_rows(const uint8_t* data, size_t n, size_t rows, unsigned widt
 
 /* Sort row numbers, then reuse the two buffers for the dictionary's
    representatives and the inverse mapping. Only the chosen layout counts
-   toward interrupt polling. Running R event hooks here could change the rows.
-   'keys' holds two arrays of 'rows' keys when there is a single column. */
+   toward interrupt polling. R code that handles an interrupt here could change
+   the rows. 'keys' holds two arrays of 'rows' keys when there is a single column. */
 static size_t index_rows(const uint8_t* data, size_t n, size_t rows, unsigned width,
                          int* order, int* index, uint64_t* keys)
 {

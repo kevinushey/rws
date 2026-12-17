@@ -233,7 +233,6 @@ void rws_unshuffle(const uint8_t* restrict source, uint8_t* restrict dest, size_
   X(packed_bytes) \
   X(repacked_bytes) \
   X(palette_bytes) \
-  X(xor64_bytes) \
   X(delta_bytes) \
   X(patches_bytes) \
   X(predict_bytes) \
@@ -245,7 +244,6 @@ void rws_unshuffle(const uint8_t* restrict source, uint8_t* restrict dest, size_
   X(packed_blocks) \
   X(repacked_blocks) \
   X(palette_blocks) \
-  X(xor64_blocks) \
   X(delta_blocks) \
   X(patches_blocks) \
   X(predict_blocks) \
@@ -501,7 +499,6 @@ typedef struct rws_compression_policy {
   bool try_palette;
   bool try_double_dictionary;
   bool try_scales;
-  bool try_xor64;
   rws_search try_delta;
   bool try_patches;
   bool try_grid;
@@ -561,6 +558,13 @@ typedef struct rws_pins {
   size_t used; /* of the newest vector */
 } rws_pins;
 
+/* A list whose elements are being read or written, on a stack of those;
+   see wrap_data() and list_in_progress(). */
+typedef struct rws_filling {
+  SEXP list;
+  const struct rws_filling* previous;
+} rws_filling;
+
 /* An object that the writer is in the middle of, or has read and is about
    to write; see hold_in_progress(). */
 typedef struct rws_in_progress {
@@ -596,7 +600,7 @@ typedef struct rws_writer {
      rather than written out, or grown, as it is. */
   bool blocks;
   size_t unpolled;  /* bytes in blocks since the last look for an interrupt */
-  bool defer_poll; /* finish an atomic vector and its history before events */
+  bool defer_poll; /* finish an atomic vector and its history before an interrupt */
   bool poll_pending;
 
   /* The initial header is known before writing any content. Features
@@ -634,7 +638,8 @@ typedef struct rws_writer {
   SEXP wrapper_registry; /* the R package's registry, when wrappers are in use */
   SEXP wrapper_source;   /* the last method list seen there */
   SEXP wrappers;         /* methods for this write, or NULL */
-  const struct rws_pending* pending; /* classed objects waiting for a postorder id */
+  const struct rws_pending* pending; /* wrappers and classed objects waiting for a postorder id */
+  const rws_filling* filling;        /* lists whose elements are being written */
   rws_table custom;  /* wrapped objects, separate from vectors that can lend their data */
   rws_table table;   /* objects and strings; their addresses never collide */
   uint32_t n_objects;
@@ -1103,8 +1108,6 @@ void rws_decode_double_dictionary(rws_reader* r, size_t bytes, size_t n, uint8_t
 
 size_t rws_encode_scales(rws_block_workspace* w, const uint8_t* data, size_t n, uint8_t* dest);
 void rws_decode_scales(rws_reader* r, size_t bytes, size_t n, uint8_t* dest);
-size_t rws_encode_xor64(rws_block_workspace* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest);
-void rws_decode_xor64(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest);
 
 size_t rws_encode_delta(
   rws_block_workspace* w,

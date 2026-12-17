@@ -1201,6 +1201,28 @@ test_that("serializing to memory leaves blocks that are stored as they are in th
   expect_identical(borrowed_size(fresh_state(random_integers(2048L)), compress = TRUE), 8192)
 })
 
+test_that("serializing to memory leaves blocks in their vectors past a look for an interrupt", {
+  # The writer looks for one once 16 MiB have gone through it. No R
+  # code runs at a look that finds none, so nothing has to be copied
+  # out of the way of R code. test-internals.R has the look of an R whose
+  # interrupt flags rws cannot find, which does copy.
+  x <- random_raw(2^24 + 2^20)
+  for (mode in c("fast", "balanced"))
+    expect_identical(borrowed_size(x, mode), 2^24 + 2^20)
+})
+
+test_that("balanced leaves prediction keys unmade past a look for an interrupt", {
+  # Before a callback, balanced makes the keys it put off, as R code could
+  # change the vectors they come from. A look that finds no interrupt is
+  # no callback.
+  compression_test({
+    Sys.unsetenv("RWS_PREDICT")
+    set.seed(253)
+    x <- list(sample.int(5000L, 131072L, TRUE), random_raw(2^24 + 2^20))
+    expect_identical(.Call(rws:::r_rws_diagnostics, x)[["predict_key_rows"]], 0)
+  })
+})
+
 test_that("serializing to memory with compression gives the bytes that writing to a file does", {
   block <- 2^18
   large <- random_doubles(1e5)
@@ -1370,33 +1392,118 @@ test_that("the blocks of many short columns reach a compressed file in few write
   expect_lt(writes, 60)
 })
 
-test_that("a long compressed write or read can be stopped", {
-  # vectors that are each well short of what goes by between two looks
-  # for an interrupt
-  workspace <- new.env(parent = emptyenv())
-  for (i in 1:40)
-    assign(paste0("v", i), runif(5e5), envir = workspace)
+test_that("a long compressed write can be interrupted", {
+  # A write looks for an interrupt only in what R notes of one, as Ctrl-C
+  # does from outside of R. R for Windows has no way to send itself one.
+  skip_if(.Platform$OS.type == "windows")
+  workspace <- long_workspace()
+  directory <- tempfile()
+  dir.create(directory)
+  on.exit(unlink(directory, recursive = TRUE))
+  file <- file.path(directory, "workspace.rws")
 
+  # Sends the interrupt once the write's temporary file is in the
+  # directory, so that the write has begun, or gives up after 30 seconds.
+  sender <- '
+    i=0
+    while [ "$i" -lt 3000 ]; do
+      for f in "$1"/*; do
+        if [ -e "$f" ]; then kill -INT "$2"; exit; fi
+      done
+      sleep 0.01
+      i=$((i + 1))
+    done
+  '
+
+  # A write that is over before the interrupt comes waits for it, so that
+  # none is left for later, and is tried again.
+  for (attempt in 1:3) {
+    saved <- FALSE
+    tryCatch(
+      {
+        system2("sh", c("-c", shQuote(sender), "sh", shQuote(directory), Sys.getpid()), wait = FALSE)
+        rws_save(file, workspace, compress = TRUE)
+        saved <- TRUE
+        Sys.sleep(60)
+      },
+      interrupt = function(condition) NULL
+    )
+    if (!saved)
+      break
+    unlink(file)
+  }
+
+  # A write that did not look would have finished, and left the file.
+  expect_false(saved)
+  expect_identical(list.files(directory, all.files = TRUE, no.. = TRUE), character())
+})
+
+test_that("a write takes an interrupt that a front end notes once, and goes on if it is resumed", {
+  # Front ends note one in UserBreak on Windows, and in
+  # R_interrupts_pending elsewhere. The write looks for one once.
+  x <- random_raw(2^24 + 2^20)
+  taken <- 0
+  resume <- function(condition) {
+    taken <<- taken + 1
+    invokeRestart("resume")
+  }
+
+  for (mode in c("fast", "balanced")) {
+    expected <- rws_serialize(x, mode)
+    result <- withCallingHandlers(
+      .Call(rws:::r_rws_serialize_interrupted, x, mode, FALSE),
+      interrupt = resume
+    )
+    expect_identical(taken, 1)
+    expect_false(result[[2]])
+    expect_true(identical(result[[1]], expected))
+    taken <- 0
+
+    # While R holds interrupts off, the write leaves one to R.
+    result <- withCallingHandlers(
+      .Call(rws:::r_rws_serialize_interrupted, x, mode, TRUE),
+      interrupt = resume
+    )
+    expect_identical(taken, 0)
+    expect_true(result[[2]])
+    expect_true(identical(result[[1]], expected))
+  }
+})
+
+test_that("a time limit takes effect once a compressed write is done", {
+  workspace <- long_workspace()
   file <- tempfile(fileext = ".rws")
   on.exit({
     setTimeLimit()
     unlink(file)
   })
 
-  # R looks at a time limit where it looks for an interrupt. A write
-  # that did not look would finish, and leave the file, before the
-  # limit was noticed.
-  expect_error(
+  # R looks at a time limit only where it runs its event handlers, which a
+  # look for an interrupt in a write does not. The limit is reached during
+  # the write, so it can stop no more than what comes after it.
+  tryCatch(
     {
-      setTimeLimit(elapsed = 0.02, transient = TRUE)
+      setTimeLimit(elapsed = 0.005, transient = TRUE)
       rws_save(file, workspace, compress = TRUE)
+      setTimeLimit()
     },
-    "time limit"
+    error = function(condition) setTimeLimit()
   )
-  setTimeLimit()
-  expect_false(any(grepl(basename(file), list.files(dirname(file)), fixed = TRUE)))
+  loaded <- new.env(parent = emptyenv())
+  rws_load(file, loaded)
+  expect_identical(as.list(loaded, sorted = TRUE), as.list(workspace, sorted = TRUE))
+})
 
-  # and a read that did not look would end with every binding made
+test_that("a long compressed read can be stopped", {
+  workspace <- long_workspace()
+  file <- tempfile(fileext = ".rws")
+  on.exit({
+    setTimeLimit()
+    unlink(file)
+  })
+
+  # R looks at a time limit where it looks for an interrupt. A read that
+  # did not look would end with every binding made.
   rws_save(file, workspace, compress = TRUE)
   target <- new.env(parent = emptyenv())
   expect_error(
@@ -1607,6 +1714,10 @@ test_that("blocks with a filter that makes no sense are rejected", {
   # in its high four bits
   expect_error(rws_unserialize(block(0x08, 0x50)), "unknown block filter")
   expect_error(rws_unserialize(block(0x08, 0xf1, 0x04)), "unknown block filter")
+
+  # Tag 11 was the XOR encoding, removed in #368.
+  expect_error(rws_unserialize(block(0x08, 0xb0)), "unknown block filter")
+  expect_error(rws_unserialize(block(0x08, 0xb1)), "unknown block filter")
 
   # shuffled, but not compressed
   expect_error(rws_unserialize(block(0x08, 0x10)), "invalid block")
@@ -1869,32 +1980,6 @@ test_that("palettes keep first-use order and check the last index at both widths
   })
 })
 
-test_that("XOR prediction resets at every block and preserves special values", {
-  compression_test({
-    set.seed(99)
-    Sys.setenv(RWS_XOR64 = "1")
-    compare <- function(x) {
-      Sys.unsetenv("RWS_XOR64")
-      before <- rws_serialize(x, TRUE)
-      Sys.setenv(RWS_XOR64 = "1")
-      expect_true(identical(rws_unserialize(before), x, num.eq = FALSE, single.NA = FALSE))
-      after <- rws_serialize(x, TRUE)
-      expect_gt(.Call(rws:::r_rws_diagnostics, x)[["xor64_blocks"]], 0)
-      expect_lt(length(after), length(before))
-      expect_true(identical(rws_unserialize(after), x, num.eq = FALSE, single.NA = FALSE))
-      expect_serialized_as_written(x, TRUE)
-      after[extension_bytes] <- before[extension_bytes]
-      expect_error(rws_unserialize(redigest(after)), "unknown block filter")
-    }
-    series <- 1 + cumsum(sample(1:8, 65540, TRUE)) * 2^-40
-    series[c(1, 1000, 5000, 32768, 32769, 50000)] <- c(-0, NA_real_, NaN, Inf, -Inf, -NaN)
-    compare(series)
-    expect_compressed_roundtrip(sample(series))
-    expect_compressed_roundtrip(c(runif(32768), series, rep(pi, 32768)))
-    expect_compressed_roundtrip(random_doubles(65536))
-  })
-})
-
 test_that("Ordered integers and exact decimals can use adjacent differences", {
   set.seed(98)
   old <- Sys.getenv("RWS_DELTA", unset = NA_character_)
@@ -2094,7 +2179,7 @@ test_that("patch records must describe valid positions and lengths", {
 
 test_that("a stream marks all the numeric filters selected across its blocks", {
   compression_test({
-    options <- c("RWS_PALETTE", "RWS_XOR64", "RWS_DELTA", "RWS_PATCHES", "RWS_PREDICT")
+    options <- c("RWS_PALETTE", "RWS_DELTA", "RWS_PATCHES", "RWS_PREDICT")
     set_compression_switches("1", options)
     set.seed(112)
     counts <- sample.int(511L, 65536L, TRUE)
@@ -2102,16 +2187,15 @@ test_that("a stream marks all the numeric filters selected across its blocks", {
     counts[c(101, 30001, 60001)] <- c(NA_integer_, -2000000000L, 2000000000L)
     x <- list(
       sample(runif(1000L), 32768L, TRUE),
-      1 + cumsum(sample.int(8L, 32768L, TRUE)) * 2^-40,
       cumsum(sample.int(8L, 65536L, TRUE)),
       counts,
       as.double(sample.int(10000L, 32768L, TRUE)) * 3600
     )
     bytes <- rws_serialize(x, TRUE)
     stats <- .Call(rws:::r_rws_diagnostics, x)
-    expect_true(all(stats[c("palette_blocks", "xor64_blocks", "delta_blocks", "patches_blocks")] > 0))
+    expect_true(all(stats[c("palette_blocks", "delta_blocks", "patches_blocks")] > 0))
     expect_gt(stats[["predict_blocks"]], 0)
-    expect_identical(as.integer(bytes[extension_bytes[1]]), 31L)
+    expect_identical(as.integer(bytes[extension_bytes[1]]), 23L)
     expect_serialized_as_written(x, TRUE)
     Sys.unsetenv(options)
     expect_true(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE))

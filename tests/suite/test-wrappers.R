@@ -896,6 +896,33 @@ test_that("finishing a view keeps the backing id used in its attributes", {
   expect_identical(out, list(view, b))
 })
 
+test_that("a metadata wrapper after a view whose attribute leads back shares the data", {
+  # The view is written first, inside an environment, and its attribute is
+  # the list that holds the metadata wrapper. The wrapper shares the data
+  # with the view, not the view itself, which would put it inside itself.
+  data <- rep(1, 1000L)
+  class(data) <- "inner_data"
+  meta <- .Internal(wrap_meta(data, 1L, 1L))
+  class(meta) <- NULL
+  e <- new.env(parent = emptyenv())
+  outer <- list(e, meta)
+  view <- unclass(data)
+  attr(view, "back") <- outer
+  e$view <- view
+  for (x in list(meta, view))
+    skip_if_not(is_altrep(x) && same_object(altrep_data1(x), data))
+
+  rws_register_wrapper("inner_data", function(x) NULL, function(x) new.env(parent = emptyenv()))
+  on.exit(rws_unregister_wrapper("inner_data"))
+  out <- roundtrip(outer)
+  view_out <- out[[1]]$view
+  expect_true(same_object(altrep_data1(out[[2]]), altrep_data1(view_out)))
+  expect_null(attributes(altrep_data1(view_out)))
+  expect_true(same_object(attr(view_out, "back"), out))
+  expect_identical(c(out[[2]]), rep(1, 1000L))
+  expect_identical(c(view_out), rep(1, 1000L))
+})
+
 test_that("a wrapper whose data pointer was read keeps exclusive access", {
   rws_register_wrapper("inner_view", unclass, identity)
   on.exit(rws_unregister_wrapper("inner_view"))
@@ -934,8 +961,11 @@ test_that("the locked data of a wrapper is not held while it is written", {
   # Reading the data pointer clears a wrapper's metadata, and a wrapper
   # without any around a plain vector is written as that vector. Around
   # another wrapper it is written as a wrapper with data of its own, more
-  # than the writer reads between checks for an interrupt, which are
-  # callbacks too.
+  # than the writer reads between looks for an interrupt. Without R's
+  # interrupt flags, each look is a callback.
+  flags <- c("R_interrupts_pending", "R_interrupts_suspended", "UserBreak")
+  .Call(rws:::r_rws_forget_internals, flags, TRUE)
+  on.exit(.Call(rws:::r_rws_forget_internals, flags, FALSE), add = TRUE)
   view <- .Internal(wrap_meta(.Internal(wrap_meta(runif(3e6), NA_integer_, 0L)), 1L, 1L))
   expected <- c(view)
   for (mode in c("fast", "balanced")) {
