@@ -55,19 +55,19 @@ test_that("frame cells require the format extension and a plain environment", {
 
   bad <- bytes
   bad[extension_bytes[1]] <- bad[extension_bytes[1]] & as.raw(0x7f)
-  expect_error(rws_unserialize(bad), "invalid environment flags")
+  expect_error(rws_unserialize(redigest(bad)), "invalid environment flags")
   bad <- bytes
   bad[at] <- as.raw(6)
-  expect_error(rws_unserialize(bad), "invalid environment flags")
+  expect_error(rws_unserialize(redigest(bad)), "invalid environment flags")
   bad <- bytes
   bad[at + 1L] <- as.raw(0)
-  expect_error(rws_unserialize(bad), "empty frame")
+  expect_error(rws_unserialize(redigest(bad)), "empty frame")
   bad <- bytes
   bad[at + 2L] <- as.raw(0x80)
-  expect_error(rws_unserialize(bad), "active binding")
+  expect_error(rws_unserialize(redigest(bad)), "active binding")
   bad <- bytes
   bad[at + 3L] <- as.raw(0x02)
-  expect_error(rws_unserialize(bad), "frame tag")
+  expect_error(rws_unserialize(redigest(bad)), "frame tag")
 })
 
 test_that("a plain frame can hide a locked active binding", {
@@ -78,7 +78,7 @@ test_that("a plain frame can hide a locked active binding", {
   at <- length(file_header(bytes)) + 11L
   expect_identical(bytes[at], as.raw(0))
   bytes[at] <- as.raw(0xc0)
-  out <- roundtrip(rws_unserialize(bytes))
+  out <- roundtrip(rws_unserialize(redigest(bytes)))
   expect_null(out$x)
   rm(x, envir = out)
   expect_true(bindingIsLocked("x", out))

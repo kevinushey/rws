@@ -26,7 +26,7 @@ test_that("balanced and compact store sorted rows and one index for the whole ma
         expect_true(identical(restored, m, num.eq = FALSE, single.NA = FALSE, attrib.as.set = FALSE))
         expect_identical(writeBin(as.vector(restored), raw()), writeBin(as.vector(m), raw()))
         after[extension_bytes[2]] <- as.raw(bitwAnd(as.integer(after[extension_bytes[2]]), 127L))
-        expect_error(rws_unserialize(after), "invalid matrix row dictionary")
+        expect_error(rws_unserialize(redigest(after)), "invalid matrix row dictionary")
       }
     }
   })
@@ -69,7 +69,7 @@ test_that("balanced diagnostics count only the chosen matrix layout", {
       expect_gt(stats[["numeric"]], 0)
       expect_identical(sum(stats[1:6]), as.numeric(length(bytes)))
       blocks <- sum(stats[grepl("_bytes$", names(stats))])
-      expect_identical(blocks, as.numeric(length(bytes) - length(file_header(bytes))))
+      expect_identical(blocks, as.numeric(length(without_digest(bytes)) - length(file_header(bytes))))
     }
 
     check(matrix(rnorm(64 * 8), ncol = 8)[sample.int(64, 12001, TRUE), ], TRUE)
@@ -197,7 +197,7 @@ test_that("matrix dimensions, row counts and indexes are checked before use", {
       as.raw(tag), marker, varints(c(n, columns, count)),
       writeBin(rep(index, 1024), raw()), writeBin(c(2L, 3L), raw()), as.raw(31)
     )
-    c(header, varints(length(data)), as.raw(0), data)
+    with_digest(c(header, varints(length(data)), as.raw(0), data))
   }
   expect_identical(rws_unserialize(stream()), rep(2:3, each = 1024))
   expect_error(rws_unserialize(stream(index = 1L)), "invalid matrix row index")

@@ -18,7 +18,7 @@ test_that("compact packs products and ratios only when every bit comes back", {
         expect_true(identical(writeBin(rws_unserialize(bytes), raw()), writeBin(y, raw())))
         expect_true(identical(written_bytes(y, "compact"), bytes))
         bytes[extension_bytes[2]] <- as.raw(0)
-        expect_error(rws_unserialize(bytes), if (count > 3) "invalid patch" else "invalid packing")
+        expect_error(rws_unserialize(redigest(bytes)), if (count > 3) "invalid patch" else "invalid packing")
       }
     }
   })
@@ -67,14 +67,14 @@ test_that("the reader checks grid scales even in a stream that announces them", 
     scale <- varint_at(bytes, start)[2] + 2
     expect_identical(bytes[scale], as.raw(10))
     bytes[scale] <- as.raw(81)
-    expect_error(rws_unserialize(bytes), "invalid packing")
+    expect_error(rws_unserialize(redigest(bytes)), "invalid packing")
 
     x[1:4] <- c(Inf, NA_real_, -0, pi)
     bytes <- rws_serialize(x, TRUE)
     scale <- written_blocks(bytes)$payload[2] + 8
     expect_identical(bytes[scale], as.raw(10))
     bytes[scale] <- as.raw(81)
-    expect_error(rws_unserialize(bytes), "invalid patch parameters")
+    expect_error(rws_unserialize(redigest(bytes)), "invalid patch parameters")
   })
 })
 
@@ -179,10 +179,10 @@ test_that("both grid forms require exact arithmetic", {
   start <- c(header, as.raw(c(2, 0)), tag, as.raw(c(8, 64)))
   end <- as.raw(c(1, 0, 31))
   # Eight sixty-fourths with zero-bit offsets. One patch replaces the first.
-  packed <- c(start, as.raw(c(0x40, 0, 80, 2)), end)
+  packed <- with_digest(c(start, as.raw(c(0x40, 0, 80, 2)), end))
   start[extension_bytes[1]] <- as.raw(1)
   patch <- c(as.raw(1), raw(7), as.raw(c(80, 0, 1, 0)), raw(2), writeBin(pi, raw()))
-  patched <- c(start, as.raw(c(0x60, length(patch))), patch, end)
+  patched <- with_digest(c(start, as.raw(c(0x60, length(patch))), patch, end))
   if (packs_decimals()) {
     expect_identical(rws_unserialize(packed), rep(1 / 64, 8))
     expect_identical(rws_unserialize(patched), c(pi, rep(1 / 64, 7)))

@@ -117,7 +117,7 @@ test_that("a transpose checks its feature bit, slot, kind and stride", {
       as.raw(c(17, 2, if (attributes) 44 else 12)), varints(length(a)), writeBin(a, raw()),
       if (attributes) as.raw(0), as.raw(c(kind, first, rep(255, 8), 1, slot)), varints(rows), as.raw(31)
     )
-    c(header, varints(length(payload)), as.raw(0), payload)
+    with_digest(c(header, varints(length(payload)), as.raw(0), payload))
   }
   expect_identical(rws_unserialize(stream()), list(a, as.vector(t(matrix(a, 128)))))
   expect_error(rws_unserialize(stream(slot = 16)), "invalid payload reference")
@@ -151,7 +151,7 @@ test_that("a transpose leaves slot one for the next literal", {
     as.raw(12), varints(length(b)), writeBin(b, raw()),
     as.raw(c(12, rep(255, 9), 1, 1, 31))
   )
-  out <- rws_unserialize(c(header, varints(length(payload)), as.raw(0), payload))
+  out <- rws_unserialize(with_digest(c(header, varints(length(payload)), as.raw(0), payload)))
   expect_identical(out, list(a, t(a), b, b))
   expect_false(same_object(out[[3]], out[[4]]))
 })

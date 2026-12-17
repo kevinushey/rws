@@ -54,8 +54,9 @@ test_that("invalid header requirements fail before restoring bindings", {
 
 # Replace just the length-prefixed bitmap. The encoding name and body
 # begin immediately after it, even when the bitmap exceeds a machine word.
+# The digest covers the bitmap, so the stream gets a new one.
 with_bitmap <- function(bytes, bits) {
-  c(bytes[1:10], as.raw(length(bits)), bits, bytes[-seq_len(bitmap_end(bytes))])
+  redigest(c(bytes[1:10], as.raw(length(bits)), bits, bytes[-seq_len(bitmap_end(bytes))]))
 }
 
 test_that("the header separates the version from a variable-length feature bitmap", {
@@ -79,7 +80,7 @@ test_that("the header separates the version from a variable-length feature bitma
 
   # An empty bitmap requests no features, including no encoding name.
   bytes <- rws_serialize(42L, "none")
-  empty <- c(bytes[1:10], as.raw(0), bytes[-seq_along(file_header(bytes))])
+  empty <- redigest(c(bytes[1:10], as.raw(0), bytes[-seq_along(file_header(bytes))]))
   expect_identical(rws_unserialize(empty), 42L)
 })
 
@@ -111,7 +112,7 @@ test_that("unknown and truncated bitmaps stop before the first workspace binding
 
 test_that("the extended item escape is distinct from existing tags and terminators", {
   header <- file_header(rws_serialize(NULL, "none"))
-  object <- function(...) c(header, as.raw(c(..., 0x1f)))
+  object <- function(...) with_digest(c(header, as.raw(c(..., 0x1f))))
 
   # The example in development.Rmd replaces a shared one-byte raw vector
   # with a hypothetical kind 32. The same reference follows both.
@@ -139,12 +140,12 @@ test_that("an unsupported item feature stops the load before the first binding",
   file <- tempfile()
   on.exit(unlink(file))
   rws_save(file, list2env(list(a = NULL, b = NULL)), "none")
-  saved <- readBin(file, "raw", file.size(file))
+  saved <- without_digest(readBin(file, "raw", file.size(file)))
 
   # Replace the second NULL with the example item and require a feature
   # beyond the reader's bitmap. The first binding alone could overwrite a value.
   expect_identical(tail(saved, 2L), as.raw(c(0, 0x1f)))
-  bytes <- c(head(saved, -2L), as.raw(c(0x3f, 32, 0x80, 42, 0x1f)))
+  bytes <- with_digest(c(head(saved, -2L), as.raw(c(0x3f, 32, 0x80, 42, 0x1f))))
   writeBin(with_bitmap(bytes, c(saved[flags_byte], raw(7), as.raw(1))), file)
   into <- list2env(list(a = 1, b = 2))
   expect_error(rws_load(file, into), "unsupported")

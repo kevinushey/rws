@@ -15,13 +15,15 @@
  *   encoding with RWS_HEADER_ENCODING: 1 byte for its length, and the name
  *            of the native encoding of the session that wrote the file
  *   content  a binding block (workspace) or one item (object)
- *   RWS_END  last decoded byte of the last block, or last input byte
- *            without blocks. No bytes follow the stream.
+ *   RWS_END  last decoded byte of the last block, or last byte before
+ *            the digest without blocks
+ *   digest   RWS_DIGEST_SIZE bytes after the last block, never inside one.
+ *            No bytes follow it.
  *
  * Counts and IDs outside vector payloads are LEB128 varints.
  *
- * With RWS_HEADER_BLOCKS, everything after the header is a sequence of
- * blocks, which decode to the content and RWS_END:
+ * With RWS_HEADER_BLOCKS, everything between the header and the digest is
+ * a sequence of blocks, which decode to the content and RWS_END:
  *
  *   block    decoded size, method byte, [packing], [stored size], data
  *
@@ -110,6 +112,19 @@ typedef uint64_t rws_features;
    already written or changing the format version. */
 #define RWS_BITMAP_BYTES (RWS_KNOWN_EXTENSIONS > UINT32_MAX ? 8 : 4)
 #define RWS_HEADER_SIZE (RWS_BITMAP_OFFSET + RWS_BITMAP_BYTES)
+
+/* The most bytes up to the end of the bitmap that a reader accepts. */
+#define RWS_HEADER_MAX (RWS_BITMAP_OFFSET + 255)
+
+/*
+ * The digest that ends every stream: XXH64 with seed 0, little-endian, of
+ * all the bytes before it as they are stored. It hashes them in two parts:
+ * first everything after the bitmap, then the bytes from the magic to the
+ * end of the bitmap. A writer to a file rewrites the bitmap once the last
+ * block is out, so it could not hash the stream in order without reading
+ * the file back.
+ */
+#define RWS_DIGEST_SIZE 8
 
 typedef struct rws_header {
   rws_features extensions;

@@ -17,7 +17,7 @@ test_that("short decimals at different magnitudes keep their exact bits", {
       expect_true(identical(writeBin(rws_unserialize(bytes), raw()), writeBin(value, raw())))
       expect_true(identical(written_bytes(value, "compact"), bytes))
       bytes[extension_bytes[2]] <- as.raw(0)
-      expect_error(rws_unserialize(bytes), "unknown block filter")
+      expect_error(rws_unserialize(redigest(bytes)), "unknown block filter")
     }
   })
 })
@@ -69,10 +69,10 @@ test_that("a block with a scale per double must describe every value and excepti
     )
     if (truncate)
       payload <- payload[1:6]
-    c(
+    with_digest(c(
       header, as.raw(c(2, 0)), tag, as.raw(c(count, 8 * count, 0x42, length(payload))),
       payload, as.raw(c(1, 0, 31))
-    )
+    ))
   }
   if (!packs_decimals()) {
     expect_error(rws_unserialize(block()), "cannot be read exactly")
