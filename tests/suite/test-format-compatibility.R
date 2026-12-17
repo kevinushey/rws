@@ -235,7 +235,9 @@ check_fixture("doubles", fixture_doubles())
 test_that("a row dictionary restores vectors as single columns", {
   file <- fixture_path("vector-dictionary")
   bytes <- readBin(file, "raw", file.size(file))
-  expect_identical(fixture_features(file)[3] & as.raw(128), as.raw(128))
+  bits <- fixture_features(file)
+  expect_identical(bits[3] & as.raw(128), as.raw(128))
+  expect_identical(bits[5] & as.raw(2), as.raw(2))
   # The matrix marker, then 1,024 rows and one column, for both widths.
   layout <- as.raw(c(254, rep(255, 8), 1, 128, 8, 1))
   expect_length(grepRaw(layout, bytes, fixed = TRUE, all = TRUE), 2L)
