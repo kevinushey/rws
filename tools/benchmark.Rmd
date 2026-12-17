@@ -175,7 +175,9 @@ takes the objects to save as arguments, puts them in a named list and
 passes that list to `qs_save()`. To save the workspace, we pass
 `qs_save()` the global environment as a list ourselves. `qs_readm()`
 loads the file like `load()`. By default, qs2 uses Zstandard level 3 and
-one thread. rws also uses one thread, with Zstandard level 1.
+one thread. rws also uses one thread, with Zstandard level 1. Its compact
+mode also tries level 6 on text and metadata and keeps it only if it
+saves space.
 
 ```{r benchmark}
 bench_dir <- tempfile("rws-bench-")
@@ -265,10 +267,29 @@ bind_rows(shared_data(globalenv()), restored) |>
 
 Base R writes these ordinary vectors and data frames each time it
 encounters them. So does qs2, which compresses the output of R's own
-serializer. Its compression does not find the repeated copies, so
-`workspace.qs2` is barely smaller than `.RData`. rws writes each shared
-object once and restores the references to it. Compression also affects
-file size, so the sizes alone cannot tell us which objects are shared.
+serializer. rws writes each shared object once and restores the
+references to it. Compression also affects file size, so the sizes alone
+cannot tell us which objects are shared.
+
+To see whether qs2's compression removes repeated copies, we save the
+training table once and twice.
+
+```{r qs2-copies}
+qs2_size <- function(x) {
+  path <- tempfile(fileext = ".qs2")
+  qs_save(x, path)
+  file.size(path)
+}
+
+copies_ratio <- qs2_size(list(train, train)) / qs2_size(list(train))
+qs2_vs_rdata <- with(results, size[file == "workspace.qs2"] / size[file == ".RData"])
+```
+
+The file with two copies is `r sprintf("%.2f", copies_ratio)` times as large, so
+qs2's compression does not find the second copy. The workspace repeats
+the training columns several times, which helps explain why
+`workspace.qs2` is only `r scales::percent(1 - qs2_vs_rdata, accuracy = 1)`
+smaller than `.RData`.
 
 ## Elapsed time
 
