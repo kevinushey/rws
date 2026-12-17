@@ -1182,7 +1182,8 @@ static bool shadowed_by_name(rws_reader* r, SEXP sym)
         if (TAG(cell) != R_NilValue)
           SET_STRING_ELT(names, i++, PRINTNAME(TAG(cell)));
     } else {
-      /* a hashed table, whose cells all have names */
+      /* a hashed table, whose cells all have names; under an R without
+         FRAME this fails on a frame with a cell without one */
       names = PROTECT(R_lsInternal3(env, TRUE, FALSE));
     }
 

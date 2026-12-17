@@ -1457,8 +1457,8 @@ static void write_bindings(rws_writer* w, SEXP env, SEXP names, bool reverse)
 void rws_write_workspace(rws_writer* w, SEXP env)
 {
   /* A workspace restores named variables into an existing environment.
-     A hashed one has no frame. Under an R without FRAME an unnamed
-     binding goes unsaved, as with save(), which lists names as well. */
+     A hashed one has no frame. Under an R without FRAME, R_lsInternal3()
+     below fails on an unnamed binding instead, as save() does. */
   if (rws_has_frames())
     for (SEXP cell = rws_frame(env, RWS_USE_ENVIRONMENTS); cell != R_NilValue; cell = CDR(cell))
       if (TAG(cell) == R_NilValue)
