@@ -58,81 +58,108 @@
 </h1></div>
 <!-- badges: start -->
 
-<p>rws saves and restores R workspaces while preserving shared objects. If two data frames share a column, rws writes that column once. When you load the workspace, the two data frames still share one copy in memory. As usual in R, editing a value in one data frame leaves the other unchanged.</p>
-<p>rws requires R 3.6 or later on a little-endian platform. Compile rws with standard IEEE 754 arithmetic. Fast-math optimizations can change the values restored from compressed files. If your application embeds R, see <a href="https://kevinushey.github.io/rws/articles/embedding.html">Using rws from C and Rust</a>.</p>
+<p>rws saves and loads R workspaces and single R objects. It is designed to:</p>
+<ul>
+<li>
+<strong>Preserve sharing.</strong> R objects often share data. A ggplot keeps the data frame it plots, and a fitted model can keep the columns it was fit on. After loading, those objects still share the same data in memory, just as they did when you saved them. As usual in R, modifying one object leaves the others unchanged.</li>
+<li>
+<strong>Avoid duplicating data.</strong> rws writes shared data once. Base R’s <code><a href="https://rdrr.io/r/base/save.html" class="external-link">save()</a></code> and <code><a href="https://rdrr.io/r/base/readRDS.html" class="external-link">saveRDS()</a></code> write it again for every object that uses it, and loading their files gives each object its own copy. With the default compression, rws also stores identical copies once, even when they don’t share memory.</li>
+<li>
+<strong>Be fast and compact.</strong> Saves are quick and files are small. Compression is lossless, and you can trade speed for size.</li>
+</ul>
 <div class="section level2">
-<h2 id="install-the-r-package">Install the R package<a class="anchor" aria-label="anchor" href="#install-the-r-package"></a>
+<h2 id="benchmark">Benchmark<a class="anchor" aria-label="anchor" href="#benchmark"></a>
 </h2>
-<p>To install the development version of rws from GitHub, you’ll need a C compiler and the <code>remotes</code> package.</p>
+<p>We saved the workspace from a short analysis of 2013 New York flights, with the data, two ggplots and two linear models. On an Apple silicon Mac with R 4.6.1:</p>
+<table class="table">
+<thead><tr>
+<th align="left">Method</th>
+<th align="right">Save time</th>
+<th align="right">File size</th>
+<th align="center">Sharing after loading</th>
+</tr></thead>
+<tbody>
+<tr>
+<td align="left"><code><a href="https://rdrr.io/r/base/save.html" class="external-link">save.image()</a></code></td>
+<td align="right">9.4 s</td>
+<td align="right">100 MB</td>
+<td align="center">No</td>
+</tr>
+<tr>
+<td align="left">qs2 <code>qs_save()</code>
+</td>
+<td align="right">0.88 s</td>
+<td align="right">95 MB</td>
+<td align="center">No</td>
+</tr>
+<tr>
+<td align="left"><code>rws_save(compress = "fast")</code></td>
+<td align="right">0.15 s</td>
+<td align="right">65 MB</td>
+<td align="center">Yes</td>
+</tr>
+<tr>
+<td align="left"><code><a href="reference/rws_save.html">rws_save()</a></code></td>
+<td align="right">0.35 s</td>
+<td align="right">34 MB</td>
+<td align="center">Yes</td>
+</tr>
+<tr>
+<td align="left"><code>rws_save(compress = "compact")</code></td>
+<td align="right">1.8 s</td>
+<td align="right">28 MB</td>
+<td align="center">Yes</td>
+</tr>
+</tbody>
+</table>
+<p>See <a href="https://github.com/kevinushey/rws/blob/main/tools/benchmark.Rmd" class="external-link"><code>tools/benchmark.Rmd</code></a> to run it yourself.</p>
+</div>
+<div class="section level2">
+<h2 id="installation">Installation<a class="anchor" aria-label="anchor" href="#installation"></a>
+</h2>
+<p>rws requires R 3.6 or later. To install the development version from GitHub, you’ll need a C compiler and the <code>remotes</code> package.</p>
 <div class="sourceCode" id="cb1"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/utils/install.packages.html" class="external-link">install.packages</a></span><span class="op">(</span><span class="st">"remotes"</span><span class="op">)</span>  <span class="co"># if needed</span></span>
 <span><span class="fu">remotes</span><span class="fu">::</span><span class="fu">install_github</span><span class="op">(</span><span class="st">"kevinushey/rws"</span><span class="op">)</span></span></code></pre></div>
-<p>If you already have a local checkout, run <code>R CMD INSTALL .</code> from the repository root. All builds compile the bundled copy of Zstandard. See <a href="https://kevinushey.github.io/rws/articles/development.html">Building and testing rws</a> for instructions.</p>
 </div>
 <div class="section level2">
-<h2 id="save-and-load-a-workspace">Save and load a workspace<a class="anchor" aria-label="anchor" href="#save-and-load-a-workspace"></a>
+<h2 id="usage">Usage<a class="anchor" aria-label="anchor" href="#usage"></a>
 </h2>
-<p>By default, <code><a href="reference/rws_save.html">rws_save()</a></code> saves everything in the global environment, including hidden names such as <code>.Random.seed</code>. If the save fails before replacement, any existing file at the destination stays intact. On POSIX systems, a warning that the directory could not be synced means the new file is in place, but its survival after a crash is uncertain.</p>
+<p><code><a href="reference/rws_save.html">rws_save()</a></code> and <code><a href="reference/rws_save.html">rws_load()</a></code> work like <code><a href="https://rdrr.io/r/base/save.html" class="external-link">save.image()</a></code> and <code><a href="https://rdrr.io/r/base/load.html" class="external-link">load()</a></code>.</p>
 <div class="sourceCode" id="cb2"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="kw"><a href="https://rdrr.io/r/base/library.html" class="external-link">library</a></span><span class="op">(</span><span class="va"><a href="https://kevinushey.github.io/rws/">rws</a></span><span class="op">)</span></span>
 <span></span>
-<span><span class="va">sales</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="fl">12</span>, <span class="fl">18</span>, <span class="fl">20</span><span class="op">)</span></span>
-<span><span class="va">total</span> <span class="op">&lt;-</span> <span class="kw">function</span><span class="op">(</span><span class="op">)</span> <span class="fu"><a href="https://rdrr.io/r/base/sum.html" class="external-link">sum</a></span><span class="op">(</span><span class="va">sales</span><span class="op">)</span></span>
+<span><span class="fu"><a href="reference/rws_save.html">rws_save</a></span><span class="op">(</span><span class="st">"workspace.rws"</span><span class="op">)</span>  <span class="co"># saves the global environment</span></span>
+<span><span class="fu"><a href="reference/rws_save.html">rws_load</a></span><span class="op">(</span><span class="st">"workspace.rws"</span><span class="op">)</span>  <span class="co"># restores it</span></span>
 <span></span>
-<span><span class="fu"><a href="reference/rws_save.html">rws_save</a></span><span class="op">(</span><span class="st">"workspace.rws"</span><span class="op">)</span></span></code></pre></div>
-<p>Only read files and raw vectors you trust. Restoring an object can load a package and run its reconstruction method. As with base R, loading preserves stored attributes even when they no longer make sense for the object. An operation that uses them may still fail.</p>
-<p><code>rws_load("workspace.rws")</code> restores the objects to the global environment and can overwrite objects with the same names. To inspect a workspace without replacing anything, load it into a new environment. <code><a href="reference/rws_save.html">rws_load()</a></code> invisibly returns the names of the restored objects in sorted order.</p>
+<span><span class="va">ws</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/environment.html" class="external-link">new.env</a></span><span class="op">(</span><span class="op">)</span></span>
+<span><span class="fu"><a href="reference/rws_save.html">rws_load</a></span><span class="op">(</span><span class="st">"workspace.rws"</span>, envir <span class="op">=</span> <span class="va">ws</span><span class="op">)</span>  <span class="co"># loads into ws instead</span></span></code></pre></div>
+<p><code><a href="reference/rws_write.html">rws_write()</a></code> and <code><a href="reference/rws_write.html">rws_read()</a></code> work like <code><a href="https://rdrr.io/r/base/readRDS.html" class="external-link">saveRDS()</a></code> and <code><a href="https://rdrr.io/r/base/readRDS.html" class="external-link">readRDS()</a></code>. <code><a href="reference/rws_write.html">rws_serialize()</a></code> and <code><a href="reference/rws_write.html">rws_unserialize()</a></code> use a raw vector instead of a file.</p>
 <div class="sourceCode" id="cb3"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="va">restored</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/environment.html" class="external-link">new.env</a></span><span class="op">(</span><span class="op">)</span></span>
-<span><span class="va">loaded</span> <span class="op">&lt;-</span> <span class="fu"><a href="reference/rws_save.html">rws_load</a></span><span class="op">(</span><span class="st">"workspace.rws"</span>, envir <span class="op">=</span> <span class="va">restored</span><span class="op">)</span></span>
-<span><span class="va">restored</span><span class="op">$</span><span class="fu">total</span><span class="op">(</span><span class="op">)</span>  <span class="co"># 50</span></span></code></pre></div>
-<p><code>restored$total()</code> uses <code>restored$sales</code>. You can change the figures in the new environment and recalculate the total independently.</p>
-<div class="sourceCode" id="cb4"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="va">restored</span><span class="op">$</span><span class="va">sales</span><span class="op">[</span><span class="fl">1</span><span class="op">]</span> <span class="op">&lt;-</span> <span class="fl">22</span></span>
-<span><span class="va">restored</span><span class="op">$</span><span class="fu">total</span><span class="op">(</span><span class="op">)</span>  <span class="co"># 60</span></span>
-<span><span class="fu">total</span><span class="op">(</span><span class="op">)</span>           <span class="co"># 50</span></span>
-<span></span>
-<span><span class="fu"><a href="reference/rws_save.html">rws_save</a></span><span class="op">(</span><span class="st">"revised.rws"</span>, envir <span class="op">=</span> <span class="va">restored</span><span class="op">)</span></span></code></pre></div>
-</div>
-<div class="section level2">
-<h2 id="save-a-single-object">Save a single object<a class="anchor" aria-label="anchor" href="#save-a-single-object"></a>
-</h2>
-<p>Use <code><a href="reference/rws_write.html">rws_write()</a></code> and <code><a href="reference/rws_write.html">rws_read()</a></code> for one object. Like <code><a href="https://rdrr.io/r/base/readRDS.html" class="external-link">readRDS()</a></code>, <code><a href="reference/rws_write.html">rws_read()</a></code> returns the object so you can choose its name.</p>
-<div class="sourceCode" id="cb5"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="reference/rws_write.html">rws_write</a></span><span class="op">(</span><span class="va">mtcars</span>, <span class="st">"cars.rws"</span><span class="op">)</span></span>
-<span><span class="va">cars</span> <span class="op">&lt;-</span> <span class="fu"><a href="reference/rws_write.html">rws_read</a></span><span class="op">(</span><span class="st">"cars.rws"</span><span class="op">)</span></span></code></pre></div>
-<p><code><a href="reference/rws_save.html">rws_save()</a></code>, <code><a href="reference/rws_write.html">rws_write()</a></code> and <code><a href="reference/rws_write.html">rws_serialize()</a></code> use lossless compression by default. Set <code>compress = FALSE</code> for quicker, uncompressed saves. Readers detect compression automatically.</p>
-<p>To keep the data in memory, serialize the object to a raw vector.</p>
-<div class="sourceCode" id="cb6"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="va">bytes</span> <span class="op">&lt;-</span> <span class="fu"><a href="reference/rws_write.html">rws_serialize</a></span><span class="op">(</span><span class="va">mtcars</span><span class="op">)</span></span>
+<span><span class="va">cars</span> <span class="op">&lt;-</span> <span class="fu"><a href="reference/rws_write.html">rws_read</a></span><span class="op">(</span><span class="st">"cars.rws"</span><span class="op">)</span></span>
+<span></span>
+<span><span class="va">bytes</span> <span class="op">&lt;-</span> <span class="fu"><a href="reference/rws_write.html">rws_serialize</a></span><span class="op">(</span><span class="va">mtcars</span><span class="op">)</span></span>
 <span><span class="va">cars</span> <span class="op">&lt;-</span> <span class="fu"><a href="reference/rws_write.html">rws_unserialize</a></span><span class="op">(</span><span class="va">bytes</span><span class="op">)</span></span></code></pre></div>
+<p>Pass <code>compress = "fast"</code> for quicker saves, <code>compress = "compact"</code> for smaller files or <code>compress = FALSE</code> to turn compression off.</p>
+<p>As with <code><a href="https://rdrr.io/r/base/load.html" class="external-link">load()</a></code> and <code><a href="https://rdrr.io/r/base/readRDS.html" class="external-link">readRDS()</a></code>, only load files you trust. Restoring an object can load a package and run its code.</p>
 </div>
 <div class="section level2">
-<h2 id="format-compatibility">Format compatibility<a class="anchor" aria-label="anchor" href="#format-compatibility"></a>
+<h2 id="format-stability">Format stability<a class="anchor" aria-label="anchor" href="#format-stability"></a>
 </h2>
-<p><strong>The file format is provisional until the first CRAN release.</strong> The API may also still change.</p>
-<p>This build reads and writes only format 1. It cannot read files or raw vectors saved by earlier builds. Until rws is on CRAN, a later build may not be able to read what you save now, so don’t make an rws file the only copy of data you can’t recreate.</p>
-<p>Starting with the first CRAN release, every subsequent release will be able to read files and raw vectors saved by earlier releases. In all compression modes, readers will preserve the saved values and the documented behavior of shared objects and environment bindings.</p>
-<p>The guarantee applies on supported platforms with compatible versions of R, packages and any registered wrappers your objects use. It excludes development builds.</p>
-<p>An older reader can reject a newer file that needs a feature it lacks. Writers can change compression choices and produce different bytes for the same object. See <a href="https://kevinushey.github.io/rws/articles/compression.html">Choosing a compression mode</a> for details.</p>
-<p>If someone needs to read your data with base R, use <code><a href="https://rdrr.io/r/base/save.html" class="external-link">save()</a></code> for an <code>.RData</code> file or <code><a href="https://rdrr.io/r/base/readRDS.html" class="external-link">saveRDS()</a></code> for an <code>.rds</code> file.</p>
+<p>The file format may change before the first CRAN release, and a later build may not be able to read what you save now. Until then, don’t make an rws file the only copy of data you can’t recreate. From the first CRAN release on, every release will read files saved by earlier releases.</p>
 </div>
 <div class="section level2">
-<h2 id="further-reading">Further reading<a class="anchor" aria-label="anchor" href="#further-reading"></a>
+<h2 id="learn-more">Learn more<a class="anchor" aria-label="anchor" href="#learn-more"></a>
 </h2>
 <ul>
-<li>
-<a href="https://kevinushey.github.io/rws/articles/compression.html">Choosing a compression mode</a> compares file sizes and the time it takes to save and load your data.</li>
-<li>
-<a href="https://kevinushey.github.io/rws/articles/object-size.html">Why is my saved object so large?</a> shows how a small model or function can keep a large dataset alive.</li>
-<li>
-<a href="https://kevinushey.github.io/rws/articles/packages.html">Saving objects from other packages</a> covers igraph, terra, lme4 and ggplot2. It also shows how to register your own wrappers.</li>
-<li>
-<a href="https://kevinushey.github.io/rws/articles/implementation.html">How rws saves and restores a workspace</a> explains how sharing works and when objects can be duplicated.</li>
-<li>
-<a href="https://kevinushey.github.io/rws/articles/development.html">Building and testing rws</a> covers the R package, C library, Rust crate and website.</li>
+<li><a href="https://kevinushey.github.io/rws/articles/compression.html">Choosing a compression mode</a></li>
+<li><a href="https://kevinushey.github.io/rws/articles/object-size.html">Why is my saved object so large?</a></li>
+<li><a href="https://kevinushey.github.io/rws/articles/packages.html">Saving objects from other packages</a></li>
+<li><a href="https://kevinushey.github.io/rws/articles/embedding.html">Using rws from C and Rust</a></li>
+<li><a href="https://kevinushey.github.io/rws/articles/implementation.html">How rws saves and restores a workspace</a></li>
+<li><a href="https://kevinushey.github.io/rws/articles/development.html">Building and testing rws</a></li>
 </ul>
-<p>See <code><a href="reference/rws_save.html">?rws_save</a></code> and <code><a href="reference/rws_write.html">?rws_write</a></code> for details and exceptions. If you installed rws with vignettes, use <code>vignette(package = "rws")</code> to list them in R.</p>
 </div>
 </div>
   </main><aside class="col-md-3"><div class="table-of-contents">
