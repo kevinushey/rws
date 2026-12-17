@@ -129,34 +129,33 @@ arrays take the place of the column buffer, so the writer's extra arrays
 hold up to 12 MiB for a single column of 524,288 elements.
 
 These are bytes written to memory and the minimum of seven save times,
-alternating with the writer of `4877429` in one process on Apple
+alternating with the writer of `506add5` in one process on Apple
 silicon with R 4.6.1. The benchmark workspace holds the flight analysis
 of `tools/benchmark.Rmd`. The glm fit predicts `arr_delay > 15` from
 `dep_delay`, `distance` and `carrier` on its training flights. The lmer
 fit adds random intercepts for `carrier / origin` to `arr_delay ~
 dep_delay + distance`. The forest has 50 ranger trees for
-`ggplot2::diamonds` prices. Balanced loads took less time, and compact
-loads at most 6 ms more, for the forest. The last column is the extra
-save time per MiB saved.
+`ggplot2::diamonds` prices. Balanced loads took the same time or less,
+and compact loads at most 6 ms more, for the forest. The last column is
+the extra save time per MiB saved.
 
 | Mode | Input | Before | After | Saved | Save (ms) | ms/MiB |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| Balanced | Benchmark workspace | 32,979,647 | 31,433,457 | 4.7% | 307 → 337 | 20 |
-| Balanced | glm fit | 17,336,742 | 13,296,236 | 23.3% | 230 → 268 | 10 |
+| Balanced | Benchmark workspace | 32,979,647 | 31,433,457 | 4.7% | 304 → 333 | 19 |
+| Balanced | glm fit | 17,336,742 | 13,296,236 | 23.3% | 223 → 261 | 10 |
 | Balanced | lmer fit | 5,716,765 | 4,530,665 | 20.7% | 57 → 73 | 14 |
-| Balanced | Random forest | 9,631,201 | 9,048,822 | 6.0% | 201 → 269 | 123 |
-| Balanced | `nycflights13::weather` | 191,415 | 183,840 | 4.0% | 4 → 5 | 112 |
-| Compact | Benchmark workspace | 24,594,936 | 23,325,583 | 5.2% | 1,157 → 1,215 | 48 |
-| Compact | glm fit | 13,502,704 | 11,234,025 | 16.8% | 834 → 909 | 35 |
-| Compact | lmer fit | 4,685,346 | 3,729,919 | 20.4% | 247 → 279 | 36 |
-| Compact | Random forest | 6,586,425 | 6,342,082 | 3.7% | 449 → 626 | 759 |
+| Balanced | Random forest | 9,631,201 | 9,048,822 | 6.0% | 200 → 269 | 125 |
+| Compact | Benchmark workspace | 24,594,936 | 23,325,583 | 5.2% | 1,154 → 1,212 | 48 |
+| Compact | glm fit | 13,502,704 | 11,234,025 | 16.8% | 832 → 906 | 34 |
+| Compact | lmer fit | 4,685,346 | 3,729,919 | 20.4% | 244 → 282 | 41 |
+| Compact | Random forest | 6,586,425 | 6,342,082 | 3.7% | 448 → 625 | 763 |
 
-`ggplot2::diamonds`, `nycflights13::weather` in compact mode and 300,000
-random doubles and integers kept their sizes, taking at most 3 ms longer.
-A winning trial encodes a vector three times: the ordinary blocks to
-measure them, then the dictionary to measure and to write it. That
-costs most where the dictionary saves least. In the forest, 39% of the
-split values are distinct.
+`ggplot2::diamonds`, `nycflights13::weather` and 300,000 random doubles
+and integers kept their sizes, taking at most 1 ms longer. A winning
+trial encodes a vector three times: the ordinary blocks to measure them,
+then the dictionary to measure and to write it. That costs most where
+the dictionary saves least. In the forest, 39% of the split values are
+distinct.
 
 ## Matrices with few rows
 
