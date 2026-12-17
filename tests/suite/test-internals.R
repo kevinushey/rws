@@ -184,6 +184,42 @@ test_that("the error names what needed the internal", {
   )
 })
 
+test_that("what R notes on promises and closures needs SETLEVELS to be read", {
+  skip_unless_optional("SETLEVELS")
+  # a promise whose evaluation failed, which R restarts with a warning
+  interrupted <- new.env(parent = baseenv())
+  interrupted$ready <- FALSE
+  delayedAssign("x", if (ready) 42 else stop("boom"), eval.env = interrupted, assign.env = interrupted)
+  try(interrupted$x, silent = TRUE)
+  delayed <- new.env(parent = baseenv())
+  delayedAssign("x", 42, eval.env = delayed, assign.env = delayed)
+
+  # a closure that R's JIT compiler has decided to leave alone
+  level <- compiler::enableJIT(3)
+  on.exit(compiler::enableJIT(level))
+  noted <- function(x) {
+    if (x < 0)
+      browser()
+    x + 1
+  }
+  environment(noted) <- baseenv()
+  for (i in 1:5)
+    noted(1)
+  plain <- eval(quote(function(x) {
+    if (x < 0)
+      browser()
+    x + 1
+  }), baseenv())
+
+  bytes <- lapply(list(interrupted = interrupted, delayed = delayed, noted = noted, plain = plain), rws_serialize)
+  forget_internals("SETLEVELS")
+  on.exit(forget_internals("SETLEVELS", FALSE), add = TRUE)
+  expect_error(rws_unserialize(bytes$interrupted), "does not have SETLEVELS, which rws needs for promises$")
+  expect_error(rws_unserialize(bytes$noted), "does not have SETLEVELS, which rws needs for closures$")
+  expect_identical(get("x", rws_unserialize(bytes$delayed)), 42)
+  expect_identical(rws_unserialize(bytes$plain)(1), 2)
+})
+
 test_that("the growable bit needs SETLEVELS only where R serializes it", {
   skip_unless_optional("SETLEVELS")
   x <- structure(integer(20L), note = 1L)
@@ -229,6 +265,17 @@ test_that("a wrapper is read as a copy under an R without R_tryWrap", {
   out <- rws_unserialize(rws_serialize(value))
   expect_false(is_altrep(out$wrapped))
   expect_identical(out, value)
+
+  # a wrapper of a list that holds it, which a copy made while the list is
+  # still being read would leave without the elements that come after
+  scope <- new.env(parent = emptyenv())
+  list <- list(scope, 1, 2)
+  scope$wrapped <- .Internal(wrap_meta(list, NA_integer_, 1L))
+  skip_if_not(is_altrep(scope$wrapped))
+  expect_error(
+    rws_unserialize(rws_serialize(list)),
+    sprintf("^rws: R %s does not have R_tryWrap, which rws needs for ALTREP wrappers$", getRversion())
+  )
 })
 
 test_that("ALTREP wrappers need LEVELS from R 4.6.2 on", {

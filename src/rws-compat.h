@@ -180,7 +180,7 @@ typedef enum rws_use {
   RWS_USE_MISSING,      /* whether an argument was given */
   RWS_USE_SHADOWED,     /* a binding that another of the same name hides */
   RWS_USE_ENVIRONMENTS, /* the hash table and frame of an environment */
-  RWS_USE_FRAME_CELLS   /* a frame that R's API cannot list; see write_env() */
+  RWS_USE_FRAME_CELLS   /* an environment saved cell by cell; see write_env() */
 } rws_use;
 
 /* Signal the R error of an R that does not have the internal 'name', which 'use' needs. */

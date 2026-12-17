@@ -1765,6 +1765,25 @@ static RWS_NOINLINE SEXP read_bare_object(rws_reader* r, uint8_t tag)
   return x;
 }
 
+/*
+ * A vector with the contents of 'data', sharing them where rws_wrap() can.
+ * Under an R without R_tryWrap() it copies them, and a list that is still
+ * being read, as one is that holds an environment that holds the wrapper,
+ * would be copied without what is still to come.
+ */
+static SEXP wrap_data(rws_reader* r, SEXP data)
+{
+  if (rws_r.try_wrap == NULL) {
+    for (size_t i = 0; i < r->n_open; i++) {
+      R_xlen_t id = r->open_ids[i];
+      if (VECTOR_ELT(object_page(r, id / RWS_PAGE_SIZE), id % RWS_PAGE_SIZE) == data)
+        rws_lacks_internal("R_tryWrap", RWS_USE_WRAPPERS);
+    }
+  }
+
+  return rws_wrap(data);
+}
+
 static RWS_NOINLINE SEXP read_wrapper(rws_reader* r, uint8_t tag)
 {
   uint8_t flags = rws_get_u8(r);
@@ -1789,7 +1808,7 @@ static RWS_NOINLINE SEXP read_wrapper(rws_reader* r, uint8_t tag)
 
   SEXP x;
   if (!read_postorder_marker(r, tag, &x)) {
-    x = rws_wrap(wrapped);
+    x = wrap_data(r, wrapped);
     keep(r, x);
     R_xlen_t id = begin(r, x, tag);
 
@@ -1831,7 +1850,7 @@ static RWS_NOINLINE SEXP read_same_data(rws_reader* r, uint8_t tag)
     rws_corrupt("invalid shared data");
   }
 
-  SEXP x = rws_wrap(data);
+  SEXP x = wrap_data(r, data);
   keep(r, x);
   R_xlen_t id = begin(r, x, tag);
   finish(r, x, tag, id);

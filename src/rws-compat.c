@@ -211,7 +211,7 @@ void rws_lacks_internal(const char* name, rws_use use)
     [RWS_USE_MISSING] = "missing arguments",
     [RWS_USE_SHADOWED] = "shadowed bindings",
     [RWS_USE_ENVIRONMENTS] = "environments",
-    [RWS_USE_FRAME_CELLS] = "environments whose frames R's API cannot list"
+    [RWS_USE_FRAME_CELLS] = "environments saved cell by cell"
   };
 
   Rf_error(
