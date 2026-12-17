@@ -212,9 +212,10 @@ docker run --rm -v "$PWD/build/fuzz:/out" gcr.io/oss-fuzz-base/base-runner:ubunt
 ```
 
 `SANITIZER=undefined` builds the fuzzer with UndefinedBehaviorSanitizer
-instead. The fuzzer writes an input that fails to `build/fuzz`, and so
-does the workflow, which uploads it. To reproduce a failure, pass the
-input as `/testcase`.
+instead. The fuzzer writes an input that fails to `build/fuzz`. The
+workflow uploads one as the `address-artifacts` or
+`undefined-artifacts` artifact of its run. To reproduce a failure, pass
+the input as `/testcase`.
 
 ```sh
 docker run --rm -v "$PWD/build/fuzz:/out" -v "$PWD/build/fuzz/crash-1234:/testcase" \
