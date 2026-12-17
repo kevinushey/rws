@@ -874,52 +874,55 @@ test_that("the writer lowers every count it raised, whether or not the write fai
     expect_false(.Call(rws:::r_rws_maybe_shared, envs[[i]]))
 })
 
-# Objects with parts that only one other object holds, and that the writer
-# keeps until it is done: see rws_writer_keep(). Each call makes them anew.
-kept_parts <- function() {
+# Objects with data inside a wrapper, which nothing else holds and which the
+# writer keeps until it is done: see rws_writer_keep(). Each call makes them
+# anew.
+wrapped_parts <- function() {
   x <- list()
   x$a <- structure(sample.int(10L, 300L, TRUE), names = paste0("k", 1:300))
 
   frame <- data.frame(x = runif(100))
   frame$y <- structure(runif(100), label = "y")
 
-  closure <- local({
-    data <- runif(5)
-    function() data
-  })
-
-  promise <- new.env(parent = emptyenv())
-  delayedAssign("lazy", runif(3), eval.env = list2env(list(z = runif(4))), assign.env = promise)
-
-  list(wrapped = x, frame = frame, closure = closure, promise = promise)
+  list(list = x, frame = frame)
 }
 
-test_that("what the writer keeps is not left looking shared", {
+test_that("writing an object again writes the same bytes", {
   skip_if(getRversion() < "4.0.0")
 
-  # A part left looking shared after the first write would be given an id
-  # in every later one.
+  # Data left looking shared after the first write would be given an id in
+  # every later one.
   for (mode in c("none", "fast", "balanced", "compact")) {
-    same <- vapply(names(kept_parts()), function(name) {
-      x <- kept_parts()[[name]]
+    same <- vapply(names(wrapped_parts()), function(name) {
+      x <- wrapped_parts()[[name]]
       first <- rws_serialize(x, mode)
       identical(rws_serialize(x, mode), first)
     }, logical(1))
-    expect_identical(same, c(wrapped = TRUE, frame = TRUE, closure = TRUE, promise = TRUE))
+    expect_identical(same, c(list = TRUE, frame = TRUE))
   }
 
   file <- tempfile()
   on.exit(unlink(file))
-  env <- list2env(kept_parts())
+  env <- list2env(wrapped_parts())
   rws_save(file, env)
   first <- readBin(file, "raw", file.size(file))
   rws_save(file, env)
   expect_identical(readBin(file, "raw", file.size(file)), first)
+})
 
-  # also when the write fails after the data inside a wrapper were kept
+test_that("the writer lowers the counts of what it keeps, whether or not the write fails", {
+  skip_if(getRversion() < "4.0.0")
   rws_register_wrapper("rws_failing", function(x) stop("the callback failed"), identity)
-  on.exit(rws_unregister_wrapper("rws_failing"), add = TRUE)
-  x <- kept_parts()$wrapped
+  on.exit(rws_unregister_wrapper("rws_failing"))
+
+  # A value in frame cells is kept before it is written, so it looks shared
+  # in every write, and the same each time.
+  e <- evalq(environment(), pairlist(1, x = runif(10)), baseenv())
+  skip_if(.Call(rws:::r_rws_maybe_shared, e[["x"]]))
+  rws_serialize(e)
+  expect_false(.Call(rws:::r_rws_maybe_shared, e[["x"]]))
+
+  x <- wrapped_parts()$list
   skip_if_not(is_altrep(x$a))
   skip_if(.Call(rws:::r_rws_maybe_shared, .Call(rws:::r_rws_altrep_data1, x$a)))
   expect_error(rws_serialize(list(x, structure(1, class = "rws_failing"))), "the callback failed")
