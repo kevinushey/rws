@@ -67,6 +67,32 @@ test_that("a vector whose values repeat far apart takes a dictionary of one colu
   })
 })
 
+test_that("a vector needs four repeats in the sample to try a dictionary", {
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    set.seed(376)
+    # Values repeat far apart, except at the 2,048 sampled elements.
+    values <- rnorm(30000L)
+    x <- values[sample.int(30000L, 65536L, TRUE)]
+    sampled <- seq(1L, 65536L, by = 32L)
+    x[sampled] <- values[1:2048]
+    for (hits in 3:4) {
+      pairs <- seq_len(hits) * 2L
+      y <- x
+      y[sampled[pairs]] <- y[sampled[pairs - 1L]]
+      for (mode in c("balanced", "compact")) {
+        Sys.setenv(RWS_MATRIX_ROWS = 0)
+        before <- rws_serialize(y, mode)
+        Sys.setenv(RWS_MATRIX_ROWS = 1)
+        after <- rws_serialize(y, mode)
+        expect_identical(has_feature(after, 33), hits == 4L)
+        expect_identical(identical(after, before), hits == 3L)
+        expect_identical(rws_unserialize(after), y)
+      }
+    }
+  })
+})
+
 test_that("a vector of sorted, few, new or packed values keeps its blocks", {
   compression_test({
     Sys.unsetenv(compression_switches)

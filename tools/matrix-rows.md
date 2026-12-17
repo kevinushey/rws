@@ -101,8 +101,10 @@ fitted values, residuals, working weights and linear predictors. When
 observations share predictors, these vectors repeat thousands of distinct
 doubles far apart. Blocks of 256 KiB see each value only a few times,
 and their dictionaries hold at most 16,384 values. The writer can instead
-store any integer or double vector without dimensions of 1,024 to 524,288
-elements as a matrix of one column, in the same layout as above. A file
+store an integer or double vector of 1,024 to 524,288 elements as a
+matrix of one column, in the same layout as above. This includes
+one-column matrices, single rows and arrays of more than two dimensions,
+whose dimensions follow as ordinary attributes. A file
 that uses it sets feature bit 33 as well as bit 23, so earlier readers
 reject it before restoring workspace bindings. Without bit 33, a reader
 rejects a single column as an invalid matrix.

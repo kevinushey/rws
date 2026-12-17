@@ -217,7 +217,8 @@ typedef struct rws_header {
    or double vector. Its attributes follow in the usual order. */
 #define RWS_VERSION_MATRIX_ROWS RWS_FEATURE(23)
 #define RWS_MATRIX_MARKER (UINT64_MAX - 1)
-/* The same layout with a single column, for a vector without dimensions. */
+/* The same layout with a single column, for any vector the matrix trial
+   skips, including one-column matrices. Dimensions stay attributes. */
 #define RWS_VERSION_MATRIX_COLUMN RWS_FEATURE(33)
 
 /* Row-major data for a wide matrix, preceded by its two dimensions. */
