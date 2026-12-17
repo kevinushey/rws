@@ -323,15 +323,64 @@ test_that("a locked replacement is decoded before unlocking and locked again imm
   lockBinding("b", target)
   fail <- TRUE
   expect_error(rws_load(file, target), "unwrap failed")
+  expect_identical(target$a, 10)
   expect_identical(target$b, 20)
   expect_true(bindingIsLocked("b", target))
 
-  target$a <- 10
+  # The methods see the destination as it was before the load.
   fail <- FALSE
   rws_load(file, target)
-  expect_identical(target$b, 1)
-  expect_identical(target$c, 1)
+  expect_identical(target$a, 1)
+  expect_identical(target$b, 10)
+  expect_identical(target$c, 20)
   expect_true(bindingIsLocked("b", target))
+})
+
+test_that("a load that cannot assign every binding assigns none", {
+  file <- tempfile()
+  on.exit(unlink(file))
+
+  for (mode in c("none", "fast", "balanced", "compact")) {
+    rws_save(file, list2env(list(a = "new", z = "new")), mode)
+    for (hash in c(TRUE, FALSE)) {
+      target <- new.env(hash = hash)
+      target$a <- "old"
+      target$z <- "old"
+      lockBinding("z", target)
+      expect_error(rws_load(file, target), "locked binding for 'z'")
+      expect_identical(c(target$a, target$z), c("old", "old"))
+      expect_identical(sort(ls(target)), c("a", "z"))
+    }
+  }
+})
+
+test_that("a method that changes the destination while reading stops the load before any assignment", {
+  file <- tempfile()
+  on.exit(unlink(file))
+  target <- list2env(list(a = "old"))
+  unwrap <- function(x) {
+    lockBinding("a", target)
+    unclass(x)
+  }
+  rws_register_wrapper("lock_destination", unclass, unwrap)
+  on.exit(rws_unregister_wrapper("lock_destination"), add = TRUE)
+
+  # 'a' can be replaced when its name is read, but not after 'b' is.
+  rws_save(file, list2env(list(a = "new", b = structure("new", class = "lock_destination"))))
+  expect_error(rws_load(file, target), "locked binding for 'a'")
+  expect_identical(as.list(target), list(a = "old"))
+})
+
+test_that("loaded values are not left looking shared", {
+  skip_if(getRversion() < "4.0.0")
+  file <- tempfile()
+  on.exit(unlink(file))
+  rws_save(file, list2env(list(x = runif(10), y = list(1, 2))))
+
+  target <- new.env()
+  rws_load(file, target)
+  expect_false(.Call(rws:::r_rws_maybe_shared, target[["x"]]))
+  expect_false(.Call(rws:::r_rws_maybe_shared, target[["y"]]))
 })
 
 test_that("reloading keeps locked active bindings and promises", {

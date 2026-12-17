@@ -80,8 +80,9 @@ extern "C-unwind" {
     pub fn rws_save(env: SEXP, path: *const c_char, options: *const rws_options);
 
     /// Load the bindings saved by [`rws_save`] into `env`. Returns a
-    /// character vector naming the bindings that were created. Trailing
-    /// bytes are an error detected after installing the bindings.
+    /// character vector naming the bindings that were created. The whole
+    /// stream is read, trailing bytes rejected and every binding checked
+    /// before any is assigned: if the load fails, `env` is left as it was.
     pub fn rws_load(path: *const c_char, env: SEXP) -> SEXP;
 
     /// Write a single object to the file at `path`.

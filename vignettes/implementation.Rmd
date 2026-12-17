@@ -175,6 +175,16 @@ shadowed bindings in a block of named variables. Either lets older
 readers stop before restoring any workspace bindings. Old files that
 lost a hidden value cannot recover it.
 
+`rws_load()` leaves the destination alone until it has read the end
+marker. Each binding is read into a temporary environment of its own,
+where R makes the cell with any promise, lock or active function. Once
+the stream has ended, the reader checks that every binding can take
+the place of what the destination has, and only then assigns them all
+and inserts the shadowed cells. A damaged value, trailing data or a
+locked binding that cannot be replaced leaves the destination as it
+was. Wrapper methods run during the read and see the destination as
+it was before the load.
+
 An active binding normally stays unevaluated. There is an exception
 when R serializes compiled code or the private state of an ALTREP
 object. To check whether an environment is a namespace, R can call

@@ -119,13 +119,12 @@ test_that("translating two names to one symbol cannot overwrite a binding", {
     rws_save(file, src)
     bytes <- rws_serialize(src)
     expect_length(ls(rws_unserialize(bytes)), 2L)
-    first <- src[[ls(src)[1L]]]
 
     Sys.setlocale("LC_CTYPE", "C")
     skip_if_not(identical(suppressWarnings(as.name("\u00e9x")), as.name("<U+00E9>x")))
     target <- new.env(hash = hash)
     expect_error(suppressWarnings(rws_load(file, target)), "binding names")
-    expect_identical(target[["<U+00E9>x"]], first)
+    expect_identical(ls(target), character())
     expect_error(suppressWarnings(rws_unserialize(bytes)), "binding names")
     Sys.setlocale("LC_CTYPE", initial)
   }
@@ -265,7 +264,7 @@ test_that("a shadowed workspace binding must follow its visible binding", {
   saved[flags] <- rev(saved[flags])
   writeBin(saved, file)
   expect_error(rws_load(file, into), "invalid shadowed binding")
-  expect_identical(into$x, 1)
+  expect_identical(as.list(into), list(x = 3))
 })
 
 test_that("a shadowed name cannot occupy another hash chain", {
@@ -303,7 +302,7 @@ test_that("a workspace locked by an unwrap method cannot gain a hidden binding",
   on.exit(unlink(file), add = TRUE)
   rws_save(file, e)
   expect_error(rws_load(file, into), "locked environment")
-  expect_identical(as.list(into), list(x = 1))
+  expect_identical(as.list(into), list())
 })
 
 test_that("an unwrap method cannot strand a new shadowed binding", {
