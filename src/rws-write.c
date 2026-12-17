@@ -8,6 +8,7 @@
 #define RWS_PREFETCH_AHEAD 8
 
 static bool write_value(rws_writer* w, SEXP x, bool force_shared, uintptr_t name);
+static bool write_held(rws_writer* w, SEXP x, bool force_shared, uintptr_t name);
 static bool write_item(rws_writer* w, SEXP x, bool force_shared)
 {
   return write_value(w, x, force_shared, 0);
@@ -1702,10 +1703,17 @@ static void write_wrapper_data(rws_writer* w, SEXP x)
   /* A callback can make even private data shared, then detach the
      wrapper. Keep the address and borrowed bytes valid until commit.
      Locked wrappers cannot detach or acquire a second owner. */
-  if (!rws_wrapper_data_locked(x))
+  bool locked = rws_wrapper_data_locked(x);
+  if (!locked)
     rws_writer_keep(w, data);
   if (w->wrappers == NULL || !Rf_isObject(data) || wrapper_index(w, data) < 0) {
-    write_item(w, data, false);
+    /* Nor may a callback hold locked data while it is written, or R
+       refuses R code the wrapper's data pointer. 'x' is in progress, and
+       holding it holds them. */
+    if (locked)
+      write_held(w, data, false, 0);
+    else
+      write_item(w, data, false);
     return;
   }
 

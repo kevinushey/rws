@@ -900,6 +900,32 @@ test_that("a wrapper whose data pointer was read keeps exclusive access", {
   }
 })
 
+test_that("the locked data of a wrapper is not held while it is written", {
+  # R 4.6.2 locks the data of a wrapper whose data pointer was read, and
+  # refuses the pointer once the data has a second owner.
+  skip_if(getRversion() < "4.6.2")
+  peeked <- new.env(parent = emptyenv())
+  rws_register_wrapper("rws_peek", function(x) {
+    peeked$value <- c(view)
+    NULL
+  }, identity)
+  on.exit(rws_unregister_wrapper("rws_peek"))
+
+  # Reading the data pointer clears a wrapper's metadata, and a wrapper
+  # without any around a plain vector is written as that vector. Around
+  # another wrapper it is written as a wrapper with data of its own, more
+  # than the writer reads between checks for an interrupt, which are
+  # callbacks too.
+  view <- .Internal(wrap_meta(.Internal(wrap_meta(runif(3e6), NA_integer_, 0L)), 1L, 1L))
+  expected <- c(view)
+  for (mode in c("fast", "balanced")) {
+    peeked$value <- NULL
+    read <- rws_unserialize(rws_serialize(list(view, structure(0, class = "rws_peek")), mode))
+    expect_identical(peeked$value, expected)
+    expect_identical(read[[1]], expected)
+  }
+})
+
 test_that("an initially private wrapper can begin sharing in a callback", {
   n <- 200000L
   view <- .Internal(wrap_meta(rep(1, n), NA_integer_, 0L))
