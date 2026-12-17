@@ -176,14 +176,16 @@ readers stop before restoring any workspace bindings. Old files that
 lost a hidden value cannot recover it.
 
 `rws_load()` leaves the destination alone until it has read the end
-marker. Each binding is read into a temporary environment of its own,
-where R makes the cell with any promise, lock or active function. Once
-the stream has ended, the reader checks that every binding can take
-the place of what the destination has, and only then assigns them all
-and inserts the shadowed cells. A damaged value, trailing data or a
-locked binding that cannot be replaced leaves the destination as it
-was. Wrapper methods run during the read and see the destination as
-it was before the load.
+marker. The visible bindings are read into one new environment, where
+R makes each cell with any promise, lock or active function, and where
+a name that comes twice without being marked as shadowed is rejected.
+Each shadowed binding gets a temporary environment of its own, as
+above. Once the stream has ended, the reader checks that every binding
+can take the place of what the destination has, and only then assigns
+them all and inserts the shadowed cells. A damaged value, trailing
+data or a locked binding that cannot be replaced leaves the
+destination as it was. Wrapper methods run during the read and see the
+destination as it was before the load.
 
 An active binding normally stays unevaluated. There is an exception
 when R serializes compiled code or the private state of an ALTREP

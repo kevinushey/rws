@@ -1215,6 +1215,9 @@ static void assign_binding(rws_reader* r, SEXP env, SEXP sym, SEXP x, uint8_t fl
   bool active = (flags & RWS_BINDING_TYPE_MASK) == RWS_BINDING_ACTIVE;
   if (rws_has_binding(sym, env)) {
     if (R_BindingIsLocked(sym, env)) {
+      /* Where R has no R_removeVarFromFrame(), an earlier removal ran
+         rm(), and R code can have locked this binding since the check. */
+      check_replaceable(env, sym, flags);
       R_unLockBinding(sym, env);
       r->unlocked = sym; /* read_cleanup() restores the lock on error */
     }
@@ -1282,6 +1285,43 @@ static void restore_shadowed(SEXP env, SEXP names, SEXP cells, bool workspace)
   UNPROTECT(1);
 }
 
+/* The flags of the binding in 'cell' that assign_binding() goes by. */
+static uint8_t cell_flags(SEXP cell)
+{
+  int levels = rws_r.levels(cell);
+  uint8_t flags = (levels & RWS_LEVELS_ACTIVE) ? RWS_BINDING_ACTIVE : RWS_BINDING_VALUE;
+  if (levels & RWS_LEVELS_LOCKED)
+    flags |= RWS_BINDING_LOCKED;
+  int missing = rws_cell_note(cell) & RWS_BINDING_MISSING_MASK;
+  return flags | (uint8_t) (missing << RWS_BINDING_MISSING_SHIFT);
+}
+
+/* Add the cell of the 'i'th visible binding of a workspace to 'staged'.
+   The list starts short and doubles, so a count that corrupt input
+   claims costs memory only as its bindings are read. */
+static void stage_cell(SEXP staged, R_xlen_t i, SEXP cell)
+{
+  SEXP cells = VECTOR_ELT(staged, 1);
+  R_xlen_t capacity = XLENGTH(cells);
+  if (i == capacity) {
+    SEXP grown = PROTECT(Rf_allocVector(VECSXP, 2 * capacity));
+    for (R_xlen_t j = 0; j < capacity; j++)
+      SET_VECTOR_ELT(grown, j, VECTOR_ELT(cells, j));
+    SET_VECTOR_ELT(staged, 1, grown);
+    UNPROTECT(1);
+    cells = grown;
+  }
+
+  SET_VECTOR_ELT(cells, i, cell);
+}
+
+/* The hash table space that the input allows the tables it makes; see
+   read_named_frame(). */
+static uint64_t hash_allowance(const rws_reader* r)
+{
+  return r->raw_size > ((uint64_t) 1 << 20) ? r->raw_size : ((uint64_t) 1 << 20);
+}
+
 /*
  * Read 'n' bindings into 'env', and return their names. Unless the
  * table was resized to fit, keep the recorded layout and the number
@@ -1290,8 +1330,9 @@ static void restore_shadowed(SEXP env, SEXP names, SEXP cells, bool workspace)
  *
  * A workspace is read into 'staged' instead, and 'env' is left alone
  * until rws_assign_workspace(). The visible bindings are read into one
- * new environment and each shadowed one into another, and the cells and
- * flags are kept.
+ * new environment and each shadowed one into another, and their cells
+ * are kept: the visible ones in the order read, and the shadowed ones
+ * at the positions of their names, as restore_shadowed() takes them.
  */
 static SEXP read_bindings(rws_reader* r, SEXP env, R_xlen_t n, const hash_layout* layout, SEXP staged)
 {
@@ -1299,16 +1340,13 @@ static SEXP read_bindings(rws_reader* r, SEXP env, R_xlen_t n, const hash_layout
   SEXP names = Rf_allocVector(STRSXP, n);
   keep(r, names);
 
-  SEXP cells = R_NilValue;
-  uint8_t* staged_flags = NULL;
+  R_xlen_t staged_count = 0;
   if (workspace) {
     SET_VECTOR_ELT(staged, 0, names);
-    cells = Rf_allocVector(VECSXP, n);
-    SET_VECTOR_ELT(staged, 1, cells);
-    SEXP flags = Rf_allocVector(RAWSXP, n);
-    SET_VECTOR_ELT(staged, 2, flags);
-    staged_flags = RAW(flags);
+    SET_VECTOR_ELT(staged, 1, Rf_allocVector(VECSXP, n < 64 ? n : 64));
   }
+
+  SEXP cells = R_NilValue;
 
   SEXP seen = R_NilValue;
   R_xlen_t shadowed = 0;
@@ -1320,10 +1358,11 @@ static SEXP read_bindings(rws_reader* r, SEXP env, R_xlen_t n, const hash_layout
       rws_corrupt("invalid shadowed binding count");
     if (R_EnvironmentIsLocked(env))
       Rf_error("rws: cannot add shadowed bindings to a locked environment");
-    if (!workspace) {
-      cells = Rf_allocVector(VECSXP, n);
+    cells = Rf_allocVector(VECSXP, n);
+    if (workspace)
+      SET_VECTOR_ELT(staged, 2, cells);
+    else
       keep(r, cells);
-    }
   }
 
   /* Translation can give two distinct names the same symbol. A fitted
@@ -1333,7 +1372,10 @@ static SEXP read_bindings(rws_reader* r, SEXP env, R_xlen_t n, const hash_layout
      bindings of a workspace are read into a table of their own, which
      also serves for this, and is sized for them so R need not grow it. */
   if (workspace) {
-    seen = rws_new_env(R_EmptyEnv, true, n < INT_MAX ? (int) n : INT_MAX);
+    uint64_t size = (uint64_t) n;
+    if (size > hash_allowance(r))
+      size = hash_allowance(r);
+    seen = rws_new_env(R_EmptyEnv, true, size < INT_MAX ? (int) size : INT_MAX);
     keep(r, seen);
   } else if (n > 1 && (r->translate || (layout != NULL && layout->fitted))) {
     seen = rws_new_env(R_EmptyEnv, true, 29);
@@ -1513,9 +1555,10 @@ static SEXP read_bindings(rws_reader* r, SEXP env, R_xlen_t n, const hash_layout
       SEXP cell = rws_binding_cell(sym, target);
       if (cell == NULL)
         rws_corrupt("invalid shadowed binding");
-      SET_VECTOR_ELT(cells, pos, cell);
-      if (workspace)
-        staged_flags[pos] = flags;
+      if (hidden)
+        SET_VECTOR_ELT(cells, pos, cell);
+      else
+        stage_cell(staged, staged_count++, cell);
     }
     if (hidden)
       release(r, 1);
@@ -1552,52 +1595,45 @@ SEXP rws_read_workspace(rws_reader* r)
 /*
  * Check every binding that rws_read_workspace() read before assigning
  * any. Methods run while reading values can have changed r->root_env
- * since the checks made as each name was read. Past the checks, only a
- * lack of memory can stop the assignments partway.
+ * since the checks made as each name was read. Past the checks, the
+ * assignments can stop partway only for want of memory, or where R has
+ * no R_removeVarFromFrame() and R code run by rm() changes r->root_env.
  */
 SEXP rws_assign_workspace(rws_reader* r, SEXP staged)
 {
   SEXP env = r->root_env;
   SEXP names = VECTOR_ELT(staged, 0);
   SEXP cells = VECTOR_ELT(staged, 1);
-  const uint8_t* flags = RAW(VECTOR_ELT(staged, 2));
-  R_xlen_t n = XLENGTH(cells);
+  SEXP shadowed = VECTOR_ELT(staged, 2);
 
-  bool shadowed = false;
+  /* past the last cell is room that the list grew into but did not use */
+  R_xlen_t n = 0;
+  while (n < XLENGTH(cells) && VECTOR_ELT(cells, n) != R_NilValue)
+    n++;
+
   for (R_xlen_t i = 0; i < n; i++) {
-    if (flags[i] & RWS_BINDING_SHADOWED) {
-      shadowed = true;
-      continue;
-    }
-
-    SEXP sym = TAG(VECTOR_ELT(cells, i));
-    check_replaceable(env, sym, flags[i]);
-    check_unshadowed(env, sym);
+    SEXP cell = VECTOR_ELT(cells, i);
+    check_replaceable(env, TAG(cell), cell_flags(cell));
+    check_unshadowed(env, TAG(cell));
   }
-  if (shadowed && R_EnvironmentIsLocked(env))
+  if (shadowed != R_NilValue && R_EnvironmentIsLocked(env))
     Rf_error("rws: cannot add shadowed bindings to a locked environment");
 
   for (R_xlen_t i = 0; i < n; i++) {
-    if (flags[i] & RWS_BINDING_SHADOWED)
-      continue;
-
     /* Move the value out of the cell it was read into. R does not drop
        that reference when it collects the cell, and a second reference
        would cause a copy on first modification. */
     SEXP cell = VECTOR_ELT(cells, i);
-    SEXP sym = TAG(cell);
+    uint8_t flags = cell_flags(cell);
     SEXP x = PROTECT(CAR(cell));
     SETCAR(cell, R_NilValue);
 
-    /* restore_shadowed() finds a visible binding by its name */
-    SET_VECTOR_ELT(cells, i, R_NilValue);
-
-    assign_binding(r, env, sym, x, flags[i]);
+    assign_binding(r, env, TAG(cell), x, flags);
     UNPROTECT(1);
   }
 
-  if (shadowed)
-    restore_shadowed(env, names, cells, true);
+  if (shadowed != R_NilValue)
+    restore_shadowed(env, names, shadowed, true);
 
   /* see the note on the value above */
   SET_VECTOR_ELT(staged, 0, R_NilValue);
@@ -1689,7 +1725,7 @@ static SEXP read_named_frame(rws_reader* r, SEXP parent, uint8_t tag, uint8_t fl
   /* Empty environments can have large tables. Bound their combined table
      space by the input, while allowing room for each environment's actual
      bindings. The allowance is shared across the whole stream. */
-  uint64_t limit = r->raw_size > ((uint64_t) 1 << 20) ? r->raw_size : ((uint64_t) 1 << 20);
+  uint64_t limit = hash_allowance(r);
   uint64_t remaining = r->hash_table_used < limit ? limit - r->hash_table_used : 0;
   uint64_t needed = (uint64_t) n + 1;
   if (layout.size > remaining) {

@@ -199,17 +199,21 @@ test_that("a load cannot discard or strand existing shadowed bindings", {
   file <- tempfile()
   on.exit(unlink(file))
   e <- evalq(environment(), list(x = 1, x = 2), globalenv())
-  ordinary <- list2env(list(x = 3))
-  active <- new.env()
+  # 'a' comes first, and is not to be assigned either
+  ordinary <- list2env(list(a = "new", x = 3))
+  active <- list2env(list(a = "new"))
   makeActiveBinding("x", global_fn(function() 4), active)
   for (hash in c(FALSE, TRUE)) {
     into <- new.env(hash = hash, parent = emptyenv())
     rws_save(file, e)
     rws_load(file, into)
+    into$a <- "old"
     for (source in list(ordinary, active)) {
       rws_save(file, source)
       expect_error(rws_load(file, into), "target already has shadowed bindings")
-      expect_identical(as.list(into), list(x = 1, x = 2))
+      expect_identical(into$a, "old")
+      values <- as.list(into)
+      expect_identical(values[names(values) == "x"], list(x = 1, x = 2))
     }
   }
 })

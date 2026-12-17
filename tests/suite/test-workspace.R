@@ -374,6 +374,30 @@ test_that("a method that changes the destination while reading stops the load be
   expect_identical(c(target$a, target$b), c("old", "old"))
 })
 
+test_that("a lock taken while the bindings are assigned is not undone", {
+  # Where R has no R_removeVarFromFrame(), rws removes a binding by
+  # calling rm(), and a tracer on rm() runs between two assignments.
+  file <- tempfile()
+  on.exit(unlink(file))
+  rws_save(file, list2env(list(a = "new", b = "new")))
+
+  target <- new.env()
+  makeActiveBinding("a", global_fn(function() "old"), target)
+  target$b <- "old"
+  called <- FALSE
+  lock <- function() {
+    called <<- TRUE
+    lockBinding("b", target)
+  }
+  suppressMessages(trace("rm", bquote(.(lock)()), print = FALSE, where = baseenv()))
+  on.exit(suppressMessages(untrace("rm", where = baseenv())), add = TRUE)
+  error <- tryCatch(rws_load(file, target), error = conditionMessage)
+  skip_if_not(called, "bindings are removed without calling rm()")
+  expect_match(error, "locked binding for 'b'")
+  expect_true(bindingIsLocked("b", target))
+  expect_identical(target$b, "old")
+})
+
 test_that("loaded values are not left looking shared", {
   skip_if(getRversion() < "4.0.0")
   file <- tempfile()
