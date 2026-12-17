@@ -1,0 +1,14 @@
+# The context of Dockerfile is the whole checkout, of which the image needs
+# only what build.sh builds and the seeds it zips. Everything else, such as
+# the fuzzer that a local run writes to build/fuzz, with its copy of R, is
+# left out.
+*
+!CMakeLists.txt
+!cmake
+!inst
+!src
+!tests
+!.clusterfuzzlite
+src/**/*.o
+src/**/*.so
+src/**/*.dll
