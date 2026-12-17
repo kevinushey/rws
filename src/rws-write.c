@@ -153,8 +153,7 @@ static void write_string(rws_writer* w, SEXP string)
    after a round trip through R's own serialization. */
 static bool keep_growable_bit(SEXP x)
 {
-  return rws_serializes_growable() && rws_vector_type(TYPEOF(x)) &&
-    (rws_r.levels(x) & RWS_LEVELS_GROWABLE);
+  return rws_serializes_growable() && rws_vector_type(TYPEOF(x)) && rws_growable(x);
 }
 
 static void write_symbol(rws_writer* w, SEXP x)
@@ -1046,7 +1045,7 @@ static SEXP write_cells(rws_writer* w, SEXP x, uint8_t tag)
     if (rws_has_attributes(cell) || Rf_isObject(cell))
       flags |= RWS_CELL_ATTR;
     /* asked for once: a list of code is mostly cells */
-    int levels = rws_r.levels(cell);
+    int levels = rws_levels(cell, RWS_USE_CELLS);
     if (levels & RWS_LEVELS_S4)
       flags |= RWS_CELL_S4;
     flags |= (uint8_t) ((levels & RWS_LEVELS_MISSING) << RWS_CELL_NOTE_SHIFT);
@@ -1305,7 +1304,7 @@ static SEXP shadowed_bindings(SEXP env, SEXP names, SEXP* visible, R_xlen_t* cou
     SEXP sym = Rf_installTrChar(STRING_ELT(names, i));
     SEXP cell = VECTOR_ELT(cells, j);
     if (cell == R_NilValue) {
-      cell = rws_binding_cell(sym, env);
+      cell = rws_binding_cell(sym, env, RWS_USE_SHADOWED);
       if (cell == NULL)
         Rf_error("rws: no binding for '%s'", CHAR(PRINTNAME(sym)));
       SET_VECTOR_ELT(*visible, j, cell);
@@ -1329,13 +1328,14 @@ static SEXP shadowed_bindings(SEXP env, SEXP names, SEXP* visible, R_xlen_t* cou
 
 /* A one-slot table lets R inspect any cell as a visible binding. In
    particular R can expand an immediate value before we read the cell. */
-static SEXP binding_probe(rws_writer* w)
+static SEXP binding_probe(rws_writer* w, rws_use use)
 {
   /* If an older R lacks the C constructor, this evaluates
      base::new.env(). A tracer can change an earlier vector. */
   rws_writer_before_callback(w);
   SEXP probe = PROTECT(rws_new_env(R_EmptyEnv, true, 1));
-  if (rws_env_hash_size(probe) != 1)
+  SEXP table = rws_hashtab(probe, use);
+  if (table == R_NilValue || LENGTH(table) != 1)
     Rf_error("rws: cannot inspect a binding cell");
   UNPROTECT(1);
   return probe;
@@ -1357,7 +1357,7 @@ static void write_bindings(rws_writer* w, SEXP env, SEXP names, bool reverse)
   if (count != 0) {
     PROTECT(cells);
     PROTECT(visible);
-    probe = PROTECT(binding_probe(w));
+    probe = PROTECT(binding_probe(w, RWS_USE_SHADOWED));
     w->flags |= RWS_HEADER_SHADOWED;
     rws_put_u8(w, RWS_BINDING_DUPLICATES);
     rws_put_varint(w, (uint64_t) count);
@@ -1371,8 +1371,8 @@ static void write_bindings(rws_writer* w, SEXP env, SEXP names, bool reverse)
       SEXP head = VECTOR_ELT(visible, pos);
       if (head == R_NilValue) {
         source = probe;
-        SET_VECTOR_ELT(rws_r.hashtab(probe), 0, VECTOR_ELT(cells, pos));
-      } else if (rws_binding_cell(sym, env) != head) {
+        SET_VECTOR_ELT(rws_hashtab(probe, RWS_USE_SHADOWED), 0, VECTOR_ELT(cells, pos));
+      } else if (rws_binding_cell(sym, env, RWS_USE_SHADOWED) != head) {
         /* A wrapper removed the visible binding. Looking it up again
            would now write the hidden value twice. */
         Rf_error("rws: binding changed while writing '%s'", CHAR(PRINTNAME(sym)));
@@ -1414,7 +1414,7 @@ static void write_bindings(rws_writer* w, SEXP env, SEXP names, bool reverse)
       flags |= RWS_BINDING_LOCKED;
     if (source == probe) {
       flags |= RWS_BINDING_SHADOWED;
-      SET_VECTOR_ELT(rws_r.hashtab(probe), 0, R_NilValue);
+      SET_VECTOR_ELT(rws_hashtab(probe, RWS_USE_SHADOWED), 0, R_NilValue);
     }
     flags |= (uint8_t) ((binding.missing & RWS_BINDING_MISSING_MASK) << RWS_BINDING_MISSING_SHIFT);
     if (binding.type == RWS_BINDING_FORCED && binding.env != R_NilValue)
@@ -1456,9 +1456,11 @@ static void write_bindings(rws_writer* w, SEXP env, SEXP names, bool reverse)
 /* In the order of their names, which is the order load() returns them in. */
 void rws_write_workspace(rws_writer* w, SEXP env)
 {
-  /* A workspace restores named variables into an existing environment. */
-  if (rws_env_hash_size(env) == 0)
-    for (SEXP cell = rws_r.frame(env); cell != R_NilValue; cell = CDR(cell))
+  /* A workspace restores named variables into an existing environment.
+     A hashed one has no frame. Under an R without FRAME, R_lsInternal3()
+     below fails on an unnamed binding instead, as save() does. */
+  if (rws_has_frames())
+    for (SEXP cell = rws_frame(env, RWS_USE_ENVIRONMENTS); cell != R_NilValue; cell = CDR(cell))
       if (TAG(cell) == R_NilValue)
         Rf_error("rws: cannot save an unnamed binding as a workspace variable");
 
@@ -1485,7 +1487,7 @@ static void write_frame_cells(rws_writer* w, SEXP frame)
   w->versions |= RWS_VERSION_FRAME_CELLS;
   R_xlen_t remaining = Rf_xlength(frame);
   rws_put_varint(w, (uint64_t) remaining);
-  SEXP probe = PROTECT(binding_probe(w));
+  SEXP probe = PROTECT(binding_probe(w, RWS_USE_FRAME_CELLS));
   SEXP cell = frame;
   while (cell != R_NilValue) {
     if (remaining == 0)
@@ -1499,15 +1501,15 @@ static void write_frame_cells(rws_writer* w, SEXP frame)
     if (sym != R_NilValue) {
       if (TYPEOF(sym) != SYMSXP || sym == R_MissingArg)
         Rf_error("rws: invalid frame tag");
-      SET_VECTOR_ELT(rws_r.hashtab(probe), 0, cell);
+      SET_VECTOR_ELT(rws_hashtab(probe, RWS_USE_FRAME_CELLS), 0, cell);
       rws_binding binding;
       rws_get_binding(sym, probe, &binding);
-      SET_VECTOR_ELT(rws_r.hashtab(probe), 0, R_NilValue);
+      SET_VECTOR_ELT(rws_hashtab(probe, RWS_USE_FRAME_CELLS), 0, R_NilValue);
       if (binding.type == RWS_BINDING_UNBOUND)
         Rf_error("rws: no binding for '%s'", CHAR(PRINTNAME(sym)));
     }
 
-    int levels = rws_r.levels(cell);
+    int levels = rws_levels(cell, RWS_USE_FRAME_CELLS);
     uint8_t flags = (uint8_t) (levels & RWS_LEVELS_MISSING);
     if (levels & RWS_LEVELS_S4)
       flags |= RWS_FRAME_S4;
@@ -1553,7 +1555,7 @@ static void write_env(rws_writer* w, SEXP x, uint8_t tag)
   if (R_EnvironmentIsLocked(x))
     flags |= RWS_ENV_LOCKED;
   SEXP names = R_NilValue;
-  bool cells = hash_size == 0 && needs_frame_cells(rws_r.frame(x));
+  bool cells = hash_size == 0 && needs_frame_cells(rws_frame(x, RWS_USE_ENVIRONMENTS));
   if (!cells) {
     names = PROTECT(R_lsInternal3(x, TRUE, FALSE));
     cells = hash_size == 0 && XLENGTH(names) > 1 && Rf_any_duplicated(names, FALSE);
@@ -1561,7 +1563,7 @@ static void write_env(rws_writer* w, SEXP x, uint8_t tag)
 
   if (cells) {
     rws_put_u8(w, flags | RWS_ENV_CELLS);
-    write_frame_cells(w, rws_r.frame(x));
+    write_frame_cells(w, rws_frame(x, RWS_USE_FRAME_CELLS));
   } else {
     if (hash_size > 0)
       flags |= RWS_ENV_HASHED;
@@ -2101,9 +2103,13 @@ static SEXP native_subject(rws_writer* w, SEXP x, SEXP handle)
 
   twin_maker maker = { twin, handle, Rf_isObject(x) != 0 };
   rws_map_attributes(x, add_stand_in, &maker);
-  rws_r.setlevels(twin, rws_r.levels(x));
 
-  if ((Rf_isObject(twin) != 0) != maker.is_object) {
+  /* the one bit of the gp field, which R's serialization writes, that R
+     gives an ALTREP vector; Rf_asS4() copies one that looks shared */
+  if (Rf_isS4(x))
+    Rf_asS4(twin, TRUE, 0);
+
+  if ((Rf_isObject(twin) != 0) != maker.is_object || (Rf_isS4(twin) != 0) != (Rf_isS4(x) != 0)) {
     rws_map_attributes(twin, drop_stand_in, handle);
     release_twin(twin);
     twin = x;

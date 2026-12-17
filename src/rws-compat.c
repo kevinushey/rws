@@ -199,6 +199,31 @@ void rws_not_initialized(void)
   fail("rws: %s", "the library has not been initialized, or initializing it failed");
 }
 
+void rws_lacks_internal(const char* name, rws_use use)
+{
+  static const char* const uses[] = {
+    [RWS_USE_GROWABLE] = "the growable bit of vectors",
+    [RWS_USE_WRAPPERS] = "ALTREP wrappers",
+    [RWS_USE_CELLS] = "calls and pairlists",
+    [RWS_USE_CLOSURES] = "closures",
+    [RWS_USE_PROMISES] = "promises",
+    [RWS_USE_DOTS] = "'...' lists",
+    [RWS_USE_MISSING] = "missing arguments",
+    [RWS_USE_SHADOWED] = "shadowed bindings",
+    [RWS_USE_ENVIRONMENTS] = "environments",
+    [RWS_USE_FRAME_CELLS] = "environments saved cell by cell"
+  };
+
+  Rf_error(
+    "rws: R %d.%d.%d does not have %s, which rws needs for %s",
+    rws_r.version >> 16,
+    (rws_r.version >> 8) & 0xff,
+    rws_r.version & 0xff,
+    name,
+    uses[use]
+  );
+}
+
 /* ---- stand-ins ---- */
 
 /*
@@ -335,6 +360,7 @@ static SEXP altrep_class_package_of_list(SEXP x)
   return CADR(parts.attrib(ALTREP_CLASS(x)));
 }
 
+/* R before 4.2, which needs R_findVarLocInFrame for this: see choose_bindings(). */
 static Rboolean exists_var_by_cell(SEXP env, SEXP sym)
 {
   /* not Rf_findVarInFrame3(), which calls the function of an active binding
@@ -361,7 +387,7 @@ static SEXP active_binding_function_of_cell(SEXP sym, SEXP env)
   if (env == R_BaseEnv || env == R_BaseNamespace)
     return parts.symvalue(sym);
 
-  return CAR(rws_r.find_var_loc_in_frame(env, sym).cell);
+  return CAR(rws_binding_cell(sym, env, RWS_USE_ENVIRONMENTS));
 }
 
 static void make_delayed_binding_of_promise(SEXP sym, SEXP code, SEXP eval_env, SEXP env)
@@ -429,7 +455,7 @@ static void describe_binding_by_type(SEXP sym, SEXP env, rws_binding* binding)
     break;
   case BINDING_TYPE_DELAYED:
   case BINDING_TYPE_FORCED: {
-    SEXP cell = rws_binding_cell(sym, env);
+    SEXP cell = rws_binding_cell(sym, env, RWS_USE_PROMISES);
     if (cell == NULL) {
       describe_base_promise(sym, env, type, binding);
       break;
@@ -492,27 +518,112 @@ static int running_version(void)
   return result;
 }
 
-static void choose_internals(lookup* l)
-{
-  need(l, &rws_r.levels, "LEVELS");
-  need(l, &rws_r.setlevels, "SETLEVELS");
-  need(l, &rws_r.set_object, "SET_OBJECT");
-  need(l, &rws_r.hashtab, "HASHTAB");
-  need(l, &rws_r.frame, "FRAME");
-  need(l, &rws_r.new_environment, "Rf_NewEnvironment");
-  need(l, &rws_r.prcode, "PRCODE");
-  need(l, &rws_r.prenv, "PRENV");
-  need(l, &rws_r.prvalue, "PRVALUE");
-  need(l, &rws_r.set_prcode, "SET_PRCODE");
-  need(l, &rws_r.set_prenv, "SET_PRENV");
-  need(l, &rws_r.set_prvalue, "SET_PRVALUE");
-  need(l, &rws_r.set_attrib, "SET_ATTRIB");
-  need(l, &rws_r.alloc_sexp, "Rf_allocSExp");
-  need(l, &rws_r.find_var_loc_in_frame, "R_findVarLocInFrame");
+/*
+ * R's internals that rws can do without until an object needs one, each
+ * NULL in 'rws_r' under an R that does not have it. Some have a stand-in
+ * as well: R_tryWrap (see rws_wrap()) and utf8locale (R is then asked
+ * for the name of the encoding; see rws_native_encoding()). What needs
+ * each one is in vignettes/implementation.Rmd.
+ */
+static const struct {
+  const char* name;
+  size_t offset;
+} optional_internals[] = {
+  { "LEVELS", offsetof(rws_runtime, levels) },
+  { "SETLEVELS", offsetof(rws_runtime, setlevels) },
+  { "HASHTAB", offsetof(rws_runtime, hashtab) },
+  { "FRAME", offsetof(rws_runtime, frame) },
+  { "Rf_NewEnvironment", offsetof(rws_runtime, new_environment) },
+  { "PRCODE", offsetof(rws_runtime, prcode) },
+  { "PRENV", offsetof(rws_runtime, prenv) },
+  { "PRVALUE", offsetof(rws_runtime, prvalue) },
+  { "SET_PRCODE", offsetof(rws_runtime, set_prcode) },
+  { "SET_PRENV", offsetof(rws_runtime, set_prenv) },
+  { "SET_PRVALUE", offsetof(rws_runtime, set_prvalue) },
+  { "Rf_allocSExp", offsetof(rws_runtime, alloc_sexp) },
+  { "R_findVarLocInFrame", offsetof(rws_runtime, find_var_loc_in_frame) },
+  { "R_tryWrap", offsetof(rws_runtime, try_wrap) },
+  { "utf8locale", offsetof(rws_runtime, utf8_locale) }
+};
 
-  /* a variable, and one that there is doing without: R is asked for the
-     name of the encoding instead; see rws_native_encoding() */
-  find(l, &rws_r.utf8_locale, "utf8locale");
+#define RWS_OPTIONAL_INTERNALS (sizeof(optional_internals) / sizeof(optional_internals[0]))
+
+/* Which of them the running R is to have after all; see require_internal(). */
+static bool required_internals[RWS_OPTIONAL_INTERNALS];
+
+static void* optional_slot(size_t i)
+{
+  return (char*) &rws_r + optional_internals[i].offset;
+}
+
+static size_t optional_index(const char* name)
+{
+  size_t i = 0;
+  while (i < RWS_OPTIONAL_INTERNALS && strcmp(optional_internals[i].name, name) != 0)
+    i++;
+
+  return i;
+}
+
+/* Have initializing fail without this internal, which rws can do without
+   under other versions of R but not under this one: one that every object
+   can need, or that a stand-in chosen for this R is made of. R versions
+   that need a stand-in are released ones, which all have their internals. */
+static void require_internal(lookup* l, const char* name)
+{
+  size_t i = optional_index(name);
+  if (required_internals[i])
+    return;
+  required_internals[i] = true;
+
+  void* address;
+  memcpy(&address, optional_slot(i), sizeof(address));
+  if (address == NULL)
+    note_missing(l, name);
+}
+
+static void choose_internals(lookup* l, int version)
+{
+  /* attributes as they were written, which every object that has any needs */
+  need(l, &rws_r.set_attrib, "SET_ATTRIB");
+  need(l, &rws_r.set_object, "SET_OBJECT");
+
+  memset(required_internals, 0, sizeof(required_internals));
+  for (size_t i = 0; i < RWS_OPTIONAL_INTERNALS; i++)
+    find(l, optional_slot(i), optional_internals[i].name);
+
+  /* R's serialization writes the growable bit of every vector before 4.6 */
+  if (version < RWS_R_VERSION(4, 6, 0))
+    require_internal(l, "LEVELS");
+}
+
+const char* rws_optional_internal(size_t i)
+{
+  return i < RWS_OPTIONAL_INTERNALS ? optional_internals[i].name : NULL;
+}
+
+bool rws_forget_internal(const char* name, bool forget)
+{
+  static void* forgotten[RWS_OPTIONAL_INTERNALS];
+
+  size_t i = optional_index(name);
+  if (i == RWS_OPTIONAL_INTERNALS || required_internals[i])
+    return false;
+
+  void* slot = optional_slot(i);
+  if (forget) {
+    void* address;
+    memcpy(&address, slot, sizeof(address));
+    if (address != NULL)
+      forgotten[i] = address;
+
+    address = NULL;
+    memcpy(slot, &address, sizeof(address));
+  } else if (forgotten[i] != NULL) {
+    memcpy(slot, &forgotten[i], sizeof(forgotten[i]));
+  }
+
+  return true;
 }
 
 static void choose_references(lookup* l)
@@ -538,9 +649,10 @@ static void choose_environments(lookup* l, int version)
 
   if (!find(l, &rws_r.new_env, "R_NewEnv")) {
     if (version < RWS_R_VERSION(4, 1, 0) &&
-        find(l, &parts.new_hashed_env_old, "R_NewHashedEnv"))
+        find(l, &parts.new_hashed_env_old, "R_NewHashedEnv")) {
+      require_internal(l, "Rf_NewEnvironment");
       rws_r.new_env = new_env_by_old_api;
-    else
+    } else
       rws_r.new_env = new_env_by_call;
   }
 
@@ -563,6 +675,7 @@ static void choose_closures(lookup* l)
     need(l, &parts.set_formals, "SET_FORMALS");
     need(l, &parts.set_body, "SET_BODY");
     need(l, &parts.set_cloenv, "SET_CLOENV");
+    require_internal(l, "Rf_allocSExp");
     rws_r.mk_closure = mk_closure_of_parts;
   }
 }
@@ -594,21 +707,32 @@ static void choose_attributes(lookup* l)
 
 static void choose_bindings(lookup* l)
 {
-  if (!find(l, &rws_r.exists_var_in_frame, "R_existsVarInFrame"))
+  /* every binding read or written is looked for with it */
+  if (!find(l, &rws_r.exists_var_in_frame, "R_existsVarInFrame")) {
+    require_internal(l, "R_findVarLocInFrame");
     rws_r.exists_var_in_frame = exists_var_by_cell;
+  }
 
   if (!find(l, &rws_r.remove_var_from_frame, "R_removeVarFromFrame"))
     rws_r.remove_var_from_frame = remove_var_by_call;
 
   if (!find(l, &rws_r.active_binding_function, "R_ActiveBindingFunction")) {
     need(l, &parts.symvalue, "SYMVALUE");
+    require_internal(l, "R_findVarLocInFrame");
     rws_r.active_binding_function = active_binding_function_of_cell;
   }
 
-  if (!find(l, &rws_r.make_delayed_binding, "R_MakeDelayedBinding"))
+  bool delayed = find(l, &rws_r.make_delayed_binding, "R_MakeDelayedBinding");
+  bool forced = find(l, &rws_r.make_forced_binding, "R_MakeForcedBinding");
+  if (!delayed || !forced) {
+    require_internal(l, "Rf_allocSExp");
+    require_internal(l, "SET_PRCODE");
+    require_internal(l, "SET_PRENV");
+    require_internal(l, "SET_PRVALUE");
+  }
+  if (!delayed)
     rws_r.make_delayed_binding = make_delayed_binding_of_promise;
-
-  if (!find(l, &rws_r.make_forced_binding, "R_MakeForcedBinding"))
+  if (!forced)
     rws_r.make_forced_binding = make_forced_binding_of_promise;
 
   if (find(l, &parts.get_binding_type, "R_GetBindingType")) {
@@ -646,7 +770,7 @@ static int choose(lookup* l)
   int version = running_version();
   rws_r.counts_references = version >= RWS_R_VERSION(4, 0, 0);
 
-  choose_internals(l);
+  choose_internals(l, version);
   choose_references(l);
   choose_environments(l, version);
   choose_closures(l);

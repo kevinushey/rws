@@ -186,13 +186,14 @@ readers stop before restoring any workspace bindings. Old files that
 lost a hidden value cannot recover it.
 
 `rws_load()` leaves the destination alone until it has read the end
-marker. The visible bindings are read into one new environment, where
-R makes each cell with any promise, lock or active function, and where
-a name that comes twice without being marked as shadowed is rejected.
-Each shadowed binding gets a temporary environment of its own, as
-above. Once the stream has ended, the reader checks that every binding
-can take the place of what the destination has, and only then assigns
-them all and inserts the shadowed cells. A damaged value, trailing
+marker. Each visible binding is kept as what it is made of: its value,
+its active function, or its promise's code and environment, with its
+flags. Their names go into a new environment, where a name that comes
+twice without being marked as shadowed is rejected. Each shadowed
+binding gets a temporary environment of its own, as above. Once the
+stream has ended, the reader checks that every binding can take the
+place of what the destination has, and only then makes them all in the
+destination and inserts the shadowed cells. A damaged value, trailing
 data or a locked binding that cannot be replaced leaves the
 destination as it was. Wrapper methods run during the read and see the
 destination as it was before the load.
@@ -249,6 +250,50 @@ the environment contains the function itself? For a shared closure,
 a marker after these three items tells the reader whether the
 recursive visit already created the closure. If so, the marker
 supplies its ID and the two paths lead to the same function.
+
+## Relying on R's internals
+
+rws finds each of R's functions by name in the running R, instead of
+linking against it. Most of them are in R's C API. Where R has added
+an API function since R 3.6, rws uses it when the running R has it
+and falls back on the older function otherwise. Some fallbacks are
+made of R's internals, which an older R must then have.
+`src/rws-compat.c` makes these choices.
+
+Some of what R's own serialization keeps is out of the API's reach:
+the promise behind a delayed assignment, whether an argument was
+missing, the layout of an environment. For these rws uses R's
+internals, which R doesn't promise to keep exporting. From R 4.6 on,
+only two are needed to start. A later R that drops any other internal
+fails only for the objects that need it, with an error that names the
+internal and the kind of object:
+
+```
+rws: R 4.8.0 does not have SETLEVELS, which rws needs for missing arguments
+```
+
+Data frames, factors, matrices, lists and S4 objects of plain data
+need no other internal, and nor does a workspace of them. ALTREP
+wrappers, code and environments do:
+
+| Internal | What needs it |
+|----------|---------------|
+| `SET_ATTRIB`, `SET_OBJECT` | Reading any object with attributes. Every R must have these. |
+| `LEVELS` | Writing calls, pairlists, closures, promises, missing arguments and environments saved cell by cell. Reading what R noted on calls, pairlists, closures and missing arguments. Writing ALTREP wrappers from R 4.6.2. Writing any vector before R 4.6, where R must have it. |
+| `SETLEVELS` | Reading what R noted on calls, pairlists, closures, promises and missing arguments. Reading environments saved cell by cell. Before R 4.6, reading a vector that had room to grow. |
+| `HASHTAB` | Writing environments. Reading a hashed environment with more bindings than chains in use. Writing shadowed bindings, and reading them anywhere but into a workspace. |
+| `FRAME` | Writing an environment without a hash table. Reading environments saved cell by cell. |
+| `Rf_NewEnvironment` | Reading environments saved cell by cell. Before R 4.1, R must have it. |
+| `PRCODE`, `PRENV`, `PRVALUE` | Writing promises, and bindings to them. |
+| `SET_PRCODE`, `SET_PRENV`, `SET_PRVALUE` | Reading promises. From R 4.6, most variables bound to promises need none of them. Before R 4.6, R must have them. |
+| `Rf_allocSExp` | Reading promises, as the three above, and `...` lists. Before R 4.6, R must have it. |
+| `R_findVarLocInFrame` | Writing bindings to promises or missing arguments. Reading missing arguments, and forced bindings whose promise kept its environment, which need `SET_PRENV` as well. Shadowed bindings. Before R 4.2, R must have it. |
+
+Two more have stand-ins. Without `R_tryWrap`, the reader copies the
+data of an ALTREP wrapper instead of sharing it. That fails for a
+wrapper reached from inside the list it wraps, as its copy would miss
+the elements not yet read. Without `utf8locale`, rws asks R for the
+name of the native encoding.
 
 ## Saving memory
 

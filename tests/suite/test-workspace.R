@@ -473,12 +473,16 @@ test_that("loaded values are not left looking shared", {
   skip_if(getRversion() < "4.0.0")
   file <- tempfile()
   on.exit(unlink(file))
-  rws_save(file, list2env(list(x = runif(10), y = list(1, 2))))
+  workspace <- list2env(list(x = runif(10), y = list(1, 2)))
+  delayedAssign("forced", runif(10), assign.env = workspace)
+  workspace$forced
+  rws_save(file, workspace)
 
   target <- new.env()
   rws_load(file, target)
   expect_false(.Call(rws:::r_rws_maybe_shared, target[["x"]]))
   expect_false(.Call(rws:::r_rws_maybe_shared, target[["y"]]))
+  expect_false(.Call(rws:::r_rws_maybe_shared, target[["forced"]]))
 })
 
 test_that("reloading keeps locked active bindings and promises", {

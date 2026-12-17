@@ -274,7 +274,6 @@ struct R_inpstream_st {
   X(void, R_set_altrep_data1, (SEXP, SEXP))                                       \
   X(void, R_set_altrep_data2, (SEXP, SEXP))                                       \
   X(SEXP, R_new_altrep, (R_altrep_class_t, SEXP, SEXP))                           \
-  X(SEXP, R_tryWrap, (SEXP))                                                      \
                                                                                   \
   /* R's serialization */                                                         \
   X(                                                                              \
@@ -454,7 +453,6 @@ struct R_inpstream_st {
 # define R_set_altrep_data1 rws_r.r_R_set_altrep_data1
 # define R_set_altrep_data2 rws_r.r_R_set_altrep_data2
 # define R_new_altrep rws_r.r_R_new_altrep
-# define R_tryWrap rws_r.r_R_tryWrap
 
 # define R_InitOutPStream rws_r.r_R_InitOutPStream
 # define R_InitInPStream rws_r.r_R_InitInPStream
