@@ -1428,12 +1428,6 @@ static size_t process_block(
     consider_filter(&search, dest, size, RWS_CODEC_STORED, RWS_FILTER_DOUBLE_DICTIONARY, trial);
   }
 
-  if (w->policy.try_xor64 && width == 8 && n >= RWS_FILTER_MIN_SIZE) {
-    uint8_t* dest = candidate_buffer(&search);
-    size_t size = rws_encode_xor64(space, data, n, width, dest);
-    consider_filter(&search, dest, size, RWS_CODEC_ZSTD, RWS_FILTER_XOR64, trial);
-  }
-
   if (w->policy.try_delta && rws_is_element_width(width) && n >= RWS_FILTER_MIN_SIZE) {
     uint8_t* dest = candidate_buffer(&search);
     size_t size = rws_encode_delta(space, w->policy.try_delta, data, n, width, plan, search.best.size, dest);
