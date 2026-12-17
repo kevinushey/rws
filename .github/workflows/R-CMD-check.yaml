@@ -114,7 +114,9 @@ jobs:
           path: ${{ env.R_LIBS_USER }}
           key: ${{ env.R_PACKAGES_KEY }}-${{ hashFiles('DESCRIPTION') }}
 
-      # binaries, with no system requirements to install on macOS
+      # Binaries, with no system requirements to install on macOS. A package
+      # that fails to install gets only a warning here, but R CMD check then
+      # fails, and actions/cache saves nothing from a job that fails.
       - name: Install R packages
         if: runner.os == 'macOS' && steps.r-packages.outputs.cache-hit != 'true'
         shell: Rscript {0}
@@ -122,17 +124,10 @@ jobs:
           fields <- read.dcf("DESCRIPTION", c("Depends", "Imports", "LinkingTo", "Suggests"))
           needs <- trimws(sub("[(].*", "", unlist(strsplit(fields[!is.na(fields)], ","))))
           base <- rownames(installed.packages(priority = "base"))
-          packages <- setdiff(c(needs, "rcmdcheck"), c("R", base))
 
           lib <- Sys.getenv("R_LIBS_USER")
           dir.create(lib, recursive = TRUE, showWarnings = FALSE)
-          install.packages(packages, lib = lib)
-
-          # install.packages() only warns about a package that it could not
-          # install, and the cache would keep the library without it.
-          missing <- setdiff(packages, rownames(installed.packages(lib.loc = lib)))
-          if (length(missing) > 0)
-            stop("could not install ", paste(missing, collapse = ", "))
+          install.packages(setdiff(c(needs, "rcmdcheck"), c("R", base)), lib = lib)
 
       # R CMD build, check and cross-version.R each compile the same sources
       # in fresh directories. Map only the debug path, leaving ccache to
