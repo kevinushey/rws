@@ -391,14 +391,19 @@ test_that("compact enables each size optimization by default", {
     expect_setequal(names(cases), compression_switches)
     if (!packs_decimals())
       cases$RWS_SCALES <- NULL
+    # A one-column row dictionary finds these values too, since they
+    # repeat far apart. Without it, each switch still has to pay.
+    overlapping <- c("RWS_DOUBLE_DICTIONARY", "RWS_PREDICT", "RWS_MISSING_MASKS")
     for (option in names(cases)) {
       if (option == "RWS_GRID" && !packs_decimals())
         next
+      if (option %in% overlapping)
+        Sys.setenv(RWS_MATRIX_ROWS = 0)
       x <- cases[[option]]
       bytes <- rws_serialize(x, "compact")
       set_compression_switches("0", option)
       without <- rws_serialize(x, "compact")
-      Sys.unsetenv(option)
+      Sys.unsetenv(c(option, "RWS_MATRIX_ROWS"))
       expect_lt(length(bytes), length(without))
       expect_true(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE))
     }

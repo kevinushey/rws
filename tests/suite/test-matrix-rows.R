@@ -32,6 +32,71 @@ test_that("balanced and compact store sorted rows and one index for the whole ma
   })
 })
 
+test_that("a vector whose values repeat far apart takes a dictionary of one column", {
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    set.seed(374)
+    ids <- sample.int(5000L, 65536L, TRUE)
+    values <- rnorm(5000L)
+    values[1:8] <- c(0, -0, NA_real_, NaN, -NaN, Inf, -Inf, pi)
+    fitted <- values[ids]
+    attr(fitted, "note") <- "keep the original order"
+    # Keys that share their low or high digits skip some passes of the sort.
+    cases <- list(
+      fitted,
+      as.numeric(sample.int(1000000L, 5000L))[ids],
+      replace(sample.int(2^30, 5000L)[ids], 7L, NA_integer_),
+      matrix(values[ids], ncol = 1)
+    )
+    for (mode in c("balanced", "compact")) {
+      for (x in cases) {
+        Sys.setenv(RWS_MATRIX_ROWS = 0)
+        before <- rws_serialize(x, mode)
+        Sys.unsetenv("RWS_MATRIX_ROWS")
+        after <- rws_serialize(x, mode)
+        expect_true(has_feature(after, 23))
+        expect_lt(length(after), length(before))
+        expect_identical(written_bytes(x, mode), after)
+        restored <- rws_unserialize(after)
+        expect_true(identical(restored, x, num.eq = FALSE, single.NA = FALSE, attrib.as.set = FALSE))
+        expect_identical(writeBin(as.vector(restored), raw()), writeBin(as.vector(x), raw()))
+      }
+    }
+  })
+})
+
+test_that("a vector of sorted, few, new or packed values keeps its blocks", {
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    set.seed(375)
+    repeated <- rnorm(5000L)[sample.int(5000L, 65536L, TRUE)]
+    key <- sample.int(31L, 4096L, TRUE)
+    cases <- list(
+      sort(repeated),
+      sample(c(1.5, 2.25, 3.125), 65536L, TRUE),
+      runif(65536L),
+      repeated[1:1023],
+      # Its values repeat far apart, yet packed blocks are smaller. A losing
+      # trial must not move a later reference or predictor key either.
+      list(key, sample.int(3000L, 65536L, TRUE), key[], runif(31L)[key])
+    )
+    for (mode in c("balanced", "compact")) {
+      for (x in cases) {
+        Sys.setenv(RWS_MATRIX_ROWS = 0, RWS_PREDICT = 1, RWS_DEDUP_PAYLOADS = 1)
+        before <- rws_serialize(x, mode)
+        Sys.setenv(RWS_MATRIX_ROWS = 1)
+        expect_identical(rws_serialize(x, mode), before)
+        Sys.unsetenv(c("RWS_MATRIX_ROWS", "RWS_PREDICT", "RWS_DEDUP_PAYLOADS"))
+      }
+    }
+
+    for (mode in c("none", "fast")) {
+      Sys.setenv(RWS_MATRIX_ROWS = 1)
+      expect_false(has_feature(rws_serialize(repeated, mode), 23))
+    }
+  })
+})
+
 test_that("sorting can pay even when a final predictor makes every QR row distinct", {
   compression_test({
     Sys.unsetenv(compression_switches)
@@ -192,14 +257,15 @@ test_that("matrix dimensions, row counts and indexes are checked before use", {
   header <- file_header(rws_serialize(1L, TRUE))
   header[extension_bytes[2]] <- as.raw(128L)
   marker <- as.raw(c(254, rep(255, 8), 1))
-  stream <- function(n = 1024, columns = 2, count = 1, index = 0L, tag = 12) {
+  stream <- function(n = 1024, columns = 2, count = 1, index = 0L, tag = 12, values = c(2L, 3L)) {
     data <- c(
       as.raw(tag), marker, varints(c(n, columns, count)),
-      writeBin(rep(index, 1024), raw()), writeBin(c(2L, 3L), raw()), as.raw(31)
+      writeBin(rep(index, 1024), raw()), writeBin(values, raw()), as.raw(31)
     )
     with_digest(c(header, varints(length(data)), as.raw(0), data))
   }
   expect_identical(rws_unserialize(stream()), rep(2:3, each = 1024))
+  expect_identical(rws_unserialize(stream(columns = 1, values = 2L)), rep(2L, 1024))
   expect_error(rws_unserialize(stream(index = 1L)), "invalid matrix row index")
   expect_error(rws_unserialize(stream(index = -1L)), "invalid matrix row index")
   expect_error(rws_unserialize(stream(count = 0)), "invalid matrix row counts")
@@ -208,7 +274,6 @@ test_that("matrix dimensions, row counts and indexes are checked before use", {
   expect_error(rws_unserialize(stream(n = 524289)), "invalid matrix row counts")
   expect_error(rws_unserialize(stream(n = 524288, columns = 64)), "invalid matrix row counts")
   expect_error(rws_unserialize(stream(columns = 0)), "invalid matrix row counts")
-  expect_error(rws_unserialize(stream(columns = 1)), "invalid matrix row counts")
   expect_error(rws_unserialize(stream(columns = 257)), "invalid matrix row counts")
   expect_error(rws_unserialize(stream(tag = 15)), "invalid matrix row dictionary")
 })

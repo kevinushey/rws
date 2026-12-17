@@ -1,8 +1,9 @@
 # Sorted row dictionaries for numeric matrices
 
 Balanced (the default) and compact modes try a row dictionary for
-integer and double matrices. Set `RWS_MATRIX_ROWS=0` to disable the
-trial in either mode. Fast and uncompressed writes skip it.
+integer and double matrices, and for [other integer and double
+vectors](#plain-vectors) as a single column. Set `RWS_MATRIX_ROWS=0` to
+disable the trial in either mode. Fast and uncompressed writes skip it.
 The reader always recognizes the layout. Only a file that uses it sets
 feature bit 23, so older readers reject those files before restoring
 workspace bindings.
@@ -25,8 +26,8 @@ stored index, without sorting or running any R model code.
 
 ## When the trial runs
 
-The prototype accepts 1,024 to 524,288 rows, 2 to 256 columns and at
-most 64 MiB of numeric data. It samples up to 2,048 rows of the first
+The reader accepts 1,024 to 524,288 rows, 1 to 256 columns and at
+most 64 MiB of numeric data. The matrix trial needs at least two columns. It samples up to 2,048 rows of the first
 four columns, skipping constant samples. Four or more exact repeats
 in the first varying sample trigger a size check. This heuristic
 can miss useful dictionaries, especially with periodic rows.
@@ -40,8 +41,8 @@ always proceeds after the initial sample.
 The writer then measures the index and dictionary blocks. It reserves
 up to 40 bytes for the marker and three counts and checks the reader's
 expansion limit. It encodes the winner again to
-avoid keeping either compressed candidate in memory. The extra arrays
-hold at most 8 MiB on write and 6 MiB on read. The original matrix
+avoid keeping either compressed candidate in memory. For a matrix, the
+extra arrays hold at most 8 MiB on write and 6 MiB on read. The original matrix
 enters the ordinary prediction and payload histories once.
 
 For example, a 131,072 by 16 matrix of random binary integers took
@@ -92,6 +93,61 @@ for (mode in c("balanced", "compact")) {
   print(data.frame(mode, before = length(before), after = length(after)))
 }
 ```
+
+## Plain vectors
+
+Model objects also keep vectors with one value per observation, such as
+fitted values, residuals, working weights and linear predictors. When
+observations share predictors, these vectors repeat thousands of distinct
+doubles far apart. Blocks of 256 KiB see each value only a few times,
+and their dictionaries hold at most 16,384 values. The writer can instead
+store any integer or double vector without dimensions of 1,024 to 524,288
+elements as a matrix of one column, in the same layout as above. Only
+the column count differs, so files that use it need no new feature bit.
+Readers before this change reject a single column as an invalid matrix.
+
+The trial runs after vector chunks and before missing masks. It samples
+up to 2,048 elements, leaving out `NA`. It needs four or more exact
+repeats, but repeats among at most two in five sampled values: with
+fewer distinct values, the usual blocks already pack or match most of
+what a dictionary saves. At least a quarter of sampled neighbors must
+rise and a quarter fall, so nearly sorted vectors such as times and
+dates are skipped. Their repeats already sit together. The other rules
+above apply unchanged, including the size check, the two-bit cutoff in
+balanced mode and the prediction history.
+
+A single column sorts 64-bit keys with a stable radix sort of 11 bits
+per pass, skipping passes where every key shares a digit. Its two key
+arrays take the place of the column buffer, so the writer's extra arrays
+hold up to 12 MiB for a single column of 524,288 elements.
+
+These are bytes written to memory and the minimum of seven save times,
+alternating with the previous writer in one process on Apple silicon
+with R 4.6.1. The benchmark workspace holds the flight analysis of
+`tools/benchmark.Rmd`. The glm fit predicts `arr_delay > 15` from
+`dep_delay`, `distance` and `carrier` on its training flights. The lmer
+fit adds random intercepts for `carrier / origin` to `arr_delay ~
+dep_delay + distance`. The forest has 50 ranger trees for
+`ggplot2::diamonds` prices. Loads stayed within 5 ms.
+
+| Mode | Input | Before | After | Saved | Save (ms) |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Balanced | Benchmark workspace | 32,979,647 | 31,413,242 | 4.7% | 307 → 348 |
+| Balanced | glm fit | 17,336,742 | 13,290,514 | 23.3% | 227 → 267 |
+| Balanced | lmer fit | 5,716,760 | 4,530,660 | 20.7% | 58 → 73 |
+| Balanced | Random forest | 9,631,197 | 9,048,818 | 6.0% | 202 → 268 |
+| Balanced | `nycflights13::weather` | 191,415 | 183,840 | 4.0% | 4 → 5 |
+| Compact | Benchmark workspace | 24,592,652 | 23,323,299 | 5.2% | 1,225 → 1,310 |
+| Compact | glm fit | 13,502,608 | 11,233,929 | 16.8% | 877 → 984 |
+| Compact | lmer fit | 4,685,344 | 3,729,917 | 20.4% | 257 → 293 |
+| Compact | Random forest | 6,586,433 | 6,251,743 | 5.1% | 505 → 695 |
+
+`ggplot2::diamonds`, `nycflights13::weather` in compact mode and 300,000
+random doubles and integers kept their sizes, taking at most 3 ms longer.
+A winning trial encodes a vector three times: the ordinary blocks to
+measure them, then the dictionary to measure and to write it. In compact
+mode the forest's split values took 2.2 times as long to save for 7.5%
+fewer bytes.
 
 ## Matrices with few rows
 

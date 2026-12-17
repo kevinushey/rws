@@ -1,6 +1,8 @@
 test_that("large double dictionaries save full-precision values and preserve exact patterns", {
   compression_test({
     Sys.unsetenv(compression_switches)
+    # A one-column row dictionary saves more on values that repeat this way.
+    Sys.setenv(RWS_MATRIX_ROWS = 0)
     set.seed(240)
     values <- rnorm(5000L)
     values[1:9] <- c(0, -0, NaN, -NaN, NA_real_, Inf, -Inf, random_doubles(2))
@@ -30,6 +32,7 @@ test_that("large double dictionaries save full-precision values and preserve exa
 test_that("the double dictionary keeps the smaller encoding and skips noise", {
   compression_test({
     Sys.unsetenv(compression_switches)
+    Sys.setenv(RWS_MATRIX_ROWS = 0)
     set.seed(241)
     for (x in list(rnorm(32768L), sample.int(128L, 32768L, TRUE) / 10,
                    rep(pi, 32768L), runif(256L), rep(c(pi, sqrt(2)), 16384L))) {

@@ -1,7 +1,8 @@
 #include "rws-internal.h"
 
 /*
- * An alternative layout for a tall, column-major numeric matrix.
+ * An alternative layout for a tall, column-major numeric matrix, or for
+ * any other integer or double vector taken as a single column.
  * After RWS_MATRIX_MARKER come three varints (rows, columns, distinct
  * rows), a zero-based uint32 index for each row, then one column of
  * distinct values at a time. All use the existing numeric block codecs.
@@ -9,12 +10,13 @@
  *
  * Bound both the sort and the amount of input that gets a second search.
  * These limits are part of the format. The writer needs two row index
- * arrays and a single column, the reader one index array and one column.
+ * arrays and a single column, plus two arrays of sort keys for a single
+ * column. The reader needs one index array and one column.
  */
 static bool valid_shape(uint64_t rows, uint64_t columns, unsigned width)
 {
   return rows >= RWS_MATRIX_MIN_ROWS && rows <= RWS_MATRIX_MAX_ROWS &&
-         columns >= 2 && columns <= RWS_MATRIX_MAX_COLUMNS &&
+         columns >= 1 && columns <= RWS_MATRIX_MAX_COLUMNS &&
          rows * columns <= RWS_MATRIX_MAX_BYTES / width;
 }
 
@@ -55,6 +57,40 @@ static bool promising(const uint8_t* data, size_t rows, size_t columns, unsigned
   return false;
 }
 
+/* A single column pays for its sort when many distinct values repeat far
+   apart, as fitted values and residuals do. In the same sample, require
+   repeats, but for at most two in five values: with fewer distinct values,
+   blocks already pack or match most of what a dictionary would save. Leave
+   out NA, whose repeats blocks and missing masks already store. Also skip a
+   column in nearly sorted order. Its repeats sit together and its blocks
+   already store differences. Either kind would double its save time. */
+static bool promising_column(const uint8_t* data, size_t rows, unsigned width)
+{
+  /* The keys of NA_integer_ and of R's NA_real_ pattern. */
+  const uint64_t na = width == 4 ? 0 : UINT64_C(0xfff00000000007a2);
+  uint32_t seen[2048] = { 0 };
+  size_t count = rows < 2048 ? rows : 2048;
+  size_t sampled = 0, hits = 0, rises = 0, falls = 0;
+  uint64_t previous = 0;
+  for (size_t i = 0; i < count; i++) {
+    size_t row = i * rows / count;
+    uint64_t bits = key(data + row * width, width);
+    if (bits == na)
+      continue;
+
+    size_t slot = ((bits ^ (bits >> 32)) * UINT64_C(0x9e3779b97f4a7c15)) >> 53;
+    if (seen[slot] && key(data + (seen[slot] - 1) * width, width) == bits)
+      hits++;
+    seen[slot] = (uint32_t) row + 1;
+    if (sampled++) {
+      rises += bits > previous;
+      falls += bits < previous;
+    }
+    previous = bits;
+  }
+  return hits >= 4 && hits * 5 <= sampled * 2 && rises * 4 >= sampled && falls * 4 >= sampled;
+}
+
 static int compare_rows(const uint8_t* data, size_t n, size_t rows, unsigned width, int a, int b)
 {
   for (size_t j = 0; j < n; j += rows) {
@@ -66,11 +102,55 @@ static int compare_rows(const uint8_t* data, size_t n, size_t rows, unsigned wid
   return 0;
 }
 
-/* Merge row numbers, then reuse the two buffers for the dictionary's
-   representatives and the inverse mapping. Only the chosen layout counts
-   toward interrupt polling. Running R event hooks here could change the rows. */
-static size_t index_rows(const uint8_t* data, size_t n, size_t rows, unsigned width,
-                         int* order, int* index)
+/* A single column has one key per row, so a stable radix sort of the keys
+   gives the order the merge would, in a few passes. Skip any digit that
+   every key shares, such as the high bits of small integers. */
+#define SORT_BITS 11
+#define SORT_DIGITS (1 << SORT_BITS)
+
+static void sort_column(const uint8_t* data, size_t rows, unsigned width,
+                        int* order, int* spare, uint64_t* keys, uint64_t* swap)
+{
+  int* result = order;
+  for (size_t i = 0; i < rows; i++) {
+    keys[i] = key(data + i * width, width);
+    order[i] = (int) i;
+  }
+
+  for (unsigned shift = 0; shift < 8 * width; shift += SORT_BITS) {
+    uint32_t start[SORT_DIGITS] = { 0 };
+    for (size_t i = 0; i < rows; i++)
+      start[(keys[i] >> shift) % SORT_DIGITS]++;
+    if (start[(keys[0] >> shift) % SORT_DIGITS] == rows)
+      continue;
+
+    uint32_t sum = 0;
+    for (size_t d = 0; d < SORT_DIGITS; d++) {
+      uint32_t count = start[d];
+      start[d] = sum;
+      sum += count;
+    }
+    for (size_t i = 0; i < rows; i++) {
+      uint32_t at = start[(keys[i] >> shift) % SORT_DIGITS]++;
+      swap[at] = keys[i];
+      spare[at] = order[i];
+    }
+
+    uint64_t* sorted = swap;
+    swap = keys;
+    keys = sorted;
+    int* moved = spare;
+    spare = order;
+    order = moved;
+  }
+
+  if (order != result)
+    memcpy(result, order, rows * sizeof(int));
+}
+
+/* Sort the rows of a matrix lexicographically, using 'index' as scratch. */
+static void merge_rows(const uint8_t* data, size_t n, size_t rows, unsigned width,
+                       int* order, int* index)
 {
   for (size_t i = 0; i < rows; i++)
     order[i] = (int) i;
@@ -89,6 +169,19 @@ static size_t index_rows(const uint8_t* data, size_t n, size_t rows, unsigned wi
     }
     memcpy(order, index, rows * sizeof(int));
   }
+}
+
+/* Sort row numbers, then reuse the two buffers for the dictionary's
+   representatives and the inverse mapping. Only the chosen layout counts
+   toward interrupt polling. Running R event hooks here could change the rows.
+   'keys' holds two arrays of 'rows' keys when there is a single column. */
+static size_t index_rows(const uint8_t* data, size_t n, size_t rows, unsigned width,
+                         int* order, int* index, uint64_t* keys)
+{
+  if (n == rows)
+    sort_column(data, rows, width, order, index, keys, keys + rows);
+  else
+    merge_rows(data, n, rows, width, order, index);
 
   size_t distinct = 0;
   for (size_t i = 0; i < rows; i++) {
@@ -222,7 +315,9 @@ bool rws_write_matrix(rws_writer* w, const uint8_t* data, size_t n, unsigned wid
   size_t columns = n / rows;
   if (wide_shape(rows, columns, width))
     return write_wide(w, data, n, width, rows, columns, cost);
-  if (!valid_shape(rows, columns, width) || !promising(data, rows, columns, width))
+  if (!valid_shape(rows, columns, width))
+    return false;
+  if (columns == 1 ? !promising_column(data, rows, width) : !promising(data, rows, columns, width))
     return false;
 
   /* A binary matrix can have many repeated values but very few repeated
@@ -233,12 +328,14 @@ bool rws_write_matrix(rws_writer* w, const uint8_t* data, size_t n, unsigned wid
   if (w->policy.try_matrix_rows == RWS_SAMPLE && literal * 4 < n)
     return false;
 
+  /* A single column sorts its keys in the space of the column buffer,
+     which it needs only after the sort. */
   SEXP numbers = PROTECT(Rf_allocVector(INTSXP, 2 * rows));
-  SEXP scratch = PROTECT(Rf_allocVector(RAWSXP, rows * width));
+  SEXP scratch = PROTECT(Rf_allocVector(RAWSXP, rows * (columns == 1 ? 2 * sizeof(uint64_t) : width)));
   int* order = INTEGER(numbers);
   int* index = order + rows;
   uint8_t* column = RAW(scratch);
-  size_t distinct = index_rows(data, n, rows, width, order, index);
+  size_t distinct = index_rows(data, n, rows, width, order, index, (uint64_t*) column);
 
   /* Neither the map nor the shortened columns are standalone R vectors.
      Only the complete, untransformed matrix enters the three histories. */
