@@ -615,6 +615,97 @@ test_that("no other object can contain itself except through an environment", {
   expect_true(same_object(attr(out, "holder")$f, out))
 })
 
+test_that("an object read inside an environment cannot then hold what holds it directly", {
+  header <- file_header(rws_serialize(NULL, "none"))
+  item <- function(...) c(header, as.raw(c(..., 0x1f)))
+  # An environment whose one binding, x, is the given item.
+  env <- function(...) c(0x15, 0x05, 0, 0, 1, 0, 0x89, 0x0a, 0x78, ...)
+  # An attribute named a.
+  attribute <- function(...) c(0x89, 0x0a, 0x61, ...)
+  back <- c(0x01, 0)
+
+  # A list (id zero) of an environment and of the object B (id three) that
+  # the environment holds. B refers back to the list, which is legitimate
+  # while the environment is between them, but not once B is in the list
+  # itself. B is a list, possibly through one without an id; a pairlist
+  # through its value, its tail or its second run of cells (id four); a
+  # vector, S4 object or closure through an attribute; a promise through
+  # its value; or a vector that shares the list's data.
+  outside <- function(..., id = 3) item(0x91, 2, env(...), 0x01, id)
+  b <- list(
+    c(0x91, 1, back),
+    c(0x91, 1, 0x11, 1, back),
+    c(0x93, 1, 0, 0, back, 0),
+    c(0x93, 1, 0, 0, 0, back),
+    c(0x93, 1, 0, 0, 0, 0x93, 1, 0, 0, back, 0),
+    c(0xac, 0, attribute(back), 0),
+    c(0xf8, attribute(back), 0),
+    c(0xb4, 0, 0, 0, 0x03, 0, attribute(back), 0),
+    c(0x9c, 0x01, 0, back),
+    c(0x9b, 0)
+  )
+  for (bytes in b) {
+    expect_error(rws_unserialize(item(0x91, 2, env(bytes), 0)), NA)
+    expect_error(rws_unserialize(outside(bytes)), "object contains itself")
+  }
+  expect_error(rws_unserialize(outside(b[[5]], id = 4)), "object contains itself")
+
+  # The same with a pairlist (id zero) of one cell holding the environment,
+  # and B as its tail.
+  pairlist <- item(0x93, 1, 0, 0, env(0x93, 1, 0, 0, 0, back), 0x01, 3)
+  expect_error(rws_unserialize(pairlist), "object contains itself")
+
+  # A list B (id six) held by an environment in a list C (id three) held
+  # by an environment in the outer list, where B holds both lists. C cannot
+  # hold B once the inner environment is complete, and neither can the
+  # outer list once C and the outer environment are.
+  nested <- function(c, after) item(0x91, 2, env(0x91, c, env(0x91, 2, back, 0x01, 3), after))
+  expect_error(rws_unserialize(nested(2, c(0x01, 6, 0))), "object contains itself")
+  expect_error(rws_unserialize(nested(1, c(0x01, 6))), "object contains itself")
+  expect_error(rws_unserialize(nested(1, 0)), NA)
+
+  # What R can make of these shapes reads: every cycle passes through an
+  # environment. Here B holds the outer list and a list held by the first
+  # of its environments, and the second environment holds B as well.
+  e1 <- new.env(parent = emptyenv())
+  e2 <- new.env(parent = emptyenv())
+  e3 <- new.env(parent = emptyenv())
+  inner <- list(e2)
+  outer <- list(e1, e3)
+  b <- list(outer, inner)
+  e1$x <- inner
+  e2$x <- b
+  e3$x <- b
+  out <- roundtrip(outer)
+  expect_true(same_object(out[[2]]$x, out[[1]]$x[[1]]$x))
+  expect_true(same_object(out[[2]]$x[[1]], out))
+  expect_true(same_object(out[[2]]$x[[2]], out[[1]]$x))
+
+  # A model refers to itself from the environment of its formula, and
+  # its frame holds the same terms.
+  fit <- local({
+    d <- data.frame(x = 1:4, y = c(1, 3, 2, 4))
+    fit <- lm(y ~ x, d)
+    fit
+  })
+  out <- roundtrip(fit)
+  expect_true(same_object(environment(out$terms)$fit, out))
+  expect_true(same_object(attr(out$model, "terms"), out$terms))
+
+  # A promise refers to the list that holds the environment of the call
+  # it was an argument of.
+  holder <- new.env(parent = emptyenv())
+  x <- list(holder)
+  frame <- function(object) {
+    force(object)
+    environment()
+  }
+  environment(frame) <- globalenv()
+  holder$frame <- frame(x)
+  out <- roundtrip(x)
+  expect_true(same_object(out[[1]]$frame$object, out))
+})
+
 test_that("attribute names must be symbols and the list must end correctly", {
   header <- file_header(rws_serialize(NULL, compress = "none"))
   # A shared empty integer vector with attributes. Its own ID is zero.

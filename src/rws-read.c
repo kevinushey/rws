@@ -145,6 +145,37 @@ static void register_object(rws_reader* r, SEXP x)
   SET_VECTOR_ELT(table->page, table->count++ % RWS_PAGE_SIZE, x);
 }
 
+/* Two bits for each object id in 'object_bits'. */
+#define RWS_OPEN_BIT 1u
+#define RWS_NODE_BIT 2u /* see settle_reach() */
+
+static inline unsigned object_bits(const rws_reader* r, R_xlen_t id)
+{
+  size_t byte = (size_t) id / 4;
+  return byte < r->object_bits_size ? (r->object_bits[byte] >> (2 * (id % 4))) & 3u : 0;
+}
+
+static inline bool is_open(const rws_reader* r, R_xlen_t id)
+{
+  return (object_bits(r, id) & RWS_OPEN_BIT) != 0;
+}
+
+static void set_object_bit(rws_reader* r, R_xlen_t id, unsigned bit)
+{
+  size_t byte = (size_t) id / 4;
+  if (byte >= r->object_bits_size) {
+    size_t size = byte < 32 ? 64 : 2 * (byte + 1);
+    uint8_t* bits = realloc(r->object_bits, size);
+    if (bits == NULL)
+      Rf_error("rws: cannot allocate memory");
+    memset(bits + r->object_bits_size, 0, size - r->object_bits_size);
+    r->object_bits = bits;
+    r->object_bits_size = size;
+  }
+
+  r->object_bits[byte] |= (uint8_t) (bit << (2 * (id % 4)));
+}
+
 /*
  * A shared object needs its id before its contents are read so an
  * environment among them can refer back to it. Without a reference
@@ -152,7 +183,8 @@ static void register_object(rws_reader* r, SEXP x)
  * takes to be impossible: identical(), length() and `[[<-` then recurse
  * or loop until R dies. So an object is open while what it contains is
  * read, and a reference to it is refused unless a reference object has
- * been entered since; see open_from.
+ * been entered since; see open_from. A completed object can lead to an
+ * open one as well; see settle_reach().
  *
  * Check by id so a reference to a completed sibling takes constant
  * time even in a deeply nested list. The ids are on a stack as well,
@@ -164,28 +196,22 @@ static size_t open_object(rws_reader* r, R_xlen_t id)
   if (id < 0)
     return mark;
 
-  size_t byte = (size_t) id / 8;
-  if (byte >= r->open_size) {
-    size_t size = byte < 32 ? 64 : 2 * (byte + 1);
-    uint8_t* bits = realloc(r->open_objects, size);
-    if (bits == NULL)
-      Rf_error("rws: cannot allocate memory");
-    memset(bits + r->open_size, 0, size - r->open_size);
-    r->open_objects = bits;
-    r->open_size = size;
-  }
-
   if (r->n_open == r->open_capacity) {
     size_t capacity = r->open_capacity == 0 ? 64 : 2 * r->open_capacity;
     R_xlen_t* ids = realloc(r->open_ids, capacity * sizeof(*ids));
     if (ids == NULL)
       Rf_error("rws: cannot allocate memory");
     r->open_ids = ids;
+    size_t* reach = realloc(r->open_reach, capacity * sizeof(*reach));
+    if (reach == NULL)
+      Rf_error("rws: cannot allocate memory");
+    r->open_reach = reach;
     r->open_capacity = capacity;
   }
 
-  r->open_objects[byte] |= 1u << (id % 8);
-  r->open_ids[r->n_open++] = id;
+  set_object_bit(r, id, RWS_OPEN_BIT);
+  r->open_ids[r->n_open] = id;
+  r->open_reach[r->n_open++] = r->reach.n_pending;
   return mark;
 }
 
@@ -194,8 +220,204 @@ static void close_objects(rws_reader* r, size_t mark)
 {
   while (r->n_open > mark) {
     R_xlen_t id = r->open_ids[--r->n_open];
-    r->open_objects[id / 8] &= ~(1u << (id % 8));
+    r->object_bits[id / 4] &= (uint8_t) ~(RWS_OPEN_BIT << (2 * (id % 4)));
   }
+}
+
+static void* grow_array(void* data, size_t* capacity, size_t size)
+{
+  size_t n = *capacity == 0 ? 64 : 2 * *capacity;
+  if (n > SIZE_MAX / size)
+    Rf_error("rws: cannot allocate memory");
+  void* grown = realloc(data, n * size);
+  if (grown == NULL)
+    Rf_error("rws: cannot allocate memory");
+  *capacity = n;
+  return grown;
+}
+
+/*
+ * An object completed inside a reference object can hold an open one
+ * outside it, since the reference object is on that cycle. Once the
+ * reference object is complete too, a reference to the completed object
+ * from inside the open one would close the cycle without it. So an
+ * object that reaches an open one other than through a reference object
+ * keeps the ids it reaches it by, and a reference to it is refused as one
+ * to the open object would be.
+ *
+ * While objects are read, 'reach.pending' holds the ids that what has
+ * been read of them reaches open objects by: open objects referred to,
+ * and completed objects that reach one. An object without an id leaves
+ * them to what holds it. One with an id moves them to a node of its own
+ * and leaves its own id in their place. A reference object drops them.
+ */
+static void note_reach(rws_reader* r, R_xlen_t id)
+{
+  rws_reach* reach = &r->reach;
+  if (reach->n_pending == reach->pending_capacity)
+    reach->pending = grow_array(reach->pending, &reach->pending_capacity, sizeof(*reach->pending));
+  reach->pending[reach->n_pending++] = id;
+}
+
+static size_t node_slot(const rws_reach* reach, R_xlen_t id)
+{
+  return (size_t) (((uint64_t) id * UINT64_C(0x9e3779b97f4a7c15)) >> 32) & (reach->node_capacity - 1);
+}
+
+/* For an id with RWS_NODE_BIT set. */
+static rws_reach_node* find_node(const rws_reach* reach, R_xlen_t id)
+{
+  size_t i = node_slot(reach, id);
+  while (reach->nodes[i].id != id)
+    i = (i + 1) & (reach->node_capacity - 1);
+  return &reach->nodes[i];
+}
+
+static void insert_node(rws_reach* reach, rws_reach_node node)
+{
+  if (4 * (reach->n_nodes + 1) > 3 * reach->node_capacity) {
+    rws_reach_node* old = reach->nodes;
+    size_t old_capacity = reach->node_capacity;
+    size_t capacity = old_capacity == 0 ? 64 : 2 * old_capacity;
+    if (capacity > SIZE_MAX / sizeof(*old))
+      Rf_error("rws: cannot allocate memory");
+    rws_reach_node* nodes = malloc(capacity * sizeof(*nodes));
+    if (nodes == NULL)
+      Rf_error("rws: cannot allocate memory");
+    for (size_t i = 0; i < capacity; i++)
+      nodes[i].id = -1;
+
+    reach->nodes = nodes;
+    reach->node_capacity = capacity;
+    reach->n_nodes = 0;
+    for (size_t i = 0; i < old_capacity; i++) {
+      if (old[i].id >= 0)
+        insert_node(reach, old[i]);
+    }
+    free(old);
+  }
+
+  size_t i = node_slot(reach, node.id);
+  while (reach->nodes[i].id >= 0)
+    i = (i + 1) & (reach->node_capacity - 1);
+  reach->nodes[i] = node;
+  reach->n_nodes++;
+}
+
+/* Whether 'highest' still names an open object; see reached(). */
+static inline bool is_current(const rws_reader* r, const rws_reach_node* node)
+{
+  return node->highest < 0 || is_open(r, node->highest);
+}
+
+/* Find what 'node' reaches now that the object it named is complete. A
+   node met again is up to date; a cycle among them would have been
+   refused. Iterative, since they can lead from one to the next for as
+   long as the input does. */
+static void update_reach(rws_reader* r, rws_reach_node* node)
+{
+  rws_reach* reach = &r->reach;
+  size_t depth = 0;
+  rws_reach_node* push = node;
+
+  for (;;) {
+    if (push != NULL) {
+      if (depth == reach->stack_capacity)
+        reach->stack = grow_array(reach->stack, &reach->stack_capacity, sizeof(*reach->stack));
+      reach->stack[depth++] = (rws_reach_frame) { (size_t) (push - reach->nodes), 0 };
+      push->highest = -1;
+      push = NULL;
+    }
+
+    rws_reach_frame* frame = &reach->stack[depth - 1];
+    rws_reach_node* current = &reach->nodes[frame->slot];
+    if (frame->next == current->count) {
+      if (--depth == 0)
+        return;
+      rws_reach_node* parent = &reach->nodes[reach->stack[depth - 1].slot];
+      if (current->highest > parent->highest)
+        parent->highest = current->highest;
+      continue;
+    }
+
+    R_xlen_t entry = reach->entries[current->start + frame->next++];
+    unsigned bits = object_bits(r, entry);
+    if (bits & RWS_OPEN_BIT) {
+      if (entry > current->highest)
+        current->highest = entry;
+      continue;
+    }
+    if (!(bits & RWS_NODE_BIT))
+      continue;
+
+    rws_reach_node* child = find_node(reach, entry);
+    if (!is_current(r, child))
+      push = child;
+    else if (child->highest > current->highest)
+      current->highest = child->highest;
+  }
+}
+
+static RWS_NOINLINE R_xlen_t reached_through_node(rws_reader* r, R_xlen_t id)
+{
+  rws_reach_node* node = find_node(&r->reach, id);
+  if (!is_current(r, node))
+    update_reach(r, node);
+  return node->highest;
+}
+
+/*
+ * The highest id of an open object that object 'id' reaches other than
+ * through a reference object, or -1. Open objects are the ones that hold
+ * what is being read, and have higher ids the closer they are to it, so
+ * the highest of them alone says whether a reference object is between.
+ * A node keeps that id until its object is complete.
+ */
+static inline R_xlen_t reached(rws_reader* r, R_xlen_t id)
+{
+  unsigned bits = object_bits(r, id);
+  if (RWS_UNLIKELY(bits != 0))
+    return bits & RWS_OPEN_BIT ? id : reached_through_node(r, id);
+  return -1;
+}
+
+static RWS_NOINLINE void make_node(rws_reader* r, R_xlen_t id, size_t mark)
+{
+  rws_reach* reach = &r->reach;
+  rws_reach_node node = { id, -1, reach->n_entries, 0 };
+
+  for (size_t i = mark; i < reach->n_pending; i++) {
+    R_xlen_t entry = reach->pending[i];
+    if (i > mark && entry == reach->pending[i - 1])
+      continue;
+
+    R_xlen_t highest = reached(r, entry);
+    if (highest < 0)
+      continue;
+    if (highest > node.highest)
+      node.highest = highest;
+
+    if (reach->n_entries == reach->entries_capacity)
+      reach->entries = grow_array(reach->entries, &reach->entries_capacity, sizeof(*reach->entries));
+    reach->entries[reach->n_entries++] = entry;
+    node.count++;
+  }
+
+  reach->n_pending = mark;
+  if (node.count == 0)
+    return;
+
+  insert_node(reach, node);
+  set_object_bit(r, id, RWS_NODE_BIT);
+  note_reach(r, id);
+}
+
+/* Once the object 'id' (-1 for one without an id) is complete. 'mark' is
+   reach.n_pending from before anything it holds was read. */
+static inline void settle_reach(rws_reader* r, R_xlen_t id, size_t mark)
+{
+  if (RWS_UNLIKELY(r->reach.n_pending != mark) && id >= 0)
+    make_node(r, id, mark);
 }
 
 static SEXP read_ref(rws_reader* r)
@@ -204,9 +426,12 @@ static SEXP read_ref(rws_reader* r)
   if (id >= (uint64_t) r->objects.count)
     rws_corrupt("reference to an unknown object");
 
-  if (id >= (uint64_t) r->open_from && id / 8 < r->open_size &&
-      (r->open_objects[id / 8] & (1u << (id % 8))))
-    rws_corrupt("object contains itself");
+  R_xlen_t highest = reached(r, (R_xlen_t) id);
+  if (RWS_UNLIKELY(highest >= 0)) {
+    if (highest >= r->open_from)
+      rws_corrupt("object contains itself");
+    note_reach(r, (R_xlen_t) id);
+  }
 
   SEXP page = object_page(r, (R_xlen_t) (id / RWS_PAGE_SIZE));
   SEXP x = VECTOR_ELT(page, (R_xlen_t) (id % RWS_PAGE_SIZE));
@@ -531,9 +756,11 @@ static void finish_leaf(rws_reader* r, SEXP x, uint8_t tag, R_xlen_t id)
   if ((tag & RWS_FLAG_ATTR) == 0)
     return;
 
+  size_t reach = r->reach.n_pending;
   keep(r, x);
   read_attributes(r, x, id);
   release(r, 1);
+  settle_reach(r, id, reach);
 }
 
 /* ---- vectors ---- */
@@ -913,12 +1140,14 @@ static SEXP read_list(rws_reader* r, uint8_t tag, SEXPTYPE type)
   keep(r, x);
   R_xlen_t id = begin(r, x, tag);
 
+  size_t reach = r->reach.n_pending;
   size_t mark = open_object(r, id);
   for (R_xlen_t i = 0; i < n; i++)
     SET_VECTOR_ELT(x, i, read_item(r));
   close_objects(r, mark);
 
   finish(r, x, tag, id);
+  settle_reach(r, id, reach);
   release(r, 1);
   return x;
 }
@@ -1026,7 +1255,15 @@ static RWS_NOINLINE SEXP read_pairlist(rws_reader* r, uint8_t tag)
   if (tail != R_NilValue)
     SETCDR(last, tail);
 
-  close_objects(r, mark);
+  /* each head is complete once the heads after it are */
+  while (r->n_open > mark) {
+    size_t head = r->n_open - 1;
+    R_xlen_t id = r->open_ids[head];
+    size_t reach = r->open_reach[head];
+    close_objects(r, head);
+    settle_reach(r, id, reach);
+  }
+
   release(r, 1);
   return x;
 }
@@ -1051,6 +1288,7 @@ static RWS_NOINLINE SEXP read_promise(rws_reader* r, uint8_t tag)
   if (seen)
     rws_r.setlevels(x, seen);
 
+  size_t reach = r->reach.n_pending;
   size_t mark = open_object(r, id);
   rws_binding promise = { forced ? RWS_BINDING_FORCED : RWS_BINDING_DELAYED, R_NilValue, R_NilValue, R_NilValue, 0 };
   promise.code = read_item(r);
@@ -1070,6 +1308,7 @@ static RWS_NOINLINE SEXP read_promise(rws_reader* r, uint8_t tag)
   release(r, forced ? 2 : 1);
 
   finish(r, x, tag, id);
+  settle_reach(r, id, reach);
   release(r, 1);
   return x;
 }
@@ -1106,6 +1345,7 @@ static RWS_NOINLINE SEXP read_closure(rws_reader* r, uint8_t tag)
   if (flags & ~(RWS_CLOSURE_NOJIT | RWS_CLOSURE_MAYBEJIT))
     rws_corrupt("invalid closure flags");
 
+  size_t reach = r->reach.n_pending;
   SEXP formals = read_item(r);
   keep(r, formals);
   SEXP body = read_item(r);
@@ -1133,6 +1373,7 @@ static RWS_NOINLINE SEXP read_closure(rws_reader* r, uint8_t tag)
       rws_set_closure_jit(x, jit);
 
     finish(r, x, tag, id);
+    settle_reach(r, id, reach);
     release(r, 1);
   }
 
@@ -1631,7 +1872,10 @@ static RWS_NOINLINE SEXP read_env(rws_reader* r, uint8_t tag)
     return x;
   }
 
+  /* what it holds leads back out through it; see open_object() and
+     settle_reach() */
   R_xlen_t outer = r->open_from;
+  size_t reach = r->reach.n_pending;
   r->open_from = r->objects.count;
   uint8_t flags = rws_get_u8(r);
   if (flags & RWS_ENV_CELLS) {
@@ -1648,6 +1892,7 @@ static RWS_NOINLINE SEXP read_env(rws_reader* r, uint8_t tag)
 
   finish(r, x, tag, -1);
   r->open_from = outer;
+  r->reach.n_pending = reach;
   release(r, 2);
   return x;
 }
@@ -1695,6 +1940,7 @@ static RWS_NOINLINE SEXP read_extptr(rws_reader* r, uint8_t tag)
   /* an address means nothing outside the process that saved it */
   SEXP x = R_MakeExternalPtr(NULL, R_NilValue, R_NilValue);
   R_xlen_t outer = r->open_from;
+  size_t reach = r->reach.n_pending;
   r->open_from = r->objects.count;
   keep(r, x);
   begin(r, x, tag | RWS_FLAG_SHARED);
@@ -1704,6 +1950,7 @@ static RWS_NOINLINE SEXP read_extptr(rws_reader* r, uint8_t tag)
 
   finish(r, x, tag, -1);
   r->open_from = outer;
+  r->reach.n_pending = reach;
   release(r, 1);
   return x;
 }
@@ -1712,12 +1959,14 @@ static RWS_NOINLINE SEXP read_weakref(rws_reader* r, uint8_t tag)
 {
   SEXP x = R_MakeWeakRef(R_NilValue, R_NilValue, R_NilValue, FALSE);
   R_xlen_t outer = r->open_from;
+  size_t reach = r->reach.n_pending;
   r->open_from = r->objects.count;
   keep(r, x);
   begin(r, x, tag | RWS_FLAG_SHARED);
 
   finish(r, x, tag, -1);
   r->open_from = outer;
+  r->reach.n_pending = reach;
   release(r, 1);
   return x;
 }
@@ -1728,7 +1977,9 @@ static RWS_NOINLINE SEXP read_bare_object(rws_reader* r, uint8_t tag)
   keep(r, x);
   R_xlen_t id = begin(r, x, tag);
 
+  size_t reach = r->reach.n_pending;
   finish(r, x, tag, id);
+  settle_reach(r, id, reach);
   release(r, 1);
   return x;
 }
@@ -1740,6 +1991,7 @@ static RWS_NOINLINE SEXP read_wrapper(rws_reader* r, uint8_t tag)
   if ((flags & ~(RWS_WRAP_SORTED_MASK | RWS_WRAP_NO_NA)) || sorted > 2 + RWS_WRAP_SORTED_BIAS)
     rws_corrupt("invalid wrapper flags");
 
+  size_t reach = r->reach.n_pending;
   SEXP wrapped = read_item(r);
   keep(r, wrapped);
   switch (TYPEOF(wrapped)) {
@@ -1775,6 +2027,7 @@ static RWS_NOINLINE SEXP read_wrapper(rws_reader* r, uint8_t tag)
     }
 
     finish(r, x, tag, id);
+    settle_reach(r, id, reach);
     release(r, 1);
   }
 
@@ -1785,6 +2038,7 @@ static RWS_NOINLINE SEXP read_wrapper(rws_reader* r, uint8_t tag)
 /* A vector that shares the data of one read earlier; see RWS_SAME_DATA. */
 static RWS_NOINLINE SEXP read_same_data(rws_reader* r, uint8_t tag)
 {
+  size_t reach = r->reach.n_pending;
   SEXP data = read_ref(r);
   switch (TYPEOF(data)) {
   case LGLSXP:
@@ -1803,6 +2057,7 @@ static RWS_NOINLINE SEXP read_same_data(rws_reader* r, uint8_t tag)
   keep(r, x);
   R_xlen_t id = begin(r, x, tag);
   finish(r, x, tag, id);
+  settle_reach(r, id, reach);
   release(r, 1);
   return x;
 }
@@ -1852,6 +2107,7 @@ static RWS_NOINLINE SEXP read_native(rws_reader* r)
 {
   native_input in = { r, 0, R_NilValue };
 
+  size_t reach = r->reach.n_pending;
   R_xlen_t n = rws_get_count(r, 1);
   in.hooks = Rf_allocVector(VECSXP, n);
   keep(r, in.hooks);
@@ -1883,6 +2139,7 @@ static RWS_NOINLINE SEXP read_native(rws_reader* r)
     rws_corrupt("embedded serialization is shorter than its size");
 
   register_object(r, x);
+  settle_reach(r, r->objects.count - 1, reach);
   UNPROTECT(2);
   release(r, 1);
   return x;
@@ -1923,9 +2180,12 @@ static RWS_NOINLINE SEXP read_custom(rws_reader* r, uint8_t tag)
   keep(r, method);
   UNPROTECT(3);
 
+  /* what the method returns can hold any part of its argument */
+  size_t reach = r->reach.n_pending;
   SEXP value = PROTECT(read_item(r));
   SEXP x = PROTECT(rws_call_method(method, value));
   register_object(r, x);
+  settle_reach(r, r->objects.count - 1, reach);
   UNPROTECT(2);
   release(r, 1);
   return x;
