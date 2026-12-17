@@ -955,6 +955,8 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
     w->histories.row_maps = true;
     rws_plan_rows(w->histories.derived, names, items, (size_t) n);
   }
+  rws_filling filling = { elements, w->filling };
+  w->filling = &filling;
   for (R_xlen_t i = 0; i < n; i++) {
     if (i + RWS_PREFETCH_AHEAD < n) {
       SEXP ahead = items[i + RWS_PREFETCH_AHEAD];
@@ -970,6 +972,8 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
     uintptr_t name = names && rws_row_column(items[i]) ? (uintptr_t) STRING_ELT(names, i) : 0;
     looked_up = write_value(w, items[i], false, name);
   }
+  w->filling = filling.previous;
+
   if (names != NULL) {
     if (w->histories.derived)
       w->histories.derived->map.rows = 0;
@@ -1703,8 +1707,10 @@ static R_xlen_t wrapper_index(rws_writer* w, SEXP x);
    A wrapper with 'flags' 0 around a vector that is not ALTREP is written
    as one only to keep its attributes from a vector that shares its data
    later, because they can lead back to it: see write_held(). The vector
-   inside is given the data unless it has attributes, which would come
-   with it, and which R leaves out of such a wrapper. */
+   inside is written here, or referred to if it has an id: write_held()
+   does not come here while its elements are being written. One that has
+   attributes, which would come before this wrapper has an id and can
+   lead back to it, is written as an attribute-free twin instead. */
 static void write_wrapper_data(rws_writer* w, SEXP x, uint8_t flags)
 {
   SEXP data = R_altrep_data1(x);
@@ -1716,7 +1722,9 @@ static void write_wrapper_data(rws_writer* w, SEXP x, uint8_t flags)
     rws_writer_keep(w, data);
 
   bool hidden = w->wrappers != NULL && Rf_isObject(data) && wrapper_index(w, data) >= 0;
-  bool bare = flags == 0 && !ALTREP(data) && (rws_has_attributes(data) || Rf_isS4(data));
+  uint32_t id;
+  bool bare = flags == 0 && !ALTREP(data) && (rws_has_attributes(data) || Rf_isS4(data)) &&
+    !rws_table_get(&w->table, data, &id);
   if (!hidden && !bare) {
     /* Nor may a callback hold locked data while it is written, or R
        refuses R code the wrapper's data pointer. 'x' is in progress, and
@@ -1731,7 +1739,6 @@ static void write_wrapper_data(rws_writer* w, SEXP x, uint8_t flags)
   if (hidden) {
     /* A registration mid-write can match an object already written in
        full. Keep that id, or the id of an earlier attribute-free twin. */
-    uint32_t id;
     if (rws_table_get(&w->table, data, &id) || rws_table_get(&w->data_written, data, &id)) {
       rws_put_u8(w, RWS_REF);
       rws_put_varint(w, id);
@@ -2450,15 +2457,14 @@ static bool attributes_hold_values(SEXP x)
   return rws_map_attributes(x, attribute_holds_more, &budget) == NULL;
 }
 
-/* Whether the elements of the list 'data' are being written, in it or in
-   an attribute-free twin. A list that is all written is with the data
-   that is written, where write_held() finds it first, so one with an id
-   is still being written. */
+/* Whether the elements of the list 'data' are being written, as its own
+   or as those of an attribute-free twin, which can be a copy. */
 static bool list_in_progress(rws_writer* w, SEXP data)
 {
-  uint32_t id;
-  if (rws_table_get(&w->table, data, &id))
-    return true;
+  for (const rws_filling* f = w->filling; f != NULL; f = f->previous) {
+    if (f->list == data)
+      return true;
+  }
 
   for (const rws_pending* p = w->pending; p != NULL; p = p->previous) {
     if (p->object == data && p->twin != NULL)
@@ -2747,10 +2753,10 @@ static RWS_NOINLINE bool write_held(rws_writer* w, SEXP x, bool force_shared, ui
      encodings do not see the wrapper's dimensions or class.
 
      A wrapper takes its id after what it wraps, so one reached again from
-     inside a list that is still being written could not be referred to,
-     and would be written in full each time. There it is written as before
-     but keeps the data to itself, and the list is with the data once it
-     is all written. */
+     the elements of a list that are still being written could not be
+     referred to, and would be written in full each time. There it is
+     written as before but keeps the data to itself, and the list is with
+     the data once it is all written. */
   if (lend_data && rws_has_attributes(x) && !attributes_hold_values(x)) {
     lend_data = false;
     if (kind != RWS_LIST || !list_in_progress(w, wrapped)) {

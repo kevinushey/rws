@@ -1175,12 +1175,6 @@ static RWS_NOINLINE SEXP read_character(rws_reader* r, uint8_t tag)
   return x;
 }
 
-/* A list whose elements are being read, on a stack of those; see wrap_data(). */
-typedef struct rws_filling {
-  SEXP list;
-  const struct rws_filling* previous;
-} rws_filling;
-
 static SEXP read_list(rws_reader* r, uint8_t tag, SEXPTYPE type)
 {
   R_xlen_t n = rws_get_count(r, 1);

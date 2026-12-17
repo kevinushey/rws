@@ -357,6 +357,24 @@ test_that("a view whose attributes lead back is read without R_tryWrap when its 
   expect_identical(unclass(out)[2:100], unclass(data)[2:100])
 })
 
+test_that("a view whose attributes lead back is read without R_tryWrap when its list's attributes hold it", {
+  # It is written around the list, whose elements are all read by then.
+  l <- lapply(1:100, function(i) runif(3))
+  scope <- new.env(parent = emptyenv())
+  attr(l, "scope") <- scope
+  view <- l
+  attr(view, "back") <- new.env(parent = emptyenv())
+  skip_if_not(is_altrep(view) && same_object(altrep_data1(view), l))
+  scope$view <- view
+  bytes <- rws_serialize(l)
+
+  forget_internals("R_tryWrap")
+  on.exit(forget_internals("R_tryWrap", FALSE))
+  out <- rws_unserialize(bytes)
+  expect_identical(unclass(attr(out, "scope")$view)[1:100], unclass(l)[1:100])
+  expect_true(is.environment(attr(attr(out, "scope")$view, "back")))
+})
+
 test_that("ALTREP wrappers need LEVELS from R 4.6.2 on", {
   skip_unless_optional("LEVELS")
   data <- rep(c(1, 2, 3), 100L)

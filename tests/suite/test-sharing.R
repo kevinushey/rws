@@ -296,6 +296,32 @@ test_that("a wrapper whose attributes lead back, reached again inside its list, 
   expect_identical(unclass(out)[201:264], l[201:264])
 })
 
+test_that("wrappers whose attributes lead back, reached from the attributes of their list, share it", {
+  # The elements of the list are all written when its attribute leads to
+  # the wrappers, so each is written around it, and its data is written
+  # once.
+  l <- lapply(1:100, function(i) runif(100))
+  scope <- new.env(parent = emptyenv())
+  attr(l, "scope") <- scope
+  for (i in 1:5) {
+    view <- l
+    attr(view, "back") <- new.env(parent = emptyenv())
+    skip_if_not(is_altrep(view) && same_object(altrep_data1(view), l))
+    assign(paste0("view", i), view, envir = scope)
+  }
+
+  bytes <- rws_serialize(l, compress = FALSE)
+  expect_lt(length(bytes), 8 * 100 * 100 * 1.1)
+
+  out <- rws_unserialize(bytes)
+  for (i in 1:5) {
+    view <- get(paste0("view", i), envir = attr(out, "scope"))
+    expect_true(same_object(altrep_data1(view), out))
+    expect_true(is.environment(attr(view, "back")))
+  }
+  expect_identical(unclass(out)[1:100], unclass(l)[1:100])
+})
+
 test_that("a wrapper whose attributes hold plain values keeps the data", {
   # as R writes it: the vector after it is a wrapper around it. A list in
   # the attributes is looked into, but only so far, and so are R's compact
