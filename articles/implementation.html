@@ -206,10 +206,14 @@ explains the three bytes <code>80 80 04</code> for the length
 <h2 id="restoring-a-workspace">Restoring a workspace<a class="anchor" aria-label="anchor" href="#restoring-a-workspace"></a>
 </h2>
 <p>To save a workspace, <code><a href="../reference/rws_save.html">rws_save()</a></code> lists all the names in
-the environment, including hidden ones, in sorted order. That’s also the
-order in which <code><a href="../reference/rws_save.html">rws_load()</a></code> returns them. The writer uses one
-table of object IDs across all the bindings, so two data frames under
-different names can share a column just as in our list.</p>
+the environment, including hidden ones, in sorted order. It moves data
+frames with 2 to 256 columns and at least 1,024 rows to the front,
+longer before shorter, so that a smaller table can refer to the rows of
+a larger one it was selected from even when a model or plot holding its
+columns sorts first. <code><a href="../reference/rws_save.html">rws_load()</a></code> returns the names in sorted
+order. The writer uses one table of object IDs across all the bindings,
+so two data frames under different names can share a column just as in
+our list.</p>
 <p>Looking up each name to get its value could run code, for example by
 forcing a delayed assignment. Instead, <code>write_bindings()</code> in
 <code>src/rws-write.c</code> inspects the binding itself. It saves the
