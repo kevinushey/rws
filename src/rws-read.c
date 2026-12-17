@@ -1209,9 +1209,7 @@ static void check_unshadowed(SEXP env, SEXP sym)
 }
 
 /* Bind 'x' to 'sym' in 'env' as a binding with these flags, once
-   check_replaceable() has passed. Nothing here can fail then, even where
-   corrupt input repeats a name and the first binding of it is locked or
-   active by the time the second is assigned. */
+   check_replaceable() has passed. */
 static void assign_binding(rws_reader* r, SEXP env, SEXP sym, SEXP x, uint8_t flags)
 {
   bool active = (flags & RWS_BINDING_TYPE_MASK) == RWS_BINDING_ACTIVE;
@@ -1291,8 +1289,9 @@ static void restore_shadowed(SEXP env, SEXP names, SEXP cells, bool workspace)
  * rws_env_hash_move().
  *
  * A workspace is read into 'staged' instead, and 'env' is left alone
- * until rws_assign_workspace(): each binding gets an environment of its
- * own, and its cell and flags are kept.
+ * until rws_assign_workspace(). The visible bindings are read into one
+ * new environment and each shadowed one into another, and the cells and
+ * flags are kept.
  */
 static SEXP read_bindings(rws_reader* r, SEXP env, R_xlen_t n, const hash_layout* layout, SEXP staged)
 {
@@ -1330,8 +1329,13 @@ static SEXP read_bindings(rws_reader* r, SEXP env, R_xlen_t n, const hash_layout
   /* Translation can give two distinct names the same symbol. A fitted
      table also needs this check because it has no scratch table to catch
      duplicates. Track visible names before assigning them, while allowing
-     explicitly shadowed bindings after their visible names. */
-  if ((n > 1 && (r->translate || (layout != NULL && layout->fitted))) || (shadowed && workspace)) {
+     explicitly shadowed bindings after their visible names. The visible
+     bindings of a workspace are read into a table of their own, which
+     also serves for this, and is sized for them so R need not grow it. */
+  if (workspace) {
+    seen = rws_new_env(R_EmptyEnv, true, n < INT_MAX ? (int) n : INT_MAX);
+    keep(r, seen);
+  } else if (n > 1 && (r->translate || (layout != NULL && layout->fitted))) {
     seen = rws_new_env(R_EmptyEnv, true, 29);
     keep(r, seen);
   }
@@ -1381,9 +1385,9 @@ static SEXP read_bindings(rws_reader* r, SEXP env, R_xlen_t n, const hash_layout
       if (hidden != rws_has_binding(sym, seen)) {
         if (!hidden && r->translate)
           Rf_error("rws: binding names coincide in the current locale at '%s'", CHAR(PRINTNAME(sym)));
-        rws_corrupt("invalid shadowed binding");
+        rws_corrupt(hidden ? "invalid shadowed binding" : "duplicate binding");
       }
-      if (!hidden)
+      if (!hidden && !workspace)
         Rf_defineVar(sym, R_NilValue, seen);
     }
 
@@ -1403,17 +1407,16 @@ static SEXP read_bindings(rws_reader* r, SEXP env, R_xlen_t n, const hash_layout
       count = 0;
     }
 
-    SEXP target = env;
-    if (hidden || workspace) {
+    SEXP target = workspace ? seen : env;
+    if (hidden) {
       /* Let R make a normal binding cell, including its lock and any
          promise, without assigning to the visible one. */
       target = rws_new_env(R_EmptyEnv, false, 0);
       keep(r, target);
-    }
-    if (hidden)
       shadowed--;
-    else
+    } else {
       visible--;
+    }
     if (!hidden && scratch != NULL) {
       /* a name moved over twice would be bound twice */
       if (rws_has_binding(sym, env))
@@ -1513,8 +1516,9 @@ static SEXP read_bindings(rws_reader* r, SEXP env, R_xlen_t n, const hash_layout
       SET_VECTOR_ELT(cells, pos, cell);
       if (workspace)
         staged_flags[pos] = flags;
-      release(r, 1);
     }
+    if (hidden)
+      release(r, 1);
 
     if (workspace)
       r->variable = NULL;

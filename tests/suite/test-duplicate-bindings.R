@@ -263,8 +263,26 @@ test_that("a shadowed workspace binding must follow its visible binding", {
   expect_identical(saved[flags], as.raw(c(0x80, 0)))
   saved[flags] <- rev(saved[flags])
   writeBin(saved, file)
-  expect_error(rws_load(file, into), "invalid shadowed binding")
+  expect_error(rws_load(file, into), "duplicate binding")
   expect_identical(as.list(into), list(x = 3))
+})
+
+test_that("a workspace cannot bind a name twice without marking one binding as shadowed", {
+  file <- tempfile()
+  on.exit(unlink(file))
+  e <- list2env(list(qq = 1, qr = 2))
+  lockBinding("qq", e)
+  rws_save(file, e, compress = FALSE)
+  saved <- readBin(file, "raw", file.size(file))
+  at <- grepRaw("qr", saved, fixed = TRUE, all = TRUE)
+  expect_length(at, 1L)
+  saved[at + 1L] <- charToRaw("q")
+  writeBin(saved, file)
+
+  # The second binding would otherwise replace the first, and its lock.
+  into <- list2env(list(z = 0))
+  expect_error(rws_load(file, into), "duplicate binding")
+  expect_identical(as.list(into), list(z = 0))
 })
 
 test_that("a shadowed name cannot occupy another hash chain", {
