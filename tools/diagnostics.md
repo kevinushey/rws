@@ -73,6 +73,9 @@ including dictionary indices and keys saved before callbacks. It
 excludes rows inspected only by a sample. Byte-aligned blocks use
 the existing repacked counters.
 
+Blocks of [float32 values](float32.md) count toward `float32_blocks`
+and `float32_bytes`.
+
 The [column methods](columns.md) report `column_blocks` and
 `column_bytes` in total. The counts `grouped`, `linear`, `radix` and
 `derived` identify which methods won. The first three include dictionary

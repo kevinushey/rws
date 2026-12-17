@@ -2006,9 +2006,7 @@ static inline uint32_t float_pattern(uint32_t key)
   return key ^ (key & FLOAT32_SIGN ? FLOAT32_SIGN : UINT32_MAX);
 }
 
-/* Return zero unless the payload is smaller than both 'n' and 'limit'.
-   Differences won most blocks of real grids. The keys themselves won
-   some where the fastest dimension was time, for under 2% overall. */
+/* Return zero unless the payload is smaller than both 'n' and 'limit'. */
 size_t rws_encode_float32(
   rws_block_workspace* w,
   const uint8_t* data,

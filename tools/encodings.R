@@ -95,6 +95,15 @@ inputs$departures <- data.frame(
 set.seed(4)
 inputs$timestamps <- 1.7e9 + cumsum(rexp(n, 10))
 
+# What a float32 array holds of temperatures in hundredths of a degree.
+set.seed(21)
+inputs$float32 <- readBin(
+  writeBin(round(280 + cumsum(rnorm(n, 0, 0.3)), 2), raw(), size = 4L),
+  "double",
+  n,
+  size = 4L
+)
+
 set.seed(5)
 inputs$thirds <- sample.int(10000L, n, replace = TRUE) / 3
 
@@ -274,6 +283,7 @@ cases <- list(
     "RWS_PREDICT"
   ),
   case("ordered doubles", "compact", "timestamps", "RWS_ORDERED"),
+  case("float32 values", "balanced", "float32", "RWS_FLOAT32"),
   case("grid", "balanced", "thirds", "RWS_GRID"),
   case("per-element scales", "compact", "significant", "RWS_SCALES"),
   case("palette", "compact", "palette", "RWS_PALETTE"),
