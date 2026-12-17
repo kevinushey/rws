@@ -2363,12 +2363,13 @@ static RWS_NOINLINE SEXP read_same_data(rws_reader* r, uint8_t tag)
     rws_corrupt("invalid shared data");
   }
 
-  /* A wrapper around 'data' holds its attributes too. When a wrapper is
-     written before the vector inside it, the writer gives the wrapper the
-     data, and its attributes can lead back through an environment to what
-     holds the vector, wherever that is read. So when they lead to an open
-     object, the vector is a copy that holds only what the contents of
-     'data' hold. */
+  /* A wrapper around 'data' holds its attributes too. The writer gives
+     shared data to a wrapper written before the vector inside it only when
+     the wrapper's attributes are plain values, but earlier writers did
+     whatever they were, and other attributes can lead back through an
+     environment to what holds the vector, wherever that is read. So when
+     they lead to an open object, the vector is a copy that holds only what
+     the contents of 'data' hold. */
   SEXP x;
   R_xlen_t highest = reached(r, provider);
   if (highest < 0 || reached_through(r, provider, true, false) < 0) {

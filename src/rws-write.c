@@ -1698,8 +1698,16 @@ static R_xlen_t wrapper_index(rws_writer* w, SEXP x);
 
 /* unclass() can leave the original, classed ALTREP vector inside a
    wrapper. Dispatching its method here could re-enter the very method
-   that returned this wrapper, or replace the data with another type. */
-static void write_wrapper_data(rws_writer* w, SEXP x)
+   that returned this wrapper, or replace the data with another type.
+
+   A wrapper with 'flags' 0 around a vector that is not ALTREP is written
+   as one only to keep its attributes from a vector that shares its data
+   later, because they can lead back to it: see write_held(). The vector
+   inside is given the data if nothing else comes with it. Its attributes
+   would, and they are what R leaves out of such a wrapper. A list with
+   elements still to come would be copied without them by a reader whose
+   R has no wrappers for lists. */
+static void write_wrapper_data(rws_writer* w, SEXP x, uint8_t flags)
 {
   SEXP data = R_altrep_data1(x);
   /* A callback can make even private data shared, then detach the
@@ -1708,7 +1716,12 @@ static void write_wrapper_data(rws_writer* w, SEXP x)
   bool locked = rws_wrapper_data_locked(x);
   if (!locked)
     rws_writer_keep(w, data);
-  if (w->wrappers == NULL || !Rf_isObject(data) || wrapper_index(w, data) < 0) {
+
+  uint32_t id;
+  bool hidden = w->wrappers != NULL && Rf_isObject(data) && wrapper_index(w, data) >= 0;
+  bool bare = flags == 0 && !ALTREP(data) &&
+    (rws_has_attributes(data) || Rf_isS4(data) || rws_table_get(&w->table, data, &id));
+  if (!hidden && !bare) {
     /* Nor may a callback hold locked data while it is written, or R
        refuses R code the wrapper's data pointer. 'x' is in progress, and
        holding it holds them. */
@@ -1719,21 +1732,22 @@ static void write_wrapper_data(rws_writer* w, SEXP x)
     return;
   }
 
-  /* A registration mid-write can match an object already written in
-     full. Keep that id, or the id of an earlier attribute-free twin. */
-  uint32_t id;
-  if (rws_table_get(&w->table, data, &id) || rws_table_get(&w->data_written, data, &id)) {
-    rws_put_u8(w, RWS_REF);
-    rws_put_varint(w, id);
-    return;
-  }
-
-  /* A view reached before the id is known must use the same object
-     for the postorder marker to recognize it. */
-  for (const rws_pending* p = w->pending; p != NULL; p = p->previous) {
-    if (p->object == data) {
-      write_item(w, p->twin != NULL ? p->twin : data, true);
+  if (hidden) {
+    /* A registration mid-write can match an object already written in
+       full. Keep that id, or the id of an earlier attribute-free twin. */
+    if (rws_table_get(&w->table, data, &id) || rws_table_get(&w->data_written, data, &id)) {
+      rws_put_u8(w, RWS_REF);
+      rws_put_varint(w, id);
       return;
+    }
+
+    /* A view reached before the id is known must use the same object
+       for the postorder marker to recognize it. */
+    for (const rws_pending* p = w->pending; p != NULL; p = p->previous) {
+      if (p->object == data) {
+        write_item(w, p->twin != NULL ? p->twin : data, true);
+        return;
+      }
     }
   }
 
@@ -1759,10 +1773,11 @@ static void write_wrapper_data(rws_writer* w, SEXP x)
 
 static void write_wrapper(rws_writer* w, SEXP x, uint8_t tag)
 {
+  uint8_t flags = wrapper_flags(x);
   rws_put_u8(w, tag);
-  rws_put_u8(w, wrapper_flags(x));
+  rws_put_u8(w, flags);
 
-  write_wrapper_data(w, x);
+  write_wrapper_data(w, x, flags);
   if (write_postorder_marker(w, x, tag & RWS_FLAG_SHARED))
     return;
 
@@ -2356,6 +2371,88 @@ static bool is_wrapped_kind(uint8_t kind)
   }
 }
 
+/* How many objects attributes_hold_values() looks at before it gives up. */
+#define RWS_VALUE_WALK 64
+
+static bool holds_values(SEXP x, int* budget);
+
+static SEXP attribute_holds_more(SEXP name, SEXP value, void* data)
+{
+  return holds_values(value, data) ? NULL : value;
+}
+
+/* Whether an ALTREP vector is one of R's that keeps nothing but numbers,
+   or wraps a vector that is not a list. Other classes can keep anything. */
+static bool known_altrep(SEXP x, SEXP* wrapped)
+{
+  *wrapped = NULL;
+  if (TYPEOF(x) == VECSXP || rws_altrep_class_package(x) != Rf_install("base"))
+    return false;
+
+  const char* class = CHAR(PRINTNAME(rws_altrep_class_name(x)));
+  if (strncmp(class, "wrap_", 5) == 0) {
+    *wrapped = R_altrep_data1(x);
+    return true;
+  }
+
+  return strncmp(class, "compact_", 8) == 0 || strcmp(class, "deferred_string") == 0;
+}
+
+/*
+ * Whether all that 'x' leads to is plain values: vectors, symbols and
+ * lists of them. Those cannot lead back to what holds 'x', as R makes
+ * cycles only through environments and other objects with identity. Says
+ * no once it has looked at '*budget' objects.
+ */
+static bool holds_values(SEXP x, int* budget)
+{
+  if (--*budget < 0)
+    return false;
+
+  switch (TYPEOF(x)) {
+  case NILSXP:
+  case SYMSXP:
+  case CHARSXP:
+    return true;
+  case LGLSXP:
+  case INTSXP:
+  case REALSXP:
+  case CPLXSXP:
+  case RAWSXP:
+  case STRSXP:
+  case VECSXP:
+  case EXPRSXP:
+    break;
+  default:
+    return false;
+  }
+
+  if (ALTREP(x)) {
+    SEXP wrapped;
+    if (!known_altrep(x, &wrapped) || (wrapped != NULL && !holds_values(wrapped, budget)))
+      return false;
+  }
+
+  if (rws_has_attributes(x) && rws_map_attributes(x, attribute_holds_more, budget) != NULL)
+    return false;
+
+  if (TYPEOF(x) == VECSXP || TYPEOF(x) == EXPRSXP) {
+    for (R_xlen_t i = 0; i < XLENGTH(x); i++) {
+      if (!holds_values(VECTOR_ELT(x, i), budget))
+        return false;
+    }
+  }
+
+  return true;
+}
+
+/* Whether the attributes of 'x' hold plain values only; see holds_values(). */
+static bool attributes_hold_values(SEXP x)
+{
+  int budget = RWS_VALUE_WALK;
+  return rws_map_attributes(x, attribute_holds_more, &budget) == NULL;
+}
+
 /* Kinds with identity, or whose ids are what keeps the file small. */
 static bool always_shared(uint8_t kind)
 {
@@ -2593,9 +2690,10 @@ static RWS_NOINLINE bool write_held(rws_writer* w, SEXP x, bool force_shared, ui
     return true;
 
   /* Such a wrapper and the vector inside it keep sharing their data, which
-     is written with whichever of the two comes first. The other is then
-     RWS_SAME_DATA, so the attributes of the vector inside are written only
-     if it is reached itself. */
+     is written with whichever of the two comes first, unless that is a
+     wrapper with attributes that can lead back: see below. The other is
+     then RWS_SAME_DATA, so the attributes of the vector inside are written
+     only if it is reached itself. */
   uint32_t data_id;
   bool same_data = false;
   if (shares_data) {
@@ -2625,6 +2723,19 @@ static RWS_NOINLINE bool write_held(rws_writer* w, SEXP x, bool force_shared, ui
     tag |= RWS_FLAG_ATTR;
   if (Rf_isS4(x))
     tag |= RWS_FLAG_S4;
+
+  /* A vector that shares the data later is read as a wrapper around what
+     has it, and so holds these attributes as well. They can lead back to
+     that vector, unless they are plain values. Otherwise the wrapper stays
+     one, around an item that has the data without them: see
+     write_wrapper_data(). That reads back as ALTREP, and the item's
+     encodings do not see the wrapper's dimensions or class. */
+  if (lend_data && rws_has_attributes(x) && !attributes_hold_values(x)) {
+    kind = RWS_WRAP;
+    tag = (uint8_t) ((tag & ~RWS_KIND_MASK) | RWS_WRAP);
+    wrapped = NULL;
+    lend_data = false;
+  }
 
   if (same_data) {
     rws_put_u8(w, tag);

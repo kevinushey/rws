@@ -179,11 +179,11 @@ test_that("a wrapper and the vector inside it make no loop", {
 })
 
 test_that("a vector after a wrapper whose attributes lead to what holds it makes no loop", {
-  # The wrapper is read first, inside an environment, and has the data.
-  # Its attribute is the list that holds the vector, so a wrapper around
-  # it would put the vector inside itself, whether the vector is read in
-  # that list, beside the wrapper, or in another environment. The vector
-  # takes the contents alone, sharing the elements of a list.
+  # The wrapper is read first, inside an environment. Its attribute is the
+  # list that holds the vector, so a vector that shared the wrapper's data
+  # by wrapping it would be inside itself, whether it is read in that list,
+  # beside the wrapper, or in another environment. The vector has the
+  # data, and the wrapper is one around it, as in R.
   for (x in list(runif(1000), lapply(1:100, function(i) runif(10)))) {
     for (shape in c("in the list", "beside", "apart")) {
       e1 <- new.env(parent = emptyenv())
@@ -203,6 +203,7 @@ test_that("a vector after a wrapper whose attributes lead to what holds it makes
       out <- roundtrip(outer)
       w_out <- if (shape == "beside") out[[1]]$pair[[1]] else out[[1]]$w
       x_out <- out[[length(out)]]
+      expect_true(same_object(altrep_data1(w_out), x_out))
       expect_true(same_object(attr(w_out, "back"), out))
       expect_false(is_altrep(x_out) && same_object(altrep_data1(x_out), w_out))
       expect_identical(x_out[], x)
@@ -214,6 +215,65 @@ test_that("a vector after a wrapper whose attributes lead to what holds it makes
       if (is.list(x))
         expect_true(same_object(x_out[[100]], w_out[[100]]))
     }
+  }
+})
+
+test_that("vectors after a wrapper whose attributes lead back share its data without them", {
+  # The wrapper is written first, then the vector inside it and another
+  # wrapper around that. The data is written once, all three share it, and
+  # none holds the attributes of another. The vector inside can have
+  # attributes of its own, which the first wrapper hides.
+  for (names in list(NULL, paste0("name", 1:1e4))) {
+    x <- stats::setNames(runif(1e4), names)
+    e <- new.env(parent = emptyenv())
+    w2 <- x
+    attr(w2, "note") <- "b"
+    outer <- list(e, x, w2)
+    w <- x
+    attr(w, "back") <- outer
+    e$w <- w
+    skip_if_not(is_altrep(w) && same_object(altrep_data1(w), x))
+    skip_if_not(is_altrep(w2) && same_object(altrep_data1(w2), x))
+
+    bytes <- rws_serialize(outer, compress = FALSE)
+    expect_lt(length(bytes), 8 * length(x) + 2 * sum(nchar(names)) + 1000)
+
+    out <- rws_unserialize(bytes)
+    w_out <- out[[1]]$w
+    x_out <- out[[2]]
+    w2_out <- out[[3]]
+    data <- if (is.null(names)) x_out else altrep_data1(x_out)
+    expect_false(is.null(data))
+    expect_true(same_object(altrep_data1(w_out), data))
+    expect_true(same_object(altrep_data1(w2_out), data))
+    expect_null(attributes(data))
+
+    expect_true(same_object(attr(w_out, "back"), out))
+    expect_identical(attributes(x_out), attributes(x))
+    expect_identical(attributes(w2_out), attributes(w2))
+    expect_identical(x_out[], x)
+    expect_identical(c(w_out), c(x))
+  }
+})
+
+test_that("a wrapper whose attributes hold plain values keeps the data", {
+  # as R writes it: the vector after it is a wrapper around it. A list in
+  # the attributes is looked into, but only so far, and so are R's compact
+  # sequences and numbers made strings.
+  for (value in list("a", list(list("b", 1:3, as.character(1:10))), as.list(1:100))) {
+    x <- runif(1000)
+    w <- x
+    attr(w, "note") <- value
+    skip_if_not(is_altrep(w) && same_object(altrep_data1(w), x))
+
+    out <- roundtrip(list(w, x))
+    if (length(value) > 50L) {
+      expect_true(same_object(altrep_data1(out[[1]]), out[[2]]))
+    } else {
+      expect_false(is_altrep(out[[1]]))
+      expect_true(same_object(altrep_data1(out[[2]]), out[[1]]))
+    }
+    expect_identical(out, list(w, x))
   }
 })
 
