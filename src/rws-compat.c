@@ -718,6 +718,7 @@ static void choose_bindings(lookup* l)
 
   if (!find(l, &rws_r.active_binding_function, "R_ActiveBindingFunction")) {
     need(l, &parts.symvalue, "SYMVALUE");
+    require_internal(l, "R_findVarLocInFrame");
     rws_r.active_binding_function = active_binding_function_of_cell;
   }
 
