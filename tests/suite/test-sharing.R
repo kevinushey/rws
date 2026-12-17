@@ -223,16 +223,24 @@ test_that("vectors after a wrapper whose attributes lead back share its data wit
   # wrapper around that. The data is written once, all three share it, and
   # none holds the attributes of another. The vector inside can have
   # attributes of its own, which the first wrapper hides. The attribute
-  # leads back directly, or through one of its own.
-  for (case in 1:3) {
+  # leads back directly, through one of its own, or through what an ALTREP
+  # vector of a class other than R's own keeps.
+  for (case in 1:4) {
     names <- if (case == 2L) paste0("name", 1:1e4)
     x <- stats::setNames(runif(1e4), names)
     e <- new.env(parent = emptyenv())
     w2 <- x
     attr(w2, "note") <- "b"
     outer <- list(e, x, w2)
+    scope <- new.env(parent = emptyenv())
+    scope$outer <- outer
     w <- x
-    attr(w, "back") <- if (case == 3L) structure(0, outer = outer) else outer
+    attr(w, "back") <- switch(case,
+      outer,
+      outer,
+      structure(0, outer = outer),
+      fresh_state(structure(0L, scope = scope))
+    )
     e$w <- w
     skip_if_not(is_altrep(w) && same_object(altrep_data1(w), x))
     skip_if_not(is_altrep(w2) && same_object(altrep_data1(w2), x))
@@ -251,7 +259,13 @@ test_that("vectors after a wrapper whose attributes lead back share its data wit
     expect_null(attributes(data))
 
     back <- attr(w_out, "back")
-    expect_true(same_object(if (case == 3L) attr(back, "outer") else back, out))
+    back <- switch(case,
+      back,
+      back,
+      attr(back, "outer"),
+      attr(altrep_data1(back), "scope")$outer
+    )
+    expect_true(same_object(back, out))
     expect_identical(attributes(x_out), attributes(x))
     expect_identical(attributes(w2_out), attributes(w2))
     expect_identical(x_out[], x)
