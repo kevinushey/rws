@@ -558,6 +558,13 @@ typedef struct rws_pins {
   size_t used; /* of the newest vector */
 } rws_pins;
 
+/* A list whose elements are being read or written, on a stack of those;
+   see wrap_data() and list_in_progress(). */
+typedef struct rws_filling {
+  SEXP list;
+  const struct rws_filling* previous;
+} rws_filling;
+
 /* An object that the writer is in the middle of, or has read and is about
    to write; see hold_in_progress(). */
 typedef struct rws_in_progress {
@@ -631,7 +638,8 @@ typedef struct rws_writer {
   SEXP wrapper_registry; /* the R package's registry, when wrappers are in use */
   SEXP wrapper_source;   /* the last method list seen there */
   SEXP wrappers;         /* methods for this write, or NULL */
-  const struct rws_pending* pending; /* classed objects waiting for a postorder id */
+  const struct rws_pending* pending; /* wrappers and classed objects waiting for a postorder id */
+  const rws_filling* filling;        /* lists whose elements are being written */
   rws_table custom;  /* wrapped objects, separate from vectors that can lend their data */
   rws_table table;   /* objects and strings; their addresses never collide */
   uint32_t n_objects;

@@ -672,7 +672,7 @@ test_that("an object read inside an environment cannot then hold what holds it d
   expect_true(same_object(out[[1]]$x[[1]], out))
 
   # A vector that shares the data of B instead holds what B holds other
-  # than its attributes: the writer gives the data to a wrapper written
+  # than its attributes: earlier writers gave the data to a wrapper written
   # before the vector inside it, whose attributes can lead back.
   sharing <- function(...) item(0x91, 2, env(...), 0x1b, 3)
   for (bytes in b[c(1, 2, 10, 12, 13)])

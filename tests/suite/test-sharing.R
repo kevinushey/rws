@@ -179,11 +179,11 @@ test_that("a wrapper and the vector inside it make no loop", {
 })
 
 test_that("a vector after a wrapper whose attributes lead to what holds it makes no loop", {
-  # The wrapper is read first, inside an environment, and has the data.
-  # Its attribute is the list that holds the vector, so a wrapper around
-  # it would put the vector inside itself, whether the vector is read in
-  # that list, beside the wrapper, or in another environment. The vector
-  # takes the contents alone, sharing the elements of a list.
+  # The wrapper is read first, inside an environment. Its attribute is the
+  # list that holds the vector, so a vector that shared the wrapper's data
+  # by wrapping it would be inside itself, whether it is read in that list,
+  # beside the wrapper, or in another environment. The vector has the
+  # data, and the wrapper is one around it, as in R.
   for (x in list(runif(1000), lapply(1:100, function(i) runif(10)))) {
     for (shape in c("in the list", "beside", "apart")) {
       e1 <- new.env(parent = emptyenv())
@@ -203,6 +203,7 @@ test_that("a vector after a wrapper whose attributes lead to what holds it makes
       out <- roundtrip(outer)
       w_out <- if (shape == "beside") out[[1]]$pair[[1]] else out[[1]]$w
       x_out <- out[[length(out)]]
+      expect_true(same_object(altrep_data1(w_out), x_out))
       expect_true(same_object(attr(w_out, "back"), out))
       expect_false(is_altrep(x_out) && same_object(altrep_data1(x_out), w_out))
       expect_identical(x_out[], x)
@@ -214,6 +215,170 @@ test_that("a vector after a wrapper whose attributes lead to what holds it makes
       if (is.list(x))
         expect_true(same_object(x_out[[100]], w_out[[100]]))
     }
+  }
+})
+
+test_that("vectors after a wrapper whose attributes lead back share its data without them", {
+  # The wrapper is written first, then the vector inside it and another
+  # wrapper around that. The data is written once, all three share it, and
+  # none holds the attributes of another. The vector inside can have
+  # attributes of its own, which the first wrapper hides. The attribute
+  # leads back directly, through one of its own, or through what an ALTREP
+  # vector of a class other than R's own keeps.
+  for (case in 1:4) {
+    names <- if (case == 2L) paste0("name", 1:1e4)
+    x <- stats::setNames(runif(1e4), names)
+    e <- new.env(parent = emptyenv())
+    w2 <- x
+    attr(w2, "note") <- "b"
+    outer <- list(e, x, w2)
+    scope <- new.env(parent = emptyenv())
+    scope$outer <- outer
+    w <- x
+    attr(w, "back") <- switch(case,
+      outer,
+      outer,
+      structure(0, outer = outer),
+      fresh_state(structure(0L, scope = scope))
+    )
+    e$w <- w
+    skip_if_not(is_altrep(w) && same_object(altrep_data1(w), x))
+    skip_if_not(is_altrep(w2) && same_object(altrep_data1(w2), x))
+
+    bytes <- rws_serialize(outer, compress = FALSE)
+    expect_lt(length(bytes), 8 * length(x) + 2 * sum(nchar(names)) + 1000)
+
+    out <- rws_unserialize(bytes)
+    w_out <- out[[1]]$w
+    x_out <- out[[2]]
+    w2_out <- out[[3]]
+    data <- if (is.null(names)) x_out else altrep_data1(x_out)
+    expect_false(is.null(data))
+    expect_true(same_object(altrep_data1(w_out), data))
+    expect_true(same_object(altrep_data1(w2_out), data))
+    expect_null(attributes(data))
+
+    back <- attr(w_out, "back")
+    back <- switch(case,
+      back,
+      back,
+      attr(back, "outer"),
+      attr(altrep_data1(back), "scope")$outer
+    )
+    expect_true(same_object(back, out))
+    expect_identical(attributes(x_out), attributes(x))
+    expect_identical(attributes(w2_out), attributes(w2))
+    expect_identical(x_out[], x)
+    expect_identical(c(w_out), c(x))
+  }
+})
+
+test_that("a wrapper whose attributes lead back, reached again inside its list, is written once", {
+  # Each of many environments in the list refers to the wrapper. The first
+  # reaches it before it has an id, which a wrapper takes after what it
+  # wraps, so it is written as a list there, which takes its id first, and
+  # the others refer to that.
+  envs <- lapply(1:200, function(i) new.env(parent = emptyenv()))
+  l <- c(envs, lapply(1:64, function(i) runif(3)))
+  w <- l
+  attr(w, "scope") <- new.env(parent = emptyenv())
+  skip_if_not(is_altrep(w) && same_object(altrep_data1(w), l))
+  for (e in envs)
+    e$w <- w
+
+  bytes <- rws_serialize(w, compress = FALSE)
+  expect_lt(length(bytes), 20000)
+
+  out <- rws_unserialize(bytes)
+  for (i in 1:200)
+    expect_true(same_object(out[[i]]$w, out))
+  expect_true(is.environment(attr(out, "scope")))
+  expect_identical(unclass(out)[201:264], l[201:264])
+})
+
+test_that("wrappers whose attributes lead back, reached from the attributes of their list, share it", {
+  # The elements of the list are all written when its attribute leads to
+  # the wrappers, so each is written around it, and its data is written
+  # once.
+  l <- lapply(1:100, function(i) runif(100))
+  scope <- new.env(parent = emptyenv())
+  attr(l, "scope") <- scope
+  for (i in 1:5) {
+    view <- l
+    attr(view, "back") <- new.env(parent = emptyenv())
+    skip_if_not(is_altrep(view) && same_object(altrep_data1(view), l))
+    assign(paste0("view", i), view, envir = scope)
+  }
+
+  bytes <- rws_serialize(l, compress = FALSE)
+  expect_lt(length(bytes), 8 * 100 * 100 * 1.1)
+
+  out <- rws_unserialize(bytes)
+  for (i in 1:5) {
+    view <- get(paste0("view", i), envir = attr(out, "scope"))
+    expect_true(same_object(altrep_data1(view), out))
+    expect_true(is.environment(attr(view, "back")))
+  }
+  expect_identical(unclass(out)[1:100], unclass(l)[1:100])
+})
+
+test_that("wrappers whose attributes lead back, reached from the elements of their list, share a copy", {
+  # The first is written around a twin of the list without its attributes,
+  # as the list is not all written yet, and those after it share the twin.
+  # With a second environment, which the twin reaches first, the first
+  # wrapper there is written around a twin of its own while the first twin
+  # is, and is the one those after it share. The elements are held by the
+  # list alone, so nothing else shares them.
+  for (holders in 1:2) {
+    l <- vector("list", 100)
+    for (i in 1:2)
+      l[[i]] <- new.env(parent = emptyenv())
+    for (i in 3:100)
+      l[[i]] <- runif(100)
+    for (i in 1:5) {
+      view <- l
+      attr(view, "back") <- new.env(parent = emptyenv())
+      skip_if_not(is_altrep(view) && same_object(altrep_data1(view), l))
+      assign(paste0("view", i), view, envir = l[[if (i > 1) holders else 1]])
+    }
+
+    bytes <- rws_serialize(l, compress = FALSE)
+    expect_lt(length(bytes), (1 + holders) * 8 * 100 * 98 * 1.1)
+
+    out <- rws_unserialize(bytes)
+    views <- lapply(1:5, function(i) get(paste0("view", i), envir = out[[if (i > 1) holders else 1]]))
+    data <- altrep_data1(views[[5]])
+    expect_null(attributes(data))
+    expect_null(attributes(altrep_data1(views[[1]])))
+    for (view in views[-1])
+      expect_true(same_object(altrep_data1(view), data))
+    for (view in views)
+      expect_true(is.environment(attr(view, "back")))
+    expect_false(same_object(attr(views[[1]], "back"), attr(views[[2]], "back")))
+    expect_identical(unclass(out)[3:100], l[3:100])
+    expect_identical(unclass(views[[1]])[3:100], l[3:100])
+    expect_identical(unclass(views[[5]])[3:100], l[3:100])
+  }
+})
+
+test_that("a wrapper whose attributes hold plain values keeps the data", {
+  # as R writes it: the vector after it is a wrapper around it. A list in
+  # the attributes is looked into, but only so far, and so are R's compact
+  # sequences and numbers made strings.
+  for (value in list("a", list(list("b", 1:3, as.character(1:10))), as.list(1:100))) {
+    x <- runif(1000)
+    w <- x
+    attr(w, "note") <- value
+    skip_if_not(is_altrep(w) && same_object(altrep_data1(w), x))
+
+    out <- roundtrip(list(w, x))
+    if (length(value) > 50L) {
+      expect_true(same_object(altrep_data1(out[[1]]), out[[2]]))
+    } else {
+      expect_false(is_altrep(out[[1]]))
+      expect_true(same_object(altrep_data1(out[[2]]), out[[1]]))
+    }
+    expect_identical(out, list(w, x))
   }
 })
 
