@@ -873,18 +873,22 @@ test_that("a truncated frame creates cells only as they are read", {
   full <- rws_serialize(frame, "fast")
   expect_true(has_feature(full, 15L))
 
-  # An environment in the empty environment claiming 2e6 frame cells,
-  # whose first cell has a name of no known item kind.
+  # An environment in the empty environment claiming 2e6 frame cells. The
+  # first 'valid' cells are unnamed and NULL, and the next one has a name
+  # of no known item kind. 100 cells take the reader past its first batch.
   header <- file_header(full)
-  data <- c(as.raw(c(0x15, 0x05, 0x00, 0x04)), varints(2e6), as.raw(c(0x00, 0x1f)), raw(64))
-  bytes <- c(header, varints(length(data)), as.raw(0x00), data)
+  for (valid in c(0L, 100L)) {
+    cells <- c(rep(as.raw(0x00), 3L * valid), as.raw(c(0x00, 0x1f)))
+    data <- c(as.raw(c(0x15, 0x05, 0x00, 0x04)), varints(2e6), cells, raw(64))
+    bytes <- c(header, varints(length(data)), as.raw(0x00), data)
 
-  before <- gc(reset = TRUE)[, "used"]
-  error <- tryCatch(rws_unserialize(bytes), error = conditionMessage)
-  peak <- gc()[, "max used"] - before
-  expect_match(error, "unknown item kind")
-  expect_lt(peak[["Ncells"]], 2000)
-  expect_lt(peak[["Vcells"]], 2000)
+    before <- gc(reset = TRUE)[, "used"]
+    error <- tryCatch(rws_unserialize(bytes), error = conditionMessage)
+    peak <- gc()[, "max used"] - before
+    expect_match(error, "unknown item kind")
+    expect_lt(peak[["Ncells"]], 2000)
+    expect_lt(peak[["Vcells"]], 2000)
+  }
 })
 
 test_that("empty hashed environments share a table-size budget", {
