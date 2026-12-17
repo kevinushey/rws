@@ -1486,10 +1486,6 @@ static void write_frame_cells(rws_writer* w, SEXP frame)
   R_xlen_t remaining = Rf_xlength(frame);
   rws_put_varint(w, (uint64_t) remaining);
   SEXP probe = PROTECT(binding_probe(w));
-  /* A later callback can unbind a value whose data the writer has
-     borrowed. The cell alone would not keep its old value alive. */
-  SEXP values = PROTECT(Rf_allocVector(VECSXP, remaining));
-  rws_writer_keep(w, values);
   SEXP cell = frame;
   while (cell != R_NilValue) {
     if (remaining == 0)
@@ -1522,8 +1518,12 @@ static void write_frame_cells(rws_writer* w, SEXP frame)
     if (rws_has_attributes(cell) || Rf_isObject(cell))
       flags |= RWS_FRAME_ATTR;
 
+    /* A later callback can unbind a value whose data the writer has
+       borrowed. The cell alone would not keep its old value alive. Held
+       in a vector, the value would be left looking shared once the
+       writer is done: see release_kept(). */
     SEXP value = CAR(cell);
-    SET_VECTOR_ELT(values, remaining, value);
+    rws_writer_keep(w, value);
     rws_put_u8(w, flags);
     write_item(w, sym, false);
     write_item(w, value, false);
@@ -1538,7 +1538,7 @@ static void write_frame_cells(rws_writer* w, SEXP frame)
   }
   if (remaining != 0)
     Rf_error("rws: frame changed while writing");
-  UNPROTECT(2);
+  UNPROTECT(1);
 }
 
 static void write_env(rws_writer* w, SEXP x, uint8_t tag)
