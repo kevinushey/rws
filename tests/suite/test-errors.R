@@ -615,6 +615,194 @@ test_that("no other object can contain itself except through an environment", {
   expect_true(same_object(attr(out, "holder")$f, out))
 })
 
+test_that("an object read inside an environment cannot then hold what holds it directly", {
+  header <- file_header(rws_serialize(NULL, "none"))
+  item <- function(...) with_digest(c(header, as.raw(c(..., 0x1f))))
+  # An environment whose one binding, x, is the given item.
+  env <- function(...) c(0x15, 0x05, 0, 0, 1, 0, 0x89, 0x0a, 0x78, ...)
+  # An attribute named a.
+  attribute <- function(...) c(0x89, 0x0a, 0x61, ...)
+  back <- c(0x01, 0)
+
+  # A list (id zero) of an environment and of the object B (id three) that
+  # the environment holds. B refers back to the list, which is legitimate
+  # while the environment is between them, but not once B is in the list
+  # itself. B is a list, possibly through one without an id; a pairlist
+  # through its value, its tail or its second run of cells (id four); a
+  # vector, S4 object or closure through an attribute; a promise through
+  # its value; or a vector that shares the list's data.
+  outside <- function(..., id = 3) item(0x91, 2, env(...), 0x01, id)
+  b <- list(
+    c(0x91, 1, back),
+    c(0x91, 1, 0x11, 1, back),
+    c(0x93, 1, 0, 0, back, 0),
+    c(0x93, 1, 0, 0, 0, back),
+    c(0x93, 1, 0, 0, 0, 0x93, 1, 0, 0, back, 0),
+    c(0xac, 0, attribute(back), 0),
+    c(0xf8, attribute(back), 0),
+    c(0xb4, 0, 0, 0, 0x03, 0, attribute(back), 0),
+    c(0x9c, 0x01, 0, back),
+    c(0x9b, 0)
+  )
+  # Or B is a wrapper, through its attribute or the list it wraps; or
+  # what R's serialization makes of the list referred to by its hook.
+  hooked <- as.integer(serialize(list(new.env()), NULL, refhook = function(x) "0"))
+  b <- c(b, list(
+    c(0xb9, 0, 0x0c, 0, 0, attribute(back), 0),
+    c(0x99, 0, 0x11, 1, back, 0),
+    c(0x1a, 1, back, 0, length(hooked), hooked)
+  ))
+  for (bytes in b) {
+    expect_error(rws_unserialize(item(0x91, 2, env(bytes), 0)), NA)
+    expect_error(rws_unserialize(outside(bytes)), "object contains itself")
+  }
+  expect_error(rws_unserialize(outside(b[[5]], id = 4)), "object contains itself")
+
+  # When only the first run of cells (id three) refers back, the second
+  # (id four) is a tail that the outer list can share.
+  runs <- c(0x93, 1, 0, 0, back, 0x93, 1, 0, 0, 0, 0)
+  expect_error(rws_unserialize(outside(runs)), "object contains itself")
+  out <- rws_unserialize(outside(runs, id = 4))
+  expect_true(same_object(out[[2]], cdr(out[[1]]$x)))
+  expect_true(same_object(out[[1]]$x[[1]], out))
+
+  # What B held before an environment of its own still counts after it.
+  expect_error(rws_unserialize(outside(c(0x91, 2, back, env(0)))), "object contains itself")
+  out <- rws_unserialize(item(0x91, 2, env(b[[13]]), 0))
+  expect_true(same_object(out[[1]]$x[[1]], out))
+
+  # A vector that shares the data of B instead holds what B holds other
+  # than its attributes: the writer gives the data to a wrapper written
+  # before the vector inside it, whose attributes can lead back.
+  sharing <- function(...) item(0x91, 2, env(...), 0x1b, 3)
+  for (bytes in b[c(1, 2, 10, 12, 13)])
+    expect_error(rws_unserialize(sharing(bytes)), "object contains itself")
+  for (bytes in list(b[[6]], b[[11]], c(0xb1, 1, 0, attribute(back), 0))) {
+    out <- rws_unserialize(sharing(bytes))
+    expect_true(same_object(attr(out[[1]]$x, "a"), out))
+    expect_null(attributes(out[[2]]))
+    expect_identical(out[[2]][], c(out[[1]]$x))
+  }
+
+  # That holds where the vector (id six, or five after B without an
+  # attribute) is read beside B (id four) in the environment, and the
+  # outer list refers to it after.
+  beside <- function(..., id) item(0x91, 2, env(0x91, 2, ..., 0x9b, 4), 0x01, id)
+  for (bytes in b[c(1, 12)])
+    expect_error(rws_unserialize(beside(bytes, id = 5)), "object contains itself")
+  for (bytes in list(b[[6]], b[[11]], c(0xb1, 1, 0, attribute(back), 0))) {
+    out <- rws_unserialize(beside(bytes, id = 6))
+    expect_true(same_object(attr(out[[1]]$x[[1]], "a"), out))
+    expect_true(same_object(out[[1]]$x[[2]], out[[2]]))
+    expect_null(attributes(out[[2]]))
+  }
+
+  # B can lead back through both its contents, a list of its own, and an
+  # attribute. Then the copy still leads back through the contents.
+  both <- c(0xb1, 1, 0x91, 1, back, attribute(back), 0)
+  expect_error(rws_unserialize(item(0x91, 2, env(both), 0)), NA)
+  expect_error(rws_unserialize(sharing(both)), "object contains itself")
+  expect_error(rws_unserialize(beside(both, id = 7)), "object contains itself")
+
+  # The same with a pairlist (id zero) of one cell holding the environment,
+  # and B as its tail.
+  pairlist <- item(0x93, 1, 0, 0, env(0x93, 1, 0, 0, 0, back), 0x01, 3)
+  expect_error(rws_unserialize(pairlist), "object contains itself")
+
+  # A list B (id six) held by an environment in a list C (id three) held
+  # by an environment in the outer list, where B holds both lists. C cannot
+  # hold B once the inner environment is complete, and neither can the
+  # outer list once C and the outer environment are.
+  nested <- function(c, after) item(0x91, 2, env(0x91, c, env(0x91, 2, back, 0x01, 3), after))
+  expect_error(rws_unserialize(nested(2, c(0x01, 6, 0))), "object contains itself")
+  expect_error(rws_unserialize(nested(1, c(0x01, 6))), "object contains itself")
+  expect_error(rws_unserialize(nested(1, 0)), NA)
+
+  # The same where B (id six) holds both lists only through a list D (id
+  # seven), and where D holds only C, which B can then be outside of.
+  through <- function(c, after) item(0x91, 2, env(0x91, c, env(0x91, 1, 0x91, 2, back, 0x01, 3), after))
+  expect_error(rws_unserialize(through(2, c(0x01, 6, 0))), "object contains itself")
+  expect_error(rws_unserialize(through(1, c(0x01, 6))), "object contains itself")
+  out <- rws_unserialize(item(0x91, 2, env(0x91, 1, env(0x91, 1, 0x91, 1, 0x01, 3)), 0x01, 6))
+  expect_true(same_object(out[[2]], out[[1]]$x[[1]]$x))
+  expect_true(same_object(out[[2]][[1]][[1]], out[[1]]$x))
+
+  # B (id six) refers only to C (id three), which goes on to hold the
+  # outer list directly: once C is complete, B leads back through it.
+  expect_error(
+    rws_unserialize(item(0x91, 2, env(0x91, 2, env(0x91, 1, 0x01, 3), back), 0x01, 6)),
+    "object contains itself"
+  )
+  out <- rws_unserialize(item(0x91, 2, env(0x91, 2, env(0x91, 1, 0x01, 3), 0), 0x01, 6))
+  expect_true(same_object(out[[2]], out[[1]]$x[[1]]$x))
+  expect_true(same_object(out[[2]][[1]], out[[1]]$x))
+
+  # What an unwrap method returns can hold what it was given: here a list
+  # (id three) of the outer list, under a header that allows the method.
+  rws_register_wrapper("rws_held", unclass, function(x) list(x))
+  on.exit(rws_unregister_wrapper("rws_held"))
+  custom_header <- file_header(rws_serialize(structure(1, class = "rws_held"), compress = FALSE))
+  held <- c(0x9e, 0x42, as.integer(charToRaw("rws_held")), 0x02, back)
+  out <- rws_unserialize(with_digest(c(custom_header, as.raw(c(0x91, 2, env(held), 0, 0x1f)))))
+  expect_true(same_object(out[[1]]$x[[1]], out))
+  expect_error(
+    rws_unserialize(with_digest(c(custom_header, as.raw(c(0x91, 2, env(held), 0x01, 3, 0x1f))))),
+    "object contains itself"
+  )
+
+  # An external pointer, through what it protects, or a weak reference,
+  # through an attribute, is between the outer list and B (id one) as an
+  # environment is. The list can hold B twice, unless B also holds the
+  # list directly.
+  for (via in list(c(0x16, 0, back), c(0x37, attribute(back), 0))) {
+    out <- rws_unserialize(item(0x91, 2, 0x91, 1, via, 0x01, 1))
+    expect_true(same_object(out[[1]], out[[2]]))
+    expect_error(rws_unserialize(item(0x91, 2, 0x91, 2, via, back, 0x01, 1)), "object contains itself")
+  }
+  expect_true(same_object(attr(out[[1]][[1]], "a"), out))
+
+  # What R can make of these shapes reads: every cycle passes through an
+  # environment. Here B holds the outer list and a list held by the first
+  # of its environments, and the second environment holds B as well.
+  e1 <- new.env(parent = emptyenv())
+  e2 <- new.env(parent = emptyenv())
+  e3 <- new.env(parent = emptyenv())
+  inner <- list(e2)
+  outer <- list(e1, e3)
+  b <- list(outer, inner)
+  e1$x <- inner
+  e2$x <- b
+  e3$x <- b
+  out <- roundtrip(outer)
+  expect_true(same_object(out[[2]]$x, out[[1]]$x[[1]]$x))
+  expect_true(same_object(out[[2]]$x[[1]], out))
+  expect_true(same_object(out[[2]]$x[[2]], out[[1]]$x))
+
+  # A model refers to itself from the environment of its formula, and
+  # its frame holds the same terms.
+  fit <- local({
+    d <- data.frame(x = 1:4, y = c(1, 3, 2, 4))
+    fit <- lm(y ~ x, d)
+    fit
+  })
+  out <- roundtrip(fit)
+  expect_true(same_object(environment(out$terms)$fit, out))
+  expect_true(same_object(attr(out$model, "terms"), out$terms))
+
+  # A promise refers to the list that holds the environment of the call
+  # it was an argument of.
+  holder <- new.env(parent = emptyenv())
+  x <- list(holder)
+  frame <- function(object) {
+    force(object)
+    environment()
+  }
+  environment(frame) <- globalenv()
+  holder$frame <- frame(x)
+  out <- roundtrip(x)
+  expect_true(same_object(out[[1]]$frame$object, out))
+})
+
 test_that("attribute names must be symbols and the list must end correctly", {
   header <- file_header(rws_serialize(NULL, compress = "none"))
   # A shared empty integer vector with attributes. Its own ID is zero.
