@@ -617,7 +617,7 @@ test_that("no other object can contain itself except through an environment", {
 
 test_that("an object read inside an environment cannot then hold what holds it directly", {
   header <- file_header(rws_serialize(NULL, "none"))
-  item <- function(...) c(header, as.raw(c(..., 0x1f)))
+  item <- function(...) with_digest(c(header, as.raw(c(..., 0x1f))))
   # An environment whose one binding, x, is the given item.
   env <- function(...) c(0x15, 0x05, 0, 0, 1, 0, 0x89, 0x0a, 0x78, ...)
   # An attribute named a.
@@ -743,10 +743,10 @@ test_that("an object read inside an environment cannot then hold what holds it d
   on.exit(rws_unregister_wrapper("rws_held"))
   custom_header <- file_header(rws_serialize(structure(1, class = "rws_held"), compress = FALSE))
   held <- c(0x9e, 0x42, as.integer(charToRaw("rws_held")), 0x02, back)
-  out <- rws_unserialize(c(custom_header, as.raw(c(0x91, 2, env(held), 0, 0x1f))))
+  out <- rws_unserialize(with_digest(c(custom_header, as.raw(c(0x91, 2, env(held), 0, 0x1f)))))
   expect_true(same_object(out[[1]]$x[[1]], out))
   expect_error(
-    rws_unserialize(c(custom_header, as.raw(c(0x91, 2, env(held), 0x01, 3, 0x1f)))),
+    rws_unserialize(with_digest(c(custom_header, as.raw(c(0x91, 2, env(held), 0x01, 3, 0x1f))))),
     "object contains itself"
   )
 
