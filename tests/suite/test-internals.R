@@ -220,6 +220,22 @@ test_that("what R notes on promises and closures needs SETLEVELS to be read", {
   expect_identical(rws_unserialize(bytes$plain)(1), 2)
 })
 
+test_that("what R notes on the arguments of a call needs SETLEVELS to be read", {
+  skip_unless_optional("SETLEVELS")
+  # on.exit() leaves a note on its argument of how it was matched
+  level <- compiler::enableJIT(0)
+  on.exit(compiler::enableJIT(level))
+  call <- quote(on.exit(NULL))
+  eval(call, new.env())
+  noted <- rws_serialize(call)
+  plain <- rws_serialize(quote(on.exit(NULL)))
+
+  forget_internals("SETLEVELS")
+  on.exit(forget_internals("SETLEVELS", FALSE), add = TRUE)
+  expect_error(rws_unserialize(noted), "does not have SETLEVELS, which rws needs for calls and pairlists$")
+  expect_identical(rws_unserialize(plain), quote(on.exit(NULL)))
+})
+
 test_that("the growable bit needs SETLEVELS only where R serializes it", {
   skip_unless_optional("SETLEVELS")
   x <- structure(integer(20L), note = 1L)
@@ -276,6 +292,20 @@ test_that("a wrapper is read as a copy under an R without R_tryWrap", {
     rws_unserialize(rws_serialize(list)),
     sprintf("^rws: R %s does not have R_tryWrap, which rws needs for ALTREP wrappers$", getRversion())
   )
+
+  # a wrapper reached from the attributes of the vector it wraps, which is
+  # all there to be copied
+  scope <- new.env(parent = emptyenv())
+  vector <- rep(c(4, 5, 6), 100L)
+  attr(vector, "scope") <- scope
+  scope$labelled <- structure(vector, note = "a note")
+  skip_if_not(is_altrep(scope$labelled) && same_object(altrep_data1(scope$labelled), vector))
+  out <- rws_unserialize(rws_serialize(vector))
+  labelled <- attr(out, "scope")$labelled
+  expect_false(is_altrep(labelled))
+  expect_identical(as.vector(labelled), as.vector(vector))
+  expect_identical(attr(labelled, "note"), "a note")
+  expect_true(same_object(attr(labelled, "scope"), attr(out, "scope")))
 })
 
 test_that("ALTREP wrappers need LEVELS from R 4.6.2 on", {

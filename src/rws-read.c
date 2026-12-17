@@ -906,6 +906,12 @@ static RWS_NOINLINE SEXP read_character(rws_reader* r, uint8_t tag)
   return x;
 }
 
+/* A list whose elements are being read, on a stack of those; see wrap_data(). */
+typedef struct rws_filling {
+  SEXP list;
+  const struct rws_filling* previous;
+} rws_filling;
+
 static SEXP read_list(rws_reader* r, uint8_t tag, SEXPTYPE type)
 {
   R_xlen_t n = rws_get_count(r, 1);
@@ -914,8 +920,11 @@ static SEXP read_list(rws_reader* r, uint8_t tag, SEXPTYPE type)
   R_xlen_t id = begin(r, x, tag);
 
   size_t mark = open_object(r, id);
+  rws_filling filling = { x, r->filling };
+  r->filling = &filling;
   for (R_xlen_t i = 0; i < n; i++)
     SET_VECTOR_ELT(x, i, read_item(r));
+  r->filling = filling.previous;
   close_objects(r, mark);
 
   finish(r, x, tag, id);
@@ -1767,19 +1776,16 @@ static RWS_NOINLINE SEXP read_bare_object(rws_reader* r, uint8_t tag)
 
 /*
  * A vector with the contents of 'data', sharing them where rws_wrap() can.
- * Under an R without R_tryWrap() it copies them, and a list that is still
- * being read, as one is that holds an environment that holds the wrapper,
- * would be copied without what is still to come.
+ * Under an R without R_tryWrap() it copies them, and a list whose elements
+ * are still being read, as are those of one that holds an environment that
+ * holds the wrapper, would be copied without what is still to come.
  */
 static SEXP wrap_data(rws_reader* r, SEXP data)
 {
-  if (rws_r.try_wrap == NULL) {
-    for (size_t i = 0; i < r->n_open; i++) {
-      R_xlen_t id = r->open_ids[i];
-      if (VECTOR_ELT(object_page(r, id / RWS_PAGE_SIZE), id % RWS_PAGE_SIZE) == data)
+  if (rws_r.try_wrap == NULL)
+    for (const rws_filling* f = r->filling; f != NULL; f = f->previous)
+      if (f->list == data)
         rws_lacks_internal("R_tryWrap", RWS_USE_WRAPPERS);
-    }
-  }
 
   return rws_wrap(data);
 }
