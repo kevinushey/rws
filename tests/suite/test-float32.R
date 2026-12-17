@@ -89,6 +89,10 @@ test_that("a block that starts at zero takes differences in both modes", {
         expect_true(identical(writeBin(x, raw()), writeBin(rws_unserialize(bytes), raw())))
       }
     }
+
+    # Each byte plane has its own frame: one frame for all four planes
+    # was worse on real grids, though readers accept it.
+    expect_identical(zstd_frames(x), 4L)
   })
 })
 
