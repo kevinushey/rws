@@ -1,0 +1,180 @@
+# rws reaches some of what R's serialization keeps through R's internals,
+# which a later version of R may stop exporting. These tests act that out
+# by taking internals away from rws while it reads or writes.
+
+optional_internals <- function() {
+  .Call(rws:::r_rws_optional_internals)
+}
+
+# Take 'names' away from rws, or give them back. Returns which of them rws
+# can do without under this R.
+forget_internals <- function(names, forget = TRUE) {
+  .Call(rws:::r_rws_forget_internals, names, forget)
+}
+
+# Skip unless every one of 'names' can be taken away under this R.
+skip_unless_optional <- function(names) {
+  optional <- forget_internals(names)
+  forget_internals(names, FALSE)
+  skip_if_not(all(optional), paste("R", getRversion(), "needs", paste(names, collapse = ", ")))
+}
+
+lacks_internal <- function(name) {
+  sprintf("R %s does not have %s, which rws needs for", getRversion(), name)
+}
+
+plain_values <- function() {
+  point <- methods::setClass("RwsInternalsPoint", representation(x = "numeric"), where = environment())
+  on.exit(methods::removeClass("RwsInternalsPoint", where = environment()))
+
+  list(
+    frame = data.frame(a = 1:3, b = c("x", "y", NA), c = c(0.5, NA, 2), stringsAsFactors = TRUE),
+    factor = factor(c("low", "high", NA), levels = c("low", "high")),
+    matrix = matrix(1:6, 2, dimnames = list(c("a", "b"), NULL)),
+    list = list(1L, "a", NULL, list(TRUE, NA)),
+    date = as.Date("2026-12-17") + 0:2,
+    time = as.POSIXct("2026-12-17 12:00:00", tz = "UTC"),
+    named = c(a = 1, b = 2),
+    complex = complex(real = 1, imaginary = -1),
+    raw = as.raw(0:3),
+    s4 = point(x = c(1, 2))
+  )
+}
+
+test_that("an internal that the running R needs cannot be taken away", {
+  expect_false(forget_internals("SET_ATTRIB"))
+  expect_false(forget_internals("SET_OBJECT"))
+  expect_false(forget_internals("not an entry point of R"))
+
+  # R's serialization writes the growable bit of every vector before 4.6
+  expect_identical(forget_internals("LEVELS"), getRversion() >= "4.6.0")
+  forget_internals("LEVELS", FALSE)
+})
+
+test_that("plain data needs none of the internals that rws can do without", {
+  values <- plain_values()
+  names <- optional_internals()
+  forgotten <- forget_internals(names)
+  on.exit(forget_internals(names, FALSE))
+  expect_true(all(forgotten[!names %in% c("LEVELS", "R_findVarLocInFrame")]))
+
+  for (compress in c(FALSE, TRUE)) {
+    for (name in names(values)) {
+      bytes <- rws_serialize(values[[name]], compress = compress)
+      expect_identical(rws_unserialize(bytes), values[[name]])
+    }
+
+    file <- tempfile(fileext = ".rws")
+    rws_save(file, list2env(values), compress = compress)
+
+    loaded <- new.env()
+    expect_setequal(rws_load(file, loaded), names(values))
+    expect_identical(mget(names(values), loaded), values)
+
+    # over bindings of the same names, as loading a second time does
+    assign("frame", "in the way", envir = loaded)
+    rws_load(file, loaded)
+    expect_identical(mget(names(values), loaded), values)
+    unlink(file)
+  }
+})
+
+# Frames whose parent is the base environment, so that what is written
+# holds no more than the frame: a function's own frame, with an argument
+# left to its default, and one with a '...' list.
+missing_frame <- function() {
+  f <- function(a, b = 2) {
+    a
+    environment()
+  }
+  environment(f) <- baseenv()
+  f(1)
+}
+
+dots_frame <- function() {
+  f <- function(...) {
+    list(...)
+    environment()
+  }
+  environment(f) <- baseenv()
+  f(1 + 1)
+}
+
+test_that("objects that need an internal say which one the running R lacks", {
+  delayed <- new.env(parent = emptyenv())
+  delayedAssign("x", 1 + 1, eval.env = baseenv(), assign.env = delayed)
+  written <- list(
+    HASHTAB = new.env(parent = emptyenv()),
+    FRAME = list2env(list(a = 1), envir = new.env(hash = FALSE, parent = emptyenv())),
+    PRCODE = delayed,
+    PRENV = delayed,
+    PRVALUE = delayed,
+    R_findVarLocInFrame = delayed,
+    LEVELS = quote(f(x))
+  )
+  for (name in names(written)) {
+    if (!forget_internals(name)) {
+      forget_internals(name, FALSE)
+      next
+    }
+
+    expect_error(rws_serialize(written[[name]]), lacks_internal(name))
+    forget_internals(name, FALSE)
+    expect_silent(rws_serialize(written[[name]]))
+  }
+
+  read <- list(
+    SETLEVELS = missing_frame(),
+    LEVELS = missing_frame(),
+    R_findVarLocInFrame = missing_frame(),
+    Rf_allocSExp = dots_frame(),
+    SET_PRCODE = dots_frame(),
+    SET_PRENV = dots_frame(),
+    SET_PRVALUE = dots_frame(),
+    Rf_NewEnvironment = eval(quote(environment()), list(x = 1, x = 2), baseenv()),
+    # more bindings than the table has chains in use
+    HASHTAB = list2env(as.list(setNames(1:100, paste0("v", 1:100))), envir = new.env(parent = emptyenv()))
+  )
+  for (name in names(read)) {
+    bytes <- rws_serialize(read[[name]])
+    if (!forget_internals(name)) {
+      forget_internals(name, FALSE)
+      next
+    }
+
+    expect_error(rws_unserialize(bytes), lacks_internal(name))
+    forget_internals(name, FALSE)
+    expect_identical(
+      sort(ls(rws_unserialize(bytes), all.names = TRUE)),
+      sort(ls(read[[name]], all.names = TRUE))
+    )
+  }
+})
+
+test_that("the error names what needed the internal", {
+  skip_unless_optional("SETLEVELS")
+  bytes <- rws_serialize(missing_frame())
+
+  forget_internals("SETLEVELS")
+  on.exit(forget_internals("SETLEVELS", FALSE))
+  expect_error(
+    rws_unserialize(bytes),
+    sprintf("^rws: R %s does not have SETLEVELS, which rws needs for missing arguments$", getRversion())
+  )
+})
+
+test_that("a wrapper is read as a copy under an R without R_tryWrap", {
+  data <- rep(c(1, 2, 3), 100L)
+  labelled <- structure(data, note = "shared data")
+  skip_if_not(is_altrep(labelled) && same_object(altrep_data1(labelled), data))
+  bytes <- rws_serialize(list(data = data, labelled = labelled))
+
+  out <- rws_unserialize(bytes)
+  skip_if_not(same_object(altrep_data1(out$labelled), out$data))
+
+  forget_internals("R_tryWrap")
+  on.exit(forget_internals("R_tryWrap", FALSE))
+  out <- rws_unserialize(bytes)
+  expect_false(is_altrep(out$labelled))
+  expect_identical(out, list(data = data, labelled = labelled))
+})

@@ -77,6 +77,16 @@ foreach(arg --early-init --early-read)
 endforeach()
 
 execute_process(COMMAND ${command} RESULT_VARIABLE status)
+
+# Again, as if R did not have one of the internals that only some objects need.
+foreach(internal SETLEVELS HASHTAB)
+  execute_process(COMMAND ${command} --without ${internal} RESULT_VARIABLE without_status)
+  if(NOT without_status EQUAL 0)
+    set(without_failure "rws-embed --without ${internal} failed under the R at ${R_HOME}: ${without_status}")
+    break()
+  endif()
+endforeach()
+
 if(DEFINED copies)
   file(REMOVE_RECURSE "${copies}")
 endif()
@@ -87,4 +97,8 @@ endif()
 
 if(early_failure)
   message(FATAL_ERROR "${early_failure}")
+endif()
+
+if(without_failure)
+  message(FATAL_ERROR "${without_failure}")
 endif()

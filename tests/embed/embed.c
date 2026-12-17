@@ -1173,6 +1173,108 @@ static int nested_write_fails(void)
   return !caught || intact != TRUE;
 }
 
+/* ---- an R without some of its internals ---- */
+
+void* embed_r_symbol(const char* name);
+
+/* The internal of R's that the lookup below acts as if R did not have. */
+static const char* hidden;
+
+static void* lookup_without(const char* name, void* data)
+{
+  (void) data;
+  return strcmp(name, hidden) == 0 ? NULL : embed_r_symbol(name);
+}
+
+/* What needs each internal that a run leaves out: R code that makes an
+   object that writing or reading needs it for. */
+static const struct {
+  const char* name;
+  const char* object;
+} needs[] = {
+  /* the note that 'b' was left to its default, which reading restores */
+  { "SETLEVELS", "f <- function(a, b = 2) environment(); environment(f) <- baseenv(); f(1)" },
+  { "HASHTAB", "new.env(parent = emptyenv())" }
+};
+
+static SEXP write_and_read(void* data)
+{
+  SEXP bytes = PROTECT(rws_serialize(data, NULL));
+  SEXP object = rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes));
+  UNPROTECT(1);
+  return object;
+}
+
+static SEXP note_message(SEXP condition, void* data)
+{
+  SEXP message = TYPEOF(condition) == VECSXP && XLENGTH(condition) > 0 ? VECTOR_ELT(condition, 0) : R_NilValue;
+  if (TYPEOF(message) == STRSXP && XLENGTH(message) == 1)
+    snprintf(data, 256, "%s", CHAR(STRING_ELT(message, 0)));
+  else
+    snprintf(data, 256, "an error without a message");
+  return R_NilValue;
+}
+
+/*
+ * Run under an R that acts as if it did not have the internal 'hidden':
+ * plain data is saved and loaded as ever, and an object that needs the
+ * internal fails with an R error that names it.
+ */
+static void run_without(void* data)
+{
+  int* failed = data;
+  rws_init_with(lookup_without, NULL);
+
+  SEXP saved = PROTECT(new_workspace());
+  evaluate(
+    "df <- data.frame(a = 1:3, b = letters[1:3], c = c(0.5, NA, 2));"
+    "f <- factor(c('low', 'high', NA));"
+    "l <- list(1L, 'a', NULL, list(TRUE));"
+    "m <- matrix(1:6, 2, dimnames = list(c('a', 'b'), NULL))",
+    saved
+  );
+
+  SEXP df = Rf_eval(Rf_install("df"), saved);
+  SEXP copy = PROTECT(write_and_read(df));
+  int plain_fails = !R_compute_identical(copy, df, 0);
+
+  SEXP path = PROTECT(evaluate("tempfile(fileext = '.rws')", R_BaseEnv));
+  rws_save(saved, CHAR(STRING_ELT(path, 0)), NULL);
+  SEXP loaded = PROTECT(new_workspace());
+  rws_load(CHAR(STRING_ELT(path, 0)), loaded);
+  remove(CHAR(STRING_ELT(path, 0)));
+  Rf_defineVar(Rf_install("saved"), saved, loaded);
+  SEXP same = evaluate("identical(mget(ls(saved), environment()), mget(ls(saved), saved))", loaded);
+  if (Rf_asLogical(same) != TRUE)
+    plain_fails = 1;
+  if (plain_fails)
+    printf("FAILED: plain data without %s\n", hidden);
+
+  int need_fails = 0;
+  for (size_t i = 0; i < sizeof(needs) / sizeof(needs[0]); i++) {
+    if (strcmp(needs[i].name, hidden) != 0)
+      continue;
+
+    SEXP object = PROTECT(evaluate(needs[i].object, R_GlobalEnv));
+    char message[256] = "";
+    R_tryCatchError(write_and_read, object, note_message, message);
+    UNPROTECT(1);
+
+    char expected[128];
+    snprintf(expected, sizeof(expected), "does not have %s, which rws needs for", hidden);
+    if (strstr(message, expected) == NULL) {
+      printf("FAILED: without %s: '%s', where an error naming it was expected\n", hidden, message);
+      need_fails = 1;
+    }
+  }
+
+  *failed = plain_fails || need_fails;
+
+  SEXP version = evaluate("R.version.string", R_BaseEnv);
+  printf("%s: without %s: %s\n", *failed ? "FAILED" : "ok", hidden, CHAR(STRING_ELT(version, 0)));
+  UNPROTECT(4);
+}
+
 /* Run under R_ToplevelExec(), which is where an R error from the library ends up. */
 static void run(void* data)
 {
@@ -1237,12 +1339,18 @@ int main(int argc, char** argv)
     return EXIT_SUCCESS;
   }
 
+  void (*body)(void*) = run;
+  if (argc == 3 && !strcmp(argv[1], "--without")) {
+    hidden = argv[2];
+    body = run_without;
+  }
+
   /* "-s" rather than "--no-echo", which R 3.6 does not know */
   char* args[] = { "rws-embed", "--vanilla", "--quiet", "-s" };
   Rf_initEmbeddedR(sizeof(args) / sizeof(args[0]), args);
 
   int failed = 1;
-  if (!R_ToplevelExec(run, &failed)) {
+  if (!R_ToplevelExec(body, &failed)) {
     printf("FAILED: an R error\n");
     failed = 1;
   }

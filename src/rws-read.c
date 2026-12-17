@@ -448,7 +448,7 @@ static void read_attributes(rws_reader* r, SEXP x, R_xlen_t id)
           rws_corrupt("growable flag on a non-vector");
         /* Like R, restore the bit alone. The vector has no spare capacity. */
         if (rws_serializes_growable())
-          rws_r.setlevels(x, rws_r.levels(x) | RWS_LEVELS_GROWABLE);
+          rws_set_growable(x);
       }
       if (tag & RWS_NULL_INVERT_OBJECT)
         rws_r.set_object(x, !Rf_isObject(x));
@@ -970,7 +970,7 @@ static SEXP read_cells(rws_reader* r, uint8_t tag, SEXP* last)
     uint8_t flags = rws_get_u8(r);
     set_s4(cell, (flags & RWS_CELL_S4) != 0);
     if (flags >> RWS_CELL_NOTE_SHIFT)
-      rws_set_cell_note(cell, flags >> RWS_CELL_NOTE_SHIFT);
+      rws_set_cell_note(cell, flags >> RWS_CELL_NOTE_SHIFT, RWS_USE_CELLS);
 
     /* after its S4 bit, as in begin(), and ahead of anything in the list
        that could refer back to it; read_pairlist() closes it */
@@ -1049,7 +1049,7 @@ static RWS_NOINLINE SEXP read_promise(rws_reader* r, uint8_t tag)
   keep(r, x);
   R_xlen_t id = begin(r, x, tag);
   if (seen)
-    rws_r.setlevels(x, seen);
+    rws_set_promise_seen(x, seen);
 
   size_t mark = open_object(r, id);
   rws_binding promise = { forced ? RWS_BINDING_FORCED : RWS_BINDING_DELAYED, R_NilValue, R_NilValue, R_NilValue, 0 };
@@ -1154,12 +1154,18 @@ typedef struct hash_layout {
 static void prepare_workspace_target(rws_reader* r, SEXP sym, uint8_t flags)
 {
   SEXP env = r->root_env;
-  SEXP cell = rws_binding_cell(sym, env);
-  if (cell == NULL)
+  if (rws_has_binding_cells()) {
+    SEXP cell = rws_binding_cell(sym, env, RWS_USE_SHADOWED);
+    if (cell == NULL)
+      return;
+    for (SEXP next = CDR(cell); next != R_NilValue; next = CDR(next))
+      if (TAG(next) == sym)
+        Rf_error("rws: target already has shadowed bindings for '%s'", CHAR(PRINTNAME(sym)));
+  } else if (!rws_has_binding(sym, env)) {
+    /* An unwrap method cannot have shadowed a binding without the
+       internal either: see restore_shadowed(). */
     return;
-  for (SEXP next = CDR(cell); next != R_NilValue; next = CDR(next))
-    if (TAG(next) == sym)
-      Rf_error("rws: target already has shadowed bindings for '%s'", CHAR(PRINTNAME(sym)));
+  }
 
   /* A second load can encounter the lock restored by the first. Only
      replace a locked binding with another locked one, and only in place.
@@ -1215,7 +1221,7 @@ static void restore_shadowed(SEXP env, SEXP names, SEXP cells, bool workspace)
       rws_corrupt("invalid shadowed binding");
 
     if (i == j) {
-      cell = rws_binding_cell(Rf_installTrChar(STRING_ELT(names, i)), env);
+      cell = rws_binding_cell(Rf_installTrChar(STRING_ELT(names, i)), env, RWS_USE_SHADOWED);
       if (cell == NULL)
         rws_corrupt("no binding for shadowed name");
     } else {
@@ -1447,7 +1453,7 @@ static SEXP read_bindings(rws_reader* r, SEXP env, R_xlen_t n, const hash_layout
     }
 
     if (hidden) {
-      SEXP cell = rws_binding_cell(sym, target);
+      SEXP cell = rws_binding_cell(sym, target, RWS_USE_SHADOWED);
       if (cell == NULL)
         rws_corrupt("invalid shadowed binding");
       SET_VECTOR_ELT(cells, pos, cell);
@@ -1496,7 +1502,7 @@ static SEXP read_frame_cells(rws_reader* r, SEXP parent, uint8_t tag)
     head = Rf_cons(R_NilValue, head);
     SET_VECTOR_ELT(cells, i, head);
   }
-  SEXP env = rws_r.new_environment(R_NilValue, head, parent);
+  SEXP env = rws_new_frame_env(head, parent, RWS_USE_FRAME_CELLS);
   keep(r, env);
   begin(r, env, tag | RWS_FLAG_SHARED);
 
@@ -1523,7 +1529,7 @@ static SEXP read_frame_cells(rws_reader* r, SEXP parent, uint8_t tag)
       MARK_NOT_MUTABLE(value);
     }
     SETCAR(cell, value);
-    rws_r.setlevels(cell, levels);
+    rws_setlevels(cell, levels, RWS_USE_FRAME_CELLS);
 
     /* Removing a binding can leave dim and dimnames on an earlier
        cell. Like R, restore them as metadata on the frame. */
@@ -1531,7 +1537,7 @@ static SEXP read_frame_cells(rws_reader* r, SEXP parent, uint8_t tag)
       read_attributes(r, cell, -1);
   }
 
-  SEXP next = rws_r.frame(env);
+  SEXP next = rws_frame(env, RWS_USE_FRAME_CELLS);
   for (R_xlen_t i = 0; i < n; i++) {
     if (next != VECTOR_ELT(cells, i))
       Rf_error("rws: frame changed while reading");
