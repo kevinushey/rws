@@ -658,6 +658,14 @@ test_that("an object read inside an environment cannot then hold what holds it d
   }
   expect_error(rws_unserialize(outside(b[[5]], id = 4)), "object contains itself")
 
+  # When only the first run of cells (id three) refers back, the second
+  # (id four) is a tail that the outer list can share.
+  runs <- c(0x93, 1, 0, 0, back, 0x93, 1, 0, 0, 0, 0)
+  expect_error(rws_unserialize(outside(runs)), "object contains itself")
+  out <- rws_unserialize(outside(runs, id = 4))
+  expect_true(same_object(out[[2]], cdr(out[[1]]$x)))
+  expect_true(same_object(out[[1]]$x[[1]], out))
+
   # What B held before an environment of its own still counts after it.
   expect_error(rws_unserialize(outside(c(0x91, 2, back, env(0)))), "object contains itself")
   out <- rws_unserialize(item(0x91, 2, env(b[[13]]), 0))
