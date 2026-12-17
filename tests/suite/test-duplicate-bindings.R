@@ -218,6 +218,30 @@ test_that("a load cannot discard or strand existing shadowed bindings", {
   }
 })
 
+test_that("a name with shadowed bindings in the target stops the load before later values are read", {
+  calls <- 0L
+  unwrap <- function(x) {
+    calls <<- calls + 1L
+    x
+  }
+  rws_register_wrapper("after_shadowed", unclass, unwrap)
+  on.exit(rws_unregister_wrapper("after_shadowed"))
+  file <- tempfile()
+  on.exit(unlink(file), add = TRUE)
+
+  e <- evalq(environment(), list(x = 1, x = 2), globalenv())
+  workspace <- list2env(list(x = 3, z = structure(4, class = "after_shadowed")))
+  for (hash in c(FALSE, TRUE)) {
+    into <- new.env(hash = hash, parent = emptyenv())
+    rws_save(file, e)
+    rws_load(file, into)
+    rws_save(file, workspace)
+    expect_error(rws_load(file, into), "target already has shadowed bindings for 'x'")
+    expect_identical(calls, 0L)
+    expect_identical(as.list(into), list(x = 1, x = 2))
+  }
+})
+
 test_that("the header announces nested frames before a workspace load", {
   file <- tempfile()
   on.exit(unlink(file))

@@ -1170,15 +1170,23 @@ static void make_way(SEXP sym, SEXP env)
 
 /*
  * Stop unless assign_binding() can put a binding of 'sym' with these
- * flags in place of whatever 'env' has. A second load meets the locks
- * that the first restored, so a locked binding can be replaced by
- * another locked one of the same kind, in place. Switching to or from
- * an active binding removes the old binding, which would discard its
- * lock.
+ * flags in place of whatever 'env' has. Replacing one of several
+ * bindings of a name would leave the others where restore_shadowed()
+ * cannot account for them. A second load meets the locks that the
+ * first restored, so a locked binding can be replaced by another locked
+ * one of the same kind, in place. Switching to or from an active
+ * binding removes the old binding, which would discard its lock.
  */
-static void check_replaceable(SEXP env, SEXP sym, uint8_t flags)
+static void check_assignable(SEXP env, SEXP sym, uint8_t flags)
 {
   const char* name = CHAR(PRINTNAME(sym));
+  SEXP cell = rws_binding_cell(sym, env);
+  if (cell != NULL) {
+    for (SEXP next = CDR(cell); next != R_NilValue; next = CDR(next))
+      if (TAG(next) == sym)
+        Rf_error("rws: target already has shadowed bindings for '%s'", name);
+  }
+
   bool locked_env = R_EnvironmentIsLocked(env);
   if (!rws_has_binding(sym, env)) {
     if (locked_env)
@@ -1196,21 +1204,9 @@ static void check_replaceable(SEXP env, SEXP sym, uint8_t flags)
   }
 }
 
-/* Replacing one of several bindings of a name would leave the others
-   where restore_shadowed() cannot account for them. */
-static void check_unshadowed(SEXP env, SEXP sym)
-{
-  SEXP cell = rws_binding_cell(sym, env);
-  if (cell == NULL)
-    return;
-  for (SEXP next = CDR(cell); next != R_NilValue; next = CDR(next))
-    if (TAG(next) == sym)
-      Rf_error("rws: target already has shadowed bindings for '%s'", CHAR(PRINTNAME(sym)));
-}
-
 /*
  * Bind 'x' to 'sym' in 'env' as a binding with these flags, once
- * check_replaceable() has passed. Returns whether it removed the old
+ * check_assignable() has passed. Returns whether it removed the old
  * binding, which can run R code: where R has no R_removeVarFromFrame(),
  * rws_remove_binding() calls rm().
  */
@@ -1440,7 +1436,7 @@ static SEXP read_bindings(rws_reader* r, SEXP env, R_xlen_t n, const hash_layout
 
     /* Stop before reading a value that could not be assigned. */
     if (workspace && !hidden)
-      check_replaceable(env, sym, flags);
+      check_assignable(env, sym, flags);
 
     bool is_direct = (uint64_t) visible <= direct;
     if (scratch != NULL && (is_direct || count == room)) {
@@ -1619,8 +1615,7 @@ SEXP rws_assign_workspace(rws_reader* r, SEXP staged)
 
   for (R_xlen_t i = 0; i < n; i++) {
     SEXP cell = VECTOR_ELT(cells, i);
-    check_replaceable(env, TAG(cell), cell_flags(cell));
-    check_unshadowed(env, TAG(cell));
+    check_assignable(env, TAG(cell), cell_flags(cell));
   }
   if (shadowed != R_NilValue && R_EnvironmentIsLocked(env))
     Rf_error("rws: cannot add shadowed bindings to a locked environment");
@@ -1630,10 +1625,8 @@ SEXP rws_assign_workspace(rws_reader* r, SEXP staged)
     SEXP cell = VECTOR_ELT(cells, i);
     SEXP sym = TAG(cell);
     uint8_t flags = cell_flags(cell);
-    if (check_again) {
-      check_replaceable(env, sym, flags);
-      check_unshadowed(env, sym);
-    }
+    if (check_again)
+      check_assignable(env, sym, flags);
 
     /* Move the value out of the cell it was read into. R does not drop
        that reference when it collects the cell, and a second reference
