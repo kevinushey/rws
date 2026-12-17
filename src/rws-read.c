@@ -432,8 +432,8 @@ static void read_attributes(rws_reader* r, SEXP x, R_xlen_t vector_id)
       break;
     }
 
-    /* Format 1 used these two bits on names to mark swapped dimensions
-       and slot values. Format 2 always writes attributes in order. */
+    /* Names never carry these two bits. They keep their meanings on the
+       RWS_NULL that ends the list. */
     if ((kind != RWS_SYMBOL && kind != RWS_REF) || (tag & (RWS_FLAG_ATTR | RWS_FLAG_S4)))
       rws_corrupt("invalid attribute name");
     SEXP name = read_item(r);

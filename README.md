@@ -25,10 +25,6 @@ install.packages("remotes")  # if needed
 remotes::install_github("kevinushey/rws")
 ```
 
-To install rws 0.2.0, set the `ref` argument of `install_github()` to
-the full SHA of the merge commit for
-[PR #311](https://github.com/kevinushey/rws/pull/311).
-
 If you already have a local checkout, run `R CMD INSTALL .` from the
 repository root. All builds compile the bundled copy of Zstandard.
 See [Building and testing rws](https://kevinushey.github.io/rws/articles/development.html)
@@ -103,19 +99,22 @@ cars <- rws_unserialize(bytes)
 
 ## Format compatibility
 
-**Format 2 is stable as of rws 0.2.0.** The API may still change.
+**The file format is provisional until the first CRAN release.** The
+API may also still change.
 
-If you save a file or raw vector with rws 0.2.0 or a later stable
-release, every subsequent release will be able to read it. In all
+This build reads and writes only format 1. It cannot read files or raw
+vectors saved by earlier builds. Until rws is on CRAN, a later build may
+not be able to read what you save now, so don't make an rws file the
+only copy of data you can't recreate.
+
+Starting with the first CRAN release, every subsequent release will be
+able to read files and raw vectors saved by earlier releases. In all
 compression modes, readers will preserve the saved values and the
 documented behavior of shared objects and environment bindings.
 
 The guarantee applies on supported platforms with compatible versions
 of R, packages and any registered wrappers your objects use. It excludes
 development builds.
-
-rws 0.2.0 reads and writes only format 2. It cannot read files or raw
-vectors saved in format 1.
 
 An older reader can reject a newer file that needs a feature it lacks.
 Writers can change compression choices and produce different bytes for

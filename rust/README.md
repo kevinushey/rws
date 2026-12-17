@@ -12,9 +12,7 @@ decimals exactly. Initialize rws with floating-point rounding set to nearest.
 
 ## Add the dependency
 
-This example uses the development version from GitHub. To use rws
-0.2.0, set `rev` in the `rws-sys` dependency to the full SHA of the
-merge commit for [PR #311](https://github.com/kevinushey/rws/pull/311).
+This example uses the development version from GitHub.
 
 ```toml
 [dependencies]

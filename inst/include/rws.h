@@ -67,8 +67,10 @@ extern "C" {
 #define RWS_VERSION_MINOR 2
 #define RWS_VERSION_PATCH 0
 
-/* On-disk format read and written by this library. */
-#define RWS_FORMAT_VERSION 2
+/* On-disk format read and written by this library. It is provisional
+   until the first CRAN release: a later build may not read files that
+   this one writes. */
+#define RWS_FORMAT_VERSION 1
 
 /*
  * How to write. A function that takes options accepts NULL for the

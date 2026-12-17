@@ -1,6 +1,6 @@
 # Inputs to tools/write-format-fixtures.R and expected values for the reader.
 
-# The class name is part of the frozen format 2 wrapper fixture.
+# The class name is part of the frozen format 1 wrapper fixture.
 fixture_wrapper_class <- "v1_square"
 
 # Use small, deterministic integer calculations so that checking every

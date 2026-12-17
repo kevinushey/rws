@@ -157,7 +157,7 @@ static int sync_failure_fails(void)
 }
 #endif
 
-/* The first 32 feature bits in the version 2 output of this writer. */
+/* The first 32 feature bits in the output of this writer. */
 static unsigned header_features(SEXP bytes)
 {
   if (XLENGTH(bytes) < 15 || RAW(bytes)[9] != RWS_FORMAT_VERSION || RAW(bytes)[10] < 4)

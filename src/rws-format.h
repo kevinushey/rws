@@ -346,7 +346,7 @@ enum {
 #define RWS_FLAG_S4 0x40
 #define RWS_FLAG_SHARED 0x80
 
-/* Reserve this exact byte in item position for future format 2 kinds.
+/* Reserve this exact byte in item position for future kinds.
    It introduces an unsigned LEB128 kind ID >= 32, a byte of RWS_FLAG_*
    with the low five bits clear, then the kind's payload. Each new kind
    requires its own feature bit. No such kind is assigned yet.

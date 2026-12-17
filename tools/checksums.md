@@ -1,4 +1,4 @@
-# Stream boundaries and checksums in format 2
+# Stream boundaries and checksums in format 1
 
 A file or raw vector contains one stream. The end marker must consume
 the last decoded byte. For compressed input the last block must also

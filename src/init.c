@@ -143,7 +143,7 @@ static SEXP r_rws_cdr(SEXP x)
 }
 
 /* The compatibility suite compares these bits with the union of the
-   required features in the frozen version 2 files. */
+   required features in the frozen version 1 files. */
 static SEXP r_rws_format_features(void)
 {
   rws_features features = RWS_KNOWN_EXTENSIONS | RWS_BASE_FLAGS | RWS_HEADER_LARGE_WINDOW;

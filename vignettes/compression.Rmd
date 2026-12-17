@@ -154,26 +154,23 @@ also tries level 6 and keeps it only when smaller.
 
 ## Sharing compressed files
 
-rws 0.2.0 reads and writes only format 2, even with `compress = FALSE`.
-Within format 2, upgrade readers before writers. A newer writer can
+This build reads and writes only format 1, even with `compress = FALSE`.
+From this build on, upgrade readers before writers. A newer writer can
 use an encoding that an older reader lacks.
-
-If you still use format 1, first move your readers and then your writers
-to a build such as [`d7687a1`](https://github.com/kevinushey/rws/tree/d7687a135228553677e16e7953297cdcfc315010)
-that reads both formats and writes format 2. Use that build to read and
-resave any format 1 files or raw vectors you need. Once all your inputs
-are in format 2, you can switch to this build.
 
 The reader checks the format version and required features before
 restoring workspace bindings. Other errors can occur later in a load,
 so use a fresh environment if partial results would be a problem.
 
-If you save a file or raw vector with rws 0.2.0 or a later stable
-release, every subsequent release will be able to read it, in any
-compression mode. A writer may choose a different encoding for the same
-object. The guarantee covers restored values and documented sharing
-and binding behavior. It excludes development builds and assumes a
-supported platform and compatible R, packages and wrapper methods.
+The format is provisional until the first CRAN release of rws. Until
+then, a later build may not read files or raw vectors written now, and
+this build cannot read those saved by earlier builds. Starting with the
+first CRAN release, every subsequent release will be able to read files
+and raw vectors from earlier releases, in any compression mode. A writer
+may choose a different encoding for the same object. The guarantee
+covers restored values and documented sharing and binding behavior.
+It excludes development builds and assumes a supported platform and
+compatible R, packages and wrapper methods.
 
 Some compressed numeric vectors require IEEE 754 double-precision
 division with rounding to nearest. Use `compress = FALSE` to exchange

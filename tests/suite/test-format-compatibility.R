@@ -2,13 +2,13 @@
 # encoding. See tools/write-format-fixtures.R for how they were captured.
 source("fixtures/values.R", local = TRUE)
 
-fixture_dir <- file.path("fixtures", "v2")
+fixture_dir <- file.path("fixtures", "v1")
 fixture_path <- function(name) file.path(fixture_dir, paste0(name, ".rws"))
 
 # Read the bitmap independently of the current writer.
 fixture_features <- function(file) {
   bytes <- readBin(file, "raw", 11L + 255L)
-  expect_identical(bytes[10], as.raw(2))
+  expect_identical(bytes[10], as.raw(1))
   bytes[11L + seq_len(as.integer(bytes[11]))]
 }
 
@@ -18,7 +18,7 @@ read_fixture <- function(name) {
   list(rws_read(file), rws_unserialize(bytes))
 }
 
-test_that("version 2 fixtures match their manifest and cover all features", {
+test_that("version 1 fixtures match their manifest and cover all features", {
   manifest <- read.delim(file.path(fixture_dir, "manifest.tsv"), stringsAsFactors = FALSE)
   expect_setequal(list.files(fixture_dir, pattern = "[.]rws$"), manifest$file)
   files <- file.path(fixture_dir, manifest$file)
@@ -39,7 +39,7 @@ test_that("version 2 fixtures match their manifest and cover all features", {
 
 # The first byte of each prediction or column payload selects a method.
 # The header alone cannot tell us which of a family's methods we decoded.
-test_that("version 2 fixtures cover the prediction and column methods", {
+test_that("version 1 fixtures cover the prediction and column methods", {
   predictions <- columns <- integer()
   for (file in list.files(fixture_dir, pattern = "[.]rws$", full.names = TRUE)) {
     bytes <- readBin(file, "raw", file.size(file))
