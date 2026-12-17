@@ -109,6 +109,59 @@ test_that("a changed byte that still decodes is reported in every mode", {
   }
 })
 
+test_that("a damaged raw vector is rejected before any unwrap callback runs", {
+  unwrapped <- 0L
+  unwrap <- function(value) {
+    unwrapped <<- unwrapped + 1L
+    structure(list(value = value), class = "rws_counted")
+  }
+  rws_register_wrapper("rws_counted", function(x) x$value, unwrap)
+  on.exit(rws_unregister_wrapper("rws_counted"))
+
+  x <- structure(list(value = 1:10), class = "rws_counted")
+  for (mode in c("none", "balanced")) {
+    bytes <- rws_serialize(x, mode)
+    unwrapped <- 0L
+    expect_identical(rws_unserialize(bytes), x)
+    expect_identical(unwrapped, 1L)
+
+    changed <- bytes
+    last <- length(bytes)
+    changed[last] <- xor(bytes[last], as.raw(1))
+    unwrapped <- 0L
+    expect_error(rws_unserialize(changed), "checksum mismatch")
+    expect_identical(unwrapped, 0L)
+  }
+})
+
+test_that("a file that grows while it is read has trailing data", {
+  file <- tempfile()
+  grow <- FALSE
+  unwrap <- function(value) {
+    if (grow)
+      cat("x", file = file, append = TRUE)
+
+    structure(list(value = value), class = "rws_growing")
+  }
+  rws_register_wrapper("rws_growing", function(x) x$value, unwrap)
+  on.exit({
+    rws_unregister_wrapper("rws_growing")
+    unlink(file)
+  })
+
+  # The reader takes the size of the file when it opens it, so only its
+  # last check, for the end of the file, sees a byte appended since.
+  x <- structure(list(value = 1:10), class = "rws_growing")
+  for (mode in c("none", "balanced")) {
+    rws_write(x, file, mode)
+    grow <- FALSE
+    expect_identical(rws_read(file), x)
+
+    grow <- TRUE
+    expect_error(rws_read(file), "trailing")
+  }
+})
+
 test_that("the digest covers the header, which it hashes last", {
   file <- tempfile()
   on.exit(unlink(file))
