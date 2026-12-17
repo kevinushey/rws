@@ -243,3 +243,31 @@ test_that("the twin of an S4 ALTREP vector keeps the S4 bit without LEVELS", {
   # which R's serialization of the vector itself would not keep
   expect_true(same_object(attr(out[[1]], "last"), out[[2]]))
 })
+
+test_that("a workspace binds a name twice without HASHTAB", {
+  skip_unless_optional("HASHTAB")
+  file <- tempfile()
+  on.exit(unlink(file))
+  rws_save(file, evalq(environment(), list(x = 1, x = 2), baseenv()))
+
+  forget_internals("HASHTAB")
+  on.exit(forget_internals("HASHTAB", FALSE), add = TRUE)
+  for (hash in c(FALSE, TRUE)) {
+    into <- new.env(parent = emptyenv(), hash = hash)
+    expect_identical(rws_load(file, into), c("x", "x"))
+    expect_identical(as.list(into), list(x = 1, x = 2))
+  }
+})
+
+test_that("a workspace with shadowed bindings changes nothing without the cell lookup", {
+  skip_unless_optional("R_findVarLocInFrame")
+  file <- tempfile()
+  on.exit(unlink(file))
+  rws_save(file, evalq(environment(), list(w = 0, x = 1, x = 2), baseenv()))
+
+  forget_internals("R_findVarLocInFrame")
+  on.exit(forget_internals("R_findVarLocInFrame", FALSE), add = TRUE)
+  into <- new.env(parent = emptyenv())
+  expect_error(rws_load(file, into), lacks_internal("R_findVarLocInFrame"))
+  expect_identical(ls(into), character())
+})

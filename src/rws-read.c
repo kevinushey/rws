@@ -1235,7 +1235,8 @@ static void restore_shadowed(SEXP env, SEXP names, SEXP cells, bool workspace)
 {
   R_xlen_t n = XLENGTH(names);
   SEXP first = PROTECT(Rf_match(names, names, 0));
-  bool hashed = rws_env_hash_size(env) != 0;
+  /* a workspace follows the same name, whatever the table */
+  bool hashed = !workspace && rws_env_hash_size(env) != 0;
   /* Methods run while reading values can lock the destination. */
   if (R_EnvironmentIsLocked(env))
     Rf_error("rws: cannot add shadowed bindings to a locked environment");
@@ -1295,6 +1296,9 @@ static SEXP read_bindings(rws_reader* r, SEXP env, R_xlen_t n, const hash_layout
       rws_corrupt("invalid shadowed binding count");
     if (R_EnvironmentIsLocked(env))
       Rf_error("rws: cannot add shadowed bindings to a locked environment");
+    /* what restoring them needs, before a binding is made */
+    if (!rws_has_binding_cells())
+      rws_lacks_internal("R_findVarLocInFrame", RWS_USE_SHADOWED);
     cells = Rf_allocVector(VECSXP, n);
     keep(r, cells);
   }
