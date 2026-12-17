@@ -676,7 +676,7 @@ test_that("an object read inside an environment cannot then hold what holds it d
   # refer to it where it is read beside B (id four) in the environment, as
   # the vector with id six, or five after B without an attribute. There it
   # is a wrapper around B, unless B is a wrapper itself, or a list under an
-  # R before 4.3.0, which copies lists.
+  # R before 4.4.0, which copies lists.
   sharing <- function(...) item(0x91, 2, env(...), 0x1b, 3)
   beside <- function(..., after) item(0x91, 2, env(0x91, 2, ..., 0x9b, 4), after)
   attributed <- list(b[[6]], c(0xb1, 1, 0, attribute(back), 0), b[[11]])
@@ -688,7 +688,7 @@ test_that("an object read inside an environment cannot then hold what holds it d
     expect_error(rws_unserialize(beside(bytes, after = c(0x01, 6))), "object contains itself")
   for (bytes in attributed[1:2]) {
     pair <- rws_unserialize(beside(bytes, after = 0))[[1]]$x
-    if (is.list(pair[[2]]) && getRversion() < "4.3.0")
+    if (is.list(pair[[2]]) && getRversion() < "4.4.0")
       expect_null(attributes(pair[[2]]))
     else
       expect_true(same_object(altrep_data1(pair[[2]]), pair[[1]]))
