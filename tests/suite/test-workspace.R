@@ -49,12 +49,21 @@ test_that("compiled code that refers to the global environment goes where that i
   assign("nested", nested, globalenv())
 
   file <- tempfile(fileext = ".rws")
-  on.exit(unlink(file), add = TRUE)
+  empty <- tempfile(fileext = ".rws")
+  on.exit(unlink(c(file, empty)), add = TRUE)
   rws_save(file, globalenv())
+  rws_save(empty, new.env())
 
   # The best of three, so that a machine that is busy for a moment does
   # not fail this, and never less than was allowed when the limit was fixed.
-  saving <- min(replicate(3, system.time(rws_save(file, globalenv()))[["elapsed"]]))
+  # An empty workspace saved alongside takes out what any save costs the
+  # system, such as replacing the file, which on a GitHub Windows runner
+  # can take more than the 0.2 s allowed.
+  times <- replicate(3, c(
+    system.time(rws_save(file, globalenv()))[["elapsed"]],
+    system.time(rws_save(empty, new.env()))[["elapsed"]]
+  ))
+  saving <- min(times[1, ]) - min(times[2, ])
   expect_lt(saving, max(compiling / 4, 0.2))
 
   target <- new.env(parent = globalenv())

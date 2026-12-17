@@ -1,3 +1,5 @@
+#include <stdlib.h>
+
 #include "rws-internal.h"
 
 /*
@@ -1456,7 +1458,78 @@ static void write_bindings(rws_writer* w, SEXP env, SEXP names, bool reverse)
     UNPROTECT(3);
 }
 
-/* In the order of their names, which is the order load() returns them in. */
+/* The rows of a table long enough for a row map, or zero. Nothing is
+   written yet, so no ALTREP method may run: one could change a binding. */
+static R_xlen_t table_rows(SEXP x)
+{
+  if (TYPEOF(x) != VECSXP || ALTREP(x) || frame_names(x, XLENGTH(x)) == NULL)
+    return 0;
+
+  SEXP row_names = rws_map_attributes(x, find_attribute, R_RowNamesSymbol);
+  if (row_names == NULL || ALTREP(row_names))
+    return 0;
+
+  R_xlen_t rows = XLENGTH(row_names);
+  /* the compact form, c(NA, n) or c(NA, -n) */
+  if (rows == 2 && TYPEOF(row_names) == INTSXP &&
+      INTEGER(row_names)[0] == NA_INTEGER && INTEGER(row_names)[1] != NA_INTEGER)
+    rows = INTEGER(row_names)[1] < 0 ? -(R_xlen_t) INTEGER(row_names)[1] : INTEGER(row_names)[1];
+
+  return rows >= RWS_KEY_MIN_ROWS ? rows : 0;
+}
+
+typedef struct ranked_name {
+  R_xlen_t rows;
+  R_xlen_t position;
+} ranked_name;
+
+static int compare_ranked(const void* a, const void* b)
+{
+  const ranked_name* x = a;
+  const ranked_name* y = b;
+  if (x->rows != y->rows)
+    return x->rows > y->rows ? -1 : 1;
+
+  return (x->position > y->position) - (x->position < y->position);
+}
+
+/*
+ * A row map takes the columns of a table from an earlier table with as
+ * many rows or more. Put tables first, longer before shorter, so that a
+ * model or a plot holding the columns of a table, whose name sorts before
+ * the table's, does not write those columns first. Shadowed bindings of a
+ * name rank as its visible one, and so stay together and in order.
+ */
+static SEXP tables_first(SEXP env, SEXP names)
+{
+  R_xlen_t n = XLENGTH(names);
+  SEXP space = PROTECT(Rf_allocVector(RAWSXP, n * (R_xlen_t) sizeof(ranked_name)));
+  ranked_name* ranks = (ranked_name*) RAW(space);
+  bool any = false;
+  for (R_xlen_t i = 0; i < n; i++) {
+    SEXP sym = Rf_installTrChar(STRING_ELT(names, i));
+    rws_binding binding;
+    rws_get_binding(sym, env, &binding);
+    /* a forced promise holds its value, which takes no evaluation to see */
+    bool held = binding.type == RWS_BINDING_VALUE || binding.type == RWS_BINDING_FORCED;
+    ranks[i] = (ranked_name) { held ? table_rows(binding.value) : 0, i };
+    any = any || ranks[i].rows != 0;
+  }
+
+  SEXP ordered = names;
+  if (any) {
+    qsort(ranks, (size_t) n, sizeof(ranked_name), compare_ranked);
+    ordered = Rf_allocVector(STRSXP, n);
+    for (R_xlen_t i = 0; i < n; i++)
+      SET_STRING_ELT(ordered, i, STRING_ELT(names, ranks[i].position));
+  }
+
+  UNPROTECT(1);
+  return ordered;
+}
+
+/* In the order of their names, which is the order load() and rws_load()
+   return them in, except that tables_first() moves long tables ahead. */
 void rws_write_workspace(rws_writer* w, SEXP env)
 {
   /* A workspace restores named variables into an existing environment.
@@ -1468,8 +1541,9 @@ void rws_write_workspace(rws_writer* w, SEXP env)
         Rf_error("rws: cannot save an unnamed binding as a workspace variable");
 
   SEXP names = PROTECT(R_lsInternal3(env, TRUE, TRUE));
+  names = PROTECT(tables_first(env, names));
   write_bindings(w, env, names, false);
-  UNPROTECT(1);
+  UNPROTECT(2);
 }
 
 /* A frame built by eval() from a pairlist can have an unnamed cell

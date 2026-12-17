@@ -45,6 +45,8 @@ test_that("invalid header requirements fail before restoring bindings", {
   check(10, 2, "format version 2, but rws reads only version 1")
   check(10, 99, "format version 99, but rws reads only version 1")
   check(13, 1, "block filters require compression")
+  # Bit 11 was the XOR encoding, which development builds wrote (#368).
+  check(13, 8, "unsupported extensions 0x00000800")
   check(flags_byte, 0x20, "payload references require compression")
   check(c(flags_byte, 15), c(0x01, 0x10), "payload window requires payload references")
   check(flags_byte, 0xa1, "does not know") # large window flag without the extension

@@ -4,7 +4,7 @@ compression_switches <- c(
   "RWS_GROUP_LOOKUP",
   "RWS_GROUP", "RWS_LINEAR", "RWS_RADIX", "RWS_DERIVED", "RWS_ALIGN", "RWS_PREDICT",
   "RWS_GRID", "RWS_TEXT_PREFIX", "RWS_STRING_DELTAS",
-  "RWS_DELTA", "RWS_PATCHES", "RWS_PALETTE", "RWS_XOR64",
+  "RWS_DELTA", "RWS_PATCHES", "RWS_PALETTE",
   "RWS_ORDERED", "RWS_LARGE_DICTIONARIES", "RWS_DEDUP_PAYLOADS", "RWS_TEXT_ZSTD", "RWS_RECORDS",
   "RWS_DOUBLE_DICTIONARY", "RWS_VECTOR_CHUNKS", "RWS_MISSING_MASKS", "RWS_TRANSPOSE"
 )
@@ -557,7 +557,7 @@ uses_vector_chunks <- function(bytes) {
 written_blocks <- function(bytes) {
   filters <- c(
     "none", "shuffle", "shuffle", "pack", "pack", "patches", "patches",
-    "palette", "palette", "delta", "delta", "xor64", "predict", "predict", "column", "column", "scales", "double dictionary"
+    "palette", "palette", "delta", "delta", "unassigned", "predict", "predict", "column", "column", "scales", "double dictionary"
   )
   widths <- c(1, 4, 8, 4, 8)
 

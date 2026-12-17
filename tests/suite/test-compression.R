@@ -1705,6 +1705,10 @@ test_that("blocks with a filter that makes no sense are rejected", {
   expect_error(rws_unserialize(block(0x08, 0x50)), "unknown block filter")
   expect_error(rws_unserialize(block(0x08, 0xf1, 0x04)), "unknown block filter")
 
+  # Tag 11 was the XOR encoding, removed in #368.
+  expect_error(rws_unserialize(block(0x08, 0xb0)), "unknown block filter")
+  expect_error(rws_unserialize(block(0x08, 0xb1)), "unknown block filter")
+
   # shuffled, but not compressed
   expect_error(rws_unserialize(block(0x08, 0x10)), "invalid block")
   expect_error(rws_unserialize(block(0x08, 0x20)), "invalid block")
@@ -1966,32 +1970,6 @@ test_that("palettes keep first-use order and check the last index at both widths
   })
 })
 
-test_that("XOR prediction resets at every block and preserves special values", {
-  compression_test({
-    set.seed(99)
-    Sys.setenv(RWS_XOR64 = "1")
-    compare <- function(x) {
-      Sys.unsetenv("RWS_XOR64")
-      before <- rws_serialize(x, TRUE)
-      Sys.setenv(RWS_XOR64 = "1")
-      expect_true(identical(rws_unserialize(before), x, num.eq = FALSE, single.NA = FALSE))
-      after <- rws_serialize(x, TRUE)
-      expect_gt(.Call(rws:::r_rws_diagnostics, x)[["xor64_blocks"]], 0)
-      expect_lt(length(after), length(before))
-      expect_true(identical(rws_unserialize(after), x, num.eq = FALSE, single.NA = FALSE))
-      expect_serialized_as_written(x, TRUE)
-      after[extension_bytes] <- before[extension_bytes]
-      expect_error(rws_unserialize(redigest(after)), "unknown block filter")
-    }
-    series <- 1 + cumsum(sample(1:8, 65540, TRUE)) * 2^-40
-    series[c(1, 1000, 5000, 32768, 32769, 50000)] <- c(-0, NA_real_, NaN, Inf, -Inf, -NaN)
-    compare(series)
-    expect_compressed_roundtrip(sample(series))
-    expect_compressed_roundtrip(c(runif(32768), series, rep(pi, 32768)))
-    expect_compressed_roundtrip(random_doubles(65536))
-  })
-})
-
 test_that("Ordered integers and exact decimals can use adjacent differences", {
   set.seed(98)
   old <- Sys.getenv("RWS_DELTA", unset = NA_character_)
@@ -2191,7 +2169,7 @@ test_that("patch records must describe valid positions and lengths", {
 
 test_that("a stream marks all the numeric filters selected across its blocks", {
   compression_test({
-    options <- c("RWS_PALETTE", "RWS_XOR64", "RWS_DELTA", "RWS_PATCHES", "RWS_PREDICT")
+    options <- c("RWS_PALETTE", "RWS_DELTA", "RWS_PATCHES", "RWS_PREDICT")
     set_compression_switches("1", options)
     set.seed(112)
     counts <- sample.int(511L, 65536L, TRUE)
@@ -2199,16 +2177,15 @@ test_that("a stream marks all the numeric filters selected across its blocks", {
     counts[c(101, 30001, 60001)] <- c(NA_integer_, -2000000000L, 2000000000L)
     x <- list(
       sample(runif(1000L), 32768L, TRUE),
-      1 + cumsum(sample.int(8L, 32768L, TRUE)) * 2^-40,
       cumsum(sample.int(8L, 65536L, TRUE)),
       counts,
       as.double(sample.int(10000L, 32768L, TRUE)) * 3600
     )
     bytes <- rws_serialize(x, TRUE)
     stats <- .Call(rws:::r_rws_diagnostics, x)
-    expect_true(all(stats[c("palette_blocks", "xor64_blocks", "delta_blocks", "patches_blocks")] > 0))
+    expect_true(all(stats[c("palette_blocks", "delta_blocks", "patches_blocks")] > 0))
     expect_gt(stats[["predict_blocks"]], 0)
-    expect_identical(as.integer(bytes[extension_bytes[1]]), 31L)
+    expect_identical(as.integer(bytes[extension_bytes[1]]), 23L)
     expect_serialized_as_written(x, TRUE)
     Sys.unsetenv(options)
     expect_true(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE))
