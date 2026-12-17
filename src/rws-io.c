@@ -542,16 +542,20 @@ static void release_pins(rws_pins* pins, bool lower_counts)
 
 /* R code can drop the last reference to an object that the writer is in
    the middle of, or is about to write, and nothing else holds one that is
-   written inline. Hold
-   those entered since the last callback until the writer closes; any
-   outer to one held already were held along with it or before it. From
-   R 4.0 on that also raises their reference counts, so R code copies them
-   rather than take a pairlist cell or an attribute out from under the
-   writer. */
+   written inline. Hold those entered since the last callback until the
+   writer closes; any outer to one held already were held along with it or
+   before it. From R 4.0 on that also raises their reference counts, so R
+   code copies them rather than take a pairlist cell or an attribute out
+   from under the writer. */
 static void hold_in_progress(rws_writer* w)
 {
   for (rws_in_progress* p = w->in_progress; p != NULL && !p->held; p = p->outer) {
-    rws_pins_add(&w->pinned_objects, p->object);
+    /* What has an id is held already, or is about to be: see
+       rws_writer_track(). Each reference to it enters it again, and can
+       make a callback before it is found to be one. */
+    uint32_t id;
+    if (!rws_table_get(&w->table, p->object, &id))
+      rws_pins_add(&w->pinned_objects, p->object);
     p->held = true;
   }
 }
