@@ -145,34 +145,57 @@ static void register_object(rws_reader* r, SEXP x)
   SET_VECTOR_ELT(table->page, table->count++ % RWS_PAGE_SIZE, x);
 }
 
-/* A shared vector needs its id before its elements or attributes are
-   read so an environment among them can refer back to it. Without a
-   reference object in between, that would put the vector inside itself.
-   Check by id so a reference to a completed sibling takes constant
-   time even in a deeply nested list. */
-static void open_vector(rws_reader* r, R_xlen_t id)
+/*
+ * A shared object needs its id before its contents are read so an
+ * environment among them can refer back to it. Without a reference
+ * object in between, that would put the object inside itself, which R
+ * takes to be impossible: identical(), length() and `[[<-` then recurse
+ * or loop until R dies. So an object is open while what it contains is
+ * read, and a reference to it is refused unless a reference object has
+ * been entered since; see open_from.
+ *
+ * Check by id so a reference to a completed sibling takes constant
+ * time even in a deeply nested list. The ids are on a stack as well,
+ * for a pairlist to close the heads of all its runs of cells at once.
+ */
+static size_t open_object(rws_reader* r, R_xlen_t id)
 {
+  size_t mark = r->n_open;
   if (id < 0)
-    return;
+    return mark;
 
   size_t byte = (size_t) id / 8;
   if (byte >= r->open_size) {
     size_t size = byte < 32 ? 64 : 2 * (byte + 1);
-    uint8_t* bits = realloc(r->open_vectors, size);
+    uint8_t* bits = realloc(r->open_objects, size);
     if (bits == NULL)
       Rf_error("rws: cannot allocate memory");
     memset(bits + r->open_size, 0, size - r->open_size);
-    r->open_vectors = bits;
+    r->open_objects = bits;
     r->open_size = size;
   }
 
-  r->open_vectors[byte] |= 1u << (id % 8);
+  if (r->n_open == r->open_capacity) {
+    size_t capacity = r->open_capacity == 0 ? 64 : 2 * r->open_capacity;
+    R_xlen_t* ids = realloc(r->open_ids, capacity * sizeof(*ids));
+    if (ids == NULL)
+      Rf_error("rws: cannot allocate memory");
+    r->open_ids = ids;
+    r->open_capacity = capacity;
+  }
+
+  r->open_objects[byte] |= 1u << (id % 8);
+  r->open_ids[r->n_open++] = id;
+  return mark;
 }
 
-static void close_vector(rws_reader* r, R_xlen_t id)
+/* Close what was opened since open_object() returned 'mark'. */
+static void close_objects(rws_reader* r, size_t mark)
 {
-  if (id >= 0)
-    r->open_vectors[id / 8] &= ~(1u << (id % 8));
+  while (r->n_open > mark) {
+    R_xlen_t id = r->open_ids[--r->n_open];
+    r->open_objects[id / 8] &= ~(1u << (id % 8));
+  }
 }
 
 static SEXP read_ref(rws_reader* r)
@@ -182,8 +205,8 @@ static SEXP read_ref(rws_reader* r)
     rws_corrupt("reference to an unknown object");
 
   if (id >= (uint64_t) r->open_from && id / 8 < r->open_size &&
-      (r->open_vectors[id / 8] & (1u << (id % 8))))
-    rws_corrupt("recursive vector");
+      (r->open_objects[id / 8] & (1u << (id % 8))))
+    rws_corrupt("object contains itself");
 
   SEXP page = object_page(r, (R_xlen_t) (id / RWS_PAGE_SIZE));
   SEXP x = VECTOR_ELT(page, (R_xlen_t) (id % RWS_PAGE_SIZE));
@@ -409,7 +432,7 @@ static SEXP read_string(rws_reader* r)
 /* Like R's unserialize(), build the attribute pairlist in order and
    attach it once. Attribute values are ordinary items. Even the length
    of the object they describe may be unknown until a shared tail arrives. */
-static void read_attributes(rws_reader* r, SEXP x, R_xlen_t vector_id)
+static void read_attributes(rws_reader* r, SEXP x, R_xlen_t id)
 {
   SEXP head = R_NilValue;
   SEXP tail = R_NilValue;
@@ -450,9 +473,9 @@ static void read_attributes(rws_reader* r, SEXP x, R_xlen_t vector_id)
     }
     tail = cell;
     SET_TAG(cell, name);
-    open_vector(r, vector_id);
+    size_t mark = open_object(r, id);
     SEXP value = read_item(r);
-    close_vector(r, vector_id);
+    close_objects(r, mark);
     SETCAR(cell, value);
 
     if (name == R_ClassSymbol)
@@ -492,10 +515,10 @@ static R_xlen_t begin(rws_reader* r, SEXP x, uint8_t tag)
   return r->objects.count - 1;
 }
 
-static void finish(rws_reader* r, SEXP x, uint8_t tag, R_xlen_t vector_id)
+static void finish(rws_reader* r, SEXP x, uint8_t tag, R_xlen_t id)
 {
   if (tag & RWS_FLAG_ATTR)
-    read_attributes(r, x, vector_id);
+    read_attributes(r, x, id);
 }
 
 /*
@@ -503,13 +526,13 @@ static void finish(rws_reader* r, SEXP x, uint8_t tag, R_xlen_t vector_id)
  * therefore not kept. Most vectors have no attributes, and keeping every
  * one of them shows in the time it takes to read a list of small vectors.
  */
-static void finish_leaf(rws_reader* r, SEXP x, uint8_t tag, R_xlen_t vector_id)
+static void finish_leaf(rws_reader* r, SEXP x, uint8_t tag, R_xlen_t id)
 {
   if ((tag & RWS_FLAG_ATTR) == 0)
     return;
 
   keep(r, x);
-  read_attributes(r, x, vector_id);
+  read_attributes(r, x, id);
   release(r, 1);
 }
 
@@ -890,10 +913,10 @@ static SEXP read_list(rws_reader* r, uint8_t tag, SEXPTYPE type)
   keep(r, x);
   R_xlen_t id = begin(r, x, tag);
 
-  open_vector(r, id);
+  size_t mark = open_object(r, id);
   for (R_xlen_t i = 0; i < n; i++)
     SET_VECTOR_ELT(x, i, read_item(r));
-  close_vector(r, id);
+  close_objects(r, mark);
 
   finish(r, x, tag, id);
   release(r, 1);
@@ -950,9 +973,11 @@ static SEXP read_cells(rws_reader* r, uint8_t tag, SEXP* last)
       rws_set_cell_note(cell, flags >> RWS_CELL_NOTE_SHIFT);
 
     /* after its S4 bit, as in begin(), and ahead of anything in the list
-       that could refer back to it */
-    if (cell == x && (tag & RWS_FLAG_SHARED))
+       that could refer back to it; read_pairlist() closes it */
+    if (cell == x && (tag & RWS_FLAG_SHARED)) {
       register_object(r, x);
+      open_object(r, r->objects.count - 1);
+    }
 
     /* a tag is a symbol nearly always, but need not be: the hash tables
        of utils::hashtab() keep their keys there */
@@ -977,6 +1002,9 @@ static SEXP read_cells(rws_reader* r, uint8_t tag, SEXP* last)
 
 static RWS_NOINLINE SEXP read_pairlist(rws_reader* r, uint8_t tag)
 {
+  /* The head of each run contains every later run and the tail, so all
+     the heads stay open until the tail is read. */
+  size_t mark = r->n_open;
   SEXP last;
   SEXP x = read_cells(r, tag, &last);
 
@@ -998,6 +1026,7 @@ static RWS_NOINLINE SEXP read_pairlist(rws_reader* r, uint8_t tag)
   if (tail != R_NilValue)
     SETCDR(last, tail);
 
+  close_objects(r, mark);
   release(r, 1);
   return x;
 }
@@ -1018,10 +1047,11 @@ static RWS_NOINLINE SEXP read_promise(rws_reader* r, uint8_t tag)
      to it through the environment it is to be evaluated in */
   SEXP x = rws_new_promise();
   keep(r, x);
-  begin(r, x, tag);
+  R_xlen_t id = begin(r, x, tag);
   if (seen)
     rws_r.setlevels(x, seen);
 
+  size_t mark = open_object(r, id);
   rws_binding promise = { forced ? RWS_BINDING_FORCED : RWS_BINDING_DELAYED, R_NilValue, R_NilValue, R_NilValue, 0 };
   promise.code = read_item(r);
   keep(r, promise.code);
@@ -1034,11 +1064,12 @@ static RWS_NOINLINE SEXP read_promise(rws_reader* r, uint8_t tag)
     if (TYPEOF(promise.env) != ENVSXP)
       rws_corrupt("invalid promise environment");
   }
+  close_objects(r, mark);
 
   rws_set_promise(x, &promise);
   release(r, forced ? 2 : 1);
 
-  finish(r, x, tag, -1);
+  finish(r, x, tag, id);
   release(r, 1);
   return x;
 }
@@ -1091,7 +1122,7 @@ static RWS_NOINLINE SEXP read_closure(rws_reader* r, uint8_t tag)
   if (!read_postorder_marker(r, tag, &x)) {
     x = rws_new_closure(formals, body, env);
     keep(r, x);
-    begin(r, x, tag);
+    R_xlen_t id = begin(r, x, tag);
 
     int jit = 0;
     if (flags & RWS_CLOSURE_NOJIT)
@@ -1101,7 +1132,7 @@ static RWS_NOINLINE SEXP read_closure(rws_reader* r, uint8_t tag)
     if (jit != 0)
       rws_set_closure_jit(x, jit);
 
-    finish(r, x, tag, -1);
+    finish(r, x, tag, id);
     release(r, 1);
   }
 
@@ -1666,9 +1697,9 @@ static RWS_NOINLINE SEXP read_bare_object(rws_reader* r, uint8_t tag)
 {
   SEXP x = Rf_allocS4Object();
   keep(r, x);
-  begin(r, x, tag);
+  R_xlen_t id = begin(r, x, tag);
 
-  finish(r, x, tag, -1);
+  finish(r, x, tag, id);
   release(r, 1);
   return x;
 }
