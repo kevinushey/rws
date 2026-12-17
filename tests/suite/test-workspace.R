@@ -389,7 +389,7 @@ test_that("a lock taken while the bindings are assigned is not undone", {
     called <<- TRUE
     lockBinding("b", target)
   }
-  suppressMessages(trace("rm", bquote(.(lock)()), print = FALSE, where = baseenv()))
+  suppressMessages(trace("rm", as.call(list(lock)), print = FALSE, where = baseenv()))
   on.exit(suppressMessages(untrace("rm", where = baseenv())), add = TRUE)
   error <- tryCatch(rws_load(file, target), error = conditionMessage)
   skip_if_not(called, "bindings are removed without calling rm()")
