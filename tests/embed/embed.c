@@ -525,11 +525,13 @@ static int event_called;
 static int event_integer;
 
 /*
- * A writer or reader looks for an interrupt every 16 MiB, and a look runs
- * R code only if it finds one: R code that handles an interrupt can resume
- * what it interrupted. These tests run C code as that R code, from the
- * interrupt option that poll_fails() sets, at the first look after an
- * interrupt is noted.
+ * A writer looks for an interrupt once 16 MiB have gone through it. With
+ * R's interrupt flags at hand, a look runs R code only if it finds one: R
+ * code that handles an interrupt can resume what it interrupted. A reader,
+ * and a writer without the flags, run R's event handlers at every look, as
+ * R_CheckUserInterrupt() does. These tests run C code as R code that
+ * handles an interrupt, from the interrupt option that poll_fails() sets,
+ * at the first look after an interrupt is noted.
  */
 static void (*interrupt_hook)(void);
 
