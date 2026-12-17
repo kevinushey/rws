@@ -56,6 +56,49 @@ test_that("doubles that are floats are written as 32-bit keys without changing b
   })
 })
 
+test_that("a double is a float only when narrowing loses no bit", {
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    set.seed(380)
+    x <- as_float32(round(280 + cumsum(rnorm(32768, 0, 0.3)), 2))
+    x[10] <- NA
+
+    # Around the ends of the float range and of its subnormals, where
+    # narrowing drops different numbers of bits.
+    cases <- list(
+      list(3 * 2^-149, TRUE),
+      list(-3 * 2^-149, TRUE),
+      list(3 * 2^-150, FALSE),
+      list(2^-150, FALSE),
+      list(2^-149 * (1 + 2^-52), FALSE),
+      list(2^-126 - 2^-149, TRUE),
+      list(2^-126 + 2^-149, TRUE),
+      list(2^-126 + 2^-150, FALSE),
+      list(1 + 2^-23, TRUE),
+      list(1 + 2^-24, FALSE),
+      list(1 + 2^-52, FALSE),
+      list(2^-127 * 3, TRUE),
+      list(2^128, FALSE),
+      list(-(2 - 2^-24) * 2^127, FALSE),
+      list(-Inf, TRUE)
+    )
+    for (case in cases) {
+      value <- case[[1]]
+      float <- case[[2]]
+      expect_identical(identical(writeBin(as_float32(value), raw()), writeBin(value, raw())), float)
+
+      # NA is already the one double that is not a float.
+      y <- x
+      y[20] <- value
+      for (mode in c("balanced", "compact")) {
+        bytes <- rws_serialize(y, mode)
+        expect_identical(has_feature(bytes, 11), float)
+        expect_true(identical(writeBin(y, raw()), writeBin(rws_unserialize(bytes), raw())))
+      }
+    }
+  })
+})
+
 test_that("compact mode alone writes the keys when they are smaller", {
   compression_test({
     Sys.unsetenv(compression_switches)
