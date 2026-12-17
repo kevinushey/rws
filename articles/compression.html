@@ -191,7 +191,7 @@ columns, even if a later predictor makes every row different.</p>
 <span><span class="va">qr_matrix</span> <span class="op">&lt;-</span> <span class="va">fit</span><span class="op">$</span><span class="va">qr</span><span class="op">$</span><span class="va">qr</span></span>
 <span><span class="fu">sizes</span><span class="op">(</span><span class="va">qr_matrix</span><span class="op">)</span></span></code></pre></div>
 <pre><code><span><span class="co">##     none     fast balanced  compact </span></span>
-<span><span class="co">##   640431    44188     4935     4866</span></span></code></pre>
+<span><span class="co">##   640431    44711     4935     4866</span></span></code></pre>
 <div class="sourceCode" id="cb9"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/base/identical.html" class="external-link">identical</a></span><span class="op">(</span><span class="fu"><a href="../reference/rws_write.html">rws_unserialize</a></span><span class="op">(</span><span class="fu"><a href="../reference/rws_write.html">rws_serialize</a></span><span class="op">(</span><span class="va">qr_matrix</span><span class="op">)</span><span class="op">)</span>, <span class="va">qr_matrix</span><span class="op">)</span></span></code></pre></div>
 <pre><code><span><span class="co">## [1] TRUE</span></span></code></pre>
@@ -243,9 +243,10 @@ level 6 and keeps it only when smaller.</p>
 <code>compress = FALSE</code>. From this build on, upgrade readers
 before writers. A newer writer can use an encoding that an older reader
 lacks.</p>
-<p>The reader checks the format version and required features before
-restoring workspace bindings. Other errors can occur later in a load, so
-use a fresh environment if partial results would be a problem.</p>
+<p>The reader checks the format version and required features before it
+reads any values. Other errors can occur later in a load, but
+<code><a href="../reference/rws_save.html">rws_load()</a></code> assigns nothing until it has read the whole
+file.</p>
 <p>The format is provisional until the first CRAN release of rws. Until
 then, a later build may not read files or raw vectors written now, and
 this build cannot read those saved by earlier builds. Starting with the

@@ -101,7 +101,7 @@ including unnamed cells and attributes on the cells. As the source
 of a workspace, <code>envir</code> supplies named bindings only. A cell without
 a name causes an error and cell attributes are omitted.
 If a name to load is already bound more than once in <code>envir</code>,
-<code>rws_load()</code> stops before replacing that name.</p>
+<code>rws_load()</code> stops without assigning anything.</p>
 <p>References to <code>envir</code> itself, such as the environments of functions
 defined in it, are stored symbolically. After <code>rws_load()</code> they refer to
 the environment that was loaded into.</p>
@@ -149,10 +149,17 @@ environment of that name.</p>
 its share of a per-stream allowance, is given a table sized for its
 bindings. The allowance is at least a million chains, or the file's
 size if larger, shared across all hashed environments in the stream.</p>
-<p><code>rws_load()</code> assigns each binding as it reads it. If the load fails,
-earlier assignments can remain in <code>envir</code>. To keep your workspace
-intact, load into a fresh environment created with <code><a href="https://rdrr.io/r/base/environment.html" class="external-link">new.env()</a></code> and
-use that environment only after <code>rws_load()</code> succeeds.</p>
+<p><code>rws_load()</code> reads the whole file before it assigns anything to
+<code>envir</code>, and then checks that it can assign every binding. If reading
+or a check fails, <code>envir</code> is left as it was. Reading can still load
+packages and run the methods of registered wrappers, and what they do
+is not undone. Those methods see <code>envir</code> as it was before the load.
+Past the checks, two things can still stop the assignments partway,
+leaving the bindings assigned before the error: running out of
+memory, and, in R 3.6, R code run by the <code><a href="https://rdrr.io/r/base/rm.html" class="external-link">rm()</a></code> call that removes a
+binding to make way for one of the other kind (active or ordinary),
+if it changes <code>envir</code> so that a later binding can no longer be
+assigned.</p>
     </div>
     <div class="section level2">
     <h2 id="replacing-files">Replacing files<a class="anchor" aria-label="anchor" href="#replacing-files"></a></h2>
@@ -180,13 +187,14 @@ access control list. Linux links to open file descriptors, such as
 This build reads and writes only format 1, even with compression off.
 It rejects other format versions before restoring any workspace
 bindings. It cannot read files or raw vectors saved by earlier builds,
-and those that predate format 2 can fail partway through a load.
+and those that predate format 2 can be rejected only after part of
+them has been read.
 Until the first CRAN release, a later build may not read files and raw
 vectors written by this one.</p>
 <p>A file or raw vector must contain exactly one stream. Readers reject
 trailing bytes, including a second stream. This check happens at the
-end, so <code>rws_load()</code> may already have assigned bindings. There is no
-checksum for the whole stream. A change to a value can go undetected.</p>
+end, before <code>rws_load()</code> assigns any bindings. There is no checksum
+for the whole stream. A change to a value can go undetected.</p>
 <p>Starting with the first CRAN release, files and raw vectors written
 by a release in any compression mode will be readable by all
 subsequent releases. This covers restored values and documented

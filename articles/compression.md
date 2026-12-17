@@ -120,7 +120,7 @@ sizes(qr_matrix)
 ```
 
     ##     none     fast balanced  compact 
-    ##   640431    44188     4935     4866
+    ##   640431    44711     4935     4866
 
 ``` r
 
@@ -177,9 +177,10 @@ This build reads and writes only format 1, even with `compress = FALSE`.
 From this build on, upgrade readers before writers. A newer writer can
 use an encoding that an older reader lacks.
 
-The reader checks the format version and required features before
-restoring workspace bindings. Other errors can occur later in a load, so
-use a fresh environment if partial results would be a problem.
+The reader checks the format version and required features before it
+reads any values. Other errors can occur later in a load, but
+[`rws_load()`](https://kevinushey.github.io/rws/reference/rws_save.md)
+assigns nothing until it has read the whole file.
 
 The format is provisional until the first CRAN release of rws. Until
 then, a later build may not read files or raw vectors written now, and

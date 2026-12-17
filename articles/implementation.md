@@ -174,6 +174,27 @@ shadowed bindings in a block of named variables. Either lets older
 readers stop before restoring any workspace bindings. Old files that
 lost a hidden value cannot recover it.
 
+[`rws_load()`](https://kevinushey.github.io/rws/reference/rws_save.md)
+leaves the destination alone until it has read the end marker. The
+visible bindings are read into one new environment, where R makes each
+cell with any promise, lock or active function, and where a name that
+comes twice without being marked as shadowed is rejected. Each shadowed
+binding gets a temporary environment of its own, as above. Once the
+stream has ended, the reader checks that every binding can take the
+place of what the destination has, and only then assigns them all and
+inserts the shadowed cells. A damaged value, trailing data or a locked
+binding that cannot be replaced leaves the destination as it was.
+Wrapper methods run during the read and see the destination as it was
+before the load.
+
+Past the checks, the assignments can stop partway only for want of
+memory, or in R 3.6. R 3.6 has no `R_removeVarFromFrame()`, so to make
+way for a binding of the other kind, active or ordinary, rws removes the
+old one by calling [`rm()`](https://rdrr.io/r/base/rm.html), and R code
+run there (a trace, for instance) can change the destination. After such
+a removal rws checks each later binding again and stops at the first
+that can no longer be assigned.
+
 An active binding normally stays unevaluated. There is an exception when
 R serializes compiled code or the private state of an ALTREP object. To
 check whether an environment is a namespace, R can call an active
