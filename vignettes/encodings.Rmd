@@ -72,7 +72,6 @@ its header when it uses the encoding.
 | Palette | — | opt-in | yes | `RWS_PALETTE` | 9 |
 | Double dictionary | — | opt-in | yes | `RWS_DOUBLE_DICTIONARY` | 27 |
 | Patches | — | opt-in | yes | `RWS_PATCHES` | 8 |
-| XOR with the previous double | — | opt-in | yes | `RWS_XOR64` | 11 |
 | **Columns** | | | | | |
 | Stable grouping | — | opt-in | yes | `RWS_GROUP` | 13 |
 | Linear prediction | — | opt-in | yes | `RWS_LINEAR` | 13 |
@@ -132,8 +131,6 @@ still costs the time of its trial.
 | Palette | compact | 1,000 distinct doubles | 421,110 | 305,800 | 27% | 6.9 → 6.8 | 1.2 → 0.1 |
 | Double dictionary | compact | ratios of integers from 1 to 80 | 634,676 | 440,488 | 31% | 9.2 → 10.0 | 1.2 → 0.2 |
 | Patches | compact | 0 to 15 with 400 large outliers | 108,300 | 102,516 | 5% | 7.4 → 7.4 | 0.2 → 0.4 |
-| XOR with the previous double | compact | noisy sine wave | 1,108,698 | 1,108,698 | 0% | 2.8 → 3.4 | 0.4 → 0.4 |
-| XOR with the previous double | compact, `RWS_ORDERED=0` | noisy sine wave | 1,206,575 | 1,164,504 | 3% | 1.9 → 2.4 | 0.2 → 0.5 |
 | Stable grouping | compact | departure minute by flight | 525,165 | 399,703 | 24% | 9.3 → 11.5 | 0.1 → 1.2 |
 | Linear prediction | compact | width close to length | 470,998 | 454,439 | 4% | 9.7 → 9.9 | 1.1 → 0.6 |
 | Mixed radix | compact | HHMM times and delays | 181,963 | 180,272 | 1% | 11.1 → 13.8 | 1.6 → 1.6 |
@@ -171,13 +168,10 @@ differences in balanced mode because prediction from adjacent values
 already finds most of the pattern. With prediction off, integer
 differences save 63%.
 
-Two compact encodings saved nothing on any input we tried with the
-compact defaults. Ordered doubles won every block where XOR with the
-previous double would have helped. With ordered doubles off, XOR saved
-1.8% to 3.5% on five of the eight inputs we tried, including the sine
-wave above. Likewise, stable grouping won wherever group lookup would
-have helped. Without grouping, group lookup saved 27% when each of
-5,000 planes appears about 40 times, but only 9% with 20,000 planes and
+One compact encoding saved nothing on any input we tried with the
+compact defaults: stable grouping won wherever group lookup would have
+helped. Without grouping, group lookup saved 27% when each of 5,000
+planes appears about 40 times, but only 9% with 20,000 planes and
 nothing with 50,000.
 
 ## Notes on each encoding
@@ -240,9 +234,6 @@ mode skips it
 **Patches** pack a narrow range and store up to 1,024 exceptions
 with their positions
 ([patches.md](https://github.com/kevinushey/rws/blob/main/tools/patches.md)).
-**XOR with the previous double** shuffles and compresses the XOR of
-successive bit patterns
-([xor64.md](https://github.com/kevinushey/rws/blob/main/tools/xor64.md)).
 
 ### Columns
 

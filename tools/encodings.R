@@ -112,9 +112,6 @@ counts <- sample(0:15, n, replace = TRUE)
 counts[sample(n, 400)] <- sample.int(1e9, 400)
 inputs$counts <- counts
 
-set.seed(10)
-inputs$sensor <- 20 + 5 * sin(seq_len(n) / 1000) + rnorm(n, sd = 0.01)
-
 set.seed(11)
 missing <- runif(1e5) < 0.2
 inputs$masked <- replicate(
@@ -282,8 +279,6 @@ cases <- list(
   case("palette", "compact", "palette", "RWS_PALETTE"),
   case("double dictionary", "compact", "ratios", "RWS_DOUBLE_DICTIONARY"),
   case("patches", "compact", "counts", "RWS_PATCHES"),
-  case("xor64", "compact", "sensor", "RWS_XOR64"),
-  case("xor64", "compact", "sensor", "RWS_XOR64", extra = c(RWS_ORDERED = "0")),
   case("missing masks", "compact", "masked", "RWS_MISSING_MASKS"),
   case("missing masks", "compact", "masked_logical", "RWS_MISSING_MASKS"),
   case("stable grouping", "compact", "grouped", "RWS_GROUP"),
