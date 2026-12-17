@@ -11,6 +11,9 @@ jobs:
   pkgdown:
     runs-on: ubuntu-latest
 
+    # for a runner that hangs, or that GitHub loses contact with
+    timeout-minutes: 35
+
     concurrency:
       group: pkgdown-${{ github.ref }}
 
