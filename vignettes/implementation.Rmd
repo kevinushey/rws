@@ -163,12 +163,14 @@ Looking up names alone loses this information.
 For a plain frame with any of these properties, the writer walks its
 cells in order. Each record holds a tag (possibly `NULL`), a value,
 the binding flags and any attributes. A promise is written as an object.
-The reader creates the environment with all its cells in place and
-registers it before reading the values. A binding can therefore refer
-back to the environment. Removing a binding can leave dimensions on
-an earlier cell that no longer match the length of the frame. The
-reader keeps those dimensions just as it would on a standalone
-pairlist. Ordinary frames keep their existing encoding.
+The reader creates the environment with its first cell and registers
+it before reading any value, then adds each later cell once the one
+before it is read. A binding can therefore refer back to the
+environment, and a truncated frame makes no more cells than its input
+holds. Removing a binding can leave dimensions on an earlier cell that
+no longer match the length of the frame. The reader keeps those
+dimensions just as it would on a standalone pairlist. Ordinary frames
+keep their existing encoding.
 
 Hashed environments still need their hash chains. A workspace must
 restore named variables into an existing environment. In these cases
