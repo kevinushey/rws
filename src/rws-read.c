@@ -1045,6 +1045,30 @@ static RWS_NOINLINE SEXP read_promise(rws_reader* r, uint8_t tag)
 
 /* ---- closures ---- */
 
+/* R_mkClosure() follows the formals to R_NilValue without checking the
+   type of each cell, so a tail that is not a pairlist, or that leads
+   back into the list, crashes it or never returns; R before 4.5 checks
+   nothing at all. Find a cycle with two pointers, one going at half
+   the speed of the other. */
+static bool valid_formals(SEXP formals)
+{
+  SEXP slow = formals;
+  SEXP fast = formals;
+  for (;;) {
+    for (int i = 0; i < 2; i++) {
+      if (fast == R_NilValue)
+        return true;
+      if (TYPEOF(fast) != LISTSXP || TYPEOF(TAG(fast)) != SYMSXP)
+        return false;
+      fast = CDR(fast);
+    }
+
+    slow = CDR(slow);
+    if (slow == fast)
+      return false;
+  }
+}
+
 static RWS_NOINLINE SEXP read_closure(rws_reader* r, uint8_t tag)
 {
   uint8_t flags = rws_get_u8(r);
@@ -1058,7 +1082,7 @@ static RWS_NOINLINE SEXP read_closure(rws_reader* r, uint8_t tag)
   SEXP env = read_item(r);
   keep(r, env);
 
-  if (TYPEOF(formals) != LISTSXP && formals != R_NilValue)
+  if (!valid_formals(formals))
     rws_corrupt("invalid closure formals");
   if (TYPEOF(env) != ENVSXP)
     rws_corrupt("invalid closure environment");
