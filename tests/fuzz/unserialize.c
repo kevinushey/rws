@@ -7,8 +7,8 @@
  * sanitizer report or a leak is a finding, and so is
  *
  * - an object returned that contains itself other than through an
- *   environment, which R's own functions recurse into without end
- *   (#318, #339), and
+ *   environment, external pointer or weak reference, which R's own
+ *   functions recurse into without end (#318, #339), and
  * - reaching the limit on cons cells set below.
  */
 
@@ -129,9 +129,10 @@ int LLVMFuzzerInitialize(int* argc, char*** argv)
  * A depth-first walk of what the reader returned, in colours: an object
  * on the path from the root is grey, and one whose children have all
  * been walked is black. Reaching a grey object again is a cycle.
- * Environments are not on the path, as cycles through them are
- * legitimate; their bindings are walked as roots of their own once the
- * walk from the object is done.
+ * References (environments, external pointers and weak references) are
+ * not on the path: R's own walkers do not go through them, and the reader
+ * lets a cycle pass through one (#335). Their children are walked as roots
+ * of their own once the walk from the object is done.
  */
 
 enum { WHITE, GREY, BLACK };
@@ -251,6 +252,11 @@ static int has_children(SEXP x)
   }
 }
 
+static int is_reference(SEXP x)
+{
+  return TYPEOF(x) == ENVSXP || TYPEOF(x) == EXTPTRSXP || TYPEOF(x) == WEAKREFSXP;
+}
+
 /* The child of 'x' at 'i', or NULL past the last one. */
 static SEXP child(SEXP x, R_xlen_t i)
 {
@@ -259,6 +265,8 @@ static SEXP child(SEXP x, R_xlen_t i)
   i--;
 
   switch (TYPEOF(x)) {
+  case ENVSXP:
+    return i == 0 ? R_ParentEnv(x) : i == 1 ? FRAME(x) : i == 2 ? HASHTAB(x) : NULL;
   case LISTSXP:
   case LANGSXP:
   case DOTSXP:
@@ -281,16 +289,19 @@ static SEXP child(SEXP x, R_xlen_t i)
 }
 
 /* R's own environments are left out: their contents are not the input's. */
-static void note_environment(SEXP env)
+static void note_reference(SEXP x)
 {
-  if (env == R_GlobalEnv || env == R_BaseEnv || env == R_EmptyEnv || env == R_BaseNamespace ||
-      R_IsNamespaceEnv(env) || R_IsPackageEnv(env) || colour_of(env) != WHITE)
+  if (colour_of(x) != WHITE)
+    return;
+  if (TYPEOF(x) == ENVSXP &&
+      (x == R_GlobalEnv || x == R_BaseEnv || x == R_EmptyEnv || x == R_BaseNamespace ||
+       R_IsNamespaceEnv(x) || R_IsPackageEnv(x)))
     return;
 
-  set_colour(env, BLACK);
+  set_colour(x, BLACK);
   if (pending_used == pending_size)
     pending = grow(pending, &pending_size, sizeof(SEXP));
-  pending[pending_used++] = env;
+  pending[pending_used++] = x;
 }
 
 static void report_cycle(SEXP x)
@@ -306,8 +317,8 @@ static void report_cycle(SEXP x)
 
 static void walk(SEXP root)
 {
-  if (TYPEOF(root) == ENVSXP) {
-    note_environment(root);
+  if (is_reference(root)) {
+    note_reference(root);
     return;
   }
   if (!has_children(root) || colour_of(root) != WHITE)
@@ -328,8 +339,8 @@ static void walk(SEXP root)
       continue;
     }
 
-    if (TYPEOF(x) == ENVSXP) {
-      note_environment(x);
+    if (is_reference(x)) {
+      note_reference(x);
       continue;
     }
     if (!has_children(x))
@@ -362,11 +373,10 @@ static void check_result(SEXP x)
   walk(x);
 
   while (pending_used > 0) {
-    SEXP env = pending[--pending_used];
-    walk(ATTRIB(env));
-    walk(R_ParentEnv(env));
-    walk(FRAME(env));
-    walk(HASHTAB(env));
+    SEXP x = pending[--pending_used];
+    SEXP c;
+    for (R_xlen_t i = 0; (c = child(x, i)) != NULL; i++)
+      walk(c);
   }
 }
 
