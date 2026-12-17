@@ -136,6 +136,10 @@ jobs:
         if: runner.os == 'Linux' && matrix.config.r == 'release'
         run: bash tools/test-fast-math.sh
 
+      - name: Check that a header change rebuilds the objects that include it
+        if: runner.os == 'Linux' && matrix.config.r == 'release'
+        run: Rscript tools/test-header-dependencies.R
+
       # Seed one cache per runner image for the whole matrix.
       - name: Collect packages under their Ubuntu mirror paths
         id: mirror

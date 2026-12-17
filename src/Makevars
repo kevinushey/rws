@@ -1,1 +1,15 @@
 PKG_CPPFLAGS = -I../inst/include -DRWS_R_PACKAGE
+
+# R runs make without a goal, and so the first target here would be the
+# only one built.
+all: $(SHLIB)
+
+# An install from a checkout keeps the objects in src/, and make rebuilds
+# only those older than their own .c file unless told what else they read.
+# Every object depends on every header, rws-zstd.o too, so that no list of
+# which source includes which header has to be kept by hand.
+# tools/test-header-dependencies.R checks this list against the sources.
+RWS_HEADERS = rws-internal.h rws-compat.h rws-r.h rws-format.h rws-zstd.h \
+  rws-zstd-symbols.h ../inst/include/rws.h
+
+$(OBJECTS): $(RWS_HEADERS)
