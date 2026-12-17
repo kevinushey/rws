@@ -93,7 +93,7 @@ checks them against the object definitions in `tests/fixtures/values.R`.
 The manifest records each file's writer commit and checksum. Two
 writers wrote format 1 directly, with its digest: when the XOR encoding
 was removed (#368), `e2cf3f1` wrote `filters.rws` again, and when its
-tag and feature bit were given to float32 values (#380), `9158922`
+tag and feature bit were given to float32 values (#380), `56a5239`
 wrote `float32.rws`. The other writers wrote format 2, which was
 renumbered as format 1 without other changes, so the version byte of
 each of their files was rewritten from 2 to 1. Format 1 then gained the
