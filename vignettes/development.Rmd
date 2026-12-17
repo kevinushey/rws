@@ -96,7 +96,9 @@ The manifest records each file's writer commit and checksum. Apart from
 from 2 to 1. Format 1 then gained the digest that ends every stream,
 which was appended to each file without changing its other bytes. When
 the XOR encoding was removed (#368), `e2cf3f1` wrote `filters.rws`
-again, in format 1 and with its digest.
+again, in format 1 and with its digest. `9158922` wrote `float32.rws`
+in format 1 when the XOR encoding's tag and feature bit were given to
+float32 values (#380).
 The first snapshot used commit `395b94a`, R 4.6.1,
 `aarch64-apple-darwin23` and `C.UTF-8`. Keeping these regression inputs
 does not extend the release guarantee to development builds.

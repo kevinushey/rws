@@ -24,3 +24,4 @@ derived.rws	7976eae	compact	eb20aa965c230111958b2027757ff0bb	Remainders and affi
 groups.rws	7976eae	compact	fa7e165dbb172d88207a7bad5548c09a	Raw grouping and grouped integer deltas
 lookup.rws	7976eae	compact	8a767c91f9701b3d70b99480df4159bd	Oldest prediction key, shifts between dictionary blocks, aliases and stride
 radix.rws	7976eae	compact	a231bdb8cc2e456a894c0e045e8dfe32	Mixed-radix values, deltas and differences between clock times
+float32.rws	9158922	compact	b9644e47c3362a3070d25e7fff6bf7de	Differences and keys of float32 values, with NA, NaN, signed zero, a subnormal and infinities
