@@ -399,10 +399,10 @@ static inline void rws_set_cell_note(SEXP cell, int note, rws_use use)
  * was not and its default stands in for it. missing() goes by this, and
  * for an argument with a default it is all that missing() has to go by.
  */
-static inline int rws_binding_missing(SEXP sym, SEXP env)
+static inline int rws_binding_missing(SEXP sym, SEXP env, rws_use use)
 {
-  SEXP cell = rws_binding_cell(sym, env, RWS_USE_MISSING);
-  return cell != NULL ? rws_cell_note(cell, RWS_USE_MISSING) : 0;
+  SEXP cell = rws_binding_cell(sym, env, use);
+  return cell != NULL ? rws_cell_note(cell, use) : 0;
 }
 
 /* Signal the error that rws_set_binding_missing() would, before there is a binding to set. */
@@ -750,9 +750,12 @@ static inline void rws_get_binding(SEXP sym, SEXP env, rws_binding* binding)
      call put there can still have it */
   switch (binding->type) {
   case RWS_BINDING_MISSING:
+    binding->missing = rws_binding_missing(sym, env, RWS_USE_MISSING);
+    break;
   case RWS_BINDING_DELAYED:
   case RWS_BINDING_FORCED:
-    binding->missing = rws_binding_missing(sym, env);
+    /* a default, or any other promise */
+    binding->missing = rws_binding_missing(sym, env, RWS_USE_PROMISES);
     break;
   default:
     break;

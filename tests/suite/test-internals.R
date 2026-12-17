@@ -171,6 +171,39 @@ test_that("the error names what needed the internal", {
     rws_unserialize(bytes),
     sprintf("^rws: R %s does not have SETLEVELS, which rws needs for missing arguments$", getRversion())
   )
+
+  # a promise that no argument was left out for
+  skip_unless_optional("LEVELS")
+  delayed <- new.env(parent = emptyenv())
+  delayedAssign("x", 1 + 1, eval.env = baseenv(), assign.env = delayed)
+  forget_internals("LEVELS")
+  on.exit(forget_internals("LEVELS", FALSE), add = TRUE)
+  expect_error(
+    rws_serialize(delayed),
+    sprintf("^rws: R %s does not have LEVELS, which rws needs for promises$", getRversion())
+  )
+})
+
+test_that("the growable bit needs SETLEVELS only where R serializes it", {
+  skip_unless_optional("SETLEVELS")
+  x <- structure(integer(20L), note = 1L)
+  bytes <- rws_serialize(x, compress = FALSE)
+  expect_identical(tail(bytes, 2L), as.raw(c(0x00, 0x1f)))
+  # the marker of an R that wrote the bit, on the end of the attributes
+  marked <- bytes
+  marked[length(marked) - 1L] <- as.raw(0x20)
+
+  forget_internals("SETLEVELS")
+  on.exit(forget_internals("SETLEVELS", FALSE))
+  expect_identical(rws_unserialize(bytes), x)
+  if (getRversion() < "4.6.0") {
+    expect_error(
+      rws_unserialize(marked),
+      sprintf("^rws: R %s does not have SETLEVELS, which rws needs for the growable bit of vectors$", getRversion())
+    )
+  } else {
+    expect_identical(rws_unserialize(marked), x)
+  }
 })
 
 test_that("a wrapper is read as a copy under an R without R_tryWrap", {
