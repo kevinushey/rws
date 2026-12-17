@@ -1201,6 +1201,18 @@ test_that("serializing to memory leaves blocks in their vectors past a look for 
     expect_identical(borrowed_size(x, mode), 2^24 + 2^20)
 })
 
+test_that("balanced leaves prediction keys unmade past a look for an interrupt", {
+  # Before a callback, balanced makes the keys it put off, as R code could
+  # change the vectors they come from. A look that finds no interrupt is
+  # no callback.
+  compression_test({
+    Sys.unsetenv("RWS_PREDICT")
+    set.seed(253)
+    x <- list(sample.int(5000L, 131072L, TRUE), random_raw(2^24 + 2^20))
+    expect_identical(.Call(rws:::r_rws_diagnostics, x)[["predict_key_rows"]], 0)
+  })
+})
+
 test_that("serializing to memory with compression gives the bytes that writing to a file does", {
   block <- 2^18
   large <- random_doubles(1e5)

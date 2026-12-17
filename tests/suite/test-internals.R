@@ -100,6 +100,14 @@ test_that("without R's interrupt flags, a write looks for an interrupt as R does
   for (mode in c("fast", "balanced"))
     expect_identical(borrowed_size(x, mode), 0)
 
+  # and balanced makes the prediction keys it put off
+  compression_test({
+    Sys.unsetenv("RWS_PREDICT")
+    set.seed(253)
+    keys <- sample.int(5000L, 131072L, TRUE)
+    expect_identical(.Call(rws:::r_rws_diagnostics, list(keys, x))[["predict_key_rows"]], 131072)
+  })
+
   # They include R's look at a time limit.
   workspace <- long_workspace()
   file <- tempfile(fileext = ".rws")
