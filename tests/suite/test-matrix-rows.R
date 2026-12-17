@@ -63,6 +63,14 @@ test_that("a vector whose values repeat far apart takes a dictionary of one colu
         expect_true(identical(restored, x, num.eq = FALSE, single.NA = FALSE, attrib.as.set = FALSE))
         expect_identical(writeBin(as.vector(restored), raw()), writeBin(as.vector(x), raw()))
       }
+
+      # A shifted copy reuses chunks of the first vector, not a second dictionary.
+      shifted <- list(values[ids], values[ids][-1L])
+      bytes <- rws_serialize(shifted, mode)
+      expect_true(has_feature(bytes, 29))
+      expect_true(has_feature(bytes, 33))
+      expect_lt(length(bytes), length(rws_serialize(values[ids], mode)) + 100)
+      expect_true(identical(rws_unserialize(bytes), shifted, num.eq = FALSE, single.NA = FALSE))
     }
   })
 })
