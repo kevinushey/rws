@@ -1387,9 +1387,11 @@ static void write_bindings(rws_writer* w, SEXP env, SEXP names, bool reverse)
 
     /* What the binding holds is written after its name, and a forced
        value after its code. R code that a callback runs in between can
-       remove the binding, and with it the last reference to both. */
-    PROTECT(binding.value);
-    PROTECT(binding.code);
+       remove the binding, and with it the last reference to both. So
+       they are in progress from here, as in write_value(). */
+    rws_in_progress value = { binding.value, false, w->in_progress };
+    rws_in_progress code = { binding.code, false, &value };
+    w->in_progress = &code;
 
     /* As for plain frames, keeping a binding cell does not keep its
        contents alive if a later callback removes that binding. */
@@ -1443,7 +1445,7 @@ static void write_bindings(rws_writer* w, SEXP env, SEXP names, bool reverse)
       break;
     }
 
-    UNPROTECT(2);
+    w->in_progress = value.outer;
   }
 
   if (count != 0)

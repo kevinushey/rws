@@ -541,7 +541,8 @@ static void release_pins(rws_pins* pins, bool lower_counts)
 }
 
 /* R code can drop the last reference to an object that the writer is in
-   the middle of, and nothing else holds one that is written inline. Hold
+   the middle of, or is about to write, and nothing else holds one that is
+   written inline. Hold
    those entered since the last callback until the writer closes; any
    outer to one held already were held along with it or before it. From
    R 4.0 on that also raises their reference counts, so R code copies them

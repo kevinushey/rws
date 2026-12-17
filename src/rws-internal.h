@@ -561,7 +561,8 @@ typedef struct rws_pins {
   size_t used; /* of the newest vector */
 } rws_pins;
 
-/* An object that write_value() is in the middle of; see hold_in_progress(). */
+/* An object that the writer is in the middle of, or has read and is about
+   to write; see hold_in_progress(). */
 typedef struct rws_in_progress {
   SEXP object;
   bool held; /* in 'pinned_objects' */
