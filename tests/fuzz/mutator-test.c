@@ -1,9 +1,10 @@
 /*
  * Checks that the mutator in mutator.c rewrites one block of a stream so
  * that the block decodes to what LLVMFuzzerMutate() made of it, leaves the
- * other blocks as they were, and stays within the room it is given. The
- * stream is made here, so where its blocks are is known without parsing
- * them as the mutator does.
+ * other blocks as they were, stays within the room it is given, and ends
+ * the stream with the digest of what it then holds. The stream is made
+ * here, so where its blocks are is known without parsing them as the
+ * mutator does.
  */
 
 #include <stdbool.h>
@@ -71,6 +72,9 @@ static uint8_t stream[16384];
 static size_t stream_size;
 static size_t block_start[BLOCKS + 1];
 
+/* The header up to the end of its bitmap, which the digest hashes last. */
+enum { HEADER = RWS_BITMAP_OFFSET + 8 };
+
 static rws_zstd_encoder* encoder;
 static rws_zstd_decoder* decoder;
 
@@ -113,7 +117,17 @@ static void make_stream(void)
     n += m;
   }
   block_start[BLOCKS] = n;
-  stream_size = n;
+
+  uint64_t digest = rws_hash_stream(stream, n, HEADER);
+  memcpy(stream + n, &digest, sizeof(digest));
+  stream_size = n + RWS_DIGEST_SIZE;
+}
+
+static bool has_digest(const uint8_t* out, size_t n)
+{
+  uint64_t digest;
+  memcpy(&digest, out + n - RWS_DIGEST_SIZE, sizeof(digest));
+  return digest == rws_hash_stream(out, n - RWS_DIGEST_SIZE, HEADER);
 }
 
 /* Decodes the block of 'out' at 'pos' and returns where it ends, or 0 if
@@ -148,9 +162,11 @@ static int check_mutation(unsigned seed, size_t room, bool* stored_as_is)
   size_t n = rws_fuzz_mutate(out, stream_size, stream_size + room, seed);
   check(n <= stream_size + room, "the stream outgrew its room", seed);
 
+  check(has_digest(out, n), "the digest is not that of the mutated stream", seed);
+
   if (mutated == out) {
     check(n == stream_size && out[0] == (uint8_t) (stream[0] ^ 0xff) &&
-            memcmp(out + 1, stream + 1, stream_size - 1) == 0,
+            memcmp(out + 1, stream + 1, block_start[BLOCKS] - 1) == 0,
           "a mutation of the stream's bytes changed more than they were", seed);
     return -1;
   }
@@ -162,7 +178,7 @@ static int check_mutation(unsigned seed, size_t room, bool* stored_as_is)
     uint8_t decoded[4096];
     uint8_t method;
     size_t end = decode_block(out, pos, b, decoded, &method);
-    if (end == 0 || end > n) {
+    if (end == 0 || end > n - RWS_DIGEST_SIZE) {
       check(false, "a block does not decode", seed);
       return BLOCKS;
     }
@@ -187,7 +203,7 @@ static int check_mutation(unsigned seed, size_t room, bool* stored_as_is)
     }
     pos = end;
   }
-  check(pos == n, "the stream does not end after its blocks", seed);
+  check(pos == n - RWS_DIGEST_SIZE, "the digest does not follow the blocks", seed);
   return changed;
 }
 

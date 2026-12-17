@@ -5,6 +5,7 @@
  * bytes are mostly rejected by Zstandard itself. Blocks are found as
  * rws_read_block_header() in src/rws-format.c finds them. A stream that
  * does not parse is mutated as plain bytes, as it would be without this.
+ * Either way, the stream is then given the digest of what it holds.
  */
 
 #include <stdbool.h>
@@ -209,16 +210,21 @@ static uint64_t next_random(uint64_t* state)
   return z ^ (z >> 31);
 }
 
-/* Each block that this can rewrite is equally likely to be chosen. */
+/* Each block that this can rewrite is equally likely to be chosen. The
+   blocks end where the digest starts. */
 static bool choose_block(const uint8_t* data, size_t size, uint64_t* random, block* chosen)
 {
-  size_t pos = first_block(data, size);
+  if (size < RWS_DIGEST_SIZE)
+    return false;
+
+  size_t end = size - RWS_DIGEST_SIZE;
+  size_t pos = first_block(data, end);
   if (pos == 0)
     return false;
 
   uint64_t seen = 0;
   block b;
-  while (pos < size && parse_block(data, size, pos, &b)) {
+  while (pos < end && parse_block(data, end, pos, &b)) {
     bool zstd = b.codec == RWS_CODEC_ZSTD && b.layout != SIZED;
     bool plain = b.codec == RWS_CODEC_STORED && b.layout == UNFILTERED;
     if ((zstd || plain) && next_random(random) % ++seen == 0)
@@ -303,14 +309,35 @@ static size_t rewrite_block(uint8_t* data, size_t size, size_t max_size, const b
   return size - old_size + new_size;
 }
 
+/*
+ * The reader checks a stream's digest before anything after the header
+ * (rws_reader_check_memory() in src/rws-io.c), so a mutation that left
+ * it would reach nothing else. The header that it hashes last ends with
+ * the bitmap, as rws_decode_header() reads it.
+ */
+static void set_digest(uint8_t* data, size_t size)
+{
+  if (size <= RWS_LENGTH_OFFSET)
+    return;
+
+  size_t header = RWS_BITMAP_OFFSET + data[RWS_LENGTH_OFFSET];
+  if (size < header || size - header < RWS_DIGEST_SIZE)
+    return;
+
+  uint64_t digest = rws_hash_stream(data, size - RWS_DIGEST_SIZE, header);
+  memcpy(data + size - RWS_DIGEST_SIZE, &digest, sizeof(digest));
+}
+
 size_t rws_fuzz_mutate(uint8_t* data, size_t size, size_t max_size, unsigned int seed)
 {
   uint64_t random = seed;
   block b;
-  if (next_random(&random) % 2 == 0 && choose_block(data, size, &random, &b)) {
-    size_t mutated = rewrite_block(data, size, max_size, &b, &random);
-    if (mutated != 0)
-      return mutated;
-  }
-  return LLVMFuzzerMutate(data, size, max_size);
+  size_t mutated = 0;
+  if (next_random(&random) % 2 == 0 && choose_block(data, size, &random, &b))
+    mutated = rewrite_block(data, size, max_size, &b, &random);
+  if (mutated == 0)
+    mutated = LLVMFuzzerMutate(data, size, max_size);
+
+  set_digest(data, mutated);
+  return mutated;
 }

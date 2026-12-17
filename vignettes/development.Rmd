@@ -226,12 +226,17 @@ docker run --rm -v "$PWD/build/fuzz:/out" -v "$PWD/build/fuzz/crash-1234:/testca
 ```
 
 When the fuzzer finds a bug, add the input to `tests/fixtures/fuzz/`
-with the fix, named after its issue as the files there are.
-`tests/suite/test-fuzz-findings.R` checks that the reader rejects each
-of these inputs, and the fuzzer starts from them. A finding on an input
-that the reader handles correctly is a bug in the fuzzer: fix the
-fuzzer, and add the input to `tests/fuzz/seeds/`. The fuzzer runs its
-seeds before anything else, so the same mistake would fail at once.
+with the fix, named after its issue as the files there are. A finding on
+an input that the reader handles correctly is a bug in the fuzzer: fix
+the fuzzer, and add the input to `tests/fixtures/fuzz/accepted/`. The
+fuzzer starts from the inputs in both, before anything else, so the
+same mistake would fail at once.
+
+`tests/suite/test-fuzz-findings.R` checks that the reader rejects the
+first kind, each with a digest of its own bytes, and reads the second.
+These inputs are bytes of the format as it was when they were added: a
+change to the format makes the test name the ones to write again, as a
+change to the digest did.
 
 ## Rust crate
 

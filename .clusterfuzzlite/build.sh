@@ -62,12 +62,12 @@ rm -f "$OUT/R/lib/R/modules/internet.so"
 cp "$SRC/rws/tests/fuzz/unserialize.options" "$OUT/"
 cp "$SRC/rws/tests/fuzz/unserialize.dict" "$OUT/"
 
-# The format fixtures, the inputs of past findings (see
-# vignettes/development.Rmd), and inputs that unserialize.c must not
-# report: the fuzzer runs every seed first, so a false finding among them
-# fails the run at once.
+# The format fixtures, the inputs of past findings, and inputs that
+# unserialize.c must not report (see vignettes/development.Rmd): the
+# fuzzer runs every seed first, so a false finding among them fails the
+# run at once.
 rm -f "$OUT/unserialize_seed_corpus.zip"
 zip -q -j "$OUT/unserialize_seed_corpus.zip" \
     "$SRC/rws/tests/fixtures/v1/"*.rws \
     "$SRC/rws/tests/fixtures/fuzz/"*.rws \
-    "$SRC/rws/tests/fuzz/seeds/"*.rws
+    "$SRC/rws/tests/fixtures/fuzz/accepted/"*.rws
