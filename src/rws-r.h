@@ -219,6 +219,7 @@ struct R_inpstream_st {
   X(void*, Riconv_open, (const char*, const char*))                               \
   X(size_t, Riconv, (void*, const char**, size_t*, char**, size_t*))              \
   X(int, Riconv_close, (void*))                                                   \
+  X(void, R_orderVector1, (int*, int, SEXP, Rboolean, Rboolean))                  \
                                                                                   \
   /* pairlists and calls */                                                       \
   X(SEXP, Rf_cons, (SEXP, SEXP))                                                  \
@@ -401,6 +402,7 @@ struct R_inpstream_st {
 # define Riconv_open rws_r.r_Riconv_open
 # define Riconv rws_r.r_Riconv
 # define Riconv_close rws_r.r_Riconv_close
+# define R_orderVector1 rws_r.r_R_orderVector1
 
 # define Rf_cons rws_r.r_Rf_cons
 # define Rf_lcons rws_r.r_Rf_lcons
