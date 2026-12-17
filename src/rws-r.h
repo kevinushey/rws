@@ -316,6 +316,7 @@ struct R_inpstream_st {
     (SEXP (*)(void*), void*, void (*)(void*, Rboolean), void*, SEXP)              \
   )                                                                               \
   X(void, R_CheckUserInterrupt, (void))                                           \
+  X(void, Rf_onintr, (void))                                                      \
   X(void, R_CheckStack, (void))
 
 /*
@@ -464,6 +465,7 @@ struct R_inpstream_st {
 # define Rf_warning rws_r.r_Rf_warning
 # define R_UnwindProtect rws_r.r_R_UnwindProtect
 # define R_CheckUserInterrupt rws_r.r_R_CheckUserInterrupt
+# define Rf_onintr rws_r.r_Rf_onintr
 # define R_CheckStack rws_r.r_R_CheckStack
 
 # define R_NilValue rws_r.r_R_NilValue

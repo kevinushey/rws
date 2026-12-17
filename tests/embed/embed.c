@@ -28,6 +28,7 @@
 #ifndef _WIN32
 #define R_INTERFACE_PTRS
 #include <Rinterface.h>
+#include <R_ext/GraphicsEngine.h> /* R_interrupts_pending */
 #endif
 #include <R_ext/Parse.h>
 
@@ -523,6 +524,67 @@ static SEXP event_target;
 static int event_called;
 static int event_integer;
 
+/*
+ * A writer or reader looks for an interrupt every 16 MiB, and a look runs
+ * R code only if it finds one: R code that handles an interrupt can resume
+ * what it interrupted. These tests run C code as that R code, from the
+ * interrupt option that poll_fails() sets, at the first look after an
+ * interrupt is noted.
+ */
+static void (*interrupt_hook)(void);
+
+static SEXP handle_interrupt(void)
+{
+  if (interrupt_hook != NULL)
+    interrupt_hook();
+  return R_NilValue;
+}
+
+static int looked;
+
+static void note_look(void)
+{
+  looked = 1;
+}
+
+/* R itself looks every thousand or so evaluations, and would find the
+   interrupt first if it came to that before the writer does. So it is
+   made to look before the interrupt is noted, and its next look is then
+   too far off for what little R code runs before the writer's. */
+static void note_interrupt(void)
+{
+  void (*old_events)(void) = ptr_R_ProcessEvents;
+  ptr_R_ProcessEvents = note_look;
+  looked = 0;
+  for (int i = 0; i < 2000 && !looked; i++)
+    Rf_eval(R_NilValue, R_BaseEnv);
+  ptr_R_ProcessEvents = old_events;
+
+  R_interrupts_pending = 1;
+}
+
+/* For .Call() as the last argument of another .Call(), after which no R
+   code runs before the C function of that call does. */
+static SEXP noted_interrupt(SEXP value)
+{
+  note_interrupt();
+  return value;
+}
+
+static void start_hook(void (*hook)(void))
+{
+  interrupt_hook = hook;
+  note_interrupt();
+}
+
+/* Right after the call that was to find the interrupt, which another
+   look would find if that call did not. */
+static void stop_hook(void)
+{
+  R_interrupts_pending = 0;
+  interrupt_hook = NULL;
+}
+
 static void update_during_poll(void)
 {
   if (event_target != R_NilValue && !event_called) {
@@ -535,7 +597,7 @@ static void update_during_poll(void)
 }
 
 /* Repeated payloads reach the writer's interrupt threshold.
-   The event hook changes an unsampled value in the first vector. */
+   The hook changes an unsampled value in the first vector. */
 static int interrupt_poll_fails(void)
 {
   SEXP object = PROTECT(evaluate(
@@ -548,11 +610,10 @@ static int interrupt_poll_fails(void)
   event_target = VECTOR_ELT(object, 0);
   event_called = 0;
   event_integer = 0;
-  void (*old_events)(void) = ptr_R_ProcessEvents;
-  ptr_R_ProcessEvents = update_during_poll;
   rws_options balanced = { 1 };
+  start_hook(update_during_poll);
   SEXP bytes = PROTECT(rws_serialize(object, &balanced));
-  ptr_R_ProcessEvents = old_events;
+  stop_hook();
   event_target = R_NilValue;
 
   SEXP out = PROTECT(rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes)));
@@ -589,10 +650,12 @@ static int fast_poll_fails(void)
   );
   event_target = Rf_eval(Rf_install("x"), env);
   event_called = 0;
-  void (*old_events)(void) = ptr_R_ProcessEvents;
-  ptr_R_ProcessEvents = change_ends;
-  SEXP bytes = PROTECT(evaluate("rws::rws_serialize(input, 'fast')", env));
-  ptr_R_ProcessEvents = old_events;
+  interrupt_hook = change_ends;
+  SEXP bytes = PROTECT(evaluate(
+    ".Call(rws:::r_rws_serialize, input, .Call(noted_interrupt, 'fast'))",
+    env
+  ));
+  stop_hook();
   event_target = R_NilValue;
 
   SEXP out = PROTECT(rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes)));
@@ -639,10 +702,9 @@ static int fast_drop_fails(void)
   );
   drop_env = env;
   event_called = 0;
-  void (*old_events)(void) = ptr_R_ProcessEvents;
-  ptr_R_ProcessEvents = drop_value;
-  evaluate("rws::rws_write(holder, path, 'fast')", env);
-  ptr_R_ProcessEvents = old_events;
+  interrupt_hook = drop_value;
+  evaluate(".Call(rws:::r_rws_write, holder, path, .Call(noted_interrupt, 'fast'))", env);
+  stop_hook();
   drop_env = R_NilValue;
 
   SEXP intact = PROTECT(evaluate(
@@ -657,7 +719,7 @@ static int fast_drop_fails(void)
   return failed;
 }
 
-/* An event during a compact literal must wait until its encoding and
+/* An interrupt during a compact literal must wait until its encoding and
    prediction histories are complete. Later references use saved bytes. */
 static int compact_poll_fails(void)
 {
@@ -671,10 +733,9 @@ static int compact_poll_fails(void)
   event_target = VECTOR_ELT(object, 2);
   event_called = 0;
   event_integer = 0;
-  void (*old_events)(void) = ptr_R_ProcessEvents;
-  ptr_R_ProcessEvents = update_during_poll;
+  start_hook(update_during_poll);
   SEXP bytes = PROTECT(rws_serialize_compact(object));
-  ptr_R_ProcessEvents = old_events;
+  stop_hook();
   event_target = R_NilValue;
 
   SEXP out = PROTECT(rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes)));
@@ -702,10 +763,9 @@ static int dependent_poll_fails(void)
   event_target = VECTOR_ELT(object, 1);
   event_called = 0;
   event_integer = 1;
-  void (*old_events)(void) = ptr_R_ProcessEvents;
-  ptr_R_ProcessEvents = update_during_poll;
+  start_hook(update_during_poll);
   SEXP bytes = PROTECT(rws_serialize_compact(object));
-  ptr_R_ProcessEvents = old_events;
+  stop_hook();
   event_target = R_NilValue;
 
   SEXP out = PROTECT(rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes)));
@@ -719,7 +779,7 @@ static int dependent_poll_fails(void)
 }
 
 /* The literal trial reaches the poll threshold. A direct interrupt
-   check during the row sort would let the event change the matrix
+   check during the row sort would let the hook change the matrix
    before the writer emits the chosen layout. */
 static int matrix_poll_fails(void)
 {
@@ -732,11 +792,10 @@ static int matrix_poll_fails(void)
   event_target = x;
   event_called = 0;
   event_integer = 1;
-  void (*old_events)(void) = ptr_R_ProcessEvents;
-  ptr_R_ProcessEvents = update_during_poll;
   rws_options balanced = { 1 };
+  start_hook(update_during_poll);
   SEXP bytes = PROTECT(rws_serialize(x, &balanced));
-  ptr_R_ProcessEvents = old_events;
+  stop_hook();
   event_target = R_NilValue;
 
   SEXP out = PROTECT(rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes)));
@@ -753,11 +812,10 @@ static int check_matrix_poll(SEXP object, SEXP matrix, int expect_event, int exp
   event_target = matrix;
   event_called = 0;
   event_integer = 1;
-  void (*old_events)(void) = ptr_R_ProcessEvents;
-  ptr_R_ProcessEvents = update_during_poll;
   rws_options balanced = { 1 };
+  start_hook(update_during_poll);
   SEXP bytes = PROTECT(rws_serialize(object, &balanced));
-  ptr_R_ProcessEvents = old_events;
+  stop_hook();
   event_target = R_NilValue;
 
   int wide = (header_features(bytes) & (1u << 26)) != 0;
@@ -814,14 +872,15 @@ static int chunk_poll_fails(void)
   int failed = 0;
   rws_options balanced = { 1 };
   for (int expected = 0; expected <= 1; expected++) {
-    void (*old_events)(void) = ptr_R_ProcessEvents;
-    ptr_R_ProcessEvents = note_chunk_poll;
     event_called = 0;
+    start_hook(note_chunk_poll);
     SEXP bytes = PROTECT(rws_serialize(VECTOR_ELT(pairs, expected), &balanced));
+    stop_hook();
     int wrote = event_called;
     event_called = 0;
+    start_hook(note_chunk_poll);
     rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes));
-    ptr_R_ProcessEvents = old_events;
+    stop_hook();
     int chunks = (header_features(bytes) & (1u << 29)) != 0;
     if (!chunks || wrote != expected || event_called != expected) {
       printf("FAILED: expected chunk polls %d, got write %d, read %d, chunks %d\n",
@@ -853,10 +912,9 @@ static int check_dictionary_poll(const char* input, void (*hook)(void), unsigned
   event_target = VECTOR_ELT(object, 1);
   SEXP original = PROTECT(Rf_duplicate(event_target));
   event_called = 0;
-  void (*old_events)(void) = ptr_R_ProcessEvents;
-  ptr_R_ProcessEvents = hook;
+  start_hook(hook);
   SEXP bytes = PROTECT(rws_serialize_compact(object));
-  ptr_R_ProcessEvents = old_events;
+  stop_hook();
   event_target = R_NilValue;
 
   SEXP out = PROTECT(rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes)));
@@ -905,7 +963,7 @@ static int poll_cases_fail(void)
   return failed;
 }
 
-static int poll_fails(void)
+static int poll_kinds_fail(void)
 {
   if (dictionary_poll_fails() || chunk_poll_fails() || poll_cases_fail())
     return 1;
@@ -915,6 +973,28 @@ static int poll_fails(void)
   int failed = poll_cases_fail();
   evaluate("Sys.unsetenv('RWS_DEDUP_PAYLOADS')", R_BaseEnv);
   return failed || fast_poll_fails() || fast_drop_fails();
+}
+
+static int poll_fails(void)
+{
+  SEXP native = Rf_install("native symbol");
+  SEXP handle = PROTECT(R_MakeExternalPtrFn((DL_FUNC) handle_interrupt, native, R_NilValue));
+  SEXP noted = PROTECT(R_MakeExternalPtrFn((DL_FUNC) noted_interrupt, native, R_NilValue));
+  Rf_defineVar(Rf_install("handle_interrupt"), handle, R_GlobalEnv);
+  Rf_defineVar(Rf_install("noted_interrupt"), noted, R_GlobalEnv);
+  evaluate(
+    "old_options <- options(interrupt = function() {"
+    "  .Call(handle_interrupt);"
+    "  invokeRestart('resume')"
+    "})",
+    R_GlobalEnv
+  );
+
+  int failed = poll_kinds_fail();
+
+  evaluate("options(old_options); rm(old_options, handle_interrupt, noted_interrupt)", R_GlobalEnv);
+  UNPROTECT(2);
+  return failed;
 }
 #else
 static int poll_fails(void)

@@ -1191,6 +1191,15 @@ test_that("serializing to memory leaves blocks that are stored as they are in th
   expect_identical(borrowed_size(fresh_state(random_integers(2048L)), compress = TRUE), 8192)
 })
 
+test_that("serializing to memory leaves blocks in their vectors past a look for an interrupt", {
+  # The writer looks for one each time 16 MiB have gone through it. No R
+  # code runs at a look that finds none, so nothing has to be copied
+  # out of the way of R code.
+  x <- random_raw(2^24 + 2^20)
+  for (mode in c("fast", "balanced"))
+    expect_identical(borrowed_size(x, mode), 2^24 + 2^20)
+})
+
 test_that("serializing to memory with compression gives the bytes that writing to a file does", {
   block <- 2^18
   large <- random_doubles(1e5)
@@ -1360,33 +1369,62 @@ test_that("the blocks of many short columns reach a compressed file in few write
   expect_lt(writes, 60)
 })
 
-test_that("a long compressed write or read can be stopped", {
-  # vectors that are each well short of what goes by between two looks
-  # for an interrupt
+# vectors that are each well short of what goes by between two looks for
+# an interrupt
+long_workspace <- function() {
   workspace <- new.env(parent = emptyenv())
   for (i in 1:40)
     assign(paste0("v", i), runif(5e5), envir = workspace)
+  workspace
+}
 
+test_that("a long compressed write can be interrupted", {
+  # A write looks for an interrupt only in what R notes of one, as Ctrl-C
+  # does from outside of R. R for Windows has no way to send itself one.
+  skip_if(.Platform$OS.type == "windows")
+  workspace <- long_workspace()
+  file <- tempfile(fileext = ".rws")
+  on.exit(unlink(file))
+
+  elapsed <- system.time(rws_save(file, workspace, compress = TRUE))[["elapsed"]]
+  unlink(file)
+
+  # The interrupt comes partway through, from a process started just
+  # before. One that comes once the write is over ends the wait after it,
+  # and the write is tried again, so that none is left for later.
+  for (part in c(0.5, 0.3, 0.7)) {
+    command <- sprintf("sleep %.3f; kill -INT %d", part * elapsed, Sys.getpid())
+    system2("sh", c("-c", shQuote(command)), wait = FALSE)
+
+    saved <- FALSE
+    tryCatch(
+      {
+        rws_save(file, workspace, compress = TRUE)
+        saved <- TRUE
+        Sys.sleep(10)
+      },
+      interrupt = function(condition) NULL
+    )
+    if (!saved)
+      break
+    unlink(file)
+  }
+
+  # A write that did not look would have finished, and left the file.
+  expect_false(saved)
+  expect_false(any(grepl(basename(file), list.files(dirname(file)), fixed = TRUE)))
+})
+
+test_that("a long compressed read can be stopped", {
+  workspace <- long_workspace()
   file <- tempfile(fileext = ".rws")
   on.exit({
     setTimeLimit()
     unlink(file)
   })
 
-  # R looks at a time limit where it looks for an interrupt. A write
-  # that did not look would finish, and leave the file, before the
-  # limit was noticed.
-  expect_error(
-    {
-      setTimeLimit(elapsed = 0.02, transient = TRUE)
-      rws_save(file, workspace, compress = TRUE)
-    },
-    "time limit"
-  )
-  setTimeLimit()
-  expect_false(any(grepl(basename(file), list.files(dirname(file)), fixed = TRUE)))
-
-  # and a read that did not look would end with every binding made
+  # R looks at a time limit where it looks for an interrupt. A read that
+  # did not look would end with every binding made.
   rws_save(file, workspace, compress = TRUE)
   target <- new.env(parent = emptyenv())
   expect_error(

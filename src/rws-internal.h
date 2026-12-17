@@ -596,7 +596,7 @@ typedef struct rws_writer {
      rather than written out, or grown, as it is. */
   bool blocks;
   size_t unpolled;  /* bytes in blocks since the last look for an interrupt */
-  bool defer_poll; /* finish an atomic vector and its history before events */
+  bool defer_poll; /* finish an atomic vector and its history before an interrupt */
   bool poll_pending;
 
   /* The initial header is known before writing any content. Features
