@@ -19,8 +19,11 @@ cmake -S "$SRC/rws" -B "$WORK/rws" \
     -DRWS_BUILD_TESTS=OFF
 cmake --build "$WORK/rws" --target rws --parallel "$(nproc)"
 
+# OSS-Fuzz's flags let a call to an undeclared function through, which
+# R's headers make likely: they leave out what is not in R's API.
 for source in unserialize mutator; do
-    $CC $cflags -c "$SRC/rws/tests/fuzz/$source.c" -o "$WORK/$source.o" \
+    $CC $cflags -Werror=implicit-function-declaration -Werror=int-conversion \
+        -c "$SRC/rws/tests/fuzz/$source.c" -o "$WORK/$source.o" \
         -I"$SRC/rws/inst/include" -I"$SRC/rws/src" -I"$R_HOME/include"
 done
 

@@ -288,6 +288,49 @@ static SEXP child(SEXP x, R_xlen_t i)
   }
 }
 
+static SEXP find_cell(SEXP cells, SEXP sym)
+{
+  for (; cells != R_NilValue; cells = CDR(cells)) {
+    if (TAG(cells) == sym)
+      return cells;
+  }
+  return NULL;
+}
+
+/* What a binding holds, as it is: a promise is not forced. NULL if the
+   symbol is unbound or the binding is active. */
+static SEXP plain_value(SEXP sym, SEXP env)
+{
+  SEXP cell = NULL;
+  SEXP table = HASHTAB(env);
+  if (table == R_NilValue) {
+    cell = find_cell(FRAME(env), sym);
+  } else {
+    for (R_xlen_t i = 0; cell == NULL && i < XLENGTH(table); i++)
+      cell = find_cell(VECTOR_ELT(table, i), sym);
+  }
+
+  if (cell == NULL || R_BindingIsActive(sym, env))
+    return NULL;
+  return CAR(cell);
+}
+
+/*
+ * R_IsNamespaceEnv() looks up '.__NAMESPACE__.' and its 'spec' by value,
+ * which calls the function of an active binding of either name: here, R
+ * code from the input, run outside any R context; so would forcing a
+ * promise. A namespace has neither. As is_namespace() in src/rws-write.c.
+ */
+static int is_namespace(SEXP env)
+{
+  SEXP info = plain_value(R_NamespaceEnvSymbol, env);
+  if (info == NULL || TYPEOF(info) != ENVSXP)
+    return 0;
+
+  SEXP spec = plain_value(R_SpecSymbol, info);
+  return spec != NULL && TYPEOF(spec) == STRSXP && XLENGTH(spec) > 0;
+}
+
 /* R's own environments are left out: their contents are not the input's. */
 static void note_reference(SEXP x)
 {
@@ -295,7 +338,7 @@ static void note_reference(SEXP x)
     return;
   if (TYPEOF(x) == ENVSXP &&
       (x == R_GlobalEnv || x == R_BaseEnv || x == R_EmptyEnv || x == R_BaseNamespace ||
-       R_IsNamespaceEnv(x) || R_IsPackageEnv(x)))
+       is_namespace(x) || R_IsPackageEnv(x)))
     return;
 
   set_colour(x, BLACK);
