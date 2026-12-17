@@ -1517,6 +1517,9 @@ static SEXP read_frame_cells(rws_reader* r, SEXP parent, uint8_t tag)
       read_attributes(r, cell, -1);
 
     if (i + 1 < n) {
+      /* Linking the next cell would drop one spliced in after this one. */
+      if (CDR(cell) != R_NilValue)
+        Rf_error("rws: frame changed while reading");
       if (i + 1 == XLENGTH(cells))
         REPROTECT(cells = grow_cells(cells, n), index);
       SEXP next = Rf_cons(R_NilValue, R_NilValue);

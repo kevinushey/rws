@@ -214,3 +214,20 @@ test_that("a frame longer than the first batch of cells keeps its order", {
   expect_identical(out$v0001, 1L)
   expect_identical(out$v1000, 1000L)
 })
+
+test_that("a binding loaded after the cell being read is not dropped", {
+  nested <- tempfile()
+  on.exit(unlink(nested))
+  rws_save(nested, evalq(environment(), list(x = 1, x = 2), baseenv()))
+
+  # The shadowed x is spliced in after the cell for x, before y is read.
+  e <- evalq(environment(), structure(pairlist(x = 1, y = 2), note = "frame"), baseenv())
+  e$x <- structure(list(e), class = "rws_load_shadowed")
+  unwrap <- function(frame) {
+    rws_load(nested, frame)
+    3
+  }
+  rws_register_wrapper("rws_load_shadowed", function(x) x[[1L]], unwrap)
+  on.exit(rws_unregister_wrapper("rws_load_shadowed"), add = TRUE)
+  expect_error(roundtrip(e), "frame changed while reading")
+})
