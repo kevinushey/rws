@@ -2277,8 +2277,8 @@ static RWS_NOINLINE SEXP read_same_data(rws_reader* r, uint8_t tag)
      object, the vector is a copy that holds only what the contents of
      'data' hold. */
   SEXP x;
-  if (reached_through(r, provider, true, false) < 0) {
-    R_xlen_t highest = reached(r, provider);
+  R_xlen_t highest = reached(r, provider);
+  if (highest < 0 || reached_through(r, provider, true, false) < 0) {
     if (highest >= 0) {
       if (highest >= r->open_from)
         rws_corrupt("object contains itself");
