@@ -9,6 +9,26 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
+
+/*
+ * XXH64 with seed 0, from the copy of xxHash that Zstandard bundles. A
+ * stream's digest covers what follows its header before the header
+ * itself: see RWS_DIGEST_SIZE.
+ */
+typedef struct rws_hash rws_hash;
+
+/* NULL if there is no memory for it. */
+rws_hash* rws_hash_create(void);
+
+/* Accepts NULL. */
+void rws_hash_free(rws_hash* hash);
+
+void rws_hash_update(rws_hash* hash, const void* data, size_t n);
+uint64_t rws_hash_digest(const rws_hash* hash);
+
+/* The digest of a stream of 'size' bytes in memory, without its digest. */
+uint64_t rws_hash_stream(const void* data, size_t size, size_t header_size);
 
 /* What Zstandard keeps from one block to the next, to save setting it up for each. */
 typedef struct rws_zstd_encoder rws_zstd_encoder;

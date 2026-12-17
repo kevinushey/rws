@@ -14,7 +14,7 @@ test_that("an unsupported native encoding warns once for all strings", {
   bytes[at:(at + 4L)] <- charToRaw("XXXXX")
 
   warnings <- character()
-  restored <- withCallingHandlers(rws_unserialize(bytes), warning = function(w) {
+  restored <- withCallingHandlers(rws_unserialize(redigest(bytes)), warning = function(w) {
     warnings <<- c(warnings, conditionMessage(w))
     invokeRestart("muffleWarning")
   })

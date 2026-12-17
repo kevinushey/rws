@@ -2041,6 +2041,8 @@ static void set_translation(rws_reader* r)
 uint8_t rws_read_header(rws_reader* r)
 {
   rws_header header = rws_decode_header(r);
+  if (r->file == NULL)
+    rws_reader_check_memory(r);
 
   /* Configure the reader once, after validating the complete feature set. */
   uint8_t flags = header.flags;
@@ -2095,8 +2097,7 @@ void rws_read_end(rws_reader* r)
 {
   if (rws_get_u8(r) != RWS_END)
     rws_corrupt("missing end marker");
-  if (!rws_reader_at_end(r))
-    rws_corrupt("trailing data after end marker");
+  rws_reader_check_end(r);
 
   /* See grow_table() for why the references are dropped. */
   R_xlen_t left = r->objects.count;

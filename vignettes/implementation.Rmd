@@ -47,7 +47,7 @@ available, the writer's native character encoding. A single byte in
 the header tells the reader what to expect next. A workspace (`W`)
 contains a set of bindings. A single object (`O`) contains one item,
 which can itself contain other items. An end marker follows the
-content.
+content, and a checksum of all the bytes before it ends the stream.
 
 Format 1 starts with eight magic bytes, the content byte, the version
 byte and a one-byte count of the bytes in the required feature bitmap.
@@ -60,6 +60,13 @@ follows the bitmap.
 The reader accepts only version 1. It treats omitted high bytes as
 zero and rejects any unknown set bit before restoring bindings.
 
+The checksum is an XXH64 digest, which Zstandard already bundles. It
+covers what follows the bitmap first and the header up to the end of
+the bitmap last, because a writer to a file rewrites the bitmap after
+everything else. A reader checks a raw vector before decoding it. It
+hashes a file as it reads it, and checks the digest after the end
+marker.
+
 Here is the complete layout of `shared` after the header. The bytes in
 the left column are hexadecimal.
 
@@ -70,9 +77,10 @@ the left column are hexadecimal.
 | *262,144 bytes* | The elements of `x`, four bytes each. |
 | `01 01` | The reference tag (`RWS_REF`) and object ID 1. |
 | `1f` | End of stream. |
+| *8 bytes* | The checksum. |
 
 ```{r last-bytes}
-tail(shared, 3)
+tail(shared, 11)
 ```
 
 The first byte of an item is its *tag*. The low five bits identify

@@ -108,10 +108,14 @@
 #' Until the first CRAN release, a later build may not read files and raw
 #' vectors written by this one.
 #'
-#' A file or raw vector must contain exactly one stream. Readers reject
-#' trailing bytes, including a second stream. This check happens at the
-#' end, so `rws_load()` may already have assigned bindings. There is no
-#' checksum for the whole stream. A change to a value can go undetected.
+#' A file or raw vector must contain exactly one stream. Each stream ends
+#' with a 64-bit checksum (XXH64) of all of its bytes. Readers reject
+#' trailing bytes, including a second stream, and a stream whose
+#' checksum does not match. A raw vector is checked before anything in
+#' it is decoded. A file is hashed as it is read and checked at the end,
+#' so `rws_load()` may already have assigned bindings when it reports a
+#' damaged file or trailing bytes. The checksum detects accidental
+#' damage, such as an interrupted copy, not deliberate changes.
 #'
 #' Starting with the first CRAN release, files and raw vectors written
 #' by a release in any compression mode will be readable by all

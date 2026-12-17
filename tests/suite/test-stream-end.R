@@ -8,15 +8,18 @@ test_that("file and memory readers require exactly one stream", {
     expect_identical(rws_read(file), 42L)
     expect_identical(rws_unserialize(bytes), 42L)
 
+    # A file is decoded before its digest is checked, and memory after.
     short <- bytes[-length(bytes)]
     writeBin(short, file)
     expect_error(rws_read(file), "unexpected end")
-    expect_error(rws_unserialize(short), "unexpected end")
+    expect_error(rws_unserialize(short), "checksum mismatch")
+    expect_error(rws_unserialize(with_digest(without_digest(short))), "unexpected end")
     for (extra in list(as.raw(0), rws_serialize(58L, mode))) {
       long <- c(bytes, extra)
       writeBin(long, file)
       expect_error(rws_read(file), "trailing")
-      expect_error(rws_unserialize(long), "trailing")
+      expect_error(rws_unserialize(long), "checksum mismatch")
+      expect_error(rws_unserialize(redigest(long)), "trailing")
     }
 
     rws_save(file, list2env(list(x = 42L)), mode)
@@ -39,7 +42,7 @@ test_that("file and memory readers require exactly one stream", {
 test_that("the end marker must finish the last decoded block", {
   # One stored block containing NULL, the end marker and one extra byte.
   header <- file_header(rws_serialize(NULL, "fast"))
-  bytes <- c(header, as.raw(c(3, 0, 0, 0x1f, 0)))
+  bytes <- with_digest(c(header, as.raw(c(3, 0, 0, 0x1f, 0))))
   expect_error(rws_unserialize(bytes), "trailing")
   file <- tempfile()
   on.exit(unlink(file))
@@ -51,20 +54,109 @@ test_that("a file can have trailing bytes beyond the reader's buffer", {
   file <- tempfile()
   on.exit(unlink(file))
 
-  # End exactly at the first 256 KiB read, with the extra byte still on disk.
+  # The reader takes the header up to the end of its bitmap on its own.
+  # End the stream exactly at the first 256 KiB read after that, with the
+  # digest and an extra byte still on disk.
   for (mode in c("none", "fast")) {
     header <- file_header(rws_serialize(NULL, mode))
-    size <- 2^18 - length(header)
+    size <- 2^18 + bitmap_end(header) - length(header)
     if (mode == "fast") {
       size <- size - 4L # three-byte decoded length and stored method
       header <- c(header, varints(size), as.raw(0))
     }
     data <- raw(size - 5L) # tag, three-byte length and end marker
-    bytes <- c(header, as.raw(0x0f), varints(length(data)), data, as.raw(0x1f))
-    expect_length(bytes, 2^18)
+    stream <- c(header, as.raw(0x0f), varints(length(data)), data, as.raw(0x1f))
+    expect_length(stream, bitmap_end(header) + 2^18)
+    bytes <- with_digest(stream)
     writeBin(bytes, file)
     expect_identical(rws_read(file), data)
     writeBin(c(bytes, as.raw(1)), file)
     expect_error(rws_read(file), "trailing")
+  }
+})
+
+test_that("a changed byte that still decodes is reported in every mode", {
+  file <- tempfile()
+  on.exit(unlink(file))
+
+  # Random bytes are stored as they are, even with compression.
+  set.seed(304)
+  x <- as.raw(sample(0:255, 1e5, replace = TRUE))
+  changed_x <- x
+  changed_x[50001] <- xor(x[50001], as.raw(1))
+
+  for (mode in c("none", "fast", "balanced", "compact")) {
+    bytes <- rws_serialize(x, mode)
+    at <- grepRaw(x[50001:50032], bytes, fixed = TRUE)
+    expect_length(at, 1L)
+    changed <- bytes
+    changed[at] <- xor(bytes[at], as.raw(1))
+    expect_identical(rws_unserialize(redigest(changed)), changed_x)
+
+    expect_error(rws_unserialize(changed), "checksum mismatch")
+    writeBin(changed, file)
+    expect_error(rws_read(file), "checksum mismatch")
+
+    rws_save(file, list2env(list(x = x)), mode)
+    saved <- readBin(file, "raw", file.size(file))
+    at <- grepRaw(x[50001:50032], saved, fixed = TRUE)
+    saved[at] <- xor(saved[at], as.raw(1))
+    writeBin(saved, file)
+    into <- new.env()
+    expect_error(rws_load(file, into), "checksum mismatch")
+    # Binding installation precedes the final check.
+    expect_identical(into$x, changed_x)
+  }
+})
+
+test_that("the digest covers the header, which it hashes last", {
+  file <- tempfile()
+  on.exit(unlink(file))
+
+  # Frame cells are a feature that a reader knows, which nothing here uses.
+  for (mode in c("none", "balanced")) {
+    bytes <- rws_serialize(1:10, mode)
+    expect_false(has_feature(bytes, 15L))
+    marked <- bytes
+    marked[flags_byte + 1L] <- xor(bytes[flags_byte + 1L], as.raw(0x80))
+    expect_identical(rws_unserialize(redigest(marked)), 1:10)
+
+    expect_error(rws_unserialize(marked), "checksum mismatch")
+    writeBin(marked, file)
+    expect_error(rws_read(file), "checksum mismatch")
+  }
+})
+
+test_that("tests give a stream the digest that writers give it", {
+  for (mode in c("none", "fast", "balanced", "compact")) {
+    x <- list(1:1e5, runif(1e4), letters)
+    expect_identical(redigest(rws_serialize(x, mode)), rws_serialize(x, mode))
+    expect_identical(redigest(written_bytes(x, mode)), written_bytes(x, mode))
+  }
+})
+
+test_that("input too short for a header and a digest is truncated", {
+  bytes <- rws_serialize(NULL)
+  end <- bitmap_end(bytes)
+  for (n in c(end, end + digest_size - 1L)) {
+    short <- bytes[seq_len(n)]
+    expect_error(rws_unserialize(short), "unexpected end")
+
+    file <- tempfile()
+    writeBin(short, file)
+    expect_error(rws_read(file), "unexpected end")
+    unlink(file)
+  }
+})
+
+test_that("a short file that is not rws's is reported as such", {
+  file <- tempfile()
+  on.exit(unlink(file))
+
+  # Shorter than a header and a digest, though not shorter than the magic.
+  for (text in c("hello world\n", "not an rws file\n")) {
+    writeBin(charToRaw(text), file)
+    expect_error(rws_read(file), "not written by rws")
+    expect_error(rws_unserialize(charToRaw(text)), "not written by rws")
   }
 })

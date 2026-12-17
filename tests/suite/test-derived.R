@@ -162,7 +162,7 @@ test_that("derived blocks have independent decoding examples and check their hea
       as.raw(c(method, id)), writeBin(as.integer(param), raw(), size = 2L),
       writeBin(start, raw()), model, frame
     )
-    c(header, prefix, varints(128), as.raw(0xf0), varints(length(payload)), payload, as.raw(c(1, 0, 31)))
+    with_digest(c(header, prefix, varints(128), as.raw(0xf0), varints(length(payload)), payload, as.raw(c(1, 0, 31))))
   }
   expect_identical(rws_unserialize(block(7, 100)), list(key, rep(c(0, -2, 0, 1), 4)))
   expect_identical(rws_unserialize(block(8, 100)), list(key, rep(c(0, 99, 0, 1), 4)))
@@ -176,7 +176,7 @@ test_that("derived blocks have independent decoding examples and check their hea
   expect_error(rws_unserialize(block(6, 2)), "short derived column header")
   unmarked <- block(7, 10)
   unmarked[extension_bytes[1]] <- as.raw(32)
-  expect_error(rws_unserialize(unmarked), "invalid column transform")
+  expect_error(rws_unserialize(redigest(unmarked)), "invalid column transform")
   expect_error(rws_unserialize(block(2, 10)), "invalid column transform")
 
   # A fused multiply-add would give -2^-54 for the first row.

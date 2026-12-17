@@ -16,8 +16,10 @@
  *
  * Paths must be non-NULL. They are in the native encoding and are not
  * tilde-expanded.
- * Readers require exactly one stream per file or memory span. By the
- * time rws_load() reports trailing bytes it may have installed bindings.
+ * Readers require exactly one stream per file or memory span, ending
+ * with a checksum of its bytes. Memory is checked before it is decoded.
+ * A file is checked at the end: by the time rws_load() reports trailing
+ * bytes or a checksum mismatch it may have installed bindings.
  *
  * The library itself is built without R's headers and refers to none of
  * R's symbols: it finds R's entry points when it is initialized. A program
