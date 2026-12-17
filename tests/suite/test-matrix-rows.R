@@ -47,6 +47,8 @@ test_that("a vector whose values repeat far apart takes a dictionary of one colu
       fitted,
       as.numeric(sample.int(1000000L, 5000L))[ids],
       replace(sample.int(2^30, 5000L)[ids], 7L, NA_integer_),
+      # Few values in a narrow range still need fewer bits as an index.
+      sample.int(60000L, 5000L)[ids],
       matrix(values[ids], ncol = 1)
     )
     for (mode in c("balanced", "compact")) {
@@ -111,14 +113,21 @@ test_that("a vector of sorted, few, new or packed values keeps its blocks", {
     set.seed(375)
     repeated <- rnorm(5000L)[sample.int(5000L, 65536L, TRUE)]
     key <- sample.int(31L, 4096L, TRUE)
+    # Distinct except for eight sampled pairs, so the trial runs and loses.
+    losing <- rnorm(65536L)
+    sampled <- seq(1L, 65536L, by = 32L)
+    pairs <- seq_len(8L) * 2L
+    losing[sampled[pairs]] <- losing[sampled[pairs - 1L]]
     cases <- list(
       sort(repeated),
       sample(c(1.5, 2.25, 3.125), 65536L, TRUE),
       runif(65536L),
       repeated[1:1023],
-      # Its values repeat far apart, yet packed blocks are smaller. A losing
-      # trial must not move a later reference or predictor key either.
-      list(key, sample.int(3000L, 65536L, TRUE), key[], runif(31L)[key])
+      # Like flight numbers, these fill much of their range. An index would
+      # save a little, for many times the time.
+      sample.int(8500L, 3800L)[sample.int(3800L, 65536L, TRUE)],
+      # A losing trial must not move a later reference or predictor key.
+      list(key, losing, key[], runif(31L)[key])
     )
     for (mode in c("balanced", "compact")) {
       for (x in cases) {

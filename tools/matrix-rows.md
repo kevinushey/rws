@@ -113,11 +113,14 @@ The trial runs after vector chunks and before missing masks. It samples
 up to 2,048 elements and skips a vector when most of them are `NA`.
 Leaving out `NA`, it needs four or more exact repeats, but repeats among
 at most two in five sampled values: with fewer distinct values, the
-usual blocks already pack or match most of what a dictionary saves. At
-least a quarter of sampled neighbors must rise and a quarter fall, so
-nearly sorted vectors such as times and dates are skipped. Their repeats already sit together. The other rules
-above apply unchanged, including the size check, the two-bit cutoff in
-balanced mode and the prediction history.
+usual blocks already pack or match most of what a dictionary saves. It
+skips integers whose distinct sampled values fill an eighth of their
+sampled range, as flight numbers do, since blocks pack them into at
+most three bits more than their index would take. At least a quarter of
+sampled neighbors must rise and a quarter fall, so nearly sorted vectors
+such as times and dates are skipped. Their repeats already sit together.
+The other rules above apply unchanged, including the size check, the
+two-bit cutoff in balanced mode and the prediction history.
 
 A single column sorts 64-bit keys with a stable radix sort of 11 bits
 per pass, skipping passes where every key shares a digit. Its two key
@@ -125,32 +128,34 @@ arrays take the place of the column buffer, so the writer's extra arrays
 hold up to 12 MiB for a single column of 524,288 elements.
 
 These are bytes written to memory and the minimum of seven save times,
-alternating with the previous writer in one process on Apple silicon
-with R 4.6.1. The benchmark workspace holds the flight analysis of
-`tools/benchmark.Rmd`. The glm fit predicts `arr_delay > 15` from
+alternating with the writer of `4877429` in one process on Apple
+silicon with R 4.6.1. The benchmark workspace holds the flight analysis
+of `tools/benchmark.Rmd`. The glm fit predicts `arr_delay > 15` from
 `dep_delay`, `distance` and `carrier` on its training flights. The lmer
 fit adds random intercepts for `carrier / origin` to `arr_delay ~
 dep_delay + distance`. The forest has 50 ranger trees for
-`ggplot2::diamonds` prices. Loads stayed within 5 ms.
+`ggplot2::diamonds` prices. Balanced loads took less time, and compact
+loads at most 6 ms more, for the forest. The last column is the extra
+save time per MiB saved.
 
-| Mode | Input | Before | After | Saved | Save (ms) |
-| --- | --- | ---: | ---: | ---: | ---: |
-| Balanced | Benchmark workspace | 32,979,647 | 31,413,242 | 4.7% | 307 → 348 |
-| Balanced | glm fit | 17,336,742 | 13,290,514 | 23.3% | 227 → 267 |
-| Balanced | lmer fit | 5,716,760 | 4,530,660 | 20.7% | 58 → 73 |
-| Balanced | Random forest | 9,631,197 | 9,048,818 | 6.0% | 202 → 268 |
-| Balanced | `nycflights13::weather` | 191,415 | 183,840 | 4.0% | 4 → 5 |
-| Compact | Benchmark workspace | 24,592,652 | 23,323,299 | 5.2% | 1,225 → 1,310 |
-| Compact | glm fit | 13,502,608 | 11,233,929 | 16.8% | 877 → 984 |
-| Compact | lmer fit | 4,685,344 | 3,729,917 | 20.4% | 257 → 293 |
-| Compact | Random forest | 6,586,433 | 6,251,743 | 5.1% | 505 → 695 |
+| Mode | Input | Before | After | Saved | Save (ms) | ms/MiB |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Balanced | Benchmark workspace | 32,979,647 | 31,433,457 | 4.7% | 307 → 337 | 20 |
+| Balanced | glm fit | 17,336,742 | 13,296,236 | 23.3% | 230 → 268 | 10 |
+| Balanced | lmer fit | 5,716,765 | 4,530,665 | 20.7% | 57 → 73 | 14 |
+| Balanced | Random forest | 9,631,201 | 9,048,822 | 6.0% | 201 → 269 | 123 |
+| Balanced | `nycflights13::weather` | 191,415 | 183,840 | 4.0% | 4 → 5 | 112 |
+| Compact | Benchmark workspace | 24,594,936 | 23,325,583 | 5.2% | 1,157 → 1,215 | 48 |
+| Compact | glm fit | 13,502,704 | 11,234,025 | 16.8% | 834 → 909 | 35 |
+| Compact | lmer fit | 4,685,346 | 3,729,919 | 20.4% | 247 → 279 | 36 |
+| Compact | Random forest | 6,586,425 | 6,342,082 | 3.7% | 449 → 626 | 759 |
 
 `ggplot2::diamonds`, `nycflights13::weather` in compact mode and 300,000
 random doubles and integers kept their sizes, taking at most 3 ms longer.
 A winning trial encodes a vector three times: the ordinary blocks to
-measure them, then the dictionary to measure and to write it. In compact
-mode the forest's split values took 2.2 times as long to save for 7.5%
-fewer bytes.
+measure them, then the dictionary to measure and to write it. That
+costs most where the dictionary saves least. In the forest, 39% of the
+split values are distinct.
 
 ## Matrices with few rows
 

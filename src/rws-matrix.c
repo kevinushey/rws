@@ -62,8 +62,11 @@ static bool promising(const uint8_t* data, size_t rows, size_t columns, unsigned
    repeats, but for at most two in five values: with fewer distinct values,
    blocks already pack or match most of what a dictionary would save. Leave
    out NA, whose repeats blocks and missing masks already store, and skip a
-   column that is mostly NA. Also skip a column in nearly sorted order. Its repeats sit together and its blocks
-   already store differences. Either kind would double its save time. */
+   column that is mostly NA. Skip integers whose distinct values fill an
+   eighth of their range, as flight numbers do: blocks pack them into at
+   most three bits more than their index would take. Also skip a column in
+   nearly sorted order. Its repeats sit together and its blocks already
+   store differences. Each kind would double its save time. */
 static bool promising_column(const uint8_t* data, size_t rows, unsigned width)
 {
   /* The keys of NA_integer_ and of R's NA_real_ pattern. */
@@ -71,7 +74,7 @@ static bool promising_column(const uint8_t* data, size_t rows, unsigned width)
   uint32_t seen[2048] = { 0 };
   size_t count = rows < 2048 ? rows : 2048;
   size_t sampled = 0, hits = 0, rises = 0, falls = 0;
-  uint64_t previous = 0;
+  uint64_t previous = 0, low = UINT64_MAX, high = 0;
   for (size_t i = 0; i < count; i++) {
     size_t row = i * rows / count;
     uint64_t bits = key(data + row * width, width);
@@ -87,7 +90,12 @@ static bool promising_column(const uint8_t* data, size_t rows, unsigned width)
       falls += bits < previous;
     }
     previous = bits;
+    low = bits < low ? bits : low;
+    high = bits > high ? bits : high;
   }
+  if (width == 4 && high - low < 8 * (uint64_t) (sampled - hits))
+    return false;
+
   return sampled * 2 >= count && hits >= 4 && hits * 5 <= sampled * 2 &&
          rises * 4 >= sampled && falls * 4 >= sampled;
 }
