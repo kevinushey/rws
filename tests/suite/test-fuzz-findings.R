@@ -11,10 +11,11 @@ test_that("the reader rejects the inputs of earlier reader bugs", {
     bytes <- readBin(file, "raw", file.size(file))
     message <- tryCatch({
       rws_unserialize(bytes)
-      ""
+      "read without an error"
     }, error = conditionMessage)
     if (!startsWith(message, "rws: "))
-      accepted <- c(accepted, basename(file))
+      accepted <- c(accepted, sprintf("%s (%s)", basename(file), message))
   }
-  expect_identical(accepted, character())
+  if (length(accepted) > 0L)
+    stop("inputs not rejected by the reader: ", paste(accepted, collapse = ", "))
 })
