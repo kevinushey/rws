@@ -1,0 +1,6 @@
+# The start of a stream, and the frames of the codecs: see src/rws-format.h.
+magic="\x89RWS\x0d\x0a\x1a\x0a"
+object="O\x01"
+workspace="W\x01"
+encoding="\x05UTF-8"
+zstd="\x28\xb5\x2f\xfd"

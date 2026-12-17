@@ -1,0 +1,316 @@
+/*
+ * A libFuzzer mutator that knows where the blocks of a stream are. It
+ * mutates what a block decodes to and compresses the block again, so that
+ * the mutation reaches the decoders behind Zstandard; mutated compressed
+ * bytes are mostly rejected by Zstandard itself. Blocks are found as
+ * rws_read_block_header() in src/rws-format.c finds them. A stream that
+ * does not parse is mutated as plain bytes, as it would be without this.
+ */
+
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "rws-format.h"
+#include "rws-zstd.h"
+
+#include "mutator.h"
+
+size_t LLVMFuzzerMutate(uint8_t* data, size_t size, size_t max_size);
+
+/* As filters[] in src/rws-format.c. */
+enum { UNFILTERED, ZSTD_ONLY, PACKED, SIZED, UNKNOWN };
+
+typedef struct block {
+  size_t start;
+  size_t packing;     /* where the packing starts in the header */
+  size_t packing_end;
+  size_t data;
+  size_t end;
+  size_t size;        /* decoded */
+  size_t filtered;    /* what the codec was given */
+  unsigned codec;
+  unsigned layout;
+  uint8_t method;
+} block;
+
+static unsigned filter_layout(unsigned filter, unsigned* width)
+{
+  switch (filter) {
+  case RWS_FILTER_NONE:
+    *width = 1;
+    return UNFILTERED;
+  case RWS_FILTER_SHUFFLE4:
+    *width = 4;
+    return ZSTD_ONLY;
+  case RWS_FILTER_SHUFFLE8:
+  case RWS_FILTER_XOR64:
+    *width = 8;
+    return ZSTD_ONLY;
+  case RWS_FILTER_PACK4:
+    *width = 4;
+    return PACKED;
+  case RWS_FILTER_PACK8:
+    *width = 8;
+    return PACKED;
+  case RWS_FILTER_PATCHES4:
+  case RWS_FILTER_PALETTE4:
+  case RWS_FILTER_DELTA4:
+  case RWS_FILTER_PREDICT4:
+  case RWS_FILTER_COLUMNS4:
+    *width = 4;
+    return SIZED;
+  case RWS_FILTER_PATCHES8:
+  case RWS_FILTER_PALETTE8:
+  case RWS_FILTER_DELTA8:
+  case RWS_FILTER_PREDICT8:
+  case RWS_FILTER_COLUMNS8:
+  case RWS_FILTER_SCALES8:
+  case RWS_FILTER_DOUBLE_DICTIONARY:
+    *width = 8;
+    return SIZED;
+  default:
+    return UNKNOWN;
+  }
+}
+
+static bool get_varint(const uint8_t* data, size_t size, size_t* pos, uint64_t* value)
+{
+  *value = 0;
+  for (int shift = 0; shift < 64; shift += 7) {
+    if (*pos >= size)
+      return false;
+
+    uint8_t byte = data[(*pos)++];
+    *value |= (uint64_t) (byte & 0x7f) << shift;
+    if ((byte & 0x80) == 0)
+      return shift < 63 || byte <= 1;
+  }
+  return false;
+}
+
+static size_t put_varint(uint8_t* out, uint64_t value)
+{
+  size_t n = 0;
+  while (value >= 0x80) {
+    out[n++] = (uint8_t) (value | 0x80);
+    value >>= 7;
+  }
+  out[n++] = (uint8_t) value;
+  return n;
+}
+
+/* Where the first block starts, or 0 if the stream has no blocks. */
+static size_t first_block(const uint8_t* data, size_t size)
+{
+  if (size <= RWS_BITMAP_OFFSET || memcmp(data, RWS_MAGIC, RWS_MAGIC_SIZE) != 0)
+    return 0;
+
+  size_t bitmap = data[RWS_LENGTH_OFFSET];
+  size_t pos = RWS_BITMAP_OFFSET + bitmap;
+  if (bitmap == 0 || pos >= size)
+    return 0;
+
+  uint8_t flags = data[RWS_BITMAP_OFFSET];
+  if (!(flags & RWS_HEADER_BLOCKS))
+    return 0;
+
+  if (flags & RWS_HEADER_ENCODING)
+    pos += 1 + (size_t) data[pos];
+  return pos < size ? pos : 0;
+}
+
+static bool parse_block(const uint8_t* data, size_t size, size_t pos, block* b)
+{
+  uint64_t value;
+  b->start = pos;
+  if (!get_varint(data, size, &pos, &value) || value == 0 || value > RWS_BLOCK_SIZE || pos >= size)
+    return false;
+
+  b->size = (size_t) value;
+  b->method = data[pos++];
+  b->codec = b->method & RWS_CODEC_MASK;
+  unsigned filter = b->method >> 4;
+  if (b->codec == RWS_CODEC_EXTENSION) {
+    if (b->method == RWS_METHOD_SCALES8)
+      filter = RWS_FILTER_SCALES8;
+    else if (b->method == RWS_METHOD_DOUBLE_DICTIONARY)
+      filter = RWS_FILTER_DOUBLE_DICTIONARY;
+    else
+      return false;
+    b->codec = RWS_CODEC_STORED;
+  }
+
+  unsigned width;
+  b->layout = filter_layout(filter, &width);
+  if (b->layout == UNKNOWN || b->size % width != 0)
+    return false;
+
+  b->filtered = b->size;
+  b->packing = b->packing_end = pos;
+  if (b->layout == PACKED) {
+    if (pos >= size)
+      return false;
+
+    uint8_t byte = data[pos++];
+    unsigned bits = byte & RWS_PACK_BITS_MASK;
+    unsigned special = byte >> RWS_PACK_SPECIAL_SHIFT;
+    if (bits > 32)
+      return false;
+
+    if (filter == RWS_FILTER_PACK8)
+      pos++;
+    if (!get_varint(data, size, &pos, &value))
+      return false;
+    if (filter == RWS_FILTER_PACK8)
+      pos += 8 * (size_t) special;
+    b->packing_end = pos;
+    b->filtered = (b->size / width * bits + 7) / 8;
+  } else if (b->layout == SIZED) {
+    if (!get_varint(data, size, &pos, &value) || value == 0 || value >= b->size)
+      return false;
+    b->filtered = (size_t) value;
+  }
+
+  size_t stored = b->filtered;
+  switch (b->codec) {
+  case RWS_CODEC_STORED:
+    if (b->layout == ZSTD_ONLY)
+      return false;
+    break;
+  case RWS_CODEC_ZSTD:
+  case RWS_CODEC_RECORDS:
+  case RWS_CODEC_HEX:
+  case RWS_CODEC_STRING_PLANES:
+  case RWS_CODEC_PREFIX:
+    if (!get_varint(data, size, &pos, &value) || value == 0 || value >= b->filtered)
+      return false;
+    stored = (size_t) value;
+    break;
+  default:
+    return false;
+  }
+
+  if (pos > size || stored > size - pos)
+    return false;
+  b->data = pos;
+  b->end = pos + stored;
+  return true;
+}
+
+/* splitmix64, from the seed that libFuzzer passes */
+static uint64_t next_random(uint64_t* state)
+{
+  *state += UINT64_C(0x9e3779b97f4a7c15);
+  uint64_t z = *state;
+  z = (z ^ (z >> 30)) * UINT64_C(0xbf58476d1ce4e5b9);
+  z = (z ^ (z >> 27)) * UINT64_C(0x94d049bb133111eb);
+  return z ^ (z >> 31);
+}
+
+/* Each block that this can rewrite is equally likely to be chosen. */
+static bool choose_block(const uint8_t* data, size_t size, uint64_t* random, block* chosen)
+{
+  size_t pos = first_block(data, size);
+  if (pos == 0)
+    return false;
+
+  uint64_t seen = 0;
+  block b;
+  while (pos < size && parse_block(data, size, pos, &b)) {
+    bool zstd = b.codec == RWS_CODEC_ZSTD && b.layout != SIZED;
+    bool plain = b.codec == RWS_CODEC_STORED && b.layout == UNFILTERED;
+    if ((zstd || plain) && next_random(random) % ++seen == 0)
+      *chosen = b;
+    pos = b.end;
+  }
+  return seen > 0;
+}
+
+static uint8_t decoded[RWS_BLOCK_SIZE];
+static uint8_t encoded[RWS_BLOCK_SIZE];
+static rws_zstd_decoder* decoder;
+static rws_zstd_encoder* encoder;
+
+/*
+ * Decode the block, mutate what it decodes to, and encode it again in
+ * its place: compressed if that makes it smaller, and stored otherwise.
+ * One time in four, a compressed block is stored as it is instead, after
+ * which ordinary mutations reach its contents directly. Returns 0 if
+ * the block cannot be rewritten so.
+ */
+static size_t rewrite_block(uint8_t* data, size_t size, size_t max_size, const block* b, uint64_t* random)
+{
+  if (decoder == NULL)
+    decoder = rws_zstd_decoder_create();
+  if (encoder == NULL)
+    encoder = rws_zstd_encoder_create();
+  if (decoder == NULL || encoder == NULL)
+    return 0;
+
+  size_t n = b->filtered;
+  if (b->codec == RWS_CODEC_ZSTD) {
+    if (!rws_zstd_decompress(decoder, data + b->data, b->end - b->data, decoded, n))
+      return 0;
+  } else {
+    memcpy(decoded, data + b->data, n);
+  }
+
+  bool store = b->codec == RWS_CODEC_ZSTD && b->layout != ZSTD_ONLY && next_random(random) % 4 == 0;
+  if (!store) {
+    /* A filter fixes the size of what the codec is given. */
+    size_t limit = b->layout == UNFILTERED ? sizeof(decoded) : n;
+    size_t m = LLVMFuzzerMutate(decoded, n, limit);
+    if (m < n && b->layout != UNFILTERED)
+      memset(decoded + m, 0, n - m);
+    else
+      n = m;
+  }
+  if (n == 0)
+    return 0;
+
+  unsigned codec = RWS_CODEC_STORED;
+  const uint8_t* payload = decoded;
+  size_t stored = n;
+  if (!store) {
+    size_t compressed = rws_zstd_compress(encoder, decoded, n, encoded, n - 1);
+    if (compressed != 0) {
+      codec = RWS_CODEC_ZSTD;
+      payload = encoded;
+      stored = compressed;
+    }
+  }
+  if (codec == RWS_CODEC_STORED && b->layout == ZSTD_ONLY)
+    return 0;
+
+  uint8_t header[RWS_BLOCK_HEADER_MAX];
+  size_t h = put_varint(header, b->layout == UNFILTERED ? n : b->size);
+  header[h++] = (uint8_t) ((b->method & ~RWS_CODEC_MASK) | codec);
+  memcpy(header + h, data + b->packing, b->packing_end - b->packing);
+  h += b->packing_end - b->packing;
+  if (codec != RWS_CODEC_STORED)
+    h += put_varint(header + h, stored);
+
+  size_t old_size = b->end - b->start;
+  size_t new_size = h + stored;
+  if (size - old_size > max_size || new_size > max_size - (size - old_size))
+    return 0;
+
+  memmove(data + b->start + new_size, data + b->end, size - b->end);
+  memcpy(data + b->start, header, h);
+  memcpy(data + b->start + h, payload, stored);
+  return size - old_size + new_size;
+}
+
+size_t rws_fuzz_mutate(uint8_t* data, size_t size, size_t max_size, unsigned int seed)
+{
+  uint64_t random = seed;
+  block b;
+  if (next_random(&random) % 2 == 0 && choose_block(data, size, &random, &b)) {
+    size_t mutated = rewrite_block(data, size, max_size, &b, &random);
+    if (mutated != 0)
+      return mutated;
+  }
+  return LLVMFuzzerMutate(data, size, max_size);
+}

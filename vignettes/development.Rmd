@@ -174,6 +174,58 @@ The shared list takes ID 0. In the second row, `20` encodes kind 32,
 `80` gives the vector ID 1 and `2a` is the value. The second element
 still refers to ID 1. Only the second row would require the new bit.
 
+## Fuzz the reader
+
+Workspaces get shared, so the reader has to reject whatever it cannot
+read safely. `tests/fuzz/unserialize.c` is a
+[libFuzzer](https://llvm.org/docs/LibFuzzer.html) target that passes
+each input to `rws_unserialize()`. An R error is a clean rejection. A
+crash, a hang, running out of memory, a leak or a report from
+AddressSanitizer or UndefinedBehaviorSanitizer is a failure. So is an
+object that contains itself other than through an environment, and so
+is taking R past 4 million cons cells (`CONS_LIMIT` in the fuzzer), as
+a reader that allocates cells before reading them does (#340). The
+mutator in `tests/fuzz/mutator.c` also changes what a compressed block
+decodes to and compresses the block again, so that mutations get past
+Zstandard to the decoders behind it.
+
+[ClusterFuzzLite](https://google.github.io/clusterfuzzlite/) runs the
+fuzzer under each sanitizer (`.github/workflows/fuzz.yaml`): for five
+minutes on a pull request that changes the reader, and for an hour
+every day. The daily run keeps the inputs that reached new code, and
+the next run starts from them as well as from the format fixtures and
+the inputs of earlier findings.
+
+To run the fuzzer locally, build the image that ClusterFuzzLite uses,
+compile the fuzzer in it, and run it in OSS-Fuzz's runner image. The
+image holds a copy of the checkout, so build it again after a change;
+only the copy is rebuilt. On Apple silicon, add
+`--platform linux/amd64` to each `docker` command.
+
+```sh
+docker build -f .clusterfuzzlite/Dockerfile -t rws-fuzz .
+mkdir -p build/fuzz
+docker run --rm -e FUZZING_LANGUAGE=c -e SANITIZER=address \
+  -v "$PWD/build/fuzz:/out" rws-fuzz compile
+docker run --rm -v "$PWD/build/fuzz:/out" gcr.io/oss-fuzz-base/base-runner:ubuntu-24-04 \
+  run_fuzzer unserialize -max_total_time=600
+```
+
+`SANITIZER=undefined` builds the fuzzer with UndefinedBehaviorSanitizer
+instead. The fuzzer writes an input that fails to `build/fuzz`, and so
+does the workflow, which uploads it. To reproduce a failure, pass the
+input as `/testcase`.
+
+```sh
+docker run --rm -v "$PWD/build/fuzz:/out" -v "$PWD/build/fuzz/crash-1234:/testcase" \
+  gcr.io/oss-fuzz-base/base-runner:ubuntu-24-04 reproduce unserialize
+```
+
+When the fuzzer finds a bug, add the input to `tests/fixtures/fuzz/`
+with the fix, named after its issue as the files there are.
+`tests/suite/test-fuzz-findings.R` checks that the reader rejects each
+of these inputs, and the fuzzer starts from them.
+
 ## Rust crate
 
 Test the Rust crate through R's front-end, which sets `R_HOME` and the
