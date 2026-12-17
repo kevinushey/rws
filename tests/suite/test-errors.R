@@ -556,6 +556,30 @@ test_that("attribute names must be symbols and the list must end correctly", {
   expect_error(rws_unserialize(item(0x01, 0, 0, 0)), "attribute name is not a symbol")
 })
 
+test_that("closure formals must be a pairlist of symbols that ends in NULL", {
+  header <- file_header(rws_serialize(NULL, "none"))
+  # A closure in the global environment with the body NULL, whose formals
+  # are a shared pairlist (id zero) of the given count, shape, cells and
+  # tail. Each of 'a' and 'b' is a cell tagged with that symbol, which
+  # takes the next id, and has an empty default.
+  closure <- function(...) c(header, as.raw(c(0x14, 0, 0x93, ..., 0, 0x03, 0x1f)))
+  a <- c(0x01, 0x89, 0x0a, 0x61, 0x02)
+  b <- c(0x01, 0x89, 0x0a, 0x62, 0x02)
+  expect_identical(rws_unserialize(closure(1, 0, a, 0)), as.function(alist(a = , NULL), envir = globalenv()))
+
+  # A tail that is the integer 5, that is the head, or that is a second
+  # run of cells (id two) which is its own tail. R_mkClosure() follows
+  # these into the vector's data or around the cycle forever.
+  expect_error(rws_unserialize(closure(1, 0, a, 0x0c, 1, 5, 0, 0, 0)), "invalid closure formals")
+  expect_error(rws_unserialize(closure(1, 0, a, 0x01, 0)), "invalid closure formals")
+  expect_error(rws_unserialize(closure(1, 0, a, 0x93, 1, 0, b, 0x01, 2)), "invalid closure formals")
+
+  # a tag that is the integer 5, no tag, and a call cell after the first
+  expect_error(rws_unserialize(closure(1, 0, 0x01, 0x0c, 1, 5, 0, 0, 0, 0x02, 0)), "invalid closure formals")
+  expect_error(rws_unserialize(closure(1, 0, 0x00, 0x02, 0)), "invalid closure formals")
+  expect_error(rws_unserialize(closure(2, 2, 0, 1, a, b, 0)), "invalid closure formals")
+})
+
 # Change a tag in either serializer's output to make attributes that
 # R's setters would replace or reject.
 rename_tag <- function(bytes, from, to) {
