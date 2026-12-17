@@ -246,13 +246,75 @@ Only the second row would require the new bit.</p>
 </div>
 </div>
 <div class="section level2">
+<h2 id="fuzz-the-reader">Fuzz the reader<a class="anchor" aria-label="anchor" href="#fuzz-the-reader"></a>
+</h2>
+<p>Workspaces get shared, so the reader has to reject whatever it cannot
+read safely. <code>tests/fuzz/unserialize.c</code> is a <a href="https://llvm.org/docs/LibFuzzer.html" class="external-link">libFuzzer</a> target that
+passes each input to <code><a href="../reference/rws_write.html">rws_unserialize()</a></code>. An R error is a
+clean rejection. A crash, a hang, running out of memory, a leak or a
+report from AddressSanitizer or UndefinedBehaviorSanitizer is a failure.
+So is an object that contains itself other than through an environment,
+external pointer or weak reference, and so is taking R past 4 million
+cons cells (<code>CONS_LIMIT</code> in the fuzzer), as a reader that
+allocates cells before reading them does (#340). The mutator in
+<code>tests/fuzz/mutator.c</code> also changes what a compressed block
+decodes to and compresses the block again, so that mutations get past
+Zstandard to the decoders behind it.</p>
+<p><a href="https://google.github.io/clusterfuzzlite/" class="external-link">ClusterFuzzLite</a>
+runs the fuzzer under each sanitizer
+(<code>.github/workflows/fuzz.yaml</code>): for five minutes on a pull
+request that changes the reader, and for an hour every day. The daily
+run keeps the inputs that reached new code, and the next run starts from
+them as well as from the format fixtures and the inputs of earlier
+findings.</p>
+<p>To run the fuzzer locally, build the image that ClusterFuzzLite uses,
+compile the fuzzer in it, and run it in OSS-Fuzz’s runner image. The
+image holds a copy of the checkout, so build it again after a change;
+only the copy is rebuilt. On Apple silicon, add
+<code>--platform linux/amd64</code> to each <code>docker</code>
+command.</p>
+<div class="sourceCode" id="cb6"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb6-1"><a href="#cb6-1" tabindex="-1"></a><span class="ex">docker</span> build <span class="at">-f</span> .clusterfuzzlite/Dockerfile <span class="at">-t</span> rws-fuzz .</span>
+<span id="cb6-2"><a href="#cb6-2" tabindex="-1"></a><span class="fu">mkdir</span> <span class="at">-p</span> build/fuzz</span>
+<span id="cb6-3"><a href="#cb6-3" tabindex="-1"></a><span class="ex">docker</span> run <span class="at">--rm</span> <span class="at">-e</span> FUZZING_LANGUAGE=c <span class="at">-e</span> SANITIZER=address <span class="dt">\</span></span>
+<span id="cb6-4"><a href="#cb6-4" tabindex="-1"></a>  <span class="at">-v</span> <span class="st">"</span><span class="va">$PWD</span><span class="st">/build/fuzz:/out"</span> rws-fuzz compile</span>
+<span id="cb6-5"><a href="#cb6-5" tabindex="-1"></a><span class="ex">docker</span> run <span class="at">--rm</span> <span class="at">-v</span> <span class="st">"</span><span class="va">$PWD</span><span class="st">/build/fuzz:/out"</span> gcr.io/oss-fuzz-base/base-runner:ubuntu-24-04 <span class="dt">\</span></span>
+<span id="cb6-6"><a href="#cb6-6" tabindex="-1"></a>  run_fuzzer unserialize <span class="at">-max_total_time</span><span class="op">=</span>600</span></code></pre></div>
+<p><code>SANITIZER=undefined</code> builds the fuzzer with
+UndefinedBehaviorSanitizer instead. The fuzzer writes an input that
+fails to <code>build/fuzz</code>. The workflow uploads one as the
+<code>address-artifacts</code> or <code>undefined-artifacts</code>
+artifact of its run. To reproduce a failure, pass the input as
+<code>/testcase</code>.</p>
+<div class="sourceCode" id="cb7"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb7-1"><a href="#cb7-1" tabindex="-1"></a><span class="ex">docker</span> run <span class="at">--rm</span> <span class="at">-v</span> <span class="st">"</span><span class="va">$PWD</span><span class="st">/build/fuzz:/out"</span> <span class="at">-v</span> <span class="st">"</span><span class="va">$PWD</span><span class="st">/build/fuzz/crash-1234:/testcase"</span> <span class="dt">\</span></span>
+<span id="cb7-2"><a href="#cb7-2" tabindex="-1"></a>  gcr.io/oss-fuzz-base/base-runner:ubuntu-24-04 reproduce unserialize</span></code></pre></div>
+<p>When the fuzzer finds a bug, add the input to
+<code>tests/fixtures/fuzz/</code> with the fix, named after its issue as
+the files there are. A finding on an input that the reader handles
+correctly is a bug in the fuzzer: fix the fuzzer, and add the input to
+<code>tests/fixtures/fuzz/accepted/</code>. The fuzzer starts from the
+inputs in both, before anything else, so the same mistake would fail at
+once.</p>
+<p><code>tests/suite/test-fuzz-findings.R</code> checks that the reader
+rejects the first kind, each with a digest of its own bytes, and reads
+the second. These inputs are bytes of the format as it was when they
+were added: a change to the format makes the test name the ones to write
+again, as a change to the digest did.</p>
+<p>rws reads some objects with R’s own serializer, so the fuzzer also
+reaches bugs in R. A finding whose stack is in R’s code below
+<code>R_Unserialize()</code> is one of those. If R has fixed it since
+the version in <code>.clusterfuzzlite/Dockerfile</code>, add the fix to
+<code>.clusterfuzzlite/r-patches/</code>, with the input beside it, and
+drop both once that version of R has the fix. Otherwise, report it to
+R.</p>
+</div>
+<div class="section level2">
 <h2 id="rust-crate">Rust crate<a class="anchor" aria-label="anchor" href="#rust-crate"></a>
 </h2>
 <p>Test the Rust crate through R’s front-end, which sets
 <code>R_HOME</code> and the library paths that R needs. Without
 <code>R_HOME</code>, the test only checks that the crate links without
 R.</p>
-<div class="sourceCode" id="cb6"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb6-1"><a href="#cb6-1" tabindex="-1"></a><span class="ex">R</span> CMD cargo test</span></code></pre></div>
+<div class="sourceCode" id="cb8"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb8-1"><a href="#cb8-1" tabindex="-1"></a><span class="ex">R</span> CMD cargo test</span></code></pre></div>
 </div>
 <div class="section level2">
 <h2 id="documentation">Documentation<a class="anchor" aria-label="anchor" href="#documentation"></a>
