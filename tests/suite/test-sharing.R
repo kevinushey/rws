@@ -222,15 +222,17 @@ test_that("vectors after a wrapper whose attributes lead back share its data wit
   # The wrapper is written first, then the vector inside it and another
   # wrapper around that. The data is written once, all three share it, and
   # none holds the attributes of another. The vector inside can have
-  # attributes of its own, which the first wrapper hides.
-  for (names in list(NULL, paste0("name", 1:1e4))) {
+  # attributes of its own, which the first wrapper hides. The attribute
+  # leads back directly, or through one of its own.
+  for (case in 1:3) {
+    names <- if (case == 2L) paste0("name", 1:1e4)
     x <- stats::setNames(runif(1e4), names)
     e <- new.env(parent = emptyenv())
     w2 <- x
     attr(w2, "note") <- "b"
     outer <- list(e, x, w2)
     w <- x
-    attr(w, "back") <- outer
+    attr(w, "back") <- if (case == 3L) structure(0, outer = outer) else outer
     e$w <- w
     skip_if_not(is_altrep(w) && same_object(altrep_data1(w), x))
     skip_if_not(is_altrep(w2) && same_object(altrep_data1(w2), x))
@@ -248,12 +250,36 @@ test_that("vectors after a wrapper whose attributes lead back share its data wit
     expect_true(same_object(altrep_data1(w2_out), data))
     expect_null(attributes(data))
 
-    expect_true(same_object(attr(w_out, "back"), out))
+    back <- attr(w_out, "back")
+    expect_true(same_object(if (case == 3L) attr(back, "outer") else back, out))
     expect_identical(attributes(x_out), attributes(x))
     expect_identical(attributes(w2_out), attributes(w2))
     expect_identical(x_out[], x)
     expect_identical(c(w_out), c(x))
   }
+})
+
+test_that("a wrapper whose attributes lead back, reached again inside its list, is written once", {
+  # Each of many environments in the list refers to the wrapper. The first
+  # reaches it before it has an id, which a wrapper takes after what it
+  # wraps, so it is written as a list there, which takes its id first, and
+  # the others refer to that.
+  envs <- lapply(1:200, function(i) new.env(parent = emptyenv()))
+  l <- c(envs, lapply(1:64, function(i) runif(3)))
+  w <- l
+  attr(w, "scope") <- new.env(parent = emptyenv())
+  skip_if_not(is_altrep(w) && same_object(altrep_data1(w), l))
+  for (e in envs)
+    e$w <- w
+
+  bytes <- rws_serialize(w, compress = FALSE)
+  expect_lt(length(bytes), 20000)
+
+  out <- rws_unserialize(bytes)
+  for (i in 1:200)
+    expect_true(same_object(out[[i]]$w, out))
+  expect_true(is.environment(attr(out, "scope")))
+  expect_identical(unclass(out)[201:264], l[201:264])
 })
 
 test_that("a wrapper whose attributes hold plain values keeps the data", {

@@ -334,6 +334,29 @@ test_that("a wrapper is read as a copy under an R without R_tryWrap", {
   expect_true(same_object(attr(labelled, "scope"), attr(out, "scope")))
 })
 
+test_that("a view whose attributes lead back is read without R_tryWrap when its list holds it", {
+  # The view of a list whose class has a wrapper is written first, around
+  # the list's elements, and reached again from one of them. It must not
+  # be written then as a wrapper around the elements written so far.
+  rws_register_wrapper("rws_held", function(x) NULL, function(x) new.env(parent = emptyenv()))
+  on.exit(rws_unregister_wrapper("rws_held"))
+  scope <- new.env(parent = emptyenv())
+  data <- c(list(scope), lapply(1:99, function(i) runif(3)))
+  class(data) <- "rws_held"
+  view <- unclass(data)
+  attr(view, "scope") <- new.env(parent = emptyenv())
+  scope$view <- view
+  skip_if_not(is_altrep(view) && same_object(altrep_data1(view), data))
+  bytes <- rws_serialize(view)
+
+  forget_internals("R_tryWrap")
+  on.exit(forget_internals("R_tryWrap", FALSE), add = TRUE)
+  out <- rws_unserialize(bytes)
+  expect_true(same_object(out[[1]]$view, out))
+  expect_true(is.environment(attr(out, "scope")))
+  expect_identical(unclass(out)[2:100], unclass(data)[2:100])
+})
+
 test_that("ALTREP wrappers need LEVELS from R 4.6.2 on", {
   skip_unless_optional("LEVELS")
   data <- rep(c(1, 2, 3), 100L)

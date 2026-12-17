@@ -1703,10 +1703,8 @@ static R_xlen_t wrapper_index(rws_writer* w, SEXP x);
    A wrapper with 'flags' 0 around a vector that is not ALTREP is written
    as one only to keep its attributes from a vector that shares its data
    later, because they can lead back to it: see write_held(). The vector
-   inside is given the data if nothing else comes with it. Its attributes
-   would, and they are what R leaves out of such a wrapper. A list with
-   elements still to come would be copied without them by a reader whose
-   R has no wrappers for lists. */
+   inside is given the data unless it has attributes, which would come
+   with it, and which R leaves out of such a wrapper. */
 static void write_wrapper_data(rws_writer* w, SEXP x, uint8_t flags)
 {
   SEXP data = R_altrep_data1(x);
@@ -1717,10 +1715,8 @@ static void write_wrapper_data(rws_writer* w, SEXP x, uint8_t flags)
   if (!locked)
     rws_writer_keep(w, data);
 
-  uint32_t id;
   bool hidden = w->wrappers != NULL && Rf_isObject(data) && wrapper_index(w, data) >= 0;
-  bool bare = flags == 0 && !ALTREP(data) &&
-    (rws_has_attributes(data) || Rf_isS4(data) || rws_table_get(&w->table, data, &id));
+  bool bare = flags == 0 && !ALTREP(data) && (rws_has_attributes(data) || Rf_isS4(data));
   if (!hidden && !bare) {
     /* Nor may a callback hold locked data while it is written, or R
        refuses R code the wrapper's data pointer. 'x' is in progress, and
@@ -1735,6 +1731,7 @@ static void write_wrapper_data(rws_writer* w, SEXP x, uint8_t flags)
   if (hidden) {
     /* A registration mid-write can match an object already written in
        full. Keep that id, or the id of an earlier attribute-free twin. */
+    uint32_t id;
     if (rws_table_get(&w->table, data, &id) || rws_table_get(&w->data_written, data, &id)) {
       rws_put_u8(w, RWS_REF);
       rws_put_varint(w, id);
@@ -2453,6 +2450,24 @@ static bool attributes_hold_values(SEXP x)
   return rws_map_attributes(x, attribute_holds_more, &budget) == NULL;
 }
 
+/* Whether the elements of the list 'data' are being written, in it or in
+   an attribute-free twin. A list that is all written is with the data
+   that is written, where write_held() finds it first, so one with an id
+   is still being written. */
+static bool list_in_progress(rws_writer* w, SEXP data)
+{
+  uint32_t id;
+  if (rws_table_get(&w->table, data, &id))
+    return true;
+
+  for (const rws_pending* p = w->pending; p != NULL; p = p->previous) {
+    if (p->object == data && p->twin != NULL)
+      return true;
+  }
+
+  return false;
+}
+
 /* Kinds with identity, or whose ids are what keeps the file small. */
 static bool always_shared(uint8_t kind)
 {
@@ -2729,12 +2744,20 @@ static RWS_NOINLINE bool write_held(rws_writer* w, SEXP x, bool force_shared, ui
      that vector, unless they are plain values. Otherwise the wrapper stays
      one, around an item that has the data without them: see
      write_wrapper_data(). That reads back as ALTREP, and the item's
-     encodings do not see the wrapper's dimensions or class. */
+     encodings do not see the wrapper's dimensions or class.
+
+     A wrapper takes its id after what it wraps, so one reached again from
+     inside a list that is still being written could not be referred to,
+     and would be written in full each time. There it is written as before
+     but keeps the data to itself, and the list is with the data once it
+     is all written. */
   if (lend_data && rws_has_attributes(x) && !attributes_hold_values(x)) {
-    kind = RWS_WRAP;
-    tag = (uint8_t) ((tag & ~RWS_KIND_MASK) | RWS_WRAP);
-    wrapped = NULL;
     lend_data = false;
+    if (kind != RWS_LIST || !list_in_progress(w, wrapped)) {
+      kind = RWS_WRAP;
+      tag = (uint8_t) ((tag & ~RWS_KIND_MASK) | RWS_WRAP);
+      wrapped = NULL;
+    }
   }
 
   if (same_data) {
