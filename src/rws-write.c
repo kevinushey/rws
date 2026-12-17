@@ -1722,8 +1722,10 @@ static bool list_in_progress(rws_writer* w, SEXP data)
    as an attribute-free twin instead if it has attributes, which would
    come before this wrapper has an id and can lead back to it, or if it
    is a list whose elements are being written, which a reader with no
-   wrappers for lists would copy as far as it has read. Wrappers after
-   this one share the twin. */
+   wrappers for lists would copy as far as it has read. So it is even if
+   the vector is hidden, and refers to nothing unfinished. Wrappers after
+   this one share the twin, and one reached while it is written has its
+   own. */
 static void write_wrapper_data(rws_writer* w, SEXP x, uint8_t flags)
 {
   SEXP data = R_altrep_data1(x);
@@ -1750,7 +1752,7 @@ static void write_wrapper_data(rws_writer* w, SEXP x, uint8_t flags)
     return;
   }
 
-  if (hidden) {
+  if (hidden && !bare) {
     /* A registration mid-write can match an object already written in
        full. Keep that id, or the id of an earlier attribute-free twin. */
     if (rws_table_get(&w->table, data, &id) || rws_table_get(&w->data_written, data, &id)) {
@@ -2471,12 +2473,11 @@ static bool attributes_hold_values(SEXP x)
   return rws_map_attributes(x, attribute_holds_more, &budget) == NULL;
 }
 
-/* Whether the wrapper 'x' around the list 'data' is reached again while
-   it is written, or while an attribute-free twin of 'data' is. */
-static bool wrapper_reentered(rws_writer* w, SEXP x, SEXP data)
+/* Whether the wrapper 'x' is reached again while it is written. */
+static bool wrapper_reentered(rws_writer* w, SEXP x)
 {
   for (const rws_pending* p = w->pending; p != NULL; p = p->previous) {
-    if (p->twin == NULL ? p->object == x : p->object == data)
+    if (p->object == x)
       return true;
   }
 
@@ -2763,12 +2764,11 @@ static RWS_NOINLINE bool write_held(rws_writer* w, SEXP x, bool force_shared, ui
 
      A wrapper takes its id after what it wraps, so one reached again while
      that is written could not be referred to, and would be written around
-     another twin of its data each time, as would any other wrapper of the
-     data reached from a twin of it. There it is written as before but
+     another twin of its data each time. There it is written as before but
      keeps the data to itself. */
   if (lend_data && rws_has_attributes(x) && !attributes_hold_values(x)) {
     lend_data = false;
-    if (!wrapper_reentered(w, x, wrapped)) {
+    if (!wrapper_reentered(w, x)) {
       kind = RWS_WRAP;
       tag = (uint8_t) ((tag & ~RWS_KIND_MASK) | RWS_WRAP);
       wrapped = NULL;

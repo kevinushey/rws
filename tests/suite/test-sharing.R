@@ -322,36 +322,43 @@ test_that("wrappers whose attributes lead back, reached from the attributes of t
   expect_identical(unclass(out)[1:100], unclass(l)[1:100])
 })
 
-test_that("wrappers whose attributes lead back, reached from the elements of their list, share one copy", {
+test_that("wrappers whose attributes lead back, reached from the elements of their list, share a copy", {
   # The first is written around a twin of the list without its attributes,
-  # as the list is not all written yet, and the others share the twin.
-  # The elements are held by the list alone, so nothing else shares them.
-  holder <- new.env(parent = emptyenv())
-  l <- vector("list", 100)
-  l[[1]] <- holder
-  for (i in 2:100)
-    l[[i]] <- runif(100)
-  for (i in 1:5) {
-    view <- l
-    attr(view, "back") <- new.env(parent = emptyenv())
-    skip_if_not(is_altrep(view) && same_object(altrep_data1(view), l))
-    assign(paste0("view", i), view, envir = holder)
-  }
+  # as the list is not all written yet, and those after it share the twin.
+  # With a second environment, which the twin reaches first, the first
+  # wrapper there is written around a twin of its own while the first twin
+  # is, and is the one those after it share. The elements are held by the
+  # list alone, so nothing else shares them.
+  for (holders in 1:2) {
+    l <- vector("list", 100)
+    for (i in 1:2)
+      l[[i]] <- new.env(parent = emptyenv())
+    for (i in 3:100)
+      l[[i]] <- runif(100)
+    for (i in 1:5) {
+      view <- l
+      attr(view, "back") <- new.env(parent = emptyenv())
+      skip_if_not(is_altrep(view) && same_object(altrep_data1(view), l))
+      assign(paste0("view", i), view, envir = l[[if (i > 1) holders else 1]])
+    }
 
-  bytes <- rws_serialize(l, compress = FALSE)
-  expect_lt(length(bytes), 2 * 8 * 100 * 99 * 1.1)
+    bytes <- rws_serialize(l, compress = FALSE)
+    expect_lt(length(bytes), (1 + holders) * 8 * 100 * 98 * 1.1)
 
-  out <- rws_unserialize(bytes)
-  views <- mget(paste0("view", 1:5), envir = out[[1]])
-  data <- altrep_data1(views[[1]])
-  expect_null(attributes(data))
-  for (view in views) {
-    expect_true(same_object(altrep_data1(view), data))
-    expect_true(is.environment(attr(view, "back")))
+    out <- rws_unserialize(bytes)
+    views <- lapply(1:5, function(i) get(paste0("view", i), envir = out[[if (i > 1) holders else 1]]))
+    data <- altrep_data1(views[[5]])
+    expect_null(attributes(data))
+    expect_null(attributes(altrep_data1(views[[1]])))
+    for (view in views[-1])
+      expect_true(same_object(altrep_data1(view), data))
+    for (view in views)
+      expect_true(is.environment(attr(view, "back")))
+    expect_false(same_object(attr(views[[1]], "back"), attr(views[[2]], "back")))
+    expect_identical(unclass(out)[3:100], l[3:100])
+    expect_identical(unclass(views[[1]])[3:100], l[3:100])
+    expect_identical(unclass(views[[5]])[3:100], l[3:100])
   }
-  expect_false(same_object(attr(views[[1]], "back"), attr(views[[2]], "back")))
-  expect_identical(unclass(out)[2:100], l[2:100])
-  expect_identical(unclass(views[[5]])[2:100], l[2:100])
 })
 
 test_that("a wrapper whose attributes hold plain values keeps the data", {
