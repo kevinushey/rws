@@ -320,6 +320,46 @@ test_that("a promise environment stays alive until borrowed bytes are copied", {
   expect_identical(rws_unserialize(bytes)[[1]]$p, TRUE)
 })
 
+test_that("the writer holds an object dropped in a callback until it is done", {
+  collected <- new.env(parent = emptyenv())
+  mark <- function(e) collected$yes <- TRUE
+  holder <- new.env(parent = emptyenv())
+  rws_register_wrapper("rws_drop", function(x) {
+    rm("victim", envir = holder)
+    gc()
+    collected$during <- collected$yes
+    if (unclass(x))
+      stop("the callback failed")
+    NULL
+  }, identity)
+  on.exit(rws_unregister_wrapper("rws_drop"))
+
+  # Only 'holder' refers to the environment. The callback comes after it,
+  # when it has an id, or while writing its enclosure, before it has one.
+  for (inside in c(FALSE, TRUE)) {
+    for (fail in c(FALSE, TRUE)) {
+      collected$yes <- FALSE
+      drop <- structure(fail, class = "rws_drop")
+      local({
+        enclosure <- new.env(parent = emptyenv())
+        if (inside)
+          enclosure$drop <- drop
+        victim <- new.env(parent = enclosure)
+        reg.finalizer(holder$victim <- victim, mark)
+      })
+      x <- if (inside) list(holder) else list(holder, drop)
+      if (fail)
+        expect_error(rws_serialize(x), "the callback failed")
+      else
+        rws_serialize(x)
+
+      expect_false(collected$during)
+      gc()
+      expect_true(collected$yes)
+    }
+  }
+})
+
 test_that("objects dropped in a callback do not lend their ids to new objects", {
   # Each makes objects that the writer looks up by address. Strings of one
   # length, and vectors of one size, can be put where the old ones were.

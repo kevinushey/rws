@@ -25,7 +25,7 @@ static void write_code(rws_writer* w, SEXP code);
  * callback on the writer holds them; see rws_writer_track(). See
  * write_native() for the temporaries that the writer has to hold itself.
  */
-static void register_object(rws_writer* w, SEXP x)
+static void add_object(rws_writer* w, SEXP x)
 {
   if (w->n_objects == UINT32_MAX)
     Rf_error("rws: too many shared objects");
@@ -36,6 +36,11 @@ static void register_object(rws_writer* w, SEXP x)
     Rf_error("rws: internal error: object registered twice");
 
   *id = w->n_objects++;
+}
+
+static void register_object(rws_writer* w, SEXP x)
+{
+  add_object(w, x);
   rws_writer_track(w, x);
 }
 
@@ -69,8 +74,10 @@ static bool write_postorder_marker(rws_writer* w, SEXP x, bool shared)
     return true;
   }
 
+  /* write_value() had the writer hold 'x' before the callbacks that its
+     children can make, which could have dropped it by now. */
   rws_put_u8(w, RWS_MARKER_NEW);
-  register_object(w, x);
+  add_object(w, x);
   return false;
 }
 
@@ -2438,6 +2445,12 @@ static RWS_NOINLINE bool write_custom(rws_writer* w, SEXP x)
   return true;
 }
 
+/* The kinds that write_postorder_marker() gives an id. */
+static bool takes_postorder_id(uint8_t kind)
+{
+  return kind == RWS_ENV || kind == RWS_CLOSURE || kind == RWS_WRAP || kind == RWS_NATIVE;
+}
+
 /* Returns whether 'x' was looked up, by its address or as a string. */
 static bool write_value(rws_writer* w, SEXP x, bool force_shared, uintptr_t name)
 {
@@ -2556,9 +2569,12 @@ static bool write_value(rws_writer* w, SEXP x, bool force_shared, uintptr_t name
     return looked_up;
   }
 
+  bool postorder = takes_postorder_id(kind);
+  if (shared && postorder)
+    rws_writer_track(w, x);
+
   rws_pending pending = { x, NULL, w->pending };
-  if (w->wrappers != NULL && Rf_isObject(x)
-      && (kind == RWS_ENV || kind == RWS_CLOSURE || kind == RWS_WRAP || kind == RWS_NATIVE))
+  if (w->wrappers != NULL && Rf_isObject(x) && postorder)
     w->pending = &pending;
 
   /* Keep only detachable data, as in write_wrapper_data(). */
