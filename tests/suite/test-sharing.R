@@ -823,6 +823,57 @@ test_that("serializing does not leave large vectors looking shared", {
   expect_identical(rws_serialize(l), bytes)
 })
 
+test_that("objects held across a callback are not left looking shared", {
+  skip_if(getRversion() < "4.0.0")
+  rws_register_wrapper("rws_marker", unclass, identity)
+  on.exit(rws_unregister_wrapper("rws_marker"))
+
+  # The environment always has an id, and the list has one as the object
+  # asked for. The writer holds both across the callback for the marker.
+  l <- list(e = new.env(parent = emptyenv()), x = list(1, structure(2, class = "rws_marker")))
+  skip_if(.Call(rws:::r_rws_maybe_shared, l$e) || .Call(rws:::r_rws_maybe_shared, l$x))
+
+  bytes <- rws_serialize(l)
+  expect_false(.Call(rws:::r_rws_maybe_shared, l$e))
+  rws_serialize(l$x)
+  expect_false(.Call(rws:::r_rws_maybe_shared, l$x))
+
+  # and so 'x' is not given an id the next time
+  expect_identical(rws_serialize(l), bytes)
+})
+
+test_that("the writer lowers every count it raised, whether or not the write fails", {
+  skip_if(getRversion() < "4.0.0")
+  calls <- 0
+  rws_register_wrapper("rws_marker", function(x) {
+    calls <<- calls + 1
+    unclass(x)
+  }, identity)
+  rws_register_wrapper("rws_failing", function(x) stop("the callback failed"), identity)
+  on.exit({
+    rws_unregister_wrapper("rws_marker")
+    rws_unregister_wrapper("rws_failing")
+  })
+
+  # Thousands of environments with ids between two callbacks take more than
+  # one of the vectors that the writer holds them in.
+  envs <- lapply(1:5000, function(i) new.env(parent = emptyenv()))
+  skip_if(.Call(rws:::r_rws_maybe_shared, envs[[1]]) || .Call(rws:::r_rws_maybe_shared, envs[[5000]]))
+
+  # A second reference to one marker would make no callback.
+  rws_serialize(list(structure(1, class = "rws_marker"), envs, structure(2, class = "rws_marker")))
+  expect_identical(calls, 2)
+  for (i in c(1, 5000))
+    expect_false(.Call(rws:::r_rws_maybe_shared, envs[[i]]))
+
+  expect_error(
+    rws_serialize(list(structure(1, class = "rws_marker"), envs, structure(1, class = "rws_failing"))),
+    "the callback failed"
+  )
+  for (i in c(1, 5000))
+    expect_false(.Call(rws:::r_rws_maybe_shared, envs[[i]]))
+})
+
 test_that("sharing is read back from what other versions of R write", {
   # list(c(9, 9), v, v), where v is c(1, 2, 3), as two writers put it. From
   # R 4.0 on the first vector has one owner and is not a shared item, so 'v'

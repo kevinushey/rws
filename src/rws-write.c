@@ -19,12 +19,13 @@ static void write_code(rws_writer* w, SEXP code);
 /* ---- ids ---- */
 
 /*
- * Only objects that are still reachable when writing ends may be given an
+ * Only objects that stay reachable until the next callback may be given an
  * id: the table is keyed by address, and the address of a temporary can be
- * reused by a different object once the temporary is collected. See
- * write_native() for the objects that the writer has to hold for that.
+ * reused by a different object once the temporary is collected. From that
+ * callback on the writer holds them; see rws_writer_track(). See
+ * write_native() for the temporaries that the writer has to hold itself.
  */
-static void register_object(rws_writer* w, SEXP x)
+static void add_object(rws_writer* w, SEXP x)
 {
   if (w->n_objects == UINT32_MAX)
     Rf_error("rws: too many shared objects");
@@ -35,6 +36,12 @@ static void register_object(rws_writer* w, SEXP x)
     Rf_error("rws: internal error: object registered twice");
 
   *id = w->n_objects++;
+}
+
+static void register_object(rws_writer* w, SEXP x)
+{
+  add_object(w, x);
+  rws_writer_track(w, x);
 }
 
 static bool write_ref(rws_writer* w, SEXP x)
@@ -67,8 +74,10 @@ static bool write_postorder_marker(rws_writer* w, SEXP x, bool shared)
     return true;
   }
 
+  /* write_value() had the writer hold 'x' before the callbacks that its
+     children can make, which could have dropped it by now. */
   rws_put_u8(w, RWS_MARKER_NEW);
-  register_object(w, x);
+  add_object(w, x);
   return false;
 }
 
@@ -93,6 +102,7 @@ static void write_new_string(rws_writer* w, SEXP string, uint32_t* id)
   if (w->n_strings == UINT32_MAX)
     Rf_error("rws: too many distinct strings");
   *id = w->n_strings++;
+  rws_pins_add(&w->pinned_strings, string);
 
   const char* data = CHAR(string);
   size_t n = (size_t) LENGTH(string);
@@ -1157,6 +1167,21 @@ static SEXP bound_value(SEXP sym, SEXP env)
   return binding.type == RWS_BINDING_VALUE ? binding.value : NULL;
 }
 
+/* The 'spec' of a namespace, as R_NamespaceEnvSpec() finds it, but without
+   running R code; or NULL. */
+static SEXP namespace_spec(SEXP env)
+{
+  if (env == R_BaseNamespace)
+    return R_NamespaceEnvSpec(env);
+
+  SEXP info = bound_value(R_NamespaceEnvSymbol, env);
+  if (info == NULL || TYPEOF(info) != ENVSXP)
+    return NULL;
+
+  SEXP spec = bound_value(R_SpecSymbol, info);
+  return spec != NULL && TYPEOF(spec) == STRSXP ? spec : NULL;
+}
+
 /*
  * What R_IsNamespaceEnv() tells, by what it goes by: a namespace has an
  * environment as its '.__NAMESPACE__.', which has a character vector as its
@@ -1169,12 +1194,8 @@ static bool is_namespace(rws_writer* w, SEXP env)
   if (env == R_BaseNamespace)
     return true;
 
-  SEXP info = bound_value(R_NamespaceEnvSymbol, env);
-  if (info == NULL || TYPEOF(info) != ENVSXP)
-    return false;
-
-  SEXP spec = bound_value(R_SpecSymbol, info);
-  if (spec == NULL || TYPEOF(spec) != STRSXP)
+  SEXP spec = namespace_spec(env);
+  if (spec == NULL)
     return false;
 
   before_altrep_access(w, spec);
@@ -1184,7 +1205,7 @@ static bool is_namespace(rws_writer* w, SEXP env)
 /* R_IsPackageEnv() can inspect the elements of the name attribute. */
 static bool is_package_env(rws_writer* w, SEXP env)
 {
-  if ((w->n_borrowed || rws_writer_guards_payloads(w)) && rws_has_attributes(env))
+  if (rws_has_attributes(env))
     inspect_attribute(w, env, Rf_install("name"));
   return R_IsPackageEnv(env);
 }
@@ -1550,17 +1571,35 @@ static void write_env(rws_writer* w, SEXP x, uint8_t tag)
     write_attributes(w, x);
 }
 
+/* An element of an ALTREP vector can run package code, and can be made up
+   on the spot and held by nothing else. */
+static SEXP metadata_string(rws_writer* w, SEXP x, R_xlen_t i)
+{
+  if (!ALTREP(x))
+    return STRING_ELT(x, i);
+
+  rws_writer_before_callback(w);
+  SEXP string = PROTECT(STRING_ELT(x, i));
+  rws_writer_keep(w, string);
+  UNPROTECT(1);
+  return string;
+}
+
 static void write_namespace(rws_writer* w, SEXP x)
 {
   rws_put_u8(w, RWS_NAMESPACE | RWS_FLAG_SHARED);
   register_object(w, x);
 
-  SEXP spec = PROTECT(R_NamespaceEnvSpec(x));
+  SEXP spec = namespace_spec(x);
+  if (spec == NULL)
+    Rf_error("rws: internal error: namespace without a spec");
+
+  PROTECT(spec);
   before_altrep_access(w, spec);
   R_xlen_t n = XLENGTH(spec);
   rws_put_varint(w, (uint64_t) n);
   for (R_xlen_t i = 0; i < n; i++)
-    write_string(w, STRING_ELT(spec, i));
+    write_string(w, metadata_string(w, spec, i));
 
   UNPROTECT(1);
 }
@@ -1569,7 +1608,16 @@ static void write_package_env(rws_writer* w, SEXP x)
 {
   rws_put_u8(w, RWS_PACKAGE_ENV | RWS_FLAG_SHARED);
   register_object(w, x);
-  write_string(w, STRING_ELT(R_PackageEnvName(x), 0));
+
+  /* is_package_env() checked the name as R_PackageEnvName() would, which
+     would run the methods of an ALTREP name again here. */
+  SEXP name = rws_map_attributes(x, find_attribute, Rf_install("name"));
+  if (name == NULL)
+    Rf_error("rws: internal error: package environment without a name");
+
+  PROTECT(name);
+  write_string(w, metadata_string(w, name, 0));
+  UNPROTECT(1);
 }
 
 /* ---- ALTREP wrappers ---- */
@@ -1624,6 +1672,9 @@ static void register_data(rws_writer* w, SEXP data, SEXP x)
 {
   bool inserted;
   uint32_t* id = rws_table_insert(&w->data_written, data, &inserted);
+  /* register_object() tracked 'x', which the check below requires */
+  if (inserted && data != x)
+    rws_writer_track(w, data);
   if (inserted || data == x) {
     if (!rws_table_get(&w->table, x, id))
       Rf_error("rws: internal error: a vector was written without an id");
@@ -1889,6 +1940,8 @@ static bool refers_to_root(rws_writer* w, SEXP x)
   bool found = search_for_root(w, x);
   bool inserted;
   *rws_table_insert(&w->searched, x, &inserted) = found;
+  if (inserted)
+    rws_writer_track(w, x);
 
   return found;
 }
@@ -2404,6 +2457,7 @@ static RWS_NOINLINE bool write_custom(rws_writer* w, SEXP x)
     return true;
   }
   *id = UINT32_MAX;
+  rws_writer_track(w, x);
 
   SEXP methods = VECTOR_ELT(w->wrappers, index);
   SEXP package = VECTOR_ELT(methods, 0);
@@ -2428,6 +2482,12 @@ static RWS_NOINLINE bool write_custom(rws_writer* w, SEXP x)
     Rf_error("rws: too many shared objects");
   w->custom.ids[rws_table_find(&w->custom, x)] = w->n_objects++;
   return true;
+}
+
+/* The kinds that write_postorder_marker() gives an id. */
+static bool takes_postorder_id(uint8_t kind)
+{
+  return kind == RWS_ENV || kind == RWS_CLOSURE || kind == RWS_WRAP || kind == RWS_NATIVE;
 }
 
 /* Returns whether 'x' was looked up, by its address or as a string. */
@@ -2548,9 +2608,12 @@ static bool write_value(rws_writer* w, SEXP x, bool force_shared, uintptr_t name
     return looked_up;
   }
 
+  bool postorder = takes_postorder_id(kind);
+  if (shared && postorder)
+    rws_writer_track(w, x);
+
   rws_pending pending = { x, NULL, w->pending };
-  if (w->wrappers != NULL && Rf_isObject(x)
-      && (kind == RWS_ENV || kind == RWS_CLOSURE || kind == RWS_WRAP || kind == RWS_NATIVE))
+  if (w->wrappers != NULL && Rf_isObject(x) && postorder)
     w->pending = &pending;
 
   /* Keep only detachable data, as in write_wrapper_data(). */

@@ -469,11 +469,85 @@ static void finish_borrowed(rws_writer* w, uint8_t** buffer, size_t* capacity, s
   }
 }
 
+void rws_pins_grow(rws_pins* pins)
+{
+  size_t capacity = pins->capacity == 0 ? 1024 : 2 * pins->capacity;
+  SEXP* added = realloc(pins->added, capacity * sizeof(SEXP));
+  if (added == NULL)
+    Rf_error("rws: cannot allocate memory");
+
+  pins->added = added;
+  pins->capacity = capacity;
+}
+
+/* Hold the keys added since the last callback until the writer closes.
+   R counts the vectors that hold them towards its next collection, so
+   each is only as large as the keys it is made for, with a minimum for
+   callbacks that each follow only a few keys. */
+static void pin(rws_pins* pins)
+{
+  if (pins->n_added == 0)
+    return;
+
+  if (pins->held == NULL) {
+    SEXP held = PROTECT(Rf_cons(R_NilValue, R_NilValue));
+    R_PreserveObject(held);
+    UNPROTECT(1);
+
+    pins->held = held;
+  }
+
+  SEXP vector = CDR(pins->held) == R_NilValue ? NULL : CAR(CDR(pins->held));
+  size_t size = vector == NULL ? 0 : (size_t) XLENGTH(vector);
+  for (size_t i = 0; i < pins->n_added; i++) {
+    if (pins->used == size) {
+      size_t left = pins->n_added - i;
+      size = left < 1024 ? 1024 : left;
+      vector = PROTECT(Rf_allocVector(VECSXP, (R_xlen_t) size));
+      SETCDR(pins->held, Rf_cons(vector, CDR(pins->held)));
+      UNPROTECT(1);
+      pins->used = 0;
+    }
+
+    SET_VECTOR_ELT(vector, (R_xlen_t) pins->used++, pins->added[i]);
+  }
+
+  pins->n_added = 0;
+}
+
+/* Holding an object raised its reference count. A later write would take
+   an object with one owner for a shared one, and give it an id. */
+static void unpin(rws_pins* pins)
+{
+  /* pin() starts a vector only when the newest is full */
+  size_t used = pins->used;
+  for (SEXP list = CDR(pins->held); list != R_NilValue; list = CDR(list)) {
+    SEXP vector = CAR(list);
+    for (size_t i = 0; i < used; i++)
+      SET_VECTOR_ELT(vector, (R_xlen_t) i, R_NilValue);
+    if (CDR(list) != R_NilValue)
+      used = (size_t) XLENGTH(CAR(CDR(list)));
+  }
+}
+
+static void release_pins(rws_pins* pins, bool lower_counts)
+{
+  if (pins->held != NULL) {
+    if (lower_counts)
+      unpin(pins);
+    R_ReleaseObject(pins->held);
+  }
+  free(pins->added);
+}
+
 /* A callback can change an earlier vector by reference or drop the
    last binding that keeps it alive. Only balanced and compact keep
    histories for later comparisons, but every mode can borrow bytes. */
 void rws_writer_before_callback(rws_writer* w)
 {
+  pin(&w->pinned_objects);
+  pin(&w->pinned_strings);
+
   if (rws_writer_guards_payloads(w)) {
     rws_snapshot_payloads(&w->histories.payloads);
     rws_snapshot_payload(&w->histories.chunk_source);
@@ -774,6 +848,8 @@ void rws_writer_close(rws_writer* w)
 
   if (w->kept != NULL)
     R_ReleaseObject(w->kept);
+  release_pins(&w->pinned_objects, true);
+  release_pins(&w->pinned_strings, false);
 
   rws_table_free(&w->custom);
   rws_table_free(&w->table);
