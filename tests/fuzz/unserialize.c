@@ -469,8 +469,9 @@ int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
 /*
  * R loses some of what it allocates with R_Calloc() when an error unwinds
  * past it: when the input ends inside a long string, ReadItem() in R's
- * serialize.c, which read_native() calls, leaves the string's buffer.
- * rws never calls R_Calloc(), so a leak through it is R's.
+ * serialize.c, which read_native() calls, leaves the string's buffer:
+ * https://bugs.r-project.org/show_bug.cgi?id=19157. rws never calls
+ * R_Calloc(), so a leak through it is R's.
  */
 const char* __lsan_default_suppressions(void)
 {
