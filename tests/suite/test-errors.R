@@ -567,11 +567,13 @@ test_that("closure formals must be a pairlist of symbols that ends in NULL", {
   b <- c(0x01, 0x89, 0x0a, 0x62, 0x02)
   expect_identical(rws_unserialize(closure(1, 0, a, 0)), as.function(alist(a = , NULL), envir = globalenv()))
 
-  # A tail that is the integer 5, that is the head, or that is a second
-  # run of cells (id two) which is its own tail. R_mkClosure() follows
-  # these into the vector's data or around the cycle forever.
+  # A tail that is the integer 5, that is the head of one or two cells,
+  # or that is a second run of cells (id two) which is its own tail.
+  # R_mkClosure() follows these into the vector's data or around the
+  # cycle forever.
   expect_error(rws_unserialize(closure(1, 0, a, 0x0c, 1, 5, 0, 0, 0)), "invalid closure formals")
   expect_error(rws_unserialize(closure(1, 0, a, 0x01, 0)), "invalid closure formals")
+  expect_error(rws_unserialize(closure(2, 0, a, b, 0x01, 0)), "invalid closure formals")
   expect_error(rws_unserialize(closure(1, 0, a, 0x93, 1, 0, b, 0x01, 2)), "invalid closure formals")
 
   # a tag that is the integer 5, no tag, and a call cell after the first
