@@ -197,11 +197,13 @@ level 6 on text and metadata and keeps it only if it saves space.
 
 The `iterations` parameter (currently **`r params$iterations`**) controls how
 many times we save and load the workspace with each method. The tables
-give the median times. Peak memory is how far the resident memory of a
-new R process rises during one save or one load, since a process never
-lowers that high-water mark. To save, the process first loads the
-workspace from an uncompressed rws file. To load, it starts with the
-packages the workspace uses, so its peak includes the objects it loads.
+give the median times. Peak memory is how far one save or one load
+raises the high-water mark of a new R process's resident memory, which a
+process never lowers. To save, the process first loads the workspace
+from an uncompressed rws file. Memory that this used and freed can hide
+part of what the save needs, so the save's number is a lower bound. To
+load, the process starts with the packages the workspace uses, so its
+number includes the objects it loads.
 
 ```{r helpers}
 # The helpers live on the search path rather than in the global
@@ -291,10 +293,15 @@ local(envir = attach(list(threads = params$threads, iterations = params$iteratio
       as.numeric(bench::bench_process_memory()[["max"]]) - before
     }
 
+    # The save writes a file of its own, so that the file whose size is
+    # reported and that is loaded is the one the timed saves wrote.
     peak_memory <- function(method, input, path, packages) {
-      vapply(c(save = "save", load = "load"), function(direction) {
-        callr::r(high_water_rise, list(method, direction, input, path, packages))
-      }, 0)
+      scratch <- file.path(dirname(path), paste0("memory-", basename(path)))
+      on.exit(unlink(scratch))
+      c(
+        save = callr::r(high_water_rise, list(method, "save", input, scratch, packages)),
+        load = callr::r(high_water_rise, list(method, "load", input, path, packages))
+      )
     }
 
     # The switches that turn an encoding off, named as in the encodings
@@ -358,7 +365,7 @@ local(envir = attach(list(threads = params$threads, iterations = params$iteratio
             switch = switch,
             without = length(off),
             saved = length(off) - length(default),
-            chosen = !identical(off, default)
+            changed = !identical(off, default)
           )
         }
 
@@ -371,6 +378,8 @@ local(envir = attach(list(threads = params$threads, iterations = params$iteratio
     # Every method and every switch on the variables of `envir`, with the
     # files in `dir`.
     measure_workspace <- function(envir, dir, packages) {
+      # so that no timed call loads a namespace
+      loadNamespace("qs2")
       input <- file.path(dir, "input.rws")
       rws::rws_save(input, envir = envir, compress = FALSE)
 
@@ -379,12 +388,13 @@ local(envir = attach(list(threads = params$threads, iterations = params$iteratio
         m <- save_methods[[id]]
         path <- file.path(dir, m$file)
         save_seconds <- seconds(function() run(m$save, envir, path))
+        size <- file.size(path)
         load_seconds <- seconds(function() run(m$load, new.env(), path))
         peak <- peak_memory(m, input, path, packages)
         rows[[id]] <- tibble::tibble(
           method = m$label,
           file = m$file,
-          size = file.size(path),
+          size = size,
           save = save_seconds,
           load = load_seconds,
           save_memory = peak[["save"]],
@@ -671,23 +681,29 @@ by_workspace("load_memory", scales::label_bytes())
 
 # What each encoding saves
 
-For each encoding with a switch, we save every workspace again with the
-switch at 0 and compare the file with the one that the mode's defaults
-give. Identical files mean that the encoding never won in that
-workspace. Otherwise the difference in size is what the encoding saved,
-on top of everything else the mode tries. It can be negative when an
-encoding's choice for one block costs more in the blocks after it.
+For each switch, we save every workspace again with the switch at 0 and
+compare the file with the one that the mode's defaults give. Identical
+files mean that nothing the switch turns off won in that workspace.
+Otherwise the difference in size is what it turns off saved, on top of
+everything else the mode tries. It can be negative when an encoding's
+choice for one block costs more in the blocks after it.
 
-Balanced mode leaves several encodings off unless their switch is 1, so
-they never change its files. Some switches also turn off the encodings
-that depend on them. The outlier plan and subdivision have no switch.
-The [encodings article](../vignettes/encodings.Rmd) says which mode tries
+Some switches also turn off the encodings that depend on them, and their
+rows count what the group saves. `RWS_DEDUP_PAYLOADS=0` also turns off
+transposed matrices and vector chunks, and `RWS_MATRIX_ROWS=0` all three
+matrix layouts. Balanced mode leaves several encodings off unless their
+switch is 1, so they never change its files. The outlier plan and
+subdivision have no switch. The
+[encodings article](../vignettes/encodings.Rmd) says which mode tries
 what, and what each encoding saves on input built for it.
 
 ```{r encoding-summary}
+# A build without exact double division never tries these.
+unavailable <- if (.Call(rws:::r_rws_exact_division)) character() else c("RWS_GRID", "RWS_SCALES")
+
 encoding_summary <- corpus_encodings |>
   summarise(
-    chosen = sum(chosen),
+    changed = sum(changed),
     saved = sum(saved),
     share = sum(saved) / sum(without),
     .by = c(mode, switch)
@@ -696,12 +712,12 @@ encoding_summary <- corpus_encodings |>
 
 encoding_summary |>
   mutate(
-    result = if_else(
-      chosen == 0,
-      "never chosen",
-      sprintf(
+    result = case_when(
+      switch %in% unavailable ~ "not in this build",
+      changed == 0 ~ "no change",
+      .default = sprintf(
         "%d of %d, %s (%.2f%%)",
-        chosen,
+        changed,
         length(corpus),
         scales::label_bytes()(saved),
         100 * share
@@ -713,10 +729,10 @@ encoding_summary |>
   knitr::kable(col.names = c("Encoding", "Switch", "Balanced", "Compact"))
 ```
 
-Each cell gives the number of workspaces in which the encoding won, the
-bytes it saved in all of them together, and what share that is of their
-size with the encoding off. The plot gives that share for each
-workspace.
+Each cell gives the number of workspaces whose file changed with the
+switch at 0, the bytes the switch saved in all of them together, and
+what share that is of their size with the switch at 0. The plot gives
+that share for each workspace.
 
 ```{r encoding-plot, fig.height = 8}
 corpus_encodings |>
@@ -724,7 +740,7 @@ corpus_encodings |>
   mutate(
     encoding = factor(encoding, rev(encodings$encoding)),
     workspace = factor(workspace, names(corpus)),
-    share = if_else(chosen, saved / without, NA_real_)
+    share = if_else(changed, saved / without, NA_real_)
   ) |>
   ggplot(aes(workspace, encoding, fill = share)) +
   geom_tile(colour = "white") +
@@ -739,15 +755,15 @@ corpus_encodings |>
 
 ```{r rare-encodings}
 rare <- encoding_summary |>
-  filter(mode == "compact", share < 0.001) |>
-  arrange(chosen, share)
+  filter(mode == "compact", share < 0.001, !switch %in% unavailable) |>
+  arrange(changed, share)
 ```
 
-In compact mode, which tries every encoding, `r nrow(rare)` of the
-`r nrow(encodings)` encodings with a switch saved less than 0.1% of what
-the workspaces take with them off. They are candidates to drop before
-the format is final, unless they earn their place on kinds of data these
-workspaces leave out.
+In compact mode, which tries every encoding this build has,
+`r nrow(rare)` of the `r nrow(encodings) - length(unavailable)` switches
+saved less than 0.1% of what the workspaces take with them at 0. They
+are candidates to drop before the format is final, unless they earn
+their place on kinds of data these workspaces leave out.
 
 ```{r rare-table}
 rare |>
@@ -755,9 +771,9 @@ rare |>
     saved = scales::label_bytes()(saved),
     share = scales::percent(share, accuracy = 0.01)
   ) |>
-  select(encoding, switch, chosen, saved, share) |>
+  select(encoding, switch, changed, saved, share) |>
   knitr::kable(
-    col.names = c("Encoding", "Switch", "Workspaces where it won", "Bytes saved", "Share"),
+    col.names = c("Encoding", "Switch", "Workspaces changed", "Bytes saved", "Share"),
     align = "llrrr"
   )
 ```
