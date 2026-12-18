@@ -30,6 +30,9 @@ uint64_t rws_hash_digest(const rws_hash* hash);
 /* The digest of a stream of 'size' bytes in memory, without its digest. */
 uint64_t rws_hash_stream(const void* data, size_t size, size_t header_size);
 
+/* The same hash of 'n' bytes in one call, for bytes that are all at hand. */
+uint64_t rws_hash_bytes(const void* data, size_t n);
+
 /* What Zstandard keeps from one block to the next, to save setting it up for each. */
 typedef struct rws_zstd_encoder rws_zstd_encoder;
 typedef struct rws_zstd_decoder rws_zstd_decoder;
