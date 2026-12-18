@@ -501,7 +501,8 @@ workspaces <- list(
     description = paste(
       "Synthetic electronic health records read from CSV files: patients,",
       "encounters, conditions, observations and medications keyed by UUIDs,",
-      "with the diabetic patients, their HbA1c results and visit counts."
+      "with the diabetic patients and their HbA1c results, and every",
+      "patient's visit counts and medication costs."
     ),
     data = "Synthea sample data, CSV export of April 2020 (about 1,000 patients).",
     packages = c("dplyr", "readr"),
