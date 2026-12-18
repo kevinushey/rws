@@ -83,6 +83,8 @@ test_that("a row map shares the exact history without changing older predictor s
     both <- rws_serialize(input, "compact")
     expect_true(has_row_map(both))
     expect_true(has_feature(both, 14))
+    # No derived block names a mapped column.
+    expect_false(has_feature(both, 37))
     expect_identical(rws_unserialize(both), input)
     # Neither the map nor any mapped column may shift x out of slot one.
     blocks <- written_blocks(both)
