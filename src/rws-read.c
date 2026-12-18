@@ -2260,16 +2260,20 @@ static RWS_NOINLINE SEXP read_bare_object(rws_reader* r, uint8_t tag)
 
 /*
  * A vector with the contents of 'data', sharing them where rws_wrap() can.
- * Under an R without R_tryWrap() it copies them, and a list whose elements
- * are still being read, as are those of one that holds an environment that
- * holds the wrapper, would be copied without what is still to come.
+ * Under an R without R_tryWrap() it copies them, as it does a list under
+ * an R before 4.4.0, and a list whose elements are still being read, as
+ * are those of one that holds an environment that holds the wrapper,
+ * would be copied without what is still to come.
  */
 static SEXP wrap_data(rws_reader* r, SEXP data)
 {
-  if (rws_r.try_wrap == NULL)
+  if (!rws_wraps_lists())
     for (const rws_filling* f = r->filling; f != NULL; f = f->previous)
       if (f->list == data)
-        rws_lacks_internal("R_tryWrap", RWS_USE_WRAPPERS);
+        rws_lacks_internal(
+          rws_r.try_wrap == NULL ? "R_tryWrap" : "wrappers for lists",
+          RWS_USE_WRAPPERS
+        );
 
   return rws_wrap(data);
 }

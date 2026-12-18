@@ -652,9 +652,17 @@ test_that("an object read inside an environment cannot then hold what holds it d
     c(0x99, 0, 0x11, 1, back, 0),
     c(0x1a, 1, back, 0, length(hooked), hooked)
   ))
-  for (bytes in b) {
+  # An R before 4.4.0 copies lists, so the vector that shares the list's
+  # data is refused there before anything else is checked.
+  copies_lists <- getRversion() < "4.4.0"
+  unwrapped <- "^rws: R [0-9.]+ does not have wrappers for lists, which rws needs for ALTREP wrappers$"
+  for (bytes in if (copies_lists) b[-10] else b) {
     expect_error(rws_unserialize(item(0x91, 2, env(bytes), 0)), NA)
     expect_error(rws_unserialize(outside(bytes)), "object contains itself")
+  }
+  if (copies_lists) {
+    expect_error(rws_unserialize(item(0x91, 2, env(b[[10]]), 0)), unwrapped)
+    expect_error(rws_unserialize(outside(b[[10]])), unwrapped)
   }
   expect_error(rws_unserialize(outside(b[[5]], id = 4)), "object contains itself")
 
@@ -680,8 +688,10 @@ test_that("an object read inside an environment cannot then hold what holds it d
   sharing <- function(...) item(0x91, 2, env(...), 0x1b, 3)
   beside <- function(..., after) item(0x91, 2, env(0x91, 2, ..., 0x9b, 4), after)
   attributed <- list(b[[6]], c(0xb1, 1, 0, attribute(back), 0), b[[11]])
-  for (bytes in c(b[c(1, 2, 10, 12, 13)], attributed))
+  for (bytes in c(b[c(1, 2, if (!copies_lists) 10, 12, 13)], attributed))
     expect_error(rws_unserialize(sharing(bytes)), "object contains itself")
+  if (copies_lists)
+    expect_error(rws_unserialize(sharing(b[[10]])), unwrapped)
   for (bytes in b[c(1, 12)])
     expect_error(rws_unserialize(beside(bytes, after = c(0x01, 5))), "object contains itself")
   for (bytes in attributed)
