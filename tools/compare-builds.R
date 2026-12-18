@@ -196,8 +196,10 @@ local(envir = compare_builds, {
     variables[order(-vapply(variables, table_rows, 0, build = build))]
   }
 
-  remove_workspace <- function(variables) {
-    rm(list = names(variables), envir = globalenv())
+  # Everything that was not there before, even what reading a delayed
+  # binding created.
+  remove_workspace <- function(before) {
+    rm(list = setdiff(ls(globalenv(), all.names = TRUE), before), envir = globalenv())
   }
 
   # Builds -----------------------------------------------------------------
@@ -324,6 +326,7 @@ local(envir = compare_builds, {
     results <- list()
     for (name in names(workspaces)) {
       message("building ", name)
+      before <- ls(globalenv(), all.names = TRUE)
       variables <- build_workspace(workspaces[[name]], settings$data, builds$after)
       for (mode in settings$modes) {
         message("measuring ", name, ", ", mode)
@@ -332,8 +335,8 @@ local(envir = compare_builds, {
           measure(builds, variables, mode, settings$runs)
         )
       }
-      remove_workspace(variables)
       rm(variables)
+      remove_workspace(before)
       gc()
     }
 

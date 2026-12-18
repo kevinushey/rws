@@ -84,29 +84,43 @@ rm("download.file", envir = tool)
 # Workspaces ---------------------------------------------------------------
 
 # Each workspace sees only its own variables and random state, and none of
-# them is left behind.
+# them is left behind. 'before' is what was there before a workspace.
+before <- NULL
 workspaces <- tool$read_definitions(two, NULL)
+before <- ls(globalenv(), all.names = TRUE)
 first <- tool$build_workspace(workspaces$first, data, plain)
 stopifnot(
   identical(names(first), c(".Random.seed", "shared", "x")),
   identical(first$shared, "first")
 )
-tool$remove_workspace(first)
-stopifnot(!any(c(".Random.seed", "shared", "x") %in% ls(globalenv(), all.names = TRUE)))
+tool$remove_workspace(before)
+stopifnot(identical(ls(globalenv(), all.names = TRUE), before))
 
 second <- tool$build_workspace(workspaces$second, data, plain)
 stopifnot(identical(names(second), c("shared", "y")), identical(second$shared, "second"))
-tool$remove_workspace(second)
-stopifnot(!any(c("shared", "y") %in% ls(globalenv(), all.names = TRUE)))
+tool$remove_workspace(before)
+stopifnot(identical(ls(globalenv(), all.names = TRUE), before))
+
+# A delayed binding is measured as its value, and what reading it created
+# goes too.
+delayed <- list(code = quote(delayedAssign("lazy", {
+  assign("cache", 1, envir = globalenv())
+  2
+})))
+measured <- tool$build_workspace(delayed, data, plain)
+stopifnot(identical(measured, list(lazy = 2)), exists("cache", envir = globalenv()))
+tool$remove_workspace(before)
+stopifnot(identical(ls(globalenv(), all.names = TRUE), before))
 
 # The code runs in the folder of the downloads, and the working directory
 # comes back afterwards.
 writeLines("text", file.path(data, "file.txt"))
 reader <- list(code = quote(lines <- readLines("file.txt")))
 directory <- getwd()
+before <- ls(globalenv(), all.names = TRUE)
 read <- tool$build_workspace(reader, data, plain)
 stopifnot(identical(read$lines, "text"), identical(getwd(), directory))
-tool$remove_workspace(read)
+tool$remove_workspace(before)
 
 # A workspace cannot replace a variable that was there before it, and
 # functions it defines do not mask the ones the script calls.
@@ -120,12 +134,13 @@ masking <- list(code = quote({
   order <- function(...) stop("the workspace's order()")
   values <- data.frame(x = seq_len(2000), y = 1)
 }))
+before <- ls(globalenv(), all.names = TRUE)
 masked <- tool$build_workspace(masking, data, plain)
 stopifnot(
   identical(names(masked), c("values", "order", "serialize")),
   tool$same_as_original(masked, masked)
 )
-tool$remove_workspace(masked)
+tool$remove_workspace(before)
 
 # Tables of at least 1,024 rows come first, longest first, then the rest
 # by name, as rws_save() writes them.
@@ -137,9 +152,10 @@ tables <- list(code = quote({
   e_column <- data.frame(x = seq_len(4000))
   f_named <- data.frame(x = seq_len(2000), y = 1, row.names = paste0("r", seq_len(2000)))
 }))
+before <- ls(globalenv(), all.names = TRUE)
 ordered <- tool$build_workspace(tables, data, plain)
 stopifnot(identical(names(ordered), c("c_longer", "b_table", "f_named", "a_fit", "d_short", "e_column")))
-tool$remove_workspace(ordered)
+tool$remove_workspace(before)
 
 # rws_save() leaves a table in name order when it or its row names, names
 # or class are ALTREP. Only b_table has these values.
@@ -150,9 +166,10 @@ altrep_parts <- list(
   class = function(x) identical(x, c("b_frame", "data.frame"))
 )
 for (altrep_part in altrep_parts) {
+  before <- ls(globalenv(), all.names = TRUE)
   ordered <- tool$build_workspace(tables, data, list(is_altrep = altrep_part))
   stopifnot(identical(names(ordered), c("c_longer", "f_named", "a_fit", "b_table", "d_short", "e_column")))
-  tool$remove_workspace(ordered)
+  tool$remove_workspace(before)
 }
 
 # Round trips --------------------------------------------------------------
@@ -172,18 +189,13 @@ stopifnot(
 
 # Measurements -------------------------------------------------------------
 
-# A build that writes 'size' bytes and reads back 'restored'. Its writes in
-# the first and third runs are slow; the first write of all is the check.
-# It notes each call in 'calls'.
+# A build that writes 'size' bytes and reads back 'restored'. It notes each
+# call in 'calls'.
 calls <- character()
 stand_in <- function(label, size, restored) {
-  writes <- 0
   list(
     serialize = function(x, mode) {
       calls <<- c(calls, paste(label, "save"))
-      writes <<- writes + 1
-      if (writes %in% c(2, 4))
-        Sys.sleep(0.2)
       raw(size)
     },
     unserialize = function(bytes) {
@@ -193,12 +205,27 @@ stand_in <- function(label, size, restored) {
   )
 }
 
+# Each timed call takes the next of these milliseconds. Every build's
+# fastest write and read is in the second run, which the after build starts.
+durations <- c(
+  50, 40, 30, 25,
+  5, 10, 2, 3,
+  70, 60, 20, 35
+)
+timed <- 0
+elapsed_ms <- tool$elapsed_ms
+tool$elapsed_ms <- function(start) {
+  timed <<- timed + 1
+  durations[[timed]]
+}
+
 variables <- list(x = 1:3)
 builds <- list(
   before = stand_in("before", 3 * 2^20, variables),
   after = stand_in("after", 2^20, list(x = 4:6))
 )
 row <- suppressMessages(tool$measure(builds, variables, "compact", runs = 3))
+tool$elapsed_ms <- elapsed_ms
 stopifnot(
   # one write and read of each build to check, then the runs, alternating
   identical(calls, c(
@@ -210,10 +237,10 @@ stopifnot(
   row$bytes_before == 3 * 2^20,
   row$bytes_after == 2^20,
   isTRUE(all.equal(row$saved, 2 / 3)),
-  # the fastest run, not the first, the last or the mean
-  row$save_before < 100,
-  row$save_after < 100,
-  isTRUE(all.equal(row$ms_per_mib, (row$save_after - row$save_before) / 2)),
+  timed == length(durations),
+  identical(c(row$save_before, row$save_after, row$load_before, row$load_after), c(10, 5, 3, 2)),
+  # 5 ms less for 2 MiB saved
+  identical(row$ms_per_mib, -2.5),
   isTRUE(row$identical_before),
   identical(row$identical_after, FALSE)
 )
