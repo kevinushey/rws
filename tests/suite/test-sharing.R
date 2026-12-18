@@ -1593,6 +1593,45 @@ test_that("payloads are saved for reuse across native serialization", {
   })
 })
 
+test_that("the writer copies the vectors it compares later ones with only before a callback", {
+  compression_test({
+    set.seed(431)
+    x <- random_doubles(65536L)
+    y <- random_doubles(65536L)
+    size <- 8 * 65536
+
+    # A builtin makes the writer call R's serializer, and what runs then
+    # could change a vector written before it. One written after it stays
+    # where it is.
+    copies <- function(mode) {
+      expect_identical(history_copies(list(x, y), mode), 0)
+      expect_identical(history_copies(list(x, y, base::sum), mode), 2 * size)
+      expect_identical(history_copies(list(x, base::sum, y), mode), size)
+    }
+
+    # An equal vector could refer to either, whichever search looks for it.
+    Sys.unsetenv("RWS_DEDUP_PAYLOADS")
+    copies("balanced")
+    copies("compact")
+    Sys.setenv(RWS_DEDUP_PAYLOADS = "0")
+
+    # Each could be the key of a derived column.
+    Sys.unsetenv("RWS_DERIVED")
+    copies("compact")
+
+    # So could the columns of a table, and those of its subset, which are
+    # written as rows of the table's.
+    Sys.unsetenv("RWS_ROW_MAPS")
+    d <- data.frame(x = rnorm(40000L), y = rnorm(40000L))
+    train <- d[d$x > -1, ]
+    row.names(train) <- NULL
+    expect_true(has_row_map(rws_serialize(list(d, train), "compact")))
+    expect_identical(history_copies(list(d, train), "compact"), 0)
+    expect_identical(history_copies(list(d, base::sum, train), "compact"), 2 * 8 * nrow(d))
+    expect_identical(history_copies(list(d, train, base::sum), "compact"), 2 * 8 * (nrow(d) + nrow(train)))
+  })
+})
+
 test_that("payload cache wrap preserves borrowed literals", {
   set.seed(244)
   # Only the first vector fills a block that can be borrowed. Its slot

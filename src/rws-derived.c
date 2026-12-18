@@ -1,8 +1,9 @@
 /*
- * Full-precision prediction from earlier numeric payloads. Keys are
- * snapshots of literal data, never pointers into the R heap. This history
- * is independent of the fixed-point keys in rws-columns.c, whose precision,
- * slot numbering and row limit are part of the earlier format.
+ * Full-precision prediction from earlier numeric payloads. A reader's keys
+ * are copies of literal data. A writer's point into the vectors written
+ * until a callback, and are copies from then on: see rws_histories. This
+ * history is independent of the fixed-point keys in rws-columns.c, whose
+ * precision, slot numbering and row limit are part of the earlier format.
  */
 
 #include <math.h>
@@ -19,16 +20,30 @@ void rws_free_derived(rws_derived* cache)
   if (!cache)
     return;
   for (unsigned j = 0; j < cache->kept; j++)
-    free(cache->keys[j].data);
+    free(cache->keys[j].copy);
   for (unsigned j = 0; j < cache->mapped_kept; j++)
-    free(cache->mapped[j].data);
+    free(cache->mapped[j].copy);
   free(cache->map.index);
   free(cache);
 }
 
-/* Copy a key in front of the others, once its caller has made room. */
+static void own(rws_histories* histories, source* key)
+{
+  if (key->copy)
+    return;
+
+  key->copy = malloc(key->bytes);
+  if (!key->copy)
+    Rf_error("rws: cannot allocate derived column key");
+
+  memcpy(key->copy, key->data, key->bytes);
+  key->data = key->copy;
+  histories->copied += key->bytes;
+}
+
+/* Put a key in front of the others, once its caller has made room. */
 static void push(
-  rws_derived* h,
+  rws_histories* histories,
   source* keys,
   unsigned* kept,
   size_t* used,
@@ -37,14 +52,25 @@ static void push(
   size_t bytes,
   unsigned width
 ) {
-  uint8_t* copy = malloc(bytes);
-  if (!copy)
-    Rf_error("rws: cannot allocate derived column key");
-  memcpy(copy, data, bytes);
+  rws_derived* h = histories->derived;
   memmove(keys + 1, keys, *kept * sizeof(source));
-  keys[0] = (source) { .data = copy, .rows = rows, .bytes = bytes, .width = width, .age = h->stored++ };
+  keys[0] = (source) { .data = data, .rows = rows, .bytes = bytes, .width = width, .age = h->stored++ };
   (*kept)++;
   *used += bytes;
+  if (!histories->borrow)
+    own(histories, &keys[0]);
+}
+
+void rws_snapshot_derived(rws_histories* histories)
+{
+  rws_derived* h = histories->derived;
+  if (!h)
+    return;
+
+  for (unsigned j = 0; j < h->kept; j++)
+    own(histories, &h->keys[j]);
+  for (unsigned j = 0; j < h->mapped_kept; j++)
+    own(histories, &h->mapped[j]);
 }
 
 static size_t key_bytes(size_t rows, unsigned width)
@@ -101,11 +127,11 @@ void rws_cache_derived(rws_histories* histories, const void* data, size_t rows, 
     if (h->keys[j].pinned)
       j = h->kept - 1;
     h->used -= h->keys[j].bytes;
-    free(h->keys[j].data);
+    free(h->keys[j].copy);
     memmove(h->keys + j, h->keys + j + 1, (--h->kept - j) * sizeof(source));
   }
 
-  push(h, h->keys, &h->kept, &h->used, data, rows, bytes, width);
+  push(histories, h->keys, &h->kept, &h->used, data, rows, bytes, width);
 
   /* Even when a table needs a longer history, derived blocks must
      refer only to keys retained by readers of the original format. */
@@ -120,16 +146,17 @@ void rws_cache_derived(rws_histories* histories, const void* data, size_t rows, 
 }
 
 /* A row map needs the history above, so it already exists. */
-void rws_cache_mapped(rws_derived* h, const void* data, size_t rows, unsigned width)
+void rws_cache_mapped(rws_histories* histories, const void* data, size_t rows, unsigned width)
 {
+  rws_derived* h = histories->derived;
   size_t bytes = rows > RWS_MAPPED_BUDGET / width ? RWS_MAPPED_BUDGET : rows * width;
   while (h->mapped_kept == RWS_MAPPED_KEYS || h->mapped_used + bytes > RWS_MAPPED_BUDGET) {
     source* oldest = &h->mapped[--h->mapped_kept];
     h->mapped_used -= oldest->bytes;
-    free(oldest->data);
+    free(oldest->copy);
   }
 
-  push(h, h->mapped, &h->mapped_kept, &h->mapped_used, data, rows, bytes, width);
+  push(histories, h->mapped, &h->mapped_kept, &h->mapped_used, data, rows, bytes, width);
 }
 
 /* Header: method, one-based key, u16 divisor, segment count or second

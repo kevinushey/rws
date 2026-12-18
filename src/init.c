@@ -345,6 +345,7 @@ typedef struct borrowed_call {
   rws_writer writer;
   SEXP object;
   double size;
+  double copied;
 } borrowed_call;
 
 static SEXP borrowed_body(void* data)
@@ -356,6 +357,7 @@ static SEXP borrowed_body(void* data)
   rws_write_header(w, RWS_CONTENT_OBJECT);
   rws_write_object(w, call->object);
   call->size = (double) w->borrowed_size;
+  call->copied = (double) w->histories.copied;
   if (w->stats != NULL) {
     rws_put_u8(w, RWS_END);
     rws_writer_flush(w, 1);
@@ -382,6 +384,20 @@ static SEXP r_rws_borrowed_size(SEXP object, SEXP compress)
 
   R_UnwindProtect(borrowed_body, &call, borrowed_cleanup, &call, NULL);
   return Rf_ScalarReal(call.size);
+}
+
+/* How many bytes of an object's vectors rws_serialize() copies to compare
+   later vectors with, rather than leave them where they are until it is
+   done; see rws_histories. */
+static SEXP r_rws_history_copies(SEXP object, SEXP compress)
+{
+  borrowed_call call;
+  memset(&call, 0, sizeof(call));
+  call.object = object;
+  rws_set_policy(&call.writer, as_compression(compress));
+
+  R_UnwindProtect(borrowed_body, &call, borrowed_cleanup, &call, NULL);
+  return Rf_ScalarReal(call.copied);
 }
 
 /* A separate, untimed run of the compressed memory writer. */
@@ -604,6 +620,7 @@ static const R_CallMethodDef call_methods[] = {
   { "r_rws_diagnostics", (DL_FUNC) &r_rws_diagnostics, 1 },
   { "r_rws_compact_trials", (DL_FUNC) &r_rws_compact_trials, 1 },
   { "r_rws_borrowed_size", (DL_FUNC) &r_rws_borrowed_size, 2 },
+  { "r_rws_history_copies", (DL_FUNC) &r_rws_history_copies, 2 },
   { "r_rws_shuffle", (DL_FUNC) &r_rws_shuffle, 5 },
   { "r_rws_pack", (DL_FUNC) &r_rws_pack, 2 },
   { "r_rws_unpack", (DL_FUNC) &r_rws_unpack, 3 },

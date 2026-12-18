@@ -15,14 +15,17 @@ Evict the oldest entries until both the new payload and its slot fit.
 Oversized vectors, aliases and references leave the ring alone. The
 fingerprint search checks occupied slots from newest to oldest.
 
-- Balanced mode borrows the original bytes and fingerprints nine
-  eight-byte words from the start through the end of each payload.
+- Balanced mode fingerprints nine eight-byte words from the start
+  through the end of each payload.
   It checks the newest candidate with a matching type, length and
   fingerprint. This limits the cost to one full comparison even when
   many sparse columns agree on all the samples. A mismatch can hide
   a duplicate further back in the window.
-- The full search copies the payloads and hashes all their bytes.
+- The full search hashes all the bytes of each payload.
   It checks all candidates with a matching type, length and hash.
+
+Either search borrows the original bytes of its candidates, and the
+reader copies them.
 
 After checking for equality, both modes can also search the same
 history for a [transposed matrix](matrix-transpose.md). Transposed
@@ -33,10 +36,11 @@ list columns and attributes. Each eligible literal there still
 advances the ring and counts against the byte budget. An extracted
 column has no reliable marker of its origin. Before inspecting
 ALTREP metadata such as a class or
-namespace spec, calling a wrapper, invoking R's serializer or checking
-for interrupts, the sampled search copies any candidates it still
+namespace spec, calling a wrapper, invoking R's serializer or handling
+an interrupt, the writer copies any candidates it still
 borrows. Each is copied at most once. The writer only visits the entries
-added since the previous callback that are still in the ring.
+added since the previous callback that are still in the ring. A save
+with no callback after its first candidate copies none of them.
 
 Even with `RWS_DEDUP_PAYLOADS=0`, balanced and compact modes finish
 copying borrowed blocks before callbacks can change their source

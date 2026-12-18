@@ -512,6 +512,14 @@ borrowed_size <- function(x, compress = FALSE) {
   .Call(rws:::r_rws_borrowed_size, x, compress)
 }
 
+# How many bytes of the vectors of 'x' rws_serialize() copies to compare
+# later vectors with, rather than leave them where they are until it is
+# done: the payloads that an equal vector can refer to, and the keys of
+# derived columns and of row maps.
+history_copies <- function(x, compress = TRUE) {
+  .Call(rws:::r_rws_history_copies, x, compress)
+}
+
 # What the library's shuffle makes of 'bytes' as elements of 'width' bytes,
 # or what its unshuffle does. The bytes are read 'source_offset' bytes into
 # one vector and written 'dest_offset' bytes into another, which is what

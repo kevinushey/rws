@@ -853,7 +853,7 @@ static SEXP read_atomic(rws_reader* r, uint8_t tag, SEXPTYPE type, size_t elemen
   if (mapped != NULL) {
     rws_read_rows(r, data, mapped, (unsigned) element_size);
     if (r->block_versions & RWS_VERSION_MAPPED_KEYS)
-      rws_cache_mapped(r->histories.derived, data, (size_t) n, (unsigned) element_size);
+      rws_cache_mapped(&r->histories, data, (size_t) n, (unsigned) element_size);
   } else if (source != NULL) {
     if (rows)
       rws_read_transpose(source->data, data, (size_t) n, rows, (unsigned) element_size);
