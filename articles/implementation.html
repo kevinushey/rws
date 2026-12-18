@@ -523,9 +523,11 @@ can appear again elsewhere in the file.</p>
 <p>A list and a copy with different attributes usually share their
 elements. Suppose the list contains an environment that in turn holds
 the copy. In this cycle, rws writes elements that nothing else refers to
-once for each list. The environment itself stays shared, as do elements
-that other objects refer to. See <code><a href="../reference/rws_save.html">?rws_save</a></code> for the full
-list of exceptions.</p>
+once for each list if they come before the environment, and those after
+it stay shared. Where the copy holds the list instead, it writes all
+such elements once for each. The environment itself stays shared, as do
+elements that other objects refer to. See <code><a href="../reference/rws_save.html">?rws_save</a></code> for the
+full list of exceptions.</p>
 </div>
 <div class="section level3">
 <h3 id="temporary-storage">Temporary storage<a class="anchor" aria-label="anchor" href="#temporary-storage"></a>
