@@ -248,6 +248,16 @@ float32_strides <- function(bytes) {
   }, integer(1))
 }
 
+# A stream of one double vector of 'n' elements in a stored float32 block.
+float32_stream <- function(header, payload, n) {
+  with_digest(c(
+    header,
+    as.raw(c(3, 0, 0x8d)), varints(n),
+    varints(8L * n), as.raw(0xb0), varints(length(payload)), payload,
+    as.raw(c(1, 0, 31))
+  ))
+}
+
 test_that("arrays take differences a stride back where a later dimension changes less", {
   compression_test({
     Sys.unsetenv(compression_switches)
@@ -268,6 +278,18 @@ test_that("arrays take differences a stride back where a later dimension changes
       expect_identical(float32_strides(after), c(40L, 40L))
       expect_true(identical(rws_unserialize(after), x, num.eq = FALSE, single.NA = FALSE))
     }
+
+    # Keys 2^31 apart take the reserved code as a difference. Where only
+    # the sampled stride meets them, balanced mode takes the differences
+    # from the previous key instead. Rows in small steps let those win.
+    hundredths <- outer(28000 + cumsum(sample(-20:20, 64L, TRUE)), seq_len(480L), "+")
+    y <- matrix(as_float32((as.vector(hundredths) + sample(-2:2, 64L * 480L, TRUE)) / 100), 64L)
+    expect_identical(float32_strides(rws_serialize(y, "balanced")), 64L)
+    y[1L, 1L] <- as_float32(-3.9999998)
+    y[1L, 2L] <- 1
+    bytes <- rws_serialize(y, "balanced")
+    expect_identical(float32_strides(bytes), -1L)
+    expect_true(identical(rws_unserialize(bytes), y, num.eq = FALSE, single.NA = FALSE))
 
     # Where the first dimension changes least, the sample declines every
     # stride, and nothing else is encoded. Without dimensions there are
@@ -323,7 +345,8 @@ test_that("strides come from each later dimension with a neighbour in the block"
     }
     Sys.unsetenv("RWS_FLOAT32_STRIDES")
 
-    # A stride as long as a block leaves no neighbour in it.
+    # A stride as long as a block leaves no neighbour in it, and the
+    # reader would reject one.
     z <- float32_grid(c(32768L, 2L), 3)
     Sys.setenv(RWS_FLOAT32_STRIDES = 0)
     before <- rws_serialize(z, "balanced")
@@ -381,11 +404,8 @@ test_that("float32 stride blocks decode known codes", {
     as.raw(2), writeBin(NA_real_, raw(), endian = "little"), writeBin(4L, raw(), endian = "little"),
     do.call(c, planes)
   )
-  bytes <- with_digest(c(
-    header,
-    as.raw(c(3, 0, 0x8d)), varints(128),
-    varints(1024), as.raw(0xb0), varints(length(payload)), payload,
-    as.raw(c(1, 0, 31))
-  ))
-  expect_identical(writeBin(rws_unserialize(bytes), raw()), writeBin(expected, raw()))
+  expect_identical(writeBin(rws_unserialize(float32_stream(header, payload, 128L)), raw()), writeBin(expected, raw()))
+
+  # With its stride but no frames, the block is too short.
+  expect_error(rws_unserialize(float32_stream(header, payload[1:13], 128L)), "invalid float32 block")
 })

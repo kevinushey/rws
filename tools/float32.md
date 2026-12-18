@@ -126,9 +126,12 @@ block of 32,768 doubles: for a 73 × 144 × 400 array, 73 and 10,512. For
 each block, both modes compare the bits that the zigzag differences
 take, at every 16th element, with those a stride back. If a stride
 takes fewer, that stride is encoded in place of the differences from
-the previous key; otherwise nothing changes. Set
-`RWS_FLOAT32_STRIDES=0` to disable strides, or `1` to encode every
-stride as well as the differences.
+the previous key; otherwise nothing changes. Only keys 2^31 apart make
+a difference of the reserved code; if the stride's differences meet
+one, the block takes those from the previous key after all. Set
+`RWS_FLOAT32_STRIDES=0` to disable strides, or `1` to make balanced
+mode encode every stride as well as the differences. Compact mode
+samples either way.
 
 ### Measurements
 
@@ -174,14 +177,26 @@ On wind txy, 62 of the 131 blocks became stride blocks where main
 wrote them with Zstandard alone; writing took 14 ms longer and reading
 2 ms less.
 
-Encoding every stride, with `RWS_FLOAT32_STRIDES=1`, saved 5.7% more
-on NCEP points, 9.12 bits instead of 9.67, from the stride of a time
-step, which the sample missed. It saved 0.5% more on NCEP txy and at
-most 0.05% on the others. It wrote NCEP xyt 13% slower and CPC xyt 9%
-slower in compact mode for nothing, so compact mode samples as
-balanced mode does. A prototype that encoded the sampled stride as
-well as the differences came to the same sizes on the ten arrays it
-was run on, and wrote them up to 29% slower.
+Encoding every stride saved 5.7% more on NCEP points, 9.12 bits
+instead of 9.67, from the stride of a time step, which the sample
+missed. It saved 0.5% more on NCEP txy and at most 0.05% on the others.
+At 9efb07f, where `RWS_FLOAT32_STRIDES=1` did this in compact mode too,
+it wrote NCEP xyt 13% slower and CPC xyt 9% slower there for nothing,
+so compact mode samples as balanced mode does. A prototype that encoded
+the sampled stride as well as the differences came to the same sizes
+on the ten arrays it was run on, and wrote them up to 29% slower.
+
+The sample counts bits, which follow how large the differences are,
+while Zstandard gains from how few distinct values they take. On these
+grids the two agreed, but not on synthetic arrays of linear steps plus
+uniform noise, where a smaller step means fewer bits and no less noise.
+On an 8 × 8 × 400 grid with steps of 0.03 and 0.40 along the later
+dimensions, the sample took the stride of 8, and encoding every
+stride took that of 64 and came out about 10% smaller. In a fuzz of 300
+such arrays of 2 to 4 dimensions, with missing and other special
+values, 10 of the 600 writes in both modes came out larger than without
+strides, by up to 16%. Before the fallback for the reserved code, 24
+did, by up to 65%.
 
 On data that is not a float32 array, nothing changes but one attribute
 lookup per double vector with attributes. The inputs of

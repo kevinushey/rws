@@ -2136,8 +2136,15 @@ size_t rws_encode_float32(
       for (unsigned j = 0; j < 4; j++)
         planes[j * count + i] = (uint8_t) (code >> (8 * j));
     }
-    if (reserved)
+    if (reserved) {
+      /* Only a difference of 2^31 takes the reserved code, so the
+         differences that the sampled stride displaced may still fit. */
+      if (method == FLOAT32_STRIDE && stride == sampled) {
+        candidates[tried][0] = FLOAT32_DIFFERENCES;
+        candidates[tried++][1] = 1;
+      }
       continue;
+    }
 
     size_t header = method == FLOAT32_STRIDE ? FLOAT32_STRIDE_HEADER : FLOAT32_HEADER;
     size_t used = header;
