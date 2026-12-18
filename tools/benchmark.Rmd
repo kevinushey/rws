@@ -444,7 +444,11 @@ local(envir = attach(list(threads = params$threads, iterations = params$iteratio
   rm(listed, sources, read, unmatched)
 
   # The workspaces of tools/workspaces.R, with their packages and downloads.
-  sys.source("compare-builds.R", envir = environment())
+  # compare-builds.R sources its helpers by paths from the repository root.
+  knit_dir <- setwd("..")
+  sys.source(file.path("tools", "compare-builds.R"), envir = environment())
+  setwd(knit_dir)
+  rm(knit_dir)
   workspaces <- compare_builds$read_definitions("workspaces.R", NULL)
 
   data_dir <- file.path(tools::R_user_dir("rws", "cache"), "workspaces")
