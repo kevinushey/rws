@@ -31,14 +31,17 @@ SEXP save_and_load(SEXP target)
   rws_init();
 
   rws_options options = { 0 };
-  options.compress = 1;
+  options.compress = RWS_COMPRESS_BALANCED;
   rws_save(R_GlobalEnv, "workspace.rws", &options);
   return rws_load("workspace.rws", target);
 }
 ```
 
-Pass `NULL` in place of `&options` for uncompressed output. The library
-signals failures as R errors. See the [public
+Pass `NULL` in place of `&options` for uncompressed output. The other
+values of `compress` are `RWS_COMPRESS_NONE`, `RWS_COMPRESS_FAST` and
+`RWS_COMPRESS_COMPACT`, the modes of `compress` in
+[`rws_save()`](https://kevinushey.github.io/rws/reference/rws_save.md).
+The library signals failures as R errors. See the [public
 header](https://github.com/kevinushey/rws/blob/main/inst/include/rws.h)
 for the full C API.
 
