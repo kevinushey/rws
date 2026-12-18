@@ -27,6 +27,35 @@ test_that("a transposed matrix reuses data but retains its own aliases and attri
   })
 })
 
+test_that("a matrix whose dim is a compact sequence takes part in transposes", {
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    set.seed(394)
+    # R keeps a range given as dimensions as a compact sequence.
+    a <- rnorm(200L * 201L)
+    dim(a) <- 200:201
+    skip_if_not(is_altrep(dim(a)))
+    b <- t(a)
+    for (mode in c("balanced", "compact")) {
+      for (v in list(list(a, b), list(b, a))) {
+        bytes <- rws_serialize(v, mode)
+        expect_true(has_feature(bytes, 31))
+        expect_identical(rws_unserialize(bytes), v)
+      }
+    }
+
+    # Reading the matrix back makes a sequence that has not been expanded,
+    # and the writer reads its extents without expanding it. t() and
+    # identical() would expand it, so they come last.
+    c <- rws_unserialize(rws_serialize(a))
+    expect_true(unexpanded_sequence(dim(c)))
+    bytes <- rws_serialize(list(b, c), "balanced")
+    expect_true(unexpanded_sequence(dim(c)))
+    expect_true(has_feature(bytes, 31))
+    expect_identical(rws_unserialize(bytes), list(b, a))
+  })
+})
+
 test_that("the writer checks every transposed bit and prefers ordinary reuse", {
   compression_test({
     Sys.unsetenv(compression_switches)

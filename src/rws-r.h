@@ -196,6 +196,7 @@ struct R_inpstream_st {
   X(const void*, DATAPTR_RO, (SEXP))                                              \
   X(int*, LOGICAL, (SEXP))                                                        \
   X(int*, INTEGER, (SEXP))                                                        \
+  X(int, INTEGER_ELT, (SEXP, R_xlen_t))                                           \
   X(double*, REAL, (SEXP))                                                        \
   X(Rcomplex*, COMPLEX, (SEXP))                                                   \
   X(Rbyte*, RAW, (SEXP))                                                          \
@@ -381,6 +382,7 @@ struct R_inpstream_st {
 # define DATAPTR_RO rws_r.r_DATAPTR_RO
 # define LOGICAL rws_r.r_LOGICAL
 # define INTEGER rws_r.r_INTEGER
+# define INTEGER_ELT rws_r.r_INTEGER_ELT
 # define REAL rws_r.r_REAL
 # define COMPLEX rws_r.r_COMPLEX
 # define RAW rws_r.r_RAW

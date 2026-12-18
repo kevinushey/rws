@@ -371,6 +371,36 @@ test_that("strides come from each later dimension with a neighbour in the block"
   })
 })
 
+test_that("a dim kept as a compact sequence gives the strides a plain one does", {
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    set.seed(394)
+    # R keeps a range given as dimensions as a compact sequence.
+    x <- float32_grid(30:32, c(3, 40))
+    skip_if_not(is_altrep(dim(x)))
+    y <- x
+    dim(y) <- c(30L, 31L, 32L)
+    expect_false(is_altrep(dim(y)))
+    for (mode in c("balanced", "compact")) {
+      strides <- float32_strides(rws_serialize(y, mode))
+      expect_identical(strides, 30L)
+      bytes <- rws_serialize(x, mode)
+      expect_identical(float32_strides(bytes), strides)
+      expect_true(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE))
+    }
+
+    # Reading the array back makes a sequence that has not been expanded,
+    # and the writer reads its extents without expanding it. identical()
+    # would expand it, so it comes last.
+    z <- rws_unserialize(rws_serialize(x))
+    expect_true(unexpanded_sequence(dim(z)))
+    bytes <- rws_serialize(z, "balanced")
+    expect_true(unexpanded_sequence(dim(z)))
+    expect_identical(float32_strides(bytes), 30L)
+    expect_true(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE))
+  })
+})
+
 test_that("float32 stride blocks are rejected when their stride or feature is invalid", {
   compression_test({
     Sys.unsetenv(compression_switches)
