@@ -228,11 +228,12 @@ and compresses the block again, so that mutations get past Zstandard to
 the decoders behind it.
 
 [ClusterFuzzLite](https://google.github.io/clusterfuzzlite/) runs the
-fuzzer under each sanitizer (`.github/workflows/fuzz.yaml`): for five
-minutes on a pull request that changes the reader, and for an hour
-every day. The daily run keeps the inputs that reached new code, and
-the next run starts from them as well as from the format fixtures and
-the inputs of earlier findings.
+fuzzer under each sanitizer for an hour every day
+(`.github/workflows/fuzz.yaml`). A run keeps the inputs that reached new
+code, and the next run starts from them as well as from the format
+fixtures and the inputs of earlier findings. Pull requests are not
+fuzzed, so a bug that one adds shows up in the next daily run. To fuzz
+a branch before then, start the workflow on it by hand.
 
 To run the fuzzer locally, build the image that ClusterFuzzLite uses,
 compile the fuzzer in it, and run it in OSS-Fuzz's runner image. The
