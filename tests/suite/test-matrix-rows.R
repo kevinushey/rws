@@ -257,6 +257,8 @@ test_that("a matrix dictionary stores its rows in order and each row's place amo
     ids <- c(seq_len(65536L), sample.int(65536L, 65536L, TRUE))[sample.int(131072L)]
     x <- distinct[ids, ]
     index <- place[ids]
+    # Only the distinct rows are sorted.
+    expect_identical(.Call(rws:::r_rws_diagnostics, x)[["sorted_rows"]], 65536)
     for (mode in c("balanced", "compact")) {
       bytes <- rws_serialize(x, mode)
       expect_true(has_feature(bytes, 23))
@@ -288,6 +290,8 @@ test_that("a matrix dictionary keeps apart rows that share a hash", {
     rows <- rbind(pair, matrix(rnorm(2000L), 1000L))
     for (first in 1:2) {
       x <- rows[c(first, 3L - first, sample.int(1002L, 65534L, TRUE)), ]
+      # Every row is sorted instead.
+      expect_identical(.Call(rws:::r_rws_diagnostics, x)[["sorted_rows"]], 65536)
       for (mode in c("balanced", "compact")) {
         bytes <- rws_serialize(x, mode)
         expect_true(has_feature(bytes, 23))
@@ -310,6 +314,9 @@ test_that("a matrix dictionary of rows that collide in its hash takes no longer 
       system.time(rws_serialize(control))[["elapsed"]]
     ))
     expect_lt(min(times[1, ]), max(20 * min(times[2, ]), 1))
+    # The control sorts only its distinct rows; the crafted rows sort every row.
+    expect_identical(.Call(rws:::r_rws_diagnostics, control)[["sorted_rows"]], as.double(length(unique(ids))))
+    expect_identical(.Call(rws:::r_rws_diagnostics, crafted)[["sorted_rows"]], 524288)
 
     bytes <- rws_serialize(crafted)
     expect_true(has_feature(bytes, 23))

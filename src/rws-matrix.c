@@ -349,15 +349,18 @@ static size_t index_matrix(const uint8_t* data, size_t n, size_t rows, unsigned 
    representatives and the inverse mapping. Only the chosen layout counts
    toward interrupt polling. R code that handles an interrupt here could change
    the rows. Numbering rows by hash first also needs 'scratch'; see
-   index_column() and index_matrix(). */
+   index_column() and index_matrix(). 'sorted' gets the number of rows
+   merge-sorted, which diagnostics count for a dictionary that is written. */
 static size_t index_rows(const uint8_t* data, size_t n, size_t rows, unsigned width,
-                         int* order, int* index, uint8_t* scratch)
+                         int* order, int* index, uint8_t* scratch, size_t* sorted)
 {
   size_t distinct = n == rows ? index_column(data, rows, width, order, index, scratch) :
                                 index_matrix(data, n, rows, width, order, index, scratch);
+  *sorted = n == rows ? 0 : distinct;
   if (distinct)
     return distinct;
 
+  *sorted = rows;
   for (size_t i = 0; i < rows; i++)
     order[i] = (int) i;
   merge_rows(data, n, rows, width, order, rows, index);
@@ -530,7 +533,8 @@ bool rws_write_matrix(rws_writer* w, const uint8_t* data, size_t n, unsigned wid
   int* order = INTEGER(numbers);
   int* index = order + rows;
   uint8_t* column = RAW(scratch);
-  size_t distinct = index_rows(data, n, rows, width, order, index, column);
+  size_t sorted;
+  size_t distinct = index_rows(data, n, rows, width, order, index, column, &sorted);
 
   /* Neither the map nor the shortened columns are standalone R vectors.
      Only the complete, untransformed matrix enters the three histories. */
@@ -554,6 +558,8 @@ bool rws_write_matrix(rws_writer* w, const uint8_t* data, size_t n, unsigned wid
      repetitive matrices. */
   bool smaller = limit < literal && n * width <= size * (uint64_t) RWS_MAX_EXPANSION;
   if (smaller) {
+    if (w->stats != NULL)
+      w->stats->values[RWS_STAT_sorted_rows] += sorted;
     saved = suspend_prediction(w);
     w->versions |= RWS_VERSION_MATRIX_ROWS | (columns == 1 ? RWS_VERSION_MATRIX_COLUMN : 0);
     rws_put_varint(w, RWS_MATRIX_MARKER);
