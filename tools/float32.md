@@ -161,17 +161,18 @@ last column is the extra time to save and load once, per MiB saved.
 | Rain yxt | balanced | 5.35 | 5.14 | 4% | 337 → 331 | 45 → 53 | 6 |
 | `elev_vinschgau.tif` | balanced | 11.22 | 11.12 | 1% | 2.8 → 2.8 | 0.1 → 0.2 | |
 
-CPC txy and yxt saved the same in compact mode. The sample declined
-every block of NCEP xyt, CPC xyt, wind xyt and rain xyt, the land cells
-of CPC, whose stride is longer than a block, and
-`sent2_L2A_2024-08-24.tif`. Those came out byte for byte the same, in
-the same time. In compact mode, palette blocks keep most of the wind,
-and keys most of the rain.
+CPC txy and yxt saved the same in compact mode. NCEP xyt, wind xyt,
+the land cells of CPC, whose stride is longer than a block, and
+`sent2_L2A_2024-08-24.tif` came out byte for byte the same in both
+modes, in the same time, as did rain xyt in compact mode. A few blocks
+of CPC xyt and of rain xyt in balanced mode took a stride, and the
+files came out 0.02% and 0.04% smaller. In compact mode, palette
+blocks keep most of the wind, and keys most of the rain.
 
-Wind and rain cost more time per MiB than the issue's budget of 20 ms.
-Their stride blocks replace blocks that were not float32 at all, and
-the trial now runs to the end of its four frames instead of giving up
-early.
+Wind and rain cost more time per MiB than the 20 ms budget of #299.
+On wind txy, 62 of the 131 blocks became stride blocks where main
+wrote them with Zstandard alone; writing took 14 ms longer and reading
+2 ms less.
 
 Encoding every stride, with `RWS_FLOAT32_STRIDES=1`, saved 5.7% more
 on NCEP points, 9.12 bits instead of 9.67, from the stride of a time

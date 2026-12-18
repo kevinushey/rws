@@ -241,8 +241,8 @@ temperatures came out 2% to 33% smaller
 In an array, both modes also sample whether differences from the key
 one stride back, along a later dimension, take fewer bits, and store
 those if so. With time or latitude first, NCEP's temperatures came out
-another 13% to 15% smaller and CPC's 3%. With longitude first, nothing
-changed.
+another 13% to 15% smaller and CPC's 3%. With longitude first, sizes
+stayed within 0.03%.
 
 The **grid** expresses doubles as integers multiplied by the reciprocal
 of a power of ten or divided by an integer from 3 to 64. **Per-element
