@@ -868,7 +868,6 @@ typedef struct rws_reach_node {
   R_xlen_t highest; /* see reached() */
   size_t start;     /* its entries in rws_reach.entries */
   size_t count;
-  size_t contents;  /* how many of them come from other than its attributes */
 } rws_reach_node;
 
 typedef struct rws_reach_frame {
