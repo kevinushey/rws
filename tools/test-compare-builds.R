@@ -223,4 +223,69 @@ builds$after <- stand_in("after", 3 * 2^20, variables)
 row <- tool$measure(builds, variables, "balanced", runs = 1)
 stopifnot(identical(row$saved, 0), is.na(row$ms_per_mib), isTRUE(row$identical_after))
 
+# The whole run ---------------------------------------------------------------
+
+# Builds that write as many bytes as the first variable has elements, times
+# 'factor', plus the letters of the mode, and read back what they last wrote.
+sized_build <- function(factor) {
+  last <- NULL
+  list(
+    serialize = function(x, mode) {
+      last <<- x
+      raw(factor * length(x[[1]]) + nchar(mode))
+    },
+    unserialize = function(bytes) last,
+    is_altrep = function(x) FALSE
+  )
+}
+load_build <- tool$load_build
+tool$load_build <- function(library) sized_build(if (basename(library) == "before") 2 else 1)
+for (library in c("before", "after"))
+  dir.create(file.path(data, library))
+libraries <- file.path(data, c("before", "after"))
+pair <- definitions(c(
+  "fields <- list(description = '', data = '', packages = character(), downloads = character())",
+  "workspaces <- list(",
+  "  w_one = c(fields, code = list(quote(a <- 1:10))),",
+  "  w_two = c(fields, code = list(quote(b <- 1:20)))",
+  ")"
+))
+csv <- file.path(data, "results.csv")
+
+# CI sets RWS_BUILD, and the script refuses any RWS_ variable.
+switches <- Sys.getenv()
+switches <- switches[startsWith(names(switches), "RWS_")]
+Sys.unsetenv(names(switches))
+
+Sys.setenv(RWS_ROW_MAPS = "0")
+stopifnot(grepl("unset the RWS_", errors(tool$main(c(paste0("--definitions=", pair), libraries)))))
+Sys.unsetenv("RWS_ROW_MAPS")
+
+run <- function(...) {
+  args <- c(paste0("--definitions=", pair), paste0("--data=", data), paste0("--output=", csv), "--runs=1", ...)
+  invisible(capture.output(suppressMessages(tool$main(c(args, libraries)))))
+  read.csv(csv)
+}
+
+results <- run()
+stopifnot(
+  identical(results$workspace, c("w_one", "w_one", "w_two", "w_two")),
+  identical(results$mode, c("balanced", "compact", "balanced", "compact")),
+  identical(results$bytes_before, c(28L, 27L, 48L, 47L)),
+  identical(results$bytes_after, c(18L, 17L, 28L, 27L)),
+  all(results$identical_before),
+  all(results$identical_after)
+)
+
+results <- run("--workspaces=w_two", "--modes=compact")
+stopifnot(
+  identical(results$workspace, "w_two"),
+  identical(results$mode, "compact"),
+  identical(results$bytes_before, 47L),
+  identical(results$bytes_after, 27L)
+)
+
+tool$load_build <- load_build
+if (length(switches) > 0)
+  do.call(Sys.setenv, as.list(switches))
 unlink(data, recursive = TRUE)

@@ -7,7 +7,9 @@
 # comparable across pull requests; a different session gets a new name.
 # Keep out objects that rws saves through class-specific methods, such as
 # terra's SpatRaster: compare-builds.R does not load the rws package,
-# which registers them.
+# which registers them. Assign values rather than calling data(), whose
+# delayed bindings compare-builds.R measures as values, though rws_save()
+# would write the ones never used unforced.
 #
 # tools/benchmark.Rmd stays the README's comparison with save.image() and
 # qs2, and tools/encodings.R keeps one synthetic input per encoding.
