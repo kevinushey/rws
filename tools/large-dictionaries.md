@@ -25,15 +25,16 @@ Words in the order of a text show why. References to them repeat in
 phrases, which Zstandard takes to far less than their widths, while the
 index of a dictionary stays close to its packed size. For the 991,578
 words of the complete works of Shakespeare, the estimate alone kept a
-dictionary for every region. That made the vector 73.4 kB (4.9%) larger
+dictionary for every region. That made the vector 70.9 kB (4.8%) larger
 than ordinary references do when it is saved alone in compact mode, and
-55.4 kB larger in the shakespeare workspace of `tools/workspaces.R`,
-where the words are already in the stream. With the trials only the
-first region keeps one: the vector alone is 40.2 kB (2.7%) smaller than
+the shakespeare workspace of `tools/workspaces.R`, where the words are
+already in the stream, 52.5 kB larger. With the trials only the first
+region keeps one. Alone, the vector is then 36.8 kB (2.5%) smaller than
 with ordinary references, as the dictionary also keeps the new words
-apart from the references, and the workspace is 5.1 kB larger than with
-the switch at 0. A column of 5,500 labels in random order that repeats
-itself goes from 2.8 times the size of its first third to 2.1 times.
+apart from the references. The workspace is 3.5 kB larger than with the
+switch at 0. A column of 5,500 labels in random order that repeats
+itself twice goes from 2.8 times the size of its first third to 2.1
+times.
 
 Up to 16,384 labels cover each region of 65,536 rows. A short column uses
 one region. Rare values follow the indices in row order. An unprofitable

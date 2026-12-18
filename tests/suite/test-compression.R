@@ -2141,6 +2141,13 @@ test_that("a large dictionary is kept only where its index is smaller than the r
   # A dictionary for every region made this column 2.8 times the size of
   # its first third.
   expect_lt(compact_size(rep(labels, 3), NA), 2.3 * compact_size(labels, NA))
+
+  # New strings are part of both trials, a block at a time: here they
+  # come to more than one block, and one of them is longer than a block.
+  long <- sample(c(labels, strrep("a", 300000), sprintf("%0100d", 1:3000), NA))
+  Sys.unsetenv("RWS_LARGE_DICTIONARIES")
+  expect_true(has_feature(rws_serialize(long, "compact"), 4))
+  expect_lt(compact_size(long, NA), compact_size(long, "0"))
 })
 
 test_that("Sparse numeric patches keep the exact bytes of exceptions", {
