@@ -8,6 +8,7 @@ output:
     mathjax: null
 params:
   iterations: 1
+  threads: 4
 ---
 
 ```{r setup, include = FALSE}
@@ -16,9 +17,24 @@ knitr::opts_chunk$set(message = FALSE, fig.width = 7, fig.height = 4.5)
 # Every method saves the global environment. Use a fresh R session so the
 # benchmark only includes this analysis. From the repository root, run:
 #   Rscript --vanilla -e 'rmarkdown::render("tools/benchmark.Rmd")'
+# The other workspaces need the packages that tools/workspaces.R declares,
+# and the first render downloads their data, as tools/compare-builds.R does.
 if (!identical(environment(), globalenv())) {
   stop("Render this document in the global environment (see setup chunk).")
 }
+# The encoding report turns encodings off with these, one at a time.
+if (any(startsWith(names(Sys.getenv()), "RWS_"))) {
+  stop("Unset the RWS_ environment variables before rendering.")
+}
+# Packages used through `::`, which would otherwise fail only partway
+# through the report. The helpers chunk checks those of the workspaces.
+local({
+  used <- c("callr", "ggrepel", "nycflights13", "ps", "rlang", "scales", "tibble")
+  missing <- used[!vapply(used, requireNamespace, TRUE, quietly = TRUE)]
+  if (length(missing) > 0) {
+    stop("Install these packages first: ", paste(missing, collapse = ", "))
+  }
+})
 ```
 
 ```{r packages}
@@ -35,10 +51,12 @@ If a flight leaves New York 30 minutes late, how late will it arrive?
 We use flights from 2013 to see how much we can learn from the departure
 delay alone and whether other flight details improve the forecast.
 
-Then we save the whole analysis with `save.image()`, with the qs2 package
-and with three compression modes of `rws_save()`. Alongside save time and
-file size, we check which objects still share data when we load each
-workspace.
+Then we save the whole analysis with `save()`, `saveRDS()`, the qs2
+package and three compression modes of `rws_save()`. Alongside file
+size, save and load time and peak memory, we check which objects still
+share data when we load each workspace. We measure the same methods on
+other kinds of workspaces, and how much each of rws's encodings saves on
+them.
 
 # Predicting arrival delays
 
@@ -166,58 +184,334 @@ tibble::tibble(name = ls(globalenv())) |>
 
 # Benchmark
 
-The `iterations` parameter (currently **`r params$iterations`**) controls how
-many times we save the workspace with each method. We load the files and
-check for shared data outside the timed runs.
+We save the workspace with each of these methods and load the file back:
+
+- `save()` of every variable, as `save.image()` calls it, which
+  compresses R's serialization with gzip;
+- `saveRDS()` of the variables as a list, with its default gzip and with
+  `compress = FALSE`;
+- qs2's `qs_save()` of the same list, with its defaults and with
+  `r params$threads` threads;
+- `rws_save()` with each of its three compression modes.
 
 qs2 has no counterpart to `save.image()`. Like `save()`, its `qs_savem()`
 takes the objects to save as arguments, puts them in a named list and
 passes that list to `qs_save()`. To save the workspace, we pass
 `qs_save()` the global environment as a list ourselves. `qs_readm()`
 loads the file like `load()`. By default, qs2 uses Zstandard level 3 and
-one thread. rws also uses one thread, with Zstandard level 1. Its compact
-mode also tries level 6 on text and metadata and keeps it only if it
-saves space.
+one thread, and the `threads` parameter sets how many the second qs2
+method uses. rws uses Zstandard level 1 and one thread: its bundled
+Zstandard is built without multithreading. Its compact mode also tries
+level 6 on text and metadata and keeps it only if it saves space.
+
+The `iterations` parameter (currently **`r params$iterations`**) controls how
+many times we save and load the workspace with each method. The tables
+give the median times. Peak memory is how far one save or one load
+raises the high-water mark of a new R process's resident memory, which a
+process never lowers. To save, the process first loads the workspace
+from an uncompressed rws file. Memory that this used and freed can hide
+part of what the save needs, so the save's number is a lower bound. To
+load, the process starts with the packages the workspace uses, so its
+number includes the objects it loads.
+
+```{r helpers}
+# The helpers live on the search path rather than in the global
+# environment, so that each save writes only the analysis. The other
+# workspaces are measured in processes of their own, which evaluate
+# `helpers` as well.
+local(envir = attach(list(threads = params$threads, iterations = params$iterations), name = "benchmark"), {
+  helpers <- quote({
+    # A method is a pair of calls, evaluated with `envir`, the environment to
+    # save or to load into, and `path`.
+    save_methods <- list(
+      save = list(
+        label = "save()",
+        file = "workspace.RData",
+        save = quote(save(list = names(envir), envir = envir, file = path)),
+        load = quote(load(path, envir = envir))
+      ),
+      rds = list(
+        label = "saveRDS()",
+        file = "workspace.rds",
+        save = quote(saveRDS(as.list(envir, all.names = TRUE), path)),
+        load = quote(list2env(readRDS(path), envir))
+      ),
+      rds_uncompressed = list(
+        label = "saveRDS(compress = FALSE)",
+        file = "uncompressed.rds",
+        save = quote(saveRDS(as.list(envir, all.names = TRUE), path, compress = FALSE)),
+        load = quote(list2env(readRDS(path), envir))
+      ),
+      qs2 = list(
+        label = "qs_save()",
+        file = "workspace.qs2",
+        save = quote(qs2::qs_save(as.list(envir, all.names = TRUE), path)),
+        load = quote(qs2::qs_readm(path, env = envir))
+      ),
+      qs2_threads = list(
+        label = sprintf("qs_save(nthreads = %d)", threads),
+        file = "threads.qs2",
+        save = bquote(qs2::qs_save(as.list(envir, all.names = TRUE), path, nthreads = .(threads))),
+        load = bquote(qs2::qs_readm(path, env = envir, nthreads = .(threads)))
+      ),
+      fast = list(
+        label = 'rws_save(compress = "fast")',
+        file = "fast.rws",
+        save = quote(rws::rws_save(path, envir = envir, compress = "fast")),
+        load = quote(rws::rws_load(path, envir = envir))
+      ),
+      balanced = list(
+        label = "rws_save()",
+        file = "balanced.rws",
+        save = quote(rws::rws_save(path, envir = envir, compress = "balanced")),
+        load = quote(rws::rws_load(path, envir = envir))
+      ),
+      compact = list(
+        label = 'rws_save(compress = "compact")',
+        file = "compact.rws",
+        save = quote(rws::rws_save(path, envir = envir, compress = "compact")),
+        load = quote(rws::rws_load(path, envir = envir))
+      )
+    )
+
+    run <- function(call, envir, path) {
+      eval(call, list(envir = envir, path = path), baseenv())
+    }
+
+    # The median of `iterations` timed calls of `f`, in seconds. Each starts
+    # after a collection, so that no call pays for what an earlier load
+    # left behind.
+    seconds <- function(f) {
+      times <- numeric(iterations)
+      for (i in seq_len(iterations)) {
+        gc(FALSE)
+        start <- bench::hires_time()
+        f()
+        times[[i]] <- as.numeric(bench::hires_time() - start)
+      }
+      stats::median(times)
+    }
+
+    # Runs in a new R process: see peak_memory().
+    high_water_rise <- function(method, direction, input, path, packages) {
+      for (package in c("rws", "qs2", packages))
+        loadNamespace(package)
+      if (direction == "save")
+        rws::rws_load(input, envir = globalenv())
+      invisible(gc())
+
+      before <- as.numeric(bench::bench_process_memory()[["max"]])
+      eval(method[[direction]], list(envir = globalenv(), path = path), baseenv())
+      as.numeric(bench::bench_process_memory()[["max"]]) - before
+    }
+
+    # The save writes a file of its own, so that the file whose size is
+    # reported and that is loaded is the one the timed saves wrote.
+    peak_memory <- function(method, input, path, packages) {
+      scratch <- file.path(dirname(path), paste0("memory-", basename(path)))
+      on.exit(unlink(scratch))
+      c(
+        save = callr::r(high_water_rise, list(method, "save", input, scratch, packages)),
+        load = callr::r(high_water_rise, list(method, "load", input, path, packages))
+      )
+    }
+
+    # The switches that turn an encoding off, named as in the encodings
+    # article. Some also turn off encodings that depend on them.
+    encodings <- tibble::tribble(
+      ~switch,                  ~encoding,
+      "RWS_DELTA",              "Integer differences",
+      "RWS_ALIGN",              "Byte alignment",
+      "RWS_PREDICT",            "Prediction",
+      "RWS_ORDERED",            "Ordered doubles",
+      "RWS_FLOAT32",            "Float32 values",
+      "RWS_FLOAT32_STRIDES",    "Float32 strides",
+      "RWS_GRID",               "Grid of products and ratios",
+      "RWS_SCALES",             "Per-element scales",
+      "RWS_PALETTE",            "Palette",
+      "RWS_DOUBLE_DICTIONARY",  "Double dictionary",
+      "RWS_PATCHES",            "Patches",
+      "RWS_GROUP",              "Stable grouping",
+      "RWS_LINEAR",             "Linear prediction",
+      "RWS_RADIX",              "Mixed radix",
+      "RWS_DERIVED",            "Derived columns",
+      "RWS_GROUP_LOOKUP",       "Group lookup",
+      "RWS_MISSING_MASKS",      "Missing masks",
+      "RWS_ROW_MAPS",           "Row maps",
+      "RWS_LARGE_DICTIONARIES", "Large dictionaries",
+      "RWS_STRING_DELTAS",      "String deltas",
+      "RWS_STRING_PLANES",      "String planes",
+      "RWS_HEX",                "Hexadecimal keys",
+      "RWS_TEXT_ZSTD",          "Zstandard level 6 for text",
+      "RWS_TEXT_PREFIX",        "Text prefix",
+      "RWS_RECORDS",            "Records",
+      "RWS_DEDUP_PAYLOADS",     "Equal payloads",
+      "RWS_TRANSPOSE",          "Transposed matrices",
+      "RWS_VECTOR_CHUNKS",      "Vector chunks",
+      "RWS_MATRIX_ROWS",        "Matrix row dictionaries"
+    )
+
+    # The bytes that `envir` saves to with `switch` at 0, or with no switch.
+    file_bytes <- function(switch, envir, path, mode) {
+      if (!is.na(switch)) {
+        do.call(Sys.setenv, stats::setNames(list("0"), switch))
+        on.exit(Sys.unsetenv(switch))
+      }
+      rws::rws_save(path, envir = envir, compress = mode)
+      readBin(path, "raw", file.size(path))
+    }
+
+    # For each mode and switch, whether turning the encoding off changes the
+    # file, and its size then. A file can also change with the objects'
+    # reference counts, which decide what gets an id, so the defaults are
+    # saved again after the switches to check that none did.
+    encoding_savings <- function(envir, dir) {
+      path <- file.path(dir, "encodings.rws")
+      # Fast mode ignores every other switch.
+      switches <- list(
+        fast = "RWS_STRING_DELTAS",
+        balanced = encodings$switch,
+        compact = encodings$switch
+      )
+
+      rows <- list()
+      for (mode in names(switches)) {
+        default <- file_bytes(NA, envir, path, mode)
+        for (switch in switches[[mode]]) {
+          off <- file_bytes(switch, envir, path, mode)
+          rows[[length(rows) + 1]] <- tibble::tibble(
+            mode = mode,
+            switch = switch,
+            without = length(off),
+            saved = length(off) - length(default),
+            changed = !identical(off, default)
+          )
+        }
+
+        if (!identical(file_bytes(NA, envir, path, mode), default))
+          stop("two ", mode, " saves with the defaults differ")
+      }
+      dplyr::bind_rows(rows)
+    }
+
+    # Every method and every switch on the variables of `envir`, with the
+    # files in `dir`.
+    measure_workspace <- function(envir, dir, packages) {
+      # so that no timed call loads a namespace
+      loadNamespace("qs2")
+      input <- file.path(dir, "input.rws")
+      rws::rws_save(input, envir = envir, compress = FALSE)
+
+      rows <- list()
+      for (id in names(save_methods)) {
+        m <- save_methods[[id]]
+        path <- file.path(dir, m$file)
+        save_seconds <- seconds(function() run(m$save, envir, path))
+        size <- file.size(path)
+        load_seconds <- seconds(function() run(m$load, new.env(), path))
+
+        loaded <- new.env()
+        run(m$load, loaded, path)
+        if (!setequal(names(loaded), names(envir)))
+          stop(m$label, " did not load every variable it saved")
+        rm(loaded)
+
+        peak <- peak_memory(m, input, path, packages)
+        rows[[id]] <- tibble::tibble(
+          method = m$label,
+          file = m$file,
+          size = size,
+          save = save_seconds,
+          load = load_seconds,
+          save_memory = peak[["save"]],
+          load_memory = peak[["load"]]
+        )
+      }
+
+      list(methods = dplyr::bind_rows(rows), encodings = encoding_savings(envir, dir))
+    }
+  })
+  eval(helpers)
+
+  # A switch that the writer reads and the table leaves out would never be
+  # measured.
+  listed <- encodings$switch
+  sources <- unlist(lapply(Sys.glob("../src/*.c"), readLines))
+  read <- gsub('"', "", unique(unlist(regmatches(sources, gregexpr('"RWS_[A-Z0-9_]+"', sources)))))
+  unmatched <- sort(union(setdiff(read, listed), setdiff(listed, read)))
+  if (length(unmatched) > 0)
+    stop("the switches in src/ differ from the encodings table: ", paste(unmatched, collapse = ", "))
+  rm(listed, sources, read, unmatched)
+
+  # The workspaces of tools/workspaces.R, with their packages and downloads.
+  # compare-builds.R sources its helpers by paths from the repository root.
+  knit_dir <- setwd("..")
+  sys.source(file.path("tools", "compare-builds.R"), envir = environment())
+  setwd(knit_dir)
+  rm(knit_dir)
+  workspaces <- compare_builds$read_definitions("workspaces.R", NULL)
+
+  data_dir <- file.path(tools::R_user_dir("rws", "cache"), "workspaces")
+  compare_builds$prepare(workspaces, data_dir)
+
+  # Runs in a new R process, which builds the workspace in its global
+  # environment and measures it there: see measure_workspaces().
+  measure_new_workspace <- function(helpers, settings, definitions, name, data_dir, dir) {
+    measuring <- list2env(settings, envir = new.env(parent = baseenv()))
+    eval(helpers, measuring)
+
+    defined <- new.env(parent = baseenv())
+    sys.source(definitions, envir = defined)
+    workspace <- defined$workspaces[[name]]
+    setwd(data_dir)
+    eval(workspace$code, globalenv())
+
+    measuring$measure_workspace(globalenv(), dir, workspace$packages)
+  }
+
+  # Each workspace of tools/workspaces.R but those in `skip`.
+  measure_workspaces <- function(skip) {
+    results <- list()
+    for (name in setdiff(names(workspaces), skip)) {
+      dir <- tempfile("rws-workspace-")
+      dir.create(dir)
+      results[[name]] <- callr::r(
+        measure_new_workspace,
+        list(
+          helpers,
+          list(threads = threads, iterations = iterations),
+          normalizePath("workspaces.R"),
+          name,
+          data_dir,
+          dir
+        )
+      )
+      unlink(dir, recursive = TRUE)
+    }
+    results
+  }
+})
+```
 
 ```{r benchmark}
 bench_dir <- tempfile("rws-bench-")
 dir.create(bench_dir)
 
-bm <- bench::mark(
-  ".RData"        = save.image(file.path(bench_dir, ".RData")),
-  "workspace.qs2" = qs_save(
-    as.list(globalenv(), all.names = TRUE),
-    file.path(bench_dir, "workspace.qs2")
-  ),
-  "fast.rws"      = rws_save(file.path(bench_dir, "fast.rws"), compress = "fast"),
-  "balanced.rws"  = rws_save(file.path(bench_dir, "balanced.rws"), compress = "balanced"),
-  "compact.rws"   = rws_save(file.path(bench_dir, "compact.rws"), compress = "compact"),
-  iterations = params$iterations,
-  filter_gc = FALSE,
-  memory = FALSE,
-  check = FALSE
-)
-
-results <- tibble::tibble(
-  file = as.character(bm$expression),
-  seconds = as.numeric(bm$median),
-  size = file.size(file.path(bench_dir, file))
-)
+flights_results <- measure_workspace(globalenv(), bench_dir, workspaces$flights$packages)
+results <- flights_results$methods
 ```
 
 ```{r results-table}
 results |>
   mutate(
-    seconds = round(seconds, 2),
-    size = scales::label_bytes()(size),
-    method = case_when(
-      file == ".RData" ~ "save.image()",
-      file == "workspace.qs2" ~ "qs_save()",
-      .default = "rws_save()"
-    )
+    across(c(size, save_memory, load_memory), scales::label_bytes()),
+    across(c(save, load), \(x) round(x, 2))
   ) |>
-  select(method, file, seconds, size) |>
-  knitr::kable(col.names = c("Method", "File", "Median time (s)", "File size"))
+  select(method, file, size, save, load, save_memory, load_memory) |>
+  knitr::kable(
+    col.names = c("Method", "File", "File size", "Save (s)", "Load (s)", "Peak memory, save", "Peak memory, load"),
+    align = "llrrrrr"
+  )
 ```
 
 ## Which references survive a round trip?
@@ -247,16 +541,9 @@ shared_data <- function(ws) {
   )
 }
 
-restored <- lapply(results$file, function(file) {
-  path <- file.path(bench_dir, file)
+restored <- lapply(unname(save_methods), function(method) {
   ws <- new.env()
-  if (file == ".RData") {
-    load(path, envir = ws)
-  } else if (file == "workspace.qs2") {
-    qs_readm(path, env = ws)
-  } else {
-    rws_load(path, envir = ws)
-  }
+  run(method$load, ws, file.path(bench_dir, method$file))
   shared_data(ws)
 })
 
@@ -282,30 +569,53 @@ qs2_size <- function(x) {
 }
 
 copies_ratio <- qs2_size(list(train, train)) / qs2_size(list(train))
-qs2_vs_rdata <- with(results, size[file == "workspace.qs2"] / size[file == ".RData"])
+qs2_vs_rdata <- with(results, size[file == "workspace.qs2"] / size[file == "workspace.RData"])
 ```
 
 The file with two copies is `r sprintf("%.2f", copies_ratio)` times as large, so
 qs2's compression does not find the second copy. The workspace repeats
 the training columns several times, which helps explain why
 `workspace.qs2` is only `r scales::percent(1 - qs2_vs_rdata, accuracy = 1)`
-smaller than `.RData`.
+smaller than `workspace.RData`.
 
 ## Elapsed time
 
 ```{r plot-time}
-ggplot(results, aes(seconds, fct_reorder(file, seconds))) +
+results |>
+  pivot_longer(c(save, load), names_to = "step", values_to = "seconds") |>
+  mutate(
+    file = fct_rev(factor(file, results$file)),
+    step = factor(step, c("save", "load"), c("Save", "Load"))
+  ) |>
+  ggplot(aes(seconds, file)) +
   geom_col() +
+  facet_wrap(vars(step), scales = "free_x") +
   labs(x = "Median elapsed time (s)", y = NULL)
 ```
 
 ## File size
 
 ```{r plot-size}
-ggplot(results, aes(size, fct_reorder(file, size))) +
+ggplot(results, aes(size, fct_rev(factor(file, results$file)))) +
   geom_col() +
   scale_x_continuous(labels = scales::label_bytes()) +
   labs(x = "File size", y = NULL)
+```
+
+## Peak memory
+
+```{r plot-memory}
+results |>
+  pivot_longer(c(save_memory, load_memory), names_to = "step", values_to = "bytes") |>
+  mutate(
+    file = fct_rev(factor(file, results$file)),
+    step = factor(step, c("save_memory", "load_memory"), c("Save", "Load"))
+  ) |>
+  ggplot(aes(bytes, file)) +
+  geom_col() +
+  facet_wrap(vars(step), scales = "free_x") +
+  scale_x_continuous(labels = scales::label_bytes()) +
+  labs(x = "Peak memory", y = NULL)
 ```
 
 ## Time vs. size
@@ -313,7 +623,7 @@ ggplot(results, aes(size, fct_reorder(file, size))) +
 Points toward the lower left are both faster and smaller.
 
 ```{r plot-tradeoff}
-ggplot(results, aes(seconds, size)) +
+ggplot(results, aes(save, size)) +
   geom_point() +
   ggrepel::geom_text_repel(aes(label = file), point.padding = 0.5, seed = 1) +
   scale_x_continuous(label = scales::label_number(suffix = " s")) +
@@ -321,10 +631,227 @@ ggplot(results, aes(seconds, size)) +
   labs(
     title = "R Workspace Serialization",
     subtitle = "Measuring the time vs. space tradeoff of different serialization methods.",
-    x = "Median elapsed time",
+    x = "Median save time",
     y = "File size"
   )
 ```
+
+# Other workspaces
+
+The flight analysis is one kind of session. `tools/workspaces.R` in the
+source repository defines others, which `tools/compare-builds.R` also
+uses to compare two builds of rws. Its `flights` workspace is the
+analysis above, so its rows come from the measurements above.
+
+```{r workspace-descriptions}
+tibble::tibble(
+  workspace = names(workspaces),
+  description = vapply(workspaces, `[[`, "", "description")
+) |>
+  knitr::kable(col.names = c("Workspace", "Description"))
+```
+
+We build each of the others in the global environment of a new R process
+and measure every method on it there, as above. Model fits refer to the
+environment they were made in, through their formulas. R's serializer
+writes the global environment by name, but it would write any other
+environment in full, the workspace with it.
+
+```{r other-workspaces}
+corpus <- c(list(flights = flights_results), measure_workspaces(skip = "flights"))
+corpus_methods <- bind_rows(lapply(corpus, `[[`, "methods"), .id = "workspace")
+corpus_encodings <- bind_rows(lapply(corpus, `[[`, "encodings"), .id = "workspace")
+
+# One row per method and one column per workspace.
+by_workspace <- function(column, format) {
+  corpus_methods |>
+    mutate(
+      method = factor(method, unique(method)),
+      workspace = factor(workspace, names(corpus)),
+      value = format(.data[[column]])
+    ) |>
+    select(method, workspace, value) |>
+    pivot_wider(names_from = workspace, values_from = value) |>
+    knitr::kable(
+      col.names = c("Method", names(corpus)),
+      align = c("l", rep("r", length(corpus)))
+    )
+}
+```
+
+## File size
+
+```{r corpus-size}
+by_workspace("size", scales::label_bytes())
+```
+
+## Save time (s)
+
+```{r corpus-save}
+by_workspace("save", \(x) sprintf("%.2f", x))
+```
+
+## Load time (s)
+
+```{r corpus-load}
+by_workspace("load", \(x) sprintf("%.2f", x))
+```
+
+## Peak memory while saving
+
+```{r corpus-save-memory}
+by_workspace("save_memory", scales::label_bytes())
+```
+
+## Peak memory while loading
+
+```{r corpus-load-memory}
+by_workspace("load_memory", scales::label_bytes())
+```
+
+# What each encoding saves
+
+For each switch, we save every workspace again with the switch at 0 and
+compare the file with the one that the mode's defaults give. Identical
+files mean that nothing the switch turns off won in that workspace.
+Otherwise the difference in size is what it turns off saved, on top of
+everything else the mode tries. It can be negative when an encoding's
+choice for one block costs more in the blocks after it.
+
+Some switches also turn off the encodings that depend on them, and their
+rows count what the group saves. `RWS_DEDUP_PAYLOADS=0` also turns off
+transposed matrices and vector chunks, and `RWS_MATRIX_ROWS=0` all three
+matrix layouts. Fast mode ignores every switch but `RWS_STRING_DELTAS`.
+Balanced mode leaves several encodings off unless their switch is 1, so
+they never change its files. The outlier plan and subdivision have no
+switch. The
+[encodings article](../vignettes/encodings.Rmd) says which mode tries
+what, and what each encoding saves on input built for it.
+
+```{r encoding-summary}
+# A build without exact double division never tries these.
+unavailable <- if (.Call(rws:::r_rws_exact_division)) character() else c("RWS_GRID", "RWS_SCALES")
+
+encoding_summary <- corpus_encodings |>
+  summarise(
+    changed = sum(changed),
+    saved = sum(saved),
+    share = sum(saved) / sum(without),
+    .by = c(mode, switch)
+  ) |>
+  left_join(encodings, by = "switch")
+
+encoding_summary |>
+  mutate(
+    result = case_when(
+      switch %in% unavailable ~ "not in this build",
+      changed == 0 ~ "no change",
+      .default = sprintf(
+        "%d of %d, %s (%.2f%%)",
+        changed,
+        length(corpus),
+        scales::label_bytes()(saved),
+        100 * share
+      )
+    )
+  ) |>
+  select(encoding, switch, mode, result) |>
+  pivot_wider(names_from = mode, values_from = result, values_fill = "ignored") |>
+  select(encoding, switch, fast, balanced, compact) |>
+  arrange(match(switch, encodings$switch)) |>
+  knitr::kable(col.names = c("Encoding", "Switch", "Fast", "Balanced", "Compact"))
+```
+
+Each cell gives the number of workspaces whose file changed with the
+switch at 0, the bytes the switch saved in all of them together, and
+what share that is of their size with the switch at 0. The plot gives
+that share for each workspace in the two modes with more than one
+switch.
+
+```{r encoding-plot, fig.height = 8}
+corpus_encodings |>
+  filter(mode != "fast") |>
+  left_join(encodings, by = "switch") |>
+  mutate(
+    encoding = factor(encoding, rev(encodings$encoding)),
+    workspace = factor(workspace, names(corpus)),
+    share = if_else(changed, saved / without, NA_real_)
+  ) |>
+  ggplot(aes(workspace, encoding, fill = share)) +
+  geom_tile(colour = "white") +
+  geom_text(aes(label = if_else(is.na(share), "", scales::percent(share, accuracy = 0.1))), size = 2.5) +
+  facet_wrap(vars(mode)) +
+  scale_fill_gradient2(labels = scales::label_percent(), na.value = "grey95") +
+  labs(x = NULL, y = NULL, fill = "Saved") +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+```
+
+## Encodings that save little
+
+```{r rare-encodings}
+rare <- encoding_summary |>
+  filter(mode == "compact", share < 0.001, !switch %in% unavailable) |>
+  arrange(changed, share)
+```
+
+In compact mode, which tries every encoding this build has,
+`r nrow(rare)` of the `r nrow(encodings) - length(unavailable)` switches
+saved less than 0.1% of what the workspaces take with them at 0. They
+are candidates to drop before the format is final, unless they earn
+their place on kinds of data these workspaces leave out.
+
+```{r rare-table}
+rare |>
+  mutate(
+    saved = scales::label_bytes()(saved),
+    share = scales::percent(share, accuracy = 0.01)
+  ) |>
+  select(encoding, switch, changed, saved, share) |>
+  knitr::kable(
+    col.names = c("Encoding", "Switch", "Workspaces changed", "Bytes saved", "Share"),
+    align = "llrrr"
+  )
+```
+
+# Versions and machine
+
+```{r versions}
+copyrights <- readLines(system.file("COPYRIGHTS", package = "rws"), n = 1)
+zstd_version <- regmatches(copyrights, regexpr("[0-9]+\\.[0-9]+\\.[0-9]+", copyrights))
+stopifnot(length(zstd_version) == 1)
+
+checkout <- tryCatch(
+  system2("git", c("rev-parse", "--short", "HEAD"), stdout = TRUE, stderr = FALSE),
+  error = function(e) NA_character_,
+  warning = function(w) NA_character_
+)
+
+processor <- switch(
+  Sys.info()[["sysname"]],
+  Darwin = system2("sysctl", c("-n", "machdep.cpu.brand_string"), stdout = TRUE),
+  Linux = sub(".*:\\s*", "", grep("^model name", readLines("/proc/cpuinfo"), value = TRUE)[1]),
+  Windows = Sys.getenv("PROCESSOR_IDENTIFIER"),
+  NA_character_
+)
+
+tibble::tribble(
+  ~Item, ~Value,
+  "R", R.version.string,
+  "rws", as.character(packageVersion("rws")),
+  "Zstandard bundled with rws", zstd_version,
+  "qs2", as.character(packageVersion("qs2")),
+  "Commit of the checkout", checkout,
+  "Processor", processor,
+  "Physical cores", as.character(ps::ps_cpu_count(logical = FALSE)),
+  "Memory", scales::label_bytes()(ps::ps_system_memory()$total),
+  "Operating system", utils::osVersion
+) |>
+  knitr::kable()
+```
+
+qs2 bundles its own Zstandard and does not report its version. The
+report measures the installed rws, which need not be built from the
+checkout it is rendered from.
 
 # Session info
 
