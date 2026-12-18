@@ -45,10 +45,18 @@ static uint64_t missing_pattern(unsigned width)
   return width == 4 ? UINT32_C(0x80000000) : UINT64_C(0x7ff00000000007a2);
 }
 
+/* Compare as integers: clang has folded a test of the width around two
+   calls of memcmp() into one call for each element (#408). */
 static bool missing(const uint8_t* p, unsigned width)
 {
-  uint64_t na = missing_pattern(width);
-  return width == 4 ? memcmp(p, &na, 4) == 0 : memcmp(p, &na, 8) == 0;
+  if (width == 4) {
+    uint32_t bits;
+    memcpy(&bits, p, 4);
+    return bits == (uint32_t) missing_pattern(4);
+  }
+  uint64_t bits;
+  memcpy(&bits, p, 8);
+  return bits == missing_pattern(8);
 }
 
 static int find_mask(rws_masks** cache, const uint8_t* data, size_t n, uint8_t kind)
@@ -112,10 +120,7 @@ static bool omitted(const rws_mask* m, size_t i)
   return (m->bits[i / 8] & (1u << (i % 8))) != 0;
 }
 
-/* The temporary dense blocks, like columns of a matrix dictionary, never
-   enter the histories and must not be borrowed by a writer to memory.
-   Measure up to the given limit, or emit the blocks if it is zero. */
-static size_t dense_blocks(
+static inline size_t dense_width(
   rws_writer* w,
   const rws_mask* m,
   const uint8_t* data,
@@ -141,6 +146,23 @@ static size_t dense_blocks(
     }
   }
   return size;
+}
+
+/* The temporary dense blocks, like columns of a matrix dictionary, never
+   enter the histories and must not be borrowed by a writer to memory.
+   Measure up to the given limit, or emit the blocks if it is zero. Each
+   width has a loop of its own, as in rws_gather(). */
+static size_t dense_blocks(
+  rws_writer* w,
+  const rws_mask* m,
+  const uint8_t* data,
+  unsigned width,
+  uint8_t* block,
+  size_t limit
+) {
+  if (width == 4)
+    return dense_width(w, m, data, 4, block, limit);
+  return dense_width(w, m, data, 8, block, limit);
 }
 
 bool rws_write_masked(rws_writer* w, const uint8_t* data, size_t n, uint8_t kind, size_t literal)
@@ -200,10 +222,9 @@ size_t rws_mask_shape(rws_reader* r, uint8_t kind, const rws_mask** mask)
   return (*mask)->rows;
 }
 
-void rws_read_masked(rws_reader* r, uint8_t* data, const rws_mask* m, unsigned width)
+/* Expand backwards in place until the untouched dense prefix remains. */
+static inline void expand_width(uint8_t* data, const rws_mask* m, unsigned width)
 {
-  /* Expand backwards in place until the untouched dense prefix remains. */
-  rws_get_bytes(r, data, m->dense * width);
   uint64_t na = missing_pattern(width);
   size_t remaining = m->dense;
   for (size_t i = m->rows; i > remaining; i--) {
@@ -213,6 +234,15 @@ void rws_read_masked(rws_reader* r, uint8_t* data, const rws_mask* m, unsigned w
     else
       memcpy(p, data + --remaining * width, width);
   }
+}
+
+void rws_read_masked(rws_reader* r, uint8_t* data, const rws_mask* m, unsigned width)
+{
+  rws_get_bytes(r, data, m->dense * width);
+  if (width == 4)
+    expand_width(data, m, 4);
+  else
+    expand_width(data, m, 8);
   r->unpolled += (m->rows - m->dense) * width;
   rws_reader_poll(r);
 }

@@ -850,6 +850,8 @@ typedef enum rws_matrix_trial {
 rws_matrix_trial rws_write_matrix(rws_writer* w, const uint8_t* data, size_t n, unsigned width, size_t rows, size_t* cost);
 int rws_find_transpose(const rws_payloads* cache, uint8_t kind, const uint8_t* data, size_t size, size_t rows);
 void rws_read_transpose(const uint8_t* source, uint8_t* out, size_t n, size_t rows, unsigned width);
+void rws_gather(uint8_t* out, const uint8_t* source, const uint32_t* index, size_t n, unsigned width);
+void rws_scatter(uint8_t* out, const uint8_t* source, const uint32_t* index, size_t n, unsigned width);
 bool rws_write_masked(rws_writer* w, const uint8_t* data, size_t n, uint8_t kind, size_t literal);
 
 static inline void rws_put_u8(rws_writer* w, uint8_t value)

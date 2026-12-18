@@ -373,10 +373,63 @@ static size_t index_rows(const uint8_t* data, size_t n, size_t rows, unsigned wi
   return distinct;
 }
 
-static void gather(const uint8_t* data, const int* order, size_t distinct, unsigned width, uint8_t* out)
+/* A copy of a width known only at run time is a call into the C library
+   for every element. Give each width a loop of its own instead, so that
+   every copy is a load and a store. Do not test the width around each
+   copy: clang has folded such a test back into the call (#408). */
+static inline void gather_width(uint8_t* out, const uint8_t* source, const uint32_t* index,
+                                size_t n, unsigned width)
 {
-  for (size_t i = 0; i < distinct; i++)
-    memcpy(out + i * width, data + order[i] * width, width);
+  for (size_t i = 0; i < n; i++)
+    memcpy(out + i * width, source + (size_t) index[i] * width, width);
+}
+
+static inline void scatter_width(uint8_t* out, const uint8_t* source, const uint32_t* index,
+                                 size_t n, unsigned width)
+{
+  for (size_t i = 0; i < n; i++)
+    memcpy(out + (size_t) index[i] * width, source + i * width, width);
+}
+
+static inline void stride_width(uint8_t* out, size_t out_step, const uint8_t* source,
+                                size_t source_step, size_t n, unsigned width)
+{
+  for (size_t i = 0; i < n; i++)
+    memcpy(out + i * out_step, source + i * source_step, width);
+}
+
+/* out[i] = source[index[i]], for elements of 'width' bytes. */
+void rws_gather(uint8_t* out, const uint8_t* source, const uint32_t* index, size_t n, unsigned width)
+{
+  if (width == 8)
+    gather_width(out, source, index, n, 8);
+  else if (width == 4)
+    gather_width(out, source, index, n, 4);
+  else
+    gather_width(out, source, index, n, width);
+}
+
+/* out[index[i]] = source[i], for elements of 'width' bytes. */
+void rws_scatter(uint8_t* out, const uint8_t* source, const uint32_t* index, size_t n, unsigned width)
+{
+  if (width == 8)
+    scatter_width(out, source, index, n, 8);
+  else if (width == 4)
+    scatter_width(out, source, index, n, 4);
+  else
+    scatter_width(out, source, index, n, width);
+}
+
+/* n elements of 'width' bytes, at steps of the given number of bytes. */
+static void copy_strided(uint8_t* out, size_t out_step, const uint8_t* source, size_t source_step,
+                         size_t n, unsigned width)
+{
+  if (width == 8)
+    stride_width(out, out_step, source, source_step, n, 8);
+  else if (width == 4)
+    stride_width(out, out_step, source, source_step, n, 4);
+  else
+    stride_width(out, out_step, source, source_step, n, width);
 }
 
 /* A wide matrix has only a few interleaved rows. Separate them in
@@ -412,8 +465,7 @@ static size_t wide_blocks(
       size_t count = columns - j;
       if (count > RWS_BLOCK_SIZE / width)
         count = RWS_BLOCK_SIZE / width;
-      for (size_t k = 0; k < count; k++)
-        memcpy(block + k * width, data + (i + (j + k) * rows) * width, width);
+      copy_strided(block, width, data + (i + j * rows) * width, rows * width, count, width);
       if (pass == MEASURE_ROWS) {
         size += rws_matrix_cost(w, block, count * width, width);
         if (size >= limit)
@@ -496,8 +548,7 @@ void rws_read_wide(rws_reader* r, uint8_t* data, size_t n, unsigned width, size_
     for (size_t j = 0; j < columns;) {
       size_t count = columns - j < capacity ? columns - j : capacity;
       rws_get_bytes(r, block, count * width);
-      for (size_t k = 0; k < count; k++)
-        memcpy(data + (i + (j + k) * rows) * width, block + k * width, width);
+      copy_strided(data + (i + j * rows) * width, rows * width, block, width, count, width);
       j += count;
     }
   }
@@ -541,7 +592,7 @@ rws_matrix_trial rws_write_matrix(rws_writer* w, const uint8_t* data, size_t n, 
   rws_prediction saved = suspend_prediction(w);
   size_t size = index_blocks(w, index, rows, false);
   for (size_t j = 0; j < n && size < literal; j += rows) {
-    gather(data + j * width, order, distinct, width, column);
+    rws_gather(column, data + j * width, (const uint32_t*) order, distinct, width);
     size += rws_matrix_cost(w, column, distinct * width, width);
   }
   w->prediction = saved;
@@ -570,7 +621,7 @@ rws_matrix_trial rws_write_matrix(rws_writer* w, const uint8_t* data, size_t n, 
     rws_writer_flush(w, 1);
     index_blocks(w, index, rows, true);
     for (size_t j = 0; j < n; j += rows) {
-      gather(data + j * width, order, distinct, width, column);
+      rws_gather(column, data + j * width, (const uint32_t*) order, distinct, width);
       rws_matrix_blocks(w, column, distinct * width, width);
     }
     /* As on read, include the rows reconstructed from the dictionary.
@@ -608,8 +659,7 @@ void rws_read_matrix(rws_reader* r, uint8_t* data, size_t n, unsigned width, siz
 
   for (size_t j = 0; j < n; j += rows) {
     rws_get_bytes(r, column, distinct * width);
-    for (size_t i = 0; i < rows; i++)
-      memcpy(data + (j + i) * width, column + index[i] * width, width);
+    rws_gather(data + j * width, column, (const uint32_t*) index, rows, width);
     r->unpolled += (rows - distinct) * width;
     rws_reader_poll(r);
   }

@@ -459,8 +459,7 @@ static enum trial_result encode(trial* t, transform p, const uint8_t* data, size
   if (p.method == GROUP_RAW) {
     order_rows(cols, count, a, b);
     uint8_t* grouped = (uint8_t*) cols->temp;
-    for (size_t j = 0; j < count; j++)
-      memcpy(grouped + j * width, data + cols->order[j] * width, width);
+    rws_gather(grouped, data, cols->order, count, width);
     rws_shuffle(grouped, planes, count * width, width);
     compress_trial(t, &p, count * width);
     return TRIAL_ENCODED;
@@ -731,10 +730,7 @@ void rws_decode_columns(rws_reader* r, size_t bytes, size_t n, unsigned width, u
   if (grouped)
     order_rows(cols, count, a, b);
   if (raw) {
-    for (size_t j = 0; j < count; j++) {
-      size_t i = cols->order[j];
-      memcpy(dest + i * width, r->work + j * width, width);
-    }
+    rws_scatter(dest, r->work, cols->order, count, width);
     return;
   }
 
