@@ -198,11 +198,12 @@ values, 10 of the 600 writes in both modes came out larger than without
 strides, by up to 16%. Before the fallback for the reserved code, 24
 did, by up to 65%.
 
-On data that is not a float32 array, nothing changes but one attribute
-lookup per double vector with attributes. The inputs of
-`tools/encodings.R`, `ggplot2::diamonds`, `nycflights13::weather`, a
-linear model on the diamonds, `volcano` and a matrix of uniform doubles
-came out byte for byte the same in both modes.
+On data that is not a float32 array, nothing changes: in balanced and
+compact modes, strides share the matrix layouts' lookup of `dim`. The
+inputs of `tools/encodings.R`, `ggplot2::diamonds`,
+`nycflights13::weather`, a linear model on the diamonds, `volcano` and a
+matrix of uniform doubles came out byte for byte the same in both
+modes.
 
 ### Not kept
 

@@ -279,6 +279,11 @@ test_that("arrays take differences a stride back where a later dimension changes
       expect_true(identical(rws_unserialize(after), x, num.eq = FALSE, single.NA = FALSE))
     }
 
+    # Strides do not need the matrix layouts, which also look up `dim`.
+    Sys.setenv(RWS_MATRIX_ROWS = 0, RWS_TRANSPOSE = 0)
+    expect_identical(float32_strides(rws_serialize(x, "balanced")), c(40L, 40L))
+    Sys.unsetenv(c("RWS_MATRIX_ROWS", "RWS_TRANSPOSE"))
+
     # Keys 2^31 apart take the reserved code as a difference. Where only
     # the sampled stride meets them, balanced mode takes the differences
     # from the previous key instead. Rows in small steps let those win.

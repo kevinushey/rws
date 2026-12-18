@@ -413,16 +413,22 @@ static void write_atomic(
   size_t size = (size_t) n * element_size;
   const void* data = DATAPTR_RO(elements);
   uint8_t kind = tag & RWS_KIND_MASK;
-  SEXP dim = NULL;
-  if ((w->policy.try_matrix_rows || w->policy.try_transpose) && size >= RWS_FILTER_MIN_SIZE &&
+  /* The matrix layouts and float32 strides share one lookup of the
+     dimensions. 'dim' stays NULL while the layouts are off, as it also
+     decides below whether a named vector tries rws_write_rows(). */
+  bool layouts = w->policy.try_matrix_rows || w->policy.try_transpose;
+  bool strides = kind == RWS_REAL && w->policy.try_float32_strides;
+  SEXP shape = NULL;
+  if ((layouts || strides) && size >= RWS_FILTER_MIN_SIZE &&
       (tag & RWS_FLAG_ATTR) && (kind == RWS_REAL || kind == RWS_INT))
-    dim = rws_map_attributes(x, find_attribute, R_DimSymbol);
+    shape = rws_map_attributes(x, find_attribute, R_DimSymbol);
+  SEXP dim = layouts ? shape : NULL;
   uint32_t rows = matrix_rows(dim, (size_t) n);
   uint64_t hash = 0;
   if (!payload_reference(w, kind, data, size, rows, &hash)) {
     begin_literal(w, kind, (size_t) n);
-    if (kind == RWS_REAL && w->policy.try_float32_strides && size >= RWS_FILTER_MIN_SIZE && (tag & RWS_FLAG_ATTR))
-      w->prediction.float32 = float32_strides(dim ? dim : rws_map_attributes(x, find_attribute, R_DimSymbol), (size_t) n);
+    if (strides)
+      w->prediction.float32 = float32_strides(shape, (size_t) n);
     if (dim != NULL || !name || !rws_write_rows(w, name, data, (size_t) n, width)) {
       /* A losing matrix trial may already have measured the full literal
          with the current predictors. Zero means it skipped that pass. */
