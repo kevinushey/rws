@@ -394,6 +394,8 @@ static void write_atomic(
   if (!payload_reference(w, kind, data, size, rows, &hash)) {
     begin_literal(w, kind, (size_t) n);
     if (dim != NULL || !name || !rws_write_rows(w, name, data, (size_t) n, width)) {
+      if (name && (kind == RWS_REAL || kind == RWS_INT))
+        rws_pin_rows(w, (size_t) n, width);
       /* A losing matrix trial may already have measured the full literal
          with the current predictors. Zero means it skipped that pass. */
       size_t cost = 0;
@@ -983,10 +985,10 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
     looked_up = write_value(w, items[i], false, name);
   }
   w->filling = filling.previous;
+  rws_end_pins(w->histories.derived, &filling);
 
   if (names != NULL) {
-    if (w->histories.derived)
-      w->histories.derived->map.rows = 0;
+    rws_end_plan(w->histories.derived);
     UNPROTECT(1);
   }
 

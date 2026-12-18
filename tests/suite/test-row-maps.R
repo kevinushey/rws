@@ -291,6 +291,76 @@ test_that("attributes between mapped columns can evict a pending source", {
   })
 })
 
+test_that("pins keep a selection's sources from its own new columns until it ends", {
+  compression_test({
+    Sys.setenv(RWS_ROW_MAPS = 1)
+    set.seed(377)
+    n <- 4096L
+    frame <- function(k, prefix) {
+      as.data.frame(replicate(k, rnorm(n), simplify = FALSE), col.names = paste0(prefix, seq_len(k)))
+    }
+    odd <- seq(1L, n, 2L)
+    selection <- function(d) {
+      d <- d[odd, ]
+      row.names(d) <- NULL
+      d
+    }
+    source <- frame(4L, "a")
+    later <- frame(4L, "p")
+    lead <- cbind(score = rnorm(length(odd)), selection(source))
+    # The source and 28 other columns fill the 32 keys. Oldest first,
+    # the new column would evict the first source column, that column
+    # the next, and so on. Once the selection ends, so do its pins, and
+    # the 28 columns after `later` evict all but `later`.
+    input <- list(source, frame(28L, "x"), lead, later, frame(28L, "y"), selection(later))
+    bytes <- rws_serialize(input, "compact")
+    expect_true(has_row_map(bytes))
+    expect_true(has_feature(bytes, 34))
+    # Only the new column needs a full payload of 2,048 doubles.
+    expect_identical(sum(written_blocks(bytes)$size == length(odd) * 8L), 1L)
+    expect_identical(rws_unserialize(bytes), input)
+
+    at <- flags_byte + 4L
+    bytes[at] <- bytes[at] & as.raw(0xfb)
+    expect_error(rws_unserialize(redigest(bytes)), "invalid row pin")
+
+    # Without a source to lose, the stream has no pin.
+    trail <- cbind(selection(source), score = lead$score)
+    for (input in list(list(source, frame(28L, "x"), trail), list(source, frame(27L, "x"), lead))) {
+      bytes <- rws_serialize(input, "compact")
+      expect_true(has_row_map(bytes))
+      expect_false(has_feature(bytes, 34))
+      expect_identical(rws_unserialize(bytes), input)
+    }
+  })
+})
+
+test_that("a list pins existing keys at most once, until it ends", {
+  header <- file_header(rws_serialize(1L, TRUE))
+  header[extension_bytes[3]] <- as.raw(64)
+  header[flags_byte + 4L] <- as.raw(4)
+  stored <- function(data) c(varints(length(data)), as.raw(0), data)
+  read <- function(...) rws_unserialize(with_digest(c(header, stored(c(..., as.raw(31))))))
+  pair <- as.raw(c(17, 2))
+  pin <- function(mask) c(as.raw(c(251, rep(255, 8), 1)), varints(mask))
+  vector <- function(x, before = raw(), tag = 12L) {
+    c(as.raw(tag), before, varints(length(x)), writeBin(x, raw()))
+  }
+  x <- 1:1025
+  y <- rev(x)
+
+  expect_identical(read(pair, vector(x), vector(y, pin(1))), list(x, y))
+  expect_error(read(pair, vector(x), vector(y, pin(0))), "invalid row pin")
+  expect_error(read(pair, vector(x), vector(y, pin(2))), "invalid row pin")
+  expect_error(read(pair, vector(x), vector(y, pin(1), tag = 11L)), "invalid row pin")
+  expect_error(read(vector(y, pin(1))), "invalid row pin")
+  expect_error(read(as.raw(c(17, 3)), vector(x), vector(y, pin(1)), vector(x, pin(1))), "invalid row pin")
+  expect_identical(
+    read(pair, pair, vector(x), vector(y, pin(1)), vector(x, pin(1))),
+    list(list(x, y), x)
+  )
+})
+
 test_that("a selection pays for its bitmap at its compressed size", {
   compression_test({
     set.seed(369)

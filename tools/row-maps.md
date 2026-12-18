@@ -4,7 +4,8 @@ Compact mode looks for a common selection in earlier integer and double
 columns. Set `RWS_ROW_MAPS=0` to skip this trial or `RWS_ROW_MAPS=1` to
 try it in balanced mode. Fast and uncompressed writes skip it. Readers
 need no switch. A file uses feature bit 30 only when it contains a row
-map, so older readers reject such a file before restoring any bindings.
+map, and bit 34 only when it pins the sources of one (see below), so
+older readers reject such a file before restoring any bindings.
 
 ## Finding a selection
 
@@ -56,9 +57,9 @@ The trial reuses the [derived column history](columns.md). From the
 first eligible data frame the writer can keep up to 32 snapshots
 totalling 48 MiB. Derived predictors still see only the first 16 keys
 within 24 MiB. Each literal contributes at most 24 MiB. The reader
-keeps the extended history from the start of the file when bit 30 is
-set. Keys are numbered newest first, so any extra older keys on read
-cannot change the slot of a referenced column.
+keeps the extended history from the start of the file when bit 30 or
+34 is set. Keys are numbered newest first, so any extra older keys on
+read cannot change the slot of a referenced column.
 
 The writer uses up to 12 MiB of scratch space for fingerprints and the
 lookup table. Both sides need at most 2 MiB for the current row numbers
@@ -66,6 +67,36 @@ and 64 KiB for a bitmap. While a frame uses the one available map,
 nested frames keep their ordinary layout. The next selection replaces
 the previous map. Unrelated tables can cost extra time and memory
 even when the output is identical.
+
+## Pinned sources
+
+A full history evicts its oldest key, and the oldest keys are often the
+first columns of the table that a selection uses first. When the
+selection's first column is new, or another table has already evicted
+the first source, that column becomes a literal and evicts the next
+source, and so on until every column of the selection is a literal
+([#377](https://github.com/kevinushey/rws/issues/377)).
+
+So before a column of the selection that is not mapped evicts one of
+the selection's sources, the writer puts a pin marker and a mask of
+the sources' slots in place of that column's length. Until the
+selection ends, eviction takes the oldest key without a pin, or the
+oldest key if every key has one. A source no longer counts once its
+own column is written. The writer adds no pin where no source would be
+evicted, so other streams keep their bytes. A reader with extra older
+keys evicts those first, then the same keys as the writer. Only the
+selection's own columns add a pin: a literal in a nested list or an
+attribute still evicts the oldest key.
+
+Every case in the table below wrote the same bytes with and without
+pins. Two cases lost every column of the selection without them. In
+compact mode against `main` at `c4f0a52`, with the minimum
+milliseconds of five runs:
+
+| Data | Bytes off | `main` | Pins | Write `main` / pins | Read `main` / pins |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Eight columns, 24 others, odd rows with a new first column | 1,543,554 | 1,543,554 | 1,502,493 | 34 / 32 | 1 / 1 |
+| Flights, 20 columns of 2,048 rows, `train` | 4,439,592 | 4,439,591 | 3,323,934 | 723 / 476 | 59 / 47 |
 
 ## Measurements
 

@@ -158,7 +158,62 @@ void rws_plan_rows(rws_derived* h, SEXP names, const SEXP* items, size_t n)
   }
   if (!map->mode)
     map->rows = 0;
+  else {
+    for (unsigned j = 0; j < count; j++)
+      h->keys[pairs[j].key - h->keys].planned = true;
+  }
   UNPROTECT(1);
+}
+
+void rws_end_plan(rws_derived* h)
+{
+  if (!h)
+    return;
+  h->map.rows = 0;
+  for (unsigned j = 0; j < h->kept; j++)
+    h->keys[j].planned = false;
+}
+
+/* The oldest keys are the first columns of an earlier table, which its
+   subsets use first. Evicting them one at a time would turn each column
+   that misses its source into a literal that evicts the next source. */
+void rws_pin_rows(rws_writer* w, size_t n, unsigned width)
+{
+  rws_derived* h = w->histories.derived;
+  if (!w->filling || !rws_evicts_planned(&w->histories, n, width))
+    return;
+
+  uint64_t mask = 0;
+  for (unsigned j = 0; j < h->kept; j++) {
+    if (h->keys[j].planned) {
+      h->keys[j].pinned = true;
+      mask |= UINT64_C(1) << j;
+    }
+  }
+  h->pin_scope = w->filling;
+  w->versions |= RWS_VERSION_ROW_PINS;
+  rws_put_varint(w, RWS_ROW_PIN_MARKER);
+  rws_put_varint(w, mask);
+}
+
+void rws_read_pins(rws_reader* r)
+{
+  rws_derived* h = r->histories.derived;
+  uint64_t mask = rws_get_varint(r);
+  if (!h || h->pin_scope || !r->filling || mask == 0 || mask >> h->kept)
+    rws_corrupt("invalid row pin");
+  for (unsigned j = 0; j < h->kept; j++)
+    h->keys[j].pinned = (mask >> j) & 1;
+  h->pin_scope = r->filling;
+}
+
+void rws_end_pins(rws_derived* h, const void* scope)
+{
+  if (!h || h->pin_scope != scope)
+    return;
+  for (unsigned j = 0; j < h->kept; j++)
+    h->keys[j].pinned = false;
+  h->pin_scope = NULL;
 }
 
 /* One bit per source row, set for each selected row. */
@@ -184,6 +239,8 @@ bool rws_write_rows(rws_writer* w, uintptr_t name, const uint8_t* data, size_t n
   unsigned slot = newest_key(h, name, map->source_rows, width);
   if (slot == h->kept)
     return false;
+  /* mapped or not, this column no longer needs a pin for its source */
+  h->keys[slot].planned = false;
   const uint8_t* source = h->keys[slot].data;
   for (size_t i = 0; i < n; i++) {
     if (memcmp(data + i * width, source + map->index[i] * width, width))
