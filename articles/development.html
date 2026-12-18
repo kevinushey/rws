@@ -296,12 +296,12 @@ allocates cells before reading them does (#340). The mutator in
 decodes to and compresses the block again, so that mutations get past
 Zstandard to the decoders behind it.</p>
 <p><a href="https://google.github.io/clusterfuzzlite/" class="external-link">ClusterFuzzLite</a>
-runs the fuzzer under each sanitizer
-(<code>.github/workflows/fuzz.yaml</code>): for five minutes on a pull
-request that changes the reader, and for an hour every day. The daily
-run keeps the inputs that reached new code, and the next run starts from
-them as well as from the format fixtures and the inputs of earlier
-findings.</p>
+runs the fuzzer under each sanitizer for an hour every day
+(<code>.github/workflows/fuzz.yaml</code>). A run keeps the inputs that
+reached new code, and the next run starts from them as well as from the
+format fixtures and the inputs of earlier findings. Pull requests are
+not fuzzed, so a bug that one adds shows up in the next daily run. To
+fuzz a branch before then, start the workflow on it by hand.</p>
 <p>To run the fuzzer locally, build the image that ClusterFuzzLite uses,
 compile the fuzzer in it, and run it in OSS-Fuzz’s runner image. The
 image holds a copy of the checkout, so build it again after a change;
