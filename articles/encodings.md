@@ -68,7 +68,7 @@ in its header when it uses the encoding.
 | Stable grouping | — | opt-in | yes | `RWS_GROUP` | 13 |
 | Linear prediction | — | opt-in | yes | `RWS_LINEAR` | 13 |
 | Mixed radix | — | opt-in | yes | `RWS_RADIX` | 13 |
-| Derived columns | — | opt-in | yes | `RWS_DERIVED` | 14 |
+| Derived columns | — | opt-in | yes | `RWS_DERIVED` | 14, 35 |
 | Group lookup | — | opt-in | yes | `RWS_GROUP_LOOKUP` | 12 |
 | Missing masks | — | opt-in | yes | `RWS_MISSING_MASKS` | 20 |
 | Row maps | — | opt-in | yes | `RWS_ROW_MAPS` | 30 |
@@ -133,6 +133,7 @@ still costs the time of its trial.
 | Linear prediction | compact | width close to length | 470,998 | 454,439 | 4% | 9.7 → 9.9 | 1.1 → 0.6 |
 | Mixed radix | compact | HHMM times and delays | 181,963 | 180,272 | 1% | 11.1 → 13.8 | 1.6 → 1.6 |
 | Derived columns | compact | Fahrenheit from Celsius | 288,906 | 241,541 | 16% | 24.1 → 25.5 | 2.4 → 0.6 |
+| Derived columns (sums) | compact | response, residuals and fitted values | 4,264,605 | 2,839,249 | 33% | 12.9 → 13.1 | 1.2 → 1.5 |
 | Group lookup | compact | aircraft model by plane | 341,867 | 341,867 | 0% | 10.1 → 11.5 | 1.3 → 1.2 |
 | Group lookup | compact, `RWS_GROUP=0` | aircraft model by plane | 452,350 | 332,311 | 27% | 7.8 → 8.9 | 0.3 → 0.9 |
 | Missing masks | compact | 10 double columns sharing NAs | 5,856,376 | 5,724,944 | 2% | 77.8 → 106.8 | 15.8 → 5.2 |
@@ -157,9 +158,9 @@ bundled Zstandard on an Apple M4 Pro, except the float32 row, which
 comes from commit `56a5239`. Sizes depend only on the build and the
 input. Each time is the median over three R processes of the fastest of
 seven runs. The one-column row dictionary was measured the same way at
-commit `9e601e4`, and float32 strides at commit `9efb07f`.
-`tools/encodings.R` in the source repository builds the inputs and
-repeats the measurements.
+commit `9e601e4`, float32 strides at commit `9efb07f`, and sums of
+derived columns at commit `a578922`. `tools/encodings.R` in the source
+repository builds the inputs and repeats the measurements.
 
 ### When encodings overlap
 
@@ -260,8 +261,10 @@ storing the order. The reader repeats the sort, so loading takes longer.
 **Linear prediction** subtracts a multiple of an earlier column. **Mixed
 radix** reads integers such as 1359 as hours and minutes, so that 1359
 and 1400 become consecutive. **Derived columns** predict a column as a
-quotient, a remainder or a linear function of an earlier one and store
-the XOR of the predicted and actual bits
+quotient, a remainder or a linear function of an earlier one, or as the
+sum or difference of two earlier ones, such as fitted values from a
+response and residuals. They store the XOR of the predicted and actual
+bits
 ([columns.md](https://github.com/kevinushey/rws/blob/main/tools/columns.md)).
 **Group lookup** predicts a value from the last row with the same key
 when too few sampled keys repeat for ordinary lookup.
