@@ -103,8 +103,8 @@ feature bit 7 selected, and its search copied every candidate.
 [#431](https://github.com/kevinushey/rws/issues/431) gave it the 16 MiB
 of balanced mode. On the seven workspaces of `tools/workspaces.R` the
 compact files grew by 114 bytes in total, all in one workspace. A save
-of the flight analysis raised the peak memory of its process by 209 MB
-rather than 299 MB, and a load of the flight models by 431 MB rather
+of the flight analysis raised the peak memory of its process by 217 MB
+rather than 299 MB, and a load of the flight models by 425 MB rather
 than 498 MB. An equal pair of 24 MB vectors, like the large pair above,
 is now out of reach of a reference in either mode. Compact mode still
 writes doubles and integers once through derived columns, at 0.04% more
