@@ -839,7 +839,15 @@ static inline size_t rws_matrix_cost(rws_writer* w, const uint8_t* data, size_t 
   return rws_payload_cost(w, data, n, width, SIZE_MAX);
 }
 
-bool rws_write_matrix(rws_writer* w, const uint8_t* data, size_t n, unsigned width, size_t rows, size_t* cost);
+/* Whether rws_write_matrix() wrote a layout, measured one and lost, or
+   skipped them all without measuring. */
+typedef enum rws_matrix_trial {
+  RWS_MATRIX_SKIPPED,
+  RWS_MATRIX_LOST,
+  RWS_MATRIX_WRITTEN
+} rws_matrix_trial;
+
+rws_matrix_trial rws_write_matrix(rws_writer* w, const uint8_t* data, size_t n, unsigned width, size_t rows, size_t* cost);
 int rws_find_transpose(const rws_payloads* cache, uint8_t kind, const uint8_t* data, size_t size, size_t rows);
 void rws_read_transpose(const uint8_t* source, uint8_t* out, size_t n, size_t rows, unsigned width);
 bool rws_write_masked(rws_writer* w, const uint8_t* data, size_t n, uint8_t kind, size_t literal);

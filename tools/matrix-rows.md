@@ -142,7 +142,15 @@ and their dictionaries hold at most 16,384 values. The writer can instead
 store an integer or double vector of 1,024 to 524,288 elements as a
 matrix of one column, in the same layout as above. This includes
 one-column matrices, single rows and arrays of more than two dimensions,
-whose dimensions follow as ordinary attributes. A file
+whose dimensions follow as ordinary attributes. It also includes a
+matrix that neither matrix layout measured (#404): one with 17 to 1,023
+rows; one with 1,024 or more rows and more than 256 columns; one with
+2 to 16 rows that the wide layout skips, as it does by default in
+balanced mode, and in compact mode below 1,024 columns or 256 KiB; and
+one whose first varying column shows fewer than four repeats in the
+row dictionary's sample.
+A matrix that a layout measured and found larger skips the trial,
+which would measure it a second time. A file
 that uses it sets feature bit 33 as well as bit 23, so earlier readers
 reject it before restoring workspace bindings. Without bit 33, a reader
 rejects a single column as an invalid matrix.
@@ -217,6 +225,18 @@ vectors from fitted values: neither the share of distinct values, nor
 the bits each value takes, nor whether the values pack as decimals,
 since the forest mixes decimal split points with full-precision leaf
 means.
+
+A matrix that no layout measured pays what its values pay as a vector.
+Measured with `tools/compare-builds.R` against `bae8451`, values
+resampled from 5,000 doubles in five shapes (256 by 257, 1,024 by 257,
+20,000 by 4 behind a column of ids, 16 by 4,096 and 2 by 32,768) took
+60% fewer bytes in balanced mode at 3 ms per MiB saved, and 27% fewer
+in compact mode at 7, where the wide layout measures the last two and
+they keep their bytes. The predictions of 200 bootstrap fits
+of a diamond price model for 1,000 diamonds, a 1,000 by 200 matrix,
+took 2.7% fewer in balanced mode at 165 ms per MiB, and 7.5% fewer in
+compact mode at 84, as the same values did as a vector. The workspaces
+of `tools/workspaces.R` kept their bytes and save times.
 
 ## Matrices with few rows
 
