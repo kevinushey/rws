@@ -372,8 +372,7 @@ row as its own run of blocks
 
 Because the switches are read when a write starts, you can compare an
 encoding on and off in one session. Here the grid stores integers
-divided by three. They are drawn from a wide range, so few of them
-repeat and the one-column row dictionary leaves them to the grid.
+divided by three.
 
 ```{r grid}
 library(rws)
@@ -391,7 +390,7 @@ compare <- function(x, mode, switch) {
 }
 
 set.seed(1)
-thirds <- sample.int(1000000L, 65536, replace = TRUE) / 3
+thirds <- sample.int(10000L, 65536, replace = TRUE) / 3
 compare(thirds, "balanced", "RWS_GRID")
 ```
 
