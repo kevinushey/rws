@@ -271,10 +271,6 @@ set.seed(7)
 m <- matrix(rnorm(2e5), nrow = 1000)
 inputs$transpose <- list(m, t(m))
 
-set.seed(271)
-x <- runif(5e5)
-inputs$shifted <- list(x, x[-1])
-
 set.seed(1)
 group <- factor(sample.int(8, 50000, replace = TRUE))
 site <- factor(sample.int(5, 50000, replace = TRUE))
@@ -402,7 +398,6 @@ cases <- list(
   case("large dictionaries", "compact", "labels", "RWS_LARGE_DICTIONARIES"),
   case("equal payloads", "balanced", "copies", "RWS_DEDUP_PAYLOADS"),
   case("transposed matrices", "balanced", "transpose", "RWS_TRANSPOSE"),
-  case("vector chunks", "balanced", "shifted", "RWS_VECTOR_CHUNKS"),
   case("matrix row dictionary", "balanced", "qr", "RWS_MATRIX_ROWS"),
   case("one-column row dictionary", "balanced", "fitted", "RWS_MATRIX_ROWS"),
   case("wide matrices", "compact", "wide", "RWS_MATRIX_ROWS"),

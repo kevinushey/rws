@@ -154,7 +154,7 @@ that uses it sets feature bit 33 as well as bit 23, so earlier readers
 reject it before restoring workspace bindings. Without bit 33, a reader
 rejects a single column as an invalid matrix.
 
-The trial runs after vector chunks and before missing masks. It samples
+The trial runs after the matrix layouts and before missing masks. It samples
 up to 2,048 elements and skips a vector when most of them are `NA`,
 including `NA` quieted by arithmetic. Leaving out `NA`, it needs four or
 more exact repeats, but repeats among at most two in five sampled

@@ -8,7 +8,6 @@ wrapper.rws	395b94a	none	5db73d6bbdf7bfe45d42f1565a51eec0	Shared custom represen
 payload-window.rws	395b94a	compact	241dab50f45c174b5b595d706d704b55	Extended payload history, compact budget and separate copies
 payloads.rws	395b94a	balanced	1803351b800067d8f6be72e464624238	Balanced payload window, separate copies and matrix row dictionary
 records.rws	395b94a	balanced	c83ab305dfd8309b2608e353488bf34a	Record blocks
-vector-chunks.rws	395b94a	balanced	9fc89a7f74f36d607e6e3057fc514e35	Vector chunks from both ends, a literal run and aliases
 columns.rws	395b94a	compact	541d1af4d98a76a493719ab7a06f80f1	Prediction, linear and derived columns
 row-maps.rws	395b94a	compact	4a85a88f2094bcd67d94ab8b071bcbf0	Row bitmap and permutation, shared column references
 decimals.rws	395b94a	compact	020a215f5de109f4c116f4057c87be9c	Grid packing and per-element scales

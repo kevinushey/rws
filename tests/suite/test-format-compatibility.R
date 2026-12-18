@@ -204,17 +204,6 @@ check_fixture <- function(name, expected) {
   })
 }
 
-test_that("vector chunks preserve shifted data and aliases", {
-  bits <- fixture_features(fixture_path("vector-chunks"))
-  expect_identical(bits[4] & as.raw(32), as.raw(32))
-  for (out in read_fixture("vector-chunks")) {
-    expect_identical(out, fixture_vector_chunks())
-    expect_true(same_object(out[[1L]], out[[4L]]))
-    expect_true(same_object(out[[2L]], out[[3L]]))
-    expect_false(same_object(out[[1L]], out[[2L]]))
-  }
-})
-
 check_fixture("filters", fixture_filters())
 check_fixture("records", fixture_records())
 check_fixture("columns", fixture_columns())

@@ -453,8 +453,6 @@ static void write_atomic(
       size_t cost = 0;
       bool written = rows && w->policy.try_matrix_rows &&
                      rws_write_matrix(w, data, (size_t) n, width, rows, &cost);
-      if (!written && size >= RWS_VECTOR_CHUNKS_MIN)
-        written = rws_write_vector_chunks(w, data, (size_t) n, size, kind, width);
       /* Values that repeat far apart, as fitted values and residuals do,
          can take a dictionary as a matrix of one column, a matrix's values
          too (#404). After a losing matrix trial, 'cost' lets the trial skip

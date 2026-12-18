@@ -96,14 +96,12 @@ its header when it uses the encoding.
 | **Whole vectors** | | | | | |
 | Equal payloads | — | sampled | yes | `RWS_DEDUP_PAYLOADS` | 5, 7, 28 |
 | Transposed matrices | — | yes | yes | `RWS_TRANSPOSE` | 31 |
-| Vector chunks | — | yes | yes | `RWS_VECTOR_CHUNKS` | 29 |
 | Matrix row dictionary | — | sampled | sampled | `RWS_MATRIX_ROWS` | 23 |
 | One-column row dictionary | — | sampled | sampled | `RWS_MATRIX_ROWS` | 23, 33 |
 | Wide matrices | — | opt-in | yes | `RWS_MATRIX_ROWS` | 26 |
 
-A few switches depend on others. Transposed matrices and vector chunks
-use the history of equal payloads, so `RWS_DEDUP_PAYLOADS=0` turns all
-three off. Group lookup needs the full prediction search, so trying it
+A few switches depend on others. Transposed matrices use the history
+of equal payloads, so `RWS_DEDUP_PAYLOADS=0` turns both off. Group lookup needs the full prediction search, so trying it
 in balanced mode takes both `RWS_GROUP_LOOKUP=1` and `RWS_PREDICT=1`.
 `RWS_MATRIX_ROWS=0` disables all three matrix layouts. For the row
 dictionaries, `RWS_MATRIX_ROWS=1` keeps the sample but tries blocks of
@@ -159,7 +157,6 @@ still costs the time of its trial.
 | Records | balanced | 20,000 small records | 766,888 | 335,250 | 56% | 9.9 → 12.8 | 7.0 → 6.1 |
 | Equal payloads | balanced | `list(x, x + 0)` | 2,787,436 | 1,393,749 | 50% | 3.1 → 1.5 | 1.4 → 1.0 |
 | Transposed matrices | balanced | `list(m, t(m))` | 2,824,351 | 1,412,182 | 50% | 1.9 → 1.0 | 0.9 → 0.6 |
-| Vector chunks | balanced | `list(x, x[-1])` | 4,138,310 | 2,069,223 | 50% | 4.7 → 2.4 | 2.1 → 1.1 |
 | Matrix row dictionary | balanced | QR matrix of a model with two factors | 428,716 | 37,183 | 91% | 16.0 → 25.0 | 2.8 → 1.1 |
 | One-column row dictionary | balanced | fitted values for 3,000 doses | 342,553 | 177,198 | 48% | 2.0 → 2.6 | 0.6 → 0.3 |
 | Wide matrices | compact | four rows of 50,000 integers | 176,799 | 25,210 | 86% | 4.8 → 9.7 | 0.2 → 0.5 |
@@ -363,9 +360,6 @@ words before checking every byte
 **Transposed matrices** refer to an earlier integer or double matrix
 whose transpose has the same bytes
 ([matrix-transpose.md](https://github.com/kevinushey/rws/blob/main/tools/matrix-transpose.md)).
-**Vector chunks** copy matching 4 KiB chunks from the start or the end of
-the most recent vector of 256 KiB to 16 MiB
-([vector-chunks.md](https://github.com/kevinushey/rws/blob/main/tools/vector-chunks.md)).
 
 The **matrix row dictionary** stores each distinct row of a tall
 integer or double matrix once, sorted, with an index per row. On the
@@ -443,7 +437,6 @@ haven't found a paper to cite.
 | Matrix row dictionary | Coding correlated columns together (Raman and Swart 2006) |
 | Records | Splitting nested records into columns (Melnik et al. 2010) |
 | Equal payloads | Storing each block once, identified by its content (Quinlan and Dorward 2002) |
-| Vector chunks | Matching blocks against an earlier version of a file (Tridgell and Mackerras 1996) |
 | Zstandard, level 6 for text, text prefix | Zstandard and its dictionaries (Collet and Kucherawy 2021) |
 
 ### References
@@ -517,9 +510,6 @@ haven't found a paper to cite.
   Kipf, A. (2024). Lightweight correlation-aware table compression. Table
   Representation Learning workshop at NeurIPS 2024.
   <https://arxiv.org/abs/2410.14066>
-- Tridgell, A. and Mackerras, P. (1996). The rsync algorithm. Technical
-  report TR-CS-96-05, Australian National University.
-  <https://rsync.samba.org/tech_report/>
 - Zukowski, M., Héman, S., Nes, N. and Boncz, P. (2006). Super-scalar
   RAM-CPU cache compression. *Proceedings of the 22nd International
   Conference on Data Engineering*, 59.
