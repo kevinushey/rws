@@ -224,12 +224,23 @@ builds <- list(
   before = stand_in("before", 3 * 2^20, variables),
   after = stand_in("after", 2^20, list(x = 4:6))
 )
-row <- suppressMessages(tool$measure(builds, variables, "compact", runs = 3))
+failures <- file.path(data, "failures")
+dir.create(failures)
+said <- character()
+row <- withCallingHandlers(
+  tool$measure(builds, variables, "compact", runs = 3, failures = failures),
+  message = function(cnd) {
+    said <<- c(said, conditionMessage(cnd))
+    invokeRestart("muffleMessage")
+  }
+)
 tool$elapsed_ms <- elapsed_ms
+kept <- list.files(failures, full.names = TRUE)
 stopifnot(
-  # one write and read of each build to check, then the runs, alternating
+  # one write and read of each build to check, and a second of the build
+  # that did not read back what it was given, then the runs, alternating
   identical(calls, c(
-    "before save", "before load", "after save", "after load",
+    "before save", "before load", "after save", "after load", "after load", "after save",
     "before save", "after save", "before load", "after load",
     "after save", "before save", "after load", "before load",
     "before save", "after save", "before load", "after load"
@@ -242,7 +253,14 @@ stopifnot(
   # 5 ms less for 2 MiB saved
   identical(row$ms_per_mib, -2.5),
   isTRUE(row$identical_before),
-  identical(row$identical_after, FALSE)
+  identical(row$identical_after, FALSE),
+  # what the after build was given and gave back is kept: see tools/round-trip.R
+  length(kept) == 1,
+  identical(
+    readRDS(kept),
+    list(label = "after compact", x = variables, bytes = raw(2^20), result = list(x = 4:6))
+  ),
+  any(grepl("'after compact' did not come back as it was written: it happens every time", said, fixed = TRUE))
 )
 
 calls <- character()

@@ -14,3 +14,6 @@
 
 /target/
 /Cargo.lock
+
+# what tools/round-trip.R saves of a failed round trip
+/round-trip-*.rds

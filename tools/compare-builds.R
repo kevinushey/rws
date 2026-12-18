@@ -48,7 +48,9 @@
 # the share saved, the save and load times in milliseconds, the extra save
 # time per MiB saved, and whether the round trip is identical, meaning
 # that R's serialize() gives the same bytes for each variable read back as
-# for the original.
+# for the original. A workspace that does not come back so is saved in the
+# working directory, and what a second read and write of it give is
+# reported: see tools/round-trip.R.
 #
 # Needs R 4.1 or later and what the selected workspaces declare. Downloads
 # are kept between runs. Not run in CI; tools/test-compare-builds.R tests
@@ -57,6 +59,7 @@
 # The functions live apart from the global environment, where workspaces are
 # built, so that no variable of a workspace can mask them or what they call.
 compare_builds <- new.env(parent = parent.env(globalenv()))
+sys.source(file.path("tools", "round-trip.R"), envir = compare_builds)
 
 local(envir = compare_builds, {
   usage <- "usage: Rscript tools/compare-builds.R [options] <before library> <after library>"
@@ -239,12 +242,27 @@ local(envir = compare_builds, {
     TRUE
   }
 
-  measure <- function(builds, variables, mode, runs) {
+  # 'failures' is where a workspace that did not come back as it was
+  # written is saved.
+  measure <- function(builds, variables, mode, runs, failures = ".") {
     bytes <- list()
     same <- logical()
     for (name in names(builds)) {
-      bytes[[name]] <- builds[[name]]$serialize(variables, mode)
-      same[[name]] <- same_as_original(builds[[name]]$unserialize(bytes[[name]]), variables)
+      build <- builds[[name]]
+      bytes[[name]] <- build$serialize(variables, mode)
+      restored <- build$unserialize(bytes[[name]])
+      same[[name]] <- same_as_original(restored, variables)
+      if (!same[[name]])
+        message(failed_round_trip(
+          paste(name, mode),
+          variables,
+          bytes[[name]],
+          restored,
+          write = function() build$serialize(variables, mode),
+          read = build$unserialize,
+          same = same_as_original,
+          directory = failures
+        ))
     }
 
     save_ms <- c(before = Inf, after = Inf)
