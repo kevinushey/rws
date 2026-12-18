@@ -188,6 +188,10 @@ jobs:
         if: runner.os == 'Linux' && matrix.config.r == 'release'
         run: Rscript tools/test-compare-builds.R
 
+      - name: Test what the tools keep of a failed round trip
+        if: runner.os == 'Linux' && matrix.config.r == 'release'
+        run: Rscript tools/test-round-trip.R
+
       # Seed one cache per runner image for the whole matrix.
       - name: Collect packages under their Ubuntu mirror paths
         id: mirror
