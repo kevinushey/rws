@@ -23,15 +23,26 @@ static void allocate_index(rws_row_map* map, size_t n)
   map->index = index;
 }
 
-/* Hashes only suggest an order. Each column is verified independently
-   when it is actually written, even after a callback or key eviction. */
-static void combine(uint64_t* hashes, const uint8_t* data, size_t n, unsigned width)
+/* One loop per width, as in rws_gather(). */
+static inline void combine_width(uint64_t* hashes, const uint8_t* data, size_t n, unsigned width)
 {
   for (size_t i = 0; i < n; i++) {
     uint64_t bits = 0;
     memcpy(&bits, data + i * width, width);
     hashes[i] = (hashes[i] ^ bits) * UINT64_C(0x9e3779b97f4a7c15);
   }
+}
+
+/* Hashes only suggest an order. Each column is verified independently
+   when it is actually written, even after a callback or key eviction. */
+static void combine(uint64_t* hashes, const uint8_t* data, size_t n, unsigned width)
+{
+  if (width == 8)
+    combine_width(hashes, data, n, 8);
+  else if (width == 4)
+    combine_width(hashes, data, n, 4);
+  else
+    combine_width(hashes, data, n, width);
 }
 
 static unsigned find_rows(
@@ -394,8 +405,7 @@ size_t rws_row_shape(rws_reader* r, unsigned width, const uint8_t** source)
 void rws_read_rows(rws_reader* r, uint8_t* data, const uint8_t* source, unsigned width)
 {
   const rws_row_map* map = &r->histories.derived->map;
-  for (size_t i = 0; i < map->rows; i++)
-    memcpy(data + i * width, source + map->index[i] * width, width);
+  rws_gather(data, source, map->index, map->rows, width);
   r->unpolled += map->rows * width;
   rws_reader_poll(r);
 }
