@@ -646,14 +646,6 @@ static void note_interrupt(void)
   R_interrupts_pending = 1;
 }
 
-/* For .Call() as the last argument of another .Call(), after which no R
-   code runs before the C function of that call does. */
-static SEXP noted_interrupt(SEXP value)
-{
-  note_interrupt();
-  return value;
-}
-
 static void start_hook(void (*hook)(void))
 {
   interrupt_hook = hook;
@@ -716,28 +708,21 @@ static void change_ends(void)
   RAW(event_target)[XLENGTH(event_target) - 1] = 1;
 }
 
-/* Fast mode is available through the R package. The padding puts the
-   next poll between the first and last blocks of the raw vector. */
+/* The padding puts the next poll between the first and last blocks of
+   the raw vector. */
 static int fast_poll_fails(void)
 {
-  if (getenv("RWS_TEST_PACKAGE") == NULL)
-    return 0;
-
-  SEXP env = PROTECT(new_workspace());
-  evaluate(
-    "loadNamespace('rws', lib.loc = Sys.getenv('RWS_TEST_PACKAGE'));"
-    "set.seed(141); x <- as.raw(sample.int(256L, 2^20, TRUE) - 1L);"
-    "x[c(1L, length(x))] <- as.raw(0);"
-    "input <- list(raw(2^24 - 2^19), x)",
-    env
-  );
-  event_target = Rf_eval(Rf_install("x"), env);
-  event_called = 0;
-  interrupt_hook = change_ends;
-  SEXP bytes = PROTECT(evaluate(
-    ".Call(rws:::r_rws_serialize, input, .Call(noted_interrupt, 'fast'))",
-    env
+  SEXP input = PROTECT(evaluate(
+    "local({ set.seed(141); x <- as.raw(sample.int(256L, 2^20, TRUE) - 1L); "
+    "x[c(1L, length(x))] <- as.raw(0); "
+    "list(raw(2^24 - 2^19), x) })",
+    R_BaseEnv
   ));
+  event_target = VECTOR_ELT(input, 1);
+  event_called = 0;
+  rws_options fast = { RWS_COMPRESS_FAST };
+  start_hook(change_ends);
+  SEXP bytes = PROTECT(rws_serialize(input, &fast));
   stop_hook();
   event_target = R_NilValue;
 
@@ -770,12 +755,8 @@ static void drop_value(void)
    The padding puts the poll there, as in fast_poll_fails(). */
 static int fast_drop_fails(void)
 {
-  if (getenv("RWS_TEST_PACKAGE") == NULL)
-    return 0;
-
   SEXP env = PROTECT(new_workspace());
   evaluate(
-    "loadNamespace('rws', lib.loc = Sys.getenv('RWS_TEST_PACKAGE'));"
     "make <- function() {"
     "  set.seed(337);"
     "  list(raw(2^24 - 2^19), as.raw(sample.int(256L, 2^20, TRUE) - 1L))"
@@ -783,22 +764,27 @@ static int fast_drop_fails(void)
     "holder <- new.env(); holder$value <- make(); path <- tempfile(fileext = '.rws')",
     env
   );
+  SEXP holder = Rf_eval(Rf_install("holder"), env);
+  const char* path = CHAR(STRING_ELT(Rf_eval(Rf_install("path"), env), 0));
   drop_env = env;
   event_called = 0;
-  interrupt_hook = drop_value;
-  evaluate(".Call(rws:::r_rws_write, holder, path, .Call(noted_interrupt, 'fast'))", env);
+  rws_options fast = { RWS_COMPRESS_FAST };
+  start_hook(drop_value);
+  rws_write(holder, path, &fast);
   stop_hook();
   drop_env = R_NilValue;
 
+  SEXP read = PROTECT(rws_read(path));
+  Rf_defineVar(Rf_install("read"), read, env);
   SEXP intact = PROTECT(evaluate(
-    "read <- rws::rws_read(path); unlink(path);"
+    "unlink(path);"
     "!exists('value', envir = holder, inherits = FALSE) && identical(read$value, make())",
     env
   ));
   int failed = !event_called || !LOGICAL(intact)[0];
   if (failed)
     printf("FAILED: a vector dropped by an interrupt event was written wrong\n");
-  UNPROTECT(2);
+  UNPROTECT(3);
   return failed;
 }
 
@@ -1066,9 +1052,7 @@ static int poll_fails(void)
 {
   SEXP native = Rf_install("native symbol");
   SEXP handle = PROTECT(R_MakeExternalPtrFn((DL_FUNC) handle_interrupt, native, R_NilValue));
-  SEXP noted = PROTECT(R_MakeExternalPtrFn((DL_FUNC) noted_interrupt, native, R_NilValue));
   Rf_defineVar(Rf_install("handle_interrupt"), handle, R_GlobalEnv);
-  Rf_defineVar(Rf_install("noted_interrupt"), noted, R_GlobalEnv);
   evaluate(
     "old_options <- options(interrupt = function() {"
     "  .Call(handle_interrupt);"
@@ -1079,8 +1063,8 @@ static int poll_fails(void)
 
   int failed = poll_kinds_fail();
 
-  evaluate("options(old_options); rm(old_options, handle_interrupt, noted_interrupt)", R_GlobalEnv);
-  UNPROTECT(2);
+  evaluate("options(old_options); rm(old_options, handle_interrupt)", R_GlobalEnv);
+  UNPROTECT(1);
   return failed;
 }
 #else
