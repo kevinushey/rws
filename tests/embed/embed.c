@@ -1147,11 +1147,14 @@ static int null_path_fails(void)
   return failed;
 }
 
-/* Called before rws_init() is, which is to be an R error. */
+/* Called before rws_init() is, which is to be an R error. The mode names
+   none, and saying so takes R's error function, which the library has
+   yet to look up. */
 static SEXP use_uninitialized(void* data)
 {
   (void) data;
-  return rws_serialize(R_NilValue, NULL);
+  rws_options unknown = { -1 };
+  return rws_serialize(R_NilValue, &unknown);
 }
 
 /* The handler of that error, with where to note that there was one. */

@@ -172,6 +172,39 @@ mod unix {
             return Some("an object is not as it was after rws_serialize() and rws_unserialize()");
         }
 
+        // The constants are declared apart from the header's, so each is
+        // told apart by what its mode sets of the flags byte for two lists:
+        // bit 0 marks compression and bit 5 payload reuse, which balanced
+        // mode's sample finds only in the first. See compression_fails()
+        // in tests/embed/embed.c.
+        eval(
+            c"{
+                Sys.unsetenv('RWS_DEDUP_PAYLOADS')
+                set.seed(135)
+                x <- cumsum(sample.int(8L, 65536L, TRUE))
+                adjacent <- list(x, x[])
+                scattered <- list(x, replace(x, 100L, -1L), x[])
+              }",
+        );
+        let lists = [eval(c"adjacent"), eval(c"scattered")];
+        let modes = [
+            (RWS_COMPRESS_NONE, [0x00, 0x00]),
+            (RWS_COMPRESS_BALANCED, [0x21, 0x01]),
+            (RWS_COMPRESS_FAST, [0x01, 0x01]),
+            (RWS_COMPRESS_COMPACT, [0x21, 0x21]),
+        ];
+        for (compress, expected) in modes {
+            let options = rws_options { compress };
+            for (list, flags) in lists.iter().zip(expected) {
+                let bytes = (r.protect)(rws_serialize(*list, &options));
+                let features = if (r.xlength)(bytes) > 11 { *(r.raw)(bytes).add(11) & 0x21 } else { 0xff };
+                (r.unprotect)(1);
+                if features != flags {
+                    return Some("a compression mode did not write as its constant names");
+                }
+            }
+        }
+
         None
     }
 
