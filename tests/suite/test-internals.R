@@ -20,9 +20,9 @@ restore_internals <- function(names) {
 # Write 'x' with every internal, then read it as an R without R_tryWrap
 # would: the writer makes its twins with R_tryWrap when it is there.
 read_without_wrap <- function(x) {
-  forget_internals("R_tryWrap", FALSE)
+  restore_internals("R_tryWrap")
   bytes <- rws_serialize(x)
-  forget_internals("R_tryWrap")
+  hide_internals("R_tryWrap")
   rws_unserialize(bytes)
 }
 
