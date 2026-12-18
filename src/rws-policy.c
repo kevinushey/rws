@@ -21,6 +21,15 @@ static bool try_method(rws_compression mode, const char* name)
   return search_method(mode, name, RWS_SKIP) == RWS_FULL;
 }
 
+/* An index holds positions in a sorted dictionary. Compact mode's
+   further block searches nearly double the time it takes to store one,
+   and rarely store it any smaller; see tools/matrix-rows.md. */
+void rws_set_policy(rws_writer* w, rws_compression mode)
+{
+  w->policy = rws_policy_for(mode);
+  w->index_policy = rws_policy_for(mode == RWS_COMPACT ? RWS_BALANCED : mode);
+}
+
 rws_compression_policy rws_policy_for(rws_compression mode)
 {
   rws_compression_policy policy = { 0 };

@@ -54,7 +54,9 @@ test_that("a vector whose values repeat far apart takes a dictionary of one colu
       local({
         v <- rnorm(680L)
         sample(c(v, v[sample.int(680L, 344L)]))
-      })
+      }),
+      # The most, with the largest table of distinct values.
+      rnorm(200000L)[sample.int(200000L, 524288L, TRUE)]
     )
     for (mode in c("balanced", "compact")) {
       for (x in cases) {

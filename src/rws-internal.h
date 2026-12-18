@@ -575,6 +575,9 @@ typedef struct rws_in_progress {
 
 typedef struct rws_writer {
   rws_compression_policy policy;
+  /* What blocks of a dictionary's index are searched with: balanced
+     mode's, in compact mode too. See rws_set_policy(). */
+  rws_compression_policy index_policy;
   rws_block_workspace workspace;
   rws_diagnostics* stats;
   uint8_t* buffer;
@@ -688,6 +691,7 @@ static inline void rws_category(rws_writer* w, unsigned category)
   rws_mark_category(w->stats, w->size, category);
 }
 
+void rws_set_policy(rws_writer* w, rws_compression mode);
 void rws_writer_open_file(rws_writer* w, const char* path, bool compress);
 void rws_writer_open_memory(rws_writer* w);
 

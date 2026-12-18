@@ -57,6 +57,12 @@ static bool promising(const uint8_t* data, size_t rows, size_t columns, unsigned
   return false;
 }
 
+/* The top 'bits' bits of a multiplicative hash of a key. */
+static size_t hash_slot(uint64_t key, unsigned bits)
+{
+  return (size_t) (((key ^ (key >> 32)) * UINT64_C(0x9e3779b97f4a7c15)) >> (64 - bits));
+}
+
 /* NA_integer_, or as R_IsNA() any NaN whose low word is 1954, quieted
    or not. */
 static bool missing_value(const uint8_t* p, unsigned width)
@@ -95,7 +101,7 @@ static bool promising_column(const uint8_t* data, size_t rows, unsigned width)
       continue;
 
     uint64_t bits = key(data + row * width, width);
-    size_t slot = ((bits ^ (bits >> 32)) * UINT64_C(0x9e3779b97f4a7c15)) >> 52;
+    size_t slot = hash_slot(bits, 12);
     while (seen[slot] && key(data + (seen[slot] - 1) * width, width) != bits)
       slot = (slot + 1) % 4096;
     if (seen[slot])
@@ -128,50 +134,92 @@ static int compare_rows(const uint8_t* data, size_t n, size_t rows, unsigned wid
   return 0;
 }
 
-/* A single column has one key per row, so a stable radix sort of the keys
-   gives the order the merge would, in a few passes. Skip any digit that
-   every key shares, such as the high bits of small integers. */
 #define SORT_BITS 11
 #define SORT_DIGITS (1 << SORT_BITS)
 
-static void sort_column(const uint8_t* data, size_t rows, unsigned width,
-                        int* order, int* spare, uint64_t* keys, uint64_t* swap)
+/* A stable radix sort of keys and their ids, skipping any digit that every
+   key shares, such as the high bits of small integers. Returns whichever
+   of 'ids' and 'spare_ids' then holds the ids in key order. */
+static uint32_t* sort_keys(uint64_t* keys, uint32_t* ids, size_t count, unsigned width,
+                           uint64_t* spare_keys, uint32_t* spare_ids)
 {
-  int* result = order;
-  for (size_t i = 0; i < rows; i++) {
-    keys[i] = key(data + i * width, width);
-    order[i] = (int) i;
-  }
-
   for (unsigned shift = 0; shift < 8 * width; shift += SORT_BITS) {
     uint32_t start[SORT_DIGITS] = { 0 };
-    for (size_t i = 0; i < rows; i++)
+    for (size_t i = 0; i < count; i++)
       start[(keys[i] >> shift) % SORT_DIGITS]++;
-    if (start[(keys[0] >> shift) % SORT_DIGITS] == rows)
+    if (start[(keys[0] >> shift) % SORT_DIGITS] == count)
       continue;
 
     uint32_t sum = 0;
     for (size_t d = 0; d < SORT_DIGITS; d++) {
-      uint32_t count = start[d];
+      uint32_t n = start[d];
       start[d] = sum;
-      sum += count;
+      sum += n;
     }
-    for (size_t i = 0; i < rows; i++) {
+    for (size_t i = 0; i < count; i++) {
       uint32_t at = start[(keys[i] >> shift) % SORT_DIGITS]++;
-      swap[at] = keys[i];
-      spare[at] = order[i];
+      spare_keys[at] = keys[i];
+      spare_ids[at] = ids[i];
     }
 
-    uint64_t* sorted = swap;
-    swap = keys;
+    uint64_t* sorted = spare_keys;
+    spare_keys = keys;
     keys = sorted;
-    int* moved = spare;
-    spare = order;
-    order = moved;
+    uint32_t* moved = spare_ids;
+    spare_ids = ids;
+    ids = moved;
+  }
+  return ids;
+}
+
+/* A single column has one key per row. Number its distinct keys as they
+   first appear, then sort only those: that gives the order and the first
+   rows a stable sort of every row would. 'scratch' holds 24 bytes a row:
+   the distinct keys, then a hash table at most half full, whose space
+   then holds the sort's other three arrays. */
+static size_t index_column(const uint8_t* data, size_t rows, unsigned width,
+                           int* order, int* index, uint8_t* scratch)
+{
+  unsigned bits = 1;
+  while (((size_t) 1 << bits) < 2 * rows)
+    bits++;
+  size_t slots = (size_t) 1 << bits;
+  uint64_t* keys = (uint64_t*) scratch;
+  uint32_t* table = (uint32_t*) (keys + rows);
+  memset(table, 0, slots * sizeof(uint32_t));
+
+  size_t distinct = 0;
+  for (size_t i = 0; i < rows; i++) {
+    uint64_t k = key(data + i * width, width);
+    size_t slot = hash_slot(k, bits);
+    while (table[slot] && keys[table[slot] - 1] != k)
+      slot = (slot + 1) & (slots - 1);
+    if (!table[slot]) {
+      keys[distinct] = k;
+      order[distinct] = (int) i;
+      table[slot] = (uint32_t) ++distinct;
+    }
+    index[i] = (int) table[slot] - 1;
   }
 
-  if (order != result)
-    memcpy(result, order, rows * sizeof(int));
+  uint64_t* spare_keys = (uint64_t*) table;
+  uint32_t* ids = (uint32_t*) (spare_keys + distinct);
+  uint32_t* spare_ids = ids + distinct;
+  for (size_t j = 0; j < distinct; j++)
+    ids[j] = (uint32_t) j;
+  uint32_t* sorted = sort_keys(keys, ids, distinct, width, spare_keys, spare_ids);
+
+  /* The keys are done with, so their space takes the first rows in order. */
+  uint32_t* position = sorted == ids ? spare_ids : ids;
+  int* first = (int*) scratch;
+  for (size_t j = 0; j < distinct; j++) {
+    position[sorted[j]] = (uint32_t) j;
+    first[j] = order[sorted[j]];
+  }
+  memcpy(order, first, distinct * sizeof(int));
+  for (size_t i = 0; i < rows; i++)
+    index[i] = (int) position[index[i]];
+  return distinct;
 }
 
 /* Sort the rows of a matrix lexicographically, using 'index' as scratch. */
@@ -200,15 +248,14 @@ static void merge_rows(const uint8_t* data, size_t n, size_t rows, unsigned widt
 /* Sort row numbers, then reuse the two buffers for the dictionary's
    representatives and the inverse mapping. Only the chosen layout counts
    toward interrupt polling. R code that handles an interrupt here could change
-   the rows. 'keys' holds two arrays of 'rows' keys when there is a single column. */
+   the rows. A single column also needs 'scratch'; see index_column(). */
 static size_t index_rows(const uint8_t* data, size_t n, size_t rows, unsigned width,
-                         int* order, int* index, uint64_t* keys)
+                         int* order, int* index, uint8_t* scratch)
 {
   if (n == rows)
-    sort_column(data, rows, width, order, index, keys, keys + rows);
-  else
-    merge_rows(data, n, rows, width, order, index);
+    return index_column(data, rows, width, order, index, scratch);
 
+  merge_rows(data, n, rows, width, order, index);
   size_t distinct = 0;
   for (size_t i = 0; i < rows; i++) {
     int row = order[i];
@@ -275,6 +322,20 @@ static size_t wide_blocks(
 
 /* Row fragments and temporary indices cannot use the original vector's
    predictor dimensions or its lookup decisions. */
+/* Measure or write the blocks of a dictionary's index. */
+static size_t index_blocks(rws_writer* w, const int* index, size_t rows, bool emit)
+{
+  rws_compression_policy policy = w->policy;
+  w->policy = w->index_policy;
+  size_t size = 0;
+  if (emit)
+    rws_matrix_blocks(w, (const uint8_t*) index, rows * 4, 4);
+  else
+    size = rws_matrix_cost(w, (const uint8_t*) index, rows * 4, 4);
+  w->policy = policy;
+  return size;
+}
+
 static rws_prediction suspend_prediction(rws_writer* w)
 {
   rws_prediction saved = w->prediction;
@@ -348,34 +409,48 @@ bool rws_write_matrix(rws_writer* w, const uint8_t* data, size_t n, unsigned wid
 
   /* A binary matrix can have many repeated values but very few repeated
      rows. In balanced mode spare the sort and scratch space if ordinary
-     blocks already take less than two bits per element. */
-  size_t literal = rws_matrix_cost(w, data, n * width, width);
-  *cost = literal;
-  if (w->policy.try_matrix_rows == RWS_SAMPLE && literal * 4 < n)
-    return false;
+     blocks already take less than two bits per element. Otherwise measure
+     the literal last, and only until it is the larger. */
+  size_t literal = SIZE_MAX;
+  if (w->policy.try_matrix_rows == RWS_SAMPLE) {
+    literal = rws_matrix_cost(w, data, n * width, width);
+    *cost = literal;
+    if (literal * 4 < n)
+      return false;
+  }
 
-  /* A single column sorts its keys in the space of the column buffer,
-     which it needs only after the sort. */
+  /* A single column numbers its rows in the space of the column buffer,
+     which it needs only afterwards. */
   SEXP numbers = PROTECT(Rf_allocVector(INTSXP, 2 * rows));
-  SEXP scratch = PROTECT(Rf_allocVector(RAWSXP, rows * (columns == 1 ? 2 * sizeof(uint64_t) : width)));
+  SEXP scratch = PROTECT(Rf_allocVector(RAWSXP, rows * (columns == 1 ? 24 : width)));
   int* order = INTEGER(numbers);
   int* index = order + rows;
   uint8_t* column = RAW(scratch);
-  size_t distinct = index_rows(data, n, rows, width, order, index, (uint64_t*) column);
+  size_t distinct = index_rows(data, n, rows, width, order, index, column);
 
   /* Neither the map nor the shortened columns are standalone R vectors.
      Only the complete, untransformed matrix enters the three histories. */
   rws_prediction saved = suspend_prediction(w);
-  size_t size = rws_matrix_cost(w, (const uint8_t*) index, rows * 4, 4);
+  size_t size = index_blocks(w, index, rows, false);
   for (size_t j = 0; j < n && size < literal; j += rows) {
     gather(data + j * width, order, distinct, width, column);
     size += rws_matrix_cost(w, column, distinct * width, width);
   }
+  w->prediction = saved;
 
-  /* Allow for all four varints in the surrounding metadata. Respect the
-     reader's expansion bound even for exceptionally repetitive matrices. */
-  bool smaller = size + 4 * RWS_VARINT_MAX < literal && n * width <= size * (uint64_t) RWS_MAX_EXPANSION;
+  /* Allow for all four varints in the surrounding metadata. Masks can
+     reuse the literal's cost only if it was measured in full. */
+  size_t limit = size + 4 * RWS_VARINT_MAX;
+  if (literal == SIZE_MAX) {
+    literal = rws_payload_cost(w, data, n * width, width, limit);
+    *cost = literal <= limit ? literal : 0;
+  }
+
+  /* Respect the reader's expansion bound even for exceptionally
+     repetitive matrices. */
+  bool smaller = limit < literal && n * width <= size * (uint64_t) RWS_MAX_EXPANSION;
   if (smaller) {
+    saved = suspend_prediction(w);
     w->versions |= RWS_VERSION_MATRIX_ROWS | (columns == 1 ? RWS_VERSION_MATRIX_COLUMN : 0);
     rws_put_varint(w, RWS_MATRIX_MARKER);
     rws_put_varint(w, rows);
@@ -383,7 +458,7 @@ bool rws_write_matrix(rws_writer* w, const uint8_t* data, size_t n, unsigned wid
     rws_put_varint(w, distinct);
     rws_category(w, RWS_STAT_numeric);
     rws_writer_flush(w, 1);
-    rws_matrix_blocks(w, (const uint8_t*) index, rows * 4, 4);
+    index_blocks(w, index, rows, true);
     for (size_t j = 0; j < n; j += rows) {
       gather(data + j * width, order, distinct, width, column);
       rws_matrix_blocks(w, column, distinct * width, width);
@@ -391,8 +466,8 @@ bool rws_write_matrix(rws_writer* w, const uint8_t* data, size_t n, unsigned wid
     /* As on read, include the rows reconstructed from the dictionary.
        Even a very small dictionary can stand for a large matrix. */
     rws_writer_progress(w, (rows - distinct) * columns * width);
+    w->prediction = saved;
   }
-  w->prediction = saved;
   UNPROTECT(2);
   return smaller;
 }

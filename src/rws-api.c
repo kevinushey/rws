@@ -70,7 +70,7 @@ SEXP rws_write_to(SEXP target, const char* path, uint8_t content, rws_compressio
   call.target = target;
   call.path = path;
   call.content = content;
-  call.writer.policy = rws_policy_for(compression);
+  rws_set_policy(&call.writer, compression);
   call.result = R_NilValue;
 
   /* nothing allocates between the work storing its result and this
