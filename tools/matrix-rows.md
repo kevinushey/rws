@@ -46,11 +46,17 @@ checks the reader's expansion limit. It encodes the winner again to
 avoid keeping either compressed candidate in memory.
 
 The index takes the block search of balanced mode, in compact mode
-too. Compact mode's further searches nearly doubled the time to write
-an index, and on the workspaces below stored one smaller only once: by
-154 bytes, in the benchmark workspace. With this search, compact mode
-wrote the QR matrix of the larger flight model to the same bytes in 231
-ms instead of 326. For a matrix, the
+too, with three of compact mode's further searches added back: patches,
+for rows that are nearly all a few of the dictionary's; deltas, for rows
+in a slowly changing order; and plain frames, for runs of equal rows.
+Plain frames are tried only when at least a quarter of the rows repeat
+the row before, as none stored an index smaller below that. Compact
+mode's full search nearly doubled the time to write an index. The rest
+of it stored one smaller only once on the workspaces below, by 154
+bytes in the benchmark workspace, and by under 1% on generated matrices
+whose rows were nearly all four or sixteen of the dictionary's. With
+this search, compact mode wrote the QR matrix of the larger flight
+model to the same bytes in 233 ms instead of 323. For a matrix, the
 extra arrays hold at most 8 MiB on write and 6 MiB on read. The original matrix
 enters the ordinary prediction and payload histories once.
 
@@ -149,28 +155,28 @@ table and the sort take the place of the column buffer, so the writer's
 extra arrays hold up to 16 MiB for a single column of 524,288 elements.
 
 These are bytes written to memory and the minimum of nine save times,
-alternating the writer of `9e601e4` with that of `506add5` in one
+alternating the writer of `74c7655` with that of `506add5` in one
 process on Apple silicon with R 4.6.1. The benchmark workspace holds the flight analysis
 of `tools/benchmark.Rmd`. The glm fit predicts `arr_delay > 15` from
 `dep_delay`, `distance` and `carrier` on its training flights. The lmer
 fit adds random intercepts for `carrier / origin` to `arr_delay ~
 dep_delay + distance`. The forest has 50 ranger trees for
-`ggplot2::diamonds` prices. Balanced loads took the same time or less,
-and compact loads at most 5 ms more. The last column is the extra save
+`ggplot2::diamonds` prices. Loads took at most 3 ms more in balanced
+mode and 5 ms more in compact mode. The last column is the extra save
 time per MiB saved. In compact mode the benchmark workspace and the glm
 fit were saved faster than before, because their QR matrices take the
 lighter index search described above.
 
 | Mode | Input | Before | After | Saved | Save (ms) | ms/MiB |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| Balanced | Benchmark workspace | 32,979,647 | 31,433,457 | 4.7% | 298 → 315 | 11 |
-| Balanced | glm fit | 17,336,742 | 13,296,236 | 23.3% | 222 → 237 | 4 |
-| Balanced | lmer fit | 5,716,765 | 4,530,665 | 20.7% | 56 → 67 | 10 |
-| Balanced | Random forest | 9,631,201 | 9,048,822 | 6.0% | 199 → 254 | 98 |
-| Compact | Benchmark workspace | 24,594,936 | 23,325,737 | 5.2% | 1,144 → 1,050 | < 0 |
-| Compact | glm fit | 13,502,704 | 11,234,025 | 16.8% | 825 → 668 | < 0 |
-| Compact | lmer fit | 4,685,346 | 3,729,919 | 20.4% | 244 → 248 | 4 |
-| Compact | Random forest | 6,586,425 | 6,342,082 | 3.7% | 444 → 562 | 507 |
+| Balanced | Benchmark workspace | 32,979,647 | 31,433,457 | 4.7% | 299 → 314 | 11 |
+| Balanced | glm fit | 17,336,742 | 13,296,236 | 23.3% | 221 → 236 | 4 |
+| Balanced | lmer fit | 5,716,765 | 4,530,665 | 20.7% | 56 → 68 | 10 |
+| Balanced | Random forest | 9,631,201 | 9,048,822 | 6.0% | 199 → 254 | 97 |
+| Compact | Benchmark workspace | 24,594,936 | 23,325,737 | 5.2% | 1,147 → 1,065 | < 0 |
+| Compact | glm fit | 13,502,704 | 11,234,025 | 16.8% | 829 → 675 | < 0 |
+| Compact | lmer fit | 4,685,346 | 3,729,919 | 20.4% | 244 → 250 | 6 |
+| Compact | Random forest | 6,586,425 | 6,342,082 | 3.7% | 447 → 572 | 533 |
 
 `ggplot2::diamonds`, `nycflights13::weather` and 300,000 random doubles
 and integers kept their sizes, taking at most 1 ms longer. A winning
