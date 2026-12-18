@@ -317,6 +317,294 @@ test_that("mapped columns never evict the source of a later map", {
   })
 })
 
+test_that("pins keep a selection's sources from its own new columns until it ends", {
+  compression_test({
+    Sys.setenv(RWS_ROW_MAPS = 1)
+    set.seed(377)
+    n <- 4096L
+    frame <- function(k, prefix) {
+      as.data.frame(replicate(k, rnorm(n), simplify = FALSE), col.names = paste0(prefix, seq_len(k)))
+    }
+    odd <- seq(1L, n, 2L)
+    selection <- function(d) {
+      d <- d[odd, ]
+      row.names(d) <- NULL
+      d
+    }
+    source <- frame(4L, "a")
+    later <- frame(4L, "p")
+    lead <- cbind(score = rnorm(length(odd)), selection(source))
+    # The source and 28 other columns fill the 32 keys. Oldest first,
+    # the new column would evict the first source column, that column
+    # the next, and so on. With the sources pinned, it evicts x1, the
+    # oldest key without a pin, so a selection of the other x columns
+    # maps in full. Once the selection ends, so do its pins, and the 28
+    # columns after `later` evict all but `later`.
+    x <- frame(28L, "x")
+    input <- list(source, x, lead, selection(x[-1]), later, frame(28L, "y"), selection(later))
+    bytes <- rws_serialize(input, "compact")
+    expect_true(has_row_map(bytes))
+    expect_true(has_feature(bytes, 36))
+    # Only the new column needs a full payload of 2,048 doubles.
+    expect_identical(sum(written_blocks(bytes)$size == length(odd) * 8L), 1L)
+    expect_identical(rws_unserialize(bytes), input)
+
+    at <- flags_byte + 4L
+    bytes[at] <- bytes[at] & as.raw(0xef)
+    expect_error(rws_unserialize(redigest(bytes)), "invalid row pin")
+
+    # Without a source to lose, the stream has no pin.
+    trail <- cbind(selection(source), score = lead$score)
+    for (input in list(list(source, frame(28L, "x"), trail), list(source, frame(27L, "x"), lead))) {
+      bytes <- rws_serialize(input, "compact")
+      expect_true(has_row_map(bytes))
+      expect_false(has_feature(bytes, 36))
+      expect_identical(rws_unserialize(bytes), input)
+    }
+
+    # Nor for a column edited after the selection: the map comes from
+    # the other columns, and cannot select it.
+    edited <- data.frame(a2 = lead$a2, score = lead$score, a1 = rnorm(length(odd)))
+    input <- list(source, frame(28L, "x"), edited)
+    bytes <- rws_serialize(input, "compact")
+    expect_true(has_row_map(bytes))
+    expect_false(has_feature(bytes, 36))
+    expect_identical(rws_unserialize(bytes), input)
+
+    # Nor for vectors written already, which come back as references even
+    # behind a new first column, whether they are the same vectors or
+    # copies of their bytes. That column evicts one of their keys, and a
+    # later selection of `other` still finds both of its own.
+    Sys.setenv(RWS_DEDUP_PAYLOADS = 1)
+    first <- source[1:2]
+    other <- frame(2L, "b")
+    copies <- as.data.frame(lapply(first, function(x) x + 0))
+    for (columns in list(first, copies)) {
+      ahead <- cbind(score = rnorm(n), columns)
+      input <- list(first, other, frame(28L, "x"), ahead, selection(other))
+      bytes <- rws_serialize(input, "compact")
+      expect_true(has_row_map(bytes))
+      expect_false(has_feature(bytes, 36))
+      expect_identical(sum(written_blocks(bytes)$size == length(odd) * 8L), 0L)
+      expect_identical(rws_unserialize(bytes), input)
+    }
+
+    # Nor for a selected vector that becomes a payload reference within
+    # the table: to a copy that leads it, either as the new column itself
+    # or before a separate new column, once the copy is written.
+    table_of <- function(columns) {
+      structure(columns, class = "data.frame", row.names = c(NA, -length(columns[[1]])))
+    }
+    sel <- selection(first)
+    copy <- sel$a1 + 0
+    cases <- list(
+      list(table = table_of(list(score = copy, a1 = sel$a1, a2 = sel$a2)), others = 28L, literals = 1L),
+      list(
+        table = table_of(list(c = copy, score = rnorm(length(odd)), a1 = sel$a1, a2 = sel$a2)),
+        others = 27L,
+        literals = 2L
+      )
+    )
+    for (case in cases) {
+      input <- list(first, other, frame(case$others, "x"), case$table, selection(other))
+      bytes <- rws_serialize(input, "compact")
+      expect_true(has_row_map(bytes))
+      expect_false(has_feature(bytes, 36))
+      expect_identical(sum(written_blocks(bytes)$size == length(odd) * 8L), case$literals)
+      expect_identical(rws_unserialize(bytes), input)
+    }
+
+    # Nor for a column that a registered wrapper writes, whether or not it
+    # wrote the same vector before.
+    store <- new.env()
+    keep <- function(x) {
+      key <- sprintf("k%d", length(store))
+      assign(key, x, envir = store)
+      key
+    }
+    kept <- lapply(sel, function(x) {
+      x <- x + 0
+      class(x) <- "rws_kept"
+      x
+    })
+    expect_false(any(vapply(kept, is_altrep, logical(1))))
+    table <- table_of(c(list(score = rnorm(length(odd))), kept))
+    rws_register_wrapper("rws_kept", keep, function(key) get(key, envir = store))
+    tryCatch(
+      for (before in list(kept, NULL)) {
+        input <- list(first, other, before, frame(28L, "x"), table, selection(other))
+        bytes <- rws_serialize(input, "compact")
+        expect_true(has_row_map(bytes))
+        expect_false(has_feature(bytes, 36))
+        # The new column, and no column of `other`.
+        expect_identical(sum(written_blocks(bytes)$size == length(odd) * 8L), 1L)
+        expect_identical(rws_unserialize(bytes), input)
+      },
+      finally = rws_unregister_wrapper("rws_kept")
+    )
+
+    # A written column frees only its own source. Its name can be that of
+    # a later column of another type, here a new integer `b` ahead of the
+    # selected double `b`, which still needs its source.
+    # Every third row keeps the double `b` apart in size from the source
+    # `a`, as odd rows would not.
+    a <- sample.int(4L, n, replace = TRUE)
+    b <- rnorm(n)
+    third <- seq(1L, n, 3L)
+    twin <- table_of(list(b = sample.int(1000L, length(third), replace = TRUE), b = b[third], a = a[third]))
+    input <- list(data.frame(a = a, b = b), frame(30L, "x"), twin)
+    bytes <- rws_serialize(input, "compact")
+    expect_true(has_feature(bytes, 36))
+    expect_identical(sum(written_blocks(bytes)$size == length(third) * 8L), 0L)
+    expect_identical(rws_unserialize(bytes), input)
+
+    # Nor for a selected vector that an earlier column of the same table
+    # holds, or whose data went out earlier with a wrapper around it, as
+    # structure() makes. Below its minimum size, payload dedup cannot
+    # stand in for either.
+    small <- 1024L
+    halve <- function(d) lapply(d, function(x) x[seq(1L, 2L * small, 2L)])
+    near <- data.frame(a1 = rnorm(2L * small), a2 = rnorm(2L * small))
+    wide <- data.frame(b1 = rnorm(2L * small), b2 = rnorm(2L * small))
+    picked <- halve(near)
+    other <- table_of(halve(wide))
+    fill <- function(k) as.data.frame(replicate(k, rnorm(1536L), simplify = FALSE))
+    wrappers <- lapply(picked, function(x) structure(x, note = "w"))
+    cases <- list(
+      list(
+        input = list(near, wide, fill(28L), table_of(c(list(score = picked$a1), picked)), other),
+        literals = 1L
+      ),
+      # The wrappers' data come first, and are the other two literals.
+      list(
+        input = list(near, wide, wrappers, fill(26L), table_of(c(list(score = rnorm(small)), picked)), other),
+        literals = 3L
+      )
+    )
+    for (case in cases) {
+      bytes <- rws_serialize(case$input, "compact")
+      expect_true(has_row_map(bytes))
+      expect_false(has_feature(bytes, 36))
+      expect_identical(sum(written_blocks(bytes)$size == small * 8L), case$literals)
+      expect_identical(rws_unserialize(bytes), case$input)
+    }
+
+    # Nor when the columns before a new one were written as references,
+    # to the source's own vectors or to copies of their bytes.
+    shared <- source
+    shared$score <- rnorm(n)
+    copied <- shared
+    copied[names(source)] <- lapply(source, function(x) x + 0)
+    for (table in list(shared, copied)) {
+      input <- list(source, frame(28L, "x"), table)
+      bytes <- rws_serialize(input, "compact")
+      expect_false(has_feature(bytes, 36))
+      expect_identical(rws_unserialize(bytes), input)
+    }
+
+    # Constant columns are cheaper as literals than as a map, so the pin
+    # comes without one: bit 36 alone has to keep the whole history.
+    constant <- as.data.frame(lapply(1:4, function(i) rep(i * 1.5, n)), col.names = names(source))
+    cheap <- cbind(score = lead$score, selection(constant))
+    input <- list(constant, frame(28L, "x"), cheap)
+    bytes <- rws_serialize(input, "compact")
+    expect_false(has_row_map(bytes))
+    expect_true(has_feature(bytes, 36))
+    expect_identical(rws_unserialize(bytes), input)
+  })
+})
+
+test_that("a source that fills every key gives up its oldest column to a new one", {
+  compression_test({
+    Sys.setenv(RWS_ROW_MAPS = 1)
+    set.seed(3771)
+    n <- 3072L
+    source <- data.frame(a1 = sample.int(1000000L, n))
+    source[paste0("a", 2:32)] <- replicate(31, rnorm(n), simplify = FALSE)
+    rows <- seq(1L, n, 3L)
+    selection <- cbind(score = rnorm(length(rows)), source[rows, ])
+    row.names(selection) <- NULL
+    input <- list(source, selection)
+    bytes <- rws_serialize(input, "compact")
+    expect_true(has_row_map(bytes))
+    expect_true(has_feature(bytes, 36))
+    # With all 32 keys pinned, the new column evicts the oldest, a1.
+    # Then a1 evicts the new column, the oldest key without a pin, and
+    # the other 31 columns use the map.
+    sizes <- written_blocks(bytes)$size
+    expect_identical(sum(sizes == length(rows) * 4L), 1L)
+    expect_identical(sum(sizes == length(rows) * 8L), 1L)
+    expect_identical(rws_unserialize(bytes), input)
+  })
+})
+
+test_that("a new column that overflows the bytes of the history pins a source behind other keys", {
+  compression_test({
+    Sys.setenv(RWS_ROW_MAPS = 1)
+    set.seed(3772)
+    n <- 65536L
+    source <- data.frame(a = rnorm(n), b = rnorm(n))
+    rows <- seq(1L, n, 3L)
+    selection <- cbind(score = rnorm(length(rows)), source[rows, ])
+    row.names(selection) <- NULL
+    # The first table only turns on the history of row maps, and holds
+    # its oldest keys. The constant vectors fill all but 4 KiB of its
+    # 48 MiB, so the new column evicts several keys.
+    for (first in c(1024L, 32768L)) {
+      starter <- data.frame(s1 = rep(1L, first), s2 = rep(2L, first))
+      fill <- (48 * 2^20 - 2 * first * 4 - 2 * n * 8 - 4096) / 8
+      lengths <- c(rep(307968L, 19L), fill - 19 * 307968)
+      others <- lapply(seq_along(lengths), function(i) rep(i + 0.5, lengths[i]))
+      input <- c(list(starter, source), others, list(selection))
+      bytes <- rws_serialize(input, "compact")
+      expect_true(has_row_map(bytes))
+      # Small first columns leave a source among the keys to evict. Large
+      # ones free enough space before any source, which needs no pin.
+      expect_identical(has_feature(bytes, 36), first == 1024L)
+      expect_identical(sum(written_blocks(bytes)$size == length(rows) * 8L), 1L)
+      expect_identical(rws_unserialize(bytes), input)
+    }
+  })
+})
+
+test_that("a list pins existing keys at most once, until it ends", {
+  header <- file_header(rws_serialize(1L, TRUE))
+  header[extension_bytes[3]] <- as.raw(64)
+  header[flags_byte + 4L] <- as.raw(16)
+  stored <- function(data) c(varints(length(data)), as.raw(0), data)
+  read <- function(..., start = header) rws_unserialize(with_digest(c(start, stored(c(..., as.raw(31))))))
+  pair <- as.raw(c(17, 2))
+  pin <- function(mask) c(as.raw(c(251, rep(255, 8), 1)), varints(mask))
+  vector <- function(x, before = raw(), tag = 12L) {
+    c(as.raw(tag), before, varints(length(x)), writeBin(x, raw()))
+  }
+  x <- 1:1025
+  y <- rev(x)
+
+  expect_identical(read(pair, vector(x), vector(y, pin(1))), list(x, y))
+  pins_only <- header
+  pins_only[extension_bytes[3]] <- as.raw(0)
+  expect_identical(read(pair, vector(x), vector(y, pin(1)), start = pins_only), list(x, y))
+  expect_error(read(pair, vector(x), vector(y, pin(0))), "invalid row pin")
+  expect_error(read(pair, vector(x), vector(y, pin(2))), "invalid row pin")
+  expect_error(read(pair, vector(x), vector(y, pin(1), tag = 11L)), "invalid row pin")
+  expect_error(read(vector(y, pin(1))), "invalid row pin")
+  # A pairlist holds a key, but no list, so nothing could end the pin.
+  cells <- function(second) c(as.raw(c(19, 2, 0, 0)), vector(x), as.raw(0), second, as.raw(0))
+  expect_identical(read(cells(vector(y))), pairlist(x, y))
+  expect_error(read(cells(vector(y, pin(1)))), "invalid row pin")
+
+  expect_error(read(as.raw(c(17, 3)), vector(x), vector(y, pin(1)), vector(x, pin(1))), "invalid row pin")
+  # Only the end of the list holding a pin ends it.
+  empty <- as.raw(c(17, 0))
+  expect_identical(read(as.raw(c(17, 4)), vector(x), vector(y, pin(1)), empty, vector(x)), list(x, y, list(), x))
+  expect_error(read(as.raw(c(17, 4)), vector(x), vector(y, pin(1)), empty, vector(x, pin(1))), "invalid row pin")
+  expect_identical(
+    read(pair, pair, vector(x), vector(y, pin(1)), vector(x, pin(1))),
+    list(list(x, y), x)
+  )
+})
+
 test_that("a selection pays for its bitmap at its compressed size", {
   compression_test({
     set.seed(369)

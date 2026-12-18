@@ -29,3 +29,4 @@ vector-dictionary.rws	0e71542	balanced	1a5d821176a7aea64cd8e109d43f7c66	One-colu
 float32-strides.rws	9efb07f	compact	0fad8573775c2bf281c3252ea5c03681	Differences a stride back in a float32 array with time first, one element a stride after NA
 sums.rws	a578922	compact	befb04b785cdb70a319a0d5f901c14f4	Sums and differences of two derived keys at both widths, with NA, NaN, signed zero and an infinity
 mapped-keys.rws	44e81a4	compact	e2cdddb894f119520ee152582a2d6781	A remainder, a difference and a sum predicted from the columns of a row selection, with a missing term
+row-pins.rws	77f03cd	compact	df873b5600c5fc0d5b0568e6f8be1d57	Sources of a selection pinned against its first new column in a full row-map history

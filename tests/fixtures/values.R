@@ -111,6 +111,18 @@ fixture_row_maps <- function() {
   list(d, filtered, reversed, filtered$id, reversed$value)
 }
 
+# Thirty vectors and the table's two columns fill the 32 keys of the
+# row-map history. The selection's first column is new, and storing it
+# would evict the table's first column before the selection uses it.
+fixture_row_pins <- function() {
+  id <- fixture_keys(1025L)
+  d <- data.frame(id = id, value = (id %% 193L) * 2^-10)
+  others <- lapply(1:30, function(i) rep(i, 1024L))
+  selection <- data.frame(score = fixture_keys(1024L) %% 7L, d[2:1025, ])
+  row.names(selection) <- NULL
+  c(list(d), others, list(selection))
+}
+
 fixture_decimals <- function() {
   a <- fixture_keys()
   exponent <- a %% 31L - 15L

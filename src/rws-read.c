@@ -773,6 +773,12 @@ static void finish_leaf(rws_reader* r, SEXP x, uint8_t tag, R_xlen_t id)
 static SEXP read_atomic(rws_reader* r, uint8_t tag, SEXPTYPE type, size_t element_size)
 {
   uint64_t length = rws_get_varint(r);
+  if (length == RWS_ROW_PIN_MARKER) {
+    if (!(r->block_versions & RWS_VERSION_ROW_PINS) || (type != REALSXP && type != INTSXP))
+      rws_corrupt("invalid row pin");
+    rws_read_pins(r);
+    length = rws_get_varint(r);
+  }
   uint8_t kind = tag & RWS_KIND_MASK;
   const rws_payload* source = NULL;
   bool chunks = length == RWS_VECTOR_CHUNKS_MARKER;
@@ -1154,6 +1160,7 @@ static SEXP read_list(rws_reader* r, uint8_t tag, SEXPTYPE type)
   for (R_xlen_t i = 0; i < n; i++)
     SET_VECTOR_ELT(x, i, read_item(r));
   r->filling = filling.previous;
+  rws_end_pins(r->histories.derived, &filling);
   close_objects(r, mark);
 
   finish(r, x, tag, id);
@@ -2642,7 +2649,7 @@ uint8_t rws_read_header(rws_reader* r)
   r->histories.derive = (r->block_versions & RWS_VERSION_DERIVED) != 0;
   if (r->block_versions & RWS_VERSION_VECTOR_CHUNKS)
     r->histories.vector_chunks = RWS_CHUNKS_READ;
-  r->histories.row_maps = (r->block_versions & RWS_VERSION_ROW_MAPS) != 0;
+  r->histories.row_maps = (r->block_versions & (RWS_VERSION_ROW_MAPS | RWS_VERSION_ROW_PINS)) != 0;
   bool plain = (flags & RWS_HEADER_PAYLOADS) != 0;
   r->histories.payloads.enabled = plain || (r->block_versions & RWS_VERSION_TRANSPOSE);
   r->histories.payloads.transposes_only = !plain;

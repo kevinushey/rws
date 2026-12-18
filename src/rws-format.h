@@ -241,6 +241,13 @@ typedef struct rws_header {
 #define RWS_VERSION_ROW_MAPS RWS_FEATURE(30)
 #define RWS_ROW_MAP_MARKER (UINT64_MAX - 6)
 
+/* In front of a numeric literal's length, a varint mask of derived key
+   slots. Until the list holding the literal ends, eviction takes the
+   oldest key outside the mask. With this bit or bit 30, a reader keeps
+   the history of row maps from the start. */
+#define RWS_VERSION_ROW_PINS RWS_FEATURE(36)
+#define RWS_ROW_PIN_MARKER (UINT64_MAX - 4)
+
 /* The slot byte identifies a previous literal's missing positions.
    Only the other elements follow, in their original order. */
 #define RWS_VERSION_MISSING_MASKS RWS_FEATURE(20)
@@ -568,7 +575,7 @@ enum {
   RWS_VERSION_MATRIX_ROWS | RWS_VERSION_STRING_DELTAS | RWS_VERSION_PAYLOAD_WINDOW | \
   RWS_VERSION_ROW_MAPS | RWS_VERSION_MISSING_MASKS | RWS_VERSION_TRANSPOSE | \
   RWS_VERSION_MATRIX_COLUMN | RWS_VERSION_FLOAT32_STRIDES | RWS_VERSION_SUMS | \
-  RWS_VERSION_MAPPED_KEYS \
+  RWS_VERSION_MAPPED_KEYS | RWS_VERSION_ROW_PINS \
 )
 
 /* Room for everything a block has ahead of its data. */

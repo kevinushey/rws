@@ -403,6 +403,9 @@ typedef struct rws_source {
   unsigned width;
   uintptr_t name;
   size_t age; /* when it was stored, counting both histories */
+  bool pinned;  /* kept until the list in pin_scope ends */
+  bool planned; /* writer only, a source of the current map */
+  size_t column; /* writer only, the index of the planned column */
 } rws_source;
 
 typedef struct rws_row_map {
@@ -411,6 +414,7 @@ typedef struct rws_row_map {
   size_t source_rows;
   size_t cost; /* writer only, zero before the first measurement */
   unsigned mode;
+  const SEXP* items; /* writer only, the columns of the table */
 } rws_row_map;
 
 typedef struct rws_derived {
@@ -423,9 +427,11 @@ typedef struct rws_derived {
   size_t mapped_used;
   unsigned mapped_kept;
   size_t stored; /* the age of the next key */
+  const void* pin_scope; /* the rws_filling of the list holding the pin */
 } rws_derived;
 void rws_free_derived(rws_derived* cache);
 void rws_cache_mapped(rws_derived* cache, const void* data, size_t rows, unsigned width);
+void rws_end_pins(rws_derived* h, const void* scope);
 
 typedef struct rws_masks rws_masks;
 typedef struct rws_mask rws_mask;
@@ -449,6 +455,7 @@ typedef struct rws_histories {
 } rws_histories;
 
 void rws_cache_derived(rws_histories* histories, const void* data, size_t rows, unsigned width);
+bool rws_evicts_planned(const rws_histories* histories, size_t rows, unsigned width);
 
 void rws_remember_literal(
   rws_histories* histories,
@@ -815,8 +822,12 @@ void rws_put_bytes(rws_writer* w, const void* data, size_t n);
 void rws_put_payload(rws_writer* w, const void* data, size_t n, unsigned width, unsigned kind);
 
 bool rws_row_column(SEXP x);
-void rws_plan_rows(rws_derived* h, SEXP names, const SEXP* items, size_t n);
+bool rws_written_before(rws_writer* w, const SEXP* items, size_t i, const void* literal, size_t n, unsigned width);
+void rws_plan_rows(rws_writer* w, SEXP names, const SEXP* items, size_t n);
 bool rws_write_rows(rws_writer* w, uintptr_t name, const uint8_t* data, size_t n, unsigned width);
+void rws_pin_rows(rws_writer* w, const void* literal, size_t n, unsigned width);
+void rws_unplan_rows(rws_derived* h, size_t column);
+void rws_end_plan(rws_derived* h);
 
 void rws_matrix_blocks(rws_writer* w, const uint8_t* data, size_t n, unsigned width);
 bool rws_write_vector_chunks(rws_writer* w, const uint8_t* data, size_t n, size_t size, uint8_t kind, unsigned width);
@@ -1116,6 +1127,7 @@ static inline R_xlen_t rws_get_count(rws_reader* r, size_t min_size)
 }
 
 size_t rws_row_shape(rws_reader* r, unsigned width, const uint8_t** source);
+void rws_read_pins(rws_reader* r);
 void rws_read_rows(rws_reader* r, uint8_t* data, const uint8_t* source, unsigned width);
 
 uint8_t rws_read_header(rws_reader* r);

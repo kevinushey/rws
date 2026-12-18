@@ -10,6 +10,7 @@ enum { REUSE, BITMAP, INDEX };
 
 typedef struct pair {
   const rws_source* key;
+  size_t index;
   const uint8_t* to;
   size_t rows;
 } pair;
@@ -74,6 +75,16 @@ static unsigned find_rows(
   return INDEX;
 }
 
+/* Whether 'data' holds the rows of 'source' that the map selects. */
+static bool selects(const rws_row_map* map, const uint8_t* source, const uint8_t* data, unsigned width)
+{
+  for (size_t i = 0; i < map->rows; i++) {
+    if (memcmp(data + i * width, source + map->index[i] * width, width))
+      return false;
+  }
+  return true;
+}
+
 /* Only the most recent key of each shape can supply a given column.
    Keep older tables with the same schema out of the row fingerprints. */
 static unsigned newest_key(const rws_derived* h, uintptr_t name, size_t rows, unsigned width)
@@ -86,8 +97,9 @@ static unsigned newest_key(const rws_derived* h, uintptr_t name, size_t rows, un
   return h->kept;
 }
 
-void rws_plan_rows(rws_derived* h, SEXP names, const SEXP* items, size_t n)
+void rws_plan_rows(rws_writer* w, SEXP names, const SEXP* items, size_t n)
 {
+  rws_derived* h = w->histories.derived;
   if (!h)
     return;
   rws_row_map* map = &h->map;
@@ -115,7 +127,7 @@ void rws_plan_rows(rws_derived* h, SEXP names, const SEXP* items, size_t n)
       for (unsigned j = 0; j < found; j++)
         if (pairs[j].key->rows == key->rows && pairs[j].rows == size)
           matches++;
-      pairs[found++] = (pair) { key, DATAPTR_RO(x), size };
+      pairs[found++] = (pair) { key, i, DATAPTR_RO(x), size };
       if (matches > best) {
         best = matches;
         rows = size;
@@ -158,7 +170,107 @@ void rws_plan_rows(rws_derived* h, SEXP names, const SEXP* items, size_t n)
   }
   if (!map->mode)
     map->rows = 0;
+  else {
+    map->items = items;
+    for (unsigned j = 0; j < count; j++) {
+      rws_source* key = &h->keys[pairs[j].key - h->keys];
+      key->planned = true;
+      key->column = pairs[j].index;
+    }
+  }
   UNPROTECT(1);
+}
+
+/* Whatever it is written as, the column at 'column' no longer needs a
+   pin for its source, not even to cover its own literal. A later column
+   of another type can have the same name and still need its own. */
+void rws_unplan_rows(rws_derived* h, size_t column)
+{
+  if (!h)
+    return;
+  for (unsigned j = 0; j < h->kept; j++) {
+    if (h->keys[j].planned && h->keys[j].column == column)
+      h->keys[j].planned = false;
+  }
+}
+
+void rws_end_plan(rws_derived* h)
+{
+  if (!h)
+    return;
+  h->map.rows = 0;
+  for (unsigned j = 0; j < h->kept; j++)
+    h->keys[j].planned = false;
+}
+
+/* Whether the column planned for 'key' still needs its source: it holds
+   the rows that the map selects, and will not be a reference. This is
+   decided only with a pin at stake, from what the table has written so
+   far and the 'n' elements of 'literal' being written. A payload that a
+   later literal evicts leaves a needed source without a pin, and a
+   column cheaper as a literal than as a map pins its source for nothing.
+   The other sources keep their pins either way. Callbacks can still
+   change the column, which is checked as it is written. */
+static bool needs_source(rws_writer* w, const rws_source* key, const void* literal, size_t n, unsigned width)
+{
+  const rws_row_map* map = &w->histories.derived->map;
+  SEXP x = map->items[key->column];
+  bool shaped = rws_row_column(x) && TYPEOF(x) == (key->width == 4 ? INTSXP : REALSXP) &&
+                (size_t) XLENGTH(x) == map->rows;
+  if (!shaped)
+    return false;
+
+  return selects(map, key->data, DATAPTR_RO(x), key->width) &&
+         !rws_written_before(w, map->items, key->column, literal, n, width);
+}
+
+/* The oldest keys are the first columns of an earlier table, which its
+   subsets use first. Evicting them one at a time would turn each column
+   that misses its source into a literal that evicts the next source. */
+void rws_pin_rows(rws_writer* w, const void* literal, size_t n, unsigned width)
+{
+  rws_derived* h = w->histories.derived;
+  if (!w->filling || !rws_evicts_planned(&w->histories, n, width))
+    return;
+
+  for (unsigned j = 0; j < h->kept; j++) {
+    if (h->keys[j].planned && !needs_source(w, &h->keys[j], literal, n, width))
+      h->keys[j].planned = false;
+  }
+  if (!rws_evicts_planned(&w->histories, n, width))
+    return;
+
+  uint64_t mask = 0;
+  for (unsigned j = 0; j < h->kept; j++) {
+    if (h->keys[j].planned) {
+      h->keys[j].pinned = true;
+      mask |= UINT64_C(1) << j;
+    }
+  }
+  h->pin_scope = w->filling;
+  w->versions |= RWS_VERSION_ROW_PINS;
+  rws_put_varint(w, RWS_ROW_PIN_MARKER);
+  rws_put_varint(w, mask);
+}
+
+void rws_read_pins(rws_reader* r)
+{
+  rws_derived* h = r->histories.derived;
+  uint64_t mask = rws_get_varint(r);
+  if (!h || h->pin_scope || !r->filling || mask == 0 || mask >> h->kept)
+    rws_corrupt("invalid row pin");
+  for (unsigned j = 0; j < h->kept; j++)
+    h->keys[j].pinned = (mask >> j) & 1;
+  h->pin_scope = r->filling;
+}
+
+void rws_end_pins(rws_derived* h, const void* scope)
+{
+  if (!h || h->pin_scope != scope)
+    return;
+  for (unsigned j = 0; j < h->kept; j++)
+    h->keys[j].pinned = false;
+  h->pin_scope = NULL;
 }
 
 /* One bit per source row, set for each selected row. */
@@ -184,11 +296,8 @@ bool rws_write_rows(rws_writer* w, uintptr_t name, const uint8_t* data, size_t n
   unsigned slot = newest_key(h, name, map->source_rows, width);
   if (slot == h->kept)
     return false;
-  const uint8_t* source = h->keys[slot].data;
-  for (size_t i = 0; i < n; i++) {
-    if (memcmp(data + i * width, source + map->index[i] * width, width))
-      return false;
-  }
+  if (!selects(map, h->keys[slot].data, data, width))
+    return false;
 
   /* Four full blocks cost at least sixteen header bytes, more than
      a twelve-byte reference even if every block is constant. */

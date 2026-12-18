@@ -47,8 +47,41 @@ static void push(
   *used += bytes;
 }
 
+static size_t key_bytes(size_t rows, unsigned width)
+{
+  return rows > RWS_DERIVED_BUDGET / width ? RWS_DERIVED_BUDGET : rows * width;
+}
+
+static bool full(const rws_histories* histories, const rws_derived* h, unsigned kept, size_t used, size_t bytes)
+{
+  size_t budget = histories->row_maps ? RWS_ROW_BUDGET : RWS_DERIVED_BUDGET;
+  unsigned limit = histories->row_maps ? RWS_ROW_KEYS : RWS_DERIVED_KEYS;
+  return kept == limit || used + bytes > budget;
+}
+
+/* Whether storing a literal would evict, oldest first, a source of the
+   current map. Pins are written only then, so other streams keep their
+   bytes. */
+bool rws_evicts_planned(const rws_histories* histories, size_t rows, unsigned width)
+{
+  const rws_derived* h = histories->derived;
+  if (!h || h->pin_scope || rows < RWS_KEY_MIN_ROWS || !(histories->derive || histories->row_maps))
+    return false;
+
+  size_t bytes = key_bytes(rows, width), used = h->used;
+  unsigned kept = h->kept;
+  while (full(histories, h, kept, used, bytes)) {
+    const source* oldest = &h->keys[--kept];
+    if (oldest->planned)
+      return true;
+    used -= oldest->bytes;
+  }
+  return false;
+}
+
 /* Give a long vector the space that several shorter vectors could use.
-   Evict oldest first and truncate only a key larger than the entire budget. */
+   Evict the oldest key without a pin, or the oldest key if every key has
+   one, and truncate only a key larger than the entire budget. */
 void rws_cache_derived(rws_histories* histories, const void* data, size_t rows, unsigned width)
 {
   rws_derived** cache = &histories->derived;
@@ -60,13 +93,16 @@ void rws_cache_derived(rws_histories* histories, const void* data, size_t rows, 
       Rf_error("rws: cannot allocate derived column history");
   }
   rws_derived* h = *cache;
-  size_t bytes = rows > RWS_DERIVED_BUDGET / width ? RWS_DERIVED_BUDGET : rows * width;
-  size_t budget = histories->row_maps ? RWS_ROW_BUDGET : RWS_DERIVED_BUDGET;
-  unsigned limit = histories->row_maps ? RWS_ROW_KEYS : RWS_DERIVED_KEYS;
-  while (h->kept == limit || h->used + bytes > budget) {
-    source* oldest = &h->keys[--h->kept];
-    h->used -= oldest->bytes;
-    free(oldest->data);
+  size_t bytes = key_bytes(rows, width);
+  while (full(histories, h, h->kept, h->used, bytes)) {
+    unsigned j = h->kept - 1;
+    while (j > 0 && h->keys[j].pinned)
+      j--;
+    if (h->keys[j].pinned)
+      j = h->kept - 1;
+    h->used -= h->keys[j].bytes;
+    free(h->keys[j].data);
+    memmove(h->keys + j, h->keys + j + 1, (--h->kept - j) * sizeof(source));
   }
 
   push(h, h->keys, &h->kept, &h->used, data, rows, bytes, width);
