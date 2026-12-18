@@ -219,6 +219,14 @@ jobs:
           build_args: ${{ runner.os == 'macOS' && 'c("--no-manual","--no-build-vignettes")' || 'c("--no-manual","--compact-vignettes=gs+qpdf")' }}
           args: ${{ runner.os == 'macOS' && 'c("--no-manual","--as-cran","--ignore-vignettes")' || 'c("--no-manual","--as-cran")' }}
 
+      # R CMD build writes the vignette index to build/ before it applies
+      # .Rbuildignore, and only the CRAN incoming check, which
+      # check-r-package turns off, reports a tarball without it.
+      - name: Check that the tarball has the vignette index
+        if: runner.os != 'macOS'
+        shell: bash
+        run: tar -tzf check/rws_*.tar.gz rws/build/vignette.rds
+
   sanitizers:
     runs-on: ubuntu-latest
     name: AddressSanitizer and UndefinedBehaviorSanitizer
@@ -471,7 +479,7 @@ jobs:
           link /dump /nologo /exports "%RUNNER_TEMP%\rws-newest\rws.dll" > "%RUNNER_TEMP%\exports.txt" || exit /b 1
           for %%f in (
             rws_init_with rws_init_from rws_save rws_load rws_write rws_read
-            rws_serialize rws_unserialize rws_save_compact rws_write_compact rws_serialize_compact
+            rws_serialize rws_unserialize
           ) do (
             findstr /R /C:"\<%%f\>" "%RUNNER_TEMP%\exports.txt" || (echo Missing export %%f & exit /b 1)
           )

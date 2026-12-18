@@ -35,7 +35,7 @@ symbols in a library your program has already loaded. Add
 
 ```rust
 use libloading::Library;
-use rws_sys::{rws_init_with, rws_options, rws_save, SEXP};
+use rws_sys::{rws_init_with, rws_options, rws_save, RWS_COMPRESS_BALANCED, SEXP};
 use std::ffi::{c_char, c_void, CStr};
 
 unsafe extern "C" fn lookup(name: *const c_char, data: *mut c_void) -> *mut c_void {
@@ -51,7 +51,7 @@ unsafe extern "C" fn lookup(name: *const c_char, data: *mut c_void) -> *mut c_vo
 /// Call on R's thread under an R error handler. The library must be the
 /// running instance of R and `env` must be a protected environment in it.
 pub unsafe fn save_workspace(r: &Library, env: SEXP, path: &CStr) {
-    let options = rws_options { compress: 1 };
+    let options = rws_options { compress: RWS_COMPRESS_BALANCED };
     unsafe {
         rws_init_with(lookup, (r as *const Library).cast_mut().cast());
         rws_save(env, path.as_ptr(), &options);
@@ -60,8 +60,10 @@ pub unsafe fn save_workspace(r: &Library, env: SEXP, path: &CStr) {
 ```
 
 Initialization looks up R's symbols once. Keep R loaded for as long as
-you use rws. Pass a null options pointer for uncompressed output.
-`rws_load` detects compression automatically.
+you use rws. Pass a null options pointer for uncompressed output, or
+set `compress` to `RWS_COMPRESS_NONE`, `RWS_COMPRESS_FAST`,
+`RWS_COMPRESS_BALANCED` or `RWS_COMPRESS_COMPACT`, the modes of the R
+functions. `rws_load` detects compression automatically.
 
 ## Calling from Rust
 

@@ -214,6 +214,17 @@ expect_serialized_alike <- function(x, y) {
   expect_true(identical(serialize(x, NULL), serialize(y, NULL)))
 }
 
+# Change a tag in either serializer's output to make attributes that
+# R's setters would replace or reject.
+rename_tag <- function(bytes, from, to) {
+  at <- grepRaw(from, bytes, fixed = TRUE, all = TRUE)
+  expect_length(at, 1L)
+  tag <- charToRaw(to)
+  expect_length(tag, nchar(from, "bytes"))
+  bytes[at + seq_along(tag) - 1L] <- tag
+  bytes
+}
+
 # An object comes back from rws, compressed or not, as what R's own
 # serialization has of the original. For an object that holds environments,
 # which are never identical() to the ones they were read from.

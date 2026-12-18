@@ -4,7 +4,7 @@
 ^\.gitignore$
 ^CMakeLists\.txt$
 ^cmake$
-^build$
+^build/(?!vignette\.rds$|partial\.rdb$|stage23\.rdb$)
 ^tests/embed$
 ^tests/fixtures/rwsfixture$
 ^README\.md$

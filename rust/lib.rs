@@ -52,12 +52,22 @@ pub struct SEXPREC {
 /// An R object.
 pub type SEXP = *mut SEXPREC;
 
+/// No compression: a value of [`rws_options::compress`].
+pub const RWS_COMPRESS_NONE: c_int = 0;
+/// Balanced compression, the default of the R functions.
+pub const RWS_COMPRESS_BALANCED: c_int = 1;
+/// Fast compression, which skips the optional searches.
+pub const RWS_COMPRESS_FAST: c_int = 2;
+/// Compact compression, which tries every optional encoding.
+pub const RWS_COMPRESS_COMPACT: c_int = 3;
+
 /// How to write. A function that takes options accepts a null pointer for
 /// the defaults, which are also what [`Default`] gives.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct rws_options {
-    /// Nonzero to compress the output. Reading needs no option.
+    /// One of the `RWS_COMPRESS_` values; any other is an R error.
+    /// Reading needs no option.
     pub compress: c_int,
 }
 
@@ -99,15 +109,6 @@ extern "C-unwind" {
 
     /// Serialize a single object to a raw vector.
     pub fn rws_serialize(object: SEXP, options: *const rws_options) -> SEXP;
-
-    /// Save with compact compression, trying all optional encodings by default.
-    pub fn rws_save_compact(env: SEXP, path: *const c_char);
-
-    /// Write with compact compression, trying all optional encodings by default.
-    pub fn rws_write_compact(object: SEXP, path: *const c_char);
-
-    /// Serialize with compact compression, trying all optional encodings by default.
-    pub fn rws_serialize_compact(object: SEXP) -> SEXP;
 
     /// Reconstruct an object from exactly the bytes produced by [`rws_serialize`].
     /// Their checksum is verified before anything is decoded.
