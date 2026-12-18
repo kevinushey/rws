@@ -410,8 +410,9 @@ workspaces <- list(
   stock_returns = list(
     description = paste(
       "Daily prices of the S&P 500 constituents from 2007 to 2015 as an xts",
-      "matrix, their log returns, a training and a test period, the index,",
-      "and each stock's market beta and volatility."
+      "matrix, their log returns, a training and a test period, each stock's",
+      "market beta, the correlations of the stocks, and the index's returns",
+      "and rolling volatility."
     ),
     data = "qrmdata::SP500_const and qrmdata::SP500, adjusted closing prices.",
     packages = c("qrmdata", "xts", "zoo"),

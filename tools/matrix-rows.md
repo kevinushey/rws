@@ -138,7 +138,7 @@ Model objects also keep vectors with one value per observation, such as
 fitted values, residuals, working weights and linear predictors. When
 observations share predictors, these vectors repeat thousands of distinct
 doubles far apart. Blocks of 256 KiB see each value only a few times,
-and their dictionaries hold at most 16,384 values. The writer can instead
+and their palettes hold at most 2,048 values. The writer can instead
 store an integer or double vector of 1,024 to 524,288 elements as a
 matrix of one column, in the same layout as above. This includes
 one-column matrices, single rows and arrays of more than two dimensions,
