@@ -268,6 +268,10 @@ typedef struct rws_header {
    history, so a file that uses them sets bit 14 as well. */
 #define RWS_VERSION_SUMS RWS_FEATURE(35)
 #define RWS_SUMS_FIRST 9
+/* A derived key after the first RWS_DERIVED_KEYS names a column written
+   through a row map, newest first. A file that names one sets bits 14
+   and 30 as well, and its reader keeps those columns from the start. */
+#define RWS_VERSION_MAPPED_KEYS RWS_FEATURE(37)
 #define RWS_FILTER_COLUMNS4 14
 #define RWS_FILTER_COLUMNS8 15
 
@@ -535,6 +539,11 @@ enum {
 #define RWS_ROW_BUDGET (48u * 1024 * 1024)
 #define RWS_ROW_MAX_ROWS 524288
 
+/* Columns written through a row map have their own history, evicted
+   oldest first, so they never push a row map's source out of the other. */
+#define RWS_MAPPED_KEYS 32
+#define RWS_MAPPED_BUDGET (24u * 1024 * 1024)
+
 /* Both sides derive the mask slots from ordinary literals in stream order.
    The row limits are inclusive. */
 #define RWS_MASK_SLOTS 8
@@ -566,7 +575,7 @@ enum {
   RWS_VERSION_MATRIX_ROWS | RWS_VERSION_STRING_DELTAS | RWS_VERSION_PAYLOAD_WINDOW | \
   RWS_VERSION_ROW_MAPS | RWS_VERSION_MISSING_MASKS | RWS_VERSION_TRANSPOSE | \
   RWS_VERSION_MATRIX_COLUMN | RWS_VERSION_FLOAT32_STRIDES | RWS_VERSION_SUMS | \
-  RWS_VERSION_ROW_PINS \
+  RWS_VERSION_MAPPED_KEYS | RWS_VERSION_ROW_PINS \
 )
 
 /* Room for everything a block has ahead of its data. */

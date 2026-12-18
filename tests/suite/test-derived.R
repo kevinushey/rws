@@ -244,6 +244,170 @@ test_that("sums are tried when seven in eight usable sampled rows agree", {
   })
 })
 
+test_that("columns written through a row map are keys for later derived blocks", {
+  compression_test({
+    skip_if_not(packs_decimals())
+    Sys.setenv(RWS_ROW_MAPS = 1, RWS_DERIVED = 1)
+    set.seed(392)
+    d <- data.frame(x = rnorm(40000L), y = round(50 * rnorm(40000L)))
+    train <- d[d$x > -1, ]
+    row.names(train) <- NULL
+    fit <- lm.fit(cbind(1, train$x), train$y)
+    r <- fit$residuals
+    fitted <- fit$fitted.values
+    expect_identical(fitted, train$y - r)
+
+    x <- list(d, train, r, fitted)
+    bytes <- rws_serialize(x, "compact")
+    expect_true(has_row_map(bytes))
+    expect_true(has_feature(bytes, 35))
+    expect_true(has_feature(bytes, 37))
+    expect_identical(bytes, written_bytes(x, "compact"))
+    expect_true(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE))
+    # The response is the newest mapped column, numbered after the 16
+    # keys that older readers keep. The residuals are the newest key.
+    at <- derived_headers(bytes)
+    expect_length(at, 2L)
+    expect_identical(bytes[at], as.raw(c(10, 10)))
+    expect_identical(bytes[at + 1L], as.raw(c(17, 17)))
+    expect_identical(bytes[at + 2L], as.raw(c(1, 1)))
+    expect_lt(length(bytes) - length(rws_serialize(x[1:3], "compact")), 200L)
+
+    # Readers keep the mapped columns only when the header asks.
+    unmarked <- bytes
+    unmarked[flags_byte + 4L] <- unmarked[flags_byte + 4L] & as.raw(0xdf)
+    expect_error(rws_unserialize(redigest(unmarked)), "invalid derived column key")
+    # train has two mapped columns.
+    past <- bytes
+    past[at[1] + 1L] <- as.raw(19)
+    expect_error(rws_unserialize(redigest(past)), "invalid derived column key")
+    past[at[1] + 1L] <- as.raw(18)
+    expect_false(identical(rws_unserialize(redigest(past))[[4]], fitted))
+
+    # A mapped second key alone also needs bit 37.
+    x <- list(d, train, r, r - train$y)
+    bytes <- rws_serialize(x, "compact")
+    expect_true(has_feature(bytes, 37))
+    at <- derived_headers(bytes)
+    expect_identical(bytes[at], as.raw(c(10, 10)))
+    expect_identical(bytes[at + 1L], as.raw(c(1, 1)))
+    expect_identical(bytes[at + 2L], as.raw(c(17, 17)))
+    expect_true(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE))
+
+    # Without derived blocks the writer keeps no mapped columns.
+    Sys.setenv(RWS_DERIVED = 0)
+    bytes <- rws_serialize(x, "compact")
+    expect_true(has_row_map(bytes))
+    expect_false(has_feature(bytes, 37))
+    expect_identical(rws_unserialize(bytes), x)
+  })
+})
+
+test_that("a remainder of a mapped integer column needs no exact arithmetic", {
+  compression_test({
+    Sys.setenv(RWS_ROW_MAPS = 1, RWS_DERIVED = 1)
+    set.seed(396)
+    d <- data.frame(id = sample.int(1000000L, 8192L), b = rnorm(8192L))
+    sub <- d[seq(2L, 8192L, 2L), ]
+    row.names(sub) <- NULL
+    x <- list(d, sub, sub$id %% 100L)
+    bytes <- rws_serialize(x, "compact")
+    expect_true(has_row_map(bytes))
+    expect_true(has_feature(bytes, 37))
+    expect_false(has_feature(bytes, 35))
+    # b is the newest mapped column, then id. The divisor is 100.
+    at <- derived_headers(bytes)
+    expect_identical(bytes[at], as.raw(8))
+    expect_identical(bytes[at + 1L], as.raw(18))
+    expect_identical(bytes[at + 2L], as.raw(100))
+    expect_identical(rws_unserialize(bytes), x)
+  })
+})
+
+test_that("the history of mapped columns evicts its oldest and numbers the rest", {
+  compression_test({
+    skip_if_not(packs_decimals())
+    Sys.setenv(RWS_ROW_MAPS = 1, RWS_DERIVED = 1)
+    set.seed(393)
+    d <- data.frame(a = rnorm(4096), b = rnorm(4096))
+    # Selections of distinct lengths, two mapped columns each. The history
+    # keeps the newest 32 columns, from the fifth selection on.
+    subs <- lapply(1:20, function(i) {
+      sub <- d[-seq_len(i), ]
+      row.names(sub) <- NULL
+      sub
+    })
+    # A difference, so that neither target is a shifted copy of the other.
+    kept <- subs[[5]]$a + subs[[5]]$b
+    evicted <- subs[[4]]$a - subs[[4]]$b
+    x <- c(list(d), subs, list(kept, evicted))
+    bytes <- rws_serialize(x, "compact")
+    expect_true(has_feature(bytes, 37))
+    # Mapped keys count from 17, newest first. The fifteen later
+    # selections take 30 of them, then come b and a of the fifth.
+    at <- derived_headers(bytes)
+    expect_identical(bytes[at], as.raw(9))
+    expect_identical(bytes[at + 1L], as.raw(47))
+    expect_identical(bytes[at + 2L], as.raw(48))
+    expect_true(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE))
+  })
+})
+
+test_that("the history of mapped columns keeps them within 24 MiB", {
+  compression_test({
+    skip_if_not(packs_decimals())
+    Sys.setenv(RWS_ROW_MAPS = 1, RWS_DERIVED = 1)
+    set.seed(394)
+    n <- 524288L
+    d <- data.frame(a = rnorm(n), b = rnorm(n))
+    # Each mapped column takes almost 4 MiB, so the budget holds the
+    # columns of the last three selections, well short of 32 keys.
+    subs <- lapply(1:4, function(i) {
+      sub <- d[-seq_len(i), ]
+      row.names(sub) <- NULL
+      sub
+    })
+    kept <- subs[[2]]$a + subs[[2]]$b
+    evicted <- subs[[1]]$a - subs[[1]]$b
+    x <- c(list(d), subs, list(kept, evicted))
+    bytes <- rws_serialize(x, "compact")
+    at <- derived_headers(bytes)
+    expect_gt(length(at), 0L)
+    expect_true(all(bytes[at] == as.raw(9)))
+    expect_true(all(bytes[at + 1L] == as.raw(21)))
+    expect_true(all(bytes[at + 2L] == as.raw(22)))
+    expect_true(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE))
+  })
+})
+
+test_that("derived blocks look at the newest 16 keys across both histories", {
+  compression_test({
+    skip_if_not(packs_decimals())
+    Sys.setenv(RWS_ROW_MAPS = 1, RWS_DERIVED = 1)
+    set.seed(395)
+    d <- data.frame(a = rnorm(4096), b = rnorm(4096))
+    sub <- d[-1L, ]
+    row.names(sub) <- NULL
+    others <- lapply(1:15, function(i) rnorm(4095))
+    total <- sub$a + sub$b
+
+    # Fifteen later literals of the same length leave room for b alone.
+    x <- c(list(d, sub), others, list(total))
+    bytes <- rws_serialize(x, "compact")
+    expect_length(derived_headers(bytes), 0L)
+    expect_identical(rws_unserialize(bytes), x)
+
+    # Written before the selection, they leave room for both.
+    x <- c(list(d), others, list(sub, total))
+    bytes <- rws_serialize(x, "compact")
+    at <- derived_headers(bytes)
+    expect_identical(bytes[at], as.raw(9))
+    expect_identical(bytes[at + 1L], as.raw(17))
+    expect_identical(bytes[at + 2L], as.raw(18))
+    expect_true(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE))
+  })
+})
+
 test_that("unrelated data and losing predictions leave the format alone", {
   compression_test({
     set.seed(164)

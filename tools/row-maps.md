@@ -34,7 +34,8 @@ Subsequent references carry just a marker, slot and mode. This can
 miss a saving spread across several small columns. Matching a column
 leaves its attributes, object ID and references intact. Each mapped
 payload decodes into a fresh vector and advances none of the literal
-histories.
+histories. When derived columns are on, it enters a history of its own
+that only [derived blocks](columns.md) use.
 
 ## Order of a workspace
 
@@ -59,7 +60,10 @@ totalling 48 MiB. Derived predictors still see only the first 16 keys
 within 24 MiB. Each literal contributes at most 24 MiB. The reader
 keeps the extended history from the start of the file when bit 30 or
 36 is set. Keys are numbered newest first, so any extra older keys on
-read cannot change the slot of a referenced column.
+read cannot change the slot of a referenced column. The columns written
+through a map take up to another 24 MiB outside these limits: on write
+whenever derived columns are on, and on read when a derived block uses
+one of them.
 
 The writer uses up to 12 MiB of scratch space for fingerprints and the
 lookup table. Both sides need at most 2 MiB for the current row numbers

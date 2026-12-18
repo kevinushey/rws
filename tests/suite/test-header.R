@@ -53,6 +53,11 @@ test_that("invalid header requirements fail before restoring bindings", {
   check(c(flags_byte, 16), c(0x01, 0x02), "one-column row dictionaries require row dictionaries")
   check(c(flags_byte, 16), c(0x01, 0x04), "float32 strides require float32 blocks")
   check(c(flags_byte, 16), c(0x01, 0x08), "column sums require derived columns")
+  # Bit 37 alone, with bit 14 (derived columns) or with bit 30 (row maps).
+  mapped <- "mapped derived keys require derived columns and row maps"
+  check(c(flags_byte, 16), c(0x01, 0x20), mapped)
+  check(c(flags_byte, 13, 16), c(0x01, 0x40, 0x20), mapped)
+  check(c(flags_byte, 15, 16), c(0x01, 0x40, 0x20), mapped)
   # Bit 36 is row pins.
   check(16, 0x10, "block filters require compression")
   check(flags_byte, 0xa1, "does not know") # large window flag without the extension

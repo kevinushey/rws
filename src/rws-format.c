@@ -71,6 +71,9 @@ rws_header rws_decode_header(rws_reader* r)
     rws_corrupt("float32 strides require float32 blocks");
   if ((extensions & RWS_VERSION_SUMS) && !(extensions & RWS_VERSION_DERIVED))
     rws_corrupt("column sums require derived columns");
+  if ((extensions & RWS_VERSION_MAPPED_KEYS) &&
+      (extensions & (RWS_VERSION_DERIVED | RWS_VERSION_ROW_MAPS)) != (RWS_VERSION_DERIVED | RWS_VERSION_ROW_MAPS))
+    rws_corrupt("mapped derived keys require derived columns and row maps");
 
   uint8_t allowed = RWS_BASE_FLAGS;
   if (extensions & RWS_VERSION_PAYLOAD_WINDOW) {
@@ -179,8 +182,14 @@ rws_features rws_block_version(const rws_encoding* best, const rws_packing* plan
   if ((best->filter == RWS_FILTER_PACK8 && plan->exponent > RWS_MAX_EXPONENT) ||
       (best->filter == RWS_FILTER_PATCHES8 && best->data[8] > RWS_MAX_EXPONENT))
     version |= RWS_VERSION_GRID;
-  if (version == RWS_VERSION_COLUMNS && best->data[0] >= RWS_DERIVED_FIRST)
-    version = RWS_VERSION_DERIVED | (best->data[0] >= RWS_SUMS_FIRST ? RWS_VERSION_SUMS : 0);
+  if (version == RWS_VERSION_COLUMNS && best->data[0] >= RWS_DERIVED_FIRST) {
+    bool sum = best->data[0] >= RWS_SUMS_FIRST;
+    uint16_t second;
+    memcpy(&second, best->data + 2, 2);
+    version = RWS_VERSION_DERIVED | (sum ? RWS_VERSION_SUMS : 0);
+    if (best->data[1] > RWS_DERIVED_KEYS || (sum && second > RWS_DERIVED_KEYS))
+      version |= RWS_VERSION_MAPPED_KEYS;
+  }
   if (version == RWS_VERSION_PREDICT && best->data[0] >= RWS_ORDERED_FIRST)
     version = RWS_VERSION_ORDERED;
   if (version == RWS_VERSION_FLOAT32 && best->data[0] == RWS_FLOAT32_STRIDE)

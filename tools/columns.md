@@ -16,8 +16,9 @@ Only a smaller block, counting headers, can replace the current winner.
 The writer still compares that result with any proposed subdivision.
 Grouping, linear and mixed-radix blocks set bit 13 in the feature
 bitmap. Derived blocks set bit 14, and sums and differences set bit 35
-as well. Readers check the required features before restoring bindings
-and need no switches.
+as well. A derived block that names a column of a row map sets bit 37.
+Readers check the required features before restoring bindings and need
+no switches.
 
 For a format 1 reader that supports only the first three methods, set
 `RWS_DERIVED=0` when writing. The file still uses format 1 and requires
@@ -113,17 +114,28 @@ Derived columns have a separate 24 MiB budget for up to 16 earlier literal
 integer and double vectors with at least 1,024 rows. A long key can use
 space that would otherwise hold several short ones. Only its first 24 MiB
 are retained if it exceeds the whole budget. Older keys leave first.
-The writer tries the first promising key of the same length, newest first.
-The search for sums and differences compares every pair of those keys. On
-a data frame of 20 columns of 100,000 independent doubles, where the last
-four columns compare 16 keys, it added no measurable time to a compact
-write of 115 ms. Dictionary indices and references do not advance this
-history, and neither do the columns of a [row map](row-maps.md). In
-compact mode a table that is a selection of the rows of an earlier one
-usually takes a row map, so a model fit to it cannot use its response as a
-key. That is why sums save nothing in the benchmark workspace of
-`tools/benchmark.Rmd`. The reader only keeps it when the file uses a
-derived block.
+Dictionary indices and references do not advance this history. The
+reader only keeps it when the file uses a derived block.
+
+In compact mode a table that is a selection of the rows of an earlier one
+usually takes a [row map](row-maps.md). Its columns go into a second
+history of up to 32 keys within another 24 MiB, also oldest first, so
+that a model fit to the table can use its response as a key. They never
+push the source of a later map out of the first history. A block names
+these keys after the first 16, newest first, and a reader keeps them from
+the start of a file that sets bit 37. In the benchmark workspace of
+`tools/benchmark.Rmd`, the fitted values of both models follow from the
+response and residuals, and each table's `gain` from its two delays.
+That took the compact file from 23.46 to 21.25 MB, with no measurable
+change in save or load time. Peak memory grew by 27 MB on save and 22 MB
+on load.
+
+The writer tries the first promising key of the same length, newest first
+across both histories, and looks at no more than 16 of them. The search
+for sums and differences compares every pair of those keys. On a data
+frame of 20 columns of 100,000 independent doubles, where the last four
+columns compare 16 keys, it added no measurable time to a compact write of
+115 ms.
 
 Grouping in particular costs time on both write and read. Compare file
 sizes and timings on representative workspaces before using these switches.

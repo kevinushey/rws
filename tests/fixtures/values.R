@@ -89,6 +89,19 @@ fixture_sums <- function() {
   list(y, r, y - r, total, a, b, a - b)
 }
 
+# The columns of a selection of rows predict later columns: a remainder
+# of one, a difference with an ordinary key, and a sum of two of them.
+# A missing term predicts zero.
+fixture_mapped_keys <- function() {
+  id <- fixture_keys(2048L)
+  d <- data.frame(id = id, y = sqrt(id + 0.5))
+  sub <- d[seq(2L, 2048L, 2L), ]
+  row.names(sub) <- NULL
+  r <- (sub$id %% 97L) / 64 - 0.75
+  r[3] <- NA_real_
+  list(d, sub, sub$id %% 100L, r, sub$y - r, sub$y + sub$id)
+}
+
 fixture_row_maps <- function() {
   id <- fixture_keys(1025L)
   d <- data.frame(id = id, value = (id %% 193L) * 2^-10)

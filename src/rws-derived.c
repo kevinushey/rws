@@ -20,8 +20,31 @@ void rws_free_derived(rws_derived* cache)
     return;
   for (unsigned j = 0; j < cache->kept; j++)
     free(cache->keys[j].data);
+  for (unsigned j = 0; j < cache->mapped_kept; j++)
+    free(cache->mapped[j].data);
   free(cache->map.index);
   free(cache);
+}
+
+/* Copy a key in front of the others, once its caller has made room. */
+static void push(
+  rws_derived* h,
+  source* keys,
+  unsigned* kept,
+  size_t* used,
+  const void* data,
+  size_t rows,
+  size_t bytes,
+  unsigned width
+) {
+  uint8_t* copy = malloc(bytes);
+  if (!copy)
+    Rf_error("rws: cannot allocate derived column key");
+  memcpy(copy, data, bytes);
+  memmove(keys + 1, keys, *kept * sizeof(source));
+  keys[0] = (source) { .data = copy, .rows = rows, .bytes = bytes, .width = width, .age = h->stored++ };
+  (*kept)++;
+  *used += bytes;
 }
 
 static size_t key_bytes(size_t rows, unsigned width)
@@ -82,14 +105,7 @@ void rws_cache_derived(rws_histories* histories, const void* data, size_t rows, 
     memmove(h->keys + j, h->keys + j + 1, (--h->kept - j) * sizeof(source));
   }
 
-  uint8_t* copy = malloc(bytes);
-  if (!copy)
-    Rf_error("rws: cannot allocate derived column key");
-  memcpy(copy, data, bytes);
-  memmove(h->keys + 1, h->keys, h->kept * sizeof(source));
-  h->keys[0] = (source) { copy, rows, bytes, width, 0 };
-  h->kept++;
-  h->used += bytes;
+  push(h, h->keys, &h->kept, &h->used, data, rows, bytes, width);
 
   /* Even when a table needs a longer history, derived blocks must
      refer only to keys retained by readers of the original format. */
@@ -101,6 +117,19 @@ void rws_cache_derived(rws_histories* histories, const void* data, size_t rows, 
       break;
     h->count++;
   }
+}
+
+/* A row map needs the history above, so it already exists. */
+void rws_cache_mapped(rws_derived* h, const void* data, size_t rows, unsigned width)
+{
+  size_t bytes = rows > RWS_MAPPED_BUDGET / width ? RWS_MAPPED_BUDGET : rows * width;
+  while (h->mapped_kept == RWS_MAPPED_KEYS || h->mapped_used + bytes > RWS_MAPPED_BUDGET) {
+    source* oldest = &h->mapped[--h->mapped_kept];
+    h->mapped_used -= oldest->bytes;
+    free(oldest->data);
+  }
+
+  push(h, h->mapped, &h->mapped_kept, &h->mapped_used, data, rows, bytes, width);
 }
 
 /* Header: method, one-based key, u16 divisor, segment count or second
@@ -368,6 +397,40 @@ static bool covers(const source* key, size_t start, size_t count)
   return start < limit && count <= limit - start;
 }
 
+/* A one-based reference: the keys that readers without row maps keep,
+   then the columns written through a row map. NULL if there is none. */
+static const source* resolve(const rws_derived* h, unsigned key)
+{
+  if (key == 0)
+    return NULL;
+  if (key <= RWS_DERIVED_KEYS)
+    return key <= h->count ? &h->keys[key - 1] : NULL;
+
+  key -= RWS_DERIVED_KEYS;
+  return key <= h->mapped_kept ? &h->mapped[key - 1] : NULL;
+}
+
+/* The keys with the target's rows that cover the block, newest first
+   across both histories, and at most RWS_DERIVED_KEYS of them. */
+static unsigned candidates(const rws_derived* h, size_t rows, size_t start, size_t count, unsigned* found)
+{
+  unsigned k = 0, j = 0, m = 0;
+  while (k < RWS_DERIVED_KEYS) {
+    while (j < h->count && (h->keys[j].rows != rows || !covers(&h->keys[j], start, count)))
+      j++;
+    while (m < h->mapped_kept && (h->mapped[m].rows != rows || !covers(&h->mapped[m], start, count)))
+      m++;
+    if (j == h->count && m == h->mapped_kept)
+      break;
+
+    if (m == h->mapped_kept || (j < h->count && h->keys[j].age > h->mapped[m].age))
+      found[k++] = ++j;
+    else
+      found[k++] = RWS_DERIVED_KEYS + ++m;
+  }
+  return k;
+}
+
 static size_t header_size(const plan* p)
 {
   return HEADER + (p->method == AFFINE ? SEGMENT_SIZE * p->parameter : 0);
@@ -375,7 +438,7 @@ static size_t header_size(const plan* p)
 
 static size_t encode(rws_writer* w, const plan* p, const uint8_t* data, size_t n, unsigned width, uint8_t* dest)
 {
-  const source* key = &w->histories.derived->keys[p->key - 1];
+  const source* key = resolve(w->histories.derived, p->key);
   size_t header = header_size(p);
   apply(p, key, data, (uint8_t*) w->workspace.codes, n / width, width);
   rws_shuffle((uint8_t*) w->workspace.codes, (uint8_t*) w->workspace.wholes, n, width);
@@ -409,11 +472,10 @@ size_t rws_encode_derived(rws_writer* w, const uint8_t* data, size_t n, unsigned
   plan p;
   p.start = (uint32_t) start;
   p.second = NULL;
-  for (unsigned j = 0; j < h->count; j++) {
-    const source* key = &h->keys[j];
-    if (key->rows != w->prediction.derived_rows || start + count > key->bytes / key->width)
-      continue;
-    block b = { key, data, width, start, count };
+  unsigned found[RWS_DERIVED_KEYS];
+  unsigned k = candidates(h, w->prediction.derived_rows, start, count, found);
+  for (unsigned j = 0; j < k; j++) {
+    block b = { resolve(h, found[j]), data, width, start, count };
     sample pairs;
     collect(&pairs, &b, 0, count);
     if (!split_plan(&p, &pairs) && (!exact_arithmetic() || !affine_plan(&p, &b, &pairs)))
@@ -421,7 +483,7 @@ size_t rws_encode_derived(rws_writer* w, const uint8_t* data, size_t n, unsigned
 
     /* Try just the first convincing source. Compare the complete result
        against the other filters and any proposed split in write_block(). */
-    p.key = (uint8_t) (j + 1);
+    p.key = (uint8_t) found[j];
     return encode(w, &p, data, n, width, dest);
   }
   return 0;
@@ -442,7 +504,7 @@ static bool agrees(double prediction, double y, unsigned width)
  * fitted values follows from the other two, give or take the last bits
  * of a double. Totals stored next to their parts are similar. Count, for
  * every pair of keys, the sampled rows that their sum or difference
- * comes close to. The history holds at most RWS_DERIVED_KEYS keys, so a
+ * comes close to. candidates() gives at most RWS_DERIVED_KEYS keys, so a
  * sampled row compares at most 360 predictions; tools/columns.md has the
  * time this takes. A true identity holds on every row, and the
  * corrections absorb the rows it misses by rounding. Dummy variables can
@@ -457,18 +519,13 @@ size_t rws_encode_sums(rws_writer* w, const uint8_t* data, size_t n, unsigned wi
   if (!h || count < SAMPLE || !exact_arithmetic())
     return 0;
 
-  const source* keys[RWS_DERIVED_KEYS];
-  unsigned slots[RWS_DERIVED_KEYS];
-  unsigned k = 0;
-  for (unsigned j = 0; j < h->count; j++) {
-    const source* key = &h->keys[j];
-    if (key->rows == w->prediction.derived_rows && covers(key, start, count)) {
-      slots[k] = j;
-      keys[k++] = key;
-    }
-  }
+  unsigned found[RWS_DERIVED_KEYS];
+  unsigned k = candidates(h, w->prediction.derived_rows, start, count, found);
   if (k < 2)
     return 0;
+  const source* keys[RWS_DERIVED_KEYS];
+  for (unsigned a = 0; a < k; a++)
+    keys[a] = resolve(h, found[a]);
 
   /* The first index is the method less SUM. Sums are symmetric, so
      only pairs with a < b count them. */
@@ -512,8 +569,8 @@ size_t rws_encode_sums(rws_writer* w, const uint8_t* data, size_t n, unsigned wi
 
   plan p;
   p.method = (uint8_t) method;
-  p.key = (uint8_t) (slots[first] + 1);
-  p.parameter = (uint16_t) (slots[second] + 1);
+  p.key = (uint8_t) found[first];
+  p.parameter = (uint16_t) found[second];
   p.start = (uint32_t) start;
   p.second = keys[second];
   return encode(w, &p, data, n, width, dest);
@@ -534,10 +591,10 @@ void rws_decode_derived(rws_reader* r, size_t bytes, size_t n, unsigned width, u
     rws_corrupt("invalid derived column transform");
   size_t count = n / width;
   const rws_derived* h = r->histories.derived;
-  if (!h || !p.key || p.key > h->count || (p.method >= SUM && p.parameter > h->count))
+  const source* key = h ? resolve(h, p.key) : NULL;
+  p.second = h && p.method >= SUM ? resolve(h, p.parameter) : NULL;
+  if (!key || (p.method >= SUM && !p.second))
     rws_corrupt("invalid derived column key");
-  const source* key = &h->keys[p.key - 1];
-  p.second = p.method >= SUM ? &h->keys[p.parameter - 1] : NULL;
   if (!covers(key, p.start, count) || (p.second && !covers(p.second, p.start, count)))
     rws_corrupt("invalid derived column offset");
   size_t header = header_size(&p);
