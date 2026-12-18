@@ -306,11 +306,8 @@ static rws_float32_strides float32_strides(SEXP dim, size_t n)
 static void write_payload_reference(rws_writer* w, unsigned slot, size_t size, uint32_t rows)
 {
   const rws_payloads* cache = &w->histories.payloads;
-  if (cache->extended) {
+  if (cache->extended)
     w->versions |= RWS_VERSION_PAYLOAD_WINDOW;
-    if (cache->budget == RWS_PAYLOAD_LARGE_BUDGET)
-      w->flags |= RWS_HEADER_LARGE_WINDOW;
-  }
   if (rows)
     w->versions |= RWS_VERSION_TRANSPOSE;
   else

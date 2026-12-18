@@ -1363,14 +1363,8 @@ test_that("a matching sample still needs the same type, size and every byte", {
     expect_true(has_feature(bytes, 28))
     expect_identical(rws_unserialize(bytes), around)
 
-    # The compact budget also applies to a single literal over 16 MiB.
-    large <- outside[3:4]
-    bytes <- rws_serialize(large, "compact")
-    expect_true(reused(bytes))
-    expect_true(has_feature(bytes, 7))
-    out <- rws_unserialize(bytes)
-    expect_identical(out, large)
-    expect_false(same_object(out[[1]], out[[2]]))
+    # Compact mode has the same budget, and writes both literals over it.
+    expect_false(reused(rws_serialize(outside, "compact")))
 
     for (n in c(16384, 16385, 2^20, 2^20 + 1)) {
       a <- random_raw(n)
@@ -1380,8 +1374,6 @@ test_that("a matching sample still needs the same type, size and every byte", {
         expect_true(reused(bytes))
         extended <- n > 2^20
         expect_identical(bytes[extension_bytes[3]] & as.raw(16), as.raw(if (extended) 16 else 0))
-        wide <- extended && mode == "compact"
-        expect_identical(bytes[flags_byte] & as.raw(128), as.raw(if (wide) 128 else 0))
         expect_identical(rws_unserialize(bytes), pair)
       }
     }
@@ -1511,21 +1503,16 @@ test_that("the payload byte budget counts skipped literals and evicts oldest fir
     for (mode in c("balanced", "compact")) {
       bytes <- rws_serialize(v, mode)
       literals <- sum(written_blocks(bytes)$size) %/% 16384
-      expect_identical(literals, 1025 + if (mode == "balanced") 64 else 0)
+      expect_identical(literals, 1025 + 64)
       expect_identical(rws_unserialize(bytes), v)
       expect_serialized_as_written(v, mode)
-      if (mode == "compact") {
-        # With only 16 MiB the final reference names an evicted slot.
-        bytes[flags_byte] <- bytes[flags_byte] & as.raw(127)
-        expect_error(rws_unserialize(redigest(bytes)), "invalid payload reference")
-      }
 
       # Adding 3 MiB to a full window has to evict both a and b before
-      # testing the next copy of b. The compact window still fits both.
+      # testing the next copy of b.
       multiple <- list(a, b, table, raw(3 * 2^20), base::sum, b[])
       bytes <- rws_serialize(multiple, mode)
       mib <- sum(written_blocks(bytes)$size) %/% 2^20
-      expect_identical(mib, if (mode == "balanced") 21 else 19)
+      expect_identical(mib, 21)
       expect_identical(rws_unserialize(bytes), multiple)
     }
   })
