@@ -83,13 +83,17 @@ set.seed(2)
 hours <- sample(0:8759, n, replace = TRUE)
 inputs$hourly <- 1704067200 + hours * 3600
 
+# Column difference predicts the older of the two most recent columns
+# minus the newer, so the actual time comes first, and all three share a
+# unit. In random order and in whole minutes, the times themselves leave
+# adjacent values and a stride nothing to find.
 set.seed(3)
-scheduled <- 1704067200 + sort(sample(0:(365 * 1440), n, replace = TRUE)) * 60
-actual <- scheduled + 60 * pmax(-10, round(rexp(n, 1 / 15)) - 5)
+scheduled <- sample(0:(365 * 1440), n, replace = TRUE)
+actual <- scheduled + pmax(-10, round(rexp(n, 1 / 15)) - 5)
 inputs$departures <- data.frame(
-  scheduled = scheduled,
   actual = actual,
-  delay = (actual - scheduled) / 60
+  scheduled = scheduled,
+  delay = actual - scheduled
 )
 
 set.seed(4)
@@ -294,7 +298,13 @@ case <- function(
 no_rows <- c(RWS_MATRIX_ROWS = "0")
 
 cases <- list(
-  case("outlier plan", "balanced", "outliers", baseline = "fast"),
+  case(
+    "outlier plan",
+    "balanced",
+    "outliers",
+    baseline = "fast",
+    extra = no_rows
+  ),
   case("subdivision", "balanced", "ranges", baseline = "fast"),
   case("integer differences", "balanced", "meter", "RWS_DELTA"),
   case(
@@ -304,7 +314,13 @@ cases <- list(
     "RWS_DELTA",
     extra = c(RWS_PREDICT = "0")
   ),
-  case("prediction: stride", "balanced", "hourly", "RWS_PREDICT"),
+  case(
+    "prediction: stride",
+    "balanced",
+    "hourly",
+    "RWS_PREDICT",
+    extra = no_rows
+  ),
   case(
     "prediction: column difference",
     "balanced",
@@ -320,10 +336,22 @@ cases <- list(
     extra = no_rows
   ),
   case("float32 strides", "balanced", "float32_grid", "RWS_FLOAT32_STRIDES"),
-  case("grid", "balanced", "thirds", "RWS_GRID"),
-  case("per-element scales", "compact", "significant", "RWS_SCALES"),
+  case("grid", "balanced", "thirds", "RWS_GRID", extra = no_rows),
+  case(
+    "per-element scales",
+    "compact",
+    "significant",
+    "RWS_SCALES",
+    extra = no_rows
+  ),
   case("palette", "compact", "palette", "RWS_PALETTE"),
-  case("double dictionary", "compact", "ratios", "RWS_DOUBLE_DICTIONARY"),
+  case(
+    "double dictionary",
+    "compact",
+    "ratios",
+    "RWS_DOUBLE_DICTIONARY",
+    extra = no_rows
+  ),
   case("patches", "compact", "counts", "RWS_PATCHES"),
   case("missing masks", "compact", "masked", "RWS_MISSING_MASKS"),
   case("missing masks", "compact", "masked_logical", "RWS_MISSING_MASKS"),

@@ -43,9 +43,10 @@ format 1 and the reader must support its other required features.
   value in the block. A common divisor can reduce the differences further.
 * **Common stride.** Divide values by their greatest common divisor before
   compression. Hourly timestamps in seconds often share a factor of 3,600.
-* **Column differences.** Try the difference between the two most recent
-  equal-length key columns. For example, a delay might be close to an
-  actual time minus a scheduled time. Store the residual for every row.
+* **Column differences.** Of the two most recent equal-length key
+  columns, subtract the newer from the older. For example, a delay
+  written after an actual time and then a scheduled time might be close
+  to the first minus the second. Store the residual for every row.
 * **Keyed lookup.** Sample up to 1,024 rows of the first eligible
   nonconstant block. Try one to three earlier equal-length columns.
   Keep the tuple with the most exact hits if it predicts over a quarter
