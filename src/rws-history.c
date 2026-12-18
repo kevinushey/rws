@@ -3,7 +3,7 @@
 #include "rws-internal.h"
 
 /* A skipped literal has a size but no bytes to copy. */
-static void snapshot_payload(rws_payload* entry)
+static void snapshot_payload(rws_histories* histories, rws_payload* entry)
 {
   if (entry->data == NULL || entry->data == entry->snapshot)
     return;
@@ -15,13 +15,14 @@ static void snapshot_payload(rws_payload* entry)
   entry->snapshot = bytes;
   memcpy(bytes, entry->data, entry->size);
   entry->data = bytes;
+  histories->copied += entry->size;
 }
 
-/* A sampled writer can borrow the same bytes as rws_put_payload().
-   The reader and the full search copy them immediately.
+/* A writer borrows the same bytes as rws_put_payload(), whichever search
+   it makes. The reader copies them immediately.
    A skipped literal still takes a slot, but has no bytes to compare. */
 static void remember_payload(
-  rws_payloads* cache,
+  rws_histories* histories,
   uint8_t kind,
   const void* data,
   size_t size,
@@ -29,6 +30,7 @@ static void remember_payload(
   uint32_t rows
 )
 {
+  rws_payloads* cache = &histories->payloads;
   unsigned capacity = cache->budget ? RWS_PAYLOAD_SLOTS : RWS_LEGACY_PAYLOAD_SLOTS;
   if (cache->slots == NULL) {
     cache->slots = calloc(capacity, sizeof(rws_payload));
@@ -55,8 +57,8 @@ static void remember_payload(
   cache->used += size;
   cache->count++;
   cache->next = (cache->next + 1) % capacity;
-  if (!cache->sampled)
-    snapshot_payload(entry);
+  if (!histories->borrow)
+    snapshot_payload(histories, entry);
   else {
     /* Pending borrows form a suffix. Eviction can remove part of it. */
     cache->pending++;
@@ -86,9 +88,9 @@ void rws_remember_literal(
        without copying bytes for literals that cannot be matrices. */
     bool possible_matrix = (tag & RWS_FLAG_ATTR) && (kind == RWS_INT || kind == RWS_REAL);
     if (in_data_table || (cache->transposes_only && !possible_matrix))
-      remember_payload(cache, 0, NULL, size, 0, 0);
+      remember_payload(histories, 0, NULL, size, 0, 0);
     else
-      remember_payload(cache, kind, data, size, hash, matrix_rows);
+      remember_payload(histories, kind, data, size, hash, matrix_rows);
   }
 
   if (kind != RWS_INT && kind != RWS_REAL)
@@ -103,11 +105,12 @@ void rws_remember_literal(
     rws_cache_derived(histories, data, rows, width);
 }
 
-void rws_snapshot_payloads(rws_payloads* cache)
+void rws_snapshot_payloads(rws_histories* histories)
 {
+  rws_payloads* cache = &histories->payloads;
   while (cache->pending) {
     unsigned slot = (cache->next + RWS_PAYLOAD_SLOTS - cache->pending) % RWS_PAYLOAD_SLOTS;
-    snapshot_payload(&cache->slots[slot]);
+    snapshot_payload(histories, &cache->slots[slot]);
     cache->pending--;
   }
 }

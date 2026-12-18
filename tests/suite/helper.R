@@ -498,6 +498,12 @@ write_calls <- function() {
   as.numeric(count)
 }
 
+# Whether this process runs under valgrind, which preloads libraries of its
+# own into the program it runs.
+under_valgrind <- function() {
+  grepl("vgpreload", Sys.getenv("LD_PRELOAD"), fixed = TRUE)
+}
+
 # Writing to memory and writing to a file take different ways through a
 # writer, and have to come to the same bytes.
 expect_serialized_as_written <- function(x, compress = FALSE) {
@@ -510,6 +516,15 @@ expect_serialized_as_written <- function(x, compress = FALSE) {
 # or among the blocks it has written.
 borrowed_size <- function(x, compress = FALSE) {
   .Call(rws:::r_rws_borrowed_size, x, compress)
+}
+
+# How many bytes of the vectors of 'x' rws_serialize() copies to compare
+# later vectors with, rather than leave them where they are until it is
+# done: the payloads that an equal vector can refer to, and the keys of
+# derived columns and of row maps. A vector that several of them hold
+# counts once for each.
+history_copies <- function(x, compress = TRUE) {
+  .Call(rws:::r_rws_history_copies, x, compress)
 }
 
 # What the library's shuffle makes of 'bytes' as elements of 'width' bytes,

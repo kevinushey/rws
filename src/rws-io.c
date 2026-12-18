@@ -578,8 +578,9 @@ void rws_writer_before_callback(rws_writer* w)
   pin(&w->pinned_strings);
 
   if (rws_writer_guards_payloads(w)) {
-    rws_snapshot_payloads(&w->histories.payloads);
+    rws_snapshot_payloads(&w->histories);
     rws_snapshot_keys(&w->histories.lookup);
+    rws_snapshot_derived(&w->histories);
   }
 
   if (w->n_borrowed == 0)
@@ -663,9 +664,10 @@ void rws_writer_start_blocks(rws_writer* w)
   w->histories.lookup.sampled = w->policy.try_predict == RWS_SAMPLE;
   w->histories.transform = w->policy.try_group || w->policy.try_linear || w->policy.try_radix;
   w->histories.derive = w->policy.try_derived;
+  w->histories.borrow = rws_writer_guards_payloads(w);
   w->histories.payloads.enabled = w->policy.try_payloads != RWS_SKIP;
   w->histories.payloads.sampled = w->policy.try_payloads == RWS_SAMPLE;
-  w->histories.payloads.budget = w->policy.mode == RWS_COMPACT ? RWS_PAYLOAD_LARGE_BUDGET : RWS_PAYLOAD_BUDGET;
+  w->histories.payloads.budget = RWS_PAYLOAD_BUDGET;
 
   if (w->stats != NULL)
     w->stats->values[RWS_STAT_metadata] += w->size;

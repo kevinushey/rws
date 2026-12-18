@@ -75,13 +75,10 @@ rws_header rws_decode_header(rws_reader* r)
       (extensions & (RWS_VERSION_DERIVED | RWS_VERSION_ROW_MAPS)) != (RWS_VERSION_DERIVED | RWS_VERSION_ROW_MAPS))
     rws_corrupt("mapped derived keys require derived columns and row maps");
 
-  uint8_t allowed = RWS_BASE_FLAGS;
-  if (extensions & RWS_VERSION_PAYLOAD_WINDOW) {
-    if (!(flags & RWS_HEADER_PAYLOADS) && !(extensions & RWS_VERSION_TRANSPOSE))
-      rws_corrupt("payload window requires payload references");
-    allowed |= RWS_HEADER_LARGE_WINDOW;
-  }
-  if (flags & ~allowed)
+  if ((extensions & RWS_VERSION_PAYLOAD_WINDOW) &&
+      !(flags & RWS_HEADER_PAYLOADS) && !(extensions & RWS_VERSION_TRANSPOSE))
+    rws_corrupt("payload window requires payload references");
+  if (flags & ~RWS_BASE_FLAGS)
     Rf_error("rws: input uses features that this version of rws does not know");
   if ((flags & RWS_HEADER_PAYLOADS) && !(flags & RWS_HEADER_BLOCKS))
     rws_corrupt("payload references require compression");

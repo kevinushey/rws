@@ -353,14 +353,14 @@ typedef struct rws_payload {
 
 typedef struct rws_payloads {
   bool enabled;
-  bool sampled; /* borrow the literal's bytes until the next callback */
+  bool sampled; /* compare nine words of each payload, and one candidate in full */
   bool transposes_only; /* reader can skip non-matrix snapshots */
   bool extended; /* a subsequent reference needs the new slot rules */
   size_t budget; /* zero for a legacy reader */
   size_t used;
   unsigned count;
   unsigned next;
-  unsigned pending; /* newest entries still borrowed by a sampled writer */
+  unsigned pending; /* newest entries still borrowed by a writer */
   rws_payload* slots;
 } rws_payloads;
 
@@ -398,7 +398,8 @@ void rws_free_columns(rws_columns* columns);
 /* Derived columns and row maps share the same bounded history of exact
    numeric bytes. Names are writer-only hints, never object references. */
 typedef struct rws_source {
-  uint8_t* data;
+  const uint8_t* data;
+  uint8_t* copy; /* owned until eviction; NULL while a writer borrows 'data' */
   size_t rows;
   size_t bytes;
   unsigned width;
@@ -431,7 +432,6 @@ typedef struct rws_derived {
   const void* pin_scope; /* the rws_filling of the list holding the pin */
 } rws_derived;
 void rws_free_derived(rws_derived* cache);
-void rws_cache_mapped(rws_derived* cache, const void* data, size_t rows, unsigned width);
 void rws_end_pins(rws_derived* h, const void* scope);
 
 typedef struct rws_masks rws_masks;
@@ -440,8 +440,15 @@ void rws_free_masks(rws_masks* masks);
 
 /* Each cache retains its own slot numbering, precision and bounds.
    Writers enable potential predictors by policy. Readers need only
-   the histories named by the stream header. */
+   the histories named by the stream header.
+
+   A history compares later literals with the bytes of earlier ones. A
+   reader copies them. A writer leaves them in their vectors, which what
+   it writes keeps alive, until rws_writer_before_callback() copies those
+   still in a history: only a callback can change or release a vector. */
 typedef struct rws_histories {
+  bool borrow;   /* writer only */
+  size_t copied; /* bytes of literals copied: payloads and derived keys */
   rws_payloads payloads;
   rws_key_history lookup;
   rws_columns* columns;
@@ -454,6 +461,8 @@ typedef struct rws_histories {
 } rws_histories;
 
 void rws_cache_derived(rws_histories* histories, const void* data, size_t rows, unsigned width);
+void rws_cache_mapped(rws_histories* histories, const void* data, size_t rows, unsigned width);
+void rws_snapshot_derived(rws_histories* histories);
 bool rws_evicts_planned(const rws_histories* histories, size_t rows, unsigned width);
 
 void rws_remember_literal(
@@ -465,7 +474,7 @@ void rws_remember_literal(
   uint32_t matrix_rows,
   bool in_data_table
 );
-void rws_snapshot_payloads(rws_payloads* cache);
+void rws_snapshot_payloads(rws_histories* histories);
 void rws_free_histories(rws_histories* histories);
 
 /* ---- writer ---- */

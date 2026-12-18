@@ -141,7 +141,6 @@ typedef struct rws_header {
 #define RWS_HEADER_PAYLOADS 0x20
 #define RWS_HEADER_SHADOWED 0x40
 
-/* The large window flag is valid only with RWS_VERSION_PAYLOAD_WINDOW. */
 #define RWS_BASE_FLAGS ( \
   RWS_HEADER_BLOCKS | RWS_HEADER_ENCODING | RWS_HEADER_DICTIONARIES | \
   RWS_HEADER_CUSTOM | RWS_HEADER_CHUNKS | RWS_HEADER_PAYLOADS | RWS_HEADER_SHADOWED \
@@ -154,9 +153,8 @@ typedef struct rws_header {
 #define RWS_STRING_DELTA_MARKER (UINT64_MAX - 3)
 
 /* Extended payload references still use one slot byte. With feature
-   bit 28 the ring holds up to 256 literals within 16 or 64 MiB. */
+   bit 28 the ring holds up to 256 literals within 16 MiB. */
 #define RWS_VERSION_PAYLOAD_WINDOW RWS_FEATURE(28)
-#define RWS_HEADER_LARGE_WINDOW 0x80
 
 /* Bit 29 and the length marker UINT64_MAX - 5 were copies of 4 KiB
    chunks of the previous vector, removed before the format was final
@@ -510,7 +508,6 @@ enum {
 #define RWS_LEGACY_PAYLOAD_MAX 1048576
 #define RWS_PAYLOAD_SLOTS 256
 #define RWS_PAYLOAD_BUDGET (16u << 20)
-#define RWS_PAYLOAD_LARGE_BUDGET (64u << 20)
 
 /* Prediction keys are numbered newest first. The 16-bit keys in
    rws-predict.c and fixed-point keys in rws-columns.c retain only the

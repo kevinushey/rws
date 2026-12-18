@@ -5,7 +5,7 @@ attributes.rws	395b94a	none	d678d1eef59cc9be27c55e112ba6cf33	Attribute order, sh
 filters.rws	e2cf3f1	compact	c4c2bbe02051dc5cd9f76a6b51c545a8	Patches, palettes and deltas at both widths
 bindings.rws	395b94a	fast	ceb877cba1f4ea06144bdfd99e0bcda9	Shadowed bindings, frame cells, interrupted promise
 wrapper.rws	395b94a	none	5db73d6bbdf7bfe45d42f1565a51eec0	Shared custom representation
-payload-window.rws	395b94a	compact	241dab50f45c174b5b595d706d704b55	Extended payload history, compact budget and separate copies
+payload-window.rws	23b48c3	compact	3917653bf443e26e4f656b9f06353080	Extended payload history and separate copies
 payloads.rws	395b94a	balanced	1803351b800067d8f6be72e464624238	Balanced payload window, separate copies and matrix row dictionary
 records.rws	395b94a	balanced	c83ab305dfd8309b2608e353488bf34a	Record blocks
 columns.rws	395b94a	compact	541d1af4d98a76a493719ab7a06f80f1	Prediction, linear and derived columns
