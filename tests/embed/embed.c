@@ -1147,14 +1147,11 @@ static int null_path_fails(void)
   return failed;
 }
 
-/* Called before rws_init() is, which is to be an R error. The mode names
-   none, and saying so takes R's error function, which the library has
-   yet to look up. */
+/* Called before rws_init() is, which is to be an R error. 'data' is
+   the options to write with. */
 static SEXP use_uninitialized(void* data)
 {
-  (void) data;
-  rws_options unknown = { -1 };
-  return rws_serialize(R_NilValue, &unknown);
+  return rws_serialize(R_NilValue, data);
 }
 
 /* The handler of that error, with where to note that there was one. */
@@ -1510,8 +1507,11 @@ static void run(void* data)
   /* The error is caught here and not left to R_ToplevelExec(): under R
      4.4 and later on Windows, an error that gets that far in a program
      like this one crashes it now and then, whatever raised it. */
+  /* A mode that names none, which takes R's error function to say so:
+     the library has yet to look it up. */
+  rws_options unknown = { -1 };
   int refused = 0;
-  R_tryCatchError(use_uninitialized, NULL, note_error, &refused);
+  R_tryCatchError(use_uninitialized, &unknown, note_error, &refused);
   if (!refused)
     printf("FAILED: no R error from a call made before rws_init()\n");
 
