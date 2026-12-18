@@ -245,17 +245,6 @@ static uint64_t payload_sample(const uint8_t* data, size_t size)
   return hash;
 }
 
-static uint64_t payload_hash(const uint8_t* data, size_t size)
-{
-  uint64_t hash = 0;
-  for (size_t i = 0; i < size; i += 8) {
-    uint64_t word = 0;
-    memcpy(&word, data + i, size - i < 8 ? size - i : 8);
-    hash = (hash ^ word) * UINT64_C(0x9e3779b97f4a7c15);
-  }
-  return hash;
-}
-
 /*
  * Whether the extents in 'dim' can be read here, with INTEGER_ELT(). R
  * keeps a range given as dimensions as a compact sequence, whose elements
@@ -339,7 +328,7 @@ static void write_payload_reference(rws_writer* w, unsigned slot, size_t size, u
 static int find_payload(const rws_payloads* cache, uint8_t kind, const uint8_t* data, size_t size, uint64_t* hash)
 {
   bool sample = cache->sampled;
-  *hash = sample ? payload_sample(data, size) : payload_hash(data, size);
+  *hash = sample ? payload_sample(data, size) : rws_hash_bytes(data, size);
   for (unsigned i = 0; i < cache->count; i++) {
     unsigned slot = (cache->next + RWS_PAYLOAD_SLOTS - 1 - i) % RWS_PAYLOAD_SLOTS;
     const rws_payload* entry = &cache->slots[slot];
