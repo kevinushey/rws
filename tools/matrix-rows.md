@@ -121,10 +121,11 @@ matrix of one column, in the same layout as above. This includes
 one-column matrices, single rows and arrays of more than two dimensions,
 whose dimensions follow as ordinary attributes. It also includes a
 matrix that neither matrix layout measured (#404): one with 17 to 1,023
-rows or more than 256 columns; one with 2 to 16 rows that the wide
-layout skips, as it does by default in balanced mode, and in compact
-mode below 1,024 columns or 256 KiB; and one whose first varying
-column shows fewer than four repeats in the row dictionary's sample.
+rows; one with 1,024 or more rows and more than 256 columns; one with
+2 to 16 rows that the wide layout skips, as it does by default in
+balanced mode, and in compact mode below 1,024 columns or 256 KiB; and
+one whose first varying column shows fewer than four repeats in the
+row dictionary's sample.
 A matrix that a layout measured and found larger skips the trial,
 which would measure it a second time. A file
 that uses it sets feature bit 33 as well as bit 23, so earlier readers
