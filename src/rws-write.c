@@ -855,9 +855,11 @@ static bool write_chunks(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_t
       w->size = rows * sizeof(uint32_t);
       rws_writer_flush(w, sizeof(uint32_t));
     }
-    for (size_t i = 0; i < rows; i++) {
-      if (count == 0 || indices[i] == count)
-        write_string(w, from[i]);
+    if (count == 0 || count < w->dictionary.count) {
+      for (size_t i = 0; i < rows; i++) {
+        if (count == 0 || indices[i] == count)
+          write_string(w, from[i]);
+      }
     }
     start += (R_xlen_t) rows;
     w->defer_poll = false;
