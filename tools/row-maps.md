@@ -85,15 +85,17 @@ oldest key if every key has one. A source no longer counts once its
 own column is written. The writer adds no pin where no source would be
 evicted, so other streams keep their bytes. A reader with extra older
 keys evicts those first, then the same keys as the writer. Only the
-selection's own columns add a pin: a literal in a nested list or an
-attribute still evicts the oldest key.
+selection's own columns add a pin. A literal in a nested list or an
+attribute adds none, but while pins are active it evicts around them
+like any other key.
 
-Every case in the table below wrote the same bytes with and without
-pins. Two cases lost every column of the selection without them. In
-compact mode against `main` at `c4f0a52`, with the minimum
-milliseconds of five runs:
+Every case under Measurements below wrote the same bytes with pins as
+without. Two other cases lost every column of the selection without
+pins, and the table compares them in compact mode: with row maps off,
+with row maps on at `main` (`c4f0a52`), which has no pins, and with
+pins. Times are the minimum milliseconds of five runs.
 
-| Data | Bytes off | `main` | Pins | Write `main` / pins | Read `main` / pins |
+| Data | Bytes, maps off | `main` | Pins | Write `main` / pins | Read `main` / pins |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Eight columns, 24 others, odd rows with a new first column | 1,543,554 | 1,543,554 | 1,502,493 | 34 / 32 | 1 / 1 |
 | Flights, 20 columns of 2,048 rows, `train` | 4,439,592 | 4,439,591 | 3,323,934 | 723 / 476 | 59 / 47 |

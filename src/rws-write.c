@@ -982,6 +982,8 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
     }
 
     uintptr_t name = names && rws_row_column(items[i]) ? (uintptr_t) STRING_ELT(names, i) : 0;
+    if (name)
+      rws_unplan_rows(w->histories.derived, name);
     looked_up = write_value(w, items[i], false, name);
   }
   w->filling = filling.previous;

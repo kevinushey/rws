@@ -165,6 +165,18 @@ void rws_plan_rows(rws_derived* h, SEXP names, const SEXP* items, size_t n)
   UNPROTECT(1);
 }
 
+/* Whatever it is written as, the column named 'name' no longer needs
+   a pin for its source, not even to cover its own literal. */
+void rws_unplan_rows(rws_derived* h, uintptr_t name)
+{
+  if (!h)
+    return;
+  for (unsigned j = 0; j < h->kept; j++) {
+    if (h->keys[j].name == name)
+      h->keys[j].planned = false;
+  }
+}
+
 void rws_end_plan(rws_derived* h)
 {
   if (!h)
@@ -239,8 +251,6 @@ bool rws_write_rows(rws_writer* w, uintptr_t name, const uint8_t* data, size_t n
   unsigned slot = newest_key(h, name, map->source_rows, width);
   if (slot == h->kept)
     return false;
-  /* mapped or not, this column no longer needs a pin for its source */
-  h->keys[slot].planned = false;
   const uint8_t* source = h->keys[slot].data;
   for (size_t i = 0; i < n; i++) {
     if (memcmp(data + i * width, source + map->index[i] * width, width))

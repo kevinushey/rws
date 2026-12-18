@@ -332,6 +332,30 @@ test_that("pins keep a selection's sources from its own new columns until it end
       expect_false(has_feature(bytes, 34))
       expect_identical(rws_unserialize(bytes), input)
     }
+
+    # Nor when the columns before a new one were written as references,
+    # to the source's own vectors or to copies of their bytes.
+    Sys.setenv(RWS_DEDUP_PAYLOADS = 1)
+    shared <- source
+    shared$score <- rnorm(n)
+    copied <- shared
+    copied[names(source)] <- lapply(source, function(x) x + 0)
+    for (table in list(shared, copied)) {
+      input <- list(source, frame(28L, "x"), table)
+      bytes <- rws_serialize(input, "compact")
+      expect_false(has_feature(bytes, 34))
+      expect_identical(rws_unserialize(bytes), input)
+    }
+
+    # Constant columns are cheaper as literals than as a map, so the pin
+    # comes without one: bit 34 alone has to keep the whole history.
+    constant <- as.data.frame(lapply(1:4, function(i) rep(i * 1.5, n)), col.names = names(source))
+    cheap <- cbind(score = lead$score, selection(constant))
+    input <- list(constant, frame(28L, "x"), cheap)
+    bytes <- rws_serialize(input, "compact")
+    expect_false(has_row_map(bytes))
+    expect_true(has_feature(bytes, 34))
+    expect_identical(rws_unserialize(bytes), input)
   })
 })
 
@@ -340,7 +364,7 @@ test_that("a list pins existing keys at most once, until it ends", {
   header[extension_bytes[3]] <- as.raw(64)
   header[flags_byte + 4L] <- as.raw(4)
   stored <- function(data) c(varints(length(data)), as.raw(0), data)
-  read <- function(...) rws_unserialize(with_digest(c(header, stored(c(..., as.raw(31))))))
+  read <- function(..., start = header) rws_unserialize(with_digest(c(start, stored(c(..., as.raw(31))))))
   pair <- as.raw(c(17, 2))
   pin <- function(mask) c(as.raw(c(251, rep(255, 8), 1)), varints(mask))
   vector <- function(x, before = raw(), tag = 12L) {
@@ -350,6 +374,9 @@ test_that("a list pins existing keys at most once, until it ends", {
   y <- rev(x)
 
   expect_identical(read(pair, vector(x), vector(y, pin(1))), list(x, y))
+  pins_only <- header
+  pins_only[extension_bytes[3]] <- as.raw(0)
+  expect_identical(read(pair, vector(x), vector(y, pin(1)), start = pins_only), list(x, y))
   expect_error(read(pair, vector(x), vector(y, pin(0))), "invalid row pin")
   expect_error(read(pair, vector(x), vector(y, pin(2))), "invalid row pin")
   expect_error(read(pair, vector(x), vector(y, pin(1), tag = 11L)), "invalid row pin")
