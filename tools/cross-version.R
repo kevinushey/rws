@@ -52,13 +52,16 @@ make_list_wrapper <- function() {
   list(l = l, w = w)
 }
 
-# A list that holds, through an environment, a wrapper around itself that
-# knows the list has no missing values: R wraps it from 4.4.0 on, and
-# before is left with the list itself.
+# A list that holds, through two environments, a wrapper around itself
+# that knows the list has no missing values: R wraps it from 4.4.0 on, and
+# before is left with the list itself. The second environment reaches the
+# wrapper again while the first is writing it.
 make_held_list_wrapper <- function() {
-  scope <- new.env(parent = emptyenv())
-  l <- c(list(scope), as.list((1:200) * 0.5))
-  scope$wrapped <- .Internal(wrap_meta(l, NA_integer_, 1L))
+  envs <- list(new.env(parent = emptyenv()), new.env(parent = emptyenv()))
+  l <- c(envs, as.list((1:200) * 0.5))
+  wrapped <- .Internal(wrap_meta(l, NA_integer_, 1L))
+  envs[[1]]$wrapped <- wrapped
+  envs[[2]]$wrapped <- wrapped
   l
 }
 
@@ -252,10 +255,13 @@ check_held_list_wrapper <- function(got) {
   if (length(wrapped) != length(got))
     return(sprintf("the wrapper has %d of the list's %d elements", length(wrapped), length(got)))
 
-  if (address(wrapped[[1]]) != address(got[[1]]) || address(wrapped[[201]]) != address(got[[201]]))
+  if (address(got[[2]]$wrapped) != address(wrapped))
+    return("the two environments no longer hold one wrapper")
+
+  if (address(wrapped[[2]]) != address(got[[2]]) || address(wrapped[[202]]) != address(got[[202]]))
     return("the wrapper and the list no longer share their elements")
 
-  if (!identical(unlist(wrapped[-1]), (1:200) * 0.5))
+  if (!identical(unlist(wrapped[-(1:2)]), (1:200) * 0.5))
     return("the wrapper's elements are wrong")
 
   TRUE

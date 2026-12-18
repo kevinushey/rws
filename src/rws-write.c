@@ -2926,11 +2926,24 @@ static RWS_NOINLINE bool write_held(rws_writer* w, SEXP x, bool force_shared, ui
     kind = vector_kind(type);
   }
 
+  /* A wrapper of a list that knows something about it is written around a
+     twin of the list while the list's elements are being written (see
+     write_wrapper_data()). Reached again from the twin, it has no id yet,
+     and would be written around another twin each time. There it is a
+     list that keeps the data to itself, as below for one whose attributes
+     lead back, and takes its id at its tag. */
+  bool reentered = kind == RWS_WRAP && type == VECSXP && !ALTREP(R_altrep_data1(x)) &&
+    wrapper_reentered(w, x);
+  if (reentered) {
+    wrapped = R_altrep_data1(x);
+    kind = vector_kind(type);
+  }
+
   /* An object with at most one reference is reachable along one path
      only, so it is written inline, and costs no table entry or id. The
      object that was asked for can be the exception: see
      rws_write_object(). */
-  bool shared = force_shared || always_shared(kind) || rws_maybe_shared(x) || x == w->root_object;
+  bool shared = force_shared || reentered || always_shared(kind) || rws_maybe_shared(x) || x == w->root_object;
 
   /* The other exception is an element of a list that is gone through
      twice, as the list and as a wrapper around it, where one of the two is
@@ -2971,7 +2984,7 @@ static RWS_NOINLINE bool write_held(rws_writer* w, SEXP x, bool force_shared, ui
     tag = RWS_SAME_DATA;
 
   /* the vector inside may be reached later */
-  bool lend_data = shares_data && !same_data;
+  bool lend_data = shares_data && !same_data && !reentered;
   if (lend_data)
     shared = true;
 

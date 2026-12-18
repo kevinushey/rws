@@ -359,6 +359,20 @@ test_that("a wrapper is read as a copy under an R without R_tryWrap", {
   expect_true(same_object(wrapped[[1]], out[[1]]))
   expect_identical(wrapped[2:3], list(1, 2))
 
+  # held by many environments in the list, which reach it again while the
+  # twin is written: see "a wrapper with metadata, reached again inside its
+  # list, is written once" in test-sharing.R
+  envs <- lapply(1:3, function(i) new.env(parent = emptyenv()))
+  held <- c(envs, list(1, 2))
+  wrapped <- .Internal(wrap_meta(held, NA_integer_, 1L))
+  for (e in envs)
+    e$wrapped <- wrapped
+  out <- rws_unserialize(rws_serialize(held))
+  wrapped <- out[[1]]$wrapped
+  expect_true(same_object(out[[3]]$wrapped, wrapped))
+  expect_true(same_object(wrapped[[3]], out[[3]]))
+  expect_identical(wrapped[4:5], list(1, 2))
+
   # earlier writers wrote it around the list itself
   expect_error(
     rws_read(file.path("fixtures", "v1", "list-wrapper.rws")),

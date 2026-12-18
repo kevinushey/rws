@@ -322,6 +322,31 @@ test_that("a wrapper whose attributes lead back, reached again inside its list, 
   expect_identical(unclass(out)[201:264], l[201:264])
 })
 
+test_that("a wrapper with metadata, reached again inside its list, is written once", {
+  # The same with a wrapper that knows the list has no missing values. The
+  # first environment writes it around a twin of the list, from which the
+  # second reaches it before it has an id, so it is written as a list
+  # there, and the others refer to that.
+  envs <- lapply(1:200, function(i) new.env(parent = emptyenv()))
+  l <- c(envs, lapply(1:64, function(i) runif(3)))
+  w <- .Internal(wrap_meta(l, NA_integer_, 1L))
+  skip_if_not(is_altrep(w))
+  for (e in envs)
+    e$w <- w
+
+  bytes <- rws_serialize(l, compress = FALSE)
+  expect_lt(length(bytes), 20000)
+
+  out <- rws_unserialize(bytes)
+  inner <- out[[1]]$w
+  for (i in 2:200)
+    expect_true(same_object(out[[i]]$w, inner))
+  expect_length(inner, 264L)
+  for (i in c(1, 200, 201, 264))
+    expect_true(same_object(inner[[i]], out[[i]]))
+  expect_identical(out[201:264], l[201:264])
+})
+
 test_that("wrappers whose attributes lead back, reached from the attributes of their list, share it", {
   # The elements of the list are all written when its attribute leads to
   # the wrappers, so each is written around it, and its data is written
