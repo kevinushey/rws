@@ -65,6 +65,8 @@ rws_header rws_decode_header(rws_reader* r)
 
   if ((extensions & RWS_BLOCK_VERSIONS) && !(flags & RWS_HEADER_BLOCKS))
     rws_corrupt("block filters require compression");
+  if ((extensions & RWS_VERSION_MATRIX_COLUMN) && !(extensions & RWS_VERSION_MATRIX_ROWS))
+    rws_corrupt("one-column row dictionaries require row dictionaries");
 
   uint8_t allowed = RWS_BASE_FLAGS;
   if (extensions & RWS_VERSION_PAYLOAD_WINDOW) {

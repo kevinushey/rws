@@ -290,6 +290,11 @@ test_that("doubles are packed alike wherever in a block the odd element is", {
 })
 
 test_that("doubles are packed alike whatever their elements turn into late in a block", {
+  # A one-column row dictionary could replace the blocks this test reads.
+  old <- Sys.getenv("RWS_MATRIX_ROWS", unset = NA_character_)
+  on.exit(if (is.na(old)) Sys.unsetenv("RWS_MATRIX_ROWS") else Sys.setenv(RWS_MATRIX_ROWS = old))
+  Sys.setenv(RWS_MATRIX_ROWS = 0)
+
   n <- 5000
   quiet_na <- NA_real_ + 1
 
@@ -1092,6 +1097,11 @@ test_that("planes between two that still do not compress are written as they are
 })
 
 test_that("planes are compressed where one of those around them has come to compress", {
+  # A one-column row dictionary could replace the blocks this test reads.
+  old <- Sys.getenv("RWS_MATRIX_ROWS", unset = NA_character_)
+  on.exit(if (is.na(old)) Sys.unsetenv("RWS_MATRIX_ROWS") else Sys.setenv(RWS_MATRIX_ROWS = old))
+  Sys.setenv(RWS_MATRIX_ROWS = 0)
+
   set.seed(366)
   doubles <- block_length(1)
   integers <- block_length(1L)

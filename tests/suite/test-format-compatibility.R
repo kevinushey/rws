@@ -236,6 +236,23 @@ check_fixture("strings", fixture_strings())
 check_fixture("wide", fixture_wide())
 check_fixture("doubles", fixture_doubles())
 
+test_that("a row dictionary restores vectors as single columns", {
+  file <- fixture_path("vector-dictionary")
+  bytes <- readBin(file, "raw", file.size(file))
+  bits <- fixture_features(file)
+  expect_identical(bits[3] & as.raw(128), as.raw(128))
+  expect_identical(bits[5] & as.raw(2), as.raw(2))
+  # The matrix marker, then 1,024 rows and one column, for both widths.
+  layout <- as.raw(c(254, rep(255, 8), 1, 128, 8, 1))
+  expect_length(grepRaw(layout, bytes, fixed = TRUE, all = TRUE), 2L)
+
+  expected <- fixture_vector_dictionary()
+  for (out in read_fixture("vector-dictionary")) {
+    expect_true(identical(out, expected, num.eq = FALSE, single.NA = FALSE))
+    expect_true(same_object(out[[1L]], out[[2L]]))
+  }
+})
+
 test_that("reuses a mask across widths and preserves sharing", {
   bits <- fixture_features(fixture_path("masks"))
   expect_identical(bits[3] & as.raw(0x10), as.raw(0x10))

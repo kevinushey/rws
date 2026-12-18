@@ -224,6 +224,9 @@ typedef struct rws_header {
    or double vector. Its attributes follow in the usual order. */
 #define RWS_VERSION_MATRIX_ROWS RWS_FEATURE(23)
 #define RWS_MATRIX_MARKER (UINT64_MAX - 1)
+/* The same layout with a single column, for any vector the matrix trial
+   skips, including one-column matrices. Dimensions stay attributes. */
+#define RWS_VERSION_MATRIX_COLUMN RWS_FEATURE(33)
 
 /* Row-major data for a wide matrix, preceded by its two dimensions. */
 #define RWS_VERSION_WIDE RWS_FEATURE(26)
@@ -546,7 +549,8 @@ enum {
   RWS_VERSION_DERIVED | RWS_VERSION_GRID | RWS_VERSION_WIDE | RWS_VERSION_VECTOR_CHUNKS | \
   RWS_VERSION_RECORDS | RWS_VERSION_ORDERED | RWS_VERSION_PREFIX | \
   RWS_VERSION_MATRIX_ROWS | RWS_VERSION_STRING_DELTAS | RWS_VERSION_PAYLOAD_WINDOW | \
-  RWS_VERSION_ROW_MAPS | RWS_VERSION_MISSING_MASKS | RWS_VERSION_TRANSPOSE \
+  RWS_VERSION_ROW_MAPS | RWS_VERSION_MISSING_MASKS | RWS_VERSION_TRANSPOSE | \
+  RWS_VERSION_MATRIX_COLUMN \
 )
 
 /* Room for everything a block has ahead of its data. */

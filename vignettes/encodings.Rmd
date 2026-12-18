@@ -45,6 +45,7 @@ In the table below
 - **sampled** means it tries the encoding when a quick sample suggests
   a saving.
 - **opt-in** means it skips the encoding unless the switch is `1`.
+- **indexes** means it does only in the index of a row dictionary.
 - **—** means the mode never tries it.
 
 Writes with `compress = FALSE` use none of these encodings. Each switch is
@@ -60,7 +61,7 @@ its header when it uses the encoding.
 | Shuffled bytes and Zstandard | yes | yes | yes | | |
 | Packed bits, with a decimal scale and up to three exceptions | yes | yes | yes | | |
 | Doubles left unshuffled | sampled | sampled | sampled | | |
-| Reusing a choice on similar blocks | yes | yes | — | | |
+| Reusing a choice on similar blocks | yes | yes | indexes | | |
 | Outlier plan | — | yes | yes | | |
 | Subdivision | — | yes | yes | | |
 | Integer differences | — | sampled | yes | `RWS_DELTA` | 10 |
@@ -95,15 +96,19 @@ its header when it uses the encoding.
 | Equal payloads | — | sampled | yes | `RWS_DEDUP_PAYLOADS` | 5, 7, 28 |
 | Transposed matrices | — | yes | yes | `RWS_TRANSPOSE` | 31 |
 | Vector chunks | — | yes | yes | `RWS_VECTOR_CHUNKS` | 29 |
-| Matrix row dictionary | — | sampled | yes | `RWS_MATRIX_ROWS` | 23 |
+| Matrix row dictionary | — | sampled | sampled | `RWS_MATRIX_ROWS` | 23 |
+| One-column row dictionary | — | sampled | sampled | `RWS_MATRIX_ROWS` | 23, 33 |
 | Wide matrices | — | opt-in | yes | `RWS_MATRIX_ROWS` | 26 |
 
 A few switches depend on others. Transposed matrices and vector chunks
 use the history of equal payloads, so `RWS_DEDUP_PAYLOADS=0` turns all
 three off. Group lookup needs the full prediction search, so trying it
 in balanced mode takes both `RWS_GROUP_LOOKUP=1` and `RWS_PREDICT=1`.
-`RWS_MATRIX_ROWS=0` disables both matrix layouts. A build without
-exact IEEE 754 double division skips the grid and per-element scales.
+`RWS_MATRIX_ROWS=0` disables all three matrix layouts. For the row
+dictionaries, `RWS_MATRIX_ROWS=1` keeps the sample but tries blocks of
+under two bits per element, which balanced mode otherwise skips. A build
+without exact IEEE 754 double division skips the grid and per-element
+scales.
 
 ## What each encoding saved
 
@@ -153,14 +158,16 @@ still costs the time of its trial.
 | Transposed matrices | balanced | `list(m, t(m))` | 2,824,351 | 1,412,182 | 50% | 1.9 → 1.0 | 0.9 → 0.6 |
 | Vector chunks | balanced | `list(x, x[-1])` | 4,138,310 | 2,069,223 | 50% | 4.7 → 2.4 | 2.1 → 1.1 |
 | Matrix row dictionary | balanced | QR matrix of a model with two factors | 428,716 | 37,183 | 91% | 16.0 → 25.0 | 2.8 → 1.1 |
+| One-column row dictionary | balanced | fitted values for 3,000 doses | 342,553 | 177,198 | 48% | 2.0 → 2.6 | 0.6 → 0.3 |
 | Wide matrices | compact | four rows of 50,000 integers | 176,799 | 25,210 | 86% | 4.8 → 9.7 | 0.2 → 0.5 |
 
 These measurements come from commit `e5db931` with R 4.6.1 and the
 bundled Zstandard on an Apple M4 Pro, except the float32 row, which
 comes from commit `56a5239`. Sizes depend only on the build and
 the input. Each time is the median over three R processes of the fastest
-of seven runs. `tools/encodings.R` in the source repository builds the
-inputs and repeats the measurements.
+of seven runs. The one-column row dictionary was measured the same way
+at commit `9e601e4`. `tools/encodings.R` in the source repository builds
+the inputs and repeats the measurements.
 
 ### When encodings overlap
 
@@ -196,7 +203,9 @@ over a power of ten. Up to three distinct exceptions, such as `NA` or
 negative zero, keep their exact bits.
 Fast and balanced modes reuse the choice made on a full block for up
 to seven blocks that look similar. Compact mode considers every block
-on its own.
+on its own, except in the index of a row dictionary. It searches those
+blocks as balanced mode does, adding patches, integer differences and,
+in blocks where many rows repeat the one before, unshuffled frames.
 
 For blocks of at least 8,192 doubles, the **outlier plan** packs a
 narrower range and keeps up to three outlying values as exceptions.
@@ -341,8 +350,11 @@ the most recent vector of 256 KiB to 16 MiB
 The **matrix row dictionary** stores each distinct row of a tall
 integer or double matrix once, sorted, with an index per row. On the
 flight analysis in the benchmark, it took the QR matrix of a linear
-model from 39.8 MB to 12.1 MB in balanced mode. **Wide matrices** of 2
-to 16 rows store each row as its own run of blocks
+model from 39.8 MB to 12.1 MB in balanced mode. The **one-column row
+dictionary** stores other integer and double vectors the same way, when
+a sample shows many distinct values repeating far apart, as fitted
+values and residuals do. **Wide matrices** of 2 to 16 rows store each
+row as its own run of blocks
 ([matrix-rows.md](https://github.com/kevinushey/rws/blob/main/tools/matrix-rows.md)).
 
 ## Measuring an encoding on your own data

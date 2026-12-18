@@ -1,8 +1,9 @@
 # Sorted row dictionaries for numeric matrices
 
 Balanced (the default) and compact modes try a row dictionary for
-integer and double matrices. Set `RWS_MATRIX_ROWS=0` to disable the
-trial in either mode. Fast and uncompressed writes skip it.
+integer and double matrices, and for [other integer and double
+vectors](#plain-vectors) as a single column. Set `RWS_MATRIX_ROWS=0` to
+disable the trial in either mode. Fast and uncompressed writes skip it.
 The reader always recognizes the layout. Only a file that uses it sets
 feature bit 23, so older readers reject those files before restoring
 workspace bindings.
@@ -25,23 +26,38 @@ stored index, without sorting or running any R model code.
 
 ## When the trial runs
 
-The prototype accepts 1,024 to 524,288 rows, 2 to 256 columns and at
-most 64 MiB of numeric data. It samples up to 2,048 rows of the first
+The reader accepts 1,024 to 524,288 rows, 1 to 256 columns and at
+most 64 MiB of numeric data. The matrix trial needs at least two columns. It samples up to 2,048 rows of the first
 four columns, skipping constant samples. Four or more exact repeats
 in the first varying sample trigger a size check. This heuristic
 can miss useful dictionaries, especially with periodic rows.
 
-The writer measures the usual blocks using the selected compression
-mode. Balanced mode skips the sort if those blocks already take less
-than two bits per element. This can miss savings on correlated binary
-columns. Set `RWS_MATRIX_ROWS=1` to bypass this cutoff. Compact mode
-always proceeds after the initial sample.
+In balanced mode the writer first measures the usual blocks, and skips
+the sort if they already take less than two bits per element. This can
+miss savings on correlated binary columns. Set `RWS_MATRIX_ROWS=1` to
+bypass this cutoff. Compact mode always proceeds after the initial
+sample.
 
-The writer then measures the index and dictionary blocks. It reserves
-up to 40 bytes for the marker and three counts and checks the reader's
-expansion limit. It encodes the winner again to
-avoid keeping either compressed candidate in memory. The extra arrays
-hold at most 8 MiB on write and 6 MiB on read. The original matrix
+The writer then measures the index and dictionary blocks. Without the
+cutoff, it measures them first, and the usual blocks only until they are
+the larger, so most of the literal is never encoded when the dictionary
+wins. It reserves up to 40 bytes for the marker and three counts and
+checks the reader's expansion limit. It encodes the winner again to
+avoid keeping either compressed candidate in memory.
+
+The index takes the block search of balanced mode, in compact mode
+too, with three of compact mode's further searches added back: patches,
+for rows that are nearly all a few of the dictionary's; deltas, for rows
+in a slowly changing order; and plain frames, for runs of equal rows.
+Plain frames are tried only on blocks where at least a quarter of the
+rows repeat the row before, as none stored a block smaller below that. Compact
+mode's full search nearly doubled the time to write an index. The rest
+of it stored one smaller only once on the workspaces below, by 154
+bytes in the benchmark workspace, and by under 1% on generated matrices
+whose rows were nearly all four or sixteen of the dictionary's. With
+this search, compact mode wrote the QR matrix of the larger flight
+model to the same bytes in 233 ms instead of 323. For a matrix, the
+extra arrays hold at most 8 MiB on write and 6 MiB on read. The original matrix
 enters the ordinary prediction and payload histories once.
 
 For example, a 131,072 by 16 matrix of random binary integers took
@@ -92,6 +108,86 @@ for (mode in c("balanced", "compact")) {
   print(data.frame(mode, before = length(before), after = length(after)))
 }
 ```
+
+## Plain vectors
+
+Model objects also keep vectors with one value per observation, such as
+fitted values, residuals, working weights and linear predictors. When
+observations share predictors, these vectors repeat thousands of distinct
+doubles far apart. Blocks of 256 KiB see each value only a few times,
+and their dictionaries hold at most 16,384 values. The writer can instead
+store an integer or double vector of 1,024 to 524,288 elements as a
+matrix of one column, in the same layout as above. This includes
+one-column matrices, single rows and arrays of more than two dimensions,
+whose dimensions follow as ordinary attributes. A file
+that uses it sets feature bit 33 as well as bit 23, so earlier readers
+reject it before restoring workspace bindings. Without bit 33, a reader
+rejects a single column as an invalid matrix.
+
+The trial runs after vector chunks and before missing masks. It samples
+up to 2,048 elements and skips a vector when most of them are `NA`,
+including `NA` quieted by arithmetic. Leaving out `NA`, it needs four or
+more exact repeats, but repeats among at most two in five sampled
+values: with fewer distinct values, the usual blocks already pack or
+match most of what a dictionary saves. It skips integers whose distinct
+sampled values fill an eighth of their sampled range, as flight numbers
+do, since blocks pack them into at most three bits more than their index
+would take. At least a quarter of sampled neighbors must rise and a
+quarter fall, so nearly sorted vectors such as times and dates are
+skipped. Their repeats already sit together. The other rules above apply
+unchanged, including the size check, the two-bit cutoff in balanced mode
+and the prediction history.
+
+A vector that takes the dictionary skips the trial of missing masks,
+which would otherwise come next. The reader records masks only for
+ordinary literals, so trying masks first would need a way to measure
+them without changing their history. On the flights with
+`na.action = na.exclude` model output, masks saved nothing on top of
+`arr_delay` in compact mode, while the dictionary saved 27% of the
+fitted values and 38% of the residuals.
+
+A single column numbers its distinct values as they first appear, in a
+hash table at most half full, and then sorts only those, with a radix
+sort of 11 bits per pass that skips passes where every value shares a
+digit. That gives the order and the first rows that a stable sort of
+every row would, in about a third of the time on the fits below. The
+table and the sort take the place of the column buffer, so the writer's
+extra arrays hold up to 16 MiB for a single column of 524,288 elements.
+
+These are bytes written to memory and the minimum of nine save times,
+alternating the writer of `74c7655` with that of `506add5` in one
+process on Apple silicon with R 4.6.1. The benchmark workspace holds the flight analysis
+of `tools/benchmark.Rmd`. The glm fit predicts `arr_delay > 15` from
+`dep_delay`, `distance` and `carrier` on its training flights. The lmer
+fit adds random intercepts for `carrier / origin` to `arr_delay ~
+dep_delay + distance`. The forest has 50 ranger trees for
+`ggplot2::diamonds` prices. Loads took at most 3 ms more in balanced
+mode and 5 ms more in compact mode. The last column is the extra save
+time per MiB saved. In compact mode the benchmark workspace and the glm
+fit were saved faster than before, because their QR matrices take the
+lighter index search described above.
+
+| Mode | Input | Before | After | Saved | Save (ms) | ms/MiB |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Balanced | Benchmark workspace | 32,979,647 | 31,433,457 | 4.7% | 299 → 314 | 11 |
+| Balanced | glm fit | 17,336,742 | 13,296,236 | 23.3% | 221 → 236 | 4 |
+| Balanced | lmer fit | 5,716,765 | 4,530,665 | 20.7% | 56 → 68 | 10 |
+| Balanced | Random forest | 9,631,201 | 9,048,822 | 6.0% | 199 → 254 | 97 |
+| Compact | Benchmark workspace | 24,594,936 | 23,325,737 | 5.2% | 1,147 → 1,065 | < 0 |
+| Compact | glm fit | 13,502,704 | 11,234,025 | 16.8% | 829 → 675 | < 0 |
+| Compact | lmer fit | 4,685,346 | 3,729,919 | 20.4% | 244 → 250 | 6 |
+| Compact | Random forest | 6,586,425 | 6,342,082 | 3.7% | 447 → 572 | 533 |
+
+`ggplot2::diamonds`, `nycflights13::weather` and 300,000 random doubles
+and integers kept their sizes, taking at most 1 ms longer. A winning
+trial still encodes the dictionary twice, to measure and to write it.
+That costs most where the dictionary saves least. In the forest, 39% of
+the split values are distinct, and the dictionary saves 5% to 11% of
+each tree's split values. No sampled measure tried separated those
+vectors from fitted values: neither the share of distinct values, nor
+the bits each value takes, nor whether the values pack as decimals,
+since the forest mixes decimal split points with full-precision leaf
+means.
 
 ## Matrices with few rows
 

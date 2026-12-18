@@ -368,7 +368,7 @@ static SEXP r_rws_borrowed_size(SEXP object, SEXP compress)
   borrowed_call call;
   memset(&call, 0, sizeof(call));
   call.object = object;
-  call.writer.policy = rws_policy_for(as_compression(compress));
+  rws_set_policy(&call.writer, as_compression(compress));
 
   R_UnwindProtect(borrowed_body, &call, borrowed_cleanup, &call, NULL);
   return Rf_ScalarReal(call.size);
@@ -381,7 +381,7 @@ static void collect_diagnostics(SEXP object, rws_compression compression, rws_di
   memset(&call, 0, sizeof(call));
   call.writer.stats = stats;
   call.object = object;
-  call.writer.policy = rws_policy_for(compression);
+  rws_set_policy(&call.writer, compression);
   R_UnwindProtect(borrowed_body, &call, borrowed_cleanup, &call, NULL);
 }
 

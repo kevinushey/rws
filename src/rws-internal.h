@@ -521,6 +521,7 @@ typedef struct rws_compression_policy {
   bool try_derived;
   bool try_row_maps;
   bool text_zstd;   /* compare level 6 on text and metadata */
+  rws_search plain_frames; /* compare an unshuffled frame; see try_unshuffled() */
   rws_search try_records;
   bool try_prefix;
   rws_search try_payloads;
@@ -578,6 +579,9 @@ typedef struct rws_in_progress {
 
 typedef struct rws_writer {
   rws_compression_policy policy;
+  /* What blocks of a dictionary's index are searched with; see
+     rws_set_policy(). */
+  rws_compression_policy index_policy;
   rws_block_workspace workspace;
   rws_diagnostics* stats;
   uint8_t* buffer;
@@ -691,6 +695,7 @@ static inline void rws_category(rws_writer* w, unsigned category)
   rws_mark_category(w->stats, w->size, category);
 }
 
+void rws_set_policy(rws_writer* w, rws_compression mode);
 void rws_writer_open_file(rws_writer* w, const char* path, bool compress);
 void rws_writer_open_memory(rws_writer* w);
 

@@ -401,6 +401,11 @@ static void write_atomic(
                      rws_write_matrix(w, data, (size_t) n, width, rows, &cost);
       if (!written && size >= RWS_VECTOR_CHUNKS_MIN)
         written = rws_write_vector_chunks(w, data, (size_t) n, size, kind, width);
+      /* Values that repeat far apart, as fitted values and residuals do,
+         can take a dictionary as a matrix of one column. */
+      if (!written && !rows && w->policy.try_matrix_rows && n >= RWS_MATRIX_MIN_ROWS &&
+          (kind == RWS_REAL || kind == RWS_INT))
+        written = rws_write_matrix(w, data, (size_t) n, width, (size_t) n, &cost);
       if (!written && w->policy.try_masks)
         written = rws_write_masked(w, data, (size_t) n, kind, cost);
       if (!written) {

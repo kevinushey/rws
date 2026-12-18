@@ -515,6 +515,36 @@ static bool repeated_doubles(const uint8_t* data, size_t n)
   return n >= RWS_PROBE_SIZE && sample_repeats(data, false, 8);
 }
 
+static bool same_element(const uint8_t* a, const uint8_t* b, unsigned width)
+{
+  switch (width) {
+  case 8:
+    return memcmp(a, b, 8) == 0;
+  case 4:
+    return memcmp(a, b, 4) == 0;
+  case 2:
+    return memcmp(a, b, 2) == 0;
+  default:
+    return *a == *b;
+  }
+}
+
+/* Whether to compare an unshuffled frame of a block of elements. A
+   sampled search, which a dictionary's index takes in compact mode, does
+   only where at least a quarter of the elements repeat the one before:
+   no frame stored a block of an index smaller with fewer. */
+static bool try_unshuffled(const rws_writer* w, const uint8_t* data, size_t n, unsigned width)
+{
+  if (w->policy.plain_frames != RWS_SAMPLE)
+    return w->policy.plain_frames == RWS_FULL;
+
+  size_t count = n / width;
+  size_t repeats = 0;
+  for (size_t i = 1; i < count; i++)
+    repeats += same_element(data + (i - 1) * width, data + i * width, width);
+  return repeats * 4 >= count;
+}
+
 /* In compact mode a sparser set of repeats can justify a trial. Check
    both ends and take short runs throughout the interior so that a
    concentration of repeats between the ends can qualify too. If the
@@ -1073,7 +1103,7 @@ static size_t stage_split(
 
     const rws_packing* plan = packed ? &packing : NULL;
     rws_encoding child = encode_block(w, stats, from, size, width, NULL, false, false, plan, &plain);
-    if (w->policy.mode == RWS_COMPACT) {
+    if (try_unshuffled(w, from, size, width)) {
       uint8_t* buffer = space->work + RWS_BLOCK_HEADER_MAX;
       uint8_t* dest = child.data == buffer ? buffer + RWS_BLOCK_SIZE + RWS_BLOCK_HEADER_MAX : buffer;
       size_t bytes = rws_zstd_compress(space->encoder, from, size, dest, size);
@@ -1314,9 +1344,19 @@ static size_t process_block(
     }
   }
 
+  size_t length = rws_encode_block_header(header, n, &best, plan);
+
+  if (follow && !packed_like_trial(trial, &best, length + best.size)) {
+    follow = false;
+    best = encode_block(w, stats, data, n, width, trial, follow, text_zstd, plan, &plain);
+    length = rws_encode_block_header(header, n, &best, plan);
+  }
+
   /* The unshuffled frame is independent of whether the block packed.
-     Use a buffer that the winner no longer needs. */
-  if (w->policy.mode == RWS_COMPACT && rws_is_element_width(width) && try_plain_frame(data, n, width, best.size)) {
+     Use a buffer that the winner no longer needs. It comes after the
+     packed trial's fallback, which would replace it, and a frame that
+     wins ends that trial. */
+  if (rws_is_element_width(width) && try_unshuffled(w, data, n, width) && try_plain_frame(data, n, width, best.size)) {
     if (stats != NULL && width == 8)
       stats->plain_trials++;
     uint8_t* dest = best.data == buffer ? buffer + RWS_BLOCK_SIZE + RWS_BLOCK_HEADER_MAX : buffer;
@@ -1324,13 +1364,10 @@ static size_t process_block(
     rws_encoding frame = { dest, bytes, RWS_CODEC_ZSTD, RWS_FILTER_NONE };
     if (frame.size != 0)
       consider(&best, &frame, n, plan);
-  }
-  size_t length = rws_encode_block_header(header, n, &best, plan);
-
-  if (follow && !packed_like_trial(trial, &best, length + best.size)) {
-    follow = false;
-    best = encode_block(w, stats, data, n, width, trial, follow, text_zstd, plan, &plain);
-    length = rws_encode_block_header(header, n, &best, plan);
+    if (best.data == dest) {
+      follow = false;
+      length = rws_encode_block_header(header, n, &best, plan);
+    }
   }
 
   if (use_plain || follow) {

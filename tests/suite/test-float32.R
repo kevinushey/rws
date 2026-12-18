@@ -3,6 +3,9 @@ source("fixtures/values.R", local = TRUE)
 test_that("doubles that are floats are written as 32-bit keys without changing bits", {
   compression_test({
     Sys.unsetenv(compression_switches)
+    # A one-column row dictionary saves more on a series whose values
+    # repeat far apart. These tests read the vector's own blocks.
+    Sys.setenv(RWS_MATRIX_ROWS = 0)
     set.seed(380)
     # The floats nearest hundredths of a slowly changing series, as a
     # float32 grid holds them. Two full blocks and a short final one.
@@ -120,6 +123,7 @@ test_that("compact mode alone writes the keys when they are smaller", {
 test_that("a block that starts at zero takes differences in both modes", {
   compression_test({
     Sys.unsetenv(compression_switches)
+    Sys.setenv(RWS_MATRIX_ROWS = 0)
     set.seed(383)
     # Larger steps than a double dictionary can hold.
     x <- as_float32(round(cumsum(rnorm(32768, 0, 2)), 2))

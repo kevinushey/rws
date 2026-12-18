@@ -19,6 +19,7 @@ test_that("balanced and compact store sorted rows and one index for the whole ma
         Sys.unsetenv("RWS_MATRIX_ROWS")
         after <- rws_serialize(m, mode)
         expect_true(has_feature(after, 23))
+        expect_false(has_feature(after, 33))
         expect_lt(length(after), length(before))
         expect_identical(written_bytes(m, mode), after)
         Sys.setenv(RWS_MATRIX_ROWS = 0)
@@ -28,6 +29,247 @@ test_that("balanced and compact store sorted rows and one index for the whole ma
         after[extension_bytes[2]] <- as.raw(bitwAnd(as.integer(after[extension_bytes[2]]), 127L))
         expect_error(rws_unserialize(redigest(after)), "invalid matrix row dictionary")
       }
+    }
+  })
+})
+
+test_that("a vector whose values repeat far apart takes a dictionary of one column", {
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    set.seed(374)
+    ids <- sample.int(5000L, 65536L, TRUE)
+    values <- rnorm(5000L)
+    values[1:8] <- c(0, -0, NA_real_, NaN, -NaN, Inf, -Inf, pi)
+    fitted <- values[ids]
+    attr(fitted, "note") <- "keep the original order"
+    # Keys that share their low or high digits skip some passes of the sort.
+    cases <- list(
+      fitted,
+      as.numeric(sample.int(1000000L, 5000L))[ids],
+      replace(sample.int(2^30, 5000L)[ids], 7L, NA_integer_),
+      # Few values in a narrow range still need fewer bits as an index.
+      sample.int(60000L, 5000L)[ids],
+      matrix(values[ids], ncol = 1),
+      # The fewest elements, all of them sampled, a third of them repeats.
+      local({
+        v <- rnorm(680L)
+        sample(c(v, v[sample.int(680L, 344L)]))
+      }),
+      # The most, with the largest table of distinct values.
+      rnorm(200000L)[sample.int(200000L, 524288L, TRUE)]
+    )
+    for (mode in c("balanced", "compact")) {
+      for (x in cases) {
+        Sys.setenv(RWS_MATRIX_ROWS = 0)
+        before <- rws_serialize(x, mode)
+        Sys.unsetenv("RWS_MATRIX_ROWS")
+        after <- rws_serialize(x, mode)
+        expect_true(has_feature(after, 23))
+        expect_true(has_feature(after, 33))
+        expect_lt(length(after), length(before))
+        expect_identical(written_bytes(x, mode), after)
+        restored <- rws_unserialize(after)
+        expect_true(identical(restored, x, num.eq = FALSE, single.NA = FALSE, attrib.as.set = FALSE))
+        expect_identical(writeBin(as.vector(restored), raw()), writeBin(as.vector(x), raw()))
+      }
+
+      # A shifted copy reuses chunks of the first vector, not a second dictionary.
+      shifted <- list(values[ids], values[ids][-1L])
+      bytes <- rws_serialize(shifted, mode)
+      expect_true(has_feature(bytes, 29))
+      expect_true(has_feature(bytes, 33))
+      expect_lt(length(bytes), length(rws_serialize(values[ids], mode)) + 100)
+      expect_true(identical(rws_unserialize(bytes), shifted, num.eq = FALSE, single.NA = FALSE))
+    }
+  })
+})
+
+test_that("compact mode searches a dictionary's index as balanced mode does with patches and deltas", {
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    # The blocks that hold the index of a matrix of 65,536 rows.
+    index <- function(bytes) {
+      blocks <- written_blocks(bytes)
+      start <- which(blocks$size >= 1024L)[1L]
+      end <- start - 1L + match(65536L * 4L, cumsum(blocks$size[start:nrow(blocks)]))
+      blocks[start:end, c("size", "filter", "written")]
+    }
+    # Nearly all rows are one of a few.
+    skewed <- function(common, rate) {
+      x <- rbind(matrix(sort(rnorm(2L * common)), common), matrix(rnorm(6000L) + 10, 3000L))
+      x[ifelse(runif(65536L) < rate, sample.int(common, 65536L, TRUE), common + sample.int(3000L, 65536L, TRUE)), ]
+    }
+
+    # Compact mode's further searches would split this index by planes.
+    set.seed(2)
+    x <- list(skewed(16L, 0.995), sort(runif(50000L)))
+    compact <- rws_serialize(x, "compact")
+    Sys.setenv(RWS_PATCHES = 1, RWS_DELTA = 1)
+    balanced <- rws_serialize(x, "balanced")
+    Sys.unsetenv(c("RWS_PATCHES", "RWS_DELTA"))
+    expect_true(has_feature(compact, 23))
+    expect_identical(index(compact), index(balanced))
+    # The vector after it takes compact mode's search again.
+    blocks <- written_blocks(compact)
+    expect_identical(tail(blocks$filter[blocks$size >= 1024L], 2L), c("predict", "predict"))
+    expect_true(identical(rws_unserialize(compact), x, num.eq = FALSE))
+
+    # Of the further searches, an index keeps patches, deltas, and plain
+    # frames for blocks with runs of equal rows.
+    set.seed(1)
+    expect_identical(unique(index(rws_serialize(skewed(4L, 0.999), "compact"))$filter), "patches")
+    set.seed(1)
+    drifting <- matrix(sort(rnorm(20000L)), 10000L)
+    drifting <- drifting[pmin(10000L, pmax(1L, round(seq(1, 10000, length.out = 65536L) + rnorm(65536L, sd = 20)))), ]
+    expect_identical(unique(index(rws_serialize(drifting, "compact"))$filter), "delta")
+    set.seed(4)
+    runs <- matrix(rnorm(8000L), 4000L)[rep(sample.int(4000L, 16384L, TRUE), each = 4L), ]
+    expect_identical(unique(index(rws_serialize(runs, "compact"))$filter), "none")
+    # Runs in one block of four are too few for the whole index.
+    set.seed(4)
+    rows <- matrix(rnorm(8000L), 4000L)
+    x <- rows[c(rep(sample.int(4000L, 16384L, TRUE), each = 4L), sample.int(4000L, 3L * 65536L, TRUE)), ]
+    blocks <- written_blocks(rws_serialize(x, "compact"))
+    filters <- head(blocks$filter[blocks$size >= 1024L], 4L)
+    expect_identical(filters[1L], "none")
+    expect_false(any(filters[-1L] == "none"))
+
+    # A packed block hands the next a trial, and a plain frame still wins
+    # that block: rows from a few next to each other, then runs.
+    set.seed(1)
+    rows <- matrix(sort(rnorm(8000L)), 4000L)
+    x <- rows[c(1000L + sample.int(16L, 65536L, TRUE), rep(sample.int(4000L, 16384L, TRUE), each = 4L)), ]
+    blocks <- written_blocks(rws_serialize(x, "compact"))
+    expect_identical(head(blocks$filter[blocks$size >= 1024L], 2L), c("pack", "none"))
+  })
+})
+
+test_that("a one-column dictionary stores its values in order and each row's place among them", {
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    set.seed(41)
+    wide <- sample(c(-1L, 1L), 65536L, TRUE) * sample.int(2^30, 65536L)
+    # Whole doubles share the radix sort's low digits; the others do not.
+    for (values in list(wide, as.double(wide), wide / 7)) {
+      x <- values[c(seq_len(65536L), sample.int(65536L, 65536L, TRUE))][sample.int(131072L)]
+      index <- match(x, sort(unique(x))) - 1L
+      for (mode in c("balanced", "compact")) {
+        bytes <- rws_serialize(x, mode)
+        expect_true(has_feature(bytes, 33))
+        blocks <- written_blocks(bytes)
+        # Sixteen bits of uniform codes pack smaller than they shuffle.
+        blocks <- blocks[blocks$size >= 1024L, ][1:2, ]
+        expect_identical(blocks$filter, c("pack", "pack"))
+        expect_identical(blocks$compressed, c(FALSE, FALSE))
+        for (k in 1:2) {
+          codes <- index[65536L * (k - 1L) + 1:65536] - blocks$base[k]
+          codes <- packed_codes(codes, blocks$bits[k])
+          expect_identical(bytes[blocks$payload[k] - 1L + seq_along(codes)], codes)
+        }
+        expect_identical(rws_unserialize(bytes), x)
+      }
+    }
+  })
+})
+
+test_that("a one-column dictionary leaves missing masks to later columns", {
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    set.seed(379)
+    fitted <- rnorm(5000L)[sample.int(5000L, 65536L, TRUE)]
+    fitted[sample.int(65536L, 3000L)] <- NA
+    # The reader records masks only for ordinary literals, so the writer
+    # must not record the dictionary's gaps either.
+    gaps <- runif(65536L) < 0.3
+    x <- list(fitted, replace(runif(65536L), gaps, NA), replace(runif(65536L), gaps, NA))
+    bytes <- rws_serialize(x, "compact")
+    expect_true(has_feature(bytes, 33))
+    expect_true(has_feature(bytes, 20))
+    expect_true(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE))
+  })
+})
+
+test_that("a vector needs four repeats in an unsorted, mostly present sample to try a dictionary", {
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    set.seed(376)
+    # Values repeat far apart, except at the 2,048 sampled elements.
+    values <- rnorm(30000L)
+    ids <- sample.int(30000L, 65536L, TRUE)
+    sampled <- seq(1L, 65536L, by = 32L)
+    ids[sampled] <- 1:2048
+    x <- values[ids]
+    wide <- sample.int(2^30, 30000L)[ids]
+    quiet_na <- readBin(as.raw(c(0xa2, 0x07, 0, 0, 0, 0, 0xf8, 0x7f)), "double", 1L, endian = "little")
+    cases <- list(
+      three = 3L, four = 4L, ascending = 4L, descending = 4L,
+      half = 4L, most = 4L, quieted = 4L, half_integer = 4L, most_integer = 4L
+    )
+    for (case in names(cases)) {
+      pairs <- seq_len(cases[[case]]) * 2L
+      y <- if (endsWith(case, "integer")) wide else x
+      y[sampled[pairs]] <- y[sampled[pairs - 1L]]
+      # Sorting keeps each planted pair together.
+      if (case %in% c("ascending", "descending"))
+        y[sampled] <- sort(y[sampled], decreasing = case == "descending")
+      # NA leaves the sample, quieted or not. Half of the sample can be NA.
+      missing <- c(
+        half = 1024L, most = 1025L, quieted = 1024L,
+        half_integer = 1024L, most_integer = 1025L
+      )[case]
+      if (!is.na(missing))
+        y[sampled[2049L - seq_len(missing)]] <- NA
+      if (case == "quieted")
+        y[sampled[1024L]] <- quiet_na
+      for (mode in c("balanced", "compact")) {
+        Sys.setenv(RWS_MATRIX_ROWS = 0)
+        before <- rws_serialize(y, mode)
+        Sys.setenv(RWS_MATRIX_ROWS = 1)
+        after <- rws_serialize(y, mode)
+        tried <- case %in% c("four", "half", "half_integer")
+        expect_identical(has_feature(after, 33), tried)
+        expect_identical(identical(after, before), !tried)
+        expect_true(identical(rws_unserialize(after), y, num.eq = FALSE, single.NA = FALSE))
+      }
+    }
+  })
+})
+
+test_that("a vector of sorted, few, new or packed values keeps its blocks", {
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    set.seed(375)
+    repeated <- rnorm(5000L)[sample.int(5000L, 65536L, TRUE)]
+    key <- sample.int(31L, 4096L, TRUE)
+    # Distinct except for eight sampled pairs, so the trial runs and loses.
+    losing <- rnorm(65536L)
+    sampled <- seq(1L, 65536L, by = 32L)
+    pairs <- seq_len(8L) * 2L
+    losing[sampled[pairs]] <- losing[sampled[pairs - 1L]]
+    cases <- list(
+      sort(repeated),
+      sample(c(1.5, 2.25, 3.125), 65536L, TRUE),
+      runif(65536L),
+      repeated[1:1023],
+      # Like flight numbers, these fill much of their range. An index would
+      # save a little, for many times the time.
+      sample.int(8500L, 3800L)[sample.int(3800L, 65536L, TRUE)],
+      # A losing trial must not move a later reference or predictor key.
+      list(key, losing, key[], runif(31L)[key])
+    )
+    for (mode in c("balanced", "compact")) {
+      for (x in cases) {
+        Sys.setenv(RWS_MATRIX_ROWS = 0, RWS_PREDICT = 1, RWS_DEDUP_PAYLOADS = 1)
+        before <- rws_serialize(x, mode)
+        Sys.setenv(RWS_MATRIX_ROWS = 1)
+        expect_identical(rws_serialize(x, mode), before)
+        Sys.unsetenv(c("RWS_MATRIX_ROWS", "RWS_PREDICT", "RWS_DEDUP_PAYLOADS"))
+      }
+    }
+
+    for (mode in c("none", "fast")) {
+      Sys.setenv(RWS_MATRIX_ROWS = 1)
+      expect_false(has_feature(rws_serialize(repeated, mode), 23))
     }
   })
 })
@@ -191,15 +433,22 @@ test_that("a losing matrix trial leaves the ordinary blocks unchanged", {
 test_that("matrix dimensions, row counts and indexes are checked before use", {
   header <- file_header(rws_serialize(1L, TRUE))
   header[extension_bytes[2]] <- as.raw(128L)
+  # Feature bit 33 permits a single column.
+  column <- header
+  column[flags_byte + 4L] <- as.raw(2L)
   marker <- as.raw(c(254, rep(255, 8), 1))
-  stream <- function(n = 1024, columns = 2, count = 1, index = 0L, tag = 12) {
+  stream <- function(n = 1024, columns = 2, count = 1, index = 0L, tag = 12, values = c(2L, 3L),
+                     prefix = header) {
     data <- c(
       as.raw(tag), marker, varints(c(n, columns, count)),
-      writeBin(rep(index, 1024), raw()), writeBin(c(2L, 3L), raw()), as.raw(31)
+      writeBin(rep(index, 1024), raw()), writeBin(values, raw()), as.raw(31)
     )
-    with_digest(c(header, varints(length(data)), as.raw(0), data))
+    with_digest(c(prefix, varints(length(data)), as.raw(0), data))
   }
   expect_identical(rws_unserialize(stream()), rep(2:3, each = 1024))
+  expect_identical(rws_unserialize(stream(columns = 1, values = 2L, prefix = column)), rep(2L, 1024))
+  expect_identical(rws_unserialize(stream(prefix = column)), rep(2:3, each = 1024))
+  expect_error(rws_unserialize(stream(columns = 1, values = 2L)), "invalid matrix row counts")
   expect_error(rws_unserialize(stream(index = 1L)), "invalid matrix row index")
   expect_error(rws_unserialize(stream(index = -1L)), "invalid matrix row index")
   expect_error(rws_unserialize(stream(count = 0)), "invalid matrix row counts")
@@ -208,7 +457,6 @@ test_that("matrix dimensions, row counts and indexes are checked before use", {
   expect_error(rws_unserialize(stream(n = 524289)), "invalid matrix row counts")
   expect_error(rws_unserialize(stream(n = 524288, columns = 64)), "invalid matrix row counts")
   expect_error(rws_unserialize(stream(columns = 0)), "invalid matrix row counts")
-  expect_error(rws_unserialize(stream(columns = 1)), "invalid matrix row counts")
   expect_error(rws_unserialize(stream(columns = 257)), "invalid matrix row counts")
   expect_error(rws_unserialize(stream(tag = 15)), "invalid matrix row dictionary")
 })
