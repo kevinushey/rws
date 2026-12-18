@@ -159,14 +159,29 @@ test_that("attributes are attached as they were written without SET_ATTRIB and S
   expect_identical(shared_attributes(out), rep(TRUE, 3L))
 
   # dimnames ahead of dim, a comment that is not text, and an object bit
-  # at odds with the class either way, which needs SET_OBJECT one way
+  # at odds with the class either way, which needs one of the two one way
   file <- file.path("fixtures", "v1", "attributes.rws")
   restore_internals(internals)
   expected <- rws_read(file)
-  hide_internals("SET_ATTRIB")
-  expect_serialized_alike(rws_read(file), expected)
-  hide_internals("SET_OBJECT")
+  for (internal in internals) {
+    hide_internals(internal)
+    expect_serialized_alike(rws_read(file), expected)
+    restore_internals(internal)
+  }
+  hide_internals(internals)
   expect_error(rws_read(file), paste(lacks_internal("SET_OBJECT"), "an object bit without a class$"))
+})
+
+test_that("attributes read without SET_ATTRIB are held only by the object", {
+  skip_unless_optional("SET_ATTRIB")
+  # extracting an attribute would mark it as shared, so the writer's
+  # view of the values read is compared instead
+  bytes <- rws_serialize(structure(1:3, note = c(1, 2), other = list("a")), compress = FALSE)
+  expected <- rws_serialize(rws_unserialize(bytes), compress = FALSE)
+
+  hide_internals("SET_ATTRIB")
+  on.exit(restore_internals("SET_ATTRIB"))
+  expect_identical(rws_serialize(rws_unserialize(bytes), compress = FALSE), expected)
 })
 
 test_that("repeated or NULL attributes need SET_ATTRIB", {
@@ -187,8 +202,9 @@ test_that("repeated or NULL attributes need SET_ATTRIB", {
     expect_error(rws_unserialize(b), paste(lacks_internal("SET_ATTRIB"), "repeated or NULL attributes$"))
 })
 
-test_that("an object bit without a class needs SET_OBJECT", {
-  skip_unless_optional("SET_OBJECT")
+test_that("an object bit without a class needs SET_OBJECT or SET_ATTRIB", {
+  internals <- c("SET_ATTRIB", "SET_OBJECT")
+  skip_unless_optional(internals)
   # a list that kept the bit of the class it lost
   bare <- I(1:3)
   bare[1] <- list(4L)
@@ -198,14 +214,19 @@ test_that("an object bit without a class needs SET_OBJECT", {
   marked <- unserialize(rename_tag(serialize(structure(1L, CLASS = 7L, class = "last"), NULL), "CLASS", "class"))
   unmarked <- asS4(list(1L))
   methods::slot(unmarked, "class", check = FALSE) <- "rws_test"
-  values <- list(marked = marked, unmarked = unmarked, factor = factor(c("a", NA)))
-  expect_identical(vapply(values, is.object, NA), c(marked = TRUE, unmarked = FALSE, factor = TRUE))
-  bytes <- lapply(c(list(bare = bare), values), rws_serialize)
+  values <- list(bare = bare, marked = marked, unmarked = unmarked, factor = factor(c("a", NA)))
+  expect_identical(vapply(values, is.object, NA), c(bare = TRUE, marked = TRUE, unmarked = FALSE, factor = TRUE))
+  bytes <- lapply(values, rws_serialize)
 
   hide_internals("SET_OBJECT")
-  on.exit(restore_internals("SET_OBJECT"))
-  expect_error(rws_unserialize(bytes$bare), paste(lacks_internal("SET_OBJECT"), "an object bit without a class$"))
+  on.exit(restore_internals(internals))
   for (name in names(values))
+    expect_serialized_alike(rws_unserialize(bytes[[name]]), values[[name]])
+
+  # the class of 'marked' is repeated, which needs SET_ATTRIB of its own
+  hide_internals("SET_ATTRIB")
+  expect_error(rws_unserialize(bytes$bare), paste(lacks_internal("SET_OBJECT"), "an object bit without a class$"))
+  for (name in c("unmarked", "factor"))
     expect_serialized_alike(rws_unserialize(bytes[[name]]), values[[name]])
 })
 

@@ -532,6 +532,10 @@ static SEXP class_value(SEXP name, SEXP value, void* data)
 }
 
 /*
+ * Without SET_OBJECT, R sets the object bit where it gives an object a
+ * class. SET_ATTRIB then puts the attributes as written in the place of
+ * that class.
+ *
  * Without SET_ATTRIB, each attribute goes through R_do_slot_assign(),
  * which stores the value it is given under any name but .Data, and
  * Rf_setAttrib() stores it there; Rf_setAttrib() would check and rewrite
@@ -540,10 +544,10 @@ static SEXP class_value(SEXP name, SEXP value, void* data)
  * before, whose value they replace, and a NULL value, which they drop or
  * store as a symbol of their own: the comparison after finds both.
  *
- * Without SET_OBJECT, R sets the bit where it gives an object a class, so
- * the first class is given a value R takes and then its own back, as the
- * writer does for a twin (see add_stand_in() in rws-write.c). Nothing in
- * R's API sets the bit of an object without a class.
+ * Without either, the first class is given a value R takes and then its
+ * own back, as the writer does for a twin (see add_stand_in() in
+ * rws-write.c). Nothing in R's API then sets the bit of an object without
+ * a class.
  */
 void rws_attach_without_internals(SEXP x, SEXP attributes, bool object)
 {
@@ -552,6 +556,8 @@ void rws_attach_without_internals(SEXP x, SEXP attributes, bool object)
     data_part = Rf_install(".Data");
 
   if (rws_r.set_attrib != NULL) {
+    if (object && !Rf_isObject(x))
+      Rf_setAttrib(x, R_ClassSymbol, R_BlankScalarString);
     rws_r.set_attrib(x, attributes);
   } else {
     for (SEXP cell = attributes; cell != R_NilValue; cell = CDR(cell)) {

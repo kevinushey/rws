@@ -116,7 +116,7 @@ typedef void* (*rws_lookup_fn)(const char* name, void* data);
  * missing, and leaves the other functions here failing with an error of
  * their own. Of R's internals, only those that every object can need
  * under the running R are needed here, and those that rws stands in for
- * an API function of a newer R with. From R 4.6 on, that leaves two. An
+ * an API function of a newer R with. From R 4.6 on, that leaves none. An
  * R without one of the others makes only the objects that need it fail,
  * with an error that names it: see "Relying on R's internals" in
  * vignettes/implementation.Rmd.

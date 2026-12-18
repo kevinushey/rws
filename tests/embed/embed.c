@@ -1312,8 +1312,8 @@ static const struct {
     "  unserialize(bytes)"
     "})"
   },
-  /* a list that kept the object bit of the class it lost */
-  { "SET_OBJECT", "getRversion() < '4.5.0'", "local({ x <- I(1:3); x[1] <- list(4L); x })" }
+  /* the stand-in for CLEAR_ATTRIB() before 4.5; with SET_ATTRIB, no object needs it */
+  { "SET_OBJECT", "getRversion() < '4.5.0'", NULL }
 };
 
 static SEXP init_without(void* data)
