@@ -54,12 +54,14 @@ static unsigned filter_layout(unsigned filter, unsigned* width)
   case RWS_FILTER_PACK8:
     *width = 8;
     return PACKED;
+  case RWS_FILTER_PATCHES4:
   case RWS_FILTER_PALETTE4:
   case RWS_FILTER_DELTA4:
   case RWS_FILTER_PREDICT4:
   case RWS_FILTER_COLUMNS4:
     *width = 4;
     return SIZED;
+  case RWS_FILTER_PATCHES8:
   case RWS_FILTER_PALETTE8:
   case RWS_FILTER_DELTA8:
   case RWS_FILTER_FLOAT32:

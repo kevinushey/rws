@@ -147,6 +147,11 @@ void rws_read_block_data(rws_reader* r, const rws_block* b, uint8_t* dest)
     memset(r->work + b->filtered_size, 0, RWS_PACK_SLACK);
     rws_decode_delta(r, b->filtered_size, b->size, rws_filter_width(b->filter), dest);
     break;
+  case RWS_FILTER_PATCHES4:
+  case RWS_FILTER_PATCHES8:
+    memset(r->work + b->filtered_size, 0, RWS_PACK_SLACK);
+    rws_decode_patches(r, b->filtered_size, b->size, rws_filter_width(b->filter), dest);
+    break;
   case RWS_FILTER_SHUFFLE4:
   case RWS_FILTER_SHUFFLE8:
     rws_unshuffle(r->work, dest, b->size, rws_filter_width(b->filter));

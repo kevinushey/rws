@@ -674,8 +674,8 @@ than 8,192 values and blocks already below four bits per value. It
 keeps up to 4 MiB of keys from recent columns. Readers of files using
 numeric prediction keep up to 20 MiB of keys.
 
-Compact mode also tries local palettes and predictions based on
-earlier columns. For example, if one column is twice another,
+Compact mode also tries local palettes, sparse patches and predictions
+based on earlier columns. For example, if one column is twice another,
 a linear predictor can reduce the second column to a run of zeros. The
 writer also checks for slopes shared by nearby rows, even when the
 offset changes between groups.

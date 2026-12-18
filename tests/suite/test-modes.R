@@ -345,6 +345,9 @@ test_that("compact enables each size optimization by default", {
   compression_test({
     Sys.unsetenv(compression_switches)
     set.seed(134)
+    counts <- sample.int(511L, 65536L, TRUE)
+    counts[1:2] <- c(1L, 511L)
+    counts[c(101, 30001, 60001)] <- c(NA_integer_, -2000000000L, 2000000000L)
     key <- sample.int(4096L, 32768L, TRUE)
     group <- sample.int(3000L, 65536L, TRUE)
     i <- sample.int(1440L, 32768L, TRUE) - 1L
@@ -361,6 +364,7 @@ test_that("compact enables each size optimization by default", {
       # time first.
       RWS_FLOAT32_STRIDES = matrix(as_float32(as.vector(28000L + outer(key[1:64], 3L * 1:512, "+") + key %% 5L) / 100), 64L),
       RWS_DELTA = cumsum(sample.int(8L, 65536L, TRUE)),
+      RWS_PATCHES = counts,
       RWS_GRID = key * 0.1,
       RWS_PREDICT = as.double(sample.int(10000L, 32768L, TRUE)) * 3600,
       RWS_ALIGN = as.double(sample(c(0:59, rep(c(0, 15, 30, 45), 30)), 65536L, TRUE)),

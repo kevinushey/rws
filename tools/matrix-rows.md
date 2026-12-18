@@ -69,8 +69,9 @@ checks the reader's expansion limit. It encodes the winner again to
 avoid keeping either compressed candidate in memory.
 
 The index takes the block search of balanced mode, in compact mode
-too, with two of compact mode's further searches added back: deltas, for
-rows in a slowly changing order; and plain frames, for runs of equal rows.
+too, with three of compact mode's further searches added back: patches,
+for rows that are nearly all a few of the dictionary's; deltas, for rows
+in a slowly changing order; and plain frames, for runs of equal rows.
 Plain frames are tried only on blocks where at least a quarter of the
 rows repeat the row before, as none stored a block smaller below that. Compact
 mode's full search nearly doubled the time to write an index. The rest

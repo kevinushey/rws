@@ -123,6 +123,8 @@ static const filter_info filters[] = {
   [RWS_FILTER_SHUFFLE8] = { 8, ZSTD_ONLY, 0, 0, COUNTERS(shuffled) },
   [RWS_FILTER_PACK4]    = { 4, PACKED, 0, 0, COUNTERS(packed) },
   [RWS_FILTER_PACK8]    = { 8, PACKED, 0, 0, COUNTERS(packed) },
+  [RWS_FILTER_PATCHES4] = { 4, SIZED, 0, RWS_VERSION_PATCHES, COUNTERS(patches) },
+  [RWS_FILTER_PATCHES8] = { 8, SIZED, 0, RWS_VERSION_PATCHES, COUNTERS(patches) },
   [RWS_FILTER_PALETTE4] = { 4, SIZED, 0, RWS_VERSION_PALETTE, COUNTERS(palette) },
   [RWS_FILTER_PALETTE8] = { 8, SIZED, 0, RWS_VERSION_PALETTE, COUNTERS(palette) },
   [RWS_FILTER_DELTA4]   = { 4, SIZED, 0, RWS_VERSION_DELTA, COUNTERS(delta) },
@@ -174,7 +176,8 @@ void rws_account_method(rws_diagnostics* stats, const rws_encoding* chosen, size
 rws_features rws_block_version(const rws_encoding* best, const rws_packing* plan)
 {
   rws_features version = filters[best->filter].version;
-  if (best->filter == RWS_FILTER_PACK8 && plan->exponent > RWS_MAX_EXPONENT)
+  if ((best->filter == RWS_FILTER_PACK8 && plan->exponent > RWS_MAX_EXPONENT) ||
+      (best->filter == RWS_FILTER_PATCHES8 && best->data[8] > RWS_MAX_EXPONENT))
     version |= RWS_VERSION_GRID;
   if (version == RWS_VERSION_COLUMNS && best->data[0] >= RWS_DERIVED_FIRST) {
     bool sum = best->data[0] >= RWS_SUMS_FIRST;

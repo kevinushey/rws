@@ -4,7 +4,7 @@ compression_switches <- c(
   "RWS_GROUP_LOOKUP",
   "RWS_GROUP", "RWS_LINEAR", "RWS_RADIX", "RWS_DERIVED", "RWS_ALIGN", "RWS_PREDICT",
   "RWS_GRID", "RWS_TEXT_PREFIX", "RWS_STRING_DELTAS",
-  "RWS_DELTA", "RWS_PALETTE",
+  "RWS_DELTA", "RWS_PATCHES", "RWS_PALETTE",
   "RWS_ORDERED", "RWS_FLOAT32", "RWS_FLOAT32_STRIDES", "RWS_LARGE_DICTIONARIES", "RWS_DEDUP_PAYLOADS", "RWS_TEXT_ZSTD", "RWS_RECORDS",
   "RWS_DOUBLE_DICTIONARY", "RWS_MISSING_MASKS", "RWS_TRANSPOSE"
 )
@@ -574,7 +574,7 @@ varint_at <- function(bytes, at) {
 # src/rws-format.h.
 written_blocks <- function(bytes) {
   filters <- c(
-    "none", "shuffle", "shuffle", "pack", "pack", "unassigned", "unassigned",
+    "none", "shuffle", "shuffle", "pack", "pack", "patches", "patches",
     "palette", "palette", "delta", "delta", "float32", "predict", "predict", "column", "column", "double dictionary"
   )
   widths <- c(1, 4, 8, 4, 8)
@@ -620,7 +620,7 @@ written_blocks <- function(bytes) {
         at <- at + 8L * as.integer(special)
     }
 
-    if (codec != 0L || filters[[filter]] %in% c("palette", "delta", "float32", "predict", "column")) {
+    if (codec != 0L || filters[[filter]] %in% c("patches", "palette", "delta", "float32", "predict", "column")) {
       data <- varint_at(bytes, at)
       at <- data[[2]]
       data <- data[[1]]
