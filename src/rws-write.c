@@ -938,6 +938,30 @@ static SEXP frame_names(SEXP x, R_xlen_t n)
   return NULL;
 }
 
+/*
+ * Whether the elements of a list are being written further out already as
+ * they are gone through again, by a wrapper around the list that one of
+ * them leads to. The wrapper is written as a list, or around a twin of the
+ * list (see write_wrapper_data()). Elements with no references of their
+ * own have no ids (see write_held()), and in a chain of such wrappers,
+ * each reached inside the one before, every one would write them all
+ * again. So the elements of this pass get ids, and every pass further out
+ * refers to them from here on. Those that it has written already are
+ * still written twice.
+ */
+static bool elements_repeated(rws_writer* w, SEXP elements)
+{
+  bool repeated = false;
+  for (rws_filling* f = w->filling; f != NULL; f = f->previous) {
+    if (f->list == elements) {
+      f->ids = true;
+      repeated = true;
+    }
+  }
+
+  return repeated;
+}
+
 /* 'elements' as for write_atomic() */
 static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
 {
@@ -965,7 +989,11 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
     w->histories.row_maps = true;
     rws_plan_rows(w->histories.derived, names, items, (size_t) n);
   }
-  rws_filling filling = { elements, w->filling };
+  /* A list's own pass can be inside a wrapper's, but not inside another
+     of its own, so it writes its elements once more at most: see
+     write_held(). Only a wrapper's, which can be one of a chain, looks for
+     another, and an ordinary list does not walk the stack. */
+  rws_filling filling = { elements, w->filling, elements != x && elements_repeated(w, elements) };
   w->filling = &filling;
   for (R_xlen_t i = 0; i < n; i++) {
     if (i + RWS_PREFETCH_AHEAD < n) {
@@ -980,7 +1008,7 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
     }
 
     uintptr_t name = names && rws_row_column(items[i]) ? (uintptr_t) STRING_ELT(names, i) : 0;
-    looked_up = write_value(w, items[i], false, name);
+    looked_up = write_value(w, items[i], filling.ids, name);
   }
   w->filling = filling.previous;
 
@@ -2794,9 +2822,12 @@ static RWS_NOINLINE bool write_held(rws_writer* w, SEXP x, bool force_shared, ui
      beforehand but the list having a second reference, which most lists
      have without a wrapper, so the element is written twice. That costs
      its bytes, and what is read no longer shares it; giving every element
-     of every such list an id costs more. An element that is given an id
-     whatever its references, as a wrapper that shares its data is below,
-     must be found the second time. */
+     of every such list an id costs more. Where the wrapper's pass is the
+     one inside, it gives the elements ids, so that the passes outside
+     refer to those still to come, and a chain of wrappers does not write
+     them again for each: see elements_repeated(). An element that is given
+     an id whatever its references, as a wrapper that shares its data is
+     below, must be found the second time. */
   bool shares_data = wrapped != NULL && rws_maybe_shared(wrapped);
   bool looked_up = shared || shares_data;
   if (looked_up && write_ref(w, x))
