@@ -69,7 +69,7 @@ its header when it uses the encoding.
 | Prediction | — | sampled | yes | `RWS_PREDICT` | 12 |
 | Ordered doubles | — | opt-in | yes | `RWS_ORDERED` | 22 |
 | Float32 values | — | yes | yes | `RWS_FLOAT32` | 11 |
-| Float32 strides | — | sampled | sampled | `RWS_FLOAT32_STRIDES` | 34 |
+| Float32 strides | — | sampled | sampled | `RWS_FLOAT32_STRIDES` | 11, 34 |
 | Grid of products and ratios | — | yes | yes | `RWS_GRID` | 18 |
 | Per-element scales | — | opt-in | yes | `RWS_SCALES` | 19 |
 | Palette | — | opt-in | yes | `RWS_PALETTE` | 9 |
