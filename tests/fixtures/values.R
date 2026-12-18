@@ -79,8 +79,9 @@ fixture_derived <- function() {
 fixture_sums <- function() {
   a <- fixture_keys()
   b <- as.integer((seq_along(a)^2 * 107) %% 65521)
+  # IEEE 754 rounds square roots exactly, unlike logarithms.
   y <- sqrt(a + 0.5)
-  r <- log(b + 2) - 3
+  r <- b / 8192 - 3
   y[5] <- NA_real_
   total <- y + r
   total[2:4] <- c(fixture_negative_zero, fixture_nan, Inf)

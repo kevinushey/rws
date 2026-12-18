@@ -168,6 +168,23 @@ test_that("sums and differences of earlier columns restore a linear fit", {
   })
 })
 
+test_that("sums and differences name their keys by place in the history", {
+  compression_test({
+    skip_if_not(packs_decimals())
+    set.seed(167)
+    a <- rnorm(40000L)
+    b <- rnorm(length(a))
+    # A key of another length and an unrelated one sit between the terms.
+    gap <- rnorm(5000L)
+    noise <- runif(length(a))
+    x <- list(a, gap, b, noise, a - b)
+    bytes <- check_derived(x, c(10, 10))
+    at <- derived_headers(bytes)
+    expect_identical(bytes[at + 1L], as.raw(c(4, 4)))
+    expect_identical(bytes[at + 2L], as.raw(c(2, 2)))
+  })
+})
+
 test_that("integer totals and differences can mix keys of both widths", {
   compression_test({
     skip_if_not(packs_decimals())
@@ -258,6 +275,11 @@ test_that("sums and differences have decoding examples and check both keys", {
   header[flags_byte + 4L] <- as.raw(8)
   first <- rep(c(1 + 2^-27, -101, 0, 101), 512)
   second <- rep(c(2^-27, 0.5, -0, 202), 256)
+  # An overflowing sum or difference predicts positive zero.
+  big <- .Machine$double.xmax
+  first[5:6] <- c(big, -big)
+  second[5:6] <- c(big, big)
+  finite <- function(x) replace(x, !is.finite(x), 0)
   vector <- function(x) c(as.raw(0x0d), varints(length(x)), writeBin(x, raw()))
   items <- c(as.raw(c(0x91, 3)), vector(first), vector(second), as.raw(c(0x8d, 16)))
   prefix <- c(varints(length(items)), as.raw(0), items)
@@ -271,9 +293,11 @@ test_that("sums and differences have decoding examples and check both keys", {
 
   # The newest key is the shorter one, so offsets past it are invalid.
   if (packs_decimals()) {
-    expected <- list(first, second, first[1:16] + second[1:16])
+    expect_identical(first[5] + second[5], Inf)
+    expect_identical(second[6] - first[6], Inf)
+    expected <- list(first, second, finite(first[1:16] + second[1:16]))
     expect_true(identical(rws_unserialize(block(9, 1, id = 2)), expected, num.eq = FALSE))
-    expected[[3]] <- second[1:16] - first[1:16]
+    expected[[3]] <- finite(second[1:16] - first[1:16])
     expect_true(identical(rws_unserialize(block(10, 2)), expected, num.eq = FALSE))
     expected[[3]] <- second[1:16] - second[1:16]
     expect_true(identical(rws_unserialize(block(10, 1)), expected, num.eq = FALSE))

@@ -406,11 +406,12 @@ static bool agrees(double prediction, double y, unsigned width)
  * fitted values follows from the other two, give or take the last bits
  * of a double. Totals stored next to their parts are similar. Count, for
  * every pair of keys, the sampled rows that their sum or difference
- * comes close to. The history holds at most RWS_DERIVED_KEYS keys, so
- * comparing every pair costs about as much per block as reading the
- * sample. A true identity holds on every row, and the corrections absorb
- * the rows it misses by rounding. Dummy variables can agree by chance,
- * which the comparison of complete blocks in write_block() catches.
+ * comes close to. The history holds at most RWS_DERIVED_KEYS keys, so a
+ * sampled row compares at most 360 predictions; tools/columns.md has the
+ * time this takes. A true identity holds on every row, and the
+ * corrections absorb the rows it misses by rounding. Dummy variables can
+ * agree by chance, which the comparison of complete blocks in
+ * write_block() catches.
  */
 size_t rws_encode_sums(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest)
 {

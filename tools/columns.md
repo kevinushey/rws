@@ -113,7 +113,10 @@ integer and double vectors with at least 1,024 rows. A long key can use
 space that would otherwise hold several short ones. Only its first 24 MiB
 are retained if it exceeds the whole budget. Older keys leave first.
 The writer tries the first promising key of the same length, newest first.
-Dictionary indices and references do not advance this history, and
+The search for sums and differences compares every pair of those keys. On
+a data frame of 20 columns of 100,000 independent doubles, where the last
+four columns compare 16 keys, it added no measurable time to a compact write of
+115 ms. Dictionary indices and references do not advance this history, and
 neither do the columns of a [row map](row-maps.md). In compact mode a
 table that is a selection of the rows of an earlier one usually takes a
 row map, so a model fit to it cannot use its response as a key. That is
