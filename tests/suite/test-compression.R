@@ -2148,6 +2148,28 @@ test_that("a large dictionary is kept only where its index is smaller than the r
   Sys.unsetenv("RWS_LARGE_DICTIONARIES")
   expect_true(has_feature(rws_serialize(long, "compact"), 4))
   expect_lt(compact_size(long, NA), compact_size(long, "0"))
+
+  # The indices of a region are a block of 4 bytes a row.
+  dictionaries <- function(x) {
+    Sys.unsetenv("RWS_LARGE_DICTIONARIES")
+    bytes <- rws_serialize(x, "compact")
+    expect_identical(rws_unserialize(bytes), x)
+    blocks <- written_blocks(bytes)
+    sum(blocks$filter == "shuffle" & blocks$size %% 4 == 0 & blocks$size > 200000)
+  }
+
+  # After two trials that keep a dictionary, the rest of the column goes
+  # by the estimate. The third region here has 27 labels, and 12,000
+  # strings used once that follow its indices in the order of the rows.
+  region <- function() sample(rep(sprintf("id-%05d", 1:5500), 12))[1:65536]
+  first <- region()
+  tail <- sample(c(sample(c(letters, NA_character_), 53000, TRUE), sprintf("rare-%05d", 1:12000)))
+  expect_identical(dictionaries(c(first, region(), tail)), 3L)
+
+  # A second trial that is not of the region after the first has nothing
+  # of the first to match: its references are a region of other strings
+  # away, further than the writer looks back.
+  expect_identical(dictionaries(c(first, sprintf("%040d", 1:65536), first)), 2L)
 })
 
 test_that("Sparse numeric patches keep the exact bytes of exceptions", {

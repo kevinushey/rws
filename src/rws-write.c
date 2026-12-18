@@ -572,7 +572,7 @@ static inline uint8_t* encode_reference(uint8_t* out, uint32_t id, uint32_t coun
 #define RWS_REFERENCE_NEW UINT32_MAX
 
 /* The last block of ordinary references that a trial made, for the next
-   trial to compress its own against. */
+   trial to compress the first of its own against. */
 typedef struct text_context {
   uint8_t* bytes; /* room for RWS_BLOCK_SIZE */
   size_t size;
@@ -589,7 +589,8 @@ typedef struct text_trial {
   uint8_t* end;          /* of the bytes gathered in the workspace */
   size_t size;           /* of the blocks compressed so far */
   uint32_t known;        /* strings of the stream, as far as the trial has come */
-  text_context* context; /* NULL for the strings that a dictionary leaves */
+  text_context* context; /* NULL for a trial that neither uses nor leaves one */
+  bool flushed;          /* past its first block */
 } text_trial;
 
 static void trial_flush(text_trial* trial)
@@ -599,27 +600,37 @@ static void trial_flush(text_trial* trial)
   if (n == 0)
     return;
 
-  /* Ordinary references share a block with those around them, and in
-     compact mode a block also draws on the ones before it: see
-     rws_keep_prefix(). An index in between ends both. */
-  uint8_t* compressed = space->work + RWS_BLOCK_SIZE;
-  text_context* context = trial->context;
-  size_t found = 0;
-  if (context != NULL && context->size >= RWS_PREFIX_MIN_SIZE && n >= RWS_PREFIX_MIN_SIZE)
-    found = rws_zstd_prefix(space->encoder, space->work, n, context->bytes, context->size, compressed, n);
-
   /* Text takes level 6 where the writer tries it: see text_block(). */
+  uint8_t* compressed = space->work + RWS_BLOCK_SIZE;
   bool text = trial->w->policy.text_zstd && n >= RWS_FILTER_MIN_SIZE;
-  if (found == 0 && text)
-    found = rws_zstd_text(space->encoder, space->work, n, compressed, n);
-  else if (found == 0)
-    found = rws_zstd_compress(space->encoder, space->work, n, compressed, n);
-  trial->size += found == 0 ? n : found;
+  size_t found = text ?
+    rws_zstd_text(space->encoder, space->work, n, compressed, n) :
+    rws_zstd_compress(space->encoder, space->work, n, compressed, n);
+  if (found == 0)
+    found = n;
 
+  /* Ordinary references draw on those of the region before, which an
+     index in between would end. A block holds the references of two or
+     three regions, and in compact mode is also matched against the
+     blocks before it: see rws_keep_prefix(). Matching against the trial
+     before stands for both, in every mode: with text prefixes off, it
+     still chose better on the inputs of tools/large-dictionaries.md than
+     compressing each region alone. Only the first block of a trial is
+     given that, so that the blocks of one region count the same with a
+     dictionary and without. */
+  text_context* context = trial->context;
   if (context != NULL) {
+    if (!trial->flushed && context->size >= RWS_PREFIX_MIN_SIZE && n >= RWS_PREFIX_MIN_SIZE) {
+      size_t matched = rws_zstd_prefix(space->encoder, space->work, n, context->bytes, context->size, compressed, n);
+      if (matched != 0 && matched + sizeof(uint32_t) < found)
+        found = matched + sizeof(uint32_t);
+    }
     memcpy(context->bytes, space->work, n);
     context->size = n;
   }
+
+  trial->size += found;
+  trial->flushed = true;
   trial->end = space->work;
 }
 
@@ -717,7 +728,7 @@ static bool chunk_saves(
       references[id] = next++;
   }
 
-  text_trial plain = { w, w->workspace.work, 0, w->n_strings, context };
+  text_trial plain = { w, w->workspace.work, 0, w->n_strings, context, false };
   for (size_t i = 0; i < n; i++)
     trial_string(&plain, strings[i], references[indices[i]]);
   trial_flush(&plain);
@@ -739,7 +750,7 @@ static bool chunk_saves(
   }
 
   /* as plan_chunk() reserves, for the dictionary's count and block headers */
-  text_trial kept = { w, w->workspace.work, 32, w->n_strings, NULL };
+  text_trial kept = { w, w->workspace.work, 32, w->n_strings, NULL, false };
   for (size_t j = 0; j < count; j++)
     trial_string(&kept, STRING_ELT(labels, (R_xlen_t) j), references[j]);
   trial_flush(&kept);
@@ -769,9 +780,11 @@ static bool chunk_saves(
 /*
  * A trial of a region takes about as long as writing it does, so only two
  * are made for a column. The first region has to save for the column to
- * have dictionaries at all. The second trial sees what the first could
- * not, which is what ordinary references gain from those before them:
- * what it finds holds for the rest of the column.
+ * have dictionaries at all. The second trial is of the next region that
+ * plan_chunk() gives a dictionary. If that is the region after the first,
+ * it sees what the first could not, which is what ordinary references
+ * gain from those before them. What it finds holds for the rest of the
+ * column.
  */
 static bool write_chunks(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_t tag)
 {
@@ -797,6 +810,10 @@ static bool write_chunks(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_t
       trials++;
     } else if (count != 0) {
       chunk_indices(&w->dictionary, from, rows, count, indices);
+    } else {
+      /* What the first trial left is no longer the region before the
+         second, nor need it still be within the writer's reach. */
+      context.size = 0;
     }
     if (start == 0 && count == 0) {
       UNPROTECT(2);
