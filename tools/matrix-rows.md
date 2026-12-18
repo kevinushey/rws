@@ -153,6 +153,12 @@ digit. That gives the order and the first rows that a stable sort of
 every row would, in about a third of the time on the fits below. The
 table and the sort take the place of the column buffer, so the writer's
 extra arrays hold up to 16 MiB for a single column of 524,288 elements.
+The hash is fixed, so values chosen to collide in it would make the
+table quadratic: 150,000 such values in 524,288 elements took 18 s
+(#388). Once probes past the first slot average eight a row, the writer
+sorts every row instead, which numbers them the same way. That vector
+then takes 0.06 s. Model fits, flights columns and sampled numbers
+averaged under 0.3 probes a row, with no chain longer than 12.
 
 These are bytes written to memory and the minimum of nine save times,
 alternating the writer of `74c7655` with that of `506add5` in one
