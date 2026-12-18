@@ -67,6 +67,8 @@ rws_header rws_decode_header(rws_reader* r)
     rws_corrupt("block filters require compression");
   if ((extensions & RWS_VERSION_MATRIX_COLUMN) && !(extensions & RWS_VERSION_MATRIX_ROWS))
     rws_corrupt("one-column row dictionaries require row dictionaries");
+  if ((extensions & RWS_VERSION_FLOAT32_STRIDES) && !(extensions & RWS_VERSION_FLOAT32))
+    rws_corrupt("float32 strides require float32 blocks");
 
   uint8_t allowed = RWS_BASE_FLAGS;
   if (extensions & RWS_VERSION_PAYLOAD_WINDOW) {
@@ -179,6 +181,8 @@ rws_features rws_block_version(const rws_encoding* best, const rws_packing* plan
     version = RWS_VERSION_DERIVED;
   if (version == RWS_VERSION_PREDICT && best->data[0] >= RWS_ORDERED_FIRST)
     version = RWS_VERSION_ORDERED;
+  if (version == RWS_VERSION_FLOAT32 && best->data[0] == RWS_FLOAT32_STRIDE)
+    version |= RWS_VERSION_FLOAT32_STRIDES;
   if (best->codec == RWS_CODEC_PREFIX)
     version = RWS_VERSION_PREFIX;
   if (best->codec == RWS_CODEC_HEX)

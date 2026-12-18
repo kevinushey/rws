@@ -268,6 +268,34 @@ static uint32_t matrix_rows(SEXP dim, size_t n)
   return (uint32_t) shape[0];
 }
 
+/* The distance between neighbours along each later dimension of an
+   array, up to the first that leaves no neighbour within a block. */
+static rws_float32_strides float32_strides(SEXP dim, size_t n)
+{
+  rws_float32_strides strides = { { 0 }, 0 };
+  if (dim == NULL || TYPEOF(dim) != INTSXP || ALTREP(dim) || XLENGTH(dim) < 2)
+    return strides;
+  const int* shape = DATAPTR_RO(dim);
+  uint64_t product = 1;
+  for (R_xlen_t j = 0; j < XLENGTH(dim); j++) {
+    if (shape[j] < 0)
+      return strides;
+    product *= (uint64_t) shape[j];
+  }
+  if (product != n)
+    return strides;
+
+  uint64_t stride = 1;
+  for (R_xlen_t j = 0; j + 1 < XLENGTH(dim) && strides.count < RWS_FLOAT32_MAX_STRIDES; j++) {
+    stride *= (uint64_t) shape[j];
+    if (stride >= RWS_BLOCK_SIZE / 8)
+      break;
+    if (stride >= 2 && (strides.count == 0 || stride != strides.strides[strides.count - 1]))
+      strides.strides[strides.count++] = (uint32_t) stride;
+  }
+  return strides;
+}
+
 static void write_payload_reference(rws_writer* w, unsigned slot, size_t size, uint32_t rows)
 {
   const rws_payloads* cache = &w->histories.payloads;
@@ -393,6 +421,8 @@ static void write_atomic(
   uint64_t hash = 0;
   if (!payload_reference(w, kind, data, size, rows, &hash)) {
     begin_literal(w, kind, (size_t) n);
+    if (kind == RWS_REAL && w->policy.try_float32_strides && size >= RWS_FILTER_MIN_SIZE && (tag & RWS_FLAG_ATTR))
+      w->prediction.float32 = float32_strides(dim ? dim : rws_map_attributes(x, find_attribute, R_DimSymbol), (size_t) n);
     if (dim != NULL || !name || !rws_write_rows(w, name, data, (size_t) n, width)) {
       /* A losing matrix trial may already have measured the full literal
          with the current predictors. Zero means it skipped that pass. */

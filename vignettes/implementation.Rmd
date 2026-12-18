@@ -701,6 +701,15 @@ keys themselves. The writer narrows each value with integer operations,
 not a conversion by the processor, so the reader restores every bit,
 including NaN payloads and subnormal floats.
 
+In an array, the neighbour along the first dimension is not always the
+closest value. When time comes first, the same place one step later
+can be further off than the next place at the same time. For each
+block, both modes sample whether the differences from the key one
+stride back, along a later dimension, take fewer bits, and if so store
+those instead. The block records the stride, so the reader needs no
+dimensions, and elements within a stride of the start of the block
+differ from the previous key.
+
 For a conversion such as `fahrenheit = 1.8 * celsius + 32`, compact
 mode can store the slope and offset along with the bits that differ
 between the prediction and the original values. Those corrections

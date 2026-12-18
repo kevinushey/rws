@@ -50,6 +50,10 @@ rws_compression_policy rws_policy_for(rws_compression mode)
   policy.try_double_dictionary = try_method(mode, "RWS_DOUBLE_DICTIONARY");
   policy.try_scales = RWS_EXACT_DIVISION && try_method(mode, "RWS_SCALES");
   policy.try_float32 = search_method(mode, "RWS_FLOAT32", RWS_FULL) == RWS_FULL;
+  /* Compact mode samples strides as balanced mode does. Trying each one
+     wrote NCEP xyt 14% slower for nothing; see tools/float32.md. */
+  policy.try_float32_strides = !policy.try_float32 ? RWS_SKIP :
+    search_method(mode == RWS_COMPACT ? RWS_BALANCED : mode, "RWS_FLOAT32_STRIDES", RWS_SAMPLE);
   policy.try_delta = search_method(mode, "RWS_DELTA", RWS_SAMPLE);
   policy.try_predict = search_method(mode, "RWS_PREDICT", RWS_SAMPLE);
   policy.try_matrix_rows = search_method(mode, "RWS_MATRIX_ROWS", RWS_SAMPLE);

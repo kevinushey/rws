@@ -225,3 +225,155 @@ test_that("float32 blocks decode known codes in little-endian planes", {
     "7f000001", "7f000000", "00000002", "7f000000", "ffffffff", "7efffffd", "fefffffe", "7fffffff"
   ), 4)
 })
+
+# Hundredths as a float32 grid holds them, which jump along the first
+# dimension and change by 'steps' along each later one, as when time is
+# the fastest dimension of a temperature grid.
+float32_grid <- function(dims, steps) {
+  hundredths <- 28000 + sample(-500:500, dims[1], TRUE)
+  for (j in seq_along(steps))
+    hundredths <- outer(hundredths, steps[j] * seq_len(dims[j + 1L]), "+")
+  hundredths <- hundredths + sample(-2:2, prod(dims), TRUE)
+  array(as_float32(as.vector(hundredths) / 100), dims)
+}
+
+float32_strides <- function(bytes) {
+  blocks <- written_blocks(bytes)
+  at <- blocks$payload[blocks$filter == "float32"]
+  methods <- as.integer(bytes[at])
+  vapply(seq_along(at), function(i) {
+    if (methods[i] != 2L)
+      return(-methods[i])
+    readBin(bytes[at[i] + 9:12], "integer", 1L, endian = "little")
+  }, integer(1))
+}
+
+test_that("arrays take differences a stride back where a later dimension changes less", {
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    set.seed(384)
+    # Two blocks, the second short. The element 40 after a missing value
+    # differs from the key before that value.
+    x <- float32_grid(c(40L, 64L, 16L), c(3, 40))
+    x[c(3, 43, 1000)] <- NA
+    for (mode in c("balanced", "compact")) {
+      Sys.setenv(RWS_FLOAT32_STRIDES = 0)
+      before <- rws_serialize(x, mode)
+      Sys.unsetenv("RWS_FLOAT32_STRIDES")
+      after <- rws_serialize(x, mode)
+      expect_lt(length(after), 0.8 * length(before))
+      expect_false(has_feature(before, 34))
+      expect_true(has_feature(after, 34))
+      expect_true(identical(after, written_bytes(x, mode)))
+      expect_identical(float32_strides(after), c(40L, 40L))
+      expect_true(identical(rws_unserialize(after), x, num.eq = FALSE, single.NA = FALSE))
+    }
+
+    # Where the first dimension changes least, the sample declines every
+    # stride, and nothing else is encoded. Without dimensions there are
+    # no strides.
+    for (y in list(aperm(x, c(2L, 1L, 3L)), as.vector(x))) {
+      for (mode in c("balanced", "compact")) {
+        Sys.setenv(RWS_FLOAT32_STRIDES = 0)
+        before <- rws_serialize(y, mode)
+        Sys.unsetenv("RWS_FLOAT32_STRIDES")
+        expect_true(identical(rws_serialize(y, mode), before))
+      }
+    }
+  })
+})
+
+test_that("strides come from each later dimension with a neighbour in the block", {
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    set.seed(385)
+    # The third dimension changes least; a leading dimension of one adds
+    # no stride of its own.
+    x <- float32_grid(c(8L, 8L, 600L), c(250, 2))
+    expect_identical(float32_strides(rws_serialize(x, "balanced")), c(64L, 64L))
+    dim(x) <- c(1L, 8L, 8L, 600L)
+    expect_identical(float32_strides(rws_serialize(x, "balanced")), c(64L, 64L))
+
+    # Trying every stride also finds the second where the sample would.
+    Sys.setenv(RWS_FLOAT32_STRIDES = 1)
+    expect_identical(float32_strides(rws_serialize(x, "balanced")), c(64L, 64L))
+
+    # A final block shorter than the stride differs from the previous key,
+    # whether strides are sampled or all tried. Its values are a series in
+    # small steps, so that a float32 block wins it.
+    y <- float32_grid(c(2000L, 17L), 3)
+    y[, 17L] <- as_float32(round(280 + cumsum(rnorm(2000L, 0, 0.03)), 2))
+    for (strides in c("1", "")) {
+      Sys.setenv(RWS_FLOAT32_STRIDES = strides)
+      bytes <- rws_serialize(y, "balanced")
+      expect_identical(float32_strides(bytes), c(2000L, -1L))
+      expect_true(identical(rws_unserialize(bytes), y, num.eq = FALSE, single.NA = FALSE))
+    }
+    Sys.unsetenv("RWS_FLOAT32_STRIDES")
+
+    # A stride as long as a block leaves no neighbour in it.
+    z <- float32_grid(c(32768L, 2L), 3)
+    Sys.setenv(RWS_FLOAT32_STRIDES = 0)
+    before <- rws_serialize(z, "balanced")
+    Sys.unsetenv("RWS_FLOAT32_STRIDES")
+    expect_true(identical(rws_serialize(z, "balanced"), before))
+  })
+})
+
+test_that("float32 stride blocks are rejected when their stride or feature is invalid", {
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    set.seed(386)
+    x <- float32_grid(c(16L, 64L, 4L), c(3, 40))
+    after <- rws_serialize(x, "balanced")
+    blocks <- written_blocks(after)
+    at <- blocks$payload[blocks$filter == "float32"]
+    expect_identical(float32_strides(after), 16L)
+
+    for (stride in c(0L, 1L, length(x), length(x) + 1L)) {
+      bad <- after
+      bad[at + 9:12] <- writeBin(stride, raw(), endian = "little")
+      expect_error(rws_unserialize(redigest(bad)), "invalid float32 block")
+    }
+    bad <- after
+    bad[at + 9:12] <- writeBin(length(x) - 1L, raw(), endian = "little")
+    expect_error(rws_unserialize(redigest(bad)), NA)
+
+    # Without bit 34 the method is unknown.
+    bad <- after
+    bad[flags_byte + 4L] <- as.raw(0)
+    expect_error(rws_unserialize(redigest(bad)), "invalid float32 block")
+    bad <- after
+    bad[at] <- as.raw(3L)
+    expect_error(rws_unserialize(redigest(bad)), "invalid float32 block")
+  })
+})
+
+test_that("float32 stride blocks decode known codes", {
+  # With a stride of 4 the keys of 1, 2, NA, 1 differ from the previous
+  # key, starting from the key of +0; NA leaves the key of 2 in its
+  # place. The rest differ from the key four back: 2 from 1, 2 from 2,
+  # 1 from the key of 2 that NA left, -1 from 1. Then all repeat.
+  header <- file_header(rws_serialize(1L, TRUE))
+  header[extension_bytes[1]] <- as.raw(8)
+  header[flags_byte + 4L] <- as.raw(4)
+  expected <- c(1, 2, NA, 1, rep(c(2, 2, 1, -1), 31))
+  words <- c("7f000000", "01000000", "ffffffff", "00ffffff", "01000000", "00000000", "00ffffff", "fe000001", rep("00000000", 120))
+  codes <- matrix(raw(512), nrow = 128)
+  for (i in seq_along(words)) {
+    starts <- seq.int(7L, 1L, -2L)
+    codes[i, ] <- as.raw(strtoi(substring(words[i], starts, starts + 1L), 16L))
+  }
+  planes <- lapply(1:4, function(j) zstd_frame(codes[, j]))
+  payload <- c(
+    as.raw(2), writeBin(NA_real_, raw(), endian = "little"), writeBin(4L, raw(), endian = "little"),
+    do.call(c, planes)
+  )
+  bytes <- with_digest(c(
+    header,
+    as.raw(c(3, 0, 0x8d)), varints(128),
+    varints(1024), as.raw(0xb0), varints(length(payload)), payload,
+    as.raw(c(1, 0, 31))
+  ))
+  expect_identical(writeBin(rws_unserialize(bytes), raw()), writeBin(expected, raw()))
+})

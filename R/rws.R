@@ -158,7 +158,9 @@
 #'   It looks for doubles produced by multiplying integers by a common
 #'   factor or dividing by a small integer, and for doubles that are all
 #'   single-precision floats, as read from netCDF files and rasters,
-#'   which it can store as 32-bit floats. It also tries grouping short
+#'   which it can store as 32-bit floats. For an array of such floats, it
+#'   samples whether a later dimension changes less than the first, and
+#'   stores the differences along it if so. It also tries grouping short
 #'   numeric vectors in lists of records and samples vectors to find
 #'   repeated data. On long columns it samples values to decide when
 #'   to try predictions from nearby values or earlier columns.
