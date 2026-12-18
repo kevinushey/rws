@@ -146,7 +146,7 @@ static SEXP r_rws_cdr(SEXP x)
    required features in the frozen version 1 files. */
 static SEXP r_rws_format_features(void)
 {
-  rws_features features = RWS_KNOWN_EXTENSIONS | RWS_BASE_FLAGS | RWS_HEADER_LARGE_WINDOW;
+  rws_features features = RWS_KNOWN_EXTENSIONS | RWS_BASE_FLAGS;
   SEXP bytes = Rf_allocVector(RAWSXP, RWS_BITMAP_BYTES);
   memcpy(RAW(bytes), &features, RWS_BITMAP_BYTES);
   return bytes;

@@ -10,7 +10,7 @@ and uncompressed writes skip both searches.
 The writer and reader keep up to 256 payloads in stream order. Each
 literal logical, integer, double, complex or raw payload from 16 KiB
 through the entire byte budget takes the next slot before its attributes.
-The budget is 16 MiB in balanced mode and 64 MiB in compact mode.
+The budget is 16 MiB in both modes.
 Evict the oldest entries until both the new payload and its slot fit.
 Oversized vectors, aliases and references leave the ring alone. The
 fingerprint search checks occupied slots from newest to oldest.
@@ -60,9 +60,8 @@ reader uses the original 16 slots and 16 KiB through 1 MiB size range.
 The first 16 eligible literals have the same slot numbers under both
 rules as long as none exceeds 1 MiB. A reference after a larger eligible
 literal or a seventeenth entry sets feature bit 28 for the whole stream.
-Earlier references still name the same slots. Feature bit 7 selects
-64 MiB instead of 16 MiB for that extended history. Older readers
-reject either extension at the header.
+Earlier references still name the same slots. Older readers
+reject the extension at the header.
 
 ## Measurements
 
@@ -98,3 +97,16 @@ Compact mode already compresses the equal pairs well through derived
 columns. A direct reference avoids trying those filters on the second
 copy. The cost of keeping more history shows up on unrelated columns,
 where hashing and copying save no bytes.
+
+When these were measured, compact mode's budget was 64 MiB, which
+feature bit 7 selected, and its search copied every candidate.
+[#431](https://github.com/kevinushey/rws/issues/431) gave it the 16 MiB
+of balanced mode. On the seven workspaces of `tools/workspaces.R` the
+compact files grew by 114 bytes in total, all in one workspace. A save
+of the flight analysis raised the peak memory of its process by 209 MB
+rather than 299 MB, and a load of the flight models by 431 MB rather
+than 498 MB. An equal pair of 24 MB vectors, like the large pair above,
+is now out of reach of a reference in either mode. Compact mode still
+writes doubles and integers once through derived columns, at 0.04% more
+than the reference took and twice its time. It writes logical, raw and
+complex vectors of that size twice.

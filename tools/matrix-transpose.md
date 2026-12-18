@@ -10,9 +10,8 @@ or load. Set `RWS_TRANSPOSE=0` to skip this search. Disabling
 
 Use the existing payload history for integer and double matrices with
 two ordinary integer dimensions of at least two each. This limits the
-search to the last 256 eligible literals within 16 MiB in balanced
-mode and 64 MiB in compact mode. Each must contain at least 16 KiB
-of elements. As with exact matches, skip contents of a `data.table`.
+search to the last 256 eligible literals within 16 MiB. Each must
+contain at least 16 KiB of elements. As with exact matches, skip contents of a `data.table`.
 
 An equal payload wins first, including for a symmetric matrix. Otherwise
 try earlier matrices with the same type and reversed dimensions, newest
@@ -32,7 +31,7 @@ a transposed reference nor an ordinary payload reference adds a literal
 to any history.
 
 An ordinary payload reference sets bit 5. Either type of reference can
-require the extended window (bit 28) and larger budget (bit 7).
+require the extended window (bit 28).
 With just transpose references, the reader can keep only the size and
 slot of literals that cannot supply a transpose. Only integer and double
 vectors with attributes need snapshots. This can still cost up to the

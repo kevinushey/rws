@@ -2660,10 +2660,8 @@ uint8_t rws_read_header(rws_reader* r)
   bool plain = (flags & RWS_HEADER_PAYLOADS) != 0;
   r->histories.payloads.enabled = plain || (r->block_versions & RWS_VERSION_TRANSPOSE);
   r->histories.payloads.transposes_only = !plain;
-  if (r->block_versions & RWS_VERSION_PAYLOAD_WINDOW) {
-    bool large = (flags & RWS_HEADER_LARGE_WINDOW) != 0;
-    r->histories.payloads.budget = large ? RWS_PAYLOAD_LARGE_BUDGET : RWS_PAYLOAD_BUDGET;
-  }
+  if (r->block_versions & RWS_VERSION_PAYLOAD_WINDOW)
+    r->histories.payloads.budget = RWS_PAYLOAD_BUDGET;
 
   if (flags & RWS_HEADER_ENCODING) {
     size_t size = rws_get_u8(r);

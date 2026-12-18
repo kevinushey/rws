@@ -358,10 +358,9 @@ These encodings store a vector by reference to an earlier one. The
 restored vectors still occupy separate memory.
 
 **Equal payloads** refer to an earlier vector with the same bytes. Both
-sides keep up to 256 recent vectors of at least 16 KiB, within 16 MiB in
-balanced mode and 64 MiB in compact mode. A stream that refers beyond
-the first 16 vectors, or to one larger than 1 MiB, also sets bit 28, and
-bit 7 for the larger budget. Balanced mode compares a sample of nine
+sides keep up to 256 recent vectors of at least 16 KiB, within 16 MiB.
+A stream that refers beyond the first 16 vectors, or to one larger than
+1 MiB, also sets bit 28. Balanced mode compares a sample of nine
 words before checking every byte
 ([payloads.md](https://github.com/kevinushey/rws/blob/main/tools/payloads.md)).
 **Transposed matrices** refer to an earlier integer or double matrix
