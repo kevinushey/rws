@@ -404,7 +404,7 @@ static void write_atomic(
     begin_literal(w, kind, (size_t) n);
     if (dim != NULL || !name || !rws_write_rows(w, name, data, (size_t) n, width)) {
       if (name && (kind == RWS_REAL || kind == RWS_INT))
-        rws_pin_rows(w, (size_t) n, width);
+        rws_pin_rows(w, elements, (size_t) n, width);
       /* A losing matrix trial may already have measured the full literal
          with the current predictors. Zero means it skipped that pass. */
       size_t cost = 0;
@@ -931,14 +931,18 @@ bool rws_row_column(SEXP x)
          rws_map_attributes(x, find_attribute, R_DimSymbol) == NULL;
 }
 
-/* Whether the row column items[i] of a table would be written as a
-   reference: to an object or a wrapper's data written before the table,
-   to an earlier column of the table, or to a payload. */
-bool rws_written_before(rws_writer* w, const SEXP* items, size_t i)
+/* Whether the row column items[i] of a table will be written as a
+   reference: to an object, a custom object or a wrapper's data written
+   before, to an earlier column of the table, or to a payload, including
+   that of 'literal', which is being written. Keep in step with
+   write_value() and write_atomic(). */
+bool rws_written_before(rws_writer* w, const SEXP* items, size_t i, SEXP literal)
 {
   SEXP x = items[i];
   uint32_t id;
   if (rws_table_get(&w->table, x, &id) || rws_table_get(&w->data_written, x, &id))
+    return true;
+  if (rws_table_get(&w->custom, x, &id) && id != UINT32_MAX)
     return true;
   for (size_t k = 0; k < i; k++) {
     if (items[k] == x)
@@ -951,13 +955,19 @@ bool rws_written_before(rws_writer* w, const SEXP* items, size_t i)
   if (!rws_tracks_payload(cache, size) || w->in_data_table)
     return false;
 
+  const void* data = DATAPTR_RO(x);
+  bool copy = TYPEOF(literal) == TYPEOF(x) && XLENGTH(literal) == XLENGTH(x) &&
+              memcmp(DATAPTR_RO(literal), data, size) == 0;
+  if (copy)
+    return true;
+
   /* Hash only a column that some payload matches in size. */
   for (unsigned i = 0; i < cache->count; i++) {
     unsigned slot = (cache->next + RWS_PAYLOAD_SLOTS - 1 - i) % RWS_PAYLOAD_SLOTS;
     const rws_payload* entry = &cache->slots[slot];
     if (entry->size == size && entry->kind == kind) {
       uint64_t hash;
-      return find_payload(cache, kind, DATAPTR_RO(x), size, &hash) >= 0;
+      return find_payload(cache, kind, data, size, &hash) >= 0;
     }
   }
   return false;

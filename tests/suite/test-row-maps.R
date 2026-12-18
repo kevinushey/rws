@@ -363,27 +363,78 @@ test_that("pins keep a selection's sources from its own new columns until it end
       expect_identical(rws_unserialize(bytes), input)
     }
 
+    # Nor for a selected vector that becomes a payload reference within
+    # the table: to a copy that leads it, either as the new column itself
+    # or before a separate new column, once the copy is written.
+    table_of <- function(columns) {
+      structure(columns, class = "data.frame", row.names = c(NA, -length(columns[[1]])))
+    }
+    sel <- selection(first)
+    copy <- sel$a1 + 0
+    cases <- list(
+      list(table = table_of(list(score = copy, a1 = sel$a1, a2 = sel$a2)), others = 28L, literals = 1L),
+      list(
+        table = table_of(list(c = copy, score = rnorm(length(odd)), a1 = sel$a1, a2 = sel$a2)),
+        others = 27L,
+        literals = 2L
+      )
+    )
+    for (case in cases) {
+      input <- list(first, other, frame(case$others, "x"), case$table, selection(other))
+      bytes <- rws_serialize(input, "compact")
+      expect_true(has_row_map(bytes))
+      expect_false(has_feature(bytes, 34))
+      expect_identical(sum(written_blocks(bytes)$size == length(odd) * 8L), case$literals)
+      expect_identical(rws_unserialize(bytes), input)
+    }
+
+    # Nor for a column that a registered wrapper wrote before.
+    store <- new.env()
+    keep <- function(x) {
+      key <- sprintf("k%d", length(store))
+      assign(key, x, envir = store)
+      key
+    }
+    kept <- lapply(sel, function(x) {
+      x <- x + 0
+      class(x) <- "rws_kept"
+      x
+    })
+    expect_false(any(vapply(kept, is_altrep, logical(1))))
+    input <- list(first, other, kept, frame(28L, "x"), table_of(c(list(score = rnorm(length(odd))), kept)), selection(other))
+    rws_register_wrapper("rws_kept", keep, function(key) get(key, envir = store))
+    tryCatch(
+      {
+        bytes <- rws_serialize(input, "compact")
+        expect_true(has_row_map(bytes))
+        expect_false(has_feature(bytes, 34))
+        # The new column, and no column of `other`.
+        expect_identical(sum(written_blocks(bytes)$size == length(odd) * 8L), 1L)
+        expect_identical(rws_unserialize(bytes), input)
+      },
+      finally = rws_unregister_wrapper("rws_kept")
+    )
+
     # Nor for a selected vector that an earlier column of the same table
     # holds, or whose data went out earlier with a wrapper around it, as
     # structure() makes. Below its minimum size, payload dedup cannot
     # stand in for either.
     small <- 1024L
     halve <- function(d) lapply(d, function(x) x[seq(1L, 2L * small, 2L)])
-    as_frame <- function(columns) structure(columns, class = "data.frame", row.names = c(NA, -small))
     near <- data.frame(a1 = rnorm(2L * small), a2 = rnorm(2L * small))
     wide <- data.frame(b1 = rnorm(2L * small), b2 = rnorm(2L * small))
     picked <- halve(near)
-    other <- as_frame(halve(wide))
+    other <- table_of(halve(wide))
     fill <- function(k) as.data.frame(replicate(k, rnorm(1536L), simplify = FALSE))
     wrappers <- lapply(picked, function(x) structure(x, note = "w"))
     cases <- list(
       list(
-        input = list(near, wide, fill(28L), as_frame(c(list(score = picked$a1), picked)), other),
+        input = list(near, wide, fill(28L), table_of(c(list(score = picked$a1), picked)), other),
         literals = 1L
       ),
       # The wrappers' data come first, and are the other two literals.
       list(
-        input = list(near, wide, wrappers, fill(26L), as_frame(c(list(score = rnorm(small)), picked)), other),
+        input = list(near, wide, wrappers, fill(26L), table_of(c(list(score = rnorm(small)), picked)), other),
         literals = 3L
       )
     )

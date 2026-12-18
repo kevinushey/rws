@@ -404,6 +404,7 @@ typedef struct rws_source {
   uintptr_t name;
   bool pinned;  /* kept until the list in pin_scope ends */
   bool planned; /* writer only, a source of the current map */
+  size_t column; /* writer only, the index of the planned column */
 } rws_source;
 
 typedef struct rws_row_map {
@@ -412,6 +413,7 @@ typedef struct rws_row_map {
   size_t source_rows;
   size_t cost; /* writer only, zero before the first measurement */
   unsigned mode;
+  const SEXP* items; /* writer only, the columns of the table */
 } rws_row_map;
 
 typedef struct rws_derived {
@@ -801,10 +803,10 @@ void rws_put_bytes(rws_writer* w, const void* data, size_t n);
 void rws_put_payload(rws_writer* w, const void* data, size_t n, unsigned width, unsigned kind);
 
 bool rws_row_column(SEXP x);
-bool rws_written_before(rws_writer* w, const SEXP* items, size_t i);
+bool rws_written_before(rws_writer* w, const SEXP* items, size_t i, SEXP literal);
 void rws_plan_rows(rws_writer* w, SEXP names, const SEXP* items, size_t n);
 bool rws_write_rows(rws_writer* w, uintptr_t name, const uint8_t* data, size_t n, unsigned width);
-void rws_pin_rows(rws_writer* w, size_t n, unsigned width);
+void rws_pin_rows(rws_writer* w, SEXP literal, size_t n, unsigned width);
 void rws_unplan_rows(rws_derived* h, uintptr_t name);
 void rws_end_plan(rws_derived* h);
 
