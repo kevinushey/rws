@@ -205,12 +205,12 @@ void rws_end_plan(rws_derived* h)
 /* Whether the column planned for 'key' still needs its source: it holds
    the rows that the map selects, and will not be a reference. This is
    decided only with a pin at stake, from what the table has written so
-   far and the 'literal' being written. A payload that a later literal
-   evicts leaves a needed source without a pin, and a column cheaper as a
-   literal than as a map pins its source for nothing. The other sources
-   keep their pins either way. Callbacks can still change the column,
-   which is checked as it is written. */
-static bool needs_source(rws_writer* w, const rws_source* key, SEXP literal)
+   far and the 'n' elements of 'literal' being written. A payload that a
+   later literal evicts leaves a needed source without a pin, and a
+   column cheaper as a literal than as a map pins its source for nothing.
+   The other sources keep their pins either way. Callbacks can still
+   change the column, which is checked as it is written. */
+static bool needs_source(rws_writer* w, const rws_source* key, const void* literal, size_t n, unsigned width)
 {
   const rws_row_map* map = &w->histories.derived->map;
   SEXP x = map->items[key->column];
@@ -220,20 +220,20 @@ static bool needs_source(rws_writer* w, const rws_source* key, SEXP literal)
     return false;
 
   return selects(map, key->data, DATAPTR_RO(x), key->width) &&
-         !rws_written_before(w, map->items, key->column, literal);
+         !rws_written_before(w, map->items, key->column, literal, n, width);
 }
 
 /* The oldest keys are the first columns of an earlier table, which its
    subsets use first. Evicting them one at a time would turn each column
    that misses its source into a literal that evicts the next source. */
-void rws_pin_rows(rws_writer* w, SEXP literal, size_t n, unsigned width)
+void rws_pin_rows(rws_writer* w, const void* literal, size_t n, unsigned width)
 {
   rws_derived* h = w->histories.derived;
   if (!w->filling || !rws_evicts_planned(&w->histories, n, width))
     return;
 
   for (unsigned j = 0; j < h->kept; j++) {
-    if (h->keys[j].planned && !needs_source(w, &h->keys[j], literal))
+    if (h->keys[j].planned && !needs_source(w, &h->keys[j], literal, n, width))
       h->keys[j].planned = false;
   }
   if (!rws_evicts_planned(&w->histories, n, width))

@@ -404,7 +404,7 @@ static void write_atomic(
     begin_literal(w, kind, (size_t) n);
     if (dim != NULL || !name || !rws_write_rows(w, name, data, (size_t) n, width)) {
       if (name && (kind == RWS_REAL || kind == RWS_INT))
-        rws_pin_rows(w, elements, (size_t) n, width);
+        rws_pin_rows(w, data, (size_t) n, width);
       /* A losing matrix trial may already have measured the full literal
          with the current predictors. Zero means it skipped that pass. */
       size_t cost = 0;
@@ -934,9 +934,10 @@ bool rws_row_column(SEXP x)
 /* Whether the row column items[i] of a table will be written as a
    reference: to an object, a custom object or a wrapper's data written
    before, to an earlier column of the table, or to a payload, including
-   that of 'literal', which is being written. Keep in step with
-   write_value() and write_atomic(). */
-bool rws_written_before(rws_writer* w, const SEXP* items, size_t i, SEXP literal)
+   that of the 'n' elements of 'width' bytes being written as a literal.
+   That literal can be ALTREP data, so only its bytes are passed. Keep in
+   step with write_value() and write_atomic(). */
+bool rws_written_before(rws_writer* w, const SEXP* items, size_t i, const void* literal, size_t n, unsigned width)
 {
   SEXP x = items[i];
   uint32_t id;
@@ -951,19 +952,18 @@ bool rws_written_before(rws_writer* w, const SEXP* items, size_t i, SEXP literal
 
   const rws_payloads* cache = &w->histories.payloads;
   uint8_t kind = TYPEOF(x) == INTSXP ? RWS_INT : RWS_REAL;
-  size_t size = (size_t) XLENGTH(x) * (kind == RWS_INT ? sizeof(int) : sizeof(double));
+  unsigned element = kind == RWS_INT ? sizeof(int) : sizeof(double);
+  size_t size = (size_t) XLENGTH(x) * element;
   if (!rws_tracks_payload(cache, size) || w->in_data_table)
     return false;
 
   const void* data = DATAPTR_RO(x);
-  bool copy = TYPEOF(literal) == TYPEOF(x) && XLENGTH(literal) == XLENGTH(x) &&
-              memcmp(DATAPTR_RO(literal), data, size) == 0;
-  if (copy)
+  if (width == element && n * width == size && memcmp(literal, data, size) == 0)
     return true;
 
   /* Hash only a column that some payload matches in size. */
-  for (unsigned i = 0; i < cache->count; i++) {
-    unsigned slot = (cache->next + RWS_PAYLOAD_SLOTS - 1 - i) % RWS_PAYLOAD_SLOTS;
+  for (unsigned j = 0; j < cache->count; j++) {
+    unsigned slot = (cache->next + RWS_PAYLOAD_SLOTS - 1 - j) % RWS_PAYLOAD_SLOTS;
     const rws_payload* entry = &cache->slots[slot];
     if (entry->size == size && entry->kind == kind) {
       uint64_t hash;
