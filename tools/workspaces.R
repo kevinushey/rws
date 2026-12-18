@@ -255,7 +255,8 @@ workspaces <- list(
     description = paste(
       "Differential expression in the airway RNA-seq experiment with DESeq2:",
       "the counts as a SummarizedExperiment, the fitted data set, its results",
-      "table, normalized and variance-stabilized counts and a PCA of the samples."
+      "table and significant genes, normalized and variance-stabilized counts,",
+      "and a PCA of the samples and the distances between them."
     ),
     data = "The airway package of Bioconductor: read counts for 8 samples.",
     packages = c("airway", "DESeq2", "SummarizedExperiment"),
@@ -335,8 +336,9 @@ workspaces <- list(
     description = paste(
       "NHANES 2017-2018 read from SAS transport files: demographics, body",
       "measures, blood pressure, cholesterol and a day of dietary recall,",
-      "joined by respondent, with a survey design, mean body mass index by",
-      "age and sex and a weighted regression of blood pressure."
+      "joined by respondent, with a survey design, adults' weighted mean",
+      "body mass index by age group and sex and a weighted regression of",
+      "their systolic pressure."
     ),
     data = "CDC National Health and Nutrition Examination Survey, 2017-2018 public files.",
     packages = c("dplyr", "haven", "survey"),
@@ -383,8 +385,9 @@ workspaces <- list(
   storm_tracks = list(
     description = paste(
       "Atlantic storm positions as simple features: one point per",
-      "observation, one line per storm, the countries of the world, and",
-      "the country each position lies in."
+      "observation, one line per storm, the countries of the world, the",
+      "country each position lies in, positions by country and storm status,",
+      "and the points in another projection."
     ),
     data = "dplyr::storms (NOAA HURDAT2) and spData::world (Natural Earth).",
     packages = c("dplyr", "sf", "spData"),
@@ -468,8 +471,9 @@ workspaces <- list(
   clinical_trial = list(
     description = paste(
       "Analysis data sets of a clinical trial in CDISC ADaM form: subjects,",
-      "adverse events, laboratory results and vital signs, with adverse event",
-      "counts by arm, mean laboratory changes by visit and baseline vitals."
+      "adverse events, laboratory results and vital signs, with the number",
+      "of subjects who had each treatment-emergent adverse event by arm, mean",
+      "laboratory changes by arm, test and visit, and baseline vitals."
     ),
     data = "The pharmaverseadam package: ADaM data sets derived from the CDISC pilot study.",
     packages = c("dplyr", "pharmaverseadam"),
@@ -535,8 +539,9 @@ workspaces <- list(
   bike_trips = list(
     description = paste(
       "A month of bike share trips read with read.csv(): ride identifiers",
-      "and timestamps as text, parsed times, trip minutes, departures by",
-      "station and by weekday and hour."
+      "and timestamps as text, parsed times, trip minutes, the trips of 1 to",
+      "120 minutes, their number and median length by start station and",
+      "rider type, and their number by weekday and hour."
     ),
     data = "Citi Bike trip data for Jersey City, January 2023.",
     packages = character(),
@@ -567,7 +572,8 @@ workspaces <- list(
     description = paste(
       "Home-to-work job counts between census blocks of Rhode Island, with",
       "block identifiers as 15-digit strings, summed to census tracts and",
-      "to the share of each tract's workers who work in their home tract."
+      "to the share of each home tract's jobs in the state that are in the",
+      "same tract."
     ),
     data = "US Census Bureau LEHD Origin-Destination Employment Statistics (LODES8), Rhode Island, 2021.",
     packages = character(),
@@ -593,9 +599,10 @@ workspaces <- list(
 
   covid = list(
     description = paste(
-      "Cumulative COVID-19 cases and deaths by country and day: the wide",
-      "tables as published, a long table by country with daily counts,",
-      "seven-day averages and rates per 100,000 people."
+      "Cumulative COVID-19 cases and deaths by day: the wide tables as",
+      "published, with a row per country or province, the same in long form,",
+      "a table by country and day with daily counts, seven-day averages and",
+      "new cases per 100,000 people, and each country's last day."
     ),
     data = "Johns Hopkins CSSE COVID-19 time series, at the repository's last commit of March 2023.",
     packages = c("dplyr", "tidyr", "zoo"),
@@ -640,7 +647,8 @@ workspaces <- list(
   email_network = list(
     description = paste(
       "The Enron email network: the edge list as read, the graph, each",
-      "node's degree, PageRank, component and Louvain community."
+      "node's degree, PageRank, component and Louvain community, and the",
+      "distances from the node of highest degree."
     ),
     data = "SNAP email-Enron: 36,692 addresses and 183,831 undirected edges.",
     packages = "igraph",
@@ -665,8 +673,9 @@ workspaces <- list(
   growth_panel = list(
     description = paste(
       "A country-year panel from the Penn World Table: the table as",
-      "published, GDP per person and its growth since 1970, and a",
-      "regression of growth with country and year fixed effects."
+      "published, GDP per person and its growth since 1970, a regression",
+      "of growth with country and year fixed effects, and mean growth by",
+      "country and decade."
     ),
     data = "pwt10::pwt10.01, Penn World Table 10.01.",
     packages = c("dplyr", "fixest", "pwt10"),
@@ -693,8 +702,9 @@ workspaces <- list(
   baseball = list(
     description = paste(
       "Season batting lines, players and salaries from the Lahman baseball",
-      "database, with batting, on-base and slugging averages by season,",
-      "career totals and a regression of salary on performance."
+      "database, with batting, on-base and slugging averages for seasons of",
+      "100 at bats or more, career totals and a regression of salary on",
+      "performance."
     ),
     data = "The Lahman package: Batting, People and Salaries.",
     packages = c("dplyr", "Lahman"),
@@ -727,8 +737,9 @@ workspaces <- list(
   digits = list(
     description = paste(
       "10,000 handwritten digits as a matrix of pixel intensities, the",
-      "same scaled to [0, 1], a training and a test split, a PCA and a",
-      "nearest-neighbour classifier on the first 50 components."
+      "same scaled to [0, 1], a training and a test split, the first 50",
+      "principal components of the training rows, and a 5-nearest-neighbour",
+      "classifier on them with its confusion table."
     ),
     data = "MNIST test set, read from the IDX files.",
     packages = "class",
@@ -806,8 +817,8 @@ workspaces <- list(
   github_events = list(
     description = paste(
       "An hour of public GitHub events: the parsed JSON as a list of",
-      "records, a table with one row per event, the pushed commits and",
-      "events by type and repository."
+      "records, a table with one row per event, the pushed commits, and",
+      "events by type and for the 100 busiest repositories."
     ),
     data = "GH Archive, 2015-01-01 15:00 UTC.",
     packages = "jsonlite",
@@ -843,7 +854,7 @@ workspaces <- list(
   exchange_rates = list(
     description = paste(
       "Daily exchange rates against the US dollar from 2000 to 2015 as an",
-      "xts matrix, a stock index, oil and gold prices, and the rates' log",
+      "xts matrix, two stock indices, oil and gold prices, and the rates' log",
       "returns, monthly means, rolling volatility and correlations. The",
       "quoted prices have two to four decimal places and change little",
       "from one day to the next."
@@ -874,10 +885,10 @@ workspaces <- list(
   transit_ridership = list(
     description = paste(
       "Daily entries at Chicago rail stations from 2001 to 2016, in",
-      "thousands to three decimal places, with the weather and home games",
-      "of each day: the table, its station and weather columns, weekly",
-      "totals and weekday means. Holidays and closures leave a few days far",
-      "below the rest."
+      "thousands and nearly all to three decimal places, with the weather",
+      "and games of each day: the table, its station and weather columns,",
+      "weekly totals and weekday means. A weekend day has about a quarter",
+      "of a weekday's entries, and 3% of weekdays under half the usual."
     ),
     data = "modeldata::Chicago.",
     packages = c("dplyr", "modeldata"),
@@ -898,8 +909,9 @@ workspaces <- list(
   livestock = list(
     description = paste(
       "Monthly counts of animals slaughtered in Australia by kind and state",
-      "from 1972 to 2018, as published: rounded to the hundred. The tsibble,",
-      "a plain table of it, and totals by kind, by state and by year."
+      "from 1972 to 2018, as published: all but 1% are exact multiples of",
+      "100. The tsibble, a plain table of it, monthly totals by kind and by",
+      "state, and yearly totals."
     ),
     data = "tsibbledata::aus_livestock.",
     packages = c("dplyr", "tidyr", "tsibble", "tsibbledata"),
