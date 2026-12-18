@@ -115,23 +115,23 @@ still costs the time of its trial.
 
 | Encoding | Mode | Input | Bytes before | Bytes after | Saved | Save ms | Load ms |
 |:---|:---|:---|---:|---:|---:|---:|---:|
-| Outlier plan | fast → balanced | decimals with 20 outliers | 782,594 | 350,139 | 55% | 2.9 → 3.4 | 1.1 → 0.1 |
+| Outlier plan | fast → balanced, `RWS_MATRIX_ROWS=0` | decimals with 20 outliers | 782,594 | 350,139 | 55% | 2.7 → 3.2 | 1.0 → 0.1 |
 | Subdivision | fast → balanced | decimals whose range changes | 147,381 | 89,470 | 39% | 2.0 → 9.7 | 0.6 → 0.2 |
 | Integer differences | balanced | running total of small steps | 77,432 | 75,144 | 3% | 1.0 → 0.4 | 0.3 → 0.1 |
 | Integer differences | balanced, `RWS_PREDICT=0` | running total of small steps | 203,759 | 75,144 | 63% | 0.6 → 0.4 | 0.1 → 0.1 |
-| Prediction (stride) | balanced | hourly timestamps | 525,029 | 365,854 | 30% | 1.1 → 2.2 | 0.5 → 0.6 |
-| Prediction (column difference) | balanced | delay = actual − scheduled | 764,682 | 387,197 | 49% | 6.0 → 6.0 | 0.9 → 1.1 |
-| Ordered doubles | compact | sorted fractional timestamps | 590,414 | 506,110 | 14% | 2.3 → 3.0 | 0.6 → 0.6 |
+| Prediction (stride) | balanced, `RWS_MATRIX_ROWS=0` | hourly timestamps | 525,029 | 365,854 | 30% | 1.0 → 2.0 | 0.4 → 0.5 |
+| Prediction (column difference) | balanced | delay = actual − scheduled | 1,116,171 | 982,712 | 12% | 4.8 → 5.2 | 0.3 → 0.7 |
+| Ordered doubles | compact | sorted fractional timestamps | 609,150 | 506,110 | 17% | 1.4 → 2.3 | 0.2 → 0.5 |
 | Float32 values | balanced, `RWS_MATRIX_ROWS=0` | float32 temperatures in hundredths | 400,721 | 311,936 | 22% | 3.8 → 4.3 | 0.4 → 0.6 |
 | Float32 strides | balanced | float32 grid with time first | 238,918 | 175,749 | 26% | 4.9 → 4.6 | 0.8 → 0.6 |
-| Grid | balanced | integers divided by 3 | 581,414 | 350,091 | 40% | 4.1 → 4.7 | 1.5 → 0.1 |
-| Per-element scales | compact | three significant digits | 472,960 | 328,658 | 31% | 11.0 → 16.7 | 0.2 → 0.4 |
+| Grid | balanced, `RWS_MATRIX_ROWS=0` | integers divided by 3 | 581,414 | 350,091 | 40% | 3.6 → 4.3 | 1.3 → 0.1 |
+| Per-element scales | compact, `RWS_MATRIX_ROWS=0` | three significant digits | 472,960 | 328,658 | 31% | 8.8 → 14.2 | 0.2 → 0.4 |
 | Palette | compact | 1,000 distinct doubles | 421,110 | 305,800 | 27% | 6.9 → 6.8 | 1.2 → 0.1 |
-| Double dictionary | compact | ratios of integers from 1 to 80 | 634,676 | 440,488 | 31% | 9.2 → 10.0 | 1.2 → 0.2 |
+| Double dictionary | compact, `RWS_MATRIX_ROWS=0` | ratios of integers from 1 to 80 | 634,676 | 440,488 | 31% | 7.2 → 8.1 | 1.2 → 0.2 |
 | Patches | compact | 0 to 15 with 400 large outliers | 108,300 | 102,516 | 5% | 7.4 → 7.4 | 0.2 → 0.4 |
 | Stable grouping | compact | departure minute by flight | 525,165 | 399,703 | 24% | 9.3 → 11.5 | 0.1 → 1.2 |
 | Linear prediction | compact | width close to length | 470,998 | 454,439 | 4% | 9.7 → 9.9 | 1.1 → 0.6 |
-| Mixed radix | compact | HHMM times and delays | 181,963 | 180,272 | 1% | 11.1 → 13.8 | 1.6 → 1.6 |
+| Mixed radix | compact | HHMM times and delays | 181,875 | 180,184 | 1% | 10.0 → 13.1 | 1.3 → 1.4 |
 | Derived columns | compact | Fahrenheit from Celsius | 288,906 | 241,541 | 16% | 24.1 → 25.5 | 2.4 → 0.6 |
 | Derived columns (sums) | compact | response, residuals and fitted values | 4,264,605 | 2,839,249 | 33% | 12.9 → 13.1 | 1.2 → 1.5 |
 | Group lookup | compact | aircraft model by plane | 341,867 | 341,867 | 0% | 10.1 → 11.5 | 1.3 → 1.2 |
@@ -159,8 +159,11 @@ which comes from commit `a175739`. Sizes depend only on the build and
 the input. Each time is the median over three R processes of the fastest
 of seven runs. The one-column row dictionary was measured the same way
 at commit `9e601e4`, float32 strides at commit `9efb07f`, and sums of
-derived columns at commit `a578922`. `tools/encodings.R` in the source
-repository builds the inputs and repeats the measurements.
+derived columns at commit `a578922`. The outlier plan, both prediction
+rows, ordered doubles, the grid, per-element scales, the double
+dictionary and mixed radix were measured at commit `2121bfa`.
+`tools/encodings.R` in the source repository builds the inputs and
+repeats the measurements.
 
 ### When encodings overlap
 
@@ -170,6 +173,11 @@ the rest. A running total of small steps saves 3% from integer
 differences in balanced mode because prediction from adjacent values
 already finds most of the pattern. With prediction off, integer
 differences save 63%.
+
+The one-column row dictionary wins on several inputs built for other
+encodings, since their values repeat far apart. The rows that name
+`RWS_MATRIX_ROWS=0` turn it off to show the encoding the input was built
+for.
 
 One compact encoding saved nothing on any input we tried with the
 compact defaults: stable grouping won wherever group lookup would have
@@ -213,10 +221,10 @@ integers, and in compact mode exact decimals
 **Byte alignment** pads packed doubles of 5 to 7 bits or 9 to 15 bits to
 whole bytes so that Zstandard can match repeated values. It uses the
 existing format. **Prediction** tries four methods: adjacent values, a
-common stride, the difference between two earlier columns and a lookup
-keyed on earlier columns. Balanced mode skips blocks of fewer than 8,192
-values and samples the rest. The reader keeps up to 20 MiB of keys from
-earlier columns
+common stride, the first of two earlier columns minus the second, and a
+lookup keyed on earlier columns. Balanced mode skips blocks of fewer
+than 8,192 values and samples the rest. The reader keeps up to 20 MiB of
+keys from earlier columns
 ([prediction.md](https://github.com/kevinushey/rws/blob/main/tools/prediction.md)).
 **Ordered doubles** store first or second differences of the bit
 patterns of nearly sorted doubles, treated as integers. **Float32
@@ -381,16 +389,19 @@ compare <- function(x, mode, switch) {
 }
 
 set.seed(1)
-thirds <- sample.int(10000L, 65536, replace = TRUE) / 3
+thirds <- sample.int(1e7L, 65536, replace = TRUE) / 3
 compare(thirds, "balanced", "RWS_GRID")
 ```
 
     ##    off     on 
-    ## 111141 111141
+    ## 259471 196665
 
 Use the encoding’s switch and the mode that tries it from the table
 above. A switch set to `1` shows what an opt-in encoding would save in
-balanced mode.
+balanced mode. If both sizes match, another encoding may have found the
+same pattern. With only 10,000 distinct values, for example, the
+one-column row dictionary stores `thirds` either way, and only
+`RWS_MATRIX_ROWS=0` shows the grid.
 
 ## Published work on these encodings
 

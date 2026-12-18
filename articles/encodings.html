@@ -526,13 +526,14 @@ still costs the time of its trial.</p>
 <tbody>
 <tr class="odd">
 <td align="left">Outlier plan</td>
-<td align="left">fast → balanced</td>
+<td align="left">fast → balanced, <code>RWS_MATRIX_ROWS=0</code>
+</td>
 <td align="left">decimals with 20 outliers</td>
 <td align="right">782,594</td>
 <td align="right">350,139</td>
 <td align="right">55%</td>
-<td align="right">2.9 → 3.4</td>
-<td align="right">1.1 → 0.1</td>
+<td align="right">2.7 → 3.2</td>
+<td align="right">1.0 → 0.1</td>
 </tr>
 <tr class="even">
 <td align="left">Subdivision</td>
@@ -567,33 +568,34 @@ still costs the time of its trial.</p>
 </tr>
 <tr class="odd">
 <td align="left">Prediction (stride)</td>
-<td align="left">balanced</td>
+<td align="left">balanced, <code>RWS_MATRIX_ROWS=0</code>
+</td>
 <td align="left">hourly timestamps</td>
 <td align="right">525,029</td>
 <td align="right">365,854</td>
 <td align="right">30%</td>
-<td align="right">1.1 → 2.2</td>
-<td align="right">0.5 → 0.6</td>
+<td align="right">1.0 → 2.0</td>
+<td align="right">0.4 → 0.5</td>
 </tr>
 <tr class="even">
 <td align="left">Prediction (column difference)</td>
 <td align="left">balanced</td>
 <td align="left">delay = actual − scheduled</td>
-<td align="right">764,682</td>
-<td align="right">387,197</td>
-<td align="right">49%</td>
-<td align="right">6.0 → 6.0</td>
-<td align="right">0.9 → 1.1</td>
+<td align="right">1,116,171</td>
+<td align="right">982,712</td>
+<td align="right">12%</td>
+<td align="right">4.8 → 5.2</td>
+<td align="right">0.3 → 0.7</td>
 </tr>
 <tr class="odd">
 <td align="left">Ordered doubles</td>
 <td align="left">compact</td>
 <td align="left">sorted fractional timestamps</td>
-<td align="right">590,414</td>
+<td align="right">609,150</td>
 <td align="right">506,110</td>
-<td align="right">14%</td>
-<td align="right">2.3 → 3.0</td>
-<td align="right">0.6 → 0.6</td>
+<td align="right">17%</td>
+<td align="right">1.4 → 2.3</td>
+<td align="right">0.2 → 0.5</td>
 </tr>
 <tr class="even">
 <td align="left">Float32 values</td>
@@ -618,22 +620,24 @@ still costs the time of its trial.</p>
 </tr>
 <tr class="even">
 <td align="left">Grid</td>
-<td align="left">balanced</td>
+<td align="left">balanced, <code>RWS_MATRIX_ROWS=0</code>
+</td>
 <td align="left">integers divided by 3</td>
 <td align="right">581,414</td>
 <td align="right">350,091</td>
 <td align="right">40%</td>
-<td align="right">4.1 → 4.7</td>
-<td align="right">1.5 → 0.1</td>
+<td align="right">3.6 → 4.3</td>
+<td align="right">1.3 → 0.1</td>
 </tr>
 <tr class="odd">
 <td align="left">Per-element scales</td>
-<td align="left">compact</td>
+<td align="left">compact, <code>RWS_MATRIX_ROWS=0</code>
+</td>
 <td align="left">three significant digits</td>
 <td align="right">472,960</td>
 <td align="right">328,658</td>
 <td align="right">31%</td>
-<td align="right">11.0 → 16.7</td>
+<td align="right">8.8 → 14.2</td>
 <td align="right">0.2 → 0.4</td>
 </tr>
 <tr class="even">
@@ -648,12 +652,13 @@ still costs the time of its trial.</p>
 </tr>
 <tr class="odd">
 <td align="left">Double dictionary</td>
-<td align="left">compact</td>
+<td align="left">compact, <code>RWS_MATRIX_ROWS=0</code>
+</td>
 <td align="left">ratios of integers from 1 to 80</td>
 <td align="right">634,676</td>
 <td align="right">440,488</td>
 <td align="right">31%</td>
-<td align="right">9.2 → 10.0</td>
+<td align="right">7.2 → 8.1</td>
 <td align="right">1.2 → 0.2</td>
 </tr>
 <tr class="even">
@@ -690,11 +695,11 @@ still costs the time of its trial.</p>
 <td align="left">Mixed radix</td>
 <td align="left">compact</td>
 <td align="left">HHMM times and delays</td>
-<td align="right">181,963</td>
-<td align="right">180,272</td>
+<td align="right">181,875</td>
+<td align="right">180,184</td>
 <td align="right">1%</td>
-<td align="right">11.1 → 13.8</td>
-<td align="right">1.6 → 1.6</td>
+<td align="right">10.0 → 13.1</td>
+<td align="right">1.3 → 1.4</td>
 </tr>
 <tr class="even">
 <td align="left">Derived columns</td>
@@ -906,8 +911,11 @@ the build and the input. Each time is the median over three R processes
 of the fastest of seven runs. The one-column row dictionary was measured
 the same way at commit <code>9e601e4</code>, float32 strides at commit
 <code>9efb07f</code>, and sums of derived columns at commit
-<code>a578922</code>. <code>tools/encodings.R</code> in the source
-repository builds the inputs and repeats the measurements.</p>
+<code>a578922</code>. The outlier plan, both prediction rows, ordered
+doubles, the grid, per-element scales, the double dictionary and mixed
+radix were measured at commit <code>2121bfa</code>.
+<code>tools/encodings.R</code> in the source repository builds the
+inputs and repeats the measurements.</p>
 <div class="section level3">
 <h3 id="when-encodings-overlap">When encodings overlap<a class="anchor" aria-label="anchor" href="#when-encodings-overlap"></a>
 </h3>
@@ -917,6 +925,10 @@ the rest. A running total of small steps saves 3% from integer
 differences in balanced mode because prediction from adjacent values
 already finds most of the pattern. With prediction off, integer
 differences save 63%.</p>
+<p>The one-column row dictionary wins on several inputs built for other
+encodings, since their values repeat far apart. The rows that name
+<code>RWS_MATRIX_ROWS=0</code> turn it off to show the encoding the
+input was built for.</p>
 <p>One compact encoding saved nothing on any input we tried with the
 compact defaults: stable grouping won wherever group lookup would have
 helped. Without grouping, group lookup saved 27% when each of 5,000
@@ -959,10 +971,10 @@ successive integers, and in compact mode exact decimals (<a href="https://github
 <strong>Byte alignment</strong> pads packed doubles of 5 to 7 bits or 9
 to 15 bits to whole bytes so that Zstandard can match repeated values.
 It uses the existing format. <strong>Prediction</strong> tries four
-methods: adjacent values, a common stride, the difference between two
-earlier columns and a lookup keyed on earlier columns. Balanced mode
-skips blocks of fewer than 8,192 values and samples the rest. The reader
-keeps up to 20 MiB of keys from earlier columns (<a href="https://github.com/kevinushey/rws/blob/main/tools/prediction.md" class="external-link">prediction.md</a>).
+methods: adjacent values, a common stride, the first of two earlier
+columns minus the second, and a lookup keyed on earlier columns.
+Balanced mode skips blocks of fewer than 8,192 values and samples the
+rest. The reader keeps up to 20 MiB of keys from earlier columns (<a href="https://github.com/kevinushey/rws/blob/main/tools/prediction.md" class="external-link">prediction.md</a>).
 <strong>Ordered doubles</strong> store first or second differences of
 the bit patterns of nearly sorted doubles, treated as integers.
 <strong>Float32 values</strong> are blocks of doubles that are all
@@ -1113,13 +1125,16 @@ divided by three.</p>
 <span><span class="op">}</span></span>
 <span></span>
 <span><span class="fu"><a href="https://rdrr.io/r/base/Random.html" class="external-link">set.seed</a></span><span class="op">(</span><span class="fl">1</span><span class="op">)</span></span>
-<span><span class="va">thirds</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/sample.html" class="external-link">sample.int</a></span><span class="op">(</span><span class="fl">10000L</span>, <span class="fl">65536</span>, replace <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span> <span class="op">/</span> <span class="fl">3</span></span>
+<span><span class="va">thirds</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/sample.html" class="external-link">sample.int</a></span><span class="op">(</span><span class="fl">1e7L</span>, <span class="fl">65536</span>, replace <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span> <span class="op">/</span> <span class="fl">3</span></span>
 <span><span class="fu">compare</span><span class="op">(</span><span class="va">thirds</span>, <span class="st">"balanced"</span>, <span class="st">"RWS_GRID"</span><span class="op">)</span></span></code></pre></div>
 <pre><code><span><span class="co">##    off     on </span></span>
-<span><span class="co">## 111141 111141</span></span></code></pre>
+<span><span class="co">## 259471 196665</span></span></code></pre>
 <p>Use the encoding’s switch and the mode that tries it from the table
 above. A switch set to <code>1</code> shows what an opt-in encoding
-would save in balanced mode.</p>
+would save in balanced mode. If both sizes match, another encoding may
+have found the same pattern. With only 10,000 distinct values, for
+example, the one-column row dictionary stores <code>thirds</code> either
+way, and only <code>RWS_MATRIX_ROWS=0</code> shows the grid.</p>
 </div>
 <div class="section level2">
 <h2 id="published-work-on-these-encodings">Published work on these encodings<a class="anchor" aria-label="anchor" href="#published-work-on-these-encodings"></a>
