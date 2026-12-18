@@ -2628,11 +2628,11 @@ void rws_decode_patches(rws_reader* r, size_t bytes, size_t n, unsigned width, u
       rws_corrupt("invalid patched value");
     if (width == 4) {
       int32_t value = (int32_t) whole;
-      memcpy(dest + i * width, &value, width);
+      RWS_STORE(dest + i * sizeof(value), value);
     } else {
       double value = exponent <= RWS_MAX_EXPONENT ? (double) whole / powers_of_ten[exponent]
                                                   : grid_value((double) whole, exponent);
-      memcpy(dest + i * width, &value, width);
+      RWS_STORE(dest + i * sizeof(value), value);
     }
   }
   size_t previous = 0;
