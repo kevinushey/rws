@@ -205,6 +205,33 @@ test_that("integer totals and differences can mix keys of both widths", {
   })
 })
 
+test_that("sums are tried when seven in eight usable sampled rows agree", {
+  compression_test({
+    skip_if_not(packs_decimals())
+    set.seed(168)
+    Sys.setenv(RWS_DERIVED = 1)
+    a <- rnorm(32768L)
+    b <- rnorm(length(a))
+    # The writer samples every 512th row of a block.
+    sampled <- seq.int(1L, length(a), by = 512L)
+    tried <- function(changed, missing = integer()) {
+      y <- a + b
+      y[sampled[changed]] <- y[sampled[changed]] + 1
+      y[sampled[missing]] <- NA
+      x <- list(a, b, y)
+      bytes <- rws_serialize(x, "compact")
+      expect_true(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE))
+      has_feature(bytes, 35)
+    }
+    expect_true(tried(1:8))
+    expect_false(tried(1:9))
+    # Missing targets leave the sample, which needs 32 usable rows.
+    expect_true(tried(1:4, 33:64))
+    expect_false(tried(1:5, 33:64))
+    expect_false(tried(integer(), 32:64))
+  })
+})
+
 test_that("unrelated data and losing predictions leave the format alone", {
   compression_test({
     set.seed(164)
