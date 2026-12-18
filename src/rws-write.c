@@ -1939,12 +1939,12 @@ static bool list_in_progress(rws_writer* w, SEXP data)
    later, because they can lead back to it: see write_held(). The vector
    inside is written here, or referred to if it has an id. It is written
    as an attribute-free twin instead if it has attributes, which would
-   come before this wrapper has an id and can lead back to it, or if it
-   is a list whose elements are being written, which a reader with no
-   wrappers for lists would copy as far as it has read. So it is even if
-   the vector is hidden, and refers to nothing unfinished. Wrappers after
-   this one share the twin, and one reached while it is written has its
-   own. */
+   come before this wrapper has an id and can lead back to it. A list
+   whose elements are being written is a twin whatever the wrapper's
+   'flags', as a reader with no wrappers for lists (R before 4.4.0) would
+   copy it as far as it has read. So it is even if the vector is hidden,
+   and refers to nothing unfinished. Wrappers after this one share the
+   twin, and one reached while it is written has its own. */
 static void write_wrapper_data(rws_writer* w, SEXP x, uint8_t flags)
 {
   SEXP data = R_altrep_data1(x);
@@ -1957,9 +1957,10 @@ static void write_wrapper_data(rws_writer* w, SEXP x, uint8_t flags)
 
   bool hidden = w->wrappers != NULL && Rf_isObject(data) && wrapper_index(w, data) >= 0;
   uint32_t id;
-  bool bare = flags == 0 && !ALTREP(data) &&
-    (list_in_progress(w, data) ||
-     ((rws_has_attributes(data) || Rf_isS4(data)) && !rws_table_get(&w->table, data, &id)));
+  bool bare = !ALTREP(data) &&
+    ((TYPEOF(data) == VECSXP && list_in_progress(w, data)) ||
+     (flags == 0 && (rws_has_attributes(data) || Rf_isS4(data)) &&
+      !rws_table_get(&w->table, data, &id)));
   if (!hidden && !bare) {
     /* Nor may a callback hold locked data while it is written, or R
        refuses R code the wrapper's data pointer. 'x' is in progress, and
@@ -2703,6 +2704,17 @@ static bool wrapper_reentered(rws_writer* w, SEXP x)
   return false;
 }
 
+/* Whether a twin of 'data' is being written: see write_wrapper_data(). */
+static bool twin_in_progress(rws_writer* w, SEXP data)
+{
+  for (const rws_pending* p = w->pending; p != NULL; p = p->previous) {
+    if (p->object == data && p->twin != NULL)
+      return true;
+  }
+
+  return false;
+}
+
 /* Kinds with identity, or whose ids are what keeps the file small. */
 static bool always_shared(uint8_t kind)
 {
@@ -2923,11 +2935,25 @@ static RWS_NOINLINE bool write_held(rws_writer* w, SEXP x, bool force_shared, ui
     kind = vector_kind(type);
   }
 
+  /* A wrapper of a list that knows something about it is written around a
+     twin of the list while the list's elements are being written (see
+     write_wrapper_data()). Reached again while a twin of its list is
+     written, it has no id yet, and would be written around another twin
+     each time. There it is a list that keeps the data to itself, as below
+     for one whose attributes lead back, and takes its id at its tag.
+     Reached again anywhere else, it is written as a wrapper once more. */
+  bool reentered = kind == RWS_WRAP && type == VECSXP && !ALTREP(R_altrep_data1(x)) &&
+    wrapper_reentered(w, x) && twin_in_progress(w, R_altrep_data1(x));
+  if (reentered) {
+    wrapped = R_altrep_data1(x);
+    kind = vector_kind(type);
+  }
+
   /* An object with at most one reference is reachable along one path
      only, so it is written inline, and costs no table entry or id. The
      object that was asked for can be the exception: see
      rws_write_object(). */
-  bool shared = force_shared || always_shared(kind) || rws_maybe_shared(x) || x == w->root_object;
+  bool shared = force_shared || reentered || always_shared(kind) || rws_maybe_shared(x) || x == w->root_object;
 
   /* The other exception is an element of a list that is gone through
      twice, as the list and as a wrapper around it, where one of the two is
@@ -2968,7 +2994,7 @@ static RWS_NOINLINE bool write_held(rws_writer* w, SEXP x, bool force_shared, ui
     tag = RWS_SAME_DATA;
 
   /* the vector inside may be reached later */
-  bool lend_data = shares_data && !same_data;
+  bool lend_data = shares_data && !same_data && !reentered;
   if (lend_data)
     shared = true;
 

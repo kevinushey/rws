@@ -92,7 +92,8 @@ wrapped <- structure(list(value = 7L), class = fixture_wrapper_class)
 rws_write(list(wrapped, wrapped), path("wrapper"), "none")
 
 # A wrapper reached from inside the list it wraps, which only an R that
-# wraps lists makes (4.4.0 on), and only such an R can read.
+# wraps lists makes (4.4.0 on). The writer of the checked-in file wrapped
+# the list itself, which only such an R can read.
 stopifnot(getRversion() >= "4.4.0")
 scope <- new.env(parent = emptyenv())
 l <- list(scope, 1, 2)

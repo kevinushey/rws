@@ -17,6 +17,15 @@ restore_internals <- function(names) {
   invisible(.Call(rws:::r_rws_restore_internals, names))
 }
 
+# Write 'x' with every internal, then read it as an R without R_tryWrap
+# would: the writer makes its twins with R_tryWrap when it is there.
+read_without_wrap <- function(x) {
+  restore_internals("R_tryWrap")
+  bytes <- rws_serialize(x)
+  hide_internals("R_tryWrap")
+  rws_unserialize(bytes)
+}
+
 # Skip unless every one of 'names' can be taken away under this R.
 skip_unless_optional <- function(names) {
   optional <- hide_internals(names)
@@ -350,14 +359,46 @@ test_that("a wrapper is read as a copy under an R without R_tryWrap", {
   expect_false(is_altrep(out$wrapped))
   expect_identical(out, value)
 
-  # a wrapper of a list that holds it, which a copy made while the list is
-  # still being read would leave without the elements that come after
+  # a wrapper of a list that holds it, written around a twin of the list:
+  # a copy of the list itself, made while it is still being read, would
+  # be without the elements that come after
   scope <- new.env(parent = emptyenv())
   list <- list(scope, 1, 2)
   scope$wrapped <- .Internal(wrap_meta(list, NA_integer_, 1L))
   skip_if_not(is_altrep(scope$wrapped))
+  out <- read_without_wrap(list)
+  wrapped <- out[[1]]$wrapped
+  expect_false(is_altrep(wrapped))
+  expect_length(wrapped, 3L)
+  expect_true(same_object(wrapped[[1]], out[[1]]))
+  expect_identical(wrapped[2:3], list(1, 2))
+
+  # held by many environments in the list, which reach it again while the
+  # twin is written: see "a wrapper with metadata, reached again inside its
+  # list, is written once" in test-sharing.R
+  envs <- lapply(1:3, function(i) new.env(parent = emptyenv()))
+  held <- c(envs, list(1, 2))
+  wrapped <- .Internal(wrap_meta(held, NA_integer_, 1L))
+  for (e in envs)
+    e$wrapped <- wrapped
+  out <- read_without_wrap(held)
+  wrapped <- out[[1]]$wrapped
+  expect_true(same_object(out[[3]]$wrapped, wrapped))
+  expect_true(same_object(wrapped[[3]], out[[3]]))
+  expect_identical(wrapped[4:5], list(1, 2))
+
+  # reached again from the attribute of its list, which is complete by then
+  scope <- new.env(parent = emptyenv())
+  attributed <- structure(list(1, 2), scope = scope)
+  wrapped <- .Internal(wrap_meta(attributed, NA_integer_, 1L))
+  scope$wrapped <- wrapped
+  out <- read_without_wrap(list(wrapped, attributed))
+  expect_identical(unclass(out[[1]])[1:2], list(1, 2))
+  expect_true(same_object(attr(out[[2]], "scope")$wrapped, out[[1]]))
+
+  # earlier writers wrote it around the list itself
   expect_error(
-    rws_unserialize(rws_serialize(list)),
+    rws_read(file.path("fixtures", "v1", "list-wrapper.rws")),
     sprintf("^rws: R %s does not have R_tryWrap, which rws needs for ALTREP wrappers$", getRversion())
   )
 

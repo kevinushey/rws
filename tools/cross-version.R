@@ -52,6 +52,19 @@ make_list_wrapper <- function() {
   list(l = l, w = w)
 }
 
+# A list that holds, through two environments, a wrapper around itself
+# that knows the list has no missing values: R wraps it from 4.4.0 on, and
+# before is left with the list itself. The second environment reaches the
+# wrapper again while the first is writing it.
+make_held_list_wrapper <- function() {
+  envs <- list(new.env(parent = emptyenv()), new.env(parent = emptyenv()))
+  l <- c(envs, as.list((1:200) * 0.5))
+  wrapped <- .Internal(wrap_meta(l, NA_integer_, 1L))
+  envs[[1]]$wrapped <- wrapped
+  envs[[2]]$wrapped <- wrapped
+  l
+}
+
 make_counter <- function() {
   count <- 0
   function() {
@@ -153,6 +166,7 @@ make_objects <- function() {
   objects$shared_columns <- list(a = list(v = shared), b = list(v = shared))
   objects$wrapper <- make_wrapper()
   objects$list_wrapper <- make_list_wrapper()
+  objects$held_list_wrapper <- make_held_list_wrapper()
 
   objects$call <- quote(f(x, y = 2, ...)[[1L]] + g$h)
   objects$expression <- expression(a + b, sin(pi))
@@ -198,8 +212,11 @@ make_workspace <- function(objects) {
 
 # ---- what is expected of them ----
 
-# Each read makes new environments, which identical() takes to differ.
-by_check_only <- c("counter", "env")
+# Each read makes new environments, which identical() takes to differ, so
+# these are only checked, and not read with readRDS() either: an R before
+# 4.4.0 reads its own serialization of the held list wrapper as an empty
+# list, with a warning.
+by_check_only <- c("counter", "env", "held_list_wrapper")
 
 # Where R keeps 'x', which is the same for two names of one object.
 address <- function(x) {
@@ -229,6 +246,23 @@ check_list_wrapper <- function(got) {
 
   if (address(got$l[[1]]) != address(got$w[[1]]))
     return("the two lists no longer share their elements")
+
+  TRUE
+}
+
+check_held_list_wrapper <- function(got) {
+  wrapped <- got[[1]]$wrapped
+  if (length(wrapped) != length(got))
+    return(sprintf("the wrapper has %d of the list's %d elements", length(wrapped), length(got)))
+
+  if (address(got[[2]]$wrapped) != address(wrapped))
+    return("the two environments no longer hold one wrapper")
+
+  if (address(wrapped[[2]]) != address(got[[2]]) || address(wrapped[[202]]) != address(got[[202]]))
+    return("the wrapper and the list no longer share their elements")
+
+  if (!identical(unlist(wrapped[-(1:2)]), (1:200) * 0.5))
+    return("the wrapper's elements are wrong")
 
   TRUE
 }
@@ -426,7 +460,9 @@ read_one_file <- function(dir, file, writer, name) {
     return(result)
   }
 
-  reference <- readRDS(file.path(dir, sprintf("%s__%s.rds", writer, name)))
+  reference <- NULL
+  if (!(name %in% by_check_only))
+    reference <- readRDS(file.path(dir, sprintf("%s__%s.rds", writer, name)))
   got <- rws_read(file.path(dir, file))
   problems_with(name, got, reference)
 }
