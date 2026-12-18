@@ -125,6 +125,42 @@ test_that("compact mode searches a dictionary's index as balanced mode does with
     set.seed(4)
     runs <- matrix(rnorm(8000L), 4000L)[rep(sample.int(4000L, 16384L, TRUE), each = 4L), ]
     expect_identical(unique(index(rws_serialize(runs, "compact"))$filter), "none")
+
+    # A packed block hands the next a trial, and a plain frame still wins
+    # that block: rows from a few next to each other, then runs.
+    set.seed(1)
+    rows <- matrix(sort(rnorm(8000L)), 4000L)
+    x <- rows[c(1000L + sample.int(16L, 65536L, TRUE), rep(sample.int(4000L, 16384L, TRUE), each = 4L)), ]
+    blocks <- written_blocks(rws_serialize(x, "compact"))
+    expect_identical(head(blocks$filter[blocks$size >= 1024L], 2L), c("pack", "none"))
+  })
+})
+
+test_that("a one-column dictionary stores its values in order and each row's place among them", {
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    set.seed(41)
+    wide <- sample(c(-1L, 1L), 65536L, TRUE) * sample.int(2^30, 65536L)
+    # Whole doubles share the radix sort's low digits; the others do not.
+    for (values in list(wide, as.double(wide), wide / 7)) {
+      x <- values[c(seq_len(65536L), sample.int(65536L, 65536L, TRUE))][sample.int(131072L)]
+      index <- match(x, sort(unique(x))) - 1L
+      for (mode in c("balanced", "compact")) {
+        bytes <- rws_serialize(x, mode)
+        expect_true(has_feature(bytes, 33))
+        blocks <- written_blocks(bytes)
+        # Sixteen bits of uniform codes pack smaller than they shuffle.
+        blocks <- blocks[blocks$size >= 1024L, ][1:2, ]
+        expect_identical(blocks$filter, c("pack", "pack"))
+        expect_identical(blocks$compressed, c(FALSE, FALSE))
+        for (k in 1:2) {
+          codes <- index[65536L * (k - 1L) + 1:65536] - blocks$base[k]
+          codes <- packed_codes(codes, blocks$bits[k])
+          expect_identical(bytes[blocks$payload[k] - 1L + seq_along(codes)], codes)
+        }
+        expect_identical(rws_unserialize(bytes), x)
+      }
+    }
   })
 })
 

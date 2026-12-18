@@ -1314,8 +1314,18 @@ static size_t process_block(
     }
   }
 
+  size_t length = rws_encode_block_header(header, n, &best, plan);
+
+  if (follow && !packed_like_trial(trial, &best, length + best.size)) {
+    follow = false;
+    best = encode_block(w, stats, data, n, width, trial, follow, text_zstd, plan, &plain);
+    length = rws_encode_block_header(header, n, &best, plan);
+  }
+
   /* The unshuffled frame is independent of whether the block packed.
-     Use a buffer that the winner no longer needs. */
+     Use a buffer that the winner no longer needs. It comes after the
+     packed trial's fallback, which would replace it, and a frame that
+     wins ends that trial. */
   if (w->policy.plain_frames && rws_is_element_width(width) && try_plain_frame(data, n, width, best.size)) {
     if (stats != NULL && width == 8)
       stats->plain_trials++;
@@ -1324,13 +1334,10 @@ static size_t process_block(
     rws_encoding frame = { dest, bytes, RWS_CODEC_ZSTD, RWS_FILTER_NONE };
     if (frame.size != 0)
       consider(&best, &frame, n, plan);
-  }
-  size_t length = rws_encode_block_header(header, n, &best, plan);
-
-  if (follow && !packed_like_trial(trial, &best, length + best.size)) {
-    follow = false;
-    best = encode_block(w, stats, data, n, width, trial, follow, text_zstd, plan, &plain);
-    length = rws_encode_block_header(header, n, &best, plan);
+    if (best.data == dest) {
+      follow = false;
+      length = rws_encode_block_header(header, n, &best, plan);
+    }
   }
 
   if (use_plain || follow) {
