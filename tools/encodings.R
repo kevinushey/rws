@@ -328,7 +328,13 @@ cases <- list(
     "RWS_PREDICT"
   ),
   case("ordered doubles", "compact", "timestamps", "RWS_ORDERED"),
-  case("float32 values", "balanced", "float32", "RWS_FLOAT32"),
+  case(
+    "float32 values",
+    "balanced",
+    "float32",
+    "RWS_FLOAT32",
+    extra = no_rows
+  ),
   case("float32 strides", "balanced", "float32_grid", "RWS_FLOAT32_STRIDES"),
   case("grid", "balanced", "thirds", "RWS_GRID", extra = no_rows),
   case(
