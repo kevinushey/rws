@@ -26,6 +26,15 @@ if (!identical(environment(), globalenv())) {
 if (any(startsWith(names(Sys.getenv()), "RWS_"))) {
   stop("Unset the RWS_ environment variables before rendering.")
 }
+# Packages used through `::`, which would otherwise fail only partway
+# through the report. The helpers chunk checks those of the workspaces.
+local({
+  used <- c("callr", "ggrepel", "nycflights13", "ps", "rlang", "scales", "tibble")
+  missing <- used[!vapply(used, requireNamespace, TRUE, quietly = TRUE)]
+  if (length(missing) > 0) {
+    stop("Install these packages first: ", paste(missing, collapse = ", "))
+  }
+})
 ```
 
 ```{r packages}
@@ -358,10 +367,17 @@ local(envir = attach(list(threads = params$threads, iterations = params$iteratio
     # saved again after the switches to check that none did.
     encoding_savings <- function(envir, dir) {
       path <- file.path(dir, "encodings.rws")
+      # Fast mode ignores every other switch.
+      switches <- list(
+        fast = "RWS_STRING_DELTAS",
+        balanced = encodings$switch,
+        compact = encodings$switch
+      )
+
       rows <- list()
-      for (mode in c("balanced", "compact")) {
+      for (mode in names(switches)) {
         default <- file_bytes(NA, envir, path, mode)
-        for (switch in encodings$switch) {
+        for (switch in switches[[mode]]) {
           off <- file_bytes(switch, envir, path, mode)
           rows[[length(rows) + 1]] <- tibble::tibble(
             mode = mode,
@@ -694,9 +710,10 @@ choice for one block costs more in the blocks after it.
 Some switches also turn off the encodings that depend on them, and their
 rows count what the group saves. `RWS_DEDUP_PAYLOADS=0` also turns off
 transposed matrices and vector chunks, and `RWS_MATRIX_ROWS=0` all three
-matrix layouts. Balanced mode leaves several encodings off unless their
-switch is 1, so they never change its files. The outlier plan and
-subdivision have no switch. The
+matrix layouts. Fast mode ignores every switch but `RWS_STRING_DELTAS`.
+Balanced mode leaves several encodings off unless their switch is 1, so
+they never change its files. The outlier plan and subdivision have no
+switch. The
 [encodings article](../vignettes/encodings.Rmd) says which mode tries
 what, and what each encoding saves on input built for it.
 
@@ -728,17 +745,21 @@ encoding_summary |>
     )
   ) |>
   select(encoding, switch, mode, result) |>
-  pivot_wider(names_from = mode, values_from = result) |>
-  knitr::kable(col.names = c("Encoding", "Switch", "Balanced", "Compact"))
+  pivot_wider(names_from = mode, values_from = result, values_fill = "ignored") |>
+  select(encoding, switch, fast, balanced, compact) |>
+  arrange(match(switch, encodings$switch)) |>
+  knitr::kable(col.names = c("Encoding", "Switch", "Fast", "Balanced", "Compact"))
 ```
 
 Each cell gives the number of workspaces whose file changed with the
 switch at 0, the bytes the switch saved in all of them together, and
 what share that is of their size with the switch at 0. The plot gives
-that share for each workspace.
+that share for each workspace in the two modes with more than one
+switch.
 
 ```{r encoding-plot, fig.height = 8}
 corpus_encodings |>
+  filter(mode != "fast") |>
   left_join(encodings, by = "switch") |>
   mutate(
     encoding = factor(encoding, rev(encodings$encoding)),
