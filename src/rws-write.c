@@ -98,18 +98,9 @@ static bool write_postorder_marker(rws_writer* w, SEXP x, bool shared)
  * distinct string once, and a reader creates it once.
  */
 
-/* Write a string that rws_table_insert() has just added, with 'id' where
-   the table keeps its id. */
-static void write_new_string(rws_writer* w, SEXP string, uint32_t* id)
+/* What a string that is new to the stream starts with, ahead of its bytes. */
+static uint64_t string_header(SEXP string)
 {
-  if (w->n_strings == UINT32_MAX)
-    Rf_error("rws: too many distinct strings");
-  *id = w->n_strings++;
-  rws_pins_add(&w->pinned_strings, string);
-
-  const char* data = CHAR(string);
-  size_t n = (size_t) LENGTH(string);
-
   /* A string with no mark is in the native encoding of this session,
      which the header names. It is written as it is, as R's serialization
      writes it: it need not be valid in that encoding, and a reader in a
@@ -130,8 +121,20 @@ static void write_new_string(rws_writer* w, SEXP string, uint32_t* id)
     break;
   }
 
-  rws_put_varint(w, ((((uint64_t) n << 2) | encoding) + 1) << 1);
-  rws_put_bytes(w, data, n);
+  return ((((uint64_t) LENGTH(string) << 2) | encoding) + 1) << 1;
+}
+
+/* Write a string that rws_table_insert() has just added, with 'id' where
+   the table keeps its id. */
+static void write_new_string(rws_writer* w, SEXP string, uint32_t* id)
+{
+  if (w->n_strings == UINT32_MAX)
+    Rf_error("rws: too many distinct strings");
+  *id = w->n_strings++;
+  rws_pins_add(&w->pinned_strings, string);
+
+  rws_put_varint(w, string_header(string));
+  rws_put_bytes(w, CHAR(string), (size_t) LENGTH(string));
 }
 
 static void write_string(rws_writer* w, SEXP string)
@@ -483,7 +486,12 @@ static bool periodic_strings(const SEXP* strings, R_xlen_t n);
 
 /* Compare all labels and just the frequent labels in a bounded region.
    First occurrences cost the same either way. Estimate the references
-   saved by each dictionary against packed indices and framing. */
+   saved by each dictionary against packed indices and framing.
+
+   Returns how many labels the best dictionary has, or zero for none. The
+   writer's dictionary table then has an id for each string of the region:
+   a label's is its index, and every other string has one of its own from
+   the number of labels up. */
 static size_t plan_chunk(rws_writer* w, const SEXP* strings, size_t n, SEXP labels)
 {
   rws_table* table = &w->dictionary;
@@ -542,27 +550,295 @@ static size_t plan_chunk(rws_writer* w, const SEXP* strings, size_t n, SEXP labe
       SET_STRING_ELT(labels, *id, strings[i]);
     }
   }
+  size_t rest = count;
   for (size_t i = 0; i < table->capacity; i++) {
     if (table->keys[i] != NULL) {
       uint32_t id = freq[table->ids[i]];
-      table->ids[i] = id == UINT32_MAX ? (uint32_t) count : id;
+      table->ids[i] = id == UINT32_MAX ? (uint32_t) rest++ : id;
     }
   }
   return count;
 }
 
+static inline uint8_t* encode_reference(uint8_t* out, uint32_t id, uint32_t count);
+
+/* What chunk_saves() has for NA in place of the id that a reference to a
+   string holds, and for a string that is new to the stream until it has
+   numbered it. */
+#define RWS_REFERENCE_NA (UINT32_MAX - 1)
+#define RWS_REFERENCE_NEW UINT32_MAX
+
+/* The last block of ordinary references that a trial made, for the next
+   trial to compress the first of its own against. */
+typedef struct text_context {
+  uint8_t* bytes; /* room for RWS_BLOCK_SIZE */
+  size_t size;
+} text_context;
+
+/*
+ * A trial of part of a region as the bytes that write_string() makes of
+ * its strings, to see what they compress to. The bytes gather in the
+ * block workspace, which is idle between blocks, and are compressed a
+ * block at a time, as the writer's own buffer is.
+ */
+typedef struct text_trial {
+  rws_writer* w;
+  uint8_t* end;          /* of the bytes gathered in the workspace */
+  size_t size;           /* of the blocks compressed so far */
+  uint32_t known;        /* strings of the stream, as far as the trial has come */
+  text_context* context; /* NULL for a trial that neither uses nor leaves one */
+  bool flushed;          /* past its first block */
+} text_trial;
+
+static void trial_flush(text_trial* trial)
+{
+  rws_block_workspace* space = &trial->w->workspace;
+  size_t n = (size_t) (trial->end - space->work);
+  if (n == 0)
+    return;
+
+  /* Text takes level 6 where the writer tries it: see text_block(). */
+  uint8_t* compressed = space->work + RWS_BLOCK_SIZE;
+  bool text = trial->w->policy.text_zstd && n >= RWS_FILTER_MIN_SIZE;
+  size_t found = text ?
+    rws_zstd_text(space->encoder, space->work, n, compressed, n) :
+    rws_zstd_compress(space->encoder, space->work, n, compressed, n);
+  if (found == 0)
+    found = n;
+
+  /* Ordinary references draw on those of the region before, which an
+     index in between would end. A block holds the references of two or
+     three regions, and in compact mode is also matched against the
+     blocks before it: see rws_keep_prefix(). Matching against the trial
+     before stands for both, in every mode: with text prefixes off, it
+     still chose better on the inputs of tools/large-dictionaries.md than
+     compressing each region alone. Only the first block of a trial is
+     given that, so that the blocks of one region count the same with a
+     dictionary and without. */
+  text_context* context = trial->context;
+  if (context != NULL) {
+    if (!trial->flushed && context->size >= RWS_PREFIX_MIN_SIZE && n >= RWS_PREFIX_MIN_SIZE) {
+      size_t matched = rws_zstd_prefix(space->encoder, space->work, n, context->bytes, context->size, compressed, n);
+      if (matched != 0 && matched + sizeof(uint32_t) < found)
+        found = matched + sizeof(uint32_t);
+    }
+    memcpy(context->bytes, space->work, n);
+    context->size = n;
+  }
+
+  trial->size += found;
+  trial->flushed = true;
+  trial->end = space->work;
+}
+
+/*
+ * 'reference' is the id that a reference to 'string' holds. New strings
+ * are numbered in the order that the trial meets them in, so the first
+ * use of one is the first with a number of 'known' or more, and is
+ * written in full.
+ */
+static void trial_string(text_trial* trial, SEXP string, uint32_t reference)
+{
+  uint8_t* work = trial->w->workspace.work;
+  if ((size_t) (trial->end - work) > RWS_BLOCK_SIZE - RWS_VARINT_MAX)
+    trial_flush(trial);
+
+  if (reference == RWS_REFERENCE_NA) {
+    *trial->end++ = 0;
+    return;
+  }
+
+  if (reference < trial->known) {
+    trial->end = encode_reference(trial->end, reference, trial->known);
+    return;
+  }
+
+  trial->known = reference + 1;
+  trial->end = rws_encode_varint(trial->end, string_header(string));
+  size_t n = (size_t) LENGTH(string);
+  if (n > RWS_BLOCK_SIZE - (size_t) (trial->end - work))
+    trial_flush(trial);
+
+  /* A string that fills a block bypasses the buffer, and is the same
+     bytes wherever it is written. */
+  if (n >= RWS_BLOCK_SIZE) {
+    trial->size += n;
+    return;
+  }
+
+  memcpy(trial->end, CHAR(string), n);
+  trial->end += n;
+}
+
+/* What a dictionary of 'count' labels has for each row of a region: the
+   index of its label, or 'count' for a string that follows the indices. */
+static void chunk_indices(const rws_table* table, const SEXP* strings, size_t n, size_t count, uint32_t* indices)
+{
+  for (size_t i = 0; i < n; i++) {
+    uint32_t id = table->ids[rws_table_find(table, strings[i])];
+    indices[i] = id < count ? id : (uint32_t) count;
+  }
+}
+
+/*
+ * plan_chunk() weighs references at their widths against packed indices,
+ * before Zstandard has seen either. That misjudges words in the order of
+ * a text: references to them repeat in phrases and compress to far less
+ * than their widths, and the index of a dictionary does not (#432). So
+ * compress the region both ways for the dictionary that it chose, and
+ * keep the dictionary only if it comes out smaller.
+ *
+ * The ordinary references are compressed against 'context', those of the
+ * trial before this one, and replace them there. 'indices' gets what
+ * chunk_indices() gives for a dictionary that is kept.
+ */
+static bool chunk_saves(
+  rws_writer* w,
+  const SEXP* strings,
+  size_t n,
+  SEXP labels,
+  size_t count,
+  uint32_t* indices,
+  text_context* context
+) {
+  const rws_table* table = &w->dictionary;
+  uint32_t* references = w->workspace.codes;
+  for (size_t i = 0; i < table->capacity; i++) {
+    SEXP key = table->keys[i];
+    if (key == NULL)
+      continue;
+
+    uint32_t* reference = &references[table->ids[i]];
+    if (key == NA_STRING)
+      *reference = RWS_REFERENCE_NA;
+    else if (!rws_table_get(&w->table, key, reference))
+      *reference = RWS_REFERENCE_NEW;
+  }
+
+  /* Without a dictionary, new strings are numbered where the rows first
+     use them. */
+  uint32_t next = w->n_strings;
+  for (size_t i = 0; i < n; i++) {
+    uint32_t id = table->ids[rws_table_find(table, strings[i])];
+    indices[i] = id;
+    if (references[id] == RWS_REFERENCE_NEW)
+      references[id] = next++;
+  }
+
+  text_trial plain = { w, w->workspace.work, 0, w->n_strings, context, false };
+  for (size_t i = 0; i < n; i++)
+    trial_string(&plain, strings[i], references[indices[i]]);
+  trial_flush(&plain);
+
+  /* With one, the labels are written ahead of the indices, and are
+     numbered before the strings that follow them. Where every string is
+     a label there are none to follow, and the numbers are those above:
+     plan_chunk() orders labels as the rows first use them. */
+  bool escapes = count < table->count;
+  if (escapes) {
+    for (size_t i = 0; i < table->count; i++) {
+      if (references[i] >= w->n_strings && references[i] != RWS_REFERENCE_NA)
+        references[i] = RWS_REFERENCE_NEW;
+    }
+    next = w->n_strings;
+    for (size_t j = 0; j < count; j++) {
+      if (references[j] == RWS_REFERENCE_NEW)
+        references[j] = next++;
+    }
+    for (size_t i = 0; i < n; i++) {
+      if (references[indices[i]] == RWS_REFERENCE_NEW)
+        references[indices[i]] = next++;
+    }
+  }
+
+  /* as plan_chunk() reserves, for the dictionary's count and block headers */
+  text_trial kept = { w, w->workspace.work, 32, w->n_strings, NULL, false };
+  for (size_t j = 0; j < count; j++)
+    trial_string(&kept, STRING_ELT(labels, (R_xlen_t) j), references[j]);
+  trial_flush(&kept);
+  if (escapes) {
+    for (size_t i = 0; i < n; i++) {
+      if (indices[i] >= count)
+        trial_string(&kept, strings[i], references[indices[i]]);
+    }
+    trial_flush(&kept);
+  }
+  if (kept.size >= plain.size)
+    return false;
+
+  if (escapes) {
+    for (size_t i = 0; i < n; i++) {
+      if (indices[i] > count)
+        indices[i] = (uint32_t) count;
+    }
+  }
+  size_t limit = plain.size - kept.size;
+  size_t index = rws_payload_cost(
+    w,
+    (const uint8_t*) indices,
+    n * sizeof(uint32_t),
+    sizeof(uint32_t),
+    limit
+  );
+  return index < limit;
+}
+
+/*
+ * A trial of a region takes about as long as writing it does, so only two
+ * are made for a column. The first region has to save for the column to
+ * have dictionaries at all. The second trial is of the next region that
+ * plan_chunk() gives a dictionary, and decides for the rest of the
+ * column. It asks what the first could not: what a region gains from
+ * ordinary references in the region before it.
+ *
+ * The references of the first trial stand for those. They are a model,
+ * and not what the stream holds: the first region has its dictionary by
+ * then, and other regions or a long string may lie between the two. So
+ * do not clear them for what the writer can no longer reach. That is
+ * right for the second region alone, which is the one this can misjudge,
+ * and wrong for every region after it: see tools/large-dictionaries.md.
+ */
 static bool write_chunks(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_t tag)
 {
   if (!w->policy.try_chunks || n < 4096 || periodic_strings(strings, n))
     return false;
 
   SEXP labels = PROTECT(Rf_allocVector(STRSXP, RWS_CHUNK_LABELS));
+
+  /* The indices of a region and the context of its trial. Most columns
+     with many strings have no dictionary to try, so make these only for
+     one that has. Allocating them runs no R code, as a collection leaves
+     finalizers to the evaluator, so the strings are still what
+     plan_chunk() saw. */
+  PROTECT_INDEX held;
+  SEXP scratch = R_NilValue;
+  PROTECT_WITH_INDEX(scratch, &held);
+  uint32_t* indices = NULL;
+  text_context context = { NULL, 0 };
+  unsigned trials = 0;
+  bool ordinary = false;
+
   for (R_xlen_t start = 0; start < n; ) {
     const SEXP* from = strings + start;
     size_t rows = n - start > RWS_CHUNK_ROWS ? RWS_CHUNK_ROWS : (size_t) (n - start);
-    size_t count = plan_chunk(w, from, rows, labels);
+    size_t count = ordinary ? 0 : plan_chunk(w, from, rows, labels);
+    if (start == 0 && count != 0) {
+      REPROTECT(scratch = Rf_allocVector(RAWSXP, RWS_CHUNK_ROWS * sizeof(uint32_t) + RWS_BLOCK_SIZE), held);
+      indices = (uint32_t*) RAW(scratch);
+      context.bytes = RAW(scratch) + RWS_CHUNK_ROWS * sizeof(uint32_t);
+    }
+
+    if (count != 0 && trials < 2) {
+      if (!chunk_saves(w, from, rows, labels, count, indices, &context)) {
+        count = 0;
+        ordinary = trials == 1;
+      }
+      trials++;
+    } else if (count != 0) {
+      chunk_indices(&w->dictionary, from, rows, count, indices);
+    }
     if (start == 0 && count == 0) {
-      UNPROTECT(1);
+      UNPROTECT(2);
       return false;
     }
 
@@ -584,15 +860,13 @@ static bool write_chunks(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_t
       for (size_t i = 0; i < count; i++)
         write_string(w, STRING_ELT(labels, i));
       rws_writer_flush(w, 1);
-      uint32_t* ids = (uint32_t*) w->buffer;
-      for (size_t i = 0; i < rows; i++)
-        ids[i] = w->dictionary.ids[rws_table_find(&w->dictionary, from[i])];
+      memcpy(w->buffer, indices, rows * sizeof(uint32_t));
       w->size = rows * sizeof(uint32_t);
       rws_writer_flush(w, sizeof(uint32_t));
     }
-    if (count < w->dictionary.count) {
+    if (count == 0 || count < w->dictionary.count) {
       for (size_t i = 0; i < rows; i++) {
-        if (count == 0 || w->dictionary.ids[rws_table_find(&w->dictionary, from[i])] == count)
+        if (count == 0 || indices[i] == count)
           write_string(w, from[i]);
       }
     }
@@ -600,7 +874,7 @@ static bool write_chunks(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_t
     w->defer_poll = false;
     rws_writer_poll(w);
   }
-  UNPROTECT(1);
+  UNPROTECT(2);
   return true;
 }
 

@@ -2104,6 +2104,83 @@ test_that("large and long-tailed dictionaries have bounded chunks and explicit e
   expect_false(has_feature(rws_serialize(labels, TRUE), 4))
 })
 
+test_that("a large dictionary is kept only where its index is smaller than the references", {
+  old <- Sys.getenv("RWS_LARGE_DICTIONARIES", unset = NA_character_)
+  on.exit(if (is.na(old)) Sys.unsetenv("RWS_LARGE_DICTIONARIES") else Sys.setenv(RWS_LARGE_DICTIONARIES = old))
+  compact_size <- function(x, value) {
+    if (is.na(value))
+      Sys.unsetenv("RWS_LARGE_DICTIONARIES")
+    else
+      Sys.setenv(RWS_LARGE_DICTIONARIES = value)
+    bytes <- rws_serialize(x, "compact")
+    expect_identical(rws_unserialize(bytes), x)
+    length(bytes)
+  }
+
+  # Words that come in phrases, as in a text. References to them are a
+  # byte or two each, which Zstandard takes much further where they
+  # repeat. Before it, they look larger than an index of 12 bits a word,
+  # and after it they are far smaller (#432).
+  set.seed(432)
+  vocabulary <- sprintf("w%05d", sample.int(99999L, 25000L))
+  common <- 1 / (seq_along(vocabulary) + 30)
+  phrases <- matrix(sample(vocabulary, 12000, TRUE, prob = common), nrow = 4)
+  text <- as.vector(phrases[, sample(3000, 50000, TRUE, prob = 1 / (1:3000 + 5))])
+  Sys.unsetenv("RWS_LARGE_DICTIONARIES")
+  expect_false(has_feature(rws_serialize(text, "compact"), 4))
+  expect_identical(compact_size(text, NA), compact_size(text, "0"))
+
+  # Labels in no order still take a dictionary. So does the first region
+  # of a column that goes on to hold the text: each region is decided on
+  # its own, and a dictionary for the later ones made this column larger
+  # than it is with none at all.
+  labels <- sample(rep(sprintf("id-%05d", 1:5500), 11))
+  expect_lt(compact_size(labels, NA), 0.95 * compact_size(labels, "0"))
+  mixed <- c(labels, text[1:100000])
+  Sys.unsetenv("RWS_LARGE_DICTIONARIES")
+  expect_true(has_feature(rws_serialize(mixed, "compact"), 4))
+  expect_lt(compact_size(mixed, NA), compact_size(mixed, "0"))
+
+  # References that repeat those of an earlier region take next to
+  # nothing, which the trial of a later region sees and the first cannot.
+  # A dictionary for every region made this column 2.8 times the size of
+  # its first third.
+  expect_lt(compact_size(rep(labels, 3), NA), 2.3 * compact_size(labels, NA))
+
+  # New strings are part of both trials, a block at a time: here they
+  # come to more than one block, and one of them is longer than a block.
+  long <- sample(c(labels, strrep("a", 300000), sprintf("%0100d", 1:3000), NA))
+  Sys.unsetenv("RWS_LARGE_DICTIONARIES")
+  expect_true(has_feature(rws_serialize(long, "compact"), 4))
+  expect_lt(compact_size(long, NA), compact_size(long, "0"))
+
+  # The indices of a region are the only integers of a character vector
+  # without attributes, so they are its blocks with a filter, whichever
+  # one the search for integers chose. These are over thousands of
+  # labels in no order, which no search writes without one.
+  dictionaries <- function(x) {
+    Sys.unsetenv("RWS_LARGE_DICTIONARIES")
+    bytes <- rws_serialize(x, "compact")
+    expect_identical(rws_unserialize(bytes), x)
+    sum(written_blocks(bytes)$filter != "none")
+  }
+
+  # After two trials that keep a dictionary, the rest of the column goes
+  # by the estimate. The third region here has 27 labels, and 12,000
+  # strings used once that follow its indices in the order of the rows.
+  region <- function() sample(rep(sprintf("id-%05d", 1:5500), 12))[1:65536]
+  first <- region()
+  tail <- sample(c(sample(c(letters, NA_character_), 53000, TRUE), sprintf("rare-%05d", 1:12000)))
+  expect_identical(dictionaries(c(first, region(), tail)), 3L)
+
+  # The second trial is of what a region gains from ordinary references
+  # before it, for the regions after it. Those of the first trial stand
+  # for them whatever lies between: a region of other strings, or a
+  # string longer than the writer looks back.
+  expect_identical(dictionaries(c(first, sprintf("%040d", 1:65536), first, first)), 1L)
+  expect_identical(dictionaries(c(first[-1], strrep("b", 2^21), first, first)), 1L)
+})
+
 test_that("Sparse numeric patches keep the exact bytes of exceptions", {
   set.seed(96)
   old <- Sys.getenv("RWS_PATCHES", unset = NA_character_)
