@@ -46,6 +46,8 @@
  * PREDICT4 and PREDICT8 contain a prediction header and one or more
  * Zstandard frames of shuffled residuals. They may refer to earlier payloads by
  * position in a bounded history. See rws-predict.c for the layout.
+ * FLOAT32 contains a method byte, one double pattern and Zstandard frames
+ * of byte planes; see rws-filter.c.
  * COLUMNS4 and COLUMNS8 carry a separate header and frame for grouping,
  * linear residuals, mixed-radix values or derived columns. See
  * rws-columns.c and rws-derived.c.
@@ -192,8 +194,8 @@ typedef struct rws_header {
 #define RWS_FILTER_PALETTE4 7
 #define RWS_FILTER_PALETTE8 8
 
-/* No four-bit filter tag is free: tag 11 stays retired. Translate this
-   method byte to an internal filter number at the block header boundary. */
+/* No four-bit filter tag is free. Translate this method byte to an
+   internal filter number at the block header boundary. */
 #define RWS_VERSION_SCALES RWS_FEATURE(19)
 #define RWS_METHOD_SCALES8 0x42
 #define RWS_FILTER_SCALES8 16
@@ -202,9 +204,13 @@ typedef struct rws_header {
 #define RWS_METHOD_DOUBLE_DICTIONARY 0x52
 #define RWS_FILTER_DOUBLE_DICTIONARY 17
 
-/* Bit 11 and filter tag 11 were XOR with the previous double, removed
-   before the format was final (#368). Development builds wrote them,
-   so reusing either would misread those files. */
+/* Doubles that are all exact floats but for one double pattern, as
+   32-bit keys; see rws_encode_float32(). Bit 11 and tag 11 were first
+   XOR with the previous double, removed before the format was final
+   (#368). Development builds wrote those blocks with Zstandard, which
+   this stored filter rejects as invalid. */
+#define RWS_VERSION_FLOAT32 RWS_FEATURE(11)
+#define RWS_FILTER_FLOAT32 11
 
 #define RWS_VERSION_DELTA RWS_FEATURE(10)
 #define RWS_FILTER_DELTA4 9
@@ -534,7 +540,7 @@ enum {
 #define RWS_MATRIX_MAX_BYTES (64u << 20)
 
 #define RWS_BLOCK_VERSIONS ( \
-  RWS_VERSION_PALETTE | RWS_VERSION_SCALES | \
+  RWS_VERSION_PALETTE | RWS_VERSION_FLOAT32 | RWS_VERSION_SCALES | \
   RWS_VERSION_STRING_PLANES | RWS_VERSION_HEX | RWS_VERSION_DELTA | RWS_VERSION_PATCHES | \
   RWS_VERSION_PREDICT | RWS_VERSION_DOUBLE_DICTIONARY | RWS_VERSION_COLUMNS | \
   RWS_VERSION_DERIVED | RWS_VERSION_GRID | RWS_VERSION_WIDE | RWS_VERSION_VECTOR_CHUNKS | \

@@ -37,10 +37,11 @@ test_that("version 1 fixtures match their manifest and cover all features", {
   expect_identical(covered, known)
 })
 
-# The first byte of each prediction or column payload selects a method.
-# The header alone cannot tell us which of a family's methods we decoded.
-test_that("version 1 fixtures cover the prediction and column methods", {
-  predictions <- columns <- integer()
+# The first byte of each prediction, column or float32 payload selects a
+# method. The header alone cannot tell us which of a family's methods we
+# decoded.
+test_that("version 1 fixtures cover the prediction, column and float32 methods", {
+  predictions <- columns <- float32 <- integer()
   for (file in list.files(fixture_dir, pattern = "[.]rws$", full.names = TRUE)) {
     bytes <- readBin(file, "raw", file.size(file))
     if (!has_feature(bytes, 0))
@@ -50,9 +51,11 @@ test_that("version 1 fixtures cover the prediction and column methods", {
     methods <- function(filter) as.integer(bytes[blocks$payload[blocks$filter == filter]])
     predictions <- c(predictions, methods("predict"))
     columns <- c(columns, methods("column"))
+    float32 <- c(float32, methods("float32"))
   }
   expect_setequal(predictions, 0:5) # Predictors 0..3 and ordered differences 4..5
   expect_setequal(columns, 0:8)     # Column transforms 0..5 and derived columns 6..8
+  expect_setequal(float32, 0:1)     # Keys and their differences
 })
 
 test_that("objects retain their values, sharing and cycles", {
@@ -227,6 +230,7 @@ test_that("restores row selections and independent columns", {
 })
 
 check_fixture("ordered", fixture_ordered())
+check_fixture("float32", fixture_float32())
 check_fixture("text", fixture_text())
 check_fixture("strings", fixture_strings())
 check_fixture("wide", fixture_wide())
