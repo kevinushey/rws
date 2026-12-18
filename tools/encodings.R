@@ -289,6 +289,10 @@ case <- function(
   )
 }
 
+# The one-column row dictionary takes these inputs with the defaults, so
+# their cases turn it off to measure the encoding they were built for.
+no_rows <- c(RWS_MATRIX_ROWS = "0")
+
 cases <- list(
   case("outlier plan", "balanced", "outliers", baseline = "fast"),
   case("subdivision", "balanced", "ranges", baseline = "fast"),
@@ -308,7 +312,13 @@ cases <- list(
     "RWS_PREDICT"
   ),
   case("ordered doubles", "compact", "timestamps", "RWS_ORDERED"),
-  case("float32 values", "balanced", "float32", "RWS_FLOAT32"),
+  case(
+    "float32 values",
+    "balanced",
+    "float32",
+    "RWS_FLOAT32",
+    extra = no_rows
+  ),
   case("float32 strides", "balanced", "float32_grid", "RWS_FLOAT32_STRIDES"),
   case("grid", "balanced", "thirds", "RWS_GRID"),
   case("per-element scales", "compact", "significant", "RWS_SCALES"),
