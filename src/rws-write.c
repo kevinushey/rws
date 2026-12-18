@@ -1960,7 +1960,7 @@ static void write_wrapper_data(rws_writer* w, SEXP x, uint8_t flags)
   bool hidden = w->wrappers != NULL && Rf_isObject(data) && wrapper_index(w, data) >= 0;
   uint32_t id;
   bool bare = !ALTREP(data) &&
-    (list_in_progress(w, data) ||
+    ((TYPEOF(data) == VECSXP && list_in_progress(w, data)) ||
      (flags == 0 && (rws_has_attributes(data) || Rf_isS4(data)) &&
       !rws_table_get(&w->table, data, &id)));
   if (!hidden && !bare) {

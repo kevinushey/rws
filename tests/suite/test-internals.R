@@ -12,6 +12,15 @@ forget_internals <- function(names, forget = TRUE) {
   .Call(rws:::r_rws_forget_internals, names, forget)
 }
 
+# Write 'x' with every internal, then read it as an R without R_tryWrap
+# would: the writer makes its twins with R_tryWrap when it is there.
+read_without_wrap <- function(x) {
+  forget_internals("R_tryWrap", FALSE)
+  bytes <- rws_serialize(x)
+  forget_internals("R_tryWrap")
+  rws_unserialize(bytes)
+}
+
 # Skip unless every one of 'names' can be taken away under this R.
 skip_unless_optional <- function(names) {
   optional <- forget_internals(names)
@@ -352,7 +361,7 @@ test_that("a wrapper is read as a copy under an R without R_tryWrap", {
   list <- list(scope, 1, 2)
   scope$wrapped <- .Internal(wrap_meta(list, NA_integer_, 1L))
   skip_if_not(is_altrep(scope$wrapped))
-  out <- rws_unserialize(rws_serialize(list))
+  out <- read_without_wrap(list)
   wrapped <- out[[1]]$wrapped
   expect_false(is_altrep(wrapped))
   expect_length(wrapped, 3L)
@@ -367,7 +376,7 @@ test_that("a wrapper is read as a copy under an R without R_tryWrap", {
   wrapped <- .Internal(wrap_meta(held, NA_integer_, 1L))
   for (e in envs)
     e$wrapped <- wrapped
-  out <- rws_unserialize(rws_serialize(held))
+  out <- read_without_wrap(held)
   wrapped <- out[[1]]$wrapped
   expect_true(same_object(out[[3]]$wrapped, wrapped))
   expect_true(same_object(wrapped[[3]], out[[3]]))
@@ -378,7 +387,7 @@ test_that("a wrapper is read as a copy under an R without R_tryWrap", {
   attributed <- structure(list(1, 2), scope = scope)
   wrapped <- .Internal(wrap_meta(attributed, NA_integer_, 1L))
   scope$wrapped <- wrapped
-  out <- rws_unserialize(rws_serialize(list(wrapped, attributed)))
+  out <- read_without_wrap(list(wrapped, attributed))
   expect_identical(unclass(out[[1]])[1:2], list(1, 2))
   expect_true(same_object(attr(out[[2]], "scope")$wrapped, out[[1]]))
 
