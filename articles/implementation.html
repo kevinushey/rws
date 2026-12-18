@@ -181,8 +181,16 @@ either kind of disagreement.</li>
 serializer, the reader builds a pairlist and attaches it once with
 <code>SET_ATTRIB</code>. It restores the object bit separately with
 <code>SET_OBJECT</code>. Both are R internals resolved at run time.
-Assigning each attribute again could coerce a slot, pad a list of axis
-labels or replace the tags of a pairlist.</p>
+Assigning each attribute again with <code>Rf_setAttrib()</code> could
+coerce a slot, pad a list of axis labels, copy shared row names or
+replace the tags of a pairlist. Under an R without
+<code>SET_ATTRIB</code>, the reader assigns each attribute with
+<code>R_do_slot_assign()</code>, which stores any value but
+<code>NULL</code> as it is. The exception is an attribute named
+<code>.Data</code>, which that function takes for the data part, so
+<code>Rf_setAttrib()</code> stores it. Under an R without
+<code>SET_OBJECT</code>, the reader sets the object bit by giving the
+object a class (see “Relying on R’s internals”).</p>
 <p>The reader checks the encoding of each name and value. It leaves the
 interpretation of the attributes to the code that uses the object. For
 example, appending to a pairlist can leave its original dimensions in
@@ -331,14 +339,13 @@ R’s internals, which an older R must then have.
 <p>Some of what R’s own serialization keeps is out of the API’s reach:
 the promise behind a delayed assignment, whether an argument was
 missing, the layout of an environment. For these rws uses R’s internals,
-which R doesn’t promise to keep exporting. From R 4.6 on, only two are
-needed to start. A later R that drops any other internal fails only for
-the objects that need it, with an error that names the internal and the
-kind of object:</p>
+which R doesn’t promise to keep exporting. From R 4.6 on, none is needed
+to start. A later R that drops one fails only for the objects that need
+it, with an error that names the internal and the kind of object:</p>
 <pre><code>rws: R 4.8.0 does not have SETLEVELS, which rws needs for missing arguments</code></pre>
 <p>Data frames, factors, matrices, lists and S4 objects of plain data
-need no other internal, and nor does a workspace of them. ALTREP
-wrappers, code and environments do:</p>
+need no internal, and nor does a workspace of them. ALTREP wrappers,
+code and environments do:</p>
 <table class="table">
 <colgroup>
 <col width="40%">
@@ -350,47 +357,52 @@ wrappers, code and environments do:</p>
 </tr></thead>
 <tbody>
 <tr class="odd">
-<td>
-<code>SET_ATTRIB</code>, <code>SET_OBJECT</code>
-</td>
-<td>Reading any object with attributes. Every R must have these.</td>
+<td><code>SET_ATTRIB</code></td>
+<td>Reading an attribute whose name the object has already, or whose
+value is <code>NULL</code>. Before R 4.5, R must have it.</td>
 </tr>
 <tr class="even">
+<td><code>SET_OBJECT</code></td>
+<td>Reading an object whose object bit is set without a class attribute,
+under an R that lacks <code>SET_ATTRIB</code> too. Before R 4.5, R must
+have it.</td>
+</tr>
+<tr class="odd">
 <td><code>LEVELS</code></td>
 <td>Writing calls, pairlists, closures, promises, missing arguments and
 environments saved cell by cell. Reading what R noted on calls,
 pairlists, closures and missing arguments. Writing ALTREP wrappers from
 R 4.6.2. Writing any vector before R 4.6, where R must have it.</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>SETLEVELS</code></td>
 <td>Reading what R noted on calls, pairlists, closures, promises and
 missing arguments. Reading environments saved cell by cell. Before R
 4.6, reading a vector that had room to grow.</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>HASHTAB</code></td>
 <td>Writing environments. Reading a hashed environment with more
 bindings than chains in use. Writing shadowed bindings, and reading them
 anywhere but into a workspace.</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>FRAME</code></td>
 <td>Writing an environment without a hash table. Reading environments
 saved cell by cell.</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>Rf_NewEnvironment</code></td>
 <td>Reading environments saved cell by cell. Before R 4.1, R must have
 it.</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td>
 <code>PRCODE</code>, <code>PRENV</code>, <code>PRVALUE</code>
 </td>
 <td>Writing promises, and bindings to them.</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td>
 <code>SET_PRCODE</code>, <code>SET_PRENV</code>,
 <code>SET_PRVALUE</code>
@@ -398,12 +410,12 @@ it.</td>
 <td>Reading promises. From R 4.6, most variables bound to promises need
 none of them. Before R 4.6, R must have them.</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>Rf_allocSExp</code></td>
 <td>Reading promises, as the three above, and <code>...</code> lists.
 Before R 4.6, R must have it.</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>R_findVarLocInFrame</code></td>
 <td>Writing bindings to promises or missing arguments. Reading missing
 arguments, and forced bindings whose promise kept its environment, which
@@ -414,11 +426,12 @@ must have it.</td>
 </table>
 <p>More have stand-ins. Without <code>R_tryWrap</code>, the reader
 copies the data of an ALTREP wrapper instead of sharing it, as it does
-for a list before R 4.4.0, which has the first wrappers for lists. That
-fails for a wrapper reached from inside the list it wraps, as its copy
-would miss the elements not yet read. Without <code>utf8locale</code>,
-rws asks R for the name of the native encoding. Without
-<code>R_interrupts_pending</code> and
+for a list before R 4.4.0, which has the first wrappers for lists. So
+the writer puts a wrapper reached from inside the list it wraps around a
+twin of the list. Earlier writers wrapped the list itself, which the
+reader then refuses, as its copy would miss the elements not yet read.
+Without <code>utf8locale</code>, rws asks R for the name of the native
+encoding. Without <code>R_interrupts_pending</code> and
 <code>R_interrupts_suspended</code>, and <code>UserBreak</code> on
 Windows, the writer looks for an interrupt as R’s own loops do, running
 R’s event handlers, and each look is then a callback (see “Temporary
