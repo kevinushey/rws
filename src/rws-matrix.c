@@ -176,7 +176,10 @@ static uint32_t* sort_keys(uint64_t* keys, uint32_t* ids, size_t count, unsigned
    first appear, then sort only those: that gives the order and the first
    rows a stable sort of every row would. 'scratch' holds 24 bytes a row:
    the distinct keys, then a hash table at most half full, whose space
-   then holds the sort's other three arrays. */
+   then holds the sort's other three arrays. Keys chosen to collide in the
+   fixed hash would make the table quadratic, so give up once probes past
+   the first slot average eight a row, and return 0 to leave the rows to
+   merge_rows(). Model fits and sampled values average under one. */
 static size_t index_column(const uint8_t* data, size_t rows, unsigned width,
                            int* order, int* index, uint8_t* scratch)
 {
@@ -188,12 +191,15 @@ static size_t index_column(const uint8_t* data, size_t rows, unsigned width,
   uint32_t* table = (uint32_t*) (keys + rows);
   memset(table, 0, slots * sizeof(uint32_t));
 
-  size_t distinct = 0;
+  size_t distinct = 0, probes = 0;
   for (size_t i = 0; i < rows; i++) {
     uint64_t k = key(data + i * width, width);
     size_t slot = hash_slot(k, bits);
-    while (table[slot] && keys[table[slot] - 1] != k)
+    while (table[slot] && keys[table[slot] - 1] != k) {
+      if (++probes > 8 * rows)
+        return 0;
       slot = (slot + 1) & (slots - 1);
+    }
     if (!table[slot]) {
       keys[distinct] = k;
       order[distinct] = (int) i;
@@ -252,8 +258,11 @@ static void merge_rows(const uint8_t* data, size_t n, size_t rows, unsigned widt
 static size_t index_rows(const uint8_t* data, size_t n, size_t rows, unsigned width,
                          int* order, int* index, uint8_t* scratch)
 {
-  if (n == rows)
-    return index_column(data, rows, width, order, index, scratch);
+  if (n == rows) {
+    size_t distinct = index_column(data, rows, width, order, index, scratch);
+    if (distinct)
+      return distinct;
+  }
 
   merge_rows(data, n, rows, width, order, index);
   size_t distinct = 0;
