@@ -1,9 +1,9 @@
 # The parts of tools/compare-builds.R that need no build of rws.
 source("tools/compare-builds.R")
+tool <- compare_builds
 
-# A build stands in as a function saying which objects count as ALTREP.
-is_altrep <- function(x, build) build(x)
-no_altrep <- function(x) FALSE
+# A build that counts nothing as ALTREP.
+plain <- list(is_altrep = function(x) FALSE)
 data <- tempfile()
 dir.create(data)
 
@@ -22,16 +22,16 @@ definitions <- function(code) {
 
 # Options and definitions --------------------------------------------------
 
-settings <- parse_options(c("--runs=3", "--modes=compact", "before", "after"))
+settings <- tool$parse_options(c("--runs=3", "--modes=compact", "before", "after"))
 stopifnot(
   identical(settings$runs, 3L),
   identical(settings$modes, "compact"),
   identical(settings$libraries, c("before", "after")),
   identical(settings$definitions, file.path("tools", "workspaces.R")),
-  grepl("unknown option", errors(parse_options(c("--run=3", "a", "b")))),
-  grepl("usage", errors(parse_options("a"))),
-  grepl("unknown mode", errors(parse_options(c("--modes=small", "a", "b")))),
-  grepl("positive", errors(parse_options(c("--runs=0", "a", "b"))))
+  grepl("unknown option", errors(tool$parse_options(c("--run=3", "a", "b")))),
+  grepl("usage", errors(tool$parse_options("a"))),
+  grepl("unknown mode", errors(tool$parse_options(c("--modes=small", "a", "b")))),
+  grepl("positive", errors(tool$parse_options(c("--runs=0", "a", "b"))))
 )
 
 two <- definitions(c(
@@ -42,32 +42,61 @@ two <- definitions(c(
   ")"
 ))
 stopifnot(
-  identical(names(read_definitions(two, NULL)), c("first", "second")),
-  identical(names(read_definitions(two, "second")), "second"),
-  grepl("unknown workspace", errors(read_definitions(two, "third"))),
-  grepl("exactly these fields", errors(read_definitions(definitions("workspaces <- list(a = list(code = 1))"), NULL))),
-  grepl("no named list", errors(read_definitions(definitions("x <- 1"), NULL)))
+  identical(names(tool$read_definitions(two, NULL)), c("first", "second")),
+  identical(names(tool$read_definitions(two, "second")), "second"),
+  grepl("unknown workspace", errors(tool$read_definitions(two, "third"))),
+  grepl("exactly these fields", errors(tool$read_definitions(definitions("workspaces <- list(a = list(code = 1))"), NULL))),
+  grepl("no named list", errors(tool$read_definitions(definitions("x <- 1"), NULL)))
 )
 
 # Every bundled workspace has the fields, so the file parses under this R.
-stopifnot(length(read_definitions(file.path("tools", "workspaces.R"), NULL)) > 0)
+stopifnot(length(tool$read_definitions(file.path("tools", "workspaces.R"), NULL)) > 0)
+
+# Downloads ----------------------------------------------------------------
+
+source_file <- file.path(data, "source.txt")
+writeLines("downloaded", source_file)
+url <- paste0("file://", normalizePath(source_file))
+folder <- file.path(data, "downloads")
+dir.create(folder)
+suppressMessages(tool$download(url, file.path(folder, "copy.txt")))
+stopifnot(
+  identical(readLines(file.path(folder, "copy.txt")), "downloaded"),
+  identical(list.files(folder), "copy.txt")
+)
+
+# A failed download leaves nothing behind, even when it stopped partway.
+missing_url <- paste0("file://", normalizePath(data), "/missing.txt")
+stopifnot(
+  nzchar(errors(suppressMessages(suppressWarnings(tool$download(missing_url, file.path(folder, "missing.txt")))))),
+  identical(list.files(folder), "copy.txt")
+)
+tool$download.file <- function(url, destfile, ...) {
+  writeLines("part", destfile)
+  stop("connection lost")
+}
+stopifnot(
+  grepl("connection lost", errors(suppressMessages(tool$download(url, file.path(folder, "partial.txt"))))),
+  identical(list.files(folder), "copy.txt")
+)
+rm("download.file", envir = tool)
 
 # Workspaces ---------------------------------------------------------------
 
 # Each workspace sees only its own variables and random state, and none of
 # them is left behind.
-workspaces <- read_definitions(two, NULL)
-first <- build_workspace(workspaces$first, data, no_altrep)
+workspaces <- tool$read_definitions(two, NULL)
+first <- tool$build_workspace(workspaces$first, data, plain)
 stopifnot(
   identical(names(first), c(".Random.seed", "shared", "x")),
   identical(first$shared, "first")
 )
-remove_workspace(first)
+tool$remove_workspace(first)
 stopifnot(!any(c(".Random.seed", "shared", "x") %in% ls(globalenv(), all.names = TRUE)))
 
-second <- build_workspace(workspaces$second, data, no_altrep)
+second <- tool$build_workspace(workspaces$second, data, plain)
 stopifnot(identical(names(second), c("shared", "y")), identical(second$shared, "second"))
-remove_workspace(second)
+tool$remove_workspace(second)
 stopifnot(!any(c("shared", "y") %in% ls(globalenv(), all.names = TRUE)))
 
 # The code runs in the folder of the downloads, and the working directory
@@ -75,15 +104,28 @@ stopifnot(!any(c("shared", "y") %in% ls(globalenv(), all.names = TRUE)))
 writeLines("text", file.path(data, "file.txt"))
 reader <- list(code = quote(lines <- readLines("file.txt")))
 directory <- getwd()
-read <- build_workspace(reader, data, no_altrep)
+read <- tool$build_workspace(reader, data, plain)
 stopifnot(identical(read$lines, "text"), identical(getwd(), directory))
-remove_workspace(read)
+tool$remove_workspace(read)
 
-# A workspace cannot replace what the script itself uses.
-kept <- measure
-clash <- list(code = quote(measure <- 1))
-stopifnot(grepl("replaced 'measure'", errors(build_workspace(clash, data, no_altrep))))
-measure <- kept
+# A workspace cannot replace a variable that was there before it, and
+# functions it defines do not mask the ones the script calls.
+kept <- data
+clash <- list(code = quote(data <- 1))
+stopifnot(grepl("replaced 'data'", errors(tool$build_workspace(clash, data, plain))))
+data <- kept
+
+masking <- list(code = quote({
+  serialize <- function(...) stop("the workspace's serialize()")
+  order <- function(...) stop("the workspace's order()")
+  values <- data.frame(x = seq_len(2000), y = 1)
+}))
+masked <- tool$build_workspace(masking, data, plain)
+stopifnot(
+  identical(names(masked), c("values", "order", "serialize")),
+  tool$same_as_original(masked, masked)
+)
+tool$remove_workspace(masked)
 
 # Tables of at least 1,024 rows come first, longest first, then the rest
 # by name, as rws_save() writes them.
@@ -95,9 +137,9 @@ tables <- list(code = quote({
   e_column <- data.frame(x = seq_len(4000))
   f_named <- data.frame(x = seq_len(2000), y = 1, row.names = paste0("r", seq_len(2000)))
 }))
-ordered <- build_workspace(tables, data, no_altrep)
+ordered <- tool$build_workspace(tables, data, plain)
 stopifnot(identical(names(ordered), c("c_longer", "b_table", "f_named", "a_fit", "d_short", "e_column")))
-remove_workspace(ordered)
+tool$remove_workspace(ordered)
 
 # rws_save() leaves a table in name order when it or its row names, names
 # or class are ALTREP. Only b_table has these values.
@@ -108,9 +150,9 @@ altrep_parts <- list(
   class = function(x) identical(x, c("b_frame", "data.frame"))
 )
 for (altrep_part in altrep_parts) {
-  ordered <- build_workspace(tables, data, altrep_part)
+  ordered <- tool$build_workspace(tables, data, list(is_altrep = altrep_part))
   stopifnot(identical(names(ordered), c("c_longer", "f_named", "a_fit", "b_table", "d_short", "e_column")))
-  remove_workspace(ordered)
+  tool$remove_workspace(ordered)
 }
 
 # Round trips --------------------------------------------------------------
@@ -122,10 +164,63 @@ changed$x[[1]] <- 1 + .Machine$double.eps
 stopifnot(
   # environments differ by identity, not by what serialize() writes
   !identical(original, copy),
-  same_as_original(copy, original),
-  !suppressMessages(same_as_original(changed, original)),
-  !same_as_original(rev(copy), original),
-  !same_as_original(copy["x"], original)
+  tool$same_as_original(copy, original),
+  !suppressMessages(tool$same_as_original(changed, original)),
+  !tool$same_as_original(rev(copy), original),
+  !tool$same_as_original(copy["x"], original)
 )
+
+# Measurements -------------------------------------------------------------
+
+# A build that writes 'size' bytes and reads back 'restored'. Its writes in
+# the first and third runs are slow; the first write of all is the check.
+# It notes each call in 'calls'.
+calls <- character()
+stand_in <- function(label, size, restored) {
+  writes <- 0
+  list(
+    serialize = function(x, mode) {
+      calls <<- c(calls, paste(label, "save"))
+      writes <<- writes + 1
+      if (writes %in% c(2, 4))
+        Sys.sleep(0.2)
+      raw(size)
+    },
+    unserialize = function(bytes) {
+      calls <<- c(calls, paste(label, "load"))
+      restored
+    }
+  )
+}
+
+variables <- list(x = 1:3)
+builds <- list(
+  before = stand_in("before", 3 * 2^20, variables),
+  after = stand_in("after", 2^20, list(x = 4:6))
+)
+row <- suppressMessages(tool$measure(builds, variables, "compact", runs = 3))
+stopifnot(
+  # one write and read of each build to check, then the runs, alternating
+  identical(calls, c(
+    "before save", "before load", "after save", "after load",
+    "before save", "after save", "before load", "after load",
+    "after save", "before save", "after load", "before load",
+    "before save", "after save", "before load", "after load"
+  )),
+  row$bytes_before == 3 * 2^20,
+  row$bytes_after == 2^20,
+  isTRUE(all.equal(row$saved, 2 / 3)),
+  # the fastest run, not the first, the last or the mean
+  row$save_before < 100,
+  row$save_after < 100,
+  isTRUE(all.equal(row$ms_per_mib, (row$save_after - row$save_before) / 2)),
+  isTRUE(row$identical_before),
+  identical(row$identical_after, FALSE)
+)
+
+calls <- character()
+builds$after <- stand_in("after", 3 * 2^20, variables)
+row <- tool$measure(builds, variables, "balanced", runs = 1)
+stopifnot(identical(row$saved, 0), is.na(row$ms_per_mib), isTRUE(row$identical_after))
 
 unlink(data, recursive = TRUE)
