@@ -119,14 +119,24 @@ test_that("a matrix no layout measures takes a dictionary of one column as its v
         expect_true(identical(rws_unserialize(after), x, num.eq = FALSE, single.NA = FALSE))
       }
 
-      # Rows that the row dictionary measures and loses on keep their
-      # blocks, though their values as a vector would take a dictionary.
-      lost <- resampled(4096L, 16L)
+      # A matrix that a layout measures and loses on keeps its blocks,
+      # though its values as a vector would take a dictionary. The row
+      # dictionary measures the tall matrix in both modes, the wide layout
+      # the wide one only in compact mode.
+      tall <- resampled(4096L, 16L)
+      wide <- resampled(16L, 4096L)
+      for (x in list(tall, wide))
+        expect_true(has_feature(rws_serialize(as.vector(x), mode), 33))
       Sys.setenv(RWS_MATRIX_ROWS = 0)
-      before <- rws_serialize(lost, mode)
+      before <- lapply(list(tall, wide), rws_serialize, mode)
       Sys.unsetenv("RWS_MATRIX_ROWS")
-      expect_identical(rws_serialize(lost, mode), before)
-      expect_true(has_feature(rws_serialize(as.vector(lost), mode), 33))
+      after <- lapply(list(tall, wide), rws_serialize, mode)
+      expect_identical(after[[1]], before[[1]])
+      if (mode == "compact") {
+        expect_identical(after[[2]], before[[2]])
+      } else {
+        expect_true(has_feature(after[[2]], 33))
+      }
     }
   })
 })
