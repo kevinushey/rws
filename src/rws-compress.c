@@ -1509,6 +1509,17 @@ static size_t process_block(
     consider_filter(&search, dest, size, RWS_CODEC_STORED, RWS_FILTER_PREDICT8, trial);
   }
 
+  if (w->policy.try_float32 && width == 8 && n >= RWS_FILTER_MIN_SIZE && plan == NULL) {
+    uint8_t* dest = search.best.data == buffer ? second : buffer;
+    uint8_t* scratch = search.best.data == third ? second : third;
+    /* Differences won most blocks of real grids. The keys themselves won
+       some where time was the fastest dimension, for under 2% overall
+       and about as much time again as the differences (tools/float32.md). */
+    bool try_keys = w->policy.mode == RWS_COMPACT;
+    size_t size = rws_encode_float32(space, data, n, try_keys, search.length + search.best.size, dest, scratch);
+    consider_filter(&search, dest, size, RWS_CODEC_STORED, RWS_FILTER_FLOAT32, trial);
+  }
+
   /* A first prediction can activate the reader's key history for the
      whole file. Require a 4 KiB gain over the other whole-block trials. */
   const size_t group_gain = 4096;

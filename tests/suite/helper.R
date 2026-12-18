@@ -5,7 +5,7 @@ compression_switches <- c(
   "RWS_GROUP", "RWS_LINEAR", "RWS_RADIX", "RWS_DERIVED", "RWS_ALIGN", "RWS_PREDICT",
   "RWS_GRID", "RWS_TEXT_PREFIX", "RWS_STRING_DELTAS",
   "RWS_DELTA", "RWS_PATCHES", "RWS_PALETTE",
-  "RWS_ORDERED", "RWS_LARGE_DICTIONARIES", "RWS_DEDUP_PAYLOADS", "RWS_TEXT_ZSTD", "RWS_RECORDS",
+  "RWS_ORDERED", "RWS_FLOAT32", "RWS_LARGE_DICTIONARIES", "RWS_DEDUP_PAYLOADS", "RWS_TEXT_ZSTD", "RWS_RECORDS",
   "RWS_DOUBLE_DICTIONARY", "RWS_VECTOR_CHUNKS", "RWS_MISSING_MASKS", "RWS_TRANSPOSE"
 )
 
@@ -401,6 +401,11 @@ random_doubles <- function(n) {
   readBin(random_raw(8L * n), "double", n)
 }
 
+# What a float32 array holds of 'x': the nearest float to each element.
+as_float32 <- function(x) {
+  readBin(writeBin(x, raw(), size = 4L), "double", length(x), size = 4L)
+}
+
 # The frame that Zstandard makes of 'bytes'.
 zstd_frame <- function(bytes) {
   .Call(rws:::r_rws_zstd_frame, bytes, FALSE)
@@ -557,7 +562,7 @@ uses_vector_chunks <- function(bytes) {
 written_blocks <- function(bytes) {
   filters <- c(
     "none", "shuffle", "shuffle", "pack", "pack", "patches", "patches",
-    "palette", "palette", "delta", "delta", "unassigned", "predict", "predict", "column", "column", "scales", "double dictionary"
+    "palette", "palette", "delta", "delta", "float32", "predict", "predict", "column", "column", "scales", "double dictionary"
   )
   widths <- c(1, 4, 8, 4, 8)
 
@@ -602,7 +607,7 @@ written_blocks <- function(bytes) {
         at <- at + 8L * as.integer(special)
     }
 
-    if (codec != 0L || filters[[filter]] %in% c("patches", "palette", "delta", "predict", "column")) {
+    if (codec != 0L || filters[[filter]] %in% c("patches", "palette", "delta", "float32", "predict", "column")) {
       data <- varint_at(bytes, at)
       at <- data[[2]]
       data <- data[[1]]

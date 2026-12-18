@@ -68,6 +68,7 @@ its header when it uses the encoding.
 | Byte alignment | — | sampled | yes | `RWS_ALIGN` | |
 | Prediction | — | sampled | yes | `RWS_PREDICT` | 12 |
 | Ordered doubles | — | opt-in | yes | `RWS_ORDERED` | 22 |
+| Float32 values | — | yes | yes | `RWS_FLOAT32` | 11 |
 | Grid of products and ratios | — | yes | yes | `RWS_GRID` | 18 |
 | Per-element scales | — | opt-in | yes | `RWS_SCALES` | 19 |
 | Palette | — | opt-in | yes | `RWS_PALETTE` | 9 |
@@ -131,6 +132,7 @@ still costs the time of its trial.
 | Prediction (stride) | balanced | hourly timestamps | 525,029 | 365,854 | 30% | 1.1 → 2.2 | 0.5 → 0.6 |
 | Prediction (column difference) | balanced | delay = actual − scheduled | 764,682 | 387,197 | 49% | 6.0 → 6.0 | 0.9 → 1.1 |
 | Ordered doubles | compact | sorted fractional timestamps | 590,414 | 506,110 | 14% | 2.3 → 3.0 | 0.6 → 0.6 |
+| Float32 values | balanced | float32 temperatures in hundredths | 400,721 | 311,936 | 22% | 3.7 → 4.1 | 0.4 → 0.6 |
 | Grid | balanced | integers divided by 3 | 581,414 | 350,091 | 40% | 4.1 → 4.7 | 1.5 → 0.1 |
 | Per-element scales | compact | three significant digits | 472,960 | 328,658 | 31% | 11.0 → 16.7 | 0.2 → 0.4 |
 | Palette | compact | 1,000 distinct doubles | 421,110 | 305,800 | 27% | 6.9 → 6.8 | 1.2 → 0.1 |
@@ -160,7 +162,8 @@ still costs the time of its trial.
 | Wide matrices | compact | four rows of 50,000 integers | 176,799 | 25,210 | 86% | 4.8 → 9.7 | 0.2 → 0.5 |
 
 These measurements come from commit `e5db931` with R 4.6.1 and the
-bundled Zstandard on an Apple M4 Pro. Sizes depend only on the build and
+bundled Zstandard on an Apple M4 Pro, except the float32 row, which
+comes from commit `56a5239`. Sizes depend only on the build and
 the input. Each time is the median over three R processes of the fastest
 of seven runs. The one-column row dictionary was measured the same way
 at commit `9e601e4`. `tools/encodings.R` in the source repository builds
@@ -224,6 +227,14 @@ of keys from earlier columns
 ([prediction.md](https://github.com/kevinushey/rws/blob/main/tools/prediction.md)).
 **Ordered doubles** store first or second differences of the bit
 patterns of nearly sorted doubles, treated as integers.
+**Float32 values** are blocks of doubles that are all single-precision
+floats, as read from netCDF files and rasters, but for one other value
+such as `NA`. Their 32-bit patterns become keys in the order of the
+values. Balanced mode stores the differences between successive keys,
+and compact mode also tries the keys themselves. Each byte plane of the
+four gets its own Zstandard frame. Balanced writes of NOAA's gridded
+temperatures came out 2% to 33% smaller
+([float32.md](https://github.com/kevinushey/rws/blob/main/tools/float32.md)).
 
 The **grid** expresses doubles as integers multiplied by the reciprocal
 of a power of ten or divided by an integer from 3 to 64. **Per-element

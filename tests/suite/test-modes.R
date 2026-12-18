@@ -359,6 +359,7 @@ test_that("compact enables each size optimization by default", {
       RWS_PALETTE = sample(runif(1000L), 32768L, TRUE),
       RWS_DOUBLE_DICTIONARY = sample(runif(5000L), 32768L, TRUE),
       RWS_ORDERED = 1.7e9 + cumsum(rexp(32768, 10)),
+      RWS_FLOAT32 = as_float32((28000L + cumsum(key %% 21L - 10L)) / 100),
       RWS_DELTA = cumsum(sample.int(8L, 65536L, TRUE)),
       RWS_PATCHES = counts,
       RWS_GRID = key * 0.1,

@@ -1,0 +1,227 @@
+source("fixtures/values.R", local = TRUE)
+
+test_that("doubles that are floats are written as 32-bit keys without changing bits", {
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    # A one-column row dictionary saves more on a series whose values
+    # repeat far apart. These tests read the vector's own blocks.
+    Sys.setenv(RWS_MATRIX_ROWS = 0)
+    set.seed(380)
+    # The floats nearest hundredths of a slowly changing series, as a
+    # float32 grid holds them. Two full blocks and a short final one.
+    n <- 65536L + 1024L
+    x <- as_float32(round(280 + cumsum(rnorm(n, 0, 0.3)), 2))
+    x[1:8] <- c(-0, NaN, -NaN, Inf, -Inf, 2^-149, -2^-130, 2^-126)
+    x[c(40000, 40001)] <- NA
+    x[65537] <- (2 - 2^-23) * 2^127
+    for (mode in c("balanced", "compact")) {
+      Sys.setenv(RWS_FLOAT32 = 0)
+      before <- rws_serialize(x, mode)
+      Sys.unsetenv("RWS_FLOAT32")
+      after <- rws_serialize(x, mode)
+      expect_lt(length(after), length(before))
+      expect_false(has_feature(before, 11))
+      expect_true(has_feature(after, 11))
+      expect_true(identical(after, written_bytes(x, mode)))
+      blocks <- written_blocks(after)
+      float32 <- blocks$filter == "float32"
+      expect_identical(sum(float32), 3L)
+      if (mode == "balanced")
+        expect_identical(as.integer(after[blocks$payload[float32]]), rep(1L, 3))
+      expect_true(identical(writeBin(x, raw()), writeBin(rws_unserialize(after), raw())))
+    }
+    expect_false(has_feature(rws_serialize(x, "fast"), 11))
+
+    bytes <- rws_serialize(x, TRUE)
+    blocks <- written_blocks(bytes)
+    float32 <- blocks$filter == "float32"
+    stats <- .Call(rws:::r_rws_diagnostics, x)
+    expect_identical(stats[["float32_blocks"]], as.double(sum(float32)))
+    expect_identical(stats[["float32_bytes"]], as.double(sum(blocks$written[float32])))
+
+    # Two doubles that are not floats leave nothing to stand for one of them.
+    y <- x[1:32768]
+    y[c(10, 20)] <- c(NA, 0.1)
+    expect_false(has_feature(rws_serialize(y, "compact"), 11))
+    expect_true(identical(writeBin(y, raw()), writeBin(rws_unserialize(rws_serialize(y, "compact")), raw())))
+
+    # The float whose key is reserved is itself the one exception.
+    reserved <- readBin(as.raw(c(0, 0, 0, 0xe0, 0xff, 0xff, 0xff, 0x7f)), "double", 1L, endian = "little")
+    z <- x[1:32768]
+    z[c(10, 20)] <- reserved
+    bytes <- rws_serialize(z, "compact")
+    expect_true(has_feature(bytes, 11))
+    expect_true(identical(writeBin(z, raw()), writeBin(rws_unserialize(bytes), raw())))
+    z[30] <- NA
+    bytes <- rws_serialize(z, "compact")
+    expect_false(has_feature(bytes, 11))
+    expect_true(identical(writeBin(z, raw()), writeBin(rws_unserialize(bytes), raw())))
+  })
+})
+
+test_that("a double is a float only when narrowing loses no bit", {
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    set.seed(380)
+    x <- as_float32(round(280 + cumsum(rnorm(32768, 0, 0.3)), 2))
+    x[10] <- NA
+
+    # Around the ends of the float range and of its subnormals, where
+    # narrowing drops different numbers of bits.
+    cases <- list(
+      list(3 * 2^-149, TRUE),
+      list(-3 * 2^-149, TRUE),
+      list(3 * 2^-150, FALSE),
+      list(2^-150, FALSE),
+      list(2^-149 * (1 + 2^-52), FALSE),
+      list(2^-126 - 2^-149, TRUE),
+      list(2^-126 + 2^-149, TRUE),
+      list(2^-126 + 2^-150, FALSE),
+      list(1 + 2^-23, TRUE),
+      list(1 + 2^-24, FALSE),
+      list(1 + 2^-52, FALSE),
+      list(2^-127 * 3, TRUE),
+      list(2^128, FALSE),
+      list(-(2 - 2^-24) * 2^127, FALSE),
+      list(-Inf, TRUE)
+    )
+    for (case in cases) {
+      value <- case[[1]]
+      float <- case[[2]]
+      expect_identical(identical(writeBin(as_float32(value), raw()), writeBin(value, raw())), float)
+
+      # NA is already the one double that is not a float.
+      y <- x
+      y[20] <- value
+      for (mode in c("balanced", "compact")) {
+        bytes <- rws_serialize(y, mode)
+        expect_identical(has_feature(bytes, 11), float)
+        expect_true(identical(writeBin(y, raw()), writeBin(rws_unserialize(bytes), raw())))
+      }
+    }
+  })
+})
+
+test_that("compact mode alone writes the keys when they are smaller", {
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    # Values that jump within a narrow range, as when time is the fastest
+    # dimension of a grid.
+    x <- fixture_float32()[[2]]
+    methods <- list()
+    for (mode in c("balanced", "compact")) {
+      bytes <- rws_serialize(x, mode)
+      blocks <- written_blocks(bytes)
+      methods[[mode]] <- as.integer(bytes[blocks$payload[blocks$filter == "float32"]])
+      expect_true(identical(writeBin(x, raw()), writeBin(rws_unserialize(bytes), raw())))
+    }
+    expect_identical(methods$compact, 0L)
+    expect_false(0L %in% methods$balanced)
+  })
+})
+
+test_that("a block that starts at zero takes differences in both modes", {
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    Sys.setenv(RWS_MATRIX_ROWS = 0)
+    set.seed(383)
+    # Larger steps than a double dictionary can hold.
+    x <- as_float32(round(cumsum(rnorm(32768, 0, 2)), 2))
+    for (start in list(0, c(NA, 0), c(NA, -0))) {
+      x[seq_along(start)] <- start
+      for (mode in c("balanced", "compact")) {
+        bytes <- rws_serialize(x, mode)
+        blocks <- written_blocks(bytes)
+        expect_identical(as.integer(bytes[blocks$payload[blocks$filter == "float32"]]), 1L)
+        expect_true(identical(writeBin(x, raw()), writeBin(rws_unserialize(bytes), raw())))
+      }
+    }
+
+    # Each byte plane has its own frame: one frame for all four planes
+    # was worse on real grids, though readers accept it.
+    expect_identical(zstd_frames(x), 4L)
+  })
+})
+
+test_that("float32 blocks are rejected when their header or payload is invalid", {
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    set.seed(381)
+    x <- as_float32(round(280 + cumsum(rnorm(32768, 0, 0.3)), 2))
+    x[100] <- NA
+    after <- rws_serialize(x, "compact")
+    blocks <- written_blocks(after)
+    at <- blocks$payload[blocks$filter == "float32"][1L]
+    start <- length(file_header(after)) + 1L + sum(blocks$written[blocks$payload < at])
+    method <- varint_at(after, start)[2]
+    expect_identical(after[method], as.raw(0xb0))
+
+    bad <- after
+    bad[at] <- as.raw(2L)
+    expect_error(rws_unserialize(redigest(bad)), "invalid float32 block")
+    # Only a double that is no other float can stand for the reserved code.
+    bad <- after
+    bad[at + 1:8] <- writeBin(1, raw(), endian = "little")
+    expect_error(rws_unserialize(redigest(bad)), "invalid float32 block")
+    bad <- after
+    bad[at + 9L] <- as.raw(0L)
+    expect_error(rws_unserialize(redigest(bad)), "invalid float32 frame")
+
+    # Development builds wrote XOR blocks with this tag and bit, always
+    # compressed with Zstandard (#368).
+    bad <- after
+    bad[method] <- as.raw(0xb1)
+    expect_error(rws_unserialize(redigest(bad)), "invalid stored filter block")
+    bad <- after
+    bad[extension_bytes[1]] <- as.raw(bitwAnd(as.integer(bad[extension_bytes[1]]), 0xf7))
+    expect_error(rws_unserialize(redigest(bad)), "unknown block filter")
+  })
+})
+
+test_that("doubles that are not all floats are written as before", {
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    set.seed(382)
+    # Halves and whole numbers are floats too, but pack better.
+    for (x in list(runif(40000), rnorm(40000), as.double(1:40000), (1:40000) / 2)) {
+      for (mode in c("balanced", "compact")) {
+        Sys.setenv(RWS_FLOAT32 = 0)
+        before <- rws_serialize(x, mode)
+        Sys.unsetenv("RWS_FLOAT32")
+        expect_true(identical(before, rws_serialize(x, mode)))
+      }
+    }
+  })
+})
+
+test_that("float32 blocks decode known codes in little-endian planes", {
+  # The keys of -1, -0, +0, +1, 2^-149 and Inf are 407fffff, 7fffffff,
+  # 80000000, bf800000, 80000001 and ff800000. NA takes ffffffff, and all
+  # following elements are +1. Differences start from the key of +0.
+  # Construct both methods' codes independently of the writer.
+  header <- file_header(rws_serialize(1L, TRUE))
+  header[extension_bytes[1]] <- as.raw(8)
+  expected <- c(-1, -0, 0, 1, NA, 2^-149, Inf, rep(1, 121))
+  check <- function(method, words, frames) {
+    codes <- matrix(raw(512), nrow = 128)
+    for (i in seq_along(words)) {
+      starts <- seq.int(7L, 1L, -2L)
+      codes[i, ] <- as.raw(strtoi(substring(words[i], starts, starts + 1L), 16L))
+    }
+    planes <- if (frames == 4) lapply(1:4, function(j) zstd_frame(codes[, j])) else list(zstd_frame(as.vector(codes)))
+    payload <- c(as.raw(method), writeBin(NA_real_, raw(), endian = "little"), do.call(c, planes))
+    bytes <- with_digest(c(
+      header,
+      as.raw(c(3, 0, 0x8d)), varints(128),
+      varints(1024), as.raw(0xb0), varints(length(payload)), payload,
+      as.raw(c(1, 0, 31))
+    ))
+    expect_identical(writeBin(rws_unserialize(bytes), raw()), writeBin(expected, raw()))
+  }
+  keys <- c("407fffff", "7fffffff", "80000000", "bf800000", "ffffffff", "80000001", "ff800000", rep("bf800000", 121))
+  check(0, keys, 4)
+  check(0, keys, 1)
+  check(1, c(
+    "7f000001", "7f000000", "00000002", "7f000000", "ffffffff", "7efffffd", "fefffffe", "7fffffff"
+  ), 4)
+})

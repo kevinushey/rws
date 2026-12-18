@@ -691,6 +691,16 @@ as ordered integers and store the differences, or the changes in those
 differences. Each block starts afresh. The reader reverses the integer
 operations exactly, even for missing values and signed zero.
 
+Arrays read from netCDF files and rasters often hold doubles that are
+single-precision floats. When every double in a block is such a float,
+except at most one other value such as `NA`, balanced and compact
+modes can store each as the 32-bit pattern of the float, turned into a
+key that follows the order of the values. Balanced mode stores the
+differences between successive keys, and compact mode also tries the
+keys themselves. The writer narrows each value with integer operations,
+not a conversion by the processor, so the reader restores every bit,
+including NaN payloads and subnormal floats.
+
 For a conversion such as `fahrenheit = 1.8 * celsius + 32`, compact
 mode can store the slope and offset along with the bits that differ
 between the prediction and the original values. Those corrections
