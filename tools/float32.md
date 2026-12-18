@@ -128,7 +128,7 @@ take, at every 16th element, with those a stride back. If a stride
 takes fewer, that stride is encoded in place of the differences from
 the previous key; otherwise nothing changes. Only keys 2^31 apart make
 a difference of the reserved code; if the stride's differences meet
-one, the block takes those from the previous key after all. Set
+one, the encoder tries those from the previous key after all. Set
 `RWS_FLOAT32_STRIDES=0` to disable strides, or `1` to make balanced
 mode encode every stride as well as the differences. Compact mode
 samples either way.
