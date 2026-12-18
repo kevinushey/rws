@@ -511,7 +511,6 @@ typedef struct rws_compression_policy {
   rws_compression mode;
   bool try_palette;
   bool try_double_dictionary;
-  bool try_scales;
   bool try_float32;
   rws_search try_float32_strides;
   rws_search try_delta;
@@ -1143,8 +1142,6 @@ void rws_decode_palette(rws_reader* r, size_t bytes, size_t n, unsigned width, u
 size_t rws_encode_double_dictionary(rws_block_workspace* w, const uint8_t* data, size_t n, uint8_t* dest);
 void rws_decode_double_dictionary(rws_reader* r, size_t bytes, size_t n, uint8_t* dest);
 
-size_t rws_encode_scales(rws_block_workspace* w, const uint8_t* data, size_t n, uint8_t* dest);
-void rws_decode_scales(rws_reader* r, size_t bytes, size_t n, uint8_t* dest);
 size_t rws_encode_float32(
   rws_block_workspace* w,
   const uint8_t* data,

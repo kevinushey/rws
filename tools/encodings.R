@@ -150,9 +150,6 @@ inputs$float32_grid <- array(
 set.seed(5)
 inputs$thirds <- sample.int(10000L, n, replace = TRUE) / 3
 
-set.seed(6)
-inputs$significant <- signif(rlnorm(n, 0, 4), 3)
-
 set.seed(7)
 inputs$palette <- sample(rnorm(1000), n, replace = TRUE)
 
@@ -358,13 +355,6 @@ cases <- list(
   ),
   case("float32 strides", "balanced", "float32_grid", "RWS_FLOAT32_STRIDES"),
   case("grid", "balanced", "thirds", "RWS_GRID", extra = no_rows),
-  case(
-    "per-element scales",
-    "compact",
-    "significant",
-    "RWS_SCALES",
-    extra = no_rows
-  ),
   case("palette", "compact", "palette", "RWS_PALETTE"),
   case(
     "double dictionary",

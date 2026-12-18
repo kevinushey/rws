@@ -191,12 +191,12 @@ typedef struct rws_header {
 #define RWS_FILTER_PALETTE4 7
 #define RWS_FILTER_PALETTE8 8
 
+/* Bit 19 and method byte 0x42 were a power of ten for each double,
+   removed before the format was final (#433). Development builds wrote
+   them, so reusing either would misread those files. */
+
 /* No four-bit filter tag is free. Translate this method byte to an
    internal filter number at the block header boundary. */
-#define RWS_VERSION_SCALES RWS_FEATURE(19)
-#define RWS_METHOD_SCALES8 0x42
-#define RWS_FILTER_SCALES8 16
-
 #define RWS_VERSION_DOUBLE_DICTIONARY RWS_FEATURE(27)
 #define RWS_METHOD_DOUBLE_DICTIONARY 0x52
 #define RWS_FILTER_DOUBLE_DICTIONARY 17
@@ -547,14 +547,10 @@ enum {
 #define RWS_MASK_MIN_ROWS 4096
 #define RWS_MASK_MAX_ROWS 1048576
 
-/* A double dictionary starts above the palette limit. Patches and
-   per-element decimal scales share the bound on verbatim exceptions.
-   Scale codes bias the exponent by RWS_SCALE_LIMIT. */
+/* A double dictionary starts above the palette limit. */
 #define RWS_PALETTE_LIMIT 2048
 #define RWS_DOUBLE_LIMIT 16384
 #define RWS_PATCH_LIMIT 1024
-#define RWS_SCALE_LIMIT 22
-#define RWS_SCALE_EXCEPTION (2 * RWS_SCALE_LIMIT + 1)
 
 /* Row dictionaries and wide matrices share the decoded byte limit. */
 #define RWS_MATRIX_MIN_ROWS 1024
@@ -564,7 +560,7 @@ enum {
 #define RWS_MATRIX_MAX_BYTES (64u << 20)
 
 #define RWS_BLOCK_VERSIONS ( \
-  RWS_VERSION_PALETTE | RWS_VERSION_FLOAT32 | RWS_VERSION_SCALES | \
+  RWS_VERSION_PALETTE | RWS_VERSION_FLOAT32 | \
   RWS_VERSION_STRING_PLANES | RWS_VERSION_HEX | RWS_VERSION_DELTA | RWS_VERSION_PATCHES | \
   RWS_VERSION_PREDICT | RWS_VERSION_DOUBLE_DICTIONARY | RWS_VERSION_COLUMNS | \
   RWS_VERSION_DERIVED | RWS_VERSION_GRID | RWS_VERSION_WIDE | \

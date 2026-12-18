@@ -67,7 +67,6 @@ static unsigned filter_layout(unsigned filter, unsigned* width)
   case RWS_FILTER_FLOAT32:
   case RWS_FILTER_PREDICT8:
   case RWS_FILTER_COLUMNS8:
-  case RWS_FILTER_SCALES8:
   case RWS_FILTER_DOUBLE_DICTIONARY:
     *width = 8;
     return SIZED;
@@ -134,9 +133,7 @@ static bool parse_block(const uint8_t* data, size_t size, size_t pos, block* b)
   b->codec = b->method & RWS_CODEC_MASK;
   unsigned filter = b->method >> 4;
   if (b->codec == RWS_CODEC_EXTENSION) {
-    if (b->method == RWS_METHOD_SCALES8)
-      filter = RWS_FILTER_SCALES8;
-    else if (b->method == RWS_METHOD_DOUBLE_DICTIONARY)
+    if (b->method == RWS_METHOD_DOUBLE_DICTIONARY)
       filter = RWS_FILTER_DOUBLE_DICTIONARY;
     else
       return false;

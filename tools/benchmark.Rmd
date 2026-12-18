@@ -327,7 +327,6 @@ local(envir = attach(list(threads = params$threads, iterations = params$iteratio
       "RWS_FLOAT32",            "Float32 values",
       "RWS_FLOAT32_STRIDES",    "Float32 strides",
       "RWS_GRID",               "Grid of products and ratios",
-      "RWS_SCALES",             "Per-element scales",
       "RWS_PALETTE",            "Palette",
       "RWS_DOUBLE_DICTIONARY",  "Double dictionary",
       "RWS_PATCHES",            "Patches",
@@ -727,8 +726,8 @@ switch. The
 what, and what each encoding saves on input built for it.
 
 ```{r encoding-summary}
-# A build without exact double division never tries these.
-unavailable <- if (.Call(rws:::r_rws_exact_division)) character() else c("RWS_GRID", "RWS_SCALES")
+# A build without exact double division never tries the grid.
+unavailable <- if (.Call(rws:::r_rws_exact_division)) character() else "RWS_GRID"
 
 encoding_summary <- corpus_encodings |>
   summarise(
