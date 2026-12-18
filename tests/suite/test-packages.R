@@ -284,6 +284,69 @@ test_that("a callback cannot change deferred prediction keys", {
   })
 })
 
+test_that("a callback cannot change the key of a later derived column", {
+  skip_if_not_installed("data.table")
+  compression_test({
+    skip_if_not(packs_decimals())
+    Sys.unsetenv("RWS_DERIVED")
+    set.seed(431)
+    x <- rnorm(65536L)
+    y <- x * 1.8 + 32
+    trigger <- structure(1L, class = "rws_edit_derived_key")
+    wrap <- function(value) {
+      data.table::set(dt, i = 100L, j = "a", value = -1)
+      NULL
+    }
+    rws_register_wrapper("rws_edit_derived_key", wrap, identity)
+    on.exit(rws_unregister_wrapper("rws_edit_derived_key"))
+
+    # The writer leaves the key in the column until the callback.
+    for (write in list(rws_serialize, written_bytes)) {
+      dt <- data.table::data.table(a = x[])
+      bytes <- write(list(dt$a, trigger, y), "compact")
+      expect_identical(dt$a[100L], -1)
+      expect_true("column" %in% written_blocks(bytes)$filter)
+      expect_true(identical(rws_unserialize(bytes), list(x, NULL, y), num.eq = FALSE, single.NA = FALSE))
+    }
+  })
+})
+
+test_that("a callback cannot change a column written through a row map that is a later key", {
+  skip_if_not_installed("data.table")
+  compression_test({
+    skip_if_not(packs_decimals())
+    Sys.unsetenv(c("RWS_ROW_MAPS", "RWS_DERIVED"))
+    set.seed(431)
+    d <- data.frame(x = rnorm(40000L), y = round(50 * rnorm(40000L)))
+    rows <- d$x > -1
+    fit <- lm.fit(cbind(1, d$x[rows]), d$y[rows])
+    r <- fit$residuals
+    fitted <- fit$fitted.values
+    trigger <- structure(1L, class = "rws_edit_mapped_key")
+    wrap <- function(value) {
+      data.table::set(train, i = 100L, j = "y", value = -1)
+      NULL
+    }
+    rws_register_wrapper("rws_edit_mapped_key", wrap, identity)
+    on.exit(rws_unregister_wrapper("rws_edit_mapped_key"))
+
+    # The fitted values are the response less the residuals, and the
+    # response was written as rows of d$y.
+    for (write in list(rws_serialize, written_bytes)) {
+      train <- d[rows, ]
+      row.names(train) <- NULL
+      response <- train$y[]
+      bytes <- write(list(d, train, r, trigger, fitted), "compact")
+      expect_identical(train$y[100L], -1)
+      expect_true(has_row_map(bytes))
+      expect_true(has_feature(bytes, 37))
+      out <- rws_unserialize(bytes)
+      expect_identical(out[[2]]$y, response)
+      expect_true(identical(out[[5]], fitted, num.eq = FALSE, single.NA = FALSE))
+    }
+  })
+})
+
 test_that("a callback cannot change the chunk source after it is written", {
   skip_if_not_installed("data.table")
   compression_test({

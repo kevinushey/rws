@@ -171,7 +171,7 @@ test_that("an earlier writer's wrapper reached from inside the list it wraps nee
 test_that("reads a large payload from the extended history", {
   bits <- fixture_features(fixture_path("payload-window"))
   expect_identical(bits[4] & as.raw(0x10), as.raw(0x10))
-  expect_identical(bits[1] & as.raw(0xa0), as.raw(0xa0))
+  expect_identical(bits[1] & as.raw(0xa0), as.raw(0x20))
   expected <- fixture_payload_window()
   for (out in read_fixture("payload-window")) {
     expect_identical(out, expected)

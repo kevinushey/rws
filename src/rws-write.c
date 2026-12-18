@@ -306,11 +306,8 @@ static rws_float32_strides float32_strides(SEXP dim, size_t n)
 static void write_payload_reference(rws_writer* w, unsigned slot, size_t size, uint32_t rows)
 {
   const rws_payloads* cache = &w->histories.payloads;
-  if (cache->extended) {
+  if (cache->extended)
     w->versions |= RWS_VERSION_PAYLOAD_WINDOW;
-    if (cache->budget == RWS_PAYLOAD_LARGE_BUDGET)
-      w->flags |= RWS_HEADER_LARGE_WINDOW;
-  }
   if (rows)
     w->versions |= RWS_VERSION_TRANSPOSE;
   else
@@ -473,7 +470,7 @@ static void write_atomic(
       if (name && n >= RWS_KEY_MIN_ROWS)
         w->histories.derived->keys[0].name = name;
     } else if (w->histories.derive) {
-      rws_cache_mapped(w->histories.derived, data, (size_t) n, width);
+      rws_cache_mapped(&w->histories, data, (size_t) n, width);
     }
     finish_literal(w);
   }

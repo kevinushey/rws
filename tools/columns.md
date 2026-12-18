@@ -115,7 +115,10 @@ integer and double vectors with at least 1,024 rows. A long key can use
 space that would otherwise hold several short ones. Only its first 24 MiB
 are retained if it exceeds the whole budget. Older keys leave first.
 Dictionary indices and references do not advance this history. The
-reader only keeps it when the file uses a derived block.
+reader only keeps it when the file uses a derived block. The reader's
+keys are copies. The writer's stay in the vectors they were written
+from until a callback could change those, as the candidates of
+[equal payloads](payloads.md) do, and are copied before it.
 
 In compact mode a table that is a selection of the rows of an earlier one
 usually takes a [row map](row-maps.md). Its columns go into a second

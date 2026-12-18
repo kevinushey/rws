@@ -63,7 +63,9 @@ keeps the extended history from the start of the file when bit 30 or
 read cannot change the slot of a referenced column. The columns written
 through a map take up to another 24 MiB outside these limits: on write
 whenever derived columns are on, and on read when a derived block uses
-one of them.
+one of them. The reader copies what it keeps. The writer copies only
+the keys that a callback finds in either history, before the callback
+runs: see [columns.md](columns.md).
 
 The writer uses up to 12 MiB of scratch space for fingerprints and the
 lookup table. Both sides need at most 2 MiB for the current row numbers

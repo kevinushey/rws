@@ -60,7 +60,10 @@ test_that("invalid header requirements fail before restoring bindings", {
   check(c(flags_byte, 15, 16), c(0x01, 0x40, 0x20), mapped)
   # Bit 36 is row pins.
   check(16, 0x10, "block filters require compression")
-  check(flags_byte, 0xa1, "does not know") # large window flag without the extension
+  # Bit 7 is no feature. It was compact mode's larger payload window,
+  # which development builds wrote with bit 28 (#431).
+  check(flags_byte, 0xa1, "does not know")
+  check(c(flags_byte, 15), c(0xa1, 0x10), "does not know")
   check(flags_byte, 0x11, "chunked dictionaries require dictionaries")
   check(flags_byte, 0x04, "string dictionaries require compression")
 })
