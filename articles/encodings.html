@@ -597,12 +597,13 @@ still costs the time of its trial.</p>
 </tr>
 <tr class="even">
 <td align="left">Float32 values</td>
-<td align="left">balanced</td>
+<td align="left">balanced, <code>RWS_MATRIX_ROWS=0</code>
+</td>
 <td align="left">float32 temperatures in hundredths</td>
 <td align="right">400,721</td>
 <td align="right">311,936</td>
 <td align="right">22%</td>
-<td align="right">3.7 → 4.1</td>
+<td align="right">3.8 → 4.3</td>
 <td align="right">0.4 → 0.6</td>
 </tr>
 <tr class="odd">
@@ -899,10 +900,10 @@ still costs the time of its trial.</p>
 </tbody>
 </table>
 <p>These measurements come from commit <code>e5db931</code> with R 4.6.1
-and the bundled Zstandard on an Apple M4 Pro, except the float32 row,
-which comes from commit <code>56a5239</code>. Sizes depend only on the
-build and the input. Each time is the median over three R processes of
-the fastest of seven runs. The one-column row dictionary was measured
+and the bundled Zstandard on an Apple M4 Pro, except the float32 values
+row, which comes from commit <code>a175739</code>. Sizes depend only on
+the build and the input. Each time is the median over three R processes
+of the fastest of seven runs. The one-column row dictionary was measured
 the same way at commit <code>9e601e4</code>, float32 strides at commit
 <code>9efb07f</code>, and sums of derived columns at commit
 <code>a578922</code>. <code>tools/encodings.R</code> in the source
