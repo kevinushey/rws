@@ -11,6 +11,7 @@
 #include <fenv.h>
 #include <errno.h>
 #include <float.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -158,14 +159,17 @@ static int sync_failure_fails(void)
 }
 #endif
 
-/* The first 32 feature bits in the output of this writer. */
-static unsigned header_features(SEXP bytes)
+/* The first 64 feature bits in the output of this writer. */
+static uint64_t header_features(SEXP bytes)
 {
   if (XLENGTH(bytes) < 15 || RAW(bytes)[9] != RWS_FORMAT_VERSION || RAW(bytes)[10] < 4)
     Rf_error("unexpected rws header");
 
-  unsigned features;
-  memcpy(&features, RAW(bytes) + 11, 4);
+  size_t length = RAW(bytes)[10] < 8 ? RAW(bytes)[10] : 8;
+  if ((size_t) XLENGTH(bytes) < 11 + length)
+    Rf_error("unexpected rws header");
+  uint64_t features = 0;
+  memcpy(&features, RAW(bytes) + 11, length);
   return features;
 }
 
@@ -873,6 +877,10 @@ static int chunk_poll_fails(void)
   ));
   int failed = 0;
   rws_options balanced = { 1 };
+  /* Garbage left by earlier tests can make a collection during the first
+     write call the interrupt handler, which would count as a look by the
+     writer. More data in rounding_fails() did that. */
+  R_gc();
   for (int expected = 0; expected <= 1; expected++) {
     event_called = 0;
     start_hook(note_chunk_poll);
@@ -920,7 +928,7 @@ static int check_dictionary_poll(const char* input, void (*hook)(void), unsigned
   event_target = R_NilValue;
 
   SEXP out = PROTECT(rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes)));
-  unsigned flags = header_features(bytes) & 0x14;
+  unsigned flags = (unsigned) (header_features(bytes) & 0x14);
   int failed = !event_called || flags != expected || !R_compute_identical(VECTOR_ELT(out, 1), original, 0);
   if (failed)
     printf("FAILED: dictionary poll (event %d, flags %u) for %s\n", event_called, flags, input);
@@ -1139,11 +1147,15 @@ static int rounding_fails(void)
     "signif(stats::rlnorm(32768L, 0, 4), 3), "
     "(1e11 + cumsum(sample.int(8L, 32768L, TRUE))) / 100, "
     "list(k, (3 * k + sample(-2:2, length(k), TRUE)) / 100), "
+    "local({ y <- stats::rnorm(32768L); r <- stats::rnorm(32768L); list(y, r, y + r) }), "
     "rep(c(-1, 0, 1), 10000)) })", R_BaseEnv
   ));
-  /* Ordinary decimals, grids, patches, scales, deltas, a linear column
-     and whole numbers that must retain positive zero. */
-  unsigned flags[] = { 0, 1u << 18, 1u << 8, 1u << 19, 1u << 10, 1u << 13, 0 };
+  /* Ordinary decimals, grids, patches, scales, deltas, a linear column,
+     the sum of two columns and whole numbers that must retain positive
+     zero. */
+  uint64_t flags[] = {
+    0, 1u << 18, 1u << 8, 1u << 19, 1u << 10, 1u << 13, UINT64_C(1) << 35, 0
+  };
   int compare_bits = 3; /* num.eq = FALSE, single.NA = FALSE, including on R 3.6 */
   int modes[] = {
     FE_DOWNWARD,

@@ -190,13 +190,15 @@ test_that("integer totals and differences can mix keys of both widths", {
     skip_if_not(packs_decimals())
     set.seed(166)
     a <- sample(-1000000:1000000, 40000L, TRUE)
-    b <- as.double(sample.int(1000000L, length(a), TRUE))
-    total <- as.integer(a + b)
+    # Sums of both signs round up and down to the integer total.
+    b <- sample.int(1000000L, length(a), TRUE) + sample(c(-0.4, -0.2, 0.2, 0.4), length(a), TRUE)
+    total <- as.integer(round(a + b))
     a[2] <- NA
     total[3:4] <- c(NA, .Machine$integer.max)
     # One block holds 65,536 integers.
     bytes <- check_derived(list(a, b, total), 9L)
     expect_identical(bytes[derived_headers(bytes) + 2L], as.raw(2))
+    expect_lt(length(bytes) - length(rws_serialize(list(a, b), "compact")), 200L)
     difference <- b - a
     difference[1] <- 2^31
     check_derived(list(a, b, difference), c(10, 10))
