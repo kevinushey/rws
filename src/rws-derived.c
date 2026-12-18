@@ -67,11 +67,13 @@ void rws_cache_derived(rws_histories* histories, const void* data, size_t rows, 
   }
 }
 
-/* Header: method, one-based key, u16 divisor or segment count, u32 row
-   offset. Each affine segment adds an exclusive u32 end within the block
-   and two binary64 coefficients. One Zstandard frame holds all the
-   byte-shuffled XOR corrections, including special values and signed zero. */
-enum { AFFINE = RWS_DERIVED_FIRST, QUOTIENT, REMAINDER };
+/* Header: method, one-based key, u16 divisor, segment count or second
+   one-based key, u32 row offset. Each affine segment adds an exclusive
+   u32 end within the block and two binary64 coefficients. One Zstandard
+   frame holds all the byte-shuffled XOR corrections, including special
+   values and signed zero. A sum adds the two keys, a difference
+   subtracts the second from the first. */
+enum { AFFINE = RWS_DERIVED_FIRST, QUOTIENT, REMAINDER, SUM = RWS_SUMS_FIRST, DIFFERENCE };
 #define HEADER 8
 #define SEGMENT_SIZE 20
 
@@ -86,6 +88,7 @@ typedef struct plan {
   uint8_t key;
   uint16_t parameter;
   uint32_t start;
+  const source* second; /* sums and differences only */
   segment pieces[RWS_DERIVED_SEGMENTS];
 } plan;
 
@@ -133,6 +136,21 @@ static double split_value(double x, unsigned method, int divisor)
   return r < 0 ? r + divisor : r;
 }
 
+/* A missing term predicts zero, so that no NaN payload depends on how
+   the platform propagates one. */
+static double combine(double x, double z, unsigned method)
+{
+  if (!isfinite(x) || !isfinite(z))
+    return 0;
+  volatile double y = method == SUM ? x + z : x - z;
+  return isfinite(y) ? y : 0;
+}
+
+static int32_t whole(double y)
+{
+  return y >= -INT32_MAX && y <= INT32_MAX ? (int32_t) (y + (y < 0 ? -0.5 : 0.5)) : 0;
+}
+
 /* Prediction and restoration use the same operation. Both buffers may
    be unaligned. No floating-point operation touches the target bits. */
 static void apply(
@@ -151,11 +169,13 @@ static void apply(
       if (i == s->end)
         s++;
       y = affine(x, s);
+    } else if (p->method >= SUM) {
+      y = combine(x, number(p->second->data, p->second->width, p->start + i), p->method);
     } else {
       y = split_value(x, p->method, p->parameter);
     }
     if (width == 4) {
-      int32_t prediction = y >= -INT32_MAX && y <= INT32_MAX ? (int32_t) (y + (y < 0 ? -0.5 : 0.5)) : 0;
+      int32_t prediction = whole(y);
       uint32_t bits;
       memcpy(&bits, input + 4 * i, 4);
       bits ^= (uint32_t) prediction;
@@ -305,9 +325,41 @@ static bool affine_plan(plan* p, const block* b, sample* pairs)
   return false;
 }
 
+/* Keys may have been truncated to fit the budget. */
+static bool covers(const source* key, size_t start, size_t count)
+{
+  size_t limit = key->bytes / key->width;
+  return start < limit && count <= limit - start;
+}
+
 static size_t header_size(const plan* p)
 {
   return HEADER + (p->method == AFFINE ? SEGMENT_SIZE * p->parameter : 0);
+}
+
+static size_t encode(rws_writer* w, const plan* p, const uint8_t* data, size_t n, unsigned width, uint8_t* dest)
+{
+  const source* key = &w->histories.derived->keys[p->key - 1];
+  size_t header = header_size(p);
+  apply(p, key, data, (uint8_t*) w->workspace.codes, n / width, width);
+  rws_shuffle((uint8_t*) w->workspace.codes, (uint8_t*) w->workspace.wholes, n, width);
+  size_t bytes = rws_zstd_compress(w->workspace.encoder, w->workspace.wholes, n, dest + header, n - header);
+  if (!bytes)
+    return 0;
+
+  dest[0] = p->method;
+  dest[1] = p->key;
+  memcpy(dest + 2, &p->parameter, 2);
+  memcpy(dest + 4, &p->start, 4);
+  if (p->method == AFFINE) {
+    for (unsigned i = 0; i < p->parameter; i++) {
+      uint8_t* at = dest + HEADER + i * SEGMENT_SIZE;
+      memcpy(at, &p->pieces[i].end, 4);
+      memcpy(at + 4, &p->pieces[i].slope, 8);
+      memcpy(at + 12, &p->pieces[i].offset, 8);
+    }
+  }
+  return header + bytes;
 }
 
 size_t rws_encode_derived(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest)
@@ -320,6 +372,7 @@ size_t rws_encode_derived(rws_writer* w, const uint8_t* data, size_t n, unsigned
 
   plan p;
   p.start = (uint32_t) start;
+  p.second = NULL;
   for (unsigned j = 0; j < h->count; j++) {
     const source* key = &h->keys[j];
     if (key->rows != w->prediction.derived_rows || start + count > key->bytes / key->width)
@@ -333,27 +386,100 @@ size_t rws_encode_derived(rws_writer* w, const uint8_t* data, size_t n, unsigned
     /* Try just the first convincing source. Compare the complete result
        against the other filters and any proposed split in write_block(). */
     p.key = (uint8_t) (j + 1);
-    size_t header = header_size(&p);
-    apply(&p, key, data, (uint8_t*) w->workspace.codes, count, width);
-    rws_shuffle((uint8_t*) w->workspace.codes, (uint8_t*) w->workspace.wholes, n, width);
-    size_t bytes = rws_zstd_compress(w->workspace.encoder, w->workspace.wholes, n, dest + header, n - header);
-    if (!bytes)
-      return 0;
-    dest[0] = p.method;
-    dest[1] = p.key;
-    memcpy(dest + 2, &p.parameter, 2);
-    memcpy(dest + 4, &p.start, 4);
-    if (p.method == AFFINE) {
-      for (unsigned i = 0; i < p.parameter; i++) {
-        uint8_t* at = dest + HEADER + i * SEGMENT_SIZE;
-        memcpy(at, &p.pieces[i].end, 4);
-        memcpy(at + 4, &p.pieces[i].slope, 8);
-        memcpy(at + 12, &p.pieces[i].offset, 8);
-      }
-    }
-    return header + bytes;
+    return encode(w, &p, data, n, width, dest);
   }
   return 0;
+}
+
+/* A double is close when the two agree to about ten significant digits,
+   as an affine fit must. An integer must round to the same value. */
+static bool agrees(double prediction, double y, unsigned width)
+{
+  if (width == 4)
+    return whole(prediction) == (int32_t) y;
+  return fabs(prediction - y) <= 1e-10 * fabs(y) + DBL_MIN;
+}
+
+/*
+ * In a linear model without an offset, lm.fit() computes the fitted values
+ * as y - residuals, so any one of the response, the residuals and the
+ * fitted values follows from the other two, give or take the last bits
+ * of a double. Totals stored next to their parts are similar. Count, for
+ * every pair of keys, the sampled rows that their sum or difference
+ * comes close to. The history holds at most RWS_DERIVED_KEYS keys, so
+ * comparing every pair costs about as much per block as reading the
+ * sample. A true identity holds on every row, and the corrections absorb
+ * the rows it misses by rounding. Dummy variables can agree by chance,
+ * which the comparison of complete blocks in write_block() catches.
+ */
+size_t rws_encode_sums(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest)
+{
+  const rws_derived* h = w->histories.derived;
+  size_t start = w->prediction.start;
+  size_t count = n / width;
+  if (!h || count < SAMPLE || !exact_arithmetic())
+    return 0;
+
+  const source* keys[RWS_DERIVED_KEYS];
+  unsigned slots[RWS_DERIVED_KEYS];
+  unsigned k = 0;
+  for (unsigned j = 0; j < h->count; j++) {
+    const source* key = &h->keys[j];
+    if (key->rows == w->prediction.derived_rows && covers(key, start, count)) {
+      slots[k] = j;
+      keys[k++] = key;
+    }
+  }
+  if (k < 2)
+    return 0;
+
+  /* The first index is the method less SUM. Sums are symmetric, so
+     only pairs with a < b count them. */
+  uint8_t votes[2][RWS_DERIVED_KEYS][RWS_DERIVED_KEYS] = { { { 0 } } };
+  unsigned used = 0;
+  for (unsigned s = 0; s < SAMPLE; s++) {
+    size_t i = s * count / SAMPLE;
+    double y = number(data, width, i);
+    if (!isfinite(y))
+      continue;
+    used++;
+    double x[RWS_DERIVED_KEYS];
+    for (unsigned a = 0; a < k; a++)
+      x[a] = number(keys[a]->data, keys[a]->width, start + i);
+    for (unsigned a = 0; a < k; a++) {
+      for (unsigned b = 0; b < k; b++) {
+        if (a < b)
+          votes[0][a][b] += agrees(combine(x[a], x[b], SUM), y, width);
+        if (a != b)
+          votes[1][a][b] += agrees(combine(x[a], x[b], DIFFERENCE), y, width);
+      }
+    }
+  }
+
+  /* Ties go to the newest keys and to sums. */
+  unsigned best = 0, method = 0, first = 0, second = 0;
+  for (unsigned m = 0; m < 2; m++) {
+    for (unsigned a = 0; a < k; a++) {
+      for (unsigned b = 0; b < k; b++) {
+        if (votes[m][a][b] > best) {
+          best = votes[m][a][b];
+          method = SUM + m;
+          first = a;
+          second = b;
+        }
+      }
+    }
+  }
+  if (used < SAMPLE / 2 || best < used - used / 8)
+    return 0;
+
+  plan p;
+  p.method = (uint8_t) method;
+  p.key = (uint8_t) (slots[first] + 1);
+  p.parameter = (uint16_t) (slots[second] + 1);
+  p.start = (uint32_t) start;
+  p.second = keys[second];
+  return encode(w, &p, data, n, width, dest);
 }
 
 void rws_decode_derived(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest)
@@ -365,22 +491,24 @@ void rws_decode_derived(rws_reader* r, size_t bytes, size_t n, unsigned width, u
   p.key = r->work[1];
   memcpy(&p.parameter, r->work + 2, 2);
   memcpy(&p.start, r->work + 4, 4);
-  if (p.method > REMAINDER || !p.parameter ||
-      (p.method == AFFINE ? p.parameter > RWS_DERIVED_SEGMENTS : p.parameter < 2))
+  if (p.method > DIFFERENCE || !p.parameter ||
+      (p.method == AFFINE && p.parameter > RWS_DERIVED_SEGMENTS) ||
+      ((p.method == QUOTIENT || p.method == REMAINDER) && p.parameter < 2))
     rws_corrupt("invalid derived column transform");
   size_t count = n / width;
-  if (!r->histories.derived || !p.key || p.key > r->histories.derived->count)
+  const rws_derived* h = r->histories.derived;
+  if (!h || !p.key || p.key > h->count || (p.method >= SUM && p.parameter > h->count))
     rws_corrupt("invalid derived column key");
-  const source* key = &r->histories.derived->keys[p.key - 1];
-  size_t limit = key->bytes / key->width;
-  if (p.start >= limit || count > limit - p.start)
+  const source* key = &h->keys[p.key - 1];
+  p.second = p.method >= SUM ? &h->keys[p.parameter - 1] : NULL;
+  if (!covers(key, p.start, count) || (p.second && !covers(p.second, p.start, count)))
     rws_corrupt("invalid derived column offset");
   size_t header = header_size(&p);
   if (header >= bytes)
     rws_corrupt("short derived column header");
+  if ((p.method == AFFINE || p.method >= SUM) && !exact_arithmetic())
+    Rf_error("rws: derived column cannot be read exactly on this platform");
   if (p.method == AFFINE) {
-    if (!exact_arithmetic())
-      Rf_error("rws: derived column cannot be read exactly on this platform");
     uint32_t previous = 0;
     for (unsigned j = 0; j < p.parameter; j++) {
       const uint8_t* at = r->work + HEADER + j * SEGMENT_SIZE;

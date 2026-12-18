@@ -15,8 +15,9 @@ Sys.unsetenv(c("RWS_GROUP", "RWS_LINEAR", "RWS_RADIX", "RWS_DERIVED"))
 Only a smaller block, counting headers, can replace the current winner.
 The writer still compares that result with any proposed subdivision.
 Grouping, linear and mixed-radix blocks set bit 13 in the feature
-bitmap. Derived blocks set bit 14. Readers check the required features
-before restoring bindings and need no switches.
+bitmap. Derived blocks set bit 14, and sums and differences set bit 35
+as well. Readers check the required features before restoring bindings
+and need no switches.
 
 For a format 1 reader that supports only the first three methods, set
 `RWS_DERIVED=0` when writing. The file still uses format 1 and requires
@@ -66,9 +67,21 @@ support for any other features it uses.
   Boundaries and coefficients go in the block. The reader repeats the
   arithmetic with separate binary64 rounding after each operation.
   A build without suitable floating-point arithmetic skips these fits
-  and refuses files that require them. All derived methods store the XOR
-  of the predicted and actual bits, shuffled and compressed. Every miss
-  is corrected, including negative zeros and individual NaN patterns.
+  and refuses files that require them. As a separate trial, the writer
+  tries the sum or difference of two earlier columns. In a linear model
+  without an offset, `lm.fit()` computes the fitted values as the response
+  less the residuals, so whichever of the three comes last follows from
+  the other two. On 64 sampled rows the writer compares the target with
+  the sum and both differences of every pair of keys, and tries the pair
+  that comes within about ten significant digits, or rounds to the same
+  integer, on the most rows, if that is at least seven in eight. A missing or infinite term predicts
+  zero. The same arithmetic and refusal apply as for the fits. All
+  derived methods store the XOR of the predicted and actual bits, shuffled
+  and compressed. Every miss is corrected, including negative zeros and
+  individual NaN patterns. A response written after its fitted values and
+  residuals can miss their sum in the last bit. So can fitted values in
+  rows with zero weight, which `lm.wfit()` computes separately, and in
+  a fit with an offset, which it adds back. Those rows cost a few bits.
 
 Column names and classes play no part in the search. A block holds at most
 65,536 integers or dictionary indices, or 32,768 doubles. Each block has
@@ -100,7 +113,11 @@ integer and double vectors with at least 1,024 rows. A long key can use
 space that would otherwise hold several short ones. Only its first 24 MiB
 are retained if it exceeds the whole budget. Older keys leave first.
 The writer tries the first promising key of the same length, newest first.
-Dictionary indices and references do not advance this history. The reader
+Dictionary indices and references do not advance this history, and
+neither do the columns of a [row map](row-maps.md). In compact mode a
+table that is a selection of the rows of an earlier one usually takes a
+row map, so a model fit to it cannot use its response as a key. That is
+why sums save nothing in the benchmark workspace of `tools/benchmark.Rmd`. The reader
 only keeps it when the file uses a derived block.
 
 Grouping in particular costs time on both write and read. Compare file

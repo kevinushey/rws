@@ -51,6 +51,7 @@ test_that("invalid header requirements fail before restoring bindings", {
   check(flags_byte, 0x20, "payload references require compression")
   check(c(flags_byte, 15), c(0x01, 0x10), "payload window requires payload references")
   check(c(flags_byte, 16), c(0x01, 0x02), "one-column row dictionaries require row dictionaries")
+  check(c(flags_byte, 16), c(0x01, 0x08), "column sums require derived columns")
   check(flags_byte, 0xa1, "does not know") # large window flag without the extension
   check(flags_byte, 0x11, "chunked dictionaries require dictionaries")
   check(flags_byte, 0x04, "string dictionaries require compression")

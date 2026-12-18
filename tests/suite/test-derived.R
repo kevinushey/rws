@@ -14,6 +14,7 @@ check_derived <- function(x, methods) {
   bytes <- rws_serialize(x, "compact")
   expect_lt(length(bytes), length(before))
   expect_identical(bitwAnd(as.integer(bytes[extension_bytes[1]]), 96L), 64L)
+  expect_identical(has_feature(bytes, 35), any(methods >= 9))
   expect_identical(bytes, written_bytes(x, "compact"))
   expect_identical(bytes[derived_headers(bytes)], as.raw(methods))
   Sys.setenv(RWS_DERIVED = 1)
@@ -131,6 +132,60 @@ test_that("feature bits track winning filters in a workspace with payload refere
   })
 })
 
+test_that("sums and differences of earlier columns restore a linear fit", {
+  compression_test({
+    skip_if_not(packs_decimals())
+    set.seed(165)
+    x <- rnorm(40000L)
+    y <- 3 + 2 * x + rnorm(length(x))
+    fit <- lm.fit(cbind(1, x), y)
+    r <- fit$residuals
+    fitted <- fit$fitted.values
+    expect_identical(fitted, y - r)
+    expect_gt(sum(fitted + r != y), 1000L)
+
+    # Exact differences cost next to nothing. The newest key is 1.
+    bytes <- check_derived(list(y, r, fitted), c(10, 10))
+    at <- derived_headers(bytes)
+    expect_identical(bytes[at + 1L], as.raw(c(2, 2)))
+    expect_identical(bytes[at + 2L], as.raw(c(1, 1)))
+    expect_lt(length(bytes) - length(rws_serialize(list(y, r), "compact")), 200L)
+
+    # A response written last misses the sum in the last bits of some
+    # rows, so the corrections cost more but still beat its 8 bytes.
+    bytes <- check_derived(list(r, fitted, y), c(9, 9))
+    expect_identical(bytes[derived_headers(bytes) + 1L], as.raw(c(1, 1)))
+    expect_lt(length(bytes) - length(rws_serialize(list(r, fitted), "compact")), length(y))
+
+    # Residuals follow from a response and fitted values in any order of
+    # keys. Missing and special values in either term predict zero and
+    # are corrected like any other miss.
+    fitted[c(3, 40000)] <- c(NA, Inf)
+    y[5:9] <- c(NaN, -Inf, -0, 1e308, NA)
+    r <- y - fitted
+    r[5] <- -0
+    check_derived(list(fitted, y, r), c(10, 10))
+  })
+})
+
+test_that("integer totals and differences can mix keys of both widths", {
+  compression_test({
+    skip_if_not(packs_decimals())
+    set.seed(166)
+    a <- sample(-1000000:1000000, 40000L, TRUE)
+    b <- as.double(sample.int(1000000L, length(a), TRUE))
+    total <- as.integer(a + b)
+    a[2] <- NA
+    total[3:4] <- c(NA, .Machine$integer.max)
+    # One block holds 65,536 integers.
+    bytes <- check_derived(list(a, b, total), 9L)
+    expect_identical(bytes[derived_headers(bytes) + 2L], as.raw(2))
+    difference <- b - a
+    difference[1] <- 2^31
+    check_derived(list(a, b, difference), c(10, 10))
+  })
+})
+
 test_that("unrelated data and losing predictions leave the format alone", {
   compression_test({
     set.seed(164)
@@ -139,7 +194,11 @@ test_that("unrelated data and losing predictions leave the format alone", {
     # Even an exact fit on every sampled position can be a bad plan.
     at <- seq.int(1L, length(y), by = 512L)
     y[at] <- 2 * key[at]
-    for (x in list(list(key, rnorm(length(y))), list(key, y))) {
+    # A sum that holds only on the sample is tried and loses.
+    other <- runif(length(y))
+    z <- runif(length(y))
+    z[at] <- key[at] + other[at]
+    for (x in list(list(key, rnorm(length(y))), list(key, y), list(key, other, z))) {
       Sys.setenv(RWS_DERIVED = 0)
       before <- rws_serialize(x, "compact")
       Sys.setenv(RWS_DERIVED = 1)
@@ -166,7 +225,7 @@ test_that("derived blocks have independent decoding examples and check their hea
   }
   expect_identical(rws_unserialize(block(7, 100)), list(key, rep(c(0, -2, 0, 1), 4)))
   expect_identical(rws_unserialize(block(8, 100)), list(key, rep(c(0, 99, 0, 1), 4)))
-  expect_error(rws_unserialize(block(9, 1)), "invalid derived column transform")
+  expect_error(rws_unserialize(block(9, 1)), "invalid column transform")
   expect_error(rws_unserialize(block(7, 1)), "invalid derived column transform")
   expect_error(rws_unserialize(block(7, 10, id = 2)), "invalid derived column key")
   expect_error(rws_unserialize(block(7, 10, start = 1009L)), "invalid derived column offset")
@@ -191,4 +250,47 @@ test_that("derived blocks have independent decoding examples and check their hea
   } else {
     expect_error(rws_unserialize(bytes), "cannot be read exactly")
   }
+})
+
+test_that("sums and differences have decoding examples and check both keys", {
+  header <- file_header(rws_serialize(1L, TRUE))
+  header[extension_bytes[1]] <- as.raw(64)
+  header[flags_byte + 4L] <- as.raw(8)
+  first <- rep(c(1 + 2^-27, -101, 0, 101), 512)
+  second <- rep(c(2^-27, 0.5, -0, 202), 256)
+  vector <- function(x) c(as.raw(0x0d), varints(length(x)), writeBin(x, raw()))
+  items <- c(as.raw(c(0x91, 3)), vector(first), vector(second), as.raw(c(0x8d, 16)))
+  prefix <- c(varints(length(items)), as.raw(0), items)
+  block <- function(method, param, id = 1, start = 0L, bits = header) {
+    payload <- c(
+      as.raw(c(method, id)), writeBin(as.integer(param), raw(), size = 2L),
+      writeBin(start, raw()), zstd_frame(raw(128))
+    )
+    with_digest(c(bits, prefix, varints(128), as.raw(0xf0), varints(length(payload)), payload, as.raw(c(1, 0, 31))))
+  }
+
+  # The newest key is the shorter one, so offsets past it are invalid.
+  if (packs_decimals()) {
+    expected <- list(first, second, first[1:16] + second[1:16])
+    expect_true(identical(rws_unserialize(block(9, 1, id = 2)), expected, num.eq = FALSE))
+    expected[[3]] <- second[1:16] - first[1:16]
+    expect_true(identical(rws_unserialize(block(10, 2)), expected, num.eq = FALSE))
+    expected[[3]] <- second[1:16] - second[1:16]
+    expect_true(identical(rws_unserialize(block(10, 1)), expected, num.eq = FALSE))
+    expect_error(rws_unserialize(block(9, 2, start = 1009L)), "invalid derived column offset")
+    expect_error(rws_unserialize(block(9, 1, id = 2, start = 1009L)), "invalid derived column offset")
+    expect_identical(rws_unserialize(block(9, 2, start = 1008L))[[3]], second[1009:1024] + first[1009:1024])
+  } else {
+    expect_error(rws_unserialize(block(9, 2)), "cannot be read exactly")
+  }
+  expect_error(rws_unserialize(block(9, 0)), "invalid derived column transform")
+  expect_error(rws_unserialize(block(11, 1)), "invalid derived column transform")
+  expect_error(rws_unserialize(block(9, 3)), "invalid derived column key")
+  expect_error(rws_unserialize(block(10, 1, id = 3)), "invalid derived column key")
+  unmarked <- header
+  unmarked[flags_byte + 4L] <- as.raw(0)
+  expect_error(rws_unserialize(block(9, 2, bits = unmarked)), "invalid column transform")
+  unmarked <- header
+  unmarked[extension_bytes[1]] <- as.raw(0)
+  expect_error(rws_unserialize(block(9, 2, bits = unmarked)), "column sums require derived columns")
 })
