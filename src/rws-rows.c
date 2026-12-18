@@ -10,7 +10,7 @@ enum { REUSE, BITMAP, INDEX };
 
 typedef struct pair {
   const rws_source* key;
-  SEXP column;
+  size_t index;
   const uint8_t* to;
   size_t rows;
 } pair;
@@ -127,7 +127,7 @@ void rws_plan_rows(rws_writer* w, SEXP names, const SEXP* items, size_t n)
       for (unsigned j = 0; j < found; j++)
         if (pairs[j].key->rows == key->rows && pairs[j].rows == size)
           matches++;
-      pairs[found++] = (pair) { key, x, DATAPTR_RO(x), size };
+      pairs[found++] = (pair) { key, i, DATAPTR_RO(x), size };
       if (matches > best) {
         best = matches;
         rows = size;
@@ -171,12 +171,16 @@ void rws_plan_rows(rws_writer* w, SEXP names, const SEXP* items, size_t n)
   if (!map->mode)
     map->rows = 0;
   else {
-    /* A column edited after the selection, or one written already and
-       so written again as a reference, cannot use the map, and its
-       source needs no pin. Callbacks can still change the others. */
+    /* A column edited after the selection, or one that will be a
+       reference, cannot use the map, and its source needs no pin. This
+       is decided as the table starts. A payload that the table's own
+       literals evict leaves a needed source without a pin, and a column
+       cheaper as a literal than as a map pins its source for nothing.
+       The other sources keep their pins either way. Callbacks can still
+       change their columns, which is checked as each is written. */
     for (unsigned j = 0; j < count; j++) {
       const rws_source* key = pairs[j].key;
-      if (selects(map, key->data, pairs[j].to, key->width) && !rws_written_before(w, pairs[j].column))
+      if (selects(map, key->data, pairs[j].to, key->width) && !rws_written_before(w, items, pairs[j].index))
         h->keys[key - h->keys].planned = true;
     }
   }

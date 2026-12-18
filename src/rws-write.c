@@ -931,13 +931,19 @@ bool rws_row_column(SEXP x)
          rws_map_attributes(x, find_attribute, R_DimSymbol) == NULL;
 }
 
-/* Whether the row column 'x' would be written as a reference to an object
-   or payload written before. */
-bool rws_written_before(rws_writer* w, SEXP x)
+/* Whether the row column items[i] of a table would be written as a
+   reference: to an object or a wrapper's data written before the table,
+   to an earlier column of the table, or to a payload. */
+bool rws_written_before(rws_writer* w, const SEXP* items, size_t i)
 {
+  SEXP x = items[i];
   uint32_t id;
-  if (rws_table_get(&w->table, x, &id))
+  if (rws_table_get(&w->table, x, &id) || rws_table_get(&w->data_written, x, &id))
     return true;
+  for (size_t k = 0; k < i; k++) {
+    if (items[k] == x)
+      return true;
+  }
 
   const rws_payloads* cache = &w->histories.payloads;
   uint8_t kind = TYPEOF(x) == INTSXP ? RWS_INT : RWS_REAL;

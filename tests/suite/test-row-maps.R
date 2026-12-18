@@ -363,6 +363,38 @@ test_that("pins keep a selection's sources from its own new columns until it end
       expect_identical(rws_unserialize(bytes), input)
     }
 
+    # Nor for a selected vector that an earlier column of the same table
+    # holds, or whose data went out earlier with a wrapper around it, as
+    # structure() makes. Below its minimum size, payload dedup cannot
+    # stand in for either.
+    small <- 1024L
+    halve <- function(d) lapply(d, function(x) x[seq(1L, 2L * small, 2L)])
+    as_frame <- function(columns) structure(columns, class = "data.frame", row.names = c(NA, -small))
+    near <- data.frame(a1 = rnorm(2L * small), a2 = rnorm(2L * small))
+    wide <- data.frame(b1 = rnorm(2L * small), b2 = rnorm(2L * small))
+    picked <- halve(near)
+    other <- as_frame(halve(wide))
+    fill <- function(k) as.data.frame(replicate(k, rnorm(1536L), simplify = FALSE))
+    wrappers <- lapply(picked, function(x) structure(x, note = "w"))
+    cases <- list(
+      list(
+        input = list(near, wide, fill(28L), as_frame(c(list(score = picked$a1), picked)), other),
+        literals = 1L
+      ),
+      # The wrappers' data come first, and are the other two literals.
+      list(
+        input = list(near, wide, wrappers, fill(26L), as_frame(c(list(score = rnorm(small)), picked)), other),
+        literals = 3L
+      )
+    )
+    for (case in cases) {
+      bytes <- rws_serialize(case$input, "compact")
+      expect_true(has_row_map(bytes))
+      expect_false(has_feature(bytes, 34))
+      expect_identical(sum(written_blocks(bytes)$size == small * 8L), case$literals)
+      expect_identical(rws_unserialize(bytes), case$input)
+    }
+
     # Nor when the columns before a new one were written as references,
     # to the source's own vectors or to copies of their bytes.
     shared <- source

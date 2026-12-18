@@ -83,10 +83,15 @@ the sources' slots in place of that column's length. Until the
 selection ends, eviction takes the oldest key without a pin, or the
 oldest key if every key has one. A source no longer counts once its
 own column is written, nor when that column was edited after the
-selection or will be a reference to an object or payload written
-before. The writer adds no pin
-where no source would be evicted, so other streams keep their bytes. A reader with extra older
-keys evicts those first, then the same keys as the writer. Only the
+selection or will be a reference to something written before it: an
+object, a wrapper's data, an earlier column of the same table or a
+payload. The writer decides that as the table starts, so a payload
+that the table's own literals push out of the history leaves a needed
+source without a pin, and a column whose literal costs less than its
+map pins its source for nothing. The other sources keep their pins
+either way. The writer adds no pin where no source would be evicted,
+so other streams keep their bytes. A reader with extra older keys
+evicts those first, then the same keys as the writer. Only the
 selection's own columns add a pin. A literal in a nested list or an
 attribute adds none, but while pins are active it evicts around them
 like any other key.
