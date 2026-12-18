@@ -718,7 +718,8 @@ choice for one block costs more in the blocks after it.
 
 Some switches also turn off the encodings that depend on them, and their
 rows count what the group saves. `RWS_DEDUP_PAYLOADS=0` also turns off
-transposed matrices, and `RWS_MATRIX_ROWS=0` all three matrix layouts. Fast mode ignores every switch but `RWS_STRING_DELTAS`.
+transposed matrices, and `RWS_MATRIX_ROWS=0` all three matrix layouts.
+Fast mode ignores every switch but `RWS_STRING_DELTAS`.
 Balanced mode leaves several encodings off unless their switch is 1, so
 they never change its files. The outlier plan and subdivision have no
 switch. The

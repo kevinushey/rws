@@ -100,7 +100,8 @@ its header when it uses the encoding.
 | Wide matrices | — | opt-in | yes | `RWS_MATRIX_ROWS` | 26 |
 
 A few switches depend on others. Transposed matrices use the history
-of equal payloads, so `RWS_DEDUP_PAYLOADS=0` turns both off. Group lookup needs the full prediction search, so trying it
+of equal payloads, so `RWS_DEDUP_PAYLOADS=0` turns both off. Group
+lookup needs the full prediction search, so trying it
 in balanced mode takes both `RWS_GROUP_LOOKUP=1` and `RWS_PREDICT=1`.
 `RWS_MATRIX_ROWS=0` disables all three matrix layouts. For the row
 dictionaries, `RWS_MATRIX_ROWS=1` keeps the sample but tries blocks of

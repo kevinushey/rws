@@ -157,6 +157,7 @@ typedef struct rws_header {
    bit 28 the ring holds up to 256 literals within 16 or 64 MiB. */
 #define RWS_VERSION_PAYLOAD_WINDOW RWS_FEATURE(28)
 #define RWS_HEADER_LARGE_WINDOW 0x80
+
 /* Bit 29 and the length marker UINT64_MAX - 5 were copies of 4 KiB
    chunks of the previous vector, removed before the format was final
    (#433). Development builds wrote them, so reusing either would misread

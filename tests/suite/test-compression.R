@@ -1692,6 +1692,16 @@ test_that("doubles packed as decimals are read where division is exact, and refu
   expect_error(rws_unserialize(with_digest(c(header, items, as.raw(c(0x08, 0x40, 0x00, 0x00)), below, end))), "invalid packing")
 })
 
+test_that("the length that marked vector chunks is read as a length", {
+  # Removed before the format was final (#433): UINT64_MAX - 5, then the
+  # length and a byte for each 4 KiB.
+  header <- file_header(rws_serialize(1L, TRUE))
+  marker <- as.raw(c(250, rep(255, 8), 1))
+  vector <- c(as.raw(12), marker, varints(65536L), as.raw(c(0, 31)))
+  bytes <- with_digest(c(header, varints(length(vector)), as.raw(0), vector))
+  expect_error(rws_unserialize(bytes), "length exceeds input size")
+})
+
 test_that("a block cannot claim to be larger than a block", {
   header <- file_header(rws_serialize(numeric(1e5), compress = TRUE))
 
