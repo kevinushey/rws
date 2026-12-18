@@ -256,16 +256,33 @@ static uint64_t payload_hash(const uint8_t* data, size_t size)
   return hash;
 }
 
-/* Inspect only ordinary dimensions. The serializer still writes the
-   attributes as supplied, including any nonstandard shape. */
+/*
+ * Whether the extents in 'dim' can be read here, with INTEGER_ELT(). R
+ * keeps a range given as dimensions as a compact sequence, whose elements
+ * come without allocating or calling R, expanded or not (#394). Other
+ * ALTREP classes could run package code. The serializer still writes the
+ * attributes as supplied, including any nonstandard shape.
+ */
+static bool readable_dim(SEXP dim)
+{
+  if (dim == NULL || TYPEOF(dim) != INTSXP)
+    return false;
+  if (!ALTREP(dim))
+    return true;
+
+  return rws_altrep_class_package(dim) == Rf_install("base") &&
+         rws_altrep_class_name(dim) == Rf_install("compact_intseq");
+}
+
 static uint32_t matrix_rows(SEXP dim, size_t n)
 {
-  if (dim == NULL || TYPEOF(dim) != INTSXP || ALTREP(dim) || XLENGTH(dim) != 2)
+  if (!readable_dim(dim) || XLENGTH(dim) != 2)
     return 0;
-  const int* shape = DATAPTR_RO(dim);
-  if (shape[0] < 2 || shape[1] < 2 || (uint64_t) shape[0] * shape[1] != n)
+
+  int rows = INTEGER_ELT(dim, 0), columns = INTEGER_ELT(dim, 1);
+  if (rows < 2 || columns < 2 || (uint64_t) rows * columns != n)
     return 0;
-  return (uint32_t) shape[0];
+  return (uint32_t) rows;
 }
 
 /* The distance between neighbours along each later dimension of an
@@ -273,21 +290,22 @@ static uint32_t matrix_rows(SEXP dim, size_t n)
 static rws_float32_strides float32_strides(SEXP dim, size_t n)
 {
   rws_float32_strides strides = { { 0 }, 0 };
-  if (dim == NULL || TYPEOF(dim) != INTSXP || ALTREP(dim) || XLENGTH(dim) < 2)
+  if (!readable_dim(dim) || XLENGTH(dim) < 2)
     return strides;
-  const int* shape = DATAPTR_RO(dim);
+
   uint64_t product = 1;
   for (R_xlen_t j = 0; j < XLENGTH(dim); j++) {
-    if (shape[j] < 0)
+    int extent = INTEGER_ELT(dim, j);
+    if (extent < 0)
       return strides;
-    product *= (uint64_t) shape[j];
+    product *= (uint64_t) extent;
   }
   if (product != n)
     return strides;
 
   uint64_t stride = 1;
   for (R_xlen_t j = 0; j + 1 < XLENGTH(dim) && strides.count < RWS_FLOAT32_MAX_STRIDES; j++) {
-    stride *= (uint64_t) shape[j];
+    stride *= (uint64_t) INTEGER_ELT(dim, j);
     if (stride >= RWS_BLOCK_SIZE / 8)
       break;
     if (stride >= 2 && (strides.count == 0 || stride != strides.strides[strides.count - 1]))

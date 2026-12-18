@@ -172,6 +172,57 @@ test_that("a one-column dictionary stores its values in order and each row's pla
   })
 })
 
+# 'count' doubles whose keys the one-column dictionary's hash multiplies
+# to consecutive numbers, so that all of them start in the same slot.
+# A key k is mixed to h = k ^ (k >> 32) and multiplied by C, so take
+# h = h0 + j * C^-1 modulo 2^64. Words are four 16-bit limbs, least
+# significant first, which keeps every product exact.
+colliding_doubles <- function(count) {
+  inverse <- c(0x733d, 0x9937, 0x83e1, 0xf1de)
+  start <- c(0xdef1, 0x9abc, 0x5678, 0x1234)
+  j <- seq_len(count) - 1
+  h <- matrix(0, count, 4L)
+  carry <- 0
+  for (i in 1:4) {
+    sum <- start[i] + j * inverse[i] + carry
+    h[, i] <- sum %% 65536
+    carry <- sum %/% 65536
+  }
+
+  # Undo the mixing: the high word is unchanged, and it was XORed into
+  # the low word. Then undo key(), which flips the sign bit of a positive
+  # double and every bit of a negative one.
+  k <- cbind(bitwXor(h[, 1], h[, 3]), bitwXor(h[, 2], h[, 4]), h[, 3], h[, 4])
+  positive <- k[, 4] >= 32768
+  k[positive, 4] <- k[positive, 4] - 32768
+  k[!positive, ] <- 65535 - k[!positive, ]
+
+  limbs <- as.vector(t(k))
+  readBin(as.raw(rbind(limbs %% 256, limbs %/% 256)), "double", count, endian = "little")
+}
+
+test_that("a one-column dictionary of keys that collide in its hash takes no longer than a sort", {
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    set.seed(388)
+    ids <- sample.int(150000L, 524288L, TRUE)
+    crafted <- colliding_doubles(150000L)[ids]
+    control <- random_doubles(150000L)[ids]
+
+    # Probing past every earlier value took over a thousand times as long
+    # as the control. A sort takes a few times as long.
+    times <- replicate(3, c(
+      system.time(rws_serialize(crafted))[["elapsed"]],
+      system.time(rws_serialize(control))[["elapsed"]]
+    ))
+    expect_lt(min(times[1, ]), max(20 * min(times[2, ]), 1))
+
+    bytes <- rws_serialize(crafted)
+    expect_true(has_feature(bytes, 33))
+    expect_identical(writeBin(rws_unserialize(bytes), raw()), writeBin(crafted, raw()))
+  })
+})
+
 test_that("a one-column dictionary leaves missing masks to later columns", {
   compression_test({
     Sys.unsetenv(compression_switches)

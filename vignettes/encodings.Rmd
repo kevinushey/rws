@@ -419,6 +419,7 @@ haven't found a paper to cite.
 | Per-element scales | Pseudodecimal encoding in BtrBlocks (Kuschewski et al. 2023) |
 | Grid | The FloatMult mode of Pcodec (Loncaric et al. 2025) |
 | Float32 values | The FloatQuant mode of Pcodec (Loncaric et al. 2025); differences between floats mapped to integers (Lindstrom and Isenburg 2006) |
+| Float32 strides | Predicting a float in an array from the neighbours before it, with the Lorenzo predictor of fpzip (Lindstrom and Isenburg 2006) |
 | Integer differences | Differential coding (Lemire and Boytsov 2015) |
 | Prediction from adjacent values or a stride | Delta-of-delta coding of timestamps (Pelkonen et al. 2015); the delta encodings of Pcodec (Loncaric et al. 2025) |
 | Prediction from the difference of two columns | Encoding a column against several reference columns in Corra (Liu et al. 2024) |
