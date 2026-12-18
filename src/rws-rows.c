@@ -181,14 +181,15 @@ void rws_plan_rows(rws_writer* w, SEXP names, const SEXP* items, size_t n)
   UNPROTECT(1);
 }
 
-/* Whatever it is written as, the column named 'name' no longer needs
-   a pin for its source, not even to cover its own literal. */
-void rws_unplan_rows(rws_derived* h, uintptr_t name)
+/* Whatever it is written as, the column at 'column' no longer needs a
+   pin for its source, not even to cover its own literal. A later column
+   of another type can have the same name and still need its own. */
+void rws_unplan_rows(rws_derived* h, size_t column)
 {
   if (!h)
     return;
   for (unsigned j = 0; j < h->kept; j++) {
-    if (h->keys[j].name == name)
+    if (h->keys[j].planned && h->keys[j].column == column)
       h->keys[j].planned = false;
   }
 }

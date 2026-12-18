@@ -807,7 +807,7 @@ bool rws_written_before(rws_writer* w, const SEXP* items, size_t i, const void* 
 void rws_plan_rows(rws_writer* w, SEXP names, const SEXP* items, size_t n);
 bool rws_write_rows(rws_writer* w, uintptr_t name, const uint8_t* data, size_t n, unsigned width);
 void rws_pin_rows(rws_writer* w, const void* literal, size_t n, unsigned width);
-void rws_unplan_rows(rws_derived* h, uintptr_t name);
+void rws_unplan_rows(rws_derived* h, size_t column);
 void rws_end_plan(rws_derived* h);
 
 void rws_matrix_blocks(rws_writer* w, const uint8_t* data, size_t n, unsigned width);

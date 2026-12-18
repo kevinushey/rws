@@ -417,6 +417,21 @@ test_that("pins keep a selection's sources from its own new columns until it end
       finally = rws_unregister_wrapper("rws_kept")
     )
 
+    # A written column frees only its own source. Its name can be that of
+    # a later column of another type, here a new integer `b` ahead of the
+    # selected double `b`, which still needs its source.
+    # Every third row keeps the double `b` apart in size from the source
+    # `a`, as odd rows would not.
+    a <- sample.int(4L, n, replace = TRUE)
+    b <- rnorm(n)
+    third <- seq(1L, n, 3L)
+    twin <- table_of(list(b = sample.int(1000L, length(third), replace = TRUE), b = b[third], a = a[third]))
+    input <- list(data.frame(a = a, b = b), frame(30L, "x"), twin)
+    bytes <- rws_serialize(input, "compact")
+    expect_true(has_feature(bytes, 34))
+    expect_identical(sum(written_blocks(bytes)$size == length(third) * 8L), 0L)
+    expect_identical(rws_unserialize(bytes), input)
+
     # Nor for a selected vector that an earlier column of the same table
     # holds, or whose data went out earlier with a wrapper around it, as
     # structure() makes. Below its minimum size, payload dedup cannot
