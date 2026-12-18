@@ -251,7 +251,6 @@ check_fixture("float32-strides", fixture_float32_strides())
 check_fixture("text", fixture_text())
 check_fixture("strings", fixture_strings())
 check_fixture("wide", fixture_wide())
-check_fixture("doubles", fixture_doubles())
 
 test_that("a row dictionary restores vectors as single columns", {
   file <- fixture_path("vector-dictionary")

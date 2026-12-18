@@ -329,7 +329,6 @@ local(envir = attach(list(threads = params$threads, iterations = params$iteratio
       "RWS_GRID",               "Grid of products and ratios",
       "RWS_SCALES",             "Per-element scales",
       "RWS_PALETTE",            "Palette",
-      "RWS_DOUBLE_DICTIONARY",  "Double dictionary",
       "RWS_PATCHES",            "Patches",
       "RWS_GROUP",              "Stable grouping",
       "RWS_LINEAR",             "Linear prediction",

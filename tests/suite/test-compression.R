@@ -1719,6 +1719,10 @@ test_that("blocks with a filter that makes no sense are rejected", {
   expect_error(rws_unserialize(block(0x08, 0xb0)), "unknown block filter")
   expect_error(rws_unserialize(block(0x08, 0xb1)), "unknown block filter")
 
+  # Method byte 0x52 was the double dictionary, removed before the
+  # format was final (#433).
+  expect_error(rws_unserialize(block(0x08, 0x52)), "unknown block filter")
+
   # shuffled, but not compressed
   expect_error(rws_unserialize(block(0x08, 0x10)), "invalid block")
   expect_error(rws_unserialize(block(0x08, 0x20)), "invalid block")

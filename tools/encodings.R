@@ -156,9 +156,6 @@ inputs$significant <- signif(rlnorm(n, 0, 4), 3)
 set.seed(7)
 inputs$palette <- sample(rnorm(1000), n, replace = TRUE)
 
-set.seed(8)
-inputs$ratios <- sample.int(80L, n, replace = TRUE) / sample.int(80L, n, replace = TRUE)
-
 set.seed(9)
 counts <- sample(0:15, n, replace = TRUE)
 counts[sample(n, 400)] <- sample.int(1e9, 400)
@@ -366,13 +363,6 @@ cases <- list(
     extra = no_rows
   ),
   case("palette", "compact", "palette", "RWS_PALETTE"),
-  case(
-    "double dictionary",
-    "compact",
-    "ratios",
-    "RWS_DOUBLE_DICTIONARY",
-    extra = no_rows
-  ),
   case("patches", "compact", "counts", "RWS_PATCHES"),
   case("missing masks", "compact", "masked", "RWS_MISSING_MASKS"),
   case("missing masks", "compact", "masked_logical", "RWS_MISSING_MASKS"),

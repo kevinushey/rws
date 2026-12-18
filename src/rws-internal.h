@@ -510,7 +510,6 @@ void rws_keep_prefix(rws_prefix* prefix, const uint8_t* data, size_t n);
 typedef struct rws_compression_policy {
   rws_compression mode;
   bool try_palette;
-  bool try_double_dictionary;
   bool try_scales;
   bool try_float32;
   rws_search try_float32_strides;
@@ -1140,8 +1139,6 @@ void rws_read_end(rws_reader* r);
 size_t rws_encode_palette(rws_block_workspace* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest);
 void rws_decode_palette(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest);
 
-size_t rws_encode_double_dictionary(rws_block_workspace* w, const uint8_t* data, size_t n, uint8_t* dest);
-void rws_decode_double_dictionary(rws_reader* r, size_t bytes, size_t n, uint8_t* dest);
 
 size_t rws_encode_scales(rws_block_workspace* w, const uint8_t* data, size_t n, uint8_t* dest);
 void rws_decode_scales(rws_reader* r, size_t bytes, size_t n, uint8_t* dest);

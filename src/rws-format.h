@@ -30,8 +30,7 @@
  * The method byte holds RWS_CODEC_* in its low four bits and RWS_FILTER_*
  * in its high four. The pair 0x42 denotes packing doubles with a
  * different scale for each element, with a stored length and its own
- * header as described in rws-filter.c. The pair 0x52 denotes a
- * compressed double dictionary with a stored length.
+ * header as described in rws-filter.c.
  * A filter is what was done to the block's elements
  * before the codec saw them, and is undone after it; see rws-filter.c. A
  * packing filter says how in the block's header:
@@ -197,9 +196,9 @@ typedef struct rws_header {
 #define RWS_METHOD_SCALES8 0x42
 #define RWS_FILTER_SCALES8 16
 
-#define RWS_VERSION_DOUBLE_DICTIONARY RWS_FEATURE(27)
-#define RWS_METHOD_DOUBLE_DICTIONARY 0x52
-#define RWS_FILTER_DOUBLE_DICTIONARY 17
+/* Bit 27 and method byte 0x52 were a dictionary of 2,049 to 16,384
+   doubles, removed before the format was final (#433). Development
+   builds wrote them, so reusing either would misread those files. */
 
 /* Doubles that are all exact floats but for one double pattern, as
    32-bit keys; see rws_encode_float32(). Bit 11 and tag 11 were first
@@ -547,11 +546,9 @@ enum {
 #define RWS_MASK_MIN_ROWS 4096
 #define RWS_MASK_MAX_ROWS 1048576
 
-/* A double dictionary starts above the palette limit. Patches and
-   per-element decimal scales share the bound on verbatim exceptions.
-   Scale codes bias the exponent by RWS_SCALE_LIMIT. */
+/* Patches and per-element decimal scales share the bound on verbatim
+   exceptions. Scale codes bias the exponent by RWS_SCALE_LIMIT. */
 #define RWS_PALETTE_LIMIT 2048
-#define RWS_DOUBLE_LIMIT 16384
 #define RWS_PATCH_LIMIT 1024
 #define RWS_SCALE_LIMIT 22
 #define RWS_SCALE_EXCEPTION (2 * RWS_SCALE_LIMIT + 1)
@@ -566,7 +563,7 @@ enum {
 #define RWS_BLOCK_VERSIONS ( \
   RWS_VERSION_PALETTE | RWS_VERSION_FLOAT32 | RWS_VERSION_SCALES | \
   RWS_VERSION_STRING_PLANES | RWS_VERSION_HEX | RWS_VERSION_DELTA | RWS_VERSION_PATCHES | \
-  RWS_VERSION_PREDICT | RWS_VERSION_DOUBLE_DICTIONARY | RWS_VERSION_COLUMNS | \
+  RWS_VERSION_PREDICT | RWS_VERSION_COLUMNS | \
   RWS_VERSION_DERIVED | RWS_VERSION_GRID | RWS_VERSION_WIDE | \
   RWS_VERSION_RECORDS | RWS_VERSION_ORDERED | RWS_VERSION_PREFIX | \
   RWS_VERSION_MATRIX_ROWS | RWS_VERSION_STRING_DELTAS | RWS_VERSION_PAYLOAD_WINDOW | \

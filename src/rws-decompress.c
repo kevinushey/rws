@@ -113,10 +113,6 @@ void rws_read_block_data(rws_reader* r, const rws_block* b, uint8_t* dest)
   }
 
   switch (b->filter) {
-  case RWS_FILTER_DOUBLE_DICTIONARY:
-    memset(r->work + b->filtered_size, 0, RWS_PACK_SLACK);
-    rws_decode_double_dictionary(r, b->filtered_size, b->size, dest);
-    break;
   case RWS_FILTER_SCALES8:
     rws_decode_scales(r, b->filtered_size, b->size, dest);
     break;

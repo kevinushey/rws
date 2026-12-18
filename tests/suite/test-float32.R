@@ -125,7 +125,6 @@ test_that("a block that starts at zero takes differences in both modes", {
     Sys.unsetenv(compression_switches)
     Sys.setenv(RWS_MATRIX_ROWS = 0)
     set.seed(383)
-    # Larger steps than a double dictionary can hold.
     x <- as_float32(round(cumsum(rnorm(32768, 0, 2)), 2))
     for (start in list(0, c(NA, 0), c(NA, -0))) {
       x[seq_along(start)] <- start

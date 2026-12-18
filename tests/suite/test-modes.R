@@ -357,7 +357,6 @@ test_that("compact enables each size optimization by default", {
     frame <- data.frame(id = key, value = noise)
     cases <- list(
       RWS_PALETTE = sample(runif(1000L), 32768L, TRUE),
-      RWS_DOUBLE_DICTIONARY = sample(runif(5000L), 32768L, TRUE),
       RWS_ORDERED = 1.7e9 + cumsum(rexp(32768, 10)),
       RWS_FLOAT32 = as_float32((28000L + cumsum(key %% 21L - 10L)) / 100),
       # Rows that jump and columns that change little, as in a grid with
@@ -394,7 +393,7 @@ test_that("compact enables each size optimization by default", {
       cases$RWS_SCALES <- NULL
     # A one-column row dictionary finds these values too, since they
     # repeat far apart. Without it, each switch still has to pay.
-    overlapping <- c("RWS_DOUBLE_DICTIONARY", "RWS_PREDICT", "RWS_MISSING_MASKS")
+    overlapping <- c("RWS_PREDICT", "RWS_MISSING_MASKS")
     for (option in names(cases)) {
       if (option == "RWS_GRID" && !packs_decimals())
         next

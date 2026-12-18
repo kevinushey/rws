@@ -221,11 +221,6 @@ fixture_wide <- function() {
   rbind(seq_len(n), rep_len(0:1, n), rep(0L, n), rep(NA_integer_, n))
 }
 
-fixture_doubles <- function() {
-  values <- (1:2050) * pi
-  c(values, values[1L + fixture_keys(4096L) %% 2050L])
-}
-
 fixture_masks <- function() {
   missing <- fixture_keys(4096L) %% 3L == 0L
   first <- replace(integer(4096L), missing, NA_integer_)

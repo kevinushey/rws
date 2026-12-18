@@ -73,7 +73,6 @@ its header when it uses the encoding.
 | Grid of products and ratios | — | yes | yes | `RWS_GRID` | 18 |
 | Per-element scales | — | opt-in | yes | `RWS_SCALES` | 19 |
 | Palette | — | opt-in | yes | `RWS_PALETTE` | 9 |
-| Double dictionary | — | opt-in | yes | `RWS_DOUBLE_DICTIONARY` | 27 |
 | Patches | — | opt-in | yes | `RWS_PATCHES` | 8 |
 | **Columns** | | | | | |
 | Stable grouping | — | opt-in | yes | `RWS_GROUP` | 13 |
@@ -136,7 +135,6 @@ still costs the time of its trial.
 | Grid | balanced, `RWS_MATRIX_ROWS=0` | integers divided by 3 | 581,414 | 350,091 | 40% | 3.6 → 4.3 | 1.3 → 0.1 |
 | Per-element scales | compact, `RWS_MATRIX_ROWS=0` | three significant digits | 472,960 | 328,658 | 31% | 8.8 → 14.2 | 0.2 → 0.4 |
 | Palette | compact | 1,000 distinct doubles | 421,110 | 305,800 | 27% | 6.9 → 6.8 | 1.2 → 0.1 |
-| Double dictionary | compact, `RWS_MATRIX_ROWS=0` | ratios of integers from 1 to 80 | 634,676 | 440,488 | 31% | 7.2 → 8.1 | 1.2 → 0.2 |
 | Patches | compact | 0 to 15 with 400 large outliers | 108,300 | 102,516 | 5% | 7.4 → 7.4 | 0.2 → 0.4 |
 | Stable grouping | compact | departure minute by flight | 525,165 | 399,703 | 24% | 9.3 → 11.5 | 0.1 → 1.2 |
 | Linear prediction | compact | width close to length | 470,998 | 454,439 | 4% | 9.7 → 9.9 | 1.1 → 0.6 |
@@ -168,8 +166,8 @@ the input. Each time is the median over three R processes of the fastest
 of seven runs. The one-column row dictionary was measured the same way
 at commit `9e601e4`, float32 strides at commit `9efb07f`, and sums of
 derived columns at commit `a578922`. The outlier plan, both prediction
-rows, ordered doubles, the grid, per-element scales, the double
-dictionary and mixed radix were measured at commit `2121bfa`.
+rows, ordered doubles, the grid, per-element scales and mixed radix
+were measured at commit `2121bfa`.
 `tools/encodings.R` in the source repository builds the inputs and
 repeats the measurements.
 
@@ -259,11 +257,7 @@ significant digits but different magnitudes
 Both check that the result gives back the original bits.
 
 A **palette** replaces up to 2,048 distinct values in a block with
-codes. A **double dictionary** does the same for 2,049 to 16,384
-distinct doubles and compresses the dictionary. In balanced mode the
-double dictionary added 37 ms to a save and a load of the flight
-workspace in the benchmark for 1.1% less space, which is why balanced
-mode skips it
+codes
 ([palette.md](https://github.com/kevinushey/rws/blob/main/tools/palette.md)).
 **Patches** pack a narrow range and store up to 1,024 exceptions
 with their positions
@@ -433,7 +427,7 @@ haven't found a paper to cite.
 | Linear prediction | Linear relations between pairs of columns (Glas 2023); relations between columns found automatically (Stoian et al. 2024) |
 | Derived columns | Relations between columns found automatically (Stoian et al. 2024); the XOR of predicted and actual bits (Burtscher and Ratanaworabhan 2009) |
 | Stable grouping | Sorting rows so that correlated values sit together (Raman and Swart 2006); coding each column given the columns it depends on (Gao and Parameswaran 2016) |
-| Palette, double dictionary, string dictionaries, one-column row dictionary | Dictionary encoding in column stores (Abadi et al. 2006) |
+| Palette, string dictionaries, one-column row dictionary | Dictionary encoding in column stores (Abadi et al. 2006) |
 | Matrix row dictionary | Coding correlated columns together (Raman and Swart 2006) |
 | Records | Splitting nested records into columns (Melnik et al. 2010) |
 | Equal payloads | Storing each block once, identified by its content (Quinlan and Dorward 2002) |
