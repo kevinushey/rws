@@ -1941,12 +1941,12 @@ static bool list_in_progress(rws_writer* w, SEXP data)
    later, because they can lead back to it: see write_held(). The vector
    inside is written here, or referred to if it has an id. It is written
    as an attribute-free twin instead if it has attributes, which would
-   come before this wrapper has an id and can lead back to it, or if it
-   is a list whose elements are being written, which a reader with no
-   wrappers for lists would copy as far as it has read. So it is even if
-   the vector is hidden, and refers to nothing unfinished. Wrappers after
-   this one share the twin, and one reached while it is written has its
-   own. */
+   come before this wrapper has an id and can lead back to it. A list
+   whose elements are being written is a twin whatever the wrapper's
+   'flags', as a reader with no wrappers for lists (R before 4.4.0) would
+   copy it as far as it has read. So it is even if the vector is hidden,
+   and refers to nothing unfinished. Wrappers after this one share the
+   twin, and one reached while it is written has its own. */
 static void write_wrapper_data(rws_writer* w, SEXP x, uint8_t flags)
 {
   SEXP data = R_altrep_data1(x);
@@ -1959,9 +1959,10 @@ static void write_wrapper_data(rws_writer* w, SEXP x, uint8_t flags)
 
   bool hidden = w->wrappers != NULL && Rf_isObject(data) && wrapper_index(w, data) >= 0;
   uint32_t id;
-  bool bare = flags == 0 && !ALTREP(data) &&
+  bool bare = !ALTREP(data) &&
     (list_in_progress(w, data) ||
-     ((rws_has_attributes(data) || Rf_isS4(data)) && !rws_table_get(&w->table, data, &id)));
+     (flags == 0 && (rws_has_attributes(data) || Rf_isS4(data)) &&
+      !rws_table_get(&w->table, data, &id)));
   if (!hidden && !bare) {
     /* Nor may a callback hold locked data while it is written, or R
        refuses R code the wrapper's data pointer. 'x' is in progress, and

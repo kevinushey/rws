@@ -149,9 +149,10 @@ test_that("wrapper reconstructs one object for both references", {
   }
 })
 
-test_that("a wrapper reached from inside the list it wraps needs an R that wraps lists", {
-  # Before R 4.4.0 the wrapper would be a copy of the list as far as it
-  # was read, without its last two elements.
+test_that("an earlier writer's wrapper reached from inside the list it wraps needs an R that wraps lists", {
+  # The fixture's writer wrapped the list itself, not a twin of it. Before
+  # R 4.4.0 the wrapper would be a copy of the list as far as it was read,
+  # without its last two elements.
   if (getRversion() >= "4.4.0") {
     for (out in read_fixture("list-wrapper")) {
       wrapped <- out[[1L]]$wrapped

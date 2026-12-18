@@ -2263,7 +2263,9 @@ static RWS_NOINLINE SEXP read_bare_object(rws_reader* r, uint8_t tag)
  * Under an R without R_tryWrap() it copies them, as it does a list under
  * an R before 4.4.0, and a list whose elements are still being read, as
  * are those of one that holds an environment that holds the wrapper,
- * would be copied without what is still to come.
+ * would be copied without what is still to come. The writer wraps a twin
+ * of such a list instead (see write_wrapper_data()), but earlier writers
+ * did not.
  */
 static SEXP wrap_data(rws_reader* r, SEXP data)
 {

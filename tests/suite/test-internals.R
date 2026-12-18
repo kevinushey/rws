@@ -345,14 +345,23 @@ test_that("a wrapper is read as a copy under an R without R_tryWrap", {
   expect_false(is_altrep(out$wrapped))
   expect_identical(out, value)
 
-  # a wrapper of a list that holds it, which a copy made while the list is
-  # still being read would leave without the elements that come after
+  # a wrapper of a list that holds it, written around a twin of the list:
+  # a copy of the list itself, made while it is still being read, would
+  # be without the elements that come after
   scope <- new.env(parent = emptyenv())
   list <- list(scope, 1, 2)
   scope$wrapped <- .Internal(wrap_meta(list, NA_integer_, 1L))
   skip_if_not(is_altrep(scope$wrapped))
+  out <- rws_unserialize(rws_serialize(list))
+  wrapped <- out[[1]]$wrapped
+  expect_false(is_altrep(wrapped))
+  expect_length(wrapped, 3L)
+  expect_true(same_object(wrapped[[1]], out[[1]]))
+  expect_identical(wrapped[2:3], list(1, 2))
+
+  # earlier writers wrote it around the list itself
   expect_error(
-    rws_unserialize(rws_serialize(list)),
+    rws_read(file.path("fixtures", "v1", "list-wrapper.rws")),
     sprintf("^rws: R %s does not have R_tryWrap, which rws needs for ALTREP wrappers$", getRversion())
   )
 
