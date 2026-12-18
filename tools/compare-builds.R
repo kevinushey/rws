@@ -242,27 +242,26 @@ local(envir = compare_builds, {
     TRUE
   }
 
-  # 'failures' is where a workspace that did not come back as it was
-  # written is saved.
-  measure <- function(builds, variables, mode, runs, failures = ".") {
+  # A workspace that did not come back as it was written is saved in
+  # 'failures', under 'label' and the build's name.
+  measure <- function(builds, variables, mode, runs, label = mode, failures = ".") {
     bytes <- list()
     same <- logical()
     for (name in names(builds)) {
       build <- builds[[name]]
       bytes[[name]] <- build$serialize(variables, mode)
-      restored <- build$unserialize(bytes[[name]])
-      same[[name]] <- same_as_original(restored, variables)
+      report <- check_round_trip(
+        paste(label, name),
+        variables,
+        bytes[[name]],
+        write = function() build$serialize(variables, mode),
+        read = build$unserialize,
+        same = same_as_original,
+        directory = failures
+      )
+      same[[name]] <- is.null(report)
       if (!same[[name]])
-        message(failed_round_trip(
-          paste(name, mode),
-          variables,
-          bytes[[name]],
-          restored,
-          write = function() build$serialize(variables, mode),
-          read = build$unserialize,
-          same = same_as_original,
-          directory = failures
-        ))
+        message(report)
     }
 
     save_ms <- c(before = Inf, after = Inf)
@@ -350,7 +349,7 @@ local(envir = compare_builds, {
         message("measuring ", name, ", ", mode)
         results[[length(results) + 1]] <- cbind(
           workspace = name,
-          measure(builds, variables, mode, settings$runs)
+          measure(builds, variables, mode, settings$runs, label = paste(name, mode))
         )
       }
       rm(variables)

@@ -258,9 +258,11 @@ stopifnot(
   length(kept) == 1,
   identical(
     readRDS(kept),
-    list(label = "after compact", x = variables, bytes = raw(2^20), result = list(x = 4:6))
+    list(label = "compact after", x = variables, bytes = raw(2^20), result = list(x = 4:6))
   ),
-  any(grepl("'after compact' did not come back as it was written: it happens every time", said, fixed = TRUE))
+  any(grepl("'compact after' did not come back as it was written: it happens every time", said, fixed = TRUE)),
+  # the comparison names the variable that differs the first time only
+  sum(grepl("'x' differs after the round trip", said, fixed = TRUE)) == 1
 )
 
 calls <- character()
