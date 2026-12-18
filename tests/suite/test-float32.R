@@ -345,6 +345,17 @@ test_that("strides come from each later dimension with a neighbour in the block"
     }
     Sys.unsetenv("RWS_FLOAT32_STRIDES")
 
+    # Every later dimension has a stride, however many come before the
+    # one that changes least.
+    y <- float32_grid(c(2L, 2L, 2L, 2L, 2L, 512L), c(300, 300, 300, 300, 1))
+    for (strides in c("", "1")) {
+      Sys.setenv(RWS_FLOAT32_STRIDES = strides)
+      bytes <- rws_serialize(y, "balanced")
+      expect_identical(float32_strides(bytes), 32L)
+      expect_true(identical(rws_unserialize(bytes), y, num.eq = FALSE, single.NA = FALSE))
+    }
+    Sys.unsetenv("RWS_FLOAT32_STRIDES")
+
     # A stride as long as a block leaves no neighbour in it, and the
     # reader would reject one.
     z <- float32_grid(c(32768L, 2L), 3)

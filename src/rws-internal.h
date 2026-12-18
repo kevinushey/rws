@@ -542,8 +542,10 @@ typedef struct rws_block_workspace {
 } rws_block_workspace;
 
 /* Distances between neighbours along the later dimensions of an array,
-   for float32 differences; see rws_encode_float32(). */
-#define RWS_FLOAT32_MAX_STRIDES 4
+   for float32 differences; see rws_encode_float32(). Each is at least
+   twice the one before, from 2 to below a block's 2^15 doubles, so a
+   block holds at most 14. */
+#define RWS_FLOAT32_MAX_STRIDES 14
 typedef struct rws_float32_strides {
   uint32_t strides[RWS_FLOAT32_MAX_STRIDES];
   unsigned count;
