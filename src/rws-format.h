@@ -217,9 +217,10 @@ typedef struct rws_header {
 #define RWS_FILTER_DELTA4 9
 #define RWS_FILTER_DELTA8 10
 
-#define RWS_VERSION_PATCHES RWS_FEATURE(8)
-#define RWS_FILTER_PATCHES4 5
-#define RWS_FILTER_PATCHES8 6
+/* Bit 8 and tags 5 and 6 were a packed range with up to 1,024 elements
+   kept apart, removed before the format was final (#433). Development
+   builds wrote them, so reusing any of the three would misread those
+   files. */
 
 /* A matrix row dictionary replaces the length and data of an integer
    or double vector. Its attributes follow in the usual order. */
@@ -335,8 +336,8 @@ enum {
 /* The highest power of ten that packed doubles are divided by. */
 #define RWS_MAX_EXPONENT 9
 
-/* PACK8 and PATCHES8 share a scale byte. Codes 10..18 multiply by
-   10^-1..10^-9, and 19..80 divide by the integers 3..64. */
+/* Scale bytes of PACK8 above RWS_MAX_EXPONENT. Codes 10..18 multiply
+   by 10^-1..10^-9, and 19..80 divide by the integers 3..64. */
 #define RWS_VERSION_GRID RWS_FEATURE(18)
 #define RWS_GRID_OFFSET 16
 #define RWS_MAX_GRID (RWS_GRID_OFFSET + 64)
@@ -550,7 +551,6 @@ enum {
 /* A double dictionary starts above the palette limit. */
 #define RWS_PALETTE_LIMIT 2048
 #define RWS_DOUBLE_LIMIT 16384
-#define RWS_PATCH_LIMIT 1024
 
 /* Row dictionaries and wide matrices share the decoded byte limit. */
 #define RWS_MATRIX_MIN_ROWS 1024
@@ -561,7 +561,7 @@ enum {
 
 #define RWS_BLOCK_VERSIONS ( \
   RWS_VERSION_PALETTE | RWS_VERSION_FLOAT32 | \
-  RWS_VERSION_STRING_PLANES | RWS_VERSION_HEX | RWS_VERSION_DELTA | RWS_VERSION_PATCHES | \
+  RWS_VERSION_STRING_PLANES | RWS_VERSION_HEX | RWS_VERSION_DELTA | \
   RWS_VERSION_PREDICT | RWS_VERSION_DOUBLE_DICTIONARY | RWS_VERSION_COLUMNS | \
   RWS_VERSION_DERIVED | RWS_VERSION_GRID | RWS_VERSION_WIDE | \
   RWS_VERSION_RECORDS | RWS_VERSION_ORDERED | RWS_VERSION_PREFIX | \

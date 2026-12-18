@@ -154,7 +154,7 @@ test_that("after a losing layout, values that blocks pack as tightly as an index
   })
 })
 
-test_that("compact mode searches a dictionary's index as balanced mode does with patches and deltas", {
+test_that("compact mode searches a dictionary's index as balanced mode does with deltas", {
   compression_test({
     Sys.unsetenv(compression_switches)
     # The blocks that hold the index of a matrix of 65,536 rows.
@@ -174,9 +174,9 @@ test_that("compact mode searches a dictionary's index as balanced mode does with
     set.seed(2)
     x <- list(skewed(16L, 0.995), sort(runif(50000L)))
     compact <- rws_serialize(x, "compact")
-    Sys.setenv(RWS_PATCHES = 1, RWS_DELTA = 1)
+    Sys.setenv(RWS_DELTA = 1)
     balanced <- rws_serialize(x, "balanced")
-    Sys.unsetenv(c("RWS_PATCHES", "RWS_DELTA"))
+    Sys.unsetenv("RWS_DELTA")
     expect_true(has_feature(compact, 23))
     expect_identical(index(compact), index(balanced))
     # The vector after it takes compact mode's search again.
@@ -184,10 +184,8 @@ test_that("compact mode searches a dictionary's index as balanced mode does with
     expect_identical(tail(blocks$filter[blocks$size >= 1024L], 2L), c("predict", "predict"))
     expect_true(identical(rws_unserialize(compact), x, num.eq = FALSE))
 
-    # Of the further searches, an index keeps patches, deltas, and plain
-    # frames for blocks with runs of equal rows.
-    set.seed(1)
-    expect_identical(unique(index(rws_serialize(skewed(4L, 0.999), "compact"))$filter), "patches")
+    # Of the further searches, an index keeps deltas, and plain frames
+    # for blocks with runs of equal rows.
     set.seed(1)
     drifting <- matrix(sort(rnorm(20000L)), 10000L)
     drifting <- drifting[pmin(10000L, pmax(1L, round(seq(1, 10000, length.out = 65536L) + rnorm(65536L, sd = 20)))), ]

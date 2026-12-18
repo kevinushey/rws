@@ -235,7 +235,6 @@ void rws_unshuffle(const uint8_t* restrict source, uint8_t* restrict dest, size_
   X(palette_bytes) \
   X(float32_bytes) \
   X(delta_bytes) \
-  X(patches_bytes) \
   X(predict_bytes) \
   X(column_bytes) \
   X(record_bytes) \
@@ -247,7 +246,6 @@ void rws_unshuffle(const uint8_t* restrict source, uint8_t* restrict dest, size_
   X(palette_blocks) \
   X(float32_blocks) \
   X(delta_blocks) \
-  X(patches_blocks) \
   X(predict_blocks) \
   X(column_blocks) \
   X(record_blocks) \
@@ -514,7 +512,6 @@ typedef struct rws_compression_policy {
   bool try_float32;
   rws_search try_float32_strides;
   rws_search try_delta;
-  bool try_patches;
   bool try_grid;
   bool try_hex;
   bool try_string_planes;
@@ -1167,17 +1164,7 @@ size_t rws_encode_delta(
 );
 void rws_decode_delta(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest);
 
-bool rws_plan_grid(
-  rws_block_workspace* w,
-  bool allow_patches,
-  const uint8_t* data,
-  size_t n,
-  rws_packing* plan,
-  bool* patch
-);
-size_t rws_encode_patches(rws_block_workspace* w, const uint8_t* data, size_t n, unsigned width,
-                          const rws_packing* grid, uint8_t* dest);
-void rws_decode_patches(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest);
+bool rws_plan_grid(rws_block_workspace* w, const uint8_t* data, size_t n, rws_packing* plan);
 
 size_t rws_encode_columns(
   rws_writer* w,

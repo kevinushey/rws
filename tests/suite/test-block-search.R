@@ -8,11 +8,11 @@ test_that("a palette replaces packing only when the complete block is smaller", 
     # five bytes. A three-byte base makes the two blocks tie at 3079.
     check <- function(base, packed, winner) {
       values <- x + base
-      Sys.setenv(RWS_PALETTE = 0, RWS_DELTA = 0, RWS_PATCHES = 0)
+      Sys.setenv(RWS_PALETTE = 0, RWS_DELTA = 0)
       ordinary <- rws_serialize(values)
       expect_identical(written_blocks(ordinary)$written[2], packed)
 
-      Sys.setenv(RWS_PALETTE = 1, RWS_DELTA = 1, RWS_PATCHES = 1)
+      Sys.setenv(RWS_PALETTE = 1, RWS_DELTA = 1)
       bytes <- rws_serialize(values)
       expect_identical(written_blocks(bytes)$filter[2], winner)
       expect_identical(written_blocks(bytes)$written[2], min(packed, 3079))

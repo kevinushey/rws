@@ -1171,22 +1171,23 @@ static int rounding_fails(void)
     Rf_error("cannot restore the rounding mode");
 
   evaluate(
-    "Sys.unsetenv(c('RWS_GRID', 'RWS_PATCHES', 'RWS_DELTA', 'RWS_LINEAR', 'RWS_DERIVED'))",
+    "Sys.unsetenv(c('RWS_GRID', 'RWS_DELTA', 'RWS_LINEAR', 'RWS_DERIVED'))",
     R_BaseEnv
   );
   SEXP cases = PROTECT(evaluate(
     "local({ set.seed(203); k <- sample.int(10000L, 32768L, TRUE); "
     "list(rep(c(0.1, 0.3), 10000), k / 3, "
-    "replace(k / 3, c(1, 7000, 15000, 22000), c(NA_real_, NaN, Inf, -Inf)), "
+    "replace(k / 3, c(1, 7000, 15000), c(NA_real_, Inf, -Inf)), "
     "(1e11 + cumsum(sample.int(8L, 32768L, TRUE))) / 100, "
     "list(k, (3 * k + sample(-2:2, length(k), TRUE)) / 100), "
     "local({ y <- stats::rnorm(32768L); r <- stats::rnorm(32768L); list(y, r, y + r) }), "
     "rep(c(-1, 0, 1), 10000)) })", R_BaseEnv
   ));
-  /* Ordinary decimals, grids, patches, deltas, a linear column, the sum
-     of two columns and whole numbers that must retain positive zero. */
+  /* Ordinary decimals, grids with and without values off the grid,
+     deltas, a linear column, the sum of two columns and whole numbers
+     that must retain positive zero. */
   uint64_t flags[] = {
-    0, 1u << 18, 1u << 8, 1u << 10, 1u << 13, UINT64_C(1) << 35, 0
+    0, 1u << 18, 1u << 18, 1u << 10, 1u << 13, UINT64_C(1) << 35, 0
   };
   int compare_bits = 3; /* num.eq = FALSE, single.NA = FALSE, including on R 3.6 */
   int modes[] = {

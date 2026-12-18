@@ -73,7 +73,6 @@ its header when it uses the encoding.
 | Grid of products and ratios | — | yes | yes | `RWS_GRID` | 18 |
 | Palette | — | opt-in | yes | `RWS_PALETTE` | 9 |
 | Double dictionary | — | opt-in | yes | `RWS_DOUBLE_DICTIONARY` | 27 |
-| Patches | — | opt-in | yes | `RWS_PATCHES` | 8 |
 | **Columns** | | | | | |
 | Stable grouping | — | opt-in | yes | `RWS_GROUP` | 13 |
 | Linear prediction | — | opt-in | yes | `RWS_LINEAR` | 13 |
@@ -134,7 +133,6 @@ still costs the time of its trial.
 | Grid | balanced, `RWS_MATRIX_ROWS=0` | integers divided by 3 | 581,414 | 350,091 | 40% | 3.6 → 4.3 | 1.3 → 0.1 |
 | Palette | compact | 1,000 distinct doubles | 421,110 | 305,800 | 27% | 6.9 → 6.8 | 1.2 → 0.1 |
 | Double dictionary | compact, `RWS_MATRIX_ROWS=0` | ratios of integers from 1 to 80 | 634,676 | 440,488 | 31% | 7.2 → 8.1 | 1.2 → 0.2 |
-| Patches | compact | 0 to 15 with 400 large outliers | 108,300 | 102,516 | 5% | 7.4 → 7.4 | 0.2 → 0.4 |
 | Stable grouping | compact | departure minute by flight | 525,165 | 399,703 | 24% | 9.3 → 11.5 | 0.1 → 1.2 |
 | Linear prediction | compact | width close to length | 470,998 | 454,439 | 4% | 9.7 → 9.9 | 1.1 → 0.6 |
 | Mixed radix | compact | HHMM times and delays | 181,875 | 180,184 | 1% | 10.0 → 13.1 | 1.3 → 1.4 |
@@ -210,8 +208,8 @@ negative zero, keep their exact bits.
 Fast and balanced modes reuse the choice made on a full block for up
 to seven blocks that look similar. Compact mode considers every block
 on its own, except in the index of a row dictionary. It searches those
-blocks as balanced mode does, adding patches, integer differences and,
-in blocks where many rows repeat the one before, unshuffled frames.
+blocks as balanced mode does, adding integer differences and, in
+blocks where many rows repeat the one before, unshuffled frames.
 
 For blocks of at least 8,192 doubles, the **outlier plan** packs a
 narrower range and keeps up to three outlying values as exceptions.
@@ -259,9 +257,6 @@ double dictionary added 37 ms to a save and a load of the flight
 workspace in the benchmark for 1.1% less space, which is why balanced
 mode skips it
 ([palette.md](https://github.com/kevinushey/rws/blob/main/tools/palette.md)).
-**Patches** pack a narrow range and store up to 1,024 exceptions
-with their positions
-([patches.md](https://github.com/kevinushey/rws/blob/main/tools/patches.md)).
 
 ### Columns
 
@@ -411,7 +406,7 @@ haven't found a paper to cite.
 |:---------|:--------------------------------|
 | Shuffled bytes, string planes | The shuffle filter of Blosc (Alted 2010) |
 | Packed bits | Frame-of-reference coding (Goldstein et al. 1998) |
-| Outlier plan, patches | Patched frame-of-reference coding (Zukowski et al. 2006; Lemire and Boytsov 2015) |
+| Outlier plan | Patched frame-of-reference coding (Zukowski et al. 2006; Lemire and Boytsov 2015) |
 | Subdivision | Dividing a list into blocks with their own bit widths (Silvestri and Venturini 2010) |
 | Sampled trials, reusing a choice on similar blocks | Choosing an encoding by compressing a sample (Kuschewski et al. 2023) |
 | Packed bits with a decimal scale | ALP (Afroozeh et al. 2023) |

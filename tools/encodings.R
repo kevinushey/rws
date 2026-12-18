@@ -156,11 +156,6 @@ inputs$palette <- sample(rnorm(1000), n, replace = TRUE)
 set.seed(8)
 inputs$ratios <- sample.int(80L, n, replace = TRUE) / sample.int(80L, n, replace = TRUE)
 
-set.seed(9)
-counts <- sample(0:15, n, replace = TRUE)
-counts[sample(n, 400)] <- sample.int(1e9, 400)
-inputs$counts <- counts
-
 set.seed(11)
 missing <- runif(1e5) < 0.2
 inputs$masked <- replicate(
@@ -363,7 +358,6 @@ cases <- list(
     "RWS_DOUBLE_DICTIONARY",
     extra = no_rows
   ),
-  case("patches", "compact", "counts", "RWS_PATCHES"),
   case("missing masks", "compact", "masked", "RWS_MISSING_MASKS"),
   case("missing masks", "compact", "masked_logical", "RWS_MISSING_MASKS"),
   case("stable grouping", "compact", "grouped", "RWS_GROUP"),

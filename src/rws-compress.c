@@ -1408,10 +1408,9 @@ static size_t process_block(
   rws_packing alternative = { 0 };
   bool have_alternative = w->policy.mode != RWS_FAST && width == 8 &&
                           rws_plan_outliers(data, n, plan, &alternative, space->wholes);
-  bool grid_patches = false;
   if (w->policy.try_grid && width == 8 && n >= RWS_FILTER_MIN_SIZE && !plan && !have_alternative &&
       rws_exact_division())
-    have_alternative = rws_plan_grid(space, w->policy.try_patches, data, n, &alternative, &grid_patches) && !grid_patches;
+    have_alternative = rws_plan_grid(space, data, n, &alternative);
   if (have_alternative) {
     size_t bound = rws_zstd_bound(RWS_BLOCK_SIZE);
     uint8_t* second = buffer + RWS_BLOCK_SIZE + RWS_BLOCK_HEADER_MAX;
@@ -1463,13 +1462,6 @@ static size_t process_block(
     uint8_t* dest = candidate_buffer(&search);
     size_t size = rws_encode_delta(space, w->policy.try_delta, data, n, width, plan, search.best.size, dest);
     unsigned filter = width == 4 ? RWS_FILTER_DELTA4 : RWS_FILTER_DELTA8;
-    consider_filter(&search, dest, size, RWS_CODEC_STORED, filter, trial);
-  }
-
-  if (w->policy.try_patches && rws_is_element_width(width) && n >= RWS_FILTER_MIN_SIZE) {
-    uint8_t* dest = candidate_buffer(&search);
-    size_t size = rws_encode_patches(space, data, n, width, grid_patches ? &alternative : NULL, dest);
-    unsigned filter = width == 4 ? RWS_FILTER_PATCHES4 : RWS_FILTER_PATCHES8;
     consider_filter(&search, dest, size, RWS_CODEC_STORED, filter, trial);
   }
 

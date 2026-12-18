@@ -2,7 +2,7 @@ file	writer	compress	md5	coverage
 objects.rws	395b94a	none	3e96956592b3275b0989e77e14cc1030	Sharing, cycles, native R serialization, encoding marks
 workspace.rws	395b94a	balanced	fe3d873c39482e364743195cdb38314c	Root references, promises, active and locked bindings
 attributes.rws	395b94a	none	d678d1eef59cc9be27c55e112ba6cf33	Attribute order, shared dimnames, independent object bit
-filters.rws	e2cf3f1	compact	c4c2bbe02051dc5cd9f76a6b51c545a8	Patches, palettes and deltas at both widths
+filters.rws	58e9a43	compact	bcaa7c7c4d3e9058ebdcac070c75ddab	Palette blocks
 bindings.rws	395b94a	fast	ceb877cba1f4ea06144bdfd99e0bcda9	Shadowed bindings, frame cells, interrupted promise
 wrapper.rws	395b94a	none	5db73d6bbdf7bfe45d42f1565a51eec0	Shared custom representation
 payload-window.rws	395b94a	compact	241dab50f45c174b5b595d706d704b55	Extended payload history, compact budget and separate copies
