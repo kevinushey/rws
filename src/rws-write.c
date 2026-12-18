@@ -781,10 +781,16 @@ static bool chunk_saves(
  * A trial of a region takes about as long as writing it does, so only two
  * are made for a column. The first region has to save for the column to
  * have dictionaries at all. The second trial is of the next region that
- * plan_chunk() gives a dictionary. If that is the region after the first,
- * it sees what the first could not, which is what ordinary references
- * gain from those before them. What it finds holds for the rest of the
- * column.
+ * plan_chunk() gives a dictionary, and decides for the rest of the
+ * column. It asks what the first could not: what a region gains from
+ * ordinary references in the region before it.
+ *
+ * The references of the first trial stand for those. They are a model,
+ * and not what the stream holds: the first region has its dictionary by
+ * then, and other regions or a long string may lie between the two. So
+ * do not clear them for what the writer can no longer reach. That is
+ * right for the second region alone, which is the one this can misjudge,
+ * and wrong for every region after it: see tools/large-dictionaries.md.
  */
 static bool write_chunks(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_t tag)
 {
@@ -810,10 +816,6 @@ static bool write_chunks(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_t
       trials++;
     } else if (count != 0) {
       chunk_indices(&w->dictionary, from, rows, count, indices);
-    } else {
-      /* What the first trial left is no longer the region before the
-         second, nor need it still be within the writer's reach. */
-      context.size = 0;
     }
     if (start == 0 && count == 0) {
       UNPROTECT(2);

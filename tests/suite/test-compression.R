@@ -2166,10 +2166,12 @@ test_that("a large dictionary is kept only where its index is smaller than the r
   tail <- sample(c(sample(c(letters, NA_character_), 53000, TRUE), sprintf("rare-%05d", 1:12000)))
   expect_identical(dictionaries(c(first, region(), tail)), 3L)
 
-  # A second trial that is not of the region after the first has nothing
-  # of the first to match: its references are a region of other strings
-  # away, further than the writer looks back.
-  expect_identical(dictionaries(c(first, sprintf("%040d", 1:65536), first)), 2L)
+  # The second trial is of what a region gains from ordinary references
+  # before it, for the regions after it. Those of the first trial stand
+  # for them whatever lies between: a region of other strings, or a
+  # string longer than the writer looks back.
+  expect_identical(dictionaries(c(first, sprintf("%040d", 1:65536), first, first)), 1L)
+  expect_identical(dictionaries(c(first[-1], strrep("b", 2^21), first, first)), 1L)
 })
 
 test_that("Sparse numeric patches keep the exact bytes of exceptions", {
