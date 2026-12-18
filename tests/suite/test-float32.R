@@ -297,6 +297,18 @@ test_that("strides come from each later dimension with a neighbour in the block"
     # Trying every stride also finds the second where the sample would.
     Sys.setenv(RWS_FLOAT32_STRIDES = 1)
     expect_identical(float32_strides(rws_serialize(x, "balanced")), c(64L, 64L))
+    Sys.unsetenv("RWS_FLOAT32_STRIDES")
+
+    # Here the sample takes the stride with the smaller step, and trying
+    # each finds a smaller one. Only balanced mode tries each with the
+    # switch at 1; compact mode still samples.
+    y <- float32_grid(c(8L, 8L, 400L), c(3, 40))
+    balanced <- rws_serialize(y, "balanced")
+    compact <- rws_serialize(y, "compact")
+    Sys.setenv(RWS_FLOAT32_STRIDES = 1)
+    expect_lt(length(rws_serialize(y, "balanced")), length(balanced))
+    expect_true(identical(rws_serialize(y, "compact"), compact))
+    Sys.unsetenv("RWS_FLOAT32_STRIDES")
 
     # A final block shorter than the stride differs from the previous key,
     # whether strides are sampled or all tried. Its values are a series in
