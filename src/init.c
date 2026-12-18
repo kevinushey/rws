@@ -192,17 +192,27 @@ static SEXP r_rws_optional_internals(void)
   return names;
 }
 
-/* Take each internal of 'names' away from rws, or give it back; which of
-   them rws can do without under this R. */
-static SEXP r_rws_forget_internals(SEXP names, SEXP forget)
+/* Hide each internal of 'names' from rws; which of them rws can do
+   without under this R. */
+static SEXP r_rws_hide_internals(SEXP names)
 {
   R_xlen_t n = XLENGTH(names);
-  SEXP forgotten = PROTECT(Rf_allocVector(LGLSXP, n));
+  SEXP hidden = PROTECT(Rf_allocVector(LGLSXP, n));
   for (R_xlen_t i = 0; i < n; i++)
-    LOGICAL(forgotten)[i] = rws_forget_internal(CHAR(STRING_ELT(names, i)), Rf_asLogical(forget) == TRUE);
+    LOGICAL(hidden)[i] = rws_hide_internal(CHAR(STRING_ELT(names, i)));
 
   UNPROTECT(1);
-  return forgotten;
+  return hidden;
+}
+
+/* Give each internal of 'names' that r_rws_hide_internals() hid back to
+   rws. */
+static SEXP r_rws_restore_internals(SEXP names)
+{
+  for (R_xlen_t i = 0; i < XLENGTH(names); i++)
+    rws_restore_internal(CHAR(STRING_ELT(names, i)));
+
+  return R_NilValue;
 }
 
 typedef struct interrupted_call {
@@ -586,7 +596,8 @@ static const R_CallMethodDef call_methods[] = {
   { "r_rws_digest", (DL_FUNC) &r_rws_digest, 1 },
   { "r_rws_exact_division", (DL_FUNC) &r_rws_exact_division, 0 },
   { "r_rws_optional_internals", (DL_FUNC) &r_rws_optional_internals, 0 },
-  { "r_rws_forget_internals", (DL_FUNC) &r_rws_forget_internals, 2 },
+  { "r_rws_hide_internals", (DL_FUNC) &r_rws_hide_internals, 1 },
+  { "r_rws_restore_internals", (DL_FUNC) &r_rws_restore_internals, 1 },
   { "r_rws_serialize_interrupted", (DL_FUNC) &r_rws_serialize_interrupted, 3 },
   { "r_rws_bare_object", (DL_FUNC) &r_rws_bare_object, 0 },
   { "r_rws_fresh_state", (DL_FUNC) &r_rws_fresh_state, 1 },

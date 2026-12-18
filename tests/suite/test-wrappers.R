@@ -964,8 +964,8 @@ test_that("the locked data of a wrapper is not held while it is written", {
   # than the writer reads between looks for an interrupt. Without R's
   # interrupt flags, each look is a callback.
   flags <- c("R_interrupts_pending", "R_interrupts_suspended", "UserBreak")
-  .Call(rws:::r_rws_forget_internals, flags, TRUE)
-  on.exit(.Call(rws:::r_rws_forget_internals, flags, FALSE), add = TRUE)
+  .Call(rws:::r_rws_hide_internals, flags)
+  on.exit(.Call(rws:::r_rws_restore_internals, flags), add = TRUE)
   view <- .Internal(wrap_meta(.Internal(wrap_meta(runif(3e6), NA_integer_, 0L)), 1L, 1L))
   expected <- c(view)
   for (mode in c("fast", "balanced")) {
