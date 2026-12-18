@@ -1441,6 +1441,12 @@ static size_t process_block(
   uint8_t* third = second + rws_zstd_bound(RWS_BLOCK_SIZE) + RWS_BLOCK_HEADER_MAX;
   block_search search = { best, header, length, n, second, third };
 
+  if (w->policy.try_scales && width == 8 && n >= RWS_FILTER_MIN_SIZE && !plan && !have_alternative) {
+    uint8_t* dest = candidate_buffer(&search);
+    size_t size = rws_encode_scales(space, data, n, dest);
+    consider_filter(&search, dest, size, RWS_CODEC_STORED, RWS_FILTER_SCALES8, trial);
+  }
+
   /* Keep the normal winner intact while testing a block-local alternative. */
   bool fits_palette = false;
   if (w->policy.try_palette && rws_is_element_width(width) && n >= RWS_FILTER_MIN_SIZE) {

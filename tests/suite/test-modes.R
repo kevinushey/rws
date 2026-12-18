@@ -380,6 +380,7 @@ test_that("compact enables each size optimization by default", {
       RWS_TEXT_ZSTD = paste(sample(c(letters, state.name), 40000, TRUE), collapse = " "),
       RWS_STRING_DELTAS = list(sprintf("key-%d", 1:20000), sprintf("key-%d", 20000:1)),
       RWS_LARGE_DICTIONARIES = sample(rep(sprintf("id-%05d", 1:5500), 11)),
+      RWS_SCALES = signif(rlnorm(32768L, 0, 4), 3),
       RWS_DEDUP_PAYLOADS = list(noise, noise[]),
       RWS_TRANSPOSE = list(matrix(noise, 128), t(matrix(noise, 128))),
       RWS_MISSING_MASKS = list(replace(key, noise < 0.25, NA_integer_), replace(i, noise < 0.25, NA_integer_)),
@@ -389,6 +390,8 @@ test_that("compact enables each size optimization by default", {
       RWS_TEXT_PREFIX = strrep(paste(sample(letters, 2^18, TRUE), collapse = ""), 2)
     )
     expect_setequal(names(cases), compression_switches)
+    if (!packs_decimals())
+      cases$RWS_SCALES <- NULL
     # A one-column row dictionary finds these values too, since they
     # repeat far apart. Without it, each switch still has to pay.
     overlapping <- c("RWS_DOUBLE_DICTIONARY", "RWS_PREDICT", "RWS_MISSING_MASKS")

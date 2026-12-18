@@ -71,6 +71,7 @@ its header when it uses the encoding.
 | Float32 values | — | yes | yes | `RWS_FLOAT32` | 11 |
 | Float32 strides | — | sampled | sampled | `RWS_FLOAT32_STRIDES` | 11, 34 |
 | Grid of products and ratios | — | yes | yes | `RWS_GRID` | 18 |
+| Per-element scales | — | opt-in | yes | `RWS_SCALES` | 19 |
 | Palette | — | opt-in | yes | `RWS_PALETTE` | 9 |
 | Double dictionary | — | opt-in | yes | `RWS_DOUBLE_DICTIONARY` | 27 |
 | Patches | — | opt-in | yes | `RWS_PATCHES` | 8 |
@@ -105,7 +106,8 @@ in balanced mode takes both `RWS_GROUP_LOOKUP=1` and `RWS_PREDICT=1`.
 `RWS_MATRIX_ROWS=0` disables all three matrix layouts. For the row
 dictionaries, `RWS_MATRIX_ROWS=1` keeps the sample but tries blocks of
 under two bits per element, which balanced mode otherwise skips. A build
-without exact IEEE 754 double division skips the grid.
+without exact IEEE 754 double division skips the grid and per-element
+scales.
 
 ## What each encoding saved
 
@@ -132,6 +134,7 @@ still costs the time of its trial.
 | Float32 values | balanced, `RWS_MATRIX_ROWS=0` | float32 temperatures in hundredths | 400,721 | 311,936 | 22% | 3.8 → 4.3 | 0.4 → 0.6 |
 | Float32 strides | balanced | float32 grid with time first | 238,918 | 175,749 | 26% | 4.9 → 4.6 | 0.8 → 0.6 |
 | Grid | balanced, `RWS_MATRIX_ROWS=0` | integers divided by 3 | 581,414 | 350,091 | 40% | 3.6 → 4.3 | 1.3 → 0.1 |
+| Per-element scales | compact, `RWS_MATRIX_ROWS=0` | three significant digits | 472,960 | 328,658 | 31% | 8.8 → 14.2 | 0.2 → 0.4 |
 | Palette | compact | 1,000 distinct doubles | 421,110 | 305,800 | 27% | 6.9 → 6.8 | 1.2 → 0.1 |
 | Double dictionary | compact, `RWS_MATRIX_ROWS=0` | ratios of integers from 1 to 80 | 634,676 | 440,488 | 31% | 7.2 → 8.1 | 1.2 → 0.2 |
 | Patches | compact | 0 to 15 with 400 large outliers | 108,300 | 102,516 | 5% | 7.4 → 7.4 | 0.2 → 0.4 |
@@ -165,7 +168,7 @@ the input. Each time is the median over three R processes of the fastest
 of seven runs. The one-column row dictionary was measured the same way
 at commit `9e601e4`, float32 strides at commit `9efb07f`, and sums of
 derived columns at commit `a578922`. The outlier plan, both prediction
-rows, ordered doubles, the grid, the double
+rows, ordered doubles, the grid, per-element scales, the double
 dictionary and mixed radix were measured at commit `2121bfa`.
 `tools/encodings.R` in the source repository builds the inputs and
 repeats the measurements.
@@ -248,9 +251,12 @@ another 13% to 15% smaller and CPC's 3%. With longitude first, sizes
 stayed within 0.03%.
 
 The **grid** expresses doubles as integers multiplied by the reciprocal
-of a power of ten or divided by an integer from 3 to 64
-([grid.md](https://github.com/kevinushey/rws/blob/main/tools/grid.md)).
-It checks that the result gives back the original bits.
+of a power of ten or divided by an integer from 3 to 64. **Per-element
+scales** give each double its own power of ten when the values have few
+significant digits but different magnitudes
+([grid.md](https://github.com/kevinushey/rws/blob/main/tools/grid.md),
+[scales.md](https://github.com/kevinushey/rws/blob/main/tools/scales.md)).
+Both check that the result gives back the original bits.
 
 A **palette** replaces up to 2,048 distinct values in a block with
 codes. A **double dictionary** does the same for 2,049 to 16,384
@@ -415,6 +421,7 @@ haven't found a paper to cite.
 | Subdivision | Dividing a list into blocks with their own bit widths (Silvestri and Venturini 2010) |
 | Sampled trials, reusing a choice on similar blocks | Choosing an encoding by compressing a sample (Kuschewski et al. 2023) |
 | Packed bits with a decimal scale | ALP (Afroozeh et al. 2023) |
+| Per-element scales | Pseudodecimal encoding in BtrBlocks (Kuschewski et al. 2023) |
 | Grid | The FloatMult mode of Pcodec (Loncaric et al. 2025) |
 | Float32 values | The FloatQuant mode of Pcodec (Loncaric et al. 2025); differences between floats mapped to integers (Lindstrom and Isenburg 2006) |
 | Float32 strides | Predicting a float in an array from the neighbours before it, with the Lorenzo predictor of fpzip (Lindstrom and Isenburg 2006) |

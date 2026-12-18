@@ -10,7 +10,7 @@ payloads.rws	395b94a	balanced	1803351b800067d8f6be72e464624238	Balanced payload 
 records.rws	395b94a	balanced	c83ab305dfd8309b2608e353488bf34a	Record blocks
 columns.rws	395b94a	compact	541d1af4d98a76a493719ab7a06f80f1	Prediction, linear and derived columns
 row-maps.rws	395b94a	compact	4a85a88f2094bcd67d94ab8b071bcbf0	Row bitmap and permutation, shared column references
-decimals.rws	58e9a43	compact	fb4eac1a864eb8a6c50fb58226d0d6a0	Grid packing
+decimals.rws	395b94a	compact	020a215f5de109f4c116f4057c87be9c	Grid packing and per-element scales
 ordered.rws	395b94a	compact	1eb019d235b431b903fb5372d349e690	First and second differences of ordered doubles
 text.rws	395b94a	compact	0972b60020ece534ac89284410709626	Ordinary and chunked dictionaries, text prefixes
 hex.rws	e57ba03	balanced	b485a734a756dba7901ec7c6a6711047	Hex and UUID keys, uppercase, references and missing strings

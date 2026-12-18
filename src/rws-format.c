@@ -134,6 +134,9 @@ static const filter_info filters[] = {
   [RWS_FILTER_PREDICT8] = { 8, SIZED, 0, RWS_VERSION_PREDICT, COUNTERS(predict) },
   [RWS_FILTER_COLUMNS4] = { 4, SIZED, 0, RWS_VERSION_COLUMNS, COUNTERS(column) },
   [RWS_FILTER_COLUMNS8] = { 8, SIZED, 0, RWS_VERSION_COLUMNS, COUNTERS(column) },
+  [RWS_FILTER_SCALES8] = {
+    8, SIZED, RWS_METHOD_SCALES8, RWS_VERSION_SCALES, COUNTERS(repacked)
+  },
   [RWS_FILTER_DOUBLE_DICTIONARY] = {
     8, SIZED, RWS_METHOD_DOUBLE_DICTIONARY, RWS_VERSION_DOUBLE_DICTIONARY, COUNTERS(palette)
   }
@@ -318,7 +321,7 @@ void rws_read_block_header(rws_reader* r, rws_block* b)
   b->filter = method >> 4;
   /* Only the extra entries have a dedicated method byte. */
   if (b->codec == RWS_CODEC_EXTENSION) {
-    for (unsigned i = RWS_FILTER_DOUBLE_DICTIONARY; i < sizeof(filters) / sizeof(filters[0]); i++) {
+    for (unsigned i = RWS_FILTER_SCALES8; i < sizeof(filters) / sizeof(filters[0]); i++) {
       if (method == filters[i].method) {
         b->filter = i;
         b->codec = RWS_CODEC_STORED;
