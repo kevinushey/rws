@@ -1182,74 +1182,80 @@ differences between floats mapped to integers (Lindstrom and Isenburg
 2006)</td>
 </tr>
 <tr class="even">
+<td align="left">Float32 strides</td>
+<td align="left">Predicting a float in an array from the neighbours
+before it, with the Lorenzo predictor of fpzip (Lindstrom and Isenburg
+2006)</td>
+</tr>
+<tr class="odd">
 <td align="left">Integer differences</td>
 <td align="left">Differential coding (Lemire and Boytsov 2015)</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td align="left">Prediction from adjacent values or a stride</td>
 <td align="left">Delta-of-delta coding of timestamps (Pelkonen et
 al. 2015); the delta encodings of Pcodec (Loncaric et al. 2025)</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td align="left">Prediction from the difference of two columns</td>
 <td align="left">Encoding a column against several reference columns in
 Corra (Liu et al. 2024)</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td align="left">Prediction keyed on earlier columns, group lookup</td>
 <td align="left">1-to-1 and 1-to-N dictionaries (Glas 2023);
 hierarchical encoding in Corra (Liu et al. 2024)</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td align="left">Ordered doubles</td>
 <td align="left">Differences between floats mapped to integers
 (Lindstrom and Isenburg 2006); delta-of-delta coding (Pelkonen et
 al. 2015)</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td align="left">Linear prediction</td>
 <td align="left">Linear relations between pairs of columns (Glas 2023);
 relations between columns found automatically (Stoian et al. 2024)</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td align="left">Derived columns</td>
 <td align="left">Relations between columns found automatically (Stoian
 et al. 2024); the XOR of predicted and actual bits (Burtscher and
 Ratanaworabhan 2009)</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td align="left">Stable grouping</td>
 <td align="left">Sorting rows so that correlated values sit together
 (Raman and Swart 2006); coding each column given the columns it depends
 on (Gao and Parameswaran 2016)</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td align="left">Palette, double dictionary, string dictionaries,
 one-column row dictionary</td>
 <td align="left">Dictionary encoding in column stores (Abadi et
 al. 2006)</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td align="left">Matrix row dictionary</td>
 <td align="left">Coding correlated columns together (Raman and Swart
 2006)</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td align="left">Records</td>
 <td align="left">Splitting nested records into columns (Melnik et
 al. 2010)</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td align="left">Equal payloads</td>
 <td align="left">Storing each block once, identified by its content
 (Quinlan and Dorward 2002)</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td align="left">Vector chunks</td>
 <td align="left">Matching blocks against an earlier version of a file
 (Tridgell and Mackerras 1996)</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td align="left">Zstandard, level 6 for text, text prefix</td>
 <td align="left">Zstandard and its dictionaries (Collet and Kucherawy
 2021)</td>
