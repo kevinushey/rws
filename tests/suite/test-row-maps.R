@@ -26,7 +26,11 @@ test_that("a shared selection restores independent columns, their aliases and at
       expect_true(same_object(restored[[2]]$x, restored[[3]]))
       expect_true(same_object(restored[[1]]$x, restored[[4]]))
       expect_false(same_object(restored[[2]]$x, restored[[4]]))
+      # extra is a linear function of a mapped column, which needs bit 37
+      # as well as bit 30.
+      expect_true(has_feature(after, 37))
       after[extension_bytes[3]] <- as.raw(bitwAnd(as.integer(after[extension_bytes[3]]), 191L))
+      after[flags_byte + 4L] <- as.raw(bitwAnd(as.integer(after[flags_byte + 4L]), 223L))
       expect_error(rws_unserialize(redigest(after)), "invalid row map[)]")
     }
   })
@@ -287,6 +291,25 @@ test_that("attributes between mapped columns can evict a pending source", {
     expect_true(has_row_map(bytes))
     # Only b needs a full 4,096-element double payload.
     expect_identical(sum(written_blocks(bytes)$size == 4096L * 8L), 1L)
+    expect_identical(rws_unserialize(bytes), input)
+  })
+})
+
+test_that("mapped columns never evict the source of a later map", {
+  compression_test({
+    Sys.setenv(RWS_ROW_MAPS = 1, RWS_DERIVED = 1)
+    set.seed(392)
+    d <- data.frame(a = rnorm(4096), b = rnorm(4096))
+    # More mapped columns than either history holds keys.
+    input <- c(list(d), lapply(1:20, function(i) {
+      sub <- d[-i, ]
+      row.names(sub) <- NULL
+      sub
+    }))
+    bytes <- rws_serialize(input, "compact")
+    expect_true(has_row_map(bytes))
+    # Only the columns of d need payloads.
+    expect_identical(sum(written_blocks(bytes)$size >= 4095L * 8L), 2L)
     expect_identical(rws_unserialize(bytes), input)
   })
 })

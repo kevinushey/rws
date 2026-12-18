@@ -452,6 +452,8 @@ static void write_atomic(
       rws_remember_literal(&w->histories, tag, data, size, hash, rows, w->in_data_table);
       if (name && n >= RWS_KEY_MIN_ROWS)
         w->histories.derived->keys[0].name = name;
+    } else if (w->histories.derive) {
+      rws_cache_mapped(w->histories.derived, data, (size_t) n, width);
     }
     finish_literal(w);
   }

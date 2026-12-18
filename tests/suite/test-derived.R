@@ -244,6 +244,55 @@ test_that("sums are tried when seven in eight usable sampled rows agree", {
   })
 })
 
+test_that("columns written through a row map are keys for later derived blocks", {
+  compression_test({
+    skip_if_not(packs_decimals())
+    Sys.setenv(RWS_ROW_MAPS = 1, RWS_DERIVED = 1)
+    set.seed(392)
+    d <- data.frame(x = rnorm(40000L), y = round(50 * rnorm(40000L)))
+    train <- d[d$x > -1, ]
+    row.names(train) <- NULL
+    fit <- lm.fit(cbind(1, train$x), train$y)
+    r <- fit$residuals
+    fitted <- fit$fitted.values
+    expect_identical(fitted, train$y - r)
+
+    x <- list(d, train, r, fitted)
+    bytes <- rws_serialize(x, "compact")
+    expect_true(has_row_map(bytes))
+    expect_true(has_feature(bytes, 35))
+    expect_true(has_feature(bytes, 37))
+    expect_identical(bytes, written_bytes(x, "compact"))
+    expect_true(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE))
+    # The response is the newest mapped column, numbered after the 16
+    # keys that older readers keep. The residuals are the newest key.
+    at <- derived_headers(bytes)
+    expect_length(at, 2L)
+    expect_identical(bytes[at], as.raw(c(10, 10)))
+    expect_identical(bytes[at + 1L], as.raw(c(17, 17)))
+    expect_identical(bytes[at + 2L], as.raw(c(1, 1)))
+    expect_lt(length(bytes) - length(rws_serialize(x[1:3], "compact")), 200L)
+
+    # Readers keep the mapped columns only when the header asks.
+    unmarked <- bytes
+    unmarked[flags_byte + 4L] <- unmarked[flags_byte + 4L] & as.raw(0xdf)
+    expect_error(rws_unserialize(redigest(unmarked)), "invalid derived column key")
+    # train has two mapped columns.
+    past <- bytes
+    past[at[1] + 1L] <- as.raw(19)
+    expect_error(rws_unserialize(redigest(past)), "invalid derived column key")
+    past[at[1] + 1L] <- as.raw(18)
+    expect_false(identical(rws_unserialize(redigest(past))[[4]], fitted))
+
+    # Without derived blocks the writer keeps no mapped columns.
+    Sys.setenv(RWS_DERIVED = 0)
+    bytes <- rws_serialize(x, "compact")
+    expect_true(has_row_map(bytes))
+    expect_false(has_feature(bytes, 37))
+    expect_identical(rws_unserialize(bytes), x)
+  })
+})
+
 test_that("unrelated data and losing predictions leave the format alone", {
   compression_test({
     set.seed(164)

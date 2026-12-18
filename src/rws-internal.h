@@ -402,6 +402,7 @@ typedef struct rws_source {
   size_t bytes;
   unsigned width;
   uintptr_t name;
+  size_t age; /* when it was stored, counting both histories */
 } rws_source;
 
 typedef struct rws_row_map {
@@ -418,8 +419,13 @@ typedef struct rws_derived {
   unsigned kept;    /* all keys available for row maps */
   unsigned count;   /* prefix available to older predictors */
   rws_row_map map;
+  rws_source mapped[RWS_MAPPED_KEYS]; /* columns written through a row map */
+  size_t mapped_used;
+  unsigned mapped_kept;
+  size_t stored; /* the age of the next key */
 } rws_derived;
 void rws_free_derived(rws_derived* cache);
+void rws_cache_mapped(rws_derived* cache, const void* data, size_t rows, unsigned width);
 
 typedef struct rws_masks rws_masks;
 typedef struct rws_mask rws_mask;
