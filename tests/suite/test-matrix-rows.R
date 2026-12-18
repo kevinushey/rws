@@ -130,25 +130,34 @@ test_that("a matrix no layout writes takes a dictionary of one column as its val
 test_that("after a losing layout, values that blocks pack as tightly as an index skip one column", {
   compression_test({
     Sys.unsetenv(compression_switches)
-    # About 10,000 distinct values, which blocks pack into 14 bits each. As
-    # a vector they take a dictionary, which saves 1% to 4%.
+    # About 10,000 distinct values, which blocks pack as decimals into 14
+    # bits each. As a vector they take a dictionary, which saves 1% to 4%.
     set.seed(414)
     places <- round(runif(250000L), 4)
     tall <- matrix(places, 5000L)
     wide <- matrix(places, 16L)
     for (mode in c("balanced", "compact")) {
       expect_true(has_feature(rws_serialize(places, mode), 33))
-      Sys.setenv(RWS_MATRIX_ROWS = 0)
-      before <- rws_serialize(tall, mode)
-      Sys.unsetenv("RWS_MATRIX_ROWS")
+
+      # The wide layout measures nothing in balanced mode, so the trial
+      # runs as it does for the vector.
+      wide_bytes <- rws_serialize(wide, mode)
+      expect_identical(rws_unserialize(wide_bytes), wide)
+      if (mode == "balanced")
+        expect_true(has_feature(wide_bytes, 33))
 
       # The row dictionary measures the tall matrix in both modes, the wide
-      # layout the wide one in compact mode only. Each loses, and leaves the
-      # size of the blocks for the one-column trial to compare.
-      expect_identical(rws_serialize(tall, mode), before)
-      wide_bytes <- rws_serialize(wide, mode)
-      expect_identical(has_feature(wide_bytes, 33), mode == "balanced")
-      expect_identical(rws_unserialize(wide_bytes), wide)
+      # layout the wide one in compact mode. Each loses, and leaves the size
+      # of the blocks for the one-column trial to compare. Blocks that cannot
+      # pack decimals take more bits, and the trial may run.
+      if (packs_decimals()) {
+        Sys.setenv(RWS_MATRIX_ROWS = 0)
+        before <- rws_serialize(tall, mode)
+        Sys.unsetenv("RWS_MATRIX_ROWS")
+        expect_identical(rws_serialize(tall, mode), before)
+        if (mode == "compact")
+          expect_false(has_feature(wide_bytes, 33))
+      }
     }
   })
 })
