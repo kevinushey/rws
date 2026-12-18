@@ -731,19 +731,24 @@ static bool chunk_saves(
   trial_flush(&plain);
 
   /* With one, the labels are written ahead of the indices, and are
-     numbered before the strings that follow them. */
-  for (size_t i = 0; i < table->count; i++) {
-    if (references[i] >= w->n_strings && references[i] != RWS_REFERENCE_NA)
-      references[i] = RWS_REFERENCE_NEW;
-  }
-  next = w->n_strings;
-  for (size_t j = 0; j < count; j++) {
-    if (references[j] == RWS_REFERENCE_NEW)
-      references[j] = next++;
-  }
-  for (size_t i = 0; i < n; i++) {
-    if (references[indices[i]] == RWS_REFERENCE_NEW)
-      references[indices[i]] = next++;
+     numbered before the strings that follow them. Where every string is
+     a label there are none to follow, and the numbers are those above:
+     plan_chunk() orders labels as the rows first use them. */
+  bool escapes = count < table->count;
+  if (escapes) {
+    for (size_t i = 0; i < table->count; i++) {
+      if (references[i] >= w->n_strings && references[i] != RWS_REFERENCE_NA)
+        references[i] = RWS_REFERENCE_NEW;
+    }
+    next = w->n_strings;
+    for (size_t j = 0; j < count; j++) {
+      if (references[j] == RWS_REFERENCE_NEW)
+        references[j] = next++;
+    }
+    for (size_t i = 0; i < n; i++) {
+      if (references[indices[i]] == RWS_REFERENCE_NEW)
+        references[indices[i]] = next++;
+    }
   }
 
   /* as plan_chunk() reserves, for the dictionary's count and block headers */
@@ -751,17 +756,21 @@ static bool chunk_saves(
   for (size_t j = 0; j < count; j++)
     trial_string(&kept, STRING_ELT(labels, (R_xlen_t) j), references[j]);
   trial_flush(&kept);
-  for (size_t i = 0; i < n; i++) {
-    if (indices[i] >= count)
-      trial_string(&kept, strings[i], references[indices[i]]);
+  if (escapes) {
+    for (size_t i = 0; i < n; i++) {
+      if (indices[i] >= count)
+        trial_string(&kept, strings[i], references[indices[i]]);
+    }
+    trial_flush(&kept);
   }
-  trial_flush(&kept);
   if (kept.size >= plain.size)
     return false;
 
-  for (size_t i = 0; i < n; i++) {
-    if (indices[i] > count)
-      indices[i] = (uint32_t) count;
+  if (escapes) {
+    for (size_t i = 0; i < n; i++) {
+      if (indices[i] > count)
+        indices[i] = (uint32_t) count;
+    }
   }
   size_t limit = plain.size - kept.size;
   size_t index = rws_payload_cost(
