@@ -505,8 +505,10 @@ test_that("a wrapper reached from inside the list it wraps round-trips", {
 
 # Where a list or its wrapper is reached from inside the other, both are
 # gone through, and an element that nothing else refers to is written
-# twice: see write_item(). The two that are read have equal elements, which
-# they share only where an element has an identity or other references.
+# twice if the pass outside wrote it before the pass inside began, or if the
+# pass inside is the list's own: see write_held(). The two that are read
+# have equal elements, which they share only where an element has an
+# identity or other references.
 
 # Whether that is so for the element 'i' of 'l', where 'w' may be a wrapper
 # around 'l'. Before R 4.4 it is a list of its own, and the elements have a
