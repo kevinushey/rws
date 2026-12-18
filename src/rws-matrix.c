@@ -322,11 +322,18 @@ static size_t wide_blocks(
 
 /* Row fragments and temporary indices cannot use the original vector's
    predictor dimensions or its lookup decisions. */
-/* Measure or write the blocks of a dictionary's index. */
+/* Measure or write the blocks of a dictionary's index. An unshuffled
+   frame stored one smaller only where more than a quarter of its rows
+   repeated the row before. */
 static size_t index_blocks(rws_writer* w, const int* index, size_t rows, bool emit)
 {
+  size_t repeats = 0;
+  for (size_t i = 1; i < rows; i++)
+    repeats += index[i] == index[i - 1];
+
   rws_compression_policy policy = w->policy;
   w->policy = w->index_policy;
+  w->policy.plain_frames = w->index_policy.plain_frames && repeats * 4 >= rows;
   size_t size = 0;
   if (emit)
     rws_matrix_blocks(w, (const uint8_t*) index, rows * 4, 4);

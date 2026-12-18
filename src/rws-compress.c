@@ -1073,7 +1073,7 @@ static size_t stage_split(
 
     const rws_packing* plan = packed ? &packing : NULL;
     rws_encoding child = encode_block(w, stats, from, size, width, NULL, false, false, plan, &plain);
-    if (w->policy.mode == RWS_COMPACT) {
+    if (w->policy.plain_frames) {
       uint8_t* buffer = space->work + RWS_BLOCK_HEADER_MAX;
       uint8_t* dest = child.data == buffer ? buffer + RWS_BLOCK_SIZE + RWS_BLOCK_HEADER_MAX : buffer;
       size_t bytes = rws_zstd_compress(space->encoder, from, size, dest, size);
@@ -1316,7 +1316,7 @@ static size_t process_block(
 
   /* The unshuffled frame is independent of whether the block packed.
      Use a buffer that the winner no longer needs. */
-  if (w->policy.mode == RWS_COMPACT && rws_is_element_width(width) && try_plain_frame(data, n, width, best.size)) {
+  if (w->policy.plain_frames && rws_is_element_width(width) && try_plain_frame(data, n, width, best.size)) {
     if (stats != NULL && width == 8)
       stats->plain_trials++;
     uint8_t* dest = best.data == buffer ? buffer + RWS_BLOCK_SIZE + RWS_BLOCK_HEADER_MAX : buffer;

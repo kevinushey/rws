@@ -84,6 +84,50 @@ test_that("a vector whose values repeat far apart takes a dictionary of one colu
   })
 })
 
+test_that("compact mode searches a dictionary's index as balanced mode does with patches and deltas", {
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    # The blocks that hold the index of a matrix of 65,536 rows.
+    index <- function(bytes) {
+      blocks <- written_blocks(bytes)
+      start <- which(blocks$size >= 1024L)[1L]
+      end <- start - 1L + match(65536L * 4L, cumsum(blocks$size[start:nrow(blocks)]))
+      blocks[start:end, c("size", "filter", "written")]
+    }
+    # Nearly all rows are one of a few.
+    skewed <- function(common, rate) {
+      x <- rbind(matrix(sort(rnorm(2L * common)), common), matrix(rnorm(6000L) + 10, 3000L))
+      x[ifelse(runif(65536L) < rate, sample.int(common, 65536L, TRUE), common + sample.int(3000L, 65536L, TRUE)), ]
+    }
+
+    # Compact mode's further searches would split this index by planes.
+    set.seed(2)
+    x <- list(skewed(16L, 0.995), sort(runif(50000L)))
+    compact <- rws_serialize(x, "compact")
+    Sys.setenv(RWS_PATCHES = 1, RWS_DELTA = 1)
+    balanced <- rws_serialize(x, "balanced")
+    Sys.unsetenv(c("RWS_PATCHES", "RWS_DELTA"))
+    expect_true(has_feature(compact, 23))
+    expect_identical(index(compact), index(balanced))
+    # The vector after it takes compact mode's search again.
+    blocks <- written_blocks(compact)
+    expect_identical(tail(blocks$filter[blocks$size >= 1024L], 2L), c("predict", "predict"))
+    expect_true(identical(rws_unserialize(compact), x, num.eq = FALSE))
+
+    # Of the further searches, an index keeps patches, deltas, and plain
+    # frames for runs of equal rows.
+    set.seed(1)
+    expect_identical(unique(index(rws_serialize(skewed(4L, 0.999), "compact"))$filter), "patches")
+    set.seed(1)
+    drifting <- matrix(sort(rnorm(20000L)), 10000L)
+    drifting <- drifting[pmin(10000L, pmax(1L, round(seq(1, 10000, length.out = 65536L) + rnorm(65536L, sd = 20)))), ]
+    expect_identical(unique(index(rws_serialize(drifting, "compact"))$filter), "delta")
+    set.seed(4)
+    runs <- matrix(rnorm(8000L), 4000L)[rep(sample.int(4000L, 16384L, TRUE), each = 4L), ]
+    expect_identical(unique(index(rws_serialize(runs, "compact"))$filter), "none")
+  })
+})
+
 test_that("a one-column dictionary leaves missing masks to later columns", {
   compression_test({
     Sys.unsetenv(compression_switches)

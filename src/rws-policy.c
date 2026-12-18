@@ -21,13 +21,22 @@ static bool try_method(rws_compression mode, const char* name)
   return search_method(mode, name, RWS_SKIP) == RWS_FULL;
 }
 
-/* An index holds positions in a sorted dictionary. Compact mode's
-   further block searches nearly double the time it takes to store one,
-   and rarely store it any smaller; see tools/matrix-rows.md. */
+/* An index holds positions in a sorted dictionary. In compact mode it
+   keeps three of the further searches: patches, for rows that are nearly
+   all a few of the dictionary's; deltas, for rows in a slowly changing
+   order; and plain frames, for runs of equal rows. The rest took about a
+   quarter of the time to write a QR matrix, and saved under 1% of an
+   index on any input tried; see tools/matrix-rows.md. */
 void rws_set_policy(rws_writer* w, rws_compression mode)
 {
   w->policy = rws_policy_for(mode);
-  w->index_policy = rws_policy_for(mode == RWS_COMPACT ? RWS_BALANCED : mode);
+  w->index_policy = w->policy;
+  if (mode == RWS_COMPACT) {
+    w->index_policy = rws_policy_for(RWS_BALANCED);
+    w->index_policy.try_patches = w->policy.try_patches;
+    w->index_policy.try_delta = w->policy.try_delta;
+    w->index_policy.plain_frames = w->policy.plain_frames;
+  }
 }
 
 rws_compression_policy rws_policy_for(rws_compression mode)
@@ -60,6 +69,7 @@ rws_compression_policy rws_policy_for(rws_compression mode)
   policy.try_records = search_method(mode, "RWS_RECORDS", RWS_SAMPLE);
   policy.try_prefix = try_method(mode, "RWS_TEXT_PREFIX");
   policy.text_zstd = try_method(mode, "RWS_TEXT_ZSTD");
+  policy.plain_frames = mode == RWS_COMPACT;
 
   /* The fixed sample of string references is cheap enough for fast
      mode too. Only the explicit opt-out disables it. */
