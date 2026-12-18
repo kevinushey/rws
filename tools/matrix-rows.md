@@ -244,12 +244,32 @@ Measured with `tools/compare-builds.R` against `bae8451`, values
 resampled from 5,000 doubles in five shapes (256 by 257, 1,024 by 257,
 20,000 by 4 behind a column of ids, 16 by 4,096 and 2 by 32,768) took
 60% fewer bytes in balanced mode at 3 ms per MiB saved, and 27% fewer
-in compact mode at 7, where the wide layout measures the last two and
-they keep their bytes. The predictions of 200 bootstrap fits
+in compact mode at 7, where the wide layout measured the last two and
+they kept their bytes. The predictions of 200 bootstrap fits
 of a diamond price model for 1,000 diamonds, a 1,000 by 200 matrix,
 took 2.7% fewer in balanced mode at 165 ms per MiB, and 7.5% fewer in
 compact mode at 84, as the same values did as a vector. The workspaces
 of `tools/workspaces.R` kept their bytes and save times.
+
+Matrices that a layout measured and found larger were measured the
+same way against `660fd8a`, before they could take the dictionary.
+Bootstrap resamples of that model's residuals, 5,000 by 100, and
+permutations of 4,000 prices with ties, 4,000 by 100, took 58.7% fewer
+bytes in balanced mode at 1 ms per MiB saved, and 57.3% fewer in
+compact mode, in less time than before. Distances to the 10 nearest
+neighbours of 5,000 points took 21.4% fewer in balanced mode at 9 ms
+per MiB. In compact mode the row dictionary wins on them narrowly and
+is kept. The five shapes above took 3.7% fewer in compact mode, also in
+less time: the wide layout loses on the 16 by 4,096 matrix, which now
+takes the dictionary, and still wins on the 2 by 32,768 one.
+Matrices of prices to the cent and of uniforms to four or five places,
+5,000 by 50, kept their bytes and save times, as the size check skips
+them. An earlier build without the check, measured against #413's,
+took 26.4 ms instead of 10.5 to save them in balanced mode for 0.3%
+fewer bytes, and 122 ms instead of 85 in compact mode for 1.3%. The
+check gives up the 1% to 4% that the dictionary saves on the
+uniforms to four places. The workspaces of `tools/workspaces.R` kept
+their bytes, and their save times moved by at most 1.3%.
 
 ## Matrices with few rows
 
