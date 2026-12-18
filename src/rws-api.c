@@ -146,10 +146,22 @@ static SEXP read_from(SEXP env, const char* path, const void* data, size_t size)
   return call.result;
 }
 
-/* Preserve the C API: every nonzero compress value means the same thing. */
+/* The public values are not the internal ones: 1 meant balanced before
+   the C API had other modes, and has to keep meaning it. */
 static rws_compression compression_mode(const rws_options* options)
 {
-  return options != NULL && options->compress != 0 ? RWS_BALANCED : RWS_NONE;
+  static const rws_compression modes[] = {
+    [RWS_COMPRESS_NONE] = RWS_NONE,
+    [RWS_COMPRESS_BALANCED] = RWS_BALANCED,
+    [RWS_COMPRESS_FAST] = RWS_FAST,
+    [RWS_COMPRESS_COMPACT] = RWS_COMPACT,
+  };
+
+  int compress = options != NULL ? options->compress : RWS_COMPRESS_NONE;
+  if (compress < 0 || (size_t) compress >= sizeof(modes) / sizeof(modes[0]))
+    Rf_error("rws: %d is not a compression mode", compress);
+
+  return modes[compress];
 }
 
 /* Only the in-memory entry points may pass a NULL path to the helpers. */
@@ -187,6 +199,8 @@ SEXP rws_read(const char* path)
 
 SEXP rws_serialize(SEXP object, const rws_options* options)
 {
+  /* before compression_mode(), which can signal an error */
+  rws_require_init();
   return rws_write_to(object, NULL, RWS_CONTENT_OBJECT, compression_mode(options));
 }
 
@@ -195,21 +209,4 @@ SEXP rws_unserialize(const void* data, size_t size)
   rws_require_init();
 
   return read_from(NULL, NULL, data, size);
-}
-
-void rws_save_compact(SEXP env, const char* path)
-{
-  check_path(path);
-  rws_write_to(env, path, RWS_CONTENT_WORKSPACE, RWS_COMPACT);
-}
-
-void rws_write_compact(SEXP object, const char* path)
-{
-  check_path(path);
-  rws_write_to(object, path, RWS_CONTENT_OBJECT, RWS_COMPACT);
-}
-
-SEXP rws_serialize_compact(SEXP object)
-{
-  return rws_write_to(object, NULL, RWS_CONTENT_OBJECT, RWS_COMPACT);
 }

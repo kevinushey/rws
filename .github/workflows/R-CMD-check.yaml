@@ -471,7 +471,7 @@ jobs:
           link /dump /nologo /exports "%RUNNER_TEMP%\rws-newest\rws.dll" > "%RUNNER_TEMP%\exports.txt" || exit /b 1
           for %%f in (
             rws_init_with rws_init_from rws_save rws_load rws_write rws_read
-            rws_serialize rws_unserialize rws_save_compact rws_write_compact rws_serialize_compact
+            rws_serialize rws_unserialize
           ) do (
             findstr /R /C:"\<%%f\>" "%RUNNER_TEMP%\exports.txt" || (echo Missing export %%f & exit /b 1)
           )

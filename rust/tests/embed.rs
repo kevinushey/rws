@@ -128,7 +128,7 @@ mod unix {
         let global = *r.global_env;
         let eval = |code: &'static CStr| (r.parse_eval)(code.as_ptr(), global);
         let holds = |code: &'static CStr| (r.as_logical)(eval(code)) == 1;
-        let compressed = rws_options { compress: 1 };
+        let compressed = rws_options { compress: RWS_COMPRESS_BALANCED };
 
         // The objects are bound in the global environment, which keeps
         // them from the garbage collector. R_ParseEvalString() takes one
