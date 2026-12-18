@@ -27,8 +27,9 @@ test_that("a shared selection restores independent columns, their aliases and at
       expect_true(same_object(restored[[1]]$x, restored[[4]]))
       expect_false(same_object(restored[[2]]$x, restored[[4]]))
       # extra is a linear function of a mapped column, which needs bit 37
-      # as well as bit 30.
-      expect_true(has_feature(after, 37))
+      # as well as bit 30 where the writer can fit one.
+      if (packs_decimals())
+        expect_true(has_feature(after, 37))
       after[extension_bytes[3]] <- as.raw(bitwAnd(as.integer(after[extension_bytes[3]]), 191L))
       after[flags_byte + 4L] <- as.raw(bitwAnd(as.integer(after[flags_byte + 4L]), 223L))
       expect_error(rws_unserialize(redigest(after)), "invalid row map[)]")

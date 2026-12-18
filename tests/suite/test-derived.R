@@ -284,12 +284,50 @@ test_that("columns written through a row map are keys for later derived blocks",
     past[at[1] + 1L] <- as.raw(18)
     expect_false(identical(rws_unserialize(redigest(past))[[4]], fitted))
 
+    # A mapped second key alone also needs bit 37.
+    x <- list(d, train, r, r - train$y)
+    bytes <- rws_serialize(x, "compact")
+    expect_true(has_feature(bytes, 37))
+    at <- derived_headers(bytes)
+    expect_identical(bytes[at], as.raw(c(10, 10)))
+    expect_identical(bytes[at + 1L], as.raw(c(1, 1)))
+    expect_identical(bytes[at + 2L], as.raw(c(17, 17)))
+    expect_true(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE))
+
     # Without derived blocks the writer keeps no mapped columns.
     Sys.setenv(RWS_DERIVED = 0)
     bytes <- rws_serialize(x, "compact")
     expect_true(has_row_map(bytes))
     expect_false(has_feature(bytes, 37))
     expect_identical(rws_unserialize(bytes), x)
+  })
+})
+
+test_that("the history of mapped columns evicts its oldest and numbers the rest", {
+  compression_test({
+    skip_if_not(packs_decimals())
+    Sys.setenv(RWS_ROW_MAPS = 1, RWS_DERIVED = 1)
+    set.seed(393)
+    d <- data.frame(a = rnorm(4096), b = rnorm(4096))
+    # Selections of distinct lengths, two mapped columns each. The history
+    # keeps the newest 32 columns, from the fifth selection on.
+    subs <- lapply(1:20, function(i) {
+      sub <- d[-seq_len(i), ]
+      row.names(sub) <- NULL
+      sub
+    })
+    kept <- subs[[5]]$a + subs[[5]]$b
+    evicted <- subs[[4]]$a + subs[[4]]$b
+    x <- c(list(d), subs, list(kept, evicted))
+    bytes <- rws_serialize(x, "compact")
+    expect_true(has_feature(bytes, 37))
+    # Mapped keys count from 17, newest first. The fifteen later
+    # selections take 30 of them, then come b and a of the fifth.
+    at <- derived_headers(bytes)
+    expect_identical(bytes[at], as.raw(9))
+    expect_identical(bytes[at + 1L], as.raw(47))
+    expect_identical(bytes[at + 2L], as.raw(48))
+    expect_true(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE))
   })
 })
 
