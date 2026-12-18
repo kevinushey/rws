@@ -133,7 +133,7 @@ still costs the time of its trial.
 | Prediction (stride) | balanced | hourly timestamps | 525,029 | 365,854 | 30% | 1.1 → 2.2 | 0.5 → 0.6 |
 | Prediction (column difference) | balanced | delay = actual − scheduled | 764,682 | 387,197 | 49% | 6.0 → 6.0 | 0.9 → 1.1 |
 | Ordered doubles | compact | sorted fractional timestamps | 590,414 | 506,110 | 14% | 2.3 → 3.0 | 0.6 → 0.6 |
-| Float32 values | balanced | float32 temperatures in hundredths | 400,721 | 311,936 | 22% | 3.7 → 4.1 | 0.4 → 0.6 |
+| Float32 values | balanced, `RWS_MATRIX_ROWS=0` | float32 temperatures in hundredths | 400,721 | 311,936 | 22% | 3.8 → 4.3 | 0.4 → 0.6 |
 | Float32 strides | balanced | float32 grid with time first | 238,918 | 175,749 | 26% | 4.9 → 4.6 | 0.8 → 0.6 |
 | Grid | balanced | integers divided by 3 | 581,414 | 350,091 | 40% | 4.1 → 4.7 | 1.5 → 0.1 |
 | Per-element scales | compact | three significant digits | 472,960 | 328,658 | 31% | 11.0 → 16.7 | 0.2 → 0.4 |
@@ -165,8 +165,8 @@ still costs the time of its trial.
 | Wide matrices | compact | four rows of 50,000 integers | 176,799 | 25,210 | 86% | 4.8 → 9.7 | 0.2 → 0.5 |
 
 These measurements come from commit `e5db931` with R 4.6.1 and the
-bundled Zstandard on an Apple M4 Pro, except the float32 row, which
-comes from commit `56a5239`. Sizes depend only on the build and
+bundled Zstandard on an Apple M4 Pro, except the float32 values row,
+which comes from commit `a175739`. Sizes depend only on the build and
 the input. Each time is the median over three R processes of the fastest
 of seven runs. The one-column row dictionary was measured the same way
 at commit `9e601e4`, float32 strides at commit `9efb07f`, and sums of
