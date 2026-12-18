@@ -1033,8 +1033,11 @@ seconds (<a href="https://github.com/kevinushey/rws/blob/main/tools/row-maps.md"
 <p>These encodings keep a bounded history of earlier columns on both
 sides: up to 20 MiB of keys for grouping, linear prediction and mixed
 radix, 24 MiB for derived columns and 48 MiB for row maps. Derived
-columns can also use another 24 MiB of columns written through row
-maps.</p>
+columns can also use another 24 MiB of columns written through row maps.
+The reader copies the columns of the last three. The writer leaves them
+where they are, and copies those in its history only before it calls
+anything that could change them, such as R’s serializer for a compiled
+function.</p>
 </div>
 <div class="section level3">
 <h3 id="strings-and-text">Strings and text<a class="anchor" aria-label="anchor" href="#strings-and-text"></a>
@@ -1084,10 +1087,9 @@ or all nonscalar integer vectors (<a href="https://github.com/kevinushey/rws/blo
 restored vectors still occupy separate memory.</p>
 <p><strong>Equal payloads</strong> refer to an earlier vector with the
 same bytes. Both sides keep up to 256 recent vectors of at least 16 KiB,
-within 16 MiB in balanced mode and 64 MiB in compact mode. A stream that
-refers beyond the first 16 vectors, or to one larger than 1 MiB, also
-sets bit 28, and bit 7 for the larger budget. Balanced mode compares a
-sample of nine words before checking every byte (<a href="https://github.com/kevinushey/rws/blob/main/tools/payloads.md" class="external-link">payloads.md</a>).
+within 16 MiB. A stream that refers beyond the first 16 vectors, or to
+one larger than 1 MiB, also sets bit 28. Balanced mode compares a sample
+of nine words before checking every byte (<a href="https://github.com/kevinushey/rws/blob/main/tools/payloads.md" class="external-link">payloads.md</a>).
 <strong>Transposed matrices</strong> refer to an earlier integer or
 double matrix whose transpose has the same bytes (<a href="https://github.com/kevinushey/rws/blob/main/tools/matrix-transpose.md" class="external-link">matrix-transpose.md</a>).
 <strong>Vector chunks</strong> copy matching 4 KiB chunks from the start

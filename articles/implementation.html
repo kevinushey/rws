@@ -874,11 +874,10 @@ space for decompression independent of the length of the column.</p>
 <code>list(x, x + 0L)</code> from the opening example can cost almost as
 little to save as <code>list(x, x)</code>. The writer keeps up to 256
 recent literal payloads, including vectors reconstructed from chunks or
-shared masks. They can occupy at most 16 MiB together in balanced mode
-and 64 MiB in compact mode. Logical, integer, double, complex and raw
-vectors qualify when their element data occupies at least 16 KiB and
-fits the budget. Each new entry displaces the oldest entries until it
-fits.</p>
+shared masks. They can occupy at most 16 MiB together. Logical, integer,
+double, complex and raw vectors qualify when their element data occupies
+at least 16 KiB and fits the budget. Each new entry displaces the oldest
+entries until it fits.</p>
 <p>Balanced mode samples nine eight-byte words spread across each
 vector. It compares every byte of the most recent vector with a matching
 type, length and sample fingerprint. Compact mode hashes all the bytes
@@ -887,10 +886,11 @@ and checks every candidate until it finds a match.</p>
 columns can change by reference. A column extracted from a table can
 look like an ordinary vector. Before inspecting ALTREP metadata such as
 a class or namespace spec, calling a registered wrapper, invoking R’s
-serializer or handling an interrupt, the balanced writer copies any
-candidates it still borrows. It can then compare against their original
-bytes even if the callback changes a vector. Both modes finish copying
-any blocks still waiting on the original data.</p>
+serializer or handling an interrupt, the writer copies any candidates it
+still borrows. It can then compare against their original bytes even if
+the callback changes a vector. It copies the keys of derived columns and
+of row maps then too, and leaves them in their vectors until then. Both
+modes finish copying any blocks still waiting on the original data.</p>
 <p>The reader and writer use the same rules in
 <code>src/rws-history.c</code> to remember a literal before its
 attributes. A matrix enters each eligible history once, in its original

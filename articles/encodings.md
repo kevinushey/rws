@@ -291,7 +291,10 @@ file from 6.9 MB to 4.5 MB and the save from 1.20 to 0.70 seconds
 These encodings keep a bounded history of earlier columns on both sides:
 up to 20 MiB of keys for grouping, linear prediction and mixed radix, 24
 MiB for derived columns and 48 MiB for row maps. Derived columns can
-also use another 24 MiB of columns written through row maps.
+also use another 24 MiB of columns written through row maps. The reader
+copies the columns of the last three. The writer leaves them where they
+are, and copies those in its history only before it calls anything that
+could change them, such as R’s serializer for a compiled function.
 
 ### Strings and text
 
@@ -343,11 +346,10 @@ These encodings store a vector by reference to an earlier one. The
 restored vectors still occupy separate memory.
 
 **Equal payloads** refer to an earlier vector with the same bytes. Both
-sides keep up to 256 recent vectors of at least 16 KiB, within 16 MiB in
-balanced mode and 64 MiB in compact mode. A stream that refers beyond
-the first 16 vectors, or to one larger than 1 MiB, also sets bit 28, and
-bit 7 for the larger budget. Balanced mode compares a sample of nine
-words before checking every byte
+sides keep up to 256 recent vectors of at least 16 KiB, within 16 MiB. A
+stream that refers beyond the first 16 vectors, or to one larger than 1
+MiB, also sets bit 28. Balanced mode compares a sample of nine words
+before checking every byte
 ([payloads.md](https://github.com/kevinushey/rws/blob/main/tools/payloads.md)).
 **Transposed matrices** refer to an earlier integer or double matrix
 whose transpose has the same bytes
