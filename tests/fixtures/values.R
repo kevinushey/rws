@@ -73,6 +73,21 @@ fixture_derived <- function() {
   list(a, a %% 100L, y)
 }
 
+# Fitted values as the response less the residuals, a total of the
+# same two with special values, and an integer difference. A missing
+# term predicts zero.
+fixture_sums <- function() {
+  a <- fixture_keys()
+  b <- as.integer((seq_along(a)^2 * 107) %% 65521)
+  y <- sqrt(a + 0.5)
+  r <- log(b + 2) - 3
+  y[5] <- NA_real_
+  total <- y + r
+  total[2:4] <- c(fixture_negative_zero, fixture_nan, Inf)
+  b[7] <- NA_integer_
+  list(y, r, y - r, total, a, b, a - b)
+}
+
 fixture_row_maps <- function() {
   id <- fixture_keys(1025L)
   d <- data.frame(id = id, value = (id %% 193L) * 2^-10)
