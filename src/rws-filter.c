@@ -2076,20 +2076,16 @@ size_t rws_encode_float32(
   uint8_t* dest,
   uint8_t* scratch
 ) {
-  /* The codes hold a block of four-byte values twice over. */
   size_t count = n / 8;
   uint32_t* keys = w->codes;
-  uint32_t* filled = w->codes + count;
   uint64_t special = FLOAT32_RESERVED;
   bool seen = false;
-  /* From zero, the key of +0 would be the reserved code. */
-  uint32_t previous = FLOAT32_SIGN;
   for (size_t i = 0; i < count; i++) {
     uint64_t bits;
     memcpy(&bits, data + 8 * i, 8);
     uint32_t pattern;
     if (narrow_float(bits, &pattern) && float_key(pattern) != UINT32_MAX) {
-      keys[i] = filled[i] = previous = float_key(pattern);
+      keys[i] = float_key(pattern);
       continue;
     }
     if (seen && bits != special)
@@ -2097,7 +2093,17 @@ size_t rws_encode_float32(
     special = bits;
     seen = true;
     keys[i] = UINT32_MAX;
-    filled[i] = previous;
+  }
+
+  /* A stride looks back at the filled keys, where an element that takes
+     the reserved code repeats the key before it. The codes hold a block
+     of four-byte values twice over. */
+  uint32_t* filled = w->codes + count;
+  bool stridden = search != RWS_SKIP && strides->count > 0;
+  if (stridden) {
+    uint32_t last = FLOAT32_SIGN;
+    for (size_t i = 0; i < count; i++)
+      filled[i] = last = keys[i] == UINT32_MAX ? last : keys[i];
   }
 
   /* Each candidate is a method and a stride. A sampled stride takes the
@@ -2110,10 +2116,10 @@ size_t rws_encode_float32(
     candidates[tried][0] = FLOAT32_KEYS;
     candidates[tried++][1] = 0;
   }
-  uint32_t sampled = search == RWS_SAMPLE ? sample_strides(keys, filled, count, strides) : 0;
+  uint32_t sampled = stridden && search == RWS_SAMPLE ? sample_strides(keys, filled, count, strides) : 0;
   candidates[tried][0] = sampled ? FLOAT32_STRIDE : FLOAT32_DIFFERENCES;
   candidates[tried++][1] = sampled ? sampled : 1;
-  for (unsigned j = 0; search == RWS_FULL && j < strides->count; j++) {
+  for (unsigned j = 0; stridden && search == RWS_FULL && j < strides->count; j++) {
     if (strides->strides[j] >= count)
       continue;
     candidates[tried][0] = FLOAT32_STRIDE;
@@ -2125,11 +2131,13 @@ size_t rws_encode_float32(
   for (unsigned c = 0; c < tried; c++) {
     uint32_t method = candidates[c][0], stride = candidates[c][1];
     bool reserved = false;
-    previous = FLOAT32_SIGN;
+    /* From zero, the key of +0 would be the reserved code. */
+    uint32_t previous = FLOAT32_SIGN;
     for (size_t i = 0; i < count; i++) {
       uint32_t code = keys[i];
       if (method != FLOAT32_KEYS && code != UINT32_MAX) {
-        code = zigzag32(code - (i >= stride ? filled[i - stride] : previous));
+        uint32_t base = method == FLOAT32_STRIDE && i >= stride ? filled[i - stride] : previous;
+        code = zigzag32(code - base);
         previous = keys[i];
         reserved |= code == UINT32_MAX;
       }
