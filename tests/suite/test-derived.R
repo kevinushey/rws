@@ -303,6 +303,27 @@ test_that("columns written through a row map are keys for later derived blocks",
   })
 })
 
+test_that("a remainder of a mapped integer column needs no exact arithmetic", {
+  compression_test({
+    Sys.setenv(RWS_ROW_MAPS = 1, RWS_DERIVED = 1)
+    set.seed(396)
+    d <- data.frame(id = sample.int(1000000L, 8192L), b = rnorm(8192L))
+    sub <- d[seq(2L, 8192L, 2L), ]
+    row.names(sub) <- NULL
+    x <- list(d, sub, sub$id %% 100L)
+    bytes <- rws_serialize(x, "compact")
+    expect_true(has_row_map(bytes))
+    expect_true(has_feature(bytes, 37))
+    expect_false(has_feature(bytes, 35))
+    # b is the newest mapped column, then id. The divisor is 100.
+    at <- derived_headers(bytes)
+    expect_identical(bytes[at], as.raw(8))
+    expect_identical(bytes[at + 1L], as.raw(18))
+    expect_identical(bytes[at + 2L], as.raw(100))
+    expect_identical(rws_unserialize(bytes), x)
+  })
+})
+
 test_that("the history of mapped columns evicts its oldest and numbers the rest", {
   compression_test({
     skip_if_not(packs_decimals())
