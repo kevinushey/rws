@@ -281,31 +281,108 @@ static int round_trip_fails(SEXP saved, const rws_options* options)
   return failed;
 }
 
-/* Every nonzero option selects balanced compression. In the flags
-   byte, bit 0 marks compression and bit 5 payload reuse. */
-static int compression_case_fails(SEXP object, int expected)
+static const rws_options compact = { RWS_COMPRESS_COMPACT };
+
+static const struct {
+  int value;
+  const char* name; /* of the same mode in R */
+} compression_modes[] = {
+  { RWS_COMPRESS_NONE, "none" },
+  { RWS_COMPRESS_BALANCED, "balanced" },
+  { RWS_COMPRESS_FAST, "fast" },
+  { RWS_COMPRESS_COMPACT, "compact" },
+};
+
+/* In the flags byte, bit 0 marks compression and bit 5 payload reuse,
+   which fast mode never looks for and compact mode always does.
+   'balanced' is what balanced mode's sample finds in 'object'. Where the
+   R package is there to compare with, each mode must also write what
+   the R function writes in the same mode. */
+static int compression_case_fails(SEXP object, int balanced)
 {
-  rws_options one = { 1 }, other = { 3 };
-  SEXP balanced = PROTECT(rws_serialize(object, &one));
-  SEXP again = PROTECT(rws_serialize(object, &other));
-  SEXP compact = PROTECT(rws_serialize_compact(object));
-  SEXP out = PROTECT(rws_unserialize(RAW(balanced), (size_t) XLENGTH(balanced)));
-  SEXP restored = PROTECT(rws_unserialize(RAW(compact), (size_t) XLENGTH(compact)));
+  const int expected[] = { 0x00, balanced, 0x01, 0x21 };
+  SEXP env = PROTECT(new_workspace());
+  Rf_defineVar(Rf_install("object"), object, env);
+  int compare = getenv("RWS_TEST_PACKAGE") != NULL;
+  if (compare)
+    evaluate("loadNamespace('rws', lib.loc = Sys.getenv('RWS_TEST_PACKAGE'))", env);
 
   R_xlen_t last = XLENGTH(object) - 1;
   int failed = 0;
-  if (!R_compute_identical(balanced, again, 0) || (header_features(balanced) & 0x21) != expected ||
-      !R_compute_identical(object, out, 0) || VECTOR_ELT(out, 0) == VECTOR_ELT(out, last)) {
-    printf("FAILED: nonzero compression options did not select balanced compression\n");
-    failed = 1;
+  for (size_t i = 0; i < sizeof(compression_modes) / sizeof(compression_modes[0]); i++) {
+    rws_options options = { compression_modes[i].value };
+    SEXP bytes = PROTECT(rws_serialize(object, &options));
+    SEXP out = PROTECT(rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes)));
+    if ((header_features(bytes) & 0x21) != expected[i] || !R_compute_identical(object, out, 0) ||
+        VECTOR_ELT(out, 0) == VECTOR_ELT(out, last)) {
+      printf("FAILED: compression mode %d did not write as %s mode\n", options.compress,
+             compression_modes[i].name);
+      failed = 1;
+    }
+
+    if (compare) {
+      char code[64];
+      snprintf(code, sizeof(code), "rws::rws_serialize(object, compress = '%s')", compression_modes[i].name);
+      SEXP written = PROTECT(evaluate(code, env));
+      if (!R_compute_identical(bytes, written, 0)) {
+        printf("FAILED: compression mode %d did not write what R writes in %s mode\n",
+               options.compress, compression_modes[i].name);
+        failed = 1;
+      }
+      UNPROTECT(1);
+    }
+    UNPROTECT(2);
   }
-  if ((header_features(compact) & 0x21) != 0x21 || !R_compute_identical(object, restored, 0) ||
-      VECTOR_ELT(restored, 0) == VECTOR_ELT(restored, last)) {
-    printf("FAILED: compact compression did not preserve distinct vectors with equal payloads\n");
+
+  rws_options none = { RWS_COMPRESS_NONE };
+  SEXP plain = PROTECT(rws_serialize(object, &none));
+  SEXP defaults = PROTECT(rws_serialize(object, NULL));
+  if (!R_compute_identical(plain, defaults, 0)) {
+    printf("FAILED: no options did not write as no compression\n");
     failed = 1;
   }
 
-  UNPROTECT(5);
+  UNPROTECT(3);
+  return failed;
+}
+
+typedef struct mode_call {
+  int mode;
+  int refused; /* with the error that names the mode */
+} mode_call;
+
+static SEXP serialize_in_mode(void* data)
+{
+  rws_options options = { ((mode_call*) data)->mode };
+  return rws_serialize(R_NilValue, &options);
+}
+
+static SEXP mode_error(SEXP condition, void* data)
+{
+  mode_call* call = data;
+  char expected[64];
+  snprintf(expected, sizeof(expected), "rws: %d is not a compression mode", call->mode);
+
+  SEXP code = PROTECT(Rf_lang2(Rf_install("conditionMessage"), condition));
+  SEXP message = PROTECT(Rf_eval(code, R_BaseEnv));
+  call->refused = !strcmp(CHAR(STRING_ELT(message, 0)), expected);
+  UNPROTECT(2);
+  return R_NilValue;
+}
+
+/* A value that names no mode is an error, not a guess at one. */
+static int unknown_mode_fails(void)
+{
+  const int modes[] = { -1, 4 };
+  int failed = 0;
+  for (size_t i = 0; i < sizeof(modes) / sizeof(modes[0]); i++) {
+    mode_call call = { modes[i], 0 };
+    R_tryCatchError(serialize_in_mode, &call, mode_error, &call);
+    if (!call.refused) {
+      printf("FAILED: compression mode %d was not refused\n", modes[i]);
+      failed = 1;
+    }
+  }
   return failed;
 }
 
@@ -740,7 +817,7 @@ static int compact_poll_fails(void)
   event_called = 0;
   event_integer = 0;
   start_hook(update_during_poll);
-  SEXP bytes = PROTECT(rws_serialize_compact(object));
+  SEXP bytes = PROTECT(rws_serialize(object, &compact));
   stop_hook();
   event_target = R_NilValue;
 
@@ -770,7 +847,7 @@ static int dependent_poll_fails(void)
   event_called = 0;
   event_integer = 1;
   start_hook(update_during_poll);
-  SEXP bytes = PROTECT(rws_serialize_compact(object));
+  SEXP bytes = PROTECT(rws_serialize(object, &compact));
   stop_hook();
   event_target = R_NilValue;
 
@@ -923,7 +1000,7 @@ static int check_dictionary_poll(const char* input, void (*hook)(void), unsigned
   SEXP original = PROTECT(Rf_duplicate(event_target));
   event_called = 0;
   start_hook(hook);
-  SEXP bytes = PROTECT(rws_serialize_compact(object));
+  SEXP bytes = PROTECT(rws_serialize(object, &compact));
   stop_hook();
   event_target = R_NilValue;
 
@@ -1038,9 +1115,9 @@ static SEXP null_path(void* data)
 {
   switch (*(int*) data) {
   case 0: rws_save(R_GlobalEnv, NULL, NULL); break;
-  case 1: rws_save_compact(R_GlobalEnv, NULL); break;
+  case 1: rws_save(R_GlobalEnv, NULL, &compact); break;
   case 2: rws_write(R_NilValue, NULL, NULL); break;
-  case 3: rws_write_compact(R_NilValue, NULL); break;
+  case 3: rws_write(R_NilValue, NULL, &compact); break;
   case 4: return rws_load(NULL, R_GlobalEnv);
   case 5: return rws_read(NULL);
   }
@@ -1070,11 +1147,11 @@ static int null_path_fails(void)
   return failed;
 }
 
-/* Called before rws_init() is, which is to be an R error. */
+/* Called before rws_init() is, which is to be an R error. 'data' is
+   the options to write with. */
 static SEXP use_uninitialized(void* data)
 {
-  (void) data;
-  return rws_serialize(R_NilValue, NULL);
+  return rws_serialize(R_NilValue, data);
 }
 
 /* The handler of that error, with where to note that there was one. */
@@ -1166,7 +1243,7 @@ static int rounding_fails(void)
   int failed = 0;
   for (R_xlen_t i = 0; i < XLENGTH(cases); i++) {
     SEXP x = VECTOR_ELT(cases, i);
-    SEXP bytes = PROTECT(rws_serialize_compact(x));
+    SEXP bytes = PROTECT(rws_serialize(x, &compact));
 #if defined(FLT_EVAL_METHOD) && FLT_EVAL_METHOD == 0 && !defined(__FAST_MATH__)
     if ((header_features(bytes) & flags[i]) != flags[i]) {
       printf("FAILED: decimal fixture %d did not select its encoding\n", (int) i);
@@ -1178,7 +1255,7 @@ static int rounding_fails(void)
         continue;
       int caught = 0;
       SEXP y = PROTECT(R_tryCatchError(read_under_rounding, bytes, note_error, &caught));
-      SEXP directed = PROTECT(rws_serialize_compact(x));
+      SEXP directed = PROTECT(rws_serialize(x, &compact));
       if (fegetround() != modes[j])
         failed = 1;
       if (fesetround(FE_TONEAREST))
@@ -1444,8 +1521,11 @@ static void run(void* data)
   /* The error is caught here and not left to R_ToplevelExec(): under R
      4.4 and later on Windows, an error that gets that far in a program
      like this one crashes it now and then, whatever raised it. */
+  /* A mode that names none, which takes R's error function to say so:
+     the library has yet to look it up. */
+  rws_options unknown = { -1 };
   int refused = 0;
-  R_tryCatchError(use_uninitialized, NULL, note_error, &refused);
+  R_tryCatchError(use_uninitialized, &unknown, note_error, &refused);
   if (!refused)
     printf("FAILED: no R error from a call made before rws_init()\n");
 
@@ -1472,7 +1552,8 @@ static void run(void* data)
   );
   rws_options compressed = { 1 };
   *failed = !refused || wrong_r || null_path_fails() || round_trip_fails(saved, NULL)
-    || round_trip_fails(saved, &compressed) || compression_fails() || metadata_fails()
+    || round_trip_fails(saved, &compressed) || compression_fails() || unknown_mode_fails()
+    || metadata_fails()
 #if defined(FE_DOWNWARD) && defined(FE_TONEAREST)
     || rounding_fails()
 #endif

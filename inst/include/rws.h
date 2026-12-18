@@ -74,18 +74,26 @@ extern "C" {
 #define RWS_FORMAT_VERSION 1
 
 /*
+ * Values of rws_options.compress, the modes of the R functions' compress
+ * argument. See ?rws_save in R for what each one tries.
+ */
+#define RWS_COMPRESS_NONE 0
+#define RWS_COMPRESS_BALANCED 1
+#define RWS_COMPRESS_FAST 2
+#define RWS_COMPRESS_COMPACT 3
+
+/*
  * How to write. A function that takes options accepts NULL for the
  * defaults, which are also what a zero-initialized structure holds.
  */
 typedef struct rws_options {
   /*
-   * Nonzero to compress the output with Zstandard. How much smaller the
-   * output gets depends entirely on the data, and what does not compress
-   * comes out a few bytes larger. Writing and reading take longer.
-   * Reading needs no option: compressed input is recognized.
-   *
-   * Any nonzero value selects balanced compression, as with compress = TRUE
-   * in R. Older readers may not support the selected encodings.
+   * One of the RWS_COMPRESS_ values above; any other is an R error.
+   * Compression uses Zstandard. How much smaller the output gets depends
+   * entirely on the data, and what does not compress comes out a few
+   * bytes larger. Writing and reading take longer. Reading needs no
+   * option: compressed input is recognized. Older readers may not
+   * support the encodings that a mode selects.
    */
   int compress;
 } rws_options;
@@ -178,13 +186,6 @@ RWS_EXPORT SEXP rws_read(const char* path);
 
 /* Serialize a single object to a raw vector. */
 RWS_EXPORT SEXP rws_serialize(SEXP object, const rws_options* options);
-
-/* As above, with compact compression. Try all optional encodings by
-   default, including those that use extra memory for earlier columns and
-   payloads. Older readers may not support the selected encodings. */
-RWS_EXPORT void rws_save_compact(SEXP env, const char* path);
-RWS_EXPORT void rws_write_compact(SEXP object, const char* path);
-RWS_EXPORT SEXP rws_serialize_compact(SEXP object);
 
 /* Reconstruct an object from bytes produced by rws_serialize(). */
 RWS_EXPORT SEXP rws_unserialize(const void* data, size_t size);
