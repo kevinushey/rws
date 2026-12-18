@@ -448,7 +448,7 @@ void rws_free_masks(rws_masks* masks);
    still in a history: only a callback can change or release a vector. */
 typedef struct rws_histories {
   bool borrow;   /* writer only */
-  size_t copied; /* bytes of literals copied into the payload ring and the derived keys */
+  size_t copied; /* bytes of literals copied: payloads, the chunk source and derived keys */
   rws_payloads payloads;
   rws_payload chunk_source;
   enum { RWS_CHUNKS_OFF, RWS_CHUNKS_WRITE, RWS_CHUNKS_READ } vector_chunks;

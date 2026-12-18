@@ -1444,6 +1444,18 @@ test_that("feature bit 28 selects the extended payload history", {
   expect_identical(rws_unserialize(with_digest(c(header, body, ref(16)))), c(values, values[17]))
   expect_error(rws_unserialize(with_digest(c(header, body, ref(17)))), "invalid payload reference")
   expect_error(rws_unserialize(with_digest(c(header, ref(0)))), "invalid payload reference")
+
+  # The extended history holds 16 MiB. A literal that leaves no room for
+  # the one before it takes that one's slot away.
+  filler <- function(n) {
+    sizes <- c(rep(2^18, n %/% 2^18), n %% 2^18)
+    length <- as.raw(c(n %/% 128^(0:2) %% 128 + 128, n %/% 128^3))
+    c(block(c(as.raw(15), length)), unlist(lapply(sizes, function(size) block(raw(size)))))
+  }
+  around <- function(n) with_digest(c(header, block(as.raw(c(17, 3))), literal(values[[1]]), filler(n), ref(0)))
+  expect_identical(rws_unserialize(around(2^24 - 16384))[[3]], values[[1]])
+  expect_error(rws_unserialize(around(2^24 - 16383)), "invalid payload reference")
+
   header[flags_byte] <- header[flags_byte] & as.raw(223)
   expect_error(rws_unserialize(with_digest(c(header, body, ref(0)))), "payload window requires")
 })
@@ -1616,6 +1628,13 @@ test_that("the writer copies the vectors it compares later ones with only before
     expect_identical(history_copies(list(d, train), "compact"), 0)
     expect_identical(history_copies(list(d, base::sum, train), "compact"), 2 * 8 * nrow(d))
     expect_identical(history_copies(list(d, train, base::sum), "compact"), 2 * 8 * (nrow(d) + nrow(train)))
+
+    # With every search on, each history that holds a vector copies it:
+    # the payloads and the one that a longer or shorter vector can take
+    # chunks from, and in compact mode the keys.
+    Sys.unsetenv(compression_switches)
+    expect_identical(history_copies(list(x, base::sum), "balanced"), 2 * size)
+    expect_identical(history_copies(list(x, base::sum), "compact"), 3 * size)
   })
 })
 

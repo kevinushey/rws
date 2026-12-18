@@ -514,8 +514,9 @@ borrowed_size <- function(x, compress = FALSE) {
 
 # How many bytes of the vectors of 'x' rws_serialize() copies to compare
 # later vectors with, rather than leave them where they are until it is
-# done: the payloads that an equal vector can refer to, and the keys of
-# derived columns and of row maps.
+# done: the payloads that an equal vector can refer to, the one that a
+# vector can take chunks from, and the keys of derived columns and of row
+# maps. A vector that several of them hold counts once for each.
 history_copies <- function(x, compress = TRUE) {
   .Call(rws:::r_rws_history_copies, x, compress)
 }
