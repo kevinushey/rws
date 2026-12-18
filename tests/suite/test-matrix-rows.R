@@ -84,7 +84,7 @@ test_that("a vector whose values repeat far apart takes a dictionary of one colu
   })
 })
 
-test_that("a matrix no layout measures takes a dictionary of one column as its values would", {
+test_that("a matrix no layout writes takes a dictionary of one column as its values would", {
   compression_test({
     Sys.unsetenv(compression_switches)
     set.seed(404)
@@ -104,7 +104,12 @@ test_that("a matrix no layout measures takes a dictionary of one column as its v
         matrix(sample(c(v, v[sample.int(680L, 344L)])), 2L)
       }),
       # The row dictionary's sample finds no repeats in a first column of ids.
-      cbind(seq_len(8192L) + 0.5, resampled(8192L, 3L))
+      cbind(seq_len(8192L) + 0.5, resampled(8192L, 3L)),
+      # The row dictionary measures these rows and loses, as nearly all
+      # are distinct.
+      resampled(4096L, 16L),
+      # The wide layout measures these rows in compact mode and loses.
+      resampled(16L, 4096L)
     )
     for (mode in c("balanced", "compact")) {
       for (x in cases) {
@@ -118,25 +123,32 @@ test_that("a matrix no layout measures takes a dictionary of one column as its v
         expect_identical(written_bytes(x, mode), after)
         expect_true(identical(rws_unserialize(after), x, num.eq = FALSE, single.NA = FALSE))
       }
+    }
+  })
+})
 
-      # A matrix that a layout measures and loses on keeps its blocks,
-      # though its values as a vector would take a dictionary. The row
-      # dictionary measures the tall matrix in both modes, the wide layout
-      # the wide one only in compact mode.
-      tall <- resampled(4096L, 16L)
-      wide <- resampled(16L, 4096L)
-      for (x in list(tall, wide))
-        expect_true(has_feature(rws_serialize(as.vector(x), mode), 33))
+test_that("after a losing layout, values that blocks pack as tightly as an index skip one column", {
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    # About 10,000 distinct values, which blocks pack into 14 bits each. As
+    # a vector they take a dictionary, which saves 1% to 4%.
+    set.seed(414)
+    places <- round(runif(250000L), 4)
+    tall <- matrix(places, 5000L)
+    wide <- matrix(places, 16L)
+    for (mode in c("balanced", "compact")) {
+      expect_true(has_feature(rws_serialize(places, mode), 33))
       Sys.setenv(RWS_MATRIX_ROWS = 0)
-      before <- lapply(list(tall, wide), rws_serialize, mode)
+      before <- rws_serialize(tall, mode)
       Sys.unsetenv("RWS_MATRIX_ROWS")
-      after <- lapply(list(tall, wide), rws_serialize, mode)
-      expect_identical(after[[1]], before[[1]])
-      if (mode == "compact") {
-        expect_identical(after[[2]], before[[2]])
-      } else {
-        expect_true(has_feature(after[[2]], 33))
-      }
+
+      # The row dictionary measures the tall matrix in both modes, the wide
+      # layout the wide one in compact mode only. Each loses, and leaves the
+      # size of the blocks for the one-column trial to compare.
+      expect_identical(rws_serialize(tall, mode), before)
+      wide_bytes <- rws_serialize(wide, mode)
+      expect_identical(has_feature(wide_bytes, 33), mode == "balanced")
+      expect_identical(rws_unserialize(wide_bytes), wide)
     }
   })
 })

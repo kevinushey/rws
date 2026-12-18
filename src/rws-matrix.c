@@ -87,8 +87,13 @@ static bool missing_value(const uint8_t* p, unsigned width)
    eighth of their range, as flight numbers do: blocks pack them into at
    most three bits more than their index would take. Also skip a column in
    nearly sorted order. Its repeats sit together and its blocks already
-   store differences. Each kind would double its save time. */
-static bool promising_column(const uint8_t* data, size_t rows, unsigned width)
+   store differences. Each kind would double its save time.
+
+   'literal' is the size of the ordinary blocks if a matrix trial measured
+   them, or 0. Then also skip values whose blocks take no more bits each
+   than an index into their distinct values, plus one bit for the estimate
+   of how many there are, as with prices to the cent. */
+static bool promising_column(const uint8_t* data, size_t rows, unsigned width, size_t literal)
 {
   /* Open addressing at most half full, so every distinct value counts. */
   uint32_t seen[4096] = { 0 };
@@ -119,8 +124,21 @@ static bool promising_column(const uint8_t* data, size_t rows, unsigned width)
   if (width == 4 && high - low < 8 * (uint64_t) (sampled - hits))
     return false;
 
-  return sampled * 2 >= count && hits >= 4 && hits * 5 <= sampled * 2 &&
-         rises * 4 >= sampled && falls * 4 >= sampled;
+  if (sampled * 2 < count || hits < 4 || hits * 5 > sampled * 2 ||
+      rises * 4 < sampled || falls * 4 < sampled)
+    return false;
+  if (literal == 0)
+    return true;
+
+  /* Among values that repeat evenly, 's' samples with 'h' repeats suggest
+     about s^2 / 2h distinct values. */
+  uint64_t distinct = (uint64_t) sampled * sampled / (2 * hits);
+  if (distinct > rows)
+    distinct = rows;
+  unsigned index_bits = 0;
+  for (uint64_t code = distinct - 1; code != 0; code >>= 1)
+    index_bits++;
+  return 8 * (uint64_t) literal > (uint64_t) rows * (index_bits + 1);
 }
 
 static int compare_rows(const uint8_t* data, size_t n, size_t rows, unsigned width, int a, int b)
@@ -352,11 +370,11 @@ static rws_prediction suspend_prediction(rws_writer* w)
   return saved;
 }
 
-static rws_matrix_trial write_wide(rws_writer* w, const uint8_t* data, size_t n, unsigned width,
-                                   size_t rows, size_t columns, size_t* cost)
+static bool write_wide(rws_writer* w, const uint8_t* data, size_t n, unsigned width,
+                       size_t rows, size_t columns, size_t* cost)
 {
   if (w->policy.try_matrix_rows != RWS_FULL || n * width < RWS_BLOCK_SIZE || columns < 1024)
-    return RWS_MATRIX_SKIPPED;
+    return false;
 
   size_t literal = rws_matrix_cost(w, data, n * width, width);
   *cost = literal;
@@ -375,7 +393,7 @@ static rws_matrix_trial write_wide(rws_writer* w, const uint8_t* data, size_t n,
   }
   UNPROTECT(1);
   w->prediction = saved;
-  return smaller ? RWS_MATRIX_WRITTEN : RWS_MATRIX_LOST;
+  return smaller;
 }
 
 size_t rws_wide_shape(rws_reader* r, size_t* rows, unsigned width)
@@ -406,26 +424,30 @@ void rws_read_wide(rws_reader* r, uint8_t* data, size_t n, unsigned width, size_
   UNPROTECT(1);
 }
 
-rws_matrix_trial rws_write_matrix(rws_writer* w, const uint8_t* data, size_t n, unsigned width, size_t rows, size_t* cost)
+bool rws_write_matrix(rws_writer* w, const uint8_t* data, size_t n, unsigned width, size_t rows, size_t* cost)
 {
   size_t columns = n / rows;
   if (wide_shape(rows, columns, width))
     return write_wide(w, data, n, width, rows, columns, cost);
   if (!valid_shape(rows, columns, width))
-    return RWS_MATRIX_SKIPPED;
-  if (columns == 1 ? !promising_column(data, rows, width) : !promising(data, rows, columns, width))
-    return RWS_MATRIX_SKIPPED;
+    return false;
+  size_t measured = *cost;
+  if (columns == 1 ? !promising_column(data, rows, width, measured) : !promising(data, rows, columns, width))
+    return false;
 
   /* A binary matrix can have many repeated values but very few repeated
      rows. In balanced mode spare the sort and scratch space if ordinary
      blocks already take less than two bits per element. Otherwise measure
-     the literal last, and only until it is the larger. */
-  size_t literal = SIZE_MAX;
+     the literal last, and only until it is the larger. A single column
+     after a losing matrix trial has it measured already. */
+  size_t literal = measured ? measured : SIZE_MAX;
   if (w->policy.try_matrix_rows == RWS_SAMPLE) {
-    literal = rws_matrix_cost(w, data, n * width, width);
-    *cost = literal;
+    if (!measured) {
+      literal = rws_matrix_cost(w, data, n * width, width);
+      *cost = literal;
+    }
     if (literal * 4 < n)
-      return RWS_MATRIX_LOST;
+      return false;
   }
 
   /* A single column numbers its rows in the space of the column buffer,
@@ -478,7 +500,7 @@ rws_matrix_trial rws_write_matrix(rws_writer* w, const uint8_t* data, size_t n, 
     w->prediction = saved;
   }
   UNPROTECT(2);
-  return smaller ? RWS_MATRIX_WRITTEN : RWS_MATRIX_LOST;
+  return smaller;
 }
 
 size_t rws_matrix_shape(rws_reader* r, size_t* rows, size_t* distinct, unsigned width)

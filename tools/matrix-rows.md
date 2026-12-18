@@ -120,14 +120,13 @@ store an integer or double vector of 1,024 to 524,288 elements as a
 matrix of one column, in the same layout as above. This includes
 one-column matrices, single rows and arrays of more than two dimensions,
 whose dimensions follow as ordinary attributes. It also includes a
-matrix that neither matrix layout measured (#404): one with 17 to 1,023
-rows; one with 1,024 or more rows and more than 256 columns; one with
-2 to 16 rows that the wide layout skips, as it does by default in
-balanced mode, and in compact mode below 1,024 columns or 256 KiB; and
-one whose first varying column shows fewer than four repeats in the
-row dictionary's sample.
-A matrix that a layout measured and found larger skips the trial,
-which would measure it a second time. A file
+two-dimensional matrix that neither matrix layout writes (#404): one
+with 17 to 1,023 rows; one with 1,024 or more rows and more than 256
+columns; one with 2 to 16 rows that the wide layout skips, as it does
+by default in balanced mode, and in compact mode below 1,024 columns or
+256 KiB; one whose first varying column shows fewer than four repeats in
+the row dictionary's sample; and one that a layout measured and found
+larger. A file
 that uses it sets feature bit 33 as well as bit 23, so earlier readers
 reject it before restoring workspace bindings. Without bit 33, a reader
 rejects a single column as an invalid matrix.
@@ -145,6 +144,20 @@ quarter fall, so nearly sorted vectors such as times and dates are
 skipped. Their repeats already sit together. The other rules above apply
 unchanged, including the size check, the two-bit cutoff in balanced mode
 and the prediction history.
+
+After a matrix layout loses, the trial knows the size of the usual
+blocks without measuring them again, and skips values that these blocks
+pack about as tightly as an index would. It estimates the number of
+distinct values from the sample: among values that repeat about evenly,
+`s` samples with `h` repeats suggest about `s²/2h`. The trial runs only
+if the blocks take more bits per element than the index needs for that
+many values, plus one bit for the estimate. Matrices of decimals with a
+fixed number of places, such as prices to the cent, take about 17 bits
+per element as blocks, against 17 for the index. A dictionary rarely
+saves anything there, and trying it more than doubled the time to save
+them in balanced mode. A vector, or a matrix that no layout measured,
+has no such size to compare, and tries the dictionary whenever the
+sample allows.
 
 A vector that takes the dictionary skips the trial of missing masks,
 which would otherwise come next. The reader records masks only for
