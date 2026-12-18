@@ -74,14 +74,15 @@ support for any other features it uses.
   the other two. On 64 sampled rows the writer compares the target with
   the sum and both differences of every pair of keys, and tries the pair
   that comes within about ten significant digits, or rounds to the same
-  integer, on the most rows, if that is at least seven in eight. A missing or infinite term predicts
-  zero. The same arithmetic and refusal apply as for the fits. All
-  derived methods store the XOR of the predicted and actual bits, shuffled
-  and compressed. Every miss is corrected, including negative zeros and
-  individual NaN patterns. A response written after its fitted values and
-  residuals can miss their sum in the last bit. So can fitted values in
-  rows with zero weight, which `lm.wfit()` computes separately, and in
-  a fit with an offset, which it adds back. Those rows cost a few bits.
+  integer, on the most rows, if that is at least seven in eight. A missing
+  or infinite term predicts zero. The same arithmetic and refusal apply as
+  for the fits. All derived methods store the XOR of the predicted and
+  actual bits, shuffled and compressed. Every miss is corrected, including
+  negative zeros and individual NaN patterns. A response written after its
+  fitted values and residuals can miss their sum in the last bit. So can
+  fitted values in rows with zero weight, which `lm.wfit()` computes
+  separately, and in a fit with an offset, which it adds back. Those rows
+  cost a few bits.
 
 Column names and classes play no part in the search. A block holds at most
 65,536 integers or dictionary indices, or 32,768 doubles. Each block has
@@ -115,13 +116,14 @@ are retained if it exceeds the whole budget. Older keys leave first.
 The writer tries the first promising key of the same length, newest first.
 The search for sums and differences compares every pair of those keys. On
 a data frame of 20 columns of 100,000 independent doubles, where the last
-four columns compare 16 keys, it added no measurable time to a compact write of
-115 ms. Dictionary indices and references do not advance this history, and
-neither do the columns of a [row map](row-maps.md). In compact mode a
-table that is a selection of the rows of an earlier one usually takes a
-row map, so a model fit to it cannot use its response as a key. That is
-why sums save nothing in the benchmark workspace of `tools/benchmark.Rmd`. The reader
-only keeps it when the file uses a derived block.
+four columns compare 16 keys, it added no measurable time to a compact
+write of 115 ms. Dictionary indices and references do not advance this
+history, and neither do the columns of a [row map](row-maps.md). In
+compact mode a table that is a selection of the rows of an earlier one
+usually takes a row map, so a model fit to it cannot use its response as a
+key. That is why sums save nothing in the benchmark workspace of
+`tools/benchmark.Rmd`. The reader only keeps it when the file uses a
+derived block.
 
 Grouping in particular costs time on both write and read. Compare file
 sizes and timings on representative workspaces before using these switches.

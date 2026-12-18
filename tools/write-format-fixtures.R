@@ -6,17 +6,16 @@
 # The first snapshot used 395b94a51492dc664d466b282fb9536558d7d79b,
 # R 4.6.1, aarch64-apple-darwin23 and C.UTF-8. Apart from e2cf3f1,
 # 56a5239, 0e71542 and a578922 below, the writers named in the manifest
-# wrote format 2. It
-# became format 1 with only the version byte changed, and that byte was
-# rewritten in each of their files. Later every stream gained a digest,
-# which was appended to each of those files. When the XOR encoding was
-# removed (#368), e2cf3f1 wrote filters.rws again in format 1, with
-# R 4.6.1 on the same platform in en_US.UTF-8. 56a5239 wrote float32.rws
-# in format 1 the same way, when tag 11 and bit 11 were given to float32
-# values (#380). 0e71542 wrote vector-dictionary.rws in format 1 (#374),
-# and a578922 wrote sums.rws in format 1 the same way as 56a5239 (#385).
-# Tests only read the checked-in files. Add new cases without replacing
-# existing snapshots.
+# wrote format 2. It became format 1 with only the version byte changed,
+# and that byte was rewritten in each of their files. Later every stream
+# gained a digest, which was appended to each of those files. When the
+# XOR encoding was removed (#368), e2cf3f1 wrote filters.rws again in
+# format 1, with R 4.6.1 on the same platform in en_US.UTF-8. 56a5239
+# wrote float32.rws in format 1 the same way, when tag 11 and bit 11
+# were given to float32 values (#380). 0e71542 wrote
+# vector-dictionary.rws in format 1 (#374), and a578922 wrote sums.rws
+# in format 1 the same way as 56a5239 (#385). Tests only read the
+# checked-in files. Add new cases without replacing existing snapshots.
 args <- commandArgs(TRUE)
 stopifnot(length(args) == 1L, dir.exists(args[[1L]]))
 library(rws)
