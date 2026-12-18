@@ -2154,13 +2154,15 @@ test_that("a large dictionary is kept only where its index is smaller than the r
   expect_true(has_feature(rws_serialize(long, "compact"), 4))
   expect_lt(compact_size(long, NA), compact_size(long, "0"))
 
-  # The indices of a region are a block of 4 bytes a row.
+  # The indices of a region are the only integers of a character vector
+  # without attributes, so they are its blocks with a filter, whichever
+  # one the search for integers chose. These are over thousands of
+  # labels in no order, which no search writes without one.
   dictionaries <- function(x) {
     Sys.unsetenv("RWS_LARGE_DICTIONARIES")
     bytes <- rws_serialize(x, "compact")
     expect_identical(rws_unserialize(bytes), x)
-    blocks <- written_blocks(bytes)
-    sum(blocks$filter == "shuffle" & blocks$size %% 4 == 0 & blocks$size > 200000)
+    sum(written_blocks(bytes)$filter != "none")
   }
 
   # After two trials that keep a dictionary, the rest of the column goes

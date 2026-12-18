@@ -798,7 +798,9 @@ static bool write_chunks(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_t
 
   /* The indices of a region and the context of its trial. Most columns
      with many strings have no dictionary to try, so make these only for
-     one that has. */
+     one that has. Allocating them runs no R code, as a collection leaves
+     finalizers to the evaluator, so the strings are still what
+     plan_chunk() saw. */
   PROTECT_INDEX held;
   SEXP scratch = R_NilValue;
   PROTECT_WITH_INDEX(scratch, &held);
