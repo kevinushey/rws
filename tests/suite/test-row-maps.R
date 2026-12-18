@@ -388,7 +388,8 @@ test_that("pins keep a selection's sources from its own new columns until it end
       expect_identical(rws_unserialize(bytes), input)
     }
 
-    # Nor for a column that a registered wrapper wrote before.
+    # Nor for a column that a registered wrapper writes, whether or not it
+    # wrote the same vector before.
     store <- new.env()
     keep <- function(x) {
       key <- sprintf("k%d", length(store))
@@ -401,10 +402,11 @@ test_that("pins keep a selection's sources from its own new columns until it end
       x
     })
     expect_false(any(vapply(kept, is_altrep, logical(1))))
-    input <- list(first, other, kept, frame(28L, "x"), table_of(c(list(score = rnorm(length(odd))), kept)), selection(other))
+    table <- table_of(c(list(score = rnorm(length(odd))), kept))
     rws_register_wrapper("rws_kept", keep, function(key) get(key, envir = store))
     tryCatch(
-      {
+      for (before in list(kept, NULL)) {
+        input <- list(first, other, before, frame(28L, "x"), table, selection(other))
         bytes <- rws_serialize(input, "compact")
         expect_true(has_row_map(bytes))
         expect_false(has_feature(bytes, 34))

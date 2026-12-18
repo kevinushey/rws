@@ -931,20 +931,27 @@ bool rws_row_column(SEXP x)
          rws_map_attributes(x, find_attribute, R_DimSymbol) == NULL;
 }
 
+static R_xlen_t class_index(rws_writer* w, SEXP classes);
+
 /* Whether the row column items[i] of a table will be written as a
-   reference: to an object, a custom object or a wrapper's data written
-   before, to an earlier column of the table, or to a payload, including
-   that of the 'n' elements of 'width' bytes being written as a literal.
-   That literal can be ALTREP data, so only its bytes are passed. Keep in
-   step with write_value() and write_atomic(). */
+   reference, or through a registered wrapper: to an object or a wrapper's
+   data written before, to an earlier column of the table, or to a
+   payload, including that of the 'n' elements of 'width' bytes being
+   written as a literal. That literal can be ALTREP data, so only its
+   bytes are passed. Nothing here may run package code, so a class vector
+   that is ALTREP is not looked at. Keep in step with write_value() and
+   write_atomic(). */
 bool rws_written_before(rws_writer* w, const SEXP* items, size_t i, const void* literal, size_t n, unsigned width)
 {
   SEXP x = items[i];
   uint32_t id;
   if (rws_table_get(&w->table, x, &id) || rws_table_get(&w->data_written, x, &id))
     return true;
-  if (rws_table_get(&w->custom, x, &id) && id != UINT32_MAX)
-    return true;
+  if (w->wrappers != NULL && Rf_isObject(x)) {
+    SEXP classes = rws_map_attributes(x, find_attribute, R_ClassSymbol);
+    if (classes != NULL && !ALTREP(classes) && class_index(w, classes) >= 0)
+      return true;
+  }
   for (size_t k = 0; k < i; k++) {
     if (items[k] == x)
       return true;
@@ -2696,9 +2703,8 @@ static bool is_data_table(rws_writer* w, SEXP x)
 }
 
 /* Match the explicit classes in order, including names in another encoding. */
-static R_xlen_t wrapper_index(rws_writer* w, SEXP x)
+static R_xlen_t class_index(rws_writer* w, SEXP classes)
 {
-  SEXP classes = inspect_attribute(w, x, R_ClassSymbol);
   if (classes == NULL || TYPEOF(classes) != STRSXP)
     return -1;
 
@@ -2711,6 +2717,11 @@ static R_xlen_t wrapper_index(rws_writer* w, SEXP x)
     }
   }
   return -1;
+}
+
+static R_xlen_t wrapper_index(rws_writer* w, SEXP x)
+{
+  return class_index(w, inspect_attribute(w, x, R_ClassSymbol));
 }
 
 /* A custom object has an id only after its representation is complete.
