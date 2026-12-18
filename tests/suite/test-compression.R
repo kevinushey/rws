@@ -2099,6 +2099,50 @@ test_that("large and long-tailed dictionaries have bounded chunks and explicit e
   expect_false(has_feature(rws_serialize(labels, TRUE), 4))
 })
 
+test_that("a large dictionary is kept only where its index is smaller than the references", {
+  old <- Sys.getenv("RWS_LARGE_DICTIONARIES", unset = NA_character_)
+  on.exit(if (is.na(old)) Sys.unsetenv("RWS_LARGE_DICTIONARIES") else Sys.setenv(RWS_LARGE_DICTIONARIES = old))
+  compact_size <- function(x, value) {
+    if (is.na(value))
+      Sys.unsetenv("RWS_LARGE_DICTIONARIES")
+    else
+      Sys.setenv(RWS_LARGE_DICTIONARIES = value)
+    bytes <- rws_serialize(x, "compact")
+    expect_identical(rws_unserialize(bytes), x)
+    length(bytes)
+  }
+
+  # Words that come in phrases, as in a text. References to them are a
+  # byte or two each, which Zstandard takes much further where they
+  # repeat. Before it, they look larger than an index of 12 bits a word,
+  # and after it they are far smaller (#432).
+  set.seed(432)
+  vocabulary <- sprintf("w%05d", sample.int(99999L, 25000L))
+  common <- 1 / (seq_along(vocabulary) + 30)
+  phrases <- replicate(3000, paste(sample(vocabulary, 4, TRUE, prob = common), collapse = " "))
+  text <- unlist(strsplit(sample(phrases, 50000, TRUE, prob = 1 / (1:3000 + 5)), " ", fixed = TRUE))
+  Sys.unsetenv("RWS_LARGE_DICTIONARIES")
+  expect_false(has_feature(rws_serialize(text, "compact"), 4))
+  expect_identical(compact_size(text, NA), compact_size(text, "0"))
+
+  # Labels in no order still take a dictionary. So does the first region
+  # of a column that goes on to hold the text: each region is decided on
+  # its own, and a dictionary for the later ones made this column larger
+  # than it is with none at all.
+  labels <- sample(rep(sprintf("id-%05d", 1:5500), 11))
+  expect_lt(compact_size(labels, NA), 0.95 * compact_size(labels, "0"))
+  mixed <- c(labels, text[1:100000])
+  Sys.unsetenv("RWS_LARGE_DICTIONARIES")
+  expect_true(has_feature(rws_serialize(mixed, "compact"), 4))
+  expect_lt(compact_size(mixed, NA), compact_size(mixed, "0"))
+
+  # References that repeat those of an earlier region take next to
+  # nothing, which the trial of a later region sees and the first cannot.
+  # A dictionary for every region made this column 2.8 times the size of
+  # its first third.
+  expect_lt(compact_size(rep(labels, 3), NA), 2.3 * compact_size(labels, NA))
+})
+
 test_that("Sparse numeric patches keep the exact bytes of exceptions", {
   set.seed(96)
   old <- Sys.getenv("RWS_PATCHES", unset = NA_character_)
