@@ -53,6 +53,8 @@ test_that("invalid header requirements fail before restoring bindings", {
   check(c(flags_byte, 16), c(0x01, 0x02), "one-column row dictionaries require row dictionaries")
   check(c(flags_byte, 16), c(0x01, 0x04), "float32 strides require float32 blocks")
   check(c(flags_byte, 16), c(0x01, 0x08), "column sums require derived columns")
+  # Bit 36 is row pins.
+  check(16, 0x10, "block filters require compression")
   check(flags_byte, 0xa1, "does not know") # large window flag without the extension
   check(flags_byte, 0x11, "chunked dictionaries require dictionaries")
   check(flags_byte, 0x04, "string dictionaries require compression")

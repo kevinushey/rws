@@ -82,7 +82,7 @@ its header when it uses the encoding.
 | Derived columns | — | opt-in | yes | `RWS_DERIVED` | 14, 35 |
 | Group lookup | — | opt-in | yes | `RWS_GROUP_LOOKUP` | 12 |
 | Missing masks | — | opt-in | yes | `RWS_MISSING_MASKS` | 20 |
-| Row maps | — | opt-in | yes | `RWS_ROW_MAPS` | 30 |
+| Row maps | — | opt-in | yes | `RWS_ROW_MAPS` | 30, 36 |
 | **Strings and text** | | | | | |
 | Local string dictionaries | yes | yes | yes | | 2 |
 | Large dictionaries | — | opt-in | yes | `RWS_LARGE_DICTIONARIES` | 2, 4 |

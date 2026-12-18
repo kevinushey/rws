@@ -335,19 +335,9 @@ static void write_payload_reference(rws_writer* w, unsigned slot, size_t size, u
 
 /* The data pointer was needed for writing in any case. Never ask R to
    compare objects, force promises, or materialize another vector here. */
-static bool payload_reference(
-  rws_writer* w,
-  uint8_t kind,
-  const uint8_t* data,
-  size_t size,
-  uint32_t rows,
-  uint64_t* hash
-)
+/* The slot of an earlier payload with the same bytes, or -1. */
+static int find_payload(const rws_payloads* cache, uint8_t kind, const uint8_t* data, size_t size, uint64_t* hash)
 {
-  const rws_payloads* cache = &w->histories.payloads;
-  if (!rws_tracks_payload(cache, size) || w->in_data_table)
-    return false;
-
   bool sample = cache->sampled;
   *hash = sample ? payload_sample(data, size) : payload_hash(data, size);
   for (unsigned i = 0; i < cache->count; i++) {
@@ -363,8 +353,27 @@ static bool payload_reference(
         break;
       continue;
     }
+    return (int) slot;
+  }
+  return -1;
+}
 
-    write_payload_reference(w, slot, size, 0);
+static bool payload_reference(
+  rws_writer* w,
+  uint8_t kind,
+  const uint8_t* data,
+  size_t size,
+  uint32_t rows,
+  uint64_t* hash
+)
+{
+  const rws_payloads* cache = &w->histories.payloads;
+  if (!rws_tracks_payload(cache, size) || w->in_data_table)
+    return false;
+
+  int slot = find_payload(cache, kind, data, size, hash);
+  if (slot >= 0) {
+    write_payload_reference(w, (unsigned) slot, size, 0);
     return true;
   }
 
@@ -448,6 +457,8 @@ static void write_atomic(
     if (strides)
       w->prediction.float32 = float32_strides(shape, (size_t) n);
     if (dim != NULL || !name || !rws_write_rows(w, name, data, (size_t) n, width)) {
+      if (name && (kind == RWS_REAL || kind == RWS_INT))
+        rws_pin_rows(w, data, (size_t) n, width);
       /* A losing matrix trial may already have measured the full literal
          with the current predictors. Zero means it skipped that pass. */
       size_t cost = 0;
@@ -974,6 +985,55 @@ bool rws_row_column(SEXP x)
          rws_map_attributes(x, find_attribute, R_DimSymbol) == NULL;
 }
 
+static R_xlen_t class_index(rws_writer* w, SEXP classes);
+
+/* Whether the row column items[i] of a table will be written as a
+   reference, or through a registered wrapper: to an object or a wrapper's
+   data written before, to an earlier column of the table, or to a
+   payload, including that of the 'n' elements of 'width' bytes being
+   written as a literal. That literal can be ALTREP data, so only its
+   bytes are passed. Nothing here may run package code, so a class vector
+   that is ALTREP is not looked at. Keep in step with write_value() and
+   write_atomic(). */
+bool rws_written_before(rws_writer* w, const SEXP* items, size_t i, const void* literal, size_t n, unsigned width)
+{
+  SEXP x = items[i];
+  uint32_t id;
+  if (rws_table_get(&w->table, x, &id) || rws_table_get(&w->data_written, x, &id))
+    return true;
+  if (w->wrappers != NULL && Rf_isObject(x)) {
+    SEXP classes = rws_map_attributes(x, find_attribute, R_ClassSymbol);
+    if (classes != NULL && !ALTREP(classes) && class_index(w, classes) >= 0)
+      return true;
+  }
+  for (size_t k = 0; k < i; k++) {
+    if (items[k] == x)
+      return true;
+  }
+
+  const rws_payloads* cache = &w->histories.payloads;
+  uint8_t kind = TYPEOF(x) == INTSXP ? RWS_INT : RWS_REAL;
+  unsigned element = kind == RWS_INT ? sizeof(int) : sizeof(double);
+  size_t size = (size_t) XLENGTH(x) * element;
+  if (!rws_tracks_payload(cache, size) || w->in_data_table)
+    return false;
+
+  const void* data = DATAPTR_RO(x);
+  if (width == element && n * width == size && memcmp(literal, data, size) == 0)
+    return true;
+
+  /* Hash only a column that some payload matches in size. */
+  for (unsigned j = 0; j < cache->count; j++) {
+    unsigned slot = (cache->next + RWS_PAYLOAD_SLOTS - 1 - j) % RWS_PAYLOAD_SLOTS;
+    const rws_payload* entry = &cache->slots[slot];
+    if (entry->size == size && entry->kind == kind) {
+      uint64_t hash;
+      return find_payload(cache, kind, data, size, &hash) >= 0;
+    }
+  }
+  return false;
+}
+
 /* Leave ALTREP classes and names to their ordinary serialization path. */
 static SEXP frame_names(SEXP x, R_xlen_t n)
 {
@@ -1041,7 +1101,7 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
   if (names != NULL) {
     PROTECT(names);
     w->histories.row_maps = true;
-    rws_plan_rows(w->histories.derived, names, items, (size_t) n);
+    rws_plan_rows(w, names, items, (size_t) n);
   }
   /* A list's own pass can be inside a wrapper's, but not inside another
      of its own, so it writes its elements once more at most: see
@@ -1062,13 +1122,15 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
     }
 
     uintptr_t name = names && rws_row_column(items[i]) ? (uintptr_t) STRING_ELT(names, i) : 0;
+    if (name)
+      rws_unplan_rows(w->histories.derived, (size_t) i);
     looked_up = write_value(w, items[i], filling.ids, name);
   }
   w->filling = filling.previous;
+  rws_end_pins(w->histories.derived, &filling);
 
   if (names != NULL) {
-    if (w->histories.derived)
-      w->histories.derived->map.rows = 0;
+    rws_end_plan(w->histories.derived);
     UNPROTECT(1);
   }
 
@@ -2723,9 +2785,8 @@ static bool is_data_table(rws_writer* w, SEXP x)
 }
 
 /* Match the explicit classes in order, including names in another encoding. */
-static R_xlen_t wrapper_index(rws_writer* w, SEXP x)
+static R_xlen_t class_index(rws_writer* w, SEXP classes)
 {
-  SEXP classes = inspect_attribute(w, x, R_ClassSymbol);
   if (classes == NULL || TYPEOF(classes) != STRSXP)
     return -1;
 
@@ -2738,6 +2799,11 @@ static R_xlen_t wrapper_index(rws_writer* w, SEXP x)
     }
   }
   return -1;
+}
+
+static R_xlen_t wrapper_index(rws_writer* w, SEXP x)
+{
+  return class_index(w, inspect_attribute(w, x, R_ClassSymbol));
 }
 
 /* A custom object has an id only after its representation is complete.
