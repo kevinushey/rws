@@ -26,3 +26,4 @@ lookup.rws	7976eae	compact	8a767c91f9701b3d70b99480df4159bd	Oldest prediction ke
 radix.rws	7976eae	compact	a231bdb8cc2e456a894c0e045e8dfe32	Mixed-radix values, deltas and differences between clock times
 float32.rws	56a5239	compact	d716d888765eed3554f30d77a32643e6	Differences and keys of float32 values, with NA, NaN, signed zero, a subnormal and infinities
 vector-dictionary.rws	0e71542	balanced	1a5d821176a7aea64cd8e109d43f7c66	One-column row dictionaries at both widths with signed zero, NA and NaN
+row-pins.rws	507d2f9	compact	8ef302e59cf82efad61418bc38cebe8b	Sources of a selection pinned against its first new column in a full row-map history
