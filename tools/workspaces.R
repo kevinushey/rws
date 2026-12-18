@@ -11,8 +11,9 @@
 # delayed bindings compare-builds.R measures as values, though rws_save()
 # would write the ones never used unforced.
 #
-# tools/benchmark.Rmd stays the README's comparison with save.image() and
-# qs2, and tools/encodings.R keeps one synthetic input per encoding.
+# tools/benchmark.Rmd also saves each workspace with save(), saveRDS() and
+# qs2, and measures what each encoding saves on them. tools/encodings.R
+# keeps one synthetic input per encoding.
 #
 # Each workspace has
 #
@@ -105,6 +106,43 @@ workspaces <- list(
         arr_delay ~ dep_delay + distance + (1 | carrier / origin),
         data = train
       )
+    })
+  ),
+
+  flight_tables = list(
+    description = paste(
+      "The flights, weather and planes of nycflights13 as data.tables:",
+      "the flights joined with the weather at their origin and hour, mean",
+      "delays by carrier and month and by origin and visibility, and each",
+      "plane's mean delay and age."
+    ),
+    data = "nycflights13::flights, nycflights13::weather and nycflights13::planes",
+    packages = c("data.table", "nycflights13"),
+    downloads = character(),
+    code = quote({
+      flights <- data.table::as.data.table(nycflights13::flights)
+      weather <- data.table::as.data.table(nycflights13::weather)
+      planes <- data.table::as.data.table(nycflights13::planes)
+
+      flights[, gain := dep_delay - arr_delay]
+      data.table::setkey(flights, origin, time_hour)
+      data.table::setkey(weather, origin, time_hour)
+      flight_weather <- weather[flights]
+
+      by_carrier <- flights[
+        !is.na(arr_delay),
+        .(flights = .N, dep_delay = mean(dep_delay), arr_delay = mean(arr_delay), gain = median(gain)),
+        keyby = .(carrier, month)
+      ]
+      by_visibility <- flight_weather[
+        !is.na(arr_delay) & !is.na(visib),
+        .(flights = .N, arr_delay = mean(arr_delay)),
+        keyby = .(origin, visib = round(visib))
+      ]
+      plane_delays <- planes[
+        flights[!is.na(arr_delay), .(flights = .N, arr_delay = mean(arr_delay)), by = tailnum],
+        on = "tailnum"
+      ][, age := 2013L - year]
     })
   ),
 
