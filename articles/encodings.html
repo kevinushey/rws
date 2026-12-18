@@ -779,8 +779,8 @@ still costs the time of its trial.</p>
 <td align="right">440,357</td>
 <td align="right">383,793</td>
 <td align="right">13%</td>
-<td align="right">24.5 → 20.5</td>
-<td align="right">3.7 → 3.6</td>
+<td align="right">22.8 → 25.3</td>
+<td align="right">3.7 → 3.5</td>
 </tr>
 <tr class="even">
 <td align="left">String deltas</td>
@@ -913,7 +913,8 @@ the same way at commit <code>9e601e4</code>, float32 strides at commit
 <code>9efb07f</code>, and sums of derived columns at commit
 <code>a578922</code>. The outlier plan, both prediction rows, ordered
 doubles, the grid, per-element scales, the double dictionary and mixed
-radix were measured at commit <code>2121bfa</code>.
+radix were measured at commit <code>2121bfa</code>, and large
+dictionaries at commit <code>3033521</code>.
 <code>tools/encodings.R</code> in the source repository builds the
 inputs and repeats the measurements.</p>
 <div class="section level3">

@@ -586,7 +586,13 @@ already compress well in those cases. Otherwise it collects labels in
 order of first use, counting `NA` as a label. In balanced mode it
 switches back to ordinary references if there are more than 4,096 labels
 or fewer than 16 elements per label on average. Compact mode can also
-try a larger dictionary for each region of the column.
+try a larger dictionary for each region of the column. It compresses the
+first region with that dictionary and without, and keeps the smaller of
+the two. A second such trial, of the next region that would take one,
+decides whether the rest of the column goes on with dictionaries. In it
+the references without a dictionary are compressed against those of the
+first trial, as a model of what one region written that way gives the
+next.
 
 When the dictionary fits, a second pass writes the indices one block at
 a time, using the same compression as for integers. This extra pass can
