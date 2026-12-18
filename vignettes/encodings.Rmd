@@ -155,14 +155,14 @@ still costs the time of its trial.
 | Transposed matrices | balanced | `list(m, t(m))` | 2,824,351 | 1,412,182 | 50% | 1.9 → 1.0 | 0.9 → 0.6 |
 | Vector chunks | balanced | `list(x, x[-1])` | 4,138,310 | 2,069,223 | 50% | 4.7 → 2.4 | 2.1 → 1.1 |
 | Matrix row dictionary | balanced | QR matrix of a model with two factors | 428,716 | 37,183 | 91% | 16.0 → 25.0 | 2.8 → 1.1 |
-| One-column row dictionary | balanced | fitted values for 3,000 doses | 342,553 | 177,198 | 48% | 1.9 → 4.3 | 0.5 → 0.3 |
+| One-column row dictionary | balanced | fitted values for 3,000 doses | 342,553 | 177,198 | 48% | 2.0 → 2.6 | 0.6 → 0.3 |
 | Wide matrices | compact | four rows of 50,000 integers | 176,799 | 25,210 | 86% | 4.8 → 9.7 | 0.2 → 0.5 |
 
 These measurements come from commit `e5db931` with R 4.6.1 and the
 bundled Zstandard on an Apple M4 Pro. Sizes depend only on the build and
 the input. Each time is the median over three R processes of the fastest
 of seven runs. The one-column row dictionary was measured the same way
-at commit `47690bb`. `tools/encodings.R` in the source repository builds
+at commit `9e601e4`. `tools/encodings.R` in the source repository builds
 the inputs and repeats the measurements.
 
 ### When encodings overlap

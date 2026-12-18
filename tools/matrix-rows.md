@@ -32,16 +32,25 @@ four columns, skipping constant samples. Four or more exact repeats
 in the first varying sample trigger a size check. This heuristic
 can miss useful dictionaries, especially with periodic rows.
 
-The writer measures the usual blocks using the selected compression
-mode. Balanced mode skips the sort if those blocks already take less
-than two bits per element. This can miss savings on correlated binary
-columns. Set `RWS_MATRIX_ROWS=1` to bypass this cutoff. Compact mode
-always proceeds after the initial sample.
+In balanced mode the writer first measures the usual blocks, and skips
+the sort if they already take less than two bits per element. This can
+miss savings on correlated binary columns. Set `RWS_MATRIX_ROWS=1` to
+bypass this cutoff. Compact mode always proceeds after the initial
+sample.
 
-The writer then measures the index and dictionary blocks. It reserves
-up to 40 bytes for the marker and three counts and checks the reader's
-expansion limit. It encodes the winner again to
-avoid keeping either compressed candidate in memory. For a matrix, the
+The writer then measures the index and dictionary blocks. Without the
+cutoff, it measures them first, and the usual blocks only until they are
+the larger, so most of the literal is never encoded when the dictionary
+wins. It reserves up to 40 bytes for the marker and three counts and
+checks the reader's expansion limit. It encodes the winner again to
+avoid keeping either compressed candidate in memory.
+
+The index takes the block search of balanced mode, in compact mode
+too. Compact mode's further searches nearly doubled the time to write
+an index, and on the workspaces below stored one smaller only once: by
+154 bytes, in the benchmark workspace. With this search, compact mode
+wrote the QR matrix of the larger flight model to the same bytes in 231
+ms instead of 326. For a matrix, the
 extra arrays hold at most 8 MiB on write and 6 MiB on read. The original matrix
 enters the ordinary prediction and payload histories once.
 
@@ -131,39 +140,48 @@ them without changing their history. On the flights with
 `arr_delay` in compact mode, while the dictionary saved 27% of the
 fitted values and 38% of the residuals.
 
-A single column sorts 64-bit keys with a stable radix sort of 11 bits
-per pass, skipping passes where every key shares a digit. Its two key
-arrays take the place of the column buffer, so the writer's extra arrays
-hold up to 12 MiB for a single column of 524,288 elements.
+A single column numbers its distinct values as they first appear, in a
+hash table at most half full, and then sorts only those, with a radix
+sort of 11 bits per pass that skips passes where every value shares a
+digit. That gives the order and the first rows that a stable sort of
+every row would, in about a third of the time on the fits below. The
+table and the sort take the place of the column buffer, so the writer's
+extra arrays hold up to 16 MiB for a single column of 524,288 elements.
 
-These are bytes written to memory and the minimum of seven save times,
-alternating with the writer of `506add5` in one process on Apple
-silicon with R 4.6.1. The benchmark workspace holds the flight analysis
+These are bytes written to memory and the minimum of nine save times,
+alternating the writer of `9e601e4` with that of `506add5` in one
+process on Apple silicon with R 4.6.1. The benchmark workspace holds the flight analysis
 of `tools/benchmark.Rmd`. The glm fit predicts `arr_delay > 15` from
 `dep_delay`, `distance` and `carrier` on its training flights. The lmer
 fit adds random intercepts for `carrier / origin` to `arr_delay ~
 dep_delay + distance`. The forest has 50 ranger trees for
 `ggplot2::diamonds` prices. Balanced loads took the same time or less,
-and compact loads at most 6 ms more, for the forest. The last column is
-the extra save time per MiB saved.
+and compact loads at most 5 ms more. The last column is the extra save
+time per MiB saved. In compact mode the benchmark workspace and the glm
+fit were saved faster than before, because their QR matrices take the
+lighter index search described above.
 
 | Mode | Input | Before | After | Saved | Save (ms) | ms/MiB |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| Balanced | Benchmark workspace | 32,979,647 | 31,433,457 | 4.7% | 304 → 333 | 19 |
-| Balanced | glm fit | 17,336,742 | 13,296,236 | 23.3% | 223 → 261 | 10 |
-| Balanced | lmer fit | 5,716,765 | 4,530,665 | 20.7% | 57 → 73 | 14 |
-| Balanced | Random forest | 9,631,201 | 9,048,822 | 6.0% | 200 → 269 | 125 |
-| Compact | Benchmark workspace | 24,594,936 | 23,325,583 | 5.2% | 1,154 → 1,212 | 48 |
-| Compact | glm fit | 13,502,704 | 11,234,025 | 16.8% | 832 → 906 | 34 |
-| Compact | lmer fit | 4,685,346 | 3,729,919 | 20.4% | 244 → 282 | 41 |
-| Compact | Random forest | 6,586,425 | 6,342,082 | 3.7% | 448 → 625 | 763 |
+| Balanced | Benchmark workspace | 32,979,647 | 31,433,457 | 4.7% | 298 → 315 | 11 |
+| Balanced | glm fit | 17,336,742 | 13,296,236 | 23.3% | 222 → 237 | 4 |
+| Balanced | lmer fit | 5,716,765 | 4,530,665 | 20.7% | 56 → 67 | 10 |
+| Balanced | Random forest | 9,631,201 | 9,048,822 | 6.0% | 199 → 254 | 98 |
+| Compact | Benchmark workspace | 24,594,936 | 23,325,737 | 5.2% | 1,144 → 1,050 | < 0 |
+| Compact | glm fit | 13,502,704 | 11,234,025 | 16.8% | 825 → 668 | < 0 |
+| Compact | lmer fit | 4,685,346 | 3,729,919 | 20.4% | 244 → 248 | 4 |
+| Compact | Random forest | 6,586,425 | 6,342,082 | 3.7% | 444 → 562 | 507 |
 
 `ggplot2::diamonds`, `nycflights13::weather` and 300,000 random doubles
 and integers kept their sizes, taking at most 1 ms longer. A winning
-trial encodes a vector three times: the ordinary blocks to measure them,
-then the dictionary to measure and to write it. That costs most where
-the dictionary saves least. In the forest, 39% of the split values are
-distinct.
+trial still encodes the dictionary twice, to measure and to write it.
+That costs most where the dictionary saves least. In the forest, 39% of
+the split values are distinct, and the dictionary saves 5% to 11% of
+each tree's split values. No sampled measure tried separated those
+vectors from fitted values: neither the share of distinct values, nor
+the bits each value takes, nor whether the values pack as decimals,
+since the forest mixes decimal split points with full-precision leaf
+means.
 
 ## Matrices with few rows
 
