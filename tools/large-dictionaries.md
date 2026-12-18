@@ -13,13 +13,26 @@ region of a column, the writer then makes the bytes of the region both
 ways, with that dictionary and with ordinary references, compresses each
 as it would be written, and keeps the dictionary only if it is smaller.
 The next region that the estimate would give a dictionary gets the same
-trial, with one difference: its ordinary references are compressed
-against those of the first region, since a block of references holds
-those around it and compact mode also matches it against earlier blocks.
-What this second trial finds holds for the rest of the column, which
-either goes on by the estimate or is written as ordinary references. A
-trial takes about as long as writing the region does, so there are only
-these two.
+trial, with one difference: the first block of its ordinary references
+is compressed against the last block of those of the first trial. A
+block of references holds those around it, and compact mode also matches
+it against earlier blocks, so a region written as ordinary references
+gives a good deal to the next. What this second trial finds holds for
+the rest of the column, which either goes on by the estimate or is
+written as ordinary references. A trial takes about as long as writing
+the region does, so there are only these two.
+
+The references of the first trial are a model in that second trial. They
+are never written, since the first region has its dictionary by then,
+and regions without a dictionary or a long string may lie between the
+two. The verdict is for the regions after the second one, each of which
+does follow ordinary references. The second region itself does not, and
+is the one that can be written the wrong way. For a region of 65,536
+rows over 5,500 labels in random order that repeats itself, that costs
+17.6 kB (7.7%) when the column ends there. Deciding for that region
+alone would cost 94 kB (38%) with one more repeat, and 320 kB with
+three. The same holds with a region of other strings or a string of
+2 MiB after the first region.
 
 Words in the order of a text show why. References to them repeat in
 phrases, which Zstandard takes to far less than their widths, while the
