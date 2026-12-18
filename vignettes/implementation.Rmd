@@ -108,8 +108,12 @@ The writer visits attributes in their stored order. Like R's
 serializer, the reader builds a pairlist and attaches it once with
 `SET_ATTRIB`. It restores the object bit separately with `SET_OBJECT`.
 Both are R internals resolved at run time. Assigning each attribute
-again could coerce a slot, pad a list of axis labels or replace the
-tags of a pairlist.
+again with `Rf_setAttrib()` could coerce a slot, pad a list of axis
+labels, copy shared row names or replace the tags of a pairlist. Under
+an R without the two internals, the reader assigns each attribute with
+`R_do_slot_assign()`, which stores any value but `NULL` as it is, and
+sets the object bit by giving the object a class (see "Relying on R's
+internals").
 
 The reader checks the encoding of each name and value. It leaves
 the interpretation of the attributes to the code that uses the
@@ -268,21 +272,22 @@ Some of what R's own serialization keeps is out of the API's reach:
 the promise behind a delayed assignment, whether an argument was
 missing, the layout of an environment. For these rws uses R's
 internals, which R doesn't promise to keep exporting. From R 4.6 on,
-only two are needed to start. A later R that drops any other internal
-fails only for the objects that need it, with an error that names the
-internal and the kind of object:
+none is needed to start. A later R that drops one fails only for the
+objects that need it, with an error that names the internal and the
+kind of object:
 
 ```
 rws: R 4.8.0 does not have SETLEVELS, which rws needs for missing arguments
 ```
 
 Data frames, factors, matrices, lists and S4 objects of plain data
-need no other internal, and nor does a workspace of them. ALTREP
-wrappers, code and environments do:
+need no internal, and nor does a workspace of them. ALTREP wrappers,
+code and environments do:
 
 | Internal | What needs it |
 |----------|---------------|
-| `SET_ATTRIB`, `SET_OBJECT` | Reading any object with attributes. Every R must have these. |
+| `SET_ATTRIB` | Reading an attribute whose name the object has already, or whose value is `NULL`. Before R 4.5, R must have it. |
+| `SET_OBJECT` | Reading an object whose object bit is set without a class attribute. Before R 4.5, R must have it. |
 | `LEVELS` | Writing calls, pairlists, closures, promises, missing arguments and environments saved cell by cell. Reading what R noted on calls, pairlists, closures and missing arguments. Writing ALTREP wrappers from R 4.6.2. Writing any vector before R 4.6, where R must have it. |
 | `SETLEVELS` | Reading what R noted on calls, pairlists, closures, promises and missing arguments. Reading environments saved cell by cell. Before R 4.6, reading a vector that had room to grow. |
 | `HASHTAB` | Writing environments. Reading a hashed environment with more bindings than chains in use. Writing shadowed bindings, and reading them anywhere but into a workspace. |

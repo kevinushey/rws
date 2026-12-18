@@ -22,11 +22,11 @@
  * What R's own serialization keeps and its API cannot reach is reached
  * through R's internals: see "R internals" below. Initializing needs only
  * those that every object may need under the running R, and those that a
- * stand-in for a newer R's API is made of, which from R 4.6 on leaves the
- * two that attach attributes: see require_internal(). A version of R that
- * takes another one away makes reading or writing an object that needs it
- * fail, with an error that names the internal and what it was needed for,
- * and leaves every other object as it was.
+ * stand-in for a newer R's API is made of, which from R 4.6 on leaves none:
+ * see require_internal(). A version of R that takes one away makes reading
+ * or writing an object that needs it fail, with an error that names the
+ * internal and what it was needed for, and leaves every other object as it
+ * was.
  *
  * R's headers define some of R's entry points as macros, and not the same
  * ones in every version (MAYBE_SHARED, for one). The glue of the R package
@@ -89,13 +89,11 @@ typedef struct rws_runtime {
   /* R 4.0 and later; see rws_maybe_shared() */
   bool counts_references;
 
-  /* R internals that every object with attributes needs */
-  void (*set_attrib)(SEXP x, SEXP v);
-  void (*set_object)(SEXP x, int v);
-
   /* R internals that only some objects need, and NULL under an R that
      does not have them: reached only through the functions below that
      check, such as rws_levels(). R 3.6 to 4.6 have them all. */
+  void (*set_attrib)(SEXP x, SEXP v);
+  void (*set_object)(SEXP x, int v);
   int (*levels)(SEXP x);
   int (*setlevels)(SEXP x, int v);
   SEXP (*hashtab)(SEXP x);
@@ -184,7 +182,9 @@ typedef enum rws_use {
   RWS_USE_MISSING,      /* whether an argument was given */
   RWS_USE_SHADOWED,     /* a binding that another of the same name hides */
   RWS_USE_ENVIRONMENTS, /* the hash table and frame of an environment */
-  RWS_USE_FRAME_CELLS   /* an environment saved cell by cell; see write_env() */
+  RWS_USE_FRAME_CELLS,  /* an environment saved cell by cell; see write_env() */
+  RWS_USE_ATTRIBUTES,   /* attributes that R's API would replace or drop; see rws_attach_without_internals() */
+  RWS_USE_OBJECT_BIT    /* the object bit of an object without a class */
 } rws_use;
 
 /* Signal the R error of an R that does not have the internal 'name', which 'use' needs. */
@@ -628,6 +628,28 @@ static inline SEXP rws_map_attributes(SEXP x, rws_attribute_fn fn, void* data)
 static inline void rws_clear_attributes(SEXP x)
 {
   rws_r.clear_attrib(x);
+}
+
+/* rws_attach_attributes() under an R without SET_ATTRIB or SET_OBJECT; see rws-compat.c. */
+void rws_attach_without_internals(SEXP x, SEXP attributes, bool object);
+
+/*
+ * Give 'x', which has no attributes, the pairlist 'attributes' as they
+ * are, cell by cell and in their order, and set its object bit to
+ * 'object' whether or not they include a class. R's API checks and
+ * rewrites some attributes as it sets them, and sets the bit from the
+ * class; what it cannot attach as written fails rather than being read
+ * with less.
+ */
+static inline void rws_attach_attributes(SEXP x, SEXP attributes, bool object)
+{
+  if (rws_r.set_attrib == NULL || rws_r.set_object == NULL) {
+    rws_attach_without_internals(x, attributes, object);
+    return;
+  }
+
+  rws_r.set_attrib(x, attributes);
+  rws_r.set_object(x, object);
 }
 
 static inline SEXP rws_altrep_class_name(SEXP x)

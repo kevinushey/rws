@@ -38,6 +38,7 @@ skip_unless_optional <- function(names) {
 required_internals <- function() {
   c(
     if (getRversion() < "4.6.0") c("LEVELS", "SET_PRCODE", "SET_PRENV", "SET_PRVALUE", "Rf_allocSExp"),
+    if (getRversion() < "4.5.0") c("SET_ATTRIB", "SET_OBJECT"),
     if (getRversion() < "4.2.0") "R_findVarLocInFrame",
     if (getRversion() < "4.1.0") "Rf_NewEnvironment"
   )
@@ -66,8 +67,6 @@ plain_values <- function() {
 }
 
 test_that("an internal that the running R needs cannot be taken away", {
-  expect_false(hide_internals("SET_ATTRIB"))
-  expect_false(hide_internals("SET_OBJECT"))
   expect_false(hide_internals("not an entry point of R"))
 
   names <- optional_internals()
@@ -101,6 +100,113 @@ test_that("plain data needs none of the internals that rws can do without", {
     expect_identical(mget(names(values), loaded), values)
     unlink(file)
   }
+})
+
+# Objects whose attributes R's setters would check or rewrite, which the
+# reader attaches as they are without SET_ATTRIB: the dim of a pairlist,
+# which the reader attaches before the rest of the list, names of a
+# pairlist besides its tags, an attribute named .Data, which a slot
+# setter takes for the data part, and row names, axis labels and a time
+# base that two objects share, which the setters would copy.
+rewritten_attributes <- function() {
+  frame <- data.frame(a = 1:3)
+  framed <- frame
+  framed$b <- 4:6
+  m <- matrix(1:4, 2, dimnames = list(c("a", "b"), NULL))
+  labelled <- m
+  attr(labelled, "note") <- "copy"
+  series <- ts(1:10, start = 2000)
+  lagged <- series
+  attr(lagged, "note") <- "copy"
+  cells <- pairlist(1, 2, 3)
+  dim(cells) <- 3L
+  tagged <- asS4(pairlist(a = 1, b = 2))
+  methods::slot(tagged, "names", check = FALSE) <- c("left", "right")
+  data_part <- 1
+  attr(data_part, ".Data") <- 2
+
+  list(
+    frames = list(frame, framed),
+    matrices = list(m, labelled),
+    series = list(series, lagged),
+    cells = cells,
+    tagged = asS3(tagged),
+    data_part = data_part
+  )
+}
+
+# What the values of rewritten_attributes() share.
+shared_attributes <- function(values) {
+  c(
+    same_object(.row_names_info(values$frames[[1]], 0L), .row_names_info(values$frames[[2]], 0L)),
+    same_object(attr(values$matrices[[1]], "dimnames"), attr(values$matrices[[2]], "dimnames")),
+    same_object(attr(values$series[[1]], "tsp"), attr(values$series[[2]], "tsp"))
+  )
+}
+
+test_that("attributes are attached as they were written without SET_ATTRIB and SET_OBJECT", {
+  internals <- c("SET_ATTRIB", "SET_OBJECT")
+  skip_if(any(internals %in% required_internals()), paste("R", getRversion(), "needs them"))
+  values <- rewritten_attributes()
+  expect_identical(shared_attributes(values), rep(TRUE, 3L))
+  bytes <- lapply(values, rws_serialize)
+
+  expect_identical(hide_internals(internals), c(TRUE, TRUE))
+  on.exit(restore_internals(internals))
+  out <- lapply(bytes, rws_unserialize)
+  for (name in names(values))
+    expect_serialized_alike(out[[name]], values[[name]])
+  expect_identical(shared_attributes(out), rep(TRUE, 3L))
+
+  # dimnames ahead of dim, a comment that is not text, and an object bit
+  # at odds with the class either way, which needs SET_OBJECT one way
+  file <- file.path("fixtures", "v1", "attributes.rws")
+  restore_internals(internals)
+  expected <- rws_read(file)
+  hide_internals("SET_ATTRIB")
+  expect_serialized_alike(rws_read(file), expected)
+  hide_internals("SET_OBJECT")
+  expect_error(rws_read(file), paste(lacks_internal("SET_OBJECT"), "an object bit without a class$"))
+})
+
+test_that("repeated or NULL attributes need SET_ATTRIB", {
+  skip_unless_optional("SET_ATTRIB")
+  # R's setters replace the value of a name the object has already, and
+  # drop an attribute set to NULL, which a wrapper can read back
+  repeated <- unserialize(rename_tag(serialize(structure(1L, NOTE = 1, note = 2), NULL), "NOTE", "note"))
+  rws_register_wrapper("rws_gone", function(x) 0, function(x) NULL)
+  on.exit(rws_unregister_wrapper("rws_gone"))
+  gone <- structure(1L, note = structure(1, class = "rws_gone"), last = 2)
+  bytes <- list(rws_serialize(repeated), rws_serialize(gone))
+  expect_serialized_alike(rws_unserialize(bytes[[1]]), repeated)
+  expect_identical(attributes(rws_unserialize(bytes[[2]])), list(note = NULL, last = 2))
+
+  hide_internals("SET_ATTRIB")
+  on.exit(restore_internals("SET_ATTRIB"), add = TRUE)
+  for (b in bytes)
+    expect_error(rws_unserialize(b), paste(lacks_internal("SET_ATTRIB"), "repeated or NULL attributes$"))
+})
+
+test_that("an object bit without a class needs SET_OBJECT", {
+  skip_unless_optional("SET_OBJECT")
+  # a list that kept the bit of the class it lost
+  bare <- I(1:3)
+  bare[1] <- list(4L)
+  expect_true(is.object(bare) && is.null(attr(bare, "class")))
+  # R gives the bit with a class, whatever the class is, and S4 code can
+  # give a class without it
+  marked <- unserialize(rename_tag(serialize(structure(1L, CLASS = 7L, class = "last"), NULL), "CLASS", "class"))
+  unmarked <- asS4(list(1L))
+  methods::slot(unmarked, "class", check = FALSE) <- "rws_test"
+  values <- list(marked = marked, unmarked = unmarked, factor = factor(c("a", NA)))
+  expect_identical(vapply(values, is.object, NA), c(marked = TRUE, unmarked = FALSE, factor = TRUE))
+  bytes <- lapply(c(list(bare = bare), values), rws_serialize)
+
+  hide_internals("SET_OBJECT")
+  on.exit(restore_internals("SET_OBJECT"))
+  expect_error(rws_unserialize(bytes$bare), paste(lacks_internal("SET_OBJECT"), "an object bit without a class$"))
+  for (name in names(values))
+    expect_serialized_alike(rws_unserialize(bytes[[name]]), values[[name]])
 })
 
 test_that("without R's interrupt flags, a write looks for an interrupt as R does", {
