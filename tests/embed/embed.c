@@ -1137,7 +1137,7 @@ static int rounding_fails(void)
     Rf_error("cannot restore the rounding mode");
 
   evaluate(
-    "Sys.unsetenv(c('RWS_GRID', 'RWS_PATCHES', 'RWS_SCALES', 'RWS_DELTA', 'RWS_LINEAR'))",
+    "Sys.unsetenv(c('RWS_GRID', 'RWS_PATCHES', 'RWS_SCALES', 'RWS_DELTA', 'RWS_LINEAR', 'RWS_DERIVED'))",
     R_BaseEnv
   );
   SEXP cases = PROTECT(evaluate(
