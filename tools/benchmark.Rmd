@@ -409,6 +409,13 @@ local(envir = attach(list(threads = params$threads, iterations = params$iteratio
         save_seconds <- seconds(function() run(m$save, envir, path))
         size <- file.size(path)
         load_seconds <- seconds(function() run(m$load, new.env(), path))
+
+        loaded <- new.env()
+        run(m$load, loaded, path)
+        if (!setequal(names(loaded), names(envir)))
+          stop(m$label, " did not load every variable it saved")
+        rm(loaded)
+
         peak <- peak_memory(m, input, path, packages)
         rows[[id]] <- tibble::tibble(
           method = m$label,
