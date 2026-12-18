@@ -289,19 +289,9 @@ static void write_payload_reference(rws_writer* w, unsigned slot, size_t size, u
 
 /* The data pointer was needed for writing in any case. Never ask R to
    compare objects, force promises, or materialize another vector here. */
-static bool payload_reference(
-  rws_writer* w,
-  uint8_t kind,
-  const uint8_t* data,
-  size_t size,
-  uint32_t rows,
-  uint64_t* hash
-)
+/* The slot of an earlier payload with the same bytes, or -1. */
+static int find_payload(const rws_payloads* cache, uint8_t kind, const uint8_t* data, size_t size, uint64_t* hash)
 {
-  const rws_payloads* cache = &w->histories.payloads;
-  if (!rws_tracks_payload(cache, size) || w->in_data_table)
-    return false;
-
   bool sample = cache->sampled;
   *hash = sample ? payload_sample(data, size) : payload_hash(data, size);
   for (unsigned i = 0; i < cache->count; i++) {
@@ -317,8 +307,27 @@ static bool payload_reference(
         break;
       continue;
     }
+    return (int) slot;
+  }
+  return -1;
+}
 
-    write_payload_reference(w, slot, size, 0);
+static bool payload_reference(
+  rws_writer* w,
+  uint8_t kind,
+  const uint8_t* data,
+  size_t size,
+  uint32_t rows,
+  uint64_t* hash
+)
+{
+  const rws_payloads* cache = &w->histories.payloads;
+  if (!rws_tracks_payload(cache, size) || w->in_data_table)
+    return false;
+
+  int slot = find_payload(cache, kind, data, size, hash);
+  if (slot >= 0) {
+    write_payload_reference(w, (unsigned) slot, size, 0);
     return true;
   }
 
@@ -920,6 +929,32 @@ bool rws_row_column(SEXP x)
 {
   return !ALTREP(x) && (TYPEOF(x) == INTSXP || TYPEOF(x) == REALSXP) &&
          rws_map_attributes(x, find_attribute, R_DimSymbol) == NULL;
+}
+
+/* Whether the row column 'x' would be written as a reference to an object
+   or payload written before. */
+bool rws_written_before(rws_writer* w, SEXP x)
+{
+  uint32_t id;
+  if (rws_table_get(&w->table, x, &id))
+    return true;
+
+  const rws_payloads* cache = &w->histories.payloads;
+  uint8_t kind = TYPEOF(x) == INTSXP ? RWS_INT : RWS_REAL;
+  size_t size = (size_t) XLENGTH(x) * (kind == RWS_INT ? sizeof(int) : sizeof(double));
+  if (!rws_tracks_payload(cache, size) || w->in_data_table)
+    return false;
+
+  /* Hash only a column that some payload matches in size. */
+  for (unsigned i = 0; i < cache->count; i++) {
+    unsigned slot = (cache->next + RWS_PAYLOAD_SLOTS - 1 - i) % RWS_PAYLOAD_SLOTS;
+    const rws_payload* entry = &cache->slots[slot];
+    if (entry->size == size && entry->kind == kind) {
+      uint64_t hash;
+      return find_payload(cache, kind, DATAPTR_RO(x), size, &hash) >= 0;
+    }
+  }
+  return false;
 }
 
 /* Leave ALTREP classes and names to their ordinary serialization path. */

@@ -801,6 +801,7 @@ void rws_put_bytes(rws_writer* w, const void* data, size_t n);
 void rws_put_payload(rws_writer* w, const void* data, size_t n, unsigned width, unsigned kind);
 
 bool rws_row_column(SEXP x);
+bool rws_written_before(rws_writer* w, SEXP x);
 void rws_plan_rows(rws_writer* w, SEXP names, const SEXP* items, size_t n);
 bool rws_write_rows(rws_writer* w, uintptr_t name, const uint8_t* data, size_t n, unsigned width);
 void rws_pin_rows(rws_writer* w, size_t n, unsigned width);

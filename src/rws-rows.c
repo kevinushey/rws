@@ -176,9 +176,7 @@ void rws_plan_rows(rws_writer* w, SEXP names, const SEXP* items, size_t n)
        source needs no pin. Callbacks can still change the others. */
     for (unsigned j = 0; j < count; j++) {
       const rws_source* key = pairs[j].key;
-      uint32_t id;
-      bool written = rws_table_get(&w->table, pairs[j].column, &id);
-      if (!written && selects(map, key->data, pairs[j].to, key->width))
+      if (selects(map, key->data, pairs[j].to, key->width) && !rws_written_before(w, pairs[j].column))
         h->keys[key - h->keys].planned = true;
     }
   }

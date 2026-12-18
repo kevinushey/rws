@@ -346,21 +346,25 @@ test_that("pins keep a selection's sources from its own new columns until it end
     expect_identical(rws_unserialize(bytes), input)
 
     # Nor for vectors written already, which come back as references even
-    # behind a new first column. That column evicts one of their keys,
-    # and a later selection of `other` still finds both of its own.
+    # behind a new first column, whether they are the same vectors or
+    # copies of their bytes. That column evicts one of their keys, and a
+    # later selection of `other` still finds both of its own.
+    Sys.setenv(RWS_DEDUP_PAYLOADS = 1)
     first <- source[1:2]
     other <- frame(2L, "b")
-    ahead <- cbind(score = rnorm(n), first)
-    input <- list(first, other, frame(28L, "x"), ahead, selection(other))
-    bytes <- rws_serialize(input, "compact")
-    expect_true(has_row_map(bytes))
-    expect_false(has_feature(bytes, 34))
-    expect_identical(sum(written_blocks(bytes)$size == length(odd) * 8L), 0L)
-    expect_identical(rws_unserialize(bytes), input)
+    copies <- as.data.frame(lapply(first, function(x) x + 0))
+    for (columns in list(first, copies)) {
+      ahead <- cbind(score = rnorm(n), columns)
+      input <- list(first, other, frame(28L, "x"), ahead, selection(other))
+      bytes <- rws_serialize(input, "compact")
+      expect_true(has_row_map(bytes))
+      expect_false(has_feature(bytes, 34))
+      expect_identical(sum(written_blocks(bytes)$size == length(odd) * 8L), 0L)
+      expect_identical(rws_unserialize(bytes), input)
+    }
 
     # Nor when the columns before a new one were written as references,
     # to the source's own vectors or to copies of their bytes.
-    Sys.setenv(RWS_DEDUP_PAYLOADS = 1)
     shared <- source
     shared$score <- rnorm(n)
     copied <- shared
