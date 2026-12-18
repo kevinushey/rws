@@ -91,6 +91,14 @@ rws_register_wrapper(fixture_wrapper_class, function(x) x$value, identity)
 wrapped <- structure(list(value = 7L), class = fixture_wrapper_class)
 rws_write(list(wrapped, wrapped), path("wrapper"), "none")
 
+# A wrapper reached from inside the list it wraps, which only an R that
+# wraps lists makes (4.4.0 on), and only such an R can read.
+stopifnot(getRversion() >= "4.4.0")
+scope <- new.env(parent = emptyenv())
+l <- list(scope, 1, 2)
+scope$wrapped <- .Internal(wrap_meta(l, NA_integer_, 1L))
+rws_write(l, path("list-wrapper"), "none")
+
 rws_write(fixture_payload_window(), path("payload-window"), "compact")
 rws_write(fixture_payloads(), path("payloads"), "balanced")
 rws_write(fixture_hex(), path("hex"), "balanced")

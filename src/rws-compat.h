@@ -656,6 +656,12 @@ static inline SEXP rws_wrap(SEXP x)
   return wrapper;
 }
 
+/* Whether rws_wrap() shares the data of a list, which R wraps from 4.4.0 on. */
+static inline bool rws_wraps_lists(void)
+{
+  return rws_r.try_wrap != NULL && rws_r.version >= RWS_R_VERSION(4, 4, 0);
+}
+
 /* Whether 'sym' is bound in the frame of 'env'. */
 static inline bool rws_has_binding(SEXP sym, SEXP env)
 {
