@@ -232,7 +232,7 @@ test_that("restores row selections and independent columns", {
 test_that("pins the sources of a selection in a full history", {
   bits <- fixture_features(fixture_path("row-pins"))
   expect_identical(bits[4] & as.raw(64), as.raw(64))
-  expect_identical(bits[5] & as.raw(4), as.raw(4))
+  expect_identical(bits[5] & as.raw(16), as.raw(16))
   for (out in read_fixture("row-pins"))
     expect_identical(out, fixture_row_pins())
 })

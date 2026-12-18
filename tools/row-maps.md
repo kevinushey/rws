@@ -4,7 +4,7 @@ Compact mode looks for a common selection in earlier integer and double
 columns. Set `RWS_ROW_MAPS=0` to skip this trial or `RWS_ROW_MAPS=1` to
 try it in balanced mode. Fast and uncompressed writes skip it. Readers
 need no switch. A file uses feature bit 30 only when it contains a row
-map, and bit 34 only when it pins the sources of one (see below), so
+map, and bit 36 only when it pins the sources of one (see below), so
 older readers reject such a file before restoring any bindings.
 
 ## Finding a selection
@@ -58,7 +58,7 @@ first eligible data frame the writer can keep up to 32 snapshots
 totalling 48 MiB. Derived predictors still see only the first 16 keys
 within 24 MiB. Each literal contributes at most 24 MiB. The reader
 keeps the extended history from the start of the file when bit 30 or
-34 is set. Keys are numbered newest first, so any extra older keys on
+36 is set. Keys are numbered newest first, so any extra older keys on
 read cannot change the slot of a referenced column.
 
 The writer uses up to 12 MiB of scratch space for fingerprints and the

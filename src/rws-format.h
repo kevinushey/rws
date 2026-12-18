@@ -241,7 +241,7 @@ typedef struct rws_header {
    slots. Until the list holding the literal ends, eviction takes the
    oldest key outside the mask. With this bit or bit 30, a reader keeps
    the history of row maps from the start. */
-#define RWS_VERSION_ROW_PINS RWS_FEATURE(34)
+#define RWS_VERSION_ROW_PINS RWS_FEATURE(36)
 #define RWS_ROW_PIN_MARKER (UINT64_MAX - 4)
 
 /* The slot byte identifies a previous literal's missing positions.
