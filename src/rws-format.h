@@ -257,6 +257,10 @@ typedef struct rws_header {
    determines which feature bit and which history are required. */
 #define RWS_VERSION_DERIVED RWS_FEATURE(14)
 #define RWS_DERIVED_FIRST 6
+/* Sums and differences of two derived keys. They share the derived
+   history, so a file that uses them sets bit 14 as well. */
+#define RWS_VERSION_SUMS RWS_FEATURE(35)
+#define RWS_SUMS_FIRST 9
 #define RWS_FILTER_COLUMNS4 14
 #define RWS_FILTER_COLUMNS8 15
 
@@ -554,7 +558,7 @@ enum {
   RWS_VERSION_RECORDS | RWS_VERSION_ORDERED | RWS_VERSION_PREFIX | \
   RWS_VERSION_MATRIX_ROWS | RWS_VERSION_STRING_DELTAS | RWS_VERSION_PAYLOAD_WINDOW | \
   RWS_VERSION_ROW_MAPS | RWS_VERSION_MISSING_MASKS | RWS_VERSION_TRANSPOSE | \
-  RWS_VERSION_MATRIX_COLUMN | RWS_VERSION_FLOAT32_STRIDES \
+  RWS_VERSION_MATRIX_COLUMN | RWS_VERSION_FLOAT32_STRIDES | RWS_VERSION_SUMS \
 )
 
 /* Room for everything a block has ahead of its data. */

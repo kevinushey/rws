@@ -177,6 +177,13 @@ set.seed(15)
 celsius <- round(rnorm(n, 15, 8), 1)
 inputs$derived <- data.frame(celsius = celsius, fahrenheit = celsius * 1.8 + 32)
 
+# lm.fit() computes the fitted values as y - residuals.
+set.seed(17)
+x <- rnorm(n)
+y <- 2 * x + rnorm(n)
+fit <- lm.fit(cbind(1, x), y)
+inputs$sums <- list(y = y, residuals = fit$residuals, fitted = fit$fitted.values)
+
 set.seed(16)
 plane <- sample.int(5000L, n, replace = TRUE)
 inputs$planes <- data.frame(
@@ -314,6 +321,7 @@ cases <- list(
   case("linear prediction", "compact", "linear", "RWS_LINEAR"),
   case("mixed radix", "compact", "clock", "RWS_RADIX"),
   case("derived columns", "compact", "derived", "RWS_DERIVED"),
+  case("derived columns: sums", "compact", "sums", "RWS_DERIVED"),
   case("group lookup", "compact", "planes", "RWS_GROUP_LOOKUP"),
   case(
     "group lookup",

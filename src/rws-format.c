@@ -69,6 +69,8 @@ rws_header rws_decode_header(rws_reader* r)
     rws_corrupt("one-column row dictionaries require row dictionaries");
   if ((extensions & RWS_VERSION_FLOAT32_STRIDES) && !(extensions & RWS_VERSION_FLOAT32))
     rws_corrupt("float32 strides require float32 blocks");
+  if ((extensions & RWS_VERSION_SUMS) && !(extensions & RWS_VERSION_DERIVED))
+    rws_corrupt("column sums require derived columns");
 
   uint8_t allowed = RWS_BASE_FLAGS;
   if (extensions & RWS_VERSION_PAYLOAD_WINDOW) {
@@ -178,7 +180,7 @@ rws_features rws_block_version(const rws_encoding* best, const rws_packing* plan
       (best->filter == RWS_FILTER_PATCHES8 && best->data[8] > RWS_MAX_EXPONENT))
     version |= RWS_VERSION_GRID;
   if (version == RWS_VERSION_COLUMNS && best->data[0] >= RWS_DERIVED_FIRST)
-    version = RWS_VERSION_DERIVED;
+    version = RWS_VERSION_DERIVED | (best->data[0] >= RWS_SUMS_FIRST ? RWS_VERSION_SUMS : 0);
   if (version == RWS_VERSION_PREDICT && best->data[0] >= RWS_ORDERED_FIRST)
     version = RWS_VERSION_ORDERED;
   if (version == RWS_VERSION_FLOAT32 && best->data[0] == RWS_FLOAT32_STRIDE)
