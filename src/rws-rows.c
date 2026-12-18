@@ -86,14 +86,24 @@ static unsigned find_rows(
   return INDEX;
 }
 
-/* Whether 'data' holds the rows of 'source' that the map selects. */
-static bool selects(const rws_row_map* map, const uint8_t* source, const uint8_t* data, unsigned width)
+static inline bool selects_width(const rws_row_map* map, const uint8_t* source, const uint8_t* data, unsigned width)
 {
   for (size_t i = 0; i < map->rows; i++) {
     if (memcmp(data + i * width, source + map->index[i] * width, width))
       return false;
   }
   return true;
+}
+
+/* Whether 'data' holds the rows of 'source' that the map selects. One
+   loop per width, as in rws_gather(). */
+static bool selects(const rws_row_map* map, const uint8_t* source, const uint8_t* data, unsigned width)
+{
+  if (width == 8)
+    return selects_width(map, source, data, 8);
+  if (width == 4)
+    return selects_width(map, source, data, 4);
+  return selects_width(map, source, data, width);
 }
 
 /* Only the most recent key of each shape can supply a given column.
