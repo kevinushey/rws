@@ -1,3 +1,5 @@
+source("fixtures/values.R", local = TRUE)
+
 test_that("byte alignment can help Zstandard without changing the format", {
   compression_test({
     set.seed(531)
@@ -284,9 +286,12 @@ test_that("prediction blocks require valid keys, strides and residuals", {
   # Only a double that converts exactly to and from [-2^31 + 1, 2^31 - 1]
   # keys by its low 16 bits. Zeros of both signs, NA_real_, NaN, infinities,
   # a subnormal and the ends of that range pin the boundary. A zero key and
-  # zero residuals decode each code unchanged.
-  a <- c(0, -0, NA, NaN, Inf, -Inf, 2147483647, -2147483647, 2147483648,
-         -2147483648, 5e-324, -1, 65537, 2147483646.5, -2147483647.5, 4294967297, numeric(1008))
+  # zero residuals decode each code unchanged. The parser and the platform
+  # can change the bits of -0, NaN and 5e-324, so those come from bytes.
+  subnormal <- readBin(as.raw(c(1, 0, 0, 0, 0, 0, 0, 0)), "double", 1L, endian = "little")
+  a <- c(0, fixture_negative_zero, NA, fixture_nan, Inf, -Inf, 2147483647,
+         -2147483647, 2147483648, -2147483648, subnormal, -1, 65537,
+         2147483646.5, -2147483647.5, 4294967297, numeric(1008))
   b <- integer(1024)
   bytes <- block(2, c(2, 1, 0), 0L, frame = zstd_frame(raw(64)), columns = list(a, b))
   expected <- c(0L, 16293L, 34348L, 37169L, 58045L, 8802L, 65535L, 1L,
