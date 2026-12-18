@@ -88,16 +88,26 @@ static inline uint16_t integer_key(const uint8_t* data, size_t i)
   return value;
 }
 
+/* The codes of whole_number(), which are part of the format, without its
+   branches, so that clang vectorizes materialize_keys() and a column that
+   mixes whole numbers, fractions and NA has no branch to mispredict.
+   Compute both codes, select one, and compare bits as integers: memcmp()
+   makes clang store and reload through the stack. */
 static inline uint16_t double_key(const uint8_t* data, size_t i)
 {
-  int32_t whole = whole_number(data + 8 * i);
-  if (whole != INT32_MIN)
-    return (uint16_t) whole;
-
   uint64_t bits;
   memcpy(&bits, data + 8 * i, 8);
-  bits ^= bits >> 32;
-  return (uint16_t) ((bits * UINT64_C(0x9e3779b97f4a7c15)) >> 48);
+  double x;
+  memcpy(&x, &bits, 8);
+  bool in_range = x >= -INT32_MAX && x <= INT32_MAX;
+  int32_t value = (int32_t) (in_range ? x : 0);
+  double back = (double) value;
+  uint64_t exact;
+  memcpy(&exact, &back, 8);
+
+  uint64_t mixed = bits ^ (bits >> 32);
+  uint16_t hashed = (uint16_t) ((mixed * UINT64_C(0x9e3779b97f4a7c15)) >> 48);
+  return (in_range & (exact == bits)) ? (uint16_t) value : hashed;
 }
 
 static inline uint16_t sample_key(const rws_keys* key, size_t i)

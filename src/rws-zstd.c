@@ -293,3 +293,8 @@ uint64_t rws_hash_stream(const void* data, size_t size, size_t header_size)
   XXH64_update(&state, data, header_size);
   return XXH64_digest(&state);
 }
+
+uint64_t rws_hash_bytes(const void* data, size_t n)
+{
+  return XXH64(data, n, 0);
+}
