@@ -229,12 +229,12 @@ test_that("a one-column dictionary stores its values in order and each row's pla
   })
 })
 
-# 'count' doubles whose keys the one-column dictionary's hash multiplies
-# to consecutive numbers, so that all of them start in the same slot.
-# A key k is mixed to h = k ^ (k >> 32) and multiplied by C, so take
-# h = h0 + j * C^-1 modulo 2^64. Words are four 16-bit limbs, least
-# significant first, which keeps every product exact.
-colliding_doubles <- function(count) {
+# 'count' words h that the dictionaries' hash multiplier C takes to
+# consecutive numbers, so that the top bits of h * C, which pick a slot,
+# are the same for all of them: h = h0 + j * C^-1 modulo 2^64. Words are
+# rows of four 16-bit limbs, least significant first, which keeps every
+# product exact.
+hash_multiples <- function(count) {
   inverse <- c(0x733d, 0x9937, 0x83e1, 0xf1de)
   start <- c(0xdef1, 0x9abc, 0x5678, 0x1234)
   j <- seq_len(count) - 1
@@ -245,6 +245,19 @@ colliding_doubles <- function(count) {
     h[, i] <- sum %% 65536
     carry <- sum %/% 65536
   }
+  h
+}
+
+limbs_as_doubles <- function(limbs) {
+  limbs <- as.vector(t(limbs))
+  readBin(as.raw(rbind(limbs %% 256, limbs %/% 256)), "double", length(limbs) / 4, endian = "little")
+}
+
+# 'count' doubles whose keys the one-column dictionary's hash multiplies
+# to consecutive numbers, so that all of them start in the same slot.
+# A key k is mixed to h = k ^ (k >> 32) and multiplied by C.
+colliding_doubles <- function(count) {
+  h <- hash_multiples(count)
 
   # Undo the mixing: the high word is unchanged, and it was XORed into
   # the low word. Then undo key(), which flips the sign bit of a positive
@@ -254,8 +267,18 @@ colliding_doubles <- function(count) {
   k[positive, 4] <- k[positive, 4] - 32768
   k[!positive, ] <- 65535 - k[!positive, ]
 
-  limbs <- as.vector(t(k))
-  readBin(as.raw(rbind(limbs %% 256, limbs %/% 256)), "double", count, endian = "little")
+  limbs_as_doubles(k)
+}
+
+# 'count' doubles that, as the second column of a matrix whose first is
+# all +0, give rows that all start in the same slot of the matrix
+# dictionary's table. A row's hash multiplies the hash so far by C and
+# adds the next column's bits b mixed to b ^ (b >> 32), starting from 0,
+# so these rows hash to the mixed bits of their second column. The slot
+# mixes the hash again the same way, which gives back b, and multiplies
+# it by C.
+colliding_rows <- function(count) {
+  limbs_as_doubles(hash_multiples(count))
 }
 
 test_that("a one-column dictionary of keys that collide in its hash takes no longer than a sort", {
@@ -277,6 +300,84 @@ test_that("a one-column dictionary of keys that collide in its hash takes no lon
     bytes <- rws_serialize(crafted)
     expect_true(has_feature(bytes, 33))
     expect_identical(writeBin(rws_unserialize(bytes), raw()), writeBin(crafted, raw()))
+  })
+})
+
+test_that("a matrix dictionary stores its rows in order and each row's place among them", {
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    set.seed(406)
+    # Distinct rows, sorted by a repeated first column and then the second.
+    distinct <- cbind(sample(rnorm(256L), 65536L, TRUE), rnorm(65536L))
+    place <- integer(65536L)
+    place[order(distinct[, 1], distinct[, 2])] <- seq_len(65536L) - 1L
+    ids <- c(seq_len(65536L), sample.int(65536L, 65536L, TRUE))[sample.int(131072L)]
+    x <- distinct[ids, ]
+    index <- place[ids]
+    # Only the distinct rows are sorted.
+    expect_identical(.Call(rws:::r_rws_diagnostics, x)[["sorted_rows"]], 65536)
+    for (mode in c("balanced", "compact")) {
+      bytes <- rws_serialize(x, mode)
+      expect_true(has_feature(bytes, 23))
+      blocks <- written_blocks(bytes)
+      # Sixteen bits of uniform codes pack smaller than they shuffle.
+      blocks <- blocks[blocks$size >= 1024L, ][1:2, ]
+      expect_identical(blocks$filter, c("pack", "pack"))
+      expect_identical(blocks$compressed, c(FALSE, FALSE))
+      for (k in 1:2) {
+        codes <- index[65536L * (k - 1L) + 1:65536] - blocks$base[k]
+        codes <- packed_codes(codes, blocks$bits[k])
+        expect_identical(bytes[blocks$payload[k] - 1L + seq_along(codes)], codes)
+      }
+      expect_identical(rws_unserialize(bytes), x)
+    }
+  })
+})
+
+test_that("a matrix dictionary keeps apart rows that share a hash", {
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    # A row of two columns a and b hashes to m(a) * C + m(b), where
+    # m(k) = k ^ (k >> 32) and m(m(k)) = k. So (+0, m(C)) and (the
+    # smallest denormal, +0) both hash to C.
+    multiplier <- c(0x7c15, 0x7f4a, 0x79b9, 0x9e37)
+    mixed <- c(bitwXor(multiplier[1:2], multiplier[3:4]), multiplier[3:4])
+    pair <- rbind(c(0, limbs_as_doubles(rbind(mixed))), c(2^-1074, 0))
+    set.seed(406)
+    rows <- rbind(pair, matrix(rnorm(2000L), 1000L))
+    for (first in 1:2) {
+      x <- rows[c(first, 3L - first, sample.int(1002L, 65534L, TRUE)), ]
+      # Every row is sorted instead.
+      expect_identical(.Call(rws:::r_rws_diagnostics, x)[["sorted_rows"]], 65536)
+      for (mode in c("balanced", "compact")) {
+        bytes <- rws_serialize(x, mode)
+        expect_true(has_feature(bytes, 23))
+        expect_true(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE))
+      }
+    }
+  })
+})
+
+test_that("a matrix dictionary of rows that collide in its hash takes no longer than a sort", {
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    set.seed(406)
+    ids <- sample.int(150000L, 524288L, TRUE)
+    crafted <- cbind(0, colliding_rows(150000L)[ids])
+    control <- cbind(0, random_doubles(150000L)[ids])
+
+    times <- replicate(3, c(
+      system.time(rws_serialize(crafted))[["elapsed"]],
+      system.time(rws_serialize(control))[["elapsed"]]
+    ))
+    expect_lt(min(times[1, ]), max(20 * min(times[2, ]), 1))
+    # The control sorts only its distinct rows; the crafted rows sort every row.
+    expect_identical(.Call(rws:::r_rws_diagnostics, control)[["sorted_rows"]], as.double(length(unique(ids))))
+    expect_identical(.Call(rws:::r_rws_diagnostics, crafted)[["sorted_rows"]], 524288)
+
+    bytes <- rws_serialize(crafted)
+    expect_true(has_feature(bytes, 23))
+    expect_true(identical(rws_unserialize(bytes), crafted, num.eq = FALSE, single.NA = FALSE))
   })
 })
 

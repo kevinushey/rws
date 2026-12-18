@@ -1,3 +1,5 @@
+source("fixtures/values.R", local = TRUE)
+
 test_that("byte alignment can help Zstandard without changing the format", {
   compression_test({
     set.seed(531)
@@ -279,6 +281,21 @@ test_that("prediction blocks require valid keys, strides and residuals", {
   frame <- zstd_frame(c(as.raw(rep(c(2, 1, 4, 3), 4)), raw(48)))
   bytes <- block(2, c(2, 1, 0), 0L, frame = frame, columns = list(a, b))
   expected <- rep(c(28883L, -7016L, 21260L, 11548L), 4)
+  expect_identical(rws_unserialize(bytes), list(a, b, expected))
+
+  # Only a double that converts exactly to and from [-2^31 + 1, 2^31 - 1]
+  # keys by its low 16 bits. Zeros of both signs, NA_real_, NaN, infinities,
+  # a subnormal and the ends of that range pin the boundary. A zero key and
+  # zero residuals decode each code unchanged. The parser and the platform
+  # can change the bits of -0, NaN and 5e-324, so those come from bytes.
+  subnormal <- readBin(as.raw(c(1, 0, 0, 0, 0, 0, 0, 0)), "double", 1L, endian = "little")
+  a <- c(0, fixture_negative_zero, NA, fixture_nan, Inf, -Inf, 2147483647,
+         -2147483647, 2147483648, -2147483648, subnormal, -1, 65537,
+         2147483646.5, -2147483647.5, 4294967297, numeric(1008))
+  b <- integer(1024)
+  bytes <- block(2, c(2, 1, 0), 0L, frame = zstd_frame(raw(64)), columns = list(a, b))
+  expected <- c(0L, 16293L, 34348L, 37169L, 58045L, 8802L, 65535L, 1L,
+                33537L, 49830L, 40503L, 65535L, 1L, 21270L, 42257L, 17489L)
   expect_identical(rws_unserialize(bytes), list(a, b, expected))
 
   # The tuples (0, 0, 0) and (1, 2, 16000) collide in slot zero.

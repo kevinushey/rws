@@ -24,6 +24,29 @@ original attributes, including dimensions and dimnames, follow the
 payload as usual. The reader expands one column at a time using the
 stored index, without sorting or running any R model code.
 
+Only distinct rows are sorted. The writer first hashes every row, reading
+one column at a time, numbers rows by hash as they first appear, and
+checks every row against the first row of its number, again one column
+at a time. It then sorts only those first rows. That gives the order and
+the index that sorting every row would, so the bytes are the same.
+Sorting every row compared duplicates in every column, and the matrices
+this layout pays for are the ones with many duplicates (#406). Rows that
+share a hash but differ, or probe chains past the first slot that
+average eight a row, make the writer sort every row instead, as for a
+[single column](#plain-vectors).
+
+Balanced mode wrote the QR matrix of the larger flight fit below, 300,326
+rows by 21 columns with 91,206 distinct rows, in 99 ms instead of 178,
+and the smaller fit's, by 2 columns with 519 distinct rows, in 8 ms
+instead of 26. `tools/compare-builds.R` measured balanced saves of its
+flights workspace in 270 ms instead of 371 and of flight_models in 343 ms
+instead of 470; compact saves took 9 to 10% less. These alternated the
+writer with that of `bae8451`, which sorted every row, in one process on
+Apple silicon with R 4.6.1, and the bytes were the same in every
+workspace and mode. The matrices of those workspaces averaged at most
+0.03 probes a row past the first slot, and integer and double matrices
+of flights columns at most 0.23. None fell back to sorting every row.
+
 ## When the trial runs
 
 The reader accepts 1,024 to 524,288 rows, 1 to 256 columns and at
@@ -57,7 +80,7 @@ bytes in the benchmark workspace, and by under 1% on generated matrices
 whose rows were nearly all four or sixteen of the dictionary's. With
 this search, compact mode wrote the QR matrix of the larger flight
 model to the same bytes in 233 ms instead of 323. For a matrix, the
-extra arrays hold at most 8 MiB on write and 6 MiB on read. The original matrix
+extra arrays hold at most 16 MiB on write and 6 MiB on read. The original matrix
 enters the ordinary prediction and payload histories once.
 
 For example, a 131,072 by 16 matrix of random binary integers took
