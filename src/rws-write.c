@@ -451,15 +451,19 @@ static void write_atomic(
       /* A losing matrix trial may already have measured the full literal
          with the current predictors. Zero means it skipped that pass. */
       size_t cost = 0;
-      bool written = rows && w->policy.try_matrix_rows &&
-                     rws_write_matrix(w, data, (size_t) n, width, rows, &cost);
+      rws_matrix_trial trial = RWS_MATRIX_SKIPPED;
+      if (rows && w->policy.try_matrix_rows)
+        trial = rws_write_matrix(w, data, (size_t) n, width, rows, &cost);
+      bool written = trial == RWS_MATRIX_WRITTEN;
       if (!written && size >= RWS_VECTOR_CHUNKS_MIN)
         written = rws_write_vector_chunks(w, data, (size_t) n, size, kind, width);
       /* Values that repeat far apart, as fitted values and residuals do,
-         can take a dictionary as a matrix of one column. */
-      if (!written && !rows && w->policy.try_matrix_rows && n >= RWS_MATRIX_MIN_ROWS &&
-          (kind == RWS_REAL || kind == RWS_INT))
-        written = rws_write_matrix(w, data, (size_t) n, width, (size_t) n, &cost);
+         can take a dictionary as a matrix of one column. That includes a
+         matrix no layout above measured, but not one that lost, to bound
+         the save time (#404). */
+      if (!written && trial == RWS_MATRIX_SKIPPED && w->policy.try_matrix_rows &&
+          n >= RWS_MATRIX_MIN_ROWS && (kind == RWS_REAL || kind == RWS_INT))
+        written = rws_write_matrix(w, data, (size_t) n, width, (size_t) n, &cost) == RWS_MATRIX_WRITTEN;
       if (!written && w->policy.try_masks)
         written = rws_write_masked(w, data, (size_t) n, kind, cost);
       if (!written) {

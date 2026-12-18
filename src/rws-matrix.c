@@ -502,11 +502,11 @@ static rws_prediction suspend_prediction(rws_writer* w)
   return saved;
 }
 
-static bool write_wide(rws_writer* w, const uint8_t* data, size_t n, unsigned width,
-                       size_t rows, size_t columns, size_t* cost)
+static rws_matrix_trial write_wide(rws_writer* w, const uint8_t* data, size_t n, unsigned width,
+                                   size_t rows, size_t columns, size_t* cost)
 {
   if (w->policy.try_matrix_rows != RWS_FULL || n * width < RWS_BLOCK_SIZE || columns < 1024)
-    return false;
+    return RWS_MATRIX_SKIPPED;
 
   size_t literal = rws_matrix_cost(w, data, n * width, width);
   *cost = literal;
@@ -525,7 +525,7 @@ static bool write_wide(rws_writer* w, const uint8_t* data, size_t n, unsigned wi
   }
   UNPROTECT(1);
   w->prediction = saved;
-  return smaller;
+  return smaller ? RWS_MATRIX_WRITTEN : RWS_MATRIX_LOST;
 }
 
 size_t rws_wide_shape(rws_reader* r, size_t* rows, unsigned width)
@@ -555,15 +555,15 @@ void rws_read_wide(rws_reader* r, uint8_t* data, size_t n, unsigned width, size_
   UNPROTECT(1);
 }
 
-bool rws_write_matrix(rws_writer* w, const uint8_t* data, size_t n, unsigned width, size_t rows, size_t* cost)
+rws_matrix_trial rws_write_matrix(rws_writer* w, const uint8_t* data, size_t n, unsigned width, size_t rows, size_t* cost)
 {
   size_t columns = n / rows;
   if (wide_shape(rows, columns, width))
     return write_wide(w, data, n, width, rows, columns, cost);
   if (!valid_shape(rows, columns, width))
-    return false;
+    return RWS_MATRIX_SKIPPED;
   if (columns == 1 ? !promising_column(data, rows, width) : !promising(data, rows, columns, width))
-    return false;
+    return RWS_MATRIX_SKIPPED;
 
   /* A binary matrix can have many repeated values but very few repeated
      rows. In balanced mode spare the sort and scratch space if ordinary
@@ -574,7 +574,7 @@ bool rws_write_matrix(rws_writer* w, const uint8_t* data, size_t n, unsigned wid
     literal = rws_matrix_cost(w, data, n * width, width);
     *cost = literal;
     if (literal * 4 < n)
-      return false;
+      return RWS_MATRIX_LOST;
   }
 
   /* Rows are numbered in the space of the column buffer, which is needed
@@ -630,7 +630,7 @@ bool rws_write_matrix(rws_writer* w, const uint8_t* data, size_t n, unsigned wid
     w->prediction = saved;
   }
   UNPROTECT(2);
-  return smaller;
+  return smaller ? RWS_MATRIX_WRITTEN : RWS_MATRIX_LOST;
 }
 
 size_t rws_matrix_shape(rws_reader* r, size_t* rows, size_t* distinct, unsigned width)
