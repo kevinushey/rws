@@ -104,6 +104,20 @@ inputs$float32 <- readBin(
   size = 4L
 )
 
+# The same on a grid with time first: 40 six-hourly steps that swing by
+# several degrees, at 5,000 places a few hundredths apart.
+set.seed(22)
+grid <- outer(
+  outer(28000 + round(500 * sin(2 * pi * (1:40) / 4)), 3 * 1:100, "+"),
+  10 * 1:50,
+  "+"
+)
+grid <- (as.vector(grid) + sample(-2:2, length(grid), replace = TRUE)) / 100
+inputs$float32_grid <- array(
+  readBin(writeBin(grid, raw(), size = 4L), "double", length(grid), size = 4L),
+  c(40L, 100L, 50L)
+)
+
 set.seed(5)
 inputs$thirds <- sample.int(10000L, n, replace = TRUE) / 3
 
@@ -295,6 +309,7 @@ cases <- list(
   ),
   case("ordered doubles", "compact", "timestamps", "RWS_ORDERED"),
   case("float32 values", "balanced", "float32", "RWS_FLOAT32"),
+  case("float32 strides", "balanced", "float32_grid", "RWS_FLOAT32_STRIDES"),
   case("grid", "balanced", "thirds", "RWS_GRID"),
   case("per-element scales", "compact", "significant", "RWS_SCALES"),
   case("palette", "compact", "palette", "RWS_PALETTE"),

@@ -128,6 +128,19 @@ fixture_float32 <- function() {
   list(smooth, narrow)
 }
 
+# A float32 grid with time first: hundredths that jump along the first
+# dimension and change little along the others, whose differences a
+# stride of 16 back win. The element a stride after a missing value
+# differs from the key before that value.
+fixture_float32_strides <- function() {
+  a <- fixture_keys(4608L)
+  hundredths <- outer(outer(28000L + fixture_keys(16L) %% 1001L - 500L, 3L * 1:24, "+"), 40L * 1:12, "+")
+  values <- (as.vector(hundredths) + a %% 5L - 2L) / 100
+  x <- array(readBin(writeBin(values, raw(), size = 4L), "double", length(values), size = 4L), c(16L, 24L, 12L))
+  x[c(3, 2000)] <- NA_real_
+  x
+}
+
 fixture_vector_chunks <- function() {
   x <- rep_len(as.raw(0:255), 262145L)
   # One literal chunk followed by matches from the start and the end.

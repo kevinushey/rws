@@ -55,7 +55,7 @@ test_that("version 1 fixtures cover the prediction, column and float32 methods",
   }
   expect_setequal(predictions, 0:5) # Predictors 0..3 and ordered differences 4..5
   expect_setequal(columns, 0:10)    # Column transforms 0..5 and derived columns 6..10
-  expect_setequal(float32, 0:1)     # Keys and their differences
+  expect_setequal(float32, 0:2)     # Keys, their differences and those a stride back
 })
 
 test_that("objects retain their values, sharing and cycles", {
@@ -231,6 +231,7 @@ test_that("restores row selections and independent columns", {
 
 check_fixture("ordered", fixture_ordered())
 check_fixture("float32", fixture_float32())
+check_fixture("float32-strides", fixture_float32_strides())
 check_fixture("text", fixture_text())
 check_fixture("strings", fixture_strings())
 check_fixture("wide", fixture_wide())
