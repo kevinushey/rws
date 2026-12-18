@@ -66,6 +66,35 @@ set of objects under each, and reads every file under every R.
 Rscript tools/cross-version.R /opt/R/3.6.3/lib/R /opt/R/4.4.3/lib/R
 ```
 
+## Compare two builds
+
+To measure what a change does to the size and speed of saving and
+loading, install the change and the commit it is based on into two
+libraries, and compare them on the workspaces in `tools/workspaces.R`.
+
+``` sh
+git worktree add ../rws-base "$(git merge-base origin/main HEAD)"
+mkdir -p ../lib-base ../lib-change
+R CMD INSTALL --preclean -l ../lib-base ../rws-base
+R CMD INSTALL --preclean -l ../lib-change .
+Rscript tools/compare-builds.R ../lib-base ../lib-change
+```
+
+The script loads both builds into one R process and alternates between
+them. Each build writes a workspace to memory as a named list of its
+variables, in the order
+[`rws_save()`](https://kevinushey.github.io/rws/reference/rws_save.md)
+writes them, and reads it back, so the comparison leaves out file I/O
+and the few bytes in which saved bindings differ from a list’s names.
+For each workspace and compression mode, the script reports the bytes
+written, the fastest write and read times, the extra write time per MiB
+saved and whether each build’s round trip is identical. Some workspaces
+need packages or downloads, which the script names before it measures
+anything. To measure other inputs the same way, pass a file of the same
+form with `--definitions`. Add a workspace to `tools/workspaces.R`
+because people keep sessions like it, not because a change does well on
+it.
+
 ## Check format compatibility
 
 Format 1 is provisional until the first CRAN release of rws. That
