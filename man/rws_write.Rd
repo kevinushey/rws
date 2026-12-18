@@ -135,7 +135,10 @@ and reading.
 
 Numeric prediction can use up to 4 MiB of column history when
 writing in balanced mode and 20 MiB when reading. Compact mode
-can use up to 64 MiB of history on both write and read.
+can use up to 112 MiB when reading. When writing it uses 40 MiB of
+that, and the rest only for columns written before the save runs
+other code, such as a method registered with \code{\link[=rws_register_wrapper]{rws_register_wrapper()}}
+or R's own serialization of a compiled function.
 
 Balanced and compact modes can store the data of two independent
 vectors once if their types and bytes match. The vectors remain

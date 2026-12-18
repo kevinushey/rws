@@ -1378,6 +1378,11 @@ test_that("a compressed data frame of many short columns round-trips through a f
 test_that("the blocks of many short columns reach a compressed file in few writes", {
   skip_if(is.na(write_calls()), "the system keeps no count of writes")
 
+  # Valgrind runs one thread at a time, and at the end of each time slice
+  # passes the turn on by writing to a pipe of its own, which the system
+  # counts as a write of the process.
+  skip_if(under_valgrind(), "valgrind's own writes are counted")
+
   x <- as.data.frame(matrix(runif(600 * 512), nrow = 512))
   file <- tempfile(fileext = ".rws")
   on.exit(unlink(file))

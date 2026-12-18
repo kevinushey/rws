@@ -1,24 +1,12 @@
 # Fuzzes the reader with ClusterFuzzLite: see tests/fuzz/unserialize.c
 # and "Fuzz the reader" in vignettes/development.Rmd.
 #
-# A pull request that can change the reader is fuzzed for five minutes,
-# and fails on a crash that the last scheduled build does not also have.
-# The scheduled run fuzzes for an hour, keeps the inputs that reached
-# something new for the next run to start from, and uploads its build for
-# pull requests to compare with. Hangs and running out of memory count as
-# crashes: the reader has to reject input that would take either.
+# Each run fuzzes for an hour and keeps the inputs that reached something
+# new for the next run to start from. Pull requests are not fuzzed; what
+# they get is the tests' pass over the inputs of earlier findings
+# (tests/suite/test-fuzz-findings.R). Hangs and running out of memory
+# count as crashes: the reader has to reject input that would take either.
 on:
-  pull_request:
-    paths:
-      - 'src/**'
-      - 'inst/include/**'
-      - 'CMakeLists.txt'
-      - 'cmake/**'
-      - 'tests/fuzz/**'
-      - 'tests/fixtures/v1/**'
-      - 'tests/fixtures/fuzz/**'
-      - '.clusterfuzzlite/**'
-      - '.github/workflows/fuzz.yaml'
   schedule:
     - cron: '17 3 * * *'
   workflow_dispatch:
@@ -50,7 +38,6 @@ jobs:
           language: c
           sanitizer: ${{ matrix.sanitizer }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
-          upload-build: ${{ github.event_name != 'pull_request' }}
 
       - name: Fuzz
         uses: google/clusterfuzzlite/actions/run_fuzzers@v1
@@ -60,8 +47,8 @@ jobs:
           language: c
           sanitizer: ${{ matrix.sanitizer }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
-          mode: ${{ github.event_name == 'pull_request' && 'code-change' || 'batch' }}
-          fuzz-seconds: ${{ github.event_name == 'pull_request' && 300 || 3600 }}
+          mode: batch
+          fuzz-seconds: 3600
 
       - name: Upload what failed
         if: failure() && steps.build.outcome == 'success'

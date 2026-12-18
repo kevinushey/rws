@@ -1363,14 +1363,8 @@ test_that("a matching sample still needs the same type, size and every byte", {
     expect_true(has_feature(bytes, 28))
     expect_identical(rws_unserialize(bytes), around)
 
-    # The compact budget also applies to a single literal over 16 MiB.
-    large <- outside[3:4]
-    bytes <- rws_serialize(large, "compact")
-    expect_true(reused(bytes))
-    expect_true(has_feature(bytes, 7))
-    out <- rws_unserialize(bytes)
-    expect_identical(out, large)
-    expect_false(same_object(out[[1]], out[[2]]))
+    # Compact mode has the same budget, and writes both literals over it.
+    expect_false(reused(rws_serialize(outside, "compact")))
 
     for (n in c(16384, 16385, 2^20, 2^20 + 1)) {
       a <- random_raw(n)
@@ -1380,8 +1374,6 @@ test_that("a matching sample still needs the same type, size and every byte", {
         expect_true(reused(bytes))
         extended <- n > 2^20
         expect_identical(bytes[extension_bytes[3]] & as.raw(16), as.raw(if (extended) 16 else 0))
-        wide <- extended && mode == "compact"
-        expect_identical(bytes[flags_byte] & as.raw(128), as.raw(if (wide) 128 else 0))
         expect_identical(rws_unserialize(bytes), pair)
       }
     }
@@ -1452,6 +1444,18 @@ test_that("feature bit 28 selects the extended payload history", {
   expect_identical(rws_unserialize(with_digest(c(header, body, ref(16)))), c(values, values[17]))
   expect_error(rws_unserialize(with_digest(c(header, body, ref(17)))), "invalid payload reference")
   expect_error(rws_unserialize(with_digest(c(header, ref(0)))), "invalid payload reference")
+
+  # The extended history holds 16 MiB. A literal that leaves no room for
+  # the one before it takes that one's slot away.
+  filler <- function(n) {
+    sizes <- c(rep(2^18, n %/% 2^18), n %% 2^18)
+    length <- as.raw(c(n %/% 128^(0:2) %% 128 + 128, n %/% 128^3))
+    c(block(c(as.raw(15), length)), unlist(lapply(sizes, function(size) block(raw(size)))))
+  }
+  around <- function(n) with_digest(c(header, block(as.raw(c(17, 3))), literal(values[[1]]), filler(n), ref(0)))
+  expect_identical(rws_unserialize(around(2^24 - 16384))[[3]], values[[1]])
+  expect_error(rws_unserialize(around(2^24 - 16383)), "invalid payload reference")
+
   header[flags_byte] <- header[flags_byte] & as.raw(223)
   expect_error(rws_unserialize(with_digest(c(header, body, ref(0)))), "payload window requires")
 })
@@ -1511,21 +1515,16 @@ test_that("the payload byte budget counts skipped literals and evicts oldest fir
     for (mode in c("balanced", "compact")) {
       bytes <- rws_serialize(v, mode)
       literals <- sum(written_blocks(bytes)$size) %/% 16384
-      expect_identical(literals, 1025 + if (mode == "balanced") 64 else 0)
+      expect_identical(literals, 1025 + 64)
       expect_identical(rws_unserialize(bytes), v)
       expect_serialized_as_written(v, mode)
-      if (mode == "compact") {
-        # With only 16 MiB the final reference names an evicted slot.
-        bytes[flags_byte] <- bytes[flags_byte] & as.raw(127)
-        expect_error(rws_unserialize(redigest(bytes)), "invalid payload reference")
-      }
 
       # Adding 3 MiB to a full window has to evict both a and b before
-      # testing the next copy of b. The compact window still fits both.
+      # testing the next copy of b.
       multiple <- list(a, b, table, raw(3 * 2^20), base::sum, b[])
       bytes <- rws_serialize(multiple, mode)
       mib <- sum(written_blocks(bytes)$size) %/% 2^20
-      expect_identical(mib, if (mode == "balanced") 21 else 19)
+      expect_identical(mib, 21)
       expect_identical(rws_unserialize(bytes), multiple)
     }
   })
@@ -1590,6 +1589,52 @@ test_that("payloads are saved for reuse across native serialization", {
     Sys.setenv(RWS_DEDUP_PAYLOADS = "0")
     for (mode in c("balanced", "compact"))
       expect_identical(borrowed_size(list(x, base::sum), mode), 0)
+  })
+})
+
+test_that("the writer copies the vectors it compares later ones with only before a callback", {
+  compression_test({
+    set.seed(431)
+    x <- random_doubles(65536L)
+    y <- random_doubles(65536L)
+    size <- 8 * 65536
+
+    # A builtin makes the writer call R's serializer, and what runs then
+    # could change a vector written before it. One written after it stays
+    # where it is.
+    copies <- function(mode) {
+      expect_identical(history_copies(list(x, y), mode), 0)
+      expect_identical(history_copies(list(x, y, base::sum), mode), 2 * size)
+      expect_identical(history_copies(list(x, base::sum, y), mode), size)
+    }
+
+    # An equal vector could refer to either, whichever search looks for it.
+    Sys.unsetenv("RWS_DEDUP_PAYLOADS")
+    copies("balanced")
+    copies("compact")
+    Sys.setenv(RWS_DEDUP_PAYLOADS = "0")
+
+    # Each could be the key of a derived column.
+    Sys.unsetenv("RWS_DERIVED")
+    copies("compact")
+
+    # So could the columns of a table, and those of its subset, which are
+    # written as rows of the table's.
+    Sys.unsetenv("RWS_ROW_MAPS")
+    d <- data.frame(x = rnorm(40000L), y = rnorm(40000L))
+    train <- d[d$x > -1, ]
+    row.names(train) <- NULL
+    expect_true(has_row_map(rws_serialize(list(d, train), "compact")))
+    expect_identical(history_copies(list(d, train), "compact"), 0)
+    expect_identical(history_copies(list(d, base::sum, train), "compact"), 2 * 8 * nrow(d))
+    expect_identical(history_copies(list(d, train, base::sum), "compact"), 2 * 8 * (nrow(d) + nrow(train)))
+
+    # With every search on, each history that holds a vector copies it:
+    # the payloads and the one that a longer or shorter vector can take
+    # chunks from, and in compact mode the keys.
+    Sys.unsetenv(compression_switches)
+    expect_identical(history_copies(list(x, base::sum), "balanced"), 2 * size)
+    expect_identical(history_copies(list(x, base::sum), "compact"), 3 * size)
   })
 })
 

@@ -13,7 +13,9 @@
 # wrote filters.rws again in format 1, with R 4.6.1 on the same platform
 # in en_US.UTF-8. 56a5239 wrote float32.rws in format 1 the same way,
 # when tag 11 and bit 11 were given to float32 values (#380), as did the
-# writer of each file added since. Tests only read the checked-in files.
+# writer of each file added since. 23b48c3 wrote payload-window.rws again
+# the same way when compact mode's larger payload window and its header
+# flag, bit 7, were removed (#431). Tests only read the checked-in files.
 # Add new cases without replacing existing snapshots.
 args <- commandArgs(TRUE)
 stopifnot(length(args) == 1L, dir.exists(args[[1L]]))

@@ -284,6 +284,51 @@ jobs:
           cmake --build "$build" --parallel 4
           RWS_TEST_PACKAGE="$RUNNER_TEMP/rws-library" ctest --test-dir "$build" --output-on-failure -R '^rws-embed$'
 
+  # CRAN runs the tests of a package with compiled code under valgrind,
+  # with these options, and reports what it finds as an additional issue.
+  # Unlike the sanitizers above, valgrind reports a decision made on
+  # uninitialized memory, such as padding or the unwritten tail of a buffer
+  # reaching write(). The tests take about 50 minutes under it, so they run
+  # only daily and by hand. Only the R process that runs the tests is under
+  # valgrind, not the sessions that some tests start. What is suppressed,
+  # and why, is in tools/valgrind.supp.
+  valgrind:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    name: valgrind
+    timeout-minutes: 90
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: release
+          use-public-rspm: true
+
+      # ranger makes the threads that the suppression is for, in a test
+      # that also needs glmnet. Neither is otherwise installed, unless a
+      # cache restored by the prefix of its key happens to have them.
+      - uses: r-lib/actions/setup-r-dependencies@v2
+        with:
+          dependencies: 'c("Depends", "Imports", "LinkingTo", "Suggests")'
+          extra-packages: any::glmnet, any::ranger
+
+      - name: Install valgrind
+        run: sudo apt-get install -y --no-install-recommends valgrind
+
+      - name: Build and test the R package
+        run: |
+          cat > "$RUNNER_TEMP/Makevars" <<'EOF'
+          CFLAGS = -g -O1
+          EOF
+          export R_LIBS="$RUNNER_TEMP/rws-library"
+          mkdir "$R_LIBS"
+          R_MAKEVARS_USER="$RUNNER_TEMP/Makevars" MAKEFLAGS=-j4 R CMD INSTALL -l "$R_LIBS" .
+
+          cd tests
+          R -d "valgrind --tool=memcheck --leak-check=full --track-origins=yes --error-exitcode=1 --suppressions=$GITHUB_WORKSPACE/tools/valgrind.supp" --vanilla -f run.R
+
   # The package build leaves out the CMake build of the static library and
   # its tests: a program that embeds R, and a check that the bundled
   # Zstandard exports nothing under its own names. The library is built
