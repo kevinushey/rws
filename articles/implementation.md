@@ -300,7 +300,8 @@ code and environments do:
 | `R_findVarLocInFrame` | Writing bindings to promises or missing arguments. Reading missing arguments, and forced bindings whose promise kept its environment, which need `SET_PRENV` as well. Shadowed bindings. Before R 4.2, R must have it. |
 
 More have stand-ins. Without `R_tryWrap`, the reader copies the data of
-an ALTREP wrapper instead of sharing it. That fails for a wrapper
+an ALTREP wrapper instead of sharing it, as it does for a list before R
+4.4.0, which has the first wrappers for lists. That fails for a wrapper
 reached from inside the list it wraps, as its copy would miss the
 elements not yet read. Without `utf8locale`, rws asks R for the name of
 the native encoding. Without `R_interrupts_pending` and
