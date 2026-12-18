@@ -387,6 +387,42 @@ test_that("wrappers whose attributes lead back, reached from the elements of the
   }
 })
 
+test_that("a chain of views, each reached inside the one before, writes the list's elements once", {
+  # Each view is held by an environment in the list that is reached first
+  # while the data of the view before is written. Its own data is written
+  # there, around a twin of the list when its attribute leads back, or as a
+  # list of its own when it is a plain value. The elements are held by the
+  # list alone, so only the ids they get there let the views share them.
+  k <- 20
+  for (back in c("environment", "value")) {
+    l <- vector("list", k + 98)
+    for (i in 1:k)
+      l[[i]] <- new.env(parent = emptyenv())
+    for (i in k + 1:98)
+      l[[i]] <- runif(100)
+    skip_if(.Call(rws:::r_rws_maybe_shared, l[[k + 1]]))
+    for (i in 1:k) {
+      view <- l
+      attr(view, "back") <- if (back == "environment") new.env(parent = emptyenv()) else i
+      skip_if_not(is_altrep(view) && same_object(altrep_data1(view), l))
+      assign("view", view, envir = l[[i]])
+    }
+
+    bytes <- rws_serialize(l, compress = FALSE)
+    expect_lt(length(bytes), 8 * 100 * 98 * 1.25)
+
+    out <- rws_unserialize(bytes)
+    expect_identical(out[k + 1:98], l[k + 1:98])
+    for (i in 1:k) {
+      view <- out[[i]]$view
+      expect_identical(names(attributes(view)), "back")
+      expect_true(same_object(view[[i]], out[[i]]))
+      expect_true(same_object(view[[k + 1]], out[[k + 1]]))
+      expect_true(same_object(view[[k + 98]], out[[k + 98]]))
+    }
+  }
+})
+
 test_that("a wrapper whose attributes hold plain values keeps the data", {
   # as R writes it: the vector after it is a wrapper around it. A list in
   # the attributes is looked into, but only so far, and so are R's compact
@@ -469,8 +505,10 @@ test_that("a wrapper reached from inside the list it wraps round-trips", {
 
 # Where a list or its wrapper is reached from inside the other, both are
 # gone through, and an element that nothing else refers to is written
-# twice: see write_item(). The two that are read have equal elements, which
-# they share only where an element has an identity or other references.
+# twice if the pass outside wrote it before the pass inside began, or if the
+# pass inside is the list's own: see write_held(). The two that are read
+# have equal elements, which they share only where an element has an
+# identity or other references.
 
 # Whether that is so for the element 'i' of 'l', where 'w' may be a wrapper
 # around 'l'. Before R 4.4 it is a list of its own, and the elements have a
