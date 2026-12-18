@@ -347,6 +347,38 @@ test_that("a wrapper with metadata, reached again inside its list, is written on
   expect_identical(out[201:264], l[201:264])
 })
 
+test_that("a wrapper with metadata, reached again from its list, stays a wrapper", {
+  # The wrapper writes its list, which reaches it again from an element or
+  # from an attribute. Its list is not being written around a twin then, so
+  # it stays a wrapper that knows what it knew.
+  scope <- new.env(parent = emptyenv())
+  l <- lapply(1:100, function(i) runif(3))
+  attr(l, "scope") <- scope
+  from_attribute <- .Internal(wrap_meta(l, NA_integer_, 1L))
+  skip_if_not(is_altrep(from_attribute))
+  scope$w <- from_attribute
+
+  e <- new.env(parent = emptyenv())
+  l2 <- c(list(e), lapply(1:99, function(i) runif(3)))
+  from_element <- .Internal(wrap_meta(l2, NA_integer_, 1L))
+  e$w <- from_element
+
+  value <- list(from_attribute, l, from_element, l2)
+  bytes <- rws_serialize(value, compress = FALSE)
+  expect_lt(length(bytes), length(rws_serialize(list(l, l2), compress = FALSE)) + 300)
+
+  out <- rws_unserialize(bytes)
+  for (i in c(1, 3)) {
+    w <- out[[i]]
+    # a wrapper written as a list would be read as one
+    expect_true(is_altrep(w))
+    expect_true(same_object(w[[2]], out[[i + 1]][[2]]))
+  }
+  expect_true(same_object(altrep_data1(out[[1]]), out[[2]]))
+  expect_true(same_object(attr(out[[2]], "scope")$w, out[[1]]))
+  expect_true(same_object(out[[4]][[1]]$w, out[[3]]))
+})
+
 test_that("wrappers whose attributes lead back, reached from the attributes of their list, share it", {
   # The elements of the list are all written when its attribute leads to
   # the wrappers, so each is written around it, and its data is written

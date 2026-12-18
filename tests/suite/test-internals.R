@@ -373,6 +373,15 @@ test_that("a wrapper is read as a copy under an R without R_tryWrap", {
   expect_true(same_object(wrapped[[3]], out[[3]]))
   expect_identical(wrapped[4:5], list(1, 2))
 
+  # reached again from the attribute of its list, which is complete by then
+  scope <- new.env(parent = emptyenv())
+  attributed <- structure(list(1, 2), scope = scope)
+  wrapped <- .Internal(wrap_meta(attributed, NA_integer_, 1L))
+  scope$wrapped <- wrapped
+  out <- rws_unserialize(rws_serialize(list(wrapped, attributed)))
+  expect_identical(unclass(out[[1]])[1:2], list(1, 2))
+  expect_true(same_object(attr(out[[2]], "scope")$wrapped, out[[1]]))
+
   # earlier writers wrote it around the list itself
   expect_error(
     rws_read(file.path("fixtures", "v1", "list-wrapper.rws")),

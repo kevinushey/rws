@@ -2706,6 +2706,17 @@ static bool wrapper_reentered(rws_writer* w, SEXP x)
   return false;
 }
 
+/* Whether a twin of 'data' is being written: see write_wrapper_data(). */
+static bool twin_in_progress(rws_writer* w, SEXP data)
+{
+  for (const rws_pending* p = w->pending; p != NULL; p = p->previous) {
+    if (p->object == data && p->twin != NULL)
+      return true;
+  }
+
+  return false;
+}
+
 /* Kinds with identity, or whose ids are what keeps the file small. */
 static bool always_shared(uint8_t kind)
 {
@@ -2928,12 +2939,13 @@ static RWS_NOINLINE bool write_held(rws_writer* w, SEXP x, bool force_shared, ui
 
   /* A wrapper of a list that knows something about it is written around a
      twin of the list while the list's elements are being written (see
-     write_wrapper_data()). Reached again from the twin, it has no id yet,
-     and would be written around another twin each time. There it is a
-     list that keeps the data to itself, as below for one whose attributes
-     lead back, and takes its id at its tag. */
+     write_wrapper_data()). Reached again while a twin of its list is
+     written, it has no id yet, and would be written around another twin
+     each time. There it is a list that keeps the data to itself, as below
+     for one whose attributes lead back, and takes its id at its tag.
+     Reached again anywhere else, it is written as a wrapper once more. */
   bool reentered = kind == RWS_WRAP && type == VECSXP && !ALTREP(R_altrep_data1(x)) &&
-    wrapper_reentered(w, x);
+    wrapper_reentered(w, x) && twin_in_progress(w, R_altrep_data1(x));
   if (reentered) {
     wrapped = R_altrep_data1(x);
     kind = vector_kind(type);
