@@ -1,0 +1,316 @@
+# Compare two builds of rws on the workspaces of tools/workspaces.R.
+#
+# Install each build into a library of its own, then from the repository
+# root run
+#
+#   Rscript tools/compare-builds.R [options] <before library> <after library>
+#
+# with these options:
+#
+#   --workspaces=a,b  the workspaces to measure (default: all of them)
+#   --modes=a,b       compression modes (default: balanced,compact)
+#   --runs=n          timed runs of each build (default: 9)
+#   --definitions=f   where the workspaces are defined (default:
+#                     tools/workspaces.R). Pass a file of the same form to
+#                     measure other inputs the same way.
+#   --data=d          where downloads are kept (default: a folder in
+#                     tools::R_user_dir("rws", "cache"))
+#   --output=f        also write the results to a CSV file
+#
+# For example, to compare the working tree with the commit it is based on:
+#
+#   git worktree add ../rws-base "$(git merge-base origin/main HEAD)"
+#   R CMD INSTALL --preclean -l ../lib-base ../rws-base
+#   R CMD INSTALL --preclean -l ../lib-change .
+#   Rscript tools/compare-builds.R ../lib-base ../lib-change
+#
+# Both builds are loaded into this process with dyn.load(), and every write
+# and read calls a build's entry point directly, so the two share one heap
+# and one set of objects. Timed in separate processes, one build has
+# differed from itself by 10% or more, with where its objects landed in
+# memory. The order of the two builds alternates from run to run, and the
+# fastest run counts. To see how much noise is left, compare two copies of
+# one build, installed in two libraries.
+#
+# A workspace is built in the global environment and written to memory as
+# a named list of its variables, in the order rws_save() writes them.
+# For each workspace and mode the script reports the bytes of each build,
+# the share saved, the save and load times in milliseconds, the extra save
+# time per MiB saved, and whether the round trip is identical, meaning
+# that R's serialize() gives the same bytes for each variable read back as
+# for the original.
+#
+# Needs only R and what the selected workspaces declare. Downloads are
+# kept between runs. Not run in CI.
+
+usage <- "usage: Rscript tools/compare-builds.R [options] <before library> <after library>"
+
+# Options ------------------------------------------------------------------
+
+parse_options <- function(args) {
+  settings <- list(
+    workspaces = NULL,
+    modes = c("balanced", "compact"),
+    runs = 9L,
+    definitions = file.path("tools", "workspaces.R"),
+    data = file.path(tools::R_user_dir("rws", "cache"), "workspaces"),
+    output = NULL,
+    libraries = character()
+  )
+
+  for (arg in args) {
+    if (!startsWith(arg, "--")) {
+      settings$libraries <- c(settings$libraries, arg)
+      next
+    }
+
+    parts <- regmatches(arg, regexec("^--([a-z]+)=(.*)$", arg))[[1]]
+    if (length(parts) != 3 || !(parts[[2]] %in% c("workspaces", "modes", "runs", "definitions", "data", "output")))
+      stop("unknown option '", arg, "'\n", usage)
+
+    value <- parts[[3]]
+    settings[[parts[[2]]]] <- switch(
+      parts[[2]],
+      workspaces = ,
+      modes = strsplit(value, ",", fixed = TRUE)[[1]],
+      runs = as.integer(value),
+      value
+    )
+  }
+
+  if (length(settings$libraries) != 2)
+    stop(usage)
+  if (is.na(settings$runs) || settings$runs < 1)
+    stop("--runs must be a positive integer")
+  unknown <- setdiff(settings$modes, c("none", "fast", "balanced", "compact"))
+  if (length(unknown) > 0)
+    stop("unknown mode: ", paste(unknown, collapse = ", "))
+
+  settings
+}
+
+# Workspaces ---------------------------------------------------------------
+
+read_definitions <- function(path, selected) {
+  definitions <- new.env(parent = baseenv())
+  sys.source(path, envir = definitions)
+  workspaces <- definitions$workspaces
+  if (!is.list(workspaces) || length(workspaces) == 0 || is.null(names(workspaces)))
+    stop(path, " defines no named list 'workspaces'")
+  fields <- c("description", "data", "packages", "downloads", "code")
+  for (name in names(workspaces))
+    if (!setequal(names(workspaces[[name]]), fields))
+      stop("workspace '", name, "' needs exactly these fields: ", paste(fields, collapse = ", "))
+
+  if (is.null(selected))
+    return(workspaces)
+
+  unknown <- setdiff(selected, names(workspaces))
+  if (length(unknown) > 0)
+    stop("unknown workspace: ", paste(unknown, collapse = ", "))
+  workspaces[selected]
+}
+
+# Check every selected workspace before measuring any, so that a missing
+# package or download does not stop a run halfway.
+prepare <- function(workspaces, data) {
+  packages <- unique(unlist(lapply(workspaces, `[[`, "packages")))
+  missing <- packages[!vapply(packages, requireNamespace, TRUE, quietly = TRUE)]
+  if (length(missing) > 0)
+    stop("install these packages first: ", paste(missing, collapse = ", "))
+
+  dir.create(data, recursive = TRUE, showWarnings = FALSE)
+  options(timeout = max(600, getOption("timeout")))
+  downloads <- unlist(unname(lapply(workspaces, `[[`, "downloads")))
+  for (file in names(downloads)) {
+    path <- file.path(data, file)
+    if (file.exists(path))
+      next
+
+    message("downloading ", downloads[[file]])
+    partial <- paste0(path, ".part")
+    if (download.file(downloads[[file]], partial, mode = "wb", quiet = TRUE) != 0)
+      stop("could not download ", downloads[[file]])
+    file.rename(partial, path)
+  }
+}
+
+# The rows of a data frame that rws_save() moves ahead of other variables:
+# see table_rows() in src/rws-write.c.
+table_rows <- function(x) {
+  if (typeof(x) != "list" || !inherits(x, "data.frame") || length(x) < 2 || length(x) > 256)
+    return(0)
+  if (length(names(x)) != length(x) || is.null(.row_names_info(x, 0L)))
+    return(0)
+
+  rows <- .row_names_info(x, 2L)
+  if (rows >= 1024) rows else 0
+}
+
+# Evaluate the workspace's code in the global environment and return its
+# variables in the order rws_save() writes them: by name, with data frames
+# of at least 1,024 rows first, longest first (tables_first() in
+# src/rws-write.c).
+build_workspace <- function(workspace, data) {
+  # what a new session starts without
+  if (exists(".Random.seed", envir = globalenv(), inherits = FALSE))
+    rm(".Random.seed", envir = globalenv())
+
+  before <- ls(globalenv(), all.names = TRUE)
+  tool <- mget(before, envir = globalenv())
+  directory <- setwd(data)
+  on.exit(setwd(directory))
+  eval(workspace$code, globalenv())
+
+  for (name in before)
+    if (!identical(get(name, envir = globalenv()), tool[[name]]))
+      stop("the workspace replaced '", name, "', which compare-builds.R uses")
+
+  created <- setdiff(ls(globalenv(), all.names = TRUE, sorted = TRUE), before)
+  variables <- mget(created, envir = globalenv())
+  variables[order(-vapply(variables, table_rows, 0))]
+}
+
+remove_workspace <- function(variables) {
+  rm(list = names(variables), envir = globalenv())
+  if (exists(".Random.seed", envir = globalenv(), inherits = FALSE))
+    rm(".Random.seed", envir = globalenv())
+}
+
+# Builds -------------------------------------------------------------------
+
+load_build <- function(library) {
+  libs <- file.path(normalizePath(library, mustWork = TRUE), "rws", "libs")
+  if (nzchar(.Platform$r_arch))
+    libs <- file.path(libs, .Platform$r_arch)
+
+  dll <- dyn.load(file.path(libs, paste0("rws", .Platform$dynlib.ext)), local = TRUE, now = TRUE)
+  list(
+    serialize = getNativeSymbolInfo("r_rws_serialize", dll)$address,
+    unserialize = getNativeSymbolInfo("r_rws_unserialize", dll)$address
+  )
+}
+
+elapsed_ms <- function(start) {
+  1000 * as.numeric(difftime(Sys.time(), start, units = "secs"))
+}
+
+# Whether R's serialize() sees each variable read back as the original.
+# Variable by variable, so that at most one copy is in memory at a time.
+same_as_original <- function(restored, variables) {
+  if (!identical(names(restored), names(variables)))
+    return(FALSE)
+
+  for (name in names(variables))
+    if (!identical(serialize(restored[[name]], NULL), serialize(variables[[name]], NULL))) {
+      message("  '", name, "' differs after the round trip")
+      return(FALSE)
+    }
+  TRUE
+}
+
+measure <- function(builds, variables, mode, runs) {
+  bytes <- list()
+  same <- logical()
+  for (name in names(builds)) {
+    bytes[[name]] <- .Call(builds[[name]]$serialize, variables, mode)
+    same[[name]] <- same_as_original(.Call(builds[[name]]$unserialize, bytes[[name]]), variables)
+  }
+
+  save_ms <- c(before = Inf, after = Inf)
+  load_ms <- save_ms
+  for (run in seq_len(runs)) {
+    turns <- if (run %% 2 == 1) c("before", "after") else c("after", "before")
+    for (name in turns) {
+      start <- Sys.time()
+      .Call(builds[[name]]$serialize, variables, mode)
+      save_ms[[name]] <- min(save_ms[[name]], elapsed_ms(start))
+    }
+    for (name in turns) {
+      start <- Sys.time()
+      .Call(builds[[name]]$unserialize, bytes[[name]])
+      load_ms[[name]] <- min(load_ms[[name]], elapsed_ms(start))
+    }
+  }
+
+  saved <- length(bytes$before) - length(bytes$after)
+  data.frame(
+    mode = mode,
+    bytes_before = length(bytes$before),
+    bytes_after = length(bytes$after),
+    saved = saved / length(bytes$before),
+    save_before = save_ms[["before"]],
+    save_after = save_ms[["after"]],
+    load_before = load_ms[["before"]],
+    load_after = load_ms[["after"]],
+    ms_per_mib = if (saved > 0) (save_ms[["after"]] - save_ms[["before"]]) / (saved / 2^20) else NA_real_,
+    identical_before = same[["before"]],
+    identical_after = same[["after"]]
+  )
+}
+
+# Report -------------------------------------------------------------------
+
+before_after <- function(before, after) {
+  paste(formatC(before, format = "f", digits = 1), "->", formatC(after, format = "f", digits = 1))
+}
+
+show_results <- function(results) {
+  shown <- data.frame(
+    workspace = results$workspace,
+    mode = results$mode,
+    before = format(results$bytes_before, big.mark = ","),
+    after = format(results$bytes_after, big.mark = ","),
+    saved = sprintf("%.1f%%", 100 * results$saved),
+    `save ms` = before_after(results$save_before, results$save_after),
+    `load ms` = before_after(results$load_before, results$load_after),
+    `ms/MiB` = ifelse(is.na(results$ms_per_mib), "", formatC(results$ms_per_mib, format = "f", digits = 0)),
+    identical = ifelse(
+      results$identical_before & results$identical_after,
+      "yes",
+      paste0("before ", results$identical_before, ", after ", results$identical_after)
+    ),
+    check.names = FALSE
+  )
+  width <- options(width = 200)
+  on.exit(options(width))
+  print(shown, row.names = FALSE, right = TRUE)
+}
+
+main <- function(args) {
+  if (any(startsWith(names(Sys.getenv()), "RWS_")))
+    stop("unset the RWS_ environment variables before measuring")
+
+  settings <- parse_options(args)
+  workspaces <- read_definitions(settings$definitions, settings$workspaces)
+  prepare(workspaces, settings$data)
+  builds <- lapply(c(before = settings$libraries[[1]], after = settings$libraries[[2]]), load_build)
+
+  cat(R.version.string, "on", R.version$platform, "\n")
+  cat("before:", normalizePath(settings$libraries[[1]]), "\n")
+  cat("after: ", normalizePath(settings$libraries[[2]]), "\n")
+  cat("fastest of", settings$runs, "runs\n\n")
+
+  results <- list()
+  for (name in names(workspaces)) {
+    message("building ", name)
+    variables <- build_workspace(workspaces[[name]], settings$data)
+    for (mode in settings$modes) {
+      message("measuring ", name, ", ", mode)
+      results[[length(results) + 1]] <- cbind(
+        workspace = name,
+        measure(builds, variables, mode, settings$runs)
+      )
+    }
+    remove_workspace(variables)
+    rm(variables)
+    gc()
+  }
+
+  results <- do.call(rbind, results)
+  show_results(results)
+  if (!is.null(settings$output))
+    write.csv(results, settings$output, row.names = FALSE)
+}
+
+main(commandArgs(trailingOnly = TRUE))
