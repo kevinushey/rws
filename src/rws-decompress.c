@@ -123,7 +123,8 @@ void rws_read_block_data(rws_reader* r, const rws_block* b, uint8_t* dest)
   case RWS_FILTER_COLUMNS4:
   case RWS_FILTER_COLUMNS8:
     if (r->work[0] >= RWS_DERIVED_FIRST) {
-      if (!(r->block_versions & RWS_VERSION_DERIVED))
+      rws_features needed = r->work[0] >= RWS_SUMS_FIRST ? RWS_VERSION_SUMS : RWS_VERSION_DERIVED;
+      if (!(r->block_versions & needed))
         rws_corrupt("invalid column transform");
       rws_decode_derived(r, b->filtered_size, b->size, rws_filter_width(b->filter), dest);
     } else {

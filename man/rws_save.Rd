@@ -82,11 +82,13 @@ length so R can check those attributes. If its tail is also saved
 separately, the two copies of the tail need not be shared after loading.
 
 A list and a copy of it with other attributes share their elements, in R
-and in a file. Where one of the two is reached from inside the other, as
-when the list holds an environment that holds the copy, an element that
-nothing else refers to is written for each of them, and the two lists
-that are read have equal elements that they do not share. Environments
-and elements that something else refers to as well stay shared.
+and in a file. Where one of the two is reached from inside the other, an
+element that nothing else refers to can be written for each of them, and
+the two lists that are read then have equal elements that they do not
+share. When the list holds an environment that holds the copy, that is so
+for the elements before the environment only; when the copy holds an
+environment that holds the list, for all of them. Environments and
+elements that something else refers to as well stay shared.
 
 R's serialization also writes the global environment, and any other
 that R knows by name, by that name.
@@ -190,7 +192,9 @@ successive integers or aligning packed values to whole bytes.
 It looks for doubles produced by multiplying integers by a common
 factor or dividing by a small integer, and for doubles that are all
 single-precision floats, as read from netCDF files and rasters,
-which it can store as 32-bit floats. It also tries grouping short
+which it can store as 32-bit floats. For an array of such floats, it
+samples whether a later dimension changes less than the first, and
+stores the differences along it if so. It also tries grouping short
 numeric vectors in lists of records and samples vectors to find
 repeated data. On long columns it samples values to decide when
 to try predictions from nearby values or earlier columns.

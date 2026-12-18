@@ -54,8 +54,8 @@ test_that("version 1 fixtures cover the prediction, column and float32 methods",
     float32 <- c(float32, methods("float32"))
   }
   expect_setequal(predictions, 0:5) # Predictors 0..3 and ordered differences 4..5
-  expect_setequal(columns, 0:8)     # Column transforms 0..5 and derived columns 6..8
-  expect_setequal(float32, 0:1)     # Keys and their differences
+  expect_setequal(columns, 0:10)    # Column transforms 0..5 and derived columns 6..10
+  expect_setequal(float32, 0:2)     # Keys, their differences and those a stride back
 })
 
 test_that("objects retain their values, sharing and cycles", {
@@ -239,6 +239,7 @@ test_that("pins the sources of a selection in a full history", {
 
 check_fixture("ordered", fixture_ordered())
 check_fixture("float32", fixture_float32())
+check_fixture("float32-strides", fixture_float32_strides())
 check_fixture("text", fixture_text())
 check_fixture("strings", fixture_strings())
 check_fixture("wide", fixture_wide())
@@ -274,10 +275,14 @@ test_that("reuses a mask across widths and preserves sharing", {
 
 if (packs_decimals()) {
   check_fixture("derived", fixture_derived())
+  check_fixture("sums", fixture_sums())
   check_fixture("decimals", fixture_decimals())
 } else {
   test_that("affine prediction requires exact arithmetic", {
     expect_error(rws_read(fixture_path("derived")), "cannot be read exactly")
+  })
+  test_that("sums and differences require exact arithmetic", {
+    expect_error(rws_read(fixture_path("sums")), "cannot be read exactly")
   })
   test_that("decimals require exact arithmetic", {
     expect_error(rws_read(fixture_path("decimals")), "cannot be read exactly")

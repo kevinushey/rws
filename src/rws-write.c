@@ -268,6 +268,34 @@ static uint32_t matrix_rows(SEXP dim, size_t n)
   return (uint32_t) shape[0];
 }
 
+/* The distance between neighbours along each later dimension of an
+   array, up to the first that leaves no neighbour within a block. */
+static rws_float32_strides float32_strides(SEXP dim, size_t n)
+{
+  rws_float32_strides strides = { { 0 }, 0 };
+  if (dim == NULL || TYPEOF(dim) != INTSXP || ALTREP(dim) || XLENGTH(dim) < 2)
+    return strides;
+  const int* shape = DATAPTR_RO(dim);
+  uint64_t product = 1;
+  for (R_xlen_t j = 0; j < XLENGTH(dim); j++) {
+    if (shape[j] < 0)
+      return strides;
+    product *= (uint64_t) shape[j];
+  }
+  if (product != n)
+    return strides;
+
+  uint64_t stride = 1;
+  for (R_xlen_t j = 0; j + 1 < XLENGTH(dim) && strides.count < RWS_FLOAT32_MAX_STRIDES; j++) {
+    stride *= (uint64_t) shape[j];
+    if (stride >= RWS_BLOCK_SIZE / 8)
+      break;
+    if (stride >= 2 && (strides.count == 0 || stride != strides.strides[strides.count - 1]))
+      strides.strides[strides.count++] = (uint32_t) stride;
+  }
+  return strides;
+}
+
 static void write_payload_reference(rws_writer* w, unsigned slot, size_t size, uint32_t rows)
 {
   const rws_payloads* cache = &w->histories.payloads;
@@ -394,14 +422,22 @@ static void write_atomic(
   size_t size = (size_t) n * element_size;
   const void* data = DATAPTR_RO(elements);
   uint8_t kind = tag & RWS_KIND_MASK;
-  SEXP dim = NULL;
-  if ((w->policy.try_matrix_rows || w->policy.try_transpose) && size >= RWS_FILTER_MIN_SIZE &&
+  /* The matrix layouts and float32 strides share one lookup of the
+     dimensions. 'dim' stays NULL while the layouts are off, as it also
+     decides below whether a named vector tries rws_write_rows(). */
+  bool layouts = w->policy.try_matrix_rows || w->policy.try_transpose;
+  bool strides = kind == RWS_REAL && w->policy.try_float32_strides;
+  SEXP shape = NULL;
+  if ((layouts || strides) && size >= RWS_FILTER_MIN_SIZE &&
       (tag & RWS_FLAG_ATTR) && (kind == RWS_REAL || kind == RWS_INT))
-    dim = rws_map_attributes(x, find_attribute, R_DimSymbol);
+    shape = rws_map_attributes(x, find_attribute, R_DimSymbol);
+  SEXP dim = layouts ? shape : NULL;
   uint32_t rows = matrix_rows(dim, (size_t) n);
   uint64_t hash = 0;
   if (!payload_reference(w, kind, data, size, rows, &hash)) {
     begin_literal(w, kind, (size_t) n);
+    if (strides)
+      w->prediction.float32 = float32_strides(shape, (size_t) n);
     if (dim != NULL || !name || !rws_write_rows(w, name, data, (size_t) n, width)) {
       if (name && (kind == RWS_REAL || kind == RWS_INT))
         rws_pin_rows(w, data, (size_t) n, width);
@@ -998,6 +1034,30 @@ static SEXP frame_names(SEXP x, R_xlen_t n)
   return NULL;
 }
 
+/*
+ * Whether the elements of a list are being written further out already as
+ * they are gone through again, by a wrapper around the list that one of
+ * them leads to. The wrapper is written as a list, or around a twin of the
+ * list (see write_wrapper_data()). Elements with no references of their
+ * own have no ids (see write_held()), and in a chain of such wrappers,
+ * each reached inside the one before, every one would write them all
+ * again. So the elements of this pass get ids, and every pass further out
+ * refers to them from here on. Those that it has written already are
+ * still written twice.
+ */
+static bool elements_repeated(rws_writer* w, SEXP elements)
+{
+  bool repeated = false;
+  for (rws_filling* f = w->filling; f != NULL; f = f->previous) {
+    if (f->list == elements) {
+      f->ids = true;
+      repeated = true;
+    }
+  }
+
+  return repeated;
+}
+
 /* 'elements' as for write_atomic() */
 static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
 {
@@ -1025,7 +1085,11 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
     w->histories.row_maps = true;
     rws_plan_rows(w, names, items, (size_t) n);
   }
-  rws_filling filling = { elements, w->filling };
+  /* A list's own pass can be inside a wrapper's, but not inside another
+     of its own, so it writes its elements once more at most: see
+     write_held(). Only a wrapper's, which can be one of a chain, looks for
+     another, and an ordinary list does not walk the stack. */
+  rws_filling filling = { elements, w->filling, elements != x && elements_repeated(w, elements) };
   w->filling = &filling;
   for (R_xlen_t i = 0; i < n; i++) {
     if (i + RWS_PREFETCH_AHEAD < n) {
@@ -1042,7 +1106,7 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
     uintptr_t name = names && rws_row_column(items[i]) ? (uintptr_t) STRING_ELT(names, i) : 0;
     if (name)
       rws_unplan_rows(w->histories.derived, (size_t) i);
-    looked_up = write_value(w, items[i], false, name);
+    looked_up = write_value(w, items[i], filling.ids, name);
   }
   w->filling = filling.previous;
   rws_end_pins(w->histories.derived, &filling);
@@ -2860,9 +2924,12 @@ static RWS_NOINLINE bool write_held(rws_writer* w, SEXP x, bool force_shared, ui
      beforehand but the list having a second reference, which most lists
      have without a wrapper, so the element is written twice. That costs
      its bytes, and what is read no longer shares it; giving every element
-     of every such list an id costs more. An element that is given an id
-     whatever its references, as a wrapper that shares its data is below,
-     must be found the second time. */
+     of every such list an id costs more. Where the wrapper's pass is the
+     one inside, it gives the elements ids, so that the passes outside
+     refer to those still to come, and a chain of wrappers does not write
+     them again for each: see elements_repeated(). An element that is given
+     an id whatever its references, as a wrapper that shares its data is
+     below, must be found the second time. */
   bool shares_data = wrapped != NULL && rws_maybe_shared(wrapped);
   bool looked_up = shared || shares_data;
   if (looked_up && write_ref(w, x))

@@ -405,9 +405,11 @@ no such callback and can appear again elsewhere in the file.
 A list and a copy with different attributes usually share their
 elements. Suppose the list contains an environment that in turn
 holds the copy. In this cycle, rws writes elements that nothing else
-refers to once for each list. The environment itself stays shared,
-as do elements that other objects refer to. See `?rws_save` for
-the full list of exceptions.
+refers to once for each list if they come before the environment, and
+those after it stay shared. Where the copy holds the list instead, it
+writes all such elements once for each. The environment itself stays
+shared, as do elements that other objects refer to. See `?rws_save`
+for the full list of exceptions.
 
 ### Temporary storage
 
@@ -700,6 +702,15 @@ differences between successive keys, and compact mode also tries the
 keys themselves. The writer narrows each value with integer operations,
 not a conversion by the processor, so the reader restores every bit,
 including NaN payloads and subnormal floats.
+
+In an array, the neighbour along the first dimension is not always the
+closest value. When time comes first, the same place one step later
+can be further off than the next place at the same time. For each
+block, both modes sample whether the differences from the key one
+stride back, along a later dimension, take fewer bits, and if so store
+those instead. The block records the stride, so the reader needs no
+dimensions, and elements within a stride of the start of the block
+differ from the previous key.
 
 For a conversion such as `fahrenheit = 1.8 * celsius + 32`, compact
 mode can store the slope and offset along with the bits that differ

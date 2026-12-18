@@ -211,6 +211,10 @@ typedef struct rws_header {
    this stored filter rejects as invalid. */
 #define RWS_VERSION_FLOAT32 RWS_FEATURE(11)
 #define RWS_FILTER_FLOAT32 11
+/* Float32 differences from the key a stride back, as along a later
+   dimension of an array. The block holds the stride; see rws-filter.c. */
+#define RWS_VERSION_FLOAT32_STRIDES RWS_FEATURE(34)
+#define RWS_FLOAT32_STRIDE 2
 
 #define RWS_VERSION_DELTA RWS_FEATURE(10)
 #define RWS_FILTER_DELTA4 9
@@ -260,6 +264,10 @@ typedef struct rws_header {
    determines which feature bit and which history are required. */
 #define RWS_VERSION_DERIVED RWS_FEATURE(14)
 #define RWS_DERIVED_FIRST 6
+/* Sums and differences of two derived keys. They share the derived
+   history, so a file that uses them sets bit 14 as well. */
+#define RWS_VERSION_SUMS RWS_FEATURE(35)
+#define RWS_SUMS_FIRST 9
 #define RWS_FILTER_COLUMNS4 14
 #define RWS_FILTER_COLUMNS8 15
 
@@ -557,7 +565,8 @@ enum {
   RWS_VERSION_RECORDS | RWS_VERSION_ORDERED | RWS_VERSION_PREFIX | \
   RWS_VERSION_MATRIX_ROWS | RWS_VERSION_STRING_DELTAS | RWS_VERSION_PAYLOAD_WINDOW | \
   RWS_VERSION_ROW_MAPS | RWS_VERSION_MISSING_MASKS | RWS_VERSION_TRANSPOSE | \
-  RWS_VERSION_MATRIX_COLUMN | RWS_VERSION_ROW_PINS \
+  RWS_VERSION_MATRIX_COLUMN | RWS_VERSION_FLOAT32_STRIDES | RWS_VERSION_SUMS | \
+  RWS_VERSION_ROW_PINS \
 )
 
 /* Room for everything a block has ahead of its data. */

@@ -1929,19 +1929,25 @@ void rws_decode_double_dictionary(rws_reader* r, size_t bytes, size_t n, uint8_t
  * in the order of the values, as for ordered doubles in rws-predict.c.
  * The four bytes of each code are planes, each with its own frame:
  *
- *   method   1 byte: FLOAT32_KEYS or FLOAT32_DIFFERENCES, the keys or
- *            their zigzag differences from the previous key, the first
- *            from the key of +0
+ *   method   1 byte: FLOAT32_KEYS, FLOAT32_DIFFERENCES or FLOAT32_STRIDE,
+ *            the keys or their zigzag differences from the previous key
+ *            or from the key a stride back
  *   special  8 bytes: the double that the code UINT32_MAX stands for
+ *   stride   4 bytes, FLOAT32_STRIDE only: from 2 to one less than the
+ *            number of elements
  *   frames   one or more, which decode to the four planes in turn
  *
  * One double pattern that is not a float, most often NA, can take the
- * reserved code. It leaves the previous key as it was. The float whose
- * key is UINT32_MAX can only be that special pattern, which is that
- * float's double when nothing else needs the code.
+ * reserved code. Differences count it as the key before it, and count
+ * the key of +0 before the first element. An element closer to the
+ * start of the block than the stride differs from the previous key, so
+ * that differences from the previous key are those with a stride of 1.
+ * The float whose key is UINT32_MAX can only be that special pattern,
+ * which is that float's double when nothing else needs the code.
  */
-enum { FLOAT32_KEYS, FLOAT32_DIFFERENCES };
+enum { FLOAT32_KEYS, FLOAT32_DIFFERENCES, FLOAT32_STRIDE = RWS_FLOAT32_STRIDE };
 #define FLOAT32_HEADER 9
+#define FLOAT32_STRIDE_HEADER (FLOAT32_HEADER + 4)
 #define FLOAT32_SIGN UINT32_C(0x80000000)
 #define FLOAT32_LOW_BITS ((UINT64_C(1) << 29) - 1)
 #define FLOAT32_RESERVED UINT64_C(0x7fffffffe0000000)
@@ -2007,12 +2013,65 @@ static inline uint32_t float_pattern(uint32_t key)
   return key ^ (key & FLOAT32_SIGN ? FLOAT32_SIGN : UINT32_MAX);
 }
 
+static inline uint32_t zigzag32(uint32_t difference)
+{
+  return (difference << 1) ^ (0u - (difference >> 31));
+}
+
+/* The bits that 'code' takes, counting zero as one bit. */
+static inline unsigned code_bits(uint32_t code)
+{
+#if defined(__GNUC__) || defined(__clang__)
+  return 32 - (unsigned) __builtin_clz(code | 1);
+#else
+  unsigned bits = 1;
+  while (code >>= 1)
+    bits++;
+  return bits;
+#endif
+}
+
+/*
+ * Sampling encodes at most one stride: the one whose differences take
+ * the fewest bits against those from the previous key, at every 16th
+ * element. A stride whose differences take more bits is not encoded at
+ * all, which spares arrays whose first dimension changes least. Zero if
+ * none takes fewer.
+ */
+static uint32_t sample_strides(
+  const uint32_t* keys,
+  const uint32_t* filled,
+  size_t count,
+  const rws_float32_strides* strides
+) {
+  uint32_t chosen = 0;
+  uint64_t chosen_bits = 1, chosen_base = 0;
+  for (unsigned j = 0; j < strides->count; j++) {
+    uint32_t stride = strides->strides[j];
+    uint64_t bits = 0, base = 0;
+    for (size_t i = stride; i < count; i += 16) {
+      if (keys[i] == UINT32_MAX)
+        continue;
+      bits += code_bits(zigzag32(keys[i] - filled[i - stride]));
+      base += code_bits(zigzag32(keys[i] - filled[i - 1]));
+    }
+    if (bits < base && bits * chosen_base < chosen_bits * base) {
+      chosen = stride;
+      chosen_bits = bits;
+      chosen_base = base;
+    }
+  }
+  return chosen;
+}
+
 /* Return zero unless the payload is smaller than both 'n' and 'limit'. */
 size_t rws_encode_float32(
   rws_block_workspace* w,
   const uint8_t* data,
   size_t n,
   bool try_keys,
+  const rws_float32_strides* strides,
+  rws_search search,
   size_t limit,
   uint8_t* dest,
   uint8_t* scratch
@@ -2036,27 +2095,67 @@ size_t rws_encode_float32(
     keys[i] = UINT32_MAX;
   }
 
+  /* A stride looks back at the filled keys, where an element that takes
+     the reserved code repeats the key before it. The codes hold a block
+     of four-byte values twice over. */
+  uint32_t* filled = w->codes + count;
+  bool stridden = search != RWS_SKIP && strides->count > 0;
+  if (stridden) {
+    uint32_t last = FLOAT32_SIGN;
+    for (size_t i = 0; i < count; i++)
+      filled[i] = last = keys[i] == UINT32_MAX ? last : keys[i];
+  }
+
+  /* Each candidate is a method and a stride. A sampled stride takes the
+     place of the differences from the previous key: encoding both came
+     to the same sizes on every array in tools/float32.md, and took up
+     to 29% longer to write. */
+  uint32_t candidates[2 + RWS_FLOAT32_MAX_STRIDES][2];
+  unsigned tried = 0;
+  if (try_keys) {
+    candidates[tried][0] = FLOAT32_KEYS;
+    candidates[tried++][1] = 0;
+  }
+  uint32_t sampled = stridden && search == RWS_SAMPLE ? sample_strides(keys, filled, count, strides) : 0;
+  candidates[tried][0] = sampled ? FLOAT32_STRIDE : FLOAT32_DIFFERENCES;
+  candidates[tried++][1] = sampled ? sampled : 1;
+  for (unsigned j = 0; stridden && search == RWS_FULL && j < strides->count; j++) {
+    if (strides->strides[j] >= count)
+      continue;
+    candidates[tried][0] = FLOAT32_STRIDE;
+    candidates[tried++][1] = strides->strides[j];
+  }
+
   size_t best = n < limit ? n : limit;
   uint8_t* planes = (uint8_t*) w->wholes;
-  for (unsigned method = try_keys ? FLOAT32_KEYS : FLOAT32_DIFFERENCES; method <= FLOAT32_DIFFERENCES; method++) {
+  for (unsigned c = 0; c < tried; c++) {
+    uint32_t method = candidates[c][0], stride = candidates[c][1];
+    bool reserved = false;
     /* From zero, the key of +0 would be the reserved code. */
     uint32_t previous = FLOAT32_SIGN;
-    bool reserved = false;
     for (size_t i = 0; i < count; i++) {
       uint32_t code = keys[i];
-      if (method == FLOAT32_DIFFERENCES && code != UINT32_MAX) {
-        uint32_t diff = code - previous;
-        previous = code;
-        code = (diff << 1) ^ (0u - (diff >> 31));
+      if (method != FLOAT32_KEYS && code != UINT32_MAX) {
+        uint32_t base = method == FLOAT32_STRIDE && i >= stride ? filled[i - stride] : previous;
+        code = zigzag32(code - base);
+        previous = keys[i];
         reserved |= code == UINT32_MAX;
       }
       for (unsigned j = 0; j < 4; j++)
         planes[j * count + i] = (uint8_t) (code >> (8 * j));
     }
-    if (reserved)
+    if (reserved) {
+      /* Only a difference of 2^31 takes the reserved code, so the
+         differences that the sampled stride displaced may still fit. */
+      if (method == FLOAT32_STRIDE && stride == sampled) {
+        candidates[tried][0] = FLOAT32_DIFFERENCES;
+        candidates[tried++][1] = 1;
+      }
       continue;
+    }
 
-    size_t used = FLOAT32_HEADER;
+    size_t header = method == FLOAT32_STRIDE ? FLOAT32_STRIDE_HEADER : FLOAT32_HEADER;
+    size_t used = header;
     for (unsigned j = 0; j < 4 && used < best; j++) {
       size_t size = rws_zstd_compress(w->encoder, planes + j * count, count, scratch + used, best - used);
       used = size ? used + size : best;
@@ -2064,18 +2163,28 @@ size_t rws_encode_float32(
     if (used < best) {
       dest[0] = (uint8_t) method;
       memcpy(dest + 1, &special, 8);
-      memcpy(dest + FLOAT32_HEADER, scratch + FLOAT32_HEADER, used - FLOAT32_HEADER);
+      if (method == FLOAT32_STRIDE)
+        memcpy(dest + FLOAT32_HEADER, &stride, 4);
+      memcpy(dest + header, scratch + header, used - header);
       best = used;
     }
   }
   return best < n && best < limit ? best : 0;
 }
 
+static inline uint32_t plane_code(const uint8_t* planes, size_t count, size_t i)
+{
+  return (uint32_t) planes[i] | (uint32_t) planes[count + i] << 8 |
+         (uint32_t) planes[2 * count + i] << 16 | (uint32_t) planes[3 * count + i] << 24;
+}
+
 void rws_decode_float32(rws_reader* r, size_t bytes, size_t n, uint8_t* dest)
 {
   size_t count = n / 8;
   unsigned method = r->work[0];
-  if (bytes <= FLOAT32_HEADER || method > FLOAT32_DIFFERENCES)
+  size_t header = method == FLOAT32_STRIDE ? FLOAT32_STRIDE_HEADER : FLOAT32_HEADER;
+  if (bytes <= header || method > FLOAT32_STRIDE ||
+      (method == FLOAT32_STRIDE && !(r->block_versions & RWS_VERSION_FLOAT32_STRIDES)))
     rws_corrupt("invalid float32 block");
 
   /* Only one double can stand for the reserved code. */
@@ -2085,23 +2194,38 @@ void rws_decode_float32(rws_reader* r, size_t bytes, size_t n, uint8_t* dest)
   if (narrow_float(special, &pattern) && float_key(pattern) != UINT32_MAX)
     rws_corrupt("invalid float32 block");
 
+  /* A stride of 1 is that of the previous key's differences. */
+  uint32_t stride = 1;
+  if (method == FLOAT32_STRIDE) {
+    memcpy(&stride, r->work + FLOAT32_HEADER, 4);
+    if (stride < 2 || stride >= count)
+      rws_corrupt("invalid float32 block");
+  }
+
   uint8_t* planes = (uint8_t*) r->codes;
-  if (!rws_zstd_decompress(r->decoder, r->work + FLOAT32_HEADER, bytes - FLOAT32_HEADER, planes, 4 * count))
+  if (!rws_zstd_decompress(r->decoder, r->work + header, bytes - header, planes, 4 * count))
     rws_corrupt("invalid float32 frame");
 
+  /* Differences a stride back need the keys before them, which go
+     where the frames were. */
+  uint8_t* keys = r->work;
   uint32_t previous = FLOAT32_SIGN;
   for (size_t i = 0; i < count; i++) {
-    uint32_t code = (uint32_t) planes[i] | (uint32_t) planes[count + i] << 8 |
-                    (uint32_t) planes[2 * count + i] << 16 | (uint32_t) planes[3 * count + i] << 24;
+    uint32_t code = plane_code(planes, count, i);
     uint64_t bits = special;
     if (code != UINT32_MAX) {
       uint32_t key = code;
-      if (method == FLOAT32_DIFFERENCES) {
-        key = previous + ((code >> 1) ^ (0u - (code & 1)));
+      if (method != FLOAT32_KEYS) {
+        uint32_t base = previous;
+        if (method == FLOAT32_STRIDE && i >= stride)
+          memcpy(&base, keys + 4 * (i - stride), 4);
+        key = base + ((code >> 1) ^ (0u - (code & 1)));
         previous = key;
       }
       bits = widen_float(float_pattern(key));
     }
+    if (method == FLOAT32_STRIDE)
+      memcpy(keys + 4 * i, &previous, 4);
     memcpy(dest + 8 * i, &bits, 8);
   }
 }

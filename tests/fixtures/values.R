@@ -73,6 +73,22 @@ fixture_derived <- function() {
   list(a, a %% 100L, y)
 }
 
+# Fitted values as the response less the residuals, a total of the
+# same two with special values, and an integer difference. A missing
+# term predicts zero.
+fixture_sums <- function() {
+  a <- fixture_keys()
+  b <- as.integer((seq_along(a)^2 * 107) %% 65521)
+  # IEEE 754 rounds square roots exactly, unlike logarithms.
+  y <- sqrt(a + 0.5)
+  r <- b / 8192 - 3
+  y[5] <- NA_real_
+  total <- y + r
+  total[2:4] <- c(fixture_negative_zero, fixture_nan, Inf)
+  b[7] <- NA_integer_
+  list(y, r, y - r, total, a, b, a - b)
+}
+
 fixture_row_maps <- function() {
   id <- fixture_keys(1025L)
   d <- data.frame(id = id, value = (id %% 193L) * 2^-10)
@@ -122,6 +138,19 @@ fixture_float32 <- function() {
   smooth[c(1, 100, 500)] <- c(fixture_negative_zero, 2^-149, -Inf)
   narrow[c(2, 300, 900)] <- c(NA_real_, NA_real_, fixture_nan)
   list(smooth, narrow)
+}
+
+# A float32 grid with time first: hundredths that jump along the first
+# dimension and change little along the others, whose differences a
+# stride of 16 back win. The element a stride after a missing value
+# differs from the key before that value.
+fixture_float32_strides <- function() {
+  a <- fixture_keys(4608L)
+  hundredths <- outer(outer(28000L + fixture_keys(16L) %% 1001L - 500L, 3L * 1:24, "+"), 40L * 1:12, "+")
+  values <- (as.vector(hundredths) + a %% 5L - 2L) / 100
+  x <- array(readBin(writeBin(values, raw(), size = 4L), "double", length(values), size = 4L), c(16L, 24L, 12L))
+  x[c(3, 2000)] <- NA_real_
+  x
 }
 
 fixture_vector_chunks <- function() {

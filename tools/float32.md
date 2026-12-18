@@ -18,16 +18,17 @@ doubles: whole numbers and decimals have better encodings.
 Each float's 32-bit pattern becomes a key in the order of the values,
 as for ordered doubles: positive patterns gain the sign bit and
 negative ones are inverted. The code of each element is its key
-(method 0) or the zigzag difference from the previous key (method 1),
-the first from the key of +0.
+(method 0), the zigzag difference from the previous key (method 1),
+the first from the key of +0, or that from the key a stride back
+(method 2, [below](#differences-along-a-later-dimension)).
 The code `UINT32_MAX` stands for the one other double, whose eight bytes
 the block stores, and leaves the previous key as it was. The float whose
 key is `UINT32_MAX` can only be written as that double. The four bytes
 of each code are planes, and each plane has its own Zstandard frame.
 
 Filter tag 11 holds the method byte, the eight bytes of the double that
-the reserved code stands for, and frames that decode to the four planes
-in turn. Bit 11 and tag 11 were first the XOR encoding (#368), which
+the reserved code stands for, the stride for method 2, and frames that
+decode to the four planes in turn. Bit 11 and tag 11 were first the XOR encoding (#368), which
 development builds always compressed with Zstandard. This filter is
 stored, so the reader rejects those blocks as invalid rather than
 misreading them.
@@ -105,7 +106,122 @@ same in both modes, with save times within 4% either way, the noise of
 the measurement: 469.2 against 469.4 ms balanced and 1,871.9 against
 1,872.7 ms compact for the workspace.
 
-## Not tried
+## Differences along a later dimension
 
-Differences along a second dimension of an array with `dim`, such as
-the previous row or the previous time step, which #380 suggests next.
+In an array, the element before is not always the closest value. With
+time first, as in NCEP txy, the same place six hours on is further off
+than the next place at the same time. With latitude first, the next
+latitude is further off than the next longitude.
+
+A float32 block can store the differences from the key a stride back
+(method 2), with the stride in four bytes after the special double.
+Elements closer to the start of the block than the stride differ from
+the previous key, and the element that takes the reserved code counts
+as the key before it, so that a later element can refer to it. Streams
+with such a block set bit 34, which requires bit 11.
+
+The candidate strides are the distances between neighbours along each
+dimension after the first, as long as they leave a neighbour within a
+block of 32,768 doubles: for a 73 × 144 × 400 array, 73 and 10,512. For
+each block, both modes compare the bits that the zigzag differences
+take, at every 16th element, with those a stride back. If a stride
+takes fewer, that stride is encoded in place of the differences from
+the previous key; otherwise nothing changes. Only keys 2^31 apart make
+a difference of the reserved code; if the stride's differences meet
+one, the encoder tries those from the previous key after all. Set
+`RWS_FLOAT32_STRIDES=0` to disable strides, or `1` to make balanced
+mode encode every stride as well as the differences. Compact mode
+samples either way.
+
+### Measurements
+
+Bits per value of NOAA's grids and terra's rasters, written to memory
+at c4f0a52 and at 9efb07f on an Apple M4 Pro with R 4.6.1. Times are
+the fastest of 15 runs in one process with both builds loaded. The
+last column is the extra time to save and load once, per MiB saved.
+
+- NCEP and CPC are the files above, with yxt the order of
+  `terra::as.array()`.
+- Wind: NCEP `uwnd.sig995.2023.nc`, the first 400 steps, which has
+  more noise than temperatures.
+- Rain: CPC `precip.2023.nc`, the first 60 days, mostly zero on land
+  and missing at sea.
+
+| Data | Mode | Before | After | Saved | Save ms | Load ms | ms/MiB |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| NCEP txy | balanced | 10.29 | 8.75 | 15% | 102 → 103 | 14 → 14 | 1 |
+| NCEP txy | compact | 10.05 | 8.75 | 13% | 209 → 211 | 12 → 14 | 5 |
+| NCEP yxt | balanced | 10.82 | 9.46 | 13% | 113 → 116 | 14 → 14 | 5 |
+| NCEP yxt | compact | 10.82 | 9.46 | 13% | 210 → 213 | 14 → 14 | 5 |
+| CPC txy | balanced | 5.79 | 5.62 | 3% | 238 → 237 | 24 → 26 | 4 |
+| CPC yxt | balanced | 6.78 | 6.56 | 3% | 294 → 290 | 41 → 42 | < 0 |
+| CPC land days | balanced | 23.58 | 22.14 | 6% | 32 → 33 | 9.5 → 10 | 3 |
+| CPC land days | compact | 23.54 | 22.14 | 6% | 167 → 169 | 9.6 → 10 | 4 |
+| Wind txy | balanced | 16.32 | 15.62 | 4% | 97 → 111 | 24 → 21 | 33 |
+| Wind yxt | balanced | 15.83 | 15.58 | 2% | 94 → 106 | 25 → 22 | 75 |
+| Rain txy | balanced | 5.05 | 4.81 | 5% | 430 → 431 | 37 → 45 | 21 |
+| Rain txy | compact | 4.70 | 4.61 | 2% | 572 → 579 | 48 → 46 | 28 |
+| Rain yxt | balanced | 5.35 | 5.14 | 4% | 337 → 331 | 45 → 53 | 6 |
+| `elev_vinschgau.tif` | balanced | 11.22 | 11.12 | 1% | 2.8 → 2.8 | 0.1 → 0.2 | |
+
+CPC txy and yxt saved the same in compact mode. NCEP xyt, wind xyt,
+the land cells of CPC, whose stride is longer than a block, and
+`sent2_L2A_2024-08-24.tif` came out byte for byte the same in both
+modes, in the same time, as did rain xyt in compact mode. A few blocks
+of CPC xyt and of rain xyt in balanced mode took a stride, and the
+files came out 0.02% and 0.04% smaller. In compact mode, palette
+blocks keep most of the wind, and keys most of the rain.
+
+Wind and rain cost more time per MiB than the 20 ms budget of #299.
+On wind txy, 62 of the 131 blocks became stride blocks where main
+wrote them with Zstandard alone; writing took 14 ms longer and reading
+2 ms less.
+
+Encoding every stride saved 5.7% more on NCEP points, 9.12 bits
+instead of 9.67, from the stride of a time step, which the sample
+missed. It saved 0.5% more on NCEP txy and at most 0.05% on the others.
+At 9efb07f, where `RWS_FLOAT32_STRIDES=1` did this in compact mode too,
+it wrote NCEP xyt 13% slower and CPC xyt 9% slower there for nothing,
+so compact mode samples as balanced mode does. A prototype that encoded
+the sampled stride as well as the differences came to the same sizes
+on the ten arrays it was run on, and wrote them up to 29% slower.
+
+The sample counts bits, which follow how large the differences are,
+while Zstandard gains from how few distinct values they take. On these
+grids the two agreed, but not on synthetic arrays of linear steps plus
+uniform noise, where a smaller step means fewer bits and no less noise.
+On an 8 × 8 × 400 grid with steps of 0.03 and 0.40 along the later
+dimensions, the sample took the stride of 8, and encoding every
+stride took that of 64 and came out about 10% smaller. In a fuzz of 300
+such arrays of 2 to 4 dimensions, with missing and other special
+values, 10 of the 600 writes in both modes came out larger than without
+strides, by up to 16%. Before the fallback for the reserved code, 24
+did, by up to 65%.
+
+On data that is not a float32 array, nothing changes: in balanced and
+compact modes, strides share the matrix layouts' lookup of `dim`. The
+inputs of `tools/encodings.R`, `ggplot2::diamonds`,
+`nycflights13::weather`, a linear model on the diamonds, `volcano` and a
+matrix of uniform doubles came out byte for byte the same in both
+modes.
+
+### Not kept
+
+These were measured with a program outside the package. Where float32
+blocks won every block, it came to the sizes above within 0.01 bits.
+
+- The 2-D Lorenzo predictor, the key before plus the key a stride
+  back less the key a stride before that, saved 1% to 3% more than the
+  stride alone on smooth temperatures: CPC txy 5.47 bits against
+  5.62, CPC land days 21.59 against 22.14, NCEP xyt 9.01 against 9.09.
+  It did worse on NCEP yxt, 9.76 against 9.45, and on rain, and took
+  twice the bits of the stride on wind: 31.11 against 15.91 on wind
+  txy. The 3-D Lorenzo predictor did no better than the 2-D one on any
+  array.
+- Reaching into the previous block for neighbours saved at most 1.7%
+  more, except 3% on the land cells of CPC, whose stride is longer than
+  a block. Blocks would then depend on each other.
+- Picking among strides and Lorenzo predictors by the bits of their
+  differences chose the Lorenzo predictor on NCEP yxt, where the
+  stride was 3% smaller. Bits approximate what Zstandard makes of four
+  byte planes only roughly.

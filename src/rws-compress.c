@@ -1483,8 +1483,13 @@ static size_t process_block(
       rws_is_element_width(width) && n >= RWS_FILTER_MIN_SIZE) {
     /* Preserve the current winner while the next trial uses the other
        two buffers. A trial can itself compare several frames. */
-    size_t rows[] = { w->prediction.key_rows, w->prediction.column_rows, w->prediction.derived_rows };
-    for (unsigned i = 0; i < 3; i++) {
+    size_t rows[] = {
+      w->prediction.key_rows,
+      w->prediction.column_rows,
+      w->prediction.derived_rows,
+      w->prediction.derived_rows
+    };
+    for (unsigned i = 0; i < 4; i++) {
       if (!rows[i])
         continue;
       uint8_t* dest = search.best.data == buffer ? second : buffer;
@@ -1494,8 +1499,10 @@ static size_t process_block(
         size = rws_encode_prediction(w, data, n, width, search.best.size, dest, scratch);
       else if (i == 1)
         size = rws_encode_columns(w, data, n, width, dest, scratch);
-      else
+      else if (i == 2)
         size = rws_encode_derived(w, data, n, width, dest);
+      else
+        size = rws_encode_sums(w, data, n, width, dest);
       unsigned filter = i ? (width == 4 ? RWS_FILTER_COLUMNS4 : RWS_FILTER_COLUMNS8)
                           : (width == 4 ? RWS_FILTER_PREDICT4 : RWS_FILTER_PREDICT8);
       consider_filter(&search, dest, size, RWS_CODEC_STORED, filter, NULL);
@@ -1516,7 +1523,17 @@ static size_t process_block(
        some where time was the fastest dimension, for under 2% overall
        and about as much time again as the differences (tools/float32.md). */
     bool try_keys = w->policy.mode == RWS_COMPACT;
-    size_t size = rws_encode_float32(space, data, n, try_keys, search.length + search.best.size, dest, scratch);
+    size_t size = rws_encode_float32(
+      space,
+      data,
+      n,
+      try_keys,
+      &w->prediction.float32,
+      w->policy.try_float32_strides,
+      search.length + search.best.size,
+      dest,
+      scratch
+    );
     consider_filter(&search, dest, size, RWS_CODEC_STORED, RWS_FILTER_FLOAT32, trial);
   }
 

@@ -509,6 +509,7 @@ typedef struct rws_compression_policy {
   bool try_double_dictionary;
   bool try_scales;
   bool try_float32;
+  rws_search try_float32_strides;
   rws_search try_delta;
   bool try_patches;
   bool try_grid;
@@ -547,6 +548,16 @@ typedef struct rws_block_workspace {
   uint8_t* split;   /* whole block and possible subdivisions, allocated on demand */
 } rws_block_workspace;
 
+/* Distances between neighbours along the later dimensions of an array,
+   for float32 differences; see rws_encode_float32(). Each is at least
+   twice the one before, from 2 to below a block's 2^15 doubles, so a
+   block holds at most 14. */
+#define RWS_FLOAT32_MAX_STRIDES 14
+typedef struct rws_float32_strides {
+  uint32_t strides[RWS_FLOAT32_MAX_STRIDES];
+  unsigned count;
+} rws_float32_strides;
+
 /* Active only while encoding one payload. A dictionary can advance
    the histories between blocks. Each trial sees fixed key positions. */
 typedef struct rws_prediction {
@@ -557,6 +568,7 @@ typedef struct rws_prediction {
   size_t start;
   bool lookup_tried;
   uint8_t lookup[3]; /* one-based indices, zero for unused keys */
+  rws_float32_strides float32; /* of the array being written as it is */
 } rws_prediction;
 
 /* Keys added to a writer's tables since the last callback, and the vectors
@@ -573,7 +585,8 @@ typedef struct rws_pins {
    see wrap_data() and list_in_progress(). */
 typedef struct rws_filling {
   SEXP list;
-  const struct rws_filling* previous;
+  struct rws_filling* previous;
+  bool ids; /* writer: its elements from here on get ids; see elements_repeated() */
 } rws_filling;
 
 /* An object that the writer is in the middle of, or has read and is about
@@ -653,7 +666,7 @@ typedef struct rws_writer {
   SEXP wrapper_source;   /* the last method list seen there */
   SEXP wrappers;         /* methods for this write, or NULL */
   const struct rws_pending* pending; /* wrappers and classed objects waiting for a postorder id */
-  const rws_filling* filling;        /* lists whose elements are being written */
+  rws_filling* filling;              /* lists whose elements are being written */
   rws_table custom;  /* wrapped objects, separate from vectors that can lend their data */
   rws_table table;   /* objects and strings; their addresses never collide */
   uint32_t n_objects;
@@ -977,7 +990,7 @@ typedef struct rws_reader {
   SEXP root_env;    /* RWS_ROOT_ENV resolves to this; NULL when reading an object */
   SEXP unlocked;    /* workspace binding to lock again if assignment fails */
   SEXP target_names; /* NULL until shadowed_by_name() lists them */
-  const struct rws_filling* filling; /* lists whose elements are being read; see read_list() */
+  struct rws_filling* filling;       /* lists whose elements are being read; see read_list() */
 
 
   /* The variable of a workspace that is being read, for a message. */
@@ -1132,6 +1145,8 @@ size_t rws_encode_float32(
   const uint8_t* data,
   size_t n,
   bool try_keys,
+  const rws_float32_strides* strides,
+  rws_search search,
   size_t limit,
   uint8_t* dest,
   uint8_t* scratch
@@ -1174,6 +1189,7 @@ void rws_decode_columns(rws_reader* r, size_t bytes, size_t n, unsigned width, u
 unsigned rws_column_stat(unsigned method);
 
 size_t rws_encode_derived(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest);
+size_t rws_encode_sums(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest);
 void rws_decode_derived(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest);
 
 size_t rws_encode_ordered(rws_writer* w, const uint8_t* data, size_t n, uint8_t* dest, uint8_t* scratch);
