@@ -102,6 +102,9 @@ sample suggests a saving.</li>
 <strong>opt-in</strong> means it skips the encoding unless the
 switch is <code>1</code>.</li>
 <li>
+<strong>indexes</strong> means it does only in the index of a row
+dictionary.</li>
+<li>
 <strong>—</strong> means the mode never tries it.</li>
 </ul>
 <p>Writes with <code>compress = FALSE</code> use none of these
@@ -166,7 +169,7 @@ exceptions</td>
 <td align="left">Reusing a choice on similar blocks</td>
 <td align="center">yes</td>
 <td align="center">yes</td>
-<td align="center">—</td>
+<td align="center">indexes</td>
 <td align="left"></td>
 <td align="right"></td>
 </tr>
@@ -446,11 +449,19 @@ exceptions</td>
 <td align="left">Matrix row dictionary</td>
 <td align="center">—</td>
 <td align="center">sampled</td>
-<td align="center">yes</td>
+<td align="center">sampled</td>
 <td align="left"><code>RWS_MATRIX_ROWS</code></td>
 <td align="right">23</td>
 </tr>
 <tr class="odd">
+<td align="left">One-column row dictionary</td>
+<td align="center">—</td>
+<td align="center">sampled</td>
+<td align="center">sampled</td>
+<td align="left"><code>RWS_MATRIX_ROWS</code></td>
+<td align="right">23, 33</td>
+</tr>
+<tr class="even">
 <td align="left">Wide matrices</td>
 <td align="center">—</td>
 <td align="center">opt-in</td>
@@ -465,9 +476,11 @@ chunks use the history of equal payloads, so
 <code>RWS_DEDUP_PAYLOADS=0</code> turns all three off. Group lookup
 needs the full prediction search, so trying it in balanced mode takes
 both <code>RWS_GROUP_LOOKUP=1</code> and <code>RWS_PREDICT=1</code>.
-<code>RWS_MATRIX_ROWS=0</code> disables both matrix layouts. A build
-without exact IEEE 754 double division skips the grid and per-element
-scales.</p>
+<code>RWS_MATRIX_ROWS=0</code> disables all three matrix layouts. For
+the row dictionaries, <code>RWS_MATRIX_ROWS=1</code> keeps the sample
+but tries blocks of under two bits per element, which balanced mode
+otherwise skips. A build without exact IEEE 754 double division skips
+the grid and per-element scales.</p>
 </div>
 <div class="section level2">
 <h2 id="what-each-encoding-saved">What each encoding saved<a class="anchor" aria-label="anchor" href="#what-each-encoding-saved"></a>
@@ -836,6 +849,16 @@ still costs the time of its trial.</p>
 <td align="right">2.8 → 1.1</td>
 </tr>
 <tr class="even">
+<td align="left">One-column row dictionary</td>
+<td align="left">balanced</td>
+<td align="left">fitted values for 3,000 doses</td>
+<td align="right">342,553</td>
+<td align="right">177,198</td>
+<td align="right">48%</td>
+<td align="right">2.0 → 2.6</td>
+<td align="right">0.6 → 0.3</td>
+</tr>
+<tr class="odd">
 <td align="left">Wide matrices</td>
 <td align="left">compact</td>
 <td align="left">four rows of 50,000 integers</td>
@@ -851,8 +874,10 @@ still costs the time of its trial.</p>
 and the bundled Zstandard on an Apple M4 Pro, except the float32 row,
 which comes from commit <code>56a5239</code>. Sizes depend only on the
 build and the input. Each time is the median over three R processes of
-the fastest of seven runs. <code>tools/encodings.R</code> in the source
-repository builds the inputs and repeats the measurements.</p>
+the fastest of seven runs. The one-column row dictionary was measured
+the same way at commit <code>9e601e4</code>.
+<code>tools/encodings.R</code> in the source repository builds the
+inputs and repeats the measurements.</p>
 <div class="section level3">
 <h3 id="when-encodings-overlap">When encodings overlap<a class="anchor" aria-label="anchor" href="#when-encodings-overlap"></a>
 </h3>
@@ -889,7 +914,10 @@ decimal places pack as whole numbers over a power of ten. Up to three
 distinct exceptions, such as <code>NA</code> or negative zero, keep
 their exact bits. Fast and balanced modes reuse the choice made on a
 full block for up to seven blocks that look similar. Compact mode
-considers every block on its own.</p>
+considers every block on its own, except in the index of a row
+dictionary. It searches those blocks as balanced mode does, adding
+patches, integer differences and, in blocks where many rows repeat the
+one before, unshuffled frames.</p>
 <p>For blocks of at least 8,192 doubles, the <strong>outlier
 plan</strong> packs a narrower range and keeps up to three outlying
 values as exceptions. <strong>Subdivision</strong> splits a block into
@@ -1016,7 +1044,10 @@ or the end of the most recent vector of 256 KiB to 16 MiB (<a href="https://gith
 <p>The <strong>matrix row dictionary</strong> stores each distinct row
 of a tall integer or double matrix once, sorted, with an index per row.
 On the flight analysis in the benchmark, it took the QR matrix of a
-linear model from 39.8 MB to 12.1 MB in balanced mode. <strong>Wide
+linear model from 39.8 MB to 12.1 MB in balanced mode. The
+<strong>one-column row dictionary</strong> stores other integer and
+double vectors the same way, when a sample shows many distinct values
+repeating far apart, as fitted values and residuals do. <strong>Wide
 matrices</strong> of 2 to 16 rows store each row as its own run of
 blocks (<a href="https://github.com/kevinushey/rws/blob/main/tools/matrix-rows.md" class="external-link">matrix-rows.md</a>).</p>
 </div>
@@ -1046,7 +1077,7 @@ divided by three.</p>
 <span><span class="va">thirds</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/sample.html" class="external-link">sample.int</a></span><span class="op">(</span><span class="fl">10000L</span>, <span class="fl">65536</span>, replace <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span> <span class="op">/</span> <span class="fl">3</span></span>
 <span><span class="fu">compare</span><span class="op">(</span><span class="va">thirds</span>, <span class="st">"balanced"</span>, <span class="st">"RWS_GRID"</span><span class="op">)</span></span></code></pre></div>
 <pre><code><span><span class="co">##    off     on </span></span>
-<span><span class="co">## 190398 114744</span></span></code></pre>
+<span><span class="co">## 111141 111141</span></span></code></pre>
 <p>Use the encoding’s switch and the mode that tries it from the table
 above. A switch set to <code>1</code> shows what an opt-in encoding
 would save in balanced mode.</p>

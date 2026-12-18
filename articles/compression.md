@@ -106,7 +106,7 @@ outliers, split a block into smaller ranges or align packed values to
 whole bytes. Compact mode tries more encodings on each block, even when
 the sample suggests little benefit.
 
-## Matrices in fitted models
+## Fitted models
 
 A linear model keeps a QR matrix. When many observations have the same
 predictors, rows of this matrix can repeat. Balanced and compact modes
@@ -132,6 +132,21 @@ identical(rws_unserialize(rws_serialize(qr_matrix)), qr_matrix)
 ```
 
     ## [1] TRUE
+
+Fitted values, residuals and weights have one value per observation.
+When observations share predictors, thousands of distinct values can
+repeat far apart. Balanced and compact modes can then store a vector as
+a matrix with one column: each distinct value once, and an index.
+
+``` r
+
+dose <- sample(1:3000 / 10, 100000, replace = TRUE)
+outcome <- log(dose) + rnorm(length(dose))
+sizes(fitted(lm(outcome ~ log(dose))))
+```
+
+    ##     none     fast balanced  compact 
+    ##   800267   344265   178810   170742
 
 Both modes compare the compressed sizes before choosing the row
 dictionary. The comparison can add time even when it saves no space.
