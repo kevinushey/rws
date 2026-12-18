@@ -9,8 +9,13 @@
 # second uses the defaults of the mode that enables it. Times are the
 # minimum of several runs in milliseconds. A case whose sizes match means
 # the encoding never won on that input. Needs bench.
+#
+# An input that does not come back as it was written stops the run, and is
+# saved in the working directory: see tools/round-trip.R.
 
 library(rws)
+
+source(file.path("tools", "round-trip.R"))
 
 if (any(startsWith(names(Sys.getenv()), "RWS_")))
   stop("unset the RWS_ environment variables before measuring")
@@ -42,6 +47,26 @@ time_ms <- function(x, mode, switches, bytes = NULL) {
   best * 1000
 }
 
+same_bits <- function(x, y) {
+  identical(x, y, num.eq = FALSE, single.NA = FALSE)
+}
+
+# Stop unless 'bytes', written in 'mode' with 'switches', read back as 'x'.
+# The mode and the switches go into the label, which is all that the saved
+# file says of how to write the bytes again: cases share names.
+stop_unless_same <- function(label, x, bytes, mode, switches) {
+  report <- check_round_trip(
+    paste(c(label, mode, sprintf("%s=%s", names(switches), unlist(switches))), collapse = " "),
+    x,
+    bytes,
+    write = function() serialize_with(x, mode, switches),
+    read = rws_unserialize,
+    same = same_bits
+  )
+  if (!is.null(report))
+    stop(report, call. = FALSE)
+}
+
 # The first write turns the encoding off, either with its switch or by
 # writing in the baseline mode. The 'extra' switches apply to both.
 measure <- function(case, x) {
@@ -51,8 +76,8 @@ measure <- function(case, x) {
 
   off <- serialize_with(x, case$baseline, before)
   on <- serialize_with(x, case$mode, case$extra)
-  for (bytes in list(off, on))
-    stopifnot(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE))
+  stop_unless_same(paste(case$name, "off"), x, off, case$baseline, before)
+  stop_unless_same(paste(case$name, "on"), x, on, case$mode, case$extra)
 
   data.frame(
     encoding = case$name,

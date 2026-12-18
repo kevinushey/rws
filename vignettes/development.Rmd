@@ -98,7 +98,10 @@ the comparison leaves out file I/O and the few bytes in which saved
 bindings differ from a list's names. For each workspace and compression
 mode, the script reports the bytes written, the fastest write and read
 times, the extra write time per MiB saved and whether each build's round
-trip is identical. Some workspaces
+trip is identical. A workspace that does not come back as it was written
+is saved in the working directory, with its bytes and what was read from
+them. The script then reads and writes it a second time, and reports
+what that gives (`tools/round-trip.R`). Some workspaces
 need packages or downloads, which the script names before it measures
 anything. To measure other inputs the same way, pass a file of the same
 form with `--definitions`. Add a workspace to `tools/workspaces.R`

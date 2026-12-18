@@ -25,3 +25,4 @@
 ^workspace\.rws$
 ^\.clusterfuzzlite$
 ^tests/fuzz$
+^round-trip-.*\.rds$
