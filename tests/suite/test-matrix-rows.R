@@ -84,6 +84,53 @@ test_that("a vector whose values repeat far apart takes a dictionary of one colu
   })
 })
 
+test_that("a matrix no layout measures takes a dictionary of one column as its values would", {
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    set.seed(404)
+    values <- rnorm(5000L)
+    resampled <- function(rows, columns, pool = values) {
+      matrix(pool[sample.int(length(pool), rows * columns, TRUE)], rows)
+    }
+    cases <- list(
+      # Too few rows for the row dictionary, too many for the wide layout.
+      resampled(256L, 257L),
+      # Too many columns for the row dictionary.
+      resampled(1024L, 257L, sample.int(2^30, 5000L)),
+      # Rows the wide layout takes, but tries only in compact mode, and
+      # only with 1,024 columns.
+      local({
+        v <- rnorm(680L)
+        matrix(sample(c(v, v[sample.int(680L, 344L)])), 2L)
+      }),
+      # The row dictionary's sample finds no repeats in a first column of ids.
+      cbind(seq_len(8192L) + 0.5, resampled(8192L, 3L))
+    )
+    for (mode in c("balanced", "compact")) {
+      for (x in cases) {
+        Sys.setenv(RWS_MATRIX_ROWS = 0)
+        before <- rws_serialize(x, mode)
+        Sys.unsetenv("RWS_MATRIX_ROWS")
+        after <- rws_serialize(x, mode)
+        expect_true(has_feature(after, 33))
+        expect_lt(length(after), length(before))
+        expect_lt(length(after), length(rws_serialize(as.vector(x), mode)) + 100)
+        expect_identical(written_bytes(x, mode), after)
+        expect_true(identical(rws_unserialize(after), x, num.eq = FALSE, single.NA = FALSE))
+      }
+
+      # Rows that the row dictionary measures and loses on keep their
+      # blocks, though their values as a vector would take a dictionary.
+      lost <- resampled(4096L, 16L)
+      Sys.setenv(RWS_MATRIX_ROWS = 0)
+      before <- rws_serialize(lost, mode)
+      Sys.unsetenv("RWS_MATRIX_ROWS")
+      expect_identical(rws_serialize(lost, mode), before)
+      expect_true(has_feature(rws_serialize(as.vector(lost), mode), 33))
+    }
+  })
+})
+
 test_that("compact mode searches a dictionary's index as balanced mode does with patches and deltas", {
   compression_test({
     Sys.unsetenv(compression_switches)
