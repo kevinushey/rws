@@ -268,6 +268,7 @@ test_that("reuses a mask across widths and preserves sharing", {
 if (packs_decimals()) {
   check_fixture("derived", fixture_derived())
   check_fixture("sums", fixture_sums())
+  check_fixture("mapped-keys", fixture_mapped_keys())
   check_fixture("decimals", fixture_decimals())
 } else {
   test_that("affine prediction requires exact arithmetic", {
@@ -275,6 +276,7 @@ if (packs_decimals()) {
   })
   test_that("sums and differences require exact arithmetic", {
     expect_error(rws_read(fixture_path("sums")), "cannot be read exactly")
+    expect_error(rws_read(fixture_path("mapped-keys")), "cannot be read exactly")
   })
   test_that("decimals require exact arithmetic", {
     expect_error(rws_read(fixture_path("decimals")), "cannot be read exactly")
