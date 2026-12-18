@@ -359,6 +359,30 @@ test_that("pins keep a selection's sources from its own new columns until it end
   })
 })
 
+test_that("a source that fills every key gives up its oldest column to a new one", {
+  compression_test({
+    Sys.setenv(RWS_ROW_MAPS = 1)
+    set.seed(3771)
+    n <- 3072L
+    source <- data.frame(a1 = sample.int(1000000L, n))
+    source[paste0("a", 2:32)] <- replicate(31, rnorm(n), simplify = FALSE)
+    rows <- seq(1L, n, 3L)
+    selection <- cbind(score = rnorm(length(rows)), source[rows, ])
+    row.names(selection) <- NULL
+    input <- list(source, selection)
+    bytes <- rws_serialize(input, "compact")
+    expect_true(has_row_map(bytes))
+    expect_true(has_feature(bytes, 34))
+    # With all 32 keys pinned, the new column evicts the oldest, a1.
+    # Then a1 evicts the new column, the oldest key without a pin, and
+    # the other 31 columns use the map.
+    sizes <- written_blocks(bytes)$size
+    expect_identical(sum(sizes == length(rows) * 4L), 1L)
+    expect_identical(sum(sizes == length(rows) * 8L), 1L)
+    expect_identical(rws_unserialize(bytes), input)
+  })
+})
+
 test_that("a list pins existing keys at most once, until it ends", {
   header <- file_header(rws_serialize(1L, TRUE))
   header[extension_bytes[3]] <- as.raw(64)
