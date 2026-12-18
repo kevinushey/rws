@@ -49,8 +49,8 @@ The index takes the block search of balanced mode, in compact mode
 too, with three of compact mode's further searches added back: patches,
 for rows that are nearly all a few of the dictionary's; deltas, for rows
 in a slowly changing order; and plain frames, for runs of equal rows.
-Plain frames are tried only when at least a quarter of the rows repeat
-the row before, as none stored an index smaller below that. Compact
+Plain frames are tried only on blocks where at least a quarter of the
+rows repeat the row before, as none stored a block smaller below that. Compact
 mode's full search nearly doubled the time to write an index. The rest
 of it stored one smaller only once on the workspaces below, by 154
 bytes in the benchmark workspace, and by under 1% on generated matrices

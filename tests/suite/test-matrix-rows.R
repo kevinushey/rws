@@ -115,7 +115,7 @@ test_that("compact mode searches a dictionary's index as balanced mode does with
     expect_true(identical(rws_unserialize(compact), x, num.eq = FALSE))
 
     # Of the further searches, an index keeps patches, deltas, and plain
-    # frames for runs of equal rows.
+    # frames for blocks with runs of equal rows.
     set.seed(1)
     expect_identical(unique(index(rws_serialize(skewed(4L, 0.999), "compact"))$filter), "patches")
     set.seed(1)
@@ -125,6 +125,14 @@ test_that("compact mode searches a dictionary's index as balanced mode does with
     set.seed(4)
     runs <- matrix(rnorm(8000L), 4000L)[rep(sample.int(4000L, 16384L, TRUE), each = 4L), ]
     expect_identical(unique(index(rws_serialize(runs, "compact"))$filter), "none")
+    # Runs in one block of four are too few for the whole index.
+    set.seed(4)
+    rows <- matrix(rnorm(8000L), 4000L)
+    x <- rows[c(rep(sample.int(4000L, 16384L, TRUE), each = 4L), sample.int(4000L, 3L * 65536L, TRUE)), ]
+    blocks <- written_blocks(rws_serialize(x, "compact"))
+    filters <- head(blocks$filter[blocks$size >= 1024L], 4L)
+    expect_identical(filters[1L], "none")
+    expect_false(any(filters[-1L] == "none"))
 
     # A packed block hands the next a trial, and a plain frame still wins
     # that block: rows from a few next to each other, then runs.

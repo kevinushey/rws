@@ -518,7 +518,7 @@ typedef struct rws_compression_policy {
   bool try_derived;
   bool try_row_maps;
   bool text_zstd;   /* compare level 6 on text and metadata */
-  bool plain_frames; /* compare an unshuffled frame of each block */
+  rws_search plain_frames; /* compare an unshuffled frame; see try_unshuffled() */
   rws_search try_records;
   bool try_prefix;
   rws_search try_payloads;

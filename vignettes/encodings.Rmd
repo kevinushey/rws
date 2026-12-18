@@ -45,6 +45,7 @@ In the table below
 - **sampled** means it tries the encoding when a quick sample suggests
   a saving.
 - **opt-in** means it skips the encoding unless the switch is `1`.
+- **indexes** means it does only in the index of a row dictionary.
 - **—** means the mode never tries it.
 
 Writes with `compress = FALSE` use none of these encodings. Each switch is
@@ -60,7 +61,7 @@ its header when it uses the encoding.
 | Shuffled bytes and Zstandard | yes | yes | yes | | |
 | Packed bits, with a decimal scale and up to three exceptions | yes | yes | yes | | |
 | Doubles left unshuffled | sampled | sampled | sampled | | |
-| Reusing a choice on similar blocks | yes | yes | — | | |
+| Reusing a choice on similar blocks | yes | yes | indexes | | |
 | Outlier plan | — | yes | yes | | |
 | Subdivision | — | yes | yes | | |
 | Integer differences | — | sampled | yes | `RWS_DELTA` | 10 |
@@ -199,7 +200,9 @@ over a power of ten. Up to three distinct exceptions, such as `NA` or
 negative zero, keep their exact bits.
 Fast and balanced modes reuse the choice made on a full block for up
 to seven blocks that look similar. Compact mode considers every block
-on its own.
+on its own, except in the index of a row dictionary. It searches those
+blocks as balanced mode does, adding patches, integer differences and,
+in blocks where many rows repeat the one before, unshuffled frames.
 
 For blocks of at least 8,192 doubles, the **outlier plan** packs a
 narrower range and keeps up to three outlying values as exceptions.
