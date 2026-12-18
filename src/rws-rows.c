@@ -10,6 +10,7 @@ enum { REUSE, BITMAP, INDEX };
 
 typedef struct pair {
   const rws_source* key;
+  SEXP column;
   const uint8_t* to;
   size_t rows;
 } pair;
@@ -96,8 +97,9 @@ static unsigned newest_key(const rws_derived* h, uintptr_t name, size_t rows, un
   return h->kept;
 }
 
-void rws_plan_rows(rws_derived* h, SEXP names, const SEXP* items, size_t n)
+void rws_plan_rows(rws_writer* w, SEXP names, const SEXP* items, size_t n)
 {
+  rws_derived* h = w->histories.derived;
   if (!h)
     return;
   rws_row_map* map = &h->map;
@@ -125,7 +127,7 @@ void rws_plan_rows(rws_derived* h, SEXP names, const SEXP* items, size_t n)
       for (unsigned j = 0; j < found; j++)
         if (pairs[j].key->rows == key->rows && pairs[j].rows == size)
           matches++;
-      pairs[found++] = (pair) { key, DATAPTR_RO(x), size };
+      pairs[found++] = (pair) { key, x, DATAPTR_RO(x), size };
       if (matches > best) {
         best = matches;
         rows = size;
@@ -169,11 +171,14 @@ void rws_plan_rows(rws_derived* h, SEXP names, const SEXP* items, size_t n)
   if (!map->mode)
     map->rows = 0;
   else {
-    /* A column edited after the selection cannot use the map, so its
+    /* A column edited after the selection, or one written already and
+       so written again as a reference, cannot use the map, and its
        source needs no pin. Callbacks can still change the others. */
     for (unsigned j = 0; j < count; j++) {
       const rws_source* key = pairs[j].key;
-      if (selects(map, key->data, pairs[j].to, key->width))
+      uint32_t id;
+      bool written = rws_table_get(&w->table, pairs[j].column, &id);
+      if (!written && selects(map, key->data, pairs[j].to, key->width))
         h->keys[key - h->keys].planned = true;
     }
   }

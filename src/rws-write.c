@@ -965,7 +965,7 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
   if (names != NULL) {
     PROTECT(names);
     w->histories.row_maps = true;
-    rws_plan_rows(w->histories.derived, names, items, (size_t) n);
+    rws_plan_rows(w, names, items, (size_t) n);
   }
   rws_filling filling = { elements, w->filling };
   w->filling = &filling;

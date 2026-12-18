@@ -345,6 +345,19 @@ test_that("pins keep a selection's sources from its own new columns until it end
     expect_false(has_feature(bytes, 34))
     expect_identical(rws_unserialize(bytes), input)
 
+    # Nor for vectors written already, which come back as references even
+    # behind a new first column. That column evicts one of their keys,
+    # and a later selection of `other` still finds both of its own.
+    first <- source[1:2]
+    other <- frame(2L, "b")
+    ahead <- cbind(score = rnorm(n), first)
+    input <- list(first, other, frame(28L, "x"), ahead, selection(other))
+    bytes <- rws_serialize(input, "compact")
+    expect_true(has_row_map(bytes))
+    expect_false(has_feature(bytes, 34))
+    expect_identical(sum(written_blocks(bytes)$size == length(odd) * 8L), 0L)
+    expect_identical(rws_unserialize(bytes), input)
+
     # Nor when the columns before a new one were written as references,
     # to the source's own vectors or to copies of their bytes.
     Sys.setenv(RWS_DEDUP_PAYLOADS = 1)
@@ -446,7 +459,16 @@ test_that("a list pins existing keys at most once, until it ends", {
   expect_error(read(pair, vector(x), vector(y, pin(2))), "invalid row pin")
   expect_error(read(pair, vector(x), vector(y, pin(1), tag = 11L)), "invalid row pin")
   expect_error(read(vector(y, pin(1))), "invalid row pin")
+  # A pairlist holds a key, but no list, so nothing could end the pin.
+  cells <- function(second) c(as.raw(c(19, 2, 0, 0)), vector(x), as.raw(0), second, as.raw(0))
+  expect_identical(read(cells(vector(y))), pairlist(x, y))
+  expect_error(read(cells(vector(y, pin(1)))), "invalid row pin")
+
   expect_error(read(as.raw(c(17, 3)), vector(x), vector(y, pin(1)), vector(x, pin(1))), "invalid row pin")
+  # Only the end of the list holding a pin ends it.
+  empty <- as.raw(c(17, 0))
+  expect_identical(read(as.raw(c(17, 4)), vector(x), vector(y, pin(1)), empty, vector(x)), list(x, y, list(), x))
+  expect_error(read(as.raw(c(17, 4)), vector(x), vector(y, pin(1)), empty, vector(x, pin(1))), "invalid row pin")
   expect_identical(
     read(pair, pair, vector(x), vector(y, pin(1)), vector(x, pin(1))),
     list(list(x, y), x)
