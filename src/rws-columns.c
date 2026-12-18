@@ -641,6 +641,72 @@ static void validate(const rws_columns* cols, const transform* p, size_t count, 
     rws_corrupt("unavailable column key");
 }
 
+typedef struct decoding {
+  const uint8_t* codes;
+  const uint8_t* exceptions;
+  const uint32_t* order;
+  const int32_t* a;
+  const int32_t* b;
+  size_t count;
+  double scale;
+  int32_t slope;
+  unsigned available;
+} decoding;
+
+/* Called only with a literal method, width and divide, so that each call
+   compiles to a loop of its own that tests nothing the header decided.
+   Without an exponent the division by 1.0 changes no bits and is left
+   out. */
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((always_inline))
+#endif
+static inline unsigned decode_codes(const decoding* d, uint8_t* dest, unsigned method, unsigned width, bool divide)
+{
+  uint32_t previous = 0;
+  unsigned used = 0;
+  for (size_t j = 0; j < d->count; j++) {
+    size_t i = method == GROUP_DELTA ? d->order[j] : j;
+    uint8_t* out = dest + i * width;
+    uint32_t code;
+    memcpy(&code, d->codes + j * 4, 4);
+    if (width == 8 && code == UINT32_MAX) {
+      if (used == d->available)
+        rws_corrupt("missing column exception");
+      memcpy(out, d->exceptions + used * 8, 8);
+      used++;
+      continue;
+    }
+    uint32_t value = (code >> 1) ^ (0u - (code & 1));
+    if (method == LINEAR) {
+      value += predict(d->a[i], d->slope);
+    } else if (method == RADIX_DIFFERENCE) {
+      if (!clock_code(d->a[i]) || !clock_code(d->b[i]))
+        rws_corrupt("invalid mixed-radix key");
+      value += minutes(d->a[i]) - minutes(d->b[i]);
+    } else {
+      if (method != RADIX) {
+        value += previous;
+        previous = value;
+      }
+      if (method != GROUP_DELTA && value != (uint32_t) INT32_MIN) {
+        uint64_t full = (uint64_t) (value / 60) * 100 + value % 60;
+        if (full > INT32_MAX)
+          rws_corrupt("mixed-radix value out of range");
+        value = (uint32_t) full;
+      }
+    }
+    if (width == 4) {
+      memcpy(out, &value, 4);
+    } else {
+      int32_t whole;
+      memcpy(&whole, &value, 4);
+      double x = divide ? whole / d->scale : (double) whole;
+      memcpy(out, &x, 8);
+    }
+  }
+  return used;
+}
+
 void rws_decode_columns(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest)
 {
   if (bytes <= HEADER)
@@ -664,53 +730,59 @@ void rws_decode_columns(rws_reader* r, size_t bytes, size_t n, unsigned width, u
   bool grouped = raw || p.method == GROUP_DELTA;
   if (grouped)
     order_rows(cols, count, a, b);
-  double scale = power10(p.exponent);
-  uint32_t previous = 0;
-  unsigned exceptions = 0;
-  for (size_t j = 0; j < count; j++) {
-    size_t i = grouped ? cols->order[j] : j;
-    uint8_t* out = dest + i * width;
-    if (raw) {
-      memcpy(out, r->work + j * width, width);
-      continue;
+  if (raw) {
+    for (size_t j = 0; j < count; j++) {
+      size_t i = cols->order[j];
+      memcpy(dest + i * width, r->work + j * width, width);
     }
-    uint32_t code;
-    memcpy(&code, r->work + j * 4, 4);
-    if (width == 8 && code == UINT32_MAX) {
-      if (exceptions == p.exceptions)
-        rws_corrupt("missing column exception");
-      memcpy(out, (const uint8_t*) r->codes + count * 4 + exceptions * 8, 8);
-      exceptions++;
-      continue;
-    }
-    uint32_t value = (code >> 1) ^ (0u - (code & 1));
-    if (p.method == LINEAR) {
-      value += predict(a[i], p.slope);
-    } else if (p.method == RADIX_DIFFERENCE) {
-      if (!clock_code(a[i]) || !clock_code(b[i]))
-        rws_corrupt("invalid mixed-radix key");
-      value += minutes(a[i]) - minutes(b[i]);
-    } else {
-      if (p.method != RADIX) {
-        value += previous;
-        previous = value;
-      }
-      if (p.method != GROUP_DELTA && value != (uint32_t) INT32_MIN) {
-        uint64_t full = (uint64_t) (value / 60) * 100 + value % 60;
-        if (full > INT32_MAX)
-          rws_corrupt("mixed-radix value out of range");
-        value = (uint32_t) full;
-      }
-    }
-    if (width == 4) {
-      memcpy(out, &value, 4);
-    } else {
-      int32_t whole;
-      memcpy(&whole, &value, 4);
-      double x = whole / scale;
-      memcpy(out, &x, 8);
-    }
+    return;
   }
-  if (exceptions != p.exceptions)
+
+  /* validate() leaves only these combinations: no exponent on four-byte
+     blocks or mixed-radix differences, and four-byte blocks only for the
+     other mixed-radix methods. */
+  decoding d = {
+    r->work,
+    (const uint8_t*) r->codes + count * 4,
+    cols ? cols->order : NULL,
+    a,
+    b,
+    count,
+    power10(p.exponent),
+    p.slope,
+    p.exceptions
+  };
+  unsigned used = 0;
+  if (width == 4) {
+    switch (p.method) {
+    case GROUP_DELTA:
+      used = decode_codes(&d, dest, GROUP_DELTA, 4, false);
+      break;
+    case LINEAR:
+      used = decode_codes(&d, dest, LINEAR, 4, false);
+      break;
+    case RADIX:
+      used = decode_codes(&d, dest, RADIX, 4, false);
+      break;
+    case RADIX_DELTA:
+      used = decode_codes(&d, dest, RADIX_DELTA, 4, false);
+      break;
+    default:
+      used = decode_codes(&d, dest, RADIX_DIFFERENCE, 4, false);
+    }
+  } else if (p.exponent) {
+    if (p.method == GROUP_DELTA)
+      used = decode_codes(&d, dest, GROUP_DELTA, 8, true);
+    else
+      used = decode_codes(&d, dest, LINEAR, 8, true);
+  } else {
+    if (p.method == GROUP_DELTA)
+      used = decode_codes(&d, dest, GROUP_DELTA, 8, false);
+    else if (p.method == LINEAR)
+      used = decode_codes(&d, dest, LINEAR, 8, false);
+    else
+      used = decode_codes(&d, dest, RADIX_DIFFERENCE, 8, false);
+  }
+  if (used != p.exceptions)
     rws_corrupt("unused column exception");
 }
