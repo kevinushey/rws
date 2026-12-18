@@ -636,6 +636,11 @@ static void note_look(void)
    too far off for what little R code runs before the writer's. */
 static void note_interrupt(void)
 {
+  /* R handles a pending interrupt at the end of a collection, which would
+     count as a look by the writer. Collect what earlier tests left, so
+     that the write is not what brings one on (seen under R 4.0 to 4.3). */
+  R_gc();
+
   void (*old_events)(void) = ptr_R_ProcessEvents;
   ptr_R_ProcessEvents = note_look;
   looked = 0;
