@@ -798,9 +798,15 @@ static bool write_chunks(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_t
     return false;
 
   SEXP labels = PROTECT(Rf_allocVector(STRSXP, RWS_CHUNK_LABELS));
-  SEXP scratch = PROTECT(Rf_allocVector(RAWSXP, RWS_CHUNK_ROWS * sizeof(uint32_t) + RWS_BLOCK_SIZE));
-  uint32_t* indices = (uint32_t*) RAW(scratch);
-  text_context context = { RAW(scratch) + RWS_CHUNK_ROWS * sizeof(uint32_t), 0 };
+
+  /* The indices of a region and the context of its trial. Most columns
+     with many strings have no dictionary to try, so make these only for
+     one that has. */
+  PROTECT_INDEX held;
+  SEXP scratch = R_NilValue;
+  PROTECT_WITH_INDEX(scratch, &held);
+  uint32_t* indices = NULL;
+  text_context context = { NULL, 0 };
   unsigned trials = 0;
   bool ordinary = false;
 
@@ -808,6 +814,12 @@ static bool write_chunks(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_t
     const SEXP* from = strings + start;
     size_t rows = n - start > RWS_CHUNK_ROWS ? RWS_CHUNK_ROWS : (size_t) (n - start);
     size_t count = ordinary ? 0 : plan_chunk(w, from, rows, labels);
+    if (start == 0 && count != 0) {
+      REPROTECT(scratch = Rf_allocVector(RAWSXP, RWS_CHUNK_ROWS * sizeof(uint32_t) + RWS_BLOCK_SIZE), held);
+      indices = (uint32_t*) RAW(scratch);
+      context.bytes = RAW(scratch) + RWS_CHUNK_ROWS * sizeof(uint32_t);
+    }
+
     if (count != 0 && trials < 2) {
       if (!chunk_saves(w, from, rows, labels, count, indices, &context)) {
         count = 0;

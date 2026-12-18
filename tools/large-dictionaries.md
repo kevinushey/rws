@@ -10,8 +10,12 @@ reference widths, and are made before Zstandard has seen anything.
 
 So the estimate only chooses which dictionary to try. For the first
 region of a column, the writer then makes the bytes of the region both
-ways, with that dictionary and with ordinary references, compresses each
-as it would be written, and keeps the dictionary only if it is smaller.
+ways, with that dictionary and with ordinary references, compresses
+each, and keeps the dictionary only if it is smaller. This trial is a
+closer estimate, and still not the size that is written. It compresses a
+block of text in one or two ways where the writer keeps the smallest of
+several, counts a string that fills a block at its length, and allows
+32 bytes for the framing of a dictionary.
 The next region that the estimate would give a dictionary gets the same
 trial, with one difference: the first block of its ordinary references
 is compressed against the last block of those of the first trial. A
