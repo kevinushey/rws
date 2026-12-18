@@ -60,6 +60,12 @@ altrep_data1 <- function(x) {
   .Call(rws:::r_rws_altrep_data1, x)
 }
 
+# Whether 'x' is one of R's compact integer sequences that nothing has
+# expanded into memory yet.
+unexpanded_sequence <- function(x) {
+  is_altrep(x) && grepl("(compact)", capture.output(.Internal(inspect(x)))[1L], fixed = TRUE)
+}
+
 # An ALTREP vector of the integers in 'x'. What R's serialization writes of
 # it is an environment with a copy of 'x' in it, both of which are made for
 # the occasion: nothing holds them once they have been written.
