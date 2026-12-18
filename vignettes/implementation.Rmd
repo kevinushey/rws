@@ -405,9 +405,11 @@ no such callback and can appear again elsewhere in the file.
 A list and a copy with different attributes usually share their
 elements. Suppose the list contains an environment that in turn
 holds the copy. In this cycle, rws writes elements that nothing else
-refers to once for each list. The environment itself stays shared,
-as do elements that other objects refer to. See `?rws_save` for
-the full list of exceptions.
+refers to once for each list if they come before the environment, and
+those after it stay shared. Where the copy holds the list instead, it
+writes all such elements once for each. The environment itself stays
+shared, as do elements that other objects refer to. See `?rws_save`
+for the full list of exceptions.
 
 ### Temporary storage
 

@@ -578,7 +578,8 @@ typedef struct rws_pins {
    see wrap_data() and list_in_progress(). */
 typedef struct rws_filling {
   SEXP list;
-  const struct rws_filling* previous;
+  struct rws_filling* previous;
+  bool ids; /* writer: its elements from here on get ids; see elements_repeated() */
 } rws_filling;
 
 /* An object that the writer is in the middle of, or has read and is about
@@ -658,7 +659,7 @@ typedef struct rws_writer {
   SEXP wrapper_source;   /* the last method list seen there */
   SEXP wrappers;         /* methods for this write, or NULL */
   const struct rws_pending* pending; /* wrappers and classed objects waiting for a postorder id */
-  const rws_filling* filling;        /* lists whose elements are being written */
+  rws_filling* filling;              /* lists whose elements are being written */
   rws_table custom;  /* wrapped objects, separate from vectors that can lend their data */
   rws_table table;   /* objects and strings; their addresses never collide */
   uint32_t n_objects;
@@ -978,7 +979,7 @@ typedef struct rws_reader {
   SEXP root_env;    /* RWS_ROOT_ENV resolves to this; NULL when reading an object */
   SEXP unlocked;    /* workspace binding to lock again if assignment fails */
   SEXP target_names; /* NULL until shadowed_by_name() lists them */
-  const struct rws_filling* filling; /* lists whose elements are being read; see read_list() */
+  struct rws_filling* filling;       /* lists whose elements are being read; see read_list() */
 
 
   /* The variable of a workspace that is being read, for a message. */
