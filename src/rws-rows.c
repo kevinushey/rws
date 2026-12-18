@@ -74,6 +74,16 @@ static unsigned find_rows(
   return INDEX;
 }
 
+/* Whether 'data' holds the rows of 'source' that the map selects. */
+static bool selects(const rws_row_map* map, const uint8_t* source, const uint8_t* data, unsigned width)
+{
+  for (size_t i = 0; i < map->rows; i++) {
+    if (memcmp(data + i * width, source + map->index[i] * width, width))
+      return false;
+  }
+  return true;
+}
+
 /* Only the most recent key of each shape can supply a given column.
    Keep older tables with the same schema out of the row fingerprints. */
 static unsigned newest_key(const rws_derived* h, uintptr_t name, size_t rows, unsigned width)
@@ -159,8 +169,13 @@ void rws_plan_rows(rws_derived* h, SEXP names, const SEXP* items, size_t n)
   if (!map->mode)
     map->rows = 0;
   else {
-    for (unsigned j = 0; j < count; j++)
-      h->keys[pairs[j].key - h->keys].planned = true;
+    /* A column edited after the selection cannot use the map, so its
+       source needs no pin. Callbacks can still change the others. */
+    for (unsigned j = 0; j < count; j++) {
+      const rws_source* key = pairs[j].key;
+      if (selects(map, key->data, pairs[j].to, key->width))
+        h->keys[key - h->keys].planned = true;
+    }
   }
   UNPROTECT(1);
 }
@@ -251,11 +266,8 @@ bool rws_write_rows(rws_writer* w, uintptr_t name, const uint8_t* data, size_t n
   unsigned slot = newest_key(h, name, map->source_rows, width);
   if (slot == h->kept)
     return false;
-  const uint8_t* source = h->keys[slot].data;
-  for (size_t i = 0; i < n; i++) {
-    if (memcmp(data + i * width, source + map->index[i] * width, width))
-      return false;
-  }
+  if (!selects(map, h->keys[slot].data, data, width))
+    return false;
 
   /* Four full blocks cost at least sixteen header bytes, more than
      a twelve-byte reference even if every block is constant. */

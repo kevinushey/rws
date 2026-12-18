@@ -310,9 +310,12 @@ test_that("pins keep a selection's sources from its own new columns until it end
     lead <- cbind(score = rnorm(length(odd)), selection(source))
     # The source and 28 other columns fill the 32 keys. Oldest first,
     # the new column would evict the first source column, that column
-    # the next, and so on. Once the selection ends, so do its pins, and
-    # the 28 columns after `later` evict all but `later`.
-    input <- list(source, frame(28L, "x"), lead, later, frame(28L, "y"), selection(later))
+    # the next, and so on. With the sources pinned, it evicts x1, the
+    # oldest key without a pin, so a selection of the other x columns
+    # maps in full. Once the selection ends, so do its pins, and the 28
+    # columns after `later` evict all but `later`.
+    x <- frame(28L, "x")
+    input <- list(source, x, lead, selection(x[-1]), later, frame(28L, "y"), selection(later))
     bytes <- rws_serialize(input, "compact")
     expect_true(has_row_map(bytes))
     expect_true(has_feature(bytes, 34))
@@ -332,6 +335,15 @@ test_that("pins keep a selection's sources from its own new columns until it end
       expect_false(has_feature(bytes, 34))
       expect_identical(rws_unserialize(bytes), input)
     }
+
+    # Nor for a column edited after the selection: the map comes from
+    # the other columns, and cannot select it.
+    edited <- data.frame(a2 = lead$a2, score = lead$score, a1 = rnorm(length(odd)))
+    input <- list(source, frame(28L, "x"), edited)
+    bytes <- rws_serialize(input, "compact")
+    expect_true(has_row_map(bytes))
+    expect_false(has_feature(bytes, 34))
+    expect_identical(rws_unserialize(bytes), input)
 
     # Nor when the columns before a new one were written as references,
     # to the source's own vectors or to copies of their bytes.
@@ -380,6 +392,35 @@ test_that("a source that fills every key gives up its oldest column to a new one
     expect_identical(sum(sizes == length(rows) * 4L), 1L)
     expect_identical(sum(sizes == length(rows) * 8L), 1L)
     expect_identical(rws_unserialize(bytes), input)
+  })
+})
+
+test_that("a new column that overflows the bytes of the history pins a source behind other keys", {
+  compression_test({
+    Sys.setenv(RWS_ROW_MAPS = 1)
+    set.seed(3772)
+    n <- 65536L
+    source <- data.frame(a = rnorm(n), b = rnorm(n))
+    rows <- seq(1L, n, 3L)
+    selection <- cbind(score = rnorm(length(rows)), source[rows, ])
+    row.names(selection) <- NULL
+    # The first table only turns on the history of row maps, and holds
+    # its oldest keys. The constant vectors fill all but 4 KiB of its
+    # 48 MiB, so the new column evicts several keys.
+    for (first in c(1024L, 32768L)) {
+      starter <- data.frame(s1 = rep(1L, first), s2 = rep(2L, first))
+      fill <- (48 * 2^20 - 2 * first * 4 - 2 * n * 8 - 4096) / 8
+      lengths <- c(rep(307968L, 19L), fill - 19 * 307968)
+      others <- lapply(seq_along(lengths), function(i) rep(i + 0.5, lengths[i]))
+      input <- c(list(starter, source), others, list(selection))
+      bytes <- rws_serialize(input, "compact")
+      expect_true(has_row_map(bytes))
+      # Small first columns leave a source among the keys to evict. Large
+      # ones free enough space before any source, which needs no pin.
+      expect_identical(has_feature(bytes, 34), first == 1024L)
+      expect_identical(sum(written_blocks(bytes)$size == length(rows) * 8L), 1L)
+      expect_identical(rws_unserialize(bytes), input)
+    }
   })
 })
 
