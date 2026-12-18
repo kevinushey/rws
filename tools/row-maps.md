@@ -83,7 +83,8 @@ the sources' slots in place of that column's length. Until the
 selection ends, eviction takes the oldest key without a pin, or the
 oldest key if every key has one. A source no longer counts once its
 own column is written, nor when that column was edited after the
-selection or written before, as a reference. The writer adds no pin
+selection or will be a reference to an object or payload written
+before. The writer adds no pin
 where no source would be evicted, so other streams keep their bytes. A reader with extra older
 keys evicts those first, then the same keys as the writer. Only the
 selection's own columns add a pin. A literal in a nested list or an
