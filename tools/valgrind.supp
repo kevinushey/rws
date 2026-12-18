@@ -1,0 +1,17 @@
+# Suppressions for the valgrind job of .github/workflows/R-CMD-check.yaml.
+# Each is for a report that has no frame of rws or of its Zstandard in it,
+# with the reason beside it.
+
+# glibc keeps each thread's vector of thread-local storage by a pointer one
+# element past its start, which memcheck takes for a possible leak. The
+# threads are ranger's, in test-packages.R.
+{
+   glibc-thread-local-storage
+   Memcheck:Leak
+   match-leak-kinds: possible
+   fun:calloc
+   ...
+   fun:_dl_allocate_tls
+   ...
+   fun:pthread_create*
+}

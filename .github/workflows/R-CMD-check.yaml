@@ -276,14 +276,15 @@ jobs:
   # with these options, and reports what it finds as an additional issue.
   # Unlike the sanitizers above, valgrind reports a decision made on
   # uninitialized memory, such as padding or the unwritten tail of a buffer
-  # reaching write(). The tests take most of an hour under it, so they run
+  # reaching write(). The tests take about 50 minutes under it, so they run
   # only daily and by hand. Only the R process that runs the tests is under
-  # valgrind, not the sessions that some tests start.
+  # valgrind, not the sessions that some tests start. What is suppressed,
+  # and why, is in tools/valgrind.supp.
   valgrind:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     name: valgrind
-    timeout-minutes: 120
+    timeout-minutes: 90
 
     steps:
       - uses: actions/checkout@v6
@@ -310,7 +311,7 @@ jobs:
           R_MAKEVARS_USER="$RUNNER_TEMP/Makevars" MAKEFLAGS=-j4 R CMD INSTALL -l "$R_LIBS" .
 
           cd tests
-          R -d "valgrind --tool=memcheck --leak-check=full --track-origins=yes --error-exitcode=1" --vanilla -f run.R
+          R -d "valgrind --tool=memcheck --leak-check=full --track-origins=yes --error-exitcode=1 --suppressions=$GITHUB_WORKSPACE/tools/valgrind.supp" --vanilla -f run.R
 
   # The package build leaves out the CMake build of the static library and
   # its tests: a program that embeds R, and a check that the bundled
