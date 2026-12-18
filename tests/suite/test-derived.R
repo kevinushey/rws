@@ -229,6 +229,18 @@ test_that("sums are tried when seven in eight usable sampled rows agree", {
     expect_true(tried(1:4, 33:64))
     expect_false(tried(1:5, 33:64))
     expect_false(tried(integer(), 32:64))
+
+    # A sum that agrees on 56 sampled rows comes first, but the exact
+    # difference agrees on more. The newest key is b, then c, then a.
+    # b is itself an affine function of c.
+    c <- rnorm(length(a))
+    b <- -c
+    b[sampled[1:8]] <- b[sampled[1:8]] + 1
+    x <- list(a, c, b, a - c)
+    bytes <- check_derived(x, c(6, 10))
+    at <- derived_headers(bytes)[2]
+    expect_identical(bytes[at + 1L], as.raw(3))
+    expect_identical(bytes[at + 2L], as.raw(2))
   })
 })
 
