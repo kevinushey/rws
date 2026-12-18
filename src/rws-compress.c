@@ -1516,7 +1516,17 @@ static size_t process_block(
        some where time was the fastest dimension, for under 2% overall
        and about as much time again as the differences (tools/float32.md). */
     bool try_keys = w->policy.mode == RWS_COMPACT;
-    size_t size = rws_encode_float32(space, data, n, try_keys, search.length + search.best.size, dest, scratch);
+    size_t size = rws_encode_float32(
+      space,
+      data,
+      n,
+      try_keys,
+      &w->prediction.float32,
+      w->policy.try_float32_strides,
+      search.length + search.best.size,
+      dest,
+      scratch
+    );
     consider_filter(&search, dest, size, RWS_CODEC_STORED, RWS_FILTER_FLOAT32, trial);
   }
 

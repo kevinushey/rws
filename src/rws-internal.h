@@ -502,6 +502,7 @@ typedef struct rws_compression_policy {
   bool try_double_dictionary;
   bool try_scales;
   bool try_float32;
+  rws_search try_float32_strides;
   rws_search try_delta;
   bool try_patches;
   bool try_grid;
@@ -540,6 +541,16 @@ typedef struct rws_block_workspace {
   uint8_t* split;   /* whole block and possible subdivisions, allocated on demand */
 } rws_block_workspace;
 
+/* Distances between neighbours along the later dimensions of an array,
+   for float32 differences; see rws_encode_float32(). Each is at least
+   twice the one before, from 2 to below a block's 2^15 doubles, so a
+   block holds at most 14. */
+#define RWS_FLOAT32_MAX_STRIDES 14
+typedef struct rws_float32_strides {
+  uint32_t strides[RWS_FLOAT32_MAX_STRIDES];
+  unsigned count;
+} rws_float32_strides;
+
 /* Active only while encoding one payload. A dictionary can advance
    the histories between blocks. Each trial sees fixed key positions. */
 typedef struct rws_prediction {
@@ -550,6 +561,7 @@ typedef struct rws_prediction {
   size_t start;
   bool lookup_tried;
   uint8_t lookup[3]; /* one-based indices, zero for unused keys */
+  rws_float32_strides float32; /* of the array being written as it is */
 } rws_prediction;
 
 /* Keys added to a writer's tables since the last callback, and the vectors
@@ -1121,6 +1133,8 @@ size_t rws_encode_float32(
   const uint8_t* data,
   size_t n,
   bool try_keys,
+  const rws_float32_strides* strides,
+  rws_search search,
   size_t limit,
   uint8_t* dest,
   uint8_t* scratch

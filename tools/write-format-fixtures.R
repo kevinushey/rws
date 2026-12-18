@@ -4,16 +4,17 @@
 #   R_LIBS=/path/to/library Rscript --vanilla tools/write-format-fixtures.R /path/to/output
 #
 # The first snapshot used 395b94a51492dc664d466b282fb9536558d7d79b,
-# R 4.6.1, aarch64-apple-darwin23 and C.UTF-8. Apart from e2cf3f1 and
-# 56a5239 below, the writers named in the manifest wrote format 2. It
-# became format 1 with only the version byte changed, and that byte was
-# rewritten in each of their files. Later every stream gained a digest,
-# which was appended to each of those files. When the XOR encoding was
-# removed (#368), e2cf3f1 wrote filters.rws again in format 1, with
-# R 4.6.1 on the same platform in en_US.UTF-8. 56a5239 wrote float32.rws
-# in format 1 the same way, when tag 11 and bit 11 were given to float32
-# values (#380). Tests only read the checked-in files. Add new cases
-# without replacing existing snapshots.
+# R 4.6.1, aarch64-apple-darwin23 and C.UTF-8. Apart from e2cf3f1,
+# 56a5239 and the writers of files added after float32.rws, below, the
+# writers named in the manifest wrote format 2. It became format 1 with
+# only the version byte changed, and that byte was rewritten in each of
+# their files. Later every stream gained a digest, which was appended to
+# each of those files. When the XOR encoding was removed (#368), e2cf3f1
+# wrote filters.rws again in format 1, with R 4.6.1 on the same platform
+# in en_US.UTF-8. 56a5239 wrote float32.rws in format 1 the same way,
+# when tag 11 and bit 11 were given to float32 values (#380), as did the
+# writer of each file added since. Tests only read the checked-in files.
+# Add new cases without replacing existing snapshots.
 args <- commandArgs(TRUE)
 stopifnot(length(args) == 1L, dir.exists(args[[1L]]))
 library(rws)
@@ -100,6 +101,7 @@ rws_write(fixture_row_maps(), path("row-maps"), "compact")
 rws_write(fixture_decimals(), path("decimals"), "compact")
 rws_write(fixture_ordered(), path("ordered"), "compact")
 rws_write(fixture_float32(), path("float32"), "compact")
+rws_write(fixture_float32_strides(), path("float32-strides"), "compact")
 rws_write(fixture_text(), path("text"), "compact")
 rws_write(fixture_strings(), path("strings"), "balanced")
 rws_write(fixture_transpose(), path("transpose"), "balanced")

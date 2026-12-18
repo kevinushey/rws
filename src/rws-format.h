@@ -211,6 +211,10 @@ typedef struct rws_header {
    this stored filter rejects as invalid. */
 #define RWS_VERSION_FLOAT32 RWS_FEATURE(11)
 #define RWS_FILTER_FLOAT32 11
+/* Float32 differences from the key a stride back, as along a later
+   dimension of an array. The block holds the stride; see rws-filter.c. */
+#define RWS_VERSION_FLOAT32_STRIDES RWS_FEATURE(34)
+#define RWS_FLOAT32_STRIDE 2
 
 #define RWS_VERSION_DELTA RWS_FEATURE(10)
 #define RWS_FILTER_DELTA4 9
@@ -550,7 +554,7 @@ enum {
   RWS_VERSION_RECORDS | RWS_VERSION_ORDERED | RWS_VERSION_PREFIX | \
   RWS_VERSION_MATRIX_ROWS | RWS_VERSION_STRING_DELTAS | RWS_VERSION_PAYLOAD_WINDOW | \
   RWS_VERSION_ROW_MAPS | RWS_VERSION_MISSING_MASKS | RWS_VERSION_TRANSPOSE | \
-  RWS_VERSION_MATRIX_COLUMN \
+  RWS_VERSION_MATRIX_COLUMN | RWS_VERSION_FLOAT32_STRIDES \
 )
 
 /* Room for everything a block has ahead of its data. */

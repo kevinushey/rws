@@ -69,6 +69,7 @@ its header when it uses the encoding.
 | Prediction | — | sampled | yes | `RWS_PREDICT` | 12 |
 | Ordered doubles | — | opt-in | yes | `RWS_ORDERED` | 22 |
 | Float32 values | — | yes | yes | `RWS_FLOAT32` | 11 |
+| Float32 strides | — | sampled | sampled | `RWS_FLOAT32_STRIDES` | 11, 34 |
 | Grid of products and ratios | — | yes | yes | `RWS_GRID` | 18 |
 | Per-element scales | — | opt-in | yes | `RWS_SCALES` | 19 |
 | Palette | — | opt-in | yes | `RWS_PALETTE` | 9 |
@@ -133,6 +134,7 @@ still costs the time of its trial.
 | Prediction (column difference) | balanced | delay = actual − scheduled | 764,682 | 387,197 | 49% | 6.0 → 6.0 | 0.9 → 1.1 |
 | Ordered doubles | compact | sorted fractional timestamps | 590,414 | 506,110 | 14% | 2.3 → 3.0 | 0.6 → 0.6 |
 | Float32 values | balanced | float32 temperatures in hundredths | 400,721 | 311,936 | 22% | 3.7 → 4.1 | 0.4 → 0.6 |
+| Float32 strides | balanced | float32 grid with time first | 238,918 | 175,749 | 26% | 4.9 → 4.6 | 0.8 → 0.6 |
 | Grid | balanced | integers divided by 3 | 581,414 | 350,091 | 40% | 4.1 → 4.7 | 1.5 → 0.1 |
 | Per-element scales | compact | three significant digits | 472,960 | 328,658 | 31% | 11.0 → 16.7 | 0.2 → 0.4 |
 | Palette | compact | 1,000 distinct doubles | 421,110 | 305,800 | 27% | 6.9 → 6.8 | 1.2 → 0.1 |
@@ -166,8 +168,9 @@ bundled Zstandard on an Apple M4 Pro, except the float32 row, which
 comes from commit `56a5239`. Sizes depend only on the build and
 the input. Each time is the median over three R processes of the fastest
 of seven runs. The one-column row dictionary was measured the same way
-at commit `9e601e4`. `tools/encodings.R` in the source repository builds
-the inputs and repeats the measurements.
+at commit `9e601e4`, and float32 strides at commit `9efb07f`.
+`tools/encodings.R` in the source repository builds the inputs and
+repeats the measurements.
 
 ### When encodings overlap
 
@@ -235,6 +238,11 @@ and compact mode also tries the keys themselves. Each byte plane of the
 four gets its own Zstandard frame. Balanced writes of NOAA's gridded
 temperatures came out 2% to 33% smaller
 ([float32.md](https://github.com/kevinushey/rws/blob/main/tools/float32.md)).
+In an array, both modes also sample whether differences from the key
+one stride back, along a later dimension, take fewer bits, and store
+those if so. With time or latitude first, NCEP's temperatures came out
+another 13% to 15% smaller and CPC's 3%. With longitude first, sizes
+stayed within 0.03%.
 
 The **grid** expresses doubles as integers multiplied by the reciprocal
 of a power of ten or divided by an integer from 3 to 64. **Per-element
