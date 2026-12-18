@@ -325,6 +325,8 @@ void rws_read_block_header(rws_reader* r, rws_block* b)
         break;
       }
     }
+    if (b->codec == RWS_CODEC_EXTENSION)
+      rws_corrupt("unknown compression method");
   }
   const filter_info* info = &filters[b->filter];
 

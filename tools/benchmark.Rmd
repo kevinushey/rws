@@ -660,19 +660,21 @@ corpus <- c(list(flights = flights_results), measure_workspaces(skip = "flights"
 corpus_methods <- bind_rows(lapply(corpus, `[[`, "methods"), .id = "workspace")
 corpus_encodings <- bind_rows(lapply(corpus, `[[`, "encodings"), .id = "workspace")
 
-# One row per method and one column per workspace.
+# One row per workspace and one column per method.
 by_workspace <- function(column, format) {
+  methods <- unique(corpus_methods$method)
   corpus_methods |>
     mutate(
-      method = factor(method, unique(method)),
+      method = factor(method, methods),
       workspace = factor(workspace, names(corpus)),
       value = format(.data[[column]])
     ) |>
-    select(method, workspace, value) |>
-    pivot_wider(names_from = workspace, values_from = value) |>
+    select(workspace, method, value) |>
+    pivot_wider(names_from = method, values_from = value) |>
+    arrange(workspace) |>
     knitr::kable(
-      col.names = c("Method", names(corpus)),
-      align = c("l", rep("r", length(corpus)))
+      col.names = c("Workspace", as.character(methods)),
+      align = c("l", rep("r", length(methods)))
     )
 }
 ```
@@ -766,7 +768,7 @@ what share that is of their size with the switch at 0. The plot gives
 that share for each workspace in the two modes with more than one
 switch.
 
-```{r encoding-plot, fig.height = 8}
+```{r encoding-plot, fig.width = 12, fig.height = 14}
 corpus_encodings |>
   filter(mode != "fast") |>
   left_join(encodings, by = "switch") |>
@@ -778,7 +780,7 @@ corpus_encodings |>
   ggplot(aes(workspace, encoding, fill = share)) +
   geom_tile(colour = "white") +
   geom_text(aes(label = if_else(is.na(share), "", scales::percent(share, accuracy = 0.1))), size = 2.5) +
-  facet_wrap(vars(mode)) +
+  facet_wrap(vars(mode), ncol = 1) +
   scale_fill_gradient2(labels = scales::label_percent(), na.value = "grey95") +
   labs(x = NULL, y = NULL, fill = "Saved") +
   theme(axis.text.x = element_text(angle = 45, hjust = 1))
