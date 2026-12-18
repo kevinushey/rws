@@ -316,8 +316,9 @@ test_that("the history of mapped columns evicts its oldest and numbers the rest"
       row.names(sub) <- NULL
       sub
     })
+    # A difference, so that neither target is a shifted copy of the other.
     kept <- subs[[5]]$a + subs[[5]]$b
-    evicted <- subs[[4]]$a + subs[[4]]$b
+    evicted <- subs[[4]]$a - subs[[4]]$b
     x <- c(list(d), subs, list(kept, evicted))
     bytes <- rws_serialize(x, "compact")
     expect_true(has_feature(bytes, 37))
@@ -327,6 +328,61 @@ test_that("the history of mapped columns evicts its oldest and numbers the rest"
     expect_identical(bytes[at], as.raw(9))
     expect_identical(bytes[at + 1L], as.raw(47))
     expect_identical(bytes[at + 2L], as.raw(48))
+    expect_true(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE))
+  })
+})
+
+test_that("the history of mapped columns keeps them within 24 MiB", {
+  compression_test({
+    skip_if_not(packs_decimals())
+    Sys.setenv(RWS_ROW_MAPS = 1, RWS_DERIVED = 1)
+    set.seed(394)
+    n <- 524288L
+    d <- data.frame(a = rnorm(n), b = rnorm(n))
+    # Each mapped column takes almost 4 MiB, so the budget holds the
+    # columns of the last three selections, well short of 32 keys.
+    subs <- lapply(1:4, function(i) {
+      sub <- d[-seq_len(i), ]
+      row.names(sub) <- NULL
+      sub
+    })
+    kept <- subs[[2]]$a + subs[[2]]$b
+    evicted <- subs[[1]]$a - subs[[1]]$b
+    x <- c(list(d), subs, list(kept, evicted))
+    bytes <- rws_serialize(x, "compact")
+    at <- derived_headers(bytes)
+    expect_gt(length(at), 0L)
+    expect_true(all(bytes[at] == as.raw(9)))
+    expect_true(all(bytes[at + 1L] == as.raw(21)))
+    expect_true(all(bytes[at + 2L] == as.raw(22)))
+    expect_true(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE))
+  })
+})
+
+test_that("derived blocks look at the newest 16 keys across both histories", {
+  compression_test({
+    skip_if_not(packs_decimals())
+    Sys.setenv(RWS_ROW_MAPS = 1, RWS_DERIVED = 1)
+    set.seed(395)
+    d <- data.frame(a = rnorm(4096), b = rnorm(4096))
+    sub <- d[-1L, ]
+    row.names(sub) <- NULL
+    others <- lapply(1:15, function(i) rnorm(4095))
+    total <- sub$a + sub$b
+
+    # Fifteen later literals of the same length leave room for b alone.
+    x <- c(list(d, sub), others, list(total))
+    bytes <- rws_serialize(x, "compact")
+    expect_length(derived_headers(bytes), 0L)
+    expect_identical(rws_unserialize(bytes), x)
+
+    # Written before the selection, they leave room for both.
+    x <- c(list(d), others, list(sub, total))
+    bytes <- rws_serialize(x, "compact")
+    at <- derived_headers(bytes)
+    expect_identical(bytes[at], as.raw(9))
+    expect_identical(bytes[at + 1L], as.raw(17))
+    expect_identical(bytes[at + 2L], as.raw(18))
     expect_true(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE))
   })
 })
