@@ -211,7 +211,9 @@ void rws_lacks_internal(const char* name, rws_use use)
     [RWS_USE_MISSING] = "missing arguments",
     [RWS_USE_SHADOWED] = "shadowed bindings",
     [RWS_USE_ENVIRONMENTS] = "environments",
-    [RWS_USE_FRAME_CELLS] = "environments saved cell by cell"
+    [RWS_USE_FRAME_CELLS] = "environments saved cell by cell",
+    [RWS_USE_ATTRIBUTES] = "repeated or NULL attributes",
+    [RWS_USE_OBJECT_BIT] = "an object bit without a class"
   };
 
   Rf_error(
@@ -499,6 +501,101 @@ static void describe_binding_by_value(SEXP sym, SEXP env, rws_binding* binding)
   }
 }
 
+/* ---- attributes without SET_ATTRIB or SET_OBJECT ---- */
+
+/* Follow the cells of a pairlist along the attributes of an object: what
+   is left of the list, or NULL from the first attribute that differs. */
+static SEXP follow_attribute(SEXP name, SEXP value, void* data)
+{
+  SEXP* cell = data;
+  if (*cell == R_NilValue || TAG(*cell) != name || CAR(*cell) != value) {
+    *cell = NULL;
+    return R_NilValue;
+  }
+
+  *cell = CDR(*cell);
+  return NULL;
+}
+
+/* Whether 'x' has the attributes of the cells of 'attributes', in their order. */
+static bool has_attributes(SEXP x, SEXP attributes)
+{
+  SEXP cell = attributes;
+  rws_map_attributes(x, follow_attribute, &cell);
+  return cell == R_NilValue;
+}
+
+static SEXP class_value(SEXP name, SEXP value, void* data)
+{
+  (void) data;
+  return name == R_ClassSymbol ? value : NULL;
+}
+
+/*
+ * Without SET_OBJECT, R sets the object bit where it gives an object a
+ * class. SET_ATTRIB then puts the attributes as written in the place of
+ * that class.
+ *
+ * Without SET_ATTRIB, each attribute goes through R_do_slot_assign(),
+ * which stores the value it is given under any name but .Data, and
+ * Rf_setAttrib() stores it there; Rf_setAttrib() would check and rewrite
+ * names, dim, dimnames, class, tsp, comment and row.names. Neither sets
+ * the object bit. What they cannot attach as written is a name that came
+ * before, whose value they replace, and a NULL value, which they drop or
+ * store as a symbol of their own: the comparison after finds both.
+ *
+ * Without either, the first class is given a value R takes and then its
+ * own back, as the writer does for a twin (see add_stand_in() in
+ * rws-write.c). Nothing in R's API then sets the bit of an object without
+ * a class.
+ */
+void rws_attach_without_internals(SEXP x, SEXP attributes, bool object)
+{
+  static SEXP data_part = NULL;
+  if (data_part == NULL)
+    data_part = Rf_install(".Data");
+
+  if (rws_r.set_attrib != NULL) {
+    if (object && !Rf_isObject(x))
+      Rf_setAttrib(x, R_ClassSymbol, R_BlankScalarString);
+    rws_r.set_attrib(x, attributes);
+  } else {
+    for (SEXP cell = attributes; cell != R_NilValue; cell = CDR(cell)) {
+      if (TAG(cell) == data_part)
+        Rf_setAttrib(x, TAG(cell), CAR(cell));
+      else
+        R_do_slot_assign(x, TAG(cell), CAR(cell));
+    }
+
+    if (!has_attributes(x, attributes))
+      rws_lacks_internal("SET_ATTRIB", RWS_USE_ATTRIBUTES);
+
+    /* The attributes hold the values in cells of their own. Held by these
+       as well, a value would look shared to a writer. */
+    for (SEXP cell = attributes; cell != R_NilValue; cell = CDR(cell))
+      SETCAR(cell, R_NilValue);
+  }
+
+  if (object == (Rf_isObject(x) != 0))
+    return;
+
+  if (rws_r.set_object != NULL) {
+    rws_r.set_object(x, object);
+    return;
+  }
+
+  SEXP klass = rws_map_attributes(x, class_value, NULL);
+  if (!object || klass == NULL || klass == R_NilValue)
+    rws_lacks_internal("SET_OBJECT", RWS_USE_OBJECT_BIT);
+
+  PROTECT(klass);
+  Rf_setAttrib(x, R_ClassSymbol, R_BlankScalarString);
+  R_do_slot_assign(x, R_ClassSymbol, klass);
+  if (rws_map_attributes(x, class_value, NULL) != klass || !Rf_isObject(x))
+    rws_lacks_internal("SET_OBJECT", RWS_USE_OBJECT_BIT);
+  UNPROTECT(1);
+}
+
 /* ---- choosing ---- */
 
 static int running_version(void)
@@ -530,6 +627,8 @@ static const struct {
   const char* name;
   size_t offset;
 } optional_internals[] = {
+  { "SET_ATTRIB", offsetof(rws_runtime, set_attrib) },
+  { "SET_OBJECT", offsetof(rws_runtime, set_object) },
   { "LEVELS", offsetof(rws_runtime, levels) },
   { "SETLEVELS", offsetof(rws_runtime, setlevels) },
   { "HASHTAB", offsetof(rws_runtime, hashtab) },
@@ -590,10 +689,6 @@ static void require_internal(lookup* l, const char* name)
 
 static void choose_internals(lookup* l, int version)
 {
-  /* attributes as they were written, which every object that has any needs */
-  need(l, &rws_r.set_attrib, "SET_ATTRIB");
-  need(l, &rws_r.set_object, "SET_OBJECT");
-
   memset(required_internals, 0, sizeof(required_internals));
   for (size_t i = 0; i < RWS_OPTIONAL_INTERNALS; i++)
     find(l, optional_slot(i), optional_internals[i].name);
@@ -765,6 +860,8 @@ static void choose_attributes(lookup* l)
 
   if (!find(l, &rws_r.clear_attrib, "CLEAR_ATTRIB")) {
     need(l, &parts.unset_s4_object, "UNSET_S4_OBJECT");
+    require_internal(l, "SET_ATTRIB");
+    require_internal(l, "SET_OBJECT");
     rws_r.clear_attrib = clear_attrib_of_list;
   }
 }

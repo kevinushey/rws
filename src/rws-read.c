@@ -666,6 +666,7 @@ static void read_attributes(rws_reader* r, SEXP x, R_xlen_t id)
 {
   SEXP head = R_NilValue;
   SEXP tail = R_NilValue;
+  bool object = Rf_isObject(x) != 0;
   for (;;) {
     uint8_t tag = rws_peek_u8(r);
     uint8_t kind = tag & RWS_KIND_MASK;
@@ -681,7 +682,7 @@ static void read_attributes(rws_reader* r, SEXP x, R_xlen_t id)
           rws_set_growable(x);
       }
       if (tag & RWS_NULL_INVERT_OBJECT)
-        rws_r.set_object(x, !Rf_isObject(x));
+        object = !object;
       break;
     }
 
@@ -709,10 +710,10 @@ static void read_attributes(rws_reader* r, SEXP x, R_xlen_t id)
     SETCAR(cell, value);
 
     if (name == R_ClassSymbol)
-      rws_r.set_object(x, rws_class_sets_object(value));
+      object = rws_class_sets_object(value);
   }
 
-  rws_r.set_attrib(x, head);
+  rws_attach_attributes(x, head, object);
   if (head != R_NilValue)
     release(r, 1);
 }

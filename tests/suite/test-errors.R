@@ -839,17 +839,6 @@ test_that("closure formals must be a pairlist of symbols that ends in NULL", {
   expect_error(rws_unserialize(closure(2, 2, 0, 1, a, b, 0)), "invalid closure formals")
 })
 
-# Change a tag in either serializer's output to make attributes that
-# R's setters would replace or reject.
-rename_tag <- function(bytes, from, to) {
-  at <- grepRaw(from, bytes, fixed = TRUE, all = TRUE)
-  expect_length(at, 1L)
-  tag <- charToRaw(to)
-  expect_length(tag, nchar(from, "bytes"))
-  bytes[at + seq_along(tag) - 1L] <- tag
-  bytes
-}
-
 test_that("non-character and repeated class attributes keep their values and object bit", {
   check <- function(x, object) {
     # R stores the object bit separately. Changing a tag leaves it

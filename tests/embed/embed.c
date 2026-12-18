@@ -1301,7 +1301,19 @@ static const struct {
   { "Rf_allocSExp", "getRversion() < '4.6.0'", "f <- function(...) { list(...); environment() }; environment(f) <- baseenv(); f(1 + 1)" },
   /* the stand-in for R_existsVarInFrame() before 4.2 */
   { "R_findVarLocInFrame", "getRversion() < '4.2.0'", EMBED_MISSING_ARGUMENT },
-  { "SET_ATTRIB", "TRUE", NULL }
+  /* the stand-in for CLEAR_ATTRIB() before 4.5; a name used twice, which R's own serialization keeps */
+  {
+    "SET_ATTRIB",
+    "getRversion() < '4.5.0'",
+    "local({"
+    "  bytes <- serialize(structure(1L, NOTE = 1, note = 2), NULL);"
+    "  at <- grepRaw('NOTE', bytes, fixed = TRUE);"
+    "  bytes[at + 0:3] <- charToRaw('note');"
+    "  unserialize(bytes)"
+    "})"
+  },
+  /* the stand-in for CLEAR_ATTRIB() before 4.5; with SET_ATTRIB, no object needs it */
+  { "SET_OBJECT", "getRversion() < '4.5.0'", NULL }
 };
 
 static SEXP init_without(void* data)
@@ -1337,7 +1349,9 @@ static int plain_data_fails(void)
     "df <- data.frame(a = 1:3, b = letters[1:3], c = c(0.5, NA, 2));"
     "f <- factor(c('low', 'high', NA));"
     "l <- list(1L, 'a', NULL, list(TRUE));"
-    "m <- matrix(1:6, 2, dimnames = list(c('a', 'b'), NULL))",
+    "m <- matrix(1:6, 2, dimnames = list(c('a', 'b'), NULL));"
+    "methods::setClass('RwsEmbedPoint', methods::representation(x = 'numeric'), where = globalenv());"
+    "s4 <- methods::new('RwsEmbedPoint', x = c(1, 2))",
     saved
   );
 
