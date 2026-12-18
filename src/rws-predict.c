@@ -759,6 +759,51 @@ static void decode_ordered(rws_reader* r, size_t bytes, size_t n, unsigned width
   }
 }
 
+/* Called only with a literal method and width, so that each call compiles
+   to a loop of its own that tests nothing the header decided. */
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((always_inline))
+#endif
+static inline void decode_codes(
+  const prediction* p,
+  const uint16_t* const* keys,
+  const uint8_t* codes,
+  size_t count,
+  uint8_t* dest,
+  unsigned method,
+  unsigned width
+) {
+  uint32_t previous = 0;
+  for (size_t i = 0; i < count; i++) {
+    uint32_t code;
+    memcpy(&code, codes + i * 4, 4);
+    int32_t value = INT32_MIN;
+    if (code != UINT32_MAX) {
+      uint32_t scaled = (code >> 1) ^ (0u - (code & 1));
+      if (method == DIFFERENCE) {
+        scaled += (uint32_t) keys[0][i] - keys[1][i];
+      } else if (method == ADJACENT) {
+        scaled += previous;
+        previous = scaled;
+      }
+
+      memcpy(&value, &scaled, 4);
+      int64_t whole = (int64_t) value * (method == DIFFERENCE ? 1 : p->parameter);
+      if (whole < -INT32_MAX || whole > INT32_MAX)
+        rws_corrupt("prediction outside numeric range");
+      value = (int32_t) whole;
+    }
+    if (width == 4) {
+      memcpy(dest + 4 * i, &value, 4);
+    } else if (code == UINT32_MAX) {
+      memcpy(dest + 8 * i, &p->special, 8);
+    } else {
+      double x = (double) value;
+      memcpy(dest + 8 * i, &x, 8);
+    }
+  }
+}
+
 void rws_decode_prediction(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest)
 {
   if (r->work[0] >= RWS_ORDERED_FIRST) {
@@ -802,33 +847,19 @@ void rws_decode_prediction(rws_reader* r, size_t bytes, size_t n, unsigned width
     return;
   }
 
-  uint32_t previous = 0;
-  for (size_t i = 0; i < count; i++) {
-    uint32_t code;
-    memcpy(&code, r->work + i * 4, 4);
-    int32_t value = INT32_MIN;
-    if (code != UINT32_MAX) {
-      uint32_t scaled = (code >> 1) ^ (0u - (code & 1));
-      if (p.method == DIFFERENCE) {
-        scaled += (uint32_t) keys[0][i] - keys[1][i];
-      } else if (p.method == ADJACENT) {
-        scaled += previous;
-        previous = scaled;
-      }
-
-      memcpy(&value, &scaled, 4);
-      int64_t whole = (int64_t) value * (p.method == DIFFERENCE ? 1 : p.parameter);
-      if (whole < -INT32_MAX || whole > INT32_MAX)
-        rws_corrupt("prediction outside numeric range");
-      value = (int32_t) whole;
-    }
-    if (width == 4) {
-      memcpy(dest + 4 * i, &value, 4);
-    } else if (code == UINT32_MAX) {
-      memcpy(dest + 8 * i, &p.special, 8);
-    } else {
-      double x = (double) value;
-      memcpy(dest + 8 * i, &x, 8);
-    }
+  if (width == 4) {
+    if (p.method == DIFFERENCE)
+      decode_codes(&p, keys, r->work, count, dest, DIFFERENCE, 4);
+    else if (p.method == ADJACENT)
+      decode_codes(&p, keys, r->work, count, dest, ADJACENT, 4);
+    else
+      decode_codes(&p, keys, r->work, count, dest, STRIDE, 4);
+  } else {
+    if (p.method == DIFFERENCE)
+      decode_codes(&p, keys, r->work, count, dest, DIFFERENCE, 8);
+    else if (p.method == ADJACENT)
+      decode_codes(&p, keys, r->work, count, dest, ADJACENT, 8);
+    else
+      decode_codes(&p, keys, r->work, count, dest, STRIDE, 8);
   }
 }
