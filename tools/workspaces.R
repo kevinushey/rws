@@ -5,6 +5,9 @@
 # the change it might favour, and never because a change does well on it.
 # Once a workspace is here, leave its code alone so that numbers stay
 # comparable across pull requests; a different session gets a new name.
+# Keep out objects that rws saves through class-specific methods, such as
+# terra's SpatRaster: compare-builds.R does not load the rws package,
+# which registers them.
 #
 # tools/benchmark.Rmd stays the README's comparison with save.image() and
 # qs2, and tools/encodings.R keeps one synthetic input per encoding.
@@ -13,7 +16,7 @@
 #
 # - description: what the session does;
 # - data: where its data comes from;
-# - packages: what it needs besides base R and the recommended packages;
+# - packages: every package it needs besides base R, recommended ones too;
 # - downloads: URLs named by the file each is saved as;
 # - code: the session. compare-builds.R evaluates it in the global
 #   environment, with the folder of the downloads as the working directory,
@@ -184,7 +187,7 @@ workspaces <- list(
       "return in each draw and its value at risk."
     ),
     data = "Simulated with set.seed(1).",
-    packages = character(),
+    packages = "MASS",
     downloads = character(),
     code = quote({
       set.seed(1)

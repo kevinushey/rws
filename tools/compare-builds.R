@@ -20,6 +20,7 @@
 # For example, to compare the working tree with the commit it is based on:
 #
 #   git worktree add ../rws-base "$(git merge-base origin/main HEAD)"
+#   mkdir -p ../lib-base ../lib-change
 #   R CMD INSTALL --preclean -l ../lib-base ../rws-base
 #   R CMD INSTALL --preclean -l ../lib-change .
 #   Rscript tools/compare-builds.R ../lib-base ../lib-change
@@ -33,15 +34,20 @@
 # one build, installed in two libraries.
 #
 # A workspace is built in the global environment and written to memory as
-# a named list of its variables, in the order rws_save() writes them.
+# a named list of its variables, in the order rws_save() writes them. The
+# rws package itself is not loaded, so no class-specific methods run, not
+# even its defaults for terra's objects. Keep objects that need them out of
+# the workspaces: a SpatRaster would come back with an empty pointer, which
+# R's serialize() cannot tell from the original.
 # For each workspace and mode the script reports the bytes of each build,
 # the share saved, the save and load times in milliseconds, the extra save
 # time per MiB saved, and whether the round trip is identical, meaning
 # that R's serialize() gives the same bytes for each variable read back as
 # for the original.
 #
-# Needs only R and what the selected workspaces declare. Downloads are
-# kept between runs. Not run in CI.
+# Needs R 4.1 or later and what the selected workspaces declare. Downloads
+# are kept between runs. Not run in CI; tools/test-compare-builds.R tests
+# the parts that need no build.
 
 usage <- "usage: Rscript tools/compare-builds.R [options] <before library> <after library>"
 
@@ -135,12 +141,20 @@ prepare <- function(workspaces, data) {
   }
 }
 
-# The rows of a data frame that rws_save() moves ahead of other variables:
-# see table_rows() in src/rws-write.c.
-table_rows <- function(x) {
+# R has no function for this.
+is_altrep <- function(x, build) {
+  .Call(build$is_altrep, x)
+}
+
+# The rows of a data frame that rws_save() moves ahead of other variables,
+# or 0, as table_rows() in src/rws-write.c counts them.
+table_rows <- function(x, build) {
   if (typeof(x) != "list" || !inherits(x, "data.frame") || length(x) < 2 || length(x) > 256)
     return(0)
-  if (length(names(x)) != length(x) || is.null(.row_names_info(x, 0L)))
+
+  # attr() and .row_names_info(type = 0) give the attributes themselves
+  parts <- list(x, attr(x, "class", exact = TRUE), attr(x, "names", exact = TRUE), .row_names_info(x, 0L))
+  if (length(parts[[3]]) != length(x) || is.null(parts[[4]]) || any(vapply(parts, is_altrep, TRUE, build = build)))
     return(0)
 
   rows <- .row_names_info(x, 2L)
@@ -151,7 +165,7 @@ table_rows <- function(x) {
 # variables in the order rws_save() writes them: by name, with data frames
 # of at least 1,024 rows first, longest first (tables_first() in
 # src/rws-write.c).
-build_workspace <- function(workspace, data) {
+build_workspace <- function(workspace, data, build) {
   # what a new session starts without
   if (exists(".Random.seed", envir = globalenv(), inherits = FALSE))
     rm(".Random.seed", envir = globalenv())
@@ -168,13 +182,11 @@ build_workspace <- function(workspace, data) {
 
   created <- setdiff(ls(globalenv(), all.names = TRUE, sorted = TRUE), before)
   variables <- mget(created, envir = globalenv())
-  variables[order(-vapply(variables, table_rows, 0))]
+  variables[order(-vapply(variables, table_rows, 0, build = build))]
 }
 
 remove_workspace <- function(variables) {
   rm(list = names(variables), envir = globalenv())
-  if (exists(".Random.seed", envir = globalenv(), inherits = FALSE))
-    rm(".Random.seed", envir = globalenv())
 }
 
 # Builds -------------------------------------------------------------------
@@ -187,7 +199,8 @@ load_build <- function(library) {
   dll <- dyn.load(file.path(libs, paste0("rws", .Platform$dynlib.ext)), local = TRUE, now = TRUE)
   list(
     serialize = getNativeSymbolInfo("r_rws_serialize", dll)$address,
-    unserialize = getNativeSymbolInfo("r_rws_unserialize", dll)$address
+    unserialize = getNativeSymbolInfo("r_rws_unserialize", dll)$address,
+    is_altrep = getNativeSymbolInfo("r_rws_is_altrep", dll)$address
   )
 }
 
@@ -278,6 +291,8 @@ show_results <- function(results) {
 }
 
 main <- function(args) {
+  if (getRversion() < "4.1.0")
+    stop("compare-builds.R needs R 4.1 or later")
   if (any(startsWith(names(Sys.getenv()), "RWS_")))
     stop("unset the RWS_ environment variables before measuring")
 
@@ -294,7 +309,7 @@ main <- function(args) {
   results <- list()
   for (name in names(workspaces)) {
     message("building ", name)
-    variables <- build_workspace(workspaces[[name]], settings$data)
+    variables <- build_workspace(workspaces[[name]], settings$data, builds$after)
     for (mode in settings$modes) {
       message("measuring ", name, ", ", mode)
       results[[length(results) + 1]] <- cbind(
@@ -313,4 +328,5 @@ main <- function(args) {
     write.csv(results, settings$output, row.names = FALSE)
 }
 
-main(commandArgs(trailingOnly = TRUE))
+if (sys.nframe() == 0L)
+  main(commandArgs(trailingOnly = TRUE))

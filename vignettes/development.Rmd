@@ -85,6 +85,7 @@ and compare them on the workspaces in `tools/workspaces.R`.
 
 ```sh
 git worktree add ../rws-base "$(git merge-base origin/main HEAD)"
+mkdir -p ../lib-base ../lib-change
 R CMD INSTALL --preclean -l ../lib-base ../rws-base
 R CMD INSTALL --preclean -l ../lib-change .
 Rscript tools/compare-builds.R ../lib-base ../lib-change

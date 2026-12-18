@@ -184,6 +184,10 @@ jobs:
         if: runner.os == 'Linux' && matrix.config.r == 'release'
         run: Rscript tools/test-header-dependencies.R
 
+      - name: Test the script that compares two builds
+        if: runner.os == 'Linux' && matrix.config.r == 'release'
+        run: Rscript tools/test-compare-builds.R
+
       # Seed one cache per runner image for the whole matrix.
       - name: Collect packages under their Ubuntu mirror paths
         id: mirror
