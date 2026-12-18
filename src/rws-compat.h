@@ -193,11 +193,13 @@ RWS_NORETURN void rws_lacks_internal(const char* name, rws_use use);
 /*
  * For the package's tests, which act out an R without some internals: the
  * name of each internal that rws can do without, by index, and NULL past
- * the last; and taking one away from rws or giving it back. Returns false,
- * and does nothing, for one that the running R is needed to have.
+ * the last; and hiding one from rws, as if R did not export it, or
+ * restoring it. Both do nothing for one that the running R is needed to
+ * have, for which rws_hide_internal() returns false.
  */
 const char* rws_optional_internal(size_t i);
-bool rws_forget_internal(const char* name, bool forget);
+bool rws_hide_internal(const char* name);
+void rws_restore_internal(const char* name);
 
 /*
  * The internals that some objects need, called only through these: each
