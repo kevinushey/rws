@@ -836,5 +836,84 @@ workspaces <- list(
       by_type <- as.data.frame(table(type = events$type), responseName = "events")
       by_repo <- sort(table(events$repo), decreasing = TRUE)[1:100]
     })
+  ),
+
+  exchange_rates = list(
+    description = paste(
+      "Daily exchange rates against the US dollar from 2000 to 2015 as an",
+      "xts matrix, a stock index, oil and gold prices, and the rates' log",
+      "returns, monthly means, rolling volatility and correlations. The",
+      "quoted prices have two to four decimal places and change little",
+      "from one day to the next."
+    ),
+    data = "qrmdata: EUR_USD, GBP_USD, CHF_USD, CAD_USD, CNY_USD, EURSTOXX, OIL_Brent, GOLD and SP500.",
+    packages = c("qrmdata", "xts", "zoo"),
+    downloads = character(),
+    code = quote({
+      series <- c("EUR_USD", "GBP_USD", "CHF_USD", "CAD_USD", "CNY_USD", "EURSTOXX", "OIL_Brent", "GOLD", "SP500")
+      for (name in series)
+        load(system.file("data", paste0(name, ".rda"), package = "qrmdata"))
+
+      rates <- xts::merge.xts(EUR_USD, GBP_USD, CHF_USD, CAD_USD, CNY_USD)["2000/2015"]
+      rates <- zoo::na.locf(rates)
+      index_level <- EURSTOXX
+      oil <- OIL_Brent
+      gold <- GOLD
+      sp500 <- SP500["1990/"]
+
+      returns <- diff(log(rates))[-1, ]
+      monthly <- xts::apply.monthly(rates, colMeans)
+      volatility <- zoo::rollapply(returns, 21, sd, fill = NA, align = "right") * sqrt(252)
+      correlation <- cor(returns)
+      rm(list = c(series, "series", "name"))
+    })
+  ),
+
+  transit_ridership = list(
+    description = paste(
+      "Daily entries at Chicago rail stations from 2001 to 2016, in",
+      "thousands to three decimal places, with the weather and home games",
+      "of each day: the table, its station and weather columns, weekly",
+      "totals and weekday means. Holidays and closures leave a few days far",
+      "below the rest."
+    ),
+    data = "modeldata::Chicago.",
+    packages = c("dplyr", "modeldata"),
+    downloads = character(),
+    code = quote({
+      rides <- modeldata::Chicago
+      stations <- rides[, 2:21]
+      weather <- rides[, c("date", "temp_min", "temp", "temp_max", "dew", "humidity", "pressure", "wind", "gust", "percip")]
+      weekly <- rides |>
+        dplyr::mutate(week = as.Date(cut(date, "week"))) |>
+        dplyr::summarise(dplyr::across(Austin:California, sum), .by = week)
+      by_weekday <- rides |>
+        dplyr::mutate(weekday = weekdays(date)) |>
+        dplyr::summarise(ridership = mean(ridership), .by = weekday)
+    })
+  ),
+
+  livestock = list(
+    description = paste(
+      "Monthly counts of animals slaughtered in Australia by kind and state",
+      "from 1972 to 2018, as published: rounded to the hundred. The tsibble,",
+      "a plain table of it, and totals by kind, by state and by year."
+    ),
+    data = "tsibbledata::aus_livestock.",
+    packages = c("dplyr", "tidyr", "tsibble", "tsibbledata"),
+    downloads = character(),
+    code = quote({
+      livestock <- tsibbledata::aus_livestock
+      slaughter <- tsibble::as_tibble(livestock)
+      by_animal <- slaughter |>
+        dplyr::summarise(Count = sum(Count), .by = c(Month, Animal)) |>
+        tidyr::pivot_wider(names_from = Animal, values_from = Count)
+      by_state <- slaughter |>
+        dplyr::summarise(Count = sum(Count), .by = c(Month, State)) |>
+        tidyr::pivot_wider(names_from = State, values_from = Count)
+      yearly <- slaughter |>
+        dplyr::mutate(Year = as.integer(format(as.Date(Month), "%Y"))) |>
+        dplyr::summarise(Count = sum(Count), .by = c(Year, Animal, State))
+    })
   )
 )
