@@ -219,6 +219,14 @@ jobs:
           build_args: ${{ runner.os == 'macOS' && 'c("--no-manual","--no-build-vignettes")' || 'c("--no-manual","--compact-vignettes=gs+qpdf")' }}
           args: ${{ runner.os == 'macOS' && 'c("--no-manual","--as-cran","--ignore-vignettes")' || 'c("--no-manual","--as-cran")' }}
 
+      # R CMD build writes the vignette index to build/ before it applies
+      # .Rbuildignore, and only the CRAN incoming check, which
+      # check-r-package turns off, reports a tarball without it.
+      - name: Check that the tarball has the vignette index
+        if: runner.os != 'macOS'
+        shell: bash
+        run: tar -tzf check/rws_*.tar.gz rws/build/vignette.rds
+
   sanitizers:
     runs-on: ubuntu-latest
     name: AddressSanitizer and UndefinedBehaviorSanitizer
