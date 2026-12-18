@@ -124,10 +124,12 @@ of a file or raw vector.
   samples numeric blocks to decide when to try storing differences
   between successive integers or aligning packed values to whole bytes.
   It looks for doubles produced by multiplying integers by a common
-  factor or dividing by a small integer. It also tries grouping short
-  numeric vectors in lists of records and samples vectors to find
-  repeated data. On long columns it samples values to decide when to try
-  predictions from nearby values or earlier columns.
+  factor or dividing by a small integer, and for doubles that are all
+  single-precision floats, as read from netCDF files and rasters, which
+  it can store as 32-bit floats. It also tries grouping short numeric
+  vectors in lists of records and samples vectors to find repeated data.
+  On long columns it samples values to decide when to try predictions
+  from nearby values or earlier columns.
 
 - `"compact"` compares encodings on each numeric block and tries
   additional methods, including grouping by earlier columns, larger

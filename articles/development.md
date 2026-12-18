@@ -79,16 +79,17 @@ version and the package version are independent.
 
 The suite reads frozen format 1 files in `tests/fixtures/v1/` and checks
 them against the object definitions in `tests/fixtures/values.R`. The
-manifest records each file’s writer commit and checksum. Apart from
-`e2cf3f1`, those commits wrote format 2, which was renumbered as format
-1 without other changes, so the version byte of each file was rewritten
-from 2 to 1. Format 1 then gained the digest that ends every stream,
-which was appended to each file without changing its other bytes. When
-the XOR encoding was removed (#368), `e2cf3f1` wrote `filters.rws`
-again, in format 1 and with its digest. The first snapshot used commit
-`395b94a`, R 4.6.1, `aarch64-apple-darwin23` and `C.UTF-8`. Keeping
-these regression inputs does not extend the release guarantee to
-development builds.
+manifest records each file’s writer commit and checksum. Two writers
+wrote format 1 directly, with its digest: when the XOR encoding was
+removed (#368), `e2cf3f1` wrote `filters.rws` again, and when its tag
+and feature bit were given to float32 values (#380), `56a5239` wrote
+`float32.rws`. The other writers wrote format 2, which was renumbered as
+format 1 without other changes, so the version byte of each of their
+files was rewritten from 2 to 1. Format 1 then gained the digest that
+ends every stream, which was appended to each of those files without
+changing their other bytes. The first snapshot used commit `395b94a`, R
+4.6.1, `aarch64-apple-darwin23` and `C.UTF-8`. Keeping these regression
+inputs does not extend the release guarantee to development builds.
 
 After installing the package under test, run the compatibility and
 header tests from the repository root.
