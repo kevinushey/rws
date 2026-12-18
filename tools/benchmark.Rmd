@@ -269,10 +269,13 @@ local(envir = attach(list(threads = params$threads, iterations = params$iteratio
       eval(call, list(envir = envir, path = path), baseenv())
     }
 
-    # The median of `iterations` timed calls of `f`, in seconds.
+    # The median of `iterations` timed calls of `f`, in seconds. Each starts
+    # after a collection, so that no call pays for what an earlier load
+    # left behind.
     seconds <- function(f) {
       times <- numeric(iterations)
       for (i in seq_len(iterations)) {
+        gc(FALSE)
         start <- bench::hires_time()
         f()
         times[[i]] <- as.numeric(bench::hires_time() - start)
