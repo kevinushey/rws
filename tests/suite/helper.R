@@ -498,6 +498,12 @@ write_calls <- function() {
   as.numeric(count)
 }
 
+# Whether this process runs under valgrind, which preloads libraries of its
+# own into the program it runs.
+under_valgrind <- function() {
+  grepl("vgpreload", Sys.getenv("LD_PRELOAD"), fixed = TRUE)
+}
+
 # Writing to memory and writing to a file take different ways through a
 # writer, and have to come to the same bytes.
 expect_serialized_as_written <- function(x, compress = FALSE) {
