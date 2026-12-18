@@ -6,10 +6,15 @@ optional_internals <- function() {
   .Call(rws:::r_rws_optional_internals)
 }
 
-# Take 'names' away from rws, or give them back. Returns which of them rws
-# can do without under this R.
-forget_internals <- function(names, forget = TRUE) {
-  .Call(rws:::r_rws_forget_internals, names, forget)
+# Take 'names' away from rws, as if this R did not export them. Returns
+# which of them rws can do without under this R; the others stay.
+hide_internals <- function(names) {
+  .Call(rws:::r_rws_hide_internals, names)
+}
+
+# Give back to rws what hide_internals() took away.
+restore_internals <- function(names) {
+  invisible(.Call(rws:::r_rws_restore_internals, names))
 }
 
 # Write 'x' with every internal, then read it as an R without R_tryWrap
@@ -23,8 +28,8 @@ read_without_wrap <- function(x) {
 
 # Skip unless every one of 'names' can be taken away under this R.
 skip_unless_optional <- function(names) {
-  optional <- forget_internals(names)
-  forget_internals(names, FALSE)
+  optional <- hide_internals(names)
+  restore_internals(names)
   skip_if_not(all(optional), paste("R", getRversion(), "needs", paste(names, collapse = ", ")))
 }
 
@@ -61,21 +66,21 @@ plain_values <- function() {
 }
 
 test_that("an internal that the running R needs cannot be taken away", {
-  expect_false(forget_internals("SET_ATTRIB"))
-  expect_false(forget_internals("SET_OBJECT"))
-  expect_false(forget_internals("not an entry point of R"))
+  expect_false(hide_internals("SET_ATTRIB"))
+  expect_false(hide_internals("SET_OBJECT"))
+  expect_false(hide_internals("not an entry point of R"))
 
   names <- optional_internals()
-  forgotten <- forget_internals(names)
-  forget_internals(names, FALSE)
-  expect_setequal(names[!forgotten], required_internals())
+  hidden <- hide_internals(names)
+  restore_internals(names)
+  expect_setequal(names[!hidden], required_internals())
 })
 
 test_that("plain data needs none of the internals that rws can do without", {
   values <- plain_values()
   names <- optional_internals()
-  forget_internals(names)
-  on.exit(forget_internals(names, FALSE))
+  hide_internals(names)
+  on.exit(restore_internals(names))
 
   for (compress in c(FALSE, TRUE)) {
     for (name in names(values)) {
@@ -100,8 +105,8 @@ test_that("plain data needs none of the internals that rws can do without", {
 
 test_that("without R's interrupt flags, a write looks for an interrupt as R does", {
   flags <- c("R_interrupts_pending", "R_interrupts_suspended", "UserBreak")
-  forget_internals(flags)
-  on.exit(forget_internals(flags, FALSE))
+  hide_internals(flags)
+  on.exit(restore_internals(flags))
 
   # Each look runs R's event handlers, which can run R code, so the writer
   # copies what it borrows first.
@@ -169,13 +174,13 @@ test_that("objects that need an internal say which one the running R lacks", {
     LEVELS = quote(f(x))
   )
   for (name in names(written)) {
-    if (!forget_internals(name)) {
-      forget_internals(name, FALSE)
+    if (!hide_internals(name)) {
+      restore_internals(name)
       next
     }
 
     expect_error(rws_serialize(written[[name]]), lacks_internal(name))
-    forget_internals(name, FALSE)
+    restore_internals(name)
     expect_silent(rws_serialize(written[[name]]))
   }
 
@@ -192,13 +197,13 @@ test_that("objects that need an internal say which one the running R lacks", {
   )
   for (name in names(read)) {
     bytes <- rws_serialize(read[[name]])
-    if (!forget_internals(name)) {
-      forget_internals(name, FALSE)
+    if (!hide_internals(name)) {
+      restore_internals(name)
       next
     }
 
     expect_error(rws_unserialize(bytes), lacks_internal(name))
-    forget_internals(name, FALSE)
+    restore_internals(name)
     expect_identical(
       sort(ls(rws_unserialize(bytes), all.names = TRUE)),
       sort(ls(read[[name]], all.names = TRUE))
@@ -209,21 +214,21 @@ test_that("objects that need an internal say which one the running R lacks", {
 test_that("an environment saved cell by cell needs three internals to be read", {
   cells <- rws_serialize(eval(quote(environment()), list(x = 1, x = 2), baseenv()))
   for (name in c("Rf_NewEnvironment", "SETLEVELS", "FRAME")) {
-    if (!forget_internals(name)) {
-      forget_internals(name, FALSE)
+    if (!hide_internals(name)) {
+      restore_internals(name)
       next
     }
 
     expect_error(rws_unserialize(cells), paste0(lacks_internal(name), " environments saved cell by cell$"))
-    forget_internals(name, FALSE)
+    restore_internals(name)
     expect_identical(as.list(rws_unserialize(cells)), list(x = 1, x = 2))
   }
 })
 
 test_that("a binding in base needs no cell lookup", {
   skip_unless_optional("R_findVarLocInFrame")
-  forget_internals("R_findVarLocInFrame")
-  on.exit(forget_internals("R_findVarLocInFrame", FALSE))
+  hide_internals("R_findVarLocInFrame")
+  on.exit(restore_internals("R_findVarLocInFrame"))
 
   # It is in its symbol, which is what a promise there is found through.
   # Saving the whole of base still needs the lookup: the frames that its
@@ -236,8 +241,8 @@ test_that("the error names what needed the internal", {
   skip_unless_optional("SETLEVELS")
   bytes <- rws_serialize(missing_frame())
 
-  forget_internals("SETLEVELS")
-  on.exit(forget_internals("SETLEVELS", FALSE))
+  hide_internals("SETLEVELS")
+  on.exit(restore_internals("SETLEVELS"))
   expect_error(
     rws_unserialize(bytes),
     sprintf("^rws: R %s does not have SETLEVELS, which rws needs for missing arguments$", getRversion())
@@ -247,8 +252,8 @@ test_that("the error names what needed the internal", {
   skip_unless_optional("LEVELS")
   delayed <- new.env(parent = emptyenv())
   delayedAssign("x", 1 + 1, eval.env = baseenv(), assign.env = delayed)
-  forget_internals("LEVELS")
-  on.exit(forget_internals("LEVELS", FALSE), add = TRUE)
+  hide_internals("LEVELS")
+  on.exit(restore_internals("LEVELS"), add = TRUE)
   expect_error(
     rws_serialize(delayed),
     sprintf("^rws: R %s does not have LEVELS, which rws needs for promises$", getRversion())
@@ -283,8 +288,8 @@ test_that("what R notes on promises and closures needs SETLEVELS to be read", {
   }), baseenv())
 
   bytes <- lapply(list(interrupted = interrupted, delayed = delayed, noted = noted, plain = plain), rws_serialize)
-  forget_internals("SETLEVELS")
-  on.exit(forget_internals("SETLEVELS", FALSE), add = TRUE)
+  hide_internals("SETLEVELS")
+  on.exit(restore_internals("SETLEVELS"), add = TRUE)
   expect_error(rws_unserialize(bytes$interrupted), "does not have SETLEVELS, which rws needs for promises$")
   expect_error(rws_unserialize(bytes$noted), "does not have SETLEVELS, which rws needs for closures$")
   expect_identical(get("x", rws_unserialize(bytes$delayed)), 42)
@@ -301,8 +306,8 @@ test_that("what R notes on the arguments of a call needs SETLEVELS to be read", 
   noted <- rws_serialize(call)
   plain <- rws_serialize(quote(on.exit(NULL)))
 
-  forget_internals("SETLEVELS")
-  on.exit(forget_internals("SETLEVELS", FALSE), add = TRUE)
+  hide_internals("SETLEVELS")
+  on.exit(restore_internals("SETLEVELS"), add = TRUE)
   expect_error(rws_unserialize(noted), "does not have SETLEVELS, which rws needs for calls and pairlists$")
   expect_identical(rws_unserialize(plain), quote(on.exit(NULL)))
 })
@@ -317,8 +322,8 @@ test_that("the growable bit needs SETLEVELS only where R serializes it", {
   body[length(body) - 1L] <- as.raw(0x20)
   marked <- with_digest(body)
 
-  forget_internals("SETLEVELS")
-  on.exit(forget_internals("SETLEVELS", FALSE))
+  hide_internals("SETLEVELS")
+  on.exit(restore_internals("SETLEVELS"))
   expect_identical(rws_unserialize(bytes), x)
   if (getRversion() < "4.6.0") {
     expect_error(
@@ -339,8 +344,8 @@ test_that("a wrapper is read as a copy under an R without R_tryWrap", {
   out <- rws_unserialize(bytes)
   skip_if_not(same_object(altrep_data1(out$labelled), out$data))
 
-  forget_internals("R_tryWrap")
-  on.exit(forget_internals("R_tryWrap", FALSE))
+  hide_internals("R_tryWrap")
+  on.exit(restore_internals("R_tryWrap"))
   out <- rws_unserialize(bytes)
   expect_false(is_altrep(out$labelled))
   expect_identical(out, list(data = data, labelled = labelled))
@@ -427,8 +432,8 @@ test_that("a view whose attributes lead back is read without R_tryWrap when its 
   skip_if_not(is_altrep(view) && same_object(altrep_data1(view), data))
   bytes <- rws_serialize(view)
 
-  forget_internals("R_tryWrap")
-  on.exit(forget_internals("R_tryWrap", FALSE), add = TRUE)
+  hide_internals("R_tryWrap")
+  on.exit(restore_internals("R_tryWrap"), add = TRUE)
   out <- rws_unserialize(bytes)
   expect_true(same_object(out[[1]]$view, out))
   expect_true(is.environment(attr(out, "scope")))
@@ -458,8 +463,8 @@ test_that("a view whose attributes lead back is read without R_tryWrap when its 
   bytes <- rws_serialize(data)
   rws_unregister_wrapper("rws_late_list")
 
-  forget_internals("R_tryWrap")
-  on.exit(forget_internals("R_tryWrap", FALSE), add = TRUE)
+  hide_internals("R_tryWrap")
+  on.exit(restore_internals("R_tryWrap"), add = TRUE)
   out <- rws_unserialize(bytes)
   view <- out[[2]]$view
   expect_identical(unclass(view)[3:100], unclass(data)[3:100])
@@ -478,8 +483,8 @@ test_that("a view whose attributes lead back is read without R_tryWrap when its 
   scope$view <- view
   bytes <- rws_serialize(l)
 
-  forget_internals("R_tryWrap")
-  on.exit(forget_internals("R_tryWrap", FALSE))
+  hide_internals("R_tryWrap")
+  on.exit(restore_internals("R_tryWrap"))
   out <- rws_unserialize(bytes)
   expect_identical(unclass(attr(out, "scope")$view)[1:100], unclass(l)[1:100])
   expect_true(is.environment(attr(attr(out, "scope")$view, "back")))
@@ -492,8 +497,8 @@ test_that("ALTREP wrappers need LEVELS from R 4.6.2 on", {
   skip_if_not(is_altrep(wrapped))
   value <- list(wrapped = wrapped, data = data)
 
-  forget_internals("LEVELS")
-  on.exit(forget_internals("LEVELS", FALSE))
+  hide_internals("LEVELS")
+  on.exit(restore_internals("LEVELS"))
   if (getRversion() >= "4.6.2") {
     expect_error(
       rws_serialize(value),
@@ -512,8 +517,8 @@ test_that("a workspace stops at a target's shadowed binding without the cell loo
   on.exit(unlink(file))
   rws_save(file, list2env(list(x = 3, y = 4), parent = emptyenv()))
 
-  forget_internals("R_findVarLocInFrame")
-  on.exit(forget_internals("R_findVarLocInFrame", FALSE), add = TRUE)
+  hide_internals("R_findVarLocInFrame")
+  on.exit(restore_internals("R_findVarLocInFrame"), add = TRUE)
   into <- evalq(environment(), list(x = 1, x = 2), baseenv())
   expect_error(rws_load(file, into), "^rws: target already has shadowed bindings for 'x'$")
   expect_identical(as.list(into), list(x = 1, x = 2))
@@ -534,8 +539,8 @@ test_that("a workspace binding that needs an internal changes nothing without it
   # 'a' is given and 'b' is left to its default, which R notes
   rws_save(file, missing_frame())
 
-  forget_internals("SETLEVELS")
-  on.exit(forget_internals("SETLEVELS", FALSE), add = TRUE)
+  hide_internals("SETLEVELS")
+  on.exit(restore_internals("SETLEVELS"), add = TRUE)
   into <- list2env(list(a = "old"), parent = emptyenv())
   expect_error(rws_load(file, into), lacks_internal("SETLEVELS"))
   expect_identical(as.list(into), list(a = "old"))
@@ -553,8 +558,8 @@ test_that("the twin of an S4 ALTREP vector keeps the S4 bit without LEVELS", {
   skip_if_not(is_altrep(x) && isS4(x))
 
   internals <- c("LEVELS", "SETLEVELS")
-  forget_internals(internals)
-  on.exit(forget_internals(internals, FALSE))
+  hide_internals(internals)
+  on.exit(restore_internals(internals))
   pair <- list(x, attr(x, "last"))
   out <- rws_unserialize(rws_serialize(pair))
   expect_true(is_altrep(out[[1]]))
@@ -570,8 +575,8 @@ test_that("a workspace binds a name twice without HASHTAB", {
   on.exit(unlink(file))
   rws_save(file, evalq(environment(), list(x = 1, x = 2), baseenv()))
 
-  forget_internals("HASHTAB")
-  on.exit(forget_internals("HASHTAB", FALSE), add = TRUE)
+  hide_internals("HASHTAB")
+  on.exit(restore_internals("HASHTAB"), add = TRUE)
   for (hash in c(FALSE, TRUE)) {
     into <- new.env(parent = emptyenv(), hash = hash)
     expect_identical(rws_load(file, into), c("x", "x"))
@@ -585,8 +590,8 @@ test_that("a workspace with shadowed bindings changes nothing without the cell l
   on.exit(unlink(file))
   rws_save(file, evalq(environment(), list(w = 0, x = 1, x = 2), baseenv()))
 
-  forget_internals("R_findVarLocInFrame")
-  on.exit(forget_internals("R_findVarLocInFrame", FALSE), add = TRUE)
+  hide_internals("R_findVarLocInFrame")
+  on.exit(restore_internals("R_findVarLocInFrame"), add = TRUE)
   into <- new.env(parent = emptyenv())
   expect_error(rws_load(file, into), lacks_internal("R_findVarLocInFrame"))
   expect_identical(ls(into), character())

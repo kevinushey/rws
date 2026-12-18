@@ -87,8 +87,13 @@ static bool missing_value(const uint8_t* p, unsigned width)
    eighth of their range, as flight numbers do: blocks pack them into at
    most three bits more than their index would take. Also skip a column in
    nearly sorted order. Its repeats sit together and its blocks already
-   store differences. Each kind would double its save time. */
-static bool promising_column(const uint8_t* data, size_t rows, unsigned width)
+   store differences. Each kind would double its save time.
+
+   'literal' is the size of the ordinary blocks if a matrix trial measured
+   them, or 0. Then also skip values whose blocks take no more bits each
+   than an index into their distinct values, plus one bit for the estimate
+   of how many there are, as with prices to the cent. */
+static bool promising_column(const uint8_t* data, size_t rows, unsigned width, size_t literal)
 {
   /* Open addressing at most half full, so every distinct value counts. */
   uint32_t seen[4096] = { 0 };
@@ -119,8 +124,21 @@ static bool promising_column(const uint8_t* data, size_t rows, unsigned width)
   if (width == 4 && high - low < 8 * (uint64_t) (sampled - hits))
     return false;
 
-  return sampled * 2 >= count && hits >= 4 && hits * 5 <= sampled * 2 &&
-         rises * 4 >= sampled && falls * 4 >= sampled;
+  if (sampled * 2 < count || hits < 4 || hits * 5 > sampled * 2 ||
+      rises * 4 < sampled || falls * 4 < sampled)
+    return false;
+  if (literal == 0)
+    return true;
+
+  /* Among values that repeat evenly, 's' samples with 'h' repeats suggest
+     about s^2 / 2h distinct values. */
+  uint64_t distinct = (uint64_t) sampled * sampled / (2 * hits);
+  if (distinct > rows)
+    distinct = rows;
+  unsigned index_bits = 0;
+  for (uint64_t code = distinct - 1; code != 0; code >>= 1)
+    index_bits++;
+  return 8 * (uint64_t) literal > (uint64_t) rows * (index_bits + 1);
 }
 
 static int compare_rows(const uint8_t* data, size_t n, size_t rows, unsigned width, int a, int b)
@@ -373,10 +391,63 @@ static size_t index_rows(const uint8_t* data, size_t n, size_t rows, unsigned wi
   return distinct;
 }
 
-static void gather(const uint8_t* data, const int* order, size_t distinct, unsigned width, uint8_t* out)
+/* A copy of a width known only at run time is a call into the C library
+   for every element. Give each width a loop of its own instead, so that
+   every copy is a load and a store. Do not test the width around each
+   copy: clang has folded such a test back into the call (#408). */
+static inline void gather_width(uint8_t* out, const uint8_t* source, const uint32_t* index,
+                                size_t n, unsigned width)
 {
-  for (size_t i = 0; i < distinct; i++)
-    memcpy(out + i * width, data + order[i] * width, width);
+  for (size_t i = 0; i < n; i++)
+    memcpy(out + i * width, source + (size_t) index[i] * width, width);
+}
+
+static inline void scatter_width(uint8_t* out, const uint8_t* source, const uint32_t* index,
+                                 size_t n, unsigned width)
+{
+  for (size_t i = 0; i < n; i++)
+    memcpy(out + (size_t) index[i] * width, source + i * width, width);
+}
+
+static inline void stride_width(uint8_t* out, size_t out_step, const uint8_t* source,
+                                size_t source_step, size_t n, unsigned width)
+{
+  for (size_t i = 0; i < n; i++)
+    memcpy(out + i * out_step, source + i * source_step, width);
+}
+
+/* out[i] = source[index[i]], for elements of 'width' bytes. */
+void rws_gather(uint8_t* out, const uint8_t* source, const uint32_t* index, size_t n, unsigned width)
+{
+  if (width == 8)
+    gather_width(out, source, index, n, 8);
+  else if (width == 4)
+    gather_width(out, source, index, n, 4);
+  else
+    gather_width(out, source, index, n, width);
+}
+
+/* out[index[i]] = source[i], for elements of 'width' bytes. */
+void rws_scatter(uint8_t* out, const uint8_t* source, const uint32_t* index, size_t n, unsigned width)
+{
+  if (width == 8)
+    scatter_width(out, source, index, n, 8);
+  else if (width == 4)
+    scatter_width(out, source, index, n, 4);
+  else
+    scatter_width(out, source, index, n, width);
+}
+
+/* n elements of 'width' bytes, at steps of the given number of bytes. */
+static void copy_strided(uint8_t* out, size_t out_step, const uint8_t* source, size_t source_step,
+                         size_t n, unsigned width)
+{
+  if (width == 8)
+    stride_width(out, out_step, source, source_step, n, 8);
+  else if (width == 4)
+    stride_width(out, out_step, source, source_step, n, 4);
+  else
+    stride_width(out, out_step, source, source_step, n, width);
 }
 
 /* A wide matrix has only a few interleaved rows. Separate them in
@@ -412,8 +483,7 @@ static size_t wide_blocks(
       size_t count = columns - j;
       if (count > RWS_BLOCK_SIZE / width)
         count = RWS_BLOCK_SIZE / width;
-      for (size_t k = 0; k < count; k++)
-        memcpy(block + k * width, data + (i + (j + k) * rows) * width, width);
+      copy_strided(block, width, data + (i + j * rows) * width, rows * width, count, width);
       if (pass == MEASURE_ROWS) {
         size += rws_matrix_cost(w, block, count * width, width);
         if (size >= limit)
@@ -450,11 +520,11 @@ static rws_prediction suspend_prediction(rws_writer* w)
   return saved;
 }
 
-static rws_matrix_trial write_wide(rws_writer* w, const uint8_t* data, size_t n, unsigned width,
-                                   size_t rows, size_t columns, size_t* cost)
+static bool write_wide(rws_writer* w, const uint8_t* data, size_t n, unsigned width,
+                       size_t rows, size_t columns, size_t* cost)
 {
   if (w->policy.try_matrix_rows != RWS_FULL || n * width < RWS_BLOCK_SIZE || columns < 1024)
-    return RWS_MATRIX_SKIPPED;
+    return false;
 
   size_t literal = rws_matrix_cost(w, data, n * width, width);
   *cost = literal;
@@ -473,7 +543,7 @@ static rws_matrix_trial write_wide(rws_writer* w, const uint8_t* data, size_t n,
   }
   UNPROTECT(1);
   w->prediction = saved;
-  return smaller ? RWS_MATRIX_WRITTEN : RWS_MATRIX_LOST;
+  return smaller;
 }
 
 size_t rws_wide_shape(rws_reader* r, size_t* rows, unsigned width)
@@ -496,34 +566,37 @@ void rws_read_wide(rws_reader* r, uint8_t* data, size_t n, unsigned width, size_
     for (size_t j = 0; j < columns;) {
       size_t count = columns - j < capacity ? columns - j : capacity;
       rws_get_bytes(r, block, count * width);
-      for (size_t k = 0; k < count; k++)
-        memcpy(data + (i + (j + k) * rows) * width, block + k * width, width);
+      copy_strided(data + (i + j * rows) * width, rows * width, block, width, count, width);
       j += count;
     }
   }
   UNPROTECT(1);
 }
 
-rws_matrix_trial rws_write_matrix(rws_writer* w, const uint8_t* data, size_t n, unsigned width, size_t rows, size_t* cost)
+bool rws_write_matrix(rws_writer* w, const uint8_t* data, size_t n, unsigned width, size_t rows, size_t* cost)
 {
   size_t columns = n / rows;
   if (wide_shape(rows, columns, width))
     return write_wide(w, data, n, width, rows, columns, cost);
   if (!valid_shape(rows, columns, width))
-    return RWS_MATRIX_SKIPPED;
-  if (columns == 1 ? !promising_column(data, rows, width) : !promising(data, rows, columns, width))
-    return RWS_MATRIX_SKIPPED;
+    return false;
+  size_t measured = *cost;
+  if (columns == 1 ? !promising_column(data, rows, width, measured) : !promising(data, rows, columns, width))
+    return false;
 
   /* A binary matrix can have many repeated values but very few repeated
      rows. In balanced mode spare the sort and scratch space if ordinary
      blocks already take less than two bits per element. Otherwise measure
-     the literal last, and only until it is the larger. */
-  size_t literal = SIZE_MAX;
+     the literal last, and only until it is the larger. A single column
+     after a losing matrix trial has it measured already. */
+  size_t literal = measured ? measured : SIZE_MAX;
   if (w->policy.try_matrix_rows == RWS_SAMPLE) {
-    literal = rws_matrix_cost(w, data, n * width, width);
-    *cost = literal;
+    if (!measured) {
+      literal = rws_matrix_cost(w, data, n * width, width);
+      *cost = literal;
+    }
     if (literal * 4 < n)
-      return RWS_MATRIX_LOST;
+      return false;
   }
 
   /* Rows are numbered in the space of the column buffer, which is needed
@@ -541,7 +614,7 @@ rws_matrix_trial rws_write_matrix(rws_writer* w, const uint8_t* data, size_t n, 
   rws_prediction saved = suspend_prediction(w);
   size_t size = index_blocks(w, index, rows, false);
   for (size_t j = 0; j < n && size < literal; j += rows) {
-    gather(data + j * width, order, distinct, width, column);
+    rws_gather(column, data + j * width, (const uint32_t*) order, distinct, width);
     size += rws_matrix_cost(w, column, distinct * width, width);
   }
   w->prediction = saved;
@@ -570,7 +643,7 @@ rws_matrix_trial rws_write_matrix(rws_writer* w, const uint8_t* data, size_t n, 
     rws_writer_flush(w, 1);
     index_blocks(w, index, rows, true);
     for (size_t j = 0; j < n; j += rows) {
-      gather(data + j * width, order, distinct, width, column);
+      rws_gather(column, data + j * width, (const uint32_t*) order, distinct, width);
       rws_matrix_blocks(w, column, distinct * width, width);
     }
     /* As on read, include the rows reconstructed from the dictionary.
@@ -579,7 +652,7 @@ rws_matrix_trial rws_write_matrix(rws_writer* w, const uint8_t* data, size_t n, 
     w->prediction = saved;
   }
   UNPROTECT(2);
-  return smaller ? RWS_MATRIX_WRITTEN : RWS_MATRIX_LOST;
+  return smaller;
 }
 
 size_t rws_matrix_shape(rws_reader* r, size_t* rows, size_t* distinct, unsigned width)
@@ -608,8 +681,7 @@ void rws_read_matrix(rws_reader* r, uint8_t* data, size_t n, unsigned width, siz
 
   for (size_t j = 0; j < n; j += rows) {
     rws_get_bytes(r, column, distinct * width);
-    for (size_t i = 0; i < rows; i++)
-      memcpy(data + (j + i) * width, column + index[i] * width, width);
+    rws_gather(data + j * width, column, (const uint32_t*) index, rows, width);
     r->unpolled += (rows - distinct) * width;
     rws_reader_poll(r);
   }

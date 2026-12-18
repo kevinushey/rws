@@ -608,28 +608,42 @@ const char* rws_optional_internal(size_t i)
   return i < RWS_OPTIONAL_INTERNALS ? optional_internals[i].name : NULL;
 }
 
-bool rws_forget_internal(const char* name, bool forget)
-{
-  static void* forgotten[RWS_OPTIONAL_INTERNALS];
+/* What rws_hide_internal() took away, for rws_restore_internal(). */
+static void* hidden_internals[RWS_OPTIONAL_INTERNALS];
 
+/* The index of 'name' among the internals that rws can do without under
+   the running R, or RWS_OPTIONAL_INTERNALS. */
+static size_t hideable_index(const char* name)
+{
   size_t i = optional_index(name);
   if (i == RWS_OPTIONAL_INTERNALS || required_internals[i])
+    return RWS_OPTIONAL_INTERNALS;
+
+  return i;
+}
+
+bool rws_hide_internal(const char* name)
+{
+  size_t i = hideable_index(name);
+  if (i == RWS_OPTIONAL_INTERNALS)
     return false;
 
   void* slot = optional_slot(i);
-  if (forget) {
-    void* address;
-    memcpy(&address, slot, sizeof(address));
-    if (address != NULL)
-      forgotten[i] = address;
+  void* address;
+  memcpy(&address, slot, sizeof(address));
+  if (address != NULL)
+    hidden_internals[i] = address;
 
-    address = NULL;
-    memcpy(slot, &address, sizeof(address));
-  } else if (forgotten[i] != NULL) {
-    memcpy(slot, &forgotten[i], sizeof(forgotten[i]));
-  }
-
+  address = NULL;
+  memcpy(slot, &address, sizeof(address));
   return true;
+}
+
+void rws_restore_internal(const char* name)
+{
+  size_t i = hideable_index(name);
+  if (i != RWS_OPTIONAL_INTERNALS && hidden_internals[i] != NULL)
+    memcpy(optional_slot(i), &hidden_internals[i], sizeof(hidden_internals[i]));
 }
 
 /* ---- interrupts ---- */
