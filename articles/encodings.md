@@ -5,8 +5,8 @@ shuffled bytes or as differences from a prediction. It can store a whole
 vector as a reference to an earlier one or as the rows it shares with
 another table. The writer tries several of these encodings and keeps the
 smallest, counting every header. This article lists the encodings, the
-compression modes that try each one and how much each saved on data
-chosen to suit it.
+compression modes that try each one, how much each saved on data chosen
+to suit it and published work on the same ideas.
 
 For how the writer divides a stream into blocks and compares candidates,
 see [How rws saves and restores a
@@ -379,3 +379,118 @@ compare(thirds, "balanced", "RWS_GRID")
 Use the encoding’s switch and the mode that tries it from the table
 above. A switch set to `1` shows what an opt-in encoding would save in
 balanced mode.
+
+## Published work on these encodings
+
+Most of these encodings apply ideas published for column stores,
+time-series databases and numeric compressors. The table below names
+published work on the idea behind each encoding. The details in rws
+differ from those in each paper. Encodings missing from the table, such
+as mixed radix, missing masks and row maps, are ones for which we
+haven’t found a paper to cite.
+
+| Encoding | Published work on the same idea |
+|:---|:---|
+| Shuffled bytes, string planes | The shuffle filter of Blosc (Alted 2010) |
+| Packed bits | Frame-of-reference coding (Goldstein et al. 1998) |
+| Outlier plan, patches | Patched frame-of-reference coding (Zukowski et al. 2006; Lemire and Boytsov 2015) |
+| Subdivision | Dividing a list into blocks with their own bit widths (Silvestri and Venturini 2010) |
+| Sampled trials, reusing a choice on similar blocks | Choosing an encoding by compressing a sample (Kuschewski et al. 2023) |
+| Packed bits with a decimal scale | ALP (Afroozeh et al. 2023) |
+| Per-element scales | Pseudodecimal encoding in BtrBlocks (Kuschewski et al. 2023) |
+| Grid | The FloatMult mode of Pcodec (Loncaric et al. 2025) |
+| Float32 values | The FloatQuant mode of Pcodec (Loncaric et al. 2025); differences between floats mapped to integers (Lindstrom and Isenburg 2006) |
+| Integer differences | Differential coding (Lemire and Boytsov 2015) |
+| Prediction from adjacent values or a stride | Delta-of-delta coding of timestamps (Pelkonen et al. 2015); the delta encodings of Pcodec (Loncaric et al. 2025) |
+| Prediction from the difference of two columns | Encoding a column against several reference columns in Corra (Liu et al. 2024) |
+| Prediction keyed on earlier columns, group lookup | 1-to-1 and 1-to-N dictionaries (Glas 2023); hierarchical encoding in Corra (Liu et al. 2024) |
+| Ordered doubles | Differences between floats mapped to integers (Lindstrom and Isenburg 2006); delta-of-delta coding (Pelkonen et al. 2015) |
+| Linear prediction | Linear relations between pairs of columns (Glas 2023); relations between columns found automatically (Stoian et al. 2024) |
+| Derived columns | Relations between columns found automatically (Stoian et al. 2024); the XOR of predicted and actual bits (Burtscher and Ratanaworabhan 2009) |
+| Stable grouping | Sorting rows so that correlated values sit together (Raman and Swart 2006); coding each column given the columns it depends on (Gao and Parameswaran 2016) |
+| Palette, double dictionary, string dictionaries, one-column row dictionary | Dictionary encoding in column stores (Abadi et al. 2006) |
+| Matrix row dictionary | Coding correlated columns together (Raman and Swart 2006) |
+| Records | Splitting nested records into columns (Melnik et al. 2010) |
+| Equal payloads | Storing each block once, identified by its content (Quinlan and Dorward 2002) |
+| Vector chunks | Matching blocks against an earlier version of a file (Tridgell and Mackerras 1996) |
+| Zstandard, level 6 for text, text prefix | Zstandard and its dictionaries (Collet and Kucherawy 2021) |
+
+### References
+
+- Abadi, D., Madden, S. and Ferreira, M. (2006). Integrating compression
+  and execution in column-oriented database systems. *Proceedings of the
+  2006 ACM SIGMOD International Conference on Management of Data*,
+  671–682. <https://doi.org/10.1145/1142473.1142548>
+- Afroozeh, A., Kuffo, L. X. and Boncz, P. (2023). ALP: Adaptive
+  lossless floating-point compression. *Proceedings of the ACM on
+  Management of Data* 1(4), 1–26. <https://doi.org/10.1145/3626717>
+- Alted, F. (2010). Why modern CPUs are starving and what can be done
+  about it. *Computing in Science & Engineering* 12(2), 68–71.
+  <https://doi.org/10.1109/MCSE.2010.51>
+- Burtscher, M. and Ratanaworabhan, P. (2009). FPC: A high-speed
+  compressor for double-precision floating-point data. *IEEE
+  Transactions on Computers* 58(1), 18–31.
+  <https://doi.org/10.1109/TC.2008.131>
+- Collet, Y. and Kucherawy, M. (2021). Zstandard compression and the
+  ‘application/zstd’ media type. RFC 8878.
+  <https://doi.org/10.17487/RFC8878>
+- Gao, Y. and Parameswaran, A. (2016). Squish: Near-optimal compression
+  for archival of relational datasets. *Proceedings of the 22nd ACM
+  SIGKDD International Conference on Knowledge Discovery and Data
+  Mining*, 1575–1584. <https://doi.org/10.1145/2939672.2939867>
+- Glas, T. (2023). *Exploiting column correlations for compression*.
+  Master’s thesis, Technical University of Munich. The implementation is
+  called C3. <https://homepages.cwi.nl/~boncz/msc/2023-ThomasGlas.pdf>
+- Goldstein, J., Ramakrishnan, R. and Shaft, U. (1998). Compressing
+  relations and indexes. *Proceedings of the 14th International
+  Conference on Data Engineering*, 370–379.
+  <https://doi.org/10.1109/ICDE.1998.655800>
+- Kuschewski, M., Sauerwein, D., Alhomssi, A. and Leis, V. (2023).
+  BtrBlocks: Efficient columnar compression for data lakes. *Proceedings
+  of the ACM on Management of Data* 1(2), 1–26.
+  <https://doi.org/10.1145/3589263>
+- Lemire, D. and Boytsov, L. (2015). Decoding billions of integers per
+  second through vectorization. *Software: Practice and Experience*
+  45(1), 1–29. <https://doi.org/10.1002/spe.2203>
+- Lindstrom, P. and Isenburg, M. (2006). Fast and efficient compression
+  of floating-point data. *IEEE Transactions on Visualization and
+  Computer Graphics* 12(5), 1245–1250.
+  <https://doi.org/10.1109/TVCG.2006.143>
+- Liu, H., Stoian, M., van Renen, A. and Kipf, A. (2024). Corra:
+  Correlation-aware column compression. CloudDB workshop at VLDB 2024.
+  <https://arxiv.org/abs/2403.17229>
+- Loncaric, M., Jeppesen, N. and Zinberg, B. (2025). Pcodec: Better
+  compression for numerical sequences.
+  <https://arxiv.org/abs/2502.06112>
+- Melnik, S., Gubarev, A., Long, J. J., Romer, G., Shivakumar, S.,
+  Tolton, M. and Vassilakis, T. (2010). Dremel: Interactive analysis of
+  web-scale datasets. *Proceedings of the VLDB Endowment* 3(1–2),
+  330–339. <https://doi.org/10.14778/1920841.1920886>
+- Pelkonen, T., Franklin, S., Teller, J., Cavallaro, P., Huang, Q.,
+  Meza, J. and Veeraraghavan, K. (2015). Gorilla: A fast, scalable,
+  in-memory time series database. *Proceedings of the VLDB Endowment*
+  8(12), 1816–1827. <https://doi.org/10.14778/2824032.2824078>
+- Quinlan, S. and Dorward, S. (2002). Venti: A new approach to archival
+  storage. *Proceedings of the FAST 2002 Conference on File and Storage
+  Technologies*, 89–102.
+  <https://www.usenix.org/legacy/publications/library/proceedings/fast02/quinlan.html>
+- Raman, V. and Swart, G. (2006). How to wring a table dry: Entropy
+  compression of relations and querying of compressed relations.
+  *Proceedings of the 32nd International Conference on Very Large Data
+  Bases*, 858–869. <https://www.vldb.org/conf/2006/p858-raman.pdf>
+- Silvestri, F. and Venturini, R. (2010). VSEncoding: Efficient coding
+  and fast decoding of integer lists via dynamic programming.
+  *Proceedings of the 19th ACM International Conference on Information
+  and Knowledge Management*, 1219–1228.
+  <https://doi.org/10.1145/1871437.1871592>
+- Stoian, M., van Renen, A., Kobiolka, J., Kuo, P.-L., Grabocka, J. and
+  Kipf, A. (2024). Lightweight correlation-aware table compression.
+  Table Representation Learning workshop at NeurIPS 2024.
+  <https://arxiv.org/abs/2410.14066>
+- Tridgell, A. and Mackerras, P. (1996). The rsync algorithm. Technical
+  report TR-CS-96-05, Australian National University.
+  <https://rsync.samba.org/tech_report/>
+- Zukowski, M., Héman, S., Nes, N. and Boncz, P. (2006). Super-scalar
+  RAM-CPU cache compression. *Proceedings of the 22nd International
+  Conference on Data Engineering*, 59.
+  <https://doi.org/10.1109/ICDE.2006.150>
