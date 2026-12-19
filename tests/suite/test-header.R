@@ -73,6 +73,8 @@ test_that("invalid header requirements fail before restoring bindings", {
   check(c(flags_byte, 13, 16), c(0x01, 0x20, 0x80), referenced)
   check(c(flags_byte, 16), c(0x21, 0x80), referenced)
   check(c(flags_byte, 15, 16), c(0x01, 0x80, 0x80), referenced)
+  # Bit 40 is matrix selections.
+  check(17, 0x01, "block filters require compression")
   # Bit 7 is no feature. It was compact mode's larger payload window,
   # which development builds wrote with bit 28 (#431).
   check(flags_byte, 0xa1, "does not know")
