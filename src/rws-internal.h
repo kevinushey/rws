@@ -669,6 +669,10 @@ typedef struct rws_writer {
   size_t borrowed_capacity;
   uint64_t borrowed_size; /* of them all */
 
+  /* Working space for the trial of a layout; see rws_writer_scratch(). */
+  void* scratch;
+  size_t scratch_capacity;
+
   /* What the writer holds until it closes, as a list after a cell that R
      is told to preserve; NULL before the first. See rws_writer_keep(). */
   SEXP kept;
@@ -768,6 +772,20 @@ static inline void rws_writer_progress(rws_writer* w, size_t n)
     rws_writer_poll(w);
   }
 }
+
+/*
+ * 'n' bytes of working space, aligned as malloc() aligns and holding
+ * nothing in particular, for a trial that is done with them before it
+ * returns. Every trial of a write takes the same buffer, which grows to
+ * the largest of them and is freed when the writer closes: the next call
+ * can move it, so a caller must not hold it across another trial.
+ *
+ * This is not an R vector because a trial leaves one behind as garbage
+ * for R's next collection, which a save need not reach: its trials then
+ * add up (#440). It is not freed by the trial because an R error can
+ * leave a trial midway.
+ */
+void* rws_writer_scratch(rws_writer* w, size_t n);
 
 void rws_writer_commit_file(rws_writer* w);
 SEXP rws_writer_commit_memory(rws_writer* w);

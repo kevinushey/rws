@@ -437,6 +437,22 @@ static void check_result_size(const rws_writer* w, size_t n)
     Rf_error("rws: the result is too large for a raw vector");
 }
 
+void* rws_writer_scratch(rws_writer* w, size_t n)
+{
+  if (n <= w->scratch_capacity)
+    return w->scratch;
+
+  /* nothing in it is wanted, so realloc() would copy it for nothing */
+  free(w->scratch);
+  w->scratch_capacity = 0;
+  w->scratch = malloc(n);
+  if (w->scratch == NULL)
+    Rf_error("rws: cannot allocate a buffer of %.0f bytes", (double) n);
+
+  w->scratch_capacity = n;
+  return w->scratch;
+}
+
 /* A stable span follows the bytes already buffered or emitted as blocks. */
 void rws_writer_borrow(rws_writer* w, const void* data, size_t n)
 {
@@ -896,6 +912,7 @@ void rws_writer_close(rws_writer* w)
   rws_free_histories(&w->histories);
   free_workspace(&w->workspace);
   free(w->records);
+  free(w->scratch);
   free(w->prefix.bytes);
   free(w->output);
   free(w->borrowed);

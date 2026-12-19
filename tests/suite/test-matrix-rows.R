@@ -682,3 +682,34 @@ test_that("matrix dimensions, row counts and indexes are checked before use", {
   expect_error(rws_unserialize(stream(columns = 257)), "invalid matrix row counts")
   expect_error(rws_unserialize(stream(tag = 15)), "invalid matrix row dictionary")
 })
+
+test_that("the trials of a layout take no working space from R", {
+  skip_if_not(capabilities("profmem"), "R was built without memory profiling")
+
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    set.seed(440)
+    rows <- 65539L
+    d <- data.frame(id = sample.int(20003L), x = rnorm(20003L), y = rnorm(20003L))
+    # Each with the feature bit of the layout whose trial it is for.
+    cases <- list(
+      list(x = matrix(rnorm(113L * 6L), ncol = 6)[sample.int(113L, rows, TRUE), ], bit = 23),
+      list(x = rnorm(5000L)[sample.int(5000L, rows, TRUE)], bit = 33),
+      list(x = rbind(seq_len(70001L), rpois(70001L, 10), sample.int(5L, 70001L, TRUE)), bit = 26),
+      list(x = list(d, d[order(d$id), ]), bit = 30)
+    )
+    # One write whose trials need more space, then less, then more again.
+    together <- lapply(cases, `[[`, "x")
+    cases <- c(cases, list(list(x = c(together, rev(together)), bit = 23)))
+
+    for (case in cases) {
+      # R allocates the bytes it returns. A trial that took its space from
+      # R as well added 256 KiB to 2 MiB, which stayed allocated until the
+      # next collection (#440).
+      sizes <- large_allocations(bytes <- rws_serialize(case$x, "compact"))
+      expect_true(has_feature(bytes, case$bit))
+      expect_lt(sum(sizes), length(bytes) + 65536)
+      expect_identical(rws_unserialize(bytes), case$x)
+    }
+  })
+})
