@@ -1099,18 +1099,46 @@ static size_t code_under(rws_contexts* h, size_t n, size_t budget)
 }
 
 /* What the indices of a dictionary take as write_dictionary() writes them
-   when they are not coded: with the writer's policy and the predictors it
-   gives them. */
+   when they are not coded: a block for each piece, with the writer's
+   policy and the predictors it gives them. From the second piece on, the
+   column has pushed the oldest key out of each history that remembers it,
+   and is no key itself until its last piece. */
 static size_t index_cost(rws_writer* w, const uint32_t* index, size_t n)
 {
-  rws_prediction saved = w->prediction;
-  memset(&w->prediction, 0, sizeof(w->prediction));
+  rws_prediction state = { 0 };
   if (w->histories.transform)
-    w->prediction.column_rows = n;
+    state.column_rows = n;
   if (w->policy.try_group_lookup)
-    w->prediction.group_rows = n;
-  size_t size = rws_payload_cost(w, (const uint8_t*) index, n * sizeof(uint32_t), sizeof(uint32_t), SIZE_MAX);
-  w->prediction = saved;
+    state.group_rows = n;
+
+  const uint8_t* bytes = (const uint8_t*) index;
+  size_t piece = RWS_BLOCK_SIZE / sizeof(uint32_t);
+  size_t first = n < piece ? n : piece;
+  size_t size = rws_block_cost(w, &state, bytes, 0, first * sizeof(uint32_t), sizeof(uint32_t));
+  if (n == first)
+    return size;
+
+  size_t* oldest[2] = {
+    w->histories.predict ? &rws_oldest_key(&w->histories.lookup)->rows : NULL,
+    state.column_rows ? rws_oldest_column_rows(w->histories.columns) : NULL
+  };
+  size_t rows[2] = { 0, 0 };
+  for (int j = 0; j < 2; j++) {
+    if (oldest[j] != NULL) {
+      rows[j] = *oldest[j];
+      *oldest[j] = 0;
+    }
+  }
+
+  for (size_t i = piece; i < n; i += piece) {
+    size_t count = n - i < piece ? n - i : piece;
+    size += rws_block_cost(w, &state, bytes, i * sizeof(uint32_t), count * sizeof(uint32_t), sizeof(uint32_t));
+  }
+
+  for (int j = 0; j < 2; j++) {
+    if (oldest[j] != NULL)
+      *oldest[j] = rows[j];
+  }
   return size;
 }
 
@@ -1301,7 +1329,8 @@ size_t rws_context_shape(rws_reader* r, rws_context_plan* shape)
 }
 
 /* Decode the numbers of a column, from the coded bytes that come next.
-   They stay the reader's until the next column. */
+   They stay the reader's until the next column. What they come to counts
+   toward the next look for an interrupt as the caller makes it. */
 const uint32_t* rws_read_context_symbols(rws_reader* r, const rws_context_plan* shape)
 {
   rws_contexts* h = contexts_of(&r->histories);
@@ -1330,9 +1359,6 @@ const uint32_t* rws_read_context_symbols(rws_reader* r, const rws_context_plan* 
   }
   if (highest + 1 != shape->distinct)
     rws_corrupt("invalid coded column");
-
-  r->unpolled += shape->rows * sizeof(uint32_t);
-  rws_reader_poll(r);
   return h->symbols;
 }
 
@@ -1346,6 +1372,8 @@ void rws_read_contexts(rws_reader* r, const rws_context_plan* shape, uint8_t* da
 
   const uint32_t* symbols = rws_read_context_symbols(r, shape);
   rws_gather(data, h->values, symbols, shape->rows, width);
+  r->unpolled += (shape->rows - shape->distinct) * width;
+  rws_reader_poll(r);
 }
 
 /* For tests: what the 'n' numbers in 'symbols' come to, coded with

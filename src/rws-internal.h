@@ -392,9 +392,11 @@ void rws_remember_keys(rws_key_history* history, const void* data, size_t rows, 
 void rws_remember_indices(rws_key_history* history, const void* data, size_t rows, size_t start, size_t count);
 void rws_snapshot_keys(rws_key_history* history);
 void rws_forget_keys(rws_key_history* history);
+rws_keys* rws_oldest_key(rws_key_history* history);
 
 typedef struct rws_columns rws_columns;
 void rws_cache_column(rws_columns** columns, const void* data, size_t rows, size_t start, size_t count, unsigned width);
+size_t* rws_oldest_column_rows(rws_columns* columns);
 void rws_free_columns(rws_columns* columns);
 
 /* Derived columns and row maps share the same bounded history of exact

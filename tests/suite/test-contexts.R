@@ -117,6 +117,27 @@ test_that("indices that prediction leaves nothing of are not coded", {
   })
 })
 
+test_that("indices are measured piece by piece, as they are written", {
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    # Labels that follow a key of 32 values, which 18 long vectors and the
+    # column before the labels push to the oldest of the keys a lookup
+    # takes. The first block of indices finds the key there, and the
+    # second does not: the first piece of the labels pushes it out. Coded,
+    # the labels take some hundred bytes, and in blocks 41 KB.
+    set.seed(1)
+    n <- 131072L
+    key <- sample.int(32L, n, TRUE) - 1L
+    others <- lapply(1:19, function(i) sample.int(1000L, n, TRUE))
+    table <- data.frame(other = others[[19]], labels = sprintf("lab%02d", key))
+    x <- c(list(key), others[1:18], list(table))
+    bytes <- with_and_without_contexts(x)
+    expect_true(has_contexts(bytes$with))
+    expect_lt(length(bytes$with), length(bytes$without) - 40000)
+    expect_identical(rws_unserialize(bytes$with), x)
+  })
+})
+
 test_that("a write looks for an interrupt after coded string columns as after ordinary ones", {
   compression_test({
     Sys.unsetenv(compression_switches)
@@ -173,23 +194,24 @@ test_that("the numbers of a coded vector are its values in order of first use", 
 # A stream of one vector of the kind 'tag' says, or of a list of the
 # items in 'before' and then it, in blocks that are stored as they are.
 # The vector is coded from 'symbols' with the row before as each of
-# 'levels' contexts. What is given in place of what the coder gives
-# goes into the stream as it is.
+# 'levels' contexts. Its distinct values are 'payload', which for a
+# dictionary are its strings. What is given in place of what the coder
+# gives goes into the stream as it is.
 context_stream <- function(symbols, values, levels = 1L, model = 1L, tag = 12L, feature = 0x40,
                            rows = varints(length(symbols)), distinct = varints(length(values)),
-                           picks = rep(0L, levels), coded = NULL, size = NULL, before = list()) {
+                           picks = rep(0L, levels), coded = NULL, size = NULL, before = list(),
+                           payload = writeBin(as.integer(values), raw(), endian = "little")) {
   header <- file_header(rws_serialize(1L, TRUE))
   header[flags_byte + 5L] <- as.raw(feature)
+  if (tag == 29L)
+    header[flags_byte] <- header[flags_byte] | as.raw(0x04)
   if (is.null(coded))
     coded <- context_bytes(symbols, length(values), model, levels)
   if (is.null(size))
     size <- varints(length(coded))
 
   marker <- as.raw(c(243, rep(255, 8), 1))
-  item <- c(
-    as.raw(tag), marker, rows, distinct, as.raw(c(model, length(picks))), varints(picks), size,
-    writeBin(as.integer(values), raw(), endian = "little"), coded
-  )
+  item <- c(as.raw(tag), marker, rows, distinct, as.raw(c(model, length(picks))), varints(picks), size, payload, coded)
   data <- item
   if (length(before))
     data <- c(as.raw(17), varints(length(before) + 1L), unlist(before), item)
@@ -213,6 +235,13 @@ read_context_stream <- function(...) {
   rws_unserialize(context_stream(...))
 }
 
+# The strings of a dictionary, each its length and native encoding, then
+# its bytes.
+dictionary_strings <- function(strings) {
+  bytes <- lapply(strings, charToRaw)
+  unlist(Map(c, lapply(lengths(bytes), function(n) varints((4 * n + 1) * 2)), bytes))
+}
+
 test_that("a reader decodes a coded vector as its stream says", {
   labels <- fixture_keys(1500L) %% 5L
   symbols <- match(labels, unique(labels)) - 1L
@@ -230,6 +259,23 @@ test_that("a reader decodes a coded vector as its stream says", {
   key <- c(0L, symbols[-length(symbols)] + 1L)
   stream <- context_stream(symbols, values, picks = 2L, before = list(plain_item(key), plain_item(1:2048)))
   expect_identical(rws_unserialize(stream), list(key, 1:2048, expected))
+})
+
+test_that("a reader keeps the newest 24 vectors as keys", {
+  labels <- fixture_keys(1500L) %% 5L
+  symbols <- match(labels, unique(labels)) - 1L
+  values <- unique(labels)
+  expected <- values[symbols + 1L]
+
+  # Of 25 vectors, the second parts the rows as the row before does, and
+  # each of the others has a value of its own in every row. The second is
+  # then the oldest key, the 24th.
+  key <- c(0L, symbols[-length(symbols)] + 1L)
+  others <- lapply(1:24, function(k) seq_len(1500L) + 1500L * k)
+  vectors <- c(others[1], list(key), others[-1])
+  before <- lapply(vectors, plain_item)
+  expect_identical(read_context_stream(symbols, values, picks = 24L, before = before), c(vectors, list(expected)))
+  expect_error(read_context_stream(symbols, values, picks = 25L, before = before), "invalid context key")
 })
 
 test_that("a context with more numbers than it searches one at a time keeps a tree of them", {
@@ -305,4 +351,26 @@ test_that("a reader rejects a coded vector that its stream cannot have", {
   expect_error(read_context_stream(symbols, values, size = varints(length(coded) - 1L), coded = coded[-length(coded)]), invalid)
   expect_error(read_context_stream(symbols, values, size = varints(length(coded) + 1L), coded = c(coded, as.raw(0))), invalid)
   expect_error(read_context_stream(symbols, values, size = varints(length(coded) + 100L)), "corrupt or truncated")
+})
+
+test_that("a reader takes a coded dictionary of up to as many strings as any dictionary", {
+  labels <- sprintf("lab%d", fixture_keys(1500L) %% 5L)
+  strings <- unique(labels)
+  symbols <- match(labels, strings) - 1L
+  payload <- dictionary_strings(strings)
+  expect_identical(read_context_stream(symbols, strings, tag = 29L, payload = payload), labels)
+
+  # 4,097 strings, in a stream long enough for as many rows
+  expect_error(
+    read_context_stream(
+      symbols,
+      strings,
+      tag = 29L,
+      payload = payload,
+      rows = varints(5000),
+      distinct = varints(4097),
+      before = list(plain_item(seq_len(4096L)))
+    ),
+    "invalid string dictionary size"
+  )
 })

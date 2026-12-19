@@ -631,24 +631,27 @@ static void note_look(void)
   looked = 1;
 }
 
-/* R itself looks every thousand or so evaluations, and would find the
-   interrupt first if it came to that before the writer does. So it is
-   made to look before the interrupt is noted, and its next look is then
-   too far off for what little R code runs before the writer's. */
-static void note_interrupt(void)
+/* R itself looks every thousand or so evaluations, and would look first
+   if it came to that before rws does. So it is made to look now, and its
+   next look is then too far off for what little R code runs before
+   rws's. */
+static void have_r_look(void)
 {
-  /* R handles a pending interrupt at the end of a collection, which would
-     count as a look by the writer. Collect what earlier tests left, so
-     that the write is not what brings one on (seen under R 4.0 to 4.3). */
-  R_gc();
-
   void (*old_events)(void) = ptr_R_ProcessEvents;
   ptr_R_ProcessEvents = note_look;
   looked = 0;
   for (int i = 0; i < 2000 && !looked; i++)
     Rf_eval(R_NilValue, R_BaseEnv);
   ptr_R_ProcessEvents = old_events;
+}
 
+static void note_interrupt(void)
+{
+  /* R handles a pending interrupt at the end of a collection, which would
+     count as a look by the writer. Collect what earlier tests left, so
+     that the write is not what brings one on (seen under R 4.0 to 4.3). */
+  R_gc();
+  have_r_look();
   R_interrupts_pending = 1;
 }
 
@@ -1083,6 +1086,43 @@ static int qr_rounding_fails(void)
 }
 #endif
 
+/* A column of 2^21 doubles coded from their contexts takes a reader as
+   far toward its next look for an interrupt as the 16 MiB of blocks it
+   would otherwise be, though its numbers are half of that. A collection
+   takes a pending interrupt, so looks are counted here, by R's event
+   handlers, which only a look runs. */
+static int coded_read_poll_fails(void)
+{
+  SEXP x = PROTECT(evaluate(
+    "local({ n <- 2^21; set.seed(476); "
+    "jump <- c(TRUE, stats::runif(n - 1) < 0.05); run <- cumsum(jump); first <- which(jump); "
+    "start <- sample.int(40L, length(first), TRUE); "
+    "s <- (start[run] + seq_len(n) - first[run]) %% 40L; "
+    "data.frame(a = s * 1.25 + 0.1, b = seq_len(n)) })",
+    R_BaseEnv
+  ));
+  SEXP bytes = PROTECT(rws_serialize(x, &compact));
+  int failed = 0;
+  if (!(header_features(bytes) >> 46 & 1)) {
+    printf("FAILED: a column of doubles was not coded from its contexts\n");
+    failed = 1;
+  }
+
+  have_r_look();
+  void (*old_events)(void) = ptr_R_ProcessEvents;
+  ptr_R_ProcessEvents = note_look;
+  looked = 0;
+  SEXP y = PROTECT(rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes)));
+  ptr_R_ProcessEvents = old_events;
+  if (!looked || !R_compute_identical(x, y, 16)) {
+    printf("FAILED: a read of a coded column of doubles did not look for an interrupt\n");
+    failed = 1;
+  }
+
+  UNPROTECT(3);
+  return failed;
+}
+
 static int poll_fails(void)
 {
   SEXP native = Rf_install("native symbol");
@@ -1098,6 +1138,7 @@ static int poll_fails(void)
 
   int failed = poll_kinds_fail();
   failed |= qr_rounding_fails();
+  failed |= coded_read_poll_fails();
 
   evaluate("options(old_options); rm(old_options, handle_interrupt)", R_GlobalEnv);
   UNPROTECT(1);

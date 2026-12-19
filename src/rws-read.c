@@ -1146,6 +1146,8 @@ static void read_coded_dictionary(rws_reader* r, SEXP x, const rws_context_plan*
 
   size_t n = shape->rows;
   const uint32_t* ids = rws_read_context_symbols(r, shape);
+  r->unpolled += n * sizeof(uint32_t);
+  rws_reader_poll(r);
 
   /* the histories in the pieces that the blocks of an index come in */
   const SEXP* strings = STRING_PTR_RO(labels);
