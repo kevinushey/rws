@@ -6,14 +6,13 @@
 #
 # Writes a row for each dataset as CSV, to the named file or to the console.
 # The rws that is measured is the installed one, so install the working tree
-# first. Needs bench, ggplot2 and nycflights13.
+# first. Installs bench, ggplot2 and nycflights13 where missing: see
+# tools/packages.R.
 
 library(rws)
 
-for (package in c("bench", "ggplot2", "nycflights13")) {
-  if (!requireNamespace(package, quietly = TRUE))
-    stop("the ", package, " package is needed to run the diagnostics")
-}
+source(file.path("tools", "packages.R"))
+install_missing(c("bench", "ggplot2", "nycflights13"))
 
 args <- commandArgs(trailingOnly = TRUE)
 equal_payloads <- "--equal-payloads" %in% args

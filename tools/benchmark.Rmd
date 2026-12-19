@@ -18,8 +18,9 @@ knitr::opts_chunk$set(message = FALSE, fig.width = 7, fig.height = 4.5)
 # Every method saves the global environment. Use a fresh R session so the
 # benchmark only includes this analysis. From the repository root, run:
 #   Rscript --vanilla -e 'rmarkdown::render("tools/benchmark.Rmd")'
-# The other workspaces need the packages that tools/workspaces.R declares,
-# and the first render downloads their data, as tools/compare-builds.R does.
+# The first render installs what is missing of the packages that
+# tools/workspaces.R declares, and downloads the data of the workspaces, as
+# tools/compare-builds.R does.
 # All of them took 24 minutes with one iteration on an Apple M4 Pro, at
 # b1db925. To try a change to the report on a few:
 #   rmarkdown::render("tools/benchmark.Rmd", params = list(workspaces = "diamonds,portfolio"))
@@ -30,14 +31,25 @@ if (!identical(environment(), globalenv())) {
 if (any(startsWith(names(Sys.getenv()), "RWS_"))) {
   stop("Unset the RWS_ environment variables before rendering.")
 }
-# Packages used through `::`, which would otherwise fail only partway
-# through the report. The helpers chunk checks those of the workspaces.
+# The report's own packages, installed before any chunk needs one: see
+# packages.R. The helpers chunk installs those of the workspaces.
 local({
-  used <- c("callr", "ggrepel", "nycflights13", "ps", "rlang", "scales", "tibble")
-  missing <- used[!vapply(used, requireNamespace, TRUE, quietly = TRUE)]
-  if (length(missing) > 0) {
-    stop("Install these packages first: ", paste(missing, collapse = ", "))
-  }
+  source("packages.R", local = TRUE)
+  install_missing(c(
+    "bench",
+    "callr",
+    "dplyr",
+    "forcats",
+    "ggplot2",
+    "ggrepel",
+    "nycflights13",
+    "ps",
+    "qs2",
+    "rlang",
+    "scales",
+    "tibble",
+    "tidyr"
+  ))
 })
 ```
 
