@@ -407,6 +407,7 @@ typedef struct rws_source {
   uintptr_t name;
   size_t age; /* when it was stored, counting both histories */
   bool pinned;  /* kept until the list in pin_scope ends */
+  uint32_t matrix_rows; /* writer only: the rows of a matrix that can supply a selection, or zero */
   bool planned; /* writer only, a source of the current map */
   size_t column; /* writer only, the index of the planned column */
 } rws_source;
@@ -554,6 +555,7 @@ typedef struct rws_compression_policy {
   bool try_radix;
   bool try_derived;
   bool try_row_maps;
+  bool try_selections;
   bool text_zstd;   /* compare level 6 on text and metadata */
   rws_search plain_frames; /* compare an unshuffled frame; see try_unshuffled() */
   rws_search try_records;
@@ -891,6 +893,8 @@ void rws_pin_rows(rws_writer* w, const void* literal, size_t n, unsigned width);
 void rws_unplan_rows(rws_derived* h, size_t column);
 void rws_end_plan(rws_derived* h);
 
+bool rws_write_selection(rws_writer* w, const uint8_t* data, size_t n, unsigned width, size_t rows);
+
 void rws_matrix_blocks(rws_writer* w, const uint8_t* data, size_t n, unsigned width);
 size_t rws_payload_cost(rws_writer* w, const uint8_t* data, size_t n, unsigned width, size_t limit);
 size_t rws_block_cost(
@@ -1201,6 +1205,18 @@ static inline R_xlen_t rws_get_count(rws_reader* r, size_t min_size)
 {
   return rws_check_count(r, rws_get_varint(r), min_size);
 }
+
+/* The lines of an earlier matrix that make up the one being read. */
+typedef struct rws_selection {
+  const uint8_t* source; /* NULL when the vector is not a selection */
+  size_t lines;          /* rows, or columns, of the result */
+  size_t source_lines;
+  size_t across;         /* the extent that both matrices share */
+  unsigned mode;
+} rws_selection;
+
+size_t rws_selection_shape(rws_reader* r, unsigned width, rws_selection* selection);
+void rws_read_selection(rws_reader* r, uint8_t* data, const rws_selection* selection, unsigned width);
 
 size_t rws_row_shape(rws_reader* r, unsigned width, const uint8_t** source);
 void rws_read_pins(rws_reader* r);

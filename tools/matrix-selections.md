@@ -1,0 +1,179 @@
+# Rows or columns of an earlier matrix
+
+A training set, a test set and a subset of samples are rows or columns
+of a matrix that the workspace also holds. Compact mode writes such a
+matrix as a selection of the earlier one's lines
+([#460](https://github.com/kevinushey/rws/issues/460)). Set
+`RWS_MATRIX_SELECTIONS=0` to skip the search or `RWS_MATRIX_SELECTIONS=1`
+to try it in balanced mode. Fast and uncompressed writes skip it.
+Readers need no switch. A file sets feature bit 41 only when it contains
+a selection, so older readers reject such a file before restoring any
+bindings.
+
+[Row maps](row-maps.md) do the same for the columns of a data frame.
+They match columns by name and share one map among them. A matrix is
+one vector, so it needs neither.
+
+## Finding a selection
+
+The matrix is an integer or double vector of at least 1,024 elements
+with two dimensions of at least two each, outside a `data.table`. Its
+source is an earlier literal of that kind and type in the
+[history of row maps](row-maps.md#history-and-memory), kept whole: with
+the same number of columns and at least as many rows, or the same
+number of rows and at least as many columns, and at most 524,288 of
+the lines selected from. The writer tries the newest such literal
+first, its rows before its columns.
+
+Rows are fingerprinted as for a row map, one column at a time, and
+matched the same way: in order, or through a hash table for rows in
+another order or rows that repeat. Columns are contiguous in memory and
+each is hashed whole. A first look hashes only the first element of
+every row, or the first eight of every column, which rules out an
+unrelated matrix after one pass over a single column. Only a matrix
+that passes has whole lines hashed, and at most four candidates get
+that far. A match is then verified byte for byte, so signed zeros and
+the bits of each `NaN` count.
+
+The selection is written as a bitmap of the source's lines when they
+are taken in order, and as the number of each line otherwise, or when
+the lines are so few that their numbers take less than the bitmap. It
+replaces the matrix only if it costs less than the ordinary blocks,
+which are measured with the predictors they would be written with, and
+only until they are the larger. A small matrix of constants, whose
+blocks are a few bytes, stays as it is.
+
+## Format
+
+The marker (the largest unsigned 64-bit integer minus nine) takes the
+place of the length. It is followed by the slot of the source in the
+history of row maps, a mode byte, and two varints: the number of lines
+selected, and the extent that the two matrices share, which is the
+number of columns when the lines are rows and of rows when they are
+columns. The mode is 1 for a bitmap and 2 for line numbers, plus 4 when
+the lines are columns. A bitmap has one bit for each line of the source.
+Line numbers are zero-based 32-bit integers in ordinary numeric blocks.
+The attributes follow as usual, so the result has its own dimensions
+and dimnames.
+
+The reader divides the length of the source by the shared extent to
+find its lines. It checks the slot, the type, that the source was kept
+whole, the counts, and every bit or line number, and copies the lines
+into a new vector.
+
+The result is a literal to the histories of payloads, of numeric
+prediction and of columns, derived columns and row maps, as a matrix
+written through a [row dictionary](matrix-rows.md) is. A later copy or
+[transpose](matrix-transpose.md) of it is a reference to it, and it can
+be the source of another selection. Like that matrix, it takes no slot
+in the history of [missing masks](missing-masks.md).
+
+## History and memory
+
+A source has to be in the history of row maps when its selection is
+written: one of the last 32 integer or double literals of at least
+1,024 elements, within 48 MiB, of which a literal over 24 MiB keeps only
+its first 24 MiB and is no source. The writer keeps that history from
+the first matrix that could be a source, as it does from the first
+eligible data frame. Until then it keeps the 16 keys and 24 MiB of
+[derived columns](columns.md), which see the same keys either way. The
+reader keeps the longer history from the start of a file that sets
+bit 41.
+
+Neither side copies a source to hold it. The writer's keys stay in the
+vectors being written until a callback, and the reader's in the vectors
+it has read until it gives one to other code: see
+[columns.md](columns.md#costs-and-limits). A file whose only use of the
+history is a selection can so cost a reader up to 48 MiB of copies from
+its first handover on.
+
+The writer's search takes scratch space for a hash of each line of the
+source and of the matrix, a lookup table and the line numbers: at most
+18 MiB, for a source of 524,288 lines. The reader needs the line
+numbers, at most 2 MiB, and a bitmap of at most 64 KiB.
+
+## What it does not find
+
+- A source that has left the history. In the rna_seq workspace of
+  `tools/workspaces.R` the counts of the filtered data set are 22,369
+  of the 63,677 rows of the counts it was made from. As two matrices in
+  a list they take 246,571 bytes instead of 442,118. In the workspace
+  55 other numeric vectors are written between them, and the second
+  matrix is written in full, in 201,921 bytes.
+- A source over 24 MiB. In the digits workspace `x_train` and `x_test`
+  are rows of `x`, which is 62.7 MB.
+- A selection of both rows and columns, or of a data frame's columns.
+- Rows that differ from other rows of the source only in the signs of
+  an even number of doubles. The row hash, which is that of row maps,
+  is the same for them, one of them stands for all, and the
+  comparison of the bytes then refuses the source. The rows of a
+  matrix of 1 and -1 have two hashes among them, and are found only
+  as the first rows of their source: 16,000 others of a 20,000 by 100
+  matrix, in order or not, took 201,197 bytes after the 251,545 of
+  their source.
+- A smaller layout of the same matrix. The selection is compared with
+  the ordinary blocks only, so one that beats them is written even
+  where a row dictionary would be smaller still. That takes a matrix
+  with few distinct rows, and the two then cost about the same: half
+  the rows of a QR matrix with 52 distinct rows, in sampled order, took
+  18,947 bytes as line numbers and 18,238 as a dictionary. In order,
+  the same rows took 189 bytes as a bitmap.
+
+## Measurements
+
+Compact mode at `8c1d54a` and with selections, alternated in one
+process by `tools/compare-builds.R` on Apple silicon with R 4.6.1. Times
+are the fastest of nine runs in milliseconds.
+
+Of the 28 workspaces of `tools/workspaces.R`, two change. The other 26
+keep their bytes, as all 28 do in balanced mode, and the round trip of
+each is identical. Together the compact workspaces went from 246.13 MB
+to 233.16 MB (5.3% smaller), and their saves from 12.05 to 12.01
+seconds, with no save more than 1.5% slower.
+
+| Workspace | Selections | Before | After | Saved | Save ms | Load ms |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| stock_returns | `train` and `test`, rows of `returns` | 20,511,459 | 14,158,827 | 31.0% | 415 → 389 | 14.7 → 11.1 |
+| microarray | the B-cell samples, columns of all 128 | 18,987,430 | 12,375,737 | 34.8% | 27.4 → 23.9 | 7.6 → 6.2 |
+
+In microarray the selected matrix has a copy and a transpose, which
+were references to it before and still are. Peak resident memory of a
+fresh R process that saves or loads either workspace stayed within
+3 MiB: 352 MiB to save stock_returns and 172 MiB to load it, 469 and
+182 MiB for microarray.
+
+The matrix of the issue, 20,000 by 100 normal draws, with one or two
+matrices taken from it:
+
+| Taken from it | Before | After | Saved | Save ms | Load ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| The first 16,000 rows | 25,419,114 | 14,123,030 | 44.4% | 35.8 → 22.6 | 7.5 → 4.4 |
+| The first 60 columns | 22,595,160 | 14,123,028 | 37.5% | 31.7 → 21.8 | 6.5 → 4.3 |
+| 16,000 rows in sampled order, and the rest | 28,243,446 | 14,153,769 | 49.9% | 40.6 → 25.3 | 8.4 → 5.2 |
+| 30 columns in sampled order | 18,359,211 | 14,123,048 | 23.1% | 27.2 → 22.0 | 5.2 → 4.1 |
+
+Every matrix pays for the search, so these are sets of 30 matrices
+that it has to look at. Each was measured in both orders of the two
+builds, and the change is the geometric mean of the two ratios. Two
+copies of one build differ by 1% to 3% on such saves.
+
+| Matrices | Bytes | Save ms | Change |
+| --- | ---: | ---: | ---: |
+| 2,000 by 100 doubles, unrelated | 42,369,011 | 314 → 318 | +1.1% |
+| 2,000 by 100 zeros and ones, unrelated | 753,919 | 880 → 892 | +1.1% |
+| 100 columns of doubles, 3,900 down to 1,000 rows, unrelated | 51,896,325 | 87 → 88 | +1.4% |
+| The first 1,500 rows of one matrix, each with one value changed | 2,484,457 | 148 → 156 | +6.2% |
+| Bootstrap resamples of the rows of one matrix | 28,754,733 → 1,498,304 | 590 → 77 | |
+
+Unrelated doubles fail the first look, at their first row, before any
+lookup table is built. Zeros and ones pass it, as every first element
+is in the source, and four candidates have whole rows hashed for each
+matrix. The edited copies do too, and differ from their source in the
+last column. The resamples loaded in 2.8 ms instead of 19.4.
+
+The first look still reads one column of each candidate, however small
+the matrix it is for. A 524,288 by 2 integer matrix followed by 31
+unrelated matrices of 512 by 2 took 36 ms to save instead of 26. A
+candidate stays in the history for at most the 31 numeric vectors of
+1,024 elements or more that follow it, which bounds what one matrix
+can cost those after it.
