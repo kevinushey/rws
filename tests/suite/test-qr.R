@@ -41,6 +41,15 @@ with_and_without_replay <- function(x) {
   list(with = rws_serialize(x, "compact"), without = without)
 }
 
+# 'm' with its first element above the diagonal changed a little, as a BLAS
+# that sums a dot product in another order changes it. The scalars of the
+# steps can then not be computed as dqrdc2 computed them, and the search
+# has to find them.
+off_above <- function(m) {
+  m[1L, 2L] <- m[1L, 2L] + 2^-30
+  m
+}
+
 test_that("compact mode replays a QR matrix from its model matrix", {
   skip_if_not(replays_qr())
   compression_test({
@@ -133,10 +142,103 @@ test_that("scalars found on a sample of the rows serve every row", {
     wide <- qr(model.matrix(~ count + price + group, d))$qr
     expect_identical(ncol(wide), 30L)
 
-    for (m in list(long, wide)) {
+    # off above the diagonal, so that the scalars come from the sample
+    for (m in list(off_above(long), off_above(wide))) {
       bytes <- with_and_without_replay(m)
       expect_replay(bytes, 0.5)
       expect_true(same_bits(rws_unserialize(bytes$with), m))
+    }
+  })
+})
+
+test_that("the scalars of a fit that starts with the indicators of a factor are computed", {
+  skip_if_not(replays_qr())
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    # Below the first p rows, the rows of each indicator column fall into
+    # as few patterns as the column has scalars. Least squares and moves
+    # of one scalar at a time left a few columns of this one as they are,
+    # and others with thousands of corrections: it took 1.45 times the
+    # bytes of the same model with its factor last.
+    set.seed(461)
+    n <- 26000L
+    d <- data.frame(
+      group = factor(sample.int(28L, n, TRUE)),
+      count = sample.int(40L, n, TRUE),
+      price = round(runif(n, 1, 90), 2)
+    )
+    first <- qr(model.matrix(~ group + count + price, d))$qr
+    last <- qr(model.matrix(~ count + price + group, d))$qr
+
+    bytes <- with_and_without_replay(first)
+    expect_replay(bytes, 0.5)
+    if (own_blas())
+      expect_lt(length(bytes$with), 1.05 * length(rws_serialize(last, "compact")))
+    expect_true(same_bits(rws_unserialize(bytes$with), first))
+  })
+})
+
+test_that("computed scalars answer for the rows below the diagonal too", {
+  skip_if_not(replays_qr())
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    # Both ways of rounding compute the second column right above the
+    # diagonal, and only one replays the rows below it. A writer that
+    # starts out fusing steps has to go by those rows.
+    j <- 1:899
+    rounded <- fixture_householder(cbind(1, c(0, 150, rep(3, 504), as.vector(rbind(3 + 3 * j, 3 - 3 * j)))))
+
+    # The first row of the first column is a decimal of more places than
+    # the rows below it, which snap() goes by. Its kept element and the
+    # scalar of the second column come out wrong, and the zero at the top
+    # of that column leaves them right above the diagonal.
+    i <- 1:519
+    finer <- fixture_householder(cbind(c(0.25, rep(1, 1040)), c(0, 0, as.vector(rbind(i, -i)), 130)))
+
+    # The same with the ones of the first column on rows that the sample
+    # leaves out: it takes every other row of the 60,000 below the first
+    # two. The wrong scalar gets every sampled row right.
+    n <- 60002L
+    ones <- 2L * seq_len(16384L) + 2L
+    first <- numeric(n)
+    first[ones] <- 1
+    second <- c(0.25, 0, fixture_keys(n - 2L) %% 101L - 50L)
+    second[ones[1L]] <- second[ones[1L]] - (sum(second[ones]) + 32)
+    unsampled <- fixture_householder(cbind(first, second))
+
+    # Four of those ones on sampled rows instead, where the second column
+    # is a fraction that snap() rounds away. The wrong scalar gets two of
+    # the four right, and the right one none.
+    sampled <- c(5L, 7L, 9L, 11L)
+    ones <- 2L * seq_len(16380L) + 2L
+    first <- numeric(n)
+    first[c(sampled, ones)] <- 1
+    second <- c(0.25, 0, fixture_keys(n - 2L) %% 101L - 50L)
+    second[sampled] <- c(1, -1, 1, -1) / 512
+    second[ones[1L]] <- second[ones[1L]] - (sum(second[ones]) + 32)
+    moved <- fixture_householder(cbind(first, second))
+
+    for (m in list(rounded, finer, unsampled, moved)) {
+      bytes <- with_and_without_replay(m)
+      expect_true(all_replayed(bytes$with, nrow(m), 2L))
+      expect_true(same_bits(rws_unserialize(bytes$with), m))
+    }
+
+    # dqrdc2 skips the step of a scalar of zero, which a replay takes. The
+    # scalar here is a negative zero, whose step makes the negative zeros
+    # of the second column positive. That column comes from the vector
+    # written before it, which keeps them.
+    odd <- 2 * seq_len(128L) - 1
+    predictor <- c(0, 1, as.vector(rbind(odd, -odd)) / 128, rep(fixture_negative_zero, 768))
+    expect_identical(sum(1 / predictor == -Inf), 768L)
+    m <- qr(cbind(c(0, 0, rep(-1, 1024)), predictor))$qr
+    x <- list(predictor, m)
+    bytes <- with_and_without_replay(x)
+    expect_true(same_bits(rws_unserialize(bytes$with), x))
+    if (own_blas()) {
+      expect_true(all_replayed(bytes$with, nrow(m), 2L))
+    } else {
+      expect_lte(length(bytes$with), length(bytes$without))
     }
   })
 })
@@ -417,6 +519,7 @@ test_that("the search for the scalars of a matrix is bounded by its size", {
     columns <- 96L
     m <- matrix(0, rows, columns)
     diag(m) <- c(-1, rep(1, columns - 1L))
+    m <- off_above(m)
     Sys.setenv(RWS_QR = 1)
     steps <- .Call(rws:::r_rws_diagnostics, m)[["qr_steps"]]
     Sys.unsetenv("RWS_QR")
