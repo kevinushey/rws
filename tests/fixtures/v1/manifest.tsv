@@ -33,4 +33,4 @@ prefix-runs.rws	76c71b2	compact	8ab6e1970b311d0b81abb03d89f5c79b	Text after a bl
 reference-columns.rws	76c71b2	compact	5804cb40d9ff62031efa16b6ca9d4347	A column predicted from a payload reference to a key that ten columns had taken out of the column history
 recycled.rws	29fcf36	compact	f79cb6ace1df7fed7245c16ca5205923	An array less a table over two dimensions and over a table along its last, and the result of scale() for an integer matrix, with NA, NaN, signed zero and an infinity
 matrix-selections.rws	4684fde	compact	93e17bbb1a2d3bd31e66bc91efcb641c	Integer and double matrices that are rows or columns of an earlier matrix, in order, sampled and reversed
-quotients.rws	58898a9	compact	dd797548b3645342dbd84f2fe8ffa4c5	Quotients of two keys either way round: integer keys with NA, a zero divisor and zero over zero, then doubles with signed zero, NaN and an infinity
+quotients.rws	10142fb	compact	e28cb207610dd69d9068889c52ffc365	Quotients of two keys either way round: integer keys with NA, a zero divisor and zero over zero, then doubles with signed zero, NaN and an infinity
