@@ -1044,12 +1044,12 @@ static size_t find_scalars(qr_work* work, size_t k, double reciprocal, axpy_fn a
 
 /*
  * The scalars of column k's steps for one way of rounding, and how many
- * sampled rows they get wrong. Computed scalars that get none wrong are
- * kept. Otherwise the search runs too, and whichever get fewer wrong are
- * kept: scalars can be computed right above the diagonal and still be
- * wrong below it, as where a BLAS rounds some rows in neither way, or
- * where a first row of the model matrix is a decimal of more places than
- * snap() found below them.
+ * sampled rows they get wrong. Computed scalars that get no row below the
+ * first p wrong are kept. Otherwise the search runs too, and whichever get
+ * fewer sampled rows wrong are kept: scalars can be computed right above
+ * the diagonal and still be wrong below it, as where a BLAS rounds some
+ * rows in neither way, or where a first row of the model matrix is a
+ * decimal of more places than snap() found below them.
  */
 static size_t column_scalars(qr_work* work, const qr_plan* plan, size_t k, bool fused, double* t)
 {
@@ -1059,9 +1059,17 @@ static size_t column_scalars(qr_work* work, const qr_plan* plan, size_t k, bool 
 
   size_t computed = SIZE_MAX;
   if (!plan->scaled && exact_scalars(work, plan, k, fused, t)) {
-    computed = differing(work->z, work->sampled + k * n, n, work->sampled, n, 0, k, t, reciprocal, axpy, SIZE_MAX);
-    if (computed == 0)
+    /* exact_scalars() left every row as a replay leaves it, but for the
+       sign of a zero that a step of zero skips */
+    const double* a = work->a + work->columns;
+    const double* stored = work->lower + k * work->rows;
+    size_t wrong = 0;
+    for (size_t i = 0; i < work->below; i++)
+      wrong += !same_double(a[i] * reciprocal, stored[i]);
+    if (wrong == 0)
       return 0;
+
+    computed = differing(work->z, work->sampled + k * n, n, work->sampled, n, 0, k, t, reciprocal, axpy, SIZE_MAX);
     memcpy(work->computed, t, k * sizeof(double));
   }
 

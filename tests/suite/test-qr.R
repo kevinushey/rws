@@ -195,7 +195,18 @@ test_that("computed scalars answer for the rows below the diagonal too", {
     i <- 1:519
     finer <- fixture_householder(cbind(c(0.25, rep(1, 1040)), c(0, 0, as.vector(rbind(i, -i)), 130)))
 
-    for (m in list(rounded, finer)) {
+    # The same with the ones of the first column on rows that the sample
+    # leaves out: it takes every other row of the 60,000 below the first
+    # two. The wrong scalar gets every sampled row right.
+    n <- 60002L
+    ones <- 2L * seq_len(16384L) + 2L
+    first <- numeric(n)
+    first[ones] <- 1
+    second <- c(0.25, 0, fixture_keys(n - 2L) %% 101L - 50L)
+    second[ones[1L]] <- second[ones[1L]] - (sum(second[ones]) + 32)
+    unsampled <- fixture_householder(cbind(first, second))
+
+    for (m in list(rounded, finer, unsampled)) {
       bytes <- with_and_without_replay(m)
       expect_true(all_replayed(bytes$with, nrow(m), 2L))
       expect_true(same_bits(rws_unserialize(bytes$with), m))

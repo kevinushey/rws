@@ -71,7 +71,7 @@ no name, and no other part of the fit.
    and rounds it as it rounds a step, and the writer does the same.
    Whether the steps went as `dqrdc2`'s did shows in the rows above the
    diagonal, where each step leaves what it computed in its row.
-5. Computed scalars that replay every sampled row are kept. Otherwise,
+5. Computed scalars that replay every row are kept. Otherwise,
    as with a BLAS that sums in another order, the scalars also come from
    least squares over a sample of up to 30,000 rows, then rounds of
    least squares on what the last round left, then moves of one scalar
