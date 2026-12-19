@@ -208,6 +208,48 @@ test_that("the newest matching columns share just one index across a permutation
   })
 })
 
+test_that("rows that differ only in the signs of two columns have different keys", {
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    set.seed(467)
+    z <- matrix(rnorm(4096L), 2048L)
+    d <- as.data.frame(rbind(z, -z))
+    input <- list(d, d[sample.int(nrow(d)), ])
+    Sys.setenv(RWS_ROW_MAPS = 0)
+    ordinary <- rws_serialize(input, "compact")
+    Sys.unsetenv("RWS_ROW_MAPS")
+    bytes <- rws_serialize(input, "compact")
+    expect_true(has_row_map(bytes))
+    expect_lt(length(bytes), length(ordinary))
+    expect_identical(rws_unserialize(bytes), input)
+  })
+})
+
+test_that("a row whose key collides with its source row's is refused column by column", {
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    set.seed(4670)
+    n <- 4096L
+    d <- data.frame(a = rnorm(n), b = rnorm(n), c = rnorm(n))
+    d$c[1L] <- 0
+    sub <- d[sort(c(1L, sample.int(n - 1L, 3000L) + 1L)), ]
+    # The row key takes the newest column first. This double's bits times
+    # the key's multiplier are 1 modulo 2^64, so in column c it gives a
+    # key of 1 where +0 gives 0. The lowest bit of column b flipped
+    # cancels that, and the two rows get one key though they differ in c
+    # and b. Only a can use the map, and only from this key.
+    inverse <- readBin(as.raw(c(0x3d, 0x73, 0x37, 0x99, 0xe1, 0x83, 0xde, 0xf1)), "double", endian = "little")
+    b <- writeBin(sub$b[1L], raw(), endian = "little")
+    b[1L] <- xor(b[1L], as.raw(1))
+    sub$c[1L] <- inverse
+    sub$b[1L] <- readBin(b, "double", endian = "little")
+    input <- list(d, sub)
+    bytes <- rws_serialize(input, "compact")
+    expect_true(has_row_map(bytes))
+    expect_true(identical(rws_unserialize(bytes), input, num.eq = FALSE))
+  })
+})
+
 test_that("a nested frame leaves an enclosing selection available until the last column", {
   compression_test({
     Sys.setenv(RWS_ROW_MAPS = 1)
