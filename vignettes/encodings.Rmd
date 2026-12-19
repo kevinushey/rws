@@ -157,7 +157,7 @@ still costs the time of its trial.
 | Missing masks | compact | 10 logical columns sharing NAs | 193,509 | 109,629 | 43% | 18.6 → 46.4 | 0.4 → 3.4 |
 | Row maps | compact | table and a sorted copy | 4,662,489 | 2,756,386 | 41% | 34.1 → 38.1 | 1.4 → 1.4 |
 | Column contexts | compact | random tests and visits, a unit by test and a flag by visit | 272,161 | 249,006 | 9% | 24.9 → 48.4 | 1.7 → 3.5 |
-| Column steps and differences | compact | visits a few common gaps apart, each a few common durations long | 539,202 | 336,202 | 38% | 26.1 → 36.6 | 1.5 → 9.7 |
+| Column steps and differences | compact | visits a few common gaps apart, each a few common durations long | 539,202 | 336,202 | 38% | 25.7 → 36.3 | 1.4 → 10.3 |
 | Large dictionaries | compact | 8,000 labels after 100,000 strings | 440,357 | 383,793 | 13% | 22.8 → 25.3 | 3.7 → 3.5 |
 | String deltas | balanced | identifiers and a sorted half | 870,458 | 647,998 | 26% | 11.0 → 10.5 | 21.8 → 21.0 |
 | String planes | balanced | phone numbers | 924,884 | 708,835 | 23% | 9.8 → 13.9 | 17.7 → 15.9 |

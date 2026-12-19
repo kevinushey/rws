@@ -272,25 +272,24 @@ Times are in milliseconds.
 
 ### Steps and differences on the workspaces
 
-The 29 workspaces again, compact mode, main at 4cd2cad against a88ecc0
-(#486); the commits after it change none of these workspaces' bytes.
-Every round trip is identical, and balanced files are unchanged. The
-other 18 workspaces are byte-identical.
+The 29 workspaces again, compact mode, main at 28d6849 against 6a9a39e
+(#486, with main merged). Every round trip is identical, and balanced
+files are unchanged. The other 18 workspaces are byte-identical.
 
 | Workspace | Before | After | Saved | Save | Load |
 | --- | ---: | ---: | ---: | --- | --- |
-| health_records | 2,376,679 | 2,099,402 | 11.67% | 377 → 394 | 42.0 → 60.3 |
-| hospital_events | 286,911 | 270,606 | 5.68% | 937 → 949 | 75.5 → 75.3 |
-| bike_trips | 1,750,436 | 1,669,743 | 4.61% | 246 → 258 | 31.7 → 34.4 |
-| flights | 8,162,280 | 8,138,450 | 0.29% | 2,220 → 2,265 | 243 → 254 |
-| flight_models | 9,580,472 | 9,556,642 | 0.25% | 2,663 → 2,692 | 282 → 264 |
-| storm_tracks | 593,755 | 592,596 | 0.20% | 79.2 → 89.2 | 9.0 → 9.7 |
-| diamonds | 7,261,722 | 7,257,187 | 0.06% | 675 → 683 | 45.9 → 45.1 |
-| livestock | 130,411 | 130,355 | 0.04% | 15.0 → 16.2 | 2.0 → 2.0 |
-| health_survey | 2,770,833 | 2,769,657 | 0.04% | 3,213 → 3,281 | 63.3 → 63.3 |
-| github_events | 2,959,985 | 2,959,012 | 0.03% | 319 → 325 | 59.9 → 60.8 |
-| clinical_trial | 774,497 | 774,467 | 0.00% | 2,248 → 2,262 | 135 → 130 |
-| All 29 | 161,814,824 | 161,384,960 | 0.27% | 22,284 → 22,868 | 1,886 → 1,894 |
+| health_records | 2,376,679 | 2,099,402 | 11.67% | 335 → 344 | 38.9 → 58.2 |
+| hospital_events | 286,911 | 270,606 | 5.68% | 836 → 858 | 70.5 → 70.7 |
+| bike_trips | 1,750,436 | 1,669,743 | 4.61% | 231 → 233 | 31.2 → 33.4 |
+| flights | 8,162,280 | 8,138,450 | 0.29% | 1,965 → 1,996 | 195 → 204 |
+| flight_models | 9,580,472 | 9,556,642 | 0.25% | 2,375 → 2,411 | 220 → 214 |
+| storm_tracks | 593,755 | 592,596 | 0.20% | 60.3 → 64.2 | 8.5 → 9.6 |
+| diamonds | 7,261,722 | 7,257,187 | 0.06% | 627 → 630 | 45.1 → 42.4 |
+| livestock | 130,411 | 130,355 | 0.04% | 13.6 → 14.9 | 1.9 → 2.0 |
+| health_survey | 2,770,833 | 2,769,657 | 0.04% | 2,640 → 2,699 | 52.9 → 53.1 |
+| github_events | 2,959,985 | 2,959,012 | 0.03% | 301 → 307 | 56.9 → 55.5 |
+| clinical_trial | 774,497 | 774,467 | 0.00% | 1,845 → 1,877 | 122 → 123 |
+| All 29 | 161,814,826 | 161,384,962 | 0.27% | 19,877 → 20,314 | 1,609 → 1,633 |
 
 The columns that gained most, in bytes before and after: the health
 records' `STOP` from its differences from `START`, 136,628 → 29,743;
