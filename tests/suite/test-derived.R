@@ -640,6 +640,12 @@ test_that("the tables of scale() are its attributes", {
     z <- scale(m)
     expect_true(all(is.nan(z[, 2])))
     check_derived(list(m, z), rep(11, 2))
+
+    # A row that is missing says nothing of the tables. With 64 columns
+    # it is every element that 64 evenly spaced ones would look at.
+    m <- matrix(rnorm(512 * 64, 50, 20), 512, 64)
+    m[1, ] <- NA
+    check_derived(list(m, scale(m)), 11)
   })
 })
 
@@ -679,6 +685,16 @@ test_that("tables that cost more than they save are not written", {
     key <- flags + table
     expect_gt(mean(key - table == flags), 0.9)
     unchanged(list(key, flags))
+
+    # Four blocks of sixteen that the table leaves next to nothing, which
+    # do not make up for it: the others are zeros with it or without.
+    offsets <- as.double(sample(2^31, 32768))
+    sparse <- array(0, c(32768, 4, 4))
+    sparse[, 1, ] <- sample(0:15, 4 * 32768, TRUE)
+    bytes <- unchanged(list(sparse + offsets, sparse))
+    Sys.setenv(RWS_DERIVED = 0)
+    expect_identical(rws_serialize(list(sparse + offsets, sparse), "compact"), bytes)
+    Sys.setenv(RWS_DERIVED = 1)
 
     # One entry for the whole array is the offset of an affine block.
     grid <- array(rnorm(40 * 50 * 60), c(40, 50, 60))
@@ -774,4 +790,84 @@ test_that("tables are written only ahead of blocks that use them", {
     expect_lt(length(bytes), length(before) / 2 + 512)
     expect_identical(rws_unserialize(bytes), x)
   })
+})
+
+test_that("recycled tables have decoding examples and check what precedes them", {
+  header <- file_header(rws_serialize(1L, TRUE))
+  header[extension_bytes[1]] <- as.raw(64)
+  header[flags_byte + 5L] <- as.raw(1)
+  big <- .Machine$double.xmax
+  key <- rep(c(1 + 2^-27, -101, 0, 101, big, NA, Inf, -0), 256)
+  less <- c(2^-27, -big, 0.5)
+  over <- c(3, 0, -0.25)
+  marker <- as.raw(c(0xf6, rep(0xff, 8), 0x01))
+  vector <- function(x) c(as.raw(0x0d), varints(length(x)), writeBin(x, raw()))
+  tables <- function(which, step, entries, values) {
+    c(marker, as.raw(which), varints(c(step, entries)), writeBin(values, raw()))
+  }
+  stream <- function(items, payload, bits = header, filter = 0xf0, size = 128) {
+    prefix <- c(varints(length(items)), as.raw(0), items)
+    with_digest(c(
+      bits, prefix, varints(size), as.raw(filter), varints(length(payload)), payload, as.raw(c(1, 0, 31))
+    ))
+  }
+  block <- function(method = 11, param = 1L, start = 0L, id = 1) {
+    c(as.raw(c(method, id)), writeBin(as.integer(param), raw(), size = 2L), writeBin(start, raw()), zstd_frame(raw(128)))
+  }
+  # A list of the key and a vector of 16 doubles after the given tables.
+  recycled <- function(ahead, payload = block(), ...) {
+    stream(c(as.raw(c(0x91, 2)), vector(key), as.raw(0x8d), ahead, as.raw(16)), payload, ...)
+  }
+  # Element i takes entry (i / step) %% entries. A key that is not finite,
+  # and a result that is not, predict zero.
+  expected <- function(step, start, less, over) {
+    i <- start + 0:15
+    entry <- i %/% step %% 3 + 1
+    y <- (key[i + 1] - less[entry]) / over[entry]
+    replace(y, !is.finite(key[i + 1]) | !is.finite(y), 0)
+  }
+  read <- function(...) rws_unserialize(recycled(...))[[2]]
+  same <- function(x, y) identical(x, y, num.eq = FALSE, single.NA = FALSE)
+
+  both <- tables(3, 2, 3, c(less, over))
+  if (packs_decimals()) {
+    expect_true(same(read(both), expected(2, 0, less, over)))
+    expect_true(same(read(both, block(start = 2029L)), expected(2, 2029, less, over)))
+    expect_true(same(read(tables(1, 5, 3, less)), expected(5, 0, less, c(1, 1, 1))))
+    expect_true(same(read(tables(2, 1, 3, over)), expected(1, 0, c(0, 0, 0), over)))
+    expect_error(read(both, block(start = 2033L)), "invalid derived column offset")
+  } else {
+    expect_error(read(both), "cannot be read exactly")
+  }
+
+  expect_error(read(both, block(param = 2L)), "invalid derived column transform")
+  expect_error(read(both, block(id = 2)), "invalid derived column key")
+  expect_error(read(tables(0, 2, 3, less)), "invalid recycled table")
+  expect_error(read(tables(4, 2, 3, less)), "invalid recycled table")
+  expect_error(read(tables(1, 0, 3, less)), "invalid recycled table")
+  expect_error(read(tables(1, 2, 1, less[1])), "invalid recycled table")
+  # more entries than the stream could hold
+  expect_error(read(c(marker, as.raw(1), varints(2), marker, writeBin(less, raw()))), "invalid recycled table")
+  expect_error(read(both, block(method = 12)), "invalid derived column transform")
+  # a block of four-byte elements
+  expect_error(read(both, filter = 0xe0), "invalid derived column transform")
+
+  # Tables are those of the vector they precede. One cannot follow
+  # another, and the next vector has none.
+  expect_error(read(c(both, both)), "length exceeds input size")
+  expect_error(read(raw()), "invalid derived column transform")
+  after <- c(as.raw(c(0x91, 3)), vector(key), as.raw(0x0d), both, varints(2), writeBin(c(1, 2), raw()), as.raw(c(0x8d, 16)))
+  expect_error(rws_unserialize(stream(after, block())), "invalid derived column transform")
+
+  # An integer vector has no tables.
+  whole <- c(as.raw(c(0x91, 2)), vector(key), as.raw(0x8c), both, as.raw(32))
+  expect_error(rws_unserialize(stream(whole, block(), filter = 0xe0)), "invalid recycled table")
+
+  unmarked <- header
+  unmarked[flags_byte + 5L] <- as.raw(0)
+  expect_error(read(both, bits = unmarked), "invalid recycled table")
+  expect_error(read(raw(), bits = unmarked), "invalid column transform")
+  unmarked <- header
+  unmarked[extension_bytes[1]] <- as.raw(0)
+  expect_error(read(both, bits = unmarked), "recycled tables require derived columns")
 })

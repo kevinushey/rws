@@ -879,7 +879,9 @@ static bool follows(const rws_recycled* t, const source* key, const double* data
 {
   unsigned used = 0, close = 0;
   for (unsigned s = 0; s < SAMPLE; s++) {
-    size_t i = s * limit / SAMPLE;
+    /* scattered, as in recycles(): evenly spaced elements can all be one
+       row of the matrix, which may be missing */
+    size_t i = (size_t) (s * UINT64_C(0x9E3779B97F4A7C15) % limit);
     size_t entry = i / t->step % t->entries;
     double x = number(key->data, key->width, i), y = data[i];
     if (!isfinite(x) || !isfinite(y))
@@ -891,9 +893,11 @@ static bool follows(const rws_recycled* t, const source* key, const double* data
   return used >= SAMPLE / 2 && close >= used - used / 8;
 }
 
-/* What the tables take, if the blocks of the array save more with them,
-   going by up to four of the blocks that the key covers, and zero
-   otherwise. */
+/* What the tables take, if the blocks that the key covers save more than
+   that with them, and zero otherwise. The blocks are measured, each with
+   the tables and without, until they have saved it. Few of them are when
+   the tables pay, and no sample stands for the others when they may not:
+   blocks that need no help can sit between the ones that do. */
 static size_t pays(
   rws_writer* w,
   const double* data,
@@ -903,27 +907,26 @@ static size_t pays(
   const double* entries,
   size_t count
 ) {
-  const size_t rows = RWS_BLOCK_SIZE / 8;
-  size_t blocks = limit < n ? limit / rows : (n + rows - 1) / rows;
-  size_t sampled = blocks < 4 ? blocks : 4;
-  size_t with = 0, without = 0;
-  for (size_t s = 0; s < sampled; s++) {
-    size_t offset = s * blocks / sampled * RWS_BLOCK_SIZE;
-    size_t size = n * 8 - offset < RWS_BLOCK_SIZE ? n * 8 - offset : RWS_BLOCK_SIZE;
-    w->prediction.recycled = *t;
-    with += rws_block_cost(w, (const uint8_t*) data, offset, size, 8);
-    w->prediction.recycled = (rws_recycled) { 0 };
-    without += rws_block_cost(w, (const uint8_t*) data, offset, size, 8);
-  }
-  if (with >= without)
-    return 0;
-
   /* the marker, the byte, two varints and the blocks of the tables */
   rws_prediction saved = w->prediction;
   memset(&w->prediction, 0, sizeof(w->prediction));
   size_t cost = 2 * RWS_VARINT_MAX + 2 + rws_matrix_cost(w, (const uint8_t*) entries, count * 8, 8);
   w->prediction = saved;
-  return (without - with) * (double) blocks / (double) sampled > (double) cost ? cost : 0;
+
+  const size_t rows = RWS_BLOCK_SIZE / 8;
+  size_t blocks = limit < n ? limit / rows : (n + rows - 1) / rows;
+  size_t gained = 0;
+  for (size_t b = 0; b < blocks && gained <= cost; b++) {
+    size_t offset = b * RWS_BLOCK_SIZE;
+    size_t size = n * 8 - offset < RWS_BLOCK_SIZE ? n * 8 - offset : RWS_BLOCK_SIZE;
+    w->prediction.recycled = *t;
+    size_t with = rws_block_cost(w, (const uint8_t*) data, offset, size, 8);
+    w->prediction.recycled = (rws_recycled) { 0 };
+    size_t without = rws_block_cost(w, (const uint8_t*) data, offset, size, 8);
+    if (without > with)
+      gained += without - with;
+  }
+  return gained > cost ? cost : 0;
 }
 
 typedef struct layout {

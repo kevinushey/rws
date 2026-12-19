@@ -106,9 +106,9 @@ support for any other features it uses.
   numbers can be one off in its last place. `scale()` subtracts and then
   divides, and nothing in its result tells the two tables apart, so they
   are taken from where it leaves them, the attributes `scaled:center` and
-  `scaled:scale`. The writer then measures up to four blocks of the array
-  with the table and without, and keeps the table only if the blocks that
-  the key covers save more than it takes. A row dictionary, a wide
+  `scaled:scale`. The writer then measures the blocks that the key covers
+  with the table and without, until they have saved more than the table
+  takes, and drops the table if they never do. A row dictionary, a wide
   layout or a missing mask is measured against the blocks and the table
   together, and has no use for a table: the table is written only if the
   array is written as ordinary blocks. Each block then tries the table
@@ -180,7 +180,8 @@ on load.
 
 A recycled table is looked for in arrays of two to four dimensions and
 at least 1,024 doubles, over runs of dimensions that leave each entry at
-least four elements. A table over two dimensions that are not next to
+least four elements. The tables of `scale()` are taken as they are, for
+a matrix of any number of rows. A table over two dimensions that are not next to
 each other, as `sweep(x, c(1, 3), t)` takes, is not found, and neither
 are the tables of an array that was centred and scaled without
 `scale()`. The tables are a copy: where the workspace also holds the
