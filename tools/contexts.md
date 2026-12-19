@@ -255,25 +255,25 @@ Times are in milliseconds.
 
 ### More labels (#485)
 
-The same 29 workspaces, main at 4cd2cad against 0bf1180, three runs each
-in both modes: balanced files are byte-identical, and in compact mode
-the 26 workspaces without a string column of that many labels are too.
-The other three, nine runs each against 982260e, are in the table.
-Every round trip is identical. Another job kept the machine's load
-average at 7 to 9 through the comparisons, so the times are higher than
-those above.
+The same 29 workspaces, main at ff6bee5 against 4229831, which adds
+this change to it, one run each in both modes: balanced files are
+byte-identical, and in compact mode the 26 workspaces without a string
+column of that many labels are too. The other three, nine runs each, are in the table.
+Every round trip is identical. Other jobs kept the machine's load
+average between 8 and 23 through the comparison, so the times are higher
+than those above.
 
 | Workspace | Before | After | Saved | Save | Load |
 | --- | ---: | ---: | ---: | --- | --- |
-| health_records | 2,376,679 | 2,162,311 | 9.0% | 381 → 454 | 41.0 → 59.5 |
-| commutes | 1,177,497 | 1,094,598 | 7.0% | 464 → 502 | 73.1 → 96.7 |
-| baseball | 2,869,263 | 2,854,463 | 0.5% | 1,242 → 1,281 | 98.5 → 98.2 |
-| All 29 | 161,814,863 | 161,502,795 | 0.2% | | |
+| health_records | 2,376,679 | 2,162,311 | 9.0% | 328 → 404 | 37.3 → 52.0 |
+| commutes | 1,177,497 | 1,094,598 | 7.0% | 425 → 470 | 66.2 → 86.2 |
+| baseball | 2,869,263 | 2,854,463 | 0.5% | 1,079 → 1,112 | 87.6 → 88.2 |
+| All 29 | 161,814,851 | 161,502,784 | 0.2% | | |
 
 In baseball, `birthCity` of `people` (5,452 labels) is coded: the table
-alone went from 761,413 bytes to 746,378. The `playerID` columns of
+alone went from 761,415 bytes to 746,392. The `playerID` columns of
 `batting`, `salaries` and `seasons` are written as they were, and their
-trials are most of the 40 ms: each of those tables alone took 22, 9 and
+trials are most of the 33 ms: each of those tables alone took 22, 9 and
 11 ms longer to write.
 
 ### What was tried
