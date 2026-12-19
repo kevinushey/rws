@@ -29,21 +29,14 @@ jobs:
       fail-fast: false
       matrix:
         config:
-          - {name: MKL 2020 1, os: ubuntu-latest, packages: libmkl-rt, blas: libmkl_rt.so, lapack: libmkl_rt.so, modes: AUTO COMPATIBLE AVX2 AVX512}
-          - {name: oneMKL 1, os: ubuntu-latest, pip: mkl, modes: AUTO COMPATIBLE AVX2 AVX512}
-          - {name: MKL 2020 2, os: ubuntu-latest, packages: libmkl-rt, blas: libmkl_rt.so, lapack: libmkl_rt.so, modes: AUTO COMPATIBLE AVX2 AVX512}
-          - {name: oneMKL 2, os: ubuntu-latest, pip: mkl, modes: AUTO COMPATIBLE AVX2 AVX512}
-          - {name: MKL 2020 3, os: ubuntu-latest, packages: libmkl-rt, blas: libmkl_rt.so, lapack: libmkl_rt.so, modes: AUTO COMPATIBLE AVX2 AVX512}
-          - {name: oneMKL 3, os: ubuntu-latest, pip: mkl, modes: AUTO COMPATIBLE AVX2 AVX512}
-          - {name: MKL 2020 4, os: ubuntu-latest, packages: libmkl-rt, blas: libmkl_rt.so, lapack: libmkl_rt.so, modes: AUTO COMPATIBLE AVX2 AVX512}
-          - {name: oneMKL 4, os: ubuntu-latest, pip: mkl, modes: AUTO COMPATIBLE AVX2 AVX512}
-          - {name: MKL 2020 5, os: ubuntu-latest, packages: libmkl-rt, blas: libmkl_rt.so, lapack: libmkl_rt.so, modes: AUTO COMPATIBLE AVX2 AVX512}
-          - {name: oneMKL 5, os: ubuntu-latest, pip: mkl, modes: AUTO COMPATIBLE AVX2 AVX512}
-          - {name: MKL 2020 6, os: ubuntu-latest, packages: libmkl-rt, blas: libmkl_rt.so, lapack: libmkl_rt.so, modes: AUTO COMPATIBLE AVX2 AVX512}
-          - {name: oneMKL 6, os: ubuntu-latest, pip: mkl, modes: AUTO COMPATIBLE AVX2 AVX512}
-          - {name: OpenBLAS 1, os: ubuntu-latest, blas: openblas-pthread/libblas.so.3, lapack: openblas-pthread/liblapack.so.3}
-          - {name: OpenBLAS 2, os: ubuntu-latest, blas: openblas-pthread/libblas.so.3, lapack: openblas-pthread/liblapack.so.3}
-          - {name: OpenBLAS 3, os: ubuntu-latest, blas: openblas-pthread/libblas.so.3, lapack: openblas-pthread/liblapack.so.3}
+          - {name: oneMKL 1, os: ubuntu-latest, pip: mkl, modes: AUTO}
+          - {name: oneMKL 2, os: ubuntu-latest, pip: mkl, modes: AUTO}
+          - {name: oneMKL 3, os: ubuntu-latest, pip: mkl, modes: AUTO}
+          - {name: oneMKL 4, os: ubuntu-latest, pip: mkl, modes: AUTO}
+          - {name: oneMKL 5, os: ubuntu-latest, pip: mkl, modes: AUTO}
+          - {name: oneMKL 6, os: ubuntu-latest, pip: mkl, modes: AUTO}
+          - {name: oneMKL 7, os: ubuntu-latest, pip: mkl, modes: AUTO}
+          - {name: oneMKL 8, os: ubuntu-latest, pip: mkl, modes: AUTO}
 
     env:
       GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
@@ -114,6 +107,38 @@ jobs:
           mkdir "$RUNNER_TEMP/rws-library"
           MAKEFLAGS=-j4 R CMD INSTALL -l "$RUNNER_TEMP/rws-library" .
           echo "R_LIBS=$RUNNER_TEMP/rws-library" >> "$GITHUB_ENV"
+
+      - name: Temporary, whether layer_data() repeats itself under MKL
+        shell: bash
+        run: |
+          cat > "$RUNNER_TEMP/diag.R" <<'RS'
+          library(ggplot2)
+          plot <- ggplot(mtcars, aes(mpg, wt)) +
+            geom_point(aes(colour = factor(cyl))) +
+            geom_smooth(method = "lm", formula = y ~ x) +
+            facet_wrap(~am) + scale_x_log10() + theme_minimal()
+          ref <- layer_data(plot, 2)
+          same <- vapply(1:40, function(i) { junk <- numeric(i * 7); identical(layer_data(plot, 2), ref) }, NA)
+          cat("the plot itself, layer 2 identical:", sum(same), "of", length(same), "\n")
+          out <- rws::rws_unserialize(rws::rws_serialize(plot))
+          cat("plot read back identical to plot:", identical(out, plot), "\n")
+          back <- vapply(1:40, function(i) { junk <- numeric(i * 7); identical(layer_data(out, 2), ref) }, NA)
+          cat("plot read back, layer 2 identical:", sum(back), "of", length(back), "\n")
+          fit <- lm(wt ~ log10(mpg), mtcars)
+          nd <- data.frame(mpg = seq(10, 34, length.out = 80))
+          p0 <- predict(fit, nd, se.fit = TRUE)
+          pr <- vapply(1:40, function(i) { junk <- numeric(i * 7); identical(predict(fit, nd, se.fit = TRUE), p0) }, NA)
+          cat("predict(se.fit = TRUE) identical:", sum(pr), "of", length(pr), "\n")
+          RS
+          lscpu | sed -n 's/^Model name: *//p'
+          for mode in unset AUTO AUTO,STRICT COMPATIBLE AVX2; do
+            echo "MKL_CBWR=$mode"
+            if test "$mode" = unset; then
+              Rscript "$RUNNER_TEMP/diag.R"
+            else
+              MKL_CBWR="$mode" Rscript "$RUNNER_TEMP/diag.R"
+            fi
+          done
 
       - name: Run the tests
         working-directory: tests
