@@ -89,7 +89,10 @@ which [row maps](row-maps.md) share, a referenced vector made two of the
 workspaces larger and none smaller. Which of their later columns lost by
 it was not traced. Before the change the flight models were 6,607 bytes
 smaller with the search switched off than with it on, and now they are
-2,633 bytes larger.
+2,633 bytes larger. No save or load of the three took longer than two
+copies of one build differ by, and balanced mode, which groups by no
+column unless `RWS_GROUP`, `RWS_LINEAR` or `RWS_RADIX` is set, wrote the
+same bytes for all 28.
 
 ## Compatibility
 

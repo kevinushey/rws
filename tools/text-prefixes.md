@@ -61,12 +61,14 @@ In compact mode this changes 9 of the 28 workspaces, and none grows:
 | email_network | 1,106,768 | 1,106,754 | 14 B |
 
 These are in-memory writes by `tools/compare-builds.R` at 1be1d1a, with
-R 4.6.1 on Apple silicon. Each block that follows a filter now has a
-prefix to try where it had none. The github_events save went from 303
-to 314 ms and the bike_trips save from 169 to 181 ms, each the fastest
-of five; the other saves and every load stayed within 4%, which is what
-two copies of one build differ by. With the change, large dictionaries
-make github_events 10.4 kB smaller instead of 60.7 kB larger.
+R 4.6.1 on Apple silicon. Each block of text that follows a filter now
+has a prefix to try where it had none. The bike_trips save went from 172
+to 183 ms (6.5%) and the shakespeare save from 522 to 547 ms (4.6%), each
+the fastest of five. Two copies of one build differed by up to 2.9% on a
+save and 8.7% on a load in the same run, and no other save and no load
+was slower by more than that. Balanced mode tries no prefix and wrote
+the same bytes. With the change, large dictionaries make github_events
+10.4 kB smaller instead of 60.7 kB larger.
 
 ## Mixed blocks after the record and text changes
 
