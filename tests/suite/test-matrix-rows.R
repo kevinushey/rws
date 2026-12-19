@@ -85,7 +85,8 @@ test_that("a matrix no layout writes takes a dictionary of one column as its val
       matrix(pool[sample.int(length(pool), rows * columns, TRUE)], rows)
     }
     cases <- list(
-      # Too few rows for the row dictionary, too many for the wide layout.
+      # Too few rows for the row dictionary, too few columns for the wide
+      # layout.
       resampled(256L, 257L),
       # Too many columns for the row dictionary.
       resampled(1024L, 257L, sample.int(2^30, 5000L)),

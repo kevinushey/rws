@@ -240,6 +240,9 @@ typedef struct rws_header {
 /* Row-major data for a wide matrix, preceded by its two dimensions. */
 #define RWS_VERSION_WIDE RWS_FEATURE(26)
 #define RWS_WIDE_MARKER (UINT64_MAX - 2)
+/* The same layout with more than RWS_WIDE_FEW_ROWS rows. Sets bit 26
+   too. */
+#define RWS_VERSION_WIDE_ROWS RWS_FEATURE(42)
 
 /* An integer or double column selected from a full-precision earlier
    payload. The same selection can supply several independent vectors. */
@@ -606,7 +609,8 @@ enum {
 #define RWS_MATRIX_MIN_ROWS 1024
 #define RWS_MATRIX_MAX_ROWS 524288
 #define RWS_MATRIX_MAX_COLUMNS 256
-#define RWS_WIDE_MAX_ROWS 16
+#define RWS_WIDE_FEW_ROWS 16
+#define RWS_WIDE_MAX_ROWS 65536
 #define RWS_MATRIX_MAX_BYTES (64u << 20)
 
 #define RWS_BLOCK_VERSIONS ( \
@@ -620,7 +624,7 @@ enum {
   RWS_VERSION_MATRIX_COLUMN | RWS_VERSION_FLOAT32_STRIDES | RWS_VERSION_SUMS | \
   RWS_VERSION_MAPPED_KEYS | RWS_VERSION_ROW_PINS | RWS_VERSION_PREFIX_RUNS | \
   RWS_VERSION_REFERENCE_COLUMNS | RWS_VERSION_RECYCLED | RWS_VERSION_MATRIX_SELECTIONS | \
-  RWS_VERSION_LONG_KEYS \
+  RWS_VERSION_LONG_KEYS | RWS_VERSION_WIDE_ROWS \
 )
 
 /* Room for everything a block has ahead of its data. */
