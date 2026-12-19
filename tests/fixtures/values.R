@@ -288,6 +288,18 @@ fixture_matrix_selections <- function() {
   list(x, x[3:50, ], x[rows, ], x[, 5:40], x[, c(64:33, 1:8)], d, d[1:40, ], d[rows, ], d[, columns])
 }
 
+# A key over the 24 MiB that it counts against its history, of zeros but
+# for its last 2,048 elements: the last block of the doubles that follow
+# from it is past those 24 MiB. Then two columns selected from a matrix
+# over 24 MiB.
+fixture_long_keys <- function() {
+  tail <- as.double(fixture_keys(2048L))
+  key <- c(numeric(3145728L), tail)
+  m <- matrix(0, 1024L, 3080L)
+  m[, 3079:3080] <- tail
+  list(key, 1.5 * key, m, m[, 3079:3080])
+}
+
 fixture_vector_dictionary <- function() {
   # Hundreds of distinct values repeat far apart, as fitted values do.
   keys <- c(1:6, 1L + fixture_keys(1018L) %% 768L)

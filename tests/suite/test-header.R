@@ -76,6 +76,8 @@ test_that("invalid header requirements fail before restoring bindings", {
   check(c(flags_byte, 15, 16), c(0x01, 0x80, 0x80), referenced)
   # Bit 41 is matrix selections.
   check(17, 0x02, "block filters require compression")
+  # Bit 43 without bit 14 (derived columns) or bit 41.
+  check(c(flags_byte, 17), c(0x01, 0x08), "long keys require derived columns or matrix selections")
   # Bit 7 is no feature. It was compact mode's larger payload window,
   # which development builds wrote with bit 28 (#431).
   check(flags_byte, 0xa1, "does not know")

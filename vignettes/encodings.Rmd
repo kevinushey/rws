@@ -78,7 +78,7 @@ its header when it uses the encoding.
 | Stable grouping | — | opt-in | yes | `RWS_GROUP` | 13 |
 | Linear prediction | — | opt-in | yes | `RWS_LINEAR` | 13 |
 | Mixed radix | — | opt-in | yes | `RWS_RADIX` | 13 |
-| Derived columns | — | opt-in | yes | `RWS_DERIVED` | 14, 35, 37, 40 |
+| Derived columns | — | opt-in | yes | `RWS_DERIVED` | 14, 35, 37, 40, 43 |
 | Group lookup | — | opt-in | yes | `RWS_GROUP_LOOKUP` | 12 |
 | Missing masks | — | opt-in | yes | `RWS_MISSING_MASKS` | 20 |
 | Row maps | — | opt-in | yes | `RWS_ROW_MAPS` | 30, 36 |
@@ -95,7 +95,7 @@ its header when it uses the encoding.
 | **Whole vectors** | | | | | |
 | Equal payloads | — | sampled | yes | `RWS_DEDUP_PAYLOADS` | 5, 28, 39 |
 | Transposed matrices | — | yes | yes | `RWS_TRANSPOSE` | 31, 39 |
-| Matrix selections | — | opt-in | yes | `RWS_MATRIX_SELECTIONS` | 41 |
+| Matrix selections | — | opt-in | yes | `RWS_MATRIX_SELECTIONS` | 41, 43 |
 | Matrix row dictionary | — | sampled | sampled | `RWS_MATRIX_ROWS` | 23 |
 | One-column row dictionary | — | sampled | sampled | `RWS_MATRIX_ROWS` | 23, 33 |
 | Wide matrices | — | opt-in | yes | `RWS_MATRIX_ROWS` | 26 |
@@ -302,7 +302,10 @@ file from 6.9 MB to 4.5 MB and the save from 1.20 to 0.70 seconds
 These encodings keep a bounded history of earlier columns on both
 sides: up to 20 MiB of keys for grouping, linear prediction and mixed
 radix, 24 MiB for derived columns and 48 MiB for row maps, which
-matrix selections share. Derived
+matrix selections share. A column counts no more than 24 MiB against
+either, but keeps up to 64 MiB of itself for what follows from it,
+which a file that uses more than its first 24 MiB marks with bit 43.
+Derived
 columns can also use another 24 MiB of columns written through row maps.
 Both sides leave the columns of the last three where they are. The
 writer copies those in its history only before it calls anything that
@@ -372,7 +375,7 @@ whose transpose has the same bytes
 **Matrix selections** store an integer or double matrix whose rows, or
 whose columns, are those of an earlier matrix as a bitmap or index of
 them, as a training set is of the data it was split from. The earlier
-matrix has to be at most 24 MiB and still in the history of row maps,
+matrix has to be at most 64 MiB and still in the history of row maps,
 which holds the last 32 integer or double vectors of at least 1,024
 elements within 48 MiB.
 On two of the benchmark's workspaces they took 31% and 35% off the

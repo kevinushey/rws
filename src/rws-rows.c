@@ -627,6 +627,8 @@ bool rws_write_selection(rws_writer* w, const uint8_t* data, size_t n, unsigned 
 
   memset(&w->prediction, 0, sizeof(w->prediction));
   w->versions |= RWS_VERSION_MATRIX_SELECTIONS;
+  if (h->keys[slot].bytes > h->keys[slot].charge)
+    w->versions |= RWS_VERSION_LONG_KEYS;
   rws_put_varint(w, RWS_SELECTION_MARKER);
   rws_put_u8(w, (uint8_t) slot);
   rws_put_u8(w, (uint8_t) (mode | (by_columns ? BY_COLUMNS : 0)));

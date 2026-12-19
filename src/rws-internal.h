@@ -402,7 +402,8 @@ typedef struct rws_source {
   uint8_t* copy; /* owned until eviction; NULL while 'data' is borrowed */
   unsigned lender; /* reader only: one more than where 'lenders' holds the vector 'data' is in, or zero */
   size_t rows;
-  size_t bytes;
+  size_t bytes;  /* kept of the key, and copied with it */
+  size_t charge; /* counted against the history's budget, at most all of it */
   unsigned width;
   uintptr_t name;
   size_t age; /* when it was stored, counting both histories */
@@ -468,6 +469,7 @@ typedef struct rws_histories {
   bool transform;
   bool derive;
   bool row_maps;
+  bool long_keys; /* a derived key keeps more than it counts: RWS_VERSION_LONG_KEYS */
 } rws_histories;
 
 /* 'vector' is what a reader has 'data' in, and NULL for a writer. */
@@ -1287,6 +1289,7 @@ unsigned rws_column_stat(unsigned method);
 size_t rws_encode_derived(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest);
 size_t rws_encode_sums(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest);
 size_t rws_encode_recycled(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest);
+bool rws_derived_reaches_past(const rws_histories* histories, const uint8_t* block, size_t count);
 SEXP rws_find_recycled(rws_writer* w, const double* data, size_t n, const rws_array* shape);
 void rws_write_recycled(rws_writer* w, SEXP tables, size_t n);
 SEXP rws_read_recycled(rws_reader* r, uint64_t* length);

@@ -1649,6 +1649,8 @@ static size_t process_block(
     return length + best.size;
   rws_features version = rws_block_version(&best, plan);
   w->versions |= version;
+  if ((version & RWS_VERSION_DERIVED) && rws_derived_reaches_past(&w->histories, best.data, n / width))
+    w->versions |= RWS_VERSION_LONG_KEYS;
   if (best.codec == RWS_CODEC_PREFIX && bridges)
     w->versions |= RWS_VERSION_PREFIX_RUNS;
   /* its keys are numbered from the newest, a referenced column included */

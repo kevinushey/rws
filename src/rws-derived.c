@@ -55,11 +55,17 @@ static void let_go(rws_histories* histories, source* key)
   key->lender = 0;
 }
 
+/* A writer gives up the part of a long key past what the key counts,
+   rather than copy it, and refers to no more of it from then on: before
+   a callback it copies what it would if keys kept only that much. A
+   reader keeps what the file can still refer to. */
 static void own(rws_histories* histories, source* key)
 {
   if (key->copy)
     return;
 
+  if (histories->borrow)
+    key->bytes = key->charge;
   key->copy = malloc(key->bytes);
   if (!key->copy)
     Rf_error("rws: cannot allocate derived column key");
@@ -79,14 +85,17 @@ static void push(
   const void* data,
   size_t rows,
   size_t bytes,
+  size_t charge,
   unsigned width,
   SEXP vector
 ) {
   rws_derived* h = histories->derived;
   memmove(keys + 1, keys, *kept * sizeof(source));
-  keys[0] = (source) { .data = data, .rows = rows, .bytes = bytes, .width = width, .age = h->stored++ };
+  keys[0] = (source) {
+    .data = data, .rows = rows, .bytes = bytes, .charge = charge, .width = width, .age = h->stored++
+  };
   (*kept)++;
-  *used += bytes;
+  *used += charge;
   if (histories->lenders)
     hold(histories, &keys[0], vector);
   else if (!histories->borrow)
@@ -105,9 +114,20 @@ void rws_snapshot_derived(rws_histories* histories)
     own(histories, &h->mapped[j]);
 }
 
-static size_t key_bytes(size_t rows, unsigned width)
+static size_t key_charge(size_t rows, unsigned width)
 {
   return rows > RWS_DERIVED_BUDGET / width ? RWS_DERIVED_BUDGET : rows * width;
+}
+
+/* A long key keeps more of itself than it counts: a writer's until a
+   callback, and a reader's in a file that sets RWS_VERSION_LONG_KEYS,
+   which a writer sets only where it takes some of that: see
+   rws_derived_reaches_past() and rws_write_selection(). */
+static size_t key_bytes(const rws_histories* histories, size_t rows, unsigned width)
+{
+  if (!histories->long_keys)
+    return key_charge(rows, width);
+  return rows > RWS_DERIVED_KEY_MAX / width ? RWS_DERIVED_KEY_MAX : rows * width;
 }
 
 static bool full(const rws_histories* histories, const rws_derived* h, unsigned kept, size_t used, size_t bytes)
@@ -126,20 +146,20 @@ bool rws_evicts_planned(const rws_histories* histories, size_t rows, unsigned wi
   if (!h || h->pin_scope || rows < RWS_KEY_MIN_ROWS || !(histories->derive || histories->row_maps))
     return false;
 
-  size_t bytes = key_bytes(rows, width), used = h->used;
+  size_t charge = key_charge(rows, width), used = h->used;
   unsigned kept = h->kept;
-  while (full(histories, h, kept, used, bytes)) {
+  while (full(histories, h, kept, used, charge)) {
     const source* oldest = &h->keys[--kept];
     if (oldest->planned)
       return true;
-    used -= oldest->bytes;
+    used -= oldest->charge;
   }
   return false;
 }
 
 /* Give a long vector the space that several shorter vectors could use.
    Evict the oldest key without a pin, or the oldest key if every key has
-   one, and truncate only a key larger than the entire budget. */
+   one. A key larger than the entire budget counts as all of it. */
 void rws_cache_derived(rws_histories* histories, const void* data, size_t rows, unsigned width, SEXP vector)
 {
   rws_derived** cache = &histories->derived;
@@ -151,27 +171,28 @@ void rws_cache_derived(rws_histories* histories, const void* data, size_t rows, 
       Rf_error("rws: cannot allocate derived column history");
   }
   rws_derived* h = *cache;
-  size_t bytes = key_bytes(rows, width);
-  while (full(histories, h, h->kept, h->used, bytes)) {
+  size_t charge = key_charge(rows, width);
+  while (full(histories, h, h->kept, h->used, charge)) {
     unsigned j = h->kept - 1;
     while (j > 0 && h->keys[j].pinned)
       j--;
     if (h->keys[j].pinned)
       j = h->kept - 1;
-    h->used -= h->keys[j].bytes;
+    h->used -= h->keys[j].charge;
     free(h->keys[j].copy);
     let_go(histories, &h->keys[j]);
     memmove(h->keys + j, h->keys + j + 1, (--h->kept - j) * sizeof(source));
   }
 
-  push(histories, h->keys, &h->kept, &h->used, data, rows, bytes, width, vector);
+  size_t bytes = key_bytes(histories, rows, width);
+  push(histories, h->keys, &h->kept, &h->used, data, rows, bytes, charge, width, vector);
 
   /* Even when a table needs a longer history, derived blocks must
      refer only to keys retained by readers of the original format. */
   size_t total = 0;
   h->count = 0;
   while (h->count < h->kept && h->count < RWS_DERIVED_KEYS) {
-    total += h->keys[h->count].bytes;
+    total += h->keys[h->count].charge;
     if (total > RWS_DERIVED_BUDGET)
       break;
     h->count++;
@@ -185,12 +206,12 @@ void rws_cache_mapped(rws_histories* histories, const void* data, size_t rows, u
   size_t bytes = rows > RWS_MAPPED_BUDGET / width ? RWS_MAPPED_BUDGET : rows * width;
   while (h->mapped_kept == RWS_MAPPED_KEYS || h->mapped_used + bytes > RWS_MAPPED_BUDGET) {
     source* oldest = &h->mapped[--h->mapped_kept];
-    h->mapped_used -= oldest->bytes;
+    h->mapped_used -= oldest->charge;
     free(oldest->copy);
     let_go(histories, oldest);
   }
 
-  push(histories, h->mapped, &h->mapped_kept, &h->mapped_used, data, rows, bytes, width, vector);
+  push(histories, h->mapped, &h->mapped_kept, &h->mapped_used, data, rows, bytes, bytes, width, vector);
 }
 
 /* Header: method, one-based key, u16 divisor, segment count or second
@@ -500,7 +521,7 @@ static bool affine_plan(plan* p, const block* b, sample* pairs)
   return false;
 }
 
-/* Keys may have been truncated to fit the budget. */
+/* A key keeps only so much of itself. */
 static bool covers(const source* key, size_t start, size_t count)
 {
   size_t limit = key->bytes / key->width;
@@ -518,6 +539,27 @@ static const source* resolve(const rws_derived* h, unsigned key)
 
   key -= RWS_DERIVED_KEYS;
   return key <= h->mapped_kept ? &h->mapped[key - 1] : NULL;
+}
+
+/* Whether a winning derived block of 'count' elements takes some of a
+   key past what the key counts against its history, which a reader
+   keeps only in a file that sets RWS_VERSION_LONG_KEYS. */
+bool rws_derived_reaches_past(const rws_histories* histories, const uint8_t* block, size_t count)
+{
+  uint16_t second;
+  uint32_t start;
+  memcpy(&second, block + 2, 2);
+  memcpy(&start, block + 4, 4);
+
+  const rws_derived* h = histories->derived;
+  const source* keys[] = { resolve(h, block[1]), NULL };
+  if (block[0] == SUM || block[0] == DIFFERENCE)
+    keys[1] = resolve(h, second);
+  for (unsigned i = 0; i < 2 && keys[i]; i++) {
+    if (start + count > keys[i]->charge / keys[i]->width)
+      return true;
+  }
+  return false;
 }
 
 /* The keys with the target's rows that cover the block, newest first
@@ -579,7 +621,7 @@ size_t rws_encode_derived(rws_writer* w, const uint8_t* data, size_t n, unsigned
   const rws_derived* h = w->histories.derived;
   size_t start = w->prediction.start;
   size_t count = n / width;
-  if (!h || start >= RWS_DERIVED_BUDGET / 4 || count < SAMPLE)
+  if (!h || start >= RWS_DERIVED_KEY_MAX / 4 || count < SAMPLE)
     return 0;
 
   plan p;
@@ -997,7 +1039,7 @@ static size_t reached(size_t step, size_t entries, size_t limit)
  * Nothing is written here: a layout that suspends the predictors may yet
  * take the array, and has no use for tables.
  *
- * A key over the budget is known only so far. The tables are made from,
+ * A key is known only as far as it keeps itself. The tables are made from,
  * and paid for by, the elements it covers, and have only the entries
  * that those take.
  */

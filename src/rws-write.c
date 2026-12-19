@@ -502,12 +502,14 @@ static void write_atomic(
       size_t cost = 0;
       /* A matrix can be rows or columns of an earlier one (#460), which
          has to be in the history of row maps still: keep that history
-         from the first matrix that could be either of the two. One that
-         a key holds only the start of is neither, and nor are the columns
-         of a data.table, which can change by reference. */
+         from the first matrix of up to 24 MiB that could be either of the
+         two. A larger one counts 24 MiB against it, and two of those would
+         fill it with copies at a callback. One that a key holds only the
+         start of is neither (#457), and nor are the columns of a
+         data.table, which can change by reference. */
       bool selects = rows && w->policy.try_selections && n >= RWS_KEY_MIN_ROWS &&
-        size <= RWS_DERIVED_BUDGET && !w->in_data_table;
-      if (selects)
+        size <= RWS_DERIVED_KEY_MAX && !w->in_data_table;
+      if (selects && size <= RWS_DERIVED_BUDGET)
         w->histories.row_maps = true;
       bool written = selects && rws_write_selection(w, data, (size_t) n, width, rows);
       if (!written && rows && w->policy.try_matrix_rows)

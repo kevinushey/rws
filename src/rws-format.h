@@ -300,6 +300,11 @@ typedef struct rws_header {
 #define RWS_RECYCLED_MARKER (UINT64_MAX - 9)
 #define RWS_RECYCLED_SUBTRACT 0x01
 #define RWS_RECYCLED_DIVIDE 0x02
+/* A derived block or a matrix selection takes elements of a key past
+   its first RWS_DERIVED_BUDGET bytes. The keys kept, and so their
+   numbers, are those of a file without the bit, as each counts no more
+   than the budget either way. A file sets bit 14 or 41 as well. */
+#define RWS_VERSION_LONG_KEYS RWS_FEATURE(43)
 #define RWS_FILTER_COLUMNS4 14
 #define RWS_FILTER_COLUMNS8 15
 
@@ -561,9 +566,12 @@ enum {
 #define RWS_SLOPE_SCALE 65536
 
 /* Full-precision keys in rws-derived.c have a separate history. Evict
-   oldest first until both limits hold, truncating a single oversized key. */
+   oldest first until both limits hold. A key counts no more than the
+   whole budget, and keeps only that much of itself unless the file sets
+   RWS_VERSION_LONG_KEYS: then it keeps up to RWS_DERIVED_KEY_MAX bytes. */
 #define RWS_DERIVED_KEYS 16
 #define RWS_DERIVED_BUDGET (24u * 1024 * 1024)
+#define RWS_DERIVED_KEY_MAX (64u << 20)
 #define RWS_DERIVED_SEGMENTS 16
 
 /* Row maps extend the same history. Earlier derived blocks can only
@@ -611,7 +619,8 @@ enum {
   RWS_VERSION_ROW_MAPS | RWS_VERSION_MISSING_MASKS | RWS_VERSION_TRANSPOSE | \
   RWS_VERSION_MATRIX_COLUMN | RWS_VERSION_FLOAT32_STRIDES | RWS_VERSION_SUMS | \
   RWS_VERSION_MAPPED_KEYS | RWS_VERSION_ROW_PINS | RWS_VERSION_PREFIX_RUNS | \
-  RWS_VERSION_REFERENCE_COLUMNS | RWS_VERSION_RECYCLED | RWS_VERSION_MATRIX_SELECTIONS \
+  RWS_VERSION_REFERENCE_COLUMNS | RWS_VERSION_RECYCLED | RWS_VERSION_MATRIX_SELECTIONS | \
+  RWS_VERSION_LONG_KEYS \
 )
 
 /* Room for everything a block has ahead of its data. */
