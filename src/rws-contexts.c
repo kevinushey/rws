@@ -1244,7 +1244,7 @@ void rws_write_contexts(rws_writer* w, const uint8_t* data, unsigned width)
   rws_matrix_blocks(w, values, p->distinct * width, width);
   w->prediction = saved;
   write_coded(w);
-  rws_writer_progress(w, p->rows * width);
+  rws_writer_progress(w, (p->rows - p->distinct) * width);
 }
 
 /*

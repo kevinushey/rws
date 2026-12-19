@@ -319,7 +319,7 @@ and double columns of up to a quarter as many distinct values as rows,
 and character columns that take a local dictionary. The reader decodes
 a row at a time, so a file that uses them loads more slowly. On the
 clinical trial tables of the benchmark, the file went from 1.6 MB to
-0.78 MB, and loading took 1.7 times as long
+0.77 MB, and loading took 1.5 times as long
 ([contexts.md](https://github.com/kevinushey/rws/blob/main/tools/contexts.md)).
 
 These encodings keep a bounded history of earlier columns on both

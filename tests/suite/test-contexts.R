@@ -111,7 +111,7 @@ test_that("indices that prediction leaves nothing of are not coded", {
     set.seed(127)
     n <- 131072L
     key <- c(0:511, sample(0:511, n - 512L, TRUE))
-    x <- data.frame(key = key, labels = sprintf("code%04d", key))
+    x <- data.frame(key = key, labels = sprintf("code%04d", key), stringsAsFactors = FALSE)
     bytes <- with_and_without_contexts(x)
     expect_identical(bytes$with, bytes$without)
   })
@@ -129,11 +129,32 @@ test_that("indices are measured piece by piece, as they are written", {
     n <- 131072L
     key <- sample.int(32L, n, TRUE) - 1L
     others <- lapply(1:19, function(i) sample.int(1000L, n, TRUE))
-    table <- data.frame(other = others[[19]], labels = sprintf("lab%02d", key))
+    table <- data.frame(other = others[[19]], labels = sprintf("lab%02d", key), stringsAsFactors = FALSE)
     x <- c(list(key), others[1:18], list(table))
     bytes <- with_and_without_contexts(x)
     expect_true(has_contexts(bytes$with))
     expect_lt(length(bytes$with), length(bytes$without) - 40000)
+    expect_identical(rws_unserialize(bytes$with), x)
+  })
+})
+
+test_that("a vector written as a reference to an earlier one is a key again", {
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    # The 24 vectors after the key push it out of the keys, but not out of
+    # the payloads that a vector can refer to. Its copy in the table is
+    # written as such a reference, and is the newest key again for the
+    # values that follow from it.
+    set.seed(4)
+    n <- 8192L
+    key <- sample.int(40L, n, TRUE) - 1L
+    step <- sample(0:2, n, TRUE, prob = c(0.7, 0.2, 0.1))
+    others <- lapply(1:24, function(k) seq_len(2048L) + 2048L * k)
+    x <- c(list(key), others, list(data.frame(key = key + 0L, value = 10L * key + step)))
+    bytes <- with_and_without_contexts(x)
+    expect_true(has_contexts(bytes$with))
+    expect_true(has_feature(bytes$with, 5))
+    expect_lt(length(bytes$with), length(bytes$without) - 400)
     expect_identical(rws_unserialize(bytes$with), x)
   })
 })
@@ -156,7 +177,8 @@ test_that("a write looks for an interrupt after coded string columns as after or
       a = labels[ifelse(noise, other, key %% 5L + 1L)],
       b = labels[ifelse(noise, other, (key + 1L) %% 5L + 1L)],
       c = labels[ifelse(noise, other, key %/% 8L + 1L)],
-      d = labels[ifelse(noise, other, (key %/% 8L + 2L) %% 5L + 1L)]
+      d = labels[ifelse(noise, other, (key %/% 8L + 2L) %% 5L + 1L)],
+      stringsAsFactors = FALSE
     )
     expect_identical(coded_columns(x), 4)
 
