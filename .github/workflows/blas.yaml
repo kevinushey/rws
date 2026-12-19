@@ -13,6 +13,8 @@
 # R from setup-r loads libblas.so.3, which Ubuntu points at one library
 # or another as an alternative: OpenBLAS where setup-r leaves it.
 on:
+  push:
+    branches: [feature/478-blas-qr]
   workflow_dispatch:
 
 name: blas.yaml
