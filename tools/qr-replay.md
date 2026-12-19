@@ -249,23 +249,31 @@ and times are of one save, before and after.
 | ---: | --- | ---: | ---: | ---: |
 | 461 | first | 148,388 | 100,940 | 0.18 → 0.08 |
 | 461 | last | 102,404 | 102,404 | 0.09 → 0.07 |
-| 1 | first | 176,425 | 100,966 | 0.22 → 0.08 |
+| 1 | first | 176,425 | 100,966 | 0.21 → 0.08 |
 | 1 | last | 102,484 | 102,484 | 0.09 → 0.07 |
-| 2 | first | 204,841 | 100,886 | 0.22 → 0.08 |
+| 2 | first | 204,841 | 100,886 | 0.21 → 0.08 |
 | 2 | last | 106,510 | 102,459 | 0.09 → 0.07 |
-| 3 | first | 147,236 | 100,838 | 0.18 → 0.09 |
-| 3 | last | 106,657 | 102,488 | 0.09 → 0.07 |
+| 3 | first | 147,236 | 100,838 | 0.17 → 0.08 |
+| 3 | last | 106,657 | 102,488 | 0.09 → 0.06 |
 
 On x86-64 Windows, with R 4.6.1's own BLAS, which rounds a step twice,
 each matrix came to within 3 bytes of the numbers after. With OpenBLAS
 and with Accelerate, both builds wrote the same bytes for seeds 461
 and 2.
+
+The `lm()` matrix of `tools/qr-blas.R` ([Other BLAS](#other-blas))
+starts with an intercept and the four indicators of a factor. With R's
+own BLAS it went from 171,361 bytes to 169,004 on macOS arm64, and from
+191,084 to 169,004 on x86-64 Windows, where its fifth column had been
+written as it is. Its other two matrices are of weighted fits, and with
+Accelerate and OpenBLAS each of the three took the bytes it took before.
+
 `tools/compare-builds.R` compared commit `ccc27ee` with commit
-`faa6104`: all 29 workspaces came to the same bytes. In both orders of
-the builds, compact saves of `electricity` took 7 to 8% less time and of
-`baseball` 2% less, and of `flights` 3.4 to 3.8% more: its dot products
+`6b91287`: all 29 workspaces came to the same bytes. In both orders of
+the builds, compact saves of `electricity` took 7% less time and of
+`baseball` 2% less, and of `flights` 3.2 to 3.9% more: its dot products
 run over all 300,326 rows, of which least squares sampled 24,966. The
-others were within 1.5%, on a machine busy with other work.
+others were within 1.6%, on a machine busy with other work.
 
 To compare sizes in one build, write a fit with `RWS_QR=0` and again
 without it:
