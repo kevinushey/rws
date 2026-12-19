@@ -136,9 +136,12 @@ for every two elements.
 The coded layout is kept only if, with its distinct values, it is
 smaller than the blocks by a sixteenth of them and by a byte for every
 64 rows. A reader takes no layout that expands more than 65,536 times,
-so the coded bytes must be at least a 16,384th of the rows: a column
-that the model all but knows is left to its blocks past about a million
-rows, which take little for it anyway. A one-column dictionary or a missing mask has to beat the coded
+nor a vector of more than 65,536 times the bytes of its stream. So the
+coded bytes, and the blocks they are written in, must come to at least
+a 65,536th of the column's: a 16,384th of the rows for integers and
+indices, an 8,192nd for doubles. A column that the model all but knows
+is left to its blocks past about a million rows, which take little for
+it anyway. A one-column dictionary or a missing mask has to beat the coded
 size, not the blocks', to be used instead.
 
 ## Steps and differences
