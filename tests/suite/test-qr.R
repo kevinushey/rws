@@ -19,6 +19,19 @@ all_replayed <- function(bytes, rows, columns) {
   found == 1L
 }
 
+# What the matrix of a fit that this session's BLAS computed comes to:
+# replayed, in less than 'share' of the bytes it took, where the BLAS is
+# R's own, and no more bytes than it took where it is another.
+expect_replay <- function(bytes, share) {
+  if (!own_blas()) {
+    expect_lte(length(bytes$with), length(bytes$without))
+    return(invisible())
+  }
+
+  expect_true(has_replay(bytes$with))
+  expect_lt(length(bytes$with), share * length(bytes$without))
+}
+
 # What compact mode makes of 'x' with and without the replay.
 with_and_without_replay <- function(x) {
   Sys.setenv(RWS_QR = 0)
@@ -85,8 +98,7 @@ test_that("the QR matrices of lm() and glm() fits come back to the bit", {
     for (fit in fits) {
       qr <- if (inherits(fit, "qr")) fit else fit$qr
       bytes <- with_and_without_replay(qr)
-      expect_true(has_replay(bytes$with))
-      expect_lt(length(bytes$with), 0.5 * length(bytes$without))
+      expect_replay(bytes, 0.5)
       out <- rws_unserialize(bytes$with)
       expect_true(same_bits(out, qr))
       expect_identical(qr.R(out), qr.R(qr))
@@ -123,8 +135,7 @@ test_that("scalars found on a sample of the rows serve every row", {
 
     for (m in list(long, wide)) {
       bytes <- with_and_without_replay(m)
-      expect_true(has_replay(bytes$with))
-      expect_lt(length(bytes$with), 0.5 * length(bytes$without))
+      expect_replay(bytes, 0.5)
       expect_true(same_bits(rws_unserialize(bytes$with), m))
     }
   })
@@ -141,23 +152,26 @@ test_that("a row dictionary that comes under the replay is written instead", {
     # 15 distinct rows, which an index of four bits a row selects
     few <- lm(y ~ group + count, d)$qr$qr
     bytes <- with_and_without_replay(few)
-    expect_identical(bytes$with, bytes$without)
-    expect_true(has_feature(bytes$with, 23))
+    if (own_blas()) {
+      expect_identical(bytes$with, bytes$without)
+      expect_true(has_feature(bytes$with, 23))
+    }
     expect_true(same_bits(rws_unserialize(bytes$with), few))
 
     # as many again for each weight, and still fewer than the replay takes
     d$weight <- sample(c(1, 2.5), n, TRUE)
     weighted <- lm(y ~ group + count, d, weights = weight)$qr$qr
     bytes <- with_and_without_replay(weighted)
-    expect_identical(bytes$with, bytes$without)
-    expect_true(has_feature(bytes$with, 23))
+    if (own_blas()) {
+      expect_identical(bytes$with, bytes$without)
+      expect_true(has_feature(bytes$with, 23))
+    }
     expect_true(same_bits(rws_unserialize(bytes$with), weighted))
 
     Sys.setenv(RWS_MATRIX_ROWS = 0)
     for (m in list(few, weighted)) {
       bytes <- with_and_without_replay(m)
-      expect_true(has_replay(bytes$with))
-      expect_lt(length(bytes$with), 0.5 * length(bytes$without))
+      expect_replay(bytes, 0.5)
       expect_true(same_bits(rws_unserialize(bytes$with), m))
     }
 
@@ -185,8 +199,7 @@ test_that("a fit of less than full rank replays the columns before the ones it m
     expect_identical(fit$qr$pivot, c(1L, 2L, 4L, 5L, 3L))
 
     bytes <- with_and_without_replay(fit$qr$qr)
-    expect_true(has_replay(bytes$with))
-    expect_lt(length(bytes$with), 0.7 * length(bytes$without))
+    expect_replay(bytes, 0.7)
     expect_true(same_bits(rws_unserialize(bytes$with), fit$qr$qr))
   })
 })
@@ -315,8 +328,8 @@ test_that("a column of small values is not taken for zeros", {
     # thousandths under 0.01: each is within 0.01 of a whole number
     m <- qr(cbind(1, k %% 2L, (k %% 9L + 1L) / 1000, price))$qr
     bytes <- with_and_without_replay(m)
-    expect_true(all_replayed(bytes$with, n, 4L))
-    expect_lt(length(bytes$with), 0.5 * length(bytes$without))
+    expect_true(!own_blas() || all_replayed(bytes$with, n, 4L))
+    expect_replay(bytes, 0.5)
     expect_true(same_bits(rws_unserialize(bytes$with), m))
 
     # and values that small that are no decimals, from a vector
@@ -324,7 +337,7 @@ test_that("a column of small values is not taken for zeros", {
     m <- qr(cbind(1, k %% 2L, root, price))$qr
     expect_false(all_replayed(rws_serialize(m, "compact"), n, 4L))
     after <- rws_serialize(list(root, m), "compact")
-    expect_true(all_replayed(after, n, 4L))
+    expect_true(!own_blas() || all_replayed(after, n, 4L))
     expect_true(same_bits(rws_unserialize(after), list(root, m)))
   })
 })
@@ -347,7 +360,7 @@ test_that("a column is taken from a vector whatever the first rows of the fit we
     d$weight[1:8] <- 1e-6
     m <- lm(count ~ group + root, d, weights = weight)$qr$qr
     bytes <- rws_serialize(list(d, m), "compact")
-    expect_true(all_replayed(bytes, n, 5L))
+    expect_true(!own_blas() || all_replayed(bytes, n, 5L))
     expect_true(same_bits(rws_unserialize(bytes), list(d, m)))
   })
 })

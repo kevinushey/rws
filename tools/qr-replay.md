@@ -137,6 +137,18 @@ with as many coefficients takes.
   optimization level that the writer was compiled at. Such a column
   takes its 8 bytes a row, and the matrix is read back to the bit as
   any other.
+- What a matrix takes depends on the BLAS that computed it, on the
+  machine where the model was fitted, since a replay repeats that
+  arithmetic. What is read back does not: the reader runs its own loops,
+  and the writer compares its replay with the matrix element by element.
+  A BLAS that rounds some rows of a step in neither of the two ways
+  costs those rows as corrections, and one that does so for most rows
+  of a column has that column written as it is. The tests therefore ask
+  for a replay, and for a size, only of fits that R's own BLAS computed
+  (`own_blas()` in `tests/suite/helper.R`), and of the matrices that
+  `tests/fixtures/values.R` computes in R arithmetic. With another BLAS
+  they ask that a fit comes back to the bit in no more bytes than
+  without the replay.
 - Moving one scalar at a time costs most where it helps least: a column
   of k steps that no move mends costs its sampled rows times the square
   of k. The moves of a matrix are therefore given 64 steps on an element
@@ -202,7 +214,9 @@ Files written on arm64 were read on x86-64 Windows (Rtools 45, gcc
 binomial `glm()` of 60,000 rows: every matrix came back with the bits
 it was written from. With Accelerate as R's BLAS on arm64, the same fits
 were replayed and came back to the bit. The `lm()` matrix took 185,863
-bytes against 178,033 with R's own BLAS.
+bytes against 178,033 with R's own BLAS. With OpenBLAS 0.3.34 on arm64
+it took 178,398, the weighted one 263,987 against 259,797, and the
+`glm()` matrix the same 587,651.
 
 To compare sizes in one build, write a fit with `RWS_QR=0` and again
 without it:

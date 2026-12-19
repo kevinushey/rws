@@ -214,6 +214,15 @@ replays_qr <- function() {
   .Call(rws:::r_rws_qr_exact)
 }
 
+# Whether the fits of this session are computed by R's own BLAS, which
+# rounds a step of a QR matrix in one of the two ways that a replay knows.
+# Another BLAS may round some rows in neither way. Its matrices come back
+# to the bit all the same, but the tests do not count on how many bytes
+# they take (tools/qr-replay.md).
+own_blas <- function() {
+  grepl("Rblas", extSoftVersion()[["BLAS"]], fixed = TRUE)
+}
+
 # Whether the body of a closure is bytecode.
 is_compiled <- function(fn) {
   typeof(.Internal(bodyCode(fn))) == "bytecode"
