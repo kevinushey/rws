@@ -771,12 +771,18 @@ static bool recycles(const rws_recycled* t, unsigned table, const source* key, c
     if (size < 2)
       continue;
 
-    size_t picks[] = { 0, size / 2, size - 1 };
+    /* Three members, scattered as well and differently for each entry.
+       The first member of every entry, or the last, can be a row that is
+       missing, and members a fixed step apart can share an entry of the
+       table that the array really has, which a smaller one is tried
+       ahead of. */
+    size_t picks[3];
     double value = 0, value_slack = 0;
     unsigned valid = 0;
     bool same = true;
     for (unsigned j = 0; j < 3; j++) {
-      if (j && picks[j] == picks[j - 1])
+      picks[j] = (size_t) ((3 * s + j + 1) * UINT64_C(0x9E3779B97F4A7C15) % size);
+      if ((j > 0 && picks[j] == picks[0]) || (j > 1 && picks[j] == picks[1]))
         continue;
 
       size_t i = member(t, entry, picks[j]);

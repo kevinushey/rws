@@ -663,6 +663,15 @@ test_that("counts over a factor for each column have an integer key", {
     # and a table with an entry for each row
     centered <- sweep(counts, 1, rowMeans(counts, na.rm = TRUE))
     check_derived(list(counts, centered), 11)
+
+    # The first and last rows say nothing of a table for the columns
+    # where they are missing, or zero over a factor.
+    m <- matrix(rnorm(512 * 64, 50, 20), 512, 64)
+    m[c(1, 512), ] <- NA
+    check_derived(list(m, sweep(m, 2, rnorm(64))), 11)
+    counts <- matrix(rpois(512 * 64, 40), 512, 64)
+    counts[c(1, 512), ] <- 0L
+    check_derived(list(counts, sweep(counts, 2, runif(64, 0.5, 2), "/")), 11)
   })
 })
 
