@@ -118,7 +118,7 @@ test_that("the numbers of a coded vector are its values in order of first use", 
 })
 
 # A stream of one vector of the kind 'tag' says, or of a list of the
-# items in 'before' and then it, in one block that is stored as it is.
+# items in 'before' and then it, in blocks that are stored as they are.
 # The vector is coded from 'symbols' with the row before as each of
 # 'levels' contexts. What is given in place of what the coder gives
 # goes into the stream as it is.
@@ -142,7 +142,13 @@ context_stream <- function(symbols, values, levels = 1L, model = 1L, tag = 12L, 
     data <- c(as.raw(17), varints(length(before) + 1L), unlist(before), item)
   data <- c(data, as.raw(31))
 
-  with_digest(c(header, varints(length(data)), as.raw(0), data))
+  block <- 2^18
+  starts <- seq(1, length(data), by = block)
+  blocks <- lapply(starts, function(at) {
+    part <- data[at:min(at + block - 1, length(data))]
+    c(varints(length(part)), as.raw(0), part)
+  })
+  with_digest(c(header, unlist(blocks)))
 }
 
 # An integer vector as an item, written as it is.
@@ -164,6 +170,18 @@ test_that("a reader decodes a coded vector as its stream says", {
   # the keys of the list before it are kept
   stream <- context_stream(symbols, values, before = list(plain_item(1:1500), plain_item(1:2048)))
   expect_identical(rws_unserialize(stream), list(1:1500, 1:2048, expected))
+})
+
+test_that("a model with as many contexts as it can have codes rows from those it has", {
+  # Nearly every value is new, so each of the three levels finds a new
+  # context in nearly every row, and the last of 2^21 is made before the
+  # last row.
+  i <- seq_len(2^20) - 1L
+  x <- ifelse(i %% 4L == 3L, i %/% 7L, i)
+  values <- unique(x)
+  symbols <- match(x, values) - 1L
+  expect_gt(3 * length(values), 2^21)
+  expect_identical(rws_unserialize(context_stream(symbols, values, levels = 3L)), x)
 })
 
 test_that("a reader rejects a coded vector that its stream cannot have", {
