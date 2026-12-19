@@ -1040,8 +1040,14 @@ static bool pin_scalar(
 
   int64_t key = ordinal(center);
   double left = row_step(a, kept, center, axpy);
+  int dir = 0;
   for (int moves = 0; moves < 64 && left == left && !same_double(left, stored); moves++) {
-    key += left < stored ? 1 : -1;
+    int next = left < stored ? 1 : -1;
+    /* two neighbours leave 'stored' between them */
+    if (next == -dir)
+      return false;
+    dir = next;
+    key += dir;
     left = row_step(a, kept, from_ordinal(key), axpy);
   }
   if (!same_double(left, stored))
