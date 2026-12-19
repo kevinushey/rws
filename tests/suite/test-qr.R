@@ -1,0 +1,567 @@
+source("fixtures/values.R", local = TRUE)
+
+has_replay <- function(bytes) has_feature(bytes, 45)
+
+same_bits <- function(x, y) {
+  identical(x, y, num.eq = FALSE, single.NA = FALSE)
+}
+
+# Whether 'bytes' has one replayed matrix of these dimensions, with every
+# column replayed: the marker, the dimensions, the flags and a byte per
+# column are in a block that is stored as it is.
+all_replayed <- function(bytes, rows, columns) {
+  marker <- as.raw(c(244, rep(255, 8), 1))
+  found <- 0L
+  for (flags in 0:3) {
+    layout <- c(marker, varints(c(rows, columns)), as.raw(c(flags, rep(1, columns))))
+    found <- found + length(grepRaw(layout, bytes, fixed = TRUE, all = TRUE))
+  }
+  found == 1L
+}
+
+# What the matrix of a fit that this session's BLAS computed comes to:
+# replayed, in less than 'share' of the bytes it took, where the BLAS is
+# R's own, and no more bytes than it took where it is another.
+expect_replay <- function(bytes, share) {
+  if (!own_blas()) {
+    expect_lte(length(bytes$with), length(bytes$without))
+    return(invisible())
+  }
+
+  expect_true(has_replay(bytes$with))
+  expect_lt(length(bytes$with), share * length(bytes$without))
+}
+
+# What compact mode makes of 'x' with and without the replay.
+with_and_without_replay <- function(x) {
+  Sys.setenv(RWS_QR = 0)
+  without <- rws_serialize(x, "compact")
+  Sys.unsetenv("RWS_QR")
+
+  list(with = rws_serialize(x, "compact"), without = without)
+}
+
+test_that("compact mode replays a QR matrix from its model matrix", {
+  skip_if_not(replays_qr())
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    matrices <- fixture_qr()
+    for (name in names(matrices)) {
+      m <- matrices[[name]]
+      bytes <- with_and_without_replay(m)
+      expect_true(has_replay(bytes$with))
+      expect_false(has_replay(bytes$without))
+      # the scales of one are written as a dictionary of one column
+      expect_identical(has_feature(bytes$with, 23), name == "repeated")
+      expect_identical(has_feature(bytes$with, 33), name == "repeated")
+      expect_lt(length(bytes$with), 0.6 * length(bytes$without))
+      expect_identical(written_bytes(m, "compact"), bytes$with)
+      expect_true(same_bits(rws_unserialize(bytes$with), m))
+
+      for (mode in c("none", "fast", "balanced")) {
+        ordinary <- rws_serialize(m, mode)
+        expect_false(has_replay(ordinary))
+        Sys.setenv(RWS_QR = 1)
+        enabled <- rws_serialize(m, mode)
+        Sys.unsetenv("RWS_QR")
+        expect_identical(has_replay(enabled), mode == "balanced")
+        expect_true(same_bits(rws_unserialize(enabled), m))
+      }
+    }
+  })
+})
+
+test_that("the QR matrices of lm() and glm() fits come back to the bit", {
+  skip_if_not(replays_qr())
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    set.seed(459)
+    n <- 6000L
+    d <- data.frame(
+      group = factor(sample(letters[1:5], n, TRUE)),
+      count = sample.int(40L, n, TRUE),
+      price = round(runif(n, 1, 90), 2),
+      weight = sample(c(0.5, 1, 2, 3.25), n, TRUE)
+    )
+    d$y <- 2 + d$count / 7 + d$price * 0.3 + rnorm(n)
+    d$late <- as.integer(d$y + rnorm(n) > 20)
+    d$events <- rpois(n, exp(d$count / 20))
+
+    fits <- list(
+      lm(y ~ group + count + price, d),
+      lm(y ~ group * count + price, d, weights = weight),
+      lm(y ~ 0 + count + price + group, d),
+      glm(late ~ group + count + price, binomial, d),
+      glm(events ~ group + count + price, poisson, d),
+      qr(model.matrix(~ group + count + price, d))
+    )
+    for (fit in fits) {
+      qr <- if (inherits(fit, "qr")) fit else fit$qr
+      bytes <- with_and_without_replay(qr)
+      expect_replay(bytes, 0.5)
+      out <- rws_unserialize(bytes$with)
+      expect_true(same_bits(out, qr))
+      expect_identical(qr.R(out), qr.R(qr))
+    }
+  })
+})
+
+test_that("scalars found on a sample of the rows serve every row", {
+  skip_if_not(replays_qr())
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    set.seed(461)
+
+    # More rows than are sampled. Two of every three are, and the second
+    # row below the first five is not: an element off there has to be
+    # found when the whole column is replayed.
+    n <- 45005L
+    k <- sample.int(1000L, n, TRUE)
+    long <- qr(cbind(1, k %% 2L, k %% 7L, k %% 97L, round(runif(n, 0, 50), 2)))$qr
+    long[7L, 3L] <- long[7L, 3L] * (1 + 2^-52)
+
+    # Fewer rows than that, and more columns than the sample has room
+    # for at that many rows. The indicators come last: with them first,
+    # the rows fall into as few patterns as a column has scalars, and
+    # which columns the search finds them for varies with the build.
+    n <- 26000L
+    d <- data.frame(
+      group = factor(sample.int(28L, n, TRUE)),
+      count = sample.int(40L, n, TRUE),
+      price = round(runif(n, 1, 90), 2)
+    )
+    wide <- qr(model.matrix(~ count + price + group, d))$qr
+    expect_identical(ncol(wide), 30L)
+
+    for (m in list(long, wide)) {
+      bytes <- with_and_without_replay(m)
+      expect_replay(bytes, 0.5)
+      expect_true(same_bits(rws_unserialize(bytes$with), m))
+    }
+  })
+})
+
+test_that("a row dictionary that comes under the replay is written instead", {
+  skip_if_not(replays_qr())
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    set.seed(462)
+    n <- 6000L
+    d <- data.frame(group = factor(sample(letters[1:5], n, TRUE)), count = sample.int(3L, n, TRUE), y = rnorm(n))
+
+    # 15 distinct rows, which an index of four bits a row selects
+    few <- lm(y ~ group + count, d)$qr$qr
+    bytes <- with_and_without_replay(few)
+    if (own_blas()) {
+      expect_identical(bytes$with, bytes$without)
+      expect_true(has_feature(bytes$with, 23))
+    }
+    expect_true(same_bits(rws_unserialize(bytes$with), few))
+
+    # as many again for each weight, and still fewer than the replay takes
+    d$weight <- sample(c(1, 2.5), n, TRUE)
+    weighted <- lm(y ~ group + count, d, weights = weight)$qr$qr
+    bytes <- with_and_without_replay(weighted)
+    if (own_blas()) {
+      expect_identical(bytes$with, bytes$without)
+      expect_true(has_feature(bytes$with, 23))
+    }
+    expect_true(same_bits(rws_unserialize(bytes$with), weighted))
+
+    Sys.setenv(RWS_MATRIX_ROWS = 0)
+    for (m in list(few, weighted)) {
+      bytes <- with_and_without_replay(m)
+      expect_replay(bytes, 0.5)
+      expect_true(same_bits(rws_unserialize(bytes$with), m))
+    }
+
+    # Every column of this one replays, from a model matrix of zeros, and
+    # the ordinary blocks of its zeros still take less.
+    sparse <- matrix(0, 1100L, 32L)
+    diag(sparse) <- -1
+    bytes <- with_and_without_replay(sparse)
+    expect_identical(bytes$with, bytes$without)
+    expect_true(same_bits(rws_unserialize(bytes$with), sparse))
+  })
+})
+
+test_that("a fit of less than full rank replays the columns before the ones it moved", {
+  skip_if_not(replays_qr())
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    set.seed(460)
+    n <- 4000L
+    d <- data.frame(a = sample.int(30L, n, TRUE), b = sample.int(9L, n, TRUE), c = round(runif(n), 3))
+    d$twice <- 2 * d$a
+    d$y <- rnorm(n)
+    fit <- lm(y ~ a + twice + b + c, d)
+    expect_identical(fit$rank, 4L)
+    expect_identical(fit$qr$pivot, c(1L, 2L, 4L, 5L, 3L))
+
+    bytes <- with_and_without_replay(fit$qr$qr)
+    expect_replay(bytes, 0.7)
+    expect_true(same_bits(rws_unserialize(bytes$with), fit$qr$qr))
+  })
+})
+
+test_that("a matrix that is not the QR matrix of a model matrix is written as before", {
+  skip_if_not(replays_qr())
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    set.seed(461)
+    n <- 3000L
+    design <- cbind(1, sample.int(30L, n, TRUE), round(runif(n), 2), sample(0:1, n, TRUE), runif(n))
+    fit <- qr(design)$qr
+    missing <- fit
+    missing[2000L, 2L] <- NA
+    endless <- fit
+    endless[2000L, 2L] <- Inf
+    others <- list(
+      # LAPACK keeps other reflections, of other columns
+      qr(design, LAPACK = TRUE)$qr,
+      # no column of the model matrix is a decimal
+      qr(matrix(rnorm(n * 4L), n))$qr,
+      # columns as short as a reflection's, and nothing else of one
+      matrix(runif(n * 6L) / 100, n),
+      matrix(round(runif(n * 6L) / 100, 4), n),
+      matrix(0, n, 6L),
+      design,
+      t(fit),
+      missing,
+      endless,
+      # too few rows below the first p to pay
+      fit[1:1000, ],
+      fit[, 1L, drop = FALSE]
+    )
+    for (m in others) {
+      bytes <- with_and_without_replay(m)
+      expect_identical(bytes$with, bytes$without)
+      expect_true(same_bits(rws_unserialize(bytes$with), m))
+    }
+
+    # as integers, the same numbers are no QR matrix either
+    whole <- with_and_without_replay(structure(as.integer(fit * 1e6), dim = dim(fit)))
+    expect_identical(whole$with, whole$without)
+  })
+})
+
+test_that("a column that is no decimal is taken from a vector written before the matrix", {
+  skip_if_not(replays_qr())
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    x <- fixture_model_matrix()
+    m <- fixture_householder(x)
+    n <- nrow(x)
+    root <- x[, 6L]
+
+    # alone, the last column is written as it is: 8 bytes a row
+    alone <- rws_serialize(m, "compact")
+    after <- rws_serialize(list(root, m), "compact")
+    expect_true(has_replay(after))
+    expect_lt(length(after) - length(rws_serialize(root, "compact")), length(alone) - 6 * n)
+    expect_true(same_bits(rws_unserialize(after), list(root, m)))
+
+    # the columns of a data frame, as a fit's predictors are
+    d <- data.frame(count = x[, 4L], price = x[, 5L], root = root)
+    framed <- rws_serialize(list(d, m), "compact")
+    expect_lt(length(framed) - length(rws_serialize(d, "compact")), length(alone) - 6 * n)
+    expect_true(same_bits(rws_unserialize(framed), list(d, m)))
+
+    # a newer vector with infinite elements is near nothing, and is passed over
+    masked <- replace(root, seq(1L, n, by = 5L), Inf)
+    expect_true(all_replayed(after, n, 6L))
+    between <- rws_serialize(list(root, masked, m), "compact")
+    expect_true(all_replayed(between, n, 6L))
+    expect_true(same_bits(rws_unserialize(between), list(root, masked, m)))
+
+    # a newer vector of zeros is not near a column of small values
+    small <- sqrt(seq_len(4096L)) * 1e-8
+    tiny <- fixture_householder(cbind(1, small))
+    zeros <- numeric(length(small))
+    hidden <- rws_serialize(list(small, zeros, tiny), "compact")
+    expect_true(all_replayed(hidden, 4096L, 2L))
+    expect_true(same_bits(rws_unserialize(hidden), list(small, zeros, tiny)))
+
+    # a vector of another length, or one that is only near, gives nothing
+    for (other in list(root[-1L], root * (1 + 1e-3))) {
+      apart <- rws_serialize(list(other, m), "compact")
+      expect_gt(length(apart) - length(rws_serialize(other, "compact")), length(alone) - 2 * n)
+      expect_true(same_bits(rws_unserialize(apart), list(other, m)))
+    }
+
+    Sys.setenv(RWS_DERIVED = 0)
+    plain <- rws_serialize(list(root, m), "compact")
+    expect_true(has_replay(plain))
+    expect_gt(length(plain), length(after) + 6 * n)
+    expect_true(same_bits(rws_unserialize(plain), list(root, m)))
+  })
+})
+
+test_that("the columns after one written as it is are replayed", {
+  skip_if_not(replays_qr())
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    # The third column is no decimal. The two after it take a step with
+    # it, and their scalars follow those of the second in the stream.
+    m <- fixture_householder(fixture_model_matrix()[, c(1L, 2L, 6L, 4L, 5L)])
+    bytes <- rws_serialize(m, "compact")
+    marker <- as.raw(c(244, rep(255, 8), 1))
+    found <- 0L
+    for (flags in 0:1) {
+      layout <- c(marker, varints(c(1100L, 5L)), as.raw(c(flags, 1, 1, 0, 1, 1)))
+      found <- found + length(grepRaw(layout, bytes, fixed = TRUE, all = TRUE))
+    }
+    expect_identical(found, 1L)
+    expect_true(same_bits(rws_unserialize(bytes), m))
+  })
+})
+
+test_that("a column of small values is not taken for zeros", {
+  skip_if_not(replays_qr())
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    set.seed(464)
+    n <- 5000L
+    k <- sample.int(1000L, n, TRUE)
+    price <- round(runif(n, 0, 50), 2)
+
+    # thousandths under 0.01: each is within 0.01 of a whole number
+    m <- qr(cbind(1, k %% 2L, (k %% 9L + 1L) / 1000, price))$qr
+    bytes <- with_and_without_replay(m)
+    expect_true(!own_blas() || all_replayed(bytes$with, n, 4L))
+    expect_replay(bytes, 0.5)
+    expect_true(same_bits(rws_unserialize(bytes$with), m))
+
+    # and values that small that are no decimals, from a vector
+    root <- sqrt(k %% 89L + 1) / 1000
+    m <- qr(cbind(1, k %% 2L, root, price))$qr
+    expect_false(all_replayed(rws_serialize(m, "compact"), n, 4L))
+    after <- rws_serialize(list(root, m), "compact")
+    expect_true(!own_blas() || all_replayed(after, n, 4L))
+    expect_true(same_bits(rws_unserialize(after), list(root, m)))
+  })
+})
+
+test_that("a column is taken from a vector whatever the first rows of the fit weigh", {
+  skip_if_not(replays_qr())
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    set.seed(466)
+    n <- 6000L
+    d <- data.frame(
+      group = factor(sample(letters[1:4], n, TRUE)),
+      root = sqrt(sample.int(500L, n, TRUE)),
+      count = sample.int(40L, n, TRUE)
+    )
+
+    # Q R gives back little of a row that weighs a millionth of the
+    # others, and no reader goes by the first five rows of a column
+    d$weight <- sample(c(1, 2.5, 4), n, TRUE)
+    d$weight[1:8] <- 1e-6
+    m <- lm(count ~ group + root, d, weights = weight)$qr$qr
+    bytes <- rws_serialize(list(d, m), "compact")
+    expect_true(!own_blas() || all_replayed(bytes, n, 5L))
+    expect_true(same_bits(rws_unserialize(bytes), list(d, m)))
+  })
+})
+
+test_that("a weighted fit is replayed after the square roots of its weights", {
+  skip_if_not(replays_qr())
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    # The first column of the matrix is that vector, to within rounding,
+    # and is not to be taken for a predictor of a fit without weights.
+    roots <- sqrt((fixture_keys(1100L) %% 7L + 1) / 4)
+    m <- fixture_qr()$weighted
+    bytes <- rws_serialize(list(roots, m), "compact")
+    expect_true(all_replayed(bytes, 1100L, 5L))
+    expect_true(same_bits(rws_unserialize(bytes), list(roots, m)))
+  })
+})
+
+test_that("the search for the scalars of a matrix is bounded by its size", {
+  skip_if_not(replays_qr())
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    # The first column replays, and every other one comes to negative
+    # zeros where the matrix has positive ones, which no scalar mends.
+    # Unbounded, the search takes hundreds of times the steps that
+    # factoring the matrix did.
+    rows <- 1280L
+    columns <- 96L
+    m <- matrix(0, rows, columns)
+    diag(m) <- c(-1, rep(1, columns - 1L))
+    Sys.setenv(RWS_QR = 1)
+    steps <- .Call(rws:::r_rws_diagnostics, m)[["qr_steps"]]
+    Sys.unsetenv("RWS_QR")
+    expect_gt(steps, 0)
+    expect_lte(steps, 64 * rows * columns^2)
+
+    bytes <- with_and_without_replay(m)
+    expect_true(same_bits(rws_unserialize(bytes$with), m))
+  })
+})
+
+test_that("a replayed matrix is shared, referenced and remembered as any other", {
+  skip_if_not(replays_qr())
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    m <- fixture_qr()$weighted
+    x <- list(m, m, m[], t(m), as.vector(m))
+    bytes <- rws_serialize(x, "compact")
+    expect_true(has_replay(bytes))
+    expect_true(has_feature(bytes, 5))
+    expect_identical(written_bytes(x, "compact"), bytes)
+    # the copy, the transpose and the vector are each a few bytes
+    expect_lt(length(bytes), length(rws_serialize(m, "compact")) + 200L)
+
+    out <- rws_unserialize(bytes)
+    expect_true(same_bits(out, x))
+    expect_true(same_object(out[[1L]], out[[2L]]))
+    expect_false(same_object(out[[1L]], out[[3L]]))
+
+    # Only the whole matrix enters the histories, and not the columns of
+    # its model matrix: it moves an earlier key to slot two.
+    key <- fixture_keys(8192L)
+    after <- list(key, m, key %% 100L)
+    bytes <- rws_serialize(after, "compact")
+    expect_true(has_replay(bytes))
+    blocks <- written_blocks(bytes)
+    at <- blocks$payload[blocks$filter == "column"]
+    remainder <- at[bytes[at] == as.raw(8)]
+    expect_identical(bytes[remainder + 1L], as.raw(2))
+    expect_true(same_bits(rws_unserialize(bytes), after))
+
+    # attributes, and a class with them
+    fit <- structure(list(qr = structure(m, dimnames = list(NULL, letters[1:5])), rank = 5L), class = "qr")
+    expect_true(has_replay(rws_serialize(fit, "compact")))
+    expect_true(same_bits(rws_unserialize(rws_serialize(fit, "compact")), fit))
+  })
+})
+
+# A stream of one double vector, written as a replayed matrix of five rows
+# and two columns in one block that is stored as it is. Both columns have
+# -1 on the diagonal, so that the last step of each multiplies by 1.
+qr_stream <- function(flags = 0, kinds = c(1, 1), rows = 5, columns = 2, scalar = 1 + 2^-52,
+                      scales = NULL, first = c(9, 9, 1 + 2^-52, 2, 4), second = c(9, 9, 2^-53, 0.5, -1),
+                      first_corrections = as.raw(0), second_corrections = as.raw(0), tag = 13, feature = 0x20,
+                      dictionaries = FALSE, shape = varints(c(rows, columns))) {
+  header <- file_header(rws_serialize(1L, TRUE))
+  header[flags_byte + 5L] <- as.raw(feature)
+  if (dictionaries) {
+    # bits 23 and 33: row dictionaries, and those of one column
+    header[flags_byte + 2L] <- header[flags_byte + 2L] | as.raw(0x80)
+    header[flags_byte + 4L] <- header[flags_byte + 4L] | as.raw(0x02)
+  }
+  doubles <- function(x) writeBin(as.double(x), raw())
+  marker <- as.raw(c(244, rep(255, 8), 1))
+  data <- c(
+    as.raw(tag), marker, shape, as.raw(c(flags, kinds)),
+    doubles(c(-1, 0.5, 7, -1)), if (kinds[2L] == 1) doubles(scalar), scales,
+    if (kinds[1L] == 1) c(doubles(first), first_corrections) else doubles(first[3:5]),
+    if (kinds[2L] == 1) c(doubles(second), second_corrections) else doubles(second[3:5]),
+    as.raw(31)
+  )
+
+  with_digest(c(header, varints(length(data)), as.raw(0), data))
+}
+
+test_that("a reader runs the steps of a column as the stream says they were rounded", {
+  skip_if_not(replays_qr())
+  e <- 2^-52
+  lower <- c(1 + e, 2, 4)
+  apart <- e / 2 + (1 + e) * lower[1L]
+  expect_identical(apart, 1 + 2 * e)
+  rest <- c(0.5, -1) + (1 + e) * lower[2:3]
+
+  # the product of the first row is rounded before it is added, or is not
+  expect_identical(rws_unserialize(qr_stream(0)), c(-1, 0.5, lower, 7, -1, apart, rest))
+  expect_identical(rws_unserialize(qr_stream(1)), c(-1, 0.5, lower, 7, -1, 1 + 3 * e, rest))
+
+  # a column that is written as it is
+  expect_identical(rws_unserialize(qr_stream(kinds = c(0, 1))), c(-1, 0.5, lower, 7, -1, apart, rest))
+  expect_identical(rws_unserialize(qr_stream(kinds = c(1, 0))), c(-1, 0.5, lower, 7, -1, e / 2, 0.5, -1))
+  expect_identical(rws_unserialize(qr_stream(kinds = c(0, 0))), c(-1, 0.5, lower, 7, -1, e / 2, 0.5, -1))
+
+  # a correction is in place before the next column is computed from it
+  doubles <- function(x) writeBin(as.double(x), raw())
+  corrected <- qr_stream(first_corrections = c(as.raw(c(1, 1)), doubles(2.25)))
+  expect_identical(
+    rws_unserialize(corrected),
+    c(-1, 0.5, 1 + e, 2.25, 4, 7, -1, apart, 0.5 + (1 + e) * 2.25, rest[2L])
+  )
+  both <- qr_stream(second_corrections = c(as.raw(c(2, 0)), doubles(-0.0), as.raw(2), doubles(NA_real_)))
+  expect_true(same_bits(rws_unserialize(both), c(-1, 0.5, lower, 7, -1, -0.0, rest[1L], NA_real_)))
+
+  # each row is multiplied by its scale before the steps
+  scale <- c(2, 0.5, 3)
+  scaled <- c(-1, 0.5, lower * scale, 7, -1, c(e / 2, 0.5, -1) * scale + (1 + e) * (lower * scale))
+  expect_identical(rws_unserialize(qr_stream(2, scales = c(as.raw(3), doubles(scale)))), scaled)
+  # raw columns have no scale
+  expect_identical(
+    rws_unserialize(qr_stream(2, kinds = c(0, 0), scales = c(as.raw(3), doubles(scale)))),
+    c(-1, 0.5, lower, 7, -1, e / 2, 0.5, -1)
+  )
+})
+
+test_that("the shape, flags, columns and corrections of a replayed matrix are checked", {
+  skip_if_not(replays_qr())
+  doubles <- function(x) writeBin(as.double(x), raw())
+  expect_error(rws_unserialize(qr_stream(feature = 0)), "invalid QR matrix")
+  expect_error(rws_unserialize(qr_stream(tag = 12)), "invalid QR matrix")
+  expect_error(rws_unserialize(qr_stream(rows = 2)), "invalid QR matrix dimensions")
+  expect_error(rws_unserialize(qr_stream(rows = 1)), "invalid QR matrix dimensions")
+  expect_error(rws_unserialize(qr_stream(columns = 0)), "invalid QR matrix dimensions")
+  expect_error(rws_unserialize(qr_stream(rows = 300, columns = 257)), "invalid QR matrix dimensions")
+
+  # 2^52 rows of two columns: more elements than a vector holds
+  long <- as.raw(c(rep(0x80, 7), 0x08, 2))
+  expect_error(rws_unserialize(qr_stream(shape = long)), "invalid QR matrix dimensions")
+  expect_error(rws_unserialize(qr_stream(4)), "invalid QR matrix flags")
+  expect_error(rws_unserialize(qr_stream(128)), "invalid QR matrix flags")
+  expect_error(rws_unserialize(qr_stream(kinds = c(2, 1))), "invalid QR matrix column")
+  expect_error(rws_unserialize(qr_stream(kinds = c(1, 255))), "invalid QR matrix column")
+
+  # more corrections than rows, a row past the end, and a row twice
+  expect_error(rws_unserialize(qr_stream(first_corrections = as.raw(4))), "invalid QR matrix corrections")
+  past <- c(as.raw(c(1, 3)), doubles(1))
+  expect_error(rws_unserialize(qr_stream(first_corrections = past)), "invalid QR matrix correction")
+  beyond <- c(as.raw(c(2, 1)), doubles(1), as.raw(2), doubles(1))
+  expect_error(rws_unserialize(qr_stream(second_corrections = beyond)), "invalid QR matrix correction")
+  twice <- c(as.raw(c(2, 1)), doubles(1), as.raw(0), doubles(1))
+  expect_error(rws_unserialize(qr_stream(second_corrections = twice)), "invalid QR matrix correction")
+
+  # scales for another number of rows, with and without a dictionary
+  expect_error(rws_unserialize(qr_stream(2, scales = c(as.raw(2), doubles(1:2)))), "invalid QR matrix scales")
+  expect_error(rws_unserialize(qr_stream(2, scales = c(as.raw(4), doubles(1:4)))), "invalid QR matrix scales")
+  dictionary <- c(as.raw(c(254, rep(255, 8), 1)), varints(c(3, 1, 1)))
+  expect_error(rws_unserialize(qr_stream(2, scales = dictionary)), "invalid QR matrix scales")
+
+  # A dictionary that is a valid one, in a stream that says it has them,
+  # but not of one column of the 2,048 rows below the first two: of two
+  # such columns, and of as many elements in two columns. The stream ends
+  # there.
+  marker <- as.raw(c(254, rep(255, 8), 1))
+  for (shape in list(c(2048, 2, 1), c(1024, 2, 1))) {
+    scales <- c(marker, varints(shape))
+    expect_error(
+      rws_unserialize(qr_stream(2, rows = 2050, scales = scales, dictionaries = TRUE)),
+      "invalid QR matrix scales"
+    )
+    expect_error(rws_unserialize(qr_stream(2, rows = 2050, scales = scales)), "invalid QR matrix scales")
+  }
+
+  # what is left of the stream is not enough for the columns
+  short <- qr_stream()
+  short <- short[seq_len(length(short) - digest_size - 9L)]
+  short[length(file_header(short)) + 1L] <- as.raw(as.integer(short[length(file_header(short)) + 1L]) - 9L)
+  expect_error(rws_unserialize(with_digest(short)))
+})
+
+test_that("a replayed matrix requires exact arithmetic", {
+  skip_if(replays_qr())
+  expect_error(rws_unserialize(qr_stream()), "cannot be read exactly")
+  m <- fixture_qr()$plain
+  expect_false(has_replay(rws_serialize(m, "compact")))
+  expect_true(same_bits(rws_unserialize(rws_serialize(m, "compact")), m))
+})

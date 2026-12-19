@@ -790,6 +790,7 @@ static SEXP read_atomic(rws_reader* r, uint8_t tag, SEXPTYPE type, size_t elemen
   uint8_t kind = tag & RWS_KIND_MASK;
   const rws_payload* source = NULL;
   size_t rows = 0, distinct = 0;
+  bool replayed = false;
   const uint8_t* mapped = NULL;
   const rws_mask* mask = NULL;
   rws_selection selection = { 0 };
@@ -811,6 +812,11 @@ static SEXP read_atomic(rws_reader* r, uint8_t tag, SEXPTYPE type, size_t elemen
     if (!(r->block_versions & RWS_VERSION_MATRIX_ROWS) || (type != REALSXP && type != INTSXP))
       rws_corrupt("invalid matrix row dictionary");
     length = rws_matrix_shape(r, &rows, &distinct, (unsigned) element_size);
+  } else if (length == RWS_QR_MARKER) {
+    if (!(r->block_versions & RWS_VERSION_QR) || type != REALSXP)
+      rws_corrupt("invalid QR matrix");
+    length = rws_qr_shape(r, &rows);
+    replayed = true;
   } else if ((length == UINT64_MAX || length == RWS_TRANSPOSE_MARKER) && r->histories.payloads.enabled) {
     bool transposed = length == RWS_TRANSPOSE_MARKER;
     if (transposed && (!(r->block_versions & RWS_VERSION_TRANSPOSE) || (type != REALSXP && type != INTSXP)))
@@ -874,6 +880,8 @@ static SEXP read_atomic(rws_reader* r, uint8_t tag, SEXPTYPE type, size_t elemen
       rws_read_selection(r, data, &selection, (unsigned) element_size);
     else if (mask != NULL)
       rws_read_masked(r, data, mask, (unsigned) element_size);
+    else if (replayed)
+      rws_read_qr(r, data, (size_t) n, rows);
     else if (rows != 0 && distinct == 0)
       rws_read_wide(r, data, (size_t) n, (unsigned) element_size, rows);
     else if (rows != 0)

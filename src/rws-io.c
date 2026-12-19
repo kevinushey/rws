@@ -458,6 +458,21 @@ void* rws_writer_scratch(rws_writer* w, size_t n)
   return w->scratch;
 }
 
+void* rws_writer_plan(rws_writer* w, size_t n)
+{
+  if (n <= w->plan_capacity)
+    return w->plan;
+
+  free(w->plan);
+  w->plan_capacity = 0;
+  w->plan = malloc(n);
+  if (w->plan == NULL)
+    Rf_error("rws: cannot allocate a buffer of %.0f bytes", (double) n);
+
+  w->plan_capacity = n;
+  return w->plan;
+}
+
 /* A stable span follows the bytes already buffered or emitted as blocks. */
 void rws_writer_borrow(rws_writer* w, const void* data, size_t n)
 {
@@ -919,6 +934,7 @@ void rws_writer_close(rws_writer* w)
   free_workspace(&w->workspace);
   free(w->records);
   free(w->scratch);
+  free(w->plan);
   free(w->prefix.bytes);
   free(w->output);
   free(w->borrowed);

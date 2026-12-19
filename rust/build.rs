@@ -18,6 +18,7 @@ const SOURCES: &[&str] = &[
     "src/rws-matrix.c",
     "src/rws-policy.c",
     "src/rws-predict.c",
+    "src/rws-qr.c",
     "src/rws-read.c",
     "src/rws-rows.c",
     "src/rws-table.c",
@@ -65,5 +66,10 @@ fn main() {
     let os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     if os == "linux" || os == "android" {
         println!("cargo:rustc-link-lib=dl");
+    }
+
+    // fma() and its relatives are in a library of their own on most of Unix
+    if std::env::var("CARGO_CFG_UNIX").is_ok() {
+        println!("cargo:rustc-link-lib=m");
     }
 }

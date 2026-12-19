@@ -351,7 +351,8 @@ local(envir = attach(list(threads = params$threads, iterations = params$iteratio
       "RWS_DEDUP_PAYLOADS",     "Equal payloads",
       "RWS_TRANSPOSE",          "Transposed matrices",
       "RWS_MATRIX_ROWS",        "Matrix row dictionaries",
-      "RWS_MATRIX_SELECTIONS",  "Matrix selections"
+      "RWS_MATRIX_SELECTIONS",  "Matrix selections",
+      "RWS_QR",                 "Replayed QR matrices"
     )
 
     # The bytes that `envir` saves to with `switch` at 0, or with no switch.
@@ -737,7 +738,8 @@ choice for one block costs more in the blocks after it.
 
 Some switches also turn off the encodings that depend on them, and their
 rows count what the group saves. `RWS_DEDUP_PAYLOADS=0` also turns off
-transposed matrices, and `RWS_MATRIX_ROWS=0` all three matrix layouts.
+transposed matrices, and `RWS_MATRIX_ROWS=0` both row dictionaries and
+wide matrices, but not replayed QR matrices.
 Fast mode ignores every switch but `RWS_STRING_DELTAS`.
 Balanced mode leaves several encodings off unless their switch is 1, so
 they never change its files. The outlier plan and subdivision have no
@@ -746,8 +748,12 @@ switch. The
 what, and what each encoding saves on input built for it.
 
 ```{r encoding-summary}
-# A build without exact double division never tries these.
-unavailable <- if (.Call(rws:::r_rws_exact_division)) character() else c("RWS_GRID", "RWS_SCALES")
+# A build without exact double division never tries the first two, and
+# one whose steps do not round as a file says never replays a QR matrix.
+unavailable <- c(
+  if (!.Call(rws:::r_rws_exact_division)) c("RWS_GRID", "RWS_SCALES"),
+  if (!.Call(rws:::r_rws_qr_exact)) "RWS_QR"
+)
 
 encoding_summary <- corpus_encodings |>
   summarise(
