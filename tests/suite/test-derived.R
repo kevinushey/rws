@@ -245,6 +245,36 @@ test_that("sums are tried when seven in eight usable sampled rows agree", {
   })
 })
 
+test_that("sums and differences that agree as often go to sums and the newest keys", {
+  compression_test({
+    skip_if_not(packs_decimals())
+    Sys.setenv(RWS_DERIVED = 1)
+    set.seed(169)
+    a <- rnorm(40000L)
+    b <- rnorm(length(a))
+
+    # b + a and c - b agree on every sampled row.
+    c <- a + 2 * b
+    x <- list(a, b, c, a + b)
+    bytes <- rws_serialize(x, "compact")
+    at <- derived_headers(bytes)
+    expect_identical(bytes[at], as.raw(c(9, 9)))
+    expect_identical(bytes[at + 1L], as.raw(c(2, 2)))
+    expect_identical(bytes[at + 2L], as.raw(c(3, 3)))
+    expect_true(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE))
+
+    # So do b + a and the older (b - 1) + (a + 1). a and b are affine
+    # blocks of those.
+    x <- list(a + 1, b - 1, a, b, a + b)
+    bytes <- rws_serialize(x, "compact")
+    at <- tail(derived_headers(bytes), 2L)
+    expect_identical(bytes[at], as.raw(c(9, 9)))
+    expect_identical(bytes[at + 1L], as.raw(c(1, 1)))
+    expect_identical(bytes[at + 2L], as.raw(c(2, 2)))
+    expect_true(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE))
+  })
+})
+
 test_that("columns written through a row map are keys for later derived blocks", {
   compression_test({
     skip_if_not(packs_decimals())
@@ -381,7 +411,7 @@ test_that("the history of mapped columns keeps them within 24 MiB", {
   })
 })
 
-test_that("derived blocks look at the newest 16 keys across both histories", {
+test_that("derived blocks look at every key of both histories", {
   compression_test({
     skip_if_not(packs_decimals())
     Sys.setenv(RWS_ROW_MAPS = 1, RWS_DERIVED = 1)
@@ -389,22 +419,51 @@ test_that("derived blocks look at the newest 16 keys across both histories", {
     d <- data.frame(a = rnorm(4096), b = rnorm(4096))
     sub <- d[-1L, ]
     row.names(sub) <- NULL
-    others <- lapply(1:15, function(i) rnorm(4095))
-    total <- sub$a + sub$b
+    others <- lapply(1:16, function(i) rnorm(4095))
 
-    # Fifteen later literals of the same length leave room for b alone.
-    x <- c(list(d, sub), others, list(total))
-    bytes <- rws_serialize(x, "compact")
-    expect_length(derived_headers(bytes), 0L)
-    expect_identical(rws_unserialize(bytes), x)
-
-    # Written before the selection, they leave room for both.
-    x <- c(list(d), others, list(sub, total))
+    # A model's vectors come after the table it was fit to, and fill the
+    # 16 keys that older readers keep: lme4 leaves its working residuals
+    # as the response less the newest of them (#456).
+    residuals <- sub$b - others[[16]]
+    x <- c(list(d, sub), others, list(residuals))
     bytes <- rws_serialize(x, "compact")
     at <- derived_headers(bytes)
-    expect_identical(bytes[at], as.raw(9))
+    expect_identical(bytes[at], as.raw(10))
     expect_identical(bytes[at + 1L], as.raw(17))
-    expect_identical(bytes[at + 2L], as.raw(18))
+    expect_identical(bytes[at + 2L], as.raw(1))
+    expect_true(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE))
+
+    # So does a fit of one key, and an array less a table.
+    x <- c(list(d, sub), others, list(1.8 * sub$b + 32))
+    bytes <- rws_serialize(x, "compact")
+    at <- derived_headers(bytes)
+    expect_identical(bytes[at], as.raw(6))
+    expect_identical(bytes[at + 1L], as.raw(17))
+    expect_true(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE))
+    m <- matrix(sub$b, 315L)
+    x <- c(list(d, sub), others, list(sweep(m, 2L, colMeans(m))))
+    bytes <- rws_serialize(x, "compact")
+    expect_true(has_feature(bytes, 40))
+    at <- derived_headers(bytes)
+    expect_identical(bytes[at], as.raw(11))
+    expect_identical(bytes[at + 1L], as.raw(17))
+    expect_true(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE))
+
+    # With both histories full, the oldest mapped columns are 47 and 48.
+    d <- data.frame(a = rnorm(8192), b = rnorm(8192))
+    subs <- lapply(1:16, function(i) {
+      sub <- d[sort(sample.int(8192L, 4095L)), ]
+      row.names(sub) <- NULL
+      sub
+    })
+    total <- subs[[1]]$a + subs[[1]]$b
+    x <- c(list(d), subs, others, list(total))
+    bytes <- rws_serialize(x, "compact")
+    expect_true(has_row_map(bytes))
+    at <- derived_headers(bytes)
+    expect_identical(bytes[at], as.raw(9))
+    expect_identical(bytes[at + 1L], as.raw(47))
+    expect_identical(bytes[at + 2L], as.raw(48))
     expect_true(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE))
   })
 })

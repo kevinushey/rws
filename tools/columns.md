@@ -220,11 +220,18 @@ that match nothing compare each with up to 15 earlier ones, which added
 no measurable time to a compact write of 787 ms.
 
 The writer tries the first promising key of the same length, newest first
-across both histories, and looks at no more than 16 of them. The search
-for sums and differences compares every pair of those keys. On a data
+across both histories, and looks at every key that a block can name: up
+to 16 of the first history and 32 of the second. A model's own vectors
+come after the table it was fit to, and a search of only the newest 16
+keys can miss the table's response behind them (#456). The search
+for sums and differences compares every pair of those keys, and leaves a
+pair once it has missed more of the sampled rows than a winner may. On a data
 frame of 20 columns of 100,000 independent doubles, where the last four
 columns compare 16 keys, it added no measurable time to a compact write of
-115 ms.
+115 ms. Where 16 selections of a table and 16 literals of their length
+come ahead of 20 unrelated columns, every block of those compares 48
+keys, and a compact write took 216 to 219 ms where it took 213 with the newest
+16 keys. Without leaving pairs early it took 232 ms.
 
 Grouping in particular costs time on both write and read. Compare file
 sizes and timings on representative workspaces before using these switches.
