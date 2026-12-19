@@ -350,7 +350,8 @@ local(envir = attach(list(threads = params$threads, iterations = params$iteratio
       "RWS_RECORDS",            "Records",
       "RWS_DEDUP_PAYLOADS",     "Equal payloads",
       "RWS_TRANSPOSE",          "Transposed matrices",
-      "RWS_MATRIX_ROWS",        "Matrix row dictionaries"
+      "RWS_MATRIX_ROWS",        "Matrix row dictionaries",
+      "RWS_MATRIX_SELECTIONS",  "Matrix selections"
     )
 
     # The bytes that `envir` saves to with `switch` at 0, or with no switch.
