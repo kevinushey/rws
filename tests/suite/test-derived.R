@@ -433,6 +433,22 @@ test_that("derived blocks look at every key of both histories", {
     expect_identical(bytes[at + 2L], as.raw(1))
     expect_true(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE))
 
+    # So does a fit of one key, and an array less a table.
+    x <- c(list(d, sub), others, list(1.8 * sub$b + 32))
+    bytes <- rws_serialize(x, "compact")
+    at <- derived_headers(bytes)
+    expect_identical(bytes[at], as.raw(6))
+    expect_identical(bytes[at + 1L], as.raw(17))
+    expect_true(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE))
+    m <- matrix(sub$b, 315L)
+    x <- c(list(d, sub), others, list(sweep(m, 2L, colMeans(m))))
+    bytes <- rws_serialize(x, "compact")
+    expect_true(has_feature(bytes, 40))
+    at <- derived_headers(bytes)
+    expect_identical(bytes[at], as.raw(11))
+    expect_identical(bytes[at + 1L], as.raw(17))
+    expect_true(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE))
+
     # With both histories full, the oldest mapped columns are 47 and 48.
     d <- data.frame(a = rnorm(8192), b = rnorm(8192))
     subs <- lapply(1:16, function(i) {
