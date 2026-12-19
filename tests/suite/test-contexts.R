@@ -29,6 +29,7 @@ test_that("compact mode codes the columns of a table from the columns before the
   bytes <- with_and_without_contexts(x)
   expect_true(has_contexts(bytes$with))
   expect_false(has_contexts(bytes$without))
+  expect_false(has_feature(bytes$with, 47)) # no more labels than a local dictionary holds
   expect_lt(length(bytes$with), 0.8 * length(bytes$without))
   expect_identical(written_bytes(x, "compact"), bytes$with)
   out <- rws_unserialize(bytes$with)
@@ -203,6 +204,44 @@ test_that("a column of many labels that chunks write in fewer bytes is left to t
   expect_true(has_large_contexts(bytes$with))
   expect_lt(length(bytes$with), 0.7 * length(bytes$without))
   expect_identical(rws_unserialize(bytes$with), x)
+})
+
+test_that("a column of earlier strings in small steps is left to the steps", {
+  scope_envvars(compression_switches)
+  # Labels that walk through 6,000 strings written before them, nearly
+  # always one at a time. Written as steps from one reference to the next,
+  # the column takes less than its labels alone do in a dictionary, which
+  # coding its indices would add. Measured with every reference written
+  # in full, coding them won and wrote 2.75 times the bytes.
+  earlier <- sprintf("name-%05d", 0:29999)
+  walk <- cumsum(1L + (fixture_keys(24000L) %% 10L == 0L)) %% 6000L
+  x <- list(earlier, data.frame(block = walk %/% 2L, label = earlier[walk + 1L], stringsAsFactors = FALSE))
+  bytes <- with_and_without_contexts(x)
+  expect_true(has_feature(bytes$without, 25)) # string deltas
+  expect_identical(bytes$with, bytes$without)
+})
+
+test_that("a coded dictionary can have more labels than a region of chunks", {
+  scope_envvars(compression_switches)
+  # More labels than RWS_CHUNK_LABELS, which take the dictionary's table
+  # past its first size, then a column of seven labels that takes a local
+  # dictionary from the table again.
+  group <- fixture_keys(72000L) %% 17500L
+  x <- data.frame(
+    group = group,
+    id = sprintf("id-%05d", group),
+    kind = sprintf("k%d", group %% 7L),
+    stringsAsFactors = FALSE
+  )
+  x$id[group == 5L] <- NA
+  x$id[group == 9L] <- iconv("caf\u00e9", "UTF-8", "latin1")
+  expect_gt(length(unique(x$id)), 16384L)
+
+  bytes <- rws_serialize(x, "compact")
+  expect_true(has_large_contexts(bytes))
+  out <- rws_unserialize(bytes)
+  expect_true(same_bits(out, x))
+  expect_identical(Encoding(out$id), Encoding(x$id))
 })
 
 test_that("a write looks for an interrupt after coded string columns as after ordinary ones", {

@@ -140,12 +140,15 @@ Its labels cost about the same in all three, so the coded indices have
 to beat what the others take beyond them:
 
 1. The column is tried as text, as the strings are written one by one,
-   and so are its labels alone. The coded indices have to beat the
-   difference by the margin above, a sixteenth of it and a byte for
-   every 64 rows.
-2. If they also beat the indices as blocks, as a dictionary of all the
-   labels would have them, by the margin, the column is coded. Those
-   stand for chunks, whose indices are blocks too.
+   with references as steps from the one before where they would be
+   written so, and so are its labels alone. The coded indices have to
+   beat the difference by the margin above, a sixteenth of it and a byte
+   for every 64 rows. A column of earlier strings in small steps can take
+   less than its labels alone, and is then never coded.
+2. If chunks are not tried, the column is coded. If they are, and the
+   coded indices also beat the indices as blocks, as a dictionary of all
+   the labels would have them, by the margin, the column is coded too.
+   Those blocks stand for chunks, whose indices are blocks too.
 3. If not, the column is coded only if chunks would not be used:
    if the trial that `write_chunks()` makes of the column's first
    region finds that a dictionary does not save there.

@@ -681,6 +681,8 @@ typedef struct text_trial {
   uint32_t known;        /* strings of the stream, as far as the trial has come */
   text_context* context; /* NULL for a trial that neither uses nor leaves one */
   bool flushed;          /* past its first block */
+  bool deltas;           /* references as steps, as write_strings() can write them */
+  uint32_t previous;     /* the id the next step is from */
 } text_trial;
 
 static void trial_flush(text_trial* trial)
@@ -742,11 +744,19 @@ static void trial_string(text_trial* trial, SEXP string, uint32_t reference)
   }
 
   if (reference < trial->known) {
-    trial->end = encode_reference(trial->end, reference, trial->known);
+    if (trial->deltas) {
+      uint32_t step = reference - trial->previous;
+      uint32_t code = (step << 1) ^ (0u - (step >> 31));
+      trial->end = rws_encode_varint(trial->end, ((uint64_t) code << 1) | 1);
+      trial->previous = reference;
+    } else {
+      trial->end = encode_reference(trial->end, reference, trial->known);
+    }
     return;
   }
 
   trial->known = reference + 1;
+  trial->previous = reference;
   trial->end = rws_encode_varint(trial->end, string_header(string));
   size_t n = (size_t) LENGTH(string);
   if (n > RWS_BLOCK_SIZE - (size_t) (trial->end - work))
@@ -1036,6 +1046,8 @@ static bool dictionary_saves(rws_writer* w, const SEXP* strings, R_xlen_t n, SEX
   return size == 0 || size > cost;
 }
 
+static bool ordered_references(rws_writer* w, const SEXP* strings, R_xlen_t n);
+
 /*
  * What the 'n' strings of a column take as write_strings() writes them,
  * less what its 'count' labels take as a dictionary writes them: what its
@@ -1056,6 +1068,7 @@ static size_t reference_cost(rws_writer* w, const SEXP* strings, size_t n, const
   }
 
   text_trial plain = { w, w->workspace.work, 0, w->n_strings, NULL, false };
+  plain.deltas = ordered_references(w, strings, (R_xlen_t) n);
   for (size_t i = 0; i < n; i++)
     trial_string(&plain, strings[i], references[table->ids[rws_table_find(table, strings[i])]]);
   trial_flush(&plain);
