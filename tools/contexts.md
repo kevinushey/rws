@@ -309,6 +309,12 @@ trials are most of the 40 ms: each of those tables alone took 22, 9 and
   `observations` up to it came to 505,785 bytes coded and 544,779 in
   chunks. Step 2 codes it; a column that step 2 does not decide can be
   misjudged the same way.
+- **String planes.** Strings written one by one can have their block
+  transposed when most of its bytes are strings of one width, which the
+  trial does not try and labels never get. That can only favor the
+  strings by what it saves on the labels: about a byte a label for 6,000
+  labels of ten characters in order, and coding still won each of six
+  such tables by 9.8% or more.
 - **Steps and differences** (#486). The issue's prototype could code a
   whole-number column's steps, or its difference from an earlier
   whole-number column. The commutes table's counts are sums of each
