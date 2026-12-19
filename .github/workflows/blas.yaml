@@ -1,16 +1,18 @@
 # Runs the tests, and measures the QR replay with tools/qr-blas.R, with R
-# loading each of several BLAS libraries in turn. A replayed QR matrix
+# loading each of several BLAS libraries. A replayed QR matrix
 # (tools/qr-replay.md) takes more or fewer bytes with the BLAS that
 # computed the fit, and CRAN's additional checks run R with Intel MKL and
-# with ATLAS, which no other job here does. Started by hand:
+# with ATLAS, which no other job here does. "Other BLAS" in
+# tools/qr-replay.md has what it found.
+#
+# Not run for pull requests or on a schedule: run it by hand before a
+# release, and after a change to src/rws-qr.c:
 #
 #   gh workflow run blas.yaml [--ref <branch>]
 #
 # R from setup-r loads libblas.so.3, which Ubuntu points at one library
 # or another as an alternative: OpenBLAS where setup-r leaves it.
 on:
-  push:
-    branches: [feature/478-blas-qr]
   workflow_dispatch:
 
 name: blas.yaml
@@ -29,18 +31,19 @@ jobs:
       fail-fast: false
       matrix:
         config:
-          - {name: MKL 2020 1, os: ubuntu-latest, packages: libmkl-rt, blas: libmkl_rt.so, lapack: libmkl_rt.so, modes: default AUTO COMPATIBLE AVX2 AVX512}
-          - {name: oneMKL 1, os: ubuntu-latest, pip: mkl, modes: default AUTO COMPATIBLE AVX2 AVX512}
-          - {name: MKL 2020 2, os: ubuntu-latest, packages: libmkl-rt, blas: libmkl_rt.so, lapack: libmkl_rt.so, modes: default AUTO COMPATIBLE AVX2 AVX512}
-          - {name: oneMKL 2, os: ubuntu-latest, pip: mkl, modes: default AUTO COMPATIBLE AVX2 AVX512}
-          - {name: MKL 2020 3, os: ubuntu-latest, packages: libmkl-rt, blas: libmkl_rt.so, lapack: libmkl_rt.so, modes: default AUTO COMPATIBLE AVX2 AVX512}
-          - {name: oneMKL 3, os: ubuntu-latest, pip: mkl, modes: default AUTO COMPATIBLE AVX2 AVX512}
-          - {name: MKL 2020 4, os: ubuntu-latest, packages: libmkl-rt, blas: libmkl_rt.so, lapack: libmkl_rt.so, modes: default AUTO COMPATIBLE AVX2 AVX512}
-          - {name: oneMKL 4, os: ubuntu-latest, pip: mkl, modes: default AUTO COMPATIBLE AVX2 AVX512}
-          - {name: MKL 2020 5, os: ubuntu-latest, packages: libmkl-rt, blas: libmkl_rt.so, lapack: libmkl_rt.so, modes: default AUTO COMPATIBLE AVX2 AVX512}
-          - {name: oneMKL 5, os: ubuntu-latest, pip: mkl, modes: default AUTO COMPATIBLE AVX2 AVX512}
-          - {name: MKL 2020 6, os: ubuntu-latest, packages: libmkl-rt, blas: libmkl_rt.so, lapack: libmkl_rt.so, modes: default AUTO COMPATIBLE AVX2 AVX512}
-          - {name: oneMKL 6, os: ubuntu-latest, pip: mkl, modes: default AUTO COMPATIBLE AVX2 AVX512}
+          # Ubuntu 24.04 builds the reference BLAS for any x86-64 processor,
+          # as R builds its own, and 26.04 for those with FMA (x86-64-v3).
+          - {name: reference BLAS, os: ubuntu-24.04, packages: libblas3 liblapack3, blas: blas/libblas.so.3, lapack: lapack/liblapack.so.3}
+          - {name: reference BLAS, os: ubuntu-latest, packages: libblas3 liblapack3, blas: blas/libblas.so.3, lapack: lapack/liblapack.so.3}
+          # 26.04 has no ATLAS: its libatlas3-base registers no ATLAS library
+          - {name: ATLAS, os: ubuntu-24.04, packages: libatlas3-base, blas: atlas/libblas.so.3, lapack: atlas/liblapack.so.3}
+          - {name: OpenBLAS, os: ubuntu-latest, blas: openblas-pthread/libblas.so.3, lapack: openblas-pthread/liblapack.so.3}
+          # MKL chooses its code by the processor, which GitHub chooses from
+          # one run to the next. MKL_CBWR asks for the code of one, and only
+          # on an Intel processor: on others MKL takes its generic code.
+          - {name: MKL 2020, os: ubuntu-latest, packages: libmkl-rt, blas: libmkl_rt.so, lapack: libmkl_rt.so, modes: default COMPATIBLE AVX2 AVX512}
+          # oneMKL as Intel releases it now, from PyPI
+          - {name: oneMKL, os: ubuntu-latest, pip: mkl, modes: default COMPATIBLE AVX2 AVX512}
 
     env:
       GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
@@ -112,10 +115,15 @@ jobs:
           MAKEFLAGS=-j4 R CMD INSTALL -l "$RUNNER_TEMP/rws-library" .
           echo "R_LIBS=$RUNNER_TEMP/rws-library" >> "$GITHUB_ENV"
 
+      # As CRAN runs them, without test-packages.R (.Rbuildignore). Under
+      # MKL's code for AVX-512, its "ggplot2 plots round-trip" fails now
+      # and then without rws: layer_data() of one plot, called twice in a
+      # session, can differ in the last bits of the smooth.
       - name: Run the tests
-        continue-on-error: true
         working-directory: tests
-        run: Rscript run.R
+        run: |
+          rm suite/test-packages.R
+          Rscript run.R
 
       # MKL_VERBOSE has MKL name its version and the code it chose
       - name: Measure the QR replay
@@ -134,18 +142,9 @@ jobs:
             (cd tests && RWS_TESTS=qr Rscript run.R)
             csv="$RUNNER_TEMP/qr-blas-$mode.csv"
             Rscript tools/qr-blas.R "$csv"
-            mkdir -p "$RUNNER_TEMP/matrices"
-            cpu=$(lscpu | sed -n 's/^Model name: *//p' | tr -c 'A-Za-z0-9\n' '-')
-            Rscript -e 'source("tools/qr-blas.R"); saveRDS(lapply(fits, function(f) f$qr$qr), commandArgs(TRUE)[2])' "$RUNNER_TEMP/unused.csv" "$RUNNER_TEMP/matrices/$mode-$cpu.rds"
             cat "$csv"
             echo "::endgroup::"
 
             echo "### ${{ matrix.config.name }}, $mode" >> "$GITHUB_STEP_SUMMARY"
             Rscript -e 'knitr::kable(read.csv(commandArgs(TRUE)), "pipe", format.args = list(big.mark = ","))' "$csv" >> "$GITHUB_STEP_SUMMARY"
           done
-
-      - name: Temporary, keep the matrices
-        uses: actions/upload-artifact@v7
-        with:
-          name: matrices-${{ strategy.job-index }}
-          path: ${{ runner.temp }}/matrices
