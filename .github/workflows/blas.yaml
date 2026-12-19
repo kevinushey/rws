@@ -36,8 +36,9 @@ jobs:
           # 26.04 has no ATLAS: its libatlas3-base is the reference BLAS
           - {name: ATLAS, os: ubuntu-24.04, packages: libatlas3-base, blas: atlas/libblas.so.3, lapack: atlas/liblapack.so.3}
           - {name: OpenBLAS, os: ubuntu-latest, blas: openblas-pthread/libblas.so.3, lapack: openblas-pthread/liblapack.so.3}
-          # MKL chooses its code by the processor, which differs from one
-          # runner to the next; MKL_CBWR asks for one.
+          # MKL chooses its code by the processor, which GitHub chooses from
+          # one run to the next. MKL_CBWR asks for the code of one, and only
+          # on an Intel processor: on others MKL takes its generic code.
           - {name: MKL 2020, os: ubuntu-latest, packages: libmkl-rt, blas: libmkl_rt.so, lapack: libmkl_rt.so, modes: AUTO COMPATIBLE AVX2 AVX512}
           # oneMKL as Intel releases it now, from PyPI
           - {name: oneMKL, os: ubuntu-latest, pip: mkl, modes: AUTO COMPATIBLE AVX2 AVX512}
@@ -126,7 +127,8 @@ jobs:
               export MKL_CBWR="$mode"
             fi
             echo "::group::$mode"
-            MKL_VERBOSE=1 Rscript -e 'invisible(crossprod(matrix(1, 2, 2)))' | head -n 1
+            verbose=$(MKL_VERBOSE=1 Rscript -e 'invisible(crossprod(matrix(1, 2, 2)))')
+            echo "${verbose%%$'\n'*}"
             (cd tests && RWS_TESTS=qr Rscript run.R)
             csv="$RUNNER_TEMP/qr-blas-$mode.csv"
             Rscript tools/qr-blas.R "$csv"

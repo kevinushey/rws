@@ -79,7 +79,8 @@ for (name in names(fits)) {
     with = length(with),
     fused = if (is.null(header)) NA else bitwAnd(header$flags, 1L) != 0L,
     scaled = if (is.null(header)) NA else bitwAnd(header$flags, 2L) != 0L,
-    replayed = if (is.null(header)) 0L else sum(header$kinds == 1L)
+    # the columns written as they are, counted from 1
+    raw = if (is.null(header)) NA else paste(which(header$kinds == 0L), collapse = " ")
   )
 }
 
