@@ -1315,14 +1315,25 @@ SEXP rws_row_column(rws_writer* w, SEXP x)
 
 static R_xlen_t class_index(rws_writer* w, SEXP classes);
 
+/* Whether a registered wrapper writes 'x', which then registers none of
+   its data: see write_custom(). Nothing here may run package code, so a
+   class vector that is ALTREP is not looked at. */
+static bool registered(rws_writer* w, SEXP x)
+{
+  if (w->wrappers == NULL || !Rf_isObject(x))
+    return false;
+
+  SEXP classes = rws_map_attributes(x, find_attribute, R_ClassSymbol);
+  return classes != NULL && !ALTREP(classes) && class_index(w, classes) >= 0;
+}
+
 /* Whether the row column items[i] of a table will be written as a
    reference, or through a registered wrapper: to an object or a wrapper's
    data written before, to an earlier column of the table or one that
    shares its data, or to a payload, including that of the 'n' elements of
    'width' bytes being written as a literal. That literal can be ALTREP
-   data, so only its bytes are passed. Nothing here may run package code,
-   so a class vector that is ALTREP is not looked at. Keep in step with
-   write_value() and write_atomic(). */
+   data, so only its bytes are passed. Keep in step with write_value() and
+   write_atomic(). */
 bool rws_written_before(rws_writer* w, const SEXP* items, size_t i, const void* literal, size_t n, unsigned width)
 {
   SEXP x = items[i];
@@ -1337,13 +1348,12 @@ bool rws_written_before(rws_writer* w, const SEXP* items, size_t i, const void* 
   if (elements != x && rws_maybe_shared(elements) &&
       (rws_table_get(&w->table, elements, &id) || rws_table_get(&w->data_written, elements, &id)))
     return true;
-  if (w->wrappers != NULL && Rf_isObject(x)) {
-    SEXP classes = rws_map_attributes(x, find_attribute, R_ClassSymbol);
-    if (classes != NULL && !ALTREP(classes) && class_index(w, classes) >= 0)
-      return true;
-  }
+  if (registered(w, x))
+    return true;
   for (size_t k = 0; k < i; k++) {
-    if (items[k] == x || items[k] == elements || rws_row_column(w, items[k]) == elements)
+    if (items[k] == x)
+      return true;
+    if ((items[k] == elements || rws_row_column(w, items[k]) == elements) && !registered(w, items[k]))
       return true;
   }
 

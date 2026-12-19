@@ -475,20 +475,23 @@ test_that("pins keep a selection's sources from its own new columns until it end
     other <- table_of(halve(wide))
     fill <- function(k) as.data.frame(replicate(k, rnorm(1536L), simplify = FALSE))
     wrappers <- lapply(picked, function(x) structure(x, note = "w"))
+    # Comparing a round trip reads the data of the wrappers in it, which
+    # detaches those that share their data from R 4.6.2 on. So each case
+    # has wrappers of its own.
     wrap <- function(x) .Internal(wrap_meta(x, NA_integer_, 0L))
-    views <- lapply(picked, wrap)
-    expect_true(all(vapply(views, is_altrep, NA)))
+    views <- function() lapply(picked, wrap)
+    expect_true(all(mapply(function(v, x) same_object(altrep_data1(v), x), views(), picked)))
     cases <- list(
       list(
         input = list(near, wide, fill(28L), table_of(c(list(score = picked$a1), picked)), other),
         literals = 1L
       ),
       list(
-        input = list(near, wide, fill(28L), table_of(c(list(score = picked$a1), views)), other),
+        input = list(near, wide, fill(28L), table_of(c(list(score = picked$a1), views())), other),
         literals = 1L
       ),
       list(
-        input = list(near, wide, fill(28L), table_of(c(list(score = views$a1), picked)), other),
+        input = list(near, wide, fill(28L), table_of(c(list(score = wrap(picked$a1)), picked)), other),
         literals = 1L
       ),
       # The wrappers' data come first, and are the other two literals.
@@ -497,7 +500,7 @@ test_that("pins keep a selection's sources from its own new columns until it end
         literals = 3L
       ),
       list(
-        input = list(near, wide, picked, fill(26L), table_of(c(list(score = rnorm(small)), views)), other),
+        input = list(near, wide, picked, fill(26L), table_of(c(list(score = rnorm(small)), views())), other),
         literals = 3L
       )
     )
@@ -508,6 +511,30 @@ test_that("pins keep a selection's sources from its own new columns until it end
       expect_identical(sum(written_blocks(bytes)$size == small * 8L), case$literals)
       expect_identical(rws_unserialize(bytes), case$input)
     }
+
+    # But a selected wrapper with data of its own needs its source, and so
+    # does a selected vector whose data only a column that a registered
+    # wrapper writes holds as well: that column writes none of them. A
+    # new column ahead of either pins the sources.
+    kept_view <- wrap(picked$a1)
+    class(kept_view) <- "rws_kept"
+    expect_true(same_object(altrep_data1(kept_view), picked$a1))
+    tables <- list(
+      table_of(c(list(score = rnorm(small)), lapply(picked, function(x) wrap(x[seq_along(x)])))),
+      table_of(c(list(view = kept_view, score = rnorm(small)), picked))
+    )
+    rws_register_wrapper("rws_kept", keep, function(key) get(key, envir = store))
+    tryCatch(
+      for (table in tables) {
+        input <- list(near, fill(30L), table)
+        bytes <- rws_serialize(input, "compact")
+        expect_true(has_row_map(bytes))
+        expect_true(has_feature(bytes, 36))
+        expect_identical(sum(written_blocks(bytes)$size == small * 8L), 1L)
+        expect_identical(rws_unserialize(bytes), input)
+      },
+      finally = rws_unregister_wrapper("rws_kept")
+    )
 
     # Nor when the columns before a new one were written as references,
     # to the source's own vectors or to copies of their bytes.
@@ -736,17 +763,19 @@ test_that("a wrapper that knows nothing about its vector maps and is mapped as t
 
     # A wrapper that shares its data with an earlier column refers to that
     # column. As the first column, it has no source of its name: its data
-    # are a literal, and the column whose data they are refers to it.
-    source <- plain(columns)
-    source$view <- wrap(source$a)
-    selection <- plain(picked)
-    selection$view <- wrap(selection$a)
+    # are a literal, and the column whose data they are refers to it. Each
+    # case has wrappers of its own, as a round trip compared can detach
+    # them (see the pins above).
+    sharing <- function(columns, first = FALSE) {
+      columns$view <- wrap(columns$a)
+      table_of(if (first) columns[c("view", "id", "a", "b")] else columns)
+    }
     cases <- list(
-      list(input = list(source, selection), literals = 0L),
-      list(input = list(source, selection[c("view", "id", "a", "b")]), literals = 1L)
+      list(input = list(sharing(columns), sharing(picked)), literals = 0L),
+      list(input = list(sharing(columns), sharing(picked, first = TRUE)), literals = 1L)
     )
     for (case in cases) {
-      skip_if_not(all(vapply(case$input, function(d) same_object(altrep_data1(d$view), d$a), NA)))
+      expect_true(all(vapply(case$input, function(d) same_object(altrep_data1(d$view), d$a), NA)))
       bytes <- rws_serialize(case$input, "compact")
       expect_true(has_row_map(bytes))
       expect_identical(sum(written_blocks(bytes)$size == length(rows) * 8L), case$literals)
