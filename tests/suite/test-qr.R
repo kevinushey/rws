@@ -6,17 +6,22 @@ same_bits <- function(x, y) {
   identical(x, y, num.eq = FALSE, single.NA = FALSE)
 }
 
-# Whether 'bytes' has one replayed matrix of these dimensions, with every
-# column replayed: the marker, the dimensions, the flags and a byte per
-# column are in a block that is stored as it is.
-all_replayed <- function(bytes, rows, columns) {
+# Whether 'bytes' has one replayed matrix of 'rows' rows whose columns are
+# of 'kinds': 1 for one that is replayed, 0 for one written as it is. The
+# marker, the dimensions, the flags and a byte per column are in a block
+# that is stored as it is.
+replayed_as <- function(bytes, rows, kinds) {
   marker <- as.raw(c(244, rep(255, 8), 1))
   found <- 0L
   for (flags in 0:3) {
-    layout <- c(marker, varints(c(rows, columns)), as.raw(c(flags, rep(1, columns))))
+    layout <- c(marker, varints(c(rows, length(kinds))), as.raw(c(flags, kinds)))
     found <- found + length(grepRaw(layout, bytes, fixed = TRUE, all = TRUE))
   }
   found == 1L
+}
+
+all_replayed <- function(bytes, rows, columns) {
+  replayed_as(bytes, rows, rep(1, columns))
 }
 
 # What the matrix of a fit that this session's BLAS computed comes to:
@@ -41,10 +46,10 @@ with_and_without_replay <- function(x) {
   list(with = rws_serialize(x, "compact"), without = without)
 }
 
-# 'm' with its first element above the diagonal changed a little, as a BLAS
-# that sums a dot product in another order changes it. The scalars of the
-# steps can then not be computed as dqrdc2 computed them, and the search
-# has to find them.
+# 'm' with its first element above the diagonal moved further than a BLAS
+# that sums a dot product in another order moves it. Where the reflection
+# below it is not zero, the scalar that the element pins gets the rows
+# below the diagonal wrong, and the search has to find the scalars.
 off_above <- function(m) {
   m[1L, 2L] <- m[1L, 2L] + 2^-30
   m
@@ -170,7 +175,30 @@ test_that("the scalars of a fit that starts with the indicators of a factor are 
   expect_true(same_bits(rws_unserialize(bytes$with), first))
 })
 
-test_that("computed scalars answer for the rows below the diagonal too", {
+test_that("the scalars of a fit are pinned whatever order its dot products were summed in", {
+  skip_if_not(replays_qr())
+  scope_envvars(compression_switches)
+  # A fit that starts with the indicators of a factor of 20 levels,
+  # computed as by a BLAS that sums a dot product in four lanes. Its
+  # scalars are not the ones that summing in order gives, which leaves
+  # them to the rows above the diagonal, and where those allow two
+  # doubles, to the rows below. Least squares and moves of one scalar at
+  # a time left it 1.59 times the bytes of the same fit summed in order.
+  a <- fixture_keys(4100L)
+  group <- a %% 20L
+  x <- cbind(1, outer(group, 1:19, `==`) + 0, a %% 37L, (a %% 9001L) / 100)
+  lanes <- fixture_householder(x, dot = fixture_dot_lanes)
+  in_order <- fixture_householder(x)
+  top <- seq_len(ncol(x))
+  expect_false(identical(lanes[top, ], in_order[top, ]))
+
+  bytes <- with_and_without_replay(lanes)
+  expect_true(has_replay(bytes$with))
+  expect_lt(length(bytes$with), 1.02 * length(rws_serialize(in_order, "compact")))
+  expect_true(same_bits(rws_unserialize(bytes$with), lanes))
+})
+
+test_that("pinned scalars answer for the rows below the diagonal too", {
   skip_if_not(replays_qr())
   scope_envvars(compression_switches)
   # Both ways of rounding compute the second column right above the
@@ -209,7 +237,35 @@ test_that("computed scalars answer for the rows below the diagonal too", {
   second[ones[1L]] <- second[ones[1L]] - (sum(second[ones]) + 32)
   moved <- fixture_householder(cbind(first, second))
 
-  for (m in list(rounded, finer, unsampled, moved)) {
+  # 4,096 ones, all on sampled rows. The wrong scalar gets them wrong:
+  # fewer than one row in eight of every row, and more of the sample.
+  ones <- 2L * seq_len(4096L) + 1L
+  first <- numeric(n)
+  first[ones] <- 1
+  second <- c(0.25, 0, fixture_keys(n - 2L) %% 101L - 50L)
+  second[ones[1L]] <- second[ones[1L]] - (sum(second[ones]) + 16)
+  concentrated <- fixture_householder(cbind(first, second))
+
+  # 4,096 ones on rows that the sample leaves out. The wrong scalar
+  # leaves few enough rows wrong for corrections, and least squares none.
+  ones <- 2L * seq_len(4096L) + 2L
+  first <- numeric(n)
+  first[ones] <- 1
+  second <- c(0.25, 0, fixture_keys(n - 2L) %% 101L - 50L)
+  second[ones[1L]] <- second[ones[1L]] - (sum(second[ones]) + 16)
+  few_unsampled <- fixture_householder(cbind(first, second))
+
+  # The same with ones on 1,024 of the 8,192 rows of a matrix that the
+  # sample takes whole: one row in eight, of the sample and of every row.
+  ones <- 8L * seq_len(1024L) - 5L
+  first <- numeric(8194L)
+  first[ones] <- 1
+  second <- c(0.25, 0, fixture_keys(8192L) %% 101L - 50L)
+  second[ones[1L]] <- second[ones[1L]] - (sum(second[ones]) + 16)
+  one_in_eight <- fixture_householder(cbind(first, second))
+
+  fits <- list(rounded, finer, unsampled, moved, concentrated, few_unsampled, one_in_eight)
+  for (m in fits) {
     bytes <- with_and_without_replay(m)
     expect_true(all_replayed(bytes$with, nrow(m), 2L))
     expect_true(same_bits(rws_unserialize(bytes$with), m))
@@ -420,6 +476,25 @@ test_that("the columns after one written as it is are replayed", {
   }
   expect_identical(found, 1L)
   expect_true(same_bits(rws_unserialize(bytes), m))
+})
+
+test_that("a column written as it is still pins the scalars of the next", {
+  skip_if_not(replays_qr())
+  scope_envvars(compression_switches)
+  # On rows that the sample leaves out, the first column holds the double
+  # after 0.1, which snap() takes for 0.1: too many rows for corrections.
+  # What its reflection keeps on the diagonal is right all the same, and
+  # pins the scalar of the second column, which least squares cannot
+  # find: the first column is zero on every sampled row.
+  n <- 60002L
+  first <- numeric(n)
+  first[2L * seq_len(16384L) + 2L] <- 0.1 + 2^-56
+  second <- c(0, 0, fixture_keys(n - 2L) %% 101L - 50L)
+  m <- fixture_householder(cbind(first, second))
+
+  bytes <- with_and_without_replay(m)
+  expect_true(replayed_as(bytes$with, n, c(0, 1)))
+  expect_true(same_bits(rws_unserialize(bytes$with), m))
 })
 
 test_that("a column of small values is not taken for zeros", {

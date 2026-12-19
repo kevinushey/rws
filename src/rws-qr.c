@@ -419,6 +419,12 @@ void rws_read_qr(rws_reader* r, double* data, size_t n, size_t rows)
 #define SAMPLE_ROWS 30000
 #define SAMPLE_VALUES ((size_t) 1 << 19)
 
+/* Rounds of trying, for each step whose row above the diagonal leaves more
+   than one scalar, up to PIN_TRIES others on either side of the one it
+   has: see pinned_scalars(). */
+#define PIN_ROUNDS 4
+#define PIN_TRIES 8
+
 /* Rounds of least squares on what the last round left, then rounds of
    moving one scalar at a time by up to SETTLE_ULPS either way, on up to
    SETTLE_ROWS rows that still differ and as many that may not. */
@@ -712,17 +718,25 @@ typedef struct qr_work {
   rws_prediction matrix; /* what predicts the matrix as a vector */
 
   double* product;      /* rows: a column of the model matrix */
-  double* a;            /* below: a replayed column; in a trial every row, for exact_scalars() first */
+  double* a;            /* below: a replayed column; in a trial every row, for pinned_scalars() first */
   double* square;       /* columns by columns: the first p rows, then the scalars */
   double* other;        /* below: one replayed with the other scales */
   double* low;          /* below: the least scale of each row */
   double* high;         /* below: the greatest */
   int32_t* votes;       /* below: columns that the greatest suits better, less those the least does */
 
-  /* what exact_scalars() keeps from column to column, for each way of
+  /* what pinned_scalars() keeps from column to column, for each way of
      rounding a step: [0] rounds twice, [1] once */
   double* kept[2];      /* columns: the element each reflection keeps on its diagonal */
   size_t n_kept[2];     /* how many leading columns have it */
+
+  /* what pinned_scalars() works with: per step of a column */
+  double* top;          /* the first p rows of the column, as steps leave them */
+  double* first;        /* the least scalar that leaves its row above the diagonal as stored */
+  double* last;         /* the greatest */
+  double* tried;        /* scalars */
+  double* tried_first;  /* their runs */
+  double* tried_last;
 
   /* sampled rows, whose scales are certain */
   size_t n_sample;
@@ -788,6 +802,12 @@ static size_t work_layout(qr_work* work, uint8_t* base, bool search)
   work->delta = carve(base, &used, columns, sizeof(double));
   work->kept[0] = carve(base, &used, columns, sizeof(double));
   work->kept[1] = carve(base, &used, columns, sizeof(double));
+  work->top = carve(base, &used, columns, sizeof(double));
+  work->first = carve(base, &used, columns, sizeof(double));
+  work->last = carve(base, &used, columns, sizeof(double));
+  work->tried = carve(base, &used, columns, sizeof(double));
+  work->tried_first = carve(base, &used, columns, sizeof(double));
+  work->tried_last = carve(base, &used, columns, sizeof(double));
   work->squares.f = carve(base, &used, sample * columns, sizeof(double));
   work->squares.tau = carve(base, &used, columns, sizeof(double));
   work->settled = carve(base, &used, settle * columns, sizeof(double));
@@ -922,9 +942,221 @@ static void settle(qr_work* work, size_t k, double reciprocal, axpy_fn axpy, dou
   }
 }
 
+/* Doubles in their order, as integers: both zeros are 0. */
+static int64_t ordinal(double x)
+{
+  int64_t bits;
+  memcpy(&bits, &x, 8);
+  return bits < 0 ? INT64_MIN - bits : bits;
+}
+
+static double from_ordinal(int64_t key)
+{
+  int64_t bits = key < 0 ? INT64_MIN - key : key;
+  double x;
+  memcpy(&x, &bits, 8);
+  return x;
+}
+
+/* What a step leaves on its own row: 'a' was there before it, and 'kept'
+   is the element that its reflection keeps on its diagonal. */
+static double row_step(double a, double kept, double t, axpy_fn axpy)
+{
+  axpy(&a, &kept, t, 1);
+  return a;
+}
+
+/* How far a run of scalars is followed from where it was found. */
+#define RUN_REACH ((int64_t) 1 << 40)
+
+/* The ordinal of the last scalar from 'good', whose step leaves 'stored',
+   towards 'bad', whose step does not. */
+static int64_t run_edge(int64_t good, int64_t bad, double a, double kept, double stored, axpy_fn axpy)
+{
+  for (;;) {
+    uint64_t apart = good < bad ? (uint64_t) bad - (uint64_t) good : (uint64_t) good - (uint64_t) bad;
+    if (apart <= 1)
+      return good;
+
+    int64_t half = (int64_t) (apart / 2);
+    int64_t middle = good < bad ? good + half : good - half;
+    if (same_double(row_step(a, kept, from_ordinal(middle), axpy), stored))
+      good = middle;
+    else
+      bad = middle;
+  }
+}
+
+/* The ordinal of the last scalar on from the one at 'key', in direction
+   'dir', whose step leaves 'stored' as that one's does, up to RUN_REACH
+   places on. */
+static int64_t run_end(int64_t key, int dir, double a, double kept, double stored, axpy_fn axpy)
+{
+  int64_t good = key;
+  for (int64_t gap = 1; gap <= RUN_REACH; gap *= 2) {
+    int64_t next = key + dir * gap;
+    if (!same_double(row_step(a, kept, from_ordinal(next), axpy), stored))
+      return run_edge(good, next, a, kept, stored, axpy);
+    good = next;
+  }
+  return good;
+}
+
 /*
- * The scalars of column k's steps as dqrdc2 computed them, from the column
- * of the model matrix in 'product', every row of it. Step l of a column is
+ * The scalar of a step, by what the step left on its own row: from 'a',
+ * with 'kept', it left 'stored'. A greater scalar leaves no less, since
+ * 'kept' is at least 1, so those that leave 'stored' are a run of doubles
+ * about (stored - a) / kept. A step that adds little to its row leaves a
+ * long run, which can reach across zero. Sets *t to the one nearest
+ * 'want', and *first and *last to the run: up to RUN_REACH places either
+ * side of 'want' if it is one, and if not, up to the end nearest it and
+ * RUN_REACH places the other way. Returns false if there are none.
+ */
+static bool pin_scalar(
+  double a,
+  double kept,
+  double stored,
+  axpy_fn axpy,
+  double want,
+  double* t,
+  double* first,
+  double* last
+) {
+  if (!isfinite(stored))
+    return false;
+
+  /* 'want' itself where it is one, the sign of a zero included */
+  if (same_double(row_step(a, kept, want, axpy), stored)) {
+    int64_t key = ordinal(want);
+    *first = from_ordinal(run_end(key, -1, a, kept, stored, axpy));
+    *last = from_ordinal(run_end(key, 1, a, kept, stored, axpy));
+    *t = want;
+    return true;
+  }
+
+  double center = (stored - a) / kept;
+  if (!isfinite(center))
+    return false;
+
+  int64_t key = ordinal(center);
+  double left = row_step(a, kept, center, axpy);
+  int dir = 0;
+  for (int moves = 0; moves < 64 && left == left && !same_double(left, stored); moves++) {
+    int next = left < stored ? 1 : -1;
+    /* two neighbours leave 'stored' between them */
+    if (next == -dir)
+      return false;
+    dir = next;
+    key += dir;
+    left = row_step(a, kept, from_ordinal(key), axpy);
+  }
+  if (!same_double(left, stored))
+    return false;
+
+  if (want != want) {
+    *first = from_ordinal(run_end(key, -1, a, kept, stored, axpy));
+    *last = from_ordinal(run_end(key, 1, a, kept, stored, axpy));
+    *t = *first;
+    return true;
+  }
+
+  int64_t wanted = ordinal(want);
+  int64_t near = run_edge(key, wanted, a, kept, stored, axpy);
+  int64_t far = run_end(key, wanted > key ? -1 : 1, a, kept, stored, axpy);
+  *t = from_ordinal(near);
+  *first = from_ordinal(near < far ? near : far);
+  *last = from_ordinal(near < far ? far : near);
+  return true;
+}
+
+/*
+ * Pin the scalars of column k's steps on its first p rows, from the model
+ * matrix in 'product': each takes the double nearest to what 't' has
+ * among those its row above the diagonal allows, which are set in 'first'
+ * and 'last', and step 'moved' takes the one nearest to 'value'. Leaves
+ * the rows in 'top'. Returns false if a step leaves nothing that is
+ * stored.
+ */
+static bool pin_steps(qr_work* work, size_t k, bool fused, double* t, double* first, double* last,
+                      size_t moved, double value)
+{
+  size_t rows = work->rows, p = work->columns;
+  const double* kept = work->kept[fused];
+  axpy_fn axpy = fused ? work->fused : axpy_separate;
+  double* top = work->top;
+  memcpy(top, work->product, p * sizeof(double));
+
+  for (size_t l = 0; l < k; l++) {
+    double want = l == moved ? value : t[l];
+    if (!pin_scalar(top[l], kept[l], work->qr[k * rows + l], axpy, want, &t[l], &first[l], &last[l]))
+      return false;
+    axpy(top + l, &kept[l], t[l], 1);
+    axpy(top + l + 1, work->qr + l * rows + l + 1, t[l], p - l - 1);
+  }
+  return true;
+}
+
+/* How many rows below the first p the scalars 't' of column k get wrong,
+   of every one, from the column of the model matrix in 'product'. */
+static size_t replay_misses(const qr_work* work, const qr_plan* plan, size_t k, axpy_fn axpy, const double* t)
+{
+  return differing(work->product + work->columns, work->lower + k * work->rows, work->below, work->lower,
+                   work->rows, 0, k, t, plan->reciprocal[k], axpy, SIZE_MAX);
+}
+
+/*
+ * Try, for each step whose run has more than one scalar, the PIN_TRIES
+ * doubles nearest on either side of the one that it has, with the steps
+ * after it pinned again, and keep whatever gets fewer sampled rows wrong
+ * than 'wrong' does. Returns how many the scalars that are kept get wrong.
+ */
+static size_t try_pins(qr_work* work, size_t k, bool fused, double reciprocal, double* t, size_t wrong)
+{
+  size_t n = work->n_sample;
+  const double* stored = work->sampled + k * n;
+  axpy_fn axpy = fused ? work->fused : axpy_separate;
+  double steps = (double) k * (double) n;
+
+  for (int round = 0; round < PIN_ROUNDS && wrong > 0; round++) {
+    size_t before = wrong;
+    for (size_t m = 0; m < k && wrong > 0; m++) {
+      double from = t[m];
+      for (int distance = 1; distance <= PIN_TRIES && wrong > 0; distance++) {
+        for (int side = -1; side <= 1 && wrong > 0; side += 2) {
+          double value = from_ordinal(ordinal(from) + side * distance);
+          if (value < work->first[m] || value > work->last[m])
+            continue;
+          if (steps > work->steps_left)
+            return wrong;
+
+          work->steps_left -= steps;
+          if (work->w->stats != NULL)
+            work->w->stats->values[RWS_STAT_qr_steps] += steps;
+
+          memcpy(work->tried, t, k * sizeof(double));
+          if (!pin_steps(work, k, fused, work->tried, work->tried_first, work->tried_last, m, value))
+            continue;
+          size_t now = differing(work->z, stored, n, work->sampled, n, 0, k, work->tried, reciprocal, axpy,
+                                 wrong - 1);
+          if (now < wrong) {
+            wrong = now;
+            memcpy(t, work->tried, k * sizeof(double));
+            memcpy(work->first, work->tried_first, k * sizeof(double));
+            memcpy(work->last, work->tried_last, k * sizeof(double));
+          }
+        }
+      }
+    }
+    if (wrong == before)
+      break;
+  }
+  return wrong;
+}
+
+/*
+ * The scalars of column k's steps, pinned by what each step left above the
+ * diagonal, from the column of the model matrix in 'product', every row of
+ * it. Step l of a column is
  *
  *   t[l] = -dot(v, a) / v[l]
  *   a = a + t[l] * v
@@ -932,26 +1164,38 @@ static void settle(qr_work* work, size_t k, double reciprocal, axpy_fn axpy, dou
  * over rows l and on, where 'a' is the column as the steps before it left
  * it and 'v' is reflection l: column l of the QR matrix below its
  * diagonal, and on its diagonal the element that dqrdc2 kept elsewhere.
- * R's own BLAS sums a dot product in order and rounds it as it rounds a
- * step, so this gives the scalars to the bit, with no search. Least
- * squares has the least to go by where this helps most, in a fit that
- * starts with the indicators of one factor: below the first p rows, the
- * rows of such a column fall into as few patterns as it has scalars.
+ * What the step leaves on row l is stored, and it allows the scalar a
+ * double or a few, whatever order a BLAS summed the dot product in. That
+ * needs the first p rows of the model matrix, which scales leave unknown,
+ * and the element that each reflection before it keeps, which a column
+ * gives once its own steps are pinned, whether it is replayed or not.
  *
- * Returns whether the scalars replay every row of the column. The rows
- * above the diagonal tell whether the steps went as dqrdc2's did: what
- * step l leaves in row l is stored there, and another BLAS that sums in
- * its own order leaves something else. The rows below can still be wrong,
- * as where a BLAS rounds some rows in neither way, or where a first row of
- * the model matrix is a decimal of more places than snap() found below
- * them. Each column also gives the element its own reflection keeps, which
- * the steps of the columns after it need, so the columns after one that is
- * not right above its diagonal are not computed at all.
+ * Where a row allows more than one double, the dot product chooses. R's
+ * own BLAS sums it in order and rounds it as it rounds a step, as this
+ * does, which gives the scalars to the bit: least squares has the least to
+ * go by in a fit that starts with the indicators of one factor, where the
+ * rows below the first p of such a column fall into as few patterns as it
+ * has scalars. A BLAS that sums in another order can have taken another of
+ * the doubles, and try_pins() lets the sampled rows choose.
+ *
+ * Returns how many sampled rows the scalars get wrong, or SIZE_MAX if
+ * they cannot be pinned, and sets 'misses' to how many of every row below
+ * the first p they do. Those rows can be wrong where a BLAS rounds some
+ * rows in neither way, or where a first row of the model matrix is a
+ * decimal of more places than snap() found below them. The sample can then
+ * miss them all.
  */
-static bool exact_scalars(qr_work* work, const qr_plan* plan, size_t k, bool fused, double* t)
-{
+static size_t pinned_scalars(
+  qr_work* work,
+  const qr_plan* plan,
+  size_t k,
+  bool fused,
+  double* t,
+  size_t* misses
+) {
+  *misses = SIZE_MAX;
   if (work->n_kept[fused] < k)
-    return false;
+    return SIZE_MAX;
 
   size_t rows = work->rows;
   double* a = work->a;
@@ -960,21 +1204,45 @@ static bool exact_scalars(qr_work* work, const qr_plan* plan, size_t k, bool fus
   dot_fn dot = fused ? work->fused_dot : dot_separate;
   memcpy(a, work->product, rows * sizeof(double));
 
+  bool chosen = true;
   for (size_t l = 0; l < k; l++) {
     const double* v = work->qr + l * rows;
     double sum = dot(&kept[l], a + l, 1, 0);
     sum = dot(v + l + 1, a + l + 1, rows - l - 1, sum);
-    t[l] = -sum / kept[l];
+    if (!pin_scalar(a[l], kept[l], work->qr[k * rows + l], axpy, -sum / kept[l], &t[l], &work->first[l],
+                    &work->last[l]))
+      return SIZE_MAX;
+    chosen &= work->first[l] == work->last[l];
     /* daxpy returns at once for a scalar of zero and a replay does not, so
        a zero whose sign the two leave apart fails the checks */
     axpy(a + l, &kept[l], t[l], 1);
     axpy(a + l + 1, v + l + 1, t[l], rows - l - 1);
-    if (!same_double(a[l], work->qr[k * rows + l]))
-      return false;
   }
 
   double reciprocal = plan->reciprocal[k];
-  double element = kept_element(a[k], reciprocal);
+  double diagonal = a[k];
+  const double* stored = work->lower + k * rows;
+  size_t missed = 0;
+  for (size_t i = 0; i < work->below; i++)
+    missed += !same_double(a[work->columns + i] * reciprocal, stored[i]);
+
+  size_t n = work->n_sample;
+  size_t wrong = 0;
+  if (missed > 0) {
+    wrong = differing(work->z, work->sampled + k * n, n, work->sampled, n, 0, k, t, reciprocal, axpy,
+                      SIZE_MAX);
+    if (!chosen && wrong > 0) {
+      wrong = try_pins(work, k, fused, reciprocal, t, wrong);
+      /* what the scalars that were kept leave on row k */
+      if (!pin_steps(work, k, fused, t, work->first, work->last, SIZE_MAX, 0))
+        return SIZE_MAX;
+      diagonal = work->top[k];
+      missed = replay_misses(work, plan, k, axpy, t);
+    }
+  }
+
+  *misses = missed;
+  double element = kept_element(diagonal, reciprocal);
   if (work->n_kept[fused] == k) {
     work->kept[fused][k] = element;
     work->n_kept[fused] = k + 1;
@@ -984,13 +1252,7 @@ static bool exact_scalars(qr_work* work, const qr_plan* plan, size_t k, bool fus
     work->kept[!fused][0] = element;
     work->n_kept[!fused] = 1;
   }
-
-  const double* stored = work->lower + k * rows;
-  for (size_t i = 0; i < work->below; i++) {
-    if (!same_double(a[work->columns + i] * reciprocal, stored[i]))
-      return false;
-  }
-  return true;
+  return wrong;
 }
 
 /*
@@ -1050,15 +1312,36 @@ static size_t find_scalars(qr_work* work, size_t k, double reciprocal, axpy_fn a
 
 /*
  * The scalars of column k's steps for one way of rounding, and how many
- * sampled rows they get wrong: computed where they replay every row, which
- * sets 'exact', and otherwise found by the search.
+ * sampled rows they get wrong: pinned where they replay every row, and
+ * otherwise those of pinning and of the search that get fewer of every
+ * row wrong. Sets 'misses' to how many rows below the first p they get
+ * wrong, or to SIZE_MAX where only the sample was counted.
  */
-static size_t column_scalars(qr_work* work, const qr_plan* plan, size_t k, bool fused, double* t, bool* exact)
+static size_t column_scalars(qr_work* work, const qr_plan* plan, size_t k, bool fused, double* t, size_t* misses)
 {
-  *exact = !plan->scaled && exact_scalars(work, plan, k, fused, t);
-  if (*exact)
-    return 0;
-  return find_scalars(work, k, plan->reciprocal[k], fused ? work->fused : axpy_separate, t);
+  size_t pinned = SIZE_MAX;
+  *misses = SIZE_MAX;
+  if (!plan->scaled)
+    pinned = pinned_scalars(work, plan, k, fused, t, misses);
+  if (*misses == 0)
+    return pinned;
+
+  axpy_fn axpy = fused ? work->fused : axpy_separate;
+  size_t pinned_misses = *misses;
+  if (pinned != SIZE_MAX)
+    memcpy(work->tried, t, k * sizeof(double));
+  size_t found = find_scalars(work, k, plan->reciprocal[k], axpy, t);
+  if (pinned == SIZE_MAX)
+    return found;
+
+  /* the sample can miss what tells the two apart */
+  *misses = replay_misses(work, plan, k, axpy, t);
+  if (pinned_misses <= *misses) {
+    memcpy(t, work->tried, k * sizeof(double));
+    *misses = pinned_misses;
+    return pinned;
+  }
+  return found;
 }
 
 /*
@@ -1255,10 +1538,10 @@ static size_t plan_qr(rws_writer* w, qr_plan* plan, qr_work* work)
       }
 
       double* t = plan->scalars + k * columns;
-      bool exact, other_exact;
-      size_t missed = column_scalars(work, plan, k, plan->fused, t, &exact);
+      size_t misses, other_misses;
+      size_t missed = column_scalars(work, plan, k, plan->fused, t, &misses);
       if (!chosen && k > 0) {
-        size_t other = column_scalars(work, plan, k, !plan->fused, work->square, &other_exact);
+        size_t other = column_scalars(work, plan, k, !plan->fused, work->square, &other_misses);
         chosen = decisive(missed, other, work->n_sample);
         if (decisive(other, missed, work->n_sample)) {
           plan->fused = !plan->fused;
@@ -1266,7 +1549,8 @@ static size_t plan_qr(rws_writer* w, qr_plan* plan, qr_work* work)
           continue;
         }
       }
-      if (missed > tolerated)
+      /* where every row was counted, the sample need not answer for them */
+      if (misses == SIZE_MAX ? missed > tolerated : misses > below / CORRECTION_SHARE)
         continue;
 
       if (scale != NULL) {
@@ -1280,14 +1564,14 @@ static size_t plan_qr(rws_writer* w, qr_plan* plan, qr_work* work)
         continue;
       }
 
-      /* computed scalars were checked on every row: they need no corrections */
-      if (!exact && replay_plan(plan, work, k, NULL, work->a) > below / CORRECTION_SHARE)
+      if (misses != 0 && replay_plan(plan, work, k, NULL, work->a) > below / CORRECTION_SHARE)
         continue;
 
       plan->kinds[k] = RWS_QR_REPLAYED;
       replayed++;
       size += column_cost(work);
-      size += exact ? corrections_size(NULL, NULL, 0) : corrections_size(work->a, work->lower + k * rows, below);
+      size += misses == 0 ? corrections_size(NULL, NULL, 0)
+                          : corrections_size(work->a, work->lower + k * rows, below);
     }
   }
 
