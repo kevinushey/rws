@@ -160,6 +160,14 @@ test_that("a row dictionary that comes under the replay is written instead", {
       expect_lt(length(bytes$with), 0.5 * length(bytes$without))
       expect_true(same_bits(rws_unserialize(bytes$with), m))
     }
+
+    # Every column of this one replays, from a model matrix of zeros, and
+    # the ordinary blocks of its zeros still take less.
+    sparse <- matrix(0, 1100L, 32L)
+    diag(sparse) <- -1
+    bytes <- with_and_without_replay(sparse)
+    expect_identical(bytes$with, bytes$without)
+    expect_true(same_bits(rws_unserialize(bytes$with), sparse))
   })
 })
 
@@ -398,6 +406,18 @@ test_that("a replayed matrix is shared, referenced and remembered as any other",
     expect_true(same_bits(out, x))
     expect_true(same_object(out[[1L]], out[[2L]]))
     expect_false(same_object(out[[1L]], out[[3L]]))
+
+    # Only the whole matrix enters the histories, and not the columns of
+    # its model matrix: it moves an earlier key to slot two.
+    key <- fixture_keys(8192L)
+    after <- list(key, m, key %% 100L)
+    bytes <- rws_serialize(after, "compact")
+    expect_true(has_replay(bytes))
+    blocks <- written_blocks(bytes)
+    at <- blocks$payload[blocks$filter == "column"]
+    remainder <- at[bytes[at] == as.raw(8)]
+    expect_identical(bytes[remainder + 1L], as.raw(2))
+    expect_true(same_bits(rws_unserialize(bytes), after))
 
     # attributes, and a class with them
     fit <- structure(list(qr = structure(m, dimnames = list(NULL, letters[1:5])), rank = 5L), class = "qr")

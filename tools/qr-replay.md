@@ -10,8 +10,9 @@ reject those files before restoring workspace bindings.
 ## Why a replay gives the same bits
 
 `fit$qr$qr` has a row for each observation and a column for each
-coefficient, in doubles that no other encoding shortens unless rows
-repeat. R computes it with LINPACK's `dqrdc2`. Below the first p rows,
+coefficient, in doubles that the other encodings shorten little: a row
+dictionary does where rows repeat, or where they are alike in their
+first columns. R computes it with LINPACK's `dqrdc2`. Below the first p rows,
 column k of the result is
 
 ```
