@@ -251,6 +251,50 @@ test_that("a key that is whole on the sample but not on every row is not taken",
   })
 })
 
+test_that("a double column takes its differences from an integer key with negatives and NA as -2^31", {
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    k <- fixture_keys(3000L)
+    group <- c("a", "b", "c")[k %% 3L + 1L]
+    key <- replace(k %% 2000L - 1000L, k %% 97L == 0L, NA)
+    value <- ifelse(is.na(key), -2^31, key) + c(0, 0, 1, 2)[k %/% 5L %% 4L + 1L]
+    table <- data.frame(group, key, value)
+    expect_identical(coded_transforms(table), c(steps = 0, differences = 1))
+    bytes <- rws_serialize(table, "compact")
+    expect_true(same_bits(rws_unserialize(bytes), table))
+  })
+})
+
+test_that("differences are taken only where derived columns are", {
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    # Row maps keep the derived history without them, so that its keys
+    # are there to take.
+    x <- fixture_context_steps()
+    Sys.setenv(RWS_DERIVED = 0)
+    bytes <- rws_serialize(x, "compact")
+    expect_true(has_steps(bytes))
+    expect_false(has_feature(bytes, 14))
+    expect_true(same_bits(rws_unserialize(bytes), x))
+  })
+})
+
+test_that("a coded column of doubles takes no fewer bytes than the reader allows for its length", {
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    # Steps of 1 but for 58 of 2^21 rows code into 128 to 255 bytes, few
+    # enough for integers and too few for doubles: a reader takes no
+    # vector of more than 65,536 times the bytes of its stream.
+    Sys.setenv(RWS_DELTA = 0, RWS_PREDICT = 0)
+    steps <- rep(1, 2^21)
+    steps[round(seq(3000, 2^21 - 3000, length.out = 58))] <- 2
+    x <- cumsum(steps)
+    table <- data.frame(a = x, b = x)
+    bytes <- rws_serialize(table, "compact")
+    expect_true(same_bits(rws_unserialize(bytes), table))
+  })
+})
+
 test_that("a column can be coded from its differences from a column written through a row map", {
   compression_test({
     Sys.unsetenv(compression_switches)

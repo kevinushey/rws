@@ -1111,7 +1111,7 @@ static void release_model(rws_contexts* h)
  * them into h->out, if the sample says they can come under 'budget'
  * bytes. Returns what the header and the coded numbers take, or SIZE_MAX.
  */
-static size_t code_under(rws_contexts* h, size_t n, size_t budget)
+static size_t code_under(rws_contexts* h, size_t n, size_t budget, unsigned width)
 {
   plan* p = &h->chosen;
   size_t sampled;
@@ -1126,8 +1126,11 @@ static size_t code_under(rws_contexts* h, size_t n, size_t budget)
   p->coded = h->out_size;
 
   /* A reader refuses a layout that expands more than any other may, which
-     a column the model all but knows does past about a million rows. */
-  if ((uint64_t) n * sizeof(uint32_t) > (uint64_t) p->coded * RWS_MAX_EXPANSION)
+     a column the model all but knows does past about a million rows. It
+     also refuses a vector of more bytes than its stream expands to, which
+     the coded bytes of doubles alone may not be. 'width' is the vector's,
+     or four for the indices of a dictionary. */
+  if ((uint64_t) n * width > (uint64_t) p->coded * RWS_MAX_EXPANSION)
     return SIZE_MAX;
   return header_size(p) + p->coded;
 }
@@ -1223,7 +1226,7 @@ static size_t plan_numbers(rws_writer* w, rws_contexts* h, const uint8_t* data, 
   if (dictionary + margin_for(*literal, n) >= ceiling)
     return SIZE_MAX;
 
-  size_t coded = code_under(h, n, ceiling - dictionary);
+  size_t coded = code_under(h, n, ceiling - dictionary, width);
   if (coded == SIZE_MAX)
     return SIZE_MAX;
   size_t size = coded + dictionary + margin_for(*literal, n);
@@ -1300,22 +1303,30 @@ static void transform_all(uint8_t* out, uint8_t kind, const uint8_t* x, const ca
   }
 }
 
-/* The bits of what 'c' makes of the 'm' rows of 'x' at 'rows', coded with
-   no context, and SCREEN_VALUE_BITS for each distinct number. */
+/* The bits of what 'c' makes of the 'm' rows of 'x' at 'rows', of 'n',
+   coded with no context, and SCREEN_VALUE_BITS for each distinct number.
+   INFINITY if plan_numbers() would refuse the column: for more distinct
+   numbers than it takes, or for one, when the sample is every row. */
 static double screen(rws_contexts* h, uint8_t kind, const uint8_t* x, const candidate* c, const uint32_t* rows,
-                     size_t m)
+                     size_t m, size_t n)
 {
   table64* seen = &h->lookup;
   empty_table(seen);
   h->symbols = grow(h->symbols, &h->symbols_room, m, sizeof(uint32_t));
+  size_t limit = n / DISTINCT_SHARE;
   uint32_t distinct = 0;
   for (size_t j = 0; j < m; j++) {
     bool inserted = false;
     uint32_t* number = find(seen, transformed(kind, x, c, rows[j]), true, &inserted);
-    if (inserted)
+    if (inserted) {
+      if (distinct == limit)
+        return INFINITY;
       *number = distinct++;
+    }
     h->symbols[j] = *number;
   }
+  if (m == n && distinct < 2)
+    return INFINITY;
 
   plan p = { 0 };
   p.distinct = distinct;
@@ -1391,7 +1402,7 @@ static size_t plan_transform(rws_writer* w, rws_contexts* h, const uint8_t* data
   candidate candidates[1 + DIFFERENCE_KEYS];
   unsigned count = transform_candidates(w, kind, n, rows, m, candidates);
   for (unsigned j = 0; j < count; j++)
-    candidates[j].bits = screen(h, kind, data, &candidates[j], rows, m);
+    candidates[j].bits = screen(h, kind, data, &candidates[j], rows, m, n);
 
   /* the best of the screen whose key keeps the differences exact on every
      row, as it does on the sample */
@@ -1529,7 +1540,7 @@ bool rws_plan_context_indices(rws_writer* w, const SEXP* strings, size_t n, cons
 
   /* in place of the rows and the strings' count, and the blocks */
   size_t literal = varint_size(n) + varint_size(distinct) + index_cost(w, h->symbols, n);
-  size_t size = code_under(h, n, literal);
+  size_t size = code_under(h, n, literal, sizeof(uint32_t));
   release_model(h);
   return size != SIZE_MAX && size + margin_for(literal, n) < literal;
 }
