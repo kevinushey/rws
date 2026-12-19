@@ -68,6 +68,11 @@ static unsigned find_rows(
     return (rows + 7) / 8 > n * sizeof(uint32_t) ? INDEX : BITMAP;
   }
 
+  /* The first row is nowhere in the source, as for most unrelated data:
+     no need for a table to find that out again. */
+  if (j == 0)
+    return 0;
+
   /* A permutation or repeated rows. Keep the last representative of
      a duplicate key and stop searching if a chain grows too long. */
   memset(table, 0, capacity * sizeof(uint32_t));
@@ -421,5 +426,294 @@ void rws_read_rows(rws_reader* r, uint8_t* data, const uint8_t* source, unsigned
   const rws_row_map* map = &r->histories.derived->map;
   rws_gather(data, source, map->index, map->rows, width);
   r->unpolled += map->rows * width;
+  rws_reader_poll(r);
+}
+
+/* ---- matrix selections ----
+ *
+ * A matrix whose rows, or whose columns, are those of an earlier matrix,
+ * as a training or a test set is of the data it was split from (#460).
+ * RWS_SELECTION_MARKER in place of the length is followed by the slot of
+ * the source in the history of row maps, a mode, and as varints the
+ * number of lines selected and the extent that both matrices share: the
+ * columns when the lines are rows, the rows when they are columns. Then
+ * comes a bitmap of the source's lines, or the zero-based number of each
+ * line as blocks of 32-bit integers, as for a row map. The source has
+ * as many lines as its length divided by the shared extent gives.
+ *
+ * The result is a literal to every history but that of missing masks,
+ * as a matrix written through a row dictionary is: a later copy or
+ * transpose of it is still a reference, and it can be the source of
+ * another selection.
+ */
+#define BY_COLUMNS 4u
+
+/* Candidates whose lines are fingerprinted in full before one of them
+   is found to match. */
+#define SELECTION_TRIES 4
+
+/* A hash of the first 'depth' elements of each of the 'lines' of a
+   matrix, which are 'across' elements long: of each column, or of each
+   row, reading one column at a time. */
+static void fingerprint(
+  uint64_t* hashes,
+  const uint8_t* data,
+  size_t lines,
+  size_t across,
+  unsigned width,
+  bool by_columns,
+  size_t depth
+) {
+  if (by_columns) {
+    for (size_t j = 0; j < lines; j++)
+      hashes[j] = rws_hash_bytes(data + j * across * width, depth * width);
+    return;
+  }
+
+  memset(hashes, 0, lines * sizeof(uint64_t));
+  for (size_t j = 0; j < depth; j++)
+    combine(hashes, data + j * lines * width, lines, width);
+}
+
+/* Whether 'data' holds the lines of 'source' that the map names, each
+   'across' elements long. */
+static bool selected(
+  const rws_row_map* map,
+  const uint8_t* source,
+  const uint8_t* data,
+  size_t across,
+  unsigned width,
+  bool by_columns
+) {
+  if (by_columns) {
+    size_t bytes = across * width;
+    for (size_t j = 0; j < map->rows; j++) {
+      if (memcmp(data + j * bytes, source + map->index[j] * bytes, bytes))
+        return false;
+    }
+    return true;
+  }
+
+  for (size_t j = 0; j < across; j++) {
+    if (!selects(map, source + j * map->source_rows * width, data + j * map->rows * width, width))
+      return false;
+  }
+  return true;
+}
+
+/* How many lines 'key' has for a matrix of 'rows' by 'columns' to be
+   a selection of: its rows, or its columns. Zero unless it is a whole
+   matrix of the same type that agrees in the other extent and has at
+   least as many lines. */
+static size_t lines_of(const rws_source* key, unsigned width, size_t rows, size_t columns, bool by_columns)
+{
+  if (!key->matrix_rows || key->width != width || key->bytes != key->rows * width)
+    return 0;
+
+  size_t key_rows = key->matrix_rows, key_columns = key->rows / key_rows;
+  size_t lines = by_columns ? key_columns : key_rows;
+  bool fits = by_columns ? key_rows == rows && key_columns >= columns :
+                           key_columns == columns && key_rows >= rows;
+  return fits && lines <= RWS_SELECTION_MAX_LINES ? lines : 0;
+}
+
+/* The entries of a lookup table that 'lines' fill at most half of. */
+static size_t table_capacity(size_t lines)
+{
+  size_t capacity = 1;
+  while (capacity < 2 * lines)
+    capacity *= 2;
+  return capacity;
+}
+
+/* Look for the lines of the matrix among those of 'key', each 'across'
+   elements long. A first look takes one element of each row, or eight
+   of each column, and costs next to nothing for a matrix that has
+   nothing to do with the key. A second takes whole lines, and '*tries'
+   counts those. Returns the mode of the map, or zero. 'from' has room
+   for a hash of each line of the key, followed by one for each line of
+   the matrix and a table of table_capacity() entries. */
+static unsigned find_lines(
+  rws_row_map* map,
+  const rws_source* key,
+  const uint8_t* data,
+  size_t across,
+  bool by_columns,
+  uint64_t* from,
+  unsigned* tries
+) {
+  unsigned width = key->width;
+  size_t lines = map->rows, source_lines = map->source_rows;
+  uint64_t* to = from + source_lines;
+  uint32_t* table = (uint32_t*) (to + lines);
+  /* this key's own, as a failed lookup clears the whole table */
+  size_t capacity = table_capacity(source_lines);
+  size_t glance = !by_columns ? 1 : across < 8 ? across : 8;
+
+  for (size_t depth = glance;; depth = across) {
+    *tries += depth == across;
+
+    fingerprint(from, key->data, source_lines, across, width, by_columns, depth);
+    fingerprint(to, data, lines, across, width, by_columns, depth);
+    unsigned mode = find_rows(map, from, to, table, capacity);
+    if (!mode)
+      return 0;
+    if (depth == across)
+      return selected(map, key->data, data, across, width, by_columns) ? mode : 0;
+  }
+}
+
+bool rws_write_selection(rws_writer* w, const uint8_t* data, size_t n, unsigned width, size_t rows)
+{
+  rws_derived* h = w->histories.derived;
+  if (!h)
+    return false;
+
+  size_t columns = n / rows;
+  size_t most = 0;
+  for (unsigned k = 0; k < h->kept; k++) {
+    for (unsigned by_columns = 0; by_columns < 2; by_columns++) {
+      size_t lines = lines_of(&h->keys[k], width, rows, columns, by_columns);
+      most = lines > most ? lines : most;
+    }
+  }
+  if (!most)
+    return false;
+
+  /* One allocation for the candidate with the most lines: the hashes of
+     its lines and of the matrix's, a table at most half full, and the
+     number of each line of the matrix, which has no more lines than its
+     source. */
+  size_t longest = rows > columns ? rows : columns;
+  if (longest > most)
+    longest = most;
+  size_t capacity = table_capacity(most);
+  size_t hashes = (most + longest) * sizeof(uint64_t);
+  uint64_t* from = rws_writer_scratch(w, hashes + (capacity + longest) * sizeof(uint32_t));
+  rws_row_map map = { 0 };
+  map.index = (uint32_t*) from + hashes / sizeof(uint32_t) + capacity;
+
+  /* The newest matrix that every row comes from, or else every column. */
+  unsigned slot = 0, mode = 0, tries = 0;
+  bool by_columns = false;
+  for (unsigned k = 0; k < 2 * h->kept && !mode && tries < SELECTION_TRIES; k++) {
+    slot = k / 2;
+    by_columns = k % 2;
+    const rws_source* key = &h->keys[slot];
+    map.rows = by_columns ? columns : rows;
+    map.source_rows = lines_of(key, width, rows, columns, by_columns);
+    if (map.source_rows)
+      mode = find_lines(&map, key, data, n / map.rows, by_columns, from, &tries);
+  }
+  if (!mode)
+    return false;
+
+  /* The hashes are done with, and a bitmap takes less room than they
+     did. Neither it nor the line numbers use column predictors. */
+  size_t lines = map.rows, across = n / lines;
+  uint8_t* bits = (uint8_t*) from;
+  size_t bytes = (map.source_rows + 7) / 8;
+  rws_prediction saved = w->prediction;
+  memset(&w->prediction, 0, sizeof(w->prediction));
+  size_t cost = 3 * RWS_VARINT_MAX + 2;
+  if (mode == BITMAP) {
+    memset(bits, 0, bytes);
+    for (size_t i = 0; i < lines; i++)
+      bits[map.index[i] / 8] |= (uint8_t) (1u << (map.index[i] % 8));
+    cost += rws_matrix_cost(w, bits, bytes, 1);
+  } else {
+    cost += rws_matrix_cost(w, (const uint8_t*) map.index, lines * 4, 4);
+  }
+  w->prediction = saved;
+
+  /* The ordinary blocks, with the predictors they would be written
+     with, and only until they are the larger. */
+  if (rws_payload_cost(w, data, n * width, width, cost) <= cost)
+    return false;
+
+  memset(&w->prediction, 0, sizeof(w->prediction));
+  w->versions |= RWS_VERSION_MATRIX_SELECTIONS;
+  rws_put_varint(w, RWS_SELECTION_MARKER);
+  rws_put_u8(w, (uint8_t) slot);
+  rws_put_u8(w, (uint8_t) (mode | (by_columns ? BY_COLUMNS : 0)));
+  rws_put_varint(w, lines);
+  rws_put_varint(w, across);
+  rws_category(w, RWS_STAT_numeric);
+  if (mode == BITMAP) {
+    rws_put_bytes(w, bits, bytes);
+  } else {
+    rws_writer_flush(w, 1);
+    rws_matrix_blocks(w, (const uint8_t*) map.index, lines * 4, 4);
+  }
+  rws_writer_progress(w, n * width);
+  w->prediction = saved;
+  return true;
+}
+
+size_t rws_selection_shape(rws_reader* r, unsigned width, rws_selection* selection)
+{
+  rws_derived* h = r->histories.derived;
+  unsigned slot = rws_get_u8(r);
+  unsigned mode = rws_get_u8(r);
+  uint64_t lines = rws_get_varint(r);
+  uint64_t across = rws_get_varint(r);
+  if (!h || slot >= h->kept || h->keys[slot].width != width ||
+      h->keys[slot].bytes != h->keys[slot].rows * width)
+    rws_corrupt("invalid matrix selection source");
+
+  const rws_source* key = &h->keys[slot];
+  unsigned kind = mode & ~BY_COLUMNS;
+  if ((kind != BITMAP && kind != INDEX) || across == 0 || key->rows % across != 0)
+    rws_corrupt("invalid matrix selection dimensions");
+
+  uint64_t source_lines = key->rows / across;
+  if (lines == 0 || lines > source_lines || source_lines > RWS_SELECTION_MAX_LINES)
+    rws_corrupt("invalid matrix selection dimensions");
+
+  *selection = (rws_selection) { key->data, (size_t) lines, (size_t) source_lines, (size_t) across, mode };
+  return (size_t) (lines * across);
+}
+
+void rws_read_selection(rws_reader* r, uint8_t* data, const rws_selection* selection, unsigned width)
+{
+  size_t lines = selection->lines, source_lines = selection->source_lines, across = selection->across;
+  SEXP numbers = PROTECT(Rf_allocVector(INTSXP, (R_xlen_t) lines));
+  uint32_t* index = (uint32_t*) INTEGER(numbers);
+  if ((selection->mode & ~BY_COLUMNS) == BITMAP) {
+    size_t bytes = (source_lines + 7) / 8;
+    SEXP mask = PROTECT(Rf_allocVector(RAWSXP, (R_xlen_t) bytes));
+    const uint8_t* bits = RAW(mask);
+    rws_get_bytes(r, RAW(mask), bytes);
+    size_t count = 0;
+    for (size_t i = 0; i < bytes * 8; i++) {
+      if (bits[i / 8] & (1u << (i % 8))) {
+        if (i >= source_lines || count >= lines)
+          rws_corrupt("invalid matrix selection bitmap");
+        index[count++] = (uint32_t) i;
+      }
+    }
+    if (count != lines)
+      rws_corrupt("invalid matrix selection bitmap");
+    UNPROTECT(1);
+  } else {
+    rws_get_bytes(r, index, lines * 4);
+    for (size_t i = 0; i < lines; i++) {
+      if (index[i] >= source_lines)
+        rws_corrupt("invalid matrix selection index");
+    }
+  }
+
+  const uint8_t* source = selection->source;
+  if (selection->mode & BY_COLUMNS) {
+    size_t bytes = across * width;
+    for (size_t j = 0; j < lines; j++)
+      memcpy(data + j * bytes, source + index[j] * bytes, bytes);
+  } else {
+    for (size_t j = 0; j < across; j++)
+      rws_gather(data + j * lines * width, source + j * source_lines * width, index, lines, width);
+  }
+  UNPROTECT(1);
+
+  r->unpolled += lines * across * width;
   rws_reader_poll(r);
 }
