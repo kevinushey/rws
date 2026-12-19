@@ -16,7 +16,7 @@ with_and_without_replay <- function(x) {
 }
 
 test_that("compact mode replays a QR matrix from its model matrix", {
-  skip_if_not(packs_decimals())
+  skip_if_not(replays_qr())
   compression_test({
     Sys.unsetenv(compression_switches)
     for (m in fixture_qr()) {
@@ -41,7 +41,7 @@ test_that("compact mode replays a QR matrix from its model matrix", {
 })
 
 test_that("the QR matrices of lm() and glm() fits come back to the bit", {
-  skip_if_not(packs_decimals())
+  skip_if_not(replays_qr())
   compression_test({
     Sys.unsetenv(compression_switches)
     set.seed(459)
@@ -76,8 +76,42 @@ test_that("the QR matrices of lm() and glm() fits come back to the bit", {
   })
 })
 
+test_that("scalars found on a sample of the rows serve every row", {
+  skip_if_not(replays_qr())
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    set.seed(461)
+
+    # More rows than are sampled. Two of every three are, and the second
+    # row below the first five is not: an element off there has to be
+    # found when the whole column is replayed.
+    n <- 45005L
+    k <- sample.int(1000L, n, TRUE)
+    long <- qr(cbind(1, k %% 2L, k %% 7L, k %% 97L, round(runif(n, 0, 50), 2)))$qr
+    long[7L, 3L] <- long[7L, 3L] * (1 + 2^-52)
+
+    # Fewer rows than that, and more columns than the sample has room
+    # for at that many rows.
+    n <- 26000L
+    d <- data.frame(
+      group = factor(sample.int(28L, n, TRUE)),
+      count = sample.int(40L, n, TRUE),
+      price = round(runif(n, 1, 90), 2)
+    )
+    wide <- qr(model.matrix(~ group + count + price, d))$qr
+    expect_identical(ncol(wide), 30L)
+
+    for (m in list(long, wide)) {
+      bytes <- with_and_without_replay(m)
+      expect_true(has_replay(bytes$with))
+      expect_lt(length(bytes$with), 0.7 * length(bytes$without))
+      expect_true(same_bits(rws_unserialize(bytes$with), m))
+    }
+  })
+})
+
 test_that("a row dictionary that comes under the replay is written instead", {
-  skip_if_not(packs_decimals())
+  skip_if_not(replays_qr())
   compression_test({
     Sys.unsetenv(compression_switches)
     set.seed(462)
@@ -110,7 +144,7 @@ test_that("a row dictionary that comes under the replay is written instead", {
 })
 
 test_that("a fit of less than full rank replays the columns before the ones it moved", {
-  skip_if_not(packs_decimals())
+  skip_if_not(replays_qr())
   compression_test({
     Sys.unsetenv(compression_switches)
     set.seed(460)
@@ -130,7 +164,7 @@ test_that("a fit of less than full rank replays the columns before the ones it m
 })
 
 test_that("a matrix that is not the QR matrix of a model matrix is written as before", {
-  skip_if_not(packs_decimals())
+  skip_if_not(replays_qr())
   compression_test({
     Sys.unsetenv(compression_switches)
     set.seed(461)
@@ -171,7 +205,7 @@ test_that("a matrix that is not the QR matrix of a model matrix is written as be
 })
 
 test_that("a column that is no decimal is taken from a vector written before the matrix", {
-  skip_if_not(packs_decimals())
+  skip_if_not(replays_qr())
   compression_test({
     Sys.unsetenv(compression_switches)
     x <- fixture_model_matrix()
@@ -208,7 +242,7 @@ test_that("a column that is no decimal is taken from a vector written before the
 })
 
 test_that("a replayed matrix is shared, referenced and remembered as any other", {
-  skip_if_not(packs_decimals())
+  skip_if_not(replays_qr())
   compression_test({
     Sys.unsetenv(compression_switches)
     m <- fixture_qr()$weighted
@@ -254,7 +288,7 @@ qr_stream <- function(flags = 0, kinds = c(1, 1), rows = 5, columns = 2, scalar 
 }
 
 test_that("a reader runs the steps of a column as the stream says they were rounded", {
-  skip_if_not(packs_decimals())
+  skip_if_not(replays_qr())
   e <- 2^-52
   lower <- c(1 + e, 2, 4)
   apart <- e / 2 + (1 + e) * lower[1L]
@@ -292,7 +326,7 @@ test_that("a reader runs the steps of a column as the stream says they were roun
 })
 
 test_that("the shape, flags, columns and corrections of a replayed matrix are checked", {
-  skip_if_not(packs_decimals())
+  skip_if_not(replays_qr())
   doubles <- function(x) writeBin(as.double(x), raw())
   expect_error(rws_unserialize(qr_stream(feature = 0)), "invalid QR matrix")
   expect_error(rws_unserialize(qr_stream(tag = 12)), "invalid QR matrix")
@@ -328,7 +362,7 @@ test_that("the shape, flags, columns and corrections of a replayed matrix are ch
 })
 
 test_that("a replayed matrix requires exact arithmetic", {
-  skip_if(packs_decimals())
+  skip_if(replays_qr())
   expect_error(rws_unserialize(qr_stream()), "cannot be read exactly")
   m <- fixture_qr()$plain
   expect_false(has_replay(rws_serialize(m, "compact")))

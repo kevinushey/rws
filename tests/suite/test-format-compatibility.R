@@ -335,8 +335,13 @@ if (packs_decimals()) {
   })
 }
 
+test_that("replayed QR matrices require exact arithmetic", {
+  skip_if(replays_qr())
+  expect_error(rws_read(fixture_path("qr")), "cannot be read exactly")
+})
+
 test_that("QR matrices are replayed with either rounding, with scales and with a correction", {
-  skip_if_not(packs_decimals())
+  skip_if_not(replays_qr())
   file <- fixture_path("qr")
   bytes <- readBin(file, "raw", file.size(file))
   expect_identical(fixture_features(file)[6] & as.raw(1), as.raw(1))

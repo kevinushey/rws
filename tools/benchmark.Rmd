@@ -746,8 +746,12 @@ switch. The
 what, and what each encoding saves on input built for it.
 
 ```{r encoding-summary}
-# A build without exact double division never tries these.
-unavailable <- if (.Call(rws:::r_rws_exact_division)) character() else c("RWS_GRID", "RWS_SCALES")
+# A build without exact double division never tries the first two, and
+# one whose steps do not round as a file says never replays a QR matrix.
+unavailable <- c(
+  if (!.Call(rws:::r_rws_exact_division)) c("RWS_GRID", "RWS_SCALES"),
+  if (!.Call(rws:::r_rws_qr_exact)) "RWS_QR"
+)
 
 encoding_summary <- corpus_encodings |>
   summarise(

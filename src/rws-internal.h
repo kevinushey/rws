@@ -907,6 +907,10 @@ bool rws_write_matrix(
    the size of the blocks if they were measured in full. */
 size_t rws_plan_qr(rws_writer* w, const double* qr, size_t n, size_t rows, size_t* cost);
 void rws_write_qr(rws_writer* w, const double* qr, size_t n, size_t rows);
+
+/* Whether the steps of a replay round here, and now, as a file says they
+   do: neither side writes or reads a replayed matrix otherwise. */
+bool rws_qr_exact(void);
 int rws_find_transpose(const rws_payloads* cache, uint8_t kind, const uint8_t* data, size_t size, size_t rows);
 void rws_read_transpose(const uint8_t* source, uint8_t* out, size_t n, size_t rows, unsigned width);
 void rws_gather(uint8_t* out, const uint8_t* source, const uint32_t* index, size_t n, unsigned width);

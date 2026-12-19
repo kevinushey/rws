@@ -208,6 +208,12 @@ packs_decimals <- function() {
   .Call(rws:::r_rws_exact_division)
 }
 
+# Whether this build replays QR matrices: its arithmetic is exact, and so
+# are both ways of rounding a step.
+replays_qr <- function() {
+  .Call(rws:::r_rws_qr_exact)
+}
+
 # Whether the body of a closure is bytecode.
 is_compiled <- function(fn) {
   typeof(.Internal(bodyCode(fn))) == "bytecode"

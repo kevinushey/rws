@@ -163,6 +163,11 @@ static bool exact_steps(axpy_fn fused)
   return true;
 }
 
+bool rws_qr_exact(void)
+{
+  return exact_steps(fused_steps());
+}
+
 /*
  * Column k below the first p rows, from 'a', which holds those rows of the
  * model matrix: 'count' rows starting 'first' rows down. 'columns' is the
@@ -262,8 +267,6 @@ void rws_read_qr(rws_reader* r, double* data, size_t n, size_t rows)
   }
 
   axpy_fn fused = fused_steps();
-  if (!exact_steps(fused))
-    Rf_error("rws: input holds numbers in a form that cannot be read exactly on this platform");
   axpy_fn axpy = flags & RWS_QR_FUSED ? fused : axpy_separate;
 
   SEXP top_ = PROTECT(Rf_allocVector(REALSXP, (R_xlen_t) (p * p)));
@@ -288,6 +291,13 @@ void rws_read_qr(rws_reader* r, double* data, size_t n, size_t rows)
 
     rws_get_bytes(r, column, rows * 8);
     memcpy(column, top + k * p, p * 8);
+
+    /* For each column, and not once: reading one can look for an
+       interrupt, and the event handlers that run then can change the
+       rounding mode. Nothing runs between here and the last step. */
+    if (!exact_steps(fused))
+      Rf_error("rws: input holds numbers in a form that cannot be read exactly on this platform");
+
     if (flags & RWS_QR_SCALED) {
       for (size_t i = 0; i < below; i++)
         a[i] *= scale[i];
@@ -1101,9 +1111,18 @@ size_t rws_plan_qr(rws_writer* w, const double* qr, size_t n, size_t rows, size_
   if (!valid_shape(rows, columns) || columns < 2 || rows - columns < MIN_ROWS)
     return SIZE_MAX;
 
-  qr_plan* plan = plan_at(rws_writer_plan(w, plan_size(rows, columns)), rows, columns);
-  if (!reflections(qr, rows, columns, plan->aux) || !exact_steps(fused_steps()))
+  /* The plan and the working space take under 64 bytes a row and 64 MiB
+     more, which a size_t must hold. */
+  if (rows > (SIZE_MAX >> 1) / 64)
     return SIZE_MAX;
+
+  /* Most matrices end here, before anything is allocated for them. */
+  double aux[RWS_QR_MAX_COLUMNS];
+  if (!exact_steps(fused_steps()) || !reflections(qr, rows, columns, aux))
+    return SIZE_MAX;
+
+  qr_plan* plan = plan_at(rws_writer_plan(w, plan_size(rows, columns)), rows, columns);
+  memcpy(plan->aux, aux, columns * sizeof(double));
 
   rws_prediction matrix = w->prediction;
   qr_work work;
@@ -1181,7 +1200,9 @@ void rws_write_qr(rws_writer* w, const double* qr, size_t n, size_t rows)
       continue;
     }
 
-    /* as the trial found it, from the same bytes: see begin_literal() */
+    /* As the trial found it, from the same bytes and with the same
+       arithmetic: no R code runs before the literal ends, which is the
+       only thing that could change either. See begin_literal(). */
     if (!model_column(&work, plan, k, scale))
       Rf_error("rws: internal error: a QR matrix changed while it was written");
     predict_column(&work);

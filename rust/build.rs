@@ -67,4 +67,9 @@ fn main() {
     if os == "linux" || os == "android" {
         println!("cargo:rustc-link-lib=dl");
     }
+
+    // fma() and its relatives are in a library of their own on most of Unix
+    if std::env::var("CARGO_CFG_UNIX").is_ok() {
+        println!("cargo:rustc-link-lib=m");
+    }
 }

@@ -391,7 +391,9 @@ test_that("compact enables each size optimization by default", {
     )
     expect_setequal(names(cases), compression_switches)
     if (!packs_decimals())
-      cases$RWS_SCALES <- cases$RWS_QR <- NULL
+      cases$RWS_SCALES <- NULL
+    if (!replays_qr())
+      cases$RWS_QR <- NULL
     # A one-column row dictionary finds these values too, since they
     # repeat far apart. Without it, each switch still has to pay.
     overlapping <- c("RWS_PREDICT", "RWS_MISSING_MASKS")

@@ -124,7 +124,8 @@ with as many coefficients takes.
 - The trial takes about as long as the factorization did. It is why
   compact saves of the workspaces below take longer. It works in the
   writer's scratch space, which is kept until the save ends: six doubles
-  for each row, and up to 8 MiB for the sample and its factorization.
+  for each row, up to 8 MiB for the sample and its factorization, and
+  80 kB a column for the rows that the scalars are settled on.
   A sample of 100,000 rows took four times that for the sample, and
   saved at most 300 bytes more on a workspace below.
 
