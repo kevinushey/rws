@@ -87,7 +87,7 @@ in its header when it uses the encoding.
 | Matrix selections | — | opt-in | yes | `RWS_MATRIX_SELECTIONS` | 41 |
 | Matrix row dictionary | — | sampled | sampled | `RWS_MATRIX_ROWS` | 23 |
 | One-column row dictionary | — | sampled | sampled | `RWS_MATRIX_ROWS` | 23, 33 |
-| Wide matrices | — | opt-in | yes | `RWS_MATRIX_ROWS` | 26 |
+| Wide matrices | — | opt-in | yes | `RWS_MATRIX_ROWS` | 26, 42 |
 
 A few switches depend on others. Transposed matrices use the history of
 equal payloads, so `RWS_DEDUP_PAYLOADS=0` turns both off. Group lookup
@@ -369,8 +369,9 @@ analysis in the benchmark, it took the QR matrix of a linear model from
 39.8 MB to 12.1 MB in balanced mode. The **one-column row dictionary**
 stores other integer and double vectors the same way, when a sample
 shows many distinct values repeating far apart, as fitted values and
-residuals do. **Wide matrices** of 2 to 16 rows store each row as its
-own run of blocks
+residuals do. **Wide matrices** of at least two rows and 1,024 columns
+store each row as its own run of blocks, which takes bit 42 as well past
+16 rows
 ([matrix-rows.md](https://github.com/kevinushey/rws/blob/main/tools/matrix-rows.md)).
 
 ## Measuring an encoding on your own data

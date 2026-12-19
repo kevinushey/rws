@@ -467,7 +467,7 @@ exceptions</td>
 <td align="center">opt-in</td>
 <td align="center">yes</td>
 <td align="left"><code>RWS_MATRIX_ROWS</code></td>
-<td align="right">26</td>
+<td align="right">26, 42</td>
 </tr>
 </tbody>
 </table>
@@ -1100,8 +1100,8 @@ linear model from 39.8 MB to 12.1 MB in balanced mode. The
 <strong>one-column row dictionary</strong> stores other integer and
 double vectors the same way, when a sample shows many distinct values
 repeating far apart, as fitted values and residuals do. <strong>Wide
-matrices</strong> of 2 to 16 rows store each row as its own run of
-blocks (<a href="https://github.com/kevinushey/rws/blob/main/tools/matrix-rows.md" class="external-link">matrix-rows.md</a>).</p>
+matrices</strong> of at least two rows and 1,024 columns store each row
+as its own run of blocks, which takes bit 42 as well past 16 rows (<a href="https://github.com/kevinushey/rws/blob/main/tools/matrix-rows.md" class="external-link">matrix-rows.md</a>).</p>
 </div>
 </div>
 <div class="section level2">
