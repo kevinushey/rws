@@ -146,9 +146,67 @@ static void axpy_separate(double* y, const double* x, double t, size_t n)
       y[start + i] += product[i];
   }
 }
+
+/* The dot products of dqrdc2, added to 'sum' in order as R's own BLAS sums
+   them, here with each product rounded before it is added. */
+typedef double (*dot_fn)(const double* x, const double* y, size_t n, double sum);
+
+#if defined(__GNUC__) && !defined(__clang__)
+__attribute__((optimize("fp-contract=off")))
+#endif
+static double dot_separate(const double* x, const double* y, size_t n, double sum)
+{
+  double product[256];
+  for (size_t start = 0; start < n; start += 256) {
+    size_t count = n - start < 256 ? n - start : 256;
+    for (size_t i = 0; i < count; i++)
+      product[i] = x[start + i] * y[start + i];
+    for (size_t i = 0; i < count; i++)
+      sum += product[i];
+  }
+  return sum;
+}
+
+/* What dqrdc2 keeps of the diagonal element 'x' of a reflection: dscal
+   multiplies it by the reciprocal of the column's length, and 1 is added
+   in a statement of its own. */
+#if defined(__GNUC__) && !defined(__clang__)
+__attribute__((optimize("fp-contract=off")))
+#endif
+static double kept_element(double x, double reciprocal)
+{
+  double scaled = x * reciprocal;
+  return 1 + scaled;
+}
 #if defined(__clang__)
 # pragma clang fp contract(on)
 #endif
+
+static double dot_fused(const double* x, const double* y, size_t n, double sum)
+{
+  for (size_t i = 0; i < n; i++)
+    sum = fma(x[i], y[i], sum);
+  return sum;
+}
+
+#ifdef RWS_QR_FMA_TARGET
+__attribute__((target("fma")))
+static double dot_fused_target(const double* x, const double* y, size_t n, double sum)
+{
+  for (size_t i = 0; i < n; i++)
+    sum = __builtin_fma(x[i], y[i], sum);
+  return sum;
+}
+#endif
+
+static dot_fn fused_dots(void)
+{
+#ifdef RWS_QR_FMA_TARGET
+  if (has_fma())
+    return dot_fused_target;
+#endif
+  return dot_fused;
+}
 
 /*
  * Whether the two loops round as their names say, here and now: a compiler
@@ -648,17 +706,23 @@ typedef struct qr_work {
   const double* qr;
   const double* lower;  /* the first row below the first p of column 0 */
   axpy_fn fused;
+  dot_fn fused_dot;
 
   rws_writer* w;
   rws_prediction matrix; /* what predicts the matrix as a vector */
 
   double* product;      /* rows: a column of the model matrix */
-  double* a;            /* below: a replayed column */
+  double* a;            /* below: a replayed column; in a trial every row, for exact_scalars() first */
   double* square;       /* columns by columns: the first p rows, then the scalars */
   double* other;        /* below: one replayed with the other scales */
   double* low;          /* below: the least scale of each row */
   double* high;         /* below: the greatest */
   int32_t* votes;       /* below: columns that the greatest suits better, less those the least does */
+
+  /* what exact_scalars() keeps from column to column, for each way of
+     rounding a step: [0] rounds twice, [1] once */
+  double* kept[2];      /* columns: the element each reflection keeps on its diagonal */
+  size_t n_kept[2];     /* how many leading columns have it */
 
   /* sampled rows, whose scales are certain */
   size_t n_sample;
@@ -708,7 +772,7 @@ static size_t work_layout(qr_work* work, uint8_t* base, bool search)
   size_t settle = search ? 2 * SETTLE_ROWS : 0;
   size_t used = 0;
   work->product = carve(base, &used, work->rows, sizeof(double));
-  work->a = carve(base, &used, below, sizeof(double));
+  work->a = carve(base, &used, search ? work->rows : below, sizeof(double));
   work->square = carve(base, &used, columns * columns, sizeof(double));
   if (!search)
     return used;
@@ -722,6 +786,8 @@ static size_t work_layout(qr_work* work, uint8_t* base, bool search)
   work->trial = carve(base, &used, sample, sizeof(double));
   work->best = carve(base, &used, columns, sizeof(double));
   work->delta = carve(base, &used, columns, sizeof(double));
+  work->kept[0] = carve(base, &used, columns, sizeof(double));
+  work->kept[1] = carve(base, &used, columns, sizeof(double));
   work->squares.f = carve(base, &used, sample * columns, sizeof(double));
   work->squares.tau = carve(base, &used, columns, sizeof(double));
   work->settled = carve(base, &used, settle * columns, sizeof(double));
@@ -752,6 +818,7 @@ static void work_at(
   work->qr = qr;
   work->lower = qr + columns;
   work->fused = fused_steps();
+  work->fused_dot = fused_dots();
   work_layout(work, rws_writer_scratch(w, work_layout(work, NULL, search)), search);
 }
 
@@ -856,6 +923,77 @@ static void settle(qr_work* work, size_t k, double reciprocal, axpy_fn axpy, dou
 }
 
 /*
+ * The scalars of column k's steps as dqrdc2 computed them, from the column
+ * of the model matrix in 'product', every row of it. Step l of a column is
+ *
+ *   t[l] = -dot(v, a) / v[l]
+ *   a = a + t[l] * v
+ *
+ * over rows l and on, where 'a' is the column as the steps before it left
+ * it and 'v' is reflection l: column l of the QR matrix below its
+ * diagonal, and on its diagonal the element that dqrdc2 kept elsewhere.
+ * R's own BLAS sums a dot product in order and rounds it as it rounds a
+ * step, so this gives the scalars to the bit, with no search. Least
+ * squares has the least to go by where this helps most, in a fit that
+ * starts with the indicators of one factor: below the first p rows, the
+ * rows of such a column fall into as few patterns as it has scalars.
+ *
+ * Returns whether the scalars replay every row of the column. The rows
+ * above the diagonal tell whether the steps went as dqrdc2's did: what
+ * step l leaves in row l is stored there, and another BLAS that sums in
+ * its own order leaves something else. The rows below can still be wrong,
+ * as where a BLAS rounds some rows in neither way, or where a first row of
+ * the model matrix is a decimal of more places than snap() found below
+ * them. Each column also gives the element its own reflection keeps, which
+ * the steps of the columns after it need, so the columns after one that is
+ * not right above its diagonal are not computed at all.
+ */
+static bool exact_scalars(qr_work* work, const qr_plan* plan, size_t k, bool fused, double* t)
+{
+  if (work->n_kept[fused] < k)
+    return false;
+
+  size_t rows = work->rows;
+  double* a = work->a;
+  const double* kept = work->kept[fused];
+  axpy_fn axpy = fused ? work->fused : axpy_separate;
+  dot_fn dot = fused ? work->fused_dot : dot_separate;
+  memcpy(a, work->product, rows * sizeof(double));
+
+  for (size_t l = 0; l < k; l++) {
+    const double* v = work->qr + l * rows;
+    double sum = dot(&kept[l], a + l, 1, 0);
+    sum = dot(v + l + 1, a + l + 1, rows - l - 1, sum);
+    t[l] = -sum / kept[l];
+    /* daxpy returns at once for a scalar of zero and a replay does not, so
+       a zero whose sign the two leave apart fails the checks */
+    axpy(a + l, &kept[l], t[l], 1);
+    axpy(a + l + 1, v + l + 1, t[l], rows - l - 1);
+    if (!same_double(a[l], work->qr[k * rows + l]))
+      return false;
+  }
+
+  double reciprocal = plan->reciprocal[k];
+  double element = kept_element(a[k], reciprocal);
+  if (work->n_kept[fused] == k) {
+    work->kept[fused][k] = element;
+    work->n_kept[fused] = k + 1;
+  }
+  /* column 0 has no steps to round either way */
+  if (k == 0 && work->n_kept[!fused] == 0) {
+    work->kept[!fused][0] = element;
+    work->n_kept[!fused] = 1;
+  }
+
+  const double* stored = work->lower + k * rows;
+  for (size_t i = 0; i < work->below; i++) {
+    if (!same_double(a[work->columns + i] * reciprocal, stored[i]))
+      return false;
+  }
+  return true;
+}
+
+/*
  * The scalars of column k's steps, from 'z', the column of the model
  * matrix at the sampled rows: least squares over those rows, again on what
  * each round leaves, and then single ulps. Returns how many sampled rows
@@ -908,6 +1046,19 @@ static size_t find_scalars(qr_work* work, size_t k, double reciprocal, axpy_fn a
 
   settle(work, k, reciprocal, axpy, t);
   return differing(work->z, stored, n, work->sampled, n, 0, k, t, reciprocal, axpy, SIZE_MAX);
+}
+
+/*
+ * The scalars of column k's steps for one way of rounding, and how many
+ * sampled rows they get wrong: computed where they replay every row, which
+ * sets 'exact', and otherwise found by the search.
+ */
+static size_t column_scalars(qr_work* work, const qr_plan* plan, size_t k, bool fused, double* t, bool* exact)
+{
+  *exact = !plan->scaled && exact_scalars(work, plan, k, fused, t);
+  if (*exact)
+    return 0;
+  return find_scalars(work, k, plan->reciprocal[k], fused ? work->fused : axpy_separate, t);
 }
 
 /*
@@ -1089,6 +1240,7 @@ static size_t plan_qr(rws_writer* w, qr_plan* plan, qr_work* work)
     memset(plan->kinds, RWS_QR_RAW, columns);
     if (plan->scaled)
       memset(work->votes, 0, below * sizeof(int32_t));
+    work->n_kept[0] = work->n_kept[1] = 0;
 
     for (size_t k = 0; k < columns && !again; k++) {
       if (k >= LEADING_COLUMNS && replayed == 0)
@@ -1103,10 +1255,10 @@ static size_t plan_qr(rws_writer* w, qr_plan* plan, qr_work* work)
       }
 
       double* t = plan->scalars + k * columns;
-      double reciprocal = plan->reciprocal[k];
-      size_t missed = find_scalars(work, k, reciprocal, plan->fused ? work->fused : axpy_separate, t);
+      bool exact, other_exact;
+      size_t missed = column_scalars(work, plan, k, plan->fused, t, &exact);
       if (!chosen && k > 0) {
-        size_t other = find_scalars(work, k, reciprocal, plan->fused ? axpy_separate : work->fused, work->square);
+        size_t other = column_scalars(work, plan, k, !plan->fused, work->square, &other_exact);
         chosen = decisive(missed, other, work->n_sample);
         if (decisive(other, missed, work->n_sample)) {
           plan->fused = !plan->fused;
@@ -1128,12 +1280,14 @@ static size_t plan_qr(rws_writer* w, qr_plan* plan, qr_work* work)
         continue;
       }
 
-      if (replay_plan(plan, work, k, NULL, work->a) > below / CORRECTION_SHARE)
+      /* computed scalars were checked on every row: they need no corrections */
+      if (!exact && replay_plan(plan, work, k, NULL, work->a) > below / CORRECTION_SHARE)
         continue;
 
       plan->kinds[k] = RWS_QR_REPLAYED;
       replayed++;
-      size += column_cost(work) + corrections_size(work->a, work->lower + k * rows, below);
+      size += column_cost(work);
+      size += exact ? corrections_size(NULL, NULL, 0) : corrections_size(work->a, work->lower + k * rows, below);
     }
   }
 
