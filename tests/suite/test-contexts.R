@@ -220,9 +220,16 @@ test_that("only doubles that are whole numbers of at most 2^52 are coded from st
     expect_identical(coded_transforms(data.frame(group, start)), c(steps = 1, differences = 0))
     expect_identical(coded_transforms(data.frame(group, start, end)), c(steps = 1, differences = 1))
 
+    # The ends of that range are in it, and the step of 2^53 between them
+    # is exact.
+    table <- data.frame(group, start = replace(start, 1:2, c(-2^52, 2^52)), end)
+    expect_identical(coded_transforms(table), c(steps = 1, differences = 1))
+    bytes <- rws_serialize(table, "compact")
+    expect_true(same_bits(rws_unserialize(bytes), table))
+
     # A fraction, NA, -0 or a magnitude past 2^52 in the start takes it
     # out, as a column and as a key.
-    for (value in list(0.5, NA_real_, fixture_negative_zero, 2^52 + 2)) {
+    for (value in list(0.5, NA_real_, fixture_negative_zero, 2^52 + 1, -2^52 - 1)) {
       broken <- replace(start, 1L, value)
       expect_identical(coded_transforms(data.frame(group, start = broken)), c(steps = 0, differences = 0))
       table <- data.frame(group, start = broken, end)
