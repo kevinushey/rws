@@ -125,11 +125,13 @@ jobs:
           rm suite/test-packages.R
           Rscript run.R
 
-      # MKL_VERBOSE has MKL name its version and the code it chose
+      # MKL_VERBOSE has MKL name its version and the code it chose, which
+      # need not be the code that MKL_CBWR asked for
       - name: Measure the QR replay
         env:
           MODES: ${{ matrix.config.modes }}
         run: |
+          cpu=$(lscpu | sed -n 's/^Model name: *//p')
           for mode in ${MODES:-default}; do
             if test "$mode" = default; then
               unset MKL_CBWR
@@ -138,13 +140,21 @@ jobs:
             fi
             echo "::group::$mode"
             verbose=$(MKL_VERBOSE=1 Rscript -e 'invisible(crossprod(matrix(1, 2, 2)))')
-            echo "${verbose%%$'\n'*}"
+            chosen="${verbose%%$'\n'*}"
+            echo "$chosen"
             (cd tests && RWS_TESTS=qr Rscript run.R)
             csv="$RUNNER_TEMP/qr-blas-$mode.csv"
             Rscript tools/qr-blas.R "$csv"
             cat "$csv"
             echo "::endgroup::"
 
-            echo "### ${{ matrix.config.name }}, $mode" >> "$GITHUB_STEP_SUMMARY"
-            Rscript -e 'knitr::kable(read.csv(commandArgs(TRUE)), "pipe", format.args = list(big.mark = ","))' "$csv" >> "$GITHUB_STEP_SUMMARY"
+            {
+              echo "### ${{ matrix.config.name }}, $mode, on $cpu"
+              if test -n "$chosen"; then
+                echo
+                echo "$chosen"
+              fi
+              echo
+            } >> "$GITHUB_STEP_SUMMARY"
+            Rscript -e 'knitr::kable(read.csv(commandArgs(TRUE), colClasses = c(raw = "character")), "pipe", format.args = list(big.mark = ","))' "$csv" >> "$GITHUB_STEP_SUMMARY"
           done

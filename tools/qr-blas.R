@@ -34,27 +34,41 @@ fits <- list(
   glm = glm(late ~ group + count + price, binomial, d)
 )
 
+# A count as the stream writes it: seven bits a byte, low bits first.
+varint <- function(value) {
+  bytes <- integer()
+  while (value >= 128) {
+    bytes <- c(bytes, value %% 128 + 128)
+    value <- value %/% 128
+  }
+  as.raw(c(bytes, value))
+}
+
+# Whether the stream sets feature bit 45, which only a replay sets: see
+# has_feature() in tests/suite/helper.R.
+sets_replay_bit <- function(bytes) {
+  i <- 45L %/% 8L
+  i < as.integer(bytes[11]) && bitwAnd(as.integer(bytes[12L + i]), 2L^(45L %% 8L)) != 0L
+}
+
 # The flags and the byte of each column, from the layout's header, which
-# compact mode writes in a block that it stores as it is. NULL if the
-# matrix was not replayed, or the header is not found as it was written.
-replay_header <- function(bytes, columns) {
-  marker <- as.raw(c(244, rep(255, 8), 1))
-  at <- grepRaw(marker, bytes, fixed = TRUE, all = TRUE)
-  if (length(at) != 1L)
+# compact mode writes in a block that it stores as it is (the marker, the
+# shape, the flags, a byte a column: see "Stream layout" in
+# tools/qr-replay.md). NULL if the matrix was not replayed.
+replay_header <- function(bytes, rows, columns) {
+  prefix <- c(as.raw(c(244, rep(255, 8), 1)), varint(rows), varint(columns))
+  at <- grepRaw(prefix, bytes, fixed = TRUE, all = TRUE)
+  if (length(at) != as.integer(sets_replay_bit(bytes)))
+    stop("found ", length(at), " replay headers where feature bit 45 says otherwise")
+  if (!length(at))
     return(NULL)
 
-  # past the marker and the two varints of the shape
-  i <- at + length(marker)
-  for (varint in 1:2) {
-    while (as.integer(bytes[i]) >= 128L)
-      i <- i + 1L
-    i <- i + 1L
-  }
-
-  list(
-    flags = as.integer(bytes[i]),
-    kinds = as.integer(bytes[i + seq_len(columns)])
-  )
+  i <- at + length(prefix)
+  flags <- as.integer(bytes[i])
+  kinds <- as.integer(bytes[i + seq_len(columns)])
+  if (flags > 3L || any(kinds > 1L))
+    stop("the bytes after a replay's marker are not its flags and columns")
+  list(flags = flags, kinds = kinds)
 }
 
 rows <- list()
@@ -69,7 +83,7 @@ for (name in names(fits)) {
   if (!identical(rws_unserialize(with), qr, num.eq = FALSE, single.NA = FALSE))
     stop("the QR matrix of the ", name, " fit does not come back to the bit")
 
-  header <- replay_header(with, ncol(qr))
+  header <- replay_header(with, nrow(qr), ncol(qr))
   rows[[name]] <- data.frame(
     blas = blas,
     fit = name,
