@@ -309,6 +309,11 @@ typedef struct rws_header {
 #define RWS_RECYCLED_MARKER (UINT64_MAX - 9)
 #define RWS_RECYCLED_SUBTRACT 0x01
 #define RWS_RECYCLED_DIVIDE 0x02
+/* The quotient of two derived keys, the first over the second, for a
+   double vector. It shares the derived history, so a file that uses it
+   sets bit 14 as well. */
+#define RWS_VERSION_RATIOS RWS_FEATURE(44)
+#define RWS_RATIO_FIRST 12
 #define RWS_FILTER_COLUMNS4 14
 #define RWS_FILTER_COLUMNS8 15
 
@@ -626,7 +631,7 @@ enum {
   RWS_VERSION_MATRIX_COLUMN | RWS_VERSION_FLOAT32_STRIDES | RWS_VERSION_SUMS | \
   RWS_VERSION_MAPPED_KEYS | RWS_VERSION_ROW_PINS | RWS_VERSION_PREFIX_RUNS | \
   RWS_VERSION_REFERENCE_COLUMNS | RWS_VERSION_RECYCLED | RWS_VERSION_MATRIX_SELECTIONS | \
-  RWS_VERSION_WIDE_ROWS | RWS_VERSION_QR \
+  RWS_VERSION_WIDE_ROWS | RWS_VERSION_QR | RWS_VERSION_RATIOS \
 )
 
 /* Room for everything a block has ahead of its data. */

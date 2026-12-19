@@ -89,6 +89,27 @@ fixture_sums <- function() {
   list(y, r, y - r, total, a, b, a - b)
 }
 
+# Quotients of two keys, the older over the newer and the newer over the
+# older. Integer keys with a missing term, a zero divisor and zero over
+# zero, then doubles with special values in either term.
+fixture_quotients <- function() {
+  a <- fixture_keys()
+  b <- as.integer((seq_along(a)^2 * 107) %% 65521)
+  a[2] <- NA_integer_
+  b[3:4] <- 0L
+  a[4] <- 0L
+  # IEEE 754 rounds square roots exactly, unlike logarithms.
+  x <- sqrt(seq_along(a) + 0.5)
+  e <- sqrt(b + 0.25)
+  x[5:6] <- c(fixture_negative_zero, Inf)
+  e[7:8] <- c(fixture_negative_zero, fixture_nan)
+  # Zero over zero gives a NaN whose sign is the platform's: the snapshot
+  # has the positive one of aarch64, which x86-64 negates.
+  q <- a / b
+  q[4] <- fixture_nan
+  list(a, b, q, x, e, e / x)
+}
+
 # The columns of a selection of rows predict later columns: a remainder
 # of one, a difference with an ordinary key, and a sum of two of them.
 # A missing term predicts zero.

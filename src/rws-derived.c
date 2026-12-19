@@ -198,15 +198,17 @@ void rws_cache_mapped(rws_histories* histories, const void* data, size_t rows, u
    u32 end within the block and two binary64 coefficients. One Zstandard
    frame holds all the byte-shuffled XOR corrections, including special
    values and signed zero. A sum adds the two keys, a difference
-   subtracts the second from the first. A recycled block has a divisor of
-   one, and takes its tables from the vector it is a block of. */
+   subtracts the second from the first, and a ratio divides the first by
+   the second. A recycled block has a divisor of one, and takes its tables
+   from the vector it is a block of. */
 enum {
   AFFINE = RWS_DERIVED_FIRST,
   QUOTIENT,
   REMAINDER,
   SUM = RWS_SUMS_FIRST,
   DIFFERENCE,
-  RECYCLED = RWS_RECYCLED_FIRST
+  RECYCLED = RWS_RECYCLED_FIRST,
+  RATIO = RWS_RATIO_FIRST
 };
 #define HEADER 8
 #define SEGMENT_SIZE 20
@@ -222,7 +224,7 @@ typedef struct plan {
   uint8_t key;
   uint16_t parameter;
   uint32_t start;
-  const source* second; /* sums and differences only */
+  const source* second; /* paired() methods only */
   const rws_recycled* tables; /* recycled blocks only */
   segment pieces[RWS_DERIVED_SEGMENTS];
 } plan;
@@ -271,13 +273,19 @@ static double split_value(double x, unsigned method, int divisor)
   return r < 0 ? r + divisor : r;
 }
 
+/* The methods that take a second key. */
+static bool paired(unsigned method)
+{
+  return method == SUM || method == DIFFERENCE || method == RATIO;
+}
+
 /* A missing term predicts zero, so that no NaN payload depends on how
-   the platform propagates one. */
+   the platform propagates one. So does a zero divisor. */
 static double combine(double x, double z, unsigned method)
 {
   if (!isfinite(x) || !isfinite(z))
     return 0;
-  volatile double y = method == SUM ? x + z : x - z;
+  volatile double y = method == SUM ? x + z : method == DIFFERENCE ? x - z : x / z;
   return isfinite(y) ? y : 0;
 }
 
@@ -316,7 +324,7 @@ static void apply(
       if (i == s->end)
         s++;
       y = affine(x, s);
-    } else if (p->method >= SUM) {
+    } else if (paired(p->method)) {
       y = combine(x, number(p->second->data, p->second->width, p->start + i), p->method);
     } else {
       y = split_value(x, p->method, p->parameter);
@@ -662,14 +670,16 @@ static bool agrees(double prediction, double y, unsigned width)
  * In a linear model without an offset, lm.fit() computes the fitted values
  * as y - residuals, so any one of the response, the residuals and the
  * fitted values follows from the other two, give or take the last bits
- * of a double. Totals stored next to their parts are similar. Count, for
- * every pair of keys, the sampled rows that their sum or difference
- * comes close to. candidates() gives at most CANDIDATES keys, or 3,384
- * sums and differences, and most of those miss on the first rows they are
- * compared on; tools/columns.md has the time this takes. A true identity
- * holds on every row, and the corrections absorb the rows it misses by
- * rounding. Dummy variables can agree by chance, which the comparison of
- * complete blocks in write_block() catches.
+ * of a double. Totals stored next to their parts are similar, and so are
+ * rates stored next to what they are a rate of. Count, for every pair of
+ * keys, the sampled rows that their sum, difference or, for doubles,
+ * quotient comes close to. R gives a double for every quotient.
+ * candidates() gives at most CANDIDATES keys, or 3,384 sums and
+ * differences and 2,256 quotients, and most of those miss on the first
+ * rows they are compared on; tools/columns.md has the time this takes. A
+ * true identity holds on every row, and the corrections absorb the rows
+ * it misses by rounding. Dummy variables can agree by chance, which the
+ * comparison of complete blocks in write_block() catches.
  */
 size_t rws_encode_sums(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest)
 {
@@ -706,20 +716,23 @@ size_t rws_encode_sums(rws_writer* w, const uint8_t* data, size_t n, unsigned wi
 
   /* A pair wins with at most 'allowed' misses, so it is dropped at one
      more: most pairs of unrelated keys miss on the first rows. The pair
-     with the fewest misses wins, and ties go to the newest keys and to
-     sums. Sums are symmetric, so only pairs with a < b count them. */
+     with the fewest misses wins, and ties go to sums, then differences,
+     then quotients, and then to the newest keys. Sums are symmetric, so
+     only pairs with a < b count them. */
+  static const uint8_t methods[] = { SUM, DIFFERENCE, RATIO };
+  unsigned trials = width == 8 ? 3 : 2;
   unsigned allowed = used / 8, fewest = allowed + 1, method = 0, first = 0, second = 0;
-  for (unsigned m = 0; m < 2; m++) {
+  for (unsigned m = 0; m < trials; m++) {
     for (unsigned a = 0; a < k; a++) {
       for (unsigned b = m ? 0 : a + 1; b < k; b++) {
         if (a == b)
           continue;
         unsigned missed = 0;
         for (unsigned i = 0; i < used && missed < fewest; i++)
-          missed += !agrees(combine(x[a][i], x[b][i], SUM + m), y[i], width);
+          missed += !agrees(combine(x[a][i], x[b][i], methods[m]), y[i], width);
         if (missed < fewest) {
           fewest = missed;
-          method = SUM + m;
+          method = methods[m];
           first = a;
           second = b;
         }
@@ -1219,15 +1232,16 @@ void rws_decode_derived(rws_reader* r, size_t bytes, size_t n, unsigned width, u
   p.key = r->work[1];
   memcpy(&p.parameter, r->work + 2, 2);
   memcpy(&p.start, r->work + 4, 4);
-  if (p.method > RECYCLED || !p.parameter ||
+  if (p.method > RATIO || !p.parameter ||
       (p.method == AFFINE && p.parameter > RWS_DERIVED_SEGMENTS) ||
       ((p.method == QUOTIENT || p.method == REMAINDER) && p.parameter < 2) ||
-      (p.method == RECYCLED && (p.parameter != 1 || width != 8 || !r->recycled.entries)))
+      (p.method == RECYCLED && (p.parameter != 1 || width != 8 || !r->recycled.entries)) ||
+      (p.method == RATIO && width != 8))
     rws_corrupt("invalid derived column transform");
   size_t count = n / width;
   const rws_derived* h = r->histories.derived;
   const source* key = h ? resolve(h, p.key) : NULL;
-  bool pair = p.method == SUM || p.method == DIFFERENCE;
+  bool pair = paired(p.method);
   p.second = h && pair ? resolve(h, p.parameter) : NULL;
   if (!key || (pair && !p.second))
     rws_corrupt("invalid derived column key");

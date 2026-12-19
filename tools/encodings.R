@@ -210,6 +210,12 @@ y <- 2 * x + rnorm(n)
 fit <- lm.fit(cbind(1, x), y)
 inputs$sums <- list(y = y, residuals = fit$residuals, fitted = fit$fitted.values)
 
+# A batting average is hits over at bats.
+set.seed(463)
+at_bats <- rpois(n, 150) + 1L
+hits <- rbinom(n, at_bats, 0.26)
+inputs$quotients <- data.frame(hits = hits, at_bats = at_bats, average = hits / at_bats)
+
 # sweep() subtracts the mean of each cell from every layer of a grid.
 set.seed(458)
 grid <- array(round(rnorm(73 * 144 * 20, 280, 15), 2), c(73, 144, 20))
@@ -388,6 +394,7 @@ cases <- list(
   case("mixed radix", "compact", "clock", "RWS_RADIX"),
   case("derived columns", "compact", "derived", "RWS_DERIVED"),
   case("derived columns: sums", "compact", "sums", "RWS_DERIVED"),
+  case("derived columns: quotients", "compact", "quotients", "RWS_DERIVED"),
   case("derived columns: recycled tables", "compact", "recycled", "RWS_DERIVED"),
   case("group lookup", "compact", "planes", "RWS_GROUP_LOOKUP"),
   case(
