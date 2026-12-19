@@ -404,6 +404,13 @@ test_that("column history is bounded and only emitted trials change the format",
     expect_true(has_feature(bytes, 39))
     expect_identical(bytes[column_headers(bytes) + 1L], as.raw(1))
 
+    # A double key is kept as fixed-point, as a literal's is.
+    half <- key / 2
+    doubles <- c(list(half), gap, list(half + 0, -half))
+    bytes <- check_column(doubles, "RWS_LINEAR", "linear")
+    expect_true(has_feature(bytes, 39))
+    expect_identical(bytes[column_headers(bytes) + 1L], as.raw(1))
+
     # So does a transposed reference, with its elements in its own order.
     m <- matrix(key, 64L)
     turned <- c(list(m), gap, list(t(m), -as.vector(t(m))))

@@ -794,8 +794,10 @@ The reader and writer use the same rules in `src/rws-history.c` to
 remember a literal before its attributes. A matrix enters each eligible
 history once, in its original column order. Temporary row indices
 and object references add no entries. A whole-payload reference adds
-one to the history of column keys only, which the bytes it repeats
-have often left by then.
+none either, with one exception: a referenced integer or double
+vector of at least 1,024 elements, transposed or not, is the next key
+of the column history, which the bytes it repeats have often left by
+then. A reader does the same only for a file that sets bit 39.
 Ordinary string dictionary indices
 supply lookup and column keys one block at a time. The writer finishes
 updating the histories before running a deferred interrupt check.

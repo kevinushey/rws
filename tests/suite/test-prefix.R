@@ -140,6 +140,46 @@ test_that("compact can reuse the preceding text block and still decode independe
     expect_false(has_feature(bytes, 38))
     expect_true(identical(rws_unserialize(bytes), after))
 
+    # A block written as smaller blocks is passed over when every one of
+    # them has a filter.
+    set.seed(432)
+    narrow <- sample.int(4L, 32768L, TRUE)
+    wide <- sample.int(1000000L, 32768L, TRUE)
+    children <- list(a, substr(b, 1, 12000), c(narrow, wide), substr(b, 1, 14000), paste0(b, b))
+    bytes <- rws_serialize(children, "compact")
+    expect_true(identical(rws_unserialize(bytes), children))
+    blocks <- written_blocks(bytes)
+    split <- which(blocks$size == 32768L)
+    expect_length(split, 8L)
+    expect_true(all(blocks$filter[split] == "pack"))
+    expect_true(length(unique(blocks$written[split])) > 1L)
+    expect_true(has_feature(bytes, 38))
+    last <- utils::tail(which(blocks$method == 3L), 1L)
+    expect_gt(last, max(split))
+    text <- setdiff(seq_len(last - 1L), split)
+    text <- text[blocks$size[text] >= 4096]
+    at <- blocks$payload[last]
+    expect_identical(readBin(bytes[at + 0:3], integer(), 1L), as.integer(sum(blocks$size[text])))
+
+    # One of them without a filter ends the run, as a block of its own
+    # would: a reader takes it for text. The text after it starts again.
+    noise <- as.integer(runif(32768L, -2^31 + 1, 2^31 - 1))
+    children <- list(a, substr(b, 1, 12000), c(narrow, noise), substr(b, 1, 14000), paste0(b, b))
+    bytes <- rws_serialize(children, "compact")
+    expect_true(identical(rws_unserialize(bytes), children))
+    blocks <- written_blocks(bytes)
+    split <- which(blocks$size == 32768L)
+    expect_length(split, 8L)
+    expect_identical(sort(unique(blocks$filter[split])), c("none", "pack"))
+    expect_false(has_feature(bytes, 38))
+    frames <- which(blocks$method == 3L)
+    for (frame in frames[frames > max(split)]) {
+      at <- blocks$payload[frame]
+      text <- (max(split) + 1L):(frame - 1L)
+      text <- text[blocks$size[text] >= 4096]
+      expect_lte(readBin(bytes[at + 0:3], integer(), 1L), sum(blocks$size[text]))
+    }
+
     # A direct raw vector can look like unfiltered text to the reader.
     # Only the suffix requested by the next frame may be used.
     Sys.setenv(RWS_TEXT_PREFIX = 1)
