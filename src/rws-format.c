@@ -67,6 +67,8 @@ rws_header rws_decode_header(rws_reader* r)
     rws_corrupt("block filters require compression");
   if ((extensions & RWS_VERSION_MATRIX_COLUMN) && !(extensions & RWS_VERSION_MATRIX_ROWS))
     rws_corrupt("one-column row dictionaries require row dictionaries");
+  if ((extensions & RWS_VERSION_WIDE_ROWS) && !(extensions & RWS_VERSION_WIDE))
+    rws_corrupt("wide matrices of many rows require wide matrices");
   if ((extensions & RWS_VERSION_FLOAT32_STRIDES) && !(extensions & RWS_VERSION_FLOAT32))
     rws_corrupt("float32 strides require float32 blocks");
   if ((extensions & RWS_VERSION_SUMS) && !(extensions & RWS_VERSION_DERIVED))
