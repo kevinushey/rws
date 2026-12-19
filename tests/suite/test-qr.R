@@ -297,6 +297,32 @@ test_that("a column that is no decimal is taken from a vector written before the
   })
 })
 
+test_that("a column is taken from a vector behind more keys of its length than one history holds", {
+  skip_if_not(replays_qr())
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    set.seed(466)
+    x <- fixture_model_matrix()
+    m <- fixture_householder(x)
+    n <- nrow(x)
+
+    # The predictors are a selection of the rows of a larger table, so
+    # their columns are keys of the mapped history, and 16 newer vectors
+    # of their length fill the other: 19 keys of the matrix's length.
+    rows <- sort(sample.int(2L * n, n))
+    table <- data.frame(count = rnorm(2L * n), price = rnorm(2L * n), root = rnorm(2L * n))
+    table[rows, ] <- list(x[, 4L], x[, 5L], x[, 6L])
+    selection <- table[rows, ]
+    newer <- lapply(seq_len(16L), function(i) rnorm(n))
+    y <- c(list(table, selection), newer, list(m))
+
+    bytes <- rws_serialize(y, "compact")
+    expect_true(has_row_map(bytes))
+    expect_true(all_replayed(bytes, n, 6L))
+    expect_true(same_bits(rws_unserialize(bytes), y))
+  })
+})
+
 test_that("the columns after one written as it is are replayed", {
   skip_if_not(replays_qr())
   compression_test({
