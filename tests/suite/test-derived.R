@@ -882,6 +882,21 @@ test_that("a key over 24 MiB needs bit 43 only for a block past them, and counts
   })
 })
 
+test_that("a key keeps no more than its first 64 MiB", {
+  compression_test({
+    skip_if(under_valgrind(), "too slow")
+    Sys.setenv(RWS_DERIVED = 1)
+    set.seed(457)
+    # 257 blocks, of which the key covers the first 256.
+    key <- as.double(sample(0:255, 64 * 2^20 / 8 + 32768, TRUE))
+    x <- list(key, key %% 100)
+    bytes <- rws_serialize(x, "compact")
+    expect_true(has_feature(bytes, 43))
+    expect_length(derived_headers(bytes), 256L)
+    expect_identical(rws_unserialize(bytes), x)
+  })
+})
+
 test_that("tables are written only ahead of blocks that use them", {
   compression_test({
     skip_if_not(packs_decimals())
