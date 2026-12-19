@@ -538,8 +538,20 @@ test_that("a reader takes a coded dictionary of more strings than any other dict
   )
 
   # A dictionary that is not coded keeps its limit with bit 47.
-  most <- c(as.raw(29), varints(4096), varints(4096), dictionary_strings(strings[1:4096]), writeBin(0:4095, raw(), endian = "little"))
-  more <- c(as.raw(29), varints(4097), varints(4097), dictionary_strings(strings), writeBin(0:4096, raw(), endian = "little"))
+  most <- c(
+    as.raw(29),
+    varints(4096),
+    varints(4096),
+    dictionary_strings(strings[1:4096]),
+    writeBin(0:4095, raw(), endian = "little")
+  )
+  more <- c(
+    as.raw(29),
+    varints(4097),
+    varints(4097),
+    dictionary_strings(strings),
+    writeBin(0:4096, raw(), endian = "little")
+  )
   expect_identical(
     read_context_stream(symbols, strings, tag = 29L, payload = payload, feature = 0xc0, before = list(most)),
     list(strings[1:4096], labels)
