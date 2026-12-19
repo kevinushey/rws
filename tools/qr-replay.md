@@ -121,6 +121,16 @@ with as many coefficients takes.
   and refuses to read it. On x86-64 the fused loop is compiled for FMA
   instructions and used where the processor has them. Without them it
   calls the C library's `fma()` for each element.
+- The scalars of a column with many steps are not always found. Least
+  squares gives them to within a few units in the last place, and the
+  search that follows moves one scalar at a time. It has least to go by
+  in a fit that starts with the indicators of one factor, where the rows
+  fall into as few patterns as a column has scalars. In a fit of 26,000
+  rows and 30 columns that starts with 27 such indicators, two or three
+  columns were written as they are, and which ones depended on the
+  optimization level that the writer was compiled at. Such a column
+  takes its 8 bytes a row, and the matrix is read back to the bit as
+  any other.
 - The trial takes about as long as the factorization did. It is why
   compact saves of the workspaces below take longer. It works in the
   writer's scratch space, which is kept until the save ends: six doubles

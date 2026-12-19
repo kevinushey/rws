@@ -109,21 +109,22 @@ test_that("scalars found on a sample of the rows serve every row", {
     long[7L, 3L] <- long[7L, 3L] * (1 + 2^-52)
 
     # Fewer rows than that, and more columns than the sample has room
-    # for at that many rows.
+    # for at that many rows. The indicators come last: with them first,
+    # the rows fall into as few patterns as a column has scalars, and
+    # which columns the search finds them for varies with the build.
     n <- 26000L
     d <- data.frame(
       group = factor(sample.int(28L, n, TRUE)),
       count = sample.int(40L, n, TRUE),
       price = round(runif(n, 1, 90), 2)
     )
-    wide <- qr(model.matrix(~ group + count + price, d))$qr
+    wide <- qr(model.matrix(~ count + price + group, d))$qr
     expect_identical(ncol(wide), 30L)
 
     for (m in list(long, wide)) {
       bytes <- with_and_without_replay(m)
       expect_true(has_replay(bytes$with))
-      # 0.60 of the wide one where a step is fused, and 0.72 where it is not
-      expect_lt(length(bytes$with), 0.8 * length(bytes$without))
+      expect_lt(length(bytes$with), 0.5 * length(bytes$without))
       expect_true(same_bits(rws_unserialize(bytes$with), m))
     }
   })
