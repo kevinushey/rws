@@ -257,6 +257,13 @@ test_that("a source has to be whole, in the history, and within the most lines",
       expect_identical(has_feature(bytes, 43), rows == 2049L)
       expect_identical(rws_unserialize(bytes), v)
 
+      # After a callback the writer has only the first 24 MiB of a key.
+      v <- list(large, base::sum, large[1:1024, ])
+      bytes <- rws_serialize(v, "compact")
+      expect_identical(has_selection(bytes), rows == 2047L)
+      expect_false(has_feature(bytes, 43))
+      expect_identical(rws_unserialize(bytes), v)
+
       # Only the smaller makes the writer keep the longer history: two of
       # the larger would fill it with copies at a callback.
       other <- large + 1
