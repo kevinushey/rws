@@ -1,0 +1,118 @@
+# Runs the tests, and measures the QR replay with tools/qr-blas.R, with R
+# loading each of several BLAS libraries in turn. A replayed QR matrix
+# (tools/qr-replay.md) takes more or fewer bytes with the BLAS that
+# computed the fit, and CRAN's additional checks run R with Intel MKL and
+# with ATLAS, which no other job here does. Started by hand:
+#
+#   gh workflow run blas.yaml [--ref <branch>]
+#
+# R from setup-r loads libblas.so.3, which Ubuntu points at one library
+# or another as an alternative: OpenBLAS where setup-r leaves it.
+on:
+  push:
+    branches: [feature/478-blas-qr]
+  workflow_dispatch:
+
+name: blas.yaml
+
+permissions: read-all
+
+jobs:
+  blas:
+    runs-on: ubuntu-latest
+
+    name: ${{ matrix.config.name }}
+
+    timeout-minutes: 30
+
+    strategy:
+      fail-fast: false
+      matrix:
+        config:
+          # Ubuntu's builds, which use no instructions that x86-64 lacks
+          # in general, as R's own BLAS does not.
+          - {name: reference BLAS, packages: libblas3 liblapack3, blas: blas/libblas.so.3, lapack: lapack/liblapack.so.3}
+          - {name: ATLAS, packages: libatlas3-base, blas: atlas/libblas.so.3, lapack: atlas/liblapack.so.3}
+          - {name: OpenBLAS, blas: openblas-pthread/libblas.so.3, lapack: openblas-pthread/liblapack.so.3}
+          - {name: MKL 2020, packages: libmkl-rt, blas: libmkl_rt.so, lapack: libmkl_rt.so}
+          # oneMKL as Intel releases it now, from PyPI
+          - {name: oneMKL, pip: mkl}
+
+    env:
+      GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
+      # CRAN's MKL check links MKL's sequential layer
+      MKL_THREADING_LAYER: SEQUENTIAL
+      MKL_INTERFACE_LAYER: GNU,LP64
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Describe the processor
+        run: |
+          lscpu | sed -n 's/^Model name: *//p'
+          grep -o -w -E 'fma|avx2|avx512f' /proc/cpuinfo | sort -u | paste -sd ' '
+
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: release
+          use-public-rspm: true
+
+      - uses: r-lib/actions/setup-r-dependencies@v2
+        with:
+          dependencies: 'c("Depends", "Imports", "LinkingTo", "Suggests")'
+
+      - name: Install the BLAS
+        env:
+          PACKAGES: ${{ matrix.config.packages }}
+          PIP: ${{ matrix.config.pip }}
+          BLAS: ${{ matrix.config.blas }}
+          LAPACK: ${{ matrix.config.lapack }}
+        run: |
+          lib=/usr/lib/x86_64-linux-gnu
+          if test -n "$PACKAGES"; then
+            sudo apt-get update
+            sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $PACKAGES
+          fi
+
+          # MKL loads its other libraries from the directory it is in
+          if test -n "$PIP"; then
+            python3 -m venv "$RUNNER_TEMP/pip"
+            "$RUNNER_TEMP/pip/bin/pip" install --quiet "$PIP"
+            "$RUNNER_TEMP/pip/bin/pip" list
+            BLAS="$RUNNER_TEMP/pip/lib/libmkl_rt.so.2"
+            LAPACK="$BLAS"
+            for name in libblas.so.3 liblapack.so.3; do
+              sudo update-alternatives --install "$lib/$name" "$name-x86_64-linux-gnu" "$BLAS" 1
+            done
+            echo "LD_LIBRARY_PATH=$RUNNER_TEMP/pip/lib" >> "$GITHUB_ENV"
+          else
+            BLAS="$lib/$BLAS"
+            LAPACK="$lib/$LAPACK"
+          fi
+
+          sudo update-alternatives --set libblas.so.3-x86_64-linux-gnu "$BLAS"
+          sudo update-alternatives --set liblapack.so.3-x86_64-linux-gnu "$LAPACK"
+          dpkg-query -W 'libblas3' 'libatlas3-base' 'libopenblas0*' 'libmkl-rt' 2>/dev/null || true
+          echo "EXPECTED_BLAS=$BLAS" >> "$GITHUB_ENV"
+
+      - name: Check that R loads that BLAS
+        run: |
+          Rscript -e 'cat("BLAS:", extSoftVersion()[["BLAS"]], "\nLAPACK:", La_library(), "\n")'
+          loaded=$(Rscript -e 'cat(extSoftVersion()[["BLAS"]])')
+          test "$(realpath "$loaded")" = "$(realpath "$EXPECTED_BLAS")"
+
+      - name: Install rws
+        run: |
+          mkdir "$RUNNER_TEMP/rws-library"
+          MAKEFLAGS=-j4 R CMD INSTALL -l "$RUNNER_TEMP/rws-library" .
+          echo "R_LIBS=$RUNNER_TEMP/rws-library" >> "$GITHUB_ENV"
+
+      - name: Run the tests
+        working-directory: tests
+        run: Rscript run.R
+
+      - name: Measure the QR replay
+        run: |
+          Rscript tools/qr-blas.R "$RUNNER_TEMP/qr-blas.csv"
+          cat "$RUNNER_TEMP/qr-blas.csv"
+          Rscript -e 'knitr::kable(read.csv(commandArgs(TRUE)), "pipe", format.args = list(big.mark = ","))' "$RUNNER_TEMP/qr-blas.csv" >> "$GITHUB_STEP_SUMMARY"
