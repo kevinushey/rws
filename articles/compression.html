@@ -105,8 +105,8 @@ scales in doubles and short numeric fields in lists of records.</td>
 <tr class="even">
 <td><code>"compact"</code></td>
 <td>Search more thoroughly for repeated data and patterns across columns
-when file size matters most. Writes can take longer, and both reads and
-writes can use more memory.</td>
+when file size matters most. Writes can take longer, reads of tables can
+too, and both can use more memory.</td>
 </tr>
 </tbody>
 </table>
@@ -130,6 +130,14 @@ can use an earlier column’s missing positions to restore later columns.
 It compares the cost of storing just the remaining values and a
 reference to those positions with the cost of storing each full
 column.</p>
+<p>In tables of coded records, such as lab results, surveys and event
+logs, a column is often likely but not certain given the columns before
+it: a unit usually follows from the test, a flag from the visit. Compact
+mode can code such a column from those columns and the row before, which
+made the clinical trial tables of our benchmark about half their size.
+The reader then decodes those columns a row at a time, which made
+loading them take 1.5 times as long. Set the environment variable
+<code>RWS_CONTEXTS=0</code> to skip it.</p>
 <div class="section level2">
 <h2 id="compare-two-ways-to-record-the-same-measurements">Compare two ways to record the same measurements<a class="anchor" aria-label="anchor" href="#compare-two-ways-to-record-the-same-measurements"></a>
 </h2>
