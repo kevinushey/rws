@@ -166,6 +166,18 @@ static double dot_separate(const double* x, const double* y, size_t n, double su
   }
   return sum;
 }
+
+/* What dqrdc2 keeps of the diagonal element 'x' of a reflection: dscal
+   multiplies it by the reciprocal of the column's length, and 1 is added
+   in a statement of its own. */
+#if defined(__GNUC__) && !defined(__clang__)
+__attribute__((optimize("fp-contract=off")))
+#endif
+static double kept_element(double x, double reciprocal)
+{
+  double scaled = x * reciprocal;
+  return 1 + scaled;
+}
 #if defined(__clang__)
 # pragma clang fp contract(on)
 #endif
@@ -964,7 +976,7 @@ static int exact_scalars(qr_work* work, const qr_plan* plan, size_t k, bool fuse
   }
 
   if (work->n_kept[fused] == k) {
-    work->kept[fused][k] = 1 + a[k] * plan->reciprocal[k];
+    work->kept[fused][k] = kept_element(a[k], plan->reciprocal[k]);
     work->n_kept[fused] = k + 1;
   }
   return EXACT_RIGHT;
