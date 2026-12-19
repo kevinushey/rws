@@ -138,23 +138,23 @@ can still use a coded one as a key, as here.
 
 | Table | Rows × columns | Before | After | Prototype | Per column |
 | --- | --- | ---: | ---: | ---: | ---: |
-| clinical_trial `adlb` | 83,652 × 115 | 1,030,853 | 416,166 (−59.6%) | −33.8% | −59.9% |
-| clinical_trial `advs` | 65,032 × 105 | 459,567 | 256,397 (−44.2%) | −37.7% | −45.6% |
-| `eventdataR::hospital` | 150,291 × 98 | 349,757 | 238,935 (−31.7%) | −31.9% | −44.5% |
-| health_records `observations` | 299,697 × 8 | 996,172 | 990,432 (−0.6%) | −28.9% | −30.9% |
+| clinical_trial `adlb` | 83,652 × 115 | 1,030,853 | 418,597 (−59.4%) | −33.8% | −59.9% |
+| clinical_trial `advs` | 65,032 × 105 | 459,567 | 253,447 (−44.9%) | −37.7% | −45.6% |
+| `eventdataR::hospital` | 150,291 × 98 | 349,757 | 239,409 (−31.5%) | −31.9% | −44.5% |
+| health_records `observations` | 299,697 × 8 | 996,172 | 996,172 (0.0%) | −28.9% | −30.9% |
 | commutes `od` | 360,924 × 15 | 1,319,141 | 1,143,502 (−13.3%) | −25.2% | −34.0% |
 | health_records `encounters` | 53,346 × 15 | 1,263,843 | 1,171,914 (−7.3%) | −18.4% | −20.7% |
-| flight_tables `flight_weather` | 336,776 × 33 | 2,592,560 | 2,006,295 (−22.6%) | −17.2% | −28.3% |
+| flight_tables `flight_weather` | 336,776 × 33 | 2,592,560 | 2,009,040 (−22.5%) | −17.2% | −28.3% |
 | health_survey `nhanes` | 9,254 × 96 | 441,694 | 361,157 (−18.2%) | −15.0% | −19.1% |
 | baseball `batting` | 128,598 × 22 | 1,178,193 | 1,002,918 (−14.9%) | −13.3% | −15.1% |
-| flights `flights` | 336,776 × 19 | 2,241,802 | 1,659,453 (−26.0%) | −11.7% | −27.0% |
+| flights `flights` | 336,776 × 19 | 2,241,802 | 1,699,552 (−24.2%) | −11.7% | −27.0% |
 | covid `countries` | 229,743 × 10 | 2,141,200 | 2,033,216 (−5.0%) | −7.4% | −7.4% |
 | growth_panel `pwt` | 12,810 × 52 | 1,174,830 | 1,168,370 (−0.5%) | −0.5% | −1.1% |
 
-Their loads took 1.4 to 6 times as long: `adlb` 48 → 89, `hospital` 51
-→ 70, `flights` 30 → 108, `nhanes` 3 → 19. The string columns left out
-below account for most of the gap on `observations` and the commutes
-table.
+The loads of those with a coded column took 1.4 to 7 times as long:
+`adlb` 45 → 75, `hospital` 46 → 66, `flights` 30 → 87, `nhanes` 3 → 20.
+The string columns left out below account for most of the gap on
+`observations` and the commutes table.
 
 ### The workspaces
 
@@ -197,15 +197,15 @@ Times are in milliseconds.
   32,768 rows made the tables about 0.3% smaller.
 - **Screening.** Ranking each key alone on 2,048 rows, and only then
   scoring the best six on the whole sample, cost no bytes on the
-  tables above.
+  tables above at bfe7bd2.
 - **Settings.** Trying the weights and the update of every level took
   1% to 2% off the coded tables: the clinical trial workspace came to
   765,642 bytes with them, and 775,005 without, at an earlier margin.
-- **The margin.** Without a byte per 64 rows, the clinical trial
-  workspace came to 764,970 bytes, the event log to 262,166 and the
-  commutes to 1,164,023, and they loaded in 178, 135 and 93 ms. With it,
-  775,093, 286,335 and 1,177,497 bytes in 141, 75 and 69 ms. A byte per
-  32 rows gave 785,929, 302,985 and 1,213,726 bytes.
+- **The margin.** At bfe7bd2, without a byte per 64 rows, the clinical
+  trial workspace came to 764,970 bytes, the event log to 262,166 and
+  the commutes to 1,164,023, and they loaded in 178, 135 and 93 ms. With
+  it, 775,093, 286,335 and 1,177,497 bytes in 141, 75 and 69 ms. A byte
+  per 32 rows gave 785,929, 302,985 and 1,213,726 bytes.
 
 ## Left out
 
