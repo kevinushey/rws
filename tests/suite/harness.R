@@ -21,6 +21,7 @@ shown <- function(expr) {
 
 test_that <- function(desc, code) {
   state$test <- desc
+  variables <- rws_variables()
 
   # a function, so that on.exit() in a test runs when that test ends
   body <- as.function(list(substitute(code)), envir = parent.frame())
@@ -34,6 +35,34 @@ test_that <- function(desc, code) {
       record(FALSE, paste("error:", conditionMessage(cnd)))
     }
   )
+
+  check_variables(variables)
+  invisible()
+}
+
+# The package's environment variables that are set, by name.
+rws_variables <- function() {
+  values <- unclass(Sys.getenv())
+  values <- values[startsWith(names(values), "RWS_")]
+  values[order(names(values))]
+}
+
+# Fails a test that has left one of the package's environment variables
+# other than it found it, as an on.exit() that replaces the one that
+# would have put it back does, and puts them back, so that the tests after
+# it run as they would have.
+check_variables <- function(before) {
+  after <- rws_variables()
+  if (identical(after, before))
+    return(invisible())
+
+  vars <- union(names(before), names(after))
+  changed <- vars[!mapply(identical, before[vars], after[vars], USE.NAMES = FALSE)]
+  record(FALSE, paste("left changed:", paste(changed, collapse = ", ")))
+
+  Sys.unsetenv(setdiff(names(after), names(before)))
+  if (length(before))
+    do.call(Sys.setenv, as.list(before))
 
   invisible()
 }

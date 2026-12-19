@@ -1,102 +1,100 @@
 test_that("ordered doubles use block-local integer differences without changing bits", {
-  compression_test({
-    Sys.unsetenv(compression_switches)
-    set.seed(207)
-    # Widely spaced increments with small local changes favour the
-    # second difference. Use two full blocks and a short final block.
-    n <- 65536L + 1024L
-    times <- 1.7e9 + cumsum(rexp(n, 10))
-    smooth <- 1 + cumsum(2^24 + cumsum(sample.int(100, n, TRUE))) * 2^-48
-    check <- function(x, method) {
-      x[c(1, 550, 4000, 32768, 32769, 40000, 65537)] <- c(-0, NA_real_, NaN, Inf, -Inf, -NaN, -1)
-      x[1001:1100] <- random_doubles(100)
-      Sys.setenv(RWS_ORDERED = 0)
-      before <- rws_serialize(x, "compact")
-      Sys.unsetenv("RWS_ORDERED")
-      after <- rws_serialize(x, "compact")
-      expect_lt(length(after), length(before))
+  scope_envvars(compression_switches)
+  set.seed(207)
+  # Widely spaced increments with small local changes favour the
+  # second difference. Use two full blocks and a short final block.
+  n <- 65536L + 1024L
+  times <- 1.7e9 + cumsum(rexp(n, 10))
+  smooth <- 1 + cumsum(2^24 + cumsum(sample.int(100, n, TRUE))) * 2^-48
+  check <- function(x, method) {
+    x[c(1, 550, 4000, 32768, 32769, 40000, 65537)] <- c(-0, NA_real_, NaN, Inf, -Inf, -NaN, -1)
+    x[1001:1100] <- random_doubles(100)
+    Sys.setenv(RWS_ORDERED = 0)
+    before <- rws_serialize(x, "compact")
+    Sys.unsetenv("RWS_ORDERED")
+    after <- rws_serialize(x, "compact")
+    expect_lt(length(after), length(before))
+    expect_true(has_feature(after, 22))
+    blocks <- written_blocks(after)
+    methods <- as.integer(after[blocks$payload[blocks$filter == "predict"]])
+    expect_true(method %in% methods)
+    expect_true(identical(after, written_bytes(x, "compact")))
+    Sys.setenv(RWS_ORDERED = 0)
+    y <- rws_unserialize(after)
+    expect_true(identical(writeBin(x, raw()), writeBin(y, raw())))
+    at <- blocks$payload[blocks$filter == "predict"][1L]
+    bad <- after
+    bad[at] <- as.raw(6L)
+    expect_error(rws_unserialize(redigest(bad)), "unknown prediction method")
+    bad[at] <- as.raw(0L)
+    expect_error(rws_unserialize(redigest(bad)), "invalid prediction method")
+    bad <- after
+    bad[at + 1L] <- as.raw(0L)
+    expect_error(rws_unserialize(redigest(bad)), "invalid prediction frame")
+    # An older prediction bit permits entry to the decoder, but
+    # cannot authorize the new methods or the wrong element width.
+    legacy <- after
+    legacy[extension_bytes[1]] <- as.raw(bitwOr(as.integer(legacy[extension_bytes[1]]), 16L))
+    wrong <- legacy
+    start <- length(file_header(after)) + 1L + sum(blocks$written[blocks$payload < at])
+    offset <- varint_at(after, start)[2]
+    expect_identical(wrong[offset], as.raw(0xd0))
+    wrong[offset] <- as.raw(0xc0)
+    expect_error(rws_unserialize(redigest(wrong)), "unknown prediction method")
+    legacy[extension_bytes[2]] <- as.raw(bitwAnd(as.integer(legacy[extension_bytes[2]]), 191L))
+    expect_error(rws_unserialize(redigest(legacy)), "unknown prediction method")
+    after[extension_bytes[2]] <- as.raw(bitwAnd(as.integer(after[extension_bytes[2]]), 191L))
+    expect_error(rws_unserialize(redigest(after)), "unknown block filter|invalid prediction")
+
+    disabled <- rws_serialize(x, TRUE)
+    Sys.unsetenv("RWS_ORDERED")
+    expect_true(identical(disabled, rws_serialize(x, TRUE)))
+    Sys.setenv(RWS_ORDERED = 1)
+    bytes <- rws_serialize(x, TRUE)
+    b <- written_blocks(bytes)
+    predicted <- b$filter == "predict"
+    codes <- as.integer(bytes[b$payload[predicted]])
+    stats <- .Call(rws:::r_rws_diagnostics, x)
+    expect_true(method %in% codes)
+    expect_identical(stats[["first_order"]], as.double(sum(codes == 4L)))
+    expect_identical(stats[["second_order"]], as.double(sum(codes == 5L)))
+    expect_identical(stats[["predict_blocks"]], as.double(sum(predicted)))
+    expect_identical(stats[["predict_bytes"]], as.double(sum(b$written[predicted])))
+  }
+  check(times, 4L)
+  check(smooth, 5L)
+
+  Sys.setenv(RWS_ORDERED = 1, RWS_PREDICT = 1)
+  mixed <- list(times, as.double(sample.int(10000L, 32768L, TRUE)) * 3600)
+  bytes <- rws_serialize(mixed, TRUE)
+  expect_true(has_feature(bytes, 12))
+  expect_true(has_feature(bytes, 22))
+  expect_identical(rws_unserialize(bytes), mixed)
+  Sys.unsetenv(compression_switches)
+
+  # Make exactly 8 or 9 of the 32 sampled neighbours tie with
+  # their distant counterparts. Either block compresses well if tried.
+  for (hits in c(23L, 24L)) {
+    x <- times[1:32768]
+    offset <- 1024L * (seq_len(32L - hits) - 1L)
+    x[offset + 2L] <- x[offset + 513L]
+    Sys.setenv(RWS_ORDERED = 0)
+    before <- rws_serialize(x, "compact")
+    Sys.unsetenv("RWS_ORDERED")
+    after <- rws_serialize(x, "compact")
+    if (hits == 23L)
+      expect_true(identical(before, after))
+    else
       expect_true(has_feature(after, 22))
-      blocks <- written_blocks(after)
-      methods <- as.integer(after[blocks$payload[blocks$filter == "predict"]])
-      expect_true(method %in% methods)
-      expect_true(identical(after, written_bytes(x, "compact")))
-      Sys.setenv(RWS_ORDERED = 0)
-      y <- rws_unserialize(after)
-      expect_true(identical(writeBin(x, raw()), writeBin(y, raw())))
-      at <- blocks$payload[blocks$filter == "predict"][1L]
-      bad <- after
-      bad[at] <- as.raw(6L)
-      expect_error(rws_unserialize(redigest(bad)), "unknown prediction method")
-      bad[at] <- as.raw(0L)
-      expect_error(rws_unserialize(redigest(bad)), "invalid prediction method")
-      bad <- after
-      bad[at + 1L] <- as.raw(0L)
-      expect_error(rws_unserialize(redigest(bad)), "invalid prediction frame")
-      # An older prediction bit permits entry to the decoder, but
-      # cannot authorize the new methods or the wrong element width.
-      legacy <- after
-      legacy[extension_bytes[1]] <- as.raw(bitwOr(as.integer(legacy[extension_bytes[1]]), 16L))
-      wrong <- legacy
-      start <- length(file_header(after)) + 1L + sum(blocks$written[blocks$payload < at])
-      offset <- varint_at(after, start)[2]
-      expect_identical(wrong[offset], as.raw(0xd0))
-      wrong[offset] <- as.raw(0xc0)
-      expect_error(rws_unserialize(redigest(wrong)), "unknown prediction method")
-      legacy[extension_bytes[2]] <- as.raw(bitwAnd(as.integer(legacy[extension_bytes[2]]), 191L))
-      expect_error(rws_unserialize(redigest(legacy)), "unknown prediction method")
-      after[extension_bytes[2]] <- as.raw(bitwAnd(as.integer(after[extension_bytes[2]]), 191L))
-      expect_error(rws_unserialize(redigest(after)), "unknown block filter|invalid prediction")
+    expect_true(identical(writeBin(x, raw()), writeBin(rws_unserialize(after), raw())))
+  }
 
-      disabled <- rws_serialize(x, TRUE)
-      Sys.unsetenv("RWS_ORDERED")
-      expect_true(identical(disabled, rws_serialize(x, TRUE)))
-      Sys.setenv(RWS_ORDERED = 1)
-      bytes <- rws_serialize(x, TRUE)
-      b <- written_blocks(bytes)
-      predicted <- b$filter == "predict"
-      codes <- as.integer(bytes[b$payload[predicted]])
-      stats <- .Call(rws:::r_rws_diagnostics, x)
-      expect_true(method %in% codes)
-      expect_identical(stats[["first_order"]], as.double(sum(codes == 4L)))
-      expect_identical(stats[["second_order"]], as.double(sum(codes == 5L)))
-      expect_identical(stats[["predict_blocks"]], as.double(sum(predicted)))
-      expect_identical(stats[["predict_bytes"]], as.double(sum(b$written[predicted])))
-    }
-    check(times, 4L)
-    check(smooth, 5L)
-
-    Sys.setenv(RWS_ORDERED = 1, RWS_PREDICT = 1)
-    mixed <- list(times, as.double(sample.int(10000L, 32768L, TRUE)) * 3600)
-    bytes <- rws_serialize(mixed, TRUE)
-    expect_true(has_feature(bytes, 12))
-    expect_true(has_feature(bytes, 22))
-    expect_identical(rws_unserialize(bytes), mixed)
-    Sys.unsetenv(compression_switches)
-
-    # Make exactly 8 or 9 of the 32 sampled neighbours tie with
-    # their distant counterparts. Either block compresses well if tried.
-    for (hits in c(23L, 24L)) {
-      x <- times[1:32768]
-      offset <- 1024L * (seq_len(32L - hits) - 1L)
-      x[offset + 2L] <- x[offset + 513L]
-      Sys.setenv(RWS_ORDERED = 0)
-      before <- rws_serialize(x, "compact")
-      Sys.unsetenv("RWS_ORDERED")
-      after <- rws_serialize(x, "compact")
-      if (hits == 23L)
-        expect_true(identical(before, after))
-      else
-        expect_true(has_feature(after, 22))
-      expect_true(identical(writeBin(x, raw()), writeBin(rws_unserialize(after), raw())))
-    }
-
-    for (x in list(sample(times), runif(n), rnorm(n))) {
-      Sys.setenv(RWS_ORDERED = 0)
-      before <- rws_serialize(x, "compact")
-      Sys.unsetenv("RWS_ORDERED")
-      expect_true(identical(before, rws_serialize(x, "compact")))
-    }
-  })
+  for (x in list(sample(times), runif(n), rnorm(n))) {
+    Sys.setenv(RWS_ORDERED = 0)
+    before <- rws_serialize(x, "compact")
+    Sys.unsetenv("RWS_ORDERED")
+    expect_true(identical(before, rws_serialize(x, "compact")))
+  }
 })
 
 test_that("ordered predictions decode known zigzag codes in little-endian planes", {

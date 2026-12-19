@@ -291,9 +291,7 @@ test_that("doubles are packed alike wherever in a block the odd element is", {
 
 test_that("doubles are packed alike whatever their elements turn into late in a block", {
   # A one-column row dictionary could replace the blocks this test reads.
-  old <- Sys.getenv("RWS_MATRIX_ROWS", unset = NA_character_)
-  on.exit(if (is.na(old)) Sys.unsetenv("RWS_MATRIX_ROWS") else Sys.setenv(RWS_MATRIX_ROWS = old))
-  Sys.setenv(RWS_MATRIX_ROWS = 0)
+  scope_envvars(RWS_MATRIX_ROWS = 0)
 
   n <- 5000
   quiet_na <- NA_real_ + 1
@@ -522,106 +520,101 @@ test_that("each byte of the elements of a block is compressed by itself", {
 })
 
 test_that("compact finds repeated doubles in the middle of a block", {
-  compression_test({
-    set.seed(125)
-    n <- block_length(1)
-    x <- rnorm(n)
-    # Leave distinct values at both ends and around the one-third marks.
-    interior <- c(1025:10000, 12001:21000, 23001:31000)
-    x[sample(interior, 17000)] <- 0
-    x[1:6] <- c(NA_real_, -0, NaN, -NaN, Inf, -Inf)
+  scope_compression_test()
+  set.seed(125)
+  n <- block_length(1)
+  x <- rnorm(n)
+  # Leave distinct values at both ends and around the one-third marks.
+  interior <- c(1025:10000, 12001:21000, 23001:31000)
+  x[sample(interior, 17000)] <- 0
+  x[1:6] <- c(NA_real_, -0, NaN, -NaN, Inf, -Inf)
 
-    bytes <- rws_serialize(x, "compact")
-    blocks <- written_blocks(bytes)
-    expect_identical(blocks$filter[blocks$size == 8 * n], "none")
-    expect_true(blocks$compressed[blocks$size == 8 * n])
-    expect_true(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE))
-  })
+  bytes <- rws_serialize(x, "compact")
+  blocks <- written_blocks(bytes)
+  expect_identical(blocks$filter[blocks$size == 8 * n], "none")
+  expect_true(blocks$compressed[blocks$size == 8 * n])
+  expect_true(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE))
 })
 
 test_that("compact matches the fractional parts of distinct doubles", {
-  compression_test({
-    set.seed(124)
-    n <- block_length(1)
-    # Like residuals for integer observations with repeated fitted values.
-    # Each integer and fraction pair occurs only once.
-    k <- sample.int(256L * 512L, n) - 1L
-    x <- 256 + k %/% 512L + runif(512L)[1L + k %% 512L]
-    expect_identical(anyDuplicated(x), 0L)
+  scope_compression_test()
+  set.seed(124)
+  n <- block_length(1)
+  # Like residuals for integer observations with repeated fitted values.
+  # Each integer and fraction pair occurs only once.
+  k <- sample.int(256L * 512L, n) - 1L
+  x <- 256 + k %/% 512L + runif(512L)[1L + k %% 512L]
+  expect_identical(anyDuplicated(x), 0L)
 
-    bytes <- rws_serialize(x, "compact")
-    blocks <- written_blocks(bytes)
-    expect_identical(blocks$filter[blocks$size == 8 * n], "none")
-    expect_true(blocks$compressed[blocks$size == 8 * n])
-    expect_true(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE))
-  })
+  bytes <- rws_serialize(x, "compact")
+  blocks <- written_blocks(bytes)
+  expect_identical(blocks$filter[blocks$size == 8 * n], "none")
+  expect_true(blocks$compressed[blocks$size == 8 * n])
+  expect_true(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE))
 })
 
 test_that("compact can match double planes that differ at the start", {
-  compression_test({
-    set.seed(411)
-    n <- block_length(1)
-    # Six noisy planes, two of which agree in the middle half.
-    bytes <- matrix(random_raw(8 * n), nrow = 8L)
-    bytes[7:8, ] <- as.raw(c(240, 63))
-    middle <- (n / 4 + 1):(3 * n / 4)
-    bytes[2, middle] <- bytes[1, middle]
-    x <- readBin(as.vector(bytes), "double", n, endian = "little")
-    result <- rws_serialize(x, "compact")
-    expect_lt(length(result), 5.75 * n)
-    expect_true(identical(rws_unserialize(result), x, num.eq = FALSE, single.NA = FALSE))
-  })
+  scope_compression_test()
+  set.seed(411)
+  n <- block_length(1)
+  # Six noisy planes, two of which agree in the middle half.
+  bytes <- matrix(random_raw(8 * n), nrow = 8L)
+  bytes[7:8, ] <- as.raw(c(240, 63))
+  middle <- (n / 4 + 1):(3 * n / 4)
+  bytes[2, middle] <- bytes[1, middle]
+  x <- readBin(as.vector(bytes), "double", n, endian = "little")
+  result <- rws_serialize(x, "compact")
+  expect_lt(length(result), 5.75 * n)
+  expect_true(identical(rws_unserialize(result), x, num.eq = FALSE, single.NA = FALSE))
 })
 
 test_that("compact skips both extra frames starting at 64 KiB of unrelated doubles", {
-  compression_test({
-    set.seed(196)
-    # The high four bytes are different constants (0x3ff01234).
-    # The low four vary independently of them and never repeat as a group.
-    values <- 1 + 0x1234 * 2^-20 + sample.int(2^30, 8193L) * 2^-52
-    for (n in 8191:8193) {
-      x <- values[seq_len(n)]
-      trials <- .Call(rws:::r_rws_compact_trials, x)
-      expect_identical(trials, if (n < 8192) c(1, 1) else c(0, 0))
+  scope_compression_test()
+  set.seed(196)
+  # The high four bytes are different constants (0x3ff01234).
+  # The low four vary independently of them and never repeat as a group.
+  values <- 1 + 0x1234 * 2^-20 + sample.int(2^30, 8193L) * 2^-52
+  for (n in 8191:8193) {
+    x <- values[seq_len(n)]
+    trials <- .Call(rws:::r_rws_compact_trials, x)
+    expect_identical(trials, if (n < 8192) c(1, 1) else c(0, 0))
 
-      bytes <- rws_serialize(x, "compact")
-      expect_true(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE))
-    }
-  })
+    bytes <- rws_serialize(x, "compact")
+    expect_true(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE))
+  }
 })
 
 test_that("compact tries more frames when separate planes save little", {
-  compression_test({
-    set.seed(831)
-    n <- 8192L
-    low <- sample.int(2^30, n)
-    noisy <- sample.int(0x7fe00000, n, replace = TRUE)
-    steady <- rep(0x3ff01234L, n)
+  scope_compression_test()
+  set.seed(831)
+  n <- 8192L
+  low <- sample.int(2^30, n)
+  noisy <- sample.int(0x7fe00000, n, replace = TRUE)
+  steady <- rep(0x3ff01234L, n)
 
-    # Put repeats only at the end. These words are outside the sample
-    # above and have different bytes, so the planes still don't match.
-    words <- 0x44332210L + 1:8
-    trials <- function(high, suffix) {
-      bits <- low
-      bits[n - length(suffix) + seq_along(suffix)] <- suffix
-      bytes <- writeBin(as.vector(rbind(bits, high)), raw(), endian = "little")
-      x <- readBin(bytes, "double", n, endian = "little")
-      .Call(rws:::r_rws_compact_trials, x)
-    }
+  # Put repeats only at the end. These words are outside the sample
+  # above and have different bytes, so the planes still don't match.
+  words <- 0x44332210L + 1:8
+  trials <- function(high, suffix) {
+    bits <- low
+    bits[n - length(suffix) + seq_along(suffix)] <- suffix
+    bytes <- writeBin(as.vector(rbind(bits, high)), raw(), endian = "little")
+    x <- readBin(bytes, "double", n, endian = "little")
+    .Call(rws:::r_rws_compact_trials, x)
+  }
 
-    # With noisy high bytes, try a combined frame even without a match
-    # and an unshuffled one as soon as two distinct low words repeat.
-    two <- rep(words[1:2], each = 2L)
-    expect_identical(trials(noisy, rep(words[1], 2)), c(0, 1))
-    expect_identical(trials(noisy, two), c(1, 1))
-    expect_identical(trials(steady, two), c(0, 0))
+  # With noisy high bytes, try a combined frame even without a match
+  # and an unshuffled one as soon as two distinct low words repeat.
+  two <- rep(words[1:2], each = 2L)
+  expect_identical(trials(noisy, rep(words[1], 2)), c(0, 1))
+  expect_identical(trials(noisy, two), c(1, 1))
+  expect_identical(trials(steady, two), c(0, 0))
 
-    # Otherwise ask for eight distinct matches or 24 repeats of one word.
-    expect_identical(trials(steady, rep(words[1:7], each = 2L)), c(0, 0))
-    expect_identical(trials(steady, rep(words, each = 2L)), c(1, 0))
-    expect_identical(trials(steady, rep(words[1], 24)), c(0, 0))
-    expect_identical(trials(steady, rep(words[1], 25)), c(1, 0))
-  })
+  # Otherwise ask for eight distinct matches or 24 repeats of one word.
+  expect_identical(trials(steady, rep(words[1:7], each = 2L)), c(0, 0))
+  expect_identical(trials(steady, rep(words, each = 2L)), c(1, 0))
+  expect_identical(trials(steady, rep(words[1], 24)), c(0, 0))
+  expect_identical(trials(steady, rep(words[1], 25)), c(1, 0))
 })
 
 test_that("plain compression of repeated doubles is tried again when the values change", {
@@ -703,13 +696,12 @@ test_that("a frame of one raw block is the frame that Zstandard gives bytes that
 })
 
 test_that("elements that compress to very little are compressed as a whole", {
-  compression_test({
-    # A frame costs some tens of bytes, which is most of what there is to
-    # one here.
-    expect_identical(zstd_frames(seq(0, by = 0.25, length.out = 5000)), 1L)
-    expect_identical(zstd_frames(rep(c(3L, 1000000L, -7L), each = 1000, length.out = 60000)), 1L)
-    expect_identical(zstd_frames(seq_len(30000) / 7), 1L)
-  })
+  scope_compression_test()
+  # A frame costs some tens of bytes, which is most of what there is to
+  # one here.
+  expect_identical(zstd_frames(seq(0, by = 0.25, length.out = 5000)), 1L)
+  expect_identical(zstd_frames(rep(c(3L, 1000000L, -7L), each = 1000, length.out = 60000)), 1L)
+  expect_identical(zstd_frames(seq_len(30000) / 7), 1L)
 })
 
 test_that("a block of one element over and over is written as its header", {
@@ -776,9 +768,7 @@ test_that("blocks of one element over and over round-trip bit for bit", {
 
 test_that("blocks that pack as the one before them did are only packed", {
   # Prediction can also encode the runs in the double blocks below.
-  old <- Sys.getenv("RWS_PREDICT", unset = NA_character_)
-  on.exit(if (is.na(old)) Sys.unsetenv("RWS_PREDICT") else Sys.setenv(RWS_PREDICT = old))
-  Sys.setenv(RWS_PREDICT = 0)
+  scope_envvars(RWS_PREDICT = 0)
 
   set.seed(6)
   block <- block_length(1L)
@@ -902,7 +892,8 @@ test_that("a block that is not like the one before it is written as it would be 
 })
 
 # Keep delta encoding from replacing the shuffled blocks under test.
-test_that("blocks that shuffle as the one before them did are not packed", compression_test({
+test_that("blocks that shuffle as the one before them did are not packed", {
+  scope_compression_test()
   set.seed(35)
   block <- block_length(1L)
   top <- as.integer(2^24)
@@ -960,7 +951,7 @@ test_that("blocks that shuffle as the one before them did are not packed", compr
   x <- list(rep(ordered, 2), phrased[seq_len(2 * block)])
   expect_identical(payload_blocks(x)$filter, rep(c("shuffle", "pack"), c(2, 2)))
   expect_compressed_roundtrip(x)
-}))
+})
 
 test_that("a block that is not like one that was not packed is written as it would be alone", {
   set.seed(350)
@@ -1022,9 +1013,7 @@ test_that("a block that is not like one that was not packed is written as it wou
 
 test_that("planes between two that still do not compress are written as they are", {
   # An adjacent predictor can see the counting bytes in these planes.
-  old <- Sys.getenv("RWS_PREDICT", unset = NA_character_)
-  on.exit(if (is.na(old)) Sys.unsetenv("RWS_PREDICT") else Sys.setenv(RWS_PREDICT = old))
-  Sys.setenv(RWS_PREDICT = 0)
+  scope_envvars(RWS_PREDICT = 0)
 
   set.seed(36)
   doubles <- block_length(1)
@@ -1098,9 +1087,7 @@ test_that("planes between two that still do not compress are written as they are
 
 test_that("planes are compressed where one of those around them has come to compress", {
   # A one-column row dictionary could replace the blocks this test reads.
-  old <- Sys.getenv("RWS_MATRIX_ROWS", unset = NA_character_)
-  on.exit(if (is.na(old)) Sys.unsetenv("RWS_MATRIX_ROWS") else Sys.setenv(RWS_MATRIX_ROWS = old))
-  Sys.setenv(RWS_MATRIX_ROWS = 0)
+  scope_envvars(RWS_MATRIX_ROWS = 0)
 
   set.seed(366)
   doubles <- block_length(1)
@@ -1215,12 +1202,10 @@ test_that("balanced leaves prediction keys unmade past a look for an interrupt",
   # Before a callback, balanced makes the keys it put off, as R code could
   # change the vectors they come from. A look that finds no interrupt is
   # no callback.
-  compression_test({
-    Sys.unsetenv("RWS_PREDICT")
-    set.seed(253)
-    x <- list(sample.int(5000L, 131072L, TRUE), random_raw(2^24 + 2^20))
-    expect_identical(.Call(rws:::r_rws_diagnostics, x)[["predict_key_rows"]], 0)
-  })
+  scope_compression_test(on = "RWS_PREDICT")
+  set.seed(253)
+  x <- list(sample.int(5000L, 131072L, TRUE), random_raw(2^24 + 2^20))
+  expect_identical(.Call(rws:::r_rws_diagnostics, x)[["predict_key_rows"]], 0)
 })
 
 test_that("serializing to memory with compression gives the bytes that writing to a file does", {
@@ -1729,28 +1714,26 @@ test_that("the method byte of the double dictionary is refused", {
 })
 
 test_that("vectors once written as chunks or a double dictionary are written without them", {
-  compression_test({
-    Sys.unsetenv(compression_switches)
-    set.seed(433)
-    # What the two encodings were for: a copy of the vector before it with
-    # an element gone, and doubles that repeat far apart.
-    x <- random_integers(300000L)
-    shifted <- list(x, x[-1L])
-    values <- rnorm(5000L)
-    repeated <- c(values, sample(values, 90001L, TRUE))
-    for (mode in c("balanced", "compact")) {
-      bytes <- rws_serialize(shifted, mode)
-      expect_false(has_feature(bytes, 29))
-      expect_identical(rws_unserialize(bytes), shifted)
+  scope_envvars(compression_switches)
+  set.seed(433)
+  # What the two encodings were for: a copy of the vector before it with
+  # an element gone, and doubles that repeat far apart.
+  x <- random_integers(300000L)
+  shifted <- list(x, x[-1L])
+  values <- rnorm(5000L)
+  repeated <- c(values, sample(values, 90001L, TRUE))
+  for (mode in c("balanced", "compact")) {
+    bytes <- rws_serialize(shifted, mode)
+    expect_false(has_feature(bytes, 29))
+    expect_identical(rws_unserialize(bytes), shifted)
 
-      # A one-column row dictionary would take these.
-      Sys.setenv(RWS_MATRIX_ROWS = 0)
-      bytes <- rws_serialize(repeated, mode)
-      Sys.unsetenv("RWS_MATRIX_ROWS")
-      expect_false(has_feature(bytes, 27))
-      expect_identical(rws_unserialize(bytes), repeated)
-    }
-  })
+    # A one-column row dictionary would take these.
+    Sys.setenv(RWS_MATRIX_ROWS = 0)
+    bytes <- rws_serialize(repeated, mode)
+    Sys.unsetenv("RWS_MATRIX_ROWS")
+    expect_false(has_feature(bytes, 27))
+    expect_identical(rws_unserialize(bytes), repeated)
+  }
 })
 
 test_that("the length that marked vector chunks is read as a length", {
@@ -2006,9 +1989,7 @@ test_that("diagnostics account for exactly the compressed stream", {
 
 test_that("Numeric palettes preserve distinct bit patterns", {
   set.seed(97)
-  old <- Sys.getenv("RWS_PALETTE", unset = NA_character_)
-  on.exit(if (is.na(old)) Sys.unsetenv("RWS_PALETTE") else Sys.setenv(RWS_PALETTE = old))
-  Sys.setenv(RWS_PALETTE = "1")
+  scope_envvars(RWS_PALETTE = "1")
   compare <- function(x) {
     Sys.unsetenv("RWS_PALETTE")
     before <- rws_serialize(x, TRUE)
@@ -2030,32 +2011,28 @@ test_that("Numeric palettes preserve distinct bit patterns", {
 })
 
 test_that("palettes keep first-use order and check the last index at both widths", {
-  compression_test({
-    Sys.setenv(RWS_PALETTE = 1)
-    set.seed(264)
-    ids <- c(0:8, sample(0:8, 8194L, TRUE))
-    for (values in list(sample.int(2^30, 9L), c(runif(5), -0, 0, NA_real_, NaN))) {
-      x <- values[ids + 1L]
-      bytes <- rws_serialize(x)
-      blocks <- written_blocks(bytes)
-      expect_identical(blocks$filter[2], "palette")
-      payload <- c(writeBin(9L, raw(), size = 2), writeBin(values, raw()), packed_codes(ids, 4))
-      at <- blocks$payload[2] - 1L
-      expect_identical(bytes[at + seq_along(payload)], payload)
-      expect_identical(writeBin(rws_unserialize(bytes), raw()), writeBin(x, raw()))
+  scope_compression_test(RWS_PALETTE = 1)
+  set.seed(264)
+  ids <- c(0:8, sample(0:8, 8194L, TRUE))
+  for (values in list(sample.int(2^30, 9L), c(runif(5), -0, 0, NA_real_, NaN))) {
+    x <- values[ids + 1L]
+    bytes <- rws_serialize(x)
+    blocks <- written_blocks(bytes)
+    expect_identical(blocks$filter[2], "palette")
+    payload <- c(writeBin(9L, raw(), size = 2), writeBin(values, raw()), packed_codes(ids, 4))
+    at <- blocks$payload[2] - 1L
+    expect_identical(bytes[at + seq_along(payload)], payload)
+    expect_identical(writeBin(rws_unserialize(bytes), raw()), writeBin(x, raw()))
 
-      # An odd number of four-bit indices leaves one in the last byte.
-      bytes[at + length(payload)] <- as.raw(9)
-      expect_error(rws_unserialize(redigest(bytes)), "invalid palette index")
-    }
-  })
+    # An odd number of four-bit indices leaves one in the last byte.
+    bytes[at + length(payload)] <- as.raw(9)
+    expect_error(rws_unserialize(redigest(bytes)), "invalid palette index")
+  }
 })
 
 test_that("Ordered integers and exact decimals can use adjacent differences", {
   set.seed(98)
-  old <- Sys.getenv("RWS_DELTA", unset = NA_character_)
-  on.exit(if (is.na(old)) Sys.unsetenv("RWS_DELTA") else Sys.setenv(RWS_DELTA = old))
-  Sys.setenv(RWS_DELTA = "1")
+  scope_envvars(RWS_DELTA = "1")
   compare <- function(x) {
     Sys.setenv(RWS_DELTA = 0)
     before <- rws_serialize(x, TRUE)
@@ -2081,48 +2058,46 @@ test_that("Ordered integers and exact decimals can use adjacent differences", {
 })
 
 test_that("integer deltas preserve signed differences and partial groups of codes", {
-  compression_test({
-    Sys.setenv(RWS_DELTA = 1)
-    set.seed(264)
-    # Only the first group contains the minimum and only the tail contains
-    # the maximum. Losing either would leave a two-bit range.
-    steps <- sample(-2:0, 8197L, TRUE)
-    steps[256L] <- -3L
-    steps[length(steps)] <- 1L
-    x <- cumsum(c(-100L, steps))
-    bytes <- rws_serialize(x)
-    blocks <- written_blocks(bytes)
-    expect_identical(blocks$filter[2], "delta")
-    codes <- packed_codes(steps + 3L, 3)
-    expect_identical(bytes[blocks$payload[2] + 18L + seq_along(codes)], codes)
-    expect_identical(rws_unserialize(bytes), x)
+  scope_compression_test(RWS_DELTA = 1)
+  set.seed(264)
+  # Only the first group contains the minimum and only the tail contains
+  # the maximum. Losing either would leave a two-bit range.
+  steps <- sample(-2:0, 8197L, TRUE)
+  steps[256L] <- -3L
+  steps[length(steps)] <- 1L
+  x <- cumsum(c(-100L, steps))
+  bytes <- rws_serialize(x)
+  blocks <- written_blocks(bytes)
+  expect_identical(blocks$filter[2], "delta")
+  codes <- packed_codes(steps + 3L, 3)
+  expect_identical(bytes[blocks$payload[2] + 18L + seq_along(codes)], codes)
+  expect_identical(rws_unserialize(bytes), x)
 
-    # The span needs all 32 bits. Move the minimum through all four lanes
-    # and put the maximum at the end of each possible tail.
-    for (n in 8192:8195) {
-      offsets <- sample(1:3, n, TRUE)
-      offsets[n - 7L] <- 0L
-      offsets[n] <- 4L
-      wide <- as.integer(cumsum(c(-1500000000, 350000 + offsets)))
-      for (sign in c(1L, -1L)) {
-        bytes <- rws_serialize(sign * wide)
-        blocks <- written_blocks(bytes)
-        expect_identical(blocks$filter[2], "delta")
-        codes <- packed_codes(if (sign > 0) offsets else 4L - offsets, 3)
-        expect_identical(bytes[blocks$payload[2] + 18L + seq_along(codes)], codes)
-        expect_identical(rws_unserialize(bytes), sign * wide)
-      }
+  # The span needs all 32 bits. Move the minimum through all four lanes
+  # and put the maximum at the end of each possible tail.
+  for (n in 8192:8195) {
+    offsets <- sample(1:3, n, TRUE)
+    offsets[n - 7L] <- 0L
+    offsets[n] <- 4L
+    wide <- as.integer(cumsum(c(-1500000000, 350000 + offsets)))
+    for (sign in c(1L, -1L)) {
+      bytes <- rws_serialize(sign * wide)
+      blocks <- written_blocks(bytes)
+      expect_identical(blocks$filter[2], "delta")
+      codes <- packed_codes(if (sign > 0) offsets else 4L - offsets, 3)
+      expect_identical(bytes[blocks$payload[2] + 18L + seq_along(codes)], codes)
+      expect_identical(rws_unserialize(bytes), sign * wide)
     }
+  }
 
-    # The missing value does not advance the predictor.
-    expect_compressed_roundtrip(append(x, NA_integer_, after = 4096L))
-    # Subtracting in 32 bits would make the two huge jumps look like
-    # small steps that fit in the same few bits as the rest.
-    edge <- -2147483647L
-    extremes <- c(edge, -edge, edge, edge + cumsum(steps + 3L))
-    expect_false(any(written_blocks(rws_serialize(extremes))$filter == "delta"))
-    expect_compressed_roundtrip(extremes)
-  })
+  # The missing value does not advance the predictor.
+  expect_compressed_roundtrip(append(x, NA_integer_, after = 4096L))
+  # Subtracting in 32 bits would make the two huge jumps look like
+  # small steps that fit in the same few bits as the rest.
+  edge <- -2147483647L
+  extremes <- c(edge, -edge, edge, edge + cumsum(steps + 3L))
+  expect_false(any(written_blocks(rws_serialize(extremes))$filter == "delta"))
+  expect_compressed_roundtrip(extremes)
 })
 
 test_that("delta headers and reconstructed ranges are checked independently", {
@@ -2149,9 +2124,7 @@ test_that("delta headers and reconstructed ranges are checked independently", {
 })
 
 test_that("large and long-tailed dictionaries have bounded chunks and explicit escapes", {
-  old <- Sys.getenv("RWS_LARGE_DICTIONARIES", unset = NA_character_)
-  on.exit(if (is.na(old)) Sys.unsetenv("RWS_LARGE_DICTIONARIES") else Sys.setenv(RWS_LARGE_DICTIONARIES = old))
-  Sys.setenv(RWS_LARGE_DICTIONARIES = "1")
+  scope_envvars(RWS_LARGE_DICTIONARIES = "1")
   set.seed(95)
   labels <- sprintf("id-%05d", 1:12000)
   large <- sample(rep(labels[1:5500], 11))
@@ -2171,35 +2144,32 @@ test_that("large and long-tailed dictionaries have bounded chunks and explicit e
 })
 
 test_that("the index of a large dictionary does not cut later text off from earlier text", {
-  compression_test({
-    Sys.unsetenv(compression_switches)
-    set.seed(432)
-    word <- function(n, size) vapply(seq_len(n), function(i) paste(sample(letters, size, TRUE), collapse = ""), "")
+  scope_envvars(compression_switches)
+  set.seed(432)
+  word <- function(n, size) vapply(seq_len(n), function(i) paste(sample(letters, size, TRUE), collapse = ""), "")
 
-    # As in the github_events workspace of tools/workspaces.R (#432): the
-    # links repeat the ids, and between the two is a column that takes a
-    # large dictionary. Its index is a block with a filter.
-    ids <- word(9000, 24)
-    people <- word(5000, 10)
-    authors <- sample(c(rep(people[1:1500], 5), people[1501:5000]))
-    links <- paste0("https://example.org/items/", ids)
-    x <- list(ids, authors, links)
+  # As in the github_events workspace of tools/workspaces.R (#432): the
+  # links repeat the ids, and between the two is a column that takes a
+  # large dictionary. Its index is a block with a filter.
+  ids <- word(9000, 24)
+  people <- word(5000, 10)
+  authors <- sample(c(rep(people[1:1500], 5), people[1501:5000]))
+  links <- paste0("https://example.org/items/", ids)
+  x <- list(ids, authors, links)
 
-    kept <- rws_serialize(x, "compact")
-    expect_true(bitwAnd(as.integer(kept[flags_byte]), 0x10L) != 0L)
-    expect_true(has_feature(kept, 38))
-    expect_true(identical(rws_unserialize(kept), x))
+  kept <- rws_serialize(x, "compact")
+  expect_true(bitwAnd(as.integer(kept[flags_byte]), 0x10L) != 0L)
+  expect_true(has_feature(kept, 38))
+  expect_true(identical(rws_unserialize(kept), x))
 
-    Sys.setenv(RWS_LARGE_DICTIONARIES = 0)
-    ordinary <- rws_serialize(x, "compact")
-    expect_false(bitwAnd(as.integer(ordinary[flags_byte]), 0x10L) != 0L)
-    expect_lt(length(kept), length(ordinary))
-  })
+  Sys.setenv(RWS_LARGE_DICTIONARIES = 0)
+  ordinary <- rws_serialize(x, "compact")
+  expect_false(bitwAnd(as.integer(ordinary[flags_byte]), 0x10L) != 0L)
+  expect_lt(length(kept), length(ordinary))
 })
 
 test_that("a large dictionary is kept only where its index is smaller than the references", {
-  old <- Sys.getenv("RWS_LARGE_DICTIONARIES", unset = NA_character_)
-  on.exit(if (is.na(old)) Sys.unsetenv("RWS_LARGE_DICTIONARIES") else Sys.setenv(RWS_LARGE_DICTIONARIES = old))
+  scope_envvars("RWS_LARGE_DICTIONARIES")
   compact_size <- function(x, value) {
     if (is.na(value))
       Sys.unsetenv("RWS_LARGE_DICTIONARIES")
@@ -2276,9 +2246,7 @@ test_that("a large dictionary is kept only where its index is smaller than the r
 
 test_that("Sparse numeric patches keep the exact bytes of exceptions", {
   set.seed(96)
-  old <- Sys.getenv("RWS_PATCHES", unset = NA_character_)
-  on.exit(if (is.na(old)) Sys.unsetenv("RWS_PATCHES") else Sys.setenv(RWS_PATCHES = old))
-  Sys.setenv(RWS_PATCHES = "1")
+  scope_envvars(RWS_PATCHES = "1")
   compare <- function(x) {
     Sys.unsetenv("RWS_PATCHES")
     before <- rws_serialize(x, TRUE)
@@ -2353,28 +2321,27 @@ test_that("patch records must describe valid positions and lengths", {
 })
 
 test_that("a stream marks all the numeric filters selected across its blocks", {
-  compression_test({
-    options <- c("RWS_PALETTE", "RWS_DELTA", "RWS_PATCHES", "RWS_PREDICT")
-    set_compression_switches("1", options)
-    set.seed(112)
-    counts <- sample.int(511L, 65536L, TRUE)
-    counts[1:2] <- c(1L, 511L)
-    counts[c(101, 30001, 60001)] <- c(NA_integer_, -2000000000L, 2000000000L)
-    x <- list(
-      sample(runif(1000L), 32768L, TRUE),
-      cumsum(sample.int(8L, 65536L, TRUE)),
-      counts,
-      as.double(sample.int(10000L, 32768L, TRUE)) * 3600
-    )
-    bytes <- rws_serialize(x, TRUE)
-    stats <- .Call(rws:::r_rws_diagnostics, x)
-    expect_true(all(stats[c("palette_blocks", "delta_blocks", "patches_blocks")] > 0))
-    expect_gt(stats[["predict_blocks"]], 0)
-    expect_identical(as.integer(bytes[extension_bytes[1]]), 23L)
-    expect_serialized_as_written(x, TRUE)
-    Sys.unsetenv(options)
-    expect_true(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE))
-  })
+  scope_compression_test()
+  options <- c("RWS_PALETTE", "RWS_DELTA", "RWS_PATCHES", "RWS_PREDICT")
+  set_compression_switches("1", options)
+  set.seed(112)
+  counts <- sample.int(511L, 65536L, TRUE)
+  counts[1:2] <- c(1L, 511L)
+  counts[c(101, 30001, 60001)] <- c(NA_integer_, -2000000000L, 2000000000L)
+  x <- list(
+    sample(runif(1000L), 32768L, TRUE),
+    cumsum(sample.int(8L, 65536L, TRUE)),
+    counts,
+    as.double(sample.int(10000L, 32768L, TRUE)) * 3600
+  )
+  bytes <- rws_serialize(x, TRUE)
+  stats <- .Call(rws:::r_rws_diagnostics, x)
+  expect_true(all(stats[c("palette_blocks", "delta_blocks", "patches_blocks")] > 0))
+  expect_gt(stats[["predict_blocks"]], 0)
+  expect_identical(as.integer(bytes[extension_bytes[1]]), 23L)
+  expect_serialized_as_written(x, TRUE)
+  Sys.unsetenv(options)
+  expect_true(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE))
 })
 
 test_that("the text experiment compares frames and leaves numeric and raw payloads alone", {
@@ -2382,9 +2349,7 @@ test_that("the text experiment compares frames and leaves numeric and raw payloa
   text <- paste(sample(c(letters, state.name), 40000, TRUE), collapse = " ")
   values <- list(runif(32768), sample(runif(50), 65536, TRUE), charToRaw(text))
   encode <- function(x) rws_serialize(x, TRUE)
-  old <- Sys.getenv("RWS_TEXT_ZSTD", unset = NA_character_)
-  on.exit(if (is.na(old)) Sys.unsetenv("RWS_TEXT_ZSTD") else Sys.setenv(RWS_TEXT_ZSTD = old))
-  Sys.unsetenv("RWS_TEXT_ZSTD")
+  scope_envvars("RWS_TEXT_ZSTD")
   before <- lapply(values, encode)
   fast <- encode(text)
   Sys.setenv(RWS_TEXT_ZSTD = "1")
@@ -2394,42 +2359,40 @@ test_that("the text experiment compares frames and leaves numeric and raw payloa
 })
 
 test_that("compact compares text frames even when small payloads share a block", {
-  compression_test({
-    set.seed(200)
-    text <- paste(sample(c(letters, state.name), 20000, TRUE), collapse = " ")
-    mixed <- list(text, 1L)
-    # The same bytes as two buffered raw vectors only have a few tags.
-    raw <- list(charToRaw(substr(text, 1, 50000)), charToRaw(substring(text, 50001)))
-    encode <- function(x) rws_serialize(x, "compact")
-    before <- encode(mixed)
-    payload <- encode(raw)
-    Sys.unsetenv("RWS_TEXT_ZSTD")
-    bytes <- encode(mixed)
-    expect_lt(length(bytes), length(before))
-    expect_identical(rws_unserialize(bytes), mixed)
-    expect_identical(encode(raw), payload)
-  })
+  scope_compression_test()
+  set.seed(200)
+  text <- paste(sample(c(letters, state.name), 20000, TRUE), collapse = " ")
+  mixed <- list(text, 1L)
+  # The same bytes as two buffered raw vectors only have a few tags.
+  raw <- list(charToRaw(substr(text, 1, 50000)), charToRaw(substring(text, 50001)))
+  encode <- function(x) rws_serialize(x, "compact")
+  before <- encode(mixed)
+  payload <- encode(raw)
+  Sys.unsetenv("RWS_TEXT_ZSTD")
+  bytes <- encode(mixed)
+  expect_lt(length(bytes), length(before))
+  expect_identical(rws_unserialize(bytes), mixed)
+  expect_identical(encode(raw), payload)
 })
 
 test_that("compact skips the text trial above a quarter of atomic data", {
-  compression_test({
-    set.seed(200)
-    text <- paste(sample(c(letters, state.name), 20000, TRUE), collapse = " ")
-    # Two buffered payloads together cross a quarter of the total when
-    # each exceeds a sixth of the text. Leave room for tags and lengths.
-    n <- nchar(text, type = "bytes") %/% 6L
-    below <- list(text, raw(n - 256L), raw(n - 256L))
-    above <- list(text, raw(n + 256L), raw(n + 256L))
-    encode <- function(x) rws_serialize(x, "compact")
-    small <- encode(below)
-    large <- encode(above)
-    Sys.unsetenv("RWS_TEXT_ZSTD")
-    bytes <- encode(below)
-    expect_lt(length(bytes), length(small))
-    expect_identical(rws_unserialize(bytes), below)
-    expect_identical(encode(above), large)
-    expect_identical(rws_unserialize(large), above)
-  })
+  scope_compression_test()
+  set.seed(200)
+  text <- paste(sample(c(letters, state.name), 20000, TRUE), collapse = " ")
+  # Two buffered payloads together cross a quarter of the total when
+  # each exceeds a sixth of the text. Leave room for tags and lengths.
+  n <- nchar(text, type = "bytes") %/% 6L
+  below <- list(text, raw(n - 256L), raw(n - 256L))
+  above <- list(text, raw(n + 256L), raw(n + 256L))
+  encode <- function(x) rws_serialize(x, "compact")
+  small <- encode(below)
+  large <- encode(above)
+  Sys.unsetenv("RWS_TEXT_ZSTD")
+  bytes <- encode(below)
+  expect_lt(length(bytes), length(small))
+  expect_identical(rws_unserialize(bytes), below)
+  expect_identical(encode(above), large)
+  expect_identical(rws_unserialize(large), above)
 })
 
 test_that("compact compression compares encodings again when the distribution changes", {
