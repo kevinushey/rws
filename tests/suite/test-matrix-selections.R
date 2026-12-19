@@ -70,6 +70,22 @@ test_that("a selection keeps its own attributes and aliases, and is a literal to
     expect_true(has_selection(bytes))
     expect_identical(rws_unserialize(bytes), v)
 
+    # A selection is a key for a table recycled along it, and an array
+    # written with such a table is a source.
+    z <- matrix(round(rnorm(40000L, 280, 15), 2), 400L)
+    swept <- sweep(z, 2, colMeans(z))
+    part <- z[101:300, ]
+    recycled <- list(
+      list(z, swept, swept[sample.int(400L, 200L), ]),
+      list(z, part, sweep(part, 2, colMeans(part)))
+    )
+    for (v in recycled) {
+      bytes <- rws_serialize(v, "compact")
+      expect_true(has_selection(bytes))
+      expect_identical(has_feature(bytes, 40), packs_decimals())
+      expect_identical(rws_unserialize(bytes), v)
+    }
+
     # Only compact mode looks for one, unless asked.
     v <- list(x, train)
     for (mode in c("none", "fast", "balanced"))
