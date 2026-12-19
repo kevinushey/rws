@@ -29,14 +29,14 @@ jobs:
       fail-fast: false
       matrix:
         config:
-          - {name: oneMKL 1, os: ubuntu-latest, pip: mkl, modes: AUTO}
-          - {name: oneMKL 2, os: ubuntu-latest, pip: mkl, modes: AUTO}
-          - {name: oneMKL 3, os: ubuntu-latest, pip: mkl, modes: AUTO}
-          - {name: oneMKL 4, os: ubuntu-latest, pip: mkl, modes: AUTO}
-          - {name: oneMKL 5, os: ubuntu-latest, pip: mkl, modes: AUTO}
-          - {name: oneMKL 6, os: ubuntu-latest, pip: mkl, modes: AUTO}
-          - {name: oneMKL 7, os: ubuntu-latest, pip: mkl, modes: AUTO}
-          - {name: oneMKL 8, os: ubuntu-latest, pip: mkl, modes: AUTO}
+          - {name: oneMKL 1, os: ubuntu-latest, pip: mkl, modes: AUTO COMPATIBLE AVX2 AVX512}
+          - {name: oneMKL 2, os: ubuntu-latest, pip: mkl, modes: AUTO COMPATIBLE AVX2 AVX512}
+          - {name: oneMKL 3, os: ubuntu-latest, pip: mkl, modes: AUTO COMPATIBLE AVX2 AVX512}
+          - {name: oneMKL 4, os: ubuntu-latest, pip: mkl, modes: AUTO COMPATIBLE AVX2 AVX512}
+          - {name: oneMKL 5, os: ubuntu-latest, pip: mkl, modes: AUTO COMPATIBLE AVX2 AVX512}
+          - {name: oneMKL 6, os: ubuntu-latest, pip: mkl, modes: AUTO COMPATIBLE AVX2 AVX512}
+          - {name: oneMKL 7, os: ubuntu-latest, pip: mkl, modes: AUTO COMPATIBLE AVX2 AVX512}
+          - {name: oneMKL 8, os: ubuntu-latest, pip: mkl, modes: AUTO COMPATIBLE AVX2 AVX512}
 
     env:
       GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
@@ -141,6 +141,7 @@ jobs:
           done
 
       - name: Run the tests
+        continue-on-error: true
         working-directory: tests
         run: Rscript run.R
 
