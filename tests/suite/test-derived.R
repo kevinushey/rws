@@ -817,6 +817,20 @@ test_that("a key over 24 MiB needs bit 43 only for a block past them, and counts
     expect_length(derived_headers(bytes), 97L)
     expect_identical(rws_unserialize(bytes), x)
 
+    # Whether a block reaches past them is a matter of its key's width,
+    # not its own: 3,276,800 doubles are over 24 MiB, as many integers not.
+    n <- 3276800L
+    x <- list(as.double(ints[1:n]), ints[1:n] %% 100L)
+    bytes <- rws_serialize(x, "compact")
+    expect_true(has_feature(bytes, 43))
+    expect_length(derived_headers(bytes), 50L)
+    expect_identical(rws_unserialize(bytes), x)
+    x <- list(ints[1:n], as.double(ints[1:n] %% 100L))
+    bytes <- rws_serialize(x, "compact")
+    expect_false(has_feature(bytes, 43))
+    expect_length(derived_headers(bytes), 100L)
+    expect_identical(rws_unserialize(bytes), x)
+
     skip_if_not(packs_decimals())
     # 100 blocks, the last four past the first 24 MiB.
     key <- as.double(sample(0:255, 64 * 64 * 800, TRUE))

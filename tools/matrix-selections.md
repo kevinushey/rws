@@ -78,10 +78,12 @@ reader keeps more than the first 24 MiB of one only in a file that sets
 bit 43 (#457). The writer keeps that history from the first matrix of up
 to 24 MiB that could be a source, as it does from the first eligible
 data frame: two larger ones would fill it. Until then it keeps the 16
-keys and 24 MiB of [derived columns](columns.md), which see the same
-keys either way, and of which the newest can still be the source of the
-next matrix. The reader keeps the longer history from the start of a
-file that sets bit 41.
+keys and 24 MiB of [derived columns](columns.md), if they are on, which
+see the same keys either way, and of which the newest can still be the
+source of the next matrix. With `RWS_DERIVED=0` it keeps none, and a
+matrix over 24 MiB is a source only after a smaller one or a data frame.
+The reader keeps the longer history from the start of a file that sets
+bit 41.
 
 Neither side copies a source to hold it. The writer's keys stay in the
 vectors being written until a callback, and the reader's in the vectors
