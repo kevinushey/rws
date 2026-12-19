@@ -188,8 +188,15 @@ can still use a coded one as a key, as here.
 
 The loads of those with a coded column took 1.4 to 7 times as long:
 `adlb` 45 → 75, `hospital` 46 → 66, `flights` 30 → 87, `nhanes` 3 → 20.
-The string columns left out below account for most of the gap on
-`observations` and the commutes table.
+
+Those were measured before string columns of more labels than a local
+dictionary holds could be coded (#485). With them, `observations` came
+to 783,416 bytes (−21.4%), from `ENCOUNTER` (20,031 labels) and `VALUE`
+(4,822), and the commutes table to 1,090,424 (−17.3%), from `h_geocode`
+(20,989). The other tables are unchanged: `batting` has such a column,
+`playerID` (24,011 labels), which is left to chunks, and the rest have
+none. What is left of the gap on the commutes table is under
+[Left out](#left-out).
 
 ### The workspaces
 
