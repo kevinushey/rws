@@ -20,7 +20,8 @@ knitr::opts_chunk$set(message = FALSE, fig.width = 7, fig.height = 4.5)
 #   Rscript --vanilla -e 'rmarkdown::render("tools/benchmark.Rmd")'
 # The other workspaces need the packages that tools/workspaces.R declares,
 # and the first render downloads their data, as tools/compare-builds.R does.
-# All of them take over an hour. To try a change to the report on a few:
+# All of them took 24 minutes with one iteration on an Apple M4 Pro, at
+# b1db925. To try a change to the report on a few:
 #   rmarkdown::render("tools/benchmark.Rmd", params = list(workspaces = "diamonds,portfolio"))
 if (!identical(environment(), globalenv())) {
   stop("Render this document in the global environment (see setup chunk).")
