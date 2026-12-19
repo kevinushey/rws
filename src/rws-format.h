@@ -253,6 +253,17 @@ typedef struct rws_header {
 #define RWS_VERSION_ROW_PINS RWS_FEATURE(36)
 #define RWS_ROW_PIN_MARKER (UINT64_MAX - 4)
 
+/* An integer or double matrix whose rows, or whose columns, are a
+   selection of those of an earlier literal in the history of row maps.
+   In place of its length: a slot of that history, a mode, the number of
+   lines selected and the extent the two matrices share, then a bitmap
+   of the source's lines or the number of each line; see rws-rows.c. The
+   result enters every history but that of missing masks as the literal
+   it stands for. With this bit a reader keeps the history of row maps
+   from the start. */
+#define RWS_VERSION_MATRIX_SELECTIONS RWS_FEATURE(41)
+#define RWS_SELECTION_MARKER (UINT64_MAX - 10)
+
 /* The slot byte identifies a previous literal's missing positions.
    Only the other elements follow, in their original order. */
 #define RWS_VERSION_MISSING_MASKS RWS_FEATURE(20)
@@ -565,6 +576,10 @@ enum {
 #define RWS_ROW_BUDGET (48u * 1024 * 1024)
 #define RWS_ROW_MAX_ROWS 524288
 
+/* The most rows, or columns, of a matrix that a selection takes its
+   lines from. */
+#define RWS_SELECTION_MAX_LINES 524288
+
 /* Columns written through a row map have their own history, evicted
    oldest first, so they never push a row map's source out of the other. */
 #define RWS_MAPPED_KEYS 32
@@ -600,7 +615,7 @@ enum {
   RWS_VERSION_ROW_MAPS | RWS_VERSION_MISSING_MASKS | RWS_VERSION_TRANSPOSE | \
   RWS_VERSION_MATRIX_COLUMN | RWS_VERSION_FLOAT32_STRIDES | RWS_VERSION_SUMS | \
   RWS_VERSION_MAPPED_KEYS | RWS_VERSION_ROW_PINS | RWS_VERSION_PREFIX_RUNS | \
-  RWS_VERSION_REFERENCE_COLUMNS | RWS_VERSION_RECYCLED \
+  RWS_VERSION_REFERENCE_COLUMNS | RWS_VERSION_RECYCLED | RWS_VERSION_MATRIX_SELECTIONS \
 )
 
 /* Room for everything a block has ahead of its data. */
