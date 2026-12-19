@@ -32,3 +32,4 @@ list-wrapper.rws	bae8451	none	60dc6281d42fe04a4646dba920ae0ed0	A wrapper with me
 prefix-runs.rws	76c71b2	compact	8ab6e1970b311d0b81abb03d89f5c79b	Text after a block of packed integers, with a prefix taken from the text before the block
 reference-columns.rws	76c71b2	compact	5804cb40d9ff62031efa16b6ca9d4347	A column predicted from a payload reference to a key that ten columns had taken out of the column history
 recycled.rws	29fcf36	compact	f79cb6ace1df7fed7245c16ca5205923	An array less a table over two dimensions and over a table along its last, and the result of scale() for an integer matrix, with NA, NaN, signed zero and an infinity
+wide-rows.rws	e3ec143	compact	5201139c9885b852711ef470407f17ea	Wide matrix of more than 16 rows: 32 running totals with an NA
