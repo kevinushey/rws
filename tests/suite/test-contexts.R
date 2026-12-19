@@ -295,6 +295,23 @@ test_that("a coded column of doubles takes no fewer bytes than the reader allows
   })
 })
 
+test_that("a column is not coded into blocks of fewer bytes than the reader allows for its length", {
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    # The steps code into more than the 256 bytes that 2^21 doubles take,
+    # and their blocks into fewer: the coder writes zeros for the long run
+    # of steps of 1 after the last of 2 or 3, and zstd takes them out.
+    Sys.setenv(RWS_DELTA = 0, RWS_PREDICT = 0)
+    steps <- rep(1, 2^21)
+    steps[round(seq(40, 8000, length.out = 200))] <- rep(c(2, 3, 2, 2, 3), length.out = 200)
+    x <- cumsum(steps)
+    table <- data.frame(a = x, b = x)
+    bytes <- rws_serialize(table, "compact")
+    expect_false(has_contexts(bytes))
+    expect_true(same_bits(rws_unserialize(bytes), table))
+  })
+})
+
 test_that("a column can be coded from its differences from a column written through a row map", {
   compression_test({
     Sys.unsetenv(compression_switches)

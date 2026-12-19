@@ -1111,8 +1111,9 @@ static void release_model(rws_contexts* h)
  * them into h->out, if the sample says they can come under 'budget'
  * bytes. Returns what the header and the coded numbers take, or SIZE_MAX.
  */
-static size_t code_under(rws_contexts* h, size_t n, size_t budget, unsigned width)
+static size_t code_under(rws_writer* w, size_t n, size_t budget, unsigned width)
 {
+  rws_contexts* h = w->histories.contexts;
   plan* p = &h->chosen;
   size_t sampled;
   double bits = choose(h, p, n, &sampled);
@@ -1128,9 +1129,15 @@ static size_t code_under(rws_contexts* h, size_t n, size_t budget, unsigned widt
   /* A reader refuses a layout that expands more than any other may, which
      a column the model all but knows does past about a million rows. It
      also refuses a vector of more bytes than its stream expands to, which
-     the coded bytes of doubles alone may not be. 'width' is the vector's,
-     or four for the indices of a dictionary. */
-  if ((uint64_t) n * width > (uint64_t) p->coded * RWS_MAX_EXPANSION)
+     the coded bytes of doubles alone may not be, nor their blocks: the
+     coder writes zeros for a long run of a number that starts its counts,
+     and zstd takes most of them out. 'width' is the vector's, or four for
+     the indices of a dictionary. */
+  uint64_t expanded = (uint64_t) n * width;
+  if (expanded > (uint64_t) p->coded * RWS_MAX_EXPANSION)
+    return SIZE_MAX;
+  size_t least = (size_t) (expanded / RWS_MAX_EXPANSION);
+  if (expanded > (uint64_t) rws_payload_cost(w, h->out, p->coded, 1, least) * RWS_MAX_EXPANSION)
     return SIZE_MAX;
   return header_size(p) + p->coded;
 }
@@ -1226,7 +1233,7 @@ static size_t plan_numbers(rws_writer* w, rws_contexts* h, const uint8_t* data, 
   if (dictionary + margin_for(*literal, n) >= ceiling)
     return SIZE_MAX;
 
-  size_t coded = code_under(h, n, ceiling - dictionary, width);
+  size_t coded = code_under(w, n, ceiling - dictionary, width);
   if (coded == SIZE_MAX)
     return SIZE_MAX;
   size_t size = coded + dictionary + margin_for(*literal, n);
@@ -1540,7 +1547,7 @@ bool rws_plan_context_indices(rws_writer* w, const SEXP* strings, size_t n, cons
 
   /* in place of the rows and the strings' count, and the blocks */
   size_t literal = varint_size(n) + varint_size(distinct) + index_cost(w, h->symbols, n);
-  size_t size = code_under(h, n, literal, sizeof(uint32_t));
+  size_t size = code_under(w, n, literal, sizeof(uint32_t));
   release_model(h);
   return size != SIZE_MAX && size + margin_for(literal, n) < literal;
 }
