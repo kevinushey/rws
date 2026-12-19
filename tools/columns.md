@@ -106,10 +106,13 @@ support for any other features it uses.
   numbers can be one off in its last place. `scale()` subtracts and then
   divides, and nothing in its result tells the two tables apart, so they
   are taken from where it leaves them, the attributes `scaled:center` and
-  `scaled:scale`. Before it writes a table, the writer measures up to four
-  blocks of the array with it and without, and writes it only if the
-  blocks that the key covers save more than the table takes. Each block
-  then tries the table next to the other methods. The reader subtracts
+  `scaled:scale`. The writer then measures up to four blocks of the array
+  with the table and without, and keeps the table only if the blocks that
+  the key covers save more than it takes. A row dictionary, a wide
+  layout or a missing mask is measured against the blocks and the table
+  together, and has no use for a table: the table is written only if the
+  array is written as ordinary blocks. Each block then tries the table
+  next to the other methods. The reader subtracts
   and divides as R does, with a separate binary64 rounding after each, and
   the same refusal applies as for the fits. A key or a result that is not
   finite predicts zero.
@@ -195,7 +198,8 @@ larger of the two, are written in full: the same three variables as a
 workspace went from 8,164,090 to 6,646,654 bytes.
 
 A key over 24 MiB gives tables only for the blocks that its first 24 MiB
-cover. In the air_temperature workspace of `tools/workspaces.R`, whose
+cover, and a table along the last dimensions has only the entries that
+those elements take. In the air_temperature workspace of `tools/workspaces.R`, whose
 grid is 33.6 MB, the departures went from 22.4 MB to 5.7 MB, all of it
 in the last quarter, and the file from 27.43 to 10.73 MB. It saved in 341
 ms where it took 330, and loaded in 26 ms where it took 34. Of the other

@@ -754,14 +754,11 @@ static bool guess(unsigned table, double x, double y, double* entry, double* sla
 }
 
 /* Whether the members of an entry agree on it, for most of a sample of
-   the entries with members among the first 'limit' elements, and the
-   entries are not all the same: an affine block covers a constant. */
+   the entries, and the entries are not all the same: an affine block
+   covers a constant. */
 static bool recycles(const rws_recycled* t, unsigned table, const source* key, const double* data, size_t limit)
 {
-  size_t reach = (limit + t->step - 1) / t->step;
-  if (reach > t->entries)
-    reach = t->entries;
-  size_t sampled = reach < ENTRIES ? reach : ENTRIES;
+  size_t sampled = t->entries < ENTRIES ? t->entries : ENTRIES;
 
   unsigned tried = 0, agreed = 0;
   bool varied = false;
@@ -769,7 +766,7 @@ static bool recycles(const rws_recycled* t, unsigned table, const source* key, c
   for (size_t s = 0; s < sampled; s++) {
     /* scattered: evenly spaced entries can all be one row of a grid,
        such as the pole of a map, where the entries are equal */
-    size_t entry = reach <= ENTRIES ? s : (size_t) (s * UINT64_C(0x9E3779B97F4A7C15) % reach);
+    size_t entry = t->entries <= ENTRIES ? s : (size_t) (s * UINT64_C(0x9E3779B97F4A7C15) % t->entries);
     size_t size = members(t, entry, limit);
     if (size < 2)
       continue;
@@ -814,6 +811,18 @@ static bool hits(unsigned table, double x, double y, double entry)
   return memcmp(&prediction, &y, 8) == 0;
 }
 
+/* The double next to a finite one that is not zero, away from zero or
+   towards it. Not nextafter(): nothing else here needs libm, which a C
+   program that links the static library would then have to name. */
+static double neighbour(double value, bool away)
+{
+  uint64_t bits;
+  memcpy(&bits, &value, 8);
+  bits = away ? bits + 1 : bits - 1;
+  memcpy(&value, &bits, 8);
+  return value;
+}
+
 /* The entry that gives the most of its members to the bit. The first few
    of them each propose what guess() makes of them, and for a division its
    two neighbours: the quotient of two rounded numbers can be one off. */
@@ -828,7 +837,7 @@ static double settle(unsigned table, const double* x, const double* y, size_t n)
       continue;
 
     proposals++;
-    double candidates[] = { value, nextafter(value, INFINITY), nextafter(value, -INFINITY) };
+    double candidates[] = { value, neighbour(value, true), neighbour(value, false) };
     unsigned count = table == RWS_RECYCLED_SUBTRACT ? 1 : 3;
     for (unsigned c = 0; c < count && most < n; c++) {
       size_t hit = 0;
@@ -882,9 +891,10 @@ static bool follows(const rws_recycled* t, const source* key, const double* data
   return used >= SAMPLE / 2 && close >= used - used / 8;
 }
 
-/* Whether the blocks of the array save more with the tables than the
-   tables take, going by up to four of the blocks that the key covers. */
-static bool pays(
+/* What the tables take, if the blocks of the array save more with them,
+   going by up to four of the blocks that the key covers, and zero
+   otherwise. */
+static size_t pays(
   rws_writer* w,
   const double* data,
   size_t n,
@@ -906,14 +916,14 @@ static bool pays(
     without += rws_block_cost(w, (const uint8_t*) data, offset, size, 8);
   }
   if (with >= without)
-    return false;
+    return 0;
 
   /* the marker, the byte, two varints and the blocks of the tables */
   rws_prediction saved = w->prediction;
   memset(&w->prediction, 0, sizeof(w->prediction));
   size_t cost = 2 * RWS_VARINT_MAX + 2 + rws_matrix_cost(w, (const uint8_t*) entries, count * 8, 8);
   w->prediction = saved;
-  return (without - with) * (double) blocks / (double) sampled > (double) cost;
+  return (without - with) * (double) blocks / (double) sampled > (double) cost ? cost : 0;
 }
 
 typedef struct layout {
@@ -947,17 +957,27 @@ static unsigned layouts(const rws_array* shape, size_t n, layout* found)
   return count;
 }
 
+/* How many of a table's entries the first 'limit' elements take. */
+static size_t reached(size_t step, size_t entries, size_t limit)
+{
+  size_t reach = (limit + step - 1) / step;
+  return reach < entries ? reach : entries;
+}
+
 /*
  * Look for tables that give the array from one of the keys of its length,
- * newest first, and write them if its blocks gain by them. Returns the
+ * newest first, and keep them if its blocks gain by them. Returns the
  * vector that holds them, for the caller to protect until the array is
  * written, or R_NilValue. The blocks then try the tables against the key
  * they were found for, each with the other trials: rws_encode_recycled().
+ * Nothing is written here: a layout that suspends the predictors may yet
+ * take the array, and has no use for tables.
  *
- * A key over the budget is known only so far, and the tables are made
- * from, and paid for by, the elements it covers.
+ * A key over the budget is known only so far. The tables are made from,
+ * and paid for by, the elements it covers, and have only the entries
+ * that those take.
  */
-SEXP rws_write_recycled(rws_writer* w, const double* data, size_t n, const rws_array* shape)
+SEXP rws_find_recycled(rws_writer* w, const double* data, size_t n, const rws_array* shape)
 {
   const rws_derived* h = w->histories.derived;
   const size_t rows = RWS_BLOCK_SIZE / 8;
@@ -981,7 +1001,8 @@ SEXP rws_write_recycled(rws_writer* w, const double* data, size_t n, const rws_a
 
     /* one entry for each column of a matrix */
     if (shape->center && shape->scale && shape->n_extents == 2) {
-      t = (rws_recycled) { shape->center, shape->scale, shape->extents[0], shape->extents[1], found[j] };
+      size_t step = shape->extents[0];
+      t = (rws_recycled) { shape->center, shape->scale, step, reached(step, shape->extents[1], limit), found[j] };
       if (t.entries >= 2 && follows(&t, key, data, limit)) {
         tables = RWS_RECYCLED_SUBTRACT | RWS_RECYCLED_DIVIDE;
         scaled = true;
@@ -990,7 +1011,10 @@ SEXP rws_write_recycled(rws_writer* w, const double* data, size_t n, const rws_a
     }
 
     for (unsigned s = 0; s < shapes && !tables; s++) {
-      t = (rws_recycled) { NULL, NULL, tried[s].step, tried[s].entries, found[j] };
+      t = (rws_recycled) { NULL, NULL, tried[s].step, reached(tried[s].step, tried[s].entries, limit), found[j] };
+      if (t.entries < 2)
+        continue;
+
       if (recycles(&t, RWS_RECYCLED_SUBTRACT, key, data, limit))
         tables = RWS_RECYCLED_SUBTRACT;
       else if (recycles(&t, RWS_RECYCLED_DIVIDE, key, data, limit))
@@ -1016,30 +1040,38 @@ SEXP rws_write_recycled(rws_writer* w, const double* data, size_t n, const rws_a
       t.divide = entries;
   }
 
-  if (!pays(w, data, n, limit, &t, entries, count)) {
-    UNPROTECT(1);
+  t.cost = pays(w, data, n, limit, &t, entries, count);
+  UNPROTECT(1);
+  if (!t.cost)
     return R_NilValue;
-  }
+
+  w->prediction.recycled = t;
+  return space;
+}
+
+/* Write the tables that rws_find_recycled() returned, if any, ahead of
+   the length of the array whose blocks follow. */
+void rws_write_recycled(rws_writer* w, SEXP tables)
+{
+  if (tables == R_NilValue)
+    return;
 
   /* a reader has to know the marker whether or not a block uses the tables */
+  const rws_recycled* t = &w->prediction.recycled;
   w->versions |= RWS_VERSION_DERIVED | RWS_VERSION_RECYCLED;
   rws_put_varint(w, RWS_RECYCLED_MARKER);
-  rws_put_u8(w, (uint8_t) tables);
-  rws_put_varint(w, t.step);
-  rws_put_varint(w, t.entries);
+  rws_put_u8(w, (uint8_t) ((t->subtract ? RWS_RECYCLED_SUBTRACT : 0) | (t->divide ? RWS_RECYCLED_DIVIDE : 0)));
+  rws_put_varint(w, t->step);
+  rws_put_varint(w, t->entries);
   rws_category(w, RWS_STAT_numeric);
   rws_writer_flush(w, 1);
 
   /* Tables are no vector of the stream, and enter no history. */
   rws_prediction saved = w->prediction;
   memset(&w->prediction, 0, sizeof(w->prediction));
-  rws_matrix_blocks(w, (const uint8_t*) entries, count * 8, 8);
+  rws_matrix_blocks(w, (const uint8_t*) REAL(tables), (size_t) XLENGTH(tables) * 8, 8);
   w->prediction = saved;
   rws_category(w, RWS_STAT_metadata);
-
-  w->prediction.recycled = t;
-  UNPROTECT(1);
-  return space;
 }
 
 size_t rws_encode_recycled(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest)

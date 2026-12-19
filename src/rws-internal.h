@@ -591,6 +591,7 @@ typedef struct rws_recycled {
   size_t step;
   size_t entries; /* zero without tables */
   unsigned key;   /* writer only: the one-based derived key they were found for */
+  size_t cost;    /* writer only: the bytes they take ahead of the vector */
 } rws_recycled;
 
 /* The most dimensions of an array that a recycled table is looked for
@@ -1263,7 +1264,8 @@ unsigned rws_column_stat(unsigned method);
 size_t rws_encode_derived(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest);
 size_t rws_encode_sums(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest);
 size_t rws_encode_recycled(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest);
-SEXP rws_write_recycled(rws_writer* w, const double* data, size_t n, const rws_array* shape);
+SEXP rws_find_recycled(rws_writer* w, const double* data, size_t n, const rws_array* shape);
+void rws_write_recycled(rws_writer* w, SEXP tables);
 SEXP rws_read_recycled(rws_reader* r);
 void rws_decode_derived(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest);
 

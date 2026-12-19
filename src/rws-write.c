@@ -316,7 +316,7 @@ static const double* column_table(SEXP x, const char* name, size_t columns)
   return DATAPTR_RO(value);
 }
 
-/* The shape of an array of 'n' doubles, for rws_write_recycled(). An
+/* The shape of an array of 'n' doubles, for rws_find_recycled(). An
    array of more dimensions than that looks along has none. */
 static rws_array array_shape(SEXP x, SEXP dim, size_t n)
 {
@@ -489,11 +489,12 @@ static void write_atomic(
     if (dim != NULL || !name || !rws_write_rows(w, name, data, (size_t) n, width)) {
       if (name && (kind == RWS_REAL || kind == RWS_INT))
         rws_pin_rows(w, data, (size_t) n, width);
-      /* An array that sweep() or scale() made of an earlier one. Its
-         tables go ahead of whichever layout it takes. */
+      /* An array that sweep() or scale() made of an earlier one. The
+         layouts below are measured against its blocks and its tables, and
+         the tables are written only if none of them wins. */
       if (recycles && shape != NULL) {
         rws_array array = array_shape(x, shape, (size_t) n);
-        tables = rws_write_recycled(w, data, (size_t) n, &array);
+        tables = rws_find_recycled(w, data, (size_t) n, &array);
       }
       PROTECT(tables);
       /* A losing matrix trial may already have measured the full literal
@@ -511,6 +512,7 @@ static void write_atomic(
       if (!written && w->policy.try_masks)
         written = rws_write_masked(w, data, (size_t) n, kind, cost);
       if (!written) {
+        rws_write_recycled(w, tables);
         rws_put_varint(w, (uint64_t) n);
         rws_category(w, width == 1 ? RWS_STAT_raw : RWS_STAT_numeric);
         rws_put_payload(w, data, size, width, kind);

@@ -1740,7 +1740,11 @@ size_t rws_block_cost(rws_writer* w, const uint8_t* data, size_t offset, size_t 
 
 /* Layout search runs inside a deferred literal. Predictor selection can
    request a poll independently of the byte count. Discard requests made
-   by this measurement and keep any already pending on entry. */
+   by this measurement and keep any already pending on entry.
+
+   Recycled tables are written only ahead of blocks that can use them, so
+   a literal measured with them costs them as well. A layout that
+   suspends the predictors is measured, and written, without. */
 size_t rws_payload_cost(rws_writer* w, const uint8_t* data, size_t n, unsigned width, size_t limit)
 {
   rws_prediction saved = w->prediction;
@@ -1748,5 +1752,5 @@ size_t rws_payload_cost(rws_writer* w, const uint8_t* data, size_t n, unsigned w
   size_t bytes = process_payload(w, data, n, width, MEASURE_PAYLOAD, limit);
   w->poll_pending = pending;
   w->prediction = saved;
-  return bytes;
+  return bytes + saved.recycled.cost;
 }
