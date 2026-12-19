@@ -220,7 +220,15 @@ across both histories, and looks at no more than 16 of them. The search
 for sums and differences compares every pair of those keys. On a data
 frame of 20 columns of 100,000 independent doubles, where the last four
 columns compare 16 keys, it added no measurable time to a compact write of
-115 ms.
+115 ms, and comparing quotients as well added none to a write of 108 ms.
+Of the 28 workspaces of `tools/workspaces.R`, quotients took 4.5% from
+rna_seq, whose DESeq2 data set holds five Wald statistics, each a
+coefficient over its standard error, and 4.6% from baseball's batting
+averages. They took 1.5% from clinical_trial's ratios to baseline, which
+are missing where the baseline is zero, and 0.1% from single_cell. No
+workspace saved or loaded measurably slower. growth_panel's GDP per person
+is out of reach: 28 numeric columns of the Penn World Table come between
+it and the GDP it divides.
 
 Grouping in particular costs time on both write and read. Compare file
 sizes and timings on representative workspaces before using these switches.
