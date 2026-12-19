@@ -254,19 +254,19 @@ Times are in milliseconds.
 ### More labels (#485)
 
 The same 29 workspaces, main at 4cd2cad against 0bf1180, three runs each
-in both modes, then nine runs of the three that changed in compact mode,
-which the table gives. Balanced files are byte-identical, and in compact
-mode the other 26 workspaces are too. Every round trip is identical.
-Another job kept the machine's load average at 7 to 9 through both
-comparisons, so the times are higher than those above; their differences
-agreed between the two.
+in both modes: balanced files are byte-identical, and in compact mode
+the 26 workspaces without a string column of that many labels are too.
+The other three, nine runs each against 982260e, are in the table.
+Every round trip is identical. Another job kept the machine's load
+average at 7 to 9 through the comparisons, so the times are higher than
+those above.
 
 | Workspace | Before | After | Saved | Save | Load |
 | --- | ---: | ---: | ---: | --- | --- |
-| health_records | 2,376,679 | 2,162,311 | 9.0% | 378 → 431 | 40.4 → 57.7 |
-| commutes | 1,177,498 | 1,124,418 | 4.5% | 464 → 512 | 73.8 → 77.1 |
-| baseball | 2,869,264 | 2,854,464 | 0.5% | 1,245 → 1,285 | 100.9 → 100.8 |
-| All 29 | 161,814,863 | 161,532,615 | 0.2% | | |
+| health_records | 2,376,679 | 2,162,311 | 9.0% | 381 → 454 | 41.0 → 59.5 |
+| commutes | 1,177,497 | 1,094,598 | 7.0% | 464 → 502 | 73.1 → 96.7 |
+| baseball | 2,869,263 | 2,854,463 | 0.5% | 1,242 → 1,281 | 98.5 → 98.2 |
+| All 29 | 161,814,863 | 161,502,795 | 0.2% | | |
 
 In baseball, `birthCity` of `people` (5,452 labels) is coded: the table
 alone went from 761,413 bytes to 746,378. The `playerID` columns of
