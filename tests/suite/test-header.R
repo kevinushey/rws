@@ -65,6 +65,14 @@ test_that("invalid header requirements fail before restoring bindings", {
   check(c(flags_byte, 15, 16), c(0x01, 0x40, 0x20), mapped)
   # Bit 36 is row pins.
   check(16, 0x10, "block filters require compression")
+  # Bit 38 without bit 17 (text prefixes).
+  check(c(flags_byte, 16), c(0x01, 0x40), "prefix runs require text prefixes")
+  # Bit 39 alone, with bit 13 (column transforms) or with payload references.
+  referenced <- "referenced columns require column transforms and payload references"
+  check(c(flags_byte, 16), c(0x01, 0x80), referenced)
+  check(c(flags_byte, 13, 16), c(0x01, 0x20, 0x80), referenced)
+  check(c(flags_byte, 16), c(0x21, 0x80), referenced)
+  check(c(flags_byte, 15, 16), c(0x01, 0x80, 0x80), referenced)
   # Bit 7 is no feature. It was compact mode's larger payload window,
   # which development builds wrote with bit 28 (#431).
   check(flags_byte, 0xa1, "does not know")
@@ -121,9 +129,11 @@ test_that("unknown and truncated bitmaps stop before the first workspace binding
     expect_error(rws_unserialize(bytes), message)
   }
 
-  for (n in c(5L, 8L, 9L, 255L)) {
+  # The last bit of each bitmap. Every bit of the first five bytes that
+  # is not a flag is a feature, or was one.
+  for (n in c(6L, 8L, 9L, 255L)) {
     bits <- c(saved[flags_byte], raw(n - 2L), as.raw(0x80))
-    message <- if (n == 5L) "format version 1 with unsupported extensions 0x8000000000" else "unsupported"
+    message <- if (n == 6L) "format version 1 with unsupported extensions 0x800000000000" else "unsupported"
     reject(with_bitmap(saved, bits), message)
   }
   for (n in 10:14)

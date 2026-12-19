@@ -92,27 +92,53 @@ test_that("compact can reuse the preceding text block and still decode independe
       expect_identical(rws_unserialize(bytes), text)
     }
 
-    # Each barrier alone must reset the history. Pad the metadata on
-    # both sides of the packed vector so only its filter breaks the run.
+    # A short block without a filter resets the history.
     short <- list(a, paste0(b, b))
+    bytes <- rws_serialize(short, "compact")
+    expect_true(identical(rws_unserialize(bytes), short))
+    expect_false(has_feature(bytes, 38))
+    blocks <- written_blocks(bytes)
+    expect_true(all(blocks$filter == "none"))
+    expect_lt(blocks$size[3], 4096)
+    last <- utils::tail(which(blocks$method == 3L), 1L)
+    at <- blocks$payload[last]
+    expect_lt(readBin(bytes[at + 0:3], integer(), 1L), 524288L)
+    bytes[at + 0:3] <- writeBin(524288L, raw())
+    expect_error(rws_unserialize(redigest(bytes)), "invalid text prefix")
+
+    # A block with a filter does not: the history goes on after it, without
+    # it, and bit 38 says so. Pad the metadata on both sides of the packed
+    # vector so that only its filter stands between the blocks of text.
     packed <- list(a, substr(b, 1, 12000), rep(1:4, 16384), substr(b, 1, 14000), paste0(b, b))
-    for (object in list(short, packed)) {
-      bytes <- rws_serialize(object, "compact")
-      expect_true(identical(rws_unserialize(bytes), object))
-      blocks <- written_blocks(bytes)
-      if (length(object) == 2L) {
-        expect_true(all(blocks$filter == "none"))
-        expect_lt(blocks$size[3], 4096)
-      } else {
-        expect_identical(blocks$filter[4], "pack")
-        expect_true(all(blocks$size[3:5] >= 4096))
-      }
-      last <- utils::tail(which(blocks$method == 3L), 1L)
-      at <- blocks$payload[last]
-      expect_lt(readBin(bytes[at + 0:3], integer(), 1L), 524288L)
-      bytes[at + 0:3] <- writeBin(524288L, raw())
-      expect_error(rws_unserialize(redigest(bytes)), "invalid text prefix")
-    }
+    bytes <- rws_serialize(packed, "compact")
+    expect_true(identical(rws_unserialize(bytes), packed))
+    expect_true(has_feature(bytes, 38))
+    blocks <- written_blocks(bytes)
+    expect_identical(blocks$filter[4], "pack")
+    expect_true(all(blocks$size[3:5] >= 4096))
+    last <- utils::tail(which(blocks$method == 3L), 1L)
+    at <- blocks$payload[last]
+    text <- setdiff(seq_len(last - 1L), 4L)
+    text <- text[blocks$size[text] >= 4096]
+    expect_identical(readBin(bytes[at + 0:3], integer(), 1L), as.integer(sum(blocks$size[text])))
+
+    # No more than that, and for a reader that is not told of bit 38 no
+    # more than follows the filter.
+    bad <- bytes
+    bad[at + 0:3] <- writeBin(as.integer(sum(blocks$size[text])) + 1L, raw())
+    expect_error(rws_unserialize(redigest(bad)), "invalid text prefix")
+    bad <- bytes
+    bad[flags_byte + 4L] <- as.raw(bitwAnd(as.integer(bad[flags_byte + 4L]), 0xbfL))
+    expect_false(has_feature(bad, 38))
+    expect_error(rws_unserialize(redigest(bad)), "invalid text prefix")
+
+    # The first frame after the filter is the one that needs the bit. With
+    # nothing before the filter to reach back to, the stream is as before.
+    after <- list(rep(1:4, 16384), substr(b, 1, 14000), paste0(b, b))
+    bytes <- rws_serialize(after, "compact")
+    expect_true(any(written_blocks(bytes)$method == 3L))
+    expect_false(has_feature(bytes, 38))
+    expect_true(identical(rws_unserialize(bytes), after))
 
     # A direct raw vector can look like unfiltered text to the reader.
     # Only the suffix requested by the next frame may be used.

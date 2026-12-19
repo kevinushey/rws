@@ -1055,6 +1055,7 @@ static size_t subdivision(rws_writer* w, const uint8_t* data, size_t n, unsigned
 typedef struct split_blocks {
   uint8_t* children;
   size_t count;
+  bool unfiltered; /* whether any child has no filter */
   rws_borrowed spans[RWS_BLOCK_SIZE / MIN_SPLIT_STEP];
 } split_blocks;
 
@@ -1084,6 +1085,7 @@ static size_t stage_split(
     best->data = space->split + length;
   }
   split->count = 0;
+  split->unfiltered = false;
   split->children = space->split + limit;
   rws_diagnostics staged;
   rws_diagnostics* stats = NULL;
@@ -1120,6 +1122,8 @@ static size_t stage_split(
       account_plan(stats, &packing, packed, child.filter);
     }
     memcpy(split->children + used, prefix, bytes);
+    if (child.filter == RWS_FILTER_NONE)
+      split->unfiltered = true;
     if (stable && child.data == from && rws_writer_borrows(w, size)) {
       rws_borrowed span = { used + bytes, from, size };
       split->spans[split->count++] = span;
@@ -1174,6 +1178,21 @@ static size_t compress_aligned(
   return rws_zstd_compress(w->workspace.encoder, packed, bytes, frame, best);
 }
 
+/*
+ * What an emitted block that is not text does to the run of text that a
+ * prefix is taken from: see rws_read_block_data(). A reader takes a block
+ * without a filter for text, or ends its run at a short one, so the
+ * writer's run ends there. A block with a filter is outside the run, which
+ * goes on after it (#432). A reader without RWS_VERSION_PREFIX_RUNS ends
+ * its run there too, and from here on has less than the writer.
+ */
+static void pass_prefix_run(rws_writer* w, bool unfiltered)
+{
+  if (unfiltered)
+    w->prefix.size = 0;
+  w->prefix.unbroken = 0;
+}
+
 typedef enum block_target {
   MEASURE_PAYLOAD, /* no stream or interrupt effects */
   EMIT_BLOCK,
@@ -1222,13 +1241,13 @@ static size_t process_block(
   if (emit)
     rws_writer_progress(w, n);
 
-  /* A skipped block ends the prefix run only if it is emitted. */
+  /* Only a block that is emitted joins, ends or is passed over by the
+     prefix run: see pass_prefix_run(). */
   size_t payload_bytes = data == w->buffer ? w->payload_bytes : stable ? n : 0;
   bool eligible = emit && text_block(payload_bytes, n, width);
   bool text_zstd = w->policy.text_zstd && eligible;
   bool text = w->policy.try_prefix && !stable && eligible && n >= RWS_PREFIX_MIN_SIZE;
-  if (emit && !text)
-    w->prefix.size = 0;
+  bool passes = emit && !text;
 
   rws_packing packing;
   uint8_t header[RWS_BLOCK_HEADER_MAX];
@@ -1243,6 +1262,8 @@ static size_t process_block(
     }
     if (emit)
       rws_writer_write(w, header, bytes);
+    if (passes)
+      pass_prefix_run(w, constant.filter == RWS_FILTER_NONE);
 
     /* a trial is no trial for this block, and is one block older for it */
     if (trial != NULL)
@@ -1286,10 +1307,13 @@ static size_t process_block(
   bool use_plain = plain.size != 0 && recent && trial->plain && plain_like_trial(w, trial, data, &plain);
   rws_encoding best = use_plain ? plain : encode_block(w, stats, data, n, width, trial, follow, text_zstd, plan, &plain);
 
+  /* whether a prefix frame needs more than follows the last filter */
+  bool bridges = false;
   if (text) {
     if (w->prefix.size) {
       /* A width-one block has no packed candidate in the first buffer. */
       uint32_t length = (uint32_t) w->prefix.size;
+      bridges = length > w->prefix.unbroken;
       size_t size = rws_zstd_prefix(
         space->encoder,
         data,
@@ -1554,6 +1578,8 @@ static size_t process_block(
       length = rws_encode_block_header(header, n, &gathered, NULL);
       rws_writer_write(w, header, length);
       rws_writer_write(w, gathered.data, gathered.size);
+      if (passes)
+        pass_prefix_run(w, gathered.filter == RWS_FILTER_NONE);
       return bytes;
     }
   }
@@ -1575,13 +1601,23 @@ static size_t process_block(
         stats->values[RWS_STAT_decimal_plans]++;
       if (emit)
         emit_split(w, &split, bytes);
+      if (passes)
+        pass_prefix_run(w, split.unfiltered);
       return bytes;
     }
   }
 
   if (!emit)
     return length + best.size;
-  w->versions |= rws_block_version(&best, plan);
+  rws_features version = rws_block_version(&best, plan);
+  w->versions |= version;
+  if (best.codec == RWS_CODEC_PREFIX && bridges)
+    w->versions |= RWS_VERSION_PREFIX_RUNS;
+  /* its keys are numbered from the newest, a referenced column included */
+  if ((version & RWS_VERSION_COLUMNS) && w->referenced_columns)
+    w->versions |= RWS_VERSION_REFERENCE_COLUMNS;
+  if (passes)
+    pass_prefix_run(w, best.filter == RWS_FILTER_NONE);
   if (stats != NULL) {
     account_block(w, stats, data, &best, length + best.size);
     if (decimal_alternative)

@@ -71,10 +71,16 @@ rws_header rws_decode_header(rws_reader* r)
     rws_corrupt("float32 strides require float32 blocks");
   if ((extensions & RWS_VERSION_SUMS) && !(extensions & RWS_VERSION_DERIVED))
     rws_corrupt("column sums require derived columns");
+  if ((extensions & RWS_VERSION_PREFIX_RUNS) && !(extensions & RWS_VERSION_PREFIX))
+    rws_corrupt("prefix runs require text prefixes");
   if ((extensions & RWS_VERSION_MAPPED_KEYS) &&
       (extensions & (RWS_VERSION_DERIVED | RWS_VERSION_ROW_MAPS)) != (RWS_VERSION_DERIVED | RWS_VERSION_ROW_MAPS))
     rws_corrupt("mapped derived keys require derived columns and row maps");
 
+  if ((extensions & RWS_VERSION_REFERENCE_COLUMNS) &&
+      (!(extensions & RWS_VERSION_COLUMNS) ||
+       (!(flags & RWS_HEADER_PAYLOADS) && !(extensions & RWS_VERSION_TRANSPOSE))))
+    rws_corrupt("referenced columns require column transforms and payload references");
   if ((extensions & RWS_VERSION_PAYLOAD_WINDOW) &&
       !(flags & RWS_HEADER_PAYLOADS) && !(extensions & RWS_VERSION_TRANSPOSE))
     rws_corrupt("payload window requires payload references");

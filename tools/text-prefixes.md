@@ -5,16 +5,68 @@ frame using a suffix of the preceding text or mixed blocks. It keeps
 the smaller complete block, including the four bytes naming the prefix
 length. Like the independent [level 6 trial](text-compression.md), this
 requires at least 4 KiB of text or metadata. Atomic vector payloads
-can occupy at most a quarter of the block. Other blocks end the writer's
-run. Set `RWS_TEXT_PREFIX=0` to disable the prefix trial or
-`RWS_TEXT_PREFIX=1` to try it in balanced mode.
+can occupy at most a quarter of the block. Another block without a
+filter ends the writer's run. A block with a filter, such as packed
+numbers or the index of a string dictionary, is left out of the run,
+which goes on after it: see [below](#blocks-with-a-filter). Set
+`RWS_TEXT_PREFIX=0` to disable the prefix trial or `RWS_TEXT_PREFIX=1`
+to try it in balanced mode.
 
 Feature bit 17 announces that at least one block needs a prefix.
 Older readers reject those files at the header. The reader retains up
-to 2 MiB of consecutive unfiltered blocks of at least 4 KiB, including
-any raw payloads it cannot distinguish from text. A block with codec 3
-chooses the exact suffix it needs. The prefix must already be available.
-The reader copies bytes before its caller can reuse or modify them.
+to 2 MiB of unfiltered blocks of at least 4 KiB, including any raw
+payloads it cannot distinguish from text. A shorter unfiltered block
+empties what it retains. A block with a filter does too, unless the
+file sets feature bit 38, and then changes nothing. A block with codec
+3 chooses the exact suffix it needs. The prefix must already be
+available. The reader copies bytes before its caller can reuse or
+modify them.
+
+## Blocks with a filter
+
+At first every block that was not text ended the run, with a filter or
+without. Text is rarely next to text, though. A table has numeric
+columns between its character columns, and the index of a string
+dictionary is itself a block of packed integers, so a column that took
+a dictionary cut the text after it off from the text before it.
+
+The github_events workspace of `tools/workspaces.R` showed what that
+costs ([#432](https://github.com/kevinushey/rws/issues/432)). Its table
+of commits has the columns `repo`, `sha`, `author` and `message`, and
+the list of push events written after it holds the address of each
+commit, which ends in its `sha`. In compact mode `author` takes a
+[large dictionary](large-dictionaries.md), which saved 2.1 kB on the
+table and made the push events 64.7 kB larger, since their blocks no
+longer found the `sha` column. With large dictionaries off the workspace was
+60.7 kB (2.0%) smaller.
+
+So a block with a filter is now left out of the run instead of ending
+it. A reader has to do the same to have the bytes that a prefix names,
+and one that ends its run there would have fewer. Feature bit 38 tells
+it to, and is set only by a file with a frame whose prefix reaches back
+past such a block. Bit 38 requires bit 17.
+
+In compact mode this changes 9 of the 28 workspaces, and none grows:
+
+| Workspace | Before | After | Saved |
+| --- | ---: | ---: | ---: |
+| github_events | 3,039,425 | 2,959,985 | 79,440 B (2.6%) |
+| microarray | 19,015,205 | 18,987,430 | 27,775 B (0.1%) |
+| health_records | 2,501,201 | 2,498,405 | 2,796 B (0.1%) |
+| baseball | 5,951,178 | 5,948,974 | 2,204 B |
+| shakespeare | 7,115,932 | 7,114,147 | 1,785 B |
+| bike_trips | 2,112,925 | 2,112,320 | 605 B |
+| clinical_trial | 1,622,342 | 1,622,240 | 102 B |
+| single_cell | 23,017,887 | 23,017,869 | 18 B |
+| email_network | 1,106,768 | 1,106,754 | 14 B |
+
+These are in-memory writes by `tools/compare-builds.R` at 1be1d1a, with
+R 4.6.1 on Apple silicon. Each block that follows a filter now has a
+prefix to try where it had none. The github_events save went from 303
+to 314 ms and the bike_trips save from 169 to 181 ms, each the fastest
+of five; the other saves and every load stayed within 4%, which is what
+two copies of one build differ by. With the change, large dictionaries
+make github_events 10.4 kB smaller instead of 60.7 kB larger.
 
 ## Mixed blocks after the record and text changes
 

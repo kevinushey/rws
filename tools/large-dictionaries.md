@@ -48,10 +48,19 @@ the shakespeare workspace of `tools/workspaces.R`, where the words are
 already in the stream, 52.5 kB larger. With the trials only the first
 region keeps one. Alone, the vector is then 36.8 kB (2.5%) smaller than
 with ordinary references, as the dictionary also keeps the new words
-apart from the references. The workspace is 3.5 kB larger than with the
+apart from the references. The workspace is 2.7 kB larger than with the
 switch at 0. A column of 5,500 labels in random order that repeats
 itself twice goes from 2.8 times the size of its first third to 2.1
 times.
+
+The trials see one column. The index of a dictionary is a block of
+packed integers, and it used to cut the text after it off from the text
+before it, which a [text prefix](text-prefixes.md#blocks-with-a-filter)
+would have matched. In the github_events workspace a dictionary that
+saved 2.1 kB on its own column made a later list 64.7 kB larger
+([#432](https://github.com/kevinushey/rws/issues/432)). A prefix now
+reaches past the index, and large dictionaries make that workspace
+10.4 kB smaller where they made it 60.7 kB larger.
 
 Up to 16,384 labels cover each region of 65,536 rows. A short column uses
 one region. Rare values follow the indices in row order. An unprofitable

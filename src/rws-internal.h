@@ -474,6 +474,7 @@ void rws_remember_literal(
   uint32_t matrix_rows,
   bool in_data_table
 );
+bool rws_remember_reference(rws_histories* histories, uint8_t kind, const void* data, size_t size);
 void rws_snapshot_payloads(rws_histories* histories);
 void rws_free_histories(rws_histories* histories);
 
@@ -509,6 +510,7 @@ typedef struct rws_prefix {
   uint8_t* bytes;
   size_t size;
   size_t next;
+  size_t unbroken; /* writer only: how much of 'size' follows the last block with a filter */
 } rws_prefix;
 
 const uint8_t* rws_prefix_suffix(rws_prefix* prefix, size_t n, uint8_t* scratch);
@@ -647,6 +649,7 @@ typedef struct rws_writer {
   uint8_t initial_flags;
   uint8_t flags;
   rws_features versions;
+  bool referenced_columns; /* a payload reference has entered the column history */
 
   size_t string_stride; /* candidate literal width including the header */
   size_t string_votes;

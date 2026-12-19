@@ -250,7 +250,44 @@ check_fixture("float32", fixture_float32())
 check_fixture("float32-strides", fixture_float32_strides())
 check_fixture("text", fixture_text())
 check_fixture("strings", fixture_strings())
+
+test_that("a prefix reaches back past a block with a filter", {
+  file <- fixture_path("prefix-runs")
+  bytes <- readBin(file, "raw", file.size(file))
+  bits <- fixture_features(file)
+  expect_identical(bits[3] & as.raw(2), as.raw(2))
+  expect_identical(bits[5] & as.raw(64), as.raw(64))
+
+  # The text, the integers and the text again, which names the first.
+  blocks <- written_blocks(bytes)
+  expect_identical(blocks$filter, c("none", "pack", "none"))
+  expect_identical(blocks$method[3], 3L)
+  expect_identical(readBin(bytes[blocks$payload[3] + 0:3], integer(), 1L), as.integer(blocks$size[1]))
+
+  for (out in read_fixture("prefix-runs"))
+    expect_identical(out, fixture_prefix_runs())
+})
 check_fixture("wide", fixture_wide())
+
+test_that("a payload reference is the key of the column after it", {
+  file <- fixture_path("reference-columns")
+  bytes <- readBin(file, "raw", file.size(file))
+  bits <- fixture_features(file)
+  expect_identical(bits[1] & as.raw(32), as.raw(32))
+  expect_identical(bits[2] & as.raw(32), as.raw(32))
+  expect_identical(bits[5] & as.raw(128), as.raw(128))
+
+  # One linear block, from the newest key.
+  blocks <- written_blocks(bytes)
+  at <- blocks$payload[blocks$filter == "column"]
+  expect_identical(bytes[c(at, at + 1L)], as.raw(c(2, 1)))
+
+  expected <- fixture_reference_columns()
+  for (out in read_fixture("reference-columns")) {
+    expect_identical(out, expected)
+    expect_false(same_object(out[[1L]], out[[12L]]))
+  }
+})
 
 test_that("a row dictionary restores vectors as single columns", {
   file <- fixture_path("vector-dictionary")
