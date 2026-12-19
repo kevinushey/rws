@@ -13,8 +13,19 @@ For a data frame with 2 to 256 columns, match vectors without dimensions to
 full-precision numeric snapshots by name and type. Try the pair of
 source and target lengths with the most matches, at least two.
 The source must have 1,024 to 524,288 rows. A target may have the
-same number of rows or fewer, down to 1,024. Skip data.table objects
-and leave ALTREP columns to their usual serialization path.
+same number of rows or fewer, down to 1,024. Skip data.table objects.
+A column that is one of R's wrappers counts as the vector inside it,
+on either side, when the wrapper records nothing about that vector
+(neither sortedness nor the absence of missing values) and the vector
+is not ALTREP itself. The writer already writes such a wrapper as that
+vector, and reading the vector runs no package code. `as.POSIXct()` of
+text, `as.difftime()` and `structure()` on a long vector return such
+wrappers ([#462](https://github.com/kevinushey/rws/issues/462)). In
+the bike_trips workspace of [workspaces.R](workspaces.R), two such
+columns of a table that the workspace also selects from took compact
+mode from 2,112,320 to 1,814,287 bytes, with save and load times
+unchanged; the other 27 workspaces kept their bytes. Leave other
+ALTREP columns to their usual serialization path.
 
 Combine the columns into one fingerprint per row and try to match
 the target fingerprints in order. If this fails, use a hash table to
@@ -94,8 +105,8 @@ selection ends, eviction takes the oldest key without a pin, or the
 oldest key if every key has one. A source no longer counts once its
 own column is written, nor when that column was edited after the
 selection or will be a reference to something written before it: an
-object, a wrapper's data, an earlier column of the same table or a
-payload. The writer decides that only with a pin at stake, from what
+object, a wrapper's data, an earlier column of the same table, one
+that wraps the same data, or a payload. The writer decides that only with a pin at stake, from what
 the table has written so far, so a payload that a later literal pushes
 out of the history leaves a needed source without a pin, and a column
 whose literal costs less than its map pins its source for nothing. The

@@ -1305,48 +1305,86 @@ static void write_character(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
     write_attributes(w, x);
 }
 
-/* A matrix-valued column has its own layout trial and its flattened
-   length can differ from the number of rows in the enclosing frame. */
-bool rws_row_column(SEXP x)
+static bool is_wrapper(rws_writer* w, SEXP x, SEXPTYPE type);
+static bool plain_wrapper(SEXP x);
+
+/* The vector that holds the bytes of a column of a table, if the column
+   can take part in row maps: the column, or the vector inside a wrapper
+   that write_held() writes as that vector. Asking such a wrapper for its
+   data would make it copy what it shares, as of R 4.6.2. NULL for any
+   other column. A matrix-valued column has its own layout trial and its
+   flattened length can differ from the number of rows in the enclosing
+   frame. Nothing here runs package code. */
+SEXP rws_row_column(rws_writer* w, SEXP x)
 {
-  return !ALTREP(x) && (TYPEOF(x) == INTSXP || TYPEOF(x) == REALSXP) &&
-         rws_map_attributes(x, find_attribute, R_DimSymbol) == NULL;
+  SEXP elements = x;
+  if (ALTREP(x)) {
+    /* before is_wrapper(), which would ready the writer for package code */
+    if (ALTREP(R_altrep_data1(x)) || !is_wrapper(w, x, TYPEOF(x)) || !plain_wrapper(x))
+      return NULL;
+    elements = R_altrep_data1(x);
+  }
+
+  bool numeric = TYPEOF(elements) == INTSXP || TYPEOF(elements) == REALSXP;
+  return numeric && rws_map_attributes(x, find_attribute, R_DimSymbol) == NULL ? elements : NULL;
 }
 
 static R_xlen_t class_index(rws_writer* w, SEXP classes);
 
+/* Whether a registered wrapper writes 'x', which then registers none of
+   its data: see write_custom(). Nothing here may run package code, so a
+   class vector that is ALTREP is not looked at, and 'unknown' is the
+   answer for it. */
+static bool registered(rws_writer* w, SEXP x, bool unknown)
+{
+  if (w->wrappers == NULL || !Rf_isObject(x))
+    return false;
+
+  SEXP classes = rws_map_attributes(x, find_attribute, R_ClassSymbol);
+  if (classes != NULL && ALTREP(classes))
+    return unknown;
+  return classes != NULL && class_index(w, classes) >= 0;
+}
+
 /* Whether the row column items[i] of a table will be written as a
    reference, or through a registered wrapper: to an object or a wrapper's
-   data written before, to an earlier column of the table, or to a
-   payload, including that of the 'n' elements of 'width' bytes being
-   written as a literal. That literal can be ALTREP data, so only its
-   bytes are passed. Nothing here may run package code, so a class vector
-   that is ALTREP is not looked at. Keep in step with write_value() and
+   data written before, to an earlier column of the table or one that
+   shares its data, or to a payload, including that of the 'n' elements of
+   'width' bytes being written as a literal. That literal can be ALTREP
+   data, so only its bytes are passed. Keep in step with write_value() and
    write_atomic(). */
 bool rws_written_before(rws_writer* w, const SEXP* items, size_t i, const void* literal, size_t n, unsigned width)
 {
   SEXP x = items[i];
+  SEXP elements = rws_row_column(w, x);
+  if (elements == NULL)
+    Rf_error("rws: internal error: a row column has no data");
+
   uint32_t id;
   if (rws_table_get(&w->table, x, &id) || rws_table_get(&w->data_written, x, &id))
     return true;
-  if (w->wrappers != NULL && Rf_isObject(x)) {
-    SEXP classes = rws_map_attributes(x, find_attribute, R_ClassSymbol);
-    if (classes != NULL && !ALTREP(classes) && class_index(w, classes) >= 0)
-      return true;
-  }
+  /* A wrapper whose data went out with another object is RWS_SAME_DATA. */
+  if (elements != x && rws_maybe_shared(elements) &&
+      (rws_table_get(&w->table, elements, &id) || rws_table_get(&w->data_written, elements, &id)))
+    return true;
+  /* Where the class cannot be looked at, keep the pin. */
+  if (registered(w, x, false))
+    return true;
   for (size_t k = 0; k < i; k++) {
     if (items[k] == x)
+      return true;
+    if ((items[k] == elements || rws_row_column(w, items[k]) == elements) && !registered(w, items[k], true))
       return true;
   }
 
   const rws_payloads* cache = &w->histories.payloads;
-  uint8_t kind = TYPEOF(x) == INTSXP ? RWS_INT : RWS_REAL;
+  uint8_t kind = TYPEOF(elements) == INTSXP ? RWS_INT : RWS_REAL;
   unsigned element = kind == RWS_INT ? sizeof(int) : sizeof(double);
-  size_t size = (size_t) XLENGTH(x) * element;
+  size_t size = (size_t) XLENGTH(elements) * element;
   if (!rws_tracks_payload(cache, size) || w->in_data_table)
     return false;
 
-  const void* data = DATAPTR_RO(x);
+  const void* data = DATAPTR_RO(elements);
   if (width == element && n * width == size && memcmp(literal, data, size) == 0)
     return true;
 
@@ -1449,7 +1487,7 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
       RWS_PREFETCH_L2(ahead);
     }
 
-    uintptr_t name = names && rws_row_column(items[i]) ? (uintptr_t) STRING_ELT(names, i) : 0;
+    uintptr_t name = names && rws_row_column(w, items[i]) ? (uintptr_t) STRING_ELT(names, i) : 0;
     if (name)
       rws_unplan_rows(w->histories.derived, (size_t) i);
     looked_up = write_value(w, items[i], filling.ids, name);
@@ -2225,6 +2263,13 @@ static uint8_t wrapper_flags(SEXP x)
   }
 
   return flags;
+}
+
+/* Whether write_held() writes the wrapper 'x' as the vector inside it:
+   'x' knows nothing about that vector, which is not ALTREP either. */
+static bool plain_wrapper(SEXP x)
+{
+  return wrapper_flags(x) == 0 && !ALTREP(R_altrep_data1(x));
 }
 
 /* An ordinary object can be reached again before it has an id, for
@@ -3266,7 +3311,7 @@ static RWS_NOINLINE bool write_held(rws_writer* w, SEXP x, bool force_shared, ui
      attributes of the vector inside, which can be large and are out of
      sight, are left out (R's PR#18142). */
   SEXP wrapped = NULL;
-  if (kind == RWS_WRAP && wrapper_flags(x) == 0 && !ALTREP(R_altrep_data1(x))) {
+  if (kind == RWS_WRAP && plain_wrapper(x)) {
     wrapped = R_altrep_data1(x);
     kind = vector_kind(type);
   }
