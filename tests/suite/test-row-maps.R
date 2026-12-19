@@ -464,7 +464,9 @@ test_that("pins keep a selection's sources from its own new columns until it end
     # Nor for a selected vector that an earlier column of the same table
     # holds, or whose data went out earlier with a wrapper around it, as
     # structure() makes. Below its minimum size, payload dedup cannot
-    # stand in for either.
+    # stand in for either. The same goes for selected wrappers, which
+    # are written as the vectors inside them (#462): one whose data an
+    # earlier column holds or wraps, or whose data went out earlier.
     small <- 1024L
     halve <- function(d) lapply(d, function(x) x[seq(1L, 2L * small, 2L)])
     near <- data.frame(a1 = rnorm(2L * small), a2 = rnorm(2L * small))
@@ -473,14 +475,32 @@ test_that("pins keep a selection's sources from its own new columns until it end
     other <- table_of(halve(wide))
     fill <- function(k) as.data.frame(replicate(k, rnorm(1536L), simplify = FALSE))
     wrappers <- lapply(picked, function(x) structure(x, note = "w"))
+    # Comparing a round trip reads the data of the wrappers in it, which
+    # from R 4.6.2 on can detach those that share their data. So each case
+    # has wrappers of its own.
+    wrap <- function(x) .Internal(wrap_meta(x, NA_integer_, 0L))
+    views <- function() lapply(picked, wrap)
+    expect_true(all(mapply(function(v, x) same_object(altrep_data1(v), x), views(), picked)))
     cases <- list(
       list(
         input = list(near, wide, fill(28L), table_of(c(list(score = picked$a1), picked)), other),
         literals = 1L
       ),
+      list(
+        input = list(near, wide, fill(28L), table_of(c(list(score = picked$a1), views())), other),
+        literals = 1L
+      ),
+      list(
+        input = list(near, wide, fill(28L), table_of(c(list(score = wrap(picked$a1)), picked)), other),
+        literals = 1L
+      ),
       # The wrappers' data come first, and are the other two literals.
       list(
         input = list(near, wide, wrappers, fill(26L), table_of(c(list(score = rnorm(small)), picked)), other),
+        literals = 3L
+      ),
+      list(
+        input = list(near, wide, picked, fill(26L), table_of(c(list(score = rnorm(small)), views())), other),
         literals = 3L
       )
     )
@@ -491,6 +511,37 @@ test_that("pins keep a selection's sources from its own new columns until it end
       expect_identical(sum(written_blocks(bytes)$size == small * 8L), case$literals)
       expect_identical(rws_unserialize(bytes), case$input)
     }
+
+    # But a selected wrapper with data of its own needs its source, and so
+    # does a selected vector whose data only a column that a registered
+    # wrapper writes holds as well: that column writes none of them. A
+    # new column ahead of either pins the sources. A class vector that is
+    # ALTREP is not looked at before the column is written, so such a
+    # column might be written by a registered wrapper too.
+    kept_view <- wrap(picked$a1)
+    class(kept_view) <- "rws_kept"
+    altrep_view <- wrap(picked$a1)
+    attr(altrep_view, "class") <- wrap("rws_kept")
+    expect_true(is_altrep(attr(altrep_view, "class")))
+    for (view in list(kept_view, altrep_view))
+      expect_true(same_object(altrep_data1(view), picked$a1))
+    tables <- list(
+      table_of(c(list(score = rnorm(small)), lapply(picked, function(x) wrap(x[seq_along(x)])))),
+      table_of(c(list(view = kept_view, score = rnorm(small)), picked)),
+      table_of(c(list(view = altrep_view, score = rnorm(small)), picked))
+    )
+    rws_register_wrapper("rws_kept", keep, function(key) get(key, envir = store))
+    tryCatch(
+      for (table in tables) {
+        input <- list(near, fill(30L), table)
+        bytes <- rws_serialize(input, "compact")
+        expect_true(has_row_map(bytes))
+        expect_true(has_feature(bytes, 36))
+        expect_identical(sum(written_blocks(bytes)$size == small * 8L), 1L)
+        expect_identical(rws_unserialize(bytes), input)
+      },
+      finally = rws_unregister_wrapper("rws_kept")
+    )
 
     # Nor when the columns before a new one were written as references,
     # to the source's own vectors or to copies of their bytes.
@@ -681,5 +732,128 @@ test_that("a workspace writes its tables first, longer before shorter", {
     expect_identical(substitute(a, target), quote(d))
     expect_identical(target$a, d)
     expect_identical(target$z, d[1:4096, ])
+  })
+})
+
+test_that("a wrapper that knows nothing about its vector maps and is mapped as that vector", {
+  compression_test({
+    Sys.setenv(RWS_ROW_MAPS = 1)
+    set.seed(462)
+    n <- 4096L
+    table_of <- function(columns) {
+      structure(columns, class = "data.frame", row.names = c(NA, -length(columns[[1]])))
+    }
+    # as.POSIXct() of text, as.difftime() and structure() return wrappers
+    # like these, with no sortedness or missing values recorded.
+    wrap <- function(x) .Internal(wrap_meta(x, NA_integer_, 0L))
+    plain <- function(columns) table_of(lapply(columns, function(x) x[seq_along(x)]))
+    wrapped <- function(columns) table_of(lapply(columns, function(x) wrap(x[seq_along(x)])))
+    columns <- list(id = sample.int(1000000L, n), a = rnorm(n), b = rnorm(n))
+    rows <- sort(sample.int(n, n - 512L))
+    picked <- lapply(columns, function(x) x[rows])
+    skip_if_not(all(vapply(wrapped(columns), is_altrep, NA)))
+
+    # A wrapper with data of its own is written as its vector, so the
+    # bytes are those of the plain tables, map included.
+    expected <- rws_serialize(list(plain(columns), plain(picked)), "compact")
+    expect_true(has_row_map(expected))
+    cases <- list(
+      list(wrapped(columns), plain(picked)),
+      list(plain(columns), wrapped(picked)),
+      list(wrapped(columns), wrapped(picked))
+    )
+    for (input in cases) {
+      bytes <- rws_serialize(input, "compact")
+      expect_identical(bytes, expected)
+      expect_identical(rws_unserialize(bytes), input)
+    }
+
+    # A wrapper that records something about its vector is written as a
+    # wrapper, and stays out of the plan: the other column alone is too
+    # few for a map. The metadata are looked at before any comparison,
+    # which reads the data and from R 4.6.2 on clears them.
+    for (no_na in 0:1) {
+      b <- .Internal(wrap_meta(picked$b[seq_along(rows)], NA_integer_, no_na))
+      input <- list(plain(columns[c("a", "b")]), table_of(list(a = picked$a, b = b)))
+      bytes <- rws_serialize(input, "compact")
+      expect_identical(has_row_map(bytes), no_na == 0L)
+      out <- rws_unserialize(bytes)
+      header <- capture.output(.Internal(inspect(out[[2]]$b)))[1L]
+      expect_identical(grepl("no_na=1", header, fixed = TRUE), no_na == 1L)
+      expect_identical(out, input)
+    }
+
+    # A wrapper that shares its data with an earlier column refers to that
+    # column. As the first column, it has no source of its name: its data
+    # are a literal, and the column whose data they are refers to it. Each
+    # case has wrappers of its own, as a round trip compared can detach
+    # them (see the pins above).
+    sharing <- function(columns, first = FALSE) {
+      columns$view <- wrap(columns$a)
+      table_of(if (first) columns[c("view", "id", "a", "b")] else columns)
+    }
+    cases <- list(
+      list(input = list(sharing(columns), sharing(picked)), literals = 0L),
+      list(input = list(sharing(columns), sharing(picked, first = TRUE)), literals = 1L)
+    )
+    for (case in cases) {
+      expect_true(all(vapply(case$input, function(d) same_object(altrep_data1(d$view), d$a), NA)))
+      bytes <- rws_serialize(case$input, "compact")
+      expect_true(has_row_map(bytes))
+      expect_identical(sum(written_blocks(bytes)$size == length(rows) * 8L), case$literals)
+      expect_identical(rws_unserialize(bytes), case$input)
+    }
+  })
+})
+
+test_that("a wrapper column detached by a callback is checked as it is written", {
+  compression_test({
+    Sys.setenv(RWS_ROW_MAPS = 1)
+    set.seed(4621)
+    n <- 4096L
+    table_of <- function(columns) {
+      structure(columns, class = "data.frame", row.names = c(NA, -length(columns[[1]])))
+    }
+    wrap <- function(x) .Internal(wrap_meta(x, NA_integer_, 0L))
+    rows <- seq(1L, n, 2L)
+    a <- rnorm(n)
+    b <- rnorm(n)
+    source <- table_of(list(a = wrap(a + 0), b = wrap(b + 0)))
+    views <- list(source$a, wrap(a[rows]))
+    skip_if_not(all(vapply(views, is_altrep, NA)))
+
+    # Between the plan and the column it planned, a callback makes the
+    # data of each wrapper shared and then reads them, which detaches the
+    # wrapper, and drops the other owner. The source's bytes went out
+    # already, and the selected column's new data are checked against the
+    # map as the column is written. The address of a wrapper's data is
+    # taken from what inspect() prints: holding the new data would give
+    # them a second owner, which R 4.6.2 refuses once they are read.
+    data_address <- function(view) sub(" .*", "", trimws(capture.output(.Internal(inspect(view)))[2L]))
+    seen <- new.env(parent = emptyenv())
+    detach <- function(x) {
+      seen$detached <- vapply(views, function(view) {
+        before <- data_address(view)
+        copy <- wrap(view)
+        shared <- identical(data_address(copy), before)
+        c(view)
+        shared && !identical(data_address(view), before)
+      }, NA)
+      gc()
+      unclass(x)
+    }
+    rws_register_wrapper("rws_detach", detach, identity)
+    on.exit(rws_unregister_wrapper("rws_detach"))
+    trigger <- structure(rnorm(length(rows)), class = "rws_detach")
+    selection <- table_of(list(trigger = trigger, a = views[[2]], b = b[rows]))
+    input <- list(source, selection)
+    expected <- input
+    expected[[2]]$trigger <- unclass(trigger)
+
+    bytes <- rws_serialize(input, "compact")
+    expect_identical(seen$detached, c(TRUE, TRUE))
+    expect_true(has_row_map(bytes))
+    expect_identical(sum(written_blocks(bytes)$size == length(rows) * 8L), 1L)
+    expect_identical(rws_unserialize(bytes), expected)
   })
 })
