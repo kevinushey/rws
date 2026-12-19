@@ -329,6 +329,16 @@ inputs$labs <- data.frame(
   flag = as.integer(visit > 6L) + rbinom(n, 1, 0.05)
 )
 
+# Visits that start a few common gaps apart and end one of a few common
+# durations later, in whole seconds (#486).
+set.seed(486)
+start <- 1.7e9 + cumsum(sample(c(0, 60, 300, 900, 3600), n, replace = TRUE))
+inputs$visits <- data.frame(
+  ward = sample(12L, n, replace = TRUE),
+  start = .POSIXct(start, tz = "UTC"),
+  end = .POSIXct(start + sample(c(900, 1800, 3600), n, replace = TRUE) + sample(0:59, n, replace = TRUE), tz = "UTC")
+)
+
 # Cases ---------------------------------------------------------------------
 
 case <- function(
@@ -434,7 +444,8 @@ cases <- list(
   case("replayed QR matrix", "compact", "fit", "RWS_QR"),
   case("row maps", "compact", "selection", "RWS_ROW_MAPS"),
   case("matrix selections", "compact", "split", "RWS_MATRIX_SELECTIONS"),
-  case("column contexts", "compact", "labs", "RWS_CONTEXTS")
+  case("column contexts", "compact", "labs", "RWS_CONTEXTS"),
+  case("column steps and differences", "compact", "visits", "RWS_CONTEXT_STEPS")
 )
 
 results <- do.call(rbind, lapply(cases, function(case) {

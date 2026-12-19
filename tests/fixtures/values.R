@@ -294,6 +294,42 @@ fixture_contexts <- function(n = 3000L) {
   data.frame(test, visit, unit, flag, value, result, label, state, stringsAsFactors = FALSE)
 }
 
+# An event log (#486): start times that rise by a few common gaps, ends a
+# common duration after them, minutes a few after the integers planned,
+# integer totals a little over integer visits, both with NA, and an
+# integer count of admissions so far. Times are whole seconds, as doubles.
+fixture_context_steps <- function(n = 3000L) {
+  k <- fixture_keys(n)
+  start <- 1.6e9 + cumsum(c(0, 60, 60, 120, 300, 3600)[k %% 6L + 1L])
+  end <- start + c(300, 600, 900, 1800)[k %/% 7L %% 4L + 1L] + k %% 13L
+  planned <- k %% 500L * 3L
+  minutes <- planned + c(0, 0, 5, 10, 15)[k %/% 11L %% 5L + 1L]
+  visits <- replace(k %% 40L, k %% 101L == 0L, NA)
+  total <- replace(visits + c(0L, 0L, 1L, 2L)[k %/% 3L %% 4L + 1L], k %% 103L == 0L, NA)
+  admitted <- cumsum(c(0L, 0L, 0L, 0L, 1L, 1L, 2L, 7L)[k %/% 5L %% 8L + 1L])
+  data.frame(
+    start = .POSIXct(start, tz = "UTC"),
+    end = .POSIXct(end, tz = "UTC"),
+    planned,
+    minutes,
+    visits,
+    total,
+    admitted
+  )
+}
+
+# Tables whose last end is coded from its differences from a column
+# written through a row map: the second table is the first's rows
+# backwards, and the third has its start a few minutes before the end.
+fixture_mapped_steps <- function() {
+  x <- fixture_context_steps()
+  first <- x[c("planned", "start")]
+  second <- first[rev(seq_len(nrow(first))), ]
+  rownames(second) <- NULL
+  third <- data.frame(planned = second$planned, end = second$start + unclass(x$end) - unclass(x$start))
+  list(first, second, third)
+}
+
 fixture_strings <- function() {
   ids <- sprintf("item-%04d", 1:1024)
   list(ids, rev(ids))

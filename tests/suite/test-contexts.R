@@ -1,6 +1,7 @@
 source("fixtures/values.R", local = TRUE)
 
 has_contexts <- function(bytes) has_feature(bytes, 46)
+has_steps <- function(bytes) has_feature(bytes, 47)
 
 same_bits <- function(x, y) {
   identical(x, y, num.eq = FALSE, single.NA = FALSE)
@@ -17,10 +18,13 @@ with_and_without_contexts <- function(x) {
 
 # How many vectors are coded from their contexts. The diagnostics write
 # in balanced mode, which tries contexts only when the switch asks.
+# How many columns are coded from their values, and not their steps or
+# differences.
 coded_columns <- function(x) {
   Sys.setenv(RWS_CONTEXTS = 1)
   on.exit(Sys.unsetenv("RWS_CONTEXTS"))
-  .Call(rws:::r_rws_diagnostics, x)[["contexts"]]
+  diagnostics <- .Call(rws:::r_rws_diagnostics, x)
+  diagnostics[["contexts"]] - diagnostics[["context_steps"]] - diagnostics[["context_differences"]]
 }
 
 test_that("compact mode codes the columns of a table from the columns before them", {
@@ -159,6 +163,109 @@ test_that("a vector written as a reference to an earlier one is a key again", {
   })
 })
 
+# How many vectors are coded from their steps, and from their differences
+# from a derived key, which balanced mode keeps only when the switch asks.
+coded_transforms <- function(x) {
+  Sys.setenv(RWS_CONTEXTS = 1, RWS_DERIVED = 1)
+  on.exit(Sys.unsetenv(c("RWS_CONTEXTS", "RWS_DERIVED")))
+  diagnostics <- .Call(rws:::r_rws_diagnostics, x)
+  c(steps = diagnostics[["context_steps"]], differences = diagnostics[["context_differences"]])
+}
+
+test_that("compact mode codes the steps of a column, and its differences from an earlier one", {
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    x <- fixture_context_steps()
+    Sys.setenv(RWS_CONTEXT_STEPS = 0)
+    without <- rws_serialize(x, "compact")
+    Sys.unsetenv("RWS_CONTEXT_STEPS")
+    bytes <- rws_serialize(x, "compact")
+    expect_true(has_steps(bytes))
+    expect_true(has_feature(bytes, 14))
+    expect_false(has_steps(without))
+    expect_lt(length(bytes), 0.8 * length(without))
+    expect_identical(written_bytes(x, "compact"), bytes)
+    expect_true(same_bits(rws_unserialize(bytes), x))
+
+    # the start from its steps, the end from the start, the minutes from
+    # the integers planned, the total, with NA, from the visits, and the
+    # admissions from their steps
+    expect_identical(coded_transforms(x), c(steps = 2, differences = 3))
+    expect_identical(coded_transforms(x[c("start", "end")]), c(steps = 1, differences = 1))
+    expect_identical(coded_transforms(x[c("planned", "minutes")]), c(steps = 0, differences = 1))
+    expect_identical(coded_transforms(x[c("visits", "total")]), c(steps = 0, differences = 1))
+    expect_identical(coded_transforms(x[c("visits", "admitted")]), c(steps = 1, differences = 0))
+
+    for (mode in c("none", "fast", "balanced")) {
+      ordinary <- rws_serialize(x, mode)
+      expect_false(has_steps(ordinary))
+      Sys.setenv(RWS_CONTEXTS = 1)
+      enabled <- rws_serialize(x, mode)
+      Sys.unsetenv("RWS_CONTEXTS")
+      expect_identical(has_steps(enabled), mode == "balanced")
+      expect_true(same_bits(rws_unserialize(enabled), x))
+    }
+  })
+})
+
+test_that("only doubles that are whole numbers of at most 2^52 are coded from steps or differences", {
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    # Only the start and the end can be coded from steps or differences,
+    # in a table of more than one column.
+    x <- fixture_context_steps()
+    group <- c("a", "b", "c")[fixture_keys(nrow(x)) %% 3L + 1L]
+    start <- unclass(x$start) - 1.6e9
+    end <- unclass(x$end) - 1.6e9
+    expect_identical(coded_transforms(data.frame(group, start)), c(steps = 1, differences = 0))
+    expect_identical(coded_transforms(data.frame(group, start, end)), c(steps = 1, differences = 1))
+
+    # A fraction, NA, -0 or a magnitude past 2^52 in the start takes it
+    # out, as a column and as a key.
+    for (value in list(0.5, NA_real_, fixture_negative_zero, 2^52 + 2)) {
+      broken <- replace(start, 1L, value)
+      expect_identical(coded_transforms(data.frame(group, start = broken)), c(steps = 0, differences = 0))
+      table <- data.frame(group, start = broken, end)
+      expect_identical(coded_transforms(table)[["differences"]], 0)
+      bytes <- rws_serialize(table, "compact")
+      expect_true(same_bits(rws_unserialize(bytes), table))
+    }
+  })
+})
+
+test_that("a key that is whole on the sample but not on every row is not taken", {
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    # 50,000 rows, of which the sample takes eight runs: row 3,001 is in
+    # none of them.
+    n <- 50000L
+    k <- fixture_keys(n)
+    start <- 1.6e9 + cumsum(c(0, 60, 60, 120, 300, 3600)[k %% 6L + 1L])
+    end <- start + c(300, 600, 900, 1800)[k %/% 7L %% 4L + 1L] + k %% 13L
+    expect_identical(coded_transforms(data.frame(start, end))[["differences"]], 1)
+
+    table <- data.frame(start = replace(start, 3001L, start[3001L] + 0.5), end)
+    expect_identical(coded_transforms(table)[["differences"]], 0)
+    bytes <- rws_serialize(table, "compact")
+    expect_true(same_bits(rws_unserialize(bytes), table))
+  })
+})
+
+test_that("a column can be coded from its differences from a column written through a row map", {
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    tables <- fixture_mapped_steps()
+    bytes <- rws_serialize(tables, "compact")
+    expect_true(has_steps(bytes))
+    expect_true(has_feature(bytes, 30))
+    expect_true(has_feature(bytes, 37))
+    expect_true(same_bits(rws_unserialize(bytes), tables))
+
+    Sys.setenv(RWS_CONTEXT_STEPS = 0)
+    expect_false(has_feature(rws_serialize(tables, "compact"), 37))
+  })
+})
+
 test_that("a write looks for an interrupt after coded string columns as after ordinary ones", {
   compression_test({
     Sys.unsetenv(compression_switches)
@@ -218,13 +325,18 @@ test_that("the numbers of a coded vector are its values in order of first use", 
 # The vector is coded from 'symbols' with the row before as each of
 # 'levels' contexts. Its distinct values are 'payload', which for a
 # dictionary are its strings. What is given in place of what the coder
-# gives goes into the stream as it is.
+# gives goes into the stream as it is. 'transform' goes into the model
+# byte, with 'key' after the contexts if it is not NULL; 'derived' sets
+# bit 14.
 context_stream <- function(symbols, values, levels = 1L, model = 1L, tag = 12L, feature = 0x40,
                            rows = varints(length(symbols)), distinct = varints(length(values)),
                            picks = rep(0L, levels), coded = NULL, size = NULL, before = list(),
-                           payload = writeBin(as.integer(values), raw(), endian = "little")) {
+                           payload = writeBin(as.integer(values), raw(), endian = "little"), transform = 0L,
+                           key = NULL, derived = FALSE) {
   header <- file_header(rws_serialize(1L, TRUE))
   header[flags_byte + 5L] <- as.raw(feature)
+  if (derived)
+    header[flags_byte + 1L] <- header[flags_byte + 1L] | as.raw(0x40)
   if (tag == 29L)
     header[flags_byte] <- header[flags_byte] | as.raw(0x04)
   if (is.null(coded))
@@ -233,7 +345,9 @@ context_stream <- function(symbols, values, levels = 1L, model = 1L, tag = 12L, 
     size <- varints(length(coded))
 
   marker <- as.raw(c(243, rep(255, 8), 1))
-  item <- c(as.raw(tag), marker, rows, distinct, as.raw(c(model, length(picks))), varints(picks), size, payload, coded)
+  byte <- as.raw(model + 8L * transform)
+  item <- c(as.raw(tag), marker, rows, distinct, byte, as.raw(length(picks)), varints(picks), varints(key), size,
+            payload, coded)
   data <- item
   if (length(before))
     data <- c(as.raw(17), varints(length(before) + 1L), unlist(before), item)
@@ -373,6 +487,89 @@ test_that("a reader rejects a coded vector that its stream cannot have", {
   expect_error(read_context_stream(symbols, values, size = varints(length(coded) - 1L), coded = coded[-length(coded)]), invalid)
   expect_error(read_context_stream(symbols, values, size = varints(length(coded) + 1L), coded = c(coded, as.raw(0))), invalid)
   expect_error(read_context_stream(symbols, values, size = varints(length(coded) + 100L)), "corrupt or truncated")
+})
+
+# A double vector as an item, written as it is.
+plain_doubles <- function(x) {
+  c(as.raw(13), varints(length(x)), writeBin(as.double(x), raw(), endian = "little"))
+}
+
+# The numbers and distinct values of 't', in order of first use.
+numbered <- function(t) {
+  values <- unique(t)
+  list(symbols = match(t, values) - 1L, values = values)
+}
+
+test_that("a reader adds up steps, and adds back the key of differences", {
+  k <- fixture_keys(1500L)
+  steps <- k %% 5L
+  x <- cumsum(steps)
+  s <- numbered(steps)
+  expect_identical(read_context_stream(s$symbols, s$values, feature = 0xc0, transform = 1L), x)
+
+  # integers modulo 2^32: a step past the largest is NA, and one more the
+  # smallest after it
+  wrapped <- c(.Machine$integer.max - 1L, 1L, 1L, 1L, k[-(1:4)] %% 3L)
+  expected <- c(.Machine$integer.max - 1L, .Machine$integer.max, NA, -.Machine$integer.max,
+                -.Machine$integer.max + cumsum(k[-(1:4)] %% 3L))
+  s <- numbered(wrapped)
+  expect_identical(read_context_stream(s$symbols, s$values, feature = 0xc0, transform = 1L), expected)
+
+  doubles <- (k %% 7L) * 60
+  s <- numbered(doubles)
+  payload <- writeBin(s$values, raw(), endian = "little")
+  out <- read_context_stream(s$symbols, s$values, tag = 13L, payload = payload, feature = 0xc0, transform = 1L)
+  expect_identical(out, cumsum(doubles))
+
+  # Differences from the newest key, an integer one for integers and for
+  # doubles, and a double one for doubles. The key is an earlier vector of
+  # as many rows, in a file with bit 14.
+  key <- k %% 1000L
+  d <- k %% 4L
+  s <- numbered(d)
+  stream <- context_stream(s$symbols, s$values, feature = 0xc0, transform = 2L, key = 1L, derived = TRUE,
+                           before = list(plain_item(key)))
+  expect_identical(rws_unserialize(stream), list(key, key + d))
+
+  doubles <- d * 1.0
+  payload <- writeBin(doubles[!duplicated(doubles)], raw(), endian = "little")
+  for (item in list(plain_item(key), plain_doubles(key * 60))) {
+    before <- if (item[[1]] == as.raw(12)) key else key * 60
+    stream <- context_stream(s$symbols, s$values, tag = 13L, payload = payload, feature = 0xc0, transform = 2L,
+                             key = 1L, derived = TRUE, before = list(item))
+    expect_identical(rws_unserialize(stream), list(before, before + doubles))
+  }
+})
+
+test_that("a reader rejects steps and differences that its stream cannot have", {
+  k <- fixture_keys(1500L)
+  s <- numbered(k %% 4L)
+  invalid <- "invalid coded column"
+
+  # without bit 47, of a kind other than integer or double, as the
+  # indices of a dictionary, or a transform that is none of the two
+  expect_error(read_context_stream(s$symbols, s$values, transform = 1L), invalid)
+  expect_error(read_context_stream(s$symbols, s$values, tag = 11L, feature = 0xc0, transform = 1L,
+                                   payload = writeBin(c(TRUE, FALSE, NA, FALSE), raw(), endian = "little")), invalid)
+  strings <- sprintf("lab%d", s$values)
+  expect_error(read_context_stream(s$symbols, strings, tag = 29L, payload = dictionary_strings(strings),
+                                   feature = 0xc0, transform = 1L), invalid)
+  expect_error(read_context_stream(s$symbols, s$values, feature = 0xc0, transform = 3L), invalid)
+
+  # a key in a file without bit 14, none, one that is not there, one of
+  # other rows, and a double key for integers
+  key <- list(plain_item(k))
+  bad_key <- "invalid derived key"
+  differences <- function(...) {
+    read_context_stream(s$symbols, s$values, feature = 0xc0, transform = 2L, ...)
+  }
+  expect_identical(differences(key = 1L, derived = TRUE, before = key), list(k, k + k %% 4L))
+  expect_error(differences(key = 1L, before = key), bad_key)
+  expect_error(differences(key = 0L, derived = TRUE, before = key), bad_key)
+  expect_error(differences(key = 2L, derived = TRUE, before = key), bad_key)
+  expect_error(differences(key = 17L, derived = TRUE, before = key), bad_key)
+  expect_error(differences(key = 1L, derived = TRUE, before = list(plain_item(1:2048))), bad_key)
+  expect_error(differences(key = 1L, derived = TRUE, before = list(plain_doubles(k))), bad_key)
 })
 
 test_that("a reader takes a coded dictionary of up to as many strings as any dictionary", {

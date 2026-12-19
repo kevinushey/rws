@@ -7,6 +7,12 @@ and uncompressed writes skip it. The reader always recognizes the
 layout. Only a file that uses it sets feature bit 46, so older readers
 reject those files before restoring workspace bindings.
 
+A column of whole numbers can also be coded from its steps, or from its
+differences from an earlier column (#486): see
+[Steps and differences](#steps-and-differences). Set
+`RWS_CONTEXT_STEPS=0` to skip those. A file that uses them sets bit 47
+as well.
+
 ## Why
 
 A column is written from its own values, or from one or two earlier
@@ -70,9 +76,15 @@ its length, then
 - the coded bytes.
 
 The model byte holds the weight's power of two in its first two bits,
-and in the third whether the counts of every context go up. A string
-dictionary (`RWS_STR_DICT`) has the same fields in place of its rows and
-labels, then its labels as strings, then the coded bytes of its indices.
+and in the third whether the counts of every context go up. Its fourth
+and fifth bits say what the numbers are of: 0 for the values, 1 for the
+steps and 2 for the differences from a key. A column of differences has
+that key after the contexts' keys, as a varint, numbered as derived
+columns number theirs: 1 for the newest key of the derived history, and
+so on to 16, then 17 for the newest column written through a row map. A
+string dictionary (`RWS_STR_DICT`) has the same fields in place of its
+rows and labels, then its labels as strings, then the coded bytes of its
+indices.
 
 The reader rejects a stream without bit 46; a layout on a vector of
 another kind; rows outside 1,024 to 2,097,152; no distinct values or more
@@ -80,7 +92,12 @@ than rows; a model byte with another bit set or a weight of 8; more than
 three contexts; a key that is not in the history or has another number
 of rows; fewer than 8 coded bytes, or fewer than the rows need; coded
 bytes that the decoder ends before or after; and numbers that use more
-or fewer distinct values than the stream gave.
+or fewer distinct values than the stream gave. It also rejects steps or
+differences in a stream without bit 47, on a vector that is not integer
+or double, or as the indices of a dictionary; a fourth and fifth bit of
+3; and a difference whose key is not in the derived history of a stream
+with bit 14, has another number of rows, or is a double for an integer
+column. Bit 47 without bit 46 is an error in the header.
 
 ## The history of keys
 
@@ -123,6 +140,45 @@ so the coded bytes must be at least a 16,384th of the rows: a column
 that the model all but knows is left to its blocks past about a million
 rows, which take little for it anyway. A one-column dictionary or a missing mask has to beat the coded
 size, not the blocks', to be used instead.
+
+## Steps and differences
+
+The times of a sorted event log, and the end of a span, have about as
+many values as rows. Their steps, and the end's difference from its
+start, take a few: the common gaps between events, and the common
+durations (#486). An integer or double column can be numbered by its
+steps, each element less the one before it and the first as it is; or
+by its differences from a key of the derived history with as many rows,
+each element less the key's. The numbers are then coded as above, with
+the contexts the trial picks for them. The reader decodes the numbers,
+then adds up the steps, or adds back the key.
+
+Integers are taken modulo 2^32, so that every integer column, NA too,
+comes back. A difference of an integer column takes an integer key. A
+double column is taken only if each element is a whole number of at
+most 2^52 in magnitude, and not `-0`, and so is a double key; an integer
+key counts NA as -2^31. Two such numbers differ by a double, and add
+back to it, exactly. Dates and times of whole seconds are such doubles.
+
+After the trial of its values, a column of whole numbers has one more:
+
+1. Its steps, and its differences from each of the newest eight derived
+   keys that keep them whole on the sample, are scored by the bits they
+   take on the sample of 16,384 rows with no context, plus 16 for each
+   distinct number.
+2. The best of them, once a double key has been checked on every row,
+   is estimated at its score scaled to the column. If that is not under
+   what the values take, coded or in blocks, it goes no further:
+   contexts seldom take that much off, and its trial would cost what
+   the values' did.
+3. Otherwise it is tried as the values were, and kept only if it is
+   smaller than the values coded, or than the blocks by the same
+   margin.
+
+Differences are tried only where the derived history is kept: in
+compact mode, or in balanced mode with `RWS_DERIVED=1`. Then a reader
+keeps the same keys, which a file of differences tells it to by setting
+bit 14.
 
 ## Measurements
 
@@ -217,9 +273,9 @@ Times are in milliseconds.
   the commutes table at 23.8% smaller instead of 13.3%. The coded layout
   would have to beat the chunked large dictionaries and the other string
   layouts, which needs a trial of its own.
-- **Steps and differences** (#486). The issue's prototype could code a
-  whole-number column's steps, or its difference from an earlier
-  whole-number column. The commutes table's counts are sums of each
-  other, which may be some of its remaining gap.
+- **More than one transform in full.** Trying the best two of the
+  screen in full, instead of the best one, would have found 397 KB of
+  the probe's 419 KB, where the best one finds 379 KB, at the cost of a
+  second trial for every column of whole numbers.
 - **A faster decoder** (#487). Each row takes 30 to 50 ns to decode, most of it
   waiting on the range coder's divisions.

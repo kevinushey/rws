@@ -571,7 +571,7 @@ bool rws_derived_reaches_past(const rws_histories* histories, const uint8_t* blo
 }
 
 /* Every key that a block can name: see resolve(). */
-#define CANDIDATES (RWS_DERIVED_KEYS + RWS_MAPPED_KEYS)
+#define CANDIDATES RWS_DERIVED_CANDIDATES
 
 /* The keys with the target's rows that cover the block, newest first
    across both histories. A model's own vectors are newer than the
@@ -593,6 +593,22 @@ static unsigned candidates(const rws_derived* h, size_t rows, size_t start, size
       found[k++] = RWS_DERIVED_KEYS + ++m;
   }
   return k;
+}
+
+unsigned rws_derived_keys(const rws_histories* histories, size_t rows, unsigned* found)
+{
+  const rws_derived* h = histories->derived;
+  return h != NULL ? candidates(h, rows, 0, rows, found) : 0;
+}
+
+const rws_source* rws_derived_key(const rws_histories* histories, uint64_t key, size_t rows)
+{
+  const rws_derived* h = histories->derived;
+  if (h == NULL || key == 0 || key > CANDIDATES)
+    return NULL;
+
+  const source* found = resolve(h, (unsigned) key);
+  return found != NULL && found->rows == rows && covers(found, 0, rows) ? found : NULL;
 }
 
 /* The newest key of 'rows' elements that every element of 'x' from 'from'

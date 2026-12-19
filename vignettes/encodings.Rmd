@@ -83,6 +83,7 @@ its header when it uses the encoding.
 | Missing masks | — | opt-in | yes | `RWS_MISSING_MASKS` | 20 |
 | Row maps | — | opt-in | yes | `RWS_ROW_MAPS` | 30, 36 |
 | Column contexts | — | opt-in | yes | `RWS_CONTEXTS` | 46 |
+| Column steps and differences | — | opt-in | yes | `RWS_CONTEXT_STEPS` | 14, 37, 46, 47 |
 | **Strings and text** | | | | | |
 | Local string dictionaries | yes | yes | yes | | 2 |
 | Large dictionaries | — | opt-in | yes | `RWS_LARGE_DICTIONARIES` | 2, 4 |
@@ -107,7 +108,9 @@ of equal payloads, so `RWS_DEDUP_PAYLOADS=0` turns both off. Group
 lookup needs the full prediction search, so trying it
 in balanced mode takes both `RWS_GROUP_LOOKUP=1` and `RWS_PREDICT=1`.
 `RWS_MATRIX_ROWS=0` disables both row dictionaries and wide matrices,
-and leaves replayed QR matrices to `RWS_QR`. For the row
+and leaves replayed QR matrices to `RWS_QR`. `RWS_CONTEXTS=0` turns off
+column steps and differences as well. Trying them in balanced mode takes
+`RWS_CONTEXTS=1`, and differences also take `RWS_DERIVED=1`. For the row
 dictionaries, `RWS_MATRIX_ROWS=1` keeps the sample but tries blocks of
 under two bits per element, which balanced mode otherwise skips. A build
 without exact IEEE 754 double division skips the grid, per-element
@@ -321,6 +324,14 @@ a row at a time, so a file that uses them loads more slowly. On the
 clinical trial tables of the benchmark, the file went from 1.6 MB to
 0.77 MB, and loading took 1.5 times as long
 ([contexts.md](https://github.com/kevinushey/rws/blob/main/tools/contexts.md)).
+**Column steps and differences** number such a column of whole numbers
+by its steps, or by its differences from an earlier column of as many
+rows, and code those: the times of a sorted event log, whose gaps take a
+few values, or the end of a visit, which is one of a few durations
+after its start. Integer columns qualify, and double columns of whole
+numbers of at most 2^52, such as dates and times in whole seconds. On
+the synthetic health records of the benchmark, the file went from
+2.38 MB to 2.10 MB, and loading took 1.5 times as long.
 
 These encodings keep a bounded history of earlier columns on both
 sides: up to 20 MiB of keys for grouping, linear prediction and mixed
