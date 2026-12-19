@@ -1167,8 +1167,8 @@ static size_t try_pins(qr_work* work, size_t k, bool fused, double reciprocal, d
  * What the step leaves on row l is stored, and it allows the scalar a
  * double or a few, whatever order a BLAS summed the dot product in. That
  * needs the first p rows of the model matrix, which scales leave unknown,
- * and the element that each reflection before it keeps, which only a
- * column whose pinned scalars replay it gives.
+ * and the element that each reflection before it keeps, which a column
+ * gives once its own steps are pinned, whether it is replayed or not.
  *
  * Where a row allows more than one double, the dot product chooses. R's
  * own BLAS sums it in order and rounds it as it rounds a step, as this
@@ -1242,17 +1242,15 @@ static size_t pinned_scalars(
   }
 
   *misses = missed;
-  if (missed <= work->below / CORRECTION_SHARE) {
-    double element = kept_element(diagonal, reciprocal);
-    if (work->n_kept[fused] == k) {
-      work->kept[fused][k] = element;
-      work->n_kept[fused] = k + 1;
-    }
-    /* column 0 has no steps to round either way */
-    if (k == 0 && work->n_kept[!fused] == 0) {
-      work->kept[!fused][0] = element;
-      work->n_kept[!fused] = 1;
-    }
+  double element = kept_element(diagonal, reciprocal);
+  if (work->n_kept[fused] == k) {
+    work->kept[fused][k] = element;
+    work->n_kept[fused] = k + 1;
+  }
+  /* column 0 has no steps to round either way */
+  if (k == 0 && work->n_kept[!fused] == 0) {
+    work->kept[!fused][0] = element;
+    work->n_kept[!fused] = 1;
   }
   return wrong;
 }

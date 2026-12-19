@@ -6,17 +6,22 @@ same_bits <- function(x, y) {
   identical(x, y, num.eq = FALSE, single.NA = FALSE)
 }
 
-# Whether 'bytes' has one replayed matrix of these dimensions, with every
-# column replayed: the marker, the dimensions, the flags and a byte per
-# column are in a block that is stored as it is.
-all_replayed <- function(bytes, rows, columns) {
+# Whether 'bytes' has one replayed matrix of 'rows' rows whose columns are
+# of 'kinds': 1 for one that is replayed, 0 for one written as it is. The
+# marker, the dimensions, the flags and a byte per column are in a block
+# that is stored as it is.
+replayed_as <- function(bytes, rows, kinds) {
   marker <- as.raw(c(244, rep(255, 8), 1))
   found <- 0L
   for (flags in 0:3) {
-    layout <- c(marker, varints(c(rows, columns)), as.raw(c(flags, rep(1, columns))))
+    layout <- c(marker, varints(c(rows, length(kinds))), as.raw(c(flags, kinds)))
     found <- found + length(grepRaw(layout, bytes, fixed = TRUE, all = TRUE))
   }
   found == 1L
+}
+
+all_replayed <- function(bytes, rows, columns) {
+  replayed_as(bytes, rows, rep(1, columns))
 }
 
 # What the matrix of a fit that this session's BLAS computed comes to:
@@ -494,6 +499,27 @@ test_that("the columns after one written as it is are replayed", {
     }
     expect_identical(found, 1L)
     expect_true(same_bits(rws_unserialize(bytes), m))
+  })
+})
+
+test_that("a column written as it is still pins the scalars of the next", {
+  skip_if_not(replays_qr())
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    # On rows that the sample leaves out, the first column holds the double
+    # after 0.1, which snap() takes for 0.1: too many rows for corrections.
+    # What its reflection keeps on the diagonal is right all the same, and
+    # pins the scalar of the second column, which least squares cannot
+    # find: the first column is zero on every sampled row.
+    n <- 60002L
+    first <- numeric(n)
+    first[2L * seq_len(16384L) + 2L] <- 0.1 + 2^-56
+    second <- c(0, 0, fixture_keys(n - 2L) %% 101L - 50L)
+    m <- fixture_householder(cbind(first, second))
+
+    bytes <- with_and_without_replay(m)
+    expect_true(replayed_as(bytes$with, n, c(0, 1)))
+    expect_true(same_bits(rws_unserialize(bytes$with), m))
   })
 })
 

@@ -68,8 +68,8 @@ no name, and no other part of the fit.
    scalar one double, or a run of a few, whatever order the BLAS summed
    the dot product that gave it in. That needs the first p rows of the
    model matrix too, which scales leave unknown, and the kept element of
-   each reflection before it, which only a column whose pinned scalars
-   replay it gives.
+   each reflection before it, which a column gives once its own steps are
+   pinned, whether it is replayed or not.
 5. Where a run has more than one double, the scalar is taken as
    `dqrdc2` computed it: minus the dot product of the column, as the
    steps before it left it, with the reflection, divided by the kept
