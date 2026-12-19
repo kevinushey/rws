@@ -1,24 +1,22 @@
 test_that("the final block can add an extension after a dictionary set a flag", {
-  compression_test({
-    Sys.unsetenv("RWS_STRING_PLANES")
-    set.seed(74)
-    labels <- sample(letters[1:4], 12000, replace = TRUE)
-    ids <- sprintf("id-%07d", 1:1024)
-    x <- list(labels, ids)
+  scope_compression_test(on = "RWS_STRING_PLANES")
+  set.seed(74)
+  labels <- sample(letters[1:4], 12000, replace = TRUE)
+  ids <- sprintf("id-%07d", 1:1024)
+  x <- list(labels, ids)
 
-    # The dictionary precedes a single string block, still buffered when
-    # the writer reaches the end of the object.
-    bytes <- rws_serialize(x, "balanced")
-    expect_true(has_feature(bytes, 24)) # string planes
-    expect_true(has_feature(bytes, 0))  # blocks
-    expect_true(has_feature(bytes, 2))  # dictionaries
-    expect_identical(written_bytes(x, "balanced"), bytes)
-    expect_identical(rws_unserialize(bytes), x)
+  # The dictionary precedes a single string block, still buffered when
+  # the writer reaches the end of the object.
+  bytes <- rws_serialize(x, "balanced")
+  expect_true(has_feature(bytes, 24)) # string planes
+  expect_true(has_feature(bytes, 0))  # blocks
+  expect_true(has_feature(bytes, 2))  # dictionaries
+  expect_identical(written_bytes(x, "balanced"), bytes)
+  expect_identical(rws_unserialize(bytes), x)
 
-    # Rewriting the feature bitmap must leave the encoding name untouched.
-    encoding <- function(bytes) file_header(bytes)[-seq_len(bitmap_end(bytes))]
-    expect_identical(encoding(bytes), encoding(rws_serialize(NULL, "balanced")))
-  })
+  # Rewriting the feature bitmap must leave the encoding name untouched.
+  encoding <- function(bytes) file_header(bytes)[-seq_len(bitmap_end(bytes))]
+  expect_identical(encoding(bytes), encoding(rws_serialize(NULL, "balanced")))
 })
 
 test_that("invalid header requirements fail before restoring bindings", {
