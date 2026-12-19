@@ -149,8 +149,8 @@ void rws_plan_rows(rws_writer* w, SEXP names, const SEXP* items, size_t n)
     for (size_t i = 0; i < n; i++) {
       if ((uintptr_t) STRING_ELT(names, i) != key->name)
         continue;
-      SEXP x = items[i];
-      if (!rws_row_column(x) || TYPEOF(x) != (key->width == 4 ? INTSXP : REALSXP))
+      SEXP x = rws_row_column(w, items[i]);
+      if (x == NULL || TYPEOF(x) != (key->width == 4 ? INTSXP : REALSXP))
         continue;
       size_t size = (size_t) XLENGTH(x);
       if (size < RWS_KEY_MIN_ROWS || size > key->rows)
@@ -244,8 +244,8 @@ void rws_end_plan(rws_derived* h)
 static bool needs_source(rws_writer* w, const rws_source* key, const void* literal, size_t n, unsigned width)
 {
   const rws_row_map* map = &w->histories.derived->map;
-  SEXP x = map->items[key->column];
-  bool shaped = rws_row_column(x) && TYPEOF(x) == (key->width == 4 ? INTSXP : REALSXP) &&
+  SEXP x = rws_row_column(w, map->items[key->column]);
+  bool shaped = x != NULL && TYPEOF(x) == (key->width == 4 ? INTSXP : REALSXP) &&
                 (size_t) XLENGTH(x) == map->rows;
   if (!shaped)
     return false;
