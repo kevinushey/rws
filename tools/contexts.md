@@ -273,9 +273,9 @@ Times are in milliseconds.
 ### Steps and differences
 
 The 29 workspaces again, compact mode, main at 4cd2cad against a88ecc0
-(#486); the commits after it change no bytes written with rounding to
-nearest. Every round trip is identical, and balanced files are
-unchanged. The other 18 workspaces are byte-identical.
+(#486); the commits after it change none of these workspaces' bytes.
+Every round trip is identical, and balanced files are unchanged. The
+other 18 workspaces are byte-identical.
 
 | Workspace | Before | After | Saved | Save | Load |
 | --- | ---: | ---: | ---: | --- | --- |
