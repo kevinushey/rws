@@ -1032,20 +1032,46 @@ static void account_block(
 
 #define MIN_SPLIT_STEP 8192
 
-/* A failed plan can hide packable stretches. A wide one can cover
-   several different narrow ranges. Try a single subdivision only when
-   a local sample suggests one of those cases. */
-static size_t subdivision(rws_writer* w, const uint8_t* data, size_t n, unsigned width,
-                          const rws_packing* plan)
-{
+/* A split encodes every smaller block, so it is tried only where the
+   whole block's winner leaves this much of the block to gain from. */
+#define SPLIT_MIN_SHARE 32
+
+/*
+ * A failed plan can hide packable stretches. A wide one can cover
+ * several different narrow ranges. Try a single subdivision only when
+ * a local sample suggests one of those cases.
+ *
+ * 'winner' is what the whole block came to, header and all. A split
+ * gains where a stretch packs into less than the winner takes for it, so
+ * the sample has to pack into fewer bits to an element than the winner
+ * takes on average. Zeros among other values pack into no bits wherever
+ * they are sampled, and compress into as little in the whole block, so a
+ * winner far smaller than the block is left alone as well. Most trials
+ * that either test stops lost, and those that won saved little: see
+ * tools/subdivision.md.
+ */
+static size_t subdivision(
+  rws_writer* w,
+  const uint8_t* data,
+  size_t n,
+  unsigned width,
+  const rws_packing* plan,
+  size_t winner
+) {
   if (!rws_is_element_width(width) || n < 65536 || (plan != NULL && plan->bits < 8))
+    return 0;
+
+  if (winner < n / SPLIT_MIN_SHARE)
     return 0;
 
   for (size_t i = 0; i < 4; i++) {
     size_t offset = i * (n / width / 4) * width;
     rws_packing local;
-    if (rws_pack_plan(data + offset, 2048, width, &local, w->workspace.wholes) &&
-        (plan == NULL || local.bits + 4 < plan->bits))
+    if (!rws_pack_plan(data + offset, 2048, width, &local, w->workspace.wholes))
+      continue;
+
+    bool narrower = plan == NULL || local.bits + 4 < plan->bits;
+    if (narrower && rws_packed_size(n / width, local.bits) < winner)
       return plan == NULL ? MIN_SPLIT_STEP : 32768;
   }
   return 0;
@@ -1590,7 +1616,7 @@ static size_t process_block(
   bool decimal_alternative = have_alternative && alternative.exponent > 0 &&
                              alternative.exponent <= RWS_MAX_EXPONENT;
   const rws_packing* split_plan = width == 8 && plan && plan->exponent > RWS_MAX_EXPONENT ? NULL : plan;
-  size_t step = w->policy.mode == RWS_FAST ? 0 : subdivision(w, data, n, width, split_plan);
+  size_t step = w->policy.mode == RWS_FAST ? 0 : subdivision(w, data, n, width, split_plan, length + best.size);
   if (step != 0) {
     split_blocks split;
     size_t bytes = stage_split(w, data, n, width, step, &best, length, stable, stats, &split);

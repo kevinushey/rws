@@ -2487,3 +2487,27 @@ test_that("subdivision preserves borrowing of unchanged regions", {
   expect_identical(borrowed_size(y, TRUE), 2^17)
   expect_compressed_roundtrip(y)
 })
+
+test_that("a block is split only if its smallest encoding takes a thirty-second of it", {
+  # Each run of 4,096 doubles has a range of its own, which a block of
+  # 32,768 bytes packs alone. With two values to a run the whole block
+  # already comes to under a thirty-second of its size and stays whole,
+  # although its split would be smaller: see tools/subdivision.md.
+  set.seed(1)
+  runs <- rep(seq_len(8L) * 100000L, each = 4096L)
+  two <- as.numeric(runs + sample.int(2L, 32768L, TRUE))
+  three <- as.numeric(runs + sample.int(3L, 32768L, TRUE))
+  for (mode in c("balanced", "compact")) {
+    bytes <- rws_serialize(two, mode)
+    blocks <- written_blocks(bytes)
+    expect_identical(sum(blocks$size == 32768), 0L)
+    expect_lt(blocks$written[blocks$size == 2^18], 2^18 / 32)
+    expect_identical(rws_unserialize(bytes), two)
+
+    bytes <- rws_serialize(three, mode)
+    blocks <- written_blocks(bytes)
+    expect_identical(sum(blocks$size == 32768), 8L)
+    expect_identical(sum(blocks$size == 2^18), 0L)
+    expect_identical(rws_unserialize(bytes), three)
+  }
+})
