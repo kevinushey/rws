@@ -106,10 +106,11 @@ numbers, at most 2 MiB, and a bitmap of at most 64 KiB.
 - Rows that differ from other rows of the source only in the signs of
   an even number of doubles. The row hash, which is that of row maps,
   is the same for them, one of them stands for all, and the
-  comparison of the bytes then refuses the source. Rows of a
-  matrix of 1 and -1 are found in their order and not in another:
-  16,000 sampled rows of a 20,000 by 100 matrix took 201,197 bytes
-  after the 251,545 of their source.
+  comparison of the bytes then refuses the source. The rows of a
+  matrix of 1 and -1 have two hashes among them, and are found only
+  as the first rows of their source: 16,000 others of a 20,000 by 100
+  matrix, in order or not, took 201,197 bytes after the 251,545 of
+  their source.
 - A smaller layout of the same matrix. The selection is compared with
   the ordinary blocks only, so one that beats them is written even
   where a row dictionary would be smaller still. That takes a matrix
