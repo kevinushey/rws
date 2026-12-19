@@ -244,8 +244,15 @@ test_that("a key that is whole on the sample but not on every row is not taken",
     end <- start + c(300, 600, 900, 1800)[k %/% 7L %% 4L + 1L] + k %% 13L
     expect_identical(coded_transforms(data.frame(start, end))[["differences"]], 1)
 
-    table <- data.frame(start = replace(start, 3001L, start[3001L] + 0.5), end)
+    near <- replace(start, 3001L, start[3001L] + 0.5)
+    table <- data.frame(start = near, end)
     expect_identical(coded_transforms(table)[["differences"]], 0)
+    bytes <- rws_serialize(table, "compact")
+    expect_true(same_bits(rws_unserialize(bytes), table))
+
+    # The newer key ties with 'start' on the sample, and gives way to it.
+    table <- data.frame(start, near, end)
+    expect_identical(coded_transforms(table)[["differences"]], 1)
     bytes <- rws_serialize(table, "compact")
     expect_true(same_bits(rws_unserialize(bytes), table))
   })
@@ -407,7 +414,7 @@ context_stream <- function(symbols, values, levels = 1L, model = 1L, tag = 12L, 
 
   marker <- as.raw(c(243, rep(255, 8), 1))
   byte <- as.raw(model + 8L * transform)
-  item <- c(as.raw(tag), marker, rows, distinct, byte, as.raw(length(picks)), varints(picks), varints(key), size,
+  item <- c(as.raw(tag), marker, rows, distinct, byte, as.raw(length(picks)), varints(picks), if (is.raw(key)) key else varints(key), size,
             payload, coded)
   data <- item
   if (length(before))
@@ -617,8 +624,9 @@ test_that("a reader rejects steps and differences that its stream cannot have", 
                                    feature = 0xc0, transform = 1L), invalid)
   expect_error(read_context_stream(s$symbols, s$values, feature = 0xc0, transform = 3L), invalid)
 
-  # a key in a file without bit 14, none, one that is not there, one of
-  # other rows, and a double key for integers
+  # a key in a file without bit 14, none, one that is not there, one that
+  # is there only modulo 2^32, one of other rows, and a double key for
+  # integers
   key <- list(plain_item(k))
   bad_key <- "invalid derived key"
   differences <- function(..., feature = 0xc0) {
@@ -633,6 +641,7 @@ test_that("a reader rejects steps and differences that its stream cannot have", 
   expect_error(differences(key = 0L, derived = TRUE, before = key), bad_key)
   expect_error(differences(key = 2L, derived = TRUE, before = key), bad_key)
   expect_error(differences(key = 17L, derived = TRUE, before = key), bad_key)
+  expect_error(differences(key = as.raw(c(0x81, 0x80, 0x80, 0x80, 0x10)), derived = TRUE, before = key), bad_key)
   expect_error(differences(key = 1L, derived = TRUE, before = list(plain_item(1:2048))), bad_key)
   expect_error(differences(key = 1L, derived = TRUE, before = list(plain_doubles(k))), bad_key)
 })
