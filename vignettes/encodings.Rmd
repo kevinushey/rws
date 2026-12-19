@@ -78,7 +78,7 @@ its header when it uses the encoding.
 | Stable grouping | — | opt-in | yes | `RWS_GROUP` | 13 |
 | Linear prediction | — | opt-in | yes | `RWS_LINEAR` | 13 |
 | Mixed radix | — | opt-in | yes | `RWS_RADIX` | 13 |
-| Derived columns | — | opt-in | yes | `RWS_DERIVED` | 14, 35, 37 |
+| Derived columns | — | opt-in | yes | `RWS_DERIVED` | 14, 35, 37, 40 |
 | Group lookup | — | opt-in | yes | `RWS_GROUP_LOOKUP` | 12 |
 | Missing masks | — | opt-in | yes | `RWS_MISSING_MASKS` | 20 |
 | Row maps | — | opt-in | yes | `RWS_ROW_MAPS` | 30, 36 |
@@ -275,8 +275,10 @@ column. **Mixed radix** reads integers such as 1359 as hours and minutes,
 so that 1359 and 1400 become consecutive. **Derived columns** predict a
 column as a quotient, a remainder or a linear function of an earlier
 one, or as the sum or difference of two earlier ones, such as fitted
-values from a response and residuals. They store the XOR of the
-predicted and actual bits
+values from a response and residuals. An array that `sweep()` or
+`scale()` made of an earlier one is that array less, or over, a table
+recycled along it, which is written ahead of the array. They store the
+XOR of the predicted and actual bits
 ([columns.md](https://github.com/kevinushey/rws/blob/main/tools/columns.md)).
 **Group lookup** predicts a value from the last row with the same key
 when too few sampled keys repeat for ordinary lookup.

@@ -1527,9 +1527,10 @@ static size_t process_block(
       w->prediction.key_rows,
       w->prediction.column_rows,
       w->prediction.derived_rows,
-      w->prediction.derived_rows
+      w->prediction.derived_rows,
+      w->prediction.recycled.key ? w->prediction.derived_rows : 0
     };
-    for (unsigned i = 0; i < 4; i++) {
+    for (unsigned i = 0; i < sizeof(rows) / sizeof(*rows); i++) {
       if (!rows[i])
         continue;
       uint8_t* dest = search.best.data == buffer ? second : buffer;
@@ -1541,8 +1542,10 @@ static size_t process_block(
         size = rws_encode_columns(w, data, n, width, dest, scratch);
       else if (i == 2)
         size = rws_encode_derived(w, data, n, width, dest);
-      else
+      else if (i == 3)
         size = rws_encode_sums(w, data, n, width, dest);
+      else
+        size = rws_encode_recycled(w, data, n, width, dest);
       unsigned filter = i ? (width == 4 ? RWS_FILTER_COLUMNS4 : RWS_FILTER_COLUMNS8)
                           : (width == 4 ? RWS_FILTER_PREDICT4 : RWS_FILTER_PREDICT8);
       consider_filter(&search, dest, size, RWS_CODEC_STORED, filter, NULL);
@@ -1720,6 +1723,19 @@ void rws_compress_payload(rws_writer* w, const void* data, size_t n, unsigned wi
 void rws_matrix_blocks(rws_writer* w, const uint8_t* data, size_t n, unsigned width)
 {
   process_payload(w, data, n, width, EMIT_BLOCK, SIZE_MAX);
+}
+
+/* What the block of a literal that starts 'offset' bytes into it comes
+   to, tried every way, with the predictors as they are. */
+size_t rws_block_cost(rws_writer* w, const uint8_t* data, size_t offset, size_t n, unsigned width)
+{
+  rws_prediction saved = w->prediction;
+  bool pending = w->poll_pending;
+  w->prediction.start = offset / width;
+  size_t bytes = process_block(w, data + offset, n, width, NULL, MEASURE_PAYLOAD);
+  w->poll_pending = pending;
+  w->prediction = saved;
+  return bytes;
 }
 
 /* Layout search runs inside a deferred literal. Predictor selection can
