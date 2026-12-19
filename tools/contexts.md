@@ -159,6 +159,10 @@ double column is taken only if each element is a whole number of at
 most 2^52 in magnitude, and not `-0`, and so is a double key; an integer
 key counts NA as -2^31. Two such numbers differ by a double, and add
 back to it, exactly. Dates and times of whole seconds are such doubles.
+A number is taken for whole by its bits, after a round trip through an
+integer, so that a subnormal is not, even for a program that treats
+subnormals as zero. Rounding down makes a sum that cancels `-0`, which
+both sides make `+0`.
 
 After the trial of its values, a column of whole numbers has one more:
 
@@ -262,6 +266,56 @@ Times are in milliseconds.
   the commutes to 1,164,023, and they loaded in 178, 135 and 93 ms. With
   it, 775,093, 286,335 and 1,177,497 bytes in 141, 75 and 69 ms. A byte
   per 32 rows gave 785,929, 302,985 and 1,213,726 bytes.
+
+### Steps and differences
+
+The 29 workspaces again, compact mode, main at 4cd2cad against a88ecc0
+(#486); the commits after it change no bytes written with rounding to
+nearest. Every round trip is identical, and balanced files are
+unchanged. The other 18 workspaces are byte-identical.
+
+| Workspace | Before | After | Saved | Save | Load |
+| --- | ---: | ---: | ---: | --- | --- |
+| health_records | 2,376,679 | 2,099,402 | 11.67% | 377 → 394 | 42.0 → 60.3 |
+| hospital_events | 286,911 | 270,606 | 5.68% | 937 → 949 | 75.5 → 75.3 |
+| bike_trips | 1,750,436 | 1,669,743 | 4.61% | 246 → 258 | 31.7 → 34.4 |
+| flights | 8,162,280 | 8,138,450 | 0.29% | 2,220 → 2,265 | 243 → 254 |
+| flight_models | 9,580,472 | 9,556,642 | 0.25% | 2,663 → 2,692 | 282 → 264 |
+| storm_tracks | 593,755 | 592,596 | 0.20% | 79.2 → 89.2 | 9.0 → 9.7 |
+| diamonds | 7,261,722 | 7,257,187 | 0.06% | 675 → 683 | 45.9 → 45.1 |
+| livestock | 130,411 | 130,355 | 0.04% | 15.0 → 16.2 | 2.0 → 2.0 |
+| health_survey | 2,770,833 | 2,769,657 | 0.04% | 3,213 → 3,281 | 63.3 → 63.3 |
+| github_events | 2,959,985 | 2,959,012 | 0.03% | 319 → 325 | 59.9 → 60.8 |
+| clinical_trial | 774,497 | 774,467 | 0.00% | 2,248 → 2,262 | 135 → 130 |
+| All 29 | 161,814,824 | 161,384,960 | 0.27% | 22,284 → 22,868 | 1,886 → 1,894 |
+
+The columns that gained most, in bytes before and after: the health
+records' `STOP` from its differences from `START`, 136,628 → 29,743;
+their `DATE` and `START` from their steps, 139,092 → 71,455 and
+104,546 → 60,044; the bike trips' `ended` from `started`, 154,229 →
+84,050, with no context; the event log's timestamps from their steps,
+36,579 → 23,573. Doubles of dates and
+times in whole seconds make up 335 KB of the 419 KB that the probe below
+found.
+
+The commutes table gains nothing. Its counts are sums of each other, but
+the contexts already capture that: `SA01` takes 43,011 bytes from its
+values and 43,031 from its differences from `S000`.
+
+What was tried, with a probe at 4cd2cad that coded each column of whole
+numbers from its values, its steps, and its differences from each of the
+eight newest whole context keys, every one in full, and kept the
+smallest:
+
+- **Steps only.** 161,500,017 bytes (0.19%), in 23.3 s of saves against
+  21.7 s on main. With differences, 161,283,293 (0.33%) in 32.1 s.
+- **Screening.** Of the probe's 419 KB, the best candidate by the bits
+  of its sample with no context finds 379 KB, and the best two 397 KB.
+- **The gate.** With no gate, the workspaces came to 161,356,329 bytes in
+  24.2 s of saves. On the 14 workspaces with a coded transform or a
+  slower save, the gate keeps 400 KB of the 429 KB they gain (93%) and
+  saves in 13.5 s instead of 14.7 (main: 12.8 s). Trying in full what
+  the sample puts at up to 1.25 times the values kept 416 KB in 13.8 s.
 
 ## Left out
 
