@@ -188,26 +188,26 @@ are the tables of an array that was centred and scaled without
 `scale()`. The tables are a copy: where the workspace also holds the
 table, it is written twice. For 100 layers of a 73 by 144 grid of
 decimals, the mean of each cell and the departures from it, written in
-that order, the compact file went from 8,433,656 to 1,866,972 bytes, of
-which the copy is 26,216. For 327,346 flights by six columns and their
-`scale()` it went from 2,310,396 to 1,570,427.
+that order, the compact file went from 8,433,656 to 1,866,970 bytes, of
+which the copy is 26,214. For 327,346 flights by six columns and their
+`scale()` it went from 2,310,396 to 1,570,424.
 
 The earlier array has to be written first. The variables of a workspace
 are written by name, and with the departures ahead of the grid they came
 from, the grid is found as the departures less a table of the negated
 means. That holds only to the last bit or two, and the departures, the
 larger of the two, are written in full: the same three variables as a
-workspace went from 8,164,090 to 6,646,654 bytes.
+workspace went from 8,164,090 to 6,646,652 bytes.
 
 A key over 24 MiB gives tables only for the blocks that its first 24 MiB
 cover, and a table along the last dimensions has only the entries that
 those elements take. In the air_temperature workspace of `tools/workspaces.R`, whose
 grid is 33.6 MB, the departures went from 22.4 MB to 5.7 MB, all of it
-in the last quarter, and the file from 27.43 to 10.73 MB. It saved in 341
-ms where it took 330, and loaded in 26 ms where it took 34. Of the other
+in the last quarter, and the file from 27.43 to 10.73 MB. It saved in 327
+ms where it took 320, and loaded in 24 ms where it took 33. Of the other
 27 workspaces only rna_seq changed, by 0.2%. Sixteen arrays of one shape
 that match nothing compare each with up to 15 earlier ones, which added
-no measurable time to a compact write of 785 ms.
+no measurable time to a compact write of 787 ms.
 
 The writer tries the first promising key of the same length, newest first
 across both histories, and looks at no more than 16 of them. The search
