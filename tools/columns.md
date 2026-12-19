@@ -216,11 +216,21 @@ that match nothing compare each with up to 15 earlier ones, which added
 no measurable time to a compact write of 787 ms.
 
 The writer tries the first promising key of the same length, newest first
-across both histories, and looks at no more than 16 of them. The search
-for sums and differences compares every pair of those keys. On a data
+across both histories, and looks at every key that a block can name: up
+to 16 of the first history and 32 of the second. A model's own vectors
+come after the table it was fit to, and a search of only the newest 16
+keys can miss the table's response behind them (#456). The search
+for sums, differences and quotients compares every pair of those keys, and leaves a
+pair once it has missed more of the sampled rows than a winner may. On a data
 frame of 20 columns of 100,000 independent doubles, where the last four
 columns compare 16 keys, it added no measurable time to a compact write of
-115 ms, and comparing quotients as well added none to a write of 108 ms.
+115 ms, and comparing quotients as well added none measurable to a write
+of 105 ms. Where 16 selections of a table and 16 literals of their length
+come ahead of 20 unrelated columns, every block of those compares 48
+keys, and a compact write took 216 to 219 ms where it took 213 with the newest
+16 keys. Without leaving pairs early it took 232 ms. In a case of that
+shape with selections of 50,000 rows, comparing quotients as well took 1
+to 2% longer: 201.6 to 203.5 ms where main took 199.4 to 200.0.
 Of the 28 workspaces of `tools/workspaces.R`, quotients took 4.5% from
 rna_seq, whose DESeq2 data set holds five Wald statistics, each a
 coefficient over its standard error, and 4.6% from baseball's batting
