@@ -168,7 +168,8 @@ which comes from commit `a175739`. Sizes depend only on the build and
 the input. Each time is the median over three R processes of the fastest
 of seven runs. The one-column row dictionary was measured the same way
 at commit `9e601e4`, float32 strides at commit `9efb07f`, and sums of
-derived columns at commit `a578922`. The outlier plan, both prediction
+derived columns at commit `a578922`, and matrix selections at commit
+`844efa4`. The outlier plan, both prediction
 rows, ordered doubles, the grid, per-element scales and mixed radix
 were measured at commit `2121bfa`, and large dictionaries at commit
 `3033521`.
@@ -367,7 +368,9 @@ whose transpose has the same bytes
 **Matrix selections** store an integer or double matrix whose rows, or
 whose columns, are those of an earlier matrix as a bitmap or index of
 them, as a training set is of the data it was split from. The earlier
-matrix has to be among the last 32 numeric vectors and at most 24 MiB.
+matrix has to be at most 24 MiB and still in the history of row maps,
+which holds the last 32 integer or double vectors of at least 1,024
+elements within 48 MiB.
 On two of the benchmark's workspaces they took 31% and 35% off the
 file
 ([matrix-selections.md](https://github.com/kevinushey/rws/blob/main/tools/matrix-selections.md)).

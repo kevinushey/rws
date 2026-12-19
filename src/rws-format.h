@@ -258,8 +258,9 @@ typedef struct rws_header {
    In place of its length: a slot of that history, a mode, the number of
    lines selected and the extent the two matrices share, then a bitmap
    of the source's lines or the number of each line; see rws-rows.c. The
-   result enters every history as the literal it stands for. With this
-   bit a reader keeps the history of row maps from the start. */
+   result enters every history but that of missing masks as the literal
+   it stands for. With this bit a reader keeps the history of row maps
+   from the start. */
 #define RWS_VERSION_MATRIX_SELECTIONS RWS_FEATURE(40)
 #define RWS_SELECTION_MARKER (UINT64_MAX - 9)
 

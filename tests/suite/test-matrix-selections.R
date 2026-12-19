@@ -262,6 +262,9 @@ test_that("a selection checks its feature bit, type, source, shape and line numb
   for (tag in c(11, 14, 15))
     expect_error(rws_unserialize(stream(tag = tag)), "invalid matrix selection[)]")
   expect_error(rws_unserialize(stream(tag = 13)), "invalid matrix selection source")
+  # A selection with no literal before it has no history to look in.
+  first <- c(as.raw(c(17, 1, 12)), marker, as.raw(c(0, 1)), varints(16L), varints(32L), half, as.raw(31))
+  expect_error(rws_unserialize(with_digest(c(header, stored(first)))), "invalid matrix selection source")
   expect_error(rws_unserialize(stream(slot = 1)), "invalid matrix selection source")
   for (mode in c(0, 3, 4, 7, 8, 9))
     expect_error(rws_unserialize(stream(mode = mode)), "invalid matrix selection dimensions")

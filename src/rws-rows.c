@@ -64,6 +64,11 @@ static unsigned find_rows(
     return (rows + 7) / 8 > n * sizeof(uint32_t) ? INDEX : BITMAP;
   }
 
+  /* The first row is nowhere in the source, as for most unrelated data:
+     no need for a table to find that out again. */
+  if (j == 0)
+    return 0;
+
   /* A permutation or repeated rows. Keep the last representative of
      a duplicate key and stop searching if a chain grows too long. */
   memset(table, 0, capacity * sizeof(uint32_t));
@@ -430,9 +435,10 @@ void rws_read_rows(rws_reader* r, uint8_t* data, const uint8_t* source, unsigned
  * line as blocks of 32-bit integers, as for a row map. The source has
  * as many lines as its length divided by the shared extent gives.
  *
- * The result is a literal to every history, as a matrix written through
- * a row dictionary is: a later copy or transpose of it is still a
- * reference, and it can be the source of another selection.
+ * The result is a literal to every history but that of missing masks,
+ * as a matrix written through a row dictionary is: a later copy or
+ * transpose of it is still a reference, and it can be the source of
+ * another selection.
  */
 #define BY_COLUMNS 4u
 
@@ -505,13 +511,22 @@ static size_t lines_of(const rws_source* key, unsigned width, size_t rows, size_
   return fits && lines <= RWS_SELECTION_MAX_LINES ? lines : 0;
 }
 
+/* The entries of a lookup table that 'lines' fill at most half of. */
+static size_t table_capacity(size_t lines)
+{
+  size_t capacity = 1;
+  while (capacity < 2 * lines)
+    capacity *= 2;
+  return capacity;
+}
+
 /* Look for the lines of the matrix among those of 'key', each 'across'
    elements long. A first look takes one element of each row, or eight
    of each column, and costs next to nothing for a matrix that has
    nothing to do with the key. A second takes whole lines, and '*tries'
    counts those. Returns the mode of the map, or zero. 'from' has room
    for a hash of each line of the key, followed by one for each line of
-   the matrix and a table of 'capacity' entries. */
+   the matrix and a table of table_capacity() entries. */
 static unsigned find_lines(
   rws_row_map* map,
   const rws_source* key,
@@ -519,13 +534,14 @@ static unsigned find_lines(
   size_t across,
   bool by_columns,
   uint64_t* from,
-  size_t capacity,
   unsigned* tries
 ) {
   unsigned width = key->width;
   size_t lines = map->rows, source_lines = map->source_rows;
   uint64_t* to = from + source_lines;
   uint32_t* table = (uint32_t*) (to + lines);
+  /* this key's own, as a failed lookup clears the whole table */
+  size_t capacity = table_capacity(source_lines);
   size_t glance = !by_columns ? 1 : across < 8 ? across : 8;
 
   for (size_t depth = glance;; depth = across) {
@@ -566,9 +582,7 @@ bool rws_write_selection(rws_writer* w, const uint8_t* data, size_t n, unsigned 
   size_t longest = rows > columns ? rows : columns;
   if (longest > most)
     longest = most;
-  size_t capacity = 1;
-  while (capacity < 2 * most)
-    capacity *= 2;
+  size_t capacity = table_capacity(most);
   size_t hashes = (most + longest) * sizeof(uint64_t);
   uint64_t* from = rws_writer_scratch(w, hashes + (capacity + longest) * sizeof(uint32_t));
   rws_row_map map = { 0 };
@@ -584,7 +598,7 @@ bool rws_write_selection(rws_writer* w, const uint8_t* data, size_t n, unsigned 
     map.rows = by_columns ? columns : rows;
     map.source_rows = lines_of(key, width, rows, columns, by_columns);
     if (map.source_rows)
-      mode = find_lines(&map, key, data, n / map.rows, by_columns, from, capacity, &tries);
+      mode = find_lines(&map, key, data, n / map.rows, by_columns, from, &tries);
   }
   if (!mode)
     return false;

@@ -61,10 +61,12 @@ find its lines. It checks the slot, the type, that the source was kept
 whole, the counts, and every bit or line number, and copies the lines
 into a new vector.
 
-The result is a literal to every history, as a matrix written through a
-[row dictionary](matrix-rows.md) is. A later copy or
+The result is a literal to the histories of payloads, of numeric
+prediction and of columns, derived columns and row maps, as a matrix
+written through a [row dictionary](matrix-rows.md) is. A later copy or
 [transpose](matrix-transpose.md) of it is a reference to it, and it can
-be the source of another selection.
+be the source of another selection. Like that matrix, it takes no slot
+in the history of [missing masks](missing-masks.md).
 
 ## History and memory
 
@@ -101,6 +103,13 @@ numbers, at most 2 MiB, and a bitmap of at most 64 KiB.
 - A source over 24 MiB. In the digits workspace `x_train` and `x_test`
   are rows of `x`, which is 62.7 MB.
 - A selection of both rows and columns, or of a data frame's columns.
+- Rows that differ from other rows of the source only in the signs of
+  an even number of doubles. The row hash, which is that of row maps,
+  is the same for them, one of them stands for all, and the
+  comparison of the bytes then refuses the source. Rows of a
+  matrix of 1 and -1 are found in their order and not in another:
+  16,000 sampled rows of a 20,000 by 100 matrix took 201,197 bytes
+  after the 251,545 of their source.
 - A smaller layout of the same matrix. The selection is compared with
   the ordinary blocks only, so one that beats them is written even
   where a row dictionary would be smaller still. That takes a matrix
@@ -149,14 +158,20 @@ copies of one build differ by 1% to 3% on such saves.
 
 | Matrices | Bytes | Save ms | Change |
 | --- | ---: | ---: | ---: |
-| 2,000 by 100 doubles, unrelated | 42,369,011 | 318 → 321 | +1.9% |
-| 2,000 by 100 zeros and ones, unrelated | 753,919 | 885 → 894 | +1.3% |
-| 100 columns of doubles, 3,900 down to 1,000 rows, unrelated | 51,896,325 | 84 → 87 | +4.1% |
-| The first 1,500 rows of one matrix, each with one value changed | 2,484,457 | 142 → 150 | +7.0% |
-| Bootstrap resamples of the rows of one matrix | 28,754,733 → 1,498,304 | 576 → 76 | |
+| 2,000 by 100 doubles, unrelated | 42,369,011 | 314 → 318 | +1.1% |
+| 2,000 by 100 zeros and ones, unrelated | 753,919 | 880 → 892 | +1.1% |
+| 100 columns of doubles, 3,900 down to 1,000 rows, unrelated | 51,896,325 | 87 → 88 | +1.4% |
+| The first 1,500 rows of one matrix, each with one value changed | 2,484,457 | 148 → 156 | +6.2% |
+| Bootstrap resamples of the rows of one matrix | 28,754,733 → 1,498,304 | 590 → 77 | |
 
-Unrelated doubles fail the first look. Zeros and ones pass it, as every
-first element is in the source, and four candidates have whole rows
-hashed for each matrix. The edited copies do too, and differ from their
-source in the last column. The resamples loaded in 2.6 ms instead of
-18.7.
+Unrelated doubles fail the first look, at their first row, before any
+lookup table is built. Zeros and ones pass it, as every first element
+is in the source, and four candidates have whole rows hashed for each
+matrix. The edited copies do too, and differ from their source in the
+last column. The resamples loaded in 2.8 ms instead of 19.4.
+
+The first look still reads one column of each candidate, however small
+the matrix it is for. A 524,288 by 2 integer matrix followed by 31
+unrelated matrices of 512 by 2 took 36 ms to save instead of 26. A
+candidate leaves the history after 31 later numeric vectors of 1,024
+elements or more, which bounds what one matrix can cost those after it.
