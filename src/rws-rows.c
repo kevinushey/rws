@@ -168,8 +168,7 @@ void rws_plan_rows(rws_writer* w, SEXP names, const SEXP* items, size_t n)
   while (capacity < 2 * source_rows)
     capacity *= 2;
   size_t bytes = (source_rows + rows) * sizeof(uint64_t);
-  SEXP scratch = PROTECT(Rf_allocVector(RAWSXP, bytes + capacity * sizeof(uint32_t)));
-  uint64_t* from = (uint64_t*) RAW(scratch);
+  uint64_t* from = rws_writer_scratch(w, bytes + capacity * sizeof(uint32_t));
   uint64_t* to = from + source_rows;
   uint32_t* table = (uint32_t*) (to + rows);
   allocate_index(map, rows);
@@ -199,7 +198,6 @@ void rws_plan_rows(rws_writer* w, SEXP names, const SEXP* items, size_t n)
       key->column = pairs[j].index;
     }
   }
-  UNPROTECT(1);
 }
 
 /* Whatever it is written as, the column at 'column' no longer needs a

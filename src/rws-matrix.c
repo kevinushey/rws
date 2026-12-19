@@ -529,8 +529,8 @@ static bool write_wide(rws_writer* w, const uint8_t* data, size_t n, unsigned wi
   size_t literal = rws_matrix_cost(w, data, n * width, width);
   *cost = literal;
   rws_prediction saved = suspend_prediction(w);
-  SEXP scratch = PROTECT(Rf_allocVector(RAWSXP, RWS_BLOCK_SIZE));
-  size_t size = wide_blocks(w, data, rows, columns, width, RAW(scratch), MEASURE_ROWS, literal);
+  uint8_t* block = rws_writer_scratch(w, RWS_BLOCK_SIZE);
+  size_t size = wide_blocks(w, data, rows, columns, width, block, MEASURE_ROWS, literal);
   bool smaller = size + 3 * RWS_VARINT_MAX < literal && n * width <= size * (uint64_t) RWS_MAX_EXPANSION;
   if (smaller) {
     w->versions |= RWS_VERSION_WIDE;
@@ -539,9 +539,8 @@ static bool write_wide(rws_writer* w, const uint8_t* data, size_t n, unsigned wi
     rws_put_varint(w, columns);
     rws_category(w, RWS_STAT_numeric);
     rws_writer_flush(w, 1);
-    wide_blocks(w, data, rows, columns, width, RAW(scratch), EMIT_ROWS, 0);
+    wide_blocks(w, data, rows, columns, width, block, EMIT_ROWS, 0);
   }
-  UNPROTECT(1);
   w->prediction = saved;
   return smaller;
 }
@@ -600,12 +599,11 @@ bool rws_write_matrix(rws_writer* w, const uint8_t* data, size_t n, unsigned wid
   }
 
   /* Rows are numbered in the space of the column buffer, which is needed
-     only afterwards. */
-  SEXP numbers = PROTECT(Rf_allocVector(INTSXP, 2 * rows));
-  SEXP scratch = PROTECT(Rf_allocVector(RAWSXP, rows * 24));
-  int* order = INTEGER(numbers);
+     only afterwards. It comes first, for the alignment of the 64-bit keys
+     that the numbering keeps there. */
+  uint8_t* column = rws_writer_scratch(w, rows * (24 + 2 * sizeof(int)));
+  int* order = (int*) (column + rows * 24);
   int* index = order + rows;
-  uint8_t* column = RAW(scratch);
   size_t sorted;
   size_t distinct = index_rows(data, n, rows, width, order, index, column, &sorted);
 
@@ -651,7 +649,6 @@ bool rws_write_matrix(rws_writer* w, const uint8_t* data, size_t n, unsigned wid
     rws_writer_progress(w, (rows - distinct) * columns * width);
     w->prediction = saved;
   }
-  UNPROTECT(2);
   return smaller;
 }
 
