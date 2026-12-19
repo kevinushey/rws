@@ -221,6 +221,18 @@ test_that("a column of earlier strings in small steps is left to the steps", {
   expect_identical(bytes$with, bytes$without)
 })
 
+test_that("a column that repeats itself further apart than a block is weighed with the blocks before it", {
+  scope_envvars(compression_switches)
+  # 38,100 labels in a sequence of 100,000 rows, four times over. Compact
+  # mode matches each block of the strings against the blocks before it,
+  # so that the sequence takes little after its first time. Weighed block
+  # by block, the coded indices won, and wrote 51% more bytes.
+  ids <- rep(1L + fixture_keys(100000L) %% 50000L, 4L)
+  x <- data.frame(key = (ids - 1L) %/% 64L, label = sprintf("label-%06d", ids), stringsAsFactors = FALSE)
+  bytes <- with_and_without_contexts(x)
+  expect_identical(bytes$with, bytes$without)
+})
+
 test_that("a coded dictionary can have more labels than a region of chunks", {
   scope_envvars(compression_switches)
   # More labels than RWS_CHUNK_LABELS, which take the dictionary's table

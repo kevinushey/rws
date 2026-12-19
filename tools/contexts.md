@@ -144,7 +144,9 @@ to beat what the others take beyond them:
    written so, and so are its labels alone. The coded indices have to
    beat the difference by the margin above, a sixteenth of it and a byte
    for every 64 rows. A column of earlier strings in small steps can take
-   less than its labels alone, and is then never coded.
+   less than its labels alone, and is then never coded. In compact mode,
+   each block of the trial is matched against the one before it, as the
+   writer matches a block of text against those before it.
 2. If chunks are not tried, the column is coded. If they are, and the
    coded indices also beat the indices as blocks, as a dictionary of all
    the labels would have them, by the margin, the column is coded too.
