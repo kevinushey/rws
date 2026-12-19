@@ -1542,8 +1542,15 @@ static size_t plan_qr(rws_writer* w, qr_plan* plan, qr_work* work)
       size_t missed = column_scalars(work, plan, k, plan->fused, t, &misses);
       if (!chosen && k > 0) {
         size_t other = column_scalars(work, plan, k, !plan->fused, work->square, &other_misses);
-        chosen = decisive(missed, other, work->n_sample);
-        if (decisive(other, missed, work->n_sample)) {
+        /* by every row, where both ways were counted on every row */
+        size_t mine = missed, n = work->n_sample;
+        if (misses != SIZE_MAX && other_misses != SIZE_MAX) {
+          mine = misses;
+          other = other_misses;
+          n = below;
+        }
+        chosen = decisive(mine, other, n);
+        if (decisive(other, mine, n)) {
           plan->fused = !plan->fused;
           chosen = again = true;
           continue;

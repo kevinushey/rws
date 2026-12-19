@@ -96,7 +96,9 @@ no name, and no other part of the fit.
    wrong, whatever share of the sample that is.
 7. The first column whose steps fit one way of rounding and not the
    other decides between the two. An indicator after an intercept fits
-   both, so the trial keeps looking.
+   both, so the trial keeps looking. The two are compared by every row
+   where both were counted on every row, as a sample can hold none of
+   the rows where they part.
 8. Rows that the replay still gets wrong are written as corrections: the
    distance in rows from the last one and the 8 bytes of the element. A
    BLAS that computes a few rows differently costs those rows. A column
