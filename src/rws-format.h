@@ -261,8 +261,8 @@ typedef struct rws_header {
    result enters every history but that of missing masks as the literal
    it stands for. With this bit a reader keeps the history of row maps
    from the start. */
-#define RWS_VERSION_MATRIX_SELECTIONS RWS_FEATURE(40)
-#define RWS_SELECTION_MARKER (UINT64_MAX - 9)
+#define RWS_VERSION_MATRIX_SELECTIONS RWS_FEATURE(41)
+#define RWS_SELECTION_MARKER (UINT64_MAX - 10)
 
 /* The slot byte identifies a previous literal's missing positions.
    Only the other elements follow, in their original order. */
@@ -288,6 +288,18 @@ typedef struct rws_header {
    through a row map, newest first. A file that names one sets bits 14
    and 30 as well, and its reader keeps those columns from the start. */
 #define RWS_VERSION_MAPPED_KEYS RWS_FEATURE(37)
+/* A derived key less, or over, a table that is recycled along it, as
+   sweep() and scale() compute an array. The tables come in place of the
+   length of the double vector whose blocks use them: a byte of
+   RWS_RECYCLED_*, how many consecutive elements share an entry, the
+   number of entries, that length, and one payload holding the entries of
+   each table as doubles, those subtracted first. A file sets bit 14 as
+   well. See rws-derived.c. */
+#define RWS_VERSION_RECYCLED RWS_FEATURE(40)
+#define RWS_RECYCLED_FIRST 11
+#define RWS_RECYCLED_MARKER (UINT64_MAX - 9)
+#define RWS_RECYCLED_SUBTRACT 0x01
+#define RWS_RECYCLED_DIVIDE 0x02
 #define RWS_FILTER_COLUMNS4 14
 #define RWS_FILTER_COLUMNS8 15
 
@@ -599,7 +611,7 @@ enum {
   RWS_VERSION_ROW_MAPS | RWS_VERSION_MISSING_MASKS | RWS_VERSION_TRANSPOSE | \
   RWS_VERSION_MATRIX_COLUMN | RWS_VERSION_FLOAT32_STRIDES | RWS_VERSION_SUMS | \
   RWS_VERSION_MAPPED_KEYS | RWS_VERSION_ROW_PINS | RWS_VERSION_PREFIX_RUNS | \
-  RWS_VERSION_REFERENCE_COLUMNS | RWS_VERSION_MATRIX_SELECTIONS \
+  RWS_VERSION_REFERENCE_COLUMNS | RWS_VERSION_RECYCLED | RWS_VERSION_MATRIX_SELECTIONS \
 )
 
 /* Room for everything a block has ahead of its data. */

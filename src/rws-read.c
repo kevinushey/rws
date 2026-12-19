@@ -780,6 +780,13 @@ static SEXP read_atomic(rws_reader* r, uint8_t tag, SEXPTYPE type, size_t elemen
     rws_read_pins(r);
     length = rws_get_varint(r);
   }
+  int protected = 1;
+  if (length == RWS_RECYCLED_MARKER) {
+    if (!(r->block_versions & RWS_VERSION_RECYCLED) || type != REALSXP)
+      rws_corrupt("invalid recycled table");
+    PROTECT(rws_read_recycled(r, &length));
+    protected++;
+  }
   uint8_t kind = tag & RWS_KIND_MASK;
   const rws_payload* source = NULL;
   size_t rows = 0, distinct = 0;
@@ -879,7 +886,8 @@ static SEXP read_atomic(rws_reader* r, uint8_t tag, SEXPTYPE type, size_t elemen
     rws_remember_literal(&r->histories, tag, data, size, 0, 0, false, x);
   }
 
-  UNPROTECT(1);
+  r->recycled = (rws_recycled) { 0 };
+  UNPROTECT(protected);
   finish_leaf(r, x, tag, id);
   return x;
 }

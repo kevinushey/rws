@@ -1,4 +1,4 @@
-has_selection <- function(bytes) has_feature(bytes, 40)
+has_selection <- function(bytes) has_feature(bytes, 41)
 
 test_that("rows or columns of an earlier matrix are written as a selection of it", {
   compression_test({
@@ -255,8 +255,8 @@ test_that("a selection checks its feature bit, type, source, shape and line numb
   # The wire layout, without the writer: a 32 by 32 integer matrix, which
   # needs no dimensions to be a source, and half of its rows or columns.
   header <- file_header(rws_serialize(1L, TRUE))
-  header[flags_byte + 5L] <- as.raw(1)
-  marker <- as.raw(c(246, rep(255, 8), 1))
+  header[flags_byte + 5L] <- as.raw(2)
+  marker <- as.raw(c(245, rep(255, 8), 1))
   stored <- function(data) c(varints(length(data)), as.raw(0), data)
   m <- matrix(1:1024, 32L)
   half <- as.raw(c(255, 255, 0, 0))
@@ -302,7 +302,7 @@ test_that("a selection checks its feature bit, type, source, shape and line numb
 
   header[flags_byte + 5L] <- as.raw(0)
   expect_error(rws_unserialize(stream()), "invalid matrix selection[)]")
-  header[flags_byte + 5L] <- as.raw(1)
+  header[flags_byte + 5L] <- as.raw(2)
 
   # A literal of constant-packed blocks of 65,536 zeros each: one integer
   # past the most lines of a source, then one past the 24 MiB a key keeps.

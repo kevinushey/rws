@@ -18,7 +18,8 @@ Grouping, linear and mixed-radix blocks set bit 13 in the feature
 bitmap, and one that follows a [payload reference](payloads.md) to at
 least 1,024 integers or doubles sets bit 39 as well. Derived blocks set
 bit 14, and sums and differences set bit 35
-as well. A derived block that names a column of a row map sets bit 37.
+as well. A derived block that names a column of a row map sets bit 37,
+and an array that carries recycled tables sets bit 40.
 Readers check the required features before restoring bindings and need
 no switches.
 
@@ -86,6 +87,36 @@ support for any other features it uses.
   fitted values in rows with zero weight, which `lm.wfit()` computes
   separately, and in a fit with an offset, which it adds back. Those rows
   cost a few bits.
+* **Recycled tables** (`RWS_DERIVED`) are what `sweep()` and `scale()`
+  leave: an array of doubles that is an earlier array of its length less,
+  or over, a table with an entry for each cell of some of its dimensions.
+  The departures of a grid from the mean of each of its cells are one, and
+  so are counts over a size factor for each column. Every block of the
+  array needs the whole table, so the array carries it ahead of its data,
+  and its blocks name the earlier array as their key. The table itself
+  need not be in the workspace, or be written before the array: variables
+  are written by name, and `anomaly` comes before `cell_mean`. The writer
+  makes the table from the two arrays. For each run of consecutive
+  dimensions, smallest table first, it takes 16 entries and three
+  elements of each, and goes on if the elements of most entries agree on
+  what was subtracted from them, or on what they were divided by, and the
+  entries differ. An entry is then the value that gives the most of up to
+  eight of its elements to the bit. For a division that can be a
+  neighbour of what any one element says, since a quotient of rounded
+  numbers can be one off in its last place. `scale()` subtracts and then
+  divides, and nothing in its result tells the two tables apart, so they
+  are taken from where it leaves them, the attributes `scaled:center` and
+  `scaled:scale`. The writer then measures the blocks that the key covers
+  with the table and without, until they have saved more than the table
+  takes, and drops the table if they never do. A row dictionary, a wide
+  layout or a missing mask is measured against the blocks and the table
+  together, and has no use for a table: the table is written only if the
+  array is written as ordinary blocks. Each block then tries the table
+  after its other encodings, so that those are chosen as they would be
+  without it. The reader subtracts
+  and divides as R does, with a separate binary64 rounding after each, and
+  the same refusal applies as for the fits. A key or a result that is not
+  finite predicts zero.
 
 Column names and classes play no part in the search. A block holds at most
 65,536 integers or dictionary indices, or 32,768 doubles. Each block has
@@ -147,6 +178,36 @@ response and residuals, and each table's `gain` from its two delays.
 That took the compact file from 23.46 to 21.25 MB, with no measurable
 change in save or load time. Peak memory grew by 27 MB on save and 22 MB
 on load.
+
+A recycled table is looked for in arrays of two to four dimensions and
+at least 1,024 doubles, over runs of dimensions that leave each entry at
+least four elements. The tables of `scale()` are taken as they are, for
+a matrix of two rows or more. A table over two dimensions that are not next to
+each other, as `sweep(x, c(1, 3), t)` takes, is not found, and neither
+are the tables of an array that was centred and scaled without
+`scale()`. The tables are a copy: where the workspace also holds the
+table, it is written twice. For 100 layers of a 73 by 144 grid of
+decimals, the mean of each cell and the departures from it, written in
+that order, the compact file went from 8,433,656 to 1,866,970 bytes, of
+which the copy is 26,214. For 327,346 flights by six columns and their
+`scale()` it went from 2,310,396 to 1,570,424.
+
+The earlier array has to be written first. The variables of a workspace
+are written by name, and with the departures ahead of the grid they came
+from, the grid is found as the departures less a table of the negated
+means. That holds only to the last bit or two, and the departures, the
+larger of the two, are written in full: the same three variables as a
+workspace went from 8,164,090 to 6,646,652 bytes.
+
+A key over 24 MiB gives tables only for the blocks that its first 24 MiB
+cover, and a table along the last dimensions has only the entries that
+those elements take. In the air_temperature workspace of `tools/workspaces.R`, whose
+grid is 33.6 MB, the departures went from 22.4 MB to 5.7 MB, all of it
+in the last quarter, and the file from 27.43 to 10.73 MB. It saved in 327
+ms where it took 320, and loaded in 24 ms where it took 33. Of the other
+27 workspaces only rna_seq changed, by 0.2%. Sixteen arrays of one shape
+that match nothing compare each with up to 15 earlier ones, which added
+no measurable time to a compact write of 787 ms.
 
 The writer tries the first promising key of the same length, newest first
 across both histories, and looks at no more than 16 of them. The search

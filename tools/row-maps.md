@@ -57,11 +57,12 @@ sorts the names it returns, so they still come back in the order
 The trial reuses the [derived column history](columns.md). From the
 first eligible data frame, or the first matrix that could be the
 source of a [matrix selection](matrix-selections.md), the writer can
-keep up to 32 snapshots totalling 48 MiB. Derived predictors still see only the first 16 keys
-within 24 MiB. Each literal contributes at most 24 MiB. The reader
-keeps the extended history from the start of the file when bit 30, 36
-or 40 is set. Keys are numbered newest first, so any extra older keys on
-read cannot change the slot of a referenced column. The columns written
+keep up to 32 snapshots totalling 48 MiB. Derived predictors still see
+only the first 16 keys within 24 MiB. Each literal contributes at most
+24 MiB. The reader keeps the extended history from the start of the
+file when bit 30, 36 or 41 is set. Keys are numbered newest first, so
+any extra older keys on read cannot change the slot of a referenced
+column. The columns written
 through a map take up to another 24 MiB outside these limits: on write
 whenever derived columns are on, and on read when a derived block uses
 one of them. The writer copies only the keys that a callback finds in

@@ -54,7 +54,7 @@ test_that("version 1 fixtures cover the prediction, column and float32 methods",
     float32 <- c(float32, methods("float32"))
   }
   expect_setequal(predictions, 0:5) # Predictors 0..3 and ordered differences 4..5
-  expect_setequal(columns, 0:10)    # Column transforms 0..5 and derived columns 6..10
+  expect_setequal(columns, 0:11)    # Column transforms 0..5 and derived columns 6..11
   expect_setequal(float32, 0:2)     # Keys, their differences and those a stride back
 })
 
@@ -321,6 +321,7 @@ if (packs_decimals()) {
   check_fixture("derived", fixture_derived())
   check_fixture("sums", fixture_sums())
   check_fixture("mapped-keys", fixture_mapped_keys())
+  check_fixture("recycled", fixture_recycled())
   check_fixture("decimals", fixture_decimals())
 } else {
   test_that("affine prediction requires exact arithmetic", {
@@ -330,6 +331,9 @@ if (packs_decimals()) {
     expect_error(rws_read(fixture_path("sums")), "cannot be read exactly")
     expect_error(rws_read(fixture_path("mapped-keys")), "cannot be read exactly")
   })
+  test_that("recycled tables require exact arithmetic", {
+    expect_error(rws_read(fixture_path("recycled")), "cannot be read exactly")
+  })
   test_that("decimals require exact arithmetic", {
     expect_error(rws_read(fixture_path("decimals")), "cannot be read exactly")
   })
@@ -337,7 +341,7 @@ if (packs_decimals()) {
 
 test_that("restores rows and columns selected from an earlier matrix", {
   bits <- fixture_features(fixture_path("matrix-selections"))
-  expect_identical(bits[6] & as.raw(1), as.raw(1))
+  expect_identical(bits[6] & as.raw(2), as.raw(2))
   for (out in read_fixture("matrix-selections"))
     expect_true(identical(out, fixture_matrix_selections(), num.eq = FALSE, single.NA = FALSE, attrib.as.set = FALSE))
 })

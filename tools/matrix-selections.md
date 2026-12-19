@@ -6,7 +6,7 @@ matrix as a selection of the earlier one's lines
 ([#460](https://github.com/kevinushey/rws/issues/460)). Set
 `RWS_MATRIX_SELECTIONS=0` to skip the search or `RWS_MATRIX_SELECTIONS=1`
 to try it in balanced mode. Fast and uncompressed writes skip it.
-Readers need no switch. A file sets feature bit 40 only when it contains
+Readers need no switch. A file sets feature bit 41 only when it contains
 a selection, so older readers reject such a file before restoring any
 bindings.
 
@@ -78,7 +78,7 @@ the first matrix that could be a source, as it does from the first
 eligible data frame. Until then it keeps the 16 keys and 24 MiB of
 [derived columns](columns.md), which see the same keys either way. The
 reader keeps the longer history from the start of a file that sets
-bit 40.
+bit 41.
 
 Neither side copies a source to hold it. The writer's keys stay in the
 vectors being written until a callback, and the reader's in the vectors
