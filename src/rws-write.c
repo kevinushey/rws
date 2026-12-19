@@ -1317,14 +1317,17 @@ static R_xlen_t class_index(rws_writer* w, SEXP classes);
 
 /* Whether a registered wrapper writes 'x', which then registers none of
    its data: see write_custom(). Nothing here may run package code, so a
-   class vector that is ALTREP is not looked at. */
-static bool registered(rws_writer* w, SEXP x)
+   class vector that is ALTREP is not looked at, and 'unknown' is the
+   answer for it. */
+static bool registered(rws_writer* w, SEXP x, bool unknown)
 {
   if (w->wrappers == NULL || !Rf_isObject(x))
     return false;
 
   SEXP classes = rws_map_attributes(x, find_attribute, R_ClassSymbol);
-  return classes != NULL && !ALTREP(classes) && class_index(w, classes) >= 0;
+  if (classes != NULL && ALTREP(classes))
+    return unknown;
+  return classes != NULL && class_index(w, classes) >= 0;
 }
 
 /* Whether the row column items[i] of a table will be written as a
@@ -1348,12 +1351,13 @@ bool rws_written_before(rws_writer* w, const SEXP* items, size_t i, const void* 
   if (elements != x && rws_maybe_shared(elements) &&
       (rws_table_get(&w->table, elements, &id) || rws_table_get(&w->data_written, elements, &id)))
     return true;
-  if (registered(w, x))
+  /* Where the class cannot be looked at, keep the pin. */
+  if (registered(w, x, false))
     return true;
   for (size_t k = 0; k < i; k++) {
     if (items[k] == x)
       return true;
-    if ((items[k] == elements || rws_row_column(w, items[k]) == elements) && !registered(w, items[k]))
+    if ((items[k] == elements || rws_row_column(w, items[k]) == elements) && !registered(w, items[k], true))
       return true;
   }
 

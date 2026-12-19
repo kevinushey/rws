@@ -476,7 +476,7 @@ test_that("pins keep a selection's sources from its own new columns until it end
     fill <- function(k) as.data.frame(replicate(k, rnorm(1536L), simplify = FALSE))
     wrappers <- lapply(picked, function(x) structure(x, note = "w"))
     # Comparing a round trip reads the data of the wrappers in it, which
-    # detaches those that share their data from R 4.6.2 on. So each case
+    # from R 4.6.2 on can detach those that share their data. So each case
     # has wrappers of its own.
     wrap <- function(x) .Internal(wrap_meta(x, NA_integer_, 0L))
     views <- function() lapply(picked, wrap)
@@ -515,13 +515,20 @@ test_that("pins keep a selection's sources from its own new columns until it end
     # But a selected wrapper with data of its own needs its source, and so
     # does a selected vector whose data only a column that a registered
     # wrapper writes holds as well: that column writes none of them. A
-    # new column ahead of either pins the sources.
+    # new column ahead of either pins the sources. A class vector that is
+    # ALTREP is not looked at before the column is written, so such a
+    # column might be written by a registered wrapper too.
     kept_view <- wrap(picked$a1)
     class(kept_view) <- "rws_kept"
-    expect_true(same_object(altrep_data1(kept_view), picked$a1))
+    altrep_view <- wrap(picked$a1)
+    attr(altrep_view, "class") <- wrap("rws_kept")
+    expect_true(is_altrep(attr(altrep_view, "class")))
+    for (view in list(kept_view, altrep_view))
+      expect_true(same_object(altrep_data1(view), picked$a1))
     tables <- list(
       table_of(c(list(score = rnorm(small)), lapply(picked, function(x) wrap(x[seq_along(x)])))),
-      table_of(c(list(view = kept_view, score = rnorm(small)), picked))
+      table_of(c(list(view = kept_view, score = rnorm(small)), picked)),
+      table_of(c(list(view = altrep_view, score = rnorm(small)), picked))
     )
     rws_register_wrapper("rws_kept", keep, function(key) get(key, envir = store))
     tryCatch(
@@ -761,6 +768,21 @@ test_that("a wrapper that knows nothing about its vector maps and is mapped as t
       expect_identical(rws_unserialize(bytes), input)
     }
 
+    # A wrapper that records something about its vector is written as a
+    # wrapper, and stays out of the plan: the other column alone is too
+    # few for a map. The metadata are looked at before any comparison,
+    # which reads the data and from R 4.6.2 on clears them.
+    for (no_na in 0:1) {
+      b <- .Internal(wrap_meta(picked$b[seq_along(rows)], NA_integer_, no_na))
+      input <- list(plain(columns[c("a", "b")]), table_of(list(a = picked$a, b = b)))
+      bytes <- rws_serialize(input, "compact")
+      expect_identical(has_row_map(bytes), no_na == 0L)
+      out <- rws_unserialize(bytes)
+      header <- capture.output(.Internal(inspect(out[[2]]$b)))[1L]
+      expect_identical(grepl("no_na=1", header, fixed = TRUE), no_na == 1L)
+      expect_identical(out, input)
+    }
+
     # A wrapper that shares its data with an earlier column refers to that
     # column. As the first column, it has no source of its name: its data
     # are a literal, and the column whose data they are refers to it. Each
@@ -801,16 +823,22 @@ test_that("a wrapper column detached by a callback is checked as it is written",
     skip_if_not(all(vapply(views, is_altrep, NA)))
 
     # Between the plan and the column it planned, a callback makes the
-    # data of each wrapper shared and then reads it, which detaches the
-    # wrapper from R 4.6.2 on, and drops the other owner. The source's
-    # bytes went out already, and the selected column's new data are
-    # checked against the map as the column is written.
+    # data of each wrapper shared and then reads them, which detaches the
+    # wrapper, and drops the other owner. The source's bytes went out
+    # already, and the selected column's new data are checked against the
+    # map as the column is written. The address of a wrapper's data is
+    # taken from what inspect() prints: holding the new data would give
+    # them a second owner, which R 4.6.2 refuses once they are read.
+    data_address <- function(view) sub(" .*", "", trimws(capture.output(.Internal(inspect(view)))[2L]))
+    seen <- new.env(parent = emptyenv())
     detach <- function(x) {
-      for (view in views) {
+      seen$detached <- vapply(views, function(view) {
+        before <- data_address(view)
         copy <- wrap(view)
+        shared <- identical(data_address(copy), before)
         c(view)
-        copy <- NULL
-      }
+        shared && !identical(data_address(view), before)
+      }, NA)
       gc()
       unclass(x)
     }
@@ -823,6 +851,7 @@ test_that("a wrapper column detached by a callback is checked as it is written",
     expected[[2]]$trigger <- unclass(trigger)
 
     bytes <- rws_serialize(input, "compact")
+    expect_identical(seen$detached, c(TRUE, TRUE))
     expect_true(has_row_map(bytes))
     expect_identical(sum(written_blocks(bytes)$size == length(rows) * 8L), 1L)
     expect_identical(rws_unserialize(bytes), expected)
