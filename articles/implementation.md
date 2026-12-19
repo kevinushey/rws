@@ -769,9 +769,11 @@ For the level 6 trials, a block must contain at least 4 KiB of text or
 metadata. Atomic vector data can occupy at most a quarter of the block.
 Compact mode tries compressing each eligible block on its own and using
 up to 2 MiB of preceding eligible blocks as a dictionary. An ineligible
-block clears the writer’s history. The writer uses the dictionary only
-if it saves space after counting the four bytes for the prefix length.
-The reader keeps this history only for streams that use it.
+block without a filter clears the writer’s history. One with a filter,
+such as packed numbers or the index of a string dictionary, is left out
+of the history, which goes on after it. The writer uses the dictionary
+only if it saves space after counting the four bytes for the prefix
+length. The reader keeps this history only for streams that use it.
 
 A matrix can have several possible layouts. The writer measures their
 sizes one block at a time and writes the chosen layout once. Measuring
@@ -812,11 +814,15 @@ modes finish copying any blocks still waiting on the original data.
 
 The reader and writer use the same rules in `src/rws-history.c` to
 remember a literal before its attributes. A matrix enters each eligible
-history once, in its original column order. Temporary row indices,
-object references and whole-payload references add no entries. Ordinary
-string dictionary indices supply lookup and column keys one block at a
-time. The writer finishes updating the histories before running a
-deferred interrupt check.
+history once, in its original column order. Temporary row indices and
+object references add no entries. A whole-payload reference adds none
+either, with one exception: a referenced integer or double vector of at
+least 1,024 elements, transposed or not, is the next key of the column
+history, which the bytes it repeats have often left by then. A reader
+does the same only for a file that sets bit 39. Ordinary string
+dictionary indices supply lookup and column keys one block at a time.
+The writer finishes updating the histories before running a deferred
+interrupt check.
 
 On a match, the writer records the slot number in one byte. The reader
 copies those bytes into a new vector and reads its own attributes. The

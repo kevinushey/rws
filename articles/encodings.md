@@ -78,12 +78,12 @@ in its header when it uses the encoding.
 | String planes | — | yes | yes | `RWS_STRING_PLANES` | 24 |
 | Hexadecimal keys | — | yes | yes | `RWS_HEX` | 32 |
 | Zstandard level 6 for text | — | opt-in | yes | `RWS_TEXT_ZSTD` |  |
-| Text prefix | — | opt-in | yes | `RWS_TEXT_PREFIX` | 17 |
+| Text prefix | — | opt-in | yes | `RWS_TEXT_PREFIX` | 17, 38 |
 | **Mixed blocks** |  |  |  |  |  |
 | Records | — | sampled | yes | `RWS_RECORDS` | 21 |
 | **Whole vectors** |  |  |  |  |  |
-| Equal payloads | — | sampled | yes | `RWS_DEDUP_PAYLOADS` | 5, 7, 28 |
-| Transposed matrices | — | yes | yes | `RWS_TRANSPOSE` | 31 |
+| Equal payloads | — | sampled | yes | `RWS_DEDUP_PAYLOADS` | 5, 28, 39 |
+| Transposed matrices | — | yes | yes | `RWS_TRANSPOSE` | 31, 39 |
 | Matrix row dictionary | — | sampled | sampled | `RWS_MATRIX_ROWS` | 23 |
 | One-column row dictionary | — | sampled | sampled | `RWS_MATRIX_ROWS` | 23, 33 |
 | Wide matrices | — | opt-in | yes | `RWS_MATRIX_ROWS` | 26 |
