@@ -270,6 +270,30 @@ fixture_prefix_runs <- function() {
   list(text, rep(1:4, 16384L), substr(text, 1L, 12000L))
 }
 
+# A table of coded records (#476): columns that earlier columns, or the
+# row before, make likely without fixing them. One row in eleven breaks
+# each rule. Doubles have NA, NaN and signed zero, and strings two
+# encodings.
+fixture_contexts <- function(n = 3000L) {
+  k <- fixture_keys(n)
+  odd <- k %% 11L == 0L
+  test <- k %% 23L
+  visit <- (seq_len(n) - 1L) %/% 40L %% 9L
+  unit <- ifelse(odd, k %/% 11L %% 5L, test %% 5L)
+  flag <- ifelse(k %% 13L == 0L, visit < 3L, visit >= 5L)
+  flag[k %% 97L == 0L] <- NA
+  value <- c(0.5, 1.25, 2, fixture_negative_zero, 10)[unit + 1L]
+  value[k %% 89L == 0L] <- NA_real_
+  value[k %% 83L == 0L] <- fixture_nan
+  result <- factor(c("low", "normal", "high")[ifelse(odd, k %% 3L, unit %% 3L) + 1L], c("low", "normal", "high"))
+  words <- c("caf\u00e9", iconv("caf\u00e9", "UTF-8", "latin1"), "na\u00efve", NA)
+  label <- words[ifelse(odd, k %% 4L, test %% 4L) + 1L]
+  state <- integer(n)
+  for (i in seq_len(n)[-1L])
+    state[i] <- if (k[i] %% 17L == 0L) k[i] %% 6L else state[i - 1L]
+  data.frame(test, visit, unit, flag, value, result, label, state, stringsAsFactors = FALSE)
+}
+
 fixture_strings <- function() {
   ids <- sprintf("item-%04d", 1:1024)
   list(ids, rev(ids))

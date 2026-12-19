@@ -156,4 +156,5 @@ void rws_free_histories(rws_histories* histories)
   rws_free_columns(histories->columns);
   rws_free_derived(histories->derived);
   rws_free_masks(histories->masks);
+  rws_free_contexts(histories->contexts);
 }

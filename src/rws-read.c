@@ -794,7 +794,12 @@ static SEXP read_atomic(rws_reader* r, uint8_t tag, SEXPTYPE type, size_t elemen
   const uint8_t* mapped = NULL;
   const rws_mask* mask = NULL;
   rws_selection selection = { 0 };
-  if (length == RWS_SELECTION_MARKER) {
+  rws_context_plan coded = { 0 };
+  if (length == RWS_CONTEXT_MARKER) {
+    if (type != LGLSXP && type != INTSXP && type != REALSXP)
+      rws_corrupt("invalid coded column");
+    length = rws_context_shape(r, &coded);
+  } else if (length == RWS_SELECTION_MARKER) {
     if (!(r->block_versions & RWS_VERSION_MATRIX_SELECTIONS) || (type != REALSXP && type != INTSXP))
       rws_corrupt("invalid matrix selection");
     length = rws_selection_shape(r, (unsigned) element_size, &selection);
@@ -882,6 +887,11 @@ static SEXP read_atomic(rws_reader* r, uint8_t tag, SEXPTYPE type, size_t elemen
       rws_read_masked(r, data, mask, (unsigned) element_size);
     else if (replayed)
       rws_read_qr(r, data, (size_t) n, rows);
+    else if (coded.rows) {
+      rws_read_contexts(r, &coded, data, (unsigned) element_size);
+      if (r->block_versions & RWS_VERSION_MISSING_MASKS)
+        rws_remember_mask(r, data, (size_t) n, kind);
+    }
     else if (rows != 0 && distinct == 0)
       rws_read_wide(r, data, (size_t) n, (unsigned) element_size, rows);
     else if (rows != 0)
@@ -893,6 +903,7 @@ static SEXP read_atomic(rws_reader* r, uint8_t tag, SEXPTYPE type, size_t elemen
     }
     rws_remember_literal(&r->histories, tag, data, size, 0, 0, false, x);
   }
+  rws_remember_context(&r->histories, kind, data, (size_t) n);
 
   r->recycled = (rws_recycled) { 0 };
   UNPROTECT(protected);
@@ -1108,6 +1119,7 @@ static void read_dictionary(rws_reader* r, SEXP x, R_xlen_t n)
       rws_remember_indices(&r->histories.lookup, data, (size_t) n, (size_t) i, take);
     if (r->histories.transform)
       rws_cache_column(&r->histories.columns, data, (size_t) n, (size_t) i, take, 4);
+    rws_remember_context_indices(&r->histories, data, (size_t) n, (size_t) i, take);
     rws_reader_poll(r);
     for (size_t j = 0; j < take; j++) {
       uint32_t id;
@@ -1118,6 +1130,36 @@ static void read_dictionary(rws_reader* r, SEXP x, R_xlen_t n)
     }
     i += (R_xlen_t) take;
   }
+  UNPROTECT(1);
+}
+
+/* A dictionary whose indices are coded from their contexts: its strings,
+   then the coded indices. */
+static void read_coded_dictionary(rws_reader* r, SEXP x, const rws_context_plan* shape)
+{
+  if (shape->distinct > RWS_DICTIONARY_MAX)
+    rws_corrupt("invalid string dictionary size");
+
+  SEXP labels = PROTECT(Rf_allocVector(STRSXP, (R_xlen_t) shape->distinct));
+  for (size_t i = 0; i < shape->distinct; i++)
+    SET_STRING_ELT(labels, i, read_string(r));
+
+  size_t n = shape->rows;
+  const uint32_t* ids = rws_read_context_symbols(r, shape);
+
+  /* the histories in the pieces that the blocks of an index come in */
+  const SEXP* strings = STRING_PTR_RO(labels);
+  size_t piece = RWS_BLOCK_SIZE / sizeof(uint32_t);
+  for (size_t i = 0; i < n; i += piece) {
+    size_t take = n - i < piece ? n - i : piece;
+    if (r->histories.predict)
+      rws_remember_indices(&r->histories.lookup, ids + i, n, i, take);
+    if (r->histories.transform)
+      rws_cache_column(&r->histories.columns, ids + i, n, i, take, 4);
+    rws_remember_context_indices(&r->histories, ids + i, n, i, take);
+  }
+  for (size_t i = 0; i < n; i++)
+    SET_STRING_ELT(x, (R_xlen_t) i, strings[ids[i]]);
   UNPROTECT(1);
 }
 
@@ -1134,11 +1176,16 @@ static RWS_NOINLINE SEXP read_character(rws_reader* r, uint8_t tag)
       rws_corrupt("unexpected string differences");
     length = rws_get_varint(r);
   }
-  R_xlen_t n = rws_check_count(r, length, dictionary && !r->chunks ? sizeof(uint32_t) : 1);
+  rws_context_plan coded = { 0 };
+  if (dictionary && length == RWS_CONTEXT_MARKER)
+    length = rws_context_shape(r, &coded);
+  R_xlen_t n = rws_check_count(r, length, dictionary && !r->chunks && !coded.rows ? sizeof(uint32_t) : 1);
   SEXP x = PROTECT(Rf_allocVector(STRSXP, n));
   R_xlen_t id = begin(r, x, tag);
 
-  if (dictionary) {
+  if (coded.rows) {
+    read_coded_dictionary(r, x, &coded);
+  } else if (dictionary) {
     read_dictionary(r, x, n);
   } else if (deltas) {
     /* The ordinary fast path assumes absolute ids. */
@@ -2708,6 +2755,7 @@ uint8_t rws_read_header(rws_reader* r)
   r->histories.row_maps = (r->block_versions & (RWS_VERSION_ROW_MAPS | RWS_VERSION_ROW_PINS |
                                                 RWS_VERSION_MATRIX_SELECTIONS)) != 0;
   r->histories.long_keys = (r->block_versions & RWS_VERSION_LONG_KEYS) != 0;
+  r->histories.context_keys = (r->block_versions & RWS_VERSION_CONTEXTS) != 0;
   bool plain = (flags & RWS_HEADER_PAYLOADS) != 0;
   r->histories.payloads.enabled = plain || (r->block_versions & RWS_VERSION_TRANSPOSE);
   r->histories.payloads.transposes_only = !plain;

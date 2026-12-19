@@ -600,6 +600,41 @@ static SEXP r_rws_diagnostics(SEXP object)
 }
 
 /*
+ * What the numbers 'symbols', from zero and in order of first use, are
+ * range-coded to as a column of 'distinct' values whose 'levels' contexts
+ * are each the row before, with 'model' as the model byte; see
+ * src/rws-contexts.c. Tests build streams from them.
+ */
+static SEXP r_rws_context_bytes(SEXP symbols, SEXP distinct, SEXP model, SEXP levels)
+{
+  if (TYPEOF(symbols) != INTSXP)
+    Rf_error("'symbols' must be an integer vector");
+  int count = Rf_asInteger(distinct);
+  int byte = Rf_asInteger(model);
+  int depth = Rf_asInteger(levels);
+  if (count < 1 || byte < 0 || byte > 255 || depth < 0 || depth > RWS_CONTEXT_LEVELS)
+    Rf_error("invalid 'distinct', 'model' or 'levels'");
+
+  const int* values = INTEGER(symbols);
+  R_xlen_t n = XLENGTH(symbols);
+  int next = 0;
+  for (R_xlen_t i = 0; i < n; i++) {
+    if (values[i] < 0 || values[i] > next || values[i] >= count)
+      Rf_error("'symbols' must count up from zero in order of first use, below 'distinct'");
+    if (values[i] == next)
+      next++;
+  }
+
+  size_t size;
+  uint8_t* coded = rws_context_bytes((const uint32_t*) values, (size_t) n, (size_t) count, (unsigned) byte,
+                                     (unsigned) depth, &size);
+  SEXP result = Rf_allocVector(RAWSXP, (R_xlen_t) size);
+  memcpy(RAW(result), coded, size);
+  free(coded);
+  return result;
+}
+
+/*
  * The bytes of 'bytes' from 'source_offset' on, shuffled as elements of
  * 'width' bytes, or put back from that. They are written 'dest_offset'
  * bytes into the result, so that a test chooses how what is read and what
@@ -784,6 +819,7 @@ static const R_CallMethodDef call_methods[] = {
   { "r_rws_pack", (DL_FUNC) &r_rws_pack, 2 },
   { "r_rws_unpack", (DL_FUNC) &r_rws_unpack, 3 },
   { "r_rws_zstd_frame", (DL_FUNC) &r_rws_zstd_frame, 2 },
+  { "r_rws_context_bytes", (DL_FUNC) &r_rws_context_bytes, 4 },
   { "r_rws_native_encoding", (DL_FUNC) &r_rws_native_encoding, 1 },
   { "r_rws_c_setlocale", (DL_FUNC) &r_rws_c_setlocale, 1 },
   { NULL, NULL, 0 }
