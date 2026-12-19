@@ -116,7 +116,10 @@ for every two elements.
 
 The coded layout is kept only if, with its distinct values, it is
 smaller than the blocks by a sixteenth of them and by a byte for every
-64 rows. A one-column dictionary or a missing mask has to beat the coded
+64 rows. A reader takes no layout that expands more than 65,536 times,
+so the coded bytes must be at least a 16,384th of the rows: a column
+that the model all but knows is left to its blocks past about a million
+rows, which take little for it anyway. A one-column dictionary or a missing mask has to beat the coded
 size, not the blocks', to be used instead.
 
 ## Measurements
@@ -153,7 +156,36 @@ table.
 
 ### The workspaces
 
-WORKSPACES
+The 29 workspaces of `tools/workspaces.R`, main at ccc27ee against this
+branch, with `tools/compare-builds.R`. Balanced files are byte-identical,
+and every round trip is identical. In compact mode, 21 workspaces have a
+coded column; air_temperature, digits, exchange_rates, github_events,
+microarray, portfolio, rna_seq and stock_returns do not.
+
+| Workspace | Before | After | Saved | Save | Load |
+| --- | ---: | ---: | ---: | --- | --- |
+| clinical_trial | 1,596,480 | 775,093 | 51.4% | 971 → 1,907 | 81 → 145 |
+| hospital_events | 410,505 | 286,335 | 30.2% | 444 → 885 | 54 → 76 |
+| flight_tables | 3,084,874 | 2,197,591 | 28.8% | 1,363 → 2,076 | 69 → 234 |
+| flights | 9,634,240 | 8,122,180 | 15.7% | 1,413 → 1,981 | 99 → 257 |
+| commutes | 1,363,532 | 1,177,497 | 13.6% | 243 → 445 | 19 → 73 |
+| flight_models | 11,004,173 | 9,540,372 | 13.3% | 1,860 → 2,427 | 113 → 264 |
+| transit_ridership | 358,944 | 323,561 | 9.9% | 135 → 253 | 1.2 → 4.3 |
+| baseball | 3,113,452 | 2,868,916 | 7.9% | 719 → 1,242 | 39 → 96 |
+| electricity | 937,815 | 866,590 | 7.6% | 152 → 166 | 5.5 → 8.4 |
+| health_survey | 2,966,601 | 2,770,834 | 6.6% | 1,899 → 3,164 | 22 → 62 |
+| livestock | 138,344 | 130,411 | 5.7% | 6.1 → 15.2 | 0.4 → 2.0 |
+| health_records | 2,499,413 | 2,369,967 | 5.2% | 223 → 341 | 31 → 56 |
+| bike_trips | 1,814,287 | 1,750,647 | 3.5% | 182 → 240 | 23 → 35 |
+| covid | 3,409,949 | 3,301,965 | 3.2% | 208 → 365 | 17 → 41 |
+| storm_tracks | 603,077 | 593,754 | 1.5% | 26 → 77 | 6.0 → 9.3 |
+| census_income | 2,325,456 | 2,297,902 | 1.2% | 647 → 779 | 21 → 30 |
+| diamonds | 7,295,134 | 7,261,722 | 0.5% | 589 → 677 | 37 → 45 |
+| email_network | 1,106,751 | 1,101,030 | 0.5% | 96 → 144 | 6.1 → 9.6 |
+| growth_panel | 2,029,009 | 2,022,549 | 0.3% | 293 → 340 | 4.5 → 5.8 |
+| single_cell | 14,098,172 | 14,072,924 | 0.2% | 892 → 905 | 51 → 54 |
+| shakespeare | 7,114,145 | 7,108,547 | 0.1% | 524 → 528 | 106 → 112 |
+| All 29 | 167,689,053 | 161,725,087 | 3.6% | 15,142 → 21,217 | 1,094 → 1,912 |
 
 ### What was tried
 

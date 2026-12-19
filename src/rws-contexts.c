@@ -1082,30 +1082,35 @@ static size_t code_under(rws_contexts* h, size_t n, size_t budget)
   plan* p = &h->chosen;
   size_t sampled;
   double bits = choose(h, p, n, &sampled);
-  size_t size = SIZE_MAX;
-  if (bits / 8 * ((double) n / (double) sampled) < (double) budget) {
-    coding k = coding_of(p, p->model);
-    for (unsigned j = 0; j < p->levels; j++)
-      k.ids[j] = p->picks[j] ? h->keys[p->picks[j] - 1].ids : NULL;
-    encode(h, &k, h->symbols, n);
-    p->coded = h->out_size;
+  if (bits / 8 * ((double) n / (double) sampled) >= (double) budget)
+    return SIZE_MAX;
 
-    /* what a reader accepts */
-    if ((uint64_t) n * sizeof(uint32_t) <= (uint64_t) p->coded * RWS_MAX_EXPANSION)
-      size = header_size(p) + p->coded;
-  }
+  coding k = coding_of(p, p->model);
+  for (unsigned j = 0; j < p->levels; j++)
+    k.ids[j] = p->picks[j] ? h->keys[p->picks[j] - 1].ids : NULL;
+  encode(h, &k, h->symbols, n);
+  p->coded = h->out_size;
 
-  release_model(h);
-  return size;
+  /* A reader refuses a layout that expands more than any other may, which
+     a column the model all but knows does past about a million rows. */
+  if ((uint64_t) n * sizeof(uint32_t) > (uint64_t) p->coded * RWS_MAX_EXPANSION)
+    return SIZE_MAX;
+  return header_size(p) + p->coded;
 }
 
-/* Measure the blocks of 'values' as the index of a dictionary is measured. */
+/* What the indices of a dictionary take as write_dictionary() writes them
+   when they are not coded: with the writer's policy and the predictors it
+   gives them. */
 static size_t index_cost(rws_writer* w, const uint32_t* index, size_t n)
 {
-  rws_compression_policy policy = w->policy;
-  w->policy = w->index_policy;
-  size_t size = rws_matrix_cost(w, (const uint8_t*) index, n * sizeof(uint32_t), sizeof(uint32_t));
-  w->policy = policy;
+  rws_prediction saved = w->prediction;
+  memset(&w->prediction, 0, sizeof(w->prediction));
+  if (w->histories.transform)
+    w->prediction.column_rows = n;
+  if (w->policy.try_group_lookup)
+    w->prediction.group_rows = n;
+  size_t size = rws_payload_cost(w, (const uint8_t*) index, n * sizeof(uint32_t), sizeof(uint32_t), SIZE_MAX);
+  w->prediction = saved;
   return size;
 }
 
@@ -1124,20 +1129,9 @@ static bool worth_trying(rws_writer* w, size_t n)
   return true;
 }
 
-/*
- * The size of a logical, integer or double column of a table, coded, if
- * that is smaller by MARGIN than its ordinary blocks, for
- * rws_write_contexts() to write; or SIZE_MAX. '*literal' is the size of
- * the blocks if an earlier trial measured them, or zero, and gets it if
- * this trial measures them.
- */
-
-size_t rws_plan_contexts(rws_writer* w, const uint8_t* data, size_t n, unsigned width, size_t* literal)
+static size_t plan_numbers(rws_writer* w, rws_contexts* h, const uint8_t* data, size_t n, unsigned width,
+                           size_t* literal)
 {
-  if (!worth_trying(w, n))
-    return SIZE_MAX;
-
-  rws_contexts* h = w->histories.contexts;
   plan* p = &h->chosen;
   *p = (plan) { 0 };
   p->rows = n;
@@ -1163,6 +1157,24 @@ size_t rws_plan_contexts(rws_writer* w, const uint8_t* data, size_t n, unsigned 
     return SIZE_MAX;
   size_t size = coded + dictionary + margin_for(*literal, n);
   return size < *literal ? size : SIZE_MAX;
+}
+
+/*
+ * The size of a logical, integer or double column of a table, coded, if
+ * that is smaller by MARGIN than its ordinary blocks, for
+ * rws_write_contexts() to write; or SIZE_MAX. '*literal' is the size of
+ * the blocks if an earlier trial measured them, or zero, and gets it if
+ * this trial measures them.
+ */
+size_t rws_plan_contexts(rws_writer* w, const uint8_t* data, size_t n, unsigned width, size_t* literal)
+{
+  if (!worth_trying(w, n))
+    return SIZE_MAX;
+
+  rws_contexts* h = w->histories.contexts;
+  size_t size = plan_numbers(w, h, data, n, width, literal);
+  release_model(h);
+  return size;
 }
 
 static void write_header(rws_writer* w, const plan* p)
@@ -1230,6 +1242,7 @@ bool rws_plan_context_indices(rws_writer* w, const SEXP* strings, size_t n, cons
   /* in place of the rows and the strings' count, and the blocks */
   size_t literal = varint_size(n) + varint_size(distinct) + index_cost(w, h->symbols, n);
   size_t size = code_under(h, n, literal);
+  release_model(h);
   return size != SIZE_MAX && size + margin_for(literal, n) < literal;
 }
 
@@ -1240,11 +1253,14 @@ void rws_write_context_header(rws_writer* w)
   write_header(w, &w->histories.contexts->chosen);
 }
 
-/* Its coded indices. Returns them, for the writer's histories. */
+/* Its coded indices. Returns them, for the writer's histories. They count
+   toward the next look for an interrupt as the ordinary ones would. */
 const uint32_t* rws_write_context_indices(rws_writer* w)
 {
+  rws_contexts* h = w->histories.contexts;
   write_coded(w);
-  return w->histories.contexts->symbols;
+  rws_writer_progress(w, h->chosen.rows * sizeof(uint32_t));
+  return h->symbols;
 }
 
 /* ---- the reader ---- */

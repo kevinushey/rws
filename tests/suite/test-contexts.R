@@ -103,18 +103,71 @@ test_that("a coded column is a key for the columns after it, and a mask for the 
   })
 })
 
+test_that("indices that prediction leaves nothing of are not coded", {
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    # The labels' first uses number them as the key does, so that linear
+    # prediction makes their indices zeros, which take less than coding.
+    set.seed(127)
+    n <- 131072L
+    key <- c(0:511, sample(0:511, n - 512L, TRUE))
+    x <- data.frame(key = key, labels = sprintf("code%04d", key))
+    bytes <- with_and_without_contexts(x)
+    expect_identical(bytes$with, bytes$without)
+  })
+})
+
+test_that("a write looks for an interrupt after coded string columns as after ordinary ones", {
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    # The key's 4 MiB, and each column of labels the 4 MiB its indices
+    # would have taken, which make 20 and one look. One label in twenty
+    # does not follow from the key, which keeps the coded bytes above
+    # what a reader takes for so many rows.
+    set.seed(476)
+    n <- 2^20
+    key <- sample.int(40L, n, TRUE) - 1L
+    noise <- runif(n) < 0.05
+    other <- sample.int(5L, n, TRUE)
+    labels <- c("north", "south", "east", "west", "up")
+    x <- data.frame(
+      key = key,
+      a = labels[ifelse(noise, other, key %% 5L + 1L)],
+      b = labels[ifelse(noise, other, (key + 1L) %% 5L + 1L)],
+      c = labels[ifelse(noise, other, key %/% 8L + 1L)],
+      d = labels[ifelse(noise, other, (key %/% 8L + 2L) %% 5L + 1L)]
+    )
+    expect_identical(coded_columns(x), 4)
+
+    taken <- 0
+    result <- withCallingHandlers(
+      .Call(rws:::r_rws_serialize_interrupted, x, "compact", FALSE),
+      interrupt = function(condition) {
+        taken <<- taken + 1
+        invokeRestart("resume")
+      }
+    )
+    expect_identical(taken, 1)
+    expect_false(result[[2]])
+    expect_identical(rws_unserialize(result[[1]]), x)
+  })
+})
+
+# The bytes of 'symbols' coded with the row before as each of 'levels'
+# contexts, as a writer codes them.
+context_bytes <- function(symbols, distinct, model = 1L, levels = 1L) {
+  .Call(rws:::r_rws_context_bytes, as.integer(symbols), distinct, model, levels)
+}
+
 test_that("the numbers of a coded vector are its values in order of first use", {
-  bytes <- function(symbols, distinct, model = 1L, levels = 1L) {
-    .Call(rws:::r_rws_context_bytes, as.integer(symbols), distinct, model, levels)
-  }
-  expect_error(bytes(c(0, 2, 1), 3L), "order of first use")
-  expect_error(bytes(c(0, 1, 2), 2L), "order of first use")
-  expect_error(bytes(c(1, 0), 2L), "order of first use")
+  expect_error(context_bytes(c(0, 2, 1), 3L), "order of first use")
+  expect_error(context_bytes(c(0, 1, 2), 2L), "order of first use")
+  expect_error(context_bytes(c(1, 0), 2L), "order of first use")
 
   # Besides the eight bytes the coder ends with, 1,024 rows of one value
   # cost a byte, and of two that the row before gives, a few.
-  expect_length(bytes(integer(1024L), 1L), 9L)
-  expect_lt(length(bytes(rep(0:1, 512L), 2L)), 24L)
+  expect_length(context_bytes(integer(1024L), 1L), 9L)
+  expect_lt(length(context_bytes(rep(0:1, 512L), 2L)), 24L)
 })
 
 # A stream of one vector of the kind 'tag' says, or of a list of the
@@ -128,7 +181,7 @@ context_stream <- function(symbols, values, levels = 1L, model = 1L, tag = 12L, 
   header <- file_header(rws_serialize(1L, TRUE))
   header[flags_byte + 5L] <- as.raw(feature)
   if (is.null(coded))
-    coded <- .Call(rws:::r_rws_context_bytes, as.integer(symbols), length(values), model, levels)
+    coded <- context_bytes(symbols, length(values), model, levels)
   if (is.null(size))
     size <- varints(length(coded))
 
@@ -156,6 +209,10 @@ plain_item <- function(x) {
   c(as.raw(12), varints(length(x)), writeBin(as.integer(x), raw(), endian = "little"))
 }
 
+read_context_stream <- function(...) {
+  rws_unserialize(context_stream(...))
+}
+
 test_that("a reader decodes a coded vector as its stream says", {
   labels <- fixture_keys(1500L) %% 5L
   symbols <- match(labels, unique(labels)) - 1L
@@ -167,64 +224,85 @@ test_that("a reader decodes a coded vector as its stream says", {
       expect_identical(rws_unserialize(context_stream(symbols, values, levels, model)), expected)
   }
 
-  # the keys of the list before it are kept
-  stream <- context_stream(symbols, values, before = list(plain_item(1:1500), plain_item(1:2048)))
-  expect_identical(rws_unserialize(stream), list(1:1500, 1:2048, expected))
+  # A key whose values part the rows as the row before does: the number
+  # before each row, one up, and nothing before the first. The newest key
+  # is of other rows, so the vector names the one before it.
+  key <- c(0L, symbols[-length(symbols)] + 1L)
+  stream <- context_stream(symbols, values, picks = 2L, before = list(plain_item(key), plain_item(1:2048)))
+  expect_identical(rws_unserialize(stream), list(key, 1:2048, expected))
 })
 
-test_that("a model with as many contexts as it can have codes rows from those it has", {
-  # Nearly every value is new, so each of the three levels finds a new
-  # context in nearly every row, and the last of 2^21 is made before the
-  # last row.
+test_that("a context with more numbers than it searches one at a time keeps a tree of them", {
+  # The first number is followed by 40 others in turn, then by one of
+  # them, early or late, a thousand times.
+  x <- c(as.vector(rbind(0L, 1:40)), as.vector(rbind(0L, fixture_keys(1000L) %% 40L + 1L)))
+  values <- x[!duplicated(x)] * 7L
+  for (model in c(1L, 4L, 5L)) {
+    for (levels in 1:2)
+      expect_identical(read_context_stream(x, values, levels, model), values[x + 1L])
+  }
+})
+
+test_that("a model that has made as many contexts as it can makes no more", {
+  # Every value of the first 760,000 rows is new, so each row makes three
+  # contexts until there are 2^21. Then every other value is one of the
+  # first thousand, whose contexts exist, and the others are 500 values
+  # first seen after that, whose contexts the model never makes.
   i <- seq_len(2^20) - 1L
-  x <- ifelse(i %% 4L == 3L, i %/% 7L, i)
+  late <- i >= 760000L
+  x <- ifelse(!late, i, ifelse(i %% 2L == 0L, i %% 1000L, 800000L + i %/% 2L %% 500L))
   values <- unique(x)
   symbols <- match(x, values) - 1L
-  expect_gt(3 * length(values), 2^21)
-  expect_identical(rws_unserialize(context_stream(symbols, values, levels = 3L)), x)
+  expect_identical(read_context_stream(symbols, values, levels = 3L), x)
+
+  # The bytes are the format's: a model that made more contexts codes
+  # them in 153,877 bytes, and one that stopped using those it has in
+  # 620,183, each other bytes.
+  coded <- context_bytes(symbols, length(values), 1L, 3L)
+  expect_length(coded, 385122L)
+  expect_identical(paste(.Call(rws:::r_rws_digest, coded), collapse = ""), "751f6d745ec75436")
 })
 
 test_that("a reader rejects a coded vector that its stream cannot have", {
   labels <- fixture_keys(1500L) %% 5L
   symbols <- match(labels, unique(labels)) - 1L
   values <- unique(labels)
-  coded <- .Call(rws:::r_rws_context_bytes, symbols, 5L, 1L, 1L)
-  read <- function(...) rws_unserialize(context_stream(symbols, values, ...))
+  coded <- context_bytes(symbols, 5L)
   invalid <- "invalid coded column"
 
   # the feature, and a vector of a kind that has no coded layout
-  expect_error(read(feature = 0), invalid)
-  expect_error(read(tag = 14), invalid)
-  expect_error(read(tag = 15), invalid)
+  expect_error(read_context_stream(symbols, values, feature = 0), invalid)
+  expect_error(read_context_stream(symbols, values, tag = 14), invalid)
+  expect_error(read_context_stream(symbols, values, tag = 15), invalid)
 
   # rows outside 1,024 to 2^21
-  expect_error(read(rows = varints(1023)), invalid)
-  expect_error(read(rows = as.raw(c(0x81, 0x80, 0x80, 0x01))), invalid)
+  expect_error(read_context_stream(symbols, values, rows = varints(1023)), invalid)
+  expect_error(read_context_stream(symbols, values, rows = as.raw(c(0x81, 0x80, 0x80, 0x01))), invalid)
 
   # no distinct values, more than the rows, more than the numbers or
   # fewer, the last of which is a number outside the dictionary
-  expect_error(read(distinct = varints(0)), invalid)
-  expect_error(read(distinct = varints(1501)), invalid)
+  expect_error(read_context_stream(symbols, values, distinct = varints(0)), invalid)
+  expect_error(read_context_stream(symbols, values, distinct = varints(1501)), invalid)
   expect_error(rws_unserialize(context_stream(symbols, c(values, 99L), coded = coded)), invalid)
   expect_error(rws_unserialize(context_stream(symbols, values[-5L], coded = coded)), "invalid coded column|corrupt")
 
   # a model byte with a bit no model has, or a weight of eight
-  expect_error(read(model = 8L), invalid)
-  expect_error(read(model = 3L), invalid)
+  expect_error(read_context_stream(symbols, values, model = 8L), invalid)
+  expect_error(read_context_stream(symbols, values, model = 3L), invalid)
 
   # more contexts than three, and keys that are not there or are of
   # another length
-  expect_error(read(picks = integer(4L)), invalid)
-  expect_error(read(picks = 1L), "invalid context key")
-  expect_error(read(picks = 2L, before = list(plain_item(1:1500))), "invalid context key")
-  expect_error(read(picks = 1L, before = list(plain_item(1:2048))), "invalid context key")
+  expect_error(read_context_stream(symbols, values, picks = integer(4L)), invalid)
+  expect_error(read_context_stream(symbols, values, picks = 1L), "invalid context key")
+  expect_error(read_context_stream(symbols, values, picks = 2L, before = list(plain_item(1:1500))), "invalid context key")
+  expect_error(read_context_stream(symbols, values, picks = 1L, before = list(plain_item(1:2048))), "invalid context key")
 
   # fewer coded bytes than the coder flushes, fewer than the rows need,
   # and a stream that ends early or late
-  expect_error(read(size = varints(7), coded = coded[1:7]), invalid)
+  expect_error(read_context_stream(symbols, values, size = varints(7), coded = coded[1:7]), invalid)
   huge <- as.raw(c(0x80, 0x80, 0x80, 0x01))
-  expect_error(read(rows = huge, size = varints(100), coded = coded[1:100]), invalid)
-  expect_error(read(size = varints(length(coded) - 1L), coded = coded[-length(coded)]), invalid)
-  expect_error(read(size = varints(length(coded) + 1L), coded = c(coded, as.raw(0))), invalid)
-  expect_error(read(size = varints(length(coded) + 100L)), "corrupt or truncated")
+  expect_error(read_context_stream(symbols, values, rows = huge, size = varints(100), coded = coded[1:100]), invalid)
+  expect_error(read_context_stream(symbols, values, size = varints(length(coded) - 1L), coded = coded[-length(coded)]), invalid)
+  expect_error(read_context_stream(symbols, values, size = varints(length(coded) + 1L), coded = c(coded, as.raw(0))), invalid)
+  expect_error(read_context_stream(symbols, values, size = varints(length(coded) + 100L)), "corrupt or truncated")
 })
