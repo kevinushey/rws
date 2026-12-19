@@ -1592,7 +1592,9 @@ static size_t process_block(
   /* Recycled tables come last. What they are tried against is then what
      the block takes without them, the trials above choose and remember
      the same with tables or without, and a block takes no more with
-     tables than it would have: pays() counts on all three. */
+     tables than it would have: pays() counts on all three. A split is
+     tried where the block would be split without them, too. */
+  size_t ordinary = search.length + search.best.size;
   if (w->prediction.recycled.key && n >= RWS_FILTER_MIN_SIZE) {
     uint8_t* dest = candidate_buffer(&search);
     size_t size = rws_encode_recycled(w, data, n, width, dest);
@@ -1626,7 +1628,7 @@ static size_t process_block(
   bool decimal_alternative = have_alternative && alternative.exponent > 0 &&
                              alternative.exponent <= RWS_MAX_EXPONENT;
   const rws_packing* split_plan = width == 8 && plan && plan->exponent > RWS_MAX_EXPONENT ? NULL : plan;
-  size_t step = w->policy.mode == RWS_FAST ? 0 : subdivision(w, data, n, width, split_plan, length + best.size);
+  size_t step = w->policy.mode == RWS_FAST ? 0 : subdivision(w, data, n, width, split_plan, ordinary);
   if (step != 0) {
     split_blocks split;
     size_t bytes = stage_split(w, data, n, width, step, &best, length, stable, stats, &split);
