@@ -712,7 +712,7 @@ typedef struct qr_work {
   rws_prediction matrix; /* what predicts the matrix as a vector */
 
   double* product;      /* rows: a column of the model matrix */
-  double* a;            /* below: a replayed column */
+  double* a;            /* below: a replayed column; in a trial every row, for exact_scalars() first */
   double* square;       /* columns by columns: the first p rows, then the scalars */
   double* other;        /* below: one replayed with the other scales */
   double* low;          /* below: the least scale of each row */
@@ -721,7 +721,6 @@ typedef struct qr_work {
 
   /* what exact_scalars() keeps from column to column, for each way of
      rounding a step: [0] rounds twice, [1] once */
-  double* column;       /* rows: a column of the model matrix as the steps leave it */
   double* kept[2];      /* columns: the element each reflection keeps on its diagonal */
   size_t n_kept[2];     /* how many leading columns have it */
   double* computed;     /* columns: scalars, while the search runs */
@@ -774,7 +773,7 @@ static size_t work_layout(qr_work* work, uint8_t* base, bool search)
   size_t settle = search ? 2 * SETTLE_ROWS : 0;
   size_t used = 0;
   work->product = carve(base, &used, work->rows, sizeof(double));
-  work->a = carve(base, &used, below, sizeof(double));
+  work->a = carve(base, &used, search ? work->rows : below, sizeof(double));
   work->square = carve(base, &used, columns * columns, sizeof(double));
   if (!search)
     return used;
@@ -788,7 +787,6 @@ static size_t work_layout(qr_work* work, uint8_t* base, bool search)
   work->trial = carve(base, &used, sample, sizeof(double));
   work->best = carve(base, &used, columns, sizeof(double));
   work->delta = carve(base, &used, columns, sizeof(double));
-  work->column = carve(base, &used, work->rows, sizeof(double));
   work->kept[0] = carve(base, &used, columns, sizeof(double));
   work->kept[1] = carve(base, &used, columns, sizeof(double));
   work->computed = carve(base, &used, columns, sizeof(double));
@@ -956,7 +954,7 @@ static bool exact_scalars(qr_work* work, const qr_plan* plan, size_t k, bool fus
     return false;
 
   size_t rows = work->rows;
-  double* a = work->column;
+  double* a = work->a;
   const double* kept = work->kept[fused];
   axpy_fn axpy = fused ? work->fused : axpy_separate;
   dot_fn dot = fused ? work->fused_dot : dot_separate;

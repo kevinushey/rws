@@ -62,24 +62,25 @@ no name, and no other part of the fit.
    tried with each row divided by its scale. Where two candidates are
    left for a row, the one that more columns replay with is kept.
 4. The scalars of a column are computed as `dqrdc2` computed them, where
-   that can be done. Each is a dot product of the column, as the steps
-   before it left it, with the reflection, divided by the element that
-   the reflection keeps on its diagonal. That needs the first p rows of
-   the model matrix too, which scales leave unknown, and the kept
-   element of each reflection before it, which only a column whose
+   that can be done. Each is minus the dot product of the column, as the
+   steps before it left it, with the reflection, divided by the element
+   that the reflection keeps on its diagonal. That needs the first p
+   rows of the model matrix too, which scales leave unknown, and the
+   kept element of each reflection before it, which only a column whose
    scalars were computed gives. R's own BLAS sums a dot product in order
    and rounds it as it rounds a step, and the writer does the same.
-   Whether that gave the scalars to the bit shows in the rows above the
+   Whether the steps went as `dqrdc2`'s did shows in the rows above the
    diagonal, where each step leaves what it computed in its row.
-5. Where the scalars are not computed, or not right, as with a BLAS
-   that sums in another order, they come from least squares over a
-   sample of up to 30,000 rows, then rounds of least squares on what the
-   last round left, then moves of one scalar at a time by a few units in
-   the last place. One factorization of the sample serves every column.
-6. The first column that is computed right one way of rounding and not
-   the other, or whose steps fit one way and not the other, decides
-   between the two. An indicator after an intercept is right both ways,
-   so the trial keeps looking.
+5. Computed scalars that replay every sampled row are kept. Otherwise,
+   as with a BLAS that sums in another order, the scalars also come from
+   least squares over a sample of up to 30,000 rows, then rounds of
+   least squares on what the last round left, then moves of one scalar
+   at a time by a few units in the last place, and whichever get fewer
+   sampled rows wrong are kept. One factorization of the sample serves
+   every column.
+6. The first column whose steps fit one way of rounding and not the
+   other decides between the two. An indicator after an intercept fits
+   both, so the trial keeps looking.
 7. Rows that the replay still gets wrong are written as corrections: the
    distance in rows from the last one and the 8 bytes of the element. A
    BLAS that computes a few rows differently costs those rows. A column
@@ -183,10 +184,9 @@ with as many coefficients takes.
   the limit and takes 1.6 with it, against 0.01 without the trial.
 - The trial takes about as long as the factorization did. It is why
   compact saves of the workspaces below take longer. It works in the
-  writer's scratch space, which is kept until the save ends: seven
-  doubles for each row, up to 8 MiB for the sample and its
-  factorization, and 80 kB a column for the rows that the scalars are
-  settled on.
+  writer's scratch space, which is kept until the save ends: six doubles
+  for each row, up to 8 MiB for the sample and its factorization, and
+  80 kB a column for the rows that the scalars are settled on.
   A sample of 100,000 rows took four times that for the sample, and
   saved at most 300 bytes more on a workspace below.
 
