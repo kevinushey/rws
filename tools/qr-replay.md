@@ -269,11 +269,12 @@ written as it is. Its other two matrices are of weighted fits, and with
 Accelerate and OpenBLAS each of the three took the bytes it took before.
 
 `tools/compare-builds.R` compared commit `ccc27ee` with commit
-`6b91287`: all 29 workspaces came to the same bytes. In both orders of
-the builds, compact saves of `electricity` took 7% less time and of
-`baseball` 2% less, and of `flights` 3.2 to 3.9% more: its dot products
-run over all 300,326 rows, of which least squares sampled 24,966. The
-others were within 1.6%, on a machine busy with other work.
+`eed512c`: all 29 workspaces came to the same bytes. In both orders of
+the builds, compact saves of `electricity` took 8 to 9% less time, of
+`baseball` 2% less and of `flight_models` 1 to 2% less, and of `flights`
+1.6 to 2.0% more: its dot products run over all 300,326 rows, of which
+least squares sampled 24,966. The others were within 2.5%, on a machine
+busy with other work.
 
 To compare sizes in one build, write a fit with `RWS_QR=0` and again
 without it:
