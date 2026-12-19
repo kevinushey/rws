@@ -1096,11 +1096,13 @@ static bool chunks_save(rws_writer* w, const SEXP* strings, R_xlen_t n, SEXP roo
 static bool coded_labels(rws_writer* w, const SEXP* strings, R_xlen_t n, const SEXP* labels, size_t count, SEXP room)
 {
   size_t references = reference_cost(w, strings, (size_t) n, labels, count);
-  size_t blocks;
-  size_t coded = rws_plan_context_labels(w, strings, (size_t) n, &w->dictionary, count, references, &blocks);
+  size_t coded = rws_plan_context_labels(w, strings, (size_t) n, &w->dictionary, count, references);
   if (coded == SIZE_MAX)
     return false;
+  if (!w->policy.try_chunks)
+    return true;
 
+  size_t blocks = rws_planned_index_blocks(w);
   return blocks >= references || rws_context_saves(coded, blocks, (size_t) n) || !chunks_save(w, strings, n, room);
 }
 

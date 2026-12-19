@@ -1248,10 +1248,8 @@ void rws_write_contexts(rws_writer* w, const uint8_t* data, unsigned width)
 }
 
 /* Number the 'n' rows of a column by the dictionary of 'distinct' strings
-   in 'table', into h->chosen and h->symbols. Returns what the dictionary
-   takes as written today in place of the rows and the strings' count, and
-   as blocks of indices. The strings cost the same either way. */
-static size_t number_indices(rws_writer* w, const SEXP* strings, size_t n, const rws_table* table, size_t distinct)
+   in 'table', into h->chosen and h->symbols. */
+static void number_indices(rws_writer* w, const SEXP* strings, size_t n, const rws_table* table, size_t distinct)
 {
   rws_contexts* h = w->histories.contexts;
   plan* p = &h->chosen;
@@ -1261,8 +1259,16 @@ static size_t number_indices(rws_writer* w, const SEXP* strings, size_t n, const
   h->symbols = grow(h->symbols, &h->symbols_room, n, sizeof(uint32_t));
   for (size_t i = 0; i < n; i++)
     h->symbols[i] = table->ids[rws_table_find(table, strings[i])];
+}
 
-  return varint_size(n) + varint_size(distinct) + index_cost(w, h->symbols, n);
+/* What the dictionary that number_indices() numbered takes as written
+   today, in place of the rows and the strings' count, and as blocks of
+   indices. The strings cost the same either way. */
+size_t rws_planned_index_blocks(rws_writer* w)
+{
+  rws_contexts* h = w->histories.contexts;
+  const plan* p = &h->chosen;
+  return varint_size(p->rows) + varint_size(p->distinct) + index_cost(w, h->symbols, p->rows);
 }
 
 /* The size of the indices of h->symbols coded, if that is smaller than
@@ -1291,7 +1297,8 @@ bool rws_plan_context_indices(rws_writer* w, const SEXP* strings, size_t n, cons
   if (!worth_trying(w, n) || distinct < 2)
     return false;
 
-  size_t literal = number_indices(w, strings, n, table, distinct);
+  number_indices(w, strings, n, table, distinct);
+  size_t literal = rws_planned_index_blocks(w);
   return code_indices(w->histories.contexts, n, literal) != SIZE_MAX;
 }
 
@@ -1308,18 +1315,17 @@ size_t rws_context_labels(rws_writer* w, size_t n)
  * For a dictionary of more strings than RWS_DICTIONARY_MAX (#485), whose
  * column's references cost 'references' bytes as write_strings() writes
  * them: the size of its coded indices, header included, if that is smaller
- * than the references by the margin, or SIZE_MAX. '*blocks' gets what its
- * indices would take as blocks, if a dictionary could have that many
- * strings.
+ * than the references by the margin, or SIZE_MAX. rws_planned_index_blocks()
+ * then gives what its indices would take as blocks, if a dictionary could
+ * have that many strings.
  */
 size_t rws_plan_context_labels(rws_writer* w, const SEXP* strings, size_t n, const rws_table* table, size_t distinct,
-                               size_t references, size_t* blocks)
+                               size_t references)
 {
-  *blocks = SIZE_MAX;
   if (!worth_trying(w, n) || distinct < 2)
     return SIZE_MAX;
 
-  *blocks = number_indices(w, strings, n, table, distinct);
+  number_indices(w, strings, n, table, distinct);
   return code_indices(w->histories.contexts, n, references);
 }
 
