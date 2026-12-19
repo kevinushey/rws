@@ -376,6 +376,34 @@ test_that("an unwrap method cannot change the key of a later derived column", {
   })
 })
 
+test_that("R's unserialization cannot change the key of a later derived column", {
+  compression_test({
+    skip_if_not(packs_decimals())
+    Sys.unsetenv("RWS_DERIVED")
+    set.seed(441)
+    x <- rnorm(65536L)
+    y <- x * 1.8 + 32
+
+    # What R writes of the vector refers to the environment, and so to
+    # 'x': the class's Unserialize method is given the 'x' that the reader
+    # has made by then, and changes it. The environment has no parent, or
+    # this one would be read with it, and 'y' before the method runs.
+    state <- new.env(parent = emptyenv())
+    state$value <- x
+    changing <- changing_state(state)
+
+    bytes <- rws_serialize(list(x, changing, y), "compact")
+    expect_true("column" %in% written_blocks(bytes)$filter)
+    out <- rws_unserialize(bytes)
+    expect_identical(out[[1]][100L], -1)
+    expect_identical(out[[1]][-100L], x[-100L])
+    expect_true(identical(out[[3]], y, num.eq = FALSE, single.NA = FALSE))
+
+    # the vector in memory was not changed, only the one that was read
+    expect_false(x[100L] == -1)
+  })
+})
+
 test_that("an unwrap method cannot change a column read through a row map that is a later key", {
   skip_if_not_installed("data.table")
   compression_test({

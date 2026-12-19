@@ -73,6 +73,13 @@ fresh_state <- function(x) {
   .Call(rws:::r_rws_fresh_state, x)
 }
 
+# An ALTREP vector whose state is 'env', which R's serialization writes as
+# an object that the vector refers to. When R reads the vector back, its
+# class sets element 100 of the doubles in 'env$value' to -1.
+changing_state <- function(env) {
+  .Call(rws:::r_rws_changing_state, env)
+}
+
 # What rws_serialize() makes of 'x' when R collects at every allocation, so
 # that an object is gone as soon as nothing holds it, and the next one is
 # made where it was. The setting is put back to what it was.
@@ -537,7 +544,9 @@ read_copies <- function(bytes) {
 
 # How many of the vectors it has made rws_unserialize() holds once it has
 # read everything, because a key points into them: until then nothing else
-# may be keeping them alive.
+# may be keeping them alive. An error if a key that is not a copy points
+# anywhere but into a vector held for it alone, or a vector is held for
+# no key.
 read_holds <- function(bytes) {
   .Call(rws:::r_rws_read_copies, bytes)[[2L]]
 }

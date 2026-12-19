@@ -119,10 +119,10 @@ reader only keeps it when the file uses a derived block. The writer's
 keys stay in the vectors they were written from until a callback could
 change those, as the candidates of [equal payloads](payloads.md) do, and
 are copied before it. The reader's stay in the vectors it has read, each
-of which it holds for as long as a key points into it. No other code can
-reach those vectors until the reader gives something it has read to an
-unwrap method, or to R's unserialization as an object that what it
-reads refers to. Before the first time it does, the reader copies its
+of which it holds, whole, for as long as a key points into it. No other
+code can reach those vectors until the reader gives something it has
+read to an unwrap method, or to R's unserialization as an object that
+what it reads refers to. Before the first time it does, the reader copies its
 keys, and from then on it copies each key as it reads it: what the code
 was given can stay within its reach, and R code runs at more points of a
 load than a reader could copy at, down to the event handlers of each
