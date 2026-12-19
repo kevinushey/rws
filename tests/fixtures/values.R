@@ -309,14 +309,19 @@ fixture_model_matrix <- function(n = 1100L) {
 #   weighted  of a weighted fit: each row of the model matrix is multiplied
 #             by the square root of its weight, which is one of seven
 #   ramp      of a weighted fit in which no two rows have the same weight
+#   repeated  of a weighted fit of 4,100 rows with 1,788 weights that are
+#             no decimals, which repeat far apart: enough rows, and few
+#             enough repeats, for the scales to take a dictionary
 fixture_qr <- function() {
   x <- fixture_model_matrix()
   n <- nrow(x)
+  long <- fixture_model_matrix(4100L)
   list(
     plain = fixture_householder(x[, 1:5]),
     off = fixture_householder(x, off = c(700L, 3L)),
     weighted = fixture_householder(x[, 1:5] * sqrt((fixture_keys(n) %% 7L + 1) / 4)),
-    ramp = fixture_householder(x[, 1:5] * (1 + seq_len(n) / 4096))
+    ramp = fixture_householder(x[, 1:5] * (1 + seq_len(n) / 4096)),
+    repeated = fixture_householder(long[, 1:3] * sqrt(1 + sqrt(fixture_keys(4100L) %% 2050L + 2) / 64))
   )
 }
 

@@ -12,7 +12,7 @@ same_bits <- function(x, y) {
 all_replayed <- function(bytes, rows, columns) {
   marker <- as.raw(c(246, rep(255, 8), 1))
   found <- 0L
-  for (flags in 0:1) {
+  for (flags in 0:3) {
     layout <- c(marker, varints(c(rows, columns)), as.raw(c(flags, rep(1, columns))))
     found <- found + length(grepRaw(layout, bytes, fixed = TRUE, all = TRUE))
   }
@@ -32,10 +32,15 @@ test_that("compact mode replays a QR matrix from its model matrix", {
   skip_if_not(replays_qr())
   compression_test({
     Sys.unsetenv(compression_switches)
-    for (m in fixture_qr()) {
+    matrices <- fixture_qr()
+    for (name in names(matrices)) {
+      m <- matrices[[name]]
       bytes <- with_and_without_replay(m)
       expect_true(has_replay(bytes$with))
       expect_false(has_replay(bytes$without))
+      # the scales of one are written as a dictionary of one column
+      expect_identical(has_feature(bytes$with, 23), name == "repeated")
+      expect_identical(has_feature(bytes$with, 33), name == "repeated")
       expect_lt(length(bytes$with), 0.6 * length(bytes$without))
       expect_identical(written_bytes(m, "compact"), bytes$with)
       expect_true(same_bits(rws_unserialize(bytes$with), m))
@@ -240,6 +245,13 @@ test_that("a column that is no decimal is taken from a vector written before the
     expect_lt(length(framed) - length(rws_serialize(d, "compact")), length(alone) - 6 * n)
     expect_true(same_bits(rws_unserialize(framed), list(d, m)))
 
+    # a newer vector with infinite elements is near nothing, and is passed over
+    masked <- replace(root, seq(1L, n, by = 5L), Inf)
+    expect_true(all_replayed(after, n, 6L))
+    between <- rws_serialize(list(root, masked, m), "compact")
+    expect_true(all_replayed(between, n, 6L))
+    expect_true(same_bits(rws_unserialize(between), list(root, masked, m)))
+
     # a vector of another length, or one that is only near, gives nothing
     for (other in list(root[-1L], root * (1 + 1e-3))) {
       apart <- rws_serialize(list(other, m), "compact")
@@ -278,6 +290,29 @@ test_that("a column of small values is not taken for zeros", {
     after <- rws_serialize(list(root, m), "compact")
     expect_true(all_replayed(after, n, 4L))
     expect_true(same_bits(rws_unserialize(after), list(root, m)))
+  })
+})
+
+test_that("a column is taken from a vector whatever the first rows of the fit weigh", {
+  skip_if_not(replays_qr())
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    set.seed(466)
+    n <- 6000L
+    d <- data.frame(
+      group = factor(sample(letters[1:4], n, TRUE)),
+      root = sqrt(sample.int(500L, n, TRUE)),
+      count = sample.int(40L, n, TRUE)
+    )
+
+    # Q R gives back little of a row that weighs a millionth of the
+    # others, and no reader goes by the first five rows of a column
+    d$weight <- sample(c(1, 2.5, 4), n, TRUE)
+    d$weight[1:8] <- 1e-6
+    m <- lm(count ~ group + root, d, weights = weight)$qr$qr
+    bytes <- rws_serialize(list(d, m), "compact")
+    expect_true(all_replayed(bytes, n, 5L))
+    expect_true(same_bits(rws_unserialize(bytes), list(d, m)))
   })
 })
 

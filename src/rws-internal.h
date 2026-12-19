@@ -1271,7 +1271,7 @@ void rws_decode_columns(rws_reader* r, size_t bytes, size_t n, unsigned width, u
 unsigned rws_column_stat(unsigned method);
 
 size_t rws_encode_derived(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest);
-bool rws_derived_near(const rws_histories* histories, size_t rows, const double* x, double* out);
+bool rws_derived_near(const rws_histories* histories, size_t rows, size_t from, const double* x, double* out);
 size_t rws_encode_sums(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest);
 void rws_decode_derived(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest);
 

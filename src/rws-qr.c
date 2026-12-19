@@ -891,7 +891,7 @@ static bool model_column(qr_work* work, const qr_plan* plan, size_t k, const dou
     for (size_t i = 0; i < work->below; i++)
       x[p + i] /= scale[i];
   }
-  return snap(x, p, work->below) || rws_derived_near(&work->w->histories, work->rows, x, x);
+  return snap(x, p, work->below) || rws_derived_near(&work->w->histories, work->rows, p, x, x);
 }
 
 /* A column of the model matrix is written as a vector of its length is:
