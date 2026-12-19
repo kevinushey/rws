@@ -150,19 +150,32 @@ to beat what the others take beyond them:
 2. If chunks are not tried, the column is coded. If they are, and the
    coded indices also beat the indices as blocks, as a dictionary of all
    the labels would have them, by the margin, the column is coded too.
-   Those blocks stand for chunks, whose indices are blocks too.
-3. If not, the column is coded only if chunks would not be used:
-   if the trial that `write_chunks()` makes of the column's first
-   region finds that a dictionary does not save there.
+3. If not, the trial that `write_chunks()` makes of the column's first
+   region is made. If it finds that a dictionary does not save there,
+   no chunks would be written, and the column is coded. If it does, what
+   the region then takes, for each row of the column, stands for chunks:
+   the coded indices have to beat what that takes beyond the labels, by
+   the margin.
 
-Each of the other two alone chose worse. Beating only the strings,
-`playerID` of the Lahman batting table, whose rows run by player, was
-coded: 122,463 bytes in the table, where chunks wrote it in 88,857, and
-the baseball workspace came out 0.7% larger. Beating only the blocks,
-`h_geocode` of the commutes table was left as it was: its indices came
-to 633,550 bytes as blocks and 603,721 coded, but chunks lose on it to
-the strings, which wrote 758,340 bytes. Coded, the table came to
-1,090,424 bytes instead of 1,143,502.
+Each step decides a column that the others would get wrong:
+
+- Without step 2 or 3, beating only the strings, `playerID` of the
+  Lahman batting table, whose rows run by player, was coded: 122,463
+  bytes in the table, where chunks wrote it in 88,857, and the baseball
+  workspace came out 0.7% larger.
+- Without step 3, `h_geocode` of the commutes table was left as it was:
+  its indices came to 633,550 bytes as blocks and 603,721 coded, but
+  chunks lose on it to the strings, which wrote 758,340 bytes. Coded,
+  the table came to 1,090,424 bytes instead of 1,143,502.
+- With step 3 asking only whether chunks save, `w_geocode` went to
+  chunks too, and the commutes table came to 1,090,424 bytes instead of
+  1,060,606. So did a table whose key numbers 17,220 labels as their
+  first uses, at 216,171 bytes, twice what it takes coded: its indices
+  take next to nothing as blocks, and chunks saved 0.7% over the
+  strings.
+- Without step 2, `ENCOUNTER` of the health records' `observations` went
+  to chunks, which the trial of chunks puts ahead by its own bytes, and
+  the table came to 824,324 bytes instead of 783,416.
 
 ## Measurements
 
@@ -197,8 +210,8 @@ The loads of those with a coded column took 1.4 to 7 times as long:
 Those were measured before string columns of more labels than a local
 dictionary holds could be coded (#485). With them, `observations` came
 to 783,416 bytes (−21.4%), from `ENCOUNTER` (20,031 labels) and `VALUE`
-(4,822), and the commutes table to 1,090,424 (−17.3%), from `h_geocode`
-(20,989). The other tables are unchanged: `batting` has such a column,
+(4,822), and the commutes table to 1,060,606 (−19.6%), from `h_geocode`
+(20,989) and `w_geocode` (9,428). The other tables are unchanged: `batting` has such a column,
 `playerID` (24,011 labels), which is left to chunks, and the rest have
 none. What is left of the gap on the commutes table is under
 [Left out](#left-out).
@@ -285,13 +298,15 @@ trials are most of the 40 ms: each of those tables alone took 22, 9 and
   of so many labels takes coded: `h_geocode` of the commutes table
   sampled at 280,514 bytes and coded at 603,721. A build that sampled
   every row found `h_tract` from `h_geocode`, at 25,461 bytes instead of
-  136,584, and took the table to 916,502 bytes.
-- **What a coded column is worth as a key.** A string column is a key
-  for later columns only if its indices are coded or written as a
-  dictionary. The trial of a column weighs only its own bytes, so
-  `w_geocode` of the commutes table stays in chunks. Coded as well, by a
-  build that weighed its indices against the strings alone, it made the
-  table 1,060,606 bytes instead of 1,090,424.
+  136,584, and took the table to 916,502 bytes. Nor does the sample see
+  a sequence that repeats further apart than its runs of 2,048 rows:
+  without chunks, 8,192 labels in the same order 16 times over are
+  written as strings, at 53,320 bytes, where coded they took 36,993.
+- **Chunks as their trial sees them.** The trial of chunks put chunks
+  ahead of the coded indices of `ENCOUNTER`, but the columns of
+  `observations` up to it came to 505,785 bytes coded and 544,779 in
+  chunks. Step 2 codes it; a column that step 2 does not decide can be
+  misjudged the same way.
 - **Steps and differences** (#486). The issue's prototype could code a
   whole-number column's steps, or its difference from an earlier
   whole-number column. The commutes table's counts are sums of each

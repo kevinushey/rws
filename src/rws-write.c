@@ -795,7 +795,8 @@ static void chunk_indices(const rws_table* table, const SEXP* strings, size_t n,
  *
  * The ordinary references are compressed against 'context', those of the
  * trial before this one, and replace them there. 'indices' gets what
- * chunk_indices() gives for a dictionary that is kept.
+ * chunk_indices() gives for a dictionary that is kept, and '*cost', if
+ * not NULL, what the region then takes.
  */
 static bool chunk_saves(
   rws_writer* w,
@@ -804,7 +805,8 @@ static bool chunk_saves(
   SEXP labels,
   size_t count,
   uint32_t* indices,
-  text_context* context
+  text_context* context,
+  size_t* cost
 ) {
   const rws_table* table = &w->regions;
   uint32_t* references = w->workspace.codes;
@@ -885,6 +887,8 @@ static bool chunk_saves(
     sizeof(uint32_t),
     limit
   );
+  if (cost != NULL)
+    *cost = kept.size + index;
   return index < limit;
 }
 
@@ -934,7 +938,7 @@ static bool write_chunks(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_t
     }
 
     if (count != 0 && trials < 2) {
-      if (!chunk_saves(w, from, rows, labels, count, indices, &context)) {
+      if (!chunk_saves(w, from, rows, labels, count, indices, &context, NULL)) {
         count = 0;
         ordinary = trials == 1;
       }
@@ -1052,9 +1056,10 @@ static bool ordered_references(rws_writer* w, const SEXP* strings, R_xlen_t n);
 
 /*
  * What the 'n' strings of a column take as write_strings() writes them,
- * less what its 'count' labels take as a dictionary writes them: what its
- * references cost. Both are tried as text, as chunk_saves() tries them.
- * The writer's dictionary table has the index of each label.
+ * less what its 'count' labels take as a dictionary writes them, which
+ * '*kept' gets: what its references cost. Both are tried as text, as
+ * chunk_saves() tries them. The writer's dictionary table has the index
+ * of each label.
  *
  * Where the writer matches a block of text against the blocks before it
  * (rws_keep_prefix()), each block of a trial is matched against the one
@@ -1063,7 +1068,7 @@ static bool ordered_references(rws_writer* w, const SEXP* strings, R_xlen_t n);
  * 100,000 rows, four times over, were coded at 51% more bytes than their
  * strings took.
  */
-static size_t reference_cost(rws_writer* w, const SEXP* strings, size_t n, const SEXP* labels, size_t count)
+static size_t reference_cost(rws_writer* w, const SEXP* strings, size_t n, const SEXP* labels, size_t count, size_t* kept_size)
 {
   const rws_table* table = &w->dictionary;
   uint8_t* room = rws_writer_scratch(w, count * sizeof(uint32_t) + RWS_BLOCK_SIZE);
@@ -1093,20 +1098,26 @@ static size_t reference_cost(rws_writer* w, const SEXP* strings, size_t n, const
     trial_string(&kept, labels[j], references[j]);
   trial_flush(&kept);
 
+  *kept_size = kept.size;
   return plain.size > kept.size ? plain.size - kept.size : 0;
 }
 
-/* Whether write_chunks() would give the first region of a column a
-   dictionary, and so write the column in chunks. 'room' is a vector of
+/* What chunks would take for a column, as its first region takes them with
+   a dictionary, for each of its rows; or SIZE_MAX if write_chunks() would
+   not give that region one, and so write no chunks. 'room' is a vector of
    RWS_CHUNK_LABELS strings for the region's labels. */
-static bool chunks_save(rws_writer* w, const SEXP* strings, R_xlen_t n, SEXP room)
+static size_t chunks_cost(rws_writer* w, const SEXP* strings, R_xlen_t n, SEXP room)
 {
   if (!w->policy.try_chunks || n < 4096 || periodic_strings(strings, n))
-    return false;
+    return SIZE_MAX;
 
   size_t rows = n > RWS_CHUNK_ROWS ? RWS_CHUNK_ROWS : (size_t) n;
   size_t count = plan_chunk(w, strings, rows, room);
-  return count != 0 && chunk_saves(w, strings, rows, room, count, rws_writer_scratch(w, rows * sizeof(uint32_t)), NULL);
+  size_t cost;
+  uint32_t* indices = rws_writer_scratch(w, rows * sizeof(uint32_t));
+  if (count == 0 || !chunk_saves(w, strings, rows, room, count, indices, NULL, &cost))
+    return SIZE_MAX;
+  return (size_t) ((uint64_t) cost * (uint64_t) n / rows);
 }
 
 /*
@@ -1114,16 +1125,17 @@ static bool chunks_save(rws_writer* w, const SEXP* strings, R_xlen_t n, SEXP roo
  * written as a coded dictionary (#485). It has to beat what the writer
  * would write otherwise: the strings as write_strings() writes them, or
  * chunks, which write_chunks() gives a column whose first region saves
- * with them. The labels cost about the same in all three. The indices of
- * chunks are taken to cost what those of one dictionary of all the labels
- * would as blocks. Chunks are tried only where the coded indices beat the
- * strings but not those blocks: a column that chunks lose on, because
- * each region writes its labels again, can still have indices that take
- * less as blocks than coded. See tools/contexts.md.
+ * with them. Each writes the labels, so each is weighed by what it takes
+ * beyond them. Coded indices that beat the strings and the indices of one
+ * dictionary of all the labels, as blocks, are coded. The others are
+ * weighed against a trial of chunks, which alone sent a column to chunks
+ * whose table came out 5% larger than with it coded. See
+ * tools/contexts.md.
  */
 static bool coded_labels(rws_writer* w, const SEXP* strings, R_xlen_t n, const SEXP* labels, size_t count, SEXP room)
 {
-  size_t references = reference_cost(w, strings, (size_t) n, labels, count);
+  size_t kept;
+  size_t references = reference_cost(w, strings, (size_t) n, labels, count, &kept);
   size_t coded = rws_plan_context_labels(w, strings, (size_t) n, &w->dictionary, count, references);
   if (coded == SIZE_MAX)
     return false;
@@ -1131,7 +1143,11 @@ static bool coded_labels(rws_writer* w, const SEXP* strings, R_xlen_t n, const S
     return true;
 
   size_t blocks = rws_planned_index_blocks(w);
-  return blocks >= references || rws_context_saves(coded, blocks, (size_t) n) || !chunks_save(w, strings, n, room);
+  if (blocks >= references || rws_context_saves(coded, blocks, (size_t) n))
+    return true;
+
+  size_t chunks = chunks_cost(w, strings, n, room);
+  return chunks == SIZE_MAX || (chunks > kept && rws_context_saves(coded, chunks - kept, (size_t) n));
 }
 
 /*
@@ -1179,7 +1195,7 @@ static bool write_dictionary(rws_writer* w, const SEXP* strings, R_xlen_t n, uin
   /* Room for the labels, made before the first pass: a collection takes
      a pending interrupt, whose handlers are R code. More labels than
      'limit' go in the writer's plan, and the room is then for those of
-     the region that chunks_save() tries. */
+     the region that chunks_cost() tries. */
   size_t room = most > limit ? RWS_CHUNK_LABELS : limit;
   SEXP labels = PROTECT(Rf_allocVector(STRSXP, (R_xlen_t) room));
 

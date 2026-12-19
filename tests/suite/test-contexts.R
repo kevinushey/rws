@@ -206,6 +206,23 @@ test_that("a column of many labels that chunks write in fewer bytes is left to t
   expect_identical(rws_unserialize(bytes$with), x)
 })
 
+test_that("indices that blocks would take nothing for are weighed against chunks", {
+  scope_envvars(compression_switches)
+  # Labels that the key numbers as their first uses do, so that indices as
+  # blocks take next to nothing and the coded ones do not beat them. More
+  # labels than a region of chunks holds make chunks write the rest as
+  # strings, and save little. Chunks were kept while they saved anything,
+  # at twice the bytes of the table coded.
+  set.seed(485)
+  key <- c(0:17219, sample(0:17219, 72000L - 17220L, TRUE))
+  x <- data.frame(key = key, labels = sprintf("code%05d", key), stringsAsFactors = FALSE)
+  bytes <- with_and_without_contexts(x)
+  expect_true(has_large_contexts(bytes$with))
+  expect_true(has_feature(bytes$without, 4)) # chunks
+  expect_lt(length(bytes$with), 0.6 * length(bytes$without))
+  expect_identical(rws_unserialize(bytes$with), x)
+})
+
 test_that("a column of earlier strings in small steps is left to the steps", {
   scope_envvars(compression_switches)
   # Labels that walk through 6,000 strings written before them, nearly
