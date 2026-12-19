@@ -471,7 +471,8 @@ static void write_atomic(
   /* The matrix layouts and float32 strides share one lookup of the
      dimensions. 'dim' stays NULL while the layouts are off, as it also
      decides below whether a named vector tries rws_write_rows(). */
-  bool layouts = w->policy.try_matrix_rows || w->policy.try_transpose || w->policy.try_selections;
+  bool layouts = w->policy.try_matrix_rows || w->policy.try_transpose || w->policy.try_selections ||
+                 w->policy.try_qr;
   bool strides = kind == RWS_REAL && w->policy.try_float32_strides;
   bool recycles = kind == RWS_REAL && w->histories.derive;
   SEXP shape = NULL;
@@ -510,15 +511,24 @@ static void write_atomic(
       if (selects)
         w->histories.row_maps = true;
       bool written = selects && rws_write_selection(w, data, (size_t) n, width, rows);
+      /* A replay that is smaller than the blocks is what the dictionaries
+         then have to come under. */
+      size_t replay = SIZE_MAX;
+      if (!written && rows && kind == RWS_REAL && w->policy.try_qr)
+        replay = rws_plan_qr(w, data, (size_t) n, rows, &cost);
       if (!written && rows && w->policy.try_matrix_rows)
-        written = rws_write_matrix(w, data, (size_t) n, width, rows, &cost);
+        written = rws_write_matrix(w, data, (size_t) n, width, rows, &cost, replay);
       /* Values that repeat far apart, as fitted values and residuals do,
          can take a dictionary as a matrix of one column, a matrix's values
          too (#404). After a losing matrix trial, 'cost' lets the trial skip
          values its blocks already pack about as tightly as an index. */
       if (!written && w->policy.try_matrix_rows && n >= RWS_MATRIX_MIN_ROWS &&
           (kind == RWS_REAL || kind == RWS_INT))
-        written = rws_write_matrix(w, data, (size_t) n, width, (size_t) n, &cost);
+        written = rws_write_matrix(w, data, (size_t) n, width, (size_t) n, &cost, replay);
+      if (!written && replay != SIZE_MAX) {
+        rws_write_qr(w, data, (size_t) n, rows);
+        written = true;
+      }
       if (!written && w->policy.try_masks)
         written = rws_write_masked(w, data, (size_t) n, kind, cost);
       if (!written) {

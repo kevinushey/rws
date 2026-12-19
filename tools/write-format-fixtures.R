@@ -130,6 +130,15 @@ rws_write(fixture_matrix_selections(), path("matrix-selections"), "compact")
 rws_write(fixture_wide_rows(), path("wide-rows"), "compact")
 rws_write(fixture_quotients(), path("quotients"), "compact")
 
+# A QR matrix as this platform's qr() leaves it comes back only as these
+# bytes say, so the test has their checksum to go by.
+native <- fixture_qr_native()
+rws_write(c(fixture_qr(), list(native = native)), path("qr"), "compact")
+bytes <- tempfile()
+writeBin(as.vector(native), bytes)
+cat("md5 of the native QR matrix:", tools::md5sum(bytes), "\n")
+unlink(bytes)
+
 # Linear and affine prediction can displace grouped deltas. Grouping
 # can also beat lookup for the two blocks of dictionary indices.
 Sys.setenv(RWS_LINEAR = 0)
