@@ -1092,17 +1092,10 @@ static bool pin_steps(qr_work* work, size_t k, bool fused, double* t, double* fi
 
 /* How many rows below the first p the scalars 't' of column k get wrong,
    of every one, from the column of the model matrix in 'product'. */
-static size_t replay_misses(qr_work* work, const qr_plan* plan, size_t k, axpy_fn axpy, const double* t)
+static size_t replay_misses(const qr_work* work, const qr_plan* plan, size_t k, axpy_fn axpy, const double* t)
 {
-  double* a = work->a;
-  memcpy(a, work->product + work->columns, work->below * sizeof(double));
-  replay_column(a, work->below, work->lower, work->rows, k, t, plan->reciprocal[k], axpy);
-
-  const double* stored = work->lower + k * work->rows;
-  size_t wrong = 0;
-  for (size_t i = 0; i < work->below; i++)
-    wrong += !same_double(a[i], stored[i]);
-  return wrong;
+  return differing(work->product + work->columns, work->lower + k * work->rows, work->below, work->lower,
+                   work->rows, 0, k, t, plan->reciprocal[k], axpy, SIZE_MAX);
 }
 
 /*
