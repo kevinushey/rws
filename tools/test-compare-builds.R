@@ -52,6 +52,17 @@ stopifnot(
 # Every bundled workspace has the fields, so the file parses under this R.
 stopifnot(length(tool$read_definitions(file.path("tools", "workspaces.R"), NULL)) > 0)
 
+# Packages -----------------------------------------------------------------
+
+# Each specification installs the package it is named by.
+specs <- tool$package_specs
+stopifnot(identical(sub("^[a-z]+::", "", unname(specs)), names(specs)))
+
+stopifnot(
+  identical(tool$missing_packages(c("stats", "rws.no.such.package")), "rws.no.such.package"),
+  identical(tool$install_specs(c("dplyr", "DESeq2")), c("dplyr", "bioc::DESeq2"))
+)
+
 # Downloads ----------------------------------------------------------------
 
 source_file <- file.path(data, "source.txt")
