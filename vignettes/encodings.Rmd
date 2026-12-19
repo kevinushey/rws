@@ -82,6 +82,7 @@ its header when it uses the encoding.
 | Group lookup | — | opt-in | yes | `RWS_GROUP_LOOKUP` | 12 |
 | Missing masks | — | opt-in | yes | `RWS_MISSING_MASKS` | 20 |
 | Row maps | — | opt-in | yes | `RWS_ROW_MAPS` | 30, 36 |
+| Column contexts | — | opt-in | yes | `RWS_CONTEXTS` | 46 |
 | **Strings and text** | | | | | |
 | Local string dictionaries | yes | yes | yes | | 2 |
 | Large dictionaries | — | opt-in | yes | `RWS_LARGE_DICTIONARIES` | 2, 4 |
@@ -152,6 +153,7 @@ still costs the time of its trial.
 | Missing masks | compact | 10 double columns sharing NAs | 5,856,376 | 5,724,944 | 2% | 77.8 → 106.8 | 15.8 → 5.2 |
 | Missing masks | compact | 10 logical columns sharing NAs | 193,509 | 109,629 | 43% | 18.6 → 46.4 | 0.4 → 3.4 |
 | Row maps | compact | table and a sorted copy | 4,662,489 | 2,756,386 | 41% | 34.1 → 38.1 | 1.4 → 1.4 |
+| Column contexts | compact | random tests and visits, a unit by test and a flag by visit | 272,161 | 249,006 | 9% | 25.4 → 52.3 | 1.8 → 5.1 |
 | Large dictionaries | compact | 8,000 labels after 100,000 strings | 440,357 | 383,793 | 13% | 22.8 → 25.3 | 3.7 → 3.5 |
 | String deltas | balanced | identifiers and a sorted half | 870,458 | 647,998 | 26% | 11.0 → 10.5 | 21.8 → 21.0 |
 | String planes | balanced | phone numbers | 924,884 | 708,835 | 23% | 9.8 → 13.9 | 17.7 → 15.9 |
@@ -179,7 +181,8 @@ commit `844efa4`. The outlier plan,
 both prediction
 rows, ordered doubles, the grid, per-element scales and mixed radix
 were measured at commit `2121bfa`, large dictionaries at commit
-`3033521`, and replayed QR matrices at commit `2543b9d`.
+`3033521`, replayed QR matrices at commit `2543b9d`, and column
+contexts at commit `bfe7bd2`.
 `tools/encodings.R` in the source repository builds the inputs and
 repeats the measurements.
 
@@ -305,6 +308,20 @@ flight tables of issue
 file from 6.9 MB to 4.5 MB and the save from 1.20 to 0.70 seconds
 ([row-maps.md](https://github.com/kevinushey/rws/blob/main/tools/row-maps.md)).
 
+**Column contexts** code a column of a data frame from what the columns
+before it, and the row before, make likely: a unit that usually follows
+from the test, or a flag that usually follows from the visit. The
+column's distinct values are written once, and each row is a number
+that an adaptive model of counts gives fewer bits the likelier it is.
+The reader keeps the same counts as it goes, so nothing of the model is
+written. It suits columns of 1,024 to 2,097,152 rows: logical, integer
+and double columns of up to a quarter as many distinct values as rows,
+and character columns that take a local dictionary. The reader decodes
+a row at a time, so a file that uses them loads more slowly. On the
+clinical trial tables of the benchmark, the file went from 1.6 MB to
+0.78 MB, and loading took 1.7 times as long
+([contexts.md](https://github.com/kevinushey/rws/blob/main/tools/contexts.md)).
+
 These encodings keep a bounded history of earlier columns on both
 sides: up to 20 MiB of keys for grouping, linear prediction and mixed
 radix, 24 MiB for derived columns and 48 MiB for row maps, which
@@ -318,7 +335,9 @@ writer copies those in its history only before it calls anything that
 could change them, such as R's serializer for a compiled function. The
 reader copies them, and each later one as it reads it, once it gives
 something it has read to other code: an unwrap method, or R's
-unserializer for an object that refers to others.
+unserializer for an object that refers to others. Column contexts keep
+a copy of their own of the last 24 columns, at four bytes a row, within
+48 MiB.
 
 ### Strings and text
 

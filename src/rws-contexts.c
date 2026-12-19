@@ -818,7 +818,9 @@ static void encode(rws_contexts* h, const coding* k, uint32_t* symbols, size_t n
 /* A level is added only if it takes this much off the bits of the sample. */
 #define GAIN 0.995
 
-/* Each layout writes no more than a quarter as many distinct values as rows. */
+/* Numbering a logical, integer or double column stops past this share of
+   its rows, which is then left as it is. The indices of a dictionary are
+   numbered already, within the dictionary's own limits. */
 #define DISTINCT_SHARE 4
 
 /* The coded layout is kept only if it saves this share of the blocks it
