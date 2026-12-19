@@ -294,6 +294,21 @@ test_that("a source has to be whole, in the history, and within the most lines",
       expect_identical(has_selection(bytes), rows == 5461L)
       expect_identical(rws_unserialize(bytes), v)
     }
+
+    # Two of the larger fill the history that a smaller matrix started,
+    # and a selection of over 24 MiB can be of the older, until the next
+    # literal of 1,024 elements or more leaves it no room.
+    older <- matrix(0, 4096L, 1536L)
+    older[, 1] <- seq_len(4096L)
+    newer <- older
+    newer[, 2] <- 1
+    for (gap in c(FALSE, TRUE)) {
+      v <- c(list(small, older, newer), if (gap) list(rnorm(1024L)), list(older[1:2100, ]))
+      bytes <- rws_serialize(v, "compact")
+      expect_identical(has_selection(bytes), !gap)
+      expect_identical(has_feature(bytes, 43), !gap)
+      expect_identical(rws_unserialize(bytes), v)
+    }
   })
 })
 
