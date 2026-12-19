@@ -1589,6 +1589,18 @@ static size_t process_block(
       consider_filter(&search, dest, size, RWS_CODEC_STORED, filter, NULL);
   }
 
+  /* Recycled tables come last. What they are tried against is then what
+     the block takes without them, the trials above choose and remember
+     the same with tables or without, and a block takes no more with
+     tables than it would have: pays() counts on all three. A split is
+     tried where the block would be split without them, too. */
+  size_t ordinary = search.length + search.best.size;
+  if (w->prediction.recycled.key && n >= RWS_FILTER_MIN_SIZE) {
+    uint8_t* dest = candidate_buffer(&search);
+    size_t size = rws_encode_recycled(w, data, n, width, dest);
+    consider_filter(&search, dest, size, RWS_CODEC_STORED, RWS_FILTER_COLUMNS8, NULL);
+  }
+
   best = search.best;
   length = search.length;
 
@@ -1616,7 +1628,7 @@ static size_t process_block(
   bool decimal_alternative = have_alternative && alternative.exponent > 0 &&
                              alternative.exponent <= RWS_MAX_EXPONENT;
   const rws_packing* split_plan = width == 8 && plan && plan->exponent > RWS_MAX_EXPONENT ? NULL : plan;
-  size_t step = w->policy.mode == RWS_FAST ? 0 : subdivision(w, data, n, width, split_plan, length + best.size);
+  size_t step = w->policy.mode == RWS_FAST ? 0 : subdivision(w, data, n, width, split_plan, ordinary);
   if (step != 0) {
     split_blocks split;
     size_t bytes = stage_split(w, data, n, width, step, &best, length, stable, stats, &split);
@@ -1722,9 +1734,36 @@ void rws_matrix_blocks(rws_writer* w, const uint8_t* data, size_t n, unsigned wi
   process_payload(w, data, n, width, EMIT_BLOCK, SIZE_MAX);
 }
 
+/* What the block of a literal that starts 'offset' bytes into it comes
+   to, tried every way, with the predictors as 'state' has them. The
+   block leaves in 'state' what it chose for the blocks after it, as a
+   block that is written does: measure the blocks of a literal in order. */
+size_t rws_block_cost(
+  rws_writer* w,
+  rws_prediction* state,
+  const uint8_t* data,
+  size_t offset,
+  size_t n,
+  unsigned width
+) {
+  rws_prediction saved = w->prediction;
+  bool pending = w->poll_pending;
+  w->prediction = *state;
+  w->prediction.start = offset / width;
+  size_t bytes = process_block(w, data + offset, n, width, NULL, MEASURE_PAYLOAD);
+  *state = w->prediction;
+  w->poll_pending = pending;
+  w->prediction = saved;
+  return bytes;
+}
+
 /* Layout search runs inside a deferred literal. Predictor selection can
    request a poll independently of the byte count. Discard requests made
-   by this measurement and keep any already pending on entry. */
+   by this measurement and keep any already pending on entry.
+
+   Recycled tables are written only ahead of blocks that can use them, so
+   a literal measured with them costs them as well. A layout that
+   suspends the predictors is measured, and written, without. */
 size_t rws_payload_cost(rws_writer* w, const uint8_t* data, size_t n, unsigned width, size_t limit)
 {
   rws_prediction saved = w->prediction;
@@ -1732,5 +1771,5 @@ size_t rws_payload_cost(rws_writer* w, const uint8_t* data, size_t n, unsigned w
   size_t bytes = process_payload(w, data, n, width, MEASURE_PAYLOAD, limit);
   w->poll_pending = pending;
   w->prediction = saved;
-  return bytes;
+  return bytes + saved.recycled.cost;
 }

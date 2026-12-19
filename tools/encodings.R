@@ -210,6 +210,11 @@ y <- 2 * x + rnorm(n)
 fit <- lm.fit(cbind(1, x), y)
 inputs$sums <- list(y = y, residuals = fit$residuals, fitted = fit$fitted.values)
 
+# sweep() subtracts the mean of each cell from every layer of a grid.
+set.seed(458)
+grid <- array(round(rnorm(73 * 144 * 20, 280, 15), 2), c(73, 144, 20))
+inputs$recycled <- list(grid = grid, anomaly = sweep(grid, c(1, 2), apply(grid, c(1, 2), mean)))
+
 set.seed(16)
 plane <- sample.int(5000L, n, replace = TRUE)
 inputs$planes <- data.frame(
@@ -371,6 +376,7 @@ cases <- list(
   case("mixed radix", "compact", "clock", "RWS_RADIX"),
   case("derived columns", "compact", "derived", "RWS_DERIVED"),
   case("derived columns: sums", "compact", "sums", "RWS_DERIVED"),
+  case("derived columns: recycled tables", "compact", "recycled", "RWS_DERIVED"),
   case("group lookup", "compact", "planes", "RWS_GROUP_LOOKUP"),
   case(
     "group lookup",
