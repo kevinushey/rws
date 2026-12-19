@@ -795,9 +795,19 @@ test_that("a key over 24 MiB is kept whole for what follows from it", {
 
 test_that("a key over 24 MiB needs bit 43 only for a block past them, and counts 24 MiB", {
   compression_test({
-    skip_if_not(packs_decimals())
     Sys.setenv(RWS_DERIVED = 1)
     set.seed(457)
+
+    # Integers past their first 24 MiB, which are as many elements as a
+    # derived block could once start at.
+    ints <- sample(0:255, 24 * 2^20 / 4 + 65536, TRUE)
+    x <- list(ints, 2L * ints + 1L)
+    bytes <- rws_serialize(x, "compact")
+    expect_true(has_feature(bytes, 43))
+    expect_length(derived_headers(bytes), 97L)
+    expect_identical(rws_unserialize(bytes), x)
+
+    skip_if_not(packs_decimals())
     # 100 blocks, the last four past the first 24 MiB.
     key <- as.double(sample(0:255, 64 * 64 * 800, TRUE))
     past <- seq(24 * 2^20 / 8 + 1, length(key))

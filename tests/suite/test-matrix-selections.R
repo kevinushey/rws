@@ -267,6 +267,23 @@ test_that("a source has to be whole, in the history, and within the most lines",
       expect_identical(copies > without, rows == 2047L)
     }
 
+    # Without derived columns, the larger is a source only in a history
+    # that an earlier matrix of up to 24 MiB started.
+    large <- matrix(0, 2049L, 1536L)
+    large[, 1] <- seq_len(2049L)
+    small <- matrix(sample.int(1e6L, 2048L), 1024L)
+    Sys.setenv(RWS_MATRIX_SELECTIONS = 1, RWS_DERIVED = 0)
+    for (mode in c("balanced", "compact")) {
+      for (started in c(FALSE, TRUE)) {
+        v <- c(if (started) list(small), list(large, large[1:1024, ]))
+        bytes <- rws_serialize(v, mode)
+        expect_identical(has_selection(bytes), started)
+        expect_identical(has_feature(bytes, 43), started)
+        expect_identical(rws_unserialize(bytes), v)
+      }
+    }
+    Sys.unsetenv(c("RWS_MATRIX_SELECTIONS", "RWS_DERIVED"))
+
     # A key keeps no more than 64 MiB of a literal.
     skip_if(under_valgrind(), "too slow")
     for (rows in c(5461L, 5462L)) {
