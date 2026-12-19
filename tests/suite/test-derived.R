@@ -900,40 +900,149 @@ test_that("tables that cost more than they save are not written", {
   })
 })
 
-test_that("a key over the budget gives the tables for the blocks it covers", {
+test_that("a key over 24 MiB is kept whole for what follows from it", {
   compression_test({
     skip_if_not(packs_decimals())
     Sys.setenv(RWS_DERIVED = 1)
     set.seed(463)
-    # 26.2 MB: the history keeps the first 24 MiB of it, which is 96 blocks
-    # of the 100.
+    # 26.2 MB: 100 blocks, of which the last four are past the first
+    # 24 MiB of the key, and need bit 43.
     grid <- array(as.double(sample(0:255, 64 * 64 * 800, TRUE)), c(64, 64, 800))
     means <- array(rnorm(64 * 64), c(64, 64))
     anomaly <- sweep(grid, 1:2, means)
     x <- list(grid, anomaly)
     bytes <- rws_serialize(x, "compact")
     expect_true(has_feature(bytes, 40))
-    expect_identical(bytes[derived_headers(bytes)], as.raw(rep(11, 96)))
+    expect_true(has_feature(bytes, 43))
+    expect_identical(bytes[derived_headers(bytes)], as.raw(rep(11, 100)))
     expect_identical(rws_unserialize(bytes), x)
 
-    # A table over the last dimension has entries that the key does not
-    # reach, and that no block could use: 768 of its 800 are written.
+    # Without the bit, a reader keeps only those 24 MiB.
+    unmarked <- bytes
+    unmarked[flags_byte + 5L] <- unmarked[flags_byte + 5L] & as.raw(0xf7)
+    expect_false(has_feature(unmarked, 43))
+    expect_error(rws_unserialize(redigest(unmarked)), "invalid derived column offset")
+
+    # A table over the last dimension has an entry for each of its 800.
     steps <- rnorm(800)
     anomaly <- sweep(grid, 3, steps, "/")
     x <- list(grid, anomaly)
     bytes <- rws_serialize(x, "compact")
-    expect_true(has_feature(bytes, 40))
+    expect_true(has_feature(bytes, 43))
+    expect_identical(bytes[derived_headers(bytes)], as.raw(rep(11, 100)))
+    expect_identical(recycled_shape(bytes, 5), c(as.raw(2), varints(c(4096, 800))))
+    expect_identical(rws_unserialize(bytes), x)
+
+    # After a callback the writer has only the first 24 MiB, 96 blocks,
+    # and the table only the 768 entries that those take.
+    x <- list(grid, base::sum, anomaly)
+    bytes <- rws_serialize(x, "compact")
+    expect_false(has_feature(bytes, 43))
     expect_identical(bytes[derived_headers(bytes)], as.raw(rep(11, 96)))
     expect_identical(recycled_shape(bytes, 5), c(as.raw(2), varints(c(4096, 768))))
     expect_identical(rws_unserialize(bytes), x)
 
-    # scale() has an entry for each column, and the key reaches 384 of
-    # 512.
+    # scale() has one for each of 512 columns, in 128 blocks.
     m <- matrix(as.double(sample(0:255, 512 * 8192, TRUE)), 8192, 512)
     x <- list(m, scale(m))
     bytes <- rws_serialize(x, "compact")
-    expect_identical(bytes[derived_headers(bytes)], as.raw(rep(11, 96)))
-    expect_identical(recycled_shape(bytes, 5), c(as.raw(3), varints(c(8192, 384))))
+    expect_identical(bytes[derived_headers(bytes)], as.raw(rep(11, 128)))
+    expect_identical(recycled_shape(bytes, 5), c(as.raw(3), varints(c(8192, 512))))
+    expect_identical(rws_unserialize(bytes), x)
+  })
+})
+
+test_that("a key over 24 MiB needs bit 43 only for a block past them, and counts 24 MiB", {
+  compression_test({
+    Sys.setenv(RWS_DERIVED = 1)
+    set.seed(457)
+
+    # Integers past their first 24 MiB, which are as many elements as a
+    # derived block could once start at. A remainder needs no exact
+    # arithmetic.
+    ints <- sample(0:255, 24 * 2^20 / 4 + 65536, TRUE)
+    x <- list(ints, ints %% 100L)
+    bytes <- rws_serialize(x, "compact")
+    expect_true(has_feature(bytes, 43))
+    expect_length(derived_headers(bytes), 97L)
+    expect_identical(rws_unserialize(bytes), x)
+
+    # Whether a block reaches past them is a matter of its key's width,
+    # not its own: 3,276,800 doubles are over 24 MiB, as many integers not.
+    n <- 3276800L
+    x <- list(as.double(ints[1:n]), ints[1:n] %% 100L)
+    bytes <- rws_serialize(x, "compact")
+    expect_true(has_feature(bytes, 43))
+    expect_length(derived_headers(bytes), 50L)
+    expect_identical(rws_unserialize(bytes), x)
+    x <- list(ints[1:n], as.double(ints[1:n] %% 100L))
+    bytes <- rws_serialize(x, "compact")
+    expect_false(has_feature(bytes, 43))
+    expect_length(derived_headers(bytes), 100L)
+    expect_identical(rws_unserialize(bytes), x)
+
+    skip_if_not(packs_decimals())
+    # 100 blocks, the last four past the first 24 MiB.
+    key <- as.double(sample(0:255, 64 * 64 * 800, TRUE))
+    past <- seq(24 * 2^20 / 8 + 1, length(key))
+    derived <- 2 * key + 1
+
+    # Where nothing past the first 24 MiB follows from the key, a reader
+    # of a file without the bit can read what does.
+    noisy <- derived
+    noisy[past] <- rnorm(length(past))
+    x <- list(key, noisy)
+    bytes <- rws_serialize(x, "compact")
+    expect_false(has_feature(bytes, 43))
+    expect_length(derived_headers(bytes), 96L)
+    expect_identical(rws_unserialize(bytes), x)
+
+    # The key counts as much against its history as one that kept only
+    # its first 24 MiB, so the next key of 1,024 elements or more leaves
+    # it no room, as it would have: a reader keeps the same keys either
+    # way.
+    for (gap in c(1023L, 1024L)) {
+      x <- list(key, rnorm(gap), derived)
+      bytes <- rws_serialize(x, "compact")
+      expect_length(derived_headers(bytes), if (gap < 1024L) 100L else 0L)
+      expect_identical(has_feature(bytes, 43), gap < 1024L)
+      expect_identical(rws_unserialize(bytes), x)
+    }
+
+    # Before a callback the writer copies the 24 MiB that the key counts,
+    # and refers to no more of it from then on.
+    x <- list(key, base::sum, derived)
+    bytes <- rws_serialize(x, "compact")
+    expect_false(has_feature(bytes, 43))
+    expect_length(derived_headers(bytes), 96L)
+    expect_identical(history_copies(x, "compact"), 24 * 2^20)
+    expect_identical(rws_unserialize(bytes), x)
+
+    # A reader that copies each key as it reads it, as it does once it has
+    # given a vector to other code, copies all of a long key in a file
+    # that sets the bit: the key, the doubles that follow from it, and
+    # the integers of the deferred string, which are a key too.
+    deferred <- as.character(sample(2048L))
+    expect_true(is_altrep(deferred))
+    x <- list(deferred, key, derived)
+    bytes <- rws_serialize(x, "compact")
+    expect_true(has_feature(bytes, 43))
+    expect_identical(read_copies(bytes), 2 * 8 * length(key) + 4 * 2048)
+    expect_identical(rws_unserialize(bytes), x)
+  })
+})
+
+test_that("a key keeps no more than its first 64 MiB", {
+  compression_test({
+    skip_if(under_valgrind(), "too slow")
+    Sys.setenv(RWS_DERIVED = 1)
+    set.seed(457)
+    # 257 blocks, of which the key covers the first 256.
+    key <- as.double(sample(0:255, 64 * 2^20 / 8 + 32768, TRUE))
+    x <- list(key, key %% 100)
+    bytes <- rws_serialize(x, "compact")
+    expect_true(has_feature(bytes, 43))
+    expect_length(derived_headers(bytes), 256L)
     expect_identical(rws_unserialize(bytes), x)
   })
 })

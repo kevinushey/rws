@@ -701,6 +701,7 @@ void rws_writer_start_blocks(rws_writer* w)
   w->histories.transform = w->policy.try_group || w->policy.try_linear || w->policy.try_radix;
   w->histories.derive = w->policy.try_derived;
   w->histories.borrow = rws_writer_guards_payloads(w);
+  w->histories.long_keys = w->histories.borrow;
   w->histories.payloads.enabled = w->policy.try_payloads != RWS_SKIP;
   w->histories.payloads.sampled = w->policy.try_payloads == RWS_SAMPLE;
   w->histories.payloads.budget = RWS_PAYLOAD_BUDGET;

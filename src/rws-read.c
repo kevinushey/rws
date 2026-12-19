@@ -2707,6 +2707,7 @@ uint8_t rws_read_header(rws_reader* r)
   r->histories.derive = (r->block_versions & RWS_VERSION_DERIVED) != 0;
   r->histories.row_maps = (r->block_versions & (RWS_VERSION_ROW_MAPS | RWS_VERSION_ROW_PINS |
                                                 RWS_VERSION_MATRIX_SELECTIONS)) != 0;
+  r->histories.long_keys = (r->block_versions & RWS_VERSION_LONG_KEYS) != 0;
   bool plain = (flags & RWS_HEADER_PAYLOADS) != 0;
   r->histories.payloads.enabled = plain || (r->block_versions & RWS_VERSION_TRANSPOSE);
   r->histories.payloads.transposes_only = !plain;

@@ -79,6 +79,8 @@ test_that("invalid header requirements fail before restoring bindings", {
   check(17, 0x02, "block filters require compression")
   # Bit 42 without bit 26 (wide matrices).
   check(c(flags_byte, 17), c(0x01, 0x04), "wide matrices of many rows require wide matrices")
+  # Bit 43 without bit 14 (derived columns) or bit 41.
+  check(c(flags_byte, 17), c(0x01, 0x08), "long keys require derived columns or matrix selections")
   # Bit 45 is replayed QR matrices.
   check(17, 0x20, "block filters require compression")
   # Bit 7 is no feature. It was compact mode's larger payload window,

@@ -334,6 +334,7 @@ if (packs_decimals()) {
   check_fixture("quotients", fixture_quotients())
   check_fixture("mapped-keys", fixture_mapped_keys())
   check_fixture("recycled", fixture_recycled())
+  check_fixture("long-keys", fixture_long_keys())
   check_fixture("decimals", fixture_decimals())
 } else {
   test_that("affine prediction requires exact arithmetic", {
@@ -346,6 +347,7 @@ if (packs_decimals()) {
   })
   test_that("recycled tables require exact arithmetic", {
     expect_error(rws_read(fixture_path("recycled")), "cannot be read exactly")
+    expect_error(rws_read(fixture_path("long-keys")), "cannot be read exactly")
   })
   test_that("decimals require exact arithmetic", {
     expect_error(rws_read(fixture_path("decimals")), "cannot be read exactly")

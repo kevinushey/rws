@@ -19,7 +19,8 @@ bitmap, and one that follows a [payload reference](payloads.md) to at
 least 1,024 integers or doubles sets bit 39 as well. Derived blocks set
 bit 14. Sums and differences set bit 35 as well, and quotients bit 44.
 A derived block that names a column of a row map sets bit 37,
-and an array that carries recycled tables sets bit 40.
+an array that carries recycled tables sets bit 40, and a block that
+takes a key past its first 24 MiB sets bit 43.
 Readers check the required features before restoring bindings and need
 no switches.
 
@@ -156,14 +157,18 @@ prediction works. The residuals and stable tie order preserve the values.
 
 Derived columns have a separate 24 MiB budget for up to 16 earlier literal
 integer and double vectors with at least 1,024 rows. A long key can use
-space that would otherwise hold several short ones. Only its first 24 MiB
-are retained if it exceeds the whole budget. Older keys leave first.
+space that would otherwise hold several short ones. One over the whole
+budget counts as all of it, and keeps up to 64 MiB of itself. Older keys
+leave first, the same ones as if a long key kept only its first 24 MiB,
+which is all of it that a reader keeps without bit 43 (#457).
 Dictionary indices and references do not advance this history. The
 reader only keeps it when the file uses a derived block. The writer's
 keys stay in the vectors they were written from until a callback could
 change those, as the candidates of [equal payloads](payloads.md) do, and
-are copied before it. The reader's stay in the vectors it has read, each
-of which it holds, whole, for as long as a key points into it. No other
+are copied before it, no further than their first 24 MiB: the writer
+refers to no more of them after that. The reader's stay in the vectors
+it has read, each of which it holds, whole, for as long as a key points
+into it. No other
 code can reach those vectors until the reader gives something it has
 read to an unwrap method, or to R's unserialization as an object that
 what it reads refers to. Before the first time it does, the reader copies its
@@ -205,13 +210,18 @@ means. That holds only to the last bit or two, and the departures, the
 larger of the two, are written in full: the same three variables as a
 workspace went from 8,164,090 to 6,646,652 bytes.
 
-A key over 24 MiB gives tables only for the blocks that its first 24 MiB
+A key over 64 MiB gives tables only for the blocks that its first 64 MiB
 cover, and a table along the last dimensions has only the entries that
 those elements take. In the air_temperature workspace of `tools/workspaces.R`, whose
 grid is 33.6 MB, the departures went from 22.4 MB to 5.7 MB, all of it
 in the last quarter, and the file from 27.43 to 10.73 MB. It saved in 327
 ms where it took 320, and loaded in 24 ms where it took 33. Of the other
-27 workspaces only rna_seq changed, by 0.2%. Sixteen arrays of one shape
+27 workspaces only rna_seq changed, by 0.2%. That was while a key kept
+only its first 24 MiB: since it keeps all of the grid, the departures
+take 56,878 bytes and the file 5.08 MB, which saves in 350 ms where it
+took 344, and loads in 24 ms where it took 26. A callback between the
+grid and the departures, such as R's serializer for a deferred string,
+takes the file back to 10.73 MB. Sixteen arrays of one shape
 that match nothing compare each with up to 15 earlier ones, which added
 no measurable time to a compact write of 787 ms.
 

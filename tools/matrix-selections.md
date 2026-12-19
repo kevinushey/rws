@@ -8,7 +8,7 @@ matrix as a selection of the earlier one's lines
 to try it in balanced mode. Fast and uncompressed writes skip it.
 Readers need no switch. A file sets feature bit 41 only when it contains
 a selection, so older readers reject such a file before restoring any
-bindings.
+bindings. A selection of a source over 24 MiB sets bit 43 as well.
 
 [Row maps](row-maps.md) do the same for the columns of a data frame.
 They match columns by name and share one map among them. A matrix is
@@ -72,12 +72,17 @@ in the history of [missing masks](missing-masks.md).
 
 A source has to be in the history of row maps when its selection is
 written: one of the last 32 integer or double literals of at least
-1,024 elements, within 48 MiB, of which a literal over 24 MiB keeps only
-its first 24 MiB and is no source. The writer keeps that history from
-the first matrix that could be a source, as it does from the first
-eligible data frame. Until then it keeps the 16 keys and 24 MiB of
-[derived columns](columns.md), which see the same keys either way. The
-reader keeps the longer history from the start of a file that sets
+1,024 elements, within 48 MiB. A literal over 24 MiB counts 24 MiB, and
+keeps up to 64 MiB of itself: one over 64 MiB is no source, and the
+reader keeps more than the first 24 MiB of one only in a file that sets
+bit 43 (#457). The writer keeps that history from the first matrix of up
+to 24 MiB that could be a source, as it does from the first eligible
+data frame: two larger ones would fill it. Until then it keeps the 16
+keys and 24 MiB of [derived columns](columns.md), if they are on, which
+see the same keys either way, and of which the newest can still be the
+source of the next matrix. With `RWS_DERIVED=0` it keeps none, and a
+matrix over 24 MiB is a source only after a smaller one or a data frame.
+The reader keeps the longer history from the start of a file that sets
 bit 41.
 
 Neither side copies a source to hold it. The writer's keys stay in the
@@ -85,7 +90,10 @@ vectors being written until a callback, and the reader's in the vectors
 it has read until it gives one to other code: see
 [columns.md](columns.md#costs-and-limits). A file whose only use of the
 history is a selection can so cost a reader up to 48 MiB of copies from
-its first handover on.
+its first handover on, or up to 128 MiB if it sets bit 43. Before a
+callback the writer copies no more than the first 24 MiB of each key,
+so a source of up to 24 MiB stays one, and a larger one is no source
+after it.
 
 The writer's search takes scratch space for a hash of each line of the
 source and of the matrix, a lookup table and the line numbers: at most
@@ -100,8 +108,12 @@ numbers, at most 2 MiB, and a bitmap of at most 64 KiB.
   a list they take 246,571 bytes instead of 442,118. In the workspace
   55 other numeric vectors are written between them, and the second
   matrix is written in full, in 201,921 bytes.
-- A source over 24 MiB. In the digits workspace `x_train` and `x_test`
-  are rows of `x`, which is 62.7 MB.
+- A source over 64 MiB, or one over 24 MiB with a callback between it
+  and its selection, such as R's serializer for a compiled function.
+  In the digits workspace `x_train` and `x_test` are rows of `x`, which
+  is 62.7 MB, and nothing between them calls out: as selections of it
+  (#457), they took the compact file from 13,302,239 to 9,431,426 bytes,
+  and its save from 554 to 341 ms.
 - A selection of both rows and columns, or of a data frame's columns.
 - A smaller layout of the same matrix. The selection is compared with
   the ordinary blocks only, so one that beats them is written even

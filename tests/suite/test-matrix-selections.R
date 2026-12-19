@@ -254,23 +254,75 @@ test_that("a source has to be whole, in the history, and within the most lines",
       expect_identical(rws_unserialize(bytes), v)
     }
 
-    # A key keeps the first 24 MiB of a literal, which is then no source.
+    # A key keeps all of a literal of up to 64 MiB, and a source over the
+    # 24 MiB that it counts needs bit 43 too.
     for (rows in c(2047L, 2049L)) {
       large <- matrix(0, rows, 1536L)
       large[, 1] <- seq_len(rows)
       v <- list(large, large[1:1024, ])
       bytes <- rws_serialize(v, "compact")
-      expect_identical(has_selection(bytes), rows == 2047L)
+      expect_true(has_selection(bytes))
+      expect_identical(has_feature(bytes, 43), rows == 2049L)
       expect_identical(rws_unserialize(bytes), v)
 
-      # Nor does it make the writer keep the longer history, which two
-      # such matrices would fill with copies at a callback.
+      # After a callback the writer has only the first 24 MiB of a key.
+      v <- list(large, base::sum, large[1:1024, ])
+      bytes <- rws_serialize(v, "compact")
+      expect_identical(has_selection(bytes), rows == 2047L)
+      expect_false(has_feature(bytes, 43))
+      expect_identical(rws_unserialize(bytes), v)
+
+      # Only the smaller makes the writer keep the longer history: two of
+      # the larger would fill it with copies at a callback.
       other <- large + 1
       copies <- history_copies(list(large, other, base::sum), "compact")
       Sys.setenv(RWS_MATRIX_SELECTIONS = 0)
       without <- history_copies(list(large, other, base::sum), "compact")
       Sys.unsetenv("RWS_MATRIX_SELECTIONS")
       expect_identical(copies > without, rows == 2047L)
+    }
+
+    # Without derived columns, the larger is a source only in a history
+    # that an earlier matrix of up to 24 MiB started.
+    large <- matrix(0, 2049L, 1536L)
+    large[, 1] <- seq_len(2049L)
+    small <- matrix(sample.int(1e6L, 2048L), 1024L)
+    Sys.setenv(RWS_MATRIX_SELECTIONS = 1, RWS_DERIVED = 0)
+    for (mode in c("balanced", "compact")) {
+      for (started in c(FALSE, TRUE)) {
+        v <- c(if (started) list(small), list(large, large[1:1024, ]))
+        bytes <- rws_serialize(v, mode)
+        expect_identical(has_selection(bytes), started)
+        expect_identical(has_feature(bytes, 43), started)
+        expect_identical(rws_unserialize(bytes), v)
+      }
+    }
+    Sys.unsetenv(c("RWS_MATRIX_SELECTIONS", "RWS_DERIVED"))
+
+    # A key keeps no more than 64 MiB of a literal.
+    skip_if(under_valgrind(), "too slow")
+    for (rows in c(5461L, 5462L)) {
+      large <- matrix(0, rows, 1536L)
+      large[, 1] <- seq_len(rows)
+      v <- list(large, large[1:1024, ])
+      bytes <- rws_serialize(v, "compact")
+      expect_identical(has_selection(bytes), rows == 5461L)
+      expect_identical(rws_unserialize(bytes), v)
+    }
+
+    # Two of the larger fill the history that a smaller matrix started,
+    # and a selection of over 24 MiB can be of the older, until the next
+    # literal of 1,024 elements or more leaves it no room.
+    older <- matrix(0, 4096L, 1536L)
+    older[, 1] <- seq_len(4096L)
+    newer <- older
+    newer[, 2] <- 1
+    for (gap in c(FALSE, TRUE)) {
+      v <- c(list(small, older, newer), if (gap) list(rnorm(1024L)), list(older[1:2100, ]))
+      bytes <- rws_serialize(v, "compact")
+      expect_identical(has_selection(bytes), !gap)
+      expect_identical(has_feature(bytes, 43), !gap)
+      expect_identical(rws_unserialize(bytes), v)
     }
   })
 })
@@ -348,4 +400,9 @@ test_that("a selection checks its feature bit, type, source, shape and line numb
   expect_error(rws_unserialize(after(8L, 1L, 1L, 1L)), "invalid matrix selection dimensions")
   expect_identical(rws_unserialize(after(8L, 0L, 1L, 65536L))[[2]], integer(65536L))
   expect_error(rws_unserialize(after(96L, 1L, 1L, 6291457L)), "invalid matrix selection source")
+
+  # With bit 43 the key keeps up to 64 MiB.
+  header[flags_byte + 5L] <- as.raw(0x0a)
+  expect_identical(rws_unserialize(after(96L, 1L, 1L, 6291457L))[[2]], integer(6291457L))
+  expect_error(rws_unserialize(after(256L, 1L, 1L, 16777217L)), "invalid matrix selection source")
 })
