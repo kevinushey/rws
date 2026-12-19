@@ -966,24 +966,38 @@ static double row_step(double a, double kept, double t, axpy_fn axpy)
   return a;
 }
 
-/* The ordinal of the last scalar on from the one at 'key', in direction
-   'dir', whose step leaves 'stored' as that one's does. */
-static int64_t run_end(int64_t key, int dir, double a, double kept, double stored, axpy_fn axpy)
-{
-  int64_t good = key, gap = 1;
-  while (gap <= ((int64_t) 1 << 40) &&
-         same_double(row_step(a, kept, from_ordinal(key + dir * gap), axpy), stored)) {
-    good = key + dir * gap;
-    gap *= 2;
-  }
+/* How far a run of scalars is followed from where it was found. */
+#define RUN_REACH ((int64_t) 1 << 40)
 
-  int64_t bad = key + dir * gap;
-  while ((bad - good) * dir > 1) {
-    int64_t middle = good + (bad - good) / 2;
+/* The ordinal of the last scalar from 'good', whose step leaves 'stored',
+   towards 'bad', whose step does not. */
+static int64_t run_edge(int64_t good, int64_t bad, double a, double kept, double stored, axpy_fn axpy)
+{
+  for (;;) {
+    uint64_t apart = good < bad ? (uint64_t) bad - (uint64_t) good : (uint64_t) good - (uint64_t) bad;
+    if (apart <= 1)
+      return good;
+
+    int64_t half = (int64_t) (apart / 2);
+    int64_t middle = good < bad ? good + half : good - half;
     if (same_double(row_step(a, kept, from_ordinal(middle), axpy), stored))
       good = middle;
     else
       bad = middle;
+  }
+}
+
+/* The ordinal of the last scalar on from the one at 'key', in direction
+   'dir', whose step leaves 'stored' as that one's does, up to RUN_REACH
+   places on. */
+static int64_t run_end(int64_t key, int dir, double a, double kept, double stored, axpy_fn axpy)
+{
+  int64_t good = key;
+  for (int64_t gap = 1; gap <= RUN_REACH; gap *= 2) {
+    int64_t next = key + dir * gap;
+    if (!same_double(row_step(a, kept, from_ordinal(next), axpy), stored))
+      return run_edge(good, next, a, kept, stored, axpy);
+    good = next;
   }
   return good;
 }
@@ -992,11 +1006,11 @@ static int64_t run_end(int64_t key, int dir, double a, double kept, double store
  * The scalar of a step, by what the step left on its own row: from 'a',
  * with 'kept', it left 'stored'. A greater scalar leaves no less, since
  * 'kept' is at least 1, so those that leave 'stored' are a run of doubles
- * about (stored - a) / kept. Sets *t to the one nearest 'want', and *first
- * and *last to the run, as far as 2^40 places either side of 'want' if it
- * is one, and of (stored - a) / kept if not: a step that adds little to
- * its row leaves a run that can reach across zero. Returns false if there
- * are none.
+ * about (stored - a) / kept. A step that adds little to its row leaves a
+ * long run, which can reach across zero. Sets *t to the one nearest
+ * 'want', and *first and *last to the run: up to RUN_REACH places either
+ * side of 'want' if it is one, and if not, up to the end nearest it and
+ * RUN_REACH places the other way. Returns false if there are none.
  */
 static bool pin_scalar(
   double a,
@@ -1011,27 +1025,41 @@ static bool pin_scalar(
   if (!isfinite(stored))
     return false;
 
-  int64_t key = ordinal(want);
-  double left = row_step(a, kept, want, axpy);
-  if (!same_double(left, stored)) {
-    double center = (stored - a) / kept;
-    if (!isfinite(center))
-      return false;
-
-    key = ordinal(center);
-    left = row_step(a, kept, center, axpy);
-    for (int moves = 0; moves < 64 && left == left && !same_double(left, stored); moves++) {
-      key += left < stored ? 1 : -1;
-      left = row_step(a, kept, from_ordinal(key), axpy);
-    }
-    if (!same_double(left, stored))
-      return false;
+  /* 'want' itself where it is one, the sign of a zero included */
+  if (same_double(row_step(a, kept, want, axpy), stored)) {
+    int64_t key = ordinal(want);
+    *first = from_ordinal(run_end(key, -1, a, kept, stored, axpy));
+    *last = from_ordinal(run_end(key, 1, a, kept, stored, axpy));
+    *t = want;
+    return true;
   }
 
-  *first = from_ordinal(run_end(key, -1, a, kept, stored, axpy));
-  *last = from_ordinal(run_end(key, 1, a, kept, stored, axpy));
-  /* 'want' itself where it is one, the sign of a zero included */
-  *t = want >= *first && want <= *last ? want : want > *last ? *last : *first;
+  double center = (stored - a) / kept;
+  if (!isfinite(center))
+    return false;
+
+  int64_t key = ordinal(center);
+  double left = row_step(a, kept, center, axpy);
+  for (int moves = 0; moves < 64 && left == left && !same_double(left, stored); moves++) {
+    key += left < stored ? 1 : -1;
+    left = row_step(a, kept, from_ordinal(key), axpy);
+  }
+  if (!same_double(left, stored))
+    return false;
+
+  if (want != want) {
+    *first = from_ordinal(run_end(key, -1, a, kept, stored, axpy));
+    *last = from_ordinal(run_end(key, 1, a, kept, stored, axpy));
+    *t = *first;
+    return true;
+  }
+
+  int64_t wanted = ordinal(want);
+  int64_t near = run_edge(key, wanted, a, kept, stored, axpy);
+  int64_t far = run_end(key, wanted > key ? -1 : 1, a, kept, stored, axpy);
+  *t = from_ordinal(near);
+  *first = from_ordinal(near < far ? near : far);
+  *last = from_ordinal(near < far ? far : near);
   return true;
 }
 
