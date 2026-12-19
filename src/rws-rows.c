@@ -545,8 +545,7 @@ static unsigned find_lines(
   size_t glance = !by_columns ? 1 : across < 8 ? across : 8;
 
   for (size_t depth = glance;; depth = across) {
-    if (depth == across && (*tries)++ == SELECTION_TRIES)
-      return 0;
+    *tries += depth == across;
 
     fingerprint(from, key->data, source_lines, across, width, by_columns, depth);
     fingerprint(to, data, lines, across, width, by_columns, depth);
@@ -591,7 +590,7 @@ bool rws_write_selection(rws_writer* w, const uint8_t* data, size_t n, unsigned 
   /* The newest matrix that every row comes from, or else every column. */
   unsigned slot = 0, mode = 0, tries = 0;
   bool by_columns = false;
-  for (unsigned k = 0; k < 2 * h->kept && !mode && tries <= SELECTION_TRIES; k++) {
+  for (unsigned k = 0; k < 2 * h->kept && !mode && tries < SELECTION_TRIES; k++) {
     slot = k / 2;
     by_columns = k % 2;
     const rws_source* key = &h->keys[slot];

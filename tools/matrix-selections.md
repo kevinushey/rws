@@ -173,5 +173,6 @@ last column. The resamples loaded in 2.8 ms instead of 19.4.
 The first look still reads one column of each candidate, however small
 the matrix it is for. A 524,288 by 2 integer matrix followed by 31
 unrelated matrices of 512 by 2 took 36 ms to save instead of 26. A
-candidate leaves the history after 31 later numeric vectors of 1,024
-elements or more, which bounds what one matrix can cost those after it.
+candidate stays in the history for at most the 31 numeric vectors of
+1,024 elements or more that follow it, which bounds what one matrix
+can cost those after it.

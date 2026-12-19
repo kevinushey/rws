@@ -80,6 +80,25 @@ test_that("a selection keeps its own attributes and aliases, and is a literal to
     expect_identical(rws_unserialize(balanced), v)
     for (mode in c("none", "fast"))
       expect_false(has_selection(rws_serialize(v, mode)))
+
+    # It needs no other layout or history to be on.
+    set_compression_switches("0")
+    Sys.unsetenv("RWS_MATRIX_SELECTIONS")
+    bytes <- rws_serialize(v, "compact")
+    expect_true(has_selection(bytes))
+    expect_identical(rws_unserialize(bytes), v)
+    Sys.unsetenv(compression_switches)
+
+    # A selection takes no slot among missing masks on either side, so
+    # the vector after it finds the gaps of the one before it.
+    y <- matrix(rnorm(65536L), 512L)
+    y[sample.int(65536L, 3000L)] <- NA
+    gaps <- runif(65536L) < 0.3
+    v <- list(y, replace(runif(65536L), gaps, NA), y[sample.int(512L, 256L), ], replace(runif(65536L), gaps, NA))
+    bytes <- rws_serialize(v, "compact")
+    expect_true(has_selection(bytes))
+    expect_true(has_feature(bytes, 20))
+    expect_true(identical(rws_unserialize(bytes), v, num.eq = FALSE, single.NA = FALSE))
   })
 })
 
