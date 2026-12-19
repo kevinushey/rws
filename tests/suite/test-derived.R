@@ -672,6 +672,15 @@ test_that("counts over a factor for each column have an integer key", {
     counts <- matrix(rpois(512 * 64, 40), 512, 64)
     counts[c(1, 512), ] <- 0L
     check_derived(list(counts, sweep(counts, 2, runif(64, 0.5, 2), "/")), 11)
+
+    # Zeros every 64 rows are every member that eight evenly spaced ones
+    # would make a factor from. The factors leave the block nothing to
+    # correct.
+    counts <- matrix(rpois(512 * 64, 40), 512, 64)
+    counts[seq(1, 449, 64), ] <- 0L
+    bytes <- check_derived(list(counts, sweep(counts, 2, runif(64, 0.5, 2), "/")), 11)
+    blocks <- written_blocks(bytes)
+    expect_lt(blocks$written[blocks$filter == "column"], 128)
   })
 })
 

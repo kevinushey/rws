@@ -871,7 +871,10 @@ static void recover(
     size_t n = size < MEMBERS ? size : MEMBERS;
     double x[MEMBERS], y[MEMBERS];
     for (size_t k = 0; k < n; k++) {
-      size_t i = member(t, entry, k * size / n);
+      /* scattered, as in recycles(): members a fixed step apart can all
+         be zeros, or missing */
+      size_t pick = size <= MEMBERS ? k : (size_t) ((entry * MEMBERS + k + 1) * UINT64_C(0x9E3779B97F4A7C15) % size);
+      size_t i = member(t, entry, pick);
       x[k] = number(key->data, key->width, i);
       y[k] = data[i];
     }
