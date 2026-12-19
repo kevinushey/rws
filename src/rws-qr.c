@@ -88,6 +88,7 @@ static void axpy_fused(double* y, const double* x, double t, size_t n)
    loop for them anyway and take it where the processor has them. */
 #if (defined(__x86_64__) || defined(__i386__)) && defined(__GNUC__) && !defined(__FMA__)
 # define RWS_QR_FMA_TARGET 1
+# include <cpuid.h>
 
 __attribute__((target("fma")))
 static void axpy_fused_target(double* y, const double* x, double t, size_t n)
@@ -95,13 +96,32 @@ static void axpy_fused_target(double* y, const double* x, double t, size_t n)
   for (size_t i = 0; i < n; i++)
     y[i] = __builtin_fma(t, x[i], y[i]);
 }
+
+/* __builtin_cpu_supports() answers this from the compiler's runtime
+   library, which a Rust program on macOS is linked without. */
+static bool has_fma(void)
+{
+  unsigned int eax, ebx, ecx, edx;
+  if (!__get_cpuid(1, &eax, &ebx, &ecx, &edx))
+    return false;
+
+  /* the instructions, AVX, and XGETBV to ask what the system saves */
+  const unsigned int needed = (1u << 12) | (1u << 28) | (1u << 27);
+  if ((ecx & needed) != needed)
+    return false;
+
+  /* the instructions fault unless the system saves the registers of both
+     SSE and AVX */
+  unsigned int low, high;
+  __asm__("xgetbv" : "=a"(low), "=d"(high) : "c"(0));
+  return (low & 0x6) == 0x6;
+}
 #endif
 
 static axpy_fn fused_steps(void)
 {
 #ifdef RWS_QR_FMA_TARGET
-  __builtin_cpu_init();
-  if (__builtin_cpu_supports("fma"))
+  if (has_fma())
     return axpy_fused_target;
 #endif
   return axpy_fused;
