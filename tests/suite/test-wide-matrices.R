@@ -180,6 +180,7 @@ test_that("wide matrix dimensions are checked before allocating scratch space", 
 
   # More than 16 rows need bit 42, and then at most 65,536 of them within
   # the 64 MiB of a matrix.
+  expect_identical(rws_unserialize(stream(16, 1, values = 1:16)), 1:16)
   expect_error(rws_unserialize(stream(17, 1, values = 1:17)), "invalid wide matrix dimensions")
   expect_identical(rws_unserialize(stream(17, 1, values = 1:17, many = TRUE)), 1:17)
   expect_identical(rws_unserialize(stream(65536, 1, values = 1:65536, many = TRUE)), 1:65536)
