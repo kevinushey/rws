@@ -399,7 +399,8 @@ void rws_free_columns(rws_columns* columns);
    numeric bytes. Names are writer-only hints, never object references. */
 typedef struct rws_source {
   const uint8_t* data;
-  uint8_t* copy; /* owned until eviction; NULL while a writer borrows 'data' */
+  uint8_t* copy; /* owned until eviction; NULL while 'data' is borrowed */
+  unsigned lender; /* reader only: one more than where 'lenders' holds the vector 'data' is in, or zero */
   size_t rows;
   size_t bytes;
   unsigned width;
@@ -443,11 +444,19 @@ void rws_free_masks(rws_masks* masks);
    the histories named by the stream header.
 
    A history compares later literals with the bytes of earlier ones. A
-   reader copies them. A writer leaves them in their vectors, which what
-   it writes keeps alive, until rws_writer_before_callback() copies those
-   still in a history: only a callback can change or release a vector. */
+   writer leaves them in their vectors, which what it writes keeps alive,
+   until rws_writer_before_callback() copies those still in a history:
+   only a callback can change or release a vector.
+
+   A reader copies payloads. It leaves the keys of derived columns and of
+   row maps in the vectors it has made, and holds each vector in 'lenders'
+   while a key points into it: not everything a reader makes stays alive
+   to the end. Nothing else can change such a vector before the reader
+   gives something it has read to other code: see before_handover() in
+   rws-read.c. */
 typedef struct rws_histories {
   bool borrow;   /* writer only */
+  SEXP lenders;  /* reader only: a list, or NULL once it copies each key as it reads it */
   size_t copied; /* bytes of literals copied: payloads and derived keys */
   rws_payloads payloads;
   rws_key_history lookup;
@@ -460,8 +469,9 @@ typedef struct rws_histories {
   bool row_maps;
 } rws_histories;
 
-void rws_cache_derived(rws_histories* histories, const void* data, size_t rows, unsigned width);
-void rws_cache_mapped(rws_histories* histories, const void* data, size_t rows, unsigned width);
+/* 'vector' is what a reader has 'data' in, and NULL for a writer. */
+void rws_cache_derived(rws_histories* histories, const void* data, size_t rows, unsigned width, SEXP vector);
+void rws_cache_mapped(rws_histories* histories, const void* data, size_t rows, unsigned width, SEXP vector);
 void rws_snapshot_derived(rws_histories* histories);
 bool rws_evicts_planned(const rws_histories* histories, size_t rows, unsigned width);
 
@@ -472,7 +482,8 @@ void rws_remember_literal(
   size_t size,
   uint64_t hash,
   uint32_t matrix_rows,
-  bool in_data_table
+  bool in_data_table,
+  SEXP vector
 );
 bool rws_remember_reference(rws_histories* histories, uint8_t kind, const void* data, size_t size);
 void rws_snapshot_payloads(rws_histories* histories);
@@ -955,6 +966,8 @@ typedef struct rws_reach {
   size_t stack_capacity;
 } rws_reach;
 
+#define RWS_READER_TABLES 5
+
 typedef struct rws_reader {
   const uint8_t* cur;
   const uint8_t* end;
@@ -1007,7 +1020,8 @@ typedef struct rws_reader {
   rws_zstd_decoder* decoder;
   uint32_t* codes;  /* for rws_unpack() */
 
-  SEXP tables;      /* protected list holding the two tables, the roots and target_names */
+  SEXP tables;      /* protected list of RWS_READER_TABLES: the two tables, the roots,
+                       target_names and histories.lenders */
   rws_id_table objects;
   rws_id_table strings;
   const SEXP* first_strings; /* STRING_PTR_RO() of the first page */

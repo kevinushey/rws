@@ -341,6 +341,60 @@ static SEXP r_rws_fresh_state(SEXP x)
   return R_new_altrep(fresh_state_class, x, R_NilValue);
 }
 
+/*
+ * An ALTREP integer vector of no elements whose state is an environment.
+ * Its Unserialize method sets element 100 of the doubles in the variable
+ * 'value' to -1: what a package's method could do to a vector that a load
+ * has made and hands to it.
+ */
+static R_altrep_class_t changing_state_class;
+
+static SEXP changing_state_serialized_state(SEXP x)
+{
+  return R_altrep_data1(x);
+}
+
+static SEXP changing_state_unserialize(SEXP class, SEXP state)
+{
+  rws_binding binding;
+  rws_get_binding(Rf_install("value"), state, &binding);
+  if (TYPEOF(binding.value) != REALSXP || XLENGTH(binding.value) < 100)
+    Rf_error("'value' must be at least 100 doubles");
+
+  REAL(binding.value)[99] = -1;
+
+  return R_new_altrep(changing_state_class, state, R_NilValue);
+}
+
+static R_xlen_t changing_state_length(SEXP x)
+{
+  return 0;
+}
+
+static void* changing_state_dataptr(SEXP x, Rboolean writeable)
+{
+  static int none;
+  return &none;
+}
+
+static void init_changing_state_class(DllInfo* dll)
+{
+  changing_state_class = R_make_altinteger_class("changing_state", "rws", dll);
+
+  R_set_altrep_Serialized_state_method(changing_state_class, changing_state_serialized_state);
+  R_set_altrep_Unserialize_method(changing_state_class, changing_state_unserialize);
+  R_set_altrep_Length_method(changing_state_class, changing_state_length);
+  R_set_altvec_Dataptr_method(changing_state_class, changing_state_dataptr);
+}
+
+static SEXP r_rws_changing_state(SEXP env)
+{
+  if (TYPEOF(env) != ENVSXP)
+    Rf_error("'env' must be an environment");
+
+  return R_new_altrep(changing_state_class, env, R_NilValue);
+}
+
 typedef struct borrowed_call {
   rws_writer writer;
   SEXP object;
@@ -398,6 +452,102 @@ static SEXP r_rws_history_copies(SEXP object, SEXP compress)
 
   R_UnwindProtect(borrowed_body, &call, borrowed_cleanup, &call, NULL);
   return Rf_ScalarReal(call.copied);
+}
+
+/* How many of 'keys' are in the vector they were read into. Each has a
+   place of its own in 'lenders', taken by that vector; every other key is
+   a copy. */
+static double count_lent(const rws_source* keys, unsigned kept, SEXP lenders, bool* taken)
+{
+  double lent = 0;
+  for (unsigned i = 0; i < kept; i++) {
+    const rws_source* key = &keys[i];
+    if (!key->lender) {
+      if (key->copy == NULL)
+        Rf_error("a key is neither a copy nor in a vector that is held");
+      continue;
+    }
+
+    if (key->copy != NULL || key->lender > Rf_xlength(lenders) || taken[key->lender - 1])
+      Rf_error("a key does not have a place of its own");
+    taken[key->lender - 1] = true;
+
+    SEXP vector = VECTOR_ELT(lenders, key->lender - 1);
+    if (vector == R_NilValue || key->data != DATAPTR_RO(vector))
+      Rf_error("a key points into a vector other than the one held for it");
+    lent++;
+  }
+
+  return lent;
+}
+
+typedef struct read_copies_call {
+  rws_reader reader;
+  SEXP bytes;
+  double copied;
+  double held;
+} read_copies_call;
+
+static SEXP read_copies_body(void* data)
+{
+  read_copies_call* call = data;
+  rws_reader* r = &call->reader;
+
+  rws_reader_open_memory(r, RAW(call->bytes), (size_t) XLENGTH(call->bytes));
+  r->tables = PROTECT(Rf_allocVector(VECSXP, RWS_READER_TABLES));
+  rws_reader_init_tables(r);
+  if (rws_read_header(r) != RWS_CONTENT_OBJECT)
+    Rf_error("'bytes' must hold a single object");
+
+  PROTECT(rws_read_object(r));
+
+  /* Before rws_read_end() lets go of them, and in the list itself: the
+     reader forgets the list once it copies its keys. */
+  SEXP lenders = VECTOR_ELT(r->tables, 4);
+  bool taken[RWS_ROW_KEYS + RWS_MAPPED_KEYS] = { false };
+  const rws_derived* h = r->histories.derived;
+  if (h != NULL) {
+    call->held += count_lent(h->keys, h->kept, lenders, taken);
+    call->held += count_lent(h->mapped, h->mapped_kept, lenders, taken);
+  }
+
+  for (R_xlen_t i = 0; i < Rf_xlength(lenders); i++) {
+    if ((VECTOR_ELT(lenders, i) != R_NilValue) != taken[i])
+      Rf_error("a vector is held that no key points into");
+  }
+
+  rws_read_end(r);
+  call->copied = (double) r->histories.copied;
+  UNPROTECT(2);
+
+  return R_NilValue;
+}
+
+static void read_copies_cleanup(void* data, Rboolean jump)
+{
+  read_copies_call* call = data;
+  rws_reader_close(&call->reader);
+}
+
+/* How many bytes of the vectors it makes rws_unserialize() copies to decode
+   later vectors with, rather than leave them where they are, and how many
+   vectors it holds at the end because a key points into them, which
+   count_lent() checks one by one; see rws_histories. */
+static SEXP r_rws_read_copies(SEXP bytes)
+{
+  if (TYPEOF(bytes) != RAWSXP)
+    Rf_error("'bytes' must be a raw vector");
+
+  read_copies_call call;
+  memset(&call, 0, sizeof(call));
+  call.bytes = bytes;
+
+  R_UnwindProtect(read_copies_body, &call, read_copies_cleanup, &call, NULL);
+
+  SEXP result = Rf_allocVector(REALSXP, 2);
+  REAL(result)[0] = call.copied;
+  REAL(result)[1] = call.held;
+  return result;
 }
 
 /* A separate, untimed run of the compressed memory writer. */
@@ -617,10 +767,12 @@ static const R_CallMethodDef call_methods[] = {
   { "r_rws_serialize_interrupted", (DL_FUNC) &r_rws_serialize_interrupted, 3 },
   { "r_rws_bare_object", (DL_FUNC) &r_rws_bare_object, 0 },
   { "r_rws_fresh_state", (DL_FUNC) &r_rws_fresh_state, 1 },
+  { "r_rws_changing_state", (DL_FUNC) &r_rws_changing_state, 1 },
   { "r_rws_diagnostics", (DL_FUNC) &r_rws_diagnostics, 1 },
   { "r_rws_compact_trials", (DL_FUNC) &r_rws_compact_trials, 1 },
   { "r_rws_borrowed_size", (DL_FUNC) &r_rws_borrowed_size, 2 },
   { "r_rws_history_copies", (DL_FUNC) &r_rws_history_copies, 2 },
+  { "r_rws_read_copies", (DL_FUNC) &r_rws_read_copies, 1 },
   { "r_rws_shuffle", (DL_FUNC) &r_rws_shuffle, 5 },
   { "r_rws_pack", (DL_FUNC) &r_rws_pack, 2 },
   { "r_rws_unpack", (DL_FUNC) &r_rws_unpack, 3 },
@@ -637,4 +789,5 @@ void R_init_rws(DllInfo* dll)
 
   rws_init();
   init_fresh_state_class(dll);
+  init_changing_state_class(dll);
 }

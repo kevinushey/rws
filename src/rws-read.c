@@ -847,7 +847,7 @@ static SEXP read_atomic(rws_reader* r, uint8_t tag, SEXPTYPE type, size_t elemen
   if (mapped != NULL) {
     rws_read_rows(r, data, mapped, (unsigned) element_size);
     if (r->block_versions & RWS_VERSION_MAPPED_KEYS)
-      rws_cache_mapped(&r->histories, data, (size_t) n, (unsigned) element_size);
+      rws_cache_mapped(&r->histories, data, (size_t) n, (unsigned) element_size, x);
   } else if (source != NULL) {
     if (rows)
       rws_read_transpose(source->data, data, (size_t) n, rows, (unsigned) element_size);
@@ -869,7 +869,7 @@ static SEXP read_atomic(rws_reader* r, uint8_t tag, SEXPTYPE type, size_t elemen
       if (r->block_versions & RWS_VERSION_MISSING_MASKS)
         rws_remember_mask(r, data, (size_t) n, kind);
     }
-    rws_remember_literal(&r->histories, tag, data, size, 0, 0, false);
+    rws_remember_literal(&r->histories, tag, data, size, 0, 0, false, x);
   }
 
   UNPROTECT(1);
@@ -2365,6 +2365,36 @@ static RWS_NOINLINE SEXP read_same_data(rws_reader* r, uint8_t tag)
   return x;
 }
 
+/* ---- other code ---- */
+
+/*
+ * Called before other code is given anything that was read: an unwrap
+ * method its argument, and R's unserialization the objects that what it
+ * reads refers to, which the Unserialize method of a package's ALTREP
+ * class can be given in turn. Such code can change a vector by reference,
+ * as data.table::set() does, and can put what it was given where code
+ * that runs later finds it, an environment whose variables are still to
+ * be read included. From here on, then, any R code could change a vector
+ * that a key points into: the R code of a later call, of a namespace that
+ * is loaded, or of an event handler that R runs when the reader looks
+ * for an interrupt. So the keys are copied now, and each later one as it
+ * is read.
+ *
+ * Until here no R code can reach what the reader has made, and what
+ * runs in the meantime is given none of it: the lookup of a namespace or
+ * of an unwrap method gets names, R's unserialization without objects to
+ * refer to makes all it returns, and a workspace's variables are assigned
+ * at the end.
+ */
+static void before_handover(rws_reader* r)
+{
+  if (r->histories.lenders == NULL)
+    return;
+
+  rws_snapshot_derived(&r->histories);
+  r->histories.lenders = NULL;
+}
+
 /* ---- objects written with R's own serialization ---- */
 
 typedef struct native_input {
@@ -2422,6 +2452,9 @@ static RWS_NOINLINE SEXP read_native(rws_reader* r)
     release(r, 1);
     return x;
   }
+
+  if (n > 0)
+    before_handover(r);
 
   in.remaining = rws_get_varint(r);
   SEXP handle = PROTECT(R_MakeExternalPtr(&in, R_NilValue, R_NilValue));
@@ -2486,6 +2519,7 @@ static RWS_NOINLINE SEXP read_custom(rws_reader* r, uint8_t tag)
   /* what the method returns can hold any part of its argument */
   size_t reach = r->reach.n_pending;
   SEXP value = PROTECT(read_item(r));
+  before_handover(r);
   SEXP x = PROTECT(rws_call_method(method, value));
   register_object(r, x);
   settle_reach(r, r->objects.count - 1, reach);
@@ -2655,6 +2689,12 @@ uint8_t rws_read_header(rws_reader* r)
   if (r->block_versions & RWS_VERSION_PAYLOAD_WINDOW)
     r->histories.payloads.budget = RWS_PAYLOAD_BUDGET;
 
+  /* a place for each key of the two histories of rws_derived */
+  if (r->histories.derive || r->histories.row_maps) {
+    r->histories.lenders = Rf_allocVector(VECSXP, RWS_ROW_KEYS + RWS_MAPPED_KEYS);
+    SET_VECTOR_ELT(r->tables, 4, r->histories.lenders);
+  }
+
   if (flags & RWS_HEADER_ENCODING) {
     size_t size = rws_get_u8(r);
     if (size == 0 || size > RWS_ENCODING_MAX)
@@ -2696,4 +2736,10 @@ void rws_read_end(rws_reader* r)
       SET_VECTOR_ELT(page, i, R_NilValue);
     left -= n;
   }
+
+  /* Likewise the vectors that keys still point into: nothing is decoded
+     after this. */
+  SEXP lenders = VECTOR_ELT(r->tables, 4);
+  for (R_xlen_t i = 0; i < Rf_xlength(lenders); i++)
+    SET_VECTOR_ELT(lenders, i, R_NilValue);
 }

@@ -1,7 +1,8 @@
 /*
- * Full-precision prediction from earlier numeric payloads. A reader's keys
- * are copies of literal data. A writer's point into the vectors written
- * until a callback, and are copies from then on: see rws_histories. This
+ * Full-precision prediction from earlier numeric payloads. A writer's keys
+ * point into the vectors written until a callback, and are copies from
+ * then on. A reader's point into the vectors read until it gives one to
+ * other code, and are copies from then on: see rws_histories. This
  * history is independent of the fixed-point keys in rws-columns.c, whose
  * precision, slot numbering and row limit are part of the earlier format.
  */
@@ -27,6 +28,33 @@ void rws_free_derived(rws_derived* cache)
   free(cache);
 }
 
+/* A reader's key keeps the vector it points into alive. Each history has
+   no more keys than its array holds, and the list a place for each. */
+static void hold(rws_histories* histories, source* key, SEXP vector)
+{
+  SEXP lenders = histories->lenders;
+  R_xlen_t slot = 0;
+  while (slot < XLENGTH(lenders) && VECTOR_ELT(lenders, slot) != R_NilValue)
+    slot++;
+  if (slot == XLENGTH(lenders))
+    Rf_error("rws: internal error: more borrowed keys than a reader holds vectors for");
+
+  SET_VECTOR_ELT(lenders, slot, vector);
+  key->lender = (unsigned) slot + 1;
+}
+
+/* The reference goes with the place: R counts the references to a
+   vector, and one left behind would have the vector copied when it is
+   first changed. */
+static void let_go(rws_histories* histories, source* key)
+{
+  if (!key->lender)
+    return;
+
+  SET_VECTOR_ELT(histories->lenders, key->lender - 1, R_NilValue);
+  key->lender = 0;
+}
+
 static void own(rws_histories* histories, source* key)
 {
   if (key->copy)
@@ -39,6 +67,7 @@ static void own(rws_histories* histories, source* key)
   memcpy(key->copy, key->data, key->bytes);
   key->data = key->copy;
   histories->copied += key->bytes;
+  let_go(histories, key);
 }
 
 /* Put a key in front of the others, once its caller has made room. */
@@ -50,14 +79,17 @@ static void push(
   const void* data,
   size_t rows,
   size_t bytes,
-  unsigned width
+  unsigned width,
+  SEXP vector
 ) {
   rws_derived* h = histories->derived;
   memmove(keys + 1, keys, *kept * sizeof(source));
   keys[0] = (source) { .data = data, .rows = rows, .bytes = bytes, .width = width, .age = h->stored++ };
   (*kept)++;
   *used += bytes;
-  if (!histories->borrow)
+  if (histories->lenders)
+    hold(histories, &keys[0], vector);
+  else if (!histories->borrow)
     own(histories, &keys[0]);
 }
 
@@ -108,7 +140,7 @@ bool rws_evicts_planned(const rws_histories* histories, size_t rows, unsigned wi
 /* Give a long vector the space that several shorter vectors could use.
    Evict the oldest key without a pin, or the oldest key if every key has
    one, and truncate only a key larger than the entire budget. */
-void rws_cache_derived(rws_histories* histories, const void* data, size_t rows, unsigned width)
+void rws_cache_derived(rws_histories* histories, const void* data, size_t rows, unsigned width, SEXP vector)
 {
   rws_derived** cache = &histories->derived;
   if (rows < RWS_KEY_MIN_ROWS)
@@ -128,10 +160,11 @@ void rws_cache_derived(rws_histories* histories, const void* data, size_t rows, 
       j = h->kept - 1;
     h->used -= h->keys[j].bytes;
     free(h->keys[j].copy);
+    let_go(histories, &h->keys[j]);
     memmove(h->keys + j, h->keys + j + 1, (--h->kept - j) * sizeof(source));
   }
 
-  push(histories, h->keys, &h->kept, &h->used, data, rows, bytes, width);
+  push(histories, h->keys, &h->kept, &h->used, data, rows, bytes, width, vector);
 
   /* Even when a table needs a longer history, derived blocks must
      refer only to keys retained by readers of the original format. */
@@ -146,7 +179,7 @@ void rws_cache_derived(rws_histories* histories, const void* data, size_t rows, 
 }
 
 /* A row map needs the history above, so it already exists. */
-void rws_cache_mapped(rws_histories* histories, const void* data, size_t rows, unsigned width)
+void rws_cache_mapped(rws_histories* histories, const void* data, size_t rows, unsigned width, SEXP vector)
 {
   rws_derived* h = histories->derived;
   size_t bytes = rows > RWS_MAPPED_BUDGET / width ? RWS_MAPPED_BUDGET : rows * width;
@@ -154,9 +187,10 @@ void rws_cache_mapped(rws_histories* histories, const void* data, size_t rows, u
     source* oldest = &h->mapped[--h->mapped_kept];
     h->mapped_used -= oldest->bytes;
     free(oldest->copy);
+    let_go(histories, oldest);
   }
 
-  push(histories, h->mapped, &h->mapped_kept, &h->mapped_used, data, rows, bytes, width);
+  push(histories, h->mapped, &h->mapped_kept, &h->mapped_used, data, rows, bytes, width, vector);
 }
 
 /* Header: method, one-based key, u16 divisor, segment count or second
