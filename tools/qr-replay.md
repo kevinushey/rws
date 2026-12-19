@@ -263,11 +263,12 @@ each matrix came to within 3 bytes of the numbers after. With OpenBLAS
 and with Accelerate, both builds wrote the same bytes for seeds 461
 and 2.
 `tools/compare-builds.R` compared commit `ccc27ee` with commit
-`78672b6`: all 29 workspaces came to the same bytes, as their fits
-already replayed every column. Compact saves of `electricity` took 12%
-less time and of `baseball` 3% less, and of `flights` 2.7% more, in both
-orders of the builds: its dot products run over all 300,326 rows, of
-which least squares sampled 24,966. The others were within 1.5%.
+`cfcbfac`: all 29 workspaces came to the same bytes, as their fits
+already replayed every column. In both orders of the builds, compact
+saves of `electricity` took 6% less time and of `baseball` 2% less, and
+of `flights` 2.8% more: its dot products run over all 300,326 rows, of
+which least squares sampled 24,966. The others were within 2.5%, on a
+machine busy with other work.
 
 To compare sizes in one build, write a fit with `RWS_QR=0` and again
 without it:
