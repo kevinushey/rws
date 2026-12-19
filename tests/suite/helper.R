@@ -527,6 +527,21 @@ history_copies <- function(x, compress = TRUE) {
   .Call(rws:::r_rws_history_copies, x, compress)
 }
 
+# How many bytes of the vectors it makes rws_unserialize() copies to decode
+# later vectors with, rather than leave them where they are: the payloads
+# that an equal vector refers to, and the keys of derived columns and of
+# row maps once it copies those.
+read_copies <- function(bytes) {
+  .Call(rws:::r_rws_read_copies, bytes)[[1L]]
+}
+
+# How many of the vectors it has made rws_unserialize() holds once it has
+# read everything, because a key points into them: until then nothing else
+# may be keeping them alive.
+read_holds <- function(bytes) {
+  .Call(rws:::r_rws_read_copies, bytes)[[2L]]
+}
+
 # What the library's shuffle makes of 'bytes' as elements of 'width' bytes,
 # or what its unshuffle does. The bytes are read 'source_offset' bytes into
 # one vector and written 'dest_offset' bytes into another, which is what

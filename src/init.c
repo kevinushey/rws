@@ -400,6 +400,66 @@ static SEXP r_rws_history_copies(SEXP object, SEXP compress)
   return Rf_ScalarReal(call.copied);
 }
 
+typedef struct read_copies_call {
+  rws_reader reader;
+  SEXP bytes;
+  double copied;
+  double held;
+} read_copies_call;
+
+static SEXP read_copies_body(void* data)
+{
+  read_copies_call* call = data;
+  rws_reader* r = &call->reader;
+
+  rws_reader_open_memory(r, RAW(call->bytes), (size_t) XLENGTH(call->bytes));
+  r->tables = PROTECT(Rf_allocVector(VECSXP, RWS_READER_TABLES));
+  rws_reader_init_tables(r);
+  if (rws_read_header(r) != RWS_CONTENT_OBJECT)
+    Rf_error("'bytes' must hold a single object");
+
+  PROTECT(rws_read_object(r));
+
+  /* Before rws_read_end() lets go of them, and in the list itself: the
+     reader forgets the list once it copies its keys. */
+  SEXP lenders = VECTOR_ELT(r->tables, 4);
+  for (R_xlen_t i = 0; i < Rf_xlength(lenders); i++)
+    call->held += VECTOR_ELT(lenders, i) != R_NilValue;
+
+  rws_read_end(r);
+  call->copied = (double) r->histories.copied;
+  UNPROTECT(2);
+
+  return R_NilValue;
+}
+
+static void read_copies_cleanup(void* data, Rboolean jump)
+{
+  read_copies_call* call = data;
+  rws_reader_close(&call->reader);
+}
+
+/* How many bytes of the vectors it makes rws_unserialize() copies to decode
+   later vectors with, rather than leave them where they are, and how many
+   vectors it holds at the end because a key points into them; see
+   rws_histories. */
+static SEXP r_rws_read_copies(SEXP bytes)
+{
+  if (TYPEOF(bytes) != RAWSXP)
+    Rf_error("'bytes' must be a raw vector");
+
+  read_copies_call call;
+  memset(&call, 0, sizeof(call));
+  call.bytes = bytes;
+
+  R_UnwindProtect(read_copies_body, &call, read_copies_cleanup, &call, NULL);
+
+  SEXP result = Rf_allocVector(REALSXP, 2);
+  REAL(result)[0] = call.copied;
+  REAL(result)[1] = call.held;
+  return result;
+}
+
 /* A separate, untimed run of the compressed memory writer. */
 static void collect_diagnostics(SEXP object, rws_compression compression, rws_diagnostics* stats)
 {
@@ -621,6 +681,7 @@ static const R_CallMethodDef call_methods[] = {
   { "r_rws_compact_trials", (DL_FUNC) &r_rws_compact_trials, 1 },
   { "r_rws_borrowed_size", (DL_FUNC) &r_rws_borrowed_size, 2 },
   { "r_rws_history_copies", (DL_FUNC) &r_rws_history_copies, 2 },
+  { "r_rws_read_copies", (DL_FUNC) &r_rws_read_copies, 1 },
   { "r_rws_shuffle", (DL_FUNC) &r_rws_shuffle, 5 },
   { "r_rws_pack", (DL_FUNC) &r_rws_pack, 2 },
   { "r_rws_unpack", (DL_FUNC) &r_rws_unpack, 3 },

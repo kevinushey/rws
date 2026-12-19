@@ -1637,6 +1637,125 @@ test_that("the writer copies the vectors it compares later ones with only before
   })
 })
 
+test_that("the reader copies the keys of later vectors only once it gives what it read to other code", {
+  compression_test({
+    skip_if_not(packs_decimals())
+    set.seed(441)
+    x <- rnorm(65536L)
+    y <- x * 1.8 + 32
+    size <- 8 * 65536
+
+    trigger <- structure(1L, class = "rws_read_handover")
+    rws_register_wrapper("rws_read_handover", unclass, function(value) structure(value, class = "rws_read_handover"))
+    on.exit(rws_unregister_wrapper("rws_read_handover"))
+
+    copies <- function(value) {
+      bytes <- rws_serialize(value, "compact")
+      expect_true(identical(rws_unserialize(bytes), value, num.eq = FALSE, single.NA = FALSE))
+      read_copies(bytes)
+    }
+
+    # Each vector could be the key of a derived column, as 'x' is of 'y'.
+    Sys.unsetenv("RWS_DERIVED")
+    expect_true("column" %in% written_blocks(rws_serialize(list(x, y), "compact"))$filter)
+    expect_identical(copies(list(x, y)), 0)
+
+    # The R code that finds a namespace is given nothing that was read, and
+    # neither is R's unserialization of a builtin.
+    expect_identical(copies(list(x, asNamespace("stats"), base::sum, y)), 0)
+
+    # An unwrap method is given what was read for it, and can leave that
+    # where any R code that runs later finds it. From then on each key is a
+    # copy, of a vector read before the method or after it.
+    expect_identical(copies(list(x, y, trigger)), 2 * size)
+    expect_identical(copies(list(x, trigger, y)), 2 * size)
+    expect_identical(copies(list(trigger, x, y)), 2 * size)
+
+    # R's unserialization gives the environment that this vector's state is
+    # in to the method of the vector's ALTREP class.
+    state <- list(x, fresh_state(1:3), y)
+    expect_identical(read_copies(rws_serialize(state, "compact")), 2 * size)
+
+    # The columns of a table are keys, and so are those of its subset,
+    # which are read as rows of the table's, once one of them is the key
+    # of a later vector: the fitted values are the response less the
+    # residuals.
+    Sys.unsetenv("RWS_ROW_MAPS")
+    d <- data.frame(x = rnorm(40000L), y = round(50 * rnorm(40000L)))
+    train <- d[d$x > -1, ]
+    row.names(train) <- NULL
+    fit <- lm.fit(cbind(1, train$x), train$y)
+    model <- list(d, train, fit$residuals, fit$fitted.values)
+    bytes <- rws_serialize(model, "compact")
+    expect_true(has_row_map(bytes))
+    expect_true(has_feature(bytes, 37))
+    keys <- 8 * (2 * nrow(d) + 4 * nrow(train))
+    expect_identical(copies(model), 0)
+    expect_identical(copies(c(model, list(trigger))), keys)
+    expect_identical(copies(c(list(trigger), model)), keys)
+  })
+})
+
+test_that("the reader holds a vector for as long as a key points into it", {
+  compression_test({
+    skip_if_not(packs_decimals())
+    Sys.unsetenv("RWS_DERIVED")
+    set.seed(441)
+    x <- rnorm(65536L)
+    y <- x * 1.8 + 32
+    trigger <- structure(1L, class = "rws_read_handover")
+    rws_register_wrapper("rws_read_handover", unclass, function(value) structure(value, class = "rws_read_handover"))
+    on.exit(rws_unregister_wrapper("rws_read_handover"))
+
+    holds <- function(value) read_holds(rws_serialize(value, "compact"))
+    expect_identical(holds(list(x, y)), 2)
+
+    # A key that leaves the history lets go of its vector: without row
+    # maps the history has 16 keys.
+    others <- replicate(20L, rnorm(65536L), simplify = FALSE)
+    expect_identical(holds(c(list(x, y), others)), 16)
+
+    # So does one that is copied.
+    expect_identical(holds(list(x, y, trigger)), 0)
+    expect_identical(holds(list(x, trigger, y)), 0)
+
+    # The two histories of a file with row maps hold 32 keys each, the
+    # second one the columns read through a map.
+    Sys.unsetenv("RWS_ROW_MAPS")
+    d <- data.frame(x = rnorm(40000L), y = round(50 * rnorm(40000L)))
+    train <- d[d$x > -1, ]
+    row.names(train) <- NULL
+    fit <- lm.fit(cbind(1, train$x), train$y)
+    model <- list(d, train, fit$residuals, fit$fitted.values)
+    expect_identical(holds(model), 6)
+    more <- replicate(20L, rnorm(65536L), simplify = FALSE)
+    expect_identical(holds(c(model, others, more)), 34)
+
+    # Every place is taken once both histories are full. The columns of a
+    # second subset then take the places of the first one's.
+    wide <- as.data.frame(matrix(rnorm(32L * 8192L), ncol = 32L))
+    wide$V32 <- round(50 * rnorm(8192L))
+    first <- wide[wide$V1 > -1, ]
+    row.names(first) <- NULL
+    second <- wide[wide$V2 > -1, ]
+    row.names(second) <- NULL
+    fit <- lm.fit(cbind(1, second$V1), second$V32)
+    bytes <- rws_serialize(list(wide, first, second, fit$residuals, fit$fitted.values), "compact")
+    expect_true(has_feature(bytes, 37))
+    expect_identical(read_holds(bytes), 64)
+
+    # At the end it lets go of them all, so that a vector is given back
+    # with the one reference that the result has to it.
+    bytes <- rws_serialize(list(x + 0, x * 1.8 + 32), "compact")
+    expect_identical(read_holds(bytes), 2)
+    if (getRversion() >= "4.0.0") {
+      out <- rws_unserialize(bytes)
+      expect_false(.Call(rws:::r_rws_maybe_shared, out[[1L]]))
+      expect_false(.Call(rws:::r_rws_maybe_shared, out[[2L]]))
+    }
+  })
+})
+
 test_that("payload cache wrap preserves borrowed literals", {
   set.seed(244)
   # Only the first vector fills a block that can be borrowed. Its slot

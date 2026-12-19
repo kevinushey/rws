@@ -467,11 +467,11 @@ static void write_atomic(
         rws_category(w, width == 1 ? RWS_STAT_raw : RWS_STAT_numeric);
         rws_put_payload(w, data, size, width, kind);
       }
-      rws_remember_literal(&w->histories, tag, data, size, hash, rows, w->in_data_table);
+      rws_remember_literal(&w->histories, tag, data, size, hash, rows, w->in_data_table, NULL);
       if (name && n >= RWS_KEY_MIN_ROWS)
         w->histories.derived->keys[0].name = name;
     } else if (w->histories.derive) {
-      rws_cache_mapped(&w->histories, data, (size_t) n, width);
+      rws_cache_mapped(&w->histories, data, (size_t) n, width, NULL);
     }
     finish_literal(w);
   }

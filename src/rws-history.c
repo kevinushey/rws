@@ -78,7 +78,8 @@ void rws_remember_literal(
   size_t size,
   uint64_t hash,
   uint32_t matrix_rows,
-  bool in_data_table
+  bool in_data_table,
+  SEXP vector
 ) {
   uint8_t kind = tag & RWS_KIND_MASK;
   rws_payloads* cache = &histories->payloads;
@@ -102,7 +103,7 @@ void rws_remember_literal(
   if (histories->transform)
     rws_cache_column(&histories->columns, data, rows, 0, rows, width);
   if (histories->derive || histories->row_maps)
-    rws_cache_derived(histories, data, rows, width);
+    rws_cache_derived(histories, data, rows, width, vector);
 }
 
 void rws_snapshot_payloads(rws_histories* histories)

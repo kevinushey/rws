@@ -98,7 +98,7 @@ static SEXP read_body(void* data)
   else
     rws_reader_open_memory(r, call->data, call->size);
 
-  r->tables = PROTECT(Rf_allocVector(VECSXP, 4));
+  r->tables = PROTECT(Rf_allocVector(VECSXP, RWS_READER_TABLES));
   rws_reader_init_tables(r);
 
   uint8_t content = rws_read_header(r);

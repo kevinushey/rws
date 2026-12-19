@@ -347,6 +347,69 @@ test_that("a callback cannot change a column written through a row map that is a
   })
 })
 
+test_that("an unwrap method cannot change the key of a later derived column", {
+  skip_if_not_installed("data.table")
+  compression_test({
+    skip_if_not(packs_decimals())
+    Sys.unsetenv("RWS_DERIVED")
+    set.seed(441)
+    d <- data.frame(a = rnorm(65536L))
+    y <- d$a * 1.8 + 32
+    trigger <- structure(1L, class = "rws_edit_read_key")
+
+    # What is written for the trigger refers to the table, so its unwrap
+    # method is given the table that the reader has made by then.
+    wrap <- function(value) list(d)
+    unwrap <- function(value) {
+      data.table::set(value[[1L]], i = 100L, j = "a", value = -1)
+      NULL
+    }
+    rws_register_wrapper("rws_edit_read_key", wrap, unwrap)
+    on.exit(rws_unregister_wrapper("rws_edit_read_key"))
+
+    bytes <- rws_serialize(list(d, trigger, y), "compact")
+    expect_true("column" %in% written_blocks(bytes)$filter)
+    out <- rws_unserialize(bytes)
+    expect_identical(out[[1]]$a[100L], -1)
+    expect_identical(out[[1]]$a[-100L], d$a[-100L])
+    expect_true(identical(out[[3]], y, num.eq = FALSE, single.NA = FALSE))
+  })
+})
+
+test_that("an unwrap method cannot change a column read through a row map that is a later key", {
+  skip_if_not_installed("data.table")
+  compression_test({
+    skip_if_not(packs_decimals())
+    Sys.unsetenv(c("RWS_ROW_MAPS", "RWS_DERIVED"))
+    set.seed(431)
+    d <- data.frame(x = rnorm(40000L), y = round(50 * rnorm(40000L)))
+    rows <- d$x > -1
+    fit <- lm.fit(cbind(1, d$x[rows]), d$y[rows])
+    r <- fit$residuals
+    fitted <- fit$fitted.values
+    train <- d[rows, ]
+    row.names(train) <- NULL
+    trigger <- structure(1L, class = "rws_edit_read_mapped_key")
+    wrap <- function(value) list(train)
+    unwrap <- function(value) {
+      data.table::set(value[[1L]], i = 100L, j = "y", value = -1)
+      NULL
+    }
+    rws_register_wrapper("rws_edit_read_mapped_key", wrap, unwrap)
+    on.exit(rws_unregister_wrapper("rws_edit_read_mapped_key"))
+
+    # The fitted values are the response less the residuals, and the
+    # response was read as rows of d$y.
+    bytes <- rws_serialize(list(d, train, r, trigger, fitted), "compact")
+    expect_true(has_row_map(bytes))
+    expect_true(has_feature(bytes, 37))
+    out <- rws_unserialize(bytes)
+    expect_identical(out[[2]]$y[100L], -1)
+    expect_identical(out[[2]]$y[-100L], train$y[-100L])
+    expect_true(identical(out[[5]], fitted, num.eq = FALSE, single.NA = FALSE))
+  })
+})
+
 test_that("vectors of classes from other packages round-trip", {
   skip_if_not_installed("lubridate")
   skip_if_not_installed("bit64")
