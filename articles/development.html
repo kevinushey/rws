@@ -176,14 +176,17 @@ was removed (#368), <code>e2cf3f1</code> wrote <code>filters.rws</code>
 again in format 1, with its digest, and when its tag and feature bit
 were given to float32 values (#380), <code>56a5239</code> wrote
 <code>float32.rws</code> the same way, as have the writers of every file
-added since. The other files are older. Their writers wrote format 2,
-which was renumbered as format 1 without other changes, so the version
-byte of each of them was rewritten from 2 to 1. Format 1 then gained the
-digest that ends every stream, which was appended to each of those files
-without changing their other bytes. The first snapshot used commit
-<code>395b94a</code>, R 4.6.1, <code>aarch64-apple-darwin23</code> and
-<code>C.UTF-8</code>. Keeping these regression inputs does not extend
-the release guarantee to development builds.</p>
+added since. When vector chunks and the double dictionary were removed
+(#433), <code>vector-chunks.rws</code> and <code>doubles.rws</code> went
+with them, since no reader takes their blocks. The other files are
+older. Their writers wrote format 2, which was renumbered as format 1
+without other changes, so the version byte of each of them was rewritten
+from 2 to 1. Format 1 then gained the digest that ends every stream,
+which was appended to each of those files without changing their other
+bytes. The first snapshot used commit <code>395b94a</code>, R 4.6.1,
+<code>aarch64-apple-darwin23</code> and <code>C.UTF-8</code>. Keeping
+these regression inputs does not extend the release guarantee to
+development builds.</p>
 <p>After installing the package under test, run the compatibility and
 header tests from the repository root.</p>
 <div class="sourceCode" id="cb5"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb5-1"><a href="#cb5-1" tabindex="-1"></a><span class="kw">(</span><span class="bu">cd</span> tests <span class="kw">&amp;&amp;</span> <span class="va">RWS_TESTS</span><span class="op">=</span><span class="st">'format-compatibility|header'</span> <span class="ex">Rscript</span> run.R<span class="kw">)</span></span></code></pre></div>

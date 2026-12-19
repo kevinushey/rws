@@ -790,10 +790,10 @@ for decompression independent of the length of the column.
 In balanced and compact modes, the two vectors in `list(x, x + 0L)` from
 the opening example can cost almost as little to save as `list(x, x)`.
 The writer keeps up to 256 recent literal payloads, including vectors
-reconstructed from chunks or shared masks. They can occupy at most 16
-MiB together. Logical, integer, double, complex and raw vectors qualify
-when their element data occupies at least 16 KiB and fits the budget.
-Each new entry displaces the oldest entries until it fits.
+reconstructed from shared masks. They can occupy at most 16 MiB
+together. Logical, integer, double, complex and raw vectors qualify when
+their element data occupies at least 16 KiB and fits the budget. Each
+new entry displaces the oldest entries until it fits.
 
 Balanced mode samples nine eight-byte words spread across each vector.
 It compares every byte of the most recent vector with a matching type,
@@ -831,21 +831,6 @@ count. The reader transposes the stored data in tiles directly into the
 new vector. If a stream uses only transposed references, the reader
 needs copies only of integer and double payloads with attributes. Set
 `RWS_TRANSPOSE=0` to skip this search.
-
-### Partial copies
-
-If you change a few elements of a large vector, the writer can reuse
-unchanged parts of the earlier vector. Balanced and compact modes keep
-one candidate, the most recent literal with 256 KiB to 16 MiB of data.
-They compare 4 KiB chunks at the same distance from the start of each
-vector. When lengths differ, they also try the same distance from the
-end. For example, after deleting one row in the middle, the chunks
-before it match from the start and those after it match from the end.
-
-The writer may need up to 16 MiB of extra memory for a snapshot, even if
-it finds no match. The reader needs that extra memory only for streams
-that use the layout. Set `RWS_VECTOR_CHUNKS=0` to skip the trial. The
-two objects still have separate data after loading.
 
 ## Choosing what to measure
 

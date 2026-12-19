@@ -115,14 +115,17 @@ manifest records each file’s writer commit and checksum. When the XOR
 encoding was removed (#368), `e2cf3f1` wrote `filters.rws` again in
 format 1, with its digest, and when its tag and feature bit were given
 to float32 values (#380), `56a5239` wrote `float32.rws` the same way, as
-have the writers of every file added since. The other files are older.
-Their writers wrote format 2, which was renumbered as format 1 without
-other changes, so the version byte of each of them was rewritten from 2
-to 1. Format 1 then gained the digest that ends every stream, which was
-appended to each of those files without changing their other bytes. The
-first snapshot used commit `395b94a`, R 4.6.1, `aarch64-apple-darwin23`
-and `C.UTF-8`. Keeping these regression inputs does not extend the
-release guarantee to development builds.
+have the writers of every file added since. When vector chunks and the
+double dictionary were removed (#433), `vector-chunks.rws` and
+`doubles.rws` went with them, since no reader takes their blocks. The
+other files are older. Their writers wrote format 2, which was
+renumbered as format 1 without other changes, so the version byte of
+each of them was rewritten from 2 to 1. Format 1 then gained the digest
+that ends every stream, which was appended to each of those files
+without changing their other bytes. The first snapshot used commit
+`395b94a`, R 4.6.1, `aarch64-apple-darwin23` and `C.UTF-8`. Keeping
+these regression inputs does not extend the release guarantee to
+development builds.
 
 After installing the package under test, run the compatibility and
 header tests from the repository root.
