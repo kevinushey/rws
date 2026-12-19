@@ -225,6 +225,25 @@ test_that("rows that differ only in the signs of two columns have different keys
   })
 })
 
+test_that("keys of whole-number doubles after a column of zeros spread over the lookup table", {
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    set.seed(11190)
+    n <- 4096L
+    # The key takes b first, which adds nothing, and whole numbers leave
+    # the low bits of a zero.
+    d <- data.frame(a = sample.int(n) + 0, b = rep(0, n))
+    input <- list(d, d[n:1, ])
+    Sys.setenv(RWS_ROW_MAPS = 0)
+    ordinary <- rws_serialize(input, "compact")
+    Sys.unsetenv("RWS_ROW_MAPS")
+    bytes <- rws_serialize(input, "compact")
+    expect_true(has_row_map(bytes))
+    expect_lt(length(bytes), length(ordinary))
+    expect_identical(rws_unserialize(bytes), input)
+  })
+})
+
 test_that("a row whose key collides with its source row's is refused column by column", {
   compression_test({
     Sys.unsetenv(compression_switches)

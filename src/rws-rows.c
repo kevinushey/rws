@@ -73,7 +73,9 @@ static unsigned find_rows(
   memset(table, 0, capacity * sizeof(uint32_t));
   for (size_t i = 0; i < rows + n; i++) {
     uint64_t key = i < rows ? from[i] : to[i - rows];
-    size_t slot = ((key ^ (key >> 32)) * UINT64_C(0x9e3779b97f4a7c15) >> 32) & (capacity - 1);
+    /* The key is folded already. Folding it again would undo that, and
+       keys of whole-number doubles would all start in one slot. */
+    size_t slot = (key * UINT64_C(0x9e3779b97f4a7c15) >> 32) & (capacity - 1);
     unsigned probes = 0;
     while (table[slot] && from[table[slot] - 1] != key) {
       if (++probes == 64)
