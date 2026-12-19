@@ -344,19 +344,29 @@ test_that("QR matrices are replayed with either rounding, with scales and with a
   skip_if_not(replays_qr())
   file <- fixture_path("qr")
   bytes <- readBin(file, "raw", file.size(file))
-  expect_identical(fixture_features(file)[6] & as.raw(1), as.raw(1))
 
-  # The marker, 1,100 rows, the columns, the flags and a byte per column:
+  # bit 40, and bits 23 and 33 for the scales that are a dictionary
+  features <- fixture_features(file)
+  expect_identical(features[6] & as.raw(0x01), as.raw(0x01))
+  expect_identical(features[3] & as.raw(0x80), as.raw(0x80))
+  expect_identical(features[5] & as.raw(0x02), as.raw(0x02))
+
+  # The marker, the rows, the columns, the flags and a byte per column:
   # the plain matrix, the one whose last column is written as it is, the
-  # two with scales, and the one that qr() computed, whose steps are fused.
-  written <- function(columns, flags, kinds) {
-    layout <- as.raw(c(246, rep(255, 8), 1, 0xcc, 0x08, columns, flags, kinds))
-    length(grepRaw(layout, bytes, fixed = TRUE, all = TRUE))
-  }
-  expect_identical(written(5, 0, rep(1, 5)), 1L)
-  expect_identical(written(6, 0, c(1, 1, 1, 1, 1, 0)), 1L)
-  expect_identical(written(5, 2, rep(1, 5)), 2L)
-  expect_identical(written(4, 1, rep(1, 4)), 1L)
+  # two of 1,100 rows with scales, the one of 4,100 rows with scales, and
+  # the one that qr() computed, whose steps are fused.
+  marker <- c(246, rep(255, 8), 1)
+  layouts <- list(
+    c(0xcc, 0x08, 5, 0, rep(1, 5)),
+    c(0xcc, 0x08, 6, 0, c(1, 1, 1, 1, 1, 0)),
+    c(0xcc, 0x08, 5, 2, rep(1, 5)),
+    c(0x84, 0x20, 3, 2, rep(1, 3)),
+    c(0xcc, 0x08, 4, 1, rep(1, 4))
+  )
+  counts <- integer()
+  for (layout in layouts)
+    counts <- c(counts, length(grepRaw(as.raw(c(marker, layout)), bytes, fixed = TRUE, all = TRUE)))
+  expect_identical(counts, c(1L, 1L, 2L, 1L, 1L))
 
   expected <- fixture_qr()
   near <- fixture_qr_native()
