@@ -25,7 +25,7 @@ automatically.
 | `"none"` or `FALSE` | Leave compression off for quick saves and loads. |
 | `"fast"` | Save frequently and keep files small. This mode reuses decisions on similar blocks. |
 | `"balanced"` or `TRUE` (default) | Look for repeated vector data, small integer differences, common scales in doubles and short numeric fields in lists of records. |
-| `"compact"` | Search more thoroughly for repeated data and patterns across columns when file size matters most. Writes can take longer, and both reads and writes can use more memory. |
+| `"compact"` | Search more thoroughly for repeated data and patterns across columns when file size matters most. Writes can take longer, reads of tables can too, and both can use more memory. |
 
 [Encodings and what they save](https://kevinushey.github.io/rws/articles/encodings.html)
 lists the encodings each mode tries.
@@ -50,6 +50,15 @@ If several measurements are missing on the same rows, compact mode
 can use an earlier column's missing positions to restore later columns.
 It compares the cost of storing just the remaining values and a reference
 to those positions with the cost of storing each full column.
+
+In tables of coded records, such as lab results, surveys and event
+logs, a column is often likely but not certain given the columns before
+it: a unit usually follows from the test, a flag from the visit.
+Compact mode can code such a column from those columns and the row
+before, which made the clinical trial tables of our benchmark about
+half their size. The reader then decodes those columns a row at a time,
+which made loading them take 1.5 times as long. Set the environment
+variable `RWS_CONTEXTS=0` to skip it.
 
 ## Compare two ways to record the same measurements
 

@@ -354,6 +354,16 @@ if (packs_decimals()) {
   })
 }
 
+test_that("decodes columns coded from their contexts", {
+  bits <- fixture_features(fixture_path("contexts"))
+  expect_identical(bits[6] & as.raw(0x40), as.raw(0x40))
+  expected <- fixture_contexts()
+  for (out in read_fixture("contexts")) {
+    expect_true(identical(out, expected, num.eq = FALSE, single.NA = FALSE, attrib.as.set = FALSE))
+    expect_identical(Encoding(out$label), Encoding(expected$label))
+  }
+})
+
 test_that("restores rows and columns selected from an earlier matrix", {
   bits <- fixture_features(fixture_path("matrix-selections"))
   expect_identical(bits[6] & as.raw(2), as.raw(2))

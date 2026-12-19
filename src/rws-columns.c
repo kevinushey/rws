@@ -33,6 +33,13 @@ static rws_columns* workspace(rws_columns** cache)
   return *cache;
 }
 
+/* The rows of the column that the next one cached pushes out, or NULL
+   while none is cached. */
+size_t* rws_oldest_column_rows(rws_columns* columns)
+{
+  return columns != NULL ? &columns->keys[RWS_COLUMN_KEYS - 1].rows : NULL;
+}
+
 void rws_free_columns(rws_columns* columns)
 {
   if (columns == NULL)

@@ -179,6 +179,13 @@ void rws_remember_indices(rws_key_history* history, const void* data, size_t row
     key->rows = rows;
 }
 
+/* The key that the next one remembered pushes out. */
+rws_keys* rws_oldest_key(rws_key_history* history)
+{
+  unsigned slots = history->sampled ? SAMPLE_KEYS : RWS_KEY_COLUMNS;
+  return &history->keys[slots - 1];
+}
+
 void rws_forget_keys(rws_key_history* history)
 {
   for (unsigned i = 0; i < RWS_KEY_COLUMNS; i++)

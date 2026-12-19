@@ -37,3 +37,4 @@ long-keys.rws	4e024ea	compact	5e9aed3bb32963dcc3410b2b8644bc8a	A double vector d
 wide-rows.rws	e3ec143	compact	5201139c9885b852711ef470407f17ea	Wide matrix of more than 16 rows: 32 running totals with an NA
 qr.rws	c76bcb3	compact	868de5b9cd2e6f7d8cf5e1118e2cfdf3	Replayed QR matrices: steps rounded once and twice, a column written as it is, a correction, and row scales with and without a dictionary
 quotients.rws	6e072d4	compact	882f459b155a15036dbc8e161ee99871	Quotients of two keys either way round: integer keys with NA, a zero divisor and zero over zero, then doubles with signed zero, NaN and an infinity
+contexts.rws	bfe7bd2	compact	92491206ab8f1c69af13c4bad85187a5	Columns coded from their contexts: integers from earlier columns and the row before, a logical with NA, doubles with NA, NaN and signed zero, a factor, and dictionary indices of strings in two encodings

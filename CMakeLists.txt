@@ -17,6 +17,7 @@ add_library(
   src/rws-columns.c
   src/rws-compat.c
   src/rws-compress.c
+  src/rws-contexts.c
   src/rws-decompress.c
   src/rws-derived.c
   src/rws-filter.c

@@ -359,6 +359,12 @@ static void write_payload_reference(rws_writer* w, unsigned slot, size_t size, u
   rws_writer_progress(w, size);
 }
 
+/* The bytes of an element of a payload of 'kind' that can be referred to. */
+static size_t payload_width(uint8_t kind)
+{
+  return kind == RWS_LGL || kind == RWS_INT ? 4 : kind == RWS_REAL ? 8 : kind == RWS_CPLX ? 16 : 1;
+}
+
 /* The data pointer was needed for writing in any case. Never ask R to
    compare objects, force promises, or materialize another vector here. */
 /* The slot of an earlier payload with the same bytes, or -1. */
@@ -411,6 +417,7 @@ static bool payload_reference(
      change them. */
   if (rws_remember_reference(&w->histories, kind, data, size))
     w->referenced_columns = true;
+  rws_remember_context(&w->histories, kind, data, size / payload_width(kind));
 
   write_payload_reference(w, (unsigned) slot, size, transposed);
   return true;
@@ -457,7 +464,8 @@ static void write_atomic(
   uint8_t tag,
   size_t element_size,
   unsigned width,
-  uintptr_t name
+  uintptr_t name,
+  bool column
 )
 {
   rws_put_u8(w, tag);
@@ -522,19 +530,29 @@ static void write_atomic(
         replay = rws_plan_qr(w, data, (size_t) n, rows, &cost);
       if (!written && rows && w->policy.try_matrix_rows)
         written = rws_write_matrix(w, data, (size_t) n, width, rows, &cost, replay);
+      /* A column of a table coded from the columns before it (#476), and
+         what the layouts below have to come under, as for a replay. */
+      size_t coded = SIZE_MAX;
+      if (!written && column && !rows && kind != RWS_CPLX && kind != RWS_RAW)
+        coded = rws_plan_contexts(w, data, (size_t) n, width, &cost);
+      size_t rival = replay < coded ? replay : coded;
       /* Values that repeat far apart, as fitted values and residuals do,
          can take a dictionary as a matrix of one column, a matrix's values
          too (#404). After a losing matrix trial, 'cost' lets the trial skip
          values its blocks already pack about as tightly as an index. */
       if (!written && w->policy.try_matrix_rows && n >= RWS_MATRIX_MIN_ROWS &&
           (kind == RWS_REAL || kind == RWS_INT))
-        written = rws_write_matrix(w, data, (size_t) n, width, (size_t) n, &cost, replay);
+        written = rws_write_matrix(w, data, (size_t) n, width, (size_t) n, &cost, rival);
       if (!written && replay != SIZE_MAX) {
         rws_write_qr(w, data, (size_t) n, rows);
         written = true;
       }
       if (!written && w->policy.try_masks)
-        written = rws_write_masked(w, data, (size_t) n, kind, cost);
+        written = rws_write_masked(w, data, (size_t) n, kind, coded != SIZE_MAX ? coded : cost);
+      if (!written && coded != SIZE_MAX) {
+        rws_write_contexts(w, data, width);
+        written = true;
+      }
       if (!written) {
         rws_write_recycled(w, tables, (size_t) n);
         rws_category(w, width == 1 ? RWS_STAT_raw : RWS_STAT_numeric);
@@ -549,6 +567,7 @@ static void write_atomic(
     } else if (w->histories.derive) {
       rws_cache_mapped(&w->histories, data, (size_t) n, width, NULL);
     }
+    rws_remember_context(&w->histories, kind, data, (size_t) n);
     finish_literal(w);
   }
 
@@ -1027,7 +1046,11 @@ static bool dictionary_saves(rws_writer* w, const SEXP* strings, R_xlen_t n, SEX
  * buffer untouched. NA is a label like any other. Keep the fast path for
  * large columns averaging at least sixteen uses per entry.
  */
-static bool write_dictionary(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_t tag)
+/* The indices of a dictionary, which a reader has in pieces of this many,
+   go into the histories in those pieces. */
+#define INDEX_PIECE (RWS_BLOCK_SIZE / sizeof(uint32_t))
+
+static bool write_dictionary(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_t tag, bool column)
 {
   bool too_short = n < 1024;
   if (too_short || periodic_strings(strings, n)) {
@@ -1087,11 +1110,19 @@ static bool write_dictionary(rws_writer* w, const SEXP* strings, R_xlen_t n, uin
     }
   }
 
+  /* A column of a table can have its indices coded from the columns
+     before it (#476). */
+  bool coded = use && column && rws_plan_context_indices(w, strings, (size_t) n, table, table->count);
+
   if (use) {
     w->flags |= RWS_HEADER_DICTIONARIES;
     rws_put_u8(w, (tag & ~RWS_KIND_MASK) | RWS_STR_DICT);
-    rws_put_varint(w, (uint64_t) n);
-    rws_put_varint(w, table->count);
+    if (coded) {
+      rws_write_context_header(w);
+    } else {
+      rws_put_varint(w, (uint64_t) n);
+      rws_put_varint(w, table->count);
+    }
     for (size_t i = 0; i < table->count; i++)
       write_string(w, STRING_ELT(labels, i));
 
@@ -1116,6 +1147,21 @@ static bool write_dictionary(rws_writer* w, const SEXP* strings, R_xlen_t n, uin
       }
     }
 
+    if (coded) {
+      const uint32_t* ids = rws_write_context_indices(w);
+      for (size_t i = 0; i < (size_t) n; i += INDEX_PIECE) {
+        size_t count = (size_t) n - i < INDEX_PIECE ? (size_t) n - i : INDEX_PIECE;
+        if (w->histories.predict)
+          rws_remember_indices(&w->histories.lookup, ids + i, (size_t) n, i, count);
+        if (w->histories.transform)
+          rws_cache_column(&w->histories.columns, ids + i, (size_t) n, i, count, 4);
+        rws_remember_context_indices(&w->histories, ids + i, (size_t) n, i, count);
+      }
+      UNPROTECT(1);
+      resume_polling(w);
+      return true;
+    }
+
     /* Use the writer's own buffer one block at a time, so the indices
        take no space proportional to the length of the column. */
     rws_writer_flush(w, 1);
@@ -1126,8 +1172,8 @@ static bool write_dictionary(rws_writer* w, const SEXP* strings, R_xlen_t n, uin
       w->prediction.group_rows = (size_t) n;
     for (R_xlen_t i = 0; i < n; ) {
       size_t count = (size_t) (n - i);
-      if (count > RWS_BLOCK_SIZE / sizeof(uint32_t))
-        count = RWS_BLOCK_SIZE / sizeof(uint32_t);
+      if (count > INDEX_PIECE)
+        count = INDEX_PIECE;
       for (size_t j = 0; j < count; j++)
         ids[j] = table->ids[rws_table_find(table, strings[i + j])];
       /* Publish each piece after emitting it, as on read. The first
@@ -1140,6 +1186,7 @@ static bool write_dictionary(rws_writer* w, const SEXP* strings, R_xlen_t n, uin
         rws_remember_indices(&w->histories.lookup, ids, (size_t) n, (size_t) i, count);
       if (w->prediction.column_rows)
         rws_cache_column(&w->histories.columns, ids, (size_t) n, (size_t) i, count, 4);
+      rws_remember_context_indices(&w->histories, ids, (size_t) n, (size_t) i, count);
       i += (R_xlen_t) count;
     }
     memset(&w->prediction, 0, sizeof(w->prediction));
@@ -1299,7 +1346,7 @@ static void write_strings(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_
 }
 
 /* 'elements' as for write_atomic() */
-static void write_character(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
+static void write_character(rws_writer* w, SEXP x, SEXP elements, uint8_t tag, bool column)
 {
   if (tag & RWS_FLAG_SHARED)
     register_object(w, x);
@@ -1307,7 +1354,7 @@ static void write_character(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
   R_xlen_t n = XLENGTH(elements);
   const SEXP* strings = STRING_PTR_RO(elements);
   rws_category(w, RWS_STAT_character);
-  if (!w->blocks || (!write_dictionary(w, strings, n, tag) && !write_chunks(w, strings, n, tag)))
+  if (!w->blocks || (!write_dictionary(w, strings, n, tag, column) && !write_chunks(w, strings, n, tag)))
     write_strings(w, strings, n, tag);
   rws_category(w, RWS_STAT_metadata);
 
@@ -1410,6 +1457,22 @@ bool rws_written_before(rws_writer* w, const SEXP* items, size_t i, const void* 
   return false;
 }
 
+/* Whether a list is a data frame, by a class that is not ALTREP, whose
+   elements are then columns. */
+static bool is_table(SEXP x)
+{
+  if (!Rf_isObject(x))
+    return false;
+  SEXP classes = rws_map_attributes(x, find_attribute, R_ClassSymbol);
+  if (!classes || TYPEOF(classes) != STRSXP || ALTREP(classes))
+    return false;
+  for (R_xlen_t i = 0; i < XLENGTH(classes); i++) {
+    if (strcmp(CHAR(STRING_ELT(classes, i)), "data.frame") == 0)
+      return true;
+  }
+  return false;
+}
+
 /* Leave ALTREP classes and names to their ordinary serialization path. */
 static SEXP frame_names(SEXP x, R_xlen_t n)
 {
@@ -1485,6 +1548,7 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
      another, and an ordinary list does not walk the stack. */
   rws_filling filling = { elements, w->filling, elements != x && elements_repeated(w, elements) };
   w->filling = &filling;
+  bool table = w->policy.try_contexts && n >= 2 && is_table(x);
   for (R_xlen_t i = 0; i < n; i++) {
     if (i + RWS_PREFETCH_AHEAD < n) {
       SEXP ahead = items[i + RWS_PREFETCH_AHEAD];
@@ -1500,6 +1564,7 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
     uintptr_t name = names && rws_row_column(w, items[i]) ? (uintptr_t) STRING_ELT(names, i) : 0;
     if (name)
       rws_unplan_rows(w->histories.derived, (size_t) i);
+    w->table_column = table;
     looked_up = write_value(w, items[i], filling.ids, name);
   }
   w->filling = filling.previous;
@@ -3274,6 +3339,10 @@ static bool takes_postorder_id(uint8_t kind)
  */
 static RWS_NOINLINE bool write_held(rws_writer* w, SEXP x, bool force_shared, uintptr_t name)
 {
+  /* only this item, and none written in the course of it */
+  bool column = w->table_column;
+  w->table_column = false;
+
   SEXPTYPE type = TYPEOF(x);
   switch (type) {
   case NILSXP:
@@ -3445,20 +3514,20 @@ static RWS_NOINLINE bool write_held(rws_writer* w, SEXP x, bool force_shared, ui
   switch (kind) {
   case RWS_LGL:
   case RWS_INT:
-    write_atomic(w, x, elements, tag, sizeof(int), sizeof(int), kind == RWS_INT ? name : 0);
+    write_atomic(w, x, elements, tag, sizeof(int), sizeof(int), kind == RWS_INT ? name : 0, column);
     break;
   case RWS_REAL:
-    write_atomic(w, x, elements, tag, sizeof(double), sizeof(double), name);
+    write_atomic(w, x, elements, tag, sizeof(double), sizeof(double), name, column);
     break;
   case RWS_CPLX:
     /* a complex number is two doubles */
-    write_atomic(w, x, elements, tag, sizeof(Rcomplex), sizeof(double), 0);
+    write_atomic(w, x, elements, tag, sizeof(Rcomplex), sizeof(double), 0, false);
     break;
   case RWS_RAW:
-    write_atomic(w, x, elements, tag, 1, 1, 0);
+    write_atomic(w, x, elements, tag, 1, 1, 0, false);
     break;
   case RWS_STR:
-    write_character(w, x, elements, tag);
+    write_character(w, x, elements, tag, column);
     break;
   case RWS_LIST:
   case RWS_EXPR:

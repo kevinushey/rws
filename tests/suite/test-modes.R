@@ -386,6 +386,7 @@ test_that("compact enables each size optimization by default", {
       RWS_MATRIX_ROWS = matrix(noise[1:1024], ncol = 8)[key[1:4096] %% 128L + 1L, ],
       RWS_MATRIX_SELECTIONS = list(matrix(rev(noise), 128), matrix(rev(noise), 128)[1:100, ]),
       RWS_QR = qr(cbind(1, key[1:4096] %% 2L, key[1:4096] %% 97L, round(noise[1:4096], 2)))$qr,
+      RWS_CONTEXTS = data.frame(test = key %% 40L, unit = ifelse(noise < 0.9, key %% 40L %% 7L, key %% 7L)),
       RWS_RECORDS = lapply(1:2000, function(i) list(i, sample.int(100L, 5))),
       RWS_STRING_PLANES = sprintf("id-%07d", 1:20000),
       RWS_TEXT_PREFIX = strrep(paste(sample(letters, 2^18, TRUE), collapse = ""), 2)

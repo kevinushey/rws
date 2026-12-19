@@ -317,6 +317,18 @@ x <- matrix(rnorm(2e5), nrow = 2000)
 in_train <- sample(nrow(x), 1600)
 inputs$split <- list(x, x[in_train, ], x[-in_train, ])
 
+# A unit that follows from the test nine times in ten, and a flag that
+# follows from the visit but for one row in twenty (#476).
+set.seed(476)
+test <- sample(40L, n, replace = TRUE)
+visit <- sample(12L, n, replace = TRUE)
+inputs$labs <- data.frame(
+  test = test,
+  visit = visit,
+  unit = ifelse(runif(n) < 0.9, test %% 7L, sample(7L, n, replace = TRUE) - 1L),
+  flag = as.integer(visit > 6L) + rbinom(n, 1, 0.05)
+)
+
 # Cases ---------------------------------------------------------------------
 
 case <- function(
@@ -421,7 +433,8 @@ cases <- list(
   case("wide matrices", "compact", "wide", "RWS_MATRIX_ROWS"),
   case("replayed QR matrix", "compact", "fit", "RWS_QR"),
   case("row maps", "compact", "selection", "RWS_ROW_MAPS"),
-  case("matrix selections", "compact", "split", "RWS_MATRIX_SELECTIONS")
+  case("matrix selections", "compact", "split", "RWS_MATRIX_SELECTIONS"),
+  case("column contexts", "compact", "labs", "RWS_CONTEXTS")
 )
 
 results <- do.call(rbind, lapply(cases, function(case) {

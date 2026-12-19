@@ -319,6 +319,19 @@ typedef struct rws_header {
    sets bit 14 as well. */
 #define RWS_VERSION_RATIOS RWS_FEATURE(44)
 #define RWS_RATIO_FIRST 12
+
+/* A logical, integer or double vector, or the indices of a string
+   dictionary, numbered by first use and range-coded from counts that
+   earlier vectors of its length give the contexts for. In place of the
+   length of the first three, and of the row count of RWS_STR_DICT: the
+   rows, the number of distinct values, a model byte, the number of
+   contexts and each one, and the size of the coded bytes. Then the
+   distinct values in order of first use, as a payload of the vector's
+   kind or as the strings of a dictionary, and the coded bytes; see
+   rws-contexts.c. With this bit a reader keeps the history of context
+   keys from the start. */
+#define RWS_VERSION_CONTEXTS RWS_FEATURE(46)
+#define RWS_CONTEXT_MARKER (UINT64_MAX - 12)
 #define RWS_FILTER_COLUMNS4 14
 #define RWS_FILTER_COLUMNS8 15
 
@@ -628,6 +641,20 @@ enum {
    earlier column. */
 #define RWS_QR_MAX_COLUMNS 256
 
+/* Context keys: the newest RWS_CONTEXT_KEYS logical, integer and double
+   vectors and dictionary indices of RWS_CONTEXT_MIN_ROWS to
+   RWS_CONTEXT_MAX_ROWS elements, four bytes each, evicted oldest first
+   until both limits hold. A coded vector has as many rows, and no more
+   than RWS_CONTEXT_LEVELS contexts. Its model has at most
+   RWS_CONTEXT_MAX_CONTEXTS contexts: one more is one that has not been
+   seen. Changing any of these changes what a file means. */
+#define RWS_CONTEXT_KEYS 24
+#define RWS_CONTEXT_BUDGET (48u << 20)
+#define RWS_CONTEXT_MIN_ROWS 1024
+#define RWS_CONTEXT_MAX_ROWS (1u << 21)
+#define RWS_CONTEXT_LEVELS 3
+#define RWS_CONTEXT_MAX_CONTEXTS (1u << 21)
+
 #define RWS_BLOCK_VERSIONS ( \
   RWS_VERSION_PALETTE | RWS_VERSION_FLOAT32 | RWS_VERSION_SCALES | \
   RWS_VERSION_STRING_PLANES | RWS_VERSION_HEX | RWS_VERSION_DELTA | RWS_VERSION_PATCHES | \
@@ -639,7 +666,8 @@ enum {
   RWS_VERSION_MATRIX_COLUMN | RWS_VERSION_FLOAT32_STRIDES | RWS_VERSION_SUMS | \
   RWS_VERSION_MAPPED_KEYS | RWS_VERSION_ROW_PINS | RWS_VERSION_PREFIX_RUNS | \
   RWS_VERSION_REFERENCE_COLUMNS | RWS_VERSION_RECYCLED | RWS_VERSION_MATRIX_SELECTIONS | \
-  RWS_VERSION_LONG_KEYS | RWS_VERSION_WIDE_ROWS | RWS_VERSION_QR | RWS_VERSION_RATIOS \
+  RWS_VERSION_LONG_KEYS | RWS_VERSION_WIDE_ROWS | RWS_VERSION_QR | RWS_VERSION_RATIOS | \
+  RWS_VERSION_CONTEXTS \
 )
 
 /* Room for everything a block has ahead of its data. */

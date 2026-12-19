@@ -278,7 +278,8 @@ void rws_unshuffle(const uint8_t* restrict source, uint8_t* restrict dest, size_
   X(dict_reference_estimate) \
   X(predict_key_rows) \
   X(sorted_rows) \
-  X(qr_steps)
+  X(qr_steps) \
+  X(contexts)
 
 #define RWS_STAT_INDEX(name) RWS_STAT_##name,
 enum {
@@ -391,9 +392,11 @@ void rws_remember_keys(rws_key_history* history, const void* data, size_t rows, 
 void rws_remember_indices(rws_key_history* history, const void* data, size_t rows, size_t start, size_t count);
 void rws_snapshot_keys(rws_key_history* history);
 void rws_forget_keys(rws_key_history* history);
+rws_keys* rws_oldest_key(rws_key_history* history);
 
 typedef struct rws_columns rws_columns;
 void rws_cache_column(rws_columns** columns, const void* data, size_t rows, size_t start, size_t count, unsigned width);
+size_t* rws_oldest_column_rows(rws_columns* columns);
 void rws_free_columns(rws_columns* columns);
 
 /* Derived columns and row maps share the same bounded history of exact
@@ -442,6 +445,10 @@ typedef struct rws_masks rws_masks;
 typedef struct rws_mask rws_mask;
 void rws_free_masks(rws_masks* masks);
 
+/* The history of context keys and the model of rws-contexts.c. */
+typedef struct rws_contexts rws_contexts;
+void rws_free_contexts(rws_contexts* contexts);
+
 /* Each cache retains its own slot numbering, precision and bounds.
    Writers enable potential predictors by policy. Readers need only
    the histories named by the stream header.
@@ -466,6 +473,8 @@ typedef struct rws_histories {
   rws_columns* columns;
   rws_derived* derived;
   rws_masks* masks;
+  rws_contexts* contexts;
+  bool context_keys; /* keep the history of context keys */
   bool predict;
   bool transform;
   bool derive;
@@ -490,6 +499,8 @@ void rws_remember_literal(
   SEXP vector
 );
 bool rws_remember_reference(rws_histories* histories, uint8_t kind, const void* data, size_t size);
+void rws_remember_context(rws_histories* histories, uint8_t kind, const void* data, size_t n);
+void rws_remember_context_indices(rws_histories* histories, const void* indices, size_t n, size_t start, size_t count);
 void rws_snapshot_payloads(rws_histories* histories);
 void rws_free_histories(rws_histories* histories);
 
@@ -560,6 +571,7 @@ typedef struct rws_compression_policy {
   bool try_derived;
   bool try_row_maps;
   bool try_selections;
+  bool try_contexts;
   bool text_zstd;   /* compare level 6 on text and metadata */
   rws_search plain_frames; /* compare an unshuffled frame; see try_unshuffled() */
   rws_search try_records;
@@ -701,6 +713,7 @@ typedef struct rws_writer {
   struct rws_records* records;
   size_t payload_bytes; /* atomic vector data in the current block */
   bool in_data_table; /* its columns can change by reference */
+  bool table_column; /* the next item is a column of a data frame; see write_held() */
   rws_prefix prefix;
   uint8_t* output;  /* the blocks written so far, when writing to memory */
   size_t output_size; /* bytes emitted, excluding spans still borrowed */
@@ -910,6 +923,19 @@ void rws_unplan_rows(rws_derived* h, size_t column);
 void rws_end_plan(rws_derived* h);
 
 bool rws_write_selection(rws_writer* w, const uint8_t* data, size_t n, unsigned width, size_t rows);
+
+/* The size of a column of a table coded from its contexts if that is
+   smaller than its blocks by a margin, for rws_write_contexts() to write,
+   or SIZE_MAX. '*literal' is as 'cost' for rws_write_matrix(). */
+size_t rws_plan_contexts(rws_writer* w, const uint8_t* data, size_t n, unsigned width, size_t* literal);
+void rws_write_contexts(rws_writer* w, const uint8_t* data, unsigned width);
+
+/* The same for the indices of a string dictionary of 'distinct' strings,
+   numbered in 'table'. A dictionary that wins is the header, its strings,
+   then the indices. */
+bool rws_plan_context_indices(rws_writer* w, const SEXP* strings, size_t n, const rws_table* table, size_t distinct);
+void rws_write_context_header(rws_writer* w);
+const uint32_t* rws_write_context_indices(rws_writer* w);
 
 void rws_matrix_blocks(rws_writer* w, const uint8_t* data, size_t n, unsigned width);
 size_t rws_payload_cost(rws_writer* w, const uint8_t* data, size_t n, unsigned width, size_t limit);
@@ -1255,6 +1281,22 @@ typedef struct rws_selection {
 
 size_t rws_selection_shape(rws_reader* r, unsigned width, rws_selection* selection);
 void rws_read_selection(rws_reader* r, uint8_t* data, const rws_selection* selection, unsigned width);
+
+/* What comes in place of the length of a vector coded from its contexts. */
+typedef struct rws_context_plan {
+  size_t rows;
+  size_t distinct;
+  size_t coded;
+  unsigned model;
+  unsigned levels;
+  unsigned picks[RWS_CONTEXT_LEVELS];
+} rws_context_plan;
+
+size_t rws_context_shape(rws_reader* r, rws_context_plan* shape);
+const uint32_t* rws_read_context_symbols(rws_reader* r, const rws_context_plan* shape);
+uint8_t* rws_context_bytes(const uint32_t* symbols, size_t n, size_t distinct, unsigned model, unsigned levels,
+                           size_t* size);
+void rws_read_contexts(rws_reader* r, const rws_context_plan* shape, uint8_t* data, unsigned width);
 
 size_t rws_row_shape(rws_reader* r, unsigned width, const uint8_t** source);
 void rws_read_pins(rws_reader* r);
