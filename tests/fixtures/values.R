@@ -123,6 +123,15 @@ fixture_row_pins <- function() {
   c(list(d), others, list(selection))
 }
 
+# Ten columns take the first out of the column history. A copy of it is
+# written as a reference to its payload, and is the key of the column
+# after it.
+fixture_reference_columns <- function() {
+  key <- fixture_keys(4096L)
+  gap <- lapply(1:10, function(i) integer(4096L + i))
+  c(list(key), gap, list(key + 0L, -key))
+}
+
 fixture_decimals <- function() {
   a <- fixture_keys()
   exponent <- a %% 31L - 15L
@@ -209,6 +218,13 @@ fixture_text <- function() {
     c(sprintf("id%04d", 1:4096), rep(labels, 16L)),
     strrep(block, 512L)
   )
+}
+
+# Text on both sides of packed integers. The second text is part of the
+# first, which its prefix has only by reaching back past the integers.
+fixture_prefix_runs <- function() {
+  text <- paste(letters[1L + fixture_keys(16384L) %% 23L], collapse = "")
+  list(text, rep(1:4, 16384L), substr(text, 1L, 12000L))
 }
 
 fixture_strings <- function() {

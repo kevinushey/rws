@@ -29,3 +29,5 @@ sums.rws	a578922	compact	befb04b785cdb70a319a0d5f901c14f4	Sums and differences o
 mapped-keys.rws	44e81a4	compact	e2cdddb894f119520ee152582a2d6781	A remainder, a difference and a sum predicted from the columns of a row selection, with a missing term
 row-pins.rws	77f03cd	compact	df873b5600c5fc0d5b0568e6f8be1d57	Sources of a selection pinned against its first new column in a full row-map history
 list-wrapper.rws	bae8451	none	60dc6281d42fe04a4646dba920ae0ed0	A wrapper with metadata reached from inside the list it wraps, which R before 4.4 cannot read
+prefix-runs.rws	76c71b2	compact	8ab6e1970b311d0b81abb03d89f5c79b	Text after a block of packed integers, with a prefix taken from the text before the block
+reference-columns.rws	76c71b2	compact	5804cb40d9ff62031efa16b6ca9d4347	A column predicted from a payload reference to a key that ten columns had taken out of the column history

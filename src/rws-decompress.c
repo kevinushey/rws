@@ -105,10 +105,11 @@ void rws_read_block_data(rws_reader* r, const rws_block* b, uint8_t* dest)
     r->raw_cur += b->stored_size;
   }
 
+  /* keep in step with pass_prefix_run() */
   if (r->block_versions & RWS_VERSION_PREFIX) {
     if (b->filter == RWS_FILTER_NONE && b->size >= RWS_PREFIX_MIN_SIZE)
       rws_keep_prefix(&r->prefix, dest, b->size);
-    else
+    else if (b->filter == RWS_FILTER_NONE || !(r->block_versions & RWS_VERSION_PREFIX_RUNS))
       r->prefix.size = 0;
   }
 

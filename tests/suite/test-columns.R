@@ -18,8 +18,10 @@ check_column <- function(x, option, stat, methods = NULL) {
     set_compression_switches("0", option)
     y <- rws_unserialize(bytes)
     expect_true(identical(y, x, num.eq = FALSE, single.NA = FALSE, attrib.as.set = FALSE))
+    # every extension, as bit 39 requires bit 13
+    extensions <- seq.int(flags_byte + 1L, bitmap_end(bytes))
     unmarked <- bytes
-    unmarked[extension_bytes] <- before[extension_bytes]
+    unmarked[extensions] <- before[extensions]
     expect_error(rws_unserialize(redigest(unmarked)), "unknown block filter")
     bytes
   }
@@ -370,13 +372,62 @@ test_that("column history is bounded and only emitted trials change the format",
     bytes <- check_column(kept, "RWS_LINEAR", "linear")
     expect_identical(bytes[column_headers(bytes) + 1L], as.raw(10))
 
-    # A payload reference must leave the oldest key in slot ten.
-    repeated <- c(list(key), gap[1:9], list(gap[[5]][], -key))
+    # A payload reference is the newest key, as a literal is (bit 39): after
+    # eight columns and one, the oldest key is in slot ten.
+    repeated <- c(list(key), gap[1:8], list(gap[[5]][], -key))
     Sys.setenv(RWS_DEDUP_PAYLOADS = 1)
     bytes <- check_column(repeated, "RWS_LINEAR", "linear")
-    Sys.unsetenv("RWS_DEDUP_PAYLOADS")
     expect_true(has_feature(bytes, 5))
+    expect_true(has_feature(bytes, 39))
     expect_identical(bytes[column_headers(bytes) + 1L], as.raw(10))
+
+    # A reader that is not told so has the key in slot nine, and nothing
+    # in slot ten.
+    unmarked <- bytes
+    unmarked[flags_byte + 4L] <- as.raw(bitwAnd(as.integer(unmarked[flags_byte + 4L]), 0x7fL))
+    expect_false(has_feature(unmarked, 39))
+    expect_error(rws_unserialize(redigest(unmarked)), "unavailable column key")
+
+    # After nine columns and one, the key has left the history.
+    evicted <- c(list(key), gap[1:9], list(gap[[5]][], -key))
+    without <- rws_serialize(evicted, "compact")
+    Sys.setenv(RWS_LINEAR = 1)
+    bytes <- rws_serialize(evicted, "compact")
+    expect_true(identical(bytes, without))
+    expect_false(has_feature(bytes, 39))
+    expect_identical(rws_unserialize(bytes), evicted)
+
+    # A reference to the key itself brings it back, in slot one (#432).
+    returned <- c(list(key), gap, list(key[], -key))
+    Sys.setenv(RWS_LINEAR = 0)
+    bytes <- check_column(returned, "RWS_LINEAR", "linear")
+    expect_true(has_feature(bytes, 39))
+    expect_identical(bytes[column_headers(bytes) + 1L], as.raw(1))
+
+    # A reference to a vector that is no key takes no slot.
+    flags <- key %% 3L == 0L
+    logical <- c(list(key, flags), gap, list(key[], flags[], -key))
+    bytes <- check_column(logical, "RWS_LINEAR", "linear")
+    expect_true(has_feature(bytes, 39))
+    expect_identical(bytes[column_headers(bytes) + 1L], as.raw(1))
+
+    # A double key is kept as fixed-point, as a literal's is. The column
+    # after it is whole numbers, for builds that pack no decimals.
+    half <- key / 2
+    doubles <- c(list(half), gap, list(half + 0, -key))
+    bytes <- check_column(doubles, "RWS_LINEAR", "linear")
+    expect_true(has_feature(bytes, 39))
+    expect_identical(bytes[column_headers(bytes) + 1L], as.raw(1))
+
+    # So does a transposed reference, with its elements in its own order.
+    m <- matrix(key, 64L)
+    turned <- c(list(m), gap, list(t(m), -as.vector(t(m))))
+    Sys.setenv(RWS_TRANSPOSE = 1)
+    bytes <- check_column(turned, "RWS_LINEAR", "linear")
+    expect_true(has_feature(bytes, 31))
+    expect_true(has_feature(bytes, 39))
+    expect_identical(bytes[column_headers(bytes) + 1L], as.raw(1))
+    Sys.unsetenv(c("RWS_DEDUP_PAYLOADS", "RWS_TRANSPOSE"))
 
     base <- rws_serialize(lost, TRUE)
     old <- rws_serialize(x, compress = FALSE)

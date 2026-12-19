@@ -15,7 +15,9 @@ Sys.unsetenv(c("RWS_GROUP", "RWS_LINEAR", "RWS_RADIX", "RWS_DERIVED"))
 Only a smaller block, counting headers, can replace the current winner.
 The writer still compares that result with any proposed subdivision.
 Grouping, linear and mixed-radix blocks set bit 13 in the feature
-bitmap. Derived blocks set bit 14, and sums and differences set bit 35
+bitmap, and one that follows a [payload reference](payloads.md) to at
+least 1,024 integers or doubles sets bit 39 as well. Derived blocks set
+bit 14, and sums and differences set bit 35
 as well. A derived block that names a column of a row map sets bit 37.
 Readers check the required features before restoring bindings and need
 no switches.
@@ -98,12 +100,17 @@ needs exceptions, the writer drops the arithmetic trial.
 The first three methods share up to 20 MiB of keys per writer or reader
 and 512 KiB of sorting space. This is in addition to the separate history
 used by `RWS_PREDICT` when enabled. The history keeps the first 524,288
-rows of the last ten eligible literal payloads of at least 1,024 rows.
-These are integer vectors, doubles and ordinary string dictionary indices.
+rows of the last ten keys of at least 1,024 rows.
+These are literal integer vectors and doubles, and ordinary string
+dictionary indices.
 All three can compress ordinary dictionary indices. A dictionary enters
 the history after its first block and becomes available
-once all retained rows are filled. Reusing a payload does not advance the
-history. The stored keys follow the original row order.
+once all retained rows are filled. An integer or double vector written
+as a reference to an
+[equal or transposed payload](payloads.md#a-reference-as-a-column-key)
+is a key too, and takes one of the ten slots as a literal does. A reader
+counts it only in a file that sets bit 39, which either kind of reference
+can require. The stored keys follow the original row order.
 
 Integer and dictionary keys retain their signed 32-bit values. Doubles in
 [-2097152, 2097152) are multiplied by 1024 and truncated toward zero.

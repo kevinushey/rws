@@ -59,8 +59,11 @@
  * RWS_CODEC_PREFIX stores a four-byte little-endian prefix length and
  * a frame using that many bytes from the end of the preceding unfiltered
  * blocks. These blocks each have at least RWS_PREFIX_MIN_SIZE decoded
- * bytes. The prefix length counts towards the stored size when comparing
- * encodings. A block decodes to at most RWS_BLOCK_SIZE bytes.
+ * bytes. A shorter unfiltered block ends their run. So does a block with
+ * a filter, unless the file sets RWS_VERSION_PREFIX_RUNS: the run then
+ * goes on after it, without it. The prefix length counts towards the
+ * stored size when comparing encodings. A block decodes to at most
+ * RWS_BLOCK_SIZE bytes.
  * The payload of a vector starts a block of its own
  * unless it is small, so a reader can decode most of it straight into the
  * vector.
@@ -160,6 +163,13 @@ typedef struct rws_header {
    chunks of the previous vector, removed before the format was final
    (#433). Development builds wrote them, so reusing either would misread
    those files. */
+
+/* An integer or double vector read through a payload reference,
+   transposed or not, is the next key of the column history, as a
+   literal's is. Without this bit only literals and dictionary indices
+   are. A file sets it when a column block follows such a reference, and
+   sets bit 13 too. */
+#define RWS_VERSION_REFERENCE_COLUMNS RWS_FEATURE(39)
 
 /* A transposed payload reference carries a slot and the number of
    rows in the result. Reuse the ordinary payload history. */
@@ -294,6 +304,10 @@ typedef struct rws_header {
 #define RWS_VERSION_HEX RWS_FEATURE(32)
 #define RWS_CODEC_PREFIX 3
 #define RWS_VERSION_PREFIX RWS_FEATURE(17)
+/* A block with a filter is outside the run of blocks that a prefix is
+   taken from, where without this bit it ends the run. A file sets it when
+   a frame's prefix reaches back past such a block, and sets bit 17 too. */
+#define RWS_VERSION_PREFIX_RUNS RWS_FEATURE(38)
 #define RWS_CODEC_MASK 0x0f
 
 /*
@@ -493,8 +507,10 @@ enum {
    when it decodes to more than one byte. */
 #define RWS_MAX_EXPANSION (RWS_BLOCK_SIZE / 4)
 
-/* Keep the suffix of consecutive unfiltered blocks of at least this
-   size. A prefix reference names at least this many bytes as well. */
+/* Keep the suffix of a run of unfiltered blocks of at least this size:
+   a shorter one ends the run, and a block with a filter does unless the
+   file sets RWS_VERSION_PREFIX_RUNS. A prefix reference names at least
+   this many bytes as well. */
 #define RWS_PREFIX_MIN_SIZE ((size_t) 4096)
 #define RWS_PREFIX_SIZE (8 * RWS_BLOCK_SIZE)
 
@@ -567,7 +583,8 @@ enum {
   RWS_VERSION_MATRIX_ROWS | RWS_VERSION_STRING_DELTAS | RWS_VERSION_PAYLOAD_WINDOW | \
   RWS_VERSION_ROW_MAPS | RWS_VERSION_MISSING_MASKS | RWS_VERSION_TRANSPOSE | \
   RWS_VERSION_MATRIX_COLUMN | RWS_VERSION_FLOAT32_STRIDES | RWS_VERSION_SUMS | \
-  RWS_VERSION_MAPPED_KEYS | RWS_VERSION_ROW_PINS \
+  RWS_VERSION_MAPPED_KEYS | RWS_VERSION_ROW_PINS | RWS_VERSION_PREFIX_RUNS | \
+  RWS_VERSION_REFERENCE_COLUMNS \
 )
 
 /* Room for everything a block has ahead of its data. */

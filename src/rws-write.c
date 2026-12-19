@@ -361,20 +361,22 @@ static bool payload_reference(
     return false;
 
   int slot = find_payload(cache, kind, data, size, hash);
-  if (slot >= 0) {
-    write_payload_reference(w, (unsigned) slot, size, 0);
-    return true;
+  uint32_t transposed = 0;
+  if (slot < 0 && rows && w->policy.try_transpose) {
+    slot = rws_find_transpose(cache, kind, data, size, rows);
+    transposed = rows;
   }
+  if (slot < 0)
+    return false;
 
-  if (rows && w->policy.try_transpose) {
-    int slot = rws_find_transpose(cache, kind, data, size, rows);
-    if (slot >= 0) {
-      write_payload_reference(w, (unsigned) slot, size, rows);
-      return true;
-    }
-  }
+  /* While the bytes are still those just compared: writing the reference
+     can flush a block, and R code that handles an interrupt there can
+     change them. */
+  if (rws_remember_reference(&w->histories, kind, data, size))
+    w->referenced_columns = true;
 
-  return false;
+  write_payload_reference(w, (unsigned) slot, size, transposed);
+  return true;
 }
 
 /* Hold off R code that handles an interrupt until the complete literal
@@ -604,8 +606,8 @@ static void trial_flush(text_trial* trial)
   if (found == 0)
     found = n;
 
-  /* Ordinary references draw on those of the region before, which an
-     index in between would end. A block holds the references of two or
+  /* Ordinary references draw on those of the region before, where it has
+     them and not an index. A block holds the references of two or
      three regions, and in compact mode is also matched against the
      blocks before it: see rws_keep_prefix(). Matching against the trial
      before stands for both, in every mode: with text prefixes off, it

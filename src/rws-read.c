@@ -853,6 +853,8 @@ static SEXP read_atomic(rws_reader* r, uint8_t tag, SEXPTYPE type, size_t elemen
       rws_read_transpose(source->data, data, (size_t) n, rows, (unsigned) element_size);
     else
       memcpy(data, source->data, size);
+    if (r->block_versions & RWS_VERSION_REFERENCE_COLUMNS)
+      rws_remember_reference(&r->histories, kind, data, size);
     r->unpolled += size;
     rws_reader_poll(r);
   } else if (size != 0) {

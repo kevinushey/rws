@@ -2170,6 +2170,33 @@ test_that("large and long-tailed dictionaries have bounded chunks and explicit e
   expect_false(has_feature(rws_serialize(labels, TRUE), 4))
 })
 
+test_that("the index of a large dictionary does not cut later text off from earlier text", {
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    set.seed(432)
+    word <- function(n, size) vapply(seq_len(n), function(i) paste(sample(letters, size, TRUE), collapse = ""), "")
+
+    # As in the github_events workspace of tools/workspaces.R (#432): the
+    # links repeat the ids, and between the two is a column that takes a
+    # large dictionary. Its index is a block with a filter.
+    ids <- word(9000, 24)
+    people <- word(5000, 10)
+    authors <- sample(c(rep(people[1:1500], 5), people[1501:5000]))
+    links <- paste0("https://example.org/items/", ids)
+    x <- list(ids, authors, links)
+
+    kept <- rws_serialize(x, "compact")
+    expect_true(bitwAnd(as.integer(kept[flags_byte]), 0x10L) != 0L)
+    expect_true(has_feature(kept, 38))
+    expect_true(identical(rws_unserialize(kept), x))
+
+    Sys.setenv(RWS_LARGE_DICTIONARIES = 0)
+    ordinary <- rws_serialize(x, "compact")
+    expect_false(bitwAnd(as.integer(ordinary[flags_byte]), 0x10L) != 0L)
+    expect_lt(length(kept), length(ordinary))
+  })
+})
+
 test_that("a large dictionary is kept only where its index is smaller than the references", {
   old <- Sys.getenv("RWS_LARGE_DICTIONARIES", unset = NA_character_)
   on.exit(if (is.na(old)) Sys.unsetenv("RWS_LARGE_DICTIONARIES") else Sys.setenv(RWS_LARGE_DICTIONARIES = old))

@@ -123,6 +123,8 @@ rws_write(fixture_radix(), path("radix"), "compact")
 rws_write(fixture_vector_dictionary(), path("vector-dictionary"), "balanced")
 rws_write(fixture_sums(), path("sums"), "compact")
 rws_write(fixture_mapped_keys(), path("mapped-keys"), "compact")
+rws_write(fixture_prefix_runs(), path("prefix-runs"), "compact")
+rws_write(fixture_reference_columns(), path("reference-columns"), "compact")
 
 # Linear and affine prediction can displace grouped deltas. Grouping
 # can also beat lookup for the two blocks of dictionary indices.

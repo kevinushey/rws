@@ -48,6 +48,52 @@ vectors. Interrupt checks wait until the current atomic vector and
 its prediction history are complete. This can delay an interrupt
 while a large vector is being written.
 
+## A reference as a column key
+
+A vector written as a reference is not a literal, and enters no history
+of literals: its bytes are in the payload history already. They have
+often left the shorter histories that the columns after it are predicted
+from, though. The [column history](columns.md#costs-and-limits) holds ten
+keys, and a table that repeats a column of an earlier one usually comes
+more than ten columns later. The columns that follow the repeat then have
+nothing to be grouped by, where they would have had the column itself if
+it had been written out
+([#432](https://github.com/kevinushey/rws/issues/432)).
+
+So an integer or double vector of at least 1,024 elements that is written
+as a reference, transposed or not, becomes the newest key of the column
+history, as a literal does. A reader has to do the same, or it numbers the
+keys differently: a file sets feature bit 39 when a grouping, linear or
+mixed-radix block follows such a reference, and a reader of a file without
+the bit leaves references out, as every reader did before it. The key is
+taken from the vector before the reference is written, while its bytes are
+still those that were compared.
+
+The key histories of [numeric prediction](prediction.md) and of
+[derived columns](columns.md) are left as they were. Each was tried, at
+`1be1d1a` with [prefixes past filtered blocks](text-prefixes.md#blocks-with-a-filter),
+on the 28 workspaces of `tools/workspaces.R`. These three are the ones
+where any of it changes a compact file:
+
+| Referenced vector is a key of | flight_models | health_survey | clinical_trial |
+| --- | ---: | ---: | ---: |
+| no history | 15,645,124 | 3,066,051 | 1,622,691 |
+| numeric prediction | 15,645,124 | 3,066,051 | 1,622,691 |
+| columns | 15,635,884 | 3,065,993 | 1,621,996 |
+| derived columns | 15,645,124 | 3,078,289 | 1,626,422 |
+| all three | 15,635,884 | 3,078,231 | 1,625,727 |
+| `RWS_DEDUP_PAYLOADS=0` | 15,638,517 | 3,263,093 | 1,629,978 |
+
+The sizes are of `rws_save()` in compact mode. In the derived history,
+which [row maps](row-maps.md) share, a referenced vector made two of the
+workspaces larger and none smaller. Which of their later columns lost by
+it was not traced. Before the change the flight models were 6,607 bytes
+smaller with the search switched off than with it on, and now they are
+2,633 bytes larger. No save or load of the three took longer than two
+copies of one build differ by, and balanced mode, which groups by no
+column unless `RWS_GROUP`, `RWS_LINEAR` or `RWS_RADIX` is set, wrote the
+same bytes for all 28.
+
 ## Compatibility
 
 Both searches require byte-for-byte equality in the proposed order.
