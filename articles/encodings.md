@@ -67,7 +67,7 @@ in its header when it uses the encoding.
 | Stable grouping | — | opt-in | yes | `RWS_GROUP` | 13 |
 | Linear prediction | — | opt-in | yes | `RWS_LINEAR` | 13 |
 | Mixed radix | — | opt-in | yes | `RWS_RADIX` | 13 |
-| Derived columns | — | opt-in | yes | `RWS_DERIVED` | 14, 35, 37 |
+| Derived columns | — | opt-in | yes | `RWS_DERIVED` | 14, 35, 37, 40 |
 | Group lookup | — | opt-in | yes | `RWS_GROUP_LOOKUP` | 12 |
 | Missing masks | — | opt-in | yes | `RWS_MISSING_MASKS` | 20 |
 | Row maps | — | opt-in | yes | `RWS_ROW_MAPS` | 30, 36 |
@@ -130,6 +130,7 @@ still costs the time of its trial.
 | Mixed radix | compact | HHMM times and delays | 181,875 | 180,184 | 1% | 10.0 → 13.1 | 1.3 → 1.4 |
 | Derived columns | compact | Fahrenheit from Celsius | 288,906 | 241,541 | 16% | 24.1 → 25.5 | 2.4 → 0.6 |
 | Derived columns (sums) | compact | response, residuals and fitted values | 4,264,605 | 2,839,249 | 33% | 12.9 → 13.1 | 1.2 → 1.5 |
+| Derived columns (recycled tables) | compact | a grid and its departures from the mean of each cell | 984,864 | 368,081 | 63% | 32.1 → 38.5 | 1.2 → 0.7 |
 | Group lookup | compact | aircraft model by plane | 341,867 | 341,867 | 0% | 10.1 → 11.5 | 1.3 → 1.2 |
 | Group lookup | compact, `RWS_GROUP=0` | aircraft model by plane | 452,350 | 332,311 | 27% | 7.8 → 8.9 | 0.3 → 0.9 |
 | Missing masks | compact | 10 double columns sharing NAs | 5,856,376 | 5,724,944 | 2% | 77.8 → 106.8 | 15.8 → 5.2 |
@@ -153,12 +154,13 @@ bundled Zstandard on an Apple M4 Pro, except the float32 values row,
 which comes from commit `a175739`. Sizes depend only on the build and
 the input. Each time is the median over three R processes of the fastest
 of seven runs. The one-column row dictionary was measured the same way
-at commit `9e601e4`, float32 strides at commit `9efb07f`, and sums of
-derived columns at commit `a578922`. The outlier plan, both prediction
-rows, ordered doubles, the grid, per-element scales and mixed radix were
-measured at commit `2121bfa`, and large dictionaries at commit
-`3033521`. `tools/encodings.R` in the source repository builds the
-inputs and repeats the measurements.
+at commit `9e601e4`, float32 strides at commit `9efb07f`, sums of
+derived columns at commit `a578922`, and recycled tables at commit
+`a6581ab`. The outlier plan, both prediction rows, ordered doubles, the
+grid, per-element scales and mixed radix were measured at commit
+`2121bfa`, and large dictionaries at commit `3033521`.
+`tools/encodings.R` in the source repository builds the inputs and
+repeats the measurements.
 
 ### When encodings overlap
 
@@ -261,8 +263,11 @@ radix** reads integers such as 1359 as hours and minutes, so that 1359
 and 1400 become consecutive. **Derived columns** predict a column as a
 quotient, a remainder or a linear function of an earlier one, or as the
 sum or difference of two earlier ones, such as fitted values from a
-response and residuals. They store the XOR of the predicted and actual
-bits
+response and residuals. An array that
+[`sweep()`](https://rdrr.io/r/base/sweep.html) or
+[`scale()`](https://rdrr.io/r/base/scale.html) made of an earlier one is
+that array less, or over, a table recycled along it, which is written
+ahead of the array. They store the XOR of the predicted and actual bits
 ([columns.md](https://github.com/kevinushey/rws/blob/main/tools/columns.md)).
 **Group lookup** predicts a value from the last row with the same key
 when too few sampled keys repeat for ordinary lookup.
