@@ -245,11 +245,17 @@ local(envir = compare_builds, {
   # A workspace that did not come back as it was written is saved in
   # 'failures', under 'label' and the build's name.
   measure <- function(builds, variables, mode, runs, label = mode, failures = ".") {
+    # Both builds write before either's round trip is checked. The check
+    # reads the variables, which leaves vectors looking shared, and a writer
+    # gives what looks shared an id: the second build's bytes would differ
+    # from the first's by those.
     bytes <- list()
+    for (name in names(builds))
+      bytes[[name]] <- builds[[name]]$serialize(variables, mode)
+
     same <- logical()
     for (name in names(builds)) {
       build <- builds[[name]]
-      bytes[[name]] <- build$serialize(variables, mode)
       report <- check_round_trip(
         paste(label, name),
         variables,

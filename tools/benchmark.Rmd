@@ -9,6 +9,7 @@ output:
 params:
   iterations: 1
   threads: 4
+  workspaces: ""
 ---
 
 ```{r setup, include = FALSE}
@@ -19,6 +20,8 @@ knitr::opts_chunk$set(message = FALSE, fig.width = 7, fig.height = 4.5)
 #   Rscript --vanilla -e 'rmarkdown::render("tools/benchmark.Rmd")'
 # The other workspaces need the packages that tools/workspaces.R declares,
 # and the first render downloads their data, as tools/compare-builds.R does.
+# All of them take over an hour. To try a change to the report on a few:
+#   rmarkdown::render("tools/benchmark.Rmd", params = list(workspaces = "diamonds,portfolio"))
 if (!identical(environment(), globalenv())) {
   stop("Render this document in the global environment (see setup chunk).")
 }
@@ -219,7 +222,7 @@ number includes the objects it loads.
 # environment, so that each save writes only the analysis. The other
 # workspaces are measured in processes of their own, which evaluate
 # `helpers` as well.
-local(envir = attach(list(threads = params$threads, iterations = params$iterations), name = "benchmark"), {
+local(envir = attach(list(threads = params$threads, iterations = params$iterations, chosen = params$workspaces), name = "benchmark"), {
   helpers <- quote({
     # A method is a pair of calls, evaluated with `envir`, the environment to
     # save or to load into, and `path`.
@@ -449,6 +452,17 @@ local(envir = attach(list(threads = params$threads, iterations = params$iteratio
   rm(knit_dir)
   workspaces <- compare_builds$read_definitions("workspaces.R", NULL)
 
+  # The `workspaces` parameter names the ones to measure besides flights,
+  # which is the analysis of this report. They keep the file's order.
+  chosen <- trimws(strsplit(chosen, ",", fixed = TRUE)[[1]])
+  if (length(chosen) > 0) {
+    unknown <- setdiff(chosen, names(workspaces))
+    if (length(unknown) > 0)
+      stop("unknown workspace: ", paste(unknown, collapse = ", "))
+    workspaces <- workspaces[names(workspaces) %in% c("flights", chosen)]
+    rm(unknown)
+  }
+
   data_dir <- file.path(tools::R_user_dir("rws", "cache"), "workspaces")
   compare_builds$prepare(workspaces, data_dir)
 
@@ -594,7 +608,7 @@ results |>
 ## File size
 
 ```{r plot-size}
-ggplot(results, aes(size, fct_rev(factor(file, results$file)))) +
+ggplot(results, aes(size, fct_rev(fct_inorder(file)))) +
   geom_col() +
   scale_x_continuous(labels = scales::label_bytes()) +
   labs(x = "File size", y = NULL)
@@ -640,6 +654,7 @@ The flight analysis is one kind of session. `tools/workspaces.R` in the
 source repository defines others, which `tools/compare-builds.R` also
 uses to compare two builds of rws. Its `flights` workspace is the
 analysis above, so its rows come from the measurements above.
+`r if (nzchar(params$workspaces)) "This render measures only some of them: the ones its workspaces parameter names." else ""`
 
 ```{r workspace-descriptions}
 tibble::tibble(
