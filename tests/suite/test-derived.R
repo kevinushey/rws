@@ -624,7 +624,7 @@ test_that("the tables of scale() are its attributes", {
     attr(plain, "scaled:center") <- attr(plain, "scaled:scale") <- NULL
     Sys.setenv(RWS_DERIVED = 1)
     bytes <- rws_serialize(list(m, plain), "compact")
-    expect_true(all(bytes[derived_headers(bytes)] == 6))
+    expect_identical(bytes[derived_headers(bytes)], as.raw(c(6, 6)))
     expect_false(has_feature(bytes, 40))
     expect_gt(last_size(list(m, plain)), 8 * last_size(list(m, z)))
 
