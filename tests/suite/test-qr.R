@@ -253,6 +253,14 @@ test_that("a column that is no decimal is taken from a vector written before the
     expect_true(all_replayed(between, n, 6L))
     expect_true(same_bits(rws_unserialize(between), list(root, masked, m)))
 
+    # a newer vector of zeros is not near a column of small values
+    small <- sqrt(seq_len(4096L)) * 1e-8
+    tiny <- fixture_householder(cbind(1, small))
+    zeros <- numeric(length(small))
+    hidden <- rws_serialize(list(small, zeros, tiny), "compact")
+    expect_true(all_replayed(hidden, 4096L, 2L))
+    expect_true(same_bits(rws_unserialize(hidden), list(small, zeros, tiny)))
+
     # a vector of another length, or one that is only near, gives nothing
     for (other in list(root[-1L], root * (1 + 1e-3))) {
       apart <- rws_serialize(list(other, m), "compact")
@@ -265,6 +273,25 @@ test_that("a column that is no decimal is taken from a vector written before the
     expect_true(has_replay(plain))
     expect_gt(length(plain), length(after) + 6 * n)
     expect_true(same_bits(rws_unserialize(plain), list(root, m)))
+  })
+})
+
+test_that("the columns after one written as it is are replayed", {
+  skip_if_not(replays_qr())
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    # The third column is no decimal. The two after it take a step with
+    # it, and their scalars follow those of the second in the stream.
+    m <- fixture_householder(fixture_model_matrix()[, c(1L, 2L, 6L, 4L, 5L)])
+    bytes <- rws_serialize(m, "compact")
+    marker <- as.raw(c(246, rep(255, 8), 1))
+    found <- 0L
+    for (flags in 0:1) {
+      layout <- c(marker, varints(c(1100L, 5L)), as.raw(c(flags, 1, 1, 0, 1, 1)))
+      found <- found + length(grepRaw(layout, bytes, fixed = TRUE, all = TRUE))
+    }
+    expect_identical(found, 1L)
+    expect_true(same_bits(rws_unserialize(bytes), m))
   })
 })
 

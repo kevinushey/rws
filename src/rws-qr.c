@@ -844,6 +844,8 @@ static void settle(qr_work* work, size_t k, double reciprocal, axpy_fn axpy, dou
           wrong = now;
           best = t[l];
         }
+        if (wrong == 0)
+          break;
       }
       t[l] = best;
       axpy(work->state, work->settled + l * count, t[l], count);

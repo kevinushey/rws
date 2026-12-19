@@ -43,12 +43,17 @@ no name, and no other part of the fit.
    below its diagonal is not a QR matrix. This rules out most other
    matrices within a few rows.
 2. The product Q R gives each column of the model matrix to within
-   rounding. A column is known to the bit if every element below the
-   first p rows is within 0.01 of a decimal with up to six places, or if
-   the whole column is within a millionth of a vector with as many rows
-   that the stream already holds as a
+   rounding. A column is known to the bit if it is decimals of up to six
+   places: for some number of places, every element below the first p
+   rows, times that power of ten, is within 0.01 of a whole number, and
+   within a millionth of the column's largest element times that power.
+   It is also known if it is within a millionth of a vector with as many
+   rows that the stream already holds as a
    [derived key](columns.md): a predictor that is no decimal is often a
-   column of a data frame written before the fit. Any other column is
+   column of a data frame written before the fit. That is a millionth of
+   each element, and for the small ones of 1, or of the column's largest
+   element if that is less. Only the rows below the first p are
+   compared, since no reader uses the others. Any other column is
    written as it is.
 3. If the first column is no decimal, each row may have a scale: the
    element that the first column's last step divided. Up to three

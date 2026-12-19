@@ -502,6 +502,17 @@ bool rws_derived_near(const rws_histories* histories, size_t rows, size_t from, 
   if (!h || !histories->derive)
     return false;
 
+  /* Near is a millionth of an element, and for the small ones of 1, or
+     of the largest if that is less: a vector of zeros is not near a
+     column of small values. */
+  double least = 0;
+  for (size_t i = from; i < rows && least < 1; i++) {
+    if (fabs(x[i]) > least)
+      least = fabs(x[i]);
+  }
+  if (least > 1)
+    least = 1;
+
   unsigned found[RWS_DERIVED_KEYS];
   unsigned k = candidates(h, rows, 0, rows, found);
   for (unsigned j = 0; j < k; j++) {
@@ -510,7 +521,7 @@ bool rws_derived_near(const rws_histories* histories, size_t rows, size_t from, 
     for (; i < rows; i++) {
       /* an infinite element would be within an infinite distance of any */
       double value = number(key->data, key->width, i);
-      if (!isfinite(value) || !(fabs(value - x[i]) <= 1e-6 * (fabs(value) > 1 ? fabs(value) : 1)))
+      if (!isfinite(value) || !(fabs(value - x[i]) <= 1e-6 * (fabs(value) > least ? fabs(value) : least)))
         break;
     }
     if (i < rows)
