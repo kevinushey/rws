@@ -784,9 +784,8 @@ static SEXP read_atomic(rws_reader* r, uint8_t tag, SEXPTYPE type, size_t elemen
   if (length == RWS_RECYCLED_MARKER) {
     if (!(r->block_versions & RWS_VERSION_RECYCLED) || type != REALSXP)
       rws_corrupt("invalid recycled table");
-    PROTECT(rws_read_recycled(r));
+    PROTECT(rws_read_recycled(r, &length));
     protected++;
-    length = rws_get_varint(r);
   }
   uint8_t kind = tag & RWS_KIND_MASK;
   const rws_payload* source = NULL;

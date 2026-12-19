@@ -278,12 +278,12 @@ typedef struct rws_header {
    and 30 as well, and its reader keeps those columns from the start. */
 #define RWS_VERSION_MAPPED_KEYS RWS_FEATURE(37)
 /* A derived key less, or over, a table that is recycled along it, as
-   sweep() and scale() compute an array. The tables come ahead of the
+   sweep() and scale() compute an array. The tables come in place of the
    length of the double vector whose blocks use them: a byte of
    RWS_RECYCLED_*, how many consecutive elements share an entry, the
-   number of entries, and one payload holding the entries of each table
-   as doubles, those subtracted first. A file sets bit 14 as well. See
-   rws-derived.c. */
+   number of entries, that length, and one payload holding the entries of
+   each table as doubles, those subtracted first. A file sets bit 14 as
+   well. See rws-derived.c. */
 #define RWS_VERSION_RECYCLED RWS_FEATURE(40)
 #define RWS_RECYCLED_FIRST 11
 #define RWS_RECYCLED_MARKER (UINT64_MAX - 9)

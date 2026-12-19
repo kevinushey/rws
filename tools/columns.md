@@ -112,7 +112,8 @@ support for any other features it uses.
   layout or a missing mask is measured against the blocks and the table
   together, and has no use for a table: the table is written only if the
   array is written as ordinary blocks. Each block then tries the table
-  next to the other methods. The reader subtracts
+  after its other encodings, so that those are chosen as they would be
+  without it. The reader subtracts
   and divides as R does, with a separate binary64 rounding after each, and
   the same refusal applies as for the fits. A key or a result that is not
   finite predicts zero.

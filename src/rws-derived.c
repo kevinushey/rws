@@ -716,6 +716,20 @@ size_t rws_encode_sums(rws_writer* w, const uint8_t* data, size_t n, unsigned wi
 #define ENTRIES 16
 #define MEMBERS 8
 
+/* The 'index'-th of a sequence of positions below 'size' that no shape of
+   array lines up with. Evenly spaced positions can all be one row of a
+   grid, such as the pole of a map, or a row that is missing; so can the
+   low bits of a product, when 'size' is a power of two as the extents of
+   arrays often are. */
+static size_t scatter(uint64_t index, size_t size)
+{
+  uint64_t x = (index + 1) * UINT64_C(0x9E3779B97F4A7C15);
+  x ^= x >> 32;
+  x *= UINT64_C(0xD6E8FEB86659FD93);
+  x ^= x >> 32;
+  return (size_t) (x % size);
+}
+
 /* How many of the first 'limit' elements take an entry. */
 static size_t members(const rws_recycled* t, size_t entry, size_t limit)
 {
@@ -764,24 +778,20 @@ static bool recycles(const rws_recycled* t, unsigned table, const source* key, c
   bool varied = false;
   double first = 0, first_slack = 0;
   for (size_t s = 0; s < sampled; s++) {
-    /* scattered: evenly spaced entries can all be one row of a grid,
-       such as the pole of a map, where the entries are equal */
-    size_t entry = t->entries <= ENTRIES ? s : (size_t) (s * UINT64_C(0x9E3779B97F4A7C15) % t->entries);
+    size_t entry = t->entries <= ENTRIES ? s : scatter(s, t->entries);
     size_t size = members(t, entry, limit);
     if (size < 2)
       continue;
 
-    /* Three members, scattered as well and differently for each entry.
-       The first member of every entry, or the last, can be a row that is
-       missing, and members a fixed step apart can share an entry of the
-       table that the array really has, which a smaller one is tried
-       ahead of. */
+    /* Three members, differently for each entry. Members a fixed step
+       apart can share an entry of the table that the array really has,
+       which a smaller one is tried ahead of. */
     size_t picks[3];
     double value = 0, value_slack = 0;
     unsigned valid = 0;
     bool same = true;
     for (unsigned j = 0; j < 3; j++) {
-      picks[j] = (size_t) ((3 * s + j + 1) * UINT64_C(0x9E3779B97F4A7C15) % size);
+      picks[j] = scatter(3 * s + j, size);
       if ((j > 0 && picks[j] == picks[0]) || (j > 1 && picks[j] == picks[1]))
         continue;
 
@@ -871,9 +881,7 @@ static void recover(
     size_t n = size < MEMBERS ? size : MEMBERS;
     double x[MEMBERS], y[MEMBERS];
     for (size_t k = 0; k < n; k++) {
-      /* scattered, as in recycles(): members a fixed step apart can all
-         be zeros, or missing */
-      size_t pick = size <= MEMBERS ? k : (size_t) ((entry * MEMBERS + k + 1) * UINT64_C(0x9E3779B97F4A7C15) % size);
+      size_t pick = size <= MEMBERS ? k : scatter(entry * MEMBERS + k, size);
       size_t i = member(t, entry, pick);
       x[k] = number(key->data, key->width, i);
       y[k] = data[i];
@@ -888,9 +896,7 @@ static bool follows(const rws_recycled* t, const source* key, const double* data
 {
   unsigned used = 0, close = 0;
   for (unsigned s = 0; s < SAMPLE; s++) {
-    /* scattered, as in recycles(): evenly spaced elements can all be one
-       row of the matrix, which may be missing */
-    size_t i = (size_t) (s * UINT64_C(0x9E3779B97F4A7C15) % limit);
+    size_t i = scatter(s, limit);
     size_t entry = i / t->step % t->entries;
     double x = number(key->data, key->width, i), y = data[i];
     if (!isfinite(x) || !isfinite(y))
@@ -1015,7 +1021,7 @@ SEXP rws_find_recycled(rws_writer* w, const double* data, size_t n, const rws_ar
     /* one entry for each column of a matrix */
     if (shape->center && shape->scale && shape->n_extents == 2) {
       size_t step = shape->extents[0];
-      t = (rws_recycled) { shape->center, shape->scale, step, reached(step, shape->extents[1], limit), found[j] };
+      t = (rws_recycled) { shape->center, shape->scale, step, reached(step, shape->extents[1], limit), found[j], 0 };
       if (t.entries >= 2 && follows(&t, key, data, limit)) {
         tables = RWS_RECYCLED_SUBTRACT | RWS_RECYCLED_DIVIDE;
         scaled = true;
@@ -1024,7 +1030,7 @@ SEXP rws_find_recycled(rws_writer* w, const double* data, size_t n, const rws_ar
     }
 
     for (unsigned s = 0; s < shapes && !tables; s++) {
-      t = (rws_recycled) { NULL, NULL, tried[s].step, reached(tried[s].step, tried[s].entries, limit), found[j] };
+      t = (rws_recycled) { NULL, NULL, tried[s].step, reached(tried[s].step, tried[s].entries, limit), found[j], 0 };
       if (t.entries < 2)
         continue;
 
@@ -1062,12 +1068,20 @@ SEXP rws_find_recycled(rws_writer* w, const double* data, size_t n, const rws_ar
   return space;
 }
 
-/* Write the tables that rws_find_recycled() returned, if any, ahead of
-   the length of the array whose blocks follow. */
-void rws_write_recycled(rws_writer* w, SEXP tables)
+/* Write the length of an array of 'n' doubles, after the tables that
+   rws_find_recycled() returned for it, if any. The blocks of the array
+   follow.
+
+   A block without a filter that is short ends the run of text that a
+   later string may take a prefix from. So the length comes ahead of the
+   entries, where it is buffered with the marker, and entries too few to
+   filter are buffered with it. */
+void rws_write_recycled(rws_writer* w, SEXP tables, size_t n)
 {
-  if (tables == R_NilValue)
+  if (tables == R_NilValue) {
+    rws_put_varint(w, n);
     return;
+  }
 
   /* a reader has to know the marker whether or not a block uses the tables */
   const rws_recycled* t = &w->prediction.recycled;
@@ -1076,15 +1090,21 @@ void rws_write_recycled(rws_writer* w, SEXP tables)
   rws_put_u8(w, (uint8_t) ((t->subtract ? RWS_RECYCLED_SUBTRACT : 0) | (t->divide ? RWS_RECYCLED_DIVIDE : 0)));
   rws_put_varint(w, t->step);
   rws_put_varint(w, t->entries);
-  rws_category(w, RWS_STAT_numeric);
-  rws_writer_flush(w, 1);
+  rws_put_varint(w, n);
+
+  size_t bytes = (size_t) XLENGTH(tables) * 8;
+  if (bytes < RWS_FILTER_MIN_SIZE) {
+    rws_put_bytes(w, REAL(tables), bytes);
+    return;
+  }
 
   /* Tables are no vector of the stream, and enter no history. */
+  rws_category(w, RWS_STAT_numeric);
+  rws_writer_flush(w, 1);
   rws_prediction saved = w->prediction;
   memset(&w->prediction, 0, sizeof(w->prediction));
-  rws_matrix_blocks(w, (const uint8_t*) REAL(tables), (size_t) XLENGTH(tables) * 8, 8);
+  rws_matrix_blocks(w, (const uint8_t*) REAL(tables), bytes, 8);
   w->prediction = saved;
-  rws_category(w, RWS_STAT_metadata);
 }
 
 size_t rws_encode_recycled(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest)
@@ -1107,8 +1127,8 @@ size_t rws_encode_recycled(rws_writer* w, const uint8_t* data, size_t n, unsigne
 
 /* What follows RWS_RECYCLED_MARKER. Returns the vector that holds the
    tables, for the caller to protect until the vector they are for is
-   read. */
-SEXP rws_read_recycled(rws_reader* r)
+   read, and gives what the stream has for that vector's length. */
+SEXP rws_read_recycled(rws_reader* r, uint64_t* length)
 {
   uint8_t tables = rws_get_u8(r);
   uint64_t step = rws_get_varint(r);
@@ -1118,12 +1138,13 @@ SEXP rws_read_recycled(rws_reader* r)
       entries < 2 || entries > r->input_size / 8 / count || entries > (uint64_t) R_XLEN_T_MAX / count)
     rws_corrupt("invalid recycled table");
 
+  *length = rws_get_varint(r);
   SEXP space = PROTECT(Rf_allocVector(REALSXP, (R_xlen_t) (entries * count)));
   double* values = REAL(space);
   rws_get_bytes(r, values, (size_t) (entries * count) * 8);
 
   rws_recycled* t = &r->recycled;
-  *t = (rws_recycled) { NULL, NULL, (size_t) step, (size_t) entries, 0 };
+  *t = (rws_recycled) { NULL, NULL, (size_t) step, (size_t) entries, 0, 0 };
   if (tables & RWS_RECYCLED_SUBTRACT) {
     t->subtract = values;
     values += entries;

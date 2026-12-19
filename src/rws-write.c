@@ -512,8 +512,7 @@ static void write_atomic(
       if (!written && w->policy.try_masks)
         written = rws_write_masked(w, data, (size_t) n, kind, cost);
       if (!written) {
-        rws_write_recycled(w, tables);
-        rws_put_varint(w, (uint64_t) n);
+        rws_write_recycled(w, tables, (size_t) n);
         rws_category(w, width == 1 ? RWS_STAT_raw : RWS_STAT_numeric);
         rws_put_payload(w, data, size, width, kind);
       }
