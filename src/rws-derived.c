@@ -622,12 +622,12 @@ static bool agrees(double prediction, double y, unsigned width)
  * fitted values follows from the other two, give or take the last bits
  * of a double. Totals stored next to their parts are similar. Count, for
  * every pair of keys, the sampled rows that their sum or difference
- * comes close to. candidates() gives at most CANDIDATES keys, so a
- * sampled row compares at most 3,384 predictions; tools/columns.md has the
- * time this takes. A true identity holds on every row, and the
- * corrections absorb the rows it misses by rounding. Dummy variables can
- * agree by chance, which the comparison of complete blocks in
- * write_block() catches.
+ * comes close to. candidates() gives at most CANDIDATES keys, or 3,384
+ * sums and differences, and most of those miss on the first rows they are
+ * compared on; tools/columns.md has the time this takes. A true identity
+ * holds on every row, and the corrections absorb the rows it misses by
+ * rounding. Dummy variables can agree by chance, which the comparison of
+ * complete blocks in write_block() catches.
  */
 size_t rws_encode_sums(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest)
 {
@@ -645,36 +645,38 @@ size_t rws_encode_sums(rws_writer* w, const uint8_t* data, size_t n, unsigned wi
   for (unsigned a = 0; a < k; a++)
     keys[a] = resolve(h, found[a]);
 
-  /* The first index is the method less SUM. Sums are symmetric, so
-     only pairs with a < b count them. */
-  uint8_t votes[2][CANDIDATES][CANDIDATES] = { { { 0 } } };
+  /* The rows a pair is compared on: those of the sample with a finite
+     target. */
+  double y[SAMPLE];
+  double x[CANDIDATES][SAMPLE];
   unsigned used = 0;
   for (unsigned s = 0; s < SAMPLE; s++) {
     size_t i = s * count / SAMPLE;
-    double y = number(data, width, i);
-    if (!isfinite(y))
+    y[used] = number(data, width, i);
+    if (!isfinite(y[used]))
       continue;
-    used++;
-    double x[CANDIDATES];
     for (unsigned a = 0; a < k; a++)
-      x[a] = number(keys[a]->data, keys[a]->width, start + i);
-    for (unsigned a = 0; a < k; a++) {
-      for (unsigned b = 0; b < k; b++) {
-        if (a < b)
-          votes[0][a][b] += agrees(combine(x[a], x[b], SUM), y, width);
-        if (a != b)
-          votes[1][a][b] += agrees(combine(x[a], x[b], DIFFERENCE), y, width);
-      }
-    }
+      x[a][used] = number(keys[a]->data, keys[a]->width, start + i);
+    used++;
   }
+  if (used < SAMPLE / 2)
+    return 0;
 
-  /* Ties go to the newest keys and to sums. */
-  unsigned best = 0, method = 0, first = 0, second = 0;
+  /* A pair wins with at most 'allowed' misses, so it is dropped at one
+     more: most pairs of unrelated keys miss on the first rows. The pair
+     with the fewest misses wins, and ties go to the newest keys and to
+     sums. Sums are symmetric, so only pairs with a < b count them. */
+  unsigned allowed = used / 8, fewest = allowed + 1, method = 0, first = 0, second = 0;
   for (unsigned m = 0; m < 2; m++) {
     for (unsigned a = 0; a < k; a++) {
-      for (unsigned b = 0; b < k; b++) {
-        if (votes[m][a][b] > best) {
-          best = votes[m][a][b];
+      for (unsigned b = m ? 0 : a + 1; b < k; b++) {
+        if (a == b)
+          continue;
+        unsigned missed = 0;
+        for (unsigned i = 0; i < used && missed < fewest; i++)
+          missed += !agrees(combine(x[a][i], x[b][i], SUM + m), y[i], width);
+        if (missed < fewest) {
+          fewest = missed;
           method = SUM + m;
           first = a;
           second = b;
@@ -682,7 +684,7 @@ size_t rws_encode_sums(rws_writer* w, const uint8_t* data, size_t n, unsigned wi
       }
     }
   }
-  if (used < SAMPLE / 2 || best < used - used / 8)
+  if (fewest > allowed)
     return 0;
 
   plan p;

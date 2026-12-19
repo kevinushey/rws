@@ -245,6 +245,36 @@ test_that("sums are tried when seven in eight usable sampled rows agree", {
   })
 })
 
+test_that("sums and differences that agree as often go to sums and the newest keys", {
+  compression_test({
+    skip_if_not(packs_decimals())
+    Sys.setenv(RWS_DERIVED = 1)
+    set.seed(169)
+    a <- rnorm(40000L)
+    b <- rnorm(length(a))
+
+    # b + a and c - b agree on every sampled row.
+    c <- a + 2 * b
+    x <- list(a, b, c, a + b)
+    bytes <- rws_serialize(x, "compact")
+    at <- derived_headers(bytes)
+    expect_identical(bytes[at], as.raw(c(9, 9)))
+    expect_identical(bytes[at + 1L], as.raw(c(2, 2)))
+    expect_identical(bytes[at + 2L], as.raw(c(3, 3)))
+    expect_true(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE))
+
+    # So do b + a and the older (b - 1) + (a + 1). a and b are affine
+    # blocks of those.
+    x <- list(a + 1, b - 1, a, b, a + b)
+    bytes <- rws_serialize(x, "compact")
+    at <- tail(derived_headers(bytes), 2L)
+    expect_identical(bytes[at], as.raw(c(9, 9)))
+    expect_identical(bytes[at + 1L], as.raw(c(1, 1)))
+    expect_identical(bytes[at + 2L], as.raw(c(2, 2)))
+    expect_true(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE))
+  })
+})
+
 test_that("columns written through a row map are keys for later derived blocks", {
   compression_test({
     skip_if_not(packs_decimals())
