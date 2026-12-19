@@ -47,9 +47,9 @@ with_and_without_replay <- function(x) {
 }
 
 # 'm' with its first element above the diagonal moved further than a BLAS
-# that sums a dot product in another order moves it. The scalars of the
-# steps can then not be pinned by the rows above the diagonal, and the
-# search has to find them.
+# that sums a dot product in another order moves it. Where the reflection
+# below it is not zero, the scalar that the element pins gets the rows
+# below the diagonal wrong, and the search has to find the scalars.
 off_above <- function(m) {
   m[1L, 2L] <- m[1L, 2L] + 2^-30
   m
