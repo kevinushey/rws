@@ -250,6 +250,24 @@ test_that("a column that repeats itself further apart than a block is weighed wi
   expect_identical(bytes$with, bytes$without)
 })
 
+test_that("a column whose strings an earlier vector has in the same order keeps them", {
+  scope_envvars(compression_switches)
+  scope_envvars(RWS_LARGE_DICTIONARIES = "0")
+  # The strings match the earlier vector's in the writer's text prefix.
+  # Coded, the list took 12% more.
+  ids <- 1L + fixture_keys(50000L) %% 5000L
+  labels <- sprintf("label-%05d", ids)
+  x <- data.frame(key = (ids - 1L) %/% 16L, label = labels, stringsAsFactors = FALSE)
+  alone <- with_and_without_contexts(x)
+  expect_true(has_large_contexts(alone$with))
+
+  y <- list(paste0(labels, ""), x)
+  bytes <- with_and_without_contexts(y)
+  expect_false(has_large_contexts(bytes$with))
+  expect_identical(bytes$with, bytes$without)
+  expect_identical(rws_unserialize(bytes$with), y)
+})
+
 test_that("a coded dictionary can have more labels than a region of chunks", {
   scope_envvars(compression_switches)
   # More labels than RWS_CHUNK_LABELS, which take the dictionary's table
@@ -518,4 +536,5 @@ test_that("a reader takes a coded dictionary of more strings than any other dict
     read_context_stream(symbols, strings, tag = 29L, payload = payload),
     "invalid string dictionary size"
   )
+
 })

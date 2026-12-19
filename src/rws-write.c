@@ -681,7 +681,7 @@ typedef struct text_trial {
   uint32_t known;        /* strings of the stream, as far as the trial has come */
   text_context* context; /* NULL for a trial that neither uses nor leaves one */
   bool flushed;          /* past its first block */
-  bool chained;          /* every block matched against the context, not just the first */
+  rws_prefix* window;    /* if not NULL, the text before each block: see reference_cost() */
   bool deltas;           /* references as steps, as write_strings() can write them */
   uint32_t previous;     /* the id the next step is from */
 } text_trial;
@@ -710,17 +710,28 @@ static void trial_flush(text_trial* trial)
      still chose better on the inputs of tools/large-dictionaries.md than
      compressing each region alone. Only the first block of a trial is
      given that, so that the blocks of one region count the same with a
-     dictionary and without; a chained trial gives every block the one
-     before it instead: see reference_cost(). */
+     dictionary and without. */
   text_context* context = trial->context;
   if (context != NULL) {
-    if ((!trial->flushed || trial->chained) && context->size >= RWS_PREFIX_MIN_SIZE && n >= RWS_PREFIX_MIN_SIZE) {
+    if (!trial->flushed && context->size >= RWS_PREFIX_MIN_SIZE && n >= RWS_PREFIX_MIN_SIZE) {
       size_t matched = rws_zstd_prefix(space->encoder, space->work, n, context->bytes, context->size, compressed, n);
       if (matched != 0 && matched + sizeof(uint32_t) < found)
         found = matched + sizeof(uint32_t);
     }
     memcpy(context->bytes, space->work, n);
     context->size = n;
+  }
+
+  /* as rws_compress() matches a block of text */
+  rws_prefix* window = trial->window;
+  if (window != NULL) {
+    if (window->size >= RWS_PREFIX_MIN_SIZE && n >= RWS_PREFIX_MIN_SIZE) {
+      const uint8_t* before = rws_prefix_suffix(window, window->size, (uint8_t*) space->codes);
+      size_t matched = rws_zstd_prefix(space->encoder, space->work, n, before, window->size, compressed, n);
+      if (matched != 0 && matched + sizeof(uint32_t) < found)
+        found = matched + sizeof(uint32_t);
+    }
+    rws_keep_prefix(window, space->work, n);
   }
 
   trial->size += found;
@@ -1054,6 +1065,20 @@ static bool dictionary_saves(rws_writer* w, const SEXP* strings, R_xlen_t n, SEX
 
 static bool ordered_references(rws_writer* w, const SEXP* strings, R_xlen_t n);
 
+/* 'window', whose bytes have room for RWS_PREFIX_SIZE, gets what the
+   writer would match its next block against: the text it has kept, and
+   what it has yet to write as a block. */
+static void start_window(rws_writer* w, rws_prefix* window)
+{
+  window->size = 0;
+  if (w->prefix.size != 0) {
+    const uint8_t* kept = rws_prefix_suffix(&w->prefix, w->prefix.size, (uint8_t*) w->workspace.codes);
+    rws_keep_prefix(window, kept, w->prefix.size);
+  }
+  size_t pending = w->size < RWS_PREFIX_SIZE ? w->size : RWS_PREFIX_SIZE;
+  rws_keep_prefix(window, w->buffer + (w->size - pending), pending);
+}
+
 /*
  * What the 'n' strings of a column take as write_strings() writes them,
  * less what its 'count' labels take as a dictionary writes them, which
@@ -1061,20 +1086,20 @@ static bool ordered_references(rws_writer* w, const SEXP* strings, R_xlen_t n);
  * chunk_saves() tries them. The writer's dictionary table has the index
  * of each label.
  *
- * Where the writer matches a block of text against the blocks before it
- * (rws_keep_prefix()), each block of a trial is matched against the one
- * before it, which stands for them. A column that repeats itself further
- * apart than a block draws on them: 38,100 labels in a sequence of
- * 100,000 rows, four times over, were coded at 51% more bytes than their
- * strings took.
+ * Where the writer matches a block of text against the text before it
+ * (rws_keep_prefix()), each trial does too, from a copy of what the writer
+ * has kept and has yet to write as a block. Strings can draw on that
+ * text: 38,100 labels in a sequence of 100,000 rows, four times over,
+ * were coded at 51% more bytes than their strings took, and a table of
+ * strings that an earlier vector has in the same order at 12% more.
  */
 static size_t reference_cost(rws_writer* w, const SEXP* strings, size_t n, const SEXP* labels, size_t count, size_t* kept_size)
 {
   const rws_table* table = &w->dictionary;
-  uint8_t* room = rws_writer_scratch(w, count * sizeof(uint32_t) + RWS_BLOCK_SIZE);
+  bool prefix = w->policy.try_prefix;
+  uint8_t* room = rws_writer_scratch(w, count * sizeof(uint32_t) + (prefix ? RWS_PREFIX_SIZE : 0));
   uint32_t* references = (uint32_t*) room;
-  text_context before = { room + count * sizeof(uint32_t), 0 };
-  text_context* context = w->policy.try_prefix ? &before : NULL;
+  rws_prefix window = { room + count * sizeof(uint32_t), 0, 0, 0 };
   uint32_t next = w->n_strings;
   for (size_t j = 0; j < count; j++) {
     SEXP label = labels[j];
@@ -1084,16 +1109,19 @@ static size_t reference_cost(rws_writer* w, const SEXP* strings, size_t n, const
       references[j] = next++;
   }
 
-  text_trial plain = { w, w->workspace.work, 0, w->n_strings, context, false };
-  plain.chained = true;
+  if (prefix)
+    start_window(w, &window);
+  text_trial plain = { w, w->workspace.work, 0, w->n_strings, NULL, false };
+  plain.window = prefix ? &window : NULL;
   plain.deltas = ordered_references(w, strings, (R_xlen_t) n);
   for (size_t i = 0; i < n; i++)
     trial_string(&plain, strings[i], references[table->ids[rws_table_find(table, strings[i])]]);
   trial_flush(&plain);
 
-  before.size = 0;
-  text_trial kept = { w, w->workspace.work, 0, w->n_strings, context, false };
-  kept.chained = true;
+  if (prefix)
+    start_window(w, &window);
+  text_trial kept = { w, w->workspace.work, 0, w->n_strings, NULL, false };
+  kept.window = prefix ? &window : NULL;
   for (size_t j = 0; j < count; j++)
     trial_string(&kept, labels[j], references[j]);
   trial_flush(&kept);
