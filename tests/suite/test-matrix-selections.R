@@ -153,11 +153,19 @@ test_that("a selection is checked in every bit of every element", {
       }
     }
 
-    # Two signs changed in one row leave the hash of the row as it was,
-    # so only the comparison of the bytes tells the rows apart.
-    changed <- x[2:120, ]
-    changed[7, c(3, 90)] <- -changed[7, c(3, 90)]
-    v <- list(x, changed)
+    # A row with the hash of its source row, so only the comparison of the
+    # bytes tells the rows apart. Its first element is the source's, for
+    # the first look. This double's bits times the hash's multiplier are
+    # 1 modulo 2^64, so in the second column it gives a hash of 1 where +0
+    # gives 0, and the lowest bit of the third column flipped cancels that.
+    inverse <- readBin(as.raw(c(0x3d, 0x73, 0x37, 0x99, 0xe1, 0x83, 0xde, 0xf1)), "double", endian = "little")
+    y <- x
+    y[8L, 1:2] <- 0
+    changed <- y[2:120, ]
+    third <- writeBin(changed[7L, 3L], raw(), endian = "little")
+    third[1L] <- xor(third[1L], as.raw(1))
+    changed[7L, 2:3] <- c(inverse, readBin(third, "double", endian = "little"))
+    v <- list(y, changed)
     bytes <- rws_serialize(v, "compact")
     expect_false(has_selection(bytes))
     expect_identical(bits(rws_unserialize(bytes)[[2]]), bits(changed))
