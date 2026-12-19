@@ -78,6 +78,9 @@ test_that("a row map shares the exact history without changing older predictor s
     expect_true(has_row_map(only))
     expect_false(has_feature(only, 14))
     expect_identical(rws_unserialize(only), input)
+    # a row map's keys stay in the vectors read without derived blocks too
+    expect_identical(read_copies(only), 0)
+    expect_true(read_holds(only) > 0)
 
     Sys.setenv(RWS_DERIVED = 1)
     both <- rws_serialize(input, "compact")
