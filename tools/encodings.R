@@ -8,7 +8,8 @@
 # the encoding off with its switch, or writes in a mode that skips it. The
 # second uses the defaults of the mode that enables it. Times are the
 # minimum of several runs in milliseconds. A case whose sizes match means
-# the encoding never won on that input. Needs bench.
+# the encoding never won on that input. Installs bench where missing: see
+# tools/packages.R.
 #
 # An input that does not come back as it was written stops the run, and is
 # saved in the working directory: see tools/round-trip.R.
@@ -16,6 +17,8 @@
 library(rws)
 
 source(file.path("tools", "round-trip.R"))
+source(file.path("tools", "packages.R"))
+install_missing("bench")
 
 if (any(startsWith(names(Sys.getenv()), "RWS_")))
   stop("unset the RWS_ environment variables before measuring")

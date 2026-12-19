@@ -52,14 +52,16 @@
 # working directory, and what a second read and write of it give is
 # reported: see tools/round-trip.R.
 #
-# Needs R 4.1 or later and what the selected workspaces declare. Downloads
-# are kept between runs. Not run in CI; tools/test-compare-builds.R tests
-# the parts that need no build.
+# Needs R 4.1 or later. The packages that the selected workspaces declare
+# are installed with renv::install() where missing (see tools/packages.R),
+# and downloads are kept between runs. Not run in CI;
+# tools/test-compare-builds.R tests the parts that need no build.
 
 # The functions live apart from the global environment, where workspaces are
 # built, so that no variable of a workspace can mask them or what they call.
 compare_builds <- new.env(parent = parent.env(globalenv()))
 sys.source(file.path("tools", "round-trip.R"), envir = compare_builds)
+sys.source(file.path("tools", "packages.R"), envir = compare_builds)
 
 local(envir = compare_builds, {
   usage <- "usage: Rscript tools/compare-builds.R [options] <before library> <after library>"
@@ -130,13 +132,11 @@ local(envir = compare_builds, {
     workspaces[selected]
   }
 
-  # Check every selected workspace before measuring any, so that a missing
-  # package or download does not stop a run halfway.
+  # Install and download what every selected workspace needs before
+  # measuring any, so that a missing package or download does not stop a
+  # run halfway.
   prepare <- function(workspaces, data) {
-    packages <- unique(unlist(lapply(workspaces, `[[`, "packages")))
-    missing <- packages[!vapply(packages, requireNamespace, TRUE, quietly = TRUE)]
-    if (length(missing) > 0)
-      stop("install these packages first: ", paste(missing, collapse = ", "))
+    install_missing(unique(unlist(lapply(workspaces, `[[`, "packages"))))
 
     dir.create(data, recursive = TRUE, showWarnings = FALSE)
     options(timeout = max(600, getOption("timeout")))
