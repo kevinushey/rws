@@ -220,6 +220,10 @@ replays_qr <- function() {
 # to the bit all the same, but the tests do not count on how many bytes
 # they take (tools/qr-replay.md).
 own_blas <- function() {
+  # R names no BLAS on Windows, where it loads the Rblas.dll it came with.
+  if (.Platform$OS.type == "windows")
+    return(TRUE)
+
   grepl("Rblas", extSoftVersion()[["BLAS"]], fixed = TRUE)
 }
 

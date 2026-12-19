@@ -148,7 +148,10 @@ with as many coefficients takes.
   (`own_blas()` in `tests/suite/helper.R`), and of the matrices that
   `tests/fixtures/values.R` computes in R arithmetic. With another BLAS
   they ask that a fit comes back to the bit in no more bytes than
-  without the replay.
+  without the replay. The Ubuntu check jobs run with OpenBLAS, which is
+  the system BLAS that R is installed with there (0.3.32 on x86-64, and
+  0.3.26 under R 3.6). They passed while the tests still asked for a
+  replay and a size of every fit.
 - Moving one scalar at a time costs most where it helps least: a column
   of k steps that no move mends costs its sampled rows times the square
   of k. The moves of a matrix are therefore given 64 steps on an element
