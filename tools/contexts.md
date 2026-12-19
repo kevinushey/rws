@@ -4,8 +4,9 @@ Compact mode can code a column of a data frame from what the columns
 before it, and the row before, make likely (#476). Set `RWS_CONTEXTS=0`
 to skip the trial, or `RWS_CONTEXTS=1` to try it in balanced mode. Fast
 and uncompressed writes skip it. The reader always recognizes the
-layout. Only a file that uses it sets feature bit 46, so older readers
-reject those files before restoring workspace bindings.
+layout. Only a file that uses it sets feature bit 46, and bit 47 as well
+for a string column of more labels than a local dictionary holds (#485),
+so older readers reject those files before restoring workspace bindings.
 
 ## Why
 
@@ -73,14 +74,18 @@ The model byte holds the weight's power of two in its first two bits,
 and in the third whether the counts of every context go up. A string
 dictionary (`RWS_STR_DICT`) has the same fields in place of its rows and
 labels, then its labels as strings, then the coded bytes of its indices.
+A coded dictionary can have more labels than the 4,096 of an ordinary
+one (#485). A file that has one sets bit 47 as well.
 
-The reader rejects a stream without bit 46; a layout on a vector of
-another kind; rows outside 1,024 to 2,097,152; no distinct values or more
-than rows; a model byte with another bit set or a weight of 8; more than
-three contexts; a key that is not in the history or has another number
-of rows; fewer than 8 coded bytes, or fewer than the rows need; coded
-bytes that the decoder ends before or after; and numbers that use more
-or fewer distinct values than the stream gave.
+The reader rejects a stream without bit 46; bit 47 without bit 46 or
+without dictionaries; a layout on a vector of another kind; rows outside
+1,024 to 2,097,152; no distinct values or more than rows; a dictionary of
+more than 4,096 labels without bit 47; a model byte with another bit set
+or a weight of 8; more than three contexts; a key that is not in the
+history or has another number of rows; fewer than 8 coded bytes, or
+fewer than the rows need; coded bytes that the decoder ends before or
+after; and numbers that use more or fewer distinct values than the
+stream gave.
 
 ## The history of keys
 
@@ -99,9 +104,10 @@ reader has them in.
 The trial runs on a column of a data frame, after the matrix trials,
 with 1,024 to 2,097,152 rows and at least two distinct values. A
 logical, integer or double column can have no more distinct values than
-a quarter of its rows. A character column takes the trial only when it
-takes a local dictionary, which holds up to 4,096 labels and at most one
-for every two elements.
+a quarter of its rows. A character column takes the trial when it takes
+a local dictionary, which holds up to 4,096 labels and at most one for
+every two elements, and when it has more labels but no more than a
+quarter of its rows; see [More labels](#more-labels).
 
 1. It takes a sample of 16,384 rows in eight runs spread over the
    column, so that the row before is usually the one before.
@@ -123,6 +129,35 @@ so the coded bytes must be at least a 16,384th of the rows: a column
 that the model all but knows is left to its blocks past about a million
 rows, which take little for it anyway. A one-column dictionary or a missing mask has to beat the coded
 size, not the blocks', to be used instead.
+
+### More labels
+
+A character column of more labels than a local dictionary holds has no
+blocks of indices to beat, since no other dictionary can have so many
+labels. It is written as its strings one by one, or in chunks of 65,536
+rows with up to 16,384 labels each ([large-dictionaries.md](large-dictionaries.md)).
+Its labels cost about the same in all three, so the coded indices have
+to beat what the others take beyond them:
+
+1. The column is tried as text, as the strings are written one by one,
+   and so are its labels alone. The coded indices have to beat the
+   difference by the margin above, a sixteenth of it and a byte for
+   every 64 rows.
+2. If they also beat the indices as blocks, as a dictionary of all the
+   labels would have them, by the margin, the column is coded. Those
+   stand for chunks, whose indices are blocks too.
+3. If not, the column is coded only if chunks would not be used:
+   if the trial that `write_chunks()` makes of the column's first
+   region finds that a dictionary does not save there.
+
+Each of the other two alone chose worse. Beating only the strings,
+`playerID` of the Lahman batting table, whose rows run by player, was
+coded: 122,463 bytes in the table, where chunks wrote it in 88,857, and
+the baseball workspace came out 0.7% larger. Beating only the blocks,
+`h_geocode` of the commutes table was left as it was: its indices came
+to 633,550 bytes as blocks and 603,721 coded, but chunks lose on it to
+the strings, which wrote 758,340 bytes. Coded, the table came to
+1,090,424 bytes instead of 1,143,502.
 
 ## Measurements
 
@@ -209,14 +244,19 @@ Times are in milliseconds.
 
 ## Left out
 
-- **String columns with more labels than a local dictionary holds**
-  (#485). `ENCOUNTER` (20,031 labels) and `VALUE` (4,822) of the health
-  records' `observations`, and both geocodes of the commutes table, are
-  written as they were. Numbering them by first use and coding the
-  numbers estimates `observations` at 22.1% smaller instead of 0.0%, and
-  the commutes table at 23.8% smaller instead of 13.3%. The coded layout
-  would have to beat the chunked large dictionaries and the other string
-  layouts, which needs a trial of its own.
+- **Keys of many values.** The sample of 16,384 rows sees few repeats
+  of a key with tens of thousands of values, so it neither finds what
+  such a key says about a later column nor estimates well what a column
+  of so many labels takes coded: `h_geocode` of the commutes table
+  sampled at 280,514 bytes and coded at 603,721. A build that sampled
+  every row found `h_tract` from `h_geocode`, at 25,461 bytes instead of
+  136,584, and took the table to 916,502 bytes.
+- **What a coded column is worth as a key.** A string column is a key
+  for later columns only if its indices are coded or written as a
+  dictionary. The trial of a column weighs only its own bytes, so
+  `w_geocode` of the commutes table stays in chunks. Coded as well, by a
+  build that weighed its indices against the strings alone, it made the
+  table 1,060,606 bytes instead of 1,090,424.
 - **Steps and differences** (#486). The issue's prototype could code a
   whole-number column's steps, or its difference from an earlier
   whole-number column. The commutes table's counts are sums of each

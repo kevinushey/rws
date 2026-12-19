@@ -1247,17 +1247,12 @@ void rws_write_contexts(rws_writer* w, const uint8_t* data, unsigned width)
   rws_writer_progress(w, (p->rows - p->distinct) * width);
 }
 
-/*
- * The same for the 'n' indices of a string dictionary of 'distinct'
- * strings, which are numbers by first use already: whether coding them
- * is smaller by MARGIN than their blocks. The strings cost the same
- * either way.
- */
-bool rws_plan_context_indices(rws_writer* w, const SEXP* strings, size_t n, const rws_table* table, size_t distinct)
+/* Number the 'n' rows of a column by the dictionary of 'distinct' strings
+   in 'table', into h->chosen and h->symbols. Returns what the dictionary
+   takes as written today in place of the rows and the strings' count, and
+   as blocks of indices. The strings cost the same either way. */
+static size_t number_indices(rws_writer* w, const SEXP* strings, size_t n, const rws_table* table, size_t distinct)
 {
-  if (!worth_trying(w, n) || distinct < 2)
-    return false;
-
   rws_contexts* h = w->histories.contexts;
   plan* p = &h->chosen;
   *p = (plan) { 0 };
@@ -1267,18 +1262,75 @@ bool rws_plan_context_indices(rws_writer* w, const SEXP* strings, size_t n, cons
   for (size_t i = 0; i < n; i++)
     h->symbols[i] = table->ids[rws_table_find(table, strings[i])];
 
-  /* in place of the rows and the strings' count, and the blocks */
-  size_t literal = varint_size(n) + varint_size(distinct) + index_cost(w, h->symbols, n);
+  return varint_size(n) + varint_size(distinct) + index_cost(w, h->symbols, n);
+}
+
+/* The size of the indices of h->symbols coded, if that is smaller than
+   'literal' by the margin, or SIZE_MAX. */
+static size_t code_indices(rws_contexts* h, size_t n, size_t literal)
+{
   size_t size = code_under(h, n, literal);
   release_model(h);
-  return size != SIZE_MAX && size + margin_for(literal, n) < literal;
+  return size != SIZE_MAX && rws_context_saves(size, literal, n) ? size : SIZE_MAX;
+}
+
+/* Whether 'coded' bytes in place of 'literal' bytes of 'n' rows save the
+   margin that a coded layout has to. */
+bool rws_context_saves(size_t coded, size_t literal, size_t n)
+{
+  return coded + margin_for(literal, n) < literal;
+}
+
+/*
+ * The same for the 'n' indices of a string dictionary of 'distinct'
+ * strings, which are numbers by first use already: whether coding them
+ * is smaller by MARGIN than their blocks.
+ */
+bool rws_plan_context_indices(rws_writer* w, const SEXP* strings, size_t n, const rws_table* table, size_t distinct)
+{
+  if (!worth_trying(w, n) || distinct < 2)
+    return false;
+
+  size_t literal = number_indices(w, strings, n, table, distinct);
+  return code_indices(w->histories.contexts, n, literal) != SIZE_MAX;
+}
+
+/* The most strings that a coded dictionary of a column of 'n' rows can
+   have, as many distinct values as a coded vector can, or zero if the
+   writer does not try one. Only a coded dictionary can have more strings
+   than RWS_DICTIONARY_MAX. */
+size_t rws_context_labels(rws_writer* w, size_t n)
+{
+  return w->policy.try_contexts && key_rows(n) ? n / DISTINCT_SHARE : 0;
+}
+
+/*
+ * For a dictionary of more strings than RWS_DICTIONARY_MAX (#485), whose
+ * column's references cost 'references' bytes as write_strings() writes
+ * them: the size of its coded indices, header included, if that is smaller
+ * than the references by the margin, or SIZE_MAX. '*blocks' gets what its
+ * indices would take as blocks, if a dictionary could have that many
+ * strings.
+ */
+size_t rws_plan_context_labels(rws_writer* w, const SEXP* strings, size_t n, const rws_table* table, size_t distinct,
+                               size_t references, size_t* blocks)
+{
+  *blocks = SIZE_MAX;
+  if (!worth_trying(w, n) || distinct < 2)
+    return SIZE_MAX;
+
+  *blocks = number_indices(w, strings, n, table, distinct);
+  return code_indices(w->histories.contexts, n, references);
 }
 
 /* The header of the dictionary that rws_plan_context_indices() planned,
    to be followed by its strings and rws_write_context_indices(). */
 void rws_write_context_header(rws_writer* w)
 {
-  write_header(w, &w->histories.contexts->chosen);
+  const plan* p = &w->histories.contexts->chosen;
+  if (p->distinct > RWS_DICTIONARY_MAX)
+    w->versions |= RWS_VERSION_LARGE_CONTEXTS;
+  write_header(w, p);
 }
 
 /* Its coded indices. Returns them, for the writer's histories. They count

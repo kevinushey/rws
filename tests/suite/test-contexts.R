@@ -159,6 +159,68 @@ test_that("a vector written as a reference to an earlier one is a key again", {
   })
 })
 
+has_large_contexts <- function(bytes) has_feature(bytes, 47)
+
+test_that("a column of more labels than a local dictionary holds is coded from the columns before it", {
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    x <- fixture_large_contexts()
+    expect_gt(length(unique(x$id)), 4096L)
+    bytes <- with_and_without_contexts(x)
+    expect_true(has_contexts(bytes$with))
+    expect_true(has_large_contexts(bytes$with))
+    expect_false(has_large_contexts(bytes$without))
+    expect_lt(length(bytes$with), 0.7 * length(bytes$without))
+    expect_identical(written_bytes(x, "compact"), bytes$with)
+    out <- rws_unserialize(bytes$with)
+    expect_true(same_bits(out, x))
+    expect_identical(Encoding(out$id), Encoding(x$id))
+
+    for (mode in c("none", "fast", "balanced")) {
+      expect_false(has_large_contexts(rws_serialize(x, mode)))
+      Sys.setenv(RWS_CONTEXTS = 1)
+      enabled <- rws_serialize(x, mode)
+      Sys.unsetenv("RWS_CONTEXTS")
+      expect_identical(has_large_contexts(enabled), mode == "balanced")
+      expect_true(same_bits(rws_unserialize(enabled), x))
+    }
+
+    # Labels more than a quarter of the rows are not coded, and the column
+    # is written as with no contexts.
+    fewer <- fixture_large_contexts(16000L)
+    expect_gt(length(unique(fewer$id)), 4000L)
+    bytes <- with_and_without_contexts(fewer)
+    expect_identical(bytes$with, bytes$without)
+  })
+})
+
+test_that("a column of many labels that chunks write in fewer bytes is left to them", {
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    # Players in runs of their seasons, as in a table of batting lines.
+    # The labels' first uses number them in order, so that their indices
+    # take far less as blocks than coded, and chunks write them so. Coded,
+    # they still beat the strings written one by one, which is what the
+    # column is written as without chunks.
+    lengths <- 1L + fixture_keys(6000L) %% 10L
+    x <- data.frame(
+      season = sequence(lengths),
+      player = rep(sprintf("player-%05d", seq_along(lengths)), lengths),
+      stringsAsFactors = FALSE
+    )
+    bytes <- rws_serialize(x, "compact")
+    expect_false(has_large_contexts(bytes))
+    expect_true(has_feature(bytes, 2) && has_feature(bytes, 4)) # chunked dictionaries
+    expect_identical(rws_unserialize(bytes), x)
+
+    Sys.setenv(RWS_LARGE_DICTIONARIES = 0)
+    bytes <- with_and_without_contexts(x)
+    expect_true(has_large_contexts(bytes$with))
+    expect_lt(length(bytes$with), 0.7 * length(bytes$without))
+    expect_identical(rws_unserialize(bytes$with), x)
+  })
+})
+
 test_that("a write looks for an interrupt after coded string columns as after ordinary ones", {
   compression_test({
     Sys.unsetenv(compression_switches)
@@ -375,7 +437,7 @@ test_that("a reader rejects a coded vector that its stream cannot have", {
   expect_error(read_context_stream(symbols, values, size = varints(length(coded) + 100L)), "corrupt or truncated")
 })
 
-test_that("a reader takes a coded dictionary of up to as many strings as any dictionary", {
+test_that("a reader takes a coded dictionary of more strings than any other dictionary only with its feature", {
   labels <- sprintf("lab%d", fixture_keys(1500L) %% 5L)
   strings <- unique(labels)
   symbols <- match(labels, strings) - 1L
@@ -393,6 +455,17 @@ test_that("a reader takes a coded dictionary of up to as many strings as any dic
       distinct = varints(4097),
       before = list(plain_item(seq_len(4096L)))
     ),
+    "invalid string dictionary size"
+  )
+
+  # and with bit 47 as well as bit 46
+  strings <- sprintf("s%04d", 0:4096)
+  symbols <- c(0:4096, fixture_keys(903L) %% 4097L)
+  payload <- dictionary_strings(strings)
+  labels <- strings[symbols + 1L]
+  expect_identical(read_context_stream(symbols, strings, tag = 29L, payload = payload, feature = 0xc0), labels)
+  expect_error(
+    read_context_stream(symbols, strings, tag = 29L, payload = payload),
     "invalid string dictionary size"
   )
 })

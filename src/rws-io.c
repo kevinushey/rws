@@ -950,6 +950,7 @@ void rws_writer_close(rws_writer* w)
   rws_table_free(&w->data_written);
   rws_table_free(&w->searched);
   rws_table_free(&w->dictionary);
+  rws_table_free(&w->regions);
   memset(w, 0, sizeof(*w));
 }
 

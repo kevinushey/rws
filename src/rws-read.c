@@ -1137,7 +1137,7 @@ static void read_dictionary(rws_reader* r, SEXP x, R_xlen_t n)
    then the coded indices. */
 static void read_coded_dictionary(rws_reader* r, SEXP x, const rws_context_plan* shape)
 {
-  if (shape->distinct > RWS_DICTIONARY_MAX)
+  if (shape->distinct > RWS_DICTIONARY_MAX && !(r->block_versions & RWS_VERSION_LARGE_CONTEXTS))
     rws_corrupt("invalid string dictionary size");
 
   SEXP labels = PROTECT(Rf_allocVector(STRSXP, (R_xlen_t) shape->distinct));
