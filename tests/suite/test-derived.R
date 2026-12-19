@@ -910,9 +910,14 @@ test_that("recycled tables have decoding examples and check what precedes them",
   expect_error(read(both, block(id = 2)), "invalid derived column key")
   expect_error(read(tables(0, 2, 3, less)), "invalid recycled table")
   expect_error(read(tables(4, 2, 3, less)), "invalid recycled table")
+  # a table that is known, and a bit that is not
+  expect_error(read(tables(5, 2, 3, less)), "invalid recycled table")
   expect_error(read(tables(1, 0, 3, less)), "invalid recycled table")
   expect_error(read(tables(1, 2, 1, less[1])), "invalid recycled table")
-  # more entries than the stream could hold
+  # more entries than the stream could hold: 2^50, and more than a
+  # vector can have
+  many <- as.raw(c(rep(0x80, 7), 0x02))
+  expect_error(read(c(marker, as.raw(1), varints(2), many, as.raw(16), writeBin(less, raw()))), "invalid recycled table")
   expect_error(read(c(marker, as.raw(1), varints(2), marker, as.raw(16), writeBin(less, raw()))), "invalid recycled table")
   expect_error(read(both, block(method = 12)), "invalid derived column transform")
   # a block of four-byte elements

@@ -182,7 +182,7 @@ on load.
 A recycled table is looked for in arrays of two to four dimensions and
 at least 1,024 doubles, over runs of dimensions that leave each entry at
 least four elements. The tables of `scale()` are taken as they are, for
-a matrix of any number of rows. A table over two dimensions that are not next to
+a matrix of two rows or more. A table over two dimensions that are not next to
 each other, as `sweep(x, c(1, 3), t)` takes, is not found, and neither
 are the tables of an array that was centred and scaled without
 `scale()`. The tables are a copy: where the workspace also holds the

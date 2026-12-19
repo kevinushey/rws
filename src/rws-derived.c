@@ -700,7 +700,7 @@ size_t rws_encode_sums(rws_writer* w, const uint8_t* data, size_t n, unsigned wi
  * the stream already holds and a table recycled along it: element i takes
  * entry (i / step) % entries, where 'step' is the product of the extents
  * ahead of the table's dimensions. No block could hold the table, which
- * every block of the array needs, so the array does, ahead of its length:
+ * every block of the array needs, so the array does, ahead of its blocks:
  * see RWS_VERSION_RECYCLED.
  *
  * The table need not be in the stream, or come before the array where it
@@ -925,11 +925,16 @@ static size_t pays(
   const double* entries,
   size_t count
 ) {
-  /* the marker, the byte, two varints and the blocks of the tables */
-  rws_prediction saved = w->prediction;
-  memset(&w->prediction, 0, sizeof(w->prediction));
-  size_t cost = 2 * RWS_VARINT_MAX + 2 + rws_matrix_cost(w, (const uint8_t*) entries, count * 8, 8);
-  w->prediction = saved;
+  /* The marker, the byte, two varints and the entries, as
+     rws_write_recycled() writes them: in blocks of their own, or too few
+     for that and as they are, with what else is buffered. */
+  size_t cost = 3 * RWS_VARINT_MAX + 1 + count * 8;
+  if (count * 8 >= RWS_FILTER_MIN_SIZE) {
+    rws_prediction saved = w->prediction;
+    memset(&w->prediction, 0, sizeof(w->prediction));
+    cost = 3 * RWS_VARINT_MAX + 1 + rws_matrix_cost(w, (const uint8_t*) entries, count * 8, 8);
+    w->prediction = saved;
+  }
 
   const size_t rows = RWS_BLOCK_SIZE / 8;
   size_t blocks = limit < n ? limit / rows : (n + rows - 1) / rows;
@@ -1068,9 +1073,10 @@ SEXP rws_find_recycled(rws_writer* w, const double* data, size_t n, const rws_ar
   return space;
 }
 
-/* Write the length of an array of 'n' doubles, after the tables that
-   rws_find_recycled() returned for it, if any. The blocks of the array
-   follow.
+/* Write the length of an array of 'n' doubles, which its blocks follow.
+   With tables that rws_find_recycled() returned for it, that is the
+   marker, which tables they are, their step and number of entries, the
+   length, and the entries.
 
    A block without a filter that is short ends the run of text that a
    later string may take a prefix from. So the length comes ahead of the
