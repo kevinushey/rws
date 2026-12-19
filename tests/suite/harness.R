@@ -56,7 +56,7 @@ check_variables <- function(before) {
   if (identical(after, before))
     return(invisible())
 
-  vars <- union(names(before), names(after))
+  vars <- sort(union(names(before), names(after)))
   changed <- vars[!mapply(identical, before[vars], after[vars], USE.NAMES = FALSE)]
   record(FALSE, paste("left changed:", paste(changed, collapse = ", ")))
 
