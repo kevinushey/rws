@@ -82,16 +82,19 @@ no name, and no other part of the fit.
    scalar, the steps after it are pinned again, and whatever gets fewer
    rows wrong is kept.
 6. Pinned scalars are kept where they get no more than one row in eight
-   wrong, of every row, the sign of each zero included: `dqrdc2` skips a
-   step whose scalar is zero, and a replay does not. Otherwise, as in a
-   weighted fit, the scalars come from least squares over a sample of up
-   to 30,000 rows, then rounds of least squares on what the last round
-   left, then moves of one scalar at a time by a few units in the last
-   place, and the pinned ones are kept only where they get fewer rows
-   wrong. One factorization of the sample serves every column. Every row
-   is counted, as a column of the model matrix whose first row is a
-   decimal of more places than the rows below it can have pinned scalars
-   that get every sampled row right and other rows wrong.
+   wrong, of the sample and of every row, the sign of each zero
+   included: `dqrdc2` skips a step whose scalar is zero, and a replay
+   does not. Otherwise, as in a weighted fit, the scalars come from least
+   squares over a sample of up to 30,000 rows, then rounds of least
+   squares on what the last round left, then moves of one scalar at a
+   time by a few units in the last place, and the pinned ones are kept
+   where they get no more rows wrong. One factorization of the sample
+   serves every column. Every row is counted, as a column of the model
+   matrix whose first row is a decimal of more places than the rows
+   below it can have pinned scalars that get the sampled rows right and
+   others wrong, or the other way round. A column whose scalars were
+   counted on every row is replayed where no more than one in eight is
+   wrong, whatever share of the sample that is.
 7. The first column whose steps fit one way of rounding and not the
    other decides between the two. An indicator after an intercept fits
    both, so the trial keeps looking.

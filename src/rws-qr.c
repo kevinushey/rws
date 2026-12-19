@@ -1316,18 +1316,22 @@ static size_t find_scalars(qr_work* work, size_t k, double reciprocal, axpy_fn a
 /*
  * The scalars of column k's steps for one way of rounding, and how many
  * sampled rows they get wrong: pinned where that leaves few enough wrong
- * for corrections, and otherwise those of pinning and of the search that
- * get fewer wrong. Sets 'exact' where they replay every row.
+ * for corrections, of the sample and of every row, and otherwise those of
+ * pinning and of the search that get fewer of every row wrong. Sets
+ * 'misses' to how many rows below the first p they get wrong, or to
+ * SIZE_MAX where only the sample was counted.
  */
-static size_t column_scalars(qr_work* work, const qr_plan* plan, size_t k, bool fused, double* t, bool* exact)
+static size_t column_scalars(qr_work* work, const qr_plan* plan, size_t k, bool fused, double* t, size_t* misses)
 {
-  size_t misses = SIZE_MAX;
-  size_t pinned = plan->scaled ? SIZE_MAX : pinned_scalars(work, plan, k, fused, t, &misses);
-  *exact = misses == 0;
-  if (misses <= work->below / CORRECTION_SHARE)
+  size_t pinned = SIZE_MAX;
+  *misses = SIZE_MAX;
+  if (!plan->scaled)
+    pinned = pinned_scalars(work, plan, k, fused, t, misses);
+  if (*misses <= work->below / CORRECTION_SHARE && pinned <= work->n_sample / CORRECTION_SHARE)
     return pinned;
 
   axpy_fn axpy = fused ? work->fused : axpy_separate;
+  size_t pinned_misses = *misses;
   if (pinned != SIZE_MAX)
     memcpy(work->tried, t, k * sizeof(double));
   size_t found = find_scalars(work, k, plan->reciprocal[k], axpy, t);
@@ -1335,11 +1339,10 @@ static size_t column_scalars(qr_work* work, const qr_plan* plan, size_t k, bool 
     return found;
 
   /* the sample can miss what tells the two apart */
-  size_t found_misses = replay_misses(work, plan, k, axpy, t);
-  *exact = found_misses == 0;
-  if (misses < found_misses) {
+  *misses = replay_misses(work, plan, k, axpy, t);
+  if (pinned_misses <= *misses) {
     memcpy(t, work->tried, k * sizeof(double));
-    *exact = false;
+    *misses = pinned_misses;
     return pinned;
   }
   return found;
@@ -1539,10 +1542,10 @@ static size_t plan_qr(rws_writer* w, qr_plan* plan, qr_work* work)
       }
 
       double* t = plan->scalars + k * columns;
-      bool exact, other_exact;
-      size_t missed = column_scalars(work, plan, k, plan->fused, t, &exact);
+      size_t misses, other_misses;
+      size_t missed = column_scalars(work, plan, k, plan->fused, t, &misses);
       if (!chosen && k > 0) {
-        size_t other = column_scalars(work, plan, k, !plan->fused, work->square, &other_exact);
+        size_t other = column_scalars(work, plan, k, !plan->fused, work->square, &other_misses);
         chosen = decisive(missed, other, work->n_sample);
         if (decisive(other, missed, work->n_sample)) {
           plan->fused = !plan->fused;
@@ -1550,7 +1553,8 @@ static size_t plan_qr(rws_writer* w, qr_plan* plan, qr_work* work)
           continue;
         }
       }
-      if (missed > tolerated)
+      /* where every row was counted, the sample need not answer for them */
+      if (misses == SIZE_MAX ? missed > tolerated : misses > below / CORRECTION_SHARE)
         continue;
 
       if (scale != NULL) {
@@ -1564,14 +1568,14 @@ static size_t plan_qr(rws_writer* w, qr_plan* plan, qr_work* work)
         continue;
       }
 
-      /* computed scalars were checked on every row: they need no corrections */
-      if (!exact && replay_plan(plan, work, k, NULL, work->a) > below / CORRECTION_SHARE)
+      if (misses != 0 && replay_plan(plan, work, k, NULL, work->a) > below / CORRECTION_SHARE)
         continue;
 
       plan->kinds[k] = RWS_QR_REPLAYED;
       replayed++;
       size += column_cost(work);
-      size += exact ? corrections_size(NULL, NULL, 0) : corrections_size(work->a, work->lower + k * rows, below);
+      size += misses == 0 ? corrections_size(NULL, NULL, 0)
+                          : corrections_size(work->a, work->lower + k * rows, below);
     }
   }
 
