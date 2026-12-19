@@ -24,7 +24,9 @@
 #
 # - description: what the session does;
 # - data: where its data comes from;
-# - packages: every package it needs besides base R, recommended ones too;
+# - packages: every package it needs besides base R, recommended ones too.
+#   compare-builds.R installs the missing ones from CRAN, or as
+#   tools/packages.R specifies them;
 # - downloads: URLs named by the file each is saved as;
 # - code: the session. compare-builds.R evaluates it in the global
 #   environment, with the folder of the downloads as the working directory,
