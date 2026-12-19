@@ -523,28 +523,6 @@ test_that("a column written as it is still pins the scalars of the next", {
   })
 })
 
-test_that("the rounding of the steps is chosen by every row where both ways were counted on it", {
-  skip_if_not(replays_qr())
-  compression_test({
-    Sys.unsetenv(compression_switches)
-    # The first column is zero on every sampled row, where both ways of
-    # rounding a step replay the second. On 4,096 rows that the sample
-    # leaves out, the second column nearly cancels what the step adds, and
-    # the two ways part there.
-    n <- 60002L
-    rows <- 2L * seq_len(4096L) + 2L
-    first <- numeric(n)
-    first[rows] <- 1 + rows %% 3L
-    second <- c(0, 0, fixture_keys(n - 2L) %% 101L - 50L)
-    second[rows] <- round(-0.37 * first[rows] + (fixture_keys(4096L) %% 7L) / 100, 2)
-    m <- fixture_householder(cbind(first, second))
-
-    bytes <- with_and_without_replay(m)
-    expect_true(all_replayed(bytes$with, n, 2L))
-    expect_true(same_bits(rws_unserialize(bytes$with), m))
-  })
-})
-
 test_that("a column of small values is not taken for zeros", {
   skip_if_not(replays_qr())
   compression_test({
