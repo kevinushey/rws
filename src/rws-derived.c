@@ -561,7 +561,7 @@ bool rws_derived_reaches_past(const rws_histories* histories, const uint8_t* blo
 
   const rws_derived* h = histories->derived;
   const source* keys[] = { resolve(h, block[1]), NULL };
-  if (block[0] == SUM || block[0] == DIFFERENCE)
+  if (paired(block[0]))
     keys[1] = resolve(h, second);
   for (unsigned i = 0; i < 2 && keys[i]; i++) {
     if (start + count > keys[i]->charge / keys[i]->width)
