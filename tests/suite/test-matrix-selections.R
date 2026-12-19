@@ -118,6 +118,15 @@ test_that("a selection is checked in every bit of every element", {
       }
     }
 
+    # Two signs changed in one row leave the hash of the row as it was,
+    # so only the comparison of the bytes tells the rows apart.
+    changed <- x[2:120, ]
+    changed[7, c(3, 90)] <- -changed[7, c(3, 90)]
+    v <- list(x, changed)
+    bytes <- rws_serialize(v, "compact")
+    expect_false(has_selection(bytes))
+    expect_identical(bits(rws_unserialize(bytes)[[2]]), bits(changed))
+
     # The same values in another shape or type are no selection, nor are
     # those of a vector, a matrix with a row of its own, or a larger one.
     y <- matrix(sample.int(1e6L, 16384L), 128L)
@@ -178,10 +187,19 @@ test_that("a source has to be whole, in the history, and within the most lines",
       expect_identical(rws_unserialize(bytes), v)
     }
 
-    # A data.table's columns are neither a source nor a selection.
+    # A data.table's columns are neither a source nor a selection, with
+    # nothing but selections to look for the table either.
     table <- structure(list(a = x, b = selected), class = c("data.table", "data.frame"), row.names = 1:2)
-    expect_false(has_selection(rws_serialize(list(table, selected), "compact")))
-    expect_false(has_selection(rws_serialize(list(x, table), "compact")))
+    plain <- structure(list(a = x, b = selected), class = "data.frame", row.names = 1:2)
+    for (others in c(TRUE, FALSE)) {
+      if (!others)
+        set_compression_switches("0", c("RWS_DEDUP_PAYLOADS", "RWS_ROW_MAPS"))
+      expect_false(has_selection(rws_serialize(list(table, selected), "compact")))
+      expect_false(has_selection(rws_serialize(list(x, table), "compact")))
+      expect_true(has_selection(rws_serialize(list(plain, selected), "compact")))
+      expect_true(has_selection(rws_serialize(list(x, plain), "compact")))
+      Sys.unsetenv(compression_switches)
+    }
 
     # A matrix of more rows than a selection takes its lines from, and
     # one that is just within them.
@@ -201,6 +219,15 @@ test_that("a source has to be whole, in the history, and within the most lines",
       bytes <- rws_serialize(v, "compact")
       expect_identical(has_selection(bytes), rows == 2047L)
       expect_identical(rws_unserialize(bytes), v)
+
+      # Nor does it make the writer keep the longer history, which two
+      # such matrices would fill with copies at a callback.
+      other <- large + 1
+      copies <- history_copies(list(large, other, base::sum), "compact")
+      Sys.setenv(RWS_MATRIX_SELECTIONS = 0)
+      without <- history_copies(list(large, other, base::sum), "compact")
+      Sys.unsetenv("RWS_MATRIX_SELECTIONS")
+      expect_identical(copies > without, rows == 2047L)
     }
   })
 })

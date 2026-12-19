@@ -455,9 +455,11 @@ static void write_atomic(
       size_t cost = 0;
       /* A matrix can be rows or columns of an earlier one (#460), which
          has to be in the history of row maps still: keep that history
-         from the first matrix that could be either of the two. Columns of
-         a data.table can change by reference, and are neither. */
-      bool selects = rows && w->policy.try_selections && n >= RWS_KEY_MIN_ROWS && !w->in_data_table;
+         from the first matrix that could be either of the two. One that
+         a key holds only the start of is neither, and nor are the columns
+         of a data.table, which can change by reference. */
+      bool selects = rows && w->policy.try_selections && n >= RWS_KEY_MIN_ROWS &&
+        size <= RWS_DERIVED_BUDGET && !w->in_data_table;
       if (selects)
         w->histories.row_maps = true;
       bool written = selects && rws_write_selection(w, data, (size_t) n, width, rows);
@@ -3192,7 +3194,8 @@ static RWS_NOINLINE bool write_held(rws_writer* w, SEXP x, bool force_shared, ui
   /* Exclude the whole table, including list columns, attributes and
      custom representations. Ordinary object IDs still apply. */
   if (type == VECSXP && !w->in_data_table &&
-      (w->histories.payloads.enabled || w->histories.lookup.sampled || w->policy.try_row_maps) &&
+      (w->histories.payloads.enabled || w->histories.lookup.sampled || w->policy.try_row_maps ||
+       w->policy.try_selections) &&
       Rf_isObject(x) && is_data_table(w, x)) {
     w->in_data_table = true;
     bool looked_up = write_item(w, x, force_shared);

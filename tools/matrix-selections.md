@@ -40,7 +40,8 @@ are taken in order, and as the number of each line otherwise, or when
 the lines are so few that their numbers take less than the bitmap. It
 replaces the matrix only if it costs less than the ordinary blocks,
 which are measured with the predictors they would be written with, and
-only until they are the larger. A matrix of constants stays as it is.
+only until they are the larger. A small matrix of constants, whose
+blocks are a few bytes, stays as it is.
 
 ## Format
 
