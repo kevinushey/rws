@@ -1295,7 +1295,7 @@ typedef struct rws_context_plan {
 size_t rws_context_shape(rws_reader* r, rws_context_plan* shape);
 const uint32_t* rws_read_context_symbols(rws_reader* r, const rws_context_plan* shape);
 uint8_t* rws_context_bytes(const uint32_t* symbols, size_t n, size_t distinct, unsigned model, unsigned levels,
-                           size_t* size);
+                           const uint32_t* const* ids, size_t* size);
 void rws_read_contexts(rws_reader* r, const rws_context_plan* shape, uint8_t* data, unsigned width);
 
 size_t rws_row_shape(rws_reader* r, unsigned width, const uint8_t** source);

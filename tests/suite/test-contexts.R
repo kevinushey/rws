@@ -196,8 +196,9 @@ test_that("a write looks for an interrupt after coded string columns as after or
   })
 })
 
-# The bytes of 'symbols' coded with the row before as each of 'levels'
-# contexts, as a writer codes them.
+# The bytes of 'symbols' coded as a writer codes them, with 'levels'
+# contexts that are each the row before, or with a list of them, each
+# NULL for the row before or the ids of a key.
 context_bytes <- function(symbols, distinct, model = 1L, levels = 1L) {
   .Call(rws:::r_rws_context_bytes, as.integer(symbols), distinct, model, levels)
 }
@@ -329,6 +330,34 @@ test_that("a model that has made as many contexts as it can makes no more", {
   coded <- context_bytes(symbols, length(values), 1L, 3L)
   expect_length(coded, 385122L)
   expect_identical(paste(.Call(rws:::r_rws_digest, coded), collapse = ""), "751f6d745ec75436")
+})
+
+test_that("a model with keys makes its last contexts in the order of the rows", {
+  # Each of the first 760,000 rows makes a context at each of three levels
+  # until there are 2^21, part way through the 699,051st. The later rows
+  # come back to the keys of the 512 rows from the 698,881st. The contexts
+  # of levels with keys are found a run of rows ahead of the rest: had
+  # that made the last of them in another order, the model would have
+  # other ones for those rows, and code them in other bytes.
+  i <- seq_len(2^20) - 1L
+  k1 <- ifelse(i < 760000L, i, 698880L + (i - 760000L) %% 512L)
+  k2 <- k1 %% 3L
+  x <- k1 %% 5L
+  values <- unique(x)
+  symbols <- match(x, values) - 1L
+
+  coded <- context_bytes(symbols, length(values), 1L, list(k1, k2, k1 %% 7L))
+  expect_length(coded, 276647L)
+  expect_identical(paste(.Call(rws:::r_rws_digest, coded), collapse = ""), "782454341a37e79c")
+  before <- lapply(list(k1, k2, k1 %% 7L), plain_item)
+  stream <- context_stream(symbols, values, picks = 3:1, coded = coded, before = before)
+  expect_identical(rws_unserialize(stream), list(k1, k2, k1 %% 7L, x))
+
+  coded <- context_bytes(symbols, length(values), 1L, list(k1, k2, NULL))
+  expect_length(coded, 276646L)
+  expect_identical(paste(.Call(rws:::r_rws_digest, coded), collapse = ""), "6b86b35ffd977811")
+  stream <- context_stream(symbols, values, picks = c(2L, 1L, 0L), coded = coded, before = before[1:2])
+  expect_identical(rws_unserialize(stream), list(k1, k2, x))
 })
 
 test_that("a reader rejects a coded vector that its stream cannot have", {
