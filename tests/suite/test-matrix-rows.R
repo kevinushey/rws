@@ -563,6 +563,34 @@ test_that("balanced skips the sort below two bits per element unless requested",
   })
 })
 
+test_that("balanced leaves a matrix under two bits per element alone after measuring its dictionary", {
+  compression_test({
+    Sys.unsetenv(compression_switches)
+
+    # The samples that decide which side is measured first are the first
+    # 2,048 rows of columns 1, 5, 9 and 13. They take a byte per element
+    # here, so the dictionary is measured first, and it is the smaller.
+    # The rest is binary and brings the ordinary blocks under the cutoff.
+    set.seed(2)
+    pool <- matrix(sample(0:1, 256L * 16L, TRUE), ncol = 16)
+    x <- pool[sample.int(256L, 16384L, TRUE), ]
+    x[1:2048, c(1, 5, 9, 13)] <- sample(0:255, 2048L * 4L, TRUE)
+
+    Sys.setenv(RWS_MATRIX_ROWS = 0)
+    ordinary <- rws_serialize(x, "balanced")
+    expect_lt(length(ordinary) * 4, length(x))
+
+    Sys.unsetenv("RWS_MATRIX_ROWS")
+    expect_identical(rws_serialize(x, "balanced"), ordinary)
+
+    Sys.setenv(RWS_MATRIX_ROWS = 1)
+    bytes <- rws_serialize(x, "balanced")
+    expect_true(has_feature(bytes, 23))
+    expect_lt(length(bytes), length(ordinary))
+    expect_identical(rws_unserialize(bytes), x)
+  })
+})
+
 test_that("matrix rows preserve sharing and advance ordinary histories just once", {
   compression_test({
     Sys.unsetenv(compression_switches)
