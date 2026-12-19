@@ -56,7 +56,7 @@ no name, and no other part of the fit.
    tried with each row divided by its scale. Where two candidates are
    left for a row, the one that more columns replay with is kept.
 4. The scalars of a column come from least squares over a sample of up
-   to 100,000 rows, then rounds of least squares on what the last round
+   to 30,000 rows, then rounds of least squares on what the last round
    left, then moves of one scalar at a time by a few units in the last
    place. One factorization of the sample serves every column.
 5. The first column whose steps fit one way of rounding and not the
@@ -122,7 +122,11 @@ with as many coefficients takes.
   instructions and used where the processor has them. Without them it
   calls the C library's `fma()` for each element.
 - The trial takes about as long as the factorization did. It is why
-  compact saves of the workspaces below take longer.
+  compact saves of the workspaces below take longer. It works in the
+  writer's scratch space, which is kept until the save ends: six doubles
+  for each row, and up to 8 MiB for the sample and its factorization.
+  A sample of 100,000 rows took four times that for the sample, and
+  saved at most 300 bytes more on a workspace below.
 
 ## Measurements
 

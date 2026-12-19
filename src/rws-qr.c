@@ -324,8 +324,8 @@ void rws_read_qr(rws_reader* r, double* data, size_t n, size_t rows)
 /* The scalars of a column's steps are found on a sample of its rows: at
    most this many, and fewer where that many of every column would take
    more than SAMPLE_VALUES doubles. */
-#define SAMPLE_ROWS 100000
-#define SAMPLE_VALUES ((size_t) 1 << 21)
+#define SAMPLE_ROWS 30000
+#define SAMPLE_VALUES ((size_t) 1 << 19)
 
 /* Rounds of least squares on what the last round left, then rounds of
    moving one scalar at a time by up to SETTLE_ULPS either way, on up to
