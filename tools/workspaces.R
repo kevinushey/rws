@@ -856,6 +856,44 @@ workspaces <- list(
     })
   ),
 
+  hospital_events = list(
+    description = paste(
+      "The event log of a Dutch academic hospital: one row for each",
+      "activity done for a patient over three years, in 98 columns of",
+      "codes, with the attributes of a case repeated on each of its events.",
+      "The log, its cases, how often each activity occurs, how often work",
+      "passes from one department to another, events by month and",
+      "department, and the events of the most common diagnosis."
+    ),
+    data = "eventdataR::hospital, the log of the Business Process Intelligence Challenge 2011.",
+    packages = c("dplyr", "eventdataR"),
+    downloads = character(),
+    code = quote({
+      hospital <- eventdataR::hospital
+
+      cases <- hospital |>
+        dplyr::summarise(
+          events = dplyr::n(),
+          first = min(timestamp),
+          last = max(timestamp),
+          age = dplyr::first(CASE_age),
+          diagnosis = dplyr::first(CASE_diagnosis),
+          .by = case_id
+        ) |>
+        dplyr::mutate(days = as.numeric(difftime(last, first, units = "days")))
+      activities <- hospital |>
+        dplyr::summarise(events = dplyr::n(), cases = dplyr::n_distinct(case_id), .by = activity) |>
+        dplyr::arrange(dplyr::desc(events))
+      handovers <- hospital |>
+        dplyr::mutate(to = dplyr::lead(group), .by = case_id) |>
+        dplyr::filter(!is.na(to), group != to) |>
+        dplyr::count(from = group, to, name = "handovers")
+      monthly <- hospital |>
+        dplyr::count(month = format(timestamp, "%Y-%m"), group, name = "events")
+      cervix <- dplyr::filter(hospital, CASE_diagnosis_code == "M13")
+    })
+  ),
+
   exchange_rates = list(
     description = paste(
       "Daily exchange rates against the US dollar from 2000 to 2015 as an",
