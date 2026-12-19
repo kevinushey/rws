@@ -708,6 +708,18 @@ test_that("tables that cost more than they save are not written", {
     swept <- sweep(grid, 1:2, apply(grid, 1:2, mean))
     unchanged(list(grid[, , 1:59], swept))
     unchanged(list(as.vector(grid), as.vector(swept)))
+
+    # Values looked up by the identifiers of an earlier vector: the first
+    # block chooses the lookup and the later ones are predicted by it.
+    # Measured each by itself, they would seem to need the offsets.
+    Sys.unsetenv("RWS_PREDICT")
+    ids <- c(sample(16L, 32768, TRUE), sample(2048L, 3 * 32768, TRUE))
+    looked <- matrix(as.double(sample(2^40, 2048)[ids]), 32768, 4)
+    offsets <- as.double(sample(2^20, 32768, TRUE))
+    x <- list(ids, looked + offsets, looked)
+    bytes <- unchanged(x)
+    Sys.setenv(RWS_DERIVED = 0)
+    expect_identical(rws_serialize(x, "compact"), bytes)
   })
 })
 

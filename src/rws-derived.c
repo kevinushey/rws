@@ -894,10 +894,13 @@ static bool follows(const rws_recycled* t, const source* key, const double* data
 }
 
 /* What the tables take, if the blocks that the key covers save more than
-   that with them, and zero otherwise. The blocks are measured, each with
-   the tables and without, until they have saved it. Few of them are when
-   the tables pay, and no sample stands for the others when they may not:
-   blocks that need no help can sit between the ones that do. */
+   that with them, and zero otherwise. The blocks are measured in order,
+   each with the tables and without, until they have saved it: a block
+   takes no more with tables than without, as process_block() tries them.
+   Few blocks are measured when the tables pay, and no sample stands for
+   the others when they may not: blocks that need no help can sit between
+   the ones that do, and a block is predicted from keys that the blocks
+   before it chose. */
 static size_t pays(
   rws_writer* w,
   const double* data,
@@ -915,18 +918,16 @@ static size_t pays(
 
   const size_t rows = RWS_BLOCK_SIZE / 8;
   size_t blocks = limit < n ? limit / rows : (n + rows - 1) / rows;
-  size_t gained = 0;
-  for (size_t b = 0; b < blocks && gained <= cost; b++) {
+  rws_prediction tabled = w->prediction, plain = w->prediction;
+  tabled.recycled = *t;
+  size_t with = 0, without = 0;
+  for (size_t b = 0; b < blocks && without <= with + cost; b++) {
     size_t offset = b * RWS_BLOCK_SIZE;
     size_t size = n * 8 - offset < RWS_BLOCK_SIZE ? n * 8 - offset : RWS_BLOCK_SIZE;
-    w->prediction.recycled = *t;
-    size_t with = rws_block_cost(w, (const uint8_t*) data, offset, size, 8);
-    w->prediction.recycled = (rws_recycled) { 0 };
-    size_t without = rws_block_cost(w, (const uint8_t*) data, offset, size, 8);
-    if (without > with)
-      gained += without - with;
+    with += rws_block_cost(w, &tabled, (const uint8_t*) data, offset, size, 8);
+    without += rws_block_cost(w, &plain, (const uint8_t*) data, offset, size, 8);
   }
-  return gained > cost ? cost : 0;
+  return without > with + cost ? cost : 0;
 }
 
 typedef struct layout {

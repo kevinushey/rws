@@ -1527,10 +1527,9 @@ static size_t process_block(
       w->prediction.key_rows,
       w->prediction.column_rows,
       w->prediction.derived_rows,
-      w->prediction.derived_rows,
-      w->prediction.recycled.key ? w->prediction.derived_rows : 0
+      w->prediction.derived_rows
     };
-    for (unsigned i = 0; i < sizeof(rows) / sizeof(*rows); i++) {
+    for (unsigned i = 0; i < 4; i++) {
       if (!rows[i])
         continue;
       uint8_t* dest = search.best.data == buffer ? second : buffer;
@@ -1542,10 +1541,8 @@ static size_t process_block(
         size = rws_encode_columns(w, data, n, width, dest, scratch);
       else if (i == 2)
         size = rws_encode_derived(w, data, n, width, dest);
-      else if (i == 3)
-        size = rws_encode_sums(w, data, n, width, dest);
       else
-        size = rws_encode_recycled(w, data, n, width, dest);
+        size = rws_encode_sums(w, data, n, width, dest);
       unsigned filter = i ? (width == 4 ? RWS_FILTER_COLUMNS4 : RWS_FILTER_COLUMNS8)
                           : (width == 4 ? RWS_FILTER_PREDICT4 : RWS_FILTER_PREDICT8);
       consider_filter(&search, dest, size, RWS_CODEC_STORED, filter, NULL);
@@ -1590,6 +1587,16 @@ static size_t process_block(
     rws_encoding group = { dest, size, RWS_CODEC_STORED, filter };
     if (size && block_size(n, &group, NULL) + group_gain <= search.length + search.best.size)
       consider_filter(&search, dest, size, RWS_CODEC_STORED, filter, NULL);
+  }
+
+  /* Recycled tables come last. What they are tried against is then what
+     the block takes without them, the trials above choose and remember
+     the same with tables or without, and a block takes no more with
+     tables than it would have: pays() counts on all three. */
+  if (w->prediction.recycled.key && n >= RWS_FILTER_MIN_SIZE) {
+    uint8_t* dest = candidate_buffer(&search);
+    size_t size = rws_encode_recycled(w, data, n, width, dest);
+    consider_filter(&search, dest, size, RWS_CODEC_STORED, RWS_FILTER_COLUMNS8, NULL);
   }
 
   best = search.best;
@@ -1726,13 +1733,23 @@ void rws_matrix_blocks(rws_writer* w, const uint8_t* data, size_t n, unsigned wi
 }
 
 /* What the block of a literal that starts 'offset' bytes into it comes
-   to, tried every way, with the predictors as they are. */
-size_t rws_block_cost(rws_writer* w, const uint8_t* data, size_t offset, size_t n, unsigned width)
-{
+   to, tried every way, with the predictors as 'state' has them. The
+   block leaves in 'state' what it chose for the blocks after it, as a
+   block that is written does: measure the blocks of a literal in order. */
+size_t rws_block_cost(
+  rws_writer* w,
+  rws_prediction* state,
+  const uint8_t* data,
+  size_t offset,
+  size_t n,
+  unsigned width
+) {
   rws_prediction saved = w->prediction;
   bool pending = w->poll_pending;
+  w->prediction = *state;
   w->prediction.start = offset / width;
   size_t bytes = process_block(w, data + offset, n, width, NULL, MEASURE_PAYLOAD);
+  *state = w->prediction;
   w->poll_pending = pending;
   w->prediction = saved;
   return bytes;

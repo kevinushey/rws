@@ -893,7 +893,14 @@ void rws_end_plan(rws_derived* h);
 
 void rws_matrix_blocks(rws_writer* w, const uint8_t* data, size_t n, unsigned width);
 size_t rws_payload_cost(rws_writer* w, const uint8_t* data, size_t n, unsigned width, size_t limit);
-size_t rws_block_cost(rws_writer* w, const uint8_t* data, size_t offset, size_t n, unsigned width);
+size_t rws_block_cost(
+  rws_writer* w,
+  rws_prediction* state,
+  const uint8_t* data,
+  size_t offset,
+  size_t n,
+  unsigned width
+);
 
 static inline size_t rws_matrix_cost(rws_writer* w, const uint8_t* data, size_t n, unsigned width)
 {
