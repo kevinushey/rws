@@ -4,7 +4,7 @@ Compact mode can store the QR matrix that `lm()` and `glm()` keep as the
 model matrix it was computed from, and compute it again on read. Set
 `RWS_QR=0` to skip the trial, or `RWS_QR=1` to try it in balanced mode.
 Fast and uncompressed writes skip it. The reader always recognizes the
-layout. Only a file that uses it sets feature bit 42, so older readers
+layout. Only a file that uses it sets feature bit 45, so older readers
 reject those files before restoring workspace bindings.
 
 ## Why a replay gives the same bits

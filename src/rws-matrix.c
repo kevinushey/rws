@@ -450,10 +450,11 @@ static void copy_strided(uint8_t* out, size_t out_step, const uint8_t* source, s
     stride_width(out, out_step, source, source_step, n, width);
 }
 
-/* A wide matrix has only a few interleaved rows. Separate them in
-   blocks of at most RWS_BLOCK_SIZE bytes, keeping one block of scratch
-   space regardless of row length. Only the original vector participates
-   in prediction histories. */
+/* A wide matrix has rows that its columns interleave, too few of them
+   for the row dictionary or too long for it. Separate them in blocks of
+   at most RWS_BLOCK_SIZE bytes, keeping one block of scratch space
+   regardless of row length. Only the original vector participates in
+   prediction histories. */
 static bool wide_shape(uint64_t rows, uint64_t columns, unsigned width)
 {
   return rows >= 2 && rows <= RWS_WIDE_MAX_ROWS && columns &&
@@ -533,7 +534,7 @@ static bool write_wide(rws_writer* w, const uint8_t* data, size_t n, unsigned wi
   size_t size = wide_blocks(w, data, rows, columns, width, block, MEASURE_ROWS, literal);
   bool smaller = size + 3 * RWS_VARINT_MAX < literal && n * width <= size * (uint64_t) RWS_MAX_EXPANSION;
   if (smaller) {
-    w->versions |= RWS_VERSION_WIDE;
+    w->versions |= RWS_VERSION_WIDE | (rows > RWS_WIDE_FEW_ROWS ? RWS_VERSION_WIDE_ROWS : 0);
     rws_put_varint(w, RWS_WIDE_MARKER);
     rws_put_varint(w, rows);
     rws_put_varint(w, columns);
@@ -549,7 +550,7 @@ size_t rws_wide_shape(rws_reader* r, size_t* rows, unsigned width)
 {
   uint64_t nr = rws_get_varint(r);
   uint64_t nc = rws_get_varint(r);
-  if (!wide_shape(nr, nc, width))
+  if (!wide_shape(nr, nc, width) || (nr > RWS_WIDE_FEW_ROWS && !(r->block_versions & RWS_VERSION_WIDE_ROWS)))
     rws_corrupt("invalid wide matrix dimensions");
   *rows = (size_t) nr;
   return (size_t) (nr * nc);
@@ -596,9 +597,13 @@ bool rws_write_matrix(
   size_t* cost,
   size_t rival
 ) {
+  /* A matrix can have the shape of both layouts. One that the wide layout
+     skips or measures larger still gets the row dictionary's trial. The
+     wide layout is not measured against a rival. */
   size_t columns = n / rows;
-  if (wide_shape(rows, columns, width))
-    return rival == SIZE_MAX && write_wide(w, data, n, width, rows, columns, cost);
+  if (rival == SIZE_MAX && wide_shape(rows, columns, width) &&
+      write_wide(w, data, n, width, rows, columns, cost))
+    return true;
   if (!valid_shape(rows, columns, width))
     return false;
   size_t measured = *cost;

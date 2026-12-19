@@ -1053,7 +1053,7 @@ static int qr_rounding_fails(void)
      it has no call to tell. A C library whose fma() rounds once is
      enough for that; without one, the read below is of ordinary blocks. */
   volatile double e = DBL_EPSILON;
-  if (fma(1 + e, 1 + e, e / 2) == 1 + 3 * e && !(header_features(bytes) >> 42 & 1)) {
+  if (fma(1 + e, 1 + e, e / 2) == 1 + 3 * e && !(header_features(bytes) >> 45 & 1)) {
     printf("FAILED: a QR matrix was not replayed\n");
     failed = 1;
   }

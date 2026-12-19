@@ -268,6 +268,7 @@ test_that("a prefix reaches back past a block with a filter", {
     expect_identical(out, fixture_prefix_runs())
 })
 check_fixture("wide", fixture_wide())
+check_fixture("wide-rows", fixture_wide_rows())
 
 test_that("a payload reference is the key of the column after it", {
   file <- fixture_path("reference-columns")
@@ -356,9 +357,9 @@ test_that("QR matrices are replayed with either rounding, with scales and with a
   file <- fixture_path("qr")
   bytes <- readBin(file, "raw", file.size(file))
 
-  # bit 42, and bits 23 and 33 for the scales that are a dictionary
+  # bit 45, and bits 23 and 33 for the scales that are a dictionary
   features <- fixture_features(file)
-  expect_identical(features[6] & as.raw(0x04), as.raw(0x04))
+  expect_identical(features[6] & as.raw(0x20), as.raw(0x20))
   expect_identical(features[3] & as.raw(0x80), as.raw(0x80))
   expect_identical(features[5] & as.raw(0x02), as.raw(0x02))
 
