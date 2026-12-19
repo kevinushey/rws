@@ -723,7 +723,6 @@ typedef struct qr_work {
      rounding a step: [0] rounds twice, [1] once */
   double* kept[2];      /* columns: the element each reflection keeps on its diagonal */
   size_t n_kept[2];     /* how many leading columns have it */
-  double* computed;     /* columns: scalars, while the search runs */
 
   /* sampled rows, whose scales are certain */
   size_t n_sample;
@@ -789,7 +788,6 @@ static size_t work_layout(qr_work* work, uint8_t* base, bool search)
   work->delta = carve(base, &used, columns, sizeof(double));
   work->kept[0] = carve(base, &used, columns, sizeof(double));
   work->kept[1] = carve(base, &used, columns, sizeof(double));
-  work->computed = carve(base, &used, columns, sizeof(double));
   work->squares.f = carve(base, &used, sample * columns, sizeof(double));
   work->squares.tau = carve(base, &used, columns, sizeof(double));
   work->settled = carve(base, &used, settle * columns, sizeof(double));
@@ -940,13 +938,15 @@ static void settle(qr_work* work, size_t k, double reciprocal, axpy_fn axpy, dou
  * starts with the indicators of one factor: below the first p rows, the
  * rows of such a column fall into as few patterns as it has scalars.
  *
- * The rows above the diagonal tell whether the steps went as dqrdc2's
- * did: what step l leaves in row l is stored there. Returns whether every
- * such row is, which one is not where another BLAS sums in its own order.
- * The rows below the diagonal are for column_scalars() to count. Each
- * column also gives the element its own reflection keeps, which the steps
- * of the columns after it need, so the columns after one that is not
- * right are not computed at all.
+ * Returns whether the scalars replay every row of the column. The rows
+ * above the diagonal tell whether the steps went as dqrdc2's did: what
+ * step l leaves in row l is stored there, and another BLAS that sums in
+ * its own order leaves something else. The rows below can still be wrong,
+ * as where a BLAS rounds some rows in neither way, or where a first row of
+ * the model matrix is a decimal of more places than snap() found below
+ * them. Each column also gives the element its own reflection keeps, which
+ * the steps of the columns after it need, so the columns after one that is
+ * not right above its diagonal are not computed at all.
  */
 static bool exact_scalars(qr_work* work, const qr_plan* plan, size_t k, bool fused, double* t)
 {
@@ -965,16 +965,16 @@ static bool exact_scalars(qr_work* work, const qr_plan* plan, size_t k, bool fus
     double sum = dot(&kept[l], a + l, 1, 0);
     sum = dot(v + l + 1, a + l + 1, rows - l - 1, sum);
     t[l] = -sum / kept[l];
-    /* daxpy returns at once for a scalar of zero, which keeps a zero's sign */
-    if (t[l] != 0) {
-      axpy(a + l, &kept[l], t[l], 1);
-      axpy(a + l + 1, v + l + 1, t[l], rows - l - 1);
-    }
+    /* daxpy returns at once for a scalar of zero and a replay does not, so
+       a zero whose sign the two leave apart fails the checks */
+    axpy(a + l, &kept[l], t[l], 1);
+    axpy(a + l + 1, v + l + 1, t[l], rows - l - 1);
     if (!same_double(a[l], work->qr[k * rows + l]))
       return false;
   }
 
-  double element = kept_element(a[k], plan->reciprocal[k]);
+  double reciprocal = plan->reciprocal[k];
+  double element = kept_element(a[k], reciprocal);
   if (work->n_kept[fused] == k) {
     work->kept[fused][k] = element;
     work->n_kept[fused] = k + 1;
@@ -983,6 +983,12 @@ static bool exact_scalars(qr_work* work, const qr_plan* plan, size_t k, bool fus
   if (k == 0 && work->n_kept[!fused] == 0) {
     work->kept[!fused][0] = element;
     work->n_kept[!fused] = 1;
+  }
+
+  const double* stored = work->lower + k * rows;
+  for (size_t i = 0; i < work->below; i++) {
+    if (!same_double(a[work->columns + i] * reciprocal, stored[i]))
+      return false;
   }
   return true;
 }
@@ -1044,41 +1050,14 @@ static size_t find_scalars(qr_work* work, size_t k, double reciprocal, axpy_fn a
 
 /*
  * The scalars of column k's steps for one way of rounding, and how many
- * sampled rows they get wrong. Computed scalars that get no row below the
- * first p wrong are kept. Otherwise the search runs too, and whichever get
- * fewer sampled rows wrong are kept: scalars can be computed right above
- * the diagonal and still be wrong below it, as where a BLAS rounds some
- * rows in neither way, or where a first row of the model matrix is a
- * decimal of more places than snap() found below them.
+ * sampled rows they get wrong: computed where they replay every row, and
+ * otherwise found by the search.
  */
 static size_t column_scalars(qr_work* work, const qr_plan* plan, size_t k, bool fused, double* t)
 {
-  size_t n = work->n_sample;
-  double reciprocal = plan->reciprocal[k];
-  axpy_fn axpy = fused ? work->fused : axpy_separate;
-
-  size_t computed = SIZE_MAX;
-  if (!plan->scaled && exact_scalars(work, plan, k, fused, t)) {
-    /* exact_scalars() left every row as a replay leaves it, but for the
-       sign of a zero that a step of zero skips */
-    const double* a = work->a + work->columns;
-    const double* stored = work->lower + k * work->rows;
-    size_t wrong = 0;
-    for (size_t i = 0; i < work->below; i++)
-      wrong += !same_double(a[i] * reciprocal, stored[i]);
-    if (wrong == 0)
-      return 0;
-
-    computed = differing(work->z, work->sampled + k * n, n, work->sampled, n, 0, k, t, reciprocal, axpy, SIZE_MAX);
-    memcpy(work->computed, t, k * sizeof(double));
-  }
-
-  size_t found = find_scalars(work, k, reciprocal, axpy, t);
-  if (computed < found) {
-    memcpy(t, work->computed, k * sizeof(double));
-    return computed;
-  }
-  return found;
+  if (!plan->scaled && exact_scalars(work, plan, k, fused, t))
+    return 0;
+  return find_scalars(work, k, plan->reciprocal[k], fused ? work->fused : axpy_separate, t);
 }
 
 /*

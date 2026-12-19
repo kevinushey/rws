@@ -206,10 +206,38 @@ test_that("computed scalars answer for the rows below the diagonal too", {
     second[ones[1L]] <- second[ones[1L]] - (sum(second[ones]) + 32)
     unsampled <- fixture_householder(cbind(first, second))
 
-    for (m in list(rounded, finer, unsampled)) {
+    # Four of those ones on sampled rows instead, where the second column
+    # is a fraction that snap() rounds away. The wrong scalar gets two of
+    # the four right, and the right one none.
+    sampled <- c(5L, 7L, 9L, 11L)
+    ones <- 2L * seq_len(16380L) + 2L
+    first <- numeric(n)
+    first[c(sampled, ones)] <- 1
+    second <- c(0.25, 0, fixture_keys(n - 2L) %% 101L - 50L)
+    second[sampled] <- c(1, -1, 1, -1) / 512
+    second[ones[1L]] <- second[ones[1L]] - (sum(second[ones]) + 32)
+    moved <- fixture_householder(cbind(first, second))
+
+    for (m in list(rounded, finer, unsampled, moved)) {
       bytes <- with_and_without_replay(m)
       expect_true(all_replayed(bytes$with, nrow(m), 2L))
       expect_true(same_bits(rws_unserialize(bytes$with), m))
+    }
+
+    # dqrdc2 skips the step of a scalar of zero, which a replay takes. The
+    # scalar here is a negative zero, whose step makes the negative zeros
+    # of the second column positive. That column comes from the vector
+    # written before it, which keeps them.
+    odd <- 2 * seq_len(128L) - 1
+    predictor <- c(0, 1, as.vector(rbind(odd, -odd)) / 128, rep(-0, 768))
+    m <- qr(cbind(c(0, 0, rep(-1, 1024)), predictor))$qr
+    x <- list(predictor, m)
+    bytes <- with_and_without_replay(x)
+    expect_true(same_bits(rws_unserialize(bytes$with), x))
+    if (own_blas()) {
+      expect_true(all_replayed(bytes$with, nrow(m), 2L))
+    } else {
+      expect_lte(length(bytes$with), length(bytes$without))
     }
   })
 })
