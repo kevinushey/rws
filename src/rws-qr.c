@@ -724,6 +724,7 @@ typedef struct qr_work {
   double* column;       /* rows: a column of the model matrix as the steps leave it */
   double* kept[2];      /* columns: the element each reflection keeps on its diagonal */
   size_t n_kept[2];     /* how many leading columns have it */
+  double* computed;     /* columns: scalars, while the search runs */
 
   /* sampled rows, whose scales are certain */
   size_t n_sample;
@@ -790,6 +791,7 @@ static size_t work_layout(qr_work* work, uint8_t* base, bool search)
   work->column = carve(base, &used, work->rows, sizeof(double));
   work->kept[0] = carve(base, &used, columns, sizeof(double));
   work->kept[1] = carve(base, &used, columns, sizeof(double));
+  work->computed = carve(base, &used, columns, sizeof(double));
   work->squares.f = carve(base, &used, sample * columns, sizeof(double));
   work->squares.tau = carve(base, &used, columns, sizeof(double));
   work->settled = carve(base, &used, settle * columns, sizeof(double));
@@ -924,8 +926,6 @@ static void settle(qr_work* work, size_t k, double reciprocal, axpy_fn axpy, dou
   }
 }
 
-enum { EXACT_UNKNOWN, EXACT_WRONG, EXACT_RIGHT };
-
 /*
  * The scalars of column k's steps as dqrdc2 computed them, from the column
  * of the model matrix in 'product', every row of it. Step l of a column is
@@ -942,17 +942,18 @@ enum { EXACT_UNKNOWN, EXACT_WRONG, EXACT_RIGHT };
  * starts with the indicators of one factor: below the first p rows, the
  * rows of such a column fall into as few patterns as it has scalars.
  *
- * The rows above the diagonal tell whether it worked: what step l leaves
- * in row l is stored there. Returns EXACT_RIGHT if every such row is, and
- * EXACT_WRONG if one is not, as another BLAS that sums in its own order
- * leaves it. Each column also gives the element its own reflection keeps,
- * which the steps of the columns after it need, so a column that is not
- * right leaves those EXACT_UNKNOWN.
+ * The rows above the diagonal tell whether the steps went as dqrdc2's
+ * did: what step l leaves in row l is stored there. Returns whether every
+ * such row is, which one is not where another BLAS sums in its own order.
+ * The rows below the diagonal are for column_scalars() to count. Each
+ * column also gives the element its own reflection keeps, which the steps
+ * of the columns after it need, so the columns after one that is not
+ * right are not computed at all.
  */
-static int exact_scalars(qr_work* work, const qr_plan* plan, size_t k, bool fused, double* t)
+static bool exact_scalars(qr_work* work, const qr_plan* plan, size_t k, bool fused, double* t)
 {
   if (work->n_kept[fused] < k)
-    return EXACT_UNKNOWN;
+    return false;
 
   size_t rows = work->rows;
   double* a = work->column;
@@ -972,14 +973,20 @@ static int exact_scalars(qr_work* work, const qr_plan* plan, size_t k, bool fuse
       axpy(a + l + 1, v + l + 1, t[l], rows - l - 1);
     }
     if (!same_double(a[l], work->qr[k * rows + l]))
-      return EXACT_WRONG;
+      return false;
   }
 
+  double element = kept_element(a[k], plan->reciprocal[k]);
   if (work->n_kept[fused] == k) {
-    work->kept[fused][k] = kept_element(a[k], plan->reciprocal[k]);
+    work->kept[fused][k] = element;
     work->n_kept[fused] = k + 1;
   }
-  return EXACT_RIGHT;
+  /* column 0 has no steps to round either way */
+  if (k == 0 && work->n_kept[!fused] == 0) {
+    work->kept[!fused][0] = element;
+    work->n_kept[!fused] = 1;
+  }
+  return true;
 }
 
 /*
@@ -1035,6 +1042,37 @@ static size_t find_scalars(qr_work* work, size_t k, double reciprocal, axpy_fn a
 
   settle(work, k, reciprocal, axpy, t);
   return differing(work->z, stored, n, work->sampled, n, 0, k, t, reciprocal, axpy, SIZE_MAX);
+}
+
+/*
+ * The scalars of column k's steps for one way of rounding, and how many
+ * sampled rows they get wrong. Computed scalars that get none wrong are
+ * kept. Otherwise the search runs too, and whichever get fewer wrong are
+ * kept: scalars can be computed right above the diagonal and still be
+ * wrong below it, as where a BLAS rounds some rows in neither way, or
+ * where a first row of the model matrix is a decimal of more places than
+ * snap() found below them.
+ */
+static size_t column_scalars(qr_work* work, const qr_plan* plan, size_t k, bool fused, double* t)
+{
+  size_t n = work->n_sample;
+  double reciprocal = plan->reciprocal[k];
+  axpy_fn axpy = fused ? work->fused : axpy_separate;
+
+  size_t computed = SIZE_MAX;
+  if (!plan->scaled && exact_scalars(work, plan, k, fused, t)) {
+    computed = differing(work->z, work->sampled + k * n, n, work->sampled, n, 0, k, t, reciprocal, axpy, SIZE_MAX);
+    if (computed == 0)
+      return 0;
+    memcpy(work->computed, t, k * sizeof(double));
+  }
+
+  size_t found = find_scalars(work, k, reciprocal, axpy, t);
+  if (computed < found) {
+    memcpy(t, work->computed, k * sizeof(double));
+    return computed;
+  }
+  return found;
 }
 
 /*
@@ -1224,42 +1262,25 @@ static size_t plan_qr(rws_writer* w, qr_plan* plan, qr_work* work)
       if (plan->reciprocal[k] == 0 || !model_column(work, plan, k, scale))
         continue;
 
-      /* Scales leave the first p rows of the model matrix unknown, and
-         exact_scalars() needs them. Until a column decides, it follows
-         both ways of rounding. */
+      const double* x = work->product + columns;
+      for (size_t i = 0; i < work->n_sample; i++) {
+        size_t row = work->sample[i];
+        work->z[i] = scale != NULL ? x[row] * scale[row] : x[row];
+      }
+
       double* t = plan->scalars + k * columns;
-      int exact = scale != NULL ? EXACT_UNKNOWN : exact_scalars(work, plan, k, plan->fused, t);
-      if (!chosen && exact != EXACT_UNKNOWN) {
-        int other = exact_scalars(work, plan, k, !plan->fused, work->square);
-        if (exact == EXACT_WRONG && other == EXACT_RIGHT) {
+      size_t missed = column_scalars(work, plan, k, plan->fused, t);
+      if (!chosen && k > 0) {
+        size_t other = column_scalars(work, plan, k, !plan->fused, work->square);
+        chosen = decisive(missed, other, work->n_sample);
+        if (decisive(other, missed, work->n_sample)) {
           plan->fused = !plan->fused;
           chosen = again = true;
           continue;
         }
-        chosen = exact == EXACT_RIGHT && other == EXACT_WRONG;
       }
-
-      if (exact != EXACT_RIGHT) {
-        const double* x = work->product + columns;
-        for (size_t i = 0; i < work->n_sample; i++) {
-          size_t row = work->sample[i];
-          work->z[i] = scale != NULL ? x[row] * scale[row] : x[row];
-        }
-
-        double reciprocal = plan->reciprocal[k];
-        size_t missed = find_scalars(work, k, reciprocal, plan->fused ? work->fused : axpy_separate, t);
-        if (!chosen && k > 0) {
-          size_t other = find_scalars(work, k, reciprocal, plan->fused ? axpy_separate : work->fused, work->square);
-          chosen = decisive(missed, other, work->n_sample);
-          if (decisive(other, missed, work->n_sample)) {
-            plan->fused = !plan->fused;
-            chosen = again = true;
-            continue;
-          }
-        }
-        if (missed > tolerated)
-          continue;
-      }
+      if (missed > tolerated)
+        continue;
 
       if (scale != NULL) {
         plan->kinds[k] = RWS_QR_REPLAYED;

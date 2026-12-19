@@ -178,6 +178,31 @@ test_that("the scalars of a fit that starts with the indicators of a factor are 
   })
 })
 
+test_that("computed scalars answer for the rows below the diagonal too", {
+  skip_if_not(replays_qr())
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    # Both ways of rounding compute the second column right above the
+    # diagonal, and only one replays the rows below it. A writer that
+    # starts out fusing steps has to go by those rows.
+    j <- 1:899
+    rounded <- fixture_householder(cbind(1, c(0, 150, rep(3, 504), as.vector(rbind(3 + 3 * j, 3 - 3 * j)))))
+
+    # The first row of the first column is a decimal of more places than
+    # the rows below it, which snap() goes by. Its kept element and the
+    # scalar of the second column come out wrong, and the zero at the top
+    # of that column leaves them right above the diagonal.
+    i <- 1:519
+    finer <- fixture_householder(cbind(c(0.25, rep(1, 1040)), c(0, 0, as.vector(rbind(i, -i)), 130)))
+
+    for (m in list(rounded, finer)) {
+      bytes <- with_and_without_replay(m)
+      expect_true(all_replayed(bytes$with, nrow(m), 2L))
+      expect_true(same_bits(rws_unserialize(bytes$with), m))
+    }
+  })
+})
+
 test_that("a row dictionary that comes under the replay is written instead", {
   skip_if_not(replays_qr())
   compression_test({
