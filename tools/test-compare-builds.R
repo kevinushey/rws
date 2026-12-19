@@ -237,10 +237,12 @@ row <- withCallingHandlers(
 tool$elapsed_ms <- elapsed_ms
 kept <- list.files(failures, full.names = TRUE)
 stopifnot(
-  # one write and read of each build to check, and a second of the build
-  # that did not read back what it was given, then the runs, alternating
+  # one write of each build before anything reads the variables, which
+  # can change what the next write makes of them; then a read of each to
+  # check, and a second read and write of the build that did not read back
+  # what it was given; then the runs, alternating
   identical(calls, c(
-    "before save", "before load", "after save", "after load", "after load", "after save",
+    "before save", "after save", "before load", "after load", "after load", "after save",
     "before save", "after save", "before load", "after load",
     "after save", "before save", "after load", "before load",
     "before save", "after save", "before load", "after load"

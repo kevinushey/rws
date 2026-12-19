@@ -2,7 +2,12 @@
 #
 # Each workspace is what a plausible analysis session leaves in the global
 # environment. Add one because people keep sessions like it, ideally before
-# the change it might favour, and never because a change does well on it.
+# the change it might favour, and never because a change that is still
+# being decided does well on it. An encoding that is kept for a kind of
+# data the others lack may get a workspace with that data, so that
+# something here measures it: exchange_rates, transit_ridership and
+# livestock are those (#433), and their descriptions say what in the data
+# it is.
 # Once a workspace is here, leave its code alone so that numbers stay
 # comparable across pull requests; a different session gets a new name.
 # Keep out objects that rws saves through class-specific methods, such as
