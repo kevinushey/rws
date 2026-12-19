@@ -691,23 +691,25 @@ test_that("the trials of a layout take no working space from R", {
     set.seed(440)
     rows <- 65539L
     d <- data.frame(id = sample.int(20003L), x = rnorm(20003L), y = rnorm(20003L))
-    # Each with the feature bit of the layout whose trial it is for.
+    # Each with the feature bit of the layout whose trial it is for. Listed
+    # so that one write of them all needs 256 KiB of space, then 2 MiB,
+    # then 0.6 MiB, then 2 MiB again: the writer's buffer grows once and
+    # then serves a smaller trial and one of its own size.
     cases <- list(
-      list(x = matrix(rnorm(113L * 6L), ncol = 6)[sample.int(113L, rows, TRUE), ], bit = 23),
-      list(x = rnorm(5000L)[sample.int(5000L, rows, TRUE)], bit = 33),
-      list(x = rbind(seq_len(70001L), rpois(70001L, 10), sample.int(5L, 70001L, TRUE)), bit = 26),
-      list(x = list(d, d[order(d$id), ]), bit = 30)
+      list(x = rbind(seq_len(70001L), rpois(70001L, 10), sample.int(5L, 70001L, TRUE)), bits = 26),
+      list(x = matrix(rnorm(113L * 6L), ncol = 6)[sample.int(113L, rows, TRUE), ], bits = 23),
+      list(x = list(d, d[order(d$id), ]), bits = 30),
+      list(x = rnorm(5000L)[sample.int(5000L, rows, TRUE)], bits = 33)
     )
-    # One write whose trials need more space, then less, then more again.
-    together <- lapply(cases, `[[`, "x")
-    cases <- c(cases, list(list(x = c(together, rev(together)), bit = 23)))
+    cases <- c(cases, list(list(x = lapply(cases, `[[`, "x"), bits = c(26, 23, 30, 33))))
 
     for (case in cases) {
       # R allocates the bytes it returns. A trial that took its space from
       # R as well added 256 KiB to 2 MiB, which stayed allocated until the
       # next collection (#440).
       sizes <- large_allocations(bytes <- rws_serialize(case$x, "compact"))
-      expect_true(has_feature(bytes, case$bit))
+      for (bit in case$bits)
+        expect_true(has_feature(bytes, bit))
       expect_lt(sum(sizes), length(bytes) + 65536)
       expect_identical(rws_unserialize(bytes), case$x)
     }
