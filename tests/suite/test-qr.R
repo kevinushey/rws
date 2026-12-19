@@ -41,6 +41,15 @@ with_and_without_replay <- function(x) {
   list(with = rws_serialize(x, "compact"), without = without)
 }
 
+# 'm' with its first element above the diagonal changed a little, as a BLAS
+# that sums a dot product in another order changes it. The scalars of the
+# steps can then not be computed as dqrdc2 computed them, and the search
+# has to find them.
+off_above <- function(m) {
+  m[1L, 2L] <- m[1L, 2L] + 2^-30
+  m
+}
+
 test_that("compact mode replays a QR matrix from its model matrix", {
   skip_if_not(replays_qr())
   compression_test({
@@ -133,11 +142,39 @@ test_that("scalars found on a sample of the rows serve every row", {
     wide <- qr(model.matrix(~ count + price + group, d))$qr
     expect_identical(ncol(wide), 30L)
 
-    for (m in list(long, wide)) {
+    # off above the diagonal, so that the scalars come from the sample
+    for (m in list(off_above(long), off_above(wide))) {
       bytes <- with_and_without_replay(m)
       expect_replay(bytes, 0.5)
       expect_true(same_bits(rws_unserialize(bytes$with), m))
     }
+  })
+})
+
+test_that("the scalars of a fit that starts with the indicators of a factor are computed", {
+  skip_if_not(replays_qr())
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    # Below the first p rows, the rows of each indicator column fall into
+    # as few patterns as the column has scalars. Least squares and moves
+    # of one scalar at a time left a few columns of this one as they are,
+    # and others with thousands of corrections: it took 1.45 times the
+    # bytes of the same model with its factor last.
+    set.seed(461)
+    n <- 26000L
+    d <- data.frame(
+      group = factor(sample.int(28L, n, TRUE)),
+      count = sample.int(40L, n, TRUE),
+      price = round(runif(n, 1, 90), 2)
+    )
+    first <- qr(model.matrix(~ group + count + price, d))$qr
+    last <- qr(model.matrix(~ count + price + group, d))$qr
+
+    bytes <- with_and_without_replay(first)
+    expect_replay(bytes, 0.5)
+    if (own_blas())
+      expect_lt(length(bytes$with), 1.05 * length(rws_serialize(last, "compact")))
+    expect_true(same_bits(rws_unserialize(bytes$with), first))
   })
 })
 
@@ -417,6 +454,7 @@ test_that("the search for the scalars of a matrix is bounded by its size", {
     columns <- 96L
     m <- matrix(0, rows, columns)
     diag(m) <- c(-1, rep(1, columns - 1L))
+    m <- off_above(m)
     Sys.setenv(RWS_QR = 1)
     steps <- .Call(rws:::r_rws_diagnostics, m)[["qr_steps"]]
     Sys.unsetenv("RWS_QR")
