@@ -171,7 +171,8 @@ with as many coefficients takes.
   without the replay. The Ubuntu check jobs run with OpenBLAS, which is
   the system BLAS that R is installed with there (0.3.32 on x86-64, and
   0.3.26 under R 3.6). They passed while the tests still asked for a
-  replay and a size of every fit.
+  replay and a size of every fit. [Other BLAS](#other-blas) has the
+  tests and the sizes with the reference BLAS, ATLAS and MKL.
 - Moving one scalar at a time costs most where it helps least: a column
   of k steps that no move mends costs its sampled rows times the square
   of k. The moves of a matrix are therefore given 64 steps on an element
@@ -235,11 +236,8 @@ saves 2,563,705.
 Files written on arm64 were read on x86-64 Windows (Rtools 45, gcc
 14.2), and the reverse, for an `lm()`, a weighted `lm()` and a
 binomial `glm()` of 60,000 rows: every matrix came back with the bits
-it was written from. With Accelerate as R's BLAS on arm64, the same fits
-were replayed and came back to the bit. The `lm()` matrix took 185,863
-bytes against 178,033 with R's own BLAS. With OpenBLAS 0.3.34 on arm64
-it took 178,398, the weighted one 263,987 against 259,797, and the
-`glm()` matrix the same 587,651.
+it was written from. [Other BLAS](#other-blas) has what such fits take
+when another BLAS computed them.
 
 [Issue #479](https://github.com/kevinushey/rws/issues/479) computed the
 scalars where they can be. The fit of 26,000 rows and 30 columns from
@@ -289,3 +287,89 @@ bytes <- rws_serialize(fit$qr$qr, "compact")
 length(bytes)
 identical(rws_unserialize(bytes), fit$qr$qr)
 ```
+
+## Other BLAS
+
+[Issue #478](https://github.com/kevinushey/rws/issues/478).
+`tools/qr-blas.R` writes the QR matrices of three fits of 60,000 rows in
+compact mode, with and without the replay: an `lm()` whose first
+predictor is a factor of five levels, the same fit weighted, and a
+binomial `glm()`. `.github/workflows/blas.yaml`, started by hand, runs
+it and the tests with R 4.6.2 on GitHub's Ubuntu runners, loading in
+turn the reference BLAS, ATLAS, OpenBLAS and MKL 2020 as Ubuntu packages
+them, and oneMKL from PyPI. Measured on
+2026-12-19 with rws at `ccc27ee`, and with R 4.6.1 on macOS arm64 (Apple
+M4 Pro) and on Windows x86-64 (AMD Ryzen 9 5950X). Without the replay
+the matrices take 443,680 to 443,809 bytes, 507,561 to 507,619, and
+3,043,355.
+
+| BLAS | Code | `lm()` | Weighted `lm()` | `glm()` |
+| --- | --- | ---: | ---: | ---: |
+| R's own, macOS arm64 | | 171,361 | 185,379 | 587,240 |
+| Accelerate, macOS arm64 | | 169,004 | 184,492 | 587,240 |
+| OpenBLAS 0.3.34, macOS arm64 | | 188,006 | 184,329 | 587,240 |
+| R's own, Windows x86-64 | | 191,084 | 184,110 | 587,240 |
+| Reference 3.12.0, Ubuntu 24.04 | x86-64 | 191,084 | 184,110 | 587,240 |
+| Reference 3.12.1, Ubuntu 26.04 | x86-64-v3 | 169,004 | 184,110 | 587,240 |
+| ATLAS 3.10.3, Ubuntu 24.04 | x86-64 | 171,375 | 198,253 | 587,240 |
+| OpenBLAS 0.3.32 | AVX2 processor | 180,757 | 184,370 | 587,240 |
+| OpenBLAS 0.3.32 | AVX-512 processors | 228,872 | 184,110 | 587,240 |
+| MKL 2020.4 | generic | 173,619 | 222,933 | 587,240 |
+| MKL 2020.4 | generic, AMD, `MKL_CBWR` unset | 169,004 | 185,632 | 587,240 |
+| MKL 2020.4 | AVX2 | 217,698 | 184,110 | 587,240 |
+| MKL 2020.4 | AVX-512 | 169,004 | 223,454 | 587,240 |
+| oneMKL 2026.3 | generic | 170,825 | 185,732 | 587,240 |
+| oneMKL 2026.3 | generic, AMD, `MKL_CBWR` unset | 170,827 | 184,110 | 587,240 |
+| oneMKL 2026.3 | AVX2 | 170,845 | 185,503 | 587,240 |
+| oneMKL 2026.3 | AVX-512 | 443,733 | 184,329 | 587,240 |
+
+The runners had AMD EPYC 7763, 9V45 and 9V74 processors, and Intel Xeon
+6973P-C, 6975P-C and Platinum 8573C, from one job to the next. OpenBLAS
+and MKL choose their code by the processor: OpenBLAS gave one size on
+the EPYC 7763, which has AVX2 and no AVX-512, and another on the EPYC
+9V45 and 9V74 and the Xeon 6975P-C, which have both. MKL takes its
+generic code on AMD processors, and on Intel processors the code that
+`MKL_CBWR` names (`COMPATIBLE` for the generic one); unset, it took its
+AVX-512 code on each of them. On AMD, MKL set to any `MKL_CBWR` computed
+other bits than unset.
+
+- Every matrix came back to the bit, and the tests passed with each
+  BLAS. CRAN's additional checks do not run `test-packages.R`, which
+  `.Rbuildignore` leaves out. With oneMKL's AVX-512 code and `MKL_CBWR`
+  unset, its test of ggplot2 plots failed on two Intel runners, without
+  a fault of rws: on a third, in one session, `layer_data()` of such a
+  plot gave the smooth other last bits in 10 of 40 calls. With
+  `MKL_CBWR` set it gave the same bits each time.
+- The replay paid with each BLAS but one. The most a replayed matrix
+  took was 0.52 of what it takes without, the `lm()` matrix with
+  OpenBLAS on a processor with AVX-512. With oneMKL's AVX-512 code,
+  which MKL runs by default on Intel processors that have it, that
+  matrix was not replayed: two of its seven columns were not, and a
+  replay with two columns as they are came to more than the ordinary
+  blocks. The matrix took what it takes without, and the trial its
+  time.
+- What a column lost, it lost where the scalar search did not settle
+  its scalars, and nothing found points to a BLAS that rounds the steps
+  of some rows otherwise than those of the rest. In the first five
+  columns of the `lm()` matrix, an intercept and the four indicators of
+  the factor, the rows of one level held one element in each matrix
+  that was kept to look at (R's own BLAS and OpenBLAS on arm64, and MKL
+  2020 and oneMKL with each code), as either loop gives. In the matrix
+  of oneMKL's AVX-512 code, the wrong rows of its fifth column were off
+  by 368 units in the last place on average, and those of its seventh
+  by 5, spread evenly over the rows. A search of ten thousand times the
+  work, moving each scalar by up to 64 units in the last place, found
+  no better scalars. Whether scalars exist that replay those columns is
+  open. The scalars of a step come from the BLAS's dot product, which
+  sums in an order of its own, so each BLAS sets the search its own
+  problem. A column was written as it is under R's own BLAS on x86-64
+  (the fifth), OpenBLAS on the EPYC 7763 (the fourth), MKL 2020's
+  generic code (the fifth, weighted) and its AVX2 code (the third to
+  the fifth): each an indicator in a fit that starts with them, the
+  limit above, which
+  [issue #479](https://github.com/kevinushey/rws/issues/479) is about.
+- The reference BLAS of Ubuntu 24.04 gave the bytes that R's own gave
+  on Windows, for each fit: both round each step twice. Ubuntu 26.04
+  builds it for x86-64-v3, which has FMA, and its steps are fused.
+  26.04 has no ATLAS: its `libatlas3-base` is built from the sources of
+  the reference BLAS (3.12.1) and registers no ATLAS library.

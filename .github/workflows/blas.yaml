@@ -1,0 +1,163 @@
+# Runs the tests, and measures the QR replay with tools/qr-blas.R, with R
+# loading each of several BLAS libraries. A replayed QR matrix
+# (tools/qr-replay.md) takes more or fewer bytes with the BLAS that
+# computed the fit, and CRAN's additional checks run R with Intel MKL and
+# with ATLAS, which no other job here does. "Other BLAS" in
+# tools/qr-replay.md has what it found.
+#
+# Not run for pull requests or on a schedule: run it by hand before a
+# release, and after a change to src/rws-qr.c:
+#
+#   gh workflow run blas.yaml [--ref <branch>]
+#
+# R from setup-r loads libblas.so.3, which Ubuntu points at one library
+# or another as an alternative: OpenBLAS where setup-r leaves it.
+on:
+  workflow_dispatch:
+
+name: blas.yaml
+
+permissions: read-all
+
+jobs:
+  blas:
+    runs-on: ${{ matrix.config.os }}
+
+    name: ${{ matrix.config.name }} (${{ matrix.config.os }})
+
+    timeout-minutes: 30
+
+    strategy:
+      fail-fast: false
+      matrix:
+        config:
+          # Ubuntu 24.04 builds the reference BLAS for any x86-64 processor,
+          # as R builds its own, and 26.04 for those with FMA (x86-64-v3).
+          - {name: reference BLAS, os: ubuntu-24.04, packages: libblas3 liblapack3, blas: blas/libblas.so.3, lapack: lapack/liblapack.so.3}
+          - {name: reference BLAS, os: ubuntu-latest, packages: libblas3 liblapack3, blas: blas/libblas.so.3, lapack: lapack/liblapack.so.3}
+          # 26.04 has no ATLAS: its libatlas3-base registers no ATLAS library
+          - {name: ATLAS, os: ubuntu-24.04, packages: libatlas3-base, blas: atlas/libblas.so.3, lapack: atlas/liblapack.so.3}
+          - {name: OpenBLAS, os: ubuntu-latest, blas: openblas-pthread/libblas.so.3, lapack: openblas-pthread/liblapack.so.3}
+          # MKL chooses its code by the processor, which GitHub chooses from
+          # one run to the next. MKL_CBWR asks for the code of one, and only
+          # on an Intel processor: on others MKL takes its generic code.
+          - {name: MKL 2020, os: ubuntu-latest, packages: libmkl-rt, blas: libmkl_rt.so, lapack: libmkl_rt.so, modes: default COMPATIBLE AVX2 AVX512}
+          # oneMKL as Intel releases it now, from PyPI
+          - {name: oneMKL, os: ubuntu-latest, pip: mkl, modes: default COMPATIBLE AVX2 AVX512}
+
+    env:
+      GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
+      # CRAN's MKL check links MKL's sequential layer
+      MKL_THREADING_LAYER: SEQUENTIAL
+      MKL_INTERFACE_LAYER: GNU,LP64
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Describe the processor
+        run: |
+          lscpu | sed -n 's/^Model name: *//p'
+          grep -o -w -E 'fma|avx2|avx512f' /proc/cpuinfo | sort -u | paste -sd ' '
+
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: release
+          use-public-rspm: true
+
+      - uses: r-lib/actions/setup-r-dependencies@v2
+        with:
+          dependencies: 'c("Depends", "Imports", "LinkingTo", "Suggests")'
+
+      - name: Install the BLAS
+        env:
+          PACKAGES: ${{ matrix.config.packages }}
+          PIP: ${{ matrix.config.pip }}
+          BLAS: ${{ matrix.config.blas }}
+          LAPACK: ${{ matrix.config.lapack }}
+        run: |
+          lib=/usr/lib/x86_64-linux-gnu
+          if test -n "$PACKAGES"; then
+            sudo apt-get update
+            sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $PACKAGES
+          fi
+
+          # MKL loads its other libraries from the directory it is in
+          if test -n "$PIP"; then
+            python3 -m venv "$RUNNER_TEMP/pip"
+            "$RUNNER_TEMP/pip/bin/pip" install --quiet "$PIP"
+            "$RUNNER_TEMP/pip/bin/pip" list
+            BLAS=$(find "$RUNNER_TEMP/pip" -name 'libmkl_rt.so*' | sort | head -n 1)
+            test -n "$BLAS"
+            LAPACK="$BLAS"
+            for name in libblas.so.3 liblapack.so.3; do
+              sudo update-alternatives --install "$lib/$name" "$name-x86_64-linux-gnu" "$BLAS" 1
+            done
+            echo "LD_LIBRARY_PATH=$(dirname "$BLAS")" >> "$GITHUB_ENV"
+          else
+            BLAS="$lib/$BLAS"
+            LAPACK="$lib/$LAPACK"
+          fi
+
+          sudo update-alternatives --set libblas.so.3-x86_64-linux-gnu "$BLAS"
+          sudo update-alternatives --set liblapack.so.3-x86_64-linux-gnu "$LAPACK"
+          dpkg-query -W 'libblas3' 'libatlas3-base' 'libopenblas0*' 'libmkl-rt' 2>/dev/null || true
+          echo "EXPECTED_BLAS=$BLAS" >> "$GITHUB_ENV"
+
+      - name: Check that R loads that BLAS
+        run: |
+          Rscript -e 'cat("BLAS:", extSoftVersion()[["BLAS"]], "\nLAPACK:", La_library(), "\n")'
+          loaded=$(Rscript -e 'cat(extSoftVersion()[["BLAS"]])')
+          test "$(realpath "$loaded")" = "$(realpath "$EXPECTED_BLAS")"
+
+      - name: Install rws
+        run: |
+          mkdir "$RUNNER_TEMP/rws-library"
+          MAKEFLAGS=-j4 R CMD INSTALL -l "$RUNNER_TEMP/rws-library" .
+          echo "R_LIBS=$RUNNER_TEMP/rws-library" >> "$GITHUB_ENV"
+
+      # As CRAN runs them, without test-packages.R (.Rbuildignore). Under
+      # MKL's code for AVX-512, its "ggplot2 plots round-trip" fails now
+      # and then without rws: layer_data() of one plot, called twice in a
+      # session, can differ in the last bits of the smooth.
+      - name: Run the tests
+        working-directory: tests
+        run: |
+          rm suite/test-packages.R
+          Rscript run.R
+
+      # MKL_VERBOSE has MKL name its version and the code it chose, which
+      # need not be the code that MKL_CBWR asked for
+      - name: Measure the QR replay
+        env:
+          MODES: ${{ matrix.config.modes }}
+        run: |
+          cpu=$(lscpu | sed -n 's/^Model name: *//p')
+          for mode in ${MODES:-default}; do
+            if test "$mode" = default; then
+              unset MKL_CBWR
+            else
+              export MKL_CBWR="$mode"
+            fi
+            echo "::group::$mode"
+            verbose=$(MKL_VERBOSE=1 Rscript -e 'invisible(crossprod(matrix(1, 2, 2)))')
+            chosen="${verbose%%$'\n'*}"
+            echo "$chosen"
+            # the step before ran every test with MKL_CBWR unset
+            if test "$mode" != default; then
+              (cd tests && RWS_TESTS=qr Rscript run.R)
+            fi
+            csv="$RUNNER_TEMP/qr-blas-$mode.csv"
+            Rscript tools/qr-blas.R "$csv"
+            cat "$csv"
+            echo "::endgroup::"
+
+            {
+              echo "### ${{ matrix.config.name }}, $mode, on $cpu"
+              if test -n "$chosen"; then
+                echo
+                echo "$chosen"
+              fi
+              echo
+            } >> "$GITHUB_STEP_SUMMARY"
+            Rscript -e 'knitr::kable(read.csv(commandArgs(TRUE), colClasses = c(raw = "character")), "pipe", format.args = list(big.mark = ","))' "$csv" >> "$GITHUB_STEP_SUMMARY"
+          done
