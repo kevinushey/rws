@@ -103,7 +103,11 @@ fixture_quotients <- function() {
   e <- sqrt(b + 0.25)
   x[5:6] <- c(fixture_negative_zero, Inf)
   e[7:8] <- c(fixture_negative_zero, fixture_nan)
-  list(a, b, a / b, x, e, e / x)
+  # Zero over zero gives a NaN whose sign is the platform's: the snapshot
+  # has the positive one of aarch64, which x86-64 negates.
+  q <- a / b
+  q[4] <- fixture_nan
+  list(a, b, q, x, e, e / x)
 }
 
 # The columns of a selection of rows predict later columns: a remainder
