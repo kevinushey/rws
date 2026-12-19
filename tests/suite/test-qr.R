@@ -41,10 +41,10 @@ with_and_without_replay <- function(x) {
   list(with = rws_serialize(x, "compact"), without = without)
 }
 
-# 'm' with its first element above the diagonal changed a little, as a BLAS
-# that sums a dot product in another order changes it. The scalars of the
-# steps can then not be computed as dqrdc2 computed them, and the search
-# has to find them.
+# 'm' with its first element above the diagonal moved further than a BLAS
+# that sums a dot product in another order moves it. The scalars of the
+# steps can then not be pinned by the rows above the diagonal, and the
+# search has to find them.
 off_above <- function(m) {
   m[1L, 2L] <- m[1L, 2L] + 2^-30
   m
@@ -203,7 +203,7 @@ test_that("the scalars of a fit are pinned whatever order its dot products were 
   })
 })
 
-test_that("computed scalars answer for the rows below the diagonal too", {
+test_that("pinned scalars answer for the rows below the diagonal too", {
   skip_if_not(replays_qr())
   compression_test({
     Sys.unsetenv(compression_switches)
