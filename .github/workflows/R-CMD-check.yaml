@@ -85,6 +85,12 @@ jobs:
           r-version: ${{ matrix.config.r }}
           http-user-agent: ${{ matrix.config.http-user-agent }}
 
+      # A replayed QR matrix (tools/qr-replay.md) takes more or fewer bytes
+      # with the BLAS that computed it, and tests/suite/test-qr.R asks less
+      # of one that is not R's own. This says which one a job ran with.
+      - name: Report the BLAS
+        run: Rscript -e 'cat("BLAS:", extSoftVersion()[["BLAS"]], "\nLAPACK:", La_library(), "\n")'
+
       - uses: r-lib/actions/setup-r-dependencies@v2
         if: runner.os != 'macOS'
         with:
