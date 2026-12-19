@@ -94,7 +94,7 @@ its header when it uses the encoding.
 | Records | — | sampled | yes | `RWS_RECORDS` | 21 |
 | **Whole vectors** | | | | | |
 | Equal payloads | — | sampled | yes | `RWS_DEDUP_PAYLOADS` | 5, 28, 39 |
-| Transposed matrices | — | yes | yes | `RWS_TRANSPOSE` | 31 |
+| Transposed matrices | — | yes | yes | `RWS_TRANSPOSE` | 31, 39 |
 | Matrix row dictionary | — | sampled | sampled | `RWS_MATRIX_ROWS` | 23 |
 | One-column row dictionary | — | sampled | sampled | `RWS_MATRIX_ROWS` | 23, 33 |
 | Wide matrices | — | opt-in | yes | `RWS_MATRIX_ROWS` | 26 |

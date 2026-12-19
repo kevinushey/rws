@@ -140,6 +140,18 @@ test_that("compact can reuse the preceding text block and still decode independe
     expect_false(has_feature(bytes, 38))
     expect_true(identical(rws_unserialize(bytes), after))
 
+    # A constant block is a header with a filter and no data.
+    constant <- list(a, substr(b, 1, 12000), integer(65536L), substr(b, 1, 14000), paste0(b, b))
+    bytes <- rws_serialize(constant, "compact")
+    expect_true(identical(rws_unserialize(bytes), constant))
+    blocks <- written_blocks(bytes)
+    zeros <- which(blocks$filter == "pack")
+    expect_length(zeros, 1L)
+    expect_identical(blocks$size[zeros], 262144)
+    expect_lt(blocks$written[zeros], 16)
+    expect_true(has_feature(bytes, 38))
+    expect_true(any(which(blocks$method == 3L) > zeros))
+
     # A block written as smaller blocks is passed over when every one of
     # them has a filter.
     set.seed(432)
