@@ -384,6 +384,7 @@ test_that("compact enables each size optimization by default", {
       RWS_TRANSPOSE = list(matrix(noise, 128), t(matrix(noise, 128))),
       RWS_MISSING_MASKS = list(replace(key, noise < 0.25, NA_integer_), replace(i, noise < 0.25, NA_integer_)),
       RWS_MATRIX_ROWS = matrix(noise[1:1024], ncol = 8)[key[1:4096] %% 128L + 1L, ],
+      RWS_MATRIX_SELECTIONS = list(matrix(rev(noise), 128), matrix(rev(noise), 128)[1:100, ]),
       RWS_QR = qr(cbind(1, key[1:4096] %% 2L, key[1:4096] %% 97L, round(noise[1:4096], 2)))$qr,
       RWS_RECORDS = lapply(1:2000, function(i) list(i, sample.int(100L, 5))),
       RWS_STRING_PLANES = sprintf("id-%07d", 1:20000),

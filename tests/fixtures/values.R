@@ -102,6 +102,28 @@ fixture_mapped_keys <- function() {
   list(d, sub, sub$id %% 100L, r, sub$y - r, sub$y + sub$id)
 }
 
+# What sweep() makes of an array: a table over its first two dimensions
+# subtracted, and one over its last divided by. Then scale()'s result for
+# an integer matrix, whose two tables are its attributes. The special
+# values are no table's doing.
+fixture_recycled <- function() {
+  a <- array(fixture_keys(4096L) %% 1000L / 8, c(16L, 16L, 16L))
+  # IEEE 754 rounds square roots exactly.
+  swept <- a - sqrt(seq_len(256L) + 0.5)
+  swept[2:4] <- c(fixture_negative_zero, fixture_nan, Inf)
+  divided <- a / rep(sqrt(seq_len(16L) + 0.25), each = 256L)
+  divided[5] <- NA_real_
+
+  k <- matrix(fixture_keys(4096L) %% 512L, 512L, 8L)
+  k[9] <- NA_integer_
+  center <- 16 * sqrt(1:8 + 0.5)
+  scale <- sqrt(1:8 + 0.75)
+  z <- (k - rep(center, each = 512L)) / rep(scale, each = 512L)
+  attr(z, "scaled:center") <- center
+  attr(z, "scaled:scale") <- scale
+  list(a, swept, divided, k, z)
+}
+
 fixture_row_maps <- function() {
   id <- fixture_keys(1025L)
   d <- data.frame(id = id, value = (id %% 193L) * 2^-10)
@@ -250,6 +272,20 @@ fixture_transpose <- function() {
   b <- t(a)
   attr(b, "note") <- "transposed"
   list(a, b, b)
+}
+
+# Rows and columns of an earlier matrix: in its order, which takes a
+# bitmap, and in another, which takes the number of each. The doubles
+# carry values that only a copy of their bits restores.
+fixture_matrix_selections <- function() {
+  x <- matrix(fixture_keys(4096L), 64L)
+  d <- matrix(
+    c(0, fixture_negative_zero, NA_real_, fixture_nan, -Inf, Inf, fixture_keys(2042L) * pi),
+    64L
+  )
+  rows <- order(fixture_keys(64L))[1:40]
+  columns <- order(fixture_keys(32L))[1:20]
+  list(x, x[3:50, ], x[rows, ], x[, 5:40], x[, c(64:33, 1:8)], d, d[1:40, ], d[rows, ], d[, columns])
 }
 
 fixture_vector_dictionary <- function() {

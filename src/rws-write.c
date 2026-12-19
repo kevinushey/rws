@@ -306,6 +306,43 @@ static rws_float32_strides float32_strides(SEXP dim, size_t n)
   return strides;
 }
 
+/* What scale() left in an attribute of its result: a double for each column. */
+static const double* column_table(SEXP x, const char* name, size_t columns)
+{
+  SEXP value = rws_map_attributes(x, find_attribute, Rf_install(name));
+  if (value == NULL || TYPEOF(value) != REALSXP || ALTREP(value) || (size_t) XLENGTH(value) != columns)
+    return NULL;
+
+  return DATAPTR_RO(value);
+}
+
+/* The shape of an array of 'n' doubles, for rws_find_recycled(). An
+   array of more dimensions than that looks along has none. */
+static rws_array array_shape(SEXP x, SEXP dim, size_t n)
+{
+  rws_array shape = { { 0 }, 0, NULL, NULL };
+  if (!readable_dim(dim) || XLENGTH(dim) < 2 || XLENGTH(dim) > RWS_RECYCLED_EXTENTS)
+    return shape;
+
+  uint64_t product = 1;
+  for (R_xlen_t j = 0; j < XLENGTH(dim); j++) {
+    int extent = INTEGER_ELT(dim, j);
+    if (extent < 1)
+      return shape;
+    shape.extents[j] = (size_t) extent;
+    product *= (uint64_t) extent;
+  }
+  if (product != n)
+    return shape;
+
+  shape.n_extents = (unsigned) XLENGTH(dim);
+  if (shape.n_extents == 2) {
+    shape.center = column_table(x, "scaled:center", shape.extents[1]);
+    shape.scale = column_table(x, "scaled:scale", shape.extents[1]);
+  }
+  return shape;
+}
+
 static void write_payload_reference(rws_writer* w, unsigned slot, size_t size, uint32_t rows)
 {
   const rws_payloads* cache = &w->histories.payloads;
@@ -434,15 +471,18 @@ static void write_atomic(
   /* The matrix layouts and float32 strides share one lookup of the
      dimensions. 'dim' stays NULL while the layouts are off, as it also
      decides below whether a named vector tries rws_write_rows(). */
-  bool layouts = w->policy.try_matrix_rows || w->policy.try_transpose || w->policy.try_qr;
+  bool layouts = w->policy.try_matrix_rows || w->policy.try_transpose || w->policy.try_selections ||
+                 w->policy.try_qr;
   bool strides = kind == RWS_REAL && w->policy.try_float32_strides;
+  bool recycles = kind == RWS_REAL && w->histories.derive;
   SEXP shape = NULL;
-  if ((layouts || strides) && size >= RWS_FILTER_MIN_SIZE &&
+  if ((layouts || strides || recycles) && size >= RWS_FILTER_MIN_SIZE &&
       (tag & RWS_FLAG_ATTR) && (kind == RWS_REAL || kind == RWS_INT))
     shape = rws_map_attributes(x, find_attribute, R_DimSymbol);
   SEXP dim = layouts ? shape : NULL;
   uint32_t rows = matrix_rows(dim, (size_t) n);
   uint64_t hash = 0;
+  SEXP tables = R_NilValue;
   if (!payload_reference(w, kind, data, size, rows, &hash)) {
     begin_literal(w, kind, (size_t) n);
     if (strides)
@@ -450,16 +490,34 @@ static void write_atomic(
     if (dim != NULL || !name || !rws_write_rows(w, name, data, (size_t) n, width)) {
       if (name && (kind == RWS_REAL || kind == RWS_INT))
         rws_pin_rows(w, data, (size_t) n, width);
+      /* An array that sweep() or scale() made of an earlier one. The
+         layouts below are measured against its blocks and its tables, and
+         the tables are written only if none of them wins. */
+      if (recycles && shape != NULL) {
+        rws_array array = array_shape(x, shape, (size_t) n);
+        tables = rws_find_recycled(w, data, (size_t) n, &array);
+      }
+      PROTECT(tables);
       /* A losing matrix trial may already have measured the full literal
          with the current predictors. Zero means it skipped that pass. */
       size_t cost = 0;
+      /* A matrix can be rows or columns of an earlier one (#460), which
+         has to be in the history of row maps still: keep that history
+         from the first matrix that could be either of the two. One that
+         a key holds only the start of is neither, and nor are the columns
+         of a data.table, which can change by reference. */
+      bool selects = rows && w->policy.try_selections && n >= RWS_KEY_MIN_ROWS &&
+        size <= RWS_DERIVED_BUDGET && !w->in_data_table;
+      if (selects)
+        w->histories.row_maps = true;
+      bool written = selects && rws_write_selection(w, data, (size_t) n, width, rows);
       /* A replay that is smaller than the blocks is what the dictionaries
          then have to come under. */
       size_t replay = SIZE_MAX;
-      if (rows && kind == RWS_REAL && w->policy.try_qr)
+      if (!written && rows && kind == RWS_REAL && w->policy.try_qr)
         replay = rws_plan_qr(w, data, (size_t) n, rows, &cost);
-      bool written = rows && w->policy.try_matrix_rows &&
-                     rws_write_matrix(w, data, (size_t) n, width, rows, &cost, replay);
+      if (!written && rows && w->policy.try_matrix_rows)
+        written = rws_write_matrix(w, data, (size_t) n, width, rows, &cost, replay);
       /* Values that repeat far apart, as fitted values and residuals do,
          can take a dictionary as a matrix of one column, a matrix's values
          too (#404). After a losing matrix trial, 'cost' lets the trial skip
@@ -474,13 +532,16 @@ static void write_atomic(
       if (!written && w->policy.try_masks)
         written = rws_write_masked(w, data, (size_t) n, kind, cost);
       if (!written) {
-        rws_put_varint(w, (uint64_t) n);
+        rws_write_recycled(w, tables, (size_t) n);
         rws_category(w, width == 1 ? RWS_STAT_raw : RWS_STAT_numeric);
         rws_put_payload(w, data, size, width, kind);
       }
       rws_remember_literal(&w->histories, tag, data, size, hash, rows, w->in_data_table, NULL);
       if (name && n >= RWS_KEY_MIN_ROWS)
         w->histories.derived->keys[0].name = name;
+      if (selects)
+        w->histories.derived->keys[0].matrix_rows = rows;
+      UNPROTECT(1);
     } else if (w->histories.derive) {
       rws_cache_mapped(&w->histories, data, (size_t) n, width, NULL);
     }
@@ -3191,7 +3252,8 @@ static RWS_NOINLINE bool write_held(rws_writer* w, SEXP x, bool force_shared, ui
   /* Exclude the whole table, including list columns, attributes and
      custom representations. Ordinary object IDs still apply. */
   if (type == VECSXP && !w->in_data_table &&
-      (w->histories.payloads.enabled || w->histories.lookup.sampled || w->policy.try_row_maps) &&
+      (w->histories.payloads.enabled || w->histories.lookup.sampled || w->policy.try_row_maps ||
+       w->policy.try_selections) &&
       Rf_isObject(x) && is_data_table(w, x)) {
     w->in_data_table = true;
     bool looked_up = write_item(w, x, force_shared);

@@ -78,7 +78,7 @@ its header when it uses the encoding.
 | Stable grouping | — | opt-in | yes | `RWS_GROUP` | 13 |
 | Linear prediction | — | opt-in | yes | `RWS_LINEAR` | 13 |
 | Mixed radix | — | opt-in | yes | `RWS_RADIX` | 13 |
-| Derived columns | — | opt-in | yes | `RWS_DERIVED` | 14, 35, 37 |
+| Derived columns | — | opt-in | yes | `RWS_DERIVED` | 14, 35, 37, 40 |
 | Group lookup | — | opt-in | yes | `RWS_GROUP_LOOKUP` | 12 |
 | Missing masks | — | opt-in | yes | `RWS_MISSING_MASKS` | 20 |
 | Row maps | — | opt-in | yes | `RWS_ROW_MAPS` | 30, 36 |
@@ -95,10 +95,11 @@ its header when it uses the encoding.
 | **Whole vectors** | | | | | |
 | Equal payloads | — | sampled | yes | `RWS_DEDUP_PAYLOADS` | 5, 28, 39 |
 | Transposed matrices | — | yes | yes | `RWS_TRANSPOSE` | 31, 39 |
+| Matrix selections | — | opt-in | yes | `RWS_MATRIX_SELECTIONS` | 41 |
 | Matrix row dictionary | — | sampled | sampled | `RWS_MATRIX_ROWS` | 23 |
 | One-column row dictionary | — | sampled | sampled | `RWS_MATRIX_ROWS` | 23, 33 |
 | Wide matrices | — | opt-in | yes | `RWS_MATRIX_ROWS` | 26 |
-| Replayed QR matrices | — | opt-in | yes | `RWS_QR` | 40 |
+| Replayed QR matrices | — | opt-in | yes | `RWS_QR` | 42 |
 
 A few switches depend on others. Transposed matrices use the history
 of equal payloads, so `RWS_DEDUP_PAYLOADS=0` turns both off. Group
@@ -144,6 +145,7 @@ still costs the time of its trial.
 | Mixed radix | compact | HHMM times and delays | 181,875 | 180,184 | 1% | 10.0 → 13.1 | 1.3 → 1.4 |
 | Derived columns | compact | Fahrenheit from Celsius | 288,906 | 241,541 | 16% | 24.1 → 25.5 | 2.4 → 0.6 |
 | Derived columns (sums) | compact | response, residuals and fitted values | 4,264,605 | 2,839,249 | 33% | 12.9 → 13.1 | 1.2 → 1.5 |
+| Derived columns (recycled tables) | compact | a grid and its departures from the mean of each cell | 984,864 | 368,081 | 63% | 32.1 → 38.5 | 1.2 → 0.7 |
 | Group lookup | compact | aircraft model by plane | 341,867 | 341,867 | 0% | 10.1 → 11.5 | 1.3 → 1.2 |
 | Group lookup | compact, `RWS_GROUP=0` | aircraft model by plane | 452,350 | 332,311 | 27% | 7.8 → 8.9 | 0.3 → 0.9 |
 | Missing masks | compact | 10 double columns sharing NAs | 5,856,376 | 5,724,944 | 2% | 77.8 → 106.8 | 15.8 → 5.2 |
@@ -158,6 +160,7 @@ still costs the time of its trial.
 | Records | balanced | 20,000 small records | 766,888 | 335,250 | 56% | 9.9 → 12.8 | 7.0 → 6.1 |
 | Equal payloads | balanced | `list(x, x + 0)` | 2,787,436 | 1,393,749 | 50% | 3.1 → 1.5 | 1.4 → 1.0 |
 | Transposed matrices | balanced | `list(m, t(m))` | 2,824,351 | 1,412,182 | 50% | 1.9 → 1.0 | 0.9 → 0.6 |
+| Matrix selections | compact | matrix, training rows and test rows | 2,824,467 | 1,414,723 | 50% | 4.4 → 3.2 | 0.8 → 0.5 |
 | Matrix row dictionary | balanced | QR matrix of a model with two factors | 428,716 | 37,183 | 91% | 16.0 → 25.0 | 2.8 → 1.1 |
 | One-column row dictionary | balanced | fitted values for 3,000 doses | 342,553 | 177,198 | 48% | 2.0 → 2.6 | 0.6 → 0.3 |
 | Wide matrices | compact | four rows of 50,000 integers | 176,799 | 25,210 | 86% | 4.8 → 9.7 | 0.2 → 0.5 |
@@ -168,8 +171,10 @@ bundled Zstandard on an Apple M4 Pro, except the float32 values row,
 which comes from commit `a175739`. Sizes depend only on the build and
 the input. Each time is the median over three R processes of the fastest
 of seven runs. The one-column row dictionary was measured the same way
-at commit `9e601e4`, float32 strides at commit `9efb07f`, and sums of
-derived columns at commit `a578922`. The outlier plan, both prediction
+at commit `9e601e4`, float32 strides at commit `9efb07f`, sums of
+derived columns at commit `a578922`, recycled tables at commit
+`a6581ab`, and matrix selections at commit `844efa4`. The outlier plan,
+both prediction
 rows, ordered doubles, the grid, per-element scales and mixed radix
 were measured at commit `2121bfa`, large dictionaries at commit
 `3033521`, and replayed QR matrices at commit `2543b9d`.
@@ -278,8 +283,10 @@ column. **Mixed radix** reads integers such as 1359 as hours and minutes,
 so that 1359 and 1400 become consecutive. **Derived columns** predict a
 column as a quotient, a remainder or a linear function of an earlier
 one, or as the sum or difference of two earlier ones, such as fitted
-values from a response and residuals. They store the XOR of the
-predicted and actual bits
+values from a response and residuals. An array that `sweep()` or
+`scale()` made of an earlier one is that array less, or over, a table
+recycled along it, which is written ahead of the array. They store the
+XOR of the predicted and actual bits
 ([columns.md](https://github.com/kevinushey/rws/blob/main/tools/columns.md)).
 **Group lookup** predicts a value from the last row with the same key
 when too few sampled keys repeat for ordinary lookup.
@@ -297,7 +304,8 @@ file from 6.9 MB to 4.5 MB and the save from 1.20 to 0.70 seconds
 
 These encodings keep a bounded history of earlier columns on both
 sides: up to 20 MiB of keys for grouping, linear prediction and mixed
-radix, 24 MiB for derived columns and 48 MiB for row maps. Derived
+radix, 24 MiB for derived columns and 48 MiB for row maps, which
+matrix selections share. Derived
 columns can also use another 24 MiB of columns written through row maps.
 Both sides leave the columns of the last three where they are. The
 writer copies those in its history only before it calls anything that
@@ -364,6 +372,15 @@ words before checking every byte
 **Transposed matrices** refer to an earlier integer or double matrix
 whose transpose has the same bytes
 ([matrix-transpose.md](https://github.com/kevinushey/rws/blob/main/tools/matrix-transpose.md)).
+**Matrix selections** store an integer or double matrix whose rows, or
+whose columns, are those of an earlier matrix as a bitmap or index of
+them, as a training set is of the data it was split from. The earlier
+matrix has to be at most 24 MiB and still in the history of row maps,
+which holds the last 32 integer or double vectors of at least 1,024
+elements within 48 MiB.
+On two of the benchmark's workspaces they took 31% and 35% off the
+file
+([matrix-selections.md](https://github.com/kevinushey/rws/blob/main/tools/matrix-selections.md)).
 
 The **matrix row dictionary** stores each distinct row of a tall
 integer or double matrix once, sorted, with an index per row. On the

@@ -244,8 +244,8 @@ typedef struct rws_header {
 /* The QR matrix of a linear model, as the model matrix it was computed
    from and what replays the computation; see rws-qr.c. It replaces the
    length and data of a double vector. */
-#define RWS_VERSION_QR RWS_FEATURE(40)
-#define RWS_QR_MARKER (UINT64_MAX - 9)
+#define RWS_VERSION_QR RWS_FEATURE(42)
+#define RWS_QR_MARKER (UINT64_MAX - 11)
 
 /* An integer or double column selected from a full-precision earlier
    payload. The same selection can supply several independent vectors. */
@@ -258,6 +258,17 @@ typedef struct rws_header {
    the history of row maps from the start. */
 #define RWS_VERSION_ROW_PINS RWS_FEATURE(36)
 #define RWS_ROW_PIN_MARKER (UINT64_MAX - 4)
+
+/* An integer or double matrix whose rows, or whose columns, are a
+   selection of those of an earlier literal in the history of row maps.
+   In place of its length: a slot of that history, a mode, the number of
+   lines selected and the extent the two matrices share, then a bitmap
+   of the source's lines or the number of each line; see rws-rows.c. The
+   result enters every history but that of missing masks as the literal
+   it stands for. With this bit a reader keeps the history of row maps
+   from the start. */
+#define RWS_VERSION_MATRIX_SELECTIONS RWS_FEATURE(41)
+#define RWS_SELECTION_MARKER (UINT64_MAX - 10)
 
 /* The slot byte identifies a previous literal's missing positions.
    Only the other elements follow, in their original order. */
@@ -283,6 +294,18 @@ typedef struct rws_header {
    through a row map, newest first. A file that names one sets bits 14
    and 30 as well, and its reader keeps those columns from the start. */
 #define RWS_VERSION_MAPPED_KEYS RWS_FEATURE(37)
+/* A derived key less, or over, a table that is recycled along it, as
+   sweep() and scale() compute an array. The tables come in place of the
+   length of the double vector whose blocks use them: a byte of
+   RWS_RECYCLED_*, how many consecutive elements share an entry, the
+   number of entries, that length, and one payload holding the entries of
+   each table as doubles, those subtracted first. A file sets bit 14 as
+   well. See rws-derived.c. */
+#define RWS_VERSION_RECYCLED RWS_FEATURE(40)
+#define RWS_RECYCLED_FIRST 11
+#define RWS_RECYCLED_MARKER (UINT64_MAX - 9)
+#define RWS_RECYCLED_SUBTRACT 0x01
+#define RWS_RECYCLED_DIVIDE 0x02
 #define RWS_FILTER_COLUMNS4 14
 #define RWS_FILTER_COLUMNS8 15
 
@@ -555,6 +578,10 @@ enum {
 #define RWS_ROW_BUDGET (48u * 1024 * 1024)
 #define RWS_ROW_MAX_ROWS 524288
 
+/* The most rows, or columns, of a matrix that a selection takes its
+   lines from. */
+#define RWS_SELECTION_MAX_LINES 524288
+
 /* Columns written through a row map have their own history, evicted
    oldest first, so they never push a row map's source out of the other. */
 #define RWS_MAPPED_KEYS 32
@@ -594,7 +621,8 @@ enum {
   RWS_VERSION_ROW_MAPS | RWS_VERSION_MISSING_MASKS | RWS_VERSION_TRANSPOSE | \
   RWS_VERSION_MATRIX_COLUMN | RWS_VERSION_FLOAT32_STRIDES | RWS_VERSION_SUMS | \
   RWS_VERSION_MAPPED_KEYS | RWS_VERSION_ROW_PINS | RWS_VERSION_PREFIX_RUNS | \
-  RWS_VERSION_REFERENCE_COLUMNS | RWS_VERSION_QR \
+  RWS_VERSION_REFERENCE_COLUMNS | RWS_VERSION_RECYCLED | RWS_VERSION_MATRIX_SELECTIONS | \
+  RWS_VERSION_QR \
 )
 
 /* Room for everything a block has ahead of its data. */

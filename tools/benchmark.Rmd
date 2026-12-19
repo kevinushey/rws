@@ -351,6 +351,7 @@ local(envir = attach(list(threads = params$threads, iterations = params$iteratio
       "RWS_DEDUP_PAYLOADS",     "Equal payloads",
       "RWS_TRANSPOSE",          "Transposed matrices",
       "RWS_MATRIX_ROWS",        "Matrix row dictionaries",
+      "RWS_MATRIX_SELECTIONS",  "Matrix selections",
       "RWS_QR",                 "Replayed QR matrices"
     )
 

@@ -408,6 +408,7 @@ typedef struct rws_source {
   uintptr_t name;
   size_t age; /* when it was stored, counting both histories */
   bool pinned;  /* kept until the list in pin_scope ends */
+  uint32_t matrix_rows; /* writer only: the rows of a matrix that can supply a selection, or zero */
   bool planned; /* writer only, a source of the current map */
   size_t column; /* writer only, the index of the planned column */
 } rws_source;
@@ -556,6 +557,7 @@ typedef struct rws_compression_policy {
   bool try_radix;
   bool try_derived;
   bool try_row_maps;
+  bool try_selections;
   bool text_zstd;   /* compare level 6 on text and metadata */
   rws_search plain_frames; /* compare an unshuffled frame; see try_unshuffled() */
   rws_search try_records;
@@ -585,6 +587,29 @@ typedef struct rws_float32_strides {
   unsigned count;
 } rws_float32_strides;
 
+/* Tables recycled along the double vector being written or read: element
+   i uses entry (i / step) % entries of each; see rws-derived.c. */
+typedef struct rws_recycled {
+  const double* subtract; /* NULL without one */
+  const double* divide;
+  size_t step;
+  size_t entries; /* zero without tables */
+  unsigned key;   /* writer only: the one-based derived key they were found for */
+  size_t cost;    /* writer only: the bytes they take ahead of the vector */
+} rws_recycled;
+
+/* The most dimensions of an array that a recycled table is looked for
+   along. */
+#define RWS_RECYCLED_EXTENTS 4
+
+/* What a writer knows of an array besides its elements. */
+typedef struct rws_array {
+  size_t extents[RWS_RECYCLED_EXTENTS];
+  unsigned n_extents;
+  const double* center; /* what scale() says it subtracted from each column, or NULL */
+  const double* scale;  /* and divided each by */
+} rws_array;
+
 /* Active only while encoding one payload. A dictionary can advance
    the histories between blocks. Each trial sees fixed key positions. */
 typedef struct rws_prediction {
@@ -596,6 +621,7 @@ typedef struct rws_prediction {
   bool lookup_tried;
   uint8_t lookup[3]; /* one-based indices, zero for unused keys */
   rws_float32_strides float32; /* of the array being written as it is */
+  rws_recycled recycled;
 } rws_prediction;
 
 /* Keys added to a writer's tables since the last callback, and the vectors
@@ -881,8 +907,18 @@ void rws_pin_rows(rws_writer* w, const void* literal, size_t n, unsigned width);
 void rws_unplan_rows(rws_derived* h, size_t column);
 void rws_end_plan(rws_derived* h);
 
+bool rws_write_selection(rws_writer* w, const uint8_t* data, size_t n, unsigned width, size_t rows);
+
 void rws_matrix_blocks(rws_writer* w, const uint8_t* data, size_t n, unsigned width);
 size_t rws_payload_cost(rws_writer* w, const uint8_t* data, size_t n, unsigned width, size_t limit);
+size_t rws_block_cost(
+  rws_writer* w,
+  rws_prediction* state,
+  const uint8_t* data,
+  size_t offset,
+  size_t n,
+  unsigned width
+);
 
 static inline size_t rws_matrix_cost(rws_writer* w, const uint8_t* data, size_t n, unsigned width)
 {
@@ -1044,6 +1080,7 @@ typedef struct rws_reader {
   rws_features block_versions;
   bool chunks;       /* zero-size marker for a chunked dictionary */
   rws_histories histories;
+  rws_recycled recycled; /* of the vector being read, which holds the tables until it is read */
   SEXP find_unwrap;  /* NULL unless the header allows RWS_CUSTOM */
   const uint8_t* raw_cur;
   const uint8_t* raw_end;
@@ -1205,6 +1242,18 @@ static inline R_xlen_t rws_get_count(rws_reader* r, size_t min_size)
   return rws_check_count(r, rws_get_varint(r), min_size);
 }
 
+/* The lines of an earlier matrix that make up the one being read. */
+typedef struct rws_selection {
+  const uint8_t* source; /* NULL when the vector is not a selection */
+  size_t lines;          /* rows, or columns, of the result */
+  size_t source_lines;
+  size_t across;         /* the extent that both matrices share */
+  unsigned mode;
+} rws_selection;
+
+size_t rws_selection_shape(rws_reader* r, unsigned width, rws_selection* selection);
+void rws_read_selection(rws_reader* r, uint8_t* data, const rws_selection* selection, unsigned width);
+
 size_t rws_row_shape(rws_reader* r, unsigned width, const uint8_t** source);
 void rws_read_pins(rws_reader* r);
 void rws_read_rows(rws_reader* r, uint8_t* data, const uint8_t* source, unsigned width);
@@ -1274,6 +1323,10 @@ unsigned rws_column_stat(unsigned method);
 size_t rws_encode_derived(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest);
 bool rws_derived_near(const rws_histories* histories, size_t rows, size_t from, const double* x, double* out);
 size_t rws_encode_sums(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest);
+size_t rws_encode_recycled(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest);
+SEXP rws_find_recycled(rws_writer* w, const double* data, size_t n, const rws_array* shape);
+void rws_write_recycled(rws_writer* w, SEXP tables, size_t n);
+SEXP rws_read_recycled(rws_reader* r, uint64_t* length);
 void rws_decode_derived(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest);
 
 size_t rws_encode_ordered(rws_writer* w, const uint8_t* data, size_t n, uint8_t* dest, uint8_t* scratch);

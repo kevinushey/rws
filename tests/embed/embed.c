@@ -1053,7 +1053,7 @@ static int qr_rounding_fails(void)
      it has no call to tell. A C library whose fma() rounds once is
      enough for that; without one, the read below is of ordinary blocks. */
   volatile double e = DBL_EPSILON;
-  if (fma(1 + e, 1 + e, e / 2) == 1 + 3 * e && !(header_features(bytes) >> 40 & 1)) {
+  if (fma(1 + e, 1 + e, e / 2) == 1 + 3 * e && !(header_features(bytes) >> 42 & 1)) {
     printf("FAILED: a QR matrix was not replayed\n");
     failed = 1;
   }
@@ -1245,13 +1245,14 @@ static int rounding_fails(void)
     "(1e11 + cumsum(sample.int(8L, 32768L, TRUE))) / 100, "
     "list(k, (3 * k + sample(-2:2, length(k), TRUE)) / 100), "
     "local({ y <- stats::rnorm(32768L); r <- stats::rnorm(32768L); list(y, r, y + r) }), "
+    "local({ m <- matrix(stats::rnorm(32768L), 4096L, 8L); list(m, scale(m)) }), "
     "rep(c(-1, 0, 1), 10000)) })", R_BaseEnv
   ));
   /* Ordinary decimals, grids, patches, scales, deltas, a linear column,
-     the sum of two columns and whole numbers that must retain positive
-     zero. */
+     the sum of two columns, a matrix less one recycled table and over
+     another, and whole numbers that must retain positive zero. */
   uint64_t flags[] = {
-    0, 1u << 18, 1u << 8, 1u << 19, 1u << 10, 1u << 13, UINT64_C(1) << 35, 0
+    0, 1u << 18, 1u << 8, 1u << 19, 1u << 10, 1u << 13, UINT64_C(1) << 35, UINT64_C(1) << 40, 0
   };
   int compare_bits = 3; /* num.eq = FALSE, single.NA = FALSE, including on R 3.6 */
   int modes[] = {

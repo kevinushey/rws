@@ -210,6 +210,11 @@ y <- 2 * x + rnorm(n)
 fit <- lm.fit(cbind(1, x), y)
 inputs$sums <- list(y = y, residuals = fit$residuals, fitted = fit$fitted.values)
 
+# sweep() subtracts the mean of each cell from every layer of a grid.
+set.seed(458)
+grid <- array(round(rnorm(73 * 144 * 20, 280, 15), 2), c(73, 144, 20))
+inputs$recycled <- list(grid = grid, anomaly = sweep(grid, c(1, 2), apply(grid, c(1, 2), mean)))
+
 set.seed(16)
 plane <- sample.int(5000L, n, replace = TRUE)
 inputs$planes <- data.frame(
@@ -298,6 +303,11 @@ set.seed(272)
 table <- data.frame(id = sample(1e5), a = rnorm(1e5), b = rnorm(1e5), c = rnorm(1e5))
 inputs$selection <- list(table, table[order(table$id), ])
 
+set.seed(460)
+x <- matrix(rnorm(2e5), nrow = 2000)
+in_train <- sample(nrow(x), 1600)
+inputs$split <- list(x, x[in_train, ], x[-in_train, ])
+
 # Cases ---------------------------------------------------------------------
 
 case <- function(
@@ -378,6 +388,7 @@ cases <- list(
   case("mixed radix", "compact", "clock", "RWS_RADIX"),
   case("derived columns", "compact", "derived", "RWS_DERIVED"),
   case("derived columns: sums", "compact", "sums", "RWS_DERIVED"),
+  case("derived columns: recycled tables", "compact", "recycled", "RWS_DERIVED"),
   case("group lookup", "compact", "planes", "RWS_GROUP_LOOKUP"),
   case(
     "group lookup",
@@ -399,7 +410,8 @@ cases <- list(
   case("one-column row dictionary", "balanced", "fitted", "RWS_MATRIX_ROWS"),
   case("wide matrices", "compact", "wide", "RWS_MATRIX_ROWS"),
   case("replayed QR matrix", "compact", "fit", "RWS_QR"),
-  case("row maps", "compact", "selection", "RWS_ROW_MAPS")
+  case("row maps", "compact", "selection", "RWS_ROW_MAPS"),
+  case("matrix selections", "compact", "split", "RWS_MATRIX_SELECTIONS")
 )
 
 results <- do.call(rbind, lapply(cases, function(case) {

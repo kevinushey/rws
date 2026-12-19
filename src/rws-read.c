@@ -780,13 +780,25 @@ static SEXP read_atomic(rws_reader* r, uint8_t tag, SEXPTYPE type, size_t elemen
     rws_read_pins(r);
     length = rws_get_varint(r);
   }
+  int protected = 1;
+  if (length == RWS_RECYCLED_MARKER) {
+    if (!(r->block_versions & RWS_VERSION_RECYCLED) || type != REALSXP)
+      rws_corrupt("invalid recycled table");
+    PROTECT(rws_read_recycled(r, &length));
+    protected++;
+  }
   uint8_t kind = tag & RWS_KIND_MASK;
   const rws_payload* source = NULL;
   size_t rows = 0, distinct = 0;
   bool replayed = false;
   const uint8_t* mapped = NULL;
   const rws_mask* mask = NULL;
-  if (length == RWS_ROW_MAP_MARKER) {
+  rws_selection selection = { 0 };
+  if (length == RWS_SELECTION_MARKER) {
+    if (!(r->block_versions & RWS_VERSION_MATRIX_SELECTIONS) || (type != REALSXP && type != INTSXP))
+      rws_corrupt("invalid matrix selection");
+    length = rws_selection_shape(r, (unsigned) element_size, &selection);
+  } else if (length == RWS_ROW_MAP_MARKER) {
     if (!(r->block_versions & RWS_VERSION_ROW_MAPS) || (type != REALSXP && type != INTSXP))
       rws_corrupt("invalid row map");
     length = rws_row_shape(r, (unsigned) element_size, &mapped);
@@ -864,7 +876,9 @@ static SEXP read_atomic(rws_reader* r, uint8_t tag, SEXPTYPE type, size_t elemen
     r->unpolled += size;
     rws_reader_poll(r);
   } else if (size != 0) {
-    if (mask != NULL)
+    if (selection.source != NULL)
+      rws_read_selection(r, data, &selection, (unsigned) element_size);
+    else if (mask != NULL)
       rws_read_masked(r, data, mask, (unsigned) element_size);
     else if (replayed)
       rws_read_qr(r, data, (size_t) n, rows);
@@ -880,7 +894,8 @@ static SEXP read_atomic(rws_reader* r, uint8_t tag, SEXPTYPE type, size_t elemen
     rws_remember_literal(&r->histories, tag, data, size, 0, 0, false, x);
   }
 
-  UNPROTECT(1);
+  r->recycled = (rws_recycled) { 0 };
+  UNPROTECT(protected);
   finish_leaf(r, x, tag, id);
   return x;
 }
@@ -2690,7 +2705,8 @@ uint8_t rws_read_header(rws_reader* r)
   r->histories.predict = (r->block_versions & RWS_VERSION_PREDICT) != 0;
   r->histories.transform = (r->block_versions & RWS_VERSION_COLUMNS) != 0;
   r->histories.derive = (r->block_versions & RWS_VERSION_DERIVED) != 0;
-  r->histories.row_maps = (r->block_versions & (RWS_VERSION_ROW_MAPS | RWS_VERSION_ROW_PINS)) != 0;
+  r->histories.row_maps = (r->block_versions & (RWS_VERSION_ROW_MAPS | RWS_VERSION_ROW_PINS |
+                                                RWS_VERSION_MATRIX_SELECTIONS)) != 0;
   bool plain = (flags & RWS_HEADER_PAYLOADS) != 0;
   r->histories.payloads.enabled = plain || (r->block_versions & RWS_VERSION_TRANSPOSE);
   r->histories.payloads.transposes_only = !plain;

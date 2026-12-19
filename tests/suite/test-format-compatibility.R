@@ -54,7 +54,7 @@ test_that("version 1 fixtures cover the prediction, column and float32 methods",
     float32 <- c(float32, methods("float32"))
   }
   expect_setequal(predictions, 0:5) # Predictors 0..3 and ordered differences 4..5
-  expect_setequal(columns, 0:10)    # Column transforms 0..5 and derived columns 6..10
+  expect_setequal(columns, 0:11)    # Column transforms 0..5 and derived columns 6..11
   expect_setequal(float32, 0:2)     # Keys, their differences and those a stride back
 })
 
@@ -321,6 +321,7 @@ if (packs_decimals()) {
   check_fixture("derived", fixture_derived())
   check_fixture("sums", fixture_sums())
   check_fixture("mapped-keys", fixture_mapped_keys())
+  check_fixture("recycled", fixture_recycled())
   check_fixture("decimals", fixture_decimals())
 } else {
   test_that("affine prediction requires exact arithmetic", {
@@ -330,10 +331,20 @@ if (packs_decimals()) {
     expect_error(rws_read(fixture_path("sums")), "cannot be read exactly")
     expect_error(rws_read(fixture_path("mapped-keys")), "cannot be read exactly")
   })
+  test_that("recycled tables require exact arithmetic", {
+    expect_error(rws_read(fixture_path("recycled")), "cannot be read exactly")
+  })
   test_that("decimals require exact arithmetic", {
     expect_error(rws_read(fixture_path("decimals")), "cannot be read exactly")
   })
 }
+
+test_that("restores rows and columns selected from an earlier matrix", {
+  bits <- fixture_features(fixture_path("matrix-selections"))
+  expect_identical(bits[6] & as.raw(2), as.raw(2))
+  for (out in read_fixture("matrix-selections"))
+    expect_true(identical(out, fixture_matrix_selections(), num.eq = FALSE, single.NA = FALSE, attrib.as.set = FALSE))
+})
 
 test_that("replayed QR matrices require exact arithmetic", {
   skip_if(replays_qr())
@@ -345,9 +356,9 @@ test_that("QR matrices are replayed with either rounding, with scales and with a
   file <- fixture_path("qr")
   bytes <- readBin(file, "raw", file.size(file))
 
-  # bit 40, and bits 23 and 33 for the scales that are a dictionary
+  # bit 42, and bits 23 and 33 for the scales that are a dictionary
   features <- fixture_features(file)
-  expect_identical(features[6] & as.raw(0x01), as.raw(0x01))
+  expect_identical(features[6] & as.raw(0x04), as.raw(0x04))
   expect_identical(features[3] & as.raw(0x80), as.raw(0x80))
   expect_identical(features[5] & as.raw(0x02), as.raw(0x02))
 
@@ -355,7 +366,7 @@ test_that("QR matrices are replayed with either rounding, with scales and with a
   # the plain matrix, the one whose last column is written as it is, the
   # two of 1,100 rows with scales, the one of 4,100 rows with scales, and
   # the one that qr() computed, whose steps are fused.
-  marker <- c(246, rep(255, 8), 1)
+  marker <- c(244, rep(255, 8), 1)
   layouts <- list(
     c(0xcc, 0x08, 5, 0, rep(1, 5)),
     c(0xcc, 0x08, 6, 0, c(1, 1, 1, 1, 1, 0)),

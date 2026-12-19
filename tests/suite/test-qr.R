@@ -1,6 +1,6 @@
 source("fixtures/values.R", local = TRUE)
 
-has_replay <- function(bytes) has_feature(bytes, 40)
+has_replay <- function(bytes) has_feature(bytes, 42)
 
 same_bits <- function(x, y) {
   identical(x, y, num.eq = FALSE, single.NA = FALSE)
@@ -10,7 +10,7 @@ same_bits <- function(x, y) {
 # column replayed: the marker, the dimensions, the flags and a byte per
 # column are in a block that is stored as it is.
 all_replayed <- function(bytes, rows, columns) {
-  marker <- as.raw(c(246, rep(255, 8), 1))
+  marker <- as.raw(c(244, rep(255, 8), 1))
   found <- 0L
   for (flags in 0:3) {
     layout <- c(marker, varints(c(rows, columns)), as.raw(c(flags, rep(1, columns))))
@@ -292,7 +292,7 @@ test_that("the columns after one written as it is are replayed", {
     # it, and their scalars follow those of the second in the stream.
     m <- fixture_householder(fixture_model_matrix()[, c(1L, 2L, 6L, 4L, 5L)])
     bytes <- rws_serialize(m, "compact")
-    marker <- as.raw(c(246, rep(255, 8), 1))
+    marker <- as.raw(c(244, rep(255, 8), 1))
     found <- 0L
     for (flags in 0:1) {
       layout <- c(marker, varints(c(1100L, 5L)), as.raw(c(flags, 1, 1, 0, 1, 1)))
@@ -431,7 +431,7 @@ test_that("a replayed matrix is shared, referenced and remembered as any other",
 # -1 on the diagonal, so that the last step of each multiplies by 1.
 qr_stream <- function(flags = 0, kinds = c(1, 1), rows = 5, columns = 2, scalar = 1 + 2^-52,
                       scales = NULL, first = c(9, 9, 1 + 2^-52, 2, 4), second = c(9, 9, 2^-53, 0.5, -1),
-                      first_corrections = as.raw(0), second_corrections = as.raw(0), tag = 13, feature = 1,
+                      first_corrections = as.raw(0), second_corrections = as.raw(0), tag = 13, feature = 4,
                       dictionaries = FALSE, shape = varints(c(rows, columns))) {
   header <- file_header(rws_serialize(1L, TRUE))
   header[flags_byte + 5L] <- as.raw(feature)
@@ -441,7 +441,7 @@ qr_stream <- function(flags = 0, kinds = c(1, 1), rows = 5, columns = 2, scalar 
     header[flags_byte + 4L] <- header[flags_byte + 4L] | as.raw(0x02)
   }
   doubles <- function(x) writeBin(as.double(x), raw())
-  marker <- as.raw(c(246, rep(255, 8), 1))
+  marker <- as.raw(c(244, rep(255, 8), 1))
   data <- c(
     as.raw(tag), marker, shape, as.raw(c(flags, kinds)),
     doubles(c(-1, 0.5, 7, -1)), if (kinds[2L] == 1) doubles(scalar), scales,
