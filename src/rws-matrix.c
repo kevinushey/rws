@@ -572,6 +572,21 @@ void rws_read_wide(rws_reader* r, uint8_t* data, size_t n, unsigned width, size_
   UNPROTECT(1);
 }
 
+/* Whether four samples of the ordinary blocks take under four bits per
+   element, twice what balanced mode leaves alone. Together they are at
+   most a sixteenth of the elements, or 1,024 of them. Histories that
+   predict whole vectors say nothing of a sample. */
+static bool few_bits(rws_writer* w, const uint8_t* data, size_t n, unsigned width)
+{
+  size_t count = n / 64 < 256 ? 256 : n / 64 > 2048 ? 2048 : n / 64;
+  rws_prediction saved = suspend_prediction(w);
+  size_t size = 0;
+  for (size_t i = 0; i < 4; i++)
+    size += rws_matrix_cost(w, data + i * (n / 4) * width, count * width, width);
+  w->prediction = saved;
+  return size * 2 < 4 * count;
+}
+
 bool rws_write_matrix(rws_writer* w, const uint8_t* data, size_t n, unsigned width, size_t rows, size_t* cost)
 {
   size_t columns = n / rows;
@@ -583,20 +598,25 @@ bool rws_write_matrix(rws_writer* w, const uint8_t* data, size_t n, unsigned wid
   if (columns == 1 ? !promising_column(data, rows, width, measured) : !promising(data, rows, columns, width))
     return false;
 
-  /* A binary matrix can have many repeated values but very few repeated
-     rows. In balanced mode spare the sort and scratch space if ordinary
-     blocks already take less than two bits per element. Otherwise measure
-     the literal last, and only until it is the larger. A single column
-     after a losing matrix trial has it measured already. */
+  /* Whichever of the literal and the dictionary is measured second is
+     measured only until it is the larger. A dictionary that wins is
+     mostly a fraction of the literal, so it goes first and most of the
+     literal is spared. Balanced mode measures the literal first in two
+     cases, each to spare the other side: see tools/matrix-rows.md.
+
+     One is a literal that may take under two bits per element, which
+     balanced mode leaves alone without the sort. A binary matrix can
+     have many repeated values but very few repeated rows, and its blocks
+     take far less time than its sort. A single column after a losing
+     matrix trial has its literal measured already. */
+  bool sample = w->policy.try_matrix_rows == RWS_SAMPLE;
   size_t literal = measured ? measured : SIZE_MAX;
-  if (w->policy.try_matrix_rows == RWS_SAMPLE) {
-    if (!measured) {
-      literal = rws_matrix_cost(w, data, n * width, width);
-      *cost = literal;
-    }
-    if (literal * 4 < n)
-      return false;
+  if (sample && !measured && few_bits(w, data, n, width)) {
+    literal = rws_matrix_cost(w, data, n * width, width);
+    *cost = literal;
   }
+  if (sample && literal != SIZE_MAX && literal * 4 < n)
+    return false;
 
   /* Rows are numbered in the space of the column buffer, which is needed
      only afterwards. It comes first, for the alignment of the 64-bit keys
@@ -606,6 +626,16 @@ bool rws_write_matrix(rws_writer* w, const uint8_t* data, size_t n, unsigned wid
   int* index = order + rows;
   size_t sorted;
   size_t distinct = index_rows(data, n, rows, width, order, index, column, &sorted);
+
+  /* The other is a dictionary of over three quarters of the rows: it is
+     the literal with an index added, takes as long to measure, and
+     seldom wins. */
+  if (sample && literal == SIZE_MAX && distinct > rows - rows / 4) {
+    literal = rws_matrix_cost(w, data, n * width, width);
+    *cost = literal;
+    if (literal * 4 < n)
+      return false;
+  }
 
   /* Neither the map nor the shortened columns are standalone R vectors.
      Only the complete, untransformed matrix enters the three histories. */
@@ -621,8 +651,13 @@ bool rws_write_matrix(rws_writer* w, const uint8_t* data, size_t n, unsigned wid
      reuse the literal's cost only if it was measured in full. */
   size_t limit = size + 4 * RWS_VARINT_MAX;
   if (literal == SIZE_MAX) {
-    literal = rws_payload_cost(w, data, n * width, width, limit);
-    *cost = literal <= limit ? literal : 0;
+    /* far enough to tell two bits per element, whatever the dictionary
+       came to */
+    size_t bound = sample && limit < n / 4 ? n / 4 : limit;
+    literal = rws_payload_cost(w, data, n * width, width, bound);
+    *cost = literal <= bound ? literal : 0;
+    if (sample && literal * 4 < n)
+      return false;
   }
 
   /* Respect the reader's expansion bound even for exceptionally
