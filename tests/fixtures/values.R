@@ -274,6 +274,20 @@ fixture_transpose <- function() {
   list(a, b, b)
 }
 
+# Rows and columns of an earlier matrix: in its order, which takes a
+# bitmap, and in another, which takes the number of each. The doubles
+# carry values that only a copy of their bits restores.
+fixture_matrix_selections <- function() {
+  x <- matrix(fixture_keys(4096L), 64L)
+  d <- matrix(
+    c(0, fixture_negative_zero, NA_real_, fixture_nan, -Inf, Inf, fixture_keys(2042L) * pi),
+    64L
+  )
+  rows <- order(fixture_keys(64L))[1:40]
+  columns <- order(fixture_keys(32L))[1:20]
+  list(x, x[3:50, ], x[rows, ], x[, 5:40], x[, c(64:33, 1:8)], d, d[1:40, ], d[rows, ], d[, columns])
+}
+
 fixture_vector_dictionary <- function() {
   # Hundreds of distinct values repeat far apart, as fitted values do.
   keys <- c(1:6, 1L + fixture_keys(1018L) %% 768L)

@@ -296,6 +296,11 @@ set.seed(272)
 table <- data.frame(id = sample(1e5), a = rnorm(1e5), b = rnorm(1e5), c = rnorm(1e5))
 inputs$selection <- list(table, table[order(table$id), ])
 
+set.seed(460)
+x <- matrix(rnorm(2e5), nrow = 2000)
+in_train <- sample(nrow(x), 1600)
+inputs$split <- list(x, x[in_train, ], x[-in_train, ])
+
 # Cases ---------------------------------------------------------------------
 
 case <- function(
@@ -397,7 +402,8 @@ cases <- list(
   case("matrix row dictionary", "balanced", "qr", "RWS_MATRIX_ROWS"),
   case("one-column row dictionary", "balanced", "fitted", "RWS_MATRIX_ROWS"),
   case("wide matrices", "compact", "wide", "RWS_MATRIX_ROWS"),
-  case("row maps", "compact", "selection", "RWS_ROW_MAPS")
+  case("row maps", "compact", "selection", "RWS_ROW_MAPS"),
+  case("matrix selections", "compact", "split", "RWS_MATRIX_SELECTIONS")
 )
 
 results <- do.call(rbind, lapply(cases, function(case) {
