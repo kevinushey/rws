@@ -1050,12 +1050,13 @@ static size_t find_scalars(qr_work* work, size_t k, double reciprocal, axpy_fn a
 
 /*
  * The scalars of column k's steps for one way of rounding, and how many
- * sampled rows they get wrong: computed where they replay every row, and
- * otherwise found by the search.
+ * sampled rows they get wrong: computed where they replay every row, which
+ * sets 'exact', and otherwise found by the search.
  */
-static size_t column_scalars(qr_work* work, const qr_plan* plan, size_t k, bool fused, double* t)
+static size_t column_scalars(qr_work* work, const qr_plan* plan, size_t k, bool fused, double* t, bool* exact)
 {
-  if (!plan->scaled && exact_scalars(work, plan, k, fused, t))
+  *exact = !plan->scaled && exact_scalars(work, plan, k, fused, t);
+  if (*exact)
     return 0;
   return find_scalars(work, k, plan->reciprocal[k], fused ? work->fused : axpy_separate, t);
 }
@@ -1254,9 +1255,10 @@ static size_t plan_qr(rws_writer* w, qr_plan* plan, qr_work* work)
       }
 
       double* t = plan->scalars + k * columns;
-      size_t missed = column_scalars(work, plan, k, plan->fused, t);
+      bool exact, other_exact;
+      size_t missed = column_scalars(work, plan, k, plan->fused, t, &exact);
       if (!chosen && k > 0) {
-        size_t other = column_scalars(work, plan, k, !plan->fused, work->square);
+        size_t other = column_scalars(work, plan, k, !plan->fused, work->square, &other_exact);
         chosen = decisive(missed, other, work->n_sample);
         if (decisive(other, missed, work->n_sample)) {
           plan->fused = !plan->fused;
@@ -1278,12 +1280,14 @@ static size_t plan_qr(rws_writer* w, qr_plan* plan, qr_work* work)
         continue;
       }
 
-      if (replay_plan(plan, work, k, NULL, work->a) > below / CORRECTION_SHARE)
+      /* computed scalars were checked on every row: they need no corrections */
+      if (!exact && replay_plan(plan, work, k, NULL, work->a) > below / CORRECTION_SHARE)
         continue;
 
       plan->kinds[k] = RWS_QR_REPLAYED;
       replayed++;
-      size += column_cost(work) + corrections_size(work->a, work->lower + k * rows, below);
+      size += column_cost(work);
+      size += exact ? corrections_size(NULL, NULL, 0) : corrections_size(work->a, work->lower + k * rows, below);
     }
   }
 

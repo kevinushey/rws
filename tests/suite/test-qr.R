@@ -229,7 +229,8 @@ test_that("computed scalars answer for the rows below the diagonal too", {
     # of the second column positive. That column comes from the vector
     # written before it, which keeps them.
     odd <- 2 * seq_len(128L) - 1
-    predictor <- c(0, 1, as.vector(rbind(odd, -odd)) / 128, rep(-0, 768))
+    predictor <- c(0, 1, as.vector(rbind(odd, -odd)) / 128, rep(fixture_negative_zero, 768))
+    expect_identical(sum(1 / predictor == -Inf), 768L)
     m <- qr(cbind(c(0, 0, rep(-1, 1024)), predictor))$qr
     x <- list(predictor, m)
     bytes <- with_and_without_replay(x)
