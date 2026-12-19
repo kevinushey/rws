@@ -1407,9 +1407,11 @@ test_that("a long compressed write can be interrupted", {
   on.exit(unlink(directory, recursive = TRUE))
   file <- file.path(directory, "workspace.rws")
 
-  # Sends the interrupt once the write's temporary file is in the
-  # directory, so that the write has begun, or gives up after 30 seconds.
+  # Makes the file $3 once it is running, then sends the interrupt once the
+  # write's temporary file is in the directory $1, so that the write has
+  # begun, or gives up after 30 seconds.
   sender <- '
+    : > "$3"
     i=0
     while [ "$i" -lt 3000 ]; do
       for f in "$1"/*; do
@@ -1419,14 +1421,31 @@ test_that("a long compressed write can be interrupted", {
       i=$((i + 1))
     done
   '
+  started <- tempfile()
+  on.exit(unlink(started), add = TRUE)
 
-  # A write that is over before the interrupt comes waits for it, so that
-  # none is left for later, and is tried again.
+  # The write starts only once the sender is running: on a machine busy
+  # starting other processes, a shell can take longer to start than the
+  # whole write takes. A write that is over before the interrupt comes
+  # waits for it, so that none is left for later, and is tried again.
   for (attempt in 1:3) {
+    unlink(started)
+    system2(
+      "sh",
+      c("-c", shQuote(sender), "sh", shQuote(directory), Sys.getpid(), shQuote(started)),
+      wait = FALSE
+    )
+    deadline <- Sys.time() + 30
+    while (!file.exists(started) && Sys.time() < deadline)
+      Sys.sleep(0.001)
+    if (!file.exists(started))
+      stop("the sender did not start within 30 seconds")
+
+    # An interrupt that comes before the write is not the sender's, and is
+    # left to R.
     saved <- FALSE
     tryCatch(
       {
-        system2("sh", c("-c", shQuote(sender), "sh", shQuote(directory), Sys.getpid()), wait = FALSE)
         rws_save(file, workspace, compress = TRUE)
         saved <- TRUE
         Sys.sleep(60)
