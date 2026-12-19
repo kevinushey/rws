@@ -404,6 +404,13 @@ test_that("column history is bounded and only emitted trials change the format",
     expect_true(has_feature(bytes, 39))
     expect_identical(bytes[column_headers(bytes) + 1L], as.raw(1))
 
+    # A reference to a vector that is no key takes no slot.
+    flags <- key %% 3L == 0L
+    logical <- c(list(key, flags), gap, list(key[], flags[], -key))
+    bytes <- check_column(logical, "RWS_LINEAR", "linear")
+    expect_true(has_feature(bytes, 39))
+    expect_identical(bytes[column_headers(bytes) + 1L], as.raw(1))
+
     # A double key is kept as fixed-point, as a literal's is. The column
     # after it is whole numbers, for builds that pack no decimals.
     half <- key / 2
