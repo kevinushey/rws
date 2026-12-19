@@ -15,7 +15,7 @@ check_derived <- function(x, methods) {
   expect_lt(length(bytes), length(before))
   expect_identical(bitwAnd(as.integer(bytes[extension_bytes[1]]), 96L), 64L)
   expect_identical(has_feature(bytes, 35), any(methods %in% 9:10))
-  expect_identical(has_feature(bytes, 42), any(methods == 12))
+  expect_identical(has_feature(bytes, 44), any(methods == 12))
   expect_identical(has_feature(bytes, 40), any(methods == 11))
   expect_identical(bytes, written_bytes(x, "compact"))
   expect_identical(bytes[derived_headers(bytes)], as.raw(methods))
@@ -531,7 +531,7 @@ test_that("sums, differences and quotients have decoding examples and check both
   header <- file_header(rws_serialize(1L, TRUE))
   header[extension_bytes[1]] <- as.raw(64)
   header[flags_byte + 4L] <- as.raw(8)
-  header[flags_byte + 5L] <- as.raw(4)
+  header[flags_byte + 5L] <- as.raw(16)
   first <- rep(c(1 + 2^-27, -101, 0, 101), 512)
   second <- rep(c(2^-27, 0.5, -0, 202), 256)
   # An overflowing sum, difference or quotient predicts positive zero.
@@ -589,7 +589,7 @@ test_that("sums, differences and quotients have decoding examples and check both
   expect_error(rws_unserialize(block(9, 3)), "invalid derived column key")
   expect_error(rws_unserialize(block(10, 1, id = 3)), "invalid derived column key")
   expect_error(rws_unserialize(block(12, 3)), "invalid derived column key")
-  # Sums and differences need bit 35, and quotients bit 42, each without
+  # Sums and differences need bit 35, and quotients bit 44, each without
   # the other.
   no_sums <- header
   no_sums[flags_byte + 4L] <- as.raw(0)

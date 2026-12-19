@@ -59,7 +59,7 @@ test_that("invalid header requirements fail before restoring bindings", {
   check(c(flags_byte, 16), c(0x01, 0x04), "float32 strides require float32 blocks")
   check(c(flags_byte, 16), c(0x01, 0x08), "column sums require derived columns")
   check(c(flags_byte, 17), c(0x01, 0x01), "recycled tables require derived columns")
-  check(c(flags_byte, 17), c(0x01, 0x04), "column quotients require derived columns")
+  check(c(flags_byte, 17), c(0x01, 0x10), "column quotients require derived columns")
   # Bit 37 alone, with bit 14 (derived columns) or with bit 30 (row maps).
   mapped <- "mapped derived keys require derived columns and row maps"
   check(c(flags_byte, 16), c(0x01, 0x20), mapped)

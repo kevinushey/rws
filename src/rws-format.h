@@ -303,7 +303,7 @@ typedef struct rws_header {
 /* The quotient of two derived keys, the first over the second, for a
    double vector. It shares the derived history, so a file that uses it
    sets bit 14 as well. */
-#define RWS_VERSION_RATIOS RWS_FEATURE(42)
+#define RWS_VERSION_RATIOS RWS_FEATURE(44)
 #define RWS_RATIO_FIRST 12
 #define RWS_FILTER_COLUMNS4 14
 #define RWS_FILTER_COLUMNS8 15

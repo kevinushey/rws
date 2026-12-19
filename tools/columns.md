@@ -17,7 +17,7 @@ The writer still compares that result with any proposed subdivision.
 Grouping, linear and mixed-radix blocks set bit 13 in the feature
 bitmap, and one that follows a [payload reference](payloads.md) to at
 least 1,024 integers or doubles sets bit 39 as well. Derived blocks set
-bit 14. Sums and differences set bit 35 as well, and quotients bit 42.
+bit 14. Sums and differences set bit 35 as well, and quotients bit 44.
 A derived block that names a column of a row map sets bit 37,
 and an array that carries recycled tables sets bit 40.
 Readers check the required features before restoring bindings and need
