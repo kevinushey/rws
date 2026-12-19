@@ -170,8 +170,8 @@ of seven runs. The one-column row dictionary was measured the same way
 at commit `9e601e4`, float32 strides at commit `9efb07f`, and sums of
 derived columns at commit `a578922`. The outlier plan, both prediction
 rows, ordered doubles, the grid, per-element scales and mixed radix
-were measured at commit `2121bfa`, and large dictionaries at commit
-`3033521`.
+were measured at commit `2121bfa`, large dictionaries at commit
+`3033521`, and replayed QR matrices at commit `08b13c5`.
 `tools/encodings.R` in the source repository builds the inputs and
 repeats the measurements.
 

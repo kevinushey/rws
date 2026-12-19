@@ -335,6 +335,41 @@ if (packs_decimals()) {
   })
 }
 
+test_that("QR matrices are replayed with either rounding, with scales and with a correction", {
+  skip_if_not(packs_decimals())
+  file <- fixture_path("qr")
+  bytes <- readBin(file, "raw", file.size(file))
+  expect_identical(fixture_features(file)[6] & as.raw(1), as.raw(1))
+
+  # The marker, 1,100 rows, the columns, the flags and a byte per column:
+  # the plain matrix, the one whose last column is written as it is, the
+  # two with scales, and the one that qr() computed, whose steps are fused.
+  written <- function(columns, flags, kinds) {
+    layout <- as.raw(c(246, rep(255, 8), 1, 0xcc, 0x08, columns, flags, kinds))
+    length(grepRaw(layout, bytes, fixed = TRUE, all = TRUE))
+  }
+  expect_identical(written(5, 0, rep(1, 5)), 1L)
+  expect_identical(written(6, 0, c(1, 1, 1, 1, 1, 0)), 1L)
+  expect_identical(written(5, 2, rep(1, 5)), 2L)
+  expect_identical(written(4, 1, rep(1, 4)), 1L)
+
+  expected <- fixture_qr()
+  near <- fixture_qr_native()
+  scratch <- tempfile()
+  for (out in read_fixture("qr")) {
+    expect_identical(names(out), c(names(expected), "native"))
+    expect_true(identical(out[names(expected)], expected, num.eq = FALSE, single.NA = FALSE))
+
+    # what qr() gave where the fixture was written, which is this
+    # platform's to within rounding
+    writeBin(as.vector(out$native), scratch)
+    expect_identical(unname(tools::md5sum(scratch)), "211b826db139ba809a45cce4a6c26a4b")
+    expect_identical(dim(out$native), dim(near))
+    expect_lt(max(abs(out$native - near)), 1e-9)
+  }
+  unlink(scratch)
+})
+
 test_that("a transpose has its own dimensions, attributes and aliases", {
   bits <- fixture_features(fixture_path("transpose"))
   expect_identical(bits[4] & as.raw(128), as.raw(128))

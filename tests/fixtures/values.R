@@ -320,10 +320,13 @@ fixture_qr <- function() {
   )
 }
 
-# The plain matrix as qr() computes it. R's own BLAS fuses the multiply
-# and the add of a step on arm64, where the fixture was written, and
-# rounds each on x86-64, so the result is the fixture's only there: here
-# it is for the fixture to be written from, and for a reader to be near.
+# A QR matrix as qr() computes it, of a model matrix that is none of the
+# above, so that nothing written before it predicts it. R's own BLAS
+# fuses the multiply and the add of a step on arm64, where the fixture
+# was written, and rounds each on x86-64, so the result is the fixture's
+# only there: here it is for the fixture to be written from, and for what
+# a reader makes of the fixture to be near.
 fixture_qr_native <- function() {
-  qr(fixture_model_matrix()[, 1:5])$qr
+  b <- as.integer((seq_len(1100L)^2 * 107) %% 65521)
+  qr(cbind(1, b %% 3L, b %% 61L, (b %% 1000L) / 100))$qr
 }
