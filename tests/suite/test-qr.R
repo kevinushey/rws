@@ -178,6 +178,31 @@ test_that("the scalars of a fit that starts with the indicators of a factor are 
   })
 })
 
+test_that("the scalars of a fit are pinned whatever order its dot products were summed in", {
+  skip_if_not(replays_qr())
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    # A fit that starts with the indicators of a factor of 20 levels,
+    # computed as by a BLAS that sums a dot product in four lanes. Its
+    # scalars are not the ones that summing in order gives, which leaves
+    # them to the rows above the diagonal, and where those allow two
+    # doubles, to the rows below. Least squares and moves of one scalar at
+    # a time left it 1.59 times the bytes of the same fit summed in order.
+    a <- fixture_keys(4100L)
+    group <- a %% 20L
+    x <- cbind(1, outer(group, 1:19, `==`) + 0, a %% 37L, (a %% 9001L) / 100)
+    lanes <- fixture_householder(x, dot = fixture_dot_lanes)
+    in_order <- fixture_householder(x)
+    top <- seq_len(ncol(x))
+    expect_false(identical(lanes[top, ], in_order[top, ]))
+
+    bytes <- with_and_without_replay(lanes)
+    expect_true(has_replay(bytes$with))
+    expect_lt(length(bytes$with), 1.02 * length(rws_serialize(in_order, "compact")))
+    expect_true(same_bits(rws_unserialize(bytes$with), lanes))
+  })
+})
+
 test_that("computed scalars answer for the rows below the diagonal too", {
   skip_if_not(replays_qr())
   compression_test({
