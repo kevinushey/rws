@@ -214,6 +214,18 @@ test_that("the numbers of a coded vector are its values in order of first use", 
   expect_lt(length(context_bytes(rep(0:1, 512L), 2L)), 24L)
 })
 
+test_that("the levels of a coded vector are the row before or keys as long as it", {
+  symbols <- rep(0:1, 512L)
+  key <- rep(0:3, 256L)
+  expect_identical(context_bytes(symbols, 2L, levels = list(NULL)), context_bytes(symbols, 2L))
+  expect_false(identical(context_bytes(symbols, 2L, levels = list(key)), context_bytes(symbols, 2L)))
+
+  invalid_key <- "a key of 'levels' must be an integer vector as long as 'symbols'"
+  expect_error(context_bytes(symbols, 2L, levels = list(as.double(key))), invalid_key)
+  expect_error(context_bytes(symbols, 2L, levels = list(key[-1])), invalid_key)
+  expect_error(context_bytes(symbols, 2L, levels = list(key, NULL, key, NULL)), "invalid 'distinct', 'model' or 'levels'")
+})
+
 # A stream of one vector of the kind 'tag' says, or of a list of the
 # items in 'before' and then it, in blocks that are stored as they are.
 # The vector is coded from 'symbols' with the row before as each of
