@@ -209,17 +209,17 @@ Times are in milliseconds.
 
 ## Left out
 
-- **String columns with more labels than a local dictionary holds.**
-  `ENCOUNTER` (20,031 labels) and `VALUE` (4,822) of the health records'
-  `observations`, and both geocodes of the commutes table, are written
-  as they were. Numbering them by first use and coding the numbers
-  estimates `observations` at 22.1% smaller instead of 0.6%, and the
-  commutes table at 23.8% smaller instead of 13.3%. The coded layout
+- **String columns with more labels than a local dictionary holds**
+  (#485). `ENCOUNTER` (20,031 labels) and `VALUE` (4,822) of the health
+  records' `observations`, and both geocodes of the commutes table, are
+  written as they were. Numbering them by first use and coding the
+  numbers estimates `observations` at 22.1% smaller instead of 0.0%, and
+  the commutes table at 23.8% smaller instead of 13.3%. The coded layout
   would have to beat the chunked large dictionaries and the other string
   layouts, which needs a trial of its own.
-- **Steps and differences.** The issue's prototype could code a
+- **Steps and differences** (#486). The issue's prototype could code a
   whole-number column's steps, or its difference from an earlier
   whole-number column. The commutes table's counts are sums of each
   other, which may be some of its remaining gap.
-- **A faster decoder.** Each row takes 30 to 50 ns to decode, most of it
+- **A faster decoder** (#487). Each row takes 30 to 50 ns to decode, most of it
   waiting on the range coder's divisions.
