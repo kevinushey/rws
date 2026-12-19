@@ -520,12 +520,16 @@ static const source* resolve(const rws_derived* h, unsigned key)
   return key <= h->mapped_kept ? &h->mapped[key - 1] : NULL;
 }
 
+/* Every key that a block can name: see resolve(). */
+#define CANDIDATES (RWS_DERIVED_KEYS + RWS_MAPPED_KEYS)
+
 /* The keys with the target's rows that cover the block, newest first
-   across both histories, and at most RWS_DERIVED_KEYS of them. */
+   across both histories. A model's own vectors are newer than the
+   response it was fit to, and as keys could hide it from the trials (#456). */
 static unsigned candidates(const rws_derived* h, size_t rows, size_t start, size_t count, unsigned* found)
 {
   unsigned k = 0, j = 0, m = 0;
-  while (k < RWS_DERIVED_KEYS) {
+  while (k < CANDIDATES) {
     while (j < h->count && (h->keys[j].rows != rows || !covers(&h->keys[j], start, count)))
       j++;
     while (m < h->mapped_kept && (h->mapped[m].rows != rows || !covers(&h->mapped[m], start, count)))
@@ -586,7 +590,7 @@ size_t rws_encode_derived(rws_writer* w, const uint8_t* data, size_t n, unsigned
   p.start = (uint32_t) start;
   p.second = NULL;
   p.tables = NULL;
-  unsigned found[RWS_DERIVED_KEYS];
+  unsigned found[CANDIDATES];
   unsigned k = candidates(h, w->prediction.derived_rows, start, count, found);
   for (unsigned j = 0; j < k; j++) {
     block b = { resolve(h, found[j]), data, width, start, count };
@@ -618,12 +622,12 @@ static bool agrees(double prediction, double y, unsigned width)
  * fitted values follows from the other two, give or take the last bits
  * of a double. Totals stored next to their parts are similar. Count, for
  * every pair of keys, the sampled rows that their sum or difference
- * comes close to. candidates() gives at most RWS_DERIVED_KEYS keys, so a
- * sampled row compares at most 360 predictions; tools/columns.md has the
- * time this takes. A true identity holds on every row, and the
- * corrections absorb the rows it misses by rounding. Dummy variables can
- * agree by chance, which the comparison of complete blocks in
- * write_block() catches.
+ * comes close to. candidates() gives at most CANDIDATES keys, or 3,384
+ * sums and differences, and most of those miss on the first rows they are
+ * compared on; tools/columns.md has the time this takes. A true identity
+ * holds on every row, and the corrections absorb the rows it misses by
+ * rounding. Dummy variables can agree by chance, which the comparison of
+ * complete blocks in write_block() catches.
  */
 size_t rws_encode_sums(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest)
 {
@@ -633,44 +637,46 @@ size_t rws_encode_sums(rws_writer* w, const uint8_t* data, size_t n, unsigned wi
   if (!h || count < SAMPLE || !exact_arithmetic())
     return 0;
 
-  unsigned found[RWS_DERIVED_KEYS];
+  unsigned found[CANDIDATES];
   unsigned k = candidates(h, w->prediction.derived_rows, start, count, found);
   if (k < 2)
     return 0;
-  const source* keys[RWS_DERIVED_KEYS];
+  const source* keys[CANDIDATES];
   for (unsigned a = 0; a < k; a++)
     keys[a] = resolve(h, found[a]);
 
-  /* The first index is the method less SUM. Sums are symmetric, so
-     only pairs with a < b count them. */
-  uint8_t votes[2][RWS_DERIVED_KEYS][RWS_DERIVED_KEYS] = { { { 0 } } };
+  /* The rows a pair is compared on: those of the sample with a finite
+     target. */
+  double y[SAMPLE];
+  double x[CANDIDATES][SAMPLE];
   unsigned used = 0;
   for (unsigned s = 0; s < SAMPLE; s++) {
     size_t i = s * count / SAMPLE;
-    double y = number(data, width, i);
-    if (!isfinite(y))
+    y[used] = number(data, width, i);
+    if (!isfinite(y[used]))
       continue;
-    used++;
-    double x[RWS_DERIVED_KEYS];
     for (unsigned a = 0; a < k; a++)
-      x[a] = number(keys[a]->data, keys[a]->width, start + i);
-    for (unsigned a = 0; a < k; a++) {
-      for (unsigned b = 0; b < k; b++) {
-        if (a < b)
-          votes[0][a][b] += agrees(combine(x[a], x[b], SUM), y, width);
-        if (a != b)
-          votes[1][a][b] += agrees(combine(x[a], x[b], DIFFERENCE), y, width);
-      }
-    }
+      x[a][used] = number(keys[a]->data, keys[a]->width, start + i);
+    used++;
   }
+  if (used < SAMPLE / 2)
+    return 0;
 
-  /* Ties go to the newest keys and to sums. */
-  unsigned best = 0, method = 0, first = 0, second = 0;
+  /* A pair wins with at most 'allowed' misses, so it is dropped at one
+     more: most pairs of unrelated keys miss on the first rows. The pair
+     with the fewest misses wins, and ties go to the newest keys and to
+     sums. Sums are symmetric, so only pairs with a < b count them. */
+  unsigned allowed = used / 8, fewest = allowed + 1, method = 0, first = 0, second = 0;
   for (unsigned m = 0; m < 2; m++) {
     for (unsigned a = 0; a < k; a++) {
-      for (unsigned b = 0; b < k; b++) {
-        if (votes[m][a][b] > best) {
-          best = votes[m][a][b];
+      for (unsigned b = m ? 0 : a + 1; b < k; b++) {
+        if (a == b)
+          continue;
+        unsigned missed = 0;
+        for (unsigned i = 0; i < used && missed < fewest; i++)
+          missed += !agrees(combine(x[a][i], x[b][i], SUM + m), y[i], width);
+        if (missed < fewest) {
+          fewest = missed;
           method = SUM + m;
           first = a;
           second = b;
@@ -678,7 +684,7 @@ size_t rws_encode_sums(rws_writer* w, const uint8_t* data, size_t n, unsigned wi
       }
     }
   }
-  if (used < SAMPLE / 2 || best < used - used / 8)
+  if (fewest > allowed)
     return 0;
 
   plan p;
@@ -1013,7 +1019,7 @@ SEXP rws_find_recycled(rws_writer* w, const double* data, size_t n, const rws_ar
   if (!shapes)
     return R_NilValue;
 
-  unsigned found[RWS_DERIVED_KEYS];
+  unsigned found[CANDIDATES];
   unsigned k = candidates(h, n, 0, n < rows ? n : rows, found);
   rws_recycled t = { 0 };
   unsigned tables = 0;
