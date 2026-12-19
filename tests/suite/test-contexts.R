@@ -179,6 +179,14 @@ test_that("a column of more labels than a local dictionary holds is coded from t
   expect_gt(length(unique(fewer$id)), 4000L)
   bytes <- with_and_without_contexts(fewer)
   expect_identical(bytes$with, bytes$without)
+
+  # Nor are the same vectors outside a data frame.
+  bytes <- with_and_without_contexts(as.list(x))
+  expect_false(has_large_contexts(bytes$with))
+  expect_identical(bytes$with, bytes$without)
+  out <- rws_unserialize(bytes$with)
+  expect_true(same_bits(out, as.list(x)))
+  expect_identical(Encoding(out$id), Encoding(x$id))
 })
 
 test_that("a column of many labels that chunks write in fewer bytes is left to them", {
