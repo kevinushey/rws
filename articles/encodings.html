@@ -307,7 +307,7 @@ exceptions</td>
 <td align="center">opt-in</td>
 <td align="center">yes</td>
 <td align="left"><code>RWS_DERIVED</code></td>
-<td align="right">14, 35, 37, 40, 44</td>
+<td align="right">14, 35, 37, 40, 43, 44</td>
 </tr>
 <tr class="odd">
 <td align="left">Group lookup</td>
@@ -443,7 +443,7 @@ exceptions</td>
 <td align="center">opt-in</td>
 <td align="center">yes</td>
 <td align="left"><code>RWS_MATRIX_SELECTIONS</code></td>
-<td align="right">41</td>
+<td align="right">41, 43</td>
 </tr>
 <tr class="even">
 <td align="left">Matrix row dictionary</td>
@@ -1057,13 +1057,16 @@ seconds (<a href="https://github.com/kevinushey/rws/blob/main/tools/row-maps.md"
 <p>These encodings keep a bounded history of earlier columns on both
 sides: up to 20 MiB of keys for grouping, linear prediction and mixed
 radix, 24 MiB for derived columns and 48 MiB for row maps, which matrix
-selections share. Derived columns can also use another 24 MiB of columns
-written through row maps. Both sides leave the columns of the last three
-where they are. The writer copies those in its history only before it
-calls anything that could change them, such as R’s serializer for a
-compiled function. The reader copies them, and each later one as it
-reads it, once it gives something it has read to other code: an unwrap
-method, or R’s unserializer for an object that refers to others.</p>
+selections share. A column counts no more than 24 MiB against either,
+but keeps up to 64 MiB of itself for what follows from it, which a file
+that uses more than its first 24 MiB marks with bit 43. Derived columns
+can also use another 24 MiB of columns written through row maps. Both
+sides leave the columns of the last three where they are. The writer
+copies those in its history only before it calls anything that could
+change them, such as R’s serializer for a compiled function. The reader
+copies them, and each later one as it reads it, once it gives something
+it has read to other code: an unwrap method, or R’s unserializer for an
+object that refers to others.</p>
 </div>
 <div class="section level3">
 <h3 id="strings-and-text">Strings and text<a class="anchor" aria-label="anchor" href="#strings-and-text"></a>
@@ -1121,7 +1124,7 @@ double matrix whose transpose has the same bytes (<a href="https://github.com/ke
 <strong>Matrix selections</strong> store an integer or double matrix
 whose rows, or whose columns, are those of an earlier matrix as a bitmap
 or index of them, as a training set is of the data it was split from.
-The earlier matrix has to be at most 24 MiB and still in the history of
+The earlier matrix has to be at most 64 MiB and still in the history of
 row maps, which holds the last 32 integer or double vectors of at least
 1,024 elements within 48 MiB. On two of the benchmark’s workspaces they
 took 31% and 35% off the file (<a href="https://github.com/kevinushey/rws/blob/main/tools/matrix-selections.md" class="external-link">matrix-selections.md</a>).</p>
