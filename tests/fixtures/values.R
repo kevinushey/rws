@@ -166,15 +166,6 @@ fixture_float32_strides <- function() {
   x
 }
 
-fixture_vector_chunks <- function() {
-  x <- rep_len(as.raw(0:255), 262145L)
-  # One literal chunk followed by matches from the start and the end.
-  y <- x[-131073L]
-  y[1:4096] <- as.raw(0)
-  attr(y, "note") <- "shifted"
-  list(x, y, y, x)
-}
-
 fixture_records <- function() {
   a <- fixture_keys()
   k <- a %% 23L
@@ -228,11 +219,6 @@ fixture_strings <- function() {
 fixture_wide <- function() {
   n <- 16384L
   rbind(seq_len(n), rep_len(0:1, n), rep(0L, n), rep(NA_integer_, n))
-}
-
-fixture_doubles <- function() {
-  values <- (1:2050) * pi
-  c(values, values[1L + fixture_keys(4096L) %% 2050L])
 }
 
 fixture_masks <- function() {

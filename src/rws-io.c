@@ -579,7 +579,6 @@ void rws_writer_before_callback(rws_writer* w)
 
   if (rws_writer_guards_payloads(w)) {
     rws_snapshot_payloads(&w->histories);
-    rws_snapshot_payload(&w->histories, &w->histories.chunk_source);
     rws_snapshot_keys(&w->histories.lookup);
     rws_snapshot_derived(&w->histories);
   }
@@ -669,8 +668,6 @@ void rws_writer_start_blocks(rws_writer* w)
   w->histories.payloads.enabled = w->policy.try_payloads != RWS_SKIP;
   w->histories.payloads.sampled = w->policy.try_payloads == RWS_SAMPLE;
   w->histories.payloads.budget = RWS_PAYLOAD_BUDGET;
-  if (w->policy.try_vector_chunks)
-    w->histories.vector_chunks = RWS_CHUNKS_WRITE;
 
   if (w->stats != NULL)
     w->stats->values[RWS_STAT_metadata] += w->size;

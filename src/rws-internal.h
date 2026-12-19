@@ -448,10 +448,8 @@ void rws_free_masks(rws_masks* masks);
    still in a history: only a callback can change or release a vector. */
 typedef struct rws_histories {
   bool borrow;   /* writer only */
-  size_t copied; /* bytes of literals copied: payloads, the chunk source and derived keys */
+  size_t copied; /* bytes of literals copied: payloads and derived keys */
   rws_payloads payloads;
-  rws_payload chunk_source;
-  enum { RWS_CHUNKS_OFF, RWS_CHUNKS_WRITE, RWS_CHUNKS_READ } vector_chunks;
   rws_key_history lookup;
   rws_columns* columns;
   rws_derived* derived;
@@ -476,7 +474,6 @@ void rws_remember_literal(
   uint32_t matrix_rows,
   bool in_data_table
 );
-void rws_snapshot_payload(rws_histories* histories, rws_payload* entry);
 void rws_snapshot_payloads(rws_histories* histories);
 void rws_free_histories(rws_histories* histories);
 
@@ -522,7 +519,6 @@ void rws_keep_prefix(rws_prefix* prefix, const uint8_t* data, size_t n);
 typedef struct rws_compression_policy {
   rws_compression mode;
   bool try_palette;
-  bool try_double_dictionary;
   bool try_scales;
   bool try_float32;
   rws_search try_float32_strides;
@@ -550,7 +546,6 @@ typedef struct rws_compression_policy {
   bool try_prefix;
   rws_search try_payloads;
   bool try_transpose;
-  bool try_vector_chunks;
 } rws_compression_policy;
 
 rws_compression_policy rws_policy_for(rws_compression mode);
@@ -840,7 +835,6 @@ void rws_unplan_rows(rws_derived* h, size_t column);
 void rws_end_plan(rws_derived* h);
 
 void rws_matrix_blocks(rws_writer* w, const uint8_t* data, size_t n, unsigned width);
-bool rws_write_vector_chunks(rws_writer* w, const uint8_t* data, size_t n, size_t size, uint8_t kind, unsigned width);
 size_t rws_payload_cost(rws_writer* w, const uint8_t* data, size_t n, unsigned width, size_t limit);
 
 static inline size_t rws_matrix_cost(rws_writer* w, const uint8_t* data, size_t n, unsigned width)
@@ -1046,7 +1040,6 @@ unsigned rws_prediction_stat(unsigned method);
 
 size_t rws_wide_shape(rws_reader* r, size_t* rows, unsigned width);
 void rws_read_wide(rws_reader* r, uint8_t* data, size_t n, unsigned width, size_t rows);
-void rws_read_vector_chunks(rws_reader* r, uint8_t* data, size_t size);
 size_t rws_matrix_shape(rws_reader* r, size_t* rows, size_t* distinct, unsigned width);
 void rws_read_matrix(rws_reader* r, uint8_t* data, size_t n, unsigned width, size_t rows, size_t distinct);
 size_t rws_mask_shape(rws_reader* r, uint8_t kind, const rws_mask** mask);
@@ -1155,8 +1148,6 @@ void rws_read_end(rws_reader* r);
 size_t rws_encode_palette(rws_block_workspace* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest);
 void rws_decode_palette(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest);
 
-size_t rws_encode_double_dictionary(rws_block_workspace* w, const uint8_t* data, size_t n, uint8_t* dest);
-void rws_decode_double_dictionary(rws_reader* r, size_t bytes, size_t n, uint8_t* dest);
 
 size_t rws_encode_scales(rws_block_workspace* w, const uint8_t* data, size_t n, uint8_t* dest);
 void rws_decode_scales(rws_reader* r, size_t bytes, size_t n, uint8_t* dest);

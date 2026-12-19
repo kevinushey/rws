@@ -15,7 +15,8 @@
 # when tag 11 and bit 11 were given to float32 values (#380), as did the
 # writer of each file added since. 23b48c3 wrote payload-window.rws again
 # the same way when compact mode's larger payload window and its header
-# flag, bit 7, were removed (#431). Tests only read the checked-in files.
+# flag, bit 7, were removed (#431). vector-chunks.rws and doubles.rws
+# went with their encodings (#433). Tests only read the checked-in files.
 # Add new cases without replacing existing snapshots.
 args <- commandArgs(TRUE)
 stopifnot(length(args) == 1L, dir.exists(args[[1L]]))
@@ -106,7 +107,6 @@ rws_write(fixture_payload_window(), path("payload-window"), "compact")
 rws_write(fixture_payloads(), path("payloads"), "balanced")
 rws_write(fixture_hex(), path("hex"), "balanced")
 rws_write(fixture_records(), path("records"), "balanced")
-rws_write(fixture_vector_chunks(), path("vector-chunks"), "balanced")
 rws_write(fixture_columns(), path("columns"), "compact")
 rws_write(fixture_row_maps(), path("row-maps"), "compact")
 rws_write(fixture_row_pins(), path("row-pins"), "compact")
@@ -118,7 +118,6 @@ rws_write(fixture_text(), path("text"), "compact")
 rws_write(fixture_strings(), path("strings"), "balanced")
 rws_write(fixture_transpose(), path("transpose"), "balanced")
 rws_write(fixture_wide(), path("wide"), "compact")
-rws_write(fixture_doubles(), path("doubles"), "compact")
 rws_write(fixture_masks(), path("masks"), "compact")
 rws_write(fixture_radix(), path("radix"), "compact")
 rws_write(fixture_vector_dictionary(), path("vector-dictionary"), "balanced")

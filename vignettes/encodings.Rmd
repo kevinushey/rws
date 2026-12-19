@@ -73,7 +73,6 @@ its header when it uses the encoding.
 | Grid of products and ratios | — | yes | yes | `RWS_GRID` | 18 |
 | Per-element scales | — | opt-in | yes | `RWS_SCALES` | 19 |
 | Palette | — | opt-in | yes | `RWS_PALETTE` | 9 |
-| Double dictionary | — | opt-in | yes | `RWS_DOUBLE_DICTIONARY` | 27 |
 | Patches | — | opt-in | yes | `RWS_PATCHES` | 8 |
 | **Columns** | | | | | |
 | Stable grouping | — | opt-in | yes | `RWS_GROUP` | 13 |
@@ -96,14 +95,13 @@ its header when it uses the encoding.
 | **Whole vectors** | | | | | |
 | Equal payloads | — | sampled | yes | `RWS_DEDUP_PAYLOADS` | 5, 7, 28 |
 | Transposed matrices | — | yes | yes | `RWS_TRANSPOSE` | 31 |
-| Vector chunks | — | yes | yes | `RWS_VECTOR_CHUNKS` | 29 |
 | Matrix row dictionary | — | sampled | sampled | `RWS_MATRIX_ROWS` | 23 |
 | One-column row dictionary | — | sampled | sampled | `RWS_MATRIX_ROWS` | 23, 33 |
 | Wide matrices | — | opt-in | yes | `RWS_MATRIX_ROWS` | 26 |
 
-A few switches depend on others. Transposed matrices and vector chunks
-use the history of equal payloads, so `RWS_DEDUP_PAYLOADS=0` turns all
-three off. Group lookup needs the full prediction search, so trying it
+A few switches depend on others. Transposed matrices use the history
+of equal payloads, so `RWS_DEDUP_PAYLOADS=0` turns both off. Group
+lookup needs the full prediction search, so trying it
 in balanced mode takes both `RWS_GROUP_LOOKUP=1` and `RWS_PREDICT=1`.
 `RWS_MATRIX_ROWS=0` disables all three matrix layouts. For the row
 dictionaries, `RWS_MATRIX_ROWS=1` keeps the sample but tries blocks of
@@ -138,7 +136,6 @@ still costs the time of its trial.
 | Grid | balanced, `RWS_MATRIX_ROWS=0` | integers divided by 3 | 581,414 | 350,091 | 40% | 3.6 → 4.3 | 1.3 → 0.1 |
 | Per-element scales | compact, `RWS_MATRIX_ROWS=0` | three significant digits | 472,960 | 328,658 | 31% | 8.8 → 14.2 | 0.2 → 0.4 |
 | Palette | compact | 1,000 distinct doubles | 421,110 | 305,800 | 27% | 6.9 → 6.8 | 1.2 → 0.1 |
-| Double dictionary | compact, `RWS_MATRIX_ROWS=0` | ratios of integers from 1 to 80 | 634,676 | 440,488 | 31% | 7.2 → 8.1 | 1.2 → 0.2 |
 | Patches | compact | 0 to 15 with 400 large outliers | 108,300 | 102,516 | 5% | 7.4 → 7.4 | 0.2 → 0.4 |
 | Stable grouping | compact | departure minute by flight | 525,165 | 399,703 | 24% | 9.3 → 11.5 | 0.1 → 1.2 |
 | Linear prediction | compact | width close to length | 470,998 | 454,439 | 4% | 9.7 → 9.9 | 1.1 → 0.6 |
@@ -159,7 +156,6 @@ still costs the time of its trial.
 | Records | balanced | 20,000 small records | 766,888 | 335,250 | 56% | 9.9 → 12.8 | 7.0 → 6.1 |
 | Equal payloads | balanced | `list(x, x + 0)` | 2,787,436 | 1,393,749 | 50% | 3.1 → 1.5 | 1.4 → 1.0 |
 | Transposed matrices | balanced | `list(m, t(m))` | 2,824,351 | 1,412,182 | 50% | 1.9 → 1.0 | 0.9 → 0.6 |
-| Vector chunks | balanced | `list(x, x[-1])` | 4,138,310 | 2,069,223 | 50% | 4.7 → 2.4 | 2.1 → 1.1 |
 | Matrix row dictionary | balanced | QR matrix of a model with two factors | 428,716 | 37,183 | 91% | 16.0 → 25.0 | 2.8 → 1.1 |
 | One-column row dictionary | balanced | fitted values for 3,000 doses | 342,553 | 177,198 | 48% | 2.0 → 2.6 | 0.6 → 0.3 |
 | Wide matrices | compact | four rows of 50,000 integers | 176,799 | 25,210 | 86% | 4.8 → 9.7 | 0.2 → 0.5 |
@@ -171,9 +167,9 @@ the input. Each time is the median over three R processes of the fastest
 of seven runs. The one-column row dictionary was measured the same way
 at commit `9e601e4`, float32 strides at commit `9efb07f`, and sums of
 derived columns at commit `a578922`. The outlier plan, both prediction
-rows, ordered doubles, the grid, per-element scales, the double
-dictionary and mixed radix were measured at commit `2121bfa`, and large
-dictionaries at commit `3033521`.
+rows, ordered doubles, the grid, per-element scales and mixed radix
+were measured at commit `2121bfa`, and large dictionaries at commit
+`3033521`.
 `tools/encodings.R` in the source repository builds the inputs and
 repeats the measurements.
 
@@ -263,11 +259,7 @@ significant digits but different magnitudes
 Both check that the result gives back the original bits.
 
 A **palette** replaces up to 2,048 distinct values in a block with
-codes. A **double dictionary** does the same for 2,049 to 16,384
-distinct doubles and compresses the dictionary. In balanced mode the
-double dictionary added 37 ms to a save and a load of the flight
-workspace in the benchmark for 1.1% less space, which is why balanced
-mode skips it
+codes
 ([palette.md](https://github.com/kevinushey/rws/blob/main/tools/palette.md)).
 **Patches** pack a narrow range and store up to 1,024 exceptions
 with their positions
@@ -367,9 +359,6 @@ words before checking every byte
 **Transposed matrices** refer to an earlier integer or double matrix
 whose transpose has the same bytes
 ([matrix-transpose.md](https://github.com/kevinushey/rws/blob/main/tools/matrix-transpose.md)).
-**Vector chunks** copy matching 4 KiB chunks from the start or the end of
-the most recent vector of 256 KiB to 16 MiB
-([vector-chunks.md](https://github.com/kevinushey/rws/blob/main/tools/vector-chunks.md)).
 
 The **matrix row dictionary** stores each distinct row of a tall
 integer or double matrix once, sorted, with an index per row. On the
@@ -443,11 +432,10 @@ haven't found a paper to cite.
 | Linear prediction | Linear relations between pairs of columns (Glas 2023); relations between columns found automatically (Stoian et al. 2024) |
 | Derived columns | Relations between columns found automatically (Stoian et al. 2024); the XOR of predicted and actual bits (Burtscher and Ratanaworabhan 2009) |
 | Stable grouping | Sorting rows so that correlated values sit together (Raman and Swart 2006); coding each column given the columns it depends on (Gao and Parameswaran 2016) |
-| Palette, double dictionary, string dictionaries, one-column row dictionary | Dictionary encoding in column stores (Abadi et al. 2006) |
+| Palette, string dictionaries, one-column row dictionary | Dictionary encoding in column stores (Abadi et al. 2006) |
 | Matrix row dictionary | Coding correlated columns together (Raman and Swart 2006) |
 | Records | Splitting nested records into columns (Melnik et al. 2010) |
 | Equal payloads | Storing each block once, identified by its content (Quinlan and Dorward 2002) |
-| Vector chunks | Matching blocks against an earlier version of a file (Tridgell and Mackerras 1996) |
 | Zstandard, level 6 for text, text prefix | Zstandard and its dictionaries (Collet and Kucherawy 2021) |
 
 ### References
@@ -521,9 +509,6 @@ haven't found a paper to cite.
   Kipf, A. (2024). Lightweight correlation-aware table compression. Table
   Representation Learning workshop at NeurIPS 2024.
   <https://arxiv.org/abs/2410.14066>
-- Tridgell, A. and Mackerras, P. (1996). The rsync algorithm. Technical
-  report TR-CS-96-05, Australian National University.
-  <https://rsync.samba.org/tech_report/>
 - Zukowski, M., Héman, S., Nes, N. and Boncz, P. (2006). Super-scalar
   RAM-CPU cache compression. *Proceedings of the 22nd International
   Conference on Data Engineering*, 59.

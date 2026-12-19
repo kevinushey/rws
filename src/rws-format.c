@@ -133,9 +133,6 @@ static const filter_info filters[] = {
   [RWS_FILTER_COLUMNS8] = { 8, SIZED, 0, RWS_VERSION_COLUMNS, COUNTERS(column) },
   [RWS_FILTER_SCALES8] = {
     8, SIZED, RWS_METHOD_SCALES8, RWS_VERSION_SCALES, COUNTERS(repacked)
-  },
-  [RWS_FILTER_DOUBLE_DICTIONARY] = {
-    8, SIZED, RWS_METHOD_DOUBLE_DICTIONARY, RWS_VERSION_DOUBLE_DICTIONARY, COUNTERS(palette)
   }
 };
 
@@ -325,6 +322,8 @@ void rws_read_block_header(rws_reader* r, rws_block* b)
         break;
       }
     }
+    if (b->codec == RWS_CODEC_EXTENSION)
+      rws_corrupt("unknown compression method");
   }
   const filter_info* info = &filters[b->filter];
 

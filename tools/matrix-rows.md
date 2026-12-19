@@ -138,7 +138,7 @@ Model objects also keep vectors with one value per observation, such as
 fitted values, residuals, working weights and linear predictors. When
 observations share predictors, these vectors repeat thousands of distinct
 doubles far apart. Blocks of 256 KiB see each value only a few times,
-and their dictionaries hold at most 16,384 values. The writer can instead
+and their palettes hold at most 2,048 values. The writer can instead
 store an integer or double vector of 1,024 to 524,288 elements as a
 matrix of one column, in the same layout as above. This includes
 one-column matrices, single rows and arrays of more than two dimensions,
@@ -154,7 +154,7 @@ that uses it sets feature bit 33 as well as bit 23, so earlier readers
 reject it before restoring workspace bindings. Without bit 33, a reader
 rejects a single column as an invalid matrix.
 
-The trial runs after vector chunks and before missing masks. It samples
+The trial runs after the matrix layouts and before missing masks. It samples
 up to 2,048 elements and skips a vector when most of them are `NA`,
 including `NA` quieted by arithmetic. Leaving out `NA`, it needs four or
 more exact repeats, but repeats among at most two in five sampled

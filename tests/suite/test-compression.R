@@ -1697,6 +1697,53 @@ test_that("doubles packed as decimals are read where division is exact, and refu
   expect_error(rws_unserialize(with_digest(c(header, items, as.raw(c(0x08, 0x40, 0x00, 0x00)), below, end))), "invalid packing")
 })
 
+test_that("the method byte of the double dictionary is refused", {
+  # Removed before the format was final (#433). The high bits of 0x52
+  # are the tag of patches, which must not take it in a stream that has
+  # those: bit 8.
+  header <- file_header(rws_serialize(1, compress = TRUE))
+  for (patches in c(0, 1)) {
+    header[extension_bytes[1]] <- as.raw(patches)
+    block <- with_digest(c(header, as.raw(c(0x08, 0x52, 0x04)), raw(16)))
+    expect_error(rws_unserialize(block), "unknown compression method")
+  }
+})
+
+test_that("vectors once written as chunks or a double dictionary are written without them", {
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    set.seed(433)
+    # What the two encodings were for: a copy of the vector before it with
+    # an element gone, and doubles that repeat far apart.
+    x <- random_integers(300000L)
+    shifted <- list(x, x[-1L])
+    values <- rnorm(5000L)
+    repeated <- c(values, sample(values, 90001L, TRUE))
+    for (mode in c("balanced", "compact")) {
+      bytes <- rws_serialize(shifted, mode)
+      expect_false(has_feature(bytes, 29))
+      expect_identical(rws_unserialize(bytes), shifted)
+
+      # A one-column row dictionary would take these.
+      Sys.setenv(RWS_MATRIX_ROWS = 0)
+      bytes <- rws_serialize(repeated, mode)
+      Sys.unsetenv("RWS_MATRIX_ROWS")
+      expect_false(has_feature(bytes, 27))
+      expect_identical(rws_unserialize(bytes), repeated)
+    }
+  })
+})
+
+test_that("the length that marked vector chunks is read as a length", {
+  # Removed before the format was final (#433): UINT64_MAX - 5, then the
+  # length and a byte for each 4 KiB.
+  header <- file_header(rws_serialize(1L, TRUE))
+  marker <- as.raw(c(250, rep(255, 8), 1))
+  vector <- c(as.raw(12), marker, varints(65536L), as.raw(c(0, 31)))
+  bytes <- with_digest(c(header, varints(length(vector)), as.raw(0), vector))
+  expect_error(rws_unserialize(bytes), "length exceeds input size")
+})
+
 test_that("a block cannot claim to be larger than a block", {
   header <- file_header(rws_serialize(numeric(1e5), compress = TRUE))
 

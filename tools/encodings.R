@@ -156,9 +156,6 @@ inputs$significant <- signif(rlnorm(n, 0, 4), 3)
 set.seed(7)
 inputs$palette <- sample(rnorm(1000), n, replace = TRUE)
 
-set.seed(8)
-inputs$ratios <- sample.int(80L, n, replace = TRUE) / sample.int(80L, n, replace = TRUE)
-
 set.seed(9)
 counts <- sample(0:15, n, replace = TRUE)
 counts[sample(n, 400)] <- sample.int(1e9, 400)
@@ -271,10 +268,6 @@ set.seed(7)
 m <- matrix(rnorm(2e5), nrow = 1000)
 inputs$transpose <- list(m, t(m))
 
-set.seed(271)
-x <- runif(5e5)
-inputs$shifted <- list(x, x[-1])
-
 set.seed(1)
 group <- factor(sample.int(8, 50000, replace = TRUE))
 site <- factor(sample.int(5, 50000, replace = TRUE))
@@ -370,13 +363,6 @@ cases <- list(
     extra = no_rows
   ),
   case("palette", "compact", "palette", "RWS_PALETTE"),
-  case(
-    "double dictionary",
-    "compact",
-    "ratios",
-    "RWS_DOUBLE_DICTIONARY",
-    extra = no_rows
-  ),
   case("patches", "compact", "counts", "RWS_PATCHES"),
   case("missing masks", "compact", "masked", "RWS_MISSING_MASKS"),
   case("missing masks", "compact", "masked_logical", "RWS_MISSING_MASKS"),
@@ -402,7 +388,6 @@ cases <- list(
   case("large dictionaries", "compact", "labels", "RWS_LARGE_DICTIONARIES"),
   case("equal payloads", "balanced", "copies", "RWS_DEDUP_PAYLOADS"),
   case("transposed matrices", "balanced", "transpose", "RWS_TRANSPOSE"),
-  case("vector chunks", "balanced", "shifted", "RWS_VECTOR_CHUNKS"),
   case("matrix row dictionary", "balanced", "qr", "RWS_MATRIX_ROWS"),
   case("one-column row dictionary", "balanced", "fitted", "RWS_MATRIX_ROWS"),
   case("wide matrices", "compact", "wide", "RWS_MATRIX_ROWS"),

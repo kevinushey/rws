@@ -636,6 +636,11 @@ static void note_look(void)
    too far off for what little R code runs before the writer's. */
 static void note_interrupt(void)
 {
+  /* R handles a pending interrupt at the end of a collection, which would
+     count as a look by the writer. Collect what earlier tests left, so
+     that the write is not what brings one on (seen under R 4.0 to 4.3). */
+  R_gc();
+
   void (*old_events)(void) = ptr_R_ProcessEvents;
   ptr_R_ProcessEvents = note_look;
   looked = 0;
@@ -923,49 +928,6 @@ static int discarded_matrix_poll_fails(void)
   return failed;
 }
 
-static void note_chunk_poll(void)
-{
-  event_called = 1;
-}
-
-/* The literal data alone stays below 16 MiB in both cases. Counting
-   the changed 256 KiB twice would trigger a poll even in the first. */
-static int chunk_poll_fails(void)
-{
-  SEXP pairs = PROTECT(evaluate(
-    "local({ set.seed(271); lapply(c(2^23 - 2^16, 2^23), function(n) { "
-    "x <- as.raw(sample.int(256L, n, TRUE) - 1L); "
-    "list(x, replace(x, 1:262144, as.raw(0))) }) })",
-    R_BaseEnv
-  ));
-  int failed = 0;
-  rws_options balanced = { 1 };
-  /* Garbage left by earlier tests can make a collection during the first
-     write call the interrupt handler, which would count as a look by the
-     writer. More data in rounding_fails() did that. */
-  R_gc();
-  for (int expected = 0; expected <= 1; expected++) {
-    event_called = 0;
-    start_hook(note_chunk_poll);
-    SEXP bytes = PROTECT(rws_serialize(VECTOR_ELT(pairs, expected), &balanced));
-    stop_hook();
-    int wrote = event_called;
-    event_called = 0;
-    start_hook(note_chunk_poll);
-    rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes));
-    stop_hook();
-    int chunks = (header_features(bytes) & (1u << 29)) != 0;
-    if (!chunks || wrote != expected || event_called != expected) {
-      printf("FAILED: expected chunk polls %d, got write %d, read %d, chunks %d\n",
-             expected, wrote, event_called, chunks);
-      failed = 1;
-    }
-    UNPROTECT(1);
-  }
-  UNPROTECT(1);
-  return failed;
-}
-
 static void change_label(void)
 {
   event_called = 1;
@@ -1038,7 +1000,7 @@ static int poll_cases_fail(void)
 
 static int poll_kinds_fail(void)
 {
-  if (dictionary_poll_fails() || chunk_poll_fails() || poll_cases_fail())
+  if (dictionary_poll_fails() || poll_cases_fail())
     return 1;
 
   /* Disabling payload reuse leaves borrowing and prediction enabled. */
@@ -1531,7 +1493,7 @@ static void run(void* data)
 
   /* Check the default searches even when running diagnostics. */
   evaluate(
-    "Sys.unsetenv(c('RWS_DEDUP_PAYLOADS', 'RWS_VECTOR_CHUNKS', 'RWS_LARGE_DICTIONARIES'))",
+    "Sys.unsetenv(c('RWS_DEDUP_PAYLOADS', 'RWS_LARGE_DICTIONARIES'))",
     R_BaseEnv
   );
   rws_options compressed = { 1 };

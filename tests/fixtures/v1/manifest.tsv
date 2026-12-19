@@ -8,7 +8,6 @@ wrapper.rws	395b94a	none	5db73d6bbdf7bfe45d42f1565a51eec0	Shared custom represen
 payload-window.rws	23b48c3	compact	3917653bf443e26e4f656b9f06353080	Extended payload history and separate copies
 payloads.rws	395b94a	balanced	1803351b800067d8f6be72e464624238	Balanced payload window, separate copies and matrix row dictionary
 records.rws	395b94a	balanced	c83ab305dfd8309b2608e353488bf34a	Record blocks
-vector-chunks.rws	395b94a	balanced	9fc89a7f74f36d607e6e3057fc514e35	Vector chunks from both ends, a literal run and aliases
 columns.rws	395b94a	compact	541d1af4d98a76a493719ab7a06f80f1	Prediction, linear and derived columns
 row-maps.rws	395b94a	compact	4a85a88f2094bcd67d94ab8b071bcbf0	Row bitmap and permutation, shared column references
 decimals.rws	395b94a	compact	020a215f5de109f4c116f4057c87be9c	Grid packing and per-element scales
@@ -17,7 +16,6 @@ text.rws	395b94a	compact	0972b60020ece534ac89284410709626	Ordinary and chunked d
 hex.rws	e57ba03	balanced	b485a734a756dba7901ec7c6a6711047	Hex and UUID keys, uppercase, references and missing strings
 strings.rws	395b94a	balanced	4b09c378568ab5b57c71fed154e0d603	String planes and differences between string IDs
 wide.rws	395b94a	compact	0f4554a8eda0fec25b382d47fac7ea0c	Wide matrix rows
-doubles.rws	395b94a	compact	598b62d15ff48f359a425109432904e3	Large double dictionary
 masks.rws	b08ae80	compact	9ca53f064e3eb694af25880d296d2aa1	Shared integer and double missing positions, aliases and payload reuse
 transpose.rws	8f93343	balanced	f6432c307503e4095f65ccaad8483ef2	Transposed integer matrix, distinct attributes and shared references
 derived.rws	7976eae	compact	eb20aa965c230111958b2027757ff0bb	Remainders and affine predictions with signed zero, NA and NaN

@@ -357,7 +357,6 @@ test_that("compact enables each size optimization by default", {
     frame <- data.frame(id = key, value = noise)
     cases <- list(
       RWS_PALETTE = sample(runif(1000L), 32768L, TRUE),
-      RWS_DOUBLE_DICTIONARY = sample(runif(5000L), 32768L, TRUE),
       RWS_ORDERED = 1.7e9 + cumsum(rexp(32768, 10)),
       RWS_FLOAT32 = as_float32((28000L + cumsum(key %% 21L - 10L)) / 100),
       # Rows that jump and columns that change little, as in a grid with
@@ -383,7 +382,6 @@ test_that("compact enables each size optimization by default", {
       RWS_SCALES = signif(rlnorm(32768L, 0, 4), 3),
       RWS_DEDUP_PAYLOADS = list(noise, noise[]),
       RWS_TRANSPOSE = list(matrix(noise, 128), t(matrix(noise, 128))),
-      RWS_VECTOR_CHUNKS = list(noise, c(0, noise)),
       RWS_MISSING_MASKS = list(replace(key, noise < 0.25, NA_integer_), replace(i, noise < 0.25, NA_integer_)),
       RWS_MATRIX_ROWS = matrix(noise[1:1024], ncol = 8)[key[1:4096] %% 128L + 1L, ],
       RWS_RECORDS = lapply(1:2000, function(i) list(i, sample.int(100L, 5))),
@@ -395,7 +393,7 @@ test_that("compact enables each size optimization by default", {
       cases$RWS_SCALES <- NULL
     # A one-column row dictionary finds these values too, since they
     # repeat far apart. Without it, each switch still has to pay.
-    overlapping <- c("RWS_DOUBLE_DICTIONARY", "RWS_PREDICT", "RWS_MISSING_MASKS")
+    overlapping <- c("RWS_PREDICT", "RWS_MISSING_MASKS")
     for (option in names(cases)) {
       if (option == "RWS_GRID" && !packs_decimals())
         next

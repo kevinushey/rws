@@ -6,7 +6,7 @@ compression_switches <- c(
   "RWS_GRID", "RWS_TEXT_PREFIX", "RWS_STRING_DELTAS",
   "RWS_DELTA", "RWS_PATCHES", "RWS_PALETTE",
   "RWS_ORDERED", "RWS_FLOAT32", "RWS_FLOAT32_STRIDES", "RWS_LARGE_DICTIONARIES", "RWS_DEDUP_PAYLOADS", "RWS_TEXT_ZSTD", "RWS_RECORDS",
-  "RWS_DOUBLE_DICTIONARY", "RWS_VECTOR_CHUNKS", "RWS_MISSING_MASKS", "RWS_TRANSPOSE"
+  "RWS_MISSING_MASKS", "RWS_TRANSPOSE"
 )
 
 set_compression_switches <- function(value, switches = compression_switches) {
@@ -520,9 +520,9 @@ borrowed_size <- function(x, compress = FALSE) {
 
 # How many bytes of the vectors of 'x' rws_serialize() copies to compare
 # later vectors with, rather than leave them where they are until it is
-# done: the payloads that an equal vector can refer to, the one that a
-# vector can take chunks from, and the keys of derived columns and of row
-# maps. A vector that several of them hold counts once for each.
+# done: the payloads that an equal vector can refer to, and the keys of
+# derived columns and of row maps. A vector that several of them hold
+# counts once for each.
 history_copies <- function(x, compress = TRUE) {
   .Call(rws:::r_rws_history_copies, x, compress)
 }
@@ -581,10 +581,6 @@ varint_at <- function(bytes, at) {
   }
 }
 
-uses_vector_chunks <- function(bytes) {
-  has_feature(bytes, 29)
-}
-
 # The blocks of what was written with 'compress = TRUE', one to a row: the
 # size that each decodes to, how it was written, and what that came to
 # with its header. A block that was packed also has how: the bits of an
@@ -594,7 +590,7 @@ uses_vector_chunks <- function(bytes) {
 written_blocks <- function(bytes) {
   filters <- c(
     "none", "shuffle", "shuffle", "pack", "pack", "patches", "patches",
-    "palette", "palette", "delta", "delta", "float32", "predict", "predict", "column", "column", "scales", "double dictionary"
+    "palette", "palette", "delta", "delta", "float32", "predict", "predict", "column", "column", "scales"
   )
   widths <- c(1, 4, 8, 4, 8)
 
@@ -611,7 +607,7 @@ written_blocks <- function(bytes) {
     method <- as.integer(bytes[[at]])
     at <- at + 1L
     codec <- method %% 16L
-    filter <- if (method == 0x42) 17L else if (method == 0x52) 18L else method %/% 16L + 1L
+    filter <- if (method == 0x42) 17L else method %/% 16L + 1L
 
     data <- size
     bits <- special <- exponent <- base <- NA_real_

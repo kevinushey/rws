@@ -48,6 +48,11 @@ test_that("invalid header requirements fail before restoring bindings", {
   # Bit 11 is the float32 filter. It was the XOR encoding, which
   # development builds wrote (#368).
   check(13, 8, "block filters require compression")
+  # Bits of encodings removed before the format was final, which
+  # development builds wrote (#433): 27 was the double dictionary and
+  # 29 vector chunks.
+  check(15, 0x08, "unsupported extensions 0x08000000")
+  check(15, 0x20, "unsupported extensions 0x20000000")
   check(flags_byte, 0x20, "payload references require compression")
   check(c(flags_byte, 15), c(0x01, 0x10), "payload window requires payload references")
   check(c(flags_byte, 16), c(0x01, 0x02), "one-column row dictionaries require row dictionaries")

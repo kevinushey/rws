@@ -1448,21 +1448,11 @@ static size_t process_block(
   }
 
   /* Keep the normal winner intact while testing a block-local alternative. */
-  bool fits_palette = false;
   if (w->policy.try_palette && rws_is_element_width(width) && n >= RWS_FILTER_MIN_SIZE) {
     uint8_t* dest = candidate_buffer(&search);
     size_t size = rws_encode_palette(space, data, n, width, dest);
-    fits_palette = size != 0;
     unsigned filter = width == 4 ? RWS_FILTER_PALETTE4 : RWS_FILTER_PALETTE8;
     consider_filter(&search, dest, size, RWS_CODEC_STORED, filter, trial);
-  }
-
-  /* Even the smallest large dictionary needs 12 bits per index. */
-  if (w->policy.try_double_dictionary && width == 8 && !fits_palette && !plan && !have_alternative &&
-      search.length + search.best.size > rws_packed_size(n / 8, 12)) {
-    uint8_t* dest = candidate_buffer(&search);
-    size_t size = rws_encode_double_dictionary(space, data, n, dest);
-    consider_filter(&search, dest, size, RWS_CODEC_STORED, RWS_FILTER_DOUBLE_DICTIONARY, trial);
   }
 
   if (w->policy.try_delta && rws_is_element_width(width) && n >= RWS_FILTER_MIN_SIZE) {

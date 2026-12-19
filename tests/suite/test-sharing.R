@@ -1630,11 +1630,10 @@ test_that("the writer copies the vectors it compares later ones with only before
     expect_identical(history_copies(list(d, train, base::sum), "compact"), 2 * 8 * (nrow(d) + nrow(train)))
 
     # With every search on, each history that holds a vector copies it:
-    # the payloads and the one that a longer or shorter vector can take
-    # chunks from, and in compact mode the keys.
+    # the payloads, and in compact mode the keys.
     Sys.unsetenv(compression_switches)
-    expect_identical(history_copies(list(x, base::sum), "balanced"), 2 * size)
-    expect_identical(history_copies(list(x, base::sum), "compact"), 3 * size)
+    expect_identical(history_copies(list(x, base::sum), "balanced"), size)
+    expect_identical(history_copies(list(x, base::sum), "compact"), 2 * size)
   })
 })
 

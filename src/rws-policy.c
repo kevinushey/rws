@@ -47,7 +47,6 @@ rws_compression_policy rws_policy_for(rws_compression mode)
     return policy;
 
   policy.try_palette = try_method(mode, "RWS_PALETTE");
-  policy.try_double_dictionary = try_method(mode, "RWS_DOUBLE_DICTIONARY");
   policy.try_scales = RWS_EXACT_DIVISION && try_method(mode, "RWS_SCALES");
   policy.try_float32 = search_method(mode, "RWS_FLOAT32", RWS_FULL) == RWS_FULL;
   /* Compact mode samples strides as balanced mode does, even with the
@@ -87,7 +86,5 @@ rws_compression_policy rws_policy_for(rws_compression mode)
   policy.try_payloads = search_method(mode, "RWS_DEDUP_PAYLOADS", RWS_SAMPLE);
   policy.try_transpose = policy.try_payloads != RWS_SKIP &&
                          search_method(mode, "RWS_TRANSPOSE", RWS_FULL) == RWS_FULL;
-  policy.try_vector_chunks = policy.try_payloads != RWS_SKIP &&
-                             search_method(mode, "RWS_VECTOR_CHUNKS", RWS_FULL) == RWS_FULL;
   return policy;
 }
