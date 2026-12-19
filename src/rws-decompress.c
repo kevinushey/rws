@@ -120,7 +120,7 @@ void rws_read_block_data(rws_reader* r, const rws_block* b, uint8_t* dest)
   case RWS_FILTER_COLUMNS4:
   case RWS_FILTER_COLUMNS8:
     if (r->work[0] >= RWS_DERIVED_FIRST) {
-      rws_features needed = r->work[0] >= RWS_RECYCLED_FIRST ? RWS_VERSION_RECYCLED :
+      rws_features needed = r->work[0] == RWS_RECYCLED_FIRST ? RWS_VERSION_RECYCLED :
                             r->work[0] >= RWS_SUMS_FIRST ? RWS_VERSION_SUMS : RWS_VERSION_DERIVED;
       if (!(r->block_versions & needed))
         rws_corrupt("invalid column transform");

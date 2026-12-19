@@ -17,7 +17,7 @@ The writer still compares that result with any proposed subdivision.
 Grouping, linear and mixed-radix blocks set bit 13 in the feature
 bitmap, and one that follows a [payload reference](payloads.md) to at
 least 1,024 integers or doubles sets bit 39 as well. Derived blocks set
-bit 14, and sums and differences set bit 35
+bit 14, and sums, differences and quotients set bit 35
 as well. A derived block that names a column of a row map sets bit 37,
 and an array that carries recycled tables sets bit 40.
 Readers check the required features before restoring bindings and need
@@ -72,15 +72,21 @@ support for any other features it uses.
   arithmetic with separate binary64 rounding after each operation.
   A build without suitable floating-point arithmetic skips these fits
   and refuses files that require them. As a separate trial, the writer
-  tries the sum or difference of two earlier columns. In a linear model
-  without an offset, `lm.fit()` computes the fitted values as the response
-  less the residuals, so whichever of the three comes last follows from
-  the other two. On 64 sampled rows the writer compares the target with
-  the sum and both differences of every pair of keys, and tries the pair
-  that comes within about ten significant digits, or rounds to the same
-  integer, on the most rows, if that is at least seven in eight. A missing
-  or infinite term predicts zero. The same arithmetic and refusal apply as
-  for the fits. All derived methods store the XOR of the predicted and
+  tries the sum, difference or quotient of two earlier columns. In a
+  linear model without an offset, `lm.fit()` computes the fitted values as
+  the response less the residuals, so whichever of the three comes last
+  follows from the other two. A rate is the quotient of two columns that
+  are often stored with it, as a batting average is of hits and at bats,
+  or a Wald statistic of an estimate and its standard error. On 64
+  sampled rows the writer compares the target with the sum and both
+  differences of every pair of keys, and for doubles with both quotients,
+  and tries the pair that comes within about ten significant digits, or
+  rounds to the same integer, on the most rows, if that is at least seven
+  in eight. Ties go to sums, then to differences. R gives a double for
+  every quotient, so an integer is never tried as one, but its keys can
+  be integers, divided as doubles as R divides them. A missing or infinite
+  term, and a result that is not finite, as over a zero divisor, predict
+  zero. The same arithmetic and refusal apply as for the fits. All derived methods store the XOR of the predicted and
   actual bits, shuffled and compressed. Every miss is corrected, including
   negative zeros and individual NaN patterns. A response written after its
   fitted values and residuals can miss their sum in the last bit. So can

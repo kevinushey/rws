@@ -269,10 +269,14 @@ typedef struct rws_header {
    determines which feature bit and which history are required. */
 #define RWS_VERSION_DERIVED RWS_FEATURE(14)
 #define RWS_DERIVED_FIRST 6
-/* Sums and differences of two derived keys. They share the derived
-   history, so a file that uses them sets bit 14 as well. */
+/* Sums and differences of two derived keys, methods 9 and 10, and
+   their quotients, method RWS_SUMS_RATIO, for doubles only. They share
+   the derived history, so a file that uses them sets bit 14 as well.
+   Readers from before quotients refuse method 12 as an invalid
+   transform. */
 #define RWS_VERSION_SUMS RWS_FEATURE(35)
 #define RWS_SUMS_FIRST 9
+#define RWS_SUMS_RATIO 12
 /* A derived key after the first RWS_DERIVED_KEYS names a column written
    through a row map, newest first. A file that names one sets bits 14
    and 30 as well, and its reader keeps those columns from the start. */

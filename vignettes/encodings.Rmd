@@ -276,8 +276,9 @@ longer. **Linear prediction** subtracts a multiple of an earlier
 column. **Mixed radix** reads integers such as 1359 as hours and minutes,
 so that 1359 and 1400 become consecutive. **Derived columns** predict a
 column as a quotient, a remainder or a linear function of an earlier
-one, or as the sum or difference of two earlier ones, such as fitted
-values from a response and residuals. An array that `sweep()` or
+one, or as the sum, difference or quotient of two earlier ones, such as
+fitted values from a response and residuals, or a rate from what it is a
+rate of. An array that `sweep()` or
 `scale()` made of an earlier one is that array less, or over, a table
 recycled along it, which is written ahead of the array. They store the
 XOR of the predicted and actual bits
