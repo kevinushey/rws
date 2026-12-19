@@ -23,13 +23,17 @@ static void allocate_index(rws_row_map* map, size_t n)
   map->index = index;
 }
 
-/* One loop per width, as in rws_gather(). */
+/* One loop per width, as in rws_gather(). A multiplication carries a
+   difference only upwards, so the high half is folded back in at every
+   column: otherwise a sign difference stays in bit 63, and rows that
+   differ in the signs of an even number of doubles share a hash (#467). */
 static inline void combine_width(uint64_t* hashes, const uint8_t* data, size_t n, unsigned width)
 {
   for (size_t i = 0; i < n; i++) {
     uint64_t bits = 0;
     memcpy(&bits, data + i * width, width);
-    hashes[i] = (hashes[i] ^ bits) * UINT64_C(0x9e3779b97f4a7c15);
+    uint64_t h = (hashes[i] ^ bits) * UINT64_C(0x9e3779b97f4a7c15);
+    hashes[i] = h ^ (h >> 32);
   }
 }
 
@@ -74,7 +78,9 @@ static unsigned find_rows(
   memset(table, 0, capacity * sizeof(uint32_t));
   for (size_t i = 0; i < rows + n; i++) {
     uint64_t key = i < rows ? from[i] : to[i - rows];
-    size_t slot = ((key ^ (key >> 32)) * UINT64_C(0x9e3779b97f4a7c15) >> 32) & (capacity - 1);
+    /* The key is folded already. Folding it again would undo that, and
+       keys of whole-number doubles would all start in one slot. */
+    size_t slot = (key * UINT64_C(0x9e3779b97f4a7c15) >> 32) & (capacity - 1);
     unsigned probes = 0;
     while (table[slot] && from[table[slot] - 1] != key) {
       if (++probes == 64)
