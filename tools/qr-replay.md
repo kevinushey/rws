@@ -249,14 +249,14 @@ and times are of one save, before and after.
 
 | Seed | Indicators | Bytes before | Bytes after | Save s |
 | ---: | --- | ---: | ---: | ---: |
-| 461 | first | 148,388 | 100,940 | 0.17 → 0.07 |
-| 461 | last | 102,404 | 102,404 | 0.08 → 0.06 |
-| 1 | first | 176,425 | 100,966 | 0.20 → 0.07 |
-| 1 | last | 102,484 | 102,484 | 0.09 → 0.06 |
-| 2 | first | 204,841 | 100,886 | 0.20 → 0.07 |
-| 2 | last | 106,510 | 102,459 | 0.08 → 0.06 |
-| 3 | first | 147,236 | 100,838 | 0.17 → 0.07 |
-| 3 | last | 106,657 | 102,488 | 0.08 → 0.06 |
+| 461 | first | 148,388 | 100,940 | 0.18 → 0.08 |
+| 461 | last | 102,404 | 102,404 | 0.09 → 0.07 |
+| 1 | first | 176,425 | 100,966 | 0.22 → 0.08 |
+| 1 | last | 102,484 | 102,484 | 0.09 → 0.07 |
+| 2 | first | 204,841 | 100,886 | 0.21 → 0.08 |
+| 2 | last | 106,510 | 102,459 | 0.09 → 0.07 |
+| 3 | first | 147,236 | 100,838 | 0.18 → 0.08 |
+| 3 | last | 106,657 | 102,488 | 0.09 → 0.07 |
 
 On x86-64 Windows, with R 4.6.1's own BLAS, which rounds a step twice,
 each matrix came to within 3 bytes of the numbers after. With OpenBLAS
