@@ -6,6 +6,19 @@ same_bits <- function(x, y) {
   identical(x, y, num.eq = FALSE, single.NA = FALSE)
 }
 
+# Whether 'bytes' has one replayed matrix of these dimensions, with every
+# column replayed: the marker, the dimensions, the flags and a byte per
+# column are in a block that is stored as it is.
+all_replayed <- function(bytes, rows, columns) {
+  marker <- as.raw(c(246, rep(255, 8), 1))
+  found <- 0L
+  for (flags in 0:1) {
+    layout <- c(marker, varints(c(rows, columns)), as.raw(c(flags, rep(1, columns))))
+    found <- found + length(grepRaw(layout, bytes, fixed = TRUE, all = TRUE))
+  }
+  found == 1L
+}
+
 # What compact mode makes of 'x' with and without the replay.
 with_and_without_replay <- function(x) {
   Sys.setenv(RWS_QR = 0)
@@ -104,7 +117,8 @@ test_that("scalars found on a sample of the rows serve every row", {
     for (m in list(long, wide)) {
       bytes <- with_and_without_replay(m)
       expect_true(has_replay(bytes$with))
-      expect_lt(length(bytes$with), 0.7 * length(bytes$without))
+      # 0.60 of the wide one where a step is fused, and 0.72 where it is not
+      expect_lt(length(bytes$with), 0.8 * length(bytes$without))
       expect_true(same_bits(rws_unserialize(bytes$with), m))
     }
   })
@@ -241,6 +255,32 @@ test_that("a column that is no decimal is taken from a vector written before the
   })
 })
 
+test_that("a column of small values is not taken for zeros", {
+  skip_if_not(replays_qr())
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    set.seed(464)
+    n <- 5000L
+    k <- sample.int(1000L, n, TRUE)
+    price <- round(runif(n, 0, 50), 2)
+
+    # thousandths under 0.01: each is within 0.01 of a whole number
+    m <- qr(cbind(1, k %% 2L, (k %% 9L + 1L) / 1000, price))$qr
+    bytes <- with_and_without_replay(m)
+    expect_true(all_replayed(bytes$with, n, 4L))
+    expect_lt(length(bytes$with), 0.5 * length(bytes$without))
+    expect_true(same_bits(rws_unserialize(bytes$with), m))
+
+    # and values that small that are no decimals, from a vector
+    root <- sqrt(k %% 89L + 1) / 1000
+    m <- qr(cbind(1, k %% 2L, root, price))$qr
+    expect_false(all_replayed(rws_serialize(m, "compact"), n, 4L))
+    after <- rws_serialize(list(root, m), "compact")
+    expect_true(all_replayed(after, n, 4L))
+    expect_true(same_bits(rws_unserialize(after), list(root, m)))
+  })
+})
+
 test_that("a replayed matrix is shared, referenced and remembered as any other", {
   skip_if_not(replays_qr())
   compression_test({
@@ -271,9 +311,15 @@ test_that("a replayed matrix is shared, referenced and remembered as any other",
 # -1 on the diagonal, so that the last step of each multiplies by 1.
 qr_stream <- function(flags = 0, kinds = c(1, 1), rows = 5, columns = 2, scalar = 1 + 2^-52,
                       scales = NULL, first = c(9, 9, 1 + 2^-52, 2, 4), second = c(9, 9, 2^-53, 0.5, -1),
-                      first_corrections = as.raw(0), second_corrections = as.raw(0), tag = 13, feature = 1) {
+                      first_corrections = as.raw(0), second_corrections = as.raw(0), tag = 13, feature = 1,
+                      dictionaries = FALSE) {
   header <- file_header(rws_serialize(1L, TRUE))
   header[flags_byte + 5L] <- as.raw(feature)
+  if (dictionaries) {
+    # bits 23 and 33: row dictionaries, and those of one column
+    header[flags_byte + 2L] <- header[flags_byte + 2L] | as.raw(0x80)
+    header[flags_byte + 4L] <- header[flags_byte + 4L] | as.raw(0x02)
+  }
   doubles <- function(x) writeBin(as.double(x), raw())
   marker <- as.raw(c(246, rep(255, 8), 1))
   data <- c(
@@ -353,6 +399,20 @@ test_that("the shape, flags, columns and corrections of a replayed matrix are ch
   expect_error(rws_unserialize(qr_stream(2, scales = c(as.raw(4), doubles(1:4)))), "invalid QR matrix scales")
   dictionary <- c(as.raw(c(254, rep(255, 8), 1)), varints(c(3, 1, 1)))
   expect_error(rws_unserialize(qr_stream(2, scales = dictionary)), "invalid QR matrix scales")
+
+  # A dictionary that is a valid one, in a stream that says it has them,
+  # but not of one column of the 2,048 rows below the first two: of two
+  # such columns, and of as many elements in two columns. The stream ends
+  # there.
+  marker <- as.raw(c(254, rep(255, 8), 1))
+  for (shape in list(c(2048, 2, 1), c(1024, 2, 1))) {
+    scales <- c(marker, varints(shape))
+    expect_error(
+      rws_unserialize(qr_stream(2, rows = 2050, scales = scales, dictionaries = TRUE)),
+      "invalid QR matrix scales"
+    )
+    expect_error(rws_unserialize(qr_stream(2, rows = 2050, scales = scales)), "invalid QR matrix scales")
+  }
 
   # what is left of the stream is not enough for the columns
   short <- qr_stream()

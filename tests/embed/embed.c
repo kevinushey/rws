@@ -11,6 +11,7 @@
 #include <fenv.h>
 #include <errno.h>
 #include <float.h>
+#include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -1037,6 +1038,7 @@ static int qr_rounding_fails(void)
   if (fegetround() != FE_TONEAREST)
     return 0;
 
+  evaluate("Sys.unsetenv('RWS_QR')", R_BaseEnv);
   SEXP x = PROTECT(evaluate(
     "local({ k <- seq_len(250000L); "
     "qr(cbind(1, k %% 2L, k %% 3L, k %% 5L, k %% 7L, k %% 11L, k %% 13L, "
@@ -1047,7 +1049,11 @@ static int qr_rounding_fails(void)
   int compare_bits = 3; /* num.eq = FALSE, single.NA = FALSE, including on R 3.6 */
   int failed = 0;
 #if defined(FLT_EVAL_METHOD) && FLT_EVAL_METHOD == 0 && !defined(__FAST_MATH__)
-  if (!(header_features(bytes) >> 40 & 1)) {
+  /* The library replays where its own steps round as they should, which
+     it has no call to tell. A C library whose fma() rounds once is
+     enough for that; without one, the read below is of ordinary blocks. */
+  volatile double e = DBL_EPSILON;
+  if (fma(1 + e, 1 + e, e / 2) == 1 + 3 * e && !(header_features(bytes) >> 40 & 1)) {
     printf("FAILED: a QR matrix was not replayed\n");
     failed = 1;
   }

@@ -327,9 +327,13 @@ void rws_read_qr(rws_reader* r, double* data, size_t n, size_t rows)
 /* ---- writer ---- */
 
 /* What a column of the model matrix is taken to be: whole numbers at one
-   of these powers of ten, each to within this much. */
+   of these powers of ten, each to within this much of one, and to within
+   this share of the column's largest element. What Q R is off by is
+   rounding, which is far less; without the share, small values that vary
+   would all be near enough to zero. */
 #define SNAP_DIGITS 6
 #define SNAP_TOLERANCE 0.01
+#define SNAP_RELATIVE 1e-6
 
 /* The scalars of a column's steps are found on a sample of its rows: at
    most this many, and fewer where that many of every column would take
@@ -448,27 +452,37 @@ static void product_column(const double* qr, size_t rows, const double* aux, siz
 }
 
 /* Round each of the last 'n' elements to a whole number of the largest
-   power of ten, down to 10^-SNAP_DIGITS, that all of them are near one of,
-   and each of the 'before' elements ahead of them that is near one too. */
+   power of ten, down to 10^-SNAP_DIGITS, that all of them are near one of.
+   The 'before' elements ahead of them are rounded to it too, near or not:
+   no reader goes by them, Q R can be far off there, where a row of little
+   weight leaves little to tell its reflection by, and whole numbers of
+   the same power pack with the rest. */
 static bool snap(double* x, size_t before, size_t n)
 {
+  double largest = 0;
+  for (size_t i = before; i < before + n; i++) {
+    if (fabs(x[i]) > largest)
+      largest = fabs(x[i]);
+  }
+
   double power = 1;
   for (int digits = 0; digits <= SNAP_DIGITS; digits++, power *= 10) {
+    double tolerance = SNAP_RELATIVE * largest * power;
+    if (!(tolerance < SNAP_TOLERANCE))
+      tolerance = SNAP_TOLERANCE;
+
     size_t i = before;
     for (; i < before + n; i++) {
       double scaled = x[i] * power;
-      if (!(fabs(scaled - nearbyint(scaled)) < SNAP_TOLERANCE))
+      if (!(fabs(scaled - nearbyint(scaled)) <= tolerance))
         break;
     }
     if (i < before + n)
       continue;
 
     /* adding zero makes a negative zero positive */
-    for (i = 0; i < before + n; i++) {
-      double scaled = x[i] * power;
-      if (i >= before || fabs(scaled - nearbyint(scaled)) < SNAP_TOLERANCE)
-        x[i] = nearbyint(scaled) / power + 0.0;
-    }
+    for (i = 0; i < before + n; i++)
+      x[i] = nearbyint(x[i] * power) / power + 0.0;
     return true;
   }
   return false;
@@ -630,6 +644,7 @@ typedef struct qr_work {
   double* best;         /* columns: scalars */
   double* delta;        /* columns */
   least_squares squares;
+  bool factored;        /* whether 'squares' has the sample: see find_scalars() */
 
   /* rows of the sample that scalars are settled on */
   size_t n_settle;
@@ -813,6 +828,18 @@ static size_t find_scalars(qr_work* work, size_t k, double reciprocal, axpy_fn a
 {
   size_t n = work->n_sample;
   const double* stored = work->sampled + k * n;
+
+  /* The factorization is the costly part of a trial, and one serves every
+     column, so it waits for the first column with steps to find: a
+     matrix that only looks like a QR matrix has none. */
+  if (!work->factored && k > 0) {
+    memcpy(work->squares.f, work->sampled, n * (work->columns - 1) * sizeof(double));
+    work->squares.rows = n;
+    work->squares.columns = work->columns - 1;
+    factor(&work->squares);
+    work->factored = true;
+  }
+
   for (size_t i = 0; i < n; i++)
     work->b[i] = stored[i] / reciprocal - work->z[i];
   solve(&work->squares, k, work->b, t);
@@ -920,8 +947,8 @@ static size_t corrections_size(const double* a, const double* stored, size_t bel
   return size;
 }
 
-/* Take the sampled rows, a copy of the QR matrix at them, and its
-   factorization. With scales, only rows that have one candidate. */
+/* Take the sampled rows and a copy of the QR matrix at them. With scales,
+   only rows that have one candidate. */
 static bool take_sample(qr_work* work, bool scaled)
 {
   size_t below = work->below, columns = work->columns;
@@ -945,6 +972,7 @@ static bool take_sample(qr_work* work, bool scaled)
       work->sample[count++] = i;
   }
   work->n_sample = count;
+  work->factored = false;
 
   for (size_t l = 0; l < columns; l++) {
     const double* column = work->lower + l * work->rows;
@@ -952,10 +980,6 @@ static bool take_sample(qr_work* work, bool scaled)
     for (size_t i = 0; i < count; i++)
       out[i] = column[work->sample[i]];
   }
-  memcpy(work->squares.f, work->sampled, count * (columns - 1) * sizeof(double));
-  work->squares.rows = count;
-  work->squares.columns = columns - 1;
-  factor(&work->squares);
   return true;
 }
 
