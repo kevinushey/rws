@@ -55,18 +55,38 @@ four columns, skipping constant samples. Four or more exact repeats
 in the first varying sample trigger a size check. This heuristic
 can miss useful dictionaries, especially with periodic rows.
 
-In balanced mode the writer first measures the usual blocks, and skips
-the sort if they already take less than two bits per element. This can
-miss savings on correlated binary columns. Set `RWS_MATRIX_ROWS=1` to
-bypass this cutoff. Compact mode always proceeds after the initial
-sample.
+Balanced mode leaves a matrix alone if the usual blocks already take
+less than two bits per element. This can miss savings on correlated
+binary columns. Set `RWS_MATRIX_ROWS=1` to bypass this cutoff. Compact
+mode always proceeds after the initial sample.
 
-The writer then measures the index and dictionary blocks. Without the
-cutoff, it measures them first, and the usual blocks only until they are
-the larger, so most of the literal is never encoded when the dictionary
-wins. It reserves up to 40 bytes for the marker and three counts and
-checks the reader's expansion limit. It encodes the winner again to
-avoid keeping either compressed candidate in memory.
+The writer sorts the rows, measures the index and dictionary blocks, and
+then measures the usual blocks only until they are the larger, so most
+of the literal is never encoded when the dictionary wins. It reserves up
+to 40 bytes for the marker and three counts and checks the reader's
+expansion limit. It encodes the winner again to avoid keeping either
+compressed candidate in memory.
+
+Balanced mode measures the usual blocks first, in full, in two cases,
+and the dictionary then only until it is the larger. One is a matrix
+that may fall under the cutoff, which then needs no sort: four samples
+of the usual blocks, at most a sixteenth of the elements, take under
+four bits per element. The other is a dictionary of over three quarters
+of the rows, which is the literal with an index added and takes as long
+to measure. Neither test changes what is written. Where the dictionary
+went first, the literal is measured as far as the cutoff needs.
+
+Before that, balanced mode measured the usual blocks first for every
+matrix and vector. A scratch build of `0e3a8a1` timed each part of the
+97 balanced trials in fourteen workspaces of `tools/workspaces.R`. The
+dictionary won 76 of them. The trials took 442 ms, 281 ms of it for
+literals, and the two largest flight matrices accounted for 116 ms of
+that. `tools/compare-builds.R` alternated the two writers in one process
+on Apple silicon with R 4.6.1, nine runs per workspace: balanced saves
+of flight_models took 236 ms instead of 318 and of flights 230 ms
+instead of 250, the other twelve workspaces stayed within 1.2%, and all
+fourteen took 1,665 ms instead of 1,768. The bytes were the same in
+every workspace and mode.
 
 The index takes the block search of balanced mode, in compact mode
 too, with three of compact mode's further searches added back: patches,
