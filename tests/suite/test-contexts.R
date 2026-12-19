@@ -24,176 +24,162 @@ coded_columns <- function(x) {
 }
 
 test_that("compact mode codes the columns of a table from the columns before them", {
-  compression_test({
-    Sys.unsetenv(compression_switches)
-    x <- fixture_contexts()
-    bytes <- with_and_without_contexts(x)
-    expect_true(has_contexts(bytes$with))
-    expect_false(has_contexts(bytes$without))
-    expect_lt(length(bytes$with), 0.8 * length(bytes$without))
-    expect_identical(written_bytes(x, "compact"), bytes$with)
-    out <- rws_unserialize(bytes$with)
-    expect_true(same_bits(out, x))
-    expect_identical(Encoding(out$label), Encoding(x$label))
+  scope_envvars(compression_switches)
+  x <- fixture_contexts()
+  bytes <- with_and_without_contexts(x)
+  expect_true(has_contexts(bytes$with))
+  expect_false(has_contexts(bytes$without))
+  expect_lt(length(bytes$with), 0.8 * length(bytes$without))
+  expect_identical(written_bytes(x, "compact"), bytes$with)
+  out <- rws_unserialize(bytes$with)
+  expect_true(same_bits(out, x))
+  expect_identical(Encoding(out$label), Encoding(x$label))
 
-    # the unit, the flag, the value, the result, the label and the state,
-    # each after what it follows from
-    for (j in seq_along(x))
-      expect_identical(coded_columns(x[seq_len(j)]), max(j - 2, 0))
+  # the unit, the flag, the value, the result, the label and the state,
+  # each after what it follows from
+  for (j in seq_along(x))
+    expect_identical(coded_columns(x[seq_len(j)]), max(j - 2, 0))
 
-    for (mode in c("none", "fast", "balanced")) {
-      ordinary <- rws_serialize(x, mode)
-      expect_false(has_contexts(ordinary))
-      Sys.setenv(RWS_CONTEXTS = 1)
-      enabled <- rws_serialize(x, mode)
-      Sys.unsetenv("RWS_CONTEXTS")
-      expect_identical(has_contexts(enabled), mode == "balanced")
-      expect_true(same_bits(rws_unserialize(enabled), x))
-    }
-  })
+  for (mode in c("none", "fast", "balanced")) {
+    ordinary <- rws_serialize(x, mode)
+    expect_false(has_contexts(ordinary))
+    Sys.setenv(RWS_CONTEXTS = 1)
+    enabled <- rws_serialize(x, mode)
+    Sys.unsetenv("RWS_CONTEXTS")
+    expect_identical(has_contexts(enabled), mode == "balanced")
+    expect_true(same_bits(rws_unserialize(enabled), x))
+  }
 })
 
 test_that("only columns of a table of enough rows are coded", {
-  compression_test({
-    Sys.unsetenv(compression_switches)
-    x <- fixture_contexts()
+  scope_envvars(compression_switches)
+  x <- fixture_contexts()
 
-    # the same vectors outside a table
-    expect_identical(coded_columns(as.list(x)), 0)
-    expect_false(has_contexts(rws_serialize(as.list(x), "compact")))
+  # the same vectors outside a table
+  expect_identical(coded_columns(as.list(x)), 0)
+  expect_false(has_contexts(rws_serialize(as.list(x), "compact")))
 
-    # fewer rows than a key has, and one row
-    for (rows in c(1023L, 1L)) {
-      short <- x[seq_len(rows), ]
-      bytes <- rws_serialize(short, "compact")
-      expect_false(has_contexts(bytes))
-      expect_true(same_bits(rws_unserialize(bytes), short))
-    }
+  # fewer rows than a key has, and one row
+  for (rows in c(1023L, 1L)) {
+    short <- x[seq_len(rows), ]
+    bytes <- rws_serialize(short, "compact")
+    expect_false(has_contexts(bytes))
+    expect_true(same_bits(rws_unserialize(bytes), short))
+  }
 
-    # a column with more distinct values than a quarter of its rows
-    many <- data.frame(key = x$test, value = rep_len(seq_len(751L), 3000L) + x$test * 1000L)
-    expect_identical(coded_columns(many), 0)
-  })
+  # a column with more distinct values than a quarter of its rows
+  many <- data.frame(key = x$test, value = rep_len(seq_len(751L), 3000L) + x$test * 1000L)
+  expect_identical(coded_columns(many), 0)
 })
 
 test_that("a coded column is a key for the columns after it, and a mask for the vectors after it", {
-  compression_test({
-    Sys.unsetenv(compression_switches)
-    x <- fixture_contexts()
+  scope_envvars(compression_switches)
+  x <- fixture_contexts()
 
-    # The value follows from the coded unit, which is a key for the
-    # value in a table written after it.
-    pair <- list(x[c("test", "unit")], data.frame(value = x$value, other = x$value * 2))
-    expect_identical(coded_columns(pair), 3)
-    bytes <- rws_serialize(pair, "compact")
-    expect_true(same_bits(rws_unserialize(bytes), pair))
+  # The value follows from the coded unit, which is a key for the
+  # value in a table written after it.
+  pair <- list(x[c("test", "unit")], data.frame(value = x$value, other = x$value * 2))
+  expect_identical(coded_columns(pair), 3)
+  bytes <- rws_serialize(pair, "compact")
+  expect_true(same_bits(rws_unserialize(bytes), pair))
 
-    # A vector with the missing values of a coded flag refers to the
-    # flag's mask, which the reader has from the coded column.
-    k <- fixture_keys(4096L)
-    missing <- k %% 4L == 1L
-    visit <- k %% 9L
-    flag <- replace(ifelse(k %% 13L == 0L, visit < 3L, visit >= 5L), missing, NA)
-    masked <- list(data.frame(visit, flag), replace(k %% 1000L, missing, NA))
-    expect_identical(coded_columns(masked), 1)
-    bytes <- rws_serialize(masked, "compact")
-    expect_true(has_contexts(bytes))
-    expect_true(has_feature(bytes, 20))
-    expect_true(same_bits(rws_unserialize(bytes), masked))
-  })
+  # A vector with the missing values of a coded flag refers to the
+  # flag's mask, which the reader has from the coded column.
+  k <- fixture_keys(4096L)
+  missing <- k %% 4L == 1L
+  visit <- k %% 9L
+  flag <- replace(ifelse(k %% 13L == 0L, visit < 3L, visit >= 5L), missing, NA)
+  masked <- list(data.frame(visit, flag), replace(k %% 1000L, missing, NA))
+  expect_identical(coded_columns(masked), 1)
+  bytes <- rws_serialize(masked, "compact")
+  expect_true(has_contexts(bytes))
+  expect_true(has_feature(bytes, 20))
+  expect_true(same_bits(rws_unserialize(bytes), masked))
 })
 
 test_that("indices that prediction leaves nothing of are not coded", {
-  compression_test({
-    Sys.unsetenv(compression_switches)
-    # The labels' first uses number them as the key does, so that linear
-    # prediction makes their indices zeros, which take less than coding.
-    set.seed(127)
-    n <- 131072L
-    key <- c(0:511, sample(0:511, n - 512L, TRUE))
-    x <- data.frame(key = key, labels = sprintf("code%04d", key), stringsAsFactors = FALSE)
-    bytes <- with_and_without_contexts(x)
-    expect_identical(bytes$with, bytes$without)
-  })
+  scope_envvars(compression_switches)
+  # The labels' first uses number them as the key does, so that linear
+  # prediction makes their indices zeros, which take less than coding.
+  set.seed(127)
+  n <- 131072L
+  key <- c(0:511, sample(0:511, n - 512L, TRUE))
+  x <- data.frame(key = key, labels = sprintf("code%04d", key), stringsAsFactors = FALSE)
+  bytes <- with_and_without_contexts(x)
+  expect_identical(bytes$with, bytes$without)
 })
 
 test_that("indices are measured piece by piece, as they are written", {
-  compression_test({
-    Sys.unsetenv(compression_switches)
-    # Labels that follow a key of 32 values, which 18 long vectors and the
-    # column before the labels push to the oldest of the keys a lookup
-    # takes. The first block of indices finds the key there, and the
-    # second does not: the first piece of the labels pushes it out. Coded,
-    # the labels take some hundred bytes, and in blocks 41 KB.
-    set.seed(1)
-    n <- 131072L
-    key <- sample.int(32L, n, TRUE) - 1L
-    others <- lapply(1:19, function(i) sample.int(1000L, n, TRUE))
-    table <- data.frame(other = others[[19]], labels = sprintf("lab%02d", key), stringsAsFactors = FALSE)
-    x <- c(list(key), others[1:18], list(table))
-    bytes <- with_and_without_contexts(x)
-    expect_true(has_contexts(bytes$with))
-    expect_lt(length(bytes$with), length(bytes$without) - 40000)
-    expect_identical(rws_unserialize(bytes$with), x)
-  })
+  scope_envvars(compression_switches)
+  # Labels that follow a key of 32 values, which 18 long vectors and the
+  # column before the labels push to the oldest of the keys a lookup
+  # takes. The first block of indices finds the key there, and the
+  # second does not: the first piece of the labels pushes it out. Coded,
+  # the labels take some hundred bytes, and in blocks 41 KB.
+  set.seed(1)
+  n <- 131072L
+  key <- sample.int(32L, n, TRUE) - 1L
+  others <- lapply(1:19, function(i) sample.int(1000L, n, TRUE))
+  table <- data.frame(other = others[[19]], labels = sprintf("lab%02d", key), stringsAsFactors = FALSE)
+  x <- c(list(key), others[1:18], list(table))
+  bytes <- with_and_without_contexts(x)
+  expect_true(has_contexts(bytes$with))
+  expect_lt(length(bytes$with), length(bytes$without) - 40000)
+  expect_identical(rws_unserialize(bytes$with), x)
 })
 
 test_that("a vector written as a reference to an earlier one is a key again", {
-  compression_test({
-    Sys.unsetenv(compression_switches)
-    # The 24 vectors after the key push it out of the keys, but not out of
-    # the payloads that a vector can refer to. Its copy in the table is
-    # written as such a reference, and is the newest key again for the
-    # values that follow from it.
-    set.seed(4)
-    n <- 8192L
-    key <- sample.int(40L, n, TRUE) - 1L
-    step <- sample(0:2, n, TRUE, prob = c(0.7, 0.2, 0.1))
-    others <- lapply(1:24, function(k) seq_len(2048L) + 2048L * k)
-    x <- c(list(key), others, list(data.frame(key = key + 0L, value = 10L * key + step)))
-    bytes <- with_and_without_contexts(x)
-    expect_true(has_contexts(bytes$with))
-    expect_true(has_feature(bytes$with, 5))
-    expect_lt(length(bytes$with), length(bytes$without) - 400)
-    expect_identical(rws_unserialize(bytes$with), x)
-  })
+  scope_envvars(compression_switches)
+  # The 24 vectors after the key push it out of the keys, but not out of
+  # the payloads that a vector can refer to. Its copy in the table is
+  # written as such a reference, and is the newest key again for the
+  # values that follow from it.
+  set.seed(4)
+  n <- 8192L
+  key <- sample.int(40L, n, TRUE) - 1L
+  step <- sample(0:2, n, TRUE, prob = c(0.7, 0.2, 0.1))
+  others <- lapply(1:24, function(k) seq_len(2048L) + 2048L * k)
+  x <- c(list(key), others, list(data.frame(key = key + 0L, value = 10L * key + step)))
+  bytes <- with_and_without_contexts(x)
+  expect_true(has_contexts(bytes$with))
+  expect_true(has_feature(bytes$with, 5))
+  expect_lt(length(bytes$with), length(bytes$without) - 400)
+  expect_identical(rws_unserialize(bytes$with), x)
 })
 
 test_that("a write looks for an interrupt after coded string columns as after ordinary ones", {
-  compression_test({
-    Sys.unsetenv(compression_switches)
-    # The key's 4 MiB, and each column of labels the 4 MiB its indices
-    # would have taken, which make 20 and one look. One label in twenty
-    # does not follow from the key, which keeps the coded bytes above
-    # what a reader takes for so many rows.
-    set.seed(476)
-    n <- 2^20
-    key <- sample.int(40L, n, TRUE) - 1L
-    noise <- runif(n) < 0.05
-    other <- sample.int(5L, n, TRUE)
-    labels <- c("north", "south", "east", "west", "up")
-    x <- data.frame(
-      key = key,
-      a = labels[ifelse(noise, other, key %% 5L + 1L)],
-      b = labels[ifelse(noise, other, (key + 1L) %% 5L + 1L)],
-      c = labels[ifelse(noise, other, key %/% 8L + 1L)],
-      d = labels[ifelse(noise, other, (key %/% 8L + 2L) %% 5L + 1L)],
-      stringsAsFactors = FALSE
-    )
-    expect_identical(coded_columns(x), 4)
+  scope_envvars(compression_switches)
+  # The key's 4 MiB, and each column of labels the 4 MiB its indices
+  # would have taken, which make 20 and one look. One label in twenty
+  # does not follow from the key, which keeps the coded bytes above
+  # what a reader takes for so many rows.
+  set.seed(476)
+  n <- 2^20
+  key <- sample.int(40L, n, TRUE) - 1L
+  noise <- runif(n) < 0.05
+  other <- sample.int(5L, n, TRUE)
+  labels <- c("north", "south", "east", "west", "up")
+  x <- data.frame(
+    key = key,
+    a = labels[ifelse(noise, other, key %% 5L + 1L)],
+    b = labels[ifelse(noise, other, (key + 1L) %% 5L + 1L)],
+    c = labels[ifelse(noise, other, key %/% 8L + 1L)],
+    d = labels[ifelse(noise, other, (key %/% 8L + 2L) %% 5L + 1L)],
+    stringsAsFactors = FALSE
+  )
+  expect_identical(coded_columns(x), 4)
 
-    taken <- 0
-    result <- withCallingHandlers(
-      .Call(rws:::r_rws_serialize_interrupted, x, "compact", FALSE),
-      interrupt = function(condition) {
-        taken <<- taken + 1
-        invokeRestart("resume")
-      }
-    )
-    expect_identical(taken, 1)
-    expect_false(result[[2]])
-    expect_identical(rws_unserialize(result[[1]]), x)
-  })
+  taken <- 0
+  result <- withCallingHandlers(
+    .Call(rws:::r_rws_serialize_interrupted, x, "compact", FALSE),
+    interrupt = function(condition) {
+      taken <<- taken + 1
+      invokeRestart("resume")
+    }
+  )
+  expect_identical(taken, 1)
+  expect_false(result[[2]])
+  expect_identical(rws_unserialize(result[[1]]), x)
 })
 
 # The bytes of 'symbols' coded as a writer codes them, with 'levels'

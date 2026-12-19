@@ -1298,9 +1298,7 @@ test_that("identical payloads preserve independent objects and genuine aliases",
   z <- replace(x, 1, 0)
   expect_false(same_object(x, y))
   v <- list(x, y, x, z, y)
-  old <- Sys.getenv("RWS_DEDUP_PAYLOADS", unset = NA_character_)
-  on.exit(if (is.na(old)) Sys.unsetenv("RWS_DEDUP_PAYLOADS") else Sys.setenv(RWS_DEDUP_PAYLOADS = old))
-  Sys.setenv(RWS_DEDUP_PAYLOADS = "0")
+  scope_envvars(RWS_DEDUP_PAYLOADS = "0")
   before <- rws_serialize(v, TRUE)
   Sys.unsetenv("RWS_DEDUP_PAYLOADS")
   after <- rws_serialize(v, TRUE)
@@ -1327,89 +1325,86 @@ test_that("identical payloads preserve independent objects and genuine aliases",
 })
 
 test_that("a matching sample still needs the same type, size and every byte", {
-  compression_test({
-    set.seed(241)
-    x <- random_raw(16385)
-    y <- replace(x, 16000L, as.raw(255L - as.integer(x[16000L])))
-    reused <- function(bytes) has_feature(bytes, 5)
+  scope_compression_test()
+  set.seed(241)
+  x <- random_raw(16385)
+  y <- replace(x, 16000L, as.raw(255L - as.integer(x[16000L])))
+  reused <- function(bytes) has_feature(bytes, 5)
 
-    # The change lies between sampled words. The newest candidate can
-    # hide an older match, but it must never supply the wrong bytes.
-    v <- list(x, y, x[])
-    plain <- rws_serialize(v)
-    Sys.unsetenv("RWS_DEDUP_PAYLOADS")
-    expect_true(identical(rws_serialize(v), plain))
-    expect_false(reused(plain))
+  # The change lies between sampled words. The newest candidate can
+  # hide an older match, but it must never supply the wrong bytes.
+  v <- list(x, y, x[])
+  plain <- rws_serialize(v)
+  Sys.unsetenv("RWS_DEDUP_PAYLOADS")
+  expect_true(identical(rws_serialize(v), plain))
+  expect_false(reused(plain))
 
-    # The last sampled word ends at the final byte, even for an odd
-    # length. A difference there leaves the older match visible.
-    last <- length(x)
-    z <- replace(x, last, as.raw(255L - as.integer(x[last])))
-    triplet <- list(x, z, x[])
-    bytes <- rws_serialize(triplet)
-    expect_true(reused(bytes))
-    expect_identical(rws_unserialize(bytes), triplet)
+  # The last sampled word ends at the final byte, even for an odd
+  # length. A difference there leaves the older match visible.
+  last <- length(x)
+  z <- replace(x, last, as.raw(255L - as.integer(x[last])))
+  triplet <- list(x, z, x[])
+  bytes <- rws_serialize(triplet)
+  expect_true(reused(bytes))
+  expect_identical(rws_unserialize(bytes), triplet)
 
-    kinds <- list(integer(4096), logical(4096), raw(16384), raw(16385))
-    outside <- list(raw(16383), raw(16383), raw(2^24 + 1), raw(2^24 + 1))
-    expect_false(reused(rws_serialize(kinds)))
-    expect_false(reused(rws_serialize(outside)))
+  kinds <- list(integer(4096), logical(4096), raw(16384), raw(16385))
+  outside <- list(raw(16383), raw(16383), raw(2^24 + 1), raw(2^24 + 1))
+  expect_false(reused(rws_serialize(kinds)))
+  expect_false(reused(rws_serialize(outside)))
 
-    # A literal above the balanced budget must leave earlier slots intact.
-    eligible <- raw(2^20 + 1)
-    around <- list(eligible, outside[[3L]], eligible[])
-    bytes <- rws_serialize(around, "balanced")
-    expect_true(reused(bytes))
-    expect_true(has_feature(bytes, 28))
-    expect_identical(rws_unserialize(bytes), around)
+  # A literal above the balanced budget must leave earlier slots intact.
+  eligible <- raw(2^20 + 1)
+  around <- list(eligible, outside[[3L]], eligible[])
+  bytes <- rws_serialize(around, "balanced")
+  expect_true(reused(bytes))
+  expect_true(has_feature(bytes, 28))
+  expect_identical(rws_unserialize(bytes), around)
 
-    # Compact mode has the same budget, and writes both literals over it.
-    expect_false(reused(rws_serialize(outside, "compact")))
+  # Compact mode has the same budget, and writes both literals over it.
+  expect_false(reused(rws_serialize(outside, "compact")))
 
-    for (n in c(16384, 16385, 2^20, 2^20 + 1)) {
-      a <- random_raw(n)
-      pair <- list(a, a[])
-      for (mode in c("balanced", "compact")) {
-        bytes <- rws_serialize(pair, mode)
-        expect_true(reused(bytes))
-        extended <- n > 2^20
-        expect_identical(bytes[extension_bytes[3]] & as.raw(16), as.raw(if (extended) 16 else 0))
-        expect_identical(rws_unserialize(bytes), pair)
-      }
+  for (n in c(16384, 16385, 2^20, 2^20 + 1)) {
+    a <- random_raw(n)
+    pair <- list(a, a[])
+    for (mode in c("balanced", "compact")) {
+      bytes <- rws_serialize(pair, mode)
+      expect_true(reused(bytes))
+      extended <- n > 2^20
+      expect_identical(bytes[extension_bytes[3]] & as.raw(16), as.raw(if (extended) 16 else 0))
+      expect_identical(rws_unserialize(bytes), pair)
     }
+  }
 
-    Sys.setenv(RWS_DEDUP_PAYLOADS = "1")
-    full <- rws_serialize(v)
-    expect_true(reused(full))
-    expect_identical(rws_unserialize(full), v)
-    Sys.unsetenv("RWS_DEDUP_PAYLOADS")
-    expect_identical(rws_serialize(v, "compact"), full)
-  })
+  Sys.setenv(RWS_DEDUP_PAYLOADS = "1")
+  full <- rws_serialize(v)
+  expect_true(reused(full))
+  expect_identical(rws_unserialize(full), v)
+  Sys.unsetenv("RWS_DEDUP_PAYLOADS")
+  expect_identical(rws_serialize(v, "compact"), full)
 })
 
 test_that("larger payloads keep their own attributes and aliases across callbacks", {
-  compression_test({
-    Sys.unsetenv("RWS_DEDUP_PAYLOADS")
-    set.seed(270)
-    x <- runif(336776)
-    x[1:6] <- c(0, -0, NA_real_, NaN, -NaN, Inf)
-    y <- structure(x[], note = "independent")
-    v <- list(x, base::sum, y, x, y)
-    for (mode in c("balanced", "compact")) {
-      bytes <- rws_serialize(v, mode)
-      expect_lt(length(bytes), length(rws_serialize(x, mode)) + 1024)
-      expect_true(has_feature(bytes, 28))
-      expect_serialized_as_written(v, mode)
-      out <- rws_unserialize(bytes)
-      expect_true(identical(v, out, num.eq = FALSE, single.NA = FALSE))
-      expect_false(same_object(out[[1]], out[[3]]))
-      expect_true(same_object(out[[1]], out[[4]]))
-      expect_true(same_object(out[[3]], out[[5]]))
-      expect_false(has_feature(rws_serialize(list(x, x), mode), 28))
-    }
-    Sys.setenv(RWS_DEDUP_PAYLOADS = "0")
-    expect_false(has_feature(rws_serialize(v), 28))
-  })
+  scope_compression_test(on = "RWS_DEDUP_PAYLOADS")
+  set.seed(270)
+  x <- runif(336776)
+  x[1:6] <- c(0, -0, NA_real_, NaN, -NaN, Inf)
+  y <- structure(x[], note = "independent")
+  v <- list(x, base::sum, y, x, y)
+  for (mode in c("balanced", "compact")) {
+    bytes <- rws_serialize(v, mode)
+    expect_lt(length(bytes), length(rws_serialize(x, mode)) + 1024)
+    expect_true(has_feature(bytes, 28))
+    expect_serialized_as_written(v, mode)
+    out <- rws_unserialize(bytes)
+    expect_true(identical(v, out, num.eq = FALSE, single.NA = FALSE))
+    expect_false(same_object(out[[1]], out[[3]]))
+    expect_true(same_object(out[[1]], out[[4]]))
+    expect_true(same_object(out[[3]], out[[5]]))
+    expect_false(has_feature(rws_serialize(list(x, x), mode), 28))
+  }
+  Sys.setenv(RWS_DEDUP_PAYLOADS = "0")
+  expect_false(has_feature(rws_serialize(v), 28))
 })
 
 test_that("feature bit 28 selects the extended payload history", {
@@ -1461,299 +1456,286 @@ test_that("feature bit 28 selects the extended payload history", {
 })
 
 test_that("a large literal shifts the slots of later small payloads", {
-  compression_test({
-    Sys.unsetenv("RWS_DEDUP_PAYLOADS")
-    a <- rep(as.raw(1), 16384)
-    b <- rep(as.raw(2), 16384)
-    for (n in c(2^20, 2^20 + 1)) {
-      large <- raw(n)
-      for (mode in c("balanced", "compact")) {
-        # The large vector is never referenced. Only the extended reader
-        # counts it above 1 MiB, so a legacy reader would copy b for a.
-        v <- list(large, a, b, a[])
-        bytes <- rws_serialize(v, mode)
-        expect_true(has_feature(bytes, 5))
-        expect_identical(bytes[extension_bytes[3]] & as.raw(16), as.raw(if (n > 2^20) 16 else 0))
-        expect_identical(rws_unserialize(bytes), v)
-        expect_serialized_as_written(v, mode)
-        earlier <- rws_serialize(list(a, a[], large, b), mode)
-        expect_false(has_feature(earlier, 28))
-      }
+  scope_compression_test(on = "RWS_DEDUP_PAYLOADS")
+  a <- rep(as.raw(1), 16384)
+  b <- rep(as.raw(2), 16384)
+  for (n in c(2^20, 2^20 + 1)) {
+    large <- raw(n)
+    for (mode in c("balanced", "compact")) {
+      # The large vector is never referenced. Only the extended reader
+      # counts it above 1 MiB, so a legacy reader would copy b for a.
+      v <- list(large, a, b, a[])
+      bytes <- rws_serialize(v, mode)
+      expect_true(has_feature(bytes, 5))
+      expect_identical(bytes[extension_bytes[3]] & as.raw(16), as.raw(if (n > 2^20) 16 else 0))
+      expect_identical(rws_unserialize(bytes), v)
+      expect_serialized_as_written(v, mode)
+      earlier <- rws_serialize(list(a, a[], large, b), mode)
+      expect_false(has_feature(earlier, 28))
     }
-  })
+  }
 })
 
 test_that("only a reference after the seventeenth literal changes the payload format", {
-  compression_test({
-    Sys.unsetenv("RWS_DEDUP_PAYLOADS")
-    values <- lapply(1:17, function(i) rep(as.raw(i), 16384))
-    before <- c(values[1:16], list(values[[1]][]))
-    after <- c(before, values[17])
-    both <- c(after, list(values[[1]][]))
-    for (mode in c("balanced", "compact")) {
-      for (v in list(before, after, both)) {
-        bytes <- rws_serialize(v, mode)
-        expect_true(has_feature(bytes, 5))
-        expect_identical(bytes[extension_bytes[3]] & as.raw(16), as.raw(if (length(v) == 19) 16 else 0))
-        expect_identical(rws_unserialize(bytes), v)
-        expect_serialized_as_written(v, mode)
-      }
-      expect_identical(sum(written_blocks(bytes)$size) %/% 16384, 17)
+  scope_compression_test(on = "RWS_DEDUP_PAYLOADS")
+  values <- lapply(1:17, function(i) rep(as.raw(i), 16384))
+  before <- c(values[1:16], list(values[[1]][]))
+  after <- c(before, values[17])
+  both <- c(after, list(values[[1]][]))
+  for (mode in c("balanced", "compact")) {
+    for (v in list(before, after, both)) {
+      bytes <- rws_serialize(v, mode)
+      expect_true(has_feature(bytes, 5))
+      expect_identical(bytes[extension_bytes[3]] & as.raw(16), as.raw(if (length(v) == 19) 16 else 0))
+      expect_identical(rws_unserialize(bytes), v)
+      expect_serialized_as_written(v, mode)
     }
-  })
+    expect_identical(sum(written_blocks(bytes)$size) %/% 16384, 17)
+  }
 })
 
 test_that("the payload byte budget counts skipped literals and evicts oldest first", {
-  compression_test({
-    Sys.unsetenv("RWS_DEDUP_PAYLOADS")
-    # Exactly 16 MiB, then one more eligible literal. A mutable column
-    # consumes budget even though its bytes cannot supply a reference.
-    a <- raw(2^20)
-    b <- raw(2^21)
-    table <- structure(list(x = raw(13 * 2^20)), class = "data.table")
-    v <- list(a, b, table, a[], raw(16384), b[], a[])
-    for (mode in c("balanced", "compact")) {
-      bytes <- rws_serialize(v, mode)
-      literals <- sum(written_blocks(bytes)$size) %/% 16384
-      expect_identical(literals, 1025 + 64)
-      expect_identical(rws_unserialize(bytes), v)
-      expect_serialized_as_written(v, mode)
+  scope_compression_test(on = "RWS_DEDUP_PAYLOADS")
+  # Exactly 16 MiB, then one more eligible literal. A mutable column
+  # consumes budget even though its bytes cannot supply a reference.
+  a <- raw(2^20)
+  b <- raw(2^21)
+  table <- structure(list(x = raw(13 * 2^20)), class = "data.table")
+  v <- list(a, b, table, a[], raw(16384), b[], a[])
+  for (mode in c("balanced", "compact")) {
+    bytes <- rws_serialize(v, mode)
+    literals <- sum(written_blocks(bytes)$size) %/% 16384
+    expect_identical(literals, 1025 + 64)
+    expect_identical(rws_unserialize(bytes), v)
+    expect_serialized_as_written(v, mode)
 
-      # Adding 3 MiB to a full window has to evict both a and b before
-      # testing the next copy of b.
-      multiple <- list(a, b, table, raw(3 * 2^20), base::sum, b[])
-      bytes <- rws_serialize(multiple, mode)
-      mib <- sum(written_blocks(bytes)$size) %/% 2^20
-      expect_identical(mib, 21)
-      expect_identical(rws_unserialize(bytes), multiple)
-    }
-  })
+    # Adding 3 MiB to a full window has to evict both a and b before
+    # testing the next copy of b.
+    multiple <- list(a, b, table, raw(3 * 2^20), base::sum, b[])
+    bytes <- rws_serialize(multiple, mode)
+    mib <- sum(written_blocks(bytes)$size) %/% 2^20
+    expect_identical(mib, 21)
+    expect_identical(rws_unserialize(bytes), multiple)
+  }
 })
 
 test_that("only eligible literals advance the sampled payload history", {
-  compression_test({
-    Sys.unsetenv("RWS_DEDUP_PAYLOADS")
-    set.seed(242)
-    x <- random_raw(16384)
-    gap <- lapply(1:256, function(i) random_raw(16384))
-    # An alias, an ineligible vector and a payload reference all leave
-    # the first literal in slot zero, until the 256th new literal.
-    v <- c(list(x), gap[1:255], list(x, raw(1), gap[[255]][], x[]))
-    bytes <- rws_serialize(v)
-    expect_serialized_as_written(v, TRUE)
-    out <- rws_unserialize(bytes)
-    expect_identical(out, v)
-    expect_true(same_object(out[[1]], out[[257]]))
-    expect_false(same_object(out[[1]], out[[260]]))
-    # Count decoded bytes because Zstandard can also compress two raw
-    # vectors together. The headers and references take less than 16 KiB.
-    expect_identical(sum(written_blocks(bytes)$size) %/% 16384, 256)
-    evicted <- c(list(x), gap, list(x[]))
-    expect_false(has_feature(rws_serialize(evicted), 5))
-  })
+  scope_compression_test(on = "RWS_DEDUP_PAYLOADS")
+  set.seed(242)
+  x <- random_raw(16384)
+  gap <- lapply(1:256, function(i) random_raw(16384))
+  # An alias, an ineligible vector and a payload reference all leave
+  # the first literal in slot zero, until the 256th new literal.
+  v <- c(list(x), gap[1:255], list(x, raw(1), gap[[255]][], x[]))
+  bytes <- rws_serialize(v)
+  expect_serialized_as_written(v, TRUE)
+  out <- rws_unserialize(bytes)
+  expect_identical(out, v)
+  expect_true(same_object(out[[1]], out[[257]]))
+  expect_false(same_object(out[[1]], out[[260]]))
+  # Count decoded bytes because Zstandard can also compress two raw
+  # vectors together. The headers and references take less than 16 KiB.
+  expect_identical(sum(written_blocks(bytes)$size) %/% 16384, 256)
+  evicted <- c(list(x), gap, list(x[]))
+  expect_false(has_feature(rws_serialize(evicted), 5))
 })
 
 test_that("payloads are saved for reuse across native serialization", {
-  compression_test({
-    Sys.unsetenv("RWS_DEDUP_PAYLOADS")
-    set.seed(246)
-    x <- random_raw(2^18)
-    # A builtin makes the writer call R's serializer. Both modes must
-    # finish copying x first and keep its original bytes to compare.
-    v <- list(x, base::sum, x[])
-    for (mode in c("balanced", "compact")) {
-      expect_identical(borrowed_size(x, mode), 2^18)
-      expect_identical(borrowed_size(list(x, base::sum), mode), 0)
-      bytes <- rws_serialize(v, mode)
-      reused <- has_feature(bytes, 5)
-      expect_true(reused)
-      expect_serialized_as_written(v, mode)
-      expect_identical(rws_unserialize(bytes), v)
-    }
+  scope_compression_test(on = "RWS_DEDUP_PAYLOADS")
+  set.seed(246)
+  x <- random_raw(2^18)
+  # A builtin makes the writer call R's serializer. Both modes must
+  # finish copying x first and keep its original bytes to compare.
+  v <- list(x, base::sum, x[])
+  for (mode in c("balanced", "compact")) {
+    expect_identical(borrowed_size(x, mode), 2^18)
+    expect_identical(borrowed_size(list(x, base::sum), mode), 0)
+    bytes <- rws_serialize(v, mode)
+    reused <- has_feature(bytes, 5)
+    expect_true(reused)
+    expect_serialized_as_written(v, mode)
+    expect_identical(rws_unserialize(bytes), v)
+  }
 
-    # Two callbacks followed by wraparound. The first snapshot is
-    # replaced with a new literal and the last reference uses that slot.
-    f <- compiler::cmpfun(as.function(c(alist(a = ), list(quote(a + 1))), envir = globalenv()))
-    gap <- lapply(seq_len(255L), function(i) random_raw(16384L))
-    y <- random_raw(32768L)
-    items <- c(list(x, f, base::sum, x[]), gap, list(y, base::prod, y[]))
-    bytes <- rws_serialize(items)
-    # Only x, the 255 intervening vectors and y are literals.
-    expect_identical(sum(written_blocks(bytes)$size) %/% 16384, 16 + 255 + 2)
-    expect_serialized_as_written(items, TRUE)
-    out <- rws_unserialize(bytes)
-    expect_identical(out[[4]], x)
-    expect_false(same_object(out[[1]], out[[4]]))
-    expect_identical(out[[length(out)]], y)
+  # Two callbacks followed by wraparound. The first snapshot is
+  # replaced with a new literal and the last reference uses that slot.
+  f <- compiler::cmpfun(as.function(c(alist(a = ), list(quote(a + 1))), envir = globalenv()))
+  gap <- lapply(seq_len(255L), function(i) random_raw(16384L))
+  y <- random_raw(32768L)
+  items <- c(list(x, f, base::sum, x[]), gap, list(y, base::prod, y[]))
+  bytes <- rws_serialize(items)
+  # Only x, the 255 intervening vectors and y are literals.
+  expect_identical(sum(written_blocks(bytes)$size) %/% 16384, 16 + 255 + 2)
+  expect_serialized_as_written(items, TRUE)
+  out <- rws_unserialize(bytes)
+  expect_identical(out[[4]], x)
+  expect_false(same_object(out[[1]], out[[4]]))
+  expect_identical(out[[length(out)]], y)
 
-    Sys.setenv(RWS_DEDUP_PAYLOADS = "0")
-    for (mode in c("balanced", "compact"))
-      expect_identical(borrowed_size(list(x, base::sum), mode), 0)
-  })
+  Sys.setenv(RWS_DEDUP_PAYLOADS = "0")
+  for (mode in c("balanced", "compact"))
+    expect_identical(borrowed_size(list(x, base::sum), mode), 0)
 })
 
 test_that("the writer copies the vectors it compares later ones with only before a callback", {
-  compression_test({
-    set.seed(431)
-    x <- random_doubles(65536L)
-    y <- random_doubles(65536L)
-    size <- 8 * 65536
+  scope_compression_test()
+  set.seed(431)
+  x <- random_doubles(65536L)
+  y <- random_doubles(65536L)
+  size <- 8 * 65536
 
-    # A builtin makes the writer call R's serializer, and what runs then
-    # could change a vector written before it. One written after it stays
-    # where it is.
-    copies <- function(mode) {
-      expect_identical(history_copies(list(x, y), mode), 0)
-      expect_identical(history_copies(list(x, y, base::sum), mode), 2 * size)
-      expect_identical(history_copies(list(x, base::sum, y), mode), size)
-    }
+  # A builtin makes the writer call R's serializer, and what runs then
+  # could change a vector written before it. One written after it stays
+  # where it is.
+  copies <- function(mode) {
+    expect_identical(history_copies(list(x, y), mode), 0)
+    expect_identical(history_copies(list(x, y, base::sum), mode), 2 * size)
+    expect_identical(history_copies(list(x, base::sum, y), mode), size)
+  }
 
-    # An equal vector could refer to either, whichever search looks for it.
-    Sys.unsetenv("RWS_DEDUP_PAYLOADS")
-    copies("balanced")
-    copies("compact")
-    Sys.setenv(RWS_DEDUP_PAYLOADS = "0")
+  # An equal vector could refer to either, whichever search looks for it.
+  Sys.unsetenv("RWS_DEDUP_PAYLOADS")
+  copies("balanced")
+  copies("compact")
+  Sys.setenv(RWS_DEDUP_PAYLOADS = "0")
 
-    # Each could be the key of a derived column.
-    Sys.unsetenv("RWS_DERIVED")
-    copies("compact")
+  # Each could be the key of a derived column.
+  Sys.unsetenv("RWS_DERIVED")
+  copies("compact")
 
-    # So could the columns of a table, and those of its subset, which are
-    # written as rows of the table's.
-    Sys.unsetenv("RWS_ROW_MAPS")
-    d <- data.frame(x = rnorm(40000L), y = rnorm(40000L))
-    train <- d[d$x > -1, ]
-    row.names(train) <- NULL
-    expect_true(has_row_map(rws_serialize(list(d, train), "compact")))
-    expect_identical(history_copies(list(d, train), "compact"), 0)
-    expect_identical(history_copies(list(d, base::sum, train), "compact"), 2 * 8 * nrow(d))
-    expect_identical(history_copies(list(d, train, base::sum), "compact"), 2 * 8 * (nrow(d) + nrow(train)))
+  # So could the columns of a table, and those of its subset, which are
+  # written as rows of the table's.
+  Sys.unsetenv("RWS_ROW_MAPS")
+  d <- data.frame(x = rnorm(40000L), y = rnorm(40000L))
+  train <- d[d$x > -1, ]
+  row.names(train) <- NULL
+  expect_true(has_row_map(rws_serialize(list(d, train), "compact")))
+  expect_identical(history_copies(list(d, train), "compact"), 0)
+  expect_identical(history_copies(list(d, base::sum, train), "compact"), 2 * 8 * nrow(d))
+  expect_identical(history_copies(list(d, train, base::sum), "compact"), 2 * 8 * (nrow(d) + nrow(train)))
 
-    # With every search on, each history that holds a vector copies it:
-    # the payloads, and in compact mode the keys.
-    Sys.unsetenv(compression_switches)
-    expect_identical(history_copies(list(x, base::sum), "balanced"), size)
-    expect_identical(history_copies(list(x, base::sum), "compact"), 2 * size)
-  })
+  # With every search on, each history that holds a vector copies it:
+  # the payloads, and in compact mode the keys.
+  Sys.unsetenv(compression_switches)
+  expect_identical(history_copies(list(x, base::sum), "balanced"), size)
+  expect_identical(history_copies(list(x, base::sum), "compact"), 2 * size)
 })
 
 test_that("the reader copies the keys of later vectors only once it gives what it read to other code", {
-  compression_test({
-    skip_if_not(packs_decimals())
-    set.seed(441)
-    x <- rnorm(65536L)
-    y <- x * 1.8 + 32
-    size <- 8 * 65536
+  scope_compression_test()
+  skip_if_not(packs_decimals())
+  set.seed(441)
+  x <- rnorm(65536L)
+  y <- x * 1.8 + 32
+  size <- 8 * 65536
 
-    trigger <- structure(1L, class = "rws_read_handover")
-    rws_register_wrapper("rws_read_handover", unclass, function(value) structure(value, class = "rws_read_handover"))
-    on.exit(rws_unregister_wrapper("rws_read_handover"))
+  trigger <- structure(1L, class = "rws_read_handover")
+  rws_register_wrapper("rws_read_handover", unclass, function(value) structure(value, class = "rws_read_handover"))
+  on.exit(rws_unregister_wrapper("rws_read_handover"), add = TRUE)
 
-    copies <- function(value) {
-      bytes <- rws_serialize(value, "compact")
-      expect_true(identical(rws_unserialize(bytes), value, num.eq = FALSE, single.NA = FALSE))
-      read_copies(bytes)
-    }
+  copies <- function(value) {
+    bytes <- rws_serialize(value, "compact")
+    expect_true(identical(rws_unserialize(bytes), value, num.eq = FALSE, single.NA = FALSE))
+    read_copies(bytes)
+  }
 
-    # Each vector could be the key of a derived column, as 'x' is of 'y'.
-    Sys.unsetenv("RWS_DERIVED")
-    expect_true("column" %in% written_blocks(rws_serialize(list(x, y), "compact"))$filter)
-    expect_identical(copies(list(x, y)), 0)
+  # Each vector could be the key of a derived column, as 'x' is of 'y'.
+  Sys.unsetenv("RWS_DERIVED")
+  expect_true("column" %in% written_blocks(rws_serialize(list(x, y), "compact"))$filter)
+  expect_identical(copies(list(x, y)), 0)
 
-    # The R code that finds a namespace is given nothing that was read, and
-    # neither is R's unserialization of a builtin.
-    expect_identical(copies(list(x, asNamespace("stats"), base::sum, y)), 0)
+  # The R code that finds a namespace is given nothing that was read, and
+  # neither is R's unserialization of a builtin.
+  expect_identical(copies(list(x, asNamespace("stats"), base::sum, y)), 0)
 
-    # An unwrap method is given what was read for it, and can leave that
-    # where any R code that runs later finds it. From then on each key is a
-    # copy, of a vector read before the method or after it.
-    expect_identical(copies(list(x, y, trigger)), 2 * size)
-    expect_identical(copies(list(x, trigger, y)), 2 * size)
-    expect_identical(copies(list(trigger, x, y)), 2 * size)
+  # An unwrap method is given what was read for it, and can leave that
+  # where any R code that runs later finds it. From then on each key is a
+  # copy, of a vector read before the method or after it.
+  expect_identical(copies(list(x, y, trigger)), 2 * size)
+  expect_identical(copies(list(x, trigger, y)), 2 * size)
+  expect_identical(copies(list(trigger, x, y)), 2 * size)
 
-    # R's unserialization gives the environment that this vector's state is
-    # in to the method of the vector's ALTREP class.
-    state <- list(x, fresh_state(1:3), y)
-    expect_identical(read_copies(rws_serialize(state, "compact")), 2 * size)
+  # R's unserialization gives the environment that this vector's state is
+  # in to the method of the vector's ALTREP class.
+  state <- list(x, fresh_state(1:3), y)
+  expect_identical(read_copies(rws_serialize(state, "compact")), 2 * size)
 
-    # The columns of a table are keys, and so are those of its subset,
-    # which are read as rows of the table's, once one of them is the key
-    # of a later vector: the fitted values are the response less the
-    # residuals.
-    Sys.unsetenv("RWS_ROW_MAPS")
-    d <- data.frame(x = rnorm(40000L), y = round(50 * rnorm(40000L)))
-    train <- d[d$x > -1, ]
-    row.names(train) <- NULL
-    fit <- lm.fit(cbind(1, train$x), train$y)
-    model <- list(d, train, fit$residuals, fit$fitted.values)
-    bytes <- rws_serialize(model, "compact")
-    expect_true(has_row_map(bytes))
-    expect_true(has_feature(bytes, 37))
-    keys <- 8 * (2 * nrow(d) + 4 * nrow(train))
-    expect_identical(copies(model), 0)
-    expect_identical(copies(c(model, list(trigger))), keys)
-    expect_identical(copies(c(list(trigger), model)), keys)
-  })
+  # The columns of a table are keys, and so are those of its subset,
+  # which are read as rows of the table's, once one of them is the key
+  # of a later vector: the fitted values are the response less the
+  # residuals.
+  Sys.unsetenv("RWS_ROW_MAPS")
+  d <- data.frame(x = rnorm(40000L), y = round(50 * rnorm(40000L)))
+  train <- d[d$x > -1, ]
+  row.names(train) <- NULL
+  fit <- lm.fit(cbind(1, train$x), train$y)
+  model <- list(d, train, fit$residuals, fit$fitted.values)
+  bytes <- rws_serialize(model, "compact")
+  expect_true(has_row_map(bytes))
+  expect_true(has_feature(bytes, 37))
+  keys <- 8 * (2 * nrow(d) + 4 * nrow(train))
+  expect_identical(copies(model), 0)
+  expect_identical(copies(c(model, list(trigger))), keys)
+  expect_identical(copies(c(list(trigger), model)), keys)
 })
 
 test_that("the reader holds a vector for as long as a key points into it", {
-  compression_test({
-    skip_if_not(packs_decimals())
-    Sys.unsetenv("RWS_DERIVED")
-    set.seed(441)
-    x <- rnorm(65536L)
-    y <- x * 1.8 + 32
-    trigger <- structure(1L, class = "rws_read_handover")
-    rws_register_wrapper("rws_read_handover", unclass, function(value) structure(value, class = "rws_read_handover"))
-    on.exit(rws_unregister_wrapper("rws_read_handover"))
+  scope_compression_test()
+  skip_if_not(packs_decimals())
+  Sys.unsetenv("RWS_DERIVED")
+  set.seed(441)
+  x <- rnorm(65536L)
+  y <- x * 1.8 + 32
+  trigger <- structure(1L, class = "rws_read_handover")
+  rws_register_wrapper("rws_read_handover", unclass, function(value) structure(value, class = "rws_read_handover"))
+  on.exit(rws_unregister_wrapper("rws_read_handover"), add = TRUE)
 
-    holds <- function(value) read_holds(rws_serialize(value, "compact"))
-    expect_identical(holds(list(x, y)), 2)
+  holds <- function(value) read_holds(rws_serialize(value, "compact"))
+  expect_identical(holds(list(x, y)), 2)
 
-    # A key that leaves the history lets go of its vector: without row
-    # maps the history has 16 keys.
-    others <- replicate(20L, rnorm(65536L), simplify = FALSE)
-    expect_identical(holds(c(list(x, y), others)), 16)
+  # A key that leaves the history lets go of its vector: without row
+  # maps the history has 16 keys.
+  others <- replicate(20L, rnorm(65536L), simplify = FALSE)
+  expect_identical(holds(c(list(x, y), others)), 16)
 
-    # So does one that is copied.
-    expect_identical(holds(list(x, y, trigger)), 0)
-    expect_identical(holds(list(x, trigger, y)), 0)
+  # So does one that is copied.
+  expect_identical(holds(list(x, y, trigger)), 0)
+  expect_identical(holds(list(x, trigger, y)), 0)
 
-    # The two histories of a file with row maps hold 32 keys each, the
-    # second one the columns read through a map.
-    Sys.unsetenv("RWS_ROW_MAPS")
-    d <- data.frame(x = rnorm(40000L), y = round(50 * rnorm(40000L)))
-    train <- d[d$x > -1, ]
-    row.names(train) <- NULL
-    fit <- lm.fit(cbind(1, train$x), train$y)
-    model <- list(d, train, fit$residuals, fit$fitted.values)
-    expect_identical(holds(model), 6)
-    more <- replicate(20L, rnorm(65536L), simplify = FALSE)
-    expect_identical(holds(c(model, others, more)), 34)
+  # The two histories of a file with row maps hold 32 keys each, the
+  # second one the columns read through a map.
+  Sys.unsetenv("RWS_ROW_MAPS")
+  d <- data.frame(x = rnorm(40000L), y = round(50 * rnorm(40000L)))
+  train <- d[d$x > -1, ]
+  row.names(train) <- NULL
+  fit <- lm.fit(cbind(1, train$x), train$y)
+  model <- list(d, train, fit$residuals, fit$fitted.values)
+  expect_identical(holds(model), 6)
+  more <- replicate(20L, rnorm(65536L), simplify = FALSE)
+  expect_identical(holds(c(model, others, more)), 34)
 
-    # Every place is taken once both histories are full. The columns of a
-    # second subset then take the places of the first one's.
-    wide <- as.data.frame(matrix(rnorm(32L * 8192L), ncol = 32L))
-    wide$V32 <- round(50 * rnorm(8192L))
-    first <- wide[wide$V1 > -1, ]
-    row.names(first) <- NULL
-    second <- wide[wide$V2 > -1, ]
-    row.names(second) <- NULL
-    fit <- lm.fit(cbind(1, second$V1), second$V32)
-    bytes <- rws_serialize(list(wide, first, second, fit$residuals, fit$fitted.values), "compact")
-    expect_true(has_feature(bytes, 37))
-    expect_identical(read_holds(bytes), 64)
+  # Every place is taken once both histories are full. The columns of a
+  # second subset then take the places of the first one's.
+  wide <- as.data.frame(matrix(rnorm(32L * 8192L), ncol = 32L))
+  wide$V32 <- round(50 * rnorm(8192L))
+  first <- wide[wide$V1 > -1, ]
+  row.names(first) <- NULL
+  second <- wide[wide$V2 > -1, ]
+  row.names(second) <- NULL
+  fit <- lm.fit(cbind(1, second$V1), second$V32)
+  bytes <- rws_serialize(list(wide, first, second, fit$residuals, fit$fitted.values), "compact")
+  expect_true(has_feature(bytes, 37))
+  expect_identical(read_holds(bytes), 64)
 
-    # At the end it lets go of them all, so that a vector is given back
-    # with the one reference that the result has to it.
-    bytes <- rws_serialize(list(x + 0, x * 1.8 + 32), "compact")
-    expect_identical(read_holds(bytes), 2)
-    if (getRversion() >= "4.0.0") {
-      out <- rws_unserialize(bytes)
-      expect_false(.Call(rws:::r_rws_maybe_shared, out[[1L]]))
-      expect_false(.Call(rws:::r_rws_maybe_shared, out[[2L]]))
-    }
-  })
+  # At the end it lets go of them all, so that a vector is given back
+  # with the one reference that the result has to it.
+  bytes <- rws_serialize(list(x + 0, x * 1.8 + 32), "compact")
+  expect_identical(read_holds(bytes), 2)
+  if (getRversion() >= "4.0.0") {
+    out <- rws_unserialize(bytes)
+    expect_false(.Call(rws:::r_rws_maybe_shared, out[[1L]]))
+    expect_false(.Call(rws:::r_rws_maybe_shared, out[[2L]]))
+  }
 })
 
 test_that("payload cache wrap preserves borrowed literals", {
@@ -1761,9 +1743,7 @@ test_that("payload cache wrap preserves borrowed literals", {
   # Only the first vector fills a block that can be borrowed. Its slot
   # wraps before the output is assembled.
   vectors <- lapply(c(2^18, rep(2^14, 256)), random_raw)
-  old <- Sys.getenv("RWS_DEDUP_PAYLOADS", unset = NA_character_)
-  on.exit(if (is.na(old)) Sys.unsetenv("RWS_DEDUP_PAYLOADS") else Sys.setenv(RWS_DEDUP_PAYLOADS = old))
-  Sys.setenv(RWS_DEDUP_PAYLOADS = "1")
+  scope_envvars(RWS_DEDUP_PAYLOADS = "1")
 
   for (mode in c("compact", "balanced")) {
     expect_identical(borrowed_size(vectors, mode), 2^18)
@@ -1773,68 +1753,65 @@ test_that("payload cache wrap preserves borrowed literals", {
 })
 
 test_that("checking for data.table leaves an unshared class vector alone", {
-  compression_test({
-    # A round trip gives the class vector a single owner.
-    x <- roundtrip(structure(list(1L), class = c("ordinary", "other")))
-    plain <- rws_serialize(x)
-    Sys.unsetenv("RWS_DEDUP_PAYLOADS")
-    expect_identical(rws_serialize(x), plain)
-    Sys.setenv(RWS_DEDUP_PAYLOADS = "0")
-    expect_identical(rws_serialize(x), plain)
-  })
+  scope_compression_test()
+  # A round trip gives the class vector a single owner.
+  x <- roundtrip(structure(list(1L), class = c("ordinary", "other")))
+  plain <- rws_serialize(x)
+  Sys.unsetenv("RWS_DEDUP_PAYLOADS")
+  expect_identical(rws_serialize(x), plain)
+  Sys.setenv(RWS_DEDUP_PAYLOADS = "0")
+  expect_identical(rws_serialize(x), plain)
 })
 
 test_that("data.table contents neither supply nor consume payload references", {
-  compression_test({
-    Sys.unsetenv("RWS_DEDUP_PAYLOADS")
-    set.seed(243)
-    x <- random_raw(16384)
-    y <- random_raw(16384)
-    z <- random_raw(16384)
-    # Include a subclass, a list column, an attribute and a real alias.
-    table <- structure(
-      list(a = x[], b = x[], c = list(y, y[])),
-      class = c("subclass", "data.table"),
-      note = y[]
-    )
-    v <- list(x, table, table$a, y[])
-    for (mode in c("balanced", "compact")) {
-      bytes <- rws_serialize(v, mode)
-      expect_false(has_feature(bytes, 5))
-      out <- rws_unserialize(bytes)
-      expect_identical(out, v)
-      expect_true(same_object(out[[2]]$a, out[[3]]))
-      expect_false(same_object(out[[2]]$a, out[[2]]$b))
+  scope_compression_test(on = "RWS_DEDUP_PAYLOADS")
+  set.seed(243)
+  x <- random_raw(16384)
+  y <- random_raw(16384)
+  z <- random_raw(16384)
+  # Include a subclass, a list column, an attribute and a real alias.
+  table <- structure(
+    list(a = x[], b = x[], c = list(y, y[])),
+    class = c("subclass", "data.table"),
+    note = y[]
+  )
+  v <- list(x, table, table$a, y[])
+  for (mode in c("balanced", "compact")) {
+    bytes <- rws_serialize(v, mode)
+    expect_false(has_feature(bytes, 5))
+    out <- rws_unserialize(bytes)
+    expect_identical(out, v)
+    expect_true(same_object(out[[2]]$a, out[[3]]))
+    expect_false(same_object(out[[2]]$a, out[[2]]$b))
 
-      # The reader still advances a slot for each literal in the table.
-      # Check that the first reference after the table finds the right one.
-      mixed <- c(v, list(z, z[]))
-      bytes <- rws_serialize(mixed, mode)
-      expect_true(has_feature(bytes, 5))
-      expect_identical(rws_unserialize(bytes), mixed)
-      expect_serialized_as_written(mixed, mode)
+    # The reader still advances a slot for each literal in the table.
+    # Check that the first reference after the table finds the right one.
+    mixed <- c(v, list(z, z[]))
+    bytes <- rws_serialize(mixed, mode)
+    expect_true(has_feature(bytes, 5))
+    expect_identical(rws_unserialize(bytes), mixed)
+    expect_serialized_as_written(mixed, mode)
 
-      # Fill the history, then replace slot zero with a table column.
-      # The earlier candidate must be cleared when the ring wraps.
-      history <- lapply(1:256, function(i) random_raw(16384))
-      overwritten <- structure(list(a = z[]), class = "data.table")
-      wrapped <- c(history, list(overwritten, history[[1]][]))
-      bytes <- rws_serialize(wrapped, mode)
-      expect_false(has_feature(bytes, 5))
-      expect_identical(rws_unserialize(bytes), wrapped)
-    }
+    # Fill the history, then replace slot zero with a table column.
+    # The earlier candidate must be cleared when the ring wraps.
+    history <- lapply(1:256, function(i) random_raw(16384))
+    overwritten <- structure(list(a = z[]), class = "data.table")
+    wrapped <- c(history, list(overwritten, history[[1]][]))
+    bytes <- rws_serialize(wrapped, mode)
+    expect_false(has_feature(bytes, 5))
+    expect_identical(rws_unserialize(bytes), wrapped)
+  }
 
-    # A wrapper's representation is still part of the table.
-    rws_register_wrapper("subclass", function(x) list(x$a, x$b), identity)
-    on.exit(rws_unregister_wrapper("subclass"))
-    for (mode in c("balanced", "compact")) {
-      bytes <- rws_serialize(table, mode)
-      expect_false(has_feature(bytes, 5))
-      out <- rws_unserialize(bytes)
-      expect_identical(out, list(x, x))
-      expect_false(same_object(out[[1]], out[[2]]))
-    }
-  })
+  # A wrapper's representation is still part of the table.
+  rws_register_wrapper("subclass", function(x) list(x$a, x$b), identity)
+  on.exit(rws_unregister_wrapper("subclass"), add = TRUE)
+  for (mode in c("balanced", "compact")) {
+    bytes <- rws_serialize(table, mode)
+    expect_false(has_feature(bytes, 5))
+    out <- rws_unserialize(bytes)
+    expect_identical(out, list(x, x))
+    expect_false(same_object(out[[1]], out[[2]]))
+  }
 })
 
 test_that("deferred strings share their numbers and keep R's formatting state", {

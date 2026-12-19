@@ -1,196 +1,182 @@
 source("fixtures/values.R", local = TRUE)
 
 test_that("doubles that are floats are written as 32-bit keys without changing bits", {
-  compression_test({
-    Sys.unsetenv(compression_switches)
-    # A one-column row dictionary saves more on a series whose values
-    # repeat far apart. These tests read the vector's own blocks.
-    Sys.setenv(RWS_MATRIX_ROWS = 0)
-    set.seed(380)
-    # The floats nearest hundredths of a slowly changing series, as a
-    # float32 grid holds them. Two full blocks and a short final one.
-    n <- 65536L + 1024L
-    x <- as_float32(round(280 + cumsum(rnorm(n, 0, 0.3)), 2))
-    x[1:8] <- c(-0, NaN, -NaN, Inf, -Inf, 2^-149, -2^-130, 2^-126)
-    x[c(40000, 40001)] <- NA
-    x[65537] <- (2 - 2^-23) * 2^127
+  # A one-column row dictionary saves more on a series whose values
+  # repeat far apart. These tests read the vector's own blocks.
+  scope_envvars(compression_switches, RWS_MATRIX_ROWS = 0)
+  set.seed(380)
+  # The floats nearest hundredths of a slowly changing series, as a
+  # float32 grid holds them. Two full blocks and a short final one.
+  n <- 65536L + 1024L
+  x <- as_float32(round(280 + cumsum(rnorm(n, 0, 0.3)), 2))
+  x[1:8] <- c(-0, NaN, -NaN, Inf, -Inf, 2^-149, -2^-130, 2^-126)
+  x[c(40000, 40001)] <- NA
+  x[65537] <- (2 - 2^-23) * 2^127
+  for (mode in c("balanced", "compact")) {
+    Sys.setenv(RWS_FLOAT32 = 0)
+    before <- rws_serialize(x, mode)
+    Sys.unsetenv("RWS_FLOAT32")
+    after <- rws_serialize(x, mode)
+    expect_lt(length(after), length(before))
+    expect_false(has_feature(before, 11))
+    expect_true(has_feature(after, 11))
+    expect_true(identical(after, written_bytes(x, mode)))
+    blocks <- written_blocks(after)
+    float32 <- blocks$filter == "float32"
+    expect_identical(sum(float32), 3L)
+    if (mode == "balanced")
+      expect_identical(as.integer(after[blocks$payload[float32]]), rep(1L, 3))
+    expect_true(identical(writeBin(x, raw()), writeBin(rws_unserialize(after), raw())))
+  }
+  expect_false(has_feature(rws_serialize(x, "fast"), 11))
+
+  bytes <- rws_serialize(x, TRUE)
+  blocks <- written_blocks(bytes)
+  float32 <- blocks$filter == "float32"
+  stats <- .Call(rws:::r_rws_diagnostics, x)
+  expect_identical(stats[["float32_blocks"]], as.double(sum(float32)))
+  expect_identical(stats[["float32_bytes"]], as.double(sum(blocks$written[float32])))
+
+  # Two doubles that are not floats leave nothing to stand for one of them.
+  y <- x[1:32768]
+  y[c(10, 20)] <- c(NA, 0.1)
+  expect_false(has_feature(rws_serialize(y, "compact"), 11))
+  expect_true(identical(writeBin(y, raw()), writeBin(rws_unserialize(rws_serialize(y, "compact")), raw())))
+
+  # The float whose key is reserved is itself the one exception.
+  reserved <- readBin(as.raw(c(0, 0, 0, 0xe0, 0xff, 0xff, 0xff, 0x7f)), "double", 1L, endian = "little")
+  z <- x[1:32768]
+  z[c(10, 20)] <- reserved
+  bytes <- rws_serialize(z, "compact")
+  expect_true(has_feature(bytes, 11))
+  expect_true(identical(writeBin(z, raw()), writeBin(rws_unserialize(bytes), raw())))
+  z[30] <- NA
+  bytes <- rws_serialize(z, "compact")
+  expect_false(has_feature(bytes, 11))
+  expect_true(identical(writeBin(z, raw()), writeBin(rws_unserialize(bytes), raw())))
+})
+
+test_that("a double is a float only when narrowing loses no bit", {
+  scope_envvars(compression_switches)
+  set.seed(380)
+  x <- as_float32(round(280 + cumsum(rnorm(32768, 0, 0.3)), 2))
+  x[10] <- NA
+
+  # Around the ends of the float range and of its subnormals, where
+  # narrowing drops different numbers of bits.
+  cases <- list(
+    list(3 * 2^-149, TRUE),
+    list(-3 * 2^-149, TRUE),
+    list(3 * 2^-150, FALSE),
+    list(2^-150, FALSE),
+    list(2^-149 * (1 + 2^-52), FALSE),
+    list(2^-126 - 2^-149, TRUE),
+    list(2^-126 + 2^-149, TRUE),
+    list(2^-126 + 2^-150, FALSE),
+    list(1 + 2^-23, TRUE),
+    list(1 + 2^-24, FALSE),
+    list(1 + 2^-52, FALSE),
+    list(2^-127 * 3, TRUE),
+    list(2^128, FALSE),
+    list(-(2 - 2^-24) * 2^127, FALSE),
+    list(-Inf, TRUE)
+  )
+  for (case in cases) {
+    value <- case[[1]]
+    float <- case[[2]]
+    expect_identical(identical(writeBin(as_float32(value), raw()), writeBin(value, raw())), float)
+
+    # NA is already the one double that is not a float.
+    y <- x
+    y[20] <- value
+    for (mode in c("balanced", "compact")) {
+      bytes <- rws_serialize(y, mode)
+      expect_identical(has_feature(bytes, 11), float)
+      expect_true(identical(writeBin(y, raw()), writeBin(rws_unserialize(bytes), raw())))
+    }
+  }
+})
+
+test_that("compact mode alone writes the keys when they are smaller", {
+  scope_envvars(compression_switches)
+  # Values that jump within a narrow range, as when time is the fastest
+  # dimension of a grid.
+  x <- fixture_float32()[[2]]
+  methods <- list()
+  for (mode in c("balanced", "compact")) {
+    bytes <- rws_serialize(x, mode)
+    blocks <- written_blocks(bytes)
+    methods[[mode]] <- as.integer(bytes[blocks$payload[blocks$filter == "float32"]])
+    expect_true(identical(writeBin(x, raw()), writeBin(rws_unserialize(bytes), raw())))
+  }
+  expect_identical(methods$compact, 0L)
+  expect_false(0L %in% methods$balanced)
+})
+
+test_that("a block that starts at zero takes differences in both modes", {
+  scope_envvars(compression_switches, RWS_MATRIX_ROWS = 0)
+  set.seed(383)
+  x <- as_float32(round(cumsum(rnorm(32768, 0, 2)), 2))
+  for (start in list(0, c(NA, 0), c(NA, -0))) {
+    x[seq_along(start)] <- start
+    for (mode in c("balanced", "compact")) {
+      bytes <- rws_serialize(x, mode)
+      blocks <- written_blocks(bytes)
+      expect_identical(as.integer(bytes[blocks$payload[blocks$filter == "float32"]]), 1L)
+      expect_true(identical(writeBin(x, raw()), writeBin(rws_unserialize(bytes), raw())))
+    }
+  }
+
+  # Each byte plane has its own frame: one frame for all four planes
+  # was worse on real grids, though readers accept it.
+  expect_identical(zstd_frames(x), 4L)
+})
+
+test_that("float32 blocks are rejected when their header or payload is invalid", {
+  scope_envvars(compression_switches)
+  set.seed(381)
+  x <- as_float32(round(280 + cumsum(rnorm(32768, 0, 0.3)), 2))
+  x[100] <- NA
+  after <- rws_serialize(x, "compact")
+  blocks <- written_blocks(after)
+  at <- blocks$payload[blocks$filter == "float32"][1L]
+  start <- length(file_header(after)) + 1L + sum(blocks$written[blocks$payload < at])
+  method <- varint_at(after, start)[2]
+  expect_identical(after[method], as.raw(0xb0))
+
+  bad <- after
+  bad[at] <- as.raw(2L)
+  expect_error(rws_unserialize(redigest(bad)), "invalid float32 block")
+  # Only a double that is no other float can stand for the reserved code.
+  bad <- after
+  bad[at + 1:8] <- writeBin(1, raw(), endian = "little")
+  expect_error(rws_unserialize(redigest(bad)), "invalid float32 block")
+  bad <- after
+  bad[at + 9L] <- as.raw(0L)
+  expect_error(rws_unserialize(redigest(bad)), "invalid float32 frame")
+
+  # Development builds wrote XOR blocks with this tag and bit, always
+  # compressed with Zstandard (#368).
+  bad <- after
+  bad[method] <- as.raw(0xb1)
+  expect_error(rws_unserialize(redigest(bad)), "invalid stored filter block")
+  bad <- after
+  bad[extension_bytes[1]] <- as.raw(bitwAnd(as.integer(bad[extension_bytes[1]]), 0xf7))
+  expect_error(rws_unserialize(redigest(bad)), "unknown block filter")
+})
+
+test_that("doubles that are not all floats are written as before", {
+  scope_envvars(compression_switches)
+  set.seed(382)
+  # Halves and whole numbers are floats too, but pack better.
+  for (x in list(runif(40000), rnorm(40000), as.double(1:40000), (1:40000) / 2)) {
     for (mode in c("balanced", "compact")) {
       Sys.setenv(RWS_FLOAT32 = 0)
       before <- rws_serialize(x, mode)
       Sys.unsetenv("RWS_FLOAT32")
-      after <- rws_serialize(x, mode)
-      expect_lt(length(after), length(before))
-      expect_false(has_feature(before, 11))
-      expect_true(has_feature(after, 11))
-      expect_true(identical(after, written_bytes(x, mode)))
-      blocks <- written_blocks(after)
-      float32 <- blocks$filter == "float32"
-      expect_identical(sum(float32), 3L)
-      if (mode == "balanced")
-        expect_identical(as.integer(after[blocks$payload[float32]]), rep(1L, 3))
-      expect_true(identical(writeBin(x, raw()), writeBin(rws_unserialize(after), raw())))
+      expect_true(identical(before, rws_serialize(x, mode)))
     }
-    expect_false(has_feature(rws_serialize(x, "fast"), 11))
-
-    bytes <- rws_serialize(x, TRUE)
-    blocks <- written_blocks(bytes)
-    float32 <- blocks$filter == "float32"
-    stats <- .Call(rws:::r_rws_diagnostics, x)
-    expect_identical(stats[["float32_blocks"]], as.double(sum(float32)))
-    expect_identical(stats[["float32_bytes"]], as.double(sum(blocks$written[float32])))
-
-    # Two doubles that are not floats leave nothing to stand for one of them.
-    y <- x[1:32768]
-    y[c(10, 20)] <- c(NA, 0.1)
-    expect_false(has_feature(rws_serialize(y, "compact"), 11))
-    expect_true(identical(writeBin(y, raw()), writeBin(rws_unserialize(rws_serialize(y, "compact")), raw())))
-
-    # The float whose key is reserved is itself the one exception.
-    reserved <- readBin(as.raw(c(0, 0, 0, 0xe0, 0xff, 0xff, 0xff, 0x7f)), "double", 1L, endian = "little")
-    z <- x[1:32768]
-    z[c(10, 20)] <- reserved
-    bytes <- rws_serialize(z, "compact")
-    expect_true(has_feature(bytes, 11))
-    expect_true(identical(writeBin(z, raw()), writeBin(rws_unserialize(bytes), raw())))
-    z[30] <- NA
-    bytes <- rws_serialize(z, "compact")
-    expect_false(has_feature(bytes, 11))
-    expect_true(identical(writeBin(z, raw()), writeBin(rws_unserialize(bytes), raw())))
-  })
-})
-
-test_that("a double is a float only when narrowing loses no bit", {
-  compression_test({
-    Sys.unsetenv(compression_switches)
-    set.seed(380)
-    x <- as_float32(round(280 + cumsum(rnorm(32768, 0, 0.3)), 2))
-    x[10] <- NA
-
-    # Around the ends of the float range and of its subnormals, where
-    # narrowing drops different numbers of bits.
-    cases <- list(
-      list(3 * 2^-149, TRUE),
-      list(-3 * 2^-149, TRUE),
-      list(3 * 2^-150, FALSE),
-      list(2^-150, FALSE),
-      list(2^-149 * (1 + 2^-52), FALSE),
-      list(2^-126 - 2^-149, TRUE),
-      list(2^-126 + 2^-149, TRUE),
-      list(2^-126 + 2^-150, FALSE),
-      list(1 + 2^-23, TRUE),
-      list(1 + 2^-24, FALSE),
-      list(1 + 2^-52, FALSE),
-      list(2^-127 * 3, TRUE),
-      list(2^128, FALSE),
-      list(-(2 - 2^-24) * 2^127, FALSE),
-      list(-Inf, TRUE)
-    )
-    for (case in cases) {
-      value <- case[[1]]
-      float <- case[[2]]
-      expect_identical(identical(writeBin(as_float32(value), raw()), writeBin(value, raw())), float)
-
-      # NA is already the one double that is not a float.
-      y <- x
-      y[20] <- value
-      for (mode in c("balanced", "compact")) {
-        bytes <- rws_serialize(y, mode)
-        expect_identical(has_feature(bytes, 11), float)
-        expect_true(identical(writeBin(y, raw()), writeBin(rws_unserialize(bytes), raw())))
-      }
-    }
-  })
-})
-
-test_that("compact mode alone writes the keys when they are smaller", {
-  compression_test({
-    Sys.unsetenv(compression_switches)
-    # Values that jump within a narrow range, as when time is the fastest
-    # dimension of a grid.
-    x <- fixture_float32()[[2]]
-    methods <- list()
-    for (mode in c("balanced", "compact")) {
-      bytes <- rws_serialize(x, mode)
-      blocks <- written_blocks(bytes)
-      methods[[mode]] <- as.integer(bytes[blocks$payload[blocks$filter == "float32"]])
-      expect_true(identical(writeBin(x, raw()), writeBin(rws_unserialize(bytes), raw())))
-    }
-    expect_identical(methods$compact, 0L)
-    expect_false(0L %in% methods$balanced)
-  })
-})
-
-test_that("a block that starts at zero takes differences in both modes", {
-  compression_test({
-    Sys.unsetenv(compression_switches)
-    Sys.setenv(RWS_MATRIX_ROWS = 0)
-    set.seed(383)
-    x <- as_float32(round(cumsum(rnorm(32768, 0, 2)), 2))
-    for (start in list(0, c(NA, 0), c(NA, -0))) {
-      x[seq_along(start)] <- start
-      for (mode in c("balanced", "compact")) {
-        bytes <- rws_serialize(x, mode)
-        blocks <- written_blocks(bytes)
-        expect_identical(as.integer(bytes[blocks$payload[blocks$filter == "float32"]]), 1L)
-        expect_true(identical(writeBin(x, raw()), writeBin(rws_unserialize(bytes), raw())))
-      }
-    }
-
-    # Each byte plane has its own frame: one frame for all four planes
-    # was worse on real grids, though readers accept it.
-    expect_identical(zstd_frames(x), 4L)
-  })
-})
-
-test_that("float32 blocks are rejected when their header or payload is invalid", {
-  compression_test({
-    Sys.unsetenv(compression_switches)
-    set.seed(381)
-    x <- as_float32(round(280 + cumsum(rnorm(32768, 0, 0.3)), 2))
-    x[100] <- NA
-    after <- rws_serialize(x, "compact")
-    blocks <- written_blocks(after)
-    at <- blocks$payload[blocks$filter == "float32"][1L]
-    start <- length(file_header(after)) + 1L + sum(blocks$written[blocks$payload < at])
-    method <- varint_at(after, start)[2]
-    expect_identical(after[method], as.raw(0xb0))
-
-    bad <- after
-    bad[at] <- as.raw(2L)
-    expect_error(rws_unserialize(redigest(bad)), "invalid float32 block")
-    # Only a double that is no other float can stand for the reserved code.
-    bad <- after
-    bad[at + 1:8] <- writeBin(1, raw(), endian = "little")
-    expect_error(rws_unserialize(redigest(bad)), "invalid float32 block")
-    bad <- after
-    bad[at + 9L] <- as.raw(0L)
-    expect_error(rws_unserialize(redigest(bad)), "invalid float32 frame")
-
-    # Development builds wrote XOR blocks with this tag and bit, always
-    # compressed with Zstandard (#368).
-    bad <- after
-    bad[method] <- as.raw(0xb1)
-    expect_error(rws_unserialize(redigest(bad)), "invalid stored filter block")
-    bad <- after
-    bad[extension_bytes[1]] <- as.raw(bitwAnd(as.integer(bad[extension_bytes[1]]), 0xf7))
-    expect_error(rws_unserialize(redigest(bad)), "unknown block filter")
-  })
-})
-
-test_that("doubles that are not all floats are written as before", {
-  compression_test({
-    Sys.unsetenv(compression_switches)
-    set.seed(382)
-    # Halves and whole numbers are floats too, but pack better.
-    for (x in list(runif(40000), rnorm(40000), as.double(1:40000), (1:40000) / 2)) {
-      for (mode in c("balanced", "compact")) {
-        Sys.setenv(RWS_FLOAT32 = 0)
-        before <- rws_serialize(x, mode)
-        Sys.unsetenv("RWS_FLOAT32")
-        expect_true(identical(before, rws_serialize(x, mode)))
-      }
-    }
-  })
+  }
 })
 
 test_that("float32 blocks decode known codes in little-endian planes", {
@@ -258,175 +244,167 @@ float32_stream <- function(header, payload, n) {
 }
 
 test_that("arrays take differences a stride back where a later dimension changes less", {
-  compression_test({
-    Sys.unsetenv(compression_switches)
-    set.seed(384)
-    # Two blocks, the second short. The element 40 after a missing value
-    # differs from the key before that value.
-    x <- float32_grid(c(40L, 64L, 16L), c(3, 40))
-    x[c(3, 43, 1000)] <- NA
+  scope_envvars(compression_switches)
+  set.seed(384)
+  # Two blocks, the second short. The element 40 after a missing value
+  # differs from the key before that value.
+  x <- float32_grid(c(40L, 64L, 16L), c(3, 40))
+  x[c(3, 43, 1000)] <- NA
+  for (mode in c("balanced", "compact")) {
+    Sys.setenv(RWS_FLOAT32_STRIDES = 0)
+    before <- rws_serialize(x, mode)
+    Sys.unsetenv("RWS_FLOAT32_STRIDES")
+    after <- rws_serialize(x, mode)
+    expect_lt(length(after), 0.8 * length(before))
+    expect_false(has_feature(before, 34))
+    expect_true(has_feature(after, 34))
+    expect_true(identical(after, written_bytes(x, mode)))
+    expect_identical(float32_strides(after), c(40L, 40L))
+    expect_true(identical(rws_unserialize(after), x, num.eq = FALSE, single.NA = FALSE))
+  }
+
+  # Strides do not need the matrix layouts, which also look up `dim`.
+  Sys.setenv(RWS_MATRIX_ROWS = 0, RWS_TRANSPOSE = 0)
+  expect_identical(float32_strides(rws_serialize(x, "balanced")), c(40L, 40L))
+  Sys.unsetenv(c("RWS_MATRIX_ROWS", "RWS_TRANSPOSE"))
+
+  # Keys 2^31 apart take the reserved code as a difference. Where only
+  # the sampled stride meets them, balanced mode takes the differences
+  # from the previous key instead. Rows in small steps let those win.
+  hundredths <- outer(28000 + cumsum(sample(-20:20, 64L, TRUE)), seq_len(480L), "+")
+  y <- matrix(as_float32((as.vector(hundredths) + sample(-2:2, 64L * 480L, TRUE)) / 100), 64L)
+  expect_identical(float32_strides(rws_serialize(y, "balanced")), 64L)
+  y[1L, 1L] <- as_float32(-3.9999998)
+  y[1L, 2L] <- 1
+  bytes <- rws_serialize(y, "balanced")
+  expect_identical(float32_strides(bytes), -1L)
+  expect_true(identical(rws_unserialize(bytes), y, num.eq = FALSE, single.NA = FALSE))
+
+  # Where the first dimension changes least, the sample declines every
+  # stride, and nothing else is encoded. Without dimensions there are
+  # no strides.
+  for (y in list(aperm(x, c(2L, 1L, 3L)), as.vector(x))) {
     for (mode in c("balanced", "compact")) {
       Sys.setenv(RWS_FLOAT32_STRIDES = 0)
-      before <- rws_serialize(x, mode)
+      before <- rws_serialize(y, mode)
       Sys.unsetenv("RWS_FLOAT32_STRIDES")
-      after <- rws_serialize(x, mode)
-      expect_lt(length(after), 0.8 * length(before))
-      expect_false(has_feature(before, 34))
-      expect_true(has_feature(after, 34))
-      expect_true(identical(after, written_bytes(x, mode)))
-      expect_identical(float32_strides(after), c(40L, 40L))
-      expect_true(identical(rws_unserialize(after), x, num.eq = FALSE, single.NA = FALSE))
+      expect_true(identical(rws_serialize(y, mode), before))
     }
-
-    # Strides do not need the matrix layouts, which also look up `dim`.
-    Sys.setenv(RWS_MATRIX_ROWS = 0, RWS_TRANSPOSE = 0)
-    expect_identical(float32_strides(rws_serialize(x, "balanced")), c(40L, 40L))
-    Sys.unsetenv(c("RWS_MATRIX_ROWS", "RWS_TRANSPOSE"))
-
-    # Keys 2^31 apart take the reserved code as a difference. Where only
-    # the sampled stride meets them, balanced mode takes the differences
-    # from the previous key instead. Rows in small steps let those win.
-    hundredths <- outer(28000 + cumsum(sample(-20:20, 64L, TRUE)), seq_len(480L), "+")
-    y <- matrix(as_float32((as.vector(hundredths) + sample(-2:2, 64L * 480L, TRUE)) / 100), 64L)
-    expect_identical(float32_strides(rws_serialize(y, "balanced")), 64L)
-    y[1L, 1L] <- as_float32(-3.9999998)
-    y[1L, 2L] <- 1
-    bytes <- rws_serialize(y, "balanced")
-    expect_identical(float32_strides(bytes), -1L)
-    expect_true(identical(rws_unserialize(bytes), y, num.eq = FALSE, single.NA = FALSE))
-
-    # Where the first dimension changes least, the sample declines every
-    # stride, and nothing else is encoded. Without dimensions there are
-    # no strides.
-    for (y in list(aperm(x, c(2L, 1L, 3L)), as.vector(x))) {
-      for (mode in c("balanced", "compact")) {
-        Sys.setenv(RWS_FLOAT32_STRIDES = 0)
-        before <- rws_serialize(y, mode)
-        Sys.unsetenv("RWS_FLOAT32_STRIDES")
-        expect_true(identical(rws_serialize(y, mode), before))
-      }
-    }
-  })
+  }
 })
 
 test_that("strides come from each later dimension with a neighbour in the block", {
-  compression_test({
-    Sys.unsetenv(compression_switches)
-    set.seed(385)
-    # The third dimension changes least; a leading dimension of one adds
-    # no stride of its own.
-    x <- float32_grid(c(8L, 8L, 600L), c(250, 2))
-    expect_identical(float32_strides(rws_serialize(x, "balanced")), c(64L, 64L))
-    dim(x) <- c(1L, 8L, 8L, 600L)
-    expect_identical(float32_strides(rws_serialize(x, "balanced")), c(64L, 64L))
+  scope_envvars(compression_switches)
+  set.seed(385)
+  # The third dimension changes least; a leading dimension of one adds
+  # no stride of its own.
+  x <- float32_grid(c(8L, 8L, 600L), c(250, 2))
+  expect_identical(float32_strides(rws_serialize(x, "balanced")), c(64L, 64L))
+  dim(x) <- c(1L, 8L, 8L, 600L)
+  expect_identical(float32_strides(rws_serialize(x, "balanced")), c(64L, 64L))
 
-    # Trying every stride also finds the second where the sample would.
-    Sys.setenv(RWS_FLOAT32_STRIDES = 1)
-    expect_identical(float32_strides(rws_serialize(x, "balanced")), c(64L, 64L))
-    Sys.unsetenv("RWS_FLOAT32_STRIDES")
+  # Trying every stride also finds the second where the sample would.
+  Sys.setenv(RWS_FLOAT32_STRIDES = 1)
+  expect_identical(float32_strides(rws_serialize(x, "balanced")), c(64L, 64L))
+  Sys.unsetenv("RWS_FLOAT32_STRIDES")
 
-    # Here the sample takes the stride with the smaller step, and trying
-    # each finds a smaller one. Only balanced mode tries each with the
-    # switch at 1; compact mode still samples.
-    y <- float32_grid(c(8L, 8L, 400L), c(3, 40))
-    balanced <- rws_serialize(y, "balanced")
-    compact <- rws_serialize(y, "compact")
-    Sys.setenv(RWS_FLOAT32_STRIDES = 1)
-    expect_lt(length(rws_serialize(y, "balanced")), length(balanced))
-    expect_true(identical(rws_serialize(y, "compact"), compact))
-    Sys.unsetenv("RWS_FLOAT32_STRIDES")
+  # Here the sample takes the stride with the smaller step, and trying
+  # each finds a smaller one. Only balanced mode tries each with the
+  # switch at 1; compact mode still samples.
+  y <- float32_grid(c(8L, 8L, 400L), c(3, 40))
+  balanced <- rws_serialize(y, "balanced")
+  compact <- rws_serialize(y, "compact")
+  Sys.setenv(RWS_FLOAT32_STRIDES = 1)
+  expect_lt(length(rws_serialize(y, "balanced")), length(balanced))
+  expect_true(identical(rws_serialize(y, "compact"), compact))
+  Sys.unsetenv("RWS_FLOAT32_STRIDES")
 
-    # A final block shorter than the stride differs from the previous key,
-    # whether strides are sampled or all tried. Its values are a series in
-    # small steps, so that a float32 block wins it.
-    y <- float32_grid(c(2000L, 17L), 3)
-    y[, 17L] <- as_float32(round(280 + cumsum(rnorm(2000L, 0, 0.03)), 2))
-    for (strides in c("1", "")) {
-      Sys.setenv(RWS_FLOAT32_STRIDES = strides)
-      bytes <- rws_serialize(y, "balanced")
-      expect_identical(float32_strides(bytes), c(2000L, -1L))
-      expect_true(identical(rws_unserialize(bytes), y, num.eq = FALSE, single.NA = FALSE))
-    }
-    Sys.unsetenv("RWS_FLOAT32_STRIDES")
+  # A final block shorter than the stride differs from the previous key,
+  # whether strides are sampled or all tried. Its values are a series in
+  # small steps, so that a float32 block wins it.
+  y <- float32_grid(c(2000L, 17L), 3)
+  y[, 17L] <- as_float32(round(280 + cumsum(rnorm(2000L, 0, 0.03)), 2))
+  for (strides in c("1", "")) {
+    Sys.setenv(RWS_FLOAT32_STRIDES = strides)
+    bytes <- rws_serialize(y, "balanced")
+    expect_identical(float32_strides(bytes), c(2000L, -1L))
+    expect_true(identical(rws_unserialize(bytes), y, num.eq = FALSE, single.NA = FALSE))
+  }
+  Sys.unsetenv("RWS_FLOAT32_STRIDES")
 
-    # Every later dimension has a stride, however many come before the
-    # one that changes least.
-    y <- float32_grid(c(2L, 2L, 2L, 2L, 2L, 512L), c(300, 300, 300, 300, 1))
-    for (strides in c("", "1")) {
-      Sys.setenv(RWS_FLOAT32_STRIDES = strides)
-      bytes <- rws_serialize(y, "balanced")
-      expect_identical(float32_strides(bytes), 32L)
-      expect_true(identical(rws_unserialize(bytes), y, num.eq = FALSE, single.NA = FALSE))
-    }
-    Sys.unsetenv("RWS_FLOAT32_STRIDES")
+  # Every later dimension has a stride, however many come before the
+  # one that changes least.
+  y <- float32_grid(c(2L, 2L, 2L, 2L, 2L, 512L), c(300, 300, 300, 300, 1))
+  for (strides in c("", "1")) {
+    Sys.setenv(RWS_FLOAT32_STRIDES = strides)
+    bytes <- rws_serialize(y, "balanced")
+    expect_identical(float32_strides(bytes), 32L)
+    expect_true(identical(rws_unserialize(bytes), y, num.eq = FALSE, single.NA = FALSE))
+  }
+  Sys.unsetenv("RWS_FLOAT32_STRIDES")
 
-    # A stride as long as a block leaves no neighbour in it, and the
-    # reader would reject one.
-    z <- float32_grid(c(32768L, 2L), 3)
-    Sys.setenv(RWS_FLOAT32_STRIDES = 0)
-    before <- rws_serialize(z, "balanced")
-    Sys.unsetenv("RWS_FLOAT32_STRIDES")
-    expect_true(identical(rws_serialize(z, "balanced"), before))
-  })
+  # A stride as long as a block leaves no neighbour in it, and the
+  # reader would reject one.
+  z <- float32_grid(c(32768L, 2L), 3)
+  Sys.setenv(RWS_FLOAT32_STRIDES = 0)
+  before <- rws_serialize(z, "balanced")
+  Sys.unsetenv("RWS_FLOAT32_STRIDES")
+  expect_true(identical(rws_serialize(z, "balanced"), before))
 })
 
 test_that("a dim kept as a compact sequence gives the strides a plain one does", {
-  compression_test({
-    Sys.unsetenv(compression_switches)
-    set.seed(394)
-    # R keeps a range given as dimensions as a compact sequence.
-    x <- float32_grid(30:32, c(3, 40))
-    skip_if_not(is_altrep(dim(x)))
-    y <- x
-    dim(y) <- c(30L, 31L, 32L)
-    expect_false(is_altrep(dim(y)))
-    for (mode in c("balanced", "compact")) {
-      strides <- float32_strides(rws_serialize(y, mode))
-      expect_identical(strides, 30L)
-      bytes <- rws_serialize(x, mode)
-      expect_identical(float32_strides(bytes), strides)
-      expect_true(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE))
-    }
-
-    # Reading the array back makes a sequence that has not been expanded,
-    # and the writer reads its extents without expanding it. identical()
-    # would expand it, so it comes last.
-    z <- rws_unserialize(rws_serialize(x))
-    expect_true(unexpanded_sequence(dim(z)))
-    bytes <- rws_serialize(z, "balanced")
-    expect_true(unexpanded_sequence(dim(z)))
-    expect_identical(float32_strides(bytes), 30L)
+  scope_envvars(compression_switches)
+  set.seed(394)
+  # R keeps a range given as dimensions as a compact sequence.
+  x <- float32_grid(30:32, c(3, 40))
+  skip_if_not(is_altrep(dim(x)))
+  y <- x
+  dim(y) <- c(30L, 31L, 32L)
+  expect_false(is_altrep(dim(y)))
+  for (mode in c("balanced", "compact")) {
+    strides <- float32_strides(rws_serialize(y, mode))
+    expect_identical(strides, 30L)
+    bytes <- rws_serialize(x, mode)
+    expect_identical(float32_strides(bytes), strides)
     expect_true(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE))
-  })
+  }
+
+  # Reading the array back makes a sequence that has not been expanded,
+  # and the writer reads its extents without expanding it. identical()
+  # would expand it, so it comes last.
+  z <- rws_unserialize(rws_serialize(x))
+  expect_true(unexpanded_sequence(dim(z)))
+  bytes <- rws_serialize(z, "balanced")
+  expect_true(unexpanded_sequence(dim(z)))
+  expect_identical(float32_strides(bytes), 30L)
+  expect_true(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE))
 })
 
 test_that("float32 stride blocks are rejected when their stride or feature is invalid", {
-  compression_test({
-    Sys.unsetenv(compression_switches)
-    set.seed(386)
-    x <- float32_grid(c(16L, 64L, 4L), c(3, 40))
-    after <- rws_serialize(x, "balanced")
-    blocks <- written_blocks(after)
-    at <- blocks$payload[blocks$filter == "float32"]
-    expect_identical(float32_strides(after), 16L)
+  scope_envvars(compression_switches)
+  set.seed(386)
+  x <- float32_grid(c(16L, 64L, 4L), c(3, 40))
+  after <- rws_serialize(x, "balanced")
+  blocks <- written_blocks(after)
+  at <- blocks$payload[blocks$filter == "float32"]
+  expect_identical(float32_strides(after), 16L)
 
-    for (stride in c(0L, 1L, length(x), length(x) + 1L)) {
-      bad <- after
-      bad[at + 9:12] <- writeBin(stride, raw(), endian = "little")
-      expect_error(rws_unserialize(redigest(bad)), "invalid float32 block")
-    }
+  for (stride in c(0L, 1L, length(x), length(x) + 1L)) {
     bad <- after
-    bad[at + 9:12] <- writeBin(length(x) - 1L, raw(), endian = "little")
-    expect_error(rws_unserialize(redigest(bad)), NA)
+    bad[at + 9:12] <- writeBin(stride, raw(), endian = "little")
+    expect_error(rws_unserialize(redigest(bad)), "invalid float32 block")
+  }
+  bad <- after
+  bad[at + 9:12] <- writeBin(length(x) - 1L, raw(), endian = "little")
+  expect_error(rws_unserialize(redigest(bad)), NA)
 
-    # Without bit 34 the method is unknown.
-    bad <- after
-    bad[flags_byte + 4L] <- as.raw(0)
-    expect_error(rws_unserialize(redigest(bad)), "invalid float32 block")
-    bad <- after
-    bad[at] <- as.raw(3L)
-    expect_error(rws_unserialize(redigest(bad)), "invalid float32 block")
-  })
+  # Without bit 34 the method is unknown.
+  bad <- after
+  bad[flags_byte + 4L] <- as.raw(0)
+  expect_error(rws_unserialize(redigest(bad)), "invalid float32 block")
+  bad <- after
+  bad[at] <- as.raw(3L)
+  expect_error(rws_unserialize(redigest(bad)), "invalid float32 block")
 })
 
 test_that("float32 stride blocks decode known codes", {
