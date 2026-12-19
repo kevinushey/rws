@@ -78,7 +78,7 @@ its header when it uses the encoding.
 | Stable grouping | — | opt-in | yes | `RWS_GROUP` | 13 |
 | Linear prediction | — | opt-in | yes | `RWS_LINEAR` | 13 |
 | Mixed radix | — | opt-in | yes | `RWS_RADIX` | 13 |
-| Derived columns | — | opt-in | yes | `RWS_DERIVED` | 14, 35, 37, 40 |
+| Derived columns | — | opt-in | yes | `RWS_DERIVED` | 14, 35, 37, 40, 44 |
 | Group lookup | — | opt-in | yes | `RWS_GROUP_LOOKUP` | 12 |
 | Missing masks | — | opt-in | yes | `RWS_MISSING_MASKS` | 20 |
 | Row maps | — | opt-in | yes | `RWS_ROW_MAPS` | 30, 36 |

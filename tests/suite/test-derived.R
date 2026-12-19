@@ -347,6 +347,17 @@ test_that("columns written through a row map are keys for later derived blocks",
     expect_identical(bytes[at + 2L], as.raw(c(17, 17)))
     expect_true(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE))
 
+    # So does a mapped divisor alone.
+    x <- list(d, train, r, r / train$y)
+    bytes <- rws_serialize(x, "compact")
+    expect_true(has_feature(bytes, 37))
+    expect_true(has_feature(bytes, 44))
+    at <- derived_headers(bytes)
+    expect_identical(bytes[at], as.raw(c(12, 12)))
+    expect_identical(bytes[at + 1L], as.raw(c(1, 1)))
+    expect_identical(bytes[at + 2L], as.raw(c(17, 17)))
+    expect_true(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE))
+
     # Without derived blocks the writer keeps no mapped columns.
     Sys.setenv(RWS_DERIVED = 0)
     bytes <- rws_serialize(x, "compact")

@@ -676,7 +676,7 @@ size_t rws_encode_sums(rws_writer* w, const uint8_t* data, size_t n, unsigned wi
     }
   }
 
-  /* Ties go to the newest keys, then to sums and differences. */
+  /* Ties go to sums, then differences, then to the newest keys. */
   unsigned best = 0, method = 0, first = 0, second = 0;
   for (unsigned m = 0; m < 3; m++) {
     for (unsigned a = 0; a < k; a++) {
