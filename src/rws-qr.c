@@ -989,34 +989,50 @@ static int64_t run_end(int64_t key, int dir, double a, double kept, double store
 }
 
 /*
- * The scalars that a step may have had, by what it left on its own row:
- * from 'a', with 'kept', it left 'stored'. A greater scalar leaves no less,
- * since 'kept' is at least 1, so these are the doubles from *first to
- * *last, about (stored - a) / kept. Returns false if there are none.
+ * The scalar of a step, by what the step left on its own row: from 'a',
+ * with 'kept', it left 'stored'. A greater scalar leaves no less, since
+ * 'kept' is at least 1, so those that leave 'stored' are a run of doubles
+ * about (stored - a) / kept. Sets *t to the one nearest 'want', and *first
+ * and *last to the run, as far as 2^40 places either side of 'want' if it
+ * is one, and of (stored - a) / kept if not: a step that adds little to
+ * its row leaves a run that can reach across zero. Returns false if there
+ * are none.
  */
-static bool pinned_run(double a, double kept, double stored, axpy_fn axpy, double* first, double* last)
-{
-  double center = (stored - a) / kept;
-  if (!isfinite(center) || !isfinite(stored))
+static bool pin_scalar(
+  double a,
+  double kept,
+  double stored,
+  axpy_fn axpy,
+  double want,
+  double* t,
+  double* first,
+  double* last
+) {
+  if (!isfinite(stored))
     return false;
 
-  int64_t key = ordinal(center);
-  double left = row_step(a, kept, center, axpy);
-  for (int moves = 0; moves < 64 && left == left && !same_double(left, stored); moves++) {
-    key += left < stored ? 1 : -1;
-    left = row_step(a, kept, from_ordinal(key), axpy);
+  int64_t key = ordinal(want);
+  double left = row_step(a, kept, want, axpy);
+  if (!same_double(left, stored)) {
+    double center = (stored - a) / kept;
+    if (!isfinite(center))
+      return false;
+
+    key = ordinal(center);
+    left = row_step(a, kept, center, axpy);
+    for (int moves = 0; moves < 64 && left == left && !same_double(left, stored); moves++) {
+      key += left < stored ? 1 : -1;
+      left = row_step(a, kept, from_ordinal(key), axpy);
+    }
+    if (!same_double(left, stored))
+      return false;
   }
-  if (!same_double(left, stored))
-    return false;
 
   *first = from_ordinal(run_end(key, -1, a, kept, stored, axpy));
   *last = from_ordinal(run_end(key, 1, a, kept, stored, axpy));
+  /* 'want' itself where it is one, the sign of a zero included */
+  *t = want >= *first && want <= *last ? want : want > *last ? *last : *first;
   return true;
-}
-
-static double nearest_in(double x, double first, double last)
-{
-  return x < first ? first : x > last ? last : x;
 }
 
 /*
@@ -1037,9 +1053,9 @@ static bool pin_steps(qr_work* work, size_t k, bool fused, double* t, double* fi
   memcpy(top, work->product, p * sizeof(double));
 
   for (size_t l = 0; l < k; l++) {
-    if (!pinned_run(top[l], kept[l], work->qr[k * rows + l], axpy, &first[l], &last[l]))
+    double want = l == moved ? value : t[l];
+    if (!pin_scalar(top[l], kept[l], work->qr[k * rows + l], axpy, want, &t[l], &first[l], &last[l]))
       return false;
-    t[l] = nearest_in(l == moved ? value : t[l], first[l], last[l]);
     axpy(top + l, &kept[l], t[l], 1);
     axpy(top + l + 1, work->qr + l * rows + l + 1, t[l], p - l - 1);
   }
@@ -1163,13 +1179,12 @@ static size_t pinned_scalars(
 
   bool chosen = true;
   for (size_t l = 0; l < k; l++) {
-    if (!pinned_run(a[l], kept[l], work->qr[k * rows + l], axpy, &work->first[l], &work->last[l]))
-      return SIZE_MAX;
-
     const double* v = work->qr + l * rows;
     double sum = dot(&kept[l], a + l, 1, 0);
     sum = dot(v + l + 1, a + l + 1, rows - l - 1, sum);
-    t[l] = nearest_in(-sum / kept[l], work->first[l], work->last[l]);
+    if (!pin_scalar(a[l], kept[l], work->qr[k * rows + l], axpy, -sum / kept[l], &t[l], &work->first[l],
+                    &work->last[l]))
+      return SIZE_MAX;
     chosen &= work->first[l] == work->last[l];
     /* daxpy returns at once for a scalar of zero and a replay does not, so
        a zero whose sign the two leave apart fails the checks */
