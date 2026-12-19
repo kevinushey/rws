@@ -1248,12 +1248,18 @@ typedef struct candidate {
 } candidate;
 
 /* Whether each of 'n' doubles, or of those at 'rows' if that is not
-   NULL, is a whole number of at most 2^52 in magnitude, and not -0. */
+   NULL, is a whole number of at most 2^52 in magnitude, and not -0. The
+   bits are compared, as whole_number() in rws-predict.c does, since a
+   caller that treats subnormals as zero would see one as 0 in any
+   comparison and in arithmetic. */
 static bool whole(const double* x, const uint32_t* rows, size_t n)
 {
   for (size_t j = 0; j < n; j++) {
     double v = x[rows != NULL ? rows[j] : j];
-    if (!(fabs(v) <= 0x1p52) || v != floor(v) || (v == 0 && signbit(v)))
+    if (!(v >= -0x1p52 && v <= 0x1p52))
+      return false;
+    double back = (double) (int64_t) v;
+    if (memcmp(&back, &v, sizeof(v)) != 0)
       return false;
   }
   return true;
@@ -1274,6 +1280,8 @@ static ALWAYS_INLINE uint64_t transformed(uint8_t kind, const uint8_t* x, const 
   double less = key == NULL ? (i ? v[i - 1] : 0) :
                 key->width == 4 ? (double) ((const int32_t*) key->data)[i] : ((const double*) key->data)[i];
   double t = v[i] - less;
+  if (t == 0) /* -0 when rounding down */
+    t = 0;
   uint64_t bits;
   memcpy(&bits, &t, sizeof(bits));
   return bits;
@@ -1630,7 +1638,9 @@ const uint32_t* rws_read_context_symbols(rws_reader* r, const rws_context_plan* 
 }
 
 /* The 'n' elements of 'data' from its steps, or its differences from
-   'key', which it holds, as the writer took them. */
+   'key', which it holds, as the writer took them. The sums of doubles are
+   exact, but rounding down makes those that cancel -0, which no column of
+   whole numbers here holds. */
 static void undo_transform(uint8_t* data, size_t n, unsigned width, unsigned transform, const rws_source* key)
 {
   if (width == 4) {
@@ -1650,16 +1660,22 @@ static void undo_transform(uint8_t* data, size_t n, unsigned width, unsigned tra
   double* x = (double*) data;
   if (transform == STEPS) {
     double sum = 0;
-    for (size_t i = 0; i < n; i++)
-      x[i] = sum += x[i];
+    for (size_t i = 0; i < n; i++) {
+      sum += x[i];
+      x[i] = sum = sum == 0 ? 0 : sum;
+    }
   } else if (key->width == 4) {
     const int32_t* less = (const int32_t*) key->data;
-    for (size_t i = 0; i < n; i++)
-      x[i] += (double) less[i];
+    for (size_t i = 0; i < n; i++) {
+      double y = x[i] + (double) less[i];
+      x[i] = y == 0 ? 0 : y;
+    }
   } else {
     const double* less = (const double*) key->data;
-    for (size_t i = 0; i < n; i++)
-      x[i] += less[i];
+    for (size_t i = 0; i < n; i++) {
+      double y = x[i] + less[i];
+      x[i] = y == 0 ? 0 : y;
+    }
   }
 }
 

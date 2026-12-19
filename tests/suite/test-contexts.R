@@ -469,7 +469,7 @@ test_that("a reader rejects a coded vector that its stream cannot have", {
   expect_error(rws_unserialize(context_stream(symbols, values[-5L], coded = coded)), "invalid coded column|corrupt")
 
   # a model byte with a bit no model has, or a weight of eight
-  expect_error(read_context_stream(symbols, values, model = 8L), invalid)
+  expect_error(read_context_stream(symbols, values, model = 32L), invalid)
   expect_error(read_context_stream(symbols, values, model = 3L), invalid)
 
   # more contexts than three, and keys that are not there or are of
@@ -560,11 +560,15 @@ test_that("a reader rejects steps and differences that its stream cannot have", 
   # other rows, and a double key for integers
   key <- list(plain_item(k))
   bad_key <- "invalid derived key"
-  differences <- function(...) {
-    read_context_stream(s$symbols, s$values, feature = 0xc0, transform = 2L, ...)
+  differences <- function(..., feature = 0xc0) {
+    read_context_stream(s$symbols, s$values, feature = feature, transform = 2L, ...)
   }
   expect_identical(differences(key = 1L, derived = TRUE, before = key), list(k, k + k %% 4L))
   expect_error(differences(key = 1L, before = key), bad_key)
+  # Matrix selections, bit 41, keep the derived history as well, which
+  # does not stand in for bit 14.
+  expect_identical(differences(key = 1L, derived = TRUE, before = key, feature = 0xc2), list(k, k + k %% 4L))
+  expect_error(differences(key = 1L, before = key, feature = 0xc2), bad_key)
   expect_error(differences(key = 0L, derived = TRUE, before = key), bad_key)
   expect_error(differences(key = 2L, derived = TRUE, before = key), bad_key)
   expect_error(differences(key = 17L, derived = TRUE, before = key), bad_key)
