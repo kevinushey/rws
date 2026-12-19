@@ -292,6 +292,94 @@ trials are most of the 40 ms: each of those tables alone took 22, 9 and
   it, 775,093, 286,335 and 1,177,497 bytes in 141, 75 and 69 ms. A byte
   per 32 rows gave 785,929, 302,985 and 1,213,726 bytes.
 
+## How fast a column decodes
+
+A coded column is decoded a row at a time, from counts that the rows
+before it left (#487). At 4cd2cad, a row of the 603 coded columns of the
+21 workspaces above took 18 to 52 ns on an Apple M4 Pro by workspace,
+29 ns on average. On 67 columns of clinical_trial, flights and commutes,
+a row took about 420 instructions in 120 cycles, so little of it was
+spent waiting, on the range coder's two divisions or on memory. A 64-bit
+division takes 2.2 ns there, and comparing products in place of the
+second one made decoding 2% faster. Most columns had 100 to 8,000
+contexts, few enough to stay in cache. A row took 1.04 coding steps on
+average, and in 71% of rows the context searched had no tree and took
+1.4 entries to search. The rest was the work of the model's loop, which
+counts the bits of a sample, codes and decodes alike, so that the three
+cannot disagree. It now
+
+- has a loop of its own for one level and for two, the levels of 92% of
+  the coded rows, whose loops over levels unroll;
+- finds a context that the model has without a call;
+- finds the contexts of the levels with keys, up to the first with the
+  row before, 256 rows ahead of coding them, where their lookups
+  overlap. Contexts are then made out of the order of the rows, which
+  changes which ones the model makes only once it has as many as it can.
+  With no level of the row before, the order is the same; with one, a
+  column is found ahead only if its rows times its levels are at most
+  `RWS_CONTEXT_MAX_CONTEXTS`;
+- starts a search of a context's tree, whose room is a power of two,
+  below the top, and of the counts with no context at the highest bit
+  of their size.
+
+Every coded byte is the same. Each change was worth 2 to 6 points of
+the decoder's time on the M4. The 603 columns decoded alone, from bytes
+dumped from the workspaces, the fastest of five runs:
+
+| Machine | Compiler | 4cd2cad | This change |
+| --- | --- | ---: | ---: |
+| Apple M4 Pro | Apple clang 21 | 991 ms, 29.3 ns a row | 746 ms, 22.0 ns (−24.7%) |
+| AMD Ryzen 9 5950X | gcc 14.2 | 938 ms, 27.7 ns a row | 752 ms, 22.2 ns (−19.8%) |
+
+Timed inside the reader, as the 21 workspaces load, the decoder went
+from 941 to 766 ms (−18.6%), 27.8 to 22.6 ns a row. With
+`tools/compare-builds.R`, nine runs in each order, 4cd2cad first and
+then last, and the geometric mean of the two, all 29 workspaces came out
+byte-identical in compact mode and their round trips identical. Those
+with a coded column loaded and saved in 9% less time in total, since
+the writer's trials run the same loop. Times are in milliseconds:
+
+| Workspace | Load | Save |
+| --- | --- | --- |
+| flights | 243 → 204 (−15.9%) | 2,206 → 2,058 (−6.7%) |
+| flight_models | 249 → 216 (−13.3%) | 2,594 → 2,468 (−4.9%) |
+| flight_tables | 228 → 200 (−12.4%) | 2,188 → 2,039 (−6.8%) |
+| health_survey | 60.6 → 50.7 (−16.3%) | 3,119 → 2,591 (−16.9%) |
+| clinical_trial | 129 → 122 (−5.8%) | 2,209 → 1,825 (−17.4%) |
+| baseball | 95.5 → 85.0 (−11.0%) | 1,220 → 1,058 (−13.3%) |
+| commutes | 72.0 → 65.9 (−8.5%) | 459 → 421 (−8.2%) |
+| health_records | 40.5 → 37.5 (−7.4%) | 377 → 325 (−13.8%) |
+| hospital_events | 74.9 → 70.7 (−5.6%) | 926 → 856 (−7.5%) |
+| 12 others | −5.3% to +1.6% | −23.3% to 0.0% |
+| The 21 | 1,531 → 1,390 (−9.2%) | 19,714 → 17,915 (−9.1%) |
+
+The 8 workspaces without a coded column were within 2.6% either way.
+
+Against this change with contexts turned off, nine runs with
+`tools/compare-builds.R`, the 21 loaded in 757 → 1,336 ms, 1.76 times
+as long: clinical_trial 1.46, flights 2.05 and commutes 3.34 times,
+where 4cd2cad took 1.5, 2.5 and 4.0 in the table above.
+
+Two changes of the coded layout were measured and left:
+
+- **A coder that decodes without dividing**, such as rANS. The two
+  divisions are at most a fifth of a row's time even now, and dropping
+  one of them gained 2%. rANS takes counts that sum to a power of two,
+  which an adaptive model's counts would have to be rescaled to after
+  every row.
+- **Columns coded as independent segments and decoded interleaved**, so
+  that one segment's row runs while another's waits. Each segment needs
+  a model of its own, which learns again what the others learned.
+  Coding each of the 603 columns as 2, 4 or 8 segments, each numbering
+  its values by first use with the same contexts and model byte, came to
+  −0.2%, 0.0% and +0.1% of the coded bytes in total, before writing how
+  each segment's numbers map to the column's values. That leaves the
+  tables the coder is for worse off: the clinical trial's columns +4.2%,
+  +9.1% and +14.9%, the event log's +0.9%, +3.4% and +6.5%, against
+  columns of many values seen once, such as livestock's, −8.8% to
+  −34.8%, which a model that forgets old counts might get as well. How
+  fast it would decode was not measured.
+
 ## Left out
 
 - **Keys of many values.** The sample of 16,384 rows sees few repeats
@@ -319,5 +407,5 @@ trials are most of the 40 ms: each of those tables alone took 22, 9 and
   whole-number column's steps, or its difference from an earlier
   whole-number column. The commutes table's counts are sums of each
   other, which may be some of its remaining gap.
-- **A faster decoder** (#487). Each row takes 30 to 50 ns to decode, most of it
-  waiting on the range coder's divisions.
+- **Segments decoded interleaved** (#487). Measured for size only, in
+  "How fast a column decodes" above.
