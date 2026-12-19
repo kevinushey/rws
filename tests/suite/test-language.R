@@ -376,8 +376,7 @@ test_that("primitives round-trip", {
 test_that("a namespace that cannot be loaded is replaced by the global environment", {
   # as R's unserialize() does, which only warns if it is told to or knows
   # which variable it is reading
-  report <- Sys.getenv("_R_NO_REPORT_MISSING_NAMESPACES_", NA)
-  on.exit(if (is.na(report)) Sys.unsetenv("_R_NO_REPORT_MISSING_NAMESPACES_") else Sys.setenv("_R_NO_REPORT_MISSING_NAMESPACES_" = report))
+  scope_envvars("_R_NO_REPORT_MISSING_NAMESPACES_")
 
   rename <- function(bytes) {
     at <- grepRaw("tools", bytes, fixed = TRUE)
