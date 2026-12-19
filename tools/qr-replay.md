@@ -61,27 +61,45 @@ no name, and no other part of the fit.
    doubles give the stored element. The columns after the first are then
    tried with each row divided by its scale. Where two candidates are
    left for a row, the one that more columns replay with is kept.
-4. The scalars of a column are computed as `dqrdc2` computed them, where
-   that can be done. Each is minus the dot product of the column, as the
-   steps before it left it, with the reflection, divided by the element
-   that the reflection keeps on its diagonal. That needs the first p
-   rows of the model matrix too, which scales leave unknown, and the
-   kept element of each reflection before it, which only a column whose
-   scalars were computed gives. R's own BLAS sums a dot product in order
-   and rounds it as it rounds a step, and the writer does the same.
-   Whether the steps went as `dqrdc2`'s did shows in the rows above the
-   diagonal, where each step leaves what it computed in its row.
-5. Computed scalars are kept only where they replay every row, the
-   sign of each zero included: `dqrdc2` skips a step whose scalar is
-   zero, and a replay does not. Otherwise, as with a BLAS that sums in
-   another order, the scalars come from least squares over a sample of
-   up to 30,000 rows, then rounds of least squares on what the last
-   round left, then moves of one scalar at a time by a few units in the
-   last place. One factorization of the sample serves every column.
-6. The first column whose steps fit one way of rounding and not the
+4. The scalars of a column are pinned by its rows above the diagonal.
+   Each step of `dqrdc2` leaves in its own row what it computed there:
+   what the steps before it left, plus the scalar times the element that
+   the reflection keeps on its diagonal. The stored element allows the
+   scalar one double, or a run of a few, whatever order the BLAS summed
+   the dot product that gave it in. That needs the first p rows of the
+   model matrix too, which scales leave unknown, and the kept element of
+   each reflection before it, which a column gives once its own steps are
+   pinned, whether it is replayed or not.
+5. Where a run has more than one double, the scalar is taken as
+   `dqrdc2` computed it: minus the dot product of the column, as the
+   steps before it left it, with the reflection, divided by the kept
+   element. R's own BLAS sums a dot product in order and rounds it as it
+   rounds a step, and the writer does the same, which gives the scalars
+   to the bit. A BLAS that sums in another order can have taken another
+   double of the run. Where the rows below the diagonal then show it,
+   rounds of trials let the sampled rows choose: each step with a run
+   tries in turn the doubles up to eight places either side of its
+   scalar, the steps after it are pinned again, and whatever gets fewer
+   rows wrong is kept.
+6. Pinned scalars are kept where they replay every row, the sign of each
+   zero included: `dqrdc2` skips a step whose scalar is zero, and a
+   replay does not. Otherwise, as in a weighted fit, the scalars come
+   from least squares over a sample of up to 30,000 rows, then rounds of
+   least squares on what the last round left, then moves of one scalar
+   at a time by a few units in the last place, and the pinned ones are
+   kept where they get no more rows wrong. One factorization of the
+   sample serves every column. Every row is counted, as a column of the
+   model matrix whose first row is a decimal of more places than the
+   rows below it can have pinned scalars that get the sampled rows right
+   and others wrong, or the other way round. A column whose scalars were
+   counted on every row is replayed where no more than one in eight is
+   wrong, whatever share of the sample that is.
+7. The first column whose steps fit one way of rounding and not the
    other decides between the two. An indicator after an intercept fits
-   both, so the trial keeps looking.
-7. Rows that the replay still gets wrong are written as corrections: the
+   both, so the trial keeps looking. The two are compared by the sample,
+   which can hold none of the rows where they part: a column that only
+   the rows it leaves out tell apart can then be written as it is.
+8. Rows that the replay still gets wrong are written as corrections: the
    distance in rows from the last one and the 8 bytes of the element. A
    BLAS that computes a few rows differently costs those rows. A column
    with more than one row in eight wrong is written as it is.
@@ -140,23 +158,24 @@ with as many coefficients takes.
   and refuses to read it. On x86-64 the fused loop is compiled for FMA
   instructions and used where the processor has them. Without them it
   calls the C library's `fma()` for each element.
-- Where the scalars are not computed, they are not always found: in a
-  fit with scales, after a column that is not known, and with a BLAS
-  other than R's own. Least squares gives them to within a few units in
-  the last place, and the search that follows moves one scalar at a
-  time. It has least to go by in a fit that starts with the indicators
-  of one factor, where the rows fall into as few patterns as a column
-  has scalars. A fit of 26,000 rows and 30 columns that starts with 27
-  such indicators takes as little as the same fit with them last when
-  its scalars are computed. Found by the search, two or three of its
-  columns were written as they are, and which ones depended on the
-  optimization level that the writer was compiled at. In two draws, the
-  matrix took 1.65 and 2.35 times the bytes of the fit with its
-  indicators last with OpenBLAS 0.3.34, and 1.77 and 1.87 times with
-  Accelerate. With scales the rows fall into more patterns: a weighted
-  fit of the same model with four weights took 1.17 times. Such a
-  column takes its 8 bytes a row, and the matrix is read back to the
-  bit as any other.
+- Where the scalars are not pinned, they are not always found: in a fit
+  with scales, and after a column that is not known. Least squares gives
+  them to within a few units in the last place, and the search that
+  follows moves one scalar at a time. It has least to go by in a fit
+  that starts with the indicators of one factor, where the rows fall
+  into as few patterns as a column has scalars. A fit of 26,000 rows and
+  30 columns that starts with 27 such indicators takes as little as the
+  same fit with them last when its scalars are pinned. Found by the
+  search, two or three of its columns were written as they are, and
+  which ones depended on the optimization level that the writer was
+  compiled at. A weighted fit of the same model, with four weights,
+  takes the search: in two draws it took 1.17 and 1.03 times the bytes
+  of the fit with its indicators last with R's own BLAS on macOS arm64,
+  and 2.56 and 1.46 times on x86-64 Windows. With OpenBLAS and
+  Accelerate on arm64, the search also lost columns of the fits with
+  their indicators last, which took up to 2.9 times what R's own BLAS
+  gave. Such a column takes its 8 bytes a row, and the matrix is read
+  back to the bit as any other.
 - What a matrix takes depends on the BLAS that computed it, on the
   machine where the model was fitted, since a replay repeats that
   arithmetic. What is read back does not: the reader runs its own loops,
@@ -179,10 +198,12 @@ with as many coefficients takes.
   for each of its elements and each of its columns, 64 times what
   factoring it took. With the search alone, the fits below spent up to
   19 times, and the fit of 26,000 rows and 30 columns above 24. Past the
-  limit a column keeps the scalars that least squares gave it. A matrix
-  of 1,280 rows and 256 columns made so that no column after the first
-  can be replayed, and none computed, took 13 seconds to save without
-  the limit and takes 1.6 with it, against 0.01 without the trial.
+  limit a column keeps the scalars that least squares gave it. The
+  trials between the doubles of a pinned run take from the same budget.
+  A matrix of 1,280 rows and 256 columns made so that no column after
+  the first can be replayed, and none pinned, took 13 seconds to save
+  without the limit and takes 1.6 with it, against 0.01 without the
+  trial.
 - The trial takes about as long as the factorization did. It is why
   compact saves of the workspaces below take longer. It works in the
   writer's scratch space, which is kept until the save ends: six doubles
@@ -275,6 +296,45 @@ the builds, compact saves of `electricity` took 8 to 9% less time, of
 1.6 to 2.0% more: its dot products run over all 300,326 rows, of which
 least squares sampled 24,966. The others were within 2.5%, on a machine
 busy with other work.
+
+A second change for issue #479 pinned the scalars by the rows above the
+diagonal, which serves every BLAS. The same draws, computed with
+OpenBLAS 0.3.34 and with Accelerate on macOS arm64, before (commit
+`4cd2cad`) and after:
+
+| BLAS | Seed | Indicators | Bytes before | Bytes after | Save s |
+| --- | ---: | --- | ---: | ---: | ---: |
+| OpenBLAS | 461 | first | 240,572 | 100,818 | 0.21 → 0.09 |
+| OpenBLAS | 461 | last | 102,404 | 102,404 | 0.09 → 0.07 |
+| OpenBLAS | 1 | first | 199,108 | 101,231 | 0.22 → 0.11 |
+| OpenBLAS | 1 | last | 102,484 | 102,484 | 0.09 → 0.07 |
+| OpenBLAS | 2 | first | 169,469 | 100,808 | 0.18 → 0.11 |
+| OpenBLAS | 2 | last | 102,459 | 102,459 | 0.09 → 0.07 |
+| OpenBLAS | 3 | first | 176,952 | 100,825 | 0.20 → 0.08 |
+| OpenBLAS | 3 | last | 118,233 | 102,488 | 0.10 → 0.07 |
+| Accelerate | 461 | first | 181,573 | 100,829 | 0.20 → 0.11 |
+| Accelerate | 461 | last | 102,404 | 102,404 | 0.08 → 0.07 |
+| Accelerate | 1 | first | 194,477 | 101,211 | 0.21 → 0.11 |
+| Accelerate | 1 | last | 102,484 | 102,484 | 0.08 → 0.07 |
+| Accelerate | 2 | first | 191,941 | 100,834 | 0.21 → 0.10 |
+| Accelerate | 2 | last | 102,459 | 102,459 | 0.09 → 0.07 |
+| Accelerate | 3 | first | 239,617 | 100,812 | 0.22 → 0.09 |
+| Accelerate | 3 | last | 108,027 | 102,488 | 0.09 → 0.07 |
+
+With seed 461 and OpenBLAS, the matrix had not been replayed at all:
+eight of its columns were written as they are, and the ordinary blocks
+came under that. Where pinned scalars left rows of a column wrong, least
+squares was tried as well, and found no better ones for any of these
+matrices. With OpenBLAS and Accelerate, that took up to a seventh of the
+limit on moves in a fit with its indicators first, and up to 0.03
+seconds of its save. With R's own BLAS, each matrix took the bytes it took
+before, on macOS arm64 and on x86-64 Windows. So did the weighted fits
+of the limits above, with each of the three. With OpenBLAS the `lm()`
+matrix of `tools/qr-blas.R` went from 187,742 bytes to 168,755, what R's
+own BLAS gives. The test of `tests/suite/test-qr.R` computes a fit of
+4,100 rows that starts with the 19 indicators of a factor, in R
+arithmetic, with its dot products summed in four lanes: it went from
+29,636 bytes to 18,605, against 18,604 for the same fit summed in order.
 
 To compare sizes in one build, write a fit with `RWS_QR=0` and again
 without it:
@@ -377,6 +437,9 @@ other bits than unset.
   the fifth): each an indicator in a fit that starts with them, the
   limit above, which
   [issue #479](https://github.com/kevinushey/rws/issues/479) is about.
+  These were measured before the scalars were pinned, which takes each
+  from what its step left on its row above the diagonal, whatever order
+  the BLAS summed its dot product in.
 - The reference BLAS of Ubuntu 24.04 gave the bytes that R's own gave
   on Windows, for each fit: both round each step twice. Ubuntu 26.04
   builds it for x86-64-v3, which has FMA, and its steps are fused.

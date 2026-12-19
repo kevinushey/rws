@@ -156,7 +156,7 @@ still costs the time of its trial.
 | Missing masks | compact | 10 double columns sharing NAs | 5,856,376 | 5,724,944 | 2% | 77.8 → 106.8 | 15.8 → 5.2 |
 | Missing masks | compact | 10 logical columns sharing NAs | 193,509 | 109,629 | 43% | 18.6 → 46.4 | 0.4 → 3.4 |
 | Row maps | compact | table and a sorted copy | 4,662,489 | 2,756,386 | 41% | 34.1 → 38.1 | 1.4 → 1.4 |
-| Column contexts | compact | random tests and visits, a unit by test and a flag by visit | 272,161 | 249,006 | 9% | 25.4 → 52.3 | 1.8 → 5.1 |
+| Column contexts | compact | random tests and visits, a unit by test and a flag by visit | 272,161 | 249,006 | 9% | 24.9 → 48.4 | 1.7 → 3.5 |
 | Column steps and differences | compact | visits a few common gaps apart, each a few common durations long | 539,202 | 336,202 | 38% | 26.1 → 36.6 | 1.5 → 9.7 |
 | Large dictionaries | compact | 8,000 labels after 100,000 strings | 440,357 | 383,793 | 13% | 22.8 → 25.3 | 3.7 → 3.5 |
 | String deltas | balanced | identifiers and a sorted half | 870,458 | 647,998 | 26% | 11.0 → 10.5 | 21.8 → 21.0 |
@@ -186,7 +186,7 @@ both prediction
 rows, ordered doubles, the grid, per-element scales and mixed radix
 were measured at commit `2121bfa`, large dictionaries at commit
 `3033521`, replayed QR matrices at commit `2543b9d`, and column
-contexts at commit `bfe7bd2`.
+contexts at commit `ed30160`.
 `tools/encodings.R` in the source repository builds the inputs and
 repeats the measurements.
 

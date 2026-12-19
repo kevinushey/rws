@@ -175,31 +175,29 @@ test_that("the data frames of other packages round-trip", {
 
 test_that("a callback can change a column after a row map is planned", {
   skip_if_not_installed("data.table")
-  compression_test({
-    Sys.setenv(RWS_ROW_MAPS = 1)
-    set.seed(917)
-    d <- data.frame(id = sample.int(4096L), x = rnorm(4096L), y = rnorm(4096L))
-    sub <- d[4096:100, ]
-    dt <- data.table::data.table(x = sub$x)
-    sub$x <- dt$x
-    attr(sub$id, "trigger") <- structure(1L, class = "rws_edit_subset")
-    rws_register_wrapper("rws_edit_subset", function(x) {
-      data.table::set(dt, i = 100L, j = "x", value = 42)
-      1L
-    }, identity)
-    on.exit(rws_unregister_wrapper("rws_edit_subset"))
-    bytes <- rws_serialize(list(d, sub), "compact")
-    expect_true(has_row_map(bytes))
-    expect_identical(sub$x[100L], 42)
-    restored <- rws_unserialize(bytes)
-    expect_identical(restored[[2]]$x, sub$x)
-    expect_identical(restored[[2]]$y, sub$y)
+  scope_compression_test(RWS_ROW_MAPS = 1)
+  set.seed(917)
+  d <- data.frame(id = sample.int(4096L), x = rnorm(4096L), y = rnorm(4096L))
+  sub <- d[4096:100, ]
+  dt <- data.table::data.table(x = sub$x)
+  sub$x <- dt$x
+  attr(sub$id, "trigger") <- structure(1L, class = "rws_edit_subset")
+  rws_register_wrapper("rws_edit_subset", function(x) {
+    data.table::set(dt, i = 100L, j = "x", value = 42)
+    1L
+  }, identity)
+  on.exit(rws_unregister_wrapper("rws_edit_subset"), add = TRUE)
+  bytes <- rws_serialize(list(d, sub), "compact")
+  expect_true(has_row_map(bytes))
+  expect_identical(sub$x[100L], 42)
+  restored <- rws_unserialize(bytes)
+  expect_identical(restored[[2]]$x, sub$x)
+  expect_identical(restored[[2]]$y, sub$y)
 
-    # With whole-payload reuse disabled, data.table still opts out.
-    mutable <- data.table::as.data.table(d)
-    expect_false(has_row_map(rws_serialize(list(d, mutable[-1L]), "compact")))
-    expect_false(has_row_map(rws_serialize(list(mutable, d[-1L, ]), "compact")))
-  })
+  # With whole-payload reuse disabled, data.table still opts out.
+  mutable <- data.table::as.data.table(d)
+  expect_false(has_row_map(rws_serialize(list(d, mutable[-1L]), "compact")))
+  expect_false(has_row_map(rws_serialize(list(mutable, d[-1L, ]), "compact")))
 })
 
 test_that("a wrapper changing a column by reference cannot change an independent copy", {
@@ -213,10 +211,7 @@ test_that("a wrapper changing a column by reference cannot change an independent
   rws_register_wrapper("rws_update_column", wrap, identity)
   on.exit(rws_unregister_wrapper("rws_update_column"))
 
-  old <- Sys.getenv("RWS_DEDUP_PAYLOADS", unset = NA_character_)
-  Sys.unsetenv("RWS_DEDUP_PAYLOADS")
-  if (!is.na(old))
-    on.exit(Sys.setenv(RWS_DEDUP_PAYLOADS = old), add = TRUE)
+  scope_envvars("RWS_DEDUP_PAYLOADS")
 
   # An extracted column has no data.table class. Test both a block
   # borrowed until commit and a compressed block already written.
@@ -258,184 +253,177 @@ test_that("a wrapper changing a column by reference cannot change an independent
 
 test_that("a callback cannot change deferred prediction keys", {
   skip_if_not_installed("data.table")
-  compression_test({
-    # Make an extracted column the only predictor, without payload reuse.
-    Sys.unsetenv("RWS_PREDICT")
-    set.seed(254)
-    id <- sample.int(20L, 65536L, TRUE)
-    values <- rnorm(20L)[id]
-    trigger <- structure(1L, class = "rws_edit_key")
-    wrap <- function(x) {
-      data.table::set(dt, i = 100L, j = "a", value = -1L)
-      NULL
-    }
-    rws_register_wrapper("rws_edit_key", wrap, identity)
-    on.exit(rws_unregister_wrapper("rws_edit_key"))
+  # Make an extracted column the only predictor, without payload reuse.
+  scope_compression_test(on = "RWS_PREDICT")
+  set.seed(254)
+  id <- sample.int(20L, 65536L, TRUE)
+  values <- rnorm(20L)[id]
+  trigger <- structure(1L, class = "rws_edit_key")
+  wrap <- function(x) {
+    data.table::set(dt, i = 100L, j = "a", value = -1L)
+    NULL
+  }
+  rws_register_wrapper("rws_edit_key", wrap, identity)
+  on.exit(rws_unregister_wrapper("rws_edit_key"), add = TRUE)
 
-    for (key in list(id, id + 0.125)) {
-      for (write in list(rws_serialize, written_bytes)) {
-        dt <- data.table::data.table(a = key[])
-        bytes <- write(list(dt$a, trigger, values), "balanced")
-        expect_true(dt$a[100L] == -1L)
-        expect_true("predict" %in% written_blocks(bytes)$filter)
-        expect_identical(rws_unserialize(bytes), list(key, NULL, values))
-      }
+  for (key in list(id, id + 0.125)) {
+    for (write in list(rws_serialize, written_bytes)) {
+      dt <- data.table::data.table(a = key[])
+      bytes <- write(list(dt$a, trigger, values), "balanced")
+      expect_true(dt$a[100L] == -1L)
+      expect_true("predict" %in% written_blocks(bytes)$filter)
+      expect_identical(rws_unserialize(bytes), list(key, NULL, values))
     }
-  })
+  }
 })
 
 test_that("a callback cannot change the key of a later derived column", {
   skip_if_not_installed("data.table")
-  compression_test({
-    skip_if_not(packs_decimals())
-    Sys.unsetenv("RWS_DERIVED")
-    set.seed(431)
-    x <- rnorm(65536L)
-    y <- x * 1.8 + 32
-    trigger <- structure(1L, class = "rws_edit_derived_key")
-    wrap <- function(value) {
-      data.table::set(dt, i = 100L, j = "a", value = -1)
-      NULL
-    }
-    rws_register_wrapper("rws_edit_derived_key", wrap, identity)
-    on.exit(rws_unregister_wrapper("rws_edit_derived_key"))
+  scope_compression_test()
+  skip_if_not(packs_decimals())
+  Sys.unsetenv("RWS_DERIVED")
+  set.seed(431)
+  x <- rnorm(65536L)
+  y <- x * 1.8 + 32
+  trigger <- structure(1L, class = "rws_edit_derived_key")
+  wrap <- function(value) {
+    data.table::set(dt, i = 100L, j = "a", value = -1)
+    NULL
+  }
+  rws_register_wrapper("rws_edit_derived_key", wrap, identity)
+  on.exit(rws_unregister_wrapper("rws_edit_derived_key"), add = TRUE)
 
-    # The writer leaves the key in the column until the callback.
-    for (write in list(rws_serialize, written_bytes)) {
-      dt <- data.table::data.table(a = x[])
-      bytes <- write(list(dt$a, trigger, y), "compact")
-      expect_identical(dt$a[100L], -1)
-      expect_true("column" %in% written_blocks(bytes)$filter)
-      expect_true(identical(rws_unserialize(bytes), list(x, NULL, y), num.eq = FALSE, single.NA = FALSE))
-    }
-  })
+  # The writer leaves the key in the column until the callback.
+  for (write in list(rws_serialize, written_bytes)) {
+    dt <- data.table::data.table(a = x[])
+    bytes <- write(list(dt$a, trigger, y), "compact")
+    expect_identical(dt$a[100L], -1)
+    expect_true("column" %in% written_blocks(bytes)$filter)
+    expect_true(identical(rws_unserialize(bytes), list(x, NULL, y), num.eq = FALSE, single.NA = FALSE))
+  }
 })
 
 test_that("a callback cannot change a column written through a row map that is a later key", {
   skip_if_not_installed("data.table")
-  compression_test({
-    skip_if_not(packs_decimals())
-    Sys.unsetenv(c("RWS_ROW_MAPS", "RWS_DERIVED"))
-    set.seed(431)
-    d <- data.frame(x = rnorm(40000L), y = round(50 * rnorm(40000L)))
-    rows <- d$x > -1
-    fit <- lm.fit(cbind(1, d$x[rows]), d$y[rows])
-    r <- fit$residuals
-    fitted <- fit$fitted.values
-    trigger <- structure(1L, class = "rws_edit_mapped_key")
-    wrap <- function(value) {
-      data.table::set(train, i = 100L, j = "y", value = -1)
-      NULL
-    }
-    rws_register_wrapper("rws_edit_mapped_key", wrap, identity)
-    on.exit(rws_unregister_wrapper("rws_edit_mapped_key"))
+  scope_compression_test()
+  skip_if_not(packs_decimals())
+  Sys.unsetenv(c("RWS_ROW_MAPS", "RWS_DERIVED"))
+  set.seed(431)
+  d <- data.frame(x = rnorm(40000L), y = round(50 * rnorm(40000L)))
+  rows <- d$x > -1
+  fit <- lm.fit(cbind(1, d$x[rows]), d$y[rows])
+  r <- fit$residuals
+  fitted <- fit$fitted.values
+  trigger <- structure(1L, class = "rws_edit_mapped_key")
+  wrap <- function(value) {
+    data.table::set(train, i = 100L, j = "y", value = -1)
+    NULL
+  }
+  rws_register_wrapper("rws_edit_mapped_key", wrap, identity)
+  on.exit(rws_unregister_wrapper("rws_edit_mapped_key"), add = TRUE)
 
-    # The fitted values are the response less the residuals, and the
-    # response was written as rows of d$y.
-    for (write in list(rws_serialize, written_bytes)) {
-      train <- d[rows, ]
-      row.names(train) <- NULL
-      response <- train$y[]
-      bytes <- write(list(d, train, r, trigger, fitted), "compact")
-      expect_identical(train$y[100L], -1)
-      expect_true(has_row_map(bytes))
-      expect_true(has_feature(bytes, 37))
-      out <- rws_unserialize(bytes)
-      expect_identical(out[[2]]$y, response)
-      expect_true(identical(out[[5]], fitted, num.eq = FALSE, single.NA = FALSE))
-    }
-  })
+  # The fitted values are the response less the residuals, and the
+  # response was written as rows of d$y.
+  for (write in list(rws_serialize, written_bytes)) {
+    train <- d[rows, ]
+    row.names(train) <- NULL
+    response <- train$y[]
+    bytes <- write(list(d, train, r, trigger, fitted), "compact")
+    expect_identical(train$y[100L], -1)
+    expect_true(has_row_map(bytes))
+    expect_true(has_feature(bytes, 37))
+    out <- rws_unserialize(bytes)
+    expect_identical(out[[2]]$y, response)
+    expect_true(identical(out[[5]], fitted, num.eq = FALSE, single.NA = FALSE))
+  }
 })
 
 test_that("an unwrap method cannot change the key of a later derived column", {
   skip_if_not_installed("data.table")
-  compression_test({
-    skip_if_not(packs_decimals())
-    Sys.unsetenv("RWS_DERIVED")
-    set.seed(441)
-    d <- data.frame(a = rnorm(65536L))
-    y <- d$a * 1.8 + 32
-    trigger <- structure(1L, class = "rws_edit_read_key")
+  scope_compression_test()
+  skip_if_not(packs_decimals())
+  Sys.unsetenv("RWS_DERIVED")
+  set.seed(441)
+  d <- data.frame(a = rnorm(65536L))
+  y <- d$a * 1.8 + 32
+  trigger <- structure(1L, class = "rws_edit_read_key")
 
-    # What is written for the trigger refers to the table, so its unwrap
-    # method is given the table that the reader has made by then.
-    wrap <- function(value) list(d)
-    unwrap <- function(value) {
-      data.table::set(value[[1L]], i = 100L, j = "a", value = -1)
-      NULL
-    }
-    rws_register_wrapper("rws_edit_read_key", wrap, unwrap)
-    on.exit(rws_unregister_wrapper("rws_edit_read_key"))
+  # What is written for the trigger refers to the table, so its unwrap
+  # method is given the table that the reader has made by then.
+  wrap <- function(value) list(d)
+  unwrap <- function(value) {
+    data.table::set(value[[1L]], i = 100L, j = "a", value = -1)
+    NULL
+  }
+  rws_register_wrapper("rws_edit_read_key", wrap, unwrap)
+  on.exit(rws_unregister_wrapper("rws_edit_read_key"), add = TRUE)
 
-    bytes <- rws_serialize(list(d, trigger, y), "compact")
-    expect_true("column" %in% written_blocks(bytes)$filter)
-    out <- rws_unserialize(bytes)
-    expect_identical(out[[1]]$a[100L], -1)
-    expect_identical(out[[1]]$a[-100L], d$a[-100L])
-    expect_true(identical(out[[3]], y, num.eq = FALSE, single.NA = FALSE))
-  })
+  bytes <- rws_serialize(list(d, trigger, y), "compact")
+  expect_true("column" %in% written_blocks(bytes)$filter)
+  out <- rws_unserialize(bytes)
+  expect_identical(out[[1]]$a[100L], -1)
+  expect_identical(out[[1]]$a[-100L], d$a[-100L])
+  expect_true(identical(out[[3]], y, num.eq = FALSE, single.NA = FALSE))
 })
 
 test_that("R's unserialization cannot change the key of a later derived column", {
-  compression_test({
-    skip_if_not(packs_decimals())
-    Sys.unsetenv("RWS_DERIVED")
-    set.seed(441)
-    x <- rnorm(65536L)
-    y <- x * 1.8 + 32
+  scope_compression_test()
+  skip_if_not(packs_decimals())
+  Sys.unsetenv("RWS_DERIVED")
+  set.seed(441)
+  x <- rnorm(65536L)
+  y <- x * 1.8 + 32
 
-    # What R writes of the vector refers to the environment, and so to
-    # 'x': the class's Unserialize method is given the 'x' that the reader
-    # has made by then, and changes it. The environment has no parent, or
-    # this one would be read with it, and 'y' before the method runs.
-    state <- new.env(parent = emptyenv())
-    state$value <- x
-    changing <- changing_state(state)
+  # What R writes of the vector refers to the environment, and so to
+  # 'x': the class's Unserialize method is given the 'x' that the reader
+  # has made by then, and changes it. The environment has no parent, or
+  # this one would be read with it, and 'y' before the method runs.
+  state <- new.env(parent = emptyenv())
+  state$value <- x
+  changing <- changing_state(state)
 
-    bytes <- rws_serialize(list(x, changing, y), "compact")
-    expect_true("column" %in% written_blocks(bytes)$filter)
-    out <- rws_unserialize(bytes)
-    expect_identical(out[[1]][100L], -1)
-    expect_identical(out[[1]][-100L], x[-100L])
-    expect_true(identical(out[[3]], y, num.eq = FALSE, single.NA = FALSE))
+  bytes <- rws_serialize(list(x, changing, y), "compact")
+  expect_true("column" %in% written_blocks(bytes)$filter)
+  out <- rws_unserialize(bytes)
+  expect_identical(out[[1]][100L], -1)
+  expect_identical(out[[1]][-100L], x[-100L])
+  expect_true(identical(out[[3]], y, num.eq = FALSE, single.NA = FALSE))
 
-    # the vector in memory was not changed, only the one that was read
-    expect_false(x[100L] == -1)
-  })
+  # the vector in memory was not changed, only the one that was read
+  expect_false(x[100L] == -1)
 })
 
 test_that("an unwrap method cannot change a column read through a row map that is a later key", {
   skip_if_not_installed("data.table")
-  compression_test({
-    skip_if_not(packs_decimals())
-    Sys.unsetenv(c("RWS_ROW_MAPS", "RWS_DERIVED"))
-    set.seed(431)
-    d <- data.frame(x = rnorm(40000L), y = round(50 * rnorm(40000L)))
-    rows <- d$x > -1
-    fit <- lm.fit(cbind(1, d$x[rows]), d$y[rows])
-    r <- fit$residuals
-    fitted <- fit$fitted.values
-    train <- d[rows, ]
-    row.names(train) <- NULL
-    trigger <- structure(1L, class = "rws_edit_read_mapped_key")
-    wrap <- function(value) list(train)
-    unwrap <- function(value) {
-      data.table::set(value[[1L]], i = 100L, j = "y", value = -1)
-      NULL
-    }
-    rws_register_wrapper("rws_edit_read_mapped_key", wrap, unwrap)
-    on.exit(rws_unregister_wrapper("rws_edit_read_mapped_key"))
+  scope_compression_test()
+  skip_if_not(packs_decimals())
+  Sys.unsetenv(c("RWS_ROW_MAPS", "RWS_DERIVED"))
+  set.seed(431)
+  d <- data.frame(x = rnorm(40000L), y = round(50 * rnorm(40000L)))
+  rows <- d$x > -1
+  fit <- lm.fit(cbind(1, d$x[rows]), d$y[rows])
+  r <- fit$residuals
+  fitted <- fit$fitted.values
+  train <- d[rows, ]
+  row.names(train) <- NULL
+  trigger <- structure(1L, class = "rws_edit_read_mapped_key")
+  wrap <- function(value) list(train)
+  unwrap <- function(value) {
+    data.table::set(value[[1L]], i = 100L, j = "y", value = -1)
+    NULL
+  }
+  rws_register_wrapper("rws_edit_read_mapped_key", wrap, unwrap)
+  on.exit(rws_unregister_wrapper("rws_edit_read_mapped_key"), add = TRUE)
 
-    # The fitted values are the response less the residuals, and the
-    # response was read as rows of d$y.
-    bytes <- rws_serialize(list(d, train, r, trigger, fitted), "compact")
-    expect_true(has_row_map(bytes))
-    expect_true(has_feature(bytes, 37))
-    out <- rws_unserialize(bytes)
-    expect_identical(out[[2]]$y[100L], -1)
-    expect_identical(out[[2]]$y[-100L], train$y[-100L])
-    expect_true(identical(out[[5]], fitted, num.eq = FALSE, single.NA = FALSE))
-  })
+  # The fitted values are the response less the residuals, and the
+  # response was read as rows of d$y.
+  bytes <- rws_serialize(list(d, train, r, trigger, fitted), "compact")
+  expect_true(has_row_map(bytes))
+  expect_true(has_feature(bytes, 37))
+  out <- rws_unserialize(bytes)
+  expect_identical(out[[2]]$y[100L], -1)
+  expect_identical(out[[2]]$y[-100L], train$y[-100L])
+  expect_true(identical(out[[5]], fitted, num.eq = FALSE, single.NA = FALSE))
 })
 
 test_that("vectors of classes from other packages round-trip", {

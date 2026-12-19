@@ -13,16 +13,51 @@ set_compression_switches <- function(value, switches = compression_switches) {
   do.call(Sys.setenv, as.list(setNames(rep(value, length(switches)), switches)))
 }
 
-# Isolate individual methods even when compact would try all of them.
-compression_test <- function(code) {
-  old <- Sys.getenv(compression_switches, unset = NA_character_)
-  on.exit({
-    Sys.unsetenv(compression_switches)
-    if (any(!is.na(old)))
-      do.call(Sys.setenv, as.list(old[!is.na(old)]))
-  })
-  set_compression_switches("0")
-  force(code)
+# Unsets the environment variables in 'unset', sets those named in '...',
+# and puts every one of them back as it was when 'frame' ends: one that was
+# unset is unset again, whatever was done to it in between.
+scope_envvars <- function(unset = character(), ..., frame = parent.frame()) {
+  set <- list(...)
+  stopifnot(
+    is.character(unset),
+    length(set) == 0L || all(nzchar(names(set)))
+  )
+
+  # Sys.getenv() of no names at all gives every variable
+  vars <- union(unset, names(set))
+  stopifnot(length(vars) > 0L)
+
+  old <- Sys.getenv(vars, unset = NA_character_, names = TRUE)
+
+  # after = FALSE, so that the scopes of a frame end in the reverse order
+  # of their start, and the first one puts back what was there before it
+  do.call(on.exit, list(call("restore_envvars", old), TRUE, FALSE), envir = frame)
+
+  Sys.unsetenv(unset)
+  if (length(set))
+    do.call(Sys.setenv, set)
+
+  invisible(old)
+}
+
+restore_envvars <- function(old) {
+  Sys.unsetenv(names(old)[is.na(old)])
+  if (any(!is.na(old)))
+    do.call(Sys.setenv, as.list(old[!is.na(old)]))
+}
+
+# Turns off every compression switch but those in 'on', to isolate methods
+# even when compact would try all of them, and sets the variables in '...',
+# until 'frame' ends. A switch in 'on' is left unset, so that its method
+# works as it does by default; RWS_DELTA = 1 in '...', for one, forces a
+# full search even in balanced mode, unlike leaving it unset.
+scope_compression_test <- function(on = character(), ..., frame = parent.frame()) {
+  stopifnot(all(on %in% compression_switches))
+
+  set <- list(...)
+  off <- setdiff(compression_switches, c(on, names(set)))
+  switches <- as.list(setNames(rep("0", length(off)), off))
+  do.call(scope_envvars, c(list(on), switches, set, list(frame = frame)))
 }
 
 hex_keys <- function(n) {

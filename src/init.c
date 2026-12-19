@@ -601,9 +601,11 @@ static SEXP r_rws_diagnostics(SEXP object)
 
 /*
  * What the numbers 'symbols', from zero and in order of first use, are
- * range-coded to as a column of 'distinct' values whose 'levels' contexts
- * are each the row before, with 'model' as the model byte; see
- * src/rws-contexts.c. Tests build streams from them.
+ * range-coded to as a column of 'distinct' values with 'model' as the
+ * model byte; see src/rws-contexts.c. 'levels' is the number of contexts,
+ * each the row before, or a list of them, each NULL for the row before or
+ * an integer vector of a key's ids, one for each symbol. Tests build
+ * streams from them.
  */
 static SEXP r_rws_context_bytes(SEXP symbols, SEXP distinct, SEXP model, SEXP levels)
 {
@@ -611,12 +613,21 @@ static SEXP r_rws_context_bytes(SEXP symbols, SEXP distinct, SEXP model, SEXP le
     Rf_error("'symbols' must be an integer vector");
   int count = Rf_asInteger(distinct);
   int byte = Rf_asInteger(model);
-  int depth = Rf_asInteger(levels);
+  int depth = TYPEOF(levels) == VECSXP ? (int) XLENGTH(levels) : Rf_asInteger(levels);
   if (count < 1 || byte < 0 || byte > 255 || depth < 0 || depth > RWS_CONTEXT_LEVELS)
     Rf_error("invalid 'distinct', 'model' or 'levels'");
 
   const int* values = INTEGER(symbols);
   R_xlen_t n = XLENGTH(symbols);
+  const uint32_t* ids[RWS_CONTEXT_LEVELS] = { NULL };
+  for (int j = 0; TYPEOF(levels) == VECSXP && j < depth; j++) {
+    SEXP key = VECTOR_ELT(levels, j);
+    if (key == R_NilValue)
+      continue;
+    if (TYPEOF(key) != INTSXP || XLENGTH(key) != n)
+      Rf_error("a key of 'levels' must be an integer vector as long as 'symbols'");
+    ids[j] = (const uint32_t*) INTEGER(key);
+  }
   int next = 0;
   for (R_xlen_t i = 0; i < n; i++) {
     if (values[i] < 0 || values[i] > next || values[i] >= count)
@@ -627,7 +638,7 @@ static SEXP r_rws_context_bytes(SEXP symbols, SEXP distinct, SEXP model, SEXP le
 
   size_t size;
   uint8_t* coded = rws_context_bytes((const uint32_t*) values, (size_t) n, (size_t) count, (unsigned) byte,
-                                     (unsigned) depth, &size);
+                                     (unsigned) depth, ids, &size);
   SEXP result = Rf_allocVector(RAWSXP, (R_xlen_t) size);
   memcpy(RAW(result), coded, size);
   free(coded);

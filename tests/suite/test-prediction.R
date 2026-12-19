@@ -1,44 +1,43 @@
 source("fixtures/values.R", local = TRUE)
 
 test_that("byte alignment can help Zstandard without changing the format", {
-  compression_test({
-    set.seed(531)
-    x <- as.double(sample(c(0:59, rep(c(0, 15, 30, 45), 30)), 65536, TRUE))
-    compare <- function(values, bits, method = NULL) {
-      Sys.setenv(RWS_ALIGN = 0, RWS_PREDICT = 0)
-      before <- rws_serialize(values, TRUE)
-      Sys.setenv(RWS_ALIGN = 1)
-      aligned <- rws_serialize(values, TRUE)
-      expect_lt(length(aligned), length(before))
-      expect_identical(file_header(aligned), file_header(before))
-      expect_identical(utils::tail(packings(values)$bits, 2), rep(bits, 2))
-      expect_true(identical(rws_unserialize(aligned), values, num.eq = FALSE, single.NA = FALSE))
-      expect_serialized_as_written(values, TRUE)
+  scope_compression_test()
+  set.seed(531)
+  x <- as.double(sample(c(0:59, rep(c(0, 15, 30, 45), 30)), 65536, TRUE))
+  compare <- function(values, bits, method = NULL) {
+    Sys.setenv(RWS_ALIGN = 0, RWS_PREDICT = 0)
+    before <- rws_serialize(values, TRUE)
+    Sys.setenv(RWS_ALIGN = 1)
+    aligned <- rws_serialize(values, TRUE)
+    expect_lt(length(aligned), length(before))
+    expect_identical(file_header(aligned), file_header(before))
+    expect_identical(utils::tail(packings(values)$bits, 2), rep(bits, 2))
+    expect_true(identical(rws_unserialize(aligned), values, num.eq = FALSE, single.NA = FALSE))
+    expect_serialized_as_written(values, TRUE)
 
-      Sys.setenv(RWS_ALIGN = 0, RWS_PREDICT = 1)
-      predicted <- rws_serialize(values, TRUE)
-      Sys.setenv(RWS_ALIGN = 1)
-      both <- rws_serialize(values, TRUE)
-      blocks <- written_blocks(both)
-      if (is.null(method)) {
-        expect_lt(length(aligned), length(predicted))
-        expect_true(identical(both, aligned))
-        expect_identical(blocks$bits[blocks$filter == "pack"], rep(bits, 2))
-      } else {
-        expect_lt(length(predicted), length(aligned))
-        expect_true(identical(both, predicted))
-        at <- blocks$payload[blocks$filter == "predict"]
-        expect_identical(as.integer(both[at]), rep(method, 2))
-      }
-      expect_true(identical(rws_unserialize(both), values, num.eq = FALSE, single.NA = FALSE))
-      expect_serialized_as_written(values, TRUE)
+    Sys.setenv(RWS_ALIGN = 0, RWS_PREDICT = 1)
+    predicted <- rws_serialize(values, TRUE)
+    Sys.setenv(RWS_ALIGN = 1)
+    both <- rws_serialize(values, TRUE)
+    blocks <- written_blocks(both)
+    if (is.null(method)) {
+      expect_lt(length(aligned), length(predicted))
+      expect_true(identical(both, aligned))
+      expect_identical(blocks$bits[blocks$filter == "pack"], rep(bits, 2))
+    } else {
+      expect_lt(length(predicted), length(aligned))
+      expect_true(identical(both, predicted))
+      at <- blocks$payload[blocks$filter == "predict"]
+      expect_identical(as.integer(both[at]), rep(method, 2))
     }
-    compare(x, 8)
-    compare(x * 10, 16, 1L)                # common stride
-    compare(list(as.integer(x), x), 8, 3L) # keyed lookup
-    Sys.unsetenv("RWS_PREDICT")
-    expect_compressed_roundtrip(replace(x, c(2L, 15L), c(NA_real_, -0)))
-  })
+    expect_true(identical(rws_unserialize(both), values, num.eq = FALSE, single.NA = FALSE))
+    expect_serialized_as_written(values, TRUE)
+  }
+  compare(x, 8)
+  compare(x * 10, 16, 1L)                # common stride
+  compare(list(as.integer(x), x), 8, 3L) # keyed lookup
+  Sys.unsetenv("RWS_PREDICT")
+  expect_compressed_roundtrip(replace(x, c(2L, 15L), c(NA_real_, -0)))
 })
 
 check_prediction <- function(x, method) {
@@ -63,194 +62,188 @@ check_prediction <- function(x, method) {
 }
 
 test_that("scaled and adjacent values retain signs, skips and block boundaries", {
-  compression_test({
-    set.seed(532)
-    x <- cumsum(sample(0:2, 131103, TRUE))
-    x[c(1, 200, 65536, 65537)] <- NA_integer_
-    check_prediction(x, "adjacent")
-    times <- as.double(sample.int(10000L, 65539, TRUE)) * 3600
-    times[seq(2, length(times), by = 2)] <- -times[seq(2, length(times), by = 2)]
-    for (special in list(NA_real_, -0, NaN, Inf, pi, -2147483648)) {
-      times[c(1, 32768, 32769)] <- special
-      check_prediction(times, "stride")
-    }
+  scope_compression_test()
+  set.seed(532)
+  x <- cumsum(sample(0:2, 131103, TRUE))
+  x[c(1, 200, 65536, 65537)] <- NA_integer_
+  check_prediction(x, "adjacent")
+  times <- as.double(sample.int(10000L, 65539, TRUE)) * 3600
+  times[seq(2, length(times), by = 2)] <- -times[seq(2, length(times), by = 2)]
+  for (special in list(NA_real_, -0, NaN, Inf, pi, -2147483648)) {
+    times[c(1, 32768, 32769)] <- special
+    check_prediction(times, "stride")
+  }
 
-    a <- sample.int(2000L, 65539, TRUE)
-    b <- sample.int(2000L, 65539, TRUE)
-    check_prediction(list(a, b, replace(a - b, 3, NA_integer_)), "difference")
-    check_prediction(list(as.double(a), as.double(b), as.double(a - b)), "difference")
+  a <- sample.int(2000L, 65539, TRUE)
+  b <- sample.int(2000L, 65539, TRUE)
+  check_prediction(list(a, b, replace(a - b, 3, NA_integer_)), "difference")
+  check_prediction(list(as.double(a), as.double(b), as.double(a - b)), "difference")
 
-    # The reserved residual pattern must disqualify a trial.
-    x[1:2] <- c(1L, -2147483647L)
-    Sys.setenv(RWS_PREDICT = 1)
-    expect_compressed_roundtrip(x)
-    expect_compressed_roundtrip(random_doubles(65536))
-  })
+  # The reserved residual pattern must disqualify a trial.
+  x[1:2] <- c(1L, -2147483647L)
+  Sys.setenv(RWS_PREDICT = 1)
+  expect_compressed_roundtrip(x)
+  expect_compressed_roundtrip(random_doubles(65536))
 })
 
 test_that("tuple keys preserve exceptions, dictionary ids, sharing and attributes", {
-  compression_test({
-    set.seed(533)
-    n <- 131075L
-    a <- sample.int(5L, n, TRUE)
-    b <- sample.int(5L, n, TRUE)
-    third <- sample.int(5L, n, TRUE)
-    id <- a + 5L * (b - 1L) + 25L * (third - 1L)
-    values <- runif(125)[id]
-    values[c(1, 10, 32769, 65536, 70000, n)] <- c(-0, NA_real_, NaN, -NaN, Inf, -Inf)
-    attr(values, "key") <- a
-    x <- list(a, c(letters[1:4], NA_character_)[b], as.double(third), values, values, values[])
-    # Inspect the first values column in isolation from its later copies.
-    # Method 3 uses the integer, dictionary and double keys, oldest first.
-    Sys.setenv(RWS_PREDICT = 1)
-    bytes <- rws_serialize(x[1:4], TRUE)
-    blocks <- written_blocks(bytes)
-    at <- blocks$payload[match("predict", blocks$filter)]
-    expect_identical(bytes[at + 0:3], as.raw(c(3, 3, 2, 1)))
+  scope_compression_test()
+  set.seed(533)
+  n <- 131075L
+  a <- sample.int(5L, n, TRUE)
+  b <- sample.int(5L, n, TRUE)
+  third <- sample.int(5L, n, TRUE)
+  id <- a + 5L * (b - 1L) + 25L * (third - 1L)
+  values <- runif(125)[id]
+  values[c(1, 10, 32769, 65536, 70000, n)] <- c(-0, NA_real_, NaN, -NaN, Inf, -Inf)
+  attr(values, "key") <- a
+  x <- list(a, c(letters[1:4], NA_character_)[b], as.double(third), values, values, values[])
+  # Inspect the first values column in isolation from its later copies.
+  # Method 3 uses the integer, dictionary and double keys, oldest first.
+  Sys.setenv(RWS_PREDICT = 1)
+  bytes <- rws_serialize(x[1:4], TRUE)
+  blocks <- written_blocks(bytes)
+  at <- blocks$payload[match("predict", blocks$filter)]
+  expect_identical(bytes[at + 0:3], as.raw(c(3, 3, 2, 1)))
 
-    y <- check_prediction(x, "lookup")
-    expect_true(same_object(y[[4]], y[[5]]))
-    expect_false(same_object(y[[4]], y[[6]]))
-    expect_true(same_object(y[[1]], attr(y[[4]], "key")))
+  y <- check_prediction(x, "lookup")
+  expect_true(same_object(y[[4]], y[[5]]))
+  expect_false(same_object(y[[4]], y[[6]]))
+  expect_true(same_object(y[[1]], attr(y[[4]], "key")))
 
-    # The integer and its high-bit variant share a 16-bit key.
-    key <- a + sample(c(0L, 65536L), n, TRUE, prob = c(0.99, 0.01))
-    check_prediction(list(key, as.integer(key %% 463L)), "lookup")
+  # The integer and its high-bit variant share a 16-bit key.
+  key <- a + sample(c(0L, 65536L), n, TRUE, prob = c(0.99, 0.01))
+  check_prediction(list(key, as.integer(key %% 463L)), "lookup")
 
-    path <- tempfile()
-    on.exit(unlink(path), add = TRUE)
-    Sys.setenv(RWS_PREDICT = 1)
-    rws_save(path, envir = list2env(list(x = x, y = values)), compress = TRUE)
-    Sys.unsetenv("RWS_PREDICT")
-    out <- new.env()
-    rws_load(path, envir = out)
-    expect_true(same_object(out$x[[4]], out$y))
-    expect_true(identical(x, out$x, num.eq = FALSE, single.NA = FALSE))
-  })
+  path <- tempfile()
+  on.exit(unlink(path), add = TRUE)
+  Sys.setenv(RWS_PREDICT = 1)
+  rws_save(path, envir = list2env(list(x = x, y = values)), compress = TRUE)
+  Sys.unsetenv("RWS_PREDICT")
+  out <- new.env()
+  rws_load(path, envir = out)
+  expect_true(same_object(out$x[[4]], out$y))
+  expect_true(identical(x, out$x, num.eq = FALSE, single.NA = FALSE))
 })
 
 test_that("prediction competes with subdivision in both compression modes", {
-  compression_test({
-    set.seed(98)
-    key <- sample.int(31L, 65536, TRUE)
-    values <- key + rep(c(0L, 1000000L), each = 32768)
-    pair <- list(key, values)
-    for (mode in list(TRUE, "compact")) {
-      Sys.setenv(RWS_PREDICT = 0)
-      split <- rws_serialize(values, mode)
-      before <- rws_serialize(pair, mode)
-      expect_identical(sum(written_blocks(before)$size == 32768), 8L)
+  scope_compression_test()
+  set.seed(98)
+  key <- sample.int(31L, 65536, TRUE)
+  values <- key + rep(c(0L, 1000000L), each = 32768)
+  pair <- list(key, values)
+  for (mode in list(TRUE, "compact")) {
+    Sys.setenv(RWS_PREDICT = 0)
+    split <- rws_serialize(values, mode)
+    before <- rws_serialize(pair, mode)
+    expect_identical(sum(written_blocks(before)$size == 32768), 8L)
 
-      # The two ranges pack separately until the key makes a single
-      # lookup cheaper. Trying the split must preserve the method byte.
-      Sys.setenv(RWS_PREDICT = 1)
-      expect_true(identical(rws_serialize(values, mode), split))
-      bytes <- rws_serialize(pair, mode)
-      expect_lt(length(bytes), length(before))
-      blocks <- written_blocks(bytes)
-      expect_identical(bytes[blocks$payload[blocks$filter == "predict"]], as.raw(3))
-      expect_identical(rws_unserialize(bytes), pair)
-      expect_serialized_as_written(pair, mode)
-    }
-    # The losing split leaves one key, followed by its attribute key.
-    Sys.setenv(RWS_DEDUP_PAYLOADS = 1)
-    attribute_key <- sample.int(16L, length(key), TRUE)
-    attr(values, "key") <- attribute_key
-    dependent <- runif(16L)[attribute_key]
-    copy <- as.integer(values)
-    # Only key, values, its attribute and dependent should move earlier.
-    earlier <- sample.int(31L, 8192L, TRUE)
-    later <- list(earlier, key, values, copy, dependent, runif(31L)[earlier])
-    bytes <- rws_serialize(later)
+    # The two ranges pack separately until the key makes a single
+    # lookup cheaper. Trying the split must preserve the method byte.
+    Sys.setenv(RWS_PREDICT = 1)
+    expect_true(identical(rws_serialize(values, mode), split))
+    bytes <- rws_serialize(pair, mode)
+    expect_lt(length(bytes), length(before))
     blocks <- written_blocks(bytes)
-    at <- blocks$payload[blocks$filter == "predict"]
-    expect_true(has_feature(bytes, 5))
-    expect_identical(bytes[at + 1L], as.raw(c(1, 1, 1, 5)))
-    expect_identical(bytes, written_bytes(later, TRUE))
-    expect_identical(rws_unserialize(bytes), later)
-    expect_identical(.Call(rws:::r_rws_diagnostics, pair)[["lookup"]], 1)
-  })
+    expect_identical(bytes[blocks$payload[blocks$filter == "predict"]], as.raw(3))
+    expect_identical(rws_unserialize(bytes), pair)
+    expect_serialized_as_written(pair, mode)
+  }
+  # The losing split leaves one key, followed by its attribute key.
+  Sys.setenv(RWS_DEDUP_PAYLOADS = 1)
+  attribute_key <- sample.int(16L, length(key), TRUE)
+  attr(values, "key") <- attribute_key
+  dependent <- runif(16L)[attribute_key]
+  copy <- as.integer(values)
+  # Only key, values, its attribute and dependent should move earlier.
+  earlier <- sample.int(31L, 8192L, TRUE)
+  later <- list(earlier, key, values, copy, dependent, runif(31L)[earlier])
+  bytes <- rws_serialize(later)
+  blocks <- written_blocks(bytes)
+  at <- blocks$payload[blocks$filter == "predict"]
+  expect_true(has_feature(bytes, 5))
+  expect_identical(bytes[at + 1L], as.raw(c(1, 1, 1, 5)))
+  expect_identical(bytes, written_bytes(later, TRUE))
+  expect_identical(rws_unserialize(bytes), later)
+  expect_identical(.Call(rws:::r_rws_diagnostics, pair)[["lookup"]], 1)
 })
 
 test_that("leading constants leave key selection to the first varying block", {
-  compression_test({
-    set.seed(535)
-    n <- 32768L
-    key <- sample.int(32L, 2L * n, TRUE)
-    values <- c(numeric(n), runif(32)[key[n + seq_len(n)]])
-    x <- list(key, values)
-    check_prediction(x, "lookup")
-    Sys.setenv(RWS_PREDICT = 1)
-    blocks <- written_blocks(rws_serialize(x, TRUE))
-    blocks <- blocks[blocks$size == 2^18, ]
-    expect_identical(utils::tail(blocks$filter, 2), c("pack", "predict"))
-    expect_identical(utils::tail(blocks$bits, 2)[1], 0)
-  })
+  scope_compression_test()
+  set.seed(535)
+  n <- 32768L
+  key <- sample.int(32L, 2L * n, TRUE)
+  values <- c(numeric(n), runif(32)[key[n + seq_len(n)]])
+  x <- list(key, values)
+  check_prediction(x, "lookup")
+  Sys.setenv(RWS_PREDICT = 1)
+  blocks <- written_blocks(rws_serialize(x, TRUE))
+  blocks <- blocks[blocks$size == 2^18, ]
+  expect_identical(utils::tail(blocks$filter, 2), c("pack", "predict"))
+  expect_identical(utils::tail(blocks$bits, 2)[1], 0)
 })
 
 test_that("only the last twenty eligible literal payloads supply keys", {
-  compression_test({
-    set.seed(536)
-    key <- sample.int(10L, 4096, TRUE)
-    values <- runif(10)[key]
-    # Fill the history before inserting the only equal-length key.
-    earlier <- lapply(1:20, function(i) integer(1024 + i))
-    later <- lapply(1:20, function(i) integer(4096 + i))
-    retained <- c(earlier, list(key), later[1:19], list(values))
-    evicted <- c(earlier, list(key), later, list(values))
-    Sys.setenv(RWS_PREDICT = 1)
-    bytes <- rws_serialize(retained, TRUE)
-    blocks <- written_blocks(bytes)
-    at <- blocks$payload[blocks$filter == "predict"]
-    expect_length(at, 1L)
-    expect_identical(bytes[at + 0:3], as.raw(c(3, 20, 0, 0)))
-    expect_identical(rws_unserialize(bytes), retained)
-    expect_identical(.Call(rws:::r_rws_diagnostics, evicted)[["lookup"]], 0)
-    expect_compressed_roundtrip(evicted)
+  scope_compression_test()
+  set.seed(536)
+  key <- sample.int(10L, 4096, TRUE)
+  values <- runif(10)[key]
+  # Fill the history before inserting the only equal-length key.
+  earlier <- lapply(1:20, function(i) integer(1024 + i))
+  later <- lapply(1:20, function(i) integer(4096 + i))
+  retained <- c(earlier, list(key), later[1:19], list(values))
+  evicted <- c(earlier, list(key), later, list(values))
+  Sys.setenv(RWS_PREDICT = 1)
+  bytes <- rws_serialize(retained, TRUE)
+  blocks <- written_blocks(bytes)
+  at <- blocks$payload[blocks$filter == "predict"]
+  expect_length(at, 1L)
+  expect_identical(bytes[at + 0:3], as.raw(c(3, 20, 0, 0)))
+  expect_identical(rws_unserialize(bytes), retained)
+  expect_identical(.Call(rws:::r_rws_diagnostics, evicted)[["lookup"]], 0)
+  expect_compressed_roundtrip(evicted)
 
-    # Referencing a prior literal does not insert another key.
-    Sys.setenv(RWS_DEDUP_PAYLOADS = 1)
-    repeated <- c(earlier, list(key), later[1:19], list(later[[5]][], values))
-    bytes <- rws_serialize(repeated, TRUE)
-    expect_true(has_feature(bytes, 5))
-    expect_identical(.Call(rws:::r_rws_diagnostics, repeated)[["lookup"]], 1)
-    expect_identical(rws_unserialize(bytes), repeated)
-    expect_serialized_as_written(repeated, TRUE)
-  })
+  # Referencing a prior literal does not insert another key.
+  Sys.setenv(RWS_DEDUP_PAYLOADS = 1)
+  repeated <- c(earlier, list(key), later[1:19], list(later[[5]][], values))
+  bytes <- rws_serialize(repeated, TRUE)
+  expect_true(has_feature(bytes, 5))
+  expect_identical(.Call(rws:::r_rws_diagnostics, repeated)[["lookup"]], 1)
+  expect_identical(rws_unserialize(bytes), repeated)
+  expect_serialized_as_written(repeated, TRUE)
 })
 
 test_that("prediction history stays synchronized on long tails", {
-  compression_test({
-    set.seed(534)
-    key <- sample.int(10L, 524288L + 65537L, TRUE)
-    values <- runif(10L)[key]
-    unrelated <- lapply(1:23, function(i) sample.int(10L, 1024L + i, TRUE))
-    x <- c(list(key, values), unrelated, list(letters[key], as.integer(key * 10L)))
-    check_prediction(x, "lookup")
+  scope_compression_test()
+  set.seed(534)
+  key <- sample.int(10L, 524288L + 65537L, TRUE)
+  values <- runif(10L)[key]
+  unrelated <- lapply(1:23, function(i) sample.int(10L, 1024L + i, TRUE))
+  x <- c(list(key, values), unrelated, list(letters[key], as.integer(key * 10L)))
+  check_prediction(x, "lookup")
 
-    # Only values can use a previous column in this pair. Check every
-    # keyed prediction through the last retained row. Other methods
-    # remain available for the two full blocks beyond the history.
-    Sys.setenv(RWS_PREDICT = 1)
-    bytes <- rws_serialize(list(key, values), TRUE)
-    blocks <- written_blocks(bytes)
-    at <- blocks$payload[blocks$filter == "predict"]
-    keyed <- at[as.integer(bytes[at]) %in% c(2L, 3L)]
-    offsets <- vapply(keyed, function(i) {
-      expect_identical(bytes[i + 0:3], as.raw(c(3, 1, 0, 0)))
-      readBin(bytes[i + 4:7], integer(), n = 1L)
-    }, integer(1))
-    expect_identical(offsets, seq.int(0L, 524287L, by = 32768L))
-    expect_identical(rws_unserialize(bytes), list(key, values))
+  # Only values can use a previous column in this pair. Check every
+  # keyed prediction through the last retained row. Other methods
+  # remain available for the two full blocks beyond the history.
+  Sys.setenv(RWS_PREDICT = 1)
+  bytes <- rws_serialize(list(key, values), TRUE)
+  blocks <- written_blocks(bytes)
+  at <- blocks$payload[blocks$filter == "predict"]
+  keyed <- at[as.integer(bytes[at]) %in% c(2L, 3L)]
+  offsets <- vapply(keyed, function(i) {
+    expect_identical(bytes[i + 0:3], as.raw(c(3, 1, 0, 0)))
+    readBin(bytes[i + 4:7], integer(), n = 1L)
+  }, integer(1))
+  expect_identical(offsets, seq.int(0L, 524287L, by = 32768L))
+  expect_identical(rws_unserialize(bytes), list(key, values))
 
-    Sys.unsetenv("RWS_PREDICT")
-    noise <- runif(32768)
-    plain <- rws_serialize(x, compress = FALSE)
-    normal <- rws_serialize(noise, TRUE)
-    Sys.setenv(RWS_PREDICT = 1, RWS_ALIGN = 1)
-    expect_identical(rws_serialize(noise, TRUE), normal)
-    expect_identical(rws_serialize(x, compress = FALSE), plain)
-  })
+  Sys.unsetenv("RWS_PREDICT")
+  noise <- runif(32768)
+  plain <- rws_serialize(x, compress = FALSE)
+  normal <- rws_serialize(noise, TRUE)
+  Sys.setenv(RWS_PREDICT = 1, RWS_ALIGN = 1)
+  expect_identical(rws_serialize(noise, TRUE), normal)
+  expect_identical(rws_serialize(x, compress = FALSE), plain)
 })
 
 test_that("prediction blocks require valid keys, strides and residuals", {

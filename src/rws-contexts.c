@@ -377,15 +377,27 @@ static uint64_t tree_before(const uint32_t* tree, uint32_t at)
   return sum;
 }
 
+/* The highest power of two no greater than 'size', or 0 for 0. */
+static uint32_t highest_power(uint32_t size)
+{
+  if (size == 0)
+    return 0;
+#if defined(__GNUC__) || defined(__clang__)
+  return UINT32_C(1) << (31 - __builtin_clz(size));
+#else
+  uint32_t power = 1;
+  while (power <= size / 2)
+    power *= 2;
+  return power;
+#endif
+}
+
 /* The entry whose counts cover 'q', and in '*before' what comes before it. */
 static uint32_t tree_find(const uint32_t* tree, uint32_t size, uint64_t q, uint64_t* before)
 {
-  uint32_t at = 0, step = 1;
-  while (step * 2 <= size)
-    step *= 2;
-
+  uint32_t at = 0;
   uint64_t sum = 0;
-  for (; step > 0; step >>= 1) {
+  for (uint32_t step = highest_power(size); step > 0; step >>= 1) {
     if (at + step <= size && sum + tree[at + step] <= q) {
       at += step;
       sum += tree[at];
@@ -411,16 +423,13 @@ static void empty_model(rws_contexts* h, uint32_t alphabet)
   memset(h->plain_tree, 0, ((size_t) alphabet + 1) * sizeof(uint32_t));
 }
 
-/* The index of the context a key names, made if it is new, or UINT32_MAX
-   if there is no room for another. */
-static uint32_t context_for(rws_contexts* h, uint64_t key)
+/* context_for() of a key the model has no context for yet. */
+static RWS_NOINLINE uint32_t new_context(rws_contexts* h, uint64_t key)
 {
-  bool inserted = false;
-  if (h->n_contexts == RWS_CONTEXT_MAX_CONTEXTS) {
-    uint32_t* at = find(&h->lookup, key, false, NULL);
-    return at ? *at : UINT32_MAX;
-  }
+  if (h->n_contexts == RWS_CONTEXT_MAX_CONTEXTS)
+    return UINT32_MAX;
 
+  bool inserted = false;
   uint32_t* at = find(&h->lookup, key, true, &inserted);
   if (inserted) {
     h->contexts = grow(h->contexts, &h->contexts_room, h->n_contexts + 1, sizeof(context));
@@ -428,6 +437,19 @@ static uint32_t context_for(rws_contexts* h, uint64_t key)
     h->contexts[h->n_contexts++] = (context) { 0 };
   }
   return *at;
+}
+
+/* The index of the context a key names, made if it is new, or UINT32_MAX
+   if there is no room for another. */
+static ALWAYS_INLINE uint32_t context_for(rws_contexts* h, uint64_t key)
+{
+  const table64* t = &h->lookup;
+  if (t->capacity) {
+    const slot* at = &t->slots[probe(t, key)];
+    if (at->stamp == t->stamp)
+      return at->value;
+  }
+  return new_context(h, key);
 }
 
 static uint64_t member_key(const rws_contexts* h, const context* c, uint32_t symbol)
@@ -467,12 +489,23 @@ static uint64_t before(const rws_contexts* h, const context* c, uint32_t j)
    '*start' the sum of those before it. */
 static uint32_t covering(const rws_contexts* h, const context* c, uint64_t q, uint64_t* start)
 {
-  if (c->tree)
-    return tree_find(h->trees + c->tree - 1, c->room, q, start);
-
-  const entry* e = h->entries + c->at;
   uint64_t sum = 0;
   uint32_t j = 0;
+  if (c->tree) {
+    /* tree_find() for a room that is a power of two: the last node, all
+       the counts, is past 'q', so the search starts below it */
+    const uint32_t* tree = h->trees + c->tree - 1;
+    for (uint32_t step = c->room / 2; step > 0; step >>= 1) {
+      if (sum + tree[j + step] <= q) {
+        j += step;
+        sum += tree[j];
+      }
+    }
+    *start = sum;
+    return j;
+  }
+
+  const entry* e = h->entries + c->at;
   while (j + 1 < c->kinds && sum + e[j].count <= q)
     sum += e[j++].count;
   *start = sum;
@@ -671,13 +704,44 @@ static coding coding_of(const plan* p, unsigned model)
   return k;
 }
 
+/* The hash below every level, and that of a context made from the one
+   below it and 'part'. */
+#define ROOT_HASH UINT64_C(0x243f6a8885a308d3)
+
+static ALWAYS_INLINE uint64_t extend(uint64_t hash, uint64_t part)
+{
+  return mix(hash + part * UINT64_C(0x9e3779b97f4a7c15));
+}
+
+/* Rows whose contexts run() finds before it codes them. */
+#define AHEAD_ROWS 256
+
+/* The contexts of the levels below 'fixed', which have keys, of up to
+   AHEAD_ROWS rows from 'first', into 'ahead', and the hash of each row's
+   last of them into 'hashes'. No lookup waits for a number, so they
+   overlap. */
+static ALWAYS_INLINE void find_ahead(rws_contexts* h, const coding* k, size_t first, size_t n, unsigned fixed,
+                                     uint32_t (*ahead)[RWS_CONTEXT_LEVELS], uint64_t* hashes)
+{
+  size_t rows = n - first < AHEAD_ROWS ? n - first : AHEAD_ROWS;
+  for (size_t r = 0; r < rows; r++) {
+    uint64_t hash = ROOT_HASH;
+    for (unsigned j = 0; j < fixed; j++) {
+      hash = extend(hash, UINT64_C(1) << 32 | k->ids[j][first + r]);
+      ahead[r][j] = context_for(h, hash);
+    }
+    hashes[r] = hash;
+  }
+}
+
 /*
  * Count the bits of, code or decode the 'n' numbers in 'symbols'. Each is
  * below k->alphabet, and in order of first use. Returns what COUNT counts,
- * or INFINITY if that passes c->limit. 'mode' is c->mode, as a constant
- * for each caller below.
+ * or INFINITY if that passes c->limit. 'mode' is c->mode, and 'levels'
+ * k->levels, as constants for each caller of run() below.
  */
-static ALWAYS_INLINE double run(rws_contexts* h, const coding* k, uint32_t* symbols, size_t n, coder* c, int mode)
+static ALWAYS_INLINE double run_levels(rws_contexts* h, const coding* k, uint32_t* symbols, size_t n, coder* c,
+                                       int mode, unsigned levels)
 {
   /* Only the decoder sums counts by position, and only the encoder and
      the updates of levels that did not code a number find it by value. */
@@ -690,17 +754,34 @@ static ALWAYS_INLINE double run(rws_contexts* h, const coding* k, uint32_t* symb
   uint32_t plain_kinds = 0;
   uint32_t previous = 0; /* one more than the number of the row before */
 
+  /* The contexts of the levels before the first with the row before are
+     found AHEAD_ROWS rows at a time, before those of the levels from it,
+     out of the order of the rows. That changes which contexts the model
+     makes only once it has made as many as it can, which takes more than
+     RWS_CONTEXT_MAX_CONTEXTS rows times levels. */
+  unsigned fixed = 0;
+  while (fixed < levels && k->ids[fixed] != NULL)
+    fixed++;
+  if (fixed < levels && (uint64_t) n * levels > RWS_CONTEXT_MAX_CONTEXTS)
+    fixed = 0;
+  uint32_t ahead[AHEAD_ROWS][RWS_CONTEXT_LEVELS];
+  uint64_t hashes[AHEAD_ROWS];
+
   for (size_t i = 0; i < n; i++) {
+    size_t r = i % AHEAD_ROWS;
+    if (r == 0)
+      find_ahead(h, k, i, n, fixed, ahead, hashes);
+
     /* as indices first: making a context can move the others */
-    uint32_t index[RWS_CONTEXT_LEVELS];
-    uint64_t hash = UINT64_C(0x243f6a8885a308d3);
-    for (unsigned j = 0; j < k->levels; j++) {
+    uint32_t* index = ahead[r];
+    uint64_t hash = hashes[r];
+    for (unsigned j = fixed; j < levels; j++) {
       uint64_t part = k->ids[j] ? (UINT64_C(1) << 32 | k->ids[j][i]) : previous;
-      hash = mix(hash + part * UINT64_C(0x9e3779b97f4a7c15));
+      hash = extend(hash, part);
       index[j] = context_for(h, hash);
     }
     context* chain[RWS_CONTEXT_LEVELS];
-    for (unsigned j = 0; j < k->levels; j++)
+    for (unsigned j = 0; j < levels; j++)
       chain[j] = index[j] == UINT32_MAX ? NULL : &h->contexts[index[j]];
 
     /* where each context from the one that coded the number up has it */
@@ -710,7 +791,7 @@ static ALWAYS_INLINE double run(rws_contexts* h, const coding* k, uint32_t* symb
        context, and -1 for a new number */
     int level = -2;
     uint32_t symbol = mode == DECODE ? 0 : symbols[i];
-    for (int j = (int) k->levels - 1; j >= 0 && level == -2; j--) {
+    for (int j = (int) levels - 1; j >= 0 && level == -2; j--) {
       context* x = chain[j];
       if (x == NULL)
         continue;
@@ -781,7 +862,7 @@ static ALWAYS_INLINE double run(rws_contexts* h, const coding* k, uint32_t* symb
 
     /* Levels below the one that coded the number have not looked for it. */
     int lowest = k->all_levels ? -1 : level;
-    for (int j = (int) k->levels - 1; j >= 0 && j + 1 >= lowest; j--) {
+    for (int j = (int) levels - 1; j >= 0 && j + 1 >= lowest; j--) {
       context* x = chain[j];
       if (x == NULL)
         continue;
@@ -808,6 +889,20 @@ static ALWAYS_INLINE double run(rws_contexts* h, const coding* k, uint32_t* symb
 
   double bits = counted_bits(c);
   return bits > c->limit ? INFINITY : bits;
+}
+
+/* run_levels() with the levels of most columns as a constant, so that its
+   loops over levels unroll. */
+static ALWAYS_INLINE double run(rws_contexts* h, const coding* k, uint32_t* symbols, size_t n, coder* c, int mode)
+{
+  switch (k->levels) {
+  case 1:
+    return run_levels(h, k, symbols, n, c, mode, 1);
+  case 2:
+    return run_levels(h, k, symbols, n, c, mode, 2);
+  default:
+    return run_levels(h, k, symbols, n, c, mode, k->levels);
+  }
 }
 
 static RWS_NOINLINE double count_bits(rws_contexts* h, const coding* k, uint32_t* symbols, size_t n, double limit)
@@ -851,7 +946,7 @@ static void encode(rws_contexts* h, const coding* k, uint32_t* symbols, size_t n
 #define DISTINCT_SHARE 4
 
 /* The coded layout is kept only if it saves this share of the blocks it
-   replaces, and a byte for this many rows, which take 30 to 50 ns each to
+   replaces, and a byte for this many rows, which take 15 to 50 ns each to
    decode where the blocks take a few. A byte for 64 rows gave up 0.1% to
    1.3% of what the tables of #476 saved, and 9% of an event log's, for up
    to half of the time their loads gained. */
@@ -1715,11 +1810,12 @@ void rws_read_contexts(rws_reader* r, const rws_context_plan* shape, uint8_t* da
 }
 
 /* For tests: what the 'n' numbers in 'symbols' come to, coded with
-   'levels' contexts that are each the row before, and 'model'. They are
-   below 'distinct', in order of first use. Returns the bytes in a buffer
-   for the caller to free, and their size in '*size'. */
+   'levels' contexts and 'model'. Each context has the 'n' ids of 'ids',
+   or the row before where that is NULL. The numbers are below 'distinct',
+   in order of first use. Returns the bytes in a buffer for the caller to
+   free, and their size in '*size'. */
 uint8_t* rws_context_bytes(const uint32_t* symbols, size_t n, size_t distinct, unsigned model, unsigned levels,
-                           size_t* size)
+                           const uint32_t* const* ids, size_t* size)
 {
   rws_contexts* h = calloc(1, sizeof(rws_contexts));
   if (h == NULL)
@@ -1727,6 +1823,8 @@ uint8_t* rws_context_bytes(const uint32_t* symbols, size_t n, size_t distinct, u
 
   plan p = { levels, { 0 }, model, n, distinct, 0, VALUES, 0 };
   coding k = coding_of(&p, model);
+  for (unsigned j = 0; j < levels; j++)
+    k.ids[j] = ids[j];
   encode(h, &k, (uint32_t*) symbols, n);
   uint8_t* out = h->out;
   *size = h->out_size;
