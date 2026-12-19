@@ -105,6 +105,10 @@ test_that("compact can reuse the preceding text block and still decode independe
     expect_lt(readBin(bytes[at + 0:3], integer(), 1L), 524288L)
     bytes[at + 0:3] <- writeBin(524288L, raw())
     expect_error(rws_unserialize(redigest(bytes)), "invalid text prefix")
+    # Bit 38 is about blocks with a filter, and changes nothing here.
+    bytes[flags_byte + 4L] <- bytes[flags_byte + 4L] | as.raw(0x40)
+    expect_true(has_feature(bytes, 38))
+    expect_error(rws_unserialize(redigest(bytes)), "invalid text prefix")
 
     # A block with a filter does not: the history goes on after it, without
     # it, and bit 38 says so. Pad the metadata on both sides of the packed

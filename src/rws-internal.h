@@ -504,8 +504,9 @@ typedef struct rws_borrowed {
   size_t n;
 } rws_borrowed;
 
-/* The most recent 2 MiB of consecutive unfiltered blocks, owned
-   independently of the buffers used for direct reads and reassembly. */
+/* The most recent 2 MiB of a run of unfiltered blocks, owned
+   independently of the buffers used for direct reads and reassembly.
+   rws_read_block_data() has what ends a run. */
 typedef struct rws_prefix {
   uint8_t* bytes;
   size_t size;

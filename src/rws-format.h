@@ -507,8 +507,10 @@ enum {
    when it decodes to more than one byte. */
 #define RWS_MAX_EXPANSION (RWS_BLOCK_SIZE / 4)
 
-/* Keep the suffix of consecutive unfiltered blocks of at least this
-   size. A prefix reference names at least this many bytes as well. */
+/* Keep the suffix of a run of unfiltered blocks of at least this size:
+   a shorter one ends the run, and a block with a filter does unless the
+   file sets RWS_VERSION_PREFIX_RUNS. A prefix reference names at least
+   this many bytes as well. */
 #define RWS_PREFIX_MIN_SIZE ((size_t) 4096)
 #define RWS_PREFIX_SIZE (8 * RWS_BLOCK_SIZE)
 
