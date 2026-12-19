@@ -1322,7 +1322,7 @@ size_t rws_context_labels(rws_writer* w, size_t n)
 size_t rws_plan_context_labels(rws_writer* w, const SEXP* strings, size_t n, const rws_table* table, size_t distinct,
                                size_t references)
 {
-  if (!worth_trying(w, n) || distinct < 2)
+  if (!worth_trying(w, n) || distinct < 2 || !rws_context_saves(0, references, n))
     return SIZE_MAX;
 
   number_indices(w, strings, n, table, distinct);
