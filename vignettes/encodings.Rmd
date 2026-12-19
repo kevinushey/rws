@@ -95,6 +95,7 @@ its header when it uses the encoding.
 | **Whole vectors** | | | | | |
 | Equal payloads | — | sampled | yes | `RWS_DEDUP_PAYLOADS` | 5, 28, 39 |
 | Transposed matrices | — | yes | yes | `RWS_TRANSPOSE` | 31, 39 |
+| Matrix selections | — | opt-in | yes | `RWS_MATRIX_SELECTIONS` | 40 |
 | Matrix row dictionary | — | sampled | sampled | `RWS_MATRIX_ROWS` | 23 |
 | One-column row dictionary | — | sampled | sampled | `RWS_MATRIX_ROWS` | 23, 33 |
 | Wide matrices | — | opt-in | yes | `RWS_MATRIX_ROWS` | 26 |
@@ -156,6 +157,7 @@ still costs the time of its trial.
 | Records | balanced | 20,000 small records | 766,888 | 335,250 | 56% | 9.9 → 12.8 | 7.0 → 6.1 |
 | Equal payloads | balanced | `list(x, x + 0)` | 2,787,436 | 1,393,749 | 50% | 3.1 → 1.5 | 1.4 → 1.0 |
 | Transposed matrices | balanced | `list(m, t(m))` | 2,824,351 | 1,412,182 | 50% | 1.9 → 1.0 | 0.9 → 0.6 |
+| Matrix selections | compact | matrix, training rows and test rows | 2,824,467 | 1,414,723 | 50% | 4.4 → 3.2 | 0.8 → 0.5 |
 | Matrix row dictionary | balanced | QR matrix of a model with two factors | 428,716 | 37,183 | 91% | 16.0 → 25.0 | 2.8 → 1.1 |
 | One-column row dictionary | balanced | fitted values for 3,000 doses | 342,553 | 177,198 | 48% | 2.0 → 2.6 | 0.6 → 0.3 |
 | Wide matrices | compact | four rows of 50,000 integers | 176,799 | 25,210 | 86% | 4.8 → 9.7 | 0.2 → 0.5 |
@@ -166,7 +168,8 @@ which comes from commit `a175739`. Sizes depend only on the build and
 the input. Each time is the median over three R processes of the fastest
 of seven runs. The one-column row dictionary was measured the same way
 at commit `9e601e4`, float32 strides at commit `9efb07f`, and sums of
-derived columns at commit `a578922`. The outlier plan, both prediction
+derived columns at commit `a578922`, and matrix selections at commit
+`844efa4`. The outlier plan, both prediction
 rows, ordered doubles, the grid, per-element scales and mixed radix
 were measured at commit `2121bfa`, and large dictionaries at commit
 `3033521`.
@@ -294,7 +297,8 @@ file from 6.9 MB to 4.5 MB and the save from 1.20 to 0.70 seconds
 
 These encodings keep a bounded history of earlier columns on both
 sides: up to 20 MiB of keys for grouping, linear prediction and mixed
-radix, 24 MiB for derived columns and 48 MiB for row maps. Derived
+radix, 24 MiB for derived columns and 48 MiB for row maps, which
+matrix selections share. Derived
 columns can also use another 24 MiB of columns written through row maps.
 Both sides leave the columns of the last three where they are. The
 writer copies those in its history only before it calls anything that
@@ -361,6 +365,15 @@ words before checking every byte
 **Transposed matrices** refer to an earlier integer or double matrix
 whose transpose has the same bytes
 ([matrix-transpose.md](https://github.com/kevinushey/rws/blob/main/tools/matrix-transpose.md)).
+**Matrix selections** store an integer or double matrix whose rows, or
+whose columns, are those of an earlier matrix as a bitmap or index of
+them, as a training set is of the data it was split from. The earlier
+matrix has to be at most 24 MiB and still in the history of row maps,
+which holds the last 32 integer or double vectors of at least 1,024
+elements within 48 MiB.
+On two of the benchmark's workspaces they took 31% and 35% off the
+file
+([matrix-selections.md](https://github.com/kevinushey/rws/blob/main/tools/matrix-selections.md)).
 
 The **matrix row dictionary** stores each distinct row of a tall
 integer or double matrix once, sorted, with an index per row. On the

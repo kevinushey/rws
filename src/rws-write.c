@@ -434,7 +434,7 @@ static void write_atomic(
   /* The matrix layouts and float32 strides share one lookup of the
      dimensions. 'dim' stays NULL while the layouts are off, as it also
      decides below whether a named vector tries rws_write_rows(). */
-  bool layouts = w->policy.try_matrix_rows || w->policy.try_transpose;
+  bool layouts = w->policy.try_matrix_rows || w->policy.try_transpose || w->policy.try_selections;
   bool strides = kind == RWS_REAL && w->policy.try_float32_strides;
   SEXP shape = NULL;
   if ((layouts || strides) && size >= RWS_FILTER_MIN_SIZE &&
@@ -453,8 +453,18 @@ static void write_atomic(
       /* A losing matrix trial may already have measured the full literal
          with the current predictors. Zero means it skipped that pass. */
       size_t cost = 0;
-      bool written = rows && w->policy.try_matrix_rows &&
-                     rws_write_matrix(w, data, (size_t) n, width, rows, &cost);
+      /* A matrix can be rows or columns of an earlier one (#460), which
+         has to be in the history of row maps still: keep that history
+         from the first matrix that could be either of the two. One that
+         a key holds only the start of is neither, and nor are the columns
+         of a data.table, which can change by reference. */
+      bool selects = rows && w->policy.try_selections && n >= RWS_KEY_MIN_ROWS &&
+        size <= RWS_DERIVED_BUDGET && !w->in_data_table;
+      if (selects)
+        w->histories.row_maps = true;
+      bool written = selects && rws_write_selection(w, data, (size_t) n, width, rows);
+      if (!written && rows && w->policy.try_matrix_rows)
+        written = rws_write_matrix(w, data, (size_t) n, width, rows, &cost);
       /* Values that repeat far apart, as fitted values and residuals do,
          can take a dictionary as a matrix of one column, a matrix's values
          too (#404). After a losing matrix trial, 'cost' lets the trial skip
@@ -472,6 +482,8 @@ static void write_atomic(
       rws_remember_literal(&w->histories, tag, data, size, hash, rows, w->in_data_table, NULL);
       if (name && n >= RWS_KEY_MIN_ROWS)
         w->histories.derived->keys[0].name = name;
+      if (selects)
+        w->histories.derived->keys[0].matrix_rows = rows;
     } else if (w->histories.derive) {
       rws_cache_mapped(&w->histories, data, (size_t) n, width, NULL);
     }
@@ -3182,7 +3194,8 @@ static RWS_NOINLINE bool write_held(rws_writer* w, SEXP x, bool force_shared, ui
   /* Exclude the whole table, including list columns, attributes and
      custom representations. Ordinary object IDs still apply. */
   if (type == VECSXP && !w->in_data_table &&
-      (w->histories.payloads.enabled || w->histories.lookup.sampled || w->policy.try_row_maps) &&
+      (w->histories.payloads.enabled || w->histories.lookup.sampled || w->policy.try_row_maps ||
+       w->policy.try_selections) &&
       Rf_isObject(x) && is_data_table(w, x)) {
     w->in_data_table = true;
     bool looked_up = write_item(w, x, force_shared);

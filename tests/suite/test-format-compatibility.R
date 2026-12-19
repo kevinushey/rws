@@ -335,6 +335,13 @@ if (packs_decimals()) {
   })
 }
 
+test_that("restores rows and columns selected from an earlier matrix", {
+  bits <- fixture_features(fixture_path("matrix-selections"))
+  expect_identical(bits[6] & as.raw(1), as.raw(1))
+  for (out in read_fixture("matrix-selections"))
+    expect_true(identical(out, fixture_matrix_selections(), num.eq = FALSE, single.NA = FALSE, attrib.as.set = FALSE))
+})
+
 test_that("a transpose has its own dimensions, attributes and aliases", {
   bits <- fixture_features(fixture_path("transpose"))
   expect_identical(bits[4] & as.raw(128), as.raw(128))
