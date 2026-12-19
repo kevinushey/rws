@@ -164,12 +164,11 @@ matrix of one column, in the same layout as above. This includes
 one-column matrices, single rows and arrays of more than two dimensions,
 whose dimensions follow as ordinary attributes. It also includes a
 two-dimensional matrix that neither matrix layout writes (#404): one
-with 17 to 1,023 rows; one with 1,024 or more rows and more than 256
-columns; one with 2 to 16 rows that the wide layout skips, as it does
-by default in balanced mode, and in compact mode below 1,024 columns or
-256 KiB; one whose first varying column shows fewer than four repeats in
-the row dictionary's sample; and one that a layout measured and found
-larger. A file
+with fewer than 1,024 rows, or with more than 256 columns, that the
+wide layout skips, as it does by default in balanced mode, and in
+compact mode below 1,024 columns or 256 KiB; one whose first varying
+column shows fewer than four repeats in the row dictionary's sample;
+and one that a layout measured and found larger. A file
 that uses it sets feature bit 33 as well as bit 23, so earlier readers
 reject it before restoring workspace bindings. Without bit 33, a reader
 rejects a single column as an invalid matrix.
@@ -291,22 +290,27 @@ check gives up the 1% to 4% that the dictionary saves on the
 uniforms to four places. The workspaces of `tools/workspaces.R` kept
 their bytes, and their save times moved by at most 1.3%.
 
-## Matrices with few rows
+## Wide matrices
 
 The opposite shape benefits from a different layout (#239). A matrix
-with 2 to 16 rows, at least 1,024 columns and 256 KiB to 64 MiB of data
-can store each row as a separate run of numeric blocks. The writer
+with 2 to 65,536 rows, at least 1,024 columns and 256 KiB to 64 MiB of
+data can store each row as a separate run of numeric blocks. The writer
 gathers one block of a row at a time. The reader scatters it back into
 its original column-major positions. Both use up to 256 KiB of scratch
 space. The marker (the largest unsigned 64-bit integer minus two) is
 followed by the row and column counts. Only winning trials set feature
-bit 26. The ordinary attributes follow the payload.
+bit 26. Those of more than 16 rows set bit 42 as well: readers from
+before it took such a matrix for a corrupt file, and now stop at the
+header instead. The ordinary attributes follow the payload.
 
 Only compact mode tries this layout by default, for both integer and
 double matrices. Set `RWS_MATRIX_ROWS=1` to opt in to the full trial in
 balanced mode or `RWS_MATRIX_ROWS=0` to disable both matrix layouts.
 Fast mode skips the search. The row runs must beat the ordinary blocks
-by more than the space for the three counts.
+by more than the space for the three counts. A matrix that the layout
+skips or measures larger still gets the row dictionary's trial, if it
+has 1,024 or more rows and at most 256 columns, and then the one-column
+trial.
 
 For the examples in [#239](https://github.com/kevinushey/rws/issues/239)
 on Apple silicon with R 4.6.1, these are bytes written to memory.
@@ -327,3 +331,52 @@ The pixel matrix, the transpose of the four integer rows, and a
 modes. The extra passes cost time even on a losing trial. Compact
 writes of the random integers went from 2.4 to 6.4 ms. Balanced
 mode skips the trial by default.
+
+### Many rows
+
+Until #461 the layout took at most 16 rows. Seurat's `ScaleData()`
+leaves a matrix of 2,000 genes by 2,638 cells in the single_cell
+workspace of `tools/workspaces.R`, in which most cells of a gene share
+one value. Its columns interleave 2,000 such rows, and blocks find too
+few repeats a column apart: by columns it took 13,475,158 bytes in
+compact mode, and `t()` of it 4,515,014. By rows it takes 4,576,749.
+A made-up matrix of the same kind, 2,000 by 2,500 doubles in which a
+tenth of the values add an exponential draw to their row's value,
+takes 13,757,186 bytes by columns, 4,678,128 by rows and 4,615,719 as
+its transpose. With a few hundred rows, blocks find the repeats a
+column apart, and the layout gains little: at 1,024 columns, 7% for
+500 rows against 61% for 1,000.
+
+With 1,024 columns or more in 64 MiB, the writer reaches at most 16,384
+rows of integers or 8,192 of doubles. A round trip of 16,384 by 1,024
+integers, each row nearly one value, took 2,045,623 bytes against
+5,456,109 by columns, and 1.1 s to save. The reader takes up to 65,536
+rows, so that a smaller column minimum would need no new bit.
+
+On the 28 workspaces of `tools/workspaces.R`, measured with
+`tools/compare-builds.R` (fastest of five runs) against `e7faeb8`, only
+single_cell changed, and only in compact mode: 23,017,913 bytes to
+14,119,504 (38.7% fewer), saves 441 to 886 ms, loads 62 to 54 ms. The
+compact total went from 229.39 MB to 220.49 MB. Every other workspace
+kept its bytes in both modes, and its save time to within 1%.
+
+Two variants were measured and left out:
+
+- Blocks that run across rows. Each row is written as its own run of
+  blocks, so thousands of short rows make thousands of small blocks.
+  Filling each block with whole rows instead took the Seurat matrix to
+  4,500,545 bytes (1.7% less) and the made-up one to 4,607,967 (1.5%
+  less), but the parse data of #239 to 10.3% more, as its rows have
+  ranges of their own, and moved save times both ways: 593 to 347 ms
+  on the made-up matrix, 488 to 572 ms on the Seurat one. Cutting the
+  row-major data into blocks regardless of rows, as `t()` would, gave
+  about the same, and the four integer rows of #239 14.4% more. The
+  reader reads rows from the stream of blocks whatever their bounds,
+  so either would need no format change.
+- A lower minimum of columns. The 10,000 by 784 integer matrix of
+  images in the digits workspace takes 1,890,567 bytes by columns,
+  and 1,631,329 by rows only when blocks run across rows; with a run
+  of blocks per row it loses the trial. A minimum of 256 columns, with
+  a run per row, left all 28 workspaces at their bytes in compact mode
+  while digits took 566 to 2,109 ms to save and stock_returns 426 to
+  1,559 ms.

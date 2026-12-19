@@ -259,6 +259,14 @@ fixture_wide <- function() {
   rbind(seq_len(n), rep_len(0:1, n), rep(0L, n), rep(NA_integer_, n))
 }
 
+# More than 16 rows for the same layout (#461): a running total in each.
+fixture_wide_rows <- function() {
+  steps <- matrix(fixture_keys(65536L) %% 5L, 2048L, 32L)
+  m <- t(apply(steps, 2L, cumsum))
+  m[3L, 5L] <- NA_integer_
+  m
+}
+
 fixture_masks <- function() {
   missing <- fixture_keys(4096L) %% 3L == 0L
   first <- replace(integer(4096L), missing, NA_integer_)

@@ -268,6 +268,7 @@ test_that("a prefix reaches back past a block with a filter", {
     expect_identical(out, fixture_prefix_runs())
 })
 check_fixture("wide", fixture_wide())
+check_fixture("wide-rows", fixture_wide_rows())
 
 test_that("a payload reference is the key of the column after it", {
   file <- fixture_path("reference-columns")

@@ -16,6 +16,8 @@ test_that("wide matrices separate rows when their ranges differ", {
       expect_identical(default, if (mode == "compact") bytes else before)
       expect_lt(length(bytes), 0.7 * length(before))
       expect_true(has_feature(bytes, 26))
+      # Up to 16 rows, bit 26 alone stands for the layout.
+      expect_false(has_feature(bytes, 42))
       expect_identical(written_bytes(m, mode), bytes)
       expect_identical(rws_unserialize(bytes), m)
       bytes[extension_bytes[3]] <- as.raw(0)
@@ -47,6 +49,43 @@ test_that("compact can separate double rows without changing any bits", {
     expect_identical(writeBin(as.vector(rws_unserialize(bytes)), raw()), writeBin(as.vector(m), raw()))
     for (mode in c("none", "fast", "balanced"))
       expect_false(has_feature(rws_serialize(m, mode), 26))
+  })
+})
+
+test_that("compact separates many rows that are each nearly constant", {
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    # The shape of Seurat's scaled data (#461): most values of a row are one
+    # value, and the columns interleave 1,000 such rows. Blocks find too
+    # few repeats a column apart, as they would with a few hundred rows.
+    set.seed(461)
+    m <- matrix(rnorm(1000L), 1000L, 1024L)
+    changed <- sample(length(m), length(m) / 10)
+    m[changed] <- m[changed] + rexp(length(changed))
+    negative_zero <- readBin(as.raw(c(0, 0, 0, 0, 0, 0, 0, 128)), "double")
+    m[1, 1:4] <- c(negative_zero, NA_real_, NaN, Inf)
+    for (mode in c("balanced", "compact")) {
+      Sys.setenv(RWS_MATRIX_ROWS = 0)
+      before <- rws_serialize(m, mode)
+      Sys.unsetenv("RWS_MATRIX_ROWS")
+      bytes <- rws_serialize(m, mode)
+      # Balanced mode tries the layout only when RWS_MATRIX_ROWS=1.
+      if (mode == "balanced") {
+        expect_false(has_feature(bytes, 26))
+        next
+      }
+
+      expect_lt(length(bytes), 0.5 * length(before))
+      expect_true(has_feature(bytes, 26))
+      expect_true(has_feature(bytes, 42))
+      expect_identical(written_bytes(m, mode), bytes)
+      expect_identical(writeBin(as.vector(rws_unserialize(bytes)), raw()), writeBin(as.vector(m), raw()))
+
+      # Without bit 42 more than 16 rows are corrupt, as they were to
+      # readers before it.
+      bytes[flags_byte + 5L] <- xor(bytes[flags_byte + 5L], as.raw(4))
+      expect_error(rws_unserialize(redigest(bytes)), "invalid wide matrix dimensions")
+    }
   })
 })
 
@@ -125,16 +164,31 @@ test_that("wide matrix dimensions are checked before allocating scratch space", 
   header <- file_header(rws_serialize(1L, TRUE))
   header[extension_bytes[3]] <- as.raw(4L)
   marker <- as.raw(c(253, rep(255, 8), 1))
-  stream <- function(rows = 2, columns = 2, tag = 12) {
-    data <- c(as.raw(tag), marker, varints(c(rows, columns)), writeBin(1:4, raw()), as.raw(31))
-    with_digest(c(header, varints(length(data)), as.raw(0), data))
+  # Stored blocks of at most 64 KiB, as a block holds at most 256 KiB.
+  stream <- function(rows = 2, columns = 2, tag = 12, values = 1:4, many = FALSE) {
+    if (many)
+      header[flags_byte + 5L] <- as.raw(4L)
+    data <- c(as.raw(tag), marker, varints(c(rows, columns)), writeBin(values, raw()), as.raw(31))
+    blocks <- split(data, (seq_along(data) - 1L) %/% 65536L)
+    with_digest(c(header, unlist(lapply(blocks, function(b) c(varints(length(b)), as.raw(0), b)))))
   }
   expect_identical(rws_unserialize(stream()), c(1L, 3L, 2L, 4L))
   expect_error(rws_unserialize(stream(1)), "invalid wide matrix")
-  expect_error(rws_unserialize(stream(17)), "invalid wide matrix")
   expect_error(rws_unserialize(stream(columns = 0)), "invalid wide matrix")
   expect_error(rws_unserialize(stream(rows = 16, columns = 2^20 + 1)), "invalid wide matrix")
   expect_error(rws_unserialize(stream(tag = 15)), "invalid wide matrix")
+
+  # More than 16 rows need bit 42, and then at most 65,536 of them within
+  # the 64 MiB of a matrix.
+  expect_error(rws_unserialize(stream(17, 1, values = 1:17)), "invalid wide matrix dimensions")
+  expect_identical(rws_unserialize(stream(17, 1, values = 1:17, many = TRUE)), 1:17)
+  expect_identical(rws_unserialize(stream(65536, 1, values = 1:65536, many = TRUE)), 1:65536)
+  expect_error(rws_unserialize(stream(65537, 1, many = TRUE)), "invalid wide matrix dimensions")
+  expect_error(rws_unserialize(stream(65536, 2^8 + 1, many = TRUE)), "invalid wide matrix dimensions")
+
+  # Bit 42 means nothing without bit 26.
+  header[extension_bytes[3]] <- as.raw(0L)
+  expect_error(rws_unserialize(stream(17, 1, values = 1:17, many = TRUE)), "require wide matrices")
 })
 
 test_that("speculative row encodings do not consume the interrupt budget", {
