@@ -14,7 +14,8 @@ check_derived <- function(x, methods) {
   bytes <- rws_serialize(x, "compact")
   expect_lt(length(bytes), length(before))
   expect_identical(bitwAnd(as.integer(bytes[extension_bytes[1]]), 96L), 64L)
-  expect_identical(has_feature(bytes, 35), any(methods %in% c(9, 10, 12)))
+  expect_identical(has_feature(bytes, 35), any(methods %in% 9:10))
+  expect_identical(has_feature(bytes, 42), any(methods == 12))
   expect_identical(has_feature(bytes, 40), any(methods == 11))
   expect_identical(bytes, written_bytes(x, "compact"))
   expect_identical(bytes[derived_headers(bytes)], as.raw(methods))
@@ -530,6 +531,7 @@ test_that("sums, differences and quotients have decoding examples and check both
   header <- file_header(rws_serialize(1L, TRUE))
   header[extension_bytes[1]] <- as.raw(64)
   header[flags_byte + 4L] <- as.raw(8)
+  header[flags_byte + 5L] <- as.raw(4)
   first <- rep(c(1 + 2^-27, -101, 0, 101), 512)
   second <- rep(c(2^-27, 0.5, -0, 202), 256)
   # An overflowing sum, difference or quotient predicts positive zero.
@@ -587,10 +589,18 @@ test_that("sums, differences and quotients have decoding examples and check both
   expect_error(rws_unserialize(block(9, 3)), "invalid derived column key")
   expect_error(rws_unserialize(block(10, 1, id = 3)), "invalid derived column key")
   expect_error(rws_unserialize(block(12, 3)), "invalid derived column key")
-  unmarked <- header
-  unmarked[flags_byte + 4L] <- as.raw(0)
-  expect_error(rws_unserialize(block(9, 2, bits = unmarked)), "invalid column transform")
-  expect_error(rws_unserialize(block(12, 2, bits = unmarked)), "invalid column transform")
+  # Sums and differences need bit 35, and quotients bit 42, each without
+  # the other.
+  no_sums <- header
+  no_sums[flags_byte + 4L] <- as.raw(0)
+  expect_error(rws_unserialize(block(9, 2, bits = no_sums)), "invalid column transform")
+  no_quotients <- header
+  no_quotients[flags_byte + 5L] <- as.raw(0)
+  expect_error(rws_unserialize(block(12, 2, bits = no_quotients)), "invalid column transform")
+  if (packs_decimals()) {
+    expect_identical(rws_unserialize(block(12, 2, bits = no_sums))[[3]], finite(second[1:16] / first[1:16]))
+    expect_identical(rws_unserialize(block(10, 2, bits = no_quotients))[[3]], finite(second[1:16] - first[1:16]))
+  }
   unmarked <- header
   unmarked[extension_bytes[1]] <- as.raw(0)
   expect_error(rws_unserialize(block(9, 2, bits = unmarked)), "column sums require derived columns")
@@ -989,7 +999,7 @@ test_that("recycled tables have decoding examples and check what precedes them",
   many <- as.raw(c(rep(0x80, 7), 0x02))
   expect_error(read(c(marker, as.raw(1), varints(2), many, as.raw(16), writeBin(less, raw()))), "invalid recycled table")
   expect_error(read(c(marker, as.raw(1), varints(2), marker, as.raw(16), writeBin(less, raw()))), "invalid recycled table")
-  # a method past the last, in a file that has no sums
+  # a method past the last, in a file without quotients
   expect_error(read(both, block(method = 13)), "invalid column transform")
   # a block of four-byte elements
   expect_error(read(both, filter = 0xe0), "invalid derived column transform")

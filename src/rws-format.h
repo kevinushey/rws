@@ -280,14 +280,10 @@ typedef struct rws_header {
    determines which feature bit and which history are required. */
 #define RWS_VERSION_DERIVED RWS_FEATURE(14)
 #define RWS_DERIVED_FIRST 6
-/* Sums and differences of two derived keys, methods 9 and 10, and
-   their quotients, method RWS_SUMS_RATIO, for doubles only. They share
-   the derived history, so a file that uses them sets bit 14 as well.
-   Readers from before quotients refuse method 12 as an invalid
-   transform. */
+/* Sums and differences of two derived keys. They share the derived
+   history, so a file that uses them sets bit 14 as well. */
 #define RWS_VERSION_SUMS RWS_FEATURE(35)
 #define RWS_SUMS_FIRST 9
-#define RWS_SUMS_RATIO 12
 /* A derived key after the first RWS_DERIVED_KEYS names a column written
    through a row map, newest first. A file that names one sets bits 14
    and 30 as well, and its reader keeps those columns from the start. */
@@ -304,6 +300,11 @@ typedef struct rws_header {
 #define RWS_RECYCLED_MARKER (UINT64_MAX - 9)
 #define RWS_RECYCLED_SUBTRACT 0x01
 #define RWS_RECYCLED_DIVIDE 0x02
+/* The quotient of two derived keys, the first over the second, for a
+   double vector. It shares the derived history, so a file that uses it
+   sets bit 14 as well. */
+#define RWS_VERSION_RATIOS RWS_FEATURE(42)
+#define RWS_RATIO_FIRST 12
 #define RWS_FILTER_COLUMNS4 14
 #define RWS_FILTER_COLUMNS8 15
 
@@ -615,7 +616,8 @@ enum {
   RWS_VERSION_ROW_MAPS | RWS_VERSION_MISSING_MASKS | RWS_VERSION_TRANSPOSE | \
   RWS_VERSION_MATRIX_COLUMN | RWS_VERSION_FLOAT32_STRIDES | RWS_VERSION_SUMS | \
   RWS_VERSION_MAPPED_KEYS | RWS_VERSION_ROW_PINS | RWS_VERSION_PREFIX_RUNS | \
-  RWS_VERSION_REFERENCE_COLUMNS | RWS_VERSION_RECYCLED | RWS_VERSION_MATRIX_SELECTIONS \
+  RWS_VERSION_REFERENCE_COLUMNS | RWS_VERSION_RECYCLED | RWS_VERSION_MATRIX_SELECTIONS | \
+  RWS_VERSION_RATIOS \
 )
 
 /* Room for everything a block has ahead of its data. */
