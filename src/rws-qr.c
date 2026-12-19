@@ -369,6 +369,12 @@ void rws_read_qr(rws_reader* r, double* data, size_t n, size_t rows)
 #define SETTLE_ULPS 6
 #define SETTLE_ROWS 5000
 
+/* What moving scalars may cost a matrix, in steps on an element for each
+   element of it and each of its columns, which is what factoring it took.
+   A column that no move helps costs its rows times the square of its
+   steps, and the fits measured (tools/qr-replay.md) spend up to 24. */
+#define SETTLE_WORK 64
+
 /* A shorter matrix has too little below its first p rows to pay for them
    and for the scalars. */
 #define MIN_ROWS 1024
@@ -672,6 +678,7 @@ typedef struct qr_work {
   double* settled;      /* 2 * SETTLE_ROWS by columns */
   double* state;        /* 2 * SETTLE_ROWS: the column before a step */
   double* target;       /* 2 * SETTLE_ROWS */
+  double steps_left;    /* of SETTLE_WORK */
 } qr_work;
 
 static size_t sample_rows(size_t below, size_t columns)
@@ -816,6 +823,14 @@ static void settle(qr_work* work, size_t k, double reciprocal, axpy_fn axpy, dou
                                  reciprocal, axpy, SIZE_MAX);
 
     for (size_t l = 0; l < k && wrong > 0; l++) {
+      double steps = 2.0 * SETTLE_ULPS * (double) count * (double) (k - l);
+      if (steps > work->steps_left)
+        return;
+
+      work->steps_left -= steps;
+      if (work->w->stats != NULL)
+        work->w->stats->values[RWS_STAT_qr_steps] += steps;
+
       double kept = t[l];
       double best = kept;
       for (int ulps = -SETTLE_ULPS; ulps <= SETTLE_ULPS; ulps++) {
@@ -993,6 +1008,7 @@ static bool take_sample(qr_work* work, bool scaled)
   }
   work->n_sample = count;
   work->factored = false;
+  work->steps_left = SETTLE_WORK * (double) work->rows * (double) columns * (double) columns;
 
   for (size_t l = 0; l < columns; l++) {
     const double* column = work->lower + l * work->rows;
@@ -1011,7 +1027,14 @@ static bool take_sample(qr_work* work, bool scaled)
  */
 static bool scaled_fit(qr_work* work, qr_plan* plan)
 {
-  if (plan->reciprocal[0] == 0 || model_column(work, plan, 0, NULL))
+  if (plan->reciprocal[0] == 0)
+    return false;
+
+  /* Decimals are not scales. An earlier vector may be: the square roots
+     of the weights, which the columns after this one then tell from a
+     predictor. */
+  product_column(work->qr, work->rows, plan->aux, 0, work->product);
+  if (snap(work->product, work->columns, work->below))
     return false;
 
   memcpy(plan->scale, work->product, work->columns * sizeof(double));

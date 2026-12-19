@@ -317,6 +317,43 @@ test_that("a column is taken from a vector whatever the first rows of the fit we
   })
 })
 
+test_that("a weighted fit is replayed after the square roots of its weights", {
+  skip_if_not(replays_qr())
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    # The first column of the matrix is that vector, to within rounding,
+    # and is not to be taken for a predictor of a fit without weights.
+    roots <- sqrt((fixture_keys(1100L) %% 7L + 1) / 4)
+    m <- fixture_qr()$weighted
+    bytes <- rws_serialize(list(roots, m), "compact")
+    expect_true(all_replayed(bytes, 1100L, 5L))
+    expect_true(same_bits(rws_unserialize(bytes), list(roots, m)))
+  })
+})
+
+test_that("the search for the scalars of a matrix is bounded by its size", {
+  skip_if_not(replays_qr())
+  compression_test({
+    Sys.unsetenv(compression_switches)
+    # The first column replays, and every other one comes to negative
+    # zeros where the matrix has positive ones, which no scalar mends.
+    # Unbounded, the search takes hundreds of times the steps that
+    # factoring the matrix did.
+    rows <- 1280L
+    columns <- 96L
+    m <- matrix(0, rows, columns)
+    diag(m) <- c(-1, rep(1, columns - 1L))
+    Sys.setenv(RWS_QR = 1)
+    steps <- .Call(rws:::r_rws_diagnostics, m)[["qr_steps"]]
+    Sys.unsetenv("RWS_QR")
+    expect_gt(steps, 0)
+    expect_lte(steps, 64 * rows * columns^2)
+
+    bytes <- with_and_without_replay(m)
+    expect_true(same_bits(rws_unserialize(bytes$with), m))
+  })
+})
+
 test_that("a replayed matrix is shared, referenced and remembered as any other", {
   skip_if_not(replays_qr())
   compression_test({
@@ -348,7 +385,7 @@ test_that("a replayed matrix is shared, referenced and remembered as any other",
 qr_stream <- function(flags = 0, kinds = c(1, 1), rows = 5, columns = 2, scalar = 1 + 2^-52,
                       scales = NULL, first = c(9, 9, 1 + 2^-52, 2, 4), second = c(9, 9, 2^-53, 0.5, -1),
                       first_corrections = as.raw(0), second_corrections = as.raw(0), tag = 13, feature = 1,
-                      dictionaries = FALSE) {
+                      dictionaries = FALSE, shape = varints(c(rows, columns))) {
   header <- file_header(rws_serialize(1L, TRUE))
   header[flags_byte + 5L] <- as.raw(feature)
   if (dictionaries) {
@@ -359,7 +396,7 @@ qr_stream <- function(flags = 0, kinds = c(1, 1), rows = 5, columns = 2, scalar 
   doubles <- function(x) writeBin(as.double(x), raw())
   marker <- as.raw(c(246, rep(255, 8), 1))
   data <- c(
-    as.raw(tag), marker, varints(c(rows, columns)), as.raw(c(flags, kinds)),
+    as.raw(tag), marker, shape, as.raw(c(flags, kinds)),
     doubles(c(-1, 0.5, 7, -1)), if (kinds[2L] == 1) doubles(scalar), scales,
     if (kinds[1L] == 1) c(doubles(first), first_corrections) else doubles(first[3:5]),
     if (kinds[2L] == 1) c(doubles(second), second_corrections) else doubles(second[3:5]),
@@ -416,6 +453,10 @@ test_that("the shape, flags, columns and corrections of a replayed matrix are ch
   expect_error(rws_unserialize(qr_stream(rows = 1)), "invalid QR matrix dimensions")
   expect_error(rws_unserialize(qr_stream(columns = 0)), "invalid QR matrix dimensions")
   expect_error(rws_unserialize(qr_stream(rows = 300, columns = 257)), "invalid QR matrix dimensions")
+
+  # 2^52 rows of two columns: more elements than a vector holds
+  long <- as.raw(c(rep(0x80, 7), 0x08, 2))
+  expect_error(rws_unserialize(qr_stream(shape = long)), "invalid QR matrix dimensions")
   expect_error(rws_unserialize(qr_stream(4)), "invalid QR matrix flags")
   expect_error(rws_unserialize(qr_stream(128)), "invalid QR matrix flags")
   expect_error(rws_unserialize(qr_stream(kinds = c(2, 1))), "invalid QR matrix column")

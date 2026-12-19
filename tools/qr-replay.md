@@ -131,6 +131,16 @@ with as many coefficients takes.
   optimization level that the writer was compiled at. Such a column
   takes its 8 bytes a row, and the matrix is read back to the bit as
   any other.
+- Moving one scalar at a time costs most where it helps least: a column
+  of k steps that no move mends costs its sampled rows times the square
+  of k. The moves of a matrix are therefore given 64 steps on an element
+  for each of its elements and each of its columns, 64 times what
+  factoring it took. The fits below spend up to 19 times, and the fit of
+  26,000 rows and 30 columns above 24. Past the limit a column keeps
+  the scalars that least squares gave it. A matrix of 1,280 rows and
+  256 columns made so that no column after the first can be replayed
+  took 13 seconds to save without the limit and takes 1.5 with it,
+  against 0.01 without the trial.
 - The trial takes about as long as the factorization did. It is why
   compact saves of the workspaces below take longer. It works in the
   writer's scratch space, which is kept until the save ends: six doubles

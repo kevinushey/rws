@@ -277,7 +277,8 @@ void rws_unshuffle(const uint8_t* restrict source, uint8_t* restrict dest, size_
   X(dict_index_estimate) \
   X(dict_reference_estimate) \
   X(predict_key_rows) \
-  X(sorted_rows)
+  X(sorted_rows) \
+  X(qr_steps)
 
 #define RWS_STAT_INDEX(name) RWS_STAT_##name,
 enum {
