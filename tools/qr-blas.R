@@ -80,8 +80,11 @@ for (name in names(fits)) {
   Sys.unsetenv("RWS_QR")
   with <- rws_serialize(qr, "compact")
 
-  if (!identical(rws_unserialize(with), qr, num.eq = FALSE, single.NA = FALSE))
-    stop("the QR matrix of the ", name, " fit does not come back to the bit")
+  written <- list("without the replay" = without, "with the replay" = with)
+  for (how in names(written)) {
+    if (!identical(rws_unserialize(written[[how]]), qr, num.eq = FALSE, single.NA = FALSE))
+      stop("the QR matrix of the ", name, " fit, written ", how, ", does not come back to the bit")
+  }
 
   header <- replay_header(with, nrow(qr), ncol(qr))
   rows[[name]] <- data.frame(

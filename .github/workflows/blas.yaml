@@ -142,7 +142,10 @@ jobs:
             verbose=$(MKL_VERBOSE=1 Rscript -e 'invisible(crossprod(matrix(1, 2, 2)))')
             chosen="${verbose%%$'\n'*}"
             echo "$chosen"
-            (cd tests && RWS_TESTS=qr Rscript run.R)
+            # the step before ran every test with MKL_CBWR unset
+            if test "$mode" != default; then
+              (cd tests && RWS_TESTS=qr Rscript run.R)
+            fi
             csv="$RUNNER_TEMP/qr-blas-$mode.csv"
             Rscript tools/qr-blas.R "$csv"
             cat "$csv"
