@@ -81,18 +81,17 @@ no name, and no other part of the fit.
    tries in turn the doubles up to eight places either side of its
    scalar, the steps after it are pinned again, and whatever gets fewer
    rows wrong is kept.
-6. Pinned scalars are kept where they get no more than one row in eight
-   wrong, of the sample and of every row, the sign of each zero
-   included: `dqrdc2` skips a step whose scalar is zero, and a replay
-   does not. Otherwise, as in a weighted fit, the scalars come from least
-   squares over a sample of up to 30,000 rows, then rounds of least
-   squares on what the last round left, then moves of one scalar at a
-   time by a few units in the last place, and the pinned ones are kept
-   where they get no more rows wrong. One factorization of the sample
-   serves every column. Every row is counted, as a column of the model
-   matrix whose first row is a decimal of more places than the rows
-   below it can have pinned scalars that get the sampled rows right and
-   others wrong, or the other way round. A column whose scalars were
+6. Pinned scalars are kept where they replay every row, the sign of each
+   zero included: `dqrdc2` skips a step whose scalar is zero, and a
+   replay does not. Otherwise, as in a weighted fit, the scalars come
+   from least squares over a sample of up to 30,000 rows, then rounds of
+   least squares on what the last round left, then moves of one scalar
+   at a time by a few units in the last place, and the pinned ones are
+   kept where they get no more rows wrong. One factorization of the
+   sample serves every column. Every row is counted, as a column of the
+   model matrix whose first row is a decimal of more places than the
+   rows below it can have pinned scalars that get the sampled rows right
+   and others wrong, or the other way round. A column whose scalars were
    counted on every row is replayed where no more than one in eight is
    wrong, whatever share of the sample that is.
 7. The first column whose steps fit one way of rounding and not the
@@ -303,26 +302,30 @@ OpenBLAS 0.3.34 and with Accelerate on macOS arm64, before (commit
 
 | BLAS | Seed | Indicators | Bytes before | Bytes after | Save s |
 | --- | ---: | --- | ---: | ---: | ---: |
-| OpenBLAS | 461 | first | 240,572 | 100,818 | 0.21 → 0.08 |
+| OpenBLAS | 461 | first | 240,572 | 100,818 | 0.21 → 0.09 |
 | OpenBLAS | 461 | last | 102,404 | 102,404 | 0.09 → 0.07 |
-| OpenBLAS | 1 | first | 199,108 | 101,231 | 0.22 → 0.08 |
+| OpenBLAS | 1 | first | 199,108 | 101,231 | 0.22 → 0.11 |
 | OpenBLAS | 1 | last | 102,484 | 102,484 | 0.09 → 0.07 |
-| OpenBLAS | 2 | first | 169,469 | 100,808 | 0.18 → 0.08 |
+| OpenBLAS | 2 | first | 169,469 | 100,808 | 0.18 → 0.11 |
 | OpenBLAS | 2 | last | 102,459 | 102,459 | 0.09 → 0.07 |
 | OpenBLAS | 3 | first | 176,952 | 100,825 | 0.20 → 0.08 |
 | OpenBLAS | 3 | last | 118,233 | 102,488 | 0.10 → 0.07 |
-| Accelerate | 461 | first | 181,573 | 100,829 | 0.20 → 0.08 |
+| Accelerate | 461 | first | 181,573 | 100,829 | 0.20 → 0.11 |
 | Accelerate | 461 | last | 102,404 | 102,404 | 0.08 → 0.07 |
-| Accelerate | 1 | first | 194,477 | 101,211 | 0.21 → 0.08 |
-| Accelerate | 1 | last | 102,484 | 102,484 | 0.08 → 0.06 |
-| Accelerate | 2 | first | 191,941 | 100,834 | 0.21 → 0.08 |
-| Accelerate | 2 | last | 102,459 | 102,459 | 0.09 → 0.06 |
-| Accelerate | 3 | first | 239,617 | 100,812 | 0.22 → 0.08 |
+| Accelerate | 1 | first | 194,477 | 101,211 | 0.21 → 0.11 |
+| Accelerate | 1 | last | 102,484 | 102,484 | 0.08 → 0.07 |
+| Accelerate | 2 | first | 191,941 | 100,834 | 0.21 → 0.10 |
+| Accelerate | 2 | last | 102,459 | 102,459 | 0.09 → 0.07 |
+| Accelerate | 3 | first | 239,617 | 100,812 | 0.22 → 0.09 |
 | Accelerate | 3 | last | 108,027 | 102,488 | 0.09 → 0.07 |
 
 With seed 461 and OpenBLAS, the matrix had not been replayed at all:
 eight of its columns were written as they are, and the ordinary blocks
-came under that. With R's own BLAS, each matrix took the bytes it took
+came under that. Where pinned scalars left rows of a column wrong, least
+squares was tried as well, and found no better ones for any of these
+matrices. With OpenBLAS and Accelerate, that took up to a seventh of the
+limit on moves in a fit with its indicators first, and up to 0.03
+seconds of its save. With R's own BLAS, each matrix took the bytes it took
 before, on macOS arm64 and on x86-64 Windows. So did the weighted fits
 of the limits above, with each of the three. With OpenBLAS the `lm()`
 matrix of `tools/qr-blas.R` went from 187,742 bytes to 168,755, what R's

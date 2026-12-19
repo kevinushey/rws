@@ -252,7 +252,26 @@ test_that("pinned scalars answer for the rows below the diagonal too", {
     second[ones[1L]] <- second[ones[1L]] - (sum(second[ones]) + 16)
     concentrated <- fixture_householder(cbind(first, second))
 
-    for (m in list(rounded, finer, unsampled, moved, concentrated)) {
+    # 4,096 ones on rows that the sample leaves out. The wrong scalar
+    # leaves few enough rows wrong for corrections, and least squares none.
+    ones <- 2L * seq_len(4096L) + 2L
+    first <- numeric(n)
+    first[ones] <- 1
+    second <- c(0.25, 0, fixture_keys(n - 2L) %% 101L - 50L)
+    second[ones[1L]] <- second[ones[1L]] - (sum(second[ones]) + 16)
+    few_unsampled <- fixture_householder(cbind(first, second))
+
+    # The same with ones on 1,024 of the 8,192 rows of a matrix that the
+    # sample takes whole: one row in eight, of the sample and of every row.
+    ones <- 8L * seq_len(1024L) - 5L
+    first <- numeric(8194L)
+    first[ones] <- 1
+    second <- c(0.25, 0, fixture_keys(8192L) %% 101L - 50L)
+    second[ones[1L]] <- second[ones[1L]] - (sum(second[ones]) + 16)
+    one_in_eight <- fixture_householder(cbind(first, second))
+
+    fits <- list(rounded, finer, unsampled, moved, concentrated, few_unsampled, one_in_eight)
+    for (m in fits) {
       bytes <- with_and_without_replay(m)
       expect_true(all_replayed(bytes$with, nrow(m), 2L))
       expect_true(same_bits(rws_unserialize(bytes$with), m))

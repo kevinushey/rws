@@ -1308,11 +1308,10 @@ static size_t find_scalars(qr_work* work, size_t k, double reciprocal, axpy_fn a
 
 /*
  * The scalars of column k's steps for one way of rounding, and how many
- * sampled rows they get wrong: pinned where that leaves few enough wrong
- * for corrections, of the sample and of every row, and otherwise those of
- * pinning and of the search that get fewer of every row wrong. Sets
- * 'misses' to how many rows below the first p they get wrong, or to
- * SIZE_MAX where only the sample was counted.
+ * sampled rows they get wrong: pinned where they replay every row, and
+ * otherwise those of pinning and of the search that get fewer of every
+ * row wrong. Sets 'misses' to how many rows below the first p they get
+ * wrong, or to SIZE_MAX where only the sample was counted.
  */
 static size_t column_scalars(qr_work* work, const qr_plan* plan, size_t k, bool fused, double* t, size_t* misses)
 {
@@ -1320,7 +1319,7 @@ static size_t column_scalars(qr_work* work, const qr_plan* plan, size_t k, bool 
   *misses = SIZE_MAX;
   if (!plan->scaled)
     pinned = pinned_scalars(work, plan, k, fused, t, misses);
-  if (*misses <= work->below / CORRECTION_SHARE && pinned <= work->n_sample / CORRECTION_SHARE)
+  if (*misses == 0)
     return pinned;
 
   axpy_fn axpy = fused ? work->fused : axpy_separate;
