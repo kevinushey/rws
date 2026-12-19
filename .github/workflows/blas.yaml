@@ -29,14 +29,18 @@ jobs:
       fail-fast: false
       matrix:
         config:
-          - {name: oneMKL 1, os: ubuntu-latest, pip: mkl, modes: AUTO COMPATIBLE AVX2 AVX512}
-          - {name: oneMKL 2, os: ubuntu-latest, pip: mkl, modes: AUTO COMPATIBLE AVX2 AVX512}
-          - {name: oneMKL 3, os: ubuntu-latest, pip: mkl, modes: AUTO COMPATIBLE AVX2 AVX512}
-          - {name: oneMKL 4, os: ubuntu-latest, pip: mkl, modes: AUTO COMPATIBLE AVX2 AVX512}
-          - {name: oneMKL 5, os: ubuntu-latest, pip: mkl, modes: AUTO COMPATIBLE AVX2 AVX512}
-          - {name: oneMKL 6, os: ubuntu-latest, pip: mkl, modes: AUTO COMPATIBLE AVX2 AVX512}
-          - {name: oneMKL 7, os: ubuntu-latest, pip: mkl, modes: AUTO COMPATIBLE AVX2 AVX512}
-          - {name: oneMKL 8, os: ubuntu-latest, pip: mkl, modes: AUTO COMPATIBLE AVX2 AVX512}
+          - {name: MKL 2020 1, os: ubuntu-latest, packages: libmkl-rt, blas: libmkl_rt.so, lapack: libmkl_rt.so, modes: default AUTO COMPATIBLE AVX2 AVX512}
+          - {name: oneMKL 1, os: ubuntu-latest, pip: mkl, modes: default AUTO COMPATIBLE AVX2 AVX512}
+          - {name: MKL 2020 2, os: ubuntu-latest, packages: libmkl-rt, blas: libmkl_rt.so, lapack: libmkl_rt.so, modes: default AUTO COMPATIBLE AVX2 AVX512}
+          - {name: oneMKL 2, os: ubuntu-latest, pip: mkl, modes: default AUTO COMPATIBLE AVX2 AVX512}
+          - {name: MKL 2020 3, os: ubuntu-latest, packages: libmkl-rt, blas: libmkl_rt.so, lapack: libmkl_rt.so, modes: default AUTO COMPATIBLE AVX2 AVX512}
+          - {name: oneMKL 3, os: ubuntu-latest, pip: mkl, modes: default AUTO COMPATIBLE AVX2 AVX512}
+          - {name: MKL 2020 4, os: ubuntu-latest, packages: libmkl-rt, blas: libmkl_rt.so, lapack: libmkl_rt.so, modes: default AUTO COMPATIBLE AVX2 AVX512}
+          - {name: oneMKL 4, os: ubuntu-latest, pip: mkl, modes: default AUTO COMPATIBLE AVX2 AVX512}
+          - {name: MKL 2020 5, os: ubuntu-latest, packages: libmkl-rt, blas: libmkl_rt.so, lapack: libmkl_rt.so, modes: default AUTO COMPATIBLE AVX2 AVX512}
+          - {name: oneMKL 5, os: ubuntu-latest, pip: mkl, modes: default AUTO COMPATIBLE AVX2 AVX512}
+          - {name: MKL 2020 6, os: ubuntu-latest, packages: libmkl-rt, blas: libmkl_rt.so, lapack: libmkl_rt.so, modes: default AUTO COMPATIBLE AVX2 AVX512}
+          - {name: oneMKL 6, os: ubuntu-latest, pip: mkl, modes: default AUTO COMPATIBLE AVX2 AVX512}
 
     env:
       GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
@@ -108,38 +112,6 @@ jobs:
           MAKEFLAGS=-j4 R CMD INSTALL -l "$RUNNER_TEMP/rws-library" .
           echo "R_LIBS=$RUNNER_TEMP/rws-library" >> "$GITHUB_ENV"
 
-      - name: Temporary, whether layer_data() repeats itself under MKL
-        shell: bash
-        run: |
-          cat > "$RUNNER_TEMP/diag.R" <<'RS'
-          library(ggplot2)
-          plot <- ggplot(mtcars, aes(mpg, wt)) +
-            geom_point(aes(colour = factor(cyl))) +
-            geom_smooth(method = "lm", formula = y ~ x) +
-            facet_wrap(~am) + scale_x_log10() + theme_minimal()
-          ref <- layer_data(plot, 2)
-          same <- vapply(1:40, function(i) { junk <- numeric(i * 7); identical(layer_data(plot, 2), ref) }, NA)
-          cat("the plot itself, layer 2 identical:", sum(same), "of", length(same), "\n")
-          out <- rws::rws_unserialize(rws::rws_serialize(plot))
-          cat("plot read back identical to plot:", identical(out, plot), "\n")
-          back <- vapply(1:40, function(i) { junk <- numeric(i * 7); identical(layer_data(out, 2), ref) }, NA)
-          cat("plot read back, layer 2 identical:", sum(back), "of", length(back), "\n")
-          fit <- lm(wt ~ log10(mpg), mtcars)
-          nd <- data.frame(mpg = seq(10, 34, length.out = 80))
-          p0 <- predict(fit, nd, se.fit = TRUE)
-          pr <- vapply(1:40, function(i) { junk <- numeric(i * 7); identical(predict(fit, nd, se.fit = TRUE), p0) }, NA)
-          cat("predict(se.fit = TRUE) identical:", sum(pr), "of", length(pr), "\n")
-          RS
-          lscpu | sed -n 's/^Model name: *//p'
-          for mode in unset AUTO AUTO,STRICT COMPATIBLE AVX2; do
-            echo "MKL_CBWR=$mode"
-            if test "$mode" = unset; then
-              Rscript "$RUNNER_TEMP/diag.R"
-            else
-              MKL_CBWR="$mode" Rscript "$RUNNER_TEMP/diag.R"
-            fi
-          done
-
       - name: Run the tests
         continue-on-error: true
         working-directory: tests
@@ -151,7 +123,9 @@ jobs:
           MODES: ${{ matrix.config.modes }}
         run: |
           for mode in ${MODES:-default}; do
-            if test "$mode" != default; then
+            if test "$mode" = default; then
+              unset MKL_CBWR
+            else
               export MKL_CBWR="$mode"
             fi
             echo "::group::$mode"
@@ -160,9 +134,18 @@ jobs:
             (cd tests && RWS_TESTS=qr Rscript run.R)
             csv="$RUNNER_TEMP/qr-blas-$mode.csv"
             Rscript tools/qr-blas.R "$csv"
+            mkdir -p "$RUNNER_TEMP/matrices"
+            cpu=$(lscpu | sed -n 's/^Model name: *//p' | tr -c 'A-Za-z0-9\n' '-')
+            Rscript -e 'source("tools/qr-blas.R"); saveRDS(lapply(fits, function(f) f$qr$qr), commandArgs(TRUE)[2])' "$RUNNER_TEMP/unused.csv" "$RUNNER_TEMP/matrices/$mode-$cpu.rds"
             cat "$csv"
             echo "::endgroup::"
 
             echo "### ${{ matrix.config.name }}, $mode" >> "$GITHUB_STEP_SUMMARY"
             Rscript -e 'knitr::kable(read.csv(commandArgs(TRUE)), "pipe", format.args = list(big.mark = ","))' "$csv" >> "$GITHUB_STEP_SUMMARY"
           done
+
+      - name: Temporary, keep the matrices
+        uses: actions/upload-artifact@v7
+        with:
+          name: matrices-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/matrices
