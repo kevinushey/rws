@@ -352,12 +352,27 @@ static uint64_t tree_before(const uint32_t* tree, uint32_t at)
   return sum;
 }
 
+/* The highest power of two no greater than 'size', or 0 for 0. */
+static uint32_t highest_power(uint32_t size)
+{
+  if (size == 0)
+    return 0;
+#if defined(__GNUC__) || defined(__clang__)
+  return UINT32_C(1) << (31 - __builtin_clz(size));
+#else
+  uint32_t power = 1;
+  while (power <= size / 2)
+    power *= 2;
+  return power;
+#endif
+}
+
 /* The entry whose counts cover 'q', and in '*before' what comes before it. */
 static uint32_t tree_find(const uint32_t* tree, uint32_t size, uint64_t q, uint64_t* before)
 {
   uint32_t at = 0;
   uint64_t sum = 0;
-  for (uint32_t step = size ? UINT32_C(1) << (31 - __builtin_clz(size)) : 0; step > 0; step >>= 1) {
+  for (uint32_t step = highest_power(size); step > 0; step >>= 1) {
     if (at + step <= size && sum + tree[at + step] <= q) {
       at += step;
       sum += tree[at];
@@ -386,12 +401,10 @@ static void empty_model(rws_contexts* h, uint32_t alphabet)
 /* context_for() of a key the model has no context for yet. */
 static RWS_NOINLINE uint32_t new_context(rws_contexts* h, uint64_t key)
 {
-  bool inserted = false;
-  if (h->n_contexts == RWS_CONTEXT_MAX_CONTEXTS) {
-    uint32_t* at = find(&h->lookup, key, false, NULL);
-    return at ? *at : UINT32_MAX;
-  }
+  if (h->n_contexts == RWS_CONTEXT_MAX_CONTEXTS)
+    return UINT32_MAX;
 
+  bool inserted = false;
   uint32_t* at = find(&h->lookup, key, true, &inserted);
   if (inserted) {
     h->contexts = grow(h->contexts, &h->contexts_room, h->n_contexts + 1, sizeof(context));

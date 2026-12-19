@@ -360,6 +360,35 @@ test_that("a model with keys makes its last contexts in the order of the rows", 
   expect_identical(rws_unserialize(stream), list(k1, k2, x))
 })
 
+test_that("the contexts of keys found ahead lead on to the row before", {
+  # Each number follows from its key and the number before it, so only a
+  # model whose level of the row before extends the contexts of the keys
+  # codes it in so few bytes. Those contexts are found a run of rows
+  # ahead, and the last run of the 3,000 rows is cut short.
+  n <- 3000L
+  i <- seq_len(n) - 1L
+  k1 <- (i * 7L) %% 13L
+  k2 <- i %% 5L
+  x <- integer(n)
+  for (t in 2:n)
+    x[t] <- (k1[t] + x[t - 1L]) %% 4L
+  values <- unique(x)
+  symbols <- match(x, values) - 1L
+  before <- list(plain_item(k1), plain_item(k2))
+
+  coded <- context_bytes(symbols, length(values), 1L, list(k1, NULL))
+  expect_length(coded, 38L)
+  expect_identical(paste(.Call(rws:::r_rws_digest, coded), collapse = ""), "27c003118e7baf74")
+  stream <- context_stream(symbols, values, picks = c(1L, 0L), coded = coded, before = before[1])
+  expect_identical(rws_unserialize(stream), list(k1, x))
+
+  coded <- context_bytes(symbols, length(values), 1L, list(k1, k2, NULL))
+  expect_length(coded, 118L)
+  expect_identical(paste(.Call(rws:::r_rws_digest, coded), collapse = ""), "d06a130d1ab87b95")
+  stream <- context_stream(symbols, values, picks = c(2L, 1L, 0L), coded = coded, before = before)
+  expect_identical(rws_unserialize(stream), list(k1, k2, x))
+})
+
 test_that("a reader rejects a coded vector that its stream cannot have", {
   labels <- fixture_keys(1500L) %% 5L
   symbols <- match(labels, unique(labels)) - 1L
