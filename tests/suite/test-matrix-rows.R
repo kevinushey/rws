@@ -499,6 +499,8 @@ test_that("a vector of sorted, few, new or packed values keeps its blocks", {
 test_that("sorting can pay even when a final predictor makes every QR row distinct", {
   compression_test({
     Sys.unsetenv(compression_switches)
+    # compact mode would replay the matrix instead
+    Sys.setenv(RWS_QR = 0)
     set.seed(18)
     ids <- sample.int(127L, 16384L, TRUE)
     flights <- data.frame(

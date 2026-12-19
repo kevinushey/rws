@@ -6,7 +6,7 @@ compression_switches <- c(
   "RWS_GRID", "RWS_TEXT_PREFIX", "RWS_STRING_DELTAS",
   "RWS_DELTA", "RWS_PATCHES", "RWS_PALETTE",
   "RWS_ORDERED", "RWS_FLOAT32", "RWS_FLOAT32_STRIDES", "RWS_LARGE_DICTIONARIES", "RWS_DEDUP_PAYLOADS", "RWS_TEXT_ZSTD", "RWS_RECORDS",
-  "RWS_MISSING_MASKS", "RWS_TRANSPOSE"
+  "RWS_MISSING_MASKS", "RWS_TRANSPOSE", "RWS_QR"
 )
 
 set_compression_switches <- function(value, switches = compression_switches) {

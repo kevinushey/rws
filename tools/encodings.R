@@ -273,6 +273,13 @@ group <- factor(sample.int(8, 50000, replace = TRUE))
 site <- factor(sample.int(5, 50000, replace = TRUE))
 inputs$qr <- lm(rnorm(50000) ~ group + site)$qr$qr
 
+# Predictors that are whole numbers and decimals, which leave no two rows
+# of the QR matrix equal.
+set.seed(459)
+visits <- sample.int(60, 50000, replace = TRUE)
+price <- round(runif(50000, 1, 90), 2)
+inputs$fit <- lm(rnorm(50000) ~ group + visits + price)$qr$qr
+
 set.seed(374)
 dose <- sample(1:3000 / 10, 100000, replace = TRUE)
 inputs$fitted <- unname(fitted(lm(log(dose) + rnorm(length(dose)) ~ log(dose))))
@@ -391,6 +398,7 @@ cases <- list(
   case("matrix row dictionary", "balanced", "qr", "RWS_MATRIX_ROWS"),
   case("one-column row dictionary", "balanced", "fitted", "RWS_MATRIX_ROWS"),
   case("wide matrices", "compact", "wide", "RWS_MATRIX_ROWS"),
+  case("replayed QR matrix", "compact", "fit", "RWS_QR"),
   case("row maps", "compact", "selection", "RWS_ROW_MAPS")
 )
 

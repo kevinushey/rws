@@ -260,3 +260,70 @@ fixture_vector_dictionary <- function() {
   integers <- c(NA_integer_, fixture_keys(767L) * 1000L)[keys]
   list(doubles, doubles, integers)
 }
+
+# What LINPACK's dqrdc2 makes of a matrix of full rank, in arithmetic that
+# is the same on every platform: R's own, an element at a time, with the
+# sums added in order. qr() goes through a BLAS, which rounds the steps on
+# a row in one of two ways, and its sums in more. With 'off', a row and a
+# column, that element is left a place or two off what its steps give, as
+# a BLAS that computes one row differently leaves it, and the columns
+# after it are computed from that.
+fixture_dot <- function(a, b) {
+  Reduce(`+`, a * b)
+}
+
+fixture_householder <- function(x, off = NULL) {
+  n <- nrow(x)
+  p <- ncol(x)
+  for (l in seq_len(p)) {
+    rows <- l:n
+    norm <- sqrt(fixture_dot(x[rows, l], x[rows, l]))
+    if (x[l, l] < 0)
+      norm <- -norm
+    x[rows, l] <- x[rows, l] * (1 / norm)
+    if (identical(off[2L], l))
+      x[off[1L], l] <- x[off[1L], l] * (1 + 2^-52)
+
+    x[l, l] <- 1 + x[l, l]
+    for (j in seq_len(p - l) + l) {
+      t <- -fixture_dot(x[rows, l], x[rows, j]) / x[l, l]
+      x[rows, j] <- x[rows, j] + t * x[rows, l]
+    }
+    x[l, l] <- -norm
+  }
+  x
+}
+
+# The model matrix of a fit: an intercept, indicators, whole numbers and
+# decimals, and a last column that is none of those.
+fixture_model_matrix <- function(n = 1100L) {
+  a <- fixture_keys(n)
+  cbind(1, a %% 2L, (a %% 5L == 1L) + 0, a %% 97L, (a %% 1000L) / 100, sqrt(a %% 89L + 1))
+}
+
+# QR matrices as lm() and glm() keep them:
+#
+#   plain     of a fit whose every column is a decimal
+#   off       with an element off in the third column, and a last column
+#             that is no decimal
+#   weighted  of a weighted fit: each row of the model matrix is multiplied
+#             by the square root of its weight, which is one of seven
+#   ramp      of a weighted fit in which no two rows have the same weight
+fixture_qr <- function() {
+  x <- fixture_model_matrix()
+  n <- nrow(x)
+  list(
+    plain = fixture_householder(x[, 1:5]),
+    off = fixture_householder(x, off = c(700L, 3L)),
+    weighted = fixture_householder(x[, 1:5] * sqrt((fixture_keys(n) %% 7L + 1) / 4)),
+    ramp = fixture_householder(x[, 1:5] * (1 + seq_len(n) / 4096))
+  )
+}
+
+# The plain matrix as qr() computes it. R's own BLAS fuses the multiply
+# and the add of a step on arm64, where the fixture was written, and
+# rounds each on x86-64, so the result is the fixture's only there: here
+# it is for the fixture to be written from, and for a reader to be near.
+fixture_qr_native <- function() {
+  qr(fixture_model_matrix()[, 1:5])$qr
+}

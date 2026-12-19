@@ -547,6 +547,7 @@ typedef struct rws_compression_policy {
   rws_search try_predict;
   bool try_ordered;
   rws_search try_matrix_rows;
+  bool try_qr;
   bool try_masks;
   bool try_group;
   bool try_group_lookup;
@@ -688,6 +689,10 @@ typedef struct rws_writer {
   void* scratch;
   size_t scratch_capacity;
 
+  /* What a trial keeps for its write; see rws_writer_plan(). */
+  void* plan;
+  size_t plan_capacity;
+
   /* What the writer holds until it closes, as a list after a cell that R
      is told to preserve; NULL before the first. See rws_writer_keep(). */
   SEXP kept;
@@ -802,6 +807,14 @@ static inline void rws_writer_progress(rws_writer* w, size_t n)
  */
 void* rws_writer_scratch(rws_writer* w, size_t n);
 
+/*
+ * 'n' bytes that a trial fills and the write of the same vector reads,
+ * with other trials in between: those take the space above, so what
+ * outlasts them is kept here. A second call with at most the size of the
+ * first returns the same bytes.
+ */
+void* rws_writer_plan(rws_writer* w, size_t n);
+
 void rws_writer_commit_file(rws_writer* w);
 SEXP rws_writer_commit_memory(rws_writer* w);
 void rws_writer_close(rws_writer* w);
@@ -876,8 +889,24 @@ static inline size_t rws_matrix_cost(rws_writer* w, const uint8_t* data, size_t 
 }
 
 /* On entry '*cost' is the size of the ordinary blocks if an earlier
-   trial measured them in full, or 0. */
-bool rws_write_matrix(rws_writer* w, const uint8_t* data, size_t n, unsigned width, size_t rows, size_t* cost);
+   trial measured them in full, or 0. 'rival' is the size of a layout that
+   is smaller than those blocks and is written unless this one is smaller
+   still, or SIZE_MAX. */
+bool rws_write_matrix(
+  rws_writer* w,
+  const uint8_t* data,
+  size_t n,
+  unsigned width,
+  size_t rows,
+  size_t* cost,
+  size_t rival
+);
+
+/* The size of the replay of a QR matrix if that is smaller than its
+   ordinary blocks, for rws_write_qr() to write, or SIZE_MAX. '*cost' gets
+   the size of the blocks if they were measured in full. */
+size_t rws_plan_qr(rws_writer* w, const double* qr, size_t n, size_t rows, size_t* cost);
+void rws_write_qr(rws_writer* w, const double* qr, size_t n, size_t rows);
 int rws_find_transpose(const rws_payloads* cache, uint8_t kind, const uint8_t* data, size_t size, size_t rows);
 void rws_read_transpose(const uint8_t* source, uint8_t* out, size_t n, size_t rows, unsigned width);
 void rws_gather(uint8_t* out, const uint8_t* source, const uint32_t* index, size_t n, unsigned width);
@@ -1078,6 +1107,8 @@ size_t rws_wide_shape(rws_reader* r, size_t* rows, unsigned width);
 void rws_read_wide(rws_reader* r, uint8_t* data, size_t n, unsigned width, size_t rows);
 size_t rws_matrix_shape(rws_reader* r, size_t* rows, size_t* distinct, unsigned width);
 void rws_read_matrix(rws_reader* r, uint8_t* data, size_t n, unsigned width, size_t rows, size_t distinct);
+size_t rws_qr_shape(rws_reader* r, size_t* rows);
+void rws_read_qr(rws_reader* r, double* data, size_t n, size_t rows);
 size_t rws_mask_shape(rws_reader* r, uint8_t kind, const rws_mask** mask);
 void rws_read_masked(rws_reader* r, uint8_t* data, const rws_mask* mask, unsigned width);
 void rws_remember_mask(rws_reader* r, const uint8_t* data, size_t n, uint8_t kind);
@@ -1236,6 +1267,7 @@ void rws_decode_columns(rws_reader* r, size_t bytes, size_t n, unsigned width, u
 unsigned rws_column_stat(unsigned method);
 
 size_t rws_encode_derived(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest);
+bool rws_derived_near(const rws_histories* histories, size_t rows, const double* x, double* out);
 size_t rws_encode_sums(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest);
 void rws_decode_derived(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest);
 

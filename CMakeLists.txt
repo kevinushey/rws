@@ -27,6 +27,7 @@ add_library(
   src/rws-matrix.c
   src/rws-policy.c
   src/rws-predict.c
+  src/rws-qr.c
   src/rws-read.c
   src/rws-rows.c
   src/rws-table.c

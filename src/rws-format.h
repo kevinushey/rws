@@ -241,6 +241,12 @@ typedef struct rws_header {
 #define RWS_VERSION_WIDE RWS_FEATURE(26)
 #define RWS_WIDE_MARKER (UINT64_MAX - 2)
 
+/* The QR matrix of a linear model, as the model matrix it was computed
+   from and what replays the computation; see rws-qr.c. It replaces the
+   length and data of a double vector. */
+#define RWS_VERSION_QR RWS_FEATURE(40)
+#define RWS_QR_MARKER (UINT64_MAX - 9)
+
 /* An integer or double column selected from a full-precision earlier
    payload. The same selection can supply several independent vectors. */
 #define RWS_VERSION_ROW_MAPS RWS_FEATURE(30)
@@ -574,6 +580,10 @@ enum {
 #define RWS_WIDE_MAX_ROWS 16
 #define RWS_MATRIX_MAX_BYTES (64u << 20)
 
+/* A reader of a replayed QR matrix runs a step on every element for each
+   earlier column. */
+#define RWS_QR_MAX_COLUMNS 256
+
 #define RWS_BLOCK_VERSIONS ( \
   RWS_VERSION_PALETTE | RWS_VERSION_FLOAT32 | RWS_VERSION_SCALES | \
   RWS_VERSION_STRING_PLANES | RWS_VERSION_HEX | RWS_VERSION_DELTA | RWS_VERSION_PATCHES | \
@@ -584,7 +594,7 @@ enum {
   RWS_VERSION_ROW_MAPS | RWS_VERSION_MISSING_MASKS | RWS_VERSION_TRANSPOSE | \
   RWS_VERSION_MATRIX_COLUMN | RWS_VERSION_FLOAT32_STRIDES | RWS_VERSION_SUMS | \
   RWS_VERSION_MAPPED_KEYS | RWS_VERSION_ROW_PINS | RWS_VERSION_PREFIX_RUNS | \
-  RWS_VERSION_REFERENCE_COLUMNS \
+  RWS_VERSION_REFERENCE_COLUMNS | RWS_VERSION_QR \
 )
 
 /* Room for everything a block has ahead of its data. */
