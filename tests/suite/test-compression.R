@@ -1430,17 +1430,22 @@ test_that("a long compressed write can be interrupted", {
   # waits for it, so that none is left for later, and is tried again.
   for (attempt in 1:3) {
     unlink(started)
+    system2(
+      "sh",
+      c("-c", shQuote(sender), "sh", shQuote(directory), Sys.getpid(), shQuote(started)),
+      wait = FALSE
+    )
+    deadline <- Sys.time() + 30
+    while (!file.exists(started) && Sys.time() < deadline)
+      Sys.sleep(0.001)
+    if (!file.exists(started))
+      stop("the sender did not start within 30 seconds")
+
+    # An interrupt that comes before the write is not the sender's, and is
+    # left to R.
     saved <- FALSE
     tryCatch(
       {
-        system2(
-          "sh",
-          c("-c", shQuote(sender), "sh", shQuote(directory), Sys.getpid(), shQuote(started)),
-          wait = FALSE
-        )
-        deadline <- Sys.time() + 30
-        while (!file.exists(started) && Sys.time() < deadline)
-          Sys.sleep(0.001)
         rws_save(file, workspace, compress = TRUE)
         saved <- TRUE
         Sys.sleep(60)
