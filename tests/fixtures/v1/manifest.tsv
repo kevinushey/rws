@@ -31,3 +31,4 @@ row-pins.rws	77f03cd	compact	df873b5600c5fc0d5b0568e6f8be1d57	Sources of a selec
 list-wrapper.rws	bae8451	none	60dc6281d42fe04a4646dba920ae0ed0	A wrapper with metadata reached from inside the list it wraps, which R before 4.4 cannot read
 prefix-runs.rws	76c71b2	compact	8ab6e1970b311d0b81abb03d89f5c79b	Text after a block of packed integers, with a prefix taken from the text before the block
 reference-columns.rws	76c71b2	compact	5804cb40d9ff62031efa16b6ca9d4347	A column predicted from a payload reference to a key that ten columns had taken out of the column history
+qr.rws	2543b9d	compact	7c258d0322e31605bb58416d392a54aa	Replayed QR matrices: steps rounded once and twice, a column written as it is, a correction, and row scales with and without a dictionary

@@ -587,11 +587,18 @@ static bool few_bits(rws_writer* w, const uint8_t* data, size_t n, unsigned widt
   return size * 2 < 4 * count;
 }
 
-bool rws_write_matrix(rws_writer* w, const uint8_t* data, size_t n, unsigned width, size_t rows, size_t* cost)
-{
+bool rws_write_matrix(
+  rws_writer* w,
+  const uint8_t* data,
+  size_t n,
+  unsigned width,
+  size_t rows,
+  size_t* cost,
+  size_t rival
+) {
   size_t columns = n / rows;
   if (wide_shape(rows, columns, width))
-    return write_wide(w, data, n, width, rows, columns, cost);
+    return rival == SIZE_MAX && write_wide(w, data, n, width, rows, columns, cost);
   if (!valid_shape(rows, columns, width))
     return false;
   size_t measured = *cost;
@@ -641,15 +648,20 @@ bool rws_write_matrix(rws_writer* w, const uint8_t* data, size_t n, unsigned wid
      Only the complete, untransformed matrix enters the three histories. */
   rws_prediction saved = suspend_prediction(w);
   size_t size = index_blocks(w, index, rows, false);
-  for (size_t j = 0; j < n && size < literal; j += rows) {
+  for (size_t j = 0; j < n && size < literal && size < rival; j += rows) {
     rws_gather(column, data + j * width, (const uint32_t*) order, distinct, width);
     size += rws_matrix_cost(w, column, distinct * width, width);
   }
   w->prediction = saved;
 
   /* Allow for all four varints in the surrounding metadata. Masks can
-     reuse the literal's cost only if it was measured in full. */
+     reuse the literal's cost only if it was measured in full. A rival is
+     smaller than the literal, which then need not be measured. */
   size_t limit = size + 4 * RWS_VARINT_MAX;
+  if (limit >= rival)
+    return false;
+  if (rival != SIZE_MAX)
+    literal = rival;
   if (literal == SIZE_MAX) {
     /* far enough to tell two bits per element, whatever the dictionary
        came to */

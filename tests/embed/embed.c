@@ -11,6 +11,7 @@
 #include <fenv.h>
 #include <errno.h>
 #include <float.h>
+#include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -1010,6 +1011,78 @@ static int poll_kinds_fail(void)
   return failed || fast_poll_fails() || fast_drop_fails();
 }
 
+#if defined(FE_DOWNWARD) && defined(FE_TONEAREST)
+static SEXP note_error(SEXP condition, void* data);
+
+static void round_down_at_look(void)
+{
+  event_called = 1;
+  if (fesetround(FE_DOWNWARD))
+    Rf_error("cannot set the rounding mode");
+}
+
+static SEXP unserialize_bytes(void* data)
+{
+  SEXP bytes = data;
+  return rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes));
+}
+
+/* A replayed QR matrix is steps that round to nearest. Its 20 MB take a
+   reader past a look, and a reader runs R's event handlers at every look.
+   One that changes the rounding mode leaves columns still to be replayed:
+   the reader can refuse them, and must not give other bits. A writer
+   runs nothing before the matrix is written; see begin_literal() in
+   src/rws-write.c. */
+static int qr_rounding_fails(void)
+{
+  if (fegetround() != FE_TONEAREST)
+    return 0;
+
+  evaluate("Sys.unsetenv('RWS_QR')", R_BaseEnv);
+  SEXP x = PROTECT(evaluate(
+    "local({ k <- seq_len(250000L); "
+    "qr(cbind(1, k %% 2L, k %% 3L, k %% 5L, k %% 7L, k %% 11L, k %% 13L, "
+    "k %% 17L, k %% 19L, (k %% 1000L) / 100))$qr })",
+    R_BaseEnv
+  ));
+  SEXP bytes = PROTECT(rws_serialize(x, &compact));
+  int compare_bits = 3; /* num.eq = FALSE, single.NA = FALSE, including on R 3.6 */
+  int failed = 0;
+#if defined(FLT_EVAL_METHOD) && FLT_EVAL_METHOD == 0 && !defined(__FAST_MATH__)
+  /* The library replays where its own steps round as they should, which
+     it has no call to tell. A C library whose fma() rounds once is
+     enough for that; without one, the read below is of ordinary blocks. */
+  volatile double e = DBL_EPSILON;
+  if (fma(1 + e, 1 + e, e / 2) == 1 + 3 * e && !(header_features(bytes) >> 40 & 1)) {
+    printf("FAILED: a QR matrix was not replayed\n");
+    failed = 1;
+  }
+#endif
+
+  void (*old_events)(void) = ptr_R_ProcessEvents;
+  ptr_R_ProcessEvents = round_down_at_look;
+  event_called = 0;
+  int caught = 0;
+  SEXP y = PROTECT(R_tryCatchError(unserialize_bytes, bytes, note_error, &caught));
+  ptr_R_ProcessEvents = old_events;
+  int changed = event_called && fegetround() == FE_DOWNWARD;
+  if (fesetround(FE_TONEAREST))
+    Rf_error("cannot restore the rounding mode");
+  if (!changed || (!caught && !R_compute_identical(x, y, compare_bits))) {
+    printf("FAILED: a change of rounding mode during a read changed a replayed QR matrix\n");
+    failed = 1;
+  }
+
+  UNPROTECT(3);
+  return failed;
+}
+#else
+static int qr_rounding_fails(void)
+{
+  return 0;
+}
+#endif
+
 static int poll_fails(void)
 {
   SEXP native = Rf_install("native symbol");
@@ -1024,6 +1097,7 @@ static int poll_fails(void)
   );
 
   int failed = poll_kinds_fail();
+  failed |= qr_rounding_fails();
 
   evaluate("options(old_options); rm(old_options, handle_interrupt)", R_GlobalEnv);
   UNPROTECT(1);

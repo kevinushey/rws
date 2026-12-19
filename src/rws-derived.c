@@ -492,6 +492,37 @@ static unsigned candidates(const rws_derived* h, size_t rows, size_t start, size
   return k;
 }
 
+/* The newest key of 'rows' elements that every element of 'x' from 'from'
+   on is within a millionth of, as doubles in 'out', which may be 'x'.
+   Returns false if there is none, as when the writer makes no derived
+   blocks. */
+bool rws_derived_near(const rws_histories* histories, size_t rows, size_t from, const double* x, double* out)
+{
+  const rws_derived* h = histories->derived;
+  if (!h || !histories->derive)
+    return false;
+
+  unsigned found[RWS_DERIVED_KEYS];
+  unsigned k = candidates(h, rows, 0, rows, found);
+  for (unsigned j = 0; j < k; j++) {
+    const source* key = resolve(h, found[j]);
+    size_t i = from;
+    for (; i < rows; i++) {
+      /* an infinite element would be within an infinite distance of any */
+      double value = number(key->data, key->width, i);
+      if (!isfinite(value) || !(fabs(value - x[i]) <= 1e-6 * (fabs(value) > 1 ? fabs(value) : 1)))
+        break;
+    }
+    if (i < rows)
+      continue;
+
+    for (i = 0; i < rows; i++)
+      out[i] = number(key->data, key->width, i);
+    return true;
+  }
+  return false;
+}
+
 static size_t header_size(const plan* p)
 {
   return HEADER + (p->method == AFFINE ? SEGMENT_SIZE * p->parameter : 0);

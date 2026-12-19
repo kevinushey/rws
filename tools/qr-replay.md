@@ -1,0 +1,210 @@
+# Replaying the QR matrix of a linear model
+
+Compact mode can store the QR matrix that `lm()` and `glm()` keep as the
+model matrix it was computed from, and compute it again on read. Set
+`RWS_QR=0` to skip the trial, or `RWS_QR=1` to try it in balanced mode.
+Fast and uncompressed writes skip it. The reader always recognizes the
+layout. Only a file that uses it sets feature bit 40, so older readers
+reject those files before restoring workspace bindings.
+
+## Why a replay gives the same bits
+
+`fit$qr$qr` has a row for each observation and a column for each
+coefficient, in doubles that no other encoding shortens unless rows
+repeat. R computes it with LINPACK's `dqrdc2`. Below the first p rows,
+column k of the result is
+
+```
+a = x[, k]
+for l in 0 .. k-1:  a = a + t[l, k] * qr[, l]
+qr[, k] = a * (1 / -qr[k, k])
+```
+
+where `x` is the model matrix, with each row multiplied by the square
+root of its weight in a weighted fit, and `t[l, k]` is one scalar per
+step. Each line is one call of `daxpy` or `dscal`, which work on every
+row by itself. A reader that has `x`, the scalars and the first p rows
+runs the same lines and gets the same bits. A model matrix is mostly
+indicators, whole numbers and decimals, which the numeric blocks pack
+far below 8 bytes an element.
+
+How a step rounds depends on the BLAS that R was using. R's own BLAS
+fuses the multiply and the add on arm64, and rounds the product first
+on x86-64. The stream says which, and every reader has both loops.
+
+## What the writer looks for
+
+The trial runs for a double matrix with 2 to 256 columns and at least
+1,024 rows below the first p. It needs nothing but the matrix: no class,
+no name, and no other part of the fit.
+
+1. Each Householder step of `dqrdc2` scales a column to length 1 from
+   its diagonal down. A matrix in which some column is longer than 1
+   below its diagonal is not a QR matrix. This rules out most other
+   matrices within a few rows.
+2. The product Q R gives each column of the model matrix to within
+   rounding. A column is known to the bit if every element below the
+   first p rows is within 0.01 of a decimal with up to six places, or if
+   the whole column is within a millionth of a vector with as many rows
+   that the stream already holds as a
+   [derived key](columns.md): a predictor that is no decimal is often a
+   column of a data frame written before the fit. Any other column is
+   written as it is.
+3. If the first column is no decimal, each row may have a scale: the
+   element that the first column's last step divided. Up to three
+   doubles give the stored element. The columns after the first are then
+   tried with each row divided by its scale. Where two candidates are
+   left for a row, the one that more columns replay with is kept.
+4. The scalars of a column come from least squares over a sample of up
+   to 30,000 rows, then rounds of least squares on what the last round
+   left, then moves of one scalar at a time by a few units in the last
+   place. One factorization of the sample serves every column.
+5. The first column whose steps fit one way of rounding and not the
+   other decides between the two. An indicator after an intercept fits
+   both, so the trial keeps looking.
+6. Rows that the replay still gets wrong are written as corrections: the
+   distance in rows from the last one and the 8 bytes of the element. A
+   BLAS that computes a few rows differently costs those rows. A column
+   with more than one row in eight wrong is written as it is.
+
+A matrix none of whose first four columns can be replayed is given up.
+Otherwise a matrix with columns as short as a reflection's, such as one
+of small probabilities, would cost as much to rule out as it would to
+factor. The limit also gives up a fit whose first four columns are all
+unknown, as one without an intercept that starts with four spline terms
+would be.
+
+The replay is written only if it is smaller than the ordinary blocks.
+A [row dictionary](matrix-rows.md), for the matrix or for all its values
+as one column, is written instead where that is smaller still.
+
+## Stream layout
+
+In place of the vector's length, the writer emits the varint
+`UINT64_MAX - 9`, then:
+
+- the rows and columns, as varints;
+- a flags byte: 1 if a step is fused, 2 if rows have scales;
+- a byte for each column: 0 if it is written as it is, 1 if replayed;
+- the first p rows, as p × p doubles in column order;
+- the scalars of each replayed column k, k of them;
+- with scales, the scale of each row below the first p, as a vector is
+  written: the count and the doubles, or a one-column row dictionary;
+- for each column in order, its doubles below the first p rows if it is
+  written as it is. Otherwise all n doubles of that column of the model
+  matrix, the number of corrections, and the corrections.
+
+The doubles are payloads for the numeric blocks. A column of the model
+matrix has every row, though the reader does not use the first p, so
+that its blocks can be predicted from an earlier vector with as many
+rows, as the columns of a data frame are. Only the whole matrix enters
+the histories, and it enters them as any other matrix does.
+
+The reader checks the shape before allocating, the flags, the column
+bytes, and that the corrections of a column are in rising rows. It runs
+k steps on each element of column k, so it looks for an interrupt after
+each column. The limit of 256 columns bounds that work at what a fit
+with as many coefficients takes.
+
+## Limits
+
+- `qr(x, LAPACK = TRUE)` keeps other reflections, and is written as
+  before.
+- In a fit of less than full rank, `dqrdc2` moves the columns it
+  rejects to the end. The columns before them are replayed, and the
+  moved ones are written as they are.
+- Both loops must round as IEEE 754 says: a fused step with one
+  rounding, the other with two. The writer and the reader check their
+  own loops on a product that only exact arithmetic gets right. A build
+  that fails the check, as one with fast-math or with a C library that
+  computes `fma()` through a wider type can, does not write the layout
+  and refuses to read it. On x86-64 the fused loop is compiled for FMA
+  instructions and used where the processor has them. Without them it
+  calls the C library's `fma()` for each element.
+- The scalars of a column with many steps are not always found. Least
+  squares gives them to within a few units in the last place, and the
+  search that follows moves one scalar at a time. It has least to go by
+  in a fit that starts with the indicators of one factor, where the rows
+  fall into as few patterns as a column has scalars. In a fit of 26,000
+  rows and 30 columns that starts with 27 such indicators, two or three
+  columns were written as they are, and which ones depended on the
+  optimization level that the writer was compiled at. Such a column
+  takes its 8 bytes a row, and the matrix is read back to the bit as
+  any other.
+- The trial takes about as long as the factorization did. It is why
+  compact saves of the workspaces below take longer. It works in the
+  writer's scratch space, which is kept until the save ends: six doubles
+  for each row, up to 8 MiB for the sample and its factorization, and
+  80 kB a column for the rows that the scalars are settled on.
+  A sample of 100,000 rows took four times that for the sample, and
+  saved at most 300 bytes more on a workspace below.
+
+## Measurements
+
+[Issue #459](https://github.com/kevinushey/rws/issues/459), on R 4.6.1,
+macOS arm64 (Apple M4 Pro), bundled Zstandard, compact mode.
+`tools/compare-builds.R` compared commit `8c1d54a` with commit `2543b9d` on
+the workspaces of `tools/workspaces.R`. Bytes are of the whole
+workspace. Times are the fastest of seven in-memory writes and reads.
+
+| Workspace | Bytes before | Bytes after | Saved | Save ms | Load ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `flights` | 21,238,346 | 9,634,240 | 54.6% | 842 → 1,316 | 75 → 95 |
+| `flight_models` | 15,635,910 | 11,004,173 | 29.6% | 1,023 → 1,768 | 91 → 112 |
+| `census_income` | 11,885,891 | 2,448,385 | 79.4% | 210 → 613 | 17 → 20 |
+| `baseball` | 5,948,973 | 3,385,268 | 43.1% | 441 → 704 | 37 → 37 |
+| `electricity` | 1,769,134 | 937,815 | 47.0% | 83 → 142 | 3.4 → 4.9 |
+| `health_survey` | 3,065,944 | 2,970,368 | 3.1% | 1,785 → 1,809 | 20 → 20 |
+| `diamonds` | 7,295,134 | 7,295,134 | 0.0% | 536 → 549 | 34 → 34 |
+
+The other 21 workspaces came to the same bytes with both builds. Over
+all 28, compact mode went from 246,125,744 to 216,961,795 bytes, 11.8%
+less. Balanced mode wrote the same bytes as before for these seven. `diamonds` keeps
+its row dictionary: its predictors are a logarithm and the contrasts of
+an ordered factor, which no vector in the workspace holds, so only the
+intercept would be replayed.
+
+The QR matrices alone, written by themselves:
+
+| Matrix | Rows × columns | Bytes before | Bytes after |
+| --- | ---: | ---: | ---: |
+| `flights`, `lm()` | 300,326 × 21 | 11,412,017 | 897,491 |
+| `census_income`, `glm()` | 24,129 × 57 | 9,720,304 | 369,522 |
+| `flight_models`, `glm()` | 300,326 × 18 | 5,157,305 | 1,484,106 |
+| `baseball`, `lm()` | 11,358 × 34 | 2,590,758 | 180,986 |
+| `electricity`, `lm()` | 35,088 × 27 | 892,492 | 106,545 |
+| `health_survey`, `svyglm()` | 4,932 × 4 | 136,814 | 43,523 |
+
+In a workspace a matrix can take less than it does alone. Two columns
+of the `baseball` fit are averages that are no decimals. Alone they are
+written as they are, and the matrix saves 2,409,772 bytes. After the
+data frame that holds them, they are taken from it, and the workspace
+saves 2,563,705.
+
+Files written on arm64 were read on x86-64 Windows (Rtools 45, gcc
+14.2), and the reverse, for an `lm()`, a weighted `lm()` and a
+binomial `glm()` of 60,000 rows: every matrix came back with the bits
+it was written from. With Accelerate as R's BLAS on arm64, the same fits
+were replayed and came back to the bit. The `lm()` matrix took 185,863
+bytes against 178,033 with R's own BLAS.
+
+To compare sizes in one build, write a fit with `RWS_QR=0` and again
+without it:
+
+```r
+set.seed(459)
+n <- 50000
+d <- data.frame(
+  group = factor(sample.int(8, n, replace = TRUE)),
+  visits = sample.int(60, n, replace = TRUE),
+  price = round(runif(n, 1, 90), 2)
+)
+fit <- lm(rnorm(n) ~ group + visits + price, d)
+
+Sys.setenv(RWS_QR = 0)
+length(rws_serialize(fit$qr$qr, "compact"))
+Sys.unsetenv("RWS_QR")
+bytes <- rws_serialize(fit$qr$qr, "compact")
+length(bytes)
+identical(rws_unserialize(bytes), fit$qr$qr)
+```

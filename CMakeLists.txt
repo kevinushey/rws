@@ -27,6 +27,7 @@ add_library(
   src/rws-matrix.c
   src/rws-policy.c
   src/rws-predict.c
+  src/rws-qr.c
   src/rws-read.c
   src/rws-rows.c
   src/rws-table.c
@@ -42,6 +43,12 @@ target_include_directories(rws PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/inst/include"
 # points are looked up with dlsym(), hence CMAKE_DL_LIBS. See src/rws-r.h.
 target_link_libraries(rws INTERFACE R::R)
 target_link_libraries(rws PUBLIC ${CMAKE_DL_LIBS})
+
+# fma() and its relatives are in a library of their own on most of Unix,
+# and what links to a static library has to be told so.
+if(UNIX)
+  target_link_libraries(rws PUBLIC m)
+endif()
 
 set_target_properties(
   rws

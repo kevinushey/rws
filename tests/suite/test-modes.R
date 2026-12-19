@@ -384,6 +384,7 @@ test_that("compact enables each size optimization by default", {
       RWS_TRANSPOSE = list(matrix(noise, 128), t(matrix(noise, 128))),
       RWS_MISSING_MASKS = list(replace(key, noise < 0.25, NA_integer_), replace(i, noise < 0.25, NA_integer_)),
       RWS_MATRIX_ROWS = matrix(noise[1:1024], ncol = 8)[key[1:4096] %% 128L + 1L, ],
+      RWS_QR = qr(cbind(1, key[1:4096] %% 2L, key[1:4096] %% 97L, round(noise[1:4096], 2)))$qr,
       RWS_RECORDS = lapply(1:2000, function(i) list(i, sample.int(100L, 5))),
       RWS_STRING_PLANES = sprintf("id-%07d", 1:20000),
       RWS_TEXT_PREFIX = strrep(paste(sample(letters, 2^18, TRUE), collapse = ""), 2)
@@ -391,6 +392,8 @@ test_that("compact enables each size optimization by default", {
     expect_setequal(names(cases), compression_switches)
     if (!packs_decimals())
       cases$RWS_SCALES <- NULL
+    if (!replays_qr())
+      cases$RWS_QR <- NULL
     # A one-column row dictionary finds these values too, since they
     # repeat far apart. Without it, each switch still has to pay.
     overlapping <- c("RWS_PREDICT", "RWS_MISSING_MASKS")

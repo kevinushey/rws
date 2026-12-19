@@ -434,7 +434,7 @@ static void write_atomic(
   /* The matrix layouts and float32 strides share one lookup of the
      dimensions. 'dim' stays NULL while the layouts are off, as it also
      decides below whether a named vector tries rws_write_rows(). */
-  bool layouts = w->policy.try_matrix_rows || w->policy.try_transpose;
+  bool layouts = w->policy.try_matrix_rows || w->policy.try_transpose || w->policy.try_qr;
   bool strides = kind == RWS_REAL && w->policy.try_float32_strides;
   SEXP shape = NULL;
   if ((layouts || strides) && size >= RWS_FILTER_MIN_SIZE &&
@@ -453,15 +453,24 @@ static void write_atomic(
       /* A losing matrix trial may already have measured the full literal
          with the current predictors. Zero means it skipped that pass. */
       size_t cost = 0;
+      /* A replay that is smaller than the blocks is what the dictionaries
+         then have to come under. */
+      size_t replay = SIZE_MAX;
+      if (rows && kind == RWS_REAL && w->policy.try_qr)
+        replay = rws_plan_qr(w, data, (size_t) n, rows, &cost);
       bool written = rows && w->policy.try_matrix_rows &&
-                     rws_write_matrix(w, data, (size_t) n, width, rows, &cost);
+                     rws_write_matrix(w, data, (size_t) n, width, rows, &cost, replay);
       /* Values that repeat far apart, as fitted values and residuals do,
          can take a dictionary as a matrix of one column, a matrix's values
          too (#404). After a losing matrix trial, 'cost' lets the trial skip
          values its blocks already pack about as tightly as an index. */
       if (!written && w->policy.try_matrix_rows && n >= RWS_MATRIX_MIN_ROWS &&
           (kind == RWS_REAL || kind == RWS_INT))
-        written = rws_write_matrix(w, data, (size_t) n, width, (size_t) n, &cost);
+        written = rws_write_matrix(w, data, (size_t) n, width, (size_t) n, &cost, replay);
+      if (!written && replay != SIZE_MAX) {
+        rws_write_qr(w, data, (size_t) n, rows);
+        written = true;
+      }
       if (!written && w->policy.try_masks)
         written = rws_write_masked(w, data, (size_t) n, kind, cost);
       if (!written) {

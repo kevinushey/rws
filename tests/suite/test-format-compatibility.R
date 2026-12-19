@@ -335,6 +335,56 @@ if (packs_decimals()) {
   })
 }
 
+test_that("replayed QR matrices require exact arithmetic", {
+  skip_if(replays_qr())
+  expect_error(rws_read(fixture_path("qr")), "cannot be read exactly")
+})
+
+test_that("QR matrices are replayed with either rounding, with scales and with a correction", {
+  skip_if_not(replays_qr())
+  file <- fixture_path("qr")
+  bytes <- readBin(file, "raw", file.size(file))
+
+  # bit 40, and bits 23 and 33 for the scales that are a dictionary
+  features <- fixture_features(file)
+  expect_identical(features[6] & as.raw(0x01), as.raw(0x01))
+  expect_identical(features[3] & as.raw(0x80), as.raw(0x80))
+  expect_identical(features[5] & as.raw(0x02), as.raw(0x02))
+
+  # The marker, the rows, the columns, the flags and a byte per column:
+  # the plain matrix, the one whose last column is written as it is, the
+  # two of 1,100 rows with scales, the one of 4,100 rows with scales, and
+  # the one that qr() computed, whose steps are fused.
+  marker <- c(246, rep(255, 8), 1)
+  layouts <- list(
+    c(0xcc, 0x08, 5, 0, rep(1, 5)),
+    c(0xcc, 0x08, 6, 0, c(1, 1, 1, 1, 1, 0)),
+    c(0xcc, 0x08, 5, 2, rep(1, 5)),
+    c(0x84, 0x20, 3, 2, rep(1, 3)),
+    c(0xcc, 0x08, 4, 1, rep(1, 4))
+  )
+  counts <- integer()
+  for (layout in layouts)
+    counts <- c(counts, length(grepRaw(as.raw(c(marker, layout)), bytes, fixed = TRUE, all = TRUE)))
+  expect_identical(counts, c(1L, 1L, 2L, 1L, 1L))
+
+  expected <- fixture_qr()
+  near <- fixture_qr_native()
+  scratch <- tempfile()
+  for (out in read_fixture("qr")) {
+    expect_identical(names(out), c(names(expected), "native"))
+    expect_true(identical(out[names(expected)], expected, num.eq = FALSE, single.NA = FALSE))
+
+    # what qr() gave where the fixture was written, which is this
+    # platform's to within rounding
+    writeBin(as.vector(out$native), scratch)
+    expect_identical(unname(tools::md5sum(scratch)), "211b826db139ba809a45cce4a6c26a4b")
+    expect_identical(dim(out$native), dim(near))
+    expect_lt(max(abs(out$native - near)), 1e-9)
+  }
+  unlink(scratch)
+})
+
 test_that("a transpose has its own dimensions, attributes and aliases", {
   bits <- fixture_features(fixture_path("transpose"))
   expect_identical(bits[4] & as.raw(128), as.raw(128))
