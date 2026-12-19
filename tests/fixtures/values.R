@@ -368,17 +368,28 @@ fixture_vector_dictionary <- function() {
 # a row in one of two ways, and its sums in more. With 'off', a row and a
 # column, that element is left a place or two off what its steps give, as
 # a BLAS that computes one row differently leaves it, and the columns
-# after it are computed from that.
+# after it are computed from that. 'dot' sums the dot products.
 fixture_dot <- function(a, b) {
   Reduce(`+`, a * b)
 }
 
-fixture_householder <- function(x, off = NULL) {
+# A dot product as the kernels of other BLAS libraries sum one: in four
+# lanes, each in order, and the lanes in pairs at the end.
+fixture_dot_lanes <- function(a, b) {
+  products <- a * b
+  lane <- seq_along(products) %% 4L
+  sums <- numeric(4L)
+  for (j in 0:3)
+    sums[j + 1L] <- Reduce(`+`, products[lane == j], 0)
+  (sums[1L] + sums[2L]) + (sums[3L] + sums[4L])
+}
+
+fixture_householder <- function(x, off = NULL, dot = fixture_dot) {
   n <- nrow(x)
   p <- ncol(x)
   for (l in seq_len(p)) {
     rows <- l:n
-    norm <- sqrt(fixture_dot(x[rows, l], x[rows, l]))
+    norm <- sqrt(dot(x[rows, l], x[rows, l]))
     if (x[l, l] < 0)
       norm <- -norm
     x[rows, l] <- x[rows, l] * (1 / norm)
@@ -387,7 +398,7 @@ fixture_householder <- function(x, off = NULL) {
 
     x[l, l] <- 1 + x[l, l]
     for (j in seq_len(p - l) + l) {
-      t <- -fixture_dot(x[rows, l], x[rows, j]) / x[l, l]
+      t <- -dot(x[rows, l], x[rows, j]) / x[l, l]
       x[rows, j] <- x[rows, j] + t * x[rows, l]
     }
     x[l, l] <- -norm
