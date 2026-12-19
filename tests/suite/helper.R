@@ -6,7 +6,7 @@ compression_switches <- c(
   "RWS_GRID", "RWS_TEXT_PREFIX", "RWS_STRING_DELTAS",
   "RWS_DELTA", "RWS_PATCHES", "RWS_PALETTE",
   "RWS_ORDERED", "RWS_FLOAT32", "RWS_FLOAT32_STRIDES", "RWS_LARGE_DICTIONARIES", "RWS_DEDUP_PAYLOADS", "RWS_TEXT_ZSTD", "RWS_RECORDS",
-  "RWS_MISSING_MASKS", "RWS_TRANSPOSE", "RWS_MATRIX_SELECTIONS"
+  "RWS_MISSING_MASKS", "RWS_TRANSPOSE", "RWS_MATRIX_SELECTIONS", "RWS_QR"
 )
 
 set_compression_switches <- function(value, switches = compression_switches) {
@@ -206,6 +206,25 @@ file_header <- function(bytes) {
 # ten; see RWS_EXACT_DIVISION.
 packs_decimals <- function() {
   .Call(rws:::r_rws_exact_division)
+}
+
+# Whether this build replays QR matrices: its arithmetic is exact, and so
+# are both ways of rounding a step.
+replays_qr <- function() {
+  .Call(rws:::r_rws_qr_exact)
+}
+
+# Whether the fits of this session are computed by R's own BLAS, which
+# rounds a step of a QR matrix in one of the two ways that a replay knows.
+# Another BLAS may round some rows in neither way. Its matrices come back
+# to the bit all the same, but the tests do not count on how many bytes
+# they take (tools/qr-replay.md).
+own_blas <- function() {
+  # R names no BLAS on Windows, where it loads the Rblas.dll it came with.
+  if (.Platform$OS.type == "windows")
+    return(TRUE)
+
+  grepl("Rblas", extSoftVersion()[["BLAS"]], fixed = TRUE)
 }
 
 # Whether the body of a closure is bytecode.

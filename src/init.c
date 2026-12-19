@@ -177,6 +177,12 @@ static SEXP r_rws_exact_division(void)
   return Rf_ScalarLogical(RWS_EXACT_DIVISION);
 }
 
+/* Whether this build replays QR matrices, and reads those that are. */
+static SEXP r_rws_qr_exact(void)
+{
+  return Rf_ScalarLogical(rws_qr_exact());
+}
+
 /* The names of the internals of R's that rws can do without. */
 static SEXP r_rws_optional_internals(void)
 {
@@ -761,6 +767,7 @@ static const R_CallMethodDef call_methods[] = {
   { "r_rws_format_features", (DL_FUNC) &r_rws_format_features, 0 },
   { "r_rws_digest", (DL_FUNC) &r_rws_digest, 1 },
   { "r_rws_exact_division", (DL_FUNC) &r_rws_exact_division, 0 },
+  { "r_rws_qr_exact", (DL_FUNC) &r_rws_qr_exact, 0 },
   { "r_rws_optional_internals", (DL_FUNC) &r_rws_optional_internals, 0 },
   { "r_rws_hide_internals", (DL_FUNC) &r_rws_hide_internals, 1 },
   { "r_rws_restore_internals", (DL_FUNC) &r_rws_restore_internals, 1 },
