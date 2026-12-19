@@ -616,7 +616,7 @@ bool rws_derived_near(const rws_histories* histories, size_t rows, size_t from, 
   if (least > 1)
     least = 1;
 
-  unsigned found[RWS_DERIVED_KEYS];
+  unsigned found[CANDIDATES];
   unsigned k = candidates(h, rows, 0, rows, found);
   for (unsigned j = 0; j < k; j++) {
     const source* key = resolve(h, found[j]);
