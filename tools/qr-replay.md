@@ -133,22 +133,22 @@ with as many coefficients takes.
 
 [Issue #459](https://github.com/kevinushey/rws/issues/459), on R 4.6.1,
 macOS arm64 (Apple M4 Pro), bundled Zstandard, compact mode.
-`tools/compare-builds.R` compared commit `8c1d54a` with the replay on
+`tools/compare-builds.R` compared commit `8c1d54a` with commit `2543b9d` on
 the workspaces of `tools/workspaces.R`. Bytes are of the whole
 workspace. Times are the fastest of seven in-memory writes and reads.
 
 | Workspace | Bytes before | Bytes after | Saved | Save ms | Load ms |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| `flights` | 21,238,346 | 9,634,240 | 54.6% | 889 → 1,466 | 82 → 100 |
-| `flight_models` | 15,635,910 | 11,004,060 | 29.6% | 1,036 → 1,837 | 94 → 115 |
-| `census_income` | 11,885,891 | 2,448,085 | 79.4% | 212 → 726 | 17 → 21 |
-| `baseball` | 5,948,973 | 3,385,268 | 43.1% | 442 → 710 | 38 → 37 |
-| `electricity` | 1,769,134 | 937,815 | 47.0% | 84 → 180 | 3.7 → 5.3 |
-| `health_survey` | 3,065,944 | 2,970,368 | 3.1% | 1,839 → 1,863 | 21 → 21 |
-| `diamonds` | 7,295,134 | 7,295,134 | 0.0% | 553 → 567 | 35 → 35 |
+| `flights` | 21,238,346 | 9,634,240 | 54.6% | 842 → 1,316 | 75 → 95 |
+| `flight_models` | 15,635,910 | 11,004,173 | 29.6% | 1,023 → 1,768 | 91 → 112 |
+| `census_income` | 11,885,891 | 2,448,385 | 79.4% | 210 → 613 | 17 → 20 |
+| `baseball` | 5,948,973 | 3,385,268 | 43.1% | 441 → 704 | 37 → 37 |
+| `electricity` | 1,769,134 | 937,815 | 47.0% | 83 → 142 | 3.4 → 4.9 |
+| `health_survey` | 3,065,944 | 2,970,368 | 3.1% | 1,785 → 1,809 | 20 → 20 |
+| `diamonds` | 7,295,134 | 7,295,134 | 0.0% | 536 → 549 | 34 → 34 |
 
 The other 21 workspaces came to the same bytes with both builds. Over
-all 28, compact mode went from 246,125,750 to 216,961,388 bytes, 11.8%
+all 28, compact mode went from 246,125,744 to 216,961,795 bytes, 11.8%
 less. Balanced mode wrote the same bytes as before for these seven. `diamonds` keeps
 its row dictionary: its predictors are a logarithm and the contrasts of
 an ordered factor, which no vector in the workspace holds, so only the
@@ -159,8 +159,8 @@ The QR matrices alone, written by themselves:
 | Matrix | Rows × columns | Bytes before | Bytes after |
 | --- | ---: | ---: | ---: |
 | `flights`, `lm()` | 300,326 × 21 | 11,412,017 | 897,491 |
-| `census_income`, `glm()` | 24,129 × 57 | 9,720,304 | 369,222 |
-| `flight_models`, `glm()` | 300,326 × 18 | 5,157,305 | 1,483,993 |
+| `census_income`, `glm()` | 24,129 × 57 | 9,720,304 | 369,522 |
+| `flight_models`, `glm()` | 300,326 × 18 | 5,157,305 | 1,484,106 |
 | `baseball`, `lm()` | 11,358 × 34 | 2,590,758 | 180,986 |
 | `electricity`, `lm()` | 35,088 × 27 | 892,492 | 106,545 |
 | `health_survey`, `svyglm()` | 4,932 × 4 | 136,814 | 43,523 |
@@ -175,8 +175,8 @@ Files written on arm64 were read on x86-64 Windows (Rtools 45, gcc
 14.2), and the reverse, for an `lm()`, a weighted `lm()` and a
 binomial `glm()` of 60,000 rows: every matrix came back with the bits
 it was written from. With Accelerate as R's BLAS on arm64, the same fits
-were replayed and came back to the bit. The `lm()` matrix took 208,544
-bytes against 179,155 with R's own BLAS.
+were replayed and came back to the bit. The `lm()` matrix took 185,863
+bytes against 178,033 with R's own BLAS.
 
 To compare sizes in one build, write a fit with `RWS_QR=0` and again
 without it:
