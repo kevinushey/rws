@@ -88,15 +88,17 @@ in its header when it uses the encoding.
 | Matrix row dictionary | — | sampled | sampled | `RWS_MATRIX_ROWS` | 23 |
 | One-column row dictionary | — | sampled | sampled | `RWS_MATRIX_ROWS` | 23, 33 |
 | Wide matrices | — | opt-in | yes | `RWS_MATRIX_ROWS` | 26, 42 |
+| Replayed QR matrices | — | opt-in | yes | `RWS_QR` | 45 |
 
 A few switches depend on others. Transposed matrices use the history of
 equal payloads, so `RWS_DEDUP_PAYLOADS=0` turns both off. Group lookup
 needs the full prediction search, so trying it in balanced mode takes
 both `RWS_GROUP_LOOKUP=1` and `RWS_PREDICT=1`. `RWS_MATRIX_ROWS=0`
-disables all three matrix layouts. For the row dictionaries,
-`RWS_MATRIX_ROWS=1` keeps the sample but tries blocks of under two bits
-per element, which balanced mode otherwise skips. A build without exact
-IEEE 754 double division skips the grid and per-element scales.
+disables both row dictionaries and wide matrices, and leaves replayed QR
+matrices to `RWS_QR`. For the row dictionaries, `RWS_MATRIX_ROWS=1`
+keeps the sample but tries blocks of under two bits per element, which
+balanced mode otherwise skips. A build without exact IEEE 754 double
+division skips the grid, per-element scales and replayed QR matrices.
 
 ## What each encoding saved
 
@@ -150,6 +152,7 @@ still costs the time of its trial.
 | Matrix row dictionary | balanced | QR matrix of a model with two factors | 428,716 | 37,183 | 91% | 16.0 → 25.0 | 2.8 → 1.1 |
 | One-column row dictionary | balanced | fitted values for 3,000 doses | 342,553 | 177,198 | 48% | 2.0 → 2.6 | 0.6 → 0.3 |
 | Wide matrices | compact | four rows of 50,000 integers | 176,799 | 25,210 | 86% | 4.8 → 9.7 | 0.2 → 0.5 |
+| Replayed QR matrices | compact | QR matrix of a model with a factor, a count and a price | 406,986 | 153,890 | 62% | 31.0 → 67.4 | 0.8 → 0.5 |
 
 These measurements come from commit `e5db931` with R 4.6.1 and the
 bundled Zstandard on an Apple M4 Pro, except the float32 values row,
@@ -160,9 +163,10 @@ at commit `9e601e4`, float32 strides at commit `9efb07f`, sums of
 derived columns at commit `a578922`, recycled tables at commit
 `a6581ab`, and matrix selections at commit `844efa4`. The outlier plan,
 both prediction rows, ordered doubles, the grid, per-element scales and
-mixed radix were measured at commit `2121bfa`, and large dictionaries at
-commit `3033521`. `tools/encodings.R` in the source repository builds
-the inputs and repeats the measurements.
+mixed radix were measured at commit `2121bfa`, large dictionaries at
+commit `3033521`, and replayed QR matrices at commit `2543b9d`.
+`tools/encodings.R` in the source repository builds the inputs and
+repeats the measurements.
 
 ### When encodings overlap
 
@@ -374,6 +378,18 @@ store each row as its own run of blocks, which takes bit 42 as well past
 16 rows
 ([matrix-rows.md](https://github.com/kevinushey/rws/blob/main/tools/matrix-rows.md)).
 
+**Replayed QR matrices** store the QR matrix of an
+[`lm()`](https://rdrr.io/r/stats/lm.html) or
+[`glm()`](https://rdrr.io/r/stats/glm.html) fit as the model matrix it
+was computed from, a scalar for each step of the computation and the
+first rows of the result. The reader runs the steps again and gets the
+same bits. The model matrix is mostly indicators, whole numbers and
+decimals, which pack far below the 8 bytes that an element of the QR
+matrix takes. On the flight analysis in the benchmark, the QR matrix of
+the larger model went from 11.4 MB to 0.9 MB. The trial takes about as
+long as the factorization did
+([qr-replay.md](https://github.com/kevinushey/rws/blob/main/tools/qr-replay.md)).
+
 ## Measuring an encoding on your own data
 
 Because the switches are read when a write starts, you can compare an
@@ -442,6 +458,7 @@ haven’t found a paper to cite.
 | Stable grouping | Sorting rows so that correlated values sit together (Raman and Swart 2006); coding each column given the columns it depends on (Gao and Parameswaran 2016) |
 | Palette, string dictionaries, one-column row dictionary | Dictionary encoding in column stores (Abadi et al. 2006) |
 | Matrix row dictionary | Coding correlated columns together (Raman and Swart 2006) |
+| Replayed QR matrices | The Householder factorization of LINPACK (Dongarra et al. 1979), which R’s `dqrdc2` adapts, run again from its input |
 | Records | Splitting nested records into columns (Melnik et al. 2010) |
 | Equal payloads | Storing each block once, identified by its content (Quinlan and Dorward 2002) |
 | Zstandard, level 6 for text, text prefix | Zstandard and its dictionaries (Collet and Kucherawy 2021) |
@@ -465,6 +482,9 @@ haven’t found a paper to cite.
 - Collet, Y. and Kucherawy, M. (2021). Zstandard compression and the
   ‘application/zstd’ media type. RFC 8878.
   <https://doi.org/10.17487/RFC8878>
+- Dongarra, J. J., Moler, C. B., Bunch, J. R. and Stewart, G. W. (1979).
+  *LINPACK users’ guide*. Society for Industrial and Applied
+  Mathematics. <https://doi.org/10.1137/1.9781611971811>
 - Gao, Y. and Parameswaran, A. (2016). Squish: Near-optimal compression
   for archival of relational datasets. *Proceedings of the 22nd ACM
   SIGKDD International Conference on Knowledge Discovery and Data

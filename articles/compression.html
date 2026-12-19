@@ -211,6 +211,24 @@ a matrix with one column: each distinct value once, and an index.</p>
 dictionary. The comparison can add time even when it saves no space.
 Balanced mode skips sorting when ordinary compression already uses less
 than two bits per value.</p>
+<p>When predictors differ from one observation to the next, no rows of
+the QR matrix repeat. Compact mode can then store the model matrix that
+R computed the QR matrix from, and compute it again when reading. Each
+step of that computation works on one row at a time, so the reader gets
+the same bits. Predictors are mostly whole numbers and decimals, which
+take far less space than the matrix does.</p>
+<div class="sourceCode" id="cb13"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="va">visits</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/sample.html" class="external-link">sample.int</a></span><span class="op">(</span><span class="fl">60</span>, <span class="fl">10000</span>, replace <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span></span>
+<span><span class="va">price</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/Round.html" class="external-link">round</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/stats/Uniform.html" class="external-link">runif</a></span><span class="op">(</span><span class="fl">10000</span>, <span class="fl">1</span>, <span class="fl">90</span><span class="op">)</span>, <span class="fl">2</span><span class="op">)</span></span>
+<span><span class="va">priced</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/stats/lm.html" class="external-link">lm</a></span><span class="op">(</span><span class="va">response</span> <span class="op">~</span> <span class="va">group</span> <span class="op">+</span> <span class="va">visits</span> <span class="op">+</span> <span class="va">price</span><span class="op">)</span><span class="op">$</span><span class="va">qr</span><span class="op">$</span><span class="va">qr</span></span>
+<span><span class="fu">sizes</span><span class="op">(</span><span class="va">priced</span><span class="op">)</span></span></code></pre></div>
+<pre><code><span><span class="co">##     none     fast balanced  compact </span></span>
+<span><span class="co">##   800460   140946    90944    31877</span></span></code></pre>
+<div class="sourceCode" id="cb15"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/base/identical.html" class="external-link">identical</a></span><span class="op">(</span><span class="fu"><a href="../reference/rws_write.html">rws_unserialize</a></span><span class="op">(</span><span class="fu"><a href="../reference/rws_write.html">rws_serialize</a></span><span class="op">(</span><span class="va">priced</span>, <span class="st">"compact"</span><span class="op">)</span><span class="op">)</span>, <span class="va">priced</span><span class="op">)</span></span></code></pre></div>
+<pre><code><span><span class="co">## [1] TRUE</span></span></code></pre>
+<p>Finding the steps again takes compact mode about as long as fitting
+the model did.</p>
 </div>
 <div class="section level2">
 <h2 id="measure-file-size-and-time">Measure file size and time<a class="anchor" aria-label="anchor" href="#measure-file-size-and-time"></a>
@@ -218,7 +236,7 @@ than two bits per value.</p>
 <p>For a file on disk, measure save and load times separately. Replace
 <code>reading</code> below with a representative object. Times are in
 seconds and can round to zero for small objects.</p>
-<div class="sourceCode" id="cb13"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb17"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">measure</span> <span class="op">&lt;-</span> <span class="kw">function</span><span class="op">(</span><span class="va">x</span>, <span class="va">mode</span><span class="op">)</span> <span class="op">{</span></span>
 <span>  <span class="va">path</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/tempfile.html" class="external-link">tempfile</a></span><span class="op">(</span>fileext <span class="op">=</span> <span class="st">".rws"</span><span class="op">)</span></span>
 <span>  <span class="fu"><a href="https://rdrr.io/r/base/on.exit.html" class="external-link">on.exit</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/unlink.html" class="external-link">unlink</a></span><span class="op">(</span><span class="va">path</span><span class="op">)</span><span class="op">)</span></span>
@@ -269,8 +287,8 @@ covers restored values and documented sharing and binding behavior. It
 excludes development builds and assumes a supported platform and
 compatible R, packages and wrapper methods.</p>
 <p>Some compressed numeric vectors require IEEE 754 double-precision
-division with rounding to nearest. Use <code>compress = FALSE</code> to
-exchange files with a build that evaluates expressions in extended
+arithmetic with rounding to nearest. Use <code>compress = FALSE</code>
+to exchange files with a build that evaluates expressions in extended
 precision. Compile rws without fast-math in all cases. See <a href="https://kevinushey.github.io/rws/articles/development.html">Building
 and testing rws</a> for compiler options.</p>
 </div>

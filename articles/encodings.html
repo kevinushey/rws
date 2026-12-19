@@ -469,18 +469,27 @@ exceptions</td>
 <td align="left"><code>RWS_MATRIX_ROWS</code></td>
 <td align="right">26, 42</td>
 </tr>
+<tr class="odd">
+<td align="left">Replayed QR matrices</td>
+<td align="center">—</td>
+<td align="center">opt-in</td>
+<td align="center">yes</td>
+<td align="left"><code>RWS_QR</code></td>
+<td align="right">45</td>
+</tr>
 </tbody>
 </table>
 <p>A few switches depend on others. Transposed matrices use the history
 of equal payloads, so <code>RWS_DEDUP_PAYLOADS=0</code> turns both off.
 Group lookup needs the full prediction search, so trying it in balanced
 mode takes both <code>RWS_GROUP_LOOKUP=1</code> and
-<code>RWS_PREDICT=1</code>. <code>RWS_MATRIX_ROWS=0</code> disables all
-three matrix layouts. For the row dictionaries,
+<code>RWS_PREDICT=1</code>. <code>RWS_MATRIX_ROWS=0</code> disables both
+row dictionaries and wide matrices, and leaves replayed QR matrices to
+<code>RWS_QR</code>. For the row dictionaries,
 <code>RWS_MATRIX_ROWS=1</code> keeps the sample but tries blocks of
 under two bits per element, which balanced mode otherwise skips. A build
-without exact IEEE 754 double division skips the grid and per-element
-scales.</p>
+without exact IEEE 754 double division skips the grid, per-element
+scales and replayed QR matrices.</p>
 </div>
 <div class="section level2">
 <h2 id="what-each-encoding-saved">What each encoding saved<a class="anchor" aria-label="anchor" href="#what-each-encoding-saved"></a>
@@ -894,6 +903,17 @@ cell</td>
 <td align="right">4.8 → 9.7</td>
 <td align="right">0.2 → 0.5</td>
 </tr>
+<tr class="even">
+<td align="left">Replayed QR matrices</td>
+<td align="left">compact</td>
+<td align="left">QR matrix of a model with a factor, a count and a
+price</td>
+<td align="right">406,986</td>
+<td align="right">153,890</td>
+<td align="right">62%</td>
+<td align="right">31.0 → 67.4</td>
+<td align="right">0.8 → 0.5</td>
+</tr>
 </tbody>
 </table>
 <p>These measurements come from commit <code>e5db931</code> with R 4.6.1
@@ -906,10 +926,10 @@ the same way at commit <code>9e601e4</code>, float32 strides at commit
 <code>a578922</code>, recycled tables at commit <code>a6581ab</code>,
 and matrix selections at commit <code>844efa4</code>. The outlier plan,
 both prediction rows, ordered doubles, the grid, per-element scales and
-mixed radix were measured at commit <code>2121bfa</code>, and large
-dictionaries at commit <code>3033521</code>.
-<code>tools/encodings.R</code> in the source repository builds the
-inputs and repeats the measurements.</p>
+mixed radix were measured at commit <code>2121bfa</code>, large
+dictionaries at commit <code>3033521</code>, and replayed QR matrices at
+commit <code>2543b9d</code>. <code>tools/encodings.R</code> in the
+source repository builds the inputs and repeats the measurements.</p>
 <div class="section level3">
 <h3 id="when-encodings-overlap">When encodings overlap<a class="anchor" aria-label="anchor" href="#when-encodings-overlap"></a>
 </h3>
@@ -1102,6 +1122,15 @@ double vectors the same way, when a sample shows many distinct values
 repeating far apart, as fitted values and residuals do. <strong>Wide
 matrices</strong> of at least two rows and 1,024 columns store each row
 as its own run of blocks, which takes bit 42 as well past 16 rows (<a href="https://github.com/kevinushey/rws/blob/main/tools/matrix-rows.md" class="external-link">matrix-rows.md</a>).</p>
+<p><strong>Replayed QR matrices</strong> store the QR matrix of an
+<code><a href="https://rdrr.io/r/stats/lm.html" class="external-link">lm()</a></code> or <code><a href="https://rdrr.io/r/stats/glm.html" class="external-link">glm()</a></code> fit as the model matrix it was
+computed from, a scalar for each step of the computation and the first
+rows of the result. The reader runs the steps again and gets the same
+bits. The model matrix is mostly indicators, whole numbers and decimals,
+which pack far below the 8 bytes that an element of the QR matrix takes.
+On the flight analysis in the benchmark, the QR matrix of the larger
+model went from 11.4 MB to 0.9 MB. The trial takes about as long as the
+factorization did (<a href="https://github.com/kevinushey/rws/blob/main/tools/qr-replay.md" class="external-link">qr-replay.md</a>).</p>
 </div>
 </div>
 <div class="section level2">
@@ -1259,16 +1288,22 @@ al. 2006)</td>
 2006)</td>
 </tr>
 <tr class="odd">
+<td align="left">Replayed QR matrices</td>
+<td align="left">The Householder factorization of LINPACK (Dongarra et
+al. 1979), which R’s <code>dqrdc2</code> adapts, run again from its
+input</td>
+</tr>
+<tr class="even">
 <td align="left">Records</td>
 <td align="left">Splitting nested records into columns (Melnik et
 al. 2010)</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td align="left">Equal payloads</td>
 <td align="left">Storing each block once, identified by its content
 (Quinlan and Dorward 2002)</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td align="left">Zstandard, level 6 for text, text prefix</td>
 <td align="left">Zstandard and its dictionaries (Collet and Kucherawy
 2021)</td>
@@ -1298,6 +1333,10 @@ Transactions on Computers</em> 58(1), 18–31. <a href="https://doi.org/10.1109/
 </li>
 <li>Collet, Y. and Kucherawy, M. (2021). Zstandard compression and the
 ‘application/zstd’ media type. RFC 8878. <a href="https://doi.org/10.17487/RFC8878" class="external-link uri">https://doi.org/10.17487/RFC8878</a>
+</li>
+<li>Dongarra, J. J., Moler, C. B., Bunch, J. R. and Stewart, G. W.
+(1979). <em>LINPACK users’ guide</em>. Society for Industrial and
+Applied Mathematics. <a href="https://doi.org/10.1137/1.9781611971811" class="external-link uri">https://doi.org/10.1137/1.9781611971811</a>
 </li>
 <li>Gao, Y. and Parameswaran, A. (2016). Squish: Near-optimal
 compression for archival of relational datasets. <em>Proceedings of the

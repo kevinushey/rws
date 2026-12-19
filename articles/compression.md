@@ -153,6 +153,34 @@ dictionary. The comparison can add time even when it saves no space.
 Balanced mode skips sorting when ordinary compression already uses less
 than two bits per value.
 
+When predictors differ from one observation to the next, no rows of the
+QR matrix repeat. Compact mode can then store the model matrix that R
+computed the QR matrix from, and compute it again when reading. Each
+step of that computation works on one row at a time, so the reader gets
+the same bits. Predictors are mostly whole numbers and decimals, which
+take far less space than the matrix does.
+
+``` r
+
+visits <- sample.int(60, 10000, replace = TRUE)
+price <- round(runif(10000, 1, 90), 2)
+priced <- lm(response ~ group + visits + price)$qr$qr
+sizes(priced)
+```
+
+    ##     none     fast balanced  compact 
+    ##   800460   140946    90944    31877
+
+``` r
+
+identical(rws_unserialize(rws_serialize(priced, "compact")), priced)
+```
+
+    ## [1] TRUE
+
+Finding the steps again takes compact mode about as long as fitting the
+model did.
+
 ## Measure file size and time
 
 For a file on disk, measure save and load times separately. Replace
@@ -212,7 +240,7 @@ excludes development builds and assumes a supported platform and
 compatible R, packages and wrapper methods.
 
 Some compressed numeric vectors require IEEE 754 double-precision
-division with rounding to nearest. Use `compress = FALSE` to exchange
+arithmetic with rounding to nearest. Use `compress = FALSE` to exchange
 files with a build that evaluates expressions in extended precision.
 Compile rws without fast-math in all cases. See [Building and testing
 rws](https://kevinushey.github.io/rws/articles/development.html) for
