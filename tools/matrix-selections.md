@@ -88,9 +88,10 @@ vectors being written until a callback, and the reader's in the vectors
 it has read until it gives one to other code: see
 [columns.md](columns.md#costs-and-limits). A file whose only use of the
 history is a selection can so cost a reader up to 48 MiB of copies from
-its first handover on, or up to 128 MiB if it sets bit 43. The writer
-copies no more than the first 24 MiB of a source before a callback, and
-it is no source after that.
+its first handover on, or up to 128 MiB if it sets bit 43. Before a
+callback the writer copies no more than the first 24 MiB of each key,
+so a source of up to 24 MiB stays one, and a larger one is no source
+after it.
 
 The writer's search takes scratch space for a hash of each line of the
 source and of the matrix, a lookup table and the line numbers: at most

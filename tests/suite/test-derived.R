@@ -783,6 +783,15 @@ test_that("a key over 24 MiB is kept whole for what follows from it", {
     expect_identical(recycled_shape(bytes, 5), c(as.raw(2), varints(c(4096, 800))))
     expect_identical(rws_unserialize(bytes), x)
 
+    # After a callback the writer has only the first 24 MiB, 96 blocks,
+    # and the table only the 768 entries that those take.
+    x <- list(grid, base::sum, anomaly)
+    bytes <- rws_serialize(x, "compact")
+    expect_false(has_feature(bytes, 43))
+    expect_identical(bytes[derived_headers(bytes)], as.raw(rep(11, 96)))
+    expect_identical(recycled_shape(bytes, 5), c(as.raw(2), varints(c(4096, 768))))
+    expect_identical(rws_unserialize(bytes), x)
+
     # scale() has one for each of 512 columns, in 128 blocks.
     m <- matrix(as.double(sample(0:255, 512 * 8192, TRUE)), 8192, 512)
     x <- list(m, scale(m))
@@ -799,9 +808,10 @@ test_that("a key over 24 MiB needs bit 43 only for a block past them, and counts
     set.seed(457)
 
     # Integers past their first 24 MiB, which are as many elements as a
-    # derived block could once start at.
+    # derived block could once start at. A remainder needs no exact
+    # arithmetic.
     ints <- sample(0:255, 24 * 2^20 / 4 + 65536, TRUE)
-    x <- list(ints, 2L * ints + 1L)
+    x <- list(ints, ints %% 100L)
     bytes <- rws_serialize(x, "compact")
     expect_true(has_feature(bytes, 43))
     expect_length(derived_headers(bytes), 97L)
