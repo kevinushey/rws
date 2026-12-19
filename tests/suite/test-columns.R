@@ -404,9 +404,10 @@ test_that("column history is bounded and only emitted trials change the format",
     expect_true(has_feature(bytes, 39))
     expect_identical(bytes[column_headers(bytes) + 1L], as.raw(1))
 
-    # A double key is kept as fixed-point, as a literal's is.
+    # A double key is kept as fixed-point, as a literal's is. The column
+    # after it is whole numbers, for builds that pack no decimals.
     half <- key / 2
-    doubles <- c(list(half), gap, list(half + 0, -half))
+    doubles <- c(list(half), gap, list(half + 0, -key))
     bytes <- check_column(doubles, "RWS_LINEAR", "linear")
     expect_true(has_feature(bytes, 39))
     expect_identical(bytes[column_headers(bytes) + 1L], as.raw(1))
