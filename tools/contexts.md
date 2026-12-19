@@ -233,6 +233,29 @@ Times are in milliseconds.
 | shakespeare | 7,114,145 | 7,108,547 | 0.1% | 484 → 483 | 79.0 → 83.4 |
 | All 29 | 167,689,036 | 161,814,843 | 3.5% | 14,225 → 20,770 | 971 → 1,691 |
 
+### More labels (#485)
+
+The same 29 workspaces, main at 4cd2cad against 0bf1180, three runs each
+in both modes, then nine runs of the three that changed in compact mode,
+which the table gives. Balanced files are byte-identical, and in compact
+mode the other 26 workspaces are too. Every round trip is identical.
+Another job kept the machine's load average at 7 to 9 through both
+comparisons, so the times are higher than those above; their differences
+agreed between the two.
+
+| Workspace | Before | After | Saved | Save | Load |
+| --- | ---: | ---: | ---: | --- | --- |
+| health_records | 2,376,679 | 2,162,311 | 9.0% | 378 → 431 | 40.4 → 57.7 |
+| commutes | 1,177,498 | 1,124,418 | 4.5% | 464 → 512 | 73.8 → 77.1 |
+| baseball | 2,869,264 | 2,854,464 | 0.5% | 1,245 → 1,285 | 100.9 → 100.8 |
+| All 29 | 161,814,863 | 161,532,615 | 0.2% | | |
+
+In baseball, `birthCity` of `people` (5,452 labels) is coded: the table
+alone went from 761,413 bytes to 746,378. The `playerID` columns of
+`batting`, `salaries` and `seasons` are written as they were, and their
+trials are most of the 40 ms: each of those tables alone took 22, 9 and
+11 ms longer to write.
+
 ### What was tried
 
 - **The sample.** 8,192 rows left the flights workspace 3.8% larger;
