@@ -922,6 +922,17 @@ count. The reader transposes the stored data in tiles directly into the
 new vector. If a stream uses only transposed references, the reader
 needs copies only of integer and double payloads with attributes. Set
 <code>RWS_TRANSPOSE=0</code> to skip this search.</p>
+<p>In compact mode an integer or double matrix can also be rows, or
+columns, of an earlier matrix with the same number of columns, or of
+rows. The writer looks for one among the keys of row maps, newest first.
+It hashes the first element of every row, or the first eight of every
+column, and only where each of those is found in the candidate does it
+hash and match whole lines, for at most four candidates. It verifies
+every byte, and writes the slot and a bitmap or the number of each line
+only if they take less than the matrix’s ordinary blocks. The reader
+copies the lines into a new vector, which enters the histories as a
+literal on both sides. Set <code>RWS_MATRIX_SELECTIONS=0</code> to skip
+this search.</p>
 </div>
 </div>
 <div class="section level2">

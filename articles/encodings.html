@@ -438,6 +438,14 @@ exceptions</td>
 <td align="right">31, 39</td>
 </tr>
 <tr class="odd">
+<td align="left">Matrix selections</td>
+<td align="center">—</td>
+<td align="center">opt-in</td>
+<td align="center">yes</td>
+<td align="left"><code>RWS_MATRIX_SELECTIONS</code></td>
+<td align="right">41</td>
+</tr>
+<tr class="even">
 <td align="left">Matrix row dictionary</td>
 <td align="center">—</td>
 <td align="center">sampled</td>
@@ -445,7 +453,7 @@ exceptions</td>
 <td align="left"><code>RWS_MATRIX_ROWS</code></td>
 <td align="right">23</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td align="left">One-column row dictionary</td>
 <td align="center">—</td>
 <td align="center">sampled</td>
@@ -453,7 +461,7 @@ exceptions</td>
 <td align="left"><code>RWS_MATRIX_ROWS</code></td>
 <td align="right">23, 33</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td align="left">Wide matrices</td>
 <td align="center">—</td>
 <td align="center">opt-in</td>
@@ -847,6 +855,16 @@ cell</td>
 <td align="right">0.9 → 0.6</td>
 </tr>
 <tr class="even">
+<td align="left">Matrix selections</td>
+<td align="left">compact</td>
+<td align="left">matrix, training rows and test rows</td>
+<td align="right">2,824,467</td>
+<td align="right">1,414,723</td>
+<td align="right">50%</td>
+<td align="right">4.4 → 3.2</td>
+<td align="right">0.8 → 0.5</td>
+</tr>
+<tr class="odd">
 <td align="left">Matrix row dictionary</td>
 <td align="left">balanced</td>
 <td align="left">QR matrix of a model with two factors</td>
@@ -856,7 +874,7 @@ cell</td>
 <td align="right">16.0 → 25.0</td>
 <td align="right">2.8 → 1.1</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td align="left">One-column row dictionary</td>
 <td align="left">balanced</td>
 <td align="left">fitted values for 3,000 doses</td>
@@ -866,7 +884,7 @@ cell</td>
 <td align="right">2.0 → 2.6</td>
 <td align="right">0.6 → 0.3</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td align="left">Wide matrices</td>
 <td align="left">compact</td>
 <td align="left">four rows of 50,000 integers</td>
@@ -885,12 +903,13 @@ the build and the input. Each time is the median over three R processes
 of the fastest of seven runs. The one-column row dictionary was measured
 the same way at commit <code>9e601e4</code>, float32 strides at commit
 <code>9efb07f</code>, sums of derived columns at commit
-<code>a578922</code>, and recycled tables at commit
-<code>a6581ab</code>. The outlier plan, both prediction rows, ordered
-doubles, the grid, per-element scales and mixed radix were measured at
-commit <code>2121bfa</code>, and large dictionaries at commit
-<code>3033521</code>. <code>tools/encodings.R</code> in the source
-repository builds the inputs and repeats the measurements.</p>
+<code>a578922</code>, recycled tables at commit <code>a6581ab</code>,
+and matrix selections at commit <code>844efa4</code>. The outlier plan,
+both prediction rows, ordered doubles, the grid, per-element scales and
+mixed radix were measured at commit <code>2121bfa</code>, and large
+dictionaries at commit <code>3033521</code>.
+<code>tools/encodings.R</code> in the source repository builds the
+inputs and repeats the measurements.</p>
 <div class="section level3">
 <h3 id="when-encodings-overlap">When encodings overlap<a class="anchor" aria-label="anchor" href="#when-encodings-overlap"></a>
 </h3>
@@ -1005,14 +1024,14 @@ took the file from 6.9 MB to 4.5 MB and the save from 1.20 to 0.70
 seconds (<a href="https://github.com/kevinushey/rws/blob/main/tools/row-maps.md" class="external-link">row-maps.md</a>).</p>
 <p>These encodings keep a bounded history of earlier columns on both
 sides: up to 20 MiB of keys for grouping, linear prediction and mixed
-radix, 24 MiB for derived columns and 48 MiB for row maps. Derived
-columns can also use another 24 MiB of columns written through row maps.
-Both sides leave the columns of the last three where they are. The
-writer copies those in its history only before it calls anything that
-could change them, such as R’s serializer for a compiled function. The
-reader copies them, and each later one as it reads it, once it gives
-something it has read to other code: an unwrap method, or R’s
-unserializer for an object that refers to others.</p>
+radix, 24 MiB for derived columns and 48 MiB for row maps, which matrix
+selections share. Derived columns can also use another 24 MiB of columns
+written through row maps. Both sides leave the columns of the last three
+where they are. The writer copies those in its history only before it
+calls anything that could change them, such as R’s serializer for a
+compiled function. The reader copies them, and each later one as it
+reads it, once it gives something it has read to other code: an unwrap
+method, or R’s unserializer for an object that refers to others.</p>
 </div>
 <div class="section level3">
 <h3 id="strings-and-text">Strings and text<a class="anchor" aria-label="anchor" href="#strings-and-text"></a>
@@ -1066,7 +1085,14 @@ within 16 MiB. A stream that refers beyond the first 16 vectors, or to
 one larger than 1 MiB, also sets bit 28. Balanced mode compares a sample
 of nine words before checking every byte (<a href="https://github.com/kevinushey/rws/blob/main/tools/payloads.md" class="external-link">payloads.md</a>).
 <strong>Transposed matrices</strong> refer to an earlier integer or
-double matrix whose transpose has the same bytes (<a href="https://github.com/kevinushey/rws/blob/main/tools/matrix-transpose.md" class="external-link">matrix-transpose.md</a>).</p>
+double matrix whose transpose has the same bytes (<a href="https://github.com/kevinushey/rws/blob/main/tools/matrix-transpose.md" class="external-link">matrix-transpose.md</a>).
+<strong>Matrix selections</strong> store an integer or double matrix
+whose rows, or whose columns, are those of an earlier matrix as a bitmap
+or index of them, as a training set is of the data it was split from.
+The earlier matrix has to be at most 24 MiB and still in the history of
+row maps, which holds the last 32 integer or double vectors of at least
+1,024 elements within 48 MiB. On two of the benchmark’s workspaces they
+took 31% and 35% off the file (<a href="https://github.com/kevinushey/rws/blob/main/tools/matrix-selections.md" class="external-link">matrix-selections.md</a>).</p>
 <p>The <strong>matrix row dictionary</strong> stores each distinct row
 of a tall integer or double matrix once, sorted, with an index per row.
 On the flight analysis in the benchmark, it took the QR matrix of a
