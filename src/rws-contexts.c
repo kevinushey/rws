@@ -906,7 +906,7 @@ static void encode(rws_contexts* h, const coding* k, uint32_t* symbols, size_t n
 #define DISTINCT_SHARE 4
 
 /* The coded layout is kept only if it saves this share of the blocks it
-   replaces, and a byte for this many rows, which take 30 to 50 ns each to
+   replaces, and a byte for this many rows, which take 15 to 50 ns each to
    decode where the blocks take a few. A byte for 64 rows gave up 0.1% to
    1.3% of what the tables of #476 saved, and 9% of an event log's, for up
    to half of the time their loads gained. */
