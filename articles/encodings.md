@@ -281,10 +281,13 @@ file from 6.9 MB to 4.5 MB and the save from 1.20 to 0.70 seconds
 These encodings keep a bounded history of earlier columns on both sides:
 up to 20 MiB of keys for grouping, linear prediction and mixed radix, 24
 MiB for derived columns and 48 MiB for row maps. Derived columns can
-also use another 24 MiB of columns written through row maps. The reader
-copies the columns of the last three. The writer leaves them where they
-are, and copies those in its history only before it calls anything that
-could change them, such as R’s serializer for a compiled function.
+also use another 24 MiB of columns written through row maps. Both sides
+leave the columns of the last three where they are. The writer copies
+those in its history only before it calls anything that could change
+them, such as R’s serializer for a compiled function. The reader copies
+them, and each later one as it reads it, once it gives something it has
+read to other code: an unwrap method, or R’s unserializer for an object
+that refers to others.
 
 ### Strings and text
 

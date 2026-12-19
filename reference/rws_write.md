@@ -141,11 +141,14 @@ of a file or raw vector.
 
 Numeric prediction can use up to 4 MiB of column history when writing in
 balanced mode and 20 MiB when reading. Compact mode can use up to 112
-MiB when reading. When writing it uses 40 MiB of that, and the rest only
-for columns written before the save runs other code, such as a method
+MiB. Any save or load can use up to 40 MiB of that. A save uses the rest
+only for columns written before it runs other code, such as a method
 registered with
 [`rws_register_wrapper()`](https://kevinushey.github.io/rws/reference/rws_register_wrapper.md)
-or R's own serialization of a compiled function.
+or R's own serialization of a compiled function. A load uses the rest
+only from where it first gives something it has read to other code: an
+unwrap method, or R's own unserialization of an object that refers to
+others, as a compiled function can.
 
 Balanced and compact modes can store the data of two independent vectors
 once if their types and bytes match. The vectors remain independent
