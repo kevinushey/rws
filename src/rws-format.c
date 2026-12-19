@@ -77,6 +77,8 @@ rws_header rws_decode_header(rws_reader* r)
     rws_corrupt("recycled tables require derived columns");
   if ((extensions & RWS_VERSION_LONG_KEYS) && !(extensions & (RWS_VERSION_DERIVED | RWS_VERSION_MATRIX_SELECTIONS)))
     rws_corrupt("long keys require derived columns or matrix selections");
+  if ((extensions & RWS_VERSION_RATIOS) && !(extensions & RWS_VERSION_DERIVED))
+    rws_corrupt("column quotients require derived columns");
   if ((extensions & RWS_VERSION_PREFIX_RUNS) && !(extensions & RWS_VERSION_PREFIX))
     rws_corrupt("prefix runs require text prefixes");
   if ((extensions & RWS_VERSION_MAPPED_KEYS) &&
@@ -189,12 +191,15 @@ rws_features rws_block_version(const rws_encoding* best, const rws_packing* plan
       (best->filter == RWS_FILTER_PATCHES8 && best->data[8] > RWS_MAX_EXPONENT))
     version |= RWS_VERSION_GRID;
   if (version == RWS_VERSION_COLUMNS && best->data[0] >= RWS_DERIVED_FIRST) {
-    bool recycled = best->data[0] >= RWS_RECYCLED_FIRST;
-    bool sum = best->data[0] >= RWS_SUMS_FIRST && !recycled;
+    uint8_t method = best->data[0];
+    bool sum = method >= RWS_SUMS_FIRST && method < RWS_RECYCLED_FIRST;
+    bool recycled = method == RWS_RECYCLED_FIRST;
+    bool ratio = method >= RWS_RATIO_FIRST;
     uint16_t second;
     memcpy(&second, best->data + 2, 2);
-    version = RWS_VERSION_DERIVED | (sum ? RWS_VERSION_SUMS : 0) | (recycled ? RWS_VERSION_RECYCLED : 0);
-    if (best->data[1] > RWS_DERIVED_KEYS || (sum && second > RWS_DERIVED_KEYS))
+    version = RWS_VERSION_DERIVED | (sum ? RWS_VERSION_SUMS : 0) | (recycled ? RWS_VERSION_RECYCLED : 0) |
+              (ratio ? RWS_VERSION_RATIOS : 0);
+    if (best->data[1] > RWS_DERIVED_KEYS || ((sum || ratio) && second > RWS_DERIVED_KEYS))
       version |= RWS_VERSION_MAPPED_KEYS;
   }
   if (version == RWS_VERSION_PREDICT && best->data[0] >= RWS_ORDERED_FIRST)

@@ -17,8 +17,8 @@ The writer still compares that result with any proposed subdivision.
 Grouping, linear and mixed-radix blocks set bit 13 in the feature
 bitmap, and one that follows a [payload reference](payloads.md) to at
 least 1,024 integers or doubles sets bit 39 as well. Derived blocks set
-bit 14, and sums and differences set bit 35
-as well. A derived block that names a column of a row map sets bit 37,
+bit 14. Sums and differences set bit 35 as well, and quotients bit 44.
+A derived block that names a column of a row map sets bit 37,
 an array that carries recycled tables sets bit 40, and a block that
 takes a key past its first 24 MiB sets bit 43.
 Readers check the required features before restoring bindings and need
@@ -73,15 +73,21 @@ support for any other features it uses.
   arithmetic with separate binary64 rounding after each operation.
   A build without suitable floating-point arithmetic skips these fits
   and refuses files that require them. As a separate trial, the writer
-  tries the sum or difference of two earlier columns. In a linear model
-  without an offset, `lm.fit()` computes the fitted values as the response
-  less the residuals, so whichever of the three comes last follows from
-  the other two. On 64 sampled rows the writer compares the target with
-  the sum and both differences of every pair of keys, and tries the pair
-  that comes within about ten significant digits, or rounds to the same
-  integer, on the most rows, if that is at least seven in eight. A missing
-  or infinite term predicts zero. The same arithmetic and refusal apply as
-  for the fits. All derived methods store the XOR of the predicted and
+  tries the sum, difference or quotient of two earlier columns. In a
+  linear model without an offset, `lm.fit()` computes the fitted values as
+  the response less the residuals, so whichever of the three comes last
+  follows from the other two. A rate is the quotient of two columns that
+  are often stored with it, as a batting average is of hits and at bats,
+  or a Wald statistic of an estimate and its standard error. On 64
+  sampled rows the writer compares the target with the sum and both
+  differences of every pair of keys, and for doubles with both quotients,
+  and tries the pair that comes within about ten significant digits, or
+  rounds to the same integer, on the most rows, if that is at least seven
+  in eight. Ties go to sums, then to differences. R gives a double for
+  every quotient, so an integer is never tried as one, but its keys can
+  be integers, divided as doubles as R divides them. A missing or infinite
+  term, and a result that is not finite, as over a zero divisor, predict
+  zero. The same arithmetic and refusal apply as for the fits. All derived methods store the XOR of the predicted and
   actual bits, shuffled and compressed. Every miss is corrected, including
   negative zeros and individual NaN patterns. A response written after its
   fitted values and residuals can miss their sum in the last bit. So can
@@ -224,14 +230,25 @@ across both histories, and looks at every key that a block can name: up
 to 16 of the first history and 32 of the second. A model's own vectors
 come after the table it was fit to, and a search of only the newest 16
 keys can miss the table's response behind them (#456). The search
-for sums and differences compares every pair of those keys, and leaves a
+for sums, differences and quotients compares every pair of those keys, and leaves a
 pair once it has missed more of the sampled rows than a winner may. On a data
 frame of 20 columns of 100,000 independent doubles, where the last four
 columns compare 16 keys, it added no measurable time to a compact write of
-115 ms. Where 16 selections of a table and 16 literals of their length
+115 ms, and comparing quotients as well added none measurable to a write
+of 105 ms. Where 16 selections of a table and 16 literals of their length
 come ahead of 20 unrelated columns, every block of those compares 48
 keys, and a compact write took 216 to 219 ms where it took 213 with the newest
-16 keys. Without leaving pairs early it took 232 ms.
+16 keys. Without leaving pairs early it took 232 ms. In a case of that
+shape with selections of 50,000 rows, comparing quotients as well took 1
+to 2% longer: 201.6 to 203.5 ms where main took 199.4 to 200.0.
+Of the 28 workspaces of `tools/workspaces.R`, quotients took 4.5% from
+rna_seq, whose DESeq2 data set holds five Wald statistics, each a
+coefficient over its standard error, and 4.6% from baseball's batting
+averages. They took 1.5% from clinical_trial's ratios to baseline, which
+are missing where the baseline is zero, and 0.1% from single_cell. No
+workspace saved or loaded measurably slower. growth_panel's GDP per person
+is out of reach: 28 numeric columns of the Penn World Table come between
+it and the GDP it divides.
 
 Grouping in particular costs time on both write and read. Compare file
 sizes and timings on representative workspaces before using these switches.

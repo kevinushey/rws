@@ -15,6 +15,7 @@ check_derived <- function(x, methods) {
   expect_lt(length(bytes), length(before))
   expect_identical(bitwAnd(as.integer(bytes[extension_bytes[1]]), 96L), 64L)
   expect_identical(has_feature(bytes, 35), any(methods %in% 9:10))
+  expect_identical(has_feature(bytes, 44), any(methods == 12))
   expect_identical(has_feature(bytes, 40), any(methods == 11))
   expect_identical(bytes, written_bytes(x, "compact"))
   expect_identical(bytes[derived_headers(bytes)], as.raw(methods))
@@ -245,6 +246,57 @@ test_that("sums are tried when seven in eight usable sampled rows agree", {
   })
 })
 
+test_that("a quotient of two earlier columns is tried either way round", {
+  compression_test({
+    skip_if_not(packs_decimals())
+    set.seed(169)
+    # Wide enough that compact mode writes them as balanced mode does.
+    points <- sample.int(1000000L, 50000L, TRUE)
+    games <- sample.int(1000000L, length(points), TRUE)
+    # A zero divisor gives NaN or an infinity, and a missing term NA.
+    # Each predicts zero, and costs bits in its row only.
+    points[1:3] <- c(0L, 7L, NA)
+    games[c(1:2, 4)] <- c(0L, 0L, NA)
+    average <- points / games
+
+    # Integer keys are divided as doubles, as R divides them. The newest
+    # key is 1, and the divisor is the second key.
+    bytes <- check_derived(list(points, games, average), c(12, 12))
+    at <- derived_headers(bytes)
+    expect_identical(bytes[at + 1L], as.raw(c(2, 2)))
+    expect_identical(bytes[at + 2L], as.raw(c(1, 1)))
+    expect_lt(length(bytes) - length(rws_serialize(list(points, games), "compact")), 200L)
+
+    bytes <- check_derived(list(games, points, average), c(12, 12))
+    at <- derived_headers(bytes)
+    expect_identical(bytes[at + 1L], as.raw(c(1, 1)))
+    expect_identical(bytes[at + 2L], as.raw(c(2, 2)))
+
+    # Doubles, with signed zero and special values in either term.
+    estimate <- rnorm(40000L)
+    error <- rexp(length(estimate))
+    estimate[5:7] <- c(-0, Inf, NaN)
+    error[8:10] <- c(-0, Inf, 1e-320)
+    check_derived(list(estimate, error, estimate / error), c(12, 12))
+  })
+})
+
+test_that("an integer column is never a quotient", {
+  compression_test({
+    skip_if_not(packs_decimals())
+    set.seed(170)
+    Sys.setenv(RWS_DERIVED = 1)
+    # Wide enough that both keys are literals.
+    divisor <- sample.int(100000L, 40000L, TRUE)
+    whole <- sample.int(20000L, length(divisor), TRUE)
+    x <- list(whole * divisor, divisor, whole)
+    expect_identical(x[[1]] / x[[2]], as.double(whole))
+    bytes <- rws_serialize(x, "compact")
+    expect_false(as.raw(12) %in% bytes[derived_headers(bytes)])
+    expect_true(identical(rws_unserialize(bytes), x))
+  })
+})
+
 test_that("sums and differences that agree as often go to sums and the newest keys", {
   compression_test({
     skip_if_not(packs_decimals())
@@ -321,6 +373,17 @@ test_that("columns written through a row map are keys for later derived blocks",
     expect_true(has_feature(bytes, 37))
     at <- derived_headers(bytes)
     expect_identical(bytes[at], as.raw(c(10, 10)))
+    expect_identical(bytes[at + 1L], as.raw(c(1, 1)))
+    expect_identical(bytes[at + 2L], as.raw(c(17, 17)))
+    expect_true(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE))
+
+    # So does a mapped divisor alone.
+    x <- list(d, train, r, r / train$y)
+    bytes <- rws_serialize(x, "compact")
+    expect_true(has_feature(bytes, 37))
+    expect_true(has_feature(bytes, 44))
+    at <- derived_headers(bytes)
+    expect_identical(bytes[at], as.raw(c(12, 12)))
     expect_identical(bytes[at + 1L], as.raw(c(1, 1)))
     expect_identical(bytes[at + 2L], as.raw(c(17, 17)))
     expect_true(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE))
@@ -534,26 +597,30 @@ test_that("derived blocks have independent decoding examples and check their hea
   }
 })
 
-test_that("sums and differences have decoding examples and check both keys", {
+test_that("sums, differences and quotients have decoding examples and check both keys", {
   header <- file_header(rws_serialize(1L, TRUE))
   header[extension_bytes[1]] <- as.raw(64)
   header[flags_byte + 4L] <- as.raw(8)
+  header[flags_byte + 5L] <- as.raw(16)
   first <- rep(c(1 + 2^-27, -101, 0, 101), 512)
   second <- rep(c(2^-27, 0.5, -0, 202), 256)
-  # An overflowing sum or difference predicts positive zero.
+  # An overflowing sum, difference or quotient predicts positive zero.
   big <- .Machine$double.xmax
-  first[5:6] <- c(big, -big)
-  second[5:6] <- c(big, big)
+  first[5:7] <- c(big, -big, big)
+  second[5:7] <- c(big, big, 0.5)
   finite <- function(x) replace(x, !is.finite(x), 0)
   vector <- function(x) c(as.raw(0x0d), varints(length(x)), writeBin(x, raw()))
-  items <- c(as.raw(c(0x91, 3)), vector(first), vector(second), as.raw(c(0x8d, 16)))
-  prefix <- c(varints(length(items)), as.raw(0), items)
-  block <- function(method, param, id = 1, start = 0L, bits = header) {
+  # 16 doubles, or 16 integers with integer = TRUE
+  block <- function(method, param, id = 1, start = 0L, bits = header, integer = FALSE) {
+    items <- c(as.raw(c(0x91, 3)), vector(first), vector(second), as.raw(c(if (integer) 0x8c else 0x8d, 16)))
+    prefix <- c(varints(length(items)), as.raw(0), items)
+    size <- if (integer) 64 else 128
     payload <- c(
       as.raw(c(method, id)), writeBin(as.integer(param), raw(), size = 2L),
-      writeBin(start, raw()), zstd_frame(raw(128))
+      writeBin(start, raw()), zstd_frame(raw(size))
     )
-    with_digest(c(bits, prefix, varints(128), as.raw(0xf0), varints(length(payload)), payload, as.raw(c(1, 0, 31))))
+    tag <- c(varints(size), as.raw(if (integer) 0xe0 else 0xf0))
+    with_digest(c(bits, prefix, tag, varints(length(payload)), payload, as.raw(c(1, 0, 31))))
   }
 
   # The newest key is the shorter one, so offsets past it are invalid.
@@ -569,17 +636,41 @@ test_that("sums and differences have decoding examples and check both keys", {
     expect_error(rws_unserialize(block(9, 2, start = 1009L)), "invalid derived column offset")
     expect_error(rws_unserialize(block(9, 1, id = 2, start = 1009L)), "invalid derived column offset")
     expect_identical(rws_unserialize(block(9, 2, start = 1008L))[[3]], second[1009:1024] + first[1009:1024])
+
+    # A quotient divides the first key by the second. Zero over zero,
+    # and the overflow of the seventh row, predict positive zero.
+    expect_identical(first[7] / second[7], Inf)
+    expected[[3]] <- finite(first[1:16] / second[1:16])
+    expect_true(identical(rws_unserialize(block(12, 1, id = 2)), expected, num.eq = FALSE))
+    expected[[3]] <- finite(second[1:16] / first[1:16])
+    expect_true(identical(rws_unserialize(block(12, 2)), expected, num.eq = FALSE))
+    expect_error(rws_unserialize(block(12, 1, id = 2, start = 1009L)), "invalid derived column offset")
   } else {
     expect_error(rws_unserialize(block(9, 2)), "cannot be read exactly")
+    expect_error(rws_unserialize(block(12, 2)), "cannot be read exactly")
   }
   expect_error(rws_unserialize(block(9, 0)), "invalid derived column transform")
+  expect_error(rws_unserialize(block(12, 0)), "invalid derived column transform")
+  expect_error(rws_unserialize(block(13, 2)), "invalid derived column transform")
+  # R gives a double for every quotient, so an integer is never one.
+  expect_error(rws_unserialize(block(12, 2, integer = TRUE)), "invalid derived column transform")
   # a recycled block, in a file that does not say it has any
   expect_error(rws_unserialize(block(11, 1)), "invalid column transform")
   expect_error(rws_unserialize(block(9, 3)), "invalid derived column key")
   expect_error(rws_unserialize(block(10, 1, id = 3)), "invalid derived column key")
-  unmarked <- header
-  unmarked[flags_byte + 4L] <- as.raw(0)
-  expect_error(rws_unserialize(block(9, 2, bits = unmarked)), "invalid column transform")
+  expect_error(rws_unserialize(block(12, 3)), "invalid derived column key")
+  # Sums and differences need bit 35, and quotients bit 44, each without
+  # the other.
+  no_sums <- header
+  no_sums[flags_byte + 4L] <- as.raw(0)
+  expect_error(rws_unserialize(block(9, 2, bits = no_sums)), "invalid column transform")
+  no_quotients <- header
+  no_quotients[flags_byte + 5L] <- as.raw(0)
+  expect_error(rws_unserialize(block(12, 2, bits = no_quotients)), "invalid column transform")
+  if (packs_decimals()) {
+    expect_identical(rws_unserialize(block(12, 2, bits = no_sums))[[3]], finite(second[1:16] / first[1:16]))
+    expect_identical(rws_unserialize(block(10, 2, bits = no_quotients))[[3]], finite(second[1:16] - first[1:16]))
+  }
   unmarked <- header
   unmarked[extension_bytes[1]] <- as.raw(0)
   expect_error(rws_unserialize(block(9, 2, bits = unmarked)), "column sums require derived columns")
@@ -1087,7 +1178,8 @@ test_that("recycled tables have decoding examples and check what precedes them",
   many <- as.raw(c(rep(0x80, 7), 0x02))
   expect_error(read(c(marker, as.raw(1), varints(2), many, as.raw(16), writeBin(less, raw()))), "invalid recycled table")
   expect_error(read(c(marker, as.raw(1), varints(2), marker, as.raw(16), writeBin(less, raw()))), "invalid recycled table")
-  expect_error(read(both, block(method = 12)), "invalid derived column transform")
+  # a method past the last, in a file without quotients
+  expect_error(read(both, block(method = 13)), "invalid column transform")
   # a block of four-byte elements
   expect_error(read(both, filter = 0xe0), "invalid derived column transform")
 
