@@ -642,13 +642,15 @@ test_that("a reader adds up steps, and adds back the key of differences", {
                            before = list(plain_item(key)))
   expect_identical(rws_unserialize(stream), list(key, key + d))
 
+  # An integer key of doubles is signed, and counts NA as -2^31.
   doubles <- d * 1.0
   payload <- writeBin(doubles[!duplicated(doubles)], raw(), endian = "little")
-  for (item in list(plain_item(key), plain_doubles(key * 60))) {
-    before <- if (item[[1]] == as.raw(12)) key else key * 60
+  signed <- replace(key - 500L, k %% 97L == 0L, NA)
+  for (before in list(signed, key * 60)) {
+    item <- if (is.integer(before)) plain_item(before) else plain_doubles(before)
     stream <- context_stream(s$symbols, s$values, tag = 13L, payload = payload, feature = 0xc0, transform = 2L,
                              key = 1L, derived = TRUE, before = list(item))
-    expect_identical(rws_unserialize(stream), list(before, before + doubles))
+    expect_identical(rws_unserialize(stream), list(before, ifelse(is.na(before), -2^31, before) + doubles))
   }
 })
 
