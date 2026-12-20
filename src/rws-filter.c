@@ -1892,6 +1892,15 @@ static inline bool narrow_float(uint64_t bits, uint32_t* pattern)
   return true;
 }
 
+/* For normal floats, move the exponent and fraction together and
+   adjust the bias. Keep this entirely in integer arithmetic. */
+static inline uint64_t widen_normal(uint32_t pattern)
+{
+  uint64_t sign = (uint64_t) (pattern & FLOAT32_SIGN) << 32;
+  uint64_t magnitude = (uint64_t) (pattern & ~FLOAT32_SIGN) << 29;
+  return sign | (magnitude + ((uint64_t) (1023 - 127) << 52));
+}
+
 static inline uint64_t widen_float(uint32_t pattern)
 {
   uint64_t sign = (uint64_t) (pattern & FLOAT32_SIGN) << 32;
@@ -1900,7 +1909,7 @@ static inline uint64_t widen_float(uint32_t pattern)
   if (exponent == 0xff)
     return sign | UINT64_C(0x7ff) << 52 | (uint64_t) fraction << 29;
   if (exponent != 0)
-    return sign | (uint64_t) (exponent - 127 + 1023) << 52 | (uint64_t) fraction << 29;
+    return widen_normal(pattern);
   if (fraction == 0)
     return sign;
 
@@ -2087,6 +2096,34 @@ static inline uint32_t plane_code(const uint8_t* planes, size_t count, size_t i)
          (uint32_t) planes[2 * count + i] << 16 | (uint32_t) planes[3 * count + i] << 24;
 }
 
+#define FLOAT32_GROUP 32
+
+/* With at least a group between the keys and their predictors, all
+   lanes are independent unless a reserved code repeats the previous
+   key. Check once per group so the loop can vectorize. On failure the
+   caller overwrites the entire group before using any of its keys. */
+static inline bool decode_float32_group(
+  const uint8_t* restrict codes,
+  const uint8_t* restrict predictors,
+  uint8_t* restrict keys,
+  uint8_t* restrict dest
+) {
+  uint32_t exceptional = 0;
+  for (size_t i = 0; i < FLOAT32_GROUP; i++) {
+    uint32_t code, base;
+    memcpy(&code, codes + 4 * i, 4);
+    memcpy(&base, predictors + 4 * i, 4);
+    uint32_t key = base + ((code >> 1) ^ (0u - (code & 1)));
+    uint32_t pattern = float_pattern(key);
+    unsigned exponent = (pattern >> 23) & 0xff;
+    exceptional |= (code == UINT32_MAX) | (exponent - 1 >= 254);
+    uint64_t bits = widen_normal(pattern);
+    RWS_STORE(keys + 4 * i, key);
+    RWS_STORE(dest + 8 * i, bits);
+  }
+  return !exceptional;
+}
+
 void rws_decode_float32(rws_reader* r, size_t bytes, size_t n, uint8_t* dest)
 {
   size_t count = n / 8;
@@ -2115,27 +2152,46 @@ void rws_decode_float32(rws_reader* r, size_t bytes, size_t n, uint8_t* dest)
   if (!rws_zstd_decompress(r->decoder, r->work + header, bytes - header, planes, 4 * count))
     rws_corrupt("invalid float32 frame");
 
-  /* Differences a stride back need the keys before them, which go
-     where the frames were. */
+  /* The first stride uses the previous key. For short strides and
+     the other methods the same scalar loop handles the entire block. */
   uint8_t* keys = r->work;
   uint32_t previous = FLOAT32_SIGN;
-  for (size_t i = 0; i < count; i++) {
-    uint32_t code = plane_code(planes, count, i);
-    uint64_t bits = special;
-    if (code != UINT32_MAX) {
-      uint32_t key = code;
-      if (method != FLOAT32_KEYS) {
-        uint32_t base = previous;
-        if (method == FLOAT32_STRIDE && i >= stride)
-          memcpy(&base, keys + 4 * (i - stride), 4);
-        key = base + ((code >> 1) ^ (0u - (code & 1)));
-        previous = key;
+  size_t i = 0;
+  size_t end = stride >= FLOAT32_GROUP && count - stride >= FLOAT32_GROUP ? stride : count;
+  for (;;) {
+    for (; i < end; i++) {
+      uint32_t code = plane_code(planes, count, i);
+      uint64_t bits = special;
+      if (code != UINT32_MAX) {
+        uint32_t key = code;
+        if (method != FLOAT32_KEYS) {
+          uint32_t base = previous;
+          if (method == FLOAT32_STRIDE && i >= stride)
+            memcpy(&base, keys + 4 * (i - stride), 4);
+          key = base + ((code >> 1) ^ (0u - (code & 1)));
+          previous = key;
+        }
+        bits = widen_float(float_pattern(key));
       }
-      bits = widen_float(float_pattern(key));
+      if (method == FLOAT32_STRIDE)
+        memcpy(keys + 4 * i, &previous, 4);
+      memcpy(dest + 8 * i, &bits, 8);
     }
-    if (method == FLOAT32_STRIDE)
-      memcpy(keys + 4 * i, &previous, 4);
-    memcpy(dest + 8 * i, &bits, 8);
+    if (i == count)
+      return;
+
+    /* The frames are no longer needed. Keys and unshuffled codes take
+       four bytes each per element, together exactly the output size.
+       Keep the planes for the scalar tail or the first exceptional
+       group and everything after it. */
+    uint8_t* codes = keys + 4 * count;
+    rws_unshuffle(planes, codes, 4 * count, 4);
+    for (; count - i >= FLOAT32_GROUP; i += FLOAT32_GROUP) {
+      if (!decode_float32_group(codes + 4 * i, keys + 4 * (i - stride), keys + 4 * i, dest + 8 * i))
+        break;
+    }
+    memcpy(&previous, keys + 4 * (i - 1), 4);
+    end = count;
   }
 }
 
