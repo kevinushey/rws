@@ -288,6 +288,22 @@ test_that("arrays take differences a stride back where a later dimension changes
   hundredths <- outer(28000 + cumsum(sample(-20:20, 64L, TRUE)), seq_len(480L), "+")
   y <- matrix(as_float32((as.vector(hundredths) + sample(-2:2, 64L * 480L, TRUE)) / 100), 64L)
   expect_identical(float32_strides(rws_serialize(y, "balanced")), 64L)
+
+  # Both methods must reject a collision before the stride begins.
+  # The negative NaN with all float fraction bits set has key zero,
+  # exactly 2^31 from the initial key of +0. The pair at 2 and 3
+  # collides only when taking differences from the previous key.
+  first <- y
+  first[1L] <- readBin(as.raw(c(0, 0, 0, 0xe0, 0xff, 0xff, 0xff, 0xff)), "double", 1L, endian = "little")
+  prefix <- y
+  prefix[2:3] <- c(as_float32(-3.9999998), 1)
+  for (z in list(first, prefix)) {
+    bytes <- rws_serialize(z, "balanced")
+    expect_false(has_feature(bytes, "float32"))
+    expect_identical(writeBin(as.vector(rws_unserialize(bytes)), raw()), writeBin(as.vector(z), raw()))
+  }
+
+  # Only the strided candidate collides here.
   y[1L, 1L] <- as_float32(-3.9999998)
   y[1L, 2L] <- 1
   bytes <- rws_serialize(y, "balanced")
