@@ -21,42 +21,43 @@ if (.Platform$OS.type != "windows") {
 files <- tempfile()
 dir.create(files)
 results <- file.path(files, paste0(rs$label, ".tsv"))
-stopifnot(file.create(file.path(files, "first__object__none.rws")))
-writeLines("first\tfirst\tobject\tnone\t", results[[1]])
+stopifnot(all(file.create(file.path(files, sprintf("first__object__%s.rws", modes)))))
+writeLines(sprintf("first\tfirst\tobject\t%s\t", modes), results[[1]])
 stopifnot(file.create(results[[2]]))
 rows <- collect_results(rs, files, results)
 stopifnot(
-  identical(rows$problem[rows$reader == "first"], ""),
-  identical(rows$problem[rows$reader == "second"], "not read: the reader stopped before it")
+  nrow(rows) == 2L * length(modes),
+  setequal(rows$mode[rows$reader == "first"], modes),
+  all(rows$problem[rows$reader == "first"] == ""),
+  all(rows$problem[rows$reader == "second"] == "not read: the reader stopped before it")
 )
 
-# Each object and the workspace are written in every mode, and a failure
-# says which mode it was written in. The second reader stops partway.
+# Each object and the workspace must be written in every mode, and a
+# failure says which mode it was written in.
 files <- tempfile()
 dir.create(files)
 results <- file.path(files, paste0(rs$label, ".tsv"))
-written <- c(sprintf("first__object__%s.rws", modes), sprintf("first__workspace__%s.rwsw", modes))
+written <- c(sprintf("first__object__%s.rws", setdiff(modes, "fast")), sprintf("first__workspace__%s.rwsw", modes))
 stopifnot(all(file.create(file.path(files, written))))
 writeLines(
   c(
-    sprintf("first\tfirst\tobject\t%s\t", modes),
+    sprintf("first\tfirst\tobject\t%s\t", setdiff(modes, "fast")),
     sprintf("first\tfirst\tworkspace\t%s\t", setdiff(modes, "compact")),
     "first\tfirst\tworkspace\tcompact\tdiffers from readRDS()"
   ),
   results[[1]]
 )
-writeLines(sprintf("second\tfirst\tobject\t%s\t", modes[1:2]), results[[2]])
-rows <- collect_results(rs, files, results)
+rows <- collect_results(rs[1L, , drop = FALSE], files, results[[1]])
 stopifnot(
-  nrow(rows) == 16L,
-  setequal(rows$mode, modes),
-  identical(sum(rows$problem == ""), 9L),
-  identical(sum(rows$problem == "not read: the reader stopped before it"), 6L)
+  nrow(rows) == 2L * length(modes),
+  identical(rows$problem[rows$name == "object" & rows$mode == "fast"], "not written"),
+  identical(sum(rows$problem == ""), 6L)
 )
 
-output <- utils::capture.output(ok <- report(rs[1L, , drop = FALSE], rows[rows$reader == "first", ]))
+output <- utils::capture.output(ok <- report(rs[1L, , drop = FALSE], rows))
 stopifnot(
   identical(ok, FALSE),
   any(grepl("8 files for each writer, in the modes none, fast, balanced, compact;", output, fixed = TRUE)),
+  any(output == 'read by first, written by first: object (compress = "fast"): not written'),
   any(output == 'read by first, written by first: workspace (compress = "compact"): differs from readRDS()')
 )

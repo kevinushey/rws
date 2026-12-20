@@ -674,7 +674,7 @@ set_up <- function(homes, versions, root, work) {
 }
 
 # What every reader found, with a row that says so for each file that a
-# reader did not get to.
+# reader did not get to, and for each mode that a writer left out.
 collect_results <- function(rs, files, results) {
   columns <- c("reader", "writer", "name", "mode", "problem")
 
@@ -694,9 +694,13 @@ collect_results <- function(rs, files, results) {
     stringsAsFactors = FALSE
   )
 
-  expected <- merge(data.frame(reader = rs$label, stringsAsFactors = FALSE), written)
+  expected <- merge(unique(written[c("writer", "name")]), data.frame(mode = modes, stringsAsFactors = FALSE))
+  expected <- merge(data.frame(reader = rs$label, stringsAsFactors = FALSE), expected)
   all <- merge(expected, found, all.x = TRUE)
   all$problem[is.na(all$problem)] <- "not read: the reader stopped before it"
+
+  wrote <- paste(all$writer, all$name, all$mode, sep = "__") %in% paste(written$writer, written$name, written$mode, sep = "__")
+  all$problem[!wrote] <- "not written"
 
   all
 }
@@ -719,7 +723,7 @@ report <- function(rs, all) {
     sprintf(
       "\n%d files for each writer, in the modes %s; a number is how many of them failed\n\n",
       nrow(all) / nrow(rs)^2,
-      paste(unique(all$mode[order(match(all$mode, modes))]), collapse = ", ")
+      paste(modes, collapse = ", ")
     )
   )
   print(noquote(counts))
