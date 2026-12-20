@@ -218,6 +218,12 @@ jobs:
           path: /tmp/ubuntu-mirror
           key: ${{ env.APT_KEY }}
 
+      # As saved in a working checkout, for the tarball check below: R CMD
+      # check only notes a stray file at the top of a package.
+      - name: Leave data files at the top of the checkout
+        shell: bash
+        run: touch example.rds example.rws
+
       # Building the vignettes installs, and so compiles, the package a
       # second time, which is slow on Intel macOS. Every other check here
       # builds and checks them.
@@ -236,6 +242,14 @@ jobs:
         if: runner.os != 'macOS'
         shell: bash
         run: tar -tzf check/rws_*.tar.gz rws/build/vignette.rds
+
+      - name: Check that the tarball leaves out data files
+        shell: bash
+        run: |
+          files=$(tar -tzf check/rws_*.tar.gz)
+          if grep -iE '^rws/[^/]+[.](rds|rws)$' <<< "$files"; then
+            exit 1
+          fi
 
   sanitizers:
     runs-on: ubuntu-latest
