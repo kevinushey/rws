@@ -1592,7 +1592,8 @@ static R_xlen_t class_index(rws_writer* w, SEXP classes);
    answer for it. */
 static bool registered(rws_writer* w, SEXP x, bool unknown)
 {
-  if (!maybe_wrapped(w, x))
+  /* The class decides, with or without the object bit: see maybe_wrapped(). */
+  if (w->wrappers == NULL)
     return false;
 
   SEXP classes = rws_map_attributes(x, find_attribute, R_ClassSymbol);

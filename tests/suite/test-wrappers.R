@@ -249,21 +249,23 @@ test_that("hidden ALTREP data with a class but no object bit is not dispatched",
   rws_register_wrapper("tagged", wrap, identity)
   on.exit(rws_unregister_wrapper("tagged"))
 
-  # A wrapper with metadata, so the data is not written as a bare twin.
-  data <- seq_len(1000L) + 0L
-  methods::slot(data, "class", check = FALSE) <- "tagged"
-  x <- .Internal(wrap_meta(data, 1L, 1L))
-  attr(x, "class") <- NULL
-  skip_if_not(is_altrep(x) && same_object(altrep_data1(x), data))
-
   for (compress in c(FALSE, TRUE)) {
+    # A wrapper with metadata, so the data is not written as a bare twin.
+    # Made afresh each time: from R 4.6.2, comparing the wrapper reads its
+    # data pointer, which clears that metadata.
+    data <- seq_len(1000L) + 0L
+    methods::slot(data, "class", check = FALSE) <- "tagged"
+    x <- .Internal(wrap_meta(data, 1L, 1L))
+    attr(x, "class") <- NULL
+    skip_if_not(is_altrep(x) && same_object(altrep_data1(x), data))
+
     calls <- 0L
     out <- rws_unserialize(rws_serialize(x, compress))
-    expect_identical(out, x)
     expect_identical(calls, 0L)
     # The data goes out without the attributes it hides, as it would with
     # the object bit set.
     expect_null(attributes(altrep_data1(out)))
+    expect_identical(out, x)
   }
 })
 
