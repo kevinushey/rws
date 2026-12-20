@@ -118,17 +118,23 @@ on it.
 
 To reproduce the [encodings table](https://kevinushey.github.io/rws/articles/encodings.html#what-each-encoding-saved),
 start from a clean checkout and unset any `RWS_` environment variables.
-Install that writer and measure the example inputs in three fresh R
-sessions on an idle machine.
+Run this on an idle machine. The subshell installs the writer in a
+fresh directory under `build/` and stops if installation or any of
+the three measurements fails.
 
 ```sh
-R CMD INSTALL --preclean .
-mkdir -p build
-for i in 1 2 3; do
-  Rscript --vanilla tools/encodings.R "build/encodings-$i.csv"
-done
-Rscript --vanilla tools/encoding-snapshot.R "$(git rev-parse --short HEAD)" \
-  build/encodings-1.csv build/encodings-2.csv build/encodings-3.csv
+(
+  set -e
+  writer=$(git rev-parse --short HEAD)
+  mkdir -p build
+  runs=$(mktemp -d "$PWD/build/encodings.XXXXXX")
+  R CMD INSTALL --preclean -l "$runs" .
+  for i in 1 2 3; do
+    R_LIBS="$runs" Rscript --vanilla tools/encodings.R "$runs/$i.csv"
+  done
+  Rscript --vanilla tools/encoding-snapshot.R "$writer" \
+    "$runs/1.csv" "$runs/2.csv" "$runs/3.csv"
+)
 ```
 
 Each run checks both round trips and records the fastest of seven
