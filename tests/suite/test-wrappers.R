@@ -258,8 +258,12 @@ test_that("hidden ALTREP data with a class but no object bit is not dispatched",
 
   for (compress in c(FALSE, TRUE)) {
     calls <- 0L
-    expect_identical(rws_unserialize(rws_serialize(x, compress)), x)
+    out <- rws_unserialize(rws_serialize(x, compress))
+    expect_identical(out, x)
     expect_identical(calls, 0L)
+    # The data goes out without the attributes it hides, as it would with
+    # the object bit set.
+    expect_null(attributes(altrep_data1(out)))
   }
 })
 

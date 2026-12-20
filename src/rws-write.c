@@ -3701,7 +3701,7 @@ static RWS_NOINLINE bool write_held(rws_writer* w, SEXP x, bool force_shared, ui
 
   /* see write_custom() and wrapper_reentered() */
   rws_pending pending = { x, NULL, w->pending };
-  if (kind == RWS_WRAP || (maybe_wrapped(w, x) && postorder))
+  if (kind == RWS_WRAP || (postorder && maybe_wrapped(w, x)))
     w->pending = &pending;
 
   /* Keep only detachable data, as in write_wrapper_data(). */
