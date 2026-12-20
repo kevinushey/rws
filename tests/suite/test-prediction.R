@@ -183,6 +183,30 @@ test_that("leading constants leave key selection to the first varying block", {
   expect_identical(utils::tail(blocks$bits, 2)[1], 0)
 })
 
+test_that("lookup samples the oldest dictionary key at the first varying block", {
+  scope_compression_test(on = "RWS_PREDICT")
+  set.seed(536)
+  start <- 32768L
+  n <- start + 8193L
+  id <- sample.int(16L, n, TRUE)
+  values <- runif(16L)[id]
+  values[seq_len(start)] <- 0
+
+  # Fill every slot with an equal-length key. Only the dictionary
+  # predicts the short block after the leading constant doubles.
+  noise <- replicate(19L, sample.int(1000L, n, TRUE), simplify = FALSE)
+  for (mode in c("compact", "balanced")) {
+    slots <- if (mode == "compact") 20L else 4L
+    x <- c(list(letters[id]), noise[seq_len(slots - 1L)], list(values))
+    bytes <- rws_serialize(x, mode)
+    blocks <- written_blocks(bytes)
+    at <- utils::tail(blocks$payload[blocks$filter == "predict"], 1L)
+    expect_identical(bytes[at + 0:3], as.raw(c(3, slots, 0, 0)))
+    expect_identical(readBin(bytes[at + 4:7], integer(), n = 1L), start)
+    expect_identical(rws_unserialize(bytes), x)
+  }
+})
+
 test_that("only the last twenty eligible literal payloads supply keys", {
   scope_compression_test()
   set.seed(536)
