@@ -111,15 +111,26 @@ unsigned rws_column_stat(unsigned method)
   return method <= GROUP_DELTA ? RWS_STAT_grouped : method == LINEAR ? RWS_STAT_linear : RWS_STAT_radix;
 }
 
-/* Stable radix sort with the row number breaking ties. Sorting the
-   secondary key first gives the same tuple order on write and read. */
-static void sort_key(uint32_t* order, uint32_t* temp, const int32_t* key, size_t n)
+/* Turn counts into the starting positions of the buckets. */
+static void bucket_offsets(uint32_t* counts, size_t n)
 {
-  /* Count all four digits in one pass. Dictionary ids and packed
-     measurements often have two or three constant high bytes. */
+  uint32_t sum = 0;
+  for (size_t i = 0; i < n; i++) {
+    uint32_t count = counts[i];
+    counts[i] = sum;
+    sum += count;
+  }
+}
+
+/* Stable radix sort. Start in row order for the first key sorted,
+   or preserve the order from the secondary key when sorting the primary. */
+static void sort_key(uint32_t* order, uint32_t* temp, const int32_t* key, size_t n, bool by_row)
+{
+  /* Counts are independent of the permutation. Read the key directly
+     and count all four digits in one pass. */
   uint32_t counts[4][256] = { 0 };
   for (size_t i = 0; i < n; i++) {
-    uint32_t value = (uint32_t) key[order[i]] ^ UINT32_C(0x80000000);
+    uint32_t value = (uint32_t) key[i] ^ UINT32_C(0x80000000);
     for (unsigned j = 0; j < 4; j++)
       counts[j][(value >> (8 * j)) & 255]++;
   }
@@ -128,33 +139,81 @@ static void sort_key(uint32_t* order, uint32_t* temp, const int32_t* key, size_t
     uint32_t* offsets = counts[j];
     unsigned shift = j * 8;
     unsigned sign = j == 3 ? 128 : 0;
-    if (offsets[(((uint32_t) key[order[0]] >> shift) & 255) ^ sign] == n)
+    if (offsets[(((uint32_t) key[0] >> shift) & 255) ^ sign] == n)
       continue;
-    uint32_t sum = 0;
-    for (unsigned i = 0; i < 256; i++) {
-      uint32_t count = offsets[i];
-      offsets[i] = sum;
-      sum += count;
-    }
-    for (size_t i = 0; i < n; i++) {
-      unsigned bucket = ((uint32_t) key[order[i]] >> shift) & 255;
-      temp[offsets[bucket ^ sign]++] = order[i];
+    bucket_offsets(offsets, 256);
+    if (by_row) {
+      /* The first varying digit can place row numbers directly. */
+      for (size_t i = 0; i < n; i++) {
+        unsigned bucket = ((uint32_t) key[i] >> shift) & 255;
+        temp[offsets[bucket ^ sign]++] = (uint32_t) i;
+      }
+      by_row = false;
+    } else {
+      for (size_t i = 0; i < n; i++) {
+        unsigned bucket = ((uint32_t) key[order[i]] >> shift) & 255;
+        temp[offsets[bucket ^ sign]++] = order[i];
+      }
     }
     uint32_t* swap = temp;
     temp = order;
     order = swap;
   }
-  if (result != order)
+  if (by_row) {
+    /* All digits were constant. */
+    for (size_t i = 0; i < n; i++)
+      order[i] = (uint32_t) i;
+  } else if (result != order) {
     memcpy(result, order, n * sizeof(*order));
+  }
+}
+
+/* INT32_MIN sorts first. Give missing integers a bucket of their own
+   so that they do not widen the range of an otherwise dense key. */
+static inline uint32_t key_bucket(int32_t value, int32_t lo)
+{
+  return value == INT32_MIN ? 0 : (uint32_t) (value - lo);
+}
+
+/* Use at most one bucket per row, reusing the radix sort's scratch
+   space. Check the range in batches to give up early on wide keys. */
+static bool counting_sort(rws_columns* cols, const int32_t* key, size_t n)
+{
+  int32_t lo = INT32_MAX, hi = INT32_MIN;
+  bool missing = false;
+  for (size_t start = 0; start < n; start += 256) {
+    size_t end = n - start < 256 ? n : start + 256;
+    for (size_t i = start; i < end; i++) {
+      missing |= key[i] == INT32_MIN;
+      lo = key[i] != INT32_MIN && key[i] < lo ? key[i] : lo;
+      hi = key[i] > hi ? key[i] : hi;
+    }
+    if ((int64_t) hi - lo + missing >= (int64_t) n)
+      return false;
+  }
+
+  if (missing)
+    lo = hi == INT32_MIN ? hi : lo - 1;
+  uint32_t* offsets = cols->temp;
+  size_t buckets = (size_t) (hi - lo) + 1;
+  memset(offsets, 0, buckets * sizeof(*offsets));
+  for (size_t i = 0; i < n; i++)
+    offsets[key_bucket(key[i], lo)]++;
+  bucket_offsets(offsets, buckets);
+  /* Visit rows in their original order to keep ties stable. */
+  for (size_t i = 0; i < n; i++)
+    cols->order[offsets[key_bucket(key[i], lo)]++] = (uint32_t) i;
+  return true;
 }
 
 static void order_rows(rws_columns* cols, size_t n, const int32_t* first, const int32_t* second)
 {
-  for (size_t i = 0; i < n; i++)
-    cols->order[i] = (uint32_t) i;
+  /* Only the initial sort starts in row order. */
+  const int32_t* key = second ? second : first;
+  if (!counting_sort(cols, key, n))
+    sort_key(cols->order, cols->temp, key, n, true);
   if (second)
-    sort_key(cols->order, cols->temp, second, n);
-  sort_key(cols->order, cols->temp, first, n);
+    sort_key(cols->order, cols->temp, first, n, false);
 }
 
 static inline uint32_t zigzag(uint32_t value)
@@ -389,12 +448,13 @@ static choices choose(rws_writer* w, uint8_t* ids, unsigned matches, size_t coun
     uint32_t sorted[SAMPLE];
     uint32_t* order = w->histories.columns->order;
     uint32_t* temp = w->histories.columns->temp;
-    for (size_t i = 0; i < n; i++)
-      sorted[i] = (uint32_t) i;
     /* Start with the original order. Only a cheaper single key wins. */
-    if (a == 0)
+    if (a == 0) {
+      for (size_t i = 0; i < n; i++)
+        sorted[i] = (uint32_t) i;
       single = group_cost(y, sorted, n);
-    sort_key(sorted, temp, x[a], n);
+    }
+    sort_key(sorted, temp, x[a], n, true);
     unsigned cost = group_cost(y, sorted, n);
     if (cost < single) {
       single = cost;
@@ -404,7 +464,7 @@ static choices choose(rws_writer* w, uint8_t* ids, unsigned matches, size_t coun
       if (a == b)
         continue;
       memcpy(order, sorted, n * sizeof(*sorted));
-      sort_key(order, temp, x[b], n);
+      sort_key(order, temp, x[b], n, false);
       cost = group_cost(y, order, n);
       if (cost < pair) {
         pair = cost;
