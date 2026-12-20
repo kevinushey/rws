@@ -69,14 +69,18 @@ test_that("doubles that are floats are written as 32-bit keys without changing b
 })
 
 test_that("a double is a float only when narrowing loses no bit", {
-  scope_envvars(compression_switches)
+  scope_envvars(compression_switches, RWS_MATRIX_ROWS = 0)
   set.seed(380)
   x <- as_float32(round(280 + cumsum(rnorm(32768, 0, 0.3)), 2))
   x[10] <- NA
 
+  # The smallest double differs from zero in the low word alone.
+  subnormal <- readBin(as.raw(c(1, 0, 0, 0, 0, 0, 0, 0)), "double", 1L, endian = "little")
+
   # Around the ends of the float range and of its subnormals, where
   # narrowing drops different numbers of bits.
   cases <- list(
+    list(subnormal, FALSE),
     list(3 * 2^-149, TRUE),
     list(-3 * 2^-149, TRUE),
     list(3 * 2^-150, FALSE),
