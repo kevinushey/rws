@@ -197,6 +197,15 @@ static SEXP inspect_attribute(rws_writer* w, SEXP x, SEXP name)
   return value;
 }
 
+/* Wrappers select by the class attribute, which slot<-(check = FALSE)
+   can attach without setting the object bit (#518). */
+static bool maybe_wrapped(rws_writer* w, SEXP x)
+{
+  if (w->wrappers == NULL)
+    return false;
+  return Rf_isObject(x) || rws_map_attributes(x, find_attribute, R_ClassSymbol) != NULL;
+}
+
 typedef struct attribute_writer {
   rws_writer* w;
   bool class_sets_object;
@@ -1583,7 +1592,7 @@ static R_xlen_t class_index(rws_writer* w, SEXP classes);
    answer for it. */
 static bool registered(rws_writer* w, SEXP x, bool unknown)
 {
-  if (w->wrappers == NULL || !Rf_isObject(x))
+  if (!maybe_wrapped(w, x))
     return false;
 
   SEXP classes = rws_map_attributes(x, find_attribute, R_ClassSymbol);
@@ -1808,7 +1817,7 @@ static SEXP write_cells(rws_writer* w, SEXP x, uint8_t tag)
   bool mixed = false;
   SEXP tail = x;
   for (; is_cell(tail); tail = CDR(tail)) {
-    if (n > 0 && (shared_cell(w, tail) || (w->wrappers != NULL && Rf_isObject(tail))))
+    if (n > 0 && (shared_cell(w, tail) || maybe_wrapped(w, tail)))
       break;
     if (n > 0 && TYPEOF(tail) != LISTSXP)
       mixed = true;
@@ -1854,7 +1863,7 @@ static void write_pairlist(rws_writer* w, SEXP x, uint8_t tag)
 {
   SEXP tail = write_cells(w, x, tag);
   while (is_cell(tail)) {
-    if (w->wrappers != NULL && Rf_isObject(tail) && write_custom(w, tail))
+    if (maybe_wrapped(w, tail) && write_custom(w, tail))
       return;
     if (write_ref(w, tail))
       return;
@@ -2599,7 +2608,7 @@ static void write_wrapper_data(rws_writer* w, SEXP x, uint8_t flags)
   if (!locked)
     rws_writer_keep(w, data);
 
-  bool hidden = w->wrappers != NULL && Rf_isObject(data) && wrapper_index(w, data) >= 0;
+  bool hidden = maybe_wrapped(w, data) && wrapper_index(w, data) >= 0;
   uint32_t id;
   bool bare = !ALTREP(data) &&
     ((TYPEOF(data) == VECSXP && list_in_progress(w, data)) ||
@@ -3495,7 +3504,7 @@ static RWS_NOINLINE bool write_custom(rws_writer* w, SEXP x)
   rws_writer_before_callback(w);
   SEXP value = PROTECT(rws_call_method(VECTOR_ELT(methods, 1), x));
   refresh_wrappers(w);
-  if (Rf_isObject(value) && wrapper_index(w, value) == index)
+  if (maybe_wrapped(w, value) && wrapper_index(w, value) == index)
     Rf_error("rws: wrapper for class '%s' returned an object with the same wrapper", CHAR(name));
 
   /* The writer can borrow data from the representation until commit. */
@@ -3569,7 +3578,7 @@ static RWS_NOINLINE bool write_held(rws_writer* w, SEXP x, bool force_shared, ui
   }
 
   uint8_t kind = classify(w, x, type);
-  if (w->wrappers != NULL && Rf_isObject(x) && kind != RWS_NAMESPACE && kind != RWS_PACKAGE_ENV) {
+  if (maybe_wrapped(w, x) && kind != RWS_NAMESPACE && kind != RWS_PACKAGE_ENV) {
     if (write_custom(w, x))
       return true;
   }
@@ -3692,7 +3701,7 @@ static RWS_NOINLINE bool write_held(rws_writer* w, SEXP x, bool force_shared, ui
 
   /* see write_custom() and wrapper_reentered() */
   rws_pending pending = { x, NULL, w->pending };
-  if (kind == RWS_WRAP || (w->wrappers != NULL && Rf_isObject(x) && postorder))
+  if (kind == RWS_WRAP || (maybe_wrapped(w, x) && postorder))
     w->pending = &pending;
 
   /* Keep only detachable data, as in write_wrapper_data(). */
