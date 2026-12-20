@@ -1354,7 +1354,7 @@ static int rounding_fails(void)
      decimals under directed rounding, but must read the last two. */
   uint64_t flags[] = {
     0, 1u << 18, 1u << 8, 1u << 19, 1u << 10, 1u << 13, UINT64_C(1) << 35, UINT64_C(1) << 40,
-    UINT64_C(1) << 47, 0
+    UINT64_C(1) << 48, 0
   };
   int compare_bits = 3; /* num.eq = FALSE, single.NA = FALSE, including on R 3.6 */
   int modes[] = {
