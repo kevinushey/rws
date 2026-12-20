@@ -64,6 +64,23 @@ test_that("integers and doubles share slots and a local extension leaves them in
     expect_identical(writeBin(out[[i]], raw()), writeBin(x[[i]], raw()))
 })
 
+test_that("more sampled matches win, then the smaller dictionary", {
+  scope_envvars(compression_switches)
+  set.seed(6506)
+  # After sorting, the negative values come first. The 32 samples split
+  # exactly 8/24, 16/16 and 24/8 between the two dictionaries.
+  a <- -runif(8192)
+  b <- runif(4096)
+  draw <- function(x) sample(rep(x, 4))
+  mix <- function(n) draw(c(a[seq_len(n)], b[seq_len(4096 - n)]))
+  x <- list(draw(a), draw(b), mix(1024), mix(2048), mix(3072))
+  bytes <- rws_serialize(x)
+  marker <- c(as.raw(c(254, rep(255, 8), 1)), varints(c(length(x[[3]]), 1, 0)))
+  at <- grepRaw(marker, bytes, fixed = TRUE, all = TRUE) + length(marker)
+  expect_identical(bytes[at], as.raw(c(1, 1, 0)))
+  expect_identical(rws_unserialize(bytes), x)
+})
+
 test_that("a subset with the same code width remaps its index without adding values", {
   scope_envvars(compression_switches)
   set.seed(4506)
