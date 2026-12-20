@@ -59,6 +59,27 @@ foreach(_rws_test_home IN LISTS _rws_test_homes)
   set_tests_properties("${_rws_test_name}" PROPERTIES TIMEOUT 300)
 endforeach()
 
+# A build directory switched from one of these to another has to find
+# everything again for the other; see cmake/FindR.cmake.
+list(LENGTH _rws_test_homes _rws_test_count)
+if(_rws_test_count GREATER 1)
+  list(GET _rws_test_homes 1 _rws_other_home)
+  add_test(
+    NAME rws-find-r
+    COMMAND
+      "${CMAKE_COMMAND}"
+      "-DSOURCE=${rws_SOURCE_DIR}"
+      "-DBUILD=${CMAKE_CURRENT_BINARY_DIR}/find-r"
+      "-DGENERATOR=${CMAKE_GENERATOR}"
+      "-DMAKE_PROGRAM=${CMAKE_MAKE_PROGRAM}"
+      "-DC_COMPILER=${CMAKE_C_COMPILER}"
+      "-DFIRST=${R_HOME}"
+      "-DSECOND=${_rws_other_home}"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/find-r.cmake"
+  )
+  set_tests_properties(rws-find-r PROPERTIES TIMEOUT 300)
+endif()
+
 # The bundled Zstandard must stay private to the library; see src/rws-zstd.c.
 if(CMAKE_NM AND NOT BUILD_SHARED_LIBS)
   add_test(
