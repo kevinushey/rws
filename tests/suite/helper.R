@@ -750,7 +750,7 @@ written_blocks <- function(bytes) {
       size = size,
       filter = filters[[filter]],
       method = method,
-      compressed = codec != 0L,
+      compressed = codec != 0L && codec != 2L, # extended filters are stored
       written = at - start,
       payload = at - data,
       bits = bits,

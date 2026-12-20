@@ -51,6 +51,7 @@ test_that("dominant blocks preserve repeated exceptions and leave constants alon
     blocks <- written_blocks(bytes)
     first <- blocks$payload[blocks$method == 0x22] + 10L
     inner <- written_blocks(c(file_header(bytes), bytes[first:length(bytes)]))
+    expect_true(inner$compressed[1L])
     expect_identical(inner$size[2L], 8 * length(values))
   }
   expect_false(has_feature(rws_serialize(numeric(length(x)), "compact"), "dominant"))
@@ -134,6 +135,7 @@ test_that("dominant blocks require matching gaps and replacements", {
     )
     with_digest(c(header, as.raw(c(2, 0, 0x8c, 8, 32, 0x12, length(payload))), payload, as.raw(c(1, 0, 31))))
   }
+  expect_false(written_blocks(block())$compressed[2L])
   expect_identical(rws_unserialize(block()), c(100L, integer(6), -7L))
   expect_identical(rws_unserialize(block(values = 9L)), c(9L, integer(6), 9L))
   expect_error(rws_unserialize(block(count = 0)), "invalid exception count")
