@@ -1022,6 +1022,15 @@ test_that("a reader rejects a key's own dictionaries that its stream cannot have
   three <- as.raw(c(3, 1, 1, 1, 0, 1, 0))
   expect_error(read_static_stream(rep(0:1, 512L), 1:2, ids, coded = three), invalid)
 
+  # A number outside the values in a dictionary that no row reaches: the
+  # first id's positions take a bit each and are all 0.
+  unused <- as.raw(c(2, 2, 1, 0, 2, 1, integer(64L)))
+  expect_error(read_static_stream(rep(0:1, 512L), 1:2, ids, coded = unused), invalid)
+  expect_identical(
+    read_static_stream(rep(0:1, 512L), 1:2, ids, coded = replace(unused, 5L, as.raw(1))),
+    list(ids, rep(1:2, 512L))
+  )
+
   # coded bytes that end early or late
   shorter <- coded[-length(coded)]
   expect_error(read_static_stream(s$symbols, s$values, key, coded = shorter, size = varints(length(shorter))), invalid)
