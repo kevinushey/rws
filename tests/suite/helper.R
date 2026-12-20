@@ -4,7 +4,7 @@ compression_switches <- c(
   "RWS_GROUP_LOOKUP",
   "RWS_GROUP", "RWS_LINEAR", "RWS_RADIX", "RWS_DERIVED", "RWS_ALIGN", "RWS_PREDICT",
   "RWS_GRID", "RWS_TEXT_PREFIX", "RWS_STRING_DELTAS",
-  "RWS_DELTA", "RWS_PATCHES", "RWS_PALETTE",
+  "RWS_DELTA", "RWS_PATCHES", "RWS_DOMINANT", "RWS_PALETTE",
   "RWS_ORDERED", "RWS_FLOAT32", "RWS_FLOAT32_STRIDES", "RWS_LARGE_DICTIONARIES", "RWS_DEDUP_PAYLOADS", "RWS_TEXT_ZSTD", "RWS_RECORDS",
   "RWS_MISSING_MASKS", "RWS_TRANSPOSE", "RWS_MATRIX_SELECTIONS", "RWS_QR", "RWS_CONTEXTS", "RWS_CONTEXT_STEPS"
 )
@@ -209,7 +209,7 @@ feature_bits <- c(
   payload_window = 28L, reference_columns = 29L, mapped_keys = 30L, long_keys = 31L,
   recycled = 32L, transpose = 33L, missing_masks = 34L, row_maps = 35L, row_pins = 36L,
   matrix_rows = 37L, matrix_column = 38L, wide = 39L, wide_rows = 40L, matrix_selections = 41L, qr = 42L,
-  contexts = 43L, large_contexts = 44L, context_steps = 45L
+  contexts = 43L, large_contexts = 44L, context_steps = 45L, dominant = 46L
 )
 
 # The bitmap follows the magic, content, version and bitmap length.
@@ -693,7 +693,8 @@ varint_at <- function(bytes, at) {
 written_blocks <- function(bytes) {
   filters <- c(
     "none", "shuffle", "shuffle", "pack", "pack", "patches", "patches",
-    "palette", "palette", "delta", "delta", "float32", "predict", "predict", "column", "column", "scales"
+    "palette", "palette", "delta", "delta", "float32", "predict", "predict", "column", "column", "scales",
+    "dominant", "dominant"
   )
   widths <- c(1, 4, 8, 4, 8)
 
@@ -710,7 +711,7 @@ written_blocks <- function(bytes) {
     method <- as.integer(bytes[[at]])
     at <- at + 1L
     codec <- method %% 16L
-    filter <- if (method == 0x02) 17L else method %/% 16L + 1L
+    filter <- if (codec == 2L) 17L + method %/% 16L else method %/% 16L + 1L
 
     data <- size
     bits <- special <- exponent <- base <- NA_real_

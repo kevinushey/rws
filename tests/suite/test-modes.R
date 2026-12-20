@@ -367,6 +367,7 @@ test_that("compact enables each size optimization by default", {
     RWS_FLOAT32_STRIDES = matrix(as_float32(as.vector(28000L + outer(key[1:64], 3L * 1:512, "+") + key %% 5L) / 100), 64L),
     RWS_DELTA = cumsum(sample.int(8L, 65536L, TRUE)),
     RWS_PATCHES = counts,
+    RWS_DOMINANT = replace(numeric(length(noise)), noise > 0.95, noise[noise > 0.95]),
     RWS_GRID = key * 0.1,
     RWS_PREDICT = as.double(sample.int(10000L, 32768L, TRUE)) * 3600,
     RWS_ALIGN = as.double(sample(c(0:59, rep(c(0, 15, 30, 45), 30)), 65536L, TRUE)),

@@ -46,7 +46,7 @@ test_that("invalid header requirements fail before restoring bindings", {
   check(c(9, flags_byte, bitmap_end(saved) + 1L), c(0, 2, 0), "unknown content type")
   check(10, 2, "format version 2, but rws reads only version 1")
   check(10, 99, "format version 99, but rws reads only version 1")
-  check(flags_byte + 5L, 0x40, "unsupported extensions 0x400000000000")
+  check(flags_byte + 5L, 0x80, "unsupported extensions 0x800000000000")
 
   require_features <- function(message, ...) {
     header <- set_features(saved, ...)

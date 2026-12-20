@@ -165,6 +165,10 @@ counts <- sample(0:15, n, replace = TRUE)
 counts[sample(n, 400)] <- sample.int(1e9, 400)
 inputs$counts <- counts
 
+set.seed(503)
+inputs$dominant <- numeric(n)
+inputs$dominant[sample.int(n, n / 20)] <- rnorm(n / 20)
+
 set.seed(11)
 missing <- runif(1e5) < 0.2
 inputs$masked <- replicate(
@@ -437,6 +441,7 @@ cases <- list(
   ),
   case("palette", "compact", "palette", "RWS_PALETTE"),
   case("patches", "compact", "counts", "RWS_PATCHES"),
+  case("dominant values", "compact", "dominant", "RWS_DOMINANT"),
   case("missing masks", "compact", "masked", "RWS_MISSING_MASKS"),
   case("missing masks", "compact", "masked_logical", "RWS_MISSING_MASKS"),
   case("stable grouping", "compact", "grouped", "RWS_GROUP"),
