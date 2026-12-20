@@ -41,7 +41,7 @@ test_that("invalid header requirements fail before restoring bindings", {
   # Earlier workspaces used 'W'. Reject them before interpreting any
   # of their feature bits, even ones that are unknown in this layout.
   check(9, charToRaw("W"), "unknown content type")
-  check(c(9, 11, flags_byte + 6L), c(0x57, 7, 1), "unknown content type")
+  check(c(9, 11, flags_byte + 6L), c(0x57, 7, 2), "unknown content type")
   # Reject the content byte before reading the zero-length encoding name.
   check(c(9, flags_byte, bitmap_end(saved) + 1L), c(0, 2, 0), "unknown content type")
   check(10, 2, "format version 2, but rws reads only version 1")

@@ -62,6 +62,24 @@ test_that("a third as many runs as integers fits the block buffers", {
   expect_false(has_feature(rws_serialize(c(x, NA_integer_), "compact"), "rle"))
 })
 
+test_that("the run sample also admits an unshuffled frame at 64 matches", {
+  scope_compression_test()
+  plain <- function(x) .Call(rws:::r_rws_compact_trials, x)[1L]
+
+  # Distinct low words except in four stretches of the run sample
+  # that the usual unshuffled frame probes miss at this block size.
+  n <- 16384L
+  x <- 1 + seq_len(n) * 2^-52
+  starts <- 1L + floor((1:4) * (n - 17L) / 7)
+  for (at in starts)
+    x[at + 1:16] <- x[at]
+  expect_identical(plain(x), 0)
+  Sys.unsetenv("RWS_RLE")
+  expect_identical(plain(x), 1)
+  x[starts[1] + 16L] <- 0
+  expect_identical(plain(x), 0)
+})
+
 test_that("a losing run trial leaves the winning bytes alone", {
   scope_envvars(compression_switches, RWS_MATRIX_ROWS = 0)
   set.seed(505)
@@ -84,12 +102,15 @@ test_that("a losing run trial leaves the winning bytes alone", {
 
 test_that("run blocks require two bounded numeric streams and an exact total", {
   header <- set_features(file_header(rws_serialize(1L, TRUE)), "rle")
+  runs <- function(payload) {
+    with_digest(c(header, as.raw(c(2, 0, 0x8c, 12, 48, 0x32, length(payload))), payload, as.raw(c(1, 0, 31))))
+  }
   block <- function(lengths = c(4L, 3L, 5L), values = 1:3, first = 0, second = 0, extra = raw()) {
     payload <- c(
       as.raw(c(4 * length(lengths), first)), writeBin(lengths, raw()),
       as.raw(c(4 * length(values), second)), writeBin(values, raw()), extra
     )
-    with_digest(c(header, as.raw(c(2, 0, 0x8c, 12, 48, 0x32, length(payload))), payload, as.raw(c(1, 0, 31))))
+    runs(payload)
   }
   expect_identical(rws_unserialize(block()), rep(1:3, c(4L, 3L, 5L)))
   expect_error(rws_unserialize(block(c(0L, 7L, 5L))), "invalid run length")
@@ -101,4 +122,11 @@ test_that("run blocks require two bounded numeric streams and an exact total", {
   expect_error(rws_unserialize(block(extra = raw(1))), "invalid run values")
   expect_error(rws_unserialize(block(first = 0x32)), "unknown block filter")
   expect_error(rws_unserialize(block(second = 0x32)), "unknown block filter")
+
+  # Two runs of six integers need eight bytes of values. A constant
+  # double has the right size but the wrong element width.
+  lengths <- c(as.raw(c(8, 0)), writeBin(c(6L, 6L), raw()))
+  double <- as.raw(c(8, 0x40, 0, 0, 0))
+  expect_error(rws_unserialize(runs(c(lengths, double))), "invalid run values")
+  expect_error(rws_unserialize(runs(c(as.raw(c(7, 0)), raw(7), double))), "invalid run lengths")
 })
