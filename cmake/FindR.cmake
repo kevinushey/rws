@@ -6,6 +6,11 @@
 # The installation is taken from, in order: the R_HOME CMake variable, the
 # R_HOME environment variable, and the R found on the PATH.
 #
+# A build directory keeps the installation that it found until R_HOME or
+# R_EXECUTABLE is changed there. A new R_HOME selects the R in that home,
+# and a new R_EXECUTABLE selects that R, even with a new R_HOME. The
+# headers and the library are then found again for the R selected.
+#
 # Result variables:
 #
 #   R_FOUND        - true if R was found
@@ -22,6 +27,15 @@
 # R_LIBRARY is not required: a static library that only calls into R can be
 # built without it, and is linked against R by whatever loads it.
 
+# _R_LAST_HOME and _R_LAST_EXECUTABLE are R_HOME and R_EXECUTABLE as the
+# last configure left them, against which a change since is told. A new
+# R_HOME has R looked for there, unless R_EXECUTABLE is new as well.
+if(DEFINED _R_LAST_EXECUTABLE
+   AND NOT "${R_HOME}" STREQUAL "${_R_LAST_HOME}"
+   AND "${R_EXECUTABLE}" STREQUAL "${_R_LAST_EXECUTABLE}")
+  unset(R_EXECUTABLE CACHE)
+endif()
+
 # On macOS, find_program() otherwise prefers the R.app GUI to the front-end.
 set(_r_find_appbundle "${CMAKE_FIND_APPBUNDLE}")
 set(CMAKE_FIND_APPBUNDLE NEVER)
@@ -34,6 +48,13 @@ find_program(
 )
 set(CMAKE_FIND_APPBUNDLE "${_r_find_appbundle}")
 unset(_r_find_appbundle)
+
+# What was found for one R is not kept for another, and a program that
+# cannot be run as R is then not found.
+if(DEFINED _R_LAST_EXECUTABLE AND NOT "${R_EXECUTABLE}" STREQUAL "${_R_LAST_EXECUTABLE}")
+  unset(R_INCLUDE_DIR CACHE)
+  unset(R_LIBRARY CACHE)
+endif()
 
 if(R_EXECUTABLE)
   execute_process(
@@ -119,6 +140,9 @@ if(R_EXECUTABLE)
   unset(_r_home)
   unset(_r_include)
 endif()
+
+set(_R_LAST_HOME "${R_HOME}" CACHE INTERNAL "R_HOME as the last configure left it")
+set(_R_LAST_EXECUTABLE "${R_EXECUTABLE}" CACHE INTERNAL "R_EXECUTABLE as the last configure left it")
 
 include(FindPackageHandleStandardArgs)
 find_package_handle_standard_args(
