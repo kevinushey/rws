@@ -372,8 +372,6 @@ typedef struct rws_payloads {
   bool enabled;
   bool sampled; /* compare nine words of each payload, and one candidate in full */
   bool transposes_only; /* reader can skip non-matrix snapshots */
-  bool extended; /* a subsequent reference needs the new slot rules */
-  size_t budget; /* zero for a legacy reader */
   size_t used;
   unsigned count;
   unsigned next;
@@ -383,8 +381,7 @@ typedef struct rws_payloads {
 
 static inline bool rws_tracks_payload(const rws_payloads* cache, size_t size)
 {
-  size_t limit = cache->budget ? cache->budget : RWS_LEGACY_PAYLOAD_MAX;
-  return cache->enabled && size >= RWS_PAYLOAD_MIN && size <= limit;
+  return cache->enabled && size >= RWS_PAYLOAD_MIN && size <= RWS_PAYLOAD_BUDGET;
 }
 
 /* A bounded history of numeric columns and ordinary dictionary indices.

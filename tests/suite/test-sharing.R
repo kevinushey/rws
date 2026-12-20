@@ -1359,7 +1359,6 @@ test_that("a matching sample still needs the same type, size and every byte", {
   around <- list(eligible, outside[[3L]], eligible[])
   bytes <- rws_serialize(around, "balanced")
   expect_true(reused(bytes))
-  expect_true(has_feature(bytes, "payload_window"))
   expect_identical(rws_unserialize(bytes), around)
 
   # Compact mode has the same budget, and writes both literals over it.
@@ -1371,8 +1370,6 @@ test_that("a matching sample still needs the same type, size and every byte", {
     for (mode in c("balanced", "compact")) {
       bytes <- rws_serialize(pair, mode)
       expect_true(reused(bytes))
-      extended <- n > 2^20
-      expect_identical(has_feature(bytes, "payload_window"), extended)
       expect_identical(rws_unserialize(bytes), pair)
     }
   }
@@ -1396,23 +1393,21 @@ test_that("larger payloads keep their own attributes and aliases across callback
   for (mode in c("fast", "balanced", "compact")) {
     bytes <- rws_serialize(v, mode)
     expect_lt(length(bytes), length(rws_serialize(x, mode)) + 1024)
-    expect_true(has_feature(bytes, "payload_window"))
     expect_serialized_as_written(v, mode)
     out <- rws_unserialize(bytes)
     expect_true(identical(v, out, num.eq = FALSE, single.NA = FALSE))
     expect_false(same_object(out[[1]], out[[3]]))
     expect_true(same_object(out[[1]], out[[4]]))
     expect_true(same_object(out[[3]], out[[5]]))
-    expect_false(has_feature(rws_serialize(list(x, x), mode), "payload_window"))
   }
   Sys.setenv(RWS_DEDUP_PAYLOADS = "0")
   expect_false(has_feature(rws_serialize(v, "fast"), "payloads"))
-  expect_false(has_feature(rws_serialize(v), "payload_window"))
+  expect_false(has_feature(rws_serialize(v), "payloads"))
 })
 
-test_that("feature bit 28 selects the extended payload history", {
-  # Construct stored blocks independently of the writer. Without bit 28
-  # the seventeenth literal replaces slot zero in the 16-slot history.
+test_that("payload slots number eligible literals up to 16 MiB in stream order", {
+  # Construct stored blocks independently of the writer. The seventeenth
+  # literal takes slot 16.
   values <- lapply(1:17, function(i) rep(as.raw(i), 16384))
   block <- function(data) c(varints(length(data)), as.raw(0), data)
   literal <- function(x) block(c(as.raw(15), varints(length(x)), x))
@@ -1420,8 +1415,7 @@ test_that("feature bit 28 selects the extended payload history", {
   ref <- function(slot) block(as.raw(c(15, rep(255, 9), 1, slot, 31)))
   header <- file_header(rws_serialize(1L))
   header[flags_byte] <- header[flags_byte] | as.raw(32)
-  expect_false(has_feature(header, "payload_window"))
-  bytes <- with_digest(c(header, body, ref(0)))
+  bytes <- with_digest(c(header, body, ref(16)))
   file <- tempfile()
   on.exit(unlink(file))
   writeBin(bytes, file)
@@ -1429,22 +1423,21 @@ test_that("feature bit 28 selects the extended payload history", {
     expect_identical(out, c(values, values[17]))
     expect_false(same_object(out[[17]], out[[18]]))
   }
-  expect_error(rws_unserialize(with_digest(c(header, body, ref(16)))), "invalid payload reference")
-
-  # The 16-slot history skips literals over 1 MiB.
-  big <- c(rep(block(raw(2^18)), 4L), block(as.raw(1)))
-  start <- block(c(as.raw(c(17, 3, 15)), varints(2^20 + 1)))
-  out <- rws_unserialize(with_digest(c(header, start, big, literal(values[[1]]), ref(0))))
-  expect_identical(out, list(c(raw(2^20), as.raw(1)), values[[1]], values[[1]]))
-
-  header <- set_features(header, "payload_window")
   expect_identical(rws_unserialize(with_digest(c(header, body, ref(0)))), c(values, values[1]))
-  expect_identical(rws_unserialize(with_digest(c(header, body, ref(16)))), c(values, values[17]))
   expect_error(rws_unserialize(with_digest(c(header, body, ref(17)))), "invalid payload reference")
   expect_error(rws_unserialize(with_digest(c(header, ref(0)))), "invalid payload reference")
 
-  # The extended history holds 16 MiB. A literal that leaves no room for
-  # the one before it takes that one's slot away.
+  # A literal over 1 MiB takes a slot of its own.
+  big <- c(rep(block(raw(2^18)), 4L), block(as.raw(1)))
+  start <- block(c(as.raw(c(17, 3, 15)), varints(2^20 + 1)))
+  large <- c(raw(2^20), as.raw(1))
+  for (slot in 0:1) {
+    out <- rws_unserialize(with_digest(c(header, start, big, literal(values[[1]]), ref(slot))))
+    expect_identical(out, list(large, values[[1]], list(large, values[[1]])[[slot + 1L]]))
+  }
+
+  # The history holds 16 MiB. A literal that leaves no room for the one
+  # before it takes that one's slot away.
   filler <- function(n) {
     sizes <- c(rep(2^18, n %/% 2^18), n %% 2^18)
     length <- as.raw(c(n %/% 128^(0:2) %% 128 + 128, n %/% 128^3))
@@ -1465,12 +1458,9 @@ test_that("feature bit 28 selects the extended payload history", {
   expect_error(rws_unserialize(bytes), "unknown content type")
   writeBin(bytes, file)
   expect_error(rws_read(file), "unknown content type")
-
-  header[flags_byte] <- header[flags_byte] & as.raw(223)
-  expect_error(rws_unserialize(with_digest(c(header, body, ref(0)))), "payload window requires")
 })
 
-test_that("frame cells and an extended payload history can occur together", {
+test_that("frame cells and payload references after a large literal can occur together", {
   scope_compression_test(on = "RWS_DEDUP_PAYLOADS")
   frame <- evalq(environment(), pairlist(x = 1, x = 2), baseenv())
   a <- rep(as.raw(1), 16384)
@@ -1479,7 +1469,7 @@ test_that("frame cells and an extended payload history can occur together", {
   for (mode in c("balanced", "compact")) {
     bytes <- rws_serialize(v, mode)
     expect_true(has_feature(bytes, "frame_cells"))
-    expect_true(has_feature(bytes, "payload_window"))
+    expect_true(has_feature(bytes, "payloads"))
     out <- rws_unserialize(bytes)
     expect_identical(out[-1], v[-1])
     expect_identical(out[[1]]$x, 1)
@@ -1495,21 +1485,17 @@ test_that("a large literal shifts the slots of later small payloads", {
   for (n in c(2^20, 2^20 + 1)) {
     large <- raw(n)
     for (mode in c("balanced", "compact")) {
-      # The large vector is never referenced. Only the extended reader
-      # counts it above 1 MiB, so a legacy reader would copy b for a.
+      # The large vector is never referenced, but takes slot 0.
       v <- list(large, a, b, a[])
       bytes <- rws_serialize(v, mode)
       expect_true(has_feature(bytes, "payloads"))
-      expect_identical(has_feature(bytes, "payload_window"), n > 2^20)
       expect_identical(rws_unserialize(bytes), v)
       expect_serialized_as_written(v, mode)
-      earlier <- rws_serialize(list(a, a[], large, b), mode)
-      expect_false(has_feature(earlier, "payload_window"))
     }
   }
 })
 
-test_that("only a reference after the seventeenth literal changes the payload format", {
+test_that("references before and after the seventeenth literal find their slots", {
   scope_compression_test(on = "RWS_DEDUP_PAYLOADS")
   values <- lapply(1:17, function(i) rep(as.raw(i), 16384))
   before <- c(values[1:16], list(values[[1]][]))
@@ -1519,7 +1505,6 @@ test_that("only a reference after the seventeenth literal changes the payload fo
     for (v in list(before, after, both)) {
       bytes <- rws_serialize(v, mode)
       expect_true(has_feature(bytes, "payloads"))
-      expect_identical(has_feature(bytes, "payload_window"), length(v) == 19)
       expect_identical(rws_unserialize(bytes), v)
       expect_serialized_as_written(v, mode)
     }

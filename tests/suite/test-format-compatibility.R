@@ -181,10 +181,9 @@ test_that("an earlier writer's wrapper reached from inside the list it wraps nee
   }
 })
 
-test_that("reads a large payload from the extended history", {
+test_that("reads slot 16 and a payload over 1 MiB", {
   header <- fixture_header(fixture_path("payload-window"))
   expect_true(has_feature(header, "payloads"))
-  expect_true(has_feature(header, "payload_window"))
   expected <- fixture_payload_window()
   for (out in read_fixture("payload-window")) {
     expect_identical(out, expected)

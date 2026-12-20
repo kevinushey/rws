@@ -102,16 +102,22 @@ The writer marks only the reference types actually used. The reader
 copies the earlier bytes into a new vector. Attributes and ordinary
 references still follow the object graph.
 
-The slot number still occupies one byte. Without feature bit 28 the
-reader uses the original 16 slots and 16 KiB through 1 MiB size range.
-The first 16 eligible literals have the same slot numbers under both
-rules as long as none exceeds 1 MiB. A reference after a larger eligible
-literal or a seventeenth entry sets feature bit 28 for the whole stream.
-Earlier references still name the same slots. In some development
-builds bit 7 together with bit 28 selected a 64 MiB history. Bit 7 now
-announces frame cells. The change from `W` and `O` to `w` and `o` in the
-header keeps a reader from using the wrong history and copying the
-wrong literal even when the checksum matches.
+The slot number occupies one byte, so it can name any of the 256 slots.
+There is one history for every stream that refers to payloads. A reader
+of such a stream copies every eligible literal, up to 16 MiB of them at
+a time, even if the stream refers only to an early, small one. A
+stream that refers to a 16 KiB vector and then holds 32 unrelated
+8 MiB double vectors took about 5 ms longer to read (7%, from 70 ms in
+fast mode) than with a reader that let literals over 1 MiB pass
+uncopied, and 16 MiB more peak memory (473 MiB). Without the reference,
+neither reader copies anything. At `5061ca1`, R 4.6.1, macOS arm64; two
+copies of one build differed by under 2%.
+
+In some development builds two feature bits together selected a 64 MiB
+history, one of them bit 7, which now announces frame cells. The change
+from `W` and `O` to `w` and `o` in the header keeps a reader from using
+the wrong history and copying the wrong literal even when the checksum
+matches.
 
 ## Measurements
 

@@ -60,7 +60,6 @@ test_that("invalid header requirements fail before restoring bindings", {
   require_features("payload references require compression", "payloads")
   require_features("chunked dictionaries require dictionaries", "blocks", "chunks")
   require_features("string dictionaries require compression", "dictionaries")
-  require_features("payload window requires payload references", "blocks", "payload_window")
   require_features("prefix runs require text prefixes", "blocks", "prefix_runs")
   require_features("float32 strides require float32 blocks", "blocks", "float32_strides")
   require_features("one-column row dictionaries require row dictionaries", "blocks", "matrix_column")

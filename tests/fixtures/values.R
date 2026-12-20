@@ -227,14 +227,14 @@ fixture_records <- function() {
 }
 
 fixture_payload_window <- function() {
-  # Slot 16 and a literal over 1 MiB both require the extended history.
+  # A reference to slot 16 and a literal over 1 MiB in the history.
   prefix <- lapply(1:16, function(i) rep(as.raw(i), 16384L))
   x <- rep(as.raw(0:255), length.out = 1048577L)
   list(prefix, x, x[], x)
 }
 
 fixture_payloads <- function() {
-  # The extended history holds all 17 literals. The shorter vector takes no slot.
+  # The history holds all 17 literals. The shorter vector takes no slot.
   prefix <- lapply(1:17, function(i) rep.int(i, 4096L))
   a <- fixture_keys()
   rows <- matrix(a[1:160] * pi, ncol = 5L)
