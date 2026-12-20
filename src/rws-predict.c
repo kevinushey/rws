@@ -279,20 +279,17 @@ static void choose_keys(rws_writer* w, const uint8_t* data, size_t count, unsign
   if (possible <= best)
     return;
 
-  /* Gather at most four 256-row samples after the target values in
-     the packing scratch. Pairs can reuse the same sampled keys. */
+  /* Gather each key once so all tuples can use the same row indices.
+     The full search needs 8 KiB for the targets and 40 KiB for 20
+     keys of 1024 rows each, within the 256 KiB packing scratch. */
   uint16_t* gathered = (uint16_t*) (values + samples);
   const uint16_t* columns[RWS_KEY_COLUMNS + 1] = { NULL };
   for (unsigned a = 1; a <= n; a++) {
     const rws_keys* key = &w->histories.lookup.keys[choices[a] - 1];
-    if (sampled) {
-      for (size_t j = 0; j < samples; j++)
-        gathered[j] = sample_key(key, w->prediction.start + j * count / samples);
-      columns[a] = gathered;
-      gathered += samples;
-    } else {
-      columns[a] = key->values;
-    }
+    for (size_t j = 0; j < samples; j++)
+      gathered[j] = sample_key(key, w->prediction.start + j * count / samples);
+    columns[a] = gathered;
+    gathered += samples;
   }
 
   /* Assign each trial a disjoint range of row numbers, so stale slots
@@ -310,8 +307,7 @@ static void choose_keys(rws_writer* w, const uint8_t* data, size_t count, unsign
         const uint16_t* keys[] = { columns[a], columns[b], columns[c] };
         size_t hits = 0;
         for (size_t j = 0; j < samples; j++) {
-          size_t i = sampled ? j : w->prediction.start + j * count / samples;
-          uint32_t at = slot(keys, i);
+          uint32_t at = slot(keys, j);
           uint32_t prev = last[at];
           if (prev > base && values[prev - base - 1] == values[j])
             hits++;
