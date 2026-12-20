@@ -55,8 +55,9 @@ contexts save over this layout.
 ## What the writer tries
 
 The keys are those of the context history: the newest 24 logical,
-integer or double vectors of 1,024 to 2,097,152 elements, in tables or
-not, at four bytes an element within 48 MiB. Balanced mode now keeps
+integer or double vectors of 1,024 to 2,097,152 elements, and indices of
+string dictionaries of that length, in tables or not, at four bytes an
+element within 48 MiB (see [contexts.md](contexts.md)). Balanced mode now keeps
 it, which it did not before.
 
 For each column of a table with as many rows as a key:
@@ -167,8 +168,9 @@ workspace, which can hide part of what the save needs.
 Across the 29, saves rose by a median of 7.6 MiB and at most 48.6, and
 loads by a median of 2.9 and at most 60.4. The writer of balanced mode
 now keeps the history of keys, up to 48 MiB, of every logical, integer
-or double vector of 1,024 to 2,097,152 elements it writes, in a table or
-not, though only columns of tables are tried; the reader does the same
+or double vector of 1,024 to 2,097,152 elements it writes, and the
+indices of string dictionaries of that length, in a table or not, though
+only columns of tables are tried; the reader does the same
 for any file with a column written this way. In a build that could stop the trial at
 each step, covid's save rose by 9.2 MiB with the trial off, 21.7 with
 the keys kept and nothing tried, 23.2 once the screen and the blocks

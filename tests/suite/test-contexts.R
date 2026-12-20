@@ -1015,6 +1015,13 @@ test_that("a reader rejects a key's own dictionaries that its stream cannot have
     expect_error(read_static_stream(s$symbols, s$values, key, coded = changed), invalid)
   }
 
+  # A dictionary for an id that the key does not have.
+  ids <- rep(1:2, 512L)
+  two <- as.raw(c(2, 1, 1, 0, 1))
+  expect_identical(read_static_stream(rep(0:1, 512L), 1:2, ids, coded = two), list(ids, rep(1:2, 512L)))
+  three <- as.raw(c(3, 1, 1, 1, 0, 1, 0))
+  expect_error(read_static_stream(rep(0:1, 512L), 1:2, ids, coded = three), invalid)
+
   # coded bytes that end early or late
   shorter <- coded[-length(coded)]
   expect_error(read_static_stream(s$symbols, s$values, key, coded = shorter, size = varints(length(shorter))), invalid)
@@ -1083,6 +1090,39 @@ test_that("balanced mode writes columns that a column before them all but gives 
   # nothing of fewer rows than a key has
   Sys.unsetenv("RWS_STATIC_DICTIONARIES")
   expect_false(has_contexts(rws_serialize(fixture_contexts(1000L), "balanced")))
+})
+
+test_that("a writer sorts and writes dictionaries of many numbers", {
+  scope_envvars(compression_switches)
+  # 20 ids of 30 numbers each, at frequencies that fall by a fifth from
+  # one to the next, so that each dictionary has more than 16 numbers to
+  # sort and the column more than 256 values, of two bytes each.
+  set.seed(534)
+  n <- 20000L
+  id <- sample.int(20L, n, TRUE)
+  rank <- sample.int(30L, n, TRUE, prob = 0.8^(0:29))
+  values <- sample.int(1e6L, 600L)
+  x <- data.frame(id = id, value = values[(id - 1L) * 30L + rank])
+  expect_gt(min(tapply(x$value, x$id, function(v) length(unique(v)))), 16L)
+  expect_gt(length(unique(x$value)), 256L)
+  bytes <- rws_serialize(x, "balanced")
+  expect_identical(static_columns(x), 1)
+  expect_true(same_bits(rws_unserialize(bytes), x))
+})
+
+test_that("a writer keeps a key's own dictionaries within the reader's expansion limit", {
+  scope_envvars(compression_switches)
+  Sys.setenv(RWS_DERIVED = 0, RWS_PREDICT = 0)
+  # A column that two ids give takes five coded bytes, which a reader
+  # expands to at most 5 * 2^16 bytes: 81,920 integers.
+  set.seed(534)
+  for (n in c(81920L, 81921L)) {
+    id <- sample.int(2L, n, TRUE)
+    x <- data.frame(id = id, value = c(10L, 3L)[id])
+    bytes <- rws_serialize(x, "balanced")
+    expect_identical(has_static(bytes), n == 81920L)
+    expect_identical(rws_unserialize(bytes), x)
+  }
 })
 
 test_that("only balanced mode tries a key's own dictionaries unless asked", {
