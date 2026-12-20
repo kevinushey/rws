@@ -896,6 +896,8 @@ static ALWAYS_INLINE double run_levels(rws_contexts* h, const coding* k, uint32_
 static ALWAYS_INLINE double run(rws_contexts* h, const coding* k, uint32_t* symbols, size_t n, coder* c, int mode)
 {
   switch (k->levels) {
+  case 0:
+    return run_levels(h, k, symbols, n, c, mode, 0);
   case 1:
     return run_levels(h, k, symbols, n, c, mode, 1);
   case 2:
