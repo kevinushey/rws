@@ -86,8 +86,10 @@ support for any other features it uses.
   every quotient, so an integer is never tried as one, but its keys can
   be integers, divided as doubles as R divides them. A missing or infinite
   term, and a result that is not finite, as over a zero divisor, predict
-  zero. The same arithmetic and refusal apply as for the fits. All derived methods store the XOR of the predicted and
-  actual bits, shuffled and compressed. Every miss is corrected, including
+  zero. The same arithmetic and refusal apply as for the fits.
+  The arithmetic methods store the XOR of the predicted and actual bits,
+  shuffled and compressed. [Scattered changes](#scattered-changes)
+  store gaps and replacements. Every miss is corrected, including
   negative zeros and individual NaN patterns. A response written after its
   fitted values and residuals can miss their sum in the last bit. So can
   fitted values in rows with zero weight, which `lm.wfit()` computes
@@ -252,3 +254,76 @@ it and the GDP it divides.
 Grouping in particular costs time on both write and read. Compare file
 sizes and timings on representative workspaces before using these switches.
 See [compression diagnostics](diagnostics.md) for counts of winning trials.
+
+## Scattered changes
+
+A cleaned copy can differ from its source in every block. For example,
+the copy in [#501](https://github.com/kevinushey/rws/issues/501) replaces
+one value in a hundred with `NA`. Predicting each value from the original
+leaves a different XOR at every replacement. Storing the replacements
+themselves takes just one double per block and a list of positions.
+
+Balanced and compact modes compare 64 scattered positions per block
+against the same positions in each derived key of the same length and
+type. The key with the most bitwise matches wins the sample, newest
+first on ties. The writer needs at least 38 matches to compare the full
+block. Balanced mode also estimates one byte per gap from the sample
+and skips the trial if those alone would exceed the current block size.
+This saves time when unrelated count columns agree on many zeros.
+Compact mode tries compressing the gaps even then.
+
+The block needs at least one change and at most one per three elements.
+The gaps and replacement values use the same two blocks as a dominant
+value. The writer counts both headers and the outer header when comparing
+this trial with the others.
+
+Column method 13 stores the key number, a 16-bit change count and a
+32-bit starting row ahead of the two blocks. The reader checks the key,
+its width and the range it covers. It copies the earlier bytes and
+applies the replacements to the copy. Even a key that was itself stored
+this way is already decoded, so no chain of references is followed.
+The trial shares the existing history and block buffers. A winning block
+sets bit 47 along with bit 25. Set `RWS_CHANGES=0` to skip just this
+trial or `RWS_DERIVED=0` to skip all derived blocks.
+
+### Measurements
+
+On R 4.6.1, macOS arm64, at `a492e4d`, the table gives the extra bytes
+over saving `x` alone in compact mode. For each row start with
+`set.seed(1)`, draw `x <- rnorm(1e6)`, pick positions with
+`sample.int(length(x), count)` and replace those positions in a copy
+`y` with `NA_real_` or `rnorm(count)`. Save `list(original = x, cleaned = y)`.
+The first two columns of sizes turn off derived blocks, the first also
+turning off prediction, grouping, linear prediction and mixed radix.
+The third turns off only scattered changes, leaving the writer free to
+use XOR corrections. The last uses all trials.
+
+| Changed | Replacements | Blocks | With prediction | With derived XOR | With changes |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 0.1% | NA | 7,061,516 | 6,696,909 | 25,743 | 2,683 |
+| 0.1% | Random | 7,060,176 | 6,695,335 | 24,776 | 10,497 |
+| 1% | NA | 7,067,800 | 6,720,552 | 232,192 | 13,599 |
+| 1% | Random | 7,060,088 | 6,710,545 | 230,022 | 89,994 |
+| 5% | NA | 7,074,704 | 6,801,523 | 1,000,196 | 38,991 |
+| 5% | Random | 7,060,193 | 6,827,030 | 1,366,855 | 413,965 |
+| 25% | NA | 6,051,237 | 5,979,838 | 3,251,997 | 113,115 |
+| 25% | Random | 7,060,285 | 6,996,843 | 6,870,844 | 1,976,983 |
+| 50% | NA | 4,224,434 | 4,224,434 | 4,224,434 | 4,224,434 |
+| 50% | Random | 7,060,448 | 7,060,448 | 7,060,448 | 7,060,448 |
+
+For 1% NA, enabling the trial took compact writes from 31.8 to 32.3 ms
+and reads from 4.7 to 2.1 ms, fastest of five in memory. Balanced mode
+wrote the same sizes in 13.1 and 13.6 ms and read them in 4.8 and 2.0 ms.
+At 25% random replacements the extra work was more noticeable, with
+compact writes up from 25.6 to 30.7 ms and reads down from 6.6 to 3.0 ms
+(fastest of three). For 16 unrelated vectors of 100,000 normal doubles,
+compact writes took 69–71 ms without the trial and 71–72 ms with it in
+two runs of seven, with identical sizes. Peak RSS for the 1% NA pair was
+131 MiB with either build (median of three fresh processes measured with
+`/usr/bin/time -l`, comparing `55e9393` with `a492e4d`).
+
+Two unrelated vectors of a million doubles can come between the original and
+the copy. A third evicts the original under the 24 MiB budget. With
+32,768 doubles per vector, the 16-key limit comes first. Adding the copy
+to an unnamed list took 452 bytes after 15 intervening vectors and
+231,628 bytes after 16.

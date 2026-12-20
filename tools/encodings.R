@@ -211,6 +211,11 @@ set.seed(15)
 celsius <- round(rnorm(n, 15, 8), 1)
 inputs$derived <- data.frame(celsius = celsius, fahrenheit = celsius * 1.8 + 32)
 
+set.seed(1)
+original <- rnorm(n)
+cleaned <- replace(original, sample.int(n, n / 100L), NA_real_)
+inputs$changes <- list(original = original, cleaned = cleaned)
+
 # lm.fit() computes the fitted values as y - residuals.
 set.seed(17)
 x <- rnorm(n)
@@ -448,6 +453,7 @@ cases <- list(
   case("linear prediction", "compact", "linear", "RWS_LINEAR"),
   case("mixed radix", "compact", "clock", "RWS_RADIX"),
   case("derived columns", "compact", "derived", "RWS_DERIVED"),
+  case("scattered changes", "balanced", "changes", "RWS_CHANGES"),
   case("derived columns: sums", "compact", "sums", "RWS_DERIVED"),
   case("derived columns: quotients", "compact", "quotients", "RWS_DERIVED"),
   case("derived columns: recycled tables", "compact", "recycled", "RWS_DERIVED"),

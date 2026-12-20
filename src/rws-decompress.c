@@ -52,12 +52,13 @@ static void read_hex(rws_reader* r, const rws_block* b, uint8_t* dest)
 /* The two inner blocks have no feature bits or history. Decode into
    the codes buffer, using the output as temporary space until both
    streams have been read. */
-static void read_dominant(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest)
+void rws_decode_exceptions(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest, const uint8_t* key)
 {
-  if (bytes <= width + 2)
-    rws_corrupt("invalid dominant block");
+  size_t header = key ? 8 : width + 2;
+  if (bytes <= header)
+    rws_corrupt("invalid sparse block");
   uint16_t exceptions;
-  memcpy(&exceptions, r->work + width, 2);
+  memcpy(&exceptions, r->work + (key ? 2 : width), 2);
   size_t count = n / width;
   if (!exceptions || exceptions > count / 3)
     rws_corrupt("invalid exception count");
@@ -65,7 +66,7 @@ static void read_dominant(rws_reader* r, size_t bytes, size_t n, unsigned width,
   /* Each exception needs at most one code, one value and three gap
      bytes. The count limit leaves room for all three at either width. */
   rws_reader child = { 0 };
-  child.raw_cur = r->work + width + 2;
+  child.raw_cur = r->work + header;
   child.raw_end = r->work + bytes;
   child.decoder = r->decoder;
   child.work = dest;
@@ -106,20 +107,26 @@ static void read_dominant(rws_reader* r, size_t bytes, size_t n, unsigned width,
   if (child.cur != child.end)
     rws_corrupt("unused exception gaps");
 
-  /* Keep the copy widths constant in both loops. */
-  size_t stride = replacements.size == width ? 0 : width;
-  if (width == 8) {
+  /* A key is already materialized. Copy it once, even if it was
+     itself read as changes to another key. */
+  if (key) {
+    memcpy(dest, key, n);
+  } else if (width == 8) {
     uint64_t base;
     memcpy(&base, r->work, 8);
     for (size_t i = 0; i < n; i += 8)
       memcpy(dest + i, &base, 8);
-    for (size_t i = 0; i < exceptions; i++)
-      memcpy(dest + offsets[i] * 8, values + i * stride, 8);
   } else {
     uint32_t base;
     memcpy(&base, r->work, 4);
     for (size_t i = 0; i < n; i += 4)
       memcpy(dest + i, &base, 4);
+  }
+  size_t stride = replacements.size == width ? 0 : width;
+  if (width == 8) {
+    for (size_t i = 0; i < exceptions; i++)
+      memcpy(dest + offsets[i] * 8, values + i * stride, 8);
+  } else {
     for (size_t i = 0; i < exceptions; i++)
       memcpy(dest + offsets[i] * 4, values + i * stride, 4);
   }
@@ -192,7 +199,7 @@ void rws_read_block_data(rws_reader* r, const rws_block* b, uint8_t* dest)
   switch (b->filter) {
   case RWS_FILTER_DOMINANT4:
   case RWS_FILTER_DOMINANT8:
-    read_dominant(r, b->filtered_size, b->size, rws_filter_width(b->filter), dest);
+    rws_decode_exceptions(r, b->filtered_size, b->size, rws_filter_width(b->filter), dest, NULL);
     break;
   case RWS_FILTER_SCALES8:
     rws_decode_scales(r, b->filtered_size, b->size, dest);
@@ -200,7 +207,8 @@ void rws_read_block_data(rws_reader* r, const rws_block* b, uint8_t* dest)
   case RWS_FILTER_COLUMNS4:
   case RWS_FILTER_COLUMNS8:
     if (r->work[0] >= RWS_DERIVED_FIRST) {
-      rws_features needed = r->work[0] >= RWS_RATIO_FIRST ? RWS_VERSION_RATIOS :
+      rws_features needed = r->work[0] == RWS_CHANGES_FIRST ? RWS_VERSION_CHANGES :
+                            r->work[0] >= RWS_RATIO_FIRST ? RWS_VERSION_RATIOS :
                             r->work[0] >= RWS_RECYCLED_FIRST ? RWS_VERSION_RECYCLED :
                             r->work[0] >= RWS_SUMS_FIRST ? RWS_VERSION_SUMS : RWS_VERSION_DERIVED;
       if (!(r->block_versions & needed))

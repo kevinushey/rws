@@ -61,7 +61,7 @@ test_that("version 1 fixtures cover every block codec, filter and payload method
   expect_setequal(methods %/% 16L, 0:15)
   expect_setequal(methods[methods %% 16L == 2L], c(0x02L, 0x12L, 0x22L)) # Scales and dominant values
   expect_setequal(predictions, 0:5) # Predictors 0..3 and ordered differences 4..5
-  expect_setequal(columns, 0:12)    # Column transforms 0..5 and derived columns 6..12
+  expect_setequal(columns, 0:13)    # Column transforms 0..5 and derived columns 6..13
   expect_setequal(float32, 0:2)     # Keys, their differences and those a stride back
 })
 
@@ -320,6 +320,12 @@ test_that("reuses a mask across widths and preserves sharing", {
     expect_false(same_object(out[[2L]], out[[4L]]))
     expect_true(identical(out, expected, num.eq = FALSE, single.NA = FALSE))
   }
+})
+
+test_that("changed integer and double blocks restore exact values", {
+  expected <- lapply(fixture_changes(), writeBin, raw())
+  for (out in read_fixture("changes"))
+    expect_identical(lapply(out, writeBin, raw()), expected)
 })
 
 test_that("quotients divide the older key by the newer and the newer by the older", {

@@ -41,3 +41,4 @@ contexts.rws	bfe7bd2	compact	e354dd629890cb9a0f9831aab15b3aac	Columns coded from
 large-contexts.rws	0bf1180	compact	8334103cad639d3263972b0cdff3a324	A string column of more labels than a local dictionary holds, coded from the column before it, with NA and a word in two encodings
 context-steps.rws	4515786	compact	d66010227027acba09600f55539fc5f2	Columns coded from their steps and differences: times as doubles from their steps and an end from its start, integers from an integer key with NA and from their steps, and an end from a start written through a row map
 dominant.rws	08c7dc6	compact	28f061da088efe650a1a15d8dd4794a0	Dominant integers and doubles with separate gaps and values
+changes.rws	a492e4d	balanced	514f3262f1964796baf5bb200804415f	Scattered changes to earlier integers and doubles with repeated NA, signed zero and NaN

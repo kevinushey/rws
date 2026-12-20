@@ -1233,7 +1233,7 @@ static void pass_prefix_run(rws_writer* w, bool unfiltered)
   w->prefix.unbroken = 0;
 }
 
-/* A dominant block contains two ordinary blocks. Keep the smaller of
+/* A sparse block contains two ordinary blocks. Keep the smaller of
    a stream and its Zstandard frame, including both kinds of header. */
 static void try_frame(
   rws_block_workspace* space,
@@ -1304,15 +1304,8 @@ static size_t encode_exceptions(
 
 /* A majority vote over a sample only suggests a bit pattern. Count
    every difference, including between two zeros with different signs. */
-static size_t encode_dominant(
-  rws_block_workspace* space,
-  const uint8_t* data,
-  size_t n,
-  unsigned width,
-  uint8_t* dest,
-  uint8_t* scratch
-) {
-  size_t count = n / width;
+static const uint8_t* dominant_value(const uint8_t* data, size_t count, unsigned width)
+{
   const uint8_t* base = data;
   int votes = 0;
   for (size_t i = 0; i < 64; i++) {
@@ -1321,7 +1314,26 @@ static size_t encode_dominant(
       base = p;
     votes += same_element(p, base, width) ? 1 : -1;
   }
-  if (votes < 12)
+  return votes < 12 ? NULL : base;
+}
+
+/* The default is either a single element or the corresponding element
+   of an earlier vector. Only the header differs between the two. */
+static size_t encode_sparse(
+  rws_writer* w,
+  const uint8_t* data,
+  size_t n,
+  unsigned width,
+  bool changes,
+  size_t budget,
+  uint8_t* dest,
+  uint8_t* scratch
+) {
+  rws_block_workspace* space = &w->workspace;
+  size_t count = n / width;
+  uint8_t id = 0;
+  const uint8_t* base = changes ? rws_change_key(w, data, n, width, budget, &id) : dominant_value(data, count, width);
+  if (!base)
     return 0;
 
   /* At most three bytes per gap, even for the last of 65,536
@@ -1333,7 +1345,7 @@ static size_t encode_dominant(
   size_t next = 0;
   for (size_t i = 0; i < count; i++) {
     const uint8_t* p = data + i * width;
-    if (same_element(p, base, width))
+    if (same_element(p, changes ? base + i * width : base, width))
       continue;
     if (exceptions == count / 3)
       return 0;
@@ -1345,12 +1357,22 @@ static size_t encode_dominant(
   if (!exceptions)
     return 0;
 
-  memcpy(dest, base, width);
-  memcpy(dest + width, &exceptions, 2);
+  size_t used;
+  if (changes) {
+    uint32_t start = (uint32_t) w->prediction.start;
+    dest[0] = RWS_CHANGES_FIRST;
+    dest[1] = id;
+    memcpy(dest + 2, &exceptions, 2);
+    memcpy(dest + 4, &start, 4);
+    used = 8;
+  } else {
+    memcpy(dest, base, width);
+    memcpy(dest + width, &exceptions, 2);
+    used = width + 2;
+  }
   size_t bytes = (size_t) (end - gaps);
   rws_encoding positions = { gaps, bytes, RWS_CODEC_STORED, RWS_FILTER_NONE };
   try_frame(space, &positions, gaps, bytes, bytes, RWS_FILTER_NONE, NULL, scratch);
-  size_t used = width + 2;
   used += rws_encode_block_header(dest + used, bytes, &positions, NULL);
   memcpy(dest + used, positions.data, positions.size);
   used += positions.size;
@@ -1745,16 +1767,21 @@ static size_t process_block(
     consider_filter(&search, dest, size, RWS_CODEC_STORED, RWS_FILTER_FLOAT32, trial);
   }
 
-  /* The context sample is screened against the cost before dominant
-     values and group lookup. The final comparison includes both. */
+  /* Screen the context sample before sparse blocks and group lookup.
+     The final comparison includes all three trials. */
   size_t before_sample = search.length + search.best.size;
-  if (w->policy.try_dominant && rws_is_element_width(width) && n >= RWS_FILTER_MIN_SIZE &&
-      search.best.size) {
-    uint8_t* dest = search.best.data == buffer ? second : buffer;
-    uint8_t* scratch = search.best.data == third ? second : third;
-    size_t size = encode_dominant(space, data, n, width, dest, scratch);
-    unsigned filter = width == 4 ? RWS_FILTER_DOMINANT4 : RWS_FILTER_DOMINANT8;
-    consider_filter(&search, dest, size, RWS_CODEC_STORED, filter, NULL);
+  if (rws_is_element_width(width) && n >= RWS_FILTER_MIN_SIZE && search.best.size) {
+    bool sparse[] = { w->policy.try_dominant, w->policy.try_changes && w->prediction.derived_rows };
+    for (unsigned i = 0; i < 2; i++) {
+      if (!sparse[i])
+        continue;
+      uint8_t* dest = search.best.data == buffer ? second : buffer;
+      uint8_t* scratch = search.best.data == third ? second : third;
+      size_t size = encode_sparse(w, data, n, width, i != 0, search.length + search.best.size, dest, scratch);
+      unsigned filter = i ? (width == 4 ? RWS_FILTER_COLUMNS4 : RWS_FILTER_COLUMNS8)
+                          : (width == 4 ? RWS_FILTER_DOMINANT4 : RWS_FILTER_DOMINANT8);
+      consider_filter(&search, dest, size, RWS_CODEC_STORED, filter, NULL);
+    }
   }
 
   /* A first prediction can activate the reader's key history for the

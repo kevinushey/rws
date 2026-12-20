@@ -221,7 +221,8 @@ void rws_cache_mapped(rws_histories* histories, const void* data, size_t rows, u
    values and signed zero. A sum adds the two keys, a difference
    subtracts the second from the first, and a ratio divides the first by
    the second. A recycled block has a divisor of one, and takes its tables
-   from the vector it is a block of. */
+   from the vector it is a block of. For scattered changes the u16
+   counts exceptions and two blocks of gaps and values replace the XOR. */
 enum {
   AFFINE = RWS_DERIVED_FIRST,
   QUOTIENT,
@@ -229,7 +230,8 @@ enum {
   SUM = RWS_SUMS_FIRST,
   DIFFERENCE,
   RECYCLED = RWS_RECYCLED_FIRST,
-  RATIO = RWS_RATIO_FIRST
+  RATIO = RWS_RATIO_FIRST,
+  CHANGES = RWS_CHANGES_FIRST
 };
 #define HEADER 8
 #define SEGMENT_SIZE 20
@@ -810,6 +812,68 @@ size_t rws_encode_sums(rws_writer* w, const uint8_t* data, size_t n, unsigned wi
   return encode(w, &p, data, n, width, dest);
 }
 
+/* The 'index'-th of a sequence of positions below 'size' that no shape of
+   array lines up with. Evenly spaced positions can all be one row of a
+   grid, such as the pole of a map, or a row that is missing; so can the
+   low bits of a product, when 'size' is a power of two as the extents of
+   arrays often are. */
+static size_t scatter(uint64_t index, size_t size)
+{
+  uint64_t x = (index + 1) * UINT64_C(0x9E3779B97F4A7C15);
+  x ^= x >> 32;
+  x *= UINT64_C(0xD6E8FEB86659FD93);
+  x ^= x >> 32;
+  return (size_t) (x % size);
+}
+
+/* Compare the same scattered rows of each key, newest first for ties.
+   Stop once a key cannot win. Only the winner gets a full comparison,
+   with the same one-third limit as for a dominant value. Allow a few
+   extra misses on the sample so a scattered quarter usually gets tried. */
+const uint8_t* rws_change_key(
+  const rws_writer* w,
+  const uint8_t* data,
+  size_t n,
+  unsigned width,
+  size_t budget,
+  uint8_t* id
+) {
+  const rws_derived* h = w->histories.derived;
+  if (!h)
+    return NULL;
+
+  size_t start = w->prediction.start;
+  size_t count = n / width;
+  unsigned found[CANDIDATES];
+  unsigned k = candidates(h, w->prediction.derived_rows, start, count, found);
+  const uint8_t* best = NULL;
+  unsigned fewest = 27; /* at least 38 of 64 rows agree, as for dominant values */
+
+  /* Unrelated sparse columns can agree on most rows. In balanced
+     mode, allow a byte per sampled change for its gap. Compact tries
+     compressing the gaps even when that estimate would lose. */
+  if (w->policy.mode == RWS_BALANCED && budget * SAMPLE < fewest * count)
+    fewest = (unsigned) (budget * SAMPLE / count) + 1;
+
+  for (unsigned j = 0; j < k && fewest; j++) {
+    const source* key = resolve(h, found[j]);
+    if (key->width != width)
+      continue;
+    const uint8_t* base = key->data + start * width;
+    unsigned missed = 0;
+    for (unsigned s = 0; s < SAMPLE && missed < fewest; s++) {
+      size_t at = scatter(s, count) * width;
+      missed += memcmp(data + at, base + at, width) != 0;
+    }
+    if (missed < fewest) {
+      fewest = missed;
+      best = base;
+      *id = (uint8_t) found[j];
+    }
+  }
+  return best;
+}
+
 /*
  * Recycled tables
  * ---------------
@@ -834,20 +898,6 @@ size_t rws_encode_sums(rws_writer* w, const uint8_t* data, size_t n, unsigned wi
    from. */
 #define ENTRIES 16
 #define MEMBERS 8
-
-/* The 'index'-th of a sequence of positions below 'size' that no shape of
-   array lines up with. Evenly spaced positions can all be one row of a
-   grid, such as the pole of a map, or a row that is missing; so can the
-   low bits of a product, when 'size' is a power of two as the extents of
-   arrays often are. */
-static size_t scatter(uint64_t index, size_t size)
-{
-  uint64_t x = (index + 1) * UINT64_C(0x9E3779B97F4A7C15);
-  x ^= x >> 32;
-  x *= UINT64_C(0xD6E8FEB86659FD93);
-  x ^= x >> 32;
-  return (size_t) (x % size);
-}
 
 /* How many of the first 'limit' elements take an entry. */
 static size_t members(const rws_recycled* t, size_t entry, size_t limit)
@@ -1290,7 +1340,7 @@ void rws_decode_derived(rws_reader* r, size_t bytes, size_t n, unsigned width, u
   p.key = r->work[1];
   memcpy(&p.parameter, r->work + 2, 2);
   memcpy(&p.start, r->work + 4, 4);
-  if (p.method > RATIO || !p.parameter ||
+  if (p.method > CHANGES || !p.parameter ||
       (p.method == AFFINE && p.parameter > RWS_DERIVED_SEGMENTS) ||
       ((p.method == QUOTIENT || p.method == REMAINDER) && p.parameter < 2) ||
       (p.method == RECYCLED && (p.parameter != 1 || width != 8 || !r->recycled.entries)) ||
@@ -1305,6 +1355,13 @@ void rws_decode_derived(rws_reader* r, size_t bytes, size_t n, unsigned width, u
     rws_corrupt("invalid derived column key");
   if (!covers(key, p.start, count) || (p.second && !covers(p.second, p.start, count)))
     rws_corrupt("invalid derived column offset");
+  if (p.method == CHANGES) {
+    if (key->width != width)
+      rws_corrupt("invalid change key width");
+    const uint8_t* base = key->data + (size_t) p.start * width;
+    rws_decode_exceptions(r, bytes, n, width, dest, base);
+    return;
+  }
   size_t header = header_size(&p);
   if (header >= bytes)
     rws_corrupt("short derived column header");

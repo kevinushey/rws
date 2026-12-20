@@ -591,6 +591,7 @@ typedef struct rws_compression_policy {
   bool try_linear;
   bool try_radix;
   bool try_derived;
+  bool try_changes;
   bool try_row_maps;
   bool try_selections;
   bool try_contexts;
@@ -1421,6 +1422,15 @@ void rws_decode_columns(rws_reader* r, size_t bytes, size_t n, unsigned width, u
 unsigned rws_column_stat(unsigned method);
 
 size_t rws_encode_derived(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest);
+const uint8_t* rws_change_key(
+  const rws_writer* w,
+  const uint8_t* data,
+  size_t n,
+  unsigned width,
+  size_t budget,
+  uint8_t* id
+);
+void rws_decode_exceptions(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest, const uint8_t* key);
 bool rws_derived_near(const rws_histories* histories, size_t rows, size_t from, const double* x, double* out);
 size_t rws_encode_sums(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest);
 size_t rws_encode_recycled(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest);

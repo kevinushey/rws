@@ -82,6 +82,8 @@ rws_header rws_decode_header(rws_reader* r)
     rws_corrupt("long keys require derived columns or matrix selections");
   if ((extensions & RWS_VERSION_RATIOS) && !(extensions & RWS_VERSION_DERIVED))
     rws_corrupt("column quotients require derived columns");
+  if ((extensions & RWS_VERSION_CHANGES) && !(extensions & RWS_VERSION_DERIVED))
+    rws_corrupt("scattered changes require derived columns");
   if ((extensions & RWS_VERSION_CONTEXT_STEPS) && !(extensions & RWS_VERSION_CONTEXTS))
     rws_corrupt("coded steps require coded columns");
   if ((extensions & RWS_VERSION_PREFIX_RUNS) && !(extensions & RWS_VERSION_PREFIX))
@@ -198,11 +200,11 @@ rws_features rws_block_version(const rws_encoding* best, const rws_packing* plan
     uint8_t method = best->data[0];
     bool sum = method >= RWS_SUMS_FIRST && method < RWS_RECYCLED_FIRST;
     bool recycled = method == RWS_RECYCLED_FIRST;
-    bool ratio = method >= RWS_RATIO_FIRST;
+    bool ratio = method == RWS_RATIO_FIRST;
     uint16_t second;
     memcpy(&second, best->data + 2, 2);
     version = RWS_VERSION_DERIVED | (sum ? RWS_VERSION_SUMS : 0) | (recycled ? RWS_VERSION_RECYCLED : 0) |
-              (ratio ? RWS_VERSION_RATIOS : 0);
+              (ratio ? RWS_VERSION_RATIOS : 0) | (method == RWS_CHANGES_FIRST ? RWS_VERSION_CHANGES : 0);
     if (best->data[1] > RWS_DERIVED_KEYS || ((sum || ratio) && second > RWS_DERIVED_KEYS))
       version |= RWS_VERSION_MAPPED_KEYS;
   }
