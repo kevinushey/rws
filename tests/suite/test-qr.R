@@ -83,6 +83,21 @@ test_that("compact mode replays a QR matrix from its model matrix", {
   }
 })
 
+test_that("a dictionary of QR scales takes a slot before the next vector", {
+  skip_if_not(replays_qr())
+  scope_envvars(compression_switches)
+  set.seed(5506)
+  y <- sample(rep(rnorm(4096), 4))
+  x <- list(fixture_qr()$repeated, y, sample(y))
+  bytes <- rws_serialize(x, "compact")
+  expect_true(has_replay(bytes))
+  expect_true(has_feature(bytes, "shared_dictionaries"))
+  marker <- c(as.raw(c(254, rep(255, 8), 1)), varints(c(length(y), 1, 0)))
+  at <- grepRaw(marker, bytes, fixed = TRUE, all = TRUE) + length(marker)
+  expect_identical(bytes[at], as.raw(1))
+  expect_true(same_bits(rws_unserialize(bytes), x))
+})
+
 test_that("the QR matrices of lm() and glm() fits come back to the bit", {
   skip_if_not(replays_qr())
   scope_envvars(compression_switches)
