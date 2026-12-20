@@ -129,12 +129,20 @@ test_that("tuple keys preserve exceptions, dictionary ids, sharing and attribute
 test_that("lookup resolves target collisions and keeps the first equally good key", {
   scope_compression_test(on = "RWS_PREDICT")
   set.seed(541)
-  # All 16 doubles give the same XOR of their two halves. Treating a
-  # collision as a repeat would make the unrelated binary key win.
-  words <- as.integer(rbind(0:15, 0x3ff00000 + 0:15))
+  # Keep the high word fixed. After mixing it into the low word,
+  # the low words are multiples of 196418 and the high 14 bits of
+  # all 16 products give slot 8108. Conflating these targets would
+  # make the unrelated binary key win.
+  high <- 0x3ff00000
+  words <- as.integer(rbind(bitwXor(high, 196418L * (0:15)), high))
   values <- readBin(writeBin(words, raw(), endian = "little"), "double", 16L, endian = "little")
   id <- sample.int(16L, 16384L, TRUE)
-  x <- list(id, id + 100L, sample.int(2L, length(id), TRUE), values[id])
+  target <- values[id]
+
+  # Both samples include this row. Make both good keys miss so the
+  # first falls short of the early return and the other ties it.
+  target[16321L] <- values[id[16321L] %% 16L + 1L]
+  x <- list(id, id + 100L, sample.int(2L, length(id), TRUE), target)
   for (mode in c("balanced", "compact")) {
     bytes <- rws_serialize(x, mode)
     blocks <- written_blocks(bytes)
