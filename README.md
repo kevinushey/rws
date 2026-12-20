@@ -34,8 +34,17 @@ Mac with R 4.6.1:
 | `rws_save()` | 0.34 s | 33 MB | Yes |
 | `rws_save(compress = "compact")` | 1.3 s | 25 MB | Yes |
 
-See [`tools/benchmark.Rmd`](https://github.com/kevinushey/rws/blob/main/tools/benchmark.Rmd)
-to run it yourself.
+To compare rws with `save.image()` on this workspace, install rws and run
+the following from the repository root. The script installs any missing
+packages for the analysis and reports save time, load time and file size.
+
+```sh
+Rscript --vanilla tools/benchmark.R
+```
+
+Append a run count (for example, `3`) for median times. The
+[full benchmark](https://github.com/kevinushey/rws/blob/main/tools/benchmark.Rmd)
+also covers qs2 and other workspaces.
 
 
 ## Installation
