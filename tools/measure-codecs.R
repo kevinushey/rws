@@ -4,6 +4,7 @@
 # Keep every helper out of the global environment the benchmark saves.
 local({
   sys.source("tools/compare-builds.R", envir = environment())
+  sys.source("tools/round-trip.R", envir = environment())
   sys.source("tools/codec-scorecard.R", envir = environment())
   args <- commandArgs(trailingOnly = TRUE)
   modes <- codec_modes
@@ -36,7 +37,7 @@ local({
     eval(workspaces[[name]]$code, globalenv())
     message(Sys.time(), " measuring ", name)
     path <- file.path(output, paste0(name, ".csv"))
-    results <- measure_codecs(globalenv(), tempdir(), codecs, runs, modes)
+    results <- measure_codecs(globalenv(), tempdir(), codecs, runs, name, output, modes)
     results <- cbind(workspace = name, results)
     # Rerunning selected modes replaces their complete set of trials.
     if (length(modes) < length(codec_modes) && file.exists(path)) {

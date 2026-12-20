@@ -1,7 +1,7 @@
 # Which compression trials earn their place?
 
 The scorecard measures what each trial adds to the other defaults in its
-mode. It covers the switches in [codecs.csv](codecs.csv). A switch
+mode. It covers the switches in [codecs.csv](../inst/codecs.csv). A switch
 ignored by a mode or only available by opt-in has no score in that mode.
 The uncompressed writer runs no trials.
 
@@ -59,7 +59,8 @@ Disabling a writer trial does not remove the need to read existing files.
 
 ## Reproduce
 
-With the checkout installed, run these commands from the repository root.
+Install the checkout before measuring. The runners check that the installed
+package has the same catalogue as the checkout. Run from the repository root.
 
 ```sh
 Rscript --vanilla tools/measure-codecs.R build/scorecard 5
@@ -71,7 +72,11 @@ usual download cache. Where needed it installs missing packages.
 It warms up the workspace and brackets each round with two default
 saves, reversing the order on alternate rounds. It checks the bindings
 and compares R's serialization of each restored variable for the
-default and each changed file on the first round. References to the
+default and each changed file on the first round. If a load or comparison
+fails, the runner saves a `round-trip-*.rds` file in the output directory
+(the repository root for the benchmark report). It includes the workspace, mode,
+switch and round, the original bindings, the bytes written and, if the
+load succeeded, the restored environment. References to the
 workspace itself are mapped back to the original environment for this
 comparison. Files identical to the default reuse its load time, since
 the switch only affects the writer.

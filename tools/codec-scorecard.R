@@ -21,39 +21,53 @@ save_trial <- function(envir, mode, path, switch) {
   list(bytes = readBin(path, "raw", file.size(path)), save = elapsed)
 }
 
-load_trial <- function(path, original, check) {
-  loaded <- new.env()
-  start <- bench::hires_time()
-  rws::rws_load(path, envir = loaded)
-  elapsed <- as.numeric(bench::hires_time() - start) * 1000
-  if (check) {
-    variables <- ls(original, all.names = TRUE)
-    if (!setequal(ls(loaded, all.names = TRUE), variables))
-      stop("different bindings after loading ", path)
-    # A model's formula can point back at the workspace. rws restores
-    # that reference to the destination of the load. Translate it back
-    # before comparing R's serialization of the two values.
-    hook <- function(x) if (identical(x, loaded)) "workspace"
-    for (name in variables) {
-      restored <- serialize(loaded[[name]], NULL, refhook = hook)
-      expected <- serialize(original[[name]], NULL)
-      if (!identical(restored, expected)) {
-        # R's own round trip can change the layout of an environment
-        # (for example, in a ggplot). Give both sides the same trip.
-        restored <- serialize(unserialize(restored, refhook = function(key) original), NULL)
-        expected <- serialize(unserialize(expected), NULL)
-      }
-      if (!identical(restored, expected))
-        stop("'", name, "' differs after loading ", path)
+check_workspace <- function(loaded, original) {
+  variables <- ls(original, all.names = TRUE)
+  if (!setequal(ls(loaded, all.names = TRUE), variables))
+    stop("different bindings after loading")
+  # A model's formula can point back at the workspace. rws restores
+  # that reference to the destination of the load. Translate it back
+  # before comparing R's serialization of the two values.
+  hook <- function(x) if (identical(x, loaded)) "workspace"
+  for (name in variables) {
+    restored <- serialize(loaded[[name]], NULL, refhook = hook)
+    expected <- serialize(original[[name]], NULL)
+    if (!identical(restored, expected)) {
+      # R's own round trip can change the layout of an environment
+      # (for example, in a ggplot). Give both sides the same trip.
+      restored <- serialize(unserialize(restored, refhook = function(key) original), NULL)
+      expected <- serialize(unserialize(expected), NULL)
     }
+    if (!identical(restored, expected))
+      stop("'", name, "' differs after loading")
   }
-  elapsed
+}
+
+load_trial <- function(path, original, check, bytes, label, failures) {
+  loaded <- new.env()
+  stage <- "read"
+  tryCatch({
+    start <- bench::hires_time()
+    rws::rws_load(path, envir = loaded)
+    elapsed <- as.numeric(bench::hires_time() - start) * 1000
+    if (check) {
+      stage <- "comparison"
+      check_workspace(loaded, original)
+    }
+    elapsed
+  }, error = function(error) {
+    # saveRDS records the global environment by name. Keep its bindings.
+    saved <- list(label = label, bytes = bytes, x = as.list(original, all.names = TRUE))
+    if (stage == "comparison")
+      saved$result <- loaded
+    stop_round_trip(saved, stage, error, failures)
+  })
 }
 
 # One default per round, and a second default as a noise control. Reverse
 # the order on alternate rounds. Reading an identical file is the very
 # same operation, so reuse its timing and round-trip check.
-measure_codecs <- function(envir, dir, codecs, runs, modes = codec_modes) {
+measure_codecs <- function(envir, dir, codecs, runs, workspace, failures, modes = codec_modes) {
   path <- file.path(dir, "codecs.rws")
   unavailable <- unavailable_codecs()
   rows <- list()
@@ -61,10 +75,11 @@ measure_codecs <- function(envir, dir, codecs, runs, modes = codec_modes) {
     switches <- setdiff(codecs$switch[codecs[[mode]]], unavailable)
     # Comparing the objects can change R's reference counts and so the
     # sharing markers. Do this once before collecting any sizes.
-    save_trial(envir, mode, path, NA_character_)
-    load_trial(path, envir, TRUE)
+    default <- save_trial(envir, mode, path, NA_character_)$bytes
+    load_trial(path, envir, TRUE, default, paste(workspace, mode, "defaults warmup"), failures)
     default <- save_trial(envir, mode, path, NA_character_)$bytes
     variants <- c(NA_character_, switches, NA_character_)
+    labels <- c("defaults", paste0(switches, "=0"), "control")
     for (run in seq_len(runs)) {
       order <- seq_along(variants)
       if (run %% 2 == 0)
@@ -76,10 +91,13 @@ measure_codecs <- function(envir, dir, codecs, runs, modes = codec_modes) {
         save[i] <- trial$save
         sizes[i] <- length(trial$bytes)
         changed[i] <- !identical(trial$bytes, default)
-        if (is.na(variants[i]) && changed[i])
-          stop("two ", mode, " saves with the defaults differ")
+        label <- paste(workspace, mode, labels[i], "run", run)
+        if (is.na(variants[i]) && changed[i]) {
+          saved <- list(label = label, bytes = trial$bytes, default = default)
+          stop(label, " differs from the default save. Saved as ", save_round_trip(saved, failures))
+        }
         if (changed[i] || is.na(variants[i]))
-          load[i] <- load_trial(path, envir, run == 1)
+          load[i] <- load_trial(path, envir, run == 1, trial$bytes, label, failures)
       }
       same <- !changed & !is.na(variants)
       load[same] <- load[1]
@@ -223,8 +241,12 @@ codec_scorecard <- function(results, limits = codec_limits) {
 }
 
 # Both the report and the standalone runner use the same catalogue.
-read_codecs <- function(directory) {
-  codecs <- utils::read.csv(file.path(directory, "codecs.csv"))
+read_codecs <- function(directory, installed = system.file("codecs.csv", package = "rws")) {
+  codecs <- utils::read.csv(file.path(directory, "../inst/codecs.csv"))
+  # The installed writer may come from another checkout. Never attribute
+  # a trial to a mode that doesn't try it, or silently miss one it does.
+  if (!file.exists(installed) || !identical(utils::read.csv(installed), codecs))
+    stop("the installed rws codec catalogue is missing or differs. Reinstall rws from this checkout.")
   sources <- unlist(lapply(Sys.glob(file.path(directory, "../src/*.c")), readLines))
   read <- gsub('"', "", unique(unlist(regmatches(sources, gregexpr('"RWS_[A-Z0-9_]+"', sources)))))
   unmatched <- sort(union(setdiff(read, codecs$switch), setdiff(codecs$switch, read)))

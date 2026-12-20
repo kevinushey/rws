@@ -333,12 +333,13 @@ local(envir = attach(list(threads = params$threads, iterations = params$iteratio
       )
     }
 
+    sys.source(file.path(tool_dir, "round-trip.R"), envir = environment())
     sys.source(file.path(tool_dir, "codec-scorecard.R"), envir = environment())
     encodings <- read_codecs(tool_dir)
 
     # Every method and every switch on the variables of `envir`, with the
     # files in `dir`.
-    measure_workspace <- function(envir, dir, packages) {
+    measure_workspace <- function(envir, dir, packages, name) {
       # so that no timed call loads a namespace
       loadNamespace("qs2")
       input <- file.path(dir, "input.rws")
@@ -370,7 +371,8 @@ local(envir = attach(list(threads = params$threads, iterations = params$iteratio
         )
       }
 
-      list(methods = dplyr::bind_rows(rows), encodings = measure_codecs(envir, dir, encodings, iterations))
+      trials <- measure_codecs(envir, dir, encodings, iterations, name, dirname(tool_dir))
+      list(methods = dplyr::bind_rows(rows), encodings = trials)
     }
   })
   eval(helpers)
@@ -409,7 +411,7 @@ local(envir = attach(list(threads = params$threads, iterations = params$iteratio
     setwd(data_dir)
     eval(workspace$code, globalenv())
 
-    measuring$measure_workspace(globalenv(), dir, workspace$packages)
+    measuring$measure_workspace(globalenv(), dir, workspace$packages, name)
   }
 
   # Each workspace of tools/workspaces.R but those in `skip`.
@@ -440,7 +442,7 @@ local(envir = attach(list(threads = params$threads, iterations = params$iteratio
 bench_dir <- tempfile("rws-bench-")
 dir.create(bench_dir)
 
-flights_results <- measure_workspace(globalenv(), bench_dir, workspaces$flights$packages)
+flights_results <- measure_workspace(globalenv(), bench_dir, workspaces$flights$packages, "flights")
 results <- flights_results$methods
 ```
 
@@ -888,8 +890,8 @@ tibble::tribble(
 ```
 
 qs2 bundles its own Zstandard and does not report its version. The
-report measures the installed rws, which need not be built from the
-checkout it is rendered from.
+report measures the installed rws. It can come from another checkout
+if its codec catalogue matches the one in this checkout.
 
 # Session info
 

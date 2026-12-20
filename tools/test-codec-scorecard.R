@@ -1,6 +1,15 @@
 # From the repository root. Exercises scoring without a build or downloads.
 source("tools/codec-scorecard.R")
-codecs <- read_codecs("tools")
+codecs <- read_codecs("tools", "inst/codecs.csv")
+local({
+  path <- tempfile(fileext = ".csv")
+  on.exit(unlink(path))
+  stopifnot(inherits(try(read_codecs("tools", path), silent = TRUE), "try-error"))
+  previous <- codecs
+  previous$compact[previous$switch == "RWS_GROUP"] <- TRUE
+  write.csv(previous, path, row.names = FALSE)
+  stopifnot(inherits(try(read_codecs("tools", path), silent = TRUE), "try-error"))
+})
 
 # The defaults in the encodings article, including dependencies of other
 # switches. In particular, a balanced opt-in is not a zero-saving trial.
@@ -119,3 +128,57 @@ for (i in seq_len(nrow(codecs))) {
     stopifnot(identical(codecs[[codec_modes[j]]][i], any(tried)))
   }
 }
+
+# Number each write so its timings identify which default was paired
+# with each switch, even when the order reverses in the second round.
+local({
+  sys.source("tools/codec-scorecard.R", envir = environment())
+  sys.source("tools/round-trip.R", envir = environment())
+  dir <- tempfile()
+  dir.create(dir)
+  on.exit(unlink(dir, recursive = TRUE))
+  trials <- data.frame(switch = c("changed", "unchanged"), compact = TRUE)
+  writes <- character()
+  reads <- integer()
+  checks <- logical()
+  inconsistent <- FALSE
+  unavailable_codecs <- function() character()
+  save_trial <- function(envir, mode, path, switch) {
+    writes <<- c(writes, switch)
+    i <- length(writes)
+    bytes <- if (identical(switch, "changed")) raw(3) else raw(1)
+    if (inconsistent && i == 7L)
+      bytes <- as.raw(1)
+    list(bytes = bytes, save = i)
+  }
+  load_trial <- function(path, original, check, bytes, label, failures) {
+    reads <<- c(reads, length(writes))
+    checks <<- c(checks, check)
+    10 * length(writes)
+  }
+
+  measure <- function() measure_codecs(globalenv(), dir, trials, 2, "sample", dir, "compact")
+  x <- measure()
+  stopifnot(
+    identical(writes, c(NA, NA, NA, "changed", "unchanged", NA, NA, "unchanged", "changed", NA)),
+    identical(reads, c(1L, 3L, 4L, 6L, 7L, 9L, 10L)),
+    identical(checks, c(TRUE, TRUE, TRUE, TRUE, FALSE, FALSE, FALSE)),
+    identical(x$switch, rep(c("changed", "unchanged", "control"), 2)),
+    identical(x$changed, rep(c(TRUE, FALSE, FALSE), 2)),
+    identical(x$saved, rep(c(2, 0, 0), 2)),
+    identical(x$save_on, c(3, 3, 3, 10, 10, 10)),
+    identical(x$save_off, c(4, 5, 6, 9, 8, 7)),
+    identical(x$load_on, c(30, 30, 30, 100, 100, 100)),
+    identical(x$load_off, c(40, 30, 60, 90, 100, 70))
+  )
+
+  # A second default can differ without changing the byte count.
+  writes <- character()
+  inconsistent <- TRUE
+  message <- tryCatch(measure(), error = conditionMessage)
+  evidence <- readRDS(list.files(dir, full.names = TRUE))
+  stopifnot(
+    grepl("sample compact control run 2", message, fixed = TRUE),
+    identical(evidence$bytes, as.raw(1)), identical(evidence$default, raw(1))
+  )
+})
