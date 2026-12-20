@@ -18,6 +18,11 @@ test_that("compact separates scattered exceptions beyond the patch limit", {
     stats <- .Call(rws:::r_rws_diagnostics, v)
     expect_identical(stats[["dominant_bytes"]], 0)
     expect_identical(stats[["dominant_blocks"]], 0)
+    trials <- .Call(rws:::r_rws_compact_trials, v)
+    blocks <- written_blocks(bytes)
+    dominant <- blocks$filter == "dominant"
+    expect_identical(trials[6L], sum(blocks$written[dominant]))
+    expect_identical(trials[7L], as.double(sum(dominant)))
     for (mode in c("fast", "balanced"))
       expect_false(has_feature(rws_serialize(v, mode), "dominant"))
     missing <- set_features(bytes, "dominant", value = FALSE)
@@ -32,7 +37,10 @@ test_that("dominant blocks preserve repeated exceptions and leave constants alon
   set.seed(500)
   x <- numeric(32768L)
   at <- sample.int(length(x), 1600L)
-  for (values in list(NA_real_, rnorm(length(at)))) {
+  # The sign bit alone makes these two values exceptions to +0.
+  replacements <- rnorm(length(at))
+  replacements[c(1L, 10L)] <- readBin(as.raw(c(rep(0, 7), 128)), "double", 1L, endian = "little")
+  for (values in list(NA_real_, replacements)) {
     x[at] <- values
     bytes <- rws_serialize(x, "compact")
     expect_true(has_feature(bytes, "dominant"))
