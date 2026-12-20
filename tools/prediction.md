@@ -64,6 +64,14 @@ Balanced mode skips blocks with fewer than 8,192 values or an existing
 encoding below four bits per value. For lookup it tries single keys and
 pairs on 256 sampled rows, requiring more than half to hit.
 
+To score a tuple, the writer gives equal target bit patterns the same
+sample ID and compares IDs directly in the prediction slots. A new
+range of IDs for each tuple makes a slot left by an earlier tuple a
+miss. Triples that start with the same two columns reuse the pair's
+hash before the final shift. Every 64 rows the writer checks how many
+repeats remain in the sample. Only repeats can score a hit, so it
+stops as soon as a tuple can at best tie the earlier winner.
+
 Before converting a whole block to integers, the writer samples 64 rows.
 A hit means the prediction error is at most one eighth of the nonzero
 gap to a distant row. Adjacent prediction needs 48 hits and column

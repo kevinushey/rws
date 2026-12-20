@@ -126,6 +126,24 @@ test_that("tuple keys preserve exceptions, dictionary ids, sharing and attribute
   expect_true(identical(x, out$x, num.eq = FALSE, single.NA = FALSE))
 })
 
+test_that("lookup resolves target collisions and keeps the first equally good key", {
+  scope_compression_test(on = "RWS_PREDICT")
+  set.seed(541)
+  # All 16 doubles give the same XOR of their two halves. Treating a
+  # collision as a repeat would make the unrelated binary key win.
+  words <- as.integer(rbind(0:15, 0x3ff00000 + 0:15))
+  values <- readBin(writeBin(words, raw(), endian = "little"), "double", 16L, endian = "little")
+  id <- sample.int(16L, 16384L, TRUE)
+  x <- list(id, id + 100L, sample.int(2L, length(id), TRUE), values[id])
+  for (mode in c("balanced", "compact")) {
+    bytes <- rws_serialize(x, mode)
+    blocks <- written_blocks(bytes)
+    at <- utils::tail(blocks$payload[blocks$filter == "predict"], 1L)
+    expect_identical(bytes[at + 0:3], as.raw(c(3, 2, 0, 0)))
+    expect_identical(rws_unserialize(bytes), x)
+  }
+})
+
 test_that("compact lookup keeps a triple that wins late in the sample", {
   scope_compression_test(RWS_PREDICT = 1)
   set.seed(537)
