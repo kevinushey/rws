@@ -30,6 +30,14 @@
  * contexts: past that, a row has none at a level whose context is new.
  *
  * The range coder is Subbotin's, without carries, over 64 bits.
+ *
+ * A column of whole numbers can be numbered by its steps instead, each
+ * element less the one before, or by its differences from a key of the
+ * derived history, each element less the key's (#486): the times of a
+ * sorted event log, or the ends of spans of their starts. Integers are
+ * taken modulo 2^32, so that any of them, NA too, comes back. Doubles are
+ * taken only if each is a whole number of at most 2^52 in magnitude, and
+ * not -0: two of those differ by a double, and add back to it, exactly.
  */
 
 #include <math.h>
@@ -94,13 +102,18 @@ typedef struct sample {
   uint32_t alphabet;
 } sample;
 
+/* What a vector is numbered by. */
+enum { VALUES, STEPS, DIFFERENCES };
+
 typedef struct plan {
   unsigned levels;
   unsigned picks[RWS_CONTEXT_LEVELS]; /* zero for the row before, or a one-based key */
-  unsigned model; /* the model byte */
+  unsigned model; /* the model byte, but for the transform */
   size_t rows;
   size_t distinct;
   size_t coded; /* bytes in 'out' */
+  unsigned transform;
+  unsigned key; /* of DIFFERENCES: the derived key, as a block names it */
 } plan;
 
 struct rws_contexts {
@@ -140,6 +153,15 @@ struct rws_contexts {
   sample sample;
   sample screen;
   plan chosen;
+
+  /* writer only: the steps or differences being tried, and what the
+     trial of the values kept while they are */
+  uint8_t* transformed;
+  size_t transformed_room;
+  uint8_t* kept_out;
+  size_t kept_out_room;
+  uint32_t* kept_firsts;
+  size_t kept_firsts_room;
 };
 
 static void* grow(void* data, size_t* room, size_t needed, size_t size)
@@ -183,6 +205,9 @@ void rws_free_contexts(rws_contexts* h)
   free(h->firsts);
   free(h->sample.data);
   free(h->screen.data);
+  free(h->transformed);
+  free(h->kept_out);
+  free(h->kept_firsts);
   free(h);
 }
 
@@ -669,6 +694,8 @@ typedef struct coding {
 
 #define MODEL_WEIGHT 0x03
 #define MODEL_ALL_LEVELS 0x04
+#define MODEL_TRANSFORM 0x18 /* VALUES, STEPS or DIFFERENCES */
+#define TRANSFORM_SHIFT 3
 
 static coding coding_of(const plan* p, unsigned model)
 {
@@ -956,6 +983,18 @@ static size_t number_values(rws_contexts* h, const uint8_t* data, size_t n, unsi
   return distinct;
 }
 
+/* 'm' of 'n' rows, at most 'n', in SAMPLE_RUNS runs spread over them. */
+static void sample_rows(uint32_t* rows, size_t n, size_t m)
+{
+  size_t run = m / SAMPLE_RUNS;
+  for (size_t r = 0, i = 0; r < SAMPLE_RUNS; r++) {
+    size_t length = r + 1 < SAMPLE_RUNS ? run : m - i;
+    size_t start = m == n ? i : (n - length) * r / (SAMPLE_RUNS - 1);
+    for (size_t j = 0; j < length; j++)
+      rows[i++] = (uint32_t) (start + j);
+  }
+}
+
 /* Take 'm' rows of the 'n' of h->symbols into 's', in SAMPLE_RUNS runs,
    with the ids of each of 'keys' at them. */
 static void take_sample(rws_contexts* h, sample* s, size_t n, size_t m, size_t distinct, const unsigned* keys,
@@ -968,14 +1007,7 @@ static void take_sample(rws_contexts* h, sample* s, size_t n, size_t m, size_t d
   uint32_t* rows = s->data;
   uint32_t* symbols = rows + m;
   uint32_t* renumber = s->data + (2 + (size_t) n_keys) * m;
-
-  size_t run = m / SAMPLE_RUNS;
-  for (size_t r = 0, i = 0; r < SAMPLE_RUNS; r++) {
-    size_t length = r + 1 < SAMPLE_RUNS ? run : m - i;
-    size_t start = m == n ? i : (n - length) * r / (SAMPLE_RUNS - 1);
-    for (size_t j = 0; j < length; j++)
-      rows[i++] = (uint32_t) (start + j);
-  }
+  sample_rows(rows, n, m);
 
   memset(renumber, 0xff, distinct * sizeof(uint32_t));
   uint32_t next = 0;
@@ -1140,6 +1172,8 @@ static size_t header_size(const plan* p)
                 varint_size(p->coded);
   for (unsigned j = 0; j < p->levels; j++)
     size += varint_size(p->picks[j]);
+  if (p->transform == DIFFERENCES)
+    size += varint_size(p->key);
   return size;
 }
 
@@ -1172,8 +1206,9 @@ static void release_model(rws_contexts* h)
  * them into h->out, if the sample says they can come under 'budget'
  * bytes. Returns what the header and the coded numbers take, or SIZE_MAX.
  */
-static size_t code_under(rws_contexts* h, size_t n, size_t budget)
+static size_t code_under(rws_writer* w, size_t n, size_t budget, unsigned width)
 {
+  rws_contexts* h = w->histories.contexts;
   plan* p = &h->chosen;
   size_t sampled;
   double bits = choose(h, p, n, &sampled);
@@ -1187,8 +1222,17 @@ static size_t code_under(rws_contexts* h, size_t n, size_t budget)
   p->coded = h->out_size;
 
   /* A reader refuses a layout that expands more than any other may, which
-     a column the model all but knows does past about a million rows. */
-  if ((uint64_t) n * sizeof(uint32_t) > (uint64_t) p->coded * RWS_MAX_EXPANSION)
+     a column the model all but knows does past about a million rows. It
+     also refuses a vector of more bytes than its stream expands to, which
+     the coded bytes of doubles alone may not be, nor their blocks: the
+     coder writes zeros for a long run of a number that starts its counts,
+     and zstd takes most of them out. 'width' is the vector's, or four for
+     the indices of a dictionary. */
+  uint64_t expanded = (uint64_t) n * width;
+  if (expanded > (uint64_t) p->coded * RWS_MAX_EXPANSION)
+    return SIZE_MAX;
+  size_t least = (size_t) (expanded / RWS_MAX_EXPANSION);
+  if (expanded > (uint64_t) rws_binary_cost(w, h->out, p->coded, least) * RWS_MAX_EXPANSION)
     return SIZE_MAX;
   return header_size(p) + p->coded;
 }
@@ -1252,13 +1296,20 @@ static bool worth_trying(rws_writer* w, size_t n)
   return true;
 }
 
-static size_t plan_numbers(rws_writer* w, rws_contexts* h, const uint8_t* data, size_t n, unsigned width,
-                           size_t* literal)
+/*
+ * Plan the column 'data' coded from the numbers of 'numbers', which is
+ * 'data' or what 'transform' makes of it. Returns the size, if it is
+ * under 'ceiling' with the margin, or SIZE_MAX.
+ */
+static size_t plan_numbers(rws_writer* w, rws_contexts* h, const uint8_t* data, const uint8_t* numbers, size_t n,
+                           unsigned width, size_t* literal, size_t ceiling, unsigned transform, unsigned key)
 {
   plan* p = &h->chosen;
   *p = (plan) { 0 };
   p->rows = n;
-  p->distinct = number_values(h, data, n, width, n / DISTINCT_SHARE);
+  p->transform = transform;
+  p->key = key;
+  p->distinct = number_values(h, numbers, n, width, n / DISTINCT_SHARE);
   if (p->distinct < 2)
     return SIZE_MAX;
 
@@ -1266,20 +1317,236 @@ static size_t plan_numbers(rws_writer* w, rws_contexts* h, const uint8_t* data, 
      can leave no room for the coded numbers */
   if (!*literal)
     *literal = rws_payload_cost(w, data, n * width, width, SIZE_MAX);
+  if (ceiling > *literal)
+    ceiling = *literal;
   uint8_t* values = rws_writer_scratch(w, p->distinct * width);
-  rws_gather(values, data, h->firsts, p->distinct, width);
+  rws_gather(values, numbers, h->firsts, p->distinct, width);
   rws_prediction saved = w->prediction;
   memset(&w->prediction, 0, sizeof(w->prediction));
   size_t dictionary = rws_matrix_cost(w, values, p->distinct * width, width);
   w->prediction = saved;
-  if (dictionary + margin_for(*literal, n) >= *literal)
+  if (dictionary + margin_for(*literal, n) >= ceiling)
     return SIZE_MAX;
 
-  size_t coded = code_under(h, n, *literal - dictionary);
+  size_t coded = code_under(w, n, ceiling - dictionary, width);
   if (coded == SIZE_MAX)
     return SIZE_MAX;
   size_t size = coded + dictionary + margin_for(*literal, n);
-  return size < *literal ? size : SIZE_MAX;
+  return size < ceiling ? size : SIZE_MAX;
+}
+
+/* ---- steps and differences ---- */
+
+/* The differences of a column are tried with at most this many of the
+   newest derived keys of its rows that keep them exact. */
+#define DIFFERENCE_KEYS 8
+
+/* Each distinct number of a sample counts this many bits more in the
+   screen below, for its value, which is written apart. */
+#define SCREEN_VALUE_BITS 16
+
+typedef struct candidate {
+  unsigned transform;
+  unsigned key;
+  const rws_source* source; /* of DIFFERENCES */
+  double bits; /* in the screen, or INFINITY once ruled out */
+} candidate;
+
+/* Whether each of 'n' doubles, or of those at 'rows' if that is not
+   NULL, is a whole number of at most 2^52 in magnitude, and not -0. The
+   bits are compared, as whole_number() in rws-predict.c does, since a
+   caller that treats subnormals as zero would see one as 0 in any
+   comparison and in arithmetic. */
+static bool whole(const double* x, const uint32_t* rows, size_t n)
+{
+  for (size_t j = 0; j < n; j++) {
+    double v = x[rows != NULL ? rows[j] : j];
+    if (!(v >= -0x1p52 && v <= 0x1p52))
+      return false;
+    double back = (double) (int64_t) v;
+    if (memcmp(&back, &v, sizeof(v)) != 0)
+      return false;
+  }
+  return true;
+}
+
+/* The bits of element 'i' of what 'c' makes of the column 'x'. The first
+   element less nothing is itself. */
+static ALWAYS_INLINE uint64_t transformed(uint8_t kind, const uint8_t* x, const candidate* c, size_t i)
+{
+  const rws_source* key = c->source;
+  if (kind == RWS_INT) {
+    const uint32_t* v = (const uint32_t*) x;
+    uint32_t less = key != NULL ? ((const uint32_t*) key->data)[i] : i ? v[i - 1] : 0;
+    return (uint32_t) (v[i] - less);
+  }
+
+  const double* v = (const double*) x;
+  double less = key == NULL ? (i ? v[i - 1] : 0) :
+                key->width == 4 ? (double) ((const int32_t*) key->data)[i] : ((const double*) key->data)[i];
+  double t = v[i] - less;
+  if (t == 0) /* -0 when rounding down */
+    t = 0;
+  uint64_t bits;
+  memcpy(&bits, &t, sizeof(bits));
+  return bits;
+}
+
+static void transform_all(uint8_t* out, uint8_t kind, const uint8_t* x, const candidate* c, size_t n)
+{
+  for (size_t i = 0; i < n; i++) {
+    uint64_t bits = transformed(kind, x, c, i);
+    if (kind == RWS_INT) {
+      uint32_t t = (uint32_t) bits;
+      memcpy(out + 4 * i, &t, 4);
+    } else {
+      memcpy(out + 8 * i, &bits, 8);
+    }
+  }
+}
+
+/* The bits of what 'c' makes of the 'm' rows of 'x' at 'rows', of 'n',
+   coded with no context, and SCREEN_VALUE_BITS for each distinct number.
+   INFINITY if plan_numbers() would refuse the column: for more distinct
+   numbers than it takes, or for one, when the sample is every row. */
+static double screen(rws_contexts* h, uint8_t kind, const uint8_t* x, const candidate* c, const uint32_t* rows,
+                     size_t m, size_t n)
+{
+  table64* seen = &h->lookup;
+  empty_table(seen);
+  h->symbols = grow(h->symbols, &h->symbols_room, m, sizeof(uint32_t));
+  size_t limit = n / DISTINCT_SHARE;
+  uint32_t distinct = 0;
+  for (size_t j = 0; j < m; j++) {
+    bool inserted = false;
+    uint32_t* number = find(seen, transformed(kind, x, c, rows[j]), true, &inserted);
+    if (inserted) {
+      if (distinct == limit)
+        return INFINITY;
+      *number = distinct++;
+    }
+    h->symbols[j] = *number;
+  }
+  if (m == n && distinct < 2)
+    return INFINITY;
+
+  plan p = { 0 };
+  p.distinct = distinct;
+  coding k = coding_of(&p, 1);
+  return count_bits(h, &k, h->symbols, m, INFINITY) + (double) SCREEN_VALUE_BITS * distinct;
+}
+
+/* The steps, then the differences from each derived key of 'n' rows that
+   keeps them exact, newest first. Returns how many. */
+static unsigned transform_candidates(rws_writer* w, uint8_t kind, size_t n, const uint32_t* rows, size_t m,
+                                     candidate* out)
+{
+  unsigned count = 0;
+  out[count++] = (candidate) { STEPS, 0, NULL, 0 };
+
+  /* A difference needs the derived history on both sides, and the reader
+     keeps it only for a file with bit 14: which a writer that keeps no
+     derived blocks would set only here, so that its reader's near keys
+     for a QR matrix would differ from its own. */
+  if (!w->histories.derive)
+    return count;
+
+  unsigned found[RWS_DERIVED_CANDIDATES];
+  unsigned k = rws_derived_keys(&w->histories, n, found);
+  for (unsigned j = 0; j < k && count < 1 + DIFFERENCE_KEYS; j++) {
+    const rws_source* key = rws_derived_key(&w->histories, found[j], n);
+    if (key == NULL || (key->width == 8 && (kind == RWS_INT || !whole((const double*) key->data, rows, m))))
+      continue;
+    out[count++] = (candidate) { DIFFERENCES, found[j], key, 0 };
+  }
+  return count;
+}
+
+/* Keep what the trial of the values planned while another is tried, or
+   take it back. */
+static void swap_kept(rws_contexts* h)
+{
+  uint8_t* out = h->out;
+  size_t out_room = h->out_room;
+  h->out = h->kept_out;
+  h->out_room = h->kept_out_room;
+  h->kept_out = out;
+  h->kept_out_room = out_room;
+
+  uint32_t* firsts = h->firsts;
+  size_t firsts_room = h->firsts_room;
+  h->firsts = h->kept_firsts;
+  h->firsts_room = h->kept_firsts_room;
+  h->kept_firsts = firsts;
+  h->kept_firsts_room = firsts_room;
+}
+
+/*
+ * Whether the steps of an integer or double column, or its differences
+ * from a derived key, code in less than 'best', what h->chosen takes for
+ * its values or SIZE_MAX. Only the one that a sample codes in the fewest
+ * bits with no context is tried in full, and only if those bits put the
+ * column under what the values take. Returns the smaller size, with its
+ * plan in h->chosen.
+ */
+static size_t plan_transform(rws_writer* w, rws_contexts* h, const uint8_t* data, size_t n, uint8_t kind,
+                             size_t* literal, size_t best)
+{
+  unsigned width = kind == RWS_INT ? 4 : 8;
+  if (kind == RWS_REAL && !whole((const double*) data, NULL, n))
+    return best;
+
+  size_t m = n < SAMPLE_ROWS ? n : SAMPLE_ROWS;
+  h->screen.data = grow(h->screen.data, &h->screen.room, m, sizeof(uint32_t));
+  uint32_t* rows = h->screen.data;
+  sample_rows(rows, n, m);
+
+  candidate candidates[1 + DIFFERENCE_KEYS];
+  unsigned count = transform_candidates(w, kind, n, rows, m, candidates);
+  for (unsigned j = 0; j < count; j++)
+    candidates[j].bits = screen(h, kind, data, &candidates[j], rows, m, n);
+
+  /* the best of the screen whose key keeps the differences exact on every
+     row, as it does on the sample */
+  const candidate* c = NULL;
+  while (c == NULL) {
+    unsigned b = 0;
+    for (unsigned j = 1; j < count; j++) {
+      if (candidates[j].bits < candidates[b].bits)
+        b = j;
+    }
+    if (candidates[b].bits == INFINITY)
+      return best;
+
+    const rws_source* key = candidates[b].source;
+    if (key != NULL && key->width == 8 && !whole((const double*) key->data, NULL, n))
+      candidates[b].bits = INFINITY;
+    else
+      c = &candidates[b];
+  }
+
+  /* A trial costs what the values' did. Contexts seldom take a transform
+     that the sample puts at what the values take, or more, below them. */
+  if (!*literal)
+    *literal = rws_payload_cost(w, data, n * width, width, SIZE_MAX);
+  if (c->bits / 8 * (double) n / (double) m >= (double) (best != SIZE_MAX ? best : *literal))
+    return best;
+
+  plan kept = h->chosen;
+  if (best != SIZE_MAX)
+    swap_kept(h);
+
+  h->transformed = grow(h->transformed, &h->transformed_room, n * width, 1);
+  transform_all(h->transformed, kind, data, c, n);
+  size_t size = plan_numbers(w, h, data, h->transformed, n, width, literal, best, c->transform, c->key);
+  if (size != SIZE_MAX)
+    return size;
+
+  if (best != SIZE_MAX) {
+    h->chosen = kept;
+    swap_kept(h);
+  }
+  return best;
 }
 
 /*
@@ -1289,13 +1556,15 @@ static size_t plan_numbers(rws_writer* w, rws_contexts* h, const uint8_t* data, 
  * the blocks if an earlier trial measured them, or zero, and gets it if
  * this trial measures them.
  */
-size_t rws_plan_contexts(rws_writer* w, const uint8_t* data, size_t n, unsigned width, size_t* literal)
+size_t rws_plan_contexts(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t kind, size_t* literal)
 {
   if (!worth_trying(w, n))
     return SIZE_MAX;
 
   rws_contexts* h = w->histories.contexts;
-  size_t size = plan_numbers(w, h, data, n, width, literal);
+  size_t size = plan_numbers(w, h, data, data, n, width, literal, SIZE_MAX, VALUES, 0);
+  if (w->policy.try_context_steps && (kind == RWS_INT || kind == RWS_REAL))
+    size = plan_transform(w, h, data, n, kind, literal, size);
   release_model(h);
   return size;
 }
@@ -1303,13 +1572,20 @@ size_t rws_plan_contexts(rws_writer* w, const uint8_t* data, size_t n, unsigned 
 static void write_header(rws_writer* w, const plan* p)
 {
   w->versions |= RWS_VERSION_CONTEXTS;
+  if (p->transform != VALUES)
+    w->versions |= RWS_VERSION_CONTEXT_STEPS;
+  if (p->transform == DIFFERENCES)
+    w->versions |= RWS_VERSION_DERIVED | (p->key > RWS_DERIVED_KEYS ? RWS_VERSION_MAPPED_KEYS : 0);
+
   rws_put_varint(w, RWS_CONTEXT_MARKER);
   rws_put_varint(w, p->rows);
   rws_put_varint(w, p->distinct);
-  rws_put_u8(w, (uint8_t) p->model);
+  rws_put_u8(w, (uint8_t) (p->model | p->transform << TRANSFORM_SHIFT));
   rws_put_u8(w, (uint8_t) p->levels);
   for (unsigned j = 0; j < p->levels; j++)
     rws_put_varint(w, p->picks[j]);
+  if (p->transform == DIFFERENCES)
+    rws_put_varint(w, p->key);
   rws_put_varint(w, p->coded);
 }
 
@@ -1318,7 +1594,7 @@ static void write_coded(rws_writer* w)
 {
   rws_contexts* h = w->histories.contexts;
   rws_writer_flush(w, 1);
-  rws_matrix_blocks(w, h->out, h->chosen.coded, 1);
+  rws_binary_blocks(w, h->out, h->chosen.coded);
   if (w->stats != NULL)
     w->stats->values[RWS_STAT_contexts]++;
 }
@@ -1333,12 +1609,14 @@ void rws_write_contexts(rws_writer* w, const uint8_t* data, unsigned width)
   rws_writer_flush(w, 1);
 
   uint8_t* values = rws_writer_scratch(w, p->distinct * width);
-  rws_gather(values, data, h->firsts, p->distinct, width);
+  rws_gather(values, p->transform != VALUES ? h->transformed : data, h->firsts, p->distinct, width);
   rws_prediction saved = w->prediction;
   memset(&w->prediction, 0, sizeof(w->prediction));
   rws_matrix_blocks(w, values, p->distinct * width, width);
   w->prediction = saved;
   write_coded(w);
+  if (w->stats != NULL && p->transform != VALUES)
+    w->stats->values[p->transform == STEPS ? RWS_STAT_context_steps : RWS_STAT_context_differences]++;
   rws_writer_progress(w, (p->rows - p->distinct) * width);
 }
 
@@ -1368,9 +1646,10 @@ size_t rws_planned_index_blocks(rws_writer* w)
 
 /* The size of the indices of h->symbols coded, if that is smaller than
    'literal' by the margin, or SIZE_MAX. */
-static size_t code_indices(rws_contexts* h, size_t n, size_t literal)
+static size_t code_indices(rws_writer* w, size_t n, size_t literal)
 {
-  size_t size = code_under(h, n, literal);
+  rws_contexts* h = w->histories.contexts;
+  size_t size = code_under(w, n, literal, sizeof(uint32_t));
   release_model(h);
   return size != SIZE_MAX && rws_context_saves(size, literal, n) ? size : SIZE_MAX;
 }
@@ -1394,7 +1673,7 @@ bool rws_plan_context_indices(rws_writer* w, const SEXP* strings, size_t n, cons
 
   number_indices(w, strings, n, table, distinct);
   size_t literal = rws_planned_index_blocks(w);
-  return code_indices(w->histories.contexts, n, literal) != SIZE_MAX;
+  return code_indices(w, n, literal) != SIZE_MAX;
 }
 
 /* The most strings that a coded dictionary of a column of 'n' rows can
@@ -1421,7 +1700,7 @@ size_t rws_plan_context_labels(rws_writer* w, const SEXP* strings, size_t n, con
     return SIZE_MAX;
 
   number_indices(w, strings, n, table, distinct);
-  return code_indices(w->histories.contexts, n, references);
+  return code_indices(w, n, references);
 }
 
 /* The header of the dictionary that rws_plan_context_indices() planned,
@@ -1448,7 +1727,7 @@ const uint32_t* rws_write_context_indices(rws_writer* w)
 
 /* Read what comes in place of the length, up to the distinct values.
    Returns the rows. */
-size_t rws_context_shape(rws_reader* r, rws_context_plan* shape)
+size_t rws_context_shape(rws_reader* r, rws_context_plan* shape, uint8_t kind)
 {
   if (!(r->block_versions & RWS_VERSION_CONTEXTS))
     rws_corrupt("invalid coded column");
@@ -1457,8 +1736,13 @@ size_t rws_context_shape(rws_reader* r, rws_context_plan* shape)
   uint64_t distinct = rws_get_varint(r);
   unsigned model = rws_get_u8(r);
   unsigned levels = rws_get_u8(r);
-  if (!key_rows(rows) || distinct == 0 || distinct > rows || (model & ~(unsigned) (MODEL_WEIGHT | MODEL_ALL_LEVELS)) ||
+  unsigned transform = (model & MODEL_TRANSFORM) >> TRANSFORM_SHIFT;
+  if (!key_rows(rows) || distinct == 0 || distinct > rows ||
+      (model & ~(unsigned) (MODEL_WEIGHT | MODEL_ALL_LEVELS | MODEL_TRANSFORM)) ||
       (model & MODEL_WEIGHT) == MODEL_WEIGHT || levels > RWS_CONTEXT_LEVELS)
+    rws_corrupt("invalid coded column");
+  if (transform != VALUES && (!(r->block_versions & RWS_VERSION_CONTEXT_STEPS) || transform > DIFFERENCES ||
+                              (kind != RWS_INT && kind != RWS_REAL)))
     rws_corrupt("invalid coded column");
 
   const rws_contexts* h = r->histories.contexts;
@@ -1467,6 +1751,16 @@ size_t rws_context_shape(rws_reader* r, rws_context_plan* shape)
     if (pick != 0 && (h == NULL || pick > h->kept || h->keys[pick - 1].rows != rows))
       rws_corrupt("invalid context key");
     shape->picks[j] = (unsigned) pick;
+  }
+
+  /* An integer vector takes the differences of an integer key. */
+  shape->key = NULL;
+  if (transform == DIFFERENCES) {
+    uint64_t key = rws_get_varint(r);
+    if (r->block_versions & RWS_VERSION_DERIVED)
+      shape->key = rws_derived_key(&r->histories, key, (size_t) rows);
+    if (shape->key == NULL || (kind == RWS_INT && shape->key->width != 4))
+      rws_corrupt("invalid derived key");
   }
 
   uint64_t coded = rws_get_varint(r);
@@ -1491,7 +1785,7 @@ const uint32_t* rws_read_context_symbols(rws_reader* r, const rws_context_plan* 
   rws_get_bytes(r, h->out, shape->coded);
   h->symbols = grow(h->symbols, &h->symbols_room, shape->rows, sizeof(uint32_t));
 
-  plan p = { shape->levels, { 0 }, shape->model, shape->rows, shape->distinct, shape->coded };
+  plan p = { shape->levels, { 0 }, shape->model, shape->rows, shape->distinct, shape->coded, VALUES, 0 };
   coding k = coding_of(&p, shape->model);
   for (unsigned j = 0; j < shape->levels; j++)
     k.ids[j] = shape->picks[j] ? h->keys[shape->picks[j] - 1].ids : NULL;
@@ -1515,6 +1809,48 @@ const uint32_t* rws_read_context_symbols(rws_reader* r, const rws_context_plan* 
   return h->symbols;
 }
 
+/* The 'n' elements of 'data' from its steps, or its differences from
+   'key', which it holds, as the writer took them. The sums of doubles are
+   exact, but rounding down makes those that cancel -0, which no column of
+   whole numbers here holds. */
+static void undo_transform(uint8_t* data, size_t n, unsigned width, unsigned transform, const rws_source* key)
+{
+  if (width == 4) {
+    uint32_t* x = (uint32_t*) data;
+    if (transform == STEPS) {
+      uint32_t sum = 0;
+      for (size_t i = 0; i < n; i++)
+        x[i] = sum += x[i];
+    } else {
+      const uint32_t* less = (const uint32_t*) key->data;
+      for (size_t i = 0; i < n; i++)
+        x[i] += less[i];
+    }
+    return;
+  }
+
+  double* x = (double*) data;
+  if (transform == STEPS) {
+    double sum = 0;
+    for (size_t i = 0; i < n; i++) {
+      sum += x[i];
+      x[i] = sum = sum == 0 ? 0 : sum;
+    }
+  } else if (key->width == 4) {
+    const int32_t* less = (const int32_t*) key->data;
+    for (size_t i = 0; i < n; i++) {
+      double y = x[i] + (double) less[i];
+      x[i] = y == 0 ? 0 : y;
+    }
+  } else {
+    const double* less = (const double*) key->data;
+    for (size_t i = 0; i < n; i++) {
+      double y = x[i] + less[i];
+      x[i] = y == 0 ? 0 : y;
+    }
+  }
+}
+
 /* A logical, integer or double vector: the distinct values, then the
    coded numbers. 'data' has room for shape->rows elements. */
 void rws_read_contexts(rws_reader* r, const rws_context_plan* shape, uint8_t* data, unsigned width)
@@ -1525,6 +1861,9 @@ void rws_read_contexts(rws_reader* r, const rws_context_plan* shape, uint8_t* da
 
   const uint32_t* symbols = rws_read_context_symbols(r, shape);
   rws_gather(data, h->values, symbols, shape->rows, width);
+  unsigned transform = (shape->model & MODEL_TRANSFORM) >> TRANSFORM_SHIFT;
+  if (transform != VALUES)
+    undo_transform(data, shape->rows, width, transform, shape->key);
   r->unpolled += (shape->rows - shape->distinct) * width;
   rws_reader_poll(r);
 }
@@ -1541,7 +1880,7 @@ uint8_t* rws_context_bytes(const uint32_t* symbols, size_t n, size_t distinct, u
   if (h == NULL)
     Rf_error("rws: cannot allocate a context model");
 
-  plan p = { levels, { 0 }, model, n, distinct, 0 };
+  plan p = { levels, { 0 }, model, n, distinct, 0, VALUES, 0 };
   coding k = coding_of(&p, model);
   for (unsigned j = 0; j < levels; j++)
     k.ids[j] = ids[j];

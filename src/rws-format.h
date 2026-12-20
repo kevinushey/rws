@@ -332,6 +332,13 @@ typedef struct rws_header {
    keys from the start. */
 #define RWS_VERSION_CONTEXTS RWS_FEATURE(46)
 #define RWS_CONTEXT_MARKER (UINT64_MAX - 12)
+/* An integer or double vector coded as above from its steps, each element
+   less the one before, or from its difference from a derived key, each
+   element less the key's: two bits of the model byte say which, and a
+   difference names the key after the contexts. A file sets bit 46 as
+   well, and with a difference bit 14, and bit 37 for a key written
+   through a row map. */
+#define RWS_VERSION_CONTEXT_STEPS RWS_FEATURE(48)
 #define RWS_FILTER_COLUMNS4 14
 #define RWS_FILTER_COLUMNS8 15
 
@@ -673,7 +680,7 @@ enum {
   RWS_VERSION_MAPPED_KEYS | RWS_VERSION_ROW_PINS | RWS_VERSION_PREFIX_RUNS | \
   RWS_VERSION_REFERENCE_COLUMNS | RWS_VERSION_RECYCLED | RWS_VERSION_MATRIX_SELECTIONS | \
   RWS_VERSION_LONG_KEYS | RWS_VERSION_WIDE_ROWS | RWS_VERSION_QR | RWS_VERSION_RATIOS | \
-  RWS_VERSION_CONTEXTS | RWS_VERSION_LARGE_CONTEXTS \
+  RWS_VERSION_CONTEXTS | RWS_VERSION_LARGE_CONTEXTS | RWS_VERSION_CONTEXT_STEPS \
 )
 
 /* Room for everything a block has ahead of its data. */

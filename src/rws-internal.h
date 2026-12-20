@@ -279,7 +279,9 @@ void rws_unshuffle(const uint8_t* restrict source, uint8_t* restrict dest, size_
   X(predict_key_rows) \
   X(sorted_rows) \
   X(qr_steps) \
-  X(contexts)
+  X(contexts) \
+  X(context_steps) \
+  X(context_differences)
 
 #define RWS_STAT_INDEX(name) RWS_STAT_##name,
 enum {
@@ -482,6 +484,15 @@ typedef struct rws_histories {
   bool long_keys; /* a derived key keeps more than it counts: RWS_VERSION_LONG_KEYS */
 } rws_histories;
 
+/* The keys of 'rows' elements that a derived block of all of them can
+   name, newest first, in 'found', which has room for
+   RWS_DERIVED_CANDIDATES. Returns how many. */
+#define RWS_DERIVED_CANDIDATES (RWS_DERIVED_KEYS + RWS_MAPPED_KEYS)
+unsigned rws_derived_keys(const rws_histories* histories, size_t rows, unsigned* found);
+/* The key that a block names 'key', if it has and keeps 'rows' elements,
+   or NULL. */
+const rws_source* rws_derived_key(const rws_histories* histories, uint64_t key, size_t rows);
+
 /* 'vector' is what a reader has 'data' in, and NULL for a writer. */
 void rws_cache_derived(rws_histories* histories, const void* data, size_t rows, unsigned width, SEXP vector);
 void rws_cache_mapped(rws_histories* histories, const void* data, size_t rows, unsigned width, SEXP vector);
@@ -572,6 +583,7 @@ typedef struct rws_compression_policy {
   bool try_row_maps;
   bool try_selections;
   bool try_contexts;
+  bool try_context_steps;
   bool text_zstd;   /* compare level 6 on text and metadata */
   rws_search plain_frames; /* compare an unshuffled frame; see try_unshuffled() */
   rws_search try_records;
@@ -928,7 +940,7 @@ bool rws_write_selection(rws_writer* w, const uint8_t* data, size_t n, unsigned 
 /* The size of a column of a table coded from its contexts if that is
    smaller than its blocks by a margin, for rws_write_contexts() to write,
    or SIZE_MAX. '*literal' is as 'cost' for rws_write_matrix(). */
-size_t rws_plan_contexts(rws_writer* w, const uint8_t* data, size_t n, unsigned width, size_t* literal);
+size_t rws_plan_contexts(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t kind, size_t* literal);
 void rws_write_contexts(rws_writer* w, const uint8_t* data, unsigned width);
 
 /* The same for the indices of a string dictionary of 'distinct' strings,
@@ -949,6 +961,8 @@ void rws_write_context_header(rws_writer* w);
 const uint32_t* rws_write_context_indices(rws_writer* w);
 
 void rws_matrix_blocks(rws_writer* w, const uint8_t* data, size_t n, unsigned width);
+void rws_binary_blocks(rws_writer* w, const uint8_t* data, size_t n);
+size_t rws_binary_cost(rws_writer* w, const uint8_t* data, size_t n, size_t limit);
 size_t rws_payload_cost(rws_writer* w, const uint8_t* data, size_t n, unsigned width, size_t limit);
 size_t rws_block_cost(
   rws_writer* w,
@@ -1301,9 +1315,11 @@ typedef struct rws_context_plan {
   unsigned model;
   unsigned levels;
   unsigned picks[RWS_CONTEXT_LEVELS];
+  const rws_source* key; /* the derived key of its differences, or NULL */
 } rws_context_plan;
 
-size_t rws_context_shape(rws_reader* r, rws_context_plan* shape);
+/* 'kind' is the vector's, or RWS_STR_DICT for the indices of a dictionary. */
+size_t rws_context_shape(rws_reader* r, rws_context_plan* shape, uint8_t kind);
 const uint32_t* rws_read_context_symbols(rws_reader* r, const rws_context_plan* shape);
 uint8_t* rws_context_bytes(const uint32_t* symbols, size_t n, size_t distinct, unsigned model, unsigned levels,
                            const uint32_t* const* ids, size_t* size);

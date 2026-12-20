@@ -1222,7 +1222,8 @@ static void pass_prefix_run(rws_writer* w, bool unfiltered)
 typedef enum block_target {
   MEASURE_PAYLOAD, /* no stream or interrupt effects */
   EMIT_BLOCK,
-  EMIT_STABLE     /* the input may be borrowed until commit */
+  EMIT_STABLE,    /* the input may be borrowed until commit */
+  EMIT_BINARY     /* no text, and so no text trial, as when measured */
 } block_target;
 
 /*
@@ -1269,7 +1270,7 @@ static size_t process_block(
 
   /* Only a block that is emitted joins, ends or is passed over by the
      prefix run: see pass_prefix_run(). */
-  size_t payload_bytes = data == w->buffer ? w->payload_bytes : stable ? n : 0;
+  size_t payload_bytes = data == w->buffer ? w->payload_bytes : stable || target == EMIT_BINARY ? n : 0;
   bool eligible = emit && text_block(payload_bytes, n, width);
   bool text_zstd = w->policy.text_zstd && eligible;
   bool text = w->policy.try_prefix && !stable && eligible && n >= RWS_PREFIX_MIN_SIZE;
@@ -1736,6 +1737,13 @@ void rws_matrix_blocks(rws_writer* w, const uint8_t* data, size_t n, unsigned wi
   process_payload(w, data, n, width, EMIT_BLOCK, SIZE_MAX);
 }
 
+/* Bytes that are no text, such as a range coder's, which may be
+   temporary, in the blocks that rws_payload_cost() measures for them. */
+void rws_binary_blocks(rws_writer* w, const uint8_t* data, size_t n)
+{
+  process_payload(w, data, n, 1, EMIT_BINARY, SIZE_MAX);
+}
+
 /* What the block of a literal that starts 'offset' bytes into it comes
    to, tried every way, with the predictors as 'state' has them. The
    block leaves in 'state' what it chose for the blocks after it, as a
@@ -1766,6 +1774,19 @@ size_t rws_block_cost(
    Recycled tables are written only ahead of blocks that can use them, so
    a literal measured with them costs them as well. A layout that
    suspends the predictors is measured, and written, without. */
+/* What rws_binary_blocks() writes 'data' as, or more past 'limit'. Unlike
+   rws_payload_cost(), it leaves out the tables recycled along the vector
+   being written, which only its literal layout writes. */
+size_t rws_binary_cost(rws_writer* w, const uint8_t* data, size_t n, size_t limit)
+{
+  rws_prediction saved = w->prediction;
+  bool pending = w->poll_pending;
+  size_t bytes = process_payload(w, data, n, 1, MEASURE_PAYLOAD, limit);
+  w->poll_pending = pending;
+  w->prediction = saved;
+  return bytes;
+}
+
 size_t rws_payload_cost(rws_writer* w, const uint8_t* data, size_t n, unsigned width, size_t limit)
 {
   rws_prediction saved = w->prediction;

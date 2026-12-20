@@ -8,6 +8,12 @@ layout. Only a file that uses it sets feature bit 46, and bit 47 as well
 for a string column of more labels than a local dictionary holds (#485),
 so older readers reject those files before restoring workspace bindings.
 
+A column of whole numbers can also be coded from its steps, or from its
+differences from an earlier column (#486): see
+[Steps and differences](#steps-and-differences). Set
+`RWS_CONTEXT_STEPS=0` to skip those. A file that uses them sets bit 48
+as well.
+
 ## Why
 
 A column is written from its own values, or from one or two earlier
@@ -71,11 +77,16 @@ its length, then
 - the coded bytes.
 
 The model byte holds the weight's power of two in its first two bits,
-and in the third whether the counts of every context go up. A string
-dictionary (`RWS_STR_DICT`) has the same fields in place of its rows and
-labels, then its labels as strings, then the coded bytes of its indices.
-A coded dictionary can have more labels than the 4,096 of an ordinary
-one (#485). A file that has one sets bit 47 as well.
+and in the third whether the counts of every context go up. Its fourth
+and fifth bits say what the numbers are of: 0 for the values, 1 for the
+steps and 2 for the differences from a key. A column of differences has
+that key after the contexts' keys, as a varint, numbered as derived
+columns number theirs: 1 for the newest key of the derived history, and
+so on to 16, then 17 for the newest column written through a row map. A
+string dictionary (`RWS_STR_DICT`) has the same fields in place of its
+rows and labels, then its labels as strings, then the coded bytes of its
+indices. A coded dictionary can have more labels than the 4,096 of an
+ordinary one (#485). A file that has one sets bit 47 as well.
 
 The reader rejects a stream without bit 46; bit 47 without bit 46 or
 without dictionaries; a layout on a vector of another kind; rows outside
@@ -85,7 +96,12 @@ or a weight of 8; more than three contexts; a key that is not in the
 history or has another number of rows; fewer than 8 coded bytes, or
 fewer than the rows need; coded bytes that the decoder ends before or
 after; and numbers that use more or fewer distinct values than the
-stream gave.
+stream gave. It also rejects steps or differences in a stream without
+bit 48, on a vector that is not integer or double, or as the indices of
+a dictionary; a fourth and fifth bit of 3; and a difference whose key is
+not in the derived history of a stream with bit 14, has another number
+of rows, or is a double for an integer column. Bit 48 without bit 46 is
+an error in the header.
 
 ## The history of keys
 
@@ -125,9 +141,12 @@ quarter of its rows; see [More labels](#more-labels).
 The coded layout is kept only if, with its distinct values, it is
 smaller than the blocks by a sixteenth of them and by a byte for every
 64 rows. A reader takes no layout that expands more than 65,536 times,
-so the coded bytes must be at least a 16,384th of the rows: a column
-that the model all but knows is left to its blocks past about a million
-rows, which take little for it anyway. A one-column dictionary or a missing mask has to beat the coded
+nor a vector of more than 65,536 times the bytes of its stream. So the
+coded bytes, and the blocks they are written in, must come to at least
+a 65,536th of the column's: a 16,384th of the rows for integers and
+indices, an 8,192nd for doubles. A column that the model all but knows
+is left to its blocks past about a million rows, which take little for
+it anyway. A one-column dictionary or a missing mask has to beat the coded
 size, not the blocks', to be used instead.
 
 ### More labels
@@ -178,6 +197,49 @@ Each step decides a column that the others would get wrong:
 - Without step 2, `ENCOUNTER` of the health records' `observations` went
   to chunks, which the trial of chunks puts ahead by its own bytes, and
   the table came to 824,324 bytes instead of 783,416.
+
+## Steps and differences
+
+The times of a sorted event log, and the end of a span, have about as
+many values as rows. Their steps, and the end's difference from its
+start, take a few: the common gaps between events, and the common
+durations (#486). An integer or double column can be numbered by its
+steps, each element less the one before it and the first as it is; or
+by its differences from a key of the derived history with as many rows,
+each element less the key's. The numbers are then coded as above, with
+the contexts the trial picks for them. The reader decodes the numbers,
+then adds up the steps, or adds back the key.
+
+Integers are taken modulo 2^32, so that every integer column, NA too,
+comes back. A difference of an integer column takes an integer key. A
+double column is taken only if each element is a whole number of at
+most 2^52 in magnitude, and not `-0`, and so is a double key; an integer
+key counts NA as -2^31. Two such numbers differ by a double, and add
+back to it, exactly. Dates and times of whole seconds are such doubles.
+A number is taken for whole by its bits, after a round trip through an
+integer, so that a subnormal is not, even for a program that treats
+subnormals as zero. Rounding down makes a sum that cancels `-0`, which
+both sides make `+0`.
+
+After the trial of its values, a column of whole numbers has one more:
+
+1. Its steps, and its differences from each of the newest eight derived
+   keys that keep them whole on the sample, are scored by the bits they
+   take on the sample of 16,384 rows with no context, plus 16 for each
+   distinct number.
+2. The best of them, once a double key has been checked on every row,
+   is estimated at its score scaled to the column. If that is not under
+   what the values take, coded or in blocks, it goes no further:
+   contexts seldom take that much off, and its trial would cost what
+   the values' did.
+3. Otherwise it is tried as the values were, and kept only if it is
+   smaller than the values coded, or than the blocks by the same
+   margin.
+
+Differences are tried only where the derived history is kept: in
+compact mode, or in balanced mode with `RWS_DERIVED=1`. Then a reader
+keeps the same keys, which a file of differences tells it to by setting
+bit 14.
 
 ## Measurements
 
@@ -292,6 +354,55 @@ trials are most of the 33 ms: each of those tables alone took 22, 9 and
   it, 775,093, 286,335 and 1,177,497 bytes in 141, 75 and 69 ms. A byte
   per 32 rows gave 785,929, 302,985 and 1,213,726 bytes.
 
+### Steps and differences on the workspaces
+
+The 29 workspaces again, compact mode, main at 28d6849 against 6a9a39e
+(#486, with main merged). Every round trip is identical, and balanced
+files are unchanged. The other 18 workspaces are byte-identical.
+
+| Workspace | Before | After | Saved | Save | Load |
+| --- | ---: | ---: | ---: | --- | --- |
+| health_records | 2,376,679 | 2,099,402 | 11.67% | 335 → 344 | 38.9 → 58.2 |
+| hospital_events | 286,911 | 270,606 | 5.68% | 836 → 858 | 70.5 → 70.7 |
+| bike_trips | 1,750,436 | 1,669,743 | 4.61% | 231 → 233 | 31.2 → 33.4 |
+| flights | 8,162,280 | 8,138,450 | 0.29% | 1,965 → 1,996 | 195 → 204 |
+| flight_models | 9,580,472 | 9,556,642 | 0.25% | 2,375 → 2,411 | 220 → 214 |
+| storm_tracks | 593,755 | 592,596 | 0.20% | 60.3 → 64.2 | 8.5 → 9.6 |
+| diamonds | 7,261,722 | 7,257,187 | 0.06% | 627 → 630 | 45.1 → 42.4 |
+| livestock | 130,411 | 130,355 | 0.04% | 13.6 → 14.9 | 1.9 → 2.0 |
+| health_survey | 2,770,833 | 2,769,657 | 0.04% | 2,640 → 2,699 | 52.9 → 53.1 |
+| github_events | 2,959,985 | 2,959,012 | 0.03% | 301 → 307 | 56.9 → 55.5 |
+| clinical_trial | 774,497 | 774,467 | 0.00% | 1,845 → 1,877 | 122 → 123 |
+| All 29 | 161,814,826 | 161,384,962 | 0.27% | 19,877 → 20,314 | 1,609 → 1,633 |
+
+The columns that gained most, in bytes before and after: the health
+records' `STOP` from its differences from `START`, 136,628 → 29,743;
+their `DATE` and `START` from their steps, 139,092 → 71,455 and
+104,546 → 60,044; the bike trips' `ended` from `started`, 154,229 →
+84,050, with no context; the event log's timestamps from their steps,
+36,579 → 23,573. Doubles of dates and
+times in whole seconds make up 335 KB of the 419 KB that the probe below
+found.
+
+The commutes table gains nothing. Its counts are sums of each other, but
+the contexts already capture that: `SA01` takes 43,011 bytes from its
+values and 43,031 from its differences from `S000`.
+
+What was tried, with a probe at 4cd2cad that coded each column of whole
+numbers from its values, its steps, and its differences from each of the
+eight newest whole context keys, every one in full, and kept the
+smallest:
+
+- **Steps only.** 161,500,017 bytes (0.19%), in 23.3 s of saves against
+  21.7 s on main. With differences, 161,283,293 (0.33%) in 32.1 s.
+- **Screening.** Of the probe's 419 KB, the best candidate by the bits
+  of its sample with no context finds 379 KB, and the best two 397 KB.
+- **The gate.** With no gate, the workspaces came to 161,356,329 bytes in
+  24.2 s of saves. On the 14 workspaces with a coded transform or a
+  slower save, the gate keeps 400 KB of the 429 KB they gain (93%) and
+  saves in 13.5 s instead of 14.7 (main: 12.8 s). Trying in full what
+  the sample puts at up to 1.25 times the values kept 416 KB in 13.8 s.
+
 ## How fast a column decodes
 
 A coded column is decoded a row at a time, from counts that the rows
@@ -403,9 +514,9 @@ Two changes of the coded layout were measured and left:
   strings by what it saves on the labels: about a byte a label for 6,000
   labels of ten characters in order, and coding still won each of six
   such tables by 9.8% or more.
-- **Steps and differences** (#486). The issue's prototype could code a
-  whole-number column's steps, or its difference from an earlier
-  whole-number column. The commutes table's counts are sums of each
-  other, which may be some of its remaining gap.
+- **More than one transform in full.** Trying the best two of the
+  screen in full, instead of the best one, would have found 397 KB of
+  the probe's 419 KB, where the best one finds 379 KB, at the cost of a
+  second trial for every column of whole numbers.
 - **Segments decoded interleaved** (#487). Measured for size only, in
   "How fast a column decodes" above.

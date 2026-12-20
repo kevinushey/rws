@@ -1250,6 +1250,61 @@ static int initialization_fails(void)
 }
 #endif
 
+#if (defined(__aarch64__) || defined(__x86_64__)) && (defined(__GNUC__) || defined(__clang__))
+#define FLUSHES_SUBNORMALS 1
+#ifdef __x86_64__
+#include <xmmintrin.h>
+#endif
+
+/* Treat subnormals as zero, in comparisons and arithmetic, as a program
+   that embeds R can. Returns the setting to restore. */
+static uint64_t flush_subnormals(void)
+{
+#ifdef __aarch64__
+  uint64_t fpcr;
+  __asm__ __volatile__("mrs %0, fpcr" : "=r"(fpcr));
+  __asm__ __volatile__("msr fpcr, %0" : : "r"(fpcr | (UINT64_C(1) << 24)));
+  return fpcr;
+#else
+  unsigned csr = _mm_getcsr();
+  _mm_setcsr(csr | 0x8040); /* flush to zero, and denormals are zero */
+  return csr;
+#endif
+}
+
+static void restore_subnormals(uint64_t setting)
+{
+#ifdef __aarch64__
+  __asm__ __volatile__("msr fpcr, %0" : : "r"(setting));
+#else
+  _mm_setcsr((unsigned) setting);
+#endif
+}
+
+/* A column with a subnormal is not one of whole numbers, which a writer
+   that sees it as zero could code from its steps, or from its differences
+   from it, without it (#486). */
+static int flushed_subnormals_fail(void)
+{
+  SEXP x = PROTECT(evaluate(
+    "local({ set.seed(1); k <- sample(c(-3, -1, 1, 3), 32768L, TRUE); start <- 1e6 + cumsum(k); "
+    "end <- start + sample(c(60, 120, 180), 32768L, TRUE); "
+    "start[c(100, 200)] <- c(2^-1074, 2^-1073); end[200] <- 0; data.frame(start, end) })",
+    R_BaseEnv
+  ));
+  uint64_t setting = flush_subnormals();
+  SEXP bytes = PROTECT(rws_serialize(x, &compact));
+  restore_subnormals(setting);
+
+  SEXP y = PROTECT(rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes)));
+  int failed = !R_compute_identical(x, y, 3);
+  if (failed)
+    printf("FAILED: subnormals treated as zero changed a table's doubles\n");
+  UNPROTECT(3);
+  return failed;
+}
+#endif
+
 static SEXP read_under_rounding(void* data)
 {
   SEXP bytes = data;
@@ -1275,7 +1330,8 @@ static int rounding_fails(void)
     Rf_error("cannot restore the rounding mode");
 
   evaluate(
-    "Sys.unsetenv(c('RWS_GRID', 'RWS_PATCHES', 'RWS_SCALES', 'RWS_DELTA', 'RWS_LINEAR', 'RWS_DERIVED'))",
+    "Sys.unsetenv(c('RWS_GRID', 'RWS_PATCHES', 'RWS_SCALES', 'RWS_DELTA', 'RWS_LINEAR', 'RWS_DERIVED', "
+    "'RWS_CONTEXTS', 'RWS_CONTEXT_STEPS'))",
     R_BaseEnv
   );
   SEXP cases = PROTECT(evaluate(
@@ -1287,13 +1343,18 @@ static int rounding_fails(void)
     "list(k, (3 * k + sample(-2:2, length(k), TRUE)) / 100), "
     "local({ y <- stats::rnorm(32768L); r <- stats::rnorm(32768L); list(y, r, y + r) }), "
     "local({ m <- matrix(stats::rnorm(32768L), 4096L, 8L); list(m, scale(m)) }), "
+    "local({ set.seed(1); k <- sample(c(-3, -1, 1, 3), 32768L, TRUE); start <- cumsum(k); "
+    "data.frame(start = start, end = start + sample(c(1, 2, 3), 32768L, TRUE)) }), "
     "rep(c(-1, 0, 1), 10000)) })", R_BaseEnv
   ));
   /* Ordinary decimals, grids, patches, scales, deltas, a linear column,
      the sum of two columns, a matrix less one recycled table and over
-     another, and whole numbers that must retain positive zero. */
+     another, coded steps and differences that come to zero, and whole
+     numbers that must retain positive zero. A reader may refuse the
+     decimals under directed rounding, but must read the last two. */
   uint64_t flags[] = {
-    0, 1u << 18, 1u << 8, 1u << 19, 1u << 10, 1u << 13, UINT64_C(1) << 35, UINT64_C(1) << 40, 0
+    0, 1u << 18, 1u << 8, 1u << 19, 1u << 10, 1u << 13, UINT64_C(1) << 35, UINT64_C(1) << 40,
+    UINT64_C(1) << 48, 0
   };
   int compare_bits = 3; /* num.eq = FALSE, single.NA = FALSE, including on R 3.6 */
   int modes[] = {
@@ -1305,6 +1366,7 @@ static int rounding_fails(void)
   int failed = 0;
   for (R_xlen_t i = 0; i < XLENGTH(cases); i++) {
     SEXP x = VECTOR_ELT(cases, i);
+    int whole = i >= XLENGTH(cases) - 2;
     SEXP bytes = PROTECT(rws_serialize(x, &compact));
 #if defined(FLT_EVAL_METHOD) && FLT_EVAL_METHOD == 0 && !defined(__FAST_MATH__)
     if ((header_features(bytes) & flags[i]) != flags[i]) {
@@ -1323,8 +1385,8 @@ static int rounding_fails(void)
       if (fesetround(FE_TONEAREST))
         Rf_error("cannot restore the rounding mode");
       SEXP out = PROTECT(read_under_rounding(directed));
-      if ((!caught && !R_compute_identical(x, y, compare_bits)) ||
-          (caught && i == XLENGTH(cases) - 1) || !R_compute_identical(x, out, compare_bits))
+      if ((!caught && !R_compute_identical(x, y, compare_bits)) || (caught && whole) ||
+          !R_compute_identical(x, out, compare_bits))
         failed = 1;
       UNPROTECT(3);
     }
@@ -1618,6 +1680,9 @@ static void run(void* data)
     || metadata_fails()
 #if defined(FE_DOWNWARD) && defined(FE_TONEAREST)
     || rounding_fails()
+#endif
+#ifdef FLUSHES_SUBNORMALS
+    || flushed_subnormals_fail()
 #endif
     || poll_fails() || pairlist_root_fails() || nested_write_fails();
 #ifdef RWS_TEST_WRAP_FSYNC

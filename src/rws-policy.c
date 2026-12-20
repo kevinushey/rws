@@ -69,6 +69,8 @@ rws_compression_policy rws_policy_for(rws_compression mode)
   policy.try_selections = try_method(mode, "RWS_MATRIX_SELECTIONS");
   policy.try_derived = try_method(mode, "RWS_DERIVED");
   policy.try_contexts = try_method(mode, "RWS_CONTEXTS");
+  /* steps and differences come with the trial unless the switch is 0 */
+  policy.try_context_steps = policy.try_contexts && search_method(mode, "RWS_CONTEXT_STEPS", RWS_FULL) == RWS_FULL;
   policy.try_radix = try_method(mode, "RWS_RADIX");
   policy.try_aligned = search_method(mode, "RWS_ALIGN", RWS_SAMPLE);
   policy.try_hex = search_method(mode, "RWS_HEX", RWS_FULL) == RWS_FULL;

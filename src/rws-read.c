@@ -798,7 +798,7 @@ static SEXP read_atomic(rws_reader* r, uint8_t tag, SEXPTYPE type, size_t elemen
   if (length == RWS_CONTEXT_MARKER) {
     if (type != LGLSXP && type != INTSXP && type != REALSXP)
       rws_corrupt("invalid coded column");
-    length = rws_context_shape(r, &coded);
+    length = rws_context_shape(r, &coded, kind);
   } else if (length == RWS_SELECTION_MARKER) {
     if (!(r->block_versions & RWS_VERSION_MATRIX_SELECTIONS) || (type != REALSXP && type != INTSXP))
       rws_corrupt("invalid matrix selection");
@@ -1180,7 +1180,7 @@ static RWS_NOINLINE SEXP read_character(rws_reader* r, uint8_t tag)
   }
   rws_context_plan coded = { 0 };
   if (dictionary && length == RWS_CONTEXT_MARKER)
-    length = rws_context_shape(r, &coded);
+    length = rws_context_shape(r, &coded, RWS_STR_DICT);
   R_xlen_t n = rws_check_count(r, length, dictionary && !r->chunks && !coded.rows ? sizeof(uint32_t) : 1);
   SEXP x = PROTECT(Rf_allocVector(STRSXP, n));
   R_xlen_t id = begin(r, x, tag);

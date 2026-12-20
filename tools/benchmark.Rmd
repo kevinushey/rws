@@ -354,6 +354,7 @@ local(envir = attach(list(threads = params$threads, iterations = params$iteratio
       "RWS_MISSING_MASKS",      "Missing masks",
       "RWS_ROW_MAPS",           "Row maps",
       "RWS_CONTEXTS",           "Column contexts",
+      "RWS_CONTEXT_STEPS",      "Column steps and differences",
       "RWS_LARGE_DICTIONARIES", "Large dictionaries",
       "RWS_STRING_DELTAS",      "String deltas",
       "RWS_STRING_PLANES",      "String planes",

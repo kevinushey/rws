@@ -534,7 +534,7 @@ static void write_atomic(
          what the layouts below have to come under, as for a replay. */
       size_t coded = SIZE_MAX;
       if (!written && column && !rows && kind != RWS_CPLX && kind != RWS_RAW)
-        coded = rws_plan_contexts(w, data, (size_t) n, width, &cost);
+        coded = rws_plan_contexts(w, data, (size_t) n, width, kind, &cost);
       size_t rival = replay < coded ? replay : coded;
       /* Values that repeat far apart, as fitted values and residuals do,
          can take a dictionary as a matrix of one column, a matrix's values

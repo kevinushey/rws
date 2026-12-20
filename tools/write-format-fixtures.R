@@ -132,6 +132,7 @@ rws_write(fixture_wide_rows(), path("wide-rows"), "compact")
 rws_write(fixture_quotients(), path("quotients"), "compact")
 rws_write(fixture_contexts(), path("contexts"), "compact")
 rws_write(fixture_large_contexts(), path("large-contexts"), "compact")
+rws_write(list(events = fixture_context_steps(), mapped = fixture_mapped_steps()), path("context-steps"), "compact")
 
 # A QR matrix as this platform's qr() leaves it comes back only as these
 # bytes say, so the test has their checksum to go by.

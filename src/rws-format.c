@@ -79,6 +79,8 @@ rws_header rws_decode_header(rws_reader* r)
     rws_corrupt("long keys require derived columns or matrix selections");
   if ((extensions & RWS_VERSION_RATIOS) && !(extensions & RWS_VERSION_DERIVED))
     rws_corrupt("column quotients require derived columns");
+  if ((extensions & RWS_VERSION_CONTEXT_STEPS) && !(extensions & RWS_VERSION_CONTEXTS))
+    rws_corrupt("coded steps require coded columns");
   if ((extensions & RWS_VERSION_PREFIX_RUNS) && !(extensions & RWS_VERSION_PREFIX))
     rws_corrupt("prefix runs require text prefixes");
   if ((extensions & RWS_VERSION_MAPPED_KEYS) &&

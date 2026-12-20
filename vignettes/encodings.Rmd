@@ -83,6 +83,7 @@ its header when it uses the encoding.
 | Missing masks | — | opt-in | yes | `RWS_MISSING_MASKS` | 20 |
 | Row maps | — | opt-in | yes | `RWS_ROW_MAPS` | 30, 36 |
 | Column contexts | — | opt-in | yes | `RWS_CONTEXTS` | 46, 47 |
+| Column steps and differences | — | opt-in | yes | `RWS_CONTEXT_STEPS` | 14, 37, 46, 48 |
 | **Strings and text** | | | | | |
 | Local string dictionaries | yes | yes | yes | | 2 |
 | Large dictionaries | — | opt-in | yes | `RWS_LARGE_DICTIONARIES` | 2, 4 |
@@ -107,7 +108,9 @@ of equal payloads, so `RWS_DEDUP_PAYLOADS=0` turns both off. Group
 lookup needs the full prediction search, so trying it
 in balanced mode takes both `RWS_GROUP_LOOKUP=1` and `RWS_PREDICT=1`.
 `RWS_MATRIX_ROWS=0` disables both row dictionaries and wide matrices,
-and leaves replayed QR matrices to `RWS_QR`. For the row
+and leaves replayed QR matrices to `RWS_QR`. `RWS_CONTEXTS=0` turns off
+column steps and differences as well. Trying them in balanced mode takes
+`RWS_CONTEXTS=1`, and differences also take `RWS_DERIVED=1`. For the row
 dictionaries, `RWS_MATRIX_ROWS=1` keeps the sample but tries blocks of
 under two bits per element, which balanced mode otherwise skips. A build
 without exact IEEE 754 double division skips the grid, per-element
@@ -154,6 +157,7 @@ still costs the time of its trial.
 | Missing masks | compact | 10 logical columns sharing NAs | 193,509 | 109,629 | 43% | 18.6 → 46.4 | 0.4 → 3.4 |
 | Row maps | compact | table and a sorted copy | 4,662,489 | 2,756,386 | 41% | 34.1 → 38.1 | 1.4 → 1.4 |
 | Column contexts | compact | random tests and visits, a unit by test and a flag by visit | 272,161 | 249,006 | 9% | 24.9 → 48.4 | 1.7 → 3.5 |
+| Column steps and differences | compact | visits a few common gaps apart, each a few common durations long | 539,202 | 336,202 | 38% | 25.7 → 36.3 | 1.4 → 10.3 |
 | Large dictionaries | compact | 8,000 labels after 100,000 strings | 440,357 | 383,793 | 13% | 22.8 → 25.3 | 3.7 → 3.5 |
 | String deltas | balanced | identifiers and a sorted half | 870,458 | 647,998 | 26% | 11.0 → 10.5 | 21.8 → 21.0 |
 | String planes | balanced | phone numbers | 924,884 | 708,835 | 23% | 9.8 → 13.9 | 17.7 → 15.9 |
@@ -322,6 +326,14 @@ a row at a time, so a file that uses them loads more slowly. On the
 clinical trial tables of the benchmark, the file went from 1.6 MB to
 0.77 MB, and loading took 1.5 times as long
 ([contexts.md](https://github.com/kevinushey/rws/blob/main/tools/contexts.md)).
+**Column steps and differences** number such a column of whole numbers
+by its steps, or by its differences from an earlier column of as many
+rows, and code those: the times of a sorted event log, whose gaps take a
+few values, or the end of a visit, which is one of a few durations
+after its start. Integer columns qualify, and double columns of whole
+numbers of at most 2^52, such as dates and times in whole seconds. On
+the synthetic health records of the benchmark, the file went from
+2.38 MB to 2.10 MB, and loading took 1.5 times as long.
 
 These encodings keep a bounded history of earlier columns on both
 sides: up to 20 MiB of keys for grouping, linear prediction and mixed
