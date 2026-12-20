@@ -473,6 +473,12 @@ test_that("column blocks have independent decoding examples and validate their h
   expected <- c(13L, 5L, 9L, 1L) + rep(0:3, each = 4)
   expect_identical(rws_unserialize(bytes), list(a, b, expected))
 
+  # Skip two constant low bytes before the first radix pass. Ties
+  # in the primary key must still keep the secondary key's order.
+  wide <- b * 65536L
+  bytes <- block(0, keys, list(a, wide), frame = frame)
+  expect_identical(rws_unserialize(bytes), list(a, wide, expected))
+
   # Sixteen rows fit sixteen buckets. Check stability on both sides
   # of that boundary and signed ordering across the full integer range.
   expected <- c(9L, 1L) + rep(0:7, each = 2)
