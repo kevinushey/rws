@@ -22,14 +22,25 @@
 # one string. The file is a list of 'label', 'x', 'bytes' and 'result', the
 # first read, in 'directory'. Put how the bytes were written in the label:
 # it is all that the file says of that.
+#
+# If the first read or the comparison raises an error, the file is saved
+# all the same, with 'stage', "read" or "comparison", and 'error', its
+# message, and without 'result' if the read raised it. Nothing is read or
+# written a second time: the error is raised again with the file's path.
 check_round_trip <- function(label, x, bytes, write, read, same, directory = ".") {
-  result <- read(bytes)
-  if (isTRUE(same(result, x)))
+  # tryCatch() rather than withCallingHandlers(): the stack is unwound
+  # before saving, so that a read that ran out of memory or C stack has
+  # given back what saveRDS() needs
+  result <- tryCatch(read(bytes), error = function(error) {
+    stop_round_trip(list(label = label, x = x, bytes = bytes), "read", error, directory)
+  })
+  matches <- tryCatch(same(result, x), error = function(error) {
+    stop_round_trip(list(label = label, x = x, bytes = bytes, result = result), "comparison", error, directory)
+  })
+  if (isTRUE(matches))
     return(NULL)
 
-  name <- paste0("round-trip-", gsub("[^A-Za-z0-9]+", "-", label), "-")
-  path <- tempfile(name, tmpdir = directory, fileext = ".rds")
-  saveRDS(list(label = label, x = x, bytes = bytes, result = result), path)
+  path <- save_round_trip(list(label = label, x = x, bytes = bytes, result = result), directory)
 
   # a comparison that says what differs has said so once already
   second <- read(bytes)
@@ -51,5 +62,27 @@ check_round_trip <- function(label, x, bytes, write, read, same, directory = "."
     "  a second read gives what the first did: ", read_alike, "\n",
     "  a second write gives the same bytes: ", written_again, "\n",
     "  saved as ", path
+  )
+}
+
+# Saves 'saved', a list with the label, in 'directory', and returns the
+# file's path.
+save_round_trip <- function(saved, directory) {
+  name <- paste0("round-trip-", gsub("[^A-Za-z0-9]+", "-", saved$label), "-")
+  path <- tempfile(name, tmpdir = directory, fileext = ".rds")
+  saveRDS(saved, path)
+  path
+}
+
+# Saves 'saved' with the stage that raised 'error' and its message, then
+# raises it again with the file's path.
+stop_round_trip <- function(saved, stage, error, directory) {
+  saved$stage <- stage
+  saved$error <- conditionMessage(error)
+  path <- save_round_trip(saved, directory)
+  stop(
+    "'", saved$label, "' could not be checked: the ", stage, " raised an error: ", saved$error, "\n",
+    "  saved as ", path,
+    call. = FALSE
   )
 }

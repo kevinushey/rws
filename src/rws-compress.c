@@ -1956,8 +1956,12 @@ static size_t process_block(
   if (!emit) {
     /* Count the savings only if they survived subdivision and
        recycled tables. */
-    if (w->prediction.sample_savings && length + best.size == ordinary)
-      *w->prediction.sample_savings += before_sample - ordinary;
+    rws_sample_savings* savings = w->prediction.sample_savings;
+    if (savings && length + best.size == ordinary) {
+      savings->bytes += before_sample - ordinary;
+      if (ordinary < before_group)
+        savings->group_lookup = true;
+    }
     return length + best.size;
   }
   rws_features version = rws_block_version(&best, plan);

@@ -896,6 +896,8 @@ static ALWAYS_INLINE double run_levels(rws_contexts* h, const coding* k, uint32_
 static ALWAYS_INLINE double run(rws_contexts* h, const coding* k, uint32_t* symbols, size_t n, coder* c, int mode)
 {
   switch (k->levels) {
+  case 0:
+    return run_levels(h, k, symbols, n, c, mode, 0);
   case 1:
     return run_levels(h, k, symbols, n, c, mode, 1);
   case 2:
@@ -1201,29 +1203,22 @@ static void release_model(rws_contexts* h)
   h->members = (table64) { 0 };
 }
 
-/*
- * Choose contexts for the numbers in h->symbols, of h->chosen, and code
- * them into h->out, if the sample says they can come under 'budget'
- * bytes. Returns what the header and the coded numbers take, or SIZE_MAX.
- */
-static size_t code_under(rws_writer* w, size_t n, size_t budget, unsigned width)
+/* Keep the coded bytes while another plan is tried, or take them back. */
+static void swap_coded(rws_contexts* h)
+{
+  uint8_t* out = h->out;
+  size_t out_room = h->out_room;
+  h->out = h->kept_out;
+  h->out_room = h->kept_out_room;
+  h->kept_out = out;
+  h->kept_out_room = out_room;
+}
+
+/* What the header and coded numbers of 'p' take, or SIZE_MAX if the
+   column expands too much for the reader. */
+static size_t code_plan(rws_writer* w, plan* p, size_t n, unsigned width)
 {
   rws_contexts* h = w->histories.contexts;
-  plan* p = &h->chosen;
-  size_t sampled;
-  double bits = choose(h, p, n, &sampled);
-  /* With thousands of groups the sample pays for learning each one
-     over far fewer rows than the column does. Screen against the blocks
-     before group lookup (#494), sparse blocks (#503, #501) and runs
-     (#505). The final comparison has to beat the actual blocks. */
-  if (w->prediction.sample_savings) {
-    budget += *w->prediction.sample_savings;
-    if (w->stats)
-      w->stats->context_allowance += *w->prediction.sample_savings;
-  }
-  if (bits / 8 * ((double) n / (double) sampled) >= (double) budget)
-    return SIZE_MAX;
-
   coding k = coding_of(p, p->model);
   for (unsigned j = 0; j < p->levels; j++)
     k.ids[j] = p->picks[j] ? h->keys[p->picks[j] - 1].ids : NULL;
@@ -1244,6 +1239,54 @@ static size_t code_under(rws_writer* w, size_t n, size_t budget, unsigned width)
   if (expanded > (uint64_t) rws_binary_cost(w, h->out, p->coded, least) * RWS_MAX_EXPANSION)
     return SIZE_MAX;
   return header_size(p) + p->coded;
+}
+
+/*
+ * Choose contexts for the numbers in h->symbols, of h->chosen, and code
+ * them into h->out, if the sample says they can come under 'budget'
+ * bytes. Returns what the header and the coded numbers take, or SIZE_MAX.
+ */
+static size_t code_under(rws_writer* w, size_t n, size_t budget, unsigned width)
+{
+  rws_contexts* h = w->histories.contexts;
+  plan* p = &h->chosen;
+  size_t sampled;
+  double bits = choose(h, p, n, &sampled);
+  /* With thousands of groups the sample pays for learning each one
+     over far fewer rows than the column does. Screen against the blocks
+     before group lookup (#494), sparse blocks (#503, #501) and runs
+     (#505). The final comparison has to beat the actual blocks. */
+  const rws_sample_savings* savings = w->prediction.sample_savings;
+  if (savings) {
+    budget += savings->bytes;
+    if (w->stats)
+      w->stats->context_allowance += savings->bytes;
+  }
+  if (bits / 8 * ((double) n / (double) sampled) >= (double) budget)
+    return SIZE_MAX;
+
+  size_t size = code_plan(w, p, n, width);
+  /* A lookup that won a block suggests that a key alone predicts the
+     values. The sample may have picked the preceding row first, splitting
+     the same key over many contexts. Try the key on its own, with the
+     largest weight for repeats. A transform can already have bytes kept
+     for the values, and the lookup was for the values in any case. */
+  if (savings && savings->group_lookup && p->transform == VALUES && p->levels == 2 && p->picks[0] == 0) {
+    if (w->stats)
+      w->stats->single_key_trials++;
+    plan single = *p;
+    single.picks[0] = p->picks[1];
+    single.levels = 1;
+    single.model = 2;
+    swap_coded(h);
+    size_t one = code_plan(w, &single, n, width);
+    if (one < size) {
+      *p = single;
+      return one;
+    }
+    swap_coded(h);
+  }
+  return size;
 }
 
 /* What the indices of a dictionary take as write_dictionary() writes them
@@ -1475,13 +1518,7 @@ static unsigned transform_candidates(rws_writer* w, uint8_t kind, size_t n, cons
    take it back. */
 static void swap_kept(rws_contexts* h)
 {
-  uint8_t* out = h->out;
-  size_t out_room = h->out_room;
-  h->out = h->kept_out;
-  h->out_room = h->kept_out_room;
-  h->kept_out = out;
-  h->kept_out_room = out_room;
-
+  swap_coded(h);
   uint32_t* firsts = h->firsts;
   size_t firsts_room = h->firsts_room;
   h->firsts = h->kept_firsts;
@@ -1571,7 +1608,7 @@ size_t rws_plan_contexts(rws_writer* w, const uint8_t* data, size_t n, unsigned 
     return SIZE_MAX;
 
   rws_contexts* h = w->histories.contexts;
-  size_t saved = 0;
+  rws_sample_savings saved = { 0 };
   w->prediction.sample_savings = &saved;
   size_t size = plan_numbers(w, h, data, data, n, width, literal, SIZE_MAX, VALUES, 0);
   if (w->policy.try_context_steps && (kind == RWS_INT || kind == RWS_REAL))
@@ -1684,7 +1721,7 @@ bool rws_plan_context_indices(rws_writer* w, const SEXP* strings, size_t n, cons
     return false;
 
   number_indices(w, strings, n, table, distinct);
-  size_t saved = 0;
+  rws_sample_savings saved = { 0 };
   w->prediction.sample_savings = &saved;
   size_t literal = rws_planned_index_blocks(w);
   size_t size = code_indices(w, n, literal);

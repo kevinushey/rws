@@ -309,6 +309,7 @@ typedef struct rws_diagnostics {
   size_t text_trials;
   size_t decimal_conversions;
   size_t context_allowance;
+  size_t single_key_trials;
 } rws_diagnostics;
 
 /* The number of bytes that 'count' elements of 'bits' bits each pack into. */
@@ -675,12 +676,19 @@ typedef struct rws_array {
   const double* scale;  /* and divided each by */
 } rws_array;
 
+/* Only a group lookup win suggests trying a context key on its own.
+   Other block trials can also raise the sample's budget. */
+typedef struct rws_sample_savings {
+  size_t bytes;
+  bool group_lookup;
+} rws_sample_savings;
+
 /* Active only while encoding one payload. A dictionary can advance
    the histories between blocks. Each trial sees fixed key positions. */
 typedef struct rws_prediction {
   size_t key_rows;
   size_t group_rows;
-  size_t* sample_savings; /* while costing blocks for the context sample */
+  rws_sample_savings* sample_savings;
   size_t column_rows;
   size_t derived_rows;
   size_t start;
