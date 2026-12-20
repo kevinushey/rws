@@ -605,8 +605,8 @@ static void hold_in_progress(rws_writer* w)
 }
 
 /* A callback can change an earlier vector by reference or drop the
-   last binding that keeps it alive. Only balanced and compact keep
-   histories for later comparisons, but every mode can borrow bytes. */
+   last binding that keeps it alive. Compressed modes can keep histories
+   for later comparisons, and every mode can borrow bytes. */
 void rws_writer_before_callback(rws_writer* w)
 {
   hold_in_progress(w);

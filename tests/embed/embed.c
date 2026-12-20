@@ -294,14 +294,13 @@ static const struct {
   { RWS_COMPRESS_COMPACT, "compact" },
 };
 
-/* In the flags byte, bit 0 marks compression and bit 5 payload reuse,
-   which fast mode never looks for and compact mode always does.
-   'balanced' is what balanced mode's sample finds in 'object'. Where the
+/* In the flags byte, bit 0 marks compression and bit 5 payload reuse.
+   'balanced' and 'fast' give the flags expected for those modes. Where the
    R package is there to compare with, each mode must also write what
    the R function writes in the same mode. */
-static int compression_case_fails(SEXP object, int balanced)
+static int compression_case_fails(SEXP object, int balanced, int fast)
 {
-  const int expected[] = { 0x00, balanced, 0x01, 0x21 };
+  const int expected[] = { 0x00, balanced, fast, 0x21 };
   SEXP env = PROTECT(new_workspace());
   Rf_defineVar(Rf_install("object"), object, env);
   int compare = getenv("RWS_TEST_PACKAGE") != NULL;
@@ -396,8 +395,12 @@ static int compression_fails(void)
     "list(list(x, x[]), list(x, replace(x, 100L, -1L), x[])) })",
     R_BaseEnv
   ));
-  int failed = compression_case_fails(VECTOR_ELT(cases, 0), 0x21)
-    || compression_case_fails(VECTOR_ELT(cases, 1), 0x01);
+  int failed = compression_case_fails(VECTOR_ELT(cases, 0), 0x21, 0x21)
+    || compression_case_fails(VECTOR_ELT(cases, 1), 0x01, 0x01);
+  /* Only balanced mode can switch from the sample to the full search. */
+  evaluate("Sys.setenv(RWS_DEDUP_PAYLOADS = '1')", R_BaseEnv);
+  failed |= compression_case_fails(VECTOR_ELT(cases, 1), 0x21, 0x01);
+  evaluate("Sys.unsetenv('RWS_DEDUP_PAYLOADS')", R_BaseEnv);
   UNPROTECT(1);
   return failed;
 }
@@ -759,7 +762,7 @@ static void drop_value(void)
   );
 }
 
-/* A file writer in fast mode polls between blocks of a vector, so R code
+/* Without payload reuse a fast file writer polls between blocks, so R code
    can drop the last reference to it while the rest is still to be read.
    The padding puts the poll there, as in fast_poll_fails(). */
 static int fast_drop_fails(void)
@@ -1009,9 +1012,9 @@ static int poll_kinds_fail(void)
 
   /* Disabling payload reuse leaves borrowing and prediction enabled. */
   evaluate("Sys.setenv(RWS_DEDUP_PAYLOADS = '0')", R_BaseEnv);
-  int failed = poll_cases_fail();
+  int failed = poll_cases_fail() || fast_drop_fails();
   evaluate("Sys.unsetenv('RWS_DEDUP_PAYLOADS')", R_BaseEnv);
-  return failed || fast_poll_fails() || fast_drop_fails();
+  return failed || fast_poll_fails();
 }
 
 #if defined(FE_DOWNWARD) && defined(FE_TONEAREST)

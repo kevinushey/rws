@@ -49,12 +49,14 @@ test_that("unrelated tables, reverse subsets and disabled modes keep the ordinar
     expect_identical(rws_unserialize(ordinary), input)
   }
   for (mode in c("fast", "none", "balanced")) {
-    Sys.unsetenv("RWS_ROW_MAPS")
+    Sys.setenv(RWS_ROW_MAPS = 0)
     expect_false(has_row_map(rws_serialize(list(d, sub), mode)))
-    Sys.setenv(RWS_ROW_MAPS = 1)
+    Sys.unsetenv("RWS_ROW_MAPS")
     bytes <- rws_serialize(list(d, sub), mode)
     expect_identical(has_row_map(bytes), mode == "balanced")
     expect_identical(rws_unserialize(bytes), list(d, sub))
+    Sys.setenv(RWS_ROW_MAPS = 1)
+    expect_identical(rws_serialize(list(d, sub), mode), bytes)
   }
 })
 

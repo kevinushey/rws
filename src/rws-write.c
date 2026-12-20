@@ -378,8 +378,8 @@ static int find_payload(const rws_payloads* cache, uint8_t kind, const uint8_t* 
     if (entry->size != size || entry->kind != kind || entry->hash != *hash)
       continue;
 
-    /* Many sparse columns can agree on every sample. In balanced mode
-       spend at most one full comparison, on the most recent candidate. */
+    /* Many sparse columns can agree on every sample. A sampled search
+       spends at most one full comparison, on the most recent candidate. */
     if (memcmp(data, entry->data, size) != 0) {
       if (sample)
         break;

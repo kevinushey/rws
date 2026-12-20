@@ -786,7 +786,8 @@ typedef struct rws_writer {
    even when the search for repeated payloads is turned off. */
 static inline bool rws_writer_guards_payloads(const rws_writer* w)
 {
-  return w->policy.mode == RWS_BALANCED || w->policy.mode == RWS_COMPACT;
+  return w->policy.try_payloads != RWS_SKIP ||
+         w->policy.mode == RWS_BALANCED || w->policy.mode == RWS_COMPACT;
 }
 
 /* Record a boundary without flushing or changing compression choices. */

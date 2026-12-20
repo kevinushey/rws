@@ -1,11 +1,11 @@
 # Rows or columns of an earlier matrix
 
 A training set, a test set and a subset of samples are rows or columns
-of a matrix that the workspace also holds. Compact mode writes such a
-matrix as a selection of the earlier one's lines
+of a matrix that the workspace also holds. Balanced and compact modes
+can write such a matrix as a selection of the earlier one's lines
 ([#460](https://github.com/kevinushey/rws/issues/460)). Set
-`RWS_MATRIX_SELECTIONS=0` to skip the search or `RWS_MATRIX_SELECTIONS=1`
-to try it in balanced mode. Fast and uncompressed writes skip it.
+`RWS_MATRIX_SELECTIONS=0` to skip the search. Fast and uncompressed
+writes skip it.
 Readers need no switch. A file sets feature bit 41 only when it contains
 a selection, so older readers reject such a file before restoring any
 bindings. A selection of a source over 24 MiB sets bit 31 as well.

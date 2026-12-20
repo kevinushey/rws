@@ -1064,6 +1064,9 @@ static size_t subdivision(
   if (winner < n / SPLIT_MIN_SHARE)
     return 0;
 
+  /* With no plan, a single packable stretch seldom pays for trying
+     every 8 KiB block. Balanced mode asks for a second one. */
+  unsigned needed = plan == NULL && w->policy.mode == RWS_BALANCED ? 2 : 1;
   for (size_t i = 0; i < 4; i++) {
     size_t offset = i * (n / width / 4) * width;
     rws_packing local;
@@ -1071,7 +1074,7 @@ static size_t subdivision(
       continue;
 
     bool narrower = plan == NULL || local.bits + 4 < plan->bits;
-    if (narrower && rws_packed_size(n / width, local.bits) < winner)
+    if (narrower && rws_packed_size(n / width, local.bits) < winner && --needed == 0)
       return plan == NULL ? MIN_SPLIT_STEP : 32768;
   }
   return 0;

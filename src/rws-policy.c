@@ -2,8 +2,8 @@
 
 #include "rws-internal.h"
 
-/* Fast skips optional searches. An explicit switch bypasses the
-   balanced sampling policy so each method can be measured in isolation. */
+/* An explicit switch bypasses the balanced sampling policy so each
+   method can be measured in isolation. Fast never runs these trials. */
 static rws_search search_method(rws_compression mode, const char* name, rws_search balanced)
 {
   if (mode == RWS_FAST)
@@ -19,6 +19,13 @@ static rws_search search_method(rws_compression mode, const char* name, rws_sear
 static bool try_method(rws_compression mode, const char* name)
 {
   return search_method(mode, name, RWS_SKIP) == RWS_FULL;
+}
+
+/* Searches cheap enough for fast mode have only an opt-out. */
+static bool enabled(const char* name)
+{
+  const char* value = getenv(name);
+  return value == NULL || strcmp(value, "0") != 0;
 }
 
 /* An index holds positions in a sorted dictionary. In compact mode it
@@ -65,9 +72,9 @@ rws_compression_policy rws_policy_for(rws_compression mode)
   policy.try_group = try_method(mode, "RWS_GROUP");
   policy.try_group_lookup = policy.try_predict == RWS_FULL && try_method(mode, "RWS_GROUP_LOOKUP");
   policy.try_linear = try_method(mode, "RWS_LINEAR");
-  policy.try_row_maps = try_method(mode, "RWS_ROW_MAPS");
-  policy.try_selections = try_method(mode, "RWS_MATRIX_SELECTIONS");
-  policy.try_derived = try_method(mode, "RWS_DERIVED");
+  policy.try_row_maps = search_method(mode, "RWS_ROW_MAPS", RWS_FULL) == RWS_FULL;
+  policy.try_selections = search_method(mode, "RWS_MATRIX_SELECTIONS", RWS_FULL) == RWS_FULL;
+  policy.try_derived = search_method(mode, "RWS_DERIVED", RWS_FULL) == RWS_FULL;
   policy.try_contexts = try_method(mode, "RWS_CONTEXTS");
   /* steps and differences come with the trial unless the switch is 0 */
   policy.try_context_steps = policy.try_contexts && search_method(mode, "RWS_CONTEXT_STEPS", RWS_FULL) == RWS_FULL;
@@ -83,13 +90,12 @@ rws_compression_policy rws_policy_for(rws_compression mode)
   policy.text_zstd = try_method(mode, "RWS_TEXT_ZSTD");
   policy.plain_frames = mode == RWS_COMPACT ? RWS_FULL : RWS_SKIP;
 
-  /* The fixed sample of string references is cheap enough for fast
-     mode too. Only the explicit opt-out disables it. */
-  const char* deltas = getenv("RWS_STRING_DELTAS");
-  policy.try_string_deltas = deltas == NULL || strcmp(deltas, "0") != 0;
-
-  policy.try_payloads = search_method(mode, "RWS_DEDUP_PAYLOADS", RWS_SAMPLE);
-  policy.try_transpose = policy.try_payloads != RWS_SKIP &&
-                         search_method(mode, "RWS_TRANSPOSE", RWS_FULL) == RWS_FULL;
+  policy.try_string_deltas = enabled("RWS_STRING_DELTAS");
+  /* Even an explicit request for full hashes leaves fast mode sampled. */
+  if (mode == RWS_FAST)
+    policy.try_payloads = enabled("RWS_DEDUP_PAYLOADS") ? RWS_SAMPLE : RWS_SKIP;
+  else
+    policy.try_payloads = search_method(mode, "RWS_DEDUP_PAYLOADS", RWS_SAMPLE);
+  policy.try_transpose = policy.try_payloads != RWS_SKIP && enabled("RWS_TRANSPOSE");
   return policy;
 }
