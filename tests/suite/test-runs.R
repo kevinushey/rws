@@ -2,7 +2,8 @@ test_that("compact separates numeric run lengths from their values", {
   scope_envvars(compression_switches)
   set.seed(1)
   x <- rep(rnorm(10000), times = sample(5:20, 10000, replace = TRUE))
-  sorted <- sort(sample.int(10000L, length(x), TRUE))
+  # Drop sort()'s wrapper before comparing the file and memory writers.
+  sorted <- sort(sample.int(10000L, length(x), TRUE)) + 0L
   observed <- c(TRUE, runif(length(x) - 1L) < 0.1)
   carried <- rnorm(sum(observed))[cumsum(observed)]
   fixed <- rep(rnorm(10000), each = 12L)
