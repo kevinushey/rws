@@ -819,8 +819,8 @@ distinct values. Those cases stay separate from the workspace totals.
 
 These are proposed thresholds for including a trial in a mode. A failure
 is a reason to investigate. It does not change the writer or reader.
-The scorecard covers `r length(corpus)` workspaces and
-`r iterations` timed runs per setting. Use at least five runs for timing
+We timed each setting `r if (iterations == 1) "once" else paste(iterations, "times")`
+on each of `r length(corpus)` workspaces. Use at least five runs for timing
 comparisons, preferably on an idle machine. A subset of the corpus gives
 a preliminary result only.
 

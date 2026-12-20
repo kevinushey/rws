@@ -180,12 +180,17 @@ local({
   dir <- tempfile()
   dir.create(dir)
   on.exit(unlink(dir, recursive = TRUE))
-  trials <- data.frame(switch = c("changed", "unchanged"), compact = TRUE)
+  trials <- data.frame(
+    switch = c("changed", "unchanged", "opt_in", "unavailable"),
+    fast = c(TRUE, FALSE, FALSE, TRUE),
+    balanced = c(FALSE, TRUE, FALSE, TRUE),
+    compact = c(TRUE, TRUE, FALSE, TRUE)
+  )
   writes <- character()
   reads <- integer()
   checks <- logical()
   inconsistent <- FALSE
-  unavailable_codecs <- function() character()
+  unavailable_codecs <- function() "unavailable"
   save_trial <- function(envir, mode, path, switch) {
     writes <<- c(writes, switch)
     i <- length(writes)
@@ -200,7 +205,9 @@ local({
     10 * length(writes)
   }
 
-  measure <- function() measure_codecs(globalenv(), dir, trials, 2, "sample", dir, "compact")
+  measure <- function(modes = "compact") {
+    measure_codecs(globalenv(), dir, trials, 2, "sample", dir, modes)
+  }
   x <- measure()
   stopifnot(
     identical(writes, c(NA, NA, NA, "changed", "unchanged", NA, NA, "unchanged", "changed", NA)),
@@ -214,6 +221,21 @@ local({
     identical(x$load_on, c(30, 30, 30, 100, 100, 100)),
     identical(x$load_off, c(40, 30, 60, 90, 100, 70))
   )
+
+  # Only available defaults belong in the measurements. A switch that
+  # was tried and saved nothing still needs a row.
+  other <- measure(c("fast", "balanced"))
+  observed <- cbind(workspace = "sample", rbind(x, other))
+  reduce <- function(rows) codec_results(rows, trials, "sample", unavailable_codecs())
+  stopifnot(
+    identical(other$switch, c(rep(c("changed", "control"), 2), rep(c("unchanged", "control"), 2))),
+    nrow(reduce(observed)) == 7
+  )
+  for (excluded in c("opt_in", "unavailable")) {
+    extra <- transform(observed[1, ], switch = excluded)
+    error <- tryCatch(reduce(rbind(observed, extra)), error = conditionMessage)
+    stopifnot(identical(error, "missing, duplicate or unexpected codec measurements"))
+  }
 
   # A second default can differ without changing the byte count.
   writes <- character()
