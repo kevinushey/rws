@@ -118,7 +118,9 @@ test_that("a block that starts at zero takes differences in both modes", {
   scope_envvars(compression_switches, RWS_MATRIX_ROWS = 0)
   set.seed(383)
   x <- as_float32(round(cumsum(rnorm(32768, 0, 2)), 2))
-  for (start in list(0, c(NA, 0), c(NA, -0))) {
+  # After -0 the difference to the missing key would itself use the
+  # reserved code. Only differences to real keys can rule out method 1.
+  for (start in list(0, c(NA, 0), c(NA, -0), c(-0, NA_real_))) {
     x[seq_along(start)] <- start
     for (mode in c("balanced", "compact")) {
       bytes <- rws_serialize(x, mode)
