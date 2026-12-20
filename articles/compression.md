@@ -144,7 +144,7 @@ sizes(qr_matrix)
 ```
 
     ##     none     fast balanced  compact 
-    ##   640438    44718     4942     4873
+    ##   640438    44195     4942     4873
 
 ``` r
 
@@ -166,7 +166,7 @@ sizes(fitted(lm(outcome ~ log(dose))))
 ```
 
     ##     none     fast balanced  compact 
-    ##   800266   344264   178809   170741
+    ##   800266   347874   181061   172499
 
 Both modes compare the compressed sizes before choosing the row
 dictionary. The comparison can add time even when it saves no space.
@@ -189,7 +189,7 @@ sizes(priced)
 ```
 
     ##     none     fast balanced  compact 
-    ##   800459   140945    90943    31726
+    ##   800459   140452    90945    31726
 
 ``` r
 
@@ -235,29 +235,35 @@ rws bundles [Zstandard](https://facebook.github.io/zstd/). All
 compressed modes use level 1 for numeric data. In our measurements,
 higher levels took several times longer to save and left numeric data no
 smaller. Only text and code shrank further, by 12% to 20% at level 6.
-For eligible text and metadata blocks, `"compact"` also tries level 6
-and keeps it only when smaller.
+For eligible text and metadata blocks, `"compact"` can also try [level 6
+with or without a text
+prefix](https://kevinushey.github.io/rws/articles/encodings.html#strings-and-text).
+It keeps the smaller result.
 
 ## Sharing compressed files
 
-This build reads and writes only format 1, even with `compress = FALSE`.
-From this build on, upgrade readers before writers. A newer writer can
-use an encoding that an older reader lacks.
+Upgrade readers before writers. A newer writer can use an encoding that
+an older reader lacks. Until the first CRAN release, keep a separate
+copy of the original data and test representative files with the new
+reader before replacing a working one.
 
-The reader checks the format version and required features before it
-reads any values. Other errors can occur later in a load, but
+This build reads and writes only format 1, even with `compress = FALSE`.
+It can read compatible files and raw vectors from earlier builds. Those
+written before the format codes were renumbered are incompatible, even
+if they report version 1. The reader checks the format version and
+required features before reading any values. Other errors can occur
+later, but
 [`rws_load()`](https://kevinushey.github.io/rws/reference/rws_save.md)
 assigns nothing until it has read the whole file.
 
-The format is provisional until the first CRAN release of rws. Until
-then, a later build may not read files or raw vectors written now, and
-this build cannot read those saved by earlier builds. Starting with the
-first CRAN release, every subsequent release will be able to read files
-and raw vectors from earlier releases, in any compression mode. A writer
-may choose a different encoding for the same object. The guarantee
-covers restored values and documented sharing and binding behavior. It
-excludes development builds and assumes a supported platform and
-compatible R, packages and wrapper methods.
+The format is provisional until the first CRAN release. A later build
+may be unable to read files or raw vectors written now. Starting with
+the first CRAN release, every subsequent release will be able to read
+files and raw vectors from earlier releases, in any compression mode. A
+writer may choose a different encoding for the same object. The
+guarantee covers restored values and documented sharing and binding
+behavior. It excludes development builds and assumes a supported
+platform and compatible R, packages and wrapper methods.
 
 Some compressed numeric vectors require IEEE 754 double-precision
 arithmetic with rounding to nearest. Use `compress = FALSE` to exchange

@@ -1,21 +1,95 @@
 # rws
 
-rws saves and loads R workspaces and single R objects. It is designed
-to:
+rws saves and loads R workspaces and single R objects. It preserves
+sharing and offers lossless compression.
 
-- **Preserve sharing.** R objects often share data. A ggplot keeps the
-  data frame it plots, and a fitted model can keep the columns it was
-  fit on. After loading, those objects still share the same data in
-  memory, just as they did when you saved them. As usual in R, modifying
-  one object leaves the others unchanged.
-- **Avoid duplicating data.** rws writes shared data once. Base R’s
+- **Shared objects.** A ggplot can share its data frame with another
+  plot, and two models can share columns of the same data. Base R’s
   [`save()`](https://rdrr.io/r/base/save.html) and
-  [`saveRDS()`](https://rdrr.io/r/base/readRDS.html) write it again for
-  every object that uses it, and loading their files gives each object
-  its own copy. With the default compression, rws also stores identical
-  copies once, even when they don’t share memory.
-- **Be fast and compact.** Saves are quick and files are small.
-  Compression is lossless, and you can trade speed for size.
+  [`saveRDS()`](https://rdrr.io/r/base/readRDS.html) can write ordinary
+  vectors and lists many times. rws writes a shared column once and
+  restores it as one vector. R still copies the column when you modify
+  it in one data frame. Changes to a shared environment remain visible
+  through every reference.
+- **Separate copies.** With compression on, rws can also store matching
+  data from independent vectors once. The vectors stay independent after
+  loading.
+
+## Installation
+
+rws requires R 3.6 or later on a little-endian platform. To install the
+development version from GitHub, you’ll need a C compiler and the
+`remotes` package.
+
+``` r
+
+install.packages("remotes")  # if needed
+remotes::install_github("kevinushey/rws")
+```
+
+## Usage
+
+Only read files and raw vectors you trust. Restoring an object can load
+a package and run its code.
+
+### Save a workspace
+
+[`rws_save()`](https://kevinushey.github.io/rws/reference/rws_save.md)
+saves the global environment by default, including hidden names. To
+inspect a saved workspace separately, load it into a new environment.
+[`rws_load()`](https://kevinushey.github.io/rws/reference/rws_save.md)
+invisibly returns the names it loaded.
+
+``` r
+
+library(rws)
+
+fit <- lm(mpg ~ wt, data = mtcars)
+rws_save("workspace.rws")
+
+ws <- new.env()
+loaded <- rws_load("workspace.rws", envir = ws)
+loaded
+coef(ws$fit)
+```
+
+**By default, `rws_load("workspace.rws")` loads into the global
+environment, even inside a function.** It can replace variables with the
+same names and leaves other variables alone. To load into the current
+function call, as base R’s [`load()`](https://rdrr.io/r/base/load.html)
+does by default, pass `envir = environment()`.
+
+### Save a single object
+
+[`rws_write()`](https://kevinushey.github.io/rws/reference/rws_write.md)
+and
+[`rws_read()`](https://kevinushey.github.io/rws/reference/rws_write.md)
+work like [`saveRDS()`](https://rdrr.io/r/base/readRDS.html) and
+[`readRDS()`](https://rdrr.io/r/base/readRDS.html).
+[`rws_serialize()`](https://kevinushey.github.io/rws/reference/rws_write.md)
+and
+[`rws_unserialize()`](https://kevinushey.github.io/rws/reference/rws_write.md)
+use a raw vector instead of a file.
+
+``` r
+
+rws_write(mtcars, "cars.rws")
+cars <- rws_read("cars.rws")
+
+bytes <- rws_serialize(mtcars)
+cars <- rws_unserialize(bytes)
+```
+
+All three writers use balanced compression by default. Pass
+`compress = "fast"` for quicker saves, `compress = "compact"` for
+smaller files or `compress = FALSE` to turn compression off.
+
+## Format stability
+
+The file format may change before the first CRAN release, and a later
+build may not be able to read what you save now. Until then, keep a
+separate copy of data you can’t recreate. From the first CRAN release
+on, every release will read files saved by earlier releases.
 
 ## Benchmark
 
@@ -50,8 +124,9 @@ from the same `.RData` file was 32.73 MB with 7-Zip (LZMA2, 256 MiB
 dictionary). In compact mode, rws wrote **8.22 MB in 1.50 s**, about a
 quarter of that size.
 
-To reproduce the table, install rws and run this from the repository
-root. The script installs any missing benchmark packages.
+To reproduce the table, use R 4.1 or later, install rws and run the
+following command from the repository root. The script installs any
+missing benchmark packages.
 
 ``` sh
 Rscript --vanilla tools/benchmark.R 3 --qs2
@@ -61,70 +136,6 @@ Omit `--qs2` to compare just rws and base R, or `3` for a single run.
 The [full
 benchmark](https://github.com/kevinushey/rws/blob/main/tools/benchmark.Rmd)
 covers additional workspaces.
-
-## Installation
-
-rws requires R 3.6 or later. To install the development version from
-GitHub, you’ll need a C compiler and the `remotes` package.
-
-``` r
-
-install.packages("remotes")  # if needed
-remotes::install_github("kevinushey/rws")
-```
-
-## Usage
-
-[`rws_save()`](https://kevinushey.github.io/rws/reference/rws_save.md)
-and
-[`rws_load()`](https://kevinushey.github.io/rws/reference/rws_save.md)
-work like [`save.image()`](https://rdrr.io/r/base/save.html) and
-[`load()`](https://rdrr.io/r/base/load.html).
-
-``` r
-
-library(rws)
-
-rws_save("workspace.rws")  # saves the global environment
-rws_load("workspace.rws")  # restores it
-
-ws <- new.env()
-rws_load("workspace.rws", envir = ws)  # loads into ws instead
-```
-
-[`rws_write()`](https://kevinushey.github.io/rws/reference/rws_write.md)
-and
-[`rws_read()`](https://kevinushey.github.io/rws/reference/rws_write.md)
-work like [`saveRDS()`](https://rdrr.io/r/base/readRDS.html) and
-[`readRDS()`](https://rdrr.io/r/base/readRDS.html).
-[`rws_serialize()`](https://kevinushey.github.io/rws/reference/rws_write.md)
-and
-[`rws_unserialize()`](https://kevinushey.github.io/rws/reference/rws_write.md)
-use a raw vector instead of a file.
-
-``` r
-
-rws_write(mtcars, "cars.rws")
-cars <- rws_read("cars.rws")
-
-bytes <- rws_serialize(mtcars)
-cars <- rws_unserialize(bytes)
-```
-
-Pass `compress = "fast"` for quicker saves, `compress = "compact"` for
-smaller files or `compress = FALSE` to turn compression off.
-
-As with [`load()`](https://rdrr.io/r/base/load.html) and
-[`readRDS()`](https://rdrr.io/r/base/readRDS.html), only load files you
-trust. Restoring an object can load a package and run its code.
-
-## Format stability
-
-The file format may change before the first CRAN release, and a later
-build may not be able to read what you save now. Until then, don’t make
-an rws file the only copy of data you can’t recreate. From the first
-CRAN release on, every release will read files saved by earlier
-releases.
 
 ## Learn more
 

@@ -16,6 +16,34 @@ use standard IEEE 754 arithmetic (`-fno-fast-math` with GCC or Clang, or
 `/fp:precise` with MSVC). Initialization raises an R error if the
 decimal decoder fails its check for exact reconstruction.
 
+## Objects from R packages
+
+Before saving an object that needs a serialization wrapper, load the rws
+R package and register the wrapper in the embedded R session. If another
+package registers it, load that package too. For example, to use the
+built-in wrapper for a terra `SpatRaster`, run these calls in R before
+the first save from C or Rust.
+
+``` r
+
+loadNamespace("rws")
+loadNamespace("terra")
+```
+
+Both interfaces use the wrappers registered in that session. If the rws
+namespace is absent, a save can succeed without packing the raster. Its
+external pointer then comes back as a null pointer. Loading the package
+after saving cannot recover the data.
+
+Reading wrapped objects requires the rws R package and the corresponding
+registrations. Only read data you trust. Restoring a wrapped object can
+load a package and run its reconstruction method. Test the result in a
+fresh session, for example by calling
+[`terra::values()`](https://rspatial.github.io/terra/reference/values.html)
+on the restored raster. See [Saving objects from other
+packages](https://kevinushey.github.io/rws/articles/packages.html) for
+more examples.
+
 ## Use from C
 
 If your program links against R, call `rws_init()` before the first call
@@ -148,10 +176,3 @@ The library signals failures as R errors, which use `longjmp`. Call rws
 where your program catches R errors, for example under
 `R_ToplevelExec()`. Make sure no Rust frame the jump crosses holds a
 value that needs to be dropped.
-
-## Objects from R packages
-
-Both interfaces use the wrappers registered in the running R session.
-Reading a file with wrapped objects requires the rws R package and the
-corresponding registrations. Only read data you trust. Restoring a
-wrapped object can load a package and run its reconstruction method.
