@@ -1860,6 +1860,7 @@ enum { FLOAT32_KEYS, FLOAT32_DIFFERENCES, FLOAT32_STRIDE = RWS_FLOAT32_STRIDE };
 #define FLOAT32_SIGN UINT32_C(0x80000000)
 #define FLOAT32_LOW_BITS ((UINT64_C(1) << 29) - 1)
 #define FLOAT32_RESERVED UINT64_C(0x7fffffffe0000000)
+#define FLOAT32_GROUP 32
 
 /* No floating-point operation is involved, so that neither the rounding
    mode nor flushing subnormals to zero can change which doubles narrow. */
@@ -1982,6 +1983,51 @@ static uint32_t sample_strides(
   return chosen;
 }
 
+/* A normal float has 29 trailing zero bits and a biased exponent
+   of 1 to 254 after subtracting the difference in biases. Work on the
+   two words separately so both the checks and the keys use 32-bit
+   lanes. Also accept signed zeros and the block's known exception.
+   On failure the scalar loop overwrites the whole group. */
+static inline bool narrow_float32_group(
+  const uint8_t* restrict data,
+  uint32_t* restrict keys,
+  uint64_t special,
+  bool seen
+) {
+  uint32_t invalid = 0;
+  for (size_t i = 0; i < FLOAT32_GROUP; i++) {
+    uint32_t low, high;
+    memcpy(&low, data + 8 * i, 4);
+    memcpy(&high, data + 8 * i + 4, 4);
+    uint32_t magnitude = (high & ~FLOAT32_SIGN) - ((1023u - 127) << 20);
+    bool missing = seen & (low == (uint32_t) special) & (high == (uint32_t) (special >> 32));
+    bool normal = (magnitude - (1u << 20) < (254u << 20)) & ((low & FLOAT32_LOW_BITS) == 0);
+    bool zero = ((high & ~FLOAT32_SIGN) | low) == 0;
+    invalid |= !(missing | normal | zero);
+    uint32_t pattern = (high & FLOAT32_SIGN) | (zero ? 0 : ((magnitude << 3) | (low >> 29)));
+    keys[i] = missing ? UINT32_MAX : float_key(pattern);
+  }
+  return !invalid;
+}
+
+/* Predictors are already filled in, so every difference is independent.
+   A missing key takes the reserved code. Only a real difference using
+   that code disqualifies this candidate. */
+static inline bool float32_differences(
+  const uint32_t* keys,
+  const uint32_t* bases,
+  size_t count,
+  uint32_t* restrict codes
+) {
+  uint32_t reserved = 0;
+  for (size_t i = 0; i < count; i++) {
+    uint32_t code = zigzag32(keys[i] - bases[i]);
+    reserved |= (keys[i] != UINT32_MAX) & (code == UINT32_MAX);
+    codes[i] = keys[i] == UINT32_MAX ? UINT32_MAX : code;
+  }
+  return reserved != 0;
+}
+
 /* Return zero unless the payload is smaller than both 'n' and 'limit'. */
 size_t rws_encode_float32(
   rws_block_workspace* w,
@@ -1998,27 +2044,35 @@ size_t rws_encode_float32(
   uint32_t* keys = w->codes;
   uint64_t special = FLOAT32_RESERVED;
   bool seen = false;
-  for (size_t i = 0; i < count; i++) {
-    uint64_t bits;
-    memcpy(&bits, data + 8 * i, 8);
-    uint32_t pattern;
-    if (narrow_float(bits, &pattern) && float_key(pattern) != UINT32_MAX) {
-      keys[i] = float_key(pattern);
+  /* Start scalar to reject ordinary doubles early and pick up a
+     frequent exception such as NA before trying groups of keys. */
+  for (size_t i = 0; i < count;) {
+    if (i && count - i >= FLOAT32_GROUP && narrow_float32_group(data + 8 * i, keys + i, special, seen)) {
+      i += FLOAT32_GROUP;
       continue;
     }
-    if (seen && bits != special)
-      return 0;
-    special = bits;
-    seen = true;
-    keys[i] = UINT32_MAX;
+    size_t end = count - i < FLOAT32_GROUP ? count : i + FLOAT32_GROUP;
+    for (; i < end; i++) {
+      uint64_t bits;
+      memcpy(&bits, data + 8 * i, 8);
+      uint32_t pattern;
+      if (narrow_float(bits, &pattern) && float_key(pattern) != UINT32_MAX) {
+        keys[i] = float_key(pattern);
+        continue;
+      }
+      if (seen && bits != special)
+        return 0;
+      special = bits;
+      seen = true;
+      keys[i] = UINT32_MAX;
+    }
   }
 
-  /* A stride looks back at the filled keys, where an element that takes
-     the reserved code repeats the key before it. The codes hold a block
-     of four-byte values twice over. */
-  uint32_t* filled = w->codes + count;
-  bool stridden = search != RWS_SKIP && strides->count > 0;
-  if (stridden) {
+  /* A reserved key repeats the last real key for prediction. Only
+     blocks with such keys need a second copy in the codes buffer. */
+  uint32_t* filled = keys;
+  if (seen) {
+    filled = keys + count;
     uint32_t last = FLOAT32_SIGN;
     for (size_t i = 0; i < count; i++)
       filled[i] = last = keys[i] == UINT32_MAX ? last : keys[i];
@@ -2034,6 +2088,7 @@ size_t rws_encode_float32(
     candidates[tried][0] = FLOAT32_KEYS;
     candidates[tried++][1] = 0;
   }
+  bool stridden = search != RWS_SKIP && strides->count > 0;
   uint32_t sampled = stridden && search == RWS_SAMPLE ? sample_strides(keys, filled, count, strides) : 0;
   candidates[tried][0] = sampled ? FLOAT32_STRIDE : FLOAT32_DIFFERENCES;
   candidates[tried++][1] = sampled ? sampled : 1;
@@ -2045,22 +2100,19 @@ size_t rws_encode_float32(
   }
 
   size_t best = n < limit ? n : limit;
-  uint8_t* planes = (uint8_t*) w->wholes;
+  /* Differences and their four byte planes each take half a block. */
+  uint32_t* differences = (uint32_t*) w->wholes;
+  uint8_t* planes = (uint8_t*) (differences + count);
   for (unsigned c = 0; c < tried; c++) {
     uint32_t method = candidates[c][0], stride = candidates[c][1];
     bool reserved = false;
-    /* From zero, the key of +0 would be the reserved code. */
-    uint32_t previous = FLOAT32_SIGN;
-    for (size_t i = 0; i < count; i++) {
-      uint32_t code = keys[i];
-      if (method != FLOAT32_KEYS && code != UINT32_MAX) {
-        uint32_t base = method == FLOAT32_STRIDE && i >= stride ? filled[i - stride] : previous;
-        code = zigzag32(code - base);
-        previous = keys[i];
-        reserved |= code == UINT32_MAX;
-      }
-      for (unsigned j = 0; j < 4; j++)
-        planes[j * count + i] = (uint8_t) (code >> (8 * j));
+    if (method != FLOAT32_KEYS) {
+      /* Start at +0, then predict from the previous element until
+         there is a key a whole stride back. */
+      uint32_t zero = FLOAT32_SIGN;
+      reserved = float32_differences(keys, &zero, 1, differences);
+      reserved |= float32_differences(keys + 1, filled, stride - 1, differences + 1);
+      reserved |= float32_differences(keys + stride, filled, count - stride, differences + stride);
     }
     if (reserved) {
       /* Only a difference of 2^31 takes the reserved code, so the
@@ -2072,6 +2124,8 @@ size_t rws_encode_float32(
       continue;
     }
 
+    const uint32_t* codes = method == FLOAT32_KEYS ? keys : differences;
+    rws_shuffle((const uint8_t*) codes, planes, 4 * count, 4);
     size_t header = method == FLOAT32_STRIDE ? FLOAT32_STRIDE_HEADER : FLOAT32_HEADER;
     size_t used = header;
     for (unsigned j = 0; j < 4 && used < best; j++) {
@@ -2095,8 +2149,6 @@ static inline uint32_t plane_code(const uint8_t* planes, size_t count, size_t i)
   return (uint32_t) planes[i] | (uint32_t) planes[count + i] << 8 |
          (uint32_t) planes[2 * count + i] << 16 | (uint32_t) planes[3 * count + i] << 24;
 }
-
-#define FLOAT32_GROUP 32
 
 /* With at least a group between the keys and their predictors, all
    lanes are independent unless a reserved code repeats the previous
