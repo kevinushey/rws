@@ -40,10 +40,10 @@ In the table below
 Writes with `compress = FALSE` use none of these encodings. Each switch
 is an environment variable read when a write starts. Setting it to `0`
 disables the encoding in every mode. In balanced mode, `1` turns on an
-opt-in encoding or skips the sample. Fast mode honors `0` for
-`RWS_STRING_DELTAS`, `RWS_DEDUP_PAYLOADS` and `RWS_TRANSPOSE`. It never
-switches to full hashes. The last column gives the header bits set by
-each encoding.
+opt-in encoding or skips the sample, with the exceptions below. Fast
+mode honors `0` for `RWS_STRING_DELTAS`, `RWS_DEDUP_PAYLOADS` and
+`RWS_TRANSPOSE`. It never switches to full hashes. The last column gives
+the header bits set by each encoding.
 
 | Encoding | Fast | Balanced | Compact | Switch | Bit |
 |:---|:--:|:--:|:--:|:---|---:|
@@ -70,6 +70,7 @@ each encoding.
 | Linear prediction | — | opt-in | yes | `RWS_LINEAR` | 24 |
 | Mixed radix | — | opt-in | yes | `RWS_RADIX` | 24 |
 | Derived columns | — | yes | yes | `RWS_DERIVED` | 25, 26, 27, 30, 31, 32 |
+| Scattered changes | — | sampled | sampled | `RWS_CHANGES` | 25, 30, 31, 47 |
 | Group lookup | — | opt-in | yes | `RWS_GROUP_LOOKUP` | 22 |
 | Missing masks | — | opt-in | yes | `RWS_MISSING_MASKS` | 34 |
 | Row maps | — | yes | yes | `RWS_ROW_MAPS` | 35, 36 |
@@ -101,11 +102,13 @@ both `RWS_GROUP_LOOKUP=1` and `RWS_PREDICT=1`. `RWS_MATRIX_ROWS=0`
 disables both row dictionaries and wide matrices, and leaves replayed QR
 matrices to `RWS_QR`. `RWS_CONTEXTS=0` turns off column steps and
 differences as well. Trying them in balanced mode takes
-`RWS_CONTEXTS=1`. Setting `RWS_DERIVED=0` disables differences. For the
-row dictionaries, `RWS_MATRIX_ROWS=1` keeps the sample but tries blocks
-of under two bits per element, which balanced mode otherwise skips. A
-build without exact IEEE 754 double division skips the grid, per-element
-scales and replayed QR matrices.
+`RWS_CONTEXTS=1`. Setting `RWS_DERIVED=0` disables differences and
+scattered changes. Set `RWS_CHANGES=0` to disable just scattered
+changes. `RWS_CHANGES=1` keeps the sample and the balanced mode size
+estimate. For the row dictionaries, `RWS_MATRIX_ROWS=1` keeps the sample
+but tries blocks of under two bits per element, which balanced mode
+otherwise skips. A build without exact IEEE 754 double division skips
+the grid, per-element scales and replayed QR matrices.
 
 ## What each encoding saved
 
@@ -143,6 +146,7 @@ still costs the time of its trial.
 | Derived columns (sums) | compact | response, residuals and fitted values | 4,264,605 | 2,839,249 | 33% | 12.9 → 13.1 | 1.2 → 1.5 |
 | Derived columns (quotients) | compact | batting averages | 454,941 | 261,385 | 43% | 19.2 → 19.5 | 2.0 → 0.7 |
 | Derived columns (recycled tables) | compact | a grid and its departures from the mean of each cell | 984,864 | 368,081 | 63% | 32.1 → 38.5 | 1.2 → 0.7 |
+| Scattered changes | balanced | normal doubles and a copy with 1% replaced by NA | 1,459,035 | 1,414,978 | 3% | 2.7 → 2.8 | 1.0 → 0.4 |
 | Group lookup | compact | aircraft model by plane | 341,867 | 341,867 | 0% | 10.1 → 11.5 | 1.3 → 1.2 |
 | Group lookup | compact, `RWS_GROUP=0` | aircraft model by plane | 452,350 | 332,311 | 27% | 7.8 → 8.9 | 0.3 → 0.9 |
 | Missing masks | compact | 10 double columns sharing NAs | 5,856,376 | 5,724,944 | 2% | 77.8 → 106.8 | 15.8 → 5.2 |
@@ -176,9 +180,10 @@ derived columns at commit `a578922`, derived quotients at commit
 commit `844efa4`. The outlier plan, both prediction rows, ordered
 doubles, the grid, per-element scales and mixed radix were measured at
 commit `2121bfa`, large dictionaries at commit `3033521`, replayed QR
-matrices at commit `2543b9d`, column contexts at commit `ed30160` and
-dominant values at commit `a6f9466`. `tools/encodings.R` in the source
-repository builds the inputs and repeats the measurements.
+matrices at commit `2543b9d`, column contexts at commit `ed30160`,
+dominant values at commit `a6f9466` and scattered changes at commit
+`a492e4d`. `tools/encodings.R` in the source repository builds the
+inputs and repeats the measurements.
 
 ### When encodings overlap
 
@@ -307,6 +312,14 @@ array that [`sweep()`](https://rdrr.io/r/base/sweep.html) or
 that array less, or over, a table recycled along it, which is written
 ahead of the array. They store the XOR of the predicted and actual bits
 ([columns.md](https://github.com/kevinushey/rws/blob/main/tools/columns.md)).
+**Scattered changes** use the same history to find an earlier integer or
+double vector that matches most of a block bit for bit. With at most one
+change in three elements, the writer tries storing the positions and
+replacements as for a dominant value. A cleaned copy with the same
+missing value at every changed position stores that value once per
+block. The reader copies the earlier values before applying the changes.
+Balanced mode skips the trial when its sample suggests the gaps alone
+would take more bytes than the current block, allowing one byte per gap.
 **Group lookup** predicts a value from the last row with the same key
 when too few sampled keys repeat for ordinary lookup.
 
