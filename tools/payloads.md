@@ -68,7 +68,9 @@ keys differently: a file sets feature bit 29 when a grouping, linear or
 mixed-radix block follows such a reference, and a reader of a file without
 the bit leaves references out, as every reader did before it. The key is
 taken from the vector before the reference is written, while its bytes are
-still those that were compared.
+still those that were compared. The keys of
+[columns coded from their contexts](contexts.md#the-history-of-keys) take
+references as well, by their own rules and without bit 29.
 
 The key histories of [numeric prediction](prediction.md) and of
 [derived columns](columns.md) are left as they were. Each was tried, at

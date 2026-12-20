@@ -59,6 +59,13 @@ fixture_groups <- function() {
   list(k, (1:23 * 2^-32)[k], a, 2L * a)
 }
 
+# Integers written as they are in the groups of the key before them
+# (#517). fixture_groups() groups only doubles that way.
+fixture_integer_groups <- function() {
+  k <- fixture_keys() %% 100L + 1L
+  list(k, (fixture_keys(100L) %% 50L)[k])
+}
+
 fixture_radix <- function() {
   clock <- function(m) m %/% 60L * 100L + m %% 60L
   start <- (fixture_keys() %% 128L) * 128L
@@ -173,6 +180,19 @@ fixture_reference_columns <- function() {
   key <- fixture_keys(4096L)
   gap <- lapply(1:10, function(i) integer(4096L + i))
   c(list(key), gap, list(key + 0L, -key))
+}
+
+# The same for the context history (#517): 24 vectors too short for a
+# payload take the first out of it. A copy of the first is written as a
+# reference to its payload, and is the newest key of the column after
+# it, which is coded from its contexts.
+fixture_reference_contexts <- function() {
+  k <- fixture_keys(4096L)
+  key <- k %% 40L
+  step <- k %/% 40L %% 10L
+  others <- lapply(1:24, function(i) rep.int(i, 1024L))
+  table <- data.frame(key = key + 0L, value = 10L * key + (step > 6L) + (step > 8L))
+  c(list(key), others, list(table))
 }
 
 fixture_decimals <- function() {

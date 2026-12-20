@@ -671,10 +671,12 @@ enum {
 /* Context keys: the newest RWS_CONTEXT_KEYS logical, integer and double
    vectors and dictionary indices of RWS_CONTEXT_MIN_ROWS to
    RWS_CONTEXT_MAX_ROWS elements, four bytes each, evicted oldest first
-   until both limits hold. A coded vector has as many rows, and no more
-   than RWS_CONTEXT_LEVELS contexts. Its model has at most
-   RWS_CONTEXT_MAX_CONTEXTS contexts: one more is one that has not been
-   seen. Changing any of these changes what a file means. */
+   until both limits hold. A payload reference, transposed or not, is
+   one of them whether or not RWS_VERSION_REFERENCE_COLUMNS is set. A
+   coded vector has as many rows, and no more than RWS_CONTEXT_LEVELS
+   contexts. Its model has at most RWS_CONTEXT_MAX_CONTEXTS contexts:
+   one more is one that has not been seen. Changing any of these changes
+   what a file means. */
 #define RWS_CONTEXT_KEYS 24
 #define RWS_CONTEXT_BUDGET (48u << 20)
 #define RWS_CONTEXT_MIN_ROWS 1024
