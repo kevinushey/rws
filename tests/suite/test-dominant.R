@@ -97,6 +97,27 @@ test_that("group lookup must save 4 KiB over a dominant block", {
   expect_identical(rws_serialize(x, "compact"), literal)
 })
 
+test_that("context coding has to beat dominant values and dictionary indices", {
+  scope_envvars(compression_switches)
+  set.seed(503)
+  n <- 65536L
+  observed <- runif(n) < 0.1
+  x <- integer(n)
+  x[observed] <- sample.int(1000L, sum(observed), TRUE)
+  key <- ifelse(runif(n) < 0.3, observed, runif(n) < 0.1)
+  for (v in list(x, paste0("label", x))) {
+    frame <- data.frame(key, v, stringsAsFactors = FALSE)
+    Sys.setenv(RWS_CONTEXTS = 0)
+    literal <- rws_serialize(frame, "compact")
+    Sys.unsetenv("RWS_CONTEXTS")
+    # Both the key and the sparse column have a dominant value.
+    expect_identical(sum(written_blocks(literal)$filter == "dominant"), 2L)
+    bytes <- rws_serialize(frame, "compact")
+    expect_identical(bytes, literal)
+    expect_identical(rws_unserialize(bytes), frame)
+  }
+})
+
 test_that("the literal competes with a row dictionary on the same terms", {
   scope_envvars(compression_switches)
   set.seed(503)

@@ -1214,12 +1214,12 @@ static size_t code_under(rws_writer* w, size_t n, size_t budget, unsigned width)
   double bits = choose(h, p, n, &sampled);
   /* With thousands of groups the sample pays for learning each one
      over far fewer rows than the column does. Screen against the blocks
-     before group lookup (#494). The final comparison still has to beat
-     the blocks with lookup. */
-  if (w->prediction.group_savings) {
-    budget += *w->prediction.group_savings;
+     before group lookup (#494) and dominant values (#503). The
+     final comparison still has to beat the blocks with both. */
+  if (w->prediction.sample_savings) {
+    budget += *w->prediction.sample_savings;
     if (w->stats)
-      w->stats->context_allowance += *w->prediction.group_savings;
+      w->stats->context_allowance += *w->prediction.sample_savings;
   }
   if (bits / 8 * ((double) n / (double) sampled) >= (double) budget)
     return SIZE_MAX;
@@ -1258,7 +1258,7 @@ static size_t index_cost(rws_writer* w, const uint32_t* index, size_t n)
     state.column_rows = n;
   if (w->policy.try_group_lookup)
     state.group_rows = n;
-  state.group_savings = w->prediction.group_savings;
+  state.sample_savings = w->prediction.sample_savings;
 
   const uint8_t* bytes = (const uint8_t*) index;
   size_t piece = RWS_BLOCK_SIZE / sizeof(uint32_t);
@@ -1562,27 +1562,21 @@ static size_t plan_transform(rws_writer* w, rws_contexts* h, const uint8_t* data
  * The size of a logical, integer or double column of a table, coded, if
  * that is smaller by MARGIN than its ordinary blocks, for
  * rws_write_contexts() to write; or SIZE_MAX. '*literal' is the size of
- * the blocks if an earlier trial measured them, or zero. Cache this
- * trial's measurement only if it includes every enabled block search.
+ * the blocks if an earlier trial measured them, or zero, and gets it if
+ * this trial measures them.
  */
 size_t rws_plan_contexts(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t kind, size_t* literal)
 {
   if (!worth_trying(w, n))
     return SIZE_MAX;
 
-  /* The context screen leaves out dominant values. Keep that estimate
-     local so a later dictionary or mask measures the actual blocks. */
-  size_t estimate = *literal;
-  if (w->policy.try_dominant)
-    literal = &estimate;
-
   rws_contexts* h = w->histories.contexts;
   size_t saved = 0;
-  w->prediction.group_savings = &saved;
+  w->prediction.sample_savings = &saved;
   size_t size = plan_numbers(w, h, data, data, n, width, literal, SIZE_MAX, VALUES, 0);
   if (w->policy.try_context_steps && (kind == RWS_INT || kind == RWS_REAL))
     size = plan_transform(w, h, data, n, kind, literal, size);
-  w->prediction.group_savings = NULL;
+  w->prediction.sample_savings = NULL;
   release_model(h);
   return size;
 }
@@ -1691,10 +1685,10 @@ bool rws_plan_context_indices(rws_writer* w, const SEXP* strings, size_t n, cons
 
   number_indices(w, strings, n, table, distinct);
   size_t saved = 0;
-  w->prediction.group_savings = &saved;
+  w->prediction.sample_savings = &saved;
   size_t literal = rws_planned_index_blocks(w);
   size_t size = code_indices(w, n, literal);
-  w->prediction.group_savings = NULL;
+  w->prediction.sample_savings = NULL;
   return size != SIZE_MAX;
 }
 

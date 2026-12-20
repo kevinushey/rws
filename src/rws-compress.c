@@ -1745,11 +1745,11 @@ static size_t process_block(
     consider_filter(&search, dest, size, RWS_CODEC_STORED, RWS_FILTER_FLOAT32, trial);
   }
 
-  /* While screening contexts, keep the original literal estimate.
-     Lowering it can rule out a smaller coded column on its margin.
-     Matrix layouts and recycled tables need the actual block size. */
-  if (w->policy.try_dominant && !w->prediction.group_savings && rws_is_element_width(width) &&
-      n >= RWS_FILTER_MIN_SIZE && search.best.size) {
+  /* The context sample is screened against the cost before dominant
+     values and group lookup. The final comparison includes both. */
+  size_t before_sample = search.length + search.best.size;
+  if (w->policy.try_dominant && rws_is_element_width(width) && n >= RWS_FILTER_MIN_SIZE &&
+      search.best.size) {
     uint8_t* dest = search.best.data == buffer ? second : buffer;
     uint8_t* scratch = search.best.data == third ? second : third;
     size_t size = encode_dominant(space, data, n, width, dest, scratch);
@@ -1829,10 +1829,10 @@ static size_t process_block(
   }
 
   if (!emit) {
-    /* Only a lookup that survived subdivision and recycled tables
-       counts toward the context sample's budget. */
-    if (w->prediction.group_savings && length + best.size == ordinary)
-      *w->prediction.group_savings += before_group - ordinary;
+    /* Count the savings only if they survived subdivision and
+       recycled tables. */
+    if (w->prediction.sample_savings && length + best.size == ordinary)
+      *w->prediction.sample_savings += before_sample - ordinary;
     return length + best.size;
   }
   rws_features version = rws_block_version(&best, plan);

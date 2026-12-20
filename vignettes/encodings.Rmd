@@ -210,10 +210,8 @@ wins on thirds. At six significant digits instead of three, scales
 win on the same lognormal draw. When a one-column dictionary trial
 measures the ordinary blocks after building its index, it can reuse
 that index to find each short decimal once across blocks. It does so
-for doubles with at least four rows per distinct value. A dictionary
-can reuse the cost of a column measured for context coding unless
-dominant values are enabled. In that case the context estimate omits
-a trial, so the dictionary measures the blocks again.
+for doubles with at least four rows per distinct value. A column whose
+blocks the context trial already measured uses that cost instead.
 
 Stable grouping won on the aircraft models above. Column contexts
 can now find the pattern too, so the script turns both off to isolate
@@ -303,11 +301,11 @@ at least two thirds of the elements have the same bits, it can store
 that value once. A block of mostly zeros, for example, can have
 thousands of scattered measurements. The writer counts the zeros before
 each measurement and compresses those gaps separately from the
-measurements. If the replacements are all the same,
-as when they are all `NA`, it writes just one. The writer leaves this
-trial out of the literal estimate for context coding. It includes the
-trial when checking how far a matrix layout would expand on reading.
-Set `RWS_DOMINANT=0` to skip it.
+measurements. If the replacements are all the same, as when they are
+all `NA`, it writes just one. The context sample gets the same budget
+as before this trial. The final choice uses the actual block sizes,
+including any savings from dominant values. Set `RWS_DOMINANT=0` to
+skip the trial.
 
 ### Columns
 

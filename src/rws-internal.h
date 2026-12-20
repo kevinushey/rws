@@ -667,7 +667,7 @@ typedef struct rws_array {
 typedef struct rws_prediction {
   size_t key_rows;
   size_t group_rows;
-  size_t* group_savings; /* while costing blocks for the context sample */
+  size_t* sample_savings; /* while costing blocks for the context sample */
   size_t column_rows;
   size_t derived_rows;
   size_t start;
