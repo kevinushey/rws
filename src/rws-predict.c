@@ -312,6 +312,12 @@ static void choose_keys(rws_writer* w, const uint8_t* data, size_t count, unsign
           if (prev > base && values[prev - base - 1] == values[j])
             hits++;
           last[at] = base + (uint32_t) j + 1;
+          /* Each remaining row can add one hit. Ties keep the earlier tuple. */
+          if ((j & 63) == 63 && hits + (samples - j - 1) <= best) {
+            if (w->stats)
+              w->stats->values[RWS_STAT_lookup_rows_skipped] += samples - j - 1;
+            break;
+          }
         }
         base += (uint32_t) samples;
         if (hits > best) {
