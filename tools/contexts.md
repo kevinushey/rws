@@ -4,9 +4,11 @@ Compact mode can code a column of a data frame from what the columns
 before it, and the row before, make likely (#476). Set `RWS_CONTEXTS=0`
 to skip the trial, or `RWS_CONTEXTS=1` to try it in balanced mode. Fast
 and uncompressed writes skip it. The reader always recognizes the
-layout. Only a file that uses it sets feature bit 43, and bit 44 as well
-for a string column of more labels than a local dictionary holds (#485),
-so older readers reject those files before restoring workspace bindings.
+layout. Only a file that uses it, or the static dictionaries of balanced
+mode ([static-dictionaries.md](static-dictionaries.md)), sets feature bit
+43, and bit 44 as well for a string column of more labels than a local
+dictionary holds (#485), so older readers reject those files before
+restoring workspace bindings.
 
 A column of whole numbers can also be coded from its steps, or from its
 differences from an earlier column (#486): see
@@ -79,7 +81,11 @@ its length, then
 The model byte holds the weight's power of two in its first two bits,
 and in the third whether the counts of every context go up. Its fourth
 and fifth bits say what the numbers are of: 0 for the values, 1 for the
-steps and 2 for the differences from a key. A column of differences has
+steps and 2 for the differences from a key. Its sixth bit alone, `0x20`,
+marks static dictionaries, which have one key, never the row before, and
+coded bytes of their own: see
+[static-dictionaries.md](static-dictionaries.md#the-layout). A file with
+them sets bit 49 as well. A column of differences has
 that key after the contexts' keys, as a varint, numbered as derived
 columns number theirs: 1 for the newest key of the derived history, and
 so on to 16, then 17 for the newest column written through a row map. A
@@ -92,11 +98,12 @@ The reader rejects a stream without bit 43; bit 44 without bit 43 or
 without dictionaries; a layout on a vector of another kind; rows outside
 1,024 to 2,097,152; no distinct values or more than rows; a dictionary of
 more than 4,096 labels without bit 44; a model byte with another bit set
-or a weight of 8; more than three contexts; a key that is not in the
-history or has another number of rows; fewer than 8 coded bytes, or
-fewer than the rows need; coded bytes that the decoder ends before or
-after; and numbers that use more or fewer distinct values than the
-stream gave. It also rejects steps or differences in a stream without
+or a weight of 8, or `0x20` with another bit, without bit 49 or with
+other than one key; more than three contexts; a key that is not in the
+history or has another number of rows; fewer than 8 coded bytes (2 for
+static dictionaries), or fewer than the rows need; coded bytes that the
+decoder ends before or after; and numbers that use more or fewer
+distinct values than the stream gave. It also rejects steps or differences in a stream without
 bit 45, on a vector that is not integer or double, or as the indices of
 a dictionary; a fourth and fifth bit of 3; and a difference whose key is
 not in the derived history of a stream with bit 25, has another number

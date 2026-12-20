@@ -1125,6 +1125,24 @@ test_that("a writer keeps a key's own dictionaries within the reader's expansion
   }
 })
 
+test_that("columns that contexts code in fewer bytes keep what contexts coded", {
+  scope_envvars(compression_switches)
+  # With both trials on, the dictionaries are tried after contexts and
+  # lose every column of the fixture, so the writer puts back what
+  # contexts coded each time.
+  x <- fixture_contexts()
+  Sys.setenv(RWS_CONTEXTS = 1)
+  diagnostics <- .Call(rws:::r_rws_diagnostics, x)
+  expect_identical(diagnostics[["contexts"]], 6)
+  expect_identical(diagnostics[["static_dictionaries"]], 0)
+  Sys.setenv(RWS_STATIC_DICTIONARIES = 1)
+  for (mode in c("balanced", "compact")) {
+    out <- rws_unserialize(rws_serialize(x, mode))
+    expect_true(same_bits(out, x))
+    expect_identical(Encoding(out$label), Encoding(x$label))
+  }
+})
+
 test_that("only balanced mode tries a key's own dictionaries unless asked", {
   scope_envvars(compression_switches)
   x <- fixture_contexts()

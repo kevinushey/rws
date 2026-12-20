@@ -392,7 +392,8 @@ enum {
  * CONTEXT replaces a logical, integer or double vector's length or the
  * row count of RWS_STR_DICT. The rows, distinct count, model, contexts,
  * optional derived key and coded size precede the distinct values in
- * first-use order and the range-coded indices (rws-contexts.c).
+ * first-use order and the range-coded indices, or for model 0x20 a
+ * dictionary of indices for each id of one key (rws-contexts.c).
  */
 #define RWS_PAYLOAD_MARKER UINT64_MAX
 #define RWS_MATRIX_MARKER (UINT64_MAX - 1)
