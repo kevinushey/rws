@@ -183,7 +183,7 @@ sizes(priced)
 ```
 
     ##     none     fast balanced  compact 
-    ##   800458   140944    90942    31875
+    ##   800458   140944    90942    31725
 
 ``` r
 
