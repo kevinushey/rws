@@ -74,6 +74,7 @@ function(expect_not_found after missing)
     message("${output}")
     message(FATAL_ERROR "after ${after}, R was found, or not for want of ${missing}")
   endif()
+  set(not_found_output "${output}" PARENT_SCOPE)
 endfunction()
 
 # Sets result to R_EXECUTABLE in what configure_r() found.
@@ -123,8 +124,12 @@ configure_r(
 string(REGEX REPLACE "\nR\\.def:[^\n]*" "" found "${found}")
 expect_r("${expected}" "${found}" "R_EXECUTABLE was changed with R_INCLUDE_DIR and R_LIBRARY given")
 
-configure_r(found "-DR_EXECUTABLE=${second_executable}")
-expect_r("${second}" "${found}" "R_EXECUTABLE was changed to ${second_executable}")
+# back to the home given before an R_EXECUTABLE was
+configure_r(found "-DR_HOME=${SECOND}")
+expect_r("${second}" "${found}" "R_HOME was given alone to switch back to ${SECOND}")
+
+configure_r(found "-DR_EXECUTABLE=${first_executable}")
+expect_r("${first}" "${found}" "R_EXECUTABLE was changed to ${first_executable}")
 
 # CMake, given R's arguments, fails.
 expect_not_found(
@@ -132,10 +137,10 @@ expect_not_found(
   "-DR_EXECUTABLE=${CMAKE_COMMAND}"
 )
 
-# R_HOME is still the second R's here, so FIRST is new.
+# R_HOME is still the first R's here, so SECOND is new.
 foreach(time IN ITEMS once twice)
-  configure_r(found "-DR_HOME=${FIRST}" "-DR_EXECUTABLE=${second_executable}")
-  expect_r("${second}" "${found}" "R_HOME and R_EXECUTABLE were given ${time} for different R's")
+  configure_r(found "-DR_HOME=${SECOND}" "-DR_EXECUTABLE=${first_executable}")
+  expect_r("${first}" "${found}" "R_HOME and R_EXECUTABLE were given ${time} for different R's")
 endforeach()
 
 file(MAKE_DIRECTORY "${BUILD}/without-r")
@@ -143,3 +148,12 @@ expect_not_found(
   "R_HOME was changed to a directory with no R" R_EXECUTABLE
   "-DR_HOME=${BUILD}/without-r"
 )
+
+# CMake 3.15 gives no reason.
+if(NOT CMAKE_VERSION VERSION_LESS 3.16)
+  string(FIND "${not_found_output}" "There is no R in R_HOME, ${BUILD}/without-r." at)
+  if(at EQUAL -1)
+    message("${not_found_output}")
+    message(FATAL_ERROR "the error does not say that ${BUILD}/without-r has no R")
+  endif()
+endif()
