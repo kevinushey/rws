@@ -22,27 +22,41 @@ rws saves and loads R workspaces and single R objects. It is designed to:
 
 ## Benchmark
 
-We saved the workspace from a short analysis of 2013 New York flights,
-with the data, two ggplots and two linear models. On an Apple silicon
-Mac with R 4.6.1:
+We analyzed delays on flights leaving New York in 2013. The workspace
+includes the data, two ggplots and two linear models. Compared with
+base R's `save.image()` and `load()`, rws with its default settings
+saved this workspace **about 50× faster**, loaded it **26× faster**
+and wrote a **76% smaller file**.
 
-| Method | Save time | File size | Sharing after loading |
-|:-------|----------:|----------:|:---------------------:|
-| `save.image()` | 9.4 s | 100 MB | No |
-| qs2 `qs_save()` | 0.88 s | 95 MB | No |
-| `rws_save(compress = "fast")` | 0.15 s | 65 MB | Yes |
-| `rws_save()` | 0.34 s | 33 MB | Yes |
-| `rws_save(compress = "compact")` | 1.3 s | 25 MB | Yes |
+| Method | Save | Load | File size | Sharing after loading |
+|:-------|-----:|-----:|----------:|:---------------------:|
+| `save.image()` | 9.853 s | 1.297 s | 100.12 MB | No |
+| qs2 `qs_save()` | 0.886 s | 0.512 s | 95.35 MB | No |
+| `rws_save(compress = "fast")` | 0.146 s | 0.069 s | 65.11 MB | Yes |
+| `rws_save()` | 0.199 s | 0.049 s | 23.56 MB | Yes |
+| `rws_save(compress = "compact")` | 1.417 s | 0.213 s | 8.22 MB | Yes |
 
-To compare rws with `save.image()` on this workspace, install rws and run
-the following from the repository root. The script installs any missing
-packages for the analysis and reports save time, load time and file size.
+The table shows median times over three runs on an Apple silicon Mac
+with R 4.6.1. After loading the `.rws` file, both plots still share the
+training table and both models still share its departure delays.
+
+We also tried stronger compression. `save.image(compress = "xz")`
+wrote 38.63 MB. In a separate run, writing the 410 MB uncompressed
+`.RData` file and compressing it with `zstd --max` (Zstandard 1.6.0,
+one thread) took 66.4 s and produced a 36.45 MB file. The smallest
+archive we made from the same `.RData` file was 32.73 MB with 7-Zip
+(LZMA2, 256 MiB dictionary). In compact mode, rws wrote **8.22 MB
+in 1.42 s**, about a quarter of that size.
+
+To repeat the comparison with `save.image()`, install rws and run this
+from the repository root. The script installs any missing packages for
+the analysis.
 
 ```sh
-Rscript --vanilla tools/benchmark.R
+Rscript --vanilla tools/benchmark.R 3
 ```
 
-Append a run count (for example, `3`) for median times. The
+Omit `3` for a single run. The
 [full benchmark](https://github.com/kevinushey/rws/blob/main/tools/benchmark.Rmd)
 also covers qs2 and other workspaces.
 
