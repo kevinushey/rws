@@ -429,3 +429,30 @@ test_that("float32 stride blocks decode known codes", {
   # With its stride but no frames, the block is too short.
   expect_error(rws_unserialize(float32_stream(header, payload[1:13], 128L)), "invalid float32 block")
 })
+
+test_that("strided float32 groups preserve exceptional values and the preceding key", {
+  scope_envvars(compression_switches, RWS_MATRIX_ROWS = 0)
+  set.seed(542)
+  for (stride in c(31L, 32L, 33L, 73L)) {
+    x <- float32_grid(c(stride, 200L), 3)
+    x[seq(1L, length(x), by = stride)] <- -x[seq(1L, length(x), by = stride)]
+    check <- function(y) {
+      bytes <- rws_serialize(y, "balanced")
+      expect_identical(float32_strides(bytes), stride)
+      expect_identical(writeBin(as.vector(rws_unserialize(bytes)), raw()), writeBin(as.vector(y), raw()))
+    }
+    check(x)
+
+    # A missing first value in the second group leaves the last key
+    # of the first group as predictor one stride later. An exception
+    # at the other end requires replaying the whole group.
+    for (value in list(NA_real_, -0, 2^-149, -Inf, NaN)) {
+      y <- x
+      y[stride + 33L] <- value
+      check(y)
+      y <- x
+      y[stride + 64L] <- value
+      check(y)
+    }
+  }
+})
