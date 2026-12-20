@@ -194,32 +194,22 @@ version here and in the user documentation, and run the fixture suite
 against the release build. Until then the format may still change, but
 only on purpose; the fixtures catch accidental changes. The format
 version and the package version are independent.</p>
-<p>The suite reads frozen format 1 files in
-<code>tests/fixtures/v1/</code> and checks them against the object
-definitions in <code>tests/fixtures/values.R</code>. The manifest
-records each file’s writer commit and checksum. When the XOR encoding
-was removed (#368), <code>e2cf3f1</code> wrote <code>filters.rws</code>
-again in format 1, with its digest, and when its tag and feature bit
-were given to float32 values (#380), <code>56a5239</code> wrote
-<code>float32.rws</code> the same way, as have the writers of every file
-added since. When vector chunks and the double dictionary were removed
-(#433), <code>vector-chunks.rws</code> and <code>doubles.rws</code> went
-with them, since no reader takes their blocks. The other files are
-older. Their writers wrote format 2, which was renumbered as format 1
-without other changes, so the version byte of each of them was rewritten
-from 2 to 1. Format 1 then gained the digest that ends every stream,
-which was appended to each of those files without changing their other
-bytes. When the provisional feature bits, block codecs and vector length
-markers were renumbered, the fixtures kept the original writers’ block
-choices. Each header’s content byte changed from <code>W</code> or
-<code>O</code> to <code>w</code> or <code>o</code>, so that readers can
-distinguish the two layouts even though both use version 1. The bitmaps,
-methods and markers were updated, including markers inside compressed
-blocks, and the digests and manifest checksums were recomputed.</p>
-<p>The first snapshot used commit <code>395b94a</code>, R 4.6.1,
-<code>aarch64-apple-darwin23</code> and <code>C.UTF-8</code>. Keeping
-these regression inputs does not extend the release guarantee to
-development builds.</p>
+<p>The suite reads format 1 files in <code>tests/fixtures/v1/</code> and
+checks them against the object definitions in
+<code>tests/fixtures/values.R</code>. The manifest records each file’s
+writer commit and checksum. <code>b0b1bcc</code> wrote all of them with
+R 4.6.1, <code>aarch64-apple-darwin23</code> and
+<code>en_US.UTF-8</code> (#515). Until the first release writes them
+again, they are the output of a development build, which the release
+guarantee does not cover.</p>
+<p>Until that release, the whole set may be written again by one writer,
+and the release build writes it once more. A new set must pass the suite
+as the old one did. Where a writer no longer makes an encoding that a
+test checks, switch off the encoding that displaces it in
+<code>tools/write-format-fixtures.R</code>, or change the example in
+<code>tests/fixtures/values.R</code>, rather than keep the older file.
+After the release, never write a checked-in file again: it is what a
+release wrote.</p>
 <p>After installing the package under test, run the compatibility and
 header tests from the repository root.</p>
 <div class="sourceCode" id="cb6"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb6-1"><a href="#cb6-1" tabindex="-1"></a><span class="kw">(</span><span class="bu">cd</span> tests <span class="kw">&amp;&amp;</span> <span class="va">RWS_TESTS</span><span class="op">=</span><span class="st">'format-compatibility|header'</span> <span class="ex">Rscript</span> run.R<span class="kw">)</span></span></code></pre></div>
@@ -248,8 +238,9 @@ installed, generate candidates in an empty directory.</p>
 <li><p>Check that the new file requires the intended feature. Add only
 the new example to <code>tests/fixtures/v1/</code> and record its writer
 commit, compression mode, checksum and coverage in
-<code>manifest.tsv</code>. Never regenerate the checked-in files in
-place. For another format version, start a new directory.</p></li>
+<code>manifest.tsv</code>. Leave the other files as they are, unless the
+whole set is written again as described above. For another format
+version, start a new directory.</p></li>
 <li><p>Test the restored objects in
 <code>tests/suite/test-format-compatibility.R</code> and add rejection
 cases to <code>tests/suite/test-header.R</code>. The suite compares the
