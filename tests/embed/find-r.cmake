@@ -2,9 +2,10 @@
 # keeps anything that it found for the first: whether R_HOME or
 # R_EXECUTABLE selects the other, what it then finds has to be what a new
 # build directory finds for that R. Fails as well if it takes for R a
-# program that cannot be run as R, if it drops a value given with a new
-# R_EXECUTABLE, or if an R_HOME given with a new R_EXECUTABLE is not set
-# aside each time the two are given.
+# program that cannot be run as R, or another R for an R_HOME with no R in
+# it. Fails too if it drops a value given with a new R_EXECUTABLE, or if
+# an R_HOME given with a new R_EXECUTABLE is not set aside each time the
+# two are given.
 #
 #   cmake -DSOURCE=<project> -DBUILD=<scratch directory>
 #         -DGENERATOR=<generator> -DMAKE_PROGRAM=<make program>
@@ -56,6 +57,21 @@ function(expect_r expected found after)
   endif()
 endfunction()
 
+# Configures the build directory with the given arguments, and fails
+# unless that fails for want of what missing names.
+function(expect_not_found after missing)
+  execute_process(
+    COMMAND ${configure} ${ARGN}
+    RESULT_VARIABLE status
+    OUTPUT_VARIABLE output
+    ERROR_VARIABLE output
+  )
+  if(status EQUAL 0 OR NOT output MATCHES "missing:[ \t\r\n]+${missing}[ )]")
+    message("${output}")
+    message(FATAL_ERROR "after ${after}, R was found, or not for want of ${missing}")
+  endif()
+endfunction()
+
 # Sets result to R_EXECUTABLE in what configure_r() found.
 function(r_executable result found)
   if(NOT found MATCHES "(^|\n)R_EXECUTABLE:FILEPATH=([^\n]*)")
@@ -94,18 +110,19 @@ configure_r(found "-DR_EXECUTABLE=${second_executable}")
 expect_r("${second}" "${found}" "R_EXECUTABLE was changed to ${second_executable}")
 
 # CMake, given R's arguments, fails.
-execute_process(
-  COMMAND ${configure} "-DR_EXECUTABLE=${CMAKE_COMMAND}"
-  RESULT_VARIABLE status
-  OUTPUT_QUIET
-  ERROR_QUIET
+expect_not_found(
+  "R_EXECUTABLE was changed to ${CMAKE_COMMAND}" R_INCLUDE_DIR
+  "-DR_EXECUTABLE=${CMAKE_COMMAND}"
 )
-if(status EQUAL 0)
-  message(FATAL_ERROR "${CMAKE_COMMAND} was taken for R")
-endif()
 
 # R_HOME is still the second R's here, so FIRST is new.
 foreach(time IN ITEMS once twice)
   configure_r(found "-DR_HOME=${FIRST}" "-DR_EXECUTABLE=${second_executable}")
   expect_r("${second}" "${found}" "R_HOME and R_EXECUTABLE were given ${time} for different R's")
 endforeach()
+
+file(MAKE_DIRECTORY "${BUILD}/without-r")
+expect_not_found(
+  "R_HOME was changed to a directory with no R" R_EXECUTABLE
+  "-DR_HOME=${BUILD}/without-r"
+)

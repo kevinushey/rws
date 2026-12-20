@@ -4,7 +4,9 @@
 # Locate an R installation.
 #
 # The installation is taken from, in order: the R_HOME CMake variable, the
-# R_HOME environment variable, and the R found on the PATH.
+# R_HOME environment variable, and the R found on the PATH. An R_HOME CMake
+# variable is the only place looked in, and one with no R in it leaves R
+# not found.
 #
 # A build directory keeps what it found. A new R_HOME there selects the R
 # in that home, and a new R_EXECUTABLE that R, even with a new R_HOME.
@@ -47,18 +49,25 @@ else()
   unset(_R_SET_ASIDE_HOME CACHE)
 endif()
 
+if("${R_HOME}" STREQUAL "")
+  set(_r_search HINTS ENV R_HOME)
+else()
+  set(_r_search HINTS "${R_HOME}" NO_DEFAULT_PATH)
+endif()
+
 # On macOS, find_program() otherwise prefers the R.app GUI to the front-end.
 set(_r_find_appbundle "${CMAKE_FIND_APPBUNDLE}")
 set(CMAKE_FIND_APPBUNDLE NEVER)
 find_program(
   R_EXECUTABLE
   NAMES R
-  HINTS "${R_HOME}" ENV R_HOME
+  ${_r_search}
   PATH_SUFFIXES bin
   DOC "The R front-end"
 )
 set(CMAKE_FIND_APPBUNDLE "${_r_find_appbundle}")
 unset(_r_find_appbundle)
+unset(_r_search)
 
 # A new R_EXECUTABLE that cannot be run as R leaves the headers unfound,
 # and so R.
@@ -161,12 +170,20 @@ foreach(_r_name IN ITEMS HOME EXECUTABLE INCLUDE_DIR LIBRARY)
 endforeach()
 unset(_r_name)
 
+# CMake 3.15 takes no reason.
+set(_r_reason "")
+if(NOT R_EXECUTABLE AND NOT "${R_HOME}" STREQUAL "" AND NOT CMAKE_VERSION VERSION_LESS 3.16)
+  set(_r_reason REASON_FAILURE_MESSAGE "There is no R in R_HOME, ${R_HOME}.")
+endif()
+
 include(FindPackageHandleStandardArgs)
 find_package_handle_standard_args(
   R
   REQUIRED_VARS R_EXECUTABLE R_HOME R_INCLUDE_DIR
   VERSION_VAR R_VERSION
+  ${_r_reason}
 )
+unset(_r_reason)
 
 if(R_FOUND AND NOT TARGET R::R)
   if(R_LIBRARY MATCHES "\\.so$")
