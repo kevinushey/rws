@@ -790,6 +790,7 @@ static SEXP read_atomic(rws_reader* r, uint8_t tag, SEXPTYPE type, size_t elemen
   uint8_t kind = tag & RWS_KIND_MASK;
   const rws_payload* source = NULL;
   size_t rows = 0, distinct = 0;
+  bool wide = length == RWS_WIDE_MARKER;
   bool replayed = false;
   const uint8_t* mapped = NULL;
   const rws_mask* mask = NULL;
@@ -809,7 +810,7 @@ static SEXP read_atomic(rws_reader* r, uint8_t tag, SEXPTYPE type, size_t elemen
     length = rws_row_shape(r, (unsigned) element_size, &mapped);
   } else if (length == RWS_MASK_MARKER) {
     length = rws_mask_shape(r, kind, &mask);
-  } else if (length == RWS_WIDE_MARKER) {
+  } else if (wide) {
     if (!(r->block_versions & RWS_VERSION_WIDE) || (type != REALSXP && type != INTSXP))
       rws_corrupt("invalid wide matrix");
     length = rws_wide_shape(r, &rows, (unsigned) element_size);
@@ -892,7 +893,7 @@ static SEXP read_atomic(rws_reader* r, uint8_t tag, SEXPTYPE type, size_t elemen
       if (r->block_versions & RWS_VERSION_MISSING_MASKS)
         rws_remember_mask(r, data, (size_t) n, kind);
     }
-    else if (rows != 0 && distinct == 0)
+    else if (wide)
       rws_read_wide(r, data, (size_t) n, (unsigned) element_size, rows);
     else if (rows != 0)
       rws_read_matrix(r, data, (size_t) n, (unsigned) element_size, rows, distinct);

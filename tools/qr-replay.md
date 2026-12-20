@@ -135,7 +135,10 @@ The doubles are payloads for the numeric blocks. A column of the model
 matrix has every row, though the reader does not use the first p, so
 that its blocks can be predicted from an earlier vector with as many
 rows, as the columns of a data frame are. Only the whole matrix enters
-the histories, and it enters them as any other matrix does.
+the prediction histories. The row scales can use a
+[shared dictionary](matrix-rows.md#sharing-a-dictionary-across-vectors).
+An independent dictionary of scales up to 512 KiB takes a slot just as
+a vector's dictionary does.
 
 The reader checks the shape before allocating, the flags, the column
 bytes, and that the corrections of a column are in rising rows. It runs

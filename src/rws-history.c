@@ -153,6 +153,8 @@ void rws_free_histories(rws_histories* histories)
     free(cache->slots);
   }
   rws_forget_keys(&histories->lookup);
+  for (unsigned i = 0; i < RWS_DICTIONARY_SLOTS; i++)
+    free(histories->dictionaries[i].values);
   rws_free_columns(histories->columns);
   rws_free_derived(histories->derived);
   rws_free_masks(histories->masks);

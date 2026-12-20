@@ -311,6 +311,10 @@ set.seed(374)
 dose <- sample(1:3000 / 10, 100000, replace = TRUE)
 inputs$fitted <- unname(fitted(lm(log(dose) + rnorm(length(dose)) ~ log(dose))))
 
+set.seed(1)
+prices <- runif(20000)
+inputs$prices <- replicate(3, sample(prices, 100000, replace = TRUE), simplify = FALSE)
+
 set.seed(239)
 k <- 50000L
 inputs$wide <- rbind(
@@ -484,6 +488,7 @@ cases <- list(
   case("transposed matrices", "balanced", "transpose", "RWS_TRANSPOSE"),
   case("matrix row dictionary", "balanced", "qr", "RWS_MATRIX_ROWS"),
   case("one-column row dictionary", "balanced", "fitted", "RWS_MATRIX_ROWS"),
+  case("shared numeric dictionaries", "compact", "prices", "RWS_SHARED_DICTIONARIES"),
   case("wide matrices", "compact", "wide", "RWS_MATRIX_ROWS"),
   case("replayed QR matrix", "compact", "fit", "RWS_QR"),
   case("row maps", "compact", "selection", "RWS_ROW_MAPS"),

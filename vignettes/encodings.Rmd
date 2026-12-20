@@ -104,6 +104,7 @@ hashes. The last column gives the header bits set by each encoding.
 | Matrix selections | — | yes | yes | `RWS_MATRIX_SELECTIONS` | 31, 41 |
 | Matrix row dictionary | — | sampled | sampled | `RWS_MATRIX_ROWS` | 37 |
 | One-column row dictionary | — | sampled | sampled | `RWS_MATRIX_ROWS` | 37, 38 |
+| Shared numeric dictionaries | — | sampled | sampled | `RWS_SHARED_DICTIONARIES` | 37, 38, 49 |
 | Wide matrices | — | opt-in | yes | `RWS_MATRIX_ROWS` | 39, 40 |
 | Replayed QR matrices | — | opt-in | yes | `RWS_QR` | 42 |
 
@@ -111,8 +112,12 @@ A few switches depend on others. Transposed matrices use the history
 of equal payloads, so `RWS_DEDUP_PAYLOADS=0` turns both off. Group
 lookup needs the full prediction search, so trying it
 in balanced mode takes both `RWS_GROUP_LOOKUP=1` and `RWS_PREDICT=1`.
-`RWS_MATRIX_ROWS=0` disables both row dictionaries and wide matrices,
-and leaves replayed QR matrices to `RWS_QR`. `RWS_CONTEXTS=0` turns off
+`RWS_MATRIX_ROWS=0` disables row dictionaries, including shared ones,
+and wide matrices. It leaves replayed QR matrices to `RWS_QR`.
+Set `RWS_SHARED_DICTIONARIES=0` to disable just sharing. Setting it to
+`1` keeps the one-column eligibility checks and the sample of 32
+distinct values used to estimate overlap.
+`RWS_CONTEXTS=0` turns off
 column steps and differences as well. Trying them in balanced mode takes
 `RWS_CONTEXTS=1`. Setting `RWS_DERIVED=0` disables differences and
 scattered changes. Set `RWS_CHANGES=0` to disable just scattered changes.
@@ -179,6 +184,7 @@ still costs the time of its trial.
 | Matrix selections | compact | matrix, training rows and test rows | 2,824,467 | 1,414,723 | 50% | 4.4 → 3.2 | 0.8 → 0.5 |
 | Matrix row dictionary | balanced | QR matrix of a model with two factors | 428,716 | 37,183 | 91% | 16.0 → 25.0 | 2.8 → 1.1 |
 | One-column row dictionary | balanced | fitted values for 3,000 doses | 342,553 | 177,198 | 48% | 2.0 → 2.6 | 0.6 → 0.3 |
+| Shared numeric dictionaries | compact | three samples from one price list | 692,846 | 591,550 | 15% | 12.9 → 11.9 | 0.7 → 0.6 |
 | Wide matrices | compact | four rows of 50,000 integers | 176,799 | 25,210 | 86% | 4.8 → 9.7 | 0.2 → 0.5 |
 | Replayed QR matrices | compact | QR matrix of a model with a factor, a count and a price | 406,986 | 153,890 | 62% | 31.0 → 67.4 | 0.8 → 0.5 |
 
@@ -196,8 +202,8 @@ rows, ordered doubles, the grid, per-element scales and mixed radix
 were measured at commit `2121bfa`, large dictionaries at commit
 `3033521`, replayed QR matrices at commit `2543b9d`, column
 contexts at commit `ed30160`, dominant values at commit `a6f9466`,
-scattered changes at commit `a492e4d` and numeric runs at commit
-`0f3dcf9`.
+scattered changes at commit `a492e4d`, numeric runs at commit
+`0f3dcf9` and shared numeric dictionaries at commit `15f8544`.
 `tools/encodings.R` in the source repository builds the inputs and
 repeats the measurements.
 
@@ -488,7 +494,11 @@ flight analysis in the benchmark, it took the QR matrix of a linear
 model from 39.8 MB to 12.1 MB in balanced mode. The **one-column row
 dictionary** stores other integer and double vectors the same way, when
 a sample shows many distinct values repeating far apart, as fitted
-values and residuals do. **Wide matrices** of at least two rows and
+values and residuals do. **Shared numeric dictionaries** let several
+vectors draw from the same set of prices, for example. Each vector
+keeps its own index and adds any prices missing from the earlier
+dictionary. The writer measures the new index too, since each entry
+can take more bits. **Wide matrices** of at least two rows and
 1,024 columns store each row as its own run of blocks, which takes bit
 40 as well past 16 rows
 ([matrix-rows.md](https://github.com/kevinushey/rws/blob/main/tools/matrix-rows.md)).
@@ -568,6 +578,7 @@ haven't found a paper to cite.
 | Derived columns | Relations between columns found automatically (Stoian et al. 2024); the XOR of predicted and actual bits (Burtscher and Ratanaworabhan 2009) |
 | Stable grouping | Sorting rows so that correlated values sit together (Raman and Swart 2006); coding each column given the columns it depends on (Gao and Parameswaran 2016) |
 | Palette, string dictionaries, one-column row dictionary | Dictionary encoding in column stores (Abadi et al. 2006) |
+| Shared numeric dictionaries | Dictionary sharing in C3 (Glas 2023, section 4.2.6) |
 | Matrix row dictionary | Coding correlated columns together (Raman and Swart 2006) |
 | Replayed QR matrices | The Householder factorization of LINPACK (Dongarra et al. 1979), which R's `dqrdc2` adapts, run again from its input |
 | Records | Splitting nested records into columns (Melnik et al. 2010) |

@@ -232,6 +232,8 @@ typedef struct rws_header {
 #define RWS_VERSION_CHANGES RWS_FEATURE(47)
 /* Numeric run lengths and values. */
 #define RWS_VERSION_RLE RWS_FEATURE(48)
+/* Reuse of a one-column row dictionary. */
+#define RWS_VERSION_SHARED_DICTIONARIES RWS_FEATURE(49)
 
 #define RWS_BLOCK_VERSIONS ( \
   RWS_VERSION_PREFIX | RWS_VERSION_PREFIX_RUNS | RWS_VERSION_RECORDS | \
@@ -247,7 +249,7 @@ typedef struct rws_header {
   RWS_VERSION_MATRIX_ROWS | RWS_VERSION_MATRIX_COLUMN | RWS_VERSION_WIDE | \
   RWS_VERSION_WIDE_ROWS | RWS_VERSION_MATRIX_SELECTIONS | RWS_VERSION_QR | \
   RWS_VERSION_CONTEXTS | RWS_VERSION_LARGE_CONTEXTS | RWS_VERSION_CONTEXT_STEPS | \
-  RWS_VERSION_DOMINANT | RWS_VERSION_CHANGES | RWS_VERSION_RLE \
+  RWS_VERSION_DOMINANT | RWS_VERSION_CHANGES | RWS_VERSION_RLE | RWS_VERSION_SHARED_DICTIONARIES \
 )
 
 #define RWS_KNOWN_FEATURES (RWS_BASE_FLAGS | RWS_VERSION_PROMISE_STATE | RWS_BLOCK_VERSIONS)
@@ -651,6 +653,15 @@ enum {
 #define RWS_WIDE_FEW_ROWS 16
 #define RWS_WIDE_MAX_ROWS 65536
 #define RWS_MATRIX_MAX_BYTES (64u << 20)
+
+/* Independent one-column dictionaries of at most 512 KiB take successive
+   slots starting at zero, wrapping after the fourth. With bit 49, a zero
+   distinct count for one column introduces a slot byte and a varint
+   count of additional values. The index addresses the slot followed by
+   those values. Only the additional values follow the index. Neither a
+   reference nor its extension changes the slots. */
+#define RWS_DICTIONARY_SLOTS 4
+#define RWS_DICTIONARY_BYTES (512u << 10)
 
 /* A reader of a replayed QR matrix runs a step on every element for each
    earlier column. */

@@ -463,6 +463,12 @@ void rws_free_masks(rws_masks* masks);
 typedef struct rws_contexts rws_contexts;
 void rws_free_contexts(rws_contexts* contexts);
 
+typedef struct rws_column_dictionary {
+  uint8_t* values;
+  size_t count;
+  unsigned width;
+} rws_column_dictionary;
+
 /* Each cache retains its own slot numbering, precision and bounds.
    Writers enable potential predictors by policy. Readers need only
    the histories named by the stream header.
@@ -483,6 +489,8 @@ typedef struct rws_histories {
   SEXP lenders;  /* reader only: a list, or NULL once it copies each key as it reads it */
   size_t copied; /* bytes of literals copied: payloads and derived keys */
   rws_payloads payloads;
+  rws_column_dictionary dictionaries[RWS_DICTIONARY_SLOTS];
+  unsigned next_dictionary;
   rws_key_history lookup;
   rws_columns* columns;
   rws_derived* derived;
@@ -587,6 +595,7 @@ typedef struct rws_compression_policy {
   rws_search try_predict;
   bool try_ordered;
   rws_search try_matrix_rows;
+  bool try_shared_dictionaries;
   bool try_qr;
   bool try_masks;
   bool try_group;

@@ -1,3 +1,5 @@
+#include <stdlib.h>
+
 #include "rws-internal.h"
 
 /*
@@ -7,6 +9,7 @@
  * rows), a zero-based uint32 index for each row, then one column of
  * distinct values at a time. All use the existing numeric block codecs.
  * The index alone restores the order. The reader need not repeat the sort.
+ * A single column can also name an earlier dictionary (see rws-format.h).
  *
  * Bound both the sort and the amount of input that gets a second search.
  * These limits are part of the format. The writer needs two row index
@@ -514,6 +517,87 @@ static size_t index_blocks(rws_writer* w, const int* index, size_t rows, bool em
   return size;
 }
 
+/* Only an independent dictionary that made it to the stream takes a slot.
+   Both sides own a copy, including when the column holds QR scales. */
+static void remember_dictionary(rws_histories* h, const uint8_t* values, size_t count, unsigned width)
+{
+  size_t bytes = count * width;
+  if (bytes > RWS_DICTIONARY_BYTES)
+    return;
+  rws_column_dictionary* d = &h->dictionaries[h->next_dictionary];
+  uint8_t* copy = realloc(d->values, bytes);
+  if (!copy)
+    Rf_error("rws: cannot allocate column dictionary");
+  *d = (rws_column_dictionary) { copy, count, width };
+  memcpy(copy, values, bytes);
+  h->next_dictionary = (h->next_dictionary + 1) % RWS_DICTIONARY_SLOTS;
+}
+
+/* Try one dictionary, the one containing the most of 32 evenly spaced
+   distinct values. A few matches such as zero and NA alone rarely pay
+   for a wider index. Both dictionaries are sorted by key(), including
+   the sign of zero and every bit of a NaN. */
+static int find_dictionary(const rws_histories* h, const uint8_t* values, size_t count, unsigned width)
+{
+  int best = -1;
+  unsigned most = 2;
+  for (int slot = 0; slot < RWS_DICTIONARY_SLOTS; slot++) {
+    const rws_column_dictionary* d = &h->dictionaries[slot];
+    if (d->width != width)
+      continue;
+    unsigned hits = 0;
+    for (size_t i = 0; i < 32; i++) {
+      uint64_t k = key(values + (i * count / 32) * width, width);
+      size_t lo = 0, hi = d->count;
+      while (lo < hi) {
+        size_t mid = (lo + hi) / 2;
+        if (key(d->values + mid * width, width) < k)
+          lo = mid + 1;
+        else
+          hi = mid;
+      }
+      hits += lo < d->count && key(d->values + lo * width, width) == k;
+    }
+    if (hits > most || (hits == most && best >= 0 && d->count < h->dictionaries[best].count)) {
+      best = slot;
+      most = hits;
+    }
+  }
+  return best;
+}
+
+/* Merge the two sorted lists once. The original index stays intact for
+   the literal's decimal cache and for a losing trial. The sort's 24 bytes
+   per row now hold the values (8), new index (4), map (4) and extension
+   (8). Only the first eight can be reused by the decimal cache. */
+static size_t extend_dictionary(
+  const rws_column_dictionary* d,
+  const uint8_t* values,
+  size_t count,
+  const int* index,
+  size_t rows,
+  int* remapped,
+  uint8_t* extra
+) {
+  unsigned width = d->width;
+  int* map = remapped + rows;
+  size_t added = 0, j = 0;
+  for (size_t i = 0; i < count; i++) {
+    uint64_t k = key(values + i * width, width);
+    while (j < d->count && key(d->values + j * width, width) < k)
+      j++;
+    if (j < d->count && key(d->values + j * width, width) == k) {
+      map[i] = (int) j;
+    } else {
+      memcpy(extra + added * width, values + i * width, width);
+      map[i] = (int) (d->count + added++);
+    }
+  }
+  for (size_t i = 0; i < rows; i++)
+    remapped[i] = map[index[i]];
+  return added;
+}
+
 static rws_prediction suspend_prediction(rws_writer* w)
 {
   rws_prediction saved = w->prediction;
@@ -652,10 +736,36 @@ bool rws_write_matrix(
   /* Neither the map nor the shortened columns are standalone R vectors.
      Only the complete, untransformed matrix enters the three histories. */
   rws_prediction saved = suspend_prediction(w);
-  size_t size = index_blocks(w, index, rows, false);
+  size_t index_size = index_blocks(w, index, rows, false);
+  size_t size = index_size;
   for (size_t j = 0; j < n && size < literal && size < rival; j += rows) {
     rws_gather(column, data + j * width, (const uint32_t*) order, distinct, width);
     size += rws_matrix_cost(w, column, distinct * width, width);
+  }
+  int slot = -1;
+  size_t added = 0;
+  int* remapped = (int*) (column + rows * 8);
+  uint8_t* extra = column + rows * 16;
+  if (columns == 1 && w->policy.try_shared_dictionaries && index_size < literal && index_size < rival) {
+    slot = find_dictionary(&w->histories, column, distinct, width);
+    if (slot >= 0) {
+      const rws_column_dictionary* d = &w->histories.dictionaries[slot];
+      size_t shared = index_size;
+      if (d->count == distinct && !memcmp(d->values, column, distinct * width)) {
+        remapped = index;
+      } else {
+        added = extend_dictionary(d, column, distinct, index, rows, remapped, extra);
+        shared = index_blocks(w, remapped, rows, false);
+        if (added && shared < size)
+          shared += rws_matrix_cost(w, extra, added * width, width);
+      }
+      /* The extension count takes at most the space of 'distinct'.
+         Allow another byte each for the zero and the slot. */
+      if (shared + 2 < size && n * width <= shared * (uint64_t) RWS_MAX_EXPANSION)
+        size = shared + 2;
+      else
+        slot = -1;
+    }
   }
   w->prediction = saved;
 
@@ -696,17 +806,31 @@ bool rws_write_matrix(
     rws_put_varint(w, RWS_MATRIX_MARKER);
     rws_put_varint(w, rows);
     rws_put_varint(w, columns);
-    rws_put_varint(w, distinct);
+    if (slot >= 0) {
+      w->versions |= RWS_VERSION_SHARED_DICTIONARIES;
+      rws_put_varint(w, 0);
+      rws_put_u8(w, (uint8_t) slot);
+      rws_put_varint(w, added);
+    } else {
+      rws_put_varint(w, distinct);
+    }
     rws_category(w, RWS_STAT_numeric);
     rws_writer_flush(w, 1);
-    index_blocks(w, index, rows, true);
-    for (size_t j = 0; j < n; j += rows) {
-      rws_gather(column, data + j * width, (const uint32_t*) order, distinct, width);
-      rws_matrix_blocks(w, column, distinct * width, width);
+    index_blocks(w, slot >= 0 ? remapped : index, rows, true);
+    if (slot >= 0) {
+      if (added)
+        rws_matrix_blocks(w, extra, added * width, width);
+    } else {
+      for (size_t j = 0; j < n; j += rows) {
+        rws_gather(column, data + j * width, (const uint32_t*) order, distinct, width);
+        rws_matrix_blocks(w, column, distinct * width, width);
+      }
+      if (columns == 1 && w->policy.try_shared_dictionaries)
+        remember_dictionary(&w->histories, column, distinct, width);
     }
     /* As on read, include the rows reconstructed from the dictionary.
        Even a very small dictionary can stand for a large matrix. */
-    rws_writer_progress(w, (rows - distinct) * columns * width);
+    rws_writer_progress(w, (rows - (slot >= 0 ? added : distinct)) * columns * width);
     w->prediction = saved;
   }
   return smaller;
@@ -717,7 +841,8 @@ size_t rws_matrix_shape(rws_reader* r, size_t* rows, size_t* distinct, unsigned 
   uint64_t nr = rws_get_varint(r);
   uint64_t nc = rws_get_varint(r);
   uint64_t count = rws_get_varint(r);
-  if (!valid_shape(nr, nc, width) || count == 0 || count > nr ||
+  if (!valid_shape(nr, nc, width) || count > nr ||
+      (count == 0 && (nc != 1 || !(r->block_versions & RWS_VERSION_SHARED_DICTIONARIES))) ||
       (nc == 1 && !(r->block_versions & RWS_VERSION_MATRIX_COLUMN)))
     rws_corrupt("invalid matrix row counts");
   *rows = (size_t) nr;
@@ -727,21 +852,38 @@ size_t rws_matrix_shape(rws_reader* r, size_t* rows, size_t* distinct, unsigned 
 
 void rws_read_matrix(rws_reader* r, uint8_t* data, size_t n, unsigned width, size_t rows, size_t distinct)
 {
+  const rws_column_dictionary* base = NULL;
+  if (distinct == 0) {
+    unsigned slot = rws_get_u8(r);
+    if (slot >= RWS_DICTIONARY_SLOTS || r->histories.dictionaries[slot].width != width)
+      rws_corrupt("invalid dictionary reference");
+    base = &r->histories.dictionaries[slot];
+    uint64_t added = rws_get_varint(r);
+    if (added > rows)
+      rws_corrupt("invalid dictionary extension");
+    distinct = (size_t) added;
+  }
+  size_t retained = base ? base->count : 0;
   SEXP numbers = PROTECT(Rf_allocVector(INTSXP, rows));
-  SEXP scratch = PROTECT(Rf_allocVector(RAWSXP, distinct * width));
   int* index = INTEGER(numbers);
-  uint8_t* column = RAW(scratch);
   rws_get_bytes(r, index, rows * 4);
   for (size_t i = 0; i < rows; i++)
-    if ((unsigned) index[i] >= distinct)
+    if ((unsigned) index[i] >= retained + distinct)
       rws_corrupt("invalid matrix row index");
 
+  SEXP scratch = PROTECT(distinct ? Rf_allocVector(RAWSXP, (retained + distinct) * width) : R_NilValue);
+  uint8_t* column = distinct ? RAW(scratch) : base->values;
+  if (base && distinct)
+    memcpy(column, base->values, retained * width);
   for (size_t j = 0; j < n; j += rows) {
-    rws_get_bytes(r, column, distinct * width);
+    if (distinct)
+      rws_get_bytes(r, column + retained * width, distinct * width);
     rws_gather(data + j * width, column, (const uint32_t*) index, rows, width);
     r->unpolled += (rows - distinct) * width;
     rws_reader_poll(r);
   }
+  if (!base && n == rows && (r->block_versions & RWS_VERSION_SHARED_DICTIONARIES))
+    remember_dictionary(&r->histories, column, distinct, width);
   UNPROTECT(2);
 }
 
