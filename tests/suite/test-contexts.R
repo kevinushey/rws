@@ -1013,10 +1013,11 @@ test_that("a reader rejects a key's own dictionaries that its stream cannot have
   longer <- c(coded, as.raw(0))
   expect_error(read_static_stream(s$symbols, s$values, key, coded = longer, size = varints(length(longer))), invalid)
 
-  # More numbers in all than rows: 1,024 ids of a dictionary of two each.
+  # More numbers in all than rows: 1,024 ids of a dictionary of both
+  # values each, whose positions give every row the next value in turn.
   ids <- seq_len(1024L)
   rows <- rep(0:1, 512L)
-  more <- c(varints(1024L), varints(rep(2L, 1024L)), raw(2048L), raw(128L))
+  more <- c(varints(1024L), varints(rep(2L, 1024L)), rep(as.raw(0:1), 1024L), rep(as.raw(0xaa), 128L))
   expect_error(read_static_stream(rows, 1:2, ids, coded = more), invalid)
 
   # One id of three numbers, whose 1,025 positions take two bits each
@@ -1032,6 +1033,13 @@ test_that("a reader rejects a key's own dictionaries that its stream cannot have
   last <- length(coded)
   padded <- replace(coded, last, coded[last] | as.raw(0x80))
   expect_error(read_static_stream(rows, 1:3, one, coded = padded), invalid)
+
+  # Numbers that are not in order of first use, and that skip one of the
+  # values though they use the last.
+  for (rows in list(rep(c(1L, 0L, 2L), length.out = 1025L), rep(c(0L, 2L), length.out = 1025L))) {
+    coded <- static_bytes(rows, one, 3L, order = unique)
+    expect_error(read_static_stream(rows, 1:3, one, coded = coded), invalid)
+  }
 })
 
 # How many vectors the writer gives a key's own dictionaries in balanced

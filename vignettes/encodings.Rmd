@@ -123,8 +123,8 @@ distinct values used to estimate overlap.
 column steps and differences as well. Trying them in balanced mode takes
 `RWS_CONTEXTS=1`. Static dictionaries have a switch of their own, which
 `RWS_CONTEXTS=0` leaves alone. `RWS_STATIC_DICTIONARIES=1` keeps their
-sample, and in compact mode keeps whichever of them and column contexts
-is smaller. Setting `RWS_DERIVED=0` disables differences and
+sample, and in compact mode lets them compete with column contexts for
+each column. Setting `RWS_DERIVED=0` disables differences and
 scattered changes. Set `RWS_CHANGES=0` to disable just scattered changes.
 `RWS_CHANGES=1` keeps the sample and the balanced mode size estimate.
 For the row dictionaries, `RWS_MATRIX_ROWS=1` keeps the sample but tries

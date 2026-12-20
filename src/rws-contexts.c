@@ -1794,9 +1794,9 @@ static size_t number_keys(rws_contexts* h, const uint32_t* ids, size_t n, uint32
 
 /* The key that codes them in the fewest bits is tried on every row only
    if those bits, for as many rows as the column has, come to under this
-   many times its blocks. The sample learns each dictionary afresh in
-   every run, where the column pays for it once, and blocks find repeats
-   that no run of the sample has. */
+   many times its blocks. Scaling the sample's bits to the column scales
+   what learning each dictionary costs, which the column pays once, and
+   blocks find repeats that no run of the sample has. */
 #define STATIC_REACH 1.5
 
 /* A screen counts each id and number in a table of them all if there are
@@ -1883,9 +1883,9 @@ static const uint32_t* screened_ids(rws_contexts* h, context_key* key, const sam
  * numbered by first use, or with none where 'ids' is NULL: a number seen
  * with the id before from its share of the id's rows, and one not from
  * them and then from 'alphabet' bits. A dictionary costs about what such
- * a model learns, and once, where the sample learns it afresh in each
- * run; but the sample orders keys as the dictionaries do. Stops past
- * 'limit', with INFINITY.
+ * a model learns, once for the column, where scaling the sample's bits
+ * scales that as well; but the sample orders keys as the dictionaries do.
+ * Stops past 'limit', with INFINITY.
  */
 static double screen_bits(rws_contexts* h, const sample* s, const uint32_t* ids, uint32_t n_ids, double alphabet,
                           double limit)
@@ -2535,7 +2535,9 @@ static void decode_static(rws_contexts* h, const rws_context_plan* shape)
   if (number_keys(h, h->keys[shape->picks[0] - 1].ids, n, h->rows) != n_keys)
     rws_corrupt("invalid coded column");
 
+  /* The writer numbers values by first use, as contexts can only. */
   uint32_t* symbols = h->symbols;
+  uint32_t next = 0;
   uint64_t held = 0;
   unsigned have = 0;
   for (size_t i = 0; i < n; i++) {
@@ -2552,7 +2554,13 @@ static void decode_static(rws_contexts* h, const rws_context_plan* shape)
     have -= width;
     if (position >= dictionary[1] >> 5)
       rws_corrupt("invalid coded column");
-    symbols[i] = numbers[dictionary[0] + position];
+    uint32_t symbol = numbers[dictionary[0] + position];
+    if (symbol >= next) {
+      if (symbol != next)
+        rws_corrupt("invalid coded column");
+      next++;
+    }
+    symbols[i] = symbol;
   }
   if (at != end || held != 0)
     rws_corrupt("invalid coded column");

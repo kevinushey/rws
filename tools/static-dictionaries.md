@@ -43,7 +43,8 @@ the positions zstd sees are small, but the reader does not depend on
 that order. The reader rejects a count of ids other than the key's, a
 dictionary of no numbers or of more than the column's values, a number
 past them, more numbers in all than rows, a position past its
-dictionary, and coded bytes that end early or late or pad with ones.
+dictionary, values out of the order of their first use, and coded bytes
+that end early or late or pad with ones.
 
 A unit that follows from the test takes no bits where the test has one
 unit, and one where it has two. Positions have a fixed width, so a test
@@ -73,9 +74,9 @@ For each column of a table with as many rows as a key:
    rows.
 2. **Reach.** The column's ordinary blocks are measured, and the
    dictionaries are tried only if the sample's bits, scaled to the
-   column's rows, come to under 1.5 times those blocks. The sample
-   learns each dictionary afresh in each run, where the column pays for
-   it once, so its estimate runs high.
+   column's rows, come to under 1.5 times those blocks. Scaling the
+   sample's bits scales what learning each dictionary costs as well,
+   which the column pays once, so the estimate runs high.
 3. **Encode.** The column is written with the chosen key's
    dictionaries, and kept if those, its distinct values and the header
    come to less than its blocks by the margin of contexts: a sixteenth
@@ -84,7 +85,9 @@ For each column of a table with as many rows as a key:
 A string column is tried the same way on the indices of its local
 dictionary, at most 4,096 labels; only contexts code columns of more
 labels (#485). With both trials on, in compact mode with
-`RWS_STATIC_DICTIONARIES=1`, the smaller of the two is kept.
+`RWS_STATIC_DICTIONARIES=1`, the two compete for each column: contexts
+by their coded bytes, which zstd rarely shrinks, and static
+dictionaries by their compressed blocks.
 
 ## Measurements
 
