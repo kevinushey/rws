@@ -39,6 +39,8 @@ support for any other features it uses.
   repeats the sort and puts each value back in its original position.
   The permutation takes no space in the file. For example, grouping
   destination codes by carrier and flight number can expose long runs.
+  For integers the best single key also gets a trial with
+  [group minima](#group-minima) unless `RWS_DFOR=0`.
 * **Linear prediction** (`RWS_LINEAR`) samples earlier columns, picks the
   strongest correlation with a usable slope, and tries the next fit if
   a double residual would use the reserved exception code. The slope
@@ -254,6 +256,72 @@ it and the GDP it divides.
 Grouping in particular costs time on both write and read. Compare file
 sizes and timings on representative workspaces before using these switches.
 See [compression diagnostics](diagnostics.md) for counts of winning trials.
+
+## Group minima
+
+When each device has its own baseline, two readings from the same
+device can differ by −255 to 255 even if the device reports only 256
+consecutive integers. Subtracting its minimum gives 0 to 255 instead.
+This is dictionary frame of reference (DFOR) from
+[#502](https://github.com/kevinushey/rws/issues/502).
+
+The writer reuses the single-key sort for stable grouping, so
+`RWS_GROUP=0` skips both trials. The key slot and starting row identify
+the mapping completely. Each side visits distinct keys in signed order,
+including a group for a missing integer key. There can be at most 4,096
+groups per block. A missing reading takes no part in the minimum. A
+group with no readings stores the largest integer as its unused minimum.
+
+Method 14 takes bits 24 and 48. Its eight-byte header holds the method,
+one-based key slot, bit width, missing-value flag and four-byte starting
+row. Each group adds a four-byte minimum. Then come packed unsigned
+offsets in original row order, with the top code reserved for missing
+readings only when present. A constant per group needs zero bits.
+Both subtraction and addition use 64 bits. A span requiring 32 bits
+cannot pay for the minima, so the writer skips it. The reader checks
+the table length against the groups in the key and checks each sum
+before narrowing it. Both sides reuse the existing sort and packing
+buffers. Diagnostics count a win under `grouped`.
+
+The table gives complete compact stream sizes in bytes on R 4.6.1,
+macOS arm64, at `384fb1a`. Of `RWS_GROUP`, `RWS_PREDICT` and
+`RWS_CONTEXTS`, the first three columns allow just the named search,
+with DFOR off. Other searches keep their defaults. The last two allow
+all three, first with `RWS_DFOR=0`, then with the defaults. The last
+column gives save and load times in milliseconds for that comparison,
+fastest of seven in memory. Every stream restored the original table.
+
+| Input | Group | Predict | Contexts | Without DFOR | Default | Save / load, off → on |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 16 devices | 112,228 | 131,746 | 108,384 | 112,228 | 98,494 | 9.7 / 0.21 → 8.5 / 0.18 |
+| 256 | 148,372 | 223,898 | 223,898 | 148,372 | 132,222 | 6.7 / 0.32 → 7.0 / 0.32 |
+| 1,024 | 170,157 | 277,921 | 277,921 | 170,157 | 151,678 | 7.4 / 0.33 → 7.7 / 0.26 |
+| 4,096 | 206,697 | 343,554 | 343,554 | 206,697 | 180,350 | 7.2 / 0.34 → 7.3 / 0.25 |
+| 8,192 | 234,358 | 351,780 | 351,780 | 234,358 | 234,358 | 7.6 / 0.37 → 7.7 / 0.37 |
+| Skewed | 133,560 | 185,549 | 185,549 | 133,560 | 118,068 | 7.7 / 0.35 → 8.0 / 0.32 |
+| One outlier | 148,359 | 223,901 | 223,901 | 148,359 | 148,359 | 6.6 / 0.30 → 6.9 / 0.30 |
+| 1% outliers | 151,266 | 226,023 | 226,023 | 151,266 | 151,266 | 6.7 / 0.33 → 7.1 / 0.31 |
+| Overlap | 144,765 | 147,573 | 147,573 | 144,765 | 132,222 | 9.3 / 0.31 → 8.5 / 0.32 |
+| Same baseline | 131,189 | 131,189 | 131,189 | 131,189 | 131,189 | 8.0 / 0.02 → 8.3 / 0.02 |
+| Shuffled keys | 223,898 | 223,898 | 223,898 | 223,898 | 223,898 | 6.5 / 0.10 → 6.5 / 0.09 |
+| Air time by destination | 499,124 | 617,142 | 472,038 | 499,124 | 499,124 | 31.0 / 1.97 → 32.6 / 2.25 |
+| Departure minute by flight | 664,569 | 784,242 | 585,508 | 617,327 | 617,327 | 35.5 / 14.22 → 36.5 / 14.11 |
+
+`tools/encodings.R` builds the 65,536 interleaved readings for 256
+devices. The variants change the number of devices, sample keys with
+weights proportional to 1/key, add a million to one or 655 random
+readings, draw baselines from 1 to 512 or just 1, or shuffle the keys
+alone. One outlier widens the pack for every row. The last two tables
+use all 336,776 rows of `nycflights13::flights`, with air time as integer
+minutes and scheduled departure as minutes since midnight. Neither
+benefited. Grouping can already leave too little for context coding to
+meet its savings threshold, which explains the smaller context-only
+streams on those tables.
+
+Peak resident memory for a fresh R process per case, including the
+input and repeated writes and reads, was 94.3 → 94.5 MiB for 256 devices
+and 130.7 → 130.9 MiB for air time (`/usr/bin/time -l`). On the device
+cases it ranged from 92 to 104 MiB across the two settings.
 
 ## Scattered changes
 

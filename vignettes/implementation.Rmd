@@ -51,7 +51,7 @@ content, and a checksum of all the bytes before it ends the stream.
 
 Format 1 starts with eight magic bytes, the content byte, the version
 byte and a one-byte count of the bytes in the required feature bitmap.
-Bit zero is the low bit of the first byte. The writer reserves six bytes
+Bit zero is the low bit of the first byte. The writer reserves seven bytes
 for the bitmap and sets bits only for features the
 stream uses. This lets it finish the header after the last block
 without moving the payload. The native encoding name, when present,
@@ -694,6 +694,11 @@ based on earlier columns. For example, if one column is twice another,
 a linear predictor can reduce the second column to a run of zeros. The
 writer also checks for slopes shared by nearby rows, even when the
 offset changes between groups.
+
+For integers with a narrow range under each key, compact mode can
+store one minimum per group and pack the differences from those
+minima in the original row order. The reader recovers the groups
+from the same earlier column.
 
 When rows with the same key have matching values, compact mode can
 predict a number or string dictionary index from its last occurrence

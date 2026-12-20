@@ -78,6 +78,7 @@ hashes. The last column gives the header bits set by each encoding.
 | Dominant values | — | — | sampled | `RWS_DOMINANT` | 46 |
 | **Columns** | | | | | |
 | Stable grouping | — | opt-in | yes | `RWS_GROUP` | 24 |
+| Group minima | — | opt-in | yes | `RWS_DFOR` | 24, 48 |
 | Linear prediction | — | opt-in | yes | `RWS_LINEAR` | 24 |
 | Mixed radix | — | opt-in | yes | `RWS_RADIX` | 24 |
 | Derived columns | — | yes | yes | `RWS_DERIVED` | 25, 26, 27, 30, 31, 32 |
@@ -110,6 +111,8 @@ A few switches depend on others. Transposed matrices use the history
 of equal payloads, so `RWS_DEDUP_PAYLOADS=0` turns both off. Group
 lookup needs the full prediction search, so trying it
 in balanced mode takes both `RWS_GROUP_LOOKUP=1` and `RWS_PREDICT=1`.
+Group minima use the sort from stable grouping. Set `RWS_GROUP=1` to
+try both in balanced mode or `RWS_DFOR=0` to skip just the minima.
 `RWS_MATRIX_ROWS=0` disables both row dictionaries and wide matrices,
 and leaves replayed QR matrices to `RWS_QR`. `RWS_CONTEXTS=0` turns off
 column steps and differences as well. Trying them in balanced mode takes
@@ -151,6 +154,7 @@ still costs the time of its trial.
 | Patches | compact | 0 to 15 with 400 large outliers | 108,300 | 102,516 | 5% | 7.4 → 7.4 | 0.2 → 0.4 |
 | Dominant values | compact | 95% zeros with scattered random doubles | 99,245 | 83,832 | 16% | 6.5 → 6.8 | 0.2 → 0.1 |
 | Stable grouping | compact | departure minute by flight | 525,165 | 399,703 | 24% | 9.3 → 11.5 | 0.1 → 1.2 |
+| Group minima | compact | interleaved readings from 256 devices | 148,372 | 132,222 | 11% | 6.9 → 7.1 | 0.3 → 0.3 |
 | Linear prediction | compact | width close to length | 470,998 | 454,439 | 4% | 9.7 → 9.9 | 1.1 → 0.6 |
 | Mixed radix | compact | HHMM times and delays | 181,875 | 180,184 | 1% | 10.0 → 13.1 | 1.3 → 1.4 |
 | Derived columns | compact | Fahrenheit from Celsius | 288,906 | 241,541 | 16% | 24.1 → 25.5 | 2.4 → 0.6 |
@@ -193,8 +197,8 @@ both prediction
 rows, ordered doubles, the grid, per-element scales and mixed radix
 were measured at commit `2121bfa`, large dictionaries at commit
 `3033521`, replayed QR matrices at commit `2543b9d`, column
-contexts at commit `ed30160`, dominant values at commit `a6f9466`
-and scattered changes at commit `a492e4d`.
+contexts at commit `ed30160`, dominant values at commit `a6f9466`,
+scattered changes at commit `a492e4d` and group minima at commit `384fb1a`.
 `tools/encodings.R` in the source repository builds the inputs and
 repeats the measurements.
 
@@ -318,7 +322,11 @@ skip the trial.
 The column encodings use earlier vectors with the same number of rows.
 **Stable grouping** sorts values by one or two earlier columns, without
 storing the order. The reader repeats the sort, so loading takes
-longer. **Linear prediction** subtracts a multiple of an earlier
+longer. **Group minima** use one such key to pack integer readings
+relative to the smallest reading in each group. For example, devices
+with unrelated baselines can each report 256 consecutive values in
+eight bits per reading, plus one integer per device per block.
+**Linear prediction** subtracts a multiple of an earlier
 column. **Mixed radix** reads integers such as 1359 as hours and minutes,
 so that 1359 and 1400 become consecutive. **Derived columns** predict a
 column as a quotient, a remainder or a linear function of an earlier
