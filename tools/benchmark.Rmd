@@ -369,14 +369,16 @@ local(envir = attach(list(threads = params$threads, iterations = params$iteratio
       "RWS_QR",                 "Replayed QR matrices"
     )
 
-    # The bytes that `envir` saves to with `switch` at 0, or with no switch.
+    # Time the save alone, then read the file to compare every byte.
     file_bytes <- function(switch, envir, path, mode) {
       if (!is.na(switch)) {
         do.call(Sys.setenv, stats::setNames(list("0"), switch))
         on.exit(Sys.unsetenv(switch))
       }
+      start <- bench::hires_time()
       rws::rws_save(path, envir = envir, compress = mode)
-      readBin(path, "raw", file.size(path))
+      elapsed <- as.numeric(bench::hires_time() - start)
+      list(bytes = readBin(path, "raw", file.size(path)), elapsed = elapsed)
     }
 
     # For each mode and switch, whether turning the encoding off changes the
@@ -395,19 +397,23 @@ local(envir = attach(list(threads = params$threads, iterations = params$iteratio
       rows <- list()
       for (mode in names(switches)) {
         default <- file_bytes(NA, envir, path, mode)
-        for (switch in switches[[mode]]) {
+        trials <- lapply(switches[[mode]], function(switch) {
           off <- file_bytes(switch, envir, path, mode)
-          rows[[length(rows) + 1]] <- tibble::tibble(
+          tibble::tibble(
             mode = mode,
             switch = switch,
-            without = length(off),
-            saved = length(off) - length(default),
-            changed = !identical(off, default)
+            without = length(off$bytes),
+            saved = length(off$bytes) - length(default$bytes),
+            changed = !identical(off$bytes, default$bytes),
+            time_off = off$elapsed
           )
-        }
+        })
 
-        if (!identical(file_bytes(NA, envir, path, mode), default))
+        again <- file_bytes(NA, envir, path, mode)
+        if (!identical(again$bytes, default$bytes))
           stop("two ", mode, " saves with the defaults differ")
+        rows[[mode]] <- dplyr::bind_rows(trials)
+        rows[[mode]]$time_on <- (default$elapsed + again$elapsed) / 2
       }
       dplyr::bind_rows(rows)
     }
@@ -744,11 +750,11 @@ by_workspace("load_memory", scales::label_bytes())
 # What each encoding saves
 
 For each switch, we save every workspace again with the switch at 0 and
-compare the file with the one that the mode's defaults give. Identical
-files mean that nothing the switch turns off won in that workspace.
-Otherwise the difference in size is what it turns off saved, on top of
-everything else the mode tries. It can be negative when an encoding's
-choice for one block costs more in the blocks after it.
+compare the file with the one that the mode's defaults give. A switch
+can leave the file unchanged if the writer skipped a trial or tried it
+and found a better encoding. The size difference measures how much
+the switch saves with all the other defaults in place. It can be
+negative when one choice prevents a better encoding later.
 
 Some switches also turn off the encodings that depend on them, and their
 rows count what the group saves. `RWS_DEDUP_PAYLOADS=0` also turns off
@@ -833,9 +839,8 @@ rare <- encoding_summary |>
 
 In compact mode, which tries every encoding this build has,
 `r nrow(rare)` of the `r nrow(encodings) - length(unavailable)` switches
-saved less than 0.1% of what the workspaces take with them at 0. They
-are candidates to drop before the format is final, unless they earn
-their place on kinds of data these workspaces leave out.
+saved less than 0.1% of what the workspaces take with them at 0.
+A few large workspaces can outweigh a big saving on a smaller one.
 
 ```{r rare-table}
 rare |>
@@ -849,6 +854,52 @@ rare |>
     align = "llrrr"
   )
 ```
+
+## Where each encoding helps
+
+These are the largest percentage saving and increase for a single
+workspace in compact mode, and the number of workspaces that saved
+more than 1%. Both percentages use the size with the switch off.
+A dash means no workspace got smaller or larger, respectively.
+
+For files identical byte for byte, the last two columns count the
+workspaces and give their median percentage change in save time.
+Positive means slower with the switch on. Each comparison uses the
+average of the default saves before and after the switches and one
+save with the switch off. Small differences can be noise. A trial
+that ran and lost and one skipped altogether count alike here.
+
+```{r individual-encodings}
+largest <- function(workspace, share) {
+  i <- which.max(share)
+  if (share[i] > 0)
+    sprintf("%s (%.3g%%)", workspace[i], 100 * share[i])
+  else
+    "—"
+}
+
+corpus_encodings |>
+  filter(mode == "compact", !switch %in% unavailable) |>
+  mutate(share = saved / without) |>
+  summarise(
+    best = largest(workspace, share),
+    above = sum(share > 0.01),
+    worst = largest(workspace, -share),
+    unchanged = sum(!changed),
+    time = median((time_on / time_off - 1)[!changed & time_off > 0]),
+    .by = switch
+  ) |>
+  mutate(time = if_else(is.na(time), "—", sprintf("%+.1f%%", 100 * time))) |>
+  knitr::kable(
+    col.names = c("Switch", "Largest saving", "Over 1%", "Largest increase", "Unchanged", "Save time"),
+    align = "llrlrr"
+  )
+```
+
+For repeated measurements on individual inputs, run
+`Rscript tools/encodings.R`. Its examples include tables and lists with
+the same keys, and decimal and grid values with different numbers of
+distinct values. Those cases stay separate from the workspace totals.
 
 # Versions and machine
 

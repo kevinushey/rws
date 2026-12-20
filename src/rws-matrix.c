@@ -671,7 +671,15 @@ bool rws_write_matrix(
     /* far enough to tell two bits per element, whatever the dictionary
        came to */
     size_t bound = sample && limit < n / 4 ? n / 4 : limit;
+    /* With many repeats, recover digits and scales once per distinct
+       double, even across blocks (#494). The sort's 24 bytes per row
+       are free until the dictionary is gathered again below. */
+    if (columns == 1 && width == 8 && distinct <= rows / 4 && w->policy.try_scales) {
+      memset(column, 0, distinct * sizeof(rws_decimal));
+      w->workspace.decimals = (rws_decimals) { data, index, (rws_decimal*) column };
+    }
     literal = rws_payload_cost(w, data, n * width, width, bound);
+    w->workspace.decimals = (rws_decimals) { 0 };
     *cost = literal <= bound ? literal : 0;
     if (sample && literal * 4 < n)
       return false;

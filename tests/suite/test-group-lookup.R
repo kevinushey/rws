@@ -175,3 +175,33 @@ test_that("sampled repeats within runs do not count toward the lookup threshold"
   key[previous] <- 2:17
   expect_identical(lookup(key), as.raw(3))
 })
+
+test_that("a group lookup win on blocks leaves room for better column contexts", {
+  scope_envvars(compression_switches)
+  set.seed(494)
+  id <- sample.int(8000L, 131072L, TRUE)
+  value <- sample.int(3000L, 8000L, TRUE)[id]
+
+  compare <- function(x) {
+    Sys.setenv(RWS_GROUP_LOOKUP = 0)
+    without <- rws_serialize(x, "compact")
+    Sys.unsetenv("RWS_GROUP_LOOKUP")
+    bytes <- rws_serialize(x, "compact")
+    expect_identical(rws_unserialize(bytes), x)
+    length(bytes) - length(without)
+  }
+
+  # With enough repeats the whole column beats per-block lookup, for
+  # numbers and for the indices of a string dictionary alike.
+  expect_identical(compare(data.frame(id, value)), 0L)
+  expect_identical(compare(data.frame(id, label = sprintf("k%04d", value))), 0L)
+
+  # On fewer rows lookup itself can still be smaller. A plain list
+  # has no column contexts at all.
+  set.seed(494)
+  id <- sample.int(8000L, 65536L, TRUE)
+  value <- sample.int(3000L, 8000L, TRUE)[id]
+  expect_lt(compare(data.frame(id, value)), 0L)
+  key <- id %% 4000L + 1L
+  expect_lt(compare(list(key, runif(4000L)[key])), 0L)
+})

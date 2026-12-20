@@ -140,3 +140,26 @@ test_that("digit offsets span the full unsigned 32-bit range", {
   expect_identical(bytes[blocks$payload[2] + 4], as.raw(32))
   expect_true(identical(writeBin(x, raw()), writeBin(rws_unserialize(bytes), raw())))
 })
+
+test_that("costing repeated decimals preserves the choice between blocks and a dictionary", {
+  skip_if_not(packs_decimals(), "a build with binary64 arithmetic")
+  scope_envvars(compression_switches)
+  set.seed(494)
+  for (k in c(5000L, 90000L)) {
+    # The same decimal and exception codes recur in different blocks.
+    x <- signif(rlnorm(k, 0, 4), 4)[sample.int(k, 200000L, TRUE)]
+    x[c(2:7, 32770:32775)] <- rep(c(Inf, NA_real_, -0, 0, NaN, pi), 2)
+    Sys.setenv(RWS_MATRIX_ROWS = 0)
+    literal <- rws_serialize(x, "compact")
+    Sys.unsetenv("RWS_MATRIX_ROWS")
+    bytes <- rws_serialize(x, "compact")
+    expect_true(has_feature(literal, "scales"))
+    if (k == 5000L) {
+      expect_true(has_feature(bytes, "matrix_column"))
+      expect_lt(length(bytes), length(literal))
+    } else {
+      expect_true(identical(bytes, literal))
+    }
+    expect_true(identical(writeBin(rws_unserialize(bytes), raw()), writeBin(x, raw())))
+  }
+})

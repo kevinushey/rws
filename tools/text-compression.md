@@ -6,6 +6,14 @@ metadata. Atomic vector payloads may occupy at most a quarter of the
 block and do not count toward the 4 KiB minimum. A single integer can
 therefore share a block with text without disabling the comparison.
 
+A [prefix](text-prefixes.md) already uses level 6. The writer skips the
+independent level 6 frame when a prefix saves at least an eighth over
+the ordinary frame, or string planes or hexadecimal keys save at least
+a sixteenth. This can miss a smaller independent frame. The higher bar
+for a prefix keeps the trial on `Lahman::Batting$playerID`, where the
+prefix saved 10% on the second block of labels and the independent
+frame saved another 1,278 bytes (#494).
+
 The upper limit matters when [record streams](records.md) already
 compress the numeric fields. With 50,000 records containing decimal
 values, tags and counts, trying level 6 on the entire block increased
@@ -16,8 +24,8 @@ cost of 168 to 213 ms. These are medians of seven in-memory writes
 after warm-up on macOS arm64 with R 4.6.1, compared with 4f52ff9.
 
 Set `RWS_TEXT_ZSTD=0` to disable the extra trial in compact
-mode or `RWS_TEXT_ZSTD=1` to try it in balanced mode, and render
-`tools/benchmark.Rmd` in that process.
+mode or `RWS_TEXT_ZSTD=1` to try it in balanced mode.
+`tools/benchmark.Rmd` sets the switch itself for the comparison.
 
 The extra frame uses existing scratch space, although the Zstandard
 context can grow at level 6. Compare clean runs in separate processes.
