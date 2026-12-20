@@ -190,13 +190,21 @@ differences save 63%.
 The one-column row dictionary wins on several inputs built for other
 encodings, since their values repeat far apart. The rows that name
 `RWS_MATRIX_ROWS=0` turn it off to show the encoding the input was built
-for.
+for. The script also runs the grid and scales with the defaults. With a
+million possible numerators instead of ten thousand, the grid wins on
+thirds. At six significant digits instead of three, scales win on the
+same lognormal draw. When a one-column dictionary trial measures the
+ordinary blocks after building its index, it can reuse that index to
+find each short decimal once across blocks. It does so for doubles with
+at least four rows per distinct value. A column whose blocks the context
+trial already measured uses that cost instead.
 
-One compact encoding saved nothing on any input we tried with the
-compact defaults: stable grouping won wherever group lookup would have
-helped. Without grouping, group lookup saved 27% when each of 5,000
-planes appears about 40 times, but only 9% with 20,000 planes and
-nothing with 50,000.
+Stable grouping won on the aircraft models above. Column contexts can
+now find the pattern too, so the script turns both off to isolate group
+lookup. It also compares a table of aircraft IDs and one random value
+per aircraft with the same columns in a plain list. Only the table can
+use column contexts. Group lookup still saves space on the list with the
+compact defaults.
 
 ## Notes on each encoding
 
@@ -368,8 +376,10 @@ have the same width, such as phone numbers or timestamps
 All modes compress with Zstandard level 1. At levels 6 and 9, filtered
 numeric data came out within 1% of the same size and took two to six
 times as long to write. For blocks with at least 4 KiB of text or
-metadata, compact mode also tries **level 6**, and a **text prefix**
-from up to 2 MiB of the preceding text blocks
+metadata, compact mode also tries a **text prefix** at **level 6** from
+up to 2 MiB of the preceding text blocks. It tries level 6 independently
+unless the prefix saved at least an eighth or string planes or
+hexadecimal keys saved a sixteenth over the ordinary frame
 ([text-compression.md](https://github.com/kevinushey/rws/blob/main/tools/text-compression.md),
 [text-prefixes.md](https://github.com/kevinushey/rws/blob/main/tools/text-prefixes.md)).
 On a million ordered identifiers, the prefix took the file from 518,770
