@@ -351,6 +351,7 @@ local(envir = attach(list(threads = params$threads, iterations = params$iteratio
       "RWS_LINEAR",             "Linear prediction",
       "RWS_RADIX",              "Mixed radix",
       "RWS_DERIVED",            "Derived columns",
+      "RWS_CHANGES",            "Scattered changes",
       "RWS_GROUP_LOOKUP",       "Group lookup",
       "RWS_MISSING_MASKS",      "Missing masks",
       "RWS_ROW_MAPS",           "Row maps",

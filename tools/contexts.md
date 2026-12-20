@@ -137,10 +137,11 @@ quarter of its rows; see [More labels](#more-labels).
    context, on the contexts it chose.
 5. It estimates the column's coded bytes from the sample's, and if that
    could beat the column's blocks, codes the whole column. For this
-   estimate it adds back what group lookup and dominant values saved
-   on the blocks. The sample pays for learning thousands of groups over
-   fewer rows than the column does. The final comparison includes both
-   savings for numeric columns and the indices of string dictionaries.
+   estimate it adds back what group lookup, dominant values and
+   [scattered changes](columns.md#scattered-changes) saved on the blocks.
+   The sample pays for learning thousands of groups over fewer rows than
+   the column does. The final comparison uses the actual cost of each
+   numeric column or string dictionary index.
 
 The coded layout is kept only if, with its distinct values, it is
 smaller than the blocks by a sixteenth of them and by a byte for every
