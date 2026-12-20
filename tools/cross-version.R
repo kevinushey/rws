@@ -1,6 +1,7 @@
 # Check that what rws writes under one version of R can be read under
-# another: every R that is named writes a set of objects and a workspace,
-# and every one of them then reads what each of them wrote.
+# another: every R that is named writes a set of objects and a workspace
+# in each compression mode, and every one of them then reads what each of
+# them wrote.
 #
 #   Rscript tools/cross-version.R <R home> <R home> ...
 #
@@ -21,8 +22,9 @@
 # identical() cannot tell, a check_<name>() function below says what is
 # expected instead.
 #
-# Prints a table of writers against readers, then each failure, and exits
-# with a status of 1 if there were any. The files are kept if so.
+# Prints a table of writers against readers, then each failure with the
+# mode it was written in, and exits with a status of 1 if there were any.
+# The files are kept if so.
 
 
 # ---- the objects ----
@@ -417,7 +419,10 @@ problems_with <- function(name, got, reference) {
 
 # ---- under each R ----
 
-# Files are named <writer>__<object>__<plain or zstd>, and <writer>__<object>.rds.
+# Every mode chooses its own encodings, and a reader must read them all.
+modes <- c("none", "fast", "balanced", "compact")
+
+# Files are named <writer>__<object>__<mode>, and <writer>__<object>.rds.
 
 attach_rws <- function(lib) {
   library(methods)
@@ -440,14 +445,14 @@ write_files <- function(label, lib, dir) {
   for (name in names(objects)) {
     stem <- file.path(dir, sprintf("%s__%s", label, name))
     saveRDS(objects[[name]], paste0(stem, ".rds"), version = 3)
-    rws_write(objects[[name]], paste0(stem, "__plain.rws"), compress = FALSE)
-    rws_write(objects[[name]], paste0(stem, "__zstd.rws"), compress = TRUE)
+    for (mode in modes)
+      rws_write(objects[[name]], sprintf("%s__%s.rws", stem, mode), compress = mode)
   }
 
   ws <- make_workspace(objects)
   stem <- file.path(dir, sprintf("%s__workspace", label))
-  rws_save(paste0(stem, "__plain.rwsw"), envir = ws, compress = FALSE)
-  rws_save(paste0(stem, "__zstd.rwsw"), envir = ws, compress = TRUE)
+  for (mode in modes)
+    rws_save(sprintf("%s__%s.rwsw", stem, mode), envir = ws, compress = mode)
 }
 
 read_one_file <- function(dir, file, writer, name) {
@@ -467,8 +472,8 @@ read_one_file <- function(dir, file, writer, name) {
   problems_with(name, got, reference)
 }
 
-# A line of 'results' for each file: reader, writer, object, how it was
-# written, and what was wrong with it, if anything.
+# A line of 'results' for each file: reader, writer, object, the mode it
+# was written in, and what was wrong with it, if anything.
 read_files <- function(label, lib, dir, results) {
   attach_rws(lib)
 
@@ -671,7 +676,7 @@ set_up <- function(homes, versions, root, work) {
 # What every reader found, with a row that says so for each file that a
 # reader did not get to.
 collect_results <- function(rs, files, results) {
-  columns <- c("reader", "writer", "name", "how", "problem")
+  columns <- c("reader", "writer", "name", "mode", "problem")
 
   found <- data.frame(matrix(character(), 0L, length(columns)), stringsAsFactors = FALSE)
   # A reader can stop before it creates its file or writes the first line.
@@ -685,7 +690,7 @@ collect_results <- function(rs, files, results) {
   written <- data.frame(
     writer = vapply(parts, `[[`, character(1), 1L),
     name = vapply(parts, `[[`, character(1), 2L),
-    how = vapply(parts, `[[`, character(1), 3L),
+    mode = vapply(parts, `[[`, character(1), 3L),
     stringsAsFactors = FALSE
   )
 
@@ -710,18 +715,24 @@ report <- function(rs, all) {
     counts[cell] <- if (counts[cell] == "ok") "1" else as.character(as.integer(counts[cell]) + 1L)
   }
 
-  cat(sprintf("\n%d files for each writer; a number is how many of them failed\n\n", nrow(all) / nrow(rs)^2))
+  cat(
+    sprintf(
+      "\n%d files for each writer, in the modes %s; a number is how many of them failed\n\n",
+      nrow(all) / nrow(rs)^2,
+      paste(unique(all$mode[order(match(all$mode, modes))]), collapse = ", ")
+    )
+  )
   print(noquote(counts))
 
   if (nrow(failed) > 0L) {
     cat("\n")
     cat(
       sprintf(
-        "read by %s, written by %s: %s (%s): %s\n",
+        "read by %s, written by %s: %s (compress = \"%s\"): %s\n",
         failed$reader,
         failed$writer,
         failed$name,
-        failed$how,
+        failed$mode,
         failed$problem
       ),
       sep = ""
