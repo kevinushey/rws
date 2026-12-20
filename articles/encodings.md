@@ -71,7 +71,7 @@ in its header when it uses the encoding.
 | Group lookup | — | opt-in | yes | `RWS_GROUP_LOOKUP` | 12 |
 | Missing masks | — | opt-in | yes | `RWS_MISSING_MASKS` | 20 |
 | Row maps | — | opt-in | yes | `RWS_ROW_MAPS` | 30, 36 |
-| Column contexts | — | opt-in | yes | `RWS_CONTEXTS` | 46 |
+| Column contexts | — | opt-in | yes | `RWS_CONTEXTS` | 46, 47 |
 | **Strings and text** |  |  |  |  |  |
 | Local string dictionaries | yes | yes | yes |  | 2 |
 | Large dictionaries | — | opt-in | yes | `RWS_LARGE_DICTIONARIES` | 2, 4 |
@@ -301,10 +301,11 @@ an adaptive model of counts gives fewer bits the likelier it is. The
 reader keeps the same counts as it goes, so nothing of the model is
 written. It suits columns of 1,024 to 2,097,152 rows: logical, integer
 and double columns of up to a quarter as many distinct values as rows,
-and character columns that take a local dictionary. The reader decodes a
-row at a time, so a file that uses them loads more slowly. On the
-clinical trial tables of the benchmark, the file went from 1.6 MB to
-0.77 MB, and loading took 1.5 times as long
+and character columns that take a local dictionary or have up to a
+quarter as many labels as rows. The reader decodes a row at a time, so a
+file that uses them loads more slowly. On the clinical trial tables of
+the benchmark, the file went from 1.6 MB to 0.77 MB, and loading took
+1.5 times as long
 ([contexts.md](https://github.com/kevinushey/rws/blob/main/tools/contexts.md)).
 
 These encodings keep a bounded history of earlier columns on both sides:
@@ -335,6 +336,8 @@ columns, or columns with fewer than 16 elements per label, the writer
 estimates the cost before using one. **Large dictionaries** allow up to
 16,384 labels for each region of 65,536 rows
 ([large-dictionaries.md](https://github.com/kevinushey/rws/blob/main/tools/large-dictionaries.md)).
+A column of a data frame can have a dictionary of more labels, up to a
+quarter of its rows, if its indices are coded from their contexts.
 
 **String deltas** store references to earlier strings as small steps
 from the previous one, which suits a sorted subset of an earlier vector.

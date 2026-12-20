@@ -339,7 +339,7 @@ exceptions</td>
 <td align="center">opt-in</td>
 <td align="center">yes</td>
 <td align="left"><code>RWS_CONTEXTS</code></td>
-<td align="right">46</td>
+<td align="right">46, 47</td>
 </tr>
 <tr class="odd">
 <td align="left"><strong>Strings and text</strong></td>
@@ -1082,10 +1082,11 @@ number that an adaptive model of counts gives fewer bits the likelier it
 is. The reader keeps the same counts as it goes, so nothing of the model
 is written. It suits columns of 1,024 to 2,097,152 rows: logical,
 integer and double columns of up to a quarter as many distinct values as
-rows, and character columns that take a local dictionary. The reader
-decodes a row at a time, so a file that uses them loads more slowly. On
-the clinical trial tables of the benchmark, the file went from 1.6 MB to
-0.77 MB, and loading took 1.5 times as long (<a href="https://github.com/kevinushey/rws/blob/main/tools/contexts.md" class="external-link">contexts.md</a>).</p>
+rows, and character columns that take a local dictionary or have up to a
+quarter as many labels as rows. The reader decodes a row at a time, so a
+file that uses them loads more slowly. On the clinical trial tables of
+the benchmark, the file went from 1.6 MB to 0.77 MB, and loading took
+1.5 times as long (<a href="https://github.com/kevinushey/rws/blob/main/tools/contexts.md" class="external-link">contexts.md</a>).</p>
 <p>These encodings keep a bounded history of earlier columns on both
 sides: up to 20 MiB of keys for grouping, linear prediction and mixed
 radix, 24 MiB for derived columns and 48 MiB for row maps, which matrix
@@ -1113,7 +1114,9 @@ ordinary references already compress well. A local dictionary holds up
 to 4,096 labels and at most one for every two elements. For short
 columns, or columns with fewer than 16 elements per label, the writer
 estimates the cost before using one. <strong>Large dictionaries</strong>
-allow up to 16,384 labels for each region of 65,536 rows (<a href="https://github.com/kevinushey/rws/blob/main/tools/large-dictionaries.md" class="external-link">large-dictionaries.md</a>).</p>
+allow up to 16,384 labels for each region of 65,536 rows (<a href="https://github.com/kevinushey/rws/blob/main/tools/large-dictionaries.md" class="external-link">large-dictionaries.md</a>).
+A column of a data frame can have a dictionary of more labels, up to a
+quarter of its rows, if its indices are coded from their contexts.</p>
 <p><strong>String deltas</strong> store references to earlier strings as
 small steps from the previous one, which suits a sorted subset of an
 earlier vector. The sample looks at 32 pairs of adjacent elements, so
