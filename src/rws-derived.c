@@ -830,8 +830,14 @@ static size_t scatter(uint64_t index, size_t size)
    Stop once a key cannot win. Only the winner gets a full comparison,
    with the same one-third limit as for a dominant value. Allow a few
    extra misses on the sample so a scattered quarter usually gets tried. */
-const uint8_t* rws_change_key(const rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* id)
-{
+const uint8_t* rws_change_key(
+  const rws_writer* w,
+  const uint8_t* data,
+  size_t n,
+  unsigned width,
+  size_t budget,
+  uint8_t* id
+) {
   const rws_derived* h = w->histories.derived;
   if (!h)
     return NULL;
@@ -842,6 +848,13 @@ const uint8_t* rws_change_key(const rws_writer* w, const uint8_t* data, size_t n
   unsigned k = candidates(h, w->prediction.derived_rows, start, count, found);
   const uint8_t* best = NULL;
   unsigned fewest = 27; /* at least 38 of 64 rows agree, as for dominant values */
+
+  /* Unrelated sparse columns can agree on most rows. In balanced
+     mode, allow a byte per sampled change for its gap. Compact tries
+     compressing the gaps even when that estimate would lose. */
+  if (w->policy.mode == RWS_BALANCED && budget * SAMPLE < fewest * count)
+    fewest = (unsigned) (budget * SAMPLE / count) + 1;
+
   for (unsigned j = 0; j < k && fewest; j++) {
     const source* key = resolve(h, found[j]);
     if (key->width != width)

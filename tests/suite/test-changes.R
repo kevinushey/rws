@@ -77,6 +77,20 @@ test_that("changed keys are complete before reuse and leave the bounded history"
   expect_false(has_feature(lost, "changes"))
 })
 
+test_that("balanced compares estimated gap bytes with the current block", {
+  scope_envvars(compression_switches)
+  set.seed(501)
+  x <- sample.int(2L, 65536L, TRUE)
+  y <- replace(x, sample.int(length(x), length(x) / 4), NA_integer_)
+  value <- list(x, y)
+  balanced <- rws_serialize(value, "balanced")
+  compact <- rws_serialize(value, "compact")
+  expect_false(has_feature(balanced, "changes"))
+  expect_true(has_feature(compact, "changes"))
+  expect_identical(rws_unserialize(balanced), value)
+  expect_identical(rws_unserialize(compact), value)
+})
+
 test_that("changes require the advertised method, key, range and exception count", {
   scope_envvars(compression_switches)
   set.seed(501)

@@ -1325,13 +1325,14 @@ static size_t encode_sparse(
   size_t n,
   unsigned width,
   bool changes,
+  size_t budget,
   uint8_t* dest,
   uint8_t* scratch
 ) {
   rws_block_workspace* space = &w->workspace;
   size_t count = n / width;
   uint8_t id = 0;
-  const uint8_t* base = changes ? rws_change_key(w, data, n, width, &id) : dominant_value(data, count, width);
+  const uint8_t* base = changes ? rws_change_key(w, data, n, width, budget, &id) : dominant_value(data, count, width);
   if (!base)
     return 0;
 
@@ -1776,7 +1777,7 @@ static size_t process_block(
         continue;
       uint8_t* dest = search.best.data == buffer ? second : buffer;
       uint8_t* scratch = search.best.data == third ? second : third;
-      size_t size = encode_sparse(w, data, n, width, i != 0, dest, scratch);
+      size_t size = encode_sparse(w, data, n, width, i != 0, search.length + search.best.size, dest, scratch);
       unsigned filter = i ? (width == 4 ? RWS_FILTER_COLUMNS4 : RWS_FILTER_COLUMNS8)
                           : (width == 4 ? RWS_FILTER_DOMINANT4 : RWS_FILTER_DOMINANT8);
       consider_filter(&search, dest, size, RWS_CODEC_STORED, filter, NULL);

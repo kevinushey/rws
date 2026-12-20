@@ -333,6 +333,8 @@ one change in three elements, the writer tries storing the positions
 and replacements as for a dominant value. A cleaned copy with the same
 missing value at every changed position stores that value once per
 block. The reader copies the earlier values before applying the changes.
+Balanced mode skips the trial when its sample suggests the gaps alone
+would take more bytes than the current block, allowing one byte per gap.
 **Group lookup** predicts a value from the last row with the same key
 when too few sampled keys repeat for ordinary lookup.
 

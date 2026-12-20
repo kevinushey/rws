@@ -259,13 +259,18 @@ A cleaned copy can differ from its source in every block. For example,
 the copy in [#501](https://github.com/kevinushey/rws/issues/501) replaces
 one value in a hundred with `NA`. Predicting each value from the original
 leaves a different XOR at every replacement. Storing the replacements
-themselves takes just one double and a list of positions.
+themselves takes just one double per block and a list of positions.
 
 Balanced and compact modes compare 64 scattered positions per block
 against the same positions in each derived key of the same length and
 type. The key with the most bitwise matches wins the sample, newest
-first on ties. With at least 38 matches, the writer compares the full
-block. It needs at least one change and at most one per three elements.
+first on ties. The writer needs at least 38 matches to compare the full
+block. Balanced mode also estimates one byte per gap from the sample
+and skips the trial if those alone would exceed the current block size.
+This saves time when unrelated count columns agree on many zeros.
+Compact mode tries compressing the gaps even then.
+
+The block needs at least one change and at most one per three elements.
 The gaps and replacement values use the same two blocks as a dominant
 value. The writer counts both headers and the outer header when comparing
 this trial with the others.
