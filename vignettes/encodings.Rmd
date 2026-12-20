@@ -151,6 +151,7 @@ still costs the time of its trial.
 | Palette | compact | 1,000 distinct doubles | 421,110 | 305,800 | 27% | 6.9 → 6.8 | 1.2 → 0.1 |
 | Patches | compact | 0 to 15 with 400 large outliers | 108,300 | 102,516 | 5% | 7.4 → 7.4 | 0.2 → 0.4 |
 | Dominant values | compact | 95% zeros with scattered random doubles | 99,245 | 83,832 | 16% | 6.5 → 6.8 | 0.2 → 0.1 |
+| Numeric runs | compact | 10,000 measurements repeated 5 to 20 times each | 85,939 | 76,545 | 11% | 5.9 → 6.5 | 0.12 → 0.09 |
 | Stable grouping | compact | departure minute by flight | 525,165 | 399,703 | 24% | 9.3 → 11.5 | 0.1 → 1.2 |
 | Linear prediction | compact | width close to length | 470,998 | 454,439 | 4% | 9.7 → 9.9 | 1.1 → 0.6 |
 | Mixed radix | compact | HHMM times and delays | 181,875 | 180,184 | 1% | 10.0 → 13.1 | 1.3 → 1.4 |
@@ -194,8 +195,9 @@ both prediction
 rows, ordered doubles, the grid, per-element scales and mixed radix
 were measured at commit `2121bfa`, large dictionaries at commit
 `3033521`, replayed QR matrices at commit `2543b9d`, column
-contexts at commit `ed30160`, dominant values at commit `a6f9466`
-and scattered changes at commit `a492e4d`.
+contexts at commit `ed30160`, dominant values at commit `a6f9466`,
+scattered changes at commit `a492e4d` and numeric runs at commit
+`0f3dcf9`.
 `tools/encodings.R` in the source repository builds the inputs and
 repeats the measurements.
 
