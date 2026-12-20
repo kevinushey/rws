@@ -3,30 +3,9 @@
 #
 #   R_LIBS=/path/to/library Rscript --vanilla tools/write-format-fixtures.R /path/to/output
 #
-# The first snapshot used 395b94a51492dc664d466b282fb9536558d7d79b,
-# R 4.6.1, aarch64-apple-darwin23 and C.UTF-8. Apart from e2cf3f1,
-# 56a5239 and the writers of files added after float32.rws, below, the
-# writers named in the manifest wrote format 2. It became format 1 with
-# only the version byte changed, and that byte was rewritten in each of
-# their files. Later every stream gained a digest, which was appended to
-# each of those files. When the XOR encoding was removed (#368), e2cf3f1
-# wrote filters.rws again in format 1, with R 4.6.1 on the same platform
-# in en_US.UTF-8. 56a5239 wrote float32.rws in format 1 the same way,
-# when tag 11 and bit 11 were given to float32 values (#380), as did the
-# writer of each file added since. 23b48c3 wrote payload-window.rws again
-# the same way when compact mode's larger payload window and its header
-# flag, bit 7, were removed (#431). vector-chunks.rws and doubles.rws
-# went with their encodings (#433).
-#
-# When the provisional assignments were compacted, the fixtures kept
-# each original writer's block choices. The content byte changed from
-# W or O to w or o. The feature bitmaps, block methods and length
-# markers were renumbered and the digests recomputed. When the 256-slot
-# payload history became the only one, bit 28 was cleared in
-# payloads.rws and payload-window.rws, and shared-dictionaries.rws moved
-# from bit 49 to bit 28, again with new digests (#519).
-# Tests only read the checked-in files.
-# Add new cases without replacing existing snapshots.
+# Tests only read the checked-in files. "Check format compatibility" in
+# vignettes/development.Rmd says when the whole set is written again and
+# when a case is only added.
 args <- commandArgs(TRUE)
 stopifnot(length(args) == 1L, dir.exists(args[[1L]]))
 library(rws)
@@ -104,8 +83,8 @@ wrapped <- structure(list(value = 7L), class = fixture_wrapper_class)
 rws_write(list(wrapped, wrapped), path("wrapper"), "none")
 
 # A wrapper reached from inside the list it wraps, which only an R that
-# wraps lists makes (4.4.0 on). The writer of the checked-in file wrapped
-# the list itself, which only such an R can read.
+# wraps lists makes (4.4.0 on). The writer wraps a twin of the list, which
+# an earlier R reads as a copy.
 stopifnot(getRversion() >= "4.4.0")
 scope <- new.env(parent = emptyenv())
 l <- list(scope, 1, 2)
@@ -119,7 +98,6 @@ rws_write(fixture_records(), path("records"), "balanced")
 rws_write(fixture_dominant(), path("dominant"), "compact")
 rws_write(fixture_runs(), path("runs"), "compact")
 rws_write(fixture_changes(), path("changes"), "balanced")
-rws_write(fixture_columns(), path("columns"), "compact")
 rws_write(fixture_row_maps(), path("row-maps"), "compact")
 rws_write(fixture_row_pins(), path("row-pins"), "compact")
 rws_write(fixture_decimals(), path("decimals"), "compact")
@@ -159,6 +137,12 @@ bytes <- tempfile()
 writeBin(as.vector(native), bytes)
 cat("md5 of the native QR matrix:", tools::md5sum(bytes), "\n")
 unlink(bytes)
+
+# A derived difference displaces the difference of two prediction keys,
+# which no other file has. derived.rws has the quotient instead.
+Sys.setenv(RWS_DERIVED = 0)
+rws_write(fixture_columns(), path("columns"), "compact")
+Sys.unsetenv("RWS_DERIVED")
 
 # Linear and affine prediction can displace grouped deltas. Grouping
 # can also beat lookup for the two blocks of dictionary indices.

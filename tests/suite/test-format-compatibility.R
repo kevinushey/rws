@@ -162,22 +162,19 @@ test_that("wrapper reconstructs one object for both references", {
   }
 })
 
-test_that("an earlier writer's wrapper reached from inside the list it wraps needs an R that wraps lists", {
-  # The fixture's writer wrapped the list itself, not a twin of it. Before
-  # R 4.4.0 the wrapper would be a copy of the list as far as it was read,
-  # without its last two elements.
-  if (getRversion() >= "4.4.0") {
-    for (out in read_fixture("list-wrapper")) {
-      wrapped <- out[[1L]]$wrapped
-      expect_true(is_altrep(wrapped))
-      expect_true(same_object(altrep_data1(wrapped), out))
-      expect_identical(unclass(wrapped)[2:3], list(1, 2))
-    }
-  } else {
-    error <- sprintf("^rws: R %s does not have wrappers for lists, which rws needs for ALTREP wrappers$", getRversion())
-    file <- fixture_path("list-wrapper")
-    expect_error(rws_read(file), error)
-    expect_error(rws_unserialize(readBin(file, "raw", file.size(file))), error)
+test_that("a wrapper reached from inside the list it wraps wraps a twin of the list", {
+  # The twin is complete when the wrapper is read, so an R before 4.4.0,
+  # which has no wrappers for lists, reads the wrapper as a copy of it.
+  for (out in read_fixture("list-wrapper")) {
+    wrapped <- out[[1L]]$wrapped
+    # before anything reads the data, which from R 4.6.2 on can detach it
+    expect_identical(is_altrep(wrapped), getRversion() >= "4.4.0")
+    if (is_altrep(wrapped))
+      expect_false(same_object(altrep_data1(wrapped), out))
+
+    expect_length(wrapped, 3L)
+    expect_true(same_object(wrapped[[1L]], out[[1L]]))
+    expect_identical(unclass(wrapped)[2:3], list(1, 2))
   }
 })
 
@@ -340,8 +337,8 @@ test_that("a row dictionary restores vectors as single columns", {
   bytes <- readBin(file, "raw", file.size(file))
   expect_true(has_feature(bytes, "matrix_rows"))
   expect_true(has_feature(bytes, "matrix_column"))
-  # The matrix marker, then 1,024 rows and one column, for both widths.
-  layout <- as.raw(c(254, rep(255, 8), 1, 128, 8, 1))
+  # The matrix marker, then 4,096 rows and one column, for both widths.
+  layout <- c(as.raw(c(254, rep(255, 8), 1)), varints(c(4096, 1)))
   expect_length(grepRaw(layout, bytes, fixed = TRUE, all = TRUE), 2L)
 
   expected <- fixture_vector_dictionary()
