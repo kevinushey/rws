@@ -151,11 +151,10 @@ test_that("a vector written as a reference to an earlier one is a key again", {
   expect_identical(rws_unserialize(bytes$with), x)
 })
 
-# How many vectors are coded from their steps, and from their differences
-# from a derived key, which balanced mode keeps only when the switch asks.
+# Count steps and differences with just contexts enabled on top of
+# the balanced defaults. Differences use the derived keys.
 coded_transforms <- function(x) {
-  Sys.setenv(RWS_CONTEXTS = 1, RWS_DERIVED = 1)
-  on.exit(Sys.unsetenv(c("RWS_CONTEXTS", "RWS_DERIVED")))
+  scope_envvars(RWS_CONTEXTS = "1")
   diagnostics <- .Call(rws:::r_rws_diagnostics, x)
   c(steps = diagnostics[["context_steps"]], differences = diagnostics[["context_differences"]])
 }
@@ -264,6 +263,7 @@ test_that("differences are taken only where derived columns are", {
   # are there to take.
   scope_envvars(compression_switches, RWS_DERIVED = "0")
   x <- fixture_context_steps()
+  expect_identical(coded_transforms(x)[["differences"]], 0)
   bytes <- rws_serialize(x, "compact")
   expect_true(has_steps(bytes))
   expect_false(has_feature(bytes, "derived"))
