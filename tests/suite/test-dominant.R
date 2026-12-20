@@ -31,10 +31,20 @@ test_that("dominant blocks preserve repeated exceptions and leave constants alon
   scope_envvars(compression_switches)
   set.seed(500)
   x <- numeric(32768L)
-  x[sample.int(length(x), 1600L)] <- NA_real_
-  bytes <- rws_serialize(x, "compact")
-  expect_true(has_feature(bytes, "dominant"))
-  expect_identical(writeBin(rws_unserialize(bytes), raw()), writeBin(x, raw()))
+  at <- sample.int(length(x), 1600L)
+  for (values in list(NA_real_, rnorm(length(at)))) {
+    x[at] <- values
+    bytes <- rws_serialize(x, "compact")
+    expect_true(has_feature(bytes, "dominant"))
+    expect_identical(writeBin(rws_unserialize(bytes), raw()), writeBin(x, raw()))
+
+    # Skip the default double and count. The block after the gaps
+    # holds one double for repeated exceptions, otherwise all of them.
+    blocks <- written_blocks(bytes)
+    first <- blocks$payload[blocks$method == 0x22] + 10L
+    inner <- written_blocks(c(file_header(bytes), bytes[first:length(bytes)]))
+    expect_identical(inner$size[2L], 8 * length(values))
+  }
   expect_false(has_feature(rws_serialize(numeric(length(x)), "compact"), "dominant"))
 })
 

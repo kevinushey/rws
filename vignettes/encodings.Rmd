@@ -74,7 +74,7 @@ hashes. The last column gives the header bits set by each encoding.
 | Per-element scales | — | opt-in | yes | `RWS_SCALES` | 21 |
 | Palette | — | opt-in | yes | `RWS_PALETTE` | 17 |
 | Patches | — | opt-in | yes | `RWS_PATCHES` | 16 |
-| Dominant values | — | — | yes | `RWS_DOMINANT` | 46 |
+| Dominant values | — | — | sampled | `RWS_DOMINANT` | 46 |
 | **Columns** | | | | | |
 | Stable grouping | — | opt-in | yes | `RWS_GROUP` | 24 |
 | Linear prediction | — | opt-in | yes | `RWS_LINEAR` | 24 |
@@ -295,11 +295,13 @@ codes
 with their positions
 ([patches.md](https://github.com/kevinushey/rws/blob/main/tools/patches.md)).
 
-When at least two thirds of the elements have the same bits, compact
-mode can store that **dominant value** once. For example, a block of
-mostly zeros can have thousands of scattered measurements. The writer
-counts the zeros before each measurement and compresses those gaps
-separately from the measurements. If the replacements are all the same,
+Compact mode samples 64 elements for a **dominant value**. If the
+sample suggests a majority, the writer checks the whole block. When
+at least two thirds of the elements have the same bits, it can store
+that value once. A block of mostly zeros, for example, can have
+thousands of scattered measurements. The writer counts the zeros before
+each measurement and compresses those gaps separately from the
+measurements. If the replacements are all the same,
 as when they are all `NA`, it writes just one. The writer leaves this
 trial out of the literal estimate for context coding. It includes the
 trial when checking how far a matrix layout would expand on reading.
