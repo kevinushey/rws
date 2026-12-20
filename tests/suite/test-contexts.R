@@ -736,9 +736,10 @@ test_that("a reader rejects a coded vector that its stream cannot have", {
   expect_error(rws_unserialize(context_stream(symbols, c(values, 99L), coded = coded)), invalid)
   expect_error(rws_unserialize(context_stream(symbols, values[-5L], coded = coded)), "invalid coded column|corrupt")
 
-  # a model byte with a bit no model has, or a weight of eight
-  expect_error(read_context_stream(symbols, values, model = 32L), invalid)
-  expect_error(read_context_stream(symbols, values, model = 3L), invalid)
+  # a model byte with a bit no model has, or a weight of eight; 0x20 is
+  # the static dictionaries' below
+  for (model in c(64L, 128L, 3L))
+    expect_error(read_context_stream(symbols, values, model = model), invalid)
 
   # more contexts than three, and keys that are not there or are of
   # another length
@@ -970,6 +971,13 @@ test_that("a reader decodes a column of a key's own dictionaries", {
   coded <- static_bytes(s$symbols, key, length(values), order = unique)
   expect_false(identical(coded, static_bytes(s$symbols, key, length(values))))
   expect_identical(rws_unserialize(static_stream(s$symbols, values, key, coded = coded)), list(key, expected))
+
+  # Dictionaries of one number each, which need no positions: fewer coded
+  # bytes than contexts ever take.
+  ids <- rep(1:2, 512L)
+  coded <- static_bytes(rep(0:1, 512L), ids, 2L)
+  expect_identical(coded, as.raw(c(2, 1, 1, 0, 1)))
+  expect_identical(read_static_stream(rep(0:1, 512L), c(10L, 20L), ids, coded = coded), list(ids, rep(c(10L, 20L), 512L)))
 
   # Over 256 values take two bytes each, and a key of one id puts them all
   # in one dictionary, whose positions take nine bits.
