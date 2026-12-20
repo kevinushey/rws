@@ -12,6 +12,10 @@
 #         -DC_COMPILER=<compiler> -DFIRST=<R home> -DSECOND=<R home>
 #         -P find-r.cmake
 
+# as in a shell started from the second R, whose R_HOME the first R's
+# front-end has to ignore
+set(ENV{R_HOME} "${SECOND}")
+
 set(
   configure
   "${CMAKE_COMMAND}" -S "${SOURCE}" -B "${BUILD}" -G "${GENERATOR}"

@@ -84,6 +84,12 @@ if(NOT "${R_EXECUTABLE}" STREQUAL "${_R_LAST_EXECUTABLE}")
 endif()
 
 if(R_EXECUTABLE)
+  # R's front-end on Unix says on its output that it ignores an R_HOME in
+  # the environment that is not its own, which would be read as its home.
+  if(DEFINED ENV{R_HOME})
+    set(_r_env_home "$ENV{R_HOME}")
+    unset(ENV{R_HOME})
+  endif()
   execute_process(
     COMMAND "${R_EXECUTABLE}" --vanilla -s -e "cat(R.home(), R.home('include'), as.character(getRversion()), sep = '\\n')"
     OUTPUT_VARIABLE _r_output
@@ -92,6 +98,10 @@ if(R_EXECUTABLE)
     RESULT_VARIABLE _r_result
     TIMEOUT 60
   )
+  if(DEFINED _r_env_home)
+    set(ENV{R_HOME} "${_r_env_home}")
+    unset(_r_env_home)
+  endif()
 
   if(_r_result EQUAL 0)
     string(REPLACE "\n" ";" _r_output "${_r_output}")
