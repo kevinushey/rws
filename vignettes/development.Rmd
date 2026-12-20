@@ -147,31 +147,22 @@ against the release build. Until then the format may still change, but
 only on purpose; the fixtures catch accidental changes. The format
 version and the package version are independent.
 
-The suite reads frozen format 1 files in `tests/fixtures/v1/` and
-checks them against the object definitions in `tests/fixtures/values.R`.
-The manifest records each file's writer commit and checksum. When the
-XOR encoding was removed (#368), `e2cf3f1` wrote `filters.rws` again in
-format 1, with its digest, and when its tag and feature bit were given
-to float32 values (#380), `56a5239` wrote `float32.rws` the same way, as
-have the writers of every file added since. When vector chunks and the
-double dictionary were removed (#433), `vector-chunks.rws` and
-`doubles.rws` went with them, since no reader takes their blocks. The
-other files are older.
-Their writers wrote format 2, which was renumbered as format 1 without
-other changes, so the version byte of each of them was rewritten from
-2 to 1. Format 1 then gained the digest that ends every stream, which
-was appended to each of those files without changing their other bytes.
-When the provisional feature bits, block codecs and vector length
-markers were renumbered, the fixtures kept the original writers' block
-choices. Each header's content byte changed from `W` or `O` to `w` or
-`o`, so that readers can distinguish the two layouts even though both
-use version 1. The bitmaps, methods and markers were updated, including
-markers inside compressed blocks, and the digests and manifest checksums
-were recomputed.
+The suite reads format 1 files in `tests/fixtures/v1/` and checks them
+against the object definitions in `tests/fixtures/values.R`. The
+manifest records each file's writer commit and checksum. `b0b1bcc`
+wrote all of them with R 4.6.1, `aarch64-apple-darwin23` and
+`en_US.UTF-8` (#515). Until the first release writes them again, they
+are the output of a development build, which the release guarantee
+does not cover.
 
-The first snapshot used commit `395b94a`, R 4.6.1,
-`aarch64-apple-darwin23` and `C.UTF-8`. Keeping these regression inputs
-does not extend the release guarantee to development builds.
+Until that release, the whole set may be written again by one writer,
+and the release build writes it once more. A new set must pass the
+suite as the old one did. Where a writer no longer makes an encoding
+that a test checks, switch off the encoding that displaces it in
+`tools/write-format-fixtures.R`, or change the example in
+`tests/fixtures/values.R`, rather than keep the older file. After the
+release, never write a checked-in file again: it is what a release
+wrote.
 
 After installing the package under test, run the compatibility and
 header tests from the repository root.
@@ -204,9 +195,9 @@ payloads enter a history and when they leave it.
 
 3. Check that the new file requires the intended feature. Add only the
    new example to `tests/fixtures/v1/` and record its writer commit,
-   compression mode, checksum and coverage in `manifest.tsv`. Never
-   regenerate the checked-in files in place. For another format version,
-   start a new directory.
+   compression mode, checksum and coverage in `manifest.tsv`. Leave the
+   other files as they are, unless the whole set is written again as
+   described above. For another format version, start a new directory.
 4. Test the restored objects in `tests/suite/test-format-compatibility.R`
    and add rejection cases to `tests/suite/test-header.R`. The suite
    compares the union of the frozen version 1 bitmaps with the features

@@ -524,11 +524,22 @@ test_that("a wrapper is read as a copy under an R without R_tryWrap", {
   expect_identical(unclass(out[[1]])[1:2], list(1, 2))
   expect_true(same_object(attr(out[[2]], "scope")$wrapped, out[[1]]))
 
-  # earlier writers wrote it around the list itself
+  # earlier writers wrote it around the list itself: a list of three, an
+  # environment that binds 'wrapped' to a wrapper of the list (id zero),
+  # then the doubles 1 and 2
+  header <- file_header(rws_serialize(NULL, "none"))
+  scope <- c(as.raw(c(0x95, 0x05, 0, 0x02, 0x1d, 1, 1, 0, 0x89, 0x3a)), charToRaw("wrapped"))
+  around_list <- as.raw(c(0x19, 0x08, 0x01, 0))
+  doubles <- lapply(c(1, 2), function(x) c(as.raw(c(0x8d, 1)), writeBin(x, raw(), endian = "little")))
+  bytes <- with_digest(c(header, as.raw(c(0x91, 3)), scope, around_list, unlist(doubles), as.raw(0x1f)))
   expect_error(
-    rws_read(file.path("fixtures", "v1", "list-wrapper.rws")),
+    rws_unserialize(bytes),
     sprintf("^rws: R %s does not have R_tryWrap, which rws needs for ALTREP wrappers$", getRversion())
   )
+  restore_internals("R_tryWrap")
+  out <- rws_unserialize(bytes)
+  expect_true(same_object(altrep_data1(out[[1]]$wrapped), out))
+  hide_internals("R_tryWrap")
 
   # a wrapper reached from the attributes of the vector it wraps, which is
   # all there to be copied
