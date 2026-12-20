@@ -54,6 +54,18 @@ test_that("doubles that are floats are written as 32-bit keys without changing b
   bytes <- rws_serialize(z, "compact")
   expect_false(has_feature(bytes, "float32"))
   expect_true(identical(writeBin(z, raw()), writeBin(rws_unserialize(bytes), raw())))
+
+  # The initial exception pattern is also a possible input. Its first
+  # occurrence after the scalar prefix must claim the reserved code
+  # before a different exception arrives in the next group.
+  z <- x[1:32768]
+  z[33L] <- reserved
+  z[65L] <- NA_real_
+  for (mode in c("balanced", "compact")) {
+    bytes <- rws_serialize(z, mode)
+    expect_false(has_feature(bytes, "float32"))
+    expect_true(identical(writeBin(z, raw()), writeBin(rws_unserialize(bytes), raw())))
+  }
 })
 
 test_that("a double is a float only when narrowing loses no bit", {
