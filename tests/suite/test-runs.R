@@ -34,6 +34,18 @@ test_that("compact separates numeric run lengths from their values", {
   expect_identical(inner$size[2L], inner$size[1L] * 2)
 })
 
+test_that("packing whole doubles can reuse the buffer of encoded lengths", {
+  scope_compression_test(on = "RWS_RLE")
+  set.seed(505)
+  x <- rep(as.double(sample.int(1000000L, 2000L)), sample(5:20, 2000L, TRUE))
+  bytes <- rws_serialize(x, "compact")
+  blocks <- written_blocks(bytes)
+  expect_identical(blocks$method[2L], 0x42L)
+  inner <- written_blocks(c(file_header(bytes), bytes[blocks$payload[2L]:length(bytes)]))
+  expect_identical(inner$method[1:2] %/% 16L, c(3L, 4L))
+  expect_identical(writeBin(rws_unserialize(bytes), raw()), writeBin(x, raw()))
+})
+
 test_that("runs compare bits and restart at each block", {
   scope_envvars(compression_switches)
   set.seed(505)
