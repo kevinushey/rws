@@ -71,6 +71,13 @@ start, which made the synthetic health records of our benchmark 12%
 smaller. Set the environment variable `RWS_CONTEXTS=0` to skip both, or
 `RWS_CONTEXT_STEPS=0` to skip only the steps and differences.
 
+Balanced mode writes such a column as a short list of its values for
+each value of the earlier column that best predicts it, which the reader
+looks up instead of decoding. The clinical trial tables came to half
+their size this way. Over all the workspaces of our benchmark, balanced
+files came to 4% smaller, saving them took 35% longer and loading them
+7% longer. Set `RWS_STATIC_DICTIONARIES=0` to skip it.
+
 ## Compare two ways to record the same measurements
 
 Suppose a meter records how many units of electricity a household

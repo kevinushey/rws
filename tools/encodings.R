@@ -502,7 +502,8 @@ cases <- list(
   case("row maps", "compact", "selection", "RWS_ROW_MAPS"),
   case("matrix selections", "compact", "split", "RWS_MATRIX_SELECTIONS"),
   case("column contexts", "compact", "labs", "RWS_CONTEXTS"),
-  case("column steps and differences", "compact", "visits", "RWS_CONTEXT_STEPS")
+  case("column steps and differences", "compact", "visits", "RWS_CONTEXT_STEPS"),
+  case("static dictionaries", "balanced", "labs", "RWS_STATIC_DICTIONARIES")
 )
 
 results <- do.call(rbind, lapply(cases, function(case) {

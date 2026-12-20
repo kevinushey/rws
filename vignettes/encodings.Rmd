@@ -89,6 +89,7 @@ hashes. The last column gives the header bits set by each encoding.
 | Row maps | — | yes | yes | `RWS_ROW_MAPS` | 35, 36 |
 | Column contexts | — | opt-in | yes | `RWS_CONTEXTS` | 43, 44 |
 | Column steps and differences | — | opt-in | yes | `RWS_CONTEXT_STEPS` | 25, 30, 43, 45 |
+| Static dictionaries | — | sampled | opt-in | `RWS_STATIC_DICTIONARIES` | 43, 49 |
 | **Strings and text** | | | | | |
 | Local string dictionaries | yes | yes | yes | | 2 |
 | Large dictionaries | — | opt-in | yes | `RWS_LARGE_DICTIONARIES` | 2, 4 |
@@ -120,7 +121,10 @@ Set `RWS_SHARED_DICTIONARIES=0` to disable just sharing. Setting it to
 distinct values used to estimate overlap.
 `RWS_CONTEXTS=0` turns off
 column steps and differences as well. Trying them in balanced mode takes
-`RWS_CONTEXTS=1`. Setting `RWS_DERIVED=0` disables differences and
+`RWS_CONTEXTS=1`. Static dictionaries have a switch of their own, which
+`RWS_CONTEXTS=0` leaves alone. `RWS_STATIC_DICTIONARIES=1` keeps their
+sample, and in compact mode keeps whichever of them and column contexts
+is smaller. Setting `RWS_DERIVED=0` disables differences and
 scattered changes. Set `RWS_CHANGES=0` to disable just scattered changes.
 `RWS_CHANGES=1` keeps the sample and the balanced mode size estimate.
 For the row dictionaries, `RWS_MATRIX_ROWS=1` keeps the sample but tries
@@ -173,6 +177,7 @@ still costs the time of its trial.
 | Row maps | compact | table and a sorted copy | 4,662,489 | 2,756,386 | 41% | 34.1 → 38.1 | 1.4 → 1.4 |
 | Column contexts | compact | random tests and visits, a unit by test and a flag by visit | 272,161 | 249,006 | 9% | 24.9 → 48.4 | 1.7 → 3.5 |
 | Column steps and differences | compact | visits a few common gaps apart, each a few common durations long | 539,202 | 336,202 | 38% | 25.7 → 36.3 | 1.4 → 10.3 |
+| Static dictionaries | balanced | random tests and visits, a unit by test and a flag by visit | 329,676 | 258,695 | 22% | 1.0 → 3.5 | 0.31 → 1.0 |
 | Large dictionaries | compact | 8,000 labels after 100,000 strings | 440,357 | 383,793 | 13% | 22.8 → 25.3 | 3.7 → 3.5 |
 | String deltas | balanced | identifiers and a sorted half | 870,458 | 647,998 | 26% | 11.0 → 10.5 | 21.8 → 21.0 |
 | String planes | balanced | phone numbers | 924,884 | 708,835 | 23% | 9.8 → 13.9 | 17.7 → 15.9 |
@@ -204,7 +209,8 @@ were measured at commit `2121bfa`, large dictionaries at commit
 `3033521`, replayed QR matrices at commit `2543b9d`, column
 contexts at commit `ed30160`, dominant values at commit `a6f9466`,
 scattered changes at commit `a492e4d`, numeric runs at commit
-`0f3dcf9` and shared numeric dictionaries at commit `15f8544`.
+`0f3dcf9`, shared numeric dictionaries at commit `15f8544` and static
+dictionaries at commit `e706b24`.
 The stable grouping and group lookup rows were measured when grouping
 became opt-in, with the same three-process comparison.
 `tools/encodings.R` in the source repository builds the inputs and
@@ -404,6 +410,21 @@ after its start. Integer columns qualify, and double columns of whole
 numbers of at most 2^52, such as dates and times in whole seconds. On
 the synthetic health records of the benchmark, the file went from
 2.38 MB to 2.10 MB, and loading took 1.5 times as long.
+**Static dictionaries** write a column of a data frame that an earlier
+column all but gives, such as the unit of a test, in balanced mode: a
+dictionary of its values for each value of the earlier column, and each
+row as the position of its value in its dictionary, in as few bits as
+that dictionary needs. The reader looks each row up instead of
+decoding it. A sample of up to 4,096 rows chooses the earlier column,
+and the column's ordinary blocks decide whether to write the rest. It
+suits columns of 1,024 to 2,097,152 rows: logical, integer and double
+columns of up to a quarter as many distinct values as rows, and
+character columns that take a local dictionary. On the 29 workspaces of
+the benchmark, balanced files came to 3.95% smaller, saving them took
+35% longer and loading them 7% longer
+([static-dictionaries.md](https://github.com/kevinushey/rws/blob/main/tools/static-dictionaries.md)).
+Compact mode codes these columns from their contexts in fewer bytes, so
+it tries static dictionaries only with `RWS_STATIC_DICTIONARIES=1`.
 
 These encodings keep a bounded history of earlier columns on both
 sides: up to 20 MiB of keys for grouping, linear prediction and mixed
@@ -418,9 +439,9 @@ writer copies those in its history only before it calls anything that
 could change them, such as R's serializer for a compiled function. The
 reader copies them, and each later one as it reads it, once it gives
 something it has read to other code: an unwrap method, or R's
-unserializer for an object that refers to others. Column contexts keep
-a copy of their own of the last 24 columns, at four bytes a row, within
-48 MiB.
+unserializer for an object that refers to others. Column contexts and
+static dictionaries keep a copy of their own of the last 24 columns, at
+four bytes a row, within 48 MiB.
 
 ### Strings and text
 
@@ -578,6 +599,7 @@ haven't found a paper to cite.
 | Prediction from adjacent values or a stride | Delta-of-delta coding of timestamps (Pelkonen et al. 2015); the delta encodings of Pcodec (Loncaric et al. 2025) |
 | Prediction from the difference of two columns | Encoding a column against several reference columns in Corra (Liu et al. 2024) |
 | Prediction keyed on earlier columns, group lookup | 1-to-1 and 1-to-N dictionaries (Glas 2023); hierarchical encoding in Corra (Liu et al. 2024) |
+| Static dictionaries | 1-to-N dictionaries (Glas 2023) |
 | Ordered doubles | Differences between floats mapped to integers (Lindstrom and Isenburg 2006); delta-of-delta coding (Pelkonen et al. 2015) |
 | Linear prediction | Linear relations between pairs of columns (Glas 2023); relations between columns found automatically (Stoian et al. 2024) |
 | Derived columns | Relations between columns found automatically (Stoian et al. 2024); the XOR of predicted and actual bits (Burtscher and Ratanaworabhan 2009) |
