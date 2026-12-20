@@ -31,6 +31,10 @@
  * in its high four. With RWS_CODEC_EXTENSION the high four bits select
  * an extra filter. RWS_METHOD_SCALES8 packs doubles with a different
  * scale for each element, with a stored length and its own header.
+ * DOMINANT4 and DOMINANT8 store one element, a 16-bit exception count
+ * (at most a third of the elements), then two ordinary blocks. The first
+ * holds varint counts of unchanged elements before each exception. The
+ * second holds the replacements in order, or one for all exceptions.
  * A filter is what was done to the block's elements
  * before the codec saw them, and is undone after it; see rws-filter.c. A
  * packing filter says how in the block's header:
@@ -216,6 +220,9 @@ typedef struct rws_header {
 #define RWS_VERSION_LARGE_CONTEXTS RWS_FEATURE(44)
 #define RWS_VERSION_CONTEXT_STEPS RWS_FEATURE(45)
 
+/* Numeric blocks with a dominant value. */
+#define RWS_VERSION_DOMINANT RWS_FEATURE(46)
+
 #define RWS_BLOCK_VERSIONS ( \
   RWS_VERSION_PREFIX | RWS_VERSION_PREFIX_RUNS | RWS_VERSION_RECORDS | \
   RWS_VERSION_STRING_PLANES | RWS_VERSION_HEX | RWS_VERSION_STRING_DELTAS | \
@@ -229,7 +236,8 @@ typedef struct rws_header {
   RWS_VERSION_ROW_MAPS | RWS_VERSION_ROW_PINS | \
   RWS_VERSION_MATRIX_ROWS | RWS_VERSION_MATRIX_COLUMN | RWS_VERSION_WIDE | \
   RWS_VERSION_WIDE_ROWS | RWS_VERSION_MATRIX_SELECTIONS | RWS_VERSION_QR | \
-  RWS_VERSION_CONTEXTS | RWS_VERSION_LARGE_CONTEXTS | RWS_VERSION_CONTEXT_STEPS \
+  RWS_VERSION_CONTEXTS | RWS_VERSION_LARGE_CONTEXTS | RWS_VERSION_CONTEXT_STEPS | \
+  RWS_VERSION_DOMINANT \
 )
 
 #define RWS_KNOWN_FEATURES (RWS_BASE_FLAGS | RWS_VERSION_PROMISE_STATE | RWS_BLOCK_VERSIONS)
@@ -276,9 +284,13 @@ typedef struct rws_header {
 #define RWS_FILTER_COLUMNS4 14
 #define RWS_FILTER_COLUMNS8 15
 
-/* The block header translates the extended method to this filter. */
+/* The block header translates extended methods to these filters. */
 #define RWS_METHOD_SCALES8 0x02
 #define RWS_FILTER_SCALES8 16
+#define RWS_METHOD_DOMINANT4 0x12
+#define RWS_METHOD_DOMINANT8 0x22
+#define RWS_FILTER_DOMINANT4 17
+#define RWS_FILTER_DOMINANT8 18
 
 /* String planes carry a one-byte stride and one frame in stride order. */
 #define RWS_MAX_STRING_STRIDE 64

@@ -21,7 +21,7 @@ static bool try_method(rws_compression mode, const char* name)
   return search_method(mode, name, RWS_SKIP) == RWS_FULL;
 }
 
-/* Searches cheap enough for fast mode have only an opt-out. */
+/* Some searches allow only an opt-out in the modes that try them. */
 static bool enabled(const char* name)
 {
   const char* value = getenv(name);
@@ -29,7 +29,7 @@ static bool enabled(const char* name)
 }
 
 /* An index holds positions in a sorted dictionary. In compact mode it
-   keeps three of the further searches: patches, for rows that are nearly
+   keeps patches and dominant values, for rows that are nearly
    all a few of the dictionary's; deltas, for rows in a slowly changing
    order; and plain frames, for blocks with runs of equal rows. The rest took about a
    quarter of the time to write a QR matrix, and saved under 1% of an
@@ -41,6 +41,7 @@ void rws_set_policy(rws_writer* w, rws_compression mode)
   if (mode == RWS_COMPACT) {
     w->index_policy = rws_policy_for(RWS_BALANCED);
     w->index_policy.try_patches = w->policy.try_patches;
+    w->index_policy.try_dominant = w->policy.try_dominant;
     w->index_policy.try_delta = w->policy.try_delta;
     w->index_policy.plain_frames = RWS_SAMPLE;
   }
@@ -84,6 +85,7 @@ rws_compression_policy rws_policy_for(rws_compression mode)
   policy.try_string_planes = search_method(mode, "RWS_STRING_PLANES", RWS_FULL) == RWS_FULL;
   policy.try_chunks = try_method(mode, "RWS_LARGE_DICTIONARIES");
   policy.try_patches = try_method(mode, "RWS_PATCHES");
+  policy.try_dominant = mode == RWS_COMPACT && enabled("RWS_DOMINANT");
   policy.try_grid = RWS_EXACT_DIVISION && search_method(mode, "RWS_GRID", RWS_FULL) == RWS_FULL;
   policy.try_records = search_method(mode, "RWS_RECORDS", RWS_SAMPLE);
   policy.try_prefix = try_method(mode, "RWS_TEXT_PREFIX");

@@ -495,3 +495,12 @@ fixture_qr_native <- function() {
   b <- as.integer((seq_len(1100L)^2 * 107) %% 65521)
   qr(cbind(1, b %% 3L, b %% 61L, (b %% 1000L) / 100))$qr
 }
+
+fixture_dominant <- function() {
+  keys <- fixture_keys(4096L)
+  at <- keys %% 20L == 0L
+  integers <- replace(rep(-9999L, length(keys)), at, keys[at] %% 4096L)
+  doubles <- replace(rep(NA_real_, length(keys) + 1L), which(at), keys[at] / 16)
+  doubles[1:4] <- c(0, fixture_negative_zero, Inf, fixture_nan)
+  list(integers, doubles)
+}
