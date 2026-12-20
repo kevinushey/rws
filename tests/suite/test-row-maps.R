@@ -462,18 +462,27 @@ test_that("pins keep a selection's sources from its own new columns until it end
     class(x) <- "rws_kept"
     x
   })
-  expect_false(any(vapply(kept, is_altrep, logical(1))))
-  table <- table_of(c(list(score = rnorm(length(odd))), kept))
+  # The same class without the object bit chooses the wrapper too (#518).
+  unmarked <- lapply(sel, function(x) {
+    x <- x + 0
+    methods::slot(x, "class", check = FALSE) <- "rws_kept"
+    x
+  })
+  expect_false(any(vapply(c(kept, unmarked), is_altrep, logical(1))))
+  score <- rnorm(length(odd))
   rws_register_wrapper("rws_kept", keep, function(key) get(key, envir = store))
   tryCatch(
-    for (before in list(kept, NULL)) {
-      input <- list(first, other, before, frame(28L, "x"), table, selection(other))
-      bytes <- rws_serialize(input, "compact")
-      expect_true(has_row_map(bytes))
-      expect_false(has_feature(bytes, "row_pins"))
-      # The new column, and no column of `other`.
-      expect_identical(sum(written_blocks(bytes)$size == length(odd) * 8L), 1L)
-      expect_identical(rws_unserialize(bytes), input)
+    for (columns in list(kept, unmarked)) {
+      table <- table_of(c(list(score = score), columns))
+      for (before in list(columns, NULL)) {
+        input <- list(first, other, before, frame(28L, "x"), table, selection(other))
+        bytes <- rws_serialize(input, "compact")
+        expect_true(has_row_map(bytes))
+        expect_false(has_feature(bytes, "row_pins"))
+        # The new column, and no column of `other`.
+        expect_identical(sum(written_blocks(bytes)$size == length(odd) * 8L), 1L)
+        expect_identical(rws_unserialize(bytes), input)
+      }
     },
     finally = rws_unregister_wrapper("rws_kept")
   )
