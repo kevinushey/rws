@@ -209,17 +209,22 @@ of a file or raw vector.
   when to try predictions from nearby values or earlier columns.
 
 - `"compact"` compares encodings on each numeric block and tries
-  additional methods, including grouping by earlier columns, larger
-  string dictionaries and a more thorough search for repeated data. It
-  can take much longer to write and use more memory when writing and
-  reading.
+  additional methods, including linear prediction from earlier columns,
+  larger string dictionaries and a more thorough search for repeated
+  data. It can take much longer to write and use more memory when
+  writing and reading.
 
-The extra searches can cost time even when they save no space. In
-balanced mode, numeric prediction can use up to 4 MiB of column history
-when writing and 20 MiB when reading. In compact mode it can use up to
-40 MiB either way. In both modes, derived columns and selections can use
-another 72 MiB, or up to 152 MiB when loading a file that refers beyond
-the first 24 MiB of a vector. A save copies this extra history only for
+Set `RWS_GROUP=1` to try stable grouping by earlier columns in balanced
+or compact mode. Readers handle grouped data automatically.
+
+The extra searches can cost time even when they save no space. With the
+balanced defaults, numeric prediction can use up to 4 MiB of column
+history when writing and 20 MiB when reading. Writing with `RWS_GROUP=1`
+or reading grouped data can use up to another 20 MiB. In compact mode,
+the limit of 40 MiB for writing or reading already includes this
+history. In both modes, derived columns and selections can use another
+72 MiB, or up to 152 MiB when loading a file that refers beyond the
+first 24 MiB of a vector. A save copies this extra history only for
 columns written before it runs other code, such as a method registered
 with
 [`rws_register_wrapper()`](https://kevinushey.github.io/rws/reference/rws_register_wrapper.md)

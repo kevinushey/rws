@@ -39,11 +39,11 @@ In the table below
 
 Writes with `compress = FALSE` use none of these encodings. Each switch
 is an environment variable read when a write starts. Setting it to `0`
-disables the encoding in every mode. In balanced mode, `1` turns on an
-opt-in encoding or skips the sample, with the exceptions below. Fast
-mode honors `0` for `RWS_STRING_DELTAS`, `RWS_DEDUP_PAYLOADS` and
-`RWS_TRANSPOSE`. It never switches to full hashes. The last column gives
-the header bits set by each encoding.
+disables the encoding in every mode. Setting it to `1` enables an opt-in
+encoding. In balanced mode it can also skip the sample, with the
+exceptions below. Fast mode honors `0` for `RWS_STRING_DELTAS`,
+`RWS_DEDUP_PAYLOADS` and `RWS_TRANSPOSE`. It never switches to full
+hashes. The last column gives the header bits set by each encoding.
 
 | Encoding | Fast | Balanced | Compact | Switch | Bit |
 |:---|:--:|:--:|:--:|:---|---:|
@@ -67,7 +67,7 @@ the header bits set by each encoding.
 | Dominant values | — | — | sampled | `RWS_DOMINANT` | 46 |
 | Numeric runs | — | — | sampled | `RWS_RLE` | 48 |
 | **Columns** |  |  |  |  |  |
-| Stable grouping | — | opt-in | yes | `RWS_GROUP` | 24 |
+| Stable grouping | — | opt-in | opt-in | `RWS_GROUP` | 24 |
 | Linear prediction | — | opt-in | yes | `RWS_LINEAR` | 24 |
 | Mixed radix | — | opt-in | yes | `RWS_RADIX` | 24 |
 | Derived columns | — | yes | yes | `RWS_DERIVED` | 25, 26, 27, 30, 31, 32 |
@@ -119,9 +119,9 @@ scales and replayed QR matrices.
 
 Each row compares two in-memory writes of one input. The first turns the
 encoding off with its switch. The second uses the defaults of the mode
-shown. The outlier plan and subdivision have no switch, so their rows
-compare fast mode with balanced mode. Where another switch also applies,
-the row names it.
+shown, with `RWS_GROUP=1` for the stable grouping example. The outlier
+plan and subdivision have no switch, so their rows compare fast mode
+with balanced mode. Where another switch also applies, the row names it.
 
 The inputs are built to give each encoding something to find. The
 savings show what an encoding can do, not what to expect on typical
@@ -145,7 +145,7 @@ still costs the time of its trial.
 | Patches | compact | 0 to 15 with 400 large outliers | 108,300 | 102,516 | 5% | 7.4 → 7.4 | 0.2 → 0.4 |
 | Dominant values | compact | 95% zeros with scattered random doubles | 99,245 | 83,832 | 16% | 6.5 → 6.8 | 0.2 → 0.1 |
 | Numeric runs | compact | 10,000 measurements repeated 5 to 20 times each | 85,939 | 76,545 | 11% | 5.9 → 6.5 | 0.12 → 0.09 |
-| Stable grouping | compact | departure minute by flight | 525,165 | 399,703 | 24% | 9.3 → 11.5 | 0.1 → 1.2 |
+| Stable grouping | compact, `RWS_CONTEXTS=0` | departure minute by flight | 525,164 | 399,702 | 24% | 7.1 → 8.2 | 0.08 → 0.6 |
 | Linear prediction | compact | width close to length | 470,998 | 454,439 | 4% | 9.7 → 9.9 | 1.1 → 0.6 |
 | Mixed radix | compact | HHMM times and delays | 181,875 | 180,184 | 1% | 10.0 → 13.1 | 1.3 → 1.4 |
 | Derived columns | compact | Fahrenheit from Celsius | 288,906 | 241,541 | 16% | 24.1 → 25.5 | 2.4 → 0.6 |
@@ -153,8 +153,8 @@ still costs the time of its trial.
 | Derived columns (quotients) | compact | batting averages | 454,941 | 261,385 | 43% | 19.2 → 19.5 | 2.0 → 0.7 |
 | Derived columns (recycled tables) | compact | a grid and its departures from the mean of each cell | 984,864 | 368,081 | 63% | 32.1 → 38.5 | 1.2 → 0.7 |
 | Scattered changes | balanced | normal doubles and a copy with 1% replaced by NA | 1,459,035 | 1,414,978 | 3% | 2.7 → 2.8 | 1.0 → 0.4 |
-| Group lookup | compact | aircraft model by plane | 341,867 | 341,867 | 0% | 10.1 → 11.5 | 1.3 → 1.2 |
-| Group lookup | compact, `RWS_GROUP=0` | aircraft model by plane | 452,350 | 332,311 | 27% | 7.8 → 8.9 | 0.3 → 0.9 |
+| Group lookup | compact | aircraft model by plane | 314,493 | 314,493 | 0% | 18.2 → 19.0 | 2.2 → 2.1 |
+| Group lookup | compact, `RWS_CONTEXTS=0` | aircraft model by plane | 452,349 | 332,310 | 27% | 6.1 → 6.9 | 0.3 → 0.8 |
 | Missing masks | compact | 10 double columns sharing NAs | 5,856,376 | 5,724,944 | 2% | 77.8 → 106.8 | 15.8 → 5.2 |
 | Missing masks | compact | 10 logical columns sharing NAs | 193,509 | 109,629 | 43% | 18.6 → 46.4 | 0.4 → 3.4 |
 | Row maps | compact | table and a sorted copy | 4,662,489 | 2,756,386 | 41% | 34.1 → 38.1 | 1.4 → 1.4 |
@@ -190,8 +190,10 @@ commit `2121bfa`, large dictionaries at commit `3033521`, replayed QR
 matrices at commit `2543b9d`, column contexts at commit `ed30160`,
 dominant values at commit `a6f9466`, scattered changes at commit
 `a492e4d`, numeric runs at commit `0f3dcf9` and shared numeric
-dictionaries at commit `15f8544`. `tools/encodings.R` in the source
-repository builds the inputs and repeats the measurements.
+dictionaries at commit `15f8544`. The stable grouping and group lookup
+rows were measured when grouping became opt-in, with the same
+three-process comparison. `tools/encodings.R` in the source repository
+builds the inputs and repeats the measurements.
 
 ### When encodings overlap
 
@@ -214,12 +216,14 @@ find each short decimal once across blocks. It does so for doubles with
 at least four rows per distinct value. A column whose blocks the context
 trial already measured uses that cost instead.
 
-Stable grouping won on the aircraft models above. Column contexts can
-now find the pattern too, so the script turns both off to isolate group
-lookup. It also compares a table of aircraft IDs and one random value
-per aircraft with the same columns in a plain list. Only the table can
-use column contexts. Group lookup still saves space on the list with the
-compact defaults.
+Column contexts can find the patterns in departure minutes and aircraft
+models too. With contexts on, the departure minutes took 391,929 bytes
+in compact mode and 399,702 with stable grouping enabled. The script
+also turns contexts off to measure grouping and group lookup separately.
+It compares a table of aircraft IDs and one random value per aircraft
+with the same columns in a plain list. Only the table can use column
+contexts. Group lookup still saves space on the list with the compact
+defaults.
 
 ## Notes on each encoding
 
@@ -324,14 +328,15 @@ have to beat the other encodings, including unshuffled Zstandard. Set
 
 The column encodings use earlier vectors with the same number of rows.
 **Stable grouping** sorts values by one or two earlier columns, without
-storing the order. The reader repeats the sort, so loading takes longer.
-**Linear prediction** subtracts a multiple of an earlier column. **Mixed
-radix** reads integers such as 1359 as hours and minutes, so that 1359
-and 1400 become consecutive. **Derived columns** predict a column as a
-quotient, a remainder or a linear function of an earlier one, or as the
-sum, difference or quotient of two earlier ones, such as fitted values
-from a response and residuals, or a rate from what it is a rate of. An
-array that [`sweep()`](https://rdrr.io/r/base/sweep.html) or
+storing the order. Set `RWS_GROUP=1` to try it in balanced or compact
+mode. The reader repeats the sort automatically. **Linear prediction**
+subtracts a multiple of an earlier column. **Mixed radix** reads
+integers such as 1359 as hours and minutes, so that 1359 and 1400 become
+consecutive. **Derived columns** predict a column as a quotient, a
+remainder or a linear function of an earlier one, or as the sum,
+difference or quotient of two earlier ones, such as fitted values from a
+response and residuals, or a rate from what it is a rate of. An array
+that [`sweep()`](https://rdrr.io/r/base/sweep.html) or
 [`scale()`](https://rdrr.io/r/base/scale.html) made of an earlier one is
 that array less, or over, a table recycled along it, which is written
 ahead of the array. They store the XOR of the predicted and actual bits

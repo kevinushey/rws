@@ -160,6 +160,30 @@ measure other inputs the same way, pass a file of the same form with
 not because a change does well on it.</p>
 </div>
 <div class="section level2">
+<h2 id="measure-individual-encodings">Measure individual encodings<a class="anchor" aria-label="anchor" href="#measure-individual-encodings"></a>
+</h2>
+<p>To check what each enabled compression trial adds to its mode,
+install the working tree and run these commands on an idle machine with
+R 4.1 or later.</p>
+<div class="sourceCode" id="cb5"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb5-1"><a href="#cb5-1" tabindex="-1"></a><span class="ex">Rscript</span> <span class="at">--vanilla</span> tools/measure-codecs.R build/scorecard 5</span>
+<span id="cb5-2"><a href="#cb5-2" tabindex="-1"></a><span class="ex">Rscript</span> <span class="at">--vanilla</span> tools/score-codecs.R build/scorecard</span></code></pre></div>
+<p>The first script saves and loads actual workspace files with the
+defaults and with one switch at a time set to zero. It keeps a CSV for
+each workspace. To repeat only part of the run, append the workspace
+names, or supply <code>--modes=fast,balanced</code>. Repeating a mode
+replaces its previous trials. Use the same number of runs for every
+workspace in that mode.</p>
+<p>The second script checks that every workspace was measured, writes
+<code>by-workspace.csv</code> and <code>scorecard.csv</code>, and lists
+the criteria each encoding missed. You can change the limits in
+<code>tools/codec-scorecard.R</code> and run just the second script
+again. The <a href="https://github.com/kevinushey/rws/blob/main/tools/codec-scorecard.md" class="external-link">scorecard
+notes</a> describe the criteria and a run of the full corpus.
+<code>tools/benchmark.Rmd</code> includes the same scorecard for the
+workspaces it measures, with the repetition count set by its
+<code>iterations</code> parameter.</p>
+</div>
+<div class="section level2">
 <h2 id="check-format-compatibility">Check format compatibility<a class="anchor" aria-label="anchor" href="#check-format-compatibility"></a>
 </h2>
 <p>Format 1 is provisional until the first CRAN release of rws. That
@@ -198,7 +222,7 @@ these regression inputs does not extend the release guarantee to
 development builds.</p>
 <p>After installing the package under test, run the compatibility and
 header tests from the repository root.</p>
-<div class="sourceCode" id="cb5"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb5-1"><a href="#cb5-1" tabindex="-1"></a><span class="kw">(</span><span class="bu">cd</span> tests <span class="kw">&amp;&amp;</span> <span class="va">RWS_TESTS</span><span class="op">=</span><span class="st">'format-compatibility|header'</span> <span class="ex">Rscript</span> run.R<span class="kw">)</span></span></code></pre></div>
+<div class="sourceCode" id="cb6"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb6-1"><a href="#cb6-1" tabindex="-1"></a><span class="kw">(</span><span class="bu">cd</span> tests <span class="kw">&amp;&amp;</span> <span class="va">RWS_TESTS</span><span class="op">=</span><span class="st">'format-compatibility|header'</span> <span class="ex">Rscript</span> run.R<span class="kw">)</span></span></code></pre></div>
 <div class="section level3">
 <h3 id="changing-the-writer">Changing the writer<a class="anchor" aria-label="anchor" href="#changing-the-writer"></a>
 </h3>
@@ -218,8 +242,8 @@ new format version and a reader for the previous layout.</p></li>
 <p>Add a small example to
 <code>tools/write-format-fixtures.R</code>. With the intended writer
 installed, generate candidates in an empty directory.</p>
-<div class="sourceCode" id="cb6"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb6-1"><a href="#cb6-1" tabindex="-1"></a><span class="va">out</span><span class="op">=</span><span class="va">$(</span><span class="fu">mktemp</span> <span class="at">-d</span><span class="va">)</span></span>
-<span id="cb6-2"><a href="#cb6-2" tabindex="-1"></a><span class="ex">Rscript</span> <span class="at">--vanilla</span> tools/write-format-fixtures.R <span class="st">"</span><span class="va">$out</span><span class="st">"</span></span></code></pre></div>
+<div class="sourceCode" id="cb7"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb7-1"><a href="#cb7-1" tabindex="-1"></a><span class="va">out</span><span class="op">=</span><span class="va">$(</span><span class="fu">mktemp</span> <span class="at">-d</span><span class="va">)</span></span>
+<span id="cb7-2"><a href="#cb7-2" tabindex="-1"></a><span class="ex">Rscript</span> <span class="at">--vanilla</span> tools/write-format-fixtures.R <span class="st">"</span><span class="va">$out</span><span class="st">"</span></span></code></pre></div>
 </li>
 <li><p>Check that the new file requires the intended feature. Add only
 the new example to <code>tests/fixtures/v1/</code> and record its writer
@@ -321,20 +345,20 @@ image holds a copy of the checkout, so build it again after a change;
 only the copy is rebuilt. On Apple silicon, add
 <code>--platform linux/amd64</code> to each <code>docker</code>
 command.</p>
-<div class="sourceCode" id="cb7"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb7-1"><a href="#cb7-1" tabindex="-1"></a><span class="ex">docker</span> build <span class="at">-f</span> .clusterfuzzlite/Dockerfile <span class="at">-t</span> rws-fuzz .</span>
-<span id="cb7-2"><a href="#cb7-2" tabindex="-1"></a><span class="fu">mkdir</span> <span class="at">-p</span> build/fuzz</span>
-<span id="cb7-3"><a href="#cb7-3" tabindex="-1"></a><span class="ex">docker</span> run <span class="at">--rm</span> <span class="at">-e</span> FUZZING_LANGUAGE=c <span class="at">-e</span> SANITIZER=address <span class="dt">\</span></span>
-<span id="cb7-4"><a href="#cb7-4" tabindex="-1"></a>  <span class="at">-v</span> <span class="st">"</span><span class="va">$PWD</span><span class="st">/build/fuzz:/out"</span> rws-fuzz compile</span>
-<span id="cb7-5"><a href="#cb7-5" tabindex="-1"></a><span class="ex">docker</span> run <span class="at">--rm</span> <span class="at">-v</span> <span class="st">"</span><span class="va">$PWD</span><span class="st">/build/fuzz:/out"</span> gcr.io/oss-fuzz-base/base-runner:ubuntu-24-04 <span class="dt">\</span></span>
-<span id="cb7-6"><a href="#cb7-6" tabindex="-1"></a>  run_fuzzer unserialize <span class="at">-max_total_time</span><span class="op">=</span>600</span></code></pre></div>
+<div class="sourceCode" id="cb8"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb8-1"><a href="#cb8-1" tabindex="-1"></a><span class="ex">docker</span> build <span class="at">-f</span> .clusterfuzzlite/Dockerfile <span class="at">-t</span> rws-fuzz .</span>
+<span id="cb8-2"><a href="#cb8-2" tabindex="-1"></a><span class="fu">mkdir</span> <span class="at">-p</span> build/fuzz</span>
+<span id="cb8-3"><a href="#cb8-3" tabindex="-1"></a><span class="ex">docker</span> run <span class="at">--rm</span> <span class="at">-e</span> FUZZING_LANGUAGE=c <span class="at">-e</span> SANITIZER=address <span class="dt">\</span></span>
+<span id="cb8-4"><a href="#cb8-4" tabindex="-1"></a>  <span class="at">-v</span> <span class="st">"</span><span class="va">$PWD</span><span class="st">/build/fuzz:/out"</span> rws-fuzz compile</span>
+<span id="cb8-5"><a href="#cb8-5" tabindex="-1"></a><span class="ex">docker</span> run <span class="at">--rm</span> <span class="at">-v</span> <span class="st">"</span><span class="va">$PWD</span><span class="st">/build/fuzz:/out"</span> gcr.io/oss-fuzz-base/base-runner:ubuntu-24-04 <span class="dt">\</span></span>
+<span id="cb8-6"><a href="#cb8-6" tabindex="-1"></a>  run_fuzzer unserialize <span class="at">-max_total_time</span><span class="op">=</span>600</span></code></pre></div>
 <p><code>SANITIZER=undefined</code> builds the fuzzer with
 UndefinedBehaviorSanitizer instead. The fuzzer writes an input that
 fails to <code>build/fuzz</code>. The workflow uploads one as the
 <code>address-artifacts</code> or <code>undefined-artifacts</code>
 artifact of its run. To reproduce a failure, pass the input as
 <code>/testcase</code>.</p>
-<div class="sourceCode" id="cb8"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb8-1"><a href="#cb8-1" tabindex="-1"></a><span class="ex">docker</span> run <span class="at">--rm</span> <span class="at">-v</span> <span class="st">"</span><span class="va">$PWD</span><span class="st">/build/fuzz:/out"</span> <span class="at">-v</span> <span class="st">"</span><span class="va">$PWD</span><span class="st">/build/fuzz/crash-1234:/testcase"</span> <span class="dt">\</span></span>
-<span id="cb8-2"><a href="#cb8-2" tabindex="-1"></a>  gcr.io/oss-fuzz-base/base-runner:ubuntu-24-04 reproduce unserialize</span></code></pre></div>
+<div class="sourceCode" id="cb9"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb9-1"><a href="#cb9-1" tabindex="-1"></a><span class="ex">docker</span> run <span class="at">--rm</span> <span class="at">-v</span> <span class="st">"</span><span class="va">$PWD</span><span class="st">/build/fuzz:/out"</span> <span class="at">-v</span> <span class="st">"</span><span class="va">$PWD</span><span class="st">/build/fuzz/crash-1234:/testcase"</span> <span class="dt">\</span></span>
+<span id="cb9-2"><a href="#cb9-2" tabindex="-1"></a>  gcr.io/oss-fuzz-base/base-runner:ubuntu-24-04 reproduce unserialize</span></code></pre></div>
 <p>When the fuzzer finds a bug, add the input to
 <code>tests/fixtures/fuzz/</code> with the fix, named after its issue as
 the files there are. A finding on an input that the reader handles
@@ -362,7 +386,7 @@ R.</p>
 <code>R_HOME</code> and the library paths that R needs. Without
 <code>R_HOME</code>, the test only checks that the crate links without
 R.</p>
-<div class="sourceCode" id="cb9"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb9-1"><a href="#cb9-1" tabindex="-1"></a><span class="ex">R</span> CMD cargo test</span></code></pre></div>
+<div class="sourceCode" id="cb10"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb10-1"><a href="#cb10-1" tabindex="-1"></a><span class="ex">R</span> CMD cargo test</span></code></pre></div>
 </div>
 <div class="section level2">
 <h2 id="documentation">Documentation<a class="anchor" aria-label="anchor" href="#documentation"></a>

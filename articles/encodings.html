@@ -110,9 +110,9 @@ dictionary.</li>
 <p>Writes with <code>compress = FALSE</code> use none of these
 encodings. Each switch is an environment variable read when a write
 starts. Setting it to <code>0</code> disables the encoding in every
-mode. In balanced mode, <code>1</code> turns on an opt-in encoding or
-skips the sample, with the exceptions below. Fast mode honors
-<code>0</code> for <code>RWS_STRING_DELTAS</code>,
+mode. Setting it to <code>1</code> enables an opt-in encoding. In
+balanced mode it can also skip the sample, with the exceptions below.
+Fast mode honors <code>0</code> for <code>RWS_STRING_DELTAS</code>,
 <code>RWS_DEDUP_PAYLOADS</code> and <code>RWS_TRANSPOSE</code>. It never
 switches to full hashes. The last column gives the header bits set by
 each encoding.</p>
@@ -299,7 +299,7 @@ exceptions</td>
 <td align="left">Stable grouping</td>
 <td align="center">—</td>
 <td align="center">opt-in</td>
-<td align="center">yes</td>
+<td align="center">opt-in</td>
 <td align="left"><code>RWS_GROUP</code></td>
 <td align="right">24</td>
 </tr>
@@ -555,9 +555,10 @@ scales and replayed QR matrices.</p>
 </h2>
 <p>Each row compares two in-memory writes of one input. The first turns
 the encoding off with its switch. The second uses the defaults of the
-mode shown. The outlier plan and subdivision have no switch, so their
-rows compare fast mode with balanced mode. Where another switch also
-applies, the row names it.</p>
+mode shown, with <code>RWS_GROUP=1</code> for the stable grouping
+example. The outlier plan and subdivision have no switch, so their rows
+compare fast mode with balanced mode. Where another switch also applies,
+the row names it.</p>
 <p>The inputs are built to give each encoding something to find. The
 savings show what an encoding can do, not what to expect on typical
 data. On data without the pattern, an encoding usually saves nothing and
@@ -742,13 +743,14 @@ still costs the time of its trial.</p>
 </tr>
 <tr class="even">
 <td align="left">Stable grouping</td>
-<td align="left">compact</td>
+<td align="left">compact, <code>RWS_CONTEXTS=0</code>
+</td>
 <td align="left">departure minute by flight</td>
-<td align="right">525,165</td>
-<td align="right">399,703</td>
+<td align="right">525,164</td>
+<td align="right">399,702</td>
 <td align="right">24%</td>
-<td align="right">9.3 → 11.5</td>
-<td align="right">0.1 → 1.2</td>
+<td align="right">7.1 → 8.2</td>
+<td align="right">0.08 → 0.6</td>
 </tr>
 <tr class="odd">
 <td align="left">Linear prediction</td>
@@ -825,22 +827,22 @@ cell</td>
 <td align="left">Group lookup</td>
 <td align="left">compact</td>
 <td align="left">aircraft model by plane</td>
-<td align="right">341,867</td>
-<td align="right">341,867</td>
+<td align="right">314,493</td>
+<td align="right">314,493</td>
 <td align="right">0%</td>
-<td align="right">10.1 → 11.5</td>
-<td align="right">1.3 → 1.2</td>
+<td align="right">18.2 → 19.0</td>
+<td align="right">2.2 → 2.1</td>
 </tr>
 <tr class="odd">
 <td align="left">Group lookup</td>
-<td align="left">compact, <code>RWS_GROUP=0</code>
+<td align="left">compact, <code>RWS_CONTEXTS=0</code>
 </td>
 <td align="left">aircraft model by plane</td>
-<td align="right">452,350</td>
-<td align="right">332,311</td>
+<td align="right">452,349</td>
+<td align="right">332,310</td>
 <td align="right">27%</td>
-<td align="right">7.8 → 8.9</td>
-<td align="right">0.3 → 0.9</td>
+<td align="right">6.1 → 6.9</td>
+<td align="right">0.3 → 0.8</td>
 </tr>
 <tr class="even">
 <td align="left">Missing masks</td>
@@ -1063,7 +1065,9 @@ measured at commit <code>2121bfa</code>, large dictionaries at commit
 <code>2543b9d</code>, column contexts at commit <code>ed30160</code>,
 dominant values at commit <code>a6f9466</code>, scattered changes at
 commit <code>a492e4d</code>, numeric runs at commit <code>0f3dcf9</code>
-and shared numeric dictionaries at commit <code>15f8544</code>.
+and shared numeric dictionaries at commit <code>15f8544</code>. The
+stable grouping and group lookup rows were measured when grouping became
+opt-in, with the same three-process comparison.
 <code>tools/encodings.R</code> in the source repository builds the
 inputs and repeats the measurements.</p>
 <div class="section level3">
@@ -1087,11 +1091,13 @@ reuse that index to find each short decimal once across blocks. It does
 so for doubles with at least four rows per distinct value. A column
 whose blocks the context trial already measured uses that cost
 instead.</p>
-<p>Stable grouping won on the aircraft models above. Column contexts can
-now find the pattern too, so the script turns both off to isolate group
-lookup. It also compares a table of aircraft IDs and one random value
-per aircraft with the same columns in a plain list. Only the table can
-use column contexts. Group lookup still saves space on the list with the
+<p>Column contexts can find the patterns in departure minutes and
+aircraft models too. With contexts on, the departure minutes took
+391,929 bytes in compact mode and 399,702 with stable grouping enabled.
+The script also turns contexts off to measure grouping and group lookup
+separately. It compares a table of aircraft IDs and one random value per
+aircraft with the same columns in a plain list. Only the table can use
+column contexts. Group lookup still saves space on the list with the
 compact defaults.</p>
 </div>
 </div>
@@ -1194,18 +1200,19 @@ have to beat the other encodings, including unshuffled Zstandard. Set
 </h3>
 <p>The column encodings use earlier vectors with the same number of
 rows. <strong>Stable grouping</strong> sorts values by one or two
-earlier columns, without storing the order. The reader repeats the sort,
-so loading takes longer. <strong>Linear prediction</strong> subtracts a
-multiple of an earlier column. <strong>Mixed radix</strong> reads
-integers such as 1359 as hours and minutes, so that 1359 and 1400 become
-consecutive. <strong>Derived columns</strong> predict a column as a
-quotient, a remainder or a linear function of an earlier one, or as the
-sum, difference or quotient of two earlier ones, such as fitted values
-from a response and residuals, or a rate from what it is a rate of. An
-array that <code><a href="https://rdrr.io/r/base/sweep.html" class="external-link">sweep()</a></code> or <code><a href="https://rdrr.io/r/base/scale.html" class="external-link">scale()</a></code> made of an
-earlier one is that array less, or over, a table recycled along it,
-which is written ahead of the array. They store the XOR of the predicted
-and actual bits (<a href="https://github.com/kevinushey/rws/blob/main/tools/columns.md" class="external-link">columns.md</a>).
+earlier columns, without storing the order. Set <code>RWS_GROUP=1</code>
+to try it in balanced or compact mode. The reader repeats the sort
+automatically. <strong>Linear prediction</strong> subtracts a multiple
+of an earlier column. <strong>Mixed radix</strong> reads integers such
+as 1359 as hours and minutes, so that 1359 and 1400 become consecutive.
+<strong>Derived columns</strong> predict a column as a quotient, a
+remainder or a linear function of an earlier one, or as the sum,
+difference or quotient of two earlier ones, such as fitted values from a
+response and residuals, or a rate from what it is a rate of. An array
+that <code><a href="https://rdrr.io/r/base/sweep.html" class="external-link">sweep()</a></code> or <code><a href="https://rdrr.io/r/base/scale.html" class="external-link">scale()</a></code> made of an earlier one
+is that array less, or over, a table recycled along it, which is written
+ahead of the array. They store the XOR of the predicted and actual bits
+(<a href="https://github.com/kevinushey/rws/blob/main/tools/columns.md" class="external-link">columns.md</a>).
 <strong>Scattered changes</strong> use the same history to find an
 earlier integer or double vector that matches most of a block bit for
 bit. With at most one change in three elements, the writer tries storing
