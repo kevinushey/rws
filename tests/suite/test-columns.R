@@ -446,7 +446,7 @@ test_that("column blocks have independent decoding examples and validate their h
   header <- set_features(header, "columns")
   block <- function(method, keys = c(0, 0), columns = list(), real = FALSE,
                     exponent = 0, start = 0L, slope = 0L, exceptions = 0L,
-                    frame = zstd_frame(raw(64))) {
+                    n = 16L, frame = zstd_frame(raw(4L * n))) {
     items <- raw()
     if (length(columns)) {
       items <- as.raw(c(0x91, length(columns) + 1L))
@@ -455,11 +455,12 @@ test_that("column blocks have independent decoding examples and validate their h
         items <- c(items, as.raw(tag), varints(length(x)), writeBin(x, raw()))
       }
     }
-    items <- c(items, as.raw(c(if (real) 0x8d else 0x8c, 16)))
+    items <- c(items, as.raw(if (real) 0x8d else 0x8c), varints(n))
     prefix <- c(varints(length(items)), as.raw(0), items)
     params <- writeBin(as.integer(c(start, slope, exceptions)), raw())
     payload <- c(as.raw(c(method, keys, exponent)), params, frame)
-    tag <- if (real) c(varints(128), as.raw(0xf0)) else as.raw(c(64, 0xe0))
+    size <- if (real) 8L * n else 4L * n
+    tag <- c(varints(size), as.raw(if (real) 0xf0 else 0xe0))
     with_digest(c(header, prefix, tag, varints(length(payload)), payload, as.raw(c(1, 0, 31))))
   }
 
@@ -498,6 +499,18 @@ test_that("column blocks have independent decoding examples and validate their h
     expected[order(key[1:16], na.last = FALSE)] <- 1:16
     expect_identical(rws_unserialize(bytes), list(key, expected))
   }
+
+  # Only the final, partial batch widens the range beyond the 257
+  # available buckets. The radix fallback must preserve all the ties.
+  n <- 257L
+  key <- rep(c(3L, 0L, 2L, 1L), 256L)
+  key[n] <- 257L
+  planes <- t(matrix(writeBin(seq_len(n), raw()), 4L))
+  frame <- zstd_frame(as.raw(planes))
+  bytes <- block(0, c(1, 0), list(key), n = n, frame = frame)
+  expected <- integer(n)
+  expected[order(key[seq_len(n)])] <- seq_len(n)
+  expect_identical(rws_unserialize(bytes), list(key, expected))
 
   # Truncate twice toward zero, first when scaling keys by 1024 and
   # then when halving them. Only the lower range boundary is included.
