@@ -21,7 +21,10 @@
 # When the provisional assignments were compacted, the fixtures kept
 # each original writer's block choices. The content byte changed from
 # W or O to w or o. The feature bitmaps, block methods and length
-# markers were renumbered and the digests recomputed.
+# markers were renumbered and the digests recomputed. When the 256-slot
+# payload history became the only one, bit 28 was cleared in
+# payloads.rws and payload-window.rws, and shared-dictionaries.rws moved
+# from bit 49 to bit 28, again with new digests (#519).
 # Tests only read the checked-in files.
 # Add new cases without replacing existing snapshots.
 args <- commandArgs(TRUE)
@@ -143,6 +146,8 @@ rws_write(fixture_quotients(), path("quotients"), "compact")
 rws_write(fixture_contexts(), path("contexts"), "compact")
 rws_write(fixture_large_contexts(), path("large-contexts"), "compact")
 rws_write(list(events = fixture_context_steps(), mapped = fixture_mapped_steps()), path("context-steps"), "compact")
+rws_write(fixture_integer_groups(), path("integer-groups"), "compact")
+rws_write(fixture_reference_contexts(), path("reference-contexts"), "compact")
 
 # A QR matrix as this platform's qr() leaves it comes back only as these
 # bytes say, so the test has their checksum to go by.

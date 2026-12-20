@@ -314,7 +314,7 @@ the values it saves. The winner still has to beat the ordinary blocks
 and any competing layout. The trial fits in the sort's scratch space.
 Set `RWS_SHARED_DICTIONARIES=0` to skip it and retain no dictionaries.
 
-The reader keeps the same slots only when the stream sets bit 49. It
+The reader keeps the same slots only when the stream sets bit 28. It
 checks the slot, element width, extension count and every index. A
 reference without extra values reads directly from the slot. Otherwise
 the reader copies the retained values ahead of the extension in its

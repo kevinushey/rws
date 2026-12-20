@@ -829,9 +829,7 @@ static SEXP read_atomic(rws_reader* r, uint8_t tag, SEXPTYPE type, size_t elemen
       rws_corrupt("invalid transpose reference");
     unsigned slot = rws_get_u8(r);
     const rws_payloads* cache = &r->histories.payloads;
-    if ((!transposed && cache->transposes_only) || !cache->slots ||
-        (!cache->budget && slot >= RWS_LEGACY_PAYLOAD_SLOTS) ||
-        cache->slots[slot].kind != kind)
+    if ((!transposed && cache->transposes_only) || !cache->slots || cache->slots[slot].kind != kind)
       rws_corrupt("invalid payload reference");
     source = &cache->slots[slot];
     length = source->size / element_size;
@@ -2762,8 +2760,6 @@ uint8_t rws_read_header(rws_reader* r)
   bool plain = (flags & RWS_HEADER_PAYLOADS) != 0;
   r->histories.payloads.enabled = plain || (r->block_versions & RWS_VERSION_TRANSPOSE);
   r->histories.payloads.transposes_only = !plain;
-  if (r->block_versions & RWS_VERSION_PAYLOAD_WINDOW)
-    r->histories.payloads.budget = RWS_PAYLOAD_BUDGET;
 
   /* a place for each key of the two histories of rws_derived */
   if (r->histories.derive || r->histories.row_maps) {

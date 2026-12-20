@@ -59,6 +59,13 @@ fixture_groups <- function() {
   list(k, (1:23 * 2^-32)[k], a, 2L * a)
 }
 
+# Integers written as they are in the groups of the key before them
+# (#517). fixture_groups() groups only doubles that way.
+fixture_integer_groups <- function() {
+  k <- fixture_keys() %% 100L + 1L
+  list(k, (fixture_keys(100L) %% 50L)[k])
+}
+
 fixture_radix <- function() {
   clock <- function(m) m %/% 60L * 100L + m %% 60L
   start <- (fixture_keys() %% 128L) * 128L
@@ -175,6 +182,19 @@ fixture_reference_columns <- function() {
   c(list(key), gap, list(key + 0L, -key))
 }
 
+# The same for the context history (#517): 24 vectors too short for a
+# payload take the first out of it. A copy of the first is written as a
+# reference to its payload, and is the newest key of the column after
+# it, which is coded from its contexts.
+fixture_reference_contexts <- function() {
+  k <- fixture_keys(4096L)
+  key <- k %% 40L
+  step <- k %/% 40L %% 10L
+  others <- lapply(1:24, function(i) rep.int(i, 1024L))
+  table <- data.frame(key = key + 0L, value = 10L * key + (step > 6L) + (step > 8L))
+  c(list(key), others, list(table))
+}
+
 fixture_decimals <- function() {
   a <- fixture_keys()
   exponent <- a %% 31L - 15L
@@ -227,14 +247,14 @@ fixture_records <- function() {
 }
 
 fixture_payload_window <- function() {
-  # Slot 16 and a literal over 1 MiB both require the extended history.
+  # A reference to slot 16 and a literal over 1 MiB in the history.
   prefix <- lapply(1:16, function(i) rep(as.raw(i), 16384L))
   x <- rep(as.raw(0:255), length.out = 1048577L)
   list(prefix, x, x[], x)
 }
 
 fixture_payloads <- function() {
-  # The extended history holds all 17 literals. The shorter vector takes no slot.
+  # The history holds all 17 literals. The shorter vector takes no slot.
   prefix <- lapply(1:17, function(i) rep.int(i, 4096L))
   a <- fixture_keys()
   rows <- matrix(a[1:160] * pi, ncol = 5L)

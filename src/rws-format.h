@@ -196,10 +196,11 @@ typedef struct rws_header {
 #define RWS_VERSION_SUMS RWS_FEATURE(26)
 #define RWS_VERSION_RATIOS RWS_FEATURE(27)
 
-/* Histories. REFERENCE_COLUMNS adds payload references, including
-   transposes, to the column history.
+/* Histories. SHARED_DICTIONARIES reuses a one-column row dictionary.
+   REFERENCE_COLUMNS adds payload references, including transposes, to
+   the column history.
    MAPPED_KEYS extends the derived history with columns from row maps. */
-#define RWS_VERSION_PAYLOAD_WINDOW RWS_FEATURE(28)
+#define RWS_VERSION_SHARED_DICTIONARIES RWS_FEATURE(28)
 #define RWS_VERSION_REFERENCE_COLUMNS RWS_FEATURE(29)
 #define RWS_VERSION_MAPPED_KEYS RWS_FEATURE(30)
 #define RWS_VERSION_LONG_KEYS RWS_FEATURE(31)
@@ -232,8 +233,6 @@ typedef struct rws_header {
 #define RWS_VERSION_CHANGES RWS_FEATURE(47)
 /* Numeric run lengths and values. */
 #define RWS_VERSION_RLE RWS_FEATURE(48)
-/* Reuse of a one-column row dictionary. */
-#define RWS_VERSION_SHARED_DICTIONARIES RWS_FEATURE(49)
 
 #define RWS_BLOCK_VERSIONS ( \
   RWS_VERSION_PREFIX | RWS_VERSION_PREFIX_RUNS | RWS_VERSION_RECORDS | \
@@ -242,14 +241,14 @@ typedef struct rws_header {
   RWS_VERSION_FLOAT32 | RWS_VERSION_FLOAT32_STRIDES | RWS_VERSION_SCALES | \
   RWS_VERSION_PREDICT | RWS_VERSION_ORDERED | \
   RWS_VERSION_COLUMNS | RWS_VERSION_DERIVED | RWS_VERSION_SUMS | RWS_VERSION_RATIOS | \
-  RWS_VERSION_PAYLOAD_WINDOW | RWS_VERSION_REFERENCE_COLUMNS | \
+  RWS_VERSION_SHARED_DICTIONARIES | RWS_VERSION_REFERENCE_COLUMNS | \
   RWS_VERSION_MAPPED_KEYS | RWS_VERSION_LONG_KEYS | \
   RWS_VERSION_RECYCLED | RWS_VERSION_TRANSPOSE | RWS_VERSION_MISSING_MASKS | \
   RWS_VERSION_ROW_MAPS | RWS_VERSION_ROW_PINS | \
   RWS_VERSION_MATRIX_ROWS | RWS_VERSION_MATRIX_COLUMN | RWS_VERSION_WIDE | \
   RWS_VERSION_WIDE_ROWS | RWS_VERSION_MATRIX_SELECTIONS | RWS_VERSION_QR | \
   RWS_VERSION_CONTEXTS | RWS_VERSION_LARGE_CONTEXTS | RWS_VERSION_CONTEXT_STEPS | \
-  RWS_VERSION_DOMINANT | RWS_VERSION_CHANGES | RWS_VERSION_RLE | RWS_VERSION_SHARED_DICTIONARIES \
+  RWS_VERSION_DOMINANT | RWS_VERSION_CHANGES | RWS_VERSION_RLE \
 )
 
 #define RWS_KNOWN_FEATURES (RWS_BASE_FLAGS | RWS_VERSION_PROMISE_STATE | RWS_BLOCK_VERSIONS)
@@ -587,15 +586,17 @@ enum {
 #define RWS_PREFIX_SIZE (8 * RWS_BLOCK_SIZE)
 
 /* A payload reference has RWS_PAYLOAD_MARKER in place of the length,
-   followed by a slot number. Both sides advance the ring on eligible
-   literals only, before attributes. The byte bounds are inclusive.
-   RWS_VERSION_PAYLOAD_WINDOW replaces the original 16 slots and
-   per-literal maximum with a larger ring and a total byte budget. */
+   followed by a slot byte. Both sides advance the ring on eligible
+   literals only, before attributes: those of RWS_PAYLOAD_MIN through
+   RWS_PAYLOAD_BUDGET bytes, inclusive. Before a literal takes the next
+   slot, the oldest entries leave until a slot is free and the literal
+   fits within the budget together with those that remain. */
 #define RWS_PAYLOAD_MIN 16384
-#define RWS_LEGACY_PAYLOAD_SLOTS 16
-#define RWS_LEGACY_PAYLOAD_MAX 1048576
 #define RWS_PAYLOAD_SLOTS 256
 #define RWS_PAYLOAD_BUDGET (16u << 20)
+#if RWS_PAYLOAD_SLOTS != 256
+# error "The reader takes every slot byte as a valid slot"
+#endif
 
 /* Prediction keys are numbered newest first. The 16-bit keys in
    rws-predict.c and fixed-point keys in rws-columns.c retain only the
@@ -655,7 +656,7 @@ enum {
 #define RWS_MATRIX_MAX_BYTES (64u << 20)
 
 /* Independent one-column dictionaries of at most 512 KiB take successive
-   slots starting at zero, wrapping after the fourth. With bit 49, a zero
+   slots starting at zero, wrapping after the fourth. With bit 28, a zero
    distinct count for one column introduces a slot byte and a varint
    count of additional values. The index addresses the slot followed by
    those values. Only the additional values follow the index. Neither a
@@ -670,10 +671,12 @@ enum {
 /* Context keys: the newest RWS_CONTEXT_KEYS logical, integer and double
    vectors and dictionary indices of RWS_CONTEXT_MIN_ROWS to
    RWS_CONTEXT_MAX_ROWS elements, four bytes each, evicted oldest first
-   until both limits hold. A coded vector has as many rows, and no more
-   than RWS_CONTEXT_LEVELS contexts. Its model has at most
-   RWS_CONTEXT_MAX_CONTEXTS contexts: one more is one that has not been
-   seen. Changing any of these changes what a file means. */
+   until both limits hold. A payload reference, transposed or not, is
+   one of them whether or not RWS_VERSION_REFERENCE_COLUMNS is set. A
+   coded vector has as many rows, and no more than RWS_CONTEXT_LEVELS
+   contexts. Its model has at most RWS_CONTEXT_MAX_CONTEXTS contexts:
+   one more is one that has not been seen. Changing any of these changes
+   what a file means. */
 #define RWS_CONTEXT_KEYS 24
 #define RWS_CONTEXT_BUDGET (48u << 20)
 #define RWS_CONTEXT_MIN_ROWS 1024

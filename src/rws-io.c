@@ -703,7 +703,6 @@ void rws_writer_start_blocks(rws_writer* w)
   w->histories.context_keys = w->policy.try_contexts;
   w->histories.payloads.enabled = w->policy.try_payloads != RWS_SKIP;
   w->histories.payloads.sampled = w->policy.try_payloads == RWS_SAMPLE;
-  w->histories.payloads.budget = RWS_PAYLOAD_BUDGET;
   w->histories.borrow = w->histories.payloads.enabled || rws_writer_guards_columns(w);
   w->histories.long_keys = rws_writer_guards_columns(w);
 

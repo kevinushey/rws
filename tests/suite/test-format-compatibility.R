@@ -181,10 +181,9 @@ test_that("an earlier writer's wrapper reached from inside the list it wraps nee
   }
 })
 
-test_that("reads a large payload from the extended history", {
+test_that("reads slot 16 and a payload over 1 MiB", {
   header <- fixture_header(fixture_path("payload-window"))
   expect_true(has_feature(header, "payloads"))
-  expect_true(has_feature(header, "payload_window"))
   expected <- fixture_payload_window()
   for (out in read_fixture("payload-window")) {
     expect_identical(out, expected)
@@ -222,6 +221,19 @@ check_fixture("records", fixture_records())
 check_fixture("columns", fixture_columns())
 check_fixture("radix", fixture_radix())
 check_fixture("groups", fixture_groups())
+
+test_that("integers grouped as they are come back in the order of their rows", {
+  # A block of four-byte columns whose payload begins with method 0, raw
+  # grouping, then key 1 and no second key.
+  file <- fixture_path("integer-groups")
+  bytes <- readBin(file, "raw", file.size(file))
+  blocks <- written_blocks(bytes)
+  at <- blocks$payload[blocks$method == 0xe0L]
+  expect_identical(bytes[at + 0:2], as.raw(c(0, 1, 0)))
+
+  for (out in read_fixture("integer-groups"))
+    expect_identical(out, fixture_integer_groups())
+})
 
 test_that("lookup uses the oldest slot and shifts keys between dictionary blocks", {
   file <- fixture_path("lookup")
@@ -298,6 +310,28 @@ test_that("a payload reference is the key of the column after it", {
   for (out in read_fixture("reference-columns")) {
     expect_identical(out, expected)
     expect_false(same_object(out[[1L]], out[[12L]]))
+  }
+})
+
+test_that("a payload reference is the newest key of the context history, without bit 29", {
+  file <- fixture_path("reference-contexts")
+  bytes <- readBin(file, "raw", file.size(file))
+  expect_true(has_feature(bytes, "payloads"))
+  expect_true(has_feature(bytes, "contexts"))
+  expect_false(has_feature(bytes, "reference_columns"))
+
+  # The table's key, an integer that refers to payload slot 0, and then
+  # its value, an integer coded from 4,096 rows of 120 values, a model
+  # byte and one context, whose key is 1: that reference. Only the
+  # reference has those rows among the newest 24 vectors.
+  reference <- as.raw(c(0x8c, rep(255, 9), 1, 0))
+  coded <- c(as.raw(c(0x8c, 244, rep(255, 8), 1)), varints(c(4096, 120)), as.raw(c(2, 1, 1)))
+  expect_length(grepRaw(c(reference, coded), bytes, fixed = TRUE, all = TRUE), 1L)
+
+  expected <- fixture_reference_contexts()
+  for (out in read_fixture("reference-contexts")) {
+    expect_identical(out, expected)
+    expect_false(same_object(out[[1L]], out[[26L]]$key))
   }
 })
 
