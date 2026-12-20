@@ -116,6 +116,49 @@ stopifnot(
   fails(transform(trials, saved = 0))
 )
 
+# A failed replacement must leave every mode from the previous run intact.
+local({
+  sys.source("tools/codec-scorecard.R", envir = environment())
+  dir <- tempfile()
+  dir.create(dir)
+  on.exit(unlink(dir, recursive = TRUE))
+  path <- file.path(dir, "q.csv")
+  write_measurements(path, trials)
+  original <- readLines(path)
+  updated <- transform(trials[trials$mode == "compact", ], save_on = 42)
+  file.rename <- function(from, to) FALSE
+  error <- tryCatch(write_measurements(path, updated), error = conditionMessage)
+  stopifnot(
+    grepl("could not save measurements", error, fixed = TRUE),
+    identical(readLines(path), original), identical(list.files(dir), "q.csv")
+  )
+  rm(file.rename)
+  write_measurements(path, updated)
+  saved <- read.csv(path, stringsAsFactors = FALSE)
+  expected <- rbind(trials[trials$mode != "compact", ], updated)
+  stopifnot(isTRUE(all.equal(saved, expected, check.attributes = FALSE)))
+})
+
+# A formula points back to the workspace it was loaded into. The parent
+# can differ, so comparing the two formulas directly would fail.
+local({
+  workspace <- function(parent) {
+    x <- new.env(parent = parent)
+    x$value <- 1
+    x$formula <- as.formula("~ value", env = x)
+    x
+  }
+  original <- workspace(emptyenv())
+  loaded <- workspace(globalenv())
+  check_workspace(loaded, original)
+  loaded$value <- 2
+  error <- tryCatch(check_workspace(loaded, original), error = conditionMessage)
+  stopifnot(identical(error, "'value' differs after loading"))
+  rm("value", envir = loaded)
+  error <- tryCatch(check_workspace(loaded, original), error = conditionMessage)
+  stopifnot(identical(error, "different bindings after loading"))
+})
+
 # Compare the modes with the encodings article. Some switches cover more
 # than one row, for example the two kinds of row dictionary.
 article <- readLines("vignettes/encodings.Rmd")

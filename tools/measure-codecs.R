@@ -38,13 +38,7 @@ local({
     message(Sys.time(), " measuring ", name)
     path <- file.path(output, paste0(name, ".csv"))
     results <- measure_codecs(globalenv(), tempdir(), codecs, runs, name, output, modes)
-    results <- cbind(workspace = name, results)
-    # Rerunning selected modes replaces their complete set of trials.
-    if (length(modes) < length(codec_modes) && file.exists(path)) {
-      old <- read.csv(path)
-      results <- rbind(old[!old$mode %in% modes, ], results)
-    }
-    write.csv(results, path, row.names = FALSE)
+    write_measurements(path, cbind(workspace = name, results))
     message(Sys.time(), " finished ", name)
     compare_builds$remove_workspace(before)
     gc()

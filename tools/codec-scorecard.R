@@ -118,6 +118,21 @@ measure_codecs <- function(envir, dir, codecs, runs, workspace, failures, modes 
   do.call(rbind, rows)
 }
 
+# A partial rerun replaces only the selected modes. Finish writing the
+# new file before replacing the measurements from the previous run.
+write_measurements <- function(path, results) {
+  modes <- unique(results$mode)
+  if (length(modes) < length(codec_modes) && file.exists(path)) {
+    old <- utils::read.csv(path, stringsAsFactors = FALSE)
+    results <- rbind(old[!old$mode %in% modes, ], results)
+  }
+  partial <- tempfile(tmpdir = dirname(path))
+  on.exit(unlink(partial))
+  utils::write.csv(results, partial, row.names = FALSE)
+  if (!file.rename(partial, path))
+    stop("could not save measurements to ", path)
+}
+
 # Thresholds use percentages (1 means 1%) and milliseconds per MiB.
 codec_limits <- data.frame(
   mode = codec_modes,
