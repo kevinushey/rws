@@ -15,8 +15,8 @@ Readers detect the encoding automatically.
 | Mode | When to use it |
 |----|----|
 | `"none"` or `FALSE` | Leave compression off for quick saves and loads. |
-| `"fast"` | Save frequently and keep files small. This mode reuses decisions on similar blocks. |
-| `"balanced"` or `TRUE` (default) | Look for repeated vector data, small integer differences, common scales in doubles and short numeric fields in lists of records. |
+| `"fast"` | Save frequently and keep files small. Reuse decisions on similar blocks and look for repeated vectors and transposed matrices. |
+| `"balanced"` or `TRUE` (default) | Also look for derived columns, shared rows, matrix selections, small integer differences and common scales in doubles. |
 | `"compact"` | Search more thoroughly for repeated data and patterns across columns when file size matters most. Writes can take longer, reads of tables can too, and both can use more memory. |
 
 [Encodings and what they
@@ -29,15 +29,17 @@ its rows together, rws can store the small steps between successive
 string IDs in the subset.
 
 When a workspace holds both an integer or double matrix and its
-transpose, balanced and compact modes can store the data once. The
+transpose, all three compressed modes can store the data once. The
 restored matrices keep their own dimensions and labels. Reading these
 files can require extra memory to retain the earlier data.
 
 When you save a data frame followed by a filtered or sorted copy,
-`"compact"` can also store one selection for several matching integer or
-double columns. The reader restores separate vectors for the copied
-columns. The extra search can use more time and memory even when the
-tables turn out to be unrelated.
+balanced and compact modes can store one selection for several matching
+integer or double columns. They also look for subsets of the rows or
+columns of an earlier matrix and for columns computed from earlier ones,
+such as the difference between two measurements. The reader restores
+separate vectors. These searches can use more time and memory even when
+the tables or matrices turn out to be unrelated.
 
 If several measurements are missing on the same rows, compact mode can
 use an earlier column’s missing positions to restore later columns. It

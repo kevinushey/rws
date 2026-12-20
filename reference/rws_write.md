@@ -116,7 +116,8 @@ of a file or raw vector.
 - `"none"` (`FALSE`) writes uncompressed data.
 
 - `"fast"` uses Zstandard, numeric packing and byte shuffling. It reuses
-  successful choices on similar blocks and skips extra passes to handle
+  successful choices on similar blocks and samples vectors to find
+  repeated data and transposed matrices. It skips extra passes to handle
   outliers or split blocks.
 
 - `"balanced"` (`TRUE`, the default) also checks whether setting aside
@@ -129,9 +130,10 @@ of a file or raw vector.
   it can store as 32-bit floats. For an array of such floats, it samples
   whether a later dimension changes less than the first, and stores the
   differences along it if so. It also tries grouping short numeric
-  vectors in lists of records and samples vectors to find repeated data.
-  On long columns it samples values to decide when to try predictions
-  from nearby values or earlier columns.
+  vectors in lists of records. It looks for columns derived from earlier
+  columns, rows shared by data frames and selections of rows or columns
+  from an earlier matrix. On long columns it samples values to decide
+  when to try predictions from nearby values or earlier columns.
 
 - `"compact"` compares encodings on each numeric block and tries
   additional methods, including grouping by earlier columns, larger
@@ -139,29 +141,32 @@ of a file or raw vector.
   can take much longer to write and use more memory when writing and
   reading.
 
-Numeric prediction can use up to 4 MiB of column history when writing in
-balanced mode and 20 MiB when reading. Compact mode can use up to 112
-MiB, and a load of a file that refers to more than the first 24 MiB of a
-vector up to 192 MiB. Any save or load can use up to 40 MiB of that. A
-save uses the rest only for columns written before it runs other code,
-such as a method registered with
+The extra searches can cost time even when they save no space. In
+balanced mode, numeric prediction can use up to 4 MiB of column history
+when writing and 20 MiB when reading. In compact mode it can use up to
+40 MiB either way. In both modes, derived columns and selections can use
+another 72 MiB, or up to 152 MiB when loading a file that refers beyond
+the first 24 MiB of a vector. A save copies this extra history only for
+columns written before it runs other code, such as a method registered
+with
 [`rws_register_wrapper()`](https://kevinushey.github.io/rws/reference/rws_register_wrapper.md)
-or R's own serialization of a compiled function. A load uses the rest
-only from where it first gives something it has read to other code: an
-unwrap method, or R's own unserialization of an object that refers to
+or R's own serialization of a compiled function. A load copies it only
+from where it first gives something it has read to other code, such as
+an unwrap method or R's own unserialization of an object that refers to
 others, as a compiled function can.
 
-Balanced and compact modes can store the data of two independent vectors
+All three compressed modes can store the data of two independent vectors
 once if their types and bytes match. The vectors remain independent
-after loading, each with its own attributes. Both modes skip this search
-inside a `data.table`, whose columns can change by reference. Repeated
-references to the same object still share it.
+after loading, each with its own attributes. This search and the
+transpose search share up to 16 MiB of history. Both searches skip the
+contents of a `data.table`, whose columns can change by reference.
+Repeated references to the same object still share it.
 
-For tall integer and double matrices, both modes can store sorted rows
-and an index that restores the original order. This can save space in
-fitted models. Comparing the two layouts takes extra time even when the
-ordinary layout wins. Balanced mode skips sorting if the ordinary blocks
-use less than two bits per value.
+For tall integer and double matrices, balanced and compact modes can
+store sorted rows and an index that restores the original order. This
+can save space in fitted models. Comparing the two layouts takes extra
+time even when the ordinary layout wins. Balanced mode skips sorting if
+the ordinary blocks use less than two bits per value.
 
 Savings depend on the data. The modes use Zstandard level 1. For text
 and metadata, `"compact"` also tries level 6 and keeps it only if it

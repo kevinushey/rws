@@ -677,7 +677,9 @@ can lead to a larger block. Every method is lossless.
 Both `"fast"` and `"balanced"` use these shortcuts. Balanced mode also
 samples blocks for outliers and local changes of range. It can pack a
 narrower range by setting aside a few outliers, or split a block into
-smaller blocks with their own ranges.
+smaller blocks with their own ranges. When the whole block has no
+ordinary packing plan, balanced mode requires two of four samples to
+pack more tightly than the winning encoding. Compact needs one.
 
 Balanced mode also samples adjacent integers. If their differences span
 a narrow range, the writer tries packing the differences. For packed
@@ -708,8 +710,8 @@ stride, small changes between neighbours or a value predictable from
 earlier columns. For example, a flight delay may be close to the
 difference between two time columns. The writer skips blocks shorter
 than 8,192 values and blocks already below four bits per value. It keeps
-up to 4 MiB of keys from recent columns. Readers of files using numeric
-prediction keep up to 20 MiB of keys.
+up to 4 MiB of keys from recent columns for this search. Readers of
+files using numeric prediction keep up to 20 MiB of keys.
 
 Compact mode also tries local palettes, sparse patches and predictions
 based on earlier columns. For example, if one column is twice another, a
@@ -760,17 +762,17 @@ The block records the stride, so the reader needs no dimensions, and
 elements within a stride of the start of the block differ from the
 previous key.
 
-For a conversion such as `fahrenheit = 1.8 * celsius + 32`, compact mode
-can store the slope and offset along with the bits that differ between
-the prediction and the original values. Those corrections preserve the
-exact result even when the fitted coefficients differ slightly from the
-ones used to make the column. The writer can fit separate lines to
-consecutive groups of rows, or predict a quotient or remainder from a
-column of whole numbers.
+For a conversion such as `fahrenheit = 1.8 * celsius + 32`, balanced and
+compact modes can store the slope and offset along with the bits that
+differ between the prediction and the original values. Those corrections
+preserve the exact result even when the fitted coefficients differ
+slightly from the ones used to make the column. The writer can fit
+separate lines to consecutive groups of rows, or predict a quotient or
+remainder from a column of whole numbers.
 
-Compact mode keeps a bounded history of earlier columns, which can
-increase memory use on both write and read. It can also try Zstandard
-level 6 on text and metadata.
+Both modes keep a separate history of earlier columns for derived values
+and selections, which can increase memory use on both write and read.
+Compact mode can also try Zstandard level 6 on text and metadata.
 
 For the level 6 trials, a block must contain at least 4 KiB of text or
 metadata. Atomic vector data can occupy at most a quarter of the block.
@@ -796,7 +798,7 @@ for decompression independent of the length of the column.
 
 ### Equal data in separate vectors
 
-In balanced and compact modes, the two vectors in `list(x, x + 0L)` from
+In all three compressed modes, the two vectors in `list(x, x + 0L)` from
 the opening example can cost almost as little to save as `list(x, x)`.
 The writer keeps up to 256 recent literal payloads, including vectors
 reconstructed from shared masks. They can occupy at most 16 MiB
@@ -804,19 +806,19 @@ together. Logical, integer, double, complex and raw vectors qualify when
 their element data occupies at least 16 KiB and fits the budget. Each
 new entry displaces the oldest entries until it fits.
 
-Balanced mode samples nine eight-byte words spread across each vector.
-It compares every byte of the most recent vector with a matching type,
-length and sample fingerprint. Compact mode hashes all the bytes and
-checks every candidate until it finds a match.
+Fast and balanced modes sample nine eight-byte words spread across each
+vector. They compare every byte of the most recent vector with a
+matching type, length and sample fingerprint. Compact mode hashes all
+the bytes and checks every candidate until it finds a match.
 
-Both modes skip the search inside a `data.table`, where columns can
+All three modes skip the search inside a `data.table`, where columns can
 change by reference. A column extracted from a table can look like an
 ordinary vector. Before inspecting ALTREP metadata such as a class or
 namespace spec, calling a registered wrapper, invoking R’s serializer or
 handling an interrupt, the writer copies any candidates it still
 borrows. It can then compare against their original bytes even if the
 callback changes a vector. It copies the keys of derived columns and of
-row maps then too, and leaves them in their vectors until then. Both
+row maps then too, and leaves them in their vectors until then. All
 modes finish copying any blocks still waiting on the original data.
 
 The reader and writer use the same rules in `src/rws-history.c` to
@@ -845,16 +847,16 @@ new vector. If a stream uses only transposed references, the reader
 needs copies only of integer and double payloads with attributes. Set
 `RWS_TRANSPOSE=0` to skip this search.
 
-In compact mode an integer or double matrix can also be rows, or
-columns, of an earlier matrix with the same number of columns, or of
-rows. The writer looks for one among the keys of row maps, newest first.
-It hashes the first element of every row, or the first eight of every
-column, and only where each of those is found in the candidate does it
-hash and match whole lines, for at most four candidates. It verifies
-every byte, and writes the slot and a bitmap or the number of each line
-only if they take less than the matrix’s ordinary blocks. The reader
-copies the lines into a new vector, which enters the histories as a
-literal on both sides. Set `RWS_MATRIX_SELECTIONS=0` to skip this
+In balanced and compact modes an integer or double matrix can also be
+rows, or columns, of an earlier matrix with the same number of columns,
+or of rows. The writer looks for one among the keys of row maps, newest
+first. It hashes the first element of every row, or the first eight of
+every column, and only where each of those is found in the candidate
+does it hash and match whole lines, for at most four candidates. It
+verifies every byte, and writes the slot and a bitmap or the number of
+each line only if they take less than the matrix’s ordinary blocks. The
+reader copies the lines into a new vector, which enters the histories as
+a literal on both sides. Set `RWS_MATRIX_SELECTIONS=0` to skip this
 search.
 
 ## Choosing what to measure

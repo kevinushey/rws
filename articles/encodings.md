@@ -40,9 +40,10 @@ In the table below
 Writes with `compress = FALSE` use none of these encodings. Each switch
 is an environment variable read when a write starts. Setting it to `0`
 disables the encoding in every mode. In balanced mode, `1` turns on an
-opt-in encoding or skips the sample. Fast mode ignores every switch
-except `RWS_STRING_DELTAS`. The last column gives the bits a stream sets
-in its header when it uses the encoding.
+opt-in encoding or skips the sample. Fast mode honors `0` for
+`RWS_STRING_DELTAS`, `RWS_DEDUP_PAYLOADS` and `RWS_TRANSPOSE`. It never
+switches to full hashes. The last column gives the header bits set by
+each encoding.
 
 | Encoding | Fast | Balanced | Compact | Switch | Bit |
 |:---|:--:|:--:|:--:|:---|---:|
@@ -67,10 +68,10 @@ in its header when it uses the encoding.
 | Stable grouping | — | opt-in | yes | `RWS_GROUP` | 24 |
 | Linear prediction | — | opt-in | yes | `RWS_LINEAR` | 24 |
 | Mixed radix | — | opt-in | yes | `RWS_RADIX` | 24 |
-| Derived columns | — | opt-in | yes | `RWS_DERIVED` | 25, 26, 27, 30, 31, 32 |
+| Derived columns | — | yes | yes | `RWS_DERIVED` | 25, 26, 27, 30, 31, 32 |
 | Group lookup | — | opt-in | yes | `RWS_GROUP_LOOKUP` | 22 |
 | Missing masks | — | opt-in | yes | `RWS_MISSING_MASKS` | 34 |
-| Row maps | — | opt-in | yes | `RWS_ROW_MAPS` | 35, 36 |
+| Row maps | — | yes | yes | `RWS_ROW_MAPS` | 35, 36 |
 | Column contexts | — | opt-in | yes | `RWS_CONTEXTS` | 43, 44 |
 | Column steps and differences | — | opt-in | yes | `RWS_CONTEXT_STEPS` | 25, 30, 43, 45 |
 | **Strings and text** |  |  |  |  |  |
@@ -84,9 +85,9 @@ in its header when it uses the encoding.
 | **Mixed blocks** |  |  |  |  |  |
 | Records | — | sampled | yes | `RWS_RECORDS` | 11 |
 | **Whole vectors** |  |  |  |  |  |
-| Equal payloads | — | sampled | yes | `RWS_DEDUP_PAYLOADS` | 5, 28, 29 |
-| Transposed matrices | — | yes | yes | `RWS_TRANSPOSE` | 28, 29, 33 |
-| Matrix selections | — | opt-in | yes | `RWS_MATRIX_SELECTIONS` | 31, 41 |
+| Equal payloads | sampled | sampled | yes | `RWS_DEDUP_PAYLOADS` | 5, 28, 29 |
+| Transposed matrices | yes | yes | yes | `RWS_TRANSPOSE` | 28, 29, 33 |
+| Matrix selections | — | yes | yes | `RWS_MATRIX_SELECTIONS` | 31, 41 |
 | Matrix row dictionary | — | sampled | sampled | `RWS_MATRIX_ROWS` | 37 |
 | One-column row dictionary | — | sampled | sampled | `RWS_MATRIX_ROWS` | 37, 38 |
 | Wide matrices | — | opt-in | yes | `RWS_MATRIX_ROWS` | 39, 40 |
@@ -99,10 +100,10 @@ both `RWS_GROUP_LOOKUP=1` and `RWS_PREDICT=1`. `RWS_MATRIX_ROWS=0`
 disables both row dictionaries and wide matrices, and leaves replayed QR
 matrices to `RWS_QR`. `RWS_CONTEXTS=0` turns off column steps and
 differences as well. Trying them in balanced mode takes
-`RWS_CONTEXTS=1`, and differences also take `RWS_DERIVED=1`. For the row
-dictionaries, `RWS_MATRIX_ROWS=1` keeps the sample but tries blocks of
-under two bits per element, which balanced mode otherwise skips. A build
-without exact IEEE 754 double division skips the grid, per-element
+`RWS_CONTEXTS=1`. Setting `RWS_DERIVED=0` disables differences. For the
+row dictionaries, `RWS_MATRIX_ROWS=1` keeps the sample but tries blocks
+of under two bits per element, which balanced mode otherwise skips. A
+build without exact IEEE 754 double division skips the grid, per-element
 scales and replayed QR matrices.
 
 ## What each encoding saved
@@ -223,9 +224,10 @@ one before, unshuffled frames.
 For blocks of at least 8,192 doubles, the **outlier plan** packs a
 narrower range and keeps up to three outlying values as exceptions.
 **Subdivision** splits a block into smaller blocks with their own ranges
-when a sample finds that the range changes inside it. It encodes every
-smaller block to compare the total with the whole block, which costs
-time on save.
+when a sample finds that the range changes inside it. When ordinary
+packing fails, balanced mode requires two promising samples out of four.
+Compact mode needs only one. The writer encodes every smaller block to
+compare the total with the whole block, which costs time on save.
 
 **Integer differences** pack the differences between successive
 integers, and in compact mode exact decimals
@@ -390,8 +392,8 @@ restored vectors still occupy separate memory.
 **Equal payloads** refer to an earlier vector with the same bytes. Both
 sides keep up to 256 recent vectors of at least 16 KiB, within 16 MiB. A
 stream that refers beyond the first 16 vectors, or to one larger than 1
-MiB, also sets bit 28. Balanced mode compares a sample of nine words
-before checking every byte
+MiB, also sets bit 28. Fast and balanced modes compare a sample of nine
+words before checking every byte
 ([payloads.md](https://github.com/kevinushey/rws/blob/main/tools/payloads.md)).
 **Transposed matrices** refer to an earlier integer or double matrix
 whose transpose has the same bytes
