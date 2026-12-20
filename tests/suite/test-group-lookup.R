@@ -227,3 +227,38 @@ test_that("a split that beats lookup leaves the context sample's budget alone", 
   expect_identical(.Call(rws:::r_rws_compact_trials, x)[5L], 0)
   expect_identical(rws_unserialize(rws_serialize(x, "compact")), x)
 })
+
+test_that("a key can predict a column better without the preceding row", {
+  scope_envvars(compression_switches)
+
+  # Blocks determine tracts. Within each batch they occur in tract
+  # order, so the tract of the preceding row predicts the next one too.
+  compare <- function(batches, labels = TRUE) {
+    set.seed(499)
+    batch <- sort(sample.int(batches, 131072L, TRUE))
+    block <- sample.int(16384L, length(batch), TRUE)
+    block <- block[order(batch, block)]
+    id <- sample.int(16384L)[block]
+    tract <- (block - 1L) %/% 64L
+    # With integer codes the writer must also keep the first row of
+    # each value when it switches plans. Scramble the codes to break the sort order.
+    tract <- if (labels) sprintf("t%03d", tract) else sample.int(256L)[tract + 1L]
+    x <- data.frame(id, tract, stringsAsFactors = FALSE)
+    Sys.setenv(RWS_GROUP_LOOKUP = 0)
+    before <- rws_serialize(x, "compact")
+    Sys.unsetenv("RWS_GROUP_LOOKUP")
+    bytes <- rws_serialize(x, "compact")
+    expect_identical(.Call(rws:::r_rws_compact_trials, x)[10L], 1)
+    expect_identical(rws_unserialize(bytes), x)
+    list(before = before, after = bytes)
+  }
+
+  # In short batches the key alone cuts the tract column from about
+  # 51 KB to 20 KB. In long ones keeping both contexts costs less.
+  for (labels in c(TRUE, FALSE)) {
+    short <- compare(2048L, labels)
+    expect_gt(length(short$before) - length(short$after), 20000L)
+  }
+  long <- compare(341L)
+  expect_identical(long$after, long$before)
+})

@@ -117,6 +117,44 @@ noisy <- withCallingHandlers(
 )
 stopifnot(identical(said, "comparing\n"))
 
+# A read or a comparison that raises an error: what there is of the round
+# trip is saved, and the error raised again with the file's path. Nothing
+# is read or written a second time.
+raised <- function(label, read, same = identical) {
+  error <- tryCatch(
+    check_round_trip(label, x, bytes, function() stop("written again"), read, same, directory),
+    error = identity
+  )
+  stopifnot(inherits(error, "error"))
+  report <- conditionMessage(error)
+  path <- setdiff(list.files(directory, full.names = TRUE), seen)
+  stopifnot(length(path) == 1, endsWith(report, paste("saved as", path)))
+  seen <<- c(seen, path)
+  list(report = report, path = path, saved = readRDS(path))
+}
+
+reads <- 0
+unread <- raised("read error", read = function(bytes) {
+  reads <<- reads + 1
+  stop("test failure")
+})
+stopifnot(
+  startsWith(unread$report, "'read error' could not be checked: the read raised an error: test failure\n"),
+  identical(unread$saved, list(label = "read error", x = x, bytes = bytes, stage = "read", error = "test failure")),
+  grepl("^round-trip-read-error-.*\\.rds$", basename(unread$path)),
+  reads == 1
+)
+
+uncompared <- raised("comparison error", read = reader(wrong), same = function(result, x) stop("test failure"))
+stopifnot(
+  startsWith(uncompared$report, "'comparison error' could not be checked: the comparison raised an error: test failure\n"),
+  identical(
+    uncompared$saved,
+    list(label = "comparison error", x = x, bytes = bytes, result = wrong, stage = "comparison", error = "test failure")
+  ),
+  reads == 1
+)
+
 # tools/encodings.R ----------------------------------------------------------
 
 # Its functions, without its inputs and its run. A build that notes how

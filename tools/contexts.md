@@ -142,6 +142,21 @@ quarter of its rows; see [More labels](#more-labels).
    The sample pays for learning thousands of groups over fewer rows than
    the column does. The final comparison uses the actual cost of each
    numeric column or string dictionary index.
+6. When group lookup won a block and the sample chose the preceding
+   row followed by a key, the writer also codes the whole column with
+   that key alone, at weight four. It keeps the smaller header and
+   coded numbers. This trial is for the original values and dictionary
+   indices, since the lookup says nothing about steps or differences.
+
+For example, a home block in `commutes` always belongs to the same
+tract. At 7eea5f1 the sample picked the preceding tract first and
+`h_geocode` second for `h_tract`. The reader had to learn 115,886
+contexts, many for the same block with different preceding tracts.
+Using just the block takes 20,989 contexts and 25,461 coded bytes
+instead of 88,291. On an Apple M4 Pro the time to decode those
+indices fell from 21 ms to 4 ms. The existing reader can load either
+file. Files already written with both levels keep both until saved
+again.
 
 The coded layout is kept only if, with its distinct values, it is
 smaller than the blocks by a sixteenth of them and by a byte for every
@@ -281,8 +296,8 @@ to 783,416 bytes (−21.4%), from `ENCOUNTER` (20,031 labels) and `VALUE`
 (4,822), and the commutes table to 1,060,606 (−19.6%), from `h_geocode`
 (20,989) and `w_geocode` (9,428). The other tables are unchanged: `batting` has such a column,
 `playerID` (24,011 labels), which is left to chunks, and the rest have
-none. What is left of the gap on the commutes table is under
-[Left out](#left-out).
+none. The extra trial for `h_tract` is under
+[What the writer tries](#what-the-writer-tries).
 
 ### The workspaces
 
@@ -503,8 +518,10 @@ Two changes of the coded layout were measured and left:
   of so many labels takes coded: `h_geocode` of the commutes table
   sampled at 280,514 bytes and coded at 603,721. A build that sampled
   every row found `h_tract` from `h_geocode`, at 25,461 bytes instead of
-  136,584, and took the table to 916,502 bytes. Nor does the sample see
-  a sequence that repeats further apart than its runs of 2,048 rows:
+  136,584, and took the table to 916,502 bytes. The extra trial after
+  group lookup now finds that key without increasing the sample.
+  The sample still misses a sequence that repeats further apart than
+  its runs of 2,048 rows:
   without chunks, 8,192 labels in the same order 16 times over are
   written as strings, at 53,320 bytes, where coded they took 36,993.
 - **Chunks as their trial sees them.** The trial of chunks put chunks
