@@ -99,7 +99,7 @@ after; and numbers that use more or fewer distinct values than the
 stream gave. It also rejects steps or differences in a stream without
 bit 45, on a vector that is not integer or double, or as the indices of
 a dictionary; a fourth and fifth bit of 3; and a difference whose key is
-not in the derived history of a stream with bit 26, has another number
+not in the derived history of a stream with bit 25, has another number
 of rows, or is a double for an integer column. Bit 45 without bit 43 is
 an error in the header.
 
@@ -239,7 +239,7 @@ After the trial of its values, a column of whole numbers has one more:
 Differences are tried only where the derived history is kept: in
 compact mode, or in balanced mode with `RWS_DERIVED=1`. Then a reader
 keeps the same keys, which a file of differences tells it to by setting
-bit 26.
+bit 25.
 
 ## Measurements
 

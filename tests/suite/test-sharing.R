@@ -1407,8 +1407,8 @@ test_that("larger payloads keep their own attributes and aliases across callback
   expect_false(has_feature(rws_serialize(v), "payload_window"))
 })
 
-test_that("feature bit 32 selects the extended payload history", {
-  # Construct stored blocks independently of the writer. Without bit 32
+test_that("feature bit 28 selects the extended payload history", {
+  # Construct stored blocks independently of the writer. Without bit 28
   # the seventeenth literal replaces slot zero in the 16-slot history.
   values <- lapply(1:17, function(i) rep(as.raw(i), 16384))
   block <- function(data) c(varints(length(data)), as.raw(0), data)
@@ -1455,6 +1455,13 @@ test_that("feature bit 32 selects the extended payload history", {
   expect_error(rws_unserialize(with_digest(c(header, body, ref(0)))), "payload window requires")
 })
 
+# Readers before the renumbering use bit 28 to choose the slot history.
+# Check that position independently of the current feature table. Both
+# cases below can otherwise return the wrong bytes with a valid digest.
+expect_payload_window_bit <- function(bytes, extended) {
+  expect_identical(bitwAnd(as.integer(bytes[flags_byte + 3L]), 0x10L) != 0L, extended)
+}
+
 test_that("a large literal shifts the slots of later small payloads", {
   scope_compression_test(on = "RWS_DEDUP_PAYLOADS")
   a <- rep(as.raw(1), 16384)
@@ -1467,7 +1474,7 @@ test_that("a large literal shifts the slots of later small payloads", {
       v <- list(large, a, b, a[])
       bytes <- rws_serialize(v, mode)
       expect_true(has_feature(bytes, "payloads"))
-      expect_identical(has_feature(bytes, "payload_window"), n > 2^20)
+      expect_payload_window_bit(bytes, n > 2^20)
       expect_identical(rws_unserialize(bytes), v)
       expect_serialized_as_written(v, mode)
       earlier <- rws_serialize(list(a, a[], large, b), mode)
@@ -1486,7 +1493,7 @@ test_that("only a reference after the seventeenth literal changes the payload fo
     for (v in list(before, after, both)) {
       bytes <- rws_serialize(v, mode)
       expect_true(has_feature(bytes, "payloads"))
-      expect_identical(has_feature(bytes, "payload_window"), length(v) == 19)
+      expect_payload_window_bit(bytes, length(v) == 19)
       expect_identical(rws_unserialize(bytes), v)
       expect_serialized_as_written(v, mode)
     }

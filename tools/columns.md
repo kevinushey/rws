@@ -16,10 +16,10 @@ Only a smaller block, counting headers, can replace the current winner.
 The writer still compares that result with any proposed subdivision.
 Grouping, linear and mixed-radix blocks set bit 24 in the feature
 bitmap, and one that follows a [payload reference](payloads.md) to at
-least 1,024 integers or doubles sets bit 25 as well. Derived blocks set
-bit 26. Sums and differences set bit 27 as well, and quotients bit 29.
+least 1,024 integers or doubles sets bit 29 as well. Derived blocks set
+bit 25. Sums and differences set bit 26 as well, and quotients bit 27.
 A derived block that names a column of a row map sets bit 30,
-an array that carries recycled tables sets bit 28, and a block that
+an array that carries recycled tables sets bit 32, and a block that
 takes a key past its first 24 MiB sets bit 31.
 Readers check the required features before restoring bindings and need
 no switches.
@@ -147,7 +147,7 @@ once all retained rows are filled. An integer or double vector written
 as a reference to an
 [equal or transposed payload](payloads.md#a-reference-as-a-column-key)
 is a key too, and takes one of the ten slots as a literal does. A reader
-counts it only in a file that sets bit 25, which either kind of reference
+counts it only in a file that sets bit 29, which either kind of reference
 can require. The stored keys follow the original row order.
 
 Integer and dictionary keys retain their signed 32-bit values. Doubles in

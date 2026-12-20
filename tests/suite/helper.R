@@ -205,9 +205,9 @@ feature_bits <- c(
   prefix = 9L, prefix_runs = 10L, records = 11L, string_planes = 12L, hex = 13L, string_deltas = 14L,
   grid = 15L, patches = 16L, palette = 17L, delta = 18L, float32 = 19L,
   float32_strides = 20L, scales = 21L, predict = 22L, ordered = 23L,
-  columns = 24L, reference_columns = 25L, derived = 26L, sums = 27L,
-  recycled = 28L, ratios = 29L, mapped_keys = 30L, long_keys = 31L,
-  payload_window = 32L, transpose = 33L, missing_masks = 34L, row_maps = 35L, row_pins = 36L,
+  columns = 24L, derived = 25L, sums = 26L, ratios = 27L,
+  payload_window = 28L, reference_columns = 29L, mapped_keys = 30L, long_keys = 31L,
+  recycled = 32L, transpose = 33L, missing_masks = 34L, row_maps = 35L, row_pins = 36L,
   matrix_rows = 37L, matrix_column = 38L, wide = 39L, wide_rows = 40L, matrix_selections = 41L, qr = 42L,
   contexts = 43L, large_contexts = 44L, context_steps = 45L
 )

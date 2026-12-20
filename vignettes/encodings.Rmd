@@ -78,12 +78,12 @@ its header when it uses the encoding.
 | Stable grouping | — | opt-in | yes | `RWS_GROUP` | 24 |
 | Linear prediction | — | opt-in | yes | `RWS_LINEAR` | 24 |
 | Mixed radix | — | opt-in | yes | `RWS_RADIX` | 24 |
-| Derived columns | — | opt-in | yes | `RWS_DERIVED` | 26, 27, 28, 29, 30, 31 |
+| Derived columns | — | opt-in | yes | `RWS_DERIVED` | 25, 26, 27, 30, 31, 32 |
 | Group lookup | — | opt-in | yes | `RWS_GROUP_LOOKUP` | 22 |
 | Missing masks | — | opt-in | yes | `RWS_MISSING_MASKS` | 34 |
 | Row maps | — | opt-in | yes | `RWS_ROW_MAPS` | 35, 36 |
 | Column contexts | — | opt-in | yes | `RWS_CONTEXTS` | 43, 44 |
-| Column steps and differences | — | opt-in | yes | `RWS_CONTEXT_STEPS` | 26, 30, 43, 45 |
+| Column steps and differences | — | opt-in | yes | `RWS_CONTEXT_STEPS` | 25, 30, 43, 45 |
 | **Strings and text** | | | | | |
 | Local string dictionaries | yes | yes | yes | | 2 |
 | Large dictionaries | — | opt-in | yes | `RWS_LARGE_DICTIONARIES` | 2, 4 |
@@ -95,8 +95,8 @@ its header when it uses the encoding.
 | **Mixed blocks** | | | | | |
 | Records | — | sampled | yes | `RWS_RECORDS` | 11 |
 | **Whole vectors** | | | | | |
-| Equal payloads | — | sampled | yes | `RWS_DEDUP_PAYLOADS` | 5, 25, 32 |
-| Transposed matrices | — | yes | yes | `RWS_TRANSPOSE` | 25, 33 |
+| Equal payloads | — | sampled | yes | `RWS_DEDUP_PAYLOADS` | 5, 28, 29 |
+| Transposed matrices | — | yes | yes | `RWS_TRANSPOSE` | 28, 29, 33 |
 | Matrix selections | — | opt-in | yes | `RWS_MATRIX_SELECTIONS` | 31, 41 |
 | Matrix row dictionary | — | sampled | sampled | `RWS_MATRIX_ROWS` | 37 |
 | One-column row dictionary | — | sampled | sampled | `RWS_MATRIX_ROWS` | 37, 38 |
@@ -406,7 +406,7 @@ restored vectors still occupy separate memory.
 **Equal payloads** refer to an earlier vector with the same bytes. Both
 sides keep up to 256 recent vectors of at least 16 KiB, within 16 MiB.
 A stream that refers beyond the first 16 vectors, or to one larger than
-1 MiB, also sets bit 32. Balanced mode compares a sample of nine
+1 MiB, also sets bit 28. Balanced mode compares a sample of nine
 words before checking every byte
 ([payloads.md](https://github.com/kevinushey/rws/blob/main/tools/payloads.md)).
 **Transposed matrices** refer to an earlier integer or double matrix

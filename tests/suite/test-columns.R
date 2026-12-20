@@ -357,7 +357,7 @@ test_that("column history is bounded and only emitted trials change the format",
   bytes <- check_column(kept, "RWS_LINEAR", "linear")
   expect_identical(bytes[column_headers(bytes) + 1L], as.raw(10))
 
-  # A payload reference is the newest key, as a literal is (bit 25): after
+  # A payload reference is the newest key, as a literal is (bit 29): after
   # eight columns and one, the oldest key is in slot ten.
   repeated <- c(list(key), gap[1:8], list(gap[[5]][], -key))
   Sys.setenv(RWS_DEDUP_PAYLOADS = 1)

@@ -1353,8 +1353,8 @@ static int rounding_fails(void)
      numbers that must retain positive zero. A reader may refuse the
      decimals under directed rounding, but must read the last two. */
   uint64_t flags[] = {
-    0, 1u << 15, 1u << 16, 1u << 21, 1u << 18, 1u << 24, 1u << 27, 1u << 28,
-    UINT64_C(1) << 45, 0
+    0, 1u << 15, 1u << 16, 1u << 21, 1u << 18, 1u << 24, 1u << 26,
+    UINT64_C(1) << 32, UINT64_C(1) << 45, 0
   };
   int compare_bits = 3; /* num.eq = FALSE, single.NA = FALSE, including on R 3.6 */
   int modes[] = {

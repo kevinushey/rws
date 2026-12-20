@@ -533,7 +533,7 @@ test_that("the levels of a coded vector are the row before or keys as long as it
 # dictionary are its strings. What is given in place of what the coder
 # gives goes into the stream as it is. 'transform' goes into the model
 # byte, with 'key' after the contexts if it is not NULL, as a number or
-# as the bytes of one; 'derived' sets bit 26.
+# as the bytes of one; 'derived' sets bit 25.
 context_stream <- function(symbols, values, levels = 1L, model = 1L, tag = 12L, features = "contexts",
                            rows = varints(length(symbols)), distinct = varints(length(values)),
                            picks = rep(0L, levels), coded = NULL, size = NULL, before = list(),
@@ -788,7 +788,7 @@ test_that("a reader adds up steps, and adds back the key of differences", {
 
   # Differences from the newest key, an integer one for integers and for
   # doubles, and a double one for doubles. The key is an earlier vector of
-  # as many rows, in a file with bit 26.
+  # as many rows, in a file with bit 25.
   key <- k %% 1000L
   d <- k %% 4L
   s <- numbered(d)
@@ -823,7 +823,7 @@ test_that("a reader rejects steps and differences that its stream cannot have", 
                                    steps = TRUE, transform = 1L), invalid)
   expect_error(read_context_stream(s$symbols, s$values, steps = TRUE, transform = 3L), invalid)
 
-  # a key in a file without bit 26, none, one that is not there, one that
+  # a key in a file without bit 25, none, one that is not there, one that
   # is there only modulo 2^32, one of other rows, and a double key for
   # integers
   key <- list(plain_item(k))
@@ -834,7 +834,7 @@ test_that("a reader rejects steps and differences that its stream cannot have", 
   expect_identical(differences(key = 1L, derived = TRUE, before = key), list(k, k + k %% 4L))
   expect_error(differences(key = 1L, before = key), bad_key)
   # Matrix selections, bit 41, keep the derived history as well, which
-  # does not stand in for bit 26.
+  # does not stand in for bit 25.
   selected <- c("contexts", "matrix_selections")
   expect_identical(differences(key = 1L, derived = TRUE, before = key, features = selected), list(k, k + k %% 4L))
   expect_error(differences(key = 1L, before = key, features = selected), bad_key)

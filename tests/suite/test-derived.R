@@ -640,7 +640,7 @@ test_that("sums, differences and quotients have decoding examples and check both
   expect_error(rws_unserialize(block(9, 3)), "invalid derived column key")
   expect_error(rws_unserialize(block(10, 1, id = 3)), "invalid derived column key")
   expect_error(rws_unserialize(block(12, 3)), "invalid derived column key")
-  # Sums and differences need bit 27, and quotients bit 29, each without
+  # Sums and differences need bit 26, and quotients bit 27, each without
   # the other.
   no_sums <- set_features(header, "sums", value = FALSE)
   expect_error(rws_unserialize(block(9, 2, bits = no_sums)), "invalid column transform")
