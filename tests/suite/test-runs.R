@@ -1,0 +1,104 @@
+test_that("compact separates numeric run lengths from their values", {
+  scope_envvars(compression_switches)
+  set.seed(1)
+  x <- rep(rnorm(10000), times = sample(5:20, 10000, replace = TRUE))
+  y <- rep(sample.int(1000000L, 10000L), each = 9L)
+  for (v in list(x, y)) {
+    bytes <- rws_serialize(v, "compact")
+    Sys.setenv(RWS_RLE = 0)
+    without <- rws_serialize(v, "compact")
+    Sys.unsetenv("RWS_RLE")
+    expect_lt(length(bytes), length(without))
+    expect_true(has_feature(bytes, "rle"))
+    expect_false(has_feature(without, "rle"))
+    blocks <- written_blocks(bytes)
+    runs <- blocks$filter == "rle"
+    expect_gt(sum(runs), 1L)
+    trials <- .Call(rws:::r_rws_compact_trials, v)
+    expect_identical(trials[8:9], c(sum(blocks$written[runs]), sum(runs)))
+    expect_identical(rws_unserialize(bytes), v)
+    expect_identical(written_bytes(v, "compact"), bytes)
+    for (mode in c("fast", "balanced"))
+      expect_false(has_feature(rws_serialize(v, mode), "rle"))
+    missing <- set_features(bytes, "rle", value = FALSE)
+    expect_error(rws_unserialize(redigest(missing)), "unknown block filter")
+  }
+
+  # All lengths in the first block are between 5 and 20, including
+  # the last run, cut short by the block boundary.
+  bytes <- rws_serialize(x, "compact")
+  start <- written_blocks(bytes)$payload[2L]
+  inner <- written_blocks(c(file_header(bytes), bytes[start:length(bytes)]))
+  expect_identical(inner$bits[1L], 4)
+  expect_identical(inner$base[1L], 5)
+  expect_identical(inner$size[2L], inner$size[1L] * 2)
+})
+
+test_that("runs compare bits and restart at each block", {
+  scope_envvars(compression_switches)
+  set.seed(505)
+  bits <- function(low, high) {
+    readBin(as.raw(c(low, rep(0, 5), high)), "double", 1L, endian = "little")
+  }
+  zero <- bits(0, c(0, 128))
+  nan <- function(low) bits(low, c(248, 127))
+  x <- rep(rnorm(8000L), each = 9L)
+  # The second NaN spans the first boundary. Its two neighbours
+  # are identical to one another, but have a different payload.
+  x[32760:32777] <- rep(c(0, zero, nan(1), nan(2), nan(1), NA_real_), c(2, 2, 2, 6, 2, 4))
+  bytes <- rws_serialize(x, "compact")
+  expect_identical(sum(written_blocks(bytes)$method == 0x42), 3L)
+  expect_identical(writeBin(rws_unserialize(bytes), raw()), writeBin(x, raw()))
+})
+
+test_that("a third as many runs as integers fits the block buffers", {
+  scope_compression_test(on = "RWS_RLE")
+  set.seed(505)
+  x <- rep(sample.int(1000000L, 21845L), each = 3L)
+  bytes <- rws_serialize(x, "compact")
+  expect_true(has_feature(bytes, "rle"))
+  expect_identical(rws_unserialize(bytes), x)
+  # One more run still fits in the block, but exceeds the count limit.
+  expect_false(has_feature(rws_serialize(c(x, NA_integer_), "compact"), "rle"))
+})
+
+test_that("a losing run trial leaves the winning bytes alone", {
+  scope_envvars(compression_switches, RWS_MATRIX_ROWS = 0)
+  set.seed(505)
+  # Repeated measurements from a small pool also repeat far apart.
+  # Unshuffled Zstandard can find both kinds of match.
+  repeats <- rep(sample(rnorm(3000L), 8192L, TRUE), each = 4L)
+  expect_identical(written_blocks(rws_serialize(repeats, "compact"))$method[2L], 1L)
+
+  # The short cycle passes the sample but packs and compresses better
+  # without the two inner headers.
+  cycle <- rep(rep(c(2L, 4L), each = 8L), 4000L)
+  for (x in list(repeats, cycle, rep(1:2, 32768L), rnorm(32768L), numeric(32768L))) {
+    bytes <- rws_serialize(x, "compact")
+    expect_false(has_feature(bytes, "rle"))
+    Sys.setenv(RWS_RLE = 0)
+    expect_identical(bytes, rws_serialize(x, "compact"))
+    Sys.unsetenv("RWS_RLE")
+  }
+})
+
+test_that("run blocks require two bounded numeric streams and an exact total", {
+  header <- set_features(file_header(rws_serialize(1L, TRUE)), "rle")
+  block <- function(lengths = c(4L, 3L, 5L), values = 1:3, first = 0, second = 0, extra = raw()) {
+    payload <- c(
+      as.raw(c(4 * length(lengths), first)), writeBin(lengths, raw()),
+      as.raw(c(4 * length(values), second)), writeBin(values, raw()), extra
+    )
+    with_digest(c(header, as.raw(c(2, 0, 0x8c, 12, 48, 0x32, length(payload))), payload, as.raw(c(1, 0, 31))))
+  }
+  expect_identical(rws_unserialize(block()), rep(1:3, c(4L, 3L, 5L)))
+  expect_error(rws_unserialize(block(c(0L, 7L, 5L))), "invalid run length")
+  expect_error(rws_unserialize(block(c(4L, -1L, 9L))), "invalid run length")
+  expect_error(rws_unserialize(block(c(4L, 4L, 5L))), "invalid run length")
+  expect_error(rws_unserialize(block(c(4L, 2L, 5L))), "incomplete runs")
+  expect_error(rws_unserialize(block(1:5, 1:5)), "invalid run lengths")
+  expect_error(rws_unserialize(block(values = 1:2)), "invalid run values")
+  expect_error(rws_unserialize(block(extra = raw(1))), "invalid run values")
+  expect_error(rws_unserialize(block(first = 0x32)), "unknown block filter")
+  expect_error(rws_unserialize(block(second = 0x32)), "unknown block filter")
+})

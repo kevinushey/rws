@@ -49,6 +49,62 @@ static void read_hex(rws_reader* r, const rws_block* b, uint8_t* dest)
     rws_corrupt("invalid hex block");
 }
 
+/* Inner numeric blocks have no feature bits or history. The enclosing
+   output doubles as scratch space, including the slack for unpacking. */
+static bool numeric_block(const rws_block* b, unsigned width, size_t room)
+{
+  return b->filter <= RWS_FILTER_PACK8 && b->codec <= RWS_CODEC_ZSTD &&
+         (b->filter == RWS_FILTER_NONE || rws_filter_width(b->filter) == width) &&
+         b->filtered_size + RWS_PACK_SLACK <= room;
+}
+
+static void decode_runs(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest)
+{
+  rws_reader child = { 0 };
+  child.raw_cur = r->work;
+  child.raw_end = r->work + bytes;
+  child.decoder = r->decoder;
+  child.work = dest;
+  child.codes = r->codes;
+
+  /* A code, a length and a value per run fit in the codes buffer
+     at either width, with at most one run per three elements. */
+  size_t count = n / width;
+  rws_block lengths;
+  rws_read_block_header(&child, &lengths);
+  size_t runs = lengths.size / 4;
+  if (!numeric_block(&lengths, 4, n) || lengths.size % 4 || runs > count / 3)
+    rws_corrupt("invalid run lengths");
+  uint8_t* sizes = (uint8_t*) (child.codes + runs);
+  uint8_t* values = sizes + lengths.size;
+  rws_read_block_data(&child, &lengths, sizes);
+
+  rws_block elements;
+  rws_read_block_header(&child, &elements);
+  if (!numeric_block(&elements, width, n) || elements.size != runs * width ||
+      elements.stored_size != (size_t) (child.raw_end - child.raw_cur))
+    rws_corrupt("invalid run values");
+  rws_read_block_data(&child, &elements, values);
+
+  for (size_t i = 0; i < runs; i++) {
+    uint32_t length;
+    memcpy(&length, sizes + i * 4, 4);
+    if (!length || length > count)
+      rws_corrupt("invalid run length");
+    count -= length;
+    const uint8_t* value = values + i * width;
+    if (width == 8) {
+      for (size_t j = 0; j < length; j++, dest += 8)
+        memcpy(dest, value, 8);
+    } else {
+      for (size_t j = 0; j < length; j++, dest += 4)
+        memcpy(dest, value, 4);
+    }
+  }
+  if (count)
+    rws_corrupt("incomplete runs");
+}
+
 /* The two inner blocks have no feature bits or history. Decode into
    the codes buffer, using the output as temporary space until both
    streams have been read. */
@@ -83,10 +139,8 @@ void rws_decode_exceptions(rws_reader* r, size_t bytes, size_t n, unsigned width
 
   rws_block replacements;
   rws_read_block_header(&child, &replacements);
-  if (replacements.filter > RWS_FILTER_PACK8 || replacements.codec > RWS_CODEC_ZSTD ||
-      (replacements.filter != RWS_FILTER_NONE && rws_filter_width(replacements.filter) != width) ||
+  if (!numeric_block(&replacements, width, n) ||
       (replacements.size != width && replacements.size != exceptions * width) ||
-      replacements.filtered_size + RWS_PACK_SLACK > n ||
       replacements.stored_size != (size_t) (child.raw_end - child.raw_cur))
     rws_corrupt("invalid exception values");
   rws_read_block_data(&child, &replacements, values);
@@ -197,6 +251,10 @@ void rws_read_block_data(rws_reader* r, const rws_block* b, uint8_t* dest)
   }
 
   switch (b->filter) {
+  case RWS_FILTER_RLE4:
+  case RWS_FILTER_RLE8:
+    decode_runs(r, b->filtered_size, b->size, rws_filter_width(b->filter), dest);
+    break;
   case RWS_FILTER_DOMINANT4:
   case RWS_FILTER_DOMINANT8:
     rws_decode_exceptions(r, b->filtered_size, b->size, rws_filter_width(b->filter), dest, NULL);

@@ -35,6 +35,10 @@
  * (at most a third of the elements), then two ordinary blocks. The first
  * holds varint counts of unchanged elements before each exception. The
  * second holds the replacements in order, or one for all exceptions.
+ * RLE4 and RLE8 store two ordinary numeric blocks, first positive
+ * 32-bit lengths, then one value per run. The lengths must sum to
+ * the element count, with at most one run per three elements.
+ * Neither inner block can require an extension.
  * A filter is what was done to the block's elements
  * before the codec saw them, and is undone after it; see rws-filter.c. A
  * packing filter says how in the block's header:
@@ -226,6 +230,8 @@ typedef struct rws_header {
 #define RWS_VERSION_DOMINANT RWS_FEATURE(46)
 /* Changes to a derived key of the same element width. */
 #define RWS_VERSION_CHANGES RWS_FEATURE(47)
+/* Numeric run lengths and values. */
+#define RWS_VERSION_RLE RWS_FEATURE(48)
 
 #define RWS_BLOCK_VERSIONS ( \
   RWS_VERSION_PREFIX | RWS_VERSION_PREFIX_RUNS | RWS_VERSION_RECORDS | \
@@ -241,7 +247,7 @@ typedef struct rws_header {
   RWS_VERSION_MATRIX_ROWS | RWS_VERSION_MATRIX_COLUMN | RWS_VERSION_WIDE | \
   RWS_VERSION_WIDE_ROWS | RWS_VERSION_MATRIX_SELECTIONS | RWS_VERSION_QR | \
   RWS_VERSION_CONTEXTS | RWS_VERSION_LARGE_CONTEXTS | RWS_VERSION_CONTEXT_STEPS | \
-  RWS_VERSION_DOMINANT | RWS_VERSION_CHANGES \
+  RWS_VERSION_DOMINANT | RWS_VERSION_CHANGES | RWS_VERSION_RLE \
 )
 
 #define RWS_KNOWN_FEATURES (RWS_BASE_FLAGS | RWS_VERSION_PROMISE_STATE | RWS_BLOCK_VERSIONS)
@@ -249,7 +255,7 @@ typedef struct rws_header {
 /* Reserve the same space before and after the last block is flushed.
    A writer with more features can grow the bitmap without moving data
    already written or changing the format version. */
-#define RWS_BITMAP_BYTES 6
+#define RWS_BITMAP_BYTES 7
 #if RWS_KNOWN_FEATURES > (UINT64_MAX >> (64 - 8 * RWS_BITMAP_BYTES))
 # error "Increase RWS_BITMAP_BYTES to hold all the known extensions"
 #endif
@@ -295,6 +301,10 @@ typedef struct rws_header {
 #define RWS_METHOD_DOMINANT8 0x22
 #define RWS_FILTER_DOMINANT4 17
 #define RWS_FILTER_DOMINANT8 18
+#define RWS_METHOD_RLE4 0x32
+#define RWS_METHOD_RLE8 0x42
+#define RWS_FILTER_RLE4 19
+#define RWS_FILTER_RLE8 20
 
 /* String planes carry a one-byte stride and one frame in stride order. */
 #define RWS_MAX_STRING_STRIDE 64

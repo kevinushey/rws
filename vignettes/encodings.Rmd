@@ -76,6 +76,7 @@ hashes. The last column gives the header bits set by each encoding.
 | Palette | — | opt-in | yes | `RWS_PALETTE` | 17 |
 | Patches | — | opt-in | yes | `RWS_PATCHES` | 16 |
 | Dominant values | — | — | sampled | `RWS_DOMINANT` | 46 |
+| Numeric runs | — | — | sampled | `RWS_RLE` | 48 |
 | **Columns** | | | | | |
 | Stable grouping | — | opt-in | yes | `RWS_GROUP` | 24 |
 | Linear prediction | — | opt-in | yes | `RWS_LINEAR` | 24 |
@@ -313,6 +314,16 @@ as before this trial. The final choice uses the actual block sizes,
 including any savings from dominant values. Set `RWS_DOMINANT=0` to
 skip the trial.
 
+For **numeric runs**, compact mode samples 16 adjacent pairs in each
+of eight stretches. If at least half the pairs match bit for bit, it
+counts the runs in the block. With at most one run per three elements
+on average, the writer tries packing and compressing the run lengths
+and the values separately. A measurement repeated 5 to 20 times, for
+example, needs just four bits for its length after subtracting five.
+Runs start over at each block boundary. Both streams and their headers
+have to beat the other encodings, including unshuffled Zstandard.
+Set `RWS_RLE=0` to skip the trial.
+
 ### Columns
 
 The column encodings use earlier vectors with the same number of rows.
@@ -536,6 +547,7 @@ haven't found a paper to cite.
 | Packed bits with a decimal scale | ALP (Afroozeh et al. 2023) |
 | Per-element scales | Pseudodecimal encoding in BtrBlocks (Kuschewski et al. 2023) |
 | Dominant values | Frequency encoding in BtrBlocks (Kuschewski et al. 2023) |
+| Numeric runs | Cascaded run-length encoding in BtrBlocks (Kuschewski et al. 2023) |
 | Grid | The FloatMult mode of Pcodec (Loncaric et al. 2025) |
 | Float32 values | The FloatQuant mode of Pcodec (Loncaric et al. 2025); differences between floats mapped to integers (Lindstrom and Isenburg 2006) |
 | Float32 strides | Predicting a float in an array from the neighbours before it, with the Lorenzo predictor of fpzip (Lindstrom and Isenburg 2006) |

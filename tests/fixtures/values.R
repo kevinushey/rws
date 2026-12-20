@@ -505,6 +505,12 @@ fixture_dominant <- function() {
   list(integers, doubles)
 }
 
+fixture_runs <- function() {
+  keys <- fixture_keys(128L)
+  values <- c(0, fixture_negative_zero, fixture_nan, NA_real_, keys * pi)
+  list(rep(keys, each = 10L), rep(values, c(5L, 9L, 12L, 16L, keys %% 16L + 5L)))
+}
+
 fixture_changes <- function() {
   x <- fixture_keys()
   y <- as.double(fixture_keys(1025L))
