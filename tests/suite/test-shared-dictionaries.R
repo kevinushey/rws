@@ -64,6 +64,23 @@ test_that("integers and doubles share slots and a local extension leaves them in
     expect_identical(writeBin(out[[i]], raw()), writeBin(x[[i]], raw()))
 })
 
+test_that("a subset with the same code width remaps its index without adding values", {
+  scope_envvars(compression_switches)
+  set.seed(4506)
+  values <- sort(rnorm(4096))
+  # Removing the middle 1,024 values leaves 12-bit codes, but changes
+  # every code above the gap.
+  subset <- values[-(1537:2560)]
+  x <- list(sample(rep(values, 4)), sample(rep(subset, 4)))
+  bytes <- rws_serialize(x)
+  expect_true(has_feature(bytes, "shared_dictionaries"))
+  marker <- c(as.raw(c(254, rep(255, 8), 1)), varints(c(length(x[[2]]), 1, 0)))
+  at <- grepRaw(marker, bytes, fixed = TRUE, all = TRUE) + length(marker)
+  expect_identical(bytes[at + 1L], as.raw(0))
+  out <- rws_unserialize(bytes)
+  expect_identical(writeBin(out[[2]], raw()), writeBin(x[[2]], raw()))
+})
+
 test_that("a dictionary can be evicted or lose to a narrower index", {
   scope_envvars(compression_switches)
   set.seed(1506)
