@@ -387,6 +387,14 @@ test_that("a tied independent frame needs no prefix history", {
   prefix <- rws_serialize(x, "compact")
   # With the bundled Zstandard, the second block takes 3,763 bytes
   # either way. Other versions can choose different matches.
-  skip_if_not(has_feature(prefix, "prefix") && length(independent) == length(prefix), "tied text frames")
+  plain <- written_blocks(independent)
+  matched <- written_blocks(prefix)
+  i <- which(plain$size == 12000L)
+  j <- which(matched$size == 12000L)
+  skip_if_not(
+    length(i) == 1L && length(j) == 1L && plain$method[i] == 1L && matched$method[j] == 3L &&
+      plain$written[i] == matched$written[j],
+    "tied text frames"
+  )
   expect_true(identical(bytes, independent))
 })
