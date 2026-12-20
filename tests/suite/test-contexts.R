@@ -29,6 +29,7 @@ test_that("compact mode codes the columns of a table from the columns before the
   bytes <- with_and_without_contexts(x)
   expect_true(has_contexts(bytes$with))
   expect_false(has_contexts(bytes$without))
+  expect_false(has_feature(bytes$with, 47)) # no more labels than a local dictionary holds
   expect_lt(length(bytes$with), 0.8 * length(bytes$without))
   expect_identical(written_bytes(x, "compact"), bytes$with)
   out <- rws_unserialize(bytes$with)
@@ -145,6 +146,157 @@ test_that("a vector written as a reference to an earlier one is a key again", {
   expect_true(has_feature(bytes$with, 5))
   expect_lt(length(bytes$with), length(bytes$without) - 400)
   expect_identical(rws_unserialize(bytes$with), x)
+})
+
+has_large_contexts <- function(bytes) has_feature(bytes, 47)
+
+test_that("a column of more labels than a local dictionary holds is coded from the columns before it", {
+  scope_envvars(compression_switches)
+  x <- fixture_large_contexts()
+  expect_gt(length(unique(x$id)), 4096L)
+  bytes <- with_and_without_contexts(x)
+  expect_true(has_contexts(bytes$with))
+  expect_true(has_large_contexts(bytes$with))
+  expect_false(has_large_contexts(bytes$without))
+  expect_lt(length(bytes$with), 0.7 * length(bytes$without))
+  expect_identical(written_bytes(x, "compact"), bytes$with)
+  out <- rws_unserialize(bytes$with)
+  expect_true(same_bits(out, x))
+  expect_identical(Encoding(out$id), Encoding(x$id))
+
+  for (mode in c("none", "fast", "balanced")) {
+    expect_false(has_large_contexts(rws_serialize(x, mode)))
+    Sys.setenv(RWS_CONTEXTS = 1)
+    enabled <- rws_serialize(x, mode)
+    Sys.unsetenv("RWS_CONTEXTS")
+    expect_identical(has_large_contexts(enabled), mode == "balanced")
+    expect_true(same_bits(rws_unserialize(enabled), x))
+  }
+
+  # Labels more than a quarter of the rows are not coded, and the column
+  # is written as with no contexts.
+  fewer <- fixture_large_contexts(16000L)
+  expect_gt(length(unique(fewer$id)), 4000L)
+  bytes <- with_and_without_contexts(fewer)
+  expect_identical(bytes$with, bytes$without)
+
+  # Nor are the same vectors outside a data frame.
+  bytes <- with_and_without_contexts(as.list(x))
+  expect_false(has_large_contexts(bytes$with))
+  expect_identical(bytes$with, bytes$without)
+  out <- rws_unserialize(bytes$with)
+  expect_true(same_bits(out, as.list(x)))
+  expect_identical(Encoding(out$id), Encoding(x$id))
+})
+
+test_that("a column of many labels that chunks write in fewer bytes is left to them", {
+  scope_envvars(compression_switches)
+  # Players in runs of their seasons, as in a table of batting lines.
+  # The labels' first uses number them in order, so that their indices
+  # take far less as blocks than coded, and chunks write them so. Coded,
+  # they still beat the strings written one by one, which is what the
+  # column is written as without chunks.
+  lengths <- 1L + fixture_keys(6000L) %% 10L
+  x <- data.frame(
+    season = sequence(lengths),
+    player = rep(sprintf("player-%05d", seq_along(lengths)), lengths),
+    stringsAsFactors = FALSE
+  )
+  bytes <- rws_serialize(x, "compact")
+  expect_false(has_large_contexts(bytes))
+  expect_true(has_feature(bytes, 2) && has_feature(bytes, 4)) # chunked dictionaries
+  expect_identical(rws_unserialize(bytes), x)
+
+  scope_envvars(RWS_LARGE_DICTIONARIES = "0")
+  bytes <- with_and_without_contexts(x)
+  expect_true(has_large_contexts(bytes$with))
+  expect_lt(length(bytes$with), 0.7 * length(bytes$without))
+  expect_identical(rws_unserialize(bytes$with), x)
+})
+
+test_that("indices that blocks would take nothing for are weighed against chunks", {
+  scope_envvars(compression_switches)
+  # Labels that the key numbers as their first uses do, so that indices as
+  # blocks take next to nothing and the coded ones do not beat them. More
+  # labels than a region of chunks holds make chunks write the rest as
+  # strings, and save little. Chunks were kept while they saved anything,
+  # at twice the bytes of the table coded.
+  set.seed(485)
+  key <- c(0:17219, sample(0:17219, 72000L - 17220L, TRUE))
+  x <- data.frame(key = key, labels = sprintf("code%05d", key), stringsAsFactors = FALSE)
+  bytes <- with_and_without_contexts(x)
+  expect_true(has_large_contexts(bytes$with))
+  expect_true(has_feature(bytes$without, 4)) # chunks
+  expect_lt(length(bytes$with), 0.6 * length(bytes$without))
+  expect_identical(rws_unserialize(bytes$with), x)
+})
+
+test_that("a column of earlier strings in small steps is left to the steps", {
+  scope_envvars(compression_switches)
+  # Labels that walk through 6,000 strings written before them, nearly
+  # always one at a time. Written as steps from one reference to the next,
+  # the column takes less than its labels alone do in a dictionary, which
+  # coding its indices would add. Measured with every reference written
+  # in full, coding them won and wrote 2.75 times the bytes.
+  earlier <- sprintf("name-%05d", 0:29999)
+  walk <- cumsum(1L + (fixture_keys(24000L) %% 10L == 0L)) %% 6000L
+  x <- list(earlier, data.frame(block = walk %/% 2L, label = earlier[walk + 1L], stringsAsFactors = FALSE))
+  bytes <- with_and_without_contexts(x)
+  expect_true(has_feature(bytes$without, 25)) # string deltas
+  expect_identical(bytes$with, bytes$without)
+})
+
+test_that("a column that repeats itself further apart than a block is weighed with the blocks before it", {
+  scope_envvars(compression_switches)
+  # 38,100 labels in a sequence of 100,000 rows, four times over. Compact
+  # mode matches each block of the strings against the blocks before it,
+  # so that the sequence takes little after its first time. Weighed block
+  # by block, the coded indices won, and wrote 51% more bytes.
+  ids <- rep(1L + fixture_keys(100000L) %% 50000L, 4L)
+  x <- data.frame(key = (ids - 1L) %/% 64L, label = sprintf("label-%06d", ids), stringsAsFactors = FALSE)
+  bytes <- with_and_without_contexts(x)
+  expect_identical(bytes$with, bytes$without)
+})
+
+test_that("a column whose strings an earlier vector has in the same order keeps them", {
+  scope_envvars(compression_switches)
+  scope_envvars(RWS_LARGE_DICTIONARIES = "0")
+  # The strings match the earlier vector's in the writer's text prefix.
+  # Coded, the list took 12% more.
+  ids <- 1L + fixture_keys(50000L) %% 5000L
+  labels <- sprintf("label-%05d", ids)
+  x <- data.frame(key = (ids - 1L) %/% 16L, label = labels, stringsAsFactors = FALSE)
+  alone <- with_and_without_contexts(x)
+  expect_true(has_large_contexts(alone$with))
+
+  y <- list(paste0(labels, ""), x)
+  bytes <- with_and_without_contexts(y)
+  expect_false(has_large_contexts(bytes$with))
+  expect_identical(bytes$with, bytes$without)
+  expect_identical(rws_unserialize(bytes$with), y)
+})
+
+test_that("a coded dictionary can have more labels than a region of chunks", {
+  scope_envvars(compression_switches)
+  # More labels than RWS_CHUNK_LABELS, which take the dictionary's table
+  # past its first size, then a column of seven labels that takes a local
+  # dictionary from the table again.
+  group <- fixture_keys(72000L) %% 17500L
+  x <- data.frame(
+    group = group,
+    id = sprintf("id-%05d", group),
+    kind = sprintf("k%d", group %% 7L),
+    stringsAsFactors = FALSE
+  )
+  x$id[group == 5L] <- NA
+  x$id[group == 9L] <- iconv("caf\u00e9", "UTF-8", "latin1")
+  expect_gt(length(unique(x$id)), 16384L)
+
+  bytes <- rws_serialize(x, "compact")
+  expect_true(has_large_contexts(bytes))
+  out <- rws_unserialize(bytes)
+  expect_true(same_bits(out, x))
+  expect_identical(Encoding(out$id), Encoding(x$id))
 })
 
 test_that("a write looks for an interrupt after coded string columns as after ordinary ones", {
@@ -431,7 +583,7 @@ test_that("a reader rejects a coded vector that its stream cannot have", {
   expect_error(read_context_stream(symbols, values, size = varints(length(coded) + 100L)), "corrupt or truncated")
 })
 
-test_that("a reader takes a coded dictionary of up to as many strings as any dictionary", {
+test_that("a reader takes a coded dictionary of more strings than any other dictionary only with its feature", {
   labels <- sprintf("lab%d", fixture_keys(1500L) %% 5L)
   strings <- unique(labels)
   symbols <- match(labels, strings) - 1L
@@ -449,6 +601,41 @@ test_that("a reader takes a coded dictionary of up to as many strings as any dic
       distinct = varints(4097),
       before = list(plain_item(seq_len(4096L)))
     ),
+    "invalid string dictionary size"
+  )
+
+  # and with bit 47 as well as bit 46
+  strings <- sprintf("s%04d", 0:4096)
+  symbols <- c(0:4096, fixture_keys(903L) %% 4097L)
+  payload <- dictionary_strings(strings)
+  labels <- strings[symbols + 1L]
+  expect_identical(read_context_stream(symbols, strings, tag = 29L, payload = payload, feature = 0xc0), labels)
+  expect_error(
+    read_context_stream(symbols, strings, tag = 29L, payload = payload),
+    "invalid string dictionary size"
+  )
+
+  # A dictionary that is not coded keeps its limit with bit 47.
+  most <- c(
+    as.raw(29),
+    varints(4096),
+    varints(4096),
+    dictionary_strings(strings[1:4096]),
+    writeBin(0:4095, raw(), endian = "little")
+  )
+  more <- c(
+    as.raw(29),
+    varints(4097),
+    varints(4097),
+    dictionary_strings(strings),
+    writeBin(0:4096, raw(), endian = "little")
+  )
+  expect_identical(
+    read_context_stream(symbols, strings, tag = 29L, payload = payload, feature = 0xc0, before = list(most)),
+    list(strings[1:4096], labels)
+  )
+  expect_error(
+    read_context_stream(symbols, strings, tag = 29L, payload = payload, feature = 0xc0, before = list(more)),
     "invalid string dictionary size"
   )
 })

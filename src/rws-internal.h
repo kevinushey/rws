@@ -764,6 +764,7 @@ typedef struct rws_writer {
   rws_in_progress* in_progress; /* the innermost, or NULL */
 
   rws_table dictionary; /* string to index, for one character vector */
+  rws_table regions;    /* the same for a region of one; see write_chunks() */
 
   SEXP root_env;    /* written as RWS_ROOT_ENV; NULL when writing an object */
   SEXP root_object; /* the object being written; NULL when writing a workspace */
@@ -934,6 +935,16 @@ void rws_write_contexts(rws_writer* w, const uint8_t* data, unsigned width);
    numbered in 'table'. A dictionary that wins is the header, its strings,
    then the indices. */
 bool rws_plan_context_indices(rws_writer* w, const SEXP* strings, size_t n, const rws_table* table, size_t distinct);
+bool rws_context_saves(size_t coded, size_t literal, size_t n);
+
+/* For a column whose dictionary would have more strings than
+   RWS_DICTIONARY_MAX: how many it can have, whether its coded indices
+   beat its references as plain strings, and what they would take as
+   blocks (#485). */
+size_t rws_context_labels(rws_writer* w, size_t n);
+size_t rws_plan_context_labels(rws_writer* w, const SEXP* strings, size_t n, const rws_table* table, size_t distinct,
+                               size_t references);
+size_t rws_planned_index_blocks(rws_writer* w);
 void rws_write_context_header(rws_writer* w);
 const uint32_t* rws_write_context_indices(rws_writer* w);
 

@@ -364,6 +364,16 @@ test_that("decodes columns coded from their contexts", {
   }
 })
 
+test_that("decodes a coded dictionary of more strings than any other dictionary", {
+  bits <- fixture_features(fixture_path("large-contexts"))
+  expect_identical(bits[6] & as.raw(0xc0), as.raw(0xc0))
+  expected <- fixture_large_contexts()
+  for (out in read_fixture("large-contexts")) {
+    expect_true(identical(out, expected, num.eq = FALSE, single.NA = FALSE, attrib.as.set = FALSE))
+    expect_identical(Encoding(out$id), Encoding(expected$id))
+  }
+})
+
 test_that("restores rows and columns selected from an earlier matrix", {
   bits <- fixture_features(fixture_path("matrix-selections"))
   expect_identical(bits[6] & as.raw(2), as.raw(2))
