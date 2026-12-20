@@ -150,6 +150,9 @@ Sys.setenv(RWS_GROUP = 1)
 rws_write(fixture_integer_groups(), path("integer-groups"), "compact")
 Sys.unsetenv("RWS_GROUP")
 rws_write(fixture_reference_contexts(), path("reference-contexts"), "compact")
+# Balanced mode writes some of the same columns as a key's own
+# dictionaries (#534).
+rws_write(fixture_contexts(), path("static-dictionaries"), "balanced")
 
 # A QR matrix as this platform's qr() leaves it comes back only as these
 # bytes say, so the test has their checksum to go by.

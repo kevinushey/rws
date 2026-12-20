@@ -436,6 +436,17 @@ test_that("decodes columns coded from their contexts", {
   }
 })
 
+test_that("decodes columns written as dictionaries for the ids of a key", {
+  header <- fixture_header(fixture_path("static-dictionaries"))
+  expect_true(has_feature(header, "contexts"))
+  expect_true(has_feature(header, "static_dictionaries"))
+  expected <- fixture_contexts()
+  for (out in read_fixture("static-dictionaries")) {
+    expect_true(identical(out, expected, num.eq = FALSE, single.NA = FALSE, attrib.as.set = FALSE))
+    expect_identical(Encoding(out$label), Encoding(expected$label))
+  }
+})
+
 test_that("decodes a coded dictionary of more strings than any other dictionary", {
   header <- fixture_header(fixture_path("large-contexts"))
   expect_true(has_feature(header, "contexts"))
