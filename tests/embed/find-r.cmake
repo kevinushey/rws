@@ -101,14 +101,27 @@ expect_r("${second}" "${found}" "R_HOME was changed to ${SECOND}")
 r_executable(first_executable "${first}")
 r_executable(second_executable "${second}")
 
-# any directory that is neither R's
+# A directory and a library that are neither R's. The library is not
+# built against, and an import library is not made in its place.
 set(include "${SOURCE}/inst/include")
+set(library "${BUILD}/given-libR")
 string(
   REGEX REPLACE "(^|\n)R_INCLUDE_DIR:PATH=[^\n]*" "\\1R_INCLUDE_DIR:PATH=${include}"
   expected "${first}"
 )
-configure_r(found "-DR_EXECUTABLE=${first_executable}" "-DR_INCLUDE_DIR=${include}")
-expect_r("${expected}" "${found}" "R_EXECUTABLE was changed with R_INCLUDE_DIR given")
+string(
+  REGEX REPLACE "(^|\n)R_LIBRARY:FILEPATH=[^\n]*" "\\1R_LIBRARY:FILEPATH=${library}"
+  expected "${expected}"
+)
+string(REGEX REPLACE "\nR\\.def:[^\n]*" "" expected "${expected}")
+configure_r(
+  found
+  "-DR_EXECUTABLE=${first_executable}"
+  "-DR_INCLUDE_DIR=${include}"
+  "-DR_LIBRARY=${library}"
+)
+string(REGEX REPLACE "\nR\\.def:[^\n]*" "" found "${found}")
+expect_r("${expected}" "${found}" "R_EXECUTABLE was changed with R_INCLUDE_DIR and R_LIBRARY given")
 
 configure_r(found "-DR_EXECUTABLE=${second_executable}")
 expect_r("${second}" "${found}" "R_EXECUTABLE was changed to ${second_executable}")
