@@ -77,6 +77,21 @@ test_that("changed keys are complete before reuse and leave the bounded history"
   expect_false(has_feature(lost, "changes"))
 })
 
+test_that("a losing changes block leaves the stream and its features alone", {
+  scope_compression_test(on = c("RWS_DERIVED", "RWS_CHANGES"))
+  set.seed(501)
+  # The key agrees on nearly every row, but the alternating target
+  # compresses to less than the gaps alone.
+  y <- rep(0:1, 32768L)
+  x <- replace(y, sample.int(length(y), 2000L), 42L)
+  value <- list(x, y)
+  bytes <- rws_serialize(value, "compact")
+  Sys.setenv(RWS_CHANGES = 0)
+  expect_identical(bytes, rws_serialize(value, "compact"))
+  expect_false(has_feature(bytes, "changes"))
+  expect_identical(rws_unserialize(bytes), value)
+})
+
 test_that("balanced compares estimated gap bytes with the current block", {
   scope_envvars(compression_switches)
   set.seed(501)
@@ -86,6 +101,8 @@ test_that("balanced compares estimated gap bytes with the current block", {
   balanced <- rws_serialize(value, "balanced")
   compact <- rws_serialize(value, "compact")
   expect_false(has_feature(balanced, "changes"))
+  Sys.setenv(RWS_CHANGES = 1)
+  expect_identical(rws_serialize(value, "balanced"), balanced)
   expect_true(has_feature(compact, "changes"))
   expect_identical(rws_unserialize(balanced), value)
   expect_identical(rws_unserialize(compact), value)

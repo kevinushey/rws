@@ -86,8 +86,10 @@ support for any other features it uses.
   every quotient, so an integer is never tried as one, but its keys can
   be integers, divided as doubles as R divides them. A missing or infinite
   term, and a result that is not finite, as over a zero divisor, predict
-  zero. The same arithmetic and refusal apply as for the fits. All derived methods store the XOR of the predicted and
-  actual bits, shuffled and compressed. Every miss is corrected, including
+  zero. The same arithmetic and refusal apply as for the fits.
+  The arithmetic methods store the XOR of the predicted and actual bits,
+  shuffled and compressed. [Scattered changes](#scattered-changes)
+  store gaps and replacements. Every miss is corrected, including
   negative zeros and individual NaN patterns. A response written after its
   fitted values and residuals can miss their sum in the last bit. So can
   fitted values in rows with zero weight, which `lm.wfit()` computes
