@@ -88,12 +88,12 @@ the header bits set by each encoding.
 | **Mixed blocks** |  |  |  |  |  |
 | Records | — | sampled | yes | `RWS_RECORDS` | 11 |
 | **Whole vectors** |  |  |  |  |  |
-| Equal payloads | sampled | sampled | yes | `RWS_DEDUP_PAYLOADS` | 5, 28, 29 |
-| Transposed matrices | yes | yes | yes | `RWS_TRANSPOSE` | 28, 29, 33 |
+| Equal payloads | sampled | sampled | yes | `RWS_DEDUP_PAYLOADS` | 5, 29 |
+| Transposed matrices | yes | yes | yes | `RWS_TRANSPOSE` | 29, 33 |
 | Matrix selections | — | yes | yes | `RWS_MATRIX_SELECTIONS` | 31, 41 |
 | Matrix row dictionary | — | sampled | sampled | `RWS_MATRIX_ROWS` | 37 |
 | One-column row dictionary | — | sampled | sampled | `RWS_MATRIX_ROWS` | 37, 38 |
-| Shared numeric dictionaries | — | sampled | sampled | `RWS_SHARED_DICTIONARIES` | 37, 38, 49 |
+| Shared numeric dictionaries | — | sampled | sampled | `RWS_SHARED_DICTIONARIES` | 28, 37, 38 |
 | Wide matrices | — | opt-in | yes | `RWS_MATRIX_ROWS` | 39, 40 |
 | Replayed QR matrices | — | opt-in | yes | `RWS_QR` | 42 |
 
@@ -450,10 +450,9 @@ These encodings store a vector by reference to an earlier one. The
 restored vectors still occupy separate memory.
 
 **Equal payloads** refer to an earlier vector with the same bytes. Both
-sides keep up to 256 recent vectors of at least 16 KiB, within 16 MiB. A
-stream that refers beyond the first 16 vectors, or to one larger than 1
-MiB, also sets bit 28. Fast and balanced modes compare a sample of nine
-words before checking every byte
+sides keep up to 256 recent vectors of at least 16 KiB, within 16 MiB.
+Fast and balanced modes compare a sample of nine words before checking
+every byte
 ([payloads.md](https://github.com/kevinushey/rws/blob/main/tools/payloads.md)).
 **Transposed matrices** refer to an earlier integer or double matrix
 whose transpose has the same bytes

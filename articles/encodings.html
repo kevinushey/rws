@@ -469,7 +469,7 @@ exceptions</td>
 <td align="center">sampled</td>
 <td align="center">yes</td>
 <td align="left"><code>RWS_DEDUP_PAYLOADS</code></td>
-<td align="right">5, 28, 29</td>
+<td align="right">5, 29</td>
 </tr>
 <tr class="odd">
 <td align="left">Transposed matrices</td>
@@ -477,7 +477,7 @@ exceptions</td>
 <td align="center">yes</td>
 <td align="center">yes</td>
 <td align="left"><code>RWS_TRANSPOSE</code></td>
-<td align="right">28, 29, 33</td>
+<td align="right">29, 33</td>
 </tr>
 <tr class="even">
 <td align="left">Matrix selections</td>
@@ -509,7 +509,7 @@ exceptions</td>
 <td align="center">sampled</td>
 <td align="center">sampled</td>
 <td align="left"><code>RWS_SHARED_DICTIONARIES</code></td>
-<td align="right">37, 38, 49</td>
+<td align="right">28, 37, 38</td>
 </tr>
 <tr class="even">
 <td align="left">Wide matrices</td>
@@ -1313,9 +1313,8 @@ or all nonscalar integer vectors (<a href="https://github.com/kevinushey/rws/blo
 restored vectors still occupy separate memory.</p>
 <p><strong>Equal payloads</strong> refer to an earlier vector with the
 same bytes. Both sides keep up to 256 recent vectors of at least 16 KiB,
-within 16 MiB. A stream that refers beyond the first 16 vectors, or to
-one larger than 1 MiB, also sets bit 28. Fast and balanced modes compare
-a sample of nine words before checking every byte (<a href="https://github.com/kevinushey/rws/blob/main/tools/payloads.md" class="external-link">payloads.md</a>).
+within 16 MiB. Fast and balanced modes compare a sample of nine words
+before checking every byte (<a href="https://github.com/kevinushey/rws/blob/main/tools/payloads.md" class="external-link">payloads.md</a>).
 <strong>Transposed matrices</strong> refer to an earlier integer or
 double matrix whose transpose has the same bytes (<a href="https://github.com/kevinushey/rws/blob/main/tools/matrix-transpose.md" class="external-link">matrix-transpose.md</a>).
 <strong>Matrix selections</strong> store an integer or double matrix
