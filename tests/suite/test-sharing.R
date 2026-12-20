@@ -1298,7 +1298,8 @@ test_that("identical payloads preserve independent objects and genuine aliases",
   z <- replace(x, 1, 0)
   expect_false(same_object(x, y))
   v <- list(x, y, x, z, y)
-  scope_envvars(RWS_DEDUP_PAYLOADS = "0")
+  # Derived columns can also encode a copy at very little cost.
+  scope_compression_test()
   before <- rws_serialize(v, TRUE)
   Sys.unsetenv("RWS_DEDUP_PAYLOADS")
   after <- rws_serialize(v, TRUE)
@@ -1378,6 +1379,7 @@ test_that("a matching sample still needs the same type, size and every byte", {
 
   Sys.setenv(RWS_DEDUP_PAYLOADS = "1")
   full <- rws_serialize(v)
+  expect_identical(rws_serialize(v, "fast"), plain)
   expect_true(reused(full))
   expect_identical(rws_unserialize(full), v)
   Sys.unsetenv("RWS_DEDUP_PAYLOADS")
@@ -1391,7 +1393,7 @@ test_that("larger payloads keep their own attributes and aliases across callback
   x[1:6] <- c(0, -0, NA_real_, NaN, -NaN, Inf)
   y <- structure(x[], note = "independent")
   v <- list(x, base::sum, y, x, y)
-  for (mode in c("balanced", "compact")) {
+  for (mode in c("fast", "balanced", "compact")) {
     bytes <- rws_serialize(v, mode)
     expect_lt(length(bytes), length(rws_serialize(x, mode)) + 1024)
     expect_true(has_feature(bytes, "payload_window"))
@@ -1404,6 +1406,7 @@ test_that("larger payloads keep their own attributes and aliases across callback
     expect_false(has_feature(rws_serialize(list(x, x), mode), "payload_window"))
   }
   Sys.setenv(RWS_DEDUP_PAYLOADS = "0")
+  expect_false(has_feature(rws_serialize(v, "fast"), "payloads"))
   expect_false(has_feature(rws_serialize(v), "payload_window"))
 })
 
@@ -1625,6 +1628,7 @@ test_that("the writer copies the vectors it compares later ones with only before
 
   # An equal vector could refer to either, whichever search looks for it.
   Sys.unsetenv("RWS_DEDUP_PAYLOADS")
+  copies("fast")
   copies("balanced")
   copies("compact")
   Sys.setenv(RWS_DEDUP_PAYLOADS = "0")
@@ -1645,9 +1649,10 @@ test_that("the writer copies the vectors it compares later ones with only before
   expect_identical(history_copies(list(d, train, base::sum), "compact"), 2 * 8 * (nrow(d) + nrow(train)))
 
   # With every search on, each history that holds a vector copies it:
-  # the payloads, and in compact mode the keys.
+  # the payloads, and in balanced and compact modes the keys.
   Sys.unsetenv(compression_switches)
-  expect_identical(history_copies(list(x, base::sum), "balanced"), size)
+  expect_identical(history_copies(list(x, base::sum), "fast"), size)
+  expect_identical(history_copies(list(x, base::sum), "balanced"), 2 * size)
   expect_identical(history_copies(list(x, base::sum), "compact"), 2 * size)
 })
 

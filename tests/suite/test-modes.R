@@ -27,7 +27,7 @@ test_that("all writers accept the same modes and logical aliases", {
     rws_write(x, file, mode)
     check(rws_read(file))
     workspace <- save_bytes(mode)
-    reused <- mode %in% c("balanced", "compact")
+    reused <- mode != "none"
     expect_identical(has_feature(bytes, "payloads"), reused)
     expect_identical(has_feature(workspace, "payloads"), reused)
     out <- new.env()
@@ -67,6 +67,24 @@ test_that("fast skips secondary outlier and subdivision searches", {
     expect_true(any(written_blocks(balanced)$filter == "pack"))
   }
   expect_false(any(written_blocks(rws_serialize(ranges, "balanced"))$size == 2^18))
+})
+
+test_that("balanced needs two promising samples to split a block that did not pack", {
+  scope_compression_test()
+  set.seed(496)
+  x <- random_doubles(32768L)
+  for (n in c(8192L, 16384L)) {
+    # One sample at the start of each quarter. Even the first quarter
+    # alone would save space if split off, as compact mode shows.
+    x[seq_len(n)] <- sample.int(100000L, n, TRUE)
+    for (mode in c("balanced", "compact")) {
+      bytes <- rws_serialize(x, mode)
+      whole <- any(written_blocks(bytes)$size == 2^18)
+      expect_identical(whole, mode == "balanced" && n == 8192L)
+      expect_identical(bytes, written_bytes(x, mode))
+      expect_identical(writeBin(rws_unserialize(bytes), raw()), writeBin(x, raw()))
+    }
+  }
 })
 
 test_that("balanced tries integer differences on promising blocks", {

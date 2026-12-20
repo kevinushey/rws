@@ -83,14 +83,14 @@ test_that("a selection keeps its own attributes and aliases, and is a literal to
     expect_identical(rws_unserialize(bytes), v)
   }
 
-  # Only compact mode looks for one, unless asked.
   v <- list(x, train)
-  for (mode in c("none", "fast", "balanced"))
-    expect_false(has_selection(rws_serialize(v, mode)))
-  Sys.setenv(RWS_MATRIX_SELECTIONS = 1)
   balanced <- rws_serialize(v, "balanced")
   expect_true(has_selection(balanced))
   expect_identical(rws_unserialize(balanced), v)
+  Sys.setenv(RWS_MATRIX_SELECTIONS = 0)
+  expect_false(has_selection(rws_serialize(v, TRUE)))
+  Sys.setenv(RWS_MATRIX_SELECTIONS = 1)
+  expect_identical(rws_serialize(v, TRUE), balanced)
   for (mode in c("none", "fast"))
     expect_false(has_selection(rws_serialize(v, mode)))
 

@@ -173,10 +173,9 @@ mod unix {
         }
 
         // The constants are declared apart from the header's, so each is
-        // told apart by what its mode sets of the flags byte for two lists:
-        // bit 0 marks compression and bit 5 payload reuse, which balanced
-        // mode's sample finds only in the first. See compression_fails()
-        // in tests/embed/embed.c.
+        // told apart by bit 0 (compression) and bit 5 (payload reuse).
+        // Only balanced switches to a full search on the third write.
+        // See compression_fails() in tests/embed/embed.c.
         eval(
             c"{
                 Sys.unsetenv('RWS_DEDUP_PAYLOADS')
@@ -186,16 +185,19 @@ mod unix {
                 scattered <- list(x, replace(x, 100L, -1L), x[])
               }",
         );
-        let lists = [eval(c"adjacent"), eval(c"scattered")];
+        let lists = [eval(c"adjacent"), eval(c"scattered"), eval(c"scattered")];
         let modes = [
-            (RWS_COMPRESS_NONE, [0x00, 0x00]),
-            (RWS_COMPRESS_BALANCED, [0x21, 0x01]),
-            (RWS_COMPRESS_FAST, [0x01, 0x01]),
-            (RWS_COMPRESS_COMPACT, [0x21, 0x21]),
+            (RWS_COMPRESS_NONE, [0x00, 0x00, 0x00]),
+            (RWS_COMPRESS_BALANCED, [0x21, 0x01, 0x21]),
+            (RWS_COMPRESS_FAST, [0x21, 0x01, 0x01]),
+            (RWS_COMPRESS_COMPACT, [0x21, 0x21, 0x21]),
         ];
         for (compress, expected) in modes {
             let options = rws_options { compress };
-            for (list, flags) in lists.iter().zip(expected) {
+            for (i, (list, flags)) in lists.iter().zip(expected).enumerate() {
+                if i == 2 {
+                    eval(c"Sys.setenv(RWS_DEDUP_PAYLOADS = '1')");
+                }
                 let bytes = (r.protect)(rws_serialize(*list, &options));
                 let features = if (r.xlength)(bytes) > 11 { *(r.raw)(bytes).add(11) & 0x21 } else { 0xff };
                 (r.unprotect)(1);
@@ -203,6 +205,7 @@ mod unix {
                     return Some("a compression mode did not write as its constant names");
                 }
             }
+            eval(c"Sys.unsetenv('RWS_DEDUP_PAYLOADS')");
         }
 
         None

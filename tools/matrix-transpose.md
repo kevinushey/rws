@@ -1,6 +1,6 @@
 # Reusing a matrix across a transpose
 
-Balanced and compact modes can store `list(m, t(m))` for nearly the
+All three compressed modes can store `list(m, t(m))` for nearly the
 cost of `m` alone. The two matrices keep their own storage, dimensions,
 dimnames and other attributes. No method for `t()` runs during a save
 or load. Set `RWS_TRANSPOSE=0` to skip this search. Disabling

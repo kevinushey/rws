@@ -14,12 +14,15 @@ only the chosen matrix layout.
 
 Balanced mode also samples [numeric prediction](prediction.md).
 Set `RWS_PREDICT=0` to exclude it from the baseline or `RWS_PREDICT=1`
-for the full search. [Linear and derived columns](columns.md) remain
-off by default in balanced mode.
+for the full search. Balanced mode tries [derived columns](columns.md),
+[row maps](row-maps.md) and [matrix selections](matrix-selections.md).
+Set `RWS_DERIVED=0`, `RWS_ROW_MAPS=0` and `RWS_MATRIX_SELECTIONS=0` to
+exclude them. Linear prediction remains off by default in balanced mode.
 
 Compact mode enables all these methods by default. Both modes honor `0`
-to disable individual methods. Fast mode and uncompressed writes ignore
-those switches.
+to disable individual methods. Of these searches, fast mode samples
+only payloads, including [transposes](matrix-transpose.md). It honors
+`RWS_DEDUP_PAYLOADS=0` and `RWS_TRANSPOSE=0`.
 
 All three compressed modes sample [ordered string references](string-deltas.md).
 Set `RWS_STRING_DELTAS=0` to exclude that sample from a baseline, including

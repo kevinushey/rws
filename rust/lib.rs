@@ -56,7 +56,7 @@ pub type SEXP = *mut SEXPREC;
 pub const RWS_COMPRESS_NONE: c_int = 0;
 /// Balanced compression, the default of the R functions.
 pub const RWS_COMPRESS_BALANCED: c_int = 1;
-/// Fast compression, which skips the optional searches.
+/// Fast compression, including a sampled search for repeated data.
 pub const RWS_COMPRESS_FAST: c_int = 2;
 /// Compact compression, which tries every optional encoding.
 pub const RWS_COMPRESS_COMPACT: c_int = 3;
