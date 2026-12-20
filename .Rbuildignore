@@ -21,8 +21,6 @@
 ^pkgdown$
 ^.*\.Rproj$
 ^\.Rproj\.user$
-^test\.rds$
-^workspace\.rws$
+^[^/]+[.](rds|rws)$
 ^\.clusterfuzzlite$
 ^tests/fuzz$
-^round-trip-.*\.rds$
