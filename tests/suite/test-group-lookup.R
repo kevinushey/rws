@@ -247,13 +247,15 @@ test_that("a key can predict a column better without the preceding row", {
     before <- rws_serialize(x, "compact")
     Sys.unsetenv("RWS_GROUP_LOOKUP")
     bytes <- rws_serialize(x, "compact")
-    expect_gt(.Call(rws:::r_rws_compact_trials, x)[5L], 0)
+    expect_identical(.Call(rws:::r_rws_compact_trials, x)[10L], 1)
     expect_identical(rws_unserialize(bytes), x)
-    length(before) - length(bytes)
+    list(before = before, after = bytes)
   }
 
   # In short batches the key alone cuts the tract column from about
   # 51 KB to 20 KB. In long ones keeping both contexts costs less.
-  expect_gt(compare(2048L), 20000L)
-  expect_identical(compare(341L), 0L)
+  short <- compare(2048L)
+  expect_gt(length(short$before) - length(short$after), 20000L)
+  long <- compare(341L)
+  expect_identical(long$after, long$before)
 })

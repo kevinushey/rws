@@ -290,6 +290,79 @@ check gives up the 1% to 4% that the dictionary saves on the
 uniforms to four places. The workspaces of `tools/workspaces.R` kept
 their bytes, and their save times moved by at most 1.3%.
 
+## Sharing a dictionary across vectors
+
+Two samples of the same prices can agree in hardly any positions and
+still contain almost all the same prices. In the example in
+[#506](https://github.com/kevinushey/rws/issues/506), each of three
+samples includes over 19,850 of the 20,000 prices. The second matches
+the first in only two of 100,000 positions.
+
+Balanced and compact modes keep the last four independent one-column
+dictionaries of at most 512 KiB each. Integers and doubles take slots
+in the same order. To choose a dictionary of the right type, the writer
+looks up 32 evenly spaced distinct values. It tries the dictionary with
+the most matches, at least three, preferring fewer entries on a tie.
+It merges the two sorted lists by bit pattern and assigns codes after
+the last retained code to values missing from the earlier dictionary.
+Only this vector can use those extra values. Identical dictionaries
+need neither the merge nor a second measurement of the index.
+
+The writer measures the remapped index and extra values as blocks and
+allows two bytes for the reference. A wider index can cost more than
+the values it saves. The winner still has to beat the ordinary blocks
+and any competing layout. The trial fits in the sort's scratch space.
+Set `RWS_SHARED_DICTIONARIES=0` to skip it and retain no dictionaries.
+
+The reader keeps the same slots only when the stream sets bit 49. It
+checks the slot, element width, extension count and every index. A
+reference without extra values reads directly from the slot. Otherwise
+the reader copies the retained values ahead of the extension in its
+temporary column. The two vectors have separate storage and attributes.
+
+### Measurements
+
+Whole files with sharing off and on, compact mode, R 4.6.1 on macOS
+arm64. Times are the fastest of seven alternating writes or reads.
+Memory is the increase in peak resident size in a fresh process for
+each operation, including the result on read. Allocator reuse makes
+small differences noisy. The slots themselves hold at most 2 MiB.
+
+| Input | Bytes | Write ms | Read ms | Write MiB | Read MiB |
+|:--|--:|--:|--:|--:|--:|
+| Three samples from #506 | 692,846 → 591,550 | 13.75 → 12.46 | 0.76 → 0.64 | 7.17 → 6.97 | 4.88 → 2.97 |
+| No overlap | 575,766 → 575,766 | 5.89 → 5.92 | 0.51 → 0.51 | 5.83 → 5.33 | 3.50 → 2.12 |
+| 10% | 575,784 → 569,336 | 6.38 → 7.06 | 0.52 → 0.53 | 5.41 → 5.77 | 2.12 → 3.39 |
+| 25% | 575,808 → 555,718 | 6.46 → 7.11 | 0.53 → 0.52 | 6.09 → 6.23 | 2.11 → 2.05 |
+| 50% | 575,731 → 529,085 | 6.13 → 6.49 | 0.53 → 0.50 | 5.20 → 6.00 | 3.56 → 2.36 |
+| 75% | 575,795 → 499,597 | 6.14 → 5.49 | 0.53 → 0.47 | 6.00 → 5.39 | 2.12 → 2.31 |
+| 90% | 575,745 → 481,167 | 6.19 → 5.71 | 0.51 → 0.50 | 5.23 → 5.75 | 2.12 → 2.31 |
+| 100% | 575,803 → 467,671 | 6.40 → 5.30 | 0.51 → 0.47 | 5.23 → 5.59 | 2.12 → 2.11 |
+| Wider index loses | 291,347 → 291,347 | 6.83 → 7.04 | 0.20 → 0.20 | 4.39 → 5.45 | 1.72 → 2.06 |
+| Prices | 266,864 → 266,864 | 7.48 → 7.47 | 0.18 → 0.17 | 4.11 → 4.02 | 1.11 → 0.38 |
+| Price per carat | 573,568 → 439,761 | 12.51 → 10.89 | 0.70 → 0.50 | 4.97 → 5.08 | 2.00 → 2.20 |
+| Price per carat in three orders | 659,957 → 525,820 | 13.72 → 11.70 | 0.96 → 0.79 | 4.58 → 4.94 | 1.92 → 1.91 |
+| Humidity by airport | 44,129 → 44,129 | 1.31 → 1.31 | 0.12 → 0.11 | 1.06 → 1.00 | 0.30 → 0.28 |
+| Four full slots, then reuse the first | 3,676,554 → 3,334,513 | 35.23 → 32.76 | 2.22 → 2.04 | 15.83 → 16.66 | 14.67 → 15.20 |
+
+For the overlap sweep, take two sets of 20,000 standard normal draws
+with the stated number in common, repeat each five times and shuffle
+independently. Reversing the first vector also saved 19%. Sorting one
+vector left the file at 408,639 bytes either way round. The one-column
+trial skips sorted data.
+
+For each of 4,096, 8,192 and 16,384 distinct doubles, and one fewer
+and one more, adding one new value to the second set and shuffling
+eight copies of each set saved 14–16%. In contrast, selecting every
+fourth value of 8,192 and shuffling 64 copies would widen codes from
+11 to 13 bits. The independent dictionary won.
+
+The prices are three bootstrap samples of `ggplot2::diamonds` prices
+or prices divided by carats. The three orders sort the same observations
+by `x`, `depth` and `table`. Humidity is `nycflights13::weather$humid`
+split by origin. Both the dollar amounts and the humidity already
+compress well in blocks. Each full slot holds 65,536 distinct doubles.
+
 ## Wide matrices
 
 The opposite shape benefits from a different layout (#239). A matrix

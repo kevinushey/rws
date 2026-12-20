@@ -21,7 +21,7 @@ static bool try_method(rws_compression mode, const char* name)
   return search_method(mode, name, RWS_SKIP) == RWS_FULL;
 }
 
-/* Searches cheap enough for fast mode have only an opt-out. */
+/* Some searches allow only an opt-out in the modes that try them. */
 static bool enabled(const char* name)
 {
   const char* value = getenv(name);
@@ -29,7 +29,7 @@ static bool enabled(const char* name)
 }
 
 /* An index holds positions in a sorted dictionary. In compact mode it
-   keeps three of the further searches: patches, for rows that are nearly
+   keeps patches and dominant values, for rows that are nearly
    all a few of the dictionary's; deltas, for rows in a slowly changing
    order; and plain frames, for blocks with runs of equal rows. The rest took about a
    quarter of the time to write a QR matrix, and saved under 1% of an
@@ -41,6 +41,7 @@ void rws_set_policy(rws_writer* w, rws_compression mode)
   if (mode == RWS_COMPACT) {
     w->index_policy = rws_policy_for(RWS_BALANCED);
     w->index_policy.try_patches = w->policy.try_patches;
+    w->index_policy.try_dominant = w->policy.try_dominant;
     w->index_policy.try_delta = w->policy.try_delta;
     w->index_policy.plain_frames = RWS_SAMPLE;
   }
@@ -66,6 +67,7 @@ rws_compression_policy rws_policy_for(rws_compression mode)
   policy.try_delta = search_method(mode, "RWS_DELTA", RWS_SAMPLE);
   policy.try_predict = search_method(mode, "RWS_PREDICT", RWS_SAMPLE);
   policy.try_matrix_rows = search_method(mode, "RWS_MATRIX_ROWS", RWS_SAMPLE);
+  policy.try_shared_dictionaries = policy.try_matrix_rows && enabled("RWS_SHARED_DICTIONARIES");
   policy.try_qr = try_method(mode, "RWS_QR");
   policy.try_masks = try_method(mode, "RWS_MISSING_MASKS");
   policy.try_ordered = try_method(mode, "RWS_ORDERED");
@@ -75,6 +77,7 @@ rws_compression_policy rws_policy_for(rws_compression mode)
   policy.try_row_maps = search_method(mode, "RWS_ROW_MAPS", RWS_FULL) == RWS_FULL;
   policy.try_selections = search_method(mode, "RWS_MATRIX_SELECTIONS", RWS_FULL) == RWS_FULL;
   policy.try_derived = search_method(mode, "RWS_DERIVED", RWS_FULL) == RWS_FULL;
+  policy.try_changes = policy.try_derived && enabled("RWS_CHANGES");
   policy.try_contexts = try_method(mode, "RWS_CONTEXTS");
   /* steps and differences come with the trial unless the switch is 0 */
   policy.try_context_steps = policy.try_contexts && search_method(mode, "RWS_CONTEXT_STEPS", RWS_FULL) == RWS_FULL;
@@ -84,6 +87,8 @@ rws_compression_policy rws_policy_for(rws_compression mode)
   policy.try_string_planes = search_method(mode, "RWS_STRING_PLANES", RWS_FULL) == RWS_FULL;
   policy.try_chunks = try_method(mode, "RWS_LARGE_DICTIONARIES");
   policy.try_patches = try_method(mode, "RWS_PATCHES");
+  policy.try_dominant = mode == RWS_COMPACT && enabled("RWS_DOMINANT");
+  policy.try_rle = mode == RWS_COMPACT && enabled("RWS_RLE");
   policy.try_grid = RWS_EXACT_DIVISION && search_method(mode, "RWS_GRID", RWS_FULL) == RWS_FULL;
   policy.try_records = search_method(mode, "RWS_RECORDS", RWS_SAMPLE);
   policy.try_prefix = try_method(mode, "RWS_TEXT_PREFIX");

@@ -367,11 +367,14 @@ test_that("compact enables each size optimization by default", {
     RWS_FLOAT32_STRIDES = matrix(as_float32(as.vector(28000L + outer(key[1:64], 3L * 1:512, "+") + key %% 5L) / 100), 64L),
     RWS_DELTA = cumsum(sample.int(8L, 65536L, TRUE)),
     RWS_PATCHES = counts,
+    RWS_DOMINANT = replace(numeric(length(noise)), noise > 0.95, noise[noise > 0.95]),
+    RWS_RLE = rep(key[1:3000], each = 9L),
     RWS_GRID = key * 0.1,
     RWS_PREDICT = as.double(sample.int(10000L, 32768L, TRUE)) * 3600,
     RWS_ALIGN = as.double(sample(c(0:59, rep(c(0, 15, 30, 45), 30)), 65536L, TRUE)),
     RWS_LINEAR = list(key, as.double(2L * key)),
     RWS_DERIVED = list(key, key %% 100L),
+    RWS_CHANGES = list(noise, replace(noise, noise > 0.99, NA_real_)),
     RWS_RADIX = list(clock(i), clock(j), as.double(i - j)),
     # Disagreements among sampled rows leave sorting useful even
     # when the new single-key lookup trial declines the column.
@@ -387,6 +390,7 @@ test_that("compact enables each size optimization by default", {
     RWS_TRANSPOSE = list(matrix(noise, 128), t(matrix(noise, 128))),
     RWS_MISSING_MASKS = list(replace(key, noise < 0.25, NA_integer_), replace(i, noise < 0.25, NA_integer_)),
     RWS_MATRIX_ROWS = matrix(noise[1:1024], ncol = 8)[key[1:4096] %% 128L + 1L, ],
+    RWS_SHARED_DICTIONARIES = list(sample(rep(noise[1:4096], 4)), sample(rep(noise[1:4096], 4))),
     RWS_MATRIX_SELECTIONS = list(matrix(rev(noise), 128), matrix(rev(noise), 128)[1:100, ]),
     RWS_QR = qr(cbind(1, key[1:4096] %% 2L, key[1:4096] %% 97L, round(noise[1:4096], 2)))$qr,
     RWS_CONTEXTS = data.frame(test = key %% 40L, unit = ifelse(noise < 0.9, key %% 40L %% 7L, key %% 7L)),

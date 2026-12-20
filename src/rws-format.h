@@ -31,6 +31,14 @@
  * in its high four. With RWS_CODEC_EXTENSION the high four bits select
  * an extra filter. RWS_METHOD_SCALES8 packs doubles with a different
  * scale for each element, with a stored length and its own header.
+ * DOMINANT4 and DOMINANT8 store one element, a 16-bit exception count
+ * (at most a third of the elements), then two ordinary blocks. The first
+ * holds varint counts of unchanged elements before each exception. The
+ * second holds the replacements in order, or one for all exceptions.
+ * RLE4 and RLE8 store two ordinary numeric blocks, first positive
+ * 32-bit lengths, then one value per run. The lengths must sum to
+ * the element count, with at most one run per three elements.
+ * Neither inner block can require an extension.
  * A filter is what was done to the block's elements
  * before the codec saw them, and is undone after it; see rws-filter.c. A
  * packing filter says how in the block's header:
@@ -49,7 +57,9 @@
  * A method byte, the pattern and an optional stride precede Zstandard
  * frames of byte planes. See rws-filter.c.
  * COLUMNS4 and COLUMNS8 carry a separate header and frame for grouping,
- * linear residuals, mixed-radix values or derived columns. See
+ * linear residuals, mixed-radix values or derived columns. Method 13
+ * replaces the frame with the two exception blocks of DOMINANT, using
+ * the corresponding elements of an earlier numeric key as defaults. See
  * rws-columns.c and rws-derived.c.
  * A compressed block includes its stored size, smaller than the input
  * to the codec. The data of RWS_CODEC_ZSTD is one
@@ -216,6 +226,15 @@ typedef struct rws_header {
 #define RWS_VERSION_LARGE_CONTEXTS RWS_FEATURE(44)
 #define RWS_VERSION_CONTEXT_STEPS RWS_FEATURE(45)
 
+/* Numeric blocks with a dominant value. */
+#define RWS_VERSION_DOMINANT RWS_FEATURE(46)
+/* Changes to a derived key of the same element width. */
+#define RWS_VERSION_CHANGES RWS_FEATURE(47)
+/* Numeric run lengths and values. */
+#define RWS_VERSION_RLE RWS_FEATURE(48)
+/* Reuse of a one-column row dictionary. */
+#define RWS_VERSION_SHARED_DICTIONARIES RWS_FEATURE(49)
+
 #define RWS_BLOCK_VERSIONS ( \
   RWS_VERSION_PREFIX | RWS_VERSION_PREFIX_RUNS | RWS_VERSION_RECORDS | \
   RWS_VERSION_STRING_PLANES | RWS_VERSION_HEX | RWS_VERSION_STRING_DELTAS | \
@@ -229,7 +248,8 @@ typedef struct rws_header {
   RWS_VERSION_ROW_MAPS | RWS_VERSION_ROW_PINS | \
   RWS_VERSION_MATRIX_ROWS | RWS_VERSION_MATRIX_COLUMN | RWS_VERSION_WIDE | \
   RWS_VERSION_WIDE_ROWS | RWS_VERSION_MATRIX_SELECTIONS | RWS_VERSION_QR | \
-  RWS_VERSION_CONTEXTS | RWS_VERSION_LARGE_CONTEXTS | RWS_VERSION_CONTEXT_STEPS \
+  RWS_VERSION_CONTEXTS | RWS_VERSION_LARGE_CONTEXTS | RWS_VERSION_CONTEXT_STEPS | \
+  RWS_VERSION_DOMINANT | RWS_VERSION_CHANGES | RWS_VERSION_RLE | RWS_VERSION_SHARED_DICTIONARIES \
 )
 
 #define RWS_KNOWN_FEATURES (RWS_BASE_FLAGS | RWS_VERSION_PROMISE_STATE | RWS_BLOCK_VERSIONS)
@@ -237,7 +257,7 @@ typedef struct rws_header {
 /* Reserve the same space before and after the last block is flushed.
    A writer with more features can grow the bitmap without moving data
    already written or changing the format version. */
-#define RWS_BITMAP_BYTES 6
+#define RWS_BITMAP_BYTES 7
 #if RWS_KNOWN_FEATURES > (UINT64_MAX >> (64 - 8 * RWS_BITMAP_BYTES))
 # error "Increase RWS_BITMAP_BYTES to hold all the known extensions"
 #endif
@@ -276,9 +296,17 @@ typedef struct rws_header {
 #define RWS_FILTER_COLUMNS4 14
 #define RWS_FILTER_COLUMNS8 15
 
-/* The block header translates the extended method to this filter. */
+/* The block header translates extended methods to these filters. */
 #define RWS_METHOD_SCALES8 0x02
 #define RWS_FILTER_SCALES8 16
+#define RWS_METHOD_DOMINANT4 0x12
+#define RWS_METHOD_DOMINANT8 0x22
+#define RWS_FILTER_DOMINANT4 17
+#define RWS_FILTER_DOMINANT8 18
+#define RWS_METHOD_RLE4 0x32
+#define RWS_METHOD_RLE8 0x42
+#define RWS_FILTER_RLE4 19
+#define RWS_FILTER_RLE8 20
 
 /* String planes carry a one-byte stride and one frame in stride order. */
 #define RWS_MAX_STRING_STRIDE 64
@@ -334,6 +362,7 @@ enum {
 #define RWS_SUMS_FIRST 9
 #define RWS_RECYCLED_FIRST 11
 #define RWS_RATIO_FIRST 12
+#define RWS_CHANGES_FIRST 13
 
 /*
  * Vector lengths
@@ -624,6 +653,15 @@ enum {
 #define RWS_WIDE_FEW_ROWS 16
 #define RWS_WIDE_MAX_ROWS 65536
 #define RWS_MATRIX_MAX_BYTES (64u << 20)
+
+/* Independent one-column dictionaries of at most 512 KiB take successive
+   slots starting at zero, wrapping after the fourth. With bit 49, a zero
+   distinct count for one column introduces a slot byte and a varint
+   count of additional values. The index addresses the slot followed by
+   those values. Only the additional values follow the index. Neither a
+   reference nor its extension changes the slots. */
+#define RWS_DICTIONARY_SLOTS 4
+#define RWS_DICTIONARY_BYTES (512u << 10)
 
 /* A reader of a replayed QR matrix runs a step on every element for each
    earlier column. */

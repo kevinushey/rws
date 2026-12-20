@@ -410,6 +410,14 @@ fixture_vector_dictionary <- function() {
   list(doubles, doubles, integers)
 }
 
+fixture_shared_dictionaries <- function() {
+  keys <- fixture_keys(680L)
+  order <- order(fixture_keys())
+  values <- c(0, fixture_negative_zero, NA_real_, fixture_nan, Inf, -Inf, keys[-(1:6)] * pi)
+  x <- values[c(seq_along(keys), 1:344)[order]]
+  list(x, rev(x), replace(x[order], 1L, -pi))
+}
+
 # What LINPACK's dqrdc2 makes of a matrix of full rank, in arithmetic that
 # is the same on every platform: R's own, an element at a time, with the
 # sums added in order. qr() goes through a BLAS, which rounds the steps on
@@ -494,4 +502,27 @@ fixture_qr <- function() {
 fixture_qr_native <- function() {
   b <- as.integer((seq_len(1100L)^2 * 107) %% 65521)
   qr(cbind(1, b %% 3L, b %% 61L, (b %% 1000L) / 100))$qr
+}
+
+fixture_dominant <- function() {
+  keys <- fixture_keys(4096L)
+  at <- keys %% 20L == 0L
+  integers <- replace(rep(-9999L, length(keys)), at, keys[at] %% 4096L)
+  doubles <- replace(rep(NA_real_, length(keys) + 1L), which(at), keys[at] / 16)
+  doubles[1:4] <- c(0, fixture_negative_zero, Inf, fixture_nan)
+  list(integers, doubles)
+}
+
+fixture_runs <- function() {
+  keys <- fixture_keys(128L)
+  values <- c(0, fixture_negative_zero, fixture_nan, NA_real_, keys * pi)
+  list(rep(keys, each = 10L), rep(values, c(5L, 9L, 12L, 16L, keys %% 16L + 5L)))
+}
+
+fixture_changes <- function() {
+  x <- fixture_keys()
+  y <- as.double(fixture_keys(1025L))
+  at <- c(1L, 256L, 700L, 1024L)
+  values <- c(fixture_negative_zero, fixture_nan, NA_real_, Inf)
+  list(x, replace(x, at, NA_integer_), y, replace(y, at, values))
 }

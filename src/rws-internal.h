@@ -286,7 +286,11 @@ void rws_unshuffle(const uint8_t* restrict source, uint8_t* restrict dest, size_
   X(qr_steps) \
   X(contexts) \
   X(context_steps) \
-  X(context_differences)
+  X(context_differences) \
+  X(dominant_bytes) \
+  X(dominant_blocks) \
+  X(rle_bytes) \
+  X(rle_blocks)
 
 #define RWS_STAT_INDEX(name) RWS_STAT_##name,
 enum {
@@ -305,6 +309,7 @@ typedef struct rws_diagnostics {
   size_t text_trials;
   size_t decimal_conversions;
   size_t context_allowance;
+  size_t single_key_trials;
 } rws_diagnostics;
 
 /* The number of bytes that 'count' elements of 'bits' bits each pack into. */
@@ -459,6 +464,12 @@ void rws_free_masks(rws_masks* masks);
 typedef struct rws_contexts rws_contexts;
 void rws_free_contexts(rws_contexts* contexts);
 
+typedef struct rws_column_dictionary {
+  uint8_t* values;
+  size_t count;
+  unsigned width;
+} rws_column_dictionary;
+
 /* Each cache retains its own slot numbering, precision and bounds.
    Writers enable potential predictors by policy. Readers need only
    the histories named by the stream header.
@@ -479,6 +490,8 @@ typedef struct rws_histories {
   SEXP lenders;  /* reader only: a list, or NULL once it copies each key as it reads it */
   size_t copied; /* bytes of literals copied: payloads and derived keys */
   rws_payloads payloads;
+  rws_column_dictionary dictionaries[RWS_DICTIONARY_SLOTS];
+  unsigned next_dictionary;
   rws_key_history lookup;
   rws_columns* columns;
   rws_derived* derived;
@@ -572,6 +585,8 @@ typedef struct rws_compression_policy {
   rws_search try_float32_strides;
   rws_search try_delta;
   bool try_patches;
+  bool try_dominant;
+  bool try_rle;
   bool try_grid;
   bool try_hex;
   bool try_string_planes;
@@ -581,6 +596,7 @@ typedef struct rws_compression_policy {
   rws_search try_predict;
   bool try_ordered;
   rws_search try_matrix_rows;
+  bool try_shared_dictionaries;
   bool try_qr;
   bool try_masks;
   bool try_group;
@@ -588,6 +604,7 @@ typedef struct rws_compression_policy {
   bool try_linear;
   bool try_radix;
   bool try_derived;
+  bool try_changes;
   bool try_row_maps;
   bool try_selections;
   bool try_contexts;
@@ -659,12 +676,19 @@ typedef struct rws_array {
   const double* scale;  /* and divided each by */
 } rws_array;
 
+/* Only a group lookup win suggests trying a context key on its own.
+   Other block trials can also raise the sample's budget. */
+typedef struct rws_sample_savings {
+  size_t bytes;
+  bool group_lookup;
+} rws_sample_savings;
+
 /* Active only while encoding one payload. A dictionary can advance
    the histories between blocks. Each trial sees fixed key positions. */
 typedef struct rws_prediction {
   size_t key_rows;
   size_t group_rows;
-  size_t* group_savings; /* while costing blocks for the context sample */
+  rws_sample_savings* sample_savings;
   size_t column_rows;
   size_t derived_rows;
   size_t start;
@@ -1418,6 +1442,15 @@ void rws_decode_columns(rws_reader* r, size_t bytes, size_t n, unsigned width, u
 unsigned rws_column_stat(unsigned method);
 
 size_t rws_encode_derived(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest);
+const uint8_t* rws_change_key(
+  const rws_writer* w,
+  const uint8_t* data,
+  size_t n,
+  unsigned width,
+  size_t budget,
+  uint8_t* id
+);
+void rws_decode_exceptions(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest, const uint8_t* key);
 bool rws_derived_near(const rws_histories* histories, size_t rows, size_t from, const double* x, double* out);
 size_t rws_encode_sums(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest);
 size_t rws_encode_recycled(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest);

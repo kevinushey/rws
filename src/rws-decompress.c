@@ -49,6 +49,143 @@ static void read_hex(rws_reader* r, const rws_block* b, uint8_t* dest)
     rws_corrupt("invalid hex block");
 }
 
+/* Inner numeric blocks have no feature bits or history. The enclosing
+   output doubles as scratch space, including the slack for unpacking. */
+static bool numeric_block(const rws_block* b, unsigned width, size_t room)
+{
+  return b->filter <= RWS_FILTER_PACK8 && b->codec <= RWS_CODEC_ZSTD &&
+         (b->filter == RWS_FILTER_NONE || rws_filter_width(b->filter) == width) &&
+         b->filtered_size + RWS_PACK_SLACK <= room;
+}
+
+static void decode_runs(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest)
+{
+  rws_reader child = { 0 };
+  child.raw_cur = r->work;
+  child.raw_end = r->work + bytes;
+  child.decoder = r->decoder;
+  child.work = dest;
+  child.codes = r->codes;
+
+  /* A code, a length and a value per run fit in the codes buffer
+     at either width, with at most one run per three elements. */
+  size_t count = n / width;
+  rws_block lengths;
+  rws_read_block_header(&child, &lengths);
+  size_t runs = lengths.size / 4;
+  if (!numeric_block(&lengths, 4, n) || lengths.size % 4 || runs > count / 3)
+    rws_corrupt("invalid run lengths");
+  uint8_t* sizes = (uint8_t*) (child.codes + runs);
+  uint8_t* values = sizes + lengths.size;
+  rws_read_block_data(&child, &lengths, sizes);
+
+  rws_block elements;
+  rws_read_block_header(&child, &elements);
+  if (!numeric_block(&elements, width, n) || elements.size != runs * width ||
+      elements.stored_size != (size_t) (child.raw_end - child.raw_cur))
+    rws_corrupt("invalid run values");
+  rws_read_block_data(&child, &elements, values);
+
+  for (size_t i = 0; i < runs; i++) {
+    uint32_t length;
+    memcpy(&length, sizes + i * 4, 4);
+    if (!length || length > count)
+      rws_corrupt("invalid run length");
+    count -= length;
+    const uint8_t* value = values + i * width;
+    if (width == 8) {
+      for (size_t j = 0; j < length; j++, dest += 8)
+        memcpy(dest, value, 8);
+    } else {
+      for (size_t j = 0; j < length; j++, dest += 4)
+        memcpy(dest, value, 4);
+    }
+  }
+  if (count)
+    rws_corrupt("incomplete runs");
+}
+
+/* The two inner blocks have no feature bits or history. Decode into
+   the codes buffer, using the output as temporary space until both
+   streams have been read. */
+void rws_decode_exceptions(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest, const uint8_t* key)
+{
+  size_t header = key ? 8 : width + 2;
+  if (bytes <= header)
+    rws_corrupt("invalid sparse block");
+  uint16_t exceptions;
+  memcpy(&exceptions, r->work + (key ? 2 : width), 2);
+  size_t count = n / width;
+  if (!exceptions || exceptions > count / 3)
+    rws_corrupt("invalid exception count");
+
+  /* Each exception needs at most one code, one value and three gap
+     bytes. The count limit leaves room for all three at either width. */
+  rws_reader child = { 0 };
+  child.raw_cur = r->work + header;
+  child.raw_end = r->work + bytes;
+  child.decoder = r->decoder;
+  child.work = dest;
+  child.codes = r->codes;
+  uint8_t* values = (uint8_t*) (child.codes + exceptions);
+  uint8_t* gaps = values + exceptions * width;
+
+  rws_block positions;
+  rws_read_block_header(&child, &positions);
+  if (positions.filter != RWS_FILTER_NONE || positions.codec > RWS_CODEC_ZSTD ||
+      positions.size < exceptions || positions.size > 3u * exceptions)
+    rws_corrupt("invalid exception gaps");
+  rws_read_block_data(&child, &positions, gaps);
+
+  rws_block replacements;
+  rws_read_block_header(&child, &replacements);
+  if (!numeric_block(&replacements, width, n) ||
+      (replacements.size != width && replacements.size != exceptions * width) ||
+      replacements.stored_size != (size_t) (child.raw_end - child.raw_cur))
+    rws_corrupt("invalid exception values");
+  rws_read_block_data(&child, &replacements, values);
+
+  /* A gap counts unchanged elements after the previous exception.
+     Check every position before scattering the values. */
+  child.cur = gaps;
+  child.end = gaps + positions.size;
+  uint16_t* offsets = (uint16_t*) r->codes;
+  size_t next = 0;
+  for (size_t i = 0; i < exceptions; i++) {
+    uint64_t gap = rws_get_varint(&child);
+    if (gap >= count - next)
+      rws_corrupt("invalid exception position");
+    next += (size_t) gap;
+    offsets[i] = (uint16_t) next++;
+  }
+  if (child.cur != child.end)
+    rws_corrupt("unused exception gaps");
+
+  /* A key is already materialized. Copy it once, even if it was
+     itself read as changes to another key. */
+  if (key) {
+    memcpy(dest, key, n);
+  } else if (width == 8) {
+    uint64_t base;
+    memcpy(&base, r->work, 8);
+    for (size_t i = 0; i < n; i += 8)
+      memcpy(dest + i, &base, 8);
+  } else {
+    uint32_t base;
+    memcpy(&base, r->work, 4);
+    for (size_t i = 0; i < n; i += 4)
+      memcpy(dest + i, &base, 4);
+  }
+  size_t stride = replacements.size == width ? 0 : width;
+  if (width == 8) {
+    for (size_t i = 0; i < exceptions; i++)
+      memcpy(dest + offsets[i] * 8, values + i * stride, 8);
+  } else {
+    for (size_t i = 0; i < exceptions; i++)
+      memcpy(dest + offsets[i] * 4, values + i * stride, 4);
+  }
+}
+
 /* Decode the data of the block whose header was just read into 'dest'. */
 void rws_read_block_data(rws_reader* r, const rws_block* b, uint8_t* dest)
 {
@@ -114,13 +251,22 @@ void rws_read_block_data(rws_reader* r, const rws_block* b, uint8_t* dest)
   }
 
   switch (b->filter) {
+  case RWS_FILTER_RLE4:
+  case RWS_FILTER_RLE8:
+    decode_runs(r, b->filtered_size, b->size, rws_filter_width(b->filter), dest);
+    break;
+  case RWS_FILTER_DOMINANT4:
+  case RWS_FILTER_DOMINANT8:
+    rws_decode_exceptions(r, b->filtered_size, b->size, rws_filter_width(b->filter), dest, NULL);
+    break;
   case RWS_FILTER_SCALES8:
     rws_decode_scales(r, b->filtered_size, b->size, dest);
     break;
   case RWS_FILTER_COLUMNS4:
   case RWS_FILTER_COLUMNS8:
     if (r->work[0] >= RWS_DERIVED_FIRST) {
-      rws_features needed = r->work[0] >= RWS_RATIO_FIRST ? RWS_VERSION_RATIOS :
+      rws_features needed = r->work[0] == RWS_CHANGES_FIRST ? RWS_VERSION_CHANGES :
+                            r->work[0] >= RWS_RATIO_FIRST ? RWS_VERSION_RATIOS :
                             r->work[0] >= RWS_RECYCLED_FIRST ? RWS_VERSION_RECYCLED :
                             r->work[0] >= RWS_SUMS_FIRST ? RWS_VERSION_SUMS : RWS_VERSION_DERIVED;
       if (!(r->block_versions & needed))

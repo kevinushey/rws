@@ -446,7 +446,7 @@ test_that("column blocks have independent decoding examples and validate their h
   header <- set_features(header, "columns")
   block <- function(method, keys = c(0, 0), columns = list(), real = FALSE,
                     exponent = 0, start = 0L, slope = 0L, exceptions = 0L,
-                    frame = zstd_frame(raw(64))) {
+                    n = 16L, frame = zstd_frame(raw(4L * n))) {
     items <- raw()
     if (length(columns)) {
       items <- as.raw(c(0x91, length(columns) + 1L))
@@ -455,11 +455,12 @@ test_that("column blocks have independent decoding examples and validate their h
         items <- c(items, as.raw(tag), varints(length(x)), writeBin(x, raw()))
       }
     }
-    items <- c(items, as.raw(c(if (real) 0x8d else 0x8c, 16)))
+    items <- c(items, as.raw(if (real) 0x8d else 0x8c), varints(n))
     prefix <- c(varints(length(items)), as.raw(0), items)
     params <- writeBin(as.integer(c(start, slope, exceptions)), raw())
     payload <- c(as.raw(c(method, keys, exponent)), params, frame)
-    tag <- if (real) c(varints(128), as.raw(0xf0)) else as.raw(c(64, 0xe0))
+    size <- if (real) 8L * n else 4L * n
+    tag <- c(varints(size), as.raw(if (real) 0xf0 else 0xe0))
     with_digest(c(header, prefix, tag, varints(length(payload)), payload, as.raw(c(1, 0, 31))))
   }
 
@@ -472,6 +473,44 @@ test_that("column blocks have independent decoding examples and validate their h
   bytes <- block(0, keys, list(a, b), frame = frame)
   expected <- c(13L, 5L, 9L, 1L) + rep(0:3, each = 4)
   expect_identical(rws_unserialize(bytes), list(a, b, expected))
+
+  # Skip two constant low bytes before the first radix pass. Ties
+  # in the primary key must still keep the secondary key's order.
+  wide <- b * 65536L
+  bytes <- block(0, keys, list(a, wide), frame = frame)
+  expect_identical(rws_unserialize(bytes), list(a, wide, expected))
+
+  # Sixteen rows fit sixteen buckets, including the one for NA when
+  # present. Compare with R's stable order on both sides of the cutoff.
+  limit <- .Machine$integer.max
+  for (values in list(
+    c(7L, -8L),
+    c(8L, -8L),
+    c(NA_integer_, 7L, -7L),
+    c(NA_integer_, 7L, -8L),
+    c(limit, NA_integer_),
+    c(NA_integer_, -limit, -limit + 1L),
+    c(-limit, NA_integer_, limit),
+    NA_integer_
+  )) {
+    key <- rep(values, length.out = 1024L)
+    bytes <- block(0, c(1, 0), list(key), frame = frame)
+    expected <- integer(16)
+    expected[order(key[1:16], na.last = FALSE)] <- 1:16
+    expect_identical(rws_unserialize(bytes), list(key, expected))
+  }
+
+  # Only the final, partial batch widens the range beyond the 257
+  # available buckets. The radix fallback must preserve all the ties.
+  n <- 257L
+  key <- rep(c(3L, 0L, 2L, 1L), 256L)
+  key[n] <- 257L
+  planes <- t(matrix(writeBin(seq_len(n), raw()), 4L))
+  frame <- zstd_frame(as.raw(planes))
+  bytes <- block(0, c(1, 0), list(key), n = n, frame = frame)
+  expected <- integer(n)
+  expected[order(key[seq_len(n)])] <- seq_len(n)
+  expect_identical(rws_unserialize(bytes), list(key, expected))
 
   # Truncate twice toward zero, first when scaling keys by 1024 and
   # then when halving them. Only the lower range boundary is included.

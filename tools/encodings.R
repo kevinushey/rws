@@ -165,6 +165,13 @@ counts <- sample(0:15, n, replace = TRUE)
 counts[sample(n, 400)] <- sample.int(1e9, 400)
 inputs$counts <- counts
 
+set.seed(503)
+inputs$dominant <- numeric(n)
+inputs$dominant[sample.int(n, n / 20)] <- rnorm(n / 20)
+
+set.seed(1)
+inputs$runs <- rep(rnorm(10000), times = sample(5:20, 10000, replace = TRUE))
+
 set.seed(11)
 missing <- runif(1e5) < 0.2
 inputs$masked <- replicate(
@@ -206,6 +213,11 @@ inputs$clock <- data.frame(
 set.seed(15)
 celsius <- round(rnorm(n, 15, 8), 1)
 inputs$derived <- data.frame(celsius = celsius, fahrenheit = celsius * 1.8 + 32)
+
+set.seed(1)
+original <- rnorm(n)
+cleaned <- replace(original, sample.int(n, n / 100L), NA_real_)
+inputs$changes <- list(original = original, cleaned = cleaned)
 
 # lm.fit() computes the fitted values as y - residuals.
 set.seed(17)
@@ -298,6 +310,10 @@ inputs$fit <- lm(rnorm(50000) ~ group + visits + price)$qr$qr
 set.seed(374)
 dose <- sample(1:3000 / 10, 100000, replace = TRUE)
 inputs$fitted <- unname(fitted(lm(log(dose) + rnorm(length(dose)) ~ log(dose))))
+
+set.seed(1)
+prices <- runif(20000)
+inputs$prices <- replicate(3, sample(prices, 100000, replace = TRUE), simplify = FALSE)
 
 set.seed(239)
 k <- 50000L
@@ -437,12 +453,15 @@ cases <- list(
   ),
   case("palette", "compact", "palette", "RWS_PALETTE"),
   case("patches", "compact", "counts", "RWS_PATCHES"),
+  case("dominant values", "compact", "dominant", "RWS_DOMINANT"),
+  case("numeric runs", "compact", "runs", "RWS_RLE"),
   case("missing masks", "compact", "masked", "RWS_MISSING_MASKS"),
   case("missing masks", "compact", "masked_logical", "RWS_MISSING_MASKS"),
   case("stable grouping", "compact", "grouped", "RWS_GROUP"),
   case("linear prediction", "compact", "linear", "RWS_LINEAR"),
   case("mixed radix", "compact", "clock", "RWS_RADIX"),
   case("derived columns", "compact", "derived", "RWS_DERIVED"),
+  case("scattered changes", "balanced", "changes", "RWS_CHANGES"),
   case("derived columns: sums", "compact", "sums", "RWS_DERIVED"),
   case("derived columns: quotients", "compact", "quotients", "RWS_DERIVED"),
   case("derived columns: recycled tables", "compact", "recycled", "RWS_DERIVED"),
@@ -469,6 +488,7 @@ cases <- list(
   case("transposed matrices", "balanced", "transpose", "RWS_TRANSPOSE"),
   case("matrix row dictionary", "balanced", "qr", "RWS_MATRIX_ROWS"),
   case("one-column row dictionary", "balanced", "fitted", "RWS_MATRIX_ROWS"),
+  case("shared numeric dictionaries", "compact", "prices", "RWS_SHARED_DICTIONARIES"),
   case("wide matrices", "compact", "wide", "RWS_MATRIX_ROWS"),
   case("replayed QR matrix", "compact", "fit", "RWS_QR"),
   case("row maps", "compact", "selection", "RWS_ROW_MAPS"),

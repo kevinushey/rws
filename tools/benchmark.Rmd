@@ -346,10 +346,13 @@ local(envir = attach(list(threads = params$threads, iterations = params$iteratio
       "RWS_SCALES",             "Per-element scales",
       "RWS_PALETTE",            "Palette",
       "RWS_PATCHES",            "Patches",
+      "RWS_DOMINANT",           "Dominant values",
+      "RWS_RLE",                "Numeric runs",
       "RWS_GROUP",              "Stable grouping",
       "RWS_LINEAR",             "Linear prediction",
       "RWS_RADIX",              "Mixed radix",
       "RWS_DERIVED",            "Derived columns",
+      "RWS_CHANGES",            "Scattered changes",
       "RWS_GROUP_LOOKUP",       "Group lookup",
       "RWS_MISSING_MASKS",      "Missing masks",
       "RWS_ROW_MAPS",           "Row maps",
@@ -365,6 +368,7 @@ local(envir = attach(list(threads = params$threads, iterations = params$iteratio
       "RWS_DEDUP_PAYLOADS",     "Equal payloads",
       "RWS_TRANSPOSE",          "Transposed matrices",
       "RWS_MATRIX_ROWS",        "Matrix row dictionaries",
+      "RWS_SHARED_DICTIONARIES", "Shared numeric dictionaries",
       "RWS_MATRIX_SELECTIONS",  "Matrix selections",
       "RWS_QR",                 "Replayed QR matrices"
     )
@@ -758,8 +762,8 @@ negative when one choice prevents a better encoding later.
 
 Some switches also turn off the encodings that depend on them, and their
 rows count what the group saves. `RWS_DEDUP_PAYLOADS=0` also turns off
-transposed matrices, and `RWS_MATRIX_ROWS=0` both row dictionaries and
-wide matrices, but not replayed QR matrices.
+transposed matrices. `RWS_MATRIX_ROWS=0` turns off row dictionaries,
+including shared ones, and wide matrices. QR replay stays enabled.
 Fast mode honors `RWS_STRING_DELTAS`, `RWS_DEDUP_PAYLOADS` and `RWS_TRANSPOSE`.
 Balanced mode leaves several encodings off unless their switch is 1, so
 they never change its files. The outlier plan and subdivision have no

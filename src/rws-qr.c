@@ -44,7 +44,8 @@
  * are not used, so that its blocks can be predicted from a vector of n
  * rows that the stream already holds, as the columns of a vector of that
  * length are: a model's predictors are often columns of a data frame
- * written before it. Nothing but the whole matrix enters a history.
+ * written before it. Only the whole matrix enters the prediction
+ * histories. A dictionary of scales can take a shared dictionary slot.
  *
  * A reader multiplies the rows of a replayed column below the first p by
  * their scales, if there are any, runs the steps above against the columns
@@ -1671,9 +1672,9 @@ void rws_write_qr(rws_writer* w, const double* qr, size_t n, size_t rows)
   rws_put_bytes(w, plan->kinds, columns);
   rws_category(w, RWS_STAT_numeric);
 
-  /* None of what follows is an R vector: only the matrix enters the
-     histories. The trial of a dictionary takes the scratch space, so the
-     scales go before the working space is laid out in it. */
+  /* Only the matrix enters the prediction histories. The scales use
+     the same dictionary slots as vectors. Their trial takes the scratch
+     space, so they go before the working space is laid out in it. */
   memset(&w->prediction, 0, sizeof(w->prediction));
   const double* scale = plan->scaled ? plan->scale + columns : NULL;
   qr_work work;
