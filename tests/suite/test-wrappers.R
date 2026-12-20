@@ -184,6 +184,91 @@ test_that("the first matching explicit class chooses both methods", {
   expect_identical(rws_serialize(mtcars), plain)
 })
 
+# slot<-(check = FALSE) attaches a class without setting the object bit.
+# R code still dispatches on that class, so the wrapper applies (#518).
+test_that("a class without the object bit still chooses its wrapper", {
+  handle <- function() list(.Call(rws:::r_rws_new_extptr, NULL, NULL))
+  wrap <- function(x) {
+    wrapped <<- wrapped + 1L
+    NULL
+  }
+  unwrap <- function(value) {
+    unwrapped <<- unwrapped + 1L
+    structure(handle(), class = "rws_handle")
+  }
+  rws_register_wrapper("rws_handle", wrap, unwrap)
+  on.exit(rws_unregister_wrapper("rws_handle"))
+
+  for (x in list(handle(), asS4(handle()))) {
+    methods::slot(x, "class", check = FALSE) <- "rws_handle"
+    expect_false(is.object(x))
+    for (mode in c("none", "fast", "balanced", "compact")) {
+      wrapped <- unwrapped <- 0L
+      out <- rws_unserialize(rws_serialize(list(x, x), compress = mode))
+      expect_identical(wrapped, 1L)
+      expect_identical(unwrapped, 1L)
+      expect_true(same_object(out[[1]], out[[2]]))
+      expect_false(.Call(rws:::r_rws_extptr_is_null, out[[1]][[1]]))
+    }
+  }
+})
+
+test_that("a pairlist tail with a class but no object bit uses its wrapper", {
+  make_tail <- function(value) {
+    tail <- pairlist(value)
+    methods::slot(tail, "class", check = FALSE) <- "rws_tail"
+    attr(tail, "handle") <- .Call(rws:::r_rws_new_extptr, NULL, NULL)
+    tail
+  }
+  wrap <- function(x) {
+    wrapped <<- wrapped + 1L
+    x[[1]]
+  }
+  unwrap <- function(value) {
+    unwrapped <<- unwrapped + 1L
+    make_tail(value)
+  }
+  rws_register_wrapper("rws_tail", wrap, unwrap)
+  on.exit(rws_unregister_wrapper("rws_tail"))
+
+  wrapped <- unwrapped <- 0L
+  # An unshared tail would otherwise continue the run of its head.
+  out <- roundtrip(cons(1, make_tail(42)))
+  expect_identical(wrapped, 1L)
+  expect_identical(unwrapped, 1L)
+  expect_identical(cdr(out)[[1]], 42)
+  expect_false(.Call(rws:::r_rws_extptr_is_null, attr(cdr(out), "handle")))
+})
+
+test_that("hidden ALTREP data with a class but no object bit is not dispatched", {
+  calls <- 0L
+  wrap <- function(x) {
+    calls <<- calls + 1L
+    as.integer(x)
+  }
+  rws_register_wrapper("tagged", wrap, identity)
+  on.exit(rws_unregister_wrapper("tagged"))
+
+  for (compress in c(FALSE, TRUE)) {
+    # A wrapper with metadata, so the data is not written as a bare twin.
+    # Made afresh each time: from R 4.6.2, comparing the wrapper reads its
+    # data pointer, which clears that metadata.
+    data <- seq_len(1000L) + 0L
+    methods::slot(data, "class", check = FALSE) <- "tagged"
+    x <- .Internal(wrap_meta(data, 1L, 1L))
+    attr(x, "class") <- NULL
+    skip_if_not(is_altrep(x) && same_object(altrep_data1(x), data))
+
+    calls <- 0L
+    out <- rws_unserialize(rws_serialize(x, compress))
+    expect_identical(calls, 0L)
+    # The data goes out without the attributes it hides, as it would with
+    # the object bit set.
+    expect_null(attributes(altrep_data1(out)))
+    expect_identical(out, x)
+  }
+})
+
 test_that("new registrations keep existing methods and object ids in a write", {
   early <- structure(list(value = 1), class = "rws_late")
   late <- structure(list(value = 2), class = "rws_late")
@@ -701,6 +786,18 @@ test_that("errors and cycles in wrappers leave the writer and reader usable", {
   }, "same wrapper")
   expect_identical(calls, 1L)
 
+  # The same class without the object bit selects the same wrapper (#518).
+  calls <- 0L
+  check_failure(function(x) {
+    calls <<- calls + 1L
+    if (calls > 1L)
+      stop("called twice")
+    value <- 43
+    methods::slot(value, "class", check = FALSE) <- "rws_test"
+    value
+  }, "same wrapper")
+  expect_identical(calls, 1L)
+
   rws_register_wrapper("rws_test", unclass, fail)
   expect_error(roundtrip(x), "method failed")
   expect_roundtrip(1:10)
@@ -793,6 +890,37 @@ test_that("a late registration keeps the id of a pending ordinary object", {
     rws_unregister_wrapper("tagged")
   })
   out <- roundtrip(x)
+  expect_true(same_object(altrep_data1(attr(out, "owner")$view), out))
+})
+
+test_that("a late registration keeps the id of a pending object without the object bit", {
+  # Called directly, slot<- keeps the deferred string that the
+  # replacement form would copy. unclass() leaves an object without the
+  # bit as it is, so the view is a wrapper with metadata whose class is
+  # then removed (#518).
+  e <- new.env(hash = FALSE, parent = emptyenv())
+  x <- methods::`slot<-`(as.character(1:1000), "class", check = FALSE, value = "tagged")
+  attr(x, "owner") <- e
+  e$trigger <- structure(1, class = "late")
+  view <- .Internal(wrap_meta(x, NA_integer_, 1L))
+  attr(view, "class") <- NULL
+  e$view <- view
+  skip_if_not(is_altrep(x) && is_altrep(e$view) && same_object(altrep_data1(e$view), x))
+
+  # The representation of the trigger has the same class without the
+  # bit, and does use the new registration.
+  register <- function(value) {
+    rws_register_wrapper("tagged", function(x) "kept", function(value) "restored")
+    methods::`slot<-`(list(), "class", check = FALSE, value = "tagged")
+  }
+  rws_register_wrapper("late", register, identity)
+  on.exit({
+    rws_unregister_wrapper("late")
+    rws_unregister_wrapper("tagged")
+  })
+  out <- roundtrip(x)
+  expect_false(is.object(out))
+  expect_identical(attr(out, "owner")$trigger, "restored")
   expect_true(same_object(altrep_data1(attr(out, "owner")$view), out))
 })
 
