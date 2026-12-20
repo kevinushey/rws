@@ -104,13 +104,16 @@ references still follow the object graph.
 
 The slot number occupies one byte, so it can name any of the 256 slots.
 There is one history for every stream that refers to payloads. A reader
-of such a stream copies every eligible literal, up to 16 MiB of them at
-a time, even if the stream refers only to an early, small one. A
-stream that refers to a 16 KiB vector and then holds 32 unrelated
-8 MiB double vectors took about 5 ms longer to read (7%, from 70 ms in
-fast mode) than with a reader that let literals over 1 MiB pass
-uncopied, and 16 MiB more peak memory (473 MiB). Without the reference,
-neither reader copies anything. At `5061ca1`, R 4.6.1, macOS arm64; two
+of a stream with ordinary references copies every eligible literal, up
+to 16 MiB of them at a time, even if the stream refers only to an
+early, small one. With transposed references alone, it copies only
+those that could supply a transpose
+([matrix-transpose.md](matrix-transpose.md)), though every eligible
+literal still takes a slot. A stream that refers to a 16 KiB vector and
+then holds 32 unrelated 8 MiB double vectors took about 5 ms longer to
+read (7%, from 70 ms in fast mode) than with a reader that let literals
+over 1 MiB pass uncopied, and 16 MiB more peak memory (473 MiB).
+Without the reference, neither reader copies anything. At `5061ca1`, R 4.6.1, macOS arm64; two
 copies of one build differed by under 2%.
 
 In some development builds two feature bits together selected a 64 MiB

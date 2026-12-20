@@ -1367,7 +1367,7 @@ test_that("a matching sample still needs the same type, size and every byte", {
   for (n in c(16384, 16385, 2^20, 2^20 + 1)) {
     a <- random_raw(n)
     pair <- list(a, a[])
-    for (mode in c("balanced", "compact")) {
+    for (mode in c("fast", "balanced", "compact")) {
       bytes <- rws_serialize(pair, mode)
       expect_true(reused(bytes))
       expect_identical(rws_unserialize(bytes), pair)
@@ -1484,7 +1484,7 @@ test_that("a large literal shifts the slots of later small payloads", {
   b <- rep(as.raw(2), 16384)
   for (n in c(2^20, 2^20 + 1)) {
     large <- raw(n)
-    for (mode in c("balanced", "compact")) {
+    for (mode in c("fast", "balanced", "compact")) {
       # The large vector is never referenced, but takes slot 0.
       v <- list(large, a, b, a[])
       bytes <- rws_serialize(v, mode)
@@ -1501,7 +1501,7 @@ test_that("references before and after the seventeenth literal find their slots"
   before <- c(values[1:16], list(values[[1]][]))
   after <- c(before, values[17])
   both <- c(after, list(values[[1]][]))
-  for (mode in c("balanced", "compact")) {
+  for (mode in c("fast", "balanced", "compact")) {
     for (v in list(before, after, both)) {
       bytes <- rws_serialize(v, mode)
       expect_true(has_feature(bytes, "payloads"))

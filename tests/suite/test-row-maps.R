@@ -112,11 +112,12 @@ test_that("mapped columns leave whole-payload references in their original slots
   x <- random_raw(16384)
   d <- data.frame(a = rnorm(8192), b = rnorm(8192))
   # x, 253 intervening literals and both source columns fill the payload
-  # ring, so one more literal would take x's slot. Even the index is
-  # large enough to count if it were mistakenly remembered as one.
+  # ring, so one more literal takes x's slot. Even the index is large
+  # enough to count if it were mistakenly remembered as one.
   gap <- lapply(1:253, function(i) rep(as.raw(i), 16384))
   prefix <- c(list(x), gap, list(d))
-  plain <- rws_serialize(c(prefix, list(x[])), "compact")
+  evicted <- rws_serialize(c(prefix, list(random_raw(16384), x[])), "fast")
+  expect_false(has_feature(evicted, "payloads"))
   for (rows in list(1:4096, 4096:1)) {
     sub <- d[rows, ]
     row.names(sub) <- NULL
