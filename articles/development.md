@@ -60,7 +60,9 @@ directories to the first `cmake` command. For example, use
 To check that files written under one version of R can be read under
 another, pass the home directories to the cross-version script. It
 installs the working tree for each R in a temporary library, writes a
-set of objects under each, and reads every file under every R.
+set of objects and a workspace under each in every compression mode, and
+reads every file under every R. A failure names the R that wrote the
+file, the R that read it and the compression mode.
 
 ``` sh
 Rscript tools/cross-version.R /opt/R/3.6.3/lib/R /opt/R/4.4.3/lib/R
