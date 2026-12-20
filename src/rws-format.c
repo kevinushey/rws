@@ -98,9 +98,6 @@ rws_header rws_decode_header(rws_reader* r)
       (!(extensions & RWS_VERSION_COLUMNS) ||
        (!(flags & RWS_HEADER_PAYLOADS) && !(extensions & RWS_VERSION_TRANSPOSE))))
     rws_corrupt("referenced columns require column transforms and payload references");
-  if ((extensions & RWS_VERSION_PAYLOAD_WINDOW) &&
-      !(flags & RWS_HEADER_PAYLOADS) && !(extensions & RWS_VERSION_TRANSPOSE))
-    rws_corrupt("payload window requires payload references");
   if ((flags & RWS_HEADER_PAYLOADS) && !(flags & RWS_HEADER_BLOCKS))
     rws_corrupt("payload references require compression");
   if ((flags & RWS_HEADER_CHUNKS) && !(flags & RWS_HEADER_DICTIONARIES))

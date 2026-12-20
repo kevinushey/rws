@@ -31,20 +31,14 @@ static void remember_payload(
 )
 {
   rws_payloads* cache = &histories->payloads;
-  unsigned capacity = cache->budget ? RWS_PAYLOAD_SLOTS : RWS_LEGACY_PAYLOAD_SLOTS;
   if (cache->slots == NULL) {
-    cache->slots = calloc(capacity, sizeof(rws_payload));
+    cache->slots = calloc(RWS_PAYLOAD_SLOTS, sizeof(rws_payload));
     if (cache->slots == NULL)
       Rf_error("rws: cannot allocate payload history");
   }
 
-  /* Before either event every slot number agrees with the old ring.
-     Earlier references stay valid if a later one sets the feature bit. */
-  if (size > RWS_LEGACY_PAYLOAD_MAX || cache->count >= RWS_LEGACY_PAYLOAD_SLOTS)
-    cache->extended = true;
-
-  while (cache->count == capacity || (cache->budget && cache->used + size > cache->budget)) {
-    unsigned oldest = (cache->next + capacity - cache->count) % capacity;
+  while (cache->count == RWS_PAYLOAD_SLOTS || cache->used + size > RWS_PAYLOAD_BUDGET) {
+    unsigned oldest = (cache->next + RWS_PAYLOAD_SLOTS - cache->count) % RWS_PAYLOAD_SLOTS;
     rws_payload* entry = &cache->slots[oldest];
     cache->used -= entry->size;
     free(entry->snapshot);
@@ -56,7 +50,7 @@ static void remember_payload(
   *entry = (rws_payload) { data, NULL, size, hash, kind, rows };
   cache->used += size;
   cache->count++;
-  cache->next = (cache->next + 1) % capacity;
+  cache->next = (cache->next + 1) % RWS_PAYLOAD_SLOTS;
   if (!histories->borrow)
     snapshot_payload(histories, entry);
   else {
@@ -147,8 +141,7 @@ void rws_free_histories(rws_histories* histories)
 {
   rws_payloads* cache = &histories->payloads;
   if (cache->slots != NULL) {
-    unsigned capacity = cache->budget ? RWS_PAYLOAD_SLOTS : RWS_LEGACY_PAYLOAD_SLOTS;
-    for (unsigned i = 0; i < capacity; i++)
+    for (unsigned i = 0; i < RWS_PAYLOAD_SLOTS; i++)
       free(cache->slots[i].snapshot);
     free(cache->slots);
   }

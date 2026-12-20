@@ -354,9 +354,6 @@ static rws_array array_shape(SEXP x, SEXP dim, size_t n)
 
 static void write_payload_reference(rws_writer* w, unsigned slot, size_t size, uint32_t rows)
 {
-  const rws_payloads* cache = &w->histories.payloads;
-  if (cache->extended)
-    w->versions |= RWS_VERSION_PAYLOAD_WINDOW;
   if (rows)
     w->versions |= RWS_VERSION_TRANSPOSE;
   else

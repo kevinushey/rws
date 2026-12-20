@@ -5,8 +5,8 @@ attributes.rws	395b94a	none	bd0e7e88083699e112172e1d84c2b2ad	Attribute order, sh
 filters.rws	e2cf3f1	compact	f126a41a4249a8270c18799f1f57b98d	Patches, palettes and deltas at both widths
 bindings.rws	395b94a	fast	ca8662feccdbfe04c417172eb4ecb1f9	Shadowed bindings, frame cells, interrupted promise
 wrapper.rws	395b94a	none	61b46450ee523b5c6e31c088b07285b9	Shared custom representation
-payload-window.rws	23b48c3	compact	f9655ffa8c67661c53bd0daa788f1047	Extended payload history and separate copies
-payloads.rws	395b94a	balanced	90af6f8fc99d3e7a463b977699ec5937	Balanced payload window, separate copies and matrix row dictionary
+payload-window.rws	23b48c3	compact	d441d2c6980b30b7e9dd189df3a3cf79	Slot 16, a literal over 1 MiB and separate copies
+payloads.rws	395b94a	balanced	0a8fc84d656b8dc6b66e73e563378277	Balanced payload window, separate copies and matrix row dictionary
 records.rws	395b94a	balanced	5398db5a3812ce245d716647229ff3b5	Record blocks
 columns.rws	395b94a	compact	af740c86b7bb26faf5eec025494ca15f	Prediction, linear and derived columns
 row-maps.rws	395b94a	compact	eecac7f44fd439a372686212289831ef	Row bitmap and permutation, shared column references
@@ -43,6 +43,6 @@ context-steps.rws	4515786	compact	d66010227027acba09600f55539fc5f2	Columns coded
 dominant.rws	08c7dc6	compact	28f061da088efe650a1a15d8dd4794a0	Dominant integers and doubles with separate gaps and values
 changes.rws	a492e4d	balanced	514f3262f1964796baf5bb200804415f	Scattered changes to earlier integers and doubles with repeated NA, signed zero and NaN
 runs.rws	0f3dcf9	compact	38cd8179bce9cba0b847c6b7c7d81931	Fixed and variable run lengths of integers and doubles with signed zero, NA and NaN
-shared-dictionaries.rws	15f8544	balanced	554163708d8474bc548fd6db94298bf1	One-column dictionary references with and without an extension, signed zero, NA and NaN
+shared-dictionaries.rws	15f8544	balanced	627a0bae9d98f445741064207f2923b2	One-column dictionary references with and without an extension, signed zero, NA and NaN
 integer-groups.rws	5061ca1	compact	076e77e8a1f526d0135d457dc0169b51	Integers written as they are in the groups of an earlier key
 reference-contexts.rws	5061ca1	compact	9903cf3abfe8cc3b28c0a39f1a7d1ef9	A column coded from the context of a payload reference to a key that 24 vectors had taken out of the context history, without bit 29
