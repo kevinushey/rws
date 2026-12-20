@@ -1,3 +1,43 @@
+test_that("separate shuffled frames stop once packing must win", {
+  skip_if_not(packs_decimals())
+  scope_compression_test()
+  set.seed(495)
+  prices <- sample.int(10000000L, 32768L, TRUE) / 1e5
+  stats <- .Call(rws:::r_rws_diagnostics, prices)
+  expect_identical(stats[["packed_blocks"]] + stats[["repacked_blocks"]], 1)
+  expect_identical(stats[["shuffle_stopped"]], 1)
+
+  # An incomplete trial says nothing about the next block. Here the
+  # middle planes compress well even though their neighbors do not.
+  next_block <- plane_elements(length(prices), c(TRUE, FALSE, FALSE, FALSE, FALSE, TRUE))
+  x <- c(prices, next_block)
+  expect_identical(payload_blocks(x)$written[2], payload_blocks(next_block)$written)
+  expect_compressed_roundtrip(x)
+
+  # The same prices in a shorter block can still try a single frame.
+  stats <- .Call(rws:::r_rws_diagnostics, prices[1:1024])
+  expect_identical(stats[["shuffle_stopped"]], 0)
+})
+
+test_that("a full delta search keeps candidates missed by the sample", {
+  scope_compression_test(RWS_DELTA = 1)
+  set.seed(495)
+  ids <- cumsum(sample(1:5, 32768L, TRUE))
+  check <- function(x) {
+    bytes <- rws_serialize(x, "compact")
+    expect_identical(written_blocks(bytes)$filter[2], "delta")
+    expect_identical(rws_unserialize(bytes), x)
+  }
+
+  # Every sampled integer pair but the first contains a missing value.
+  at <- 1L + floor((1:23) * length(ids) / 24)
+  check(replace(ids, at, NA_integer_))
+
+  # Only a value between the sampled pairs needs a decimal scale.
+  if (packs_decimals())
+    check(replace(as.double(ids), 1024L, ids[1024L] + 0.1))
+})
+
 test_that("a palette replaces packing only when the complete block is smaller", {
   scope_compression_test()
   set.seed(258)
