@@ -1774,6 +1774,19 @@ size_t rws_block_cost(
    Recycled tables are written only ahead of blocks that can use them, so
    a literal measured with them costs them as well. A layout that
    suspends the predictors is measured, and written, without. */
+/* What rws_binary_blocks() writes 'data' as, or more past 'limit'. Unlike
+   rws_payload_cost(), it leaves out the tables recycled along the vector
+   being written, which only its literal layout writes. */
+size_t rws_binary_cost(rws_writer* w, const uint8_t* data, size_t n, size_t limit)
+{
+  rws_prediction saved = w->prediction;
+  bool pending = w->poll_pending;
+  size_t bytes = process_payload(w, data, n, 1, MEASURE_PAYLOAD, limit);
+  w->poll_pending = pending;
+  w->prediction = saved;
+  return bytes;
+}
+
 size_t rws_payload_cost(rws_writer* w, const uint8_t* data, size_t n, unsigned width, size_t limit)
 {
   rws_prediction saved = w->prediction;

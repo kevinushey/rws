@@ -1232,7 +1232,7 @@ static size_t code_under(rws_writer* w, size_t n, size_t budget, unsigned width)
   if (expanded > (uint64_t) p->coded * RWS_MAX_EXPANSION)
     return SIZE_MAX;
   size_t least = (size_t) (expanded / RWS_MAX_EXPANSION);
-  if (expanded > (uint64_t) rws_payload_cost(w, h->out, p->coded, 1, least) * RWS_MAX_EXPANSION)
+  if (expanded > (uint64_t) rws_binary_cost(w, h->out, p->coded, least) * RWS_MAX_EXPANSION)
     return SIZE_MAX;
   return header_size(p) + p->coded;
 }
