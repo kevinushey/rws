@@ -127,7 +127,7 @@ test_that("tuple keys preserve exceptions, dictionary ids, sharing and attribute
 })
 
 test_that("compact lookup keeps a triple that wins late in the sample", {
-  scope_compression_test(on = "RWS_PREDICT")
+  scope_compression_test(RWS_PREDICT = 1)
   set.seed(537)
   n <- 32768L
   a <- sample.int(4L, n, TRUE)
@@ -141,6 +141,8 @@ test_that("compact lookup keeps a triple that wins late in the sample", {
   first <- seq_len(3L * n / 4L)
   values[first] <- runif(4L)[key[first]]
   x <- list(a, b, key, values)
+  stats <- .Call(rws:::r_rws_diagnostics, x)
+  expect_gt(stats[["lookup_rows_skipped"]], 0)
   bytes <- rws_serialize(x, "compact")
   blocks <- written_blocks(bytes)
   at <- utils::tail(blocks$payload[blocks$filter == "predict"], 1L)
