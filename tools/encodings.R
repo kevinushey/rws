@@ -169,6 +169,9 @@ set.seed(503)
 inputs$dominant <- numeric(n)
 inputs$dominant[sample.int(n, n / 20)] <- rnorm(n / 20)
 
+set.seed(1)
+inputs$runs <- rep(rnorm(10000), times = sample(5:20, 10000, replace = TRUE))
+
 set.seed(11)
 missing <- runif(1e5) < 0.2
 inputs$masked <- replicate(
@@ -447,6 +450,7 @@ cases <- list(
   case("palette", "compact", "palette", "RWS_PALETTE"),
   case("patches", "compact", "counts", "RWS_PATCHES"),
   case("dominant values", "compact", "dominant", "RWS_DOMINANT"),
+  case("numeric runs", "compact", "runs", "RWS_RLE"),
   case("missing masks", "compact", "masked", "RWS_MISSING_MASKS"),
   case("missing masks", "compact", "masked_logical", "RWS_MISSING_MASKS"),
   case("stable grouping", "compact", "grouped", "RWS_GROUP"),

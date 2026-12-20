@@ -1233,8 +1233,8 @@ static void pass_prefix_run(rws_writer* w, bool unfiltered)
   w->prefix.unbroken = 0;
 }
 
-/* A sparse block contains two ordinary blocks. Keep the smaller of
-   a stream and its Zstandard frame, including both kinds of header. */
+/* Keep the smaller of an inner stream and its Zstandard frame,
+   including both kinds of header. */
 static void try_frame(
   rws_block_workspace* space,
   rws_encoding* best,
@@ -1258,20 +1258,18 @@ static void try_frame(
   }
 }
 
-/* Encode the exceptions as one numeric block, without another search
-   for a dominant value. Identical replacements need just one element. */
-static size_t encode_exceptions(
-  rws_block_workspace* space,
-  size_t count,
+/* An inner numeric block can use packing, shuffling and Zstandard,
+   but never another pair of blocks. */
+static size_t encode_numeric(
+  rws_writer* w,
+  const uint8_t* values,
+  size_t n,
   unsigned width,
+  bool planes,
   uint8_t* dest,
   uint8_t* scratch
 ) {
-  const uint8_t* values = (const uint8_t*) space->wholes;
-  size_t n = count * width;
-  if (memcmp(values, values + width, n - width) == 0)
-    n = width;
-
+  rws_block_workspace* space = &w->workspace;
   rws_encoding best = { values, n, RWS_CODEC_STORED, RWS_FILTER_NONE };
   rws_packing packing = { 0 };
   /* Whole values and codes each fit in half their usual buffers,
@@ -1294,7 +1292,29 @@ static size_t encode_exceptions(
     uint8_t* shuffled = (uint8_t*) space->codes;
     rws_shuffle(values, shuffled, n, width);
     unsigned filter = width == 4 ? RWS_FILTER_SHUFFLE4 : RWS_FILTER_SHUFFLE8;
-    try_frame(space, &best, shuffled, n, n, filter, &packing, scratch);
+    if (planes) {
+      /* Separate frames can keep the low bytes of noisy measurements
+         raw. The output is free as spare until the winner is known. */
+      uint8_t* frame = best.data == scratch ? scratch + RWS_BLOCK_SIZE / 2 : scratch;
+      size_t size = compress_planes(
+        w,
+        NULL,
+        shuffled,
+        n,
+        width,
+        frame,
+        dest,
+        RWS_BLOCK_SIZE / 2,
+        values,
+        NULL,
+        SIZE_MAX
+      );
+      rws_encoding candidate = { frame, size, RWS_CODEC_ZSTD, filter };
+      if (size && size < n)
+        consider(&best, &candidate, n, &packing);
+    } else {
+      try_frame(space, &best, shuffled, n, n, filter, &packing, scratch);
+    }
   }
 
   size_t length = rws_encode_block_header(dest, n, &best, &packing);
@@ -1376,7 +1396,72 @@ static size_t encode_sparse(
   used += rws_encode_block_header(dest + used, bytes, &positions, NULL);
   memcpy(dest + used, positions.data, positions.size);
   used += positions.size;
-  return used + encode_exceptions(space, exceptions, width, dest + used, scratch);
+
+  /* Identical replacements need just one element. */
+  size_t size = exceptions * width;
+  if (memcmp(values, values + width, size - width) == 0)
+    size = width;
+  return used + encode_numeric(w, values, size, width, false, dest + used, scratch);
+}
+
+/* Look for values that repeat locally but change across the block.
+   Sparse exceptions to a common value also give many adjacent
+   matches, but tend to start successive stretches on the same value. */
+static bool sample_runs(const uint8_t* data, size_t count, unsigned width)
+{
+  unsigned changes = 0, repeats = 0, varying = 0;
+  const uint8_t* previous = data;
+  for (size_t i = 0; i < 8; i++) {
+    const uint8_t* p = data + (i * (count - 17) / 7) * width;
+    repeats += i && same_element(previous, p, width);
+    if (repeats > 2)
+      return false;
+    previous = p;
+    unsigned before = changes;
+    for (unsigned j = 0; j < 16; j++, p += width)
+      changes += !same_element(p, p + width, width);
+    varying += before != changes;
+    if (changes > 48)
+      return false;
+  }
+
+  /* Look for boundaries throughout the block or for long runs,
+     with at most one boundary in any one stretch. */
+  return varying >= 6 || changes == varying;
+}
+
+static size_t encode_runs(
+  rws_writer* w,
+  const uint8_t* data,
+  size_t n,
+  unsigned width,
+  uint8_t* dest,
+  uint8_t* scratch
+) {
+  /* One third of a block for each stream leaves room for both
+     headers. Encode lengths first, as only doubles need the upper
+     half of the whole-number buffer for their packing plan. */
+  uint8_t* values = (uint8_t*) w->workspace.wholes;
+  uint8_t* lengths = values + RWS_BLOCK_SIZE / 2;
+  size_t count = n / width;
+  size_t runs = 0;
+  for (size_t i = 0; i < count;) {
+    if (runs == count / 3)
+      return 0;
+    const uint8_t* value = data + i * width;
+    size_t start = i++;
+    while (i < count && same_element(value, data + i * width, width))
+      i++;
+    uint32_t length = (uint32_t) (i - start);
+    memcpy(lengths + runs * 4, &length, 4);
+    memcpy(values + runs * width, value, width);
+    runs++;
+  }
+  if (runs == 1)
+    return 0;
+
+  size_t used = encode_numeric(w, lengths, runs * 4, 4, false, dest, scratch);
+  return used + encode_numeric(w, values, runs * width, width, width == 8, dest + used, scratch);
 }
 
 typedef enum block_target {
@@ -1589,7 +1674,10 @@ static size_t process_block(
      Use a buffer that the winner no longer needs. It comes after the
      packed trial's fallback, which would replace it, and a frame that
      wins ends that trial. */
-  if (rws_is_element_width(width) && try_unshuffled(w, data, n, width) && try_plain_frame(data, n, width, best.size)) {
+  bool runs = w->policy.try_rle && rws_is_element_width(width) && n >= RWS_FILTER_MIN_SIZE &&
+              sample_runs(data, n / width, width);
+  if (rws_is_element_width(width) && try_unshuffled(w, data, n, width) &&
+      (runs || try_plain_frame(data, n, width, best.size))) {
     if (stats != NULL && width == 8)
       stats->plain_trials++;
     uint8_t* dest = best.data == buffer ? buffer + RWS_BLOCK_SIZE + RWS_BLOCK_HEADER_MAX : buffer;
@@ -1767,8 +1855,8 @@ static size_t process_block(
     consider_filter(&search, dest, size, RWS_CODEC_STORED, RWS_FILTER_FLOAT32, trial);
   }
 
-  /* Screen the context sample before sparse blocks and group lookup.
-     The final comparison includes all three trials. */
+  /* Screen the context sample before sparse blocks, runs and group
+     lookup. The final comparison includes all of these trials. */
   size_t before_sample = search.length + search.best.size;
   if (rws_is_element_width(width) && n >= RWS_FILTER_MIN_SIZE && search.best.size) {
     bool sparse[] = { w->policy.try_dominant, w->policy.try_changes && w->prediction.derived_rows };
@@ -1782,6 +1870,16 @@ static size_t process_block(
                           : (width == 4 ? RWS_FILTER_DOMINANT4 : RWS_FILTER_DOMINANT8);
       consider_filter(&search, dest, size, RWS_CODEC_STORED, filter, NULL);
     }
+  }
+
+  /* A column already predicted from its neighbours seldom improves
+     enough to pay for compressing two more streams. */
+  if (runs && search.best.filter != RWS_FILTER_COLUMNS4 && search.best.filter != RWS_FILTER_COLUMNS8) {
+    uint8_t* dest = search.best.data == buffer ? second : buffer;
+    uint8_t* scratch = search.best.data == third ? second : third;
+    size_t size = encode_runs(w, data, n, width, dest, scratch);
+    unsigned filter = width == 4 ? RWS_FILTER_RLE4 : RWS_FILTER_RLE8;
+    consider_filter(&search, dest, size, RWS_CODEC_STORED, filter, NULL);
   }
 
   /* A first prediction can activate the reader's key history for the

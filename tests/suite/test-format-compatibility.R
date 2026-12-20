@@ -59,10 +59,16 @@ test_that("version 1 fixtures cover every block codec, filter and payload method
   }
   expect_setequal(methods %% 16L, 0:6)  # Codecs, including the extended filter escape
   expect_setequal(methods %/% 16L, 0:15)
-  expect_setequal(methods[methods %% 16L == 2L], c(0x02L, 0x12L, 0x22L)) # Scales and dominant values
+  expect_setequal(methods[methods %% 16L == 2L], c(0x02L, 0x12L, 0x22L, 0x32L, 0x42L))
   expect_setequal(predictions, 0:5) # Predictors 0..3 and ordered differences 4..5
   expect_setequal(columns, 0:13)    # Column transforms 0..5 and derived columns 6..13
   expect_setequal(float32, 0:2)     # Keys, their differences and those a stride back
+})
+
+test_that("numeric runs retain every bit at both widths", {
+  expected <- lapply(fixture_runs(), writeBin, raw())
+  for (out in read_fixture("runs"))
+    expect_identical(lapply(out, writeBin, raw()), expected)
 })
 
 test_that("objects retain their values, sharing and cycles", {

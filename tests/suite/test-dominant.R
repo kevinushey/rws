@@ -74,27 +74,42 @@ test_that("the writer permits at most one exception in three", {
   }
 })
 
-test_that("group lookup must save 4 KiB over a dominant block", {
+test_that("group lookup must save 4 KiB over dominant values or runs", {
   scope_envvars(compression_switches)
-  Sys.setenv(RWS_MATRIX_ROWS = 0, RWS_GROUP = 0)
+  Sys.setenv(RWS_MATRIX_ROWS = 0, RWS_GROUP = 0, RWS_RLE = 0, RWS_DOMINANT = 0)
   set.seed(503)
   key <- sample.int(4000L, 32768L, TRUE)
   values <- numeric(4000L)
   values[1:480] <- rnorm(480L)
-  x <- list(key, values[key])
-  Sys.setenv(RWS_GROUP_LOOKUP = 0)
-  literal <- rws_serialize(x, "compact")
-  expect_true(has_feature(literal, "dominant"))
-  Sys.unsetenv("RWS_GROUP_LOOKUP")
-  # Lookup beats the unfiltered alternatives, but saves under 2 KiB
-  # against the dominant block. Keep the reader's key history off.
-  Sys.setenv(RWS_DOMINANT = 0)
-  lookup <- rws_serialize(x, "compact")
-  expect_true(has_feature(lookup, "predict"))
-  expect_lt(length(lookup), length(literal))
-  expect_lt(length(literal) - length(lookup), 4096)
-  Sys.unsetenv("RWS_DOMINANT")
-  expect_identical(rws_serialize(x, "compact"), literal)
+  inputs <- list(dominant = list(key, values[key]))
+
+  # For runs, let the common value change from one group of keys
+  # to the next. Shuffle the labels so the key itself avoids prediction.
+  set.seed(505)
+  key <- rep(0:15 * 125L, each = 2048L) + sample.int(125L, 32768L, TRUE)
+  values <- rep(1:16, each = 125L)
+  values[sample.int(2000L, 240L)] <- rnorm(240L)
+  inputs$rle <- list(sample.int(2000L)[key], values[key])
+
+  # Each trial alone brings the literal close enough to lookup
+  # to keep the reader's key history off.
+  switches <- c(dominant = "RWS_DOMINANT", rle = "RWS_RLE")
+  for (feature in names(switches)) {
+    x <- inputs[[feature]]
+    lookup <- rws_serialize(x, "compact")
+    expect_true(has_feature(lookup, "predict"))
+    switch <- switches[[feature]]
+    Sys.unsetenv(switch)
+    Sys.setenv(RWS_GROUP_LOOKUP = 0)
+    literal <- rws_serialize(x, "compact")
+    expect_true(has_feature(literal, feature))
+    expect_false(has_feature(literal, "predict"))
+    expect_lt(length(lookup), length(literal))
+    expect_lt(length(literal) - length(lookup), 4096)
+    Sys.unsetenv("RWS_GROUP_LOOKUP")
+    expect_identical(rws_serialize(x, "compact"), literal)
+    set_compression_switches("0", switch)
+  }
 })
 
 test_that("context coding has to beat dominant values and dictionary indices", {

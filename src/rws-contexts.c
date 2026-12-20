@@ -1214,8 +1214,8 @@ static size_t code_under(rws_writer* w, size_t n, size_t budget, unsigned width)
   double bits = choose(h, p, n, &sampled);
   /* With thousands of groups the sample pays for learning each one
      over far fewer rows than the column does. Screen against the blocks
-     before group lookup (#494) and sparse blocks (#503, #501).
-     The final comparison still has to beat the blocks with both. */
+     before group lookup (#494), sparse blocks (#503, #501) and runs
+     (#505). The final comparison has to beat the actual blocks. */
   if (w->prediction.sample_savings) {
     budget += *w->prediction.sample_savings;
     if (w->stats)

@@ -41,7 +41,7 @@ test_that("invalid header requirements fail before restoring bindings", {
   # Earlier workspaces used 'W'. Reject them before interpreting any
   # of their feature bits, even ones that are unknown in this layout.
   check(9, charToRaw("W"), "unknown content type")
-  check(c(9, 11, flags_byte + 6L), c(0x57, 7, 1), "unknown content type")
+  check(c(9, 11, flags_byte + 6L), c(0x57, 7, 2), "unknown content type")
   # Reject the content byte before reading the zero-length encoding name.
   check(c(9, flags_byte, bitmap_end(saved) + 1L), c(0, 2, 0), "unknown content type")
   check(10, 2, "format version 2, but rws reads only version 1")
@@ -136,8 +136,8 @@ test_that("unknown and truncated bitmaps stop before the first workspace binding
     expect_error(rws_unserialize(bytes), message)
   }
 
-  # The first unassigned bit follows six full bytes of features.
-  reject(with_bitmap(saved, c(saved[flags_byte], raw(5), as.raw(1))), "unsupported extensions 0x1000000000000")
+  # The first unassigned bit follows the run-length bit.
+  reject(with_bitmap(saved, c(saved[flags_byte], raw(5), as.raw(2))), "unsupported extensions 0x2000000000000")
   for (n in c(7L, 8L, 9L, 255L)) {
     bits <- c(saved[flags_byte], raw(n - 2L), as.raw(0x80))
     message <- if (n == 7L) "format version 1 with unsupported extensions 0x80000000000000" else "unsupported"

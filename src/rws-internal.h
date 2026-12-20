@@ -288,7 +288,9 @@ void rws_unshuffle(const uint8_t* restrict source, uint8_t* restrict dest, size_
   X(context_steps) \
   X(context_differences) \
   X(dominant_bytes) \
-  X(dominant_blocks)
+  X(dominant_blocks) \
+  X(rle_bytes) \
+  X(rle_blocks)
 
 #define RWS_STAT_INDEX(name) RWS_STAT_##name,
 enum {
@@ -575,6 +577,7 @@ typedef struct rws_compression_policy {
   rws_search try_delta;
   bool try_patches;
   bool try_dominant;
+  bool try_rle;
   bool try_grid;
   bool try_hex;
   bool try_string_planes;

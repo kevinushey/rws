@@ -51,7 +51,7 @@ content, and a checksum of all the bytes before it ends the stream.
 
 Format 1 starts with eight magic bytes, the content byte, the version
 byte and a one-byte count of the bytes in the required feature bitmap.
-Bit zero is the low bit of the first byte. The writer reserves six bytes
+Bit zero is the low bit of the first byte. The writer reserves seven bytes
 for the bitmap and sets bits only for features the
 stream uses. This lets it finish the header after the last block
 without moving the payload. The native encoding name, when present,
