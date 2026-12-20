@@ -43,7 +43,28 @@ test_that("a shared dictionary distinguishes bit patterns and belongs to no one 
   }
 })
 
-test_that("only independent one-column dictionaries take a slot and a wider index can lose", {
+test_that("integers and doubles share slots and a local extension leaves them in place", {
+  scope_envvars(compression_switches)
+  set.seed(3506)
+  doubles <- function() sample(rep(rnorm(4096), 4))
+  integers <- function() sample(rep(sample.int(2^30, 4096), 4))
+  a <- doubles()
+  b <- integers()
+  e <- doubles()
+  # Fill slots 0 through 3. Extend slot 0, then replace it with e.
+  # Slot 1 must still hold b, and the next use of e must name slot 0.
+  x <- list(a, b, doubles(), integers(), sample(replace(a, 1L, -1 / Inf)), e, sample(b), sample(e))
+  bytes <- rws_serialize(x)
+  marker <- c(as.raw(c(254, rep(255, 8), 1)), varints(c(length(a), 1, 0)))
+  at <- grepRaw(marker, bytes, fixed = TRUE, all = TRUE) + length(marker)
+  expect_identical(bytes[at], as.raw(c(0, 1, 0)))
+  expect_identical(bytes[at + 1L], as.raw(c(1, 0, 0)))
+  out <- rws_unserialize(bytes)
+  for (i in seq_along(x))
+    expect_identical(writeBin(out[[i]], raw()), writeBin(x[[i]], raw()))
+})
+
+test_that("a dictionary can be evicted or lose to a narrower index", {
   scope_envvars(compression_switches)
   set.seed(1506)
   values <- rnorm(8192)
@@ -51,10 +72,6 @@ test_that("only independent one-column dictionaries take a slot and a wider inde
   next_draw <- function() sample(rep(values, 4))
   other <- function() sample(rep(rnorm(8192), 4))
   intervening <- replicate(4, other(), simplify = FALSE)
-  more <- c(list(first), intervening[1:3], replicate(6, next_draw(), simplify = FALSE))
-  bytes <- rws_serialize(more)
-  expect_true(has_feature(bytes, "shared_dictionaries"))
-  expect_identical(rws_unserialize(bytes), more)
 
   # Even a subset can cost more if all its codes grow by two bits.
   subset <- sample(rep(values[seq(1, 8192, 4)], 64))
