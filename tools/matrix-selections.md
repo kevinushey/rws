@@ -8,7 +8,7 @@ matrix as a selection of the earlier one's lines
 to try it in balanced mode. Fast and uncompressed writes skip it.
 Readers need no switch. A file sets feature bit 41 only when it contains
 a selection, so older readers reject such a file before restoring any
-bindings. A selection of a source over 24 MiB sets bit 43 as well.
+bindings. A selection of a source over 24 MiB sets bit 31 as well.
 
 [Row maps](row-maps.md) do the same for the columns of a data frame.
 They match columns by name and share one map among them. A matrix is
@@ -75,7 +75,7 @@ written: one of the last 32 integer or double literals of at least
 1,024 elements, within 48 MiB. A literal over 24 MiB counts 24 MiB, and
 keeps up to 64 MiB of itself: one over 64 MiB is no source, and the
 reader keeps more than the first 24 MiB of one only in a file that sets
-bit 43 (#457). The writer keeps that history from the first matrix of up
+bit 31 (#457). The writer keeps that history from the first matrix of up
 to 24 MiB that could be a source, as it does from the first eligible
 data frame: two larger ones would fill it. Until then it keeps the 16
 keys and 24 MiB of [derived columns](columns.md), if they are on, which
@@ -90,7 +90,7 @@ vectors being written until a callback, and the reader's in the vectors
 it has read until it gives one to other code: see
 [columns.md](columns.md#costs-and-limits). A file whose only use of the
 history is a selection can so cost a reader up to 48 MiB of copies from
-its first handover on, or up to 128 MiB if it sets bit 43. Before a
+its first handover on, or up to 128 MiB if it sets bit 31. Before a
 callback the writer copies no more than the first 24 MiB of each key,
 so a source of up to 24 MiB stays one, and a larger one is no source
 after it.

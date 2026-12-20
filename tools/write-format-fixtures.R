@@ -16,7 +16,13 @@
 # writer of each file added since. 23b48c3 wrote payload-window.rws again
 # the same way when compact mode's larger payload window and its header
 # flag, bit 7, were removed (#431). vector-chunks.rws and doubles.rws
-# went with their encodings (#433). Tests only read the checked-in files.
+# went with their encodings (#433).
+#
+# When the provisional assignments were compacted, the fixtures kept
+# each original writer's block choices. The content byte changed from
+# W or O to w or o. The feature bitmaps, block methods and length
+# markers were renumbered and the digests recomputed.
+# Tests only read the checked-in files.
 # Add new cases without replacing existing snapshots.
 args <- commandArgs(TRUE)
 stopifnot(length(args) == 1L, dir.exists(args[[1L]]))

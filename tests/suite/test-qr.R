@@ -1,6 +1,6 @@
 source("fixtures/values.R", local = TRUE)
 
-has_replay <- function(bytes) has_feature(bytes, 45)
+has_replay <- function(bytes) has_feature(bytes, "qr")
 
 same_bits <- function(x, y) {
   identical(x, y, num.eq = FALSE, single.NA = FALSE)
@@ -11,7 +11,7 @@ same_bits <- function(x, y) {
 # marker, the dimensions, the flags and a byte per column are in a block
 # that is stored as it is.
 replayed_as <- function(bytes, rows, kinds) {
-  marker <- as.raw(c(244, rep(255, 8), 1))
+  marker <- as.raw(c(245, rep(255, 8), 1))
   found <- 0L
   for (flags in 0:3) {
     layout <- c(marker, varints(c(rows, length(kinds))), as.raw(c(flags, kinds)))
@@ -65,8 +65,8 @@ test_that("compact mode replays a QR matrix from its model matrix", {
     expect_true(has_replay(bytes$with))
     expect_false(has_replay(bytes$without))
     # the scales of one are written as a dictionary of one column
-    expect_identical(has_feature(bytes$with, 23), name == "repeated")
-    expect_identical(has_feature(bytes$with, 33), name == "repeated")
+    expect_identical(has_feature(bytes$with, "matrix_rows"), name == "repeated")
+    expect_identical(has_feature(bytes$with, "matrix_column"), name == "repeated")
     expect_lt(length(bytes$with), 0.6 * length(bytes$without))
     expect_identical(written_bytes(m, "compact"), bytes$with)
     expect_true(same_bits(rws_unserialize(bytes$with), m))
@@ -301,7 +301,7 @@ test_that("a row dictionary that comes under the replay is written instead", {
   bytes <- with_and_without_replay(few)
   if (own_blas()) {
     expect_identical(bytes$with, bytes$without)
-    expect_true(has_feature(bytes$with, 23))
+    expect_true(has_feature(bytes$with, "matrix_rows"))
   }
   expect_true(same_bits(rws_unserialize(bytes$with), few))
 
@@ -311,7 +311,7 @@ test_that("a row dictionary that comes under the replay is written instead", {
   bytes <- with_and_without_replay(weighted)
   if (own_blas()) {
     expect_identical(bytes$with, bytes$without)
-    expect_true(has_feature(bytes$with, 23))
+    expect_true(has_feature(bytes$with, "matrix_rows"))
   }
   expect_true(same_bits(rws_unserialize(bytes$with), weighted))
 
@@ -468,7 +468,7 @@ test_that("the columns after one written as it is are replayed", {
   # it, and their scalars follow those of the second in the stream.
   m <- fixture_householder(fixture_model_matrix()[, c(1L, 2L, 6L, 4L, 5L)])
   bytes <- rws_serialize(m, "compact")
-  marker <- as.raw(c(244, rep(255, 8), 1))
+  marker <- as.raw(c(245, rep(255, 8), 1))
   found <- 0L
   for (flags in 0:1) {
     layout <- c(marker, varints(c(1100L, 5L)), as.raw(c(flags, 1, 1, 0, 1, 1)))
@@ -583,7 +583,7 @@ test_that("a replayed matrix is shared, referenced and remembered as any other",
   x <- list(m, m, m[], t(m), as.vector(m))
   bytes <- rws_serialize(x, "compact")
   expect_true(has_replay(bytes))
-  expect_true(has_feature(bytes, 5))
+  expect_true(has_feature(bytes, "payloads"))
   expect_identical(written_bytes(x, "compact"), bytes)
   # the copy, the transpose and the vector are each a few bytes
   expect_lt(length(bytes), length(rws_serialize(m, "compact")) + 200L)
@@ -616,17 +616,14 @@ test_that("a replayed matrix is shared, referenced and remembered as any other",
 # -1 on the diagonal, so that the last step of each multiplies by 1.
 qr_stream <- function(flags = 0, kinds = c(1, 1), rows = 5, columns = 2, scalar = 1 + 2^-52,
                       scales = NULL, first = c(9, 9, 1 + 2^-52, 2, 4), second = c(9, 9, 2^-53, 0.5, -1),
-                      first_corrections = as.raw(0), second_corrections = as.raw(0), tag = 13, feature = 0x20,
+                      first_corrections = as.raw(0), second_corrections = as.raw(0), tag = 13, feature = TRUE,
                       dictionaries = FALSE, shape = varints(c(rows, columns))) {
   header <- file_header(rws_serialize(1L, TRUE))
-  header[flags_byte + 5L] <- as.raw(feature)
-  if (dictionaries) {
-    # bits 23 and 33: row dictionaries, and those of one column
-    header[flags_byte + 2L] <- header[flags_byte + 2L] | as.raw(0x80)
-    header[flags_byte + 4L] <- header[flags_byte + 4L] | as.raw(0x02)
-  }
+  header <- set_features(header, "qr", value = feature)
+  if (dictionaries)
+    header <- set_features(header, "matrix_rows", "matrix_column")
   doubles <- function(x) writeBin(as.double(x), raw())
-  marker <- as.raw(c(244, rep(255, 8), 1))
+  marker <- as.raw(c(245, rep(255, 8), 1))
   data <- c(
     as.raw(tag), marker, shape, as.raw(c(flags, kinds)),
     doubles(c(-1, 0.5, 7, -1)), if (kinds[2L] == 1) doubles(scalar), scales,
@@ -679,7 +676,7 @@ test_that("a reader runs the steps of a column as the stream says they were roun
 test_that("the shape, flags, columns and corrections of a replayed matrix are checked", {
   skip_if_not(replays_qr())
   doubles <- function(x) writeBin(as.double(x), raw())
-  expect_error(rws_unserialize(qr_stream(feature = 0)), "invalid QR matrix")
+  expect_error(rws_unserialize(qr_stream(feature = FALSE)), "invalid QR matrix")
   expect_error(rws_unserialize(qr_stream(tag = 12)), "invalid QR matrix")
   expect_error(rws_unserialize(qr_stream(rows = 2)), "invalid QR matrix dimensions")
   expect_error(rws_unserialize(qr_stream(rows = 1)), "invalid QR matrix dimensions")

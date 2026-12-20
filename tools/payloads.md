@@ -29,7 +29,7 @@ reader copies them.
 
 After checking for equality, both modes can also search the same
 history for a [transposed matrix](matrix-transpose.md). Transposed
-references set bit 31. Ordinary equal-data references set bit 5.
+references set bit 33. Ordinary equal-data references set bit 5.
 
 Both modes skip payload reuse inside a `data.table`, including its
 list columns and attributes. Each eligible literal there still
@@ -63,7 +63,7 @@ it had been written out
 So an integer or double vector of at least 1,024 elements that is written
 as a reference, transposed or not, becomes the newest key of the column
 history, as a literal does. A reader has to do the same, or it numbers the
-keys differently: a file sets feature bit 39 when a grouping, linear or
+keys differently: a file sets feature bit 29 when a grouping, linear or
 mixed-radix block follows such a reference, and a reader of a file without
 the bit leaves references out, as every reader did before it. The key is
 taken from the vector before the reference is written, while its bytes are
@@ -106,8 +106,11 @@ reader uses the original 16 slots and 16 KiB through 1 MiB size range.
 The first 16 eligible literals have the same slot numbers under both
 rules as long as none exceeds 1 MiB. A reference after a larger eligible
 literal or a seventeenth entry sets feature bit 28 for the whole stream.
-Earlier references still name the same slots. Older readers
-reject the extension at the header.
+Earlier references still name the same slots. In some development
+builds bit 7 together with bit 28 selected a 64 MiB history. Bit 7 now
+announces frame cells. The change from `W` and `O` to `w` and `o` in the
+header keeps a reader from using the wrong history and copying the
+wrong literal even when the checksum matches.
 
 ## Measurements
 

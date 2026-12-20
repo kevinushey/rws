@@ -12,12 +12,14 @@ which goes on after it: see [below](#blocks-with-a-filter). Set
 `RWS_TEXT_PREFIX=0` to disable the prefix trial or `RWS_TEXT_PREFIX=1`
 to try it in balanced mode.
 
-Feature bit 17 announces that at least one block needs a prefix.
-Older readers reject those files at the header. The reader retains up
-to 2 MiB of unfiltered blocks of at least 4 KiB, including any raw
+Feature bit 9 announces that at least one block needs a prefix.
+Readers that do not recognize that bit reject the file at the header.
+Some earlier development builds used bit 9 for palettes. They reject
+the new content byte instead. The reader retains up to 2 MiB of
+unfiltered blocks of at least 4 KiB, including any raw
 payloads it cannot distinguish from text. A shorter unfiltered block
 empties what it retains. A block with a filter does too, unless the
-file sets feature bit 38, and then changes nothing. A block with codec
+file sets feature bit 10, and then changes nothing. A block with codec
 3 chooses the exact suffix it needs. The prefix must already be
 available. The reader copies bytes before its caller can reuse or
 modify them.
@@ -42,9 +44,9 @@ longer found the `sha` column. With large dictionaries off the workspace was
 
 So a block with a filter is now left out of the run instead of ending
 it. A reader has to do the same to have the bytes that a prefix names,
-and one that ends its run there would have fewer. Feature bit 38 tells
+and one that ends its run there would have fewer. Feature bit 10 tells
 it to, and is set only by a file with a frame whose prefix reaches back
-past such a block. Bit 38 requires bit 17.
+past such a block. Bit 10 requires bit 9.
 
 In compact mode this changes 9 of the 28 workspaces, and none grows:
 

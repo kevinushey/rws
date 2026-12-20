@@ -441,10 +441,10 @@ test_that("promises and lists that make no sense are rejected", {
 
   # A promise with its value cannot still be under evaluation or
   # interrupted. R knows only two nonzero states.
-  header[extension_bytes[2]] <- as.raw(1)
+  header <- set_features(header, "promise_state")
   for (flags in c(0x05, 0x09, 0x0c, 0x10))
     expect_error(rws_unserialize(item(0x9c, flags, 0x00, 0x05)), "invalid promise flags")
-  header[extension_bytes[2]] <- as.raw(0)
+  header <- set_features(header, "promise_state", value = FALSE)
 
   # a promise without a value, to be evaluated in NULL, and one with a
   # value that still has NULL to be evaluated in
@@ -1119,7 +1119,7 @@ test_that("a truncated pairlist creates cells only as they are read", {
 test_that("a truncated frame creates cells only as they are read", {
   frame <- evalq(environment(), pairlist(1, x = 2), baseenv())
   full <- rws_serialize(frame, "fast")
-  expect_true(has_feature(full, 15L))
+  expect_true(has_feature(full, "frame_cells"))
 
   # An environment in the empty environment claiming 2e6 frame cells. The
   # first 'valid' cells are unnamed and NULL, and the next one has a name

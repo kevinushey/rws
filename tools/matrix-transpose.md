@@ -21,8 +21,8 @@ comparison stops the search. Several sparse matrices can pass all nine
 probes, so a more distant match can be missed. The writer and reader
 both visit 32 by 32 tiles and need no temporary matrix.
 
-Feature bit 31 marks streams containing a transposed reference. Its
-length marker (the largest unsigned 64-bit integer minus eight) precedes
+Feature bit 33 marks streams containing a transposed reference. Its
+length marker (the largest unsigned 64-bit integer minus seven) precedes
 the slot byte and the row count of the result as a varint. Together
 these take 12 to 15 bytes. The earlier payload supplies the element
 count. The reader checks the slot, type and dimensions, then transposes
@@ -30,7 +30,7 @@ directly into the new vector. The attributes follow as usual. Neither
 a transposed reference nor an ordinary payload reference adds a literal
 to the payload history. Either is the next key of the
 [column history](payloads.md#a-reference-as-a-column-key), in the order
-of its own elements, for a reader of a file that sets bit 39.
+of its own elements, for a reader of a file that sets bit 29.
 
 An ordinary payload reference sets bit 5. Either type of reference can
 require the extended window (bit 28).

@@ -8,9 +8,9 @@ test_that("a transposed matrix reuses data but retains its own aliases and attri
     for (mode in c("balanced", "compact")) {
       for (v in list(list(a, b, b, a), list(b, a, a, b))) {
         bytes <- rws_serialize(v, mode)
-        expect_true(has_feature(bytes, 31))
-        expect_false(has_feature(bytes, 5))
-        expect_identical(has_feature(bytes, 28), is.double(a))
+        expect_true(has_feature(bytes, "transpose"))
+        expect_false(has_feature(bytes, "payloads"))
+        expect_identical(has_feature(bytes, "payload_window"), is.double(a))
         expect_identical(written_bytes(v, mode), bytes)
         out <- rws_unserialize(bytes)
         expect_identical(v, out)
@@ -36,7 +36,7 @@ test_that("a matrix whose dim is a compact sequence takes part in transposes", {
   for (mode in c("balanced", "compact")) {
     for (v in list(list(a, b), list(b, a))) {
       bytes <- rws_serialize(v, mode)
-      expect_true(has_feature(bytes, 31))
+      expect_true(has_feature(bytes, "transpose"))
       expect_identical(rws_unserialize(bytes), v)
     }
   }
@@ -48,7 +48,7 @@ test_that("a matrix whose dim is a compact sequence takes part in transposes", {
   expect_true(unexpanded_sequence(dim(c)))
   bytes <- rws_serialize(list(b, c), "balanced")
   expect_true(unexpanded_sequence(dim(c)))
-  expect_true(has_feature(bytes, 31))
+  expect_true(has_feature(bytes, "transpose"))
   expect_identical(rws_unserialize(bytes), list(b, a))
 })
 
@@ -66,7 +66,7 @@ test_that("the writer checks every transposed bit and prefers ordinary reuse", {
   b <- t(a)
   for (mode in c("balanced", "compact")) {
     bytes <- rws_serialize(list(a, b), mode)
-    expect_true(has_feature(bytes, 31))
+    expect_true(has_feature(bytes, "transpose"))
     out <- rws_unserialize(bytes)
     expect_identical(writeBin(as.vector(out[[2]]), raw()), writeBin(as.vector(b), raw()))
 
@@ -75,7 +75,7 @@ test_that("the writer checks every transposed bit and prefers ordinary reuse", {
                          replace(b, length(b) - 1L, 42), matrix(runif(length(b)), 64))) {
       v <- list(a, changed)
       bytes <- rws_serialize(v, mode)
-      expect_false(has_feature(bytes, 31))
+      expect_false(has_feature(bytes, "transpose"))
       expect_identical(writeBin(as.vector(rws_unserialize(bytes)[[2]]), raw()),
                        writeBin(as.vector(changed), raw()))
     }
@@ -83,17 +83,17 @@ test_that("the writer checks every transposed bit and prefers ordinary reuse", {
     symmetric <- a[, 1:64][1:64, ]
     symmetric <- symmetric + t(symmetric)
     bytes <- rws_serialize(list(symmetric, t(symmetric)), mode)
-    expect_false(has_feature(bytes, 31))
-    expect_true(has_feature(bytes, 5))
-    expect_false(has_feature(rws_serialize(list(a, as.vector(b)), mode), 31))
-    expect_false(has_feature(rws_serialize(list(a, matrix(b, 128)), mode), 31))
-    expect_false(has_feature(rws_serialize(list(as.vector(a), b), mode), 31))
+    expect_false(has_feature(bytes, "transpose"))
+    expect_true(has_feature(bytes, "payloads"))
+    expect_false(has_feature(rws_serialize(list(a, as.vector(b)), mode), "transpose"))
+    expect_false(has_feature(rws_serialize(list(a, matrix(b, 128)), mode), "transpose"))
+    expect_false(has_feature(rws_serialize(list(as.vector(a), b), mode), "transpose"))
   }
   Sys.setenv(RWS_TRANSPOSE = 1)
   for (mode in c("none", "fast"))
-    expect_false(has_feature(rws_serialize(list(a, b), mode), 31))
+    expect_false(has_feature(rws_serialize(list(a, b), mode), "transpose"))
   Sys.setenv(RWS_DEDUP_PAYLOADS = 0)
-  expect_false(has_feature(rws_serialize(list(a, b), "compact"), 31))
+  expect_false(has_feature(rws_serialize(list(a, b), "compact"), "transpose"))
 })
 
 test_that("slot numbering survives skipped snapshots, callbacks and ring wraparound", {
@@ -105,12 +105,12 @@ test_that("slot numbering survives skipped snapshots, callbacks and ring wraparo
   small <- a[-1, ]
   earlier <- runif(2048)
   for (mode in c("balanced", "compact")) {
-    expect_false(has_feature(rws_serialize(list(small, t(small)), mode), 31))
+    expect_false(has_feature(rws_serialize(list(small, t(small)), mode), "transpose"))
     v <- list(earlier, prefix, a, base::sum, runif(2048), b, b[])
     bytes <- rws_serialize(v, mode)
-    expect_true(has_feature(bytes, 31))
-    expect_true(has_feature(bytes, 28))
-    expect_false(has_feature(bytes, 5))
+    expect_true(has_feature(bytes, "transpose"))
+    expect_true(has_feature(bytes, "payload_window"))
+    expect_false(has_feature(bytes, "payloads"))
     out <- rws_unserialize(bytes)
     expect_identical(out, v)
     expect_false(same_object(out[[6]], out[[7]]))
@@ -119,11 +119,11 @@ test_that("slot numbering survives skipped snapshots, callbacks and ring wraparo
     # original source, including vectors without attributes.
     both <- c(v, list(v[[5]][], a[]))
     bytes <- rws_serialize(both, mode)
-    expect_true(has_feature(bytes, 31))
-    expect_true(has_feature(bytes, 5))
+    expect_true(has_feature(bytes, "transpose"))
+    expect_true(has_feature(bytes, "payloads"))
     expect_identical(rws_unserialize(bytes), both)
     expect_identical(written_bytes(both, mode), bytes)
-    expect_false(has_feature(rws_serialize(list(a, prefix, b), mode), 31))
+    expect_false(has_feature(rws_serialize(list(a, prefix, b), mode), "transpose"))
   }
 })
 
@@ -131,9 +131,9 @@ test_that("a transpose checks its feature bit, slot, kind and stride", {
   # The wire layout uses a slot and the target row count. The latter
   # has to divide the number of elements in that slot.
   header <- file_header(rws_serialize(1L, TRUE))
-  header[extension_bytes[3]] <- as.raw(128)
+  header <- set_features(header, "transpose")
   a <- rep_len(1:17, 4096L)
-  stream <- function(rows = 32, slot = 0, kind = 12, first = 247, attributes = TRUE) {
+  stream <- function(rows = 32, slot = 0, kind = 12, first = 248, attributes = TRUE) {
     payload <- c(
       as.raw(c(17, 2, if (attributes) 44 else 12)), varints(length(a)), writeBin(a, raw()),
       if (attributes) as.raw(0), as.raw(c(kind, first, rep(255, 8), 1, slot)), varints(rows), as.raw(31)
@@ -149,7 +149,7 @@ test_that("a transpose checks its feature bit, slot, kind and stride", {
   expect_error(rws_unserialize(stream(attributes = FALSE)), "invalid payload reference")
   for (rows in c(0, 1, 3, length(a), length(a) + 1))
     expect_error(rws_unserialize(stream(rows)), "invalid transpose dimensions")
-  header[extension_bytes[3]] <- as.raw(0)
+  header <- set_features(header, "transpose", value = FALSE)
   header[flags_byte] <- header[flags_byte] | as.raw(32L)
   expect_error(rws_unserialize(stream()), "invalid transpose reference")
 })
@@ -159,7 +159,7 @@ test_that("a transpose leaves slot one for the next literal", {
   # the ring for a transpose, the final slot byte here would catch it.
   header <- file_header(rws_serialize(1L, TRUE))
   header[flags_byte] <- header[flags_byte] | as.raw(32)
-  header[extension_bytes[3]] <- as.raw(128)
+  header <- set_features(header, "transpose")
   a <- matrix(rep_len(1:17, 4096L), 128L)
   b <- rep_len(31:39, 4096L)
   # The dim symbol is the first object with an ID. Its second use
@@ -168,7 +168,7 @@ test_that("a transpose leaves slot one for the next literal", {
   payload <- c(
     as.raw(c(17, 4, 44)), varints(length(a)), writeBin(as.vector(a), raw()),
     as.raw(c(137, 26)), charToRaw("dim"), shape(dim(a)),
-    as.raw(c(44, 247, rep(255, 8), 1, 0, 32, 1, 0)), shape(rev(dim(a))),
+    as.raw(c(44, 248, rep(255, 8), 1, 0, 32, 1, 0)), shape(rev(dim(a))),
     as.raw(12), varints(length(b)), writeBin(b, raw()),
     as.raw(c(12, rep(255, 9), 1, 1, 31))
   )
@@ -186,14 +186,14 @@ test_that("only the first candidate passing the transpose sample gets a full com
     # The matching older matrix can still supply the transpose.
     v <- list(a, replace(a, 1L, -1), t(a))
     bytes <- rws_serialize(v, mode)
-    expect_true(has_feature(bytes, 31))
+    expect_true(has_feature(bytes, "transpose"))
     expect_identical(rws_unserialize(bytes), v)
 
     # Element two of the source is element 65 of its transpose.
     # The sample misses it, so this comparison spends the budget.
     v <- list(a, replace(a, 2L, -1), t(a))
     bytes <- rws_serialize(v, mode)
-    expect_false(has_feature(bytes, 31))
+    expect_false(has_feature(bytes, "transpose"))
     expect_identical(rws_unserialize(bytes), v)
   }
 })

@@ -13,10 +13,11 @@ check_derived <- function(x, methods) {
   expect_identical(rws_serialize(x, "balanced"), balanced)
   bytes <- rws_serialize(x, "compact")
   expect_lt(length(bytes), length(before))
-  expect_identical(bitwAnd(as.integer(bytes[extension_bytes[1]]), 96L), 64L)
-  expect_identical(has_feature(bytes, 35), any(methods %in% 9:10))
-  expect_identical(has_feature(bytes, 44), any(methods == 12))
-  expect_identical(has_feature(bytes, 40), any(methods == 11))
+  expect_false(has_feature(bytes, "columns"))
+  expect_true(has_feature(bytes, "derived"))
+  expect_identical(has_feature(bytes, "sums"), any(methods %in% 9:10))
+  expect_identical(has_feature(bytes, "ratios"), any(methods == 12))
+  expect_identical(has_feature(bytes, "recycled"), any(methods == 11))
   expect_identical(bytes, written_bytes(x, "compact"))
   expect_identical(bytes[derived_headers(bytes)], as.raw(methods))
   Sys.setenv(RWS_DERIVED = 1)
@@ -44,7 +45,8 @@ test_that("changes of offset leave a slope visible in adjacent differences", {
   expect_length(at, 1L)
   expect_identical(bytes[at], as.raw(2))
   expect_identical(readBin(bytes[at + 8:11], integer(), 1L), 3600L * 64L)
-  expect_identical(bitwAnd(as.integer(bytes[extension_bytes[1]]), 96L), 32L)
+  expect_true(has_feature(bytes, "columns"))
+  expect_false(has_feature(bytes, "derived"))
   expect_identical(rws_unserialize(bytes), list(hour, time))
 })
 
@@ -118,8 +120,9 @@ test_that("feature bits track winning filters in a workspace with payload refere
   on.exit(unlink(file), add = TRUE)
   rws_save(file, list2env(list(value = value)), compress = "compact")
   bytes <- readBin(file, raw(), file.size(file))
-  expect_identical(bitwAnd(as.integer(bytes[extension_bytes[1]]), 96L), 96L)
-  expect_true(has_feature(bytes, 5))
+  expect_true(has_feature(bytes, "columns"))
+  expect_true(has_feature(bytes, "derived"))
+  expect_true(has_feature(bytes, "payloads"))
   expect_identical(bytes[derived_headers(bytes) + 1L], as.raw(3))
   set_compression_switches("0")
   out <- new.env()
@@ -215,7 +218,7 @@ test_that("sums are tried when seven in eight usable sampled rows agree", {
     x <- list(a, b, y)
     bytes <- rws_serialize(x, "compact")
     expect_true(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE))
-    has_feature(bytes, 35)
+    has_feature(bytes, "sums")
   }
   expect_true(tried(1:8))
   expect_false(tried(1:9))
@@ -331,8 +334,8 @@ test_that("columns written through a row map are keys for later derived blocks",
   x <- list(d, train, r, fitted)
   bytes <- rws_serialize(x, "compact")
   expect_true(has_row_map(bytes))
-  expect_true(has_feature(bytes, 35))
-  expect_true(has_feature(bytes, 37))
+  expect_true(has_feature(bytes, "sums"))
+  expect_true(has_feature(bytes, "mapped_keys"))
   expect_identical(bytes, written_bytes(x, "compact"))
   expect_true(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE))
   # The response is the newest mapped column, numbered after the 16
@@ -345,8 +348,7 @@ test_that("columns written through a row map are keys for later derived blocks",
   expect_lt(length(bytes) - length(rws_serialize(x[1:3], "compact")), 200L)
 
   # Readers keep the mapped columns only when the header asks.
-  unmarked <- bytes
-  unmarked[flags_byte + 4L] <- unmarked[flags_byte + 4L] & as.raw(0xdf)
+  unmarked <- set_features(bytes, "mapped_keys", value = FALSE)
   expect_error(rws_unserialize(redigest(unmarked)), "invalid derived column key")
   # train has two mapped columns.
   past <- bytes
@@ -355,10 +357,10 @@ test_that("columns written through a row map are keys for later derived blocks",
   past[at[1] + 1L] <- as.raw(18)
   expect_false(identical(rws_unserialize(redigest(past))[[4]], fitted))
 
-  # A mapped second key alone also needs bit 37.
+  # A mapped second key alone also needs bit 30.
   x <- list(d, train, r, r - train$y)
   bytes <- rws_serialize(x, "compact")
-  expect_true(has_feature(bytes, 37))
+  expect_true(has_feature(bytes, "mapped_keys"))
   at <- derived_headers(bytes)
   expect_identical(bytes[at], as.raw(c(10, 10)))
   expect_identical(bytes[at + 1L], as.raw(c(1, 1)))
@@ -368,8 +370,8 @@ test_that("columns written through a row map are keys for later derived blocks",
   # So does a mapped divisor alone.
   x <- list(d, train, r, r / train$y)
   bytes <- rws_serialize(x, "compact")
-  expect_true(has_feature(bytes, 37))
-  expect_true(has_feature(bytes, 44))
+  expect_true(has_feature(bytes, "mapped_keys"))
+  expect_true(has_feature(bytes, "ratios"))
   at <- derived_headers(bytes)
   expect_identical(bytes[at], as.raw(c(12, 12)))
   expect_identical(bytes[at + 1L], as.raw(c(1, 1)))
@@ -380,7 +382,7 @@ test_that("columns written through a row map are keys for later derived blocks",
   Sys.setenv(RWS_DERIVED = 0)
   bytes <- rws_serialize(x, "compact")
   expect_true(has_row_map(bytes))
-  expect_false(has_feature(bytes, 37))
+  expect_false(has_feature(bytes, "mapped_keys"))
   expect_identical(rws_unserialize(bytes), x)
 })
 
@@ -393,8 +395,8 @@ test_that("a remainder of a mapped integer column needs no exact arithmetic", {
   x <- list(d, sub, sub$id %% 100L)
   bytes <- rws_serialize(x, "compact")
   expect_true(has_row_map(bytes))
-  expect_true(has_feature(bytes, 37))
-  expect_false(has_feature(bytes, 35))
+  expect_true(has_feature(bytes, "mapped_keys"))
+  expect_false(has_feature(bytes, "sums"))
   # b is the newest mapped column, then id. The divisor is 100.
   at <- derived_headers(bytes)
   expect_identical(bytes[at], as.raw(8))
@@ -421,7 +423,7 @@ test_that("the history of mapped columns evicts its oldest and numbers the rest"
   evicted <- subs[[4]]$a - subs[[4]]$b
   x <- c(list(d), subs, list(kept, evicted))
   bytes <- rws_serialize(x, "compact")
-  expect_true(has_feature(bytes, 37))
+  expect_true(has_feature(bytes, "mapped_keys"))
   # Mapped keys count from 17, newest first. The fifteen later
   # selections take 30 of them, then come b and a of the fifth.
   at <- derived_headers(bytes)
@@ -489,7 +491,7 @@ test_that("derived blocks look at every key of both histories", {
   m <- matrix(sub$b, 315L)
   x <- c(list(d, sub), others, list(sweep(m, 2L, colMeans(m))))
   bytes <- rws_serialize(x, "compact")
-  expect_true(has_feature(bytes, 40))
+  expect_true(has_feature(bytes, "recycled"))
   at <- derived_headers(bytes)
   expect_identical(bytes[at], as.raw(11))
   expect_identical(bytes[at + 1L], as.raw(17))
@@ -535,7 +537,7 @@ test_that("unrelated data and losing predictions leave the format alone", {
 
 test_that("derived blocks have independent decoding examples and check their headers", {
   header <- file_header(rws_serialize(1L, TRUE))
-  header[extension_bytes[1]] <- as.raw(64)
+  header <- set_features(header, "derived")
   key <- rep(c(1 + 2^-27, -101, 0, 101), 256)
   items <- c(as.raw(c(0x91, 2, 0x0d)), varints(length(key)), writeBin(key, raw()), as.raw(c(0x8d, 16)))
   prefix <- c(varints(length(items)), as.raw(0), items)
@@ -559,8 +561,8 @@ test_that("derived blocks have independent decoding examples and check their hea
   expect_error(rws_unserialize(block(6, 0)), "invalid derived column transform")
   expect_error(rws_unserialize(block(6, 17)), "invalid derived column transform")
   expect_error(rws_unserialize(block(6, 2)), "short derived column header")
-  unmarked <- block(7, 10)
-  unmarked[extension_bytes[1]] <- as.raw(32)
+  unmarked <- set_features(block(7, 10), "derived", value = FALSE)
+  unmarked <- set_features(unmarked, "columns")
   expect_error(rws_unserialize(redigest(unmarked)), "invalid column transform")
   expect_error(rws_unserialize(block(2, 10)), "invalid column transform")
 
@@ -580,9 +582,7 @@ test_that("derived blocks have independent decoding examples and check their hea
 
 test_that("sums, differences and quotients have decoding examples and check both keys", {
   header <- file_header(rws_serialize(1L, TRUE))
-  header[extension_bytes[1]] <- as.raw(64)
-  header[flags_byte + 4L] <- as.raw(8)
-  header[flags_byte + 5L] <- as.raw(16)
+  header <- set_features(header, "derived", "sums", "ratios")
   first <- rep(c(1 + 2^-27, -101, 0, 101), 512)
   second <- rep(c(2^-27, 0.5, -0, 202), 256)
   # An overflowing sum, difference or quotient predicts positive zero.
@@ -640,20 +640,17 @@ test_that("sums, differences and quotients have decoding examples and check both
   expect_error(rws_unserialize(block(9, 3)), "invalid derived column key")
   expect_error(rws_unserialize(block(10, 1, id = 3)), "invalid derived column key")
   expect_error(rws_unserialize(block(12, 3)), "invalid derived column key")
-  # Sums and differences need bit 35, and quotients bit 44, each without
+  # Sums and differences need bit 26, and quotients bit 27, each without
   # the other.
-  no_sums <- header
-  no_sums[flags_byte + 4L] <- as.raw(0)
+  no_sums <- set_features(header, "sums", value = FALSE)
   expect_error(rws_unserialize(block(9, 2, bits = no_sums)), "invalid column transform")
-  no_quotients <- header
-  no_quotients[flags_byte + 5L] <- as.raw(0)
+  no_quotients <- set_features(header, "ratios", value = FALSE)
   expect_error(rws_unserialize(block(12, 2, bits = no_quotients)), "invalid column transform")
   if (packs_decimals()) {
     expect_identical(rws_unserialize(block(12, 2, bits = no_sums))[[3]], finite(second[1:16] / first[1:16]))
     expect_identical(rws_unserialize(block(10, 2, bits = no_quotients))[[3]], finite(second[1:16] - first[1:16]))
   }
-  unmarked <- header
-  unmarked[extension_bytes[1]] <- as.raw(0)
+  unmarked <- set_features(header, "derived", value = FALSE)
   expect_error(rws_unserialize(block(9, 2, bits = unmarked)), "column sums require derived columns")
 })
 
@@ -670,7 +667,7 @@ last_size <- function(x) {
 # For tables of 512 entries or more, which are blocks of their own: what
 # is ahead of fewer is in a block with them, which may be compressed.
 recycled_shape <- function(bytes, size) {
-  marker <- as.raw(c(0xf6, rep(0xff, 8), 0x01))
+  marker <- as.raw(c(0xf7, rep(0xff, 8), 0x01))
   starts <- which(bytes == marker[1])
   at <- starts[vapply(starts, function(i) identical(bytes[i + 0:9], marker), NA)][1]
   bytes[at + 9L + seq_len(size)]
@@ -733,7 +730,7 @@ test_that("a table is recycled over any run of dimensions, to subtract or to div
   swept <- sweep(grid, c(1, 3), table(c(1, 3)))
   Sys.setenv(RWS_DERIVED = 1)
   bytes <- rws_serialize(list(grid, swept), "compact")
-  expect_false(has_feature(bytes, 40))
+  expect_false(has_feature(bytes, "recycled"))
   expect_identical(rws_unserialize(bytes), list(grid, swept))
 })
 
@@ -754,7 +751,7 @@ test_that("the tables of scale() are its attributes", {
   Sys.setenv(RWS_DERIVED = 1)
   bytes <- rws_serialize(list(m, plain), "compact")
   expect_identical(bytes[derived_headers(bytes)], as.raw(c(6, 6)))
-  expect_false(has_feature(bytes, 40))
+  expect_false(has_feature(bytes, "recycled"))
   expect_gt(last_size(list(m, plain)), 8 * last_size(list(m, z)))
 
   # One table is found as that of sweep() is.
@@ -766,11 +763,11 @@ test_that("the tables of scale() are its attributes", {
   attr(odd, "scaled:center") <- attr(z, "scaled:center")[-1]
   Sys.setenv(RWS_DERIVED = 1)
   bytes <- rws_serialize(list(m, odd), "compact")
-  expect_false(has_feature(bytes, 40))
+  expect_false(has_feature(bytes, "recycled"))
   expect_identical(rws_unserialize(bytes), list(m, odd))
   attr(odd, "scaled:center") <- as.character(attr(z, "scaled:center"))
   bytes <- rws_serialize(list(m, odd), "compact")
-  expect_false(has_feature(bytes, 40))
+  expect_false(has_feature(bytes, "recycled"))
   expect_identical(rws_unserialize(bytes), list(m, odd))
 
   # A column that is constant has no deviation to divide by.
@@ -827,7 +824,7 @@ test_that("tables that cost more than they save are not written", {
   set.seed(462)
   unchanged <- function(x) {
     bytes <- rws_serialize(x, "compact")
-    expect_false(has_feature(bytes, 40))
+    expect_false(has_feature(bytes, "recycled"))
     expect_identical(rws_unserialize(bytes), x)
     bytes
   }
@@ -882,21 +879,20 @@ test_that("a key over 24 MiB is kept whole for what follows from it", {
   Sys.setenv(RWS_DERIVED = 1)
   set.seed(463)
   # 26.2 MB: 100 blocks, of which the last four are past the first
-  # 24 MiB of the key, and need bit 43.
+  # 24 MiB of the key, and need bit 31.
   grid <- array(as.double(sample(0:255, 64 * 64 * 800, TRUE)), c(64, 64, 800))
   means <- array(rnorm(64 * 64), c(64, 64))
   anomaly <- sweep(grid, 1:2, means)
   x <- list(grid, anomaly)
   bytes <- rws_serialize(x, "compact")
-  expect_true(has_feature(bytes, 40))
-  expect_true(has_feature(bytes, 43))
+  expect_true(has_feature(bytes, "recycled"))
+  expect_true(has_feature(bytes, "long_keys"))
   expect_identical(bytes[derived_headers(bytes)], as.raw(rep(11, 100)))
   expect_identical(rws_unserialize(bytes), x)
 
   # Without the bit, a reader keeps only those 24 MiB.
-  unmarked <- bytes
-  unmarked[flags_byte + 5L] <- unmarked[flags_byte + 5L] & as.raw(0xf7)
-  expect_false(has_feature(unmarked, 43))
+  unmarked <- set_features(bytes, "long_keys", value = FALSE)
+  expect_false(has_feature(unmarked, "long_keys"))
   expect_error(rws_unserialize(redigest(unmarked)), "invalid derived column offset")
 
   # A table over the last dimension has an entry for each of its 800.
@@ -904,7 +900,7 @@ test_that("a key over 24 MiB is kept whole for what follows from it", {
   anomaly <- sweep(grid, 3, steps, "/")
   x <- list(grid, anomaly)
   bytes <- rws_serialize(x, "compact")
-  expect_true(has_feature(bytes, 43))
+  expect_true(has_feature(bytes, "long_keys"))
   expect_identical(bytes[derived_headers(bytes)], as.raw(rep(11, 100)))
   expect_identical(recycled_shape(bytes, 5), c(as.raw(2), varints(c(4096, 800))))
   expect_identical(rws_unserialize(bytes), x)
@@ -913,7 +909,7 @@ test_that("a key over 24 MiB is kept whole for what follows from it", {
   # and the table only the 768 entries that those take.
   x <- list(grid, base::sum, anomaly)
   bytes <- rws_serialize(x, "compact")
-  expect_false(has_feature(bytes, 43))
+  expect_false(has_feature(bytes, "long_keys"))
   expect_identical(bytes[derived_headers(bytes)], as.raw(rep(11, 96)))
   expect_identical(recycled_shape(bytes, 5), c(as.raw(2), varints(c(4096, 768))))
   expect_identical(rws_unserialize(bytes), x)
@@ -927,7 +923,7 @@ test_that("a key over 24 MiB is kept whole for what follows from it", {
   expect_identical(rws_unserialize(bytes), x)
 })
 
-test_that("a key over 24 MiB needs bit 43 only for a block past them, and counts 24 MiB", {
+test_that("a key over 24 MiB needs bit 31 only for a block past them, and counts 24 MiB", {
   scope_compression_test(RWS_DERIVED = 1)
   set.seed(457)
 
@@ -937,7 +933,7 @@ test_that("a key over 24 MiB needs bit 43 only for a block past them, and counts
   ints <- sample(0:255, 24 * 2^20 / 4 + 65536, TRUE)
   x <- list(ints, ints %% 100L)
   bytes <- rws_serialize(x, "compact")
-  expect_true(has_feature(bytes, 43))
+  expect_true(has_feature(bytes, "long_keys"))
   expect_length(derived_headers(bytes), 97L)
   expect_identical(rws_unserialize(bytes), x)
 
@@ -946,12 +942,12 @@ test_that("a key over 24 MiB needs bit 43 only for a block past them, and counts
   n <- 3276800L
   x <- list(as.double(ints[1:n]), ints[1:n] %% 100L)
   bytes <- rws_serialize(x, "compact")
-  expect_true(has_feature(bytes, 43))
+  expect_true(has_feature(bytes, "long_keys"))
   expect_length(derived_headers(bytes), 50L)
   expect_identical(rws_unserialize(bytes), x)
   x <- list(ints[1:n], as.double(ints[1:n] %% 100L))
   bytes <- rws_serialize(x, "compact")
-  expect_false(has_feature(bytes, 43))
+  expect_false(has_feature(bytes, "long_keys"))
   expect_length(derived_headers(bytes), 100L)
   expect_identical(rws_unserialize(bytes), x)
 
@@ -967,7 +963,7 @@ test_that("a key over 24 MiB needs bit 43 only for a block past them, and counts
   noisy[past] <- rnorm(length(past))
   x <- list(key, noisy)
   bytes <- rws_serialize(x, "compact")
-  expect_false(has_feature(bytes, 43))
+  expect_false(has_feature(bytes, "long_keys"))
   expect_length(derived_headers(bytes), 96L)
   expect_identical(rws_unserialize(bytes), x)
 
@@ -979,7 +975,7 @@ test_that("a key over 24 MiB needs bit 43 only for a block past them, and counts
     x <- list(key, rnorm(gap), derived)
     bytes <- rws_serialize(x, "compact")
     expect_length(derived_headers(bytes), if (gap < 1024L) 100L else 0L)
-    expect_identical(has_feature(bytes, 43), gap < 1024L)
+    expect_identical(has_feature(bytes, "long_keys"), gap < 1024L)
     expect_identical(rws_unserialize(bytes), x)
   }
 
@@ -987,7 +983,7 @@ test_that("a key over 24 MiB needs bit 43 only for a block past them, and counts
   # and refers to no more of it from then on.
   x <- list(key, base::sum, derived)
   bytes <- rws_serialize(x, "compact")
-  expect_false(has_feature(bytes, 43))
+  expect_false(has_feature(bytes, "long_keys"))
   expect_length(derived_headers(bytes), 96L)
   expect_identical(history_copies(x, "compact"), 24 * 2^20)
   expect_identical(rws_unserialize(bytes), x)
@@ -1000,7 +996,7 @@ test_that("a key over 24 MiB needs bit 43 only for a block past them, and counts
   expect_true(is_altrep(deferred))
   x <- list(deferred, key, derived)
   bytes <- rws_serialize(x, "compact")
-  expect_true(has_feature(bytes, 43))
+  expect_true(has_feature(bytes, "long_keys"))
   expect_identical(read_copies(bytes), 2 * 8 * length(key) + 4 * 2048)
   expect_identical(rws_unserialize(bytes), x)
 })
@@ -1014,7 +1010,7 @@ test_that("a key keeps no more than its first 64 MiB", {
   key <- as.double(sample(0:255, 64 * 2^20 / 8 + 32768, TRUE))
   x <- list(key, key %% 100)
   bytes <- rws_serialize(x, "compact")
-  expect_true(has_feature(bytes, 43))
+  expect_true(has_feature(bytes, "long_keys"))
   expect_length(derived_headers(bytes), 256L)
   expect_identical(rws_unserialize(bytes), x)
 })
@@ -1038,7 +1034,7 @@ test_that("tables are written only ahead of blocks that use them", {
     x <- list(key, base)
     Sys.setenv(RWS_DERIVED = 0)
     before <- rws_serialize(x, "compact")
-    expect_true(has_feature(before, 23))
+    expect_true(has_feature(before, "matrix_rows"))
     Sys.setenv(RWS_DERIVED = 1)
     expect_identical(rws_serialize(x, "compact"), before)
   }
@@ -1056,7 +1052,7 @@ test_that("tables are written only ahead of blocks that use them", {
   expect_lt(length(before), length(plain) / 2)
   Sys.setenv(RWS_DERIVED = 1)
   bytes <- rws_serialize(x, "compact")
-  expect_true(has_feature(bytes, 40))
+  expect_true(has_feature(bytes, "recycled"))
   expect_identical(bytes[derived_headers(bytes)], as.raw(rep(11, 4)))
   expect_lt(length(bytes), length(before) / 2 + 512)
   expect_identical(rws_unserialize(bytes), x)
@@ -1076,24 +1072,23 @@ test_that("recycled tables leave a run of text unbroken", {
   x <- list(m, text, sweep(m, 2, rnorm(8)), substr(text, 5000, 45000))
   Sys.setenv(RWS_DERIVED = 0)
   before <- rws_serialize(x, "compact")
-  expect_true(has_feature(before, 38))
+  expect_true(has_feature(before, "prefix_runs"))
   Sys.setenv(RWS_DERIVED = 1)
   bytes <- rws_serialize(x, "compact")
-  expect_true(has_feature(bytes, 40))
-  expect_true(has_feature(bytes, 38))
+  expect_true(has_feature(bytes, "recycled"))
+  expect_true(has_feature(bytes, "prefix_runs"))
   expect_lt(length(bytes), length(before))
   expect_identical(rws_unserialize(bytes), x)
 })
 
 test_that("recycled tables have decoding examples and check what precedes them", {
   header <- file_header(rws_serialize(1L, TRUE))
-  header[extension_bytes[1]] <- as.raw(64)
-  header[flags_byte + 5L] <- as.raw(1)
+  header <- set_features(header, "derived", "recycled")
   big <- .Machine$double.xmax
   key <- rep(c(1 + 2^-27, -101, 0, 101, big, NA, Inf, -0), 256)
   less <- c(2^-27, -big, 0.5)
   over <- c(3, 0, -0.25)
-  marker <- as.raw(c(0xf6, rep(0xff, 8), 0x01))
+  marker <- as.raw(c(0xf7, rep(0xff, 8), 0x01))
   vector <- function(x) c(as.raw(0x0d), varints(length(x)), writeBin(x, raw()))
   # The length of the vector comes ahead of the entries.
   tables <- function(which, step, entries, values, length = as.raw(16)) {
@@ -1165,11 +1160,9 @@ test_that("recycled tables have decoding examples and check what precedes them",
   whole <- c(as.raw(c(0x91, 2)), vector(key), as.raw(0x8c), tables(3, 2, 3, c(less, over), length = as.raw(32)))
   expect_error(rws_unserialize(stream(whole, block(), filter = 0xe0)), "invalid recycled table")
 
-  unmarked <- header
-  unmarked[flags_byte + 5L] <- as.raw(0)
+  unmarked <- set_features(header, "recycled", value = FALSE)
   expect_error(read(both, bits = unmarked), "invalid recycled table")
   expect_error(read(as.raw(16), bits = unmarked), "invalid column transform")
-  unmarked <- header
-  unmarked[extension_bytes[1]] <- as.raw(0)
+  unmarked <- set_features(header, "derived", value = FALSE)
   expect_error(read(both, bits = unmarked), "recycled tables require derived columns")
 })

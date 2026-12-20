@@ -18,7 +18,7 @@ allocation for small lists. The trial needs at least 4 KiB of eligible
 data after that and roughly one payload per 96 bytes. A sparser trial
 nearly doubled save time on the model list below without saving space.
 The writer compares sizes including the map and all headers. Only a
-winning block sets feature bit 21. Older readers reject such a stream
+winning block sets feature bit 11. Older readers reject such a stream
 before loading any bindings.
 
 The reader restores the original bytes of one block before it reads

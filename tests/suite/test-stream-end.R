@@ -178,9 +178,8 @@ test_that("the digest covers the header, which it hashes last", {
   # Frame cells are a feature that a reader knows, which nothing here uses.
   for (mode in c("none", "balanced")) {
     bytes <- rws_serialize(1:10, mode)
-    expect_false(has_feature(bytes, 15L))
-    marked <- bytes
-    marked[flags_byte + 1L] <- xor(bytes[flags_byte + 1L], as.raw(0x80))
+    expect_false(has_feature(bytes, "frame_cells"))
+    marked <- set_features(bytes, "frame_cells")
     expect_identical(rws_unserialize(redigest(marked)), 1:10)
 
     expect_error(rws_unserialize(marked), "checksum mismatch")

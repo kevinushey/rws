@@ -53,8 +53,7 @@ test_that("frame cells require the format extension and a plain environment", {
   at <- length(file_header(bytes)) + 4L
   expect_identical(bytes[at + 0:2], as.raw(c(4, 2, 0)))
 
-  bad <- bytes
-  bad[extension_bytes[1]] <- bad[extension_bytes[1]] & as.raw(0x7f)
+  bad <- set_features(bytes, "frame_cells", value = FALSE)
   expect_error(rws_unserialize(redigest(bad)), "invalid environment flags")
   bad <- bytes
   bad[at] <- as.raw(6)

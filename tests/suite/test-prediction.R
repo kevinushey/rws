@@ -56,7 +56,7 @@ check_prediction <- function(x, method) {
   Sys.unsetenv("RWS_PREDICT")
   y <- rws_unserialize(bytes)
   expect_true(identical(x, y, num.eq = FALSE, single.NA = FALSE))
-  bytes[extension_bytes] <- before[extension_bytes]
+  bytes <- set_features(bytes, "predict", value = FALSE)
   expect_error(rws_unserialize(redigest(bytes)), "unknown block filter")
   y
 }
@@ -161,7 +161,7 @@ test_that("prediction competes with subdivision in both compression modes", {
   bytes <- rws_serialize(later)
   blocks <- written_blocks(bytes)
   at <- blocks$payload[blocks$filter == "predict"]
-  expect_true(has_feature(bytes, 5))
+  expect_true(has_feature(bytes, "payloads"))
   expect_identical(bytes[at + 1L], as.raw(c(1, 1, 1, 5)))
   expect_identical(bytes, written_bytes(later, TRUE))
   expect_identical(rws_unserialize(bytes), later)
@@ -207,7 +207,7 @@ test_that("only the last twenty eligible literal payloads supply keys", {
   Sys.setenv(RWS_DEDUP_PAYLOADS = 1)
   repeated <- c(earlier, list(key), later[1:19], list(later[[5]][], values))
   bytes <- rws_serialize(repeated, TRUE)
-  expect_true(has_feature(bytes, 5))
+  expect_true(has_feature(bytes, "payloads"))
   expect_identical(.Call(rws:::r_rws_diagnostics, repeated)[["lookup"]], 1)
   expect_identical(rws_unserialize(bytes), repeated)
   expect_serialized_as_written(repeated, TRUE)
@@ -248,7 +248,7 @@ test_that("prediction history stays synchronized on long tails", {
 
 test_that("prediction blocks require valid keys, strides and residuals", {
   header <- file_header(rws_serialize(1L, TRUE))
-  header[extension_bytes[1]] <- as.raw(16)
+  header <- set_features(header, "predict")
   block <- function(method = 0, keys = c(0, 0, 0), parameter = 1L,
                     special = raw(8), frame = zstd_frame(raw(64)), columns = list()) {
     # Precede the predicted vector with literal key columns in a list.

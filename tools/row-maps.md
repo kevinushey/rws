@@ -3,7 +3,7 @@
 Compact mode looks for a common selection in earlier integer and double
 columns. Set `RWS_ROW_MAPS=0` to skip this trial or `RWS_ROW_MAPS=1` to
 try it in balanced mode. Fast and uncompressed writes skip it. Readers
-need no switch. A file uses feature bit 30 only when it contains a row
+need no switch. A file uses feature bit 35 only when it contains a row
 map, and bit 36 only when it pins the sources of one (see below), so
 older readers reject such a file before restoring any bindings.
 
@@ -71,8 +71,8 @@ could be the source of a [matrix selection](matrix-selections.md), the writer ca
 keep up to 32 snapshots totalling 48 MiB. Derived predictors still see
 only the first 16 keys within 24 MiB. Each literal counts at most
 24 MiB, though it can keep up to 64 MiB of itself in a file that sets
-bit 43. The reader keeps the extended history from the start of the
-file when bit 30, 36 or 41 is set. Keys are numbered newest first, so
+bit 31. The reader keeps the extended history from the start of the
+file when bit 35, 36 or 41 is set. Keys are numbered newest first, so
 any extra older keys on read cannot change the slot of a referenced
 column. The columns written
 through a map take up to another 24 MiB outside these limits: on write

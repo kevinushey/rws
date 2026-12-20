@@ -1444,10 +1444,9 @@ static unsigned transform_candidates(rws_writer* w, uint8_t kind, size_t n, cons
   unsigned count = 0;
   out[count++] = (candidate) { STEPS, 0, NULL, 0 };
 
-  /* A difference needs the derived history on both sides, and the reader
-     keeps it only for a file with bit 14: which a writer that keeps no
-     derived blocks would set only here, so that its reader's near keys
-     for a QR matrix would differ from its own. */
+  /* A difference needs the derived history on both sides. Setting
+     RWS_VERSION_DERIVED here when the writer keeps no derived keys would
+     give the reader different near keys for a QR matrix. */
   if (!w->histories.derive)
     return count;
 

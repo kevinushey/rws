@@ -896,7 +896,7 @@ static int check_matrix_poll(SEXP object, SEXP matrix, int expect_event, int exp
   stop_hook();
   event_target = R_NilValue;
 
-  int wide = (header_features(bytes) & (1u << 26)) != 0;
+  int wide = (header_features(bytes) & (UINT64_C(1) << 39)) != 0;
   int failed = event_called != expect_event || wide != expect_wide;
   if (failed)
     printf("FAILED: expected event %d and wide layout %d, got %d and %d\n",
@@ -1056,7 +1056,7 @@ static int qr_rounding_fails(void)
      it has no call to tell. A C library whose fma() rounds once is
      enough for that; without one, the read below is of ordinary blocks. */
   volatile double e = DBL_EPSILON;
-  if (fma(1 + e, 1 + e, e / 2) == 1 + 3 * e && !(header_features(bytes) >> 45 & 1)) {
+  if (fma(1 + e, 1 + e, e / 2) == 1 + 3 * e && !(header_features(bytes) >> 42 & 1)) {
     printf("FAILED: a QR matrix was not replayed\n");
     failed = 1;
   }
@@ -1103,7 +1103,7 @@ static int coded_read_poll_fails(void)
   ));
   SEXP bytes = PROTECT(rws_serialize(x, &compact));
   int failed = 0;
-  if (!(header_features(bytes) >> 46 & 1)) {
+  if (!(header_features(bytes) >> 43 & 1)) {
     printf("FAILED: a column of doubles was not coded from its contexts\n");
     failed = 1;
   }
@@ -1353,8 +1353,8 @@ static int rounding_fails(void)
      numbers that must retain positive zero. A reader may refuse the
      decimals under directed rounding, but must read the last two. */
   uint64_t flags[] = {
-    0, 1u << 18, 1u << 8, 1u << 19, 1u << 10, 1u << 13, UINT64_C(1) << 35, UINT64_C(1) << 40,
-    UINT64_C(1) << 48, 0
+    0, 1u << 15, 1u << 16, 1u << 21, 1u << 18, 1u << 24, 1u << 26,
+    UINT64_C(1) << 32, UINT64_C(1) << 45, 0
   };
   int compare_bits = 3; /* num.eq = FALSE, single.NA = FALSE, including on R 3.6 */
   int modes[] = {

@@ -352,7 +352,7 @@ static void write_payload_reference(rws_writer* w, unsigned slot, size_t size, u
     w->versions |= RWS_VERSION_TRANSPOSE;
   else
     w->flags |= RWS_HEADER_PAYLOADS;
-  rws_put_varint(w, rows ? RWS_TRANSPOSE_MARKER : UINT64_MAX);
+  rws_put_varint(w, rows ? RWS_TRANSPOSE_MARKER : RWS_PAYLOAD_MARKER);
   rws_put_u8(w, (uint8_t) slot);
   if (rows)
     rws_put_varint(w, rows);
@@ -2326,7 +2326,7 @@ static bool needs_frame_cells(SEXP frame)
    supplied pairlist and cannot have been assigned an immediate by name. */
 static void write_frame_cells(rws_writer* w, SEXP frame)
 {
-  w->versions |= RWS_VERSION_FRAME_CELLS;
+  w->flags |= RWS_HEADER_FRAME_CELLS;
   R_xlen_t remaining = Rf_xlength(frame);
   rws_put_varint(w, (uint64_t) remaining);
   SEXP probe = PROTECT(binding_probe(w, RWS_USE_FRAME_CELLS));

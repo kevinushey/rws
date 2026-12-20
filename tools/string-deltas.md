@@ -13,7 +13,7 @@ An unusual order outside the sample can still make the file larger.
 Set `RWS_STRING_DELTAS=0` to disable the sample in all three modes.
 Uncompressed writes always use ordinary references.
 
-Feature bit 25 permits the length marker `UINT64_MAX - 3` on a character
+Feature bit 14 permits the length marker `UINT64_MAX - 3` on a character
 vector, followed by the actual length. The low bit of each string header
 still distinguishes references from literals. The remaining bits of a
 reference hold the zigzag encoding of the step modulo 2^32 from the

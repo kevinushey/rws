@@ -18,8 +18,8 @@ test_that("doubles that are floats are written as 32-bit keys without changing b
     Sys.unsetenv("RWS_FLOAT32")
     after <- rws_serialize(x, mode)
     expect_lt(length(after), length(before))
-    expect_false(has_feature(before, 11))
-    expect_true(has_feature(after, 11))
+    expect_false(has_feature(before, "float32"))
+    expect_true(has_feature(after, "float32"))
     expect_true(identical(after, written_bytes(x, mode)))
     blocks <- written_blocks(after)
     float32 <- blocks$filter == "float32"
@@ -28,7 +28,7 @@ test_that("doubles that are floats are written as 32-bit keys without changing b
       expect_identical(as.integer(after[blocks$payload[float32]]), rep(1L, 3))
     expect_true(identical(writeBin(x, raw()), writeBin(rws_unserialize(after), raw())))
   }
-  expect_false(has_feature(rws_serialize(x, "fast"), 11))
+  expect_false(has_feature(rws_serialize(x, "fast"), "float32"))
 
   bytes <- rws_serialize(x, TRUE)
   blocks <- written_blocks(bytes)
@@ -40,7 +40,7 @@ test_that("doubles that are floats are written as 32-bit keys without changing b
   # Two doubles that are not floats leave nothing to stand for one of them.
   y <- x[1:32768]
   y[c(10, 20)] <- c(NA, 0.1)
-  expect_false(has_feature(rws_serialize(y, "compact"), 11))
+  expect_false(has_feature(rws_serialize(y, "compact"), "float32"))
   expect_true(identical(writeBin(y, raw()), writeBin(rws_unserialize(rws_serialize(y, "compact")), raw())))
 
   # The float whose key is reserved is itself the one exception.
@@ -48,11 +48,11 @@ test_that("doubles that are floats are written as 32-bit keys without changing b
   z <- x[1:32768]
   z[c(10, 20)] <- reserved
   bytes <- rws_serialize(z, "compact")
-  expect_true(has_feature(bytes, 11))
+  expect_true(has_feature(bytes, "float32"))
   expect_true(identical(writeBin(z, raw()), writeBin(rws_unserialize(bytes), raw())))
   z[30] <- NA
   bytes <- rws_serialize(z, "compact")
-  expect_false(has_feature(bytes, 11))
+  expect_false(has_feature(bytes, "float32"))
   expect_true(identical(writeBin(z, raw()), writeBin(rws_unserialize(bytes), raw())))
 })
 
@@ -91,7 +91,7 @@ test_that("a double is a float only when narrowing loses no bit", {
     y[20] <- value
     for (mode in c("balanced", "compact")) {
       bytes <- rws_serialize(y, mode)
-      expect_identical(has_feature(bytes, 11), float)
+      expect_identical(has_feature(bytes, "float32"), float)
       expect_true(identical(writeBin(y, raw()), writeBin(rws_unserialize(bytes), raw())))
     }
   }
@@ -160,8 +160,7 @@ test_that("float32 blocks are rejected when their header or payload is invalid",
   bad <- after
   bad[method] <- as.raw(0xb1)
   expect_error(rws_unserialize(redigest(bad)), "invalid stored filter block")
-  bad <- after
-  bad[extension_bytes[1]] <- as.raw(bitwAnd(as.integer(bad[extension_bytes[1]]), 0xf7))
+  bad <- set_features(after, "float32", value = FALSE)
   expect_error(rws_unserialize(redigest(bad)), "unknown block filter")
 })
 
@@ -185,7 +184,7 @@ test_that("float32 blocks decode known codes in little-endian planes", {
   # following elements are +1. Differences start from the key of +0.
   # Construct both methods' codes independently of the writer.
   header <- file_header(rws_serialize(1L, TRUE))
-  header[extension_bytes[1]] <- as.raw(8)
+  header <- set_features(header, "float32")
   expected <- c(-1, -0, 0, 1, NA, 2^-149, Inf, rep(1, 121))
   check <- function(method, words, frames) {
     codes <- matrix(raw(512), nrow = 128)
@@ -256,8 +255,8 @@ test_that("arrays take differences a stride back where a later dimension changes
     Sys.unsetenv("RWS_FLOAT32_STRIDES")
     after <- rws_serialize(x, mode)
     expect_lt(length(after), 0.8 * length(before))
-    expect_false(has_feature(before, 34))
-    expect_true(has_feature(after, 34))
+    expect_false(has_feature(before, "float32_strides"))
+    expect_true(has_feature(after, "float32_strides"))
     expect_true(identical(after, written_bytes(x, mode)))
     expect_identical(float32_strides(after), c(40L, 40L))
     expect_true(identical(rws_unserialize(after), x, num.eq = FALSE, single.NA = FALSE))
@@ -398,9 +397,8 @@ test_that("float32 stride blocks are rejected when their stride or feature is in
   bad[at + 9:12] <- writeBin(length(x) - 1L, raw(), endian = "little")
   expect_error(rws_unserialize(redigest(bad)), NA)
 
-  # Without bit 34 the method is unknown.
-  bad <- after
-  bad[flags_byte + 4L] <- as.raw(0)
+  # Without bit 20 the method is unknown.
+  bad <- set_features(after, "float32_strides", value = FALSE)
   expect_error(rws_unserialize(redigest(bad)), "invalid float32 block")
   bad <- after
   bad[at] <- as.raw(3L)
@@ -413,8 +411,7 @@ test_that("float32 stride blocks decode known codes", {
   # place. The rest differ from the key four back: 2 from 1, 2 from 2,
   # 1 from the key of 2 that NA left, -1 from 1. Then all repeat.
   header <- file_header(rws_serialize(1L, TRUE))
-  header[extension_bytes[1]] <- as.raw(8)
-  header[flags_byte + 4L] <- as.raw(4)
+  header <- set_features(header, "float32", "float32_strides")
   expected <- c(1, 2, NA, 1, rep(c(2, 2, 1, -1), 31))
   words <- c("7f000000", "01000000", "ffffffff", "00ffffff", "01000000", "00000000", "00ffffff", "fe000001", rep("00000000", 120))
   codes <- matrix(raw(512), nrow = 128)

@@ -12,16 +12,16 @@ test_that("mixed hex and UUID keys pack alongside references and other strings",
     Sys.unsetenv("RWS_HEX")
     bytes <- rws_serialize(x, mode)
     expect_lt(length(bytes), length(before) * 0.90)
-    expect_true(has_feature(bytes, 32))
+    expect_true(has_feature(bytes, "hex"))
     expect_identical(bytes, written_bytes(x, mode))
     out <- rws_unserialize(bytes)
     expect_identical(out, x)
     expect_identical(Encoding(out[[2]]), Encoding(ids))
     expect_true(same_object(out[[2]], out[[4]]))
   }
-  expect_false(has_feature(rws_serialize(ids, "fast"), 32))
+  expect_false(has_feature(rws_serialize(ids, "fast"), "hex"))
   blocks <- written_blocks(rws_serialize(ids, "balanced"))
-  packed <- blocks$method == 8
+  packed <- blocks$method == 6
   expect_true(any(packed))
   stats <- .Call(rws:::r_rws_diagnostics, ids)
   expect_identical(stats[["packed_blocks"]], as.numeric(sum(packed)))
@@ -36,7 +36,7 @@ test_that("a mostly uniform column can beat fixed-width planes", {
   ids[plain] <- gsub("-", "", ids[plain], fixed = TRUE)
   x <- list(ids, ids[seq(20, 10000, 20)], toupper(ids))
   bytes <- rws_serialize(x, "compact")
-  expect_true(has_feature(bytes, 32))
+  expect_true(has_feature(bytes, "hex"))
   expect_identical(rws_unserialize(bytes), x)
 })
 
@@ -51,7 +51,7 @@ test_that("hex packing preserves split keys, literal runs and foreign bytes", {
                     paste0(strrep("b", 31), "A"), strrep("-", 36), binary,
                     NA_character_, intToUtf8(233), "0")
   bytes <- rws_serialize(ids, "compact")
-  expect_true(sum(written_blocks(bytes)$method == 8) >= 2)
+  expect_true(sum(written_blocks(bytes)$method == 6) >= 2)
   out <- rws_unserialize(bytes)
   expect_identical(out, ids)
   expect_identical(Encoding(out), Encoding(ids))
@@ -73,18 +73,18 @@ test_that("hex blocks require their feature and complete key and literal streams
   scope_envvars(compression_switches)
   set.seed(8)
   bytes <- rws_serialize(hex_keys(1000L))
-  expect_true(has_feature(bytes, 32))
+  expect_true(has_feature(bytes, "hex"))
   header <- file_header(bytes)
-  bytes[flags_byte + 4L] <- as.raw(0)
+  bytes <- set_features(bytes, "hex", value = FALSE)
   expect_error(rws_unserialize(redigest(bytes)), "invalid hex block")
 
   u32 <- function(x) writeBin(as.integer(x), raw(), endian = "little")
-  block <- function(commands, offset = 24L, n = 34L, method = 8L) {
+  block <- function(commands, offset = 24L, n = 34L, method = 6L) {
     data <- c(u32(offset), u32(length(commands)), raw(16L), zstd_frame(as.raw(commands)))
     with_digest(c(header, varints(n), as.raw(method), varints(length(data)), data))
   }
   # A filtered block is rejected before the incomplete literal run.
-  expect_error(rws_unserialize(block(5, method = 0x18, n = 64)), "invalid hex block")
+  expect_error(rws_unserialize(block(5, method = 0x16, n = 64)), "invalid hex block")
   expect_error(rws_unserialize(block(1, offset = 25, n = 64)), "invalid hex block")
   expect_error(rws_unserialize(block(1, offset = 8, n = 64)), "invalid hex block")
   expect_error(rws_unserialize(block(1, offset = 104, n = 64)), "invalid hex block")
@@ -95,7 +95,7 @@ test_that("hex blocks require their feature and complete key and literal streams
 
 test_that("a hex block restores all four styles in key order", {
   header <- file_header(rws_serialize(1, "balanced"))
-  header[flags_byte + 4L] <- as.raw(1)
+  header <- set_features(header, "hex")
   id <- "0123456789abcdef0123456789abcdef"
   uuid <- "01234567-89ab-cdef-0123-456789abcdef"
   key <- rep(as.raw(seq(1, 255, by = 34)), 2)
@@ -105,7 +105,7 @@ test_that("a hex block restores all four styles in key order", {
   block <- function(n, keys = 4L) {
     offset <- 8L + 16L * keys
     data <- c(writeBin(c(offset, length(commands)), raw(), endian = "little"), rep(key, keys), frame)
-    with_digest(c(header, varints(n), as.raw(8), varints(length(data)), data))
+    with_digest(c(header, varints(n), as.raw(6), varints(length(data)), data))
   }
   expect_identical(rws_unserialize(block(147)), c(id, uuid, toupper(id), toupper(uuid)))
   # The final dashed key ends at 146, and the literal end marker at 147.

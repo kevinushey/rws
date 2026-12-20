@@ -17,7 +17,7 @@ test_that("compact finds repeated groups in dictionary and numeric columns", {
     Sys.setenv(RWS_GROUP_LOOKUP = 1)
     bytes <- rws_serialize(x, "compact")
     expect_lt(length(bytes), length(before))
-    expect_true(has_feature(bytes, 12))
+    expect_true(has_feature(bytes, "predict"))
     expect_true(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE))
     expect_serialized_as_written(x, "compact")
     blocks <- written_blocks(bytes)
@@ -77,7 +77,7 @@ test_that("group lookup preserves exceptions, attributes and shared columns", {
   expect_true(identical(rws_unserialize(bytes), first, num.eq = FALSE, single.NA = FALSE))
 
   bytes <- rws_serialize(x, "compact")
-  expect_true(has_feature(bytes, 12))
+  expect_true(has_feature(bytes, "predict"))
   out <- rws_unserialize(bytes)
   expect_true(identical(out, x, num.eq = FALSE, single.NA = FALSE, attrib.as.set = FALSE))
   expect_true(same_object(out[[1]]$label, out[[2]]))
@@ -128,7 +128,7 @@ test_that("a marginal dictionary win does not activate prediction history", {
   before <- rws_serialize(x, "compact")
   Sys.unsetenv("RWS_GROUP_LOOKUP")
   bytes <- rws_serialize(x, "compact")
-  expect_false(has_feature(bytes, 12))
+  expect_false(has_feature(bytes, "predict"))
   expect_true(identical(bytes, before))
 })
 

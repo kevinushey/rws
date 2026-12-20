@@ -6,10 +6,10 @@ fixture_dir <- file.path("fixtures", "v1")
 fixture_path <- function(name) file.path(fixture_dir, paste0(name, ".rws"))
 
 # Read the bitmap independently of the current writer.
-fixture_features <- function(file) {
+fixture_header <- function(file) {
   bytes <- readBin(file, "raw", 11L + 255L)
   expect_identical(bytes[10], as.raw(1))
-  bytes[11L + seq_len(as.integer(bytes[11]))]
+  bytes[seq_len(bitmap_end(bytes))]
 }
 
 read_fixture <- function(name) {
@@ -30,29 +30,36 @@ test_that("version 1 fixtures match their manifest and cover all features", {
   known <- .Call(rws:::r_rws_format_features)
   covered <- raw(length(known))
   for (file in files) {
-    bits <- fixture_features(file)
+    header <- fixture_header(file)
+    bits <- header[flags_byte:bitmap_end(header)]
     i <- seq_along(bits)
     covered[i] <- covered[i] | bits
   }
   expect_identical(covered, known)
+  expect_identical(unname(feature_bits), seq_along(feature_bits) - 1L)
+  expect_identical(which(as.logical(rawToBits(known))) - 1L, unname(feature_bits))
 })
 
 # The first byte of each prediction, column or float32 payload selects a
 # method. The header alone cannot tell us which of a family's methods we
 # decoded.
-test_that("version 1 fixtures cover the prediction, column and float32 methods", {
-  predictions <- columns <- float32 <- integer()
+test_that("version 1 fixtures cover every block codec, filter and payload method", {
+  methods <- predictions <- columns <- float32 <- integer()
   for (file in list.files(fixture_dir, pattern = "[.]rws$", full.names = TRUE)) {
     bytes <- readBin(file, "raw", file.size(file))
-    if (!has_feature(bytes, 0))
+    if (!has_feature(bytes, "blocks"))
       next
 
     blocks <- written_blocks(bytes)
-    methods <- function(filter) as.integer(bytes[blocks$payload[blocks$filter == filter]])
-    predictions <- c(predictions, methods("predict"))
-    columns <- c(columns, methods("column"))
-    float32 <- c(float32, methods("float32"))
+    methods <- c(methods, blocks$method)
+    payload_methods <- function(filter) as.integer(bytes[blocks$payload[blocks$filter == filter]])
+    predictions <- c(predictions, payload_methods("predict"))
+    columns <- c(columns, payload_methods("column"))
+    float32 <- c(float32, payload_methods("float32"))
   }
+  expect_setequal(methods %% 16L, 0:6)  # Codecs, including the extended filter escape
+  expect_setequal(methods %/% 16L, 0:15)
+  expect_setequal(methods[methods %% 16L == 2L], 0x02L) # Per-element scales
   expect_setequal(predictions, 0:5) # Predictors 0..3 and ordered differences 4..5
   expect_setequal(columns, 0:12)    # Column transforms 0..5 and derived columns 6..12
   expect_setequal(float32, 0:2)     # Keys, their differences and those a stride back
@@ -169,9 +176,9 @@ test_that("an earlier writer's wrapper reached from inside the list it wraps nee
 })
 
 test_that("reads a large payload from the extended history", {
-  bits <- fixture_features(fixture_path("payload-window"))
-  expect_identical(bits[4] & as.raw(0x10), as.raw(0x10))
-  expect_identical(bits[1] & as.raw(0xa0), as.raw(0x20))
+  header <- fixture_header(fixture_path("payload-window"))
+  expect_true(has_feature(header, "payloads"))
+  expect_true(has_feature(header, "payload_window"))
   expected <- fixture_payload_window()
   for (out in read_fixture("payload-window")) {
     expect_identical(out, expected)
@@ -191,8 +198,8 @@ test_that("payload references keep separate vectors distinct", {
 })
 
 test_that("hex blocks keep the original digits, punctuation, references and exceptions", {
-  bits <- fixture_features(fixture_path("hex"))
-  expect_identical(bits[5] & as.raw(1), as.raw(1))
+  header <- fixture_header(fixture_path("hex"))
+  expect_true(has_feature(header, "hex"))
   for (out in read_fixture("hex"))
     expect_identical(out, fixture_hex())
 })
@@ -226,8 +233,8 @@ test_that("lookup uses the oldest slot and shifts keys between dictionary blocks
 })
 
 test_that("restores row selections and independent columns", {
-  bits <- fixture_features(fixture_path("row-maps"))
-  expect_identical(bits[4] & as.raw(64), as.raw(64))
+  header <- fixture_header(fixture_path("row-maps"))
+  expect_true(has_feature(header, "row_maps"))
   for (out in read_fixture("row-maps")) {
     expect_identical(out, fixture_row_maps())
     expect_true(same_object(out[[2]]$id, out[[4]]))
@@ -238,9 +245,9 @@ test_that("restores row selections and independent columns", {
 })
 
 test_that("pins the sources of a selection in a full history", {
-  bits <- fixture_features(fixture_path("row-pins"))
-  expect_identical(bits[4] & as.raw(64), as.raw(64))
-  expect_identical(bits[5] & as.raw(16), as.raw(16))
+  header <- fixture_header(fixture_path("row-pins"))
+  expect_true(has_feature(header, "row_maps"))
+  expect_true(has_feature(header, "row_pins"))
   for (out in read_fixture("row-pins"))
     expect_identical(out, fixture_row_pins())
 })
@@ -254,9 +261,8 @@ check_fixture("strings", fixture_strings())
 test_that("a prefix reaches back past a block with a filter", {
   file <- fixture_path("prefix-runs")
   bytes <- readBin(file, "raw", file.size(file))
-  bits <- fixture_features(file)
-  expect_identical(bits[3] & as.raw(2), as.raw(2))
-  expect_identical(bits[5] & as.raw(64), as.raw(64))
+  expect_true(has_feature(bytes, "prefix"))
+  expect_true(has_feature(bytes, "prefix_runs"))
 
   # The text, the integers and the text again, which names the first.
   blocks <- written_blocks(bytes)
@@ -273,10 +279,9 @@ check_fixture("wide-rows", fixture_wide_rows())
 test_that("a payload reference is the key of the column after it", {
   file <- fixture_path("reference-columns")
   bytes <- readBin(file, "raw", file.size(file))
-  bits <- fixture_features(file)
-  expect_identical(bits[1] & as.raw(32), as.raw(32))
-  expect_identical(bits[2] & as.raw(32), as.raw(32))
-  expect_identical(bits[5] & as.raw(128), as.raw(128))
+  expect_true(has_feature(bytes, "payloads"))
+  expect_true(has_feature(bytes, "columns"))
+  expect_true(has_feature(bytes, "reference_columns"))
 
   # One linear block, from the newest key.
   blocks <- written_blocks(bytes)
@@ -293,9 +298,8 @@ test_that("a payload reference is the key of the column after it", {
 test_that("a row dictionary restores vectors as single columns", {
   file <- fixture_path("vector-dictionary")
   bytes <- readBin(file, "raw", file.size(file))
-  bits <- fixture_features(file)
-  expect_identical(bits[3] & as.raw(128), as.raw(128))
-  expect_identical(bits[5] & as.raw(2), as.raw(2))
+  expect_true(has_feature(bytes, "matrix_rows"))
+  expect_true(has_feature(bytes, "matrix_column"))
   # The matrix marker, then 1,024 rows and one column, for both widths.
   layout <- as.raw(c(254, rep(255, 8), 1, 128, 8, 1))
   expect_length(grepRaw(layout, bytes, fixed = TRUE, all = TRUE), 2L)
@@ -308,8 +312,8 @@ test_that("a row dictionary restores vectors as single columns", {
 })
 
 test_that("reuses a mask across widths and preserves sharing", {
-  bits <- fixture_features(fixture_path("masks"))
-  expect_identical(bits[3] & as.raw(0x10), as.raw(0x10))
+  header <- fixture_header(fixture_path("masks"))
+  expect_true(has_feature(header, "missing_masks"))
   expected <- fixture_masks()
   for (out in read_fixture("masks")) {
     expect_true(same_object(out[[2L]], out[[3L]]))
@@ -355,8 +359,8 @@ if (packs_decimals()) {
 }
 
 test_that("decodes columns coded from their contexts", {
-  bits <- fixture_features(fixture_path("contexts"))
-  expect_identical(bits[6] & as.raw(0x40), as.raw(0x40))
+  header <- fixture_header(fixture_path("contexts"))
+  expect_true(has_feature(header, "contexts"))
   expected <- fixture_contexts()
   for (out in read_fixture("contexts")) {
     expect_true(identical(out, expected, num.eq = FALSE, single.NA = FALSE, attrib.as.set = FALSE))
@@ -365,8 +369,9 @@ test_that("decodes columns coded from their contexts", {
 })
 
 test_that("decodes a coded dictionary of more strings than any other dictionary", {
-  bits <- fixture_features(fixture_path("large-contexts"))
-  expect_identical(bits[6] & as.raw(0xc0), as.raw(0xc0))
+  header <- fixture_header(fixture_path("large-contexts"))
+  expect_true(has_feature(header, "contexts"))
+  expect_true(has_feature(header, "large_contexts"))
   expected <- fixture_large_contexts()
   for (out in read_fixture("large-contexts")) {
     expect_true(identical(out, expected, num.eq = FALSE, single.NA = FALSE, attrib.as.set = FALSE))
@@ -375,20 +380,19 @@ test_that("decodes a coded dictionary of more strings than any other dictionary"
 })
 
 test_that("decodes columns coded from their steps and differences", {
-  # bits 14, 37, 46 and 48
-  bits <- fixture_features(fixture_path("context-steps"))
-  expect_identical(bits[2] & as.raw(0x40), as.raw(0x40))
-  expect_identical(bits[5] & as.raw(0x20), as.raw(0x20))
-  expect_identical(bits[6] & as.raw(0x40), as.raw(0x40))
-  expect_identical(bits[7] & as.raw(0x01), as.raw(0x01))
+  header <- fixture_header(fixture_path("context-steps"))
+  expect_true(has_feature(header, "derived"))
+  expect_true(has_feature(header, "mapped_keys"))
+  expect_true(has_feature(header, "contexts"))
+  expect_true(has_feature(header, "context_steps"))
   expected <- list(events = fixture_context_steps(), mapped = fixture_mapped_steps())
   for (out in read_fixture("context-steps"))
     expect_true(identical(out, expected, num.eq = FALSE, single.NA = FALSE, attrib.as.set = FALSE))
 })
 
 test_that("restores rows and columns selected from an earlier matrix", {
-  bits <- fixture_features(fixture_path("matrix-selections"))
-  expect_identical(bits[6] & as.raw(2), as.raw(2))
+  header <- fixture_header(fixture_path("matrix-selections"))
+  expect_true(has_feature(header, "matrix_selections"))
   for (out in read_fixture("matrix-selections"))
     expect_true(identical(out, fixture_matrix_selections(), num.eq = FALSE, single.NA = FALSE, attrib.as.set = FALSE))
 })
@@ -403,17 +407,16 @@ test_that("QR matrices are replayed with either rounding, with scales and with a
   file <- fixture_path("qr")
   bytes <- readBin(file, "raw", file.size(file))
 
-  # bit 45, and bits 23 and 33 for the scales that are a dictionary
-  features <- fixture_features(file)
-  expect_identical(features[6] & as.raw(0x20), as.raw(0x20))
-  expect_identical(features[3] & as.raw(0x80), as.raw(0x80))
-  expect_identical(features[5] & as.raw(0x02), as.raw(0x02))
+  # The scales of one replay use a one-column dictionary.
+  expect_true(has_feature(bytes, "qr"))
+  expect_true(has_feature(bytes, "matrix_rows"))
+  expect_true(has_feature(bytes, "matrix_column"))
 
   # The marker, the rows, the columns, the flags and a byte per column:
   # the plain matrix, the one whose last column is written as it is, the
   # two of 1,100 rows with scales, the one of 4,100 rows with scales, and
   # the one that qr() computed, whose steps are fused.
-  marker <- c(244, rep(255, 8), 1)
+  marker <- c(245, rep(255, 8), 1)
   layouts <- list(
     c(0xcc, 0x08, 5, 0, rep(1, 5)),
     c(0xcc, 0x08, 6, 0, c(1, 1, 1, 1, 1, 0)),
@@ -444,8 +447,8 @@ test_that("QR matrices are replayed with either rounding, with scales and with a
 })
 
 test_that("a transpose has its own dimensions, attributes and aliases", {
-  bits <- fixture_features(fixture_path("transpose"))
-  expect_identical(bits[4] & as.raw(128), as.raw(128))
+  header <- fixture_header(fixture_path("transpose"))
+  expect_true(has_feature(header, "transpose"))
   for (out in read_fixture("transpose")) {
     expect_identical(out, fixture_transpose())
     expect_true(same_object(out[[2]], out[[3]]))

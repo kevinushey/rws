@@ -28,9 +28,9 @@
  *   block    decoded size, method byte, [packing], [stored size], data
  *
  * The method byte holds RWS_CODEC_* in its low four bits and RWS_FILTER_*
- * in its high four. The pair 0x42 denotes packing doubles with a
- * different scale for each element, with a stored length and its own
- * header as described in rws-filter.c.
+ * in its high four. With RWS_CODEC_EXTENSION the high four bits select
+ * an extra filter. RWS_METHOD_SCALES8 packs doubles with a different
+ * scale for each element, with a stored length and its own header.
  * A filter is what was done to the block's elements
  * before the codec saw them, and is undone after it; see rws-filter.c. A
  * packing filter says how in the block's header:
@@ -45,8 +45,9 @@
  * PREDICT4 and PREDICT8 contain a prediction header and one or more
  * Zstandard frames of shuffled residuals. They may refer to earlier payloads by
  * position in a bounded history. See rws-predict.c for the layout.
- * FLOAT32 contains a method byte, one double pattern and Zstandard frames
- * of byte planes; see rws-filter.c.
+ * FLOAT32 stores exact floats and one exceptional double pattern.
+ * A method byte, the pattern and an optional stride precede Zstandard
+ * frames of byte planes. See rws-filter.c.
  * COLUMNS4 and COLUMNS8 carry a separate header and frame for grouping,
  * linear residuals, mixed-radix values or derived columns. See
  * rws-columns.c and rws-derived.c.
@@ -56,6 +57,10 @@
  * what the codec was given. RWS_CODEC_RECORDS contains a presence byte
  * followed by blocks for a scatter map, the intervening bytes and up to
  * four numeric streams. See encode_records().
+ * RWS_CODEC_HEX stores the offset and decoded size of a compressed
+ * command frame as two uint32_t values, then 16 bytes per key. Commands
+ * 0..3 give dashes in bit 0 and uppercase in bit 1. A larger command
+ * copies that value minus three literal bytes from the frame.
  * RWS_CODEC_PREFIX stores a four-byte little-endian prefix length and
  * a frame using that many bytes from the end of the preceding unfiltered
  * blocks. These blocks each have at least RWS_PREFIX_MIN_SIZE decoded
@@ -97,8 +102,10 @@
 #define RWS_MAGIC "\x89RWS\r\n\x1a\n"
 #define RWS_MAGIC_SIZE 8
 
-#define RWS_CONTENT_WORKSPACE 'W'
-#define RWS_CONTENT_OBJECT 'O'
+/* Before the provisional codes were renumbered these were 'W' and 'O'.
+   Each reader must reject the other layout before decoding any items. */
+#define RWS_CONTENT_WORKSPACE 'w'
+#define RWS_CONTENT_OBJECT 'o'
 
 /* Bits 0..7 are flags. Higher bits identify extensions. Missing high
    bytes are zero. Only set bits require reader support. The wire length
@@ -110,12 +117,6 @@ typedef uint64_t rws_features;
 #define RWS_VERSION_OFFSET (RWS_CONTENT_OFFSET + 1)
 #define RWS_LENGTH_OFFSET (RWS_VERSION_OFFSET + 1)
 #define RWS_BITMAP_OFFSET (RWS_LENGTH_OFFSET + 1)
-
-/* Reserve the same space before and after the last block is flushed.
-   A writer with more features can grow the bitmap without moving data
-   already written or changing the format version. */
-#define RWS_BITMAP_BYTES (RWS_KNOWN_EXTENSIONS > UINT32_MAX ? 8 : 4)
-#define RWS_HEADER_SIZE (RWS_BITMAP_OFFSET + RWS_BITMAP_BYTES)
 
 /* The most bytes up to the end of the bitmap that a reader accepts. */
 #define RWS_HEADER_MAX (RWS_BITMAP_OFFSET + 255)
@@ -136,6 +137,12 @@ typedef struct rws_header {
   uint8_t content;
 } rws_header;
 
+/*
+ * Required features
+ * -----------------
+ * Set each bit only when the stream needs it. The reader checks the
+ * dependencies in rws_decode_header() before restoring any bindings.
+ */
 #define RWS_HEADER_BLOCKS 0x01
 #define RWS_HEADER_ENCODING 0x02
 #define RWS_HEADER_DICTIONARIES 0x04
@@ -143,240 +150,138 @@ typedef struct rws_header {
 #define RWS_HEADER_CHUNKS 0x10
 #define RWS_HEADER_PAYLOADS 0x20
 #define RWS_HEADER_SHADOWED 0x40
+#define RWS_HEADER_FRAME_CELLS 0x80
 
 #define RWS_BASE_FLAGS ( \
-  RWS_HEADER_BLOCKS | RWS_HEADER_ENCODING | RWS_HEADER_DICTIONARIES | \
-  RWS_HEADER_CUSTOM | RWS_HEADER_CHUNKS | RWS_HEADER_PAYLOADS | RWS_HEADER_SHADOWED \
+  RWS_HEADER_BLOCKS | RWS_HEADER_ENCODING | RWS_HEADER_DICTIONARIES | RWS_HEADER_CUSTOM | \
+  RWS_HEADER_CHUNKS | RWS_HEADER_PAYLOADS | RWS_HEADER_SHADOWED | RWS_HEADER_FRAME_CELLS \
 )
 
-/* A reserved RWS_STR length introduces a vector whose references are
-   zigzag differences from the last non-missing string id (initially 0).
-   New strings and NA retain their usual representation. */
-#define RWS_VERSION_STRING_DELTAS RWS_FEATURE(25)
-#define RWS_STRING_DELTA_MARKER (UINT64_MAX - 3)
+/* Like frame cells, nonzero promise states can occur without blocks. */
+#define RWS_VERSION_PROMISE_STATE RWS_FEATURE(8)
 
-/* Extended payload references still use one slot byte. With feature
-   bit 28 the ring holds up to 256 literals within 16 MiB. */
+/* Block codecs and string references */
+#define RWS_VERSION_PREFIX RWS_FEATURE(9)
+#define RWS_VERSION_PREFIX_RUNS RWS_FEATURE(10)
+#define RWS_VERSION_RECORDS RWS_FEATURE(11)
+#define RWS_VERSION_STRING_PLANES RWS_FEATURE(12)
+#define RWS_VERSION_HEX RWS_FEATURE(13)
+#define RWS_VERSION_STRING_DELTAS RWS_FEATURE(14)
+
+/* Numeric filters */
+#define RWS_VERSION_GRID RWS_FEATURE(15)
+#define RWS_VERSION_PATCHES RWS_FEATURE(16)
+#define RWS_VERSION_PALETTE RWS_FEATURE(17)
+#define RWS_VERSION_DELTA RWS_FEATURE(18)
+#define RWS_VERSION_FLOAT32 RWS_FEATURE(19)
+#define RWS_VERSION_FLOAT32_STRIDES RWS_FEATURE(20)
+#define RWS_VERSION_SCALES RWS_FEATURE(21)
+#define RWS_VERSION_PREDICT RWS_FEATURE(22)
+#define RWS_VERSION_ORDERED RWS_FEATURE(23)
+
+/* Column transforms. COLUMNS and DERIVED share filter tags. The first
+   byte of the payload selects the method and history. */
+#define RWS_VERSION_COLUMNS RWS_FEATURE(24)
+#define RWS_VERSION_DERIVED RWS_FEATURE(25)
+#define RWS_VERSION_SUMS RWS_FEATURE(26)
+#define RWS_VERSION_RATIOS RWS_FEATURE(27)
+
+/* Histories. REFERENCE_COLUMNS adds payload references, including
+   transposes, to the column history.
+   MAPPED_KEYS extends the derived history with columns from row maps. */
 #define RWS_VERSION_PAYLOAD_WINDOW RWS_FEATURE(28)
+#define RWS_VERSION_REFERENCE_COLUMNS RWS_FEATURE(29)
+#define RWS_VERSION_MAPPED_KEYS RWS_FEATURE(30)
+#define RWS_VERSION_LONG_KEYS RWS_FEATURE(31)
 
-/* Bit 29 and the length marker UINT64_MAX - 5 were copies of 4 KiB
-   chunks of the previous vector, removed before the format was final
-   (#433). Development builds wrote them, so reusing either would misread
-   those files. */
+/* Vector layouts */
+#define RWS_VERSION_RECYCLED RWS_FEATURE(32)
+#define RWS_VERSION_TRANSPOSE RWS_FEATURE(33)
+#define RWS_VERSION_MISSING_MASKS RWS_FEATURE(34)
+#define RWS_VERSION_ROW_MAPS RWS_FEATURE(35)
+#define RWS_VERSION_ROW_PINS RWS_FEATURE(36)
 
-/* An integer or double vector read through a payload reference,
-   transposed or not, is the next key of the column history, as a
-   literal's is. Without this bit only literals and dictionary indices
-   are. A file sets it when a column block follows such a reference, and
-   sets bit 13 too. */
-#define RWS_VERSION_REFERENCE_COLUMNS RWS_FEATURE(39)
+/* Matrices. MATRIX_COLUMN permits one-column row dictionaries.
+   WIDE_ROWS extends the wide layout past RWS_WIDE_FEW_ROWS. */
+#define RWS_VERSION_MATRIX_ROWS RWS_FEATURE(37)
+#define RWS_VERSION_MATRIX_COLUMN RWS_FEATURE(38)
+#define RWS_VERSION_WIDE RWS_FEATURE(39)
+#define RWS_VERSION_WIDE_ROWS RWS_FEATURE(40)
+#define RWS_VERSION_MATRIX_SELECTIONS RWS_FEATURE(41)
+#define RWS_VERSION_QR RWS_FEATURE(42)
 
-/* A transposed payload reference carries a slot and the number of
-   rows in the result. Reuse the ordinary payload history. */
-#define RWS_VERSION_TRANSPOSE RWS_FEATURE(31)
-#define RWS_TRANSPOSE_MARKER (UINT64_MAX - 8)
+/* Context coding. LARGE_CONTEXTS permits more than RWS_DICTIONARY_MAX
+   labels. CONTEXT_STEPS permits steps and differences from a key. */
+#define RWS_VERSION_CONTEXTS RWS_FEATURE(43)
+#define RWS_VERSION_LARGE_CONTEXTS RWS_FEATURE(44)
+#define RWS_VERSION_CONTEXT_STEPS RWS_FEATURE(45)
 
-/* A plain environment can carry its frame as cells, even in a stream
-   without compressed blocks. Older readers must stop at the header. */
-#define RWS_VERSION_FRAME_CELLS RWS_FEATURE(15)
-
-/* Announce nonzero promise states before any workspace bindings are read. */
-#define RWS_VERSION_PROMISE_STATE RWS_FEATURE(16)
-
-#define RWS_KNOWN_EXTENSIONS ( \
-  RWS_BLOCK_VERSIONS | RWS_VERSION_FRAME_CELLS | RWS_VERSION_PROMISE_STATE \
+#define RWS_BLOCK_VERSIONS ( \
+  RWS_VERSION_PREFIX | RWS_VERSION_PREFIX_RUNS | RWS_VERSION_RECORDS | \
+  RWS_VERSION_STRING_PLANES | RWS_VERSION_HEX | RWS_VERSION_STRING_DELTAS | \
+  RWS_VERSION_GRID | RWS_VERSION_PATCHES | RWS_VERSION_PALETTE | RWS_VERSION_DELTA | \
+  RWS_VERSION_FLOAT32 | RWS_VERSION_FLOAT32_STRIDES | RWS_VERSION_SCALES | \
+  RWS_VERSION_PREDICT | RWS_VERSION_ORDERED | \
+  RWS_VERSION_COLUMNS | RWS_VERSION_DERIVED | RWS_VERSION_SUMS | RWS_VERSION_RATIOS | \
+  RWS_VERSION_PAYLOAD_WINDOW | RWS_VERSION_REFERENCE_COLUMNS | \
+  RWS_VERSION_MAPPED_KEYS | RWS_VERSION_LONG_KEYS | \
+  RWS_VERSION_RECYCLED | RWS_VERSION_TRANSPOSE | RWS_VERSION_MISSING_MASKS | \
+  RWS_VERSION_ROW_MAPS | RWS_VERSION_ROW_PINS | \
+  RWS_VERSION_MATRIX_ROWS | RWS_VERSION_MATRIX_COLUMN | RWS_VERSION_WIDE | \
+  RWS_VERSION_WIDE_ROWS | RWS_VERSION_MATRIX_SELECTIONS | RWS_VERSION_QR | \
+  RWS_VERSION_CONTEXTS | RWS_VERSION_LARGE_CONTEXTS | RWS_VERSION_CONTEXT_STEPS \
 )
 
-/* A zero dictionary size introduces chunks of at most 65536 rows.
-   Each starts with its label count. Zero means ordinary strings.
-   Otherwise the count itself is the escape index, with escaped strings
-   in row order after all indices. */
-#define RWS_CHUNK_ROWS 65536
-#define RWS_CHUNK_LABELS 16384
+#define RWS_KNOWN_FEATURES (RWS_BASE_FLAGS | RWS_VERSION_PROMISE_STATE | RWS_BLOCK_VERSIONS)
 
-/* Mark streams only if a block uses this extension. */
-#define RWS_VERSION_PALETTE RWS_FEATURE(9)
-#define RWS_FILTER_PALETTE4 7
-#define RWS_FILTER_PALETTE8 8
+/* Reserve the same space before and after the last block is flushed.
+   A writer with more features can grow the bitmap without moving data
+   already written or changing the format version. */
+#define RWS_BITMAP_BYTES 6
+#if RWS_KNOWN_FEATURES > (UINT64_MAX >> (64 - 8 * RWS_BITMAP_BYTES))
+# error "Increase RWS_BITMAP_BYTES to hold all the known extensions"
+#endif
+#define RWS_HEADER_SIZE (RWS_BITMAP_OFFSET + RWS_BITMAP_BYTES)
 
-/* No four-bit filter tag is free. Translate this method byte to an
-   internal filter number at the block header boundary. */
-#define RWS_VERSION_SCALES RWS_FEATURE(19)
-#define RWS_METHOD_SCALES8 0x42
-#define RWS_FILTER_SCALES8 16
+/*
+ * Block methods
+ * -------------
+ * The low nibble selects a codec. Only STORED and ZSTD can be combined
+ * with ordinary filters. EXTENSION uses the high nibble to number the
+ * filters past the first sixteen.
+ */
+#define RWS_CODEC_STORED 0
+#define RWS_CODEC_ZSTD 1
+#define RWS_CODEC_EXTENSION 2
+#define RWS_CODEC_PREFIX 3
+#define RWS_CODEC_RECORDS 4
+#define RWS_CODEC_STRING_PLANES 5
+#define RWS_CODEC_HEX 6
+#define RWS_CODEC_MASK 0x0f
 
-/* Bit 27 and method byte 0x52 were a dictionary of 2,049 to 16,384
-   doubles, removed before the format was final (#433). Development
-   builds wrote them, so reusing either would misread those files. */
-
-/* Doubles that are all exact floats but for one double pattern, as
-   32-bit keys; see rws_encode_float32(). Bit 11 and tag 11 were first
-   XOR with the previous double, removed before the format was final
-   (#368). Development builds wrote those blocks with Zstandard, which
-   this stored filter rejects as invalid. */
-#define RWS_VERSION_FLOAT32 RWS_FEATURE(11)
-#define RWS_FILTER_FLOAT32 11
-/* Float32 differences from the key a stride back, as along a later
-   dimension of an array. The block holds the stride; see rws-filter.c. */
-#define RWS_VERSION_FLOAT32_STRIDES RWS_FEATURE(34)
-#define RWS_FLOAT32_STRIDE 2
-
-#define RWS_VERSION_DELTA RWS_FEATURE(10)
-#define RWS_FILTER_DELTA4 9
-#define RWS_FILTER_DELTA8 10
-
-#define RWS_VERSION_PATCHES RWS_FEATURE(8)
+#define RWS_FILTER_NONE 0
+#define RWS_FILTER_SHUFFLE4 1 /* bytes of 4-byte elements, shuffled */
+#define RWS_FILTER_SHUFFLE8 2
+#define RWS_FILTER_PACK4 3    /* 32-bit integers, bit-packed */
+#define RWS_FILTER_PACK8 4    /* doubles, bit-packed */
 #define RWS_FILTER_PATCHES4 5
 #define RWS_FILTER_PATCHES8 6
-
-/* A matrix row dictionary replaces the length and data of an integer
-   or double vector. Its attributes follow in the usual order. */
-#define RWS_VERSION_MATRIX_ROWS RWS_FEATURE(23)
-#define RWS_MATRIX_MARKER (UINT64_MAX - 1)
-/* The same layout with a single column, for any vector the matrix trial
-   skips, including one-column matrices. Dimensions stay attributes. */
-#define RWS_VERSION_MATRIX_COLUMN RWS_FEATURE(33)
-
-/* Row-major data for a wide matrix, preceded by its two dimensions. */
-#define RWS_VERSION_WIDE RWS_FEATURE(26)
-#define RWS_WIDE_MARKER (UINT64_MAX - 2)
-/* The same layout with more than RWS_WIDE_FEW_ROWS rows. Sets bit 26
-   too. */
-#define RWS_VERSION_WIDE_ROWS RWS_FEATURE(42)
-
-/* The QR matrix of a linear model, as the model matrix it was computed
-   from and what replays the computation; see rws-qr.c. It replaces the
-   length and data of a double vector. */
-#define RWS_VERSION_QR RWS_FEATURE(45)
-#define RWS_QR_MARKER (UINT64_MAX - 11)
-
-/* An integer or double column selected from a full-precision earlier
-   payload. The same selection can supply several independent vectors. */
-#define RWS_VERSION_ROW_MAPS RWS_FEATURE(30)
-#define RWS_ROW_MAP_MARKER (UINT64_MAX - 6)
-
-/* In front of a numeric literal's length, a varint mask of derived key
-   slots. Until the list holding the literal ends, eviction takes the
-   oldest key outside the mask. With this bit or bit 30, a reader keeps
-   the history of row maps from the start. */
-#define RWS_VERSION_ROW_PINS RWS_FEATURE(36)
-#define RWS_ROW_PIN_MARKER (UINT64_MAX - 4)
-
-/* An integer or double matrix whose rows, or whose columns, are a
-   selection of those of an earlier literal in the history of row maps.
-   In place of its length: a slot of that history, a mode, the number of
-   lines selected and the extent the two matrices share, then a bitmap
-   of the source's lines or the number of each line; see rws-rows.c. The
-   result enters every history but that of missing masks as the literal
-   it stands for. With this bit a reader keeps the history of row maps
-   from the start. */
-#define RWS_VERSION_MATRIX_SELECTIONS RWS_FEATURE(41)
-#define RWS_SELECTION_MARKER (UINT64_MAX - 10)
-
-/* The slot byte identifies a previous literal's missing positions.
-   Only the other elements follow, in their original order. */
-#define RWS_VERSION_MISSING_MASKS RWS_FEATURE(20)
-#define RWS_MASK_MARKER (UINT64_MAX - 7)
-
-#define RWS_VERSION_ORDERED RWS_FEATURE(22)
-#define RWS_ORDERED_FIRST 4
-#define RWS_VERSION_PREDICT RWS_FEATURE(12)
+#define RWS_FILTER_PALETTE4 7
+#define RWS_FILTER_PALETTE8 8
+#define RWS_FILTER_DELTA4 9
+#define RWS_FILTER_DELTA8 10
+#define RWS_FILTER_FLOAT32 11
 #define RWS_FILTER_PREDICT4 12
 #define RWS_FILTER_PREDICT8 13
-
-#define RWS_VERSION_COLUMNS RWS_FEATURE(13)
-/* The two column filters share their tags. The first payload byte
-   determines which feature bit and which history are required. */
-#define RWS_VERSION_DERIVED RWS_FEATURE(14)
-#define RWS_DERIVED_FIRST 6
-/* Sums and differences of two derived keys. They share the derived
-   history, so a file that uses them sets bit 14 as well. */
-#define RWS_VERSION_SUMS RWS_FEATURE(35)
-#define RWS_SUMS_FIRST 9
-/* A derived key after the first RWS_DERIVED_KEYS names a column written
-   through a row map, newest first. A file that names one sets bits 14
-   and 30 as well, and its reader keeps those columns from the start. */
-#define RWS_VERSION_MAPPED_KEYS RWS_FEATURE(37)
-/* A derived key less, or over, a table that is recycled along it, as
-   sweep() and scale() compute an array. The tables come in place of the
-   length of the double vector whose blocks use them: a byte of
-   RWS_RECYCLED_*, how many consecutive elements share an entry, the
-   number of entries, that length, and one payload holding the entries of
-   each table as doubles, those subtracted first. A file sets bit 14 as
-   well. See rws-derived.c. */
-#define RWS_VERSION_RECYCLED RWS_FEATURE(40)
-#define RWS_RECYCLED_FIRST 11
-#define RWS_RECYCLED_MARKER (UINT64_MAX - 9)
-#define RWS_RECYCLED_SUBTRACT 0x01
-#define RWS_RECYCLED_DIVIDE 0x02
-/* A derived block or a matrix selection takes elements of a key past
-   its first RWS_DERIVED_BUDGET bytes. The keys kept, and so their
-   numbers, are those of a file without the bit, as each counts no more
-   than the budget either way. A file sets bit 14 or 41 as well. */
-#define RWS_VERSION_LONG_KEYS RWS_FEATURE(43)
-/* The quotient of two derived keys, the first over the second, for a
-   double vector. It shares the derived history, so a file that uses it
-   sets bit 14 as well. */
-#define RWS_VERSION_RATIOS RWS_FEATURE(44)
-#define RWS_RATIO_FIRST 12
-
-/* A logical, integer or double vector, or the indices of a string
-   dictionary, numbered by first use and range-coded from counts that
-   earlier vectors of its length give the contexts for. In place of the
-   length of the first three, and of the row count of RWS_STR_DICT: the
-   rows, the number of distinct values, a model byte, the number of
-   contexts and each one, and the size of the coded bytes. Then the
-   distinct values in order of first use, as a payload of the vector's
-   kind or as the strings of a dictionary, and the coded bytes; see
-   rws-contexts.c. With this bit a reader keeps the history of context
-   keys from the start. */
-#define RWS_VERSION_CONTEXTS RWS_FEATURE(46)
-#define RWS_CONTEXT_MARKER (UINT64_MAX - 12)
-/* An integer or double vector coded as above from its steps, each element
-   less the one before, or from its difference from a derived key, each
-   element less the key's: two bits of the model byte say which, and a
-   difference names the key after the contexts. A file sets bit 46 as
-   well, and with a difference bit 14, and bit 37 for a key written
-   through a row map. */
-#define RWS_VERSION_CONTEXT_STEPS RWS_FEATURE(48)
 #define RWS_FILTER_COLUMNS4 14
 #define RWS_FILTER_COLUMNS8 15
 
-/* A coded string dictionary of more than RWS_DICTIONARY_MAX strings
-   (#485). A file sets it, and bit 46, when one of its dictionaries has
-   them. */
-#define RWS_VERSION_LARGE_CONTEXTS RWS_FEATURE(47)
+/* The block header translates the extended method to this filter. */
+#define RWS_METHOD_SCALES8 0x02
+#define RWS_FILTER_SCALES8 16
 
-/* The most entries in the dictionary of one character vector, but for a
-   coded one with RWS_VERSION_LARGE_CONTEXTS. */
-#define RWS_DICTIONARY_BITS 12
-#define RWS_DICTIONARY_MAX (1u << RWS_DICTIONARY_BITS)
-
-/* The longest name of an encoding that is written or read. */
-#define RWS_ENCODING_MAX 63
-
-#define RWS_CODEC_STORED 0
-#define RWS_CODEC_ZSTD 1
-#define RWS_CODEC_EXTENSION 2 /* the high bits select a sized filter */
-#define RWS_CODEC_RECORDS 6
-#define RWS_VERSION_RECORDS RWS_FEATURE(21)
-/* A one-byte stride and one frame of bytes in stride order. */
-#define RWS_CODEC_STRING_PLANES 7
-#define RWS_VERSION_STRING_PLANES RWS_FEATURE(24)
+/* String planes carry a one-byte stride and one frame in stride order. */
 #define RWS_MAX_STRING_STRIDE 64
-/* The offset of a compressed command frame and its decoded size, as
-   two uint32_t values, then 16 bytes per key. Commands 0..3 give
-   dashes in bit 0 and uppercase in bit 1. A larger command copies
-   that value minus three literal bytes from the frame. */
-#define RWS_CODEC_HEX 8
-#define RWS_VERSION_HEX RWS_FEATURE(32)
-#define RWS_CODEC_PREFIX 3
-#define RWS_VERSION_PREFIX RWS_FEATURE(17)
-/* A block with a filter is outside the run of blocks that a prefix is
-   taken from, where without this bit it ends the run. A file sets it when
-   a frame's prefix reaches back past such a block, and sets bit 17 too. */
-#define RWS_VERSION_PREFIX_RUNS RWS_FEATURE(38)
-#define RWS_CODEC_MASK 0x0f
 
 /*
  * Gather short numeric payloads within a block. The decoder restores the
@@ -400,12 +305,6 @@ enum {
   RWS_RECORD_PARTS
 };
 
-#define RWS_FILTER_NONE 0
-#define RWS_FILTER_SHUFFLE4 1 /* bytes of 4-byte elements, shuffled */
-#define RWS_FILTER_SHUFFLE8 2
-#define RWS_FILTER_PACK4 3    /* 32-bit integers, bit-packed */
-#define RWS_FILTER_PACK8 4    /* doubles, bit-packed */
-
 #define RWS_PACK_BITS_MASK 0x3f
 #define RWS_PACK_SPECIAL_SHIFT 6
 
@@ -417,7 +316,6 @@ enum {
 
 /* PACK8 and PATCHES8 share a scale byte. Codes 10..18 multiply by
    10^-1..10^-9, and 19..80 divide by the integers 3..64. */
-#define RWS_VERSION_GRID RWS_FEATURE(18)
 #define RWS_GRID_OFFSET 16
 #define RWS_MAX_GRID (RWS_GRID_OFFSET + 64)
 
@@ -427,6 +325,83 @@ enum {
 /* Unpacking may read this far past the packed elements. */
 #define RWS_PACK_SLACK 8
 
+/* The first byte of a float32, prediction or column payload selects
+   the method within its filter. See rws_block_version() for the features
+   each method requires. */
+#define RWS_FLOAT32_STRIDE 2
+#define RWS_ORDERED_FIRST 4
+#define RWS_DERIVED_FIRST 6
+#define RWS_SUMS_FIRST 9
+#define RWS_RECYCLED_FIRST 11
+#define RWS_RATIO_FIRST 12
+
+/*
+ * Vector lengths
+ * --------------
+ * A reserved length introduces another representation of the payload.
+ * Attributes still follow the vector in the usual order.
+ *
+ * PAYLOAD and TRANSPOSE name a slot in the payload history. TRANSPOSE
+ * adds the number of rows in the result. MASK names a slot of missing
+ * positions, followed by the non-missing elements in order.
+ *
+ * MATRIX stores a row dictionary, WIDE the dimensions and row-major
+ * data (rws-matrix.c). QR stores a model matrix and the data needed to
+ * replay its factorization (rws-qr.c).
+ *
+ * STRING_DELTA precedes the length of an RWS_STR. References are zigzag
+ * differences from the last non-missing string id, initially zero.
+ * New strings and NA retain their usual representation.
+ *
+ * ROW_PIN precedes a numeric literal's length with a varint mask of
+ * keys to keep until the enclosing list ends. ROW_MAP selects elements
+ * of an earlier column. SELECTION selects rows or columns of an earlier
+ * matrix. All three require the row map history from the start of the
+ * stream (rws-rows.c).
+ *
+ * CONTEXT replaces a logical, integer or double vector's length or the
+ * row count of RWS_STR_DICT. The rows, distinct count, model, contexts,
+ * optional derived key and coded size precede the distinct values in
+ * first-use order and the range-coded indices (rws-contexts.c).
+ */
+#define RWS_PAYLOAD_MARKER UINT64_MAX
+#define RWS_MATRIX_MARKER (UINT64_MAX - 1)
+#define RWS_WIDE_MARKER (UINT64_MAX - 2)
+#define RWS_STRING_DELTA_MARKER (UINT64_MAX - 3)
+#define RWS_ROW_PIN_MARKER (UINT64_MAX - 4)
+#define RWS_ROW_MAP_MARKER (UINT64_MAX - 5)
+#define RWS_MASK_MARKER (UINT64_MAX - 6)
+#define RWS_TRANSPOSE_MARKER (UINT64_MAX - 7)
+#define RWS_RECYCLED_MARKER (UINT64_MAX - 8)
+#define RWS_SELECTION_MARKER (UINT64_MAX - 9)
+#define RWS_QR_MARKER (UINT64_MAX - 10)
+#define RWS_CONTEXT_MARKER (UINT64_MAX - 11)
+
+/* A derived key less, or over, a table that is recycled along it, as
+   sweep() and scale() compute an array. The tables come in place of the
+   length of the double vector whose blocks use them: a byte of
+   RWS_RECYCLED_*, how many consecutive elements share an entry, the
+   number of entries, that length, and one payload holding the entries of
+   each table as doubles, those subtracted first. See rws-derived.c. */
+#define RWS_RECYCLED_SUBTRACT 0x01
+#define RWS_RECYCLED_DIVIDE 0x02
+
+/* A zero dictionary size introduces chunks of at most 65536 rows.
+   Each starts with its label count. Zero means ordinary strings.
+   Otherwise the count itself is the escape index, with escaped strings
+   in row order after all indices. */
+#define RWS_CHUNK_ROWS 65536
+#define RWS_CHUNK_LABELS 16384
+
+/* The most entries in the dictionary of one character vector, but for a
+   coded one with RWS_VERSION_LARGE_CONTEXTS. */
+#define RWS_DICTIONARY_BITS 12
+#define RWS_DICTIONARY_MAX (1u << RWS_DICTIONARY_BITS)
+
+/* The longest name of an encoding that is written or read. */
+#define RWS_ENCODING_MAX 63
+
+/* Item tags and flags */
 enum {
   RWS_NULL = 0,
   RWS_REF = 1,         /* id */
@@ -582,7 +557,7 @@ enum {
 #define RWS_PREFIX_MIN_SIZE ((size_t) 4096)
 #define RWS_PREFIX_SIZE (8 * RWS_BLOCK_SIZE)
 
-/* Compressed atomic records can use UINT64_MAX instead of their length,
+/* A payload reference has RWS_PAYLOAD_MARKER in place of the length,
    followed by a slot number. Both sides advance the ring on eligible
    literals only, before attributes. The byte bounds are inclusive.
    RWS_VERSION_PAYLOAD_WINDOW replaces the original 16 slots and
@@ -667,21 +642,6 @@ enum {
 #define RWS_CONTEXT_MAX_ROWS (1u << 21)
 #define RWS_CONTEXT_LEVELS 3
 #define RWS_CONTEXT_MAX_CONTEXTS (1u << 21)
-
-#define RWS_BLOCK_VERSIONS ( \
-  RWS_VERSION_PALETTE | RWS_VERSION_FLOAT32 | RWS_VERSION_SCALES | \
-  RWS_VERSION_STRING_PLANES | RWS_VERSION_HEX | RWS_VERSION_DELTA | RWS_VERSION_PATCHES | \
-  RWS_VERSION_PREDICT | RWS_VERSION_COLUMNS | \
-  RWS_VERSION_DERIVED | RWS_VERSION_GRID | RWS_VERSION_WIDE | \
-  RWS_VERSION_RECORDS | RWS_VERSION_ORDERED | RWS_VERSION_PREFIX | \
-  RWS_VERSION_MATRIX_ROWS | RWS_VERSION_STRING_DELTAS | RWS_VERSION_PAYLOAD_WINDOW | \
-  RWS_VERSION_ROW_MAPS | RWS_VERSION_MISSING_MASKS | RWS_VERSION_TRANSPOSE | \
-  RWS_VERSION_MATRIX_COLUMN | RWS_VERSION_FLOAT32_STRIDES | RWS_VERSION_SUMS | \
-  RWS_VERSION_MAPPED_KEYS | RWS_VERSION_ROW_PINS | RWS_VERSION_PREFIX_RUNS | \
-  RWS_VERSION_REFERENCE_COLUMNS | RWS_VERSION_RECYCLED | RWS_VERSION_MATRIX_SELECTIONS | \
-  RWS_VERSION_LONG_KEYS | RWS_VERSION_WIDE_ROWS | RWS_VERSION_QR | RWS_VERSION_RATIOS | \
-  RWS_VERSION_CONTEXTS | RWS_VERSION_LARGE_CONTEXTS | RWS_VERSION_CONTEXT_STEPS \
-)
 
 /* Room for everything a block has ahead of its data. */
 #define RWS_BLOCK_HEADER_MAX 64
