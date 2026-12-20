@@ -1404,19 +1404,30 @@ static size_t encode_sparse(
   return used + encode_numeric(w, values, size, width, false, dest + used, scratch);
 }
 
-/* Sample adjacent pairs in eight stretches, including both ends.
-   Allow up to half to differ before counting the runs exactly. */
+/* Look for values that repeat locally but change across the block.
+   Sparse exceptions to a common value also give many adjacent
+   matches, but tend to start successive stretches on the same value. */
 static bool sample_runs(const uint8_t* data, size_t count, unsigned width)
 {
-  unsigned changes = 0;
+  unsigned changes = 0, repeats = 0, varying = 0;
+  const uint8_t* previous = data;
   for (size_t i = 0; i < 8; i++) {
     const uint8_t* p = data + (i * (count - 17) / 7) * width;
+    repeats += i && same_element(previous, p, width);
+    if (repeats > 2)
+      return false;
+    previous = p;
+    unsigned before = changes;
     for (unsigned j = 0; j < 16; j++, p += width)
       changes += !same_element(p, p + width, width);
-    if (changes > 64)
+    varying += before != changes;
+    if (changes > 48)
       return false;
   }
-  return true;
+
+  /* Look for boundaries throughout the block or for long runs,
+     with at most one boundary in any one stretch. */
+  return varying >= 6 || changes == varying;
 }
 
 static size_t encode_runs(

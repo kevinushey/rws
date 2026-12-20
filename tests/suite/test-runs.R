@@ -2,8 +2,12 @@ test_that("compact separates numeric run lengths from their values", {
   scope_envvars(compression_switches)
   set.seed(1)
   x <- rep(rnorm(10000), times = sample(5:20, 10000, replace = TRUE))
+  sorted <- sort(sample.int(10000L, length(x), TRUE))
+  observed <- c(TRUE, runif(length(x) - 1L) < 0.1)
+  carried <- rnorm(sum(observed))[cumsum(observed)]
+  fixed <- rep(rnorm(10000), each = 12L)
   y <- rep(sample.int(1000000L, 10000L), each = 9L)
-  for (v in list(x, y)) {
+  for (v in list(x, y, sorted, carried, fixed)) {
     bytes <- rws_serialize(v, "compact")
     Sys.setenv(RWS_RLE = 0)
     without <- rws_serialize(v, "compact")
@@ -74,22 +78,52 @@ test_that("a third as many runs as integers fits the block buffers", {
   expect_false(has_feature(rws_serialize(c(x, NA_integer_), "compact"), "rle"))
 })
 
-test_that("the run sample also admits an unshuffled frame at 64 matches", {
+test_that("the run sample also admits an unshuffled frame at 80 matches", {
   scope_compression_test()
   plain <- function(x) .Call(rws:::r_rws_compact_trials, x)[1L]
 
-  # Distinct low words except in four stretches of the run sample
+  # Distinct low words except in six stretches of the run sample
   # that the usual unshuffled frame probes miss at this block size.
   n <- 16384L
   x <- 1 + seq_len(n) * 2^-52
-  starts <- 1L + floor((1:4) * (n - 17L) / 7)
-  for (at in starts)
-    x[at + 1:16] <- x[at]
+  starts <- 1L + floor((1:6) * (n - 17L) / 7)
+  for (at in starts[1:5])
+    x[at + 1:15] <- x[at]
+  x[starts[6] + 1:5] <- x[starts[6]]
   expect_identical(plain(x), 0)
   Sys.unsetenv("RWS_RLE")
   expect_identical(plain(x), 1)
-  x[starts[1] + 16L] <- 0
+
+  # The same number of matches can come from a single common value.
+  # Allow two matches between successive starts, but skip the third.
+  sparse <- x
+  for (at in starts[2:3])
+    sparse[at + 0:15] <- x[starts[1]]
+  expect_identical(plain(sparse), 1)
+  sparse[starts[4] + 0:15] <- x[starts[1]]
+  expect_identical(plain(sparse), 0)
+
+  # Concentrating the changes in just five stretches fails the sample
+  # even though more pairs now match.
+  clustered <- x
+  clustered[starts[1:2] + 16L] <- x[starts[1:2]]
+  expect_identical(plain(clustered), 1)
+  clustered[starts[3] + 16L] <- x[starts[3]]
+  expect_identical(plain(clustered), 0)
+
+  x[starts[1] + 15L] <- 0
   expect_identical(plain(x), 0)
+})
+
+test_that("long runs qualify even when most stretches miss their boundaries", {
+  scope_envvars(compression_switches)
+  set.seed(505)
+  # The sample catches one boundary in the integers and none in the doubles.
+  for (x in list(rep(1:1024, each = 64L), rep(rnorm(100L), each = 256L))) {
+    bytes <- rws_serialize(x, "compact")
+    expect_true(has_feature(bytes, "rle"))
+    expect_identical(rws_unserialize(bytes), x)
+  }
 })
 
 test_that("a losing run trial leaves the winning bytes alone", {
@@ -102,7 +136,7 @@ test_that("a losing run trial leaves the winning bytes alone", {
 
   # The short cycle passes the sample but packs and compresses better
   # without the two inner headers.
-  cycle <- rep(rep(c(2L, 4L), each = 8L), 4000L)
+  cycle <- rep(rep(c(2L, 4L), each = 4L), 8000L)
   for (x in list(repeats, cycle, rep(1:2, 32768L), rnorm(32768L), numeric(32768L))) {
     bytes <- rws_serialize(x, "compact")
     expect_false(has_feature(bytes, "rle"))

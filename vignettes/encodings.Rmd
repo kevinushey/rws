@@ -317,8 +317,13 @@ including any savings from dominant values. Set `RWS_DOMINANT=0` to
 skip the trial.
 
 For **numeric runs**, compact mode samples 16 adjacent pairs in each
-of eight stretches. If at least half the pairs match bit for bit, it
-counts the runs in the block. With at most one run per three elements
+of eight stretches. At least 80 of the 128 pairs must match bit for bit
+and the first value must change at least five times between stretches.
+This skips many blocks of zeros with scattered exceptions. The writer
+looks for run boundaries in at least six stretches. It also tries long
+runs, where each stretch has at most one boundary.
+
+The writer then counts the runs. With at most one run per three elements
 on average, the writer tries packing and compressing the run lengths
 and the values separately. A measurement repeated 5 to 20 times, for
 example, needs just four bits for its length after subtracting five.
