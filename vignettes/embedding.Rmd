@@ -96,8 +96,12 @@ can include them in any order.
 The target is static by default and supplies R's headers and shared
 library when available.
 [FindR.cmake](https://github.com/kevinushey/rws/blob/main/cmake/FindR.cmake)
-checks the `R_HOME` CMake variable, then the `R_HOME` environment variable,
-then `PATH`. You can also define your own `R::R` target before adding rws.
+uses the R in the home that the `R_HOME` CMake variable names, and fails if
+there is none there. Without that variable, it checks the `R_HOME`
+environment variable, then `PATH`. To switch a build directory to another
+R, set `R_HOME` or `R_EXECUTABLE` again; R's headers and library are then
+found again for it. You can also define your own `R::R` target before
+adding rws.
 
 The [embedding test](https://github.com/kevinushey/rws/blob/main/tests/embed/run-embed.cmake)
 shows how to select an R installation on Linux, macOS and Windows.
