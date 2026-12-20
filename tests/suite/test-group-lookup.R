@@ -117,9 +117,9 @@ test_that("dictionary lookup respects history eviction and the row limit", {
 })
 
 test_that("a marginal dictionary win does not activate prediction history", {
-  scope_compression_test()
+  # Stable grouping comes within 4 KiB of the lookup on this dictionary.
+  scope_envvars(compression_switches, RWS_GROUP = 1)
   set.seed(761)
-  Sys.unsetenv(compression_switches)
   key <- sample.int(4000L, 131072L, TRUE)
   label <- sprintf("k%04d", key)
   word <- sprintf("s%03d", sample.int(300L, 4000L, TRUE)[key])
@@ -201,12 +201,17 @@ test_that("a group lookup win on blocks leaves room for better column contexts",
   expect_identical(compare(data.frame(id, value), contexts = TRUE), 0L)
   expect_identical(compare(labels, contexts = TRUE), 0L)
 
-  # On fewer rows lookup itself can still be smaller. A plain list
-  # has no column contexts at all.
+  # With fewer rows, contexts still win by default. If stable grouping
+  # lowers the block cost enough to skip contexts, lookup beats grouping.
   set.seed(494)
   id <- sample.int(8000L, 65536L, TRUE)
   value <- sample.int(3000L, 8000L, TRUE)[id]
+  expect_identical(compare(data.frame(id, value), contexts = TRUE), 0L)
+  Sys.setenv(RWS_GROUP = 1)
   expect_lt(compare(data.frame(id, value)), 0L)
+  Sys.unsetenv("RWS_GROUP")
+
+  # A plain list has no column contexts at all.
   key <- id %% 4000L + 1L
   expect_lt(compare(list(key, runif(4000L)[key])), 0L)
 })

@@ -236,6 +236,7 @@ number includes the objects it loads.
 # workspaces are measured in processes of their own, which evaluate
 # `helpers` as well.
 local(envir = attach(list(threads = params$threads, iterations = params$iterations, chosen = params$workspaces), name = "benchmark"), {
+  tool_dir <- normalizePath(".")
   helpers <- quote({
     # A method is a pair of calls, evaluated with `envir`, the environment to
     # save or to load into, and `path`.
@@ -332,99 +333,13 @@ local(envir = attach(list(threads = params$threads, iterations = params$iteratio
       )
     }
 
-    # The switches that turn an encoding off, named as in the encodings
-    # article. Some also turn off encodings that depend on them.
-    encodings <- tibble::tribble(
-      ~switch,                  ~encoding,
-      "RWS_DELTA",              "Integer differences",
-      "RWS_ALIGN",              "Byte alignment",
-      "RWS_PREDICT",            "Prediction",
-      "RWS_ORDERED",            "Ordered doubles",
-      "RWS_FLOAT32",            "Float32 values",
-      "RWS_FLOAT32_STRIDES",    "Float32 strides",
-      "RWS_GRID",               "Grid of products and ratios",
-      "RWS_SCALES",             "Per-element scales",
-      "RWS_PALETTE",            "Palette",
-      "RWS_PATCHES",            "Patches",
-      "RWS_DOMINANT",           "Dominant values",
-      "RWS_RLE",                "Numeric runs",
-      "RWS_GROUP",              "Stable grouping",
-      "RWS_LINEAR",             "Linear prediction",
-      "RWS_RADIX",              "Mixed radix",
-      "RWS_DERIVED",            "Derived columns",
-      "RWS_CHANGES",            "Scattered changes",
-      "RWS_GROUP_LOOKUP",       "Group lookup",
-      "RWS_MISSING_MASKS",      "Missing masks",
-      "RWS_ROW_MAPS",           "Row maps",
-      "RWS_CONTEXTS",           "Column contexts",
-      "RWS_CONTEXT_STEPS",      "Column steps and differences",
-      "RWS_LARGE_DICTIONARIES", "Large dictionaries",
-      "RWS_STRING_DELTAS",      "String deltas",
-      "RWS_STRING_PLANES",      "String planes",
-      "RWS_HEX",                "Hexadecimal keys",
-      "RWS_TEXT_ZSTD",          "Zstandard level 6 for text",
-      "RWS_TEXT_PREFIX",        "Text prefix",
-      "RWS_RECORDS",            "Records",
-      "RWS_DEDUP_PAYLOADS",     "Equal payloads",
-      "RWS_TRANSPOSE",          "Transposed matrices",
-      "RWS_MATRIX_ROWS",        "Matrix row dictionaries",
-      "RWS_SHARED_DICTIONARIES", "Shared numeric dictionaries",
-      "RWS_MATRIX_SELECTIONS",  "Matrix selections",
-      "RWS_QR",                 "Replayed QR matrices"
-    )
-
-    # Time the save alone, then read the file to compare every byte.
-    file_bytes <- function(switch, envir, path, mode) {
-      if (!is.na(switch)) {
-        do.call(Sys.setenv, stats::setNames(list("0"), switch))
-        on.exit(Sys.unsetenv(switch))
-      }
-      start <- bench::hires_time()
-      rws::rws_save(path, envir = envir, compress = mode)
-      elapsed <- as.numeric(bench::hires_time() - start)
-      list(bytes = readBin(path, "raw", file.size(path)), elapsed = elapsed)
-    }
-
-    # For each mode and switch, whether turning the encoding off changes the
-    # file, and its size then. A file can also change with the objects'
-    # reference counts, which decide what gets an id, so the defaults are
-    # saved again after the switches to check that none did.
-    encoding_savings <- function(envir, dir) {
-      path <- file.path(dir, "encodings.rws")
-      # Fast mode ignores every other switch.
-      switches <- list(
-        fast = c("RWS_STRING_DELTAS", "RWS_DEDUP_PAYLOADS", "RWS_TRANSPOSE"),
-        balanced = encodings$switch,
-        compact = encodings$switch
-      )
-
-      rows <- list()
-      for (mode in names(switches)) {
-        default <- file_bytes(NA, envir, path, mode)
-        trials <- lapply(switches[[mode]], function(switch) {
-          off <- file_bytes(switch, envir, path, mode)
-          tibble::tibble(
-            mode = mode,
-            switch = switch,
-            without = length(off$bytes),
-            saved = length(off$bytes) - length(default$bytes),
-            changed = !identical(off$bytes, default$bytes),
-            time_off = off$elapsed
-          )
-        })
-
-        again <- file_bytes(NA, envir, path, mode)
-        if (!identical(again$bytes, default$bytes))
-          stop("two ", mode, " saves with the defaults differ")
-        rows[[mode]] <- dplyr::bind_rows(trials)
-        rows[[mode]]$time_on <- (default$elapsed + again$elapsed) / 2
-      }
-      dplyr::bind_rows(rows)
-    }
+    sys.source(file.path(tool_dir, "round-trip.R"), envir = environment())
+    sys.source(file.path(tool_dir, "codec-scorecard.R"), envir = environment())
+    encodings <- read_codecs(tool_dir)
 
     # Every method and every switch on the variables of `envir`, with the
     # files in `dir`.
-    measure_workspace <- function(envir, dir, packages) {
+    measure_workspace <- function(envir, dir, packages, name) {
       # so that no timed call loads a namespace
       loadNamespace("qs2")
       input <- file.path(dir, "input.rws")
@@ -456,20 +371,11 @@ local(envir = attach(list(threads = params$threads, iterations = params$iteratio
         )
       }
 
-      list(methods = dplyr::bind_rows(rows), encodings = encoding_savings(envir, dir))
+      trials <- measure_codecs(envir, dir, encodings, iterations, name, dirname(tool_dir))
+      list(methods = dplyr::bind_rows(rows), encodings = trials)
     }
   })
   eval(helpers)
-
-  # A switch that the writer reads and the table leaves out would never be
-  # measured.
-  listed <- encodings$switch
-  sources <- unlist(lapply(Sys.glob("../src/*.c"), readLines))
-  read <- gsub('"', "", unique(unlist(regmatches(sources, gregexpr('"RWS_[A-Z0-9_]+"', sources)))))
-  unmatched <- sort(union(setdiff(read, listed), setdiff(listed, read)))
-  if (length(unmatched) > 0)
-    stop("the switches in src/ differ from the encodings table: ", paste(unmatched, collapse = ", "))
-  rm(listed, sources, read, unmatched)
 
   # The workspaces of tools/workspaces.R, with their packages and downloads.
   # compare-builds.R sources its helpers by paths from the repository root.
@@ -505,7 +411,7 @@ local(envir = attach(list(threads = params$threads, iterations = params$iteratio
     setwd(data_dir)
     eval(workspace$code, globalenv())
 
-    measuring$measure_workspace(globalenv(), dir, workspace$packages)
+    measuring$measure_workspace(globalenv(), dir, workspace$packages, name)
   }
 
   # Each workspace of tools/workspaces.R but those in `skip`.
@@ -518,7 +424,7 @@ local(envir = attach(list(threads = params$threads, iterations = params$iteratio
         measure_new_workspace,
         list(
           helpers,
-          list(threads = threads, iterations = iterations),
+          list(threads = threads, iterations = iterations, tool_dir = tool_dir),
           normalizePath("workspaces.R"),
           name,
           data_dir,
@@ -536,7 +442,7 @@ local(envir = attach(list(threads = params$threads, iterations = params$iteratio
 bench_dir <- tempfile("rws-bench-")
 dir.create(bench_dir)
 
-flights_results <- measure_workspace(globalenv(), bench_dir, workspaces$flights$packages)
+flights_results <- measure_workspace(globalenv(), bench_dir, workspaces$flights$packages, "flights")
 results <- flights_results$methods
 ```
 
@@ -700,7 +606,10 @@ environment in full, the workspace with it.
 ```{r other-workspaces}
 corpus <- c(list(flights = flights_results), measure_workspaces(skip = "flights"))
 corpus_methods <- bind_rows(lapply(corpus, `[[`, "methods"), .id = "workspace")
-corpus_encodings <- bind_rows(lapply(corpus, `[[`, "encodings"), .id = "workspace")
+trials <- bind_rows(lapply(corpus, `[[`, "encodings"), .id = "workspace")
+unavailable <- unavailable_codecs()
+measured <- codec_results(trials, encodings, names(corpus), unavailable)
+corpus_encodings <- filter(measured, switch != "control")
 
 # One row per workspace and one column per method.
 by_workspace <- function(column, format) {
@@ -753,7 +662,7 @@ by_workspace("load_memory", scales::label_bytes())
 
 # What each encoding saves
 
-For each switch, we save every workspace again with the switch at 0 and
+For each switch enabled by default, we save every workspace with it at 0 and
 compare the file with the one that the mode's defaults give. A switch
 can leave the file unchanged if the writer skipped a trial or tried it
 and found a better encoding. The size difference measures how much
@@ -764,21 +673,18 @@ Some switches also turn off the encodings that depend on them, and their
 rows count what the group saves. `RWS_DEDUP_PAYLOADS=0` also turns off
 transposed matrices. `RWS_MATRIX_ROWS=0` turns off row dictionaries,
 including shared ones, and wide matrices. QR replay stays enabled.
+Disabling prediction also removes group lookup in compact mode. Disabling
+derived columns removes scattered changes and context differences,
+disabling contexts removes steps and differences, and disabling float32
+removes its strides. Savings for overlapping trials cannot be added.
 Fast mode honors `RWS_STRING_DELTAS`, `RWS_DEDUP_PAYLOADS` and `RWS_TRANSPOSE`.
-Balanced mode leaves several encodings off unless their switch is 1, so
-they never change its files. The outlier plan and subdivision have no
-switch. The
+The report marks opt-in encodings as off, including stable grouping
+in both balanced and compact modes. The outlier plan and subdivision
+have no switch. The
 [encodings article](../vignettes/encodings.Rmd) says which mode tries
 what, and what each encoding saves on input built for it.
 
 ```{r encoding-summary}
-# A build without exact double division never tries the first two, and
-# one whose steps do not round as a file says never replays a QR matrix.
-unavailable <- c(
-  if (!.Call(rws:::r_rws_exact_division)) c("RWS_GRID", "RWS_SCALES"),
-  if (!.Call(rws:::r_rws_qr_exact)) "RWS_QR"
-)
-
 encoding_summary <- corpus_encodings |>
   summarise(
     changed = sum(changed),
@@ -786,11 +692,16 @@ encoding_summary <- corpus_encodings |>
     share = sum(saved) / sum(without),
     .by = c(mode, switch)
   ) |>
-  left_join(encodings, by = "switch")
+  right_join(
+    encodings |>
+      pivot_longer(all_of(codec_modes), names_to = "mode", values_to = "enabled"),
+    by = c("mode", "switch")
+  )
 
 encoding_summary |>
   mutate(
     result = case_when(
+      !enabled ~ "off",
       switch %in% unavailable ~ "not in this build",
       changed == 0 ~ "no change",
       .default = sprintf(
@@ -803,7 +714,7 @@ encoding_summary |>
     )
   ) |>
   select(encoding, switch, mode, result) |>
-  pivot_wider(names_from = mode, values_from = result, values_fill = "ignored") |>
+  pivot_wider(names_from = mode, values_from = result) |>
   select(encoding, switch, fast, balanced, compact) |>
   arrange(match(switch, encodings$switch)) |>
   knitr::kable(col.names = c("Encoding", "Switch", "Fast", "Balanced", "Compact"))
@@ -834,14 +745,16 @@ corpus_encodings |>
 ## Encodings that save little
 
 ```{r rare-encodings}
-rare <- encoding_summary |>
-  filter(mode == "compact", share < 0.001, !switch %in% unavailable) |>
+compact_encodings <- encoding_summary |>
+  filter(mode == "compact", enabled, !switch %in% unavailable)
+rare <- compact_encodings |>
+  filter(share < 0.001) |>
   arrange(changed, share)
 ```
 
-In compact mode, which tries every encoding this build has,
-`r nrow(rare)` of the `r nrow(encodings) - length(unavailable)` switches
-saved less than 0.1% of what the workspaces take with them at 0.
+Of the `r nrow(compact_encodings)` switches enabled by default in compact
+mode on this build, `r nrow(rare)` saved less than 0.1% of what the
+workspaces take with them at 0.
 A few large workspaces can outweigh a big saving on a smaller one.
 
 ```{r rare-table}
@@ -866,9 +779,8 @@ A dash means no workspace got smaller or larger, respectively.
 
 For files identical byte for byte, the last two columns count the
 workspaces and give their median percentage change in save time.
-Positive means slower with the switch on. Each comparison uses the
-average of the default saves before and after the switches and one
-save with the switch off. Small differences can be noise. A trial
+Positive means slower with the switch on. The scorecard below describes
+how the times were measured. Small differences can be noise. A trial
 that ran and lost and one skipped altogether count alike here.
 
 ```{r individual-encodings}
@@ -888,7 +800,7 @@ corpus_encodings |>
     above = sum(share > 0.01),
     worst = largest(workspace, -share),
     unchanged = sum(!changed),
-    time = median((time_on / time_off - 1)[!changed & time_off > 0]),
+    time = median((save_on / save_off - 1)[!changed]),
     .by = switch
   ) |>
   mutate(time = if_else(is.na(time), "—", sprintf("%+.1f%%", 100 * time))) |>
@@ -902,6 +814,44 @@ For repeated measurements on individual inputs, run
 `Rscript tools/encodings.R`. Its examples include tables and lists with
 the same keys, and decimal and grid values with different numbers of
 distinct values. Those cases stay separate from the workspace totals.
+
+# Codec scorecard
+
+These are proposed thresholds for including a trial in a mode. A failure
+is a reason to investigate. It does not change the writer or reader.
+We timed each setting `r if (iterations == 1) "once" else paste(iterations, "times")`
+on each of `r length(corpus)` workspaces. Use at least five runs for timing
+comparisons, preferably on an idle machine. A subset of the corpus gives
+a preliminary result only.
+
+- **Size** requires positive net savings and either 0.1% across the whole
+  corpus or both 2% and 32 KiB on one workspace. The example shows the
+  biggest percentage saving among qualifying workspaces, if any.
+- **Cost** is the extra time for one save and one load summed across all
+  workspaces, divided by the net MiB saved. A negative cost means faster.
+- **Save** is the 95th percentile increase in save time among workspaces
+  saving less than 1%, including any that grew.
+- **Load** is the change in total load time.
+
+```{r limits}
+knitr::kable(codec_limits, col.names = c("Mode", "ms/MiB", "Save p95 (%)", "Load (%)"))
+```
+
+The two default saves bracket the trials. We reverse the order every
+other run, taking the fastest save and load of each setting separately.
+Identical files share a load time. A second
+measurement with the defaults gives a control for timing noise. Treat
+failures close to that noise as inconclusive. A dash means the measure
+does not apply. We check the restored variables before scoring.
+
+```{r scorecard, results="asis"}
+scores <- codec_scorecard(measured)
+for (mode in codec_modes) {
+  cat("\n\n## ", mode, "\n\n", sep = "")
+  print(knitr::kable(codec_table(scores[scores$mode == mode, ], encodings)))
+  cat("\n\n")
+}
+```
 
 # Versions and machine
 
@@ -940,8 +890,8 @@ tibble::tribble(
 ```
 
 qs2 bundles its own Zstandard and does not report its version. The
-report measures the installed rws, which need not be built from the
-checkout it is rendered from.
+report measures the installed rws. It can come from another checkout
+if its codec catalogue matches the one in this checkout.
 
 # Session info
 

@@ -1,9 +1,13 @@
 # Grouping and predicting column values
 
-Compact mode tries all four methods by default, along with
-[alignment and numeric prediction](prediction.md). Set a switch to
-`0` to disable that method. Balanced mode already tries derived columns.
-This example adds grouping, linear prediction and mixed radix.
+Compact mode tries linear prediction, mixed radix and derived columns by
+default, along with [alignment and numeric prediction](prediction.md).
+Balanced mode already tries derived columns. Set `RWS_GROUP=1` to try
+stable grouping in either mode. Group lookup (`RWS_GROUP_LOOKUP`) is an
+independent prediction method and stays on in compact mode.
+
+Set a switch to `0` to disable that method. This example adds grouping,
+linear prediction and mixed radix to balanced mode.
 
 ```r
 Sys.setenv(RWS_GROUP = "1", RWS_LINEAR = "1", RWS_RADIX = "1")
@@ -135,6 +139,13 @@ travel verbatim with the residuals. If more than one eighth of the block
 needs exceptions, the writer drops the arithmetic trial.
 
 ## Costs and limits
+
+On the 29 [benchmark workspaces](workspaces.R), skipping stable grouping
+in compact mode cut total save time from 20.28 to 16.56 seconds and added
+792,840 bytes (0.50%) and 27 ms of load time. The largest increase was
+5.11% on `diamonds`. Skipping linear prediction as well would have made
+that file 15.95% larger. See the [scorecard](codec-scorecard.md) for the
+build and measurements.
 
 The first three methods share up to 20 MiB of keys per writer or reader
 and 512 KiB of sorting space. This is in addition to the separate history
