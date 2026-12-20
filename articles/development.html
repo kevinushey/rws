@@ -183,7 +183,14 @@ older. Their writers wrote format 2, which was renumbered as format 1
 without other changes, so the version byte of each of them was rewritten
 from 2 to 1. Format 1 then gained the digest that ends every stream,
 which was appended to each of those files without changing their other
-bytes. The first snapshot used commit <code>395b94a</code>, R 4.6.1,
+bytes. When the provisional feature bits, block codecs and vector length
+markers were renumbered, the fixtures kept the original writers’ block
+choices. Each header’s content byte changed from <code>W</code> or
+<code>O</code> to <code>w</code> or <code>o</code>, so that readers can
+distinguish the two layouts even though both use version 1. The bitmaps,
+methods and markers were updated, including markers inside compressed
+blocks, and the digests and manifest checksums were recomputed.</p>
+<p>The first snapshot used commit <code>395b94a</code>, R 4.6.1,
 <code>aarch64-apple-darwin23</code> and <code>C.UTF-8</code>. Keeping
 these regression inputs does not extend the release guarantee to
 development builds.</p>
@@ -199,11 +206,12 @@ of every existing encoding. This includes implicit rules such as which
 payloads enter a history and when they leave it.</p>
 <ol style="list-style-type: decimal">
 <li><p>If decoding requires a new rule, allocate an unused feature bit
-in <code>src/rws-format.h</code>. Keep existing assignments and decoding
-rules. Mark the feature only when the writer uses it. Validate
-dependencies in <code>src/rws-format.c</code> before restoring bindings.
-A change to the header layout itself needs a new format version and a
-reader for the previous layout.</p></li>
+in <code>src/rws-format.h</code> and record its position in
+<code>feature_bits</code> in <code>tests/suite/helper.R</code>. Keep
+existing assignments and decoding rules. Mark the feature only when the
+writer uses it. Validate dependencies in <code>src/rws-format.c</code>
+before restoring bindings. A change to the header layout itself needs a
+new format version and a reader for the previous layout.</p></li>
 <li>
 <p>Add a small example to
 <code>tools/write-format-fixtures.R</code>. With the intended writer

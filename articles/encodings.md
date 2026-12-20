@@ -53,44 +53,44 @@ in its header when it uses the encoding.
 | Reusing a choice on similar blocks | yes | yes | indexes |  |  |
 | Outlier plan | — | yes | yes |  |  |
 | Subdivision | — | yes | yes |  |  |
-| Integer differences | — | sampled | yes | `RWS_DELTA` | 10 |
+| Integer differences | — | sampled | yes | `RWS_DELTA` | 18 |
 | Byte alignment | — | sampled | yes | `RWS_ALIGN` |  |
-| Prediction | — | sampled | yes | `RWS_PREDICT` | 12 |
-| Ordered doubles | — | opt-in | yes | `RWS_ORDERED` | 22 |
-| Float32 values | — | yes | yes | `RWS_FLOAT32` | 11 |
-| Float32 strides | — | sampled | sampled | `RWS_FLOAT32_STRIDES` | 11, 34 |
-| Grid of products and ratios | — | yes | yes | `RWS_GRID` | 18 |
-| Per-element scales | — | opt-in | yes | `RWS_SCALES` | 19 |
-| Palette | — | opt-in | yes | `RWS_PALETTE` | 9 |
-| Patches | — | opt-in | yes | `RWS_PATCHES` | 8 |
+| Prediction | — | sampled | yes | `RWS_PREDICT` | 22 |
+| Ordered doubles | — | opt-in | yes | `RWS_ORDERED` | 23 |
+| Float32 values | — | yes | yes | `RWS_FLOAT32` | 19 |
+| Float32 strides | — | sampled | sampled | `RWS_FLOAT32_STRIDES` | 19, 20 |
+| Grid of products and ratios | — | yes | yes | `RWS_GRID` | 15 |
+| Per-element scales | — | opt-in | yes | `RWS_SCALES` | 21 |
+| Palette | — | opt-in | yes | `RWS_PALETTE` | 17 |
+| Patches | — | opt-in | yes | `RWS_PATCHES` | 16 |
 | **Columns** |  |  |  |  |  |
-| Stable grouping | — | opt-in | yes | `RWS_GROUP` | 13 |
-| Linear prediction | — | opt-in | yes | `RWS_LINEAR` | 13 |
-| Mixed radix | — | opt-in | yes | `RWS_RADIX` | 13 |
-| Derived columns | — | opt-in | yes | `RWS_DERIVED` | 14, 35, 37, 40, 43, 44 |
-| Group lookup | — | opt-in | yes | `RWS_GROUP_LOOKUP` | 12 |
-| Missing masks | — | opt-in | yes | `RWS_MISSING_MASKS` | 20 |
-| Row maps | — | opt-in | yes | `RWS_ROW_MAPS` | 30, 36 |
-| Column contexts | — | opt-in | yes | `RWS_CONTEXTS` | 46, 47 |
-| Column steps and differences | — | opt-in | yes | `RWS_CONTEXT_STEPS` | 14, 37, 46, 48 |
+| Stable grouping | — | opt-in | yes | `RWS_GROUP` | 24 |
+| Linear prediction | — | opt-in | yes | `RWS_LINEAR` | 24 |
+| Mixed radix | — | opt-in | yes | `RWS_RADIX` | 24 |
+| Derived columns | — | opt-in | yes | `RWS_DERIVED` | 25, 26, 27, 30, 31, 32 |
+| Group lookup | — | opt-in | yes | `RWS_GROUP_LOOKUP` | 22 |
+| Missing masks | — | opt-in | yes | `RWS_MISSING_MASKS` | 34 |
+| Row maps | — | opt-in | yes | `RWS_ROW_MAPS` | 35, 36 |
+| Column contexts | — | opt-in | yes | `RWS_CONTEXTS` | 43, 44 |
+| Column steps and differences | — | opt-in | yes | `RWS_CONTEXT_STEPS` | 25, 30, 43, 45 |
 | **Strings and text** |  |  |  |  |  |
 | Local string dictionaries | yes | yes | yes |  | 2 |
 | Large dictionaries | — | opt-in | yes | `RWS_LARGE_DICTIONARIES` | 2, 4 |
-| String deltas | sampled | sampled | sampled | `RWS_STRING_DELTAS` | 25 |
-| String planes | — | yes | yes | `RWS_STRING_PLANES` | 24 |
-| Hexadecimal keys | — | yes | yes | `RWS_HEX` | 32 |
+| String deltas | sampled | sampled | sampled | `RWS_STRING_DELTAS` | 14 |
+| String planes | — | yes | yes | `RWS_STRING_PLANES` | 12 |
+| Hexadecimal keys | — | yes | yes | `RWS_HEX` | 13 |
 | Zstandard level 6 for text | — | opt-in | yes | `RWS_TEXT_ZSTD` |  |
-| Text prefix | — | opt-in | yes | `RWS_TEXT_PREFIX` | 17, 38 |
+| Text prefix | — | opt-in | yes | `RWS_TEXT_PREFIX` | 9, 10 |
 | **Mixed blocks** |  |  |  |  |  |
-| Records | — | sampled | yes | `RWS_RECORDS` | 21 |
+| Records | — | sampled | yes | `RWS_RECORDS` | 11 |
 | **Whole vectors** |  |  |  |  |  |
-| Equal payloads | — | sampled | yes | `RWS_DEDUP_PAYLOADS` | 5, 28, 39 |
-| Transposed matrices | — | yes | yes | `RWS_TRANSPOSE` | 31, 39 |
-| Matrix selections | — | opt-in | yes | `RWS_MATRIX_SELECTIONS` | 41, 43 |
-| Matrix row dictionary | — | sampled | sampled | `RWS_MATRIX_ROWS` | 23 |
-| One-column row dictionary | — | sampled | sampled | `RWS_MATRIX_ROWS` | 23, 33 |
-| Wide matrices | — | opt-in | yes | `RWS_MATRIX_ROWS` | 26, 42 |
-| Replayed QR matrices | — | opt-in | yes | `RWS_QR` | 45 |
+| Equal payloads | — | sampled | yes | `RWS_DEDUP_PAYLOADS` | 5, 28, 29 |
+| Transposed matrices | — | yes | yes | `RWS_TRANSPOSE` | 28, 29, 33 |
+| Matrix selections | — | opt-in | yes | `RWS_MATRIX_SELECTIONS` | 31, 41 |
+| Matrix row dictionary | — | sampled | sampled | `RWS_MATRIX_ROWS` | 37 |
+| One-column row dictionary | — | sampled | sampled | `RWS_MATRIX_ROWS` | 37, 38 |
+| Wide matrices | — | opt-in | yes | `RWS_MATRIX_ROWS` | 39, 40 |
+| Replayed QR matrices | — | opt-in | yes | `RWS_QR` | 42 |
 
 A few switches depend on others. Transposed matrices use the history of
 equal payloads, so `RWS_DEDUP_PAYLOADS=0` turns both off. Group lookup
@@ -326,7 +326,7 @@ up to 20 MiB of keys for grouping, linear prediction and mixed radix, 24
 MiB for derived columns and 48 MiB for row maps, which matrix selections
 share. A column counts no more than 24 MiB against either, but keeps up
 to 64 MiB of itself for what follows from it, which a file that uses
-more than its first 24 MiB marks with bit 43. Derived columns can also
+more than its first 24 MiB marks with bit 31. Derived columns can also
 use another 24 MiB of columns written through row maps. Both sides leave
 the columns of the last three where they are. The writer copies those in
 its history only before it calls anything that could change them, such
@@ -412,7 +412,7 @@ analysis in the benchmark, it took the QR matrix of a linear model from
 stores other integer and double vectors the same way, when a sample
 shows many distinct values repeating far apart, as fitted values and
 residuals do. **Wide matrices** of at least two rows and 1,024 columns
-store each row as its own run of blocks, which takes bit 42 as well past
+store each row as its own run of blocks, which takes bit 40 as well past
 16 rows
 ([matrix-rows.md](https://github.com/kevinushey/rws/blob/main/tools/matrix-rows.md)).
 
@@ -456,7 +456,7 @@ compare(thirds, "balanced", "RWS_GRID")
 ```
 
     ##    off     on 
-    ## 259471 196665
+    ## 259469 196663
 
 Use the encoding’s switch and the mode that tries it from the table
 above. A switch set to `1` shows what an opt-in encoding would save in

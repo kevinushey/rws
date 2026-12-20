@@ -156,11 +156,11 @@ control list. Linux links to open file descriptors, such as
 
 The file format is provisional until the first CRAN release of rws. This
 build reads and writes only format 1, even with compression off. It
-rejects other format versions before restoring any workspace bindings.
-It cannot read files or raw vectors saved by earlier builds, and those
-that predate format 2 can be rejected only after part of them has been
-read. Until the first CRAN release, a later build may not read files and
-raw vectors written by this one.
+rejects other format versions and files or raw vectors written before
+the format codes were renumbered, even if their version is 1. The reader
+checks the header before restoring any workspace bindings. Until the
+first CRAN release, a later build may not read files and raw vectors
+written by this one.
 
 A file or raw vector must contain exactly one stream. Each stream ends
 with a 64-bit checksum (XXH64) of all of its bytes. Readers reject

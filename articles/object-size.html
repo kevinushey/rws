@@ -112,7 +112,7 @@ all the serialized bytes in memory.</p>
 <span><span class="op">)</span></span></code></pre></div>
 <pre><code><span><span class="co">##              inline helper</span></span>
 <span><span class="co">## object.size   25528  25528</span></span>
-<span><span class="co">## serialized  8003079   3072</span></span></code></pre>
+<span><span class="co">## serialized  8003077   3070</span></span></code></pre>
 <p>The difference is almost exactly eight million bytes. That’s a
 million doubles at eight bytes each. How did <code>scratch</code> get
 into the model?</p>
@@ -204,7 +204,7 @@ value exceeds the mean of a simulation.</p>
 <pre><code><span><span class="co">## [1] "cutoff"</span></span></code></pre>
 <div class="sourceCode" id="cb21"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu">bytes</span><span class="op">(</span><span class="va">test</span><span class="op">)</span></span></code></pre></div>
-<pre><code><span><span class="co">## [1] 8000420</span></span></code></pre>
+<pre><code><span><span class="co">## [1] 8000418</span></span></code></pre>
 <p>Only <code>cutoff</code> appears in the list of names. R hasn’t
 computed the mean yet. The binding for <code>cutoff</code> is a
 <em>promise</em> that holds both the expression <code>mean(draws)</code>
@@ -217,7 +217,7 @@ promise without evaluating it.</p>
 <pre><code><span><span class="co">## [1] FALSE  TRUE</span></span></code></pre>
 <div class="sourceCode" id="cb25"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu">bytes</span><span class="op">(</span><span class="va">restored_test</span><span class="op">)</span></span></code></pre></div>
-<pre><code><span><span class="co">## [1] 415</span></span></code></pre>
+<pre><code><span><span class="co">## [1] 413</span></span></code></pre>
 <p>The first call computes the mean. R remembers the result and releases
 the promise’s reference to the environment that held <code>draws</code>.
 Even inspecting <code>environment(test)$cutoff</code> would have
@@ -235,7 +235,7 @@ above.</p>
 <span></span>
 <span><span class="va">test</span> <span class="op">&lt;-</span> <span class="va">examples</span><span class="op">$</span><span class="fu">simulate_test</span><span class="op">(</span><span class="op">)</span></span>
 <span><span class="fu">bytes</span><span class="op">(</span><span class="va">test</span><span class="op">)</span></span></code></pre></div>
-<pre><code><span><span class="co">## [1] 434</span></span></code></pre>
+<pre><code><span><span class="co">## [1] 432</span></span></code></pre>
 <p>Now the function is small from the start. This choice also determines
 <em>when</em> the expression runs. If it reads a file or draws random
 numbers, that timing can change the answer.</p>

@@ -122,10 +122,17 @@ other files are older. Their writers wrote format 2, which was
 renumbered as format 1 without other changes, so the version byte of
 each of them was rewritten from 2 to 1. Format 1 then gained the digest
 that ends every stream, which was appended to each of those files
-without changing their other bytes. The first snapshot used commit
-`395b94a`, R 4.6.1, `aarch64-apple-darwin23` and `C.UTF-8`. Keeping
-these regression inputs does not extend the release guarantee to
-development builds.
+without changing their other bytes. When the provisional feature bits,
+block codecs and vector length markers were renumbered, the fixtures
+kept the original writers’ block choices. Each header’s content byte
+changed from `W` or `O` to `w` or `o`, so that readers can distinguish
+the two layouts even though both use version 1. The bitmaps, methods and
+markers were updated, including markers inside compressed blocks, and
+the digests and manifest checksums were recomputed.
+
+The first snapshot used commit `395b94a`, R 4.6.1,
+`aarch64-apple-darwin23` and `C.UTF-8`. Keeping these regression inputs
+does not extend the release guarantee to development builds.
 
 After installing the package under test, run the compatibility and
 header tests from the repository root.
@@ -142,11 +149,12 @@ existing encoding. This includes implicit rules such as which payloads
 enter a history and when they leave it.
 
 1.  If decoding requires a new rule, allocate an unused feature bit in
-    `src/rws-format.h`. Keep existing assignments and decoding rules.
-    Mark the feature only when the writer uses it. Validate dependencies
-    in `src/rws-format.c` before restoring bindings. A change to the
-    header layout itself needs a new format version and a reader for the
-    previous layout.
+    `src/rws-format.h` and record its position in `feature_bits` in
+    `tests/suite/helper.R`. Keep existing assignments and decoding
+    rules. Mark the feature only when the writer uses it. Validate
+    dependencies in `src/rws-format.c` before restoring bindings. A
+    change to the header layout itself needs a new format version and a
+    reader for the previous layout.
 
 2.  Add a small example to `tools/write-format-fixtures.R`. With the
     intended writer installed, generate candidates in an empty

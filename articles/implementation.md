@@ -23,7 +23,7 @@ c(once = length(once), shared = length(shared), separate = length(separate))
 ```
 
     ##     once   shared separate 
-    ##   262184   262186   524332
+    ##   262182   262184   524330
 
 The second reference to `x` costs **two bytes** here. Adding zero
 produces a separate vector with the same values, so the third call
@@ -37,19 +37,22 @@ The six R functions in `R/rws.R` share a C writer and reader through
 `src/rws-api.c`. Both files and raw vectors start with a header that
 records the format version, whether compression is on and, when
 available, the writer’s native character encoding. A single byte in the
-header tells the reader what to expect next. A workspace (`W`) contains
-a set of bindings. A single object (`O`) contains one item, which can
+header tells the reader what to expect next. A workspace (`w`) contains
+a set of bindings. A single object (`o`) contains one item, which can
 itself contain other items. An end marker follows the content, and a
 checksum of all the bytes before it ends the stream.
 
 Format 1 starts with eight magic bytes, the content byte, the version
 byte and a one-byte count of the bytes in the required feature bitmap.
-Bit zero is the low bit of the first byte. The writer reserves space for
-every feature it can emit and sets bits only for features the stream
-uses. This lets it finish the header after the last block without moving
-the payload. The native encoding name, when present, follows the bitmap.
+Bit zero is the low bit of the first byte. The writer reserves six bytes
+for the bitmap and sets bits only for features the stream uses. This
+lets it finish the header after the last block without moving the
+payload. The native encoding name, when present, follows the bitmap.
 
-The reader accepts only version 1. It treats omitted high bytes as zero
+The reader accepts only version 1. Before the provisional codes were
+renumbered, the content bytes were `W` and `O`. The change of case lets
+each reader reject the other layout at the header, even when it knows
+every bit in the bitmap. The reader treats omitted high bytes as zero
 and rejects any unknown set bit before restoring bindings.
 
 The checksum is an XXH64 digest, which Zstandard already bundles. It
@@ -76,7 +79,7 @@ the left column are hexadecimal.
 tail(shared, 11)
 ```
 
-    ##  [1] 01 01 1f 36 17 83 d4 53 e8 0d 8c
+    ##  [1] 01 01 1f 0b 25 58 d1 47 63 45 28
 
 The first byte of an item is its *tag*. The low five bits identify the
 kind of item. The other three indicate attributes, an S4 object and an
@@ -159,7 +162,7 @@ R also records whether it was evaluating a promise when the frame was
 saved or a previous evaluation was interrupted. In either case rws
 writes the promise as an object, with that state in its flags. Trying to
 force it after loading gives R’s usual error in the first case and a
-warning before restarting in the second. Feature bit 16 lets older
+warning before restarting in the second. Feature bit 8 lets older
 readers stop before restoring any workspace bindings.
 
 An evaluation frame such as `with(list(x = 1, x = 2), environment())`
@@ -187,7 +190,7 @@ workspace cannot assign an unnamed cell and does not carry attributes on
 the binding list itself. Save the environment as an object to keep the
 whole frame.
 
-Feature bit 15 announces direct frame cells. Feature bit 6 announces
+Feature bit 7 announces direct frame cells. Feature bit 6 announces
 shadowed bindings in a block of named variables. Either lets older
 readers stop before restoring any workspace bindings. Old files that
 lost a hidden value cannot recover it.
@@ -542,7 +545,7 @@ c(plain = length(shared), mixed = length(mixed), ordered = length(ordered))
 ```
 
     ##   plain   mixed ordered 
-    ##  262186   16437     105
+    ##  262184   16435     103
 
 ``` r
 
@@ -823,7 +826,7 @@ object references add no entries. A whole-payload reference adds none
 either, with one exception: a referenced integer or double vector of at
 least 1,024 elements, transposed or not, is the next key of the column
 history, which the bytes it repeats have often left by then. A reader
-does the same only for a file that sets bit 39. Ordinary string
+does the same only for a file that sets bit 29. Ordinary string
 dictionary indices supply lookup and column keys one block at a time.
 The writer finishes updating the histories before running a deferred
 interrupt check.
