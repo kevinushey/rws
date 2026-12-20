@@ -167,3 +167,13 @@ test_that("costing repeated decimals preserves the choice between blocks and a d
     expect_true(identical(writeBin(rws_unserialize(bytes), raw()), writeBin(x, raw())))
   }
 })
+
+test_that("the scale sample reuses a repeated exception before rejecting a block", {
+  skip_if_not(packs_decimals(), "a build with binary64 arithmetic")
+  scope_compression_test(c("RWS_MATRIX_ROWS", "RWS_SCALES"))
+  set.seed(494)
+  x <- runif(5000L)[sample.int(5000L, 32768L, TRUE)]
+  # The first four samples miss, so only the sample makes conversions.
+  x[1L + (0:3) * 1024L] <- pi
+  expect_identical(.Call(rws:::r_rws_compact_trials, x)[4L], 1)
+})

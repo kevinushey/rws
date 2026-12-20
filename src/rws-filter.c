@@ -2621,7 +2621,7 @@ size_t rws_encode_scales(rws_block_workspace* w, const uint8_t* data, size_t n, 
   for (size_t i = 0; i < 32; i++) {
     int32_t digits;
     uint8_t scale;
-    if (!short_decimal(data + 8 * (i * count / 32), &digits, &scale) && ++misses > 3)
+    if (!decimal_digits(&w->decimals, data + 8 * (i * count / 32), &digits, &scale) && ++misses > 3)
       return 0;
   }
 
