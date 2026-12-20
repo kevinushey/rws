@@ -94,6 +94,16 @@ test_that("a dictionary of exactly 512 KiB takes a slot, a larger one does not",
     expect_true(has_feature(bytes, "matrix_column"))
     expect_identical(has_feature(bytes, "shared_dictionaries"), n == 65536L)
     expect_identical(rws_unserialize(bytes), x)
+
+    # Make the reader keep slots in both cases. The next dictionary
+    # takes slot one after 512 KiB, slot zero after anything larger.
+    y <- sample(rep(rnorm(4096), 4))
+    more <- list(x[[1]], y, sample(y))
+    bytes <- rws_serialize(more)
+    marker <- c(as.raw(c(254, rep(255, 8), 1)), varints(c(length(y), 1, 0)))
+    at <- grepRaw(marker, bytes, fixed = TRUE, all = TRUE) + length(marker)
+    expect_identical(bytes[at], as.raw(n == 65536L))
+    expect_identical(rws_unserialize(bytes), more)
   }
 })
 
