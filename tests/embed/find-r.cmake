@@ -43,8 +43,11 @@ function(configure_r result)
   )
 
   # The import library that is made for Microsoft's linker is always at
-  # the same path, and what it was made from is the definitions file.
-  if(EXISTS "${BUILD}/R-import/R.def")
+  # the same path, and what it was made from is the definitions file. One
+  # made for another R stays there when this R has an import library of
+  # its own.
+  list(FIND found "R_LIBRARY:FILEPATH=${BUILD}/R-import/R.lib" made)
+  if(NOT made EQUAL -1)
     file(MD5 "${BUILD}/R-import/R.def" definitions)
     list(APPEND found "R.def:${definitions}")
   endif()
