@@ -117,6 +117,13 @@ the previous key, and the element that takes the reserved code counts
 as the key before it, so that a later element can refer to it. Streams
 with such a block set bit 20, which requires bit 19.
 
+When the stride is at least 32, the reader can restore 32 normal
+values together after the first stride. All their predictors are
+already available. The reader puts the unshuffled codes beside the
+restored keys in the existing block buffer. At the first group with
+a reserved code, zero, subnormal, infinity or NaN, it decodes that
+group and the rest of the block one value at a time.
+
 The candidate strides are the distances between neighbours along each
 dimension after the first, as long as they leave a neighbour within a
 block of 32,768 doubles: for a 73 × 144 × 400 array, 73 and 10,512. For

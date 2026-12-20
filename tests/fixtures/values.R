@@ -77,7 +77,7 @@ fixture_derived <- function() {
   a <- fixture_keys() - 50000L
   y <- 1.5 * a + 0.25
   y[2:4] <- c(fixture_negative_zero, fixture_nan, NA_real_)
-  list(a, a %% 100L, y)
+  list(a, a %% 100L, a %/% 100L, y)
 }
 
 # Fitted values as the response less the residuals, a total of the
@@ -422,11 +422,13 @@ fixture_long_keys <- function() {
 }
 
 fixture_vector_dictionary <- function() {
-  # Hundreds of distinct values repeat far apart, as fitted values do.
-  keys <- c(1:6, 1L + fixture_keys(1018L) %% 768L)
-  values <- c(0, fixture_negative_zero, NA_real_, fixture_nan, -Inf, Inf, fixture_keys(762L) * pi)
+  # Thousands of distinct values repeat far apart, as fitted values do.
+  # The writer tries a dictionary only where at most two in five sampled
+  # values are repeats.
+  keys <- c(1:6, 1L + fixture_keys(4090L) %% 3000L)
+  values <- c(0, fixture_negative_zero, NA_real_, fixture_nan, -Inf, Inf, fixture_keys(2994L) * pi)
   doubles <- values[keys]
-  integers <- c(NA_integer_, fixture_keys(767L) * 1000L)[keys]
+  integers <- c(NA_integer_, fixture_keys(2999L) * 1000L)[keys]
   list(doubles, doubles, integers)
 }
 

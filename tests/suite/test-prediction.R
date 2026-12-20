@@ -126,6 +126,30 @@ test_that("tuple keys preserve exceptions, dictionary ids, sharing and attribute
   expect_true(identical(x, out$x, num.eq = FALSE, single.NA = FALSE))
 })
 
+test_that("compact lookup keeps a triple that wins late in the sample", {
+  scope_compression_test(RWS_PREDICT = 1)
+  set.seed(537)
+  n <- 32768L
+  a <- sample.int(4L, n, TRUE)
+  b <- sample.int(4L, n, TRUE)
+  key <- sample.int(4L, n, TRUE)
+  id <- a + 4L * (b - 1L) + 16L * (key - 1L)
+  values <- runif(64L)[id]
+
+  # The newest key alone predicts the first three quarters. The
+  # triple needs the last quarter to make up for its extra misses.
+  first <- seq_len(3L * n / 4L)
+  values[first] <- runif(4L)[key[first]]
+  x <- list(a, b, key, values)
+  stats <- .Call(rws:::r_rws_diagnostics, x)
+  expect_gt(stats[["lookup_rows_skipped"]], 0)
+  bytes <- rws_serialize(x, "compact")
+  blocks <- written_blocks(bytes)
+  at <- utils::tail(blocks$payload[blocks$filter == "predict"], 1L)
+  expect_identical(bytes[at + 0:3], as.raw(c(3, 3, 2, 1)))
+  expect_identical(rws_unserialize(bytes), x)
+})
+
 test_that("prediction competes with subdivision in both compression modes", {
   scope_compression_test()
   set.seed(98)
@@ -181,6 +205,30 @@ test_that("leading constants leave key selection to the first varying block", {
   blocks <- blocks[blocks$size == 2^18, ]
   expect_identical(utils::tail(blocks$filter, 2), c("pack", "predict"))
   expect_identical(utils::tail(blocks$bits, 2)[1], 0)
+})
+
+test_that("lookup samples the oldest dictionary key at the first varying block", {
+  scope_compression_test(on = "RWS_PREDICT")
+  set.seed(536)
+  start <- 32768L
+  n <- start + 8193L
+  id <- sample.int(16L, n, TRUE)
+  values <- runif(16L)[id]
+  values[seq_len(start)] <- 0
+
+  # Fill every slot with an equal-length key. Only the dictionary
+  # predicts the short block after the leading constant doubles.
+  noise <- replicate(19L, sample.int(1000L, n, TRUE), simplify = FALSE)
+  for (mode in c("compact", "balanced")) {
+    slots <- if (mode == "compact") 20L else 4L
+    x <- c(list(letters[id]), noise[seq_len(slots - 1L)], list(values))
+    bytes <- rws_serialize(x, mode)
+    blocks <- written_blocks(bytes)
+    at <- utils::tail(blocks$payload[blocks$filter == "predict"], 1L)
+    expect_identical(bytes[at + 0:3], as.raw(c(3, slots, 0, 0)))
+    expect_identical(readBin(bytes[at + 4:7], integer(), n = 1L), start)
+    expect_identical(rws_unserialize(bytes), x)
+  }
 })
 
 test_that("only the last twenty eligible literal payloads supply keys", {
