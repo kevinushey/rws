@@ -139,9 +139,16 @@ before any of R’s own headers, which that compiler does not otherwise
 accept as C. C++ code can include them in any order.</p>
 <p>The target is static by default and supplies R’s headers and shared
 library when available. <a href="https://github.com/kevinushey/rws/blob/main/cmake/FindR.cmake" class="external-link">FindR.cmake</a>
-checks the <code>R_HOME</code> CMake variable, then the
-<code>R_HOME</code> environment variable, then <code>PATH</code>. You
-can also define your own <code>R::R</code> target before adding rws.</p>
+uses the R in the home that the <code>R_HOME</code> CMake variable
+names, and fails if there is none there. Without that variable, it
+checks the <code>R_HOME</code> environment variable, then
+<code>PATH</code>. To switch a build directory to another R, set
+<code>R_HOME</code> or <code>R_EXECUTABLE</code> again; R’s headers and
+library are then found again for it. A new <code>R_EXECUTABLE</code>
+given together with a new <code>R_HOME</code> wins, and to select that
+<code>R_HOME</code> later, give it again with
+<code>-UR_EXECUTABLE</code>. You can also define your own
+<code>R::R</code> target before adding rws.</p>
 <p>The <a href="https://github.com/kevinushey/rws/blob/main/tests/embed/run-embed.cmake" class="external-link">embedding
 test</a> shows how to select an R installation on Linux, macOS and
 Windows.</p>
