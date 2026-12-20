@@ -146,7 +146,9 @@ rws_write(fixture_quotients(), path("quotients"), "compact")
 rws_write(fixture_contexts(), path("contexts"), "compact")
 rws_write(fixture_large_contexts(), path("large-contexts"), "compact")
 rws_write(list(events = fixture_context_steps(), mapped = fixture_mapped_steps()), path("context-steps"), "compact")
+Sys.setenv(RWS_GROUP = 1)
 rws_write(fixture_integer_groups(), path("integer-groups"), "compact")
+Sys.unsetenv("RWS_GROUP")
 rws_write(fixture_reference_contexts(), path("reference-contexts"), "compact")
 
 # A QR matrix as this platform's qr() leaves it comes back only as these
@@ -162,7 +164,7 @@ unlink(bytes)
 # can also beat lookup for the two blocks of dictionary indices.
 Sys.setenv(RWS_LINEAR = 0)
 rws_write(fixture_derived(), path("derived"), "compact")
-Sys.setenv(RWS_DERIVED = 0)
+Sys.setenv(RWS_DERIVED = 0, RWS_GROUP = 1)
 rws_write(fixture_groups(), path("groups"), "compact")
 Sys.setenv(RWS_GROUP = 0)
 rws_write(fixture_lookup(), path("lookup"), "compact")

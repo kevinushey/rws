@@ -110,6 +110,32 @@ form with `--definitions`. Add a workspace to `tools/workspaces.R`
 because people keep sessions like it, not because a change does well
 on it.
 
+## Measure individual encodings
+
+To check what each enabled compression trial adds to its mode, install
+the working tree and run these commands on an idle machine with R 4.1
+or later.
+
+```sh
+Rscript --vanilla tools/measure-codecs.R build/scorecard 5
+Rscript --vanilla tools/score-codecs.R build/scorecard
+```
+
+The first script saves and loads actual workspace files with the defaults
+and with one switch at a time set to zero. It keeps a CSV for each
+workspace. To repeat only part of the run, append the workspace names,
+or supply `--modes=fast,balanced`. Repeating a mode replaces its previous
+trials. Use the same number of runs for every workspace in that mode.
+
+The second script checks that every workspace was measured, writes
+`by-workspace.csv` and `scorecard.csv`, and lists the criteria each
+encoding missed. You can change the limits in `tools/codec-scorecard.R`
+and run just the second script again. The
+[scorecard notes](https://github.com/kevinushey/rws/blob/main/tools/codec-scorecard.md)
+describe the criteria and a run of the full corpus.
+`tools/benchmark.Rmd` includes the same scorecard for the workspaces it
+measures, with the repetition count set by its `iterations` parameter.
+
 ## Check format compatibility
 
 Format 1 is provisional until the first CRAN release of rws. That

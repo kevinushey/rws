@@ -1,0 +1,121 @@
+# From the repository root. Exercises scoring without a build or downloads.
+source("tools/codec-scorecard.R")
+codecs <- read_codecs("tools")
+
+# The defaults in the encodings article, including dependencies of other
+# switches. In particular, a balanced opt-in is not a zero-saving trial.
+stopifnot(
+  setequal(codecs$switch[codecs$fast], c("RWS_STRING_DELTAS", "RWS_DEDUP_PAYLOADS", "RWS_TRANSPOSE")),
+  all(codecs$balanced[codecs$fast]),
+  !codecs$balanced[codecs$switch == "RWS_PALETTE"],
+  identical(codecs$switch[!codecs$compact], "RWS_GROUP")
+)
+
+row <- function(name, size, saved, save = 100, load = 100) {
+  data.frame(
+    workspace = name, mode = "balanced", switch = "RWS_DELTA",
+    without = size, saved = saved, save_off = 100, save_on = save,
+    load_off = 100, load_on = load
+  )
+}
+score <- function(...) score_codec(rbind(...), codec_limits[2, ])
+
+# Positive net savings are mandatory, including on the specialist route.
+big <- row("big", 1e8, 0)
+small <- row("small", 32768 * 50, 32768)
+tiny <- row("tiny", 1000, 500)
+special <- score(big, small, tiny)
+stopifnot(
+  score(row("a", 1e6, 1000))$general,
+  score(row("a", 1e6, 999))$failed == "size",
+  special$specialist, !special$general, special$result == "pass",
+  special$example == "small", special$example_pct == 2,
+  !score(big, row("a", 32767 * 50, 32767), tiny)$specialist,
+  !score(big, row("a", 32768 * 50 + 1, 32768))$specialist
+)
+for (loss in c(32768, 32769)) {
+  zero <- score(small, row("b", 1e8, -loss))
+  stopifnot(zero$result == "fail", zero$failed == "size", is.na(zero$ms_per_mib))
+}
+
+# Charge all work, including the extra time and bytes of a loss. Size
+# and load are ratios of sums, not averages of the workspace ratios.
+a <- row("a", 2^23, 2^21, 117, 108)
+b <- row("b", 2^24, -2^20, 102, 98)
+b$load_off <- 200
+b$load_on <- 198
+total <- score(a, b)
+stopifnot(
+  total$saved_pct == 100 / 24, total$load_pct == 2,
+  total$ms_per_mib == 25, total$result == "pass",
+  total$ineffective == 1, total$save_p95 == 2,
+  score(a, transform(b, load_on = 199))$failed == "cost",
+  is.na(score(a)$save_p95),
+  score(transform(a, save_on = 80, load_on = 106))$failed == "load",
+  score(transform(a, save_on = 80))$ms_per_mib == -6
+)
+
+# Exactly one percent is effective. Use the 95th percentile, not the
+# maximum or just the workspaces with byte-identical output.
+x <- row("x", 10000, 99, 102)
+y <- row("y", 10000, 0, 104)
+z <- row("z", 10000, 100, 300)
+stopifnot(
+  score(x, y, z)$ineffective == 2,
+  score(x, y, z)$save_p95 == 3.9,
+  score(x, y, z)$failed == "cost, save",
+  score(row("q", 1e9, 2^20, 103, 105))$result == "pass"
+)
+
+# Equality at every limit passes, even if some rows have no ineffective
+# trials. All three limits are independent.
+for (i in seq_len(nrow(codec_limits))) {
+  limit <- codec_limits[i, ]
+  input <- row("q", 1e9, 2^20, 100 + limit$save_p95, 100 + limit$load_pct)
+  input$mode <- limit$mode
+  stopifnot(score_codec(input, limit)$result == "pass")
+  input$save_on <- input$save_on + 1
+  stopifnot(grepl("save", score_codec(input, limit)$failed))
+}
+
+# Check run coverage and stability before choosing each fastest time.
+catalogue <- codecs[codecs$switch == "RWS_TRANSPOSE", ]
+trials <- expand.grid(
+  mode = codec_modes,
+  switch = c("control", "RWS_TRANSPOSE"),
+  workspace = "q",
+  run = 1:2,
+  stringsAsFactors = FALSE
+)
+trials$changed <- trials$switch != "control"
+trials$without <- ifelse(trials$changed, 11000, 10000)
+trials$saved <- trials$without - 10000
+trials$load_off <- trials$load_on <- 1 + trials$run
+trials$save_off <- trials$save_on <- 4 - trials$run
+reduce <- function(x) codec_results(x, catalogue, "q")
+results <- reduce(trials)
+scores <- codec_scorecard(results)
+stopifnot(
+  nrow(scores) == 6, all(results$save_on == 2), all(results$load_on == 2),
+  sum(scores$result == "pass") == 3, sum(scores$result == "control") == 3
+)
+fails <- function(x) inherits(try(reduce(x), silent = TRUE), "try-error")
+stopifnot(
+  fails(trials[-1, ]), fails(rbind(trials[-1, ], trials[2, ])),
+  fails(transform(trials, save_off = 0)), fails(transform(trials, load_on = NA)),
+  fails(transform(trials, saved = saved + run)),
+  fails(transform(trials, saved = 0))
+)
+
+# Compare the modes with the encodings article. Some switches cover more
+# than one row, for example the two kinds of row dictionary.
+article <- readLines("vignettes/encodings.Rmd")
+rows <- strsplit(grep("^\\|.*`RWS_", article, value = TRUE), "|", fixed = TRUE)
+for (i in seq_len(nrow(codecs))) {
+  entries <- Filter(function(x) trimws(x[6]) == paste0("`", codecs$switch[i], "`"), rows)
+  stopifnot(length(entries) > 0)
+  for (j in seq_along(codec_modes)) {
+    tried <- vapply(entries, function(x) trimws(x[2 + j]) %in% c("yes", "sampled"), TRUE)
+    stopifnot(identical(codecs[[codec_modes[j]]][i], any(tried)))
+  }
+}

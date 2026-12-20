@@ -6,7 +6,7 @@
 #
 # Each case compares two in-memory writes of one input. The first turns
 # the encoding off with its switch, or writes in a mode that skips it. The
-# second uses the defaults of the mode that enables it. Times are the
+# second uses the mode's defaults or explicitly opts in. Times are the
 # minimum of several runs in milliseconds. The changed column compares
 # the bytes even when sizes match. Installs bench where missing: see
 # tools/packages.R.
@@ -71,7 +71,8 @@ stop_unless_same <- function(label, x, bytes, mode, switches) {
 }
 
 # The first write turns the encoding off, either with its switch or by
-# writing in the baseline mode. The 'extra' switches apply to both.
+# writing in the baseline mode. The 'extra' switches apply to both
+# writes, except for the switch under test, which can opt in on the second.
 measure <- function(case, x) {
   before <- case$extra
   if (!is.na(case$switch))
@@ -457,7 +458,14 @@ cases <- list(
   case("numeric runs", "compact", "runs", "RWS_RLE"),
   case("missing masks", "compact", "masked", "RWS_MISSING_MASKS"),
   case("missing masks", "compact", "masked_logical", "RWS_MISSING_MASKS"),
-  case("stable grouping", "compact", "grouped", "RWS_GROUP"),
+  case("stable grouping", "compact", "grouped", "RWS_GROUP", extra = c(RWS_GROUP = "1")),
+  case(
+    "stable grouping",
+    "compact",
+    "grouped",
+    "RWS_GROUP",
+    extra = c(RWS_GROUP = "1", RWS_CONTEXTS = "0")
+  ),
   case("linear prediction", "compact", "linear", "RWS_LINEAR"),
   case("mixed radix", "compact", "clock", "RWS_RADIX"),
   case("derived columns", "compact", "derived", "RWS_DERIVED"),
@@ -473,7 +481,7 @@ cases <- list(
     "compact",
     "planes",
     "RWS_GROUP_LOOKUP",
-    extra = c(RWS_GROUP = "0", RWS_CONTEXTS = "0")
+    extra = c(RWS_CONTEXTS = "0")
   ),
   case("records", "balanced", "records", "RWS_RECORDS"),
   case("level 6 text", "compact", "code", "RWS_TEXT_ZSTD"),

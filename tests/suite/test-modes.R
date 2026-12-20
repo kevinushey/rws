@@ -345,7 +345,29 @@ test_that("sampled prediction can reject a useful full trial", {
   check(list(a, values), "lookup")
 })
 
-test_that("compact enables each size optimization by default", {
+test_that("stable grouping is opt-in for balanced and compact writes", {
+  scope_envvars(compression_switches)
+  set.seed(134)
+  key <- sample.int(3000L, 65536L, TRUE)
+  # Disagreements among sampled rows leave sorting useful even when
+  # single-key lookup declines the column.
+  x <- list(key, replace(runif(3000L)[key], seq(1L, length(key), 128L), pi))
+  for (mode in c("none", "fast", "balanced", "compact")) {
+    original <- rws_serialize(x, mode)
+    Sys.setenv(RWS_GROUP = 0)
+    expect_identical(rws_serialize(x, mode), original)
+    Sys.setenv(RWS_GROUP = 1)
+    grouped <- rws_serialize(x, mode)
+    Sys.unsetenv("RWS_GROUP")
+    if (mode %in% c("balanced", "compact"))
+      expect_lt(length(grouped), length(original))
+    else
+      expect_identical(grouped, original)
+    expect_identical(rws_unserialize(grouped), x)
+  }
+})
+
+test_that("compact enables the other size optimizations by default", {
   scope_envvars(compression_switches)
   set.seed(134)
   counts <- sample.int(511L, 65536L, TRUE)
@@ -376,9 +398,6 @@ test_that("compact enables each size optimization by default", {
     RWS_DERIVED = list(key, key %% 100L),
     RWS_CHANGES = list(noise, replace(noise, noise > 0.99, NA_real_)),
     RWS_RADIX = list(clock(i), clock(j), as.double(i - j)),
-    # Disagreements among sampled rows leave sorting useful even
-    # when the new single-key lookup trial declines the column.
-    RWS_GROUP = list(group, replace(runif(3000L)[group], seq(1L, length(group), 128L), pi)),
     RWS_GROUP_LOOKUP = list(group, noise[1:3000][group]),
     RWS_ROW_MAPS = list(frame, frame[-1L, ]),
     RWS_HEX = hex_keys(5000L),
@@ -399,7 +418,8 @@ test_that("compact enables each size optimization by default", {
     RWS_STRING_PLANES = sprintf("id-%07d", 1:20000),
     RWS_TEXT_PREFIX = strrep(paste(sample(letters, 2^18, TRUE), collapse = ""), 2)
   )
-  expect_setequal(names(cases), compression_switches)
+  defaults <- setdiff(compression_switches, "RWS_GROUP")
+  expect_setequal(names(cases), defaults)
   if (!packs_decimals())
     cases$RWS_SCALES <- NULL
   if (!replays_qr() || !own_blas())
@@ -424,7 +444,7 @@ test_that("compact enables each size optimization by default", {
   # Explicit fast mode must stay fast even when experiments are enabled.
   fast <- rws_serialize(cases, "fast")
   compact <- rws_serialize(cases, "compact")
-  set_compression_switches("1")
+  set_compression_switches("1", defaults)
   expect_true(identical(rws_serialize(cases, "fast"), fast))
   expect_true(identical(rws_serialize(cases, "compact"), compact))
   expect_true(identical(rws_serialize(cases, "balanced"), rws_serialize(cases, TRUE)))

@@ -129,11 +129,14 @@ of rows or columns from an earlier matrix. On long columns it
 samples values to decide when to try predictions from nearby
 values or earlier columns.
 \item \code{"compact"} compares encodings on each numeric block and tries
-additional methods, including grouping by earlier columns, larger
-string dictionaries and a more thorough search for repeated data.
+additional methods, including linear prediction from earlier columns,
+larger string dictionaries and a more thorough search for repeated data.
 It can take much longer to write and use more memory when writing
 and reading.
 }
+
+Set \code{RWS_GROUP=1} to try stable grouping by earlier columns in
+balanced or compact mode. Readers handle grouped data automatically.
 
 The extra searches can cost time even when they save no space.
 In balanced mode, numeric prediction can use up to 4 MiB of column
