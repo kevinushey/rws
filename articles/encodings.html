@@ -504,6 +504,14 @@ exceptions</td>
 <td align="right">37, 38</td>
 </tr>
 <tr class="odd">
+<td align="left">Shared numeric dictionaries</td>
+<td align="center">—</td>
+<td align="center">sampled</td>
+<td align="center">sampled</td>
+<td align="left"><code>RWS_SHARED_DICTIONARIES</code></td>
+<td align="right">37, 38, 49</td>
+</tr>
+<tr class="even">
 <td align="left">Wide matrices</td>
 <td align="center">—</td>
 <td align="center">opt-in</td>
@@ -511,7 +519,7 @@ exceptions</td>
 <td align="left"><code>RWS_MATRIX_ROWS</code></td>
 <td align="right">39, 40</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td align="left">Replayed QR matrices</td>
 <td align="center">—</td>
 <td align="center">opt-in</td>
@@ -525,14 +533,18 @@ exceptions</td>
 of equal payloads, so <code>RWS_DEDUP_PAYLOADS=0</code> turns both off.
 Group lookup needs the full prediction search, so trying it in balanced
 mode takes both <code>RWS_GROUP_LOOKUP=1</code> and
-<code>RWS_PREDICT=1</code>. <code>RWS_MATRIX_ROWS=0</code> disables both
-row dictionaries and wide matrices, and leaves replayed QR matrices to
-<code>RWS_QR</code>. <code>RWS_CONTEXTS=0</code> turns off column steps
-and differences as well. Trying them in balanced mode takes
-<code>RWS_CONTEXTS=1</code>. Setting <code>RWS_DERIVED=0</code> disables
-differences and scattered changes. Set <code>RWS_CHANGES=0</code> to
-disable just scattered changes. <code>RWS_CHANGES=1</code> keeps the
-sample and the balanced mode size estimate. For the row dictionaries,
+<code>RWS_PREDICT=1</code>. <code>RWS_MATRIX_ROWS=0</code> disables row
+dictionaries, including shared ones, and wide matrices. It leaves
+replayed QR matrices to <code>RWS_QR</code>. Set
+<code>RWS_SHARED_DICTIONARIES=0</code> to disable just sharing. Setting
+it to <code>1</code> keeps the one-column eligibility checks and the
+sample of 32 distinct values used to estimate overlap.
+<code>RWS_CONTEXTS=0</code> turns off column steps and differences as
+well. Trying them in balanced mode takes <code>RWS_CONTEXTS=1</code>.
+Setting <code>RWS_DERIVED=0</code> disables differences and scattered
+changes. Set <code>RWS_CHANGES=0</code> to disable just scattered
+changes. <code>RWS_CHANGES=1</code> keeps the sample and the balanced
+mode size estimate. For the row dictionaries,
 <code>RWS_MATRIX_ROWS=1</code> keeps the sample but tries blocks of
 under two bits per element, which balanced mode otherwise skips. A build
 without exact IEEE 754 double division skips the grid, per-element
@@ -1003,6 +1015,16 @@ durations long</td>
 <td align="right">0.6 → 0.3</td>
 </tr>
 <tr class="odd">
+<td align="left">Shared numeric dictionaries</td>
+<td align="left">compact</td>
+<td align="left">three samples from one price list</td>
+<td align="right">692,846</td>
+<td align="right">591,550</td>
+<td align="right">15%</td>
+<td align="right">12.9 → 11.9</td>
+<td align="right">0.7 → 0.6</td>
+</tr>
+<tr class="even">
 <td align="left">Wide matrices</td>
 <td align="left">compact</td>
 <td align="left">four rows of 50,000 integers</td>
@@ -1012,7 +1034,7 @@ durations long</td>
 <td align="right">4.8 → 9.7</td>
 <td align="right">0.2 → 0.5</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td align="left">Replayed QR matrices</td>
 <td align="left">compact</td>
 <td align="left">QR matrix of a model with a factor, a count and a
@@ -1040,9 +1062,10 @@ measured at commit <code>2121bfa</code>, large dictionaries at commit
 <code>3033521</code>, replayed QR matrices at commit
 <code>2543b9d</code>, column contexts at commit <code>ed30160</code>,
 dominant values at commit <code>a6f9466</code>, scattered changes at
-commit <code>a492e4d</code> and numeric runs at commit
-<code>0f3dcf9</code>. <code>tools/encodings.R</code> in the source
-repository builds the inputs and repeats the measurements.</p>
+commit <code>a492e4d</code>, numeric runs at commit <code>0f3dcf9</code>
+and shared numeric dictionaries at commit <code>15f8544</code>.
+<code>tools/encodings.R</code> in the source repository builds the
+inputs and repeats the measurements.</p>
 <div class="section level3">
 <h3 id="when-encodings-overlap">When encodings overlap<a class="anchor" aria-label="anchor" href="#when-encodings-overlap"></a>
 </h3>
@@ -1308,7 +1331,11 @@ On the flight analysis in the benchmark, it took the QR matrix of a
 linear model from 39.8 MB to 12.1 MB in balanced mode. The
 <strong>one-column row dictionary</strong> stores other integer and
 double vectors the same way, when a sample shows many distinct values
-repeating far apart, as fitted values and residuals do. <strong>Wide
+repeating far apart, as fitted values and residuals do. <strong>Shared
+numeric dictionaries</strong> let several vectors draw from the same set
+of prices, for example. Each vector keeps its own index and adds any
+prices missing from the earlier dictionary. The writer measures the new
+index too, since each entry can take more bits. <strong>Wide
 matrices</strong> of at least two rows and 1,024 columns store each row
 as its own run of blocks, which takes bit 40 as well past 16 rows (<a href="https://github.com/kevinushey/rws/blob/main/tools/matrix-rows.md" class="external-link">matrix-rows.md</a>).</p>
 <p><strong>Replayed QR matrices</strong> store the QR matrix of an
@@ -1482,27 +1509,32 @@ dictionary</td>
 al. 2006)</td>
 </tr>
 <tr class="even">
+<td align="left">Shared numeric dictionaries</td>
+<td align="left">Dictionary sharing in C3 (Glas 2023, section
+4.2.6)</td>
+</tr>
+<tr class="odd">
 <td align="left">Matrix row dictionary</td>
 <td align="left">Coding correlated columns together (Raman and Swart
 2006)</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td align="left">Replayed QR matrices</td>
 <td align="left">The Householder factorization of LINPACK (Dongarra et
 al. 1979), which R’s <code>dqrdc2</code> adapts, run again from its
 input</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td align="left">Records</td>
 <td align="left">Splitting nested records into columns (Melnik et
 al. 2010)</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td align="left">Equal payloads</td>
 <td align="left">Storing each block once, identified by its content
 (Quinlan and Dorward 2002)</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td align="left">Zstandard, level 6 for text, text prefix</td>
 <td align="left">Zstandard and its dictionaries (Collet and Kucherawy
 2021)</td>
