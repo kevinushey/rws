@@ -1216,8 +1216,11 @@ static size_t code_under(rws_writer* w, size_t n, size_t budget, unsigned width)
      over far fewer rows than the column does. Screen against the blocks
      before group lookup (#494). The final comparison still has to beat
      the blocks with lookup. */
-  if (w->prediction.group_savings)
+  if (w->prediction.group_savings) {
     budget += *w->prediction.group_savings;
+    if (w->stats)
+      w->stats->context_allowance += *w->prediction.group_savings;
+  }
   if (bits / 8 * ((double) n / (double) sampled) >= (double) budget)
     return SIZE_MAX;
 

@@ -1621,17 +1621,14 @@ static size_t process_block(
   /* A first prediction can activate the reader's key history for the
      whole file. Require a 4 KiB gain over the other whole-block trials. */
   const size_t group_gain = 4096;
+  size_t before_group = search.length + search.best.size;
   if (w->prediction.group_rows && rws_is_element_width(width) && search.best.size > group_gain) {
     uint8_t* dest = candidate_buffer(&search);
     size_t size = rws_encode_group_lookup(w, data, n, width, dest);
     unsigned filter = width == 4 ? RWS_FILTER_PREDICT4 : RWS_FILTER_PREDICT8;
     rws_encoding group = { dest, size, RWS_CODEC_STORED, filter };
-    size_t before = search.length + search.best.size;
-    if (size && block_size(n, &group, NULL) + group_gain <= before) {
+    if (size && block_size(n, &group, NULL) + group_gain <= before_group)
       consider_filter(&search, dest, size, RWS_CODEC_STORED, filter, NULL);
-      if (w->prediction.group_savings)
-        *w->prediction.group_savings += before - (search.length + search.best.size);
-    }
   }
 
   /* Recycled tables come last. What they are tried against is then what
@@ -1692,8 +1689,13 @@ static size_t process_block(
     }
   }
 
-  if (!emit)
+  if (!emit) {
+    /* Only a lookup that survived subdivision and recycled tables
+       counts toward the context sample's budget. */
+    if (w->prediction.group_savings && length + best.size == ordinary)
+      *w->prediction.group_savings += before_group - ordinary;
     return length + best.size;
+  }
   rws_features version = rws_block_version(&best, plan);
   w->versions |= version;
   if ((version & RWS_VERSION_DERIVED) && rws_derived_reaches_past(&w->histories, best.data, n / width))
