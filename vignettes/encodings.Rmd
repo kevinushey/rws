@@ -199,7 +199,7 @@ were measured at commit `2121bfa`, large dictionaries at commit
 `3033521`, replayed QR matrices at commit `2543b9d`, column
 contexts at commit `ed30160`, dominant values at commit `a6f9466`,
 scattered changes at commit `a492e4d`, numeric runs at commit
-`0f3dcf9` and shared numeric dictionaries on the branch for #506.
+`0f3dcf9` and shared numeric dictionaries at commit `15f8544`.
 `tools/encodings.R` in the source repository builds the inputs and
 repeats the measurements.
 
