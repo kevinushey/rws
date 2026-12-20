@@ -1203,6 +1203,44 @@ static void release_model(rws_contexts* h)
   h->members = (table64) { 0 };
 }
 
+/* Keep the coded bytes while another plan is tried, or take them back. */
+static void swap_coded(rws_contexts* h)
+{
+  uint8_t* out = h->out;
+  size_t out_room = h->out_room;
+  h->out = h->kept_out;
+  h->out_room = h->kept_out_room;
+  h->kept_out = out;
+  h->kept_out_room = out_room;
+}
+
+/* What the header and coded numbers of 'p' take, or SIZE_MAX if the
+   column expands too much for the reader. */
+static size_t code_plan(rws_writer* w, plan* p, size_t n, unsigned width)
+{
+  rws_contexts* h = w->histories.contexts;
+  coding k = coding_of(p, p->model);
+  for (unsigned j = 0; j < p->levels; j++)
+    k.ids[j] = p->picks[j] ? h->keys[p->picks[j] - 1].ids : NULL;
+  encode(h, &k, h->symbols, n);
+  p->coded = h->out_size;
+
+  /* A reader refuses a layout that expands more than any other may, which
+     a column the model all but knows does past about a million rows. It
+     also refuses a vector of more bytes than its stream expands to, which
+     the coded bytes of doubles alone may not be, nor their blocks: the
+     coder writes zeros for a long run of a number that starts its counts,
+     and zstd takes most of them out. 'width' is the vector's, or four for
+     the indices of a dictionary. */
+  uint64_t expanded = (uint64_t) n * width;
+  if (expanded > (uint64_t) p->coded * RWS_MAX_EXPANSION)
+    return SIZE_MAX;
+  size_t least = (size_t) (expanded / RWS_MAX_EXPANSION);
+  if (expanded > (uint64_t) rws_binary_cost(w, h->out, p->coded, least) * RWS_MAX_EXPANSION)
+    return SIZE_MAX;
+  return header_size(p) + p->coded;
+}
+
 /*
  * Choose contexts for the numbers in h->symbols, of h->chosen, and code
  * them into h->out, if the sample says they can come under 'budget'
@@ -1226,26 +1264,27 @@ static size_t code_under(rws_writer* w, size_t n, size_t budget, unsigned width)
   if (bits / 8 * ((double) n / (double) sampled) >= (double) budget)
     return SIZE_MAX;
 
-  coding k = coding_of(p, p->model);
-  for (unsigned j = 0; j < p->levels; j++)
-    k.ids[j] = p->picks[j] ? h->keys[p->picks[j] - 1].ids : NULL;
-  encode(h, &k, h->symbols, n);
-  p->coded = h->out_size;
-
-  /* A reader refuses a layout that expands more than any other may, which
-     a column the model all but knows does past about a million rows. It
-     also refuses a vector of more bytes than its stream expands to, which
-     the coded bytes of doubles alone may not be, nor their blocks: the
-     coder writes zeros for a long run of a number that starts its counts,
-     and zstd takes most of them out. 'width' is the vector's, or four for
-     the indices of a dictionary. */
-  uint64_t expanded = (uint64_t) n * width;
-  if (expanded > (uint64_t) p->coded * RWS_MAX_EXPANSION)
-    return SIZE_MAX;
-  size_t least = (size_t) (expanded / RWS_MAX_EXPANSION);
-  if (expanded > (uint64_t) rws_binary_cost(w, h->out, p->coded, least) * RWS_MAX_EXPANSION)
-    return SIZE_MAX;
-  return header_size(p) + p->coded;
+  size_t size = code_plan(w, p, n, width);
+  /* A lookup that won a block suggests that a key alone predicts the
+     values. The sample may have picked the preceding row first, splitting
+     the same key over many contexts. Try the key on its own, with the
+     largest weight for repeats. A transform can already have bytes kept
+     for the values, and the lookup was for the values in any case. */
+  if (p->transform == VALUES && p->levels == 2 && !p->picks[0] &&
+      w->prediction.group_savings && *w->prediction.group_savings) {
+    plan single = *p;
+    single.picks[0] = p->picks[1];
+    single.levels = 1;
+    single.model = 2;
+    swap_coded(h);
+    size_t one = code_plan(w, &single, n, width);
+    if (one < size) {
+      *p = single;
+      return one;
+    }
+    swap_coded(h);
+  }
+  return size;
 }
 
 /* What the indices of a dictionary take as write_dictionary() writes them
@@ -1477,13 +1516,7 @@ static unsigned transform_candidates(rws_writer* w, uint8_t kind, size_t n, cons
    take it back. */
 static void swap_kept(rws_contexts* h)
 {
-  uint8_t* out = h->out;
-  size_t out_room = h->out_room;
-  h->out = h->kept_out;
-  h->out_room = h->kept_out_room;
-  h->kept_out = out;
-  h->kept_out_room = out_room;
-
+  swap_coded(h);
   uint32_t* firsts = h->firsts;
   size_t firsts_room = h->firsts_room;
   h->firsts = h->kept_firsts;
