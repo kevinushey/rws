@@ -2294,8 +2294,16 @@ static bool possible_decimal_deltas(const uint8_t* data, size_t count, size_t bu
   return false;
 }
 
+static size_t skip_delta(rws_diagnostics* stats, unsigned reason)
+{
+  if (stats != NULL)
+    stats->values[reason]++;
+  return 0;
+}
+
 size_t rws_encode_delta(
   rws_block_workspace* w,
+  rws_diagnostics* stats,
   rws_search search,
   const uint8_t* data,
   size_t n,
@@ -2306,13 +2314,18 @@ size_t rws_encode_delta(
 )
 {
   size_t count = n / width;
+  /* Only a full search skips work on the strength of the size bound.
+     The balanced sample uses 'best' for its savings target instead. */
+  size_t budget = search == RWS_FULL ? best : n;
+  if (search != RWS_FULL)
+    stats = NULL;
   if (width == 4 && !promising_deltas(data, count, best, search == RWS_FULL))
-    return 0;
+    return skip_delta(stats, RWS_STAT_delta_scan_skipped);
 
   unsigned exponent = 0;
   if (width == 8) {
-    if (search == RWS_SAMPLE || !possible_decimal_deltas(data, count, best))
-      return 0;
+    if (search == RWS_SAMPLE || !possible_decimal_deltas(data, count, budget))
+      return skip_delta(stats, RWS_STAT_delta_scan_skipped);
 
     /* Subtraction is on exact integers only. A special double, including
        a negative zero, sends this block back to the ordinary encodings. */
@@ -2350,8 +2363,8 @@ size_t rws_encode_delta(
     for (; i + group <= pairs; i += group)
       delta_range(data + 4 * i, group, plan->bits < 32, &low, &high);
     delta_range(data + 4 * i, pairs - i, false, &low, &high);
-    if (!delta_fits(count, (uint64_t) (high - low), search == RWS_FULL ? best : n))
-      return 0;
+    if (!delta_fits(count, (uint64_t) (high - low), budget))
+      return skip_delta(stats, RWS_STAT_delta_codes_skipped);
 
     delta_codes(data, pairs, (uint32_t) low, w->codes);
   } else {
@@ -2390,8 +2403,8 @@ size_t rws_encode_delta(
           any = true;
         }
       }
-      if (!pass && !delta_fits(count, (uint64_t) (high - low) + missing, search == RWS_FULL ? best : n))
-        return 0;
+      if (!pass && !delta_fits(count, (uint64_t) (high - low) + missing, budget))
+        return skip_delta(stats, RWS_STAT_delta_codes_skipped);
     }
   }
 

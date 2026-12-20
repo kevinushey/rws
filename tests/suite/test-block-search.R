@@ -14,9 +14,41 @@ test_that("separate shuffled frames stop once packing must win", {
   expect_identical(payload_blocks(x)$written[2], payload_blocks(next_block)$written)
   expect_compressed_roundtrip(x)
 
+  # The first block suggests skipping four planes. The low byte of
+  # cents compresses, invalidating that hint before the trial stops.
+  noise <- plane_elements(length(prices), rep(TRUE, 6))
+  cents <- sample.int(100000L, length(prices), TRUE) / 100
+  x <- c(noise, cents, next_block)
+  expect_identical(.Call(rws:::r_rws_diagnostics, x)[["shuffle_stopped"]], 1)
+  expect_identical(payload_blocks(x)$written[3], payload_blocks(next_block)$written)
+  expect_compressed_roundtrip(x)
+
   # The same prices in a shorter block can still try a single frame.
   stats <- .Call(rws:::r_rws_diagnostics, prices[1:1024])
   expect_identical(stats[["shuffle_stopped"]], 0)
+})
+
+test_that("a full delta search stops before scanning or coding a losing block", {
+  scope_compression_test()
+  set.seed(495)
+  check <- function(x, sampled) {
+    Sys.setenv(RWS_DELTA = 0)
+    ordinary <- rws_serialize(x)
+    Sys.setenv(RWS_DELTA = 1)
+    stats <- .Call(rws:::r_rws_diagnostics, x)
+    expect_identical(stats[["delta_scan_skipped"]], as.numeric(sampled))
+    expect_identical(stats[["delta_codes_skipped"]], as.numeric(!sampled))
+    bytes <- rws_serialize(x)
+    expect_identical(bytes, ordinary)
+    expect_identical(rws_unserialize(bytes), x)
+  }
+
+  # Random differences take more bits than the values themselves.
+  check(sample.int(1024L, 32768L, TRUE), TRUE)
+  # The sample misses a jump that rules out coding the whole block.
+  ids <- cumsum(sample(1:5, 32768L, TRUE))
+  ids[1024L] <- 1000000000L
+  check(ids, FALSE)
 })
 
 test_that("a full delta search keeps candidates missed by the sample", {

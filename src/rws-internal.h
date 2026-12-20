@@ -267,6 +267,8 @@ void rws_unshuffle(const uint8_t* restrict source, uint8_t* restrict dest, size_
   X(pack_skipped) \
   X(pack_lost) \
   X(shuffle_stopped) \
+  X(delta_scan_skipped) \
+  X(delta_codes_skipped) \
   X(decimal_plans) \
   X(dict_short) \
   X(dict_periodic) \
@@ -1360,6 +1362,7 @@ void rws_decode_float32(rws_reader* r, size_t bytes, size_t n, uint8_t* dest);
 
 size_t rws_encode_delta(
   rws_block_workspace* w,
+  rws_diagnostics* stats,
   rws_search search,
   const uint8_t* data,
   size_t n,

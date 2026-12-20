@@ -1532,7 +1532,7 @@ static size_t process_block(
     size_t budget = search.best.size;
     if (w->policy.try_delta == RWS_FULL)
       budget += search.length;
-    size_t size = rws_encode_delta(space, w->policy.try_delta, data, n, width, plan, budget, dest);
+    size_t size = rws_encode_delta(space, stats, w->policy.try_delta, data, n, width, plan, budget, dest);
     unsigned filter = width == 4 ? RWS_FILTER_DELTA4 : RWS_FILTER_DELTA8;
     consider_filter(&search, dest, size, RWS_CODEC_STORED, filter, trial);
   }
