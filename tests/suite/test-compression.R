@@ -576,7 +576,7 @@ test_that("compact skips both extra frames starting at 64 KiB of unrelated doubl
   values <- 1 + 0x1234 * 2^-20 + sample.int(2^30, 8193L) * 2^-52
   for (n in 8191:8193) {
     x <- values[seq_len(n)]
-    trials <- .Call(rws:::r_rws_compact_trials, x)
+    trials <- .Call(rws:::r_rws_compact_trials, x)[1:2]
     expect_identical(trials, if (n < 8192) c(1, 1) else c(0, 0))
 
     bytes <- rws_serialize(x, "compact")
@@ -600,7 +600,7 @@ test_that("compact tries more frames when separate planes save little", {
     bits[n - length(suffix) + seq_along(suffix)] <- suffix
     bytes <- writeBin(as.vector(rbind(bits, high)), raw(), endian = "little")
     x <- readBin(bytes, "double", n, endian = "little")
-    .Call(rws:::r_rws_compact_trials, x)
+    .Call(rws:::r_rws_compact_trials, x)[1:2]
   }
 
   # With noisy high bytes, try a combined frame even without a match
@@ -2223,6 +2223,13 @@ test_that("a large dictionary is kept only where its index is smaller than the r
   first <- region()
   tail <- sample(c(sample(c(letters, NA_character_), 53000, TRUE), sprintf("rare-%05d", 1:12000)))
   expect_identical(dictionaries(c(first, region(), tail)), 3L)
+
+  # One repeated NA costs a byte per reference and needs zero bits
+  # per index. After 32 bytes of framing the saving must be at least
+  # another 32 for a third region to get a dictionary.
+  two <- c(first, region())
+  expect_identical(dictionaries(c(two, rep(NA_character_, 64))), 2L)
+  expect_identical(dictionaries(c(two, rep(NA_character_, 65))), 3L)
 
   # The second trial is of what a region gains from ordinary references
   # before it, for the regions after it. Those of the first trial stand

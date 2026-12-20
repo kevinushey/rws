@@ -175,3 +175,55 @@ test_that("sampled repeats within runs do not count toward the lookup threshold"
   key[previous] <- 2:17
   expect_identical(lookup(key), as.raw(3))
 })
+
+test_that("a group lookup win on blocks leaves room for better column contexts", {
+  scope_envvars(compression_switches)
+  set.seed(494)
+  id <- sample.int(8000L, 131072L, TRUE)
+  value <- sample.int(3000L, 8000L, TRUE)[id]
+
+  compare <- function(x, contexts = FALSE) {
+    Sys.setenv(RWS_GROUP_LOOKUP = 0)
+    without <- rws_serialize(x, "compact")
+    Sys.unsetenv("RWS_GROUP_LOOKUP")
+    bytes <- rws_serialize(x, "compact")
+    expect_identical(rws_unserialize(bytes), x)
+    if (contexts) {
+      expect_true(has_feature(bytes, "contexts"))
+      expect_gt(.Call(rws:::r_rws_compact_trials, x)[5L], 0)
+    }
+    length(bytes) - length(without)
+  }
+
+  # With enough repeats the whole column beats per-block lookup, for
+  # numbers and for the indices of a string dictionary alike.
+  labels <- data.frame(id, label = sprintf("k%04d", value), stringsAsFactors = FALSE)
+  expect_identical(compare(data.frame(id, value), contexts = TRUE), 0L)
+  expect_identical(compare(labels, contexts = TRUE), 0L)
+
+  # On fewer rows lookup itself can still be smaller. A plain list
+  # has no column contexts at all.
+  set.seed(494)
+  id <- sample.int(8000L, 65536L, TRUE)
+  value <- sample.int(3000L, 8000L, TRUE)[id]
+  expect_lt(compare(data.frame(id, value)), 0L)
+  key <- id %% 4000L + 1L
+  expect_lt(compare(list(key, runif(4000L)[key])), 0L)
+})
+
+test_that("a split that beats lookup leaves the context sample's budget alone", {
+  skip_if_not(packs_decimals(), "a build with binary64 arithmetic")
+  scope_compression_test(c("RWS_PREDICT", "RWS_GROUP_LOOKUP", "RWS_CONTEXTS"))
+  set.seed(494)
+  # Each eighth has its own keys and a narrow range of tenths.
+  # Lookup beats the other whole-block trials but loses to eight packs.
+  id <- rep(0:7, each = 4096L) * 1200L + sample.int(1200L, 32768L, TRUE)
+  values <- rep(0:7, each = 1200L) * 1e7 + sample.int(1024L, 9600L, TRUE) / 10
+  x <- data.frame(id, value = values[id])
+  Sys.setenv(RWS_CONTEXTS = 0)
+  blocks <- written_blocks(rws_serialize(x, "compact"))
+  expect_identical(sum(blocks$filter == "pack" & blocks$size == 32768L), 8L)
+  Sys.unsetenv("RWS_CONTEXTS")
+  expect_identical(.Call(rws:::r_rws_compact_trials, x)[5L], 0)
+  expect_identical(rws_unserialize(rws_serialize(x, "compact")), x)
+})

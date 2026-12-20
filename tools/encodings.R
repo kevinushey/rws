@@ -7,8 +7,8 @@
 # Each case compares two in-memory writes of one input. The first turns
 # the encoding off with its switch, or writes in a mode that skips it. The
 # second uses the defaults of the mode that enables it. Times are the
-# minimum of several runs in milliseconds. A case whose sizes match means
-# the encoding never won on that input. Installs bench where missing: see
+# minimum of several runs in milliseconds. The changed column compares
+# the bytes even when sizes match. Installs bench where missing: see
 # tools/packages.R.
 #
 # An input that does not come back as it was written stops the run, and is
@@ -92,6 +92,7 @@ measure <- function(case, x) {
     bytes_off = length(off),
     bytes_on = length(on),
     saved = 1 - length(on) / length(off),
+    changed = !identical(on, off),
     save_off = time_ms(x, case$baseline, before),
     save_on = time_ms(x, case$mode, case$extra),
     load_off = time_ms(bytes = off),
@@ -339,6 +340,24 @@ inputs$visits <- data.frame(
   end = .POSIXct(start + sample(c(900, 1800, 3600), n, replace = TRUE) + sample(0:59, n, replace = TRUE), tz = "UTC")
 )
 
+# Competing encodings with the compact defaults (#494). The narrower
+# grid and shorter decimals above both take a one-column dictionary.
+set.seed(5)
+inputs$wide_thirds <- sample.int(1000000L, n, replace = TRUE) / 3
+set.seed(6)
+inputs$six_digits <- signif(rlnorm(n, 0, 4), 6)
+
+set.seed(494)
+id <- sample.int(4000L, n, replace = TRUE)
+inputs$aircraft <- data.frame(id = id, value = runif(4000L)[id])
+inputs$aircraft_list <- as.list(inputs$aircraft)
+
+# The hour with a few especially common minute marks, and four actual
+# series of closing prices with small steps.
+set.seed(531)
+inputs$minutes <- as.double(sample(c(0:59, rep(c(0, 15, 30, 45), 30)), n, replace = TRUE))
+inputs$stocks <- datasets::EuStockMarkets
+
 # Cases ---------------------------------------------------------------------
 
 case <- function(
@@ -372,6 +391,8 @@ cases <- list(
     extra = no_rows
   ),
   case("subdivision", "balanced", "ranges", baseline = "fast"),
+  case("byte alignment", "balanced", "minutes", "RWS_ALIGN"),
+  case("integer differences", "compact", "stocks", "RWS_DELTA"),
   case("integer differences", "balanced", "meter", "RWS_DELTA"),
   case(
     "integer differences",
@@ -403,6 +424,10 @@ cases <- list(
   ),
   case("float32 strides", "balanced", "float32_grid", "RWS_FLOAT32_STRIDES"),
   case("grid", "balanced", "thirds", "RWS_GRID", extra = no_rows),
+  case("grid", "compact", "thirds", "RWS_GRID"),
+  case("grid", "compact", "wide_thirds", "RWS_GRID"),
+  case("per-element scales", "compact", "significant", "RWS_SCALES"),
+  case("per-element scales", "compact", "six_digits", "RWS_SCALES"),
   case(
     "per-element scales",
     "compact",
@@ -421,21 +446,25 @@ cases <- list(
   case("derived columns: sums", "compact", "sums", "RWS_DERIVED"),
   case("derived columns: quotients", "compact", "quotients", "RWS_DERIVED"),
   case("derived columns: recycled tables", "compact", "recycled", "RWS_DERIVED"),
+  case("group lookup", "compact", "aircraft", "RWS_GROUP_LOOKUP"),
+  case("group lookup", "compact", "aircraft_list", "RWS_GROUP_LOOKUP"),
   case("group lookup", "compact", "planes", "RWS_GROUP_LOOKUP"),
   case(
     "group lookup",
     "compact",
     "planes",
     "RWS_GROUP_LOOKUP",
-    extra = c(RWS_GROUP = "0")
+    extra = c(RWS_GROUP = "0", RWS_CONTEXTS = "0")
   ),
   case("records", "balanced", "records", "RWS_RECORDS"),
   case("level 6 text", "compact", "code", "RWS_TEXT_ZSTD"),
+  case("level 6 text", "compact", "hex", "RWS_TEXT_ZSTD"),
   case("text prefix", "compact", "code", "RWS_TEXT_PREFIX"),
   case("string planes", "balanced", "phones", "RWS_STRING_PLANES"),
   case("hexadecimal keys", "balanced", "hex", "RWS_HEX"),
   case("string deltas", "balanced", "subset", "RWS_STRING_DELTAS"),
   case("large dictionaries", "compact", "labels", "RWS_LARGE_DICTIONARIES"),
+  case("large dictionaries", "compact", "hex", "RWS_LARGE_DICTIONARIES"),
   case("equal payloads", "balanced", "copies", "RWS_DEDUP_PAYLOADS"),
   case("transposed matrices", "balanced", "transpose", "RWS_TRANSPOSE"),
   case("matrix row dictionary", "balanced", "qr", "RWS_MATRIX_ROWS"),

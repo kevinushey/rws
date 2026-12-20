@@ -136,7 +136,11 @@ quarter of its rows; see [More labels](#more-labels).
 4. It tries the weights 1, 2 and 4, and counts going up in every
    context, on the contexts it chose.
 5. It estimates the column's coded bytes from the sample's, and if that
-   could beat the column's blocks, codes the whole column.
+   could beat the column's blocks, codes the whole column. For this
+   estimate it adds back what group lookup saved on the blocks. The
+   sample pays for learning thousands of groups over fewer rows than
+   the column does. The final comparison includes the lookup savings
+   for both numeric columns and the indices of string dictionaries.
 
 The coded layout is kept only if, with its distinct values, it is
 smaller than the blocks by a sixteenth of them and by a byte for every

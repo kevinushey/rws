@@ -2659,6 +2659,23 @@ static bool short_decimal(const uint8_t* from, int32_t* digits, uint8_t* scale)
   return found;
 }
 
+static inline bool decimal_digits(const rws_decimals* cache, const uint8_t* from, int32_t* digits, uint8_t* scale)
+{
+  if (!cache->values)
+    return short_decimal(from, digits, scale);
+
+  rws_decimal* value = cache->values + cache->index[(from - cache->data) / 8];
+  if (!value->scale) {
+    if (cache->stats)
+      cache->stats->decimal_conversions++;
+    uint8_t code;
+    value->scale = short_decimal(from, &value->digits, &code) ? code + 1 : RWS_SCALE_EXCEPTION + 1;
+  }
+  *scale = value->scale - 1;
+  *digits = value->digits;
+  return *scale != RWS_SCALE_EXCEPTION;
+}
+
 /* Signed 32-bit minimum, one byte for the bit width, 16-bit count
    and the original bytes of exceptions in encounter order. Separate
    Zstandard frames hold packed digit offsets (if any) and a byte per
@@ -2672,7 +2689,7 @@ size_t rws_encode_scales(rws_block_workspace* w, const uint8_t* data, size_t n, 
   for (size_t i = 0; i < 32; i++) {
     int32_t digits;
     uint8_t scale;
-    if (!short_decimal(data + 8 * (i * count / 32), &digits, &scale) && ++misses > 3)
+    if (!decimal_digits(&w->decimals, data + 8 * (i * count / 32), &digits, &scale) && ++misses > 3)
       return 0;
   }
 
@@ -2683,7 +2700,7 @@ size_t rws_encode_scales(rws_block_workspace* w, const uint8_t* data, size_t n, 
   for (size_t i = 0; i < count; i++) {
     int32_t digits;
     const uint8_t* from = data + 8 * i;
-    if (short_decimal(from, &digits, &scales[i])) {
+    if (decimal_digits(&w->decimals, from, &digits, &scales[i])) {
       min = digits < min ? digits : min;
       max = digits > max ? digits : max;
       w->codes[i] = (uint32_t) digits;

@@ -8,8 +8,11 @@ two, four or eight times. Estimates charge packed indices and framing,
 and cancel the first occurrence of each label. They approximate global
 reference widths, and are made before Zstandard has seen anything.
 
-So the estimate only chooses which dictionary to try. For the first
-region of a column, the writer then makes the bytes of the region both
+The writer counts all four thresholds in one pass over the table. If
+the estimated saving after framing is under another 32 bytes it skips
+the trial. This avoids compressing many new strings twice for a few
+bytes of estimated savings on their references. For the first region
+of a column, the writer then makes the bytes of the region both
 ways, with that dictionary and with ordinary references, compresses
 each, and keeps the dictionary only if it is smaller. This trial is a
 closer estimate, and still not the size that is written. It compresses a

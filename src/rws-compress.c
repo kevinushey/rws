@@ -755,7 +755,6 @@ static rws_encoding encode_block(
   unsigned width,
   block_trial* trial,
   bool follow,
-  bool text_zstd,
   const rws_packing* packing,
   const rws_encoding* plain
 ) {
@@ -808,13 +807,6 @@ static rws_encoding encode_block(
     );
     if (shuffled.size != 0)
       consider(&best, &shuffled, n, NULL);
-
-    if (text_zstd) {
-      rws_encoding text = { recompressed, 0, RWS_CODEC_ZSTD, RWS_FILTER_NONE };
-      text.size = rws_zstd_text(space->encoder, source, n, recompressed, bound);
-      if (text.size != 0)
-        consider(&best, &text, n, NULL);
-    }
 
     if (plain->size != 0)
       consider(&best, plain, n, NULL);
@@ -1012,7 +1004,7 @@ static size_t encode_records(rws_writer* w, size_t n, rws_diagnostics* stats)
     bool packed = width != 1 && rws_pack_plan(stream[i], size[i], width, &packing, w->workspace.wholes);
     const rws_packing* plan = packed ? &packing : NULL;
     rws_encoding plain = { 0 };
-    rws_encoding child = encode_block(w, stats, stream[i], size[i], width, NULL, false, false, plan, &plain);
+    rws_encoding child = encode_block(w, stats, stream[i], size[i], width, NULL, false, plan, &plain);
     if (stats != NULL && width != 1)
       account_plan(stats, &packing, packed, child.filter);
     uint8_t header[RWS_BLOCK_HEADER_MAX];
@@ -1152,7 +1144,7 @@ static size_t stage_split(
       plain.size = rws_zstd_compress(space->encoder, from, size, space->work + RWS_BLOCK_HEADER_MAX, size);
 
     const rws_packing* plan = packed ? &packing : NULL;
-    rws_encoding child = encode_block(w, stats, from, size, width, NULL, false, false, plan, &plain);
+    rws_encoding child = encode_block(w, stats, from, size, width, NULL, false, plan, &plain);
     if (try_unshuffled(w, from, size, width)) {
       uint8_t* buffer = space->work + RWS_BLOCK_HEADER_MAX;
       uint8_t* dest = child.data == buffer ? buffer + RWS_BLOCK_SIZE + RWS_BLOCK_HEADER_MAX : buffer;
@@ -1294,7 +1286,6 @@ static size_t process_block(
      prefix run: see pass_prefix_run(). */
   size_t payload_bytes = data == w->buffer ? w->payload_bytes : stable || target == EMIT_BINARY ? n : 0;
   bool eligible = emit && text_block(payload_bytes, n, width);
-  bool text_zstd = w->policy.text_zstd && eligible;
   bool text = w->policy.try_prefix && !stable && eligible && n >= RWS_PREFIX_MIN_SIZE;
   bool passes = emit && !text;
 
@@ -1354,7 +1345,9 @@ static size_t process_block(
     plain.size = rws_zstd_compress(space->encoder, data, n, buffer, n);
 
   bool use_plain = plain.size != 0 && recent && trial->plain && plain_like_trial(w, trial, data, &plain);
-  rws_encoding best = use_plain ? plain : encode_block(w, stats, data, n, width, trial, follow, text_zstd, plan, &plain);
+  rws_encoding best = use_plain ? plain : encode_block(w, stats, data, n, width, trial, follow, plan, &plain);
+
+  size_t ordinary_size = best.size;
 
   /* whether a prefix frame needs more than follows the last filter */
   bool bridges = false;
@@ -1417,11 +1410,32 @@ static size_t process_block(
     }
   }
 
+  /* Prefixes already use level 6, but the independent frame can still
+     beat a prefix that saves a tenth on the ordinary frame (#494).
+     Require an eighth from a prefix or a sixteenth from a specialized
+     string layout to skip it. */
+  size_t margin = best.codec == RWS_CODEC_PREFIX ? 8 : 16;
+  if (eligible && w->policy.text_zstd && best.size * margin > ordinary_size * (margin - 1)) {
+    uint8_t* dest = best.data == buffer ? buffer + RWS_BLOCK_SIZE + RWS_BLOCK_HEADER_MAX : buffer;
+    if (stats != NULL)
+      stats->text_trials++;
+    size_t size = rws_zstd_text(space->encoder, data, n, dest, n);
+    if (size) {
+      rws_encoding candidate = { dest, size, RWS_CODEC_ZSTD, RWS_FILTER_NONE };
+      /* Both frames have the same header at equal sizes. Prefer the
+         one that needs no prefix history on read. */
+      if (best.codec == RWS_CODEC_PREFIX && size == best.size)
+        best = candidate;
+      else
+        consider(&best, &candidate, n, NULL);
+    }
+  }
+
   size_t length = rws_encode_block_header(header, n, &best, plan);
 
   if (follow && !packed_like_trial(trial, &best, length + best.size)) {
     follow = false;
-    best = encode_block(w, stats, data, n, width, trial, follow, text_zstd, plan, &plain);
+    best = encode_block(w, stats, data, n, width, trial, follow, plan, &plain);
     length = rws_encode_block_header(header, n, &best, plan);
   }
 
@@ -1610,12 +1624,13 @@ static size_t process_block(
   /* A first prediction can activate the reader's key history for the
      whole file. Require a 4 KiB gain over the other whole-block trials. */
   const size_t group_gain = 4096;
+  size_t before_group = search.length + search.best.size;
   if (w->prediction.group_rows && rws_is_element_width(width) && search.best.size > group_gain) {
     uint8_t* dest = candidate_buffer(&search);
     size_t size = rws_encode_group_lookup(w, data, n, width, dest);
     unsigned filter = width == 4 ? RWS_FILTER_PREDICT4 : RWS_FILTER_PREDICT8;
     rws_encoding group = { dest, size, RWS_CODEC_STORED, filter };
-    if (size && block_size(n, &group, NULL) + group_gain <= search.length + search.best.size)
+    if (size && block_size(n, &group, NULL) + group_gain <= before_group)
       consider_filter(&search, dest, size, RWS_CODEC_STORED, filter, NULL);
   }
 
@@ -1640,6 +1655,8 @@ static size_t process_block(
     if (bytes < length + best.size) {
       w->versions |= rws_block_version(&gathered, NULL);
       if (stats != NULL) {
+        /* The competing text trial ran after the record snapshot. */
+        w->records->stats.text_trials = stats->text_trials;
         *stats = w->records->stats;
         account_block(w, stats, data, &gathered, bytes);
       }
@@ -1675,8 +1692,13 @@ static size_t process_block(
     }
   }
 
-  if (!emit)
+  if (!emit) {
+    /* Only a lookup that survived subdivision and recycled tables
+       counts toward the context sample's budget. */
+    if (w->prediction.group_savings && length + best.size == ordinary)
+      *w->prediction.group_savings += before_group - ordinary;
     return length + best.size;
+  }
   rws_features version = rws_block_version(&best, plan);
   w->versions |= version;
   if ((version & RWS_VERSION_DERIVED) && rws_derived_reaches_past(&w->histories, best.data, n / width))

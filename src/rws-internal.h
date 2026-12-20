@@ -302,6 +302,9 @@ typedef struct rws_diagnostics {
   size_t start;
   size_t plain_trials;
   size_t whole_trials;
+  size_t text_trials;
+  size_t decimal_conversions;
+  size_t context_allowance;
 } rws_diagnostics;
 
 /* The number of bytes that 'count' elements of 'bits' bits each pack into. */
@@ -599,6 +602,20 @@ typedef struct rws_compression_policy {
 
 rws_compression_policy rws_policy_for(rws_compression mode);
 
+/* While measuring one column against its dictionary, each index names
+   exactly one bit pattern. Keep its short decimal in the sort's scratch. */
+typedef struct rws_decimal {
+  int32_t digits;
+  uint8_t scale; /* one plus the scale or exception code, zero until tried */
+} rws_decimal;
+
+typedef struct rws_decimals {
+  const uint8_t* data;
+  const int* index;
+  rws_decimal* values;
+  rws_diagnostics* stats;
+} rws_decimals;
+
 /* Scratch shared by successive candidates. No predictor history lives here. */
 typedef struct rws_block_workspace {
   uint8_t* work;    /* a block being filtered and compressed */
@@ -606,6 +623,7 @@ typedef struct rws_block_workspace {
   int64_t* wholes;  /* for rws_pack_plan() */
   rws_zstd_encoder* encoder;
   uint8_t* split;   /* whole block and possible subdivisions, allocated on demand */
+  rws_decimals decimals;
 } rws_block_workspace;
 
 /* Distances between neighbours along the later dimensions of an array,
@@ -646,6 +664,7 @@ typedef struct rws_array {
 typedef struct rws_prediction {
   size_t key_rows;
   size_t group_rows;
+  size_t* group_savings; /* while costing blocks for the context sample */
   size_t column_rows;
   size_t derived_rows;
   size_t start;

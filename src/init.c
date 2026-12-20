@@ -567,15 +567,18 @@ static void collect_diagnostics(SEXP object, rws_compression compression, rws_di
   R_UnwindProtect(borrowed_body, &call, borrowed_cleanup, &call, NULL);
 }
 
-/* Count both extra frame attempts on a single block of doubles, even
-   when they lose to the separate frames. */
+/* Extra frames tried, short decimal conversions while costing a
+   dictionary and bytes added to the context sample's budget. */
 static SEXP r_rws_compact_trials(SEXP object)
 {
   rws_diagnostics stats = { 0 };
   collect_diagnostics(object, RWS_COMPACT, &stats);
-  SEXP result = PROTECT(Rf_allocVector(REALSXP, 2));
+  SEXP result = PROTECT(Rf_allocVector(REALSXP, 5));
   REAL(result)[0] = (double) stats.plain_trials;
   REAL(result)[1] = (double) stats.whole_trials;
+  REAL(result)[2] = (double) stats.text_trials;
+  REAL(result)[3] = (double) stats.decimal_conversions;
+  REAL(result)[4] = (double) stats.context_allowance;
   UNPROTECT(1);
   return result;
 }

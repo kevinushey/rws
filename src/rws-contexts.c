@@ -1212,6 +1212,15 @@ static size_t code_under(rws_writer* w, size_t n, size_t budget, unsigned width)
   plan* p = &h->chosen;
   size_t sampled;
   double bits = choose(h, p, n, &sampled);
+  /* With thousands of groups the sample pays for learning each one
+     over far fewer rows than the column does. Screen against the blocks
+     before group lookup (#494). The final comparison still has to beat
+     the blocks with lookup. */
+  if (w->prediction.group_savings) {
+    budget += *w->prediction.group_savings;
+    if (w->stats)
+      w->stats->context_allowance += *w->prediction.group_savings;
+  }
   if (bits / 8 * ((double) n / (double) sampled) >= (double) budget)
     return SIZE_MAX;
 
@@ -1249,6 +1258,7 @@ static size_t index_cost(rws_writer* w, const uint32_t* index, size_t n)
     state.column_rows = n;
   if (w->policy.try_group_lookup)
     state.group_rows = n;
+  state.group_savings = w->prediction.group_savings;
 
   const uint8_t* bytes = (const uint8_t*) index;
   size_t piece = RWS_BLOCK_SIZE / sizeof(uint32_t);
@@ -1561,9 +1571,12 @@ size_t rws_plan_contexts(rws_writer* w, const uint8_t* data, size_t n, unsigned 
     return SIZE_MAX;
 
   rws_contexts* h = w->histories.contexts;
+  size_t saved = 0;
+  w->prediction.group_savings = &saved;
   size_t size = plan_numbers(w, h, data, data, n, width, literal, SIZE_MAX, VALUES, 0);
   if (w->policy.try_context_steps && (kind == RWS_INT || kind == RWS_REAL))
     size = plan_transform(w, h, data, n, kind, literal, size);
+  w->prediction.group_savings = NULL;
   release_model(h);
   return size;
 }
@@ -1671,8 +1684,12 @@ bool rws_plan_context_indices(rws_writer* w, const SEXP* strings, size_t n, cons
     return false;
 
   number_indices(w, strings, n, table, distinct);
+  size_t saved = 0;
+  w->prediction.group_savings = &saved;
   size_t literal = rws_planned_index_blocks(w);
-  return code_indices(w, n, literal) != SIZE_MAX;
+  size_t size = code_indices(w, n, literal);
+  w->prediction.group_savings = NULL;
+  return size != SIZE_MAX;
 }
 
 /* The most strings that a coded dictionary of a column of 'n' rows can

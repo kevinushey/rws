@@ -587,7 +587,10 @@ static bool periodic_strings(const SEXP* strings, R_xlen_t n);
 static size_t plan_chunk(rws_writer* w, const SEXP* strings, size_t n, SEXP labels)
 {
   rws_table* table = &w->regions;
-  rws_table_reset(table, 17);
+  int bits = 1;
+  while (((size_t) 1 << bits) < 2 * n)
+    bits++;
+  rws_table_reset(table, bits);
   uint32_t* freq = w->workspace.codes;
   for (size_t i = 0; i < n; i++) {
     bool inserted;
@@ -599,21 +602,35 @@ static size_t plan_chunk(rws_writer* w, const SEXP* strings, size_t n, SEXP labe
     freq[*id]++;
   }
 
+  /* Each repeat saves at most three bytes in the estimate below. With
+     more than one string even a single label needs an escape bit. */
+  if (table->count > 1 && 3 * (n - table->count) <= 32 + rws_packed_size(n, 1))
+    return 0;
+
+  /* Count the four thresholds together. The first two save the same
+     references, since a string seen only once saves none. */
+  size_t counts[4] = { table->count, 0, 0, 0 };
+  size_t savings[4] = { 0 };
+  for (size_t i = 0; i < table->capacity; i++) {
+    SEXP key = table->keys[i];
+    if (key == NULL || freq[table->ids[i]] == 1)
+      continue;
+    uint32_t id;
+    if (!rws_table_get(&w->table, key, &id))
+      id = w->n_strings + table->ids[i];
+    size_t bytes = key == NA_STRING ? 1 : 1 + (id >= 64) + (id >= 8192);
+    size_t uses = freq[table->ids[i]];
+    for (unsigned j = 1; j < 4 && uses >= (1u << j); j++) {
+      savings[j] += (uses - 1) * bytes;
+      counts[j]++;
+    }
+  }
+  savings[0] = savings[1];
+
   size_t best = 0;
   unsigned threshold = 0;
-  for (unsigned uses = 1; uses <= 8; uses *= 2) {
-    size_t count = 0, saved = 0;
-    for (size_t i = 0; i < table->capacity; i++) {
-      SEXP key = table->keys[i];
-      if (key == NULL || freq[table->ids[i]] < uses)
-        continue;
-      uint32_t id;
-      if (!rws_table_get(&w->table, key, &id))
-        id = w->n_strings + table->ids[i];
-      size_t bytes = key == NA_STRING ? 1 : 1 + (id >= 64) + (id >= 8192);
-      saved += (freq[table->ids[i]] - 1) * bytes;
-      count++;
-    }
+  for (unsigned j = 0; j < 4; j++) {
+    size_t count = counts[j];
     if (count == 0 || count > RWS_CHUNK_LABELS)
       continue;
     size_t high = count - (count == table->count);
@@ -623,12 +640,14 @@ static size_t plan_chunk(rws_writer* w, const SEXP* strings, size_t n, SEXP labe
       bits++;
     }
     size_t cost = 32 + rws_packed_size(n, bits);
-    if (saved > cost + best) {
-      best = saved - cost;
-      threshold = uses;
+    if (savings[j] > cost + best) {
+      best = savings[j] - cost;
+      threshold = 1u << j;
     }
   }
-  if (threshold == 0)
+  /* The widths above are estimates. A win smaller than the framing
+     allowance is too close to justify compressing the region twice. */
+  if (best < 32)
     return 0;
 
   /* Assign compact ids in first-use order, independently of addresses. */
