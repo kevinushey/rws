@@ -1350,7 +1350,8 @@ static int rounding_fails(void)
   /* Ordinary decimals, grids, patches, scales, deltas, a linear column,
      the sum of two columns, a matrix less one recycled table and over
      another, coded steps and differences that come to zero, and whole
-     numbers that must retain positive zero. */
+     numbers that must retain positive zero. A reader may refuse the
+     decimals under directed rounding, but must read the last two. */
   uint64_t flags[] = {
     0, 1u << 18, 1u << 8, 1u << 19, 1u << 10, 1u << 13, UINT64_C(1) << 35, UINT64_C(1) << 40,
     UINT64_C(1) << 47, 0
@@ -1365,6 +1366,7 @@ static int rounding_fails(void)
   int failed = 0;
   for (R_xlen_t i = 0; i < XLENGTH(cases); i++) {
     SEXP x = VECTOR_ELT(cases, i);
+    int whole = i >= XLENGTH(cases) - 2;
     SEXP bytes = PROTECT(rws_serialize(x, &compact));
 #if defined(FLT_EVAL_METHOD) && FLT_EVAL_METHOD == 0 && !defined(__FAST_MATH__)
     if ((header_features(bytes) & flags[i]) != flags[i]) {
@@ -1383,8 +1385,8 @@ static int rounding_fails(void)
       if (fesetround(FE_TONEAREST))
         Rf_error("cannot restore the rounding mode");
       SEXP out = PROTECT(read_under_rounding(directed));
-      if ((!caught && !R_compute_identical(x, y, compare_bits)) ||
-          (caught && i == XLENGTH(cases) - 1) || !R_compute_identical(x, out, compare_bits))
+      if ((!caught && !R_compute_identical(x, y, compare_bits)) || (caught && whole) ||
+          !R_compute_identical(x, out, compare_bits))
         failed = 1;
       UNPROTECT(3);
     }
