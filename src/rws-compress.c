@@ -1629,6 +1629,8 @@ static size_t process_block(
     if (bytes < length + best.size) {
       w->versions |= rws_block_version(&gathered, NULL);
       if (stats != NULL) {
+        /* The competing text trial ran after the record snapshot. */
+        w->records->stats.text_trials = stats->text_trials;
         *stats = w->records->stats;
         account_block(w, stats, data, &gathered, bytes);
       }

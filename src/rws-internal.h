@@ -298,6 +298,7 @@ typedef struct rws_diagnostics {
   size_t plain_trials;
   size_t whole_trials;
   size_t text_trials;
+  size_t decimal_conversions;
 } rws_diagnostics;
 
 /* The number of bytes that 'count' elements of 'bits' bits each pack into. */
@@ -606,6 +607,7 @@ typedef struct rws_decimals {
   const uint8_t* data;
   const int* index;
   rws_decimal* values;
+  rws_diagnostics* stats;
 } rws_decimals;
 
 /* Scratch shared by successive candidates. No predictor history lives here. */

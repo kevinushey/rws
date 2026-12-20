@@ -159,6 +159,10 @@ test_that("costing repeated decimals preserves the choice between blocks and a d
       expect_lt(length(bytes), length(literal))
     } else {
       expect_true(identical(bytes, literal))
+      # The losing dictionary priced all blocks. Count one conversion
+      # per bit pattern, even for exceptions. unique() merges 0 and -0.
+      conversions <- .Call(rws:::r_rws_compact_trials, x)[4L]
+      expect_identical(conversions, length(unique(x)) + 1)
     }
     expect_true(identical(writeBin(rws_unserialize(bytes), raw()), writeBin(x, raw())))
   }

@@ -205,9 +205,11 @@ encodings, since their values repeat far apart. The rows that name
 built for. The script also runs the grid and scales with the defaults.
 With a million possible numerators instead of ten thousand, the grid
 wins on thirds. At six significant digits instead of three, scales
-win on the same lognormal draw. When pricing a column of doubles with
-at least four rows per distinct value, the writer reuses the dictionary
-index to find each short decimal only once across blocks.
+win on the same lognormal draw. When a one-column dictionary trial
+measures the ordinary blocks after building its index, it can reuse
+that index to find each short decimal once across blocks. It does so
+for doubles with at least four rows per distinct value. A column whose
+blocks the context trial already measured uses that cost instead.
 
 Stable grouping won on the aircraft models above. Column contexts
 can now find the pattern too, so the script turns both off to isolate

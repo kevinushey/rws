@@ -567,15 +567,17 @@ static void collect_diagnostics(SEXP object, rws_compression compression, rws_di
   R_UnwindProtect(borrowed_body, &call, borrowed_cleanup, &call, NULL);
 }
 
-/* Count the extra frames tried on doubles and text, even when they lose. */
+/* Extra frames tried, even when they lose, and short decimal conversions
+   made while measuring blocks against a one-column dictionary. */
 static SEXP r_rws_compact_trials(SEXP object)
 {
   rws_diagnostics stats = { 0 };
   collect_diagnostics(object, RWS_COMPACT, &stats);
-  SEXP result = PROTECT(Rf_allocVector(REALSXP, 3));
+  SEXP result = PROTECT(Rf_allocVector(REALSXP, 4));
   REAL(result)[0] = (double) stats.plain_trials;
   REAL(result)[1] = (double) stats.whole_trials;
   REAL(result)[2] = (double) stats.text_trials;
+  REAL(result)[3] = (double) stats.decimal_conversions;
   UNPROTECT(1);
   return result;
 }

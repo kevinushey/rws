@@ -309,6 +309,12 @@ test_that("a text prefix can refer to a reconstructed record block", {
   bytes <- rws_serialize(x, "compact")
   expect_identical(written_blocks(bytes)$method[1:2], c(4L, 3L))
   expect_identical(rws_unserialize(bytes), x)
+
+  # Only the mixed block tries independent level 6. The attempt counts
+  # even though the record layout wins.
+  Sys.setenv(RWS_TEXT_ZSTD = 1)
+  expect_identical(written_blocks(rws_serialize(x, "compact"))$method[1:2], c(4L, 3L))
+  expect_identical(.Call(rws:::r_rws_compact_trials, x)[3L], 1)
 })
 
 test_that("text references span intervening blocks and roll over at two MiB", {

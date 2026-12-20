@@ -2591,11 +2591,15 @@ static bool short_decimal(const uint8_t* from, int32_t* digits, uint8_t* scale)
   return found;
 }
 
-static inline bool decimal_digits(rws_decimal* value, const uint8_t* from, int32_t* digits, uint8_t* scale)
+static inline bool decimal_digits(const rws_decimals* cache, const uint8_t* from, int32_t* digits, uint8_t* scale)
 {
-  if (!value)
+  if (!cache->values)
     return short_decimal(from, digits, scale);
+
+  rws_decimal* value = cache->values + cache->index[(from - cache->data) / 8];
   if (!value->scale) {
+    if (cache->stats)
+      cache->stats->decimal_conversions++;
     uint8_t code;
     value->scale = short_decimal(from, &value->digits, &code) ? code + 1 : RWS_SCALE_EXCEPTION + 1;
   }
@@ -2625,12 +2629,10 @@ size_t rws_encode_scales(rws_block_workspace* w, const uint8_t* data, size_t n, 
   uint8_t* scales = (uint8_t*) w->wholes + 4 * count;
   uint16_t exceptions = 0;
   int32_t min = INT32_MAX, max = INT32_MIN;
-  rws_decimals* cache = &w->decimals;
-  const int* ids = cache->values ? cache->index + (data - cache->data) / 8 : NULL;
   for (size_t i = 0; i < count; i++) {
     int32_t digits;
     const uint8_t* from = data + 8 * i;
-    if (decimal_digits(ids ? cache->values + ids[i] : NULL, from, &digits, &scales[i])) {
+    if (decimal_digits(&w->decimals, from, &digits, &scales[i])) {
       min = digits < min ? digits : min;
       max = digits > max ? digits : max;
       w->codes[i] = (uint32_t) digits;

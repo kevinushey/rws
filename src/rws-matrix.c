@@ -676,7 +676,7 @@ bool rws_write_matrix(
        are free until the dictionary is gathered again below. */
     if (columns == 1 && width == 8 && distinct <= rows / 4 && w->policy.try_scales) {
       memset(column, 0, distinct * sizeof(rws_decimal));
-      w->workspace.decimals = (rws_decimals) { data, index, (rws_decimal*) column };
+      w->workspace.decimals = (rws_decimals) { data, index, (rws_decimal*) column, w->stats };
     }
     literal = rws_payload_cost(w, data, n * width, width, bound);
     w->workspace.decimals = (rws_decimals) { 0 };
