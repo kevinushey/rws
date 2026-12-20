@@ -98,8 +98,8 @@ rbind(usage = sizes(usage), reading = sizes(reading))
 ```
 
     ##           none  fast balanced compact
-    ## usage   262180 23146    23146   23146
-    ## reading 262180 66768    24642   24294
+    ## usage   262181 23147    23147   23147
+    ## reading 262181 66769    24643   24295
 
 Without compression, both vectors take the same space. In fast mode the
 hourly values take less space because they all fit in three bits. The
@@ -138,7 +138,7 @@ sizes(qr_matrix)
 ```
 
     ##     none     fast balanced  compact 
-    ##   640437    44717     4941     4872
+    ##   640438    44718     4942     4873
 
 ``` r
 
@@ -160,7 +160,7 @@ sizes(fitted(lm(outcome ~ log(dose))))
 ```
 
     ##     none     fast balanced  compact 
-    ##   800265   344263   178808   170740
+    ##   800266   344264   178809   170741
 
 Both modes compare the compressed sizes before choosing the row
 dictionary. The comparison can add time even when it saves no space.
@@ -183,7 +183,7 @@ sizes(priced)
 ```
 
     ##     none     fast balanced  compact 
-    ##   800458   140944    90942    31725
+    ##   800459   140945    90943    31726
 
 ``` r
 

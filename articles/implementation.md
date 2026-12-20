@@ -23,7 +23,7 @@ c(once = length(once), shared = length(shared), separate = length(separate))
 ```
 
     ##     once   shared separate 
-    ##   262182   262184   524330
+    ##   262183   262185   524331
 
 The second reference to `x` costs **two bytes** here. Adding zero
 produces a separate vector with the same values, so the third call
@@ -44,9 +44,9 @@ checksum of all the bytes before it ends the stream.
 
 Format 1 starts with eight magic bytes, the content byte, the version
 byte and a one-byte count of the bytes in the required feature bitmap.
-Bit zero is the low bit of the first byte. The writer reserves six bytes
-for the bitmap and sets bits only for features the stream uses. This
-lets it finish the header after the last block without moving the
+Bit zero is the low bit of the first byte. The writer reserves seven
+bytes for the bitmap and sets bits only for features the stream uses.
+This lets it finish the header after the last block without moving the
 payload. The native encoding name, when present, follows the bitmap.
 
 The reader accepts only version 1. Before the provisional codes were
@@ -79,7 +79,7 @@ the left column are hexadecimal.
 tail(shared, 11)
 ```
 
-    ##  [1] 01 01 1f 0b 25 58 d1 47 63 45 28
+    ##  [1] 01 01 1f 58 ab 4c 9c 5e 58 87 78
 
 The first byte of an item is its *tag*. The low five bits identify the
 kind of item. The other three indicate attributes, an S4 object and an
@@ -545,7 +545,7 @@ c(plain = length(shared), mixed = length(mixed), ordered = length(ordered))
 ```
 
     ##   plain   mixed ordered 
-    ##  262184   16435     103
+    ##  262185   16436     104
 
 ``` r
 

@@ -65,6 +65,7 @@ the header bits set by each encoding.
 | Palette | — | opt-in | yes | `RWS_PALETTE` | 17 |
 | Patches | — | opt-in | yes | `RWS_PATCHES` | 16 |
 | Dominant values | — | — | sampled | `RWS_DOMINANT` | 46 |
+| Numeric runs | — | — | sampled | `RWS_RLE` | 48 |
 | **Columns** |  |  |  |  |  |
 | Stable grouping | — | opt-in | yes | `RWS_GROUP` | 24 |
 | Linear prediction | — | opt-in | yes | `RWS_LINEAR` | 24 |
@@ -139,6 +140,7 @@ still costs the time of its trial.
 | Palette | compact | 1,000 distinct doubles | 421,110 | 305,800 | 27% | 6.9 → 6.8 | 1.2 → 0.1 |
 | Patches | compact | 0 to 15 with 400 large outliers | 108,300 | 102,516 | 5% | 7.4 → 7.4 | 0.2 → 0.4 |
 | Dominant values | compact | 95% zeros with scattered random doubles | 99,245 | 83,832 | 16% | 6.5 → 6.8 | 0.2 → 0.1 |
+| Numeric runs | compact | 10,000 measurements repeated 5 to 20 times each | 85,939 | 76,545 | 11% | 5.9 → 6.5 | 0.12 → 0.09 |
 | Stable grouping | compact | departure minute by flight | 525,165 | 399,703 | 24% | 9.3 → 11.5 | 0.1 → 1.2 |
 | Linear prediction | compact | width close to length | 470,998 | 454,439 | 4% | 9.7 → 9.9 | 1.1 → 0.6 |
 | Mixed radix | compact | HHMM times and delays | 181,875 | 180,184 | 1% | 10.0 → 13.1 | 1.3 → 1.4 |
@@ -181,9 +183,9 @@ commit `844efa4`. The outlier plan, both prediction rows, ordered
 doubles, the grid, per-element scales and mixed radix were measured at
 commit `2121bfa`, large dictionaries at commit `3033521`, replayed QR
 matrices at commit `2543b9d`, column contexts at commit `ed30160`,
-dominant values at commit `a6f9466` and scattered changes at commit
-`a492e4d`. `tools/encodings.R` in the source repository builds the
-inputs and repeats the measurements.
+dominant values at commit `a6f9466`, scattered changes at commit
+`a492e4d` and numeric runs at commit `0f3dcf9`. `tools/encodings.R` in
+the source repository builds the inputs and repeats the measurements.
 
 ### When encodings overlap
 
@@ -295,6 +297,22 @@ If the replacements are all the same, as when they are all `NA`, it
 writes just one. The context sample gets the same budget as before this
 trial. The final choice uses the actual block sizes, including any
 savings from dominant values. Set `RWS_DOMINANT=0` to skip the trial.
+
+For **numeric runs**, compact mode samples 16 adjacent pairs in each of
+eight stretches. At least 80 of the 128 pairs must match bit for bit and
+the first value must change at least five times between stretches. This
+skips many blocks of zeros with scattered exceptions. The writer looks
+for run boundaries in at least six stretches. It also tries long runs,
+where each stretch has at most one boundary.
+
+The writer skips the trial if the column filter is already winning.
+Otherwise it counts the runs. With at most one run per three elements on
+average, the writer tries packing and compressing the run lengths and
+the values separately. A measurement repeated 5 to 20 times, for
+example, needs just four bits for its length after subtracting five.
+Runs start over at each block boundary. Both streams and their headers
+have to beat the other encodings, including unshuffled Zstandard. Set
+`RWS_RLE=0` to skip the trial.
 
 ### Columns
 
@@ -494,7 +512,7 @@ compare(thirds, "balanced", "RWS_GRID")
 ```
 
     ##    off     on 
-    ## 259469 196663
+    ## 259470 196664
 
 Use the encoding’s switch and the mode that tries it from the table
 above. A switch set to `1` shows what an opt-in encoding would save in
@@ -522,6 +540,7 @@ haven’t found a paper to cite.
 | Packed bits with a decimal scale | ALP (Afroozeh et al. 2023) |
 | Per-element scales | Pseudodecimal encoding in BtrBlocks (Kuschewski et al. 2023) |
 | Dominant values | Frequency encoding in BtrBlocks (Kuschewski et al. 2023) |
+| Numeric runs | Cascaded run-length encoding in BtrBlocks (Kuschewski et al. 2023) |
 | Grid | The FloatMult mode of Pcodec (Loncaric et al. 2025) |
 | Float32 values | The FloatQuant mode of Pcodec (Loncaric et al. 2025); differences between floats mapped to integers (Lindstrom and Isenburg 2006) |
 | Float32 strides | Predicting a float in an array from the neighbours before it, with the Lorenzo predictor of fpzip (Lindstrom and Isenburg 2006) |

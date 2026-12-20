@@ -55,7 +55,7 @@ rbind(
 
     ##              inline helper
     ## object.size   25528  25528
-    ## serialized  8003077   3070
+    ## serialized  8003078   3071
 
 The difference is almost exactly eight million bytes. That’s a million
 doubles at eight bytes each. How did `scratch` get into the model?
@@ -184,7 +184,7 @@ ls(environment(test))
 bytes(test)
 ```
 
-    ## [1] 8000418
+    ## [1] 8000419
 
 Only `cutoff` appears in the list of names. R hasn’t computed the mean
 yet. The binding for `cutoff` is a *promise* that holds both the
@@ -205,7 +205,7 @@ restored_test(c(0, 1))
 bytes(restored_test)
 ```
 
-    ## [1] 413
+    ## [1] 414
 
 The first call computes the mean. R remembers the result and releases
 the promise’s reference to the environment that held `draws`. Even
@@ -229,7 +229,7 @@ test <- examples$simulate_test()
 bytes(test)
 ```
 
-    ## [1] 432
+    ## [1] 433
 
 Now the function is small from the start. This choice also determines
 *when* the expression runs. If it reads a file or draws random numbers,
