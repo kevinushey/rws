@@ -2,7 +2,9 @@
 # keeps anything that it found for the first: whether R_HOME or
 # R_EXECUTABLE selects the other, what it then finds has to be what a new
 # build directory finds for that R. Fails as well if it takes for R a
-# program that cannot be run as R.
+# program that cannot be run as R, if it drops a value given with a new
+# R_EXECUTABLE, or if an R_HOME given with a new R_EXECUTABLE is not set
+# aside each time the two are given.
 #
 #   cmake -DSOURCE=<project> -DBUILD=<scratch directory>
 #         -DGENERATOR=<generator> -DMAKE_PROGRAM=<make program>
@@ -50,8 +52,16 @@ function(expect_r expected found after)
   if(NOT found STREQUAL expected)
     # on its own, because the text of an error is wrapped
     message("found:\n${found}\n\nwhere a new build directory finds:\n${expected}")
-    message(FATAL_ERROR "after ${after}, the build directory has kept what it found before")
+    message(FATAL_ERROR "after ${after}, the build directory differs from a new one")
   endif()
+endfunction()
+
+# Sets result to R_EXECUTABLE in what configure_r() found.
+function(r_executable result found)
+  if(NOT found MATCHES "(^|\n)R_EXECUTABLE:FILEPATH=([^\n]*)")
+    message(FATAL_ERROR "no R_EXECUTABLE in\n${found}")
+  endif()
+  set("${result}" "${CMAKE_MATCH_2}" PARENT_SCOPE)
 endfunction()
 
 # What a new build directory finds for each R, made at the same path as
@@ -68,12 +78,20 @@ endif()
 configure_r(found "-DR_HOME=${SECOND}")
 expect_r("${second}" "${found}" "R_HOME was changed to ${SECOND}")
 
-if(NOT first MATCHES "(^|\n)R_EXECUTABLE:FILEPATH=([^\n]*)")
-  message(FATAL_ERROR "no R_EXECUTABLE in\n${first}")
-endif()
-set(executable "${CMAKE_MATCH_2}")
-configure_r(found "-DR_EXECUTABLE=${executable}")
-expect_r("${first}" "${found}" "R_EXECUTABLE was changed to ${executable}")
+r_executable(first_executable "${first}")
+r_executable(second_executable "${second}")
+
+# any directory that is neither R's
+set(include "${SOURCE}/inst/include")
+string(
+  REGEX REPLACE "(^|\n)R_INCLUDE_DIR:PATH=[^\n]*" "\\1R_INCLUDE_DIR:PATH=${include}"
+  expected "${first}"
+)
+configure_r(found "-DR_EXECUTABLE=${first_executable}" "-DR_INCLUDE_DIR=${include}")
+expect_r("${expected}" "${found}" "R_EXECUTABLE was changed with R_INCLUDE_DIR given")
+
+configure_r(found "-DR_EXECUTABLE=${second_executable}")
+expect_r("${second}" "${found}" "R_EXECUTABLE was changed to ${second_executable}")
 
 # CMake, given R's arguments, fails.
 execute_process(
@@ -85,3 +103,9 @@ execute_process(
 if(status EQUAL 0)
   message(FATAL_ERROR "${CMAKE_COMMAND} was taken for R")
 endif()
+
+# R_HOME is still the second R's here, so FIRST is new.
+foreach(time IN ITEMS once twice)
+  configure_r(found "-DR_HOME=${FIRST}" "-DR_EXECUTABLE=${second_executable}")
+  expect_r("${second}" "${found}" "R_HOME and R_EXECUTABLE were given ${time} for different R's")
+endforeach()

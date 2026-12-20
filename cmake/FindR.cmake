@@ -6,10 +6,10 @@
 # The installation is taken from, in order: the R_HOME CMake variable, the
 # R_HOME environment variable, and the R found on the PATH.
 #
-# A build directory keeps the installation that it found until R_HOME or
-# R_EXECUTABLE is changed there. A new R_HOME selects the R in that home,
-# and a new R_EXECUTABLE selects that R, even with a new R_HOME. The
-# headers and the library are then found again for the R selected.
+# A build directory keeps what it found. A new R_HOME there selects the R
+# in that home, and a new R_EXECUTABLE that R, even with a new R_HOME.
+# R_INCLUDE_DIR and R_LIBRARY are then found again for the R selected,
+# unless they are given new values as well.
 #
 # Result variables:
 #
@@ -27,13 +27,24 @@
 # R_LIBRARY is not required: a static library that only calls into R can be
 # built without it, and is linked against R by whatever loads it.
 
-# _R_LAST_HOME and _R_LAST_EXECUTABLE are R_HOME and R_EXECUTABLE as the
-# last configure left them, against which a change since is told. A new
-# R_HOME has R looked for there, unless R_EXECUTABLE is new as well.
-if(DEFINED _R_LAST_EXECUTABLE
-   AND NOT "${R_HOME}" STREQUAL "${_R_LAST_HOME}"
-   AND "${R_EXECUTABLE}" STREQUAL "${_R_LAST_EXECUTABLE}")
-  unset(R_EXECUTABLE CACHE)
+# R_HOME, R_EXECUTABLE, R_INCLUDE_DIR and R_LIBRARY as the last configure
+# left them are _R_LAST_HOME and so on, against which a change since is
+# told. An entry that was changed is kept, and one that was not is found
+# again when one that it is found from was changed.
+#
+# R_HOME is always set from the R that R_EXECUTABLE runs. A new R_HOME
+# given with a new R_EXECUTABLE is set aside instead, and _R_SET_ASIDE_HOME
+# keeps it, so that the same two given again are no change.
+if("${R_EXECUTABLE}" STREQUAL "${_R_LAST_EXECUTABLE}")
+  if(NOT "${R_HOME}" STREQUAL "${_R_LAST_HOME}"
+     AND NOT "${R_HOME}" STREQUAL "${_R_SET_ASIDE_HOME}")
+    unset(R_EXECUTABLE CACHE)
+    unset(_R_SET_ASIDE_HOME CACHE)
+  endif()
+elseif(NOT "${R_HOME}" STREQUAL "${_R_LAST_HOME}")
+  set(_R_SET_ASIDE_HOME "${R_HOME}" CACHE INTERNAL "R_HOME as given with an R_EXECUTABLE that was used instead")
+else()
+  unset(_R_SET_ASIDE_HOME CACHE)
 endif()
 
 # On macOS, find_program() otherwise prefers the R.app GUI to the front-end.
@@ -49,11 +60,15 @@ find_program(
 set(CMAKE_FIND_APPBUNDLE "${_r_find_appbundle}")
 unset(_r_find_appbundle)
 
-# What was found for one R is not kept for another, and a program that
-# cannot be run as R is then not found.
-if(DEFINED _R_LAST_EXECUTABLE AND NOT "${R_EXECUTABLE}" STREQUAL "${_R_LAST_EXECUTABLE}")
-  unset(R_INCLUDE_DIR CACHE)
-  unset(R_LIBRARY CACHE)
+# A new R_EXECUTABLE that cannot be run as R leaves the headers unfound,
+# and so R.
+if(NOT "${R_EXECUTABLE}" STREQUAL "${_R_LAST_EXECUTABLE}")
+  if("${R_INCLUDE_DIR}" STREQUAL "${_R_LAST_INCLUDE_DIR}")
+    unset(R_INCLUDE_DIR CACHE)
+  endif()
+  if("${R_LIBRARY}" STREQUAL "${_R_LAST_LIBRARY}")
+    unset(R_LIBRARY CACHE)
+  endif()
 endif()
 
 if(R_EXECUTABLE)
@@ -141,8 +156,10 @@ if(R_EXECUTABLE)
   unset(_r_include)
 endif()
 
-set(_R_LAST_HOME "${R_HOME}" CACHE INTERNAL "R_HOME as the last configure left it")
-set(_R_LAST_EXECUTABLE "${R_EXECUTABLE}" CACHE INTERNAL "R_EXECUTABLE as the last configure left it")
+foreach(_r_name IN ITEMS HOME EXECUTABLE INCLUDE_DIR LIBRARY)
+  set(_R_LAST_${_r_name} "${R_${_r_name}}" CACHE INTERNAL "R_${_r_name} as the last configure left it")
+endforeach()
+unset(_r_name)
 
 include(FindPackageHandleStandardArgs)
 find_package_handle_standard_args(
