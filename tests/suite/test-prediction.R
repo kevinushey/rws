@@ -152,6 +152,18 @@ test_that("lookup resolves target collisions and keeps the first equally good ke
   }
 })
 
+test_that("compact lookup stops when too few targets can repeat", {
+  scope_compression_test(RWS_PREDICT = 1)
+  # The constant key misses all 64 alternating targets. Only 256
+  # repeats remain, enough to tie the threshold but never beat it.
+  # Counting all remaining rows would keep scoring until the end.
+  target <- c(rep(1:2, 160L), 321:1024)
+  key <- target
+  key[1:64] <- 0L
+  stats <- .Call(rws:::r_rws_diagnostics, list(key, target))
+  expect_gt(stats[["lookup_rows_skipped"]], 0)
+})
+
 test_that("compact lookup keeps a triple that wins late in the sample", {
   scope_compression_test(RWS_PREDICT = 1)
   set.seed(537)
