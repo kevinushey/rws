@@ -70,6 +70,19 @@ test_that("a full delta search keeps candidates missed by the sample", {
     check(replace(as.double(ids), 1024L, ids[1024L] + 0.1))
 })
 
+test_that("a small winner rules out palette indices and both patch widths", {
+  scope_compression_test()
+  x <- rep(0:3, 16384L)
+  ordinary <- rws_serialize(x)
+  Sys.setenv(RWS_PALETTE = 1, RWS_PATCHES = 1)
+  stats <- .Call(rws:::r_rws_diagnostics, x)
+  expect_identical(stats[["palette_skipped"]], 1)
+  expect_identical(stats[["patch_width_skipped"]], 2)
+  bytes <- rws_serialize(x)
+  expect_identical(bytes, ordinary)
+  expect_identical(rws_unserialize(bytes), x)
+})
+
 test_that("a palette replaces packing only when the complete block is smaller", {
   scope_compression_test()
   set.seed(258)

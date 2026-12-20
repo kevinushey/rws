@@ -1521,7 +1521,7 @@ static size_t process_block(
   if (w->policy.try_palette && rws_is_element_width(width) && n >= RWS_FILTER_MIN_SIZE) {
     uint8_t* dest = candidate_buffer(&search);
     size_t budget = search.length + search.best.size;
-    size_t size = rws_encode_palette(space, data, n, width, budget, dest);
+    size_t size = rws_encode_palette(space, stats, data, n, width, budget, dest);
     unsigned filter = width == 4 ? RWS_FILTER_PALETTE4 : RWS_FILTER_PALETTE8;
     consider_filter(&search, dest, size, RWS_CODEC_STORED, filter, trial);
   }
@@ -1541,7 +1541,7 @@ static size_t process_block(
     uint8_t* dest = candidate_buffer(&search);
     size_t budget = search.length + search.best.size;
     const rws_packing* grid = grid_patches ? &alternative : NULL;
-    size_t size = rws_encode_patches(space, data, n, width, grid, budget, dest);
+    size_t size = rws_encode_patches(space, stats, data, n, width, grid, budget, dest);
     unsigned filter = width == 4 ? RWS_FILTER_PATCHES4 : RWS_FILTER_PATCHES8;
     consider_filter(&search, dest, size, RWS_CODEC_STORED, filter, trial);
   }
