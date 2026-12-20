@@ -25,7 +25,7 @@ test_that("balanced and compact gather short numeric payloads without changing t
   expect_identical(rws_unserialize(balanced), records)
   expect_serialized_as_written(records, "compact")
   blocks <- written_blocks(bytes)
-  expect_gt(sum(blocks$method == 6L), 1L)
+  expect_gt(sum(blocks$method == 4L), 1L)
 
   Sys.setenv(RWS_RECORDS = 1)
   expect_identical(rws_serialize(records, "fast"), fast)
@@ -36,7 +36,7 @@ test_that("balanced and compact gather short numeric payloads without changing t
   expect_gt(stats[["record_blocks"]], 0)
   if (packs_decimals())
     expect_gt(stats[["decimal_plans"]], 0)
-  expect_identical(stats[["record_bytes"]], sum(blocks$written[blocks$method == 6L]))
+  expect_identical(stats[["record_bytes"]], sum(blocks$written[blocks$method == 4L]))
   expect_identical(sum(stats[1:6]), as.numeric(length(measured)))
 
   Sys.setenv(RWS_RECORDS = 0)
@@ -44,7 +44,7 @@ test_that("balanced and compact gather short numeric payloads without changing t
   expect_identical(out, records)
   expect_true(same_object(out[[2]], out[[5]]))
   expect_true(same_object(attr(out[[1]]$x, "note"), attr(out[[5000]]$x, "note")))
-  bytes[extension_bytes] <- plain[extension_bytes]
+  bytes <- set_features(bytes, "records", value = FALSE)
   expect_error(rws_unserialize(redigest(bytes)), "invalid record block")
 })
 
@@ -57,14 +57,14 @@ test_that("balanced samples short numeric payloads before gathering a single str
     Sys.setenv(RWS_RECORDS = 1)
     full <- rws_serialize(x, TRUE)
     expect_lt(length(full), length(plain))
-    expect_true(any(written_blocks(full)$method == 6L))
+    expect_true(any(written_blocks(full)$method == 4L))
 
     Sys.unsetenv("RWS_RECORDS")
     bytes <- rws_serialize(x, "balanced")
     expect_identical(bytes, if (gather) full else plain)
     # Compact can choose a different encoding within each stream.
     compact <- rws_serialize(x, "compact")
-    expect_true(any(written_blocks(compact)$method == 6L))
+    expect_true(any(written_blocks(compact)$method == 4L))
     expect_identical(rws_unserialize(compact), x)
     expect_true(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE))
   }
@@ -98,7 +98,7 @@ test_that("record blocks preserve exact bits and reset around long vectors", {
   bytes <- rws_serialize(data, "compact")
   blocks <- written_blocks(bytes)
   direct <- which(blocks$method == 0L & blocks$size == 2^18)
-  gathered <- which(blocks$method == 6L)
+  gathered <- which(blocks$method == 4L)
   expect_length(direct, 1L)
   expect_true(any(gathered < direct))
   expect_true(any(gathered > direct))
@@ -133,8 +133,8 @@ test_that("a later payload can use the same key across winning and losing record
     x <- list(key, records, runif(31L)[key], key[])
     bytes <- rws_serialize(x)
     blocks <- written_blocks(bytes)
-    expect_identical(any(blocks$method == 6L), win)
-    expect_true(has_feature(bytes, 5))
+    expect_identical(any(blocks$method == 4L), win)
+    expect_true(has_feature(bytes, "payloads"))
     expect_identical(.Call(rws:::r_rws_diagnostics, x)[["lookup"]], 1)
     expect_identical(bytes, written_bytes(x, TRUE))
     expect_identical(rws_unserialize(bytes), x)
@@ -143,7 +143,7 @@ test_that("a later payload can use the same key across winning and losing record
 
 test_that("record streams must describe exactly one block", {
   header <- file_header(rws_serialize(1L, TRUE))
-  header[extension_bytes[2]] <- as.raw(32)
+  header <- set_features(header, "records")
   # A tag and a length, then 64 zero integers packed into a constant block.
   record <- function(
     gap = 2L,
@@ -160,7 +160,7 @@ test_that("record streams must describe exactly one block", {
       as.raw(c(2, 0, 0x8c, 64, 0x80, 2, method, 0, 0)), extra
     )
     size <- as.raw(c(0x80 + decoded %% 128L, decoded %/% 128L))
-    with_digest(c(header, size, as.raw(c(6, length(payload))), payload, as.raw(c(1, 0, 31))))
+    with_digest(c(header, size, as.raw(c(4, length(payload))), payload, as.raw(c(1, 0, 31))))
   }
   expect_identical(rws_unserialize(record()), integer(64))
   expect_error(rws_unserialize(record(gap = 3L)), "invalid record map")
@@ -179,7 +179,7 @@ test_that("record streams must describe exactly one block", {
   for (mask in c(3L, 9L, 10L, 75L))
     expect_error(rws_unserialize(record(mask = mask)), "invalid record streams")
   expect_error(rws_unserialize(record(extra = raw(1L))), "invalid record streams")
-  expect_error(rws_unserialize(record(method = 6L)), "invalid record block")
+  expect_error(rws_unserialize(record(method = 4L)), "invalid record block")
 })
 
 test_that("record blocks frame a direct payload with a partial final block", {
@@ -193,7 +193,7 @@ test_that("record blocks frame a direct payload with a partial final block", {
   on.exit(unlink(file), add = TRUE)
   encoded <- rws_serialize(x, "balanced")
   blocks <- written_blocks(encoded)
-  expect_identical(blocks$method[c(1L, nrow(blocks))], c(6L, 6L))
+  expect_identical(blocks$method[c(1L, nrow(blocks))], c(4L, 4L))
   expect_identical(blocks$size[2:4], c(262144, 262144, 73))
   rws_write(x, file, "balanced")
   expect_identical(readBin(file, "raw", file.size(file)), encoded)

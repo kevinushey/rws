@@ -10,17 +10,17 @@ test_that("fixed-width character vectors compete with ordinary text blocks", {
       Sys.unsetenv("RWS_STRING_PLANES")
       after <- rws_serialize(x, mode)
       expect_lt(length(after), length(before) * 0.85)
-      expect_true(has_feature(after, 24))
+      expect_true(has_feature(after, "string_planes"))
       expect_identical(after, written_bytes(x, mode))
       expect_identical(rws_unserialize(after), x)
-      after[extension_bytes[3]] <- as.raw(bitwAnd(as.integer(after[extension_bytes[3]]), 254L))
+      after <- set_features(after, "string_planes", value = FALSE)
       expect_error(rws_unserialize(redigest(after)), "invalid string planes")
     }
   }
 
   boundary <- ids[1:1024]
   bytes <- rws_serialize(boundary)
-  expect_true(has_feature(bytes, 24))
+  expect_true(has_feature(bytes, "string_planes"))
   stats <- .Call(rws:::r_rws_diagnostics, boundary)
   expect_identical(stats[["shuffled_blocks"]], 1)
   expect_identical(stats[["shuffled_bytes"]], as.numeric(length(bytes) - length(file_header(bytes)) - digest_size))
@@ -32,7 +32,7 @@ test_that("fixed-width character vectors compete with ordinary text blocks", {
     Sys.unsetenv("RWS_STRING_PLANES")
     expect_identical(rws_serialize(x), before)
   }
-  expect_false(has_feature(rws_serialize(ids, "fast"), 24))
+  expect_false(has_feature(rws_serialize(ids, "fast"), "string_planes"))
 })
 
 test_that("shuffling a block cannot displace a smaller ordinary frame", {
@@ -59,7 +59,7 @@ test_that("string planes preserve all headers, including references and encoding
   x <- list(1L, ids, ids[1:1000], ids, rep("other", 512))
   for (mode in c("balanced", "compact")) {
     bytes <- rws_serialize(x, mode)
-    expect_true(has_feature(bytes, 24))
+    expect_true(has_feature(bytes, "string_planes"))
     out <- rws_unserialize(bytes)
     expect_identical(out, x)
     expect_true(same_object(out[[2]], out[[4]]))
@@ -76,16 +76,16 @@ test_that("string planes run from the first column through the last partial row"
   indices <- seq_along(body) - 1L
   frame <- zstd_frame(body[order(indices %% stride, indices)])
   header <- file_header(rws_serialize(x, TRUE))
-  header[extension_bytes[3]] <- as.raw(1)
-  block <- c(varints(length(body)), as.raw(7), varints(length(frame) + 1), as.raw(stride), frame)
+  header <- set_features(header, "string_planes")
+  block <- c(varints(length(body)), as.raw(5), varints(length(frame) + 1), as.raw(stride), frame)
   expect_identical(rws_unserialize(with_digest(c(header, block))), x)
 })
 
 test_that("string planes validate the stride and the compressed bytes", {
   header <- file_header(rws_serialize(1, TRUE))
-  header[extension_bytes[3]] <- as.raw(1)
-  block <- function(..., method = 7) with_digest(c(header, as.raw(c(100, method, ...))))
-  expect_error(rws_unserialize(block(2, 6, 1, method = 0x17)), "invalid string planes")
+  header <- set_features(header, "string_planes")
+  block <- function(..., method = 5) with_digest(c(header, as.raw(c(100, method, ...))))
+  expect_error(rws_unserialize(block(2, 6, 1, method = 0x15)), "invalid string planes")
   expect_error(rws_unserialize(block(2, 1, 1)), "invalid string planes")
   expect_error(rws_unserialize(block(1, 6)), "invalid string planes")
   expect_error(rws_unserialize(block(2, 0, 1)), "invalid string planes")
@@ -98,7 +98,7 @@ test_that("a fresh block can select a different string stride", {
   x <- list(sprintf("id-%07d", 1:10000), numeric(50000), sprintf("timestamp-%09d", 1:10000))
   bytes <- rws_serialize(x)
   blocks <- written_blocks(bytes)
-  expect_identical(bytes[blocks$payload[blocks$method == 7]], as.raw(c(11, 21)))
+  expect_identical(bytes[blocks$payload[blocks$method == 5]], as.raw(c(11, 21)))
   expect_identical(rws_unserialize(bytes), x)
 })
 
@@ -111,6 +111,6 @@ test_that("a text prefix uses the reconstructed bytes of a string-plane block", 
   text <- strrep(paste0("R", ids, collapse = ""), 2)
   x <- list(ids, text)
   bytes <- rws_serialize(x, "compact")
-  expect_identical(written_blocks(bytes)$method[1:2], c(7L, 3L))
+  expect_identical(written_blocks(bytes)$method[1:2], c(5L, 3L))
   expect_identical(rws_unserialize(bytes), x)
 })

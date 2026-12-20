@@ -51,8 +51,8 @@ content, and a checksum of all the bytes before it ends the stream.
 
 Format 1 starts with eight magic bytes, the content byte, the version
 byte and a one-byte count of the bytes in the required feature bitmap.
-Bit zero is the low bit of the first byte. The writer reserves space
-for every feature it can emit and sets bits only for features the
+Bit zero is the low bit of the first byte. The writer reserves six bytes
+for the bitmap and sets bits only for features the
 stream uses. This lets it finish the header after the last block
 without moving the payload. The native encoding name, when present,
 follows the bitmap.
@@ -161,7 +161,7 @@ R also records whether it was evaluating a promise when the frame
 was saved or a previous evaluation was interrupted. In either case
 rws writes the promise as an object, with that state in its flags.
 Trying to force it after loading gives R's usual error in the first
-case and a warning before restarting in the second. Feature bit 16
+case and a warning before restarting in the second. Feature bit 8
 lets older readers stop before restoring any workspace bindings.
 
 An evaluation frame such as `with(list(x = 1, x = 2), environment())`
@@ -190,7 +190,7 @@ order. A workspace cannot assign an unnamed cell and does not carry
 attributes on the binding list itself. Save the environment as an
 object to keep the whole frame.
 
-Feature bit 15 announces direct frame cells. Feature bit 6 announces
+Feature bit 7 announces direct frame cells. Feature bit 6 announces
 shadowed bindings in a block of named variables. Either lets older
 readers stop before restoring any workspace bindings. Old files that
 lost a hidden value cannot recover it.
@@ -801,7 +801,7 @@ and object references add no entries. A whole-payload reference adds
 none either, with one exception: a referenced integer or double
 vector of at least 1,024 elements, transposed or not, is the next key
 of the column history, which the bytes it repeats have often left by
-then. A reader does the same only for a file that sets bit 39.
+then. A reader does the same only for a file that sets bit 25.
 Ordinary string dictionary indices
 supply lookup and column keys one block at a time. The writer finishes
 updating the histories before running a deferred interrupt check.

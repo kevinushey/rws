@@ -25,7 +25,7 @@ wins ties after counting the block headers.
 
 ## Format and memory
 
-Feature bit 32 announces codec 8. The first eight bytes give the offset
+Feature bit 13 announces codec 6. The first eight bytes give the offset
 of the Zstandard frame from the beginning of the payload and the
 uncompressed length of that frame, as little-endian 32-bit integers.
 The bytes between that header and the frame hold 16 bytes per key,
@@ -39,10 +39,9 @@ three. This covers mixed-case exceptions, split keys, encoding marks,
 references and any other bytes between keys. Restore the original block
 before updating the text prefix or reading strings.
 
-Both sides reuse existing block scratch buffers. The writer reserves
-eight bytes for the feature bitmap, adding four bytes per stream relative
-to `529ee62`, even for modes that skip packing. Readers from before
-that commit accepted the longer bitmap if all unknown bits were clear.
+Both sides reuse existing block scratch buffers. The build measured
+below reserved eight bytes for the feature bitmap, four more than
+`529ee62`, even for modes that skipped packing.
 
 ## Measurements
 

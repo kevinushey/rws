@@ -14,13 +14,13 @@ Sys.unsetenv(c("RWS_GROUP", "RWS_LINEAR", "RWS_RADIX", "RWS_DERIVED"))
 
 Only a smaller block, counting headers, can replace the current winner.
 The writer still compares that result with any proposed subdivision.
-Grouping, linear and mixed-radix blocks set bit 13 in the feature
+Grouping, linear and mixed-radix blocks set bit 24 in the feature
 bitmap, and one that follows a [payload reference](payloads.md) to at
-least 1,024 integers or doubles sets bit 39 as well. Derived blocks set
-bit 14. Sums and differences set bit 35 as well, and quotients bit 44.
-A derived block that names a column of a row map sets bit 37,
-an array that carries recycled tables sets bit 40, and a block that
-takes a key past its first 24 MiB sets bit 43.
+least 1,024 integers or doubles sets bit 25 as well. Derived blocks set
+bit 26. Sums and differences set bit 27 as well, and quotients bit 29.
+A derived block that names a column of a row map sets bit 30,
+an array that carries recycled tables sets bit 28, and a block that
+takes a key past its first 24 MiB sets bit 31.
 Readers check the required features before restoring bindings and need
 no switches.
 
@@ -147,7 +147,7 @@ once all retained rows are filled. An integer or double vector written
 as a reference to an
 [equal or transposed payload](payloads.md#a-reference-as-a-column-key)
 is a key too, and takes one of the ten slots as a literal does. A reader
-counts it only in a file that sets bit 39, which either kind of reference
+counts it only in a file that sets bit 25, which either kind of reference
 can require. The stored keys follow the original row order.
 
 Integer and dictionary keys retain their signed 32-bit values. Doubles in
@@ -160,7 +160,7 @@ integer and double vectors with at least 1,024 rows. A long key can use
 space that would otherwise hold several short ones. One over the whole
 budget counts as all of it, and keeps up to 64 MiB of itself. Older keys
 leave first, the same ones as if a long key kept only its first 24 MiB,
-which is all of it that a reader keeps without bit 43 (#457).
+which is all of it that a reader keeps without bit 31 (#457).
 Dictionary indices and references do not advance this history. The
 reader only keeps it when the file uses a derived block. The writer's
 keys stay in the vectors they were written from until a callback could
@@ -183,7 +183,7 @@ history of up to 32 keys within another 24 MiB, also oldest first, so
 that a model fit to the table can use its response as a key. They never
 push the source of a later map out of the first history. A block names
 these keys after the first 16, newest first, and a reader keeps them from
-the start of a file that sets bit 37. In the benchmark workspace of
+the start of a file that sets bit 30. In the benchmark workspace of
 `tools/benchmark.Rmd`, the fitted values of both models follow from the
 response and residuals, and each table's `gain` from its two delays.
 That took the compact file from 23.46 to 21.25 MB, with no measurable

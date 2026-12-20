@@ -30,9 +30,9 @@ This uses the existing format.
 `RWS_PREDICT=1` tries four ways of predicting integer or double values.
 Each block competes with the existing encodings, including byte alignment
 if enabled. The writer compares the winning block with any smaller
-subdivision. Methods 0–3 set bit 12 in the feature bitmap.
+subdivision. Methods 0–3 set bit 22 in the feature bitmap.
 `RWS_PREDICT=0` excludes these four methods. Ordered doubles use a
-separate switch and set bit 22. Readers reject unknown required
+separate switch and set bit 23. Readers reject unknown required
 features before restoring bindings.
 
 For a format 1 reader that supports neither feature, disable both with
@@ -104,7 +104,7 @@ every flight of a plane. With thousands of planes, fewer than a quarter
 of the sampled rows may repeat a registration. Compact mode tries one
 extra lookup on numeric blocks and ordinary string dictionary indices.
 This works in the original row order, with the same lookup method and
-feature bit 12. The [stable grouping](columns.md) trial remains separate.
+feature bit 22. The [stable grouping](columns.md) trial remains separate.
 
 For a block of at least 4,096 values, sample 1,024 evenly spaced rows.
 Consider earlier keys of the same length. All sampled repeats of a key
@@ -137,5 +137,5 @@ ones. Differences of these keys wrap modulo 2^64. Both the previous
 key and the previous difference start at zero in each block. Methods 4
 and 5 of PREDICT8 use a one-byte method followed by Zstandard frames
 for the eight byte planes of the zigzag codes. These methods require
-feature bit 22 only when selected. They need no earlier column and
+feature bit 23 only when selected. They need no earlier column and
 reuse the existing block buffers.

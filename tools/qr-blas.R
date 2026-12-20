@@ -44,11 +44,11 @@ varint <- function(value) {
   as.raw(c(bytes, value))
 }
 
-# Whether the stream sets feature bit 45, which only a replay sets: see
+# Whether the stream sets feature bit 42, which only a replay sets: see
 # has_feature() in tests/suite/helper.R.
 sets_replay_bit <- function(bytes) {
-  i <- 45L %/% 8L
-  i < as.integer(bytes[11]) && bitwAnd(as.integer(bytes[12L + i]), 2L^(45L %% 8L)) != 0L
+  i <- 42L %/% 8L
+  i < as.integer(bytes[11]) && bitwAnd(as.integer(bytes[12L + i]), 2L^(42L %% 8L)) != 0L
 }
 
 # The flags and the byte of each column, from the layout's header, which
@@ -56,10 +56,10 @@ sets_replay_bit <- function(bytes) {
 # shape, the flags, a byte a column: see "Stream layout" in
 # tools/qr-replay.md). NULL if the matrix was not replayed.
 replay_header <- function(bytes, rows, columns) {
-  prefix <- c(as.raw(c(244, rep(255, 8), 1)), varint(rows), varint(columns))
+  prefix <- c(as.raw(c(245, rep(255, 8), 1)), varint(rows), varint(columns))
   at <- grepRaw(prefix, bytes, fixed = TRUE, all = TRUE)
   if (length(at) != as.integer(sets_replay_bit(bytes)))
-    stop("found ", length(at), " replay headers where feature bit 45 says otherwise")
+    stop("found ", length(at), " replay headers where feature bit 42 says otherwise")
   if (!length(at))
     return(NULL)
 

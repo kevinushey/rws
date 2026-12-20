@@ -14,20 +14,20 @@ test_that("wide matrices separate rows when their ranges differ", {
     bytes <- rws_serialize(m, mode)
     expect_identical(default, if (mode == "compact") bytes else before)
     expect_lt(length(bytes), 0.7 * length(before))
-    expect_true(has_feature(bytes, 26))
-    # Up to 16 rows, bit 26 alone stands for the layout.
-    expect_false(has_feature(bytes, 42))
+    expect_true(has_feature(bytes, "wide"))
+    # Up to 16 rows, bit 39 alone stands for the layout.
+    expect_false(has_feature(bytes, "wide_rows"))
     expect_identical(written_bytes(m, mode), bytes)
     expect_identical(rws_unserialize(bytes), m)
-    bytes[extension_bytes[3]] <- as.raw(0)
+    bytes <- set_features(bytes, "wide", value = FALSE)
     expect_error(rws_unserialize(redigest(bytes)), "invalid wide matrix")
 
     # Keep the independent copy within the original 1 MiB payload limit.
     small <- m[1:3, ]
     obj <- list(small, small, small + 0L, as.vector(small) + 1L)
     shared <- rws_serialize(obj, mode)
-    expect_true(has_feature(shared, 26))
-    expect_true(has_feature(shared, 5))
+    expect_true(has_feature(shared, "wide"))
+    expect_true(has_feature(shared, "payloads"))
     expect_identical(written_bytes(obj, mode), shared)
     out <- rws_unserialize(shared)
     expect_identical(out, obj)
@@ -42,10 +42,10 @@ test_that("compact can separate double rows without changing any bits", {
   m <- rbind(cumsum(rnorm(100000, sd = 1e-4)) - 73, cumsum(rnorm(100000, sd = 1e-4)) + 40)
   m[1, 1:6] <- c(0, -0, NA_real_, NaN, -Inf, Inf)
   bytes <- rws_serialize(m, "compact")
-  expect_true(has_feature(bytes, 26))
+  expect_true(has_feature(bytes, "wide"))
   expect_identical(writeBin(as.vector(rws_unserialize(bytes)), raw()), writeBin(as.vector(m), raw()))
   for (mode in c("none", "fast", "balanced"))
-    expect_false(has_feature(rws_serialize(m, mode), 26))
+    expect_false(has_feature(rws_serialize(m, mode), "wide"))
 })
 
 test_that("compact separates many rows that are each nearly constant", {
@@ -66,19 +66,19 @@ test_that("compact separates many rows that are each nearly constant", {
     bytes <- rws_serialize(m, mode)
     # Balanced mode tries the layout only when RWS_MATRIX_ROWS=1.
     if (mode == "balanced") {
-      expect_false(has_feature(bytes, 26))
+      expect_false(has_feature(bytes, "wide"))
       next
     }
 
     expect_lt(length(bytes), 0.5 * length(before))
-    expect_true(has_feature(bytes, 26))
-    expect_true(has_feature(bytes, 42))
+    expect_true(has_feature(bytes, "wide"))
+    expect_true(has_feature(bytes, "wide_rows"))
     expect_identical(written_bytes(m, mode), bytes)
     expect_identical(writeBin(as.vector(rws_unserialize(bytes)), raw()), writeBin(as.vector(m), raw()))
 
-    # Without bit 42 more than 16 rows are corrupt, as they were to
+    # Without bit 40 more than 16 rows are corrupt, as they were to
     # readers before it.
-    bytes[flags_byte + 5L] <- xor(bytes[flags_byte + 5L], as.raw(4))
+    bytes <- set_features(bytes, "wide_rows", value = FALSE)
     expect_error(rws_unserialize(redigest(bytes)), "invalid wide matrix dimensions")
   }
 })
@@ -100,7 +100,7 @@ test_that("only the full search separates wide rows from the first full block", 
     expect_identical(rws_serialize(short, mode), small)
     if (mode %in% c("balanced", "compact")) {
       expect_lt(length(enabled), length(ordinary))
-      expect_true(has_feature(enabled, 26))
+      expect_true(has_feature(enabled, "wide"))
       expect_identical(rws_unserialize(enabled), m)
     } else {
       expect_identical(enabled, ordinary)
@@ -129,8 +129,8 @@ test_that("a wide layout enters prediction history as one original vector", {
   m <- matrix(sample.int(8L, 65536L, TRUE), 2L) + c(0L, 1000L)
   x <- list(m, m[], runif(1008L)[as.vector(m)])
   bytes <- rws_serialize(x)
-  expect_true(has_feature(bytes, 26))
-  expect_true(has_feature(bytes, 5))
+  expect_true(has_feature(bytes, "wide"))
+  expect_true(has_feature(bytes, "payloads"))
   blocks <- written_blocks(bytes)
   at <- blocks$payload[blocks$filter == "predict"]
   expect_identical(bytes[at + 1L], as.raw(c(1, 1)))
@@ -142,8 +142,8 @@ test_that("a wide layout enters prediction history as one original vector", {
   earlier <- sample.int(31L, 8192L, TRUE)
   x <- list(earlier, m, m[], runif(31L)[earlier])
   bytes <- rws_serialize(x)
-  expect_true(has_feature(bytes, 26))
-  expect_true(has_feature(bytes, 5))
+  expect_true(has_feature(bytes, "wide"))
+  expect_true(has_feature(bytes, "payloads"))
   blocks <- written_blocks(bytes)
   at <- blocks$payload[blocks$filter == "predict"]
   expect_length(at, 1L)
@@ -153,12 +153,12 @@ test_that("a wide layout enters prediction history as one original vector", {
 
 test_that("wide matrix dimensions are checked before allocating scratch space", {
   header <- file_header(rws_serialize(1L, TRUE))
-  header[extension_bytes[3]] <- as.raw(4L)
+  header <- set_features(header, "wide")
   marker <- as.raw(c(253, rep(255, 8), 1))
   # Stored blocks of at most 64 KiB, as a block holds at most 256 KiB.
   stream <- function(rows = 2, columns = 2, tag = 12, values = 1:4, many = FALSE) {
     if (many)
-      header[flags_byte + 5L] <- as.raw(4L)
+      header <- set_features(header, "wide_rows")
     data <- c(as.raw(tag), marker, varints(c(rows, columns)), writeBin(values, raw()), as.raw(31))
     blocks <- split(data, (seq_along(data) - 1L) %/% 65536L)
     with_digest(c(header, unlist(lapply(blocks, function(b) c(varints(length(b)), as.raw(0), b)))))
@@ -169,7 +169,7 @@ test_that("wide matrix dimensions are checked before allocating scratch space", 
   expect_error(rws_unserialize(stream(rows = 16, columns = 2^20 + 1)), "invalid wide matrix")
   expect_error(rws_unserialize(stream(tag = 15)), "invalid wide matrix")
 
-  # More than 16 rows need bit 42, and then at most 65,536 of them within
+  # More than 16 rows need bit 40, and then at most 65,536 of them within
   # the 64 MiB of a matrix.
   expect_identical(rws_unserialize(stream(16, 1, values = 1:16)), 1:16)
   expect_error(rws_unserialize(stream(17, 1, values = 1:17)), "invalid wide matrix dimensions")
@@ -178,8 +178,8 @@ test_that("wide matrix dimensions are checked before allocating scratch space", 
   expect_error(rws_unserialize(stream(65537, 1, many = TRUE)), "invalid wide matrix dimensions")
   expect_error(rws_unserialize(stream(65536, 2^8 + 1, many = TRUE)), "invalid wide matrix dimensions")
 
-  # Bit 42 means nothing without bit 26.
-  header[extension_bytes[3]] <- as.raw(0L)
+  # Bit 40 means nothing without bit 39.
+  header <- set_features(header, "wide", value = FALSE)
   expect_error(rws_unserialize(stream(17, 1, values = 1:17, many = TRUE)), "require wide matrices")
 })
 
@@ -193,8 +193,8 @@ test_that("speculative row encodings do not consume the interrupt budget", {
   ordinary <- rws_serialize(obj)
   Sys.setenv(RWS_MATRIX_ROWS = 1)
   bytes <- rws_serialize(obj)
-  expect_true(has_feature(bytes, 26))
-  expect_true(has_feature(bytes, 5))
+  expect_true(has_feature(bytes, "wide"))
+  expect_true(has_feature(bytes, "payloads"))
   expect_lt(length(bytes), length(ordinary))
   expect_identical(rws_unserialize(bytes), obj)
 })

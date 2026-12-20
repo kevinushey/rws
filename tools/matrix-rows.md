@@ -5,7 +5,7 @@ integer and double matrices, and for [other integer and double
 vectors](#plain-vectors) as a single column. Set `RWS_MATRIX_ROWS=0` to
 disable the trial in either mode. Fast and uncompressed writes skip it.
 The reader always recognizes the layout. Only a file that uses it sets
-feature bit 23, so older readers reject those files before restoring
+feature bit 37, so older readers reject those files before restoring
 workspace bindings.
 
 ## Why sort the rows?
@@ -169,8 +169,8 @@ wide layout skips, as it does by default in balanced mode, and in
 compact mode below 1,024 columns or 256 KiB; one whose first varying
 column shows fewer than four repeats in the row dictionary's sample;
 and one that a layout measured and found larger. A file
-that uses it sets feature bit 33 as well as bit 23, so earlier readers
-reject it before restoring workspace bindings. Without bit 33, a reader
+that uses it sets feature bit 38 as well as bit 37, so earlier readers
+reject it before restoring workspace bindings. Without bit 38, a reader
 rejects a single column as an invalid matrix.
 
 The trial runs after the matrix layouts and before missing masks. It samples
@@ -299,7 +299,7 @@ gathers one block of a row at a time. The reader scatters it back into
 its original column-major positions. Both use up to 256 KiB of scratch
 space. The marker (the largest unsigned 64-bit integer minus two) is
 followed by the row and column counts. Only winning trials set feature
-bit 26. Those of more than 16 rows set bit 42 as well: readers from
+bit 39. Those of more than 16 rows set bit 40 as well: readers from
 before it took such a matrix for a corrupt file, and now stop at the
 header instead. The ordinary attributes follow the payload.
 

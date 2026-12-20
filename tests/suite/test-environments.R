@@ -109,7 +109,7 @@ test_that("an interrupted promise warns once when evaluation restarts", {
   e <- new.env(parent = baseenv())
   e$ready <- FALSE
   delayedAssign("x", if (ready) 42 else stop("boom"), eval.env = e, assign.env = e)
-  expect_identical(rws_serialize(e)[extension_bytes[2]], as.raw(0))
+  expect_false(has_feature(rws_serialize(e), "promise_state"))
   expect_error(e$x, "boom")
   e$ready <- TRUE
 
@@ -117,7 +117,7 @@ test_that("an interrupted promise warns once when evaluation restarts", {
   on.exit(unlink(file))
   for (mode in c("none", "fast", "balanced", "compact")) {
     bytes <- rws_serialize(e, compress = mode)
-    expect_identical(bytes[extension_bytes[2]], as.raw(1))
+    expect_true(has_feature(bytes, "promise_state"))
     rws_save(file, e, compress = mode)
     target <- new.env(parent = baseenv())
     rws_load(file, target)

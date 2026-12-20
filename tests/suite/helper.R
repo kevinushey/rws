@@ -67,7 +67,7 @@ hex_keys <- function(n) {
   ifelse(sample(c(TRUE, FALSE), n, replace = TRUE), id, uuid)
 }
 
-has_row_map <- function(bytes) has_feature(bytes, 30)
+has_row_map <- function(bytes) has_feature(bytes, "row_maps")
 
 roundtrip <- function(x) {
   rws_unserialize(rws_serialize(x, compress = FALSE))
@@ -197,14 +197,39 @@ zstd_frames <- function(x) {
   )
 }
 
-# The header places the bitmap after the magic, content, version and
-# bitmap length. The first four bytes cover the original feature set.
-flags_byte <- 12L
-extension_bytes <- 13:15
+# Check the wire assignments independently of the C reader and writer.
+feature_bits <- c(
+  blocks = 0L, encoding = 1L, dictionaries = 2L, custom = 3L,
+  chunks = 4L, payloads = 5L, shadowed = 6L, frame_cells = 7L,
+  promise_state = 8L,
+  prefix = 9L, prefix_runs = 10L, records = 11L, string_planes = 12L, hex = 13L, string_deltas = 14L,
+  grid = 15L, patches = 16L, palette = 17L, delta = 18L, float32 = 19L,
+  float32_strides = 20L, scales = 21L, predict = 22L, ordered = 23L,
+  columns = 24L, reference_columns = 25L, derived = 26L, sums = 27L,
+  recycled = 28L, ratios = 29L, mapped_keys = 30L, long_keys = 31L,
+  payload_window = 32L, transpose = 33L, missing_masks = 34L, row_maps = 35L, row_pins = 36L,
+  matrix_rows = 37L, matrix_column = 38L, wide = 39L, wide_rows = 40L, matrix_selections = 41L, qr = 42L,
+  contexts = 43L, large_contexts = 44L, context_steps = 45L
+)
 
-has_feature <- function(bytes, bit) {
+# The bitmap follows the magic, content, version and bitmap length.
+flags_byte <- 12L
+
+has_feature <- function(bytes, name) {
+  bit <- feature_bits[[name]]
   i <- bit %/% 8L
   i < as.integer(bytes[11]) && bitwAnd(as.integer(bytes[flags_byte + i]), 2^(bit %% 8L)) != 0L
+}
+
+set_features <- function(bytes, ..., value = TRUE) {
+  for (name in c(...)) {
+    bit <- feature_bits[[name]]
+    at <- flags_byte + bit %/% 8L
+    stopifnot(at <= bitmap_end(bytes))
+    mask <- as.raw(2^(bit %% 8L))
+    bytes[at] <- if (value) bytes[at] | mask else bytes[at] & !mask
+  }
+  bytes
 }
 
 bitmap_end <- function(bytes) {
@@ -231,7 +256,7 @@ redigest <- function(bytes) {
 
 file_header <- function(bytes) {
   size <- bitmap_end(bytes)
-  if (has_feature(bytes, 1L))
+  if (has_feature(bytes, "encoding"))
     size <- size + 1L + as.integer(bytes[size + 1L])
 
   bytes[seq_len(size)]
@@ -685,7 +710,7 @@ written_blocks <- function(bytes) {
     method <- as.integer(bytes[[at]])
     at <- at + 1L
     codec <- method %% 16L
-    filter <- if (method == 0x42) 17L else method %/% 16L + 1L
+    filter <- if (method == 0x02) 17L else method %/% 16L + 1L
 
     data <- size
     bits <- special <- exponent <- base <- NA_real_

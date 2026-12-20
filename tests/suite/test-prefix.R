@@ -18,7 +18,7 @@ test_that("compact can reuse the preceding text block and still decode independe
   Sys.unsetenv("RWS_TEXT_PREFIX")
   bytes <- rws_serialize(x, "compact")
   expect_lt(length(bytes), 0.8 * length(independent))
-  expect_true(has_feature(bytes, 17))
+  expect_true(has_feature(bytes, "prefix"))
   expect_true(identical(bytes, written_bytes(x, "compact")))
   Sys.setenv(RWS_TEXT_PREFIX = 0)
   expect_identical(rws_unserialize(bytes), x)
@@ -56,7 +56,7 @@ test_that("compact can reuse the preceding text block and still decode independe
     method <- varint_at(bytes, start)[2]
     bad[method] <- as.raw(3L)
     expect_error(rws_unserialize(redigest(bad)), "invalid text prefix")
-    bytes[extension_bytes[2]] <- as.raw(bitwAnd(as.integer(bytes[extension_bytes[2]]), 253L))
+    bytes <- set_features(bytes, "prefix", value = FALSE)
     expect_error(rws_unserialize(redigest(bytes)), "invalid text prefix")
   }
 
@@ -95,7 +95,7 @@ test_that("compact can reuse the preceding text block and still decode independe
   short <- list(a, paste0(b, b))
   bytes <- rws_serialize(short, "compact")
   expect_true(identical(rws_unserialize(bytes), short))
-  expect_false(has_feature(bytes, 38))
+  expect_false(has_feature(bytes, "prefix_runs"))
   blocks <- written_blocks(bytes)
   expect_true(all(blocks$filter == "none"))
   expect_lt(blocks$size[3], 4096)
@@ -104,18 +104,18 @@ test_that("compact can reuse the preceding text block and still decode independe
   expect_lt(readBin(bytes[at + 0:3], integer(), 1L), 524288L)
   bytes[at + 0:3] <- writeBin(524288L, raw())
   expect_error(rws_unserialize(redigest(bytes)), "invalid text prefix")
-  # Bit 38 is about blocks with a filter, and changes nothing here.
-  bytes[flags_byte + 4L] <- bytes[flags_byte + 4L] | as.raw(0x40)
-  expect_true(has_feature(bytes, 38))
+  # Bit 10 is about blocks with a filter, and changes nothing here.
+  bytes <- set_features(bytes, "prefix_runs")
+  expect_true(has_feature(bytes, "prefix_runs"))
   expect_error(rws_unserialize(redigest(bytes)), "invalid text prefix")
 
   # A block with a filter does not: the history goes on after it, without
-  # it, and bit 38 says so. Pad the metadata on both sides of the packed
+  # it, and bit 10 says so. Pad the metadata on both sides of the packed
   # vector so that only its filter stands between the blocks of text.
   packed <- list(a, substr(b, 1, 12000), rep(1:4, 16384), substr(b, 1, 14000), paste0(b, b))
   bytes <- rws_serialize(packed, "compact")
   expect_true(identical(rws_unserialize(bytes), packed))
-  expect_true(has_feature(bytes, 38))
+  expect_true(has_feature(bytes, "prefix_runs"))
   blocks <- written_blocks(bytes)
   expect_identical(blocks$filter[4], "pack")
   expect_true(all(blocks$size[3:5] >= 4096))
@@ -125,14 +125,13 @@ test_that("compact can reuse the preceding text block and still decode independe
   text <- text[blocks$size[text] >= 4096]
   expect_identical(readBin(bytes[at + 0:3], integer(), 1L), as.integer(sum(blocks$size[text])))
 
-  # No more than that, and for a reader that is not told of bit 38 no
+  # No more than that, and for a reader that is not told of bit 10 no
   # more than follows the filter.
   bad <- bytes
   bad[at + 0:3] <- writeBin(as.integer(sum(blocks$size[text])) + 1L, raw())
   expect_error(rws_unserialize(redigest(bad)), "invalid text prefix")
-  bad <- bytes
-  bad[flags_byte + 4L] <- as.raw(bitwAnd(as.integer(bad[flags_byte + 4L]), 0xbfL))
-  expect_false(has_feature(bad, 38))
+  bad <- set_features(bytes, "prefix_runs", value = FALSE)
+  expect_false(has_feature(bad, "prefix_runs"))
   expect_error(rws_unserialize(redigest(bad)), "invalid text prefix")
 
   # The first frame after the filter is the one that needs the bit. With
@@ -140,7 +139,7 @@ test_that("compact can reuse the preceding text block and still decode independe
   after <- list(rep(1:4, 16384), substr(b, 1, 14000), paste0(b, b))
   bytes <- rws_serialize(after, "compact")
   expect_true(any(written_blocks(bytes)$method == 3L))
-  expect_false(has_feature(bytes, 38))
+  expect_false(has_feature(bytes, "prefix_runs"))
   expect_true(identical(rws_unserialize(bytes), after))
 
   # A constant block is a header with a filter and no data.
@@ -152,7 +151,7 @@ test_that("compact can reuse the preceding text block and still decode independe
   expect_length(zeros, 1L)
   expect_identical(blocks$size[zeros], 262144)
   expect_lt(blocks$written[zeros], 16)
-  expect_true(has_feature(bytes, 38))
+  expect_true(has_feature(bytes, "prefix_runs"))
   expect_true(any(which(blocks$method == 3L) > zeros))
 
   # A block written as smaller blocks is passed over when every one of
@@ -168,7 +167,7 @@ test_that("compact can reuse the preceding text block and still decode independe
   expect_length(split, 8L)
   expect_true(all(blocks$filter[split] == "pack"))
   expect_true(length(unique(blocks$written[split])) > 1L)
-  expect_true(has_feature(bytes, 38))
+  expect_true(has_feature(bytes, "prefix_runs"))
   last <- utils::tail(which(blocks$method == 3L), 1L)
   expect_gt(last, max(split))
   text <- setdiff(seq_len(last - 1L), split)
@@ -186,7 +185,7 @@ test_that("compact can reuse the preceding text block and still decode independe
   split <- which(blocks$size == 32768L)
   expect_length(split, 8L)
   expect_identical(sort(unique(blocks$filter[split])), c("none", "pack"))
-  expect_false(has_feature(bytes, 38))
+  expect_false(has_feature(bytes, "prefix_runs"))
   frames <- which(blocks$method == 3L)
   for (frame in frames[frames > max(split)]) {
     at <- blocks$payload[frame]
@@ -308,7 +307,7 @@ test_that("a text prefix can refer to a reconstructed record block", {
   text <- paste(sample(letters, 2^18, TRUE), collapse = "")
   x <- list(substr(text, 1, 2^16), as.list(seq_len(2000)), text)
   bytes <- rws_serialize(x, "compact")
-  expect_identical(written_blocks(bytes)$method[1:2], c(6L, 3L))
+  expect_identical(written_blocks(bytes)$method[1:2], c(4L, 3L))
   expect_identical(rws_unserialize(bytes), x)
 })
 

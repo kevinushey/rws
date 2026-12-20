@@ -6,7 +6,7 @@ fraction bits sit five bits off the byte boundaries of the double, and
 prediction does not apply because the values are neither whole numbers
 nor decimals. Balanced and compact modes try storing such a block as
 32-bit values instead (#380). Set `RWS_FLOAT32=0` to disable the trial.
-Fast mode skips it. Only streams where it wins set feature bit 11.
+Fast mode skips it. Only streams where it wins set feature bit 19.
 
 ## Layout
 
@@ -28,10 +28,7 @@ of each code are planes, and each plane has its own Zstandard frame.
 
 Filter tag 11 holds the method byte, the eight bytes of the double that
 the reserved code stands for, the stride for method 2, and frames that
-decode to the four planes in turn. Bit 11 and tag 11 were first the XOR encoding (#368), which
-development builds always compressed with Zstandard. This filter is
-stored, so the reader rejects those blocks as invalid rather than
-misreading them.
+decode to the four planes in turn.
 
 Narrowing and widening use integer operations only, so neither the
 rounding mode nor flushing subnormals to zero changes which doubles
@@ -118,7 +115,7 @@ A float32 block can store the differences from the key a stride back
 Elements closer to the start of the block than the stride differ from
 the previous key, and the element that takes the reserved code counts
 as the key before it, so that a later element can refer to it. Streams
-with such a block set bit 34, which requires bit 11.
+with such a block set bit 20, which requires bit 19.
 
 The candidate strides are the distances between neighbours along each
 dimension after the first, as long as they leave a neighbour within a

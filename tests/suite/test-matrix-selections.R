@@ -1,4 +1,4 @@
-has_selection <- function(bytes) has_feature(bytes, 41)
+has_selection <- function(bytes) has_feature(bytes, "matrix_selections")
 
 test_that("rows or columns of an earlier matrix are written as a selection of it", {
   scope_envvars(compression_switches)
@@ -51,8 +51,8 @@ test_that("a selection keeps its own attributes and aliases, and is a literal to
   v <- list(x, train, train, test, train[], t(train), train[, 1:50], x)
   bytes <- rws_serialize(v, "compact")
   expect_true(has_selection(bytes))
-  expect_true(has_feature(bytes, 5))
-  expect_true(has_feature(bytes, 31))
+  expect_true(has_feature(bytes, "payloads"))
+  expect_true(has_feature(bytes, "transpose"))
   out <- rws_unserialize(bytes)
   expect_identical(out, v)
   expect_true(same_object(out[[2]], out[[3]]))
@@ -79,7 +79,7 @@ test_that("a selection keeps its own attributes and aliases, and is a literal to
   for (v in recycled) {
     bytes <- rws_serialize(v, "compact")
     expect_true(has_selection(bytes))
-    expect_identical(has_feature(bytes, 40), packs_decimals())
+    expect_identical(has_feature(bytes, "recycled"), packs_decimals())
     expect_identical(rws_unserialize(bytes), v)
   }
 
@@ -110,7 +110,7 @@ test_that("a selection keeps its own attributes and aliases, and is a literal to
   v <- list(y, replace(runif(65536L), gaps, NA), y[sample.int(512L, 256L), ], replace(runif(65536L), gaps, NA))
   bytes <- rws_serialize(v, "compact")
   expect_true(has_selection(bytes))
-  expect_true(has_feature(bytes, 20))
+  expect_true(has_feature(bytes, "missing_masks"))
   expect_true(identical(rws_unserialize(bytes), v, num.eq = FALSE, single.NA = FALSE))
 })
 
@@ -246,21 +246,21 @@ test_that("a source has to be whole, in the history, and within the most lines",
   }
 
   # A key keeps all of a literal of up to 64 MiB, and a source over the
-  # 24 MiB that it counts needs bit 43 too.
+  # 24 MiB that it counts needs bit 31 too.
   for (rows in c(2047L, 2049L)) {
     large <- matrix(0, rows, 1536L)
     large[, 1] <- seq_len(rows)
     v <- list(large, large[1:1024, ])
     bytes <- rws_serialize(v, "compact")
     expect_true(has_selection(bytes))
-    expect_identical(has_feature(bytes, 43), rows == 2049L)
+    expect_identical(has_feature(bytes, "long_keys"), rows == 2049L)
     expect_identical(rws_unserialize(bytes), v)
 
     # After a callback the writer has only the first 24 MiB of a key.
     v <- list(large, base::sum, large[1:1024, ])
     bytes <- rws_serialize(v, "compact")
     expect_identical(has_selection(bytes), rows == 2047L)
-    expect_false(has_feature(bytes, 43))
+    expect_false(has_feature(bytes, "long_keys"))
     expect_identical(rws_unserialize(bytes), v)
 
     # Only the smaller makes the writer keep the longer history: two of
@@ -284,7 +284,7 @@ test_that("a source has to be whole, in the history, and within the most lines",
       v <- c(if (started) list(small), list(large, large[1:1024, ]))
       bytes <- rws_serialize(v, mode)
       expect_identical(has_selection(bytes), started)
-      expect_identical(has_feature(bytes, 43), started)
+      expect_identical(has_feature(bytes, "long_keys"), started)
       expect_identical(rws_unserialize(bytes), v)
     }
   }
@@ -312,7 +312,7 @@ test_that("a source has to be whole, in the history, and within the most lines",
     v <- c(list(small, older, newer), if (gap) list(rnorm(1024L)), list(older[1:2100, ]))
     bytes <- rws_serialize(v, "compact")
     expect_identical(has_selection(bytes), !gap)
-    expect_identical(has_feature(bytes, 43), !gap)
+    expect_identical(has_feature(bytes, "long_keys"), !gap)
     expect_identical(rws_unserialize(bytes), v)
   }
 })
@@ -321,8 +321,8 @@ test_that("a selection checks its feature bit, type, source, shape and line numb
   # The wire layout, without the writer: a 32 by 32 integer matrix, which
   # needs no dimensions to be a source, and half of its rows or columns.
   header <- file_header(rws_serialize(1L, TRUE))
-  header[flags_byte + 5L] <- as.raw(2)
-  marker <- as.raw(c(245, rep(255, 8), 1))
+  header <- set_features(header, "matrix_selections")
+  marker <- as.raw(c(246, rep(255, 8), 1))
   stored <- function(data) c(varints(length(data)), as.raw(0), data)
   m <- matrix(1:1024, 32L)
   half <- as.raw(c(255, 255, 0, 0))
@@ -366,9 +366,9 @@ test_that("a selection checks its feature bit, type, source, shape and line numb
   expect_error(rws_unserialize(stream(mode = 6L, lines = 3L, body = numbers(c(0, 1, 6)))),
                "invalid matrix selection index")
 
-  header[flags_byte + 5L] <- as.raw(0)
+  header <- set_features(header, "matrix_selections", value = FALSE)
   expect_error(rws_unserialize(stream()), "invalid matrix selection[)]")
-  header[flags_byte + 5L] <- as.raw(2)
+  header <- set_features(header, "matrix_selections")
 
   # A literal of constant-packed blocks of 65,536 zeros each: one integer
   # past the most lines of a source, then one past the 24 MiB a key keeps.
@@ -391,8 +391,8 @@ test_that("a selection checks its feature bit, type, source, shape and line numb
   expect_identical(rws_unserialize(after(8L, 0L, 1L, 65536L))[[2]], integer(65536L))
   expect_error(rws_unserialize(after(96L, 1L, 1L, 6291457L)), "invalid matrix selection source")
 
-  # With bit 43 the key keeps up to 64 MiB.
-  header[flags_byte + 5L] <- as.raw(0x0a)
+  # With bit 31 the key keeps up to 64 MiB.
+  header <- set_features(header, "matrix_selections", "long_keys")
   expect_identical(rws_unserialize(after(96L, 1L, 1L, 6291457L))[[2]], integer(6291457L))
   expect_error(rws_unserialize(after(256L, 1L, 1L, 16777217L)), "invalid matrix selection source")
 })

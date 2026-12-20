@@ -250,15 +250,15 @@ test_that("the header announces nested frames before a workspace load", {
   for (mode in c("none", "fast", "balanced", "compact")) {
     rws_save(file, ws, compress = mode)
     saved <- readBin(file, "raw", file.size(file))
-    expect_true(has_feature(saved, 15))
+    expect_true(has_feature(saved, "frame_cells"))
     repeated <- rws_serialize(frame, compress = mode)
     ordinary <- rws_serialize(list2env(list(a = 1), parent = emptyenv()), compress = mode)
-    expect_true(has_feature(repeated, 15))
-    expect_false(has_feature(ordinary, 15))
-    expect_false(has_feature(ordinary, 6))
+    expect_true(has_feature(repeated, "frame_cells"))
+    expect_false(has_feature(ordinary, "frame_cells"))
+    expect_false(has_feature(ordinary, "shadowed"))
 
     # Simulate a reader that doesn't know the new bit.
-    saved[extension_bytes[1]] <- saved[extension_bytes[1]] & as.raw(0x7f)
+    saved <- set_features(saved, "frame_cells", value = FALSE)
     end <- bitmap_end(saved)
     saved <- append(saved, as.raw(0x80), after = end)
     saved[11] <- as.raw(as.integer(saved[11]) + 1L)

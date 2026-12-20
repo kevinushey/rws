@@ -12,11 +12,11 @@ test_that("short decimals at different magnitudes keep their exact bits", {
     Sys.unsetenv("RWS_SCALES")
     bytes <- rws_serialize(value, "compact")
     expect_lt(length(bytes), length(before))
-    expect_true(has_feature(bytes, 19))
-    expect_true(any(written_blocks(bytes)$method == 0x42))
+    expect_true(has_feature(bytes, "scales"))
+    expect_true(any(written_blocks(bytes)$method == 0x02))
     expect_true(identical(writeBin(rws_unserialize(bytes), raw()), writeBin(value, raw())))
     expect_true(identical(written_bytes(value, "compact"), bytes))
-    bytes[extension_bytes[2]] <- as.raw(0)
+    bytes <- set_features(bytes, "scales", value = FALSE)
     expect_error(rws_unserialize(redigest(bytes)), "unknown block filter")
   }
 })
@@ -43,7 +43,7 @@ test_that("the scale trial respects the mode and falls back without changing the
     bytes <- rws_serialize(x, TRUE)
     expect_lt(length(bytes), length(before))
     blocks <- written_blocks(bytes)
-    scales <- blocks$method == 0x42
+    scales <- blocks$method == 0x02
     stats <- .Call(rws:::r_rws_diagnostics, x)
     expect_identical(stats[["repacked_blocks"]], as.double(sum(scales)))
     expect_identical(stats[["repacked_bytes"]], sum(blocks$written[scales]))
@@ -52,7 +52,7 @@ test_that("the scale trial respects the mode and falls back without changing the
 
 test_that("a block with a scale per double must describe every value and exception", {
   header <- file_header(rws_serialize(0.5, TRUE))
-  header[extension_bytes[2]] <- as.raw(8)
+  header <- set_features(header, "scales")
   plain <- rws_serialize(0.5, FALSE)
   tag <- plain[length(file_header(plain)) + 1L]
   block <- function(
@@ -68,7 +68,7 @@ test_that("a block with a scale per double must describe every value and excepti
     if (truncate)
       payload <- payload[1:6]
     with_digest(c(
-      header, as.raw(c(2, 0)), tag, as.raw(c(count, 8 * count, 0x42, length(payload))),
+      header, as.raw(c(2, 0)), tag, as.raw(c(count, 8 * count, 0x02, length(payload))),
       payload, as.raw(c(1, 0, 31))
     ))
   }
@@ -98,7 +98,7 @@ test_that("the smallest signed digit needs no exceptions at any scale", {
   Sys.setenv(RWS_SCALES = 1)
   bytes <- rws_serialize(x, TRUE)
   blocks <- written_blocks(bytes)
-  expect_identical(blocks$method[2], 0x42L)
+  expect_identical(blocks$method[2], 0x02L)
   expect_identical(bytes[blocks$payload[2] + 4:6], raw(3))
   expect_true(identical(writeBin(x, raw()), writeBin(rws_unserialize(bytes), raw())))
 })
@@ -115,7 +115,7 @@ test_that("scale sampling and exception limits are inclusive", {
   Sys.setenv(RWS_SCALES = 1)
   bytes <- rws_serialize(y, "compact")
   blocks <- written_blocks(bytes)
-  expect_identical(blocks$method[2], 0x42L)
+  expect_identical(blocks$method[2], 0x02L)
   expect_identical(bytes[blocks$payload[2] + 5:6], as.raw(c(0, 4)))
   expect_true(identical(writeBin(y, raw()), writeBin(rws_unserialize(bytes), raw())))
 
@@ -136,7 +136,7 @@ test_that("digit offsets span the full unsigned 32-bit range", {
   Sys.setenv(RWS_SCALES = 1)
   bytes <- rws_serialize(x, TRUE)
   blocks <- written_blocks(bytes)
-  expect_identical(blocks$method[2], 0x42L)
+  expect_identical(blocks$method[2], 0x02L)
   expect_identical(bytes[blocks$payload[2] + 4], as.raw(32))
   expect_true(identical(writeBin(x, raw()), writeBin(rws_unserialize(bytes), raw())))
 })

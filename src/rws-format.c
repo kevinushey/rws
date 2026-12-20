@@ -54,7 +54,7 @@ rws_header rws_decode_header(rws_reader* r)
   rws_features features = read_bitmap(r);
   uint8_t flags = (uint8_t) features;
   rws_features extensions = features & ~UINT64_C(0xff);
-  rws_features unknown = extensions & ~RWS_KNOWN_EXTENSIONS;
+  rws_features unknown = features & ~RWS_KNOWN_FEATURES;
   if (unknown) {
     Rf_error(
       "rws: input has format version %u with unsupported extensions 0x%08llx",
@@ -94,8 +94,6 @@ rws_header rws_decode_header(rws_reader* r)
   if ((extensions & RWS_VERSION_PAYLOAD_WINDOW) &&
       !(flags & RWS_HEADER_PAYLOADS) && !(extensions & RWS_VERSION_TRANSPOSE))
     rws_corrupt("payload window requires payload references");
-  if (flags & ~RWS_BASE_FLAGS)
-    Rf_error("rws: input uses features that this version of rws does not know");
   if ((flags & RWS_HEADER_PAYLOADS) && !(flags & RWS_HEADER_BLOCKS))
     rws_corrupt("payload references require compression");
   if ((flags & RWS_HEADER_CHUNKS) && !(flags & RWS_HEADER_DICTIONARIES))

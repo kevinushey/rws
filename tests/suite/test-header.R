@@ -8,9 +8,9 @@ test_that("the final block can add an extension after a dictionary set a flag", 
   # The dictionary precedes a single string block, still buffered when
   # the writer reaches the end of the object.
   bytes <- rws_serialize(x, "balanced")
-  expect_true(has_feature(bytes, 24)) # string planes
-  expect_true(has_feature(bytes, 0))  # blocks
-  expect_true(has_feature(bytes, 2))  # dictionaries
+  expect_true(has_feature(bytes, "string_planes"))
+  expect_true(has_feature(bytes, "blocks"))
+  expect_true(has_feature(bytes, "dictionaries"))
   expect_identical(written_bytes(x, "balanced"), bytes)
   expect_identical(rws_unserialize(bytes), x)
 
@@ -42,59 +42,46 @@ test_that("invalid header requirements fail before restoring bindings", {
   check(c(9, flags_byte, bitmap_end(saved) + 1L), c(0, 2, 0), "unknown content type")
   check(10, 2, "format version 2, but rws reads only version 1")
   check(10, 99, "format version 99, but rws reads only version 1")
-  check(13, 1, "block filters require compression")
-  # Bit 11 is the float32 filter. It was the XOR encoding, which
-  # development builds wrote (#368).
-  check(13, 8, "block filters require compression")
-  # Bits of encodings removed before the format was final, which
-  # development builds wrote (#433): 27 was the double dictionary and
-  # 29 vector chunks.
-  check(15, 0x08, "unsupported extensions 0x08000000")
-  check(15, 0x20, "unsupported extensions 0x20000000")
-  check(flags_byte, 0x20, "payload references require compression")
-  check(c(flags_byte, 15), c(0x01, 0x10), "payload window requires payload references")
-  check(c(flags_byte, 16), c(0x01, 0x02), "one-column row dictionaries require row dictionaries")
-  check(c(flags_byte, 16), c(0x01, 0x04), "float32 strides require float32 blocks")
-  check(c(flags_byte, 16), c(0x01, 0x08), "column sums require derived columns")
-  check(c(flags_byte, 17), c(0x01, 0x01), "recycled tables require derived columns")
-  check(c(flags_byte, 17), c(0x01, 0x10), "column quotients require derived columns")
-  # Bit 37 alone, with bit 14 (derived columns) or with bit 30 (row maps).
+  check(flags_byte + 5L, 0x40, "unsupported extensions 0x400000000000")
+
+  require_features <- function(message, ...) {
+    header <- set_features(saved, ...)
+    at <- flags_byte:bitmap_end(header)
+    check(at, header[at], message)
+  }
+
+  # Every extension except promise state requires compressed blocks.
+  for (name in names(feature_bits)[feature_bits > feature_bits[["promise_state"]]])
+    require_features("block filters require compression", name)
+
+  require_features("payload references require compression", "payloads")
+  require_features("chunked dictionaries require dictionaries", "blocks", "chunks")
+  require_features("string dictionaries require compression", "dictionaries")
+  require_features("payload window requires payload references", "blocks", "payload_window")
+  require_features("prefix runs require text prefixes", "blocks", "prefix_runs")
+  require_features("float32 strides require float32 blocks", "blocks", "float32_strides")
+  require_features("one-column row dictionaries require row dictionaries", "blocks", "matrix_column")
+  require_features("wide matrices of many rows require wide matrices", "blocks", "wide_rows")
+  require_features("column sums require derived columns", "blocks", "sums")
+  require_features("recycled tables require derived columns", "blocks", "recycled")
+  require_features("column quotients require derived columns", "blocks", "ratios")
+  require_features("long keys require derived columns or matrix selections", "blocks", "long_keys")
+  require_features("coded steps require coded columns", "blocks", "context_steps")
+
   mapped <- "mapped derived keys require derived columns and row maps"
-  check(c(flags_byte, 16), c(0x01, 0x20), mapped)
-  check(c(flags_byte, 13, 16), c(0x01, 0x40, 0x20), mapped)
-  check(c(flags_byte, 15, 16), c(0x01, 0x40, 0x20), mapped)
-  # Bit 36 is row pins.
-  check(16, 0x10, "block filters require compression")
-  # Bit 38 without bit 17 (text prefixes).
-  check(c(flags_byte, 16), c(0x01, 0x40), "prefix runs require text prefixes")
-  # Bit 39 alone, with bit 13 (column transforms) or with payload references.
+  require_features(mapped, "blocks", "mapped_keys")
+  require_features(mapped, "blocks", "mapped_keys", "derived")
+  require_features(mapped, "blocks", "mapped_keys", "row_maps")
+
   referenced <- "referenced columns require column transforms and payload references"
-  check(c(flags_byte, 16), c(0x01, 0x80), referenced)
-  check(c(flags_byte, 13, 16), c(0x01, 0x20, 0x80), referenced)
-  check(c(flags_byte, 16), c(0x21, 0x80), referenced)
-  check(c(flags_byte, 15, 16), c(0x01, 0x80, 0x80), referenced)
-  # Bit 41 is matrix selections.
-  check(17, 0x02, "block filters require compression")
-  # Bit 42 without bit 26 (wide matrices).
-  check(c(flags_byte, 17), c(0x01, 0x04), "wide matrices of many rows require wide matrices")
-  # Bit 43 without bit 14 (derived columns) or bit 41.
-  check(c(flags_byte, 17), c(0x01, 0x08), "long keys require derived columns or matrix selections")
-  # Bit 45 is replayed QR matrices, and bit 46 columns coded from their
-  # contexts.
-  check(17, 0x20, "block filters require compression")
-  check(17, 0x40, "block filters require compression")
-  # Bit 47 without bit 46, or without dictionaries.
+  require_features(referenced, "blocks", "reference_columns")
+  require_features(referenced, "blocks", "reference_columns", "columns")
+  require_features(referenced, "blocks", "reference_columns", "payloads")
+  require_features(referenced, "blocks", "reference_columns", "transpose")
+
   large <- "large coded dictionaries require coded columns and dictionaries"
-  check(c(flags_byte, 17), c(0x05, 0x80), large)
-  check(c(flags_byte, 17), c(0x01, 0xc0), large)
-  # Bit 48, steps and differences, without bit 46.
-  check(c(flags_byte, 18), c(0x01, 0x01), "coded steps require coded columns")
-  # Bit 7 is no feature. It was compact mode's larger payload window,
-  # which development builds wrote with bit 28 (#431).
-  check(flags_byte, 0xa1, "does not know")
-  check(c(flags_byte, 15), c(0xa1, 0x10), "does not know")
-  check(flags_byte, 0x11, "chunked dictionaries require dictionaries")
-  check(flags_byte, 0x04, "string dictionaries require compression")
+  require_features(large, "blocks", "large_contexts", "dictionaries")
+  require_features(large, "blocks", "large_contexts", "contexts")
 })
 
 # Replace just the length-prefixed bitmap. The encoding name and body
@@ -110,9 +97,9 @@ test_that("the header separates the version from a variable-length feature bitma
   for (mode in c("none", "fast", "balanced", "compact")) {
     bytes <- rws_serialize(42L, mode)
     expect_identical(bytes[9:10], as.raw(c(0x4f, 1)))
-    expect_true(as.integer(bytes[11]) >= 4L)
+    expect_identical(as.integer(bytes[11]), max(feature_bits) %/% 8L + 1L)
     expect_identical(bytes[13:bitmap_end(bytes)], raw(bitmap_end(bytes) - 12L))
-    expect_identical(has_feature(bytes, 0), mode != "none")
+    expect_identical(has_feature(bytes, "blocks"), mode != "none")
     expect_identical(written_bytes(42L, mode), bytes)
 
     for (width in c(1L, 3L, 4L, 5L, 8L, 9L, 255L)) {
@@ -145,9 +132,8 @@ test_that("unknown and truncated bitmaps stop before the first workspace binding
     expect_error(rws_unserialize(bytes), message)
   }
 
-  # The last bit of each bitmap. Every bit of the first six bytes that
-  # is not a flag is a feature, or was one.
-  for (n in c(7L, 8L, 9L, 255L)) {
+  # The last bit of each bitmap is beyond the known features.
+  for (n in c(6L, 7L, 8L, 9L, 255L)) {
     bits <- c(saved[flags_byte], raw(n - 2L), as.raw(0x80))
     message <- if (n == 7L) "format version 1 with unsupported extensions 0x80000000000000" else "unsupported"
     reject(with_bitmap(saved, bits), message)

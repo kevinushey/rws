@@ -10,7 +10,7 @@ block of at least 4 KiB, the writer tries that stride. The trial uses
 existing scratch space. Fast mode skips it, as does
 `RWS_STRING_PLANES=0`.
 
-Feature bit 24 announces codec 7. Its first byte is a stride from 2
+Feature bit 12 announces codec 5. Its first byte is a stride from 2
 through 64. One level 1 frame holds the bytes at offsets 0, stride,
 2 × stride and so on, then those at 1, stride + 1 and so on through
 the last plane. The last row can be incomplete. The reader undoes

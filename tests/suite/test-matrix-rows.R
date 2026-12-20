@@ -18,15 +18,15 @@ test_that("balanced and compact store sorted rows and one index for the whole ma
       before <- rws_serialize(m, mode)
       Sys.unsetenv("RWS_MATRIX_ROWS")
       after <- rws_serialize(m, mode)
-      expect_true(has_feature(after, 23))
-      expect_false(has_feature(after, 33))
+      expect_true(has_feature(after, "matrix_rows"))
+      expect_false(has_feature(after, "matrix_column"))
       expect_lt(length(after), length(before))
       expect_identical(written_bytes(m, mode), after)
       Sys.setenv(RWS_MATRIX_ROWS = 0)
       restored <- rws_unserialize(after)
       expect_true(identical(restored, m, num.eq = FALSE, single.NA = FALSE, attrib.as.set = FALSE))
       expect_identical(writeBin(as.vector(restored), raw()), writeBin(as.vector(m), raw()))
-      after[extension_bytes[2]] <- as.raw(bitwAnd(as.integer(after[extension_bytes[2]]), 127L))
+      after <- set_features(after, "matrix_rows", value = FALSE)
       expect_error(rws_unserialize(redigest(after)), "invalid matrix row dictionary")
     }
   }
@@ -62,8 +62,8 @@ test_that("a vector whose values repeat far apart takes a dictionary of one colu
       before <- rws_serialize(x, mode)
       Sys.unsetenv("RWS_MATRIX_ROWS")
       after <- rws_serialize(x, mode)
-      expect_true(has_feature(after, 23))
-      expect_true(has_feature(after, 33))
+      expect_true(has_feature(after, "matrix_rows"))
+      expect_true(has_feature(after, "matrix_column"))
       expect_lt(length(after), length(before))
       expect_identical(written_bytes(x, mode), after)
       restored <- rws_unserialize(after)
@@ -106,7 +106,7 @@ test_that("a matrix no layout writes takes a dictionary of one column as its val
       before <- rws_serialize(x, mode)
       Sys.unsetenv("RWS_MATRIX_ROWS")
       after <- rws_serialize(x, mode)
-      expect_true(has_feature(after, 33))
+      expect_true(has_feature(after, "matrix_column"))
       expect_lt(length(after), length(before))
       expect_lt(length(after), length(rws_serialize(as.vector(x), mode)) + 100)
       expect_identical(written_bytes(x, mode), after)
@@ -124,14 +124,14 @@ test_that("after a losing layout, values that blocks pack as tightly as an index
   tall <- matrix(places, 5000L)
   wide <- matrix(places, 16L)
   for (mode in c("balanced", "compact")) {
-    expect_true(has_feature(rws_serialize(places, mode), 33))
+    expect_true(has_feature(rws_serialize(places, mode), "matrix_column"))
 
     # The wide layout measures nothing in balanced mode, so the trial
     # runs as it does for the vector.
     wide_bytes <- rws_serialize(wide, mode)
     expect_identical(rws_unserialize(wide_bytes), wide)
     if (mode == "balanced")
-      expect_true(has_feature(wide_bytes, 33))
+      expect_true(has_feature(wide_bytes, "matrix_column"))
 
     # The row dictionary measures the tall matrix in both modes, the wide
     # layout the wide one in compact mode. Each loses, and leaves the size
@@ -143,7 +143,7 @@ test_that("after a losing layout, values that blocks pack as tightly as an index
       Sys.unsetenv("RWS_MATRIX_ROWS")
       expect_identical(rws_serialize(tall, mode), before)
       if (mode == "compact")
-        expect_false(has_feature(wide_bytes, 33))
+        expect_false(has_feature(wide_bytes, "matrix_column"))
     }
   }
 })
@@ -170,7 +170,7 @@ test_that("compact mode searches a dictionary's index as balanced mode does with
   Sys.setenv(RWS_PATCHES = 1, RWS_DELTA = 1)
   balanced <- rws_serialize(x, "balanced")
   Sys.unsetenv(c("RWS_PATCHES", "RWS_DELTA"))
-  expect_true(has_feature(compact, 23))
+  expect_true(has_feature(compact, "matrix_rows"))
   expect_identical(index(compact), index(balanced))
   # The vector after it takes compact mode's search again.
   blocks <- written_blocks(compact)
@@ -216,7 +216,7 @@ test_that("a one-column dictionary stores its values in order and each row's pla
     index <- match(x, sort(unique(x))) - 1L
     for (mode in c("balanced", "compact")) {
       bytes <- rws_serialize(x, mode)
-      expect_true(has_feature(bytes, 33))
+      expect_true(has_feature(bytes, "matrix_column"))
       blocks <- written_blocks(bytes)
       # Sixteen bits of uniform codes pack smaller than they shuffle.
       blocks <- blocks[blocks$size >= 1024L, ][1:2, ]
@@ -300,7 +300,7 @@ test_that("a one-column dictionary of keys that collide in its hash takes no lon
   expect_lt(min(times[1, ]), max(20 * min(times[2, ]), 1))
 
   bytes <- rws_serialize(crafted)
-  expect_true(has_feature(bytes, 33))
+  expect_true(has_feature(bytes, "matrix_column"))
   expect_identical(writeBin(rws_unserialize(bytes), raw()), writeBin(crafted, raw()))
 })
 
@@ -318,7 +318,7 @@ test_that("a matrix dictionary stores its rows in order and each row's place amo
   expect_identical(.Call(rws:::r_rws_diagnostics, x)[["sorted_rows"]], 65536)
   for (mode in c("balanced", "compact")) {
     bytes <- rws_serialize(x, mode)
-    expect_true(has_feature(bytes, 23))
+    expect_true(has_feature(bytes, "matrix_rows"))
     blocks <- written_blocks(bytes)
     # Sixteen bits of uniform codes pack smaller than they shuffle.
     blocks <- blocks[blocks$size >= 1024L, ][1:2, ]
@@ -349,7 +349,7 @@ test_that("a matrix dictionary keeps apart rows that share a hash", {
     expect_identical(.Call(rws:::r_rws_diagnostics, x)[["sorted_rows"]], 65536)
     for (mode in c("balanced", "compact")) {
       bytes <- rws_serialize(x, mode)
-      expect_true(has_feature(bytes, 23))
+      expect_true(has_feature(bytes, "matrix_rows"))
       expect_true(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE))
     }
   }
@@ -372,7 +372,7 @@ test_that("a matrix dictionary of rows that collide in its hash takes no longer 
   expect_identical(.Call(rws:::r_rws_diagnostics, crafted)[["sorted_rows"]], 524288)
 
   bytes <- rws_serialize(crafted)
-  expect_true(has_feature(bytes, 23))
+  expect_true(has_feature(bytes, "matrix_rows"))
   expect_true(identical(rws_unserialize(bytes), crafted, num.eq = FALSE, single.NA = FALSE))
 })
 
@@ -386,8 +386,8 @@ test_that("a one-column dictionary leaves missing masks to later columns", {
   gaps <- runif(65536L) < 0.3
   x <- list(fitted, replace(runif(65536L), gaps, NA), replace(runif(65536L), gaps, NA))
   bytes <- rws_serialize(x, "compact")
-  expect_true(has_feature(bytes, 33))
-  expect_true(has_feature(bytes, 20))
+  expect_true(has_feature(bytes, "matrix_column"))
+  expect_true(has_feature(bytes, "missing_masks"))
   expect_true(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE))
 })
 
@@ -428,7 +428,7 @@ test_that("a vector needs four repeats in an unsorted, mostly present sample to 
       Sys.setenv(RWS_MATRIX_ROWS = 1)
       after <- rws_serialize(y, mode)
       tried <- case %in% c("four", "half", "half_integer")
-      expect_identical(has_feature(after, 33), tried)
+      expect_identical(has_feature(after, "matrix_column"), tried)
       expect_identical(identical(after, before), !tried)
       expect_true(identical(rws_unserialize(after), y, num.eq = FALSE, single.NA = FALSE))
     }
@@ -468,7 +468,7 @@ test_that("a vector of sorted, few, new or packed values keeps its blocks", {
 
   for (mode in c("none", "fast")) {
     Sys.setenv(RWS_MATRIX_ROWS = 1)
-    expect_false(has_feature(rws_serialize(repeated, mode), 23))
+    expect_false(has_feature(rws_serialize(repeated, mode), "matrix_rows"))
   }
 })
 
@@ -502,7 +502,7 @@ test_that("balanced diagnostics count only the chosen matrix layout", {
     bytes <- rws_serialize(m)
     expect_identical(bytes, rws_serialize(m, TRUE))
     expect_identical(bytes, rws_serialize(m, "balanced"))
-    expect_identical(has_feature(bytes, 23), dictionary)
+    expect_identical(has_feature(bytes, "matrix_rows"), dictionary)
     stats <- .Call(rws:::r_rws_diagnostics, m)
     expect_gt(stats[["numeric"]], 0)
     expect_identical(sum(stats[1:6]), as.numeric(length(bytes)))
@@ -528,7 +528,7 @@ test_that("balanced skips the sort below two bits per element unless requested",
   Sys.setenv(RWS_MATRIX_ROWS = 1)
   expect_identical(rws_serialize(x, "compact"), compact)
   for (bytes in list(compact, rws_serialize(x, "balanced"))) {
-    expect_true(has_feature(bytes, 23))
+    expect_true(has_feature(bytes, "matrix_rows"))
     expect_lt(length(bytes), length(ordinary))
     expect_identical(rws_unserialize(bytes), x)
   }
@@ -555,7 +555,7 @@ test_that("balanced leaves a matrix under two bits per element alone after measu
 
   Sys.setenv(RWS_MATRIX_ROWS = 1)
   bytes <- rws_serialize(x, "balanced")
-  expect_true(has_feature(bytes, 23))
+  expect_true(has_feature(bytes, "matrix_rows"))
   expect_lt(length(bytes), length(ordinary))
   expect_identical(rws_unserialize(bytes), x)
 })
@@ -569,8 +569,8 @@ test_that("matrix rows preserve sharing and advance ordinary histories just once
   key <- sample.int(1000000L, 8192L, TRUE)
   x <- list(key, original = m, key %% 100L, alias = m, copy = copy, m[, 1], as.numeric(m) + 10)
   bytes <- rws_serialize(x, "compact")
-  expect_true(has_feature(bytes, 23))
-  expect_true(has_feature(bytes, 5))
+  expect_true(has_feature(bytes, "matrix_rows"))
+  expect_true(has_feature(bytes, "payloads"))
   expect_identical(bytes, written_bytes(x, "compact"))
 
   # Only the complete matrix should move the earlier key to slot two.
@@ -598,7 +598,7 @@ test_that("a losing matrix trial leaves the ordinary blocks unchanged", {
       Sys.unsetenv("RWS_MATRIX_ROWS")
       after <- rws_serialize(m, mode)
       expect_identical(after, before)
-      expect_false(has_feature(after, 23))
+      expect_false(has_feature(after, "matrix_rows"))
       expect_identical(rws_unserialize(after), m)
     }
   }
@@ -614,7 +614,7 @@ test_that("a losing matrix trial leaves the ordinary blocks unchanged", {
   m <- noise[sample.int(64L, 1024L, TRUE), ]
   check_fallback(m[-1L, ])
   bytes <- rws_serialize(m, "compact")
-  expect_true(has_feature(bytes, 23))
+  expect_true(has_feature(bytes, "matrix_rows"))
   expect_identical(rws_unserialize(bytes), m)
 
   # The substring is still buffered when the matrix trial runs. It needs
@@ -647,10 +647,9 @@ test_that("a losing matrix trial leaves the ordinary blocks unchanged", {
 
 test_that("matrix dimensions, row counts and indexes are checked before use", {
   header <- file_header(rws_serialize(1L, TRUE))
-  header[extension_bytes[2]] <- as.raw(128L)
-  # Feature bit 33 permits a single column.
-  column <- header
-  column[flags_byte + 4L] <- as.raw(2L)
+  header <- set_features(header, "matrix_rows")
+  # Feature bit 38 permits a single column.
+  column <- set_features(header, "matrix_column")
   marker <- as.raw(c(254, rep(255, 8), 1))
   stream <- function(n = 1024, columns = 2, count = 1, index = 0L, tag = 12, values = c(2L, 3L),
                      prefix = header) {
@@ -688,20 +687,21 @@ test_that("the trials of a layout take no working space from R", {
   # then 0.6 MiB, then 2 MiB again: the writer's buffer grows once and
   # then serves a smaller trial and one of its own size.
   cases <- list(
-    list(x = rbind(seq_len(70001L), rpois(70001L, 10), sample.int(5L, 70001L, TRUE)), bits = 26),
-    list(x = matrix(rnorm(113L * 6L), ncol = 6)[sample.int(113L, rows, TRUE), ], bits = 23),
-    list(x = list(d, d[order(d$id), ]), bits = 30),
-    list(x = rnorm(5000L)[sample.int(5000L, rows, TRUE)], bits = 33)
+    list(x = rbind(seq_len(70001L), rpois(70001L, 10), sample.int(5L, 70001L, TRUE)), features = "wide"),
+    list(x = matrix(rnorm(113L * 6L), ncol = 6)[sample.int(113L, rows, TRUE), ], features = "matrix_rows"),
+    list(x = list(d, d[order(d$id), ]), features = "row_maps"),
+    list(x = rnorm(5000L)[sample.int(5000L, rows, TRUE)], features = "matrix_column")
   )
-  cases <- c(cases, list(list(x = lapply(cases, `[[`, "x"), bits = c(26, 23, 30, 33))))
+  combined <- list(x = lapply(cases, `[[`, "x"), features = vapply(cases, `[[`, "", "features"))
+  cases <- c(cases, list(combined))
 
   for (case in cases) {
     # R allocates the bytes it returns. A trial that took its space from
     # R as well added 256 KiB to 2 MiB, which stayed allocated until the
     # next collection (#440).
     sizes <- large_allocations(bytes <- rws_serialize(case$x, "compact"))
-    for (bit in case$bits)
-      expect_true(has_feature(bytes, bit))
+    for (feature in case$features)
+      expect_true(has_feature(bytes, feature))
     expect_lt(sum(sizes), length(bytes) + 65536)
     expect_identical(rws_unserialize(bytes), case$x)
   }

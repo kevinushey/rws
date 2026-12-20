@@ -1,4 +1,4 @@
-uses_mask <- function(bytes) has_feature(bytes, 20)
+uses_mask <- function(bytes) has_feature(bytes, "missing_masks")
 
 test_that("compact shares irregular missing positions across double columns", {
   scope_envvars(compression_switches)
@@ -13,7 +13,7 @@ test_that("compact shares irregular missing positions across double columns", {
   expect_lt(length(bytes), 0.98 * length(ordinary))
   expect_identical(written_bytes(x, "compact"), bytes)
   expect_identical(rws_unserialize(bytes), x)
-  bytes[extension_bytes[2]] <- as.raw(bitwAnd(as.integer(bytes[extension_bytes[2]]), 239L))
+  bytes <- set_features(bytes, "missing_masks", value = FALSE)
   expect_error(rws_unserialize(redigest(bytes)), "invalid missingness mask")
 })
 
@@ -43,7 +43,7 @@ test_that("one mask can serve different types, attributes, copies and aliases", 
     x <- list(source, values, values, copy)
     bytes <- rws_serialize(x, "balanced")
     expect_true(uses_mask(bytes))
-    expect_true(has_feature(bytes, 5))
+    expect_true(has_feature(bytes, "payloads"))
     expect_identical(written_bytes(x, "balanced"), bytes)
     out <- rws_unserialize(bytes)
     expect_identical(out, x)
@@ -106,7 +106,7 @@ test_that("masked columns enter prediction history at their original length", {
   x <- list(source, base::sum, y, y %% 100L)
   bytes <- rws_serialize(x)
   expect_true(uses_mask(bytes))
-  expect_true(has_feature(bytes, 14))
+  expect_true(has_feature(bytes, "derived"))
   expect_identical(written_bytes(x, TRUE), bytes)
   expect_identical(rws_unserialize(bytes), x)
 
@@ -115,7 +115,7 @@ test_that("masked columns enter prediction history at their original length", {
   pair <- x[3:4]
   Sys.setenv(RWS_MISSING_MASKS = 0)
   ordinary <- rws_serialize(pair)
-  expect_true(has_feature(ordinary, 14))
+  expect_true(has_feature(ordinary, "derived"))
   Sys.setenv(RWS_MISSING_MASKS = 1)
   expect_identical(rws_serialize(pair), ordinary)
 })
@@ -212,8 +212,8 @@ test_that("discarded matrix layouts share their ordinary cost with mask trials",
 
 test_that("mask slots and dense payload lengths are checked before expansion", {
   header <- file_header(rws_serialize(1L, TRUE))
-  header[extension_bytes[2]] <- as.raw(16)
-  marker <- as.raw(c(248, rep(255, 8), 1))
+  header <- set_features(header, "missing_masks")
+  marker <- as.raw(c(249, rep(255, 8), 1))
   first <- c(as.raw(12), marker, as.raw(c(0, 31)))
   bytes <- with_digest(c(header, varints(length(first)), as.raw(0), first))
   expect_error(rws_unserialize(bytes), "invalid missingness mask")

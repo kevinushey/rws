@@ -25,12 +25,11 @@ test_that("a shared selection restores independent columns, their aliases and at
     expect_true(same_object(restored[[2]]$x, restored[[3]]))
     expect_true(same_object(restored[[1]]$x, restored[[4]]))
     expect_false(same_object(restored[[2]]$x, restored[[4]]))
-    # extra is a linear function of a mapped column, which needs bit 37
-    # as well as bit 30 where the writer can fit one.
+    # extra is a linear function of a mapped column, which needs bit 30
+    # as well as bit 35 where the writer can fit one.
     if (packs_decimals())
-      expect_true(has_feature(after, 37))
-    after[extension_bytes[3]] <- as.raw(bitwAnd(as.integer(after[extension_bytes[3]]), 191L))
-    after[flags_byte + 4L] <- as.raw(bitwAnd(as.integer(after[flags_byte + 4L]), 223L))
+      expect_true(has_feature(after, "mapped_keys"))
+    after <- set_features(after, "row_maps", "mapped_keys", value = FALSE)
     expect_error(rws_unserialize(redigest(after)), "invalid row map[)]")
   }
 })
@@ -72,7 +71,7 @@ test_that("a row map shares the exact history without changing older predictor s
   Sys.setenv(RWS_ROW_MAPS = 1)
   only <- rws_serialize(input, "compact")
   expect_true(has_row_map(only))
-  expect_false(has_feature(only, 14))
+  expect_false(has_feature(only, "derived"))
   expect_identical(rws_unserialize(only), input)
   # a row map's keys stay in the vectors read without derived blocks too
   expect_identical(read_copies(only), 0)
@@ -81,9 +80,9 @@ test_that("a row map shares the exact history without changing older predictor s
   Sys.setenv(RWS_DERIVED = 1)
   both <- rws_serialize(input, "compact")
   expect_true(has_row_map(both))
-  expect_true(has_feature(both, 14))
+  expect_true(has_feature(both, "derived"))
   # No derived block names a mapped column.
-  expect_false(has_feature(both, 37))
+  expect_false(has_feature(both, "mapped_keys"))
   expect_identical(rws_unserialize(both), input)
   # Neither the map nor any mapped column may shift x out of slot one.
   blocks <- written_blocks(both)
@@ -98,7 +97,7 @@ test_that("a row map shares the exact history without changing older predictor s
     Sys.setenv(RWS_ROW_MAPS = 1)
     bytes <- rws_serialize(legacy, "compact")
     expect_false(has_row_map(bytes))
-    expect_true(has_feature(bytes, 14))
+    expect_true(has_feature(bytes, "derived"))
     Sys.setenv(RWS_ROW_MAPS = 0)
     expect_identical(bytes, rws_serialize(legacy, "compact"))
     expect_identical(rws_unserialize(bytes), legacy)
@@ -122,8 +121,8 @@ test_that("mapped columns leave whole-payload references in their original slots
     input <- c(prefix, list(sub, x[]))
     bytes <- rws_serialize(input, "compact")
     expect_true(has_row_map(bytes))
-    expect_true(has_feature(bytes, 5))
-    expect_identical(bytes[extension_bytes[3]], plain[extension_bytes[3]] | as.raw(64))
+    expect_true(has_feature(bytes, "payloads"))
+    expect_identical(has_feature(bytes, "payload_window"), has_feature(plain, "payload_window"))
     out <- rws_unserialize(bytes)
     expect_identical(out, input)
     expect_false(same_object(out[[1]], out[[length(out)]]))
@@ -132,8 +131,8 @@ test_that("mapped columns leave whole-payload references in their original slots
 
 test_that("row maps check the key, prior map, counts and selected positions", {
   header <- file_header(rws_serialize(1L, TRUE))
-  header[extension_bytes[3]] <- as.raw(64)
-  marker <- as.raw(c(249, rep(255, 8), 1))
+  header <- set_features(header, "row_maps")
+  marker <- as.raw(c(250, rep(255, 8), 1))
   stored <- function(data) c(varints(length(data)), as.raw(0), data)
   item <- c(as.raw(12), marker, as.raw(c(0, 0, 31)))
   expect_error(rws_unserialize(with_digest(c(header, stored(item)))), "invalid row map source")
@@ -379,13 +378,12 @@ test_that("pins keep a selection's sources from its own new columns until it end
   input <- list(source, x, lead, selection(x[-1]), later, frame(28L, "y"), selection(later))
   bytes <- rws_serialize(input, "compact")
   expect_true(has_row_map(bytes))
-  expect_true(has_feature(bytes, 36))
+  expect_true(has_feature(bytes, "row_pins"))
   # Only the new column needs a full payload of 2,048 doubles.
   expect_identical(sum(written_blocks(bytes)$size == length(odd) * 8L), 1L)
   expect_identical(rws_unserialize(bytes), input)
 
-  at <- flags_byte + 4L
-  bytes[at] <- bytes[at] & as.raw(0xef)
+  bytes <- set_features(bytes, "row_pins", value = FALSE)
   expect_error(rws_unserialize(redigest(bytes)), "invalid row pin")
 
   # Without a source to lose, the stream has no pin.
@@ -393,7 +391,7 @@ test_that("pins keep a selection's sources from its own new columns until it end
   for (input in list(list(source, frame(28L, "x"), trail), list(source, frame(27L, "x"), lead))) {
     bytes <- rws_serialize(input, "compact")
     expect_true(has_row_map(bytes))
-    expect_false(has_feature(bytes, 36))
+    expect_false(has_feature(bytes, "row_pins"))
     expect_identical(rws_unserialize(bytes), input)
   }
 
@@ -403,7 +401,7 @@ test_that("pins keep a selection's sources from its own new columns until it end
   input <- list(source, frame(28L, "x"), edited)
   bytes <- rws_serialize(input, "compact")
   expect_true(has_row_map(bytes))
-  expect_false(has_feature(bytes, 36))
+  expect_false(has_feature(bytes, "row_pins"))
   expect_identical(rws_unserialize(bytes), input)
 
   # Nor for vectors written already, which come back as references even
@@ -419,7 +417,7 @@ test_that("pins keep a selection's sources from its own new columns until it end
     input <- list(first, other, frame(28L, "x"), ahead, selection(other))
     bytes <- rws_serialize(input, "compact")
     expect_true(has_row_map(bytes))
-    expect_false(has_feature(bytes, 36))
+    expect_false(has_feature(bytes, "row_pins"))
     expect_identical(sum(written_blocks(bytes)$size == length(odd) * 8L), 0L)
     expect_identical(rws_unserialize(bytes), input)
   }
@@ -444,7 +442,7 @@ test_that("pins keep a selection's sources from its own new columns until it end
     input <- list(first, other, frame(case$others, "x"), case$table, selection(other))
     bytes <- rws_serialize(input, "compact")
     expect_true(has_row_map(bytes))
-    expect_false(has_feature(bytes, 36))
+    expect_false(has_feature(bytes, "row_pins"))
     expect_identical(sum(written_blocks(bytes)$size == length(odd) * 8L), case$literals)
     expect_identical(rws_unserialize(bytes), input)
   }
@@ -470,7 +468,7 @@ test_that("pins keep a selection's sources from its own new columns until it end
       input <- list(first, other, before, frame(28L, "x"), table, selection(other))
       bytes <- rws_serialize(input, "compact")
       expect_true(has_row_map(bytes))
-      expect_false(has_feature(bytes, 36))
+      expect_false(has_feature(bytes, "row_pins"))
       # The new column, and no column of `other`.
       expect_identical(sum(written_blocks(bytes)$size == length(odd) * 8L), 1L)
       expect_identical(rws_unserialize(bytes), input)
@@ -489,7 +487,7 @@ test_that("pins keep a selection's sources from its own new columns until it end
   twin <- table_of(list(b = sample.int(1000L, length(third), replace = TRUE), b = b[third], a = a[third]))
   input <- list(data.frame(a = a, b = b), frame(30L, "x"), twin)
   bytes <- rws_serialize(input, "compact")
-  expect_true(has_feature(bytes, 36))
+  expect_true(has_feature(bytes, "row_pins"))
   expect_identical(sum(written_blocks(bytes)$size == length(third) * 8L), 0L)
   expect_identical(rws_unserialize(bytes), input)
 
@@ -539,7 +537,7 @@ test_that("pins keep a selection's sources from its own new columns until it end
   for (case in cases) {
     bytes <- rws_serialize(case$input, "compact")
     expect_true(has_row_map(bytes))
-    expect_false(has_feature(bytes, 36))
+    expect_false(has_feature(bytes, "row_pins"))
     expect_identical(sum(written_blocks(bytes)$size == small * 8L), case$literals)
     expect_identical(rws_unserialize(bytes), case$input)
   }
@@ -568,7 +566,7 @@ test_that("pins keep a selection's sources from its own new columns until it end
       input <- list(near, fill(30L), table)
       bytes <- rws_serialize(input, "compact")
       expect_true(has_row_map(bytes))
-      expect_true(has_feature(bytes, 36))
+      expect_true(has_feature(bytes, "row_pins"))
       expect_identical(sum(written_blocks(bytes)$size == small * 8L), 1L)
       expect_identical(rws_unserialize(bytes), input)
     },
@@ -584,7 +582,7 @@ test_that("pins keep a selection's sources from its own new columns until it end
   for (table in list(shared, copied)) {
     input <- list(source, frame(28L, "x"), table)
     bytes <- rws_serialize(input, "compact")
-    expect_false(has_feature(bytes, 36))
+    expect_false(has_feature(bytes, "row_pins"))
     expect_identical(rws_unserialize(bytes), input)
   }
 
@@ -595,7 +593,7 @@ test_that("pins keep a selection's sources from its own new columns until it end
   input <- list(constant, frame(28L, "x"), cheap)
   bytes <- rws_serialize(input, "compact")
   expect_false(has_row_map(bytes))
-  expect_true(has_feature(bytes, 36))
+  expect_true(has_feature(bytes, "row_pins"))
   expect_identical(rws_unserialize(bytes), input)
 })
 
@@ -611,7 +609,7 @@ test_that("a source that fills every key gives up its oldest column to a new one
   input <- list(source, selection)
   bytes <- rws_serialize(input, "compact")
   expect_true(has_row_map(bytes))
-  expect_true(has_feature(bytes, 36))
+  expect_true(has_feature(bytes, "row_pins"))
   # With all 32 keys pinned, the new column evicts the oldest, a1.
   # Then a1 evicts the new column, the oldest key without a pin, and
   # the other 31 columns use the map.
@@ -642,7 +640,7 @@ test_that("a new column that overflows the bytes of the history pins a source be
     expect_true(has_row_map(bytes))
     # Small first columns leave a source among the keys to evict. Large
     # ones free enough space before any source, which needs no pin.
-    expect_identical(has_feature(bytes, 36), first == 1024L)
+    expect_identical(has_feature(bytes, "row_pins"), first == 1024L)
     expect_identical(sum(written_blocks(bytes)$size == length(rows) * 8L), 1L)
     expect_identical(rws_unserialize(bytes), input)
   }
@@ -650,8 +648,7 @@ test_that("a new column that overflows the bytes of the history pins a source be
 
 test_that("a list pins existing keys at most once, until it ends", {
   header <- file_header(rws_serialize(1L, TRUE))
-  header[extension_bytes[3]] <- as.raw(64)
-  header[flags_byte + 4L] <- as.raw(16)
+  header <- set_features(header, "row_maps", "row_pins")
   stored <- function(data) c(varints(length(data)), as.raw(0), data)
   read <- function(..., start = header) rws_unserialize(with_digest(c(start, stored(c(..., as.raw(31))))))
   pair <- as.raw(c(17, 2))
@@ -663,8 +660,7 @@ test_that("a list pins existing keys at most once, until it ends", {
   y <- rev(x)
 
   expect_identical(read(pair, vector(x), vector(y, pin(1))), list(x, y))
-  pins_only <- header
-  pins_only[extension_bytes[3]] <- as.raw(0)
+  pins_only <- set_features(header, "row_maps", value = FALSE)
   expect_identical(read(pair, vector(x), vector(y, pin(1)), start = pins_only), list(x, y))
   expect_error(read(pair, vector(x), vector(y, pin(0))), "invalid row pin")
   expect_error(read(pair, vector(x), vector(y, pin(2))), "invalid row pin")

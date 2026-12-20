@@ -822,7 +822,7 @@ static SEXP read_atomic(rws_reader* r, uint8_t tag, SEXPTYPE type, size_t elemen
       rws_corrupt("invalid QR matrix");
     length = rws_qr_shape(r, &rows);
     replayed = true;
-  } else if ((length == UINT64_MAX || length == RWS_TRANSPOSE_MARKER) && r->histories.payloads.enabled) {
+  } else if ((length == RWS_PAYLOAD_MARKER || length == RWS_TRANSPOSE_MARKER) && r->histories.payloads.enabled) {
     bool transposed = length == RWS_TRANSPOSE_MARKER;
     if (transposed && (!(r->block_versions & RWS_VERSION_TRANSPOSE) || (type != REALSXP && type != INTSXP)))
       rws_corrupt("invalid transpose reference");
@@ -2744,7 +2744,7 @@ uint8_t rws_read_header(rws_reader* r)
 
   /* Configure the reader once, after validating the complete feature set. */
   uint8_t flags = header.flags;
-  r->frame_cells = (header.extensions & RWS_VERSION_FRAME_CELLS) != 0;
+  r->frame_cells = (flags & RWS_HEADER_FRAME_CELLS) != 0;
   r->promise_state = (header.extensions & RWS_VERSION_PROMISE_STATE) != 0;
   r->shadowed = (flags & RWS_HEADER_SHADOWED) != 0;
   r->dictionaries = (flags & RWS_HEADER_DICTIONARIES) != 0;
