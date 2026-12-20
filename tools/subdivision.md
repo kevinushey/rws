@@ -1,8 +1,10 @@
 # Subdivision is tried only where a split has something to gain
 
 Balanced and compact modes can write a block of at least 65,536 bytes as
-smaller blocks with their own ranges. A split encodes every smaller block
-again, so the writer first tries up to four samples of 2,048 bytes.
+smaller blocks with their own ranges. Trying a split means encoding
+smaller blocks again, so the writer first tries up to four samples of
+2,048 bytes. It stops encoding the pieces as soon as their combined
+size reaches the best size for the whole block.
 If the whole block packs, one sample must pack into at least five
 fewer bits per value. If ordinary packing fails, balanced mode needs
 two promising samples and compact mode needs one.

@@ -73,7 +73,10 @@ another, pass the home directories to the cross-version script. It
 installs the working tree for each R in a temporary library, writes a set
 of objects and a workspace under each in every compression mode, and
 reads every file under every R. A failure names the R that wrote the
-file, the R that read it and the compression mode.
+file, the R that read it and the compression mode. This tests the same
+rws source under different versions of R. To test files from older
+versions of rws, see
+[Check format compatibility](https://kevinushey.github.io/rws/articles/development.html#check-format-compatibility).
 
 ```sh
 Rscript tools/cross-version.R /opt/R/3.6.3/lib/R /opt/R/4.4.3/lib/R
@@ -81,9 +84,10 @@ Rscript tools/cross-version.R /opt/R/3.6.3/lib/R /opt/R/4.4.3/lib/R
 
 ## Compare two builds
 
-To measure what a change does to the size and speed of saving and
-loading, install the change and the commit it is based on into two
-libraries, and compare them on the workspaces in `tools/workspaces.R`.
+The comparison script requires R 4.1 or later. To measure the effect
+of a change on serialized size and save and load times, install the change
+and its base commit into separate libraries. Compare them on the
+workspaces in `tools/workspaces.R`.
 
 ```sh
 git worktree add ../rws-base "$(git merge-base origin/main HEAD)"
@@ -111,6 +115,35 @@ because people keep sessions like it, not because a change does well
 on it.
 
 ## Measure individual encodings
+
+To reproduce the [encodings table](https://kevinushey.github.io/rws/articles/encodings.html#what-each-encoding-saved),
+start from a clean checkout and unset any `RWS_` environment variables.
+Run this on an idle machine. The subshell installs the writer in a
+fresh directory under `build/` and stops if installation or any of
+the three measurements fails.
+
+```sh
+(
+  set -e
+  writer=$(git rev-parse --short HEAD)
+  mkdir -p build
+  runs=$(mktemp -d "$PWD/build/encodings.XXXXXX")
+  R CMD INSTALL --preclean -l "$runs" .
+  for i in 1 2 3; do
+    R_LIBS="$runs" Rscript --vanilla tools/encodings.R "$runs/$i.csv"
+  done
+  Rscript --vanilla tools/encoding-snapshot.R "$writer" \
+    "$runs/1.csv" "$runs/2.csv" "$runs/3.csv"
+)
+```
+
+Each run checks both round trips and records the fastest of seven
+writes and reads. The last command checks that the cases and byte
+counts agree across runs, then writes the median times, sizes, switches
+and writer revision to `vignettes/encodings.csv`. When updating the
+table, also check the machine, R version and examples in the article.
+
+### Measure a collection of workspaces
 
 To check what each enabled compression trial adds to its mode, install
 the working tree and run these commands on an idle machine with R 4.1
