@@ -111,6 +111,17 @@ unsigned rws_column_stat(unsigned method)
   return method <= GROUP_DELTA ? RWS_STAT_grouped : method == LINEAR ? RWS_STAT_linear : RWS_STAT_radix;
 }
 
+/* Turn counts into the starting positions of the buckets. */
+static void bucket_offsets(uint32_t* counts, size_t n)
+{
+  uint32_t sum = 0;
+  for (size_t i = 0; i < n; i++) {
+    uint32_t count = counts[i];
+    counts[i] = sum;
+    sum += count;
+  }
+}
+
 /* Stable radix sort with the row number breaking ties. Sorting the
    secondary key first gives the same tuple order on write and read. */
 static void sort_key(uint32_t* order, uint32_t* temp, const int32_t* key, size_t n)
@@ -130,12 +141,7 @@ static void sort_key(uint32_t* order, uint32_t* temp, const int32_t* key, size_t
     unsigned sign = j == 3 ? 128 : 0;
     if (offsets[(((uint32_t) key[order[0]] >> shift) & 255) ^ sign] == n)
       continue;
-    uint32_t sum = 0;
-    for (unsigned i = 0; i < 256; i++) {
-      uint32_t count = offsets[i];
-      offsets[i] = sum;
-      sum += count;
-    }
+    bucket_offsets(offsets, 256);
     for (size_t i = 0; i < n; i++) {
       unsigned bucket = ((uint32_t) key[order[i]] >> shift) & 255;
       temp[offsets[bucket ^ sign]++] = order[i];
@@ -148,13 +154,44 @@ static void sort_key(uint32_t* order, uint32_t* temp, const int32_t* key, size_t
     memcpy(result, order, n * sizeof(*order));
 }
 
+/* Use at most one bucket per row, reusing the radix sort's scratch
+   space. Check the range in batches to give up early on wide keys. */
+static bool counting_sort(rws_columns* cols, const int32_t* key, size_t n)
+{
+  int32_t lo = INT32_MAX, hi = INT32_MIN;
+  for (size_t start = 0; start < n; start += 256) {
+    size_t end = n - start < 256 ? n : start + 256;
+    for (size_t i = start; i < end; i++) {
+      lo = key[i] < lo ? key[i] : lo;
+      hi = key[i] > hi ? key[i] : hi;
+    }
+    if ((int64_t) hi - lo >= (int64_t) n)
+      return false;
+  }
+
+  uint32_t* offsets = cols->temp;
+  size_t buckets = (size_t) (hi - lo) + 1;
+  memset(offsets, 0, buckets * sizeof(*offsets));
+  for (size_t i = 0; i < n; i++)
+    offsets[key[i] - lo]++;
+  bucket_offsets(offsets, buckets);
+  /* Visit rows in their original order to keep ties stable. */
+  for (size_t i = 0; i < n; i++)
+    cols->order[offsets[key[i] - lo]++] = (uint32_t) i;
+  return true;
+}
+
 static void order_rows(rws_columns* cols, size_t n, const int32_t* first, const int32_t* second)
 {
-  for (size_t i = 0; i < n; i++)
-    cols->order[i] = (uint32_t) i;
+  /* Only the initial sort starts in row order. */
+  const int32_t* key = second ? second : first;
+  if (!counting_sort(cols, key, n)) {
+    for (size_t i = 0; i < n; i++)
+      cols->order[i] = (uint32_t) i;
+    sort_key(cols->order, cols->temp, key, n);
+  }
   if (second)
-    sort_key(cols->order, cols->temp, second, n);
-  sort_key(cols->order, cols->temp, first, n);
+    sort_key(cols->order, cols->temp, first, n);
 }
 
 static inline uint32_t zigzag(uint32_t value)

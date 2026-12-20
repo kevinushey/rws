@@ -473,6 +473,15 @@ test_that("column blocks have independent decoding examples and validate their h
   expected <- c(13L, 5L, 9L, 1L) + rep(0:3, each = 4)
   expect_identical(rws_unserialize(bytes), list(a, b, expected))
 
+  # Sixteen rows fit sixteen buckets. Check stability on both sides
+  # of that boundary and signed ordering across the full integer range.
+  expected <- c(9L, 1L) + rep(0:7, each = 2)
+  for (ends in list(c(7L, -8L), c(8L, -8L), c(.Machine$integer.max, NA_integer_))) {
+    key <- rep(ends, 512)
+    bytes <- block(0, c(1, 0), list(key), frame = frame)
+    expect_identical(rws_unserialize(bytes), list(key, expected))
+  }
+
   # Truncate twice toward zero, first when scaling keys by 1024 and
   # then when halving them. Only the lower range boundary is included.
   x <- rep(c(3.75 / 1024, -3.75 / 1024, -2097152, 2097152), 256)
