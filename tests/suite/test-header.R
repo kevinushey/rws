@@ -71,6 +71,7 @@ test_that("invalid header requirements fail before restoring bindings", {
   require_features("scattered changes require derived columns", "blocks", "changes")
   require_features("long keys require derived columns or matrix selections", "blocks", "long_keys")
   require_features("coded steps require coded columns", "blocks", "context_steps")
+  require_features("static dictionaries require coded columns", "blocks", "static_dictionaries")
 
   mapped <- "mapped derived keys require derived columns and row maps"
   require_features(mapped, "blocks", "mapped_keys")
@@ -136,8 +137,8 @@ test_that("unknown and truncated bitmaps stop before the first workspace binding
     expect_error(rws_unserialize(bytes), message)
   }
 
-  # The first unassigned bit follows the numeric run bit.
-  reject(with_bitmap(saved, c(saved[flags_byte], raw(5), as.raw(2))), "unsupported extensions 0x2000000000000")
+  # The first unassigned bit follows the static dictionary bit.
+  reject(with_bitmap(saved, c(saved[flags_byte], raw(5), as.raw(4))), "unsupported extensions 0x4000000000000")
   for (n in c(7L, 8L, 9L, 255L)) {
     bits <- c(saved[flags_byte], raw(n - 2L), as.raw(0x80))
     message <- if (n == 7L) "format version 1 with unsupported extensions 0x80000000000000" else "unsupported"

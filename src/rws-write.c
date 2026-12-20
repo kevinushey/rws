@@ -1744,7 +1744,7 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
      another, and an ordinary list does not walk the stack. */
   rws_filling filling = { elements, w->filling, elements != x && elements_repeated(w, elements) };
   w->filling = &filling;
-  bool table = w->policy.try_contexts && n >= 2 && is_table(x);
+  bool table = (w->policy.try_contexts || w->policy.try_static_dictionaries) && n >= 2 && is_table(x);
   for (R_xlen_t i = 0; i < n; i++) {
     if (i + RWS_PREFETCH_AHEAD < n) {
       SEXP ahead = items[i + RWS_PREFETCH_AHEAD];

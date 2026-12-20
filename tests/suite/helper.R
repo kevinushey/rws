@@ -6,7 +6,8 @@ compression_switches <- c(
   "RWS_GRID", "RWS_TEXT_PREFIX", "RWS_STRING_DELTAS",
   "RWS_DELTA", "RWS_PATCHES", "RWS_DOMINANT", "RWS_RLE", "RWS_PALETTE",
   "RWS_ORDERED", "RWS_FLOAT32", "RWS_FLOAT32_STRIDES", "RWS_LARGE_DICTIONARIES", "RWS_DEDUP_PAYLOADS", "RWS_TEXT_ZSTD", "RWS_RECORDS",
-  "RWS_MISSING_MASKS", "RWS_TRANSPOSE", "RWS_MATRIX_SELECTIONS", "RWS_QR", "RWS_CONTEXTS", "RWS_CONTEXT_STEPS"
+  "RWS_MISSING_MASKS", "RWS_TRANSPOSE", "RWS_MATRIX_SELECTIONS", "RWS_QR", "RWS_CONTEXTS", "RWS_CONTEXT_STEPS",
+  "RWS_STATIC_DICTIONARIES"
 )
 
 set_compression_switches <- function(value, switches = compression_switches) {
@@ -209,7 +210,8 @@ feature_bits <- c(
   shared_dictionaries = 28L, reference_columns = 29L, mapped_keys = 30L, long_keys = 31L,
   recycled = 32L, transpose = 33L, missing_masks = 34L, row_maps = 35L, row_pins = 36L,
   matrix_rows = 37L, matrix_column = 38L, wide = 39L, wide_rows = 40L, matrix_selections = 41L, qr = 42L,
-  contexts = 43L, large_contexts = 44L, context_steps = 45L, dominant = 46L, changes = 47L, rle = 48L
+  contexts = 43L, large_contexts = 44L, context_steps = 45L, dominant = 46L, changes = 47L, rle = 48L,
+  static_dictionaries = 49L
 )
 
 # The bitmap follows the magic, content, version and bitmap length.

@@ -44,6 +44,9 @@ test_that("compact mode codes the columns of a table from the columns before the
   for (j in seq_along(x))
     expect_identical(coded_columns(x[seq_len(j)]), max(j - 2, 0))
 
+  # Balanced mode writes some of these columns as a key's own
+  # dictionaries, which take bit 43 as well: see the tests of those below.
+  Sys.setenv(RWS_STATIC_DICTIONARIES = 0)
   for (mode in c("none", "fast", "balanced")) {
     ordinary <- rws_serialize(x, mode)
     expect_false(has_contexts(ordinary))
@@ -902,4 +905,184 @@ test_that("a reader takes a coded dictionary of more strings than any other dict
     read_context_stream(symbols, strings, tag = 29L, payload = payload, features = large, before = list(more)),
     "invalid string dictionary size"
   )
+})
+
+# ---- a key's own dictionaries (#534) ----
+
+has_static <- function(bytes) has_feature(bytes, "static_dictionaries")
+
+# The numbers of 'x' most frequent first, then in order of first use, as
+# the writer orders a dictionary.
+frequent_first <- function(x) {
+  numbers <- unique(x)
+  numbers[order(-tabulate(match(x, numbers)), seq_along(numbers))]
+}
+
+# The coded bytes of 'symbols', the numbers of 'distinct' values, as a
+# dictionary of them for each id of 'key', each in the order 'order' gives
+# its numbers.
+static_bytes <- function(symbols, key, distinct, order = frequent_first) {
+  ids <- match(key, unique(key)) - 1L
+  dictionaries <- lapply(split(symbols, factor(ids, 0:max(ids))), order)
+  positions <- widths <- integer(length(symbols))
+  for (k in seq_along(dictionaries)) {
+    rows <- ids == k - 1L
+    positions[rows] <- match(symbols[rows], dictionaries[[k]]) - 1L
+    widths[rows] <- ceiling(log2(length(dictionaries[[k]])))
+  }
+
+  bytes <- if (distinct <= 2^8) 1L else if (distinct <= 2^16) 2L else 3L
+  numbers <- as.raw(outer(seq_len(bytes) - 1L, unlist(dictionaries), function(b, x) x %/% 256^b %% 256))
+  bits <- unlist(Map(function(p, w) as.integer(intToBits(p))[seq_len(w)], positions, widths))
+  bits <- c(bits, integer(-length(bits) %% 8L))
+  c(varints(length(dictionaries)), varints(lengths(dictionaries)), numbers, packBits(bits, "raw"))
+}
+
+# A stream of the vectors of 'before', by default 'key', and then a vector
+# of 'values' coded as dictionaries of its 'symbols' for the ids of the
+# newest of them. Others of context_stream()'s arguments go to it.
+static_stream <- function(symbols, values, key, coded = static_bytes(symbols, key, length(values)),
+                          before = list(plain_item(key)), features = c("contexts", "static_dictionaries"),
+                          model = 32L, picks = 1L, ...) {
+  context_stream(symbols, values, model = model, picks = picks, features = features, coded = coded,
+                 before = before, ...)
+}
+
+read_static_stream <- function(...) {
+  rws_unserialize(static_stream(...))
+}
+
+test_that("a reader decodes a column of a key's own dictionaries", {
+  k <- fixture_keys(1500L)
+  key <- k %% 37L
+  s <- numbered(ifelse(k %% 29L == 0L, k %% 5L, key %% 5L))
+  values <- s$values * 10L - 7L
+  expected <- values[s$symbols + 1L]
+  expect_identical(rws_unserialize(static_stream(s$symbols, values, key)), list(key, expected))
+
+  # ids too far apart for a table of them all, ids of a double key, and
+  # dictionaries in an order other than the writer's
+  wide <- key * 1000003L
+  expect_identical(rws_unserialize(static_stream(s$symbols, values, wide)), list(wide, expected))
+  doubles <- key + 0.5
+  stream <- static_stream(s$symbols, values, doubles, before = list(plain_doubles(doubles)))
+  expect_identical(rws_unserialize(stream), list(doubles, expected))
+  coded <- static_bytes(s$symbols, key, length(values), order = unique)
+  expect_false(identical(coded, static_bytes(s$symbols, key, length(values))))
+  expect_identical(rws_unserialize(static_stream(s$symbols, values, key, coded = coded)), list(key, expected))
+
+  # Over 256 values take two bytes each, and a key of one id puts them all
+  # in one dictionary, whose positions take nine bits.
+  s <- numbered(k %% 300L)
+  one <- rep(7L, 1500L)
+  expect_identical(rws_unserialize(static_stream(s$symbols, s$values, one)), list(one, s$values[s$symbols + 1L]))
+})
+
+test_that("a reader rejects a key's own dictionaries that its stream cannot have", {
+  k <- fixture_keys(1500L)
+  key <- k %% 37L
+  s <- numbered(ifelse(k %% 29L == 0L, k %% 5L, key %% 5L))
+  coded <- static_bytes(s$symbols, key, 5L)
+  invalid <- "invalid coded column"
+  expect_identical(read_static_stream(s$symbols, s$values, key), list(key, s$values[s$symbols + 1L]))
+
+  # the feature, and a model byte or contexts other than the one key
+  expect_error(read_static_stream(s$symbols, s$values, key, features = "contexts"), invalid)
+  for (model in c(33L, 36L, 40L, 48L))
+    expect_error(read_static_stream(s$symbols, s$values, key, model = model), invalid)
+  expect_error(read_static_stream(s$symbols, s$values, key, picks = integer()), invalid)
+  expect_error(read_static_stream(s$symbols, s$values, key, picks = c(1L, 1L)), invalid)
+  expect_error(read_static_stream(s$symbols, s$values, key, picks = 0L), "invalid context key")
+  expect_error(read_static_stream(s$symbols, s$values, key, picks = 2L), "invalid context key")
+  longer <- list(plain_item(c(key, 1L)))
+  expect_error(read_static_stream(s$symbols, s$values, key, before = longer), "invalid context key")
+
+  # Fewer than two coded bytes, no ids or fewer than the key has, a
+  # dictionary of no numbers or more than the values, and a number outside
+  # the values: the 37 ids and their counts take a byte each.
+  expect_error(read_static_stream(s$symbols, s$values, key, coded = coded[1], size = varints(1)), invalid)
+  expect_identical(coded[1], as.raw(37))
+  for (change in list(c(1, 0), c(1, 36), c(2, 0), c(2, 6), c(39, 5))) {
+    changed <- replace(coded, change[1], as.raw(change[2]))
+    expect_error(read_static_stream(s$symbols, s$values, key, coded = changed), invalid)
+  }
+
+  # coded bytes that end early or late
+  shorter <- coded[-length(coded)]
+  expect_error(read_static_stream(s$symbols, s$values, key, coded = shorter, size = varints(length(shorter))), invalid)
+  longer <- c(coded, as.raw(0))
+  expect_error(read_static_stream(s$symbols, s$values, key, coded = longer, size = varints(length(longer))), invalid)
+
+  # More numbers in all than rows: 1,024 ids of a dictionary of two each.
+  ids <- seq_len(1024L)
+  rows <- rep(0:1, 512L)
+  more <- c(varints(1024L), varints(rep(2L, 1024L)), raw(2048L), raw(128L))
+  expect_error(read_static_stream(rows, 1:2, ids, coded = more), invalid)
+
+  # One id of three numbers, whose 1,025 positions take two bits each
+  # from the sixth byte: a first position past the dictionary, and padding
+  # that is not zero.
+  rows <- rep(0:2, length.out = 1025L)
+  one <- rep(1L, 1025L)
+  coded <- static_bytes(rows, one, 3L, order = unique)
+  expect_identical(coded[1:6], as.raw(c(1, 3, 0, 1, 2, 0x24)))
+  expect_identical(read_static_stream(rows, 1:3, one, coded = coded), list(one, rows + 1L))
+  past <- replace(coded, 6, coded[6] | as.raw(3))
+  expect_error(read_static_stream(rows, 1:3, one, coded = past), invalid)
+  last <- length(coded)
+  padded <- replace(coded, last, coded[last] | as.raw(0x80))
+  expect_error(read_static_stream(rows, 1:3, one, coded = padded), invalid)
+})
+
+# How many vectors the writer gives a key's own dictionaries in balanced
+# mode.
+static_columns <- function(x) {
+  .Call(rws:::r_rws_diagnostics, x)[["static_dictionaries"]]
+}
+
+test_that("balanced mode writes columns that a column before them all but gives as its dictionaries", {
+  scope_envvars(compression_switches)
+  x <- fixture_contexts()
+  bytes <- rws_serialize(x, "balanced")
+  expect_true(has_static(bytes))
+  expect_true(has_contexts(bytes))
+  expect_false(has_feature(bytes, "large_contexts"))
+  expect_identical(written_bytes(x, "balanced"), bytes)
+  out <- rws_unserialize(bytes)
+  expect_true(same_bits(out, x))
+  expect_identical(Encoding(out$label), Encoding(x$label))
+
+  # an integer, doubles with NA, NaN and signed zero, a factor and strings
+  # in two encodings with NA, but not the logical with NA, which its blocks
+  # already write in fewer bytes
+  counts <- vapply(seq_along(x), function(j) static_columns(x[seq_len(j)]), 0)
+  expect_identical(names(x)[diff(c(0, counts)) == 1], c("unit", "value", "result", "label"))
+
+  Sys.setenv(RWS_STATIC_DICTIONARIES = 0)
+  without <- rws_serialize(x, "balanced")
+  expect_false(has_static(without))
+  expect_false(has_contexts(without))
+  expect_lt(length(bytes), 0.7 * length(without))
+
+  # nothing of fewer rows than a key has
+  Sys.unsetenv("RWS_STATIC_DICTIONARIES")
+  expect_false(has_contexts(rws_serialize(fixture_contexts(1000L), "balanced")))
+})
+
+test_that("only balanced mode tries a key's own dictionaries unless asked", {
+  scope_envvars(compression_switches)
+  x <- fixture_contexts()
+  for (mode in c("none", "fast")) {
+    expect_false(has_contexts(rws_serialize(x, mode)))
+    Sys.setenv(RWS_STATIC_DICTIONARIES = 1)
+    expect_false(has_contexts(rws_serialize(x, mode)))
+    Sys.unsetenv("RWS_STATIC_DICTIONARIES")
+  }
+
+  # Compact mode codes these columns from their contexts in fewer bytes.
+  expect_false(has_static(rws_serialize(x, "compact")))
+  Sys.setenv(RWS_STATIC_DICTIONARIES = 1, RWS_CONTEXTS = 0)
+  bytes <- rws_serialize(x, "compact")
+  expect_true(has_static(bytes))
+  expect_true(same_bits(rws_unserialize(bytes), x))
 })

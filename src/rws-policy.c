@@ -89,6 +89,11 @@ rws_compression_policy rws_policy_for(rws_compression mode)
   policy.try_contexts = try_method(mode, "RWS_CONTEXTS");
   /* steps and differences come with the trial unless the switch is 0 */
   policy.try_context_steps = policy.try_contexts && search_method(mode, "RWS_CONTEXT_STEPS", RWS_FULL) == RWS_FULL;
+  /* Contexts code what these would in less, on the workspaces of
+     tools/static-dictionaries.md, so compact mode tries them only when
+     asked. */
+  policy.try_static_dictionaries = mode == RWS_BALANCED ? enabled("RWS_STATIC_DICTIONARIES") :
+    mode == RWS_COMPACT && opt_in("RWS_STATIC_DICTIONARIES");
   policy.try_radix = try_method(mode, "RWS_RADIX");
   policy.try_aligned = search_method(mode, "RWS_ALIGN", RWS_SAMPLE);
   policy.try_hex = search_method(mode, "RWS_HEX", RWS_FULL) == RWS_FULL;

@@ -56,6 +56,8 @@
 typedef struct context_key {
   uint32_t* ids;
   size_t rows;
+  uint32_t* screened; /* writer: the ids at the rows of a screen, numbered by first use there, or NULL */
+  uint32_t screened_ids; /* how many there are */
 } context_key;
 
 /* A context searched one entry at a time has at most this many numbers.
@@ -116,6 +118,11 @@ typedef struct plan {
   unsigned key; /* of DIFFERENCES: the derived key, as a block names it */
 } plan;
 
+typedef struct tally {
+  uint32_t count;
+  uint32_t stamp;
+} tally;
+
 struct rws_contexts {
   context_key keys[RWS_CONTEXT_KEYS]; /* newest first */
   unsigned kept;
@@ -162,6 +169,27 @@ struct rws_contexts {
   size_t kept_out_room;
   uint32_t* kept_firsts;
   size_t kept_firsts_room;
+
+  /* a key's own dictionaries: the number of each row's id, then the
+     writer's pair of it, and the writer's rows by id; the pairs, or the
+     reader's dictionaries; ids numbered from a table of all of them, then
+     where each id's rows or pairs start; the writer's pairs in order of
+     their dictionaries, and its logarithms */
+  uint32_t* rows;
+  size_t rows_room;
+  uint32_t* pairs;
+  size_t pairs_room;
+  uint32_t* direct;
+  size_t direct_room;
+  uint32_t* order;
+  size_t order_room;
+  double* log2s;
+  /* writer: the rows of each id of a screen, and the count of each id
+     and number of a screen that has few enough of both, with the stamp
+     of its screen */
+  uint32_t* id_rows;
+  tally* tallies;
+  uint32_t tally_stamp;
 };
 
 static void* grow(void* data, size_t* room, size_t needed, size_t size)
@@ -190,8 +218,10 @@ void rws_free_contexts(rws_contexts* h)
   if (h == NULL)
     return;
 
-  for (unsigned j = 0; j < h->kept; j++)
+  for (unsigned j = 0; j < h->kept; j++) {
     free(h->keys[j].ids);
+    free(h->keys[j].screened);
+  }
   free(h->contexts);
   free_table(&h->lookup);
   free_table(&h->members);
@@ -208,6 +238,13 @@ void rws_free_contexts(rws_contexts* h)
   free(h->transformed);
   free(h->kept_out);
   free(h->kept_firsts);
+  free(h->rows);
+  free(h->pairs);
+  free(h->direct);
+  free(h->order);
+  free(h->log2s);
+  free(h->id_rows);
+  free(h->tallies);
   free(h);
 }
 
@@ -230,6 +267,7 @@ static uint32_t* push_key(rws_histories* histories, size_t rows)
     context_key* oldest = &h->keys[--h->kept];
     h->used -= oldest->rows * sizeof(uint32_t);
     free(oldest->ids);
+    free(oldest->screened);
   }
 
   uint32_t* ids = malloc(bytes);
@@ -237,7 +275,7 @@ static uint32_t* push_key(rws_histories* histories, size_t rows)
     Rf_error("rws: cannot allocate a context key");
 
   memmove(h->keys + 1, h->keys, h->kept * sizeof(context_key));
-  h->keys[0] = (context_key) { ids, rows };
+  h->keys[0] = (context_key) { ids, rows, NULL, 0 };
   h->kept++;
   h->used += bytes;
   return ids;
@@ -955,6 +993,69 @@ static void encode(rws_contexts* h, const coding* k, uint32_t* symbols, size_t n
 #define MARGIN 16
 #define ROW_MARGIN 64
 
+/* 4-byte values that span no more than this past twice the rows are
+   numbered from a table of their span, others from a hash. Which one is
+   not part of the format. */
+#define DIRECT_SPAN 65536
+
+/* The span of the 'n' values of 'x' as signed integers, all but INT_MIN,
+   which NA is, with the least of them in '*least'; or zero if it is too
+   wide for a table. */
+static size_t span_of(const uint32_t* x, size_t n, int32_t* least)
+{
+  int32_t lo = INT32_MAX, hi = INT32_MIN;
+  for (size_t i = 0; i < n; i++) {
+    int32_t v = (int32_t) x[i];
+    lo = v != INT32_MIN && v < lo ? v : lo;
+    hi = v > hi ? v : hi;
+  }
+  *least = lo;
+  if (hi == INT32_MIN)
+    return 1;
+
+  uint64_t span = (uint64_t) ((int64_t) hi - lo) + 1;
+  return span <= 2 * (uint64_t) n + DIRECT_SPAN ? (size_t) span : 0;
+}
+
+/* A table of one more than the number of each value of a span, or zero,
+   with INT_MIN last. */
+static uint32_t* span_table(rws_contexts* h, size_t span)
+{
+  h->direct = grow(h->direct, &h->direct_room, span + 1, sizeof(uint32_t));
+  memset(h->direct, 0, (span + 1) * sizeof(uint32_t));
+  return h->direct;
+}
+
+static ALWAYS_INLINE uint32_t* spanned(uint32_t* table, int32_t least, size_t span, uint32_t x)
+{
+  int32_t v = (int32_t) x;
+  return &table[v == INT32_MIN ? span : (size_t) ((int64_t) v - least)];
+}
+
+/* number_values() of 4-byte values from a table of their span, or
+   SIZE_MAX if it is too wide. */
+static size_t number_spanned(rws_contexts* h, const uint32_t* x, size_t n, size_t limit)
+{
+  int32_t least;
+  size_t span = span_of(x, n, &least);
+  if (span == 0)
+    return SIZE_MAX;
+
+  uint32_t* table = span_table(h, span);
+  size_t distinct = 0;
+  for (size_t i = 0; i < n; i++) {
+    uint32_t* number = spanned(table, least, span, x[i]);
+    if (*number == 0) {
+      if (distinct == limit)
+        return 0;
+      h->firsts[distinct] = (uint32_t) i;
+      *number = (uint32_t) ++distinct;
+    }
+    h->symbols[i] = *number - 1;
+  }
+  return distinct;
+}
+
 /*
  * Number the 'n' elements of 'width' bytes by first use, into h->symbols,
  * with the row of each number's first use in h->firsts. Doubles are told
@@ -965,6 +1066,11 @@ static size_t number_values(rws_contexts* h, const uint8_t* data, size_t n, unsi
 {
   h->symbols = grow(h->symbols, &h->symbols_room, n, sizeof(uint32_t));
   h->firsts = grow(h->firsts, &h->firsts_room, n, sizeof(uint32_t));
+  if (width == 4) {
+    size_t distinct = number_spanned(h, (const uint32_t*) data, n, limit);
+    if (distinct != SIZE_MAX)
+      return distinct;
+  }
 
   table64* seen = &h->lookup;
   empty_table(seen);
@@ -1186,7 +1292,8 @@ static size_t header_size(const plan* p)
 static void release_model(rws_contexts* h)
 {
   size_t bytes = h->contexts_room * sizeof(context) + h->entries_room * sizeof(entry) +
-                 h->trees_room * sizeof(uint32_t) + (h->lookup.capacity + h->members.capacity) * sizeof(slot);
+                 h->trees_room * sizeof(uint32_t) + (h->lookup.capacity + h->members.capacity) * sizeof(slot) +
+                 (h->rows_room + h->pairs_room + h->direct_room + h->order_room) * sizeof(uint32_t);
   if (bytes <= KEPT_MODEL)
     return;
 
@@ -1195,10 +1302,16 @@ static void release_model(rws_contexts* h)
   free(h->trees);
   free_table(&h->lookup);
   free_table(&h->members);
+  free(h->rows);
+  free(h->pairs);
+  free(h->direct);
+  free(h->order);
   h->contexts = NULL;
   h->entries = NULL;
   h->trees = NULL;
+  h->rows = h->pairs = h->direct = h->order = NULL;
   h->contexts_room = h->entries_room = h->trees_room = 0;
+  h->rows_room = h->pairs_room = h->direct_room = h->order_room = 0;
   h->lookup = (table64) { 0 };
   h->members = (table64) { 0 };
 }
@@ -1342,11 +1455,26 @@ static size_t margin_for(size_t literal, size_t n)
 
 static bool worth_trying(rws_writer* w, size_t n)
 {
-  if (!w->policy.try_contexts || !key_rows(n))
+  if (!(w->policy.try_contexts || w->policy.try_static_dictionaries) || !key_rows(n))
     return false;
 
   contexts_of(&w->histories);
   return true;
+}
+
+/* What the distinct values of h->chosen take as written, the first use
+   of each in 'numbers' as h->firsts has it. */
+static size_t distinct_cost(rws_writer* w, const uint8_t* numbers, unsigned width)
+{
+  rws_contexts* h = w->histories.contexts;
+  size_t distinct = h->chosen.distinct;
+  uint8_t* values = rws_writer_scratch(w, distinct * width);
+  rws_gather(values, numbers, h->firsts, distinct, width);
+  rws_prediction saved = w->prediction;
+  memset(&w->prediction, 0, sizeof(w->prediction));
+  size_t size = rws_matrix_cost(w, values, distinct * width, width);
+  w->prediction = saved;
+  return size;
 }
 
 /*
@@ -1372,12 +1500,7 @@ static size_t plan_numbers(rws_writer* w, rws_contexts* h, const uint8_t* data, 
     *literal = rws_payload_cost(w, data, n * width, width, SIZE_MAX);
   if (ceiling > *literal)
     ceiling = *literal;
-  uint8_t* values = rws_writer_scratch(w, p->distinct * width);
-  rws_gather(values, numbers, h->firsts, p->distinct, width);
-  rws_prediction saved = w->prediction;
-  memset(&w->prediction, 0, sizeof(w->prediction));
-  size_t dictionary = rws_matrix_cost(w, values, p->distinct * width, width);
-  w->prediction = saved;
+  size_t dictionary = distinct_cost(w, numbers, width);
   if (dictionary + margin_for(*literal, n) >= ceiling)
     return SIZE_MAX;
 
@@ -1595,6 +1718,474 @@ static size_t plan_transform(rws_writer* w, rws_contexts* h, const uint8_t* data
   return best;
 }
 
+/* ---- a key's own dictionaries (#534) ---- */
+
+/*
+ * A column that a key all but gives can be written as a dictionary of
+ * its numbers for each id of the key, and each row as the position of
+ * its number in the dictionary of its id. The reader looks each row up
+ * where the model above would code it, in a few ns a row against 15 to
+ * 50, for more bytes: see tools/static-dictionaries.md.
+ *
+ * The coded bytes are the count of the key's ids in the column, which
+ * are numbered by first use; for each id, a varint of how many numbers
+ * its dictionary has; the numbers of each dictionary in turn, each in as
+ * many bytes as the largest of the column takes, least significant
+ * first; then the position of each row's number in its id's dictionary,
+ * in row order, in as few bits as that dictionary needs, none for one
+ * of a single number, filling each byte from its lowest bit, the last
+ * byte with zeros. The writer puts the numbers of a dictionary most
+ * frequent first, which the reader does not depend on.
+ */
+#define MODEL_STATIC 0x20
+
+static unsigned number_bytes(size_t distinct)
+{
+  unsigned bytes = 1;
+  while (bytes < 4 && ((uint64_t) distinct - 1) >> (8 * bytes) != 0)
+    bytes++;
+  return bytes;
+}
+
+static unsigned position_bits(uint64_t count)
+{
+  unsigned bits = 0;
+  while (((uint64_t) 1 << bits) < count)
+    bits++;
+  return bits;
+}
+
+/* Number the 'n' ids of 'ids' by first use, into 'numbers'. Returns how
+   many there are. */
+static size_t number_keys(rws_contexts* h, const uint32_t* ids, size_t n, uint32_t* numbers)
+{
+  uint32_t next = 0;
+  int32_t least;
+  size_t span = span_of(ids, n, &least);
+  if (span != 0) {
+    uint32_t* table = span_table(h, span);
+    for (size_t i = 0; i < n; i++) {
+      uint32_t* number = spanned(table, least, span, ids[i]);
+      if (*number == 0)
+        *number = ++next;
+      numbers[i] = *number - 1;
+    }
+    return next;
+  }
+
+  table64* seen = &h->lookup;
+  empty_table(seen);
+  for (size_t i = 0; i < n; i++) {
+    bool inserted = false;
+    uint32_t* number = find(seen, ids[i], true, &inserted);
+    if (inserted)
+      *number = next++;
+    numbers[i] = *number;
+  }
+  return next;
+}
+
+/* Rows that keys are screened on, in SAMPLE_RUNS runs, and at most this
+   share of a column's. Fewer rows of a long column, or all keys screened
+   on a part of each run and the best few on all of it, miss keys of many
+   ids that repeat only across longer runs. */
+#define STATIC_SAMPLE 4096
+#define STATIC_SHARE 4
+
+/* The key that codes them in the fewest bits is tried on every row only
+   if those bits, for as many rows as the column has, come to under this
+   many times its blocks. The sample learns each dictionary afresh in
+   every run, where the column pays for it once, and blocks find repeats
+   that no run of the sample has. */
+#define STATIC_REACH 1.5
+
+/* A screen counts each id and number in a table of them all if there are
+   no more pairs of them than this, and in a hash otherwise. */
+#define STATIC_DIRECT (1u << 16)
+
+/*
+ * Take the rows of a screen of the 'n' into 's', and the keys of as many
+ * rows, one-based, into 'keys'. The caller puts the number of each row,
+ * by first use in the sample, after the rows. Returns how many keys
+ * there are.
+ */
+static unsigned static_sample(rws_contexts* h, sample* s, size_t n, unsigned* keys)
+{
+  unsigned n_keys = 0;
+  for (unsigned j = 0; j < h->kept; j++) {
+    if (h->keys[j].rows == n)
+      keys[n_keys++] = j + 1;
+  }
+  if (n_keys == 0)
+    return 0;
+
+  size_t m = n / STATIC_SHARE < STATIC_SAMPLE ? n / STATIC_SHARE : STATIC_SAMPLE;
+  s->data = grow(s->data, &s->room, 2 * m, sizeof(uint32_t));
+  s->m = m;
+  sample_rows(s->data, n, m);
+  return n_keys;
+}
+
+/* Number the values of the rows of 's' by first use: each 'width' bytes
+   of 'data', or where 'data' is NULL, the id in 'table' of each string of
+   'strings'. */
+static void number_sample(rws_contexts* h, sample* s, const uint8_t* data, unsigned width, const SEXP* strings,
+                          const rws_table* table)
+{
+  const uint32_t* rows = s->data;
+  uint32_t* numbers = s->data + s->m;
+  table64* seen = &h->lookup;
+  empty_table(seen);
+  uint32_t next = 0;
+  for (size_t i = 0; i < s->m; i++) {
+    uint64_t value = 0;
+    if (data != NULL)
+      memcpy(&value, data + (size_t) rows[i] * width, width);
+    else
+      value = table->ids[rws_table_find(table, strings[rows[i]])];
+    bool inserted = false;
+    uint32_t* number = find(seen, value, true, &inserted);
+    if (inserted)
+      *number = next++;
+    numbers[i] = *number;
+  }
+  s->alphabet = next;
+}
+
+/* The ids of 'key' at the rows of 's', numbered by first use there. Every
+   vector of as many rows samples the same rows, so a key keeps these. */
+static const uint32_t* screened_ids(rws_contexts* h, context_key* key, const sample* s)
+{
+  if (key->screened != NULL)
+    return key->screened;
+
+  uint32_t* numbers = malloc(s->m * sizeof(uint32_t));
+  if (numbers == NULL)
+    Rf_error("rws: cannot allocate a context key");
+  table64* seen = &h->lookup;
+  empty_table(seen);
+  uint32_t next = 0;
+  for (size_t i = 0; i < s->m; i++) {
+    bool inserted = false;
+    uint32_t* number = find(seen, key->ids[s->data[i]], true, &inserted);
+    if (inserted)
+      *number = next++;
+    numbers[i] = *number;
+  }
+  key->screened = numbers;
+  key->screened_ids = next;
+  return numbers;
+}
+
+/*
+ * The bits of the numbers of the sample 's' coded one by one from the
+ * counts so far with the id that 'ids' has at each row, of 'n_ids'
+ * numbered by first use, or with none where 'ids' is NULL: a number seen
+ * with the id before from its share of the id's rows, and one not from
+ * them and then from 'alphabet' bits. A dictionary costs about what such
+ * a model learns, and once, where the sample learns it afresh in each
+ * run; but the sample orders keys as the dictionaries do. Stops past
+ * 'limit', with INFINITY.
+ */
+static double screen_bits(rws_contexts* h, const sample* s, const uint32_t* ids, uint32_t n_ids, double alphabet,
+                          double limit)
+{
+  const uint32_t* numbers = s->data + s->m;
+  uint32_t* rows = h->id_rows;
+  memset(rows, 0, (ids != NULL ? n_ids : 1) * sizeof(uint32_t));
+  bool direct = (uint64_t) n_ids * s->alphabet <= STATIC_DIRECT;
+  if (direct && ++h->tally_stamp == 0) {
+    for (size_t i = 0; i < STATIC_DIRECT; i++)
+      h->tallies[i].stamp = 0;
+    h->tally_stamp = 1;
+  }
+  if (!direct)
+    empty_table(&h->members);
+
+  const double* lg = h->log2s;
+  uint32_t stamp = h->tally_stamp;
+  double bits = 0;
+  for (size_t i = 0; i < s->m; i++) {
+    uint32_t id = ids != NULL ? ids[i] : 0;
+    uint32_t seen = rows[id]++;
+    uint32_t count;
+    if (direct) {
+      tally* t = &h->tallies[(size_t) id * s->alphabet + numbers[i]];
+      if (t->stamp != stamp)
+        *t = (tally) { 0, stamp };
+      count = t->count++;
+    } else {
+      bool inserted = false;
+      count = (*find(&h->members, (uint64_t) id << 32 | numbers[i], true, &inserted))++;
+    }
+    bits += count ? lg[seen + 1] - lg[count] : lg[seen + 1] + alphabet;
+    if (i % 256 == 255 && bits >= limit)
+      return INFINITY;
+  }
+  return bits;
+}
+
+/*
+ * Choose the key of the sample 's', numbered, to try on every row: the
+ * one of 'keys' that it takes the fewest bits with, if fewer than with no
+ * key. Returns it, with the bits in '*bits', or zero.
+ */
+static unsigned choose_static(rws_contexts* h, const sample* s, const unsigned* keys, unsigned n_keys, double* bits)
+{
+  if (h->log2s == NULL) {
+    h->log2s = malloc((STATIC_SAMPLE + 2) * sizeof(double));
+    h->id_rows = malloc(STATIC_SAMPLE * sizeof(uint32_t));
+    h->tallies = calloc(STATIC_DIRECT, sizeof(tally));
+    if (h->log2s == NULL || h->id_rows == NULL || h->tallies == NULL)
+      Rf_error("rws: cannot allocate a context model");
+    h->log2s[0] = 0;
+    for (size_t i = 1; i < STATIC_SAMPLE + 2; i++)
+      h->log2s[i] = log2((double) i);
+  }
+
+  double alphabet = h->log2s[s->alphabet];
+  double best = screen_bits(h, s, NULL, 1, alphabet, INFINITY);
+  unsigned chosen = 0;
+  for (unsigned j = 0; j < n_keys; j++) {
+    context_key* key = &h->keys[keys[j] - 1];
+    const uint32_t* ids = screened_ids(h, key, s);
+    double with = screen_bits(h, s, ids, key->screened_ids, alphabet, best);
+    if (with < best) {
+      best = with;
+      chosen = keys[j];
+    }
+  }
+  *bits = best;
+  return chosen;
+}
+
+/* Whether 'bits' of the sample 's' of 'n' rows are in reach of 'literal'
+   bytes of blocks. */
+static bool within_reach(const sample* s, double bits, size_t n, size_t literal)
+{
+  return bits / 8 * ((double) n / (double) s->m) < STATIC_REACH * (double) literal;
+}
+
+/* Sort the 'n' pairs of 'group' by count, most first, then by first
+   use, the order they come in. 'pairs' has the number and count of each,
+   and 'spare' room for 'n'. */
+static void sort_pairs(uint32_t* group, size_t n, const uint32_t* pairs, uint32_t* spare)
+{
+  if (n <= 16) {
+    for (size_t i = 1; i < n; i++) {
+      uint32_t p = group[i];
+      size_t j = i;
+      for (; j > 0 && pairs[2 * group[j - 1] + 1] < pairs[2 * p + 1]; j--)
+        group[j] = group[j - 1];
+      group[j] = p;
+    }
+    return;
+  }
+
+  /* a stable radix sort of what each count falls short of the most, a
+     byte at a time */
+  uint32_t most = 0, least = UINT32_MAX;
+  for (size_t i = 0; i < n; i++) {
+    uint32_t count = pairs[2 * group[i] + 1];
+    most = count > most ? count : most;
+    least = count < least ? count : least;
+  }
+  for (unsigned shift = 0; shift < 32 && (most - least) >> shift != 0; shift += 8) {
+    size_t starts[257] = { 0 };
+    for (size_t i = 0; i < n; i++)
+      starts[((most - pairs[2 * group[i] + 1]) >> shift & 0xff) + 1]++;
+    for (unsigned b = 0; b < 256; b++)
+      starts[b + 1] += starts[b];
+    for (size_t i = 0; i < n; i++)
+      spare[starts[(most - pairs[2 * group[i] + 1]) >> shift & 0xff]++] = group[i];
+    memcpy(group, spare, n * sizeof(uint32_t));
+  }
+}
+
+/*
+ * Write into h->out the dictionaries of the 'n' numbers of h->symbols,
+ * of 'distinct', for the ids of 'ids'. Returns their bytes.
+ */
+static size_t encode_static(rws_contexts* h, const uint32_t* ids, size_t n, size_t distinct)
+{
+  h->rows = grow(h->rows, &h->rows_room, 2 * n, sizeof(uint32_t));
+  uint32_t* rows = h->rows;
+  uint32_t* by_id = rows + n;
+  size_t n_keys = number_keys(h, ids, n, rows);
+
+  /* the rows of each id in turn, and where each id's start */
+  h->direct = grow(h->direct, &h->direct_room, n_keys + 1 + distinct, sizeof(uint32_t));
+  uint32_t* starts = h->direct;
+  uint32_t* slots = starts + n_keys + 1;
+  memset(starts, 0, (n_keys + 1) * sizeof(uint32_t));
+  for (size_t i = 0; i < n; i++)
+    starts[rows[i] + 1]++;
+  for (size_t k = 0; k < n_keys; k++)
+    starts[k + 1] += starts[k];
+  for (size_t i = 0; i < n; i++)
+    by_id[starts[rows[i]]++] = (uint32_t) i;
+  for (size_t k = n_keys; k > 0; k--)
+    starts[k] = starts[k - 1];
+  starts[0] = 0;
+
+  /* each id's pairs of it and a number, by first use, with the number and
+     count of each, and each row's pair in place of its id. 'starts' gets
+     where each id's pairs start. */
+  memset(slots, 0, distinct * sizeof(uint32_t));
+  size_t n_pairs = 0;
+  for (size_t k = 0; k < n_keys; k++) {
+    size_t from = starts[k], to = starts[k + 1];
+    starts[k] = (uint32_t) n_pairs;
+    size_t first = n_pairs;
+    for (size_t j = from; j < to; j++) {
+      uint32_t i = by_id[j];
+      uint32_t number = h->symbols[i];
+      if (slots[number] == 0) {
+        h->pairs = grow(h->pairs, &h->pairs_room, 2 * (n_pairs + 1), sizeof(uint32_t));
+        h->pairs[2 * n_pairs] = number;
+        h->pairs[2 * n_pairs + 1] = 0;
+        slots[number] = (uint32_t) ++n_pairs;
+      }
+      h->pairs[2 * (slots[number] - 1) + 1]++;
+      rows[i] = slots[number] - 1;
+    }
+    for (size_t p = first; p < n_pairs; p++)
+      slots[h->pairs[2 * p]] = 0;
+  }
+  starts[n_keys] = (uint32_t) n_pairs;
+
+  /* each id's pairs in the order of its dictionary, and each pair's
+     position in it and the bits of its positions, one in the bits above
+     the other, in place of its count */
+  uint32_t* pairs = h->pairs;
+  h->order = grow(h->order, &h->order_room, 2 * n_pairs, sizeof(uint32_t));
+  uint32_t* order = h->order;
+  for (size_t p = 0; p < n_pairs; p++)
+    order[p] = (uint32_t) p;
+  uint64_t bits = 0;
+  size_t size = varint_size(n_keys);
+  for (size_t k = 0; k < n_keys; k++) {
+    uint32_t* group = order + starts[k];
+    size_t count = starts[k + 1] - starts[k];
+    sort_pairs(group, count, pairs, order + n_pairs);
+    unsigned width = position_bits(count);
+    for (size_t j = 0; j < count; j++) {
+      bits += (uint64_t) pairs[2 * group[j] + 1] * width;
+      pairs[2 * group[j] + 1] = (uint32_t) j << 5 | width;
+    }
+    size += varint_size(count);
+  }
+  unsigned bytes = number_bytes(distinct);
+  size += n_pairs * bytes + (size_t) ((bits + 7) / 8);
+
+  h->out = grow(h->out, &h->out_room, size, 1);
+  uint8_t* at = rws_encode_varint(h->out, n_keys);
+  for (size_t k = 0; k < n_keys; k++)
+    at = rws_encode_varint(at, starts[k + 1] - starts[k]);
+  for (size_t j = 0; j < n_pairs; j++) {
+    uint32_t number = pairs[2 * order[j]];
+    for (unsigned b = 0; b < bytes; b++)
+      *at++ = (uint8_t) (number >> (8 * b));
+  }
+
+  uint64_t held = 0;
+  unsigned have = 0;
+  for (size_t i = 0; i < n; i++) {
+    uint32_t code = pairs[2 * rows[i] + 1];
+    held |= (uint64_t) (code >> 5) << have;
+    have += code & 31;
+    while (have >= 8) {
+      *at++ = (uint8_t) held;
+      held >>= 8;
+      have -= 8;
+    }
+  }
+  if (have > 0)
+    *at++ = (uint8_t) held;
+  return size;
+}
+
+/*
+ * Code h->symbols, the numbers of h->chosen, with the dictionaries of the
+ * key 'key', and leave them in h->out, with their plan in h->chosen, if
+ * they come to under 'budget' bytes with their header. 'width' is as
+ * code_plan() takes it. Returns the bytes, or SIZE_MAX with h->out spent
+ * and h->chosen as it was.
+ */
+static size_t code_static(rws_writer* w, size_t n, unsigned width, unsigned key, size_t budget)
+{
+  rws_contexts* h = w->histories.contexts;
+  plan p = { 0 };
+  p.rows = n;
+  p.distinct = h->chosen.distinct;
+  p.levels = 1;
+  p.model = MODEL_STATIC;
+  p.picks[0] = key;
+  p.coded = encode_static(h, h->keys[key - 1].ids, n, p.distinct);
+
+  size_t header = header_size(&p);
+  uint64_t expanded = (uint64_t) n * width;
+  if (expanded > (uint64_t) p.coded * RWS_MAX_EXPANSION || header >= budget)
+    return SIZE_MAX;
+  size_t blocks = rws_binary_cost(w, h->out, p.coded, budget - header);
+  if (header + blocks >= budget || expanded > (uint64_t) blocks * RWS_MAX_EXPANSION)
+    return SIZE_MAX;
+
+  h->chosen = p;
+  return header + blocks;
+}
+
+/*
+ * Whether the logical, integer or double column 'data' written with a
+ * key's own dictionaries, and its distinct values, comes under 'best',
+ * what h->chosen takes or SIZE_MAX, and its blocks, by the margin.
+ * Returns the smaller size, with its plan in h->chosen. '*literal' is as
+ * rws_plan_contexts() takes it.
+ */
+static size_t plan_static(rws_writer* w, rws_contexts* h, const uint8_t* data, size_t n, unsigned width,
+                          size_t* literal, size_t best)
+{
+  unsigned keys[RWS_CONTEXT_KEYS];
+  unsigned n_keys = static_sample(h, &h->screen, n, keys);
+  if (n_keys == 0)
+    return best;
+  number_sample(h, &h->screen, data, width, NULL, NULL);
+  double bits;
+  unsigned key = choose_static(h, &h->screen, keys, n_keys, &bits);
+  if (key == 0)
+    return best;
+
+  if (!*literal)
+    *literal = rws_payload_cost(w, data, n * width, width, SIZE_MAX);
+  if (!within_reach(&h->screen, bits, n, *literal))
+    return best;
+
+  plan kept = h->chosen;
+  if (best != SIZE_MAX)
+    swap_kept(h);
+
+  plan* p = &h->chosen;
+  *p = (plan) { 0 };
+  p->rows = n;
+  p->distinct = number_values(h, data, n, width, n / DISTINCT_SHARE);
+  size_t size = SIZE_MAX;
+  if (p->distinct >= 2) {
+    size_t ceiling = best < *literal ? best : *literal;
+    size_t least = distinct_cost(w, data, width) + margin_for(*literal, n);
+    size_t coded = least < ceiling ? code_static(w, n, width, key, ceiling - least) : SIZE_MAX;
+    if (coded != SIZE_MAX)
+      size = coded + least;
+  }
+  if (size != SIZE_MAX)
+    return size;
+
+  if (best != SIZE_MAX) {
+    h->chosen = kept;
+    swap_kept(h);
+  }
+  return best;
+}
+
 /*
  * The size of a logical, integer or double column of a table, coded, if
  * that is smaller by MARGIN than its ordinary blocks, for
@@ -1608,12 +2199,17 @@ size_t rws_plan_contexts(rws_writer* w, const uint8_t* data, size_t n, unsigned 
     return SIZE_MAX;
 
   rws_contexts* h = w->histories.contexts;
-  rws_sample_savings saved = { 0 };
-  w->prediction.sample_savings = &saved;
-  size_t size = plan_numbers(w, h, data, data, n, width, literal, SIZE_MAX, VALUES, 0);
-  if (w->policy.try_context_steps && (kind == RWS_INT || kind == RWS_REAL))
-    size = plan_transform(w, h, data, n, kind, literal, size);
-  w->prediction.sample_savings = NULL;
+  size_t size = SIZE_MAX;
+  if (w->policy.try_contexts) {
+    rws_sample_savings saved = { 0 };
+    w->prediction.sample_savings = &saved;
+    size = plan_numbers(w, h, data, data, n, width, literal, SIZE_MAX, VALUES, 0);
+    if (w->policy.try_context_steps && (kind == RWS_INT || kind == RWS_REAL))
+      size = plan_transform(w, h, data, n, kind, literal, size);
+    w->prediction.sample_savings = NULL;
+  }
+  if (w->policy.try_static_dictionaries)
+    size = plan_static(w, h, data, n, width, literal, size);
   release_model(h);
   return size;
 }
@@ -1625,6 +2221,8 @@ static void write_header(rws_writer* w, const plan* p)
     w->versions |= RWS_VERSION_CONTEXT_STEPS;
   if (p->transform == DIFFERENCES)
     w->versions |= RWS_VERSION_DERIVED | (p->key > RWS_DERIVED_KEYS ? RWS_VERSION_MAPPED_KEYS : 0);
+  if (p->model & MODEL_STATIC)
+    w->versions |= RWS_VERSION_STATIC_DICTIONARIES;
 
   rws_put_varint(w, RWS_CONTEXT_MARKER);
   rws_put_varint(w, p->rows);
@@ -1645,7 +2243,7 @@ static void write_coded(rws_writer* w)
   rws_writer_flush(w, 1);
   rws_binary_blocks(w, h->out, h->chosen.coded);
   if (w->stats != NULL)
-    w->stats->values[RWS_STAT_contexts]++;
+    w->stats->values[h->chosen.model & MODEL_STATIC ? RWS_STAT_static_dictionaries : RWS_STAT_contexts]++;
 }
 
 /* Write the column that rws_plan_contexts() last planned. */
@@ -1695,12 +2293,45 @@ size_t rws_planned_index_blocks(rws_writer* w)
 
 /* The size of the indices of h->symbols coded, if that is smaller than
    'literal' by the margin, or SIZE_MAX. */
-static size_t code_indices(rws_writer* w, size_t n, size_t literal)
+static size_t code_indices(rws_writer* w, size_t n, size_t literal, unsigned key)
 {
   rws_contexts* h = w->histories.contexts;
-  size_t size = code_under(w, n, literal, sizeof(uint32_t));
+  size_t size = SIZE_MAX;
+  if (w->policy.try_contexts) {
+    size = code_under(w, n, literal, sizeof(uint32_t));
+    if (size != SIZE_MAX && !rws_context_saves(size, literal, n))
+      size = SIZE_MAX;
+  }
+
+  /* a key's own dictionaries, against the contexts if they won */
+  size_t margin = margin_for(literal, n);
+  if (key != 0 && margin < literal) {
+    plan kept = h->chosen;
+    if (size != SIZE_MAX)
+      swap_coded(h);
+    size_t coded = code_static(w, n, sizeof(uint32_t), key, size < literal - margin ? size : literal - margin);
+    if (coded != SIZE_MAX) {
+      size = coded;
+    } else if (size != SIZE_MAX) {
+      h->chosen = kept;
+      swap_coded(h);
+    }
+  }
   release_model(h);
-  return size != SIZE_MAX && rws_context_saves(size, literal, n) ? size : SIZE_MAX;
+  return size;
+}
+
+/* The key to try a column of strings with, as choose_static() gives it,
+   from the ids that 'table' gives its strings. */
+static unsigned screen_indices(rws_writer* w, const SEXP* strings, size_t n, const rws_table* table, double* bits)
+{
+  rws_contexts* h = w->histories.contexts;
+  unsigned keys[RWS_CONTEXT_KEYS];
+  unsigned n_keys = static_sample(h, &h->screen, n, keys);
+  if (n_keys == 0)
+    return 0;
+  number_sample(h, &h->screen, NULL, 0, strings, table);
+  return choose_static(h, &h->screen, keys, n_keys, bits);
 }
 
 /* Whether 'coded' bytes in place of 'literal' bytes of 'n' rows save the
@@ -1720,11 +2351,20 @@ bool rws_plan_context_indices(rws_writer* w, const SEXP* strings, size_t n, cons
   if (!worth_trying(w, n) || distinct < 2)
     return false;
 
+  /* Without contexts, only a key that the screen chooses makes the
+     blocks of the indices worth measuring. */
+  double bits = 0;
+  unsigned key = w->policy.try_static_dictionaries ? screen_indices(w, strings, n, table, &bits) : 0;
+  if (key == 0 && !w->policy.try_contexts)
+    return false;
+
   number_indices(w, strings, n, table, distinct);
   rws_sample_savings saved = { 0 };
   w->prediction.sample_savings = &saved;
   size_t literal = rws_planned_index_blocks(w);
-  size_t size = code_indices(w, n, literal);
+  if (key != 0 && !within_reach(&w->histories.contexts->screen, bits, n, literal))
+    key = 0;
+  size_t size = code_indices(w, n, literal, key);
   w->prediction.sample_savings = NULL;
   return size != SIZE_MAX;
 }
@@ -1753,7 +2393,7 @@ size_t rws_plan_context_labels(rws_writer* w, const SEXP* strings, size_t n, con
     return SIZE_MAX;
 
   number_indices(w, strings, n, table, distinct);
-  return code_indices(w, n, references);
+  return code_indices(w, n, references, 0);
 }
 
 /* The header of the dictionary that rws_plan_context_indices() planned,
@@ -1791,8 +2431,12 @@ size_t rws_context_shape(rws_reader* r, rws_context_plan* shape, uint8_t kind)
   unsigned levels = rws_get_u8(r);
   unsigned transform = (model & MODEL_TRANSFORM) >> TRANSFORM_SHIFT;
   if (!key_rows(rows) || distinct == 0 || distinct > rows ||
-      (model & ~(unsigned) (MODEL_WEIGHT | MODEL_ALL_LEVELS | MODEL_TRANSFORM)) ||
+      (model & ~(unsigned) (MODEL_WEIGHT | MODEL_ALL_LEVELS | MODEL_TRANSFORM | MODEL_STATIC)) ||
       (model & MODEL_WEIGHT) == MODEL_WEIGHT || levels > RWS_CONTEXT_LEVELS)
+    rws_corrupt("invalid coded column");
+  /* a key's own dictionaries have the one key, and nothing else of a model */
+  bool dictionaries = (model & MODEL_STATIC) != 0;
+  if (dictionaries && (!(r->block_versions & RWS_VERSION_STATIC_DICTIONARIES) || model != MODEL_STATIC || levels != 1))
     rws_corrupt("invalid coded column");
   if (transform != VALUES && (!(r->block_versions & RWS_VERSION_CONTEXT_STEPS) || transform > DIFFERENCES ||
                               (kind != RWS_INT && kind != RWS_REAL)))
@@ -1801,7 +2445,7 @@ size_t rws_context_shape(rws_reader* r, rws_context_plan* shape, uint8_t kind)
   const rws_contexts* h = r->histories.contexts;
   for (unsigned j = 0; j < levels; j++) {
     uint64_t pick = rws_get_varint(r);
-    if (pick != 0 && (h == NULL || pick > h->kept || h->keys[pick - 1].rows != rows))
+    if ((pick != 0 || dictionaries) && (h == NULL || pick == 0 || pick > h->kept || h->keys[pick - 1].rows != rows))
       rws_corrupt("invalid context key");
     shape->picks[j] = (unsigned) pick;
   }
@@ -1816,8 +2460,11 @@ size_t rws_context_shape(rws_reader* r, rws_context_plan* shape, uint8_t kind)
       rws_corrupt("invalid derived key");
   }
 
+  /* The range coder starts with eight bytes. Dictionaries take a count
+     of ids and one of numbers at the least. */
   uint64_t coded = rws_get_varint(r);
-  if (coded < 8 || coded > r->input_size || rows * sizeof(uint32_t) > coded * (uint64_t) RWS_MAX_EXPANSION)
+  if (coded < (dictionaries ? 2 : 8) || coded > r->input_size ||
+      rows * sizeof(uint32_t) > coded * (uint64_t) RWS_MAX_EXPANSION)
     rws_corrupt("invalid coded column");
 
   shape->rows = (size_t) rows;
@@ -1826,6 +2473,89 @@ size_t rws_context_shape(rws_reader* r, rws_context_plan* shape, uint8_t kind)
   shape->levels = levels;
   shape->coded = (size_t) coded;
   return (size_t) rows;
+}
+
+static uint64_t take_varint(const uint8_t** at, const uint8_t* end)
+{
+  uint64_t value = 0;
+  for (int shift = 0; shift < 35; shift += 7) {
+    if (*at == end)
+      break;
+    uint8_t byte = *(*at)++;
+    value |= (uint64_t) (byte & 0x7f) << shift;
+    if ((byte & 0x80) == 0)
+      return value;
+  }
+  rws_corrupt("invalid coded column");
+}
+
+/* Decode into h->symbols the numbers of a column of a key's own
+   dictionaries, from the coded bytes in h->out. */
+static void decode_static(rws_contexts* h, const rws_context_plan* shape)
+{
+  size_t n = shape->rows;
+  const uint8_t* at = h->out;
+  const uint8_t* end = at + shape->coded;
+  uint64_t n_keys = take_varint(&at, end);
+  if (n_keys == 0 || n_keys > n)
+    rws_corrupt("invalid coded column");
+
+  /* where each id's numbers start, and how many it has with the bits of
+     a position among them, one above the other; then the numbers */
+  h->pairs = grow(h->pairs, &h->pairs_room, 2 * n_keys, sizeof(uint32_t));
+  uint64_t total = 0;
+  for (size_t k = 0; k < n_keys; k++) {
+    uint64_t count = take_varint(&at, end);
+    if (count == 0 || count > shape->distinct)
+      rws_corrupt("invalid coded column");
+    h->pairs[2 * k] = (uint32_t) total;
+    h->pairs[2 * k + 1] = (uint32_t) count << 5 | position_bits(count);
+    total += count;
+    if (total > n)
+      rws_corrupt("invalid coded column");
+  }
+
+  unsigned bytes = number_bytes(shape->distinct);
+  if ((uint64_t) (end - at) < total * bytes)
+    rws_corrupt("invalid coded column");
+  h->pairs = grow(h->pairs, &h->pairs_room, 2 * n_keys + total, sizeof(uint32_t));
+  const uint32_t* dictionaries = h->pairs;
+  uint32_t* numbers = h->pairs + 2 * n_keys;
+  for (size_t j = 0; j < total; j++) {
+    uint32_t number = 0;
+    for (unsigned b = 0; b < bytes; b++)
+      number |= (uint32_t) *at++ << (8 * b);
+    if (number >= shape->distinct)
+      rws_corrupt("invalid coded column");
+    numbers[j] = number;
+  }
+
+  h->rows = grow(h->rows, &h->rows_room, n, sizeof(uint32_t));
+  const uint32_t* rows = h->rows;
+  if (number_keys(h, h->keys[shape->picks[0] - 1].ids, n, h->rows) != n_keys)
+    rws_corrupt("invalid coded column");
+
+  uint32_t* symbols = h->symbols;
+  uint64_t held = 0;
+  unsigned have = 0;
+  for (size_t i = 0; i < n; i++) {
+    const uint32_t* dictionary = dictionaries + 2 * (size_t) rows[i];
+    unsigned width = dictionary[1] & 31;
+    while (have < width) {
+      if (at == end)
+        rws_corrupt("invalid coded column");
+      held |= (uint64_t) *at++ << have;
+      have += 8;
+    }
+    uint32_t position = (uint32_t) held & (((uint32_t) 1 << width) - 1);
+    held >>= width;
+    have -= width;
+    if (position >= dictionary[1] >> 5)
+      rws_corrupt("invalid coded column");
+    symbols[i] = numbers[dictionary[0] + position];
+  }
+  if (at != end || held != 0)
+    rws_corrupt("invalid coded column");
 }
 
 /* Decode the numbers of a column, from the coded bytes that come next.
@@ -1838,18 +2568,22 @@ const uint32_t* rws_read_context_symbols(rws_reader* r, const rws_context_plan* 
   rws_get_bytes(r, h->out, shape->coded);
   h->symbols = grow(h->symbols, &h->symbols_room, shape->rows, sizeof(uint32_t));
 
-  plan p = { shape->levels, { 0 }, shape->model, shape->rows, shape->distinct, shape->coded, VALUES, 0 };
-  coding k = coding_of(&p, shape->model);
-  for (unsigned j = 0; j < shape->levels; j++)
-    k.ids[j] = shape->picks[j] ? h->keys[shape->picks[j] - 1].ids : NULL;
+  if (shape->model & MODEL_STATIC) {
+    decode_static(h, shape);
+  } else {
+    plan p = { shape->levels, { 0 }, shape->model, shape->rows, shape->distinct, shape->coded, VALUES, 0 };
+    coding k = coding_of(&p, shape->model);
+    for (unsigned j = 0; j < shape->levels; j++)
+      k.ids[j] = shape->picks[j] ? h->keys[shape->picks[j] - 1].ids : NULL;
 
-  coder c = { DECODE, 0, ~UINT64_C(0), 0, h->out, shape->coded, 0, 1, 1, 0, INFINITY };
-  for (int i = 0; i < 8; i++)
-    c.code = (c.code << 8) | take(&c);
-  run(h, &k, h->symbols, shape->rows, &c, DECODE);
+    coder c = { DECODE, 0, ~UINT64_C(0), 0, h->out, shape->coded, 0, 1, 1, 0, INFINITY };
+    for (int i = 0; i < 8; i++)
+      c.code = (c.code << 8) | take(&c);
+    run(h, &k, h->symbols, shape->rows, &c, DECODE);
+    if (c.at != shape->coded)
+      rws_corrupt("invalid coded column");
+  }
   release_model(h);
-  if (c.at != shape->coded)
-    rws_corrupt("invalid coded column");
 
   /* a writer uses every distinct value */
   uint32_t highest = 0;

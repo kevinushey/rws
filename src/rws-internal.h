@@ -285,6 +285,7 @@ void rws_unshuffle(const uint8_t* restrict source, uint8_t* restrict dest, size_
   X(sorted_rows) \
   X(qr_steps) \
   X(contexts) \
+  X(static_dictionaries) \
   X(context_steps) \
   X(context_differences) \
   X(dominant_bytes) \
@@ -606,6 +607,7 @@ typedef struct rws_compression_policy {
   bool try_selections;
   bool try_contexts;
   bool try_context_steps;
+  bool try_static_dictionaries;
   bool text_zstd;   /* compare level 6 on text and metadata */
   rws_search plain_frames; /* compare an unshuffled frame; see try_unshuffled() */
   rws_search try_records;
