@@ -25,20 +25,29 @@ rws saves and loads R workspaces and single R objects. It is designed to:
 We analyzed delays on flights leaving New York in 2013. The workspace
 includes the data, two ggplots and two linear models. Compared with
 base R's `save.image()` and `load()`, rws with its default settings
-saved this workspace **about 50× faster**, loaded it **26× faster**
+saved this workspace **about 48× faster**, loaded it **26× faster**
 and wrote a **76% smaller file**.
 
 | Method | Save | Load | File size | Sharing after loading |
 |:-------|-----:|-----:|----------:|:---------------------:|
-| `save.image()` | 9.853 s | 1.297 s | 100.12 MB | No |
-| qs2 `qs_save()` | 0.886 s | 0.512 s | 95.35 MB | No |
-| `rws_save(compress = "fast")` | 0.146 s | 0.069 s | 65.11 MB | Yes |
-| `rws_save()` | 0.199 s | 0.049 s | 23.56 MB | Yes |
-| `rws_save(compress = "compact")` | 1.417 s | 0.213 s | 8.22 MB | Yes |
+| `save.image()` | 10.027 s | 1.346 s | 100.12 MB | No |
+| qs2 (default) | 0.896 s | 0.517 s | 95.35 MB | No |
+| qs2 (4 threads) | 0.283 s | 0.321 s | 95.35 MB | No |
+| qs2 (4 threads, level 22) | 22.869 s | 0.331 s | 73.83 MB | No |
+| `rws_save(compress = "fast")` | 0.155 s | 0.073 s | 65.11 MB | Yes |
+| `rws_save()` | 0.210 s | 0.051 s | 23.56 MB | Yes |
+| `rws_save(compress = "compact")` | 1.499 s | 0.226 s | 8.22 MB | Yes |
 
-The table shows median times over three runs on an Apple silicon Mac
-with R 4.6.1. After loading the `.rws` file, both plots still share the
-training table and both models still share its departure delays.
+Times are medians of three runs on an Apple silicon Mac with R 4.6.1.
+Each method saved the same ten objects and loaded them into a fresh
+environment. We checked whether both plots still shared the training
+table and both models still shared its departure delays.
+
+For qs2 0.5.0, we timed gathering the objects into a named list,
+saving it with `qs_save()` and restoring the workspace with `qs_readm()`.
+At the default compression level of 3, moving from one to four threads
+cut qs2's save time by 68% at the same file size. rws used one thread
+in all three modes.
 
 We also tried stronger compression. `save.image(compress = "xz")`
 wrote 38.63 MB. In a separate run, writing the 410 MB uncompressed
@@ -46,19 +55,19 @@ wrote 38.63 MB. In a separate run, writing the 410 MB uncompressed
 one thread) took 66.4 s and produced a 36.45 MB file. The smallest
 archive we made from the same `.RData` file was 32.73 MB with 7-Zip
 (LZMA2, 256 MiB dictionary). In compact mode, rws wrote **8.22 MB
-in 1.42 s**, about a quarter of that size.
+in 1.50 s**, about a quarter of that size.
 
-To repeat the comparison with `save.image()`, install rws and run this
-from the repository root. The script installs any missing packages for
-the analysis.
+To reproduce the table, install rws and run this from the repository
+root. The script installs any missing benchmark packages. The four-thread
+runs require a build of qs2 with TBB support.
 
 ```sh
-Rscript --vanilla tools/benchmark.R 3
+Rscript --vanilla tools/benchmark.R 3 --qs2
 ```
 
-Omit `3` for a single run. The
+Omit `--qs2` to compare just rws and base R, or `3` for a single run. The
 [full benchmark](https://github.com/kevinushey/rws/blob/main/tools/benchmark.Rmd)
-also covers qs2 and other workspaces.
+covers additional workspaces.
 
 
 ## Installation
