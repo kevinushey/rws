@@ -5,7 +5,7 @@ test_that("a transposed matrix reuses data but retains its own aliases and attri
     b <- t(a)
     dimnames(b) <- list(paste0("r", seq_len(nrow(b))), NULL)
     attr(a, "units") <- "ms"
-    for (mode in c("balanced", "compact")) {
+    for (mode in c("fast", "balanced", "compact")) {
       for (v in list(list(a, b, b, a), list(b, a, a, b))) {
         bytes <- rws_serialize(v, mode)
         expect_true(has_feature(bytes, "transpose"))
@@ -33,7 +33,7 @@ test_that("a matrix whose dim is a compact sequence takes part in transposes", {
   dim(a) <- 200:201
   skip_if_not(is_altrep(dim(a)))
   b <- t(a)
-  for (mode in c("balanced", "compact")) {
+  for (mode in c("fast", "balanced", "compact")) {
     for (v in list(list(a, b), list(b, a))) {
       bytes <- rws_serialize(v, mode)
       expect_true(has_feature(bytes, "transpose"))
@@ -64,7 +64,7 @@ test_that("the writer checks every transposed bit and prefers ordinary reuse", {
   a <- matrix(runif(8192), 128)
   a[2:6] <- c(special, NA_real_, Inf)
   b <- t(a)
-  for (mode in c("balanced", "compact")) {
+  for (mode in c("fast", "balanced", "compact")) {
     bytes <- rws_serialize(list(a, b), mode)
     expect_true(has_feature(bytes, "transpose"))
     out <- rws_unserialize(bytes)
@@ -90,10 +90,11 @@ test_that("the writer checks every transposed bit and prefers ordinary reuse", {
     expect_false(has_feature(rws_serialize(list(as.vector(a), b), mode), "transpose"))
   }
   Sys.setenv(RWS_TRANSPOSE = 1)
-  for (mode in c("none", "fast"))
-    expect_false(has_feature(rws_serialize(list(a, b), mode), "transpose"))
+  expect_false(has_feature(rws_serialize(list(a, b), "none"), "transpose"))
+  expect_true(has_feature(rws_serialize(list(a, b), "fast"), "transpose"))
   Sys.setenv(RWS_DEDUP_PAYLOADS = 0)
-  expect_false(has_feature(rws_serialize(list(a, b), "compact"), "transpose"))
+  for (mode in c("fast", "balanced", "compact"))
+    expect_false(has_feature(rws_serialize(list(a, b), mode), "transpose"))
 })
 
 test_that("slot numbering survives skipped snapshots, callbacks and ring wraparound", {
@@ -104,7 +105,7 @@ test_that("slot numbering survives skipped snapshots, callbacks and ring wraparo
   b <- t(a)
   small <- a[-1, ]
   earlier <- runif(2048)
-  for (mode in c("balanced", "compact")) {
+  for (mode in c("fast", "balanced", "compact")) {
     expect_false(has_feature(rws_serialize(list(small, t(small)), mode), "transpose"))
     v <- list(earlier, prefix, a, base::sum, runif(2048), b, b[])
     bytes <- rws_serialize(v, mode)
@@ -181,7 +182,7 @@ test_that("only the first candidate passing the transpose sample gets a full com
   scope_envvars(compression_switches)
   set.seed(377)
   a <- matrix(runif(8192L), 128L)
-  for (mode in c("balanced", "compact")) {
+  for (mode in c("fast", "balanced", "compact")) {
     # A change at the first probe rejects the newer matrix cheaply.
     # The matching older matrix can still supply the transpose.
     v <- list(a, replace(a, 1L, -1), t(a))

@@ -389,7 +389,7 @@ local(envir = attach(list(threads = params$threads, iterations = params$iteratio
       path <- file.path(dir, "encodings.rws")
       # Fast mode ignores every other switch.
       switches <- list(
-        fast = "RWS_STRING_DELTAS",
+        fast = c("RWS_STRING_DELTAS", "RWS_DEDUP_PAYLOADS", "RWS_TRANSPOSE"),
         balanced = encodings$switch,
         compact = encodings$switch
       )
@@ -760,7 +760,7 @@ Some switches also turn off the encodings that depend on them, and their
 rows count what the group saves. `RWS_DEDUP_PAYLOADS=0` also turns off
 transposed matrices, and `RWS_MATRIX_ROWS=0` both row dictionaries and
 wide matrices, but not replayed QR matrices.
-Fast mode ignores every switch but `RWS_STRING_DELTAS`.
+Fast mode honors `RWS_STRING_DELTAS`, `RWS_DEDUP_PAYLOADS` and `RWS_TRANSPOSE`.
 Balanced mode leaves several encodings off unless their switch is 1, so
 they never change its files. The outlier plan and subdivision have no
 switch. The
@@ -808,12 +808,10 @@ encoding_summary |>
 Each cell gives the number of workspaces whose file changed with the
 switch at 0, the bytes the switch saved in all of them together, and
 what share that is of their size with the switch at 0. The plot gives
-that share for each workspace in the two modes with more than one
-switch.
+that share for each workspace and mode.
 
 ```{r encoding-plot, fig.width = 12, fig.height = 14}
 corpus_encodings |>
-  filter(mode != "fast") |>
   left_join(encodings, by = "switch") |>
   mutate(
     encoding = factor(encoding, rev(encodings$encoding)),
@@ -823,7 +821,7 @@ corpus_encodings |>
   ggplot(aes(workspace, encoding, fill = share)) +
   geom_tile(colour = "white") +
   geom_text(aes(label = if_else(is.na(share), "", scales::percent(share, accuracy = 0.1))), size = 2.5) +
-  facet_wrap(vars(mode), ncol = 1) +
+  facet_grid(rows = vars(mode), scales = "free_y", space = "free_y") +
   scale_fill_gradient2(labels = scales::label_percent(), na.value = "grey95") +
   labs(x = NULL, y = NULL, fill = "Saved") +
   theme(axis.text.x = element_text(angle = 45, hjust = 1))

@@ -240,10 +240,9 @@ After the trial of its values, a column of whole numbers has one more:
    smaller than the values coded, or than the blocks by the same
    margin.
 
-Differences are tried only where the derived history is kept: in
-compact mode, or in balanced mode with `RWS_DERIVED=1`. Then a reader
-keeps the same keys, which a file of differences tells it to by setting
-bit 25.
+Differences use the derived history, which balanced and compact modes
+keep unless `RWS_DERIVED=0`. A file of differences sets bit 25 so the
+reader keeps the same keys.
 
 ## Measurements
 

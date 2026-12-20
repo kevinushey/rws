@@ -1,8 +1,8 @@
 # Sharing row selections across data frames
 
-Compact mode looks for a common selection in earlier integer and double
-columns. Set `RWS_ROW_MAPS=0` to skip this trial or `RWS_ROW_MAPS=1` to
-try it in balanced mode. Fast and uncompressed writes skip it. Readers
+Balanced and compact modes look for a common selection in earlier integer
+and double columns. Set `RWS_ROW_MAPS=0` to skip this trial. Fast and
+uncompressed writes skip it. Readers
 need no switch. A file uses feature bit 35 only when it contains a row
 map, and bit 36 only when it pins the sources of one (see below), so
 older readers reject such a file before restoring any bindings.

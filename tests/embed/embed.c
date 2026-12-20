@@ -294,14 +294,13 @@ static const struct {
   { RWS_COMPRESS_COMPACT, "compact" },
 };
 
-/* In the flags byte, bit 0 marks compression and bit 5 payload reuse,
-   which fast mode never looks for and compact mode always does.
-   'balanced' is what balanced mode's sample finds in 'object'. Where the
+/* In the flags byte, bit 0 marks compression and bit 5 payload reuse.
+   'balanced' and 'fast' give the flags expected for those modes. Where the
    R package is there to compare with, each mode must also write what
    the R function writes in the same mode. */
-static int compression_case_fails(SEXP object, int balanced)
+static int compression_case_fails(SEXP object, int balanced, int fast)
 {
-  const int expected[] = { 0x00, balanced, 0x01, 0x21 };
+  const int expected[] = { 0x00, balanced, fast, 0x21 };
   SEXP env = PROTECT(new_workspace());
   Rf_defineVar(Rf_install("object"), object, env);
   int compare = getenv("RWS_TEST_PACKAGE") != NULL;
@@ -396,8 +395,12 @@ static int compression_fails(void)
     "list(list(x, x[]), list(x, replace(x, 100L, -1L), x[])) })",
     R_BaseEnv
   ));
-  int failed = compression_case_fails(VECTOR_ELT(cases, 0), 0x21)
-    || compression_case_fails(VECTOR_ELT(cases, 1), 0x01);
+  int failed = compression_case_fails(VECTOR_ELT(cases, 0), 0x21, 0x21)
+    || compression_case_fails(VECTOR_ELT(cases, 1), 0x01, 0x01);
+  /* Only balanced mode can switch from the sample to the full search. */
+  evaluate("Sys.setenv(RWS_DEDUP_PAYLOADS = '1')", R_BaseEnv);
+  failed |= compression_case_fails(VECTOR_ELT(cases, 1), 0x21, 0x01);
+  evaluate("Sys.unsetenv('RWS_DEDUP_PAYLOADS')", R_BaseEnv);
   UNPROTECT(1);
   return failed;
 }
@@ -744,6 +747,41 @@ static int fast_poll_fails(void)
   return failed;
 }
 
+/* A fast file write can poll between blocks of an oversized vector,
+   but must finish a reusable vector and its history before the hook.
+   The hook changes both ends so we can tell when the poll ran. */
+static int fast_file_poll_fails(int oversized)
+{
+  SEXP env = PROTECT(new_workspace());
+  evaluate("path <- tempfile(fileext = '.rws')", env);
+  const char* path = CHAR(STRING_ELT(Rf_eval(Rf_install("path"), env), 0));
+  SEXP input = PROTECT(evaluate(oversized ?
+    "list(raw(2^24 + 2^20))" :
+    "local({ x <- raw(2^20); list(raw(2^24 - 2^19), x, x[]) })", env));
+  int index = oversized ? 0 : 1;
+  event_target = VECTOR_ELT(input, index);
+  event_called = 0;
+  rws_options fast = { RWS_COMPRESS_FAST };
+  start_hook(change_ends);
+  rws_write(input, path, &fast);
+  stop_hook();
+  event_target = R_NilValue;
+
+  SEXP out = PROTECT(rws_read(path));
+  SEXP header = PROTECT(evaluate("readBin(path, 'raw', 32L)", env));
+  evaluate("unlink(path)", env);
+  SEXP x = VECTOR_ELT(out, index);
+  int failed = !event_called || RAW(x)[0] != 0 || RAW(x)[XLENGTH(x) - 1] != oversized;
+  if (!oversized) {
+    SEXP copy = VECTOR_ELT(out, 2);
+    failed |= !(header_features(header) & 0x20) || x == copy || !R_compute_identical(x, copy, 0);
+  }
+  if (failed)
+    printf("FAILED: fast file poll for a %s vector\n", oversized ? "large" : "reusable");
+  UNPROTECT(4);
+  return failed;
+}
+
 static SEXP drop_env;
 
 static void drop_value(void)
@@ -759,7 +797,7 @@ static void drop_value(void)
   );
 }
 
-/* A file writer in fast mode polls between blocks of a vector, so R code
+/* Without payload reuse a fast file writer polls between blocks, so R code
    can drop the last reference to it while the rest is still to be read.
    The padding puts the poll there, as in fast_poll_fails(). */
 static int fast_drop_fails(void)
@@ -1009,9 +1047,9 @@ static int poll_kinds_fail(void)
 
   /* Disabling payload reuse leaves borrowing and prediction enabled. */
   evaluate("Sys.setenv(RWS_DEDUP_PAYLOADS = '0')", R_BaseEnv);
-  int failed = poll_cases_fail();
+  int failed = poll_cases_fail() || fast_drop_fails();
   evaluate("Sys.unsetenv('RWS_DEDUP_PAYLOADS')", R_BaseEnv);
-  return failed || fast_poll_fails() || fast_drop_fails();
+  return failed || fast_poll_fails() || fast_file_poll_fails(0) || fast_file_poll_fails(1);
 }
 
 #if defined(FE_DOWNWARD) && defined(FE_TONEAREST)

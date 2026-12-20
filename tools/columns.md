@@ -2,14 +2,13 @@
 
 Compact mode tries all four methods by default, along with
 [alignment and numeric prediction](prediction.md). Set a switch to
-`0` to disable that method in compact mode. This example adds the
-column methods to the balanced defaults, which already sample
-blocks for integer differences, byte alignment and numeric prediction.
+`0` to disable that method. Balanced mode already tries derived columns.
+This example adds grouping, linear prediction and mixed radix.
 
 ```r
-Sys.setenv(RWS_GROUP = "1", RWS_LINEAR = "1", RWS_RADIX = "1", RWS_DERIVED = "1")
+Sys.setenv(RWS_GROUP = "1", RWS_LINEAR = "1", RWS_RADIX = "1")
 rws::rws_save("workspace.rws", compress = TRUE)
-Sys.unsetenv(c("RWS_GROUP", "RWS_LINEAR", "RWS_RADIX", "RWS_DERIVED"))
+Sys.unsetenv(c("RWS_GROUP", "RWS_LINEAR", "RWS_RADIX"))
 ```
 
 Only a smaller block, counting headers, can replace the current winner.
@@ -177,7 +176,7 @@ was given can stay within its reach, and R code runs at more points of a
 load than a reader could copy at, down to the event handlers of each
 look for an interrupt.
 
-In compact mode a table that is a selection of the rows of an earlier one
+In balanced and compact modes a table that selects rows of an earlier one
 usually takes a [row map](row-maps.md). Its columns go into a second
 history of up to 32 keys within another 24 MiB, also oldest first, so
 that a model fit to the table can use its response as a key. They never

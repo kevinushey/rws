@@ -1,21 +1,21 @@
 # Repeated atomic data
 
-Balanced mode samples vectors for repeated data. Compact mode uses the
+Fast and balanced modes sample vectors for repeated data. Compact mode uses the
 full search. Set `RWS_DEDUP_PAYLOADS=0` to disable either search or
 `RWS_DEDUP_PAYLOADS=1` to use the full search in balanced mode. Fast
-and uncompressed writes skip both searches.
+mode always uses the sample when enabled. Uncompressed writes skip both.
 
 ## Selecting a candidate
 
 The writer and reader keep up to 256 payloads in stream order. Each
 literal logical, integer, double, complex or raw payload from 16 KiB
 through the entire byte budget takes the next slot before its attributes.
-The budget is 16 MiB in both modes.
+The budget is 16 MiB in all three modes.
 Evict the oldest entries until both the new payload and its slot fit.
 Oversized vectors, aliases and references leave the ring alone. The
 fingerprint search checks occupied slots from newest to oldest.
 
-- Balanced mode fingerprints nine eight-byte words from the start
+- The sampled search fingerprints nine eight-byte words from the start
   through the end of each payload.
   It checks the newest candidate with a matching type, length and
   fingerprint. This limits the cost to one full comparison even when
@@ -27,11 +27,11 @@ fingerprint search checks occupied slots from newest to oldest.
 Either search borrows the original bytes of its candidates, and the
 reader copies them.
 
-After checking for equality, both modes can also search the same
+After checking for equality, all three modes can also search the same
 history for a [transposed matrix](matrix-transpose.md). Transposed
 references set bit 33. Ordinary equal-data references set bit 5.
 
-Both modes skip payload reuse inside a `data.table`, including its
+All three modes skip payload reuse inside a `data.table`, including its
 list columns and attributes. Each eligible literal there still
 advances the ring and counts against the byte budget. An extracted
 column has no reliable marker of its origin. Before inspecting
@@ -42,11 +42,12 @@ borrows. Each is copied at most once. The writer only visits the entries
 added since the previous callback that are still in the ring. A save
 with no callback after its first candidate copies none of them.
 
-Even with `RWS_DEDUP_PAYLOADS=0`, balanced and compact modes finish
-copying borrowed blocks before callbacks can change their source
-vectors. Interrupt checks wait until the current atomic vector and
-its prediction history are complete. This can delay an interrupt
-while a large vector is being written.
+All modes finish copying borrowed blocks before callbacks can change
+their source vectors. A fast file write defers interrupts until the
+current vector is complete only if it can enter the payload history.
+For example, the writer still checks between blocks of a vector over
+16 MiB. Balanced and compact modes must also finish their prediction
+histories, even with `RWS_DEDUP_PAYLOADS=0`.
 
 ## A reference as a column key
 
