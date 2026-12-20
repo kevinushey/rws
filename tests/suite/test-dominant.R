@@ -38,6 +38,20 @@ test_that("dominant blocks preserve repeated exceptions and leave constants alon
   expect_false(has_feature(rws_serialize(numeric(length(x)), "compact"), "dominant"))
 })
 
+test_that("the literal competes with a row dictionary on the same terms", {
+  scope_envvars(compression_switches)
+  set.seed(503)
+  x <- matrix(0L, 65536L, 2L)
+  x[sample.int(nrow(x), 3000L)] <- 1:3000
+  # The sorted dictionary's index is the first column itself.
+  bytes <- rws_serialize(x, "compact")
+  Sys.setenv(RWS_MATRIX_ROWS = 0)
+  literal <- rws_serialize(x, "compact")
+  expect_true(has_feature(literal, "dominant"))
+  expect_identical(bytes, literal)
+  expect_false(has_feature(bytes, "matrix_rows"))
+})
+
 test_that("a dominant row index cannot exceed the reader's expansion limit", {
   scope_envvars(compression_switches)
   set.seed(503)

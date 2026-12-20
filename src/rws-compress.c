@@ -1358,8 +1358,7 @@ static size_t encode_dominant(
 }
 
 typedef enum block_target {
-  MEASURE_PAYLOAD, /* literal estimate, no stream or interrupt effects */
-  MEASURE_MATRIX,  /* exact block sizes for the expansion limit */
+  MEASURE_PAYLOAD, /* no stream or interrupt effects */
   EMIT_BLOCK,
   EMIT_STABLE,    /* the input may be borrowed until commit */
   EMIT_BINARY     /* no text, and so no text trial, as when measured */
@@ -1401,7 +1400,7 @@ static size_t process_block(
   block_target target
 ) {
   rws_block_workspace* space = &w->workspace;
-  bool emit = target != MEASURE_PAYLOAD && target != MEASURE_MATRIX;
+  bool emit = target != MEASURE_PAYLOAD;
   bool stable = target == EMIT_STABLE;
   rws_diagnostics* stats = emit ? w->stats : NULL;
   if (emit)
@@ -1759,6 +1758,18 @@ static size_t process_block(
       consider_filter(&search, dest, size, RWS_CODEC_STORED, filter, NULL);
   }
 
+  /* While screening contexts, keep the original literal estimate.
+     Lowering it can rule out a smaller coded column on its margin.
+     Matrix layouts and recycled tables need the actual block size. */
+  if (w->policy.try_dominant && !w->prediction.group_savings && rws_is_element_width(width) &&
+      n >= RWS_FILTER_MIN_SIZE && search.best.size) {
+    uint8_t* dest = search.best.data == buffer ? second : buffer;
+    uint8_t* scratch = search.best.data == third ? second : third;
+    size_t size = encode_dominant(space, data, n, width, dest, scratch);
+    unsigned filter = width == 4 ? RWS_FILTER_DOMINANT4 : RWS_FILTER_DOMINANT8;
+    consider_filter(&search, dest, size, RWS_CODEC_STORED, filter, NULL);
+  }
+
   /* Recycled tables come last. What they are tried against is then what
      the block takes without them, the trials above choose and remember
      the same with tables or without, and a block takes no more with
@@ -1769,18 +1780,6 @@ static size_t process_block(
     uint8_t* dest = candidate_buffer(&search);
     size_t size = rws_encode_recycled(w, data, n, width, dest);
     consider_filter(&search, dest, size, RWS_CODEC_STORED, RWS_FILTER_COLUMNS8, NULL);
-  }
-
-  /* Lowering a literal estimate can rule out a smaller context-coded
-     column on its margin. A matrix layout, on the other hand, must
-     measure every winning byte to enforce the expansion limit. */
-  if (target != MEASURE_PAYLOAD && w->policy.try_dominant && rws_is_element_width(width) &&
-      n >= RWS_FILTER_MIN_SIZE && search.best.size) {
-    uint8_t* dest = search.best.data == buffer ? second : buffer;
-    uint8_t* scratch = search.best.data == third ? second : third;
-    size_t size = encode_dominant(space, data, n, width, dest, scratch);
-    unsigned filter = width == 4 ? RWS_FILTER_DOMINANT4 : RWS_FILTER_DOMINANT8;
-    consider_filter(&search, dest, size, RWS_CODEC_STORED, filter, NULL);
   }
 
   best = search.best;
@@ -1975,28 +1974,12 @@ size_t rws_binary_cost(rws_writer* w, const uint8_t* data, size_t n, size_t limi
   return bytes;
 }
 
-static size_t measure_payload(
-  rws_writer* w,
-  const uint8_t* data,
-  size_t n,
-  unsigned width,
-  size_t limit,
-  block_target target
-) {
+size_t rws_payload_cost(rws_writer* w, const uint8_t* data, size_t n, unsigned width, size_t limit)
+{
   rws_prediction saved = w->prediction;
   bool pending = w->poll_pending;
-  size_t bytes = process_payload(w, data, n, width, target, limit);
+  size_t bytes = process_payload(w, data, n, width, MEASURE_PAYLOAD, limit);
   w->poll_pending = pending;
   w->prediction = saved;
   return bytes + saved.recycled.cost;
-}
-
-size_t rws_payload_cost(rws_writer* w, const uint8_t* data, size_t n, unsigned width, size_t limit)
-{
-  return measure_payload(w, data, n, width, limit, MEASURE_PAYLOAD);
-}
-
-size_t rws_matrix_cost(rws_writer* w, const uint8_t* data, size_t n, unsigned width)
-{
-  return measure_payload(w, data, n, width, SIZE_MAX, MEASURE_MATRIX);
 }

@@ -1562,13 +1562,19 @@ static size_t plan_transform(rws_writer* w, rws_contexts* h, const uint8_t* data
  * The size of a logical, integer or double column of a table, coded, if
  * that is smaller by MARGIN than its ordinary blocks, for
  * rws_write_contexts() to write; or SIZE_MAX. '*literal' is the size of
- * the blocks if an earlier trial measured them, or zero, and gets it if
- * this trial measures them.
+ * the blocks if an earlier trial measured them, or zero. Cache this
+ * trial's measurement only if it includes every enabled block search.
  */
 size_t rws_plan_contexts(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t kind, size_t* literal)
 {
   if (!worth_trying(w, n))
     return SIZE_MAX;
+
+  /* The context screen leaves out dominant values. Keep that estimate
+     local so a later dictionary or mask measures the actual blocks. */
+  size_t estimate = *literal;
+  if (w->policy.try_dominant)
+    literal = &estimate;
 
   rws_contexts* h = w->histories.contexts;
   size_t saved = 0;
