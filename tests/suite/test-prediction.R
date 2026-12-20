@@ -126,6 +126,28 @@ test_that("tuple keys preserve exceptions, dictionary ids, sharing and attribute
   expect_true(identical(x, out$x, num.eq = FALSE, single.NA = FALSE))
 })
 
+test_that("compact lookup keeps a triple that wins late in the sample", {
+  scope_compression_test(on = "RWS_PREDICT")
+  set.seed(537)
+  n <- 32768L
+  a <- sample.int(4L, n, TRUE)
+  b <- sample.int(4L, n, TRUE)
+  key <- sample.int(4L, n, TRUE)
+  id <- a + 4L * (b - 1L) + 16L * (key - 1L)
+  values <- runif(64L)[id]
+
+  # The newest key alone predicts the first three quarters. The
+  # triple needs the last quarter to make up for its extra misses.
+  first <- seq_len(3L * n / 4L)
+  values[first] <- runif(4L)[key[first]]
+  x <- list(a, b, key, values)
+  bytes <- rws_serialize(x, "compact")
+  blocks <- written_blocks(bytes)
+  at <- utils::tail(blocks$payload[blocks$filter == "predict"], 1L)
+  expect_identical(bytes[at + 0:3], as.raw(c(3, 3, 2, 1)))
+  expect_identical(rws_unserialize(bytes), x)
+})
+
 test_that("prediction competes with subdivision in both compression modes", {
   scope_compression_test()
   set.seed(98)
