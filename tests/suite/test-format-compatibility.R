@@ -317,6 +317,19 @@ test_that("a row dictionary restores vectors as single columns", {
   }
 })
 
+test_that("a dictionary reference can add values for just one vector", {
+  file <- fixture_path("shared-dictionaries")
+  bytes <- readBin(file, "raw", file.size(file))
+  expect_true(has_feature(bytes, "shared_dictionaries"))
+  # A single column with zero distinct count, slot zero, then the
+  # extension count. The second vector adds nothing, the third adds -pi.
+  marker <- c(as.raw(c(254, rep(255, 8), 1)), varints(c(1024, 1, 0, 0)))
+  at <- grepRaw(marker, bytes, fixed = TRUE, all = TRUE)
+  expect_identical(bytes[at + length(marker)], as.raw(0:1))
+  for (out in read_fixture("shared-dictionaries"))
+    expect_true(identical(out, fixture_shared_dictionaries(), num.eq = FALSE, single.NA = FALSE))
+})
+
 test_that("reuses a mask across widths and preserves sharing", {
   header <- fixture_header(fixture_path("masks"))
   expect_true(has_feature(header, "missing_masks"))

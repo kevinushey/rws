@@ -43,3 +43,4 @@ context-steps.rws	4515786	compact	d66010227027acba09600f55539fc5f2	Columns coded
 dominant.rws	08c7dc6	compact	28f061da088efe650a1a15d8dd4794a0	Dominant integers and doubles with separate gaps and values
 changes.rws	a492e4d	balanced	514f3262f1964796baf5bb200804415f	Scattered changes to earlier integers and doubles with repeated NA, signed zero and NaN
 runs.rws	0f3dcf9	compact	38cd8179bce9cba0b847c6b7c7d81931	Fixed and variable run lengths of integers and doubles with signed zero, NA and NaN
+shared-dictionaries.rws	#506	balanced	554163708d8474bc548fd6db94298bf1	One-column dictionary references with and without an extension, signed zero, NA and NaN

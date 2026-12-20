@@ -410,6 +410,14 @@ fixture_vector_dictionary <- function() {
   list(doubles, doubles, integers)
 }
 
+fixture_shared_dictionaries <- function() {
+  keys <- fixture_keys(680L)
+  order <- order(fixture_keys())
+  values <- c(0, fixture_negative_zero, NA_real_, fixture_nan, Inf, -Inf, keys[-(1:6)] * pi)
+  x <- values[c(seq_along(keys), 1:344)[order]]
+  list(x, rev(x), replace(x[order], 1L, -pi))
+}
+
 # What LINPACK's dqrdc2 makes of a matrix of full rank, in arithmetic that
 # is the same on every platform: R's own, an element at a time, with the
 # sums added in order. qr() goes through a BLAS, which rounds the steps on
