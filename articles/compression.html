@@ -136,8 +136,12 @@ it: a unit usually follows from the test, a flag from the visit. Compact
 mode can code such a column from those columns and the row before, which
 made the clinical trial tables of our benchmark about half their size.
 The reader then decodes those columns a row at a time, which made
-loading them take 1.5 times as long. Set the environment variable
-<code>RWS_CONTEXTS=0</code> to skip it.</p>
+loading them take 1.5 times as long. It can also code the times of an
+event log from their steps, and the end of a visit from its start, which
+made the synthetic health records of our benchmark 12% smaller. Set the
+environment variable <code>RWS_CONTEXTS=0</code> to skip both, or
+<code>RWS_CONTEXT_STEPS=0</code> to skip only the steps and
+differences.</p>
 <div class="section level2">
 <h2 id="compare-two-ways-to-record-the-same-measurements">Compare two ways to record the same measurements<a class="anchor" aria-label="anchor" href="#compare-two-ways-to-record-the-same-measurements"></a>
 </h2>
