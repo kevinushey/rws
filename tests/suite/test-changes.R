@@ -35,6 +35,41 @@ change_headers <- function(bytes) {
   at[bytes[at] == as.raw(13)]
 }
 
+test_that("compact needs 38 matches in the sample to try scattered changes", {
+  scope_compression_test(on = c("RWS_DERIVED", "RWS_CHANGES"))
+  set.seed(501)
+  x <- rnorm(32768L)
+  # The first 27 one-based positions from scatter() for a block of
+  # 32,768 elements. All 64 sampled positions are distinct at this size.
+  at <- c(
+    13355, 28099, 1552, 24560, 25124, 492, 15026, 13193, 16982,
+    17479, 28599, 7563, 21105, 30051, 29531, 28076, 24968, 2872,
+    32735, 3752, 22833, 22783, 28619, 14390, 9398, 9442, 32381
+  )
+  for (misses in 26:27) {
+    value <- list(x, replace(x, at[seq_len(misses)], NA_real_))
+    bytes <- rws_serialize(value, "compact")
+    expect_length(change_headers(bytes), 27L - misses)
+    expect_identical(has_feature(bytes, "changes"), misses == 26L)
+    expect_identical(rws_unserialize(bytes), value)
+  }
+})
+
+test_that("a newer double key cannot win on its bytes alone", {
+  scope_compression_test(on = c("RWS_DERIVED", "RWS_CHANGES"))
+  set.seed(501)
+  n <- 8192L
+  x <- sample.int(100000000L, n, TRUE)
+  y <- replace(x, sample.int(n, 500L), 42L)
+  # The first half of this double vector matches every byte of y.
+  # Only the older integer key is eligible.
+  doubles <- readBin(writeBin(c(y, integer(n)), raw()), "double", n)
+  value <- list(x, doubles, y)
+  bytes <- rws_serialize(value, "compact")
+  expect_identical(bytes[change_headers(bytes) + 1L], as.raw(2))
+  expect_identical(rws_unserialize(bytes), value)
+})
+
 test_that("changes use the best compatible key and preserve every bit", {
   scope_envvars(compression_switches)
   set.seed(501)
@@ -45,13 +80,12 @@ test_that("changes use the best compatible key and preserve every bit", {
   y <- x
   y[1:4] <- c(negative, 0, nan(2), nan(1))
   y[32768L] <- NA_real_
-  # The newest double key agrees on most rows. The integer key has
-  # the right length but the wrong width.
+  # The newest key agrees on most rows.
   other <- replace(x, sample.int(length(x), 5000), 42)
-  value <- list(x, other, integer(length(x)), y)
+  value <- list(x, other, y)
   bytes <- rws_serialize(value, "compact")
   at <- tail(change_headers(bytes), 1L)
-  expect_identical(bytes[at + 1L], as.raw(3))
+  expect_identical(bytes[at + 1L], as.raw(2))
   expect_identical(bytes[at + 2L], as.raw(5))
   out <- rws_unserialize(bytes)
   expect_identical(lapply(out, writeBin, raw()), lapply(value, writeBin, raw()))
