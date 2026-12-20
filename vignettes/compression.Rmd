@@ -208,23 +208,27 @@ rws bundles [Zstandard](https://facebook.github.io/zstd/). All
 compressed modes use level 1 for numeric data. In our measurements,
 higher levels took several times longer to save and left numeric
 data no smaller. Only text and code shrank further, by 12% to 20%
-at level 6. For eligible text and metadata blocks, `"compact"`
-also tries level 6 and keeps it only when smaller.
+at level 6. For eligible text and metadata blocks, `"compact"` can
+also try [level 6 with or without a text prefix](https://kevinushey.github.io/rws/articles/encodings.html#strings-and-text).
+It keeps the smaller result.
 
 ## Sharing compressed files
 
+Upgrade readers before writers. A newer writer can use an encoding
+that an older reader lacks. Until the first CRAN release, keep a
+separate copy of the original data and test representative files
+with the new reader before replacing a working one.
+
 This build reads and writes only format 1, even with `compress = FALSE`.
-From this build on, upgrade readers before writers. A newer writer can
-use an encoding that an older reader lacks.
+It can read compatible files and raw vectors from earlier builds.
+Those written before the format codes were renumbered are incompatible,
+even if they report version 1. The reader checks the format version
+and required features before reading any values. Other errors can occur
+later, but `rws_load()` assigns nothing until it has read the whole file.
 
-The reader checks the format version and required features before
-it reads any values. Other errors can occur later in a load, but
-`rws_load()` assigns nothing until it has read the whole file.
-
-The format is provisional until the first CRAN release of rws. Until
-then, a later build may not read files or raw vectors written now, and
-this build cannot read those saved by earlier builds. Starting with the
-first CRAN release, every subsequent release will be able to read files
+The format is provisional until the first CRAN release. A later build
+may be unable to read files or raw vectors written now. Starting with
+the first CRAN release, every subsequent release will be able to read files
 and raw vectors from earlier releases, in any compression mode. A writer
 may choose a different encoding for the same object. The guarantee
 covers restored values and documented sharing and binding behavior.

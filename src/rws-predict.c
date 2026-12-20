@@ -27,6 +27,8 @@ static inline int32_t whole_number(const uint8_t* bytes)
 #define SAMPLE_KEYS 4
 #define SAMPLE_ROWS 8192
 #define LOOKUP_SAMPLE 256
+#define FULL_SAMPLE 1024
+#define SCORE_GROUP 64
 
 /* Fractional doubles are expensive to turn into keys. Keep them if a
    small sample shows repeats (useful for lookup), or at least half the
@@ -201,6 +203,8 @@ void rws_forget_keys(rws_key_history* history)
 enum { ADJACENT, STRIDE, DIFFERENCE, LOOKUP };
 #define HEADER_SIZE 16
 #define SLOTS (1u << RWS_LOOKUP_BITS)
+#define KEY_FACTOR UINT32_C(0x85ebca6b)
+#define SLOT_FACTOR UINT32_C(0x9e3779b9)
 
 unsigned rws_prediction_stat(unsigned method)
 {
@@ -228,10 +232,10 @@ static inline uint32_t slot(const uint16_t* const* keys, size_t i)
 {
   uint32_t value = keys[0][i];
   if (keys[1] != NULL)
-    value = value * UINT32_C(0x85ebca6b) + keys[1][i];
+    value = value * KEY_FACTOR + keys[1][i];
   if (keys[2] != NULL)
-    value = value * UINT32_C(0x85ebca6b) + keys[2][i];
-  return (value * UINT32_C(0x9e3779b9)) >> (32 - RWS_LOOKUP_BITS);
+    value = value * KEY_FACTOR + keys[2][i];
+  return (value * SLOT_FACTOR) >> (32 - RWS_LOOKUP_BITS);
 }
 
 static inline uint64_t word(const uint8_t* data, size_t i, unsigned width)
@@ -259,41 +263,54 @@ static void choose_keys(rws_writer* w, const uint8_t* data, size_t count, unsign
   if (!n)
     return;
 
-  /* A lookup cannot hit more often than its target repeats. Counting
-     occupied buckets gives an upper bound even when two values collide.
-     Reuse the packing scratch for the samples and the most recent rows. */
-  size_t limit = sampled ? LOOKUP_SAMPLE : 1024;
+  /* Number each distinct target by its first sample row, one-based.
+     Resolve collisions here so the scoring loop can compare these ids
+     directly, without a second load indexed by the previous row. The
+     table has 16,384 slots for at most 1,024 samples. */
+  size_t limit = sampled ? LOOKUP_SAMPLE : FULL_SAMPLE;
   size_t samples = count < limit ? count : limit;
   size_t best = samples / (sampled ? 2 : 4);
   uint32_t* last = w->workspace.codes;
+  uint32_t* ids = last + SLOTS;
   uint64_t* values = (uint64_t*) w->workspace.wholes;
+  uint32_t repeats[FULL_SAMPLE / SCORE_GROUP];
   memset(last, 0, SLOTS * sizeof(*last));
-  size_t possible = 0;
+  uint32_t possible = 0;
   for (size_t j = 0; j < samples; j++) {
     uint64_t value = word(data, j * count / samples, width);
-    values[j] = value;
     size_t at = ((value ^ (value >> 32)) * UINT64_C(0x9e3779b97f4a7c15)) >> (64 - RWS_LOOKUP_BITS);
-    if (last[at]++)
+    while (last[at] && values[last[at] - 1] != value)
+      at = (at + 1) & (SLOTS - 1);
+    if (last[at]) {
       possible++;
+    } else {
+      values[j] = value;
+      last[at] = (uint32_t) j + 1;
+    }
+    ids[j] = last[at];
+    repeats[j / SCORE_GROUP] = possible;
   }
   if (possible <= best)
     return;
 
-  /* Gather each key once so all tuples can use the same row indices.
-     The full search needs 8 KiB for the targets and 40 KiB for 20
-     keys of 1024 rows each, within the 256 KiB packing scratch. */
-  uint16_t* gathered = (uint16_t*) (values + samples);
-  const uint16_t* columns[RWS_KEY_COLUMNS + 1] = { NULL };
+  /* Distribute the final multiplication in slot() over the keys,
+     modulo 2^32. Leave the shift until the tuple is complete. Reuse
+     the targets' space for 20 columns, a zero column for absent keys
+     and a pair of keys combined, at most 88 KiB of 256 KiB. */
+  uint32_t* gathered = (uint32_t*) w->workspace.wholes;
+  const uint32_t* columns[RWS_KEY_COLUMNS + 1] = { gathered };
+  memset(gathered, 0, samples * sizeof(uint32_t));
+  gathered += samples;
   for (unsigned a = 1; a <= n; a++) {
     const rws_keys* key = &w->histories.lookup.keys[choices[a] - 1];
     for (size_t j = 0; j < samples; j++)
-      gathered[j] = sample_key(key, w->prediction.start + j * count / samples);
+      gathered[j] = sample_key(key, w->prediction.start + j * count / samples) * SLOT_FACTOR;
     columns[a] = gathered;
     gathered += samples;
   }
 
-  /* Assign each trial a disjoint range of row numbers, so stale slots
-     are recognizable without clearing the whole table for each tuple. */
+  /* Each trial has a disjoint range of ids, even if stopped early.
+     At most 1,350 tuples times 1,024 ids fit in a uint32_t. */
   memset(last, 0, SLOTS * sizeof(*last));
   uint32_t base = 0;
   for (unsigned a = 1; a <= n; a++) {
@@ -302,20 +319,29 @@ static void choose_keys(rws_writer* w, const uint8_t* data, size_t count, unsign
     if (!sampled)
       rws_writer_poll(w);
     for (unsigned b = 0; b < a; b++) {
-      /* Balanced searches single keys and pairs. */
+      /* Reuse the pair for every triple that starts with it. Balanced
+         mode stops at the pair. */
+      const uint32_t* prefix = columns[a];
+      if (b) {
+        for (size_t j = 0; j < samples; j++)
+          gathered[j] = prefix[j] * KEY_FACTOR + columns[b][j];
+        prefix = gathered;
+      }
       for (unsigned c = 0; c < (b && !sampled ? b : 1); c++) {
-        const uint16_t* keys[] = { columns[a], columns[b], columns[c] };
+        uint32_t scale = c ? KEY_FACTOR : 1;
         size_t hits = 0;
-        for (size_t j = 0; j < samples; j++) {
-          uint32_t at = slot(keys, j);
-          uint32_t prev = last[at];
-          if (prev > base && values[prev - base - 1] == values[j])
-            hits++;
-          last[at] = base + (uint32_t) j + 1;
-          /* Each remaining row can add one hit. Ties keep the earlier tuple. */
-          if ((j & 63) == 63 && hits + (samples - j - 1) <= best) {
+        for (size_t i = 0; i < samples; i += SCORE_GROUP) {
+          size_t end = i + SCORE_GROUP < samples ? i + SCORE_GROUP : samples;
+          for (size_t j = i; j < end; j++) {
+            uint32_t at = (prefix[j] * scale + columns[c][j]) >> (32 - RWS_LOOKUP_BITS);
+            uint32_t token = base + ids[j];
+            hits += last[at] == token;
+            last[at] = token;
+          }
+          /* Only repeats can hit. Ties keep the earlier tuple. */
+          if (hits + possible - repeats[i / SCORE_GROUP] <= best) {
             if (w->stats)
-              w->stats->values[RWS_STAT_lookup_rows_skipped] += samples - j - 1;
+              w->stats->values[RWS_STAT_lookup_rows_skipped] += samples - end;
             break;
           }
         }

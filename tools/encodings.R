@@ -399,6 +399,10 @@ case <- function(
 # their cases turn it off to measure the encoding they were built for.
 no_rows <- c(RWS_MATRIX_ROWS = "0")
 
+# Derived columns can also store a difference or an exact copy. Measure
+# prediction and payload reuse both with and without that alternative.
+no_derived <- c(RWS_DERIVED = "0")
+
 cases <- list(
   case(
     "outlier plan",
@@ -430,6 +434,13 @@ cases <- list(
     "balanced",
     "departures",
     "RWS_PREDICT"
+  ),
+  case(
+    "prediction: column difference",
+    "balanced",
+    "departures",
+    "RWS_PREDICT",
+    extra = no_derived
   ),
   case("ordered doubles", "compact", "timestamps", "RWS_ORDERED"),
   case(
@@ -493,6 +504,13 @@ cases <- list(
   case("large dictionaries", "compact", "labels", "RWS_LARGE_DICTIONARIES"),
   case("large dictionaries", "compact", "hex", "RWS_LARGE_DICTIONARIES"),
   case("equal payloads", "balanced", "copies", "RWS_DEDUP_PAYLOADS"),
+  case(
+    "equal payloads",
+    "balanced",
+    "copies",
+    "RWS_DEDUP_PAYLOADS",
+    extra = no_derived
+  ),
   case("transposed matrices", "balanced", "transpose", "RWS_TRANSPOSE"),
   case("matrix row dictionary", "balanced", "qr", "RWS_MATRIX_ROWS"),
   case("one-column row dictionary", "balanced", "fitted", "RWS_MATRIX_ROWS"),

@@ -1,4 +1,5 @@
-# Tests tools/round-trip.R, and the use that tools/encodings.R makes of it.
+# Tests tools/round-trip.R, its use in tools/encodings.R and the
+# snapshot made from three successful measurements.
 # Run from the repository root:
 #
 #   Rscript tools/test-round-trip.R
@@ -213,6 +214,62 @@ stopifnot(
   any(startsWith(saved, "round-trip-shared-name-off-balanced-RWS-TEST-EXTRA-2-RWS-TEST-SWITCH-0-")),
   any(startsWith(saved, "round-trip-shared-name-on-compact-RWS-TEST-EXTRA-2-"))
 )
+
+# tools/encoding-snapshot.R --------------------------------------------------
+
+# Run the script away from the checked-in snapshot. Vary which run
+# supplies the median across inputs and operations.
+test_snapshot <- function() {
+  script <- normalizePath(file.path("tools", "encoding-snapshot.R"))
+  previous <- setwd(directory)
+  on.exit(setwd(previous))
+  dir.create("vignettes")
+  output <- file.path("vignettes", "encodings.csv")
+  files <- paste0(1:3, ".csv")
+  generate <- function() {
+    system2(
+      file.path(R.home("bin"), "Rscript"),
+      c("--vanilla", shQuote(script), "abc1234", files),
+      stderr = "snapshot.log"
+    )
+  }
+
+  cases <- data.frame(
+    input = c("meter", "thirds"),
+    switch = c("RWS_DELTA", "RWS_GRID"),
+    bytes_off = c(100, 200),
+    bytes_on = c(90, 120)
+  )
+  write_run <- function(i, save_off, save_on, load_off, load_on) {
+    run <- data.frame(cases, save_off, save_on, load_off, load_on)
+    write.csv(run, files[i], row.names = FALSE)
+  }
+  write_run(1, c(1, 8), c(7, 9), c(0.2, 0.6), c(0.05, 0.09))
+  write_run(2, c(2, 9), c(4, 7), c(0.1, 0.9), c(0.02, 0.08))
+  write_run(3, c(5, 6), c(5, 3), c(0.4, 0.8), c(0.01, 0.12))
+
+  stopifnot(generate() == 0)
+  snapshot <- read.csv(output, stringsAsFactors = FALSE)
+  stopifnot(
+    identical(snapshot$writer, rep("abc1234", 2)),
+    identical(snapshot$input, c("meter", "thirds")),
+    all(snapshot$save_off == c(2, 8)),
+    all(snapshot$save_on == c(5, 7)),
+    all(snapshot$load_off == c(0.2, 0.8)),
+    all(snapshot$load_on == c(0.02, 0.09))
+  )
+
+  before <- readLines(output)
+  run <- read.csv(files[1])
+  run$bytes_on[1] <- 89
+  write.csv(run, files[1], row.names = FALSE)
+  stopifnot(
+    generate() != 0,
+    any(grepl("differ across runs", readLines("snapshot.log"))),
+    identical(readLines(output), before)
+  )
+}
+test_snapshot()
 
 unlink(directory, recursive = TRUE)
 cat("round-trip.R tests passed\n")
