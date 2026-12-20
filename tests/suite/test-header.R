@@ -83,8 +83,12 @@ test_that("invalid header requirements fail before restoring bindings", {
   # contexts.
   check(17, 0x20, "block filters require compression")
   check(17, 0x40, "block filters require compression")
-  # Bit 47, steps and differences, without bit 46.
-  check(c(flags_byte, 17), c(0x01, 0x80), "coded steps require coded columns")
+  # Bit 47 without bit 46, or without dictionaries.
+  large <- "large coded dictionaries require coded columns and dictionaries"
+  check(c(flags_byte, 17), c(0x05, 0x80), large)
+  check(c(flags_byte, 17), c(0x01, 0xc0), large)
+  # Bit 48, steps and differences, without bit 46.
+  check(c(flags_byte, 18), c(0x01, 0x01), "coded steps require coded columns")
   # Bit 7 is no feature. It was compact mode's larger payload window,
   # which development builds wrote with bit 28 (#431).
   check(flags_byte, 0xa1, "does not know")

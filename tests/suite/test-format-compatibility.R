@@ -364,12 +364,23 @@ test_that("decodes columns coded from their contexts", {
   }
 })
 
+test_that("decodes a coded dictionary of more strings than any other dictionary", {
+  bits <- fixture_features(fixture_path("large-contexts"))
+  expect_identical(bits[6] & as.raw(0xc0), as.raw(0xc0))
+  expected <- fixture_large_contexts()
+  for (out in read_fixture("large-contexts")) {
+    expect_true(identical(out, expected, num.eq = FALSE, single.NA = FALSE, attrib.as.set = FALSE))
+    expect_identical(Encoding(out$id), Encoding(expected$id))
+  }
+})
+
 test_that("decodes columns coded from their steps and differences", {
-  # bits 14, 37, 46 and 47
+  # bits 14, 37, 46 and 48
   bits <- fixture_features(fixture_path("context-steps"))
   expect_identical(bits[2] & as.raw(0x40), as.raw(0x40))
   expect_identical(bits[5] & as.raw(0x20), as.raw(0x20))
-  expect_identical(bits[6] & as.raw(0xc0), as.raw(0xc0))
+  expect_identical(bits[6] & as.raw(0x40), as.raw(0x40))
+  expect_identical(bits[7] & as.raw(0x01), as.raw(0x01))
   expected <- list(events = fixture_context_steps(), mapped = fixture_mapped_steps())
   for (out in read_fixture("context-steps"))
     expect_true(identical(out, expected, num.eq = FALSE, single.NA = FALSE, attrib.as.set = FALSE))

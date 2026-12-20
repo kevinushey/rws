@@ -4,13 +4,14 @@ Compact mode can code a column of a data frame from what the columns
 before it, and the row before, make likely (#476). Set `RWS_CONTEXTS=0`
 to skip the trial, or `RWS_CONTEXTS=1` to try it in balanced mode. Fast
 and uncompressed writes skip it. The reader always recognizes the
-layout. Only a file that uses it sets feature bit 46, so older readers
-reject those files before restoring workspace bindings.
+layout. Only a file that uses it sets feature bit 46, and bit 47 as well
+for a string column of more labels than a local dictionary holds (#485),
+so older readers reject those files before restoring workspace bindings.
 
 A column of whole numbers can also be coded from its steps, or from its
 differences from an earlier column (#486): see
 [Steps and differences](#steps-and-differences). Set
-`RWS_CONTEXT_STEPS=0` to skip those. A file that uses them sets bit 47
+`RWS_CONTEXT_STEPS=0` to skip those. A file that uses them sets bit 48
 as well.
 
 ## Why
@@ -84,20 +85,23 @@ columns number theirs: 1 for the newest key of the derived history, and
 so on to 16, then 17 for the newest column written through a row map. A
 string dictionary (`RWS_STR_DICT`) has the same fields in place of its
 rows and labels, then its labels as strings, then the coded bytes of its
-indices.
+indices. A coded dictionary can have more labels than the 4,096 of an
+ordinary one (#485). A file that has one sets bit 47 as well.
 
-The reader rejects a stream without bit 46; a layout on a vector of
-another kind; rows outside 1,024 to 2,097,152; no distinct values or more
-than rows; a model byte with another bit set or a weight of 8; more than
-three contexts; a key that is not in the history or has another number
-of rows; fewer than 8 coded bytes, or fewer than the rows need; coded
-bytes that the decoder ends before or after; and numbers that use more
-or fewer distinct values than the stream gave. It also rejects steps or
-differences in a stream without bit 47, on a vector that is not integer
-or double, or as the indices of a dictionary; a fourth and fifth bit of
-3; and a difference whose key is not in the derived history of a stream
-with bit 14, has another number of rows, or is a double for an integer
-column. Bit 47 without bit 46 is an error in the header.
+The reader rejects a stream without bit 46; bit 47 without bit 46 or
+without dictionaries; a layout on a vector of another kind; rows outside
+1,024 to 2,097,152; no distinct values or more than rows; a dictionary of
+more than 4,096 labels without bit 47; a model byte with another bit set
+or a weight of 8; more than three contexts; a key that is not in the
+history or has another number of rows; fewer than 8 coded bytes, or
+fewer than the rows need; coded bytes that the decoder ends before or
+after; and numbers that use more or fewer distinct values than the
+stream gave. It also rejects steps or differences in a stream without
+bit 48, on a vector that is not integer or double, or as the indices of
+a dictionary; a fourth and fifth bit of 3; and a difference whose key is
+not in the derived history of a stream with bit 14, has another number
+of rows, or is a double for an integer column. Bit 48 without bit 46 is
+an error in the header.
 
 ## The history of keys
 
@@ -116,9 +120,10 @@ reader has them in.
 The trial runs on a column of a data frame, after the matrix trials,
 with 1,024 to 2,097,152 rows and at least two distinct values. A
 logical, integer or double column can have no more distinct values than
-a quarter of its rows. A character column takes the trial only when it
-takes a local dictionary, which holds up to 4,096 labels and at most one
-for every two elements.
+a quarter of its rows. A character column takes the trial when it takes
+a local dictionary, which holds up to 4,096 labels and at most one for
+every two elements, and when it has more labels but no more than a
+quarter of its rows; see [More labels](#more-labels).
 
 1. It takes a sample of 16,384 rows in eight runs spread over the
    column, so that the row before is usually the one before.
@@ -143,6 +148,55 @@ indices, an 8,192nd for doubles. A column that the model all but knows
 is left to its blocks past about a million rows, which take little for
 it anyway. A one-column dictionary or a missing mask has to beat the coded
 size, not the blocks', to be used instead.
+
+### More labels
+
+A character column of more labels than a local dictionary holds has no
+blocks of indices to beat, since no other dictionary can have so many
+labels. It is written as its strings one by one, or in chunks of 65,536
+rows with up to 16,384 labels each ([large-dictionaries.md](large-dictionaries.md)).
+Its labels cost about the same in all three, so the coded indices have
+to beat what the others take beyond them:
+
+1. The column is tried as text, as the strings are written one by one,
+   with references as steps from the one before where they would be
+   written so, and so are its labels alone. The coded indices have to
+   beat the difference by the margin above, a sixteenth of it and a byte
+   for every 64 rows. A column of earlier strings in small steps can take
+   less than its labels alone, and is then never coded. In compact mode,
+   each block of the trial is matched against the text before it, as the
+   writer matches a block of text against up to 2 MiB of the text before
+   it: the trial starts from a copy of what the writer has. A table whose
+   strings an earlier vector has in the same order then keeps them.
+2. If chunks are not tried, the column is coded. If they are, and the
+   coded indices also beat the indices as blocks, as a dictionary of all
+   the labels would have them, by the margin, the column is coded too.
+3. If not, the trial that `write_chunks()` makes of the column's first
+   region is made. If it finds that a dictionary does not save there,
+   no chunks would be written, and the column is coded. If it does, what
+   the region then takes, for each row of the column, stands for chunks:
+   the coded indices have to beat what that takes beyond the labels, by
+   the margin.
+
+Each step decides a column that the others would get wrong:
+
+- Without step 2 or 3, beating only the strings, `playerID` of the
+  Lahman batting table, whose rows run by player, was coded: 122,463
+  bytes in the table, where chunks wrote it in 88,857, and the baseball
+  workspace came out 0.7% larger.
+- Without step 3, `h_geocode` of the commutes table was left as it was:
+  its indices came to 633,550 bytes as blocks and 603,721 coded, but
+  chunks lose on it to the strings, which wrote 758,340 bytes. Coded,
+  the table came to 1,090,424 bytes instead of 1,143,502.
+- With step 3 asking only whether chunks save, `w_geocode` went to
+  chunks too, and the commutes table came to 1,090,424 bytes instead of
+  1,060,606. So did a table whose key numbers 17,220 labels as their
+  first uses, at 216,171 bytes, twice what it takes coded: its indices
+  take next to nothing as blocks, and chunks saved 0.7% over the
+  strings.
+- Without step 2, `ENCOUNTER` of the health records' `observations` went
+  to chunks, which the trial of chunks puts ahead by its own bytes, and
+  the table came to 824,324 bytes instead of 783,416.
 
 ## Steps and differences
 
@@ -216,8 +270,15 @@ can still use a coded one as a key, as here.
 
 The loads of those with a coded column took 1.4 to 7 times as long:
 `adlb` 45 → 75, `hospital` 46 → 66, `flights` 30 → 87, `nhanes` 3 → 20.
-The string columns left out below account for most of the gap on
-`observations` and the commutes table.
+
+Those were measured before string columns of more labels than a local
+dictionary holds could be coded (#485). With them, `observations` came
+to 783,416 bytes (−21.4%), from `ENCOUNTER` (20,031 labels) and `VALUE`
+(4,822), and the commutes table to 1,060,606 (−19.6%), from `h_geocode`
+(20,989) and `w_geocode` (9,428). The other tables are unchanged: `batting` has such a column,
+`playerID` (24,011 labels), which is left to chunks, and the rest have
+none. What is left of the gap on the commutes table is under
+[Left out](#left-out).
 
 ### The workspaces
 
@@ -253,6 +314,29 @@ Times are in milliseconds.
 | single_cell | 14,098,177 | 14,072,929 | 0.2% | 829 → 846 | 47.4 → 49.5 |
 | shakespeare | 7,114,145 | 7,108,547 | 0.1% | 484 → 483 | 79.0 → 83.4 |
 | All 29 | 167,689,036 | 161,814,843 | 3.5% | 14,225 → 20,770 | 971 → 1,691 |
+
+### More labels (#485)
+
+The same 29 workspaces, main at ff6bee5 against 4229831, which adds
+this change to it, one run each in both modes: balanced files are
+byte-identical, and in compact mode the 26 workspaces without a string
+column of that many labels are too. The other three, nine runs each, are in the table.
+Every round trip is identical. Other jobs kept the machine's load
+average between 8 and 23 through the comparison, so the times are higher
+than those above.
+
+| Workspace | Before | After | Saved | Save | Load |
+| --- | ---: | ---: | ---: | --- | --- |
+| health_records | 2,376,679 | 2,162,311 | 9.0% | 328 → 404 | 37.3 → 52.0 |
+| commutes | 1,177,497 | 1,094,598 | 7.0% | 425 → 470 | 66.2 → 86.2 |
+| baseball | 2,869,263 | 2,854,463 | 0.5% | 1,079 → 1,112 | 87.6 → 88.2 |
+| All 29 | 161,814,851 | 161,502,784 | 0.2% | | |
+
+In baseball, `birthCity` of `people` (5,452 labels) is coded: the table
+alone went from 761,415 bytes to 746,392. The `playerID` columns of
+`batting`, `salaries` and `seasons` are written as they were, and their
+trials are most of the 33 ms: each of those tables alone took 22, 9 and
+11 ms longer to write.
 
 ### What was tried
 
@@ -409,14 +493,27 @@ Two changes of the coded layout were measured and left:
 
 ## Left out
 
-- **String columns with more labels than a local dictionary holds**
-  (#485). `ENCOUNTER` (20,031 labels) and `VALUE` (4,822) of the health
-  records' `observations`, and both geocodes of the commutes table, are
-  written as they were. Numbering them by first use and coding the
-  numbers estimates `observations` at 22.1% smaller instead of 0.0%, and
-  the commutes table at 23.8% smaller instead of 13.3%. The coded layout
-  would have to beat the chunked large dictionaries and the other string
-  layouts, which needs a trial of its own.
+- **Keys of many values.** The sample of 16,384 rows sees few repeats
+  of a key with tens of thousands of values, so it neither finds what
+  such a key says about a later column nor estimates well what a column
+  of so many labels takes coded: `h_geocode` of the commutes table
+  sampled at 280,514 bytes and coded at 603,721. A build that sampled
+  every row found `h_tract` from `h_geocode`, at 25,461 bytes instead of
+  136,584, and took the table to 916,502 bytes. Nor does the sample see
+  a sequence that repeats further apart than its runs of 2,048 rows:
+  without chunks, 8,192 labels in the same order 16 times over are
+  written as strings, at 53,320 bytes, where coded they took 36,993.
+- **Chunks as their trial sees them.** The trial of chunks put chunks
+  ahead of the coded indices of `ENCOUNTER`, but the columns of
+  `observations` up to it came to 505,785 bytes coded and 544,779 in
+  chunks. Step 2 codes it; a column that step 2 does not decide can be
+  misjudged the same way.
+- **String planes.** Strings written one by one can have their block
+  transposed when most of its bytes are strings of one width, which the
+  trial does not try and labels never get. That can only favor the
+  strings by what it saves on the labels: about a byte a label for 6,000
+  labels of ten characters in order, and coding still won each of six
+  such tables by 9.8% or more.
 - **More than one transform in full.** Trying the best two of the
   screen in full, instead of the best one, would have found 397 KB of
   the probe's 419 KB, where the best one finds 379 KB, at the cost of a

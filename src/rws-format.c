@@ -102,6 +102,9 @@ rws_header rws_decode_header(rws_reader* r)
     rws_corrupt("chunked dictionaries require dictionaries");
   if ((flags & RWS_HEADER_DICTIONARIES) && !(flags & RWS_HEADER_BLOCKS))
     rws_corrupt("string dictionaries require compression");
+  if ((extensions & RWS_VERSION_LARGE_CONTEXTS) &&
+      (!(extensions & RWS_VERSION_CONTEXTS) || !(flags & RWS_HEADER_DICTIONARIES)))
+    rws_corrupt("large coded dictionaries require coded columns and dictionaries");
 
   uint8_t content = bytes[RWS_CONTENT_OFFSET];
   if (content != RWS_CONTENT_WORKSPACE && content != RWS_CONTENT_OBJECT)

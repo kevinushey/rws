@@ -294,6 +294,18 @@ fixture_contexts <- function(n = 3000L) {
   data.frame(test, visit, unit, flag, value, result, label, state, stringsAsFactors = FALSE)
 }
 
+# A column of more labels than a local dictionary holds, about 4,130 in
+# 17,000 rows, which the column before it decides (#485). One label is
+# NA, and two are a word in two encodings.
+fixture_large_contexts <- function(n = 17000L) {
+  group <- fixture_keys(n) %% 4200L
+  id <- sprintf("id-%04d", group)
+  id[group == 7L] <- NA
+  id[group == 11L] <- "caf\u00e9"
+  id[group == 13L] <- iconv("caf\u00e9", "UTF-8", "latin1")
+  data.frame(group, id, stringsAsFactors = FALSE)
+}
+
 # An event log (#486): start times that rise by a few common gaps, ends a
 # common duration after them, minutes a few after the integers planned,
 # integer totals a little over integer visits, both with NA, and an

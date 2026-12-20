@@ -338,11 +338,17 @@ typedef struct rws_header {
    difference names the key after the contexts. A file sets bit 46 as
    well, and with a difference bit 14, and bit 37 for a key written
    through a row map. */
-#define RWS_VERSION_CONTEXT_STEPS RWS_FEATURE(47)
+#define RWS_VERSION_CONTEXT_STEPS RWS_FEATURE(48)
 #define RWS_FILTER_COLUMNS4 14
 #define RWS_FILTER_COLUMNS8 15
 
-/* The most entries in the dictionary of one character vector. */
+/* A coded string dictionary of more than RWS_DICTIONARY_MAX strings
+   (#485). A file sets it, and bit 46, when one of its dictionaries has
+   them. */
+#define RWS_VERSION_LARGE_CONTEXTS RWS_FEATURE(47)
+
+/* The most entries in the dictionary of one character vector, but for a
+   coded one with RWS_VERSION_LARGE_CONTEXTS. */
 #define RWS_DICTIONARY_BITS 12
 #define RWS_DICTIONARY_MAX (1u << RWS_DICTIONARY_BITS)
 
@@ -674,7 +680,7 @@ enum {
   RWS_VERSION_MAPPED_KEYS | RWS_VERSION_ROW_PINS | RWS_VERSION_PREFIX_RUNS | \
   RWS_VERSION_REFERENCE_COLUMNS | RWS_VERSION_RECYCLED | RWS_VERSION_MATRIX_SELECTIONS | \
   RWS_VERSION_LONG_KEYS | RWS_VERSION_WIDE_ROWS | RWS_VERSION_QR | RWS_VERSION_RATIOS | \
-  RWS_VERSION_CONTEXTS | RWS_VERSION_CONTEXT_STEPS \
+  RWS_VERSION_CONTEXTS | RWS_VERSION_LARGE_CONTEXTS | RWS_VERSION_CONTEXT_STEPS \
 )
 
 /* Room for everything a block has ahead of its data. */
