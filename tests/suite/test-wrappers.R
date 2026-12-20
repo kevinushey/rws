@@ -905,9 +905,11 @@ test_that("a late registration keeps the id of a pending object without the obje
   e$view <- view
   skip_if_not(is_altrep(x) && is_altrep(e$view) && same_object(altrep_data1(e$view), x))
 
+  # The representation of the trigger has the same class without the
+  # bit, and does use the new registration.
   register <- function(value) {
-    rws_register_wrapper("tagged", unclass, identity)
-    NULL
+    rws_register_wrapper("tagged", function(x) "kept", function(value) "restored")
+    methods::`slot<-`(list(), "class", check = FALSE, value = "tagged")
   }
   rws_register_wrapper("late", register, identity)
   on.exit({
@@ -916,6 +918,7 @@ test_that("a late registration keeps the id of a pending object without the obje
   })
   out <- roundtrip(x)
   expect_false(is.object(out))
+  expect_identical(attr(out, "owner")$trigger, "restored")
   expect_true(same_object(altrep_data1(attr(out, "owner")$view), out))
 })
 
