@@ -9,7 +9,8 @@
 # not found.
 #
 # A build directory keeps what it found. A new R_HOME there selects the R
-# in that home, and a new R_EXECUTABLE that R, even with a new R_HOME.
+# in that home, and a new R_EXECUTABLE that R, even with a new R_HOME: to
+# select that R_HOME later, give it again with -UR_EXECUTABLE.
 # R_INCLUDE_DIR and R_LIBRARY are then found again for the R selected,
 # unless they are given new values as well.
 #

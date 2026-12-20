@@ -100,8 +100,10 @@ uses the R in the home that the `R_HOME` CMake variable names, and fails if
 there is none there. Without that variable, it checks the `R_HOME`
 environment variable, then `PATH`. To switch a build directory to another
 R, set `R_HOME` or `R_EXECUTABLE` again; R's headers and library are then
-found again for it. You can also define your own `R::R` target before
-adding rws.
+found again for it. An `R_EXECUTABLE` given together with a new `R_HOME`
+wins, and to select that `R_HOME` later, give it again with
+`-UR_EXECUTABLE`. You can also define your own `R::R` target before adding
+rws.
 
 The [embedding test](https://github.com/kevinushey/rws/blob/main/tests/embed/run-embed.cmake)
 shows how to select an R installation on Linux, macOS and Windows.
