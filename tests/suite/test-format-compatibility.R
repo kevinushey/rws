@@ -340,6 +340,13 @@ if (packs_decimals()) {
   check_fixture("recycled", fixture_recycled())
   check_fixture("long-keys", fixture_long_keys())
   check_fixture("decimals", fixture_decimals())
+  test_that("dominant integers and doubles retain every bit", {
+    expected <- fixture_dominant()
+    for (out in read_fixture("dominant")) {
+      expect_identical(out[[1L]], expected[[1L]])
+      expect_identical(writeBin(out[[2L]], raw()), writeBin(expected[[2L]], raw()))
+    }
+  })
 } else {
   test_that("affine prediction requires exact arithmetic", {
     expect_error(rws_read(fixture_path("derived")), "cannot be read exactly")
@@ -355,6 +362,8 @@ if (packs_decimals()) {
   })
   test_that("decimals require exact arithmetic", {
     expect_error(rws_read(fixture_path("decimals")), "cannot be read exactly")
+    # The double replacements use a decimal scale.
+    expect_error(rws_read(fixture_path("dominant")), "cannot be read exactly")
   })
 }
 
@@ -453,13 +462,5 @@ test_that("a transpose has its own dimensions, attributes and aliases", {
     expect_identical(out, fixture_transpose())
     expect_true(same_object(out[[2]], out[[3]]))
     expect_false(same_object(out[[1]], out[[2]]))
-  }
-})
-
-test_that("dominant integers and doubles retain every bit", {
-  expected <- fixture_dominant()
-  for (out in read_fixture("dominant")) {
-    expect_identical(out[[1L]], expected[[1L]])
-    expect_identical(writeBin(out[[2L]], raw()), writeBin(expected[[2L]], raw()))
   }
 })

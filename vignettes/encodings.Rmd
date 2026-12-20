@@ -300,8 +300,10 @@ mode can store that **dominant value** once. For example, a block of
 mostly zeros can have thousands of scattered measurements. The writer
 counts the zeros before each measurement and compresses those gaps
 separately from the measurements. If the replacements are all the same,
-as when they are all `NA`, it writes just one. This trial comes after
-the choice of column layout. Set `RWS_DOMINANT=0` to skip it.
+as when they are all `NA`, it writes just one. The writer leaves this
+trial out of the literal estimate for context coding. It includes the
+trial when checking how far a matrix layout would expand on reading.
+Set `RWS_DOMINANT=0` to skip it.
 
 ### Columns
 

@@ -38,13 +38,27 @@ test_that("dominant blocks preserve repeated exceptions and leave constants alon
   expect_false(has_feature(rws_serialize(numeric(length(x)), "compact"), "dominant"))
 })
 
+test_that("a dominant row index cannot exceed the reader's expansion limit", {
+  scope_envvars(compression_switches)
+  set.seed(503)
+  rows <- numeric(524288L)
+  rows[sample.int(65536L, 550L)] <- 1
+  # The ordinary index takes the dictionary past 1,024 bytes. Storing
+  # just the exceptions would leave too few bytes for this 64 MiB matrix.
+  x <- matrix(rows, length(rows), 16L)
+  bytes <- rws_serialize(x, "compact")
+  expect_false(has_feature(bytes, "matrix_rows"))
+  expect_identical(rws_unserialize(bytes), x)
+})
+
 test_that("dominant blocks require matching gaps and replacements", {
   header <- set_features(file_header(rws_serialize(1L, TRUE)), "dominant")
-  block <- function(gaps = c(0, 6), count = 2, values = c(100L, -7L), extra = raw()) {
+  block <- function(gaps = c(0, 6), count = 2, values = c(100L, -7L), extra = raw(),
+                    positions = c(length(gaps), 0), replacements = c(4 * length(values), 0)) {
     # Eight integers, zero by default. Both inner blocks are stored.
     payload <- c(
-      raw(4), as.raw(c(count, 0, length(gaps), 0, gaps)),
-      as.raw(c(4 * length(values), 0)), writeBin(values, raw()), extra
+      raw(4), as.raw(c(count, 0, positions, gaps)),
+      as.raw(replacements), writeBin(values, raw()), extra
     )
     with_digest(c(header, as.raw(c(2, 0, 0x8c, 8, 32, 0x12, length(payload))), payload, as.raw(c(1, 0, 31))))
   }
@@ -53,6 +67,9 @@ test_that("dominant blocks require matching gaps and replacements", {
   expect_error(rws_unserialize(block(count = 0)), "invalid exception count")
   expect_error(rws_unserialize(block(count = 3)), "invalid exception count")
   expect_error(rws_unserialize(block(0)), "invalid exception gaps")
+  expect_error(rws_unserialize(block(positions = c(4, 0x30, 16, 0))), "invalid exception gaps")
+  expect_error(rws_unserialize(block(c(0, 128))), "unexpected end of input")
+  expect_error(rws_unserialize(block(replacements = c(8, 0x40, 32, 0, 0), values = 1L)), "invalid exception values")
   expect_error(rws_unserialize(block(c(0, 7))), "invalid exception position")
   expect_error(rws_unserialize(block(c(0, 6, 0))), "unused exception gaps")
   expect_error(rws_unserialize(block(values = 1:3)), "invalid exception values")

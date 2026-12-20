@@ -987,6 +987,7 @@ size_t rws_planned_index_blocks(rws_writer* w);
 void rws_write_context_header(rws_writer* w);
 const uint32_t* rws_write_context_indices(rws_writer* w);
 
+size_t rws_matrix_cost(rws_writer* w, const uint8_t* data, size_t n, unsigned width);
 void rws_matrix_blocks(rws_writer* w, const uint8_t* data, size_t n, unsigned width);
 void rws_binary_blocks(rws_writer* w, const uint8_t* data, size_t n);
 size_t rws_binary_cost(rws_writer* w, const uint8_t* data, size_t n, size_t limit);
@@ -999,11 +1000,6 @@ size_t rws_block_cost(
   size_t n,
   unsigned width
 );
-
-static inline size_t rws_matrix_cost(rws_writer* w, const uint8_t* data, size_t n, unsigned width)
-{
-  return rws_payload_cost(w, data, n, width, SIZE_MAX);
-}
 
 /* On entry '*cost' is the size of the ordinary blocks if an earlier
    trial measured them in full, or 0. 'rival' is the size of a layout that

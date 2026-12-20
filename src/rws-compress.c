@@ -1358,7 +1358,8 @@ static size_t encode_dominant(
 }
 
 typedef enum block_target {
-  MEASURE_PAYLOAD, /* no stream or interrupt effects */
+  MEASURE_PAYLOAD, /* literal estimate, no stream or interrupt effects */
+  MEASURE_MATRIX,  /* exact block sizes for the expansion limit */
   EMIT_BLOCK,
   EMIT_STABLE,    /* the input may be borrowed until commit */
   EMIT_BINARY     /* no text, and so no text trial, as when measured */
@@ -1400,7 +1401,7 @@ static size_t process_block(
   block_target target
 ) {
   rws_block_workspace* space = &w->workspace;
-  bool emit = target != MEASURE_PAYLOAD;
+  bool emit = target != MEASURE_PAYLOAD && target != MEASURE_MATRIX;
   bool stable = target == EMIT_STABLE;
   rws_diagnostics* stats = emit ? w->stats : NULL;
   if (emit)
@@ -1770,10 +1771,11 @@ static size_t process_block(
     consider_filter(&search, dest, size, RWS_CODEC_STORED, RWS_FILTER_COLUMNS8, NULL);
   }
 
-  /* Leave layout estimates alone. Lowering the cost of a literal
-     can rule out a smaller context-coded column on its margin. */
-  if (emit && w->policy.try_dominant && rws_is_element_width(width) && n >= RWS_FILTER_MIN_SIZE &&
-      search.best.size) {
+  /* Lowering a literal estimate can rule out a smaller context-coded
+     column on its margin. A matrix layout, on the other hand, must
+     measure every winning byte to enforce the expansion limit. */
+  if (target != MEASURE_PAYLOAD && w->policy.try_dominant && rws_is_element_width(width) &&
+      n >= RWS_FILTER_MIN_SIZE && search.best.size) {
     uint8_t* dest = search.best.data == buffer ? second : buffer;
     uint8_t* scratch = search.best.data == third ? second : third;
     size_t size = encode_dominant(space, data, n, width, dest, scratch);
@@ -1973,12 +1975,28 @@ size_t rws_binary_cost(rws_writer* w, const uint8_t* data, size_t n, size_t limi
   return bytes;
 }
 
-size_t rws_payload_cost(rws_writer* w, const uint8_t* data, size_t n, unsigned width, size_t limit)
-{
+static size_t measure_payload(
+  rws_writer* w,
+  const uint8_t* data,
+  size_t n,
+  unsigned width,
+  size_t limit,
+  block_target target
+) {
   rws_prediction saved = w->prediction;
   bool pending = w->poll_pending;
-  size_t bytes = process_payload(w, data, n, width, MEASURE_PAYLOAD, limit);
+  size_t bytes = process_payload(w, data, n, width, target, limit);
   w->poll_pending = pending;
   w->prediction = saved;
   return bytes + saved.recycled.cost;
+}
+
+size_t rws_payload_cost(rws_writer* w, const uint8_t* data, size_t n, unsigned width, size_t limit)
+{
+  return measure_payload(w, data, n, width, limit, MEASURE_PAYLOAD);
+}
+
+size_t rws_matrix_cost(rws_writer* w, const uint8_t* data, size_t n, unsigned width)
+{
+  return measure_payload(w, data, n, width, SIZE_MAX, MEASURE_MATRIX);
 }
