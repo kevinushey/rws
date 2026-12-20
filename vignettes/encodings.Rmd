@@ -323,7 +323,8 @@ This skips many blocks of zeros with scattered exceptions. The writer
 looks for run boundaries in at least six stretches. It also tries long
 runs, where each stretch has at most one boundary.
 
-The writer then counts the runs. With at most one run per three elements
+The writer skips the trial if the column filter is already winning.
+Otherwise it counts the runs. With at most one run per three elements
 on average, the writer tries packing and compressing the run lengths
 and the values separately. A measurement repeated 5 to 20 times, for
 example, needs just four bits for its length after subtracting five.

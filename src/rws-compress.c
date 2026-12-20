@@ -1872,7 +1872,9 @@ static size_t process_block(
     }
   }
 
-  if (runs) {
+  /* A column already predicted from its neighbours seldom improves
+     enough to pay for compressing two more streams. */
+  if (runs && search.best.filter != RWS_FILTER_COLUMNS4 && search.best.filter != RWS_FILTER_COLUMNS8) {
     uint8_t* dest = search.best.data == buffer ? second : buffer;
     uint8_t* scratch = search.best.data == third ? second : third;
     size_t size = encode_runs(w, data, n, width, dest, scratch);
