@@ -56,6 +56,46 @@ test_that("dominant blocks preserve repeated exceptions and leave constants alon
   expect_false(has_feature(rws_serialize(numeric(length(x)), "compact"), "dominant"))
 })
 
+test_that("the writer permits at most one exception in three", {
+  scope_envvars(compression_switches)
+  set.seed(503)
+  x <- numeric(32766L)
+  # Keep every sampled position at zero so the full count decides.
+  sampled <- 1L + floor((0:63 + 0.5) * length(x) / 64)
+  positions <- sample(setdiff(seq_along(x), sampled), 10923L)
+  x[positions] <- rnorm(length(positions))
+  for (over in c(TRUE, FALSE)) {
+    if (!over)
+      x[positions[1L]] <- 0
+    bytes <- rws_serialize(x, "compact")
+    expect_identical(has_feature(bytes, "dominant"), !over)
+    expect_identical(rws_unserialize(bytes), x)
+  }
+})
+
+test_that("group lookup must save 4 KiB over a dominant block", {
+  scope_envvars(compression_switches)
+  Sys.setenv(RWS_MATRIX_ROWS = 0, RWS_GROUP = 0)
+  set.seed(503)
+  key <- sample.int(4000L, 32768L, TRUE)
+  values <- numeric(4000L)
+  values[1:480] <- rnorm(480L)
+  x <- list(key, values[key])
+  Sys.setenv(RWS_GROUP_LOOKUP = 0)
+  literal <- rws_serialize(x, "compact")
+  expect_true(has_feature(literal, "dominant"))
+  Sys.unsetenv("RWS_GROUP_LOOKUP")
+  # Lookup beats the unfiltered alternatives, but saves under 2 KiB
+  # against the dominant block. Keep the reader's key history off.
+  Sys.setenv(RWS_DOMINANT = 0)
+  lookup <- rws_serialize(x, "compact")
+  expect_true(has_feature(lookup, "predict"))
+  expect_lt(length(lookup), length(literal))
+  expect_lt(length(literal) - length(lookup), 4096)
+  Sys.unsetenv("RWS_DOMINANT")
+  expect_identical(rws_serialize(x, "compact"), literal)
+})
+
 test_that("the literal competes with a row dictionary on the same terms", {
   scope_envvars(compression_switches)
   set.seed(503)

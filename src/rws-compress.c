@@ -1745,6 +1745,18 @@ static size_t process_block(
     consider_filter(&search, dest, size, RWS_CODEC_STORED, RWS_FILTER_FLOAT32, trial);
   }
 
+  /* While screening contexts, keep the original literal estimate.
+     Lowering it can rule out a smaller coded column on its margin.
+     Matrix layouts and recycled tables need the actual block size. */
+  if (w->policy.try_dominant && !w->prediction.group_savings && rws_is_element_width(width) &&
+      n >= RWS_FILTER_MIN_SIZE && search.best.size) {
+    uint8_t* dest = search.best.data == buffer ? second : buffer;
+    uint8_t* scratch = search.best.data == third ? second : third;
+    size_t size = encode_dominant(space, data, n, width, dest, scratch);
+    unsigned filter = width == 4 ? RWS_FILTER_DOMINANT4 : RWS_FILTER_DOMINANT8;
+    consider_filter(&search, dest, size, RWS_CODEC_STORED, filter, NULL);
+  }
+
   /* A first prediction can activate the reader's key history for the
      whole file. Require a 4 KiB gain over the other whole-block trials. */
   const size_t group_gain = 4096;
@@ -1756,18 +1768,6 @@ static size_t process_block(
     rws_encoding group = { dest, size, RWS_CODEC_STORED, filter };
     if (size && block_size(n, &group, NULL) + group_gain <= before_group)
       consider_filter(&search, dest, size, RWS_CODEC_STORED, filter, NULL);
-  }
-
-  /* While screening contexts, keep the original literal estimate.
-     Lowering it can rule out a smaller coded column on its margin.
-     Matrix layouts and recycled tables need the actual block size. */
-  if (w->policy.try_dominant && !w->prediction.group_savings && rws_is_element_width(width) &&
-      n >= RWS_FILTER_MIN_SIZE && search.best.size) {
-    uint8_t* dest = search.best.data == buffer ? second : buffer;
-    uint8_t* scratch = search.best.data == third ? second : third;
-    size_t size = encode_dominant(space, data, n, width, dest, scratch);
-    unsigned filter = width == 4 ? RWS_FILTER_DOMINANT4 : RWS_FILTER_DOMINANT8;
-    consider_filter(&search, dest, size, RWS_CODEC_STORED, filter, NULL);
   }
 
   /* Recycled tables come last. What they are tried against is then what

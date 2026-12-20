@@ -145,7 +145,7 @@ still costs the time of its trial.
 | Per-element scales | compact, `RWS_MATRIX_ROWS=0` | three significant digits | 472,960 | 328,658 | 31% | 8.8 → 14.2 | 0.2 → 0.4 |
 | Palette | compact | 1,000 distinct doubles | 421,110 | 305,800 | 27% | 6.9 → 6.8 | 1.2 → 0.1 |
 | Patches | compact | 0 to 15 with 400 large outliers | 108,300 | 102,516 | 5% | 7.4 → 7.4 | 0.2 → 0.4 |
-| Dominant values | compact | 95% zeros with scattered random doubles | 99,245 | 83,832 | 16% | 7.1 → 7.4 | 0.3 → 0.1 |
+| Dominant values | compact | 95% zeros with scattered random doubles | 99,245 | 83,832 | 16% | 6.5 → 6.8 | 0.2 → 0.1 |
 | Stable grouping | compact | departure minute by flight | 525,165 | 399,703 | 24% | 9.3 → 11.5 | 0.1 → 1.2 |
 | Linear prediction | compact | width close to length | 470,998 | 454,439 | 4% | 9.7 → 9.9 | 1.1 → 0.6 |
 | Mixed radix | compact | HHMM times and delays | 181,875 | 180,184 | 1% | 10.0 → 13.1 | 1.3 → 1.4 |
@@ -187,8 +187,8 @@ commit `844efa4`. The outlier plan,
 both prediction
 rows, ordered doubles, the grid, per-element scales and mixed radix
 were measured at commit `2121bfa`, large dictionaries at commit
-`3033521`, replayed QR matrices at commit `2543b9d`, and column
-contexts at commit `ed30160`.
+`3033521`, replayed QR matrices at commit `2543b9d`, column
+contexts at commit `ed30160` and dominant values at commit `a6f9466`.
 `tools/encodings.R` in the source repository builds the inputs and
 repeats the measurements.
 
@@ -210,8 +210,10 @@ wins on thirds. At six significant digits instead of three, scales
 win on the same lognormal draw. When a one-column dictionary trial
 measures the ordinary blocks after building its index, it can reuse
 that index to find each short decimal once across blocks. It does so
-for doubles with at least four rows per distinct value. A column whose
-blocks the context trial already measured uses that cost instead.
+for doubles with at least four rows per distinct value. A dictionary
+can reuse the cost of a column measured for context coding unless
+dominant values are enabled. In that case the context estimate omits
+a trial, so the dictionary measures the blocks again.
 
 Stable grouping won on the aircraft models above. Column contexts
 can now find the pattern too, so the script turns both off to isolate
