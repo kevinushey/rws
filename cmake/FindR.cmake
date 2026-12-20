@@ -36,7 +36,10 @@
 #
 # R_HOME is always set from the R that R_EXECUTABLE runs. A new R_HOME
 # given with a new R_EXECUTABLE is set aside instead, and _R_SET_ASIDE_HOME
-# keeps it, so that the same two given again are no change.
+# keeps it, so that the same two given again are no change. An R_HOME given
+# as it already was is not new, and is not set aside: the cache would then
+# be just as it is when R_HOME is given alone to switch back from an
+# R_EXECUTABLE given before, which has to switch back.
 if("${R_EXECUTABLE}" STREQUAL "${_R_LAST_EXECUTABLE}")
   if(NOT "${R_HOME}" STREQUAL "${_R_LAST_HOME}"
      AND NOT "${R_HOME}" STREQUAL "${_R_SET_ASIDE_HOME}")
