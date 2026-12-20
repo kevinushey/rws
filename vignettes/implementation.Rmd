@@ -558,19 +558,23 @@ usual string table, then give each row a local index from 0 to 3.
 Those indices fit in two bits apiece, wherever the column appears.
 The order of the columns stays the same.
 
-For character vectors of at least 4,096 elements, the writer first
-looks for long runs or short cycles in two samples. Ordinary references
-already compress well in those cases. Otherwise it collects labels
-in order of first use, counting `NA` as a label. In balanced mode it switches back to
-ordinary references if there are more than 4,096 labels or fewer
-than 16 elements per label on average. In compact mode, a column of a
-data frame can have up to a quarter as many labels as rows, if its
-indices are coded from their contexts. Its trial estimates that the
-coded indices beat ordinary references, and either what the indices
-would take as blocks or a trial of the dictionaries below. Compact mode
-can also try a larger dictionary for each region of the column. It compresses the
-first region with that dictionary and without, and keeps the smaller of
-the two. A second such trial, of the next region that would take one,
+The writer considers a local dictionary for character vectors of at
+least 1,024 elements. It first looks for long runs or short cycles in
+two samples. Ordinary references already compress well in those cases.
+Otherwise it collects labels in order of first use, counting `NA` as a
+label. Short vectors and vectors with few repeats can still use a
+dictionary if the writer estimates it will save space. See
+[Strings and text](https://kevinushey.github.io/rws/articles/encodings.html#strings-and-text)
+for the label limits and when the writer estimates the cost.
+
+In compact mode, a data frame column can exceed the usual label limit
+if the writer codes its indices from their contexts. The writer checks
+that the estimated cost beats ordinary references and either the cost
+of the indices as blocks or a trial of regional dictionaries.
+
+Compact mode can also try a larger dictionary for each region of the
+column. It compresses the first region with and without that dictionary
+and keeps the smaller result. A second trial, on the next eligible region,
 decides whether the rest of the column goes on with dictionaries. In it
 the references without a dictionary are compressed against those of the
 first trial, as a model of what one region written that way gives the
@@ -667,7 +671,8 @@ header. Fast mode skips these extra searches.
 
 With `"compact"`, the writer tries both methods on all eligible blocks,
 including differences between exact decimals. It considers each numeric
-block independently of the preceding block's choice of encoding.
+block independently of the preceding block's choice of encoding, except
+in the index of a row dictionary.
 
 For double blocks of at least 64 KiB, compact mode samples the first and
 last 4 KiB and short runs spread over the interior. It looks for repeats
@@ -752,8 +757,10 @@ and read. Compact mode can also try Zstandard level 6 on text and metadata.
 
 For the level 6 trials, a block must contain at least 4 KiB of text
 or metadata. Atomic vector data can occupy at most a quarter of the
-block. Compact mode tries compressing each eligible block on its own
-and using up to 2 MiB of preceding eligible blocks as a dictionary.
+block. Compact mode can use up to 2 MiB of preceding eligible blocks
+as a dictionary. It also tries level 6 on the block alone unless the
+prefix, string planes or hexadecimal keys already saved enough space
+to [skip that trial](https://kevinushey.github.io/rws/articles/encodings.html#strings-and-text).
 An ineligible block without a filter clears the writer's history. One
 with a filter, such as packed numbers or the index of a string
 dictionary, is left out of the history, which goes on after it. The

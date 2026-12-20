@@ -1,23 +1,23 @@
 #' Save and load a workspace
 #'
-#' `rws_save()` writes every binding in an environment to a file, and
-#' `rws_load()` reads them back into an environment.
+#' `rws_save()` writes every binding in an environment to a file, including
+#' hidden names. `rws_load()` restores the bindings, replacing existing
+#' bindings of the same names and leaving other names alone.
+#'
+#' Both functions default to the global environment, even inside a function.
+#' To inspect a workspace separately, load it into a new environment.
+#' References to the saved environment, such as the enclosing environments
+#' of functions defined in it, then refer to the new environment.
 #'
 #' Objects that are reachable in more than one way -- a vector bound to two
 #' names, a column common to two data frames, a function body used by many
 #' closures -- are written once, and are shared again after loading.
-#' Apart from that, an object that is read back is what R's own
-#' [serialize()] and [unserialize()] would have given: compiled code, the
-#' order of attributes and the layout of environments are all kept, with
-#' the exceptions below.
+#' As with [serialize()] and [unserialize()], rws keeps compiled code,
+#' attribute order and the layout of environments, with the exceptions below.
 #'
+#' @section Promises and active bindings:
 #' rws saves promises without forcing them and records the functions of
-#' active bindings without calling them. Locked bindings stay locked.
-#' To allow a second load, `rws_load()` can replace a locked binding in
-#' an unlocked environment if the saved binding is also locked and both
-#' bindings are active or both are ordinary. This includes a lock set by
-#' the caller. The replacement is locked again immediately. An unlocked
-#' binding in the file cannot replace a locked binding in `envir`.
+#' active bindings without calling them.
 #'
 #' When R serializes compiled code or the private state of an ALTREP
 #' object, it checks whether each environment it encounters is a
@@ -25,16 +25,21 @@
 #' call an active binding named `.__NAMESPACE__.` or an active `spec`
 #' binding in the environment that `.__NAMESPACE__.` refers to.
 #'
+#' @section Locked bindings:
+#' Locked bindings stay locked.
+#' To allow a second load, `rws_load()` can replace a locked binding in
+#' an unlocked environment if the saved binding is also locked and both
+#' bindings are active or both are ordinary. This includes a lock set by
+#' the caller. The replacement is locked again immediately. An unlocked
+#' binding in the file cannot replace a locked binding in `envir`.
+#'
+#' @section Binding cells and duplicate names:
 #' As an object, a plain evaluation frame keeps its binding cells,
 #' including unnamed cells and attributes on the cells. As the source
 #' of a workspace, `envir` supplies named bindings only. A cell without
 #' a name causes an error and cell attributes are omitted.
 #' If a name to load is already bound more than once in `envir`,
 #' `rws_load()` stops without assigning anything.
-#'
-#' References to `envir` itself, such as the environments of functions
-#' defined in it, are stored symbolically. After `rws_load()` they refer to
-#' the environment that was loaded into.
 #'
 #' @section Class-specific serialization:
 #' rws automatically wraps terra rasters, vectors, extents, raster
@@ -80,6 +85,7 @@
 #' bindings. The allowance is at least a million chains, or the file's
 #' size if larger, shared across all hashed environments in the stream.
 #'
+#' @section If loading fails:
 #' `rws_load()` reads the whole file before it assigns anything to
 #' `envir`, and then checks that it can assign every binding. If reading
 #' or a check fails, `envir` is left as it was. Reading can still load
@@ -207,8 +213,8 @@
 #' the ordinary blocks use less than two bits per value.
 #'
 #' Savings depend on the data. The modes use Zstandard level 1.
-#' For text and metadata, `"compact"` also tries level 6 and keeps it
-#' only if it saves space.
+#' For eligible text and metadata, `"compact"` can also try level 6
+#' with or without a text prefix. It keeps the smaller result.
 #'
 #' Readers detect compression automatically. Using `"none"` avoids
 #' features such as packed ratios and matrix row dictionaries. Repeated
@@ -216,12 +222,16 @@
 #' promises can still require features of a newer reader.
 #'
 #' @param file The path of the file to write or read.
-#' @param envir The environment to save, or to load into.
+#' @param envir The environment to save or load into. Both default to
+#'   `globalenv()`. Inside a function, pass `envir = environment()` to
+#'   save or load the current call's bindings. This is where base R's
+#'   [load()] puts them by default. To avoid replacing existing
+#'   variables, load into a new environment.
 #' @param compress One of `"none"` (`FALSE`), `"fast"`, `"balanced"` (`TRUE`)
 #'   or `"compact"`. See Compression for the trade-offs.
 #'
 #' @return `rws_save()` returns `NULL`, invisibly. `rws_load()` returns the
-#'   names of the bindings it created, invisibly.
+#'   names of the bindings it loaded, invisibly.
 #'
 #' @examples
 #' workspace <- new.env()
@@ -231,9 +241,11 @@
 #' file <- tempfile(fileext = ".rws")
 #' rws_save(file, workspace)
 #'
-#' loaded <- new.env()
-#' rws_load(file, loaded)
-#' identical(loaded$x, workspace$x)
+#' ws <- new.env()
+#' loaded <- rws_load(file, envir = ws)
+#' loaded
+#' identical(ws$x, workspace$x)
+#' unlink(file)
 #'
 #' @export
 rws_save <- function(file = "workspace.rws", envir = globalenv(), compress = TRUE) {
@@ -267,6 +279,11 @@ rws_load <- function(file = "workspace.rws", envir = globalenv()) {
 #'
 #' @examples
 #' x <- list(a = 1:10, b = letters)
+#' file <- tempfile(fileext = ".rws")
+#' rws_write(x, file)
+#' identical(rws_read(file), x)
+#' unlink(file)
+#'
 #' identical(rws_unserialize(rws_serialize(x)), x)
 #'
 #' @export

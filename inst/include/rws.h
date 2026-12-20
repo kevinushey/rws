@@ -20,6 +20,11 @@
  * with a checksum of its bytes. Memory is checked before it is decoded,
  * and a file at the end, before rws_load() installs any binding.
  *
+ * Before saving objects that need serialization wrappers, load the rws
+ * R namespace and register the wrappers in the running R session. For
+ * the built-in wrappers for terra, load both the rws and terra namespaces.
+ * Without a wrapper, external pointers come back as null pointers.
+ *
  * The library itself is built without R's headers and refers to none of
  * R's symbols: it finds R's entry points when it is initialized. A program
  * that does not have R's headers either can declare the functions here
@@ -160,9 +165,13 @@ static inline void rws_init(void)
  *
  * Objects reachable through more than one path are written once, and are
  * shared again after loading, with the exceptions that the R documentation
- * of rws_save() lists. Promises are not forced and active bindings
- * are not evaluated. References to 'env' itself are stored symbolically,
+ * of rws_save() lists. References to 'env' itself are stored symbolically,
  * and resolve to whichever environment the file is later loaded into.
+ *
+ * rws saves promises without forcing them and active bindings without
+ * calling them. When R serializes compiled code or private ALTREP state,
+ * its namespace check can call an active binding named '.__NAMESPACE__.'
+ * or an active 'spec' binding in the environment it names.
  */
 RWS_EXPORT void rws_save(SEXP env, const char* path, const rws_options* options);
 

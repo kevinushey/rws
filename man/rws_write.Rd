@@ -168,8 +168,8 @@ even when the ordinary layout wins. Balanced mode skips sorting if
 the ordinary blocks use less than two bits per value.
 
 Savings depend on the data. The modes use Zstandard level 1.
-For text and metadata, \code{"compact"} also tries level 6 and keeps it
-only if it saves space.
+For eligible text and metadata, \code{"compact"} can also try level 6
+with or without a text prefix. It keeps the smaller result.
 
 Readers detect compression automatically. Using \code{"none"} avoids
 features such as packed ratios and matrix row dictionaries. Repeated
@@ -179,6 +179,11 @@ promises can still require features of a newer reader.
 
 \examples{
 x <- list(a = 1:10, b = letters)
+file <- tempfile(fileext = ".rws")
+rws_write(x, file)
+identical(rws_read(file), x)
+unlink(file)
+
 identical(rws_unserialize(rws_serialize(x)), x)
 
 }

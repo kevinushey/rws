@@ -12,41 +12,59 @@ rws_load(file = "workspace.rws", envir = globalenv())
 \arguments{
 \item{file}{The path of the file to write or read.}
 
-\item{envir}{The environment to save, or to load into.}
+\item{envir}{The environment to save or load into. Both default to
+\code{globalenv()}. Inside a function, pass \code{envir = environment()} to
+save or load the current call's bindings. This is where base R's
+\code{\link[=load]{load()}} puts them by default. To avoid replacing existing
+variables, load into a new environment.}
 
 \item{compress}{One of \code{"none"} (\code{FALSE}), \code{"fast"}, \code{"balanced"} (\code{TRUE})
 or \code{"compact"}. See Compression for the trade-offs.}
 }
 \value{
 \code{rws_save()} returns \code{NULL}, invisibly. \code{rws_load()} returns the
-names of the bindings it created, invisibly.
+names of the bindings it loaded, invisibly.
 }
 \description{
-\code{rws_save()} writes every binding in an environment to a file, and
-\code{rws_load()} reads them back into an environment.
+\code{rws_save()} writes every binding in an environment to a file, including
+hidden names. \code{rws_load()} restores the bindings, replacing existing
+bindings of the same names and leaving other names alone.
 }
 \details{
+Both functions default to the global environment, even inside a function.
+To inspect a workspace separately, load it into a new environment.
+References to the saved environment, such as the enclosing environments
+of functions defined in it, then refer to the new environment.
+
 Objects that are reachable in more than one way -- a vector bound to two
 names, a column common to two data frames, a function body used by many
 closures -- are written once, and are shared again after loading.
-Apart from that, an object that is read back is what R's own
-\code{\link[=serialize]{serialize()}} and \code{\link[=unserialize]{unserialize()}} would have given: compiled code, the
-order of attributes and the layout of environments are all kept, with
-the exceptions below.
+As with \code{\link[=serialize]{serialize()}} and \code{\link[=unserialize]{unserialize()}}, rws keeps compiled code,
+attribute order and the layout of environments, with the exceptions below.
+}
+\section{Promises and active bindings}{
 
 rws saves promises without forcing them and records the functions of
-active bindings without calling them. Locked bindings stay locked.
-To allow a second load, \code{rws_load()} can replace a locked binding in
-an unlocked environment if the saved binding is also locked and both
-bindings are active or both are ordinary. This includes a lock set by
-the caller. The replacement is locked again immediately. An unlocked
-binding in the file cannot replace a locked binding in \code{envir}.
+active bindings without calling them.
 
 When R serializes compiled code or the private state of an ALTREP
 object, it checks whether each environment it encounters is a
 namespace before calling the rws serialization hook. This check can
 call an active binding named \code{.__NAMESPACE__.} or an active \code{spec}
 binding in the environment that \code{.__NAMESPACE__.} refers to.
+}
+
+\section{Locked bindings}{
+
+Locked bindings stay locked.
+To allow a second load, \code{rws_load()} can replace a locked binding in
+an unlocked environment if the saved binding is also locked and both
+bindings are active or both are ordinary. This includes a lock set by
+the caller. The replacement is locked again immediately. An unlocked
+binding in the file cannot replace a locked binding in \code{envir}.
+}
+
+\section{Binding cells and duplicate names}{
 
 As an object, a plain evaluation frame keeps its binding cells,
 including unnamed cells and attributes on the cells. As the source
@@ -54,11 +72,8 @@ of a workspace, \code{envir} supplies named bindings only. A cell without
 a name causes an error and cell attributes are omitted.
 If a name to load is already bound more than once in \code{envir},
 \code{rws_load()} stops without assigning anything.
-
-References to \code{envir} itself, such as the environments of functions
-defined in it, are stored symbolically. After \code{rws_load()} they refer to
-the environment that was loaded into.
 }
+
 \section{Class-specific serialization}{
 
 rws automatically wraps terra rasters, vectors, extents, raster
@@ -105,6 +120,9 @@ An environment whose hash table has a single chain, or is larger than
 its share of a per-stream allowance, is given a table sized for its
 bindings. The allowance is at least a million chains, or the file's
 size if larger, shared across all hashed environments in the stream.
+}
+
+\section{If loading fails}{
 
 \code{rws_load()} reads the whole file before it assigns anything to
 \code{envir}, and then checks that it can assign every binding. If reading
@@ -240,8 +258,8 @@ even when the ordinary layout wins. Balanced mode skips sorting if
 the ordinary blocks use less than two bits per value.
 
 Savings depend on the data. The modes use Zstandard level 1.
-For text and metadata, \code{"compact"} also tries level 6 and keeps it
-only if it saves space.
+For eligible text and metadata, \code{"compact"} can also try level 6
+with or without a text prefix. It keeps the smaller result.
 
 Readers detect compression automatically. Using \code{"none"} avoids
 features such as packed ratios and matrix row dictionaries. Repeated
@@ -257,8 +275,10 @@ workspace$y <- workspace$x
 file <- tempfile(fileext = ".rws")
 rws_save(file, workspace)
 
-loaded <- new.env()
-rws_load(file, loaded)
-identical(loaded$x, workspace$x)
+ws <- new.env()
+loaded <- rws_load(file, envir = ws)
+loaded
+identical(ws$x, workspace$x)
+unlink(file)
 
 }

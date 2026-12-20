@@ -9,6 +9,9 @@
 //!   while it runs can link it: hand [`rws_init_with`] a function that
 //!   looks a name up in R's library, once R is initialized.
 //! - Every function must be called on the thread that runs R.
+//! - Before saving objects that need serialization wrappers, load the
+//!   rws R namespace and register the wrappers in the embedded session.
+//!   Without a wrapper, external pointers come back as null pointers.
 //! - Every function signals failure as an R error, which is a `longjmp`
 //!   over the frames of the caller. Call them where R's errors are caught
 //!   (under `R_ToplevelExec()`, say), and from frames that have nothing
@@ -58,7 +61,8 @@ pub const RWS_COMPRESS_NONE: c_int = 0;
 pub const RWS_COMPRESS_BALANCED: c_int = 1;
 /// Fast compression, including a sampled search for repeated data.
 pub const RWS_COMPRESS_FAST: c_int = 2;
-/// Compact compression, which tries every optional encoding.
+/// Compact compression tries additional encodings to reduce file size.
+/// Stable grouping requires `RWS_GROUP=1` in both balanced and compact modes.
 pub const RWS_COMPRESS_COMPACT: c_int = 3;
 
 /// How to write. A function that takes options accepts a null pointer for
