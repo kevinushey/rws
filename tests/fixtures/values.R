@@ -504,3 +504,11 @@ fixture_dominant <- function() {
   doubles[1:4] <- c(0, fixture_negative_zero, Inf, fixture_nan)
   list(integers, doubles)
 }
+
+fixture_changes <- function() {
+  x <- fixture_keys()
+  y <- as.double(fixture_keys(1025L))
+  at <- c(1L, 256L, 700L, 1024L)
+  values <- c(fixture_negative_zero, fixture_nan, NA_real_, Inf)
+  list(x, replace(x, at, NA_integer_), y, replace(y, at, values))
+}

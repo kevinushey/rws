@@ -1,0 +1,100 @@
+test_that("a cleaned copy stores scattered replacements across blocks", {
+  scope_envvars(compression_switches)
+  set.seed(1)
+  x <- rnorm(100000L)
+  y <- x
+  y[sample.int(length(x), 1000L)] <- NA_real_
+  attr(x, "label") <- "original"
+  attr(y, "label") <- "cleaned"
+  value <- list(x, y, x, y)
+  for (mode in c("balanced", "compact")) {
+    bytes <- rws_serialize(value, mode)
+    Sys.setenv(RWS_CHANGES = 0)
+    before <- rws_serialize(value, mode)
+    Sys.unsetenv("RWS_CHANGES")
+    expect_lt(length(bytes), length(before))
+    expect_lt(length(bytes) - length(rws_serialize(x, mode)), 2500L)
+    expect_true(has_feature(bytes, "changes"))
+    expect_true(has_feature(bytes, "derived"))
+    expect_false(has_feature(before, "changes"))
+    expect_identical(written_bytes(value, mode), bytes)
+    out <- rws_unserialize(bytes)
+    expect_true(same_object(out[[1]], out[[3]]))
+    expect_true(same_object(out[[2]], out[[4]]))
+    expect_false(same_object(out[[1]], out[[2]]))
+    expect_identical(out, value)
+  }
+  expect_false(has_feature(rws_serialize(value, "fast"), "changes"))
+  Sys.setenv(RWS_DERIVED = 0)
+  expect_false(has_feature(rws_serialize(value, "compact"), "changes"))
+})
+
+change_headers <- function(bytes) {
+  blocks <- written_blocks(bytes)
+  at <- blocks$payload[blocks$filter == "column"]
+  at[bytes[at] == as.raw(13)]
+}
+
+test_that("changes use the best compatible key and preserve every bit", {
+  scope_envvars(compression_switches)
+  set.seed(501)
+  nan <- function(byte) readBin(as.raw(c(byte, rep(0, 5), 248, 127)), "double", 1L, endian = "little")
+  negative <- readBin(as.raw(c(rep(0, 7), 128)), "double", 1L, endian = "little")
+  x <- rnorm(32768L)
+  x[1:6] <- c(0, negative, nan(1), NA_real_, nan(2), negative)
+  y <- x
+  y[1:4] <- c(negative, 0, nan(2), nan(1))
+  y[32768L] <- NA_real_
+  # The newest double key agrees on most rows. The integer key has
+  # the right length but the wrong width.
+  other <- replace(x, sample.int(length(x), 5000), 42)
+  value <- list(x, other, integer(length(x)), y)
+  bytes <- rws_serialize(value, "compact")
+  at <- tail(change_headers(bytes), 1L)
+  expect_identical(bytes[at + 1L], as.raw(3))
+  expect_identical(bytes[at + 2L], as.raw(5))
+  out <- rws_unserialize(bytes)
+  expect_identical(lapply(out, writeBin, raw()), lapply(value, writeBin, raw()))
+  expect_false(has_feature(bytes, "ratios"))
+  expect_false(has_feature(bytes, "mapped_keys"))
+})
+
+test_that("changed keys are complete before reuse and leave the bounded history", {
+  scope_envvars(compression_switches)
+  set.seed(501)
+  x <- sample.int(10000000L, 65536L, TRUE)
+  y <- replace(x, c(1L, 65536L), NA_integer_)
+  z <- replace(y, sample.int(length(x), 2000L), sample.int(100000L, 2000L))
+  chain <- list(x, y, z)
+  bytes <- rws_serialize(chain, "balanced")
+  expect_length(change_headers(bytes), 2L)
+  expect_identical(bytes[change_headers(bytes) + 1L], as.raw(c(1, 1)))
+  expect_identical(rws_unserialize(bytes), chain)
+  gap <- lapply(1:16, function(i) integer(1024 + i))
+  kept <- rws_serialize(c(list(x), gap[1:15], list(y)), "balanced")
+  expect_identical(kept[change_headers(kept) + 1L], as.raw(16))
+  lost <- rws_serialize(c(list(x), gap, list(y)), "balanced")
+  expect_false(has_feature(lost, "changes"))
+})
+
+test_that("changes require the advertised method, key, range and exception count", {
+  scope_envvars(compression_switches)
+  set.seed(501)
+  x <- rnorm(4096L)
+  y <- replace(x, c(1L, length(x)), NA_real_)
+  bytes <- rws_serialize(list(x, integer(length(x)), y), "compact")
+  at <- change_headers(bytes)
+  expect_length(at, 1L)
+  bad <- function(offset, value) {
+    bytes[at + offset] <- as.raw(value)
+    rws_unserialize(redigest(bytes))
+  }
+  missing <- set_features(bytes, "changes", value = FALSE)
+  expect_error(rws_unserialize(redigest(missing)), "invalid column transform")
+  expect_error(bad(1L, 0), "invalid derived column key")
+  expect_error(bad(1L, 1), "invalid change key width")
+  expect_error(bad(1L, 3), "invalid derived column key")
+  expect_error(bad(4L, 1), "invalid derived column offset")
+  expect_error(bad(2L, 0), "invalid derived column transform")
+  expect_error(bad(3L, 255), "invalid exception count")
+})

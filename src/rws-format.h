@@ -53,7 +53,9 @@
  * A method byte, the pattern and an optional stride precede Zstandard
  * frames of byte planes. See rws-filter.c.
  * COLUMNS4 and COLUMNS8 carry a separate header and frame for grouping,
- * linear residuals, mixed-radix values or derived columns. See
+ * linear residuals, mixed-radix values or derived columns. Method 13
+ * replaces the frame with the two exception blocks of DOMINANT, using
+ * the corresponding elements of an earlier numeric key as defaults. See
  * rws-columns.c and rws-derived.c.
  * A compressed block includes its stored size, smaller than the input
  * to the codec. The data of RWS_CODEC_ZSTD is one
@@ -222,6 +224,8 @@ typedef struct rws_header {
 
 /* Numeric blocks with a dominant value. */
 #define RWS_VERSION_DOMINANT RWS_FEATURE(46)
+/* Changes to a derived key of the same element width. */
+#define RWS_VERSION_CHANGES RWS_FEATURE(47)
 
 #define RWS_BLOCK_VERSIONS ( \
   RWS_VERSION_PREFIX | RWS_VERSION_PREFIX_RUNS | RWS_VERSION_RECORDS | \
@@ -237,7 +241,7 @@ typedef struct rws_header {
   RWS_VERSION_MATRIX_ROWS | RWS_VERSION_MATRIX_COLUMN | RWS_VERSION_WIDE | \
   RWS_VERSION_WIDE_ROWS | RWS_VERSION_MATRIX_SELECTIONS | RWS_VERSION_QR | \
   RWS_VERSION_CONTEXTS | RWS_VERSION_LARGE_CONTEXTS | RWS_VERSION_CONTEXT_STEPS | \
-  RWS_VERSION_DOMINANT \
+  RWS_VERSION_DOMINANT | RWS_VERSION_CHANGES \
 )
 
 #define RWS_KNOWN_FEATURES (RWS_BASE_FLAGS | RWS_VERSION_PROMISE_STATE | RWS_BLOCK_VERSIONS)
@@ -346,6 +350,7 @@ enum {
 #define RWS_SUMS_FIRST 9
 #define RWS_RECYCLED_FIRST 11
 #define RWS_RATIO_FIRST 12
+#define RWS_CHANGES_FIRST 13
 
 /*
  * Vector lengths

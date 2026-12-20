@@ -46,7 +46,6 @@ test_that("invalid header requirements fail before restoring bindings", {
   check(c(9, flags_byte, bitmap_end(saved) + 1L), c(0, 2, 0), "unknown content type")
   check(10, 2, "format version 2, but rws reads only version 1")
   check(10, 99, "format version 99, but rws reads only version 1")
-  check(flags_byte + 5L, 0x80, "unsupported extensions 0x800000000000")
 
   require_features <- function(message, ...) {
     header <- set_features(saved, ...)
@@ -69,6 +68,7 @@ test_that("invalid header requirements fail before restoring bindings", {
   require_features("column sums require derived columns", "blocks", "sums")
   require_features("recycled tables require derived columns", "blocks", "recycled")
   require_features("column quotients require derived columns", "blocks", "ratios")
+  require_features("scattered changes require derived columns", "blocks", "changes")
   require_features("long keys require derived columns or matrix selections", "blocks", "long_keys")
   require_features("coded steps require coded columns", "blocks", "context_steps")
 
@@ -136,8 +136,9 @@ test_that("unknown and truncated bitmaps stop before the first workspace binding
     expect_error(rws_unserialize(bytes), message)
   }
 
-  # The last bit of each bitmap is beyond the known features.
-  for (n in c(6L, 7L, 8L, 9L, 255L)) {
+  # The first unassigned bit follows six full bytes of features.
+  reject(with_bitmap(saved, c(saved[flags_byte], raw(5), as.raw(1))), "unsupported extensions 0x1000000000000")
+  for (n in c(7L, 8L, 9L, 255L)) {
     bits <- c(saved[flags_byte], raw(n - 2L), as.raw(0x80))
     message <- if (n == 7L) "format version 1 with unsupported extensions 0x80000000000000" else "unsupported"
     reject(with_bitmap(saved, bits), message)
