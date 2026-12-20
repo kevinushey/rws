@@ -825,13 +825,20 @@ The reader and writer use the same rules in `src/rws-history.c` to
 remember a literal before its attributes. A matrix enters each eligible
 history once, in its original column order. Temporary row indices and
 object references add no entries. A whole-payload reference adds none
-either, with one exception: a referenced integer or double vector of at
-least 1,024 elements, transposed or not, is the next key of the column
-history, which the bytes it repeats have often left by then. A reader
-does the same only for a file that sets bit 29. Ordinary string
-dictionary indices supply lookup and column keys one block at a time.
-The writer finishes updating the histories before running a deferred
-interrupt check.
+either, except to the two histories of keys that later columns are coded
+from. Each keeps and evicts its keys by its own rules, and the bytes a
+reference repeats have often left both by then. A referenced integer or
+double vector of at least 1,024 elements, transposed or not, is the next
+key of the column history, which grouping, linear and mixed-radix blocks
+take their keys from. A reader does the same only for a file that sets
+bit 29. A referenced logical, integer or double vector of 1,024 to
+2,097,152 elements, transposed or not, is the next key of the context
+history, which columns coded from their contexts take their keys from.
+Bit 29 plays no part in that: the writer adds the key whenever it tries
+context coding, and the reader for every file that sets bit 43. Ordinary
+string dictionary indices supply lookup and column keys one block at a
+time. The writer finishes updating the histories before running a
+deferred interrupt check.
 
 On a match, the writer records the slot number in one byte. The reader
 copies those bytes into a new vector and reads its own attributes. The
