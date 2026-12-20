@@ -100,6 +100,33 @@ test_that("a losing run trial leaves the winning bytes alone", {
   }
 })
 
+test_that("contexts keep their sample budget but have to beat the run block", {
+  scope_compression_test(on = c("RWS_RLE", "RWS_CONTEXTS"))
+  set.seed(505)
+  n <- 65536L
+  x <- sample.int(16L, n, TRUE)[cumsum(c(TRUE, runif(n - 1L) < 0.1))]
+  key <- ifelse(runif(n) < 0.5, sample.int(16L, n, TRUE), x)
+  frame <- data.frame(key, x)
+  allowance <- function() .Call(rws:::r_rws_compact_trials, frame)[5L]
+
+  Sys.setenv(RWS_RLE = 0)
+  coded <- rws_serialize(frame, "compact")
+  expect_true(has_feature(coded, "contexts"))
+  expect_identical(allowance(), 0)
+
+  # Coding x from the noisy key saves less than a byte per 64 rows
+  # over the run block, so the faster literal wins.
+  Sys.unsetenv("RWS_RLE")
+  expect_gt(allowance(), 0)
+  bytes <- rws_serialize(frame, "compact")
+  expect_true(has_feature(bytes, "rle"))
+  expect_lt(length(coded), length(bytes))
+  expect_lt(length(bytes) - length(coded), n / 64)
+  Sys.setenv(RWS_CONTEXTS = 0)
+  expect_identical(bytes, rws_serialize(frame, "compact"))
+  expect_identical(rws_unserialize(bytes), frame)
+})
+
 test_that("run blocks require two bounded numeric streams and an exact total", {
   header <- set_features(file_header(rws_serialize(1L, TRUE)), "rle")
   runs <- function(payload) {
