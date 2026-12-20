@@ -1,7 +1,7 @@
 compression_switches <- c(
   "RWS_STRING_PLANES", "RWS_HEX", "RWS_ROW_MAPS",
   "RWS_MATRIX_ROWS", "RWS_SCALES",
-  "RWS_GROUP_LOOKUP",
+  "RWS_GROUP_LOOKUP", "RWS_DFOR",
   "RWS_GROUP", "RWS_LINEAR", "RWS_RADIX", "RWS_DERIVED", "RWS_CHANGES", "RWS_ALIGN", "RWS_PREDICT",
   "RWS_GRID", "RWS_TEXT_PREFIX", "RWS_STRING_DELTAS",
   "RWS_DELTA", "RWS_PATCHES", "RWS_DOMINANT", "RWS_PALETTE",
@@ -209,7 +209,8 @@ feature_bits <- c(
   payload_window = 28L, reference_columns = 29L, mapped_keys = 30L, long_keys = 31L,
   recycled = 32L, transpose = 33L, missing_masks = 34L, row_maps = 35L, row_pins = 36L,
   matrix_rows = 37L, matrix_column = 38L, wide = 39L, wide_rows = 40L, matrix_selections = 41L, qr = 42L,
-  contexts = 43L, large_contexts = 44L, context_steps = 45L, dominant = 46L, changes = 47L
+  contexts = 43L, large_contexts = 44L, context_steps = 45L, dominant = 46L, changes = 47L,
+  dfor = 48L
 )
 
 # The bitmap follows the magic, content, version and bitmap length.

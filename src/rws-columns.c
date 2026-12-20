@@ -106,6 +106,8 @@ typedef struct transform {
 
 unsigned rws_column_stat(unsigned method)
 {
+  if (method == RWS_DFOR)
+    return RWS_STAT_grouped;
   if (method >= RWS_DERIVED_FIRST)
     return RWS_STAT_derived;
   return method <= GROUP_DELTA ? RWS_STAT_grouped : method == LINEAR ? RWS_STAT_linear : RWS_STAT_radix;
@@ -510,6 +512,62 @@ static enum trial_result encode(trial* t, transform p, const uint8_t* data, size
   return TRIAL_ENCODED;
 }
 
+/* The earlier column supplies the mapping. Both sides visit its distinct
+   keys in signed order, including NA, so only the minima need storing.
+   The header gives the method, key, bit width, NA flag and row offset. */
+#define DFOR_HEADER 8
+
+static void encode_dfor(trial* t, const transform* p, size_t count)
+{
+  const int32_t* key = key_at(t->columns, p->first, p->start);
+  const int32_t* values = (const int32_t*) t->space->codes;
+  const uint32_t* order = t->columns->order;
+  uint32_t* offsets = t->columns->temp;
+  size_t bytes = DFOR_HEADER;
+  for (size_t begin = 0; begin < count;) {
+    if (bytes == DFOR_HEADER + 4 * RWS_DFOR_GROUPS || bytes + 4 >= t->best)
+      return;
+    size_t end = begin;
+    int32_t minimum = INT32_MAX;
+    do {
+      int32_t value = values[order[end++]];
+      if (value != INT32_MIN && value < minimum)
+        minimum = value;
+    } while (end < count && key[order[end]] == key[order[begin]]);
+    memcpy(t->scratch + bytes, &minimum, 4);
+    bytes += 4;
+
+    for (; begin < end; begin++) {
+      size_t i = order[begin];
+      if (values[i] == INT32_MIN) {
+        offsets[i] = (uint32_t) INT32_MIN;
+        continue;
+      }
+      int64_t delta = (int64_t) values[i] - minimum;
+      if (delta > INT32_MAX)
+        return; /* A 32-bit pack cannot beat the input. */
+      offsets[i] = (uint32_t) delta;
+    }
+  }
+
+  /* Every group with a reading contributes a zero. The ordinary integer
+     pack therefore has base zero and reserves its top code only for NA. */
+  rws_packing plan;
+  if (!rws_pack_plan(offsets, count * 4, 4, &plan, NULL))
+    return;
+  size_t size = bytes + rws_packed_size(count, plan.bits);
+  if (size >= t->best)
+    return;
+  t->dest[0] = RWS_DFOR;
+  t->dest[1] = p->first;
+  t->dest[2] = (uint8_t) plan.bits;
+  t->dest[3] = (uint8_t) plan.n_special;
+  memcpy(t->dest + 4, &p->start, 4);
+  memcpy(t->dest + DFOR_HEADER, t->scratch + DFOR_HEADER, bytes - DFOR_HEADER);
+  rws_pack(offsets, count * 4, 4, &plan, NULL, (uint32_t*) t->space->wholes, t->dest + bytes);
+  t->best = size;
+}
+
 size_t rws_encode_columns(
   rws_writer* w,
   const uint8_t* data,
@@ -613,10 +671,27 @@ size_t rws_encode_columns(
         /* Reuse the stable order from the raw trial. */
         p.method = GROUP_DELTA;
         encode(&t, p, data, count, width);
+        if (width == 4 && !p.second && w->policy.try_dfor)
+          encode_dfor(&t, &p, count);
       }
     }
   }
   return t.best < n ? t.best : 0;
+}
+
+static void validate_keys(const rws_columns* cols, const transform* p, size_t count)
+{
+  if (!cols || !p->first || p->first > RWS_COLUMN_KEYS || p->second > RWS_COLUMN_KEYS || p->first == p->second ||
+      (p->method == LINEAR && p->second) ||
+      (p->method == RADIX_DIFFERENCE && (!p->second || p->exponent)))
+    rws_corrupt("invalid column keys");
+  if (p->start >= RWS_KEY_ROWS || count > RWS_KEY_ROWS - p->start)
+    rws_corrupt("invalid column offset");
+  const column* a = &cols->keys[p->first - 1];
+  const column* b = p->second ? &cols->keys[p->second - 1] : NULL;
+  if (a->rows < p->start + count || (b && a->rows != b->rows) ||
+      (p->method == RADIX_DIFFERENCE && (!a->integer || !b->integer)))
+    rws_corrupt("unavailable column key");
 }
 
 static void validate(const rws_columns* cols, const transform* p, size_t count, unsigned width)
@@ -634,17 +709,53 @@ static void validate(const rws_columns* cols, const transform* p, size_t count, 
       rws_corrupt("invalid mixed-radix block");
     return;
   }
-  if (!cols || !p->first || p->first > RWS_COLUMN_KEYS || p->second > RWS_COLUMN_KEYS || p->first == p->second ||
-      (p->method == LINEAR && p->second) ||
-      (p->method == RADIX_DIFFERENCE && (!p->second || p->exponent)))
-    rws_corrupt("invalid column keys");
-  if (p->start >= RWS_KEY_ROWS || count > RWS_KEY_ROWS - p->start)
-    rws_corrupt("invalid column offset");
-  const column* a = &cols->keys[p->first - 1];
-  const column* b = p->second ? &cols->keys[p->second - 1] : NULL;
-  if (a->rows < p->start + count || (b && a->rows != b->rows) ||
-      (p->method == RADIX_DIFFERENCE && (!a->integer || !b->integer)))
-    rws_corrupt("unavailable column key");
+  validate_keys(cols, p, count);
+}
+
+static void decode_dfor(rws_reader* r, size_t bytes, size_t count, uint8_t* dest)
+{
+  if (bytes < DFOR_HEADER || !(r->block_versions & RWS_VERSION_DFOR))
+    rws_corrupt("invalid group minima header");
+  transform p = { RWS_DFOR, r->work[1], 0, 0, 0, 0, 0 };
+  memcpy(&p.start, r->work + 4, 4);
+  rws_columns* cols = r->histories.columns;
+  validate_keys(cols, &p, count);
+  rws_packing plan = { 0 };
+  plan.bits = r->work[2];
+  plan.n_special = r->work[3];
+  size_t packed = rws_packed_size(count, plan.bits);
+  if (plan.bits > 31 || plan.n_special > 1 || (plan.n_special && !plan.bits) ||
+      bytes < DFOR_HEADER + packed || bytes - packed > DFOR_HEADER + 4 * RWS_DFOR_GROUPS)
+    rws_corrupt("invalid group minima packing");
+
+  const int32_t* key = key_at(cols, p.first, p.start);
+  order_rows(cols, count, key, NULL);
+  memset(r->work + bytes, 0, RWS_PACK_SLACK);
+  rws_unpack(r->work + bytes - packed, count * 4, 4, &plan, r->codes, dest);
+  size_t at = DFOR_HEADER;
+  int32_t minimum = 0;
+  for (size_t j = 0; j < count; j++) {
+    size_t i = cols->order[j];
+    if (!j || key[i] != key[cols->order[j - 1]]) {
+      if (at + 4 > bytes - packed)
+        rws_corrupt("missing group minimum");
+      memcpy(&minimum, r->work + at, 4);
+      at += 4;
+      if (minimum == INT32_MIN)
+        rws_corrupt("invalid group minimum");
+    }
+    int32_t delta;
+    memcpy(&delta, dest + 4 * i, 4);
+    if (delta == INT32_MIN)
+      continue;
+    int64_t value = (int64_t) minimum + delta;
+    if (value > INT32_MAX)
+      rws_corrupt("group value outside integer range");
+    int32_t result = (int32_t) value;
+    memcpy(dest + 4 * i, &result, 4);
+  }
+  if (at != bytes - packed)
+    rws_corrupt("unused group minima");
 }
 
 typedef struct decoding {
@@ -715,6 +826,10 @@ static inline unsigned decode_codes(const decoding* d, uint8_t* dest, unsigned m
 
 void rws_decode_columns(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest)
 {
+  if (r->work[0] == RWS_DFOR && width == 4) {
+    decode_dfor(r, bytes, n / 4, dest);
+    return;
+  }
   if (bytes <= HEADER)
     rws_corrupt("short column header");
   transform p = { r->work[0], r->work[1], r->work[2], r->work[3], 0, 0, 0 };

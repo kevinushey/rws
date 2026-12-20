@@ -206,7 +206,7 @@ void rws_read_block_data(rws_reader* r, const rws_block* b, uint8_t* dest)
     break;
   case RWS_FILTER_COLUMNS4:
   case RWS_FILTER_COLUMNS8:
-    if (r->work[0] >= RWS_DERIVED_FIRST) {
+    if (r->work[0] >= RWS_DERIVED_FIRST && r->work[0] != RWS_DFOR) {
       rws_features needed = r->work[0] == RWS_CHANGES_FIRST ? RWS_VERSION_CHANGES :
                             r->work[0] >= RWS_RATIO_FIRST ? RWS_VERSION_RATIOS :
                             r->work[0] >= RWS_RECYCLED_FIRST ? RWS_VERSION_RECYCLED :

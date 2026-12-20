@@ -59,6 +59,15 @@ fixture_groups <- function() {
   list(k, (1:23 * 2^-32)[k], a, 2L * a)
 }
 
+fixture_dfor <- function() {
+  keys <- fixture_keys()
+  id <- keys %% 23L + 1L
+  y <- fixture_keys(23L)[id] * 1000L + keys %% 127L
+  id[id == 1L] <- NA_integer_
+  y[5L] <- NA_integer_
+  list(id, y)
+}
+
 fixture_radix <- function() {
   clock <- function(m) m %/% 60L * 100L + m %% 60L
   start <- (fixture_keys() %% 128L) * 128L

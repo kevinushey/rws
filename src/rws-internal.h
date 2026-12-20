@@ -587,6 +587,7 @@ typedef struct rws_compression_policy {
   bool try_qr;
   bool try_masks;
   bool try_group;
+  bool try_dfor;
   bool try_group_lookup;
   bool try_linear;
   bool try_radix;

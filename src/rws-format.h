@@ -55,8 +55,9 @@
  * COLUMNS4 and COLUMNS8 carry a separate header and frame for grouping,
  * linear residuals, mixed-radix values or derived columns. Method 13
  * replaces the frame with the two exception blocks of DOMINANT, using
- * the corresponding elements of an earlier numeric key as defaults. See
- * rws-columns.c and rws-derived.c.
+ * the corresponding elements of an earlier numeric key as defaults.
+ * Method 14 stores one minimum per distinct key and packs the integer
+ * offsets in row order. See rws-columns.c and rws-derived.c.
  * A compressed block includes its stored size, smaller than the input
  * to the codec. The data of RWS_CODEC_ZSTD is one
  * Zstandard frame or several, one after another, which together decode to
@@ -226,6 +227,8 @@ typedef struct rws_header {
 #define RWS_VERSION_DOMINANT RWS_FEATURE(46)
 /* Changes to a derived key of the same element width. */
 #define RWS_VERSION_CHANGES RWS_FEATURE(47)
+/* Packed integer offsets from a minimum per group. */
+#define RWS_VERSION_DFOR RWS_FEATURE(48)
 
 #define RWS_BLOCK_VERSIONS ( \
   RWS_VERSION_PREFIX | RWS_VERSION_PREFIX_RUNS | RWS_VERSION_RECORDS | \
@@ -241,7 +244,7 @@ typedef struct rws_header {
   RWS_VERSION_MATRIX_ROWS | RWS_VERSION_MATRIX_COLUMN | RWS_VERSION_WIDE | \
   RWS_VERSION_WIDE_ROWS | RWS_VERSION_MATRIX_SELECTIONS | RWS_VERSION_QR | \
   RWS_VERSION_CONTEXTS | RWS_VERSION_LARGE_CONTEXTS | RWS_VERSION_CONTEXT_STEPS | \
-  RWS_VERSION_DOMINANT | RWS_VERSION_CHANGES \
+  RWS_VERSION_DOMINANT | RWS_VERSION_CHANGES | RWS_VERSION_DFOR \
 )
 
 #define RWS_KNOWN_FEATURES (RWS_BASE_FLAGS | RWS_VERSION_PROMISE_STATE | RWS_BLOCK_VERSIONS)
@@ -249,7 +252,7 @@ typedef struct rws_header {
 /* Reserve the same space before and after the last block is flushed.
    A writer with more features can grow the bitmap without moving data
    already written or changing the format version. */
-#define RWS_BITMAP_BYTES 6
+#define RWS_BITMAP_BYTES 7
 #if RWS_KNOWN_FEATURES > (UINT64_MAX >> (64 - 8 * RWS_BITMAP_BYTES))
 # error "Increase RWS_BITMAP_BYTES to hold all the known extensions"
 #endif
@@ -351,6 +354,7 @@ enum {
 #define RWS_RECYCLED_FIRST 11
 #define RWS_RATIO_FIRST 12
 #define RWS_CHANGES_FIRST 13
+#define RWS_DFOR 14
 
 /*
  * Vector lengths
@@ -594,6 +598,7 @@ enum {
 #define RWS_KEY_COLUMNS 20
 #define RWS_LOOKUP_BITS 14
 #define RWS_COLUMN_KEYS 10
+#define RWS_DFOR_GROUPS 4096
 #define RWS_COLUMN_SCALE 1024
 #define RWS_SLOPE_SCALE 65536
 

@@ -61,7 +61,7 @@ test_that("version 1 fixtures cover every block codec, filter and payload method
   expect_setequal(methods %/% 16L, 0:15)
   expect_setequal(methods[methods %% 16L == 2L], c(0x02L, 0x12L, 0x22L)) # Scales and dominant values
   expect_setequal(predictions, 0:5) # Predictors 0..3 and ordered differences 4..5
-  expect_setequal(columns, 0:13)    # Column transforms 0..5 and derived columns 6..13
+  expect_setequal(columns, 0:14)    # Column transforms 0..5 and 14, derived columns 6..13
   expect_setequal(float32, 0:2)     # Keys, their differences and those a stride back
 })
 
@@ -216,6 +216,7 @@ check_fixture("records", fixture_records())
 check_fixture("columns", fixture_columns())
 check_fixture("radix", fixture_radix())
 check_fixture("groups", fixture_groups())
+check_fixture("dfor", fixture_dfor())
 
 test_that("lookup uses the oldest slot and shifts keys between dictionary blocks", {
   file <- fixture_path("lookup")

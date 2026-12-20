@@ -378,6 +378,7 @@ test_that("compact enables each size optimization by default", {
     # Disagreements among sampled rows leave sorting useful even
     # when the new single-key lookup trial declines the column.
     RWS_GROUP = list(group, replace(runif(3000L)[group], seq(1L, length(group), 128L), pi)),
+    RWS_DFOR = list(key %% 256L, as.integer(noise[key %% 256L + 1L] * 1e9) + key %/% 256L),
     RWS_GROUP_LOOKUP = list(group, noise[1:3000][group]),
     RWS_ROW_MAPS = list(frame, frame[-1L, ]),
     RWS_HEX = hex_keys(5000L),

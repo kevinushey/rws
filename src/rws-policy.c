@@ -71,6 +71,7 @@ rws_compression_policy rws_policy_for(rws_compression mode)
   policy.try_masks = try_method(mode, "RWS_MISSING_MASKS");
   policy.try_ordered = try_method(mode, "RWS_ORDERED");
   policy.try_group = try_method(mode, "RWS_GROUP");
+  policy.try_dfor = policy.try_group && enabled("RWS_DFOR");
   policy.try_group_lookup = policy.try_predict == RWS_FULL && try_method(mode, "RWS_GROUP_LOOKUP");
   policy.try_linear = try_method(mode, "RWS_LINEAR");
   policy.try_row_maps = search_method(mode, "RWS_ROW_MAPS", RWS_FULL) == RWS_FULL;
