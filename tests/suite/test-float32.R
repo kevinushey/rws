@@ -86,9 +86,10 @@ test_that("a double is a float only when narrowing loses no bit", {
     float <- case[[2]]
     expect_identical(identical(writeBin(as_float32(value), raw()), writeBin(value, raw())), float)
 
-    # NA is already the one double that is not a float.
+    # NA in the first group has already taken the reserved code.
+    # Put the value in the next group to exercise the group check.
     y <- x
-    y[20] <- value
+    y[52] <- value
     for (mode in c("balanced", "compact")) {
       bytes <- rws_serialize(y, mode)
       expect_identical(has_feature(bytes, "float32"), float)
@@ -428,6 +429,29 @@ test_that("float32 stride blocks decode known codes", {
 
   # With its stride but no frames, the block is too short.
   expect_error(rws_unserialize(float32_stream(header, payload[1:13], 128L)), "invalid float32 block")
+})
+
+test_that("float32 groups match both words of the block's exception", {
+  scope_envvars(compression_switches, RWS_MATRIX_ROWS = 0)
+  set.seed(543)
+  x <- float32_grid(c(73L, 113L), 3)
+  # The second group introduces the exception. It recurs in the next
+  # group alongside signed zeros and at the end of a short tail.
+  x[c(33L, 64L, 65L, 96L, length(x))] <- 0.1
+  x[70:74] <- c(0, -0, -1.5, 2^-126, (2 - 2^-23) * 2^127)
+  for (mode in c("balanced", "compact")) {
+    bytes <- rws_serialize(x, mode)
+    expect_identical(float32_strides(bytes), 73L)
+    expect_identical(writeBin(as.vector(rws_unserialize(bytes)), raw()), writeBin(as.vector(x), raw()))
+
+    # Change just the high word, then just the low word. Neither
+    # value may borrow the code for 0.1.
+    for (other in c(-0.1, 0.1 + 2^-56)) {
+      y <- x
+      y[96L] <- other
+      expect_false(has_feature(rws_serialize(y, mode), "float32"))
+    }
+  }
 })
 
 test_that("strided float32 groups preserve exceptional values and the preceding key", {

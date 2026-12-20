@@ -38,6 +38,15 @@ processor's conversion for every pattern that is not NaN, and that a
 double qualifies exactly when converting it to float and back gives its
 bits.
 
+The writer checks the first 32 doubles one at a time so it can reject
+ordinary doubles early. It then narrows groups of 32 normal floats,
+signed zeros and copies of the known exception together. Other groups
+and the tail use the same checks as the first 32. When the block has
+an exception, a second array of keys carries the last real key across
+each occurrence. Otherwise the keys themselves are the predictors.
+This lets the writer compute differences independently before it
+shuffles the codes into byte planes.
+
 ## Measurements
 
 These sizes are bits per value, from in-memory writes on an Apple M4
