@@ -102,8 +102,10 @@
 #define RWS_MAGIC "\x89RWS\r\n\x1a\n"
 #define RWS_MAGIC_SIZE 8
 
-#define RWS_CONTENT_WORKSPACE 'W'
-#define RWS_CONTENT_OBJECT 'O'
+/* Before the provisional codes were renumbered these were 'W' and 'O'.
+   Each reader must reject the other layout before decoding any items. */
+#define RWS_CONTENT_WORKSPACE 'w'
+#define RWS_CONTENT_OBJECT 'o'
 
 /* Bits 0..7 are flags. Higher bits identify extensions. Missing high
    bytes are zero. Only set bits require reader support. The wire length
@@ -184,9 +186,8 @@ typedef struct rws_header {
 #define RWS_VERSION_SUMS RWS_FEATURE(26)
 #define RWS_VERSION_RATIOS RWS_FEATURE(27)
 
-/* Histories. Keep PAYLOAD_WINDOW at bit 28. A reader that misses it
-   can resolve a valid slot to the wrong literal. REFERENCE_COLUMNS
-   adds payload references, including transposes, to the column history.
+/* Histories. REFERENCE_COLUMNS adds payload references, including
+   transposes, to the column history.
    MAPPED_KEYS extends the derived history with columns from row maps. */
 #define RWS_VERSION_PAYLOAD_WINDOW RWS_FEATURE(28)
 #define RWS_VERSION_REFERENCE_COLUMNS RWS_FEATURE(29)

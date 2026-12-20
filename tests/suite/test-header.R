@@ -38,6 +38,10 @@ test_that("invalid header requirements fail before restoring bindings", {
   }
 
   check(9, 0, "unknown content type")
+  # Earlier workspaces used 'W'. Reject them before interpreting any
+  # of their feature bits, even ones that are unknown in this layout.
+  check(9, charToRaw("W"), "unknown content type")
+  check(c(9, flags_byte + 5L), c(0x57, 0x80), "unknown content type")
   # Reject the content byte before reading the zero-length encoding name.
   check(c(9, flags_byte, bitmap_end(saved) + 1L), c(0, 2, 0), "unknown content type")
   check(10, 2, "format version 2, but rws reads only version 1")
@@ -96,7 +100,7 @@ test_that("the header separates the version from a variable-length feature bitma
   on.exit(unlink(file))
   for (mode in c("none", "fast", "balanced", "compact")) {
     bytes <- rws_serialize(42L, mode)
-    expect_identical(bytes[9:10], as.raw(c(0x4f, 1)))
+    expect_identical(bytes[9:10], c(charToRaw("o"), as.raw(1)))
     expect_identical(as.integer(bytes[11]), max(feature_bits) %/% 8L + 1L)
     expect_identical(bytes[13:bitmap_end(bytes)], raw(bitmap_end(bytes) - 12L))
     expect_identical(has_feature(bytes, "blocks"), mode != "none")
@@ -121,14 +125,14 @@ test_that("unknown and truncated bitmaps stop before the first workspace binding
   on.exit(unlink(file))
   rws_save(file, list2env(list(a = 1, b = 2)), compress = FALSE)
   saved <- readBin(file, "raw", file.size(file))
-  expect_identical(saved[9:10], as.raw(c(0x57, 1)))
+  expect_identical(saved[9:10], c(charToRaw("w"), as.raw(1)))
 
   reject <- function(bytes, message) {
     writeBin(bytes, file)
     into <- list2env(list(a = 0))
     expect_error(rws_load(file, into), message)
     expect_identical(as.list(into), list(a = 0))
-    bytes[9] <- charToRaw("O")
+    bytes[9] <- charToRaw("o")
     expect_error(rws_unserialize(bytes), message)
   }
 

@@ -135,10 +135,11 @@ other changes, so the version byte of each of them was rewritten from
 was appended to each of those files without changing their other bytes.
 When the provisional feature bits, block codecs and vector length
 markers were renumbered, the fixtures kept the original writers' block
-choices. The affected headers and markers were updated, including
+choices. Each header's content byte changed from `W` or `O` to `w` or
+`o`, so that readers can distinguish the two layouts even though both
+use version 1. The bitmaps, methods and markers were updated, including
 markers inside compressed blocks, and the digests and manifest checksums
-were recomputed. Files from before the renumbering can have the same
-version byte and different meanings for the same codes.
+were recomputed.
 
 The first snapshot used commit `395b94a`, R 4.6.1,
 `aarch64-apple-darwin23` and `C.UTF-8`. Keeping these regression inputs

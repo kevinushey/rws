@@ -1260,7 +1260,7 @@ test_that("sharing is read back from what other versions of R write", {
   # is object 1. R 3.6 cannot tell, makes it one, and 'v' is object 2.
   header <- c(
     as.raw(c(0x89, 0x52, 0x57, 0x53, 0x0d, 0x0a, 0x1a, 0x0a)), # magic
-    as.raw(c(0x4f, 0x01, 0x01)),                               # object, format 1, one bitmap byte
+    as.raw(c(0x6f, 0x01, 0x01)),                               # object, format 1, one bitmap byte
     as.raw(c(0x02, 0x05)), charToRaw("UTF-8"),                 # strings are in UTF-8
     as.raw(c(0x91, 0x03))                                      # shared list of 3
   )
@@ -1451,16 +1451,39 @@ test_that("feature bit 28 selects the extended payload history", {
   expect_identical(rws_unserialize(around(2^24 - 16384))[[3]], values[[1]])
   expect_error(rws_unserialize(around(2^24 - 16383)), "invalid payload reference")
 
+  # Before #431, bits 7 and 28 together selected a 64 MiB history.
+  # Slot one names the first small vector. A 16 MiB history would skip
+  # the large literal and silently return the second small vector.
+  old <- c(header[1:8], charToRaw("O"), as.raw(c(1, 8, 0xa1, 0, 0, 0x10)), raw(4))
+  bytes <- with_digest(c(
+    old, block(as.raw(c(17, 4))), filler(2^24 + 1),
+    literal(values[[1]]), literal(values[[2]]), ref(1)
+  ))
+  expect_error(rws_unserialize(bytes), "unknown content type")
+  writeBin(bytes, file)
+  expect_error(rws_read(file), "unknown content type")
+
   header[flags_byte] <- header[flags_byte] & as.raw(223)
   expect_error(rws_unserialize(with_digest(c(header, body, ref(0)))), "payload window requires")
 })
 
-# Readers before the renumbering use bit 28 to choose the slot history.
-# Check that position independently of the current feature table. Both
-# cases below can otherwise return the wrong bytes with a valid digest.
-expect_payload_window_bit <- function(bytes, extended) {
-  expect_identical(bitwAnd(as.integer(bytes[flags_byte + 3L]), 0x10L) != 0L, extended)
-}
+test_that("frame cells and an extended payload history can occur together", {
+  scope_compression_test(on = "RWS_DEDUP_PAYLOADS")
+  frame <- evalq(environment(), pairlist(x = 1, x = 2), baseenv())
+  a <- rep(as.raw(1), 16384)
+  b <- rep(as.raw(2), 16384)
+  v <- list(frame, raw(2^20 + 1), a, b, a[])
+  for (mode in c("balanced", "compact")) {
+    bytes <- rws_serialize(v, mode)
+    expect_true(has_feature(bytes, "frame_cells"))
+    expect_true(has_feature(bytes, "payload_window"))
+    out <- rws_unserialize(bytes)
+    expect_identical(out[-1], v[-1])
+    expect_identical(out[[1]]$x, 1)
+    rm(x, envir = out[[1]])
+    expect_identical(out[[1]]$x, 2)
+  }
+})
 
 test_that("a large literal shifts the slots of later small payloads", {
   scope_compression_test(on = "RWS_DEDUP_PAYLOADS")
@@ -1474,7 +1497,7 @@ test_that("a large literal shifts the slots of later small payloads", {
       v <- list(large, a, b, a[])
       bytes <- rws_serialize(v, mode)
       expect_true(has_feature(bytes, "payloads"))
-      expect_payload_window_bit(bytes, n > 2^20)
+      expect_identical(has_feature(bytes, "payload_window"), n > 2^20)
       expect_identical(rws_unserialize(bytes), v)
       expect_serialized_as_written(v, mode)
       earlier <- rws_serialize(list(a, a[], large, b), mode)
@@ -1493,7 +1516,7 @@ test_that("only a reference after the seventeenth literal changes the payload fo
     for (v in list(before, after, both)) {
       bytes <- rws_serialize(v, mode)
       expect_true(has_feature(bytes, "payloads"))
-      expect_payload_window_bit(bytes, length(v) == 19)
+      expect_identical(has_feature(bytes, "payload_window"), length(v) == 19)
       expect_identical(rws_unserialize(bytes), v)
       expect_serialized_as_written(v, mode)
     }

@@ -39,9 +39,6 @@ rws_header rws_decode_header(rws_reader* r)
   if (memcmp(bytes, RWS_MAGIC, RWS_MAGIC_SIZE) != 0)
     Rf_error("rws: input was not written by rws");
 
-  /* Development builds before format 2 was renumbered as format 1 wrote
-     a different layout with this same version byte. Such input passes
-     this check and fails later as corrupt. */
   unsigned version = bytes[RWS_VERSION_OFFSET];
   if (version != RWS_FORMAT_VERSION) {
     Rf_error(
@@ -50,6 +47,12 @@ rws_header rws_decode_header(rws_reader* r)
       (unsigned) RWS_FORMAT_VERSION
     );
   }
+
+  /* Earlier development builds used the same version byte with a
+     different bitmap. Check the content byte before interpreting it. */
+  uint8_t content = bytes[RWS_CONTENT_OFFSET];
+  if (content != RWS_CONTENT_WORKSPACE && content != RWS_CONTENT_OBJECT)
+    rws_corrupt("unknown content type");
 
   rws_features features = read_bitmap(r);
   uint8_t flags = (uint8_t) features;
@@ -103,10 +106,6 @@ rws_header rws_decode_header(rws_reader* r)
   if ((extensions & RWS_VERSION_LARGE_CONTEXTS) &&
       (!(extensions & RWS_VERSION_CONTEXTS) || !(flags & RWS_HEADER_DICTIONARIES)))
     rws_corrupt("large coded dictionaries require coded columns and dictionaries");
-
-  uint8_t content = bytes[RWS_CONTENT_OFFSET];
-  if (content != RWS_CONTENT_WORKSPACE && content != RWS_CONTENT_OBJECT)
-    rws_corrupt("unknown content type");
 
   return (rws_header) { extensions, flags, content };
 }

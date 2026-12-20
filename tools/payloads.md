@@ -106,9 +106,11 @@ reader uses the original 16 slots and 16 KiB through 1 MiB size range.
 The first 16 eligible literals have the same slot numbers under both
 rules as long as none exceeds 1 MiB. A reference after a larger eligible
 literal or a seventeenth entry sets feature bit 28 for the whole stream.
-Earlier references still name the same slots. The bit stays at its
-original position because a reader using the shorter history could
-otherwise copy the wrong literal even when the checksum matches.
+Earlier references still name the same slots. In some development
+builds bit 7 together with bit 28 selected a 64 MiB history. Bit 7 now
+announces frame cells. The change from `W` and `O` to `w` and `o` in the
+header keeps a reader from using the wrong history and copying the
+wrong literal even when the checksum matches.
 
 ## Measurements
 

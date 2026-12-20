@@ -19,8 +19,9 @@
 # went with their encodings (#433).
 #
 # When the provisional assignments were compacted, the fixtures kept
-# each original writer's block choices. The feature bitmaps, block
-# methods and length markers were renumbered and the digests recomputed.
+# each original writer's block choices. The content byte changed from
+# W or O to w or o. The feature bitmaps, block methods and length
+# markers were renumbered and the digests recomputed.
 # Tests only read the checked-in files.
 # Add new cases without replacing existing snapshots.
 args <- commandArgs(TRUE)

@@ -44,8 +44,8 @@ The six R functions in `R/rws.R` share a C writer and reader through
 `src/rws-api.c`. Both files and raw vectors start with a header that
 records the format version, whether compression is on and, when
 available, the writer's native character encoding. A single byte in
-the header tells the reader what to expect next. A workspace (`W`)
-contains a set of bindings. A single object (`O`) contains one item,
+the header tells the reader what to expect next. A workspace (`w`)
+contains a set of bindings. A single object (`o`) contains one item,
 which can itself contain other items. An end marker follows the
 content, and a checksum of all the bytes before it ends the stream.
 
@@ -57,8 +57,11 @@ stream uses. This lets it finish the header after the last block
 without moving the payload. The native encoding name, when present,
 follows the bitmap.
 
-The reader accepts only version 1. It treats omitted high bytes as
-zero and rejects any unknown set bit before restoring bindings.
+The reader accepts only version 1. Before the provisional codes were
+renumbered, the content bytes were `W` and `O`. The change of case lets
+each reader reject the other layout at the header, even when it knows
+every bit in the bitmap. The reader treats omitted high bytes as zero
+and rejects any unknown set bit before restoring bindings.
 
 The checksum is an XXH64 digest, which Zstandard already bundles. It
 covers what follows the bitmap first and the header up to the end of
