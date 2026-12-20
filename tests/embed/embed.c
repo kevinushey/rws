@@ -747,6 +747,41 @@ static int fast_poll_fails(void)
   return failed;
 }
 
+/* A fast file write can poll between blocks of an oversized vector,
+   but must finish a reusable vector and its history before the hook.
+   The hook changes both ends so we can tell when the poll ran. */
+static int fast_file_poll_fails(int oversized)
+{
+  SEXP env = PROTECT(new_workspace());
+  evaluate("path <- tempfile(fileext = '.rws')", env);
+  const char* path = CHAR(STRING_ELT(Rf_eval(Rf_install("path"), env), 0));
+  SEXP input = PROTECT(evaluate(oversized ?
+    "list(raw(2^24 + 2^20))" :
+    "local({ x <- raw(2^20); list(raw(2^24 - 2^19), x, x[]) })", env));
+  int index = oversized ? 0 : 1;
+  event_target = VECTOR_ELT(input, index);
+  event_called = 0;
+  rws_options fast = { RWS_COMPRESS_FAST };
+  start_hook(change_ends);
+  rws_write(input, path, &fast);
+  stop_hook();
+  event_target = R_NilValue;
+
+  SEXP out = PROTECT(rws_read(path));
+  SEXP header = PROTECT(evaluate("readBin(path, 'raw', 32L)", env));
+  evaluate("unlink(path)", env);
+  SEXP x = VECTOR_ELT(out, index);
+  int failed = !event_called || RAW(x)[0] != 0 || RAW(x)[XLENGTH(x) - 1] != oversized;
+  if (!oversized) {
+    SEXP copy = VECTOR_ELT(out, 2);
+    failed |= !(header_features(header) & 0x20) || x == copy || !R_compute_identical(x, copy, 0);
+  }
+  if (failed)
+    printf("FAILED: fast file poll for a %s vector\n", oversized ? "large" : "reusable");
+  UNPROTECT(4);
+  return failed;
+}
+
 static SEXP drop_env;
 
 static void drop_value(void)
@@ -1014,7 +1049,7 @@ static int poll_kinds_fail(void)
   evaluate("Sys.setenv(RWS_DEDUP_PAYLOADS = '0')", R_BaseEnv);
   int failed = poll_cases_fail() || fast_drop_fails();
   evaluate("Sys.unsetenv('RWS_DEDUP_PAYLOADS')", R_BaseEnv);
-  return failed || fast_poll_fails();
+  return failed || fast_poll_fails() || fast_file_poll_fails(0) || fast_file_poll_fails(1);
 }
 
 #if defined(FE_DOWNWARD) && defined(FE_TONEAREST)

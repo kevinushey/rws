@@ -43,10 +43,11 @@ added since the previous callback that are still in the ring. A save
 with no callback after its first candidate copies none of them.
 
 All modes finish copying borrowed blocks before callbacks can change
-their source vectors. Interrupt checks in modes that keep a history
-wait until the current atomic vector and its history are complete.
-This can delay an interrupt while a large vector is being written.
-With `RWS_DEDUP_PAYLOADS=0` only balanced and compact keep histories.
+their source vectors. A fast file write defers interrupts until the
+current vector is complete only if it can enter the payload history.
+For example, the writer still checks between blocks of a vector over
+16 MiB. Balanced and compact modes must also finish their prediction
+histories, even with `RWS_DEDUP_PAYLOADS=0`.
 
 ## A reference as a column key
 

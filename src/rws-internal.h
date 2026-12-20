@@ -784,10 +784,9 @@ typedef struct rws_writer {
 
 /* Balanced and compact can predict later columns from earlier vectors
    even when the search for repeated payloads is turned off. */
-static inline bool rws_writer_guards_payloads(const rws_writer* w)
+static inline bool rws_writer_guards_columns(const rws_writer* w)
 {
-  return w->policy.try_payloads != RWS_SKIP ||
-         w->policy.mode == RWS_BALANCED || w->policy.mode == RWS_COMPACT;
+  return w->policy.mode == RWS_BALANCED || w->policy.mode == RWS_COMPACT;
 }
 
 /* Record a boundary without flushing or changing compression choices. */

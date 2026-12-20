@@ -400,9 +400,6 @@ static bool payload_reference(
 )
 {
   const rws_payloads* cache = &w->histories.payloads;
-  if (!rws_tracks_payload(cache, size) || w->in_data_table)
-    return false;
-
   int slot = find_payload(cache, kind, data, size, hash);
   uint32_t transposed = 0;
   if (slot < 0 && rows && w->policy.try_transpose) {
@@ -425,10 +422,11 @@ static bool payload_reference(
 
 /* Hold off R code that handles an interrupt until the complete literal
    and its histories agree, including a layout that borrows blocks from
-   the input. */
-static void begin_literal(rws_writer* w, uint8_t kind, size_t rows)
+   the input. A fast file writer can still poll between blocks when
+   the literal is too large for the payload history. */
+static void begin_literal(rws_writer* w, uint8_t kind, size_t rows, bool track_payload)
 {
-  w->defer_poll = w->file == NULL || rws_writer_guards_payloads(w);
+  w->defer_poll = w->file == NULL || track_payload || rws_writer_guards_columns(w);
   if (kind == RWS_INT || kind == RWS_REAL) {
     rws_prediction* p = &w->prediction;
     p->key_rows = w->histories.predict ? rows : 0;
@@ -491,8 +489,9 @@ static void write_atomic(
   uint32_t rows = matrix_rows(dim, (size_t) n);
   uint64_t hash = 0;
   SEXP tables = R_NilValue;
-  if (!payload_reference(w, kind, data, size, rows, &hash)) {
-    begin_literal(w, kind, (size_t) n);
+  bool track_payload = !w->in_data_table && rws_tracks_payload(&w->histories.payloads, size);
+  if (!track_payload || !payload_reference(w, kind, data, size, rows, &hash)) {
+    begin_literal(w, kind, (size_t) n, track_payload);
     if (strides)
       w->prediction.float32 = float32_strides(shape, (size_t) n);
     if (dim != NULL || !name || !rws_write_rows(w, name, data, (size_t) n, width)) {
