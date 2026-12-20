@@ -950,6 +950,7 @@ void rws_write_context_header(rws_writer* w);
 const uint32_t* rws_write_context_indices(rws_writer* w);
 
 void rws_matrix_blocks(rws_writer* w, const uint8_t* data, size_t n, unsigned width);
+void rws_binary_blocks(rws_writer* w, const uint8_t* data, size_t n);
 size_t rws_payload_cost(rws_writer* w, const uint8_t* data, size_t n, unsigned width, size_t limit);
 size_t rws_block_cost(
   rws_writer* w,

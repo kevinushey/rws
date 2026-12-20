@@ -1594,7 +1594,7 @@ static void write_coded(rws_writer* w)
 {
   rws_contexts* h = w->histories.contexts;
   rws_writer_flush(w, 1);
-  rws_matrix_blocks(w, h->out, h->chosen.coded, 1);
+  rws_binary_blocks(w, h->out, h->chosen.coded);
   if (w->stats != NULL)
     w->stats->values[RWS_STAT_contexts]++;
 }
