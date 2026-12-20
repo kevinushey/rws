@@ -6,7 +6,11 @@ pairs must have both values present, and the sampled range of differences
 must suggest a saving of at least one eighth before the writer tries
 the whole block.
 
-Compact mode skips the sample and also tries exact decimals. Set
+Compact mode also tries exact decimals. It uses sampled differences
+only as a lower bound on the space needed to encode the whole block.
+It requires neither a minimum number of present pairs nor a margin
+of savings. For doubles, it checks every eligible decimal scale before
+ruling out a block on the sample alone. Set
 `RWS_DELTA=1` to do the same in balanced mode or `RWS_DELTA=0` to
 disable the method in either mode. Only streams where the encoding
 wins use the extra feature bit.

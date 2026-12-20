@@ -1761,19 +1761,37 @@ static inline uint16_t index_patterns(
   return count;
 }
 
-size_t rws_encode_palette(rws_block_workspace* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest)
+static size_t skip_trial(rws_diagnostics* stats, unsigned reason)
 {
+  if (stats != NULL)
+    stats->values[reason]++;
+  return 0;
+}
+
+size_t rws_encode_palette(rws_block_workspace* w, rws_diagnostics* stats, const uint8_t* data,
+                          size_t n, unsigned width, size_t budget, uint8_t* dest)
+{
+  /* Even without the entries, the indices must fit. Keep the hash
+     table a power of two, as index_patterns() requires. */
+  size_t rows = n / width;
+  unsigned bits_max = (unsigned) (8 * budget / rows);
+  if (bits_max == 0)
+    return skip_trial(stats, RWS_STAT_palette_skipped);
+  unsigned limit = RWS_PALETTE_LIMIT;
+  if (bits_max < bits_for(limit - 1))
+    limit = 1u << bits_max;
+
   uint8_t* entries = dest + sizeof(uint16_t);
-  uint16_t count = width == 4 ? index_patterns(w, data, n / 4, 4, entries, RWS_PALETTE_LIMIT)
-                              : index_patterns(w, data, n / 8, 8, entries, RWS_PALETTE_LIMIT);
+  uint16_t count = width == 4 ? index_patterns(w, data, n / 4, 4, entries, limit)
+                              : index_patterns(w, data, n / 8, 8, entries, limit);
   if (count < 2)
     return 0;
   unsigned bits = bits_for(count - 1);
-  size_t size = sizeof(count) + count * width + rws_packed_size(n / width, bits);
-  if (size >= n)
+  size_t size = sizeof(count) + count * width + rws_packed_size(rows, bits);
+  if (size >= n || size >= budget)
     return 0;
   memcpy(dest, &count, sizeof(count));
-  pack_codes(w->codes, n / width, bits, entries + count * width);
+  pack_codes(w->codes, rows, bits, entries + count * width);
   return size;
 }
 
@@ -2125,14 +2143,20 @@ void rws_decode_float32(rws_reader* r, size_t bytes, size_t n, uint8_t* dest)
    difference, exponent, and whether the top code is reserved for NA. */
 #define DELTA_HEADER 19
 
-/* In balanced mode, sample adjacent integer pairs across the block.
-   A few wide differences can rule out a trial cheaply. A narrow sample
-   only earns a full scan, which still has to account for every value. */
-static bool promising_deltas(const uint8_t* data, size_t count, size_t best)
+/* The range of any subset of differences is a lower bound on the
+   range we must encode. The block header will add to this cost. */
+static bool delta_fits(size_t count, uint64_t range, size_t budget)
+{
+  return range <= UINT32_MAX && DELTA_HEADER + rws_packed_size(count - 1, bits_for(range)) < budget;
+}
+
+/* Only the balanced sample requires a minimum number of pairs and
+   a minimum saving. Missing values can hide differences in either mode. */
+static bool promising_deltas(const uint8_t* data, size_t count, size_t best, bool full)
 {
   const size_t samples = 24;
   /* Require enough pairs. At a bit per value or less there is little left to save. */
-  if (count < 2 * samples || best <= count / 8)
+  if (!full && (count < 2 * samples || best <= count / 8))
     return false;
 
   size_t used = 0;
@@ -2147,6 +2171,8 @@ static bool promising_deltas(const uint8_t* data, size_t count, size_t best)
     high = diff > high ? diff : high;
     used++;
   }
+  if (full)
+    return used < 2 || delta_fits(count, (uint64_t) (high - low), best);
   if (used < samples / 2)
     return false;
 
@@ -2248,8 +2274,36 @@ static inline void delta_codes(
     codes[i] = (uint32_t) delta_integer(data, i + 1) - (uint32_t) delta_integer(data, i) - low;
 }
 
+/* Rule out a double block only if no exact scale could win. The full
+   scan still chooses the first scale that represents every value. */
+static bool possible_decimal_deltas(const uint8_t* data, size_t count, size_t budget)
+{
+  const size_t samples = 16;
+  unsigned max = rws_exact_division() ? RWS_MAX_EXPONENT : 0;
+  for (unsigned exponent = 0; exponent <= max; exponent++) {
+    int64_t low = INT64_MAX, high = INT64_MIN;
+    size_t i = 0;
+    for (; i < samples; i++) {
+      double pair[2];
+      memcpy(pair, data + 8 * (i * count / samples), sizeof(pair));
+      int64_t x, y;
+      if (!as_decimal(pair[0], exponent, &x) || !as_decimal(pair[1], exponent, &y))
+        break;
+      int64_t diff = y - x;
+      low = diff < low ? diff : low;
+      high = diff > high ? diff : high;
+      if (high - low > UINT32_MAX)
+        break;
+    }
+    if (i == samples && delta_fits(count, (uint64_t) (high - low), budget))
+      return true;
+  }
+  return false;
+}
+
 size_t rws_encode_delta(
   rws_block_workspace* w,
+  rws_diagnostics* stats,
   rws_search search,
   const uint8_t* data,
   size_t n,
@@ -2260,11 +2314,19 @@ size_t rws_encode_delta(
 )
 {
   size_t count = n / width;
-  if (search == RWS_SAMPLE && (width != 4 || !promising_deltas(data, count, best)))
-    return 0;
+  /* Only a full search skips work on the strength of the size bound.
+     The balanced sample uses 'best' for its savings target instead. */
+  size_t budget = search == RWS_FULL ? best : n;
+  if (search != RWS_FULL)
+    stats = NULL;
+  if (width == 4 && !promising_deltas(data, count, best, search == RWS_FULL))
+    return skip_trial(stats, RWS_STAT_delta_scan_skipped);
 
   unsigned exponent = 0;
   if (width == 8) {
+    if (search == RWS_SAMPLE || !possible_decimal_deltas(data, count, budget))
+      return skip_trial(stats, RWS_STAT_delta_scan_skipped);
+
     /* Subtraction is on exact integers only. A special double, including
        a negative zero, sends this block back to the ordinary encodings. */
     for (;;) {
@@ -2301,8 +2363,8 @@ size_t rws_encode_delta(
     for (; i + group <= pairs; i += group)
       delta_range(data + 4 * i, group, plan->bits < 32, &low, &high);
     delta_range(data + 4 * i, pairs - i, false, &low, &high);
-    if (high - low > UINT32_MAX)
-      return 0;
+    if (!delta_fits(count, (uint64_t) (high - low), budget))
+      return skip_trial(stats, RWS_STAT_delta_codes_skipped);
 
     delta_codes(data, pairs, (uint32_t) low, w->codes);
   } else {
@@ -2341,8 +2403,8 @@ size_t rws_encode_delta(
           any = true;
         }
       }
-      if ((uint64_t) (high - low) + missing > UINT32_MAX)
-        return 0;
+      if (!pass && !delta_fits(count, (uint64_t) (high - low) + missing, budget))
+        return skip_trial(stats, RWS_STAT_delta_codes_skipped);
     }
   }
 
@@ -2407,12 +2469,17 @@ void rws_decode_delta(rws_reader* r, size_t bytes, size_t n, unsigned width, uin
    A patched element has a placeholder code of zero. */
 #define PATCH_HEADER 12
 
-static size_t try_patches(rws_block_workspace* w, const uint8_t* data, size_t n, unsigned width,
-                          int64_t base, unsigned exponent, unsigned bits, uint8_t* dest)
+static size_t try_patches(rws_block_workspace* w, rws_diagnostics* stats, const uint8_t* data,
+                          size_t n, unsigned width, const rws_packing* plan, size_t budget, uint8_t* dest)
 {
+  int64_t base = plan->base;
+  unsigned exponent = plan->exponent, bits = plan->bits;
   size_t count = n / width;
   size_t packed = rws_packed_size(count, bits);
   uint16_t exceptions = 0;
+  /* At least one position and its original value must follow. */
+  if (PATCH_HEADER + packed + 2 + width >= budget)
+    return skip_trial(stats, RWS_STAT_patch_width_skipped);
   uint8_t* next = dest + PATCH_HEADER;
   for (size_t i = 0; i < count; i++) {
     const uint8_t* from = data + i * width;
@@ -2444,7 +2511,7 @@ static size_t try_patches(rws_block_workspace* w, const uint8_t* data, size_t n,
     }
   }
   size_t size = (size_t) (next - dest) + packed;
-  if (!exceptions || size >= n)
+  if (!exceptions || size >= n || size >= budget)
     return 0;
   memcpy(dest, &base, 8);
   dest[8] = (uint8_t) exponent;
@@ -2454,8 +2521,8 @@ static size_t try_patches(rws_block_workspace* w, const uint8_t* data, size_t n,
   return size;
 }
 
-size_t rws_encode_patches(rws_block_workspace* w, const uint8_t* data, size_t n, unsigned width,
-                          const rws_packing* grid, uint8_t* dest)
+size_t rws_encode_patches(rws_block_workspace* w, rws_diagnostics* stats, const uint8_t* data,
+                          size_t n, unsigned width, const rws_packing* grid, size_t budget, uint8_t* dest)
 {
   /* Use several disjoint hints, then compare a narrow range and one
      with extra space on either side. Cost includes every exception. */
@@ -2468,22 +2535,23 @@ size_t rws_encode_patches(rws_block_workspace* w, const uint8_t* data, size_t n,
       hint = sample;
   }
   if (hint.bits >= 32)
-    return grid ? try_patches(w, data, n, width, grid->base, grid->exponent, grid->bits, dest) : 0;
+    return grid ? try_patches(w, stats, data, n, width, grid, budget, dest) : 0;
 
+  size_t narrow = try_patches(w, stats, data, n, width, &hint, budget, dest);
   int64_t limit = width == 4 ? INT32_MAX : (int64_t) RWS_WHOLE_LIMIT;
-  int64_t base = hint.base - ((int64_t) 1 << hint.bits) / 2;
-  if (base < -limit)
-    base = -limit;
-  size_t narrow = try_patches(w, data, n, width, hint.base, hint.exponent, hint.bits, dest);
+  hint.base -= ((int64_t) 1 << hint.bits) / 2;
+  if (hint.base < -limit)
+    hint.base = -limit;
+  hint.bits++;
   uint8_t* wider = (uint8_t*) w->wholes;
-  size_t wide = try_patches(w, data, n, width, base, hint.exponent, hint.bits + 1, wider);
-  if (wide && (!narrow || wide < narrow)) {
+  size_t wide = try_patches(w, stats, data, n, width, &hint, narrow ? narrow : budget, wider);
+  if (wide) {
     memcpy(dest, wider, wide);
     narrow = wide;
   }
   if (grid) {
-    size_t size = try_patches(w, data, n, width, grid->base, grid->exponent, grid->bits, wider);
-    if (size && (!narrow || size < narrow)) {
+    size_t size = try_patches(w, stats, data, n, width, grid, narrow ? narrow : budget, wider);
+    if (size) {
       memcpy(dest, wider, size);
       return size;
     }

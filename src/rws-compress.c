@@ -146,7 +146,8 @@ static size_t compress_planes(
   uint8_t* spare,
   size_t bound,
   const uint8_t* data,
-  plane_trial* trial
+  plane_trial* trial,
+  size_t budget
 ) {
   size_t plane = n / planes;
   if (planes == 1 || (w->policy.mode != RWS_COMPACT && plane < RWS_PLANE_MIN_SIZE))
@@ -198,6 +199,16 @@ static size_t compress_planes(
     if (frame >= plane)
       raw |= 1u << k;
     size += frame;
+
+    /* Below the threshold we still need to try a single frame. Never
+       pass a partial set of raw planes on to the next block. */
+    if (size >= budget && size >= planes * RWS_PLANE_MIN_SIZE && k + 1 < planes) {
+      if (trial != NULL && between == 0)
+        trial->raw = 0;
+      if (stats != NULL)
+        stats->values[RWS_STAT_shuffle_stopped]++;
+      return 0;
+    }
   }
 
   if (trial != NULL && between == 0) {
@@ -760,6 +771,7 @@ static rws_encoding encode_block(
 
   rws_encoding best = { data, n, RWS_CODEC_STORED, RWS_FILTER_NONE };
   rws_encoding shuffled = { compressed, 0, RWS_CODEC_ZSTD, RWS_FILTER_NONE };
+  size_t packed_size = packing ? rws_packed_size(n / width, packing->bits) : n;
 
   if (!follow) {
     const uint8_t* source = data;
@@ -772,6 +784,13 @@ static rws_encoding encode_block(
       shuffled.filter = width == 4 ? RWS_FILTER_SHUFFLE4 : RWS_FILTER_SHUFFLE8;
     }
 
+    /* Allow for the entire packed header. Compact may try a single
+       frame at any size, and a previous loss can suppress packing
+       based on the final shuffled size. Both need the full trial. */
+    size_t budget = SIZE_MAX;
+    if (packed_size < n && w->policy.mode != RWS_COMPACT && (lost == NULL || lost->probe == 0))
+      budget = packed_size + RWS_BLOCK_HEADER_MAX;
+
     /* the room for packed and compressed bits is not in use yet */
     shuffled.size = compress_planes(
       w,
@@ -783,7 +802,8 @@ static rws_encoding encode_block(
       recompressed,
       bound,
       data,
-      planes
+      planes,
+      budget
     );
     if (shuffled.size != 0)
       consider(&best, &shuffled, n, NULL);
@@ -793,8 +813,7 @@ static rws_encoding encode_block(
   }
 
   if (packing != NULL) {
-    rws_encoding packed = { filtered, 0, RWS_CODEC_STORED, width == 4 ? RWS_FILTER_PACK4 : RWS_FILTER_PACK8 };
-    packed.size = rws_packed_size(n / width, packing->bits);
+    rws_encoding packed = { filtered, packed_size, RWS_CODEC_STORED, width == 4 ? RWS_FILTER_PACK4 : RWS_FILTER_PACK8 };
 
     /* Where plain compression has already done twice as well as packing
        would, there are runs or an order to the values, and compressing the
@@ -1515,21 +1534,28 @@ static size_t process_block(
   /* Keep the normal winner intact while testing a block-local alternative. */
   if (w->policy.try_palette && rws_is_element_width(width) && n >= RWS_FILTER_MIN_SIZE) {
     uint8_t* dest = candidate_buffer(&search);
-    size_t size = rws_encode_palette(space, data, n, width, dest);
+    size_t budget = search.length + search.best.size;
+    size_t size = rws_encode_palette(space, stats, data, n, width, budget, dest);
     unsigned filter = width == 4 ? RWS_FILTER_PALETTE4 : RWS_FILTER_PALETTE8;
     consider_filter(&search, dest, size, RWS_CODEC_STORED, filter, trial);
   }
 
   if (w->policy.try_delta && rws_is_element_width(width) && n >= RWS_FILTER_MIN_SIZE) {
     uint8_t* dest = candidate_buffer(&search);
-    size_t size = rws_encode_delta(space, w->policy.try_delta, data, n, width, plan, search.best.size, dest);
+    /* Preserve the balanced sample's savings target on the payload alone. */
+    size_t budget = search.best.size;
+    if (w->policy.try_delta == RWS_FULL)
+      budget += search.length;
+    size_t size = rws_encode_delta(space, stats, w->policy.try_delta, data, n, width, plan, budget, dest);
     unsigned filter = width == 4 ? RWS_FILTER_DELTA4 : RWS_FILTER_DELTA8;
     consider_filter(&search, dest, size, RWS_CODEC_STORED, filter, trial);
   }
 
   if (w->policy.try_patches && rws_is_element_width(width) && n >= RWS_FILTER_MIN_SIZE) {
     uint8_t* dest = candidate_buffer(&search);
-    size_t size = rws_encode_patches(space, data, n, width, grid_patches ? &alternative : NULL, dest);
+    size_t budget = search.length + search.best.size;
+    const rws_packing* grid = grid_patches ? &alternative : NULL;
+    size_t size = rws_encode_patches(space, stats, data, n, width, grid, budget, dest);
     unsigned filter = width == 4 ? RWS_FILTER_PATCHES4 : RWS_FILTER_PATCHES8;
     consider_filter(&search, dest, size, RWS_CODEC_STORED, filter, trial);
   }

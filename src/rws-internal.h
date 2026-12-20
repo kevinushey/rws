@@ -266,6 +266,11 @@ void rws_unshuffle(const uint8_t* restrict source, uint8_t* restrict dest, size_
   X(pack_exceptions) \
   X(pack_skipped) \
   X(pack_lost) \
+  X(shuffle_stopped) \
+  X(palette_skipped) \
+  X(patch_width_skipped) \
+  X(delta_scan_skipped) \
+  X(delta_codes_skipped) \
   X(decimal_plans) \
   X(dict_short) \
   X(dict_periodic) \
@@ -1355,7 +1360,8 @@ SEXP rws_read_workspace(rws_reader* r);
 SEXP rws_assign_workspace(rws_reader* r, SEXP staged);
 void rws_read_end(rws_reader* r);
 
-size_t rws_encode_palette(rws_block_workspace* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest);
+size_t rws_encode_palette(rws_block_workspace* w, rws_diagnostics* stats, const uint8_t* data,
+                          size_t n, unsigned width, size_t budget, uint8_t* dest);
 void rws_decode_palette(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest);
 
 
@@ -1376,6 +1382,7 @@ void rws_decode_float32(rws_reader* r, size_t bytes, size_t n, uint8_t* dest);
 
 size_t rws_encode_delta(
   rws_block_workspace* w,
+  rws_diagnostics* stats,
   rws_search search,
   const uint8_t* data,
   size_t n,
@@ -1394,8 +1401,8 @@ bool rws_plan_grid(
   rws_packing* plan,
   bool* patch
 );
-size_t rws_encode_patches(rws_block_workspace* w, const uint8_t* data, size_t n, unsigned width,
-                          const rws_packing* grid, uint8_t* dest);
+size_t rws_encode_patches(rws_block_workspace* w, rws_diagnostics* stats, const uint8_t* data,
+                          size_t n, unsigned width, const rws_packing* grid, size_t budget, uint8_t* dest);
 void rws_decode_patches(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest);
 
 size_t rws_encode_columns(

@@ -47,7 +47,17 @@ Packing counters record failed plans by reason, decimal plans, skipped
 attempts and planned blocks that did not win. A skipped attempt can also
 lose, and a block can have multiple attempts. Decimal plans include
 alternatives that encode outliers separately. Only the final winner
-contributes to the block and byte totals.
+contributes to the block and byte totals. `shuffle_stopped` counts trials
+where the separate shuffled frames already cost more than packing and
+the writer could skip the remaining planes.
+
+With `RWS_DELTA=1`, `delta_scan_skipped` counts blocks where the sample
+rules out a full scan. `delta_codes_skipped` counts blocks where the full
+range rules out generating the codes.
+
+With `RWS_PALETTE=1`, `palette_skipped` counts blocks too small to fit
+even one bit per index. With `RWS_PATCHES=1`, `patch_width_skipped`
+counts widths ruled out by the cost of the codes and one exception.
 
 Balanced and compact modes also compare [string planes](string-planes.md)
 for blocks dominated by fixed-width character vectors. To exclude this
