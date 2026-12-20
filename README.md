@@ -38,16 +38,10 @@ and wrote a **76% smaller file**.
 | `rws_save()` | 0.210 s | 0.051 s | 23.56 MB | Yes |
 | `rws_save(compress = "compact")` | 1.499 s | 0.226 s | 8.22 MB | Yes |
 
-Times are medians of three runs on an Apple silicon Mac with R 4.6.1.
-Each method saved the same ten objects and loaded them into a fresh
-environment. We checked whether both plots still shared the training
-table and both models still shared its departure delays.
-
-For qs2 0.5.0, we timed gathering the objects into a named list,
-saving it with `qs_save()` and restoring the workspace with `qs_readm()`.
-At the default compression level of 3, moving from one to four threads
-cut qs2's save time by 68% at the same file size. rws used one thread
-in all three modes.
+Times are medians of three runs on an Apple silicon Mac with R 4.6.1
+and qs2 0.5.0. Each method used one thread unless noted. We loaded the
+same ten objects into a fresh environment and checked whether both plots
+still shared the training table and both models shared its departure delays.
 
 We also tried stronger compression. `save.image(compress = "xz")`
 wrote 38.63 MB. In a separate run, writing the 410 MB uncompressed
@@ -58,8 +52,7 @@ archive we made from the same `.RData` file was 32.73 MB with 7-Zip
 in 1.50 s**, about a quarter of that size.
 
 To reproduce the table, install rws and run this from the repository
-root. The script installs any missing benchmark packages. The four-thread
-runs require a build of qs2 with TBB support.
+root. The script installs any missing benchmark packages.
 
 ```sh
 Rscript --vanilla tools/benchmark.R 3 --qs2
