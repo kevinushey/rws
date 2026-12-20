@@ -2152,15 +2152,29 @@ void rws_decode_float32(rws_reader* r, size_t bytes, size_t n, uint8_t* dest)
   if (!rws_zstd_decompress(r->decoder, r->work + header, bytes - header, planes, 4 * count))
     rws_corrupt("invalid float32 frame");
 
-  /* The first stride uses the previous key. For short strides and
-     the other methods the same scalar loop handles the entire block. */
+  /* The frames are no longer needed. Keys and unshuffled codes take
+     four bytes each per element, together exactly the output size.
+     Only unshuffle when a whole group can use independent predictors.
+     Then the scalar prefix, replay and tail can use those codes too. */
   uint8_t* keys = r->work;
+  uint8_t* codes = NULL;
+  if (stride >= FLOAT32_GROUP && count - stride >= FLOAT32_GROUP) {
+    codes = keys + 4 * count;
+    rws_unshuffle(planes, codes, 4 * count, 4);
+  }
+
+  /* The first stride uses the previous key. For short strides and
+     the other methods the scalar loop handles the entire block. */
   uint32_t previous = FLOAT32_SIGN;
   size_t i = 0;
-  size_t end = stride >= FLOAT32_GROUP && count - stride >= FLOAT32_GROUP ? stride : count;
+  size_t end = codes ? stride : count;
   for (;;) {
     for (; i < end; i++) {
-      uint32_t code = plane_code(planes, count, i);
+      uint32_t code;
+      if (codes)
+        memcpy(&code, codes + 4 * i, 4);
+      else
+        code = plane_code(planes, count, i);
       uint64_t bits = special;
       if (code != UINT32_MAX) {
         uint32_t key = code;
@@ -2180,12 +2194,6 @@ void rws_decode_float32(rws_reader* r, size_t bytes, size_t n, uint8_t* dest)
     if (i == count)
       return;
 
-    /* The frames are no longer needed. Keys and unshuffled codes take
-       four bytes each per element, together exactly the output size.
-       Keep the planes for the scalar tail or the first exceptional
-       group and everything after it. */
-    uint8_t* codes = keys + 4 * count;
-    rws_unshuffle(planes, codes, 4 * count, 4);
     for (; count - i >= FLOAT32_GROUP; i += FLOAT32_GROUP) {
       if (!decode_float32_group(codes + 4 * i, keys + 4 * (i - stride), keys + 4 * i, dest + 8 * i))
         break;
