@@ -479,12 +479,23 @@ test_that("column blocks have independent decoding examples and validate their h
   bytes <- block(0, keys, list(a, wide), frame = frame)
   expect_identical(rws_unserialize(bytes), list(a, wide, expected))
 
-  # Sixteen rows fit sixteen buckets. Check stability on both sides
-  # of that boundary and signed ordering across the full integer range.
-  expected <- c(9L, 1L) + rep(0:7, each = 2)
-  for (ends in list(c(7L, -8L), c(8L, -8L), c(.Machine$integer.max, NA_integer_))) {
-    key <- rep(ends, 512)
+  # Sixteen rows fit sixteen buckets, including the one for NA when
+  # present. Compare with R's stable order on both sides of the cutoff.
+  limit <- .Machine$integer.max
+  for (values in list(
+    c(7L, -8L),
+    c(8L, -8L),
+    c(NA_integer_, 7L, -7L),
+    c(NA_integer_, 7L, -8L),
+    c(limit, NA_integer_),
+    c(NA_integer_, -limit, -limit + 1L),
+    c(-limit, NA_integer_, limit),
+    NA_integer_
+  )) {
+    key <- rep(values, length.out = 1024L)
     bytes <- block(0, c(1, 0), list(key), frame = frame)
+    expected <- integer(16)
+    expected[order(key[1:16], na.last = FALSE)] <- 1:16
     expect_identical(rws_unserialize(bytes), list(key, expected))
   }
 

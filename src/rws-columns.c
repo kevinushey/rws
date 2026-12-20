@@ -168,30 +168,41 @@ static void sort_key(uint32_t* order, uint32_t* temp, const int32_t* key, size_t
   }
 }
 
+/* INT32_MIN sorts first. Give missing integers a bucket of their own
+   so that they do not widen the range of an otherwise dense key. */
+static inline uint32_t key_bucket(int32_t value, int32_t lo)
+{
+  return value == INT32_MIN ? 0 : (uint32_t) (value - lo);
+}
+
 /* Use at most one bucket per row, reusing the radix sort's scratch
    space. Check the range in batches to give up early on wide keys. */
 static bool counting_sort(rws_columns* cols, const int32_t* key, size_t n)
 {
   int32_t lo = INT32_MAX, hi = INT32_MIN;
+  bool missing = false;
   for (size_t start = 0; start < n; start += 256) {
     size_t end = n - start < 256 ? n : start + 256;
     for (size_t i = start; i < end; i++) {
-      lo = key[i] < lo ? key[i] : lo;
+      missing |= key[i] == INT32_MIN;
+      lo = key[i] != INT32_MIN && key[i] < lo ? key[i] : lo;
       hi = key[i] > hi ? key[i] : hi;
     }
-    if ((int64_t) hi - lo >= (int64_t) n)
+    if ((int64_t) hi - lo + missing >= (int64_t) n)
       return false;
   }
 
+  if (missing)
+    lo = hi == INT32_MIN ? hi : lo - 1;
   uint32_t* offsets = cols->temp;
   size_t buckets = (size_t) (hi - lo) + 1;
   memset(offsets, 0, buckets * sizeof(*offsets));
   for (size_t i = 0; i < n; i++)
-    offsets[key[i] - lo]++;
+    offsets[key_bucket(key[i], lo)]++;
   bucket_offsets(offsets, buckets);
   /* Visit rows in their original order to keep ties stable. */
   for (size_t i = 0; i < n; i++)
-    cols->order[offsets[key[i] - lo]++] = (uint32_t) i;
+    cols->order[offsets[key_bucket(key[i], lo)]++] = (uint32_t) i;
   return true;
 }
 

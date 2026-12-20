@@ -157,12 +157,13 @@ Other doubles contribute zero. Loss of key precision affects how well
 prediction works. The residuals and stable tie order preserve the values.
 
 For a grouped block, the writer and reader use counting sort when the
-range from the smallest key to the largest, inclusive, fits in one
-bucket per row. The counts use the radix sort's existing scratch space.
-Walking the rows in order preserves ties. Wider ranges use radix sort.
-For two keys, this choice applies to the secondary key, sorted first.
-The stable radix sort by the primary key then preserves that order
-within each group.
+number of buckets is at most the number of rows. Each integer from the
+smallest to the largest nonmissing key gets a bucket, with one more at
+the front for missing keys if present. The counts reuse the radix sort's
+scratch space. Wider ranges use radix sort. Both sorts place row numbers
+in their original order on the first pass, preserving ties. For two keys,
+this choice applies to the secondary key, sorted first. A stable radix
+sort by the primary key then preserves that order within each group.
 
 Derived columns have a separate 24 MiB budget for up to 16 earlier literal
 integer and double vectors with at least 1,024 rows. A long key can use
