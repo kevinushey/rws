@@ -331,3 +331,56 @@ test_that("text references span intervening blocks and roll over at two MiB", {
   bytes[at + 0:3] <- writeBin(2097153L, raw())
   expect_error(rws_unserialize(redigest(bytes)), "invalid text prefix")
 })
+
+test_that("compact tries independent level 6 only after weak text savings", {
+  scope_envvars(compression_switches)
+  trials <- function(x) .Call(rws:::r_rws_compact_trials, x)[3L]
+  set.seed(494)
+  a <- paste(sample(letters, 2^18, TRUE), collapse = "")
+  # Two full blocks. The second is an exact match to the prefix.
+  repeated <- strrep(a, 2L)
+  expect_identical(trials(repeated), 1)
+  expect_true(has_feature(rws_serialize(repeated, "compact"), "prefix"))
+
+  # As with the labels of batting records, a modest prefix win over
+  # level 1 leaves room for a smaller independent frame.
+  ids <- sprintf(
+    "%04d%02d%02d",
+    sample.int(50L, 14000L, TRUE),
+    sample.int(80L, 14000L, TRUE),
+    sample.int(25L, 14000L, TRUE)
+  )
+  x <- paste0(a, paste(sort(ids, method = "radix"), collapse = ""))
+  expect_identical(trials(x), 2)
+  bytes <- rws_serialize(x, "compact")
+  expect_false(has_feature(bytes, "prefix"))
+  expect_identical(rws_unserialize(bytes), x)
+  Sys.setenv(RWS_TEXT_ZSTD = 0)
+  prefix <- rws_serialize(x, "compact")
+  expect_true(has_feature(prefix, "prefix"))
+  expect_lt(length(bytes), length(prefix))
+  Sys.unsetenv("RWS_TEXT_ZSTD")
+
+  # A specialized layout can clear its own threshold on the first block.
+  keys <- hex_keys(5000L)
+  expect_identical(trials(keys), 0)
+  expect_identical(rws_unserialize(rws_serialize(keys, "compact")), keys)
+})
+
+test_that("a tied independent frame needs no prefix history", {
+  scope_envvars(compression_switches)
+  set.seed(112)
+  a <- paste(sample(letters, 2^18, TRUE), collapse = "")
+  b <- paste(sample(letters[1:4], 12000L, TRUE), collapse = "")
+  x <- paste0(a, b)
+  bytes <- rws_serialize(x, "compact")
+  Sys.setenv(RWS_TEXT_PREFIX = 0)
+  independent <- rws_serialize(x, "compact")
+  Sys.unsetenv("RWS_TEXT_PREFIX")
+  Sys.setenv(RWS_TEXT_ZSTD = 0)
+  prefix <- rws_serialize(x, "compact")
+  # With the bundled Zstandard, the second block takes 3,763 bytes
+  # either way. Other versions can choose different matches.
+  skip_if_not(has_feature(prefix, "prefix") && length(independent) == length(prefix), "tied text frames")
+  expect_true(identical(bytes, independent))
+})

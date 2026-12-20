@@ -182,19 +182,22 @@ test_that("a group lookup win on blocks leaves room for better column contexts",
   id <- sample.int(8000L, 131072L, TRUE)
   value <- sample.int(3000L, 8000L, TRUE)[id]
 
-  compare <- function(x) {
+  compare <- function(x, contexts = FALSE) {
     Sys.setenv(RWS_GROUP_LOOKUP = 0)
     without <- rws_serialize(x, "compact")
     Sys.unsetenv("RWS_GROUP_LOOKUP")
     bytes <- rws_serialize(x, "compact")
     expect_identical(rws_unserialize(bytes), x)
+    if (contexts)
+      expect_true(has_feature(bytes, "contexts"))
     length(bytes) - length(without)
   }
 
   # With enough repeats the whole column beats per-block lookup, for
   # numbers and for the indices of a string dictionary alike.
-  expect_identical(compare(data.frame(id, value)), 0L)
-  expect_identical(compare(data.frame(id, label = sprintf("k%04d", value))), 0L)
+  labels <- data.frame(id, label = sprintf("k%04d", value), stringsAsFactors = FALSE)
+  expect_identical(compare(data.frame(id, value), contexts = TRUE), 0L)
+  expect_identical(compare(labels, contexts = TRUE), 0L)
 
   # On fewer rows lookup itself can still be smaller. A plain list
   # has no column contexts at all.

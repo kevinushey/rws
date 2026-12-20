@@ -1395,10 +1395,17 @@ static size_t process_block(
   size_t margin = best.codec == RWS_CODEC_PREFIX ? 8 : 16;
   if (eligible && w->policy.text_zstd && best.size * margin > ordinary_size * (margin - 1)) {
     uint8_t* dest = best.data == buffer ? buffer + RWS_BLOCK_SIZE + RWS_BLOCK_HEADER_MAX : buffer;
+    if (stats != NULL)
+      stats->text_trials++;
     size_t size = rws_zstd_text(space->encoder, data, n, dest, n);
     if (size) {
       rws_encoding candidate = { dest, size, RWS_CODEC_ZSTD, RWS_FILTER_NONE };
-      consider(&best, &candidate, n, NULL);
+      /* Both frames have the same header at equal sizes. Prefer the
+         one that needs no prefix history on read. */
+      if (best.codec == RWS_CODEC_PREFIX && size == best.size)
+        best = candidate;
+      else
+        consider(&best, &candidate, n, NULL);
     }
   }
 

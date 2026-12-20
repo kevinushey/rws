@@ -297,6 +297,7 @@ typedef struct rws_diagnostics {
   size_t start;
   size_t plain_trials;
   size_t whole_trials;
+  size_t text_trials;
 } rws_diagnostics;
 
 /* The number of bytes that 'count' elements of 'bits' bits each pack into. */
