@@ -1214,7 +1214,19 @@ static RWS_NOINLINE SEXP read_character(rws_reader* r, uint8_t tag)
 
 static SEXP read_list(rws_reader* r, uint8_t tag, SEXPTYPE type)
 {
-  R_xlen_t n = rws_get_count(r, 1);
+  uint64_t length = rws_get_varint(r);
+  rws_column_order order = { 0 };
+  if (length == RWS_COLUMN_ORDER_MARKER) {
+    if (!(r->block_versions & RWS_VERSION_COLUMN_ORDER) || type != VECSXP || !(tag & RWS_FLAG_ATTR))
+      rws_corrupt("unexpected column order");
+    length = rws_get_varint(r);
+    order.first = rws_get_u8(r);
+    order.middle = rws_get_u8(r);
+    order.end = rws_get_u8(r) + 1u;
+    if (length > 256 || order.first >= order.middle || order.middle >= order.end || order.end > length)
+      rws_corrupt("invalid column order");
+  }
+  R_xlen_t n = rws_check_count(r, length, 1);
   SEXP x = Rf_allocVector(type, n);
   keep(r, x);
   R_xlen_t id = begin(r, x, tag);
@@ -1224,7 +1236,7 @@ static SEXP read_list(rws_reader* r, uint8_t tag, SEXPTYPE type)
   rws_filling filling = { x, r->filling };
   r->filling = &filling;
   for (R_xlen_t i = 0; i < n; i++)
-    SET_VECTOR_ELT(x, i, read_item(r));
+    SET_VECTOR_ELT(x, rws_column_at(order, i), read_item(r));
   r->filling = filling.previous;
   rws_end_pins(r->histories.derived, &filling);
   close_objects(r, mark);

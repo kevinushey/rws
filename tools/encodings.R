@@ -357,6 +357,13 @@ inputs$visits <- data.frame(
   end = .POSIXct(start + sample(c(900, 1800, 3600), n, replace = TRUE) + sample(0:59, n, replace = TRUE), tz = "UTC")
 )
 
+# An actual time before the schedule and delay that can predict it.
+set.seed(44)
+route <- sample.int(300L, n, TRUE)
+slot <- sample.int(1200L, 300L)[route] + 100L
+delay <- sample(-18L:18L, n, TRUE)
+inputs$arrivals <- data.frame(route, actual = hhmm(slot + delay), planned = hhmm(slot), delay)
+
 # Competing encodings with the compact defaults (#494). The narrower
 # grid and shorter decimals above both take a one-column dictionary.
 set.seed(5)
@@ -520,7 +527,8 @@ cases <- list(
   case("row maps", "compact", "selection", "RWS_ROW_MAPS"),
   case("matrix selections", "compact", "split", "RWS_MATRIX_SELECTIONS"),
   case("column contexts", "compact", "labs", "RWS_CONTEXTS"),
-  case("column steps and differences", "compact", "visits", "RWS_CONTEXT_STEPS")
+  case("column steps and differences", "compact", "visits", "RWS_CONTEXT_STEPS"),
+  case("column order", "compact", "arrivals", "RWS_COLUMN_ORDER")
 )
 
 results <- do.call(rbind, lapply(cases, function(case) {
