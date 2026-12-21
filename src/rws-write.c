@@ -692,6 +692,20 @@ typedef struct text_context {
   size_t size;
 } text_context;
 
+/* Cancel unlike widths in pairs to find a majority without a histogram.
+   Ignore literals split by a block boundary. */
+static inline void vote_stride(size_t stride, size_t length, size_t* candidate, size_t* votes)
+{
+  if (stride >= 2 && stride <= RWS_MAX_STRING_STRIDE && stride > length) {
+    if (!*votes)
+      *candidate = stride;
+    if (*candidate == stride)
+      (*votes)++;
+    else
+      (*votes)--;
+  }
+}
+
 /*
  * A trial of part of a region as the bytes that write_string() makes of
  * its strings, to see what they compress to. The bytes gather in the
@@ -708,6 +722,9 @@ typedef struct text_trial {
   rws_prefix* window;    /* if not NULL, the text before each block: see reference_cost() */
   bool deltas;           /* references as steps, as write_strings() can write them */
   uint32_t previous;     /* the id the next step is from */
+  bool planes;           /* try the same literal widths as write_strings() */
+  size_t stride;
+  size_t votes;
 } text_trial;
 
 static void trial_flush(text_trial* trial)
@@ -758,6 +775,12 @@ static void trial_flush(text_trial* trial)
     rws_keep_prefix(window, space->work, n);
   }
 
+  if (n >= RWS_FILTER_MIN_SIZE && trial->votes * trial->stride > n / 2) {
+    size_t size = rws_encode_string_planes(space, space->work, n, trial->stride, compressed);
+    if (size && size < found)
+      found = size;
+  }
+  trial->votes = 0;
   trial->size += found;
   trial->flushed = true;
   trial->end = space->work;
@@ -794,6 +817,7 @@ static void trial_string(text_trial* trial, SEXP string, uint32_t reference)
 
   trial->known = reference + 1;
   trial->previous = reference;
+  const uint8_t* start = trial->end;
   trial->end = rws_encode_varint(trial->end, string_header(string));
   size_t n = (size_t) LENGTH(string);
   if (n > RWS_BLOCK_SIZE - (size_t) (trial->end - work))
@@ -808,6 +832,8 @@ static void trial_string(text_trial* trial, SEXP string, uint32_t reference)
 
   memcpy(trial->end, CHAR(string), n);
   trial->end += n;
+  if (trial->planes && trial->end > start)
+    vote_stride((size_t) (trial->end - start), n, &trial->stride, &trial->votes);
 }
 
 /* What a dictionary of 'count' labels has for each row of a region: the
@@ -1129,6 +1155,9 @@ static size_t reference_cost(rws_writer* w, const SEXP* strings, size_t n, const
   text_trial plain = { w, w->workspace.work, 0, w->n_strings, NULL, false };
   plain.window = prefix ? &window : NULL;
   plain.deltas = ordered_references(w, strings, (R_xlen_t) n);
+  /* Only the plain alternative to suffixes needs this trial. The plane
+     encoder can borrow space->codes here since references use scratch. */
+  plain.planes = w->policy.try_string_planes && w->filling && w->filling->prefix;
   /* The local ids are in first-use order. Assign global references
      as we go so a text-only trial needs no separate array of labels. */
   size_t seen = 0;
@@ -1373,20 +1402,16 @@ static bool write_dictionary(rws_writer* w, const SEXP* strings, R_xlen_t n, uin
 
   /* A column of a table can have its indices coded from the columns
      before it (#476). */
-  bool coded = use && column && (large || rws_plan_context_indices(w, strings, (size_t) n, table, distinct));
+  bool coded = use && column && (large || rws_plan_context_indices(w, strings, (size_t) n, table, distinct, &rival));
 
   /* Keep a winning coded dictionary. Otherwise suffixes must beat
      ordinary indices or the cheaper of plain text and chunks. */
-  if (!coded && source) {
-    if (use)
-      rival = rws_planned_index_blocks(w);
-    if (write_suffixes(w, strings, n, tag, source - 1, rival)) {
-      if (w->stats != NULL)
-        w->stats->values[RWS_STAT_dict_cost]++;
-      UNPROTECT(1);
-      resume_polling(w);
-      return true;
-    }
+  if (!coded && source && write_suffixes(w, strings, n, tag, source - 1, rival)) {
+    if (w->stats != NULL)
+      w->stats->values[RWS_STAT_dict_cost]++;
+    UNPROTECT(1);
+    resume_polling(w);
+    return true;
   }
 
   if (w->stats != NULL) {
@@ -1621,19 +1646,8 @@ static void write_strings(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_
     out = w->buffer + w->size;
     end = w->buffer + w->capacity;
 
-    /* Cancel unlike widths in pairs to find a majority without a
-       histogram. Ignore literals split by a block boundary. */
-    if (w->policy.try_string_planes && n >= 1024 && w->size > start) {
-      size_t stride = w->size - start;
-      if (stride >= 2 && stride <= RWS_MAX_STRING_STRIDE && stride > (size_t) LENGTH(string)) {
-        if (!w->string_votes)
-          w->string_stride = stride;
-        if (w->string_stride == stride)
-          w->string_votes++;
-        else
-          w->string_votes--;
-      }
-    }
+    if (w->policy.try_string_planes && n >= 1024 && w->size > start)
+      vote_stride(w->size - start, (size_t) LENGTH(string), &w->string_stride, &w->string_votes);
   }
 
   w->size = (size_t) (out - w->buffer);
@@ -1957,7 +1971,8 @@ static void plan_prefixes(
   unsigned limit = RWS_CONTEXT_MAX_ROWS / (unsigned) XLENGTH(items[0]);
   for (unsigned j = 0; j < count && plan->count < limit; j++) {
     unsigned target = columns[j];
-    if (rws_column_is_reference(w, items, target, items[target]))
+    if (rws_column_is_reference(w, items, target, items[target]) ||
+        periodic_strings(STRING_PTR_RO(items[target]), XLENGTH(items[target])))
       continue;
     for (unsigned k = 0; k < count; k++) {
       unsigned source = columns[k];

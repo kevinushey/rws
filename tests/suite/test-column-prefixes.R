@@ -298,6 +298,39 @@ test_that("distinct sampled suffixes can still compress well in runs", {
   expect_lt(length(bytes), 0.5 * length(rws_serialize(x, "compact")))
 })
 
+test_that("a periodic pair leaves the column move for a later pair", {
+  scope_envvars(compression_switches)
+  x <- data.frame(
+    code = rep(c("011", "021", "012", "022"), 4096L),
+    prefix = rep(c("01", "02"), 8192L),
+    stringsAsFactors = FALSE
+  )
+  bytes <- rws_serialize(x, "compact")
+  expect_false(has_feature(bytes, "column_order"))
+  expect_false(has_feature(bytes, "column_prefixes"))
+
+  x <- cbind(x, fixture_column_prefixes())
+  bytes <- rws_serialize(x, "compact")
+  expect_true(has_feature(bytes, "column_prefixes"))
+  expect_identical(rws_unserialize(bytes), x)
+})
+
+test_that("suffixes must beat the separate digit planes of ordinary strings", {
+  scope_envvars(compression_switches)
+  set.seed(551)
+  tract <- sprintf("%07d", seq_len(65536L))
+  # Each pair of digits repeats often, but their joint period is 63,503.
+  pair <- function(n) sprintf("%02d", rep(sample(0:99, n, TRUE), length.out = length(tract)))
+  block <- paste0(tract, pair(251L), pair(253L))
+  x <- data.frame(tract, block, stringsAsFactors = FALSE)
+  bytes <- rws_serialize(x, "compact")
+  Sys.setenv(RWS_COLUMN_PREFIXES = 0)
+  plain <- rws_serialize(x, "compact")
+  expect_true(has_feature(plain, "string_planes"))
+  expect_identical(bytes, plain)
+  expect_identical(rws_unserialize(bytes), x)
+})
+
 test_that("suffixes must beat ordinary text above the context dictionary limit", {
   scope_envvars(compression_switches)
   set.seed(551)

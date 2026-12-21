@@ -1471,6 +1471,21 @@ typedef enum block_target {
   EMIT_BINARY     /* no text, and so no text trial, as when measured */
 } block_target;
 
+/* Transpose the whole block, headers and all. The starting offset
+   only rotates the planes. A partial row leaves shorter planes. */
+size_t rws_encode_string_planes(rws_block_workspace* space, const uint8_t* data, size_t n, size_t stride, uint8_t* dest)
+{
+  uint8_t* planes = (uint8_t*) space->codes;
+  size_t at = 0;
+  for (size_t j = 0; j < stride; j++)
+    for (size_t i = j; i < n; i += stride)
+      planes[at++] = data[i];
+
+  dest[0] = (uint8_t) stride;
+  size_t size = rws_zstd_compress(space->encoder, planes, n, dest + 1, n - 1);
+  return size ? size + 1 : 0;
+}
+
 /*
  * Return the stored size of a block, including its header. Matrix
  * measurements share the search and its inter-block trial decisions.
@@ -1607,24 +1622,14 @@ static size_t process_block(
     rws_keep_prefix(&w->prefix, data, n);
   }
 
-  /* Transpose the whole block, headers and all, when most bytes
-     belong to literals of the same width. Their starting offset only
-     rotates the planes. A partial row simply leaves shorter planes. */
+  /* Transpose when most bytes belong to literals of the same width. */
   if (data == w->buffer && width == 1 && n >= RWS_FILTER_MIN_SIZE &&
       w->string_votes * w->string_stride > n / 2) {
-    size_t stride = w->string_stride;
-    uint8_t* planes = (uint8_t*) space->codes;
-    size_t at = 0;
-    for (size_t j = 0; j < stride; j++)
-      for (size_t i = j; i < n; i += stride)
-        planes[at++] = data[i];
-
     /* The prefix frame, if it won, occupies the first buffer. */
     uint8_t* dest = best.data == buffer ? buffer + RWS_BLOCK_SIZE + RWS_BLOCK_HEADER_MAX : buffer;
-    dest[0] = (uint8_t) stride;
-    size_t size = rws_zstd_compress(space->encoder, planes, n, dest + 1, n - 1);
+    size_t size = rws_encode_string_planes(space, data, n, w->string_stride, dest);
     if (size != 0) {
-      rws_encoding candidate = { dest, size + 1, RWS_CODEC_STRING_PLANES, RWS_FILTER_NONE };
+      rws_encoding candidate = { dest, size, RWS_CODEC_STRING_PLANES, RWS_FILTER_NONE };
       consider(&best, &candidate, n, NULL);
     }
   }

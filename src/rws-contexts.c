@@ -1913,7 +1913,8 @@ bool rws_context_saves(size_t coded, size_t literal, size_t n)
  * strings, which are numbers by first use already: whether coding them
  * is smaller by MARGIN than their blocks.
  */
-bool rws_plan_context_indices(rws_writer* w, const SEXP* strings, size_t n, const rws_table* table, size_t distinct)
+bool rws_plan_context_indices(rws_writer* w, const SEXP* strings, size_t n, const rws_table* table, size_t distinct,
+                              size_t* literal)
 {
   if (!worth_trying(w, n) || distinct < 2)
     return false;
@@ -1921,8 +1922,8 @@ bool rws_plan_context_indices(rws_writer* w, const SEXP* strings, size_t n, cons
   number_indices(w, strings, n, table, distinct);
   rws_sample_savings saved = { 0 };
   w->prediction.sample_savings = &saved;
-  size_t literal = rws_planned_index_blocks(w);
-  size_t size = code_indices(w, n, literal);
+  *literal = rws_planned_index_blocks(w);
+  size_t size = code_indices(w, n, *literal);
   w->prediction.sample_savings = NULL;
   return size != SIZE_MAX;
 }

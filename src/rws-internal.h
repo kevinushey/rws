@@ -1026,9 +1026,11 @@ size_t rws_plan_contexts(rws_writer* w, const uint8_t* data, size_t n, unsigned 
 void rws_write_contexts(rws_writer* w, const uint8_t* data, unsigned width);
 
 /* The same for the indices of a string dictionary of 'distinct' strings,
-   numbered in 'table'. A dictionary that wins is the header, its strings,
-   then the indices. */
-bool rws_plan_context_indices(rws_writer* w, const SEXP* strings, size_t n, const rws_table* table, size_t distinct);
+   numbered in 'table'. When tried, the cost of ordinary index blocks
+   is left in '*literal'. A dictionary that wins is the header, its
+   strings, then the indices. */
+bool rws_plan_context_indices(rws_writer* w, const SEXP* strings, size_t n, const rws_table* table, size_t distinct,
+                              size_t* literal);
 bool rws_context_saves(size_t coded, size_t literal, size_t n);
 
 /* For a column whose dictionary would have more strings than
@@ -1045,6 +1047,7 @@ const uint32_t* rws_write_context_indices(rws_writer* w);
 void rws_matrix_blocks(rws_writer* w, const uint8_t* data, size_t n, unsigned width);
 void rws_binary_blocks(rws_writer* w, const uint8_t* data, size_t n);
 size_t rws_binary_cost(rws_writer* w, const uint8_t* data, size_t n, size_t limit);
+size_t rws_encode_string_planes(rws_block_workspace* space, const uint8_t* data, size_t n, size_t stride, uint8_t* dest);
 size_t rws_payload_cost(rws_writer* w, const uint8_t* data, size_t n, unsigned width, size_t limit);
 size_t rws_block_cost(
   rws_writer* w,
