@@ -308,6 +308,10 @@ test_that("a payload reference is the key of the column after it", {
     expect_identical(out, expected)
     expect_false(same_object(out[[1L]], out[[12L]]))
   }
+
+  # Without the bit, the last column would be read from another key (#556).
+  unmarked <- set_features(bytes, "reference_columns", value = FALSE)
+  expect_error(rws_unserialize(redigest(unmarked)), "unannounced referenced column")
 })
 
 test_that("a payload reference is the newest key of the context history, without bit 29", {

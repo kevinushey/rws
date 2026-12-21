@@ -1150,7 +1150,14 @@ test_that("recycled tables have decoding examples and check what precedes them",
 
   # Tables are those of the vector they precede. One cannot follow
   # another, and the next vector has none.
-  expect_error(read(tables(3, 2, 3, c(less, over), length = marker)), "length exceeds input size")
+  expect_error(read(tables(3, 2, 3, c(less, over), length = marker)), "invalid recycled table")
+  # Nor can any other representation, which would leave them unused: a
+  # reference to the key's payload would read as the key (#556).
+  payload <- as.raw(c(rep(0xff, 9), 0x01))
+  ahead <- c(tables(3, 2, 3, c(less, over), length = payload), as.raw(0))
+  items <- c(as.raw(c(0x91, 2)), vector(key), as.raw(0x8d), ahead, as.raw(0x1f))
+  referenced <- with_digest(c(set_features(header, "payloads"), varints(length(items)), as.raw(0), items))
+  expect_error(rws_unserialize(referenced), "invalid recycled table")
   expect_error(read(as.raw(16)), "invalid derived column transform")
   short <- tables(3, 2, 3, c(less, over), length = varints(2))
   after <- c(as.raw(c(0x91, 3)), vector(key), as.raw(0x0d), short, writeBin(c(1, 2), raw()), as.raw(c(0x8d, 16)))

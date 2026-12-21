@@ -1198,6 +1198,7 @@ typedef struct rws_reader {
   bool dictionaries; /* RWS_STR_DICT is allowed */
   rws_features block_versions;
   bool chunks;       /* zero-size marker for a chunked dictionary */
+  bool referenced_columns; /* a payload reference has entered the column history */
   rws_histories histories;
   rws_recycled recycled; /* of the vector being read, which holds the tables until it is read */
   SEXP find_unwrap;  /* NULL unless the header allows RWS_CUSTOM */

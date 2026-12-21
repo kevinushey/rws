@@ -65,8 +65,9 @@ So an integer or double vector of at least 1,024 elements that is written
 as a reference, transposed or not, becomes the newest key of the column
 history, as a literal does. A reader has to do the same, or it numbers the
 keys differently: a file sets feature bit 29 when a grouping, linear or
-mixed-radix block follows such a reference, and a reader of a file without
-the bit leaves references out, as every reader did before it. The key is
+mixed-radix block follows such a reference. Every writer before the bit
+left references out, so a reader refuses such a block in a file without it
+([#556](https://github.com/kevinushey/rws/issues/556)). The key is
 taken from the vector before the reference is written, while its bytes are
 still those that were compared. The keys of
 [columns coded from their contexts](contexts.md#the-history-of-keys) take
