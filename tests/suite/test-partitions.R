@@ -91,6 +91,15 @@ test_that("a partition needs nonzero hits and three integer keys", {
     expect_error(bad(offset, 5), "invalid derived column offset")
   }
   expect_error(bad(4L, 1), "invalid derived column offset")
+  # The writer tolerates up to eight misses among 64 sampled rows.
+  for (misses in 8:9) {
+    noisy <- value
+    rows <- 1L + 128L * (seq_len(misses) - 1L)
+    noisy[[6L]][rows] <- -1L
+    stream <- rws_serialize(noisy, "balanced")
+    expect_identical(has_feature(stream, "partitions"), misses == 8L)
+    expect_identical(rws_unserialize(stream), noisy)
+  }
   Sys.setenv(RWS_DERIVED = 0)
   expect_false(has_feature(rws_serialize(value, "balanced"), "partitions"))
 })

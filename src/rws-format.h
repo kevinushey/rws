@@ -59,8 +59,10 @@
  * COLUMNS4 and COLUMNS8 carry a separate header and frame for grouping,
  * linear residuals, mixed-radix values or derived columns. Method 13
  * replaces the frame with the two exception blocks of DOMINANT, using
- * the corresponding elements of an earlier numeric key as defaults. See
- * rws-columns.c and rws-derived.c.
+ * the corresponding elements of an earlier numeric key as defaults.
+ * Method 14 (COLUMNS4 only) stores an eight-byte partition header.
+ * A frame of shuffled XOR corrections follows only for an inexact
+ * prediction. See rws-columns.c and rws-derived.c.
  * A compressed block includes its stored size, smaller than the input
  * to the codec. The data of RWS_CODEC_ZSTD is one
  * Zstandard frame or several, one after another, which together decode to
