@@ -588,6 +588,17 @@ static inline SEXP string_at(const SEXP* const* pages, uint64_t id)
   return pages[id / RWS_PAGE_SIZE][id % RWS_PAGE_SIZE];
 }
 
+static void remember_string(rws_reader* r, SEXP string, uint32_t* previous)
+{
+  rws_id_table* table = &r->strings;
+  if (RWS_UNLIKELY(table->count == table->capacity))
+    grow_table(r, table);
+
+  if (previous != NULL)
+    *previous = (uint32_t) table->count;
+  SET_STRING_ELT(table->page, table->count++ % RWS_PAGE_SIZE, string);
+}
+
 static SEXP read_string_id(rws_reader* r, uint32_t* previous)
 {
   rws_reader_poll(r);
@@ -641,13 +652,7 @@ static SEXP read_string_id(rws_reader* r, uint32_t* previous)
     string = Rf_mkCharLenCE(data, (int) n, encoding);
   PROTECT(string);
 
-  rws_id_table* table = &r->strings;
-  if (RWS_UNLIKELY(table->count == table->capacity))
-    grow_table(r, table);
-
-  if (previous != NULL)
-    *previous = (uint32_t) table->count;
-  SET_STRING_ELT(table->page, table->count++ % RWS_PAGE_SIZE, string);
+  remember_string(r, string, previous);
   UNPROTECT(1);
   return string;
 }
@@ -1173,6 +1178,28 @@ static RWS_NOINLINE SEXP read_character(rws_reader* r, uint8_t tag)
   if (dictionary && !r->dictionaries)
     rws_corrupt("unexpected string dictionary");
   uint64_t length = rws_get_varint(r);
+  if (!dictionary && length == RWS_TIMESTAMP_MARKER) {
+    if (!(r->block_versions & RWS_VERSION_TIMESTAMPS) || rws_get_u8(r) != RWS_INT)
+      rws_corrupt("invalid timestamp vector");
+    SEXP seconds = PROTECT(read_atomic(r, RWS_INT, INTSXP, sizeof(int)));
+    R_xlen_t n = XLENGTH(seconds);
+    if (n > RWS_TIMESTAMP_MAX)
+      rws_corrupt("invalid timestamp length");
+    SEXP x = PROTECT(Rf_allocVector(STRSXP, n));
+    R_xlen_t id = begin(r, x, tag);
+    const int* values = INTEGER(seconds);
+    for (R_xlen_t i = 0; i < n; i++) {
+      r->unpolled += 19;
+      rws_reader_poll(r);
+      SEXP string = rws_timestamp_string(values[i]);
+      SET_STRING_ELT(x, i, string);
+      if (string != NA_STRING)
+        remember_string(r, string, NULL);
+    }
+    UNPROTECT(2);
+    finish_leaf(r, x, tag, id);
+    return x;
+  }
   bool deltas = !dictionary && length == RWS_STRING_DELTA_MARKER;
   if (deltas) {
     if (!(r->block_versions & RWS_VERSION_STRING_DELTAS))

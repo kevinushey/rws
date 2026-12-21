@@ -625,6 +625,7 @@ typedef struct rws_compression_policy {
   bool try_contexts;
   bool try_context_steps;
   bool try_column_order;
+  bool try_timestamps;
   bool text_zstd;   /* compare level 6 on text and metadata */
   rws_search plain_frames; /* compare an unshuffled frame; see try_unshuffled() */
   rws_search try_records;
@@ -990,6 +991,16 @@ void rws_put_bytes(rws_writer* w, const void* data, size_t n);
  * or the writer does: see rws_writer_keep(). rws_put_bytes() always copies.
  */
 void rws_put_payload(rws_writer* w, const void* data, size_t n, unsigned width, unsigned kind);
+
+size_t rws_string_planes(
+  rws_block_workspace* space,
+  const uint8_t* data,
+  size_t n,
+  size_t stride,
+  uint8_t* dest
+);
+bool rws_timestamp(SEXP string, int* seconds);
+SEXP rws_timestamp_string(int seconds);
 
 SEXP rws_row_column(rws_writer* w, SEXP x);
 bool rws_written_before(rws_writer* w, const SEXP* items, size_t i, const void* literal, size_t n, unsigned width);

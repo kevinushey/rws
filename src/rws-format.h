@@ -240,6 +240,8 @@ typedef struct rws_header {
 #define RWS_VERSION_RLE RWS_FEATURE(48)
 /* Two adjacent spans of a list written in reverse span order. */
 #define RWS_VERSION_COLUMN_ORDER RWS_FEATURE(49)
+/* Character vectors of wall-clock timestamps at whole seconds. */
+#define RWS_VERSION_TIMESTAMPS RWS_FEATURE(50)
 
 #define RWS_BLOCK_VERSIONS ( \
   RWS_VERSION_PREFIX | RWS_VERSION_PREFIX_RUNS | RWS_VERSION_RECORDS | \
@@ -255,7 +257,8 @@ typedef struct rws_header {
   RWS_VERSION_MATRIX_ROWS | RWS_VERSION_MATRIX_COLUMN | RWS_VERSION_WIDE | \
   RWS_VERSION_WIDE_ROWS | RWS_VERSION_MATRIX_SELECTIONS | RWS_VERSION_QR | \
   RWS_VERSION_CONTEXTS | RWS_VERSION_LARGE_CONTEXTS | RWS_VERSION_CONTEXT_STEPS | \
-  RWS_VERSION_DOMINANT | RWS_VERSION_CHANGES | RWS_VERSION_RLE | RWS_VERSION_COLUMN_ORDER \
+  RWS_VERSION_DOMINANT | RWS_VERSION_CHANGES | RWS_VERSION_RLE | RWS_VERSION_COLUMN_ORDER | \
+  RWS_VERSION_TIMESTAMPS \
 )
 
 #define RWS_KNOWN_FEATURES (RWS_BASE_FLAGS | RWS_VERSION_PROMISE_STATE | RWS_BLOCK_VERSIONS)
@@ -416,6 +419,14 @@ enum {
    three zero-based bytes: first, middle and last, with first < middle
    <= last. Write middle through last before first through middle - 1. */
 #define RWS_COLUMN_ORDER_MARKER (UINT64_MAX - 12)
+
+/* In place of a STR length, an unshared INT item without attributes.
+   Seconds since 1970-01-01 00:00:00, days of exactly 86400 seconds.
+   NA_INTEGER stands for NA_STRING. The result uses the native ASCII
+   spelling YYYY-MM-DD HH:MM:SS. Every nonmissing element takes a
+   string id, even if it repeats an earlier string. */
+#define RWS_TIMESTAMP_MAX (1024 * 1024)
+#define RWS_TIMESTAMP_MARKER (UINT64_MAX - 13)
 
 /* A derived key less, or over, a table that is recycled along it, as
    sweep() and scale() compute an array. The tables come in place of the
