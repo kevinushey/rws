@@ -215,10 +215,11 @@ test_that("only an attributed list can carry two nonempty spans in its column or
 test_that("a decimal suffix needs a decoded prefix column, a width and a value that fits", {
   header <- set_features(file_header(rws_serialize(1L, "compact")), "column_prefixes")
   marker <- as.raw(c(241, rep(255, 8), 1))
-  object <- function(source = 0, width = 4, value = 7L, prefix = "1", rows = 1, wrap = NULL) {
-    first <- c(as.raw(c(17, 2, wrap, 16, 1)), varints(8L * nchar(prefix, "bytes") + 2L), charToRaw(prefix))
+  object <- function(source = 0, width = 4, value = 7L, prefix = "1", rows = 1, wrap = NULL, tag = 17, n = 2) {
+    first <- c(as.raw(tag), varints(n), as.raw(c(wrap, 16, 1)),
+               varints(8L * nchar(prefix, "bytes") + 2L), charToRaw(prefix))
     data <- c(first, as.raw(16), marker, as.raw(c(rows, source, width)),
-              writeBin(value, raw()), as.raw(31))
+              writeBin(value, raw()), raw(n - 2L), as.raw(31))
     with_digest(c(header, varints(length(data)), as.raw(0), data))
   }
   top <- c(as.raw(16), marker, as.raw(c(1, 0, 4)), writeBin(7L, raw()), as.raw(31))
@@ -227,6 +228,9 @@ test_that("a decimal suffix needs a decoded prefix column, a width and a value t
 
   bytes <- object()
   expect_identical(rws_unserialize(bytes), list("1", "10007"))
+  expect_length(rws_unserialize(object(n = 256)), 256L)
+  expect_error(rws_unserialize(object(n = 257)), "invalid column prefix")
+  expect_error(rws_unserialize(object(tag = 18)), "invalid column prefix")
   longest <- strrep("1", 32L)
   expect_identical(rws_unserialize(object(prefix = longest)), list(longest, paste0(longest, "0007")))
   expect_error(rws_unserialize(object(prefix = "")), "invalid column prefix")

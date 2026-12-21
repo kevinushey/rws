@@ -1837,12 +1837,20 @@ static bool elements_repeated(rws_writer* w, SEXP elements)
 
 /* Keep lookahead to plain columns, allowing simple attributes such
    as factor levels or a time zone. A nested object could run a wrapper
-   or refer back to the table while it is only partly written. A source
-   moving ahead of a column must not write that column as an attribute. */
-static SEXP complex_attribute(SEXP name, SEXP value, void* column)
+   or refer back to the table while it is only partly written. When
+   moving a prefix, leave it in place if it carries a column of its
+   frame. Its attributes would otherwise write that column early. */
+static SEXP complex_attribute(SEXP name, SEXP value, void* data)
 {
   (void) name;
-  return value != column && TYPEOF(value) == STRSXP && !ALTREP(value) && !rws_has_attributes(value) ? NULL : value;
+  if (TYPEOF(value) != STRSXP || ALTREP(value) || rws_has_attributes(value))
+    return value;
+  SEXP frame = data;
+  if (frame)
+    for (R_xlen_t i = 0; i < XLENGTH(frame); i++)
+      if (VECTOR_ELT(frame, i) == value)
+        return value;
+  return NULL;
 }
 
 static bool orderable(rws_writer* w, const SEXP* items, R_xlen_t n)
@@ -1982,13 +1990,13 @@ static void plan_prefixes(
       /* A prefix written outside this frame could have changed in a
          callback, or come back as a wrapper sharing earlier data. */
       if (target == source || (!limit && !saved[k]) || rws_column_is_reference(w, items, 0, items[source]) ||
-          (source > target && rws_has_attributes(items[source]) &&
-           rws_map_attributes(items[source], complex_attribute, items[target])) ||
           !useful_prefix(w, frame, items[target], items[source]))
         continue;
       /* Rotate once, so a pair of consecutive prefixes can both move
          ahead of their codes. The source index is always logical. */
       if (move && source > target) {
+        if (rws_has_attributes(items[source]) && rws_map_attributes(items[source], complex_attribute, frame))
+          continue;
         if (!order->end)
           *order = (rws_column_order) { target, source, source + 1 };
         else if (target < order->middle && source == order->end)

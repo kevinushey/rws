@@ -116,11 +116,15 @@ test_that("moving a prefix cannot make its attribute write the code column", {
   block <- sprintf("%05d", key)
   x <- data.frame(key, block, tract = substr(block, 1L, 1L), stringsAsFactors = FALSE)
   attr(x$tract, "codes") <- x$block
-  bytes <- rws_serialize(x, "compact")
-  expect_true(has_feature(bytes, "large_contexts"))
-  out <- rws_unserialize(bytes)
-  expect_identical(out, x)
-  expect_true(same_object(attr(out$tract, "codes"), out$block))
+  # Moving tract ahead of extra would also write block before key.
+  extra <- paste0(x$tract, sample(0:9, length(key), TRUE))
+  for (table in list(x, cbind(extra, x, stringsAsFactors = FALSE))) {
+    bytes <- rws_serialize(table, "compact")
+    expect_true(has_feature(bytes, "large_contexts"))
+    out <- rws_unserialize(bytes)
+    expect_identical(out, table)
+    expect_true(same_object(attr(out$tract, "codes"), out$block))
+  }
 })
 
 test_that("a moved prefix is still available after a match that cannot move", {
