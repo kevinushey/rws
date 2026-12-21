@@ -1633,7 +1633,10 @@ static bool write_timestamps(rws_writer* w, const SEXP* strings, R_xlen_t n, uin
       }
       w->n_strings++;
     }
-    rws_writer_keep(w, seconds);
+    /* Only a literal can lend its storage to later blocks. The
+       reference path copies the keys it needs before returning. */
+    if (!hit)
+      rws_writer_keep(w, seconds);
     w->versions |= RWS_VERSION_TIMESTAMPS;
     rws_put_u8(w, tag);
     rws_put_varint(w, RWS_TIMESTAMP_MARKER);

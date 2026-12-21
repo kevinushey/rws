@@ -59,9 +59,10 @@ timestamps in trip order took 5.3 ms before and 4.5 ms after, including
 string allocation. The sorted input took 8.3 and 8.7 ms. These are
 the fastest of three batches of ten reads, with other work running.
 
-The writer holds four bytes per encoded row until close for numeric
-histories. The limit keeps this to 4 MiB per vector. The parser reuses
-the writer's dictionary table. The reader allocates the integer vector
+The writer holds four bytes per literal row until close for numeric
+histories, up to 4 MiB per vector. A payload reference releases its
+temporary after writing. The parser reuses the writer's dictionary
+table. The reader allocates the integer vector
 and the character vector and can keep the integers in its existing
 bounded numeric histories. In separate R processes, the sum of the
 node and vector heap maxima from `gc()` over a save and load rose

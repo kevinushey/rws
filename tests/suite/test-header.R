@@ -227,4 +227,15 @@ test_that("a timestamp marker requires its feature and a plain integer item", {
   expect_error(rws_unserialize(unmarked), "invalid timestamp vector")
   for (tag in c(13, 16, 0x2c, 0x8c))
     expect_error(rws_unserialize(object(tag)), "invalid timestamp vector")
+
+  # Sixteen constant blocks of 65,536 seconds reach the vector limit.
+  stored <- function(data) c(varints(length(data)), as.raw(0), data)
+  limit <- function(extra) {
+    prefix <- stored(c(as.raw(16), marker, as.raw(12), varints(2^20 + extra)))
+    zeros <- c(varints(2^18), as.raw(c(48, 0, 0)))
+    last <- stored(c(raw(4L * extra), as.raw(31)))
+    with_digest(c(header, prefix, rep(zeros, 16L), last))
+  }
+  expect_identical(rws_unserialize(limit(0L)), rep("1970-01-01 00:00:00", 2^20))
+  expect_error(rws_unserialize(limit(1L)), "invalid timestamp length")
 })

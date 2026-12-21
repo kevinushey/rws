@@ -141,7 +141,12 @@ test_that("seconds in a leading column preserve pending row maps", {
   # A new literal would evict the first source and each miss the next.
   source <- frame(4L, "a")
   odd <- seq.int(1L, 4096L, 2L)
-  sub <- cbind(time = fixture_timestamps()[seq_along(odd)], source[odd, ])
+  sub <- data.frame(
+    time = fixture_timestamps()[seq_along(odd)],
+    source[odd, ],
+    stringsAsFactors = FALSE,
+    check.names = FALSE
+  )
   row.names(sub) <- NULL
   input <- list(source, frame(28L, "x"), sub)
   bytes <- rws_serialize(input, "compact")
@@ -191,7 +196,12 @@ test_that("timestamp seconds cannot hide a row-map source with the same name", {
   x <- fixture_timestamps()
   n <- length(x)
   d <- data.frame(b = sample.int(1000000000L, n), a = rnorm(n))
-  sub <- cbind(time = x, d[sample.int(n), ])
+  sub <- data.frame(
+    time = x,
+    d[sample.int(n), ],
+    stringsAsFactors = FALSE,
+    check.names = FALSE
+  )
   names(sub)[1L] <- "b"
   row.names(sub) <- NULL
   value <- list(d, sub)
