@@ -156,11 +156,11 @@ promises bound in the environment, such as those `data()` leaves. A
 promise to read a dataset from a package would otherwise break if the
 package changed before the workspace was loaded. Evaluation can run any
 R code. It can add or remove bindings, so the names are listed again
-before anything is written, and new promises are saved unevaluated. It
-can change the working directory, so it comes after the temporary file
-is open, which settles where a relative path leads. If a promise fails,
-rws saves it unevaluated and warns once the file is in place. With
-`force = FALSE`, no promise is evaluated.
+before anything is written, and promises under new names are saved
+unevaluated. It can change the working directory, so it comes after the
+temporary file is open, which settles where a relative path leads. If a
+promise fails, rws saves it unevaluated and warns once the file is in
+place. With `force = FALSE`, no promise is evaluated.
 
 After that, looking up a name to get its value could still run code,
 for example by calling an active binding. Instead, `write_bindings()` in
