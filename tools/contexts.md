@@ -121,8 +121,12 @@ Everything is integer arithmetic, so both sides agree on every platform.
 A context is found by a 64-bit hash of what it is made of, and two
 contexts whose hashes are equal are one, on both sides. A model has at
 most 2,097,152 contexts; past that, a row has none at a level whose
-context is new. The range coder is Subbotin's, without carries, over 64
-bits.
+context is new. A model of more than 256 contexts for each coded byte
+is not written (#557): a key of distinct ids makes a context on every
+row without costing a bit, so a model could otherwise take hundreds of
+MiB for a column of a few hundred bytes. At 00a7c0e, the 526 coded
+columns of `tools/workspaces.R` make at most 12.4. The range coder is
+Subbotin's, without carries, over 64 bits.
 
 ## The layout
 
@@ -156,11 +160,12 @@ without dictionaries; a layout on a vector of another kind; rows outside
 more than 4,096 labels without bit 44; a model byte with another bit set
 or a weight of 8; more than three contexts; a key that is not in the
 history or has another number of rows; fewer than 8 coded bytes, or
-fewer than the rows need; coded bytes that the decoder ends before or
-after; and numbers that use more or fewer distinct values than the
-stream gave. It also rejects steps or differences in a stream without
-bit 45, on a vector that is not integer or double, or as the indices of
-a dictionary; a fourth and fifth bit of 3; and a difference whose key is
+fewer than the rows need; a model that makes more than 256 contexts for
+each coded byte; coded bytes that the decoder ends before or after; and
+numbers that use more or fewer distinct values than the stream gave. It
+also rejects steps or differences in a stream without bit 45, on a
+vector that is not integer or double, or as the indices of a
+dictionary; a fourth and fifth bit of 3; and a difference whose key is
 not in the derived history of a stream with bit 25, has another number
 of rows, or is a double for an integer column. Bit 45 without bit 43 is
 an error in the header.
@@ -228,8 +233,10 @@ coded bytes, and the blocks they are written in, must come to at least
 a 65,536th of the column's: a 16,384th of the rows for integers and
 indices, an 8,192nd for doubles. A column that the model all but knows
 is left to its blocks past about a million rows, which take little for
-it anyway. A one-column dictionary or a missing mask has to beat the coded
-size, not the blocks', to be used instead.
+it anyway. So is one whose model makes more than 256 contexts for each
+coded byte, such as a rare flag that follows a few ids repeated among
+thousands that are not. A one-column dictionary or a missing mask has
+to beat the coded size, not the blocks', to be used instead.
 
 ### More labels
 

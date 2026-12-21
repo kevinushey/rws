@@ -297,6 +297,26 @@ test_that("a column is not coded into blocks of fewer bytes than the reader allo
   expect_true(same_bits(rws_unserialize(bytes), table))
 })
 
+test_that("a column is not coded with more contexts than a reader allows for its coded bytes", {
+  # Every row has an id of its own but those of ten ids of 64 rows each,
+  # scattered over the column, which alone have the flag set. The ids
+  # predict the flag, and the flag codes from them into 27 bytes, but the
+  # other rows make a context each, over 15,000, and a reader allows 256
+  # for each coded byte.
+  scope_envvars(compression_switches)
+  set.seed(557)
+  n <- 16384L
+  id <- sample.int(1e8, n)
+  hits <- matrix(sample.int(n, 640L), ncol = 10L)
+  id[hits] <- id[hits[1L, ]][col(hits)]
+  flag <- integer(n)
+  flag[hits] <- 1L
+  table <- data.frame(id = id, flag = flag)
+  bytes <- rws_serialize(table, "compact")
+  expect_false(has_contexts(bytes))
+  expect_identical(rws_unserialize(bytes), table)
+})
+
 test_that("a column can be coded from its differences from a column written through a row map", {
   scope_envvars(compression_switches)
   tables <- fixture_mapped_steps()
@@ -651,6 +671,30 @@ test_that("a model that has made as many contexts as it can makes no more", {
   coded <- context_bytes(symbols, length(values), 1L, 3L)
   expect_length(coded, 385122L)
   expect_identical(paste(.Call(rws:::r_rws_digest, coded), collapse = ""), "751f6d745ec75436")
+})
+
+test_that("a reader refuses a model of more contexts than its coded bytes allow", {
+  # A key of distinct ids makes a context on every row, each new when the
+  # row is coded, so the bytes are those of no context. With the second
+  # of two values only in the last row, 2,560 and 2,561 rows code into 10
+  # bytes, which allow 2,560 contexts.
+  for (n in c(2560L, 2561L)) {
+    symbols <- c(integer(n - 1L), 1L)
+    key <- seq_len(n) * 3L
+    coded <- context_bytes(symbols, 2L, levels = list(key))
+    expect_identical(coded, context_bytes(symbols, 2L, levels = 0L))
+    expect_length(coded, 10L)
+
+    before <- list(plain_item(key))
+    expected <- list(key, c(5L, 9L)[symbols + 1L])
+    without <- context_stream(symbols, c(5L, 9L), levels = 0L, coded = coded, before = before)
+    expect_identical(rws_unserialize(without), expected)
+    with_key <- context_stream(symbols, c(5L, 9L), picks = 1L, coded = coded, before = before)
+    if (n == 2560L)
+      expect_identical(rws_unserialize(with_key), expected)
+    else
+      expect_error(rws_unserialize(with_key), "invalid coded column")
+  }
 })
 
 test_that("a model with keys makes its last contexts in the order of the rows", {
