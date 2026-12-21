@@ -545,6 +545,7 @@ void rws_remember_literal(
   SEXP vector
 );
 bool rws_remember_reference(rws_histories* histories, uint8_t kind, const void* data, size_t size);
+bool rws_reference_is_key(const rws_histories* histories, uint8_t kind, size_t size);
 void rws_remember_context(rws_histories* histories, uint8_t kind, const void* data, size_t n);
 void rws_remember_context_indices(rws_histories* histories, const void* indices, size_t n, size_t start, size_t count);
 void rws_snapshot_payloads(rws_histories* histories);
@@ -1214,6 +1215,7 @@ typedef struct rws_reader {
   bool dictionaries; /* RWS_STR_DICT is allowed */
   rws_features block_versions;
   bool chunks;       /* zero-size marker for a chunked dictionary */
+  bool unannounced_key; /* a payload reference would be a column key, without bit 29 */
   rws_histories histories;
   rws_recycled recycled; /* of the vector being read, which holds the tables until it is read */
   SEXP find_unwrap;  /* NULL unless the header allows RWS_CUSTOM */

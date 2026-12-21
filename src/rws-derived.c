@@ -1313,7 +1313,10 @@ SEXP rws_read_recycled(rws_reader* r, uint64_t* length)
       entries < 2 || entries > r->input_size / 8 / count || entries > (uint64_t) R_XLEN_T_MAX / count)
     rws_corrupt("invalid recycled table");
 
+  /* a length, where a marker would leave the tables unused (#556) */
   *length = rws_get_varint(r);
+  if (*length > r->input_size / 8)
+    rws_corrupt("invalid recycled table");
   SEXP space = PROTECT(Rf_allocVector(REALSXP, (R_xlen_t) (entries * count)));
   double* values = REAL(space);
   rws_get_bytes(r, values, (size_t) (entries * count) * 8);
