@@ -800,8 +800,9 @@ test_that("a processor without FMA instructions computes fused steps exactly", {
   expect_true(same_bits(fused_fma(2^-537, 3 * 2^-538, -2^-1074), 0))
   expect_true(same_bits(fused_fma(-2^-600, 2^-600, 0), -0))
 
+  # under valgrind too, for memcheck to go through each branch
+  without <- fused_fma(x, y, z)
   if (!is.null(native)) {
-    without <- fused_fma(x, y, z)
     nan <- is.nan(native)
     expect_identical(is.nan(without), nan)
     expect_true(same_bits(without[!nan], native[!nan]))
