@@ -2488,7 +2488,8 @@ static R_xlen_t table_rows(SEXP x)
     return 0;
 
   SEXP row_names = rws_map_attributes(x, find_attribute, R_RowNamesSymbol);
-  if (row_names == NULL || ALTREP(row_names))
+  if (row_names == NULL || ALTREP(row_names) ||
+      (TYPEOF(row_names) != INTSXP && TYPEOF(row_names) != STRSXP))
     return 0;
 
   R_xlen_t rows = XLENGTH(row_names);

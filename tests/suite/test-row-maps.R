@@ -766,6 +766,19 @@ test_that("a workspace writes its tables first, longer before shorter", {
   expect_identical(target$z, d[1:4096, ])
 })
 
+test_that("ranking workspace tables skips non-vector row names", {
+  x <- data.frame(a = 1, b = 2)
+  methods::slot(x, "row.names", check = FALSE) <- quote(rows)
+  workspace <- list2env(list(table = x), parent = baseenv())
+
+  file <- tempfile(fileext = ".rws")
+  on.exit(unlink(file))
+  rws_save(file, workspace, compress = FALSE)
+  target <- new.env(parent = baseenv())
+  rws_load(file, target)
+  expect_identical(target$table, x)
+})
+
 test_that("a wrapper that knows nothing about its vector maps and is mapped as that vector", {
   scope_compression_test(RWS_ROW_MAPS = 1)
   set.seed(462)
