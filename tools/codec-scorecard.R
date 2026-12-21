@@ -3,7 +3,7 @@ codec_modes <- c("fast", "balanced", "compact")
 
 unavailable_codecs <- function() {
   c(
-    if (!.Call(rws:::r_rws_exact_division)) c("RWS_GRID", "RWS_SCALES"),
+    if (!.Call(rws:::r_rws_exact_division)) c("RWS_GRID", "RWS_SCALES", "RWS_PARTITIONS"),
     if (!.Call(rws:::r_rws_qr_exact)) "RWS_QR"
   )
 }

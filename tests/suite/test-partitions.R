@@ -63,6 +63,14 @@ test_that("a partition needs nonzero hits and three integer keys", {
   at <- blocks$payload[blocks$filter == "column"]
   at <- at[bytes[at] == as.raw(14)]
   expect_length(at, 1L)
+  # The single byte before the header is the payload length.
+  expect_identical(bytes[at - 1L], as.raw(8L))
+  changed <- value
+  changed[[6L]][2L] <- NA_integer_
+  corrected <- rws_serialize(changed, "balanced")
+  expect_true(has_feature(corrected, "partitions"))
+  expect_lt(length(bytes), length(corrected))
+  expect_identical(rws_unserialize(corrected), changed)
   missing <- set_features(bytes, "partitions", value = FALSE)
   expect_error(rws_unserialize(redigest(missing)), "invalid column transform")
   bad <- function(offset, id) {
@@ -77,4 +85,48 @@ test_that("a partition needs nonzero hits and three integer keys", {
   expect_error(bad(4L, 1), "invalid derived column offset")
   Sys.setenv(RWS_DERIVED = 0)
   expect_false(has_feature(rws_serialize(value, "balanced"), "partitions"))
+})
+
+test_that("partitions require at least two nonzero hits in the sample", {
+  scope_compression_test(on = c("RWS_DERIVED", "RWS_PARTITIONS"))
+  skip_if_not(packs_decimals())
+  set.seed(553)
+  n <- 8192L
+  a <- sample.int(n)
+  b <- sample.int(n)
+  last <- sample.int(n)
+  sample_rows <- 1L + (0:63) * (n / 64)
+  for (hits in 1:2) {
+    target <- replace(last, sample_rows[-seq_len(hits)], 0L)
+    x <- list(a + b + target, a, b, target)
+    bytes <- rws_serialize(x, "balanced")
+    expect_identical(has_feature(bytes, "partitions"), hits == 2L)
+    expect_identical(rws_unserialize(bytes), x)
+  }
+})
+
+test_that("either partition part can come from a row map", {
+  scope_compression_test(on = c("RWS_DERIVED", "RWS_ROW_MAPS"), RWS_PARTITIONS = 1)
+  skip_if_not(packs_decimals())
+  set.seed(392)
+  d <- data.frame(id = sample.int(40000L), a = sample.int(40000L))
+  sub <- d[d$id <= 20000L, ]
+  row.names(sub) <- NULL
+  sub$b <- sample.int(nrow(sub))
+  last <- sample.int(nrow(sub))
+  total <- sub$a + sub$b + last
+  for (mapped in 2:3) {
+    parts <- if (mapped == 2L) sub[c("id", "b", "a")] else sub
+    x <- list(d, total, parts, last)
+    bytes <- rws_serialize(x, "compact")
+    blocks <- written_blocks(bytes)
+    at <- tail(blocks$payload[blocks$filter == "column"], 1L)
+    expect_identical(bytes[at], as.raw(14L))
+    expect_true(as.integer(bytes[at + mapped]) > 16L)
+    expect_true(all(as.integer(bytes[at + (1:3)[-mapped]]) <= 16L))
+    expect_true(has_feature(bytes, "mapped_keys"))
+    expect_identical(rws_unserialize(bytes), x)
+    unmarked <- set_features(bytes, "mapped_keys", value = FALSE)
+    expect_error(rws_unserialize(redigest(unmarked)), "invalid partition key")
+  }
 })

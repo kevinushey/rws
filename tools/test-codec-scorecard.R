@@ -17,7 +17,7 @@ stopifnot(
   setequal(codecs$switch[codecs$fast], c("RWS_STRING_DELTAS", "RWS_DEDUP_PAYLOADS", "RWS_TRANSPOSE")),
   all(codecs$balanced[codecs$fast]),
   !codecs$balanced[codecs$switch == "RWS_PALETTE"],
-  identical(codecs$switch[!codecs$compact], "RWS_GROUP")
+  setequal(codecs$switch[!codecs$compact], c("RWS_GROUP", "RWS_PARTITIONS"))
 )
 
 row <- function(name, size, saved, save = 100, load = 100) {
