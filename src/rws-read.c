@@ -776,7 +776,150 @@ static void finish_leaf(rws_reader* r, SEXP x, uint8_t tag, R_xlen_t id)
 
 /* ---- vectors ---- */
 
-static SEXP read_atomic(rws_reader* r, uint8_t tag, SEXPTYPE type, size_t element_size)
+typedef struct atomic_shape {
+  rws_layout layout;
+  size_t rows; /* matrices, QR replays and transposes */
+  size_t distinct;
+  union {
+    const rws_payload* source;
+    const uint8_t* mapped;
+    const rws_mask* mask;
+    rws_selection selection;
+    rws_context_plan coded;
+  } as;
+} atomic_shape;
+
+/* Resolve the length or layout marker before allocating the vector. */
+static uint64_t read_atomic_shape(
+  rws_reader* r,
+  uint64_t length,
+  uint8_t kind,
+  unsigned width,
+  atomic_shape* shape
+) {
+  bool numeric = kind == RWS_INT || kind == RWS_REAL;
+  switch (length) {
+  case RWS_CONTEXT_MARKER:
+    if (!numeric && kind != RWS_LGL)
+      rws_corrupt("invalid coded column");
+    shape->layout = RWS_LAYOUT_CONTEXT;
+    return rws_context_shape(r, &shape->as.coded, kind);
+  case RWS_SELECTION_MARKER:
+    if (!(r->block_versions & RWS_VERSION_MATRIX_SELECTIONS) || !numeric)
+      rws_corrupt("invalid matrix selection");
+    shape->layout = RWS_LAYOUT_SELECTION;
+    return rws_selection_shape(r, width, &shape->as.selection);
+  case RWS_ROW_MAP_MARKER:
+    if (!(r->block_versions & RWS_VERSION_ROW_MAPS) || !numeric)
+      rws_corrupt("invalid row map");
+    shape->layout = RWS_LAYOUT_ROW_MAP;
+    return rws_row_shape(r, width, &shape->as.mapped);
+  case RWS_MASK_MARKER:
+    shape->layout = RWS_LAYOUT_MASK;
+    return rws_mask_shape(r, kind, &shape->as.mask);
+  case RWS_WIDE_MARKER:
+    if (!(r->block_versions & RWS_VERSION_WIDE) || !numeric)
+      rws_corrupt("invalid wide matrix");
+    shape->layout = RWS_LAYOUT_WIDE;
+    return rws_wide_shape(r, &shape->rows, width);
+  case RWS_MATRIX_MARKER:
+    if (!(r->block_versions & RWS_VERSION_MATRIX_ROWS) || !numeric)
+      rws_corrupt("invalid matrix row dictionary");
+    shape->layout = RWS_LAYOUT_MATRIX;
+    return rws_matrix_shape(r, &shape->rows, &shape->distinct, width);
+  case RWS_QR_MARKER:
+    if (!(r->block_versions & RWS_VERSION_QR) || kind != RWS_REAL)
+      rws_corrupt("invalid QR matrix");
+    shape->layout = RWS_LAYOUT_QR;
+    return rws_qr_shape(r, &shape->rows);
+  case RWS_PAYLOAD_MARKER:
+  case RWS_TRANSPOSE_MARKER: {
+    const rws_payloads* cache = &r->histories.payloads;
+    if (!cache->enabled)
+      break;
+    bool transposed = length == RWS_TRANSPOSE_MARKER;
+    if (transposed && (!(r->block_versions & RWS_VERSION_TRANSPOSE) || !numeric))
+      rws_corrupt("invalid transpose reference");
+    unsigned slot = rws_get_u8(r);
+    if ((!transposed && cache->transposes_only) || !cache->slots || cache->slots[slot].kind != kind)
+      rws_corrupt("invalid payload reference");
+    shape->layout = transposed ? RWS_LAYOUT_TRANSPOSE : RWS_LAYOUT_REFERENCE;
+    shape->as.source = &cache->slots[slot];
+    length = shape->as.source->size / width;
+    if (transposed) {
+      uint64_t count = rws_get_varint(r);
+      if (count < 2 || count > length / 2 || length % count)
+        rws_corrupt("invalid transpose dimensions");
+      shape->rows = (size_t) count;
+    }
+    return length;
+  }
+  }
+  shape->layout = RWS_LAYOUT_LITERAL;
+  return length;
+}
+
+/* Row maps and payload references have their own history rules. Every
+   other nonempty layout contributes one literal in original order. */
+static void read_atomic_data(
+  rws_reader* r,
+  const atomic_shape* shape,
+  SEXP x,
+  uint8_t tag,
+  void* data,
+  size_t n,
+  unsigned width
+) {
+  size_t size = n * width;
+  uint8_t kind = tag & RWS_KIND_MASK;
+  switch (shape->layout) {
+  case RWS_LAYOUT_ROW_MAP:
+    rws_read_rows(r, data, shape->as.mapped, width);
+    if (r->block_versions & RWS_VERSION_MAPPED_KEYS)
+      rws_cache_mapped(&r->histories, data, n, width, x);
+    return;
+  case RWS_LAYOUT_REFERENCE:
+  case RWS_LAYOUT_TRANSPOSE:
+    if (shape->layout == RWS_LAYOUT_TRANSPOSE)
+      rws_read_transpose(shape->as.source->data, data, n, shape->rows, width);
+    else
+      memcpy(data, shape->as.source->data, size);
+    if (r->block_versions & RWS_VERSION_REFERENCE_COLUMNS)
+      rws_remember_reference(&r->histories, kind, data, size);
+    else if (rws_reference_is_key(&r->histories, kind, size))
+      r->unannounced_key = true;
+    r->unpolled += size;
+    rws_reader_poll(r);
+    return;
+  case RWS_LAYOUT_SELECTION:
+    rws_read_selection(r, data, &shape->as.selection, width);
+    break;
+  case RWS_LAYOUT_MASK:
+    rws_read_masked(r, data, shape->as.mask, width);
+    break;
+  case RWS_LAYOUT_QR:
+    rws_read_qr(r, data, n, shape->rows);
+    break;
+  case RWS_LAYOUT_WIDE:
+    rws_read_wide(r, data, n, width, shape->rows);
+    break;
+  case RWS_LAYOUT_MATRIX:
+    rws_read_matrix(r, data, n, width, shape->rows, shape->distinct);
+    break;
+  case RWS_LAYOUT_CONTEXT:
+  case RWS_LAYOUT_LITERAL:
+    if (shape->layout == RWS_LAYOUT_CONTEXT)
+      rws_read_contexts(r, &shape->as.coded, data, width);
+    else
+      rws_get_bytes(r, data, size);
+    if (r->block_versions & RWS_VERSION_MISSING_MASKS)
+      rws_remember_mask(r, data, n, kind);
+    break;
+  }
+  rws_remember_literal(&r->histories, tag, data, size, 0, 0, false, x);
+}
+
+static SEXP read_atomic(rws_reader* r, uint8_t tag, SEXPTYPE type, unsigned width)
 {
   uint64_t length = rws_get_varint(r);
   if (length == RWS_ROW_PIN_MARKER) {
@@ -793,61 +936,9 @@ static SEXP read_atomic(rws_reader* r, uint8_t tag, SEXPTYPE type, size_t elemen
     protected++;
   }
   uint8_t kind = tag & RWS_KIND_MASK;
-  const rws_payload* source = NULL;
-  size_t rows = 0, distinct = 0;
-  bool wide = length == RWS_WIDE_MARKER;
-  bool replayed = false;
-  const uint8_t* mapped = NULL;
-  const rws_mask* mask = NULL;
-  rws_selection selection = { 0 };
-  rws_context_plan coded = { 0 };
-  if (length == RWS_CONTEXT_MARKER) {
-    if (type != LGLSXP && type != INTSXP && type != REALSXP)
-      rws_corrupt("invalid coded column");
-    length = rws_context_shape(r, &coded, kind);
-  } else if (length == RWS_SELECTION_MARKER) {
-    if (!(r->block_versions & RWS_VERSION_MATRIX_SELECTIONS) || (type != REALSXP && type != INTSXP))
-      rws_corrupt("invalid matrix selection");
-    length = rws_selection_shape(r, (unsigned) element_size, &selection);
-  } else if (length == RWS_ROW_MAP_MARKER) {
-    if (!(r->block_versions & RWS_VERSION_ROW_MAPS) || (type != REALSXP && type != INTSXP))
-      rws_corrupt("invalid row map");
-    length = rws_row_shape(r, (unsigned) element_size, &mapped);
-  } else if (length == RWS_MASK_MARKER) {
-    length = rws_mask_shape(r, kind, &mask);
-  } else if (wide) {
-    if (!(r->block_versions & RWS_VERSION_WIDE) || (type != REALSXP && type != INTSXP))
-      rws_corrupt("invalid wide matrix");
-    length = rws_wide_shape(r, &rows, (unsigned) element_size);
-  } else if (length == RWS_MATRIX_MARKER) {
-    if (!(r->block_versions & RWS_VERSION_MATRIX_ROWS) || (type != REALSXP && type != INTSXP))
-      rws_corrupt("invalid matrix row dictionary");
-    length = rws_matrix_shape(r, &rows, &distinct, (unsigned) element_size);
-  } else if (length == RWS_QR_MARKER) {
-    if (!(r->block_versions & RWS_VERSION_QR) || type != REALSXP)
-      rws_corrupt("invalid QR matrix");
-    length = rws_qr_shape(r, &rows);
-    replayed = true;
-  } else if ((length == RWS_PAYLOAD_MARKER || length == RWS_TRANSPOSE_MARKER) && r->histories.payloads.enabled) {
-    bool transposed = length == RWS_TRANSPOSE_MARKER;
-    if (transposed && (!(r->block_versions & RWS_VERSION_TRANSPOSE) || (type != REALSXP && type != INTSXP)))
-      rws_corrupt("invalid transpose reference");
-    unsigned slot = rws_get_u8(r);
-    const rws_payloads* cache = &r->histories.payloads;
-    if ((!transposed && cache->transposes_only) || !cache->slots || cache->slots[slot].kind != kind)
-      rws_corrupt("invalid payload reference");
-    source = &cache->slots[slot];
-    length = source->size / element_size;
-    if (transposed) {
-      uint64_t count = rws_get_varint(r);
-      if (count < 2 || count > length / 2 || length % count)
-        rws_corrupt("invalid transpose dimensions");
-      rows = (size_t) count;
-    }
-  }
-  if (length > r->input_size / element_size || length > (uint64_t) R_XLEN_T_MAX)
-    rws_corrupt("length exceeds input size");
-  R_xlen_t n = (R_xlen_t) length;
+  atomic_shape shape;
+  length = read_atomic_shape(r, length, kind, width, &shape);
+  R_xlen_t n = rws_check_count(r, length, width);
   SEXP x = PROTECT(Rf_allocVector(type, n));
   R_xlen_t id = begin(r, x, tag);
 
@@ -870,45 +961,8 @@ static SEXP read_atomic(rws_reader* r, uint8_t tag, SEXPTYPE type, size_t elemen
     break;
   }
 
-  size_t size = (size_t) n * element_size;
-  if (mapped != NULL) {
-    rws_read_rows(r, data, mapped, (unsigned) element_size);
-    if (r->block_versions & RWS_VERSION_MAPPED_KEYS)
-      rws_cache_mapped(&r->histories, data, (size_t) n, (unsigned) element_size, x);
-  } else if (source != NULL) {
-    if (rows)
-      rws_read_transpose(source->data, data, (size_t) n, rows, (unsigned) element_size);
-    else
-      memcpy(data, source->data, size);
-    if (r->block_versions & RWS_VERSION_REFERENCE_COLUMNS)
-      rws_remember_reference(&r->histories, kind, data, size);
-    else if (rws_reference_is_key(&r->histories, kind, size))
-      r->unannounced_key = true;
-    r->unpolled += size;
-    rws_reader_poll(r);
-  } else if (size != 0) {
-    if (selection.source != NULL)
-      rws_read_selection(r, data, &selection, (unsigned) element_size);
-    else if (mask != NULL)
-      rws_read_masked(r, data, mask, (unsigned) element_size);
-    else if (replayed)
-      rws_read_qr(r, data, (size_t) n, rows);
-    else if (coded.rows) {
-      rws_read_contexts(r, &coded, data, (unsigned) element_size);
-      if (r->block_versions & RWS_VERSION_MISSING_MASKS)
-        rws_remember_mask(r, data, (size_t) n, kind);
-    }
-    else if (wide)
-      rws_read_wide(r, data, (size_t) n, (unsigned) element_size, rows);
-    else if (rows != 0)
-      rws_read_matrix(r, data, (size_t) n, (unsigned) element_size, rows, distinct);
-    else {
-      rws_get_bytes(r, data, size);
-      if (r->block_versions & RWS_VERSION_MISSING_MASKS)
-        rws_remember_mask(r, data, (size_t) n, kind);
-    }
-    rws_remember_literal(&r->histories, tag, data, size, 0, 0, false, x);
-  }
+  if (n)
+    read_atomic_data(r, &shape, x, tag, data, (size_t) n, width);
   rws_remember_context(&r->histories, kind, data, (size_t) n);
 
   r->recycled = (rws_recycled) { 0 };
@@ -1118,15 +1172,18 @@ static void read_dictionary(rws_reader* r, SEXP x, R_xlen_t n)
   const SEXP* strings = STRING_PTR_RO(labels);
   for (R_xlen_t i = 0; i < n; ) {
     size_t take = (size_t) (n - i);
-    if (take > RWS_BLOCK_SIZE / sizeof(uint32_t))
-      take = RWS_BLOCK_SIZE / sizeof(uint32_t);
+    if (take > RWS_INDEX_PIECE)
+      take = RWS_INDEX_PIECE;
     const uint8_t* data = rws_get_span(r, take * sizeof(uint32_t));
-    if (r->histories.predict)
-      rws_remember_indices(&r->histories.lookup, data, (size_t) n, (size_t) i, take);
-    if (r->histories.transform)
-      rws_cache_column(&r->histories.columns, data, (size_t) n, (size_t) i, take, 4);
-    rws_remember_context_indices(&r->histories, data, (size_t) n, (size_t) i, take);
+    rws_remember_dictionary_indices(&r->histories, data, (size_t) n, (size_t) i, take);
     rws_reader_poll(r);
+    /* Keep the loop at a stable offset as the surrounding code moves.
+       Its placement affects dictionary reads on Apple silicon. */
+#if defined(__APPLE__) && defined(__aarch64__) && defined(__clang__)
+# if __has_attribute(code_align)
+    __attribute__((code_align(64)))
+# endif
+#endif
     for (size_t j = 0; j < take; j++) {
       uint32_t id;
       memcpy(&id, data + j * sizeof(id), sizeof(id));
@@ -1155,17 +1212,8 @@ static void read_coded_dictionary(rws_reader* r, SEXP x, const rws_context_plan*
   r->unpolled += n * sizeof(uint32_t);
   rws_reader_poll(r);
 
-  /* the histories in the pieces that the blocks of an index come in */
+  rws_remember_dictionary_indices(&r->histories, ids, n, 0, n);
   const SEXP* strings = STRING_PTR_RO(labels);
-  size_t piece = RWS_BLOCK_SIZE / sizeof(uint32_t);
-  for (size_t i = 0; i < n; i += piece) {
-    size_t take = n - i < piece ? n - i : piece;
-    if (r->histories.predict)
-      rws_remember_indices(&r->histories.lookup, ids + i, n, i, take);
-    if (r->histories.transform)
-      rws_cache_column(&r->histories.columns, ids + i, n, i, take, 4);
-    rws_remember_context_indices(&r->histories, ids + i, n, i, take);
-  }
   for (size_t i = 0; i < n; i++)
     SET_STRING_ELT(x, (R_xlen_t) i, strings[ids[i]]);
   UNPROTECT(1);

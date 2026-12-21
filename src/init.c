@@ -596,27 +596,41 @@ static void collect_diagnostics(SEXP object, rws_compression compression, rws_di
   R_UnwindProtect(borrowed_body, &call, borrowed_cleanup, &call, NULL);
 }
 
-/* Extra frames tried, short decimal conversions while costing a
-   dictionary, bytes added to the context sample's budget and the
-   bytes and blocks written with a dominant value or as runs, and
-   extra single-key trials. */
+typedef struct diagnostic {
+  const char* name;
+  double value;
+} diagnostic;
+
+static SEXP named_diagnostics(const diagnostic* entries, size_t count)
+{
+  SEXP result = PROTECT(Rf_allocVector(REALSXP, count));
+  SEXP labels = PROTECT(Rf_allocVector(STRSXP, count));
+  for (size_t i = 0; i < count; i++) {
+    REAL(result)[i] = entries[i].value;
+    SET_STRING_ELT(labels, i, Rf_mkChar(entries[i].name));
+  }
+  Rf_setAttrib(result, R_NamesSymbol, labels);
+  UNPROTECT(2);
+  return result;
+}
+
 static SEXP r_rws_compact_trials(SEXP object)
 {
   rws_diagnostics stats = { 0 };
   collect_diagnostics(object, RWS_COMPACT, &stats);
-  SEXP result = PROTECT(Rf_allocVector(REALSXP, 10));
-  REAL(result)[0] = (double) stats.plain_trials;
-  REAL(result)[1] = (double) stats.whole_trials;
-  REAL(result)[2] = (double) stats.text_trials;
-  REAL(result)[3] = (double) stats.decimal_conversions;
-  REAL(result)[4] = (double) stats.context_allowance;
-  REAL(result)[5] = stats.values[RWS_STAT_dominant_bytes];
-  REAL(result)[6] = stats.values[RWS_STAT_dominant_blocks];
-  REAL(result)[7] = stats.values[RWS_STAT_rle_bytes];
-  REAL(result)[8] = stats.values[RWS_STAT_rle_blocks];
-  REAL(result)[9] = (double) stats.single_key_trials;
-  UNPROTECT(1);
-  return result;
+  const diagnostic trials[] = {
+    { "plain_trials", (double) stats.plain_trials },
+    { "whole_trials", (double) stats.whole_trials },
+    { "text_trials", (double) stats.text_trials },
+    { "decimal_conversions", (double) stats.decimal_conversions },
+    { "context_allowance", (double) stats.context_allowance },
+    { "dominant_bytes", stats.values[RWS_STAT_dominant_bytes] },
+    { "dominant_blocks", stats.values[RWS_STAT_dominant_blocks] },
+    { "rle_bytes", stats.values[RWS_STAT_rle_bytes] },
+    { "rle_blocks", stats.values[RWS_STAT_rle_blocks] },
+    { "single_key_trials", (double) stats.single_key_trials }
+  };
+  return named_diagnostics(trials, sizeof(trials) / sizeof(trials[0]));
 }
 
 static SEXP r_rws_diagnostics(SEXP object)
@@ -624,18 +638,10 @@ static SEXP r_rws_diagnostics(SEXP object)
   rws_diagnostics stats = { 0 };
   collect_diagnostics(object, RWS_BALANCED, &stats);
 
-#define RWS_STAT_NAME(name) #name,
-  static const char* names[] = { RWS_DIAGNOSTICS(RWS_STAT_NAME) };
-#undef RWS_STAT_NAME
-  SEXP result = PROTECT(Rf_allocVector(REALSXP, RWS_STAT_COUNT));
-  SEXP labels = PROTECT(Rf_allocVector(STRSXP, RWS_STAT_COUNT));
-  for (int i = 0; i < RWS_STAT_COUNT; i++) {
-    REAL(result)[i] = stats.values[i];
-    SET_STRING_ELT(labels, i, Rf_mkChar(names[i]));
-  }
-  Rf_setAttrib(result, R_NamesSymbol, labels);
-  UNPROTECT(2);
-  return result;
+#define RWS_STAT_ENTRY(name) { #name, stats.values[RWS_STAT_##name] },
+  const diagnostic entries[] = { RWS_DIAGNOSTICS(RWS_STAT_ENTRY) };
+#undef RWS_STAT_ENTRY
+  return named_diagnostics(entries, RWS_STAT_COUNT);
 }
 
 /*

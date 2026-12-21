@@ -1316,7 +1316,7 @@ static size_t index_cost(rws_writer* w, const uint32_t* index, size_t n)
   state.sample_savings = w->prediction.sample_savings;
 
   const uint8_t* bytes = (const uint8_t*) index;
-  size_t piece = RWS_BLOCK_SIZE / sizeof(uint32_t);
+  size_t piece = RWS_INDEX_PIECE;
   size_t first = n < piece ? n : piece;
   size_t size = rws_block_cost(w, &state, bytes, 0, first * sizeof(uint32_t), sizeof(uint32_t));
   if (n == first)
@@ -1386,8 +1386,7 @@ static size_t plan_numbers(rws_writer* w, rws_contexts* h, const uint8_t* data, 
     ceiling = *literal;
   uint8_t* values = rws_writer_scratch(w, p->distinct * width);
   rws_gather(values, numbers, h->firsts, p->distinct, width);
-  rws_prediction saved = w->prediction;
-  memset(&w->prediction, 0, sizeof(w->prediction));
+  rws_prediction saved = rws_suspend_prediction(w);
   size_t dictionary = rws_matrix_cost(w, values, p->distinct * width, width);
   w->prediction = saved;
   if (dictionary + margin_for(*literal, n) >= ceiling)
@@ -1869,8 +1868,7 @@ void rws_write_contexts(rws_writer* w, const uint8_t* data, unsigned width)
 
   uint8_t* values = rws_writer_scratch(w, p->distinct * width);
   rws_gather(values, p->transform != VALUES ? h->transformed : data, h->firsts, p->distinct, width);
-  rws_prediction saved = w->prediction;
-  memset(&w->prediction, 0, sizeof(w->prediction));
+  rws_prediction saved = rws_suspend_prediction(w);
   rws_matrix_blocks(w, values, p->distinct * width, width);
   w->prediction = saved;
   write_coded(w);

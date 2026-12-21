@@ -456,6 +456,107 @@ static void finish_literal(rws_writer* w)
   resume_polling(w);
 }
 
+typedef struct atomic_vector {
+  const void* data;
+  size_t n;
+  size_t size; /* bytes, including both halves of complex elements */
+  unsigned width; /* for block compression */
+  uint8_t kind;
+  uint32_t rows;
+} atomic_vector;
+
+/* QR and context trials keep their plans in the writer while a dictionary
+   tries to beat them. A selection, dictionary or mask wins outright. */
+typedef union literal_plan {
+  rws_selection_plan selection;
+  rws_matrix_plan matrix;
+  int mask;
+} literal_plan;
+
+static rws_layout plan_literal(
+  rws_writer* w,
+  const atomic_vector* v,
+  bool column,
+  bool selects,
+  literal_plan* plan
+) {
+  const void* data = v->data;
+  size_t n = v->n, rows = v->rows;
+  unsigned width = v->width;
+  if (selects && rws_plan_selection(w, data, n, width, rows, &plan->selection))
+    return RWS_LAYOUT_SELECTION;
+
+  /* A losing trial leaves the full cost of ordinary blocks in 'cost'
+     if it measured them all. A rival must be beaten as well. */
+  size_t cost = 0;
+  size_t replay = SIZE_MAX;
+  if (rows && v->kind == RWS_REAL && w->policy.try_qr)
+    replay = rws_plan_qr(w, data, n, rows, &cost);
+
+  /* A wide layout competes only with the literal. A matrix that skips
+     or loses that trial can still use a row dictionary. */
+  if (rows && w->policy.try_matrix_rows) {
+    if (replay == SIZE_MAX && rws_plan_wide(w, data, n, width, rows, &cost))
+      return RWS_LAYOUT_WIDE;
+    if (rws_plan_matrix(w, data, n, width, rows, &cost, replay, &plan->matrix))
+      return RWS_LAYOUT_MATRIX;
+  }
+
+  size_t coded = SIZE_MAX;
+  if (column && !rows && v->kind != RWS_CPLX && v->kind != RWS_RAW)
+    coded = rws_plan_contexts(w, data, n, width, v->kind, &cost);
+
+  /* Values that repeat far apart can use a one-column dictionary even
+     after a losing trial on the original matrix (#404). */
+  size_t rival = replay < coded ? replay : coded;
+  if (w->policy.try_matrix_rows && n >= RWS_MATRIX_MIN_ROWS && (v->kind == RWS_REAL || v->kind == RWS_INT) &&
+      rws_plan_matrix(w, data, n, width, n, &cost, rival, &plan->matrix))
+    return RWS_LAYOUT_MATRIX;
+
+  if (replay != SIZE_MAX)
+    return RWS_LAYOUT_QR;
+  if (w->policy.try_masks) {
+    plan->mask = rws_plan_mask(w, data, n, v->kind, coded != SIZE_MAX ? coded : cost);
+    if (plan->mask >= 0)
+      return RWS_LAYOUT_MASK;
+  }
+  return coded != SIZE_MAX ? RWS_LAYOUT_CONTEXT : RWS_LAYOUT_LITERAL;
+}
+
+static void write_literal(rws_writer* w, const atomic_vector* v, bool column, bool selects, SEXP tables)
+{
+  literal_plan plan;
+  switch (plan_literal(w, v, column, selects, &plan)) {
+  case RWS_LAYOUT_SELECTION:
+    rws_write_selection(w, &plan.selection, v->n, v->width);
+    break;
+  case RWS_LAYOUT_WIDE:
+    rws_write_wide(w, v->data, v->n, v->width, v->rows);
+    break;
+  case RWS_LAYOUT_MATRIX:
+    rws_write_matrix(w, v->data, v->n, v->width, &plan.matrix);
+    break;
+  case RWS_LAYOUT_QR:
+    rws_write_qr(w, v->data, v->n, v->rows);
+    break;
+  case RWS_LAYOUT_MASK:
+    rws_write_masked(w, v->data, v->width, plan.mask);
+    break;
+  case RWS_LAYOUT_CONTEXT:
+    rws_write_contexts(w, v->data, v->width);
+    break;
+  case RWS_LAYOUT_LITERAL:
+    rws_write_recycled(w, tables, v->n);
+    rws_category(w, v->width == 1 ? RWS_STAT_raw : RWS_STAT_numeric);
+    rws_put_payload(w, v->data, v->size, v->width, v->kind);
+    break;
+  case RWS_LAYOUT_REFERENCE:
+  case RWS_LAYOUT_TRANSPOSE:
+  case RWS_LAYOUT_ROW_MAP:
+    Rf_error("rws: internal error: unexpected reference in a literal");
+  }
+}
+
 /* 'width' says what an element is made of, for compression; see rws_put_payload(). */
 /*
  * 'elements' is 'x', or the vector inside 'x' if 'x' is a wrapper: asking a
@@ -514,9 +615,6 @@ static void write_atomic(
         tables = rws_find_recycled(w, data, (size_t) n, &array);
       }
       PROTECT(tables);
-      /* A losing matrix trial may already have measured the full literal
-         with the current predictors. Zero means it skipped that pass. */
-      size_t cost = 0;
       /* A matrix can be rows or columns of an earlier one (#460), which
          has to be in the history of row maps still: keep that history
          from the first matrix of up to 24 MiB that could be either of the
@@ -530,42 +628,8 @@ static void write_atomic(
       if (selects && size <= RWS_DERIVED_BUDGET)
         w->histories.row_maps = true;
       selects = selects && (w->histories.row_maps || w->histories.derive);
-      bool written = selects && rws_write_selection(w, data, (size_t) n, width, rows);
-      /* A replay that is smaller than the blocks is what the dictionaries
-         then have to come under. */
-      size_t replay = SIZE_MAX;
-      if (!written && rows && kind == RWS_REAL && w->policy.try_qr)
-        replay = rws_plan_qr(w, data, (size_t) n, rows, &cost);
-      if (!written && rows && w->policy.try_matrix_rows)
-        written = rws_write_matrix(w, data, (size_t) n, width, rows, &cost, replay);
-      /* A column of a table coded from the columns before it (#476), and
-         what the layouts below have to come under, as for a replay. */
-      size_t coded = SIZE_MAX;
-      if (!written && column && !rows && kind != RWS_CPLX && kind != RWS_RAW)
-        coded = rws_plan_contexts(w, data, (size_t) n, width, kind, &cost);
-      size_t rival = replay < coded ? replay : coded;
-      /* Values that repeat far apart, as fitted values and residuals do,
-         can take a dictionary as a matrix of one column, a matrix's values
-         too (#404). After a losing matrix trial, 'cost' lets the trial skip
-         values its blocks already pack about as tightly as an index. */
-      if (!written && w->policy.try_matrix_rows && n >= RWS_MATRIX_MIN_ROWS &&
-          (kind == RWS_REAL || kind == RWS_INT))
-        written = rws_write_matrix(w, data, (size_t) n, width, (size_t) n, &cost, rival);
-      if (!written && replay != SIZE_MAX) {
-        rws_write_qr(w, data, (size_t) n, rows);
-        written = true;
-      }
-      if (!written && w->policy.try_masks)
-        written = rws_write_masked(w, data, (size_t) n, kind, coded != SIZE_MAX ? coded : cost);
-      if (!written && coded != SIZE_MAX) {
-        rws_write_contexts(w, data, width);
-        written = true;
-      }
-      if (!written) {
-        rws_write_recycled(w, tables, (size_t) n);
-        rws_category(w, width == 1 ? RWS_STAT_raw : RWS_STAT_numeric);
-        rws_put_payload(w, data, size, width, kind);
-      }
+      atomic_vector vector = { data, (size_t) n, size, width, kind, rows };
+      write_literal(w, &vector, column, selects, tables);
       rws_remember_literal(&w->histories, tag, data, size, hash, rows, w->in_data_table, NULL);
       if (name && n >= RWS_KEY_MIN_ROWS)
         w->histories.derived->keys[0].name = name;
@@ -1222,10 +1286,6 @@ static bool coded_labels(rws_writer* w, const SEXP* strings, R_xlen_t n, const S
  * buffer untouched. NA is a label like any other. Keep the fast path for
  * large columns averaging at least sixteen uses per entry.
  */
-/* The indices of a dictionary, which a reader has in pieces of this many,
-   go into the histories in those pieces. */
-#define INDEX_PIECE (RWS_BLOCK_SIZE / sizeof(uint32_t))
-
 static bool write_dictionary(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_t tag, bool column)
 {
   bool too_short = n < 1024;
@@ -1354,14 +1414,7 @@ static bool write_dictionary(rws_writer* w, const SEXP* strings, R_xlen_t n, uin
 
     if (coded) {
       const uint32_t* ids = rws_write_context_indices(w);
-      for (size_t i = 0; i < (size_t) n; i += INDEX_PIECE) {
-        size_t count = (size_t) n - i < INDEX_PIECE ? (size_t) n - i : INDEX_PIECE;
-        if (w->histories.predict)
-          rws_remember_indices(&w->histories.lookup, ids + i, (size_t) n, i, count);
-        if (w->histories.transform)
-          rws_cache_column(&w->histories.columns, ids + i, (size_t) n, i, count, 4);
-        rws_remember_context_indices(&w->histories, ids + i, (size_t) n, i, count);
-      }
+      rws_remember_dictionary_indices(&w->histories, ids, (size_t) n, 0, (size_t) n);
       UNPROTECT(1);
       resume_polling(w);
       return true;
@@ -1377,8 +1430,8 @@ static bool write_dictionary(rws_writer* w, const SEXP* strings, R_xlen_t n, uin
       w->prediction.group_rows = (size_t) n;
     for (R_xlen_t i = 0; i < n; ) {
       size_t count = (size_t) (n - i);
-      if (count > INDEX_PIECE)
-        count = INDEX_PIECE;
+      if (count > RWS_INDEX_PIECE)
+        count = RWS_INDEX_PIECE;
       for (size_t j = 0; j < count; j++)
         ids[j] = table->ids[rws_table_find(table, strings[i + j])];
       /* Publish each piece after emitting it, as on read. The first
@@ -1387,11 +1440,7 @@ static bool write_dictionary(rws_writer* w, const SEXP* strings, R_xlen_t n, uin
         w->prediction.start = (size_t) i;
       w->size = count * sizeof(uint32_t);
       rws_writer_flush(w, sizeof(uint32_t));
-      if (w->histories.predict)
-        rws_remember_indices(&w->histories.lookup, ids, (size_t) n, (size_t) i, count);
-      if (w->prediction.column_rows)
-        rws_cache_column(&w->histories.columns, ids, (size_t) n, (size_t) i, count, 4);
-      rws_remember_context_indices(&w->histories, ids, (size_t) n, (size_t) i, count);
+      rws_remember_dictionary_indices(&w->histories, ids, (size_t) n, (size_t) i, count);
       i += (R_xlen_t) count;
     }
     memset(&w->prediction, 0, sizeof(w->prediction));

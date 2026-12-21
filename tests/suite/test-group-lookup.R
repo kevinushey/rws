@@ -190,7 +190,7 @@ test_that("a group lookup win on blocks leaves room for better column contexts",
     expect_identical(rws_unserialize(bytes), x)
     if (contexts) {
       expect_true(has_feature(bytes, "contexts"))
-      expect_gt(.Call(rws:::r_rws_compact_trials, x)[5L], 0)
+      expect_gt(compact_trials(x)[["context_allowance"]], 0)
     }
     length(bytes) - length(without)
   }
@@ -229,7 +229,7 @@ test_that("a split that beats lookup leaves the context sample's budget alone", 
   blocks <- written_blocks(rws_serialize(x, "compact"))
   expect_identical(sum(blocks$filter == "pack" & blocks$size == 32768L), 8L)
   Sys.unsetenv("RWS_CONTEXTS")
-  expect_identical(.Call(rws:::r_rws_compact_trials, x)[5L], 0)
+  expect_identical(compact_trials(x)[["context_allowance"]], 0)
   expect_identical(rws_unserialize(rws_serialize(x, "compact")), x)
 })
 
@@ -253,7 +253,7 @@ test_that("a key can predict a column better without the preceding row", {
     before <- rws_serialize(x, "compact")
     Sys.unsetenv("RWS_GROUP_LOOKUP")
     bytes <- rws_serialize(x, "compact")
-    expect_identical(.Call(rws:::r_rws_compact_trials, x)[10L], 1)
+    expect_identical(compact_trials(x)[["single_key_trials"]], 1)
     expect_identical(rws_unserialize(bytes), x)
     list(before = before, after = bytes)
   }

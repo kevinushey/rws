@@ -11,31 +11,10 @@ endif()
 
 # src/ is also the source directory of the R package, whose glue (init.c)
 # is not part of the library.
-add_library(
-  rws
-  src/rws-api.c
-  src/rws-columns.c
-  src/rws-compat.c
-  src/rws-compress.c
-  src/rws-contexts.c
-  src/rws-decompress.c
-  src/rws-derived.c
-  src/rws-filter.c
-  src/rws-format.c
-  src/rws-history.c
-  src/rws-io.c
-  src/rws-masks.c
-  src/rws-matrix.c
-  src/rws-policy.c
-  src/rws-predict.c
-  src/rws-qr.c
-  src/rws-read.c
-  src/rws-rows.c
-  src/rws-table.c
-  src/rws-timestamps.c
-  src/rws-write.c
-  src/rws-zstd.c
-)
+# Cargo reads the same list in rust/build.rs.
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "cmake/sources.txt")
+file(STRINGS "cmake/sources.txt" rws_sources)
+add_library(rws ${rws_sources})
 add_library(rws::rws ALIAS rws)
 
 target_include_directories(rws PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/inst/include")

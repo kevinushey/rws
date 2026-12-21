@@ -2,35 +2,10 @@
 // looks for R: the library is built without R's headers and refers to
 // none of its symbols. See src/rws-r.h.
 
-// Not src/init.c, which is the glue of the R package and does need R.
-const SOURCES: &[&str] = &[
-    "src/rws-api.c",
-    "src/rws-columns.c",
-    "src/rws-compat.c",
-    "src/rws-compress.c",
-    "src/rws-contexts.c",
-    "src/rws-decompress.c",
-    "src/rws-derived.c",
-    "src/rws-filter.c",
-    "src/rws-format.c",
-    "src/rws-history.c",
-    "src/rws-io.c",
-    "src/rws-masks.c",
-    "src/rws-matrix.c",
-    "src/rws-policy.c",
-    "src/rws-predict.c",
-    "src/rws-qr.c",
-    "src/rws-read.c",
-    "src/rws-rows.c",
-    "src/rws-table.c",
-    "src/rws-timestamps.c",
-    "src/rws-write.c",
-    "src/rws-zstd.c",
-];
-
 fn main() {
     // the headers, and the sources of Zstandard that src/rws-zstd.c includes
     println!("cargo:rerun-if-changed=src");
+    println!("cargo:rerun-if-changed=cmake/sources.txt");
     println!("cargo:rerun-if-changed=inst/include/rws.h");
 
     // cc reads CFLAGS after Build::flag(). Since cc 1.2.15 it combines
@@ -48,7 +23,8 @@ fn main() {
 
     let mut build = cc::Build::new();
     build.include("inst/include");
-    build.files(SOURCES);
+    // Shared with CMake. The R package also compiles its own src/init.c.
+    build.files(include_str!("../cmake/sources.txt").lines());
 
     if compiler.is_like_msvc() {
         // 'restrict' is not a keyword of the compiler's default language
