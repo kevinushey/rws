@@ -633,13 +633,17 @@ test_that("a wrapper's class stays distinct from its native escape", {
   rws_unregister_wrapper(utf8)
 
   skip_if_not(nzchar(Sys.setlocale("LC_CTYPE", "C")))
-  rws_register_wrapper(escaped, unclass, function(x) "literal")
+  register <- function(x) {
+    rws_register_wrapper(utf8, unclass, identity)
+    structure(unclass(x), class = utf8)
+  }
+  rws_register_wrapper(escaped, register, function(x) list(literal = x))
   expect_error(rws_unserialize(bytes), "no wrapper registered")
   rws_unregister_wrapper(utf8)
 
-  rws_register_wrapper(utf8, unclass, identity)
+  # The writer must pick up the new wrapper while writing the literal one.
+  expect_identical(roundtrip(structure(1, class = escaped)), list(literal = 1))
   expect_identical(rws_unserialize(bytes), 41L)
-  expect_identical(roundtrip(structure(1, class = escaped)), "literal")
   expect_error(rws_register_wrapper(latin1, unclass, identity), "already registered")
   rws_unregister_wrapper(latin1)
   expect_error(rws_unserialize(bytes), "no wrapper registered")

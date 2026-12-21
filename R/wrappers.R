@@ -90,7 +90,7 @@ wrapper_registry$extend <- function(previous) {
 #' rws_unregister_wrapper("squared")
 #' @export
 rws_register_wrapper <- function(class, wrap, unwrap) {
-  check_wrapper_class(class)
+  class <- check_wrapper_class(class)
   if (!is.function(wrap) || !is.function(unwrap))
     stop("'wrap' and 'unwrap' must be functions")
 
@@ -113,7 +113,7 @@ rws_register_wrapper <- function(class, wrap, unwrap) {
 #' @rdname rws_register_wrapper
 #' @export
 rws_unregister_wrapper <- function(class) {
-  check_wrapper_class(class)
+  class <- check_wrapper_class(class)
   index <- wrapper_index(class)
   if (!is.na(index))
     wrapper_registry$registered[[index]] <- NULL
@@ -124,6 +124,9 @@ rws_unregister_wrapper <- function(class) {
 check_wrapper_class <- function(class) {
   if (!is.character(class) || length(class) != 1L || is.na(class) || !nzchar(class))
     stop("'class' must be a single non-empty string")
+
+  # Keep match() and names<- from calling methods on a classed string.
+  .subset2(class, 1L)
 }
 
 # Called only for items written by a wrapper. A class of the same name
