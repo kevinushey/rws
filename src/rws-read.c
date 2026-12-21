@@ -1118,14 +1118,10 @@ static void read_dictionary(rws_reader* r, SEXP x, R_xlen_t n)
   const SEXP* strings = STRING_PTR_RO(labels);
   for (R_xlen_t i = 0; i < n; ) {
     size_t take = (size_t) (n - i);
-    if (take > RWS_BLOCK_SIZE / sizeof(uint32_t))
-      take = RWS_BLOCK_SIZE / sizeof(uint32_t);
+    if (take > RWS_INDEX_PIECE)
+      take = RWS_INDEX_PIECE;
     const uint8_t* data = rws_get_span(r, take * sizeof(uint32_t));
-    if (r->histories.predict)
-      rws_remember_indices(&r->histories.lookup, data, (size_t) n, (size_t) i, take);
-    if (r->histories.transform)
-      rws_cache_column(&r->histories.columns, data, (size_t) n, (size_t) i, take, 4);
-    rws_remember_context_indices(&r->histories, data, (size_t) n, (size_t) i, take);
+    rws_remember_dictionary_indices(&r->histories, data, (size_t) n, (size_t) i, take);
     rws_reader_poll(r);
     for (size_t j = 0; j < take; j++) {
       uint32_t id;
@@ -1155,17 +1151,8 @@ static void read_coded_dictionary(rws_reader* r, SEXP x, const rws_context_plan*
   r->unpolled += n * sizeof(uint32_t);
   rws_reader_poll(r);
 
-  /* the histories in the pieces that the blocks of an index come in */
+  rws_remember_dictionary_indices(&r->histories, ids, n, 0, n);
   const SEXP* strings = STRING_PTR_RO(labels);
-  size_t piece = RWS_BLOCK_SIZE / sizeof(uint32_t);
-  for (size_t i = 0; i < n; i += piece) {
-    size_t take = n - i < piece ? n - i : piece;
-    if (r->histories.predict)
-      rws_remember_indices(&r->histories.lookup, ids + i, n, i, take);
-    if (r->histories.transform)
-      rws_cache_column(&r->histories.columns, ids + i, n, i, take, 4);
-    rws_remember_context_indices(&r->histories, ids + i, n, i, take);
-  }
   for (size_t i = 0; i < n; i++)
     SET_STRING_ELT(x, (R_xlen_t) i, strings[ids[i]]);
   UNPROTECT(1);

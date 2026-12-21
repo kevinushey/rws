@@ -61,6 +61,30 @@ static void remember_payload(
   }
 }
 
+/* An ordinary dictionary publishes one piece after each block. A coded
+   dictionary supplies the whole index at once, but must shift the same
+   slots on its first piece. See also index_cost() in rws-contexts.c. */
+void rws_remember_dictionary_indices(
+  rws_histories* histories,
+  const void* indices,
+  size_t rows,
+  size_t start,
+  size_t count
+) {
+  const uint8_t* data = indices;
+  while (count) {
+    size_t take = count < RWS_INDEX_PIECE ? count : RWS_INDEX_PIECE;
+    if (histories->predict)
+      rws_remember_indices(&histories->lookup, data, rows, start, take);
+    if (histories->transform)
+      rws_cache_column(&histories->columns, data, rows, start, take, sizeof(uint32_t));
+    rws_remember_context_indices(histories, data, rows, start, take);
+    data += take * sizeof(uint32_t);
+    start += take;
+    count -= take;
+  }
+}
+
 /* Called once per complete literal, before attributes and any deferred
    callback. References never get here. Use the original column order for
    matrices. Ordinary string dictionary indices have separate blockwise

@@ -1222,10 +1222,6 @@ static bool coded_labels(rws_writer* w, const SEXP* strings, R_xlen_t n, const S
  * buffer untouched. NA is a label like any other. Keep the fast path for
  * large columns averaging at least sixteen uses per entry.
  */
-/* The indices of a dictionary, which a reader has in pieces of this many,
-   go into the histories in those pieces. */
-#define INDEX_PIECE (RWS_BLOCK_SIZE / sizeof(uint32_t))
-
 static bool write_dictionary(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_t tag, bool column)
 {
   bool too_short = n < 1024;
@@ -1354,14 +1350,7 @@ static bool write_dictionary(rws_writer* w, const SEXP* strings, R_xlen_t n, uin
 
     if (coded) {
       const uint32_t* ids = rws_write_context_indices(w);
-      for (size_t i = 0; i < (size_t) n; i += INDEX_PIECE) {
-        size_t count = (size_t) n - i < INDEX_PIECE ? (size_t) n - i : INDEX_PIECE;
-        if (w->histories.predict)
-          rws_remember_indices(&w->histories.lookup, ids + i, (size_t) n, i, count);
-        if (w->histories.transform)
-          rws_cache_column(&w->histories.columns, ids + i, (size_t) n, i, count, 4);
-        rws_remember_context_indices(&w->histories, ids + i, (size_t) n, i, count);
-      }
+      rws_remember_dictionary_indices(&w->histories, ids, (size_t) n, 0, (size_t) n);
       UNPROTECT(1);
       resume_polling(w);
       return true;
@@ -1377,8 +1366,8 @@ static bool write_dictionary(rws_writer* w, const SEXP* strings, R_xlen_t n, uin
       w->prediction.group_rows = (size_t) n;
     for (R_xlen_t i = 0; i < n; ) {
       size_t count = (size_t) (n - i);
-      if (count > INDEX_PIECE)
-        count = INDEX_PIECE;
+      if (count > RWS_INDEX_PIECE)
+        count = RWS_INDEX_PIECE;
       for (size_t j = 0; j < count; j++)
         ids[j] = table->ids[rws_table_find(table, strings[i + j])];
       /* Publish each piece after emitting it, as on read. The first
@@ -1387,11 +1376,7 @@ static bool write_dictionary(rws_writer* w, const SEXP* strings, R_xlen_t n, uin
         w->prediction.start = (size_t) i;
       w->size = count * sizeof(uint32_t);
       rws_writer_flush(w, sizeof(uint32_t));
-      if (w->histories.predict)
-        rws_remember_indices(&w->histories.lookup, ids, (size_t) n, (size_t) i, count);
-      if (w->prediction.column_rows)
-        rws_cache_column(&w->histories.columns, ids, (size_t) n, (size_t) i, count, 4);
-      rws_remember_context_indices(&w->histories, ids, (size_t) n, (size_t) i, count);
+      rws_remember_dictionary_indices(&w->histories, ids, (size_t) n, (size_t) i, count);
       i += (R_xlen_t) count;
     }
     memset(&w->prediction, 0, sizeof(w->prediction));

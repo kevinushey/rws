@@ -534,6 +534,15 @@ void rws_cache_mapped(rws_histories* histories, const void* data, size_t rows, u
 void rws_snapshot_derived(rws_histories* histories);
 bool rws_evicts_planned(const rws_histories* histories, size_t rows, unsigned width);
 
+/* Dictionary indices advance the histories one block at a time. */
+#define RWS_INDEX_PIECE (RWS_BLOCK_SIZE / sizeof(uint32_t))
+void rws_remember_dictionary_indices(
+  rws_histories* histories,
+  const void* indices,
+  size_t rows,
+  size_t start,
+  size_t count
+);
 void rws_remember_literal(
   rws_histories* histories,
   uint8_t tag,

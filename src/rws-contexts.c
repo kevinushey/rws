@@ -1316,7 +1316,7 @@ static size_t index_cost(rws_writer* w, const uint32_t* index, size_t n)
   state.sample_savings = w->prediction.sample_savings;
 
   const uint8_t* bytes = (const uint8_t*) index;
-  size_t piece = RWS_BLOCK_SIZE / sizeof(uint32_t);
+  size_t piece = RWS_INDEX_PIECE;
   size_t first = n < piece ? n : piece;
   size_t size = rws_block_cost(w, &state, bytes, 0, first * sizeof(uint32_t), sizeof(uint32_t));
   if (n == first)
