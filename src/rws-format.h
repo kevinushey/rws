@@ -691,14 +691,21 @@ enum {
    one of them whether or not RWS_VERSION_REFERENCE_COLUMNS is set. A
    coded vector has as many rows, and no more than RWS_CONTEXT_LEVELS
    contexts. Its model has at most RWS_CONTEXT_MAX_CONTEXTS contexts:
-   one more is one that has not been seen. Changing any of these changes
-   what a file means. */
+   one more is one that has not been seen. A vector whose model makes
+   more than RWS_CONTEXTS_PER_BYTE for each of its coded bytes is
+   invalid (#557). A context that codes nothing, as each of a key of
+   distinct ids makes, takes no coded bytes and up to about 170 bytes of
+   a reader's model, so that 256 of them take less than the
+   RWS_MAX_EXPANSION bytes a coded byte can stand for; numbers a context
+   has seen beyond its first cost coded bits. Changing any of these
+   changes what a file means. */
 #define RWS_CONTEXT_KEYS 24
 #define RWS_CONTEXT_BUDGET (48u << 20)
 #define RWS_CONTEXT_MIN_ROWS 1024
 #define RWS_CONTEXT_MAX_ROWS (1u << 21)
 #define RWS_CONTEXT_LEVELS 3
 #define RWS_CONTEXT_MAX_CONTEXTS (1u << 21)
+#define RWS_CONTEXTS_PER_BYTE 256
 
 /* Room for everything a block has ahead of its data. */
 #define RWS_BLOCK_HEADER_MAX 64
