@@ -36,7 +36,8 @@ test_that("version 1 fixtures match their manifest and cover all features", {
     covered[i] <- covered[i] | bits
   }
   expect_identical(covered, known)
-  expect_identical(unname(feature_bits), seq_along(feature_bits) - 1L)
+  # Bit 50 is reserved for the timestamp trial (#550).
+  expect_identical(sort(unique(c(feature_bits, 50L))), 0:max(feature_bits))
   expect_identical(which(as.logical(rawToBits(known))) - 1L, unname(feature_bits))
 })
 
@@ -427,6 +428,14 @@ test_that("places columns back in their original positions", {
   expect_true(has_feature(fixture_header(fixture_path("column-order")), "column_order"))
   for (out in read_fixture("column-order"))
     expect_identical(out, fixture_column_order())
+})
+
+test_that("restores block codes from a later tract column", {
+  header <- fixture_header(fixture_path("column-prefixes"))
+  expect_true(has_feature(header, "column_prefixes"))
+  expect_true(has_feature(header, "column_order"))
+  for (out in read_fixture("column-prefixes"))
+    expect_identical(out, fixture_column_prefixes())
 })
 
 test_that("decodes columns coded from their contexts", {
