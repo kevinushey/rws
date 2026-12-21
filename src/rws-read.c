@@ -1177,6 +1177,13 @@ static void read_dictionary(rws_reader* r, SEXP x, R_xlen_t n)
     const uint8_t* data = rws_get_span(r, take * sizeof(uint32_t));
     rws_remember_dictionary_indices(&r->histories, data, (size_t) n, (size_t) i, take);
     rws_reader_poll(r);
+    /* Keep the loop at a stable offset as the surrounding code moves.
+       Its placement affects dictionary reads on Apple silicon. */
+#if defined(__APPLE__) && defined(__aarch64__) && defined(__clang__)
+# if __has_attribute(code_align)
+    __attribute__((code_align(64)))
+# endif
+#endif
     for (size_t j = 0; j < take; j++) {
       uint32_t id;
       memcpy(&id, data + j * sizeof(id), sizeof(id));
