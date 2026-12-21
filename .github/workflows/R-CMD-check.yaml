@@ -315,9 +315,14 @@ jobs:
   # reaching write(). The tests take well over an hour under it, so they run
   # only daily and by hand, under a time limit that leaves the suite room
   # to grow. The log names each test file as it starts, so a run stopped at
-  # the limit shows how far it got. Only the R process that runs the tests
-  # is under valgrind, not the sessions that some tests start. What is
-  # suppressed, and why, is in tools/valgrind.supp.
+  # the limit shows how far it got.
+  #
+  # Valgrind is here for rws's own code, so R loads no package beyond its
+  # own and rws: none is installed, and test-packages.R, which CRAN does
+  # not run either (.Rbuildignore), is left out. Other packages' code
+  # makes reports of its own, such as the state of GDAL that sf and terra
+  # keep for as long as R runs. Only the R process that runs the tests is
+  # under valgrind, not the sessions that some tests start.
   #
   # R runs with a BLAS that rounds as its own does, as on CRAN. With the
   # OpenBLAS that setup-r installs, the writer searches for the scalars of
@@ -339,17 +344,9 @@ jobs:
           r-version: release
           use-public-rspm: true
 
-      # the packages whose objects test-packages.R writes, which a cache
-      # restored by the prefix of its key would otherwise have or not by
-      # chance: ranger among them, which makes the threads that the
-      # suppression is for
-      - uses: r-lib/actions/setup-r-dependencies@v2
-        with:
-          dependencies: 'c("Depends", "Imports", "LinkingTo", "Suggests")'
-          needs: packages
-
       - name: Install valgrind and the reference BLAS
         run: |
+          sudo apt-get update
           sudo apt-get install -y --no-install-recommends valgrind libblas3 liblapack3
           lib=/usr/lib/x86_64-linux-gnu
           sudo update-alternatives --set libblas.so.3-x86_64-linux-gnu "$lib/blas/libblas.so.3"
@@ -360,8 +357,6 @@ jobs:
           test "$(realpath "$loaded")" = "$(realpath "$lib/blas/libblas.so.3")"
 
       - name: Build and test the R package
-        # named, so that a failure under valgrind is not lost behind the pipe
-        shell: bash
         run: |
           cat > "$RUNNER_TEMP/Makevars" <<'EOF'
           CFLAGS = -g -O1
@@ -371,11 +366,8 @@ jobs:
           R_MAKEVARS_USER="$RUNNER_TEMP/Makevars" MAKEFLAGS=-j4 R CMD INSTALL -l "$R_LIBS" .
 
           cd tests
-          R -d "valgrind --tool=memcheck --leak-check=full --track-origins=yes --error-exitcode=1 --suppressions=$GITHUB_WORKSPACE/tools/valgrind.supp" --vanilla -f run.R | tee "$RUNNER_TEMP/tests.log"
-
-          # a test skipped for want of a package has stopped running here,
-          # while others are skipped under valgrind on purpose
-          ! grep -q '^skipped: .* is not installed$' "$RUNNER_TEMP/tests.log"
+          rm suite/test-packages.R
+          R -d "valgrind --tool=memcheck --leak-check=full --track-origins=yes --error-exitcode=1" --vanilla -f run.R
 
   # The package build leaves out the CMake build of the static library and
   # its tests: a program that embeds R, and a check that the bundled
