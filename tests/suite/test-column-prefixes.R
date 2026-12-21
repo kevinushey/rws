@@ -83,7 +83,7 @@ test_that("an exact row match and an unmarked decimal representation are require
   last <- nrow(x)
   marked <- paste0(x$tract[last], "000", intToUtf8(233))
   Encoding(marked) <- "bytes"
-  for (value in c(NA_character_, "000000000009999", x$tract[last], marked)) {
+  for (value in c(NA_character_, "000000000009999", x$tract[last], paste0(x$tract[last], "000A"), marked)) {
     y <- x
     y$block[last] <- value
     check(y)
@@ -187,4 +187,18 @@ test_that("a resumed interrupt cannot change a prefix already written", {
     expect_identical(out$tract, original)
     expect_identical(out$block, x$block)
   }
+})
+
+test_that("a prefix that already predicts the code keeps its dictionary indices", {
+  scope_envvars(compression_switches)
+  set.seed(551)
+  k <- sample.int(512L, 65536L, replace = TRUE)
+  tract <- sprintf("%03d", k)
+  block <- paste0(tract, sprintf("%02d", k %% 64L))
+  x <- data.frame(tract, block, stringsAsFactors = FALSE)
+  bytes <- rws_serialize(x, "compact")
+  Sys.setenv(RWS_COLUMN_PREFIXES = 0)
+  expect_identical(bytes, rws_serialize(x, "compact"))
+  expect_false(has_feature(bytes, "column_prefixes"))
+  expect_identical(rws_unserialize(bytes), x)
 })

@@ -1863,7 +1863,18 @@ static RWS_NOINLINE bool useful_prefix(rws_writer* w, SEXP value, SEXP prefix)
     bool inserted;
     rws_table_insert(&w->dictionary, strings[i], &inserted);
   }
-  if (w->dictionary.count < 128 || 3 * distinct > 2 * w->dictionary.count)
+  size_t codes = w->dictionary.count;
+  if (codes < 128 || 3 * distinct > 2 * codes)
+    return false;
+
+  /* If each sampled prefix determines a single code, their first-use
+     dictionary indices agree and ordinary prediction can reuse them. */
+  rws_table_reset(&w->dictionary, 10);
+  for (int j = 0; j < 256; j++) {
+    bool inserted;
+    rws_table_insert(&w->dictionary, prefixes[j * XLENGTH(value) / 256], &inserted);
+  }
+  if (w->dictionary.count == codes)
     return false;
 
   /* A single exception disqualifies the column. Check before moving

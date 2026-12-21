@@ -235,8 +235,11 @@ test_that("a decimal suffix needs a decoded prefix column, a width and a value t
   expect_error(rws_unserialize(unmarked), "unexpected column prefix")
   for (bad in list(object(source = 2), object(width = 0), object(width = 5), object(prefix = "x")))
     expect_error(rws_unserialize(bad), "invalid column prefix")
-  for (bad in list(object(source = 1), object(rows = 2), object(rows = 0)))
+  for (bad in list(object(source = 1), object(rows = 2)))
     expect_error(rws_unserialize(bad), "invalid prefix column")
+  # 2^21 + 1 in four varint bytes.
+  for (rows in list(0, c(129, 128, 128, 1)))
+    expect_error(rws_unserialize(object(rows = rows)), "invalid prefix column length")
   for (value in c(10000L, -1L))
     expect_error(rws_unserialize(object(value = value)), "invalid decimal suffix")
 })
