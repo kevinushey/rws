@@ -275,6 +275,10 @@ void rws_read_block_data(rws_reader* r, const rws_block* b, uint8_t* dest)
     } else {
       if (!(r->block_versions & RWS_VERSION_COLUMNS))
         rws_corrupt("invalid column transform");
+      /* Without bit 29 the keys would be numbered as by a writer before
+         it, which left references out of the history (#556). */
+      if (r->unannounced_key)
+        rws_corrupt("unannounced referenced column");
       rws_decode_columns(r, b->filtered_size, b->size, rws_filter_width(b->filter), dest);
     }
     break;

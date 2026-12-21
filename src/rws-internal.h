@@ -214,6 +214,22 @@ static inline uint32_t* rws_table_insert(rws_table* table, SEXP key, bool* inser
   return &table->ids[index];
 }
 
+/* ---- tables of values ---- */
+
+/* Chosen when the library is initialized; see rws-compat.c. */
+RWS_HIDDEN extern uint64_t rws_hash_seed;
+
+/*
+ * The slot that a lookup of 'key', a value from data, starts at in a
+ * table of 2^(64 - shift) slots. The multiplication alone can be undone:
+ * values made from its inverse would all start at one slot, and n of them
+ * would take time quadratic in n to find (#555).
+ */
+static inline size_t rws_value_slot(uint64_t key, unsigned shift)
+{
+  return (size_t) (((key ^ rws_hash_seed) * UINT64_C(0x9e3779b97f4a7c15)) >> shift);
+}
+
 /* ---- block filters ---- */
 
 void rws_shuffle(const uint8_t* restrict source, uint8_t* restrict dest, size_t n, unsigned width);
@@ -529,6 +545,7 @@ void rws_remember_literal(
   SEXP vector
 );
 bool rws_remember_reference(rws_histories* histories, uint8_t kind, const void* data, size_t size);
+bool rws_reference_is_key(const rws_histories* histories, uint8_t kind, size_t size);
 void rws_remember_context(rws_histories* histories, uint8_t kind, const void* data, size_t n);
 void rws_remember_context_indices(rws_histories* histories, const void* indices, size_t n, size_t start, size_t count);
 void rws_snapshot_payloads(rws_histories* histories);
@@ -608,6 +625,7 @@ typedef struct rws_compression_policy {
   bool try_contexts;
   bool try_context_steps;
   bool try_column_order;
+  bool try_timestamps;
   bool text_zstd;   /* compare level 6 on text and metadata */
   rws_search plain_frames; /* compare an unshuffled frame; see try_unshuffled() */
   rws_search try_records;
@@ -975,6 +993,16 @@ void rws_put_bytes(rws_writer* w, const void* data, size_t n);
  */
 void rws_put_payload(rws_writer* w, const void* data, size_t n, unsigned width, unsigned kind);
 
+size_t rws_string_planes(
+  rws_block_workspace* space,
+  const uint8_t* data,
+  size_t n,
+  size_t stride,
+  uint8_t* dest
+);
+bool rws_timestamp(SEXP string, int* seconds);
+SEXP rws_timestamp_string(int seconds);
+
 SEXP rws_row_column(rws_writer* w, SEXP x);
 bool rws_written_before(rws_writer* w, const SEXP* items, size_t i, const void* literal, size_t n, unsigned width);
 void rws_plan_rows(rws_writer* w, SEXP names, const SEXP* items, size_t n);
@@ -1065,9 +1093,23 @@ bool rws_write_matrix(
 size_t rws_plan_qr(rws_writer* w, const double* qr, size_t n, size_t rows, size_t* cost);
 void rws_write_qr(rws_writer* w, const double* qr, size_t n, size_t rows);
 
-/* Whether the steps of a replay round here, and now, as a file says they
-   do: neither side writes or reads a replayed matrix otherwise. */
-bool rws_qr_exact(void);
+/* Whether the steps of a replay that round once ('fused') or twice round
+   here, and now, as a file says they do: neither side writes or reads a
+   replayed matrix of steps rounded that way otherwise. */
+bool rws_qr_exact(bool fused);
+/* For tests: the machine that fused steps are computed as on, this one,
+   one whose processor has no FMA instructions, or one whose fma() rounds
+   twice. */
+typedef enum rws_qr_machine {
+  RWS_QR_THIS_MACHINE,
+  RWS_QR_WITHOUT_FMA,
+  RWS_QR_FMA_ROUNDS_TWICE
+} rws_qr_machine;
+/* Sets the machine that fused steps are computed as on, and returns what
+   it was. */
+rws_qr_machine rws_qr_test_machine(rws_qr_machine machine);
+/* fma(x[i], y[i], z[i]) as the fused steps compute it, into 'out'. */
+void rws_qr_fma(const double* x, const double* y, const double* z, double* out, size_t n);
 int rws_find_transpose(const rws_payloads* cache, uint8_t kind, const uint8_t* data, size_t size, size_t rows);
 void rws_read_transpose(const uint8_t* source, uint8_t* out, size_t n, size_t rows, unsigned width);
 void rws_gather(uint8_t* out, const uint8_t* source, const uint32_t* index, size_t n, unsigned width);
@@ -1199,6 +1241,7 @@ typedef struct rws_reader {
   bool dictionaries; /* RWS_STR_DICT is allowed */
   rws_features block_versions;
   bool chunks;       /* zero-size marker for a chunked dictionary */
+  bool unannounced_key; /* a payload reference would be a column key, without bit 29 */
   rws_histories histories;
   rws_recycled recycled; /* of the vector being read, which holds the tables until it is read */
   SEXP find_unwrap;  /* NULL unless the header allows RWS_CUSTOM */
@@ -1390,6 +1433,7 @@ size_t rws_context_shape(rws_reader* r, rws_context_plan* shape, uint8_t kind);
 const uint32_t* rws_read_context_symbols(rws_reader* r, const rws_context_plan* shape);
 uint8_t* rws_context_bytes(const uint32_t* symbols, size_t n, size_t distinct, unsigned model, unsigned levels,
                            const uint32_t* const* ids, size_t* size);
+void rws_context_clustered_ids(uint32_t* ids, size_t count);
 void rws_read_contexts(rws_reader* r, const rws_context_plan* shape, uint8_t* data, unsigned width);
 
 size_t rws_row_shape(rws_reader* r, unsigned width, const uint8_t** source);

@@ -550,7 +550,7 @@ test_that("no other object can contain itself except through an environment", {
   header <- file_header(rws_serialize(NULL, "none"))
   item <- function(...) with_digest(c(header, as.raw(c(..., 0x1f))))
   # An environment whose one binding, x, is the given item.
-  env <- function(...) c(0x15, 0x05, 0, 0, 1, 0, 0x89, 0x0a, 0x78, ...)
+  env <- function(...) c(0x95, 0x05, 0, 0, 1, 0, 0x89, 0x0a, 0x78, ...)
   # An attribute named a.
   attribute <- function(...) c(0x89, 0x0a, 0x61, ...)
 
@@ -619,7 +619,7 @@ test_that("an object read inside an environment cannot then hold what holds it d
   header <- file_header(rws_serialize(NULL, "none"))
   item <- function(...) with_digest(c(header, as.raw(c(..., 0x1f))))
   # An environment whose one binding, x, is the given item.
-  env <- function(...) c(0x15, 0x05, 0, 0, 1, 0, 0x89, 0x0a, 0x78, ...)
+  env <- function(...) c(0x95, 0x05, 0, 0, 1, 0, 0x89, 0x0a, 0x78, ...)
   # An attribute named a.
   attribute <- function(...) c(0x89, 0x0a, 0x61, ...)
   back <- c(0x01, 0)
@@ -650,7 +650,7 @@ test_that("an object read inside an environment cannot then hold what holds it d
   b <- c(b, list(
     c(0xb9, 0, 0x0c, 0, 0, attribute(back), 0),
     c(0x99, 0, 0x11, 1, back, 0),
-    c(0x1a, 1, back, 0, length(hooked), hooked)
+    c(0x9a, 1, back, 0, length(hooked), hooked)
   ))
   # An R before 4.4.0 copies lists, so the vector that shares the list's
   # data is refused there before anything else is checked.
@@ -754,7 +754,7 @@ test_that("an object read inside an environment cannot then hold what holds it d
   # through an attribute, is between the outer list and B (id one) as an
   # environment is. The list can hold B twice, unless B also holds the
   # list directly.
-  for (via in list(c(0x16, 0, back), c(0x37, attribute(back), 0))) {
+  for (via in list(c(0x96, 0, back), c(0xb7, attribute(back), 0))) {
     out <- rws_unserialize(item(0x91, 2, 0x91, 1, via, 0x01, 1))
     expect_true(same_object(out[[1]], out[[2]]))
     expect_error(rws_unserialize(item(0x91, 2, 0x91, 2, via, back, 0x01, 1)), "object contains itself")
@@ -811,6 +811,73 @@ test_that("attribute names must be symbols and the list must end correctly", {
   expect_error(rws_unserialize(item(0x80)), "invalid attribute terminator")
   expect_error(rws_unserialize(item(0x0c, 0, 0, 0)), "invalid attribute name")
   expect_error(rws_unserialize(item(0x01, 0, 0, 0)), "attribute name is not a symbol")
+})
+
+test_that("an item has only the flags that a writer gives its kind (#556)", {
+  header <- file_header(rws_serialize(NULL, compress = "none"))
+  object <- function(...) with_digest(c(header, as.raw(c(...)), as.raw(0x1f)))
+  # the only element of a list, for what is not returned on its own
+  element <- function(...) object(0x11, 0x01, ...)
+  flags <- c(0x20, 0x40, 0x80)
+
+  # NULL, the missing argument, the global, base, empty and root
+  # environments, a string, and a reference to a shared empty integer
+  # vector, which have no flags
+  expect_null(rws_unserialize(object(0x00)))
+  expect_identical(rws_unserialize(object(0x11, 0x02, 0x8c, 0x00, 0x01, 0x00)), list(integer(), integer()))
+  for (flag in flags) {
+    expect_error(rws_unserialize(object(flag)), "invalid item flags")
+    for (kind in 0x02:0x06)
+      expect_error(rws_unserialize(element(kind + flag)), "invalid item flags")
+    expect_error(rws_unserialize(element(0x0a + flag, 0x0a, 0x61)), "invalid item flags")
+    expect_error(rws_unserialize(object(0x11, 0x02, 0x8c, 0x00, 0x01 + flag, 0x00)), "invalid item flags")
+  }
+
+  # A symbol, namespace, package environment or natively serialized
+  # object is shared, and has no other flag.
+  expect_identical(rws_unserialize(object(0x89, 0x0a, 0x61)), quote(a))
+  for (tag in c(0x09, 0xa9, 0xc9))
+    expect_error(rws_unserialize(object(tag, 0x0a, 0x61)), "invalid item flags")
+  exact <- list(asNamespace("stats"), as.environment("package:stats"), sum)
+  for (x in exact) {
+    bytes <- rws_serialize(x, compress = "none")
+    at <- length(file_header(bytes)) + 1L
+    expect_identical(bytes[at] & as.raw(0xe0), as.raw(0x80))
+    expect_identical(rws_unserialize(bytes), x)
+    for (tag in c(bytes[at] & as.raw(0x1f), bytes[at] | as.raw(0x20), bytes[at] | as.raw(0x40))) {
+      changed <- bytes
+      changed[at] <- tag
+      expect_error(rws_unserialize(redigest(changed)), "invalid item flags")
+    }
+  }
+
+  # Every other kind with identity is shared: an environment, an external
+  # pointer, a weak reference and a promise (one of NULL to be evaluated
+  # in the global environment).
+  for (x in list(new.env(), new("externalptr"))) {
+    bytes <- rws_serialize(x, compress = "none")
+    at <- length(file_header(bytes)) + 1L
+    expect_identical(bytes[at] & as.raw(0x80), as.raw(0x80))
+    expect_identical(typeof(rws_unserialize(bytes)), typeof(x))
+    bytes[at] <- bytes[at] & as.raw(0x7f)
+    expect_error(rws_unserialize(redigest(bytes)), "invalid item flags")
+  }
+  expect_identical(typeof(rws_unserialize(element(0x97))[[1]]), "weakref")
+  expect_error(rws_unserialize(element(0x17)), "invalid item flags")
+  expect_length(rws_unserialize(element(0x9c, 0x00, 0x00, 0x03)), 1L)
+  expect_error(rws_unserialize(element(0x1c, 0x00, 0x00, 0x03)), "invalid item flags")
+
+  # A pairlist's attributes and S4 bit are its cells', in any run of them.
+  # Bit 3 of a cell's flags is unassigned. One cell that holds NULL, and
+  # then a second run of one.
+  cell <- c(0x01, 0x00, 0x00, 0x00)
+  expect_identical(rws_unserialize(object(0x13, cell, 0x00)), pairlist(NULL))
+  expect_identical(rws_unserialize(object(0x13, cell, 0x13, cell, 0x00)), pairlist(NULL, NULL))
+  for (flag in c(0x20, 0x40)) {
+    expect_error(rws_unserialize(object(0x13 + flag, cell, 0x00)), "invalid item flags")
+    expect_error(rws_unserialize(object(0x13, cell, 0x13 + flag, cell, 0x00)), "invalid item flags")
+  }
+  expect_error(rws_unserialize(object(0x13, 0x01, 0x00, 0x08, 0x00, 0x00)), "invalid pairlist cell flags")
 })
 
 test_that("closure formals must be a pairlist of symbols that ends in NULL", {
@@ -1127,7 +1194,7 @@ test_that("a truncated frame creates cells only as they are read", {
   header <- file_header(full)
   for (valid in c(0L, 100L)) {
     cells <- c(rep(as.raw(0x00), 3L * valid), as.raw(c(0x00, 0x1f)))
-    data <- c(as.raw(c(0x15, 0x05, 0x00, 0x04)), varints(2e6), cells, raw(64))
+    data <- c(as.raw(c(0x95, 0x05, 0x00, 0x04)), varints(2e6), cells, raw(64))
     bytes <- with_digest(c(header, varints(length(data)), as.raw(0x00), data))
 
     before <- gc(reset = TRUE)[, "used"]
@@ -1141,7 +1208,7 @@ test_that("a truncated frame creates cells only as they are read", {
 
 test_that("empty hashed environments share a table-size budget", {
   header <- file_header(rws_serialize(NULL, "none"))
-  env <- c(as.raw(c(0x15, 0x05, 0x00, 0x02)), varints(1e6), as.raw(c(0x00, 0x00)))
+  env <- c(as.raw(c(0x95, 0x05, 0x00, 0x02)), varints(1e6), as.raw(c(0x00, 0x00)))
   bytes <- with_digest(c(header, as.raw(c(0x11, 2)), rep(env, 2), as.raw(0x1f)))
   x <- rws_unserialize(bytes)
   expect_identical(env.profile(x[[1]])$size, 1000000L)
@@ -1151,7 +1218,7 @@ test_that("empty hashed environments share a table-size budget", {
 test_that("a declared binding count cannot enlarge the initial table past the input allowance", {
   header <- file_header(rws_serialize(NULL, "fast"))
   count <- 2e6
-  data <- c(as.raw(c(0x15, 0x05, 0x00, 0x02)), varints(count),
+  data <- c(as.raw(c(0x95, 0x05, 0x00, 0x02)), varints(count),
             as.raw(0x01), varints(count), as.raw(0x1f), raw(70))
   bytes <- with_digest(c(header, varints(length(data)), as.raw(0x00), data))
 
@@ -1168,7 +1235,8 @@ test_that("a declared workspace binding count cannot enlarge what is staged past
   rws_save(file, new.env(), "fast")
   header <- file_header(readBin(file, "raw", file.size(file)))
   count <- 2e6
-  data <- c(varints(count), as.raw(0x01), varints(count), as.raw(0x1f), raw(70))
+  # the count, and a binding named NULL
+  data <- c(varints(count), as.raw(c(0x01, 0x00, 0x1f)), raw(70))
   writeBin(with_digest(c(header, varints(length(data)), as.raw(0x00), data)), file)
 
   before <- gc(reset = TRUE)["Vcells", "used"]

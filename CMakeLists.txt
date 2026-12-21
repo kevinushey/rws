@@ -32,6 +32,7 @@ add_library(
   src/rws-read.c
   src/rws-rows.c
   src/rws-table.c
+  src/rws-timestamps.c
   src/rws-write.c
   src/rws-zstd.c
 )
@@ -80,4 +81,5 @@ if(RWS_BUILD_TESTS)
   enable_testing()
   add_subdirectory(tests/embed)
   add_subdirectory(tests/fuzz)
+  add_subdirectory(tests/qr)
 endif()

@@ -559,6 +559,11 @@ fixture_changes <- function() {
   list(x, replace(x, at, NA_integer_), y, replace(y, at, values))
 }
 
+fixture_timestamps <- function() {
+  s <- as.integer((seq_len(8192L)^2 * 7919) %% 2678400)
+  sprintf("2023-01-%02d %02d:%02d:%02d", 1L + s %/% 86400L, s %/% 3600L %% 24L, s %/% 60L %% 60L, s %% 60L)
+}
+
 fixture_adjacent <- function() {
   initial <- fixture_keys(83L)
   x <- lapply(1:96, function(i) initial + (initial %% 11L - 2L) * i)

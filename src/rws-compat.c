@@ -15,10 +15,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "rws-internal.h"
 
 rws_runtime rws_r;
+uint64_t rws_hash_seed;
 
 /* ---- looking up R's entry points ---- */
 
@@ -941,6 +943,22 @@ static int choose(lookup* l)
   return version;
 }
 
+/*
+ * Something that a file cannot be made for in advance: when the library
+ * was initialized, and where the system put this call's stack, the
+ * library and R's objects, which most systems move from run to run.
+ */
+static uint64_t choose_hash_seed(void)
+{
+  uint64_t parts[5];
+  parts[0] = (uint64_t) time(NULL);
+  parts[1] = (uint64_t) clock();
+  parts[2] = (uint64_t) (uintptr_t) &parts;
+  parts[3] = (uint64_t) (uintptr_t) &rws_hash_seed;
+  parts[4] = (uint64_t) (uintptr_t) R_NilValue;
+  return rws_hash_bytes(parts, sizeof(parts));
+}
+
 /* Signal what choose() did not find, or else take the library to be initialized. */
 static void finish(const lookup* l, int version)
 {
@@ -958,6 +976,7 @@ static void finish(const lookup* l, int version)
   }
 
   rws_check_decimal_decoder();
+  rws_hash_seed = choose_hash_seed();
   rws_r.version = version;
 }
 
