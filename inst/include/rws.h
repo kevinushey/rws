@@ -106,9 +106,10 @@ typedef struct rws_options {
    * For rws_save() only. Unless zero, evaluate each promise bound in 'env'
    * before saving it, as R's save() does. Promises that nested
    * environments, closures and '...' hold are left alone. A promise can
-   * run any R code, which can change 'env'; what it leaves there is saved.
-   * One that fails is saved unevaluated, with an R warning that names it
-   * once the file is in place. R's rws_save() does this by default.
+   * run any R code, which can change 'env'; what it leaves there is saved,
+   * and new promises among that are not evaluated in turn. One that fails
+   * is saved unevaluated, with an R warning that names it once the file is
+   * in place. R's rws_save() does this by default.
    */
   int force;
 } rws_options;

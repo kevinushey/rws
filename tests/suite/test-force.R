@@ -111,6 +111,7 @@ test_that("what promises do to the workspace is saved", {
       rm("removed", "b_removed", envir = workspace)
       workspace$added <- "after"
       workspace$changed <- "after"
+      delayedAssign("later", stop("not evaluated"), assign.env = workspace)
       c
     },
     eval.env = list2env(list(workspace = workspace), parent = workspace),
@@ -123,10 +124,11 @@ test_that("what promises do to the workspace is saved", {
   expect_silent(rws_save(file, workspace))
 
   target <- new.env()
-  expect_identical(rws_load(file, target), c("a", "added", "c", "changed"))
+  expect_identical(rws_load(file, target), c("a", "added", "c", "changed", "later"))
   expect_identical(target$a, "evaluated by another")
   expect_identical(target$added, "after")
   expect_identical(target$changed, "after")
+  expect_error(target$later, "not evaluated")
 })
 
 test_that("a promise that fails is saved unevaluated, with a warning", {
