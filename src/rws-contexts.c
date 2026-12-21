@@ -1452,7 +1452,8 @@ static bool difference_order(rws_writer* w, const SEXP* columns, unsigned at, si
         (double) x[i] - y[i] == (z ? (double) z[i] : d[i]))
       hits++;
   }
-  if (hits < 32 || rws_column_is_reference(w, items[0]))
+  /* Both y and z would precede x. A hit already requires x != y. */
+  if (hits < 32 || items[0] == items[2] || rws_column_is_reference(w, columns, at, items[0]))
     return false;
 
   uint32_t* rows = rws_writer_scratch(w, 5 * SAMPLE_ROWS * sizeof(uint32_t));
@@ -1578,7 +1579,7 @@ rws_column_order rws_plan_column_order(rws_writer* w, const SEXP* items, unsigne
     for (unsigned i = 0; i < columns; i++) {
       if (!changes_often(items[i], rows))
         continue;
-      if (first && i - first >= RWS_CONTEXT_KEYS && !rws_column_is_reference(w, items[i])) {
+      if (first && i - first >= RWS_CONTEXT_KEYS && !rws_column_is_reference(w, items, first, items[i])) {
         unsigned end = distant_key(w, items, columns, rows, first, i);
         if (end)
           return (rws_column_order) { first, i, end };

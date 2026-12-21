@@ -1746,12 +1746,17 @@ static uint8_t vector_kind(SEXPTYPE type);
 /* Only check the column that a move aims to compress, after its cheap
    screen. A reference to the object, its backing data or an equal
    payload needs no predictor. Other columns may still benefit. */
-bool rws_column_is_reference(rws_writer* w, SEXP x)
+bool rws_column_is_reference(rws_writer* w, const SEXP* items, unsigned prefix, SEXP x)
 {
   uint32_t id;
   if (rws_table_get(&w->table, x, &id) ||
       (w->data_written.count && rws_maybe_shared(x) && rws_table_get(&w->data_written, x, &id)))
     return true;
+
+  /* The unchanged prefix has no object IDs yet. */
+  for (unsigned j = 0; j < prefix; j++)
+    if (items[j] == x)
+      return true;
 
   const rws_payloads* cache = &w->histories.payloads;
   if (!cache->count || TYPEOF(x) == STRSXP)

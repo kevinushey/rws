@@ -156,10 +156,10 @@ test_that("columns with nested attributes or registered wrappers keep their orde
 test_that("a column whose data went out with a wrapper also takes no coding", {
   scope_envvars(compression_switches)
   x <- fixture_column_order()
-  view <- .Internal(wrap_meta(x$id, NA_integer_, 0L))
+  view <- .Internal(wrap_meta(x$actual, NA_integer_, 0L))
   skip_if_not(is_altrep(view))
-  expect_true(same_object(altrep_data1(view), x$id))
-  input <- list(view, x$actual, x$planned, x$delay, x)
+  expect_true(same_object(altrep_data1(view), x$actual))
+  input <- list(x$id, view, x$planned, x$delay, x)
   bytes <- rws_serialize(input, "compact")
   expect_false(has_feature(bytes, "column_order"))
   expect_identical(rws_unserialize(bytes), input)
@@ -201,4 +201,21 @@ test_that("column order alone also excludes data tables", {
   expect_true(has_feature(rws_serialize(x, "compact"), "column_order"))
   class(x) <- c("data.table", "data.frame")
   expect_false(has_feature(rws_serialize(x, "compact"), "column_order"))
+})
+
+test_that("a repeated target in the frame does not need a predictor", {
+  scope_envvars(compression_switches)
+  x <- fixture_column_order()
+  # The same measurements first in a useful order and later after six
+  # keys, beyond the columns compared by the difference trial.
+  repeated <- x[c(3L, 4L, 2L, rep(1L, 6L), 2:4)]
+  wide <- x[c(1L, rep(4L, 25L), 1L)]
+  set.seed(44)
+  for (i in 2:26)
+    wide[[i]] <- rep(sample.int(32L, nrow(x) / 128L, TRUE), each = 128L)
+  for (tbl in list(repeated, wide)) {
+    bytes <- rws_serialize(tbl, "compact")
+    expect_false(has_feature(bytes, "column_order"))
+    expect_identical(rws_unserialize(bytes), tbl)
+  }
 })
