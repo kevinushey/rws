@@ -366,11 +366,11 @@ test_that("column history is bounded and only emitted trials change the format",
   expect_true(has_feature(bytes, "reference_columns"))
   expect_identical(bytes[column_headers(bytes) + 1L], as.raw(10))
 
-  # A reader that is not told so has the key in slot nine, and nothing
-  # in slot ten.
+  # Without the bit, the stream would be one of a writer that left the
+  # reference out, with the key in slot nine (#556).
   unmarked <- set_features(bytes, "reference_columns", value = FALSE)
   expect_false(has_feature(unmarked, "reference_columns"))
-  expect_error(rws_unserialize(redigest(unmarked)), "unavailable column key")
+  expect_error(rws_unserialize(redigest(unmarked)), "unannounced referenced column")
 
   # After nine columns and one, the key has left the history.
   evicted <- c(list(key), gap[1:9], list(gap[[5]][], -key))

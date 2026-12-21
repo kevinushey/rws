@@ -115,16 +115,22 @@ void rws_remember_literal(
  */
 bool rws_remember_reference(rws_histories* histories, uint8_t kind, const void* data, size_t size)
 {
-  if (!histories->transform || (kind != RWS_INT && kind != RWS_REAL))
+  if (!rws_reference_is_key(histories, kind, size))
     return false;
 
   unsigned width = kind == RWS_INT ? 4 : 8;
   size_t rows = size / width;
-  if (rows < RWS_KEY_MIN_ROWS)
-    return false;
-
   rws_cache_column(&histories->columns, data, rows, 0, rows, width);
   return true;
+}
+
+/* Whether rws_remember_reference() would make the vector a key. */
+bool rws_reference_is_key(const rws_histories* histories, uint8_t kind, size_t size)
+{
+  if (!histories->transform || (kind != RWS_INT && kind != RWS_REAL))
+    return false;
+
+  return size / (kind == RWS_INT ? 4 : 8) >= RWS_KEY_MIN_ROWS;
 }
 
 void rws_snapshot_payloads(rws_histories* histories)

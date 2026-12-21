@@ -1746,7 +1746,7 @@ static inline uint16_t index_patterns(
     uint64_t key = 0;
     memcpy(&key, value, width);
     key ^= key >> 32;
-    size_t at = (size_t) ((key * UINT64_C(0x9e3779b97f4a7c15)) >> shift);
+    size_t at = rws_value_slot(key, shift);
     while (slots[at] != 0 && memcmp(entries + (slots[at] - 1) * width, value, width) != 0)
       at = (at + 1) & mask;
 

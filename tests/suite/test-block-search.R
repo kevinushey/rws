@@ -113,3 +113,27 @@ test_that("a palette replaces packing only when the complete block is smaller", 
   check(8192L, 3079, "pack")
   check(1048576L, 3080, "palette")
 })
+
+test_that("a palette of doubles that a fixed hash puts in one slot takes as long as another", {
+  scope_envvars(compression_switches)
+  set.seed(555)
+  # Bits k whose k ^ (k >> 32), which the palette hashes, are words that
+  # all start in one slot without a seed.
+  h <- hash_multiples(2048L)
+  palette <- limbs_as_doubles(cbind(bitwXor(h[, 1], h[, 3]), bitwXor(h[, 2], h[, 4]), h[, 3], h[, 4]))
+  x <- palette[sample.int(2048L, 1048576L, TRUE)]
+
+  # Without a seed, the palette took 20 times as long as the rest of a
+  # compact write.
+  write <- function(palettes) {
+    if (!palettes)
+      scope_envvars(RWS_PALETTE = 0)
+    system.time(rws_serialize(x, "compact"))[["elapsed"]]
+  }
+  times <- replicate(3, c(write(TRUE), write(FALSE)))
+  expect_lt(min(times[1, ]), max(4 * min(times[2, ]), 0.25))
+
+  bytes <- rws_serialize(x, "compact")
+  expect_true(any(written_blocks(bytes)$filter == "palette"))
+  expect_identical(writeBin(rws_unserialize(bytes), raw()), writeBin(x, raw()))
+})

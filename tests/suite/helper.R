@@ -270,10 +270,25 @@ packs_decimals <- function() {
   .Call(rws:::r_rws_exact_division)
 }
 
-# Whether this build replays QR matrices: its arithmetic is exact, and so
-# are both ways of rounding a step.
+# Whether this build replays QR matrices whose steps round twice, and
+# those whose steps round once: its arithmetic is exact, and so is the loop
+# that rounds that way.
+qr_roundings <- function() {
+  setNames(.Call(rws:::r_rws_qr_exact), c("twice", "once"))
+}
+
+# Whether this build replays every QR matrix, whichever way its steps round.
 replays_qr <- function() {
-  .Call(rws:::r_rws_qr_exact)
+  all(qr_roundings())
+}
+
+# Computes the fused steps of a replay, until 'frame' ends, as on a
+# processor without FMA instructions ("without_fma"), or as on one whose C
+# library's fma() rounds twice ("rounds_twice").
+scope_fused_steps <- function(machine = c("without_fma", "rounds_twice"), frame = parent.frame()) {
+  value <- match(match.arg(machine), c("this", "without_fma", "rounds_twice")) - 1L
+  before <- .Call(rws:::r_rws_qr_test_machine, value)
+  do.call(on.exit, list(call(".Call", rws:::r_rws_qr_test_machine, before), TRUE, FALSE), envir = frame)
 }
 
 # Whether the fits of this session are computed by R's own BLAS, which
@@ -504,6 +519,30 @@ random_integers <- function(n) {
 
 random_doubles <- function(n) {
   readBin(random_raw(8L * n), "double", n)
+}
+
+# 'count' words h that the multiplier C of the dictionaries' hashes and
+# of rws_value_slot() takes to consecutive numbers, so that the top bits
+# of h * C, which pick a slot, are the same for all of them:
+# h = h0 + j * C^-1 modulo 2^64. Words are rows of four 16-bit limbs,
+# least significant first, which keeps every product exact.
+hash_multiples <- function(count) {
+  inverse <- c(0x733d, 0x9937, 0x83e1, 0xf1de)
+  start <- c(0xdef1, 0x9abc, 0x5678, 0x1234)
+  j <- seq_len(count) - 1
+  h <- matrix(0, count, 4L)
+  carry <- 0
+  for (i in 1:4) {
+    sum <- start[i] + j * inverse[i] + carry
+    h[, i] <- sum %% 65536
+    carry <- sum %/% 65536
+  }
+  h
+}
+
+limbs_as_doubles <- function(limbs) {
+  limbs <- as.vector(t(limbs))
+  readBin(as.raw(rbind(limbs %% 256, limbs %/% 256)), "double", length(limbs) / 4, endian = "little")
 }
 
 # What a float32 array holds of 'x': the nearest float to each element.

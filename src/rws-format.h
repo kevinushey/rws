@@ -86,7 +86,11 @@
  * An item starts with a tag byte: an item kind in the low five bits and
  * RWS_FLAG_* in the rest. An item with RWS_FLAG_SHARED is given the next
  * object id, and later occurrences of the same object are written as
- * RWS_REF to that id. Most kinds take their id as soon as the tag is read;
+ * RWS_REF to that id. RWS_NULL, RWS_REF, RWS_MISSING_ARG, the four
+ * environments and RWS_CHAR have no flags. RWS_SYMBOL, RWS_NAMESPACE,
+ * RWS_PACKAGE_ENV, RWS_NATIVE and RWS_CUSTOM have RWS_FLAG_SHARED alone,
+ * and RWS_ENV, RWS_EXTPTR, RWS_WEAKREF and RWS_PROMISE always have it.
+ * Most kinds take their id as soon as the tag is read;
  * RWS_CLOSURE, RWS_ENV, RWS_WRAP and RWS_NATIVE can only be created once their
  * children are known, so they take it after those children, and write a
  * byte there saying whether a child already defined the object (see
@@ -197,8 +201,9 @@ typedef struct rws_header {
 #define RWS_VERSION_RATIOS RWS_FEATURE(27)
 
 /* Histories. SHARED_DICTIONARIES reuses a one-column row dictionary.
-   REFERENCE_COLUMNS adds payload references, including transposes, to
-   the column history.
+   Payload references, including transposes, are keys of the column
+   history. REFERENCE_COLUMNS is required by a column block after one:
+   writers before it left them out.
    MAPPED_KEYS extends the derived history with columns from row maps. */
 #define RWS_VERSION_SHARED_DICTIONARIES RWS_FEATURE(28)
 #define RWS_VERSION_REFERENCE_COLUMNS RWS_FEATURE(29)
@@ -427,7 +432,8 @@ enum {
    sweep() and scale() compute an array. The tables come in place of the
    length of the double vector whose blocks use them: a byte of
    RWS_RECYCLED_*, how many consecutive elements share an entry, the
-   number of entries, that length, and one payload holding the entries of
+   number of entries, that length (no marker), and one payload holding
+   the entries of
    each table as doubles, those subtracted first. See rws-derived.c. */
 #define RWS_RECYCLED_SUBTRACT 0x01
 #define RWS_RECYCLED_DIVIDE 0x02
@@ -509,10 +515,13 @@ enum {
 #define RWS_SHAPE_MIXED 2 /* given by a byte per cell: one of the other three */
 #define RWS_SHAPE_DOTS 3  /* the first is DOTSXP */
 
-/* The high four bits of a cell's flag byte hold what rws_cell_note() returns. */
+/* The high four bits of a cell's flag byte hold what rws_cell_note() returns.
+   Its attributes and S4 bit are here, never on the run's tag. A reader
+   refuses the unassigned bit. */
 #define RWS_CELL_TAG 0x01
 #define RWS_CELL_ATTR 0x02
 #define RWS_CELL_S4 0x04
+#define RWS_CELL_UNASSIGNED 0x08
 #define RWS_CELL_NOTE_SHIFT 4
 
 /*
@@ -693,14 +702,21 @@ enum {
    one of them whether or not RWS_VERSION_REFERENCE_COLUMNS is set. A
    coded vector has as many rows, and no more than RWS_CONTEXT_LEVELS
    contexts. Its model has at most RWS_CONTEXT_MAX_CONTEXTS contexts:
-   one more is one that has not been seen. Changing any of these changes
-   what a file means. */
+   one more is one that has not been seen. A vector whose model makes
+   more than RWS_CONTEXTS_PER_BYTE for each of its coded bytes is
+   invalid (#557). A context that codes nothing, as each of a key of
+   distinct ids makes, takes no coded bytes and up to about 170 bytes of
+   a reader's model, so that 256 of them take less than the
+   RWS_MAX_EXPANSION bytes a coded byte can stand for; numbers a context
+   has seen beyond its first cost coded bits. Changing any of these
+   changes what a file means. */
 #define RWS_CONTEXT_KEYS 24
 #define RWS_CONTEXT_BUDGET (48u << 20)
 #define RWS_CONTEXT_MIN_ROWS 1024
 #define RWS_CONTEXT_MAX_ROWS (1u << 21)
 #define RWS_CONTEXT_LEVELS 3
 #define RWS_CONTEXT_MAX_CONTEXTS (1u << 21)
+#define RWS_CONTEXTS_PER_BYTE 256
 
 /* Room for everything a block has ahead of its data. */
 #define RWS_BLOCK_HEADER_MAX 64

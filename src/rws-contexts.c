@@ -28,6 +28,9 @@
  * of what it is made of, and two contexts whose hashes are equal are one,
  * the same on both sides. A model has at most RWS_CONTEXT_MAX_CONTEXTS
  * contexts: past that, a row has none at a level whose context is new.
+ * A vector whose model makes more than RWS_CONTEXTS_PER_BYTE for each of
+ * its coded bytes is not written, and a reader refuses it: a key of
+ * distinct ids makes a context on every row for nothing (#557).
  *
  * The range coder is Subbotin's, without carries, over 64 bits.
  *
@@ -125,6 +128,7 @@ struct rws_contexts {
   context* contexts;
   size_t n_contexts;
   size_t contexts_room;
+  size_t most_contexts; /* reader only: those the vector may make, or zero */
   table64 lookup;  /* a context's hash to its index */
   table64 members; /* a large context's index and a number to where it has the number */
   entry* entries;
@@ -310,7 +314,7 @@ static void empty_table(table64* t)
 static size_t probe(const table64* t, uint64_t key)
 {
   size_t mask = t->capacity - 1;
-  size_t i = (size_t) ((key * UINT64_C(0x9e3779b97f4a7c15)) >> t->shift);
+  size_t i = rws_value_slot(key, t->shift);
   while (t->slots[i].stamp == t->stamp && t->slots[i].key != key)
     i = (i + 1) & mask;
   return i;
@@ -428,6 +432,8 @@ static RWS_NOINLINE uint32_t new_context(rws_contexts* h, uint64_t key)
 {
   if (h->n_contexts == RWS_CONTEXT_MAX_CONTEXTS)
     return UINT32_MAX;
+  if (h->most_contexts != 0 && h->n_contexts == h->most_contexts)
+    rws_corrupt("invalid coded column");
 
   bool inserted = false;
   uint32_t* at = find(&h->lookup, key, true, &inserted);
@@ -1101,7 +1107,9 @@ static unsigned prune(unsigned* pool, unsigned n_pool, const double* bits)
  */
 static double choose(rws_contexts* h, plan* p, size_t n, size_t* sampled)
 {
-  unsigned keys[RWS_CONTEXT_KEYS];
+  /* GCC takes a pointer to const as a read of what it points at, though
+     only the first n_keys are read. */
+  unsigned keys[RWS_CONTEXT_KEYS] = { 0 };
   unsigned n_keys = 0;
   for (unsigned j = 0; j < h->kept; j++) {
     if (h->keys[j].rows == n)
@@ -1237,6 +1245,10 @@ static size_t code_plan(rws_writer* w, plan* p, size_t n, unsigned width)
     return SIZE_MAX;
   size_t least = (size_t) (expanded / RWS_MAX_EXPANSION);
   if (expanded > (uint64_t) rws_binary_cost(w, h->out, p->coded, least) * RWS_MAX_EXPANSION)
+    return SIZE_MAX;
+
+  /* It refuses a model of more contexts than the coded bytes allow, too. */
+  if (h->n_contexts > (uint64_t) p->coded * RWS_CONTEXTS_PER_BYTE)
     return SIZE_MAX;
   return header_size(p) + p->coded;
 }
@@ -2041,10 +2053,15 @@ const uint32_t* rws_read_context_symbols(rws_reader* r, const rws_context_plan* 
   for (unsigned j = 0; j < shape->levels; j++)
     k.ids[j] = shape->picks[j] ? h->keys[shape->picks[j] - 1].ids : NULL;
 
+  /* A limit of RWS_CONTEXT_MAX_CONTEXTS or more never comes into play. */
+  bool limited = shape->coded < RWS_CONTEXT_MAX_CONTEXTS / RWS_CONTEXTS_PER_BYTE;
+  h->most_contexts = limited ? shape->coded * RWS_CONTEXTS_PER_BYTE : 0;
+
   coder c = { DECODE, 0, ~UINT64_C(0), 0, h->out, shape->coded, 0, 1, 1, 0, INFINITY };
   for (int i = 0; i < 8; i++)
     c.code = (c.code << 8) | take(&c);
   run(h, &k, h->symbols, shape->rows, &c, DECODE);
+  h->most_contexts = 0;
   release_model(h);
   if (c.at != shape->coded)
     rws_corrupt("invalid coded column");
@@ -2141,4 +2158,17 @@ uint8_t* rws_context_bytes(const uint32_t* symbols, size_t n, size_t distinct, u
   h->out = NULL;
   rws_free_contexts(h);
   return out;
+}
+
+/* For tests: the first 'count' ids whose contexts, as those of a key at
+   the first level, start in the first 1/256 of a table of any size. */
+void rws_context_clustered_ids(uint32_t* ids, size_t count)
+{
+  size_t found = 0;
+  for (uint64_t id = 0; found < count && id <= UINT32_MAX; id++) {
+    if (rws_value_slot(extend(ROOT_HASH, UINT64_C(1) << 32 | id), 56) == 0)
+      ids[found++] = (uint32_t) id;
+  }
+  if (found < count)
+    Rf_error("rws: only %d ids have contexts that start in the first 1/256 of a table", (int) found);
 }

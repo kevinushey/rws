@@ -24,3 +24,4 @@
 ^[^/]+[.](rds|rws)$
 ^\.clusterfuzzlite$
 ^tests/fuzz$
+^tests/qr$
