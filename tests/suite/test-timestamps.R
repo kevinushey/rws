@@ -66,3 +66,36 @@ test_that("string planes still win on a narrow range and later references stay c
   expect_lt(length(bytes), 1.2 * length(rws_serialize(x, "compact")))
   expect_identical(rws_unserialize(bytes), y)
 })
+
+test_that("seconds and timestamp strings share the numeric payload history", {
+  scope_envvars(compression_switches, RWS_DEDUP_PAYLOADS = 1, RWS_TIMESTAMPS = 1)
+  x <- fixture_timestamps()
+  # The fixture starts on 2023-01-01, exactly 1,672,531,200 seconds from the epoch.
+  seconds <- 1672531200L + as.integer((seq_along(x)^2 * 7919) %% 2678400)
+  for (mode in c("balanced", "compact")) {
+    for (value in list(list(x, seconds), list(seconds, x))) {
+      bytes <- rws_serialize(value, mode)
+      expect_true(has_feature(bytes, "timestamps"))
+      expect_true(has_feature(bytes, "payloads"))
+      expect_identical(rws_unserialize(bytes), value)
+    }
+  }
+})
+
+test_that("new timestamps at the sample positions still compete with string deltas", {
+  scope_envvars(compression_switches)
+  x <- sort(fixture_timestamps(), method = "radix")
+  # The extra label keeps the first vector in the ordinary string format.
+  value <- list(c(x, "other"), x)
+  at <- seq.int(1L, length(x), by = 256L)
+  value[[2]][at] <- sub("2023", "2024", x[at])
+  for (mode in c("balanced", "compact")) {
+    Sys.setenv(RWS_TIMESTAMPS = 0)
+    plain <- rws_serialize(value, mode)
+    Sys.unsetenv("RWS_TIMESTAMPS")
+    bytes <- rws_serialize(value, mode)
+    expect_true(has_feature(bytes, "string_deltas"))
+    expect_identical(bytes, plain)
+    expect_identical(rws_unserialize(bytes), value)
+  }
+})

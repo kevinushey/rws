@@ -66,3 +66,20 @@ bounded numeric histories. In separate R processes, the sum of the
 node and vector heap maxima from `gc()` over a save and load rose
 from 74.2 to 75.1 MiB in balanced mode and 74.9 to 75.7 MiB in compact
 mode. This excludes native allocation outside R's heap.
+
+## Scorecard
+
+The [codec scorecard](codec-scorecard.md) ran three rounds in both
+modes across all 29 workspaces, with the switches under test restricted
+to `RWS_TIMESTAMPS`. All round trips passed. The warmed global
+environment gave slightly different file sizes from the separate
+environment above. Only `bike_trips` changed, saving 503,156 bytes
+in balanced mode and 479,005 in compact.
+
+| Mode | Total saved | Extra ms/MiB | Save p95 | Load | Result |
+|:--|--:|--:|--:|--:|:--|
+| Balanced | 0.224% | -11.61 | 1.48% | -0.34% | Pass |
+| Compact | 0.300% | -114.41 | 1.96% | -0.25% | Pass |
+
+The save p95 for the default against itself was 1.50% in balanced
+mode and 2.11% in compact. Treat small timing differences as noise.

@@ -41,7 +41,7 @@ test_that("invalid header requirements fail before restoring bindings", {
   # Earlier workspaces used 'W'. Reject them before interpreting any
   # of their feature bits, even ones that are unknown in this layout.
   check(9, charToRaw("W"), "unknown content type")
-  check(c(9, 11, flags_byte + 6L), c(0x57, 7, 4), "unknown content type")
+  check(c(9, 11, flags_byte + 6L), c(0x57, 7, 0x80), "unknown content type")
   # Reject the content byte before reading the zero-length encoding name.
   check(c(9, flags_byte, bitmap_end(saved) + 1L), c(0, 2, 0), "unknown content type")
   check(10, 2, "format version 2, but rws reads only version 1")
@@ -136,8 +136,7 @@ test_that("unknown and truncated bitmaps stop before the first workspace binding
     expect_error(rws_unserialize(bytes), message)
   }
 
-  # The first unassigned bit follows the timestamp bit.
-  reject(with_bitmap(saved, c(saved[flags_byte], raw(5), as.raw(8))), "unsupported extensions 0x8000000000000")
+  # Bit 55 is unassigned. Check longer bitmaps too.
   for (n in c(7L, 8L, 9L, 255L)) {
     bits <- c(saved[flags_byte], raw(n - 2L), as.raw(0x80))
     message <- if (n == 7L) "format version 1 with unsupported extensions 0x80000000000000" else "unsupported"
@@ -215,13 +214,15 @@ test_that("only an attributed list can carry two nonempty spans in its column or
 test_that("a timestamp marker requires its feature and a plain integer item", {
   header <- set_features(file_header(rws_serialize(1L, "compact")), "timestamps")
   marker <- as.raw(c(242, rep(255, 8), 1))
-  object <- function(tag = 12L) {
-    # A timestamp vector with one element, zero seconds since the epoch.
-    data <- c(as.raw(16), marker, as.raw(c(tag, 1)), raw(4), as.raw(31))
+  object <- function(tag = 12L, seconds = 0L) {
+    data <- c(as.raw(16), marker, as.raw(c(tag, 1)), writeBin(seconds, raw()), as.raw(31))
     with_digest(c(header, varints(length(data)), as.raw(0), data))
   }
   bytes <- object()
   expect_identical(rws_unserialize(bytes), "1970-01-01 00:00:00")
+  expect_identical(rws_unserialize(object(seconds = -2147483647L)), "1901-12-13 20:45:53")
+  expect_identical(rws_unserialize(object(seconds = 2147483647L)), "2038-01-19 03:14:07")
+  expect_identical(rws_unserialize(object(seconds = NA_integer_)), NA_character_)
   unmarked <- redigest(set_features(bytes, "timestamps", value = FALSE))
   expect_error(rws_unserialize(unmarked), "invalid timestamp vector")
   for (tag in c(13, 16, 0x2c, 0x8c))

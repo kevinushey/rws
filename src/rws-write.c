@@ -1566,7 +1566,7 @@ static bool write_timestamps(rws_writer* w, const SEXP* strings, R_xlen_t n, uin
     if (string != NA_STRING && !rws_table_get(&w->table, string, &id))
       hits++;
   }
-  if (hits < 24)
+  if (hits < 24 || periodic_strings(strings, n))
     return false;
 
   SEXP seconds = PROTECT(Rf_allocVector(INTSXP, n));
@@ -1576,6 +1576,7 @@ static bool write_timestamps(rws_writer* w, const SEXP* strings, R_xlen_t n, uin
   rws_table* table = &w->dictionary;
   rws_table_reset(table, RWS_DICTIONARY_BITS + 2);
   text_trial plain = { w, w->workspace.work, 0, w->n_strings, NULL, false };
+  plain.deltas = ordered_references(w, strings, n);
   if (w->policy.try_string_planes)
     plain.stride = 21;
   for (R_xlen_t i = 0; i < n; i++) {
