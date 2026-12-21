@@ -151,3 +151,19 @@ test_that("seconds in a leading column preserve pending row maps", {
   expect_identical(sum(written_blocks(bytes)$size == length(odd) * 8L), 0L)
   expect_identical(rws_unserialize(bytes), input)
 })
+
+test_that("a timestamp trial needs more than half the entries to be distinct", {
+  scope_envvars(compression_switches, RWS_DEDUP_PAYLOADS = 1)
+  # Each case could be written as a reference to its cached seconds.
+  check <- function(s, use) {
+    x <- sprintf("2023-01-01 %02d:%02d:%02d", s %/% 3600L, s %/% 60L %% 60L, s %% 60L)
+    input <- list(1672531200L + s, x)
+    bytes <- rws_serialize(input, "balanced")
+    expect_identical(has_feature(bytes, "timestamps"), use)
+    expect_identical(rws_unserialize(bytes), input)
+  }
+  s <- rep(0:4999, 2L)
+  check(s, FALSE)
+  s[10000L] <- 5000L
+  check(s, TRUE)
+})
