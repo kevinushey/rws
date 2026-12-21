@@ -1342,11 +1342,13 @@ test_that("strings that a callback drops keep their ids, however many there are"
       env$c <- sprintf("last-%d", seq_len(n))
       rws_save(file, env, compress)
 
+      # what was read holds the strings, and the next write has to drop them
       restored <- new.env()
       rws_load(file, restored)
       expect_identical(restored$a, sprintf("old-%d-%d", n, seq_len(n)))
       expect_identical(restored$b, sprintf("new-%d-%d", n, seq_len(n)))
       expect_identical(restored$c, sprintf("last-%d", seq_len(n)))
+      rm(restored)
     }
   }
 })
@@ -1441,6 +1443,34 @@ test_that("trying again without compression cannot write to another file", {
   expect_error(rws_write(x, file.path(a, "object")), "not a regular file")
   expect_identical(rws_read(file.path(b, "object")), "b")
   expect_identical(list.files(a), c("new", "object"))
+})
+
+test_that("the warning of a second attempt comes once the file is in place", {
+  file <- tempfile()
+  on.exit({
+    rws_unregister_wrapper("rws_short")
+    unlink(file)
+  })
+  x <- structure(list(), class = "rws_short")
+  warnings <- 0
+  write <- function() {
+    withCallingHandlers(rws_write(x, file), warning = function(condition) {
+      warnings <<- warnings + 1
+      expect_identical(rws_read(file), 1)
+      invokeRestart("muffleWarning")
+    })
+  }
+
+  rws_write("before", file)
+  register_short(1)
+  write()
+  expect_identical(warnings, 1)
+
+  rws_write("before", file)
+  register_short(2)
+  expect_error(write(), "cannot allocate memory for a test")
+  expect_identical(warnings, 1)
+  expect_identical(rws_read(file), "before")
 })
 
 test_that("nothing of the first attempt is left in the file", {
