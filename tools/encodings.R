@@ -254,6 +254,15 @@ inputs$records <- lapply(seq_len(20000), function(i) list(
   n = sample.int(100L, 5)
 ))
 
+set.seed(552)
+inputs$adjacent <- local({
+  daily <- sample.int(10^6, 289L)
+  lapply(seq_len(600L), function(i) {
+    daily <<- daily + sample(-2:5, length(daily), replace = TRUE)
+    daily
+  })
+})
+
 inputs$code <- unlist(lapply(
   Filter(is.function, as.list(asNamespace("tools"))),
   deparse
@@ -512,6 +521,7 @@ cases <- list(
     extra = c(RWS_CONTEXTS = "0")
   ),
   case("records", "balanced", "records", "RWS_RECORDS"),
+  case("adjacent columns", "compact", "adjacent", "RWS_ADJACENT"),
   case("level 6 text", "compact", "code", "RWS_TEXT_ZSTD"),
   case("level 6 text", "compact", "hex", "RWS_TEXT_ZSTD"),
   case("text prefix", "compact", "code", "RWS_TEXT_PREFIX"),

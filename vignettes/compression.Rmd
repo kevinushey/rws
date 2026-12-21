@@ -80,6 +80,11 @@ balanced and compact modes can save the strings as integer seconds.
 The reader recreates the original text even in a different time zone.
 Set `RWS_TIMESTAMPS=0` to skip this trial.
 
+Short integer columns can represent successive days of a running
+total. Compact mode can write the daily changes across each row,
+saving 10.17% of the whole `covid` benchmark workspace. Set
+`RWS_ADJACENT=0` to skip this trial.
+
 ## Compare two ways to record the same measurements
 
 Suppose a meter records how many units of electricity a household

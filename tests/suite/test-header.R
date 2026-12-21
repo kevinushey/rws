@@ -239,3 +239,28 @@ test_that("a timestamp marker requires its feature and a plain integer item", {
   expect_identical(rws_unserialize(limit(0L)), rep("1970-01-01 00:00:00", 2^20))
   expect_error(rws_unserialize(limit(1L)), "invalid timestamp length")
 })
+
+test_that("adjacent columns require a marked record block of equal integer vectors", {
+  source("fixtures/values.R", local = TRUE)
+  scope_envvars(compression_switches)
+  bytes <- rws_serialize(fixture_adjacent(), "compact")
+  unmarked <- function(bit) redigest(set_features(bytes, bit, value = FALSE))
+  expect_error(rws_unserialize(unmarked("records")), "adjacent columns require record blocks")
+  expect_error(rws_unserialize(unmarked("adjacent")), "invalid record streams")
+
+  # Split the 256-byte integer payload into adjacent record entries. The
+  # constant block decodes to zeros, irrespective of the shape of the map.
+  record <- function(lengths, mask = 0x4b) {
+    map <- as.integer(lengths + 1L)
+    map[1] <- map[1] + bitwShiftL(2L, 12L)
+    payload <- c(
+      as.raw(c(mask, 4 * length(map), 0)), writeBin(map, raw()),
+      as.raw(c(2, 0, 0x8c, 64, 0x80, 2, 0x30, 0, 0))
+    )
+    with_digest(c(file_header(bytes), varints(258), as.raw(c(4, length(payload))), payload, as.raw(c(1, 0, 31))))
+  }
+  expect_identical(rws_unserialize(record(c(128L, 128L))), integer(64L))
+  expect_error(rws_unserialize(record(c(128L, 128L), 0x53)), "invalid record streams")
+  for (bad in list(256L, c(124L, 132L), rep(36L, 7L)))
+    expect_error(rws_unserialize(record(bad)), "invalid adjacent column length")
+})

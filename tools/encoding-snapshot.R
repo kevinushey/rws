@@ -52,6 +52,7 @@ labels <- c(
   aircraft_list = "one random value per aircraft in a list",
   planes = "aircraft model by plane",
   records = "20,000 small records",
+  adjacent = "daily counts in 600 short integer columns",
   code = "deparsed functions",
   hex = "mixed keys and UUIDs",
   phones = "phone numbers",

@@ -58,6 +58,53 @@ tags, at the cost of a pass to check the shape, working space that grew
 with the list and a second way of constructing objects. The bounded
 layout works on irregular lists too.
 
+## Adjacent integer columns
+
+The `covid` workspace in [#552](https://github.com/kevinushey/rws/issues/552)
+has two tables of 289 rows and 1,143 integer date columns. Each column
+falls below the 4 KiB cutoff for a separate numeric block but exceeds
+the usual density limit for records. In compact mode, the writer also
+considers a sparser block when it has at least 16 mapped vectors, all
+equal-length integer columns, occupying at least half the block. It
+samples one row per adjacent pair before gathering. At least half the
+changes must be zero or reduce a value to a signed byte.
+
+Each row starts with a literal. Subsequent counts are stored as
+differences modulo 2^32, keeping the bits of negative corrections and
+missing values. The writer shuffles the differences and tries Zstandard
+level 6. It keeps the cheaper of that stream and grouped literals, with
+headers, then compares the resulting record block against the ordinary
+block. Feature bit 52 and bit 6 of the record mask mark only winning
+differences. Set `RWS_ADJACENT=0` to skip this trial.
+
+The 256 KiB block bounds each group. The writer reuses the map after
+encoding it, and the packing buffers for shuffling and compression. The
+reader uses the existing block scratch after decoding all streams.
+Neither keeps any columns across blocks. In three fresh R processes per
+setting, median maximum resident size for loading an RDS copy of the
+workspace, saving it with rws and loading and checking it was 236 MiB
+with the switch off and 245 MiB with it on (macOS, R 4.6.1,
+`/usr/bin/time -l`).
+
+The R prototype grouped all dates into a matrix, then reconstructed
+the data frames after loading. The native trial retained each column's
+identity and attributes. To isolate grouping in the native trial,
+skip the call to `try_adjacent()` while keeping the sampling test.
+
+| Whole compact workspace | R prototype (bytes) | Native (bytes) |
+|:------------------------|--------------------:|---------------:|
+| Ordinary                | 3,299,976 | 3,299,976 |
+| Grouped literals        | 3,067,387 | 3,236,958 |
+| Differences across days | 2,930,202 | 2,964,441 |
+
+The separate five-round `covid` run of the compact scorecard measured
+299.9 to 314.7 ms to save and 36.9 to 38.0 ms to load, using the fastest
+time in each case. Across all 29 workspaces the three-round compact
+comparison of `RWS_ADJACENT` and the control changed only `covid`,
+saving 335,711 bytes (10.16% of its 3,302,687 bytes and 0.21% of the
+combined size). The workspace built after the others can differ
+slightly from one built in a fresh session.
+
 ## Measurements
 
 R 4.6.1 on Apple Silicon. Each cell gives bytes and then save/load

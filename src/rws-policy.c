@@ -101,6 +101,7 @@ rws_compression_policy rws_policy_for(rws_compression mode)
   policy.try_rle = mode == RWS_COMPACT && enabled("RWS_RLE");
   policy.try_grid = RWS_EXACT_DIVISION && search_method(mode, "RWS_GRID", RWS_FULL) == RWS_FULL;
   policy.try_records = search_method(mode, "RWS_RECORDS", RWS_SAMPLE);
+  policy.try_adjacent = mode == RWS_COMPACT && policy.try_records && enabled("RWS_ADJACENT");
   policy.try_prefix = try_method(mode, "RWS_TEXT_PREFIX");
   policy.text_zstd = try_method(mode, "RWS_TEXT_ZSTD");
   policy.plain_frames = mode == RWS_COMPACT ? RWS_FULL : RWS_SKIP;
