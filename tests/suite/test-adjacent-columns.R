@@ -45,11 +45,15 @@ test_that("adjacent columns require compact record trials and a promising run", 
   set.seed(552)
   unrelated <- as.data.frame(lapply(1:400, function(i) sample.int(10^6, 289L)), optional = TRUE)
   long <- lapply(x, rep, length.out = 1024L)
-  for (control in list(unrelated, long, x[1:31], c(x[1:40], list(integer(100L)), x[42:96]))) {
+  uneven <- mixed <- x
+  uneven[[41L]] <- integer(100L)
+  mixed[[41L]] <- logical(length(x[[41L]]))
+  for (control in list(unrelated, long, x[1:31], uneven, mixed)) {
     before <- rws_serialize(control, "compact")
     expect_false(has_feature(before, "adjacent"))
     Sys.setenv(RWS_ADJACENT = 0)
     expect_identical(rws_serialize(control, "compact"), before)
+    expect_identical(rws_unserialize(before), control)
     Sys.unsetenv("RWS_ADJACENT")
   }
 })
@@ -73,4 +77,17 @@ test_that("a losing adjacent trial leaves no requirement on the reader", {
   expect_false(has_feature(bytes, "adjacent"))
   Sys.setenv(RWS_ADJACENT = 0)
   expect_identical(rws_serialize(x, "compact"), bytes)
+})
+
+test_that("the sample visits other rows when one row changes rapidly", {
+  scope_envvars(compression_switches)
+  set.seed(552)
+  column <- sample.int(10^6, 37L)
+  x <- lapply(1:300, function(i) {
+    column <<- column + c(1000L, sample(-2:4, 36L, TRUE))
+    column
+  })
+  bytes <- rws_serialize(x, "compact")
+  expect_true(has_feature(bytes, "adjacent"))
+  expect_identical(rws_unserialize(bytes), x)
 })

@@ -958,6 +958,9 @@ static size_t adjacent_stride(const rws_writer* w, size_t n)
     return 0;
 
   size_t stride = records->map[0] & RWS_RECORD_LENGTH_MASK;
+  size_t rows = stride / 4;
+  /* A prime step visits every row unless it divides the row count. */
+  size_t step = rows % 37 ? 37 : 1;
   const uint8_t* src = w->buffer;
   const uint8_t* previous = NULL;
   size_t small = 0;
@@ -967,7 +970,7 @@ static size_t adjacent_stride(const rws_writer* w, size_t n)
       return 0;
     src += entry >> 12;
     if (previous) {
-      size_t row = i * 37 % (stride / 4);
+      size_t row = i * step % rows;
       uint32_t a, b;
       memcpy(&a, previous + 4 * row, 4);
       memcpy(&b, src + 4 * row, 4);
