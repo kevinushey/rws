@@ -77,7 +77,8 @@ access control list. Linux links to open file descriptors, such as
 Compression needs some memory of its own. If it cannot be allocated,
 \code{rws_save()} and \code{rws_write()} start again without compression and,
 once the file is in place, warn that it is not compressed. Methods
-registered with \code{\link[=rws_register_wrapper]{rws_register_wrapper()}} can then run twice. This does
+registered with \code{\link[=rws_register_wrapper]{rws_register_wrapper()}} can then run twice. If one of
+them has changed where the path leads, the error stands. This does
 not cover errors from R's own allocations, such as reaching
 \code{\link[=mem.maxVSize]{mem.maxVSize()}}, and \code{rws_serialize()} does not try again. All modes
 need memory for each distinct string and shared object, so a workspace

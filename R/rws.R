@@ -125,7 +125,8 @@
 #' Compression needs some memory of its own. If it cannot be allocated,
 #' `rws_save()` and `rws_write()` start again without compression and,
 #' once the file is in place, warn that it is not compressed. Methods
-#' registered with [rws_register_wrapper()] can then run twice. This does
+#' registered with [rws_register_wrapper()] can then run twice. If one of
+#' them has changed where the path leads, the error stands. This does
 #' not cover errors from R's own allocations, such as reaching
 #' [mem.maxVSize()], and `rws_serialize()` does not try again. All modes
 #' need memory for each distinct string and shared object, so a workspace
@@ -328,17 +329,39 @@ write_file <- function(routine, x, path, compress) {
   if (identical(compress, FALSE) || identical(compress, "none"))
     return(.Call(routine, x, path, compress))
 
+  # A wrapper can change the working directory or a link on the way to the
+  # file, and the second attempt must not follow it to another file.
+  target <- resolve_target(path)
   problem <- tryCatch({
     .Call(routine, x, path, compress)
     NULL
-  }, rws_memory_error = conditionMessage)
+  }, rws_memory_error = identity)
 
-  if (!is.null(problem)) {
-    .Call(routine, x, path, FALSE)
-    warning(sprintf("saved '%s' without compression: %s", path, problem), call. = FALSE)
-  }
+  if (is.null(problem))
+    return(NULL)
+  if (is.null(target) || !identical(resolve_target(target), target))
+    stop(problem)
 
+  .Call(routine, x, target, FALSE)
+  warning(
+    sprintf("saved '%s' without compression: %s", path, conditionMessage(problem)),
+    call. = FALSE
+  )
   NULL
+}
+
+# The absolute path, free of links, of the file that a write to 'path'
+# replaces or creates, or NULL if that cannot be told.
+resolve_target <- function(path) {
+  tryCatch(
+    if (file.exists(path))
+      normalizePath(path, mustWork = TRUE)
+    else if (!Sys.readlink(path) %in% c("", NA))
+      NULL
+    else
+      file.path(normalizePath(dirname(path), mustWork = TRUE), basename(path)),
+    error = function(condition) NULL
+  )
 }
 
 rws_path <- function(file) {

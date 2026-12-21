@@ -1273,14 +1273,17 @@ test_that("a file is written without compression when memory for compressing run
 
   for (compress in list(TRUE, "fast", "balanced", "compact")) {
     register_short(1)
-    expect_warning(rws_write(x, file, compress), "without compression: rws: cannot allocate memory for a test")
+    expect_warning(
+      result <- rws_write(x, file, compress),
+      "without compression: rws: cannot allocate memory for a test"
+    )
+    expect_null(result)
     expect_identical(rws_read(file), plain)
-    size <- file.size(file)
-    rws_write(plain, file, compress)
-    expect_lt(file.size(file), size)
+    expect_false(has_feature(readBin(file, "raw", 100), "blocks"))
 
     register_short(1)
     expect_warning(rws_save(file, list2env(x), compress), "without compression")
+    expect_false(has_feature(readBin(file, "raw", 100), "blocks"))
     env <- new.env()
     rws_load(file, env)
     expect_identical(as.list(env, sorted = TRUE), plain)
@@ -1345,4 +1348,107 @@ test_that("strings that a callback drops keep their ids, however many there are"
       expect_identical(restored$c, sprintf("last-%d", seq_len(n)))
     }
   }
+})
+
+test_that("trying again without compression cannot write to another file", {
+  old <- getwd()
+  dir <- normalizePath(tempdir())
+  a <- tempfile("a", dir)
+  b <- tempfile("b", dir)
+  link <- tempfile("link", dir)
+  dir.create(a)
+  dir.create(b)
+  on.exit({
+    setwd(old)
+    rws_unregister_wrapper("rws_redirect")
+    unlink(c(link, a, b), recursive = TRUE)
+  })
+
+  # Redirects the write, fails to allocate and then wraps.
+  redirect <- NULL
+  failed <- FALSE
+  wrap <- function(x) {
+    if (!failed) {
+      failed <<- TRUE
+      redirect()
+      .Call(rws:::r_rws_no_memory)
+    }
+    "after"
+  }
+  rws_register_wrapper("rws_redirect", wrap, identity)
+  x <- structure(list(), class = "rws_redirect")
+  before <- function() {
+    failed <<- FALSE
+    rws_write("a", file.path(a, "object"))
+    rws_write("b", file.path(b, "object"))
+  }
+  contents <- function() {
+    c(rws_read(file.path(a, "object")), rws_read(file.path(b, "object")))
+  }
+
+  redirect <- function() setwd(b)
+  before()
+  setwd(a)
+  expect_warning(rws_write(x, "object"), "saved 'object' without compression")
+  expect_identical(contents(), c("after", "b"))
+
+  # a file that does not exist yet
+  failed <- FALSE
+  setwd(a)
+  expect_warning(rws_write(x, "new"), "without compression")
+  expect_identical(rws_read(file.path(a, "new")), "after")
+  expect_identical(list.files(b), "object")
+  setwd(old)
+
+  skip_if(.Platform$OS.type == "windows")
+  relink <- function(target) {
+    unlink(link)
+    stopifnot(file.symlink(target, link))
+  }
+
+  # through a link to the directory, and to the file
+  redirect <- function() relink(b)
+  before()
+  relink(a)
+  expect_warning(rws_write(x, file.path(link, "object")), "without compression")
+  expect_identical(contents(), c("after", "b"))
+
+  redirect <- function() relink(file.path(b, "object"))
+  before()
+  relink(file.path(a, "object"))
+  expect_warning(rws_write(x, link), "without compression")
+  expect_identical(contents(), c("after", "b"))
+
+  # where the directory itself is now a link to another
+  redirect <- function() {
+    stopifnot(file.rename(a, moved), file.symlink(b, a))
+  }
+  moved <- tempfile("moved", dir)
+  on.exit(unlink(moved, recursive = TRUE), add = TRUE)
+  before()
+  expect_error(rws_write(x, file.path(a, "object")), "cannot allocate memory for a test")
+  expect_identical(rws_read(file.path(moved, "object")), "a")
+  expect_identical(rws_read(file.path(b, "object")), "b")
+})
+
+test_that("distinct strings take little more memory than their table", {
+  sizes <- function(n) {
+    out <- .Call(rws:::r_rws_table_sizes, sprintf("%d", seq_len(n)), "none")
+    names(out) <- c("count", "slots", "listed")
+    out
+  }
+
+  # five eighths of a small table's slots
+  small <- sizes(6e5)
+  expect_identical(small[["slots"]], 2^20)
+  expect_identical(sizes(3.2e5)[["slots"]], 2^19)
+  expect_identical(sizes(3.3e5)[["slots"]], 2^20)
+
+  # three quarters of a large one's
+  large <- sizes(7e5)
+  expect_identical(large[["slots"]], 2^20)
+  expect_identical(sizes(8e5)[["slots"]], 2^21)
+
+  for (x in list(small, large))
+    expect_lte(x[["listed"]], x[["slots"]] / 16)
 })

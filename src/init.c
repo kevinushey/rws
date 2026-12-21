@@ -441,6 +441,7 @@ typedef struct borrowed_call {
   SEXP object;
   double size;
   double copied;
+  double tables[3];
 } borrowed_call;
 
 static SEXP borrowed_body(void* data)
@@ -453,6 +454,9 @@ static SEXP borrowed_body(void* data)
   rws_write_object(w, call->object);
   call->size = (double) w->borrowed_size;
   call->copied = (double) w->histories.copied;
+  call->tables[0] = (double) w->table.count;
+  call->tables[1] = (double) w->table.capacity;
+  call->tables[2] = (double) w->pinned_strings.pins.capacity;
   if (w->stats != NULL) {
     rws_put_u8(w, RWS_END);
     rws_writer_flush(w, 1);
@@ -493,6 +497,21 @@ static SEXP r_rws_history_copies(SEXP object, SEXP compress)
 
   R_UnwindProtect(borrowed_body, &call, borrowed_cleanup, &call, NULL);
   return Rf_ScalarReal(call.copied);
+}
+
+/* How many objects and strings have ids once an object is written, the
+   slots of their table, and the room in the list of new strings. */
+static SEXP r_rws_table_sizes(SEXP object, SEXP compress)
+{
+  borrowed_call call;
+  memset(&call, 0, sizeof(call));
+  call.object = object;
+  rws_set_policy(&call.writer, as_compression(compress));
+
+  R_UnwindProtect(borrowed_body, &call, borrowed_cleanup, &call, NULL);
+  SEXP sizes = Rf_allocVector(REALSXP, 3);
+  memcpy(REAL(sizes), call.tables, sizeof(call.tables));
+  return sizes;
 }
 
 /* How many of 'keys' are in the vector they were read into. Each has a
@@ -927,6 +946,7 @@ static const R_CallMethodDef call_methods[] = {
   { "r_rws_compact_trials", (DL_FUNC) &r_rws_compact_trials, 1 },
   { "r_rws_borrowed_size", (DL_FUNC) &r_rws_borrowed_size, 2 },
   { "r_rws_history_copies", (DL_FUNC) &r_rws_history_copies, 2 },
+  { "r_rws_table_sizes", (DL_FUNC) &r_rws_table_sizes, 2 },
   { "r_rws_read_copies", (DL_FUNC) &r_rws_read_copies, 1 },
   { "r_rws_shuffle", (DL_FUNC) &r_rws_shuffle, 5 },
   { "r_rws_pack", (DL_FUNC) &r_rws_pack, 2 },
