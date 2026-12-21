@@ -823,7 +823,7 @@ elements, transposed or
 not, is the next key of the context history, which columns coded from
 their contexts take their keys from. Bit 29 plays no part in that: the
 writer adds the key whenever it tries context coding, and the reader
-for every file that sets bit 43.
+for every file that sets bit 55.
 Ordinary string dictionary indices
 supply lookup and column keys one block at a time. The writer finishes
 updating the histories before running a deferred interrupt check.

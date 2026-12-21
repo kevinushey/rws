@@ -4,7 +4,7 @@ Compact mode can code a column of a data frame from what the columns
 before it, and the row before, make likely (#476). Set `RWS_CONTEXTS=0`
 to skip the trial, or `RWS_CONTEXTS=1` to try it in balanced mode. Fast
 and uncompressed writes skip it. The reader always recognizes the
-layout. Only a file that uses it sets feature bit 43, and bit 44 as well
+layout. Only a file that uses it sets feature bit 55, and bit 44 as well
 for a string column of more labels than a local dictionary holds (#485),
 so older readers reject those files before restoring workspace bindings.
 
@@ -126,7 +126,16 @@ is not written (#557): a key of distinct ids makes a context on every
 row without costing a bit, so a model could otherwise take hundreds of
 MiB for a column of a few hundred bytes. At 00a7c0e, the 526 coded
 columns of `tools/workspaces.R` make at most 12.4. The range coder is
-Subbotin's, without carries, over 64 bits.
+Martin's of 1979, over 64 bits and in digits of a byte. The encoder adds
+a carry to the bytes it has already made, which stay in memory until the
+column is done, and the decoder keeps only how far the number it reads
+is above the encoder's.
+
+Builds before it had a coder without carries, and set bit 43 for this
+layout. Those files are refused at the header, as files with bit 55 are
+by those builds. In compact mode on clinical_trial, health_records and
+hospital_events, the new coder took 17 to 98 bytes less, and saves and
+loads took as long as before.
 
 ## The layout
 
@@ -154,7 +163,7 @@ rows and labels, then its labels as strings, then the coded bytes of its
 indices. A coded dictionary can have more labels than the 4,096 of an
 ordinary one (#485). A file that has one sets bit 44 as well.
 
-The reader rejects a stream without bit 43; bit 44 without bit 43 or
+The reader rejects a stream without bit 55; bit 44 without bit 55 or
 without dictionaries; a layout on a vector of another kind; rows outside
 1,024 to 2,097,152; no distinct values or more than rows; a dictionary of
 more than 4,096 labels without bit 44; a model byte with another bit set
@@ -167,7 +176,7 @@ also rejects steps or differences in a stream without bit 45, on a
 vector that is not integer or double, or as the indices of a
 dictionary; a fourth and fifth bit of 3; and a difference whose key is
 not in the derived history of a stream with bit 25, has another number
-of rows, or is a double for an integer column. Bit 45 without bit 43 is
+of rows, or is a double for an integer column. Bit 45 without bit 55 is
 an error in the header.
 
 ## The history of keys

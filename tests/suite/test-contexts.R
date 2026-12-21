@@ -666,8 +666,8 @@ test_that("a model that has made as many contexts as it can makes no more", {
   expect_identical(read_context_stream(symbols, values, levels = 3L), x)
 
   # The bytes are the format's: a model that made more contexts codes
-  # them in 153,877 bytes, and one that stopped using those it has in
-  # 620,183, each other bytes.
+  # them in about 154 kB, and one that stopped using those it has in
+  # about 620 kB, each other bytes.
   coded <- context_bytes(symbols, length(values), 1L, 3L)
   expect_length(coded, 385122L)
   expect_identical(paste(.Call(rws:::r_rws_digest, coded), collapse = ""), "751f6d745ec75436")

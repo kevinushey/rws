@@ -136,11 +136,14 @@ test_that("unknown and truncated bitmaps stop before the first workspace binding
     expect_error(rws_unserialize(bytes), message)
   }
 
-  # Bit 55 is unassigned. Check longer bitmaps too.
-  for (n in c(7L, 8L, 9L, 255L)) {
+  # Bit 43 marked contexts with another range coder in development builds.
+  retired <- c(saved[flags_byte], raw(4), as.raw(0x08))
+  reject(with_bitmap(saved, retired), "format version 1 with unsupported extensions 0x80000000000")
+
+  # Bit 63 is unassigned. Check longer bitmaps too.
+  for (n in c(8L, 9L, 255L)) {
     bits <- c(saved[flags_byte], raw(n - 2L), as.raw(0x80))
-    message <- if (n == 7L) "format version 1 with unsupported extensions 0x80000000000000" else "unsupported"
-    reject(with_bitmap(saved, bits), message)
+    reject(with_bitmap(saved, bits), "unsupported")
   }
   for (n in 10:14)
     reject(saved[seq_len(n)], "unexpected end of input")

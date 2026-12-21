@@ -228,8 +228,10 @@ typedef struct rws_header {
 #define RWS_VERSION_QR RWS_FEATURE(42)
 
 /* Context coding. LARGE_CONTEXTS permits more than RWS_DICTIONARY_MAX
-   labels. CONTEXT_STEPS permits steps and differences from a key. */
-#define RWS_VERSION_CONTEXTS RWS_FEATURE(43)
+   labels. CONTEXT_STEPS permits steps and differences from a key. Do not
+   use bit 43 again: development builds set it for the same layout with
+   another range coder. */
+#define RWS_VERSION_CONTEXTS RWS_FEATURE(55)
 #define RWS_VERSION_LARGE_CONTEXTS RWS_FEATURE(44)
 #define RWS_VERSION_CONTEXT_STEPS RWS_FEATURE(45)
 
