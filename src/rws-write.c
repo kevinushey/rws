@@ -1124,24 +1124,28 @@ static size_t reference_cost(rws_writer* w, const SEXP* strings, size_t n, const
   uint8_t* room = rws_writer_scratch(w, count * sizeof(uint32_t) + (prefix ? RWS_PREFIX_SIZE : 0));
   uint32_t* references = (uint32_t*) room;
   rws_prefix window = { room + count * sizeof(uint32_t), 0, 0, 0 };
-  uint32_t next = w->n_strings;
-  for (size_t j = 0; j < count; j++) {
-    SEXP label = labels[j];
-    if (label == NA_STRING)
-      references[j] = RWS_REFERENCE_NA;
-    else if (!rws_table_get(&w->table, label, &references[j]))
-      references[j] = next++;
-  }
-
   if (prefix)
     start_window(w, &window);
   text_trial plain = { w, w->workspace.work, 0, w->n_strings, NULL, false };
   plain.window = prefix ? &window : NULL;
   plain.deltas = ordered_references(w, strings, (R_xlen_t) n);
-  for (size_t i = 0; i < n; i++)
-    trial_string(&plain, strings[i], references[table->ids[rws_table_find(table, strings[i])]]);
+  /* The local ids are in first-use order. Assign global references
+     as we go so a text-only trial needs no separate array of labels. */
+  size_t seen = 0;
+  for (size_t i = 0; i < n; i++) {
+    SEXP s = strings[i];
+    uint32_t id = table->ids[rws_table_find(table, s)];
+    if (id == seen) {
+      seen++;
+      if (s == NA_STRING)
+        references[id] = RWS_REFERENCE_NA;
+      else if (!rws_table_get(&w->table, s, &references[id]))
+        references[id] = plain.known;
+    }
+    trial_string(&plain, s, references[id]);
+  }
   trial_flush(&plain);
-  if (!kept_size)
+  if (!labels)
     return plain.size;
 
   if (prefix)
@@ -1189,15 +1193,14 @@ static bool plan_labels(
   R_xlen_t n,
   const SEXP* labels,
   SEXP room,
-  bool try_coded,
   size_t* rival
 )
 {
   size_t count = w->dictionary.count;
   size_t kept = 0;
-  size_t plain = reference_cost(w, strings, (size_t) n, labels, count, try_coded ? &kept : NULL);
+  size_t plain = reference_cost(w, strings, (size_t) n, labels, count, &kept);
   size_t references = plain > kept ? plain - kept : 0;
-  size_t coded = try_coded ?
+  size_t coded = labels ?
     rws_plan_context_labels(w, strings, (size_t) n, &w->dictionary, count, references) : SIZE_MAX;
   if (coded != SIZE_MAX) {
     if (!w->policy.try_chunks)
@@ -1311,11 +1314,6 @@ static bool write_dictionary(rws_writer* w, const SEXP* strings, R_xlen_t n, uin
   if (most < limit)
     most = limit;
 
-  /* A suffix trial needs all the string ids, even if there are too
-     many for this column to use a dictionary. Never grow the table
-     beyond the largest dictionary the writer already considers. */
-  size_t bound = source ? rws_context_labels(w, RWS_CONTEXT_MAX_ROWS) : most;
-
   /* The two passes over the column both pay for collisions. Keep the
      table at most a quarter full and reuse it across columns, but for
      one grown for a column of more labels, which every later column
@@ -1329,7 +1327,7 @@ static bool write_dictionary(rws_writer* w, const SEXP* strings, R_xlen_t n, uin
      a pending interrupt, whose handlers are R code. More labels than
      'limit' go in the writer's plan, and the room is then for those of
      the region that chunks_cost() tries. */
-  size_t room = bound > limit ? RWS_CHUNK_LABELS : limit;
+  size_t room = most > limit || source ? RWS_CHUNK_LABELS : limit;
   SEXP labels = PROTECT(Rf_allocVector(STRSXP, (R_xlen_t) room));
 
   /* The second pass looks up every string in the first pass's table.
@@ -1346,7 +1344,9 @@ static bool write_dictionary(rws_writer* w, const SEXP* strings, R_xlen_t n, uin
     bool inserted;
     uint32_t* id = rws_table_insert(table, strings[i], &inserted);
     if (inserted) {
-      if (table->count > bound)
+      /* Suffixes still need the cost of plain text beyond the dictionary
+         limit. The frame planner already bounds the number of rows. */
+      if (table->count > most && !source)
         break;
       *id = (uint32_t) (table->count - 1);
       if (*id < room)
@@ -1357,9 +1357,8 @@ static bool write_dictionary(rws_writer* w, const SEXP* strings, R_xlen_t n, uin
   size_t distinct = table->count;
   bool use = distinct > 1 && distinct <= limit;
   bool large = distinct > limit && distinct <= most;
-  bool prefix = source && distinct <= bound;
-  SEXP* order = distinct > limit && distinct <= bound ? rws_writer_plan(w, distinct * sizeof(SEXP)) : NULL;
-  for (size_t i = 0; order && i < table->capacity; i++) {
+  SEXP* order = large ? rws_writer_plan(w, distinct * sizeof(SEXP)) : NULL;
+  for (size_t i = 0; large && i < table->capacity; i++) {
     if (table->keys[i] != NULL)
       order[table->ids[i]] = table->keys[i];
   }
@@ -1369,10 +1368,8 @@ static bool write_dictionary(rws_writer* w, const SEXP* strings, R_xlen_t n, uin
 
   /* With more labels, only coded indices can be written. */
   size_t rival = 0;
-  if (large || (prefix && !use)) {
-    const SEXP* entries = order ? order : STRING_PTR_RO(labels);
-    use = plan_labels(w, strings, n, entries, labels, large, prefix ? &rival : NULL);
-  }
+  if (large || (source && !use))
+    use = plan_labels(w, strings, n, order, labels, source ? &rival : NULL);
 
   /* A column of a table can have its indices coded from the columns
      before it (#476). */
@@ -1380,7 +1377,7 @@ static bool write_dictionary(rws_writer* w, const SEXP* strings, R_xlen_t n, uin
 
   /* Keep a winning coded dictionary. Otherwise suffixes must beat
      ordinary indices or the cheaper of plain text and chunks. */
-  if (!coded && prefix) {
+  if (!coded && source) {
     if (use)
       rival = rws_planned_index_blocks(w);
     if (write_suffixes(w, strings, n, tag, source - 1, rival)) {
@@ -1912,7 +1909,6 @@ static bool useful_prefix(rws_writer* w, SEXP frame, SEXP value, SEXP prefix)
     return false;
 
   R_xlen_t n = XLENGTH(value);
-  size_t bound = rws_context_labels(w, RWS_CONTEXT_MAX_ROWS);
   rws_table* codes = &w->dictionary;
   rws_table_reset(codes, 10);
   for (R_xlen_t i = 0; i < n; i++) {
@@ -1920,8 +1916,6 @@ static bool useful_prefix(rws_writer* w, SEXP frame, SEXP value, SEXP prefix)
       return false;
     bool inserted;
     *rws_table_insert(codes, strings[i], &inserted) = 0;
-    if (codes->count > bound)
-      return false;
   }
   /* Don't reorder around shared strings. Moving the prefix changes
      the text window even if the suffix trial eventually loses. */

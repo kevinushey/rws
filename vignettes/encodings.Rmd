@@ -412,9 +412,9 @@ eight character columns of an eligible data frame. It keeps dictionaries
 with context-coded indices. For an ordinary dictionary the suffixes
 must beat the predicted indices alone. Otherwise the writer compares
 the compressed suffixes, including their header, with the estimated
-size of plain text or chunks, whichever is smaller. The text trial
-can use up to 524,288 distinct codes, the largest context dictionary.
-Beyond that limit the writer skips the suffix trial.
+size of plain text or chunks, whichever is smaller. The trial counts
+every distinct code even when there are too many to write a dictionary.
+The column-order limit of 2,097,152 rows bounds that work.
 
 Storing suffixes gives no string ids to the full codes. To preserve
 references across copies, the writer samples pairs of strings before
