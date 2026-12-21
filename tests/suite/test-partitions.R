@@ -176,15 +176,18 @@ test_that("a header-only partition predicts zero for missing and out-of-range co
   a <- rep(c(1L, NA_integer_, 1L, -1L, 1L, 0L, 0L, 2L), 128L)
   b <- rep(c(1L, 1L, NA_integer_, 0L, 0L, 0L, 0L, 4L), 128L)
   vector <- function(x) c(as.raw(0x0c), varints(length(x)), writeBin(x, raw()))
-  block <- function(double) {
+  block <- function(double, bytes = 8L) {
     items <- c(as.raw(c(0x91, 4)), vector(total), vector(a), vector(b), as.raw(c(if (double) 0x8d else 0x8c, 16)))
     prefix <- c(varints(length(items)), as.raw(0), items)
-    payload <- c(as.raw(c(14, 3, 2, 1)), raw(4))
+    # The optional ninth byte is only the start of a Zstandard frame.
+    payload <- c(as.raw(c(14, 3, 2, 1)), raw(4), as.raw(0x28))[seq_len(bytes)]
     tag <- c(varints(if (double) 128 else 64), as.raw(if (double) 0xf0 else 0xe0))
-    with_digest(c(header, prefix, tag, as.raw(8), payload, as.raw(c(1, 0, 31))))
+    with_digest(c(header, prefix, tag, as.raw(bytes), payload, as.raw(c(1, 0, 31))))
   }
   expected <- rep(c(integer(5), m, -m, 3L), 2L)
   expect_identical(rws_unserialize(block(FALSE)), list(total, a, b, expected))
+  expect_error(rws_unserialize(block(FALSE, 7L)), "short derived column header")
+  expect_error(rws_unserialize(block(FALSE, 9L)), "invalid derived column frame")
   expect_error(rws_unserialize(block(TRUE)), "invalid derived column transform")
 })
 
