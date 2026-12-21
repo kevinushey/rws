@@ -59,6 +59,22 @@ static double fused(double x, double y, double z)
   return out;
 }
 
+/* Whether the library takes the fused steps of 'machine' to be exact.
+   They must be where 'required'. */
+static bool exact(const char* machine, bool required)
+{
+  if (rws_qr_exact(true))
+    return true;
+
+  if (required) {
+    printf("FAILED %s: fused steps are not exact, though those that round twice are\n", machine);
+    failures++;
+  } else {
+    printf("skipped %s: fused steps, which are not exact\n", machine);
+  }
+  return false;
+}
+
 /* Each comes out otherwise with two roundings: a tie, one that cancels,
    one past the largest double, one below the least, and a product that
    rounds to -0. */
@@ -135,18 +151,27 @@ int main(void)
   }
   make_triples(x, y, z);
 
+  /* Where the steps that round twice are exact, the arithmetic is as IEEE
+     754 says, and soft_fma() is exact with it. So are the fused steps of
+     any build for x86-64: one that is not compiled for FMA instructions
+     chooses between them and soft_fma() at run time. */
+  bool ieee = rws_qr_exact(false);
+#if defined(__x86_64__) || (defined(_M_X64) && !defined(_M_ARM64EC))
+  bool native_required = ieee;
+#else
+  bool native_required = false;
+#endif
+
   int checked = 0;
-  bool this_machine = rws_qr_exact(true);
+  bool this_machine = exact("on this machine", native_required);
   if (this_machine) {
     check_cases("on this machine");
     rws_qr_fma(x, y, z, native, TRIPLES);
     checked++;
-  } else {
-    printf("skipped: fused steps on this machine, which are not exact\n");
   }
 
   rws_qr_test_machine(RWS_QR_WITHOUT_FMA);
-  if (rws_qr_exact(true)) {
+  if (exact("without FMA instructions", ieee)) {
     check_cases("without FMA instructions");
     checked++;
 
@@ -160,8 +185,6 @@ int main(void)
         failures++;
       }
     }
-  } else {
-    printf("skipped: fused steps without FMA instructions, which are not exact\n");
   }
   rws_qr_test_machine(RWS_QR_THIS_MACHINE);
 
