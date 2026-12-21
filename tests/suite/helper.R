@@ -505,6 +505,30 @@ random_doubles <- function(n) {
   readBin(random_raw(8L * n), "double", n)
 }
 
+# 'count' words h that the multiplier C of the dictionaries' hashes and
+# of rws_value_slot() takes to consecutive numbers, so that the top bits
+# of h * C, which pick a slot, are the same for all of them:
+# h = h0 + j * C^-1 modulo 2^64. Words are rows of four 16-bit limbs,
+# least significant first, which keeps every product exact.
+hash_multiples <- function(count) {
+  inverse <- c(0x733d, 0x9937, 0x83e1, 0xf1de)
+  start <- c(0xdef1, 0x9abc, 0x5678, 0x1234)
+  j <- seq_len(count) - 1
+  h <- matrix(0, count, 4L)
+  carry <- 0
+  for (i in 1:4) {
+    sum <- start[i] + j * inverse[i] + carry
+    h[, i] <- sum %% 65536
+    carry <- sum %/% 65536
+  }
+  h
+}
+
+limbs_as_doubles <- function(limbs) {
+  limbs <- as.vector(t(limbs))
+  readBin(as.raw(rbind(limbs %% 256, limbs %/% 256)), "double", length(limbs) / 4, endian = "little")
+}
+
 # What a float32 array holds of 'x': the nearest float to each element.
 as_float32 <- function(x) {
   readBin(writeBin(x, raw(), size = 4L), "double", length(x), size = 4L)

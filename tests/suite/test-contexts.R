@@ -947,3 +947,116 @@ test_that("a reader takes a coded dictionary of more strings than any other dict
     "invalid string dictionary size"
   )
 })
+
+# Sets the seed of the tables of values to the eight bytes 'seed' until
+# 'frame' ends, and returns what it was.
+scope_hash_seed <- function(seed, frame = parent.frame()) {
+  old <- .Call(rws:::r_rws_hash_seed, seed)
+  do.call(on.exit, list(call(".Call", rws:::r_rws_hash_seed, old), TRUE, FALSE), envir = frame)
+  invisible(old)
+}
+
+test_that("numbering doubles that a fixed hash puts in one slot takes as long as numbering others", {
+  scope_envvars(compression_switches)
+  set.seed(555)
+  n <- 262144L
+  ids <- sample.int(n / 4L, n, TRUE)
+  g <- rep_len(1:8, n)
+  crafted <- data.frame(g, v = limbs_as_doubles(hash_multiples(n / 4L))[ids])
+  control <- data.frame(g, v = random_doubles(n / 4L)[ids])
+
+  # Without a seed, each value walked one growing run of slots: 4.4 s,
+  # against 0.03 s for the control.
+  times <- replicate(3, c(
+    system.time(rws_serialize(crafted, "compact"))[["elapsed"]],
+    system.time(rws_serialize(control, "compact"))[["elapsed"]]
+  ))
+  expect_lt(min(times[1, ]), max(20 * min(times[2, ]), 1))
+  expect_true(same_bits(rws_unserialize(rws_serialize(crafted, "compact")), crafted))
+})
+
+# The seed of the tables of values that a new R process chooses.
+seed_of_new_process <- function() {
+  script <- tempfile(fileext = ".R")
+  file <- tempfile()
+  on.exit(unlink(c(script, file)))
+  writeLines(c(
+    "args <- commandArgs(TRUE)",
+    ".libPaths(args[-1])",
+    "writeBin(.Call(rws:::r_rws_hash_seed, NULL), args[[1]])"
+  ), script)
+  args <- c("--vanilla", shQuote(c(script, file, .libPaths())))
+  stopifnot(system2(file.path(R.home("bin"), "Rscript"), args) == 0L)
+  readBin(file, "raw", 8L)
+}
+
+test_that("each process chooses a seed of its own for the tables of values", {
+  # Over a second apart, so that the time differs where the system puts
+  # everything at the same addresses each run.
+  first <- seed_of_new_process()
+  Sys.sleep(1.1)
+  second <- seed_of_new_process()
+  expect_false(identical(first, second))
+  expect_false(identical(first, as.raw(rep(0, 8))))
+  expect_identical(.Call(rws:::r_rws_hash_seed, NULL), .Call(rws:::r_rws_hash_seed, NULL))
+})
+
+# 'n' ids whose contexts at the first level of a key all start in the
+# first 1/256 of a table without a seed.
+clustered_ids <- function(n) {
+  scope_hash_seed(as.raw(rep(0, 8)))
+  .Call(rws:::r_rws_clustered_context_ids, n)
+}
+
+test_that("a reader finds contexts that a fixed hash puts in one slot as fast as others", {
+  # Without a seed, these took 2.7 s to read, against 3 ms for
+  # consecutive ids.
+  n <- 65536L
+  clustered <- clustered_ids(n)
+  expect_identical(length(unique(clustered)), n)
+
+  symbols <- integer(n)
+  symbols[seq(98L, n, by = 97L)] <- 1L
+  values <- c(10L, 20L)
+  stream <- function(key) {
+    context_stream(symbols, values, picks = 1L, coded = context_bytes(symbols, 2L, levels = list(key)),
+                   before = list(plain_item(key)))
+  }
+  crafted <- stream(clustered)
+  control <- stream(seq_len(n) - 1L)
+
+  times <- replicate(3, c(
+    system.time(rws_unserialize(crafted))[["elapsed"]],
+    system.time(rws_unserialize(control))[["elapsed"]]
+  ))
+  expect_lt(min(times[1, ]), max(20 * min(times[2, ]), 1))
+  expect_identical(rws_unserialize(crafted), list(clustered, values[symbols + 1L]))
+})
+
+test_that("what is written does not depend on the seed of the tables of values", {
+  scope_envvars(compression_switches)
+  set.seed(555)
+  n <- 65536L
+  ids <- sample.int(n / 4L, n, TRUE)
+  x <- list(
+    table = fixture_contexts(),
+    numbers = data.frame(g = rep_len(1:8, n), v = limbs_as_doubles(hash_multiples(n / 4L))[ids]),
+    palette = sample(rnorm(64), 32768L, TRUE)
+  )
+  # All writes come first: what else is done with 'x' can change which
+  # of its parts are referenced from elsewhere, and a writer records that.
+  seeds <- replicate(2L, as.raw(sample.int(256L, 8L, TRUE) - 1L), simplify = FALSE)
+  bytes <- rws_serialize(x, "compact")
+  for (seed in seeds) {
+    scope_hash_seed(seed)
+    expect_identical(rws_serialize(x, "compact"), bytes)
+  }
+
+  expect_true(has_contexts(bytes))
+  expect_true(any(written_blocks(bytes)$filter == "palette"))
+  for (seed in seeds) {
+    scope_hash_seed(seed)
+    expect_true(same_bits(rws_unserialize(bytes), x))
+  }
+  expect_gt(coded_columns(x), 0)
+})
