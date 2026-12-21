@@ -32,7 +32,10 @@
  * its coded bytes is not written, and a reader refuses it: a key of
  * distinct ids makes a context on every row for nothing (#557).
  *
- * The range coder is Subbotin's, without carries, over 64 bits.
+ * The model follows Cleary and Witten (1984), and Moffat (1990) for the
+ * escapes and for which counts go up. The range coder is Martin's (1979),
+ * over 64 bits and in digits of a byte. The encodings article has the
+ * references.
  *
  * A column of whole numbers can be numbered by its steps instead, each
  * element less the one before, or by its differences from a key of the
@@ -291,6 +294,7 @@ void rws_remember_context_indices(rws_histories* histories, const void* indices,
 
 /* ---- tables ---- */
 
+/* fmix64() of Austin Appleby's MurmurHash3, which is in the public domain. */
 static uint64_t mix(uint64_t x)
 {
   x ^= x >> 33;
@@ -365,7 +369,7 @@ static uint32_t* find(table64* t, uint64_t key, bool insert, bool* inserted)
   return &at->value;
 }
 
-/* ---- trees of counts ---- */
+/* ---- trees of counts, as in Fenwick (1994) ---- */
 
 static void tree_add(uint32_t* tree, uint32_t size, uint32_t at)
 {
@@ -580,9 +584,13 @@ static ALWAYS_INLINE void count(rws_contexts* h, context* c, uint32_t j, uint32_
 
 /* ---- the range coder ---- */
 
-
-#define TOP (UINT64_C(1) << 56)
-#define BOTTOM (UINT64_C(1) << 48)
+/* The bytes so far are a number, and 'low' its next eight digits in base
+   256. What follows adds less than 'range' to it, so that it can still
+   carry into the bytes, which are all in h->out until a column is done.
+   The decoder has only the difference between the number it reads and the
+   encoder's: 'code', which is below 'range' unless the bytes are corrupt.
+   Both add a digit whenever 'range' has room for one. */
+#define DIGIT_ROOM (UINT64_C(1) << 56)
 
 enum { COUNT, ENCODE, DECODE };
 
@@ -638,26 +646,37 @@ static uint8_t take(coder* c)
   return byte;
 }
 
-static ALWAYS_INLINE void settle(rws_contexts* h, coder* c, int mode)
+/* One more in the bytes written. The number is below one with as many
+   digits, so that a byte with room for the carry is always there. */
+static RWS_NOINLINE void carry(rws_contexts* h)
 {
-  while ((c->low ^ (c->low + c->range)) < TOP ||
-         (c->range < BOTTOM && ((c->range = (0 - c->low) & (BOTTOM - 1)), true))) {
-    if (mode == ENCODE)
-      put(h, (uint8_t) (c->low >> 56));
-    else
-      c->code = (c->code << 8) | take(c);
-    c->low <<= 8;
-    c->range <<= 8;
-  }
+  size_t i = h->out_size;
+  while (++h->out[--i] == 0) {}
 }
 
 /* Narrow to [start, start + size) of a total whose share of the range
    is 'unit'. */
 static ALWAYS_INLINE void narrow_by(rws_contexts* h, coder* c, int mode, uint64_t start, uint64_t size, uint64_t unit)
 {
-  c->low += start * unit;
+  uint64_t below = start * unit;
+  if (mode == ENCODE) {
+    c->low += below;
+    if (c->low < below)
+      carry(h);
+  } else {
+    c->code -= below;
+  }
+
   c->range = size * unit;
-  settle(h, c, mode);
+  while (c->range < DIGIT_ROOM) {
+    if (mode == ENCODE) {
+      put(h, (uint8_t) (c->low >> 56));
+      c->low <<= 8;
+    } else {
+      c->code = (c->code << 8) | take(c);
+    }
+    c->range <<= 8;
+  }
 }
 
 /* Narrow to [start, start + size) of 'total'. */
@@ -684,7 +703,7 @@ static ALWAYS_INLINE void narrow(rws_contexts* h, coder* c, int mode, uint64_t s
 /* Where the decoder is in a total whose share of the range is 'unit'. */
 static ALWAYS_INLINE uint64_t target(const coder* c, uint64_t total, uint64_t unit)
 {
-  uint64_t t = (c->code - c->low) / unit;
+  uint64_t t = c->code / unit;
   return t < total ? t : total - 1;
 }
 
@@ -2061,7 +2080,9 @@ const uint32_t* rws_read_context_symbols(rws_reader* r, const rws_context_plan* 
   run(h, &k, h->symbols, shape->rows, &c, DECODE);
   h->most_contexts = 0;
   release_model(h);
-  if (c.at != shape->coded)
+
+  /* encode() ends with all the digits of 'low', which leave nothing over */
+  if (c.at != shape->coded || c.code != 0)
     rws_corrupt("invalid coded column");
 
   /* a writer uses every distinct value */

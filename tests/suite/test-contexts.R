@@ -653,6 +653,19 @@ test_that("a context with more numbers than it searches one at a time keeps a tr
   }
 })
 
+test_that("a reader refuses coded bytes that decode to a column but are not its own", {
+  # The numbers of a column are any in a range, and the writer gives the
+  # lowest. One more in the last digit still decodes to the same column.
+  symbols <- rep(0:1, 512L)
+  coded <- context_bytes(symbols, 2L)
+  expect_identical(read_context_stream(symbols, c(5L, 9L), coded = coded), c(5L, 9L)[symbols + 1L])
+
+  last <- length(coded)
+  expect_lt(as.integer(coded[last]), 255L)
+  coded[last] <- as.raw(as.integer(coded[last]) + 1L)
+  expect_error(read_context_stream(symbols, c(5L, 9L), coded = coded), "invalid coded column")
+})
+
 test_that("a model that has made as many contexts as it can makes no more", {
   # Every value of the first 760,000 rows is new, so each row makes three
   # contexts until there are 2^21. Then every other value is one of the
@@ -666,11 +679,11 @@ test_that("a model that has made as many contexts as it can makes no more", {
   expect_identical(read_context_stream(symbols, values, levels = 3L), x)
 
   # The bytes are the format's: a model that made more contexts codes
-  # them in 153,877 bytes, and one that stopped using those it has in
-  # 620,183, each other bytes.
+  # them in about 154 kB, and one that stopped using those it has in
+  # about 620 kB, each other bytes.
   coded <- context_bytes(symbols, length(values), 1L, 3L)
-  expect_length(coded, 385122L)
-  expect_identical(paste(.Call(rws:::r_rws_digest, coded), collapse = ""), "751f6d745ec75436")
+  expect_length(coded, 385034L)
+  expect_identical(paste(.Call(rws:::r_rws_digest, coded), collapse = ""), "a2b4501178a59832")
 })
 
 test_that("a reader refuses a model of more contexts than its coded bytes allow", {
@@ -712,15 +725,15 @@ test_that("a model with keys makes its last contexts in the order of the rows", 
   symbols <- match(x, values) - 1L
 
   coded <- context_bytes(symbols, length(values), 1L, list(k1, k2, k1 %% 7L))
-  expect_length(coded, 276647L)
-  expect_identical(paste(.Call(rws:::r_rws_digest, coded), collapse = ""), "782454341a37e79c")
+  expect_length(coded, 276554L)
+  expect_identical(paste(.Call(rws:::r_rws_digest, coded), collapse = ""), "ce2c2b07e593675c")
   before <- lapply(list(k1, k2, k1 %% 7L), plain_item)
   stream <- context_stream(symbols, values, picks = 3:1, coded = coded, before = before)
   expect_identical(rws_unserialize(stream), list(k1, k2, k1 %% 7L, x))
 
   coded <- context_bytes(symbols, length(values), 1L, list(k1, k2, NULL))
-  expect_length(coded, 276646L)
-  expect_identical(paste(.Call(rws:::r_rws_digest, coded), collapse = ""), "6b86b35ffd977811")
+  expect_length(coded, 276554L)
+  expect_identical(paste(.Call(rws:::r_rws_digest, coded), collapse = ""), "b2ad94caf01f3733")
   stream <- context_stream(symbols, values, picks = c(2L, 1L, 0L), coded = coded, before = before[1:2])
   expect_identical(rws_unserialize(stream), list(k1, k2, x))
 })
@@ -743,13 +756,13 @@ test_that("the contexts of keys found ahead lead on to the row before", {
 
   coded <- context_bytes(symbols, length(values), 1L, list(k1, NULL))
   expect_length(coded, 38L)
-  expect_identical(paste(.Call(rws:::r_rws_digest, coded), collapse = ""), "27c003118e7baf74")
+  expect_identical(paste(.Call(rws:::r_rws_digest, coded), collapse = ""), "b016d12cfb1e05d2")
   stream <- context_stream(symbols, values, picks = c(1L, 0L), coded = coded, before = before[1])
   expect_identical(rws_unserialize(stream), list(k1, x))
 
   coded <- context_bytes(symbols, length(values), 1L, list(k1, k2, NULL))
   expect_length(coded, 118L)
-  expect_identical(paste(.Call(rws:::r_rws_digest, coded), collapse = ""), "d06a130d1ab87b95")
+  expect_identical(paste(.Call(rws:::r_rws_digest, coded), collapse = ""), "3731a3e4cf0224ef")
   stream <- context_stream(symbols, values, picks = c(2L, 1L, 0L), coded = coded, before = before)
   expect_identical(rws_unserialize(stream), list(k1, k2, x))
 })

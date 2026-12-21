@@ -126,7 +126,14 @@ is not written (#557): a key of distinct ids makes a context on every
 row without costing a bit, so a model could otherwise take hundreds of
 MiB for a column of a few hundred bytes. At 00a7c0e, the 526 coded
 columns of `tools/workspaces.R` make at most 12.4. The range coder is
-Subbotin's, without carries, over 64 bits.
+Martin's of 1979, over 64 bits and in digits of a byte. The encoder adds
+a carry to the bytes it has already made, which stay in memory until the
+column is done, and the decoder keeps only how far the number it reads
+is above the encoder's.
+
+An earlier coder had no carries. In compact mode on clinical_trial,
+health_records and hospital_events, this one took 17 to 98 bytes less,
+and saves and loads took as long as before.
 
 ## The layout
 
@@ -161,8 +168,9 @@ more than 4,096 labels without bit 44; a model byte with another bit set
 or a weight of 8; more than three contexts; a key that is not in the
 history or has another number of rows; fewer than 8 coded bytes, or
 fewer than the rows need; a model that makes more than 256 contexts for
-each coded byte; coded bytes that the decoder ends before or after; and
-numbers that use more or fewer distinct values than the stream gave. It
+each coded byte; coded bytes that the decoder ends before or after, or
+that are a number other than the encoder's; and numbers that use more or
+fewer distinct values than the stream gave. It
 also rejects steps or differences in a stream without bit 45, on a
 vector that is not integer or double, or as the indices of a
 dictionary; a fourth and fifth bit of 3; and a difference whose key is

@@ -816,7 +816,8 @@ size_t rws_encode_sums(rws_writer* w, const uint8_t* data, size_t n, unsigned wi
    array lines up with. Evenly spaced positions can all be one row of a
    grid, such as the pole of a map, or a row that is missing; so can the
    low bits of a product, when 'size' is a power of two as the extents of
-   arrays often are. */
+   arrays often are. The second multiplier is from a hash by degski:
+   https://gist.github.com/degski/6e2069d6035ae04d5d6f64981c995ec2 */
 static size_t scatter(uint64_t index, size_t size)
 {
   uint64_t x = (index + 1) * UINT64_C(0x9E3779B97F4A7C15);
