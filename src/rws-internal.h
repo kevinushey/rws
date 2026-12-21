@@ -560,6 +560,21 @@ void rws_remember_context_indices(rws_histories* histories, const void* indices,
 void rws_snapshot_payloads(rws_histories* histories);
 void rws_free_histories(rws_histories* histories);
 
+/* How an atomic vector's elements are stored. These names are internal,
+   independent of the marker values in the stream. */
+typedef enum rws_layout {
+  RWS_LAYOUT_LITERAL,
+  RWS_LAYOUT_REFERENCE,
+  RWS_LAYOUT_TRANSPOSE,
+  RWS_LAYOUT_MATRIX,
+  RWS_LAYOUT_WIDE,
+  RWS_LAYOUT_SELECTION,
+  RWS_LAYOUT_ROW_MAP,
+  RWS_LAYOUT_MASK,
+  RWS_LAYOUT_CONTEXT,
+  RWS_LAYOUT_QR
+} rws_layout;
+
 /* ---- writer ---- */
 
 typedef enum rws_compression {
@@ -1426,7 +1441,7 @@ static inline R_xlen_t rws_get_count(rws_reader* r, size_t min_size)
 
 /* The lines of an earlier matrix that make up the one being read. */
 typedef struct rws_selection {
-  const uint8_t* source; /* NULL when the vector is not a selection */
+  const uint8_t* source;
   size_t lines;          /* rows, or columns, of the result */
   size_t source_lines;
   size_t across;         /* the extent that both matrices share */
