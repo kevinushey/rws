@@ -588,6 +588,17 @@ static inline SEXP string_at(const SEXP* const* pages, uint64_t id)
   return pages[id / RWS_PAGE_SIZE][id % RWS_PAGE_SIZE];
 }
 
+static void remember_string(rws_reader* r, SEXP string, uint32_t* previous)
+{
+  rws_id_table* table = &r->strings;
+  if (RWS_UNLIKELY(table->count == table->capacity))
+    grow_table(r, table);
+
+  if (previous != NULL)
+    *previous = (uint32_t) table->count;
+  SET_STRING_ELT(table->page, table->count++ % RWS_PAGE_SIZE, string);
+}
+
 static SEXP read_string_id(rws_reader* r, uint32_t* previous)
 {
   rws_reader_poll(r);
@@ -641,13 +652,7 @@ static SEXP read_string_id(rws_reader* r, uint32_t* previous)
     string = Rf_mkCharLenCE(data, (int) n, encoding);
   PROTECT(string);
 
-  rws_id_table* table = &r->strings;
-  if (RWS_UNLIKELY(table->count == table->capacity))
-    grow_table(r, table);
-
-  if (previous != NULL)
-    *previous = (uint32_t) table->count;
-  SET_STRING_ELT(table->page, table->count++ % RWS_PAGE_SIZE, string);
+  remember_string(r, string, previous);
   UNPROTECT(1);
   return string;
 }
@@ -877,6 +882,8 @@ static SEXP read_atomic(rws_reader* r, uint8_t tag, SEXPTYPE type, size_t elemen
       memcpy(data, source->data, size);
     if (r->block_versions & RWS_VERSION_REFERENCE_COLUMNS)
       rws_remember_reference(&r->histories, kind, data, size);
+    else if (rws_reference_is_key(&r->histories, kind, size))
+      r->unannounced_key = true;
     r->unpolled += size;
     rws_reader_poll(r);
   } else if (size != 0) {
@@ -1171,6 +1178,28 @@ static RWS_NOINLINE SEXP read_character(rws_reader* r, uint8_t tag)
   if (dictionary && !r->dictionaries)
     rws_corrupt("unexpected string dictionary");
   uint64_t length = rws_get_varint(r);
+  if (!dictionary && length == RWS_TIMESTAMP_MARKER) {
+    if (!(r->block_versions & RWS_VERSION_TIMESTAMPS) || rws_get_u8(r) != RWS_INT)
+      rws_corrupt("invalid timestamp vector");
+    SEXP seconds = PROTECT(read_atomic(r, RWS_INT, INTSXP, sizeof(int)));
+    R_xlen_t n = XLENGTH(seconds);
+    if (n > RWS_TIMESTAMP_MAX)
+      rws_corrupt("invalid timestamp length");
+    SEXP x = PROTECT(Rf_allocVector(STRSXP, n));
+    R_xlen_t id = begin(r, x, tag);
+    const int* values = INTEGER(seconds);
+    for (R_xlen_t i = 0; i < n; i++) {
+      r->unpolled += 19;
+      rws_reader_poll(r);
+      SEXP string = rws_timestamp_string(values[i]);
+      SET_STRING_ELT(x, i, string);
+      if (string != NA_STRING)
+        remember_string(r, string, NULL);
+    }
+    UNPROTECT(2);
+    finish_leaf(r, x, tag, id);
+    return x;
+  }
   bool deltas = !dictionary && length == RWS_STRING_DELTA_MARKER;
   if (deltas) {
     if (!(r->block_versions & RWS_VERSION_STRING_DELTAS))
@@ -1264,6 +1293,9 @@ static SEXP new_cell(uint8_t type)
 /* Read one run of cells, keeping the first alive until the caller links it. */
 static SEXP read_cells(rws_reader* r, uint8_t tag, SEXP* last)
 {
+  if (tag & (RWS_FLAG_ATTR | RWS_FLAG_S4))
+    rws_corrupt("invalid item flags");
+
   R_xlen_t n = rws_get_count(r, 2);
   if (n == 0)
     rws_corrupt("empty pairlist");
@@ -1292,6 +1324,8 @@ static SEXP read_cells(rws_reader* r, uint8_t tag, SEXP* last)
   SEXP cell = x;
   for (R_xlen_t i = 0; i < n; i++) {
     uint8_t flags = rws_get_u8(r);
+    if (flags & RWS_CELL_UNASSIGNED)
+      rws_corrupt("invalid pairlist cell flags");
     set_s4(cell, (flags & RWS_CELL_S4) != 0);
     if (flags >> RWS_CELL_NOTE_SHIFT)
       rws_set_cell_note(cell, flags >> RWS_CELL_NOTE_SHIFT, RWS_USE_CELLS);
@@ -2109,7 +2143,7 @@ static SEXP read_frame_cells(rws_reader* r, SEXP parent, uint8_t tag)
   SET_VECTOR_ELT(cells, 0, cell);
   SEXP env = rws_new_frame_env(cell, parent, RWS_USE_FRAME_CELLS);
   keep(r, env);
-  begin(r, env, tag | RWS_FLAG_SHARED);
+  begin(r, env, tag);
 
   for (R_xlen_t i = 0; i < n; i++) {
     uint8_t flags = rws_get_u8(r);
@@ -2205,7 +2239,7 @@ static SEXP read_named_frame(rws_reader* r, SEXP parent, uint8_t tag, uint8_t fl
 
   SEXP x = rws_new_env(parent, layout.size > 0, (int) layout.size);
   keep(r, x);
-  begin(r, x, tag | RWS_FLAG_SHARED);
+  begin(r, x, tag);
 
   read_bindings(r, x, n, layout.size > 0 ? &layout : NULL, R_NilValue);
   return x;
@@ -2219,7 +2253,7 @@ static RWS_NOINLINE SEXP read_env(rws_reader* r, uint8_t tag)
     rws_corrupt("invalid parent environment");
 
   SEXP x;
-  if (read_postorder_marker(r, tag | RWS_FLAG_SHARED, &x)) {
+  if (read_postorder_marker(r, tag, &x)) {
     release(r, 1);
     return x;
   }
@@ -2295,7 +2329,7 @@ static RWS_NOINLINE SEXP read_extptr(rws_reader* r, uint8_t tag)
   size_t reach = r->reach.n_pending;
   r->open_from = r->objects.count;
   keep(r, x);
-  begin(r, x, tag | RWS_FLAG_SHARED);
+  begin(r, x, tag);
 
   R_SetExternalPtrTag(x, read_item(r));
   R_SetExternalPtrProtected(x, read_item(r));
@@ -2314,7 +2348,7 @@ static RWS_NOINLINE SEXP read_weakref(rws_reader* r, uint8_t tag)
   size_t reach = r->reach.n_pending;
   r->open_from = r->objects.count;
   keep(r, x);
-  begin(r, x, tag | RWS_FLAG_SHARED);
+  begin(r, x, tag);
 
   finish(r, x, tag, -1);
   r->open_from = outer;
@@ -2638,7 +2672,8 @@ static SEXP read_item(rws_reader* r)
 
   uint8_t tag = rws_get_u8(r);
 
-  switch (tag & RWS_KIND_MASK) {
+  /* The whole tag: a writer gives these kinds no flags (#556). */
+  switch (tag) {
   case RWS_NULL:
     return R_NilValue;
   case RWS_REF:
@@ -2663,8 +2698,13 @@ static SEXP read_item(rws_reader* r)
 
   R_CheckStack();
 
+  /* A break is for flags that no writer gives the kind: see "An item
+     starts with a tag byte" in rws-format.h, and always_shared() in
+     rws-write.c. */
   switch (tag & RWS_KIND_MASK) {
   case RWS_SYMBOL:
+    if (tag != (RWS_SYMBOL | RWS_FLAG_SHARED))
+      break;
     return read_symbol(r);
   case RWS_LGL:
     return read_atomic(r, tag, LGLSXP, sizeof(int));
@@ -2686,18 +2726,30 @@ static SEXP read_item(rws_reader* r)
   case RWS_PAIRLIST:
     return read_pairlist(r, tag);
   case RWS_PROMISE:
+    if (!(tag & RWS_FLAG_SHARED))
+      break;
     return read_promise(r, tag);
   case RWS_CLOSURE:
     return read_closure(r, tag);
   case RWS_ENV:
+    if (!(tag & RWS_FLAG_SHARED))
+      break;
     return read_env(r, tag);
   case RWS_NAMESPACE:
+    if (tag != (RWS_NAMESPACE | RWS_FLAG_SHARED))
+      break;
     return read_namespace(r);
   case RWS_PACKAGE_ENV:
+    if (tag != (RWS_PACKAGE_ENV | RWS_FLAG_SHARED))
+      break;
     return read_package_env(r);
   case RWS_EXTPTR:
+    if (!(tag & RWS_FLAG_SHARED))
+      break;
     return read_extptr(r, tag);
   case RWS_WEAKREF:
+    if (!(tag & RWS_FLAG_SHARED))
+      break;
     return read_weakref(r, tag);
   case RWS_OBJECT:
     return read_bare_object(r, tag);
@@ -2706,14 +2758,21 @@ static SEXP read_item(rws_reader* r)
   case RWS_SAME_DATA:
     return read_same_data(r, tag);
   case RWS_NATIVE:
+    if (tag != (RWS_NATIVE | RWS_FLAG_SHARED))
+      break;
     return read_native(r);
   case RWS_CUSTOM:
     return read_custom(r, tag);
-  default:
+  case RWS_END:
     if (tag == RWS_ITEM_ESCAPE)
       rws_corrupt("unannounced extended item");
     rws_corrupt("unknown item kind");
+  default:
+    /* a kind of the first switch */
+    break;
   }
+
+  rws_corrupt("invalid item flags");
 }
 
 /* ---- entry points ---- */

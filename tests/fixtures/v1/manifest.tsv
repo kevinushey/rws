@@ -47,4 +47,6 @@ shared-dictionaries.rws	b0b1bcc	balanced	627a0bae9d98f445741064207f2923b2	One-co
 integer-groups.rws	b0b1bcc	compact	076e77e8a1f526d0135d457dc0169b51	Integers written as they are in the groups of an earlier key
 reference-contexts.rws	b0b1bcc	compact	9903cf3abfe8cc3b28c0a39f1a7d1ef9	A column coded from the context of a payload reference to a key that 24 vectors had taken out of the context history, without bit 29
 column-order.rws	d936d1b	compact	63da292b775586390271551849b3d23f	A schedule and delay before the actual value they predict, with the column order restored on read
+timestamps.rws	8b591dd	compact	2caaae3f2b92df140aed21bfd4283f04	Fixed-width timestamps in integer seconds
+adjacent.rws	d22caff	compact	c65c5f0836d75149cbabb98b10a2ca3e	Adjacent integer columns with corrections, missing counts and differences beyond the signed range
 decimal-prediction.rws	6c1933d	balanced	a104a54cb7b27ee024cd3457f722aa01	Adjacent prices at scale two with repeated missing values

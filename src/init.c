@@ -177,10 +177,39 @@ static SEXP r_rws_exact_division(void)
   return Rf_ScalarLogical(RWS_EXACT_DIVISION);
 }
 
-/* Whether this build replays QR matrices, and reads those that are. */
+/* Whether this build replays QR matrices whose steps round twice, and
+   those whose steps round once, and reads those that are. */
 static SEXP r_rws_qr_exact(void)
 {
-  return Rf_ScalarLogical(rws_qr_exact());
+  SEXP exact = Rf_allocVector(LGLSXP, 2);
+  LOGICAL(exact)[0] = rws_qr_exact(false);
+  LOGICAL(exact)[1] = rws_qr_exact(true);
+  return exact;
+}
+
+/* Sets the machine that the fused steps of a replay are computed as on: 0
+   this one, 1 one whose processor has no FMA instructions, 2 one whose
+   fma() rounds twice. Returns what it was. */
+static SEXP r_rws_qr_test_machine(SEXP machine)
+{
+  int value = Rf_asInteger(machine);
+  if (value < RWS_QR_THIS_MACHINE || value > RWS_QR_FMA_ROUNDS_TWICE)
+    Rf_error("'machine' must be 0, 1 or 2");
+
+  return Rf_ScalarInteger((int) rws_qr_test_machine((rws_qr_machine) value));
+}
+
+/* fma(x, y, z) of each element, as the fused steps of a replay compute it. */
+static SEXP r_rws_qr_fma(SEXP x, SEXP y, SEXP z)
+{
+  if (TYPEOF(x) != REALSXP || TYPEOF(y) != REALSXP || TYPEOF(z) != REALSXP ||
+      XLENGTH(y) != XLENGTH(x) || XLENGTH(z) != XLENGTH(x))
+    Rf_error("'x', 'y' and 'z' must be double vectors of one length");
+
+  SEXP out = PROTECT(Rf_allocVector(REALSXP, XLENGTH(x)));
+  rws_qr_fma(REAL(x), REAL(y), REAL(z), REAL(out), (size_t) XLENGTH(x));
+  UNPROTECT(1);
+  return out;
 }
 
 /* The names of the internals of R's that rws can do without. */
@@ -656,6 +685,40 @@ static SEXP r_rws_context_bytes(SEXP symbols, SEXP distinct, SEXP model, SEXP le
 }
 
 /*
+ * The first 'count' ids whose contexts at the first level of a key start
+ * in the first 1/256 of a context table, with the seed as it is.
+ */
+static SEXP r_rws_clustered_context_ids(SEXP count)
+{
+  int n = Rf_asInteger(count);
+  if (n == NA_INTEGER || n < 0)
+    Rf_error("'count' must be a count");
+
+  SEXP result = PROTECT(Rf_allocVector(INTSXP, n));
+  rws_context_clustered_ids((uint32_t*) INTEGER(result), (size_t) n);
+  UNPROTECT(1);
+  return result;
+}
+
+/*
+ * The seed of the tables of values, as eight bytes, set to 'seed' unless
+ * that is NULL. Between calls only: a table keeps its entries where the
+ * seed put them.
+ */
+static SEXP r_rws_hash_seed(SEXP seed)
+{
+  SEXP result = Rf_allocVector(RAWSXP, sizeof(rws_hash_seed));
+  memcpy(RAW(result), &rws_hash_seed, sizeof(rws_hash_seed));
+  if (seed == R_NilValue)
+    return result;
+
+  if (TYPEOF(seed) != RAWSXP || XLENGTH(seed) != (R_xlen_t) sizeof(rws_hash_seed))
+    Rf_error("'seed' must be NULL or eight bytes");
+  memcpy(&rws_hash_seed, RAW(seed), sizeof(rws_hash_seed));
+  return result;
+}
+
+/*
  * The bytes of 'bytes' from 'source_offset' on, shuffled as elements of
  * 'width' bytes, or put back from that. They are written 'dest_offset'
  * bytes into the result, so that a test chooses how what is read and what
@@ -824,6 +887,8 @@ static const R_CallMethodDef call_methods[] = {
   { "r_rws_digest", (DL_FUNC) &r_rws_digest, 1 },
   { "r_rws_exact_division", (DL_FUNC) &r_rws_exact_division, 0 },
   { "r_rws_qr_exact", (DL_FUNC) &r_rws_qr_exact, 0 },
+  { "r_rws_qr_test_machine", (DL_FUNC) &r_rws_qr_test_machine, 1 },
+  { "r_rws_qr_fma", (DL_FUNC) &r_rws_qr_fma, 3 },
   { "r_rws_optional_internals", (DL_FUNC) &r_rws_optional_internals, 0 },
   { "r_rws_hide_internals", (DL_FUNC) &r_rws_hide_internals, 1 },
   { "r_rws_restore_internals", (DL_FUNC) &r_rws_restore_internals, 1 },
@@ -841,6 +906,8 @@ static const R_CallMethodDef call_methods[] = {
   { "r_rws_unpack", (DL_FUNC) &r_rws_unpack, 3 },
   { "r_rws_zstd_frame", (DL_FUNC) &r_rws_zstd_frame, 2 },
   { "r_rws_context_bytes", (DL_FUNC) &r_rws_context_bytes, 4 },
+  { "r_rws_clustered_context_ids", (DL_FUNC) &r_rws_clustered_context_ids, 1 },
+  { "r_rws_hash_seed", (DL_FUNC) &r_rws_hash_seed, 1 },
   { "r_rws_native_encoding", (DL_FUNC) &r_rws_native_encoding, 1 },
   { "r_rws_c_setlocale", (DL_FUNC) &r_rws_c_setlocale, 1 },
   { NULL, NULL, 0 }

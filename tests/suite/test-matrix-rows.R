@@ -232,30 +232,6 @@ test_that("a one-column dictionary stores its values in order and each row's pla
   }
 })
 
-# 'count' words h that the dictionaries' hash multiplier C takes to
-# consecutive numbers, so that the top bits of h * C, which pick a slot,
-# are the same for all of them: h = h0 + j * C^-1 modulo 2^64. Words are
-# rows of four 16-bit limbs, least significant first, which keeps every
-# product exact.
-hash_multiples <- function(count) {
-  inverse <- c(0x733d, 0x9937, 0x83e1, 0xf1de)
-  start <- c(0xdef1, 0x9abc, 0x5678, 0x1234)
-  j <- seq_len(count) - 1
-  h <- matrix(0, count, 4L)
-  carry <- 0
-  for (i in 1:4) {
-    sum <- start[i] + j * inverse[i] + carry
-    h[, i] <- sum %% 65536
-    carry <- sum %/% 65536
-  }
-  h
-}
-
-limbs_as_doubles <- function(limbs) {
-  limbs <- as.vector(t(limbs))
-  readBin(as.raw(rbind(limbs %% 256, limbs %/% 256)), "double", length(limbs) / 4, endian = "little")
-}
-
 # 'count' doubles whose keys the one-column dictionary's hash multiplies
 # to consecutive numbers, so that all of them start in the same slot.
 # A key k is mixed to h = k ^ (k >> 32) and multiplied by C.

@@ -527,6 +527,19 @@ in the original table of strings. After 90001 the reader needs just
 the steps 1, 3 and 1 to recover the IDs. The names themselves can
 look completely unrelated.
 
+### Count seconds between dates
+
+**Timestamp strings** (`RWS_TIMESTAMPS`) have the exact layout
+`YYYY-MM-DD HH:MM:SS`. The strings `1969-12-31 23:59:59` and
+`1970-01-01 00:00:00` become the integers -1 and 0. The writer
+counts 86,400 seconds per day so the result is independent of the
+local time zone. Missing strings use the missing integer.
+
+Balanced and compact modes try this on columns with many different
+timestamps. If any entry has an invalid date, fractional seconds or
+a value outside the signed integer range, the whole column keeps its
+ordinary string encoding.
+
 ### Group similar bytes
 
 **String planes** (`RWS_STRING_PLANES`) apply byte shuffling to
@@ -573,6 +586,20 @@ Flags          TRUE   TRUE   FALSE
 Now the measurements can use decimal packing and the flags have
 only two values. A map tells the reader where each field belongs
 among the names, labels and other parts of the records.
+
+**Adjacent columns** (`RWS_ADJACENT`) use this map when a table has
+one short integer column per day. A count often stays still for several
+days and sometimes goes down after a correction.
+
+```
+              Mon    Tue    Wed    Thu
+Counts       1500   1500   1504   1503
+On disk      1500      0      4     -1
+```
+
+The reader adds the changes along the row, then uses the map to put
+each count back in its original column. The additions wrap at 32 bits,
+so even a missing count survives the trip exactly.
 
 ## Can we recover a whole vector or matrix?
 

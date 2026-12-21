@@ -383,6 +383,8 @@ test_that("compact enables the other size optimizations by default", {
   source("fixtures/values.R", local = TRUE)
   cases <- list(
     RWS_COLUMN_ORDER = fixture_column_order(),
+    RWS_TIMESTAMPS = fixture_timestamps(),
+    RWS_ADJACENT = fixture_adjacent(),
     RWS_DECIMAL_PREDICTION = fixture_decimal_prediction(),
     RWS_PALETTE = sample(runif(1000L), 32768L, TRUE),
     RWS_ORDERED = 1.7e9 + cumsum(rexp(32768, 10)),

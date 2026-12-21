@@ -88,6 +88,8 @@ rws_header rws_decode_header(rws_reader* r)
     rws_corrupt("scattered changes require derived columns");
   if ((extensions & RWS_VERSION_CONTEXT_STEPS) && !(extensions & RWS_VERSION_CONTEXTS))
     rws_corrupt("coded steps require coded columns");
+  if ((extensions & RWS_VERSION_ADJACENT) && !(extensions & RWS_VERSION_RECORDS))
+    rws_corrupt("adjacent columns require record blocks");
   if ((extensions & RWS_VERSION_PREFIX_RUNS) && !(extensions & RWS_VERSION_PREFIX))
     rws_corrupt("prefix runs require text prefixes");
   if ((extensions & RWS_VERSION_MAPPED_KEYS) &&
@@ -220,7 +222,7 @@ rws_features rws_block_version(const rws_encoding* best, const rws_packing* plan
   if (best->codec == RWS_CODEC_STRING_PLANES)
     version = RWS_VERSION_STRING_PLANES;
   if (best->codec == RWS_CODEC_RECORDS)
-    version = RWS_VERSION_RECORDS;
+    version = RWS_VERSION_RECORDS | (best->data[0] & RWS_RECORD_ADJACENT ? RWS_VERSION_ADJACENT : 0);
   return version;
 }
 
