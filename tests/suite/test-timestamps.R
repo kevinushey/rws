@@ -167,3 +167,20 @@ test_that("a timestamp trial needs more than half the entries to be distinct", {
   s[10000L] <- 5000L
   check(s, TRUE)
 })
+
+test_that("at least 24 sampled timestamps must be new and nonmissing", {
+  scope_envvars(compression_switches, RWS_DEDUP_PAYLOADS = 1)
+  s <- 0:8191
+  x <- sprintf("2023-01-01 %02d:%02d:%02d", s %/% 3600L, s %/% 60L %% 60L, s %% 60L)
+  seconds <- 1672531200L + s
+  for (k in 8:9) {
+    at <- seq.int(1L, by = 256L, length.out = k)
+    known <- list(x[at], seconds, x)
+    missing <- list(replace(seconds, at, NA_integer_), replace(x, at, NA_character_))
+    for (input in list(known, missing)) {
+      bytes <- rws_serialize(input, "balanced")
+      expect_identical(has_feature(bytes, "timestamps"), k == 8L)
+      expect_identical(rws_unserialize(bytes), input)
+    }
+  }
+})
