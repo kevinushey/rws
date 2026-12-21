@@ -38,9 +38,9 @@ wrapper_registry$extend <- function(previous) {
 #' rws checks each object it writes, including list elements, attributes
 #' and workspace bindings. Multiple references to one object share one
 #' call to each method. A save that runs out of memory for compression
-#' starts again without it, and then calls `wrap` again. Only one explicit
-#' pair can be registered per class. Unregister the old pair before
-#' replacing it.
+#' starts again without it, and then calls `wrap` again. Only one
+#' explicit pair can be registered per class. Unregister the old pair
+#' before replacing it.
 #'
 #' rws writes the result of `wrap` as an ordinary item. It can contain
 #' other objects with wrappers, but it must not lead back to the original
