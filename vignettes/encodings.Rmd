@@ -409,7 +409,9 @@ example, a census block code starts with its tract code. If every row
 matches, the writer can store just the remaining one to four digits
 as integers, together with their common width. It samples the first
 eight character columns of an eligible data frame and looks for a
-drop in the number of distinct values. Missing values, encoding marks
+drop in the number of distinct values. It keeps dictionaries with
+context-coded indices. For ordinary dictionaries the suffix blocks
+must beat the predicted indices alone. Missing values, encoding marks
 or nondecimal bytes rule out the pair. The writer snapshots the prefix
 columns in at most 16 MiB of string pointers per frame. Its suffix
 buffer uses four bytes per row, at most 8 MiB. The reader rebuilds each string

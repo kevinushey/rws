@@ -74,7 +74,7 @@ smaller. Compact mode can also write related columns closer together
 or put a predictor first, restoring their original positions on read.
 If one character column holds the first digits of another, the writer
 can also put the shorter codes first and save only the remaining digits.
-This reduced the commuting workspace by 17%. Set `RWS_COLUMN_PREFIXES=0`
+This reduced the commuting workspace by 24%. Set `RWS_COLUMN_PREFIXES=0`
 to skip this trial, `RWS_COLUMN_ORDER=0` to skip both reordering and
 prefixes, `RWS_CONTEXT_STEPS=0` to skip steps and differences, or
 `RWS_CONTEXTS=0` to skip all of these trials.

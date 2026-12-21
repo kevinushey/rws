@@ -1202,6 +1202,69 @@ static bool coded_labels(rws_writer* w, const SEXP* strings, R_xlen_t n, const S
   return chunks == SIZE_MAX || (chunks > kept && rws_context_saves(coded, chunks - kept, (size_t) n));
 }
 
+/* A fixed-width decimal suffix, including leading zeros. Limit the
+   alphabet so the native encoding and the byte length agree on read. */
+static int suffix_value(SEXP value, SEXP prefix, int width)
+{
+  int n = LENGTH(prefix);
+  const char* bytes = CHAR(value);
+  if (!rws_decimal_prefix(prefix) || LENGTH(value) != n + width ||
+      Rf_getCharCE(value) != CE_NATIVE || memcmp(bytes, CHAR(prefix), n) != 0)
+    return -1;
+  int number = 0;
+  for (int i = n; i < n + width; i++) {
+    unsigned digit = bytes[i] - '0';
+    if (digit > 9)
+      return -1;
+    number = 10 * number + (int) digit;
+  }
+  return number;
+}
+
+/* Each suffix is an integer, not a string id. Keep full codes out of
+   the string table too: their next literal use will assign their ids. */
+static bool write_suffixes(
+  rws_writer* w,
+  const SEXP* strings,
+  R_xlen_t n,
+  uint8_t tag,
+  unsigned source,
+  size_t rival
+)
+{
+  SEXP saved = VECTOR_ELT(w->filling->sources, source);
+  /* An earlier attribute may have turned the source into a reference. */
+  if (saved == R_NilValue || XLENGTH(saved) != n)
+    return false;
+  const SEXP* prefixes = STRING_PTR_RO(saved);
+  int width = LENGTH(strings[0]) - LENGTH(prefixes[0]);
+  if (width < 1 || width > RWS_SUFFIX_DIGITS)
+    return false;
+  int* values = rws_writer_plan(w, (size_t) n * sizeof(int));
+  for (R_xlen_t i = 0; i < n; i++) {
+    values[i] = suffix_value(strings[i], prefixes[i], width);
+    if (values[i] < 0)
+      return false;
+  }
+  size_t size = (size_t) n * sizeof(int);
+  if (rival != SIZE_MAX) {
+    /* At most ten bytes of marker, four of length and two for source
+       and width. Keep the same savings margin as a coded dictionary. */
+    size_t cost = rws_payload_cost(w, (const uint8_t*) values, size, sizeof(int), rival);
+    if (!rws_context_saves(cost + 16, rival, (size_t) n))
+      return false;
+  }
+  w->versions |= RWS_VERSION_COLUMN_PREFIXES;
+  rws_put_u8(w, tag);
+  rws_put_varint(w, RWS_COLUMN_PREFIX_MARKER);
+  rws_put_varint(w, (uint64_t) n);
+  rws_put_u8(w, (uint8_t) source);
+  rws_put_u8(w, (uint8_t) width);
+  rws_writer_flush(w, 1);
+  rws_matrix_blocks(w, (const uint8_t*) values, size, sizeof(int));
+  return true;
+}
+
 /*
  * A column of labels can be the first few strings of the stream, or
  * come after millions of others. Give it indices of its own so they
@@ -1289,6 +1352,21 @@ static bool write_dictionary(rws_writer* w, const SEXP* strings, R_xlen_t n, uin
   if (large)
     use = coded_labels(w, strings, n, order, distinct, labels);
 
+  /* A column of a table can have its indices coded from the columns
+     before it (#476). */
+  bool coded = use && column && (large || rws_plan_context_indices(w, strings, (size_t) n, table, distinct));
+
+  /* Keep a winning coded dictionary. Otherwise the suffixes must beat
+     even the predicted indices without charging for their labels. */
+  if (use && !coded && column && w->filling->prefix && rws_context_labels(w, (size_t) n) &&
+      write_suffixes(w, strings, n, tag, w->filling->prefix - 1, rws_planned_index_blocks(w))) {
+    if (w->stats != NULL)
+      w->stats->values[RWS_STAT_dict_cost]++;
+    UNPROTECT(1);
+    resume_polling(w);
+    return true;
+  }
+
   if (w->stats != NULL) {
     if (distinct <= 1) {
       w->stats->values[RWS_STAT_dict_single]++;
@@ -1304,10 +1382,6 @@ static bool write_dictionary(rws_writer* w, const SEXP* strings, R_xlen_t n, uin
       w->stats->values[RWS_STAT_dict_index_estimate] += ((uint64_t) n * bits + 7) / 8;
     }
   }
-
-  /* A column of a table can have its indices coded from the columns
-     before it (#476). */
-  bool coded = use && column && (large || rws_plan_context_indices(w, strings, (size_t) n, table, distinct));
 
   if (use) {
     w->flags |= RWS_HEADER_DICTIONARIES;
@@ -1540,54 +1614,6 @@ static void write_strings(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_
   w->size = (size_t) (out - w->buffer);
 }
 
-/* A fixed-width decimal suffix, including leading zeros. Limit the
-   alphabet so the native encoding and the byte length agree on read. */
-static int suffix_value(SEXP value, SEXP prefix, int width)
-{
-  int n = LENGTH(prefix);
-  const char* bytes = CHAR(value);
-  if (!rws_decimal_prefix(prefix) || LENGTH(value) != n + width ||
-      Rf_getCharCE(value) != CE_NATIVE || memcmp(bytes, CHAR(prefix), n) != 0)
-    return -1;
-  int number = 0;
-  for (int i = n; i < n + width; i++) {
-    unsigned digit = bytes[i] - '0';
-    if (digit > 9)
-      return -1;
-    number = 10 * number + (int) digit;
-  }
-  return number;
-}
-
-/* Each suffix is an integer, not a string id. Keep full codes out of
-   the string table too: their next literal use will assign their ids. */
-static bool write_suffixes(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_t tag, unsigned source)
-{
-  SEXP saved = VECTOR_ELT(w->filling->sources, source);
-  /* An earlier attribute may have turned the source into a reference. */
-  if (saved == R_NilValue || XLENGTH(saved) != n)
-    return false;
-  const SEXP* prefixes = STRING_PTR_RO(saved);
-  int width = LENGTH(strings[0]) - LENGTH(prefixes[0]);
-  if (width < 1 || width > RWS_SUFFIX_DIGITS)
-    return false;
-  int* values = rws_writer_plan(w, (size_t) n * sizeof(int));
-  for (R_xlen_t i = 0; i < n; i++) {
-    values[i] = suffix_value(strings[i], prefixes[i], width);
-    if (values[i] < 0)
-      return false;
-  }
-  w->versions |= RWS_VERSION_COLUMN_PREFIXES;
-  rws_put_u8(w, tag);
-  rws_put_varint(w, RWS_COLUMN_PREFIX_MARKER);
-  rws_put_varint(w, (uint64_t) n);
-  rws_put_u8(w, (uint8_t) source);
-  rws_put_u8(w, (uint8_t) width);
-  rws_writer_flush(w, 1);
-  rws_matrix_blocks(w, (const uint8_t*) values, (size_t) n * sizeof(int), sizeof(int));
-  return true;
-}
-
 /* 'elements' as for write_atomic() */
 static void write_character(rws_writer* w, SEXP x, SEXP elements, uint8_t tag, bool column)
 {
@@ -1609,8 +1635,9 @@ static void write_character(rws_writer* w, SEXP x, SEXP elements, uint8_t tag, b
   const SEXP* strings = STRING_PTR_RO(elements);
   rws_category(w, RWS_STAT_character);
   unsigned prefix = column ? w->filling->prefix : 0;
-  if (!w->blocks || ((!prefix || !write_suffixes(w, strings, n, tag, prefix - 1)) &&
-                     !write_dictionary(w, strings, n, tag, column) && !write_chunks(w, strings, n, tag)))
+  if (!w->blocks || (!write_dictionary(w, strings, n, tag, column) &&
+                     (!prefix || !write_suffixes(w, strings, n, tag, prefix - 1, SIZE_MAX)) &&
+                     !write_chunks(w, strings, n, tag)))
     write_strings(w, strings, n, tag);
   rws_category(w, RWS_STAT_metadata);
 

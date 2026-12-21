@@ -39,8 +39,9 @@ test_that("suffixes preserve shared columns, attributes and later string referen
 test_that("both sources can move ahead of their codes across multiple blocks", {
   scope_envvars(compression_switches)
   k <- fixture_keys(70001L)
-  p <- sprintf("%06d", k %% 257L)
-  q <- sprintf("%08d", k %% 211L)
+  # Enough full codes to outgrow the local dictionary on each side.
+  p <- sprintf("%06d", k %% 2003L)
+  q <- sprintf("%08d", k %% 2013L)
   a <- paste0(p, k %% 10L)
   b <- paste0(q, sprintf("%03d", k %% 31L))
   x <- data.frame(a, b, p, q, stringsAsFactors = FALSE)
@@ -201,6 +202,21 @@ test_that("a prefix that already predicts the code keeps its dictionary indices"
   tract <- sprintf("%03d", k)
   block <- paste0(tract, sprintf("%02d", k %% 64L))
   x <- data.frame(tract, block, stringsAsFactors = FALSE)
+  bytes <- rws_serialize(x, "compact")
+  Sys.setenv(RWS_COLUMN_PREFIXES = 0)
+  expect_identical(bytes, rws_serialize(x, "compact"))
+  expect_false(has_feature(bytes, "column_prefixes"))
+  expect_identical(rws_unserialize(bytes), x)
+})
+
+test_that("a separate key can predict the dictionary better than a suffix", {
+  scope_envvars(compression_switches)
+  set.seed(127)
+  n <- 131072L
+  key <- c(0:511, sample(0:511, n - 512L, TRUE))
+  tract <- sprintf("%02d", key %/% 100L)
+  block <- sprintf("%04d", key)
+  x <- data.frame(key, tract, block, stringsAsFactors = FALSE)
   bytes <- rws_serialize(x, "compact")
   Sys.setenv(RWS_COLUMN_PREFIXES = 0)
   expect_identical(bytes, rws_serialize(x, "compact"))
