@@ -260,11 +260,16 @@ test_that("a later column can reuse the same indices under different labels", {
   block <- paste0(tract, sprintf("%03d", sample(0:999, length(tract), TRUE)))
   x <- data.frame(tract, block, stringsAsFactors = FALSE)
   expect_true(has_feature(rws_serialize(x, "compact"), "column_prefixes"))
-  x$zone <- paste0("zone-", block)
-  bytes <- rws_serialize(x, "compact")
-  Sys.setenv(RWS_COLUMN_PREFIXES = 0)
-  expect_identical(bytes, rws_serialize(x, "compact"))
-  expect_identical(rws_unserialize(bytes), x)
+  ids <- match(block, unique(block)) - 1L
+  for (zone in list(paste0("zone-", block), ids, as.double(ids))) {
+    x$zone <- zone
+    Sys.setenv(RWS_COLUMN_PREFIXES = 0)
+    plain <- rws_serialize(x, "compact")
+    Sys.unsetenv("RWS_COLUMN_PREFIXES")
+    bytes <- rws_serialize(x, "compact")
+    expect_identical(bytes, plain)
+    expect_identical(rws_unserialize(bytes), x)
+  }
 })
 
 test_that("a separate key can predict the dictionary better than a suffix", {
@@ -279,6 +284,14 @@ test_that("a separate key can predict the dictionary better than a suffix", {
   Sys.setenv(RWS_COLUMN_PREFIXES = 0)
   expect_identical(bytes, rws_serialize(x, "compact"))
   expect_false(has_feature(bytes, "column_prefixes"))
+  expect_identical(rws_unserialize(bytes), x)
+
+  # The first pair already has a key. Leave the move for the second.
+  Sys.unsetenv("RWS_COLUMN_PREFIXES")
+  area <- sprintf("%07d", sample.int(n))
+  x <- data.frame(key, block, tract, code = paste0(area, "1"), area, stringsAsFactors = FALSE)
+  bytes <- rws_serialize(x, "compact")
+  expect_true(has_feature(bytes, "column_prefixes"))
   expect_identical(rws_unserialize(bytes), x)
 })
 

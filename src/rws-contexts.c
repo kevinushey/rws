@@ -955,6 +955,19 @@ static void encode(rws_contexts* h, const coding* k, uint32_t* symbols, size_t n
 #define MARGIN 16
 #define ROW_MARGIN 64
 
+/* Number a column by first use, including when comparing it with a
+   dictionary before deciding the column order. */
+static inline uint32_t value_number(table64* seen, const uint8_t* data, unsigned width)
+{
+  uint64_t bits = 0;
+  memcpy(&bits, data, width);
+  bool inserted = false;
+  uint32_t* number = find(seen, bits, true, &inserted);
+  if (inserted)
+    *number = (uint32_t) (seen->count - 1);
+  return *number;
+}
+
 /*
  * Number the 'n' elements of 'width' bytes by first use, into h->symbols,
  * with the row of each number's first use in h->firsts. Doubles are told
@@ -970,17 +983,13 @@ static size_t number_values(rws_contexts* h, const uint8_t* data, size_t n, unsi
   empty_table(seen);
   size_t distinct = 0;
   for (size_t i = 0; i < n; i++) {
-    uint64_t bits = 0;
-    memcpy(&bits, data + i * width, width);
-    bool inserted = false;
-    uint32_t* number = find(seen, bits, true, &inserted);
-    if (inserted) {
+    uint32_t number = value_number(seen, data + i * width, width);
+    if (number == distinct) {
       if (distinct == limit)
         return 0;
-      h->firsts[distinct] = (uint32_t) i;
-      *number = (uint32_t) distinct++;
+      h->firsts[distinct++] = (uint32_t) i;
     }
-    h->symbols[i] = *number;
+    h->symbols[i] = number;
   }
   return distinct;
 }
@@ -1493,6 +1502,25 @@ static bool difference_order(rws_writer* w, const SEXP* columns, unsigned at, si
 static unsigned column_width(SEXP x)
 {
   return TYPEOF(x) == STRSXP ? sizeof(SEXP) : TYPEOF(x) == REALSXP ? 8 : 4;
+}
+
+/* A dictionary can predict another column and be predicted by it when
+   both have the same first-use indices, whatever their storage types.
+   Stop at the first mismatch, as soon as either column differs. */
+bool rws_same_indices(rws_writer* w, const SEXP* strings, SEXP other)
+{
+  const rws_table* codes = &w->dictionary;
+  table64* seen = &contexts_of(&w->histories)->lookup;
+  empty_table(seen);
+  unsigned width = column_width(other);
+  const uint8_t* data = DATAPTR_RO(other);
+  R_xlen_t n = XLENGTH(other);
+  for (R_xlen_t i = 0; i < n; i++) {
+    uint32_t id = value_number(seen, data + i * width, width);
+    if (id != codes->ids[rws_table_find(codes, strings[i])])
+      return false;
+  }
+  return true;
 }
 
 /* Mark stretches of case-level attributes between event-level columns.

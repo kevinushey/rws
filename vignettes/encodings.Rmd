@@ -409,8 +409,8 @@ example, a census block code starts with its tract code. If every row
 matches, the writer can store just the remaining one to four digits
 as integers, together with their common width. It checks up to eight
 character columns, skipping columns linked by an attribute. It keeps
-dictionaries with context-coded indices or with the same indices as
-another character column, even if the labels differ. For other local
+dictionaries with context-coded indices or with the same first-use
+indices as another column, even if the labels differ. For other local
 dictionaries the suffixes must beat the predicted indices alone.
 Without a dictionary the writer compares
 the compressed suffixes, including their header, with the estimated

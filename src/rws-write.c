@@ -1918,15 +1918,6 @@ typedef struct {
   uint8_t source[PREFIX_COLUMNS];
 } prefix_plan;
 
-static inline uint32_t first_use_id(rws_table* table, SEXP label)
-{
-  bool inserted;
-  uint32_t* id = rws_table_insert(table, label, &inserted);
-  if (inserted)
-    *id = (uint32_t) (table->count - 1);
-  return *id;
-}
-
 /* An ordinary dictionary can predict a sibling with different labels
    but identical indices. A copy here or in the enclosing list can use
    string deltas only if the first occurrence assigns ids. */
@@ -1939,19 +1930,13 @@ static bool reuses_codes(rws_writer* w, SEXP x, SEXP list, bool frame)
   R_xlen_t n = XLENGTH(x);
   for (R_xlen_t i = 0; i < XLENGTH(list); i++) {
     SEXP y = VECTOR_ELT(list, i);
-    if (x == y || TYPEOF(y) != STRSXP || ALTREP(y) || XLENGTH(y) != n)
+    if (x == y)
       continue;
-    const SEXP* other = STRING_PTR_RO(y);
-    if (w->policy.try_string_deltas && shared_pairs(codes, other, n, false))
+    if (frame && codes->count <= RWS_DICTIONARY_MAX && rws_same_indices(w, strings, y))
       return true;
-    if (frame && codes->count <= RWS_DICTIONARY_MAX) {
-      rws_table_reset(&w->regions, 10);
-      R_xlen_t j = 0;
-      while (j < n && first_use_id(&w->regions, other[j]) == codes->ids[rws_table_find(codes, strings[j])])
-        j++;
-      if (j == n)
-        return true;
-    }
+    if (w->policy.try_string_deltas && TYPEOF(y) == STRSXP && !ALTREP(y) &&
+        XLENGTH(y) == n && shared_pairs(codes, STRING_PTR_RO(y), n, false))
+      return true;
   }
   return false;
 }
@@ -1970,7 +1955,10 @@ static bool useful_prefix(rws_writer* w, SEXP frame, SEXP value, SEXP prefix)
   for (R_xlen_t i = 0; i < n; i++) {
     if (suffix_value(strings[i], prefixes[i], width) < 0)
       return false;
-    first_use_id(codes, strings[i]);
+    bool inserted;
+    uint32_t* id = rws_table_insert(codes, strings[i], &inserted);
+    if (inserted)
+      *id = (uint32_t) (codes->count - 1);
   }
   /* Don't reorder around shared strings. Moving the prefix changes
      the text window even if the suffix trial eventually loses. */
