@@ -60,6 +60,10 @@ test_that("decimal prediction requires a supported exponent and no keys", {
   blocks <- written_blocks(bytes)
   at <- blocks$payload[blocks$filter == "predict"]
   expect_identical(bytes[at], as.raw(6L))
+  stats <- .Call(rws:::r_rws_diagnostics, x)
+  expect_identical(stats[["adjacent"]], as.double(length(at)))
+  expect_identical(stats[["predict_blocks"]], as.double(length(at)))
+  expect_identical(stats[["predict_bytes"]], sum(blocks$written[blocks$filter == "predict"]))
   expect_false(has_feature(bytes, "predict"))
   other <- set_features(set_features(bytes, "decimal_prediction", value = FALSE), "predict")
   expect_error(rws_unserialize(redigest(other)), "unknown prediction method")
