@@ -233,6 +233,8 @@ typedef struct rws_header {
 #define RWS_VERSION_CHANGES RWS_FEATURE(47)
 /* Numeric run lengths and values. */
 #define RWS_VERSION_RLE RWS_FEATURE(48)
+/* Two adjacent spans of a list written in reverse span order. */
+#define RWS_VERSION_COLUMN_ORDER RWS_FEATURE(49)
 
 #define RWS_BLOCK_VERSIONS ( \
   RWS_VERSION_PREFIX | RWS_VERSION_PREFIX_RUNS | RWS_VERSION_RECORDS | \
@@ -248,7 +250,7 @@ typedef struct rws_header {
   RWS_VERSION_MATRIX_ROWS | RWS_VERSION_MATRIX_COLUMN | RWS_VERSION_WIDE | \
   RWS_VERSION_WIDE_ROWS | RWS_VERSION_MATRIX_SELECTIONS | RWS_VERSION_QR | \
   RWS_VERSION_CONTEXTS | RWS_VERSION_LARGE_CONTEXTS | RWS_VERSION_CONTEXT_STEPS | \
-  RWS_VERSION_DOMINANT | RWS_VERSION_CHANGES | RWS_VERSION_RLE \
+  RWS_VERSION_DOMINANT | RWS_VERSION_CHANGES | RWS_VERSION_RLE | RWS_VERSION_COLUMN_ORDER \
 )
 
 #define RWS_KNOWN_FEATURES (RWS_BASE_FLAGS | RWS_VERSION_PROMISE_STATE | RWS_BLOCK_VERSIONS)
@@ -404,6 +406,11 @@ enum {
 #define RWS_SELECTION_MARKER (UINT64_MAX - 9)
 #define RWS_QR_MARKER (UINT64_MAX - 10)
 #define RWS_CONTEXT_MARKER (UINT64_MAX - 11)
+
+/* In place of a list length, followed by the length (at most 256) and
+   three zero-based bytes: first, middle and last, with first < middle
+   <= last. Write middle through last before first through middle - 1. */
+#define RWS_COLUMN_ORDER_MARKER (UINT64_MAX - 12)
 
 /* A derived key less, or over, a table that is recycled along it, as
    sweep() and scale() compute an array. The tables come in place of the

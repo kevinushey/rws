@@ -1,0 +1,221 @@
+# Compact mode should recover the savings from a good physical order
+# while keeping the original positions, attributes and shared columns.
+check_column_order <- function(x, fraction) {
+  scope_envvars(compression_switches)
+  Sys.setenv(RWS_COLUMN_ORDER = 0)
+  old <- rws_serialize(x, "compact")
+  Sys.unsetenv("RWS_COLUMN_ORDER")
+  bytes <- rws_serialize(x, "compact")
+  expect_lt(length(bytes), fraction * length(old))
+  expect_true(has_feature(bytes, "column_order"))
+  expect_identical(written_bytes(x, "compact"), bytes)
+  expect_true(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE, attrib.as.set = FALSE))
+
+  for (mode in c("none", "fast", "balanced"))
+    expect_false(has_feature(rws_serialize(x, mode), "column_order"))
+  Sys.setenv(RWS_CONTEXTS = 1, RWS_COLUMN_ORDER = 1)
+  expect_false(has_feature(rws_serialize(x, "balanced"), "column_order"))
+  Sys.setenv(RWS_CONTEXTS = 0)
+  expect_false(has_feature(rws_serialize(x, "compact"), "column_order"))
+  bytes
+}
+
+test_that("a distant key can explain a column across many slow-changing columns", {
+  set.seed(44)
+  n <- 65536L
+  key <- sample.int(300L, n, TRUE)
+  x <- data.frame(key)
+  for (j in 1:25)
+    x[[paste0("group", j)]] <- rep(sample.int(32L, n / 128L, TRUE), each = 128L)
+  x$code <- sprintf("label-%d", ifelse(runif(n) < 0.95, key %% 50L, key %% 17L))
+  x$section <- key %% 7L
+  x$uid <- sample.int(n)
+  bytes <- check_column_order(x, 0.95)
+
+  # The first block holds the list tag and marker, then n and the
+  # zero-based bounds. Move code and section together, stopping at uid.
+  blocks <- written_blocks(bytes)
+  expect_false(blocks$compressed[1L])
+  expect_identical(bytes[blocks$payload[1L] + 11:14], as.raw(c(29, 1, 26, 27)))
+})
+
+test_that("a difference can be written ahead of the value it predicts", {
+  set.seed(44)
+  n <- 65536L
+  key <- sample.int(300L, n, TRUE)
+  slot <- sample.int(1200L, 300L)[key] + 100L
+  delay <- sample(-18L:18L, n, TRUE)
+  clock <- function(x) x %/% 60L * 100L + x %% 60L
+  x <- data.frame(key, actual = clock(slot + delay), planned = clock(slot), delay = as.double(delay))
+  check_column_order(x, 0.98)
+})
+
+test_that("a useful existing predictor can outweigh the advantage of a later difference", {
+  scope_envvars(compression_switches)
+  set.seed(44)
+  n <- 65536L
+  key <- sample.int(300L, n, TRUE)
+  actual <- sample.int(1200L, 300L)[key] + 100L
+  delay <- sample(-18L:18L, n, TRUE)
+  x <- data.frame(key, actual, planned = actual - delay, delay)
+  for (tbl in list(x, x[-1L], x[c("key", "delay", "planned", "actual")]))
+    expect_false(has_feature(rws_serialize(tbl, "compact"), "column_order"))
+})
+
+source("fixtures/values.R", local = TRUE)
+
+test_that("logical column positions, attributes and shared references survive the move", {
+  scope_envvars(compression_switches)
+  x <- fixture_column_order()
+  x$delay <- as.double(x$delay)
+  x$delay[1:3] <- c(NA_real_, fixture_nan, fixture_negative_zero)
+  attr(x$planned, "note") <- "planned"
+  names(x)[2:3] <- "time"
+  input <- list(x, x[[2L]], x[[3L]], x[[4L]], x)
+  bytes <- rws_serialize(input, "compact")
+  expect_true(has_feature(bytes, "column_order"))
+  out <- rws_unserialize(bytes)
+  expect_true(identical(out, input, num.eq = FALSE, single.NA = FALSE, attrib.as.set = FALSE))
+  expect_true(same_object(out[[1]], out[[5]]))
+  for (i in 2:4)
+    expect_true(same_object(out[[1]][[i]], out[[i]]))
+})
+
+test_that("the difference trial needs an eligible table and both coding methods", {
+  scope_envvars(compression_switches)
+  x <- fixture_column_order()
+  uses_order <- function(x) has_feature(rws_serialize(x, "compact"), "column_order")
+  expect_true(uses_order(x))
+  expect_false(uses_order(unclass(x)))
+  expect_false(uses_order(structure(x, class = c("data.table", "data.frame"))))
+  expect_false(uses_order(x[-1L, ]))
+  expect_false(uses_order(transform(x, index = seq_len(nrow(x)))))
+  nested <- x
+  nested$extra <- vector("list", nrow(x))
+  expect_false(uses_order(nested))
+  Sys.setenv(RWS_CONTEXT_STEPS = 0)
+  expect_false(uses_order(x))
+  Sys.unsetenv("RWS_CONTEXT_STEPS")
+  Sys.setenv(RWS_DERIVED = 0)
+  expect_false(uses_order(x))
+})
+
+test_that("a row map takes precedence over reordering its columns", {
+  scope_envvars(compression_switches)
+  set.seed(44)
+  x <- fixture_column_order()
+  x$uid <- sample.int(nrow(x))
+  x$amount <- rnorm(nrow(x))
+  sub <- x[sample.int(nrow(x)), ]
+  expect_true(has_feature(rws_serialize(sub, "compact"), "column_order"))
+  x$extra <- vector("list", nrow(x))
+  input <- list(x, sub)
+  bytes <- rws_serialize(input, "compact")
+  expect_true(has_feature(bytes, "row_maps"))
+  expect_false(has_feature(bytes, "column_order"))
+  expect_identical(rws_unserialize(bytes), input)
+})
+
+test_that("a frame of references has no columns left to code", {
+  scope_envvars(compression_switches)
+  x <- fixture_column_order()
+  input <- list(x$id, x$actual, x$planned, x$delay, x)
+  bytes <- rws_serialize(input, "compact")
+  expect_false(has_feature(bytes, "column_order"))
+  out <- rws_unserialize(bytes)
+  expect_identical(out, input)
+  for (i in 1:4)
+    expect_true(same_object(out[[i]], out[[5L]][[i]]))
+})
+
+test_that("columns with nested attributes or registered wrappers keep their order", {
+  scope_envvars(compression_switches)
+  check <- function(x) {
+    bytes <- rws_serialize(x, "compact")
+    expect_false(has_feature(bytes, "column_order"))
+    expect_identical(rws_unserialize(bytes), x)
+  }
+  x <- fixture_column_order()
+  attr(x$planned, "metadata") <- list(label = "planned")
+  check(x)
+
+  calls <- 0L
+  wrap <- function(x) {
+    calls <<- calls + 1L
+    unclass(x)
+  }
+  restore <- function(x) structure(x, class = "rws_schedule")
+  rws_register_wrapper("rws_schedule", wrap, restore)
+  on.exit(rws_unregister_wrapper("rws_schedule"), add = TRUE)
+  x <- fixture_column_order()
+  class(x$planned) <- "rws_schedule"
+  check(x)
+  expect_identical(calls, 1L)
+})
+
+test_that("a column whose data went out with a wrapper also takes no coding", {
+  scope_envvars(compression_switches)
+  x <- fixture_column_order()
+  view <- .Internal(wrap_meta(x$actual, NA_integer_, 0L))
+  skip_if_not(is_altrep(view))
+  expect_true(same_object(altrep_data1(view), x$actual))
+  input <- list(x$id, view, x$planned, x$delay, x)
+  bytes <- rws_serialize(input, "compact")
+  expect_false(has_feature(bytes, "column_order"))
+  expect_identical(rws_unserialize(bytes), input)
+})
+
+test_that("the last column of a move must fit in a byte", {
+  scope_envvars(compression_switches)
+  x <- fixture_column_order()
+  # Put the three measurements last, keeping the filler columns cheap.
+  x <- x[c(rep(1L, 253L), 2:4)]
+  bytes <- rws_serialize(x, "compact")
+  expect_true(has_feature(bytes, "column_order"))
+  expect_identical(rws_unserialize(bytes), x)
+  x$extra <- x$id
+  bytes <- rws_serialize(x, "compact")
+  expect_false(has_feature(bytes, "column_order"))
+  expect_identical(rws_unserialize(bytes), x)
+})
+
+test_that("a reference needs no better predictor but can still predict a column", {
+  scope_envvars(compression_switches)
+  x <- fixture_column_order()
+  input <- list(lapply(x, function(v) v + 0L), x)
+  bytes <- rws_serialize(input, "compact")
+  expect_true(has_feature(bytes, "payloads"))
+  expect_false(has_feature(bytes, "column_order"))
+  out <- rws_unserialize(bytes)
+  expect_identical(out, input)
+  for (i in 1:4)
+    expect_false(same_object(out[[1L]][[i]], out[[2L]][[i]]))
+
+  expect_false(has_feature(rws_serialize(list(x$actual, x), "compact"), "column_order"))
+  expect_true(has_feature(rws_serialize(list(x$id, x), "compact"), "column_order"))
+})
+
+test_that("column order alone also excludes data tables", {
+  scope_envvars(compression_switches, RWS_DEDUP_PAYLOADS = 0, RWS_ROW_MAPS = 0, RWS_MATRIX_SELECTIONS = 0)
+  x <- fixture_column_order()
+  expect_true(has_feature(rws_serialize(x, "compact"), "column_order"))
+  class(x) <- c("data.table", "data.frame")
+  expect_false(has_feature(rws_serialize(x, "compact"), "column_order"))
+})
+
+test_that("a repeated target in the frame does not need a predictor", {
+  scope_envvars(compression_switches)
+  x <- fixture_column_order()
+  # The same measurements first in a useful order and later after six
+  # keys, beyond the columns compared by the difference trial.
+  repeated <- x[c(3L, 4L, 2L, rep(1L, 6L), 2:4)]
+  wide <- x[c(1L, rep(4L, 25L), 1L)]
+  set.seed(44)
+  for (i in 2:26)
+    wide[[i]] <- rep(sample.int(32L, nrow(x) / 128L, TRUE), each = 128L)
+  for (tbl in list(repeated, wide)) {
+    bytes <- rws_serialize(tbl, "compact")
+    expect_false(has_feature(bytes, "column_order"))
+    expect_identical(rws_unserialize(bytes), tbl)
+  }
+})

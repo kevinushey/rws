@@ -35,6 +35,68 @@ In the example of the issue, 100,000 rows of random tests and visits:
 block and no context, and found 0.06% on the flights table. The gain here
 is from the other columns, which a coder without contexts cannot have.
 
+## Choosing a column order
+
+[Squish](https://doi.org/10.1145/2939672.2939867) chooses which columns
+to code first so their values can help predict the others. Here the
+writer tries one move in compact mode, reusing the context model. It
+samples 16,384 rows in eight runs and writes the table once. The sample
+estimates the gain. A different distribution in the rest of the table,
+or the effect on later columns, can still make the file larger.
+
+* For three adjacent columns where the first two are integers and
+  their difference often equals the third, try the second and third
+  first. For example, put the scheduled arrival and delay before the
+  arrival time. Compare the estimated cost of coding the difference
+  given the third column, plus that column, with the cost of the first.
+  Count the predictors each of the first two columns could lose,
+  including the first as a key for the second. Require half a bit per
+  row in savings, even allowing the third to cost nothing in the
+  original order. This trial needs steps and derived columns.
+* A run of at least 24 columns that change little from row to row can
+  push a useful key out of the history. Try the six columns before the
+  run as keys for the first active column after it. Require a bit per
+  row in savings over coding it alone or given the previous row. Move
+  that column and up to five following columns ahead of the run,
+  stopping before a column with over a quarter of its sample distinct.
+
+This applies to data frames of 3 to 256 equal-length logical, integer,
+double or character columns, with 16,384 to 2,097,152 rows. The writer
+skips data tables, active row maps, ALTREP columns, registered wrappers
+and columns with attributes more complex than plain character vectors.
+Set `RWS_COLUMN_ORDER=0` to disable both trials. Disabling contexts
+also disables them.
+
+A move sets bit 49 and adds 13 bytes before block compression. The
+marker in place of an attributed list's length is followed by the length
+and three zero-based bytes giving the first, middle and last positions.
+The span from middle through last precedes the one from first through
+middle minus one. Within each span the order stays the same. Object
+numbers and compression histories follow stream order. The reader
+checks the bounds and places each item directly in its original slot.
+It needs no permutation array or extra copy of the table. An older
+reader rejects the feature bit before restoring any bindings.
+
+With `rws_write()` in compact mode, on the same tables with the switch
+off and on, peak resident memory in MiB was the median of three fresh
+R processes per measurement on macOS (`/usr/bin/time -l`). A write
+includes loading the source data. A read starts from the file alone.
+
+| Table | Bytes off | Bytes on | Write MiB off / on | Read MiB off / on |
+| --- | ---: | ---: | ---: | ---: |
+| `nycflights13::flights` | 1,620,338 | 1,514,003 | 283 / 288 | 163 / 168 |
+| `eventdataR::hospital` | 234,026 | 187,823 | 494 / 488 | 236 / 239 |
+
+Against `6d298f3`, `tools/compare-builds.R --runs=3` measured 29
+workspaces as named lists in memory. Three shrank in compact mode,
+by 106,335 bytes each for `flights` (1.29%) and `flight_models` (1.12%),
+which contain the same table, and 46,019 bytes for `hospital_events`
+(16.60%). Together the 29 went from 159,856,030 to 159,597,341 bytes
+(0.16%). The other 26 and all 29 in balanced mode stayed the same size.
+Compact writes took 14.28 s before and 14.39 s after in total, reads
+1.73 s and 1.78 s. The benchmark uses the fastest time of each build
+for each workspace. Timing differences this small vary between runs.
+
 ## The model
 
 The values of a column are numbered in order of first use, so that one

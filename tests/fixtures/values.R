@@ -326,6 +326,16 @@ fixture_large_contexts <- function(n = 17000L) {
   data.frame(group, id, stringsAsFactors = FALSE)
 }
 
+# A planned reading follows from its id. The actual reading comes
+# first in the data frame, last among the three measurements on disk.
+fixture_column_order <- function() {
+  k <- fixture_keys(16384L)
+  id <- k %% 100L
+  planned <- (id * 127L) %% 1440L
+  delay <- k %/% 100L %% 21L - 10L
+  data.frame(id, actual = planned + delay, planned, delay)
+}
+
 # An event log (#486): start times that rise by a few common gaps, ends a
 # common duration after them, minutes a few after the integers planned,
 # integer totals a little over integer visits, both with NA, and an

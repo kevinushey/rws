@@ -436,6 +436,23 @@ the reader can decode 15 or 30 minutes and add it to the known start
 time. For an event log, it can decode the time since the previous
 event instead.
 
+**Column order** (`RWS_COLUMN_ORDER`) can put a predictor first.
+Suppose we record arrival times in minutes after midnight. A flight
+usually has the same scheduled time, but its actual arrival varies.
+
+```
+In R       flight   actual   scheduled   delay
+             123      607         600       7
+On disk    flight   scheduled   delay   actual
+             123         600       7      607
+```
+
+In the second order the flight helps predict the schedule. By the
+time we reach the actual arrival, we know the delay is seven minutes
+and can predict 600 + 7 = 607. We still code any exceptions. The file
+records which columns moved so the reader can put the actual arrival
+back in the second position.
+
 ## Which parts of a table can we reuse?
 
 **Scattered changes** (`RWS_CHANGES`) start with the rule

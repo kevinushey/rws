@@ -1711,6 +1711,62 @@ static bool elements_repeated(rws_writer* w, SEXP elements)
   return repeated;
 }
 
+/* Keep lookahead to plain columns, allowing simple attributes such
+   as factor levels or a time zone. A nested object could run a wrapper
+   or refer back to the table while it is only partly written. */
+static SEXP complex_attribute(SEXP name, SEXP value, void* data)
+{
+  (void) name;
+  (void) data;
+  return TYPEOF(value) == STRSXP && !ALTREP(value) && !rws_has_attributes(value) ? NULL : value;
+}
+
+static bool orderable(rws_writer* w, const SEXP* items, R_xlen_t n)
+{
+  /* A row map can pin sources until their columns have been written.
+     Its lookahead relies on the order in the original list. */
+  if (n < 3 || n > 256 || (w->histories.derived && w->histories.derived->map.rows))
+    return false;
+  for (R_xlen_t i = 0; i < n; i++) {
+    SEXP x = items[i];
+    int type = TYPEOF(x);
+    if (ALTREP(x) || (type != INTSXP && type != REALSXP && type != STRSXP && type != LGLSXP))
+      return false;
+    R_xlen_t rows = XLENGTH(x);
+    if (rows < RWS_CONTEXT_SAMPLE_ROWS || rows > RWS_CONTEXT_MAX_ROWS || rows != XLENGTH(items[0]))
+      return false;
+    if (rws_has_attributes(x) && (registered(w, x, true) || rws_map_attributes(x, complex_attribute, NULL)))
+      return false;
+  }
+  return true;
+}
+
+static uint8_t vector_kind(SEXPTYPE type);
+
+/* Only check the column that a move aims to compress, after its cheap
+   screen. A reference to the object, its backing data or an equal
+   payload needs no predictor. Other columns may still benefit. */
+bool rws_column_is_reference(rws_writer* w, const SEXP* items, unsigned prefix, SEXP x)
+{
+  uint32_t id;
+  if (rws_table_get(&w->table, x, &id) ||
+      (w->data_written.count && rws_maybe_shared(x) && rws_table_get(&w->data_written, x, &id)))
+    return true;
+
+  /* The unchanged prefix has no object IDs yet. */
+  for (unsigned j = 0; j < prefix; j++)
+    if (items[j] == x)
+      return true;
+
+  const rws_payloads* cache = &w->histories.payloads;
+  if (!cache->count || TYPEOF(x) == STRSXP)
+    return false;
+  uint8_t kind = vector_kind(TYPEOF(x));
+  size_t size = (size_t) XLENGTH(x) * payload_width(kind);
+  uint64_t hash;
+  return rws_tracks_payload(cache, size) && find_payload(cache, kind, DATAPTR_RO(x), size, &hash) >= 0;
+}
+
 /* 'elements' as for write_atomic() */
 static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
 {
@@ -1723,7 +1779,6 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
   bool looked_up = false;
 
   R_xlen_t n = XLENGTH(elements);
-  rws_put_varint(w, (uint64_t) n);
 
   /* through a pointer, so that looking ahead is not a second call into R
      for each element */
@@ -1738,16 +1793,33 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
     w->histories.row_maps = true;
     rws_plan_rows(w, names, items, (size_t) n);
   }
+  bool table = w->policy.try_contexts && n >= 2 && is_table(x);
+  rws_column_order order = { 0 };
+  if (table && w->policy.try_column_order && !w->in_data_table && elements == x && !ALTREP(x) &&
+      (tag & RWS_KIND_MASK) == RWS_LIST && orderable(w, items, n))
+    order = rws_plan_column_order(w, items, (unsigned) n, (size_t) XLENGTH(items[0]));
+
+  if (order.end) {
+    w->versions |= RWS_VERSION_COLUMN_ORDER;
+    rws_put_varint(w, RWS_COLUMN_ORDER_MARKER);
+    rws_put_varint(w, (uint64_t) n);
+    rws_put_u8(w, (uint8_t) order.first);
+    rws_put_u8(w, (uint8_t) order.middle);
+    rws_put_u8(w, (uint8_t) (order.end - 1));
+  } else {
+    rws_put_varint(w, (uint64_t) n);
+  }
+
   /* A list's own pass can be inside a wrapper's, but not inside another
      of its own, so it writes its elements once more at most: see
      write_held(). Only a wrapper's, which can be one of a chain, looks for
      another, and an ordinary list does not walk the stack. */
   rws_filling filling = { elements, w->filling, elements != x && elements_repeated(w, elements) };
   w->filling = &filling;
-  bool table = w->policy.try_contexts && n >= 2 && is_table(x);
-  for (R_xlen_t i = 0; i < n; i++) {
-    if (i + RWS_PREFETCH_AHEAD < n) {
-      SEXP ahead = items[i + RWS_PREFETCH_AHEAD];
+  for (R_xlen_t pos = 0; pos < n; pos++) {
+    R_xlen_t i = rws_column_at(order, pos);
+    if (pos + RWS_PREFETCH_AHEAD < n) {
+      SEXP ahead = items[rws_column_at(order, pos + RWS_PREFETCH_AHEAD)];
       if (looked_up)
         RWS_PREFETCH(rws_table_first_slot(&w->table, ahead));
 
@@ -3174,8 +3246,6 @@ void rws_native_encoding(char* name, size_t size)
 
 /* ---- items ---- */
 
-static uint8_t vector_kind(SEXPTYPE type);
-
 static uint8_t classify(rws_writer* w, SEXP x, SEXPTYPE type)
 {
   switch (type) {
@@ -3567,7 +3637,7 @@ static RWS_NOINLINE bool write_held(rws_writer* w, SEXP x, bool force_shared, ui
      custom representations. Ordinary object IDs still apply. */
   if (type == VECSXP && !w->in_data_table &&
       (w->histories.payloads.enabled || w->histories.lookup.sampled || w->policy.try_row_maps ||
-       w->policy.try_selections) &&
+       w->policy.try_selections || w->policy.try_column_order) &&
       Rf_isObject(x) && is_data_table(w, x)) {
     w->in_data_table = true;
     bool looked_up = write_item(w, x, force_shared);

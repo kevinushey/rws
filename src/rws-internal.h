@@ -607,6 +607,7 @@ typedef struct rws_compression_policy {
   bool try_selections;
   bool try_contexts;
   bool try_context_steps;
+  bool try_column_order;
   bool text_zstd;   /* compare level 6 on text and metadata */
   rws_search plain_frames; /* compare an unshuffled frame; see try_unshuffled() */
   rws_search try_records;
@@ -982,6 +983,25 @@ void rws_unplan_rows(rws_derived* h, size_t column);
 void rws_end_plan(rws_derived* h);
 
 bool rws_write_selection(rws_writer* w, const uint8_t* data, size_t n, unsigned width, size_t rows);
+
+#define RWS_CONTEXT_SAMPLE_ROWS 16384
+
+/* The identity order has end == 0. Each span keeps its internal order. */
+typedef struct rws_column_order {
+  unsigned first, middle, end;
+} rws_column_order;
+
+static inline R_xlen_t rws_column_at(rws_column_order order, R_xlen_t i)
+{
+  if (i >= order.end || i < order.first)
+    return i;
+  unsigned left = order.middle - order.first;
+  unsigned right = order.end - order.middle;
+  return i < order.first + right ? i + left : i - right;
+}
+
+bool rws_column_is_reference(rws_writer* w, const SEXP* items, unsigned prefix, SEXP x);
+rws_column_order rws_plan_column_order(rws_writer* w, const SEXP* items, unsigned columns, size_t rows);
 
 /* The size of a column of a table coded from its contexts if that is
    smaller than its blocks by a margin, for rws_write_contexts() to write,
