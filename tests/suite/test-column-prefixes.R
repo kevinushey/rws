@@ -261,7 +261,9 @@ test_that("a later column can reuse the same indices under different labels", {
   x <- data.frame(tract, block, stringsAsFactors = FALSE)
   expect_true(has_feature(rws_serialize(x, "compact"), "column_prefixes"))
   ids <- match(block, unique(block)) - 1L
-  for (zone in list(paste0("zone-", block), ids, as.double(ids))) {
+  # A code can also determine a zone shared by several codes.
+  suffix <- as.integer(substr(block, 2L, 4L))
+  for (zone in list(paste0("zone-", block), ids, as.double(ids), suffix, paste0("zone-", suffix))) {
     x$zone <- zone
     Sys.setenv(RWS_COLUMN_PREFIXES = 0)
     plain <- rws_serialize(x, "compact")
@@ -342,7 +344,11 @@ test_that("ordered copies keep the deltas of their string ids", {
   block <- paste0(tract, "1234")
   x <- data.frame(tract, block, stringsAsFactors = FALSE)
   check(list(x, block[-1L]))
-  check(list(x, c(block, rev(block))))
+  both <- c(block, rev(block))
+  check(list(x, both))
+  view <- .Internal(wrap_meta(both, NA_integer_, 0L))
+  if (is_altrep(view))
+    check(list(x, view))
   small <- list(x, block[1:4096])
   expect_true(has_feature(rws_serialize(small, "compact"), "column_prefixes"))
 })

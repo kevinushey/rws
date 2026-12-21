@@ -1684,6 +1684,17 @@ static void write_character(rws_writer* w, SEXP x, SEXP elements, uint8_t tag, b
 static bool is_wrapper(rws_writer* w, SEXP x, SEXPTYPE type);
 static bool plain_wrapper(SEXP x);
 
+/* Only look through wrappers that write_held() writes as their plain
+   backing vectors. Never ask an arbitrary ALTREP for its elements. */
+static SEXP column_data(rws_writer* w, SEXP x)
+{
+  if (!ALTREP(x))
+    return x;
+  if (ALTREP(R_altrep_data1(x)) || !is_wrapper(w, x, TYPEOF(x)) || !plain_wrapper(x))
+    return NULL;
+  return R_altrep_data1(x);
+}
+
 /* The vector that holds the bytes of a column of a table, if the column
    can take part in row maps: the column, or the vector inside a wrapper
    that write_held() writes as that vector. Asking such a wrapper for its
@@ -1693,14 +1704,9 @@ static bool plain_wrapper(SEXP x);
    frame. Nothing here runs package code. */
 SEXP rws_row_column(rws_writer* w, SEXP x)
 {
-  SEXP elements = x;
-  if (ALTREP(x)) {
-    /* before is_wrapper(), which would ready the writer for package code */
-    if (ALTREP(R_altrep_data1(x)) || !is_wrapper(w, x, TYPEOF(x)) || !plain_wrapper(x))
-      return NULL;
-    elements = R_altrep_data1(x);
-  }
-
+  SEXP elements = column_data(w, x);
+  if (!elements)
+    return NULL;
   bool numeric = TYPEOF(elements) == INTSXP || TYPEOF(elements) == REALSXP;
   return numeric && rws_map_attributes(x, find_attribute, R_DimSymbol) == NULL ? elements : NULL;
 }
@@ -1918,23 +1924,29 @@ typedef struct {
   uint8_t source[PREFIX_COLUMNS];
 } prefix_plan;
 
-/* An ordinary dictionary can predict a sibling with different labels
-   but identical indices. A copy here or in the enclosing list can use
-   string deltas only if the first occurrence assigns ids. */
-static bool reuses_codes(rws_writer* w, SEXP x, SEXP list, bool frame)
+/* A dictionary can predict later columns as well as share identical
+   indices. A copy here or in the enclosing list (prefix == NULL) can
+   use string deltas only if the first occurrence assigns ids. */
+static bool reuses_codes(rws_writer* w, SEXP x, SEXP list, SEXP prefix)
 {
   if (TYPEOF(list) != VECSXP || ALTREP(list) || XLENGTH(list) > 256)
     return false;
   const rws_table* codes = &w->dictionary;
   const SEXP* strings = STRING_PTR_RO(x);
   R_xlen_t n = XLENGTH(x);
+  bool later = false;
   for (R_xlen_t i = 0; i < XLENGTH(list); i++) {
     SEXP y = VECTOR_ELT(list, i);
-    if (x == y)
+    if (x == y) {
+      later = true;
       continue;
-    if (frame && codes->count <= RWS_DICTIONARY_MAX && rws_same_indices(w, strings, y))
+    }
+    if (prefix && codes->count <= RWS_DICTIONARY_MAX && rws_dictionary_predicts(w, strings, y, later && y != prefix))
       return true;
-    if (w->policy.try_string_deltas && TYPEOF(y) == STRSXP && !ALTREP(y)) {
+    if (w->policy.try_string_deltas && TYPEOF(y) == STRSXP) {
+      y = column_data(w, y);
+      if (!y || y == x)
+        continue;
       /* Apply the same three-quarter screen as shared_pairs() to the
          size of a copy. A short excerpt can cost less as literals. */
       R_xlen_t m = XLENGTH(y);
@@ -1975,9 +1987,9 @@ static bool useful_prefix(rws_writer* w, SEXP frame, SEXP value, SEXP prefix)
      the text window even if the suffix trial eventually loses. */
   if (w->policy.try_string_deltas &&
       (shared_pairs(&w->table, strings, n, false) ||
-       (w->filling && reuses_codes(w, value, w->filling->list, false))))
+       (w->filling && reuses_codes(w, value, w->filling->list, NULL))))
     return false;
-  return !reuses_codes(w, value, frame, true);
+  return !reuses_codes(w, value, frame, prefix);
 }
 
 static void plan_prefixes(

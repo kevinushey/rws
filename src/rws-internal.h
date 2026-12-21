@@ -1017,7 +1017,7 @@ static inline R_xlen_t rws_column_at(rws_column_order order, R_xlen_t i)
 }
 
 bool rws_column_is_reference(rws_writer* w, const SEXP* items, unsigned prefix, SEXP x);
-bool rws_same_indices(rws_writer* w, const SEXP* strings, SEXP other);
+bool rws_dictionary_predicts(rws_writer* w, const SEXP* strings, SEXP other, bool lookup);
 rws_column_order rws_plan_column_order(rws_writer* w, const SEXP* items, unsigned columns, size_t rows);
 
 /* The size of a column of a table coded from its contexts if that is

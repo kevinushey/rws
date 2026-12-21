@@ -1504,23 +1504,33 @@ static unsigned column_width(SEXP x)
   return TYPEOF(x) == STRSXP ? sizeof(SEXP) : TYPEOF(x) == REALSXP ? 8 : 4;
 }
 
-/* A dictionary can predict another column and be predicted by it when
-   both have the same first-use indices, whatever their storage types.
-   Stop at the first mismatch, as soon as either column differs. */
-bool rws_same_indices(rws_writer* w, const SEXP* strings, SEXP other)
+/* Keep identical first-use indices. For a later column a group lookup
+   can also use several codes for the same value. Check agreement at
+   every repeat of a code and stop on the first mismatch. */
+bool rws_dictionary_predicts(rws_writer* w, const SEXP* strings, SEXP other, bool lookup)
 {
   const rws_table* codes = &w->dictionary;
-  table64* seen = &contexts_of(&w->histories)->lookup;
+  rws_contexts* h = contexts_of(&w->histories);
+  table64* seen = &h->lookup;
   empty_table(seen);
+  if (lookup)
+    h->firsts = grow(h->firsts, &h->firsts_room, codes->count, sizeof(uint32_t));
+  size_t count = 0;
   unsigned width = column_width(other);
   const uint8_t* data = DATAPTR_RO(other);
   R_xlen_t n = XLENGTH(other);
   for (R_xlen_t i = 0; i < n; i++) {
     uint32_t id = value_number(seen, data + i * width, width);
-    if (id != codes->ids[rws_table_find(codes, strings[i])])
+    uint32_t code = codes->ids[rws_table_find(codes, strings[i])];
+    if (lookup) {
+      if (code == count)
+        h->firsts[count++] = id;
+      code = h->firsts[code];
+    }
+    if (id != code)
       return false;
   }
-  return true;
+  return seen->count > 1;
 }
 
 /* Mark stretches of case-level attributes between event-level columns.
