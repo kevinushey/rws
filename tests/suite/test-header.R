@@ -233,6 +233,6 @@ test_that("adjacent columns require a marked record block of equal integer vecto
   }
   expect_identical(rws_unserialize(record(c(128L, 128L))), integer(64L))
   expect_error(rws_unserialize(record(c(128L, 128L), 0x53)), "invalid record streams")
-  for (bad in list(256L, c(124L, 132L), c(80L, 80L, 96L)))
+  for (bad in list(256L, c(124L, 132L), rep(36L, 7L)))
     expect_error(rws_unserialize(record(bad)), "invalid adjacent column length")
 })
