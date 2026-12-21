@@ -469,7 +469,8 @@ static void write_atomic(
   size_t element_size,
   unsigned width,
   uintptr_t name,
-  bool column
+  bool column,
+  bool pin_only
 )
 {
   rws_put_u8(w, tag);
@@ -501,7 +502,9 @@ static void write_atomic(
     if (strides)
       w->prediction.float32 = float32_strides(shape, (size_t) n);
     if (dim != NULL || !name || !rws_write_rows(w, name, data, (size_t) n, width)) {
-      if (name && (kind == RWS_REAL || kind == RWS_INT))
+      /* Synthetic seconds can evict a pending source like any integer
+         literal, but must not become a named source themselves. */
+      if (pin_only || (name && (kind == RWS_REAL || kind == RWS_INT)))
         rws_pin_rows(w, data, (size_t) n, width);
       /* An array that sweep() or scale() made of an earlier one. The
          layouts below are measured against its blocks and its tables, and
@@ -1550,7 +1553,7 @@ static void write_strings(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_
 /* Try only columns of mostly new timestamps. The ordinary dictionaries
    have already had first choice of the repetitive ones. Limit the trial
    to four MiB of seconds. The writer may borrow them for later columns. */
-static bool write_timestamps(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_t tag, uintptr_t name)
+static bool write_timestamps(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_t tag, bool pin)
 {
   if (!w->policy.try_timestamps || n < 1024 || n > RWS_TIMESTAMP_MAX ||
       (uint64_t) w->n_strings + n >= RWS_REFERENCE_NA)
@@ -1634,7 +1637,7 @@ static bool write_timestamps(rws_writer* w, const SEXP* strings, R_xlen_t n, uin
     w->versions |= RWS_VERSION_TIMESTAMPS;
     rws_put_u8(w, tag);
     rws_put_varint(w, RWS_TIMESTAMP_MARKER);
-    write_atomic(w, seconds, seconds, RWS_INT, sizeof(int), sizeof(int), name, false);
+    write_atomic(w, seconds, seconds, RWS_INT, sizeof(int), sizeof(int), 0, false, pin);
   }
   resume_polling(w);
   UNPROTECT(1);
@@ -1642,7 +1645,7 @@ static bool write_timestamps(rws_writer* w, const SEXP* strings, R_xlen_t n, uin
 }
 
 /* 'elements' as for write_atomic() */
-static void write_character(rws_writer* w, SEXP x, SEXP elements, uint8_t tag, uintptr_t name, bool column)
+static void write_character(rws_writer* w, SEXP x, SEXP elements, uint8_t tag, bool pin, bool column)
 {
   if (tag & RWS_FLAG_SHARED)
     register_object(w, x);
@@ -1651,7 +1654,7 @@ static void write_character(rws_writer* w, SEXP x, SEXP elements, uint8_t tag, u
   const SEXP* strings = STRING_PTR_RO(elements);
   rws_category(w, RWS_STAT_character);
   if (!w->blocks || (!write_dictionary(w, strings, n, tag, column) &&
-                     !write_chunks(w, strings, n, tag) && !write_timestamps(w, strings, n, tag, name)))
+                     !write_chunks(w, strings, n, tag) && !write_timestamps(w, strings, n, tag, pin)))
     write_strings(w, strings, n, tag);
   rws_category(w, RWS_STAT_metadata);
 
@@ -3885,20 +3888,20 @@ static RWS_NOINLINE bool write_held(rws_writer* w, SEXP x, bool force_shared, ui
   switch (kind) {
   case RWS_LGL:
   case RWS_INT:
-    write_atomic(w, x, elements, tag, sizeof(int), sizeof(int), kind == RWS_INT ? name : 0, column);
+    write_atomic(w, x, elements, tag, sizeof(int), sizeof(int), kind == RWS_INT ? name : 0, column, false);
     break;
   case RWS_REAL:
-    write_atomic(w, x, elements, tag, sizeof(double), sizeof(double), name, column);
+    write_atomic(w, x, elements, tag, sizeof(double), sizeof(double), name, column, false);
     break;
   case RWS_CPLX:
     /* a complex number is two doubles */
-    write_atomic(w, x, elements, tag, sizeof(Rcomplex), sizeof(double), 0, false);
+    write_atomic(w, x, elements, tag, sizeof(Rcomplex), sizeof(double), 0, false, false);
     break;
   case RWS_RAW:
-    write_atomic(w, x, elements, tag, 1, 1, 0, false);
+    write_atomic(w, x, elements, tag, 1, 1, 0, false, false);
     break;
   case RWS_STR:
-    write_character(w, x, elements, tag, name, column);
+    write_character(w, x, elements, tag, name != 0, column);
     break;
   case RWS_LIST:
   case RWS_EXPR:

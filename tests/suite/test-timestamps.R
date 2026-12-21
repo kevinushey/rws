@@ -184,3 +184,23 @@ test_that("at least 24 sampled timestamps must be new and nonmissing", {
     }
   }
 })
+
+test_that("timestamp seconds cannot hide a row-map source with the same name", {
+  scope_compression_test(RWS_ROW_MAPS = 1, RWS_TIMESTAMPS = 1)
+  set.seed(550)
+  x <- fixture_timestamps()
+  n <- length(x)
+  d <- data.frame(b = sample.int(1000000000L, n), a = rnorm(n))
+  sub <- cbind(time = x, d[sample.int(n), ])
+  names(sub)[1L] <- "b"
+  row.names(sub) <- NULL
+  value <- list(d, sub)
+  bytes <- rws_serialize(value, "compact")
+  expect_true(has_feature(bytes, "timestamps"))
+  expect_true(has_feature(bytes, "row_maps"))
+  # The only full-size integer blocks are b, the seconds and the permutation.
+  sizes <- written_blocks(bytes)$size
+  expect_identical(sum(sizes == n * 4L), 3L)
+  expect_identical(sum(sizes == n * 8L), 1L)
+  expect_identical(rws_unserialize(bytes), value)
+})
