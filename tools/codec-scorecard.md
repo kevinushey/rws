@@ -44,7 +44,7 @@ one-column dictionaries, their shared dictionaries and wide matrices.
 Disabling prediction includes group lookup. Disabling float32 includes
 its strides. Disabling derived columns includes scattered changes and
 context differences. Disabling contexts includes steps, differences
-and column reordering.
+and column reordering. Disabling column reordering also skips column prefixes.
 These savings overlap and cannot be added.
 
 The common block pipeline, local string dictionaries, the outlier plan

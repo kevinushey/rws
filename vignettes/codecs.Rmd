@@ -453,6 +453,12 @@ and can predict 600 + 7 = 607. We still code any exceptions. The file
 records which columns moved so the reader can put the actual arrival
 back in the second position.
 
+**Column prefixes** (`RWS_COLUMN_PREFIXES`) can use the same reordering
+when one identifier starts with another. Suppose the block code
+`440070001000007` and its tract `44007000100` appear on the same row.
+Once the reader has the tract, it needs just the number 7 and the width
+of four digits to recover `0007` and rebuild the block code.
+
 ## Which parts of a table can we reuse?
 
 **Scattered changes** (`RWS_CHANGES`) start with the rule

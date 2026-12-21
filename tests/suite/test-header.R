@@ -211,3 +211,24 @@ test_that("only an attributed list can carry two nonempty spans in its column or
   for (bad in list(object(2, 1, 1, 1), object(2, 0, 1, 0), object(2, 0, 1, 2), object(257, 0, 1, 1)))
     expect_error(rws_unserialize(bad), "invalid column order")
 })
+
+test_that("a decimal suffix needs a decoded prefix column, a width and a value that fits", {
+  header <- set_features(file_header(rws_serialize(1L, "compact")), "column_prefixes")
+  marker <- as.raw(c(241, rep(255, 8), 1))
+  object <- function(source = 0, width = 4, value = 7L, prefix = "1", rows = 1) {
+    first <- c(as.raw(c(17, 2, 16, 1, 10)), charToRaw(prefix))
+    data <- c(first, as.raw(16), marker, as.raw(c(rows, source, width)),
+              writeBin(value, raw()), as.raw(31))
+    with_digest(c(header, varints(length(data)), as.raw(0), data))
+  }
+  bytes <- object()
+  expect_identical(rws_unserialize(bytes), list("1", "10007"))
+  unmarked <- redigest(set_features(bytes, "column_prefixes", value = FALSE))
+  expect_error(rws_unserialize(unmarked), "unexpected column prefix")
+  for (bad in list(object(source = 2), object(width = 0), object(width = 5), object(prefix = "x")))
+    expect_error(rws_unserialize(bad), "invalid column prefix")
+  for (bad in list(object(source = 1), object(rows = 2), object(rows = 0)))
+    expect_error(rws_unserialize(bad), "invalid prefix column")
+  for (value in c(10000L, -1L))
+    expect_error(rws_unserialize(object(value = value)), "invalid decimal suffix")
+})

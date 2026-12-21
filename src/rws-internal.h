@@ -608,6 +608,7 @@ typedef struct rws_compression_policy {
   bool try_contexts;
   bool try_context_steps;
   bool try_column_order;
+  bool try_column_prefixes;
   bool text_zstd;   /* compare level 6 on text and metadata */
   rws_search plain_frames; /* compare an unshuffled frame; see try_unshuffled() */
   rws_search try_records;
@@ -713,6 +714,7 @@ typedef struct rws_filling {
   SEXP list;
   struct rws_filling* previous;
   bool ids; /* writer: its elements from here on get ids; see elements_repeated() */
+  unsigned prefix; /* writer: one-based source for this column, or zero */
 } rws_filling;
 
 /* An object that the writer is in the middle of, or has read and is about
@@ -983,6 +985,18 @@ void rws_unplan_rows(rws_derived* h, size_t column);
 void rws_end_plan(rws_derived* h);
 
 bool rws_write_selection(rws_writer* w, const uint8_t* data, size_t n, unsigned width, size_t rows);
+
+static inline bool rws_decimal_prefix(SEXP s)
+{
+  int n = LENGTH(s);
+  if (n < 1 || n > RWS_PREFIX_BYTES || Rf_getCharCE(s) != CE_NATIVE)
+    return false;
+  const char* bytes = CHAR(s);
+  for (int i = 0; i < n; i++)
+    if (bytes[i] < '0' || bytes[i] > '9')
+      return false;
+  return true;
+}
 
 #define RWS_CONTEXT_SAMPLE_ROWS 16384
 

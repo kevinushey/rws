@@ -1540,6 +1540,50 @@ static void write_strings(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_
   w->size = (size_t) (out - w->buffer);
 }
 
+/* A fixed-width decimal suffix, including leading zeros. Limit the
+   alphabet so the native encoding and the byte length agree on read. */
+static int suffix_value(SEXP value, SEXP prefix, int width)
+{
+  int n = LENGTH(prefix);
+  const char* bytes = CHAR(value);
+  if (!rws_decimal_prefix(prefix) || LENGTH(value) != n + width ||
+      Rf_getCharCE(value) != CE_NATIVE || memcmp(bytes, CHAR(prefix), n) != 0)
+    return -1;
+  int number = 0;
+  for (int i = n; i < n + width; i++) {
+    unsigned digit = bytes[i] - '0';
+    if (digit > 9)
+      return -1;
+    number = 10 * number + (int) digit;
+  }
+  return number;
+}
+
+/* Each suffix is an integer, not a string id. Keep full codes out of
+   the string table too: their next literal use will assign their ids. */
+static bool write_suffixes(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_t tag, unsigned source)
+{
+  const SEXP* prefixes = STRING_PTR_RO(VECTOR_ELT(w->filling->list, source));
+  int width = LENGTH(strings[0]) - LENGTH(prefixes[0]);
+  if (width < 1 || width > RWS_SUFFIX_DIGITS)
+    return false;
+  int* values = rws_writer_plan(w, (size_t) n * sizeof(int));
+  for (R_xlen_t i = 0; i < n; i++) {
+    values[i] = suffix_value(strings[i], prefixes[i], width);
+    if (values[i] < 0)
+      return false;
+  }
+  w->versions |= RWS_VERSION_COLUMN_PREFIXES;
+  rws_put_u8(w, tag);
+  rws_put_varint(w, RWS_COLUMN_PREFIX_MARKER);
+  rws_put_varint(w, (uint64_t) n);
+  rws_put_u8(w, (uint8_t) source);
+  rws_put_u8(w, (uint8_t) width);
+  rws_writer_flush(w, 1);
+  rws_matrix_blocks(w, (const uint8_t*) values, (size_t) n * sizeof(int), sizeof(int));
+  return true;
+}
+
 /* 'elements' as for write_atomic() */
 static void write_character(rws_writer* w, SEXP x, SEXP elements, uint8_t tag, bool column)
 {
@@ -1549,7 +1593,9 @@ static void write_character(rws_writer* w, SEXP x, SEXP elements, uint8_t tag, b
   R_xlen_t n = XLENGTH(elements);
   const SEXP* strings = STRING_PTR_RO(elements);
   rws_category(w, RWS_STAT_character);
-  if (!w->blocks || (!write_dictionary(w, strings, n, tag, column) && !write_chunks(w, strings, n, tag)))
+  unsigned prefix = column ? w->filling->prefix : 0;
+  if (!w->blocks || ((!prefix || !write_suffixes(w, strings, n, tag, prefix - 1)) &&
+                     !write_dictionary(w, strings, n, tag, column) && !write_chunks(w, strings, n, tag)))
     write_strings(w, strings, n, tag);
   rws_category(w, RWS_STAT_metadata);
 
@@ -1725,7 +1771,7 @@ static bool orderable(rws_writer* w, const SEXP* items, R_xlen_t n)
 {
   /* A row map can pin sources until their columns have been written.
      Its lookahead relies on the order in the original list. */
-  if (n < 3 || n > 256 || (w->histories.derived && w->histories.derived->map.rows))
+  if (n < 2 || n > 256 || (w->histories.derived && w->histories.derived->map.rows))
     return false;
   for (R_xlen_t i = 0; i < n; i++) {
     SEXP x = items[i];
@@ -1767,6 +1813,95 @@ bool rws_column_is_reference(rws_writer* w, const SEXP* items, unsigned prefix, 
   return rws_tracks_payload(cache, size) && find_payload(cache, kind, DATAPTR_RO(x), size, &hash) >= 0;
 }
 
+/* Try the first eight text columns. Require many distinct codes, and
+   a substantial drop in cardinality on removing the prefix. A column
+   with only a few codes already gets a small local dictionary. */
+#define PREFIX_COLUMNS 8
+typedef struct {
+  unsigned count;
+  uint8_t target[PREFIX_COLUMNS];
+  uint8_t source[PREFIX_COLUMNS];
+} prefix_plan;
+
+static RWS_NOINLINE bool useful_prefix(rws_writer* w, SEXP value, SEXP prefix)
+{
+  const SEXP* strings = STRING_PTR_RO(value);
+  const SEXP* prefixes = STRING_PTR_RO(prefix);
+  int width = LENGTH(strings[0]) - LENGTH(prefixes[0]);
+  if (width < 1 || width > RWS_SUFFIX_DIGITS || suffix_value(strings[0], prefixes[0], width) < 0)
+    return false;
+
+  uint8_t seen[10000 / 8] = { 0 };
+  unsigned distinct = 0;
+  rws_table_reset(&w->dictionary, 10);
+  for (int j = 0; j < 256; j++) {
+    R_xlen_t i = j * XLENGTH(value) / 256;
+    int k = suffix_value(strings[i], prefixes[i], width);
+    if (k < 0)
+      return false;
+    if (!(seen[k / 8] & (1u << (k % 8)))) {
+      seen[k / 8] |= 1u << (k % 8);
+      distinct++;
+    }
+    bool inserted;
+    rws_table_insert(&w->dictionary, strings[i], &inserted);
+  }
+  if (w->dictionary.count < 128 || 3 * distinct > 2 * w->dictionary.count)
+    return false;
+
+  /* A single exception disqualifies the column. Check before moving
+     any column, even when the sample matched every row it saw. */
+  R_xlen_t n = XLENGTH(value);
+  for (R_xlen_t i = 0; i < n; i++)
+    if (suffix_value(strings[i], prefixes[i], width) < 0)
+      return false;
+  return true;
+}
+
+static void plan_prefixes(
+  rws_writer* w,
+  const SEXP* items,
+  unsigned n,
+  rws_column_order* order,
+  prefix_plan* plan
+)
+{
+  bool move = !order->end;
+  unsigned columns[PREFIX_COLUMNS], count = 0;
+  for (unsigned i = 0; i < n && count < PREFIX_COLUMNS; i++)
+    if (TYPEOF(items[i]) == STRSXP)
+      columns[count++] = i;
+
+  for (unsigned j = 0; j < count; j++) {
+    unsigned target = columns[j];
+    for (unsigned k = 0; k < count; k++) {
+      unsigned source = columns[k];
+      if (target == source || !useful_prefix(w, items[target], items[source]) ||
+          rws_column_is_reference(w, items, target, items[target]))
+        continue;
+      /* Rotate once, so a pair of consecutive prefixes can both move
+         ahead of their codes. The source index is always logical. */
+      if (move && source > target) {
+        if (!order->end)
+          *order = (rws_column_order) { target, source, source + 1 };
+        else if (target < order->middle && source == order->end)
+          order->end++;
+      }
+      for (unsigned i = 0; i < n; i++) {
+        R_xlen_t pos = rws_column_at(*order, i);
+        if (pos == target)
+          break;
+        if (pos == source) {
+          plan->source[plan->count] = (uint8_t) source;
+          plan->target[plan->count++] = (uint8_t) target;
+          break;
+        }
+      }
+      break;
+    }
+  }
+}
+
 /* 'elements' as for write_atomic() */
 static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
 {
@@ -1795,9 +1930,13 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
   }
   bool table = w->policy.try_contexts && n >= 2 && is_table(x);
   rws_column_order order = { 0 };
+  prefix_plan prefixes = { 0 };
   if (table && w->policy.try_column_order && !w->in_data_table && elements == x && !ALTREP(x) &&
-      (tag & RWS_KIND_MASK) == RWS_LIST && orderable(w, items, n))
+      (tag & RWS_KIND_MASK) == RWS_LIST && orderable(w, items, n)) {
     order = rws_plan_column_order(w, items, (unsigned) n, (size_t) XLENGTH(items[0]));
+    if (w->policy.try_column_prefixes)
+      plan_prefixes(w, items, (unsigned) n, &order, &prefixes);
+  }
 
   if (order.end) {
     w->versions |= RWS_VERSION_COLUMN_ORDER;
@@ -1833,6 +1972,10 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
     if (name)
       rws_unplan_rows(w->histories.derived, (size_t) i);
     w->table_column = table;
+    filling.prefix = 0;
+    for (unsigned j = 0; j < prefixes.count; j++)
+      if (i == prefixes.target[j])
+        filling.prefix = prefixes.source[j] + 1u;
     looked_up = write_value(w, items[i], filling.ids, name);
   }
   w->filling = filling.previous;

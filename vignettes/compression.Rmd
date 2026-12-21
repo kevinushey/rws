@@ -72,8 +72,12 @@ times of an event log from their steps, and the end of a visit from its
 start, which made the synthetic health records of our benchmark 12%
 smaller. Compact mode can also write related columns closer together
 or put a predictor first, restoring their original positions on read.
-Set `RWS_COLUMN_ORDER=0` to skip reordering, `RWS_CONTEXT_STEPS=0` to
-skip steps and differences, or `RWS_CONTEXTS=0` to skip all three.
+If one character column holds the first digits of another, the writer
+can also put the shorter codes first and save only the remaining digits.
+This reduced the commuting workspace by 17%. Set `RWS_COLUMN_PREFIXES=0`
+to skip this trial, `RWS_COLUMN_ORDER=0` to skip both reordering and
+prefixes, `RWS_CONTEXT_STEPS=0` to skip steps and differences, or
+`RWS_CONTEXTS=0` to skip all of these trials.
 
 ## Compare two ways to record the same measurements
 

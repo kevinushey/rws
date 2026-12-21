@@ -558,3 +558,10 @@ fixture_changes <- function() {
   values <- c(fixture_negative_zero, fixture_nan, NA_real_, Inf)
   list(x, replace(x, at, NA_integer_), y, replace(y, at, values))
 }
+
+# The prefix comes last. Restore the four digits of each suffix, even 0000.
+fixture_column_prefixes <- function() {
+  k <- fixture_keys(16384L)
+  tract <- sprintf("%011d", k %% 257L)
+  data.frame(block = paste0(tract, sprintf("%04d", k %/% 257L %% 53L)), tract)
+}

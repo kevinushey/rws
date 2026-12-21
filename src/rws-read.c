@@ -1164,6 +1164,54 @@ static void read_coded_dictionary(rws_reader* r, SEXP x, const rws_context_plan*
   UNPROTECT(1);
 }
 
+/* A prefix is an already restored column at its logical index. Never
+   ask an ALTREP for bytes while the enclosing list is incomplete. */
+static void read_suffixes(rws_reader* r, SEXP x, R_xlen_t n)
+{
+  unsigned source = rws_get_u8(r);
+  int width = rws_get_u8(r);
+  SEXP list = r->filling->list;
+  if (TYPEOF(list) != VECSXP || XLENGTH(list) > 256 || source >= XLENGTH(list) ||
+      width < 1 || width > RWS_SUFFIX_DIGITS)
+    rws_corrupt("invalid column prefix");
+  SEXP prefix = VECTOR_ELT(list, source);
+  if (TYPEOF(prefix) != STRSXP || ALTREP(prefix) || XLENGTH(prefix) != n)
+    rws_corrupt("invalid prefix column");
+  const SEXP* strings = STRING_PTR_RO(prefix);
+  uint32_t last = 0;
+  for (R_xlen_t i = 0; i < n; ) {
+    size_t count = (size_t) (n - i);
+    if (count > RWS_BLOCK_SIZE / 4)
+      count = RWS_BLOCK_SIZE / 4;
+    const uint8_t* data = rws_get_span(r, count * 4);
+    rws_reader_poll(r);
+    for (size_t j = 0; j < count; j++) {
+      uint32_t value;
+      memcpy(&value, data + j * 4, 4);
+      SEXP s = strings[i];
+      if (i && strings[i - 1] == s && value == last) {
+        SET_STRING_ELT(x, i, STRING_ELT(x, i - 1));
+        i++;
+        continue;
+      }
+      last = value;
+      if (!rws_decimal_prefix(s))
+        rws_corrupt("invalid column prefix");
+      char code[RWS_PREFIX_BYTES + RWS_SUFFIX_DIGITS];
+      int bytes = LENGTH(s);
+      memcpy(code, CHAR(s), bytes);
+      for (int d = width; d > 0; d--) {
+        code[bytes + d - 1] = (char) ('0' + value % 10);
+        value /= 10;
+      }
+      if (value)
+        rws_corrupt("invalid decimal suffix");
+      SET_STRING_ELT(x, i, Rf_mkCharLenCE(code, bytes + width, CE_NATIVE));
+      i++;
+    }
+  }
+}
+
 /* Keep the batch out of the recursive read_item() frame. */
 static RWS_NOINLINE SEXP read_character(rws_reader* r, uint8_t tag)
 {
@@ -1171,6 +1219,14 @@ static RWS_NOINLINE SEXP read_character(rws_reader* r, uint8_t tag)
   if (dictionary && !r->dictionaries)
     rws_corrupt("unexpected string dictionary");
   uint64_t length = rws_get_varint(r);
+  bool prefixes = !dictionary && length == RWS_COLUMN_PREFIX_MARKER;
+  if (prefixes) {
+    if (!(r->block_versions & RWS_VERSION_COLUMN_PREFIXES) || !r->filling)
+      rws_corrupt("unexpected column prefix");
+    length = rws_get_varint(r);
+    if (length == 0 || length > RWS_CONTEXT_MAX_ROWS)
+      rws_corrupt("invalid prefix column length");
+  }
   bool deltas = !dictionary && length == RWS_STRING_DELTA_MARKER;
   if (deltas) {
     if (!(r->block_versions & RWS_VERSION_STRING_DELTAS))
@@ -1180,11 +1236,14 @@ static RWS_NOINLINE SEXP read_character(rws_reader* r, uint8_t tag)
   rws_context_plan coded = { 0 };
   if (dictionary && length == RWS_CONTEXT_MARKER)
     length = rws_context_shape(r, &coded, RWS_STR_DICT);
-  R_xlen_t n = rws_check_count(r, length, dictionary && !r->chunks && !coded.rows ? sizeof(uint32_t) : 1);
+  bool integers = prefixes || (dictionary && !r->chunks && !coded.rows);
+  R_xlen_t n = rws_check_count(r, length, integers ? sizeof(uint32_t) : 1);
   SEXP x = PROTECT(Rf_allocVector(STRSXP, n));
   R_xlen_t id = begin(r, x, tag);
 
-  if (coded.rows) {
+  if (prefixes) {
+    read_suffixes(r, x, n);
+  } else if (coded.rows) {
     read_coded_dictionary(r, x, &coded);
   } else if (dictionary) {
     read_dictionary(r, x, n);

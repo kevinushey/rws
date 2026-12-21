@@ -92,6 +92,7 @@ hashes. The last column gives the header bits set by each encoding.
 | Column contexts | — | opt-in | yes | `RWS_CONTEXTS` | 43, 44 |
 | Column steps and differences | — | opt-in | yes | `RWS_CONTEXT_STEPS` | 25, 30, 43, 45 |
 | Column order | — | — | sampled | `RWS_COLUMN_ORDER` | 49 |
+| Column prefixes | — | — | sampled | `RWS_COLUMN_PREFIXES` | 51 |
 | **Strings and text** | | | | | |
 | Local string dictionaries | yes | yes | yes | | 2 |
 | Large dictionaries | — | opt-in | yes | `RWS_LARGE_DICTIONARIES` | 2, 4 |
@@ -123,7 +124,7 @@ Set `RWS_SHARED_DICTIONARIES=0` to disable just sharing. Setting it to
 distinct values used to estimate overlap.
 `RWS_CONTEXTS=0` also turns off column steps, differences and reordering.
 Trying steps and differences in balanced mode takes `RWS_CONTEXTS=1`.
-Only compact mode tries reordering. Setting `RWS_DERIVED=0` disables differences and
+Only compact mode tries reordering. Disabling it also skips column prefixes. Setting `RWS_DERIVED=0` disables differences and
 scattered changes. Set `RWS_CHANGES=0` to disable just scattered changes.
 `RWS_CHANGES=1` keeps the sample and the balanced mode size estimate.
 For the row dictionaries, `RWS_MATRIX_ROWS=1` keeps the sample but tries
@@ -402,6 +403,16 @@ and delay. A sample can also suggest bringing related columns closer
 together in a wide table. The reader puts each column in its original
 position as it goes. Set `RWS_COLUMN_ORDER=0` to keep the input order
 on disk, for example when sharing files with older readers.
+
+**Column prefixes** reuse a shorter identifier in the same row. For
+example, a census block code starts with its tract code. If every row
+matches, the writer can store just the remaining one to four digits
+as integers, together with their common width. It samples the first
+eight character columns of an eligible data frame and looks for a
+drop in the number of distinct values. Missing values, encoding marks
+or nondecimal bytes rule out the pair. The writer needs four bytes per
+row of scratch space, at most 8 MiB. The reader rebuilds each string
+from the tract and the zero-padded suffix as it reads the blocks.
 
 These encodings keep a bounded history of earlier columns on both
 sides: up to 20 MiB of keys for grouping, linear prediction and mixed
