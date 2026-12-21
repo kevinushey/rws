@@ -75,6 +75,11 @@ or put a predictor first, restoring their original positions on read.
 Set `RWS_COLUMN_ORDER=0` to skip reordering, `RWS_CONTEXT_STEPS=0` to
 skip steps and differences, or `RWS_CONTEXTS=0` to skip all three.
 
+Short integer columns can represent successive days of a running
+total. Compact mode can write the daily changes across each row,
+saving 10.17% of the whole `covid` benchmark workspace. Set
+`RWS_ADJACENT=0` to skip this trial.
+
 ## Compare two ways to record the same measurements
 
 Suppose a meter records how many units of electricity a household

@@ -335,6 +335,12 @@ static void read_records(rws_reader* r, const rws_block* b, uint8_t* dest)
   child.codes = r->codes;
 
   unsigned mask = rws_raw_u8(&child);
+  bool adjacent = mask & RWS_RECORD_ADJACENT;
+  if (adjacent) {
+    mask &= ~RWS_RECORD_ADJACENT;
+    if (!(r->block_versions & RWS_VERSION_ADJACENT) || mask != (3u | (1u << RWS_RECORD_INTEGER)))
+      rws_corrupt("invalid record streams");
+  }
   if ((mask & 3) != 3 || mask <= 3 || mask >= (1u << RWS_RECORD_PARTS))
     rws_corrupt("invalid record streams");
 
@@ -365,12 +371,35 @@ static void read_records(rws_reader* r, const rws_block* b, uint8_t* dest)
   if (total != b->size || child.raw_cur != child.raw_end)
     rws_corrupt("invalid record streams");
 
+  size_t stride = 0;
+  if (adjacent) {
+    /* Reuse the block scratch now that every child has been decoded.
+       The record map gives the number of equal-sized columns. */
+    size_t columns = size[RWS_RECORD_MAP] / 4;
+    if (columns < 2 || size[RWS_RECORD_INTEGER] % (4 * columns))
+      rws_corrupt("invalid adjacent column length");
+    stride = size[RWS_RECORD_INTEGER] / columns;
+    const uint8_t* src = stream[RWS_RECORD_INTEGER];
+    for (size_t i = 0; i < stride; i += 4) {
+      uint32_t value = 0;
+      for (size_t j = 0; j < columns; j++) {
+        uint32_t difference;
+        memcpy(&difference, src, 4);
+        value += difference;
+        memcpy(r->work + stride * j + i, &value, 4);
+        src += 4;
+      }
+    }
+    stream[RWS_RECORD_INTEGER] = r->work;
+  }
   for (size_t j = 0; j < size[RWS_RECORD_MAP]; j += 4) {
     uint32_t entry;
     memcpy(&entry, stream[RWS_RECORD_MAP] + j, 4);
     size_t gap = entry >> 12;
     size_t length = entry & RWS_RECORD_LENGTH_MASK;
     unsigned i = (entry & 3) + RWS_RECORD_LOGICAL;
+    if (adjacent && length != stride)
+      rws_corrupt("invalid adjacent column length");
     if (!length || (i == RWS_RECORD_ID && length != 4) || (i == RWS_RECORD_DOUBLE && length % 8) ||
         gap > size[RWS_RECORD_BYTES] || length > size[i])
       rws_corrupt("invalid record map");

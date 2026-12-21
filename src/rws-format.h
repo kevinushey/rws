@@ -235,9 +235,11 @@ typedef struct rws_header {
 #define RWS_VERSION_RLE RWS_FEATURE(48)
 /* Two adjacent spans of a list written in reverse span order. */
 #define RWS_VERSION_COLUMN_ORDER RWS_FEATURE(49)
+/* Differences between adjacent short integer columns in record blocks. */
+#define RWS_VERSION_ADJACENT RWS_FEATURE(52)
 
 #define RWS_BLOCK_VERSIONS ( \
-  RWS_VERSION_PREFIX | RWS_VERSION_PREFIX_RUNS | RWS_VERSION_RECORDS | \
+  RWS_VERSION_PREFIX | RWS_VERSION_PREFIX_RUNS | RWS_VERSION_RECORDS | RWS_VERSION_ADJACENT | \
   RWS_VERSION_STRING_PLANES | RWS_VERSION_HEX | RWS_VERSION_STRING_DELTAS | \
   RWS_VERSION_GRID | RWS_VERSION_PATCHES | RWS_VERSION_PALETTE | RWS_VERSION_DELTA | \
   RWS_VERSION_FLOAT32 | RWS_VERSION_FLOAT32_STRIDES | RWS_VERSION_SCALES | \
@@ -322,7 +324,12 @@ typedef struct rws_header {
  * no column history. A map entry holds the gap after the preceding payload
  * in its high 20 bits, the byte length (a multiple of four below 4096)
  * and the numeric stream relative to RWS_RECORD_LOGICAL in its low two bits.
+ *
+ * With bit 6 set, the only numeric stream holds equal-length integer
+ * columns in row order. Each row starts with a literal, then differences
+ * from the column to its left modulo 2^32, including the bits of NA_INTEGER.
  */
+#define RWS_RECORD_ADJACENT 0x40u
 #define RWS_RECORD_LENGTH_MASK 0xffcu
 enum {
   RWS_RECORD_MAP,

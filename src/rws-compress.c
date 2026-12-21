@@ -948,13 +948,85 @@ static void account_plan(rws_diagnostics* stats, const rws_packing* packing, boo
   }
 }
 
+/* For a block of short integer columns, such as cumulative daily counts,
+   sample one row of each pair before gathering the block. Require at least
+   half the differences to be zero or bring a value down to a signed byte. */
+static size_t adjacent_stride(const rws_writer* w, size_t n)
+{
+  const rws_records* records = w->records;
+  if (records->count < 16 || records->size[RWS_RECORD_INTEGER] < n / 2)
+    return 0;
+
+  size_t stride = records->map[0] & RWS_RECORD_LENGTH_MASK;
+  const uint8_t* src = w->buffer;
+  const uint8_t* previous = NULL;
+  size_t small = 0;
+  for (size_t i = 0; i < records->count; i++) {
+    uint32_t entry = records->map[i];
+    if ((entry & 3) + RWS_RECORD_LOGICAL != RWS_RECORD_INTEGER || (entry & RWS_RECORD_LENGTH_MASK) != stride)
+      return 0;
+    src += entry >> 12;
+    if (previous) {
+      size_t row = i * 37 % (stride / 4);
+      uint32_t a, b;
+      memcpy(&a, previous + 4 * row, 4);
+      memcpy(&b, src + 4 * row, 4);
+      small += a == b || (b + 128u >= 256u && b - a + 128u < 256u);
+    }
+    previous = src;
+    src += stride;
+  }
+  return small >= records->count / 2 ? stride : 0;
+}
+
+/* Gather differences by row, keeping stretches of constant counts together.
+   The map has already been emitted into records->encoded. Reuse its space
+   and the packing scratch, leaving the literal candidate in place. */
+static bool try_adjacent(
+  rws_writer* w,
+  const uint8_t* data,
+  size_t n,
+  size_t stride,
+  rws_encoding* best,
+  const rws_packing* plan
+) {
+  uint8_t* differences = (uint8_t*) w->records->map;
+  uint8_t* dest = differences;
+  for (size_t i = 0; i < stride; i += 4) {
+    uint32_t previous = 0;
+    for (size_t j = i; j < n; j += stride) {
+      uint32_t value;
+      memcpy(&value, data + j, 4);
+      uint32_t diff = value - previous;
+      memcpy(dest, &diff, 4);
+      previous = value;
+      dest += 4;
+    }
+  }
+  uint8_t* shuffled = (uint8_t*) w->workspace.codes;
+  rws_shuffle(differences, shuffled, n, 4);
+  uint8_t* frame = (uint8_t*) w->workspace.wholes;
+  size_t size = rws_zstd_text(w->workspace.encoder, shuffled, n, frame, n);
+  if (!size || size >= n)
+    return false;
+  rws_encoding candidate = { frame, size, RWS_CODEC_ZSTD, RWS_FILTER_SHUFFLE4 };
+  consider(best, &candidate, n, plan);
+  return best->data == frame;
+}
+
 static size_t encode_records(rws_writer* w, size_t n, rws_diagnostics* stats)
 {
   rws_records* records = w->records;
   /* Filtering a few larger vectors in a model list cost a second
-     compression pass with no gain. Try at least one payload per 96 bytes. */
-  if (records->count < n / 96)
-    return 0;
+     compression pass with no gain. Require one payload per 96 bytes
+     unless the columns qualify for a trial of their differences. */
+  size_t stride = 0;
+  if (records->count < n / 96) {
+    if (w->policy.try_adjacent)
+      stride = adjacent_stride(w, n);
+    if (!stride)
+      return 0;
+  }
 
   size_t* size = records->size;
   size_t bytes = 0;
@@ -1005,6 +1077,8 @@ static size_t encode_records(rws_writer* w, size_t n, rws_diagnostics* stats)
     const rws_packing* plan = packed ? &packing : NULL;
     rws_encoding plain = { 0 };
     rws_encoding child = encode_block(w, stats, stream[i], size[i], width, NULL, false, plan, &plain);
+    if (stride && i == RWS_RECORD_INTEGER && try_adjacent(w, stream[i], size[i], stride, &child, plan))
+      out[0] |= RWS_RECORD_ADJACENT;
     if (stats != NULL && width != 1)
       account_plan(stats, &packing, packed, child.filter);
     uint8_t header[RWS_BLOCK_HEADER_MAX];

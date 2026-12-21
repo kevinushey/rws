@@ -36,7 +36,7 @@ test_that("version 1 fixtures match their manifest and cover all features", {
     covered[i] <- covered[i] | bits
   }
   expect_identical(covered, known)
-  expect_identical(unname(feature_bits), seq_along(feature_bits) - 1L)
+  expect_false(is.unsorted(unname(feature_bits), strictly = TRUE))
   expect_identical(which(as.logical(rawToBits(known))) - 1L, unname(feature_bits))
 })
 
@@ -215,6 +215,12 @@ check_fixture <- function(name, expected) {
 
 check_fixture("filters", fixture_filters())
 check_fixture("records", fixture_records())
+
+test_that("adjacent columns preserve missing values and changes across the signed range", {
+  expect_true(has_feature(fixture_header(fixture_path("adjacent")), "adjacent"))
+  for (out in read_fixture("adjacent"))
+    expect_identical(out, fixture_adjacent())
+})
 check_fixture("columns", fixture_columns())
 check_fixture("radix", fixture_radix())
 check_fixture("groups", fixture_groups())

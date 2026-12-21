@@ -569,6 +569,20 @@ Now the measurements can use decimal packing and the flags have
 only two values. A map tells the reader where each field belongs
 among the names, labels and other parts of the records.
 
+**Adjacent columns** (`RWS_ADJACENT`) use this map when a table has
+one short integer column per day. A count often stays still for several
+days and sometimes goes down after a correction.
+
+```
+              Mon    Tue    Wed    Thu
+Counts       1500   1500   1504   1503
+On disk      1500      0      4     -1
+```
+
+The reader adds the changes along the row, then uses the map to put
+each count back in its original column. The additions wrap at 32 bits,
+so even a missing count survives the trip exactly.
+
 ## Can we recover a whole vector or matrix?
 
 ### Copies and selections

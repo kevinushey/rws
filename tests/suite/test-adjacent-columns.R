@@ -1,0 +1,76 @@
+test_that("short integer columns share a predictor while keeping their original objects", {
+  scope_compression_test("RWS_RECORDS")
+  set.seed(552)
+  column <- sample.int(10^6, 281L)
+  x <- lapply(seq_len(550L), function(i) {
+    column <<- column + sample(-2:4, length(column), TRUE)
+    column
+  })
+  x <- structure(
+    x,
+    class = "data.frame",
+    row.names = seq_along(column),
+    names = paste0("day", seq_along(x))
+  )
+  # Cross both ends of the signed range, the NA bit pattern, and shared
+  # references inside and after the table.
+  x[[101L]][1:4] <- c(-2147483647L, 2147483647L, NA_integer_, 0L)
+  x[[102L]][1:4] <- c(2147483647L, -2147483647L, 0L, NA_integer_)
+  attr(x[[101L]], "units") <- "people"
+  x[[301L]] <- x[[101L]]
+  object <- list(x, x[[101L]], x[[401L]])
+  plain <- rws_serialize(object, "compact")
+  Sys.unsetenv("RWS_ADJACENT")
+  bytes <- rws_serialize(object, "compact")
+  expect_lt(length(bytes), length(plain) * 0.9)
+  expect_true(has_feature(bytes, "adjacent"))
+  expect_identical(bytes, written_bytes(object, "compact"))
+  out <- rws_unserialize(bytes)
+  expect_identical(out, object)
+  expect_true(same_object(out[[1L]][[101L]], out[[1L]][[301L]]))
+  expect_true(same_object(out[[1L]][[101L]], out[[2L]]))
+  expect_true(same_object(out[[1L]][[401L]], out[[3L]]))
+})
+
+test_that("adjacent columns require compact record trials and a promising run", {
+  source("fixtures/values.R", local = TRUE)
+  scope_envvars(compression_switches, RWS_ADJACENT = 1)
+  x <- fixture_adjacent()
+  for (mode in c("none", "fast", "balanced"))
+    expect_false(has_feature(rws_serialize(x, mode), "adjacent"))
+  Sys.setenv(RWS_RECORDS = 0)
+  expect_false(has_feature(rws_serialize(x, "compact"), "adjacent"))
+  Sys.unsetenv("RWS_RECORDS")
+
+  set.seed(552)
+  unrelated <- as.data.frame(lapply(1:400, function(i) sample.int(10^6, 289L)), optional = TRUE)
+  long <- lapply(x, rep, length.out = 1024L)
+  for (control in list(unrelated, long, x[1:31], c(x[1:40], list(integer(100L)), x[42:96]))) {
+    before <- rws_serialize(control, "compact")
+    expect_false(has_feature(before, "adjacent"))
+    Sys.setenv(RWS_ADJACENT = 0)
+    expect_identical(rws_serialize(control, "compact"), before)
+    Sys.unsetenv("RWS_ADJACENT")
+  }
+})
+
+test_that("a narrower range can favor grouped literals over differences", {
+  scope_envvars(compression_switches)
+  set.seed(552)
+  x <- lapply(1:160, function(i) 65536L + sample.int(7L, 80L, TRUE))
+  bytes <- rws_serialize(x, "compact")
+  expect_true(has_feature(bytes, "records"))
+  expect_false(has_feature(bytes, "adjacent"))
+  expect_identical(rws_unserialize(bytes), x)
+  Sys.setenv(RWS_ADJACENT = 0)
+  expect_lt(length(bytes), length(rws_serialize(x, "compact")))
+})
+
+test_that("a losing adjacent trial leaves no requirement on the reader", {
+  scope_envvars(compression_switches)
+  x <- lapply(1:200, function(i) integer(96L))
+  bytes <- rws_serialize(x, "compact")
+  expect_false(has_feature(bytes, "adjacent"))
+  Sys.setenv(RWS_ADJACENT = 0)
+  expect_identical(rws_serialize(x, "compact"), bytes)
+})

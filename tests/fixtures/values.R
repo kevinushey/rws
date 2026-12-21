@@ -558,3 +558,11 @@ fixture_changes <- function() {
   values <- c(fixture_negative_zero, fixture_nan, NA_real_, Inf)
   list(x, replace(x, at, NA_integer_), y, replace(y, at, values))
 }
+
+fixture_adjacent <- function() {
+  initial <- fixture_keys(83L)
+  x <- lapply(1:96, function(i) initial + (initial %% 11L - 2L) * i)
+  x[[40L]][1:4] <- c(2147483647L, -2147483647L, 0L, NA_integer_)
+  x[[41L]][1:4] <- c(-2147483647L, 2147483647L, NA_integer_, 0L)
+  x
+}
