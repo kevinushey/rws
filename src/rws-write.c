@@ -1233,8 +1233,9 @@ static bool write_suffixes(
 )
 {
   SEXP saved = VECTOR_ELT(w->filling->sources, source);
-  /* An earlier attribute may have turned the source into a reference. */
-  if (saved == R_NilValue || XLENGTH(saved) != n)
+  /* An earlier attribute may have turned the source into a reference
+     or given consecutive string ids to the codes. */
+  if (saved == R_NilValue || XLENGTH(saved) != n || ordered_references(w, strings, n))
     return false;
   const SEXP* prefixes = STRING_PTR_RO(saved);
   int width = LENGTH(strings[0]) - LENGTH(prefixes[0]);
@@ -1913,6 +1914,21 @@ static RWS_NOINLINE bool useful_prefix(rws_writer* w, SEXP value, SEXP prefix)
   return true;
 }
 
+/* Preserve small steps between string ids. A separate copy in the
+   same frame also benefits, but only if the first copy assigns ids. */
+static bool prefer_string_ids(rws_writer* w, SEXP x, const SEXP* items, const unsigned* columns, unsigned count)
+{
+  const SEXP* strings = STRING_PTR_RO(x);
+  if (ordered_references(w, strings, XLENGTH(x)))
+    return true;
+  for (unsigned i = 0; i < count; i++) {
+    SEXP y = items[columns[i]];
+    if (x != y && memcmp(strings, STRING_PTR_RO(y), (size_t) XLENGTH(x) * sizeof(SEXP)) == 0)
+      return true;
+  }
+  return false;
+}
+
 static void plan_prefixes(
   rws_writer* w,
   const SEXP* items,
@@ -1940,6 +1956,8 @@ static void plan_prefixes(
       if (target == source || rws_column_is_reference(w, items, 0, items[source]) ||
           !useful_prefix(w, items[target], items[source]))
         continue;
+      if (prefer_string_ids(w, items[target], items, columns, count))
+        break;
       /* Rotate once, so a pair of consecutive prefixes can both move
          ahead of their codes. The source index is always logical. */
       if (move && source > target) {

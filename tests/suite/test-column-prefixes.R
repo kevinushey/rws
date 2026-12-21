@@ -223,3 +223,24 @@ test_that("a separate key can predict the dictionary better than a suffix", {
   expect_false(has_feature(bytes, "column_prefixes"))
   expect_identical(rws_unserialize(bytes), x)
 })
+
+test_that("ordered copies keep the deltas of their string ids", {
+  scope_envvars(compression_switches)
+  set.seed(121)
+  tract <- sprintf("%03d", rep(0:127, each = 128L))
+  suffix <- sprintf("%03d", unlist(replicate(128L, sample(0:127), simplify = FALSE)))
+  block <- paste0(tract, suffix)
+  x <- data.frame(tract, block = block[], stringsAsFactors = FALSE)
+  expect_false(same_object(x$block, block))
+  for (table in list(x, rev(x))) {
+    for (input in list(list(block, table), data.frame(codes = block, table, stringsAsFactors = FALSE))) {
+      Sys.setenv(RWS_COLUMN_PREFIXES = 0)
+      old <- rws_serialize(input, "compact")
+      Sys.unsetenv("RWS_COLUMN_PREFIXES")
+      bytes <- rws_serialize(input, "compact")
+      expect_true(has_feature(old, "string_deltas"))
+      expect_identical(bytes, old)
+      expect_identical(rws_unserialize(bytes), input)
+    }
+  }
+})
