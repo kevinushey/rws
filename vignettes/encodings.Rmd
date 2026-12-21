@@ -407,20 +407,26 @@ on disk, for example when sharing files with older readers.
 **Column prefixes** reuse a shorter identifier in the same row. For
 example, a census block code starts with its tract code. If every row
 matches, the writer can store just the remaining one to four digits
-as integers, together with their common width. It samples the first
-eight character columns of an eligible data frame and looks for a
-drop in the number of distinct values. It keeps dictionaries with
-context-coded indices. For ordinary dictionaries the suffix blocks
-must beat the predicted indices alone. When the writer tries a larger
-dictionary, the suffixes must beat the measured cost of ordinary text.
-To preserve small steps between
-string ids, the writer checks for overlap with same-length character
-vectors in the frame and its immediate list of up to 256 elements.
-It does not search nested objects. Missing values, encoding marks
-or nondecimal bytes rule out the pair. The writer snapshots the prefix
-columns in at most 16 MiB of string pointers per frame. Its suffix
-buffer uses four bytes per row, at most 8 MiB. The reader rebuilds each string
-from the tract and the zero-padded suffix as it reads the blocks.
+as integers, together with their common width. It checks the first
+eight character columns of an eligible data frame. It keeps dictionaries
+with context-coded indices. For an ordinary dictionary the suffixes
+must beat the predicted indices alone. Otherwise the writer compares
+the compressed suffixes, including their header, with the estimated
+size of plain text or chunks, whichever is smaller. The text trial
+can use up to 524,288 distinct codes, the largest context dictionary.
+Beyond that limit the writer skips the suffix trial.
+
+Storing suffixes gives no string ids to the full codes. To preserve
+references across copies, the writer samples pairs of strings before
+moving columns. It checks both the ids already assigned and other
+same-length vectors in the frame and its immediate list of up to 256
+elements. It does not search nested objects. Missing values, encoding
+marks or nondecimal bytes rule out the pair.
+
+The writer snapshots the prefix columns in at most 16 MiB of string
+pointers per frame. Its suffix buffer uses four bytes per row, at most
+8 MiB. The reader rebuilds each string from the tract and the zero-padded
+suffix as it reads the blocks.
 
 These encodings keep a bounded history of earlier columns on both
 sides: up to 20 MiB of keys for grouping, linear prediction and mixed

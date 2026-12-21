@@ -74,12 +74,9 @@ test_that("an exact row match and an unmarked decimal representation are require
   check(unclass(x))
   check(structure(x, class = c("data.table", "data.frame")))
   check(data.frame(x$tract, x$tract, stringsAsFactors = FALSE))
-  # A small dictionary already suffices, or stripping a prefix leaves
-  # just as many distinct suffixes as full codes in the sample.
+  # The local dictionaries would have identical indices.
   tract <- sprintf("%03d", fixture_keys(nrow(x)) %% 40L)
   check(data.frame(block = paste0(tract, "7"), tract, stringsAsFactors = FALSE))
-  block <- paste0(tract, sprintf("%04d", (seq_len(nrow(x)) - 1L) %/% 64L))
-  check(data.frame(block, tract, stringsAsFactors = FALSE))
   check(data.frame(x$block, rev(x$tract), stringsAsFactors = FALSE))
   # Adding one digit to every suffix takes the column beyond the
   # four-digit limit. A 33-byte tract also exceeds the format.
@@ -287,4 +284,42 @@ test_that("long repeated sequences can reuse earlier text blocks", {
   expect_lt(length(moved), 1.01 * length(rws_serialize(reversed, "compact")))
   expect_false(has_feature(moved, "column_prefixes"))
   expect_identical(rws_unserialize(moved), reversed)
+})
+
+test_that("distinct sampled suffixes can still compress well in runs", {
+  scope_envvars(compression_switches)
+  tract <- sprintf("%03d", fixture_keys(16384L) %% 40L)
+  block <- paste0(tract, sprintf("%04d", (seq_along(tract) - 1L) %/% 64L))
+  x <- data.frame(block, tract, stringsAsFactors = FALSE)
+  bytes <- rws_serialize(x, "compact")
+  expect_true(has_feature(bytes, "column_prefixes"))
+  expect_identical(rws_unserialize(bytes), x)
+  Sys.setenv(RWS_COLUMN_PREFIXES = 0)
+  expect_lt(length(bytes), 0.5 * length(rws_serialize(x, "compact")))
+})
+
+test_that("suffixes must beat ordinary text above the context dictionary limit", {
+  scope_envvars(compression_switches)
+  set.seed(551)
+  codes <- function(k) {
+    tract <- sprintf("%04d", k %/% 64L)
+    block <- paste0(tract, sprintf("%02d", k %% 64L))
+    data.frame(tract, block, stringsAsFactors = FALSE)
+  }
+  check <- function(x) {
+    Sys.setenv(RWS_COLUMN_PREFIXES = 0)
+    before <- rws_serialize(x, "compact")
+    Sys.unsetenv("RWS_COLUMN_PREFIXES")
+    after <- rws_serialize(x, "compact")
+    expect_identical(after, before)
+    expect_identical(rws_unserialize(after), x)
+  }
+
+  # More than one distinct string per four rows. Repeated stretches
+  # compress well as references, both within the column and across vectors.
+  shuffled <- sample(0:65535)
+  check(codes(c(0:196607, rep(shuffled + 196608L, 11L))))
+  repeated <- codes(rep(shuffled, 3L))
+  for (table in list(repeated, rev(repeated)))
+    check(list(codes(0:65535)$block, codes(shuffled)$block, table))
 })

@@ -1105,7 +1105,7 @@ static void start_window(rws_writer* w, rws_prefix* window)
 
 /*
  * What the 'n' strings of a column take as write_strings() writes them,
- * and in '*kept_size' what its 'count' labels take as a dictionary
+ * and, if requested, what its 'count' labels take as a dictionary
  * writes them. The difference is what its references cost. Both are
  * tried as text, as chunk_saves() tries them. The writer's dictionary
  * table has the index of each label.
@@ -1141,6 +1141,8 @@ static size_t reference_cost(rws_writer* w, const SEXP* strings, size_t n, const
   for (size_t i = 0; i < n; i++)
     trial_string(&plain, strings[i], references[table->ids[rws_table_find(table, strings[i])]]);
   trial_flush(&plain);
+  if (!kept_size)
+    return plain.size;
 
   if (prefix)
     start_window(w, &window);
@@ -1173,44 +1175,45 @@ static size_t chunks_cost(rws_writer* w, const SEXP* strings, R_xlen_t n, SEXP r
 }
 
 /*
- * Whether a column of more labels than a local dictionary holds is better
- * written as a coded dictionary (#485). It has to beat what the writer
- * would write otherwise: the strings as write_strings() writes them, or
- * chunks, which write_chunks() gives a column whose first region saves
- * with them. Each writes the labels, so each is weighed by what it takes
- * beyond them. Coded indices that beat the strings and the indices of one
- * dictionary of all the labels, as blocks, are coded. The others are
- * weighed against a trial of chunks, which alone sent a column to chunks
- * whose table came out 5% larger than with it coded. See
- * tools/contexts.md.
+ * Choose between a coded dictionary (#485), ordinary references and
+ * chunks. When a suffix trial needs the cost of the winning text layout,
+ * report it in 'rival' even if there are too many labels to try coding.
+ * Coded indices must beat the alternatives after subtracting the cost
+ * of the dictionary labels. If they beat both references and a single
+ * dictionary of all the labels as blocks, skip the trial of chunks.
+ * See tools/contexts.md.
  */
-static bool coded_labels(
+static bool plan_labels(
   rws_writer* w,
   const SEXP* strings,
   R_xlen_t n,
   const SEXP* labels,
-  size_t count,
   SEXP room,
+  bool try_coded,
   size_t* rival
 )
 {
-  size_t kept;
-  *rival = reference_cost(w, strings, (size_t) n, labels, count, &kept);
-  size_t references = *rival > kept ? *rival - kept : 0;
-  size_t coded = rws_plan_context_labels(w, strings, (size_t) n, &w->dictionary, count, references);
-  if (coded == SIZE_MAX)
+  size_t count = w->dictionary.count;
+  size_t kept = 0;
+  size_t plain = reference_cost(w, strings, (size_t) n, labels, count, try_coded ? &kept : NULL);
+  size_t references = plain > kept ? plain - kept : 0;
+  size_t coded = try_coded ?
+    rws_plan_context_labels(w, strings, (size_t) n, &w->dictionary, count, references) : SIZE_MAX;
+  if (coded != SIZE_MAX) {
+    if (!w->policy.try_chunks)
+      return true;
+    size_t blocks = rws_planned_index_blocks(w);
+    if (blocks >= references || rws_context_saves(coded, blocks, (size_t) n))
+      return true;
+  } else if (!rival) {
     return false;
-  if (!w->policy.try_chunks)
-    return true;
-
-  size_t blocks = rws_planned_index_blocks(w);
-  if (blocks >= references || rws_context_saves(coded, blocks, (size_t) n))
-    return true;
+  }
 
   size_t chunks = chunks_cost(w, strings, n, room);
-  if (chunks < *rival)
-    *rival = chunks;
-  return chunks == SIZE_MAX || (chunks > kept && rws_context_saves(coded, chunks - kept, (size_t) n));
+  if (rival)
+    *rival = chunks < plain ? chunks : plain;
+  return coded != SIZE_MAX &&
+    (chunks == SIZE_MAX || (chunks > kept && rws_context_saves(coded, chunks - kept, (size_t) n)));
 }
 
 /* A fixed-width decimal suffix, including leading zeros. Limit the
@@ -1244,9 +1247,8 @@ static bool write_suffixes(
 )
 {
   SEXP saved = VECTOR_ELT(w->filling->sources, source);
-  /* An earlier attribute may have turned the source into a reference
-     or given consecutive string ids to the codes. */
-  if (saved == R_NilValue || XLENGTH(saved) != n || ordered_references(w, strings, n))
+  /* An earlier attribute may have turned the source into a reference. */
+  if (saved == R_NilValue || XLENGTH(saved) != n)
     return false;
   const SEXP* prefixes = STRING_PTR_RO(saved);
   int width = LENGTH(strings[0]) - LENGTH(prefixes[0]);
@@ -1259,13 +1261,11 @@ static bool write_suffixes(
       return false;
   }
   size_t size = (size_t) n * sizeof(int);
-  if (rival != SIZE_MAX) {
-    /* At most ten bytes of marker, four of length and two for source
-       and width. Keep the same savings margin as a coded dictionary. */
-    size_t cost = rws_payload_cost(w, (const uint8_t*) values, size, sizeof(int), rival);
-    if (!rws_context_saves(cost + 16, rival, (size_t) n))
-      return false;
-  }
+  /* At most ten bytes of marker, four of length and two for source
+     and width. Keep the same savings margin as a coded dictionary. */
+  size_t cost = rws_payload_cost(w, (const uint8_t*) values, size, sizeof(int), rival);
+  if (!rws_context_saves(cost + 16, rival, (size_t) n))
+    return false;
   w->versions |= RWS_VERSION_COLUMN_PREFIXES;
   rws_put_u8(w, tag);
   rws_put_varint(w, RWS_COLUMN_PREFIX_MARKER);
@@ -1307,8 +1307,14 @@ static bool write_dictionary(rws_writer* w, const SEXP* strings, R_xlen_t n, uin
   /* A column of a table can have more labels if their indices are coded
      (#485). */
   size_t most = column ? rws_context_labels(w, (size_t) n) : 0;
+  unsigned source = most ? w->filling->prefix : 0;
   if (most < limit)
     most = limit;
+
+  /* A suffix trial needs all the string ids, even if there are too
+     many for this column to use a dictionary. Never grow the table
+     beyond the largest dictionary the writer already considers. */
+  size_t bound = source ? rws_context_labels(w, RWS_CONTEXT_MAX_ROWS) : most;
 
   /* The two passes over the column both pay for collisions. Keep the
      table at most a quarter full and reuse it across columns, but for
@@ -1323,7 +1329,7 @@ static bool write_dictionary(rws_writer* w, const SEXP* strings, R_xlen_t n, uin
      a pending interrupt, whose handlers are R code. More labels than
      'limit' go in the writer's plan, and the room is then for those of
      the region that chunks_cost() tries. */
-  size_t room = most > limit ? RWS_CHUNK_LABELS : limit;
+  size_t room = bound > limit ? RWS_CHUNK_LABELS : limit;
   SEXP labels = PROTECT(Rf_allocVector(STRSXP, (R_xlen_t) room));
 
   /* The second pass looks up every string in the first pass's table.
@@ -1340,7 +1346,7 @@ static bool write_dictionary(rws_writer* w, const SEXP* strings, R_xlen_t n, uin
     bool inserted;
     uint32_t* id = rws_table_insert(table, strings[i], &inserted);
     if (inserted) {
-      if (table->count > most)
+      if (table->count > bound)
         break;
       *id = (uint32_t) (table->count - 1);
       if (*id < room)
@@ -1351,8 +1357,9 @@ static bool write_dictionary(rws_writer* w, const SEXP* strings, R_xlen_t n, uin
   size_t distinct = table->count;
   bool use = distinct > 1 && distinct <= limit;
   bool large = distinct > limit && distinct <= most;
-  SEXP* order = large ? rws_writer_plan(w, distinct * sizeof(SEXP)) : NULL;
-  for (size_t i = 0; large && i < table->capacity; i++) {
+  bool prefix = source && distinct <= bound;
+  SEXP* order = distinct > limit && distinct <= bound ? rws_writer_plan(w, distinct * sizeof(SEXP)) : NULL;
+  for (size_t i = 0; order && i < table->capacity; i++) {
     if (table->keys[i] != NULL)
       order[table->ids[i]] = table->keys[i];
   }
@@ -1361,20 +1368,22 @@ static bool write_dictionary(rws_writer* w, const SEXP* strings, R_xlen_t n, uin
     use = dictionary_saves(w, strings, n, labels);
 
   /* With more labels, only coded indices can be written. */
-  size_t rival = SIZE_MAX;
-  if (large)
-    use = coded_labels(w, strings, n, order, distinct, labels, &rival);
+  size_t rival = 0;
+  if (large || (prefix && !use)) {
+    const SEXP* entries = order ? order : STRING_PTR_RO(labels);
+    use = plan_labels(w, strings, n, entries, labels, large, prefix ? &rival : NULL);
+  }
 
   /* A column of a table can have its indices coded from the columns
      before it (#476). */
   bool coded = use && column && (large || rws_plan_context_indices(w, strings, (size_t) n, table, distinct));
 
   /* Keep a winning coded dictionary. Otherwise suffixes must beat
-     ordinary indices or the text measured for a large dictionary. */
-  if (!coded && column && w->filling->prefix && rws_context_labels(w, (size_t) n)) {
+     ordinary indices or the cheaper of plain text and chunks. */
+  if (!coded && prefix) {
     if (use)
       rival = rws_planned_index_blocks(w);
-    if (write_suffixes(w, strings, n, tag, w->filling->prefix - 1, rival)) {
+    if (write_suffixes(w, strings, n, tag, source - 1, rival)) {
       if (w->stats != NULL)
         w->stats->values[RWS_STAT_dict_cost]++;
       UNPROTECT(1);
@@ -1519,31 +1528,29 @@ static inline uint8_t* encode_reference(uint8_t* out, uint32_t id, uint32_t coun
   return out + 1 + second + third;
 }
 
-/* Vary the offset within each interval so a periodic pattern does
-   not put the same kind of pair at every sample point. */
-static const SEXP* sample_pair(const SEXP* strings, R_xlen_t n, unsigned i)
+/* Sample pairs across the vector. For an earlier column, look for small
+   nonzero steps between ids. For possible later uses, only membership
+   is known. */
+static bool shared_pairs(const rws_table* table, const SEXP* strings, R_xlen_t n, bool ordered)
 {
   R_xlen_t width = n / 32;
-  uint32_t hash = (i + 1) * 2654435761u;
-  return strings + width * i + hash % (width - 1);
-}
-
-/* Small nonzero steps distinguish an ordered subset from shuffled
-   ids and runs of the same string. */
-static bool ordered_references(rws_writer* w, const SEXP* strings, R_xlen_t n)
-{
-  if (!w->policy.try_string_deltas || n < 1024 || w->n_strings < 1024)
-    return false;
-
   unsigned hits = 0;
   for (unsigned i = 0; i < 32; i++) {
-    const SEXP* pair = sample_pair(strings, n, i);
+    /* Vary the offset within each interval to avoid sampling a cycle. */
+    uint32_t hash = (i + 1) * 2654435761u;
+    const SEXP* pair = strings + width * i + hash % (width - 1);
     uint32_t a, b;
-    if (pair[0] != pair[1] && rws_table_get(&w->table, pair[0], &a) &&
-        rws_table_get(&w->table, pair[1], &b) && (a > b ? a - b : b - a) <= 256)
+    if (pair[0] != pair[1] && rws_table_get(table, pair[0], &a) && rws_table_get(table, pair[1], &b) &&
+        (!ordered || (a > b ? a - b : b - a) <= 256))
       hits++;
   }
   return hits >= 24;
+}
+
+static bool ordered_references(rws_writer* w, const SEXP* strings, R_xlen_t n)
+{
+  return w->policy.try_string_deltas && n >= 1024 && w->n_strings >= 1024 &&
+    shared_pairs(&w->table, strings, n, true);
 }
 
 static void write_strings(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_t tag)
@@ -1873,9 +1880,7 @@ bool rws_column_is_reference(rws_writer* w, const SEXP* items, unsigned prefix, 
   return rws_tracks_payload(cache, size) && find_payload(cache, kind, DATAPTR_RO(x), size, &hash) >= 0;
 }
 
-/* Try the first eight text columns. Require many distinct codes, and
-   a substantial drop in cardinality on removing the prefix. A column
-   with only a few codes already gets a small local dictionary. */
+/* Try the first eight text columns. */
 #define PREFIX_COLUMNS 8
 typedef struct {
   unsigned count;
@@ -1883,7 +1888,22 @@ typedef struct {
   uint8_t source[PREFIX_COLUMNS];
 } prefix_plan;
 
-static RWS_NOINLINE bool useful_prefix(rws_writer* w, SEXP value, SEXP prefix)
+/* A later copy can use string deltas only if the first occurrence
+   assigns ids. Check the frame and its immediate parent. */
+static bool reuses_codes(const rws_table* codes, SEXP x, SEXP list)
+{
+  if (TYPEOF(list) != VECSXP || ALTREP(list) || XLENGTH(list) > 256)
+    return false;
+  for (R_xlen_t i = 0; i < XLENGTH(list); i++) {
+    SEXP y = VECTOR_ELT(list, i);
+    if (x != y && TYPEOF(y) == STRSXP && !ALTREP(y) && XLENGTH(y) == XLENGTH(x) &&
+        shared_pairs(codes, STRING_PTR_RO(y), XLENGTH(y), false))
+      return true;
+  }
+  return false;
+}
+
+static bool useful_prefix(rws_writer* w, SEXP frame, SEXP value, SEXP prefix)
 {
   const SEXP* strings = STRING_PTR_RO(value);
   const SEXP* prefixes = STRING_PTR_RO(prefix);
@@ -1891,94 +1911,37 @@ static RWS_NOINLINE bool useful_prefix(rws_writer* w, SEXP value, SEXP prefix)
   if (width < 1 || width > RWS_SUFFIX_DIGITS || suffix_value(strings[0], prefixes[0], width) < 0)
     return false;
 
-  uint8_t seen[10000 / 8] = { 0 };
-  unsigned distinct = 0;
-  if (w->dictionary.capacity > (size_t) 1 << (RWS_DICTIONARY_BITS + 2))
-    rws_table_free(&w->dictionary);
-  rws_table_reset(&w->dictionary, 10);
-  for (int j = 0; j < 256; j++) {
-    R_xlen_t i = j * XLENGTH(value) / 256;
-    int k = suffix_value(strings[i], prefixes[i], width);
-    if (k < 0)
-      return false;
-    if (!(seen[k / 8] & (1u << (k % 8)))) {
-      seen[k / 8] |= 1u << (k % 8);
-      distinct++;
-    }
-    bool inserted;
-    rws_table_insert(&w->dictionary, strings[i], &inserted);
-  }
-  size_t codes = w->dictionary.count;
-  if (codes < 128 || 3 * distinct > 2 * codes)
-    return false;
-
-  /* If each sampled prefix determines a single code, their first-use
-     dictionary indices agree and ordinary prediction can reuse them. */
-  rws_table_reset(&w->dictionary, 10);
-  for (int j = 0; j < 256; j++) {
-    bool inserted;
-    rws_table_insert(&w->dictionary, prefixes[j * XLENGTH(value) / 256], &inserted);
-  }
-  if (w->dictionary.count == codes)
-    return false;
-
-  /* A single exception disqualifies the column. Check before moving
-     any column, even when the sample matched every row it saw. */
   R_xlen_t n = XLENGTH(value);
-  for (R_xlen_t i = 0; i < n; i++)
+  size_t bound = rws_context_labels(w, RWS_CONTEXT_MAX_ROWS);
+  rws_table* codes = &w->dictionary;
+  rws_table_reset(codes, 10);
+  for (R_xlen_t i = 0; i < n; i++) {
     if (suffix_value(strings[i], prefixes[i], width) < 0)
       return false;
-  return true;
-}
-
-/* A later copy or ordered subset can use string deltas only if this
-   column assigns ids. Count the ends of sampled pairs it supplies,
-   regardless of row distance: repeats can make distant rows have
-   consecutive ids. Limit the sample to this frame and its own list. */
-static bool prefer_string_ids(rws_writer* w, SEXP x, SEXP frame)
-{
-  if (!w->policy.try_string_deltas)
+    bool inserted;
+    *rws_table_insert(codes, strings[i], &inserted) = 0;
+    if (codes->count > bound)
+      return false;
+  }
+  /* Don't reorder around shared strings. Moving the prefix changes
+     the text window even if the suffix trial eventually loses. */
+  if (w->policy.try_string_deltas &&
+      (shared_pairs(&w->table, strings, n, false) || reuses_codes(codes, value, frame) ||
+       (w->filling && reuses_codes(codes, value, w->filling->list))))
     return false;
-  const SEXP* strings = STRING_PTR_RO(x);
-  R_xlen_t n = XLENGTH(x);
-  if (ordered_references(w, strings, n))
-    return true;
 
-  rws_table* table = &w->dictionary;
-  rws_table_reset(table, 10);
-  SEXP lists[] = { frame, w->filling ? w->filling->list : R_NilValue };
-  for (int k = 0; k < 2; k++) {
-    SEXP list = lists[k];
-    if (TYPEOF(list) != VECSXP || ALTREP(list) || XLENGTH(list) > 256)
-      continue;
-    for (R_xlen_t i = 0; i < XLENGTH(list); i++) {
-      SEXP y = VECTOR_ELT(list, i);
-      if (x == y || TYPEOF(y) != STRSXP || ALTREP(y) || XLENGTH(y) != n)
-        continue;
-      const SEXP* other = STRING_PTR_RO(y);
-      for (unsigned j = 0; j < 32; j++) {
-        const SEXP* pair = sample_pair(other, n, j);
-        if (pair[0] == pair[1])
-          continue;
-        for (unsigned p = 0; p < 2; p++) {
-          bool inserted;
-          uint32_t* hits = rws_table_insert(table, pair[p], &inserted);
-          *hits = inserted ? 1 : *hits + 1;
-        }
-      }
+  /* One-to-one local dictionaries have identical first-use indices.
+     No need to reorder the columns to find that out. */
+  if (codes->count <= RWS_DICTIONARY_MAX) {
+    size_t count = codes->count;
+    rws_table_reset(codes, 10);
+    for (R_xlen_t i = 0; i < n; i++) {
+      bool inserted;
+      *rws_table_insert(codes, prefixes[i], &inserted) = 0;
     }
+    return codes->count < count;
   }
-  unsigned hits = 0;
-  for (R_xlen_t i = 0; table->count && i < n; i++) {
-    size_t at = rws_table_find(table, strings[i]);
-    if (table->keys[at]) {
-      hits += table->ids[at];
-      table->ids[at] = 0;
-      if (hits >= 2 * 24)
-        return true;
-    }
-  }
-  return false;
+  return true;
 }
 
 static void plan_prefixes(
@@ -2007,10 +1970,8 @@ static void plan_prefixes(
       /* A prefix written outside this frame could have changed in a
          callback, or come back as a wrapper sharing earlier data. */
       if (target == source || rws_column_is_reference(w, items, 0, items[source]) ||
-          !useful_prefix(w, items[target], items[source]))
+          !useful_prefix(w, frame, items[target], items[source]))
         continue;
-      if (prefer_string_ids(w, items[target], frame))
-        break;
       /* Rotate once, so a pair of consecutive prefixes can both move
          ahead of their codes. The source index is always logical. */
       if (move && source > target) {
