@@ -475,6 +475,19 @@ the original table of strings. After 90001 the reader needs just the
 steps 1, 3 and 1 to recover the IDs. The names themselves can look
 completely unrelated.
 
+### Count seconds between dates
+
+**Timestamp strings** (`RWS_TIMESTAMPS`) have the exact layout
+`YYYY-MM-DD HH:MM:SS`. The strings `1969-12-31 23:59:59` and
+`1970-01-01 00:00:00` become the integers -1 and 0. The writer counts
+86,400 seconds per day so the result is independent of the local time
+zone. Missing strings use the missing integer.
+
+Balanced and compact modes try this on columns with many different
+timestamps. If any entry has an invalid date, fractional seconds or a
+value outside the signed integer range, the whole column keeps its
+ordinary string encoding.
+
 ### Group similar bytes
 
 **String planes** (`RWS_STRING_PLANES`) apply byte shuffling to strings

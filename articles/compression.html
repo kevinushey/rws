@@ -153,6 +153,11 @@ first, restoring their original positions on read. Set
 <code>RWS_COLUMN_ORDER=0</code> to skip reordering,
 <code>RWS_CONTEXT_STEPS=0</code> to skip steps and differences, or
 <code>RWS_CONTEXTS=0</code> to skip all three.</p>
+<p>When an event log stores times as text such as
+<code>2023-01-28 09:18:10</code>, balanced and compact modes can save
+the strings as integer seconds. The reader recreates the original text
+even in a different time zone. Set <code>RWS_TIMESTAMPS=0</code> to skip
+this trial.</p>
 <div class="section level2">
 <h2 id="compare-two-ways-to-record-the-same-measurements">Compare two ways to record the same measurements<a class="anchor" aria-label="anchor" href="#compare-two-ways-to-record-the-same-measurements"></a>
 </h2>

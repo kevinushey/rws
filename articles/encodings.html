@@ -417,6 +417,14 @@ exceptions</td>
 <td align="right">14</td>
 </tr>
 <tr class="even">
+<td align="left">Timestamp strings</td>
+<td align="center">—</td>
+<td align="center">sampled</td>
+<td align="center">sampled</td>
+<td align="left"><code>RWS_TIMESTAMPS</code></td>
+<td align="right">50</td>
+</tr>
+<tr class="odd">
 <td align="left">String planes</td>
 <td align="center">—</td>
 <td align="center">yes</td>
@@ -424,7 +432,7 @@ exceptions</td>
 <td align="left"><code>RWS_STRING_PLANES</code></td>
 <td align="right">12</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td align="left">Hexadecimal keys</td>
 <td align="center">—</td>
 <td align="center">yes</td>
@@ -432,7 +440,7 @@ exceptions</td>
 <td align="left"><code>RWS_HEX</code></td>
 <td align="right">13</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td align="left">Zstandard level 6 for text</td>
 <td align="center">—</td>
 <td align="center">opt-in</td>
@@ -440,7 +448,7 @@ exceptions</td>
 <td align="left"><code>RWS_TEXT_ZSTD</code></td>
 <td align="right"></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td align="left">Text prefix</td>
 <td align="center">—</td>
 <td align="center">opt-in</td>
@@ -448,7 +456,7 @@ exceptions</td>
 <td align="left"><code>RWS_TEXT_PREFIX</code></td>
 <td align="right">9, 10</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td align="left"><strong>Mixed blocks</strong></td>
 <td align="center"></td>
 <td align="center"></td>
@@ -456,7 +464,7 @@ exceptions</td>
 <td align="left"></td>
 <td align="right"></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td align="left">Records</td>
 <td align="center">—</td>
 <td align="center">sampled</td>
@@ -464,7 +472,7 @@ exceptions</td>
 <td align="left"><code>RWS_RECORDS</code></td>
 <td align="right">11</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td align="left"><strong>Whole vectors</strong></td>
 <td align="center"></td>
 <td align="center"></td>
@@ -472,7 +480,7 @@ exceptions</td>
 <td align="left"></td>
 <td align="right"></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td align="left">Equal payloads</td>
 <td align="center">sampled</td>
 <td align="center">sampled</td>
@@ -480,7 +488,7 @@ exceptions</td>
 <td align="left"><code>RWS_DEDUP_PAYLOADS</code></td>
 <td align="right">5, 29</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td align="left">Transposed matrices</td>
 <td align="center">yes</td>
 <td align="center">yes</td>
@@ -488,7 +496,7 @@ exceptions</td>
 <td align="left"><code>RWS_TRANSPOSE</code></td>
 <td align="right">29, 33</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td align="left">Matrix selections</td>
 <td align="center">—</td>
 <td align="center">yes</td>
@@ -496,7 +504,7 @@ exceptions</td>
 <td align="left"><code>RWS_MATRIX_SELECTIONS</code></td>
 <td align="right">31, 41</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td align="left">Matrix row dictionary</td>
 <td align="center">—</td>
 <td align="center">sampled</td>
@@ -504,7 +512,7 @@ exceptions</td>
 <td align="left"><code>RWS_MATRIX_ROWS</code></td>
 <td align="right">37</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td align="left">One-column row dictionary</td>
 <td align="center">—</td>
 <td align="center">sampled</td>
@@ -512,7 +520,7 @@ exceptions</td>
 <td align="left"><code>RWS_MATRIX_ROWS</code></td>
 <td align="right">37, 38</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td align="left">Shared numeric dictionaries</td>
 <td align="center">—</td>
 <td align="center">sampled</td>
@@ -520,7 +528,7 @@ exceptions</td>
 <td align="left"><code>RWS_SHARED_DICTIONARIES</code></td>
 <td align="right">28, 37, 38</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td align="left">Wide matrices</td>
 <td align="center">—</td>
 <td align="center">opt-in</td>
@@ -528,7 +536,7 @@ exceptions</td>
 <td align="left"><code>RWS_MATRIX_ROWS</code></td>
 <td align="right">39, 40</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td align="left">Replayed QR matrices</td>
 <td align="center">—</td>
 <td align="center">opt-in</td>
@@ -1428,7 +1436,13 @@ quarter of its rows, if its indices are coded from their contexts.</p>
 small steps from the previous one, which suits a sorted subset of an
 earlier vector. The sample looks at 32 pairs of adjacent elements, so
 even fast mode takes it (<a href="https://github.com/kevinushey/rws/blob/main/tools/string-deltas.md" class="external-link">string-deltas.md</a>).
-<strong>String planes</strong> shuffle the bytes of a block of new
+<strong>Timestamp strings</strong> of the form
+<code>YYYY-MM-DD HH:MM:SS</code> can be written as integer seconds,
+counting every day as 86,400 seconds. The writer checks the dates and
+the range of the integers and tries both the seconds and the original
+strings. A repeated timestamp can still be referenced by its string ID
+(<a href="https://github.com/kevinushey/rws/blob/main/tools/timestamps.md" class="external-link">timestamps.md</a>).</p>
+<p><strong>String planes</strong> shuffle the bytes of a block of new
 strings that all have the same width, such as phone numbers or
 timestamps (<a href="https://github.com/kevinushey/rws/blob/main/tools/string-planes.md" class="external-link">string-planes.md</a>).
 <strong>Hexadecimal keys</strong> pack 32-digit keys and UUIDs into 16
@@ -1577,139 +1591,144 @@ haven’t found a paper to cite.</p>
 </tr></thead>
 <tbody>
 <tr class="odd">
+<td align="left">Timestamp strings</td>
+<td align="left">Integer timestamps in <a href="https://www.usenix.org/system/files/osdi21-rodrigues.pdf#page=4" class="external-link">CLP,
+§2.1</a> (Rodrigues, Luo and Yuan 2021)</td>
+</tr>
+<tr class="even">
 <td align="left">Shuffled bytes, string planes</td>
 <td align="left">The shuffle filter of Blosc (Alted 2010)</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td align="left">Packed bits</td>
 <td align="left">Frame-of-reference coding (Goldstein et al. 1998)</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td align="left">Outlier plan, patches</td>
 <td align="left">Patched frame-of-reference coding (Zukowski et
 al. 2006; Lemire and Boytsov 2015)</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td align="left">Subdivision</td>
 <td align="left">Dividing a list into blocks with their own bit widths
 (Silvestri and Venturini 2010)</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td align="left">Sampled trials, reusing a choice on similar blocks</td>
 <td align="left">Choosing an encoding by compressing a sample
 (Kuschewski et al. 2023)</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td align="left">Packed bits with a decimal scale</td>
 <td align="left">ALP (Afroozeh et al. 2023)</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td align="left">Per-element scales</td>
 <td align="left">Pseudodecimal encoding in BtrBlocks (Kuschewski et
 al. 2023)</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td align="left">Dominant values</td>
 <td align="left">Frequency encoding in BtrBlocks (Kuschewski et
 al. 2023)</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td align="left">Numeric runs</td>
 <td align="left">Cascaded run-length encoding in BtrBlocks (Kuschewski
 et al. 2023)</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td align="left">Grid</td>
 <td align="left">The FloatMult mode of Pcodec (Loncaric et
 al. 2025)</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td align="left">Float32 values</td>
 <td align="left">The FloatQuant mode of Pcodec (Loncaric et al. 2025);
 differences between floats mapped to integers (Lindstrom and Isenburg
 2006)</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td align="left">Float32 strides</td>
 <td align="left">Predicting a float in an array from the neighbours
 before it, with the Lorenzo predictor of fpzip (Lindstrom and Isenburg
 2006)</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td align="left">Integer differences</td>
 <td align="left">Differential coding (Lemire and Boytsov 2015)</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td align="left">Prediction from adjacent values or a stride</td>
 <td align="left">Delta-of-delta coding of timestamps (Pelkonen et
 al. 2015); the delta encodings of Pcodec (Loncaric et al. 2025)</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td align="left">Prediction from the difference of two columns</td>
 <td align="left">Encoding a column against several reference columns in
 Corra (Liu et al. 2024)</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td align="left">Prediction keyed on earlier columns, group lookup</td>
 <td align="left">1-to-1 and 1-to-N dictionaries (Glas 2023);
 hierarchical encoding in Corra (Liu et al. 2024)</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td align="left">Ordered doubles</td>
 <td align="left">Differences between floats mapped to integers
 (Lindstrom and Isenburg 2006); delta-of-delta coding (Pelkonen et
 al. 2015)</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td align="left">Linear prediction</td>
 <td align="left">Linear relations between pairs of columns (Glas 2023);
 relations between columns found automatically (Stoian et al. 2024)</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td align="left">Derived columns</td>
 <td align="left">Relations between columns found automatically (Stoian
 et al. 2024); the XOR of predicted and actual bits (Burtscher and
 Ratanaworabhan 2009)</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td align="left">Stable grouping</td>
 <td align="left">Sorting rows so that correlated values sit together
 (Raman and Swart 2006); coding each column given the columns it depends
 on (Gao and Parameswaran 2016)</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td align="left">Palette, string dictionaries, one-column row
 dictionary</td>
 <td align="left">Dictionary encoding in column stores (Abadi et
 al. 2006)</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td align="left">Shared numeric dictionaries</td>
 <td align="left">Dictionary sharing in C3 (Glas 2023, section
 4.2.6)</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td align="left">Matrix row dictionary</td>
 <td align="left">Coding correlated columns together (Raman and Swart
 2006)</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td align="left">Replayed QR matrices</td>
 <td align="left">The Householder factorization of LINPACK (Dongarra et
 al. 1979), which R’s <code>dqrdc2</code> adapts, run again from its
 input</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td align="left">Records</td>
 <td align="left">Splitting nested records into columns (Melnik et
 al. 2010)</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td align="left">Equal payloads</td>
 <td align="left">Storing each block once, identified by its content
 (Quinlan and Dorward 2002)</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td align="left">Zstandard, level 6 for text, text prefix</td>
 <td align="left">Zstandard and its dictionaries (Collet and Kucherawy
 2021)</td>
