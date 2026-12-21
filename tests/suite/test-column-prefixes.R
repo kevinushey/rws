@@ -337,6 +337,14 @@ test_that("ordered copies keep the deltas of their string ids", {
     x[[paste0("extra", j)]] <- rep("constant", nrow(x))
   x$copy <- block[]
   check(x)
+
+  tract <- sprintf("%07d", sample.int(65536L))
+  block <- paste0(tract, "1234")
+  x <- data.frame(tract, block, stringsAsFactors = FALSE)
+  check(list(x, block[-1L]))
+  check(list(x, c(block, rev(block))))
+  small <- list(x, block[1:4096])
+  expect_true(has_feature(rws_serialize(small, "compact"), "column_prefixes"))
 })
 
 test_that("long repeated sequences can reuse earlier text blocks", {
@@ -382,10 +390,17 @@ test_that("a periodic pair leaves the column move for a later pair", {
   expect_false(has_feature(bytes, "column_order"))
   expect_false(has_feature(bytes, "column_prefixes"))
 
-  x <- cbind(x, fixture_column_prefixes())
-  bytes <- rws_serialize(x, "compact")
-  expect_true(has_feature(bytes, "column_prefixes"))
-  expect_identical(rws_unserialize(bytes), x)
+  # A nonperiodic suffix can also be the ordinary indices themselves.
+  set.seed(551)
+  code <- paste0("1", c(0:9, sample(0:9, 16374L, TRUE)))
+  same <- data.frame(code, prefix = "1", stringsAsFactors = FALSE)
+  expect_false(has_feature(rws_serialize(same, "compact"), "column_order"))
+  for (pair in list(x, same)) {
+    table <- cbind(pair, fixture_column_prefixes())
+    bytes <- rws_serialize(table, "compact")
+    expect_true(has_feature(bytes, "column_prefixes"))
+    expect_identical(rws_unserialize(bytes), table)
+  }
 })
 
 test_that("suffixes must beat the separate digit planes of ordinary strings", {

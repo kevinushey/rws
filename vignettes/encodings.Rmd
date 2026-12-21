@@ -420,9 +420,10 @@ The column-order limit of 2,097,152 rows bounds that work.
 
 Storing suffixes gives no string ids to the full codes. To preserve
 references across copies, the writer samples pairs of strings before
-moving columns. It checks both the ids already assigned and other
-same-length vectors in the frame and its immediate list of up to 256
-elements. It does not search nested objects. Missing values, encoding
+moving columns. It checks the ids already assigned, other columns and
+character vectors at least three quarters as long in the immediately
+enclosing list of up to 256 elements. It does not search nested objects.
+Missing values, encoding
 marks or nondecimal bytes rule out the pair.
 
 The writer snapshots the prefix columns in at most 16 MiB of string

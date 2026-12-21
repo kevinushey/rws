@@ -1934,9 +1934,13 @@ static bool reuses_codes(rws_writer* w, SEXP x, SEXP list, bool frame)
       continue;
     if (frame && codes->count <= RWS_DICTIONARY_MAX && rws_same_indices(w, strings, y))
       return true;
-    if (w->policy.try_string_deltas && TYPEOF(y) == STRSXP && !ALTREP(y) &&
-        XLENGTH(y) == n && shared_pairs(codes, STRING_PTR_RO(y), n, false))
-      return true;
+    if (w->policy.try_string_deltas && TYPEOF(y) == STRSXP && !ALTREP(y)) {
+      /* Apply the same three-quarter screen as shared_pairs() to the
+         size of a copy. A short excerpt can cost less as literals. */
+      R_xlen_t m = XLENGTH(y);
+      if (m >= n - n / 4 && shared_pairs(codes, STRING_PTR_RO(y), m, false))
+        return true;
+    }
   }
   return false;
 }
@@ -1952,14 +1956,21 @@ static bool useful_prefix(rws_writer* w, SEXP frame, SEXP value, SEXP prefix)
   R_xlen_t n = XLENGTH(value);
   rws_table* codes = &w->dictionary;
   rws_table_reset(codes, 10);
+  bool same = true;
   for (R_xlen_t i = 0; i < n; i++) {
-    if (suffix_value(strings[i], prefixes[i], width) < 0)
+    int suffix = suffix_value(strings[i], prefixes[i], width);
+    if (suffix < 0)
       return false;
     bool inserted;
     uint32_t* id = rws_table_insert(codes, strings[i], &inserted);
     if (inserted)
       *id = (uint32_t) (codes->count - 1);
+    if (*id != (uint32_t) suffix)
+      same = false;
   }
+  /* Identical blocks cannot pay for a suffix header. */
+  if (same && codes->count <= RWS_DICTIONARY_MAX)
+    return false;
   /* Don't reorder around shared strings. Moving the prefix changes
      the text window even if the suffix trial eventually loses. */
   if (w->policy.try_string_deltas &&
