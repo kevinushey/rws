@@ -72,6 +72,12 @@ test_that("an exact row match and an unmarked decimal representation are require
   check(unclass(x))
   check(structure(x, class = c("data.table", "data.frame")))
   check(data.frame(x$tract, x$tract, stringsAsFactors = FALSE))
+  # A small dictionary already suffices, or stripping a prefix leaves
+  # just as many distinct suffixes as full codes in the sample.
+  tract <- sprintf("%03d", fixture_keys(nrow(x)) %% 40L)
+  check(data.frame(block = paste0(tract, "7"), tract, stringsAsFactors = FALSE))
+  block <- paste0(tract, sprintf("%04d", (seq_len(nrow(x)) - 1L) %/% 64L))
+  check(data.frame(block, tract, stringsAsFactors = FALSE))
   check(data.frame(x$block, rev(x$tract), stringsAsFactors = FALSE))
   # Include a miss beyond the sample and a marked string.
   last <- nrow(x)
@@ -131,5 +137,38 @@ test_that("a callback cannot change the leading digits of an independent column"
     expect_identical(out[[1]]$tract[100L], if (writing) original else changed)
     expect_true(same_object(out[[1]]$tract, out[[3]]$tract))
     expect_identical(out[[3]]$block, x$block)
+  }
+})
+
+test_that("a resumed interrupt invalidates pending column prefixes", {
+  skip_if_not_installed("data.table")
+  scope_envvars(compression_switches)
+  k <- fixture_keys(16384L)
+  for (both in c(TRUE, FALSE)) {
+    tract <- sprintf("%03d", k %% 257L)
+    block <- paste0(tract, k %% 10L)
+    x <- data.frame(tract, block, stringsAsFactors = FALSE)
+    original <- tract[]
+    # Leave 32 KiB until the writer polls. The tract's 64 KiB of
+    # dictionary indices take it past that point before the block codes.
+    input <- list(raw(2^24 - 2^15), x)
+    expect_true(has_feature(rws_serialize(input, "compact"), "column_prefixes"))
+    result <- withCallingHandlers(
+      .Call(rws:::r_rws_serialize_interrupted, input, "compact", FALSE),
+      interrupt = function(condition) {
+        if (both) {
+          data.table::set(x, i = 100L, j = "tract", value = "999")
+          data.table::set(x, i = 100L, j = "block", value = "9994")
+        } else {
+          data.table::set(x, i = seq_along(tract), j = "tract", value = substring(tract, 1L, 2L))
+        }
+        invokeRestart("resume")
+      }
+    )
+    expect_false(result[[2]])
+    expect_false(has_feature(result[[1]], "column_prefixes"))
+    out <- rws_unserialize(result[[1]])[[2]]
+    expect_identical(out$tract, original)
+    expect_identical(out$block, x$block)
   }
 })

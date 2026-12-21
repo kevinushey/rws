@@ -216,7 +216,7 @@ test_that("a decimal suffix needs a decoded prefix column, a width and a value t
   header <- set_features(file_header(rws_serialize(1L, "compact")), "column_prefixes")
   marker <- as.raw(c(241, rep(255, 8), 1))
   object <- function(source = 0, width = 4, value = 7L, prefix = "1", rows = 1) {
-    first <- c(as.raw(c(17, 2, 16, 1, 10)), charToRaw(prefix))
+    first <- c(as.raw(c(17, 2, 16, 1)), varints(8L * nchar(prefix, "bytes") + 2L), charToRaw(prefix))
     data <- c(first, as.raw(16), marker, as.raw(c(rows, source, width)),
               writeBin(value, raw()), as.raw(31))
     with_digest(c(header, varints(length(data)), as.raw(0), data))
@@ -227,6 +227,10 @@ test_that("a decimal suffix needs a decoded prefix column, a width and a value t
 
   bytes <- object()
   expect_identical(rws_unserialize(bytes), list("1", "10007"))
+  longest <- strrep("1", 32L)
+  expect_identical(rws_unserialize(object(prefix = longest)), list(longest, paste0(longest, "0007")))
+  expect_error(rws_unserialize(object(prefix = "")), "invalid column prefix")
+  expect_error(rws_unserialize(object(prefix = strrep("1", 33L))), "invalid column prefix")
   unmarked <- redigest(set_features(bytes, "column_prefixes", value = FALSE))
   expect_error(rws_unserialize(unmarked), "unexpected column prefix")
   for (bad in list(object(source = 2), object(width = 0), object(width = 5), object(prefix = "x")))

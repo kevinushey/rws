@@ -1977,6 +1977,11 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
       rws_unplan_rows(w->histories.derived, (size_t) i);
     w->table_column = table;
     filling.prefix = 0;
+    /* hold_in_progress() marks this list before any callback, including
+       a resumed interrupt. A saved prefix may then differ from the
+       column the writer can still see. */
+    if (prefixes.count && w->in_progress->held)
+      prefixes.count = 0;
     for (unsigned j = 0; j < prefixes.count; j++)
       if (i == prefixes.target[j])
         filling.prefix = prefixes.source[j] + 1u;
