@@ -29,11 +29,15 @@ test_that("a run names each file before it runs it", {
     writeLines(sprintf('writeLines("in %s")', name), file.path(dir, sprintf("test-%s.R", name)))
 
   # The run within keeps its counts where this one does: put this one's
-  # back.
+  # back, even if the run within fails, or the failures before it are lost.
   outer <- mget(ls(state), envir = state)
-  output <- utils::capture.output(passed <- run_suite(dir, "a|c"))
-  rm(list = ls(state), envir = state)
-  list2env(outer, envir = state)
+  output <- tryCatch(
+    utils::capture.output(passed <- run_suite(dir, "a|c")),
+    finally = {
+      rm(list = ls(state), envir = state)
+      list2env(outer, envir = state)
+    }
+  )
 
   expect_true(passed)
   expect_identical(output, c("helper.R", "test-a.R", "in a", "test-c.R", "in c", "0 passed, 0 failed, 0 skipped"))
