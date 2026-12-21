@@ -202,6 +202,24 @@ test_that("repeated or NULL attributes need SET_ATTRIB", {
     expect_error(rws_unserialize(b), paste(lacks_internal("SET_ATTRIB"), "repeated or NULL attributes$"))
 })
 
+test_that("writing repeated ALTREP attributes needs SET_ATTRIB", {
+  internals <- c("SET_ATTRIB", "SET_OBJECT")
+  skip_unless_optional(internals)
+  x <- as.character(1:10)
+  attr(x, "CLASS") <- "first"
+  class(x) <- "second"
+  bytes <- serialize(x, NULL)
+  repeated <- unserialize(rename_tag(bytes, "CLASS", "class"))
+  bare <- unserialize(rename_tag(bytes, "class", "other"))
+  expect_true(is.object(bare) && is.null(attr(bare, "class")))
+
+  hide_internals(internals)
+  on.exit(restore_internals(internals))
+  expect_error(rws_serialize(repeated), paste(lacks_internal("SET_ATTRIB"), "repeated or NULL attributes$"))
+  # R can still write the original vector when its object bit has no class.
+  expect_serialized_alike(roundtrip(bare), bare)
+})
+
 test_that("an object bit without a class needs SET_OBJECT or SET_ATTRIB", {
   internals <- c("SET_ATTRIB", "SET_OBJECT")
   skip_unless_optional(internals)

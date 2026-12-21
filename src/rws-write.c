@@ -3143,9 +3143,8 @@ static void write_code(rws_writer* w, SEXP code)
  * anything R asks it for, and so needs to know nothing of this.
  */
 typedef struct twin_maker {
-  SEXP twin;
+  SEXP tail;
   SEXP handle;
-  bool is_object;
 } twin_maker;
 
 static bool is_stand_in(SEXP object, SEXP handle)
@@ -3165,22 +3164,11 @@ static SEXP take_stand_in(SEXP pointer)
 static SEXP add_stand_in(SEXP name, SEXP value, void* data)
 {
   twin_maker* maker = data;
-
-  /* the one name under which R_do_slot_assign() does not store what it is given */
-  static SEXP data_part = NULL;
-  if (data_part == NULL)
-    data_part = Rf_install(".Data");
-
-  /* R notes that an object has a class where it is given one, and the
-     attribute is then where it is to be */
-  if (name == R_ClassSymbol && maker->is_object)
-    Rf_setAttrib(maker->twin, name, R_BlankScalarString);
-
   SEXP pointer = PROTECT(R_MakeExternalPtr(NULL, maker->handle, value));
-  if (name == data_part)
-    Rf_setAttrib(maker->twin, name, pointer);
-  else
-    R_do_slot_assign(maker->twin, name, pointer);
+  SEXP cell = Rf_cons(pointer, R_NilValue);
+  SETCDR(maker->tail, cell);
+  SET_TAG(cell, name);
+  maker->tail = cell;
   UNPROTECT(1);
 
   return NULL;
@@ -3237,18 +3225,29 @@ static SEXP native_subject(rws_writer* w, SEXP x, SEXP handle)
   if (!deferred && !rws_has_attributes(x))
     return x;
 
+  /* Keep delegating to R for an object without a class. An R without
+     SET_ATTRIB and SET_OBJECT cannot give its twin the object bit. */
+  bool object = Rf_isObject(x) != 0;
+  if (object && rws_map_attributes(x, find_attribute, R_ClassSymbol) == NULL)
+    return x;
+
   R_altrep_class_t class = R_SUBTYPE_INIT(ALTREP_CLASS(x));
   SEXP twin = PROTECT(R_new_altrep(class, R_altrep_data1(x), R_altrep_data2(x)));
 
-  twin_maker maker = { twin, handle, Rf_isObject(x) != 0 };
+  /* Attach the stand-ins in order. Setting each by name would replace
+     the first occurrence of a repeated attribute. */
+  SEXP head = PROTECT(Rf_cons(R_NilValue, R_NilValue));
+  twin_maker maker = { head, handle };
   rws_map_attributes(x, add_stand_in, &maker);
+  rws_attach_attributes(twin, CDR(head), object);
+  UNPROTECT(1);
 
   /* the one bit of the gp field, which R's serialization writes, that R
      gives an ALTREP vector; Rf_asS4() copies one that looks shared */
   if (Rf_isS4(x))
     Rf_asS4(twin, TRUE, 0);
 
-  if ((Rf_isObject(twin) != 0) != maker.is_object || (Rf_isS4(twin) != 0) != (Rf_isS4(x) != 0)) {
+  if ((Rf_isObject(twin) != 0) != object || (Rf_isS4(twin) != 0) != (Rf_isS4(x) != 0)) {
     rws_map_attributes(twin, drop_stand_in, handle);
     release_twin(twin);
     twin = x;

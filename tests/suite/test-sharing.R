@@ -1036,6 +1036,21 @@ test_that("the attributes of an ALTREP vector are shared with the rest of what i
   expect_identical(attr(out, "payload"), attr(z, "payload"))
 })
 
+test_that("an ALTREP vector keeps repeated attributes in order", {
+  # Two names can translate to the same symbol when R reads them in another locale.
+  x <- as.character(1:10)
+  attr(x, "NOTE") <- "first"
+  attr(x, "note") <- "second"
+  x <- unserialize(rename_tag(serialize(x, NULL), "NOTE", "note"))
+  expect_true(is_altrep(x))
+
+  out <- roundtrip(list(x, attr(x, "note")))
+  expect_identical(names(attributes(out[[1]])), c("note", "note"))
+  expect_identical(attr(out[[1]], "note"), "first")
+  expect_true(same_object(attr(out[[1]], "note"), out[[2]]))
+  expect_serialized_alike(out[[1]], x)
+})
+
 test_that("an ALTREP vector with attributes is read as R's serialization writes it", {
   # a class, which R notes on the object as well, between other attributes
   x <- as.character(1:10)
