@@ -107,6 +107,16 @@ test_that("an earlier attribute can turn a prefix into a reference", {
   out <- rws_unserialize(bytes)
   expect_identical(out, x)
   expect_true(same_object(attr(out$other, "codes"), out$tract))
+
+  # The first pair cannot use a snapshot. Leave the move for the second.
+  x <- x[c("other", "block", "tract")]
+  x$area <- paste0("1", x$block)
+  x$region <- paste0("1", x$tract)
+  bytes <- rws_serialize(x, "compact")
+  expect_true(has_feature(bytes, "column_prefixes"))
+  out <- rws_unserialize(bytes)
+  expect_identical(out, x)
+  expect_true(same_object(attr(out$other, "codes"), out$tract))
 })
 
 test_that("moving a prefix cannot make its attribute write the code column", {
@@ -240,6 +250,20 @@ test_that("a prefix that already predicts the code keeps its dictionary indices"
   Sys.setenv(RWS_COLUMN_PREFIXES = 0)
   expect_identical(bytes, rws_serialize(x, "compact"))
   expect_false(has_feature(bytes, "column_prefixes"))
+  expect_identical(rws_unserialize(bytes), x)
+})
+
+test_that("a later column can reuse the same indices under different labels", {
+  scope_envvars(compression_switches)
+  set.seed(551)
+  tract <- rep(as.character(0:3), 32768L)
+  block <- paste0(tract, sprintf("%03d", sample(0:999, length(tract), TRUE)))
+  x <- data.frame(tract, block, stringsAsFactors = FALSE)
+  expect_true(has_feature(rws_serialize(x, "compact"), "column_prefixes"))
+  x$zone <- paste0("zone-", block)
+  bytes <- rws_serialize(x, "compact")
+  Sys.setenv(RWS_COLUMN_PREFIXES = 0)
+  expect_identical(bytes, rws_serialize(x, "compact"))
   expect_identical(rws_unserialize(bytes), x)
 })
 

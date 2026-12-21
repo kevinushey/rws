@@ -407,10 +407,12 @@ on disk, for example when sharing files with older readers.
 **Column prefixes** reuse a shorter identifier in the same row. For
 example, a census block code starts with its tract code. If every row
 matches, the writer can store just the remaining one to four digits
-as integers, together with their common width. It checks the first
-eight character columns of an eligible data frame. It keeps dictionaries
-with context-coded indices. For an ordinary dictionary the suffixes
-must beat the predicted indices alone. Otherwise the writer compares
+as integers, together with their common width. It checks up to eight
+character columns, skipping columns linked by an attribute. It keeps
+dictionaries with context-coded indices or with the same indices as
+another character column, even if the labels differ. For other local
+dictionaries the suffixes must beat the predicted indices alone.
+Without a dictionary the writer compares
 the compressed suffixes, including their header, with the estimated
 size of plain text or chunks, whichever is smaller. The trial counts
 every distinct code even when there are too many to write a dictionary.

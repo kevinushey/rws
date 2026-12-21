@@ -1837,19 +1837,30 @@ static bool elements_repeated(rws_writer* w, SEXP elements)
 
 /* Keep lookahead to plain columns, allowing simple attributes such
    as factor levels or a time zone. A nested object could run a wrapper
-   or refer back to the table while it is only partly written. When
-   moving a prefix, leave it in place if it carries a column of its
-   frame. Its attributes would otherwise write that column early. */
+   or refer back to the table while it is only partly written. */
 static SEXP complex_attribute(SEXP name, SEXP value, void* data)
 {
   (void) name;
-  if (TYPEOF(value) != STRSXP || ALTREP(value) || rws_has_attributes(value))
-    return value;
-  SEXP frame = data;
-  if (frame)
-    for (R_xlen_t i = 0; i < XLENGTH(frame); i++)
-      if (VECTOR_ELT(frame, i) == value)
-        return value;
+  (void) data;
+  return TYPEOF(value) == STRSXP && !ALTREP(value) && !rws_has_attributes(value) ? NULL : value;
+}
+
+/* A column shared through an attribute can be written before its turn,
+   without a snapshot or a dictionary. Leave both columns in place. */
+typedef struct {
+  const SEXP* items;
+  unsigned count;
+  unsigned owner;
+  bool linked[256];
+} column_links;
+
+static SEXP link_column(SEXP name, SEXP value, void* data)
+{
+  (void) name;
+  column_links* links = data;
+  for (unsigned i = 0; i < links->count; i++)
+    if (links->items[i] == value)
+      links->linked[i] = links->linked[links->owner] = true;
   return NULL;
 }
 
@@ -1907,17 +1918,40 @@ typedef struct {
   uint8_t source[PREFIX_COLUMNS];
 } prefix_plan;
 
-/* A later copy can use string deltas only if the first occurrence
-   assigns ids. Check the frame and its immediate parent. */
-static bool reuses_codes(const rws_table* codes, SEXP x, SEXP list)
+static inline uint32_t first_use_id(rws_table* table, SEXP label)
+{
+  bool inserted;
+  uint32_t* id = rws_table_insert(table, label, &inserted);
+  if (inserted)
+    *id = (uint32_t) (table->count - 1);
+  return *id;
+}
+
+/* An ordinary dictionary can predict a sibling with different labels
+   but identical indices. A copy here or in the enclosing list can use
+   string deltas only if the first occurrence assigns ids. */
+static bool reuses_codes(rws_writer* w, SEXP x, SEXP list, bool frame)
 {
   if (TYPEOF(list) != VECSXP || ALTREP(list) || XLENGTH(list) > 256)
     return false;
+  const rws_table* codes = &w->dictionary;
+  const SEXP* strings = STRING_PTR_RO(x);
+  R_xlen_t n = XLENGTH(x);
   for (R_xlen_t i = 0; i < XLENGTH(list); i++) {
     SEXP y = VECTOR_ELT(list, i);
-    if (x != y && TYPEOF(y) == STRSXP && !ALTREP(y) && XLENGTH(y) == XLENGTH(x) &&
-        shared_pairs(codes, STRING_PTR_RO(y), XLENGTH(y), false))
+    if (x == y || TYPEOF(y) != STRSXP || ALTREP(y) || XLENGTH(y) != n)
+      continue;
+    const SEXP* other = STRING_PTR_RO(y);
+    if (w->policy.try_string_deltas && shared_pairs(codes, other, n, false))
       return true;
+    if (frame && codes->count <= RWS_DICTIONARY_MAX) {
+      rws_table_reset(&w->regions, 10);
+      R_xlen_t j = 0;
+      while (j < n && first_use_id(&w->regions, other[j]) == codes->ids[rws_table_find(codes, strings[j])])
+        j++;
+      if (j == n)
+        return true;
+    }
   }
   return false;
 }
@@ -1936,28 +1970,15 @@ static bool useful_prefix(rws_writer* w, SEXP frame, SEXP value, SEXP prefix)
   for (R_xlen_t i = 0; i < n; i++) {
     if (suffix_value(strings[i], prefixes[i], width) < 0)
       return false;
-    bool inserted;
-    *rws_table_insert(codes, strings[i], &inserted) = 0;
+    first_use_id(codes, strings[i]);
   }
   /* Don't reorder around shared strings. Moving the prefix changes
      the text window even if the suffix trial eventually loses. */
   if (w->policy.try_string_deltas &&
-      (shared_pairs(&w->table, strings, n, false) || reuses_codes(codes, value, frame) ||
-       (w->filling && reuses_codes(codes, value, w->filling->list))))
+      (shared_pairs(&w->table, strings, n, false) ||
+       (w->filling && reuses_codes(w, value, w->filling->list, false))))
     return false;
-
-  /* One-to-one local dictionaries have identical first-use indices.
-     No need to reorder the columns to find that out. */
-  if (codes->count <= RWS_DICTIONARY_MAX) {
-    size_t count = codes->count;
-    rws_table_reset(codes, 10);
-    for (R_xlen_t i = 0; i < n; i++) {
-      bool inserted;
-      *rws_table_insert(codes, prefixes[i], &inserted) = 0;
-    }
-    return codes->count < count;
-  }
-  return true;
+  return !reuses_codes(w, value, frame, true);
 }
 
 static void plan_prefixes(
@@ -1970,9 +1991,16 @@ static void plan_prefixes(
 {
   const SEXP* items = DATAPTR_RO(frame);
   bool move = !order->end;
+  column_links links = { items, n };
+  for (unsigned i = 0; i < n; i++) {
+    if (rws_has_attributes(items[i])) {
+      links.owner = i;
+      rws_map_attributes(items[i], link_column, &links);
+    }
+  }
   unsigned columns[PREFIX_COLUMNS], count = 0;
   for (unsigned i = 0; i < n && count < PREFIX_COLUMNS; i++)
-    if (TYPEOF(items[i]) == STRSXP)
+    if (TYPEOF(items[i]) == STRSXP && !links.linked[i])
       columns[count++] = i;
 
   /* Bound snapshots by one full column of pointers. Each source needs
@@ -1995,8 +2023,6 @@ static void plan_prefixes(
       /* Rotate once, so a pair of consecutive prefixes can both move
          ahead of their codes. The source index is always logical. */
       if (move && source > target) {
-        if (rws_has_attributes(items[source]) && rws_map_attributes(items[source], complex_attribute, frame))
-          continue;
         if (!order->end)
           *order = (rws_column_order) { target, source, source + 1 };
         else if (target < order->middle && source == order->end)
