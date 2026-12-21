@@ -931,6 +931,32 @@ test_that("numbering doubles that a fixed hash puts in one slot takes as long as
   expect_true(same_bits(rws_unserialize(rws_serialize(crafted, "compact")), crafted))
 })
 
+# The seed of the tables of values that a new R process chooses.
+seed_of_new_process <- function() {
+  script <- tempfile(fileext = ".R")
+  file <- tempfile()
+  on.exit(unlink(c(script, file)))
+  writeLines(c(
+    "args <- commandArgs(TRUE)",
+    ".libPaths(args[-1])",
+    "writeBin(.Call(rws:::r_rws_hash_seed, NULL), args[[1]])"
+  ), script)
+  args <- c("--vanilla", shQuote(c(script, file, .libPaths())))
+  stopifnot(system2(file.path(R.home("bin"), "Rscript"), args) == 0L)
+  readBin(file, "raw", 8L)
+}
+
+test_that("each process chooses a seed of its own for the tables of values", {
+  # Over a second apart, so that the time differs where the system puts
+  # everything at the same addresses each run.
+  first <- seed_of_new_process()
+  Sys.sleep(1.1)
+  second <- seed_of_new_process()
+  expect_false(identical(first, second))
+  expect_false(identical(first, as.raw(rep(0, 8))))
+  expect_identical(.Call(rws:::r_rws_hash_seed, NULL), .Call(rws:::r_rws_hash_seed, NULL))
+})
+
 # 'n' ids whose contexts at the first level of a key all start in the
 # first 1/256 of a table without a seed.
 clustered_ids <- function(n) {
