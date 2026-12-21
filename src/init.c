@@ -177,10 +177,39 @@ static SEXP r_rws_exact_division(void)
   return Rf_ScalarLogical(RWS_EXACT_DIVISION);
 }
 
-/* Whether this build replays QR matrices, and reads those that are. */
+/* Whether this build replays QR matrices whose steps round twice, and
+   those whose steps round once, and reads those that are. */
 static SEXP r_rws_qr_exact(void)
 {
-  return Rf_ScalarLogical(rws_qr_exact());
+  SEXP exact = Rf_allocVector(LGLSXP, 2);
+  LOGICAL(exact)[0] = rws_qr_exact(false);
+  LOGICAL(exact)[1] = rws_qr_exact(true);
+  return exact;
+}
+
+/* Sets the machine that the fused steps of a replay are computed as on: 0
+   this one, 1 one whose processor has no FMA instructions, 2 one whose
+   fma() rounds twice. Returns what it was. */
+static SEXP r_rws_qr_test_machine(SEXP machine)
+{
+  int value = Rf_asInteger(machine);
+  if (value < RWS_QR_THIS_MACHINE || value > RWS_QR_FMA_ROUNDS_TWICE)
+    Rf_error("'machine' must be 0, 1 or 2");
+
+  return Rf_ScalarInteger((int) rws_qr_test_machine((rws_qr_machine) value));
+}
+
+/* fma(x, y, z) of each element, as the fused steps of a replay compute it. */
+static SEXP r_rws_qr_fma(SEXP x, SEXP y, SEXP z)
+{
+  if (TYPEOF(x) != REALSXP || TYPEOF(y) != REALSXP || TYPEOF(z) != REALSXP ||
+      XLENGTH(y) != XLENGTH(x) || XLENGTH(z) != XLENGTH(x))
+    Rf_error("'x', 'y' and 'z' must be double vectors of one length");
+
+  SEXP out = PROTECT(Rf_allocVector(REALSXP, XLENGTH(x)));
+  rws_qr_fma(REAL(x), REAL(y), REAL(z), REAL(out), (size_t) XLENGTH(x));
+  UNPROTECT(1);
+  return out;
 }
 
 /* The names of the internals of R's that rws can do without. */
@@ -858,6 +887,8 @@ static const R_CallMethodDef call_methods[] = {
   { "r_rws_digest", (DL_FUNC) &r_rws_digest, 1 },
   { "r_rws_exact_division", (DL_FUNC) &r_rws_exact_division, 0 },
   { "r_rws_qr_exact", (DL_FUNC) &r_rws_qr_exact, 0 },
+  { "r_rws_qr_test_machine", (DL_FUNC) &r_rws_qr_test_machine, 1 },
+  { "r_rws_qr_fma", (DL_FUNC) &r_rws_qr_fma, 3 },
   { "r_rws_optional_internals", (DL_FUNC) &r_rws_optional_internals, 0 },
   { "r_rws_hide_internals", (DL_FUNC) &r_rws_hide_internals, 1 },
   { "r_rws_restore_internals", (DL_FUNC) &r_rws_restore_internals, 1 },
