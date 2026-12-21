@@ -563,5 +563,6 @@ fixture_changes <- function() {
 fixture_column_prefixes <- function() {
   k <- fixture_keys(16384L)
   tract <- sprintf("%011d", k %% 257L)
-  data.frame(block = paste0(tract, sprintf("%04d", k %/% 257L %% 53L)), tract)
+  block <- paste0(tract, sprintf("%04d", k %/% 257L %% 53L))
+  data.frame(block, tract, stringsAsFactors = FALSE)
 }

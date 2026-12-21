@@ -23,15 +23,15 @@ test_that("suffixes preserve shared columns, attributes and later string referen
   x <- fixture_column_prefixes()
   attr(x$block, "note") <- "code"
   x$copy <- x$block
-  input <- list(x$tract, x, x$block, unique(x$block), x$block[], x)
+  input <- list(x, x$tract, x$block, unique(x$block), x$block[], x)
   bytes <- rws_serialize(input, "compact")
   expect_true(has_feature(bytes, "column_prefixes"))
   result <- rws_unserialize(bytes)
   expect_identical(result, input)
-  expect_true(same_object(result[[1]], result[[2]]$tract))
-  expect_true(same_object(result[[2]]$block, result[[3]]))
-  expect_true(same_object(result[[2]]$copy, result[[3]]))
-  expect_true(same_object(result[[2]], result[[6]]))
+  expect_true(same_object(result[[1]]$tract, result[[2]]))
+  expect_true(same_object(result[[1]]$block, result[[3]]))
+  expect_true(same_object(result[[1]]$copy, result[[3]]))
+  expect_true(same_object(result[[1]], result[[6]]))
   expect_false(same_object(result[[3]], result[[5]]))
   expect_false(has_feature(rws_serialize(list(x$block, x), "compact"), "column_prefixes"))
 })
@@ -41,10 +41,18 @@ test_that("both sources can move ahead of their codes across multiple blocks", {
   k <- fixture_keys(70001L)
   p <- sprintf("%06d", k %% 257L)
   q <- sprintf("%08d", k %% 211L)
-  x <- data.frame(a = paste0(p, k %% 10L), b = paste0(q, sprintf("%03d", k %% 31L)), p, q)
+  a <- paste0(p, k %% 10L)
+  b <- paste0(q, sprintf("%03d", k %% 31L))
+  x <- data.frame(a, b, p, q, stringsAsFactors = FALSE)
   bytes <- rws_serialize(x, "compact")
   expect_true(has_feature(bytes, "column_prefixes"))
   expect_true(has_feature(bytes, "column_order"))
+  # Each suffix header occupies its own short, uncompressed block.
+  marker <- as.raw(c(241, rep(255, 8), 1))
+  at <- grepRaw(marker, bytes, all = TRUE, fixed = TRUE)
+  expect_length(at, 2L)
+  expect_identical(bytes[at[1L] + 10:14], c(varints(nrow(x)), as.raw(c(2, 1))))
+  expect_identical(bytes[at[2L] + 10:14], c(varints(nrow(x)), as.raw(c(3, 3))))
   expect_identical(rws_unserialize(bytes), x)
   Sys.setenv(RWS_COLUMN_ORDER = 0)
   expect_false(has_feature(rws_serialize(x, "compact"), "column_prefixes"))
@@ -63,8 +71,8 @@ test_that("an exact row match and an unmarked decimal representation are require
   }
   check(unclass(x))
   check(structure(x, class = c("data.table", "data.frame")))
-  check(data.frame(x$tract, x$tract))
-  check(data.frame(x$block, rev(x$tract)))
+  check(data.frame(x$tract, x$tract, stringsAsFactors = FALSE))
+  check(data.frame(x$block, rev(x$tract), stringsAsFactors = FALSE))
   # Include a miss beyond the sample and a marked string.
   last <- nrow(x)
   marked <- paste0(x$tract[last], "000", intToUtf8(233))
@@ -76,4 +84,52 @@ test_that("an exact row match and an unmarked decimal representation are require
   }
   x$tract[last] <- NA_character_
   check(x)
+})
+
+test_that("a prefix whose data went out with a wrapper keeps its sharing", {
+  scope_envvars(compression_switches)
+  x <- fixture_column_prefixes()
+  view <- .Internal(wrap_meta(x$tract, NA_integer_, 0L))
+  skip_if_not(is_altrep(view))
+  expect_true(same_object(altrep_data1(view), x$tract))
+  input <- list(view, x, x$tract)
+  bytes <- rws_serialize(input, "compact")
+  expect_false(has_feature(bytes, "column_prefixes"))
+  out <- rws_unserialize(bytes)
+  expect_identical(out, input)
+  expect_true(same_object(out[[2]]$tract, out[[3]]))
+})
+
+test_that("a callback cannot change the leading digits of an independent column", {
+  skip_if_not_installed("data.table")
+  scope_envvars(compression_switches)
+  trigger <- structure(1L, class = "rws_edit_prefix")
+  changed <- "98765432100"
+  wrap <- function(value) {
+    if (writing)
+      data.table::set(d, i = 100L, j = "tract", value = changed)
+    list(d)
+  }
+  unwrap <- function(value) {
+    if (!writing)
+      data.table::set(value[[1]], i = 100L, j = "tract", value = changed)
+    NULL
+  }
+  rws_register_wrapper("rws_edit_prefix", wrap, unwrap)
+  on.exit(rws_unregister_wrapper("rws_edit_prefix"), add = TRUE)
+
+  for (writing in c(TRUE, FALSE)) {
+    x <- fixture_column_prefixes()
+    original <- x$tract[100L]
+    d <- data.frame(tract = x$tract, stringsAsFactors = FALSE)
+    expect_true(same_object(d$tract, x$tract))
+    if (writing)
+      x$block[100L] <- paste0(changed, "0003")
+    bytes <- rws_serialize(list(d, trigger, x), "compact")
+    expect_false(has_feature(bytes, "column_prefixes"))
+    out <- rws_unserialize(bytes)
+    expect_identical(out[[1]]$tract[100L], if (writing) original else changed)
+    expect_true(same_object(out[[1]]$tract, out[[3]]$tract))
+    expect_identical(out[[3]]$block, x$block)
+  }
 })

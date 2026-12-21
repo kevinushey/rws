@@ -221,6 +221,10 @@ test_that("a decimal suffix needs a decoded prefix column, a width and a value t
               writeBin(value, raw()), as.raw(31))
     with_digest(c(header, varints(length(data)), as.raw(0), data))
   }
+  top <- c(as.raw(16), marker, as.raw(c(1, 0, 4)), writeBin(7L, raw()), as.raw(31))
+  bytes <- with_digest(c(header, varints(length(top)), as.raw(0), top))
+  expect_error(rws_unserialize(bytes), "unexpected column prefix")
+
   bytes <- object()
   expect_identical(rws_unserialize(bytes), list("1", "10007"))
   unmarked <- redigest(set_features(bytes, "column_prefixes", value = FALSE))

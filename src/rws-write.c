@@ -1874,10 +1874,14 @@ static void plan_prefixes(
 
   for (unsigned j = 0; j < count; j++) {
     unsigned target = columns[j];
+    if (rws_column_is_reference(w, items, target, items[target]))
+      continue;
     for (unsigned k = 0; k < count; k++) {
       unsigned source = columns[k];
-      if (target == source || !useful_prefix(w, items[target], items[source]) ||
-          rws_column_is_reference(w, items, target, items[target]))
+      /* A prefix written outside this frame could have changed in a
+         callback, or come back as a wrapper sharing earlier data. */
+      if (target == source || rws_column_is_reference(w, items, 0, items[source]) ||
+          !useful_prefix(w, items[target], items[source]))
         continue;
       /* Rotate once, so a pair of consecutive prefixes can both move
          ahead of their codes. The source index is always logical. */
