@@ -678,7 +678,11 @@ typedef struct rws_decimals {
 
 /* Scratch shared by successive candidates. No predictor history lives here. */
 typedef struct rws_block_workspace {
-  uint8_t* work;    /* a block being filtered and compressed */
+  uint8_t* work;    /* owns the three buffers below, each preceded by room for a header */
+  uint8_t* first;   /* one uncompressed block */
+  uint8_t* second;  /* either of these can hold a full Zstandard frame */
+  uint8_t* third;
+  size_t frame_bound;
   uint32_t* codes;  /* for rws_pack() */
   int64_t* wholes;  /* for rws_pack_plan() */
   rws_zstd_encoder* encoder;
