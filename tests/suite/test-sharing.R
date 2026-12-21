@@ -784,7 +784,7 @@ test_that("a promise of the environment that is saved is one promise where it is
 
   file <- tempfile(fileext = ".rws")
   on.exit(unlink(file))
-  rws_save(file, workspace)
+  rws_save(file, workspace, force = FALSE)
 
   target <- new.env(parent = globalenv())
   expect_identical(rws_load(file, target), c("copy", "n", "x"))
@@ -854,7 +854,7 @@ test_that("a shared default is evaluated in the frame loaded into", {
 
   file <- tempfile(fileext = ".rws")
   on.exit(unlink(file))
-  rws_save(file, frame, compress = TRUE)
+  rws_save(file, frame, compress = TRUE, force = FALSE)
 
   target <- new.env(parent = globalenv())
   rws_load(file, target)

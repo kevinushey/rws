@@ -137,8 +137,10 @@ typedef struct rws_runtime {
   void (*make_delayed_binding)(SEXP sym, SEXP code, SEXP eval_env, SEXP env); /* 4.6 */
   void (*make_forced_binding)(SEXP sym, SEXP code, SEXP value, SEXP env);     /* 4.6 */
 
-  /* see rws_get_binding(); R 4.6 has entry points that it can be made of */
+  /* see rws_get_binding() and rws_force_binding(); R 4.6 has entry points
+     that they can be made of */
   void (*describe_binding)(SEXP sym, SEXP env, rws_binding* binding);
+  void (*force_binding)(SEXP sym, SEXP env);
 } rws_runtime;
 
 /*
@@ -817,6 +819,12 @@ static inline void rws_get_binding(SEXP sym, SEXP env, rws_binding* binding)
   default:
     break;
   }
+}
+
+/* Evaluate the promise of a binding that rws_get_binding() calls delayed. */
+static inline void rws_force_binding(SEXP sym, SEXP env)
+{
+  rws_r.force_binding(sym, env);
 }
 
 /* 'code' is an expression or bytecode, here and in rws_make_forced_binding(). */

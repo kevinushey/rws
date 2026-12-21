@@ -151,8 +151,16 @@ sorted order. The writer uses one table of object IDs across all the
 bindings, so two data frames under different names can share a
 column just as in our list.
 
-Looking up each name to get its value could run code, for example
-by forcing a delayed assignment. Instead, `write_bindings()` in
+Before it opens the file, `rws_save()` evaluates the promises bound in
+the environment, such as those `data()` leaves. A promise to read a
+dataset from a package would otherwise break if the package changed
+before the workspace was loaded. This comes first because evaluation can
+run any R code, including code that adds or removes bindings. If a
+promise fails, rws saves it unevaluated and warns once the file is in
+place. With `force = FALSE`, no promise is evaluated.
+
+After that, looking up a name to get its value could still run code,
+for example by calling an active binding. Instead, `write_bindings()` in
 `src/rws-write.c` inspects the binding itself. It saves the expression
 and evaluation environment of an unforced promise, the function
 behind an active binding, and whether the binding is locked.
@@ -232,7 +240,7 @@ ws$self <- ws
 delayedAssign("n", length(x), eval.env = ws, assign.env = ws)
 
 path <- tempfile()
-rws_save(path, envir = ws)
+rws_save(path, envir = ws, force = FALSE)
 loaded <- new.env(parent = baseenv())
 rws_load(path, envir = loaded)
 unlink(path)
@@ -242,10 +250,10 @@ loaded$x <- 1:3
 loaded$n
 ```
 
-The name `self` and the promise for `n` both refer to the environment
-being saved. The writer uses a special tag, `RWS_ROOT_ENV`, for each
-such reference. The reader resolves it to the environment passed to
-`rws_load()`. By the time R evaluates `length(x)`, the new `x` has
+With `force = FALSE`, `n` is saved as a promise. That promise and the
+name `self` both refer to the environment being saved. The writer uses
+a special tag, `RWS_ROOT_ENV`, for each such reference. The reader
+resolves it to the environment passed to `rws_load()`. By the time R evaluates `length(x)`, the new `x` has
 three elements. A function defined in `ws` gets its enclosing
 environment back the same way.
 

@@ -5,7 +5,12 @@
 \alias{rws_load}
 \title{Save and load a workspace}
 \usage{
-rws_save(file = "workspace.rws", envir = globalenv(), compress = TRUE)
+rws_save(
+  file = "workspace.rws",
+  envir = globalenv(),
+  compress = TRUE,
+  force = TRUE
+)
 
 rws_load(file = "workspace.rws", envir = globalenv())
 }
@@ -20,6 +25,9 @@ variables, load into a new environment.}
 
 \item{compress}{One of \code{"none"} (\code{FALSE}), \code{"fast"}, \code{"balanced"} (\code{TRUE})
 or \code{"compact"}. See Compression for the trade-offs.}
+
+\item{force}{Whether to evaluate the promises bound in \code{envir} before
+saving them. See Promises and active bindings.}
 }
 \value{
 \code{rws_save()} returns \code{NULL}, invisibly. \code{rws_load()} returns the
@@ -44,8 +52,27 @@ attribute order and the layout of environments, with the exceptions below.
 }
 \section{Promises and active bindings}{
 
-rws saves promises without forcing them and records the functions of
-active bindings without calling them.
+Like \code{\link[=save]{save()}}, \code{rws_save()} evaluates promises before saving them.
+For example, \code{data(x, package = "pkg")} leaves a promise to read \code{x}
+from the installed package. If only the promise were saved, using \code{x}
+after loading could fail once the package is updated or removed. The
+values can make the file larger.
+
+This applies to promises bound in \code{envir} itself, including unevaluated
+arguments if \code{envir} is the environment of a call. Promises in nested
+environments, function closures and \code{...} are saved unevaluated.
+\code{\link[=rws_write]{rws_write()}} and \code{\link[=rws_serialize]{rws_serialize()}} never evaluate promises.
+
+All of this happens before writing starts. A promise can run any code,
+so the file holds \code{envir} as the promises leave it. If one fails,
+\code{rws_save()} saves it unevaluated and warns with its name once the file
+is in place, whereas \code{\link[=save]{save()}} stops. An interrupt ends the save and
+leaves an existing file untouched.
+
+With \code{force = FALSE}, promises are saved unevaluated. Those that refer
+to \code{envir} are evaluated in the environment they are loaded into.
+
+rws records the functions of active bindings without calling them.
 
 When R serializes compiled code or the private state of an ALTREP
 object, it checks whether each environment it encounters is a

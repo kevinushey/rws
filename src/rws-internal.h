@@ -600,6 +600,10 @@ typedef enum rws_search {
    for is made again without compression, with a warning. */
 SEXP rws_write_to(SEXP target, const char* path, uint8_t content, rws_compression compression, bool retry);
 
+/* As rws_write_to(), for a workspace. With 'force', the promises bound in
+   'env' are evaluated first, with a warning for each that fails. */
+void rws_save_to(SEXP env, const char* path, rws_compression compression, bool retry, bool force);
+
 /* Data that a writer to memory has left where it is. It belongs after the
    first 'offset' bytes of what the writer holds itself: its buffer, or the
    blocks it has written. */
@@ -1257,6 +1261,9 @@ static inline void rws_put_varint(rws_writer* w, uint64_t value)
 
 void rws_write_header(rws_writer* w, uint8_t content);
 void rws_write_object(rws_writer* w, SEXP object);
+
+/* The names of the bindings that a workspace is saved with, sorted. */
+SEXP rws_workspace_names(SEXP env);
 
 /* Write the bindings of the environment that a workspace is saved from. */
 void rws_write_workspace(rws_writer* w, SEXP env);

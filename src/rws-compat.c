@@ -248,7 +248,7 @@ static struct {
   SEXP (*find_var_in_frame3)(SEXP env, SEXP sym, Rboolean get);
   SEXP (*new_hashed_env_old)(SEXP parent, SEXP size);
 
-  /* R 4.6: what describe_binding_by_type() is made of */
+  /* R 4.6: what describe_binding_by_type() and force_binding_by_api() are made of */
   int (*get_binding_type)(SEXP sym, SEXP env);
   SEXP (*get_var)(SEXP sym, SEXP env, Rboolean inherits);
   SEXP (*delayed_binding_expression)(SEXP sym, SEXP env);
@@ -501,6 +501,20 @@ static void describe_binding_by_value(SEXP sym, SEXP env, rws_binding* binding)
     binding->type = RWS_BINDING_VALUE;
     binding->value = value;
   }
+}
+
+/* ---- evaluating a promise ---- */
+
+static void force_binding_by_api(SEXP sym, SEXP env)
+{
+  parts.get_var(sym, env, FALSE);
+}
+
+static void force_binding_by_value(SEXP sym, SEXP env)
+{
+  SEXP promise = PROTECT(parts.find_var_in_frame3(env, sym, TRUE));
+  Rf_eval(promise, env);
+  UNPROTECT(1);
 }
 
 /* ---- attributes without SET_ATTRIB or SET_OBJECT ---- */
@@ -903,9 +917,11 @@ static void choose_bindings(lookup* l)
     need(l, &parts.delayed_binding_environment, "R_DelayedBindingEnvironment");
     need(l, &parts.forced_binding_expression, "R_ForcedBindingExpression");
     rws_r.describe_binding = describe_binding_by_type;
+    rws_r.force_binding = force_binding_by_api;
   } else {
     need(l, &parts.find_var_in_frame3, "Rf_findVarInFrame3");
     rws_r.describe_binding = describe_binding_by_value;
+    rws_r.force_binding = force_binding_by_value;
   }
 }
 

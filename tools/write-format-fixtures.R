@@ -56,7 +56,7 @@ ws$add <- as.function(alist(n = , n + offset), envir = ws)
 delayedAssign("lazy", add(10L), eval.env = ws, assign.env = ws)
 makeActiveBinding("active", as.function(alist(offset * 2L), envir = ws), ws)
 lockBinding("x", ws)
-rws_save(path("workspace"), ws, "balanced")
+rws_save(path("workspace"), ws, "balanced", force = FALSE)
 
 # Attribute order, a shared attribute, and the object bit in both directions.
 m <- asS4(c(1L, 2L))
@@ -76,7 +76,7 @@ ws$ready <- FALSE
 delayedAssign("lazy", if (ready) 42L else stop("wait"), eval.env = ws, assign.env = ws)
 try(ws$lazy, silent = TRUE)
 ws$ready <- TRUE
-rws_save(path("bindings"), ws, "fast")
+rws_save(path("bindings"), ws, "fast", force = FALSE)
 
 rws_register_wrapper(fixture_wrapper_class, function(x) x$value, identity)
 wrapped <- structure(list(value = 7L), class = fixture_wrapper_class)

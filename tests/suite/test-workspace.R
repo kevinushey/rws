@@ -242,7 +242,7 @@ test_that("bindings keep their kind in a workspace", {
 
   file <- tempfile(fileext = ".rws")
   on.exit(unlink(file))
-  rws_save(file, workspace)
+  rws_save(file, workspace, force = FALSE)
 
   target <- new.env(parent = globalenv())
   target$active <- "replaced by the active binding"
@@ -553,7 +553,7 @@ test_that("a binding that is not active replaces an active one that is already t
 
   file <- tempfile(fileext = ".rws")
   on.exit(unlink(file))
-  rws_save(file, workspace)
+  rws_save(file, workspace, force = FALSE)
 
   # in a hashed and in an unhashed frame, which R looks up differently
   for (hash in c(TRUE, FALSE)) {

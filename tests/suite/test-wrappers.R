@@ -159,7 +159,7 @@ test_that("workspace bindings and nested wrappers share the restored object", {
   makeActiveBinding("active", function() stop("called"), env)
 
   for (compress in c(FALSE, TRUE)) {
-    rws_save(file, env, compress)
+    rws_save(file, env, compress, force = FALSE)
     out <- new.env(parent = emptyenv())
     expect_identical(rws_load(file, out), ls(env))
     expect_true(same_object(out$a, out$b))

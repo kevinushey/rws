@@ -14,7 +14,7 @@
 # terra's SpatRaster: compare-builds.R does not load the rws package,
 # which registers them. Assign values rather than calling data(), whose
 # delayed bindings compare-builds.R measures as values, though rws_save()
-# would write the ones never used unforced.
+# also writes the code of their promises.
 #
 # tools/benchmark.Rmd also saves each workspace with save(), saveRDS() and
 # qs2, and measures what each encoding saves on them. tools/encodings.R
