@@ -1,11 +1,12 @@
 rws bundles the Zstandard compression library, version 1.6.0, in src/zstd:
 the directories lib/common, lib/compress and lib/decompress and the headers
 lib/zstd.h and lib/zstd_errors.h of https://github.com/facebook/zstd,
-unmodified. Its files are copyright Meta Platforms, Inc. and affiliates,
-except for common/xxhash.c and common/xxhash.h (Yann Collet and Meta
-Platforms, Inc.) and common/threading.c and common/threading.h (Tino
-Reichardt). Zstandard is offered under either of two licenses, and is
-distributed here under the BSD license below.
+unmodified except that the pragmas around ZSTD_defaultCMem in zstd.h, which
+suppress a compiler warning, are removed. Its files are copyright Meta
+Platforms, Inc. and affiliates, except for common/xxhash.c and common/xxhash.h
+(Yann Collet and Meta Platforms, Inc.) and common/threading.c and
+common/threading.h (Tino Reichardt). Zstandard is offered under either of two
+licenses, and is distributed here under the BSD license below.
 
 --------------------------------------------------------------------------
 

@@ -14,6 +14,11 @@
  * symbol gets out under a name that is not one of rws's, as one would after
  * an update of the bundled sources that adds a function.
  *
+ * The sources are Zstandard's own but for one change, to be made again after
+ * an update: zstd.h has no '#pragma clang diagnostic' around
+ * ZSTD_defaultCMem, because 'R CMD check' has a NOTE for any file that
+ * suppresses diagnostics. The warning it suppressed is only for C++.
+ *
  * R's headers are kept out of this file. It has no use for them, and older
  * versions define short names such as 'length' as macros.
  */
