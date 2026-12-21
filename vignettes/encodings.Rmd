@@ -71,7 +71,7 @@ hashes. The last column gives the header bits set by each encoding.
 | Integer differences | — | sampled | yes | `RWS_DELTA` | 18 |
 | Byte alignment | — | sampled | yes | `RWS_ALIGN` | |
 | Prediction | — | sampled | yes | `RWS_PREDICT` | 22 |
-| Decimal prediction | — | sampled | sampled | `RWS_DECIMAL_PREDICTION` | 54 |
+| Decimal prediction | — | sampled | sampled | `RWS_DECIMAL_PREDICTION` | 52 |
 | Ordered doubles | — | opt-in | yes | `RWS_ORDERED` | 23 |
 | Float32 values | — | yes | yes | `RWS_FLOAT32` | 19 |
 | Float32 strides | — | sampled | sampled | `RWS_FLOAT32_STRIDES` | 19, 20 |
@@ -90,8 +90,8 @@ hashes. The last column gives the header bits set by each encoding.
 | Group lookup | — | opt-in | yes | `RWS_GROUP_LOOKUP` | 22 |
 | Missing masks | — | opt-in | yes | `RWS_MISSING_MASKS` | 34 |
 | Row maps | — | yes | yes | `RWS_ROW_MAPS` | 35, 36 |
-| Column contexts | — | opt-in | yes | `RWS_CONTEXTS` | 44, 55 |
-| Column steps and differences | — | opt-in | yes | `RWS_CONTEXT_STEPS` | 25, 30, 45, 55 |
+| Column contexts | — | opt-in | yes | `RWS_CONTEXTS` | 43, 44 |
+| Column steps and differences | — | opt-in | yes | `RWS_CONTEXT_STEPS` | 25, 30, 43, 45 |
 | Column order | — | — | sampled | `RWS_COLUMN_ORDER` | 49 |
 | **Strings and text** | | | | | |
 | Local string dictionaries | yes | yes | yes | | 2 |
@@ -104,7 +104,7 @@ hashes. The last column gives the header bits set by each encoding.
 | Text prefix | — | opt-in | yes | `RWS_TEXT_PREFIX` | 9, 10 |
 | **Mixed blocks** | | | | | |
 | Records | — | sampled | yes | `RWS_RECORDS` | 11 |
-| Adjacent columns | — | — | sampled | `RWS_ADJACENT` | 11, 52 |
+| Adjacent columns | — | — | sampled | `RWS_ADJACENT` | 11, 51 |
 | **Whole vectors** | | | | | |
 | Equal payloads | sampled | sampled | yes | `RWS_DEDUP_PAYLOADS` | 5, 29 |
 | Transposed matrices | yes | yes | yes | `RWS_TRANSPOSE` | 29, 33 |

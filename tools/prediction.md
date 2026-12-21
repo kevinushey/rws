@@ -32,7 +32,7 @@ Each block competes with the existing encodings, including byte alignment
 if enabled. The writer compares the winning block with any smaller
 subdivision. Methods 0–3 set bit 22 in the feature bitmap.
 `RWS_PREDICT=0` excludes these four methods. Ordered doubles use a
-separate switch and set bit 23. Decimal prediction sets bit 54.
+separate switch and set bit 23. Decimal prediction sets bit 52.
 Readers reject unknown required
 features before restoring bindings.
 

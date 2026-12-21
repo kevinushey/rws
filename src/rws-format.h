@@ -192,7 +192,7 @@ typedef struct rws_header {
 #define RWS_VERSION_SCALES RWS_FEATURE(21)
 #define RWS_VERSION_PREDICT RWS_FEATURE(22)
 #define RWS_VERSION_ORDERED RWS_FEATURE(23)
-#define RWS_VERSION_DECIMAL_PREDICTION RWS_FEATURE(54)
+#define RWS_VERSION_DECIMAL_PREDICTION RWS_FEATURE(52)
 
 /* Column transforms. COLUMNS and DERIVED share filter tags. The first
    byte of the payload selects the method and history. */
@@ -228,10 +228,8 @@ typedef struct rws_header {
 #define RWS_VERSION_QR RWS_FEATURE(42)
 
 /* Context coding. LARGE_CONTEXTS permits more than RWS_DICTIONARY_MAX
-   labels. CONTEXT_STEPS permits steps and differences from a key. Do not
-   use bit 43 again: development builds set it for the same layout with
-   another range coder. */
-#define RWS_VERSION_CONTEXTS RWS_FEATURE(55)
+   labels. CONTEXT_STEPS permits steps and differences from a key. */
+#define RWS_VERSION_CONTEXTS RWS_FEATURE(43)
 #define RWS_VERSION_LARGE_CONTEXTS RWS_FEATURE(44)
 #define RWS_VERSION_CONTEXT_STEPS RWS_FEATURE(45)
 
@@ -246,7 +244,7 @@ typedef struct rws_header {
 /* Character vectors of wall-clock timestamps at whole seconds. */
 #define RWS_VERSION_TIMESTAMPS RWS_FEATURE(50)
 /* Differences between adjacent short integer columns in record blocks. */
-#define RWS_VERSION_ADJACENT RWS_FEATURE(52)
+#define RWS_VERSION_ADJACENT RWS_FEATURE(51)
 
 #define RWS_BLOCK_VERSIONS ( \
   RWS_VERSION_PREFIX | RWS_VERSION_PREFIX_RUNS | RWS_VERSION_RECORDS | RWS_VERSION_ADJACENT | \

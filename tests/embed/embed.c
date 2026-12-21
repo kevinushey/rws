@@ -1141,7 +1141,7 @@ static int coded_read_poll_fails(void)
   ));
   SEXP bytes = PROTECT(rws_serialize(x, &compact));
   int failed = 0;
-  if (!(header_features(bytes) >> 55 & 1)) {
+  if (!(header_features(bytes) >> 43 & 1)) {
     printf("FAILED: a column of doubles was not coded from its contexts\n");
     failed = 1;
   }
