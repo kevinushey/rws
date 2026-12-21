@@ -76,6 +76,8 @@ rws_header rws_decode_header(rws_reader* r)
     rws_corrupt("wide matrices of many rows require wide matrices");
   if ((extensions & RWS_VERSION_FLOAT32_STRIDES) && !(extensions & RWS_VERSION_FLOAT32))
     rws_corrupt("float32 strides require float32 blocks");
+  if ((extensions & RWS_VERSION_PARTITIONS) && !(extensions & RWS_VERSION_DERIVED))
+    rws_corrupt("partitions require derived columns");
   if ((extensions & RWS_VERSION_SUMS) && !(extensions & RWS_VERSION_DERIVED))
     rws_corrupt("column sums require derived columns");
   if ((extensions & RWS_VERSION_RECYCLED) && !(extensions & RWS_VERSION_DERIVED))
@@ -206,6 +208,11 @@ rws_features rws_block_version(const rws_encoding* best, const rws_packing* plan
     memcpy(&second, best->data + 2, 2);
     version = RWS_VERSION_DERIVED | (sum ? RWS_VERSION_SUMS : 0) | (recycled ? RWS_VERSION_RECYCLED : 0) |
               (ratio ? RWS_VERSION_RATIOS : 0) | (method == RWS_CHANGES_FIRST ? RWS_VERSION_CHANGES : 0);
+    if (method == RWS_PARTITION) {
+      version |= RWS_VERSION_PARTITIONS;
+      if (best->data[2] > RWS_DERIVED_KEYS || best->data[3] > RWS_DERIVED_KEYS)
+        version |= RWS_VERSION_MAPPED_KEYS;
+    }
     if (best->data[1] > RWS_DERIVED_KEYS || ((sum || ratio) && second > RWS_DERIVED_KEYS))
       version |= RWS_VERSION_MAPPED_KEYS;
   }

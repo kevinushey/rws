@@ -15,6 +15,17 @@ fixture_nan <- readBin(as.raw(c(0, 0, 0, 0, 0, 0, 248, 127)), "double", 1L, endi
 # The byte compiler can pool the literals 0 and -0 into one constant.
 fixture_negative_zero <- readBin(as.raw(c(0, 0, 0, 0, 0, 0, 0, 128)), "double", 1L, endian = "little")
 
+fixture_partitions <- function() {
+  k <- fixture_keys(2048L)
+  a <- k %% 71L
+  b <- k %% 89L
+  last <- k %% 101L - 50L
+  total <- a + b + last
+  another <- total - b - (k %% 67L)
+  another[2:3] <- c(NA_integer_, 1000L)
+  list(total, a, b, last, b[], k %% 67L, another)
+}
+
 fixture_filters <- function() {
   a <- fixture_keys()
   k <- a %% 23L + 1L

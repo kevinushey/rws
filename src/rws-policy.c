@@ -85,6 +85,8 @@ rws_compression_policy rws_policy_for(rws_compression mode)
   policy.try_row_maps = search_method(mode, "RWS_ROW_MAPS", RWS_FULL) == RWS_FULL;
   policy.try_selections = search_method(mode, "RWS_MATRIX_SELECTIONS", RWS_FULL) == RWS_FULL;
   policy.try_derived = search_method(mode, "RWS_DERIVED", RWS_FULL) == RWS_FULL;
+  policy.try_partitions = policy.try_derived &&
+    (mode == RWS_BALANCED ? enabled("RWS_PARTITIONS") : opt_in("RWS_PARTITIONS"));
   policy.try_changes = policy.try_derived && enabled("RWS_CHANGES");
   policy.try_contexts = try_method(mode, "RWS_CONTEXTS");
   /* steps and differences come with the trial unless the switch is 0 */

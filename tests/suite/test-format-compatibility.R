@@ -36,7 +36,8 @@ test_that("version 1 fixtures match their manifest and cover all features", {
     covered[i] <- covered[i] | bits
   }
   expect_identical(covered, known)
-  expect_identical(unname(feature_bits), seq_along(feature_bits) - 1L)
+  # Reserve the intervening bits for the other codecs under review.
+  expect_identical(unname(feature_bits), c(0:49, 53L))
   expect_identical(which(as.logical(rawToBits(known))) - 1L, unname(feature_bits))
 })
 
@@ -61,7 +62,7 @@ test_that("version 1 fixtures cover every block codec, filter and payload method
   expect_setequal(methods %/% 16L, 0:15)
   expect_setequal(methods[methods %% 16L == 2L], c(0x02L, 0x12L, 0x22L, 0x32L, 0x42L))
   expect_setequal(predictions, 0:5) # Predictors 0..3 and ordered differences 4..5
-  expect_setequal(columns, 0:13)    # Column transforms 0..5 and derived columns 6..13
+  expect_setequal(columns, 0:14)    # Column transforms 0..5 and derived columns 6..14
   expect_setequal(float32, 0:2)     # Keys, their differences and those a stride back
 })
 
@@ -371,6 +372,8 @@ test_that("reuses a mask across widths and preserves sharing", {
     expect_true(identical(out, expected, num.eq = FALSE, single.NA = FALSE))
   }
 })
+
+check_fixture("partitions", fixture_partitions())
 
 test_that("changed integer and double blocks restore exact values", {
   expected <- lapply(fixture_changes(), writeBin, raw())

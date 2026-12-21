@@ -382,6 +382,10 @@ set.seed(531)
 inputs$minutes <- as.double(sample(c(0:59, rep(c(0, 15, 30, 45), 30)), n, replace = TRUE))
 inputs$stocks <- datasets::EuStockMarkets
 
+set.seed(553)
+parts <- replicate(3, sample.int(20L, n, replace = TRUE), simplify = FALSE)
+inputs$partitions <- c(list(Reduce(`+`, parts)), parts)
+
 # Cases ---------------------------------------------------------------------
 
 case <- function(
@@ -487,6 +491,7 @@ cases <- list(
   case("linear prediction", "compact", "linear", "RWS_LINEAR"),
   case("mixed radix", "compact", "clock", "RWS_RADIX"),
   case("derived columns", "compact", "derived", "RWS_DERIVED"),
+  case("three-part counts", "balanced", "partitions", "RWS_PARTITIONS"),
   case("scattered changes", "balanced", "changes", "RWS_CHANGES"),
   case("derived columns: sums", "compact", "sums", "RWS_DERIVED"),
   case("derived columns: quotients", "compact", "quotients", "RWS_DERIVED"),

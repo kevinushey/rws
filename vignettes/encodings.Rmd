@@ -85,6 +85,7 @@ hashes. The last column gives the header bits set by each encoding.
 | Linear prediction | — | opt-in | yes | `RWS_LINEAR` | 24 |
 | Mixed radix | — | opt-in | yes | `RWS_RADIX` | 24 |
 | Derived columns | — | yes | yes | `RWS_DERIVED` | 25, 26, 27, 30, 31, 32 |
+| Three-part counts | — | sampled | opt-in | `RWS_PARTITIONS` | 25, 30, 31, 53 |
 | Scattered changes | — | sampled | sampled | `RWS_CHANGES` | 25, 30, 31, 47 |
 | Group lookup | — | opt-in | yes | `RWS_GROUP_LOOKUP` | 22 |
 | Missing masks | — | opt-in | yes | `RWS_MISSING_MASKS` | 34 |
@@ -123,8 +124,8 @@ Set `RWS_SHARED_DICTIONARIES=0` to disable just sharing. Setting it to
 distinct values used to estimate overlap.
 `RWS_CONTEXTS=0` also turns off column steps, differences and reordering.
 Trying steps and differences in balanced mode takes `RWS_CONTEXTS=1`.
-Only compact mode tries reordering. Setting `RWS_DERIVED=0` disables differences and
-scattered changes. Set `RWS_CHANGES=0` to disable just scattered changes.
+Only compact mode tries reordering. Setting `RWS_DERIVED=0` disables differences,
+three-part counts and scattered changes. Set `RWS_CHANGES=0` to disable just scattered changes.
 `RWS_CHANGES=1` keeps the sample and the balanced mode size estimate.
 For the row dictionaries, `RWS_MATRIX_ROWS=1` keeps the sample but tries
 blocks of under two bits per element, which balanced mode otherwise skips. A build
@@ -351,6 +352,11 @@ rate of. An array that `sweep()` or
 recycled along it, which is written ahead of the array. They store the
 XOR of the predicted and actual bits
 ([columns.md](https://github.com/kevinushey/rws/blob/main/tools/columns.md)).
+**Three-part counts** predict the last of three integer counts by
+subtracting the preceding two from an earlier total. An exact block
+needs only the three key positions and the row offset. A block with
+exceptions also stores the XOR corrections. Use `RWS_PARTITIONS=1`
+to try this in compact mode.
 **Scattered changes** use the same history to find an earlier integer
 or double vector that matches most of a block bit for bit. With at most
 one change in three elements, the writer tries storing the positions

@@ -65,6 +65,7 @@ test_that("invalid header requirements fail before restoring bindings", {
   require_features("one-column row dictionaries require row dictionaries", "blocks", "matrix_column")
   require_features("shared dictionaries require one-column row dictionaries", "blocks", "matrix_rows", "shared_dictionaries")
   require_features("wide matrices of many rows require wide matrices", "blocks", "wide_rows")
+  require_features("partitions require derived columns", "blocks", "partitions")
   require_features("column sums require derived columns", "blocks", "sums")
   require_features("recycled tables require derived columns", "blocks", "recycled")
   require_features("column quotients require derived columns", "blocks", "ratios")

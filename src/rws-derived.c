@@ -220,7 +220,9 @@ void rws_cache_mapped(rws_histories* histories, const void* data, size_t rows, u
    frame holds all the byte-shuffled XOR corrections, including special
    values and signed zero. A sum adds the two keys, a difference
    subtracts the second from the first, and a ratio divides the first by
-   the second. A recycled block has a divisor of one, and takes its tables
+   the second. A partition subtracts two integer keys, one in each
+   parameter byte, from the first. An exact partition omits the frame.
+   A recycled block has a divisor of one, and takes its tables
    from the vector it is a block of. For scattered changes the u16
    counts exceptions and two blocks of gaps and values replace the XOR. */
 enum {
@@ -231,7 +233,8 @@ enum {
   DIFFERENCE,
   RECYCLED = RWS_RECYCLED_FIRST,
   RATIO = RWS_RATIO_FIRST,
-  CHANGES = RWS_CHANGES_FIRST
+  CHANGES = RWS_CHANGES_FIRST,
+  PARTITION = RWS_PARTITION
 };
 #define HEADER 8
 #define SEGMENT_SIZE 20
@@ -247,7 +250,8 @@ typedef struct plan {
   uint8_t key;
   uint16_t parameter;
   uint32_t start;
-  const source* second; /* paired() methods only */
+  const source* second;
+  const source* third; /* partitions only */
   const rws_recycled* tables; /* recycled blocks only */
   segment pieces[RWS_DERIVED_SEGMENTS];
 } plan;
@@ -347,6 +351,10 @@ static void apply(
       if (i == s->end)
         s++;
       y = affine(x, s);
+    } else if (p->method == PARTITION) {
+      /* All three integers and both differences are exact as doubles.
+         whole() predicts zero for a missing term or a result out of range. */
+      y = x - number(p->second->data, 4, p->start + i) - number(p->third->data, 4, p->start + i);
     } else if (paired(p->method)) {
       y = combine(x, number(p->second->data, p->second->width, p->start + i), p->method);
     } else {
@@ -562,10 +570,14 @@ bool rws_derived_reaches_past(const rws_histories* histories, const uint8_t* blo
   memcpy(&start, block + 4, 4);
 
   const rws_derived* h = histories->derived;
-  const source* keys[] = { resolve(h, block[1]), NULL };
+  const source* keys[] = { resolve(h, block[1]), NULL, NULL };
   if (paired(block[0]))
     keys[1] = resolve(h, second);
-  for (unsigned i = 0; i < 2 && keys[i]; i++) {
+  if (block[0] == PARTITION) {
+    keys[1] = resolve(h, block[2]);
+    keys[2] = resolve(h, block[3]);
+  }
+  for (unsigned i = 0; i < 3 && keys[i]; i++) {
     if (start + count > keys[i]->charge / keys[i]->width)
       return true;
   }
@@ -668,10 +680,16 @@ static size_t encode(rws_writer* w, const plan* p, const uint8_t* data, size_t n
     apply_recycled(p->tables, key, p->start, data, (uint8_t*) w->workspace.codes, n / width);
   else
     apply(p, key, data, (uint8_t*) w->workspace.codes, n / width, width);
-  rws_shuffle((uint8_t*) w->workspace.codes, (uint8_t*) w->workspace.wholes, n, width);
-  size_t bytes = rws_zstd_compress(w->workspace.encoder, w->workspace.wholes, n, dest + header, n - header);
-  if (!bytes)
-    return 0;
+  /* An exact partition needs only the header. Check for a run of
+     zero corrections before shuffling or compressing them. */
+  const uint32_t* codes = w->workspace.codes;
+  size_t bytes = 0;
+  if (p->method != PARTITION || codes[0] || memcmp(codes, codes + 1, n - 4)) {
+    rws_shuffle((const uint8_t*) codes, (uint8_t*) w->workspace.wholes, n, width);
+    bytes = rws_zstd_compress(w->workspace.encoder, w->workspace.wholes, n, dest + header, n - header);
+    if (!bytes)
+      return 0;
+  }
 
   dest[0] = p->method;
   dest[1] = p->key;
@@ -799,6 +817,28 @@ size_t rws_encode_sums(rws_writer* w, const uint8_t* data, size_t n, unsigned wi
       }
     }
   }
+  /* Try the two most recent parts against earlier totals. Reuse the
+     sample and require a better match than the best pair, including
+     hits on nonzero rows so unrelated sparse columns rarely qualify. */
+  if (w->policy.try_partitions && width == 4 && keys[0]->width == 4 && keys[1]->width == 4) {
+    for (unsigned a = 2; a < k && fewest; a++) {
+      if (keys[a]->width != 4)
+        continue;
+      unsigned missed = 0, hits = 0;
+      for (unsigned i = 0; i < used && missed < fewest; i++) {
+        if (x[a][i] - x[0][i] - x[1][i] != y[i])
+          missed++;
+        else if (y[i] != 0)
+          hits++;
+      }
+      if (missed < fewest && hits >= 2) {
+        fewest = missed;
+        method = PARTITION;
+        first = a;
+        second = 0;
+      }
+    }
+  }
   if (fewest > allowed)
     return 0;
 
@@ -808,6 +848,10 @@ size_t rws_encode_sums(rws_writer* w, const uint8_t* data, size_t n, unsigned wi
   p.parameter = (uint16_t) found[second];
   p.start = (uint32_t) start;
   p.second = keys[second];
+  if (method == PARTITION) {
+    p.parameter |= (uint16_t) (found[1] << 8);
+    p.third = keys[1];
+  }
   p.tables = NULL;
   return encode(w, &p, data, n, width, dest);
 }
@@ -1333,14 +1377,14 @@ SEXP rws_read_recycled(rws_reader* r, uint64_t* length)
 
 void rws_decode_derived(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest)
 {
-  if (bytes <= HEADER)
+  if (bytes < HEADER || (bytes == HEADER && r->work[0] != PARTITION))
     rws_corrupt("short derived column header");
   plan p;
   p.method = r->work[0];
   p.key = r->work[1];
   memcpy(&p.parameter, r->work + 2, 2);
   memcpy(&p.start, r->work + 4, 4);
-  if (p.method > CHANGES || !p.parameter ||
+  if (p.method > PARTITION || !p.parameter || (p.method == PARTITION && width != 4) ||
       (p.method == AFFINE && p.parameter > RWS_DERIVED_SEGMENTS) ||
       ((p.method == QUOTIENT || p.method == REMAINDER) && p.parameter < 2) ||
       (p.method == RECYCLED && (p.parameter != 1 || width != 8 || !r->recycled.entries)) ||
@@ -1353,6 +1397,14 @@ void rws_decode_derived(rws_reader* r, size_t bytes, size_t n, unsigned width, u
   p.second = h && pair ? resolve(h, p.parameter) : NULL;
   if (!key || (pair && !p.second))
     rws_corrupt("invalid derived column key");
+  if (p.method == PARTITION) {
+    p.second = resolve(h, r->work[2]);
+    p.third = resolve(h, r->work[3]);
+    if (!p.second || !p.third || key->width != 4 || p.second->width != 4 || p.third->width != 4)
+      rws_corrupt("invalid partition key");
+    if (!covers(p.third, p.start, count))
+      rws_corrupt("invalid derived column offset");
+  }
   if (!covers(key, p.start, count) || (p.second && !covers(p.second, p.start, count)))
     rws_corrupt("invalid derived column offset");
   if (p.method == CHANGES) {
@@ -1363,9 +1415,14 @@ void rws_decode_derived(rws_reader* r, size_t bytes, size_t n, unsigned width, u
     return;
   }
   size_t header = header_size(&p);
+  if (p.method == PARTITION && bytes == HEADER) {
+    memset(r->work, 0, n);
+    apply(&p, key, r->work, dest, count, width);
+    return;
+  }
   if (header >= bytes)
     rws_corrupt("short derived column header");
-  if (p.method != QUOTIENT && p.method != REMAINDER && !exact_arithmetic())
+  if (p.method != PARTITION && p.method != QUOTIENT && p.method != REMAINDER && !exact_arithmetic())
     Rf_error("rws: derived column cannot be read exactly on this platform");
   if (p.method == AFFINE) {
     uint32_t previous = 0;

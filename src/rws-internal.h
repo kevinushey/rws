@@ -603,6 +603,7 @@ typedef struct rws_compression_policy {
   bool try_radix;
   bool try_derived;
   bool try_changes;
+  bool try_partitions;
   bool try_row_maps;
   bool try_selections;
   bool try_contexts;

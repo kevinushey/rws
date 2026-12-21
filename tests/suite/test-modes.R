@@ -420,7 +420,7 @@ test_that("compact enables the other size optimizations by default", {
     RWS_STRING_PLANES = sprintf("id-%07d", 1:20000),
     RWS_TEXT_PREFIX = strrep(paste(sample(letters, 2^18, TRUE), collapse = ""), 2)
   )
-  defaults <- setdiff(compression_switches, "RWS_GROUP")
+  defaults <- setdiff(compression_switches, c("RWS_GROUP", "RWS_PARTITIONS"))
   expect_setequal(names(cases), defaults)
   if (!packs_decimals())
     cases$RWS_SCALES <- NULL

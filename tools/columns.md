@@ -275,6 +275,25 @@ Grouping in particular costs time on both write and read. Compare file
 sizes and timings on representative workspaces before using these switches.
 See [compression diagnostics](diagnostics.md) for counts of winning trials.
 
+## Three-part counts
+
+The `commutes` table reports jobs by age, earnings and industry. Within
+each group, the last count equals the total less the preceding two counts.
+The writer tests those two keys against earlier totals using the same
+64 sample positions as sums and differences. It requires at least two
+matches on nonzero counts and fewer misses than the best pair. The
+writer keeps the existing bounded key history and compares the complete
+block against the other candidates. Balanced mode tries it by default.
+Set `RWS_PARTITIONS=0` to skip it or `RWS_PARTITIONS=1` to try it in
+compact mode, where other encodings already capture most of the saving.
+
+Method 14 of the integer column filter requires bits 25 and 53. Its
+eight-byte header holds the method, the total, the two parts (one byte
+per key) and the four-byte row offset. Subtraction is exact in binary64
+for all three signed 32-bit inputs. A missing term or a result outside
+the nonmissing integer range predicts zero. A header alone means every
+row matched. Otherwise the usual shuffled XOR frame follows the header.
+
 ## Scattered changes
 
 A cleaned copy can differ from its source in every block. For example,

@@ -455,6 +455,12 @@ back in the second position.
 
 ## Which parts of a table can we reuse?
 
+**Three-part counts** (`RWS_PARTITIONS`) use the fact that a total
+can be recorded alongside its parts. If six workers made a trip, two
+were in the youngest age group and one in the middle group, that
+leaves three in the oldest group. The reader can recover an entire
+column this way. The writer also saves corrections for any exceptions.
+
 **Scattered changes** (`RWS_CHANGES`) start with the rule
 `new value = old value`. If you save a dataset before and after
 cleaning it, the two versions might differ only where you replaced
