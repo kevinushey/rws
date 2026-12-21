@@ -1245,3 +1245,104 @@ test_that("a declared workspace binding count cannot enlarge what is staged past
   expect_match(error, "binding name is not a symbol")
   expect_lt(peak, 3.5e6 * .Machine$sizeof.pointer / 8)
 })
+
+# Wraps objects of class rws_short by failing to allocate, 'times' times,
+# and then with 1.
+register_short <- function(times) {
+  rws_unregister_wrapper("rws_short")
+  wrap <- function(x) {
+    if (times > 0) {
+      times <<- times - 1
+      .Call(rws:::r_rws_no_memory)
+    }
+    1
+  }
+  rws_register_wrapper("rws_short", wrap, identity)
+}
+
+test_that("a file is written without compression when memory for compressing runs out", {
+  dir <- tempfile()
+  dir.create(dir)
+  file <- file.path(dir, "object.rws")
+  on.exit({
+    rws_unregister_wrapper("rws_short")
+    unlink(dir, recursive = TRUE)
+  })
+  x <- list(a = rep("value", 1e4), b = structure(list(), class = "rws_short"))
+  plain <- list(a = x$a, b = 1)
+
+  for (compress in list(TRUE, "fast", "balanced", "compact")) {
+    register_short(1)
+    expect_warning(rws_write(x, file, compress), "without compression: rws: cannot allocate memory for a test")
+    expect_identical(rws_read(file), plain)
+    size <- file.size(file)
+    rws_write(plain, file, compress)
+    expect_lt(file.size(file), size)
+
+    register_short(1)
+    expect_warning(rws_save(file, list2env(x), compress), "without compression")
+    env <- new.env()
+    rws_load(file, env)
+    expect_identical(as.list(env, sorted = TRUE), plain)
+    expect_identical(list.files(dir), "object.rws")
+  }
+})
+
+test_that("a write that runs out of memory without compression leaves the file alone", {
+  dir <- tempfile()
+  dir.create(dir)
+  file <- file.path(dir, "object.rws")
+  on.exit({
+    rws_unregister_wrapper("rws_short")
+    unlink(dir, recursive = TRUE)
+  })
+  rws_write("before", file)
+  x <- structure(list(), class = "rws_short")
+
+  for (compress in list("none", FALSE, TRUE)) {
+    register_short(2)
+    condition <- tryCatch(rws_write(x, file, compress), error = identity)
+    expect_s3_class(condition, "rws_memory_error")
+    expect_match(conditionMessage(condition), "cannot allocate memory for a test")
+    expect_identical(rws_read(file), "before")
+    expect_identical(list.files(dir), "object.rws")
+  }
+
+  # the result would not be what was asked for
+  register_short(1)
+  expect_error(rws_serialize(x), "cannot allocate memory for a test")
+})
+
+test_that("strings that a callback drops keep their ids, however many there are", {
+  file <- tempfile()
+  on.exit({
+    rws_unregister_wrapper("rws_dropping")
+    unlink(file)
+  })
+
+  # The writer lists up to 4,096 new strings, or a sixteenth of its table's
+  # slots if more, and looks for a longer run of them in the table.
+  for (n in c(100L, 5000L, 200000L)) {
+    env <- new.env()
+    wrap <- function(x) {
+      rm("a", envir = env)
+      gc()
+      sprintf("new-%d-%d", n, seq_len(n))
+    }
+    rws_unregister_wrapper("rws_dropping")
+    rws_register_wrapper("rws_dropping", wrap, identity)
+
+    for (compress in c("none", "balanced")) {
+      env$a <- sprintf("old-%d-%d", n, seq_len(n))
+      env$b <- structure(list(), class = "rws_dropping")
+      env$c <- sprintf("last-%d", seq_len(n))
+      rws_save(file, env, compress)
+
+      restored <- new.env()
+      rws_load(file, restored)
+      expect_identical(restored$a, sprintf("old-%d-%d", n, seq_len(n)))
+      expect_identical(restored$b, sprintf("new-%d-%d", n, seq_len(n)))
+      expect_identical(restored$c, sprintf("last-%d", seq_len(n)))
+    }
+  }
+})

@@ -28,7 +28,7 @@ static rws_columns* workspace(rws_columns** cache)
   if (*cache == NULL) {
     *cache = calloc(1, sizeof(rws_columns));
     if (*cache == NULL)
-      Rf_error("rws: cannot allocate column workspace");
+      rws_no_memory("rws: cannot allocate column workspace");
   }
   return *cache;
 }
@@ -62,7 +62,7 @@ void rws_cache_column(rws_columns** cache, const void* data, size_t rows, size_t
   if (start == 0) {
     int32_t* values = realloc(keys[RWS_COLUMN_KEYS - 1].data, limit * sizeof(int32_t));
     if (values == NULL)
-      Rf_error("rws: cannot allocate column keys");
+      rws_no_memory("rws: cannot allocate column keys");
     memmove(keys + 1, keys, (RWS_COLUMN_KEYS - 1) * sizeof(column));
     keys->data = values;
     keys->integer = width == 4;

@@ -5,6 +5,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <stdarg.h>
 #include <stdlib.h>
 #include <sys/stat.h>
 
@@ -89,7 +90,7 @@ void rws_keep_prefix(rws_prefix* prefix, const uint8_t* data, size_t n)
   if (prefix->bytes == NULL) {
     prefix->bytes = malloc(RWS_PREFIX_SIZE);
     if (prefix->bytes == NULL)
-      Rf_error("rws: cannot allocate text prefix");
+      rws_no_memory("rws: cannot allocate text prefix");
   }
   size_t at = prefix->size ? prefix->next : 0;
   if (prefix->size == 0)
@@ -223,7 +224,7 @@ static int destination_mode(rws_writer* w, bool resolve)
     }
     char* path = malloc((size_t) n + 1);
     if (path == NULL)
-      Rf_error("rws: cannot allocate memory");
+      rws_no_memory("rws: cannot allocate memory");
     memcpy(path, target, (size_t) n);
     path[n] = '\0';
     free(w->path);
@@ -293,7 +294,7 @@ static void open_temporary_file(rws_writer* w)
   size_t size = length + RWS_TEMP_SUFFIX_MAX;
   char* temp = malloc(size);
   if (temp == NULL)
-    Rf_error("rws: cannot allocate memory");
+    rws_no_memory("rws: cannot allocate memory");
 
   /* The destination's name with a suffix can be longer than a file
      name may be when the destination's own is not. Platforms report
@@ -331,7 +332,7 @@ static void set_destination(rws_writer* w, const char* path)
   size_t size = strlen(path) + 1;
   w->requested_path = malloc(size);
   if (w->requested_path == NULL)
-    Rf_error("rws: cannot allocate memory");
+    rws_no_memory("rws: cannot allocate memory");
   memcpy(w->requested_path, path, size);
 
 #ifdef _WIN32
@@ -343,7 +344,7 @@ static void set_destination(rws_writer* w, const char* path)
   w->directory = AT_FDCWD;
   w->path = malloc(size);
   if (w->path == NULL)
-    Rf_error("rws: cannot allocate memory");
+    rws_no_memory("rws: cannot allocate memory");
   memcpy(w->path, path, size);
 #endif
 }
@@ -357,7 +358,7 @@ void rws_writer_open_file(rws_writer* w, const char* path, bool compress)
     w->file_buffer = malloc(RWS_IO_BUFFER_SIZE);
   w->hash = rws_hash_create();
   if (w->buffer == NULL || (compress && w->file_buffer == NULL) || w->hash == NULL)
-    Rf_error("rws: cannot allocate memory");
+    rws_no_memory("rws: cannot allocate memory");
 
   open_temporary_file(w);
 
@@ -384,7 +385,7 @@ void rws_writer_open_memory(rws_writer* w)
   w->capacity = RWS_BLOCK_SIZE;
   w->buffer = malloc(w->capacity);
   if (w->buffer == NULL)
-    Rf_error("rws: cannot allocate memory");
+    rws_no_memory("rws: cannot allocate memory");
 }
 
 /* Make room for 'n' bytes after the 'size' bytes in use. */
@@ -399,7 +400,7 @@ static void grow(uint8_t** buffer, size_t* capacity, size_t size, size_t n)
 
   uint8_t* data = realloc(*buffer, grown);
   if (data == NULL)
-    Rf_error("rws: cannot allocate a buffer of %.0f bytes", (double) grown);
+    rws_no_memory("rws: cannot allocate a buffer of %.0f bytes", (double) grown);
 
   *buffer = data;
   *capacity = grown;
@@ -452,7 +453,7 @@ void* rws_writer_scratch(rws_writer* w, size_t n)
   w->scratch_capacity = 0;
   w->scratch = malloc(n);
   if (w->scratch == NULL)
-    Rf_error("rws: cannot allocate a buffer of %.0f bytes", (double) n);
+    rws_no_memory("rws: cannot allocate a buffer of %.0f bytes", (double) n);
 
   w->scratch_capacity = n;
   return w->scratch;
@@ -467,7 +468,7 @@ void* rws_writer_plan(rws_writer* w, size_t n)
   w->plan_capacity = 0;
   w->plan = malloc(n);
   if (w->plan == NULL)
-    Rf_error("rws: cannot allocate a buffer of %.0f bytes", (double) n);
+    rws_no_memory("rws: cannot allocate a buffer of %.0f bytes", (double) n);
 
   w->plan_capacity = n;
   return w->plan;
@@ -483,7 +484,7 @@ void rws_writer_borrow(rws_writer* w, const void* data, size_t n)
     size_t capacity = w->borrowed_capacity == 0 ? 16 : w->borrowed_capacity * 2;
     rws_borrowed* borrowed = realloc(w->borrowed, capacity * sizeof(rws_borrowed));
     if (borrowed == NULL)
-      Rf_error("rws: cannot allocate memory");
+      rws_no_memory("rws: cannot allocate memory");
 
     w->borrowed = borrowed;
     w->borrowed_capacity = capacity;
@@ -518,21 +519,60 @@ void rws_pins_grow(rws_pins* pins)
   size_t capacity = pins->capacity == 0 ? 1024 : 2 * pins->capacity;
   SEXP* added = realloc(pins->added, capacity * sizeof(SEXP));
   if (added == NULL)
-    Rf_error("rws: cannot allocate memory");
+    rws_no_memory("rws: cannot allocate memory");
 
   pins->added = added;
   pins->capacity = capacity;
 }
 
-/* Hold the keys added since the last callback until the writer closes.
-   R counts the vectors that hold them towards its next collection, so
-   each is only as large as the keys it is made for, with a minimum for
-   callbacks that each follow only a few keys. */
-static void pin(rws_pins* pins)
+void rws_no_memory(const char* format, ...)
 {
-  if (pins->n_added == 0)
-    return;
+  char message[256];
+  va_list args;
+  va_start(args, format);
+  vsnprintf(message, sizeof(message), format, args);
+  va_end(args);
 
+  static const char* const classes[] = { "rws_memory_error", "error", "condition" };
+  SEXP condition = PROTECT(Rf_allocVector(VECSXP, 2));
+  SEXP names = PROTECT(Rf_allocVector(STRSXP, 2));
+  SEXP class = PROTECT(Rf_allocVector(STRSXP, 3));
+  SET_VECTOR_ELT(condition, 0, Rf_mkString(message));
+  SET_STRING_ELT(names, 0, Rf_mkCharLenCE("message", 7, CE_NATIVE));
+  SET_STRING_ELT(names, 1, Rf_mkCharLenCE("call", 4, CE_NATIVE));
+  for (int i = 0; i < 3; i++)
+    SET_STRING_ELT(class, i, Rf_mkCharLenCE(classes[i], (int) strlen(classes[i]), CE_NATIVE));
+  Rf_setAttrib(condition, R_NamesSymbol, names);
+  Rf_setAttrib(condition, R_ClassSymbol, class);
+
+  SEXP call = PROTECT(Rf_lang2(Rf_install("stop"), condition));
+  Rf_eval(call, R_BaseEnv);
+
+  /* stop() does not return, but the compiler has to be told */
+  Rf_error("%s", message);
+}
+
+/* The list may take up to a sixteenth of the table's slots, so finding
+   strings in the table instead costs a few slots for each one added. */
+void rws_string_pins_grow(rws_writer* w)
+{
+  rws_string_pins* strings = &w->pinned_strings;
+  rws_pins* pins = &strings->pins;
+  if (!strings->overflowed && (pins->capacity < 4096 || 2 * pins->capacity <= w->table.capacity / 16)) {
+    rws_pins_grow(pins);
+    return;
+  }
+
+  strings->overflowed = true;
+  pins->n_added = 0;
+}
+
+/* Hold 'key' until the writer closes. R counts the vectors that hold keys
+   towards its next collection, so each is only as large as 'left', the
+   number of keys still to hold, with a minimum for callbacks that each
+   follow only a few keys. */
+static void pin_key(rws_pins* pins, SEXP key, size_t left)
+{
   if (pins->held == NULL) {
     SEXP held = PROTECT(Rf_cons(R_NilValue, R_NilValue));
     R_PreserveObject(held);
@@ -542,20 +582,58 @@ static void pin(rws_pins* pins)
   }
 
   SEXP vector = CDR(pins->held) == R_NilValue ? NULL : CAR(CDR(pins->held));
-  size_t size = vector == NULL ? 0 : (size_t) XLENGTH(vector);
-  for (size_t i = 0; i < pins->n_added; i++) {
-    if (pins->used == size) {
-      size_t left = pins->n_added - i;
-      size = left < 1024 ? 1024 : left;
-      vector = PROTECT(Rf_allocVector(VECSXP, (R_xlen_t) size));
-      SETCDR(pins->held, Rf_cons(vector, CDR(pins->held)));
-      UNPROTECT(1);
-      pins->used = 0;
-    }
-
-    SET_VECTOR_ELT(vector, (R_xlen_t) pins->used++, pins->added[i]);
+  if (vector == NULL || pins->used == (size_t) XLENGTH(vector)) {
+    size_t size = left < 1024 ? 1024 : left;
+    vector = PROTECT(Rf_allocVector(VECSXP, (R_xlen_t) size));
+    SETCDR(pins->held, Rf_cons(vector, CDR(pins->held)));
+    UNPROTECT(1);
+    pins->used = 0;
   }
 
+  SET_VECTOR_ELT(vector, (R_xlen_t) pins->used++, key);
+}
+
+/* Hold the keys added since the last callback. */
+static void pin(rws_pins* pins)
+{
+  for (size_t i = 0; i < pins->n_added; i++)
+    pin_key(pins, pins->added[i], pins->n_added - i);
+
+  pins->n_added = 0;
+}
+
+/* As pin(). The table has objects too, numbered on their own, and all it
+   has can still be looked at: what was added before the last callback is
+   held, and nothing has run since that could drop the rest. */
+static void pin_strings(rws_writer* w)
+{
+  rws_string_pins* strings = &w->pinned_strings;
+  rws_pins* pins = &strings->pins;
+  if (!strings->overflowed) {
+    pin(pins);
+    strings->first = w->n_strings;
+    return;
+  }
+
+  /* An upper bound, as write_timestamps() skips ids. Hold them in pieces,
+     so that one vector need not be as large as the bound. */
+  size_t left = w->n_strings - strings->first;
+  const rws_table* table = &w->table;
+  for (size_t i = 0; i < table->capacity; i++) {
+    /* the table's order is not that of the strings in memory */
+    if (i + 16 < table->capacity && table->keys[i + 16] != NULL)
+      RWS_PREFETCH(table->keys[i + 16]);
+
+    SEXP key = table->keys[i];
+    if (key == NULL || table->ids[i] < strings->first || TYPEOF(key) != CHARSXP)
+      continue;
+
+    pin_key(pins, key, left < 65536 ? left : 65536);
+    left--;
+  }
+
+  strings->first = w->n_strings;
+  strings->overflowed = false;
   pins->n_added = 0;
 }
 
@@ -611,7 +689,7 @@ void rws_writer_before_callback(rws_writer* w)
 {
   hold_in_progress(w);
   pin(&w->pinned_objects);
-  pin(&w->pinned_strings);
+  pin_strings(w);
 
   if (w->histories.borrow) {
     rws_snapshot_payloads(&w->histories);
@@ -680,7 +758,7 @@ static void init_workspace(rws_block_workspace* space)
   space->wholes = malloc(RWS_BLOCK_SIZE);
   space->encoder = rws_zstd_encoder_create();
   if (space->work == NULL || space->codes == NULL || space->wholes == NULL || space->encoder == NULL)
-    Rf_error("rws: cannot allocate memory");
+    rws_no_memory("rws: cannot allocate memory");
 
   space->first = space->work + RWS_BLOCK_HEADER_MAX;
   space->second = space->first + RWS_BLOCK_SIZE + RWS_BLOCK_HEADER_MAX;
@@ -946,7 +1024,7 @@ void rws_writer_close(rws_writer* w)
   if (w->kept != NULL)
     release_kept(w->kept);
   release_pins(&w->pinned_objects, true);
-  release_pins(&w->pinned_strings, false);
+  release_pins(&w->pinned_strings.pins, false);
 
   rws_table_free(&w->custom);
   rws_table_free(&w->table);
@@ -1000,7 +1078,7 @@ void rws_reader_open_file(rws_reader* r, const char* path)
   r->buffer = malloc(RWS_INPUT_BUFFER_SIZE);
   r->hash = rws_hash_create();
   if (r->buffer == NULL || r->hash == NULL)
-    Rf_error("rws: cannot allocate memory");
+    rws_no_memory("rws: cannot allocate memory");
 
   /* A file too short for a digest is read as one that ends early. */
   r->stream_size = r->raw_size > RWS_DIGEST_SIZE ? r->raw_size - RWS_DIGEST_SIZE : 0;
@@ -1094,7 +1172,7 @@ void rws_reader_start_blocks(rws_reader* r)
   r->codes = malloc(RWS_BLOCK_SIZE);
   r->decoder = rws_zstd_decoder_create();
   if (r->decoded == NULL || r->work == NULL || r->codes == NULL || r->decoder == NULL)
-    Rf_error("rws: cannot allocate memory");
+    rws_no_memory("rws: cannot allocate memory");
 
   /* what was read ahead while reading the header is the start of the first block */
   r->raw_cur = r->cur;
@@ -1292,7 +1370,7 @@ const void* rws_get_span(rws_reader* r, size_t n)
       if (n > r->scratch_capacity) {
         uint8_t* scratch = realloc(r->scratch, n);
         if (scratch == NULL)
-          Rf_error("rws: cannot allocate a buffer of %.0f bytes", (double) n);
+          rws_no_memory("rws: cannot allocate a buffer of %.0f bytes", (double) n);
 
         r->scratch = scratch;
         r->scratch_capacity = n;

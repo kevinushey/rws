@@ -66,7 +66,7 @@ static void grow_directory(rws_reader* r, rws_id_table* table, R_xlen_t n)
   if (table == &r->strings) {
     const SEXP** pointers = realloc(r->string_pages, (size_t) capacity * sizeof(*pointers));
     if (pointers == NULL)
-      Rf_error("rws: cannot allocate memory");
+      rws_no_memory("rws: cannot allocate memory");
 
     r->string_pages = pointers;
     pointers[0] = r->first_strings;
@@ -167,7 +167,7 @@ static void set_object_bit(rws_reader* r, R_xlen_t id, unsigned bit)
     size_t size = byte < 32 ? 64 : 2 * (byte + 1);
     uint8_t* bits = realloc(r->object_bits, size);
     if (bits == NULL)
-      Rf_error("rws: cannot allocate memory");
+      rws_no_memory("rws: cannot allocate memory");
     memset(bits + r->object_bits_size, 0, size - r->object_bits_size);
     r->object_bits = bits;
     r->object_bits_size = size;
@@ -200,11 +200,11 @@ static size_t open_object(rws_reader* r, R_xlen_t id)
     size_t capacity = r->open_capacity == 0 ? 64 : 2 * r->open_capacity;
     R_xlen_t* ids = realloc(r->open_ids, capacity * sizeof(*ids));
     if (ids == NULL)
-      Rf_error("rws: cannot allocate memory");
+      rws_no_memory("rws: cannot allocate memory");
     r->open_ids = ids;
     size_t* reach = realloc(r->open_reach, capacity * sizeof(*reach));
     if (reach == NULL)
-      Rf_error("rws: cannot allocate memory");
+      rws_no_memory("rws: cannot allocate memory");
     r->open_reach = reach;
     r->open_capacity = capacity;
   }
@@ -228,10 +228,10 @@ static void* grow_array(void* data, size_t* capacity, size_t size)
 {
   size_t n = *capacity == 0 ? 64 : 2 * *capacity;
   if (n > SIZE_MAX / size)
-    Rf_error("rws: cannot allocate memory");
+    rws_no_memory("rws: cannot allocate memory");
   void* grown = realloc(data, n * size);
   if (grown == NULL)
-    Rf_error("rws: cannot allocate memory");
+    rws_no_memory("rws: cannot allocate memory");
   *capacity = n;
   return grown;
 }
@@ -280,10 +280,10 @@ static void insert_node(rws_reach* reach, rws_reach_node node)
     size_t old_capacity = reach->node_capacity;
     size_t capacity = old_capacity == 0 ? 64 : 2 * old_capacity;
     if (capacity > SIZE_MAX / sizeof(*old))
-      Rf_error("rws: cannot allocate memory");
+      rws_no_memory("rws: cannot allocate memory");
     rws_reach_node* nodes = malloc(capacity * sizeof(*nodes));
     if (nodes == NULL)
-      Rf_error("rws: cannot allocate memory");
+      rws_no_memory("rws: cannot allocate memory");
     for (size_t i = 0; i < capacity; i++)
       nodes[i].id = -1;
 
@@ -506,7 +506,7 @@ static SEXP convert_string(rws_reader* r, void* converter, const char* data, siz
     if (r->translated_capacity < capacity) {
       char* translated = realloc(r->translated, capacity);
       if (translated == NULL)
-        Rf_error("rws: cannot allocate memory");
+        rws_no_memory("rws: cannot allocate memory");
 
       r->translated = translated;
       r->translated_capacity = capacity;

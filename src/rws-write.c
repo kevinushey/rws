@@ -131,7 +131,7 @@ static void write_new_string(rws_writer* w, SEXP string, uint32_t* id)
   if (w->n_strings == UINT32_MAX)
     Rf_error("rws: too many distinct strings");
   *id = w->n_strings++;
-  rws_pins_add(&w->pinned_strings, string);
+  rws_writer_track_string(w, string);
 
   rws_put_varint(w, string_header(string));
   rws_put_bytes(w, CHAR(string), (size_t) LENGTH(string));
@@ -1678,7 +1678,7 @@ static bool write_timestamps(rws_writer* w, const SEXP* strings, R_xlen_t n, uin
       uint32_t* id = rws_table_insert(&w->table, strings[i], &added);
       if (added) {
         *id = w->n_strings;
-        rws_pins_add(&w->pinned_strings, strings[i]);
+        rws_writer_track_string(w, strings[i]);
       }
       w->n_strings++;
     }

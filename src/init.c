@@ -305,6 +305,12 @@ static SEXP r_rws_serialize_interrupted(SEXP object, SEXP compress, SEXP suspend
   return result;
 }
 
+/* Fails as an allocation in C does, for a wrapper method to call. */
+static SEXP r_rws_no_memory(void)
+{
+  rws_no_memory("rws: cannot allocate %s", "memory for a test");
+}
+
 /* An object of type "object" without the S4 bit, as S7 creates. */
 static SEXP r_rws_bare_object(void)
 {
@@ -873,7 +879,7 @@ static SEXP r_rws_zstd_frame(SEXP bytes, SEXP raw)
   } else {
     rws_zstd_encoder* encoder = rws_zstd_encoder_create();
     if (encoder == NULL)
-      Rf_error("rws: cannot allocate memory");
+      rws_no_memory("rws: cannot allocate memory");
 
     size = rws_zstd_compress(encoder, RAW(bytes), n, frame, bound);
     rws_zstd_encoder_free(encoder);
@@ -913,6 +919,7 @@ static const R_CallMethodDef call_methods[] = {
   { "r_rws_hide_internals", (DL_FUNC) &r_rws_hide_internals, 1 },
   { "r_rws_restore_internals", (DL_FUNC) &r_rws_restore_internals, 1 },
   { "r_rws_serialize_interrupted", (DL_FUNC) &r_rws_serialize_interrupted, 3 },
+  { "r_rws_no_memory", (DL_FUNC) &r_rws_no_memory, 0 },
   { "r_rws_bare_object", (DL_FUNC) &r_rws_bare_object, 0 },
   { "r_rws_fresh_state", (DL_FUNC) &r_rws_fresh_state, 1 },
   { "r_rws_changing_state", (DL_FUNC) &r_rws_changing_state, 1 },

@@ -121,6 +121,17 @@
 #' access control list. Linux links to open file descriptors, such as
 #' `/proc/self/fd/1`, cannot be replaced this way.
 #'
+#' @section Running out of memory:
+#' Compression needs some memory of its own. If it cannot be allocated,
+#' `rws_save()` and `rws_write()` start again without compression and,
+#' once the file is in place, warn that it is not compressed. Methods
+#' registered with [rws_register_wrapper()] can then run twice. This does
+#' not cover errors from R's own allocations, such as reaching
+#' [mem.maxVSize()], and `rws_serialize()` does not try again. All modes
+#' need memory for each distinct string and shared object, so a workspace
+#' with millions of them can still fail to save. The existing file is then
+#' left untouched.
+#'
 #' @section Format compatibility:
 #' The file format is provisional until the first CRAN release of rws.
 #' This build reads and writes only format 1, even with compression off.
@@ -249,7 +260,7 @@
 #'
 #' @export
 rws_save <- function(file = "workspace.rws", envir = globalenv(), compress = TRUE) {
-  invisible(.Call(r_rws_save, envir, rws_path(file), compress))
+  invisible(write_file(r_rws_save, envir, rws_path(file), compress))
 }
 
 #' @rdname rws_save
@@ -271,6 +282,7 @@ rws_load <- function(file = "workspace.rws", envir = globalenv()) {
 #' @inheritParams rws_save
 #' @inheritSection rws_save Class-specific serialization
 #' @inheritSection rws_save Replacing files
+#' @inheritSection rws_save Running out of memory
 #' @inheritSection rws_save Format compatibility
 #' @inheritSection rws_save Compression
 #'
@@ -288,7 +300,7 @@ rws_load <- function(file = "workspace.rws", envir = globalenv()) {
 #'
 #' @export
 rws_write <- function(x, file, compress = TRUE) {
-  invisible(.Call(r_rws_write, x, rws_path(file), compress))
+  invisible(write_file(r_rws_write, x, rws_path(file), compress))
 }
 
 #' @rdname rws_write
@@ -307,6 +319,26 @@ rws_serialize <- function(x, compress = TRUE) {
 #' @export
 rws_unserialize <- function(bytes) {
   .Call(r_rws_unserialize, bytes)
+}
+
+# The history that compression keeps is what a write can do without. The
+# handler takes only C's failures to allocate, so that every other error
+# reaches the caller's handlers from where it was signaled.
+write_file <- function(routine, x, path, compress) {
+  if (identical(compress, FALSE) || identical(compress, "none"))
+    return(.Call(routine, x, path, compress))
+
+  problem <- tryCatch({
+    .Call(routine, x, path, compress)
+    NULL
+  }, rws_memory_error = conditionMessage)
+
+  if (!is.null(problem)) {
+    .Call(routine, x, path, FALSE)
+    warning(sprintf("saved '%s' without compression: %s", path, problem), call. = FALSE)
+  }
+
+  NULL
 }
 
 rws_path <- function(file) {

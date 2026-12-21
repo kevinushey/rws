@@ -10,7 +10,7 @@ static void snapshot_payload(rws_histories* histories, rws_payload* entry)
 
   uint8_t* bytes = realloc(entry->snapshot, entry->size);
   if (bytes == NULL)
-    Rf_error("rws: cannot allocate payload cache");
+    rws_no_memory("rws: cannot allocate payload cache");
 
   entry->snapshot = bytes;
   memcpy(bytes, entry->data, entry->size);
@@ -34,7 +34,7 @@ static void remember_payload(
   if (cache->slots == NULL) {
     cache->slots = calloc(RWS_PAYLOAD_SLOTS, sizeof(rws_payload));
     if (cache->slots == NULL)
-      Rf_error("rws: cannot allocate payload history");
+      rws_no_memory("rws: cannot allocate payload history");
   }
 
   while (cache->count == RWS_PAYLOAD_SLOTS || cache->used + size > RWS_PAYLOAD_BUDGET) {

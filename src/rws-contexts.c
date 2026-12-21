@@ -178,7 +178,7 @@ static void* grow(void* data, size_t* room, size_t needed, size_t size)
     capacity *= 2;
   void* grown = realloc(data, capacity * size);
   if (grown == NULL)
-    Rf_error("rws: cannot allocate a context model");
+    rws_no_memory("rws: cannot allocate a context model");
 
   *room = capacity;
   return grown;
@@ -220,7 +220,7 @@ static rws_contexts* contexts_of(rws_histories* histories)
   if (histories->contexts == NULL) {
     histories->contexts = calloc(1, sizeof(rws_contexts));
     if (histories->contexts == NULL)
-      Rf_error("rws: cannot allocate the history of context keys");
+      rws_no_memory("rws: cannot allocate the history of context keys");
   }
   return histories->contexts;
 }
@@ -238,7 +238,7 @@ static uint32_t* push_key(rws_histories* histories, size_t rows)
 
   uint32_t* ids = malloc(bytes);
   if (ids == NULL)
-    Rf_error("rws: cannot allocate a context key");
+    rws_no_memory("rws: cannot allocate a context key");
 
   memmove(h->keys + 1, h->keys, h->kept * sizeof(context_key));
   h->keys[0] = (context_key) { ids, rows };
@@ -326,7 +326,7 @@ static void grow_table(table64* t)
   table64 grown = { 0 };
   grown.slots = calloc(capacity, sizeof(slot));
   if (grown.slots == NULL)
-    Rf_error("rws: cannot allocate a context model");
+    rws_no_memory("rws: cannot allocate a context model");
   grown.capacity = capacity;
   grown.shift = 64;
   for (size_t c = capacity; c > 1; c >>= 1)
@@ -2144,7 +2144,7 @@ uint8_t* rws_context_bytes(const uint32_t* symbols, size_t n, size_t distinct, u
 {
   rws_contexts* h = calloc(1, sizeof(rws_contexts));
   if (h == NULL)
-    Rf_error("rws: cannot allocate a context model");
+    rws_no_memory("rws: cannot allocate a context model");
 
   plan p = { levels, { 0 }, model, n, distinct, 0, VALUES, 0 };
   coding k = coding_of(&p, model);
