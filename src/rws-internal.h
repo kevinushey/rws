@@ -214,6 +214,22 @@ static inline uint32_t* rws_table_insert(rws_table* table, SEXP key, bool* inser
   return &table->ids[index];
 }
 
+/* ---- tables of values ---- */
+
+/* Chosen when the library is initialized; see rws-compat.c. */
+RWS_HIDDEN extern uint64_t rws_hash_seed;
+
+/*
+ * The slot that a lookup of 'key', a value from data, starts at in a
+ * table of 2^(64 - shift) slots. The multiplication alone can be undone:
+ * values made from its inverse would all start at one slot, and n of them
+ * would take time quadratic in n to find (#555).
+ */
+static inline size_t rws_value_slot(uint64_t key, unsigned shift)
+{
+  return (size_t) (((key ^ rws_hash_seed) * UINT64_C(0x9e3779b97f4a7c15)) >> shift);
+}
+
 /* ---- block filters ---- */
 
 void rws_shuffle(const uint8_t* restrict source, uint8_t* restrict dest, size_t n, unsigned width);
@@ -1389,6 +1405,7 @@ size_t rws_context_shape(rws_reader* r, rws_context_plan* shape, uint8_t kind);
 const uint32_t* rws_read_context_symbols(rws_reader* r, const rws_context_plan* shape);
 uint8_t* rws_context_bytes(const uint32_t* symbols, size_t n, size_t distinct, unsigned model, unsigned levels,
                            const uint32_t* const* ids, size_t* size);
+void rws_context_clustered_ids(uint32_t* ids, size_t count);
 void rws_read_contexts(rws_reader* r, const rws_context_plan* shape, uint8_t* data, unsigned width);
 
 size_t rws_row_shape(rws_reader* r, unsigned width, const uint8_t** source);

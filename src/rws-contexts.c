@@ -310,7 +310,7 @@ static void empty_table(table64* t)
 static size_t probe(const table64* t, uint64_t key)
 {
   size_t mask = t->capacity - 1;
-  size_t i = (size_t) ((key * UINT64_C(0x9e3779b97f4a7c15)) >> t->shift);
+  size_t i = rws_value_slot(key, t->shift);
   while (t->slots[i].stamp == t->stamp && t->slots[i].key != key)
     i = (i + 1) & mask;
   return i;
@@ -2141,4 +2141,17 @@ uint8_t* rws_context_bytes(const uint32_t* symbols, size_t n, size_t distinct, u
   h->out = NULL;
   rws_free_contexts(h);
   return out;
+}
+
+/* For tests: the first 'count' ids whose contexts, as those of a key at
+   the first level, start in the first 1/256 of a table of any size. */
+void rws_context_clustered_ids(uint32_t* ids, size_t count)
+{
+  size_t found = 0;
+  for (uint64_t id = 0; found < count && id <= UINT32_MAX; id++) {
+    if (rws_value_slot(extend(ROOT_HASH, UINT64_C(1) << 32 | id), 56) == 0)
+      ids[found++] = (uint32_t) id;
+  }
+  if (found < count)
+    Rf_error("rws: only %d ids have contexts that start in the first 1/256 of a table", (int) found);
 }
