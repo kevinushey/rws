@@ -79,6 +79,11 @@ test_that("an exact row match and an unmarked decimal representation are require
   block <- paste0(tract, sprintf("%04d", (seq_len(nrow(x)) - 1L) %/% 64L))
   check(data.frame(block, tract, stringsAsFactors = FALSE))
   check(data.frame(x$block, rev(x$tract), stringsAsFactors = FALSE))
+  # Adding one digit to every suffix takes the column beyond the
+  # four-digit limit. A 33-byte tract also exceeds the format.
+  check(data.frame(paste0(x$block, "0"), x$tract, stringsAsFactors = FALSE))
+  extra <- strrep("0", 22L)
+  check(data.frame(paste0(extra, x$block), paste0(extra, x$tract), stringsAsFactors = FALSE))
   # Include a miss beyond the sample and a marked string.
   last <- nrow(x)
   marked <- paste0(x$tract[last], "000", intToUtf8(233))
