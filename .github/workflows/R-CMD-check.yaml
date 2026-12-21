@@ -312,15 +312,17 @@ jobs:
   # with these options, and reports what it finds as an additional issue.
   # Unlike the sanitizers above, valgrind reports a decision made on
   # uninitialized memory, such as padding or the unwritten tail of a buffer
-  # reaching write(). The tests take about 50 minutes under it, so they run
-  # only daily and by hand. Only the R process that runs the tests is under
-  # valgrind, not the sessions that some tests start. What is suppressed,
-  # and why, is in tools/valgrind.supp.
+  # reaching write(). The tests take well over an hour under it, so they run
+  # only daily and by hand, under a time limit that leaves the suite room
+  # to grow. The log names each test file as it starts, so a run stopped at
+  # the limit shows how far it got. Only the R process that runs the tests
+  # is under valgrind, not the sessions that some tests start. What is
+  # suppressed, and why, is in tools/valgrind.supp.
   valgrind:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     name: valgrind
-    timeout-minutes: 90
+    timeout-minutes: 240
 
     steps:
       - uses: actions/checkout@v6
