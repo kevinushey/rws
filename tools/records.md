@@ -74,7 +74,7 @@ differences modulo 2^32, keeping the bits of negative corrections and
 missing values. The writer shuffles the differences and tries Zstandard
 level 6. It keeps the cheaper of that stream and grouped literals, with
 headers, then compares the resulting record block against the ordinary
-block. Feature bit 52 and bit 6 of the record mask mark only winning
+block. Feature bit 51 and bit 6 of the record mask mark only winning
 differences. Set `RWS_ADJACENT=0` to skip this trial.
 
 The 256 KiB block bounds each group. The writer reuses the map after

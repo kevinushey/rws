@@ -36,8 +36,7 @@ test_that("version 1 fixtures match their manifest and cover all features", {
     covered[i] <- covered[i] | bits
   }
   expect_identical(covered, known)
-  # The experimental writers in #568 and #565 used bits 51 and 53.
-  expect_identical(unname(feature_bits), c(0:50, 52L, 54L))
+  expect_identical(unname(feature_bits), 0:52)
   expect_identical(which(as.logical(rawToBits(known))) - 1L, unname(feature_bits))
 })
 

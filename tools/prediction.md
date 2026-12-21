@@ -32,7 +32,7 @@ Each block competes with the existing encodings, including byte alignment
 if enabled. The writer compares the winning block with any smaller
 subdivision. Methods 0–3 set bit 22 in the feature bitmap.
 `RWS_PREDICT=0` excludes these four methods. Ordered doubles use a
-separate switch and set bit 23. Decimal prediction sets bit 54.
+separate switch and set bit 23. Decimal prediction sets bit 52.
 Readers reject unknown required
 features before restoring bindings.
 
@@ -148,7 +148,7 @@ doubles remain available to the other trials and to later columns.
 Method 6 uses the adjacent predictor's 16-byte header with three zero
 key bytes and the decimal exponent (1 through 9) in place of the stride.
 The reader divides each restored integer by that power of ten. The
-same exact division check as for decimal packing applies. Bit 54 permits
+same exact division check as for decimal packing applies. Bit 52 permits
 the method without activating the reader's key history.
 Set `RWS_DECIMAL_PREDICTION=0` to skip this trial.
 
