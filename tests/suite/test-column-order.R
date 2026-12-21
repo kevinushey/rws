@@ -13,8 +13,11 @@ check_column_order <- function(x, fraction) {
 
   for (mode in c("none", "fast", "balanced"))
     expect_false(has_feature(rws_serialize(x, mode), "column_order"))
+  Sys.setenv(RWS_CONTEXTS = 1, RWS_COLUMN_ORDER = 1)
+  expect_false(has_feature(rws_serialize(x, "balanced"), "column_order"))
   Sys.setenv(RWS_CONTEXTS = 0)
   expect_false(has_feature(rws_serialize(x, "compact"), "column_order"))
+  bytes
 }
 
 test_that("a distant key can explain a column across many slow-changing columns", {
@@ -25,7 +28,15 @@ test_that("a distant key can explain a column across many slow-changing columns"
   for (j in 1:25)
     x[[paste0("group", j)]] <- rep(sample.int(32L, n / 128L, TRUE), each = 128L)
   x$code <- sprintf("label-%d", ifelse(runif(n) < 0.95, key %% 50L, key %% 17L))
-  check_column_order(x, 0.8)
+  x$section <- key %% 7L
+  x$uid <- sample.int(n)
+  bytes <- check_column_order(x, 0.95)
+
+  # The first block holds the list tag and marker, then n and the
+  # zero-based bounds. Move code and section together, stopping at uid.
+  blocks <- written_blocks(bytes)
+  expect_false(blocks$compressed[1L])
+  expect_identical(bytes[blocks$payload[1L] + 11:14], as.raw(c(29, 1, 26, 27)))
 })
 
 test_that("a difference can be written ahead of the value it predicts", {
@@ -103,4 +114,41 @@ test_that("a row map takes precedence over reordering its columns", {
   expect_true(has_feature(bytes, "row_maps"))
   expect_false(has_feature(bytes, "column_order"))
   expect_identical(rws_unserialize(bytes), input)
+})
+
+test_that("a frame of references has no columns left to code", {
+  scope_envvars(compression_switches)
+  x <- fixture_column_order()
+  input <- list(x$id, x$actual, x$planned, x$delay, x)
+  bytes <- rws_serialize(input, "compact")
+  expect_false(has_feature(bytes, "column_order"))
+  out <- rws_unserialize(bytes)
+  expect_identical(out, input)
+  for (i in 1:4)
+    expect_true(same_object(out[[i]], out[[5L]][[i]]))
+})
+
+test_that("columns with nested attributes or registered wrappers keep their order", {
+  scope_envvars(compression_switches)
+  check <- function(x) {
+    bytes <- rws_serialize(x, "compact")
+    expect_false(has_feature(bytes, "column_order"))
+    expect_identical(rws_unserialize(bytes), x)
+  }
+  x <- fixture_column_order()
+  attr(x$planned, "metadata") <- list(label = "planned")
+  check(x)
+
+  calls <- 0L
+  wrap <- function(x) {
+    calls <<- calls + 1L
+    unclass(x)
+  }
+  restore <- function(x) structure(x, class = "rws_schedule")
+  rws_register_wrapper("rws_schedule", wrap, restore)
+  on.exit(rws_unregister_wrapper("rws_schedule"))
+  x <- fixture_column_order()
+  x$planned <- restore(x$planned)
+  check(x)
+  expect_identical(calls, 1L)
 })

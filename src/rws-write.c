@@ -1727,6 +1727,7 @@ static bool orderable(rws_writer* w, const SEXP* items, R_xlen_t n)
      Its lookahead relies on the order in the original list. */
   if (n < 3 || n > 256 || (w->histories.derived && w->histories.derived->map.rows))
     return false;
+  bool all_references = true;
   for (R_xlen_t i = 0; i < n; i++) {
     SEXP x = items[i];
     int type = TYPEOF(x);
@@ -1737,8 +1738,11 @@ static bool orderable(rws_writer* w, const SEXP* items, R_xlen_t n)
       return false;
     if (rws_has_attributes(x) && (registered(w, x, true) || rws_map_attributes(x, complex_attribute, NULL)))
       return false;
+    uint32_t id;
+    if (all_references && !rws_table_get(&w->table, x, &id))
+      all_references = false;
   }
-  return true;
+  return !all_references;
 }
 
 /* 'elements' as for write_atomic() */
