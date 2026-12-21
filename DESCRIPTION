@@ -11,9 +11,13 @@ Authors@R:
       person("Meta Platforms, Inc. and affiliates", role = "cph",
              comment = "Copyright holder of the bundled Zstandard library"),
       person("Szabolcs", "Nagy", role = "ctb",
-             comment = "Author of the fma() of musl, which src/rws-qr.c copies"),
+             comment = "Author of the fma() of musl, which src/rws-qr.c adapts"),
       person("Rich Felker, et al.", role = "cph",
-             comment = "Copyright holders of musl"))
+             comment = "Copyright holders of musl"),
+      person("Dmitry", "Subbotin", role = "ctb",
+             comment = "Author of the range coder that src/rws-contexts.c follows"),
+      person("Austin", "Appleby", role = "ctb",
+             comment = "Author of MurmurHash3, whose finalizer src/rws-contexts.c uses"))
 Description: A C library, and an R interface to it, for saving and loading
     R workspaces quickly. Objects that are shared within a workspace are
     written once and are still shared after loading, so neither the file
@@ -21,8 +25,9 @@ Description: A C library, and an R interface to it, for saving and loading
 URL: https://kevinushey.github.io/rws/, https://github.com/kevinushey/rws
 BugReports: https://github.com/kevinushey/rws/issues
 License: MIT + file LICENSE
-Copyright: See the file inst/COPYRIGHTS for the bundled Zstandard library
-    and the copy of musl's fma(), which have their own copyright holders and
+Copyright: See the file inst/COPYRIGHTS for the bundled Zstandard library,
+    the copy of musl's fma() and the pieces of src/rws-contexts.c that
+    follow other people's code, which have their own copyright holders and
     licenses.
 Depends:
     R (>= 3.6.0)
