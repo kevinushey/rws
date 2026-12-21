@@ -32,11 +32,13 @@ Each block competes with the existing encodings, including byte alignment
 if enabled. The writer compares the winning block with any smaller
 subdivision. Methods 0–3 set bit 22 in the feature bitmap.
 `RWS_PREDICT=0` excludes these four methods. Ordered doubles use a
-separate switch and set bit 23. Readers reject unknown required
+separate switch and set bit 23. Decimal prediction sets bit 54.
+Readers reject unknown required
 features before restoring bindings.
 
-For a format 1 reader that supports neither feature, disable both with
-`Sys.setenv(RWS_PREDICT = 0, RWS_ORDERED = 0)`. The file still uses
+For a format 1 reader that predates all three, use
+`Sys.setenv(RWS_PREDICT = 0, RWS_ORDERED = 0, RWS_DECIMAL_PREDICTION = 0)`.
+The file still uses
 format 1 and the reader must support its other required features.
 
 * **Adjacent values.** Store differences from the previous nonmissing
@@ -130,6 +132,25 @@ activate up to 20 MiB of keys on read, even for earlier columns. Set
 `RWS_GROUP_LOOKUP=0` to skip the extra trial or `RWS_PREDICT=0` to
 exclude all four prediction methods. To test the extra trial in balanced
 mode set both `RWS_GROUP_LOOKUP=1` and `RWS_PREDICT=1`.
+
+## Decimal prediction
+
+Before discarding the integers from a successful decimal packing plan,
+try adjacent prediction on them at stride one. For blocks with at
+least 4,096 elements, compare adjacent and distant values at 64 rows.
+At least 24 adjacent steps must be at most an eighth as large as the
+distant steps. Balanced mode also requires a saving of more than a
+sixteenth over the current candidate. Regular values must fit
+between −2,147,483,647 and 2,147,483,647. The missing code can carry
+one exceptional double pattern, including negative zero. The original
+doubles remain available to the other trials and to later columns.
+
+Method 6 uses the adjacent predictor's 16-byte header with three zero
+key bytes and the decimal exponent (1 through 9) in place of the stride.
+The reader divides each restored integer by that power of ten. The
+same exact division check as for decimal packing applies. Bit 54 permits
+the method without activating the reader's key history.
+Set `RWS_DECIMAL_PREDICTION=0` to skip this trial.
 
 ## Differences of ordered double patterns
 

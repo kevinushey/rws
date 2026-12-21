@@ -76,6 +76,7 @@ rws_compression_policy rws_policy_for(rws_compression mode)
   policy.try_shared_dictionaries = policy.try_matrix_rows && enabled("RWS_SHARED_DICTIONARIES");
   policy.try_qr = try_method(mode, "RWS_QR");
   policy.try_masks = try_method(mode, "RWS_MISSING_MASKS");
+  policy.try_decimal_prediction = mode != RWS_FAST && enabled("RWS_DECIMAL_PREDICTION");
   policy.try_ordered = try_method(mode, "RWS_ORDERED");
   /* Sorting by earlier columns cost 18% of compact write time for
      0.5% of the bytes on the benchmark workspaces. See tools/columns.md. */
@@ -89,6 +90,8 @@ rws_compression_policy rws_policy_for(rws_compression mode)
   policy.try_contexts = try_method(mode, "RWS_CONTEXTS");
   /* steps and differences come with the trial unless the switch is 0 */
   policy.try_context_steps = policy.try_contexts && search_method(mode, "RWS_CONTEXT_STEPS", RWS_FULL) == RWS_FULL;
+  policy.try_column_order = mode == RWS_COMPACT && policy.try_contexts && enabled("RWS_COLUMN_ORDER");
+  policy.try_timestamps = mode != RWS_FAST && enabled("RWS_TIMESTAMPS");
   policy.try_radix = try_method(mode, "RWS_RADIX");
   policy.try_aligned = search_method(mode, "RWS_ALIGN", RWS_SAMPLE);
   policy.try_hex = search_method(mode, "RWS_HEX", RWS_FULL) == RWS_FULL;
@@ -99,6 +102,7 @@ rws_compression_policy rws_policy_for(rws_compression mode)
   policy.try_rle = mode == RWS_COMPACT && enabled("RWS_RLE");
   policy.try_grid = RWS_EXACT_DIVISION && search_method(mode, "RWS_GRID", RWS_FULL) == RWS_FULL;
   policy.try_records = search_method(mode, "RWS_RECORDS", RWS_SAMPLE);
+  policy.try_adjacent = mode == RWS_COMPACT && policy.try_records && enabled("RWS_ADJACENT");
   policy.try_prefix = try_method(mode, "RWS_TEXT_PREFIX");
   policy.text_zstd = try_method(mode, "RWS_TEXT_ZSTD");
   policy.plain_frames = mode == RWS_COMPACT ? RWS_FULL : RWS_SKIP;

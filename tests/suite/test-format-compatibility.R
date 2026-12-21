@@ -36,7 +36,8 @@ test_that("version 1 fixtures match their manifest and cover all features", {
     covered[i] <- covered[i] | bits
   }
   expect_identical(covered, known)
-  expect_identical(unname(feature_bits), seq_along(feature_bits) - 1L)
+  # The experimental writers in #568 and #565 used bits 51 and 53.
+  expect_identical(unname(feature_bits), c(0:50, 52L, 54L))
   expect_identical(which(as.logical(rawToBits(known))) - 1L, unname(feature_bits))
 })
 
@@ -60,7 +61,7 @@ test_that("version 1 fixtures cover every block codec, filter and payload method
   expect_setequal(methods %% 16L, 0:6)  # Codecs, including the extended filter escape
   expect_setequal(methods %/% 16L, 0:15)
   expect_setequal(methods[methods %% 16L == 2L], c(0x02L, 0x12L, 0x22L, 0x32L, 0x42L))
-  expect_setequal(predictions, 0:5) # Predictors 0..3 and ordered differences 4..5
+  expect_setequal(predictions, 0:6) # Predictors, ordered differences and decimal prediction
   expect_setequal(columns, 0:13)    # Column transforms 0..5 and derived columns 6..13
   expect_setequal(float32, 0:2)     # Keys, their differences and those a stride back
 })
@@ -215,6 +216,12 @@ check_fixture <- function(name, expected) {
 
 check_fixture("filters", fixture_filters())
 check_fixture("records", fixture_records())
+
+test_that("adjacent columns preserve missing values and changes across the signed range", {
+  expect_true(has_feature(fixture_header(fixture_path("adjacent")), "adjacent"))
+  for (out in read_fixture("adjacent"))
+    expect_identical(out, fixture_adjacent())
+})
 check_fixture("columns", fixture_columns())
 check_fixture("radix", fixture_radix())
 check_fixture("groups", fixture_groups())
@@ -308,6 +315,10 @@ test_that("a payload reference is the key of the column after it", {
     expect_identical(out, expected)
     expect_false(same_object(out[[1L]], out[[12L]]))
   }
+
+  # Without the bit, the last column would be read from another key (#556).
+  unmarked <- set_features(bytes, "reference_columns", value = FALSE)
+  expect_error(rws_unserialize(redigest(unmarked)), "unannounced referenced column")
 })
 
 test_that("a payload reference is the newest key of the context history, without bit 29", {
@@ -391,6 +402,7 @@ test_that("quotients divide the older key by the newer and the newer by the olde
 if (packs_decimals()) {
   check_fixture("derived", fixture_derived())
   check_fixture("sums", fixture_sums())
+  check_fixture("decimal-prediction", fixture_decimal_prediction())
   check_fixture("quotients", fixture_quotients())
   check_fixture("mapped-keys", fixture_mapped_keys())
   check_fixture("recycled", fixture_recycled())
@@ -417,11 +429,24 @@ if (packs_decimals()) {
     expect_error(rws_read(fixture_path("long-keys")), "cannot be read exactly")
   })
   test_that("decimals require exact arithmetic", {
+    expect_error(rws_read(fixture_path("decimal-prediction")), "cannot be read exactly")
     expect_error(rws_read(fixture_path("decimals")), "cannot be read exactly")
     # The double replacements use a decimal scale.
     expect_error(rws_read(fixture_path("dominant")), "cannot be read exactly")
   })
 }
+
+test_that("places columns back in their original positions", {
+  expect_true(has_feature(fixture_header(fixture_path("column-order")), "column_order"))
+  for (out in read_fixture("column-order"))
+    expect_identical(out, fixture_column_order())
+})
+
+test_that("decodes timestamp strings from whole seconds", {
+  expect_true(has_feature(fixture_header(fixture_path("timestamps")), "timestamps"))
+  for (out in read_fixture("timestamps"))
+    expect_identical(out, fixture_timestamps())
+})
 
 test_that("decodes columns coded from their contexts", {
   header <- fixture_header(fixture_path("contexts"))
@@ -467,6 +492,35 @@ test_that("replayed QR matrices require exact arithmetic", {
   expect_error(rws_read(fixture_path("qr")), "cannot be read exactly")
 })
 
+# What a reader makes of the qr fixture: the matrices of fixture_qr() to the
+# bit, and the one that qr() gave where the fixture was written, which is
+# 'near', this platform's, to within rounding.
+expect_qr_fixture <- function(out, expected, near) {
+  expect_identical(names(out), c(names(expected), "native"))
+  expect_true(identical(out[names(expected)], expected, num.eq = FALSE, single.NA = FALSE))
+
+  scratch <- tempfile()
+  writeBin(as.vector(out$native), scratch)
+  expect_identical(unname(tools::md5sum(scratch)), "211b826db139ba809a45cce4a6c26a4b")
+  unlink(scratch)
+  expect_identical(dim(out$native), dim(near))
+  expect_lt(max(abs(out$native - near)), 1e-9)
+}
+
+test_that("a processor without FMA instructions reads QR matrices whose steps were fused", {
+  skip_if_not(packs_decimals())
+  expected <- fixture_qr()
+  near <- fixture_qr_native()
+  scope_fused_steps("without_fma")
+  for (out in read_fixture("qr"))
+    expect_qr_fixture(out, expected, near)
+
+  # where fma() rounds twice, the matrix whose steps were fused is refused,
+  # and with it the file
+  scope_fused_steps("rounds_twice")
+  expect_error(rws_read(fixture_path("qr")), "cannot be read exactly")
+})
+
 test_that("QR matrices are replayed with either rounding, with scales and with a correction", {
   skip_if_not(replays_qr())
   file <- fixture_path("qr")
@@ -496,19 +550,8 @@ test_that("QR matrices are replayed with either rounding, with scales and with a
 
   expected <- fixture_qr()
   near <- fixture_qr_native()
-  scratch <- tempfile()
-  for (out in read_fixture("qr")) {
-    expect_identical(names(out), c(names(expected), "native"))
-    expect_true(identical(out[names(expected)], expected, num.eq = FALSE, single.NA = FALSE))
-
-    # what qr() gave where the fixture was written, which is this
-    # platform's to within rounding
-    writeBin(as.vector(out$native), scratch)
-    expect_identical(unname(tools::md5sum(scratch)), "211b826db139ba809a45cce4a6c26a4b")
-    expect_identical(dim(out$native), dim(near))
-    expect_lt(max(abs(out$native - near)), 1e-9)
-  }
-  unlink(scratch)
+  for (out in read_fixture("qr"))
+    expect_qr_fixture(out, expected, near)
 })
 
 test_that("a transpose has its own dimensions, attributes and aliases", {

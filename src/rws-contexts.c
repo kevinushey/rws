@@ -28,6 +28,9 @@
  * of what it is made of, and two contexts whose hashes are equal are one,
  * the same on both sides. A model has at most RWS_CONTEXT_MAX_CONTEXTS
  * contexts: past that, a row has none at a level whose context is new.
+ * A vector whose model makes more than RWS_CONTEXTS_PER_BYTE for each of
+ * its coded bytes is not written, and a reader refuses it: a key of
+ * distinct ids makes a context on every row for nothing (#557).
  *
  * The range coder is Subbotin's, without carries, over 64 bits.
  *
@@ -125,6 +128,7 @@ struct rws_contexts {
   context* contexts;
   size_t n_contexts;
   size_t contexts_room;
+  size_t most_contexts; /* reader only: those the vector may make, or zero */
   table64 lookup;  /* a context's hash to its index */
   table64 members; /* a large context's index and a number to where it has the number */
   entry* entries;
@@ -310,7 +314,7 @@ static void empty_table(table64* t)
 static size_t probe(const table64* t, uint64_t key)
 {
   size_t mask = t->capacity - 1;
-  size_t i = (size_t) ((key * UINT64_C(0x9e3779b97f4a7c15)) >> t->shift);
+  size_t i = rws_value_slot(key, t->shift);
   while (t->slots[i].stamp == t->stamp && t->slots[i].key != key)
     i = (i + 1) & mask;
   return i;
@@ -428,6 +432,8 @@ static RWS_NOINLINE uint32_t new_context(rws_contexts* h, uint64_t key)
 {
   if (h->n_contexts == RWS_CONTEXT_MAX_CONTEXTS)
     return UINT32_MAX;
+  if (h->most_contexts != 0 && h->n_contexts == h->most_contexts)
+    rws_corrupt("invalid coded column");
 
   bool inserted = false;
   uint32_t* at = find(&h->lookup, key, true, &inserted);
@@ -931,7 +937,7 @@ static void encode(rws_contexts* h, const coding* k, uint32_t* symbols, size_t n
    spread over the vector, so that the row before is usually the one
    before it. Fewer rows choose worse contexts: with 8,192, the flights
    workspace came out 3.8% larger. */
-#define SAMPLE_ROWS 16384
+#define SAMPLE_ROWS RWS_CONTEXT_SAMPLE_ROWS
 #define SAMPLE_RUNS 8
 
 /* After the first level, only this many of the keys that did best alone
@@ -1101,7 +1107,9 @@ static unsigned prune(unsigned* pool, unsigned n_pool, const double* bits)
  */
 static double choose(rws_contexts* h, plan* p, size_t n, size_t* sampled)
 {
-  unsigned keys[RWS_CONTEXT_KEYS];
+  /* GCC takes a pointer to const as a read of what it points at, though
+     only the first n_keys are read. */
+  unsigned keys[RWS_CONTEXT_KEYS] = { 0 };
   unsigned n_keys = 0;
   for (unsigned j = 0; j < h->kept; j++) {
     if (h->keys[j].rows == n)
@@ -1237,6 +1245,10 @@ static size_t code_plan(rws_writer* w, plan* p, size_t n, unsigned width)
     return SIZE_MAX;
   size_t least = (size_t) (expanded / RWS_MAX_EXPANSION);
   if (expanded > (uint64_t) rws_binary_cost(w, h->out, p->coded, least) * RWS_MAX_EXPANSION)
+    return SIZE_MAX;
+
+  /* It refuses a model of more contexts than the coded bytes allow, too. */
+  if (h->n_contexts > (uint64_t) p->coded * RWS_CONTEXTS_PER_BYTE)
     return SIZE_MAX;
   return header_size(p) + p->coded;
 }
@@ -1388,15 +1400,213 @@ static size_t plan_numbers(rws_writer* w, rws_contexts* h, const uint8_t* data, 
   return size < ceiling ? size : SIZE_MAX;
 }
 
+/* Each distinct number of a sample counts this many bits more in the
+   screen below, for its value, which is written apart. */
+#define SCREEN_VALUE_BITS 16
+
+/* ---- choosing a column order ---- */
+
+/* Estimate the bits for a sample with the same model used to choose
+   context keys. Spread the cost of the distinct values seen over the
+   whole column. A sample made up of new symbols would look free. */
+static double order_bits(rws_contexts* h, const void* data, unsigned width, const uint32_t* key, size_t n)
+{
+  size_t count = number_values(h, data, SAMPLE_ROWS, width, SAMPLE_ROWS / DISTINCT_SHARE);
+  if (!count)
+    return INFINITY;
+  coding k = { { key }, key != NULL, 2, false, (uint32_t) count };
+  return count_bits(h, &k, h->symbols, SAMPLE_ROWS, INFINITY) +
+    (double) SCREEN_VALUE_BITS * count * SAMPLE_ROWS / (double) n;
+}
+
+/* The cost of x alone, in steps or given one of the preceding integer
+   keys. The scratch vector is overwritten for each alternative. */
+static double integer_cost(rws_contexts* h, const SEXP* items, unsigned at, size_t n, const uint32_t* rows,
+                           const uint32_t* x, uint32_t* scratch)
+{
+  double best = order_bits(h, x, 4, NULL, n);
+  if (!isfinite(best))
+    return INFINITY;
+  for (size_t j = 0; j < SAMPLE_ROWS; j++)
+    scratch[j] = x[j] - (j ? x[j - 1] : 0);
+  best = fmin(best, order_bits(h, scratch, 4, NULL, n));
+  for (unsigned k = 1; k <= at && k <= PRUNED; k++) {
+    SEXP column = items[at - k];
+    if (TYPEOF(column) != INTSXP)
+      continue;
+    const int* data = INTEGER(column);
+    for (size_t j = 0; j < SAMPLE_ROWS; j++)
+      scratch[j] = (uint32_t) data[rows[j]];
+    best = fmin(best, order_bits(h, x, 4, scratch, n));
+  }
+  return best;
+}
+
+/* For x, y, z where x - y is often z, compare writing y and z first
+   and coding x - y given z. Charge nothing for z in the original order,
+   where a difference predictor may already get it for free. Account for
+   losing x as a predictor of y and for predictors already available. */
+static bool difference_order(rws_writer* w, const SEXP* columns, unsigned at, size_t n)
+{
+  const SEXP* items = columns + at;
+  if (TYPEOF(items[0]) != INTSXP || TYPEOF(items[1]) != INTSXP ||
+      (TYPEOF(items[2]) != INTSXP && TYPEOF(items[2]) != REALSXP))
+    return false;
+
+  const int* x = INTEGER(items[0]);
+  const int* y = INTEGER(items[1]);
+  const int* z = TYPEOF(items[2]) == INTSXP ? INTEGER(items[2]) : NULL;
+  const double* d = z ? NULL : REAL(items[2]);
+  unsigned hits = 0;
+  for (size_t j = 0; j < 64; j++) {
+    size_t i = j * n / 64;
+    if (x[i] != NA_INTEGER && y[i] != NA_INTEGER && x[i] != y[i] &&
+        (double) x[i] - y[i] == (z ? (double) z[i] : d[i]))
+      hits++;
+  }
+  /* Both y and z would precede x. A hit already requires x != y. */
+  if (hits < 32 || items[0] == items[2] || rws_column_is_reference(w, columns, at, items[0]))
+    return false;
+
+  uint32_t* rows = rws_writer_scratch(w, 5 * SAMPLE_ROWS * sizeof(uint32_t));
+  uint32_t* values = rows + SAMPLE_ROWS;
+  uint32_t* other = values + SAMPLE_ROWS;
+  uint32_t* differences = other + SAMPLE_ROWS;
+  uint32_t* key = differences + SAMPLE_ROWS;
+  sample_rows(rows, n, SAMPLE_ROWS);
+  for (size_t j = 0; j < SAMPLE_ROWS; j++) {
+    size_t i = rows[j];
+    values[j] = (uint32_t) x[i];
+    other[j] = (uint32_t) y[i];
+    differences[j] = values[j] - other[j];
+    if (z)
+      key[j] = (uint32_t) z[i];
+    else {
+      uint64_t bits;
+      memcpy(&bits, d + i, 8);
+      key[j] = (uint32_t) (bits ^ (bits >> 32));
+    }
+  }
+
+  rws_contexts* h = contexts_of(&w->histories);
+  double after = order_bits(h, key, 4, NULL, n);
+  if (!isfinite(after) || after < SAMPLE_ROWS / 2)
+    return false;
+  after += order_bits(h, differences, 4, key, n);
+  double first = integer_cost(h, columns, at, n, rows, values, key);
+  if (!isfinite(first) || after + SAMPLE_ROWS / 2 >= first)
+    return false;
+  double second = integer_cost(h, columns, at, n, rows, other, key);
+  double given = order_bits(h, other, 4, values, n);
+  given = fmin(given, order_bits(h, differences, 4, NULL, n));
+  return second + after + SAMPLE_ROWS / 2 < first + fmin(second, given);
+}
+
+static unsigned column_width(SEXP x)
+{
+  return TYPEOF(x) == STRSXP ? sizeof(SEXP) : TYPEOF(x) == REALSXP ? 8 : 4;
+}
+
+/* Mark stretches of case-level attributes between event-level columns.
+   Only the latter change on an appreciable share of adjacent rows. */
+static bool changes_often(SEXP x, size_t n)
+{
+  const uint8_t* p = DATAPTR_RO(x);
+  unsigned width = column_width(x);
+  unsigned changes = 0;
+  for (size_t j = 0; j < 128; j++) {
+    size_t i = j * n / 128;
+    if (memcmp(p + i * width, p + (i + 1) * width, width) != 0)
+      changes++;
+  }
+  return changes >= 8;
+}
+
+static void sample_column(SEXP x, const uint32_t* rows, uint64_t* values)
+{
+  unsigned width = column_width(x);
+  const uint8_t* data = DATAPTR_RO(x);
+  for (size_t i = 0; i < SAMPLE_ROWS; i++) {
+    values[i] = 0;
+    memcpy(values + i, data + rows[i] * width, width);
+  }
+}
+
+/* A long stretch pushes the preceding keys out of the history. Look
+   for a key just before it that takes at least one bit per row off the
+   first active column after it, even compared to the preceding row. */
+static unsigned distant_key(
+  rws_writer* w,
+  const SEXP* items,
+  unsigned columns,
+  size_t n,
+  unsigned first,
+  unsigned middle
+) {
+  rws_contexts* h = contexts_of(&w->histories);
+  uint64_t* target = rws_writer_scratch(w, SAMPLE_ROWS * (2 * sizeof(uint64_t) + 2 * sizeof(uint32_t)));
+  uint64_t* values = target + SAMPLE_ROWS;
+  uint32_t* rows = (uint32_t*) (values + SAMPLE_ROWS);
+  uint32_t* key = rows + SAMPLE_ROWS;
+  sample_rows(rows, n, SAMPLE_ROWS);
+  sample_column(items[middle], rows, target);
+  double before = order_bits(h, target, 8, NULL, n);
+  if (!isfinite(before) || before < SAMPLE_ROWS)
+    return 0;
+  for (size_t j = 0; j < SAMPLE_ROWS; j++)
+    key[j] = j ? h->symbols[j - 1] : UINT32_MAX;
+  double previous = order_bits(h, target, 8, key, n);
+  if (previous < before)
+    before = previous;
+  for (unsigned j = 1; j <= first && j <= PRUNED; j++) {
+    sample_column(items[first - j], rows, values);
+    if (number_values(h, (const uint8_t*) values, SAMPLE_ROWS, 8, SAMPLE_ROWS / DISTINCT_SHARE) < 2)
+      continue;
+    memcpy(key, h->symbols, SAMPLE_ROWS * sizeof(uint32_t));
+    if (order_bits(h, target, 8, key, n) + SAMPLE_ROWS < before) {
+      /* Keep nearby coded fields together. Stop at a column of mostly
+         distinct values, which cannot use the context model. */
+      unsigned end = middle + 1;
+      for (; end < columns && end - middle < PRUNED; end++) {
+        sample_column(items[end], rows, values);
+        if (!number_values(h, (const uint8_t*) values, SAMPLE_ROWS, 8, SAMPLE_ROWS / DISTINCT_SHARE))
+          break;
+      }
+      return end;
+    }
+  }
+  return 0;
+}
+
+rws_column_order rws_plan_column_order(rws_writer* w, const SEXP* items, unsigned columns, size_t rows)
+{
+  if (w->policy.try_context_steps && w->histories.derive) {
+    for (unsigned i = 0; i + 2 < columns; i++) {
+      if (difference_order(w, items, i, rows))
+        return (rws_column_order) { i, i + 1, i + 3 };
+    }
+  }
+  if (columns > RWS_CONTEXT_KEYS + 1) {
+    unsigned first = 0;
+    for (unsigned i = 0; i < columns; i++) {
+      if (!changes_often(items[i], rows))
+        continue;
+      if (first && i - first >= RWS_CONTEXT_KEYS && !rws_column_is_reference(w, items, first, items[i])) {
+        unsigned end = distant_key(w, items, columns, rows, first, i);
+        if (end)
+          return (rws_column_order) { first, i, end };
+      }
+      first = i + 1;
+    }
+  }
+  return (rws_column_order) { 0 };
+}
+
 /* ---- steps and differences ---- */
 
 /* The differences of a column are tried with at most this many of the
    newest derived keys of its rows that keep them exact. */
 #define DIFFERENCE_KEYS 8
-
-/* Each distinct number of a sample counts this many bits more in the
-   screen below, for its value, which is written apart. */
-#define SCREEN_VALUE_BITS 16
 
 typedef struct candidate {
   unsigned transform;
@@ -1843,10 +2053,15 @@ const uint32_t* rws_read_context_symbols(rws_reader* r, const rws_context_plan* 
   for (unsigned j = 0; j < shape->levels; j++)
     k.ids[j] = shape->picks[j] ? h->keys[shape->picks[j] - 1].ids : NULL;
 
+  /* A limit of RWS_CONTEXT_MAX_CONTEXTS or more never comes into play. */
+  bool limited = shape->coded < RWS_CONTEXT_MAX_CONTEXTS / RWS_CONTEXTS_PER_BYTE;
+  h->most_contexts = limited ? shape->coded * RWS_CONTEXTS_PER_BYTE : 0;
+
   coder c = { DECODE, 0, ~UINT64_C(0), 0, h->out, shape->coded, 0, 1, 1, 0, INFINITY };
   for (int i = 0; i < 8; i++)
     c.code = (c.code << 8) | take(&c);
   run(h, &k, h->symbols, shape->rows, &c, DECODE);
+  h->most_contexts = 0;
   release_model(h);
   if (c.at != shape->coded)
     rws_corrupt("invalid coded column");
@@ -1943,4 +2158,17 @@ uint8_t* rws_context_bytes(const uint32_t* symbols, size_t n, size_t distinct, u
   h->out = NULL;
   rws_free_contexts(h);
   return out;
+}
+
+/* For tests: the first 'count' ids whose contexts, as those of a key at
+   the first level, start in the first 1/256 of a table of any size. */
+void rws_context_clustered_ids(uint32_t* ids, size_t count)
+{
+  size_t found = 0;
+  for (uint64_t id = 0; found < count && id <= UINT32_MAX; id++) {
+    if (rws_value_slot(extend(ROOT_HASH, UINT64_C(1) << 32 | id), 56) == 0)
+      ids[found++] = (uint32_t) id;
+  }
+  if (found < count)
+    Rf_error("rws: only %d ids have contexts that start in the first 1/256 of a table", (int) found);
 }

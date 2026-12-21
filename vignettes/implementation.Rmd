@@ -816,8 +816,10 @@ the bytes a reference repeats have often left both by then. A
 referenced integer or double vector of at least 1,024 elements,
 transposed or not, is the next key of the column history, which
 grouping, linear and mixed-radix blocks take their keys from. A reader
-does the same only for a file that sets bit 29. A referenced logical,
-integer or double vector of 1,024 to 2,097,152 elements, transposed or
+does the same, and refuses such a block after one in a file that does
+not set bit 29: writers before that bit left references out. A
+referenced logical, integer or double vector of 1,024 to 2,097,152
+elements, transposed or
 not, is the next key of the context history, which columns coded from
 their contexts take their keys from. Bit 29 plays no part in that: the
 writer adds the key whenever it tries context coding, and the reader

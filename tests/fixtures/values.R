@@ -15,6 +15,13 @@ fixture_nan <- readBin(as.raw(c(0, 0, 0, 0, 0, 0, 248, 127)), "double", 1L, endi
 # The byte compiler can pool the literals 0 and -0 into one constant.
 fixture_negative_zero <- readBin(as.raw(c(0, 0, 0, 0, 0, 0, 0, 128)), "double", 1L, endian = "little")
 
+fixture_decimal_prediction <- function() {
+  steps <- fixture_keys(8192L) %% 9L - 4L
+  prices <- (15000L + cumsum(steps)) / 100
+  prices[c(2L, 7000L)] <- NA_real_
+  prices
+}
+
 fixture_filters <- function() {
   a <- fixture_keys()
   k <- a %% 23L + 1L
@@ -326,6 +333,16 @@ fixture_large_contexts <- function(n = 17000L) {
   data.frame(group, id, stringsAsFactors = FALSE)
 }
 
+# A planned reading follows from its id. The actual reading comes
+# first in the data frame, last among the three measurements on disk.
+fixture_column_order <- function() {
+  k <- fixture_keys(16384L)
+  id <- k %% 100L
+  planned <- (id * 127L) %% 1440L
+  delay <- k %/% 100L %% 21L - 10L
+  data.frame(id, actual = planned + delay, planned, delay)
+}
+
 # An event log (#486): start times that rise by a few common gaps, ends a
 # common duration after them, minutes a few after the integers planned,
 # integer totals a little over integer visits, both with NA, and an
@@ -547,4 +564,17 @@ fixture_changes <- function() {
   at <- c(1L, 256L, 700L, 1024L)
   values <- c(fixture_negative_zero, fixture_nan, NA_real_, Inf)
   list(x, replace(x, at, NA_integer_), y, replace(y, at, values))
+}
+
+fixture_timestamps <- function() {
+  s <- as.integer((seq_len(8192L)^2 * 7919) %% 2678400)
+  sprintf("2023-01-%02d %02d:%02d:%02d", 1L + s %/% 86400L, s %/% 3600L %% 24L, s %/% 60L %% 60L, s %% 60L)
+}
+
+fixture_adjacent <- function() {
+  initial <- fixture_keys(83L)
+  x <- lapply(1:96, function(i) initial + (initial %% 11L - 2L) * i)
+  x[[40L]][1:4] <- c(2147483647L, -2147483647L, 0L, NA_integer_)
+  x[[41L]][1:4] <- c(-2147483647L, 2147483647L, NA_integer_, 0L)
+  x
 }

@@ -210,6 +210,7 @@ unsigned rws_prediction_stat(unsigned method)
 {
   static const unsigned counters[] = {
     [ADJACENT] = RWS_STAT_adjacent,
+    [RWS_DECIMAL_PREDICTION] = RWS_STAT_adjacent,
     [STRIDE] = RWS_STAT_stride,
     [DIFFERENCE] = RWS_STAT_difference,
     [LOOKUP] = RWS_STAT_lookup,
@@ -637,6 +638,53 @@ static arithmetic_trials sample_arithmetic(
   return (arithmetic_trials) { adjacent >= 48, stride >= 32, difference >= 24 };
 }
 
+/* Method 6 uses the adjacent predictor at stride one. Its parameter
+   is the decimal exponent instead of a stride. Only a single special
+   pattern fits the header, and all regular values must fit the signed
+   range without using the missing-value code. */
+size_t rws_encode_decimal_prediction(
+  rws_writer* w,
+  const uint8_t* data,
+  size_t n,
+  const rws_packing* plan,
+  uint8_t* dest,
+  uint8_t* scratch
+) {
+  size_t count = n / 8;
+  /* Compare adjacent and distant steps before converting a whole
+     block. Include runs of the special value, common in price series
+     that start on different dates. The full pass checks the range. */
+  const int64_t* whole = w->workspace.wholes;
+  unsigned near = 0;
+  for (size_t j = 0; j < 64; j++) {
+    size_t i = j * count / 64;
+    uint32_t x = (uint32_t) whole[i];
+    uint32_t far = distance(x, (uint32_t) whole[(i + count / 3) % count]);
+    near += distance(x, (uint32_t) whole[i + 1]) <= far / 8;
+  }
+  if (near < 24)
+    return 0;
+
+  prediction p = { ADJACENT, { 0 }, 1, plan->n_special ? plan->special[0] : 0 };
+  uint32_t* values = w->workspace.codes;
+  for (size_t i = 0; i < count; i++) {
+    int64_t value = w->workspace.wholes[i];
+    if (plan->n_special && word(data, i, 8) == p.special)
+      values[i] = (uint32_t) INT32_MIN;
+    else if (value < -INT32_MAX || value > INT32_MAX)
+      return 0;
+    else
+      values[i] = (uint32_t) value;
+  }
+
+  if (!arithmetic(&p, NULL, values, count, (uint8_t*) w->workspace.wholes))
+    return 0;
+  p.method = RWS_DECIMAL_PREDICTION;
+  p.parameter = plan->exponent;
+  size_t size = compress_prediction(w, &p, count * 4, n, dest, scratch);
+  return size < n ? size : 0;
+}
+
 size_t rws_encode_prediction(
   rws_writer* w,
   const uint8_t* data,
@@ -818,6 +866,10 @@ static inline void decode_codes(
   unsigned method,
   unsigned width
 ) {
+  double divisor = 1;
+  if (method == RWS_DECIMAL_PREDICTION)
+    for (unsigned j = 0; j < p->parameter; j++)
+      divisor *= 10;
   uint32_t previous = 0;
   for (size_t i = 0; i < count; i++) {
     uint32_t code;
@@ -827,13 +879,13 @@ static inline void decode_codes(
       uint32_t scaled = (code >> 1) ^ (0u - (code & 1));
       if (method == DIFFERENCE) {
         scaled += (uint32_t) keys[0][i] - keys[1][i];
-      } else if (method == ADJACENT) {
+      } else if (method == ADJACENT || method == RWS_DECIMAL_PREDICTION) {
         scaled += previous;
         previous = scaled;
       }
 
       memcpy(&value, &scaled, 4);
-      int64_t whole = (int64_t) value * (method == DIFFERENCE ? 1 : p->parameter);
+      int64_t whole = (int64_t) value * (method == ADJACENT || method == STRIDE ? p->parameter : 1);
       if (whole < -INT32_MAX || whole > INT32_MAX)
         rws_corrupt("prediction outside numeric range");
       value = (int32_t) whole;
@@ -844,6 +896,8 @@ static inline void decode_codes(
       memcpy(dest + 8 * i, &p->special, 8);
     } else {
       double x = (double) value;
+      if (method == RWS_DECIMAL_PREDICTION)
+        x /= divisor;
       memcpy(dest + 8 * i, &x, 8);
     }
   }
@@ -851,11 +905,14 @@ static inline void decode_codes(
 
 void rws_decode_prediction(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest)
 {
-  if (r->work[0] >= RWS_ORDERED_FIRST) {
+  bool decimal = r->work[0] == RWS_DECIMAL_PREDICTION;
+  if (decimal && (width != 8 || !(r->block_versions & RWS_VERSION_DECIMAL_PREDICTION)))
+    rws_corrupt("unknown prediction method");
+  if (!decimal && r->work[0] >= RWS_ORDERED_FIRST) {
     decode_ordered(r, bytes, n, width, dest);
     return;
   }
-  if (!(r->block_versions & RWS_VERSION_PREDICT))
+  if (!decimal && !(r->block_versions & RWS_VERSION_PREDICT))
     rws_corrupt("invalid prediction method");
   if (bytes <= HEADER_SIZE)
     rws_corrupt("short prediction header");
@@ -870,7 +927,12 @@ void rws_decode_prediction(rws_reader* r, size_t bytes, size_t n, unsigned width
   const uint16_t* keys[3] = { NULL };
   if ((width == 4 || p.method == LOOKUP) && p.special != 0)
     rws_corrupt("unexpected prediction special");
-  if (p.method == ADJACENT || p.method == STRIDE) {
+  if (decimal) {
+    if (!p.parameter || p.parameter > RWS_MAX_EXPONENT || p.keys[0] || p.keys[1] || p.keys[2])
+      rws_corrupt("invalid decimal prediction");
+    if (!rws_exact_division())
+      Rf_error("rws: decimal prediction cannot be read exactly on this platform");
+  } else if (p.method == ADJACENT || p.method == STRIDE) {
     if (!p.parameter || p.parameter > INT32_MAX || p.keys[0] || p.keys[1] || p.keys[2])
       rws_corrupt("invalid prediction stride");
   } else if (p.method == LOOKUP || p.method == DIFFERENCE) {
@@ -904,6 +966,8 @@ void rws_decode_prediction(rws_reader* r, size_t bytes, size_t n, unsigned width
       decode_codes(&p, keys, r->work, count, dest, DIFFERENCE, 8);
     else if (p.method == ADJACENT)
       decode_codes(&p, keys, r->work, count, dest, ADJACENT, 8);
+    else if (decimal)
+      decode_codes(&p, keys, r->work, count, dest, RWS_DECIMAL_PREDICTION, 8);
     else
       decode_codes(&p, keys, r->work, count, dest, STRIDE, 8);
   }

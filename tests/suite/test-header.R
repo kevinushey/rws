@@ -41,7 +41,7 @@ test_that("invalid header requirements fail before restoring bindings", {
   # Earlier workspaces used 'W'. Reject them before interpreting any
   # of their feature bits, even ones that are unknown in this layout.
   check(9, charToRaw("W"), "unknown content type")
-  check(c(9, 11, flags_byte + 6L), c(0x57, 7, 4), "unknown content type")
+  check(c(9, 11, flags_byte + 6L), c(0x57, 7, 0x80), "unknown content type")
   # Reject the content byte before reading the zero-length encoding name.
   check(c(9, flags_byte, bitmap_end(saved) + 1L), c(0, 2, 0), "unknown content type")
   check(10, 2, "format version 2, but rws reads only version 1")
@@ -136,8 +136,7 @@ test_that("unknown and truncated bitmaps stop before the first workspace binding
     expect_error(rws_unserialize(bytes), message)
   }
 
-  # The first unassigned bit follows the numeric run bit.
-  reject(with_bitmap(saved, c(saved[flags_byte], raw(5), as.raw(2))), "unsupported extensions 0x2000000000000")
+  # Bit 55 is unassigned. Check longer bitmaps too.
   for (n in c(7L, 8L, 9L, 255L)) {
     bits <- c(saved[flags_byte], raw(n - 2L), as.raw(0x80))
     message <- if (n == 7L) "format version 1 with unsupported extensions 0x80000000000000" else "unsupported"
@@ -189,4 +188,79 @@ test_that("an unsupported item feature stops the load before the first binding",
   expect_error(rws_load(file, into), "unsupported")
   expect_identical(into$a, 1)
   expect_identical(into$b, 2)
+})
+
+test_that("only an attributed list can carry two nonempty spans in its column order", {
+  header <- set_features(file_header(rws_serialize(1L, "compact")), "column_order")
+  marker <- as.raw(c(243, rep(255, 8), 1))
+  object <- function(n, first, middle, last, tag = 0x31) {
+    # The first item in the stream is a one-byte raw vector, the others NULL.
+    data <- c(as.raw(tag), marker, varints(n), as.raw(c(first, middle, last)),
+              as.raw(c(15, 1, 42)), raw(n - 1L), as.raw(c(0, 31)))
+    with_digest(c(header, varints(length(data)), as.raw(0), data))
+  }
+  bytes <- object(256, 0, 255, 255)
+  expected <- vector("list", 256L)
+  expected[[256L]] <- as.raw(42)
+  expect_identical(rws_unserialize(bytes), expected)
+  unmarked <- redigest(set_features(bytes, "column_order", value = FALSE))
+  expect_error(rws_unserialize(unmarked), "unexpected column order")
+  for (tag in c(0x11, 0x32))
+    expect_error(rws_unserialize(object(2, 0, 1, 1, tag)), "unexpected column order")
+  for (bad in list(object(2, 1, 1, 1), object(2, 0, 1, 0), object(2, 0, 1, 2), object(257, 0, 1, 1)))
+    expect_error(rws_unserialize(bad), "invalid column order")
+})
+
+test_that("a timestamp marker requires its feature and a plain integer item", {
+  header <- set_features(file_header(rws_serialize(1L, "compact")), "timestamps")
+  marker <- as.raw(c(242, rep(255, 8), 1))
+  object <- function(tag = 12L, seconds = 0L) {
+    data <- c(as.raw(16), marker, as.raw(c(tag, 1)), writeBin(seconds, raw()), as.raw(31))
+    with_digest(c(header, varints(length(data)), as.raw(0), data))
+  }
+  bytes <- object()
+  expect_identical(rws_unserialize(bytes), "1970-01-01 00:00:00")
+  expect_identical(rws_unserialize(object(seconds = -2147483647L)), "1901-12-13 20:45:53")
+  expect_identical(rws_unserialize(object(seconds = 2147483647L)), "2038-01-19 03:14:07")
+  expect_identical(rws_unserialize(object(seconds = NA_integer_)), NA_character_)
+  unmarked <- redigest(set_features(bytes, "timestamps", value = FALSE))
+  expect_error(rws_unserialize(unmarked), "invalid timestamp vector")
+  for (tag in c(13, 16, 0x2c, 0x8c))
+    expect_error(rws_unserialize(object(tag)), "invalid timestamp vector")
+
+  # Sixteen constant blocks of 65,536 seconds reach the vector limit.
+  stored <- function(data) c(varints(length(data)), as.raw(0), data)
+  limit <- function(extra) {
+    prefix <- stored(c(as.raw(16), marker, as.raw(12), varints(2^20 + extra)))
+    zeros <- c(varints(2^18), as.raw(c(48, 0, 0)))
+    last <- stored(c(raw(4L * extra), as.raw(31)))
+    with_digest(c(header, prefix, rep(zeros, 16L), last))
+  }
+  expect_identical(rws_unserialize(limit(0L)), rep("1970-01-01 00:00:00", 2^20))
+  expect_error(rws_unserialize(limit(1L)), "invalid timestamp length")
+})
+
+test_that("adjacent columns require a marked record block of equal integer vectors", {
+  source("fixtures/values.R", local = TRUE)
+  scope_envvars(compression_switches)
+  bytes <- rws_serialize(fixture_adjacent(), "compact")
+  unmarked <- function(bit) redigest(set_features(bytes, bit, value = FALSE))
+  expect_error(rws_unserialize(unmarked("records")), "adjacent columns require record blocks")
+  expect_error(rws_unserialize(unmarked("adjacent")), "invalid record streams")
+
+  # Split the 256-byte integer payload into adjacent record entries. The
+  # constant block decodes to zeros, irrespective of the shape of the map.
+  record <- function(lengths, mask = 0x4b) {
+    map <- as.integer(lengths + 1L)
+    map[1] <- map[1] + bitwShiftL(2L, 12L)
+    payload <- c(
+      as.raw(c(mask, 4 * length(map), 0)), writeBin(map, raw()),
+      as.raw(c(2, 0, 0x8c, 64, 0x80, 2, 0x30, 0, 0))
+    )
+    with_digest(c(file_header(bytes), varints(258), as.raw(c(4, length(payload))), payload, as.raw(c(1, 0, 31))))
+  }
+  expect_identical(rws_unserialize(record(c(128L, 128L))), integer(64L))
+  expect_error(rws_unserialize(record(c(128L, 128L), 0x53)), "invalid record streams")
+  for (bad in list(256L, c(124L, 132L), rep(36L, 7L)))
+    expect_error(rws_unserialize(record(bad)), "invalid adjacent column length")
 })

@@ -88,6 +88,8 @@ rws_header rws_decode_header(rws_reader* r)
     rws_corrupt("scattered changes require derived columns");
   if ((extensions & RWS_VERSION_CONTEXT_STEPS) && !(extensions & RWS_VERSION_CONTEXTS))
     rws_corrupt("coded steps require coded columns");
+  if ((extensions & RWS_VERSION_ADJACENT) && !(extensions & RWS_VERSION_RECORDS))
+    rws_corrupt("adjacent columns require record blocks");
   if ((extensions & RWS_VERSION_PREFIX_RUNS) && !(extensions & RWS_VERSION_PREFIX))
     rws_corrupt("prefix runs require text prefixes");
   if ((extensions & RWS_VERSION_MAPPED_KEYS) &&
@@ -210,7 +212,7 @@ rws_features rws_block_version(const rws_encoding* best, const rws_packing* plan
       version |= RWS_VERSION_MAPPED_KEYS;
   }
   if (version == RWS_VERSION_PREDICT && best->data[0] >= RWS_ORDERED_FIRST)
-    version = RWS_VERSION_ORDERED;
+    version = best->data[0] == RWS_DECIMAL_PREDICTION ? RWS_VERSION_DECIMAL_PREDICTION : RWS_VERSION_ORDERED;
   if (version == RWS_VERSION_FLOAT32 && best->data[0] == RWS_FLOAT32_STRIDE)
     version |= RWS_VERSION_FLOAT32_STRIDES;
   if (best->codec == RWS_CODEC_PREFIX)
@@ -220,7 +222,7 @@ rws_features rws_block_version(const rws_encoding* best, const rws_packing* plan
   if (best->codec == RWS_CODEC_STRING_PLANES)
     version = RWS_VERSION_STRING_PLANES;
   if (best->codec == RWS_CODEC_RECORDS)
-    version = RWS_VERSION_RECORDS;
+    version = RWS_VERSION_RECORDS | (best->data[0] & RWS_RECORD_ADJACENT ? RWS_VERSION_ADJACENT : 0);
   return version;
 }
 
@@ -372,7 +374,7 @@ void rws_read_block_header(rws_reader* r, rws_block* b)
   if (version == RWS_VERSION_COLUMNS)
     version |= RWS_VERSION_DERIVED;
   if (b->filter == RWS_FILTER_PREDICT8)
-    version |= RWS_VERSION_ORDERED;
+    version |= RWS_VERSION_ORDERED | RWS_VERSION_DECIMAL_PREDICTION;
   if (version != 0 && !(version & r->block_versions))
     rws_corrupt("unknown block filter");
   if (b->size % info->width != 0)

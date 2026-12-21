@@ -469,7 +469,8 @@ static void write_atomic(
   size_t element_size,
   unsigned width,
   uintptr_t name,
-  bool column
+  bool column,
+  bool pin_only
 )
 {
   rws_put_u8(w, tag);
@@ -501,7 +502,9 @@ static void write_atomic(
     if (strides)
       w->prediction.float32 = float32_strides(shape, (size_t) n);
     if (dim != NULL || !name || !rws_write_rows(w, name, data, (size_t) n, width)) {
-      if (name && (kind == RWS_REAL || kind == RWS_INT))
+      /* Synthetic seconds can evict a pending source like any integer
+         literal, but must not become a named source themselves. */
+      if (pin_only || (name && (kind == RWS_REAL || kind == RWS_INT)))
         rws_pin_rows(w, data, (size_t) n, width);
       /* An array that sweep() or scale() made of an earlier one. The
          layouts below are measured against its blocks and its tables, and
@@ -708,6 +711,7 @@ typedef struct text_trial {
   rws_prefix* window;    /* if not NULL, the text before each block: see reference_cost() */
   bool deltas;           /* references as steps, as write_strings() can write them */
   uint32_t previous;     /* the id the next step is from */
+  unsigned stride;       /* literal width for a trial of string planes, or zero */
 } text_trial;
 
 static void trial_flush(text_trial* trial)
@@ -725,6 +729,12 @@ static void trial_flush(text_trial* trial)
     rws_zstd_compress(space->encoder, space->work, n, compressed, n);
   if (found == 0)
     found = n;
+
+  if (trial->stride && n >= RWS_FILTER_MIN_SIZE) {
+    size_t size = rws_string_planes(space, space->work, n, trial->stride, compressed);
+    if (size && size + 1 < found)
+      found = size + 1;
+  }
 
   /* Ordinary references draw on those of the region before, where it has
      them and not an index. A block holds the references of two or
@@ -1540,8 +1550,105 @@ static void write_strings(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_
   w->size = (size_t) (out - w->buffer);
 }
 
+/* Try only columns of mostly new timestamps. The ordinary dictionaries
+   have already had first choice of the repetitive ones. Limit the trial
+   to four MiB of seconds. The writer may borrow them for later columns. */
+static bool write_timestamps(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_t tag, bool pin)
+{
+  if (!w->policy.try_timestamps || n < 1024 || n > RWS_TIMESTAMP_MAX ||
+      (uint64_t) w->n_strings + n >= RWS_REFERENCE_NA)
+    return false;
+
+  unsigned hits = 0;
+  for (unsigned i = 0; i < 32; i++) {
+    SEXP string = strings[i * n / 32];
+    int value;
+    uint32_t id;
+    if (!rws_timestamp(string, &value))
+      return false;
+    if (string != NA_STRING && !rws_table_get(&w->table, string, &id))
+      hits++;
+  }
+  if (hits < 24 || periodic_strings(strings, n))
+    return false;
+
+  SEXP seconds = PROTECT(Rf_allocVector(INTSXP, n));
+  int* values = INTEGER(seconds);
+  /* What the ordinary string writer would do, without changing its
+     table. The two-byte header and the 19 characters form one row. */
+  rws_table* table = &w->dictionary;
+  rws_table_reset(table, RWS_DICTIONARY_BITS + 2);
+  text_trial plain = { w, w->workspace.work, 0, w->n_strings, NULL, false };
+  plain.deltas = ordered_references(w, strings, n);
+  if (w->policy.try_string_planes)
+    plain.stride = 21;
+  for (R_xlen_t i = 0; i < n; i++) {
+    SEXP string = strings[i];
+    if (!rws_timestamp(string, values + i)) {
+      UNPROTECT(1);
+      return false;
+    }
+    bool added;
+    uint32_t* ref = rws_table_insert(table, string, &added);
+    if (added) {
+      if (string == NA_STRING)
+        *ref = RWS_REFERENCE_NA;
+      else if (!rws_table_get(&w->table, string, ref))
+        *ref = plain.known;
+    }
+    trial_string(&plain, string, *ref);
+  }
+  if (table->count <= (size_t) n / 2) {
+    UNPROTECT(1);
+    return false;
+  }
+  trial_flush(&plain);
+
+  /* Price an exact payload hit as write_atomic() will write it. Leave
+     room for the timestamp marker, the INT item and a block boundary. */
+  size_t size = (size_t) n * sizeof(int);
+  const uint8_t* data = (const uint8_t*) values;
+  const rws_payloads* cache = &w->histories.payloads;
+  uint64_t hash;
+  bool track = !w->in_data_table && rws_tracks_payload(cache, size);
+  bool hit = track && cache->count && find_payload(cache, RWS_INT, data, size, &hash) >= 0;
+  /* Give the trial the same predictors as the eventual integer item.
+     A losing trial must leave nothing active for the string writer. */
+  rws_prediction saved = w->prediction;
+  begin_literal(w, RWS_INT, (size_t) n, track);
+  size_t cost = hit ? RWS_VARINT_MAX + 1 : rws_payload_cost(w, data, size, sizeof(int), plain.size);
+  w->prediction = saved;
+  bool use = cost + 32 < plain.size;
+  if (use) {
+    /* A reader needn't look up the strings it has made. Give every
+       nonmissing row a slot. Later references use the first one. */
+    for (R_xlen_t i = 0; i < n; i++) {
+      if (strings[i] == NA_STRING)
+        continue;
+      bool added;
+      uint32_t* id = rws_table_insert(&w->table, strings[i], &added);
+      if (added) {
+        *id = w->n_strings;
+        rws_pins_add(&w->pinned_strings, strings[i]);
+      }
+      w->n_strings++;
+    }
+    /* Only a literal can lend its storage to later blocks. The
+       reference path copies the keys it needs before returning. */
+    if (!hit)
+      rws_writer_keep(w, seconds);
+    w->versions |= RWS_VERSION_TIMESTAMPS;
+    rws_put_u8(w, tag);
+    rws_put_varint(w, RWS_TIMESTAMP_MARKER);
+    write_atomic(w, seconds, seconds, RWS_INT, sizeof(int), sizeof(int), 0, false, pin);
+  }
+  resume_polling(w);
+  UNPROTECT(1);
+  return use;
+}
+
 /* 'elements' as for write_atomic() */
-static void write_character(rws_writer* w, SEXP x, SEXP elements, uint8_t tag, bool column)
+static void write_character(rws_writer* w, SEXP x, SEXP elements, uint8_t tag, bool pin, bool column)
 {
   if (tag & RWS_FLAG_SHARED)
     register_object(w, x);
@@ -1549,7 +1656,8 @@ static void write_character(rws_writer* w, SEXP x, SEXP elements, uint8_t tag, b
   R_xlen_t n = XLENGTH(elements);
   const SEXP* strings = STRING_PTR_RO(elements);
   rws_category(w, RWS_STAT_character);
-  if (!w->blocks || (!write_dictionary(w, strings, n, tag, column) && !write_chunks(w, strings, n, tag)))
+  if (!w->blocks || (!write_dictionary(w, strings, n, tag, column) &&
+                     !write_chunks(w, strings, n, tag) && !write_timestamps(w, strings, n, tag, pin)))
     write_strings(w, strings, n, tag);
   rws_category(w, RWS_STAT_metadata);
 
@@ -1711,6 +1819,62 @@ static bool elements_repeated(rws_writer* w, SEXP elements)
   return repeated;
 }
 
+/* Keep lookahead to plain columns, allowing simple attributes such
+   as factor levels or a time zone. A nested object could run a wrapper
+   or refer back to the table while it is only partly written. */
+static SEXP complex_attribute(SEXP name, SEXP value, void* data)
+{
+  (void) name;
+  (void) data;
+  return TYPEOF(value) == STRSXP && !ALTREP(value) && !rws_has_attributes(value) ? NULL : value;
+}
+
+static bool orderable(rws_writer* w, const SEXP* items, R_xlen_t n)
+{
+  /* A row map can pin sources until their columns have been written.
+     Its lookahead relies on the order in the original list. */
+  if (n < 3 || n > 256 || (w->histories.derived && w->histories.derived->map.rows))
+    return false;
+  for (R_xlen_t i = 0; i < n; i++) {
+    SEXP x = items[i];
+    int type = TYPEOF(x);
+    if (ALTREP(x) || (type != INTSXP && type != REALSXP && type != STRSXP && type != LGLSXP))
+      return false;
+    R_xlen_t rows = XLENGTH(x);
+    if (rows < RWS_CONTEXT_SAMPLE_ROWS || rows > RWS_CONTEXT_MAX_ROWS || rows != XLENGTH(items[0]))
+      return false;
+    if (rws_has_attributes(x) && (registered(w, x, true) || rws_map_attributes(x, complex_attribute, NULL)))
+      return false;
+  }
+  return true;
+}
+
+static uint8_t vector_kind(SEXPTYPE type);
+
+/* Only check the column that a move aims to compress, after its cheap
+   screen. A reference to the object, its backing data or an equal
+   payload needs no predictor. Other columns may still benefit. */
+bool rws_column_is_reference(rws_writer* w, const SEXP* items, unsigned prefix, SEXP x)
+{
+  uint32_t id;
+  if (rws_table_get(&w->table, x, &id) ||
+      (w->data_written.count && rws_maybe_shared(x) && rws_table_get(&w->data_written, x, &id)))
+    return true;
+
+  /* The unchanged prefix has no object IDs yet. */
+  for (unsigned j = 0; j < prefix; j++)
+    if (items[j] == x)
+      return true;
+
+  const rws_payloads* cache = &w->histories.payloads;
+  if (!cache->count || TYPEOF(x) == STRSXP)
+    return false;
+  uint8_t kind = vector_kind(TYPEOF(x));
+  size_t size = (size_t) XLENGTH(x) * payload_width(kind);
+  uint64_t hash;
+  return rws_tracks_payload(cache, size) && find_payload(cache, kind, DATAPTR_RO(x), size, &hash) >= 0;
+}
+
 /* 'elements' as for write_atomic() */
 static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
 {
@@ -1723,7 +1887,6 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
   bool looked_up = false;
 
   R_xlen_t n = XLENGTH(elements);
-  rws_put_varint(w, (uint64_t) n);
 
   /* through a pointer, so that looking ahead is not a second call into R
      for each element */
@@ -1738,16 +1901,33 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
     w->histories.row_maps = true;
     rws_plan_rows(w, names, items, (size_t) n);
   }
+  bool table = w->policy.try_contexts && n >= 2 && is_table(x);
+  rws_column_order order = { 0 };
+  if (table && w->policy.try_column_order && !w->in_data_table && elements == x && !ALTREP(x) &&
+      (tag & RWS_KIND_MASK) == RWS_LIST && orderable(w, items, n))
+    order = rws_plan_column_order(w, items, (unsigned) n, (size_t) XLENGTH(items[0]));
+
+  if (order.end) {
+    w->versions |= RWS_VERSION_COLUMN_ORDER;
+    rws_put_varint(w, RWS_COLUMN_ORDER_MARKER);
+    rws_put_varint(w, (uint64_t) n);
+    rws_put_u8(w, (uint8_t) order.first);
+    rws_put_u8(w, (uint8_t) order.middle);
+    rws_put_u8(w, (uint8_t) (order.end - 1));
+  } else {
+    rws_put_varint(w, (uint64_t) n);
+  }
+
   /* A list's own pass can be inside a wrapper's, but not inside another
      of its own, so it writes its elements once more at most: see
      write_held(). Only a wrapper's, which can be one of a chain, looks for
      another, and an ordinary list does not walk the stack. */
   rws_filling filling = { elements, w->filling, elements != x && elements_repeated(w, elements) };
   w->filling = &filling;
-  bool table = w->policy.try_contexts && n >= 2 && is_table(x);
-  for (R_xlen_t i = 0; i < n; i++) {
-    if (i + RWS_PREFETCH_AHEAD < n) {
-      SEXP ahead = items[i + RWS_PREFETCH_AHEAD];
+  for (R_xlen_t pos = 0; pos < n; pos++) {
+    R_xlen_t i = rws_column_at(order, pos);
+    if (pos + RWS_PREFETCH_AHEAD < n) {
+      SEXP ahead = items[rws_column_at(order, pos + RWS_PREFETCH_AHEAD)];
       if (looked_up)
         RWS_PREFETCH(rws_table_first_slot(&w->table, ahead));
 
@@ -1757,7 +1937,10 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
       RWS_PREFETCH_L2(ahead);
     }
 
-    uintptr_t name = names && rws_row_column(w, items[i]) ? (uintptr_t) STRING_ELT(names, i) : 0;
+    /* A timestamp column writes an integer item. Give it the column
+       name too, so a literal can pin the sources of pending row maps. */
+    bool named = names && (TYPEOF(items[i]) == STRSXP || rws_row_column(w, items[i]));
+    uintptr_t name = named ? (uintptr_t) STRING_ELT(names, i) : 0;
     if (name)
       rws_unplan_rows(w->histories.derived, (size_t) i);
     w->table_column = table;
@@ -3174,8 +3357,6 @@ void rws_native_encoding(char* name, size_t size)
 
 /* ---- items ---- */
 
-static uint8_t vector_kind(SEXPTYPE type);
-
 static uint8_t classify(rws_writer* w, SEXP x, SEXPTYPE type)
 {
   switch (type) {
@@ -3567,7 +3748,7 @@ static RWS_NOINLINE bool write_held(rws_writer* w, SEXP x, bool force_shared, ui
      custom representations. Ordinary object IDs still apply. */
   if (type == VECSXP && !w->in_data_table &&
       (w->histories.payloads.enabled || w->histories.lookup.sampled || w->policy.try_row_maps ||
-       w->policy.try_selections) &&
+       w->policy.try_selections || w->policy.try_column_order) &&
       Rf_isObject(x) && is_data_table(w, x)) {
     w->in_data_table = true;
     bool looked_up = write_item(w, x, force_shared);
@@ -3710,20 +3891,20 @@ static RWS_NOINLINE bool write_held(rws_writer* w, SEXP x, bool force_shared, ui
   switch (kind) {
   case RWS_LGL:
   case RWS_INT:
-    write_atomic(w, x, elements, tag, sizeof(int), sizeof(int), kind == RWS_INT ? name : 0, column);
+    write_atomic(w, x, elements, tag, sizeof(int), sizeof(int), kind == RWS_INT ? name : 0, column, false);
     break;
   case RWS_REAL:
-    write_atomic(w, x, elements, tag, sizeof(double), sizeof(double), name, column);
+    write_atomic(w, x, elements, tag, sizeof(double), sizeof(double), name, column, false);
     break;
   case RWS_CPLX:
     /* a complex number is two doubles */
-    write_atomic(w, x, elements, tag, sizeof(Rcomplex), sizeof(double), 0, false);
+    write_atomic(w, x, elements, tag, sizeof(Rcomplex), sizeof(double), 0, false, false);
     break;
   case RWS_RAW:
-    write_atomic(w, x, elements, tag, 1, 1, 0, false);
+    write_atomic(w, x, elements, tag, 1, 1, 0, false, false);
     break;
   case RWS_STR:
-    write_character(w, x, elements, tag, column);
+    write_character(w, x, elements, tag, name != 0, column);
     break;
   case RWS_LIST:
   case RWS_EXPR:

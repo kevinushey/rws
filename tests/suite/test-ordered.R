@@ -24,8 +24,11 @@ test_that("ordered doubles use block-local integer differences without changing 
     expect_true(identical(writeBin(x, raw()), writeBin(y, raw())))
     at <- blocks$payload[blocks$filter == "predict"][1L]
     bad <- after
-    bad[at] <- as.raw(6L)
-    expect_error(rws_unserialize(redigest(bad)), "unknown prediction method")
+    # Method 6 requires the decimal feature. Method 7 is unassigned.
+    for (id in 6:7) {
+      bad[at] <- as.raw(id)
+      expect_error(rws_unserialize(redigest(bad)), "unknown prediction method")
+    }
     bad[at] <- as.raw(0L)
     expect_error(rws_unserialize(redigest(bad)), "invalid prediction method")
     bad <- after

@@ -86,7 +86,11 @@
  * An item starts with a tag byte: an item kind in the low five bits and
  * RWS_FLAG_* in the rest. An item with RWS_FLAG_SHARED is given the next
  * object id, and later occurrences of the same object are written as
- * RWS_REF to that id. Most kinds take their id as soon as the tag is read;
+ * RWS_REF to that id. RWS_NULL, RWS_REF, RWS_MISSING_ARG, the four
+ * environments and RWS_CHAR have no flags. RWS_SYMBOL, RWS_NAMESPACE,
+ * RWS_PACKAGE_ENV, RWS_NATIVE and RWS_CUSTOM have RWS_FLAG_SHARED alone,
+ * and RWS_ENV, RWS_EXTPTR, RWS_WEAKREF and RWS_PROMISE always have it.
+ * Most kinds take their id as soon as the tag is read;
  * RWS_CLOSURE, RWS_ENV, RWS_WRAP and RWS_NATIVE can only be created once their
  * children are known, so they take it after those children, and write a
  * byte there saying whether a child already defined the object (see
@@ -188,6 +192,7 @@ typedef struct rws_header {
 #define RWS_VERSION_SCALES RWS_FEATURE(21)
 #define RWS_VERSION_PREDICT RWS_FEATURE(22)
 #define RWS_VERSION_ORDERED RWS_FEATURE(23)
+#define RWS_VERSION_DECIMAL_PREDICTION RWS_FEATURE(54)
 
 /* Column transforms. COLUMNS and DERIVED share filter tags. The first
    byte of the payload selects the method and history. */
@@ -197,8 +202,9 @@ typedef struct rws_header {
 #define RWS_VERSION_RATIOS RWS_FEATURE(27)
 
 /* Histories. SHARED_DICTIONARIES reuses a one-column row dictionary.
-   REFERENCE_COLUMNS adds payload references, including transposes, to
-   the column history.
+   Payload references, including transposes, are keys of the column
+   history. REFERENCE_COLUMNS is required by a column block after one:
+   writers before it left them out.
    MAPPED_KEYS extends the derived history with columns from row maps. */
 #define RWS_VERSION_SHARED_DICTIONARIES RWS_FEATURE(28)
 #define RWS_VERSION_REFERENCE_COLUMNS RWS_FEATURE(29)
@@ -233,13 +239,19 @@ typedef struct rws_header {
 #define RWS_VERSION_CHANGES RWS_FEATURE(47)
 /* Numeric run lengths and values. */
 #define RWS_VERSION_RLE RWS_FEATURE(48)
+/* Two adjacent spans of a list written in reverse span order. */
+#define RWS_VERSION_COLUMN_ORDER RWS_FEATURE(49)
+/* Character vectors of wall-clock timestamps at whole seconds. */
+#define RWS_VERSION_TIMESTAMPS RWS_FEATURE(50)
+/* Differences between adjacent short integer columns in record blocks. */
+#define RWS_VERSION_ADJACENT RWS_FEATURE(52)
 
 #define RWS_BLOCK_VERSIONS ( \
-  RWS_VERSION_PREFIX | RWS_VERSION_PREFIX_RUNS | RWS_VERSION_RECORDS | \
+  RWS_VERSION_PREFIX | RWS_VERSION_PREFIX_RUNS | RWS_VERSION_RECORDS | RWS_VERSION_ADJACENT | \
   RWS_VERSION_STRING_PLANES | RWS_VERSION_HEX | RWS_VERSION_STRING_DELTAS | \
   RWS_VERSION_GRID | RWS_VERSION_PATCHES | RWS_VERSION_PALETTE | RWS_VERSION_DELTA | \
   RWS_VERSION_FLOAT32 | RWS_VERSION_FLOAT32_STRIDES | RWS_VERSION_SCALES | \
-  RWS_VERSION_PREDICT | RWS_VERSION_ORDERED | \
+  RWS_VERSION_PREDICT | RWS_VERSION_ORDERED | RWS_VERSION_DECIMAL_PREDICTION | \
   RWS_VERSION_COLUMNS | RWS_VERSION_DERIVED | RWS_VERSION_SUMS | RWS_VERSION_RATIOS | \
   RWS_VERSION_SHARED_DICTIONARIES | RWS_VERSION_REFERENCE_COLUMNS | \
   RWS_VERSION_MAPPED_KEYS | RWS_VERSION_LONG_KEYS | \
@@ -248,7 +260,8 @@ typedef struct rws_header {
   RWS_VERSION_MATRIX_ROWS | RWS_VERSION_MATRIX_COLUMN | RWS_VERSION_WIDE | \
   RWS_VERSION_WIDE_ROWS | RWS_VERSION_MATRIX_SELECTIONS | RWS_VERSION_QR | \
   RWS_VERSION_CONTEXTS | RWS_VERSION_LARGE_CONTEXTS | RWS_VERSION_CONTEXT_STEPS | \
-  RWS_VERSION_DOMINANT | RWS_VERSION_CHANGES | RWS_VERSION_RLE \
+  RWS_VERSION_DOMINANT | RWS_VERSION_CHANGES | RWS_VERSION_RLE | RWS_VERSION_COLUMN_ORDER | \
+  RWS_VERSION_TIMESTAMPS \
 )
 
 #define RWS_KNOWN_FEATURES (RWS_BASE_FLAGS | RWS_VERSION_PROMISE_STATE | RWS_BLOCK_VERSIONS)
@@ -320,7 +333,12 @@ typedef struct rws_header {
  * no column history. A map entry holds the gap after the preceding payload
  * in its high 20 bits, the byte length (a multiple of four below 4096)
  * and the numeric stream relative to RWS_RECORD_LOGICAL in its low two bits.
+ *
+ * With bit 6 set, the only numeric stream holds equal-length integer
+ * columns in row order. Each row starts with a literal, then differences
+ * from the column to its left modulo 2^32, including the bits of NA_INTEGER.
  */
+#define RWS_RECORD_ADJACENT 0x40u
 #define RWS_RECORD_LENGTH_MASK 0xffcu
 enum {
   RWS_RECORD_MAP,
@@ -357,6 +375,7 @@ enum {
    each method requires. */
 #define RWS_FLOAT32_STRIDE 2
 #define RWS_ORDERED_FIRST 4
+#define RWS_DECIMAL_PREDICTION 6
 #define RWS_DERIVED_FIRST 6
 #define RWS_SUMS_FIRST 9
 #define RWS_RECYCLED_FIRST 11
@@ -405,11 +424,25 @@ enum {
 #define RWS_QR_MARKER (UINT64_MAX - 10)
 #define RWS_CONTEXT_MARKER (UINT64_MAX - 11)
 
+/* In place of a list length, followed by the length (at most 256) and
+   three zero-based bytes: first, middle and last, with first < middle
+   <= last. Write middle through last before first through middle - 1. */
+#define RWS_COLUMN_ORDER_MARKER (UINT64_MAX - 12)
+
+/* In place of a STR length, an unshared INT item without attributes.
+   Seconds since 1970-01-01 00:00:00, days of exactly 86400 seconds.
+   NA_INTEGER stands for NA_STRING. The result uses the native ASCII
+   spelling YYYY-MM-DD HH:MM:SS. Every nonmissing element takes a
+   string id, even if it repeats an earlier string. */
+#define RWS_TIMESTAMP_MAX (1024 * 1024)
+#define RWS_TIMESTAMP_MARKER (UINT64_MAX - 13)
+
 /* A derived key less, or over, a table that is recycled along it, as
    sweep() and scale() compute an array. The tables come in place of the
    length of the double vector whose blocks use them: a byte of
    RWS_RECYCLED_*, how many consecutive elements share an entry, the
-   number of entries, that length, and one payload holding the entries of
+   number of entries, that length (no marker), and one payload holding
+   the entries of
    each table as doubles, those subtracted first. See rws-derived.c. */
 #define RWS_RECYCLED_SUBTRACT 0x01
 #define RWS_RECYCLED_DIVIDE 0x02
@@ -491,10 +524,13 @@ enum {
 #define RWS_SHAPE_MIXED 2 /* given by a byte per cell: one of the other three */
 #define RWS_SHAPE_DOTS 3  /* the first is DOTSXP */
 
-/* The high four bits of a cell's flag byte hold what rws_cell_note() returns. */
+/* The high four bits of a cell's flag byte hold what rws_cell_note() returns.
+   Its attributes and S4 bit are here, never on the run's tag. A reader
+   refuses the unassigned bit. */
 #define RWS_CELL_TAG 0x01
 #define RWS_CELL_ATTR 0x02
 #define RWS_CELL_S4 0x04
+#define RWS_CELL_UNASSIGNED 0x08
 #define RWS_CELL_NOTE_SHIFT 4
 
 /*
@@ -675,14 +711,21 @@ enum {
    one of them whether or not RWS_VERSION_REFERENCE_COLUMNS is set. A
    coded vector has as many rows, and no more than RWS_CONTEXT_LEVELS
    contexts. Its model has at most RWS_CONTEXT_MAX_CONTEXTS contexts:
-   one more is one that has not been seen. Changing any of these changes
-   what a file means. */
+   one more is one that has not been seen. A vector whose model makes
+   more than RWS_CONTEXTS_PER_BYTE for each of its coded bytes is
+   invalid (#557). A context that codes nothing, as each of a key of
+   distinct ids makes, takes no coded bytes and up to about 170 bytes of
+   a reader's model, so that 256 of them take less than the
+   RWS_MAX_EXPANSION bytes a coded byte can stand for; numbers a context
+   has seen beyond its first cost coded bits. Changing any of these
+   changes what a file means. */
 #define RWS_CONTEXT_KEYS 24
 #define RWS_CONTEXT_BUDGET (48u << 20)
 #define RWS_CONTEXT_MIN_ROWS 1024
 #define RWS_CONTEXT_MAX_ROWS (1u << 21)
 #define RWS_CONTEXT_LEVELS 3
 #define RWS_CONTEXT_MAX_CONTEXTS (1u << 21)
+#define RWS_CONTEXTS_PER_BYTE 256
 
 /* Room for everything a block has ahead of its data. */
 #define RWS_BLOCK_HEADER_MAX 64
