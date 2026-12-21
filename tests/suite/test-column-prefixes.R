@@ -263,7 +263,8 @@ test_that("a later column can reuse the same indices under different labels", {
   ids <- match(block, unique(block)) - 1L
   # A code can also determine a zone shared by several codes.
   suffix <- as.integer(substr(block, 2L, 4L))
-  for (zone in list(paste0("zone-", block), ids, as.double(ids), suffix, paste0("zone-", suffix))) {
+  shifted <- ids + rep(c(0L, 4000L), each = 65536L)
+  for (zone in list(paste0("zone-", block), ids, as.double(ids), suffix, paste0("zone-", suffix), shifted)) {
     # Prediction history also spans elements of the enclosing list.
     for (input in list(data.frame(x, zone, stringsAsFactors = FALSE), list(x, zone))) {
       Sys.setenv(RWS_COLUMN_PREFIXES = 0)
@@ -273,6 +274,15 @@ test_that("a later column can reuse the same indices under different labels", {
       expect_identical(bytes, plain)
       expect_identical(rws_unserialize(bytes), input)
     }
+  }
+  # Even a wrapper carrying metadata writes its backing vector.
+  view <- .Internal(wrap_meta(ids, NA_integer_, 1L))
+  if (is_altrep(view)) {
+    input <- list(x, view)
+    bytes <- rws_serialize(input, "compact")
+    Sys.setenv(RWS_COLUMN_PREFIXES = 0)
+    expect_identical(bytes, rws_serialize(input, "compact"))
+    expect_identical(rws_unserialize(bytes), input)
   }
 })
 

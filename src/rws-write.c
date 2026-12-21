@@ -1684,13 +1684,13 @@ static void write_character(rws_writer* w, SEXP x, SEXP elements, uint8_t tag, b
 static bool is_wrapper(rws_writer* w, SEXP x, SEXPTYPE type);
 static bool plain_wrapper(SEXP x);
 
-/* Only look through wrappers that write_held() writes as their plain
-   backing vectors. Never ask an arbitrary ALTREP for its elements. */
+/* Both write_held() and write_wrapper_data() can write the backing
+   vector of a base wrapper. Never ask arbitrary ALTREPs for elements. */
 static SEXP column_data(rws_writer* w, SEXP x)
 {
   if (!ALTREP(x))
     return x;
-  if (ALTREP(R_altrep_data1(x)) || !is_wrapper(w, x, TYPEOF(x)) || !plain_wrapper(x))
+  if (ALTREP(R_altrep_data1(x)) || !is_wrapper(w, x, TYPEOF(x)))
     return NULL;
   return R_altrep_data1(x);
 }
@@ -1705,7 +1705,7 @@ static SEXP column_data(rws_writer* w, SEXP x)
 SEXP rws_row_column(rws_writer* w, SEXP x)
 {
   SEXP elements = column_data(w, x);
-  if (!elements)
+  if (!elements || (elements != x && !plain_wrapper(x)))
     return NULL;
   bool numeric = TYPEOF(elements) == INTSXP || TYPEOF(elements) == REALSXP;
   return numeric && rws_map_attributes(x, find_attribute, R_DimSymbol) == NULL ? elements : NULL;

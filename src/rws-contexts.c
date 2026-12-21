@@ -1504,9 +1504,9 @@ static unsigned column_width(SEXP x)
   return TYPEOF(x) == STRSXP ? sizeof(SEXP) : TYPEOF(x) == REALSXP ? 8 : 4;
 }
 
-/* Keep identical first-use indices. For a later column a group lookup
-   can also use several codes for the same value. Check agreement at
-   every repeat of a code and stop on the first mismatch. */
+/* Keep identical first-use indices. Later blocks can each predict a
+   different value from the same code. Check agreement within a block
+   of doubles, integers or dictionary indices. */
 bool rws_dictionary_predicts(rws_writer* w, const SEXP* strings, SEXP other, bool lookup)
 {
   const rws_table* codes = &w->dictionary;
@@ -1515,7 +1515,7 @@ bool rws_dictionary_predicts(rws_writer* w, const SEXP* strings, SEXP other, boo
   empty_table(seen);
   if (lookup)
     h->firsts = grow(h->firsts, &h->firsts_room, codes->count, sizeof(uint32_t));
-  size_t count = 0;
+  size_t rows = RWS_BLOCK_SIZE / (TYPEOF(other) == REALSXP ? sizeof(double) : sizeof(uint32_t));
   unsigned width = column_width(other);
   const uint8_t* data = DATAPTR_RO(other);
   R_xlen_t n = XLENGTH(other);
@@ -1523,8 +1523,10 @@ bool rws_dictionary_predicts(rws_writer* w, const SEXP* strings, SEXP other, boo
     uint32_t id = value_number(seen, data + i * width, width);
     uint32_t code = codes->ids[rws_table_find(codes, strings[i])];
     if (lookup) {
-      if (code == count)
-        h->firsts[count++] = id;
+      if ((size_t) i % rows == 0)
+        memset(h->firsts, 0xff, codes->count * sizeof(uint32_t));
+      if (h->firsts[code] == UINT32_MAX)
+        h->firsts[code] = id;
       code = h->firsts[code];
     }
     if (id != code)

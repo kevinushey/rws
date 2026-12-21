@@ -411,7 +411,7 @@ as integers, together with their common width. It checks up to eight
 character columns, skipping columns linked by an attribute. It keeps
 dictionaries with context-coded indices. It also keeps a local dictionary
 if another vector has the same first-use indices or a later vector can
-be predicted exactly from the codes by lookup. It checks the frame and
+be predicted exactly from the codes within each block. It checks the frame and
 the immediately enclosing list of up to 256 elements. For other local
 dictionaries the suffixes must beat the predicted indices alone.
 Without a dictionary the writer compares
