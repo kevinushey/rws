@@ -48,7 +48,13 @@ test_that("adjacent columns require compact record trials and a promising run", 
   uneven <- mixed <- x
   uneven[[41L]] <- integer(100L)
   mixed[[41L]] <- logical(length(x[[41L]]))
-  for (control in list(unrelated, long, x[1:31], uneven, mixed)) {
+  # The first 16 payloads stay in the byte stream. Small ones isolate the
+  # 16-column threshold. Full columns leave 16 mapped columns just below
+  # half of the block because the tags and lengths also occupy space.
+  prefix <- lapply(1:16, function(i) integer(1L))
+  expect_true(has_feature(rws_serialize(c(prefix, x[1:16]), "compact"), "adjacent"))
+  expect_true(has_feature(rws_serialize(x[1:33], "compact"), "adjacent"))
+  for (control in list(unrelated, long, c(prefix, x[1:15]), x[1:32], uneven, mixed)) {
     before <- rws_serialize(control, "compact")
     expect_false(has_feature(before, "adjacent"))
     Sys.setenv(RWS_ADJACENT = 0)
