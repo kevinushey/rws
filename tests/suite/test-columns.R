@@ -94,6 +94,25 @@ test_that("dictionary indices can use linear and radix prediction without groupi
   expect_identical(bytes[at + 2L], as.raw(c(1, 2)))
 })
 
+test_that("ordinary and context-coded dictionaries leave the same key for prediction", {
+  scope_compression_test(c("RWS_CONTEXTS", "RWS_LINEAR"))
+  set.seed(812)
+  key <- sample.int(64L, 131075L, TRUE)
+  labels <- sprintf("code%02d", key)
+  index <- match(labels, unique(labels)) - 1L
+  x <- list(data.frame(key, labels, stringsAsFactors = FALSE), 3L * index + 21L)
+
+  # The dictionary spans two full blocks and a tail. Only the indices
+  # in first-use order predict the last vector linearly, from slot one.
+  for (coded in c(FALSE, TRUE)) {
+    Sys.setenv(RWS_CONTEXTS = as.integer(coded))
+    bytes <- rws_serialize(x, "compact")
+    expect_identical(has_feature(bytes, "contexts"), coded)
+    expect_identical(bytes[column_headers(bytes) + 1L], as.raw(c(1, 1)))
+    expect_identical(rws_unserialize(bytes), x)
+  }
+})
+
 test_that("grouped decimal differences consume exceptions in sorted order", {
   scope_compression_test()
   skip_if_not(packs_decimals())
