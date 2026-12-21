@@ -598,10 +598,11 @@ static size_t extend_dictionary(
   return added;
 }
 
-static bool write_wide(rws_writer* w, const uint8_t* data, size_t n, unsigned width,
-                       size_t rows, size_t columns, size_t* cost)
+bool rws_plan_wide(rws_writer* w, const uint8_t* data, size_t n, unsigned width, size_t rows, size_t* cost)
 {
-  if (w->policy.try_matrix_rows != RWS_FULL || n * width < RWS_BLOCK_SIZE || columns < 1024)
+  size_t columns = n / rows;
+  if (!wide_shape(rows, columns, width) || w->policy.try_matrix_rows != RWS_FULL ||
+      n * width < RWS_BLOCK_SIZE || columns < 1024)
     return false;
 
   size_t literal = rws_matrix_cost(w, data, n * width, width);
@@ -609,18 +610,23 @@ static bool write_wide(rws_writer* w, const uint8_t* data, size_t n, unsigned wi
   rws_prediction saved = rws_suspend_prediction(w);
   uint8_t* block = rws_writer_scratch(w, RWS_BLOCK_SIZE);
   size_t size = wide_blocks(w, data, rows, columns, width, block, MEASURE_ROWS, literal);
-  bool smaller = size + 3 * RWS_VARINT_MAX < literal && n * width <= size * (uint64_t) RWS_MAX_EXPANSION;
-  if (smaller) {
-    w->versions |= RWS_VERSION_WIDE | (rows > RWS_WIDE_FEW_ROWS ? RWS_VERSION_WIDE_ROWS : 0);
-    rws_put_varint(w, RWS_WIDE_MARKER);
-    rws_put_varint(w, rows);
-    rws_put_varint(w, columns);
-    rws_category(w, RWS_STAT_numeric);
-    rws_writer_flush(w, 1);
-    wide_blocks(w, data, rows, columns, width, block, EMIT_ROWS, 0);
-  }
   w->prediction = saved;
-  return smaller;
+  return size + 3 * RWS_VARINT_MAX < literal && n * width <= size * (uint64_t) RWS_MAX_EXPANSION;
+}
+
+void rws_write_wide(rws_writer* w, const uint8_t* data, size_t n, unsigned width, size_t rows)
+{
+  size_t columns = n / rows;
+  rws_prediction saved = rws_suspend_prediction(w);
+  uint8_t* block = rws_writer_scratch(w, RWS_BLOCK_SIZE);
+  w->versions |= RWS_VERSION_WIDE | (rows > RWS_WIDE_FEW_ROWS ? RWS_VERSION_WIDE_ROWS : 0);
+  rws_put_varint(w, RWS_WIDE_MARKER);
+  rws_put_varint(w, rows);
+  rws_put_varint(w, columns);
+  rws_category(w, RWS_STAT_numeric);
+  rws_writer_flush(w, 1);
+  wide_blocks(w, data, rows, columns, width, block, EMIT_ROWS, 0);
+  w->prediction = saved;
 }
 
 size_t rws_wide_shape(rws_reader* r, size_t* rows, unsigned width)
@@ -665,22 +671,17 @@ static bool few_bits(rws_writer* w, const uint8_t* data, size_t n, unsigned widt
   return size * 2 < 4 * count;
 }
 
-bool rws_write_matrix(
+bool rws_plan_matrix(
   rws_writer* w,
   const uint8_t* data,
   size_t n,
   unsigned width,
   size_t rows,
   size_t* cost,
-  size_t rival
+  size_t rival,
+  rws_matrix_plan* plan
 ) {
-  /* A matrix can have the shape of both layouts. One that the wide layout
-     skips or measures larger still gets the row dictionary's trial. The
-     wide layout is not measured against a rival. */
   size_t columns = n / rows;
-  if (rival == SIZE_MAX && wide_shape(rows, columns, width) &&
-      write_wide(w, data, n, width, rows, columns, cost))
-    return true;
   if (!valid_shape(rows, columns, width))
     return false;
   size_t measured = *cost;
@@ -790,43 +791,58 @@ bool rws_write_matrix(
 
   /* Respect the reader's expansion bound even for exceptionally
      repetitive matrices. */
-  bool smaller = limit < literal && n * width <= size * (uint64_t) RWS_MAX_EXPANSION;
-  if (smaller) {
-    if (w->stats != NULL)
-      w->stats->values[RWS_STAT_sorted_rows] += sorted;
-    saved = rws_suspend_prediction(w);
-    w->versions |= RWS_VERSION_MATRIX_ROWS | (columns == 1 ? RWS_VERSION_MATRIX_COLUMN : 0);
-    rws_put_varint(w, RWS_MATRIX_MARKER);
-    rws_put_varint(w, rows);
-    rws_put_varint(w, columns);
-    if (slot >= 0) {
-      w->versions |= RWS_VERSION_SHARED_DICTIONARIES;
-      rws_put_varint(w, 0);
-      rws_put_u8(w, (uint8_t) slot);
-      rws_put_varint(w, added);
-    } else {
-      rws_put_varint(w, distinct);
-    }
-    rws_category(w, RWS_STAT_numeric);
-    rws_writer_flush(w, 1);
-    index_blocks(w, slot >= 0 ? remapped : index, rows, true);
-    if (slot >= 0) {
-      if (added)
-        rws_matrix_blocks(w, extra, added * width, width);
-    } else {
-      for (size_t j = 0; j < n; j += rows) {
-        rws_gather(column, data + j * width, (const uint32_t*) order, distinct, width);
-        rws_matrix_blocks(w, column, distinct * width, width);
-      }
-      if (columns == 1 && w->policy.try_shared_dictionaries)
-        remember_dictionary(&w->histories, column, distinct, width);
-    }
-    /* As on read, include the rows reconstructed from the dictionary.
-       Even a very small dictionary can stand for a large matrix. */
-    rws_writer_progress(w, (rows - (slot >= 0 ? added : distinct)) * columns * width);
-    w->prediction = saved;
+  if (limit >= literal || n * width > size * (uint64_t) RWS_MAX_EXPANSION)
+    return false;
+
+  plan->rows = rows;
+  plan->distinct = distinct;
+  plan->sorted = sorted;
+  plan->slot = slot;
+  plan->added = added;
+  plan->column = column;
+  plan->order = order;
+  plan->index = slot >= 0 ? remapped : index;
+  plan->extra = extra;
+  return true;
+}
+
+void rws_write_matrix(rws_writer* w, const uint8_t* data, size_t n, unsigned width, const rws_matrix_plan* plan)
+{
+  size_t rows = plan->rows;
+  size_t columns = n / rows;
+  if (w->stats != NULL)
+    w->stats->values[RWS_STAT_sorted_rows] += plan->sorted;
+  rws_prediction saved = rws_suspend_prediction(w);
+  w->versions |= RWS_VERSION_MATRIX_ROWS | (columns == 1 ? RWS_VERSION_MATRIX_COLUMN : 0);
+  rws_put_varint(w, RWS_MATRIX_MARKER);
+  rws_put_varint(w, rows);
+  rws_put_varint(w, columns);
+  if (plan->slot >= 0) {
+    w->versions |= RWS_VERSION_SHARED_DICTIONARIES;
+    rws_put_varint(w, 0);
+    rws_put_u8(w, (uint8_t) plan->slot);
+    rws_put_varint(w, plan->added);
+  } else {
+    rws_put_varint(w, plan->distinct);
   }
-  return smaller;
+  rws_category(w, RWS_STAT_numeric);
+  rws_writer_flush(w, 1);
+  index_blocks(w, plan->index, rows, true);
+  if (plan->slot >= 0) {
+    if (plan->added)
+      rws_matrix_blocks(w, plan->extra, plan->added * width, width);
+  } else {
+    for (size_t j = 0; j < n; j += rows) {
+      rws_gather(plan->column, data + j * width, (const uint32_t*) plan->order, plan->distinct, width);
+      rws_matrix_blocks(w, plan->column, plan->distinct * width, width);
+    }
+    if (columns == 1 && w->policy.try_shared_dictionaries)
+      remember_dictionary(&w->histories, plan->column, plan->distinct, width);
+  }
+  /* Include rows reconstructed from the dictionary in interrupt polling. */
+  size_t stored = plan->slot >= 0 ? plan->added : plan->distinct;
+  rws_writer_progress(w, (rows - stored) * columns * width);
+  w->prediction = saved;
 }
 
 size_t rws_matrix_shape(rws_reader* r, size_t* rows, size_t* distinct, unsigned width)

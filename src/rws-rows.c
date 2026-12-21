@@ -562,8 +562,14 @@ static unsigned find_lines(
   }
 }
 
-bool rws_write_selection(rws_writer* w, const uint8_t* data, size_t n, unsigned width, size_t rows)
-{
+bool rws_plan_selection(
+  rws_writer* w,
+  const uint8_t* data,
+  size_t n,
+  unsigned width,
+  size_t rows,
+  rws_selection_plan* plan
+) {
   rws_derived* h = w->histories.derived;
   if (!h)
     return false;
@@ -609,7 +615,7 @@ bool rws_write_selection(rws_writer* w, const uint8_t* data, size_t n, unsigned 
 
   /* The hashes are done with, and a bitmap takes less room than they
      did. Neither it nor the line numbers use column predictors. */
-  size_t lines = map.rows, across = n / lines;
+  size_t lines = map.rows;
   uint8_t* bits = (uint8_t*) from;
   size_t bytes = (map.source_rows + 7) / 8;
   rws_prediction saved = rws_suspend_prediction(w);
@@ -629,25 +635,35 @@ bool rws_write_selection(rws_writer* w, const uint8_t* data, size_t n, unsigned 
   if (rws_payload_cost(w, data, n * width, width, cost) <= cost)
     return false;
 
-  saved = rws_suspend_prediction(w);
+  plan->slot = slot;
+  plan->mode = mode | (by_columns ? BY_COLUMNS : 0);
+  plan->lines = lines;
+  plan->data = mode == BITMAP ? bits : (const uint8_t*) map.index;
+  plan->size = mode == BITMAP ? bytes : lines * 4;
+  return true;
+}
+
+void rws_write_selection(rws_writer* w, const rws_selection_plan* plan, size_t n, unsigned width)
+{
+  rws_prediction saved = rws_suspend_prediction(w);
+  const rws_source* key = &w->histories.derived->keys[plan->slot];
   w->versions |= RWS_VERSION_MATRIX_SELECTIONS;
-  if (h->keys[slot].bytes > h->keys[slot].charge)
+  if (key->bytes > key->charge)
     w->versions |= RWS_VERSION_LONG_KEYS;
   rws_put_varint(w, RWS_SELECTION_MARKER);
-  rws_put_u8(w, (uint8_t) slot);
-  rws_put_u8(w, (uint8_t) (mode | (by_columns ? BY_COLUMNS : 0)));
-  rws_put_varint(w, lines);
-  rws_put_varint(w, across);
+  rws_put_u8(w, (uint8_t) plan->slot);
+  rws_put_u8(w, (uint8_t) plan->mode);
+  rws_put_varint(w, plan->lines);
+  rws_put_varint(w, n / plan->lines);
   rws_category(w, RWS_STAT_numeric);
-  if (mode == BITMAP) {
-    rws_put_bytes(w, bits, bytes);
+  if ((plan->mode & ~BY_COLUMNS) == BITMAP) {
+    rws_put_bytes(w, plan->data, plan->size);
   } else {
     rws_writer_flush(w, 1);
-    rws_matrix_blocks(w, (const uint8_t*) map.index, lines * 4, 4);
+    rws_matrix_blocks(w, plan->data, plan->size, 4);
   }
   rws_writer_progress(w, n * width);
   w->prediction = saved;
-  return true;
 }
 
 size_t rws_selection_shape(rws_reader* r, unsigned width, rws_selection* selection)

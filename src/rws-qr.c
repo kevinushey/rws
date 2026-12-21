@@ -2050,8 +2050,12 @@ void rws_write_qr(rws_writer* w, const double* qr, size_t n, size_t rows)
 
   if (scale != NULL) {
     size_t unmeasured = 0;
-    if (!w->policy.try_matrix_rows ||
-        !rws_write_matrix(w, (const uint8_t*) scale, below, 8, below, &unmeasured, SIZE_MAX)) {
+    rws_matrix_plan dictionary;
+    const uint8_t* values = (const uint8_t*) scale;
+    if (w->policy.try_matrix_rows &&
+        rws_plan_matrix(w, values, below, 8, below, &unmeasured, SIZE_MAX, &dictionary)) {
+      rws_write_matrix(w, values, below, 8, &dictionary);
+    } else {
       rws_put_varint(w, below);
       put_doubles(w, scale, below);
     }

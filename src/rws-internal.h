@@ -1045,7 +1045,25 @@ void rws_pin_rows(rws_writer* w, const void* literal, size_t n, unsigned width);
 void rws_unplan_rows(rws_derived* h, size_t column);
 void rws_end_plan(rws_derived* h);
 
-bool rws_write_selection(rws_writer* w, const uint8_t* data, size_t n, unsigned width, size_t rows);
+/* Selection and dictionary plans refer to the writer's scratch space.
+   Emit a winning plan before another trial can reuse that space. */
+typedef struct rws_selection_plan {
+  unsigned slot;
+  unsigned mode;
+  size_t lines;
+  const uint8_t* data;
+  size_t size;
+} rws_selection_plan;
+
+bool rws_plan_selection(
+  rws_writer* w,
+  const uint8_t* data,
+  size_t n,
+  unsigned width,
+  size_t rows,
+  rws_selection_plan* plan
+);
+void rws_write_selection(rws_writer* w, const rws_selection_plan* plan, size_t n, unsigned width);
 
 #define RWS_CONTEXT_SAMPLE_ROWS 16384
 
@@ -1068,7 +1086,7 @@ rws_column_order rws_plan_column_order(rws_writer* w, const SEXP* items, unsigne
 
 /* The size of a column of a table coded from its contexts if that is
    smaller than its blocks by a margin, for rws_write_contexts() to write,
-   or SIZE_MAX. '*literal' is as 'cost' for rws_write_matrix(). */
+   or SIZE_MAX. '*literal' is as 'cost' for rws_plan_matrix(). */
 size_t rws_plan_contexts(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t kind, size_t* literal);
 void rws_write_contexts(rws_writer* w, const uint8_t* data, unsigned width);
 
@@ -1107,19 +1125,36 @@ static inline size_t rws_matrix_cost(rws_writer* w, const uint8_t* data, size_t 
   return rws_payload_cost(w, data, n, width, SIZE_MAX);
 }
 
+bool rws_plan_wide(rws_writer* w, const uint8_t* data, size_t n, unsigned width, size_t rows, size_t* cost);
+void rws_write_wide(rws_writer* w, const uint8_t* data, size_t n, unsigned width, size_t rows);
+
+typedef struct rws_matrix_plan {
+  size_t rows;
+  size_t distinct;
+  size_t sorted;
+  int slot; /* shared dictionary, or -1 */
+  size_t added;
+  uint8_t* column;
+  const int* order;
+  const int* index;
+  const uint8_t* extra;
+} rws_matrix_plan;
+
 /* On entry '*cost' is the size of the ordinary blocks if an earlier
    trial measured them in full, or 0. 'rival' is the size of a layout that
    is smaller than those blocks and is written unless this one is smaller
    still, or SIZE_MAX. */
-bool rws_write_matrix(
+bool rws_plan_matrix(
   rws_writer* w,
   const uint8_t* data,
   size_t n,
   unsigned width,
   size_t rows,
   size_t* cost,
-  size_t rival
+  size_t rival,
+  rws_matrix_plan* plan
 );
+void rws_write_matrix(rws_writer* w, const uint8_t* data, size_t n, unsigned width, const rws_matrix_plan* plan);
 
 /* The size of the replay of a QR matrix if that is smaller than its
    ordinary blocks, for rws_write_qr() to write, or SIZE_MAX. '*cost' gets
@@ -1148,7 +1183,9 @@ int rws_find_transpose(const rws_payloads* cache, uint8_t kind, const uint8_t* d
 void rws_read_transpose(const uint8_t* source, uint8_t* out, size_t n, size_t rows, unsigned width);
 void rws_gather(uint8_t* out, const uint8_t* source, const uint32_t* index, size_t n, unsigned width);
 void rws_scatter(uint8_t* out, const uint8_t* source, const uint32_t* index, size_t n, unsigned width);
-bool rws_write_masked(rws_writer* w, const uint8_t* data, size_t n, uint8_t kind, size_t literal);
+/* The slot of a winning mask, or -1. Even a losing trial can add a mask. */
+int rws_plan_mask(rws_writer* w, const uint8_t* data, size_t n, uint8_t kind, size_t literal);
+void rws_write_masked(rws_writer* w, const uint8_t* data, unsigned width, int slot);
 
 static inline void rws_put_u8(rws_writer* w, uint8_t value)
 {
