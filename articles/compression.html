@@ -158,6 +158,10 @@ first, restoring their original positions on read. Set
 the strings as integer seconds. The reader recreates the original text
 even in a different time zone. Set <code>RWS_TIMESTAMPS=0</code> to skip
 this trial.</p>
+<p>Short integer columns can represent successive days of a running
+total. Compact mode can write the daily changes across each row, saving
+10.17% of the whole <code>covid</code> benchmark workspace. Set
+<code>RWS_ADJACENT=0</code> to skip this trial.</p>
 <div class="section level2">
 <h2 id="compare-two-ways-to-record-the-same-measurements">Compare two ways to record the same measurements<a class="anchor" aria-label="anchor" href="#compare-two-ways-to-record-the-same-measurements"></a>
 </h2>

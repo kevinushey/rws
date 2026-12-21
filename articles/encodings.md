@@ -91,6 +91,7 @@ hashes. The last column gives the header bits set by each encoding.
 | Text prefix | — | opt-in | yes | `RWS_TEXT_PREFIX` | 9, 10 |
 | **Mixed blocks** |  |  |  |  |  |
 | Records | — | sampled | yes | `RWS_RECORDS` | 11 |
+| Adjacent columns | — | — | sampled | `RWS_ADJACENT` | 11, 52 |
 | **Whole vectors** |  |  |  |  |  |
 | Equal payloads | sampled | sampled | yes | `RWS_DEDUP_PAYLOADS` | 5, 29 |
 | Transposed matrices | yes | yes | yes | `RWS_TRANSPOSE` | 29, 33 |
@@ -109,7 +110,8 @@ disables row dictionaries, including shared ones, and wide matrices. It
 leaves replayed QR matrices to `RWS_QR`. Set `RWS_SHARED_DICTIONARIES=0`
 to disable just sharing. Setting it to `1` keeps the one-column
 eligibility checks and the sample of 32 distinct values used to estimate
-overlap. `RWS_CONTEXTS=0` also turns off column steps, differences and
+overlap. `RWS_RECORDS=0` turns off both records and adjacent columns.
+`RWS_CONTEXTS=0` also turns off column steps, differences and
 reordering. Trying steps and differences in balanced mode takes
 `RWS_CONTEXTS=1`. Only compact mode tries reordering. Setting
 `RWS_DERIVED=0` disables differences and scattered changes. Set
@@ -486,6 +488,14 @@ most 24 bits each when the fields are all doubles or all nonscalar
 integer vectors
 ([records.md](https://github.com/kevinushey/rws/blob/main/tools/records.md)).
 
+**Adjacent columns** use the record map to find short integer vectors of
+equal length. Compact mode samples one row of each consecutive pair and
+tries grouping when at least half the differences are zero or reduce a
+value to a signed byte. Within each row it stores the first count and
+the changes since the preceding column, shuffles the four byte planes
+and compresses them at level 6. It compares the full sizes of the
+original block, grouped literals and grouped differences.
+
 ### Whole vectors
 
 These encodings store a vector by reference to an earlier one. The
@@ -637,6 +647,7 @@ haven’t found a paper to cite.
 | Matrix row dictionary | Coding correlated columns together (Raman and Swart 2006) |
 | Replayed QR matrices | The Householder factorization of LINPACK (Dongarra et al. 1979), which R’s `dqrdc2` adapts, run again from its input |
 | Records | Splitting nested records into columns (Melnik et al. 2010) |
+| Adjacent columns | Horizontal differencing in [TIFF 6.0, §14](https://www.itu.int/itudoc/itu-t/com16/tiff-fx/docs/tiff6.pdf#page=64) and [Polypress column groups](https://github.com/potJim80/PolyPressApp/blob/372a9de792284d862c91c882ee5fa6054338bb29/work/csrc/ppz_encode.c#L738-L794) |
 | Equal payloads | Storing each block once, identified by its content (Quinlan and Dorward 2002) |
 | Zstandard, level 6 for text, text prefix | Zstandard and its dictionaries (Collet and Kucherawy 2021) |
 
