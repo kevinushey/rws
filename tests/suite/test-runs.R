@@ -19,8 +19,9 @@ test_that("compact separates numeric run lengths from their values", {
     blocks <- written_blocks(bytes)
     runs <- blocks$filter == "rle"
     expect_gt(sum(runs), 1L)
-    trials <- .Call(rws:::r_rws_compact_trials, v)
-    expect_identical(trials[8:9], c(sum(blocks$written[runs]), sum(runs)))
+    trials <- compact_trials(v)
+    expect_identical(trials[["rle_bytes"]], sum(blocks$written[runs]))
+    expect_identical(trials[["rle_blocks"]], as.double(sum(runs)))
     expect_identical(rws_unserialize(bytes), v)
     expect_identical(written_bytes(v, "compact"), bytes)
     for (mode in c("fast", "balanced"))
@@ -81,7 +82,7 @@ test_that("a third as many runs as integers fits the block buffers", {
 
 test_that("the run sample also admits an unshuffled frame at 80 matches", {
   scope_compression_test()
-  plain <- function(x) .Call(rws:::r_rws_compact_trials, x)[1L]
+  plain <- function(x) compact_trials(x)[["plain_trials"]]
 
   # Distinct low words except in six stretches of the run sample
   # that the usual unshuffled frame probes miss at this block size.
@@ -154,7 +155,7 @@ test_that("contexts keep their sample budget but have to beat the run block", {
   x <- sample.int(16L, n, TRUE)[cumsum(c(TRUE, runif(n - 1L) < 0.1))]
   key <- ifelse(runif(n) < 0.5, sample.int(16L, n, TRUE), x)
   frame <- data.frame(key, x)
-  allowance <- function() .Call(rws:::r_rws_compact_trials, frame)[5L]
+  allowance <- function() compact_trials(frame)[["context_allowance"]]
 
   Sys.setenv(RWS_RLE = 0)
   coded <- rws_serialize(frame, "compact")
@@ -166,7 +167,7 @@ test_that("contexts keep their sample budget but have to beat the run block", {
   Sys.unsetenv("RWS_RLE")
   expect_gt(allowance(), 0)
   # Savings from runs alone do not justify a second context trial.
-  expect_identical(.Call(rws:::r_rws_compact_trials, frame)[10L], 0)
+  expect_identical(compact_trials(frame)[["single_key_trials"]], 0)
   bytes <- rws_serialize(frame, "compact")
   expect_true(has_feature(bytes, "rle"))
   expect_lt(length(coded), length(bytes))

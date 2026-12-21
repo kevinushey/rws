@@ -576,7 +576,7 @@ test_that("compact skips both extra frames starting at 64 KiB of unrelated doubl
   values <- 1 + 0x1234 * 2^-20 + sample.int(2^30, 8193L) * 2^-52
   for (n in 8191:8193) {
     x <- values[seq_len(n)]
-    trials <- .Call(rws:::r_rws_compact_trials, x)[1:2]
+    trials <- unname(compact_trials(x)[c("plain_trials", "whole_trials")])
     expect_identical(trials, if (n < 8192) c(1, 1) else c(0, 0))
 
     bytes <- rws_serialize(x, "compact")
@@ -600,7 +600,7 @@ test_that("compact tries more frames when separate planes save little", {
     bits[n - length(suffix) + seq_along(suffix)] <- suffix
     bytes <- writeBin(as.vector(rbind(bits, high)), raw(), endian = "little")
     x <- readBin(bytes, "double", n, endian = "little")
-    .Call(rws:::r_rws_compact_trials, x)[1:2]
+    unname(compact_trials(x)[c("plain_trials", "whole_trials")])
   }
 
   # With noisy high bytes, try a combined frame even without a match

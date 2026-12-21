@@ -1,14 +1,9 @@
-compression_switches <- c(
-  "RWS_STRING_PLANES", "RWS_HEX", "RWS_ROW_MAPS",
-  "RWS_MATRIX_ROWS", "RWS_SHARED_DICTIONARIES", "RWS_SCALES",
-  "RWS_GROUP_LOOKUP",
-  "RWS_GROUP", "RWS_LINEAR", "RWS_RADIX", "RWS_DERIVED", "RWS_CHANGES", "RWS_ALIGN", "RWS_PREDICT",
-  "RWS_GRID", "RWS_TEXT_PREFIX", "RWS_STRING_DELTAS",
-  "RWS_DELTA", "RWS_PATCHES", "RWS_DOMINANT", "RWS_RLE", "RWS_PALETTE",
-  "RWS_DECIMAL_PREDICTION", "RWS_ORDERED", "RWS_FLOAT32", "RWS_FLOAT32_STRIDES", "RWS_LARGE_DICTIONARIES", "RWS_DEDUP_PAYLOADS", "RWS_TEXT_ZSTD", "RWS_RECORDS",
-  "RWS_MISSING_MASKS", "RWS_TRANSPOSE", "RWS_MATRIX_SELECTIONS", "RWS_QR", "RWS_CONTEXTS", "RWS_CONTEXT_STEPS",
-  "RWS_COLUMN_ORDER", "RWS_TIMESTAMPS", "RWS_ADJACENT"
-)
+compression_switches <- utils::read.csv(
+  system.file("codecs.csv", package = "rws", mustWork = TRUE),
+  stringsAsFactors = FALSE
+)$switch
+
+compact_trials <- function(x) .Call(rws:::r_rws_compact_trials, x)
 
 set_compression_switches <- function(value, switches = compression_switches) {
   do.call(Sys.setenv, as.list(setNames(rep(value, length(switches)), switches)))
