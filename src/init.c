@@ -685,6 +685,40 @@ static SEXP r_rws_context_bytes(SEXP symbols, SEXP distinct, SEXP model, SEXP le
 }
 
 /*
+ * The first 'count' ids whose contexts at the first level of a key start
+ * in the first 1/256 of a context table, with the seed as it is.
+ */
+static SEXP r_rws_clustered_context_ids(SEXP count)
+{
+  int n = Rf_asInteger(count);
+  if (n == NA_INTEGER || n < 0)
+    Rf_error("'count' must be a count");
+
+  SEXP result = PROTECT(Rf_allocVector(INTSXP, n));
+  rws_context_clustered_ids((uint32_t*) INTEGER(result), (size_t) n);
+  UNPROTECT(1);
+  return result;
+}
+
+/*
+ * The seed of the tables of values, as eight bytes, set to 'seed' unless
+ * that is NULL. Between calls only: a table keeps its entries where the
+ * seed put them.
+ */
+static SEXP r_rws_hash_seed(SEXP seed)
+{
+  SEXP result = Rf_allocVector(RAWSXP, sizeof(rws_hash_seed));
+  memcpy(RAW(result), &rws_hash_seed, sizeof(rws_hash_seed));
+  if (seed == R_NilValue)
+    return result;
+
+  if (TYPEOF(seed) != RAWSXP || XLENGTH(seed) != (R_xlen_t) sizeof(rws_hash_seed))
+    Rf_error("'seed' must be NULL or eight bytes");
+  memcpy(&rws_hash_seed, RAW(seed), sizeof(rws_hash_seed));
+  return result;
+}
+
+/*
  * The bytes of 'bytes' from 'source_offset' on, shuffled as elements of
  * 'width' bytes, or put back from that. They are written 'dest_offset'
  * bytes into the result, so that a test chooses how what is read and what
@@ -872,6 +906,8 @@ static const R_CallMethodDef call_methods[] = {
   { "r_rws_unpack", (DL_FUNC) &r_rws_unpack, 3 },
   { "r_rws_zstd_frame", (DL_FUNC) &r_rws_zstd_frame, 2 },
   { "r_rws_context_bytes", (DL_FUNC) &r_rws_context_bytes, 4 },
+  { "r_rws_clustered_context_ids", (DL_FUNC) &r_rws_clustered_context_ids, 1 },
+  { "r_rws_hash_seed", (DL_FUNC) &r_rws_hash_seed, 1 },
   { "r_rws_native_encoding", (DL_FUNC) &r_rws_native_encoding, 1 },
   { "r_rws_c_setlocale", (DL_FUNC) &r_rws_c_setlocale, 1 },
   { NULL, NULL, 0 }

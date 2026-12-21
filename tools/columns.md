@@ -158,9 +158,9 @@ the history after its first block and becomes available
 once all retained rows are filled. An integer or double vector written
 as a reference to an
 [equal or transposed payload](payloads.md#a-reference-as-a-column-key)
-is a key too, and takes one of the ten slots as a literal does. A reader
-counts it only in a file that sets bit 29, which either kind of reference
-can require. The stored keys follow the original row order.
+is a key too, and takes one of the ten slots as a literal does. A block
+after it requires bit 29, which either kind of reference can require. The
+stored keys follow the original row order.
 
 Integer and dictionary keys retain their signed 32-bit values. Doubles in
 [-2097152, 2097152) are multiplied by 1024 and truncated toward zero.

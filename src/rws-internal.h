@@ -214,6 +214,22 @@ static inline uint32_t* rws_table_insert(rws_table* table, SEXP key, bool* inser
   return &table->ids[index];
 }
 
+/* ---- tables of values ---- */
+
+/* Chosen when the library is initialized; see rws-compat.c. */
+RWS_HIDDEN extern uint64_t rws_hash_seed;
+
+/*
+ * The slot that a lookup of 'key', a value from data, starts at in a
+ * table of 2^(64 - shift) slots. The multiplication alone can be undone:
+ * values made from its inverse would all start at one slot, and n of them
+ * would take time quadratic in n to find (#555).
+ */
+static inline size_t rws_value_slot(uint64_t key, unsigned shift)
+{
+  return (size_t) (((key ^ rws_hash_seed) * UINT64_C(0x9e3779b97f4a7c15)) >> shift);
+}
+
 /* ---- block filters ---- */
 
 void rws_shuffle(const uint8_t* restrict source, uint8_t* restrict dest, size_t n, unsigned width);
@@ -529,6 +545,7 @@ void rws_remember_literal(
   SEXP vector
 );
 bool rws_remember_reference(rws_histories* histories, uint8_t kind, const void* data, size_t size);
+bool rws_reference_is_key(const rws_histories* histories, uint8_t kind, size_t size);
 void rws_remember_context(rws_histories* histories, uint8_t kind, const void* data, size_t n);
 void rws_remember_context_indices(rws_histories* histories, const void* indices, size_t n, size_t start, size_t count);
 void rws_snapshot_payloads(rws_histories* histories);
@@ -1212,6 +1229,7 @@ typedef struct rws_reader {
   bool dictionaries; /* RWS_STR_DICT is allowed */
   rws_features block_versions;
   bool chunks;       /* zero-size marker for a chunked dictionary */
+  bool unannounced_key; /* a payload reference would be a column key, without bit 29 */
   rws_histories histories;
   rws_recycled recycled; /* of the vector being read, which holds the tables until it is read */
   SEXP find_unwrap;  /* NULL unless the header allows RWS_CUSTOM */
@@ -1403,6 +1421,7 @@ size_t rws_context_shape(rws_reader* r, rws_context_plan* shape, uint8_t kind);
 const uint32_t* rws_read_context_symbols(rws_reader* r, const rws_context_plan* shape);
 uint8_t* rws_context_bytes(const uint32_t* symbols, size_t n, size_t distinct, unsigned model, unsigned levels,
                            const uint32_t* const* ids, size_t* size);
+void rws_context_clustered_ids(uint32_t* ids, size_t count);
 void rws_read_contexts(rws_reader* r, const rws_context_plan* shape, uint8_t* data, unsigned width);
 
 size_t rws_row_shape(rws_reader* r, unsigned width, const uint8_t** source);
