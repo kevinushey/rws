@@ -59,7 +59,7 @@ hashes. The last column gives the header bits set by each encoding.
 | Integer differences | — | sampled | yes | `RWS_DELTA` | 18 |
 | Byte alignment | — | sampled | yes | `RWS_ALIGN` |  |
 | Prediction | — | sampled | yes | `RWS_PREDICT` | 22 |
-| Decimal prediction | — | sampled | sampled | `RWS_DECIMAL_PREDICTION` | 54 |
+| Decimal prediction | — | sampled | sampled | `RWS_DECIMAL_PREDICTION` | 52 |
 | Ordered doubles | — | opt-in | yes | `RWS_ORDERED` | 23 |
 | Float32 values | — | yes | yes | `RWS_FLOAT32` | 19 |
 | Float32 strides | — | sampled | sampled | `RWS_FLOAT32_STRIDES` | 19, 20 |
@@ -92,7 +92,7 @@ hashes. The last column gives the header bits set by each encoding.
 | Text prefix | — | opt-in | yes | `RWS_TEXT_PREFIX` | 9, 10 |
 | **Mixed blocks** |  |  |  |  |  |
 | Records | — | sampled | yes | `RWS_RECORDS` | 11 |
-| Adjacent columns | — | — | sampled | `RWS_ADJACENT` | 11, 52 |
+| Adjacent columns | — | — | sampled | `RWS_ADJACENT` | 11, 51 |
 | **Whole vectors** |  |  |  |  |  |
 | Equal payloads | sampled | sampled | yes | `RWS_DEDUP_PAYLOADS` | 5, 29 |
 | Transposed matrices | yes | yes | yes | `RWS_TRANSPOSE` | 29, 33 |
@@ -650,7 +650,7 @@ which we haven’t found a paper to cite.
 | Scattered changes | The Equality scheme of C3, a copy of another column with exceptions (Glas 2023, section 4.2.1) |
 | Missing masks | Storing the positions of the values that aren’t null apart from the values (Abadi 2007) |
 | Row maps, matrix selections | Storing a version of a table as a list of the records it holds, in OrpheusDB (Huang et al. 2017) |
-| Column contexts | Prediction by partial matching (Cleary and Witten 1984), with escapes and counts much as in method C (Moffat 1990); coding each column given the columns it depends on, in Squish (Gao and Parameswaran 2016); range coding (Martin 1979) with the carryless coder of Subbotin (1999); trees of cumulative counts (Fenwick 1994) |
+| Column contexts | Prediction by partial matching (Cleary and Witten 1984), with escapes and counts much as in method C (Moffat 1990); coding each column given the columns it depends on, in Squish (Gao and Parameswaran 2016); range coding (Martin 1979); trees of cumulative counts (Fenwick 1994) |
 | Column steps and differences | Differential coding (Lemire and Boytsov 2015); non-hierarchical encoding in Corra (Liu et al. 2024) |
 | Column order | Rearranging the columns of a table to compress it (Buchsbaum, Fowler and Giancarlo 2003); choosing which columns to code first, in Squish (Gao and Parameswaran 2016) |
 | Palette, string dictionaries, large dictionaries, one-column row dictionary | Dictionary encoding in column stores (Abadi et al. 2006) |
@@ -783,8 +783,6 @@ encodings themselves:
   Kipf, A. (2024). Lightweight correlation-aware table compression.
   Table Representation Learning workshop at NeurIPS 2024.
   <https://arxiv.org/abs/2410.14066>
-- Subbotin, D. (1999). Carryless rangecoder. Source code, quoted in
-  [PPMd](https://sources.debian.org/src/ppmd/9.1-13/Coder.hpp).
 - Zukowski, M., Héman, S., Nes, N. and Boncz, P. (2006). Super-scalar
   RAM-CPU cache compression. *Proceedings of the 22nd International
   Conference on Data Engineering*, 59.

@@ -20,9 +20,6 @@
 - **Rich Felker, et al.**. Copyright holder.  
   Copyright holders of musl
 
-- **Dmitry Subbotin**. Contributor.  
-  Author of the range coder that src/rws-contexts.c follows
-
 - **Austin Appleby**. Contributor.  
   Author of MurmurHash3, whose finalizer src/rws-contexts.c uses
 
