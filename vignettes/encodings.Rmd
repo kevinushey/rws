@@ -85,7 +85,7 @@ hashes. The last column gives the header bits set by each encoding.
 | Linear prediction | — | opt-in | yes | `RWS_LINEAR` | 24 |
 | Mixed radix | — | opt-in | yes | `RWS_RADIX` | 24 |
 | Derived columns | — | yes | yes | `RWS_DERIVED` | 25, 26, 27, 30, 31, 32 |
-| Three-part counts | — | sampled | opt-in | `RWS_PARTITIONS` | 25, 30, 31, 53 |
+| Three-part counts | — | sampled | opt-in | `RWS_PARTITIONS` | 25, 30, 53 |
 | Scattered changes | — | sampled | sampled | `RWS_CHANGES` | 25, 30, 31, 47 |
 | Group lookup | — | opt-in | yes | `RWS_GROUP_LOOKUP` | 22 |
 | Missing masks | — | opt-in | yes | `RWS_MISSING_MASKS` | 34 |

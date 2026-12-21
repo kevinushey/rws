@@ -63,6 +63,14 @@ test_that("a partition needs nonzero hits and three integer keys", {
   at <- blocks$payload[blocks$filter == "column"]
   at <- at[bytes[at] == as.raw(14)]
   expect_length(at, 1L)
+  # A double with the same value cannot supply an integer key or target.
+  for (j in 3:6) {
+    mixed <- value
+    mixed[[j]] <- as.double(mixed[[j]])
+    other <- rws_serialize(mixed, "balanced")
+    expect_false(has_feature(other, "partitions"))
+    expect_identical(rws_unserialize(other), mixed)
+  }
   # The single byte before the header is the payload length.
   expect_identical(bytes[at - 1L], as.raw(8L))
   changed <- value
@@ -169,4 +177,27 @@ test_that("a header-only partition predicts zero for missing and out-of-range co
   expected <- rep(c(integer(5), m, -m, 3L), 2L)
   expect_identical(rws_unserialize(block(FALSE)), list(total, a, b, expected))
   expect_error(rws_unserialize(block(TRUE)), "invalid derived column transform")
+})
+
+test_that("a partition must beat a qualifying pair over the whole block", {
+  scope_compression_test(on = c("RWS_DERIVED", "RWS_PARTITIONS"))
+  skip_if_not(packs_decimals())
+  set.seed(553)
+  n <- 8192L
+  last <- sample.int(n)
+  a <- sample.int(n)
+  total <- a + last
+  total[1L] <- total[1L] + 1L
+  # The sampled rows are all odd. Subtracting b looks perfect there
+  # but misses on every even row, whereas total - a misses only once.
+  b <- integer(n)
+  b[1L] <- 1L
+  b[seq(2L, n, 2L)] <- sample.int(n, n / 2L)
+  x <- list(total, a, b, last)
+  bytes <- rws_serialize(x, "balanced")
+  Sys.setenv(RWS_PARTITIONS = 0)
+  before <- rws_serialize(x, "balanced")
+  expect_true(has_feature(before, "sums"))
+  expect_identical(bytes, before)
+  expect_identical(rws_unserialize(bytes), x)
 })

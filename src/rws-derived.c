@@ -820,6 +820,7 @@ size_t rws_encode_sums(rws_writer* w, const uint8_t* data, size_t n, unsigned wi
   /* Try the two most recent parts against earlier totals. Reuse the
      sample and require a better match than the best pair, including
      hits on nonzero rows so unrelated sparse columns rarely qualify. */
+  unsigned total = k;
   if (w->policy.try_partitions && width == 4 && keys[0]->width == 4 && keys[1]->width == 4) {
     for (unsigned a = 2; a < k && fewest; a++) {
       if (keys[a]->width != 4)
@@ -833,9 +834,7 @@ size_t rws_encode_sums(rws_writer* w, const uint8_t* data, size_t n, unsigned wi
       }
       if (missed < fewest && hits >= 2) {
         fewest = missed;
-        method = PARTITION;
-        first = a;
-        second = 0;
+        total = a;
       }
     }
   }
@@ -843,17 +842,37 @@ size_t rws_encode_sums(rws_writer* w, const uint8_t* data, size_t n, unsigned wi
     return 0;
 
   plan p;
+  p.start = (uint32_t) start;
+  p.tables = NULL;
+  size_t size = 0;
+  if (total < k) {
+    p.method = PARTITION;
+    p.key = (uint8_t) found[total];
+    p.parameter = (uint16_t) (found[0] | (found[1] << 8));
+    p.second = keys[0];
+    p.third = keys[1];
+    size = encode(w, &p, data, n, width, dest);
+    if (!method || size == HEADER)
+      return size;
+  }
+
   p.method = (uint8_t) method;
   p.key = (uint8_t) found[first];
   p.parameter = (uint16_t) found[second];
-  p.start = (uint32_t) start;
   p.second = keys[second];
-  if (method == PARTITION) {
-    p.parameter |= (uint16_t) (found[1] << 8);
-    p.third = keys[1];
+  if (!size)
+    return encode(w, &p, data, n, width, dest);
+
+  /* A partition can miss more often outside the sample. Keep the
+     qualifying pair in contention. encode() has shuffled the codes
+     into wholes before it starts writing the frame. */
+  uint8_t* other = (uint8_t*) w->workspace.codes;
+  size_t pair = encode(w, &p, data, n, width, other);
+  if (pair && pair <= size) {
+    memcpy(dest, other, pair);
+    return pair;
   }
-  p.tables = NULL;
-  return encode(w, &p, data, n, width, dest);
+  return size;
 }
 
 /* The 'index'-th of a sequence of positions below 'size' that no shape of
