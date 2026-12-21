@@ -135,16 +135,22 @@ if(R_EXECUTABLE)
         NO_DEFAULT_PATH
       )
 
-      if(_r_dll)
+      # dumpbin is Microsoft's linker's /dump, which lld-link, the linker of
+      # clang-cl, does not have.
+      get_filename_component(_r_linker_dir "${CMAKE_LINKER}" DIRECTORY)
+      find_program(_r_dumpbin NAMES dumpbin HINTS "${_r_linker_dir}")
+
+      if(_r_dll AND _r_dumpbin)
         execute_process(
-          COMMAND "${CMAKE_LINKER}" /dump /nologo /exports "${_r_dll}"
+          COMMAND "${_r_dumpbin}" /nologo /exports "${_r_dll}"
           OUTPUT_VARIABLE _r_exports
           RESULT_VARIABLE _r_result
         )
 
         # an export is a line of an ordinal, a hint, an address and a name
         string(REGEX MATCHALL "\n +[0-9]+ +[0-9A-F]+ +[0-9A-F]+ +[^ \r\n=]+" _r_exports "${_r_exports}")
-        set(_r_def "EXPORTS\n")
+        # lib names the DLL after the import library, and llvm-lib not at all
+        set(_r_def "LIBRARY R.dll\nEXPORTS\n")
         foreach(_r_export IN LISTS _r_exports)
           string(REGEX REPLACE ".* " "" _r_export "${_r_export}")
           string(APPEND _r_def "  ${_r_export}\n")
@@ -167,6 +173,8 @@ if(R_EXECUTABLE)
       endif()
 
       unset(_r_dll CACHE)
+      unset(_r_dumpbin CACHE)
+      unset(_r_linker_dir)
       unset(_r_exports)
       unset(_r_def)
       unset(_r_import)

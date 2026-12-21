@@ -81,7 +81,10 @@ if(_rws_test_count GREATER 1)
 endif()
 
 # The bundled Zstandard must stay private to the library; see src/rws-zstd.c.
-if(CMAKE_NM AND NOT BUILD_SHARED_LIBS)
+# Not for MSVC's ABI, whose objects define string literals, constants and
+# the C library's inline functions under names of their own. clang-cl has
+# an nm to list them; cl has none.
+if(CMAKE_NM AND NOT BUILD_SHARED_LIBS AND NOT MSVC)
   add_test(
     NAME rws-symbols
     COMMAND
