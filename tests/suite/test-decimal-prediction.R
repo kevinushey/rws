@@ -32,7 +32,15 @@ test_that("decimal differences preserve special bits and decline unsupported blo
     expect_true(has_feature(bytes, "decimal_prediction"))
     expect_true(identical(writeBin(x, raw()), writeBin(rws_unserialize(bytes), raw())))
   }
-  for (x in list(digits, (digits + 3e9) / 100, replace(digits / 100, 1:2, c(NA_real_, nan)))) {
+  # A scale of zero, a scaled integer outside the range, the reserved
+  # missing code as a regular value, or two distinct special patterns.
+  unsupported <- list(
+    as.double(digits),
+    (digits + 3e9) / 100,
+    replace(digits / 100, 11L, -(2^31) / 100),
+    replace(digits / 100, 1:2, c(NA_real_, nan))
+  )
+  for (x in unsupported) {
     bytes <- rws_serialize(x, "compact")
     expect_false(has_feature(bytes, "decimal_prediction"))
     expect_true(identical(writeBin(x, raw()), writeBin(rws_unserialize(bytes), raw())))
