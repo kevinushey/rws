@@ -473,6 +473,19 @@ test_that("replayed QR matrices require exact arithmetic", {
   expect_error(rws_read(fixture_path("qr")), "cannot be read exactly")
 })
 
+test_that("a processor without fused instructions reads QR matrices whose steps were fused", {
+  skip_if_not(replays_qr())
+  expected <- read_fixture("qr")
+  scope_fused_steps("software")
+  for (out in read_fixture("qr"))
+    expect_true(identical(out, expected[[1L]], num.eq = FALSE, single.NA = FALSE))
+
+  # where fma() rounds twice, the matrix whose steps were fused is refused,
+  # and with it the file
+  scope_fused_steps("twice")
+  expect_error(rws_read(fixture_path("qr")), "cannot be read exactly")
+})
+
 test_that("QR matrices are replayed with either rounding, with scales and with a correction", {
   skip_if_not(replays_qr())
   file <- fixture_path("qr")

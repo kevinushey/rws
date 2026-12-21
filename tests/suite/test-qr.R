@@ -24,6 +24,14 @@ all_replayed <- function(bytes, rows, columns) {
   replayed_as(bytes, rows, rep(1, columns))
 }
 
+# The flags of each replayed matrix of 'rows' rows and 'columns' columns in
+# 'bytes', from a block that is stored as it is, as for replayed_as().
+replay_flags <- function(bytes, rows, columns) {
+  layout <- c(as.raw(c(245, rep(255, 8), 1)), varints(c(rows, columns)))
+  at <- grepRaw(layout, bytes, fixed = TRUE, all = TRUE)
+  as.integer(bytes[at + length(layout)])
+}
+
 # What the matrix of a fit that this session's BLAS computed comes to:
 # replayed, in less than 'share' of the bytes it took, where the BLAS is
 # R's own, and no more bytes than it took where it is another.
@@ -742,8 +750,107 @@ test_that("the shape, flags, columns and corrections of a replayed matrix are ch
   expect_error(rws_unserialize(with_digest(short)))
 })
 
+# 'n' doubles of random signs and mantissas, times powers of two from
+# 'exponents'.
+doubles_at <- function(n, exponents) {
+  mantissa <- 1 + (runif(n) + runif(n) * 2^-32) %% 1
+  sample(c(-1, 1), n, TRUE) * mantissa * 2^sample(exponents, n, TRUE)
+}
+
+# fma() of each element, as the fused steps compute it.
+fused_fma <- function(x, y, z) .Call(rws:::r_rws_qr_fma, x, y, z)
+
+test_that("a processor without fused instructions computes them exactly in software", {
+  skip_if_not(qr_roundings()[["once"]])
+  set.seed(554)
+  n <- 20000L
+  bits <- function(n) readBin(as.raw(sample.int(256L, 8L * n, TRUE) - 1L), "double", n)
+  near <- function(n) doubles_at(n, -40:40)
+  x <- c(bits(n), near(n), near(n), doubles_at(n, -600:-500), doubles_at(n, -540:-500), near(n))
+  y <- c(bits(n), near(n), near(n), doubles_at(n, -600:-500), doubles_at(n, -540:-530), near(n))
+  z <- c(
+    bits(n), near(n),
+    # products less what rounding left out of them, a few ulps either way
+    -(x * y)[2L * n + seq_len(n)] * (1 + sample(-4:4, n, TRUE) * 2^-52),
+    # products that round to zero, of either sign, and zeros of either sign
+    sample(c(-0, 0), n, TRUE),
+    # results below the least normal double
+    doubles_at(n, -1074:-1030),
+    # half an ulp of the product, which only an exact product rounds right
+    sign(x * y)[5L * n + seq_len(n)] * 2^(floor(log2(abs(x * y)))[5L * n + seq_len(n)] - 53)
+  )
+  # what model matrices and the scalars of their steps are like
+  x <- c(x, round(runif(n, -100, 100), 2), 1 + (1:4) * 2^-52)
+  y <- c(y, sample(-1000:1000, n, TRUE) / 7, 1 + (1:4) * 2^-52)
+  z <- c(z, runif(n, -1e4, 1e4), (1:4) * 2^-53)
+
+  native <- fused_fma(x, y, z)
+  scope_fused_steps("software")
+  software <- fused_fma(x, y, z)
+  nan <- is.nan(native)
+  expect_identical(is.nan(software), nan)
+  expect_true(same_bits(software[!nan], native[!nan]))
+  expect_true(same_bits(fused_fma(-2^-600, 2^-600, 0), -0))
+  expect_identical(fused_fma(1 + 2^-52, 1 + 2^-52, 2^-53), 1 + 3 * 2^-52)
+})
+
+test_that("a processor without fused instructions writes and reads every replay", {
+  skip_if_not(replays_qr())
+  scope_envvars(compression_switches)
+  plain <- fixture_qr()$plain
+  set.seed(554)
+  n <- 5000L
+  k <- sample.int(1000L, n, TRUE)
+  native <- qr(cbind(1, k %% 2L, k %% 7L, round(runif(n, 0, 50), 2)))$qr
+  x <- list(plain, native)
+  expected <- rws_serialize(x, "compact")
+  expect_true(has_replay(expected))
+
+  scope_fused_steps("software")
+  expect_true(replays_qr())
+  expect_identical(rws_serialize(x, "compact"), expected)
+  expect_true(same_bits(rws_unserialize(expected), x))
+  e <- 2^-52
+  expect_identical(rws_unserialize(qr_stream(1)), c(-1, 0.5, 1 + e, 2, 4, 7, -1, 1 + 3 * e, c(0.5, -1) + (1 + e) * c(2, 4)))
+})
+
+test_that("a machine whose fused steps round twice replays only steps that round twice", {
+  skip_if_not(replays_qr())
+  scope_envvars(compression_switches)
+  e <- 2^-52
+  lower <- c(1 + e, 2, 4)
+  rest <- c(0.5, -1) + (1 + e) * lower[2:3]
+
+  # steps that round twice, in R's arithmetic, and those of qr(), which
+  # R's own BLAS fuses on arm64
+  plain <- fixture_qr()$plain
+  set.seed(554)
+  n <- 5000L
+  k <- sample.int(1000L, n, TRUE)
+  native <- qr(cbind(1, k %% 2L, k %% 7L, round(runif(n, 0, 50), 2)))$qr
+
+  scope_fused_steps("twice")
+  expect_identical(qr_roundings(), c(twice = TRUE, once = FALSE))
+  expect_false(replays_qr())
+
+  # A stream says which way its steps round, and only that loop is needed.
+  expect_identical(rws_unserialize(qr_stream(0)), c(-1, 0.5, lower, 7, -1, 1 + 2 * e, rest))
+  expect_error(rws_unserialize(qr_stream(1)), "cannot be read exactly")
+
+  # The writer never replays fused steps here: a reader whose fma() is
+  # exact would compute other bits from them than this writer did.
+  bytes <- rws_serialize(plain, "compact")
+  expect_identical(replay_flags(bytes, nrow(plain), ncol(plain)), 0L)
+  expect_true(same_bits(rws_unserialize(bytes), plain))
+  bytes <- rws_serialize(native, "compact")
+  expect_true(all(replay_flags(bytes, n, 4L) == 0L))
+  expect_true(same_bits(rws_unserialize(bytes), native))
+  .Call(rws:::r_rws_qr_test_fused, 0L)
+  expect_true(same_bits(rws_unserialize(bytes), native))
+})
+
 test_that("a replayed matrix requires exact arithmetic", {
-  skip_if(replays_qr())
+  skip_if(any(qr_roundings()))
   expect_error(rws_unserialize(qr_stream()), "cannot be read exactly")
   m <- fixture_qr()$plain
   expect_false(has_replay(rws_serialize(m, "compact")))

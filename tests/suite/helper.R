@@ -269,10 +269,25 @@ packs_decimals <- function() {
   .Call(rws:::r_rws_exact_division)
 }
 
-# Whether this build replays QR matrices: its arithmetic is exact, and so
-# are both ways of rounding a step.
+# Whether this build replays QR matrices whose steps round twice, and
+# those whose steps round once: its arithmetic is exact, and so is the loop
+# that rounds that way.
+qr_roundings <- function() {
+  setNames(.Call(rws:::r_rws_qr_exact), c("twice", "once"))
+}
+
+# Whether this build replays every QR matrix, whichever way its steps round.
 replays_qr <- function() {
-  .Call(rws:::r_rws_qr_exact)
+  all(qr_roundings())
+}
+
+# Makes the fused steps of a replay, until 'frame' ends, those of a
+# processor without FMA instructions ("software"), or those of one whose C
+# library's fma() rounds twice ("twice").
+scope_fused_steps <- function(loops = c("software", "twice"), frame = parent.frame()) {
+  value <- match(match.arg(loops), c("native", "software", "twice")) - 1L
+  before <- .Call(rws:::r_rws_qr_test_fused, value)
+  do.call(on.exit, list(call(".Call", rws:::r_rws_qr_test_fused, before), TRUE, FALSE), envir = frame)
 }
 
 # Whether the fits of this session are computed by R's own BLAS, which

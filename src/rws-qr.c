@@ -78,15 +78,10 @@ typedef void (*axpy_fn)(double* y, const double* x, double t, size_t n);
    that a column's steps read each earlier column from the cache once. */
 #define STEP_ROWS 1024
 
-static void axpy_fused(double* y, const double* x, double t, size_t n)
-{
-  for (size_t i = 0; i < n; i++)
-    y[i] = fma(t, x[i], y[i]);
-}
-
 /* Without fused instructions to compile to, fma() is a call for every
-   element, into a C library that may compute it in software. Compile the
-   loop for them anyway and take it where the processor has them. */
+   element, into a C library that may compute it in software, and not
+   correctly rounded. Compile the loop for them anyway and take it where
+   the processor has them, and soft_fma() where it does not. */
 #if (defined(__x86_64__) || defined(__i386__)) && defined(__GNUC__) && !defined(__FMA__)
 # define RWS_QR_FMA_TARGET 1
 # include <cpuid.h>
@@ -117,16 +112,281 @@ static bool has_fma(void)
   __asm__("xgetbv" : "=a"(low), "=d"(high) : "c"(0));
   return (low & 0x6) == 0x6;
 }
+#else
+static void axpy_fused(double* y, const double* x, double t, size_t n)
+{
+  for (size_t i = 0; i < n; i++)
+    y[i] = fma(t, x[i], y[i]);
+}
 #endif
 
-static axpy_fn fused_steps(void)
-{
-#ifdef RWS_QR_FMA_TARGET
-  if (has_fma())
-    return axpy_fused_target;
+/*
+ * fma() for processors without the instructions. A C library computes it
+ * in software there, and not always correctly rounded: mingw-w64's, which
+ * Rtools links, rounds twice, and UCRT's gives +0 for a product that
+ * rounds to -0 plus +0, which the check in exact_steps() cannot see. This
+ * is musl's fma() and scalbn() (see inst/COPYRIGHTS), with names of our
+ * own, its 64-bit count of leading zeros, and the parentheses and casts
+ * that compilers warn without. Each operation in it rounds by itself, as in musl: a compiler that
+ * fused x * y + z would be computing some results with the instruction.
+ */
+#if defined(__clang__)
+# pragma clang fp contract(off)
 #endif
-  return axpy_fused;
+#if defined(__GNUC__) && !defined(__clang__)
+# define SOFT_APART __attribute__((optimize("fp-contract=off")))
+#else
+# define SOFT_APART
+#endif
+
+struct soft_num {
+  uint64_t m;
+  int e;
+  int sign;
+};
+
+#define SOFT_ZEROINFNAN (0x7ff - 0x3ff - 52 - 1)
+
+static uint64_t soft_bits(double x)
+{
+  uint64_t bits;
+  memcpy(&bits, &x, 8);
+  return bits;
 }
+
+static struct soft_num soft_normalize(double x)
+{
+  uint64_t ix = soft_bits(x);
+  int e = ix >> 52;
+  int sign = e & 0x800;
+  e &= 0x7ff;
+  if (!e) {
+    ix = soft_bits(x * 0x1p63);
+    e = ix >> 52 & 0x7ff;
+    e = e ? e - 63 : 0x800;
+  }
+  ix &= (1ull << 52) - 1;
+  ix |= 1ull << 52;
+  ix <<= 1;
+  e -= 0x3ff + 52 + 1;
+  return (struct soft_num) { ix, e, sign };
+}
+
+static void soft_mul(uint64_t* hi, uint64_t* lo, uint64_t x, uint64_t y)
+{
+  uint64_t t1, t2, t3;
+  uint64_t xlo = (uint32_t) x, xhi = x >> 32;
+  uint64_t ylo = (uint32_t) y, yhi = y >> 32;
+
+  t1 = xlo * ylo;
+  t2 = xlo * yhi + xhi * ylo;
+  t3 = xhi * yhi;
+  *lo = t1 + (t2 << 32);
+  *hi = t3 + (t2 >> 32) + (t1 > *lo);
+}
+
+/* 'x' is not zero. */
+static int soft_clz(uint64_t x)
+{
+#if defined(__GNUC__)
+  return __builtin_clzll(x);
+#else
+  int n = 0;
+  for (; !(x >> 63); x <<= 1)
+    n++;
+  return n;
+#endif
+}
+
+static double soft_scalbn(double x, int n)
+{
+  double y = x;
+  if (n > 1023) {
+    y *= 0x1p1023;
+    n -= 1023;
+    if (n > 1023) {
+      y *= 0x1p1023;
+      n -= 1023;
+      if (n > 1023)
+        n = 1023;
+    }
+  } else if (n < -1022) {
+    /* make sure final n < -53 to avoid double
+       rounding in the subnormal range */
+    y *= 0x1p-1022 * 0x1p53;
+    n += 1022 - 53;
+    if (n < -1022) {
+      y *= 0x1p-1022 * 0x1p53;
+      n += 1022 - 53;
+      if (n < -1022)
+        n = -1022;
+    }
+  }
+  uint64_t bits = (uint64_t) (0x3ff + n) << 52;
+  double scale;
+  memcpy(&scale, &bits, 8);
+  return y * scale;
+}
+
+SOFT_APART
+static double soft_fma(double x, double y, double z)
+{
+  /* normalize so top 10bits and last bit are 0 */
+  struct soft_num nx, ny, nz;
+  nx = soft_normalize(x);
+  ny = soft_normalize(y);
+  nz = soft_normalize(z);
+
+  if (nx.e >= SOFT_ZEROINFNAN || ny.e >= SOFT_ZEROINFNAN)
+    return x * y + z;
+  if (nz.e >= SOFT_ZEROINFNAN) {
+    if (nz.e > SOFT_ZEROINFNAN) /* z==0 */
+      return x * y;
+    return z;
+  }
+
+  /* mul: r = x*y */
+  uint64_t rhi, rlo, zhi, zlo;
+  soft_mul(&rhi, &rlo, nx.m, ny.m);
+  /* either top 20 or 21 bits of rhi and last 2 bits of rlo are 0 */
+
+  /* align exponents */
+  int e = nx.e + ny.e;
+  int d = nz.e - e;
+  /* shift bits z<<=kz, r>>=kr, so kz+kr == d, set e = e+kr (== ez-kz) */
+  if (d > 0) {
+    if (d < 64) {
+      zlo = nz.m << d;
+      zhi = nz.m >> (64 - d);
+    } else {
+      zlo = 0;
+      zhi = nz.m;
+      e = nz.e - 64;
+      d -= 64;
+      if (d == 0) {
+      } else if (d < 64) {
+        rlo = rhi << (64 - d) | rlo >> d | !!(rlo << (64 - d));
+        rhi = rhi >> d;
+      } else {
+        rlo = 1;
+        rhi = 0;
+      }
+    }
+  } else {
+    zhi = 0;
+    d = -d;
+    if (d == 0) {
+      zlo = nz.m;
+    } else if (d < 64) {
+      zlo = nz.m >> d | !!(nz.m << (64 - d));
+    } else {
+      zlo = 1;
+    }
+  }
+
+  /* add */
+  int sign = nx.sign ^ ny.sign;
+  int samesign = !(sign ^ nz.sign);
+  int nonzero = 1;
+  if (samesign) {
+    /* r += z */
+    rlo += zlo;
+    rhi += zhi + (rlo < zlo);
+  } else {
+    /* r -= z */
+    uint64_t t = rlo;
+    rlo -= zlo;
+    rhi = rhi - zhi - (t < rlo);
+    if (rhi >> 63) {
+      rlo = 0 - rlo;
+      rhi = 0 - rhi - !!rlo;
+      sign = !sign;
+    }
+    nonzero = !!rhi;
+  }
+
+  /* set rhi to top 63bit of the result (last bit is sticky) */
+  if (nonzero) {
+    e += 64;
+    d = soft_clz(rhi) - 1;
+    /* note: d > 0 */
+    rhi = rhi << d | rlo >> (64 - d) | !!(rlo << d);
+  } else if (rlo) {
+    d = soft_clz(rlo) - 1;
+    if (d < 0)
+      rhi = rlo >> 1 | (rlo & 1);
+    else
+      rhi = rlo << d;
+  } else {
+    /* exact +-0 */
+    return x * y + z;
+  }
+  e -= d;
+
+  /* convert to double */
+  int64_t i = rhi; /* i is in [1<<62,(1<<63)-1] */
+  if (sign)
+    i = -i;
+  double r = (double) i; /* |r| is in [0x1p62,0x1p63] */
+
+  if (e < -1022 - 62) {
+    /* result is subnormal before rounding */
+    if (e == -1022 - 63) {
+      double c = 0x1p63;
+      if (sign)
+        c = -c;
+      if (r == c) {
+        /* min normal after rounding, underflow depends
+           on arch behaviour which can be imitated by
+           a double to float conversion */
+        float fltmin = (float) (0x0.ffffff8p-63 * FLT_MIN * r);
+        return DBL_MIN / FLT_MIN * fltmin;
+      }
+      /* one bit is lost when scaled, add another top bit to
+         only round once at conversion if it is inexact */
+      if (rhi << 53) {
+        i = rhi >> 1 | (rhi & 1) | 1ull << 62;
+        if (sign)
+          i = -i;
+        r = (double) i;
+        r = 2 * r - c; /* remove top bit */
+
+        /* raise underflow portably, such that it
+           cannot be optimized away */
+        {
+          double tiny = DBL_MIN / FLT_MIN * r;
+          r += (double) (tiny * tiny) * (r - r);
+        }
+      }
+    } else {
+      /* only round once when scaled */
+      d = 10;
+      i = (rhi >> d | !!(rhi << (64 - d))) << d;
+      if (sign)
+        i = -i;
+      r = (double) i;
+    }
+  }
+  return soft_scalbn(r, e);
+}
+
+SOFT_APART
+static void axpy_fused_soft(double* y, const double* x, double t, size_t n)
+{
+  for (size_t i = 0; i < n; i++)
+    y[i] = soft_fma(t, x[i], y[i]);
+}
+
+SOFT_APART
+static double dot_fused_soft(const double* x, const double* y, size_t n, double sum)
+{
+  for (size_t i = 0; i < n; i++)
+    sum = soft_fma(x[i], y[i], sum);
+  return sum;
+}
+#if defined(__clang__)
+# pragma clang fp contract(on)
+#endif
 
 /* The product is rounded before it is added. A compiler that fuses the two
    does so within an expression, which a product kept in memory between two
@@ -183,13 +443,6 @@ static double kept_element(double x, double reciprocal)
 # pragma clang fp contract(on)
 #endif
 
-static double dot_fused(const double* x, const double* y, size_t n, double sum)
-{
-  for (size_t i = 0; i < n; i++)
-    sum = fma(x[i], y[i], sum);
-  return sum;
-}
-
 #ifdef RWS_QR_FMA_TARGET
 __attribute__((target("fma")))
 static double dot_fused_target(const double* x, const double* y, size_t n, double sum)
@@ -198,53 +451,102 @@ static double dot_fused_target(const double* x, const double* y, size_t n, doubl
     sum = __builtin_fma(x[i], y[i], sum);
   return sum;
 }
+#else
+static double dot_fused(const double* x, const double* y, size_t n, double sum)
+{
+  for (size_t i = 0; i < n; i++)
+    sum = fma(x[i], y[i], sum);
+  return sum;
+}
 #endif
+
+/* Set by tests, to see on any machine what one reads and writes whose
+   processor has no fused instructions, or whose fma() rounds twice: the
+   fused loops are then the software ones, or the separate ones. */
+static rws_qr_fused fused_test = RWS_QR_FUSED_NATIVE;
+
+rws_qr_fused rws_qr_test_fused(rws_qr_fused loops)
+{
+  rws_qr_fused before = fused_test;
+  fused_test = loops;
+  return before;
+}
+
+static axpy_fn fused_steps(void)
+{
+  if (fused_test == RWS_QR_FUSED_SOFTWARE)
+    return axpy_fused_soft;
+  if (fused_test == RWS_QR_FUSED_TWICE)
+    return axpy_separate;
+#ifdef RWS_QR_FMA_TARGET
+  return has_fma() ? axpy_fused_target : axpy_fused_soft;
+#else
+  return axpy_fused;
+#endif
+}
 
 static dot_fn fused_dots(void)
 {
+  if (fused_test == RWS_QR_FUSED_SOFTWARE)
+    return dot_fused_soft;
+  if (fused_test == RWS_QR_FUSED_TWICE)
+    return dot_separate;
 #ifdef RWS_QR_FMA_TARGET
-  if (has_fma())
-    return dot_fused_target;
-#endif
+  return has_fma() ? dot_fused_target : dot_fused_soft;
+#else
   return dot_fused;
+#endif
+}
+
+/* For tests: fma() of each element, as the fused steps compute it. */
+void rws_qr_fma(const double* x, const double* y, const double* z, double* out, size_t n)
+{
+  axpy_fn steps = fused_steps();
+  for (size_t i = 0; i < n; i++) {
+    out[i] = z[i];
+    steps(&out[i], &y[i], x[i], 1);
+  }
 }
 
 /*
- * Whether the two loops round as their names say, here and now: a compiler
- * option can fuse the separate one, a C library can compute fma() through
- * a wider type and round twice, and other code can have changed the
- * rounding mode. (1 + e) * (1 + e) + e / 2 for e = DBL_EPSILON is just over
- * halfway between 1 + 2e and 1 + 3e, which only an exact product can tell.
+ * Whether 'axpy' rounds a step as 'fused' says, here and now: a compiler
+ * option can fuse the separate loop, and a C library can compute fma()
+ * through a wider type and round twice, as mingw-w64's does. Other code
+ * can have changed the rounding mode, which rws_exact_division() sees.
+ * (1 + e) * (1 + e) + e / 2 for e = DBL_EPSILON is just over halfway
+ * between 1 + 2e and 1 + 3e, which only an exact product can tell.
  * Enough elements for vector instructions and a scalar tail.
+ *
+ * Each loop is checked by itself, as a machine can have one and not the
+ * other: a stream needs only the one its flag names.
  */
-static bool exact_steps(axpy_fn fused)
+static bool exact_steps(axpy_fn axpy, bool fused)
 {
   volatile double tiny = DBL_MIN;
   if (!rws_exact_division() || !(tiny * 0.5 > 0))
     return false;
 
   enum { count = 35 };
-  double x[count], y[count], z[count];
+  double x[count], y[count];
   for (size_t i = 0; i < count; i++) {
     x[i] = 1 + DBL_EPSILON;
-    y[i] = z[i] = DBL_EPSILON / 2;
+    y[i] = DBL_EPSILON / 2;
   }
 
-  axpy_fn volatile together = fused;
-  axpy_fn volatile apart = axpy_separate;
+  axpy_fn volatile steps = axpy;
   volatile double t = 1 + DBL_EPSILON;
-  together(y, x, t, count);
-  apart(z, x, t, count);
+  steps(y, x, t, count);
+  double expected = fused ? 1 + 3 * DBL_EPSILON : 1 + 2 * DBL_EPSILON;
   for (size_t i = 0; i < count; i++) {
-    if (y[i] != 1 + 3 * DBL_EPSILON || z[i] != 1 + 2 * DBL_EPSILON)
+    if (y[i] != expected)
       return false;
   }
   return true;
 }
 
-bool rws_qr_exact(void)
+bool rws_qr_exact(bool fused)
 {
-  return exact_steps(fused_steps());
+  return fused ? exact_steps(fused_steps(), true) : exact_steps(axpy_separate, false);
 }
 
 /*
@@ -345,8 +647,8 @@ void rws_read_qr(rws_reader* r, double* data, size_t n, size_t rows)
       n_scalars += k;
   }
 
-  axpy_fn fused = fused_steps();
-  axpy_fn axpy = flags & RWS_QR_FUSED ? fused : axpy_separate;
+  bool fused = flags & RWS_QR_FUSED;
+  axpy_fn axpy = fused ? fused_steps() : axpy_separate;
 
   SEXP top_ = PROTECT(Rf_allocVector(REALSXP, (R_xlen_t) (p * p)));
   SEXP scalars_ = PROTECT(Rf_allocVector(REALSXP, (R_xlen_t) n_scalars));
@@ -374,7 +676,7 @@ void rws_read_qr(rws_reader* r, double* data, size_t n, size_t rows)
     /* For each column, and not once: reading one can look for an
        interrupt, and the event handlers that run then can change the
        rounding mode. Nothing runs between here and the last step. */
-    if (!exact_steps(fused))
+    if (!exact_steps(axpy, fused))
       Rf_error("rws: input holds numbers in a form that cannot be read exactly on this platform");
 
     if (flags & RWS_QR_SCALED) {
@@ -1488,8 +1790,9 @@ static bool scaled_fit(qr_work* work, qr_plan* plan)
 }
 
 /* The trial of rws_plan_qr(), which leaves the writer's prediction to its
-   caller to put back. */
-static size_t plan_qr(rws_writer* w, qr_plan* plan, qr_work* work)
+   caller to put back. 'exact' says which ways of rounding a step this
+   machine replays exactly: [0] twice, [1] once. */
+static size_t plan_qr(rws_writer* w, qr_plan* plan, qr_work* work, const bool exact[2])
 {
   size_t rows = work->rows, columns = work->columns, below = work->below;
   for (size_t k = 0; k < columns; k++) {
@@ -1497,11 +1800,12 @@ static size_t plan_qr(rws_writer* w, qr_plan* plan, qr_work* work)
     plan->reciprocal[k] = isfinite(reciprocal) ? reciprocal : 0;
   }
 
-  /* what R's own BLAS does, until a column says otherwise */
+  /* what R's own BLAS does, until a column says otherwise, if this
+     machine replays it */
 #if defined(__aarch64__)
-  plan->fused = true;
+  plan->fused = exact[1];
 #else
-  plan->fused = false;
+  plan->fused = !exact[0];
 #endif
   plan->scaled = scaled_fit(work, plan);
   if (!take_sample(work, plan->scaled))
@@ -1512,10 +1816,11 @@ static size_t plan_qr(rws_writer* w, qr_plan* plan, qr_work* work)
      row with two candidates which one suits more columns. It starts over
      once, if a column shows that the writer's BLAS rounds a step the other
      way: the columns before that one fit both, but not with one set of
-     scalars. */
+     scalars. A way that this machine does not replay is never tried, as
+     a reader would compute other bits from it than this writer's. */
   const double* scale = plan->scaled ? work->low : NULL;
   size_t tolerated = work->n_sample / CORRECTION_SHARE;
-  bool chosen = false;
+  bool chosen = !exact[!plan->fused];
   size_t replayed = 0, size = 0;
   for (bool again = true; again;) {
     again = false;
@@ -1625,8 +1930,9 @@ size_t rws_plan_qr(rws_writer* w, const double* qr, size_t n, size_t rows, size_
     return SIZE_MAX;
 
   /* Most matrices end here, before anything is allocated for them. */
+  bool exact[2] = { rws_qr_exact(false), rws_qr_exact(true) };
   double aux[RWS_QR_MAX_COLUMNS];
-  if (!exact_steps(fused_steps()) || !reflections(qr, rows, columns, aux))
+  if (!(exact[0] || exact[1]) || !reflections(qr, rows, columns, aux))
     return SIZE_MAX;
 
   qr_plan* plan = plan_at(rws_writer_plan(w, plan_size(rows, columns)), rows, columns);
@@ -1635,7 +1941,7 @@ size_t rws_plan_qr(rws_writer* w, const double* qr, size_t n, size_t rows, size_
   rws_prediction matrix = w->prediction;
   qr_work work;
   work_at(&work, w, &matrix, qr, rows, columns, true);
-  size_t size = plan_qr(w, plan, &work);
+  size_t size = plan_qr(w, plan, &work, exact);
   w->prediction = matrix;
   if (size == SIZE_MAX)
     return SIZE_MAX;

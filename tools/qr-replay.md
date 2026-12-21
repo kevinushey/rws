@@ -153,14 +153,21 @@ with as many coefficients takes.
 - In a fit of less than full rank, `dqrdc2` moves the columns it
   rejects to the end. The columns before them are replayed, and the
   moved ones are written as they are.
-- Both loops must round as IEEE 754 says: a fused step with one
-  rounding, the other with two. The writer and the reader check their
-  own loops on a product that only exact arithmetic gets right. A build
-  that fails the check, as one with fast-math or with a C library that
-  computes `fma()` through a wider type can, does not write the layout
-  and refuses to read it. On x86-64 the fused loop is compiled for FMA
-  instructions and used where the processor has them. Without them it
-  calls the C library's `fma()` for each element.
+- A loop must round as IEEE 754 says: a fused step with one rounding,
+  the other with two. The writer and the reader check each of their own
+  loops on a product that only exact arithmetic gets right. A reader
+  checks the one that the stream's flag names, and refuses the matrix
+  if it fails. A writer tries only the ways of rounding whose loops
+  pass, and does not write the layout if neither does, as with
+  fast-math. On x86-64 the fused loop is compiled for FMA instructions
+  and used where the processor has them, which it asks at run time.
+  Without them it uses a copy of musl's `fma()`, not the C library's:
+  mingw-w64's, which Rtools links, rounds twice, and UCRT's gives +0
+  for a product that rounds to -0 plus +0, which the check cannot see.
+  The copy matched the FMA instruction on 2.5 billion triples on arm64
+  and 1.5 billion on x86-64 Windows. It is about 40 times slower:
+  reading the matrix of a fit of a million rows and ten columns took
+  0.43 s, against 0.011 s with the instruction.
 - Where the scalars are not pinned, they are not always found: in a fit
   with scales, and after a column that is not known. Least squares gives
   them to within a few units in the last place, and the search that
