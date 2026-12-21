@@ -19,7 +19,7 @@ static void allocate_index(rws_row_map* map, size_t n)
 {
   uint32_t* index = realloc(map->index, n * sizeof(uint32_t));
   if (!index)
-    Rf_error("rws: cannot allocate row map");
+    rws_no_memory("rws: cannot allocate row map");
   map->index = index;
 }
 

@@ -527,7 +527,7 @@ static void remember_dictionary(rws_histories* h, const uint8_t* values, size_t 
   rws_column_dictionary* d = &h->dictionaries[h->next_dictionary];
   uint8_t* copy = realloc(d->values, bytes);
   if (!copy)
-    Rf_error("rws: cannot allocate column dictionary");
+    rws_no_memory("rws: cannot allocate column dictionary");
   *d = (rws_column_dictionary) { copy, count, width };
   memcpy(copy, values, bytes);
   h->next_dictionary = (h->next_dictionary + 1) % RWS_DICTIONARY_SLOTS;

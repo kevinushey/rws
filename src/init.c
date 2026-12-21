@@ -40,7 +40,7 @@ static rws_compression as_compression(SEXP compress)
 
 static SEXP r_rws_save(SEXP env, SEXP path, SEXP compress)
 {
-  return rws_write_to(env, as_path(path), RWS_CONTENT_WORKSPACE, as_compression(compress));
+  return rws_write_to(env, as_path(path), RWS_CONTENT_WORKSPACE, as_compression(compress), true);
 }
 
 static SEXP r_rws_load(SEXP path, SEXP env)
@@ -50,7 +50,7 @@ static SEXP r_rws_load(SEXP path, SEXP env)
 
 static SEXP r_rws_write(SEXP object, SEXP path, SEXP compress)
 {
-  return rws_write_to(object, as_path(path), RWS_CONTENT_OBJECT, as_compression(compress));
+  return rws_write_to(object, as_path(path), RWS_CONTENT_OBJECT, as_compression(compress), true);
 }
 
 static SEXP r_rws_read(SEXP path)
@@ -60,7 +60,7 @@ static SEXP r_rws_read(SEXP path)
 
 static SEXP r_rws_serialize(SEXP object, SEXP compress)
 {
-  return rws_write_to(object, NULL, RWS_CONTENT_OBJECT, as_compression(compress));
+  return rws_write_to(object, NULL, RWS_CONTENT_OBJECT, as_compression(compress), false);
 }
 
 static SEXP r_rws_unserialize(SEXP bytes)
@@ -305,6 +305,12 @@ static SEXP r_rws_serialize_interrupted(SEXP object, SEXP compress, SEXP suspend
   return result;
 }
 
+/* Fails as an allocation in C does, for a wrapper method to call. */
+static SEXP r_rws_no_memory(void)
+{
+  rws_no_memory("rws: cannot allocate %s", "memory for a test");
+}
+
 /* An object of type "object" without the S4 bit, as S7 creates. */
 static SEXP r_rws_bare_object(void)
 {
@@ -435,6 +441,7 @@ typedef struct borrowed_call {
   SEXP object;
   double size;
   double copied;
+  double tables[3];
 } borrowed_call;
 
 static SEXP borrowed_body(void* data)
@@ -447,6 +454,9 @@ static SEXP borrowed_body(void* data)
   rws_write_object(w, call->object);
   call->size = (double) w->borrowed_size;
   call->copied = (double) w->histories.copied;
+  call->tables[0] = (double) w->table.count;
+  call->tables[1] = (double) w->table.capacity;
+  call->tables[2] = (double) w->pinned_strings.pins.capacity;
   if (w->stats != NULL) {
     rws_put_u8(w, RWS_END);
     rws_writer_flush(w, 1);
@@ -487,6 +497,21 @@ static SEXP r_rws_history_copies(SEXP object, SEXP compress)
 
   R_UnwindProtect(borrowed_body, &call, borrowed_cleanup, &call, NULL);
   return Rf_ScalarReal(call.copied);
+}
+
+/* How many objects and strings have ids once an object is written, the
+   slots of their table, and the room in the list of new strings. */
+static SEXP r_rws_table_sizes(SEXP object, SEXP compress)
+{
+  borrowed_call call;
+  memset(&call, 0, sizeof(call));
+  call.object = object;
+  rws_set_policy(&call.writer, as_compression(compress));
+
+  R_UnwindProtect(borrowed_body, &call, borrowed_cleanup, &call, NULL);
+  SEXP sizes = Rf_allocVector(REALSXP, 3);
+  memcpy(REAL(sizes), call.tables, sizeof(call.tables));
+  return sizes;
 }
 
 /* How many of 'keys' are in the vector they were read into. Each has a
@@ -873,7 +898,7 @@ static SEXP r_rws_zstd_frame(SEXP bytes, SEXP raw)
   } else {
     rws_zstd_encoder* encoder = rws_zstd_encoder_create();
     if (encoder == NULL)
-      Rf_error("rws: cannot allocate memory");
+      rws_no_memory("rws: cannot allocate memory");
 
     size = rws_zstd_compress(encoder, RAW(bytes), n, frame, bound);
     rws_zstd_encoder_free(encoder);
@@ -913,6 +938,7 @@ static const R_CallMethodDef call_methods[] = {
   { "r_rws_hide_internals", (DL_FUNC) &r_rws_hide_internals, 1 },
   { "r_rws_restore_internals", (DL_FUNC) &r_rws_restore_internals, 1 },
   { "r_rws_serialize_interrupted", (DL_FUNC) &r_rws_serialize_interrupted, 3 },
+  { "r_rws_no_memory", (DL_FUNC) &r_rws_no_memory, 0 },
   { "r_rws_bare_object", (DL_FUNC) &r_rws_bare_object, 0 },
   { "r_rws_fresh_state", (DL_FUNC) &r_rws_fresh_state, 1 },
   { "r_rws_changing_state", (DL_FUNC) &r_rws_changing_state, 1 },
@@ -920,6 +946,7 @@ static const R_CallMethodDef call_methods[] = {
   { "r_rws_compact_trials", (DL_FUNC) &r_rws_compact_trials, 1 },
   { "r_rws_borrowed_size", (DL_FUNC) &r_rws_borrowed_size, 2 },
   { "r_rws_history_copies", (DL_FUNC) &r_rws_history_copies, 2 },
+  { "r_rws_table_sizes", (DL_FUNC) &r_rws_table_sizes, 2 },
   { "r_rws_read_copies", (DL_FUNC) &r_rws_read_copies, 1 },
   { "r_rws_shuffle", (DL_FUNC) &r_rws_shuffle, 5 },
   { "r_rws_pack", (DL_FUNC) &r_rws_pack, 2 },

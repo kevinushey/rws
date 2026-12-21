@@ -10,7 +10,7 @@ static void resize_table(rws_table* table, int bits)
 
   SEXP* keys = calloc(capacity, sizeof(SEXP) + sizeof(uint32_t));
   if (keys == NULL)
-    Rf_error("rws: cannot allocate a table of %.0f entries", (double) capacity);
+    rws_no_memory("rws: cannot allocate a table of %.0f entries", (double) capacity);
 
   uint32_t* ids = (uint32_t*) (keys + capacity);
   rws_table grown = { keys, ids, capacity, table->count, 64 - bits };

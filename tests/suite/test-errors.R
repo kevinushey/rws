@@ -1245,3 +1245,311 @@ test_that("a declared workspace binding count cannot enlarge what is staged past
   expect_match(error, "binding name is not a symbol")
   expect_lt(peak, 3.5e6 * .Machine$sizeof.pointer / 8)
 })
+
+# Wraps objects of class rws_short by failing to allocate, 'times' times,
+# and then with 1.
+register_short <- function(times) {
+  rws_unregister_wrapper("rws_short")
+  wrap <- function(x) {
+    if (times > 0) {
+      times <<- times - 1
+      .Call(rws:::r_rws_no_memory)
+    }
+    1
+  }
+  rws_register_wrapper("rws_short", wrap, identity)
+}
+
+test_that("a file is written without compression when memory for compressing runs out", {
+  dir <- tempfile()
+  dir.create(dir)
+  file <- file.path(dir, "object.rws")
+  on.exit({
+    rws_unregister_wrapper("rws_short")
+    unlink(dir, recursive = TRUE)
+  })
+  x <- list(a = rep("value", 1e4), b = structure(list(), class = "rws_short"))
+  plain <- list(a = x$a, b = 1)
+
+  for (compress in list(TRUE, "fast", "balanced", "compact")) {
+    register_short(1)
+    expect_warning(
+      result <- rws_write(x, file, compress),
+      "not enough memory to compress '.*', so it was saved without compression"
+    )
+    expect_null(result)
+    expect_identical(rws_read(file), plain)
+    expect_false(has_feature(readBin(file, "raw", 100), "blocks"))
+
+    register_short(1)
+    expect_warning(rws_save(file, list2env(x), compress), "without compression")
+    expect_false(has_feature(readBin(file, "raw", 100), "blocks"))
+    env <- new.env()
+    rws_load(file, env)
+    expect_identical(as.list(env, sorted = TRUE), plain)
+    expect_identical(list.files(dir), "object.rws")
+  }
+})
+
+test_that("a write that runs out of memory without compression leaves the file alone", {
+  dir <- tempfile()
+  dir.create(dir)
+  file <- file.path(dir, "object.rws")
+  on.exit({
+    rws_unregister_wrapper("rws_short")
+    unlink(dir, recursive = TRUE)
+  })
+  rws_write("before", file)
+  x <- structure(list(), class = "rws_short")
+
+  for (compress in list("none", FALSE, TRUE)) {
+    # once is enough where there is no second attempt
+    register_short(if (isTRUE(compress)) 2 else 1)
+    condition <- tryCatch(rws_write(x, file, compress), error = identity)
+    expect_s3_class(condition, "rws_memory_error")
+    expect_match(conditionMessage(condition), "cannot allocate memory for a test")
+    expect_identical(rws_read(file), "before")
+    expect_identical(list.files(dir), "object.rws")
+  }
+
+  # the result would not be what was asked for
+  register_short(1)
+  expect_error(rws_serialize(x), "cannot allocate memory for a test")
+})
+
+test_that("strings that a callback drops keep their ids, however many there are", {
+  file <- tempfile()
+  on.exit({
+    rws_unregister_wrapper("rws_dropping")
+    unlink(file)
+  })
+
+  # The writer lists up to 4,096 new strings, or a sixteenth of its table's
+  # slots if more, and looks for a longer run of them in the table.
+  for (n in c(100L, 5000L, 200000L)) {
+    env <- new.env()
+    wrap <- function(x) {
+      rm("a", envir = env)
+      gc()
+      sprintf("new-%d-%d", n, seq_len(n))
+    }
+    rws_unregister_wrapper("rws_dropping")
+    rws_register_wrapper("rws_dropping", wrap, identity)
+
+    for (compress in c("none", "balanced")) {
+      env$a <- sprintf("old-%d-%d", n, seq_len(n))
+      env$b <- structure(list(), class = "rws_dropping")
+      env$c <- sprintf("last-%d", seq_len(n))
+      rws_save(file, env, compress)
+
+      # what was read holds the strings, and the next write has to drop them
+      restored <- new.env()
+      rws_load(file, restored)
+      expect_identical(restored$a, sprintf("old-%d-%d", n, seq_len(n)))
+      expect_identical(restored$b, sprintf("new-%d-%d", n, seq_len(n)))
+      expect_identical(restored$c, sprintf("last-%d", seq_len(n)))
+      rm(restored)
+    }
+  }
+})
+
+test_that("trying again without compression cannot write to another file", {
+  old <- getwd()
+  dir <- normalizePath(tempdir())
+  a <- tempfile("a", dir)
+  b <- tempfile("b", dir)
+  link <- tempfile("link", dir)
+  dir.create(a)
+  dir.create(b)
+  on.exit({
+    setwd(old)
+    rws_unregister_wrapper("rws_redirect")
+    unlink(c(link, a, b), recursive = TRUE)
+  })
+
+  # Redirects the write, fails to allocate and then wraps.
+  redirect <- NULL
+  failed <- FALSE
+  wrap <- function(x) {
+    if (!failed) {
+      failed <<- TRUE
+      redirect()
+      .Call(rws:::r_rws_no_memory)
+    }
+    "after"
+  }
+  rws_register_wrapper("rws_redirect", wrap, identity)
+  x <- structure(list(), class = "rws_redirect")
+  before <- function() {
+    failed <<- FALSE
+    rws_write("a", file.path(a, "object"))
+    rws_write("b", file.path(b, "object"))
+  }
+  contents <- function() {
+    c(rws_read(file.path(a, "object")), rws_read(file.path(b, "object")))
+  }
+
+  redirect <- function() setwd(b)
+  before()
+  setwd(a)
+  expect_warning(rws_write(x, "object"), "memory to compress 'object'")
+  expect_identical(contents(), c("after", "b"))
+
+  # a file that does not exist yet
+  failed <- FALSE
+  setwd(a)
+  expect_warning(rws_write(x, "new"), "without compression")
+  expect_identical(rws_read(file.path(a, "new")), "after")
+  expect_identical(list.files(b), "object")
+  setwd(old)
+
+  skip_if(.Platform$OS.type == "windows")
+  relink <- function(target) {
+    unlink(link)
+    stopifnot(file.symlink(target, link))
+  }
+
+  # through a link to the directory, and to the file
+  redirect <- function() relink(b)
+  before()
+  relink(a)
+  expect_warning(rws_write(x, file.path(link, "object")), "without compression")
+  expect_identical(contents(), c("after", "b"))
+
+  redirect <- function() relink(file.path(b, "object"))
+  before()
+  relink(file.path(a, "object"))
+  expect_warning(rws_write(x, link), "without compression")
+  expect_identical(contents(), c("after", "b"))
+
+  # where the directory itself has moved, with another in its place
+  moved <- tempfile("moved", dir)
+  on.exit(unlink(moved, recursive = TRUE), add = TRUE)
+  redirect <- function() {
+    stopifnot(file.rename(a, moved), file.rename(b, a))
+  }
+  before()
+  expect_warning(rws_write(x, file.path(a, "object")), "without compression")
+  expect_identical(rws_read(file.path(moved, "object")), "after")
+  expect_identical(rws_read(file.path(a, "object")), "b")
+  stopifnot(file.rename(a, b), file.rename(moved, a))
+
+  # where the file itself is now a link to another
+  redirect <- function() {
+    unlink(file.path(a, "object"))
+    stopifnot(file.symlink(file.path(b, "object"), file.path(a, "object")))
+  }
+  before()
+  expect_error(rws_write(x, file.path(a, "object")), "not a regular file")
+  expect_identical(rws_read(file.path(b, "object")), "b")
+  expect_identical(list.files(a), c("new", "object"))
+})
+
+test_that("the warning of a second attempt comes once the file is in place", {
+  file <- tempfile()
+  on.exit({
+    rws_unregister_wrapper("rws_short")
+    unlink(file)
+  })
+  x <- structure(list(), class = "rws_short")
+  warnings <- 0
+  write <- function() {
+    withCallingHandlers(rws_write(x, file), warning = function(condition) {
+      warnings <<- warnings + 1
+      expect_identical(rws_read(file), 1)
+      invokeRestart("muffleWarning")
+    })
+  }
+
+  rws_write("before", file)
+  register_short(1)
+  write()
+  expect_identical(warnings, 1)
+
+  rws_write("before", file)
+  register_short(2)
+  expect_error(write(), "cannot allocate memory for a test")
+  expect_identical(warnings, 1)
+  expect_identical(rws_read(file), "before")
+})
+
+test_that("nothing of the first attempt is left in the file", {
+  file <- tempfile()
+  on.exit({
+    rws_unregister_wrapper("rws_short")
+    rws_unregister_wrapper("rws_shrinking")
+    unlink(file)
+  })
+
+  # The first attempt writes a megabyte that does not compress before it
+  # fails, and the second a few bytes.
+  first <- TRUE
+  shrink <- function(x) {
+    size <- if (first) 2^20 else 1
+    first <<- FALSE
+    as.raw(sample.int(256L, size, replace = TRUE) - 1L)
+  }
+  rws_register_wrapper("rws_shrinking", shrink, length)
+  register_short(1)
+  x <- list(
+    structure(list(), class = "rws_shrinking"),
+    structure(list(), class = "rws_short")
+  )
+
+  expect_warning(rws_write(x, file), "without compression")
+  expect_lt(file.size(file), 1000)
+  expect_identical(rws_read(file), list(1L, 1))
+})
+
+test_that("arguments that change the directory do so for both attempts", {
+  old <- getwd()
+  dir <- tempfile()
+  dir.create(dir)
+  on.exit({
+    setwd(old)
+    rws_unregister_wrapper("rws_short")
+    unlink(dir, recursive = TRUE)
+  })
+  register_short(1)
+  x <- structure(list(), class = "rws_short")
+  expect_warning(rws_write({ setwd(dir); x }, "object"), "without compression")
+  expect_identical(rws_read(file.path(dir, "object")), 1)
+})
+
+test_that("an error in saving reports the call that saved", {
+  missing <- file.path(tempfile(), "missing.rws")
+  for (compress in c("none", "balanced")) {
+    condition <- tryCatch(rws_write(1, missing, compress), error = identity)
+    expect_identical(conditionCall(condition), quote(rws_write(1, missing, compress)))
+  }
+
+  evaluated <- 0
+  path <- function() {
+    evaluated <<- evaluated + 1
+    stop("no path")
+  }
+  expect_error(rws_write(1, path()), "no path")
+  expect_identical(evaluated, 1)
+})
+
+test_that("distinct strings take little more memory than their table", {
+  sizes <- function(n) {
+    out <- .Call(rws:::r_rws_table_sizes, sprintf("%d", seq_len(n)), "none")
+    names(out) <- c("count", "slots", "listed")
+    out
+  }
+
+  # five eighths of a small table's slots
+  small <- sizes(6e5)
+  expect_identical(small[["slots"]], 2^20)
+  expect_identical(sizes(3.2e5)[["slots"]], 2^19)
+  expect_identical(sizes(3.3e5)[["slots"]], 2^20)
+
+  # three quarters of a large one's
+  large <- sizes(7e5)
+  expect_identical(large[["slots"]], 2^20)
+  expect_identical(sizes(8e5)[["slots"]], 2^21)
+
+  for (x in list(small, large))
+    expect_lte(x[["listed"]], x[["slots"]] / 16)
+})

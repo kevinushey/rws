@@ -68,7 +68,7 @@ static void own(rws_histories* histories, source* key)
     key->bytes = key->charge;
   key->copy = malloc(key->bytes);
   if (!key->copy)
-    Rf_error("rws: cannot allocate derived column key");
+    rws_no_memory("rws: cannot allocate derived column key");
 
   memcpy(key->copy, key->data, key->bytes);
   key->data = key->copy;
@@ -168,7 +168,7 @@ void rws_cache_derived(rws_histories* histories, const void* data, size_t rows, 
   if (!*cache) {
     *cache = calloc(1, sizeof(rws_derived));
     if (!*cache)
-      Rf_error("rws: cannot allocate derived column history");
+      rws_no_memory("rws: cannot allocate derived column history");
   }
   rws_derived* h = *cache;
   size_t charge = key_charge(rows, width);

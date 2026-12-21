@@ -76,7 +76,7 @@ static void reserve_keys(rws_key_history* history, rws_keys* key, size_t limit)
 {
   uint16_t* values = realloc(key->values, limit * sizeof(uint16_t));
   if (values == NULL)
-    Rf_error("rws: cannot allocate prediction keys");
+    rws_no_memory("rws: cannot allocate prediction keys");
   key->values = values;
   if (history->stats)
     history->stats->values[RWS_STAT_predict_key_rows] += limit;

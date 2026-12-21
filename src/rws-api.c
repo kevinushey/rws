@@ -16,18 +16,15 @@ typedef struct write_call {
   SEXP target;      /* environment or object */
   const char* path; /* NULL to write to memory */
   uint8_t content;
+  bool retry;   /* without compression, if there is no memory for it */
+  bool retried;
   SEXP result;
 } write_call;
 
-static SEXP write_body(void* data)
+static SEXP write_items(void* data)
 {
   write_call* call = data;
   rws_writer* w = &call->writer;
-
-  if (call->path != NULL)
-    rws_writer_open_file(w, call->path, w->policy.mode != RWS_NONE);
-  else
-    rws_writer_open_memory(w);
 
   rws_write_header(w, call->content);
   if (call->content == RWS_CONTENT_WORKSPACE) {
@@ -37,6 +34,52 @@ static SEXP write_body(void* data)
     rws_write_object(w, call->target);
   }
   rws_put_u8(w, RWS_END);
+
+  /* compresses the last block, which can also run out of memory */
+  if (call->path != NULL)
+    rws_writer_flush(w, 1);
+
+  return R_NilValue;
+}
+
+static SEXP return_condition(SEXP condition, void* data)
+{
+  return condition;
+}
+
+/* The handler changes the call that an error made under it reports, so
+   opening and committing the file, whose errors a user is most likely to
+   see, stay outside of it. It also takes a failure of rws code that a
+   wrapper runs, since what this write holds for compression is memory that
+   code can have lacked. */
+static void write_items_or_retry(write_call* call)
+{
+  SEXP class = PROTECT(Rf_mkString("rws_memory_error"));
+  SEXP condition = R_tryCatch(write_items, call, class, return_condition, NULL, NULL, NULL);
+  UNPROTECT(1);
+  if (condition == R_NilValue)
+    return;
+
+  rws_writer_restart_file(&call->writer);
+  write_items(call);
+  call->retried = true;
+}
+
+static SEXP write_body(void* data)
+{
+  write_call* call = data;
+  rws_writer* w = &call->writer;
+  bool compress = w->policy.mode != RWS_NONE;
+
+  if (call->path != NULL)
+    rws_writer_open_file(w, call->path, compress);
+  else
+    rws_writer_open_memory(w);
+
+  if (call->path != NULL && compress && call->retry)
+    write_items_or_retry(call);
+  else
+    write_items(call);
 
   if (call->path != NULL)
     rws_writer_commit_file(w);
@@ -59,7 +102,7 @@ static void check_env(SEXP env)
 }
 
 /* Shared by the R interface and the public C entry points. */
-SEXP rws_write_to(SEXP target, const char* path, uint8_t content, rws_compression compression)
+SEXP rws_write_to(SEXP target, const char* path, uint8_t content, rws_compression compression, bool retry)
 {
   rws_require_init();
   if (content == RWS_CONTENT_WORKSPACE)
@@ -70,12 +113,15 @@ SEXP rws_write_to(SEXP target, const char* path, uint8_t content, rws_compressio
   call.target = target;
   call.path = path;
   call.content = content;
+  call.retry = retry;
   rws_set_policy(&call.writer, compression);
   call.result = R_NilValue;
 
   /* nothing allocates between the work storing its result and this
      function returning it, so the result needs no protection */
   R_UnwindProtect(write_body, &call, write_cleanup, &call, NULL);
+  if (call.retried)
+    Rf_warning("rws: not enough memory to compress '%s', so it was saved without compression", path);
   return call.result;
 }
 
@@ -175,7 +221,7 @@ static void check_path(const char* path)
 void rws_save(SEXP env, const char* path, const rws_options* options)
 {
   check_path(path);
-  rws_write_to(env, path, RWS_CONTENT_WORKSPACE, compression_mode(options));
+  rws_write_to(env, path, RWS_CONTENT_WORKSPACE, compression_mode(options), false);
 }
 
 SEXP rws_load(const char* path, SEXP env)
@@ -188,7 +234,7 @@ SEXP rws_load(const char* path, SEXP env)
 void rws_write(SEXP object, const char* path, const rws_options* options)
 {
   check_path(path);
-  rws_write_to(object, path, RWS_CONTENT_OBJECT, compression_mode(options));
+  rws_write_to(object, path, RWS_CONTENT_OBJECT, compression_mode(options), false);
 }
 
 SEXP rws_read(const char* path)
@@ -201,7 +247,7 @@ SEXP rws_serialize(SEXP object, const rws_options* options)
 {
   /* before compression_mode(), which can signal an error */
   rws_require_init();
-  return rws_write_to(object, NULL, RWS_CONTENT_OBJECT, compression_mode(options));
+  return rws_write_to(object, NULL, RWS_CONTENT_OBJECT, compression_mode(options), false);
 }
 
 SEXP rws_unserialize(const void* data, size_t size)

@@ -121,6 +121,20 @@
 #' access control list. Linux links to open file descriptors, such as
 #' `/proc/self/fd/1`, cannot be replaced this way.
 #'
+#' @section Running out of memory:
+#' Compression needs some memory of its own. If rws fails to allocate
+#' it, `rws_save()` and `rws_write()` start again without compression,
+#' with the same file as their destination, and warn once the file is in
+#' place. Methods registered with [rws_register_wrapper()] can then run
+#' twice. Zstandard can also lack memory for a block, which is then
+#' stored as it is, without a warning.
+#'
+#' An error from R's own allocations, such as reaching [mem.maxVSize()],
+#' ends the save, and `rws_serialize()` does not start again. All modes
+#' need memory for each distinct string and shared object, so a
+#' workspace with millions of them can still fail to save. The existing
+#' file is then left untouched.
+#'
 #' @section Format compatibility:
 #' The file format is provisional until the first CRAN release of rws.
 #' This build reads and writes only format 1, even with compression off.
@@ -271,6 +285,7 @@ rws_load <- function(file = "workspace.rws", envir = globalenv()) {
 #' @inheritParams rws_save
 #' @inheritSection rws_save Class-specific serialization
 #' @inheritSection rws_save Replacing files
+#' @inheritSection rws_save Running out of memory
 #' @inheritSection rws_save Format compatibility
 #' @inheritSection rws_save Compression
 #'

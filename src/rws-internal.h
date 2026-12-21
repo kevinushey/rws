@@ -185,6 +185,9 @@ void rws_table_reset(rws_table* table, int bits);
 void rws_table_grow(rws_table* table);
 bool rws_table_get(const rws_table* table, SEXP key, uint32_t* value);
 
+/* The slots from which a table is let fill further: 12 MiB of them. */
+#define RWS_TABLE_LARGE ((size_t) 1 << 20)
+
 /*
  * Find the value slot for 'key', adding the key if it is not present.
  * '*inserted' tells the caller whether the slot is new and needs a value.
@@ -194,9 +197,12 @@ bool rws_table_get(const rws_table* table, SEXP key, uint32_t* value);
  */
 static inline uint32_t* rws_table_insert(rws_table* table, SEXP key, bool* inserted)
 {
-  /* Growing before the lookup keeps the table at most 5/8 full, so that
-     rws_table_find() always reaches an empty slot. */
-  if (RWS_UNLIKELY((table->count + 1) * 8 > table->capacity * 5))
+  /* Growing before the lookup keeps the table at most 5/8 full, or 3/4 for
+     a large one, so that rws_table_find() always reaches an empty slot.
+     While a table grows, its old and new slots take 36 bytes for each old
+     one, which for a large table is worth a few longer lookups to put off. */
+  size_t eighths = table->capacity >= RWS_TABLE_LARGE ? 6 : 5;
+  if (RWS_UNLIKELY((table->count + 1) * 8 > table->capacity * eighths))
     rws_table_grow(table);
 
   /* The slot that is looked at first, on its own: a key that is in the
@@ -590,7 +596,9 @@ typedef enum rws_search {
   RWS_FULL
 } rws_search;
 
-SEXP rws_write_to(SEXP target, const char* path, uint8_t content, rws_compression compression);
+/* With 'retry', a compressed write to a file that C cannot allocate memory
+   for is made again without compression, with a warning. */
+SEXP rws_write_to(SEXP target, const char* path, uint8_t content, rws_compression compression, bool retry);
 
 /* Data that a writer to memory has left where it is. It belongs after the
    first 'offset' bytes of what the writer holds itself: its buffer, or the
@@ -755,6 +763,15 @@ typedef struct rws_pins {
   size_t used; /* of the newest vector */
 } rws_pins;
 
+/* The same for strings, whose ids are in the order they were added. The
+   list of new ones is only a shortcut: once it is longer than is worth its
+   memory it is given up, and the next callback finds them in the table. */
+typedef struct rws_string_pins {
+  rws_pins pins;
+  uint32_t first; /* the first id given out since the last callback */
+  bool overflowed;
+} rws_string_pins;
+
 /* A list whose elements are being read or written, on a stack of those;
    see wrap_data() and list_in_progress(). */
 typedef struct rws_filling {
@@ -865,9 +882,10 @@ typedef struct rws_writer {
   rws_table searched;
   uint32_t n_strings;
 
-  /* The keys of the four tables above; see rws_writer_track(). */
+  /* The keys of the four tables above; see rws_writer_track()
+     and rws_writer_track_string(). */
   rws_pins pinned_objects;
-  rws_pins pinned_strings;
+  rws_string_pins pinned_strings;
   rws_in_progress* in_progress; /* the innermost, or NULL */
 
   rws_table dictionary; /* string to index, for one character vector */
@@ -911,6 +929,11 @@ static inline void rws_category(rws_writer* w, unsigned category)
 
 void rws_set_policy(rws_writer* w, rws_compression mode);
 void rws_writer_open_file(rws_writer* w, const char* path, bool compress);
+
+/* Drop all that has been written, and start again without compression in the
+   same temporary file. It is not opened again, as a wrapper can have changed
+   what the path leads to. */
+void rws_writer_restart_file(rws_writer* w);
 void rws_writer_open_memory(rws_writer* w);
 
 /* The filters that apply to the elements of a vector, rather than to bytes. */
@@ -993,6 +1016,17 @@ static inline void rws_pins_add(rws_pins* pins, SEXP key)
     rws_pins_grow(pins);
 
   pins->added[pins->n_added++] = key;
+}
+
+/* Note a new string, once the writer's table has its id. */
+void rws_string_pins_grow(rws_writer* w);
+static inline void rws_writer_track_string(rws_writer* w, SEXP string)
+{
+  rws_pins* pins = &w->pinned_strings.pins;
+  if (RWS_UNLIKELY(pins->n_added == pins->capacity))
+    rws_string_pins_grow(w);
+
+  pins->added[pins->n_added++] = string;
 }
 
 /*
@@ -1403,6 +1437,11 @@ void rws_reader_start_blocks(rws_reader* r);
 void rws_reader_close(rws_reader* r);
 
 RWS_NORETURN void rws_corrupt(const char* what);
+
+/* Signal that C could not allocate memory, as an error of class
+   rws_memory_error, for write_items_or_retry(). R's own allocations fail
+   with R's errors. */
+RWS_NORETURN void rws_no_memory(const char* format, ...);
 
 void rws_reader_check_memory(rws_reader* r);
 void rws_reader_check_end(rws_reader* r);

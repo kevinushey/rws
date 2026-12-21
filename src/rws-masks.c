@@ -75,7 +75,7 @@ static int find_mask(rws_masks** cache, const uint8_t* data, size_t n, uint8_t k
   if (masks == NULL) {
     masks = calloc(1, sizeof(*masks));
     if (masks == NULL)
-      Rf_error("rws: cannot allocate missingness masks");
+      rws_no_memory("rws: cannot allocate missingness masks");
     *cache = masks;
   }
 
@@ -104,7 +104,7 @@ static int find_mask(rws_masks** cache, const uint8_t* data, size_t n, uint8_t k
   rws_mask* m = &masks->slots[masks->next];
   uint8_t* bits = realloc(m->bits, bytes);
   if (bits == NULL)
-    Rf_error("rws: cannot allocate missingness mask");
+    rws_no_memory("rws: cannot allocate missingness mask");
   m->bits = bits;
   memcpy(bits, masks->scratch, bytes);
   m->rows = n;
@@ -181,7 +181,7 @@ int rws_plan_mask(rws_writer* w, const uint8_t* data, size_t n, uint8_t kind, si
   if (masks->block == NULL) {
     masks->block = malloc(RWS_BLOCK_SIZE);
     if (masks->block == NULL)
-      Rf_error("rws: cannot allocate dense block");
+      rws_no_memory("rws: cannot allocate dense block");
   }
   unsigned width = kind == RWS_REAL ? 8 : 4;
   if (!literal)

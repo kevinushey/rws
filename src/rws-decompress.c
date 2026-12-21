@@ -327,7 +327,7 @@ static void read_records(rws_reader* r, const rws_block* b, uint8_t* dest)
   if (r->records == NULL) {
     r->records = malloc(2 * RWS_BLOCK_SIZE);
     if (r->records == NULL)
-      Rf_error("rws: cannot allocate memory");
+      rws_no_memory("rws: cannot allocate memory");
   }
 
   rws_reader child = { 0 };

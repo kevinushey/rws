@@ -928,7 +928,7 @@ void rws_note_record(rws_writer* w, size_t n, unsigned kind)
   if (w->records == NULL) {
     w->records = calloc(1, sizeof(rws_records));
     if (w->records == NULL)
-      Rf_error("rws: cannot allocate memory");
+      rws_no_memory("rws: cannot allocate memory");
   }
 
   rws_records* records = w->records;
@@ -1232,7 +1232,7 @@ static size_t stage_split(
   if (space->split == NULL) {
     space->split = malloc(2 * (RWS_BLOCK_SIZE + RWS_BLOCK_HEADER_MAX));
     if (space->split == NULL)
-      Rf_error("rws: cannot allocate memory");
+      rws_no_memory("rws: cannot allocate memory");
   }
   size_t limit = length + best->size;
   if (best->data != data) {
