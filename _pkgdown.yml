@@ -15,6 +15,7 @@ articles:
 - title: Saving and restoring R objects
   contents:
   - compression
+  - codecs
   - object-size
   - packages
 - title: For developers
