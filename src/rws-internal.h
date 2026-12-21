@@ -930,10 +930,10 @@ static inline void rws_category(rws_writer* w, unsigned category)
 void rws_set_policy(rws_writer* w, rws_compression mode);
 void rws_writer_open_file(rws_writer* w, const char* path, bool compress);
 
-/* Drop all that has been written, and start on the same destination without
-   compression. The directory stays open in between, as a wrapper can have
-   changed what the path leads to. */
-void rws_writer_reopen_file(rws_writer* w);
+/* Drop all that has been written, and start again without compression in the
+   same temporary file. It is not opened again, as a wrapper can have changed
+   what the path leads to. */
+void rws_writer_restart_file(rws_writer* w);
 void rws_writer_open_memory(rws_writer* w);
 
 /* The filters that apply to the elements of a vector, rather than to bytes. */

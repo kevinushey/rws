@@ -283,12 +283,12 @@ static int create_temporary_file(
 /* The R package and a program embedding R may both be writing the
    same file from a callback. Only the writer that created a temporary
    file may write to it or remove it during cleanup. */
-static void open_temporary_file(rws_writer* w, bool resolve)
+static void open_temporary_file(rws_writer* w)
 {
 #ifdef _WIN32
   int mode = _S_IREAD | _S_IWRITE;
 #else
-  int mode = destination_mode(w, resolve);
+  int mode = destination_mode(w, true);
 #endif
   size_t length = strlen(w->path);
   size_t size = length + RWS_TEMP_SUFFIX_MAX;
@@ -349,8 +349,9 @@ static void set_destination(rws_writer* w, const char* path)
 #endif
 }
 
-static void open_output(rws_writer* w, bool compress, bool resolve)
+void rws_writer_open_file(rws_writer* w, const char* path, bool compress)
 {
+  set_destination(w, path);
   w->capacity = compress ? RWS_BLOCK_SIZE : RWS_IO_BUFFER_SIZE;
   w->buffer = malloc(w->capacity);
   if (compress)
@@ -359,7 +360,7 @@ static void open_output(rws_writer* w, bool compress, bool resolve)
   if (w->buffer == NULL || (compress && w->file_buffer == NULL) || w->hash == NULL)
     rws_no_memory("rws: cannot allocate memory");
 
-  open_temporary_file(w, resolve);
+  open_temporary_file(w);
 
   /* Without compression the writer does its own buffering: what reaches
      the file is a full buffer, or a payload larger than one, and each is
@@ -379,28 +380,41 @@ static void open_output(rws_writer* w, bool compress, bool resolve)
     setvbuf(w->file, NULL, _IONBF, 0);
 }
 
-void rws_writer_open_file(rws_writer* w, const char* path, bool compress)
+void rws_writer_restart_file(rws_writer* w)
 {
-  set_destination(w, path);
-  open_output(w, compress, true);
-}
+  /* The seek writes what the file still holds, so empty it after that. */
+#ifdef _WIN32
+  bool emptied = fseek(w->file, 0, SEEK_SET) == 0 && _chsize_s(_fileno(w->file), 0) == 0;
+#else
+  bool emptied = fseek(w->file, 0, SEEK_SET) == 0 && ftruncate(fileno(w->file), 0) == 0;
+#endif
+  if (!emptied)
+    Rf_error("rws: cannot write to '%s': %s", w->requested_path, strerror(errno));
 
-void rws_writer_reopen_file(rws_writer* w)
-{
-  char* requested_path = w->requested_path;
-  char* path = w->path;
-  int directory = w->directory;
-
-  /* without a path it leaves the directory open */
+  /* without a path, closing leaves the directory open */
+  rws_writer file = *w;
+  w->file = NULL;
+  w->file_buffer = NULL;
   w->requested_path = NULL;
   w->path = NULL;
+  w->temp_path = NULL;
   rws_writer_close(w);
 
-  w->requested_path = requested_path;
-  w->path = path;
-  w->directory = directory;
+  w->file = file.file;
+  w->file_buffer = file.file_buffer;
+  w->requested_path = file.requested_path;
+  w->path = file.path;
+  w->temp_path = file.temp_path;
+#ifndef _WIN32
+  w->directory = file.directory;
+#endif
+
   rws_set_policy(w, RWS_NONE);
-  open_output(w, false, false);
+  w->capacity = RWS_IO_BUFFER_SIZE;
+  w->buffer = malloc(w->capacity);
+  w->hash = rws_hash_create();
+  if (w->buffer == NULL || w->hash == NULL)
+    rws_no_memory("rws: cannot allocate memory");
 }
 
 void rws_writer_open_memory(rws_writer* w)

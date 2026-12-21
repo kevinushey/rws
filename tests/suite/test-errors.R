@@ -1303,7 +1303,8 @@ test_that("a write that runs out of memory without compression leaves the file a
   x <- structure(list(), class = "rws_short")
 
   for (compress in list("none", FALSE, TRUE)) {
-    register_short(2)
+    # once is enough where there is no second attempt
+    register_short(if (isTRUE(compress)) 2 else 1)
     condition <- tryCatch(rws_write(x, file, compress), error = identity)
     expect_s3_class(condition, "rws_memory_error")
     expect_match(conditionMessage(condition), "cannot allocate memory for a test")

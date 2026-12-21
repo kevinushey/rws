@@ -49,7 +49,9 @@ static SEXP return_condition(SEXP condition, void* data)
 
 /* The handler changes the call that an error made under it reports, so
    opening and committing the file, whose errors a user is most likely to
-   see, stay outside of it. */
+   see, stay outside of it. It also takes a failure of rws code that a
+   wrapper runs, since what this write holds for compression is memory that
+   code can have lacked. */
 static void write_items_or_retry(write_call* call)
 {
   SEXP class = PROTECT(Rf_mkString("rws_memory_error"));
@@ -58,7 +60,7 @@ static void write_items_or_retry(write_call* call)
   if (condition == R_NilValue)
     return;
 
-  rws_writer_reopen_file(&call->writer);
+  rws_writer_restart_file(&call->writer);
   write_items(call);
   call->retried = true;
 }
