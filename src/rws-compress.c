@@ -20,21 +20,60 @@ static void consider(rws_encoding* best, const rws_encoding* candidate, size_t n
     *best = *candidate;
 }
 
-/* The optional filters compete against an already encoded block. Keep
-   its header with the winner, since the original packing plan may have
-   been superseded. Both larger work buffers can hold a Zstandard frame. */
+/* The best encoding and its header stay together even when another
+   trial reuses the original packing scratch. */
 typedef struct block_search {
-  rws_encoding best;
-  uint8_t* header;
-  size_t length;
+  rws_writer* writer;
+  const uint8_t* data;
   size_t n;
-  uint8_t* second;
-  uint8_t* third;
+  unsigned width;
+  struct block_trial* trial;
+  rws_diagnostics* stats;
+  rws_encoding best;
+  uint8_t header[RWS_BLOCK_HEADER_MAX];
+  size_t length;
+  const rws_packing* plan;
+  rws_packing alternative;
+  bool have_alternative;
+  bool grid_patches;
+  bool bridges; /* a prefix frame reaches past the last filtered block */
 } block_search;
+
+static size_t best_size(const block_search* search)
+{
+  return search->length + search->best.size;
+}
+
+static void choose_block(block_search* search, rws_encoding best, const rws_packing* packing)
+{
+  search->best = best;
+  search->length = rws_encode_block_header(search->header, search->n, &best, packing);
+}
+
+/* A trial may need both a block and a frame. Keep the winner intact
+   and use the middle buffer only for the one that needs it. */
+static uint8_t* spare_block(const rws_block_workspace* space, const rws_encoding* best)
+{
+  return best->data == space->first ? space->second : space->first;
+}
 
 static uint8_t* candidate_buffer(const block_search* search)
 {
-  return search->best.data == search->second ? search->third : search->second;
+  const rws_block_workspace* space = &search->writer->workspace;
+  return search->best.data == space->second ? space->third : space->second;
+}
+
+typedef struct trial_buffers {
+  uint8_t* block;
+  uint8_t* frame;
+} trial_buffers;
+
+static trial_buffers spare_buffers(const block_search* search)
+{
+  const rws_block_workspace* space = &search->writer->workspace;
+  uint8_t* block = spare_block(space, &search->best);
+  uint8_t* frame = search->best.data == space->third ? space->second : space->third;
+  return (trial_buffers) { block, frame };
 }
 
 /* One block in this many is tried every way, however the others did. */
@@ -295,17 +334,16 @@ static void consider_filter(
   block_search* search,
   const uint8_t* data,
   size_t size,
-  unsigned codec,
   unsigned filter,
   block_trial* trial
 ) {
   if (size == 0)
     return;
 
-  rws_encoding candidate = { data, size, codec, filter };
+  rws_encoding candidate = { data, size, RWS_CODEC_STORED, filter };
   uint8_t header[RWS_BLOCK_HEADER_MAX];
   size_t length = rws_encode_block_header(header, search->n, &candidate, NULL);
-  if (length + size >= search->length + search->best.size)
+  if (length + size >= best_size(search))
     return;
 
   search->best = candidate;
@@ -764,10 +802,10 @@ static rws_encoding encode_block(
 
   /* Each candidate has room for the header in front of it, so that the
      two leave in one write. */
-  size_t bound = rws_zstd_bound(RWS_BLOCK_SIZE);
-  uint8_t* filtered = space->work + RWS_BLOCK_HEADER_MAX;
-  uint8_t* compressed = filtered + RWS_BLOCK_SIZE + RWS_BLOCK_HEADER_MAX;
-  uint8_t* recompressed = compressed + bound + RWS_BLOCK_HEADER_MAX;
+  size_t bound = space->frame_bound;
+  uint8_t* filtered = space->first;
+  uint8_t* compressed = space->second;
+  uint8_t* recompressed = space->third;
 
   rws_encoding best = { data, n, RWS_CODEC_STORED, RWS_FILTER_NONE };
   rws_encoding shuffled = { compressed, 0, RWS_CODEC_ZSTD, RWS_FILTER_NONE };
@@ -1216,15 +1254,14 @@ static size_t stage_split(
     size_t size = n - offset < step ? n - offset : step;
     rws_packing packing;
     bool packed = rws_pack_plan(from, size, width, &packing, space->wholes);
-    rws_encoding plain = { space->work + RWS_BLOCK_HEADER_MAX, 0, RWS_CODEC_ZSTD, RWS_FILTER_NONE };
+    rws_encoding plain = { space->first, 0, RWS_CODEC_ZSTD, RWS_FILTER_NONE };
     if (w->policy.mode != RWS_COMPACT && !packed && width == 8 && repeated_doubles(from, size))
-      plain.size = rws_zstd_compress(space->encoder, from, size, space->work + RWS_BLOCK_HEADER_MAX, size);
+      plain.size = rws_zstd_compress(space->encoder, from, size, space->first, size);
 
     const rws_packing* plan = packed ? &packing : NULL;
     rws_encoding child = encode_block(w, stats, from, size, width, NULL, false, plan, &plain);
     if (try_unshuffled(w, from, size, width)) {
-      uint8_t* buffer = space->work + RWS_BLOCK_HEADER_MAX;
-      uint8_t* dest = child.data == buffer ? buffer + RWS_BLOCK_SIZE + RWS_BLOCK_HEADER_MAX : buffer;
+      uint8_t* dest = spare_block(space, &child);
       size_t bytes = rws_zstd_compress(space->encoder, from, size, dest, size);
       rws_encoding frame = { dest, bytes, RWS_CODEC_ZSTD, RWS_FILTER_NONE };
       if (frame.size != 0)
@@ -1565,6 +1602,409 @@ size_t rws_string_planes(
   return rws_zstd_compress(space->encoder, planes, n, dest + 1, n - 1);
 }
 
+/* Text trials only run on byte blocks. Keep the prefix even when an
+   independent frame wins, so the next block can refer to it. */
+static rws_encoding try_text_encodings(
+  block_search* search,
+  rws_encoding best,
+  bool eligible,
+  bool text
+) {
+  rws_writer* w = search->writer;
+  rws_block_workspace* space = &w->workspace;
+  uint8_t* buffer = space->first;
+  const uint8_t* data = search->data;
+  size_t n = search->n;
+  size_t ordinary_size = best.size;
+
+  if (text) {
+    if (w->prefix.size) {
+      /* A width-one block has no packed candidate in the first buffer. */
+      uint32_t length = (uint32_t) w->prefix.size;
+      search->bridges = length > w->prefix.unbroken;
+      size_t size = rws_zstd_prefix(
+        space->encoder,
+        data,
+        n,
+        rws_prefix_suffix(&w->prefix, length, (uint8_t*) space->codes),
+        length,
+        buffer + sizeof(length),
+        n - sizeof(length)
+      );
+      if (size) {
+        /* A reader can have extra bytes from a direct raw block, which
+           looks the same as text on disk. Name the exact suffix used. */
+        memcpy(buffer, &length, sizeof(length));
+        rws_encoding candidate = { buffer, sizeof(length) + size, RWS_CODEC_PREFIX, RWS_FILTER_NONE };
+        consider(&best, &candidate, n, NULL);
+      }
+    }
+    rws_keep_prefix(&w->prefix, data, n);
+  }
+
+  /* Transpose the whole block, headers and all, when most bytes
+     belong to literals of the same width. Their starting offset only
+     rotates the planes. A partial row simply leaves shorter planes. */
+  if (data == w->buffer && n >= RWS_FILTER_MIN_SIZE &&
+      w->string_votes * w->string_stride > n / 2) {
+    size_t stride = w->string_stride;
+    /* The prefix frame, if it won, occupies the first buffer. */
+    uint8_t* dest = spare_block(space, &best);
+    size_t size = rws_string_planes(space, data, n, stride, dest);
+    if (size != 0) {
+      rws_encoding candidate = { dest, size + 1, RWS_CODEC_STRING_PLANES, RWS_FILTER_NONE };
+      consider(&best, &candidate, n, NULL);
+    }
+  }
+
+  /* Skip blocks already near 16 bytes per key. For string planes the
+     first byte gives the stride, including the two literal header bytes. */
+  if (w->policy.try_hex && eligible && data == w->buffer && best.size > n * 2 / 5 &&
+      (best.codec != RWS_CODEC_STRING_PLANES || best.size * best.data[0] > n * 33 / 2)) {
+    uint8_t* dest = spare_block(space, &best);
+    size_t size = encode_hex(space, data, n, dest);
+    if (size) {
+      rws_encoding candidate = { dest, size, RWS_CODEC_HEX, RWS_FILTER_NONE };
+      consider(&best, &candidate, n, NULL);
+    }
+  }
+
+  /* Prefixes already use level 6, but the independent frame can still
+     beat a prefix that saves a tenth on the ordinary frame (#494).
+     Require an eighth from a prefix or a sixteenth from a specialized
+     string layout to skip it. */
+  size_t margin = best.codec == RWS_CODEC_PREFIX ? 8 : 16;
+  if (eligible && w->policy.text_zstd && best.size * margin > ordinary_size * (margin - 1)) {
+    uint8_t* dest = spare_block(space, &best);
+    if (search->stats != NULL)
+      search->stats->text_trials++;
+    size_t size = rws_zstd_text(space->encoder, data, n, dest, n);
+    if (size) {
+      rws_encoding candidate = { dest, size, RWS_CODEC_ZSTD, RWS_FILTER_NONE };
+      /* Both frames have the same header at equal sizes. Prefer the
+         one that needs no prefix history on read. */
+      if (best.codec == RWS_CODEC_PREFIX && size == best.size)
+        best = candidate;
+      else
+        consider(&best, &candidate, n, NULL);
+    }
+  }
+  return best;
+}
+
+/* Start with the ordinary encodings and update the trial that the next
+   full block can follow. Later filters can invalidate it. Return whether
+   the run sample also warrants trying a run-length block. */
+static bool try_ordinary_block(block_search* search, bool eligible, bool text)
+{
+  rws_writer* w = search->writer;
+  rws_block_workspace* space = &w->workspace;
+  rws_diagnostics* stats = search->stats;
+  block_trial* trial = search->trial;
+  const uint8_t* data = search->data;
+  size_t n = search->n;
+  unsigned width = search->width;
+  const rws_packing* plan = search->plan;
+  bool recent = trial != NULL && trial->age + 1 < RWS_TRIAL_INTERVAL;
+  bool follow = recent && trial->packed && plan != NULL;
+
+  /* Keep this candidate for the full comparison if the trial fails.
+     Only a frame smaller than the input can win. */
+  uint8_t* buffer = space->first;
+  rws_encoding plain = { buffer, 0, RWS_CODEC_ZSTD, RWS_FILTER_NONE };
+  if (w->policy.mode != RWS_COMPACT && width == 8 && plan == NULL && repeated_doubles(data, n))
+    plain.size = rws_zstd_compress(space->encoder, data, n, buffer, n);
+
+  bool use_plain = plain.size != 0 && recent && trial->plain && plain_like_trial(w, trial, data, &plain);
+  rws_encoding ordinary = use_plain ? plain : encode_block(w, stats, data, n, width, trial, follow, plan, &plain);
+  if (width == 1)
+    ordinary = try_text_encodings(search, ordinary, eligible, text);
+  choose_block(search, ordinary, plan);
+
+  if (follow && !packed_like_trial(trial, &search->best, best_size(search))) {
+    follow = false;
+    ordinary = encode_block(w, stats, data, n, width, trial, follow, plan, &plain);
+    choose_block(search, ordinary, plan);
+  }
+
+  /* The unshuffled frame is independent of whether the block packed.
+     Use a buffer that the winner no longer needs. It comes after the
+     packed trial's fallback, which would replace it, and a frame that
+     wins ends that trial. */
+  bool runs = w->policy.try_rle && rws_is_element_width(width) && n >= RWS_FILTER_MIN_SIZE &&
+              sample_runs(data, n / width, width);
+  if (rws_is_element_width(width) && try_unshuffled(w, data, n, width) &&
+      (runs || try_plain_frame(data, n, width, search->best.size))) {
+    if (stats != NULL && width == 8)
+      stats->plain_trials++;
+    uint8_t* dest = spare_block(space, &search->best);
+    size_t bytes = rws_zstd_compress(space->encoder, data, n, dest, n);
+    rws_encoding frame = { dest, bytes, RWS_CODEC_ZSTD, RWS_FILTER_NONE };
+    if (frame.size != 0 && block_size(n, &frame, plan) < best_size(search)) {
+      follow = false;
+      choose_block(search, frame, plan);
+    }
+  }
+
+  if (use_plain || follow) {
+    trial->age++;
+  } else if (trial != NULL) {
+    trial->data = data;
+    trial->packed = rws_is_pack_filter(search->best.filter);
+    trial->plain = plain.size != 0 && search->best.data == plain.data;
+    trial->codec = search->best.codec;
+    trial->packed_size = trial->packed ? rws_packed_size(n / width, plan->bits) : 0;
+    trial->size = best_size(search);
+    trial->probe = 0;
+    trial->age = 0;
+  }
+  return runs;
+}
+
+static void try_alternative_packing(block_search* search)
+{
+  rws_writer* w = search->writer;
+  rws_block_workspace* space = &w->workspace;
+  const uint8_t* data = search->data;
+  size_t n = search->n;
+  const rws_packing* plan = search->plan;
+  block_trial* trial = search->trial;
+
+  /* A little padding can give Zstandard whole bytes to match. Try only
+     if compressing already beats straight packing on this block. */
+  if (w->policy.try_aligned && plan && n >= RWS_FILTER_MIN_SIZE &&
+      plan->bits >= 5 && plan->bits < 16 && plan->bits != 8 &&
+      search->best.size < rws_packed_size(n / 8, plan->bits)) {
+    rws_packing aligned = *plan;
+    aligned.bits = aligned.bits < 8 ? 8 : 16;
+    trial_buffers buffers = spare_buffers(search);
+    size_t size = compress_aligned(w, data, n, &aligned, buffers.block, buffers.frame, search->best.size);
+    rws_encoding candidate = { buffers.frame, size, RWS_CODEC_ZSTD, RWS_FILTER_PACK8 };
+    if (size && block_size(n, &candidate, &aligned) < best_size(search))
+      choose_block(search, candidate, &aligned);
+  }
+
+  /* The original plan's integers are still in wholes. Outlier planning
+     and the block filters reuse that space. */
+  if (w->policy.try_decimal_prediction && n / 8 >= 4096 && plan && plan->exponent && plan->n_special <= 1) {
+    trial_buffers buffers = spare_buffers(search);
+    size_t size = rws_encode_decimal_prediction(w, data, n, plan, buffers.block, buffers.frame);
+    rws_encoding candidate = { buffers.block, size, RWS_CODEC_STORED, RWS_FILTER_PREDICT8 };
+    /* In balanced mode a marginal win need not displace the
+       packed trial or pay for division on every value at load. */
+    size_t budget = best_size(search);
+    if (w->policy.mode == RWS_BALANCED)
+      budget -= budget / 16;
+    if (size && block_size(n, &candidate, NULL) < budget) {
+      choose_block(search, candidate, NULL);
+      if (trial != NULL)
+        *trial = (block_trial) { 0 };
+    }
+  }
+
+  rws_packing* alternative = &search->alternative;
+  search->have_alternative = w->policy.mode != RWS_FAST &&
+                             rws_plan_outliers(data, n, plan, alternative, space->wholes);
+  if (w->policy.try_grid && n >= RWS_FILTER_MIN_SIZE && !plan && !search->have_alternative &&
+      rws_exact_division()) {
+    bool grid = rws_plan_grid(space, w->policy.try_patches, data, n, alternative, &search->grid_patches);
+    search->have_alternative = grid && !search->grid_patches;
+  }
+  if (!search->have_alternative)
+    return;
+
+  trial_buffers buffers = spare_buffers(search);
+  rws_pack(data, n, 8, alternative, space->wholes, space->codes, buffers.block);
+  size_t size = rws_packed_size(n / 8, alternative->bits);
+  rws_encoding candidate = { buffers.block, size, RWS_CODEC_STORED, RWS_FILTER_PACK8 };
+  size_t compressed = rws_zstd_compress(space->encoder, buffers.block, size, buffers.frame, space->frame_bound);
+  if (compressed != 0) {
+    rws_encoding smaller = { buffers.frame, compressed, RWS_CODEC_ZSTD, RWS_FILTER_PACK8 };
+    consider(&candidate, &smaller, n, alternative);
+  }
+  if (block_size(n, &candidate, alternative) < best_size(search)) {
+    choose_block(search, candidate, alternative);
+    search->plan = alternative;
+    /* The next block must try its own scale. */
+    if (trial != NULL)
+      *trial = (block_trial) { 0 };
+  }
+}
+
+static void try_local_filters(block_search* search)
+{
+  rws_writer* w = search->writer;
+  rws_block_workspace* space = &w->workspace;
+  const uint8_t* data = search->data;
+  size_t n = search->n;
+  unsigned width = search->width;
+  rws_diagnostics* stats = search->stats;
+  block_trial* trial = search->trial;
+  const rws_packing* plan = search->plan;
+
+  if (w->policy.try_scales && width == 8 && !plan && !search->have_alternative) {
+    uint8_t* dest = candidate_buffer(search);
+    size_t size = rws_encode_scales(space, data, n, dest);
+    consider_filter(search, dest, size, RWS_FILTER_SCALES8, trial);
+  }
+
+  /* Keep the normal winner intact while testing a block-local alternative. */
+  if (w->policy.try_palette) {
+    uint8_t* dest = candidate_buffer(search);
+    size_t budget = best_size(search);
+    size_t size = rws_encode_palette(space, stats, data, n, width, budget, dest);
+    unsigned filter = width == 4 ? RWS_FILTER_PALETTE4 : RWS_FILTER_PALETTE8;
+    consider_filter(search, dest, size, filter, trial);
+  }
+
+  if (w->policy.try_delta) {
+    uint8_t* dest = candidate_buffer(search);
+    /* Preserve the balanced sample's savings target on the payload alone. */
+    size_t budget = search->best.size;
+    if (w->policy.try_delta == RWS_FULL)
+      budget += search->length;
+    size_t size = rws_encode_delta(space, stats, w->policy.try_delta, data, n, width, plan, budget, dest);
+    unsigned filter = width == 4 ? RWS_FILTER_DELTA4 : RWS_FILTER_DELTA8;
+    consider_filter(search, dest, size, filter, trial);
+  }
+
+  if (w->policy.try_patches) {
+    uint8_t* dest = candidate_buffer(search);
+    size_t budget = best_size(search);
+    const rws_packing* grid = search->grid_patches ? &search->alternative : NULL;
+    size_t size = rws_encode_patches(space, stats, data, n, width, grid, budget, dest);
+    unsigned filter = width == 4 ? RWS_FILTER_PATCHES4 : RWS_FILTER_PATCHES8;
+    consider_filter(search, dest, size, filter, trial);
+  }
+}
+
+static void try_prediction_filters(block_search* search)
+{
+  rws_writer* w = search->writer;
+  const uint8_t* data = search->data;
+  size_t n = search->n;
+  unsigned width = search->width;
+  unsigned column = width == 4 ? RWS_FILTER_COLUMNS4 : RWS_FILTER_COLUMNS8;
+  if (w->prediction.key_rows) {
+    trial_buffers buffers = spare_buffers(search);
+    size_t size = rws_encode_prediction(w, data, n, width, search->best.size, buffers.block, buffers.frame);
+    unsigned filter = width == 4 ? RWS_FILTER_PREDICT4 : RWS_FILTER_PREDICT8;
+    consider_filter(search, buffers.block, size, filter, NULL);
+  }
+  if (w->prediction.column_rows) {
+    trial_buffers buffers = spare_buffers(search);
+    size_t size = rws_encode_columns(w, data, n, width, buffers.block, buffers.frame);
+    consider_filter(search, buffers.block, size, column, NULL);
+  }
+  if (w->prediction.derived_rows) {
+    uint8_t* dest = spare_block(&w->workspace, &search->best);
+    size_t size = rws_encode_derived(w, data, n, width, dest);
+    consider_filter(search, dest, size, column, NULL);
+
+    dest = spare_block(&w->workspace, &search->best);
+    size = rws_encode_sums(w, data, n, width, dest);
+    consider_filter(search, dest, size, column, NULL);
+  }
+
+  if (width != 8 || search->plan != NULL)
+    return;
+
+  if (w->policy.try_ordered) {
+    trial_buffers buffers = spare_buffers(search);
+    size_t size = rws_encode_ordered(w, data, n, buffers.block, buffers.frame);
+    consider_filter(search, buffers.block, size, RWS_FILTER_PREDICT8, search->trial);
+  }
+
+  if (w->policy.try_float32) {
+    trial_buffers buffers = spare_buffers(search);
+    /* Differences won most blocks of real grids. The keys themselves won
+       some where time was the fastest dimension, for under 2% overall
+       and about as much time again as the differences (tools/float32.md). */
+    bool try_keys = w->policy.mode == RWS_COMPACT;
+    size_t size = rws_encode_float32(
+      &w->workspace,
+      data,
+      n,
+      try_keys,
+      &w->prediction.float32,
+      w->policy.try_float32_strides,
+      best_size(search),
+      buffers.block,
+      buffers.frame
+    );
+    consider_filter(search, buffers.block, size, RWS_FILTER_FLOAT32, search->trial);
+  }
+}
+
+static void try_sparse_filters(block_search* search, bool runs)
+{
+  rws_writer* w = search->writer;
+  const uint8_t* data = search->data;
+  size_t n = search->n;
+  unsigned width = search->width;
+  if (search->best.size && w->policy.try_dominant) {
+    trial_buffers buffers = spare_buffers(search);
+    size_t size = encode_sparse(w, data, n, width, false, best_size(search), buffers.block, buffers.frame);
+    unsigned filter = width == 4 ? RWS_FILTER_DOMINANT4 : RWS_FILTER_DOMINANT8;
+    consider_filter(search, buffers.block, size, filter, NULL);
+  }
+  if (search->best.size && w->policy.try_changes && w->prediction.derived_rows) {
+    trial_buffers buffers = spare_buffers(search);
+    size_t size = encode_sparse(w, data, n, width, true, best_size(search), buffers.block, buffers.frame);
+    unsigned filter = width == 4 ? RWS_FILTER_COLUMNS4 : RWS_FILTER_COLUMNS8;
+    consider_filter(search, buffers.block, size, filter, NULL);
+  }
+
+  /* A column already predicted from its neighbours seldom improves
+     enough to pay for compressing two more streams. */
+  if (runs && search->best.filter != RWS_FILTER_COLUMNS4 && search->best.filter != RWS_FILTER_COLUMNS8) {
+    trial_buffers buffers = spare_buffers(search);
+    size_t size = encode_runs(w, data, n, width, buffers.block, buffers.frame);
+    unsigned filter = width == 4 ? RWS_FILTER_RLE4 : RWS_FILTER_RLE8;
+    consider_filter(search, buffers.block, size, filter, NULL);
+  }
+}
+
+static void emit_block(const block_search* search, bool stable, bool passes, bool split)
+{
+  rws_writer* w = search->writer;
+  rws_block_workspace* space = &w->workspace;
+  rws_diagnostics* stats = search->stats;
+  const uint8_t* data = search->data;
+  size_t n = search->n;
+  const rws_encoding* best = &search->best;
+  size_t length = search->length;
+  rws_features version = rws_block_version(best, search->plan);
+  w->versions |= version;
+  if ((version & RWS_VERSION_DERIVED) && rws_derived_reaches_past(&w->histories, best->data, n / search->width))
+    w->versions |= RWS_VERSION_LONG_KEYS;
+  if (best->codec == RWS_CODEC_PREFIX && search->bridges)
+    w->versions |= RWS_VERSION_PREFIX_RUNS;
+  /* its keys are numbered from the newest, a referenced column included */
+  if ((version & RWS_VERSION_COLUMNS) && w->referenced_columns)
+    w->versions |= RWS_VERSION_REFERENCE_COLUMNS;
+  if (passes)
+    pass_prefix_run(w, best->filter == RWS_FILTER_NONE);
+  if (stats != NULL) {
+    account_block(w, stats, data, best, best_size(search));
+    if ((search->plan != NULL || search->have_alternative) && !rws_is_pack_filter(best->filter))
+      stats->values[RWS_STAT_pack_lost]++;
+  }
+
+  if (best->data == data) {
+    rws_writer_write(w, search->header, length);
+    if (stable && rws_writer_borrows(w, n))
+      rws_writer_borrow(w, data, n);
+    else
+      rws_writer_write(w, data, n);
+  } else {
+    /* A losing split preserved the winner with room for its header. */
+    uint8_t* start = split ? space->split : space->work + (best->data - space->work) - length;
+    memcpy(start, search->header, length);
+    rws_writer_write(w, start, length + best->size);
+  }
+}
+
 /*
  * Return the stored size of a block, including its header. Matrix
  * measurements share the search and its inter-block trial decisions.
@@ -1615,9 +2055,9 @@ static size_t process_block(
   bool passes = emit && !text;
 
   rws_packing packing;
-  uint8_t header[RWS_BLOCK_HEADER_MAX];
   if (is_constant(data, n, width) && rws_pack_plan(data, width, width, &packing, space->wholes) && packing.bits == 0) {
     /* the header says what the element is, and nothing follows it */
+    uint8_t header[RWS_BLOCK_HEADER_MAX];
     rws_encoding constant = { data, 0, RWS_CODEC_STORED, width == 4 ? RWS_FILTER_PACK4 : RWS_FILTER_PACK8 };
     size_t bytes = rws_encode_block_header(header, n, &constant, &packing);
     if (stats != NULL) {
@@ -1659,350 +2099,42 @@ static size_t process_block(
     records = encode_records(w, n, stats != NULL ? &w->records->stats : NULL);
   }
 
-  bool recent = trial != NULL && trial->age + 1 < RWS_TRIAL_INTERVAL;
-  bool follow = recent && trial->packed && plan != NULL;
+  block_search search = {
+    .writer = w,
+    .data = data,
+    .n = n,
+    .width = width,
+    .trial = trial,
+    .stats = stats,
+    .plan = plan
+  };
+  bool runs = try_ordinary_block(&search, eligible, text);
+  if (width == 8)
+    try_alternative_packing(&search);
 
-  /* Keep this candidate for the full comparison if the trial fails.
-     Only a frame smaller than the input can win. */
-  uint8_t* buffer = space->work + RWS_BLOCK_HEADER_MAX;
-  rws_encoding plain = { buffer, 0, RWS_CODEC_ZSTD, RWS_FILTER_NONE };
-  if (w->policy.mode != RWS_COMPACT && width == 8 && plan == NULL && repeated_doubles(data, n))
-    plain.size = rws_zstd_compress(space->encoder, data, n, buffer, n);
-
-  bool use_plain = plain.size != 0 && recent && trial->plain && plain_like_trial(w, trial, data, &plain);
-  rws_encoding best = use_plain ? plain : encode_block(w, stats, data, n, width, trial, follow, plan, &plain);
-
-  size_t ordinary_size = best.size;
-
-  /* whether a prefix frame needs more than follows the last filter */
-  bool bridges = false;
-  if (text) {
-    if (w->prefix.size) {
-      /* A width-one block has no packed candidate in the first buffer. */
-      uint32_t length = (uint32_t) w->prefix.size;
-      bridges = length > w->prefix.unbroken;
-      size_t size = rws_zstd_prefix(
-        space->encoder,
-        data,
-        n,
-        rws_prefix_suffix(&w->prefix, length, (uint8_t*) space->codes),
-        length,
-        buffer + sizeof(length),
-        n - sizeof(length)
-      );
-      if (size) {
-        /* A reader can have extra bytes from a direct raw block, which
-           looks the same as text on disk. Name the exact suffix used. */
-        memcpy(buffer, &length, sizeof(length));
-        rws_encoding candidate = { buffer, sizeof(length) + size, RWS_CODEC_PREFIX, RWS_FILTER_NONE };
-        consider(&best, &candidate, n, NULL);
-      }
-    }
-    rws_keep_prefix(&w->prefix, data, n);
-  }
-
-  /* Transpose the whole block, headers and all, when most bytes
-     belong to literals of the same width. Their starting offset only
-     rotates the planes. A partial row simply leaves shorter planes. */
-  if (data == w->buffer && width == 1 && n >= RWS_FILTER_MIN_SIZE &&
-      w->string_votes * w->string_stride > n / 2) {
-    size_t stride = w->string_stride;
-    /* The prefix frame, if it won, occupies the first buffer. */
-    uint8_t* dest = best.data == buffer ? buffer + RWS_BLOCK_SIZE + RWS_BLOCK_HEADER_MAX : buffer;
-    size_t size = rws_string_planes(space, data, n, stride, dest);
-    if (size != 0) {
-      rws_encoding candidate = { dest, size + 1, RWS_CODEC_STRING_PLANES, RWS_FILTER_NONE };
-      consider(&best, &candidate, n, NULL);
-    }
-  }
-
-  /* Skip blocks already near 16 bytes per key. For string planes the
-     first byte gives the stride, including the two literal header bytes. */
-  if (w->policy.try_hex && eligible && data == w->buffer && best.size > n * 2 / 5 &&
-      (best.codec != RWS_CODEC_STRING_PLANES || best.size * best.data[0] > n * 33 / 2)) {
-    uint8_t* dest = best.data == buffer ? buffer + RWS_BLOCK_SIZE + RWS_BLOCK_HEADER_MAX : buffer;
-    size_t size = encode_hex(space, data, n, dest);
-    if (size) {
-      rws_encoding candidate = { dest, size, RWS_CODEC_HEX, RWS_FILTER_NONE };
-      consider(&best, &candidate, n, NULL);
-    }
-  }
-
-  /* Prefixes already use level 6, but the independent frame can still
-     beat a prefix that saves a tenth on the ordinary frame (#494).
-     Require an eighth from a prefix or a sixteenth from a specialized
-     string layout to skip it. */
-  size_t margin = best.codec == RWS_CODEC_PREFIX ? 8 : 16;
-  if (eligible && w->policy.text_zstd && best.size * margin > ordinary_size * (margin - 1)) {
-    uint8_t* dest = best.data == buffer ? buffer + RWS_BLOCK_SIZE + RWS_BLOCK_HEADER_MAX : buffer;
-    if (stats != NULL)
-      stats->text_trials++;
-    size_t size = rws_zstd_text(space->encoder, data, n, dest, n);
-    if (size) {
-      rws_encoding candidate = { dest, size, RWS_CODEC_ZSTD, RWS_FILTER_NONE };
-      /* Both frames have the same header at equal sizes. Prefer the
-         one that needs no prefix history on read. */
-      if (best.codec == RWS_CODEC_PREFIX && size == best.size)
-        best = candidate;
-      else
-        consider(&best, &candidate, n, NULL);
-    }
-  }
-
-  size_t length = rws_encode_block_header(header, n, &best, plan);
-
-  if (follow && !packed_like_trial(trial, &best, length + best.size)) {
-    follow = false;
-    best = encode_block(w, stats, data, n, width, trial, follow, plan, &plain);
-    length = rws_encode_block_header(header, n, &best, plan);
-  }
-
-  /* The unshuffled frame is independent of whether the block packed.
-     Use a buffer that the winner no longer needs. It comes after the
-     packed trial's fallback, which would replace it, and a frame that
-     wins ends that trial. */
-  bool runs = w->policy.try_rle && rws_is_element_width(width) && n >= RWS_FILTER_MIN_SIZE &&
-              sample_runs(data, n / width, width);
-  if (rws_is_element_width(width) && try_unshuffled(w, data, n, width) &&
-      (runs || try_plain_frame(data, n, width, best.size))) {
-    if (stats != NULL && width == 8)
-      stats->plain_trials++;
-    uint8_t* dest = best.data == buffer ? buffer + RWS_BLOCK_SIZE + RWS_BLOCK_HEADER_MAX : buffer;
-    size_t bytes = rws_zstd_compress(space->encoder, data, n, dest, n);
-    rws_encoding frame = { dest, bytes, RWS_CODEC_ZSTD, RWS_FILTER_NONE };
-    if (frame.size != 0)
-      consider(&best, &frame, n, plan);
-    if (best.data == dest) {
-      follow = false;
-      length = rws_encode_block_header(header, n, &best, plan);
-    }
-  }
-
-  if (use_plain || follow) {
-    trial->age++;
-  } else if (trial != NULL) {
-    trial->data = data;
-    trial->packed = rws_is_pack_filter(best.filter);
-    trial->plain = plain.size != 0 && best.data == plain.data;
-    trial->codec = best.codec;
-    trial->packed_size = trial->packed ? rws_packed_size(n / width, packing.bits) : 0;
-    trial->size = length + best.size;
-    trial->probe = 0;
-    trial->age = 0;
-  }
-
-  /* A little padding can give Zstandard whole bytes to match. Try only
-     if compressing already beats straight packing on this block. */
-  if (w->policy.try_aligned && width == 8 && plan && n >= RWS_FILTER_MIN_SIZE &&
-      plan->bits >= 5 && plan->bits < 16 && plan->bits != 8 &&
-      best.size < rws_packed_size(n / width, plan->bits)) {
-    rws_packing aligned = *plan;
-    aligned.bits = aligned.bits < 8 ? 8 : 16;
-    size_t bound = rws_zstd_bound(RWS_BLOCK_SIZE);
-    uint8_t* second = buffer + RWS_BLOCK_SIZE + RWS_BLOCK_HEADER_MAX;
-    uint8_t* third = second + bound + RWS_BLOCK_HEADER_MAX;
-    uint8_t* packed = best.data == buffer ? second : buffer;
-    uint8_t* frame = best.data == third ? second : third;
-    size_t size = compress_aligned(w, data, n, &aligned, packed, frame, best.size);
-    rws_encoding candidate = { frame, size, RWS_CODEC_ZSTD, RWS_FILTER_PACK8 };
-    if (size && block_size(n, &candidate, &aligned) < length + best.size) {
-      best = candidate;
-      length = rws_encode_block_header(header, n, &best, &aligned);
-    }
-  }
-
-  /* The original plan's integers are still in wholes. Outlier planning
-     and the block filters reuse that space. */
-  if (w->policy.try_decimal_prediction && width == 8 && n / 8 >= 4096 &&
-      plan && plan->exponent && plan->n_special <= 1) {
-    uint8_t* second = buffer + RWS_BLOCK_SIZE + RWS_BLOCK_HEADER_MAX;
-    uint8_t* third = second + rws_zstd_bound(RWS_BLOCK_SIZE) + RWS_BLOCK_HEADER_MAX;
-    uint8_t* dest = best.data == buffer ? second : buffer;
-    uint8_t* scratch = best.data == third ? second : third;
-    size_t size = rws_encode_decimal_prediction(w, data, n, plan, dest, scratch);
-    rws_encoding candidate = { dest, size, RWS_CODEC_STORED, RWS_FILTER_PREDICT8 };
-    /* In balanced mode a marginal win need not displace the
-       packed trial or pay for division on every value at load. */
-    size_t budget = length + best.size;
-    if (w->policy.mode == RWS_BALANCED)
-      budget -= budget / 16;
-    if (size && block_size(n, &candidate, NULL) < budget) {
-      best = candidate;
-      length = rws_encode_block_header(header, n, &best, NULL);
-      if (trial != NULL)
-        *trial = (block_trial) { 0 };
-    }
-  }
-
-  /* Keep the original winner intact in one of the three buffers. Its
-     plan is no longer needed to produce codes, only to cost its header. */
-  rws_packing alternative = { 0 };
-  bool have_alternative = w->policy.mode != RWS_FAST && width == 8 &&
-                          rws_plan_outliers(data, n, plan, &alternative, space->wholes);
-  bool grid_patches = false;
-  if (w->policy.try_grid && width == 8 && n >= RWS_FILTER_MIN_SIZE && !plan && !have_alternative &&
-      rws_exact_division())
-    have_alternative = rws_plan_grid(space, w->policy.try_patches, data, n, &alternative, &grid_patches) && !grid_patches;
-  if (have_alternative) {
-    size_t bound = rws_zstd_bound(RWS_BLOCK_SIZE);
-    uint8_t* second = buffer + RWS_BLOCK_SIZE + RWS_BLOCK_HEADER_MAX;
-    uint8_t* third = second + bound + RWS_BLOCK_HEADER_MAX;
-    uint8_t* packed = best.data == buffer ? second : buffer;
-    uint8_t* frame = best.data == third ? second : third;
-    rws_pack(data, n, width, &alternative, space->wholes, space->codes, packed);
-
-    size_t size = rws_packed_size(n / width, alternative.bits);
-    rws_encoding candidate = { packed, size, RWS_CODEC_STORED, RWS_FILTER_PACK8 };
-    size_t compressed = rws_zstd_compress(space->encoder, packed, size, frame, bound);
-    if (compressed != 0) {
-      rws_encoding smaller = { frame, compressed, RWS_CODEC_ZSTD, RWS_FILTER_PACK8 };
-      consider(&candidate, &smaller, n, &alternative);
-    }
-    if (block_size(n, &candidate, &alternative) < length + best.size) {
-      best = candidate;
-      length = rws_encode_block_header(header, n, &best, &alternative);
-      plan = &alternative;
-      /* The next block must try its own scale. */
-      if (trial != NULL)
-        *trial = (block_trial) { 0 };
-    }
-  }
-
-  uint8_t* second = buffer + RWS_BLOCK_SIZE + RWS_BLOCK_HEADER_MAX;
-  uint8_t* third = second + rws_zstd_bound(RWS_BLOCK_SIZE) + RWS_BLOCK_HEADER_MAX;
-  block_search search = { best, header, length, n, second, third };
-
-  if (w->policy.try_scales && width == 8 && n >= RWS_FILTER_MIN_SIZE && !plan && !have_alternative) {
-    uint8_t* dest = candidate_buffer(&search);
-    size_t size = rws_encode_scales(space, data, n, dest);
-    consider_filter(&search, dest, size, RWS_CODEC_STORED, RWS_FILTER_SCALES8, trial);
-  }
-
-  /* Keep the normal winner intact while testing a block-local alternative. */
-  if (w->policy.try_palette && rws_is_element_width(width) && n >= RWS_FILTER_MIN_SIZE) {
-    uint8_t* dest = candidate_buffer(&search);
-    size_t budget = search.length + search.best.size;
-    size_t size = rws_encode_palette(space, stats, data, n, width, budget, dest);
-    unsigned filter = width == 4 ? RWS_FILTER_PALETTE4 : RWS_FILTER_PALETTE8;
-    consider_filter(&search, dest, size, RWS_CODEC_STORED, filter, trial);
-  }
-
-  if (w->policy.try_delta && rws_is_element_width(width) && n >= RWS_FILTER_MIN_SIZE) {
-    uint8_t* dest = candidate_buffer(&search);
-    /* Preserve the balanced sample's savings target on the payload alone. */
-    size_t budget = search.best.size;
-    if (w->policy.try_delta == RWS_FULL)
-      budget += search.length;
-    size_t size = rws_encode_delta(space, stats, w->policy.try_delta, data, n, width, plan, budget, dest);
-    unsigned filter = width == 4 ? RWS_FILTER_DELTA4 : RWS_FILTER_DELTA8;
-    consider_filter(&search, dest, size, RWS_CODEC_STORED, filter, trial);
-  }
-
-  if (w->policy.try_patches && rws_is_element_width(width) && n >= RWS_FILTER_MIN_SIZE) {
-    uint8_t* dest = candidate_buffer(&search);
-    size_t budget = search.length + search.best.size;
-    const rws_packing* grid = grid_patches ? &alternative : NULL;
-    size_t size = rws_encode_patches(space, stats, data, n, width, grid, budget, dest);
-    unsigned filter = width == 4 ? RWS_FILTER_PATCHES4 : RWS_FILTER_PATCHES8;
-    consider_filter(&search, dest, size, RWS_CODEC_STORED, filter, trial);
-  }
-
-  if ((w->prediction.key_rows || w->prediction.column_rows || w->prediction.derived_rows) &&
-      rws_is_element_width(width) && n >= RWS_FILTER_MIN_SIZE) {
-    /* Preserve the current winner while the next trial uses the other
-       two buffers. A trial can itself compare several frames. */
-    size_t rows[] = {
-      w->prediction.key_rows,
-      w->prediction.column_rows,
-      w->prediction.derived_rows,
-      w->prediction.derived_rows
-    };
-    for (unsigned i = 0; i < 4; i++) {
-      if (!rows[i])
-        continue;
-      uint8_t* dest = search.best.data == buffer ? second : buffer;
-      uint8_t* scratch = search.best.data == third ? second : third;
-      size_t size;
-      if (i == 0)
-        size = rws_encode_prediction(w, data, n, width, search.best.size, dest, scratch);
-      else if (i == 1)
-        size = rws_encode_columns(w, data, n, width, dest, scratch);
-      else if (i == 2)
-        size = rws_encode_derived(w, data, n, width, dest);
-      else
-        size = rws_encode_sums(w, data, n, width, dest);
-      unsigned filter = i ? (width == 4 ? RWS_FILTER_COLUMNS4 : RWS_FILTER_COLUMNS8)
-                          : (width == 4 ? RWS_FILTER_PREDICT4 : RWS_FILTER_PREDICT8);
-      consider_filter(&search, dest, size, RWS_CODEC_STORED, filter, NULL);
-    }
-  }
-
-  if (w->policy.try_ordered && width == 8 && n >= RWS_FILTER_MIN_SIZE && plan == NULL) {
-    uint8_t* dest = search.best.data == buffer ? second : buffer;
-    uint8_t* scratch = search.best.data == third ? second : third;
-    size_t size = rws_encode_ordered(w, data, n, dest, scratch);
-    consider_filter(&search, dest, size, RWS_CODEC_STORED, RWS_FILTER_PREDICT8, trial);
-  }
-
-  if (w->policy.try_float32 && width == 8 && n >= RWS_FILTER_MIN_SIZE && plan == NULL) {
-    uint8_t* dest = search.best.data == buffer ? second : buffer;
-    uint8_t* scratch = search.best.data == third ? second : third;
-    /* Differences won most blocks of real grids. The keys themselves won
-       some where time was the fastest dimension, for under 2% overall
-       and about as much time again as the differences (tools/float32.md). */
-    bool try_keys = w->policy.mode == RWS_COMPACT;
-    size_t size = rws_encode_float32(
-      space,
-      data,
-      n,
-      try_keys,
-      &w->prediction.float32,
-      w->policy.try_float32_strides,
-      search.length + search.best.size,
-      dest,
-      scratch
-    );
-    consider_filter(&search, dest, size, RWS_CODEC_STORED, RWS_FILTER_FLOAT32, trial);
+  bool numeric = rws_is_element_width(width) && n >= RWS_FILTER_MIN_SIZE;
+  if (numeric) {
+    try_local_filters(&search);
+    try_prediction_filters(&search);
   }
 
   /* Screen the context sample before sparse blocks, runs and group
      lookup. The final comparison includes all of these trials. */
-  size_t before_sample = search.length + search.best.size;
-  if (rws_is_element_width(width) && n >= RWS_FILTER_MIN_SIZE && search.best.size) {
-    bool sparse[] = { w->policy.try_dominant, w->policy.try_changes && w->prediction.derived_rows };
-    for (unsigned i = 0; i < 2; i++) {
-      if (!sparse[i])
-        continue;
-      uint8_t* dest = search.best.data == buffer ? second : buffer;
-      uint8_t* scratch = search.best.data == third ? second : third;
-      size_t size = encode_sparse(w, data, n, width, i != 0, search.length + search.best.size, dest, scratch);
-      unsigned filter = i ? (width == 4 ? RWS_FILTER_COLUMNS4 : RWS_FILTER_COLUMNS8)
-                          : (width == 4 ? RWS_FILTER_DOMINANT4 : RWS_FILTER_DOMINANT8);
-      consider_filter(&search, dest, size, RWS_CODEC_STORED, filter, NULL);
-    }
-  }
-
-  /* A column already predicted from its neighbours seldom improves
-     enough to pay for compressing two more streams. */
-  if (runs && search.best.filter != RWS_FILTER_COLUMNS4 && search.best.filter != RWS_FILTER_COLUMNS8) {
-    uint8_t* dest = search.best.data == buffer ? second : buffer;
-    uint8_t* scratch = search.best.data == third ? second : third;
-    size_t size = encode_runs(w, data, n, width, dest, scratch);
-    unsigned filter = width == 4 ? RWS_FILTER_RLE4 : RWS_FILTER_RLE8;
-    consider_filter(&search, dest, size, RWS_CODEC_STORED, filter, NULL);
-  }
+  size_t before_sample = best_size(&search);
+  if (numeric)
+    try_sparse_filters(&search, runs);
 
   /* A first prediction can activate the reader's key history for the
      whole file. Require a 4 KiB gain over the other whole-block trials. */
   const size_t group_gain = 4096;
-  size_t before_group = search.length + search.best.size;
+  size_t before_group = best_size(&search);
   if (w->prediction.group_rows && rws_is_element_width(width) && search.best.size > group_gain) {
     uint8_t* dest = candidate_buffer(&search);
     size_t size = rws_encode_group_lookup(w, data, n, width, dest);
     unsigned filter = width == 4 ? RWS_FILTER_PREDICT4 : RWS_FILTER_PREDICT8;
     rws_encoding group = { dest, size, RWS_CODEC_STORED, filter };
     if (size && block_size(n, &group, NULL) + group_gain <= before_group)
-      consider_filter(&search, dest, size, RWS_CODEC_STORED, filter, NULL);
+      consider_filter(&search, dest, size, filter, NULL);
   }
 
   /* Recycled tables come last. What they are tried against is then what
@@ -2010,20 +2142,17 @@ static size_t process_block(
      the same with tables or without, and a block takes no more with
      tables than it would have: pays() counts on all three. A split is
      tried where the block would be split without them, too. */
-  size_t ordinary = search.length + search.best.size;
+  size_t ordinary = best_size(&search);
   if (w->prediction.recycled.key && n >= RWS_FILTER_MIN_SIZE) {
     uint8_t* dest = candidate_buffer(&search);
     size_t size = rws_encode_recycled(w, data, n, width, dest);
-    consider_filter(&search, dest, size, RWS_CODEC_STORED, RWS_FILTER_COLUMNS8, NULL);
+    consider_filter(&search, dest, size, RWS_FILTER_COLUMNS8, NULL);
   }
-
-  best = search.best;
-  length = search.length;
 
   if (records) {
     rws_encoding gathered = { w->records->encoded, records, RWS_CODEC_RECORDS, RWS_FILTER_NONE };
     size_t bytes = block_size(n, &gathered, NULL);
-    if (bytes < length + best.size) {
+    if (bytes < best_size(&search)) {
       w->versions |= rws_block_version(&gathered, NULL);
       if (stats != NULL) {
         /* The competing text trial ran after the record snapshot. */
@@ -2031,8 +2160,8 @@ static size_t process_block(
         *stats = w->records->stats;
         account_block(w, stats, data, &gathered, bytes);
       }
-      length = rws_encode_block_header(header, n, &gathered, NULL);
-      rws_writer_write(w, header, length);
+      size_t length = rws_encode_block_header(search.header, n, &gathered, NULL);
+      rws_writer_write(w, search.header, length);
       rws_writer_write(w, gathered.data, gathered.size);
       if (passes)
         pass_prefix_run(w, gathered.filter == RWS_FILTER_NONE);
@@ -2043,18 +2172,18 @@ static size_t process_block(
   /* Compare against the final whole-block winner, including outliers and
      any enabled filters. A winning grid must still compete with the
      subdivisions the failed decimal plan would have tried. */
-  bool decimal_alternative = have_alternative && alternative.exponent > 0 &&
-                             alternative.exponent <= RWS_MAX_EXPONENT;
+  if (stats != NULL && search.have_alternative && search.alternative.exponent > 0 &&
+      search.alternative.exponent <= RWS_MAX_EXPONENT)
+    stats->values[RWS_STAT_decimal_plans]++;
+  plan = search.plan;
   const rws_packing* split_plan = width == 8 && plan && plan->exponent > RWS_MAX_EXPONENT ? NULL : plan;
   size_t step = w->policy.mode == RWS_FAST ? 0 : subdivision(w, data, n, width, split_plan, ordinary);
   if (step != 0) {
     split_blocks split;
-    size_t bytes = stage_split(w, data, n, width, step, &best, length, stable, stats, &split);
+    size_t bytes = stage_split(w, data, n, width, step, &search.best, search.length, stable, stats, &split);
     if (bytes) {
       if (trial != NULL)
         memset(trial, 0, sizeof(*trial));
-      if (stats != NULL && decimal_alternative)
-        stats->values[RWS_STAT_decimal_plans]++;
       if (emit)
         emit_split(w, &split, bytes);
       if (passes)
@@ -2067,45 +2196,15 @@ static size_t process_block(
     /* Count the savings only if they survived subdivision and
        recycled tables. */
     rws_sample_savings* savings = w->prediction.sample_savings;
-    if (savings && length + best.size == ordinary) {
+    if (savings && best_size(&search) == ordinary) {
       savings->bytes += before_sample - ordinary;
       if (ordinary < before_group)
         savings->group_lookup = true;
     }
-    return length + best.size;
+    return best_size(&search);
   }
-  rws_features version = rws_block_version(&best, plan);
-  w->versions |= version;
-  if ((version & RWS_VERSION_DERIVED) && rws_derived_reaches_past(&w->histories, best.data, n / width))
-    w->versions |= RWS_VERSION_LONG_KEYS;
-  if (best.codec == RWS_CODEC_PREFIX && bridges)
-    w->versions |= RWS_VERSION_PREFIX_RUNS;
-  /* its keys are numbered from the newest, a referenced column included */
-  if ((version & RWS_VERSION_COLUMNS) && w->referenced_columns)
-    w->versions |= RWS_VERSION_REFERENCE_COLUMNS;
-  if (passes)
-    pass_prefix_run(w, best.filter == RWS_FILTER_NONE);
-  if (stats != NULL) {
-    account_block(w, stats, data, &best, length + best.size);
-    if (decimal_alternative)
-      stats->values[RWS_STAT_decimal_plans]++;
-    if ((plan != NULL || have_alternative) && !rws_is_pack_filter(best.filter))
-      stats->values[RWS_STAT_pack_lost]++;
-  }
-
-  if (best.data == data) {
-    rws_writer_write(w, header, length);
-    if (stable && rws_writer_borrows(w, n))
-      rws_writer_borrow(w, data, n);
-    else
-      rws_writer_write(w, data, n);
-  } else {
-    /* A losing split preserved the winner with room for its header. */
-    uint8_t* start = step ? space->split : space->work + (best.data - space->work) - length;
-    memcpy(start, header, length);
-    rws_writer_write(w, start, length + best.size);
-  }
-  return length + best.size;
+  emit_block(&search, stable, passes, step != 0);
+  return best_size(&search);
 }
 
 /* The buffer will be filled again. Never borrow it or carry its record

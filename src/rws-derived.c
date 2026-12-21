@@ -816,7 +816,8 @@ size_t rws_encode_sums(rws_writer* w, const uint8_t* data, size_t n, unsigned wi
    array lines up with. Evenly spaced positions can all be one row of a
    grid, such as the pole of a map, or a row that is missing; so can the
    low bits of a product, when 'size' is a power of two as the extents of
-   arrays often are. */
+   arrays often are. The second multiplier is from a hash by degski:
+   https://gist.github.com/degski/6e2069d6035ae04d5d6f64981c995ec2 */
 static size_t scatter(uint64_t index, size_t size)
 {
   uint64_t x = (index + 1) * UINT64_C(0x9E3779B97F4A7C15);
@@ -1099,8 +1100,7 @@ static size_t pays(
      for that and as they are, with what else is buffered. */
   size_t cost = 3 * RWS_VARINT_MAX + 1 + count * 8;
   if (count * 8 >= RWS_FILTER_MIN_SIZE) {
-    rws_prediction saved = w->prediction;
-    memset(&w->prediction, 0, sizeof(w->prediction));
+    rws_prediction saved = rws_suspend_prediction(w);
     cost = 3 * RWS_VARINT_MAX + 1 + rws_matrix_cost(w, (const uint8_t*) entries, count * 8, 8);
     w->prediction = saved;
   }
@@ -1276,8 +1276,7 @@ void rws_write_recycled(rws_writer* w, SEXP tables, size_t n)
   /* Tables are no vector of the stream, and enter no history. */
   rws_category(w, RWS_STAT_numeric);
   rws_writer_flush(w, 1);
-  rws_prediction saved = w->prediction;
-  memset(&w->prediction, 0, sizeof(w->prediction));
+  rws_prediction saved = rws_suspend_prediction(w);
   rws_matrix_blocks(w, (const uint8_t*) REAL(tables), bytes, 8);
   w->prediction = saved;
 }

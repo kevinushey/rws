@@ -72,6 +72,26 @@ test_that("bytes are shuffled the same however many elements there are, and wher
   }
 })
 
+test_that("shuffling, packing and unpacking refuse widths and offsets that reach past their bytes", {
+  bytes <- random_raw(64L)
+
+  for (unshuffle in c(FALSE, TRUE)) {
+    for (width in c(0L, 1L, 2L, 16L))
+      expect_error(shuffle_bytes(bytes, width, unshuffle), "internal error")
+
+    # shuffle_bytes() would fail in raw() first
+    expect_error(.Call(rws:::r_rws_shuffle, bytes, -1L, 0L, 4L, unshuffle), "'source_offset' must be a count")
+    expect_error(.Call(rws:::r_rws_shuffle, bytes, 65L, 0L, 4L, unshuffle), "past the end")
+
+    for (offset in c(-1L, NA_integer_))
+      expect_error(shuffle_bytes(bytes, 4L, unshuffle, dest_offset = offset), "'dest_offset' must be a count")
+  }
+
+  x <- 1:100
+  expect_error(pack_integers(x, -1L), "'dest_offset' must be a count")
+  expect_error(unpack_integers(pack_integers(x), x, -1L), "'source_offset' must be a count")
+})
+
 test_that("data that does not compress round-trips", {
   expect_compressed_roundtrip(random_raw(4095))
   expect_compressed_roundtrip(random_raw(2^18))
@@ -576,7 +596,7 @@ test_that("compact skips both extra frames starting at 64 KiB of unrelated doubl
   values <- 1 + 0x1234 * 2^-20 + sample.int(2^30, 8193L) * 2^-52
   for (n in 8191:8193) {
     x <- values[seq_len(n)]
-    trials <- .Call(rws:::r_rws_compact_trials, x)[1:2]
+    trials <- unname(compact_trials(x)[c("plain_trials", "whole_trials")])
     expect_identical(trials, if (n < 8192) c(1, 1) else c(0, 0))
 
     bytes <- rws_serialize(x, "compact")
@@ -600,7 +620,7 @@ test_that("compact tries more frames when separate planes save little", {
     bits[n - length(suffix) + seq_along(suffix)] <- suffix
     bytes <- writeBin(as.vector(rbind(bits, high)), raw(), endian = "little")
     x <- readBin(bytes, "double", n, endian = "little")
-    .Call(rws:::r_rws_compact_trials, x)[1:2]
+    unname(compact_trials(x)[c("plain_trials", "whole_trials")])
   }
 
   # With noisy high bytes, try a combined frame even without a match

@@ -1,11 +1,12 @@
 rws bundles the Zstandard compression library, version 1.6.0, in src/zstd:
 the directories lib/common, lib/compress and lib/decompress and the headers
 lib/zstd.h and lib/zstd_errors.h of https://github.com/facebook/zstd,
-unmodified. Its files are copyright Meta Platforms, Inc. and affiliates,
-except for common/xxhash.c and common/xxhash.h (Yann Collet and Meta
-Platforms, Inc.) and common/threading.c and common/threading.h (Tino
-Reichardt). Zstandard is offered under either of two licenses, and is
-distributed here under the BSD license below.
+unmodified except that the pragmas around ZSTD_defaultCMem in zstd.h, which
+suppress a compiler warning, are removed. Its files are copyright Meta
+Platforms, Inc. and affiliates, except for common/xxhash.c and common/xxhash.h
+(Yann Collet and Meta Platforms, Inc.) and common/threading.c and
+common/threading.h (Tino Reichardt). Zstandard is offered under either of two
+licenses, and is distributed here under the BSD license below.
 
 --------------------------------------------------------------------------
 
@@ -70,3 +71,11 @@ IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
 CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
 TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+==========================================================================
+
+src/rws-contexts.c has two short pieces that follow other people's code. Its
+range coder follows the carryless rangecoder (c) 1999 by Dmitry Subbotin,
+widened to 64 bits, as quoted in the Coder.hpp of PPMd, which describes it as
+"claimed to be a public domain". Its mix() is fmix64() of MurmurHash3, which
+Austin Appleby placed in the public domain.

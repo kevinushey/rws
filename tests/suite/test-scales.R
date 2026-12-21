@@ -161,7 +161,7 @@ test_that("costing repeated decimals preserves the choice between blocks and a d
       expect_true(identical(bytes, literal))
       # The losing dictionary priced all blocks. Count one conversion
       # per bit pattern, even for exceptions. unique() merges 0 and -0.
-      conversions <- .Call(rws:::r_rws_compact_trials, x)[4L]
+      conversions <- compact_trials(x)[["decimal_conversions"]]
       expect_identical(conversions, length(unique(x)) + 1)
     }
     expect_true(identical(writeBin(rws_unserialize(bytes), raw()), writeBin(x, raw())))
@@ -175,5 +175,5 @@ test_that("the scale sample reuses a repeated exception before rejecting a block
   x <- runif(5000L)[sample.int(5000L, 32768L, TRUE)]
   # The first four samples miss, so only the sample makes conversions.
   x[1L + (0:3) * 1024L] <- pi
-  expect_identical(.Call(rws:::r_rws_compact_trials, x)[4L], 1)
+  expect_identical(compact_trials(x)[["decimal_conversions"]], 1)
 })

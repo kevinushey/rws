@@ -165,18 +165,18 @@ static size_t dense_blocks(
   return dense_width(w, m, data, 8, block, limit);
 }
 
-bool rws_write_masked(rws_writer* w, const uint8_t* data, size_t n, uint8_t kind, size_t literal)
+int rws_plan_mask(rws_writer* w, const uint8_t* data, size_t n, uint8_t kind, size_t literal)
 {
   int slot = find_mask(&w->histories.masks, data, n, kind);
   if (slot < 0)
-    return false;
+    return -1;
 
   rws_masks* masks = w->histories.masks;
   const rws_mask* m = &masks->slots[slot];
   /* Sparse or clustered gaps already compress well. Keep this cutoff
      out of the slot rules so it can change without affecting readers. */
   if (m->runs * 128 < n)
-    return false;
+    return -1;
 
   if (masks->block == NULL) {
     masks->block = malloc(RWS_BLOCK_SIZE);
@@ -186,23 +186,28 @@ bool rws_write_masked(rws_writer* w, const uint8_t* data, size_t n, uint8_t kind
   unsigned width = kind == RWS_REAL ? 8 : 4;
   if (!literal)
     literal = rws_matrix_cost(w, data, n * width, width);
-  rws_prediction saved = w->prediction;
-  memset(&w->prediction, 0, sizeof(w->prediction));
+  rws_prediction saved = rws_suspend_prediction(w);
   size_t size = dense_blocks(w, m, data, width, masks->block, literal);
   /* Reserve the full length marker and slot, without taking credit for
      the old length. Both block totals include their headers. */
   bool smaller = size + RWS_VARINT_MAX + 1 < literal && n * width <= size * (uint64_t) RWS_MAX_EXPANSION;
-  if (smaller) {
-    w->versions |= RWS_VERSION_MISSING_MASKS;
-    rws_put_varint(w, RWS_MASK_MARKER);
-    rws_put_u8(w, (uint8_t) slot);
-    rws_category(w, RWS_STAT_numeric);
-    rws_writer_flush(w, 1);
-    dense_blocks(w, m, data, width, masks->block, 0);
-    rws_writer_progress(w, (n - m->dense) * width);
-  }
   w->prediction = saved;
-  return smaller;
+  return smaller ? slot : -1;
+}
+
+void rws_write_masked(rws_writer* w, const uint8_t* data, unsigned width, int slot)
+{
+  rws_masks* masks = w->histories.masks;
+  const rws_mask* m = &masks->slots[slot];
+  rws_prediction saved = rws_suspend_prediction(w);
+  w->versions |= RWS_VERSION_MISSING_MASKS;
+  rws_put_varint(w, RWS_MASK_MARKER);
+  rws_put_u8(w, (uint8_t) slot);
+  rws_category(w, RWS_STAT_numeric);
+  rws_writer_flush(w, 1);
+  dense_blocks(w, m, data, width, masks->block, 0);
+  rws_writer_progress(w, (m->rows - m->dense) * width);
+  w->prediction = saved;
 }
 
 void rws_remember_mask(rws_reader* r, const uint8_t* data, size_t n, uint8_t kind)

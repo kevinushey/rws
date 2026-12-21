@@ -291,7 +291,7 @@ code and environments do:
 
 | Internal | What needs it |
 |----------|---------------|
-| `SET_ATTRIB` | Reading an attribute whose name the object has already, or whose value is `NULL`. Before R 4.5, R must have it. |
+| `SET_ATTRIB` | Reading an attribute whose name the object has already, or whose value is `NULL`. Writing a repeated attribute on a temporary ALTREP vector passed to R's serializer. Before R 4.5, R must have it. |
 | `SET_OBJECT` | Reading an object whose object bit is set without a class attribute, under an R that lacks `SET_ATTRIB` too. Before R 4.5, R must have it. |
 | `LEVELS` | Writing calls, pairlists, closures, promises, missing arguments and environments saved cell by cell. Reading what R noted on calls, pairlists, closures and missing arguments. Writing ALTREP wrappers from R 4.6.2. Writing any vector before R 4.6, where R must have it. |
 | `SETLEVELS` | Reading what R noted on calls, pairlists, closures, promises and missing arguments. Reading environments saved cell by cell. Before R 4.6, reading a vector that had room to grow. |

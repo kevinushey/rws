@@ -314,7 +314,7 @@ test_that("a text prefix can refer to a reconstructed record block", {
   # even though the record layout wins.
   Sys.setenv(RWS_TEXT_ZSTD = 1)
   expect_identical(written_blocks(rws_serialize(x, "compact"))$method[1:2], c(4L, 3L))
-  expect_identical(.Call(rws:::r_rws_compact_trials, x)[3L], 1)
+  expect_identical(compact_trials(x)[["text_trials"]], 1)
 })
 
 test_that("text references span intervening blocks and roll over at two MiB", {
@@ -340,7 +340,7 @@ test_that("text references span intervening blocks and roll over at two MiB", {
 
 test_that("compact tries independent level 6 only after weak text savings", {
   scope_envvars(compression_switches)
-  trials <- function(x) .Call(rws:::r_rws_compact_trials, x)[3L]
+  trials <- function(x) compact_trials(x)[["text_trials"]]
   set.seed(494)
   a <- paste(sample(letters, 2^18, TRUE), collapse = "")
   # Two full blocks. The second is an exact match to the prefix.

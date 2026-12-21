@@ -674,13 +674,17 @@ void rws_writer_flush(rws_writer* w, unsigned width)
    partially constructed workspace. Subdivision allocates split lazily. */
 static void init_workspace(rws_block_workspace* space)
 {
-  /* See encode_block() in rws-compress.c for the buffer layout. */
-  space->work = malloc(RWS_BLOCK_SIZE + 3 * RWS_BLOCK_HEADER_MAX + 2 * rws_zstd_bound(RWS_BLOCK_SIZE));
+  space->frame_bound = rws_zstd_bound(RWS_BLOCK_SIZE);
+  space->work = malloc(RWS_BLOCK_SIZE + 3 * RWS_BLOCK_HEADER_MAX + 2 * space->frame_bound);
   space->codes = malloc(RWS_BLOCK_SIZE);
   space->wholes = malloc(RWS_BLOCK_SIZE);
   space->encoder = rws_zstd_encoder_create();
   if (space->work == NULL || space->codes == NULL || space->wholes == NULL || space->encoder == NULL)
     Rf_error("rws: cannot allocate memory");
+
+  space->first = space->work + RWS_BLOCK_HEADER_MAX;
+  space->second = space->first + RWS_BLOCK_SIZE + RWS_BLOCK_HEADER_MAX;
+  space->third = space->second + space->frame_bound + RWS_BLOCK_HEADER_MAX;
 }
 
 static void free_workspace(rws_block_workspace* space)

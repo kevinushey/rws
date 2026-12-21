@@ -534,6 +534,15 @@ void rws_cache_mapped(rws_histories* histories, const void* data, size_t rows, u
 void rws_snapshot_derived(rws_histories* histories);
 bool rws_evicts_planned(const rws_histories* histories, size_t rows, unsigned width);
 
+/* Dictionary indices advance the histories one block at a time. */
+#define RWS_INDEX_PIECE (RWS_BLOCK_SIZE / sizeof(uint32_t))
+void rws_remember_dictionary_indices(
+  rws_histories* histories,
+  const void* indices,
+  size_t rows,
+  size_t start,
+  size_t count
+);
 void rws_remember_literal(
   rws_histories* histories,
   uint8_t tag,
@@ -550,6 +559,21 @@ void rws_remember_context(rws_histories* histories, uint8_t kind, const void* da
 void rws_remember_context_indices(rws_histories* histories, const void* indices, size_t n, size_t start, size_t count);
 void rws_snapshot_payloads(rws_histories* histories);
 void rws_free_histories(rws_histories* histories);
+
+/* How an atomic vector's elements are stored. These names are internal,
+   independent of the marker values in the stream. */
+typedef enum rws_layout {
+  RWS_LAYOUT_LITERAL,
+  RWS_LAYOUT_REFERENCE,
+  RWS_LAYOUT_TRANSPOSE,
+  RWS_LAYOUT_MATRIX,
+  RWS_LAYOUT_WIDE,
+  RWS_LAYOUT_SELECTION,
+  RWS_LAYOUT_ROW_MAP,
+  RWS_LAYOUT_MASK,
+  RWS_LAYOUT_CONTEXT,
+  RWS_LAYOUT_QR
+} rws_layout;
 
 /* ---- writer ---- */
 
@@ -654,7 +678,11 @@ typedef struct rws_decimals {
 
 /* Scratch shared by successive candidates. No predictor history lives here. */
 typedef struct rws_block_workspace {
-  uint8_t* work;    /* a block being filtered and compressed */
+  uint8_t* work;    /* owns the three buffers below, each preceded by room for a header */
+  uint8_t* first;   /* one uncompressed block */
+  uint8_t* second;  /* either of these can hold a full Zstandard frame */
+  uint8_t* third;
+  size_t frame_bound;
   uint32_t* codes;  /* for rws_pack() */
   int64_t* wholes;  /* for rws_pack_plan() */
   rws_zstd_encoder* encoder;
@@ -849,6 +877,15 @@ typedef struct rws_writer {
   SEXP root_object; /* the object being written; NULL when writing a workspace */
 } rws_writer;
 
+/* Temporary indices, tables and shortened columns have no predictors
+   of their own. Restore the returned state before resuming the literal. */
+static inline rws_prediction rws_suspend_prediction(rws_writer* w)
+{
+  rws_prediction saved = w->prediction;
+  memset(&w->prediction, 0, sizeof(w->prediction));
+  return saved;
+}
+
 /* Balanced and compact can predict later columns from earlier vectors
    even when the search for repeated payloads is turned off. */
 static inline bool rws_writer_guards_columns(const rws_writer* w)
@@ -1012,7 +1049,25 @@ void rws_pin_rows(rws_writer* w, const void* literal, size_t n, unsigned width);
 void rws_unplan_rows(rws_derived* h, size_t column);
 void rws_end_plan(rws_derived* h);
 
-bool rws_write_selection(rws_writer* w, const uint8_t* data, size_t n, unsigned width, size_t rows);
+/* Selection and dictionary plans refer to the writer's scratch space.
+   Emit a winning plan before another trial can reuse that space. */
+typedef struct rws_selection_plan {
+  unsigned slot;
+  unsigned mode;
+  size_t lines;
+  const uint8_t* data;
+  size_t size;
+} rws_selection_plan;
+
+bool rws_plan_selection(
+  rws_writer* w,
+  const uint8_t* data,
+  size_t n,
+  unsigned width,
+  size_t rows,
+  rws_selection_plan* plan
+);
+void rws_write_selection(rws_writer* w, const rws_selection_plan* plan, size_t n, unsigned width);
 
 #define RWS_CONTEXT_SAMPLE_ROWS 16384
 
@@ -1035,7 +1090,7 @@ rws_column_order rws_plan_column_order(rws_writer* w, const SEXP* items, unsigne
 
 /* The size of a column of a table coded from its contexts if that is
    smaller than its blocks by a margin, for rws_write_contexts() to write,
-   or SIZE_MAX. '*literal' is as 'cost' for rws_write_matrix(). */
+   or SIZE_MAX. '*literal' is as 'cost' for rws_plan_matrix(). */
 size_t rws_plan_contexts(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t kind, size_t* literal);
 void rws_write_contexts(rws_writer* w, const uint8_t* data, unsigned width);
 
@@ -1074,19 +1129,36 @@ static inline size_t rws_matrix_cost(rws_writer* w, const uint8_t* data, size_t 
   return rws_payload_cost(w, data, n, width, SIZE_MAX);
 }
 
+bool rws_plan_wide(rws_writer* w, const uint8_t* data, size_t n, unsigned width, size_t rows, size_t* cost);
+void rws_write_wide(rws_writer* w, const uint8_t* data, size_t n, unsigned width, size_t rows);
+
+typedef struct rws_matrix_plan {
+  size_t rows;
+  size_t distinct;
+  size_t sorted;
+  int slot; /* shared dictionary, or -1 */
+  size_t added;
+  uint8_t* column;
+  const int* order;
+  const int* index;
+  const uint8_t* extra;
+} rws_matrix_plan;
+
 /* On entry '*cost' is the size of the ordinary blocks if an earlier
    trial measured them in full, or 0. 'rival' is the size of a layout that
    is smaller than those blocks and is written unless this one is smaller
    still, or SIZE_MAX. */
-bool rws_write_matrix(
+bool rws_plan_matrix(
   rws_writer* w,
   const uint8_t* data,
   size_t n,
   unsigned width,
   size_t rows,
   size_t* cost,
-  size_t rival
+  size_t rival,
+  rws_matrix_plan* plan
 );
+void rws_write_matrix(rws_writer* w, const uint8_t* data, size_t n, unsigned width, const rws_matrix_plan* plan);
 
 /* The size of the replay of a QR matrix if that is smaller than its
    ordinary blocks, for rws_write_qr() to write, or SIZE_MAX. '*cost' gets
@@ -1115,7 +1187,9 @@ int rws_find_transpose(const rws_payloads* cache, uint8_t kind, const uint8_t* d
 void rws_read_transpose(const uint8_t* source, uint8_t* out, size_t n, size_t rows, unsigned width);
 void rws_gather(uint8_t* out, const uint8_t* source, const uint32_t* index, size_t n, unsigned width);
 void rws_scatter(uint8_t* out, const uint8_t* source, const uint32_t* index, size_t n, unsigned width);
-bool rws_write_masked(rws_writer* w, const uint8_t* data, size_t n, uint8_t kind, size_t literal);
+/* The slot of a winning mask, or -1. Even a losing trial can add a mask. */
+int rws_plan_mask(rws_writer* w, const uint8_t* data, size_t n, uint8_t kind, size_t literal);
+void rws_write_masked(rws_writer* w, const uint8_t* data, unsigned width, int slot);
 
 static inline void rws_put_u8(rws_writer* w, uint8_t value)
 {
@@ -1408,7 +1482,7 @@ static inline R_xlen_t rws_get_count(rws_reader* r, size_t min_size)
 
 /* The lines of an earlier matrix that make up the one being read. */
 typedef struct rws_selection {
-  const uint8_t* source; /* NULL when the vector is not a selection */
+  const uint8_t* source;
   size_t lines;          /* rows, or columns, of the result */
   size_t source_lines;
   size_t across;         /* the extent that both matrices share */

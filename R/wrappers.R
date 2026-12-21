@@ -1,13 +1,19 @@
 wrapper_registry <- new.env(parent = emptyenv())
 wrapper_registry$registered <- list()
 
+# Indexing by name with [[ can translate distinct classes to the same
+# native spelling, e.g. "\u00e9" and "<U+00E9>" in the C locale.
+wrapper_index <- function(class) {
+  match(class, names(wrapper_registry$registered))
+}
+
 # A wrap method can load a package whose objects are in its result.
 # Add the new classes to the writer's snapshot, keeping the methods and
 # indices it already uses even if a registration has been replaced.
 wrapper_registry$extend <- function(previous) {
   current <- wrapper_registry$methods
-  added <- setdiff(names(current), names(previous))
-  if (length(added))
+  added <- !names(current) %in% names(previous)
+  if (any(added))
     c(previous, current[added])
   else
     previous
@@ -84,11 +90,11 @@ wrapper_registry$extend <- function(previous) {
 #' rws_unregister_wrapper("squared")
 #' @export
 rws_register_wrapper <- function(class, wrap, unwrap) {
-  check_wrapper_class(class)
+  class <- check_wrapper_class(class)
   if (!is.function(wrap) || !is.function(unwrap))
     stop("'wrap' and 'unwrap' must be functions")
 
-  if (!is.null(wrapper_registry$registered[[class]]))
+  if (!is.na(wrapper_index(class)))
     stop("a wrapper is already registered for class '", class, "'")
 
   owner <- topenv(parent.frame())
@@ -97,7 +103,9 @@ rws_register_wrapper <- function(class, wrap, unwrap) {
   if (identical(package, "rws") && !is.null(default_wrapper_package(class)))
     stop("the rws registration for class '", class, "' is reserved for its default wrapper")
 
-  wrapper_registry$registered[[class]] <- list(package = package, wrap = wrap, unwrap = unwrap)
+  entry <- list(list(package = package, wrap = wrap, unwrap = unwrap))
+  names(entry) <- class
+  wrapper_registry$registered <- c(wrapper_registry$registered, entry)
   update_wrappers()
   invisible(NULL)
 }
@@ -105,8 +113,10 @@ rws_register_wrapper <- function(class, wrap, unwrap) {
 #' @rdname rws_register_wrapper
 #' @export
 rws_unregister_wrapper <- function(class) {
-  check_wrapper_class(class)
-  wrapper_registry$registered[[class]] <- NULL
+  class <- check_wrapper_class(class)
+  index <- wrapper_index(class)
+  if (!is.na(index))
+    wrapper_registry$registered[[index]] <- NULL
   update_wrappers()
   invisible(NULL)
 }
@@ -114,6 +124,9 @@ rws_unregister_wrapper <- function(class) {
 check_wrapper_class <- function(class) {
   if (!is.character(class) || length(class) != 1L || is.na(class) || !nzchar(class))
     stop("'class' must be a single non-empty string")
+
+  # Keep match() and names<- from calling methods on a classed string.
+  .subset2(class, 1L)
 }
 
 # Called only for items written by a wrapper. A class of the same name
@@ -133,7 +146,7 @@ find_unwrap <- function(class, package) {
   if (nzchar(package) && !isNamespaceLoaded(package))
     loadNamespace(package)
 
-  methods <- wrapper_registry$registered[[class]]
+  methods <- wrapper_registry$registered[[wrapper_index(class)]]
   if (is.null(methods) || !identical(methods$package, package)) {
     where <- if (nzchar(package)) paste0(" from package '", package, "'") else ""
     stop("rws: no wrapper registered for class '", class, "'", where, call. = FALSE)

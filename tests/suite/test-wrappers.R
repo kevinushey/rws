@@ -616,6 +616,39 @@ test_that("a wrapper needs a valid registration to write and read", {
   expect_error(rws_unserialize(redigest(bytes)), "invalid wrapped object")
 })
 
+test_that("a wrapper's class stays distinct from its native escape", {
+  skip_if_not(.Platform$OS.type == "unix" && isTRUE(l10n_info()[["UTF-8"]]))
+  initial <- Sys.getlocale("LC_CTYPE")
+  utf8 <- "\u00e9"
+  latin1 <- iconv(utf8, "UTF-8", "latin1")
+  escaped <- "<U+00E9>"
+  on.exit({
+    Sys.setlocale("LC_CTYPE", initial)
+    rws_unregister_wrapper(utf8)
+    rws_unregister_wrapper(escaped)
+  })
+
+  rws_register_wrapper(utf8, unclass, identity)
+  bytes <- rws_serialize(structure(41L, class = utf8))
+  rws_unregister_wrapper(utf8)
+
+  skip_if_not(nzchar(Sys.setlocale("LC_CTYPE", "C")))
+  register <- function(x) {
+    rws_register_wrapper(utf8, unclass, identity)
+    structure(unclass(x), class = utf8)
+  }
+  rws_register_wrapper(escaped, register, function(x) list(literal = x))
+  expect_error(rws_unserialize(bytes), "no wrapper registered")
+  rws_unregister_wrapper(utf8)
+
+  # The writer must pick up the new wrapper while writing the literal one.
+  expect_identical(roundtrip(structure(1, class = escaped)), list(literal = 1))
+  expect_identical(rws_unserialize(bytes), 41L)
+  expect_error(rws_register_wrapper(latin1, unclass, identity), "already registered")
+  rws_unregister_wrapper(latin1)
+  expect_error(rws_unserialize(bytes), "no wrapper registered")
+})
+
 test_that("malformed wrapper tags and names are rejected before unwrapping", {
   calls <- 0L
   unwrap <- function(x) {

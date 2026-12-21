@@ -32,7 +32,10 @@
  * its coded bytes is not written, and a reader refuses it: a key of
  * distinct ids makes a context on every row for nothing (#557).
  *
- * The range coder is Subbotin's, without carries, over 64 bits.
+ * The model follows Cleary and Witten (1984), and Moffat (1990) for the
+ * escapes and for which counts go up. The range coder is Dmitry
+ * Subbotin's carryless one of 1999, over 64 bits. The encodings article
+ * has the references.
  *
  * A column of whole numbers can be numbered by its steps instead, each
  * element less the one before, or by its differences from a key of the
@@ -291,6 +294,7 @@ void rws_remember_context_indices(rws_histories* histories, const void* indices,
 
 /* ---- tables ---- */
 
+/* fmix64() of Austin Appleby's MurmurHash3, which is in the public domain. */
 static uint64_t mix(uint64_t x)
 {
   x ^= x >> 33;
@@ -365,7 +369,7 @@ static uint32_t* find(table64* t, uint64_t key, bool insert, bool* inserted)
   return &at->value;
 }
 
-/* ---- trees of counts ---- */
+/* ---- trees of counts, as in Fenwick (1994) ---- */
 
 static void tree_add(uint32_t* tree, uint32_t size, uint32_t at)
 {
@@ -1316,7 +1320,7 @@ static size_t index_cost(rws_writer* w, const uint32_t* index, size_t n)
   state.sample_savings = w->prediction.sample_savings;
 
   const uint8_t* bytes = (const uint8_t*) index;
-  size_t piece = RWS_BLOCK_SIZE / sizeof(uint32_t);
+  size_t piece = RWS_INDEX_PIECE;
   size_t first = n < piece ? n : piece;
   size_t size = rws_block_cost(w, &state, bytes, 0, first * sizeof(uint32_t), sizeof(uint32_t));
   if (n == first)
@@ -1386,8 +1390,7 @@ static size_t plan_numbers(rws_writer* w, rws_contexts* h, const uint8_t* data, 
     ceiling = *literal;
   uint8_t* values = rws_writer_scratch(w, p->distinct * width);
   rws_gather(values, numbers, h->firsts, p->distinct, width);
-  rws_prediction saved = w->prediction;
-  memset(&w->prediction, 0, sizeof(w->prediction));
+  rws_prediction saved = rws_suspend_prediction(w);
   size_t dictionary = rws_matrix_cost(w, values, p->distinct * width, width);
   w->prediction = saved;
   if (dictionary + margin_for(*literal, n) >= ceiling)
@@ -1869,8 +1872,7 @@ void rws_write_contexts(rws_writer* w, const uint8_t* data, unsigned width)
 
   uint8_t* values = rws_writer_scratch(w, p->distinct * width);
   rws_gather(values, p->transform != VALUES ? h->transformed : data, h->firsts, p->distinct, width);
-  rws_prediction saved = w->prediction;
-  memset(&w->prediction, 0, sizeof(w->prediction));
+  rws_prediction saved = rws_suspend_prediction(w);
   rws_matrix_blocks(w, values, p->distinct * width, width);
   w->prediction = saved;
   write_coded(w);
