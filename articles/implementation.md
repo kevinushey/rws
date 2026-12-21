@@ -364,6 +364,13 @@ whose data the writer is still reading. When the write ends, it releases
 them and lowers their reference counts again, so that the next write
 sees the same owners as this one.
 
+The writer keeps a list of what it has to hold at the next callback. For
+strings, which can number in the millions, the list stops growing at
+4,096 entries or a sixteenth of the table’s slots, whichever is larger.
+Past that, the writer drops the list and finds the new strings at the
+callback by looking through the table for IDs it has given out since the
+last one.
+
 ### Sharing after a read
 
 On builds of R with memory profiling,

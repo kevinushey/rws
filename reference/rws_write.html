@@ -128,6 +128,22 @@ access control list. Linux links to open file descriptors, such as
 <code>/proc/self/fd/1</code>, cannot be replaced this way.</p>
     </div>
     <div class="section level2">
+    <h2 id="running-out-of-memory">Running out of memory<a class="anchor" aria-label="anchor" href="#running-out-of-memory"></a></h2>
+
+
+<p>Compression needs some memory of its own. If rws fails to allocate
+it, <code><a href="rws_save.html">rws_save()</a></code> and <code>rws_write()</code> start again without compression,
+with the same file as their destination, and warn once the file is in
+place. Methods registered with <code><a href="rws_register_wrapper.html">rws_register_wrapper()</a></code> can then run
+twice. Zstandard can also lack memory for a block, which is then
+stored as it is, without a warning.</p>
+<p>An error from R's own allocations, such as reaching <code><a href="https://rdrr.io/r/base/memlimits.html" class="external-link">mem.maxVSize()</a></code>,
+ends the save, and <code>rws_serialize()</code> does not start again. All modes
+need memory for each distinct string and shared object, so a
+workspace with millions of them can still fail to save. The existing
+file is then left untouched.</p>
+    </div>
+    <div class="section level2">
     <h2 id="format-compatibility">Format compatibility<a class="anchor" aria-label="anchor" href="#format-compatibility"></a></h2>
 
 
