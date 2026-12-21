@@ -3,9 +3,10 @@ source("fixtures/values.R", local = TRUE)
 test_that("wall-clock seconds reproduce the dates, attributes, aliases and later strings", {
   scope_envvars(compression_switches, TZ = "America/New_York")
   x <- fixture_timestamps()
-  x[1:9] <- c(
+  x[1:11] <- c(
     "1901-12-13 20:45:53", "1969-12-31 23:59:59", "1970-01-01 00:00:00",
     "2000-02-29 23:59:59", "2000-03-01 00:00:00", "2020-02-29 11:12:13",
+    "2000-12-31 23:59:59", "2001-01-01 00:00:00",
     "2023-03-12 02:30:00", "2038-01-19 03:14:07", NA_character_
   )
   attr(x, "label") <- x[1:2]
@@ -56,6 +57,13 @@ test_that("string planes still win on a narrow range and later references stay c
   bytes <- rws_serialize(x, "balanced")
   expect_true(has_feature(bytes, "string_planes"))
   expect_false(has_feature(bytes, "timestamps"))
+
+  # The same column can reference the seconds if they are already cached.
+  previous <- list(1672531200L + s, x)
+  bytes <- rws_serialize(previous, "balanced")
+  expect_true(has_feature(bytes, "timestamps"))
+  expect_true(has_feature(bytes, "payloads"))
+  expect_identical(rws_unserialize(bytes), previous)
 
   x <- fixture_timestamps()
   x[11:20] <- x[1:10]

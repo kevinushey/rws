@@ -25,7 +25,8 @@ through `2038-01-19 03:14:07` keeps the whole vector as strings.
 The missing integer takes the remaining code.
 
 The trial compresses the ordinary literals and references, including
-a comparison with string planes, and measures the integer blocks.
+string deltas and planes, and measures the integer blocks. An exact
+hit in the payload history costs just its marker and slot.
 Require more than half the entries to be distinct and leave 32 bytes
 for framing. These are vector costs. Block boundaries, the text prefix
 and predictions available to later columns can change the file cost.

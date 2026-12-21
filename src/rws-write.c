@@ -1595,13 +1595,23 @@ static bool write_timestamps(rws_writer* w, const SEXP* strings, R_xlen_t n, uin
     }
     trial_string(&plain, string, *ref);
   }
+  if (table->count <= (size_t) n / 2) {
+    UNPROTECT(1);
+    return false;
+  }
   trial_flush(&plain);
 
-  /* Cover the marker, the INT item and a block boundary. */
+  /* Price an exact payload hit as write_atomic() will write it. Leave
+     room for the timestamp marker, the INT item and a block boundary. */
   size_t size = (size_t) n * sizeof(int);
+  const uint8_t* data = (const uint8_t*) values;
+  const rws_payloads* cache = &w->histories.payloads;
+  uint64_t hash;
   w->defer_poll = true;
-  bool use = table->count > (size_t) n / 2 &&
-    rws_payload_cost(w, (const uint8_t*) values, size, sizeof(int), plain.size) + 32 < plain.size;
+  bool hit = !w->in_data_table && cache->count && rws_tracks_payload(cache, size) &&
+    find_payload(cache, RWS_INT, data, size, &hash) >= 0;
+  size_t cost = hit ? RWS_VARINT_MAX + 1 : rws_payload_cost(w, data, size, sizeof(int), plain.size);
+  bool use = cost + 32 < plain.size;
   if (use) {
     /* A reader needn't look up the strings it has made. Give every
        nonmissing row a slot. Later references use the first one. */
