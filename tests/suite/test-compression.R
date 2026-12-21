@@ -836,6 +836,9 @@ test_that("blocks that pack as the one before them did are only packed", {
 })
 
 test_that("a block that is not like the one before it is written as it would be alone", {
+  # A single block of cents can use a one-column dictionary whose
+  # sorted values take decimal prediction. Compare the literal blocks.
+  scope_envvars(RWS_MATRIX_ROWS = 0)
   set.seed(66)
   block <- block_length(1L)
 

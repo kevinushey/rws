@@ -383,6 +383,7 @@ test_that("compact enables the other size optimizations by default", {
   source("fixtures/values.R", local = TRUE)
   cases <- list(
     RWS_COLUMN_ORDER = fixture_column_order(),
+    RWS_DECIMAL_PREDICTION = fixture_decimal_prediction(),
     RWS_PALETTE = sample(runif(1000L), 32768L, TRUE),
     RWS_ORDERED = 1.7e9 + cumsum(rexp(32768, 10)),
     RWS_FLOAT32 = as_float32((28000L + cumsum(key %% 21L - 10L)) / 100),
@@ -430,7 +431,7 @@ test_that("compact enables the other size optimizations by default", {
   # repeat far apart. Without it, each switch still has to pay.
   overlapping <- c("RWS_PREDICT", "RWS_MISSING_MASKS")
   for (option in names(cases)) {
-    if (option == "RWS_GRID" && !packs_decimals())
+    if (option %in% c("RWS_GRID", "RWS_DECIMAL_PREDICTION") && !packs_decimals())
       next
     if (option %in% overlapping)
       Sys.setenv(RWS_MATRIX_ROWS = 0)

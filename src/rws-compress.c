@@ -1724,6 +1724,29 @@ static size_t process_block(
     }
   }
 
+  /* The original plan's integers are still in wholes. Outlier planning
+     and the block filters reuse that space. */
+  if (w->policy.try_decimal_prediction && width == 8 && n / 8 >= 4096 &&
+      plan && plan->exponent && plan->n_special <= 1) {
+    uint8_t* second = buffer + RWS_BLOCK_SIZE + RWS_BLOCK_HEADER_MAX;
+    uint8_t* third = second + rws_zstd_bound(RWS_BLOCK_SIZE) + RWS_BLOCK_HEADER_MAX;
+    uint8_t* dest = best.data == buffer ? second : buffer;
+    uint8_t* scratch = best.data == third ? second : third;
+    size_t size = rws_encode_decimal_prediction(w, data, n, plan, dest, scratch);
+    rws_encoding candidate = { dest, size, RWS_CODEC_STORED, RWS_FILTER_PREDICT8 };
+    /* In balanced mode a marginal win need not displace the
+       packed trial or pay for division on every value at load. */
+    size_t budget = length + best.size;
+    if (w->policy.mode == RWS_BALANCED)
+      budget -= budget / 16;
+    if (size && block_size(n, &candidate, NULL) < budget) {
+      best = candidate;
+      length = rws_encode_block_header(header, n, &best, NULL);
+      if (trial != NULL)
+        *trial = (block_trial) { 0 };
+    }
+  }
+
   /* Keep the original winner intact in one of the three buffers. Its
      plan is no longer needed to produce codes, only to cost its header. */
   rws_packing alternative = { 0 };
