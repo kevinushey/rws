@@ -19,6 +19,26 @@ test_that("a test that leaves a variable of the package changed fails, and the v
   expect_identical(Sys.getenv("RWS_HARNESS_KEPT"), "kept")
 })
 
+test_that("a run names each file before it runs it", {
+  dir <- tempfile("suite")
+  dir.create(dir)
+  on.exit(unlink(dir, recursive = TRUE), add = TRUE)
+
+  writeLines("", file.path(dir, "helper.R"))
+  for (name in c("a", "b", "c"))
+    writeLines(sprintf('writeLines("in %s")', name), file.path(dir, sprintf("test-%s.R", name)))
+
+  # The run within keeps its counts where this one does: put this one's
+  # back.
+  outer <- mget(ls(state), envir = state)
+  output <- utils::capture.output(passed <- run_suite(dir, "a|c"))
+  rm(list = ls(state), envir = state)
+  list2env(outer, envir = state)
+
+  expect_true(passed)
+  expect_identical(output, c("helper.R", "test-a.R", "in a", "test-c.R", "in c", "0 passed, 0 failed, 0 skipped"))
+})
+
 test_that("scopes put back what was set and unset what was not, last scope first", {
   scope_envvars("RWS_HARNESS_UNSET", RWS_HARNESS_SET = "before", RWS_PREDICT = "before")
   switches <- Sys.getenv(compression_switches, unset = NA_character_, names = TRUE)
