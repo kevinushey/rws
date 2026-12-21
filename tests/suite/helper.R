@@ -1,7 +1,11 @@
-compression_switches <- utils::read.csv(
-  system.file("codecs.csv", package = "rws", mustWork = TRUE),
-  stringsAsFactors = FALSE
-)$switch
+# The standalone build in tools/test-fast-math.sh uses written_blocks()
+# without installing the R package. Read the catalogue on first use.
+delayedAssign("compression_switches", {
+  utils::read.csv(
+    system.file("codecs.csv", package = "rws", mustWork = TRUE),
+    stringsAsFactors = FALSE
+  )$switch
+})
 
 compact_trials <- function(x) .Call(rws:::r_rws_compact_trials, x)
 
