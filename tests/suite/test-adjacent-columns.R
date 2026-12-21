@@ -52,7 +52,14 @@ test_that("adjacent columns require compact record trials and a promising run", 
   # the minimum count of 16 mapped columns from the density test.
   prefix <- lapply(1:16, function(i) integer(1L))
   expect_true(has_feature(rws_serialize(c(prefix, x[1:16]), "compact"), "adjacent"))
-  for (control in list(unrelated, long, c(prefix, x[1:15]), uneven, mixed)) {
+  # Of 16 adjacent pairs, allow exactly half to change by at least 1,000.
+  sampled <- function(small) {
+    a <- 65536L + fixture_keys(83L)
+    columns <- lapply(0:16, function(i) a + (a %% 11L) * i + 1000L * max(0L, i - small))
+    c(prefix, columns)
+  }
+  expect_true(has_feature(rws_serialize(sampled(8L), "compact"), "adjacent"))
+  for (control in list(unrelated, long, c(prefix, x[1:15]), sampled(7L), uneven, mixed)) {
     before <- rws_serialize(control, "compact")
     expect_false(has_feature(before, "adjacent"))
     Sys.setenv(RWS_ADJACENT = 0)
