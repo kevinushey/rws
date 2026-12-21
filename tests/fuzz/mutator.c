@@ -416,13 +416,15 @@ static size_t rewrite_block(uint8_t* data, size_t size, size_t max_size, const t
     new_count = put_varint(count, held);
   }
 
-  size_t kept = size - old_size - old_count;
-  if (kept > max_size || new_size + new_count > max_size - kept)
+  /* The stream has to fit after each of the two resizes below: a count
+     written in more bytes than it needs can get shorter as the block
+     grows. */
+  size_t kept = size - old_size;
+  if (kept > max_size || new_size > max_size - kept || kept + new_size - old_count + new_count > max_size)
     return 0;
 
   /* The count comes before the block, so the block goes in first, where
-     it was found. The count's varint is shorter only when the block is,
-     so the stream is never longer in between than before or after. */
+     it was found. */
   size = resize(data, size, b->start, old_size, new_size);
   memcpy(data + b->start, header, h);
   memcpy(data + b->start + h, payload, stored);

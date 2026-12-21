@@ -52,6 +52,17 @@ static size_t put_varint(uint8_t* out, uint64_t value)
   return n;
 }
 
+/* Writes 'value' in 'length' bytes, more than it needs. */
+static size_t put_long_varint(uint8_t* out, uint64_t value, size_t length)
+{
+  for (size_t i = 0; i + 1 < length; i++) {
+    out[i] = (uint8_t) (value | 0x80);
+    value >>= 7;
+  }
+  out[length - 1] = (uint8_t) value;
+  return length;
+}
+
 static uint64_t get_varint(const uint8_t* data, size_t* pos)
 {
   uint64_t value = 0;
@@ -65,41 +76,47 @@ static uint64_t get_varint(const uint8_t* data, size_t* pos)
 
 #define METHOD(filter, codec) ((uint8_t) ((filter) << 4 | (codec)))
 
-enum { OUTSIDE = -1, LEAF = -1 };
+enum { OUTSIDE = -1, LEAF = -1, NO_ROOM = 0, SHORTEST = 0 };
 
 /*
  * The blocks of the stream, in order. A block that holds others starts
  * what it holds with a header of its own, as rws_decode_exceptions() and
  * decode_runs() in src/rws-decompress.c read it, and the blocks it holds
- * come next in this list.
+ * come next in this list. A holder with NO_ROOM decodes to as many bytes
+ * as it would hold with its first block stored as it is, which a reader
+ * refuses.
  */
 typedef struct spec {
   uint8_t method;
-  size_t size;  /* decoded; for a holder, how much more than it holds */
+  size_t size;  /* decoded; for a holder, how much more than it holds,
+                   or NO_ROOM */
   int inside;   /* the holder of this block, or OUTSIDE */
   int header;   /* for a holder, the bytes before its blocks; else LEAF */
+  size_t count; /* for a holder, the bytes of its byte count, or SHORTEST */
 } spec;
 
 static const spec specs[] = {
-  { METHOD(RWS_FILTER_NONE, RWS_CODEC_ZSTD), 4096, OUTSIDE, LEAF },
-  { METHOD(RWS_FILTER_NONE, RWS_CODEC_STORED), 64, OUTSIDE, LEAF },
+  { METHOD(RWS_FILTER_NONE, RWS_CODEC_ZSTD), 4096, OUTSIDE, LEAF, 0 },
+  { METHOD(RWS_FILTER_NONE, RWS_CODEC_STORED), 64, OUTSIDE, LEAF, 0 },
   /* Holds less than 128 bytes, until its first block is stored as it is. */
-  { RWS_METHOD_DOMINANT8, 65536, OUTSIDE, 8 + 2 },
-  { METHOD(RWS_FILTER_NONE, RWS_CODEC_ZSTD), 1024, 2, LEAF },
-  { METHOD(RWS_FILTER_SHUFFLE8, RWS_CODEC_ZSTD), 1024, 2, LEAF },
-  /* Has too little room to store its first block as it is. */
-  { RWS_METHOD_DOMINANT4, 64, OUTSIDE, 4 + 2 },
-  { METHOD(RWS_FILTER_NONE, RWS_CODEC_ZSTD), 1024, 5, LEAF },
-  { METHOD(RWS_FILTER_SHUFFLE4, RWS_CODEC_ZSTD), 1024, 5, LEAF },
+  { RWS_METHOD_DOMINANT8, 65536, OUTSIDE, 8 + 2, SHORTEST },
+  { METHOD(RWS_FILTER_NONE, RWS_CODEC_ZSTD), 1024, 2, LEAF, 0 },
+  { METHOD(RWS_FILTER_SHUFFLE8, RWS_CODEC_ZSTD), 1024, 2, LEAF, 0 },
+  /* 6 + 1027 + 63 bytes with its first block stored as it is, a
+     multiple of 8. */
+  { RWS_METHOD_DOMINANT4, NO_ROOM, OUTSIDE, 4 + 2, SHORTEST },
+  { METHOD(RWS_FILTER_NONE, RWS_CODEC_ZSTD), 1024, 5, LEAF, 0 },
+  { METHOD(RWS_FILTER_NONE, RWS_CODEC_STORED), 61, 5, LEAF, 0 },
   /* Holds 128 bytes or more, until its first block is compressed. */
-  { RWS_METHOD_RLE8, 65536, OUTSIDE, 0 },
-  { METHOD(RWS_FILTER_NONE, RWS_CODEC_STORED), 512, 8, LEAF },
-  { METHOD(RWS_FILTER_SHUFFLE8, RWS_CODEC_ZSTD), 1024, 8, LEAF },
-  /* Changes to a key: its header starts with RWS_CHANGES_FIRST. */
-  { METHOD(RWS_FILTER_COLUMNS4, RWS_CODEC_STORED), 65536, OUTSIDE, 8 },
-  { METHOD(RWS_FILTER_NONE, RWS_CODEC_ZSTD), 64, 11, LEAF },
-  { METHOD(RWS_FILTER_SHUFFLE4, RWS_CODEC_ZSTD), 1024, 11, LEAF },
-  { METHOD(RWS_FILTER_SHUFFLE8, RWS_CODEC_ZSTD), 1024, OUTSIDE, LEAF },
+  { RWS_METHOD_RLE8, 65536, OUTSIDE, 0, SHORTEST },
+  { METHOD(RWS_FILTER_NONE, RWS_CODEC_STORED), 512, 8, LEAF, 0 },
+  { METHOD(RWS_FILTER_SHUFFLE8, RWS_CODEC_ZSTD), 1024, 8, LEAF, 0 },
+  /* Changes to a key: its header starts with RWS_CHANGES_FIRST. Its byte
+     count takes more bytes than it needs, as a reader allows. */
+  { METHOD(RWS_FILTER_COLUMNS4, RWS_CODEC_STORED), 65536, OUTSIDE, 8, RWS_VARINT_MAX },
+  { METHOD(RWS_FILTER_NONE, RWS_CODEC_ZSTD), 64, 11, LEAF, 0 },
+  { METHOD(RWS_FILTER_SHUFFLE4, RWS_CODEC_ZSTD), 1024, 11, LEAF, 0 },
+  { METHOD(RWS_FILTER_SHUFFLE8, RWS_CODEC_ZSTD), 1024, OUTSIDE, LEAF, 0 },
 };
 
 enum { BLOCKS = sizeof(specs) / sizeof(specs[0]) };
@@ -166,11 +183,22 @@ static size_t write_holder(uint8_t* out, int h)
     block_end[b] = c;
   }
 
-  /* a multiple of either width */
-  sizes[h] = (c + specs[h].size + 7) / 8 * 8;
+  int first = h + 1;
+  if (specs[h].size == NO_ROOM) {
+    uint8_t header[RWS_VARINT_MAX];
+    size_t stored = put_varint(header, sizes[first]) + 1 + sizes[first];
+    sizes[h] = c - (block_end[first] - block_start[first]) + stored;
+  } else {
+    sizes[h] = (c + specs[h].size + 7) / 8 * 8;
+  }
+  if (sizes[h] % 8 != 0) {
+    fprintf(stderr, "block %d does not decode to a multiple of either width\n", h);
+    exit(1);
+  }
+
   size_t n = put_varint(out, sizes[h]);
   out[n++] = specs[h].method;
-  count_length[h] = put_varint(out + n, c);
+  count_length[h] = specs[h].count == SHORTEST ? put_varint(out + n, c) : put_long_varint(out + n, c, specs[h].count);
   n += count_length[h];
 
   held_start[h] = (size_t) (out - stream) + n;
@@ -306,14 +334,24 @@ static size_t check_holder(const uint8_t* out, size_t pos, size_t limit, int h, 
   return end;
 }
 
+/* Bytes past the room, which the mutator must leave alone. */
+enum { GUARD = 16, GUARD_BYTE = 0x5a };
+
 /* Checks one mutation of the stream, and says what it did. */
 static outcome check_mutation(unsigned seed, size_t room)
 {
-  static uint8_t out[sizeof(stream) + 65536];
+  static uint8_t out[sizeof(stream) + 65536 + GUARD];
   memcpy(out, stream, stream_size);
+  memset(out + stream_size + room, GUARD_BYTE, GUARD);
   mutated = NULL;
   size_t n = rws_fuzz_mutate(out, stream_size, stream_size + room, seed);
   check(n <= stream_size + room, "the stream outgrew its room", seed);
+  for (size_t i = 0; i < GUARD; i++) {
+    if (out[stream_size + room + i] != GUARD_BYTE) {
+      check(false, "the mutator wrote past its room", seed);
+      break;
+    }
+  }
 
   check(has_digest(out, n), "the digest is not that of the mutated stream", seed);
 
