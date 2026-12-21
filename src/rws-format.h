@@ -684,9 +684,12 @@ enum {
    contexts. Its model has at most RWS_CONTEXT_MAX_CONTEXTS contexts:
    one more is one that has not been seen. A vector whose model makes
    more than RWS_CONTEXTS_PER_BYTE for each of its coded bytes is
-   invalid, so that a reader's model, at up to about 170 bytes a context,
-   takes no more than the RWS_MAX_EXPANSION bytes a coded byte can
-   stand for (#557). Changing any of these changes what a file means. */
+   invalid (#557). A context that codes nothing, as each of a key of
+   distinct ids makes, takes no coded bytes and up to about 170 bytes of
+   a reader's model, so that 256 of them take less than the
+   RWS_MAX_EXPANSION bytes a coded byte can stand for; numbers a context
+   has seen beyond its first cost coded bits. Changing any of these
+   changes what a file means. */
 #define RWS_CONTEXT_KEYS 24
 #define RWS_CONTEXT_BUDGET (48u << 20)
 #define RWS_CONTEXT_MIN_ROWS 1024
