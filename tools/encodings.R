@@ -468,6 +468,7 @@ cases <- list(
     "RWS_PREDICT",
     extra = no_derived
   ),
+  case("decimal prediction", "balanced", "stocks", "RWS_DECIMAL_PREDICTION"),
   case("ordered doubles", "compact", "timestamps", "RWS_ORDERED"),
   case(
     "float32 values",

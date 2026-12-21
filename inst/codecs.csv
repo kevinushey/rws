@@ -2,6 +2,7 @@ switch,encoding,fast,balanced,compact
 RWS_DELTA,Integer differences,FALSE,TRUE,TRUE
 RWS_ALIGN,Byte alignment,FALSE,TRUE,TRUE
 RWS_PREDICT,Prediction,FALSE,TRUE,TRUE
+RWS_DECIMAL_PREDICTION,Decimal prediction,FALSE,TRUE,TRUE
 RWS_ORDERED,Ordered doubles,FALSE,FALSE,TRUE
 RWS_FLOAT32,Float32 values,FALSE,TRUE,TRUE
 RWS_FLOAT32_STRIDES,Float32 strides,FALSE,TRUE,TRUE

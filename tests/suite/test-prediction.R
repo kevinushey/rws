@@ -385,6 +385,9 @@ test_that("prediction blocks require valid keys, strides and residuals", {
   expect_identical(rws_unserialize(bytes), c(keys, list(rep(1L, 16))))
 
   expect_error(rws_unserialize(block(4)), "unknown prediction method")
+  # Even with both features, decimal prediction requires an eight-byte target.
+  wrong_width <- set_features(block(6), "decimal_prediction")
+  expect_error(rws_unserialize(redigest(wrong_width)), "unknown prediction method")
   expect_error(rws_unserialize(block(1, parameter = 0L)), "prediction stride")
   expect_error(rws_unserialize(block(1, parameter = -1L)), "prediction stride")
   expect_error(rws_unserialize(block(0, c(1, 0, 0))), "prediction stride")

@@ -15,6 +15,13 @@ fixture_nan <- readBin(as.raw(c(0, 0, 0, 0, 0, 0, 248, 127)), "double", 1L, endi
 # The byte compiler can pool the literals 0 and -0 into one constant.
 fixture_negative_zero <- readBin(as.raw(c(0, 0, 0, 0, 0, 0, 0, 128)), "double", 1L, endian = "little")
 
+fixture_decimal_prediction <- function() {
+  steps <- fixture_keys(8192L) %% 9L - 4L
+  prices <- (15000L + cumsum(steps)) / 100
+  prices[c(2L, 7000L)] <- NA_real_
+  prices
+}
+
 fixture_filters <- function() {
   a <- fixture_keys()
   k <- a %% 23L + 1L

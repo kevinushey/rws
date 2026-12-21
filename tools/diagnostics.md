@@ -13,8 +13,10 @@ ordinary blocks use less than two bits per element. The counters include
 only the chosen matrix layout.
 
 Balanced mode also samples [numeric prediction](prediction.md).
-Set `RWS_PREDICT=0` to exclude it from the baseline or `RWS_PREDICT=1`
-for the full search. Balanced mode tries [derived columns](columns.md),
+Set `RWS_PREDICT=0` and `RWS_DECIMAL_PREDICTION=0` to exclude both the
+ordinary predictors and decimal differences from the balanced baseline.
+Set `RWS_PREDICT=1` for the full search over the ordinary predictors.
+Balanced mode tries [derived columns](columns.md),
 [row maps](row-maps.md) and [matrix selections](matrix-selections.md).
 Set `RWS_DERIVED=0`, `RWS_ROW_MAPS=0` and `RWS_MATRIX_SELECTIONS=0` to
 exclude them. Linear prediction remains off by default in balanced mode.
@@ -80,8 +82,9 @@ The estimates exclude framing and do not predict final byte savings.
 With [prediction](prediction.md) enabled, `predict_blocks` and
 `predict_bytes` cover all prediction methods together. The counters
 `adjacent`, `stride`, `difference`, `lookup`, `first_order` and
-`second_order` count winning blocks by
-method. `predict_key_rows` counts the rows converted to 16-bit keys,
+`second_order` count winning blocks by method. Decimal differences
+contribute to `adjacent` and to both prediction totals.
+`predict_key_rows` counts the rows converted to 16-bit keys,
 including dictionary indices and keys saved before callbacks. It
 excludes rows inspected only by a sample. Byte-aligned blocks use
 the existing repacked counters.

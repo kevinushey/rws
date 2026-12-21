@@ -76,6 +76,7 @@ rws_compression_policy rws_policy_for(rws_compression mode)
   policy.try_shared_dictionaries = policy.try_matrix_rows && enabled("RWS_SHARED_DICTIONARIES");
   policy.try_qr = try_method(mode, "RWS_QR");
   policy.try_masks = try_method(mode, "RWS_MISSING_MASKS");
+  policy.try_decimal_prediction = mode != RWS_FAST && enabled("RWS_DECIMAL_PREDICTION");
   policy.try_ordered = try_method(mode, "RWS_ORDERED");
   /* Sorting by earlier columns cost 18% of compact write time for
      0.5% of the bytes on the benchmark workspaces. See tools/columns.md. */

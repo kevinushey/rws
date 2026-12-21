@@ -610,6 +610,7 @@ typedef struct rws_compression_policy {
   rws_search try_aligned;
   rws_search try_predict;
   bool try_ordered;
+  bool try_decimal_prediction;
   rws_search try_matrix_rows;
   bool try_shared_dictionaries;
   bool try_qr;
@@ -1523,6 +1524,14 @@ void rws_write_recycled(rws_writer* w, SEXP tables, size_t n);
 SEXP rws_read_recycled(rws_reader* r, uint64_t* length);
 void rws_decode_derived(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest);
 
+size_t rws_encode_decimal_prediction(
+  rws_writer* w,
+  const uint8_t* data,
+  size_t n,
+  const rws_packing* plan,
+  uint8_t* dest,
+  uint8_t* scratch
+);
 size_t rws_encode_ordered(rws_writer* w, const uint8_t* data, size_t n, uint8_t* dest, uint8_t* scratch);
 size_t rws_encode_group_lookup(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest);
 size_t rws_encode_prediction(

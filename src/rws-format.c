@@ -212,7 +212,7 @@ rws_features rws_block_version(const rws_encoding* best, const rws_packing* plan
       version |= RWS_VERSION_MAPPED_KEYS;
   }
   if (version == RWS_VERSION_PREDICT && best->data[0] >= RWS_ORDERED_FIRST)
-    version = RWS_VERSION_ORDERED;
+    version = best->data[0] == RWS_DECIMAL_PREDICTION ? RWS_VERSION_DECIMAL_PREDICTION : RWS_VERSION_ORDERED;
   if (version == RWS_VERSION_FLOAT32 && best->data[0] == RWS_FLOAT32_STRIDE)
     version |= RWS_VERSION_FLOAT32_STRIDES;
   if (best->codec == RWS_CODEC_PREFIX)
@@ -374,7 +374,7 @@ void rws_read_block_header(rws_reader* r, rws_block* b)
   if (version == RWS_VERSION_COLUMNS)
     version |= RWS_VERSION_DERIVED;
   if (b->filter == RWS_FILTER_PREDICT8)
-    version |= RWS_VERSION_ORDERED;
+    version |= RWS_VERSION_ORDERED | RWS_VERSION_DECIMAL_PREDICTION;
   if (version != 0 && !(version & r->block_versions))
     rws_corrupt("unknown block filter");
   if (b->size % info->width != 0)

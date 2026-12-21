@@ -36,7 +36,8 @@ test_that("version 1 fixtures match their manifest and cover all features", {
     covered[i] <- covered[i] | bits
   }
   expect_identical(covered, known)
-  expect_false(is.unsorted(unname(feature_bits), strictly = TRUE))
+  # The experimental writers in #568 and #565 used bits 51 and 53.
+  expect_identical(unname(feature_bits), c(0:50, 52L, 54L))
   expect_identical(which(as.logical(rawToBits(known))) - 1L, unname(feature_bits))
 })
 
@@ -60,7 +61,7 @@ test_that("version 1 fixtures cover every block codec, filter and payload method
   expect_setequal(methods %% 16L, 0:6)  # Codecs, including the extended filter escape
   expect_setequal(methods %/% 16L, 0:15)
   expect_setequal(methods[methods %% 16L == 2L], c(0x02L, 0x12L, 0x22L, 0x32L, 0x42L))
-  expect_setequal(predictions, 0:5) # Predictors 0..3 and ordered differences 4..5
+  expect_setequal(predictions, 0:6) # Predictors, ordered differences and decimal prediction
   expect_setequal(columns, 0:13)    # Column transforms 0..5 and derived columns 6..13
   expect_setequal(float32, 0:2)     # Keys, their differences and those a stride back
 })
@@ -401,6 +402,7 @@ test_that("quotients divide the older key by the newer and the newer by the olde
 if (packs_decimals()) {
   check_fixture("derived", fixture_derived())
   check_fixture("sums", fixture_sums())
+  check_fixture("decimal-prediction", fixture_decimal_prediction())
   check_fixture("quotients", fixture_quotients())
   check_fixture("mapped-keys", fixture_mapped_keys())
   check_fixture("recycled", fixture_recycled())
@@ -427,6 +429,7 @@ if (packs_decimals()) {
     expect_error(rws_read(fixture_path("long-keys")), "cannot be read exactly")
   })
   test_that("decimals require exact arithmetic", {
+    expect_error(rws_read(fixture_path("decimal-prediction")), "cannot be read exactly")
     expect_error(rws_read(fixture_path("decimals")), "cannot be read exactly")
     # The double replacements use a decimal scale.
     expect_error(rws_read(fixture_path("dominant")), "cannot be read exactly")
