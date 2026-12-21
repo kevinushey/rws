@@ -965,7 +965,7 @@ test_that("numbering doubles that a fixed hash puts in one slot takes as long as
   crafted <- data.frame(g, v = limbs_as_doubles(hash_multiples(n / 4L))[ids])
   control <- data.frame(g, v = random_doubles(n / 4L)[ids])
 
-  # Without a seed, each value walked one growing run of slots: 6 s,
+  # Without a seed, each value walked one growing run of slots: 4.4 s,
   # against 0.03 s for the control.
   times <- replicate(3, c(
     system.time(rws_serialize(crafted, "compact"))[["elapsed"]],
