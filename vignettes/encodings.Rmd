@@ -410,8 +410,9 @@ matches, the writer can store just the remaining one to four digits
 as integers, together with their common width. It samples the first
 eight character columns of an eligible data frame and looks for a
 drop in the number of distinct values. Missing values, encoding marks
-or nondecimal bytes rule out the pair. The writer needs four bytes per
-row of scratch space, at most 8 MiB. The reader rebuilds each string
+or nondecimal bytes rule out the pair. The writer snapshots the prefix
+columns in at most 16 MiB of string pointers per frame. Its suffix
+buffer uses four bytes per row, at most 8 MiB. The reader rebuilds each string
 from the tract and the zero-padded suffix as it reads the blocks.
 
 These encodings keep a bounded history of earlier columns on both

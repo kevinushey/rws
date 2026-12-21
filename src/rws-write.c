@@ -1563,7 +1563,11 @@ static int suffix_value(SEXP value, SEXP prefix, int width)
    the string table too: their next literal use will assign their ids. */
 static bool write_suffixes(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_t tag, unsigned source)
 {
-  const SEXP* prefixes = STRING_PTR_RO(VECTOR_ELT(w->filling->list, source));
+  SEXP saved = VECTOR_ELT(w->filling->sources, source);
+  /* An earlier attribute may have turned the source into a reference. */
+  if (saved == R_NilValue || XLENGTH(saved) != n)
+    return false;
+  const SEXP* prefixes = STRING_PTR_RO(saved);
   int width = LENGTH(strings[0]) - LENGTH(prefixes[0]);
   if (width < 1 || width > RWS_SUFFIX_DIGITS)
     return false;
@@ -1591,6 +1595,17 @@ static void write_character(rws_writer* w, SEXP x, SEXP elements, uint8_t tag, b
     register_object(w, x);
 
   R_xlen_t n = XLENGTH(elements);
+  if (column && w->filling->column) {
+    /* A collection can deliver an interrupt without a writer poll.
+       Write the source and derive its suffixes from the same copy,
+       even if a handler edits the original in place. */
+    SEXP saved = Rf_allocVector(STRSXP, n);
+    SET_VECTOR_ELT(w->filling->sources, w->filling->column - 1, saved);
+    const SEXP* from = STRING_PTR_RO(elements);
+    for (R_xlen_t i = 0; i < n; i++)
+      SET_STRING_ELT(saved, i, from[i]);
+    elements = saved;
+  }
   const SEXP* strings = STRING_PTR_RO(elements);
   rws_category(w, RWS_STAT_character);
   unsigned prefix = column ? w->filling->prefix : 0;
@@ -1833,6 +1848,8 @@ static RWS_NOINLINE bool useful_prefix(rws_writer* w, SEXP value, SEXP prefix)
 
   uint8_t seen[10000 / 8] = { 0 };
   unsigned distinct = 0;
+  if (w->dictionary.capacity > (size_t) 1 << (RWS_DICTIONARY_BITS + 2))
+    rws_table_free(&w->dictionary);
   rws_table_reset(&w->dictionary, 10);
   for (int j = 0; j < 256; j++) {
     R_xlen_t i = j * XLENGTH(value) / 256;
@@ -1872,7 +1889,9 @@ static void plan_prefixes(
     if (TYPEOF(items[i]) == STRSXP)
       columns[count++] = i;
 
-  for (unsigned j = 0; j < count; j++) {
+  /* Bound snapshots across the frame by one full column of pointers. */
+  unsigned limit = RWS_CONTEXT_MAX_ROWS / (unsigned) XLENGTH(items[0]);
+  for (unsigned j = 0; j < count && plan->count < limit; j++) {
     unsigned target = columns[j];
     if (rws_column_is_reference(w, items, target, items[target]))
       continue;
@@ -1959,6 +1978,8 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
      another, and an ordinary list does not walk the stack. */
   rws_filling filling = { elements, w->filling, elements != x && elements_repeated(w, elements) };
   w->filling = &filling;
+  if (prefixes.count)
+    filling.sources = PROTECT(Rf_allocVector(VECSXP, n));
   for (R_xlen_t pos = 0; pos < n; pos++) {
     R_xlen_t i = rws_column_at(order, pos);
     if (pos + RWS_PREFETCH_AHEAD < n) {
@@ -1977,17 +1998,33 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
       rws_unplan_rows(w->histories.derived, (size_t) i);
     w->table_column = table;
     filling.prefix = 0;
-    /* hold_in_progress() marks this list before any callback, including
-       a resumed interrupt. A saved prefix may then differ from the
-       column the writer can still see. */
-    if (prefixes.count && w->in_progress->held)
-      prefixes.count = 0;
-    for (unsigned j = 0; j < prefixes.count; j++)
+    filling.column = 0;
+    for (unsigned j = 0; j < prefixes.count; j++) {
+      if (i == prefixes.source[j])
+        filling.column = prefixes.source[j] + 1u;
       if (i == prefixes.target[j])
         filling.prefix = prefixes.source[j] + 1u;
+    }
     looked_up = write_value(w, items[i], filling.ids, name);
   }
   w->filling = filling.previous;
+  if (filling.sources) {
+    /* If the source changed, its copy may be all that still holds
+       strings whose addresses have ids in the writer's table. */
+    for (unsigned j = 0; j < prefixes.count; j++) {
+      unsigned i = prefixes.source[j];
+      SEXP saved = VECTOR_ELT(filling.sources, i);
+      if (saved == R_NilValue)
+        continue;
+      size_t bytes = (size_t) XLENGTH(saved) * sizeof(SEXP);
+      if (TYPEOF(items[i]) != STRSXP || ALTREP(items[i]) || XLENGTH(items[i]) != XLENGTH(saved) ||
+          memcmp(STRING_PTR_RO(saved), STRING_PTR_RO(items[i]), bytes) != 0) {
+        rws_writer_keep(w, filling.sources);
+        break;
+      }
+    }
+    UNPROTECT(1);
+  }
   rws_end_pins(w->histories.derived, &filling);
 
   if (names != NULL) {

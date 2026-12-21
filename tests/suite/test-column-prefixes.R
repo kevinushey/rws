@@ -92,6 +92,19 @@ test_that("an exact row match and an unmarked decimal representation are require
   check(x)
 })
 
+test_that("an earlier attribute can turn a prefix into a reference", {
+  scope_envvars(compression_switches)
+  x <- fixture_column_prefixes()
+  x$other <- rep(1L, nrow(x))
+  attr(x$other, "codes") <- x$tract
+  x <- x[c("other", "tract", "block")]
+  bytes <- rws_serialize(x, "compact")
+  expect_false(has_feature(bytes, "column_prefixes"))
+  out <- rws_unserialize(bytes)
+  expect_identical(out, x)
+  expect_true(same_object(attr(out$other, "codes"), out$tract))
+})
+
 test_that("a prefix whose data went out with a wrapper keeps its sharing", {
   scope_envvars(compression_switches)
   x <- fixture_column_prefixes()
@@ -140,19 +153,22 @@ test_that("a callback cannot change the leading digits of an independent column"
   }
 })
 
-test_that("a resumed interrupt invalidates pending column prefixes", {
+test_that("a resumed interrupt cannot change a prefix already written", {
   skip_if_not_installed("data.table")
   scope_envvars(compression_switches)
   k <- fixture_keys(16384L)
   for (both in c(TRUE, FALSE)) {
     tract <- sprintf("%03d", k %% 257L)
     block <- paste0(tract, k %% 10L)
-    x <- data.frame(tract, block, stringsAsFactors = FALSE)
+    gap <- sprintf("group-%d", k %% 17L)
+    x <- data.frame(tract, gap, block, stringsAsFactors = FALSE)
     original <- tract[]
     # Leave 32 KiB until the writer polls. The tract's 64 KiB of
     # dictionary indices take it past that point before the block codes.
     input <- list(raw(2^24 - 2^15), x)
     expect_true(has_feature(rws_serialize(input, "compact"), "column_prefixes"))
+    # R itself can deliver a pending interrupt at the next collection.
+    gc()
     result <- withCallingHandlers(
       .Call(rws:::r_rws_serialize_interrupted, input, "compact", FALSE),
       interrupt = function(condition) {
@@ -166,7 +182,7 @@ test_that("a resumed interrupt invalidates pending column prefixes", {
       }
     )
     expect_false(result[[2]])
-    expect_false(has_feature(result[[1]], "column_prefixes"))
+    expect_identical(has_feature(result[[1]], "column_prefixes"), !both)
     out <- rws_unserialize(result[[1]])[[2]]
     expect_identical(out$tract, original)
     expect_identical(out$block, x$block)

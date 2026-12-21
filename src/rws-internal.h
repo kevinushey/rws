@@ -715,6 +715,8 @@ typedef struct rws_filling {
   struct rws_filling* previous;
   bool ids; /* writer: its elements from here on get ids; see elements_repeated() */
   unsigned prefix; /* writer: one-based source for this column, or zero */
+  unsigned column; /* one-based slot to snapshot, or zero */
+  SEXP sources; /* writer: snapshots of the columns used as prefixes */
 } rws_filling;
 
 /* An object that the writer is in the middle of, or has read and is about
