@@ -312,15 +312,29 @@ jobs:
   # with these options, and reports what it finds as an additional issue.
   # Unlike the sanitizers above, valgrind reports a decision made on
   # uninitialized memory, such as padding or the unwritten tail of a buffer
-  # reaching write(). The tests take about 50 minutes under it, so they run
-  # only daily and by hand. Only the R process that runs the tests is under
-  # valgrind, not the sessions that some tests start. What is suppressed,
-  # and why, is in tools/valgrind.supp.
+  # reaching write(). The tests take well over an hour under it, so they run
+  # only daily and by hand, under a time limit that leaves the suite room
+  # to grow. The log names each test file as it starts, so a run stopped at
+  # the limit shows how far it got.
+  #
+  # Valgrind is here for rws's own code, so R loads no package beyond its
+  # own and rws: none is installed, and test-packages.R, which CRAN does
+  # not run either (.Rbuildignore), is left out. Other packages' code
+  # makes reports of its own, such as the state of GDAL that sf and terra
+  # keep for as long as R runs. Only the R process that runs the tests is
+  # under valgrind, not the sessions that some tests start.
+  #
+  # R runs with a BLAS that rounds as its own does, as on CRAN. With the
+  # OpenBLAS that setup-r installs, the writer searches for the scalars of
+  # most columns of a fit's QR matrix (tools/qr-replay.md), and under
+  # valgrind test-qr.R went on for over three hours. Ubuntu 24.04 builds
+  # its reference BLAS for any x86-64 processor, as R builds its own, and
+  # later releases for those with FMA.
   valgrind:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     name: valgrind
-    timeout-minutes: 90
+    timeout-minutes: 240
 
     steps:
       - uses: actions/checkout@v6
@@ -330,16 +344,17 @@ jobs:
           r-version: release
           use-public-rspm: true
 
-      # ranger makes the threads that the suppression is for, in a test
-      # that also needs glmnet. Neither is otherwise installed, unless a
-      # cache restored by the prefix of its key happens to have them.
-      - uses: r-lib/actions/setup-r-dependencies@v2
-        with:
-          dependencies: 'c("Depends", "Imports", "LinkingTo", "Suggests")'
-          extra-packages: any::glmnet, any::ranger
+      - name: Install valgrind and the reference BLAS
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends valgrind libblas3 liblapack3
+          lib=/usr/lib/x86_64-linux-gnu
+          sudo update-alternatives --set libblas.so.3-x86_64-linux-gnu "$lib/blas/libblas.so.3"
+          sudo update-alternatives --set liblapack.so.3-x86_64-linux-gnu "$lib/lapack/liblapack.so.3"
 
-      - name: Install valgrind
-        run: sudo apt-get install -y --no-install-recommends valgrind
+          loaded=$(Rscript -e 'cat(extSoftVersion()[["BLAS"]])')
+          echo "BLAS: $loaded"
+          test "$(realpath "$loaded")" = "$(realpath "$lib/blas/libblas.so.3")"
 
       - name: Build and test the R package
         run: |
@@ -351,7 +366,8 @@ jobs:
           R_MAKEVARS_USER="$RUNNER_TEMP/Makevars" MAKEFLAGS=-j4 R CMD INSTALL -l "$R_LIBS" .
 
           cd tests
-          R -d "valgrind --tool=memcheck --leak-check=full --track-origins=yes --error-exitcode=1 --suppressions=$GITHUB_WORKSPACE/tools/valgrind.supp" --vanilla -f run.R
+          rm suite/test-packages.R
+          R -d "valgrind --tool=memcheck --leak-check=full --track-origins=yes --error-exitcode=1" --vanilla -f run.R
 
   # The package build leaves out the CMake build of the static library and
   # its tests: a program that embeds R, and a check that the bundled
