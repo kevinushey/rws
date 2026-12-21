@@ -130,7 +130,9 @@ three-part counts and scattered changes. Set `RWS_CHANGES=0` to disable just sca
 For the row dictionaries, `RWS_MATRIX_ROWS=1` keeps the sample but tries
 blocks of under two bits per element, which balanced mode otherwise skips. A build
 without exact IEEE 754 double division skips the grid, per-element
-scales and replayed QR matrices.
+scales, three-part counts and replayed QR matrices. A writer also skips
+three-part counts without subnormal arithmetic. Both builds can still
+read three-part counts because the reader only subtracts integers.
 
 ## What each encoding saved
 
