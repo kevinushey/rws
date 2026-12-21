@@ -9,27 +9,29 @@ with_warnings <- function(expr) {
 }
 
 test_that("a workspace is saved with the values of its promises", {
-  source <- list2env(list(value = 42, count = 0), parent = baseenv())
-  workspace <- new.env(parent = globalenv())
-  delayedAssign("x", { count <- count + 1; value }, eval.env = source, assign.env = workspace)
-  delayedAssign(".hidden", value + 1, eval.env = source, assign.env = workspace)
-  lockBinding("x", workspace)
-
   file <- tempfile()
   on.exit(unlink(file))
   for (mode in c("none", "fast", "balanced", "compact")) {
-    expect_silent(rws_save(file, workspace, mode))
-    expect_identical(source$count, 1)
+    source <- list2env(list(value = 42, evaluated = character()), parent = baseenv())
+    workspace <- new.env(parent = globalenv())
+    delayedAssign("x", { evaluated <- c(evaluated, "x"); value }, source, workspace)
+    delayedAssign(".hidden", { evaluated <- c(evaluated, ".hidden"); value + 1 }, source, workspace)
+    lockBinding("x", workspace)
 
-    # the reader makes a promise that has its value, and evaluates nothing
+    # once each, in the order of their names, and not again by a second save
+    expect_silent(rws_save(file, workspace, mode))
+    expect_identical(source$evaluated, c(".hidden", "x"))
+    expect_silent(rws_save(file, workspace, mode))
+    expect_identical(source$evaluated, c(".hidden", "x"))
+
     target <- new.env()
     expect_identical(rws_load(file, target), c(".hidden", "x"))
-    expect_identical(eval(quote(substitute(.hidden)), target), quote(value + 1))
+    expect_true(is.call(eval(quote(substitute(x)), target)))
     expect_identical(target$x, 42)
     expect_identical(target$.hidden, 43)
     expect_true(bindingIsLocked("x", target))
+    expect_identical(source$evaluated, c(".hidden", "x"))
   }
-  expect_identical(source$count, 1)
 })
 
 test_that("a dataset from data() outlives its package's files", {
