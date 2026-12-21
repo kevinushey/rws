@@ -1107,7 +1107,9 @@ static unsigned prune(unsigned* pool, unsigned n_pool, const double* bits)
  */
 static double choose(rws_contexts* h, plan* p, size_t n, size_t* sampled)
 {
-  unsigned keys[RWS_CONTEXT_KEYS];
+  /* GCC takes a pointer to const as a read of what it points at, though
+     only the first n_keys are read. */
+  unsigned keys[RWS_CONTEXT_KEYS] = { 0 };
   unsigned n_keys = 0;
   for (unsigned j = 0; j < h->kept; j++) {
     if (h->keys[j].rows == n)
