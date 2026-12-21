@@ -653,6 +653,19 @@ test_that("a context with more numbers than it searches one at a time keeps a tr
   }
 })
 
+test_that("a reader refuses coded bytes that decode to a column but are not its own", {
+  # The numbers of a column are any in a range, and the writer gives the
+  # lowest. One more in the last digit still decodes to the same column.
+  symbols <- rep(0:1, 512L)
+  coded <- context_bytes(symbols, 2L)
+  expect_identical(read_context_stream(symbols, c(5L, 9L), coded = coded), c(5L, 9L)[symbols + 1L])
+
+  last <- length(coded)
+  expect_lt(as.integer(coded[last]), 255L)
+  coded[last] <- as.raw(as.integer(coded[last]) + 1L)
+  expect_error(read_context_stream(symbols, c(5L, 9L), coded = coded), "invalid coded column")
+})
+
 test_that("a model that has made as many contexts as it can makes no more", {
   # Every value of the first 760,000 rows is new, so each row makes three
   # contexts until there are 2^21. Then every other value is one of the

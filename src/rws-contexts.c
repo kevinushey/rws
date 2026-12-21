@@ -2080,7 +2080,9 @@ const uint32_t* rws_read_context_symbols(rws_reader* r, const rws_context_plan* 
   run(h, &k, h->symbols, shape->rows, &c, DECODE);
   h->most_contexts = 0;
   release_model(h);
-  if (c.at != shape->coded)
+
+  /* encode() ends with all the digits of 'low', which leave nothing over */
+  if (c.at != shape->coded || c.code != 0)
     rws_corrupt("invalid coded column");
 
   /* a writer uses every distinct value */

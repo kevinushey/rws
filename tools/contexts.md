@@ -168,8 +168,9 @@ more than 4,096 labels without bit 44; a model byte with another bit set
 or a weight of 8; more than three contexts; a key that is not in the
 history or has another number of rows; fewer than 8 coded bytes, or
 fewer than the rows need; a model that makes more than 256 contexts for
-each coded byte; coded bytes that the decoder ends before or after; and
-numbers that use more or fewer distinct values than the stream gave. It
+each coded byte; coded bytes that the decoder ends before or after, or
+that are a number other than the encoder's; and numbers that use more or
+fewer distinct values than the stream gave. It
 also rejects steps or differences in a stream without bit 45, on a
 vector that is not integer or double, or as the indices of a
 dictionary; a fourth and fifth bit of 3; and a difference whose key is
