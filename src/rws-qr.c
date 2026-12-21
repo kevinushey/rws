@@ -81,36 +81,74 @@ typedef void (*axpy_fn)(double* y, const double* x, double t, size_t n);
 /* Without fused instructions to compile to, fma() is a call for every
    element, into a C library that may compute it in software, and not
    correctly rounded. Compile the loop for them anyway and take it where
-   the processor has them, and soft_fma() where it does not. */
-#if (defined(__x86_64__) || defined(__i386__)) && defined(__GNUC__) && !defined(__FMA__)
+   the processor has them, and soft_fma() where it does not. GCC and clang,
+   clang-cl too, compile a function for them by an attribute; MSVC compiles
+   their intrinsic for any processor. */
+#if (defined(__x86_64__) || defined(__i386__)) && (defined(__GNUC__) || defined(__clang__)) && \
+    !defined(__FMA__)
 # define RWS_QR_FMA_TARGET 1
+# define FUSED_TARGET __attribute__((target("fma")))
+# define FUSED_INSTRUCTION(x, y, z) __builtin_fma(x, y, z)
 # include <cpuid.h>
 
-__attribute__((target("fma")))
+/* ECX of CPUID leaf 1, or 0 where there is none */
+static unsigned int cpu_features(void)
+{
+  unsigned int eax, ebx, ecx, edx;
+  return __get_cpuid(1, &eax, &ebx, &ecx, &edx) ? ecx : 0;
+}
+
+static unsigned int saved_registers(void)
+{
+  unsigned int low, high;
+  __asm__("xgetbv" : "=a"(low), "=d"(high) : "c"(0));
+  return low;
+}
+/* ARM64EC defines _M_X64 too. */
+#elif (defined(_M_X64) || defined(_M_IX86)) && !defined(_M_ARM64EC) && defined(_MSC_VER) && \
+    !defined(__clang__)
+# define RWS_QR_FMA_TARGET 1
+# define FUSED_TARGET
+# define FUSED_INSTRUCTION(x, y, z) _mm_cvtsd_f64(_mm_fmadd_sd(_mm_set_sd(x), _mm_set_sd(y), _mm_set_sd(z)))
+# include <intrin.h>
+
+static unsigned int cpu_features(void)
+{
+  int info[4];
+  __cpuid(info, 0);
+  if (info[0] < 1)
+    return 0;
+
+  __cpuid(info, 1);
+  return (unsigned int) info[2];
+}
+
+static unsigned int saved_registers(void)
+{
+  return (unsigned int) _xgetbv(0);
+}
+#endif
+
+#ifdef RWS_QR_FMA_TARGET
+FUSED_TARGET
 static void axpy_fused_target(double* y, const double* x, double t, size_t n)
 {
   for (size_t i = 0; i < n; i++)
-    y[i] = __builtin_fma(t, x[i], y[i]);
+    y[i] = FUSED_INSTRUCTION(t, x[i], y[i]);
 }
 
 /* __builtin_cpu_supports() answers this from the compiler's runtime
    library, which a Rust program on macOS is linked without. */
 static bool has_fma(void)
 {
-  unsigned int eax, ebx, ecx, edx;
-  if (!__get_cpuid(1, &eax, &ebx, &ecx, &edx))
-    return false;
-
   /* the instructions, AVX, and XGETBV to ask what the system saves */
   const unsigned int needed = (1u << 12) | (1u << 28) | (1u << 27);
-  if ((ecx & needed) != needed)
+  if ((cpu_features() & needed) != needed)
     return false;
 
   /* the instructions fault unless the system saves the registers of both
      SSE and AVX */
-  unsigned int low, high;
-  __asm__("xgetbv" : "=a"(low), "=d"(high) : "c"(0));
-  return (low & 0x6) == 0x6;
+  return (saved_registers() & 0x6) == 0x6;
 }
 #else
 static void axpy_fused(double* y, const double* x, double t, size_t n)
@@ -444,11 +482,11 @@ static double kept_element(double x, double reciprocal)
 #endif
 
 #ifdef RWS_QR_FMA_TARGET
-__attribute__((target("fma")))
+FUSED_TARGET
 static double dot_fused_target(const double* x, const double* y, size_t n, double sum)
 {
   for (size_t i = 0; i < n; i++)
-    sum = __builtin_fma(x[i], y[i], sum);
+    sum = FUSED_INSTRUCTION(x[i], y[i], sum);
   return sum;
 }
 #else

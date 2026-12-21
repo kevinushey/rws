@@ -159,15 +159,16 @@ with as many coefficients takes.
   checks the one that the stream's flag names, and refuses the matrix
   if it fails. A writer tries only the ways of rounding whose loops
   pass, and does not write the layout if neither does, as with
-  fast-math. On x86-64 the fused loop is compiled for FMA instructions
-  and used where the processor has them, which it asks at run time.
-  Without them it uses a copy of musl's `fma()`, not the C library's:
-  mingw-w64's, which Rtools links, rounds twice, and UCRT's gives +0
-  for a product that rounds to -0 plus +0, which the check cannot see.
-  The copy matched the FMA instruction on 2.5 billion triples on arm64
-  and 1.5 billion on x86-64 Windows. It is about 40 times slower:
-  reading the matrix of a fit of a million rows and ten columns took
-  0.43 s, against 0.011 s with the instruction.
+  fast-math. On x86-64 the fused loop is compiled for FMA instructions,
+  by GCC, clang and MSVC alike, and used where the processor has them,
+  which it asks at run time. Without them it uses a copy of musl's
+  `fma()`, not the C library's: mingw-w64's, which Rtools links, rounds
+  twice, and UCRT's gives +0 for a product that rounds to -0 plus +0,
+  which the check cannot see. The copy matched the FMA instruction on
+  2.5 billion triples on arm64, 1.5 billion on x86-64 Windows built by
+  GCC, and 300 million each built by MSVC and clang-cl. It is about 40
+  times slower: reading the matrix of a fit of a million rows and ten
+  columns took 0.43 s, against 0.011 s with the instruction.
 - Where the scalars are not pinned, they are not always found: in a fit
   with scales, and after a column that is not known. Least squares gives
   them to within a few units in the last place, and the search that
