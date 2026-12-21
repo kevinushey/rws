@@ -1924,10 +1924,10 @@ typedef struct {
   uint8_t source[PREFIX_COLUMNS];
 } prefix_plan;
 
-/* A dictionary can predict later columns as well as share identical
-   indices. A copy here or in the enclosing list (prefix == NULL) can
-   use string deltas only if the first occurrence assigns ids. */
-static bool reuses_codes(rws_writer* w, SEXP x, SEXP list, SEXP prefix)
+/* Prediction history spans list elements. Look for uses of x's indices
+   and string ids beside x in its frame and beside the frame in its list.
+   'current' is the element being written in either case. */
+static bool reuses_codes(rws_writer* w, SEXP x, SEXP prefix, SEXP list, SEXP current)
 {
   if (TYPEOF(list) != VECSXP || ALTREP(list) || XLENGTH(list) > 256)
     return false;
@@ -1937,22 +1937,24 @@ static bool reuses_codes(rws_writer* w, SEXP x, SEXP list, SEXP prefix)
   bool later = false;
   for (R_xlen_t i = 0; i < XLENGTH(list); i++) {
     SEXP y = VECTOR_ELT(list, i);
-    if (x == y) {
+    if (current == y) {
       later = true;
       continue;
     }
-    if (prefix && codes->count <= RWS_DICTIONARY_MAX && rws_dictionary_predicts(w, strings, y, later && y != prefix))
+    int type = TYPEOF(y);
+    if (type != STRSXP && type != INTSXP && type != REALSXP && type != LGLSXP)
+      continue;
+    y = column_data(w, y);
+    if (!y || y == x)
+      continue;
+    R_xlen_t m = XLENGTH(y);
+    if (m == n && codes->count <= RWS_DICTIONARY_MAX && rws_dictionary_predicts(w, strings, y, later && y != prefix))
       return true;
-    if (w->policy.try_string_deltas && TYPEOF(y) == STRSXP) {
-      y = column_data(w, y);
-      if (!y || y == x)
-        continue;
-      /* Apply the same three-quarter screen as shared_pairs() to the
-         size of a copy. A short excerpt can cost less as literals. */
-      R_xlen_t m = XLENGTH(y);
-      if (m >= n - n / 4 && shared_pairs(codes, STRING_PTR_RO(y), m, false))
-        return true;
-    }
+    /* Apply the same three-quarter screen as shared_pairs() to the
+       size of a copy. A short excerpt can cost less as literals. */
+    if (w->policy.try_string_deltas && type == STRSXP && m >= n - n / 4 &&
+        shared_pairs(codes, STRING_PTR_RO(y), m, false))
+      return true;
   }
   return false;
 }
@@ -1985,11 +1987,10 @@ static bool useful_prefix(rws_writer* w, SEXP frame, SEXP value, SEXP prefix)
     return false;
   /* Don't reorder around shared strings. Moving the prefix changes
      the text window even if the suffix trial eventually loses. */
-  if (w->policy.try_string_deltas &&
-      (shared_pairs(&w->table, strings, n, false) ||
-       (w->filling && reuses_codes(w, value, w->filling->list, NULL))))
+  if (w->policy.try_string_deltas && shared_pairs(&w->table, strings, n, false))
     return false;
-  return !reuses_codes(w, value, frame, prefix);
+  return !reuses_codes(w, value, prefix, frame, value) &&
+    (!w->filling || !reuses_codes(w, value, prefix, w->filling->list, frame));
 }
 
 static void plan_prefixes(

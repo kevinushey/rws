@@ -264,13 +264,15 @@ test_that("a later column can reuse the same indices under different labels", {
   # A code can also determine a zone shared by several codes.
   suffix <- as.integer(substr(block, 2L, 4L))
   for (zone in list(paste0("zone-", block), ids, as.double(ids), suffix, paste0("zone-", suffix))) {
-    x$zone <- zone
-    Sys.setenv(RWS_COLUMN_PREFIXES = 0)
-    plain <- rws_serialize(x, "compact")
-    Sys.unsetenv("RWS_COLUMN_PREFIXES")
-    bytes <- rws_serialize(x, "compact")
-    expect_identical(bytes, plain)
-    expect_identical(rws_unserialize(bytes), x)
+    # Prediction history also spans elements of the enclosing list.
+    for (input in list(data.frame(x, zone, stringsAsFactors = FALSE), list(x, zone))) {
+      Sys.setenv(RWS_COLUMN_PREFIXES = 0)
+      plain <- rws_serialize(input, "compact")
+      Sys.unsetenv("RWS_COLUMN_PREFIXES")
+      bytes <- rws_serialize(input, "compact")
+      expect_identical(bytes, plain)
+      expect_identical(rws_unserialize(bytes), input)
+    }
   }
 })
 
