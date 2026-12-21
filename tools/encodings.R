@@ -265,6 +265,16 @@ decimals[sample(n, 20)] <- 1e9 + 0.5
 inputs$outliers <- decimals
 inputs$ranges <- rep(c(0, 1e6), each = 16384, length.out = n) + round(runif(n), 1)
 
+set.seed(550)
+s <- sample.int(31L * 86400L, n) - 1L
+inputs$wall_times <- sprintf(
+  "2023-01-%02d %02d:%02d:%02d",
+  1L + s %/% 86400L,
+  s %/% 3600L %% 24L,
+  s %/% 60L %% 60L,
+  s %% 60L
+)
+
 set.seed(17)
 inputs$phones <- sprintf(
   "(%03d) 555-%04d",
@@ -505,6 +515,7 @@ cases <- list(
   case("level 6 text", "compact", "code", "RWS_TEXT_ZSTD"),
   case("level 6 text", "compact", "hex", "RWS_TEXT_ZSTD"),
   case("text prefix", "compact", "code", "RWS_TEXT_PREFIX"),
+  case("timestamp strings", "balanced", "wall_times", "RWS_TIMESTAMPS"),
   case("string planes", "balanced", "phones", "RWS_STRING_PLANES"),
   case("hexadecimal keys", "balanced", "hex", "RWS_HEX"),
   case("string deltas", "balanced", "subset", "RWS_STRING_DELTAS"),
