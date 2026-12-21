@@ -215,8 +215,8 @@ test_that("only an attributed list can carry two nonempty spans in its column or
 test_that("a decimal suffix needs a decoded prefix column, a width and a value that fits", {
   header <- set_features(file_header(rws_serialize(1L, "compact")), "column_prefixes")
   marker <- as.raw(c(241, rep(255, 8), 1))
-  object <- function(source = 0, width = 4, value = 7L, prefix = "1", rows = 1) {
-    first <- c(as.raw(c(17, 2, 16, 1)), varints(8L * nchar(prefix, "bytes") + 2L), charToRaw(prefix))
+  object <- function(source = 0, width = 4, value = 7L, prefix = "1", rows = 1, wrap = NULL) {
+    first <- c(as.raw(c(17, 2, wrap, 16, 1)), varints(8L * nchar(prefix, "bytes") + 2L), charToRaw(prefix))
     data <- c(first, as.raw(16), marker, as.raw(c(rows, source, width)),
               writeBin(value, raw()), as.raw(31))
     with_digest(c(header, varints(length(data)), as.raw(0), data))
@@ -237,6 +237,11 @@ test_that("a decimal suffix needs a decoded prefix column, a width and a value t
     expect_error(rws_unserialize(bad), "invalid column prefix")
   for (bad in list(object(source = 1), object(rows = 2)))
     expect_error(rws_unserialize(bad), "invalid prefix column")
+  # RWS_WRAP of "1". Runtimes without R_tryWrap restore it as a plain copy.
+  wrapped <- as.raw(c(25, 0, 16, 1, 10, 49, 31))
+  probe <- with_digest(c(header, varints(length(wrapped)), as.raw(0), wrapped))
+  if (is_altrep(rws_unserialize(probe)))
+    expect_error(rws_unserialize(object(wrap = c(25, 0))), "invalid prefix column")
   # 2^21 + 1 in four varint bytes.
   for (rows in list(0, c(129, 128, 128, 1)))
     expect_error(rws_unserialize(object(rows = rows)), "invalid prefix column length")

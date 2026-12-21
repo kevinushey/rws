@@ -109,6 +109,38 @@ test_that("an earlier attribute can turn a prefix into a reference", {
   expect_true(same_object(attr(out$other, "codes"), out$tract))
 })
 
+test_that("moving a prefix cannot make its attribute write the code column", {
+  scope_envvars(compression_switches)
+  set.seed(485)
+  key <- c(0:17219, sample(0:17219, 72000L - 17220L, TRUE))
+  block <- sprintf("%05d", key)
+  x <- data.frame(key, block, tract = substr(block, 1L, 1L), stringsAsFactors = FALSE)
+  attr(x$tract, "codes") <- x$block
+  bytes <- rws_serialize(x, "compact")
+  expect_true(has_feature(bytes, "large_contexts"))
+  out <- rws_unserialize(bytes)
+  expect_identical(out, x)
+  expect_true(same_object(attr(out$tract, "codes"), out$block))
+})
+
+test_that("a moved prefix is still available after a match that cannot move", {
+  scope_envvars(compression_switches)
+  set.seed(551)
+  tract <- sprintf("%05d", sample.int(16384L))
+  x <- data.frame(
+    a = paste0(tract, "12"),
+    b = paste0(tract, "3"),
+    short = substr(tract, 1L, 2L),
+    tract,
+    stringsAsFactors = FALSE
+  )
+  # Only b matches short. It must reuse tract since short cannot move as well.
+  bytes <- rws_serialize(x, "compact")
+  expect_true(has_feature(bytes, "column_prefixes"))
+  expect_lt(length(bytes), 1.1 * length(rws_serialize(x[-2L], "compact")))
+  expect_identical(rws_unserialize(bytes), x)
+})
+
 test_that("a prefix whose data went out with a wrapper keeps its sharing", {
   scope_envvars(compression_switches)
   x <- fixture_column_prefixes()

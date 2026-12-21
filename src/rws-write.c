@@ -1837,12 +1837,12 @@ static bool elements_repeated(rws_writer* w, SEXP elements)
 
 /* Keep lookahead to plain columns, allowing simple attributes such
    as factor levels or a time zone. A nested object could run a wrapper
-   or refer back to the table while it is only partly written. */
-static SEXP complex_attribute(SEXP name, SEXP value, void* data)
+   or refer back to the table while it is only partly written. A source
+   moving ahead of a column must not write that column as an attribute. */
+static SEXP complex_attribute(SEXP name, SEXP value, void* column)
 {
   (void) name;
-  (void) data;
-  return TYPEOF(value) == STRSXP && !ALTREP(value) && !rws_has_attributes(value) ? NULL : value;
+  return value != column && TYPEOF(value) == STRSXP && !ALTREP(value) && !rws_has_attributes(value) ? NULL : value;
 }
 
 static bool orderable(rws_writer* w, const SEXP* items, R_xlen_t n)
@@ -1967,18 +1967,23 @@ static void plan_prefixes(
     if (TYPEOF(items[i]) == STRSXP)
       columns[count++] = i;
 
-  /* Bound snapshots across the frame by one full column of pointers. */
+  /* Bound snapshots by one full column of pointers. Each source needs
+     only one snapshot, however many targets use it. */
+  bool saved[PREFIX_COLUMNS] = { false };
   unsigned limit = RWS_CONTEXT_MAX_ROWS / (unsigned) XLENGTH(items[0]);
-  for (unsigned j = 0; j < count && plan->count < limit; j++) {
+  for (unsigned j = 0; j < count; j++) {
     unsigned target = columns[j];
     if (rws_column_is_reference(w, items, target, items[target]) ||
         periodic_strings(STRING_PTR_RO(items[target]), XLENGTH(items[target])))
       continue;
-    for (unsigned k = 0; k < count; k++) {
+    bool found = false;
+    for (unsigned k = 0; k < count && !found; k++) {
       unsigned source = columns[k];
       /* A prefix written outside this frame could have changed in a
          callback, or come back as a wrapper sharing earlier data. */
-      if (target == source || rws_column_is_reference(w, items, 0, items[source]) ||
+      if (target == source || (!limit && !saved[k]) || rws_column_is_reference(w, items, 0, items[source]) ||
+          (source > target && rws_has_attributes(items[source]) &&
+           rws_map_attributes(items[source], complex_attribute, items[target])) ||
           !useful_prefix(w, frame, items[target], items[source]))
         continue;
       /* Rotate once, so a pair of consecutive prefixes can both move
@@ -1994,12 +1999,16 @@ static void plan_prefixes(
         if (pos == target)
           break;
         if (pos == source) {
+          if (!saved[k]) {
+            saved[k] = true;
+            limit--;
+          }
           plan->source[plan->count] = (uint8_t) source;
           plan->target[plan->count++] = (uint8_t) target;
+          found = true;
           break;
         }
       }
-      break;
     }
   }
 }
