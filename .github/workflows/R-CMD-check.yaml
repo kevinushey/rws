@@ -318,9 +318,16 @@ jobs:
   # the limit shows how far it got. Only the R process that runs the tests
   # is under valgrind, not the sessions that some tests start. What is
   # suppressed, and why, is in tools/valgrind.supp.
+  #
+  # R runs with a BLAS that rounds as its own does, as on CRAN. With the
+  # OpenBLAS that setup-r installs, the writer searches for the scalars of
+  # most columns of a fit's QR matrix (tools/qr-replay.md), and under
+  # valgrind test-qr.R went on for over three hours. Ubuntu 24.04 builds
+  # its reference BLAS for any x86-64 processor, as R builds its own, and
+  # later releases for those with FMA.
   valgrind:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     name: valgrind
     timeout-minutes: 240
 
@@ -340,8 +347,16 @@ jobs:
           dependencies: 'c("Depends", "Imports", "LinkingTo", "Suggests")'
           extra-packages: any::glmnet, any::ranger
 
-      - name: Install valgrind
-        run: sudo apt-get install -y --no-install-recommends valgrind
+      - name: Install valgrind and the reference BLAS
+        run: |
+          sudo apt-get install -y --no-install-recommends valgrind libblas3 liblapack3
+          lib=/usr/lib/x86_64-linux-gnu
+          sudo update-alternatives --set libblas.so.3-x86_64-linux-gnu "$lib/blas/libblas.so.3"
+          sudo update-alternatives --set liblapack.so.3-x86_64-linux-gnu "$lib/lapack/liblapack.so.3"
+
+          loaded=$(Rscript -e 'cat(extSoftVersion()[["BLAS"]])')
+          echo "BLAS: $loaded"
+          test "$(realpath "$loaded")" = "$(realpath "$lib/blas/libblas.so.3")"
 
       - name: Build and test the R package
         run: |
