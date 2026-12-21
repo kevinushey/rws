@@ -146,9 +146,35 @@ test_that("columns with nested attributes or registered wrappers keep their orde
   }
   restore <- function(x) structure(x, class = "rws_schedule")
   rws_register_wrapper("rws_schedule", wrap, restore)
-  on.exit(rws_unregister_wrapper("rws_schedule"))
+  on.exit(rws_unregister_wrapper("rws_schedule"), add = TRUE)
   x <- fixture_column_order()
-  x$planned <- restore(x$planned)
+  class(x$planned) <- "rws_schedule"
   check(x)
   expect_identical(calls, 1L)
+})
+
+test_that("a column whose data went out with a wrapper also takes no coding", {
+  scope_envvars(compression_switches)
+  x <- fixture_column_order()
+  view <- .Internal(wrap_meta(x$id, NA_integer_, 0L))
+  skip_if_not(is_altrep(view))
+  expect_true(same_object(altrep_data1(view), x$id))
+  input <- list(view, x$actual, x$planned, x$delay, x)
+  bytes <- rws_serialize(input, "compact")
+  expect_false(has_feature(bytes, "column_order"))
+  expect_identical(rws_unserialize(bytes), input)
+})
+
+test_that("the last column of a move must fit in a byte", {
+  scope_envvars(compression_switches)
+  x <- fixture_column_order()
+  # Put the three measurements last, keeping the filler columns cheap.
+  x <- x[c(rep(1L, 253L), 2:4)]
+  bytes <- rws_serialize(x, "compact")
+  expect_true(has_feature(bytes, "column_order"))
+  expect_identical(rws_unserialize(bytes), x)
+  x$extra <- x$id
+  bytes <- rws_serialize(x, "compact")
+  expect_false(has_feature(bytes, "column_order"))
+  expect_identical(rws_unserialize(bytes), x)
 })

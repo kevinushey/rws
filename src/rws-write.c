@@ -1738,9 +1738,12 @@ static bool orderable(rws_writer* w, const SEXP* items, R_xlen_t n)
       return false;
     if (rws_has_attributes(x) && (registered(w, x, true) || rws_map_attributes(x, complex_attribute, NULL)))
       return false;
-    uint32_t id;
-    if (all_references && !rws_table_get(&w->table, x, &id))
-      all_references = false;
+    /* Neither RWS_REF nor RWS_SAME_DATA codes a column's values. */
+    if (all_references) {
+      uint32_t id;
+      all_references = rws_table_get(&w->table, x, &id) ||
+        (w->data_written.count && rws_maybe_shared(x) && rws_table_get(&w->data_written, x, &id));
+    }
   }
   return !all_references;
 }
