@@ -184,10 +184,10 @@ The suite reads format 1 files in `tests/fixtures/v1/` and checks them
 against the object definitions in `tests/fixtures/values.R`. The
 manifest records each file's writer commit and checksum. `b0b1bcc`
 wrote most of them with R 4.6.1, `aarch64-apple-darwin23` and
-`en_US.UTF-8` (#515). Later writers added new examples, and wrote those
-with column contexts again when their range coder changed. Until the
-first release writes them again, they are the output of development
-builds, which the release guarantee does not cover.
+`en_US.UTF-8` (#515). Later writers added new examples, and wrote some
+again when the range coder of column contexts and two feature bits
+changed. Until the first release writes them again, they are the output
+of development builds, which the release guarantee does not cover.
 
 Until that release, the whole set may be written again by one writer,
 and the release build writes it once more. A new set must pass the
