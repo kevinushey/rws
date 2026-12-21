@@ -25,7 +25,8 @@ test_that("decimal differences preserve special bits and decline unsupported blo
   set.seed(1549)
   digits <- cumsum(sample(-3L:3L, 8192L, replace = TRUE))
   nan <- readBin(as.raw(c(13, 0, 0, 0, 0, 0, 248, 127)), "double", 1L, endian = "little")
-  for (special in list(-0, nan, NA_real_, Inf)) {
+  source("fixtures/values.R", local = TRUE)
+  for (special in list(fixture_negative_zero, nan, NA_real_, Inf)) {
     x <- digits / 1e9
     x[c(7L, 4096L)] <- special
     bytes <- rws_serialize(x, "balanced")
@@ -121,4 +122,25 @@ test_that("decimal prediction needs 4096 elements and 24 small sampled steps", {
     x[at + 2L] <- cents[at + 1L + length(cents) %/% 3L]
     check(x / 100, hits == 24L)
   }
+})
+
+test_that("only compact accepts a decimal win below one sixteenth", {
+  skip_if_not(packs_decimals())
+  scope_compression_test(on = "RWS_DECIMAL_PREDICTION")
+  set.seed(458)
+  # Wrapping the walk limits the range of ordinary packing while
+  # leaving enough adjacent steps small for prediction to win narrowly.
+  x <- (cumsum(sample(-511L:511L, 8192L, TRUE)) %% (511L * 9L)) / 100
+  balanced <- rws_serialize(x, "balanced")
+  compact <- rws_serialize(x, "compact")
+  Sys.setenv(RWS_DECIMAL_PREDICTION = 0)
+  expect_identical(balanced, rws_serialize(x, "balanced"))
+  expect_false(has_feature(balanced, "decimal_prediction"))
+  expect_true(has_feature(compact, "decimal_prediction"))
+  before <- rws_serialize(x, "compact")
+  expect_identical(length(before), length(balanced))
+  expect_lt(length(compact), length(before))
+  expect_true(length(compact) * 16L > length(before) * 15L)
+  expect_identical(rws_unserialize(balanced), x)
+  expect_identical(rws_unserialize(compact), x)
 })
