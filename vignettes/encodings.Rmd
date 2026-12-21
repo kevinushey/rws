@@ -410,22 +410,24 @@ matches, the writer can store just the remaining one to four digits
 as integers, together with their common width. It checks up to eight
 character columns, skipping columns linked by an attribute. It keeps
 dictionaries with context-coded indices. It also keeps a local dictionary
-if another vector has the same first-use indices or a later vector can
-be predicted exactly from the codes within each block. It checks the frame and
-the immediately enclosing list of up to 256 elements. For other local
+if another vector has the same first-use indices or the codes predict
+a later vector within each block. The writer charges one full value per
+miss against the per-row savings margin. It checks the frame and the
+immediately enclosing list of up to 256 elements. For other local
 dictionaries the suffixes must beat the predicted indices alone.
-Without a dictionary the writer compares
-the compressed suffixes, including their header, with the estimated
+Without a dictionary the writer compares the compressed suffixes,
+including their header, with the estimated
 size of plain text or chunks, whichever is smaller. The trial counts
 every distinct code even when there are too many to write a dictionary.
 The column-order limit of 2,097,152 rows bounds that work.
 
 Storing suffixes gives no string ids to the full codes. To preserve
 references across copies, the writer samples pairs of strings before
-moving columns. It checks the ids already assigned, other columns and
-character vectors at least three quarters as long in the enclosing list.
-It does not search nested objects. Missing values, encoding marks or
-nondecimal bytes rule out the pair.
+moving columns. It checks the ids already assigned and other columns.
+In the enclosing list it looks for matching character vectors of at
+least 1,024 rows whose combined length reaches three quarters of the
+code column. It does not search nested objects. Missing values,
+encoding marks or nondecimal bytes rule out the pair.
 
 The writer snapshots the prefix columns in at most 16 MiB of string
 pointers per frame. Its suffix buffer uses four bytes per row, at most

@@ -1519,6 +1519,9 @@ bool rws_dictionary_predicts(rws_writer* w, const SEXP* strings, SEXP other, boo
   unsigned width = column_width(other);
   const uint8_t* data = DATAPTR_RO(other);
   R_xlen_t n = XLENGTH(other);
+  /* Charge a full value per missed lookup, up to the per-row part of
+     the context savings margin. Identical indices still match exactly. */
+  size_t allowance = lookup ? margin_for(0, (size_t) n) : 0;
   for (R_xlen_t i = 0; i < n; i++) {
     uint32_t id = value_number(seen, data + i * width, width);
     uint32_t code = codes->ids[rws_table_find(codes, strings[i])];
@@ -1529,8 +1532,11 @@ bool rws_dictionary_predicts(rws_writer* w, const SEXP* strings, SEXP other, boo
         h->firsts[code] = id;
       code = h->firsts[code];
     }
-    if (id != code)
-      return false;
+    if (id != code) {
+      if (allowance < width)
+        return false;
+      allowance -= width;
+    }
   }
   return seen->count > 1;
 }

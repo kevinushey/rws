@@ -1934,6 +1934,7 @@ static bool reuses_codes(rws_writer* w, SEXP x, SEXP prefix, SEXP list, SEXP cur
   const rws_table* codes = &w->dictionary;
   const SEXP* strings = STRING_PTR_RO(x);
   R_xlen_t n = XLENGTH(x);
+  R_xlen_t needed = n - n / 4;
   bool later = false;
   for (R_xlen_t i = 0; i < XLENGTH(list); i++) {
     SEXP y = VECTOR_ELT(list, i);
@@ -1950,11 +1951,14 @@ static bool reuses_codes(rws_writer* w, SEXP x, SEXP prefix, SEXP list, SEXP cur
     R_xlen_t m = XLENGTH(y);
     if (m == n && codes->count <= RWS_DICTIONARY_MAX && rws_dictionary_predicts(w, strings, y, later && y != prefix))
       return true;
-    /* Apply the same three-quarter screen as shared_pairs() to the
-       size of a copy. A short excerpt can cost less as literals. */
-    if (w->policy.try_string_deltas && type == STRSXP && m >= n - n / 4 &&
-        shared_pairs(codes, STRING_PTR_RO(y), m, false))
-      return true;
+    /* Copies can be split across several vectors. Count only vectors
+       long enough for ordered_references() to try deltas. */
+    if (w->policy.try_string_deltas && type == STRSXP && m >= 1024 &&
+        shared_pairs(codes, STRING_PTR_RO(y), m, false)) {
+      if (m >= needed)
+        return true;
+      needed -= m;
+    }
   }
   return false;
 }

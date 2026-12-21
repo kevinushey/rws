@@ -260,30 +260,31 @@ test_that("a later column can reuse the same indices under different labels", {
   block <- paste0(tract, sprintf("%03d", sample(0:999, length(tract), TRUE)))
   x <- data.frame(tract, block, stringsAsFactors = FALSE)
   expect_true(has_feature(rws_serialize(x, "compact"), "column_prefixes"))
+  check <- function(input) {
+    Sys.setenv(RWS_COLUMN_PREFIXES = 0)
+    plain <- rws_serialize(input, "compact")
+    Sys.unsetenv("RWS_COLUMN_PREFIXES")
+    bytes <- rws_serialize(input, "compact")
+    expect_identical(bytes, plain)
+    expect_identical(rws_unserialize(bytes), input)
+  }
+
   ids <- match(block, unique(block)) - 1L
   # A code can also determine a zone shared by several codes.
   suffix <- as.integer(substr(block, 2L, 4L))
   shifted <- ids + rep(c(0L, 4000L), each = 65536L)
   for (zone in list(paste0("zone-", block), ids, as.double(ids), suffix, paste0("zone-", suffix), shifted)) {
     # Prediction history also spans elements of the enclosing list.
-    for (input in list(data.frame(x, zone, stringsAsFactors = FALSE), list(x, zone))) {
-      Sys.setenv(RWS_COLUMN_PREFIXES = 0)
-      plain <- rws_serialize(input, "compact")
-      Sys.unsetenv("RWS_COLUMN_PREFIXES")
-      bytes <- rws_serialize(input, "compact")
-      expect_identical(bytes, plain)
-      expect_identical(rws_unserialize(bytes), input)
-    }
+    check(data.frame(x, zone, stringsAsFactors = FALSE))
+    check(list(x, zone))
   }
   # Even a wrapper carrying metadata writes its backing vector.
   view <- .Internal(wrap_meta(ids, NA_integer_, 1L))
-  if (is_altrep(view)) {
-    input <- list(x, view)
-    bytes <- rws_serialize(input, "compact")
-    Sys.setenv(RWS_COLUMN_PREFIXES = 0)
-    expect_identical(bytes, rws_serialize(input, "compact"))
-    expect_identical(rws_unserialize(bytes), input)
-  }
+  if (is_altrep(view))
+    check(list(x, view))
+  # A few residuals still cost less than losing the predictor.
+  check(list(x, replace(ids, length(ids), -1L)))
+  check(list(x, replace(ids, which(duplicated(ids))[1L], NA_integer_)))
 })
 
 test_that("a separate key can predict the dictionary better than a suffix", {
@@ -362,6 +363,12 @@ test_that("ordered copies keep the deltas of their string ids", {
   if (is_altrep(view))
     check(list(x, view))
   small <- list(x, block[1:4096])
+  expect_true(has_feature(rws_serialize(small, "compact"), "column_prefixes"))
+
+  block <- paste0(tract, sprintf("%04d", sample(0:9999, length(tract), TRUE)))
+  x <- data.frame(tract, block, stringsAsFactors = FALSE)
+  check(list(x, block[1:32768], block[32769:65536]))
+  small <- list(x, block[1:2048], block[2049:4096])
   expect_true(has_feature(rws_serialize(small, "compact"), "column_prefixes"))
 })
 
