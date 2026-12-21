@@ -281,13 +281,13 @@ replays_qr <- function() {
   all(qr_roundings())
 }
 
-# Makes the fused steps of a replay, until 'frame' ends, those of a
-# processor without FMA instructions ("software"), or those of one whose C
-# library's fma() rounds twice ("twice").
-scope_fused_steps <- function(loops = c("software", "twice"), frame = parent.frame()) {
-  value <- match(match.arg(loops), c("native", "software", "twice")) - 1L
-  before <- .Call(rws:::r_rws_qr_test_fused, value)
-  do.call(on.exit, list(call(".Call", rws:::r_rws_qr_test_fused, before), TRUE, FALSE), envir = frame)
+# Computes the fused steps of a replay, until 'frame' ends, as on a
+# processor without FMA instructions ("without_fma"), or as on one whose C
+# library's fma() rounds twice ("rounds_twice").
+scope_fused_steps <- function(machine = c("without_fma", "rounds_twice"), frame = parent.frame()) {
+  value <- match(match.arg(machine), c("this", "without_fma", "rounds_twice")) - 1L
+  before <- .Call(rws:::r_rws_qr_test_machine, value)
+  do.call(on.exit, list(call(".Call", rws:::r_rws_qr_test_machine, before), TRUE, FALSE), envir = frame)
 }
 
 # Whether the fits of this session are computed by R's own BLAS, which

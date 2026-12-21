@@ -473,16 +473,32 @@ test_that("replayed QR matrices require exact arithmetic", {
   expect_error(rws_read(fixture_path("qr")), "cannot be read exactly")
 })
 
-test_that("a processor without fused instructions reads QR matrices whose steps were fused", {
-  skip_if_not(replays_qr())
-  expected <- read_fixture("qr")
-  scope_fused_steps("software")
+# What a reader makes of the qr fixture: the matrices of fixture_qr() to the
+# bit, and the one that qr() gave where the fixture was written, which is
+# 'near', this platform's, to within rounding.
+expect_qr_fixture <- function(out, expected, near) {
+  expect_identical(names(out), c(names(expected), "native"))
+  expect_true(identical(out[names(expected)], expected, num.eq = FALSE, single.NA = FALSE))
+
+  scratch <- tempfile()
+  writeBin(as.vector(out$native), scratch)
+  expect_identical(unname(tools::md5sum(scratch)), "211b826db139ba809a45cce4a6c26a4b")
+  unlink(scratch)
+  expect_identical(dim(out$native), dim(near))
+  expect_lt(max(abs(out$native - near)), 1e-9)
+}
+
+test_that("a processor without FMA instructions reads QR matrices whose steps were fused", {
+  skip_if_not(packs_decimals())
+  expected <- fixture_qr()
+  near <- fixture_qr_native()
+  scope_fused_steps("without_fma")
   for (out in read_fixture("qr"))
-    expect_true(identical(out, expected[[1L]], num.eq = FALSE, single.NA = FALSE))
+    expect_qr_fixture(out, expected, near)
 
   # where fma() rounds twice, the matrix whose steps were fused is refused,
   # and with it the file
-  scope_fused_steps("twice")
+  scope_fused_steps("rounds_twice")
   expect_error(rws_read(fixture_path("qr")), "cannot be read exactly")
 })
 
@@ -515,19 +531,8 @@ test_that("QR matrices are replayed with either rounding, with scales and with a
 
   expected <- fixture_qr()
   near <- fixture_qr_native()
-  scratch <- tempfile()
-  for (out in read_fixture("qr")) {
-    expect_identical(names(out), c(names(expected), "native"))
-    expect_true(identical(out[names(expected)], expected, num.eq = FALSE, single.NA = FALSE))
-
-    # what qr() gave where the fixture was written, which is this
-    # platform's to within rounding
-    writeBin(as.vector(out$native), scratch)
-    expect_identical(unname(tools::md5sum(scratch)), "211b826db139ba809a45cce4a6c26a4b")
-    expect_identical(dim(out$native), dim(near))
-    expect_lt(max(abs(out$native - near)), 1e-9)
-  }
-  unlink(scratch)
+  for (out in read_fixture("qr"))
+    expect_qr_fixture(out, expected, near)
 })
 
 test_that("a transpose has its own dimensions, attributes and aliases", {

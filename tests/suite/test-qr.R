@@ -760,8 +760,8 @@ doubles_at <- function(n, exponents) {
 # fma() of each element, as the fused steps compute it.
 fused_fma <- function(x, y, z) .Call(rws:::r_rws_qr_fma, x, y, z)
 
-test_that("a processor without fused instructions computes them exactly in software", {
-  skip_if_not(qr_roundings()[["once"]])
+test_that("a processor without FMA instructions computes fused steps exactly", {
+  skip_if_not(packs_decimals())
   set.seed(554)
   n <- 20000L
   bits <- function(n) readBin(as.raw(sample.int(256L, 8L * n, TRUE) - 1L), "double", n)
@@ -780,22 +780,34 @@ test_that("a processor without fused instructions computes them exactly in softw
     sign(x * y)[5L * n + seq_len(n)] * 2^(floor(log2(abs(x * y)))[5L * n + seq_len(n)] - 53)
   )
   # what model matrices and the scalars of their steps are like
-  x <- c(x, round(runif(n, -100, 100), 2), 1 + (1:4) * 2^-52)
-  y <- c(y, sample(-1000:1000, n, TRUE) / 7, 1 + (1:4) * 2^-52)
-  z <- c(z, runif(n, -1e4, 1e4), (1:4) * 2^-53)
+  x <- c(x, round(runif(n, -100, 100), 2))
+  y <- c(y, sample(-1000:1000, n, TRUE) / 7)
+  z <- c(z, runif(n, -1e4, 1e4))
+  # this machine's own, where they are exact, to compare with
+  native <- if (qr_roundings()[["once"]]) fused_fma(x, y, z)
 
-  native <- fused_fma(x, y, z)
-  scope_fused_steps("software")
-  software <- fused_fma(x, y, z)
-  nan <- is.nan(native)
-  expect_identical(is.nan(software), nan)
-  expect_true(same_bits(software[!nan], native[!nan]))
-  expect_true(same_bits(fused_fma(-2^-600, 2^-600, 0), -0))
+  scope_fused_steps("without_fma")
+  expect_identical(qr_roundings(), c(twice = TRUE, once = TRUE))
+
+  # Each comes out otherwise with two roundings: a tie, one that cancels,
+  # one past the largest double, one below the least, and a product that
+  # rounds to -0.
   expect_identical(fused_fma(1 + 2^-52, 1 + 2^-52, 2^-53), 1 + 3 * 2^-52)
+  expect_identical(fused_fma(1 + 2^-27, 1 - 2^-27, -1), -2^-54)
+  expect_identical(fused_fma(.Machine$double.xmax, 2, -.Machine$double.xmax), .Machine$double.xmax)
+  expect_true(same_bits(fused_fma(2^-537, 3 * 2^-538, -2^-1074), 0))
+  expect_true(same_bits(fused_fma(-2^-600, 2^-600, 0), -0))
+
+  if (!is.null(native)) {
+    without <- fused_fma(x, y, z)
+    nan <- is.nan(native)
+    expect_identical(is.nan(without), nan)
+    expect_true(same_bits(without[!nan], native[!nan]))
+  }
 })
 
-test_that("a processor without fused instructions writes and reads every replay", {
-  skip_if_not(replays_qr())
+test_that("a processor without FMA instructions writes and reads every replay", {
+  skip_if_not(packs_decimals())
   scope_envvars(compression_switches)
   plain <- fixture_qr()$plain
   set.seed(554)
@@ -803,15 +815,21 @@ test_that("a processor without fused instructions writes and reads every replay"
   k <- sample.int(1000L, n, TRUE)
   native <- qr(cbind(1, k %% 2L, k %% 7L, round(runif(n, 0, 50), 2)))$qr
   x <- list(plain, native)
-  expected <- rws_serialize(x, "compact")
-  expect_true(has_replay(expected))
+  # what this machine writes, where it replays every matrix
+  expected <- if (replays_qr()) rws_serialize(x, "compact")
 
-  scope_fused_steps("software")
-  expect_true(replays_qr())
-  expect_identical(rws_serialize(x, "compact"), expected)
-  expect_true(same_bits(rws_unserialize(expected), x))
+  scope_fused_steps("without_fma")
   e <- 2^-52
-  expect_identical(rws_unserialize(qr_stream(1)), c(-1, 0.5, 1 + e, 2, 4, 7, -1, 1 + 3 * e, c(0.5, -1) + (1 + e) * c(2, 4)))
+  lower <- c(1 + e, 2, 4)
+  rest <- c(0.5, -1) + (1 + e) * lower[2:3]
+  expect_identical(rws_unserialize(qr_stream(0)), c(-1, 0.5, lower, 7, -1, 1 + 2 * e, rest))
+  expect_identical(rws_unserialize(qr_stream(1)), c(-1, 0.5, lower, 7, -1, 1 + 3 * e, rest))
+
+  bytes <- rws_serialize(x, "compact")
+  expect_true(has_replay(bytes))
+  expect_true(same_bits(rws_unserialize(bytes), x))
+  if (!is.null(expected))
+    expect_identical(bytes, expected)
 })
 
 test_that("a machine whose fused steps round twice replays only steps that round twice", {
@@ -829,7 +847,7 @@ test_that("a machine whose fused steps round twice replays only steps that round
   k <- sample.int(1000L, n, TRUE)
   native <- qr(cbind(1, k %% 2L, k %% 7L, round(runif(n, 0, 50), 2)))$qr
 
-  scope_fused_steps("twice")
+  scope_fused_steps("rounds_twice")
   expect_identical(qr_roundings(), c(twice = TRUE, once = FALSE))
   expect_false(replays_qr())
 
@@ -845,7 +863,7 @@ test_that("a machine whose fused steps round twice replays only steps that round
   bytes <- rws_serialize(native, "compact")
   expect_true(all(replay_flags(bytes, n, 4L) == 0L))
   expect_true(same_bits(rws_unserialize(bytes), native))
-  .Call(rws:::r_rws_qr_test_fused, 0L)
+  .Call(rws:::r_rws_qr_test_machine, 0L)
   expect_true(same_bits(rws_unserialize(bytes), native))
 })
 

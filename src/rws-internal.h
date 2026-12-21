@@ -1068,15 +1068,17 @@ void rws_write_qr(rws_writer* w, const double* qr, size_t n, size_t rows);
    here, and now, as a file says they do: neither side writes or reads a
    replayed matrix of steps rounded that way otherwise. */
 bool rws_qr_exact(bool fused);
-/* For tests: the loops that fused steps take, as they would where the
-   processor has no fused instructions, or where fma() rounds twice. */
-typedef enum rws_qr_fused {
-  RWS_QR_FUSED_NATIVE,
-  RWS_QR_FUSED_SOFTWARE,
-  RWS_QR_FUSED_TWICE
-} rws_qr_fused;
-/* Sets the loops that fused steps take, and returns what they were. */
-rws_qr_fused rws_qr_test_fused(rws_qr_fused loops);
+/* For tests: the machine that fused steps are computed as on, this one,
+   one whose processor has no FMA instructions, or one whose fma() rounds
+   twice. */
+typedef enum rws_qr_machine {
+  RWS_QR_THIS_MACHINE,
+  RWS_QR_WITHOUT_FMA,
+  RWS_QR_FMA_ROUNDS_TWICE
+} rws_qr_machine;
+/* Sets the machine that fused steps are computed as on, and returns what
+   it was. */
+rws_qr_machine rws_qr_test_machine(rws_qr_machine machine);
 /* fma(x[i], y[i], z[i]) as the fused steps compute it, into 'out'. */
 void rws_qr_fma(const double* x, const double* y, const double* z, double* out, size_t n);
 int rws_find_transpose(const rws_payloads* cache, uint8_t kind, const uint8_t* data, size_t size, size_t rows);

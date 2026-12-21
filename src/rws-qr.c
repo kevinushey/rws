@@ -461,25 +461,38 @@ static double dot_fused(const double* x, const double* y, size_t n, double sum)
 #endif
 
 /* Set by tests, to see on any machine what one reads and writes whose
-   processor has no fused instructions, or whose fma() rounds twice: the
-   fused loops are then the software ones, or the separate ones. */
-static rws_qr_fused fused_test = RWS_QR_FUSED_NATIVE;
+   processor has no FMA instructions, or whose fma() rounds twice: the
+   fused loops are then the separate ones. */
+static rws_qr_machine test_machine = RWS_QR_THIS_MACHINE;
 
-rws_qr_fused rws_qr_test_fused(rws_qr_fused loops)
+rws_qr_machine rws_qr_test_machine(rws_qr_machine machine)
 {
-  rws_qr_fused before = fused_test;
-  fused_test = loops;
+  rws_qr_machine before = test_machine;
+  test_machine = machine;
   return before;
+}
+
+/* Whether the processor computes fused steps itself. Where the loop is not
+   chosen at run time, fma() is an instruction or the C library's. */
+static bool fused_instructions(void)
+{
+  if (test_machine == RWS_QR_WITHOUT_FMA)
+    return false;
+#ifdef RWS_QR_FMA_TARGET
+  return has_fma();
+#else
+  return true;
+#endif
 }
 
 static axpy_fn fused_steps(void)
 {
-  if (fused_test == RWS_QR_FUSED_SOFTWARE)
-    return axpy_fused_soft;
-  if (fused_test == RWS_QR_FUSED_TWICE)
+  if (test_machine == RWS_QR_FMA_ROUNDS_TWICE)
     return axpy_separate;
+  if (!fused_instructions())
+    return axpy_fused_soft;
 #ifdef RWS_QR_FMA_TARGET
-  return has_fma() ? axpy_fused_target : axpy_fused_soft;
+  return axpy_fused_target;
 #else
   return axpy_fused;
 #endif
@@ -487,12 +500,12 @@ static axpy_fn fused_steps(void)
 
 static dot_fn fused_dots(void)
 {
-  if (fused_test == RWS_QR_FUSED_SOFTWARE)
-    return dot_fused_soft;
-  if (fused_test == RWS_QR_FUSED_TWICE)
+  if (test_machine == RWS_QR_FMA_ROUNDS_TWICE)
     return dot_separate;
+  if (!fused_instructions())
+    return dot_fused_soft;
 #ifdef RWS_QR_FMA_TARGET
-  return has_fma() ? dot_fused_target : dot_fused_soft;
+  return dot_fused_target;
 #else
   return dot_fused;
 #endif
