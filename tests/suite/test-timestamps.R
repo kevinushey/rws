@@ -50,7 +50,7 @@ test_that("even one unrepresentable value keeps the ordinary string encoding", {
     expect_false(has_feature(rws_serialize(v, "compact"), "timestamps"))
 })
 
-test_that("string planes still win on a narrow range and later references stay cheap", {
+test_that("string planes compete with payload references and predicted seconds", {
   scope_envvars(compression_switches)
   s <- fixture_keys(8192L)
   x <- sprintf("2023-01-%02d %02d:%02d:%02d", 1L + s %/% 86400L, s %/% 3600L %% 24L, s %/% 60L %% 60L, s %% 60L)
@@ -65,6 +65,29 @@ test_that("string planes still win on a narrow range and later references stay c
   expect_true(has_feature(bytes, "payloads"))
   expect_identical(rws_unserialize(bytes), previous)
 
+  # A predictor can also bring the integer blocks under string planes.
+  check_prediction <- function(key, feature) {
+    value <- list(key, x)
+    Sys.setenv(RWS_TIMESTAMPS = 0)
+    plain <- rws_serialize(value, "balanced")
+    Sys.unsetenv("RWS_TIMESTAMPS")
+    bytes <- rws_serialize(value, "balanced")
+    expect_true(has_feature(bytes, "timestamps"))
+    expect_true(has_feature(bytes, feature))
+    expect_lt(length(bytes), 0.7 * length(plain))
+    expect_identical(rws_unserialize(bytes), value)
+  }
+  if (packs_decimals()) {
+    Sys.setenv(RWS_DERIVED = 1)
+    check_prediction(s, "derived")
+  }
+  Sys.setenv(RWS_LINEAR = 1, RWS_DERIVED = 0)
+  check_prediction(1672531201L + s, "columns")
+  Sys.unsetenv(c("RWS_LINEAR", "RWS_DERIVED"))
+})
+
+test_that("later references to timestamps stay cheap", {
+  scope_envvars(compression_switches)
   x <- fixture_timestamps()
   x[11:20] <- x[1:10]
   x[21] <- NA_character_

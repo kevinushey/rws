@@ -1607,10 +1607,14 @@ static bool write_timestamps(rws_writer* w, const SEXP* strings, R_xlen_t n, uin
   const uint8_t* data = (const uint8_t*) values;
   const rws_payloads* cache = &w->histories.payloads;
   uint64_t hash;
-  w->defer_poll = true;
-  bool hit = !w->in_data_table && cache->count && rws_tracks_payload(cache, size) &&
-    find_payload(cache, RWS_INT, data, size, &hash) >= 0;
+  bool track = !w->in_data_table && rws_tracks_payload(cache, size);
+  bool hit = track && cache->count && find_payload(cache, RWS_INT, data, size, &hash) >= 0;
+  /* Give the trial the same predictors as the eventual integer item.
+     A losing trial must leave nothing active for the string writer. */
+  rws_prediction saved = w->prediction;
+  begin_literal(w, RWS_INT, (size_t) n, track);
   size_t cost = hit ? RWS_VARINT_MAX + 1 : rws_payload_cost(w, data, size, sizeof(int), plain.size);
+  w->prediction = saved;
   bool use = cost + 32 < plain.size;
   if (use) {
     /* A reader needn't look up the strings it has made. Give every
