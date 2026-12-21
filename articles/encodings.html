@@ -377,6 +377,14 @@ exceptions</td>
 <td align="right">25, 30, 43, 45</td>
 </tr>
 <tr class="odd">
+<td align="left">Column order</td>
+<td align="center">—</td>
+<td align="center">—</td>
+<td align="center">sampled</td>
+<td align="left"><code>RWS_COLUMN_ORDER</code></td>
+<td align="right">49</td>
+</tr>
+<tr class="even">
 <td align="left"><strong>Strings and text</strong></td>
 <td align="center"></td>
 <td align="center"></td>
@@ -384,7 +392,7 @@ exceptions</td>
 <td align="left"></td>
 <td align="right"></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td align="left">Local string dictionaries</td>
 <td align="center">yes</td>
 <td align="center">yes</td>
@@ -392,7 +400,7 @@ exceptions</td>
 <td align="left"></td>
 <td align="right">2</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td align="left">Large dictionaries</td>
 <td align="center">—</td>
 <td align="center">opt-in</td>
@@ -400,7 +408,7 @@ exceptions</td>
 <td align="left"><code>RWS_LARGE_DICTIONARIES</code></td>
 <td align="right">2, 4</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td align="left">String deltas</td>
 <td align="center">sampled</td>
 <td align="center">sampled</td>
@@ -408,7 +416,7 @@ exceptions</td>
 <td align="left"><code>RWS_STRING_DELTAS</code></td>
 <td align="right">14</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td align="left">String planes</td>
 <td align="center">—</td>
 <td align="center">yes</td>
@@ -416,7 +424,7 @@ exceptions</td>
 <td align="left"><code>RWS_STRING_PLANES</code></td>
 <td align="right">12</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td align="left">Hexadecimal keys</td>
 <td align="center">—</td>
 <td align="center">yes</td>
@@ -424,7 +432,7 @@ exceptions</td>
 <td align="left"><code>RWS_HEX</code></td>
 <td align="right">13</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td align="left">Zstandard level 6 for text</td>
 <td align="center">—</td>
 <td align="center">opt-in</td>
@@ -432,7 +440,7 @@ exceptions</td>
 <td align="left"><code>RWS_TEXT_ZSTD</code></td>
 <td align="right"></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td align="left">Text prefix</td>
 <td align="center">—</td>
 <td align="center">opt-in</td>
@@ -440,7 +448,7 @@ exceptions</td>
 <td align="left"><code>RWS_TEXT_PREFIX</code></td>
 <td align="right">9, 10</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td align="left"><strong>Mixed blocks</strong></td>
 <td align="center"></td>
 <td align="center"></td>
@@ -448,7 +456,7 @@ exceptions</td>
 <td align="left"></td>
 <td align="right"></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td align="left">Records</td>
 <td align="center">—</td>
 <td align="center">sampled</td>
@@ -456,7 +464,7 @@ exceptions</td>
 <td align="left"><code>RWS_RECORDS</code></td>
 <td align="right">11</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td align="left"><strong>Whole vectors</strong></td>
 <td align="center"></td>
 <td align="center"></td>
@@ -464,7 +472,7 @@ exceptions</td>
 <td align="left"></td>
 <td align="right"></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td align="left">Equal payloads</td>
 <td align="center">sampled</td>
 <td align="center">sampled</td>
@@ -472,7 +480,7 @@ exceptions</td>
 <td align="left"><code>RWS_DEDUP_PAYLOADS</code></td>
 <td align="right">5, 29</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td align="left">Transposed matrices</td>
 <td align="center">yes</td>
 <td align="center">yes</td>
@@ -480,7 +488,7 @@ exceptions</td>
 <td align="left"><code>RWS_TRANSPOSE</code></td>
 <td align="right">29, 33</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td align="left">Matrix selections</td>
 <td align="center">—</td>
 <td align="center">yes</td>
@@ -488,7 +496,7 @@ exceptions</td>
 <td align="left"><code>RWS_MATRIX_SELECTIONS</code></td>
 <td align="right">31, 41</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td align="left">Matrix row dictionary</td>
 <td align="center">—</td>
 <td align="center">sampled</td>
@@ -496,7 +504,7 @@ exceptions</td>
 <td align="left"><code>RWS_MATRIX_ROWS</code></td>
 <td align="right">37</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td align="left">One-column row dictionary</td>
 <td align="center">—</td>
 <td align="center">sampled</td>
@@ -504,7 +512,7 @@ exceptions</td>
 <td align="left"><code>RWS_MATRIX_ROWS</code></td>
 <td align="right">37, 38</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td align="left">Shared numeric dictionaries</td>
 <td align="center">—</td>
 <td align="center">sampled</td>
@@ -512,7 +520,7 @@ exceptions</td>
 <td align="left"><code>RWS_SHARED_DICTIONARIES</code></td>
 <td align="right">28, 37, 38</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td align="left">Wide matrices</td>
 <td align="center">—</td>
 <td align="center">opt-in</td>
@@ -520,7 +528,7 @@ exceptions</td>
 <td align="left"><code>RWS_MATRIX_ROWS</code></td>
 <td align="right">39, 40</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td align="left">Replayed QR matrices</td>
 <td align="center">—</td>
 <td align="center">opt-in</td>
@@ -540,16 +548,17 @@ replayed QR matrices to <code>RWS_QR</code>. Set
 <code>RWS_SHARED_DICTIONARIES=0</code> to disable just sharing. Setting
 it to <code>1</code> keeps the one-column eligibility checks and the
 sample of 32 distinct values used to estimate overlap.
-<code>RWS_CONTEXTS=0</code> turns off column steps and differences as
-well. Trying them in balanced mode takes <code>RWS_CONTEXTS=1</code>.
-Setting <code>RWS_DERIVED=0</code> disables differences and scattered
-changes. Set <code>RWS_CHANGES=0</code> to disable just scattered
-changes. <code>RWS_CHANGES=1</code> keeps the sample and the balanced
-mode size estimate. For the row dictionaries,
-<code>RWS_MATRIX_ROWS=1</code> keeps the sample but tries blocks of
-under two bits per element, which balanced mode otherwise skips. A build
-without exact IEEE 754 double division skips the grid, per-element
-scales and replayed QR matrices.</p>
+<code>RWS_CONTEXTS=0</code> also turns off column steps, differences and
+reordering. Trying steps and differences in balanced mode takes
+<code>RWS_CONTEXTS=1</code>. Only compact mode tries reordering. Setting
+<code>RWS_DERIVED=0</code> disables differences and scattered changes.
+Set <code>RWS_CHANGES=0</code> to disable just scattered changes.
+<code>RWS_CHANGES=1</code> keeps the sample and the balanced mode size
+estimate. For the row dictionaries, <code>RWS_MATRIX_ROWS=1</code> keeps
+the sample but tries blocks of under two bits per element, which
+balanced mode otherwise skips. A build without exact IEEE 754 double
+division skips the grid, per-element scales and replayed QR
+matrices.</p>
 </div>
 <div class="section level2">
 <h2 id="what-each-encoding-saved">What each encoding saved<a class="anchor" aria-label="anchor" href="#what-each-encoding-saved"></a>
@@ -1377,6 +1386,13 @@ durations after its start. Integer columns qualify, and double columns
 of whole numbers of at most 2^52, such as dates and times in whole
 seconds. On the synthetic health records of the benchmark, the file went
 from 2.38 MB to 2.10 MB, and loading took 1.5 times as long.</p>
+<p><strong>Column order</strong> lets the writer put a useful predictor
+first. For example, a flight’s arrival time can be easier to code after
+its scheduled time and delay. A sample can also suggest bringing related
+columns closer together in a wide table. The reader puts each column in
+its original position as it goes. Set <code>RWS_COLUMN_ORDER=0</code> to
+keep the input order on disk, for example when sharing files with older
+readers.</p>
 <p>These encodings keep a bounded history of earlier columns on both
 sides: up to 20 MiB of keys for grouping, linear prediction and mixed
 radix, 24 MiB for derived columns and 48 MiB for row maps, which matrix

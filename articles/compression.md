@@ -62,9 +62,11 @@ the clinical trial tables of our benchmark about half their size. The
 reader then decodes those columns a row at a time, which made loading
 them take 1.5 times as long. It can also code the times of an event log
 from their steps, and the end of a visit from its start, which made the
-synthetic health records of our benchmark 12% smaller. Set the
-environment variable `RWS_CONTEXTS=0` to skip both, or
-`RWS_CONTEXT_STEPS=0` to skip only the steps and differences.
+synthetic health records of our benchmark 12% smaller. Compact mode can
+also write related columns closer together or put a predictor first,
+restoring their original positions on read. Set `RWS_COLUMN_ORDER=0` to
+skip reordering, `RWS_CONTEXT_STEPS=0` to skip steps and differences, or
+`RWS_CONTEXTS=0` to skip all three.
 
 ## Compare two ways to record the same measurements
 
@@ -146,7 +148,7 @@ sizes(qr_matrix)
 ```
 
     ##     none     fast balanced  compact 
-    ##   640438    44718     4942     4873
+    ##   640438    44195     4942     4873
 
 ``` r
 
@@ -168,7 +170,7 @@ sizes(fitted(lm(outcome ~ log(dose))))
 ```
 
     ##     none     fast balanced  compact 
-    ##   800266   344264   178809   170741
+    ##   800266   347874   181061   172499
 
 Both modes compare the compressed sizes before choosing the row
 dictionary. The comparison can add time even when it saves no space.
@@ -191,7 +193,7 @@ sizes(priced)
 ```
 
     ##     none     fast balanced  compact 
-    ##   800459   140945    90943    31726
+    ##   800459   140452    90945    31726
 
 ``` r
 
