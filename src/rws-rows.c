@@ -333,8 +333,7 @@ bool rws_write_rows(rws_writer* w, uintptr_t name, const uint8_t* data, size_t n
      a twelve-byte reference even if every block is constant. */
   size_t literal = map->mode == REUSE && n * width >= 4 * RWS_BLOCK_SIZE
     ? 16 : rws_matrix_cost(w, data, n * width, width);
-  rws_prediction saved = w->prediction;
-  memset(&w->prediction, 0, sizeof(w->prediction));
+  rws_prediction saved = rws_suspend_prediction(w);
   size_t cost = RWS_VARINT_MAX + 2;
   if (map->mode != REUSE) {
     /* Neither the bitmap nor the index uses column predictors. The cost
@@ -613,8 +612,7 @@ bool rws_write_selection(rws_writer* w, const uint8_t* data, size_t n, unsigned 
   size_t lines = map.rows, across = n / lines;
   uint8_t* bits = (uint8_t*) from;
   size_t bytes = (map.source_rows + 7) / 8;
-  rws_prediction saved = w->prediction;
-  memset(&w->prediction, 0, sizeof(w->prediction));
+  rws_prediction saved = rws_suspend_prediction(w);
   size_t cost = 3 * RWS_VARINT_MAX + 2;
   if (mode == BITMAP) {
     memset(bits, 0, bytes);
@@ -631,7 +629,7 @@ bool rws_write_selection(rws_writer* w, const uint8_t* data, size_t n, unsigned 
   if (rws_payload_cost(w, data, n * width, width, cost) <= cost)
     return false;
 
-  memset(&w->prediction, 0, sizeof(w->prediction));
+  saved = rws_suspend_prediction(w);
   w->versions |= RWS_VERSION_MATRIX_SELECTIONS;
   if (h->keys[slot].bytes > h->keys[slot].charge)
     w->versions |= RWS_VERSION_LONG_KEYS;

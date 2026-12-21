@@ -186,8 +186,7 @@ bool rws_write_masked(rws_writer* w, const uint8_t* data, size_t n, uint8_t kind
   unsigned width = kind == RWS_REAL ? 8 : 4;
   if (!literal)
     literal = rws_matrix_cost(w, data, n * width, width);
-  rws_prediction saved = w->prediction;
-  memset(&w->prediction, 0, sizeof(w->prediction));
+  rws_prediction saved = rws_suspend_prediction(w);
   size_t size = dense_blocks(w, m, data, width, masks->block, literal);
   /* Reserve the full length marker and slot, without taking credit for
      the old length. Both block totals include their headers. */

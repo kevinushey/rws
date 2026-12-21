@@ -598,13 +598,6 @@ static size_t extend_dictionary(
   return added;
 }
 
-static rws_prediction suspend_prediction(rws_writer* w)
-{
-  rws_prediction saved = w->prediction;
-  memset(&w->prediction, 0, sizeof(w->prediction));
-  return saved;
-}
-
 static bool write_wide(rws_writer* w, const uint8_t* data, size_t n, unsigned width,
                        size_t rows, size_t columns, size_t* cost)
 {
@@ -613,7 +606,7 @@ static bool write_wide(rws_writer* w, const uint8_t* data, size_t n, unsigned wi
 
   size_t literal = rws_matrix_cost(w, data, n * width, width);
   *cost = literal;
-  rws_prediction saved = suspend_prediction(w);
+  rws_prediction saved = rws_suspend_prediction(w);
   uint8_t* block = rws_writer_scratch(w, RWS_BLOCK_SIZE);
   size_t size = wide_blocks(w, data, rows, columns, width, block, MEASURE_ROWS, literal);
   bool smaller = size + 3 * RWS_VARINT_MAX < literal && n * width <= size * (uint64_t) RWS_MAX_EXPANSION;
@@ -664,7 +657,7 @@ void rws_read_wide(rws_reader* r, uint8_t* data, size_t n, unsigned width, size_
 static bool few_bits(rws_writer* w, const uint8_t* data, size_t n, unsigned width)
 {
   size_t count = n / 64 < 256 ? 256 : n / 64 > 2048 ? 2048 : n / 64;
-  rws_prediction saved = suspend_prediction(w);
+  rws_prediction saved = rws_suspend_prediction(w);
   size_t size = 0;
   for (size_t i = 0; i < 4; i++)
     size += rws_matrix_cost(w, data + i * (n / 4) * width, count * width, width);
@@ -735,7 +728,7 @@ bool rws_write_matrix(
 
   /* Neither the map nor the shortened columns are standalone R vectors.
      Only the complete, untransformed matrix enters the three histories. */
-  rws_prediction saved = suspend_prediction(w);
+  rws_prediction saved = rws_suspend_prediction(w);
   size_t index_size = index_blocks(w, index, rows, false);
   size_t size = index_size;
   for (size_t j = 0; j < n && size < literal && size < rival; j += rows) {
@@ -801,7 +794,7 @@ bool rws_write_matrix(
   if (smaller) {
     if (w->stats != NULL)
       w->stats->values[RWS_STAT_sorted_rows] += sorted;
-    saved = suspend_prediction(w);
+    saved = rws_suspend_prediction(w);
     w->versions |= RWS_VERSION_MATRIX_ROWS | (columns == 1 ? RWS_VERSION_MATRIX_COLUMN : 0);
     rws_put_varint(w, RWS_MATRIX_MARKER);
     rws_put_varint(w, rows);

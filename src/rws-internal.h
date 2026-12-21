@@ -858,6 +858,15 @@ typedef struct rws_writer {
   SEXP root_object; /* the object being written; NULL when writing a workspace */
 } rws_writer;
 
+/* Temporary indices, tables and shortened columns have no predictors
+   of their own. Restore the returned state before resuming the literal. */
+static inline rws_prediction rws_suspend_prediction(rws_writer* w)
+{
+  rws_prediction saved = w->prediction;
+  memset(&w->prediction, 0, sizeof(w->prediction));
+  return saved;
+}
+
 /* Balanced and compact can predict later columns from earlier vectors
    even when the search for repeated payloads is turned off. */
 static inline bool rws_writer_guards_columns(const rws_writer* w)

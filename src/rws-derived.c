@@ -1099,8 +1099,7 @@ static size_t pays(
      for that and as they are, with what else is buffered. */
   size_t cost = 3 * RWS_VARINT_MAX + 1 + count * 8;
   if (count * 8 >= RWS_FILTER_MIN_SIZE) {
-    rws_prediction saved = w->prediction;
-    memset(&w->prediction, 0, sizeof(w->prediction));
+    rws_prediction saved = rws_suspend_prediction(w);
     cost = 3 * RWS_VARINT_MAX + 1 + rws_matrix_cost(w, (const uint8_t*) entries, count * 8, 8);
     w->prediction = saved;
   }
@@ -1276,8 +1275,7 @@ void rws_write_recycled(rws_writer* w, SEXP tables, size_t n)
   /* Tables are no vector of the stream, and enter no history. */
   rws_category(w, RWS_STAT_numeric);
   rws_writer_flush(w, 1);
-  rws_prediction saved = w->prediction;
-  memset(&w->prediction, 0, sizeof(w->prediction));
+  rws_prediction saved = rws_suspend_prediction(w);
   rws_matrix_blocks(w, (const uint8_t*) REAL(tables), bytes, 8);
   w->prediction = saved;
 }
