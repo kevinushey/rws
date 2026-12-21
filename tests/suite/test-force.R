@@ -171,15 +171,30 @@ test_that("the warning for a promise comes once the file is in place", {
   expect_identical(target$x, 42)
 })
 
-test_that("an error whose message is not a string does not end the save", {
+test_that("an error without a usable message does not end the save", {
+  # signalCondition() asks for the message too, and gets one
+  asked <- 0
+  registerS3method("conditionMessage", "rws_no_message", function(c) {
+    asked <<- asked + 1
+    if (asked > 1)
+      stop("no message")
+    "unused"
+  }, baseenv())
+  condition <- function(message, class = NULL) {
+    structure(class = c(class, "error", "condition"), list(message = message, call = NULL))
+  }
+  conditions <- list(
+    condition(1),
+    condition(character()),
+    condition(NA_character_),
+    condition("unused", "rws_no_message")
+  )
+
   file <- tempfile()
   on.exit(unlink(file))
-  for (message in list(1, character(), NA_character_)) {
+  for (cnd in conditions) {
     workspace <- list2env(list(x = 42))
-    local({
-      condition <- structure(class = c("error", "condition"), list(message = message, call = NULL))
-      delayedAssign("bad", signalCondition(condition), assign.env = workspace)
-    })
+    eval(bquote(delayedAssign("bad", signalCondition(.(cnd)), assign.env = workspace)))
     expect_warning(
       rws_save(file, workspace),
       "cannot evaluate 'bad', so it was saved unevaluated: the error has no message$"
@@ -194,12 +209,45 @@ test_that("an interrupt in a promise ends the save and leaves the file alone", {
   interrupt <- structure(class = c("interrupt", "condition"), list(message = "", call = NULL))
   delayedAssign("p", signalCondition(interrupt), assign.env = workspace)
 
-  file <- tempfile()
-  on.exit(unlink(file))
+  dir <- tempfile()
+  dir.create(dir)
+  on.exit(unlink(dir, recursive = TRUE))
+  file <- file.path(dir, "workspace.rws")
   rws_write("old", file)
   result <- tryCatch(rws_save(file, workspace), interrupt = function(cnd) "interrupted")
   expect_identical(result, "interrupted")
   expect_identical(rws_read(file), "old")
+  expect_identical(list.files(dir), "workspace.rws")
+})
+
+test_that("a promise that changes the working directory does not move the file", {
+  dirs <- normalizePath(c(tempfile(), tempfile()), mustWork = FALSE)
+  for (dir in dirs) {
+    dir.create(dir)
+    rws_write("old", file.path(dir, "workspace.rws"))
+  }
+  old <- setwd(dirs[[1L]])
+  on.exit({
+    setwd(old)
+    unlink(dirs, recursive = TRUE)
+  })
+
+  workspace <- new.env()
+  delayedAssign("x", { setwd(dirs[[2L]]); 42 }, assign.env = workspace)
+  rws_save("workspace.rws", workspace)
+
+  target <- new.env()
+  rws_load(file.path(dirs[[1L]], "workspace.rws"), target)
+  expect_identical(target$x, 42)
+  expect_identical(rws_read(file.path(dirs[[2L]], "workspace.rws")), "old")
+  expect_identical(list.files(dirs), c("workspace.rws", "workspace.rws"))
+})
+
+test_that("nothing is evaluated for a file that cannot be written", {
+  workspace <- new.env()
+  delayedAssign("x", stop("forced"), assign.env = workspace)
+  expect_error(rws_save(file.path(tempfile(), "workspace.rws"), workspace), "cannot open")
+  expect_false(has_feature(rws_serialize(workspace), "promise_state"))
 })
 
 test_that("a promise under evaluation is saved as it is", {
@@ -217,24 +265,31 @@ test_that("a promise under evaluation is saved as it is", {
   target <- new.env()
   expect_identical(rws_load(file, target), c("file", "x"))
   expect_identical(target$file, file)
+  expect_error(target$x, "promise already under evaluation")
 })
 
-test_that("the arguments of a call are saved with their values", {
+test_that("the arguments of a call are evaluated, but not those in dots", {
+  seen <- new.env(parent = baseenv())
+  see <- function(name, value) {
+    assign(name, TRUE, envir = seen)
+    value
+  }
+  frame <- (function(given, omitted, default = see("default", given * 2), ...) environment())(
+    see("given", 21), , , see("dots", 1)
+  )
+
   file <- tempfile()
   on.exit(unlink(file))
-  f <- global_fn(function(given, omitted, default = given * 2) {
-    rws::rws_save(get("file", parent.frame()), environment())
-  })
-  local({
-    base <- 20
-    expect_silent(f(base + 1))
-  })
+  expect_silent(rws_save(file, frame))
+  expect_identical(ls(seen), c("default", "given"))
 
   target <- new.env()
   rws_load(file, target)
   expect_identical(target$given, 21)
   expect_identical(target$default, 42)
   expect_true(eval(quote(missing(omitted)), target))
+  expect_true(eval(quote(missing(default)), target))
+  expect_identical(eval(quote(..1), target), 1)
 })
 
 test_that("nothing is evaluated for a call with an argument that is not valid", {

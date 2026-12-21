@@ -16,6 +16,7 @@ typedef struct write_call {
   SEXP target;      /* environment or object */
   const char* path; /* NULL to write to memory */
   uint8_t content;
+  SEXP failures; /* see force_promises(), or NULL to leave promises alone */
   bool retry;   /* without compression, if there is no memory for it */
   bool retried;
   SEXP result;
@@ -71,6 +72,63 @@ static void write_items_or_retry(write_call* call)
   call->retried = true;
 }
 
+typedef struct force_call {
+  SEXP sym;
+  SEXP env;
+} force_call;
+
+static SEXP force_binding(void* data)
+{
+  force_call* call = data;
+  rws_force_binding(call->sym, call->env);
+  return R_NilValue;
+}
+
+static SEXP condition_message(void* data)
+{
+  SEXP condition = data;
+  SEXP call = PROTECT(Rf_lang2(Rf_install("conditionMessage"), condition));
+  SEXP message = Rf_eval(call, R_BaseEnv);
+  UNPROTECT(1);
+  return message;
+}
+
+/*
+ * Evaluate the promises bound in 'env', and add those that fail after the
+ * first cell of the pairlist 'failures': under the name of each, what
+ * conditionMessage() gives for the error, or the error that it ends with.
+ *
+ * A promise can run any code, so each name is looked up when its turn comes,
+ * and may be gone. The promises that evaluation adds to 'env' are left alone.
+ */
+static void force_promises(SEXP env, SEXP failures)
+{
+  SEXP names = PROTECT(rws_workspace_names(env));
+  R_xlen_t n = XLENGTH(names);
+  for (R_xlen_t i = 0; i < n; i++) {
+    SEXP sym = Rf_installTrChar(STRING_ELT(names, i));
+    if (!rws_has_binding(sym, env))
+      continue;
+
+    rws_binding binding;
+    rws_get_binding(sym, env, &binding);
+    if (binding.type != RWS_BINDING_DELAYED)
+      continue;
+
+    force_call call = { sym, env };
+    SEXP condition = PROTECT(catch_error(force_binding, &call, "error"));
+    if (condition != R_NilValue) {
+      SEXP message = PROTECT(catch_error(condition_message, condition, "error"));
+      failures = SETCDR(failures, Rf_cons(message, R_NilValue));
+      SET_TAG(failures, sym);
+      UNPROTECT(1);
+    }
+    UNPROTECT(1);
+  }
+
+  UNPROTECT(1);
+}
+
 static SEXP write_body(void* data)
 {
   write_call* call = data;
@@ -81,6 +139,11 @@ static SEXP write_body(void* data)
     rws_writer_open_file(w, call->path, compress);
   else
     rws_writer_open_memory(w);
+
+  /* A promise can change the working directory, so not until opening the
+     file has settled where a relative path leads. */
+  if (call->failures != NULL)
+    force_promises(call->target, call->failures);
 
   if (call->path != NULL && compress && call->retry)
     write_items_or_retry(call);
@@ -107,85 +170,31 @@ static void check_env(SEXP env)
     Rf_error("rws: expected an environment, not an object of type '%s'", Rf_type2char(TYPEOF(env)));
 }
 
-/* Shared by the R interface and the public C entry points. */
-SEXP rws_write_to(SEXP target, const char* path, uint8_t content, rws_compression compression, bool retry)
+static SEXP run_write(write_call* call, rws_compression compression)
 {
-  rws_require_init();
-  if (content == RWS_CONTENT_WORKSPACE)
-    check_env(target);
-
-  write_call call;
-  memset(&call, 0, sizeof(call));
-  call.target = target;
-  call.path = path;
-  call.content = content;
-  call.retry = retry;
-  rws_set_policy(&call.writer, compression);
-  call.result = R_NilValue;
+  rws_set_policy(&call->writer, compression);
+  call->result = R_NilValue;
 
   /* nothing allocates between the work storing its result and this
      function returning it, so the result needs no protection */
-  R_UnwindProtect(write_body, &call, write_cleanup, &call, NULL);
-  if (call.retried)
-    Rf_warning("rws: not enough memory to compress '%s', so it was saved without compression", path);
-  return call.result;
+  R_UnwindProtect(write_body, call, write_cleanup, call, NULL);
+  if (call->retried)
+    Rf_warning("rws: not enough memory to compress '%s', so it was saved without compression", call->path);
+  return call->result;
 }
 
-typedef struct force_call {
-  SEXP sym;
-  SEXP env;
-} force_call;
-
-static SEXP force_binding(void* data)
+/* This and rws_save_to() are shared by the R interface and the public C entry points. */
+SEXP rws_write_to(SEXP object, const char* path, rws_compression compression, bool retry)
 {
-  force_call* call = data;
-  rws_force_binding(call->sym, call->env);
-  return R_NilValue;
-}
+  rws_require_init();
 
-static SEXP condition_message(SEXP condition)
-{
-  SEXP call = PROTECT(Rf_lang2(Rf_install("conditionMessage"), condition));
-  SEXP message = Rf_eval(call, R_BaseEnv);
-  UNPROTECT(1);
-  return message;
-}
-
-/*
- * Evaluate the promises bound in 'env', and return a pairlist of those that
- * fail: under the name of each, what conditionMessage() gives for the error.
- *
- * A promise can run any code, so each name is looked up when its turn comes,
- * and may be gone. The promises that evaluation adds to 'env' are left alone.
- */
-static SEXP force_promises(SEXP env)
-{
-  SEXP names = PROTECT(rws_workspace_names(env));
-  SEXP failures = PROTECT(Rf_cons(R_NilValue, R_NilValue));
-  SEXP last = failures;
-
-  R_xlen_t n = XLENGTH(names);
-  for (R_xlen_t i = 0; i < n; i++) {
-    SEXP sym = Rf_installTrChar(STRING_ELT(names, i));
-    if (!rws_has_binding(sym, env))
-      continue;
-
-    rws_binding binding;
-    rws_get_binding(sym, env, &binding);
-    if (binding.type != RWS_BINDING_DELAYED)
-      continue;
-
-    force_call call = { sym, env };
-    SEXP condition = PROTECT(catch_error(force_binding, &call, "error"));
-    if (condition != R_NilValue) {
-      last = SETCDR(last, Rf_cons(condition_message(condition), R_NilValue));
-      SET_TAG(last, sym);
-    }
-    UNPROTECT(1);
-  }
-
-  UNPROTECT(2);
-  return CDR(failures);
+  write_call call;
+  memset(&call, 0, sizeof(call));
+  call.target = object;
+  call.path = path;
+  call.content = RWS_CONTENT_OBJECT;
+  call.retry = retry;
+  return run_write(&call, compression);
 }
 
 static void warn_unevaluated(SEXP sym, SEXP message)
@@ -202,13 +211,21 @@ void rws_save_to(SEXP env, const char* path, rws_compression compression, bool r
 {
   rws_require_init();
   check_env(env);
+  SEXP failures = PROTECT(Rf_cons(R_NilValue, R_NilValue));
 
-  /* The warnings wait for the file to be in place, since options(warn = 2)
-     makes errors of them. */
-  SEXP failures = PROTECT(force ? force_promises(env) : R_NilValue);
-  rws_write_to(env, path, RWS_CONTENT_WORKSPACE, compression, retry);
-  for (; failures != R_NilValue; failures = CDR(failures))
-    warn_unevaluated(TAG(failures), CAR(failures));
+  write_call call;
+  memset(&call, 0, sizeof(call));
+  call.target = env;
+  call.path = path;
+  call.content = RWS_CONTENT_WORKSPACE;
+  call.failures = force ? failures : NULL;
+  call.retry = retry;
+  run_write(&call, compression);
+
+  /* only now that the file is in place, since options(warn = 2) makes
+     errors of warnings */
+  for (SEXP cell = CDR(failures); cell != R_NilValue; cell = CDR(cell))
+    warn_unevaluated(TAG(cell), CAR(cell));
   UNPROTECT(1);
 }
 
@@ -321,7 +338,7 @@ SEXP rws_load(const char* path, SEXP env)
 void rws_write(SEXP object, const char* path, const rws_options* options)
 {
   check_path(path);
-  rws_write_to(object, path, RWS_CONTENT_OBJECT, compression_mode(options), false);
+  rws_write_to(object, path, compression_mode(options), false);
 }
 
 SEXP rws_read(const char* path)
@@ -334,7 +351,7 @@ SEXP rws_serialize(SEXP object, const rws_options* options)
 {
   /* before compression_mode(), which can signal an error */
   rws_require_init();
-  return rws_write_to(object, NULL, RWS_CONTENT_OBJECT, compression_mode(options), false);
+  return rws_write_to(object, NULL, compression_mode(options), false);
 }
 
 SEXP rws_unserialize(const void* data, size_t size)

@@ -151,13 +151,15 @@ sorted order. The writer uses one table of object IDs across all the
 bindings, so two data frames under different names can share a
 column just as in our list.
 
-Before it opens the file, `rws_save()` evaluates the promises bound in
+Before it lists the names, `rws_save()` evaluates the promises bound in
 the environment, such as those `data()` leaves. A promise to read a
 dataset from a package would otherwise break if the package changed
-before the workspace was loaded. This comes first because evaluation can
-run any R code, including code that adds or removes bindings. If a
-promise fails, rws saves it unevaluated and warns once the file is in
-place. With `force = FALSE`, no promise is evaluated.
+before the workspace was loaded. Evaluation can run any R code. It can
+add or remove bindings, so it comes before anything is written. It can
+change the working directory, so it comes after the temporary file is
+open, which settles where a relative path leads. If a promise fails, rws
+saves it unevaluated and warns once the file is in place. With
+`force = FALSE`, no promise is evaluated.
 
 After that, looking up a name to get its value could still run code,
 for example by calling an active binding. Instead, `write_bindings()` in

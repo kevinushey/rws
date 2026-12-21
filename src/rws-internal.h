@@ -596,12 +596,13 @@ typedef enum rws_search {
   RWS_FULL
 } rws_search;
 
-/* With 'retry', a compressed write to a file that C cannot allocate memory
-   for is made again without compression, with a warning. */
-SEXP rws_write_to(SEXP target, const char* path, uint8_t content, rws_compression compression, bool retry);
+/* Write one object, to memory if 'path' is NULL. With 'retry', a compressed
+   write to a file that C cannot allocate memory for is made again without
+   compression, with a warning. */
+SEXP rws_write_to(SEXP object, const char* path, rws_compression compression, bool retry);
 
-/* As rws_write_to(), for a workspace. With 'force', the promises bound in
-   'env' are evaluated first, with a warning for each that fails. */
+/* Write the bindings of 'env', to a file. With 'force', the promises among
+   them are evaluated first, with a warning for each that fails. */
 void rws_save_to(SEXP env, const char* path, rws_compression compression, bool retry, bool force);
 
 /* Data that a writer to memory has left where it is. It belongs after the
