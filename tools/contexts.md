@@ -87,6 +87,16 @@ includes loading the source data. A read starts from the file alone.
 | `nycflights13::flights` | 1,620,338 | 1,514,003 | 283 / 288 | 163 / 168 |
 | `eventdataR::hospital` | 234,026 | 187,823 | 494 / 488 | 236 / 239 |
 
+Against `6d298f3`, `tools/compare-builds.R --runs=3` measured 29
+workspaces as named lists in memory. Three shrank in compact mode,
+by 106,335 bytes each for `flights` (1.29%) and `flight_models` (1.12%),
+which contain the same table, and 46,019 bytes for `hospital_events`
+(16.60%). Together the 29 went from 159,856,030 to 159,597,341 bytes
+(0.16%). The other 26 and all 29 in balanced mode stayed the same size.
+Compact writes took 14.28 s before and 14.39 s after in total, reads
+1.73 s and 1.78 s. The benchmark uses the fastest time of each build
+for each workspace. Timing differences this small vary between runs.
+
 ## The model
 
 The values of a column are numbered in order of first use, so that one
