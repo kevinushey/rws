@@ -1727,7 +1727,6 @@ static bool orderable(rws_writer* w, const SEXP* items, R_xlen_t n)
      Its lookahead relies on the order in the original list. */
   if (n < 3 || n > 256 || (w->histories.derived && w->histories.derived->map.rows))
     return false;
-  bool all_references = true;
   for (R_xlen_t i = 0; i < n; i++) {
     SEXP x = items[i];
     int type = TYPEOF(x);
@@ -1738,14 +1737,29 @@ static bool orderable(rws_writer* w, const SEXP* items, R_xlen_t n)
       return false;
     if (rws_has_attributes(x) && (registered(w, x, true) || rws_map_attributes(x, complex_attribute, NULL)))
       return false;
-    /* Neither RWS_REF nor RWS_SAME_DATA codes a column's values. */
-    if (all_references) {
-      uint32_t id;
-      all_references = rws_table_get(&w->table, x, &id) ||
-        (w->data_written.count && rws_maybe_shared(x) && rws_table_get(&w->data_written, x, &id));
-    }
   }
-  return !all_references;
+  return true;
+}
+
+static uint8_t vector_kind(SEXPTYPE type);
+
+/* Only check the column that a move aims to compress, after its cheap
+   screen. A reference to the object, its backing data or an equal
+   payload needs no predictor. Other columns may still benefit. */
+bool rws_column_is_reference(rws_writer* w, SEXP x)
+{
+  uint32_t id;
+  if (rws_table_get(&w->table, x, &id) ||
+      (w->data_written.count && rws_maybe_shared(x) && rws_table_get(&w->data_written, x, &id)))
+    return true;
+
+  const rws_payloads* cache = &w->histories.payloads;
+  if (!cache->count || TYPEOF(x) == STRSXP)
+    return false;
+  uint8_t kind = vector_kind(TYPEOF(x));
+  size_t size = (size_t) XLENGTH(x) * payload_width(kind);
+  uint64_t hash;
+  return rws_tracks_payload(cache, size) && find_payload(cache, kind, DATAPTR_RO(x), size, &hash) >= 0;
 }
 
 /* 'elements' as for write_atomic() */
@@ -3226,8 +3240,6 @@ void rws_native_encoding(char* name, size_t size)
 }
 
 /* ---- items ---- */
-
-static uint8_t vector_kind(SEXPTYPE type);
 
 static uint8_t classify(rws_writer* w, SEXP x, SEXPTYPE type)
 {

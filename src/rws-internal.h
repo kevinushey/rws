@@ -1000,6 +1000,7 @@ static inline R_xlen_t rws_column_at(rws_column_order order, R_xlen_t i)
   return i < order.first + right ? i + left : i - right;
 }
 
+bool rws_column_is_reference(rws_writer* w, SEXP x);
 rws_column_order rws_plan_column_order(rws_writer* w, const SEXP* items, unsigned columns, size_t rows);
 
 /* The size of a column of a table coded from its contexts if that is

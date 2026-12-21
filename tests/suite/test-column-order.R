@@ -178,3 +178,19 @@ test_that("the last column of a move must fit in a byte", {
   expect_false(has_feature(bytes, "column_order"))
   expect_identical(rws_unserialize(bytes), x)
 })
+
+test_that("a reference needs no better predictor but can still predict a column", {
+  scope_envvars(compression_switches)
+  x <- fixture_column_order()
+  input <- list(lapply(x, function(v) v + 0L), x)
+  bytes <- rws_serialize(input, "compact")
+  expect_true(has_feature(bytes, "payloads"))
+  expect_false(has_feature(bytes, "column_order"))
+  out <- rws_unserialize(bytes)
+  expect_identical(out, input)
+  for (i in 1:4)
+    expect_false(same_object(out[[1L]][[i]], out[[2L]][[i]]))
+
+  expect_false(has_feature(rws_serialize(list(x$actual, x), "compact"), "column_order"))
+  expect_true(has_feature(rws_serialize(list(x$id, x), "compact"), "column_order"))
+})
