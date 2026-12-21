@@ -589,8 +589,9 @@ void rws_no_memory(const char* format, ...)
   Rf_error("%s", message);
 }
 
-/* The list may take up to a sixteenth of the table's slots, so finding
-   strings in the table instead costs a few slots for each one added. */
+/* The list may take up to 4,096 entries, or a sixteenth of the table's slots
+   if that is more, so finding strings in the table instead costs a few slots
+   for each one added. */
 void rws_string_pins_grow(rws_writer* w)
 {
   rws_string_pins* strings = &w->pinned_strings;

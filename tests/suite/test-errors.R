@@ -1443,6 +1443,34 @@ test_that("trying again without compression cannot write to another file", {
   expect_identical(list.files(a), c("new", "object"))
 })
 
+test_that("nothing of the first attempt is left in the file", {
+  file <- tempfile()
+  on.exit({
+    rws_unregister_wrapper("rws_short")
+    rws_unregister_wrapper("rws_shrinking")
+    unlink(file)
+  })
+
+  # The first attempt writes a megabyte that does not compress before it
+  # fails, and the second a few bytes.
+  first <- TRUE
+  shrink <- function(x) {
+    size <- if (first) 2^20 else 1
+    first <<- FALSE
+    as.raw(sample.int(256L, size, replace = TRUE) - 1L)
+  }
+  rws_register_wrapper("rws_shrinking", shrink, length)
+  register_short(1)
+  x <- list(
+    structure(list(), class = "rws_shrinking"),
+    structure(list(), class = "rws_short")
+  )
+
+  expect_warning(rws_write(x, file), "without compression")
+  expect_lt(file.size(file), 1000)
+  expect_identical(rws_read(file), list(1L, 1))
+})
+
 test_that("arguments that change the directory do so for both attempts", {
   old <- getwd()
   dir <- tempfile()
