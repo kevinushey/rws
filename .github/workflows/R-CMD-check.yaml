@@ -339,13 +339,14 @@ jobs:
           r-version: release
           use-public-rspm: true
 
-      # ranger makes the threads that the suppression is for, in a test
-      # that also needs glmnet. Neither is otherwise installed, unless a
-      # cache restored by the prefix of its key happens to have them.
+      # the packages whose objects test-packages.R writes, which a cache
+      # restored by the prefix of its key would otherwise have or not by
+      # chance: ranger among them, which makes the threads that the
+      # suppression is for
       - uses: r-lib/actions/setup-r-dependencies@v2
         with:
           dependencies: 'c("Depends", "Imports", "LinkingTo", "Suggests")'
-          extra-packages: any::glmnet, any::ranger
+          needs: packages
 
       - name: Install valgrind and the reference BLAS
         run: |
