@@ -324,6 +324,10 @@ static size_t unshuffle8_groups(const uint8_t* restrict source, uint8_t* restric
  */
 void rws_shuffle(const uint8_t* restrict source, uint8_t* restrict dest, size_t n, unsigned width)
 {
+  /* The second loop takes any other width to be 8. */
+  if (!rws_is_element_width(width))
+    Rf_error("rws: internal error: cannot shuffle elements of %u bytes", width);
+
   size_t count = n / width;
 
   if (width == 4) {
@@ -349,6 +353,10 @@ void rws_shuffle(const uint8_t* restrict source, uint8_t* restrict dest, size_t 
 
 void rws_unshuffle(const uint8_t* restrict source, uint8_t* restrict dest, size_t n, unsigned width)
 {
+  /* The second loop takes any other width to be 8. */
+  if (!rws_is_element_width(width))
+    Rf_error("rws: internal error: cannot unshuffle elements of %u bytes", width);
+
   size_t count = n / width;
 
   if (width == 4) {

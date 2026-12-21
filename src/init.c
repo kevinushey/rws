@@ -733,10 +733,24 @@ static SEXP r_rws_hash_seed(SEXP seed)
  */
 #define RWS_TEST_GUARD 16
 
+/* An NA or negative offset would wrap to a size_t far past any allocation. */
+static size_t test_offset(SEXP offset, const char* name)
+{
+  int value = Rf_asInteger(offset);
+  if (value == NA_INTEGER || value < 0)
+    Rf_error("'%s' must be a count", name);
+
+  return (size_t) value;
+}
+
 static SEXP r_rws_shuffle(SEXP bytes, SEXP source_offset, SEXP dest_offset, SEXP width, SEXP unshuffle)
 {
-  size_t skipped = (size_t) Rf_asInteger(source_offset);
-  size_t before = (size_t) Rf_asInteger(dest_offset);
+  if (TYPEOF(bytes) != RAWSXP)
+    Rf_error("'bytes' must be a raw vector");
+  size_t skipped = test_offset(source_offset, "source_offset");
+  size_t before = test_offset(dest_offset, "dest_offset");
+  if (skipped > (size_t) XLENGTH(bytes))
+    Rf_error("'source_offset' is past the end of 'bytes'");
   size_t n = (size_t) XLENGTH(bytes) - skipped;
 
   SEXP result = PROTECT(Rf_allocVector(RAWSXP, (R_xlen_t) (before + n + RWS_TEST_GUARD)));
@@ -773,7 +787,7 @@ static SEXP r_rws_pack(SEXP x, SEXP dest_offset)
 {
   rws_packing packing = integer_packing(x);
   size_t count = (size_t) XLENGTH(x);
-  size_t before = (size_t) Rf_asInteger(dest_offset);
+  size_t before = test_offset(dest_offset, "dest_offset");
   size_t size = rws_packed_size(count, packing.bits);
 
   SEXP result = PROTECT(Rf_allocVector(RAWSXP, (R_xlen_t) (before + size + RWS_TEST_GUARD)));
@@ -796,7 +810,7 @@ static SEXP r_rws_unpack(SEXP packed, SEXP like, SEXP source_offset)
 {
   rws_packing packing = integer_packing(like);
   size_t count = (size_t) XLENGTH(like);
-  size_t skipped = (size_t) Rf_asInteger(source_offset);
+  size_t skipped = test_offset(source_offset, "source_offset");
   size_t size = rws_packed_size(count, packing.bits);
 
   if (TYPEOF(packed) != RAWSXP || (size_t) XLENGTH(packed) != size)
