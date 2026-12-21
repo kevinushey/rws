@@ -1504,26 +1504,33 @@ static inline uint8_t* encode_reference(uint8_t* out, uint32_t id, uint32_t coun
   return out + 1 + second + third;
 }
 
-/* Sample pairs across the vector. Small nonzero steps distinguish an
-   ordered subset from shuffled ids and runs of the same string. */
-static bool ordered_references(rws_writer* w, const SEXP* strings, R_xlen_t n)
+/* Vary the offset within each interval so a periodic pattern does
+   not put the same kind of pair at every sample point. */
+static const SEXP* sample_pair(const SEXP* strings, R_xlen_t n, unsigned i)
 {
-  if (!w->policy.try_string_deltas || n < 1024 || w->n_strings < 1024)
-    return false;
-
-  /* Vary the offset within each interval so a periodic pattern does
-     not put the same kind of pair at every sample point. */
   R_xlen_t width = n / 32;
+  uint32_t hash = (i + 1) * 2654435761u;
+  return strings + width * i + hash % (width - 1);
+}
+
+/* Small nonzero steps distinguish an ordered subset from shuffled
+   ids and runs of the same string. */
+static bool small_steps(const rws_table* table, const SEXP* strings, R_xlen_t n)
+{
   unsigned hits = 0;
   for (unsigned i = 0; i < 32; i++) {
-    uint32_t hash = (i + 1) * 2654435761u;
-    const SEXP* pair = strings + width * i + hash % (width - 1);
+    const SEXP* pair = sample_pair(strings, n, i);
     uint32_t a, b;
-    if (pair[0] != pair[1] && rws_table_get(&w->table, pair[0], &a) &&
-        rws_table_get(&w->table, pair[1], &b) && (a > b ? a - b : b - a) <= 256)
+    if (pair[0] != pair[1] && rws_table_get(table, pair[0], &a) &&
+        rws_table_get(table, pair[1], &b) && a != b && (a > b ? a - b : b - a) <= 256)
       hits++;
   }
   return hits >= 24;
+}
+
+static bool ordered_references(rws_writer* w, const SEXP* strings, R_xlen_t n)
+{
+  return w->policy.try_string_deltas && n >= 1024 && w->n_strings >= 1024 && small_steps(&w->table, strings, n);
 }
 
 static void write_strings(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_t tag)
@@ -1914,16 +1921,43 @@ static RWS_NOINLINE bool useful_prefix(rws_writer* w, SEXP value, SEXP prefix)
   return true;
 }
 
-/* Preserve small steps between string ids. A separate copy in the
-   same frame also benefits, but only if the first copy assigns ids. */
-static bool prefer_string_ids(rws_writer* w, SEXP x, const SEXP* items, const unsigned* columns, unsigned count)
+/* A later copy or ordered subset can use string deltas only if the
+   first column assigns ids. Approximate those ids by the first rows
+   containing the strings sampled from each of the other columns. */
+static bool prefer_string_ids(rws_writer* w, SEXP x, const SEXP* items, unsigned count)
 {
+  if (!w->policy.try_string_deltas)
+    return false;
   const SEXP* strings = STRING_PTR_RO(x);
-  if (ordered_references(w, strings, XLENGTH(x)))
+  R_xlen_t n = XLENGTH(x);
+  if (ordered_references(w, strings, n))
     return true;
+
+  /* At most 32 pairs per column and 256 columns. */
+  rws_table* table = &w->dictionary;
+  rws_table_reset(table, 10);
   for (unsigned i = 0; i < count; i++) {
-    SEXP y = items[columns[i]];
-    if (x != y && memcmp(strings, STRING_PTR_RO(y), (size_t) XLENGTH(x) * sizeof(SEXP)) == 0)
+    if (x == items[i] || TYPEOF(items[i]) != STRSXP)
+      continue;
+    const SEXP* other = STRING_PTR_RO(items[i]);
+    for (unsigned j = 0; j < 32; j++) {
+      const SEXP* pair = sample_pair(other, n, j);
+      if (pair[0] == pair[1])
+        continue;
+      bool inserted;
+      *rws_table_insert(table, pair[0], &inserted) = UINT32_MAX;
+      *rws_table_insert(table, pair[1], &inserted) = UINT32_MAX;
+    }
+  }
+  if (!table->count)
+    return false;
+  for (R_xlen_t i = 0; i < n; i++) {
+    size_t at = rws_table_find(table, strings[i]);
+    if (table->keys[at] && table->ids[at] == UINT32_MAX)
+      table->ids[at] = (uint32_t) i;
+  }
+  for (unsigned i = 0; i < count; i++) {
+    if (x != items[i] && TYPEOF(items[i]) == STRSXP && small_steps(table, STRING_PTR_RO(items[i]), n))
       return true;
   }
   return false;
@@ -1956,7 +1990,7 @@ static void plan_prefixes(
       if (target == source || rws_column_is_reference(w, items, 0, items[source]) ||
           !useful_prefix(w, items[target], items[source]))
         continue;
-      if (prefer_string_ids(w, items[target], items, columns, count))
+      if (prefer_string_ids(w, items[target], items, n))
         break;
       /* Rotate once, so a pair of consecutive prefixes can both move
          ahead of their codes. The source index is always logical. */

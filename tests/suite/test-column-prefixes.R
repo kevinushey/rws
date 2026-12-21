@@ -232,15 +232,24 @@ test_that("ordered copies keep the deltas of their string ids", {
   block <- paste0(tract, suffix)
   x <- data.frame(tract, block = block[], stringsAsFactors = FALSE)
   expect_false(same_object(x$block, block))
-  for (table in list(x, rev(x))) {
-    for (input in list(list(block, table), data.frame(codes = block, table, stringsAsFactors = FALSE))) {
-      Sys.setenv(RWS_COLUMN_PREFIXES = 0)
-      old <- rws_serialize(input, "compact")
-      Sys.unsetenv("RWS_COLUMN_PREFIXES")
-      bytes <- rws_serialize(input, "compact")
-      expect_true(has_feature(old, "string_deltas"))
-      expect_identical(bytes, old)
-      expect_identical(rws_unserialize(bytes), input)
-    }
+  check <- function(input) {
+    Sys.setenv(RWS_COLUMN_PREFIXES = 0)
+    old <- rws_serialize(input, "compact")
+    Sys.unsetenv("RWS_COLUMN_PREFIXES")
+    bytes <- rws_serialize(input, "compact")
+    expect_true(has_feature(old, "string_deltas"))
+    expect_identical(bytes, old)
+    expect_identical(rws_unserialize(bytes), input)
   }
+  for (table in list(x, rev(x))) {
+    check(list(block, table))
+    check(data.frame(codes = block, table, stringsAsFactors = FALSE))
+  }
+  check(data.frame(x, copy = replace(block, 1L, NA_character_), stringsAsFactors = FALSE))
+  check(data.frame(x, copy = rev(block), stringsAsFactors = FALSE))
+  # A ninth column can use string ids even outside the prefix search.
+  for (j in 1:6)
+    x[[paste0("extra", j)]] <- rep("constant", nrow(x))
+  x$copy <- block[]
+  check(x)
 })
