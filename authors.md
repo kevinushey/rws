@@ -15,10 +15,16 @@
   Copyright holder of the bundled Zstandard library
 
 - **Szabolcs Nagy**. Contributor.  
-  Author of the fma() of musl, which src/rws-qr.c copies
+  Author of the fma() of musl, which src/rws-qr.c adapts
 
 - **Rich Felker, et al.**. Copyright holder.  
   Copyright holders of musl
+
+- **Dmitry Subbotin**. Contributor.  
+  Author of the range coder that src/rws-contexts.c follows
+
+- **Austin Appleby**. Contributor.  
+  Author of MurmurHash3, whose finalizer src/rws-contexts.c uses
 
 ## Citation
 

@@ -1606,8 +1606,8 @@ isolates the effect of the grid.</p>
 time-series databases and numeric compressors. The table below names
 published work on the idea behind each encoding. The details in rws
 differ from those in each paper. Encodings missing from the table, such
-as mixed radix, missing masks and row maps, are ones for which we
-haven’t found a paper to cite.</p>
+as byte alignment, mixed radix and transposed matrices, are ones for
+which we haven’t found a paper to cite.</p>
 <table class="table">
 <colgroup>
 <col width="23%">
@@ -1625,7 +1625,8 @@ haven’t found a paper to cite.</p>
 </tr>
 <tr class="even">
 <td align="left">Shuffled bytes, string planes</td>
-<td align="left">The shuffle filter of Blosc (Alted 2010)</td>
+<td align="left">The shuffle filters of HDF5 (HDF Group 2002) and Blosc
+(Alted 2010)</td>
 </tr>
 <tr class="odd">
 <td align="left">Packed bits</td>
@@ -1683,80 +1684,126 @@ before it, with the Lorenzo predictor of fpzip (Lindstrom and Isenburg
 2006)</td>
 </tr>
 <tr class="even">
-<td align="left">Integer differences</td>
+<td align="left">Integer differences, string deltas</td>
 <td align="left">Differential coding (Lemire and Boytsov 2015)</td>
 </tr>
 <tr class="odd">
+<td align="left">Decimal prediction</td>
+<td align="left">Decimals as integers in ALP (Afroozeh et al. 2023),
+then differential coding (Lemire and Boytsov 2015)</td>
+</tr>
+<tr class="even">
 <td align="left">Prediction from adjacent values or a stride</td>
 <td align="left">Delta-of-delta coding of timestamps (Pelkonen et
 al. 2015); the delta encodings of Pcodec (Loncaric et al. 2025)</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td align="left">Prediction from the difference of two columns</td>
 <td align="left">Encoding a column against several reference columns in
 Corra (Liu et al. 2024)</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td align="left">Prediction keyed on earlier columns, group lookup</td>
 <td align="left">1-to-1 and 1-to-N dictionaries (Glas 2023);
-hierarchical encoding in Corra (Liu et al. 2024)</td>
+hierarchical encoding in Corra (Liu et al. 2024); predicting the last
+value stored under a hash, as FPC does (Burtscher and Ratanaworabhan
+2009)</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td align="left">Ordered doubles</td>
 <td align="left">Differences between floats mapped to integers
 (Lindstrom and Isenburg 2006); delta-of-delta coding (Pelkonen et
 al. 2015)</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td align="left">Linear prediction</td>
 <td align="left">Linear relations between pairs of columns (Glas 2023);
 relations between columns found automatically (Stoian et al. 2024)</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td align="left">Derived columns</td>
 <td align="left">Relations between columns found automatically (Stoian
 et al. 2024); the XOR of predicted and actual bits (Burtscher and
 Ratanaworabhan 2009)</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td align="left">Stable grouping</td>
 <td align="left">Sorting rows so that correlated values sit together
 (Raman and Swart 2006); coding each column given the columns it depends
 on (Gao and Parameswaran 2016)</td>
 </tr>
+<tr class="odd">
+<td align="left">Scattered changes</td>
+<td align="left">The Equality scheme of C3, a copy of another column
+with exceptions (Glas 2023, section 4.2.1)</td>
+</tr>
 <tr class="even">
-<td align="left">Palette, string dictionaries, one-column row
-dictionary</td>
+<td align="left">Missing masks</td>
+<td align="left">Storing the positions of the values that aren’t null
+apart from the values (Abadi 2007)</td>
+</tr>
+<tr class="odd">
+<td align="left">Row maps, matrix selections</td>
+<td align="left">Storing a version of a table as a list of the records
+it holds, in OrpheusDB (Huang et al. 2017)</td>
+</tr>
+<tr class="even">
+<td align="left">Column contexts</td>
+<td align="left">Prediction by partial matching (Cleary and Witten
+1984), with escapes and counts much as in method C (Moffat 1990); coding
+each column given the columns it depends on, in Squish (Gao and
+Parameswaran 2016); range coding (Martin 1979) with the carryless coder
+of Subbotin (1999); trees of cumulative counts (Fenwick 1994)</td>
+</tr>
+<tr class="odd">
+<td align="left">Column steps and differences</td>
+<td align="left">Differential coding (Lemire and Boytsov 2015);
+non-hierarchical encoding in Corra (Liu et al. 2024)</td>
+</tr>
+<tr class="even">
+<td align="left">Column order</td>
+<td align="left">Rearranging the columns of a table to compress it
+(Buchsbaum, Fowler and Giancarlo 2003); choosing which columns to code
+first, in Squish (Gao and Parameswaran 2016)</td>
+</tr>
+<tr class="odd">
+<td align="left">Palette, string dictionaries, large dictionaries,
+one-column row dictionary</td>
 <td align="left">Dictionary encoding in column stores (Abadi et
 al. 2006)</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td align="left">Shared numeric dictionaries</td>
 <td align="left">Dictionary sharing in C3 (Glas 2023, section
 4.2.6)</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td align="left">Matrix row dictionary</td>
 <td align="left">Coding correlated columns together (Raman and Swart
 2006)</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td align="left">Replayed QR matrices</td>
 <td align="left">The Householder factorization of LINPACK (Dongarra et
 al. 1979), which R’s <code>dqrdc2</code> adapts, run again from its
 input</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td align="left">Records</td>
 <td align="left">Splitting nested records into columns (Melnik et
 al. 2010)</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td align="left">Adjacent columns</td>
 <td align="left">Horizontal differencing in <a href="https://www.itu.int/itudoc/itu-t/com16/tiff-fx/docs/tiff6.pdf#page=64" class="external-link">TIFF
 6.0, §14</a> and <a href="https://github.com/potJim80/PolyPressApp/blob/372a9de792284d862c91c882ee5fa6054338bb29/work/csrc/ppz_encode.c#L738-L794" class="external-link">Polypress
 column groups</a>
 </td>
+</tr>
+<tr class="odd">
+<td align="left">Hexadecimal keys</td>
+<td align="left">The binary form of a UUID (Davis, Peabody and Leach
+2024)</td>
 </tr>
 <tr class="even">
 <td align="left">Equal payloads</td>
@@ -1770,10 +1817,28 @@ column groups</a>
 </tr>
 </tbody>
 </table>
+<p>rws also uses some published code and small algorithms that aren’t
+encodings themselves:</p>
+<ul>
+<li>The checksum at the end of a stream, and the hashes that find equal
+payloads in compact mode, are XXH64 from <a href="https://github.com/Cyan4973/xxHash" class="external-link">xxHash</a> by Yann Collet, in
+the copy that Zstandard bundles.</li>
+<li>The hash of a column context ends with the 64-bit finalizer of <a href="https://github.com/aappleby/smhasher" class="external-link">MurmurHash3</a> by Austin
+Appleby.</li>
+<li>Samples for derived columns and scattered changes pick their rows
+with a multiplier from <a href="https://gist.github.com/degski/6e2069d6035ae04d5d6f64981c995ec2" class="external-link">a
+hash function by degski</a>.</li>
+<li>Replaying a QR matrix on a processor without a fused multiply-add
+uses the <code>fma()</code> that Szabolcs Nagy wrote for <a href="https://www.musl-libc.org" class="external-link">musl</a>.</li>
+</ul>
 <div class="section level3">
 <h3 id="references">References<a class="anchor" aria-label="anchor" href="#references"></a>
 </h3>
 <ul>
+<li>Abadi, D. J. (2007). Column-stores for wide and sparse data.
+<em>Proceedings of the 3rd Biennial Conference on Innovative Data
+Systems Research (CIDR)</em>. <a href="https://www.cs.umd.edu/~abadi/papers/abadicidr07.pdf" class="external-link uri">https://www.cs.umd.edu/~abadi/papers/abadicidr07.pdf</a>
+</li>
 <li>Abadi, D., Madden, S. and Ferreira, M. (2006). Integrating
 compression and execution in column-oriented database systems.
 <em>Proceedings of the 2006 ACM SIGMOD International Conference on
@@ -1787,16 +1852,30 @@ Management of Data</em> 1(4), 1–26. <a href="https://doi.org/10.1145/3626717" 
 about it. <em>Computing in Science &amp; Engineering</em> 12(2), 68–71.
 <a href="https://doi.org/10.1109/MCSE.2010.51" class="external-link uri">https://doi.org/10.1109/MCSE.2010.51</a>
 </li>
+<li>Buchsbaum, A. L., Fowler, G. S. and Giancarlo, R. (2003). Improving
+table compression with combinatorial optimization. <em>Journal of the
+ACM</em> 50(6), 825–851. <a href="https://doi.org/10.1145/950620.950622" class="external-link uri">https://doi.org/10.1145/950620.950622</a>
+</li>
 <li>Burtscher, M. and Ratanaworabhan, P. (2009). FPC: A high-speed
 compressor for double-precision floating-point data. <em>IEEE
 Transactions on Computers</em> 58(1), 18–31. <a href="https://doi.org/10.1109/TC.2008.131" class="external-link uri">https://doi.org/10.1109/TC.2008.131</a>
 </li>
+<li>Cleary, J. and Witten, I. (1984). Data compression using adaptive
+coding and partial string matching. <em>IEEE Transactions on
+Communications</em> 32(4), 396–402. <a href="https://doi.org/10.1109/TCOM.1984.1096090" class="external-link uri">https://doi.org/10.1109/TCOM.1984.1096090</a>
+</li>
 <li>Collet, Y. and Kucherawy, M. (2021). Zstandard compression and the
 ‘application/zstd’ media type. RFC 8878. <a href="https://doi.org/10.17487/RFC8878" class="external-link uri">https://doi.org/10.17487/RFC8878</a>
+</li>
+<li>Davis, K., Peabody, B. and Leach, P. (2024). Universally unique
+identifiers (UUIDs). RFC 9562. <a href="https://doi.org/10.17487/RFC9562" class="external-link uri">https://doi.org/10.17487/RFC9562</a>
 </li>
 <li>Dongarra, J. J., Moler, C. B., Bunch, J. R. and Stewart, G. W.
 (1979). <em>LINPACK users’ guide</em>. Society for Industrial and
 Applied Mathematics. <a href="https://doi.org/10.1137/1.9781611971811" class="external-link uri">https://doi.org/10.1137/1.9781611971811</a>
+</li>
+<li>Fenwick, P. M. (1994). A new data structure for cumulative frequency
+tables. <em>Software: Practice and Experience</em> 24(3), 327–336. <a href="https://doi.org/10.1002/spe.4380240306" class="external-link uri">https://doi.org/10.1002/spe.4380240306</a>
 </li>
 <li>Gao, Y. and Parameswaran, A. (2016). Squish: Near-optimal
 compression for archival of relational datasets. <em>Proceedings of the
@@ -1810,6 +1889,13 @@ implementation is called C3. <a href="https://homepages.cwi.nl/~boncz/msc/2023-T
 <li>Goldstein, J., Ramakrishnan, R. and Shaft, U. (1998). Compressing
 relations and indexes. <em>Proceedings of the 14th International
 Conference on Data Engineering</em>, 370–379. <a href="https://doi.org/10.1109/ICDE.1998.655800" class="external-link uri">https://doi.org/10.1109/ICDE.1998.655800</a>
+</li>
+<li>HDF Group (2002). Performance evaluation report: gzip, bzip2
+compression with and without shuffling algorithm. <a href="https://support.hdfgroup.org/archive/support/HDF5/doc_resource/H5Shuffle_Perf.pdf" class="external-link uri">https://support.hdfgroup.org/archive/support/HDF5/doc_resource/H5Shuffle_Perf.pdf</a>
+</li>
+<li>Huang, S., Xu, L., Liu, J., Elmore, A. J. and Parameswaran, A.
+(2017). OrpheusDB: Bolt-on versioning for relational databases.
+<em>Proceedings of the VLDB Endowment</em> 10(10), 1130–1141. <a href="https://doi.org/10.14778/3115404.3115417" class="external-link uri">https://doi.org/10.14778/3115404.3115417</a>
 </li>
 <li>Kuschewski, M., Sauerwein, D., Alhomssi, A. and Leis, V. (2023).
 BtrBlocks: Efficient columnar compression for data lakes.
@@ -1829,10 +1915,16 @@ Correlation-aware column compression. CloudDB workshop at VLDB 2024. <a href="ht
 <li>Loncaric, M., Jeppesen, N. and Zinberg, B. (2025). Pcodec: Better
 compression for numerical sequences. <a href="https://arxiv.org/abs/2502.06112" class="external-link uri">https://arxiv.org/abs/2502.06112</a>
 </li>
+<li>Martin, G. N. N. (1979). Range encoding: An algorithm for removing
+redundancy from a digitised message. Video &amp; Data Recording
+Conference, Southampton.</li>
 <li>Melnik, S., Gubarev, A., Long, J. J., Romer, G., Shivakumar, S.,
 Tolton, M. and Vassilakis, T. (2010). Dremel: Interactive analysis of
 web-scale datasets. <em>Proceedings of the VLDB Endowment</em> 3(1–2),
 330–339. <a href="https://doi.org/10.14778/1920841.1920886" class="external-link uri">https://doi.org/10.14778/1920841.1920886</a>
+</li>
+<li>Moffat, A. (1990). Implementing the PPM data compression scheme.
+<em>IEEE Transactions on Communications</em> 38(11), 1917–1921. <a href="https://doi.org/10.1109/26.61469" class="external-link uri">https://doi.org/10.1109/26.61469</a>
 </li>
 <li>Pelkonen, T., Franklin, S., Teller, J., Cavallaro, P., Huang, Q.,
 Meza, J. and Veeraraghavan, K. (2015). Gorilla: A fast, scalable,
@@ -1857,6 +1949,7 @@ and Knowledge Management</em>, 1219–1228. <a href="https://doi.org/10.1145/187
 and Kipf, A. (2024). Lightweight correlation-aware table compression.
 Table Representation Learning workshop at NeurIPS 2024. <a href="https://arxiv.org/abs/2410.14066" class="external-link uri">https://arxiv.org/abs/2410.14066</a>
 </li>
+<li>Subbotin, D. (1999). Carryless rangecoder. Source code, quoted in <a href="https://sources.debian.org/src/ppmd/9.1-13/Coder.hpp" class="external-link">PPMd</a>.</li>
 <li>Zukowski, M., Héman, S., Nes, N. and Boncz, P. (2006). Super-scalar
 RAM-CPU cache compression. <em>Proceedings of the 22nd International
 Conference on Data Engineering</em>, 59. <a href="https://doi.org/10.1109/ICDE.2006.150" class="external-link uri">https://doi.org/10.1109/ICDE.2006.150</a>
