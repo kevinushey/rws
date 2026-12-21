@@ -23,7 +23,8 @@ test_that("suffixes preserve shared columns, attributes and later string referen
   x <- fixture_column_prefixes()
   attr(x$block, "note") <- "code"
   x$copy <- x$block
-  input <- list(x, x$tract, x$block, unique(x$block), x$block[], x)
+  # A separate full copy would choose string deltas instead.
+  input <- list(x, x$tract, x$block, unique(x$block), x$block[1:512], x)
   bytes <- rws_serialize(input, "compact")
   expect_true(has_feature(bytes, "column_prefixes"))
   result <- rws_unserialize(bytes)
@@ -243,7 +244,21 @@ test_that("ordered copies keep the deltas of their string ids", {
   }
   for (table in list(x, rev(x))) {
     check(list(block, table))
+    check(list(table, block))
     check(data.frame(codes = block, table, stringsAsFactors = FALSE))
+  }
+  out <- rws_unserialize(rws_serialize(list(x, block), "compact"))
+  expect_false(same_object(out[[1]]$block, out[[2]]))
+  # The first-use ids are close even though the rows are far apart.
+  for (step in 255:256) {
+    i <- seq_along(block)
+    j <- as.vector(rbind(i, (i + step - 1L) %% length(i) + 1L))
+    check(data.frame(
+      tract = rep(tract, each = 2L),
+      block = rep(block, each = 2L),
+      copy = block[j],
+      stringsAsFactors = FALSE
+    ))
   }
   check(data.frame(x, copy = replace(block, 1L, NA_character_), stringsAsFactors = FALSE))
   check(data.frame(x, copy = rev(block), stringsAsFactors = FALSE))

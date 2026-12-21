@@ -1515,22 +1515,20 @@ static const SEXP* sample_pair(const SEXP* strings, R_xlen_t n, unsigned i)
 
 /* Small nonzero steps distinguish an ordered subset from shuffled
    ids and runs of the same string. */
-static bool small_steps(const rws_table* table, const SEXP* strings, R_xlen_t n)
+static bool ordered_references(rws_writer* w, const SEXP* strings, R_xlen_t n)
 {
+  if (!w->policy.try_string_deltas || n < 1024 || w->n_strings < 1024)
+    return false;
+
   unsigned hits = 0;
   for (unsigned i = 0; i < 32; i++) {
     const SEXP* pair = sample_pair(strings, n, i);
     uint32_t a, b;
-    if (pair[0] != pair[1] && rws_table_get(table, pair[0], &a) &&
-        rws_table_get(table, pair[1], &b) && a != b && (a > b ? a - b : b - a) <= 256)
+    if (pair[0] != pair[1] && rws_table_get(&w->table, pair[0], &a) &&
+        rws_table_get(&w->table, pair[1], &b) && (a > b ? a - b : b - a) <= 256)
       hits++;
   }
   return hits >= 24;
-}
-
-static bool ordered_references(rws_writer* w, const SEXP* strings, R_xlen_t n)
-{
-  return w->policy.try_string_deltas && n >= 1024 && w->n_strings >= 1024 && small_steps(&w->table, strings, n);
 }
 
 static void write_strings(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_t tag)
@@ -1921,10 +1919,11 @@ static RWS_NOINLINE bool useful_prefix(rws_writer* w, SEXP value, SEXP prefix)
   return true;
 }
 
-/* A later copy or ordered subset can use string deltas only if the
-   first column assigns ids. Approximate those ids by the first rows
-   containing the strings sampled from each of the other columns. */
-static bool prefer_string_ids(rws_writer* w, SEXP x, const SEXP* items, unsigned count)
+/* A later copy or ordered subset can use string deltas only if this
+   column assigns ids. Count the ends of sampled pairs it supplies,
+   regardless of row distance: repeats can make distant rows have
+   consecutive ids. Limit the sample to this frame and its own list. */
+static bool prefer_string_ids(rws_writer* w, SEXP x, SEXP frame)
 {
   if (!w->policy.try_string_deltas)
     return false;
@@ -1933,44 +1932,52 @@ static bool prefer_string_ids(rws_writer* w, SEXP x, const SEXP* items, unsigned
   if (ordered_references(w, strings, n))
     return true;
 
-  /* At most 32 pairs per column and 256 columns. */
   rws_table* table = &w->dictionary;
   rws_table_reset(table, 10);
-  for (unsigned i = 0; i < count; i++) {
-    if (x == items[i] || TYPEOF(items[i]) != STRSXP)
+  SEXP lists[] = { frame, w->filling ? w->filling->list : R_NilValue };
+  for (int k = 0; k < 2; k++) {
+    SEXP list = lists[k];
+    if (TYPEOF(list) != VECSXP || ALTREP(list) || XLENGTH(list) > 256)
       continue;
-    const SEXP* other = STRING_PTR_RO(items[i]);
-    for (unsigned j = 0; j < 32; j++) {
-      const SEXP* pair = sample_pair(other, n, j);
-      if (pair[0] == pair[1])
+    for (R_xlen_t i = 0; i < XLENGTH(list); i++) {
+      SEXP y = VECTOR_ELT(list, i);
+      if (x == y || TYPEOF(y) != STRSXP || ALTREP(y) || XLENGTH(y) != n)
         continue;
-      bool inserted;
-      *rws_table_insert(table, pair[0], &inserted) = UINT32_MAX;
-      *rws_table_insert(table, pair[1], &inserted) = UINT32_MAX;
+      const SEXP* other = STRING_PTR_RO(y);
+      for (unsigned j = 0; j < 32; j++) {
+        const SEXP* pair = sample_pair(other, n, j);
+        if (pair[0] == pair[1])
+          continue;
+        for (unsigned p = 0; p < 2; p++) {
+          bool inserted;
+          uint32_t* hits = rws_table_insert(table, pair[p], &inserted);
+          *hits = inserted ? 1 : *hits + 1;
+        }
+      }
     }
   }
-  if (!table->count)
-    return false;
-  for (R_xlen_t i = 0; i < n; i++) {
+  unsigned hits = 0;
+  for (R_xlen_t i = 0; table->count && i < n; i++) {
     size_t at = rws_table_find(table, strings[i]);
-    if (table->keys[at] && table->ids[at] == UINT32_MAX)
-      table->ids[at] = (uint32_t) i;
-  }
-  for (unsigned i = 0; i < count; i++) {
-    if (x != items[i] && TYPEOF(items[i]) == STRSXP && small_steps(table, STRING_PTR_RO(items[i]), n))
-      return true;
+    if (table->keys[at]) {
+      hits += table->ids[at];
+      table->ids[at] = 0;
+      if (hits >= 2 * 24)
+        return true;
+    }
   }
   return false;
 }
 
 static void plan_prefixes(
   rws_writer* w,
-  const SEXP* items,
+  SEXP frame,
   unsigned n,
   rws_column_order* order,
   prefix_plan* plan
 )
 {
+  const SEXP* items = DATAPTR_RO(frame);
   bool move = !order->end;
   unsigned columns[PREFIX_COLUMNS], count = 0;
   for (unsigned i = 0; i < n && count < PREFIX_COLUMNS; i++)
@@ -1990,7 +1997,7 @@ static void plan_prefixes(
       if (target == source || rws_column_is_reference(w, items, 0, items[source]) ||
           !useful_prefix(w, items[target], items[source]))
         continue;
-      if (prefer_string_ids(w, items[target], items, n))
+      if (prefer_string_ids(w, items[target], frame))
         break;
       /* Rotate once, so a pair of consecutive prefixes can both move
          ahead of their codes. The source index is always logical. */
@@ -2048,7 +2055,7 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
       (tag & RWS_KIND_MASK) == RWS_LIST && orderable(w, items, n)) {
     order = rws_plan_column_order(w, items, (unsigned) n, (size_t) XLENGTH(items[0]));
     if (w->policy.try_column_prefixes)
-      plan_prefixes(w, items, (unsigned) n, &order, &prefixes);
+      plan_prefixes(w, elements, (unsigned) n, &order, &prefixes);
   }
 
   if (order.end) {
