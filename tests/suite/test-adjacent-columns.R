@@ -48,13 +48,11 @@ test_that("adjacent columns require compact record trials and a promising run", 
   uneven <- mixed <- x
   uneven[[41L]] <- integer(100L)
   mixed[[41L]] <- logical(length(x[[41L]]))
-  # The first 16 payloads stay in the byte stream. Small ones isolate the
-  # 16-column threshold. Full columns leave 16 mapped columns just below
-  # half of the block because the tags and lengths also occupy space.
+  # The first 16 payloads stay in the byte stream. Small ones isolate
+  # the minimum count of 16 mapped columns from the density test.
   prefix <- lapply(1:16, function(i) integer(1L))
   expect_true(has_feature(rws_serialize(c(prefix, x[1:16]), "compact"), "adjacent"))
-  expect_true(has_feature(rws_serialize(x[1:33], "compact"), "adjacent"))
-  for (control in list(unrelated, long, c(prefix, x[1:15]), x[1:32], uneven, mixed)) {
+  for (control in list(unrelated, long, c(prefix, x[1:15]), uneven, mixed)) {
     before <- rws_serialize(control, "compact")
     expect_false(has_feature(before, "adjacent"))
     Sys.setenv(RWS_ADJACENT = 0)
@@ -96,4 +94,18 @@ test_that("the sample visits other rows when one row changes rapidly", {
   bytes <- rws_serialize(x, "compact")
   expect_true(has_feature(bytes, "adjacent"))
   expect_identical(rws_unserialize(bytes), x)
+})
+
+test_that("mapped integer columns must occupy at least half the block", {
+  source("fixtures/values.R", local = TRUE)
+  scope_envvars(compression_switches)
+  # Pad the first 16 unmapped payloads so the mapped columns occupy
+  # exactly half the block, then add a single byte.
+  prefix <- lapply(1:16, function(i) integer(81L))
+  columns <- fixture_adjacent()[1:16]
+  encode <- function(n) rws_serialize(c(prefix, columns, list(raw(n))), "compact")
+  mapped <- 4L * sum(lengths(columns))
+  pad <- 2L * mapped - written_blocks(encode(0L))$size
+  expect_true(has_feature(encode(pad), "adjacent"))
+  expect_false(has_feature(encode(pad + 1L), "adjacent"))
 })

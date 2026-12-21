@@ -954,7 +954,7 @@ static void account_plan(rws_diagnostics* stats, const rws_packing* packing, boo
 static size_t adjacent_stride(const rws_writer* w, size_t n)
 {
   const rws_records* records = w->records;
-  if (records->count < 16 || records->size[RWS_RECORD_INTEGER] < n / 2)
+  if (records->count < 16 || records->size[RWS_RECORD_INTEGER] < (n + 1) / 2)
     return 0;
 
   size_t stride = records->map[0] & RWS_RECORD_LENGTH_MASK;
