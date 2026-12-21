@@ -4,6 +4,8 @@
 
 - [Choosing a compression
   mode](https://kevinushey.github.io/rws/articles/compression.md):
+- [How rws compresses
+  data](https://kevinushey.github.io/rws/articles/codecs.md):
 - [Why is my saved object so
   large?](https://kevinushey.github.io/rws/articles/object-size.md):
 - [Saving objects from other

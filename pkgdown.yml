@@ -2,6 +2,7 @@ pandoc: 3.8.3
 pkgdown: 2.2.1
 pkgdown_sha: ~
 articles:
+  codecs: codecs.html
   compression: compression.html
   development: development.html
   embedding: embedding.html
@@ -9,7 +10,7 @@ articles:
   implementation: implementation.html
   object-size: object-size.html
   packages: packages.html
-last_built: 2026-12-20T23:12Z
+last_built: 2026-12-21T01:05Z
 urls:
   reference: https://kevinushey.github.io/rws/reference
   article: https://kevinushey.github.io/rws/articles

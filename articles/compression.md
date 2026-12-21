@@ -19,9 +19,11 @@ Readers detect the encoding automatically.
 | `"balanced"` or `TRUE` (default) | Also look for derived columns, shared rows, matrix selections, small integer differences and common scales in doubles. |
 | `"compact"` | Search more thoroughly for repeated data and patterns across columns when file size matters most. Writes can take longer, reads of tables can too, and both can use more memory. |
 
-[Encodings and what they
+[How rws compresses
+data](https://kevinushey.github.io/rws/articles/codecs.html) explains
+each encoding with small examples. [Encodings and what they
 save](https://kevinushey.github.io/rws/articles/encodings.html) lists
-the encodings each mode tries.
+the encodings each mode tries and measures what they save.
 
 All three compressed modes can save space when character vectors share
 keys in similar order. For example, if you save a table and a subset of

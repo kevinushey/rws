@@ -8,8 +8,10 @@ smallest, counting every header. This article lists the encodings, the
 compression modes that try each one, how much each saved on data chosen
 to suit it and published work on the same ideas.
 
-For how the writer divides a stream into blocks and compares candidates,
-see [How rws saves and restores a
+For a worked example of each encoding, see [How rws compresses
+data](https://kevinushey.github.io/rws/articles/codecs.html). For how
+the writer divides a stream into blocks and compares candidates, see
+[How rws saves and restores a
 workspace](https://kevinushey.github.io/rws/articles/implementation.html).
 For advice on choosing a mode, see [Choosing a compression
 mode](https://kevinushey.github.io/rws/articles/compression.html).

@@ -141,6 +141,8 @@ covers additional workspaces.
 
 - [Choosing a compression
   mode](https://kevinushey.github.io/rws/articles/compression.html)
+- [How rws compresses
+  data](https://kevinushey.github.io/rws/articles/codecs.html)
 - [Why is my saved object so
   large?](https://kevinushey.github.io/rws/articles/object-size.html)
 - [Saving objects from other
@@ -176,6 +178,8 @@ covers additional workspaces.
 
 - [Choosing a compression
   mode](https://kevinushey.github.io/rws/articles/compression.md):
+- [How rws compresses
+  data](https://kevinushey.github.io/rws/articles/codecs.md):
 - [Why is my saved object so
   large?](https://kevinushey.github.io/rws/articles/object-size.md):
 - [Saving objects from other
