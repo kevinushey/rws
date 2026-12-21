@@ -76,20 +76,17 @@ static uint64_t get_varint(const uint8_t* data, size_t* pos)
 
 #define METHOD(filter, codec) ((uint8_t) ((filter) << 4 | (codec)))
 
-enum { OUTSIDE = -1, LEAF = -1, NO_ROOM = 0, SHORTEST = 0 };
+enum { OUTSIDE = -1, LEAF = -1, SHORTEST = 0 };
 
 /*
  * The blocks of the stream, in order. A block that holds others starts
  * what it holds with a header of its own, as rws_decode_exceptions() and
  * decode_runs() in src/rws-decompress.c read it, and the blocks it holds
- * come next in this list. A holder with NO_ROOM decodes to as many bytes
- * as it would hold with its first block stored as it is, which a reader
- * refuses.
+ * come next in this list.
  */
 typedef struct spec {
   uint8_t method;
-  size_t size;  /* decoded; for a holder, how much more than it holds,
-                   or NO_ROOM */
+  size_t size;  /* decoded */
   int inside;   /* the holder of this block, or OUTSIDE */
   int header;   /* for a holder, the bytes before its blocks; else LEAF */
   size_t count; /* for a holder, the bytes of its byte count, or SHORTEST */
@@ -102,28 +99,34 @@ static const spec specs[] = {
   { RWS_METHOD_DOMINANT8, 65536, OUTSIDE, 8 + 2, SHORTEST },
   { METHOD(RWS_FILTER_NONE, RWS_CODEC_ZSTD), 1024, 2, LEAF, 0 },
   { METHOD(RWS_FILTER_SHUFFLE8, RWS_CODEC_ZSTD), 1024, 2, LEAF, 0 },
-  /* 6 + 1027 + 63 bytes with its first block stored as it is, a
-     multiple of 8. */
-  { RWS_METHOD_DOMINANT4, NO_ROOM, OUTSIDE, 4 + 2, SHORTEST },
+  /* Would hold its header, 3 + 1024 bytes and 2 + 61 bytes with its first
+     block stored as it is, as many as it decodes to. */
+  { RWS_METHOD_DOMINANT4, 6 + 1027 + 63, OUTSIDE, 4 + 2, SHORTEST },
   { METHOD(RWS_FILTER_NONE, RWS_CODEC_ZSTD), 1024, 5, LEAF, 0 },
   { METHOD(RWS_FILTER_NONE, RWS_CODEC_STORED), 61, 5, LEAF, 0 },
   /* Holds 128 bytes or more, until its first block is compressed. */
   { RWS_METHOD_RLE8, 65536, OUTSIDE, 0, SHORTEST },
   { METHOD(RWS_FILTER_NONE, RWS_CODEC_STORED), 512, 8, LEAF, 0 },
   { METHOD(RWS_FILTER_SHUFFLE8, RWS_CODEC_ZSTD), 1024, 8, LEAF, 0 },
+  /* Decodes to a multiple of 4 bytes that is not one of 8. */
+  { RWS_METHOD_RLE4, 65540, OUTSIDE, 0, SHORTEST },
+  { METHOD(RWS_FILTER_NONE, RWS_CODEC_ZSTD), 256, 11, LEAF, 0 },
+  { METHOD(RWS_FILTER_SHUFFLE4, RWS_CODEC_ZSTD), 1024, 11, LEAF, 0 },
   /* Changes to a key: its header starts with RWS_CHANGES_FIRST. Its byte
      count takes more bytes than it needs, as a reader allows. */
-  { METHOD(RWS_FILTER_COLUMNS4, RWS_CODEC_STORED), 65536, OUTSIDE, 8, RWS_VARINT_MAX },
-  { METHOD(RWS_FILTER_NONE, RWS_CODEC_ZSTD), 64, 11, LEAF, 0 },
-  { METHOD(RWS_FILTER_SHUFFLE4, RWS_CODEC_ZSTD), 1024, 11, LEAF, 0 },
+  { METHOD(RWS_FILTER_COLUMNS4, RWS_CODEC_STORED), 65540, OUTSIDE, 8, RWS_VARINT_MAX },
+  { METHOD(RWS_FILTER_NONE, RWS_CODEC_ZSTD), 64, 14, LEAF, 0 },
+  { METHOD(RWS_FILTER_SHUFFLE4, RWS_CODEC_ZSTD), 1024, 14, LEAF, 0 },
+  { METHOD(RWS_FILTER_COLUMNS8, RWS_CODEC_STORED), 65536, OUTSIDE, 8, SHORTEST },
+  { METHOD(RWS_FILTER_NONE, RWS_CODEC_ZSTD), 256, 17, LEAF, 0 },
+  { METHOD(RWS_FILTER_SHUFFLE8, RWS_CODEC_ZSTD), 1024, 17, LEAF, 0 },
   { METHOD(RWS_FILTER_SHUFFLE8, RWS_CODEC_ZSTD), 1024, OUTSIDE, LEAF, 0 },
 };
 
 enum { BLOCKS = sizeof(specs) / sizeof(specs[0]) };
 
-/* What each leaf decodes to, and the size each block decodes to. */
+/* What each leaf decodes to. */
 static uint8_t payloads[BLOCKS][4096];
-static size_t sizes[BLOCKS];
 
 static uint8_t stream[16384];
 static size_t stream_size;
@@ -144,19 +147,18 @@ static rws_zstd_decoder* decoder;
 /* Writes the leaf b at 'out', and returns its length. */
 static size_t write_leaf(uint8_t* out, int b)
 {
-  sizes[b] = specs[b].size;
-  for (size_t i = 0; i < sizes[b]; i++)
+  for (size_t i = 0; i < specs[b].size; i++)
     payloads[b][i] = (uint8_t) ((i * (b + 3)) % 11);
 
-  size_t n = put_varint(out, sizes[b]);
+  size_t n = put_varint(out, specs[b].size);
   out[n++] = specs[b].method;
   if ((specs[b].method & RWS_CODEC_MASK) == RWS_CODEC_STORED) {
-    memcpy(out + n, payloads[b], sizes[b]);
-    return n + sizes[b];
+    memcpy(out + n, payloads[b], specs[b].size);
+    return n + specs[b].size;
   }
 
   uint8_t encoded[4096];
-  size_t m = rws_zstd_compress(encoder, payloads[b], sizes[b], encoded, sizeof(encoded));
+  size_t m = rws_zstd_compress(encoder, payloads[b], specs[b].size, encoded, sizeof(encoded));
   if (m == 0) {
     fprintf(stderr, "cannot compress block %d\n", b);
     exit(1);
@@ -174,7 +176,8 @@ static size_t write_holder(uint8_t* out, int h)
   size_t c = 0;
   for (int i = 0; i < specs[h].header; i++)
     held[c++] = (uint8_t) (0xa0 + i);
-  if (specs[h].method == METHOD(RWS_FILTER_COLUMNS4, RWS_CODEC_STORED))
+  unsigned filter = specs[h].method >> 4;
+  if (filter == RWS_FILTER_COLUMNS4 || filter == RWS_FILTER_COLUMNS8)
     held[0] = RWS_CHANGES_FIRST;
 
   for (int b = h + 1; b < BLOCKS && specs[b].inside == h; b++) {
@@ -182,21 +185,12 @@ static size_t write_holder(uint8_t* out, int h)
     c += write_leaf(held + c, b);
     block_end[b] = c;
   }
-
-  int first = h + 1;
-  if (specs[h].size == NO_ROOM) {
-    uint8_t header[RWS_VARINT_MAX];
-    size_t stored = put_varint(header, sizes[first]) + 1 + sizes[first];
-    sizes[h] = c - (block_end[first] - block_start[first]) + stored;
-  } else {
-    sizes[h] = (c + specs[h].size + 7) / 8 * 8;
-  }
-  if (sizes[h] % 8 != 0) {
-    fprintf(stderr, "block %d does not decode to a multiple of either width\n", h);
+  if (c >= specs[h].size) {
+    fprintf(stderr, "block %d holds as many bytes as it decodes to\n", h);
     exit(1);
   }
 
-  size_t n = put_varint(out, sizes[h]);
+  size_t n = put_varint(out, specs[h].size);
   out[n++] = specs[h].method;
   count_length[h] = specs[h].count == SHORTEST ? put_varint(out + n, c) : put_long_varint(out + n, c, specs[h].count);
   n += count_length[h];
@@ -251,6 +245,7 @@ typedef struct outcome {
                         mutated the bytes of the stream instead */
   bool stored_as_is;
   int count_growth;  /* how many bytes longer a byte count's varint got */
+  size_t size;       /* of the mutated stream */
 } outcome;
 
 /* Decodes the leaf of 'out' at 'pos' and returns where it ends, or 0 if
@@ -267,11 +262,11 @@ static size_t decode_block(const uint8_t* out, size_t pos, int b, uint8_t* decod
     if (size > sizeof(payloads[b]))
       return 0;
     memcpy(decoded, out + pos, size);
-    return size == sizes[b] || filter == RWS_FILTER_NONE ? pos + size : 0;
+    return size == specs[b].size || filter == RWS_FILTER_NONE ? pos + size : 0;
   }
 
   size_t stored = (size_t) get_varint(out, &pos);
-  if (size != sizes[b] || !rws_zstd_decompress(decoder, out + pos, stored, decoded, size))
+  if (size != specs[b].size || !rws_zstd_decompress(decoder, out + pos, stored, decoded, size))
     return 0;
   return pos + stored;
 }
@@ -296,13 +291,13 @@ static size_t check_leaf(const uint8_t* out, size_t pos, size_t limit, int b, un
   o->stored_as_is = mutated == NULL;
   if (o->stored_as_is) {
     check(specs[b].method == METHOD(RWS_FILTER_NONE, RWS_CODEC_ZSTD) &&
-            (method & RWS_CODEC_MASK) == RWS_CODEC_STORED && memcmp(decoded, payloads[b], sizes[b]) == 0,
+            (method & RWS_CODEC_MASK) == RWS_CODEC_STORED && memcmp(decoded, payloads[b], specs[b].size) == 0,
           "a block stored as it was does not decode to what it did", seed);
   } else {
     uint8_t expected[4096];
-    memcpy(expected, payloads[b], sizes[b]);
+    memcpy(expected, payloads[b], specs[b].size);
     expected[0] ^= 0xff;
-    check(memcmp(decoded, expected, sizes[b]) == 0, "a block does not decode to its mutation", seed);
+    check(memcmp(decoded, expected, specs[b].size) == 0, "a block does not decode to its mutation", seed);
   }
   return end;
 }
@@ -315,7 +310,7 @@ static size_t check_holder(const uint8_t* out, size_t pos, size_t limit, int h, 
   uint8_t method = out[pos++];
   size_t count_start = pos;
   size_t count = (size_t) get_varint(out, &pos);
-  if (size != sizes[h] || method != specs[h].method || pos > limit || count > limit - pos)
+  if (size != specs[h].size || method != specs[h].method || pos > limit || count > limit - pos)
     return 0;
 
   check(count < size, "a block holds as many bytes as it decodes to", seed);
@@ -355,7 +350,7 @@ static outcome check_mutation(unsigned seed, size_t room)
 
   check(has_digest(out, n), "the digest is not that of the mutated stream", seed);
 
-  outcome o = { BLOCKS, false, 0 };
+  outcome o = { BLOCKS, false, 0, n };
   if (mutated == out) {
     check(n == stream_size && out[0] == (uint8_t) (stream[0] ^ 0xff) &&
             memcmp(out + 1, stream + 1, stream_size - RWS_DIGEST_SIZE - 1) == 0,
@@ -409,6 +404,17 @@ int main(void)
 
     longer += o.count_growth > 0;
     shorter += o.count_growth < 0;
+
+    /* With a byte less room than a rewrite took, it gives way to a
+       mutation of the stream's bytes. With just that room, it is made
+       again, unless a byte count got shorter: its block then grew by
+       more than the stream did. */
+    if (o.changed >= 0 && o.changed < BLOCKS && o.size > stream_size) {
+      size_t growth = o.size - stream_size;
+      check(check_mutation(seed, growth - 1).changed < 0, "a rewrite was made without room for it", seed);
+      if (o.count_growth >= 0)
+        check(check_mutation(seed, growth).changed == o.changed, "a rewrite with room for it was not made", seed);
+    }
   }
 
   check(fallbacks > 0, "the stream's bytes were never mutated", 0);
