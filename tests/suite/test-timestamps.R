@@ -130,3 +130,24 @@ test_that("new timestamps at the sample positions still compete with string delt
     expect_identical(rws_unserialize(bytes), value)
   }
 })
+
+test_that("seconds in a leading column preserve pending row maps", {
+  scope_compression_test(RWS_ROW_MAPS = 1, RWS_TIMESTAMPS = 1)
+  set.seed(377)
+  frame <- function(k, prefix) {
+    as.data.frame(replicate(k, rnorm(4096L), simplify = FALSE), col.names = paste0(prefix, seq_len(k)))
+  }
+  # The four sources and 28 intervening columns fill the row history.
+  # A new literal would evict the first source and each miss the next.
+  source <- frame(4L, "a")
+  odd <- seq.int(1L, 4096L, 2L)
+  sub <- cbind(time = fixture_timestamps()[seq_along(odd)], source[odd, ])
+  row.names(sub) <- NULL
+  input <- list(source, frame(28L, "x"), sub)
+  bytes <- rws_serialize(input, "compact")
+  expect_true(has_feature(bytes, "timestamps"))
+  expect_true(has_feature(bytes, "row_pins"))
+  expect_true(has_feature(bytes, "row_maps"))
+  expect_identical(sum(written_blocks(bytes)$size == length(odd) * 8L), 0L)
+  expect_identical(rws_unserialize(bytes), input)
+})

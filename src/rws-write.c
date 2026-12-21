@@ -1550,7 +1550,7 @@ static void write_strings(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_
 /* Try only columns of mostly new timestamps. The ordinary dictionaries
    have already had first choice of the repetitive ones. Limit the trial
    to four MiB of seconds. The writer may borrow them for later columns. */
-static bool write_timestamps(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_t tag)
+static bool write_timestamps(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_t tag, uintptr_t name)
 {
   if (!w->policy.try_timestamps || n < 1024 || n > RWS_TIMESTAMP_MAX ||
       (uint64_t) w->n_strings + n >= RWS_REFERENCE_NA)
@@ -1634,7 +1634,7 @@ static bool write_timestamps(rws_writer* w, const SEXP* strings, R_xlen_t n, uin
     w->versions |= RWS_VERSION_TIMESTAMPS;
     rws_put_u8(w, tag);
     rws_put_varint(w, RWS_TIMESTAMP_MARKER);
-    write_atomic(w, seconds, seconds, RWS_INT, sizeof(int), sizeof(int), 0, false);
+    write_atomic(w, seconds, seconds, RWS_INT, sizeof(int), sizeof(int), name, false);
   }
   resume_polling(w);
   UNPROTECT(1);
@@ -1642,7 +1642,7 @@ static bool write_timestamps(rws_writer* w, const SEXP* strings, R_xlen_t n, uin
 }
 
 /* 'elements' as for write_atomic() */
-static void write_character(rws_writer* w, SEXP x, SEXP elements, uint8_t tag, bool column)
+static void write_character(rws_writer* w, SEXP x, SEXP elements, uint8_t tag, uintptr_t name, bool column)
 {
   if (tag & RWS_FLAG_SHARED)
     register_object(w, x);
@@ -1651,7 +1651,7 @@ static void write_character(rws_writer* w, SEXP x, SEXP elements, uint8_t tag, b
   const SEXP* strings = STRING_PTR_RO(elements);
   rws_category(w, RWS_STAT_character);
   if (!w->blocks || (!write_dictionary(w, strings, n, tag, column) &&
-                     !write_chunks(w, strings, n, tag) && !write_timestamps(w, strings, n, tag)))
+                     !write_chunks(w, strings, n, tag) && !write_timestamps(w, strings, n, tag, name)))
     write_strings(w, strings, n, tag);
   rws_category(w, RWS_STAT_metadata);
 
@@ -1931,7 +1931,10 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
       RWS_PREFETCH_L2(ahead);
     }
 
-    uintptr_t name = names && rws_row_column(w, items[i]) ? (uintptr_t) STRING_ELT(names, i) : 0;
+    /* A timestamp column writes an integer item. Give it the column
+       name too, so a literal can pin the sources of pending row maps. */
+    bool named = names && (TYPEOF(items[i]) == STRSXP || rws_row_column(w, items[i]));
+    uintptr_t name = named ? (uintptr_t) STRING_ELT(names, i) : 0;
     if (name)
       rws_unplan_rows(w->histories.derived, (size_t) i);
     w->table_column = table;
@@ -3895,7 +3898,7 @@ static RWS_NOINLINE bool write_held(rws_writer* w, SEXP x, bool force_shared, ui
     write_atomic(w, x, elements, tag, 1, 1, 0, false);
     break;
   case RWS_STR:
-    write_character(w, x, elements, tag, column);
+    write_character(w, x, elements, tag, name, column);
     break;
   case RWS_LIST:
   case RWS_EXPR:
