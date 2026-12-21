@@ -360,6 +360,8 @@ jobs:
           test "$(realpath "$loaded")" = "$(realpath "$lib/blas/libblas.so.3")"
 
       - name: Build and test the R package
+        # named, so that a failure under valgrind is not lost behind the pipe
+        shell: bash
         run: |
           cat > "$RUNNER_TEMP/Makevars" <<'EOF'
           CFLAGS = -g -O1
@@ -369,7 +371,11 @@ jobs:
           R_MAKEVARS_USER="$RUNNER_TEMP/Makevars" MAKEFLAGS=-j4 R CMD INSTALL -l "$R_LIBS" .
 
           cd tests
-          R -d "valgrind --tool=memcheck --leak-check=full --track-origins=yes --error-exitcode=1 --suppressions=$GITHUB_WORKSPACE/tools/valgrind.supp" --vanilla -f run.R
+          R -d "valgrind --tool=memcheck --leak-check=full --track-origins=yes --error-exitcode=1 --suppressions=$GITHUB_WORKSPACE/tools/valgrind.supp" --vanilla -f run.R | tee "$RUNNER_TEMP/tests.log"
+
+          # a test skipped for want of a package has stopped running here,
+          # while others are skipped under valgrind on purpose
+          ! grep -q '^skipped: .* is not installed$' "$RUNNER_TEMP/tests.log"
 
   # The package build leaves out the CMake build of the static library and
   # its tests: a program that embeds R, and a check that the bundled
