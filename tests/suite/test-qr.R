@@ -783,8 +783,10 @@ test_that("a processor without FMA instructions computes fused steps exactly", {
   x <- c(x, round(runif(n, -100, 100), 2))
   y <- c(y, sample(-1000:1000, n, TRUE) / 7)
   z <- c(z, runif(n, -1e4, 1e4))
-  # this machine's own, where they are exact, to compare with
-  native <- if (qr_roundings()[["once"]]) fused_fma(x, y, z)
+  # this machine's own, where they are exact, to compare with. Valgrind
+  # computes FMA instructions in software, and where x * y is less than
+  # half the least subnormal, as x * y + z, rounded twice: +0 for -0.
+  native <- if (qr_roundings()[["once"]] && !under_valgrind()) fused_fma(x, y, z)
 
   scope_fused_steps("without_fma")
   expect_identical(qr_roundings(), c(twice = TRUE, once = TRUE))
@@ -798,8 +800,9 @@ test_that("a processor without FMA instructions computes fused steps exactly", {
   expect_true(same_bits(fused_fma(2^-537, 3 * 2^-538, -2^-1074), 0))
   expect_true(same_bits(fused_fma(-2^-600, 2^-600, 0), -0))
 
+  # under valgrind too, for memcheck to go through each branch
+  without <- fused_fma(x, y, z)
   if (!is.null(native)) {
-    without <- fused_fma(x, y, z)
     nan <- is.nan(native)
     expect_identical(is.nan(without), nan)
     expect_true(same_bits(without[!nan], native[!nan]))

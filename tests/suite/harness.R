@@ -260,8 +260,9 @@ expect_silent <- function(object) {
   )
 }
 
-# Runs helper.R and the test files in 'dir' whose names match 'filter', and
-# prints what was skipped and what failed. Returns whether nothing failed.
+# Runs helper.R and the test files in 'dir' whose names match 'filter',
+# printing the name of each as it starts, and prints what was skipped and
+# what failed. Returns whether nothing failed.
 run_suite <- function(dir, filter = "") {
   state$passed <- 0L
   state$failures <- character()
@@ -282,6 +283,10 @@ run_suite <- function(dir, filter = "") {
   for (file in c("helper.R", grep(filter, files, value = TRUE))) {
     state$file <- file
     state$test <- "outside of a test"
+
+    # so that a run stopped at a time limit shows how far it got, and the
+    # timestamps of a CI log how long each file took
+    writeLines(file)
 
     # with source references, as testthat reads a test file, since the
     # functions that tests define are among what they serialize
