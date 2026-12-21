@@ -38,6 +38,8 @@ test_that("decimal differences preserve special bits and decline unsupported blo
     as.double(digits),
     (digits + 3e9) / 100,
     replace(digits / 100, 11L, -(2^31) / 100),
+    # Both terms fit but the zigzag step collides with the missing code.
+    replace(digits / 100, 11:12, c(1, -.Machine$integer.max) / 100),
     replace(digits / 100, 1:2, c(NA_real_, nan))
   )
   for (x in unsupported) {
@@ -96,4 +98,27 @@ test_that("sorted dictionary entries can use decimal prediction", {
   expect_identical(rws_unserialize(bytes), x)
   Sys.setenv(RWS_DECIMAL_PREDICTION = 0)
   expect_lt(length(bytes), length(rws_serialize(x, "balanced")))
+})
+
+test_that("decimal prediction needs 4096 elements and 24 small sampled steps", {
+  skip_if_not(packs_decimals())
+  scope_compression_test(on = "RWS_DECIMAL_PREDICTION")
+  set.seed(549)
+  cents <- cumsum(sample.int(7L, 8192L, replace = TRUE))
+  check <- function(x, expected) {
+    bytes <- rws_serialize(x, "balanced")
+    expect_identical(has_feature(bytes, "decimal_prediction"), expected)
+    expect_identical(rws_unserialize(bytes), x)
+  }
+  check(cents[1:4095] / 100, FALSE)
+  check(cents[1:4096] / 100, TRUE)
+
+  # The increasing series passes every comparison. Copy the distant
+  # value over the neighbour on all but the chosen number of rows.
+  for (hits in 23:24) {
+    x <- cents
+    at <- 128L * (seq_len(64L - hits) - 1L)
+    x[at + 2L] <- cents[at + 1L + length(cents) %/% 3L]
+    check(x / 100, hits == 24L)
+  }
 })
