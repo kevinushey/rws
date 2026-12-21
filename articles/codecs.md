@@ -175,6 +175,11 @@ With a stride of two, each morning is compared with the previous
 morning. All four steps after Monday are zero. The dimensions of an
 array tell rws which strides might be useful.
 
+**Decimal prediction** (`RWS_DECIMAL_PREDICTION`) takes prices such as
+12.50, 12.52 and 12.51 and uses their values in cents. The writer can
+then store the first price and steps of 2 and −1. It checks that
+dividing by 100 gives the original values down to the last bit.
+
 **Ordered doubles** (`RWS_ORDERED`) use the same numbering idea at full
 precision. The writer tries both the steps between keys and the changes
 in those steps.

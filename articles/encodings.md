@@ -59,6 +59,7 @@ hashes. The last column gives the header bits set by each encoding.
 | Integer differences | — | sampled | yes | `RWS_DELTA` | 18 |
 | Byte alignment | — | sampled | yes | `RWS_ALIGN` |  |
 | Prediction | — | sampled | yes | `RWS_PREDICT` | 22 |
+| Decimal prediction | — | sampled | sampled | `RWS_DECIMAL_PREDICTION` | 54 |
 | Ordered doubles | — | opt-in | yes | `RWS_ORDERED` | 23 |
 | Float32 values | — | yes | yes | `RWS_FLOAT32` | 19 |
 | Float32 strides | — | sampled | sampled | `RWS_FLOAT32_STRIDES` | 19, 20 |
@@ -119,8 +120,8 @@ reordering. Trying steps and differences in balanced mode takes
 the sample and the balanced mode size estimate. For the row
 dictionaries, `RWS_MATRIX_ROWS=1` keeps the sample but tries blocks of
 under two bits per element, which balanced mode otherwise skips. A build
-without exact IEEE 754 double division skips the grid, per-element
-scales and replayed QR matrices.
+without exact IEEE 754 double division skips decimal prediction, the
+grid, per-element scales and replayed QR matrices.
 
 ## What each encoding saved
 
@@ -288,15 +289,18 @@ lookup keyed on earlier columns. Balanced mode skips blocks of fewer
 than 8,192 values and samples the rest. The reader keeps up to 20 MiB of
 keys from earlier columns
 ([prediction.md](https://github.com/kevinushey/rws/blob/main/tools/prediction.md)).
-**Ordered doubles** store first or second differences of the bit
-patterns of nearly sorted doubles, treated as integers. **Float32
-values** are blocks of doubles that are all single-precision floats, as
-read from netCDF files and rasters, but for one other value such as
-`NA`. Their 32-bit patterns become keys in the order of the values.
-Balanced mode stores the differences between successive keys, and
-compact mode also tries the keys themselves. Each byte plane of the four
-gets its own Zstandard frame. Balanced writes of NOAA’s gridded
-temperatures came out 2% to 33% smaller
+**Decimal prediction** uses the exact integers from decimal packing. It
+tries adjacent differences when the integers fit in 32 bits and there is
+at most one special bit pattern. It needs no column history. **Ordered
+doubles** store first or second differences of the bit patterns of
+nearly sorted doubles, treated as integers. **Float32 values** are
+blocks of doubles that are all single-precision floats, as read from
+netCDF files and rasters, but for one other value such as `NA`. Their
+32-bit patterns become keys in the order of the values. Balanced mode
+stores the differences between successive keys, and compact mode also
+tries the keys themselves. Each byte plane of the four gets its own
+Zstandard frame. Balanced writes of NOAA’s gridded temperatures came out
+2% to 33% smaller
 ([float32.md](https://github.com/kevinushey/rws/blob/main/tools/float32.md)).
 In an array, both modes also sample whether differences from the key one
 stride back, along a later dimension, take fewer bits, and store those
