@@ -133,6 +133,7 @@ covers additional workspaces.
 ## Learn more
 
 - [Choosing a compression mode](https://kevinushey.github.io/rws/articles/compression.html)
+- [How rws compresses data](https://kevinushey.github.io/rws/articles/codecs.html)
 - [Why is my saved object so large?](https://kevinushey.github.io/rws/articles/object-size.html)
 - [Saving objects from other packages](https://kevinushey.github.io/rws/articles/packages.html)
 - [Using rws from C and Rust](https://kevinushey.github.io/rws/articles/embedding.html)
