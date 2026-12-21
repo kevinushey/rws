@@ -268,3 +268,23 @@ test_that("ordered copies keep the deltas of their string ids", {
   x$copy <- block[]
   check(x)
 })
+
+test_that("long repeated sequences can reuse earlier text blocks", {
+  scope_envvars(compression_switches)
+  set.seed(551)
+  k <- rep(sample(0:65535), 15L)
+  tract <- sprintf("%04d", k %/% 64L)
+  block <- paste0(tract, sprintf("%02d", k %% 64L))
+  x <- data.frame(tract, block, stringsAsFactors = FALSE)
+  reversed <- rev(x)
+  bytes <- rws_serialize(x, "compact")
+  moved <- rws_serialize(reversed, "compact")
+  Sys.setenv(RWS_COLUMN_PREFIXES = 0)
+  expect_identical(bytes, rws_serialize(x, "compact"))
+  expect_false(has_feature(bytes, "column_prefixes"))
+  expect_identical(rws_unserialize(bytes), x)
+  # Reordering can change the string ids before the text trial.
+  expect_lt(length(moved), 1.01 * length(rws_serialize(reversed, "compact")))
+  expect_false(has_feature(moved, "column_prefixes"))
+  expect_identical(rws_unserialize(moved), reversed)
+})

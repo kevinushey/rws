@@ -411,7 +411,9 @@ as integers, together with their common width. It samples the first
 eight character columns of an eligible data frame and looks for a
 drop in the number of distinct values. It keeps dictionaries with
 context-coded indices. For ordinary dictionaries the suffix blocks
-must beat the predicted indices alone. To preserve small steps between
+must beat the predicted indices alone. When the writer tries a larger
+dictionary, the suffixes must beat the measured cost of ordinary text.
+To preserve small steps between
 string ids, the writer checks for overlap with same-length character
 vectors in the frame and its immediate list of up to 256 elements.
 It does not search nested objects. Missing values, encoding marks

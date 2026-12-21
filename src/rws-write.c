@@ -1105,10 +1105,10 @@ static void start_window(rws_writer* w, rws_prefix* window)
 
 /*
  * What the 'n' strings of a column take as write_strings() writes them,
- * less what its 'count' labels take as a dictionary writes them, which
- * '*kept' gets: what its references cost. Both are tried as text, as
- * chunk_saves() tries them. The writer's dictionary table has the index
- * of each label.
+ * and in '*kept_size' what its 'count' labels take as a dictionary
+ * writes them. The difference is what its references cost. Both are
+ * tried as text, as chunk_saves() tries them. The writer's dictionary
+ * table has the index of each label.
  *
  * Where the writer matches a block of text against the text before it
  * (rws_keep_prefix()), each trial does too, from a copy of what the writer
@@ -1151,7 +1151,7 @@ static size_t reference_cost(rws_writer* w, const SEXP* strings, size_t n, const
   trial_flush(&kept);
 
   *kept_size = kept.size;
-  return plain.size > kept.size ? plain.size - kept.size : 0;
+  return plain.size;
 }
 
 /* What chunks would take for a column, as its first region takes them with
@@ -1184,10 +1184,19 @@ static size_t chunks_cost(rws_writer* w, const SEXP* strings, R_xlen_t n, SEXP r
  * whose table came out 5% larger than with it coded. See
  * tools/contexts.md.
  */
-static bool coded_labels(rws_writer* w, const SEXP* strings, R_xlen_t n, const SEXP* labels, size_t count, SEXP room)
+static bool coded_labels(
+  rws_writer* w,
+  const SEXP* strings,
+  R_xlen_t n,
+  const SEXP* labels,
+  size_t count,
+  SEXP room,
+  size_t* rival
+)
 {
   size_t kept;
-  size_t references = reference_cost(w, strings, (size_t) n, labels, count, &kept);
+  *rival = reference_cost(w, strings, (size_t) n, labels, count, &kept);
+  size_t references = *rival > kept ? *rival - kept : 0;
   size_t coded = rws_plan_context_labels(w, strings, (size_t) n, &w->dictionary, count, references);
   if (coded == SIZE_MAX)
     return false;
@@ -1199,6 +1208,8 @@ static bool coded_labels(rws_writer* w, const SEXP* strings, R_xlen_t n, const S
     return true;
 
   size_t chunks = chunks_cost(w, strings, n, room);
+  if (chunks < *rival)
+    *rival = chunks;
   return chunks == SIZE_MAX || (chunks > kept && rws_context_saves(coded, chunks - kept, (size_t) n));
 }
 
@@ -1350,22 +1361,26 @@ static bool write_dictionary(rws_writer* w, const SEXP* strings, R_xlen_t n, uin
     use = dictionary_saves(w, strings, n, labels);
 
   /* With more labels, only coded indices can be written. */
+  size_t rival = SIZE_MAX;
   if (large)
-    use = coded_labels(w, strings, n, order, distinct, labels);
+    use = coded_labels(w, strings, n, order, distinct, labels, &rival);
 
   /* A column of a table can have its indices coded from the columns
      before it (#476). */
   bool coded = use && column && (large || rws_plan_context_indices(w, strings, (size_t) n, table, distinct));
 
-  /* Keep a winning coded dictionary. Otherwise the suffixes must beat
-     even the predicted indices without charging for their labels. */
-  if (use && !coded && column && w->filling->prefix && rws_context_labels(w, (size_t) n) &&
-      write_suffixes(w, strings, n, tag, w->filling->prefix - 1, rws_planned_index_blocks(w))) {
-    if (w->stats != NULL)
-      w->stats->values[RWS_STAT_dict_cost]++;
-    UNPROTECT(1);
-    resume_polling(w);
-    return true;
+  /* Keep a winning coded dictionary. Otherwise suffixes must beat
+     ordinary indices or the text measured for a large dictionary. */
+  if (!coded && column && w->filling->prefix && rws_context_labels(w, (size_t) n)) {
+    if (use)
+      rival = rws_planned_index_blocks(w);
+    if (write_suffixes(w, strings, n, tag, w->filling->prefix - 1, rival)) {
+      if (w->stats != NULL)
+        w->stats->values[RWS_STAT_dict_cost]++;
+      UNPROTECT(1);
+      resume_polling(w);
+      return true;
+    }
   }
 
   if (w->stats != NULL) {
@@ -1640,10 +1655,7 @@ static void write_character(rws_writer* w, SEXP x, SEXP elements, uint8_t tag, b
   }
   const SEXP* strings = STRING_PTR_RO(elements);
   rws_category(w, RWS_STAT_character);
-  unsigned prefix = column ? w->filling->prefix : 0;
-  if (!w->blocks || (!write_dictionary(w, strings, n, tag, column) &&
-                     (!prefix || !write_suffixes(w, strings, n, tag, prefix - 1, SIZE_MAX)) &&
-                     !write_chunks(w, strings, n, tag)))
+  if (!w->blocks || (!write_dictionary(w, strings, n, tag, column) && !write_chunks(w, strings, n, tag)))
     write_strings(w, strings, n, tag);
   rws_category(w, RWS_STAT_metadata);
 
