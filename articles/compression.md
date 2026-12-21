@@ -158,7 +158,7 @@ sizes(qr_matrix)
 ```
 
     ##     none     fast balanced  compact 
-    ##   640438    44718     4942     4873
+    ##   640438    44195     4942     4873
 
 ``` r
 
@@ -180,7 +180,7 @@ sizes(fitted(lm(outcome ~ log(dose))))
 ```
 
     ##     none     fast balanced  compact 
-    ##   800266   344264   178809   170741
+    ##   800266   347874   181061   172499
 
 Both modes compare the compressed sizes before choosing the row
 dictionary. The comparison can add time even when it saves no space.
@@ -203,7 +203,7 @@ sizes(priced)
 ```
 
     ##     none     fast balanced  compact 
-    ##   800459   140945    90943    31726
+    ##   800459   140452    90945    31726
 
 ``` r
 
