@@ -547,9 +547,8 @@ static SEXP class_value(SEXP name, SEXP value, void* data)
  * store as a symbol of their own: the comparison after finds both.
  *
  * Without either, the first class is given a value R takes and then its
- * own back, as the writer does for a twin (see add_stand_in() in
- * rws-write.c). Nothing in R's API then sets the bit of an object without
- * a class.
+ * own back. Nothing in R's API then sets the bit of an object without a
+ * class.
  */
 void rws_attach_without_internals(SEXP x, SEXP attributes, bool object)
 {
