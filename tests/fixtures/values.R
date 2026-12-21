@@ -558,3 +558,8 @@ fixture_changes <- function() {
   values <- c(fixture_negative_zero, fixture_nan, NA_real_, Inf)
   list(x, replace(x, at, NA_integer_), y, replace(y, at, values))
 }
+
+fixture_timestamps <- function() {
+  s <- as.integer((seq_len(8192L)^2 * 7919) %% 2678400)
+  sprintf("2023-01-%02d %02d:%02d:%02d", 1L + s %/% 86400L, s %/% 3600L %% 24L, s %/% 60L %% 60L, s %% 60L)
+}

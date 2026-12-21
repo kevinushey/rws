@@ -429,6 +429,12 @@ test_that("places columns back in their original positions", {
     expect_identical(out, fixture_column_order())
 })
 
+test_that("decodes timestamp strings from whole seconds", {
+  expect_true(has_feature(fixture_header(fixture_path("timestamps")), "timestamps"))
+  for (out in read_fixture("timestamps"))
+    expect_identical(out, fixture_timestamps())
+})
+
 test_that("decodes columns coded from their contexts", {
   header <- fixture_header(fixture_path("contexts"))
   expect_true(has_feature(header, "contexts"))

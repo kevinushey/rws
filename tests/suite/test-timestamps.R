@@ -1,0 +1,68 @@
+source("fixtures/values.R", local = TRUE)
+
+test_that("wall-clock seconds reproduce the dates, attributes, aliases and later strings", {
+  scope_envvars(compression_switches, TZ = "America/New_York")
+  x <- fixture_timestamps()
+  x[1:9] <- c(
+    "1901-12-13 20:45:53", "1969-12-31 23:59:59", "1970-01-01 00:00:00",
+    "2000-02-29 23:59:59", "2000-03-01 00:00:00", "2020-02-29 11:12:13",
+    "2023-03-12 02:30:00", "2038-01-19 03:14:07", NA_character_
+  )
+  attr(x, "label") <- x[1:2]
+  tail <- c("before", "after", x[1:10], "after", "before")
+  value <- list(c("before", x[1L]), x, x, tail, tail[2:9])
+  for (mode in c("balanced", "compact")) {
+    Sys.setenv(RWS_TIMESTAMPS = 0, TZ = "America/New_York")
+    plain <- rws_serialize(value, mode)
+    Sys.unsetenv("RWS_TIMESTAMPS")
+    bytes <- rws_serialize(value, mode)
+    expect_true(has_feature(bytes, "timestamps"))
+    expect_lt(length(bytes), length(plain))
+    expect_identical(written_bytes(value, mode), bytes)
+    Sys.setenv(TZ = "Asia/Tokyo")
+    out <- rws_unserialize(bytes)
+    expect_identical(out, value)
+    expect_true(same_object(out[[2]], out[[3]]))
+    expect_identical(Encoding(out[[2]]), Encoding(x))
+  }
+  for (mode in c("none", "fast"))
+    expect_false(has_feature(rws_serialize(value, mode), "timestamps"))
+})
+
+test_that("even one unrepresentable value keeps the ordinary string encoding", {
+  scope_envvars(compression_switches)
+  bad <- c(
+    "1901-12-13 20:45:52", "2038-01-19 03:14:08", "1900-02-29 12:00:00",
+    "2023-02-29 01:00:00", "2023-04-31 12:30:00", "2023-00-01 00:00:00",
+    "2023-01-00 12:00:00", "2023-01-01 24:00:00", "2023-01-01 12:60:00",
+    "2023-01-01 12:00:60", "2023-01-01 12:00:00.0", "2023-01-01T12:00:00",
+    "2023-01-01 12:00:0x", "2023-01-01 12:00:01Z", "", "other"
+  )
+  x <- fixture_timestamps()
+  for (s in bad) {
+    x[8177L] <- s
+    bytes <- rws_serialize(x, "compact")
+    expect_false(has_feature(bytes, "timestamps"))
+    expect_identical(rws_unserialize(bytes), x)
+  }
+  for (v in list(rep_len(x[1:4], 16384L), rep(NA_character_, 8192L), x[1:10]))
+    expect_false(has_feature(rws_serialize(v, "compact"), "timestamps"))
+})
+
+test_that("string planes still win on a narrow range and later references stay cheap", {
+  scope_envvars(compression_switches)
+  s <- fixture_keys(8192L)
+  x <- sprintf("2023-01-%02d %02d:%02d:%02d", 1L + s %/% 86400L, s %/% 3600L %% 24L, s %/% 60L %% 60L, s %% 60L)
+  bytes <- rws_serialize(x, "balanced")
+  expect_true(has_feature(bytes, "string_planes"))
+  expect_false(has_feature(bytes, "timestamps"))
+
+  x <- fixture_timestamps()
+  x[11:20] <- x[1:10]
+  x[21] <- NA_character_
+  y <- list(x, x[-1L], c("new", x[22], "new"))
+  bytes <- rws_serialize(y, "compact")
+  expect_true(has_feature(bytes, "timestamps"))
+  expect_lt(length(bytes), 1.2 * length(rws_serialize(x, "compact")))
+  expect_identical(rws_unserialize(bytes), y)
+})

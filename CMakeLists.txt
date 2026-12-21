@@ -32,6 +32,7 @@ add_library(
   src/rws-read.c
   src/rws-rows.c
   src/rws-table.c
+  src/rws-timestamps.c
   src/rws-write.c
   src/rws-zstd.c
 )

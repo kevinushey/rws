@@ -708,6 +708,7 @@ typedef struct text_trial {
   rws_prefix* window;    /* if not NULL, the text before each block: see reference_cost() */
   bool deltas;           /* references as steps, as write_strings() can write them */
   uint32_t previous;     /* the id the next step is from */
+  unsigned stride;       /* literal width for a trial of string planes, or zero */
 } text_trial;
 
 static void trial_flush(text_trial* trial)
@@ -725,6 +726,12 @@ static void trial_flush(text_trial* trial)
     rws_zstd_compress(space->encoder, space->work, n, compressed, n);
   if (found == 0)
     found = n;
+
+  if (trial->stride && n >= RWS_FILTER_MIN_SIZE) {
+    size_t size = rws_string_planes(space, space->work, n, trial->stride, compressed);
+    if (size && size + 1 < found)
+      found = size + 1;
+  }
 
   /* Ordinary references draw on those of the region before, where it has
      them and not an index. A block holds the references of two or
@@ -1540,6 +1547,85 @@ static void write_strings(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_
   w->size = (size_t) (out - w->buffer);
 }
 
+/* Try only columns of mostly new timestamps. The ordinary dictionaries
+   have already had first choice of the repetitive ones. Limit the trial
+   to four MiB of seconds. The writer may borrow them for later columns. */
+static bool write_timestamps(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_t tag)
+{
+  if (!w->policy.try_timestamps || n < 1024 || n > RWS_TIMESTAMP_MAX ||
+      (uint64_t) w->n_strings + n >= RWS_REFERENCE_NA)
+    return false;
+
+  unsigned hits = 0;
+  for (unsigned i = 0; i < 32; i++) {
+    SEXP string = strings[i * n / 32];
+    int value;
+    uint32_t id;
+    if (!rws_timestamp(string, &value))
+      return false;
+    if (string != NA_STRING && !rws_table_get(&w->table, string, &id))
+      hits++;
+  }
+  if (hits < 24)
+    return false;
+
+  SEXP seconds = PROTECT(Rf_allocVector(INTSXP, n));
+  int* values = INTEGER(seconds);
+  /* What the ordinary string writer would do, without changing its
+     table. The two-byte header and the 19 characters form one row. */
+  rws_table* table = &w->dictionary;
+  rws_table_reset(table, RWS_DICTIONARY_BITS + 2);
+  text_trial plain = { w, w->workspace.work, 0, w->n_strings, NULL, false };
+  if (w->policy.try_string_planes)
+    plain.stride = 21;
+  for (R_xlen_t i = 0; i < n; i++) {
+    SEXP string = strings[i];
+    if (!rws_timestamp(string, values + i)) {
+      UNPROTECT(1);
+      return false;
+    }
+    bool added;
+    uint32_t* ref = rws_table_insert(table, string, &added);
+    if (added) {
+      if (string == NA_STRING)
+        *ref = RWS_REFERENCE_NA;
+      else if (!rws_table_get(&w->table, string, ref))
+        *ref = plain.known;
+    }
+    trial_string(&plain, string, *ref);
+  }
+  trial_flush(&plain);
+
+  /* Cover the marker, the INT item and a block boundary. */
+  size_t size = (size_t) n * sizeof(int);
+  w->defer_poll = true;
+  bool use = table->count > (size_t) n / 2 &&
+    rws_payload_cost(w, (const uint8_t*) values, size, sizeof(int), plain.size) + 32 < plain.size;
+  if (use) {
+    /* A reader needn't look up the strings it has made. Give every
+       nonmissing row a slot. Later references use the first one. */
+    for (R_xlen_t i = 0; i < n; i++) {
+      if (strings[i] == NA_STRING)
+        continue;
+      bool added;
+      uint32_t* id = rws_table_insert(&w->table, strings[i], &added);
+      if (added) {
+        *id = w->n_strings;
+        rws_pins_add(&w->pinned_strings, strings[i]);
+      }
+      w->n_strings++;
+    }
+    rws_writer_keep(w, seconds);
+    w->versions |= RWS_VERSION_TIMESTAMPS;
+    rws_put_u8(w, tag);
+    rws_put_varint(w, RWS_TIMESTAMP_MARKER);
+    write_atomic(w, seconds, seconds, RWS_INT, sizeof(int), sizeof(int), 0, false);
+  }
+  resume_polling(w);
+  UNPROTECT(1);
+  return use;
+}
+
 /* 'elements' as for write_atomic() */
 static void write_character(rws_writer* w, SEXP x, SEXP elements, uint8_t tag, bool column)
 {
@@ -1549,7 +1635,8 @@ static void write_character(rws_writer* w, SEXP x, SEXP elements, uint8_t tag, b
   R_xlen_t n = XLENGTH(elements);
   const SEXP* strings = STRING_PTR_RO(elements);
   rws_category(w, RWS_STAT_character);
-  if (!w->blocks || (!write_dictionary(w, strings, n, tag, column) && !write_chunks(w, strings, n, tag)))
+  if (!w->blocks || (!write_dictionary(w, strings, n, tag, column) &&
+                     !write_chunks(w, strings, n, tag) && !write_timestamps(w, strings, n, tag)))
     write_strings(w, strings, n, tag);
   rws_category(w, RWS_STAT_metadata);
 

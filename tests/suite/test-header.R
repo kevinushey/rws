@@ -136,8 +136,8 @@ test_that("unknown and truncated bitmaps stop before the first workspace binding
     expect_error(rws_unserialize(bytes), message)
   }
 
-  # The first unassigned bit follows the column order bit.
-  reject(with_bitmap(saved, c(saved[flags_byte], raw(5), as.raw(4))), "unsupported extensions 0x4000000000000")
+  # The first unassigned bit follows the timestamp bit.
+  reject(with_bitmap(saved, c(saved[flags_byte], raw(5), as.raw(8))), "unsupported extensions 0x8000000000000")
   for (n in c(7L, 8L, 9L, 255L)) {
     bits <- c(saved[flags_byte], raw(n - 2L), as.raw(0x80))
     message <- if (n == 7L) "format version 1 with unsupported extensions 0x80000000000000" else "unsupported"
@@ -210,4 +210,20 @@ test_that("only an attributed list can carry two nonempty spans in its column or
     expect_error(rws_unserialize(object(2, 0, 1, 1, tag)), "unexpected column order")
   for (bad in list(object(2, 1, 1, 1), object(2, 0, 1, 0), object(2, 0, 1, 2), object(257, 0, 1, 1)))
     expect_error(rws_unserialize(bad), "invalid column order")
+})
+
+test_that("a timestamp marker requires its feature and a plain integer item", {
+  header <- set_features(file_header(rws_serialize(1L, "compact")), "timestamps")
+  marker <- as.raw(c(242, rep(255, 8), 1))
+  object <- function(tag = 12L) {
+    # A timestamp vector with one element, zero seconds since the epoch.
+    data <- c(as.raw(16), marker, as.raw(c(tag, 1)), raw(4), as.raw(31))
+    with_digest(c(header, varints(length(data)), as.raw(0), data))
+  }
+  bytes <- object()
+  expect_identical(rws_unserialize(bytes), "1970-01-01 00:00:00")
+  unmarked <- redigest(set_features(bytes, "timestamps", value = FALSE))
+  expect_error(rws_unserialize(unmarked), "invalid timestamp vector")
+  for (tag in c(13, 16, 0x2c, 0x8c))
+    expect_error(rws_unserialize(object(tag)), "invalid timestamp vector")
 })
