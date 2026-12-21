@@ -122,16 +122,18 @@
 #' `/proc/self/fd/1`, cannot be replaced this way.
 #'
 #' @section Running out of memory:
-#' Compression needs some memory of its own. If it cannot be allocated,
-#' `rws_save()` and `rws_write()` start again without compression and,
-#' once the file is in place, warn that it is not compressed. Methods
-#' registered with [rws_register_wrapper()] can then run twice. If one of
-#' them has changed where the path leads, the error stands. This does
-#' not cover errors from R's own allocations, such as reaching
-#' [mem.maxVSize()], and `rws_serialize()` does not try again. All modes
-#' need memory for each distinct string and shared object, so a workspace
-#' with millions of them can still fail to save. The existing file is then
-#' left untouched.
+#' Compression needs some memory of its own. If rws fails to allocate it,
+#' `rws_save()` and `rws_write()` start again without compression, with the
+#' same file as their destination, and warn once the file is in place.
+#' Methods registered with [rws_register_wrapper()] can then run twice.
+#' Zstandard can also lack memory for a block, which is then stored as it
+#' is, without a warning.
+#'
+#' An error from R's own allocations, such as reaching [mem.maxVSize()],
+#' ends the save, and `rws_serialize()` does not start again. All modes need
+#' memory for each distinct string and shared object, so a workspace with
+#' millions of them can still fail to save. The existing file is then left
+#' untouched.
 #'
 #' @section Format compatibility:
 #' The file format is provisional until the first CRAN release of rws.
@@ -261,7 +263,7 @@
 #'
 #' @export
 rws_save <- function(file = "workspace.rws", envir = globalenv(), compress = TRUE) {
-  invisible(write_file(r_rws_save, envir, rws_path(file), compress))
+  invisible(.Call(r_rws_save, envir, rws_path(file), compress))
 }
 
 #' @rdname rws_save
@@ -301,7 +303,7 @@ rws_load <- function(file = "workspace.rws", envir = globalenv()) {
 #'
 #' @export
 rws_write <- function(x, file, compress = TRUE) {
-  invisible(write_file(r_rws_write, x, rws_path(file), compress))
+  invisible(.Call(r_rws_write, x, rws_path(file), compress))
 }
 
 #' @rdname rws_write
@@ -320,48 +322,6 @@ rws_serialize <- function(x, compress = TRUE) {
 #' @export
 rws_unserialize <- function(bytes) {
   .Call(r_rws_unserialize, bytes)
-}
-
-# The history that compression keeps is what a write can do without. The
-# handler takes only C's failures to allocate, so that every other error
-# reaches the caller's handlers from where it was signaled.
-write_file <- function(routine, x, path, compress) {
-  if (identical(compress, FALSE) || identical(compress, "none"))
-    return(.Call(routine, x, path, compress))
-
-  # A wrapper can change the working directory or a link on the way to the
-  # file, and the second attempt must not follow it to another file.
-  target <- resolve_target(path)
-  problem <- tryCatch({
-    .Call(routine, x, path, compress)
-    NULL
-  }, rws_memory_error = identity)
-
-  if (is.null(problem))
-    return(NULL)
-  if (is.null(target) || !identical(resolve_target(target), target))
-    stop(problem)
-
-  .Call(routine, x, target, FALSE)
-  warning(
-    sprintf("saved '%s' without compression: %s", path, conditionMessage(problem)),
-    call. = FALSE
-  )
-  NULL
-}
-
-# The absolute path, free of links, of the file that a write to 'path'
-# replaces or creates, or NULL if that cannot be told.
-resolve_target <- function(path) {
-  tryCatch(
-    if (file.exists(path))
-      normalizePath(path, mustWork = TRUE)
-    else if (!Sys.readlink(path) %in% c("", NA))
-      NULL
-    else
-      file.path(normalizePath(dirname(path), mustWork = TRUE), basename(path)),
-    error = function(condition) NULL
-  )
 }
 
 rws_path <- function(file) {

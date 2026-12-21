@@ -164,16 +164,18 @@ access control list. Linux links to open file descriptors, such as
 
 \section{Running out of memory}{
 
-Compression needs some memory of its own. If it cannot be allocated,
-\code{rws_save()} and \code{rws_write()} start again without compression and,
-once the file is in place, warn that it is not compressed. Methods
-registered with \code{\link[=rws_register_wrapper]{rws_register_wrapper()}} can then run twice. If one of
-them has changed where the path leads, the error stands. This does
-not cover errors from R's own allocations, such as reaching
-\code{\link[=mem.maxVSize]{mem.maxVSize()}}, and \code{rws_serialize()} does not try again. All modes
-need memory for each distinct string and shared object, so a workspace
-with millions of them can still fail to save. The existing file is then
-left untouched.
+Compression needs some memory of its own. If rws fails to allocate it,
+\code{rws_save()} and \code{rws_write()} start again without compression, with the
+same file as their destination, and warn once the file is in place.
+Methods registered with \code{\link[=rws_register_wrapper]{rws_register_wrapper()}} can then run twice.
+Zstandard can also lack memory for a block, which is then stored as it
+is, without a warning.
+
+An error from R's own allocations, such as reaching \code{\link[=mem.maxVSize]{mem.maxVSize()}},
+ends the save, and \code{rws_serialize()} does not start again. All modes need
+memory for each distinct string and shared object, so a workspace with
+millions of them can still fail to save. The existing file is then left
+untouched.
 }
 
 \section{Format compatibility}{

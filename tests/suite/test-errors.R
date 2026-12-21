@@ -1275,7 +1275,7 @@ test_that("a file is written without compression when memory for compressing run
     register_short(1)
     expect_warning(
       result <- rws_write(x, file, compress),
-      "without compression: rws: cannot allocate memory for a test"
+      "not enough memory to compress '.*', so it was saved without compression"
     )
     expect_null(result)
     expect_identical(rws_read(file), plain)
@@ -1389,7 +1389,7 @@ test_that("trying again without compression cannot write to another file", {
   redirect <- function() setwd(b)
   before()
   setwd(a)
-  expect_warning(rws_write(x, "object"), "saved 'object' without compression")
+  expect_warning(rws_write(x, "object"), "memory to compress 'object'")
   expect_identical(contents(), c("after", "b"))
 
   # a file that does not exist yet
@@ -1419,16 +1419,58 @@ test_that("trying again without compression cannot write to another file", {
   expect_warning(rws_write(x, link), "without compression")
   expect_identical(contents(), c("after", "b"))
 
-  # where the directory itself is now a link to another
-  redirect <- function() {
-    stopifnot(file.rename(a, moved), file.symlink(b, a))
-  }
+  # where the directory itself has moved, with another in its place
   moved <- tempfile("moved", dir)
   on.exit(unlink(moved, recursive = TRUE), add = TRUE)
+  redirect <- function() {
+    stopifnot(file.rename(a, moved), file.rename(b, a))
+  }
   before()
-  expect_error(rws_write(x, file.path(a, "object")), "cannot allocate memory for a test")
-  expect_identical(rws_read(file.path(moved, "object")), "a")
+  expect_warning(rws_write(x, file.path(a, "object")), "without compression")
+  expect_identical(rws_read(file.path(moved, "object")), "after")
+  expect_identical(rws_read(file.path(a, "object")), "b")
+  stopifnot(file.rename(a, b), file.rename(moved, a))
+
+  # where the file itself is now a link to another
+  redirect <- function() {
+    unlink(file.path(a, "object"))
+    stopifnot(file.symlink(file.path(b, "object"), file.path(a, "object")))
+  }
+  before()
+  expect_error(rws_write(x, file.path(a, "object")), "not a regular file")
   expect_identical(rws_read(file.path(b, "object")), "b")
+  expect_identical(list.files(a), c("new", "object"))
+})
+
+test_that("arguments that change the directory do so for both attempts", {
+  old <- getwd()
+  dir <- tempfile()
+  dir.create(dir)
+  on.exit({
+    setwd(old)
+    rws_unregister_wrapper("rws_short")
+    unlink(dir, recursive = TRUE)
+  })
+  register_short(1)
+  x <- structure(list(), class = "rws_short")
+  expect_warning(rws_write({ setwd(dir); x }, "object"), "without compression")
+  expect_identical(rws_read(file.path(dir, "object")), 1)
+})
+
+test_that("an error in saving reports the call that saved", {
+  missing <- file.path(tempfile(), "missing.rws")
+  for (compress in c("none", "balanced")) {
+    condition <- tryCatch(rws_write(1, missing, compress), error = identity)
+    expect_identical(conditionCall(condition), quote(rws_write(1, missing, compress)))
+  }
+
+  evaluated <- 0
+  path <- function() {
+    evaluated <<- evaluated + 1
+    stop("no path")
+  }
+  expect_error(rws_write(1, path()), "no path")
+  expect_identical(evaluated, 1)
 })
 
 test_that("distinct strings take little more memory than their table", {

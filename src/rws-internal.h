@@ -596,7 +596,9 @@ typedef enum rws_search {
   RWS_FULL
 } rws_search;
 
-SEXP rws_write_to(SEXP target, const char* path, uint8_t content, rws_compression compression);
+/* With 'retry', a compressed write to a file that C cannot allocate memory
+   for is made again without compression, with a warning. */
+SEXP rws_write_to(SEXP target, const char* path, uint8_t content, rws_compression compression, bool retry);
 
 /* Data that a writer to memory has left where it is. It belongs after the
    first 'offset' bytes of what the writer holds itself: its buffer, or the
@@ -927,6 +929,11 @@ static inline void rws_category(rws_writer* w, unsigned category)
 
 void rws_set_policy(rws_writer* w, rws_compression mode);
 void rws_writer_open_file(rws_writer* w, const char* path, bool compress);
+
+/* Drop all that has been written, and start on the same destination without
+   compression. The directory stays open in between, as a wrapper can have
+   changed what the path leads to. */
+void rws_writer_reopen_file(rws_writer* w);
 void rws_writer_open_memory(rws_writer* w);
 
 /* The filters that apply to the elements of a vector, rather than to bytes. */
@@ -1432,8 +1439,8 @@ void rws_reader_close(rws_reader* r);
 RWS_NORETURN void rws_corrupt(const char* what);
 
 /* Signal that C could not allocate memory, as an error of class
-   rws_memory_error, which has rws_save() and rws_write() try again
-   without compression. R's own allocations fail with R's errors. */
+   rws_memory_error, for write_items_or_retry(). R's own allocations fail
+   with R's errors. */
 RWS_NORETURN void rws_no_memory(const char* format, ...);
 
 void rws_reader_check_memory(rws_reader* r);

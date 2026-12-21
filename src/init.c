@@ -40,7 +40,7 @@ static rws_compression as_compression(SEXP compress)
 
 static SEXP r_rws_save(SEXP env, SEXP path, SEXP compress)
 {
-  return rws_write_to(env, as_path(path), RWS_CONTENT_WORKSPACE, as_compression(compress));
+  return rws_write_to(env, as_path(path), RWS_CONTENT_WORKSPACE, as_compression(compress), true);
 }
 
 static SEXP r_rws_load(SEXP path, SEXP env)
@@ -50,7 +50,7 @@ static SEXP r_rws_load(SEXP path, SEXP env)
 
 static SEXP r_rws_write(SEXP object, SEXP path, SEXP compress)
 {
-  return rws_write_to(object, as_path(path), RWS_CONTENT_OBJECT, as_compression(compress));
+  return rws_write_to(object, as_path(path), RWS_CONTENT_OBJECT, as_compression(compress), true);
 }
 
 static SEXP r_rws_read(SEXP path)
@@ -60,7 +60,7 @@ static SEXP r_rws_read(SEXP path)
 
 static SEXP r_rws_serialize(SEXP object, SEXP compress)
 {
-  return rws_write_to(object, NULL, RWS_CONTENT_OBJECT, as_compression(compress));
+  return rws_write_to(object, NULL, RWS_CONTENT_OBJECT, as_compression(compress), false);
 }
 
 static SEXP r_rws_unserialize(SEXP bytes)

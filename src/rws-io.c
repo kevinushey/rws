@@ -283,12 +283,12 @@ static int create_temporary_file(
 /* The R package and a program embedding R may both be writing the
    same file from a callback. Only the writer that created a temporary
    file may write to it or remove it during cleanup. */
-static void open_temporary_file(rws_writer* w)
+static void open_temporary_file(rws_writer* w, bool resolve)
 {
 #ifdef _WIN32
   int mode = _S_IREAD | _S_IWRITE;
 #else
-  int mode = destination_mode(w, true);
+  int mode = destination_mode(w, resolve);
 #endif
   size_t length = strlen(w->path);
   size_t size = length + RWS_TEMP_SUFFIX_MAX;
@@ -349,9 +349,8 @@ static void set_destination(rws_writer* w, const char* path)
 #endif
 }
 
-void rws_writer_open_file(rws_writer* w, const char* path, bool compress)
+static void open_output(rws_writer* w, bool compress, bool resolve)
 {
-  set_destination(w, path);
   w->capacity = compress ? RWS_BLOCK_SIZE : RWS_IO_BUFFER_SIZE;
   w->buffer = malloc(w->capacity);
   if (compress)
@@ -360,7 +359,7 @@ void rws_writer_open_file(rws_writer* w, const char* path, bool compress)
   if (w->buffer == NULL || (compress && w->file_buffer == NULL) || w->hash == NULL)
     rws_no_memory("rws: cannot allocate memory");
 
-  open_temporary_file(w);
+  open_temporary_file(w, resolve);
 
   /* Without compression the writer does its own buffering: what reaches
      the file is a full buffer, or a payload larger than one, and each is
@@ -378,6 +377,30 @@ void rws_writer_open_file(rws_writer* w, const char* path, bool compress)
     setvbuf(w->file, w->file_buffer, _IOFBF, RWS_IO_BUFFER_SIZE);
   else
     setvbuf(w->file, NULL, _IONBF, 0);
+}
+
+void rws_writer_open_file(rws_writer* w, const char* path, bool compress)
+{
+  set_destination(w, path);
+  open_output(w, compress, true);
+}
+
+void rws_writer_reopen_file(rws_writer* w)
+{
+  char* requested_path = w->requested_path;
+  char* path = w->path;
+  int directory = w->directory;
+
+  /* without a path it leaves the directory open */
+  w->requested_path = NULL;
+  w->path = NULL;
+  rws_writer_close(w);
+
+  w->requested_path = requested_path;
+  w->path = path;
+  w->directory = directory;
+  rws_set_policy(w, RWS_NONE);
+  open_output(w, false, false);
 }
 
 void rws_writer_open_memory(rws_writer* w)
