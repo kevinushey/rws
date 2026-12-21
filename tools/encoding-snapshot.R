@@ -45,6 +45,7 @@ labels <- c(
   clock = "HHMM times and delays",
   derived = "Fahrenheit from Celsius",
   changes = "normal doubles and a copy with 1% replaced by NA",
+  partitions = "a total and the three counts that make it up",
   sums = "response, residuals and fitted values",
   quotients = "batting averages",
   recycled = "a grid and deviations from each cell's mean",

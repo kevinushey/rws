@@ -826,7 +826,7 @@ size_t rws_encode_sums(rws_writer* w, const uint8_t* data, size_t n, unsigned wi
         continue;
       unsigned missed = 0, hits = 0;
       for (unsigned i = 0; i < used && missed < fewest; i++) {
-        if (x[a][i] - x[0][i] - x[1][i] != y[i])
+        if (!agrees(x[a][i] - x[0][i] - x[1][i], y[i], 4))
           missed++;
         else if (y[i] != 0)
           hits++;

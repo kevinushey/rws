@@ -235,13 +235,19 @@ test_snapshot <- function() {
   }
 
   cases <- data.frame(
-    input = c("meter", "thirds"),
-    switch = c("RWS_DELTA", "RWS_GRID"),
-    bytes_off = c(100, 200),
-    bytes_on = c(90, 120)
+    input = c("meter", "thirds", "partitions"),
+    switch = c("RWS_DELTA", "RWS_GRID", "RWS_PARTITIONS"),
+    bytes_off = c(100, 200, 300),
+    bytes_on = c(90, 120, 240)
   )
   write_run <- function(i, save_off, save_on, load_off, load_on) {
-    run <- data.frame(cases, save_off, save_on, load_off, load_on)
+    run <- data.frame(
+      cases,
+      save_off = c(save_off, 3),
+      save_on = c(save_on, 4),
+      load_off = c(load_off, 0.3),
+      load_on = c(load_on, 0.2)
+    )
     write.csv(run, files[i], row.names = FALSE)
   }
   write_run(1, c(1, 8), c(7, 9), c(0.2, 0.6), c(0.05, 0.09))
@@ -251,12 +257,12 @@ test_snapshot <- function() {
   stopifnot(generate() == 0)
   snapshot <- read.csv(output, stringsAsFactors = FALSE)
   stopifnot(
-    identical(snapshot$writer, rep("abc1234", 2)),
-    identical(snapshot$input, c("meter", "thirds")),
-    all(snapshot$save_off == c(2, 8)),
-    all(snapshot$save_on == c(5, 7)),
-    all(snapshot$load_off == c(0.2, 0.8)),
-    all(snapshot$load_on == c(0.02, 0.09))
+    identical(snapshot$writer, rep("abc1234", 3)),
+    identical(snapshot$input, c("meter", "thirds", "partitions")),
+    all(snapshot$save_off == c(2, 8, 3)),
+    all(snapshot$save_on == c(5, 7, 4)),
+    all(snapshot$load_off == c(0.2, 0.8, 0.3)),
+    all(snapshot$load_on == c(0.02, 0.09, 0.2))
   )
 
   before <- readLines(output)

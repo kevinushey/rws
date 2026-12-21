@@ -130,3 +130,43 @@ test_that("either partition part can come from a row map", {
     expect_error(rws_unserialize(redigest(unmarked)), "invalid partition key")
   }
 })
+
+test_that("a missing source can give an exact partition with zero predictions", {
+  skip_if_not(packs_decimals())
+  scope_compression_test(on = c("RWS_DERIVED", "RWS_PARTITIONS"))
+  set.seed(1543)
+  n <- 8192L
+  a <- sample.int(n)
+  b <- sample.int(n)
+  last <- sample.int(n)
+  total <- a + b + last
+  rows <- seq_len(n / 4)
+  total[rows] <- NA_integer_
+  last[rows] <- 0L
+  x <- list(total, a, b, last)
+  bytes <- rws_serialize(x, "balanced")
+  expect_true(has_feature(bytes, "partitions"))
+  blocks <- written_blocks(bytes)
+  at <- tail(blocks$payload[blocks$filter == "column"], 1L)
+  expect_identical(bytes[at + c(-1, 0)], as.raw(c(8, 14)))
+  expect_identical(rws_unserialize(bytes), x)
+})
+
+test_that("a header-only partition predicts zero for missing and out-of-range counts", {
+  header <- set_features(file_header(rws_serialize(1L, TRUE)), "derived", "partitions")
+  m <- .Machine$integer.max
+  total <- rep(c(NA_integer_, 5L, 5L, m, -m, m, -m, 9L), 128L)
+  a <- rep(c(1L, NA_integer_, 1L, -1L, 1L, 0L, 0L, 2L), 128L)
+  b <- rep(c(1L, 1L, NA_integer_, 0L, 0L, 0L, 0L, 4L), 128L)
+  vector <- function(x) c(as.raw(0x0c), varints(length(x)), writeBin(x, raw()))
+  block <- function(double) {
+    items <- c(as.raw(c(0x91, 4)), vector(total), vector(a), vector(b), as.raw(c(if (double) 0x8d else 0x8c, 16)))
+    prefix <- c(varints(length(items)), as.raw(0), items)
+    payload <- c(as.raw(c(14, 3, 2, 1)), raw(4))
+    tag <- c(varints(if (double) 128 else 64), as.raw(if (double) 0xf0 else 0xe0))
+    with_digest(c(header, prefix, tag, as.raw(8), payload, as.raw(c(1, 0, 31))))
+  }
+  expected <- rep(c(integer(5), m, -m, 3L), 2L)
+  expect_identical(rws_unserialize(block(FALSE)), list(total, a, b, expected))
+  expect_error(rws_unserialize(block(TRUE)), "invalid derived column transform")
+})
