@@ -14,6 +14,12 @@
 - **Meta Platforms, Inc. and affiliates**. Copyright holder.  
   Copyright holder of the bundled Zstandard library
 
+- **Szabolcs Nagy**. Contributor.  
+  Author of the fma() of musl, which src/rws-qr.c copies
+
+- **Rich Felker, et al.**. Copyright holder.  
+  Copyright holders of musl
+
 ## Citation
 
 Source:
