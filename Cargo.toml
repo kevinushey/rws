@@ -15,6 +15,7 @@ build = "rust/build.rs"
 autotests = false
 include = [
   "/Cargo.toml",
+  "/cmake/sources.txt",
   "/inst/COPYRIGHTS",
   "/inst/include/rws.h",
   "/rust/**",
