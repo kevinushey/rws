@@ -187,7 +187,7 @@ that length, whether they were coded or not, as four bytes a row: the
 values, or for doubles the two halves of their bits combined. The oldest
 leave first until the 24 keys take at most 48 MiB. The writer keeps them
 whenever it tries the layout, and the reader only for a stream with bit
-43. A vector written as a [payload reference](payloads.md) enters the
+55. A vector written as a [payload reference](payloads.md) enters the
 history as well, and dictionary indices enter in the pieces that a
 reader has them in.
 
