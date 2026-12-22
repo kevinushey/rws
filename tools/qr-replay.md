@@ -134,7 +134,8 @@ In place of the vector's length, the writer emits the varint
   written: the count and the doubles, or a one-column row dictionary;
 - for each column in order, its doubles below the first p rows if it is
   written as it is. Otherwise all n doubles of that column of the model
-  matrix, the number of corrections, and the corrections.
+  matrix, the number of corrections, and the corrections;
+- the XXH64 of the bytes of the whole matrix.
 
 The doubles are payloads for the numeric blocks. A column of the model
 matrix has every row, though the reader does not use the first p, so
@@ -150,6 +151,13 @@ bytes, and that the corrections of a column are in rising rows. It runs
 k steps on each element of column k, so it looks for an interrupt after
 each column. The limit of 256 columns bounds that work at what a fit
 with as many coefficients takes.
+
+The digest at the end of a file covers the bytes that were stored. It
+cannot say that a reader's arithmetic gave the matrix they stand for,
+and the check of the loops below tries one product. So the matrix has a
+hash of its own, and a reader that computes another matrix refuses it
+rather than return it. Hashing the 22 MB matrix of a fit took under
+1 ms on an Apple M4 Pro.
 
 ## Limits
 

@@ -180,6 +180,19 @@ static SEXP r_rws_digest(SEXP bytes)
   return out;
 }
 
+/* The hash that ends a replayed QR matrix of these doubles, so that tests
+   can make one: see src/rws-qr.c. */
+static SEXP r_rws_qr_hash(SEXP x)
+{
+  if (TYPEOF(x) != REALSXP)
+    Rf_error("'x' must be a double vector");
+
+  uint64_t hash = rws_hash_bytes(REAL(x), (size_t) XLENGTH(x) * sizeof(double));
+  SEXP out = Rf_allocVector(RAWSXP, sizeof(hash));
+  memcpy(RAW(out), &hash, sizeof(hash));
+  return out;
+}
+
 /* Whether this build packs doubles as decimals, and reads those that are. */
 static SEXP r_rws_exact_division(void)
 {
@@ -1012,6 +1025,7 @@ static const R_CallMethodDef call_methods[] = {
   { "r_rws_cdr", (DL_FUNC) &r_rws_cdr, 1 },
   { "r_rws_format_features", (DL_FUNC) &r_rws_format_features, 0 },
   { "r_rws_digest", (DL_FUNC) &r_rws_digest, 1 },
+  { "r_rws_qr_hash", (DL_FUNC) &r_rws_qr_hash, 1 },
   { "r_rws_exact_division", (DL_FUNC) &r_rws_exact_division, 0 },
   { "r_rws_qr_exact", (DL_FUNC) &r_rws_qr_exact, 0 },
   { "r_rws_qr_test_machine", (DL_FUNC) &r_rws_qr_test_machine, 1 },
