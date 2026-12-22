@@ -202,6 +202,17 @@ RWS_EXPORT SEXP rws_load(const char* path, SEXP env);
 /* Write a single object to the file at 'path'. */
 RWS_EXPORT void rws_write(SEXP object, const char* path, const rws_options* options);
 
+/*
+ * As rws_save() and rws_write(), with optional reporting of whether the
+ * destination was replaced. Pass zero for 'flags'. If 'committed' is not
+ * NULL, it is set to zero on entry and to one as soon as the new file is
+ * in place. It remains one if a subsequent warning (for instance about a
+ * promise) becomes an R error. A caller catching errors to retry a failed
+ * write should retry only if 'committed' is still zero.
+ */
+RWS_EXPORT void rws_save_ex(SEXP env, const char* path, const rws_options* options, unsigned flags, int* committed);
+RWS_EXPORT void rws_write_ex(SEXP object, const char* path, const rws_options* options, unsigned flags, int* committed);
+
 /* Read an object written by rws_write(). */
 RWS_EXPORT SEXP rws_read(const char* path);
 

@@ -42,7 +42,7 @@
 #![no_std]
 #![allow(non_camel_case_types)]
 
-use core::ffi::{c_char, c_int, c_void};
+use core::ffi::{c_char, c_int, c_uint, c_void};
 use core::marker::{PhantomData, PhantomPinned};
 
 /// What an R object points to. Only R knows what is in one.
@@ -98,6 +98,16 @@ extern "C-unwind" {
     /// Promises are saved unevaluated unless [`rws_options::force`] is set.
     pub fn rws_save(env: SEXP, path: *const c_char, options: *const rws_options);
 
+    /// As [`rws_save`], with `flags` zero and an optional output set to one
+    /// once the file is replaced, even if a later warning becomes an error.
+    pub fn rws_save_ex(
+        env: SEXP,
+        path: *const c_char,
+        options: *const rws_options,
+        flags: c_uint,
+        committed: *mut c_int,
+    );
+
     /// Load the bindings saved by [`rws_save`] into `env`. Returns a
     /// character vector naming the bindings that were created. The whole
     /// stream is read, trailing bytes and a checksum mismatch rejected and
@@ -111,6 +121,16 @@ extern "C-unwind" {
 
     /// Write a single object to the file at `path`.
     pub fn rws_write(object: SEXP, path: *const c_char, options: *const rws_options);
+
+    /// As [`rws_write`], with `flags` zero and an optional output set to one
+    /// once the file is replaced, even if a later warning becomes an error.
+    pub fn rws_write_ex(
+        object: SEXP,
+        path: *const c_char,
+        options: *const rws_options,
+        flags: c_uint,
+        committed: *mut c_int,
+    );
 
     /// Read an object written by [`rws_write`]. Reject trailing bytes and
     /// a checksum mismatch.

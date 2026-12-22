@@ -50,9 +50,10 @@ static SEXP evaluate(const char* code, SEXP env)
   return result;
 }
 
+static SEXP note_error(SEXP condition, void* data);
+
 #ifdef RWS_TEST_WRAP_FSYNC
 static SEXP new_workspace(void);
-static SEXP note_error(SEXP condition, void* data);
 static int fail_next_sync;
 static int sync_calls;
 static const char* sync_path;
@@ -383,6 +384,55 @@ static int unknown_mode_fails(void)
       failed = 1;
     }
   }
+  return failed;
+}
+
+typedef struct file_call {
+  SEXP env;
+  const char* path;
+  int committed;
+} file_call;
+
+static SEXP save_with_status(void* data)
+{
+  file_call* call = data;
+  rws_options options = { RWS_COMPRESS_NONE, 1 };
+  rws_save_ex(call->env, call->path, &options, 0, &call->committed);
+  return R_NilValue;
+}
+
+/* An error on either side of replacement must leave the caller able to
+   distinguish a failed save from a completed one. */
+static int commit_status_fails(void)
+{
+  SEXP file = PROTECT(evaluate("tempfile()", R_BaseEnv));
+  SEXP env = PROTECT(new_workspace());
+  file_call call = { env, CHAR(STRING_ELT(file, 0)), -1 };
+  int caught = 0;
+
+  evaluate("old <- options(warn = 2); delayedAssign('x', stop('pending'))", env);
+  R_tryCatchError(save_with_status, &call, note_error, &caught);
+  evaluate("options(old)", env);
+  int failed = !caught || call.committed != 1;
+  if (!failed) {
+    SEXP loaded = PROTECT(new_workspace());
+    rws_load(call.path, loaded);
+    failed = !Rf_asLogical(evaluate("exists('x', inherits = FALSE)", loaded));
+    UNPROTECT(1);
+  }
+
+  call.env = R_NilValue;
+  caught = 0;
+  R_tryCatchError(save_with_status, &call, note_error, &caught);
+  if (!caught || call.committed != 0)
+    failed = 1;
+  rws_write_ex(R_NilValue, call.path, NULL, 0, &call.committed);
+  if (call.committed != 1)
+    failed = 1;
+  if (failed)
+    printf("FAILED: incorrect status after writing a file\n");
+  remove(call.path);
+  UNPROTECT(2);
   return failed;
 }
 
@@ -1084,8 +1134,6 @@ static int poll_kinds_fail(void)
 }
 
 #if defined(FE_DOWNWARD) && defined(FE_TONEAREST)
-static SEXP note_error(SEXP condition, void* data);
-
 static void round_down_at_look(void)
 {
   event_called = 1;
@@ -1746,7 +1794,7 @@ static void run(void* data)
   rws_options compressed = { 1 };
   *failed = !refused || wrong_r || null_path_fails() || round_trip_fails(saved, NULL)
     || round_trip_fails(saved, &compressed) || compression_fails() || unknown_mode_fails()
-    || force_fails() || metadata_fails()
+    || force_fails() || commit_status_fails() || metadata_fails()
 #if defined(FE_DOWNWARD) && defined(FE_TONEAREST)
     || rounding_fails()
 #endif
