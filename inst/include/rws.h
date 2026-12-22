@@ -103,8 +103,9 @@ typedef struct rws_options {
   int compress;
 
   /*
-   * For rws_save() only. Unless zero, evaluate each promise bound in 'env'
-   * before saving it, as R's save() does. Promises that nested
+   * In rws_save() and rws_save_ex(), a nonzero value evaluates each
+   * promise bound in 'env' before saving it, as R's save() does.
+   * Single-object writes ignore this field. Promises that nested
    * environments, closures and '...' hold are left alone. A promise can
    * run any R code, which can change 'env'; what it leaves there is saved,
    * without evaluating promises that it adds under new names. One that

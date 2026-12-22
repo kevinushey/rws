@@ -76,9 +76,10 @@ pub struct rws_options {
     /// One of the `RWS_COMPRESS_` values; any other is an R error.
     /// Reading needs no option.
     pub compress: c_int,
-    /// For [`rws_save`] only. Unless zero, evaluate each promise bound in
-    /// `env` before saving it. One that fails is saved unevaluated, with an
-    /// R warning that names it. The R function does this by default.
+    /// In [`rws_save`] and [`rws_save_ex`], a nonzero value evaluates each
+    /// promise bound in `env` before saving it. One that fails is saved
+    /// unevaluated, with an R warning that names it. The R function does
+    /// this by default. Single-object writes ignore this field.
     pub force: c_int,
 }
 
