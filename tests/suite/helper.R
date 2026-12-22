@@ -282,10 +282,11 @@ replays_qr <- function() {
 }
 
 # Computes the fused steps of a replay, until 'frame' ends, as on a
-# processor without FMA instructions ("without_fma"), or as on one whose C
-# library's fma() rounds twice ("rounds_twice").
-scope_fused_steps <- function(machine = c("without_fma", "rounds_twice"), frame = parent.frame()) {
-  value <- match(match.arg(machine), c("this", "without_fma", "rounds_twice")) - 1L
+# processor without FMA instructions ("without_fma"), as on one whose C
+# library's fma() rounds twice ("rounds_twice"), or as on one whose loops of
+# four steps round the other way ("four_otherwise").
+scope_fused_steps <- function(machine = c("without_fma", "rounds_twice", "four_otherwise"), frame = parent.frame()) {
+  value <- match(match.arg(machine), c("this", "without_fma", "rounds_twice", "four_otherwise")) - 1L
   before <- .Call(rws:::r_rws_qr_test_machine, value)
   do.call(on.exit, list(call(".Call", rws:::r_rws_qr_test_machine, before), TRUE, FALSE), envir = frame)
 }

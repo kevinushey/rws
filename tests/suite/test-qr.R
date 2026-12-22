@@ -714,6 +714,48 @@ test_that("a reader runs the steps of a column as the stream says they were roun
   )
 })
 
+# A stream of a matrix whose last column is replayed from the ones before,
+# which are written as they are: 'lower' is those below the first rows, and
+# 'start' what the last column is there before its steps.
+qr_stream_last <- function(flags, lower, scalars, start) {
+  header <- set_features(file_header(rws_serialize(1L, TRUE)), "qr", value = TRUE)
+  doubles <- function(x) writeBin(as.double(x), raw())
+  p <- ncol(lower) + 1L
+  data <- c(
+    as.raw(13), as.raw(c(245, rep(255, 8), 1)), varints(c(p + nrow(lower), p)),
+    as.raw(c(flags, rep(0, p - 1L), 1)),
+    doubles(diag(-1, p)), doubles(scalars), doubles(lower),
+    doubles(c(rep(9, p), start)), as.raw(0), as.raw(31)
+  )
+  with_digest(c(header, varints(length(data)), as.raw(0), data))
+}
+
+test_that("a reader that takes four steps at a time rounds each as the stream says", {
+  skip_if_not(replays_qr())
+  e <- 2^-52
+  # Row i has a step of its own, of 1 + e times 1 + e, that comes out
+  # otherwise with two roundings; the others add zero. Enough rows for
+  # vector instructions and a tail, and six steps for two after the four.
+  alone <- diag(1 + e, 6L)[rep_len(1:6, 39L), ]
+  # And steps that give 1 in this order only.
+  order <- matrix(rep(c(2^53, 1, -2^53, 1, 2^-60, 0), each = 39L), 39L)
+
+  check <- function() {
+    for (fused in 0:1) {
+      out <- rws_unserialize(qr_stream_last(fused, alone, rep(1 + e, 6L), rep(e / 2, 39L)))
+      expect_identical(matrix(out, 46L)[-(1:7), 7L], rep(1 + (2 + fused) * e, 39L))
+      out <- rws_unserialize(qr_stream_last(fused, order, rep(1, 6L), rep(0, 39L)))
+      expect_identical(matrix(out, 46L)[-(1:7), 7L], rep(1, 39L))
+    }
+  }
+  check()
+
+  # one whose loops of four steps do not is left to take one at a time
+  scope_fused_steps("four_otherwise")
+  expect_true(replays_qr())
+  check()
+})
+
 test_that("the shape, flags, columns and corrections of a replayed matrix are checked", {
   skip_if_not(replays_qr())
   doubles <- function(x) writeBin(as.double(x), raw())

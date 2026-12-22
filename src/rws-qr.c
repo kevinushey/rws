@@ -490,7 +490,7 @@ static void axpy_separate(double* y, const double* x, double t, size_t n)
 }
 
 /* As above, but with products that are not kept in memory, so a compiler
-   that ignores what turns fusing off here can fuse them: checked_loops()
+   that ignores what turns fusing off here can fuse them: exact_loops()
    does without this loop then. */
 #if defined(__GNUC__) && !defined(__clang__)
 __attribute__((optimize("fp-contract=off")))
@@ -568,7 +568,8 @@ static double dot_fused(const double* x, const double* y, size_t n, double sum)
 
 /* Set by tests, to see on any machine what one reads and writes whose
    processor has no FMA instructions, or whose fma() rounds twice: the
-   fused loops are then the separate ones. */
+   fused loops are then the separate ones. Or whose loops of four steps
+   round the other way: each is then the other. */
 static rws_qr_machine test_machine = RWS_QR_THIS_MACHINE;
 
 rws_qr_machine rws_qr_test_machine(rws_qr_machine machine)
@@ -689,32 +690,49 @@ static bool exact_four_steps(axpy4_fn axpy4, bool fused)
   return true;
 }
 
-/* Four steps at a time are only faster, so where they round otherwise,
-   take one at a time. Whether 'one' is exact is for its user to ask. */
-static step_loops checked_loops(axpy_fn one, axpy4_fn four, bool fused)
+/* The loop that takes four of the steps of 'one', or NULL. */
+static axpy4_fn four_steps(axpy_fn one)
 {
-  step_loops loops = { one, four != NULL && exact_four_steps(four, fused) ? four : NULL };
-  return loops;
-}
-
-static step_loops fused_loops(void)
-{
-  axpy_fn one = fused_steps();
 #ifdef RWS_QR_FMA_TARGET
-  return checked_loops(one, one == axpy_fused_target ? axpy4_fused_target : NULL, true);
+  axpy_fn one_fused = axpy_fused_target;
+  axpy4_fn four_fused = axpy4_fused_target;
 #else
-  return checked_loops(one, one == axpy_fused ? axpy4_fused : NULL, true);
+  axpy_fn one_fused = axpy_fused;
+  axpy4_fn four_fused = axpy4_fused;
 #endif
+
+  if (test_machine == RWS_QR_FOUR_ROUND_OTHERWISE) {
+    if (one == axpy_separate)
+      return fused_instructions() ? four_fused : NULL;
+    return axpy4_separate;
+  }
+
+  if (one == axpy_separate)
+    return axpy4_separate;
+  return one == one_fused ? four_fused : NULL;
 }
 
-static step_loops separate_loops(void)
+/* The loops whose steps round as 'fused' says, and whether they do here
+   and now. A loop of four is given only if it was seen to in the same
+   rounding mode as the loop of one: rounding down, a fused loop passes for
+   a separate one. Without it, steps are taken one at a time. */
+static bool exact_loops(bool fused, step_loops* loops)
 {
-  return checked_loops(axpy_separate, axpy4_separate, false);
+  loops->one = fused ? fused_steps() : axpy_separate;
+  loops->four = NULL;
+  if (!exact_steps(loops->one, fused))
+    return false;
+
+  axpy4_fn four = four_steps(loops->one);
+  if (four != NULL && exact_four_steps(four, fused))
+    loops->four = four;
+  return true;
 }
 
 bool rws_qr_exact(bool fused)
 {
-  return fused ? exact_steps(fused_steps(), true) : exact_steps(axpy_separate, false);
+  step_loops loops;
+  return exact_loops(fused, &loops);
 }
 
 /*
@@ -841,7 +859,6 @@ void rws_read_qr(rws_reader* r, double* data, size_t n, size_t rows)
   }
 
   bool fused = flags & RWS_QR_FUSED;
-  step_loops loops = fused ? fused_loops() : separate_loops();
 
   SEXP top_ = PROTECT(Rf_allocVector(REALSXP, (R_xlen_t) (p * p)));
   SEXP scalars_ = PROTECT(Rf_allocVector(REALSXP, (R_xlen_t) n_scalars));
@@ -869,7 +886,8 @@ void rws_read_qr(rws_reader* r, double* data, size_t n, size_t rows)
     /* For each column, and not once: reading one can look for an
        interrupt, and the event handlers that run then can change the
        rounding mode. Nothing runs between here and the last step. */
-    if (!exact_steps(loops.one, fused))
+    step_loops loops;
+    if (!exact_loops(fused, &loops))
       Rf_error("rws: input holds numbers in a form that cannot be read exactly on this platform");
 
     if (flags & RWS_QR_SCALED) {
@@ -1423,8 +1441,8 @@ static void work_at(
   work->matrix = *matrix;
   work->qr = qr;
   work->lower = qr + columns;
-  work->fused = fused_loops();
-  work->separate = separate_loops();
+  exact_loops(true, &work->fused);
+  exact_loops(false, &work->separate);
   work->fused_dot = fused_dots();
   work_layout(work, rws_writer_scratch(w, work_layout(work, NULL, search)), search);
 }
