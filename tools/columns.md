@@ -17,12 +17,14 @@ Sys.unsetenv(c("RWS_LINEAR", "RWS_RADIX"))
 
 Only a smaller block, counting headers, can replace the current winner. The
 writer still compares that result with any proposed subdivision. Linear and
-mixed-radix blocks set bit 24 in the feature bitmap. Derived blocks and
-[coded differences](contexts.md#steps-and-differences) set bit 25. Sums and
-differences set bit 26 as well, and quotients bit 27. A derived block or
-coded difference that names a column of a row map sets bit 30, an array that
-carries recycled tables sets bit 32, and a block that takes a key past its
-first 24 MiB sets bit 31. Readers check the required features before
+mixed-radix blocks set bit 24 in the feature bitmap. Derived blocks set bit
+25. Those that add or subtract two earlier columns set bit 26 as well, and
+those that divide them bit 27. A derived block that names a column of a row
+map sets bit 30, an array that carries recycled tables sets bit 32, and a
+block that takes a key past its first 24 MiB sets bit 31. A column [coded by
+its differences](contexts.md#steps-and-differences) from an earlier one uses
+the same history, so it sets bit 25, and bit 30 for a column of a row map,
+besides the bits of its own. Readers check the required features before
 restoring bindings and need no switches.
 
 ## What the writer tries

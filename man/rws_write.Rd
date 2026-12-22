@@ -158,9 +158,6 @@ In compact mode, the limit of 40 MiB for writing or reading
 already includes this history. In both modes, derived columns
 and selections can use another 72 MiB, or up to 152 MiB when
 loading a file that refers beyond the first 24 MiB of a vector.
-Coding a column from those before it takes up to another 48 MiB, for
-copies of the columns, in compact mode and when reading a file that
-uses it.
 A save copies this extra history only for columns written before it runs
 other code, such as a method registered with
 \code{\link[=rws_register_wrapper]{rws_register_wrapper()}} or R's own serialization of a compiled
@@ -168,6 +165,10 @@ function. A load copies it only from where it first gives
 something it has read to other code, such as an unwrap method or R's own
 unserialization of an object that refers to others, as a compiled
 function can.
+
+Compact mode can also code a column of a data frame from the columns
+before it. For that it copies recent vectors as it writes them, up to
+another 48 MiB. Reading a file that uses this takes as much.
 
 All three compressed modes can store the data of two independent
 vectors once if their types and bytes match. The vectors remain
