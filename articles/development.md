@@ -171,18 +171,13 @@ are independent.
 
 The suite reads format 1 files in `tests/fixtures/v1/` and checks them
 against the object definitions in `tests/fixtures/values.R`. The
-manifest records each file’s writer commit and checksum. `eb306ae` wrote
-all of them with R 4.6.1, `aarch64-apple-darwin23` and `en_US.UTF-8`,
-after the last changes to the header and the feature bits. Until the
-build of 0.3.0 writes them again, they are the output of a development
-build, which the release guarantee does not cover.
+manifest records each file’s writer commit and checksum. `99b72ef`, the
+commit that set the version to 0.3.0, wrote all of them with R 4.6.1,
+`aarch64-apple-darwin23` and `en_US.UTF-8`.
 
-The build of 0.3.0 writes the whole set once more. The new set must pass
-the suite as the old one did. Where a writer no longer makes an encoding
-that a test checks, switch off the encoding that displaces it in
-`tools/write-format-fixtures.R`, or change the example in
-`tests/fixtures/values.R`, rather than keep the older file. After that,
-never write a checked-in file again: it is what a release wrote.
+Never write a checked-in file again: it is what rws 0.3.0 wrote, and the
+promise is that later releases read it. A later writer adds files beside
+these, as described below.
 
 After installing the package under test, run the compatibility and
 header tests from the repository root.
@@ -218,8 +213,8 @@ enter a history and when they leave it.
 3.  Check that the new file requires the intended feature. Add only the
     new example to `tests/fixtures/v1/` and record its writer commit,
     compression mode, checksum and coverage in `manifest.tsv`. Leave the
-    other files as they are, unless the whole set is written again as
-    described above. For another format version, start a new directory.
+    other files as they are. For another format version, start a new
+    directory.
 
 4.  Test the restored objects in
     `tests/suite/test-format-compatibility.R` and add rejection cases to
