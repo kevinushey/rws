@@ -375,6 +375,26 @@ percentile of the workspaces that it barely changes. Both are within what
 of its fit can be replayed, which comes within 2% of the ordinary blocks,
 so both are measured in full before a row dictionary takes the matrix.
 
+On x86-64 Windows (AMD Ryzen 9 5950X, Rtools 45, gcc 14.2) the trial
+costs more. gcc at `-O2` makes vector code of a loop over rows only where
+it knows the count, and its C library takes a call for `nearbyint()`,
+which was half of the trial there. At `b8e50c77` the steps of a replay
+and the sums behind a column take four rows at a time, and a column is
+rounded to decimals without the call. Three of the workspaces then saved
+as follows, fastest of nine; before, with the replay, they took 860, 216
+and 243 ms.
+
+| Workspace | Save ms | Load ms |
+| --- | ---: | ---: |
+| `census_income` | 129 → 412 | 29 → 31 |
+| `baseball` | 91 → 146 | 25 → 27 |
+| `electricity` | 47 → 72 | 5.9 → 6.9 |
+
+That is 30 ms for each MiB saved, over the 25 that the scorecard
+proposes; the other workspaces were not measured there. Most of what is
+left is least squares, whose sums are added in order: adding them in
+lanes would be faster, and would find other scalars.
+
 To compare sizes in one build, write a fit with `RWS_QR=0` and again
 without it:
 
