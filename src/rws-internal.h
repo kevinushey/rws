@@ -1458,7 +1458,6 @@ typedef struct rws_reader {
   size_t n_unrestored;
   size_t unrestored_capacity;
   R_xlen_t item_id;  /* of the last RWS_REF or RWS_CUSTOM read */
-  size_t unrestored_seen;  /* how often one was read or referred to */
   const uint8_t* raw_cur;
   const uint8_t* raw_end;
   uint8_t* decoded;

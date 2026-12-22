@@ -303,10 +303,12 @@ value and records the failure against the ID. All references to the
 object then share the same value. Two wrappers can both return `NULL`,
 so the value alone can't identify which object failed.
 
-If the reader encounters a failed object while reading the input to
-another `unwrap` method, it skips that method and leaves the outer
-object wrapped too. This applies both when the inner object first
-appears there and when the reader sees a reference to its ID.
+The reader tries each `unwrap` independently. Suppose the outer
+object's saved data includes a list and one of its elements fails to
+unwrap. The outer method receives the list with that element still
+packed. It gets the same input if another variable shares the list
+and the reader has already restored that variable. If the outer
+method also fails, the reader records both failures.
 
 A variable or list element can hold a packed value. A function needs
 its original enclosing environment. Even if the wrapper saved the

@@ -136,10 +136,13 @@ save or load has taken effect.
 The single-object functions \code{\link[=rws_write]{rws_write()}}, \code{\link[=rws_read]{rws_read()}},
 \code{\link[=rws_serialize]{rws_serialize()}} and \code{\link[=rws_unserialize]{rws_unserialize()}} stop on wrapper errors.
 
-If rws encounters an object it cannot unwrap while reading another
-wrapper's data, it leaves the outer object wrapped too. Keep the
-original file until you've recovered the objects. Saving the workspace
-again saves the packed values as ordinary objects.
+If one wrapped object contains another, \code{rws_load()} tries to unwrap
+each object independently. If the inner method fails, the outer
+\code{unwrap} receives the inner object in its packed form. If the outer
+method also fails, both objects stay packed and rws warns about each.
+
+Keep the original file until you've recovered the objects. Saving
+the workspace again saves the packed values as ordinary objects.
 
 Some parts of a workspace require the original object. These include
 the environment of a function or promise, the parent of an environment,

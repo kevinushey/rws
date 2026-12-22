@@ -453,8 +453,6 @@ static SEXP read_ref(rws_reader* r)
   if (id >= (uint64_t) r->objects.count)
     rws_corrupt("reference to an unknown object");
   r->item_id = (R_xlen_t) id;
-  if (RWS_UNLIKELY(r->n_unrestored != 0) && failure_of(r, (R_xlen_t) id) != NULL)
-    r->unrestored_seen++;
 
   R_xlen_t highest = reached(r, (R_xlen_t) id);
   if (RWS_UNLIKELY(highest >= 0)) {
@@ -2714,7 +2712,6 @@ typedef struct unwrap_call {
   SEXP method;
   SEXP value;
   SEXP failure; /* what rws_note_failure() made of it, or NULL */
-  bool incomplete;
 } unwrap_call;
 
 static SEXP find_unwrap(void* data)
@@ -2726,10 +2723,6 @@ static SEXP find_unwrap(void* data)
 static SEXP call_unwrap(void* data)
 {
   unwrap_call* call = data;
-
-  /* the method expects the object, and not what that was wrapped as */
-  if (call->incomplete)
-    Rf_error("rws: it holds another object that could not be unwrapped");
   return rws_call_method(call->method, call->value);
 }
 
@@ -2760,7 +2753,6 @@ static void note_unrestored(rws_reader* r, SEXP failure)
 
   rws_unrestored entry = { r->objects.count - 1, failure };
   r->unrestored[r->n_unrestored++] = entry;
-  r->unrestored_seen++;
 }
 
 static RWS_NOINLINE SEXP read_custom(rws_reader* r, uint8_t tag)
@@ -2775,18 +2767,17 @@ static RWS_NOINLINE SEXP read_custom(rws_reader* r, uint8_t tag)
 
   /* Resolve the method before reading its representation, which may
      itself need the package. */
-  unwrap_call call = { name, package, R_NilValue, R_NilValue, NULL, false };
+  unwrap_call call = { name, package, R_NilValue, R_NilValue, NULL };
   SEXP method = try_unwrap(r, find_unwrap, &call);
   call.method = method != NULL ? method : R_NilValue;
   keep(r, call.method);
 
-  /* what the method returns can hold any part of its argument */
+  /* What the method returns can hold any part of its argument. */
   size_t reach = r->reach.n_pending;
-  /* One that it holds, or refers to. A reference to a list that holds one
-     is not followed: the method then gets what it would have before. */
-  size_t seen = r->unrestored_seen;
   SEXP value = PROTECT(read_item(r));
-  call.incomplete = r->unrestored_seen != seen;
+  /* Try the outer method even if an inner object is still wrapped.
+     Skipping it on failures seen by read_item() would make the result
+     depend on whether a shared list was read here or in an earlier binding. */
   SEXP x = NULL;
   if (method != NULL) {
     before_handover(r);

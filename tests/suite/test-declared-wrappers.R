@@ -335,8 +335,9 @@ test_that("an object that cannot be wrapped does not cost a workspace the rest",
   on.exit(options(old), add = TRUE)
   unlink(file)
   # not expect_error(), which keeps a warning from becoming an error
-  message <- tryCatch(rws_save(file, workspace), error = conditionMessage)
-  expect_match(message, "'again', so it was saved as it is")
+  condition <- tryCatch(rws_save(file, workspace), error = identity)
+  expect_s3_class(condition, "error")
+  expect_match(conditionMessage(condition), "'again', so it was saved as it is")
   target <- new.env()
   rws_load(file, target)
   expect_true(same_object(target$again, target$dead))
@@ -421,41 +422,59 @@ test_that("a wrap method that fails can have loaded a package that others need",
   expect_identical(target$b, "found")
 })
 
-test_that("an object that holds one that cannot be unwrapped is left wrapped too", {
-  calls <- 0L
+test_that("the outer method runs in either read order when an inner wrapper fails", {
   outer <- function(value) {
     calls <<- calls + 1L
-    item(value$inside[[1L]], "rws_outer")
+    item(value$inside, "rws_outer")
   }
-  wrappers <- c(
-    declare(function(x) list(packed = x[[1L]]), function(value) stop("not now"))$.rws$wrappers,
-    declare(function(x) list(inside = x[[1L]]), outer, "rws_outer")$.rws$wrappers
+  wrappers <- list(
+    rws_item = list(
+      wrap = function(x) list(packed = x[[1L]]),
+      unwrap = function(value) stop("not now")
+    ),
+    rws_outer = list(wrap = function(x) list(inside = x[[1L]]), unwrap = outer)
   )
   local_namespace("rwsalpha", list(.rws = list(wrappers = wrappers)))
   file <- tempfile()
   on.exit(unlink(file), add = TRUE)
 
-  # 'a' is read first, so that 'held' has a reference to it
+  # 'a' is read before 'held' and 'z' after it. Either the inner object
+  # itself or a list containing it can be shared with another variable.
   inner <- item(1)
+  shared <- list(inner)
+  packed <- list(packed = 1)
   cases <- list(
-    list(held = item(inner, "rws_outer")),
-    list(a = inner, held = item(inner, "rws_outer"))
+    list(workspace = list(held = item(inner, "rws_outer")), inside = packed),
+    list(workspace = list(a = inner, held = item(inner, "rws_outer")), inside = packed),
+    list(workspace = list(a = shared, held = item(shared, "rws_outer")), inside = list(packed)),
+    list(workspace = list(held = item(shared, "rws_outer"), z = shared), inside = list(packed))
   )
   for (case in cases) {
-    rws_save(file, list2env(case))
+    calls <- 0L
+    rws_save(file, list2env(case$workspace))
     target <- new.env()
     result <- with_warnings(rws_load(file, target))
-    expect_identical(calls, 0L)
-    expect_identical(target$held, list(inside = list(packed = 1)))
-    expect_identical(length(result$warnings), 2L)
-    expect_match(result$warnings[[2L]], "class 'rws_outer' in 'held'.*holds another object")
+    expect_identical(calls, 1L)
+    expect_identical(target$held, item(case$inside, "rws_outer"))
+    expect_identical(length(result$warnings), 1L)
+    first <- names(case$workspace)[[1L]]
+    expect_match(result$warnings, sprintf("class 'rws_item' in '%s'.*: not now", first))
   }
 
-  # one without it is unwrapped as ever
-  rws_save(file, list2env(list(a = inner, held = item(2, "rws_outer"))))
+  # A session wrapper can reject the packed value with its own error.
+  strict <- function(value) {
+    if (!inherits(value$inside, "rws_item"))
+      stop("need the original")
+    outer(value)
+  }
+  set_wrapper("rws_outer", wrappers$rws_outer$wrap, strict)
+  rws_save(file, list2env(list(held = item(inner, "rws_outer"))))
   target <- new.env()
-  with_warnings(rws_load(file, target))
-  expect_identical(target$held, item(2, "rws_outer"))
+  result <- with_warnings(rws_load(file, target))
+  expect_identical(target$held, list(inside = packed))
+  expect_identical(length(result$warnings), 2L)
+  expect_match(result$warnings[[1L]], "class 'rws_item' in 'held'.*: not now")
+  expect_match(result$warnings[[2L]], "class 'rws_outer' in 'held'.*: need the original")
 })
 
 test_that("a workspace is not loaded if R needs an object that cannot be unwrapped", {
