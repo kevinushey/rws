@@ -9,8 +9,9 @@
 //!   while it runs can link it: hand [`rws_init_with`] a function that
 //!   looks a name up in R's library, once R is initialized.
 //! - Every function must be called on the thread that runs R.
-//! - Before saving objects that need serialization wrappers, load the
-//!   rws R namespace and register the wrappers in the embedded session.
+//! - Objects that R cannot serialize need a wrapper. The library has some
+//!   for terra and finds those that loaded packages declare. Only wrappers
+//!   registered with `rws_register_wrapper()` need the rws R package loaded.
 //!   Without a wrapper, external pointers come back as null pointers.
 //! - Every function signals failure as an R error, which is a `longjmp`
 //!   over the frames of the caller. Call them where R's errors are caught

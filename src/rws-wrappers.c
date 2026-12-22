@@ -160,6 +160,17 @@ typedef struct wrapper_list {
   PROTECT_INDEX wrappers_index;
 } wrapper_list;
 
+/* Leaves two objects for the caller to UNPROTECT(). */
+static void start_list(wrapper_list* list)
+{
+  list->names = R_NilValue;
+  list->wrappers = R_NilValue;
+  list->count = 0;
+  list->capacity = 0;
+  R_ProtectWithIndex(list->names, &list->names_index);
+  R_ProtectWithIndex(list->wrappers, &list->wrappers_index);
+}
+
 static void resize(wrapper_list* list, R_xlen_t n)
 {
   SEXP names = PROTECT(Rf_allocVector(STRSXP, n));
@@ -175,10 +186,17 @@ static void resize(wrapper_list* list, R_xlen_t n)
   list->capacity = n;
 }
 
-static bool has_wrapper(const wrapper_list* list, SEXP class)
+static SEXP package_of(SEXP wrapper)
+{
+  return STRING_ELT(VECTOR_ELT(wrapper, RWS_WRAPPER_PACKAGE), 0);
+}
+
+/* Whether there is a wrapper for the class, of 'package' unless it is NULL. */
+static bool has_wrapper(const wrapper_list* list, SEXP class, SEXP package)
 {
   for (R_xlen_t i = 0; i < list->count; i++)
-    if (same_string(STRING_ELT(list->names, i), class))
+    if (same_string(STRING_ELT(list->names, i), class) &&
+        (package == NULL || same_string(package_of(VECTOR_ELT(list->wrappers, i)), package)))
       return true;
 
   return false;
@@ -195,25 +213,9 @@ static void add_wrapper(wrapper_list* list, SEXP class, SEXP wrapper)
   list->count++;
 }
 
-/* Whether the package that registered 'wrapper' also declares one. */
-static bool declares_too(SEXP wrapper, SEXP class)
-{
-  SEXP package = STRING_ELT(VECTOR_ELT(wrapper, RWS_WRAPPER_PACKAGE), 0);
-  if (CHAR(package)[0] == '\0')
-    return false;
-
-  SEXP ns = rws_r.registered_namespace(Rf_translateChar(package));
-  if (ns == R_NilValue)
-    return false;
-
-  SEXP declared = PROTECT(declared_in(ns));
-  bool found = entry_for(declared, class) != R_NilValue;
-  UNPROTECT(1);
-  return found;
-}
-
-/* Those of an earlier search of this write, or of the registry. */
-static void add_wrappers(wrapper_list* list, SEXP wrappers, bool registered)
+/* Those of a list named by class, but for the ones whose package has one in
+   'declared', if that is not NULL. */
+static void add_wrappers(wrapper_list* list, SEXP wrappers, const wrapper_list* declared)
 {
   if (TYPEOF(wrappers) != VECSXP || XLENGTH(wrappers) == 0)
     return;
@@ -222,7 +224,7 @@ static void add_wrappers(wrapper_list* list, SEXP wrappers, bool registered)
   for (R_xlen_t i = 0; i < XLENGTH(wrappers); i++) {
     SEXP class = STRING_ELT(names, i);
     SEXP wrapper = VECTOR_ELT(wrappers, i);
-    if (!has_wrapper(list, class) && !(registered && declares_too(wrapper, class)))
+    if (!has_wrapper(list, class, NULL) && (declared == NULL || !has_wrapper(declared, class, package_of(wrapper))))
       add_wrapper(list, class, wrapper);
   }
   UNPROTECT(1);
@@ -247,7 +249,7 @@ static void add_declared(wrapper_list* list, SEXP package, SEXP ns)
     for (R_xlen_t i = 0; i < XLENGTH(declared); i++) {
       /* a file with no name for the class could not be read */
       SEXP class = STRING_ELT(names, i);
-      if (class == NA_STRING || CHAR(class)[0] == '\0' || has_wrapper(list, class))
+      if (class == NA_STRING || CHAR(class)[0] == '\0' || has_wrapper(list, class, package))
         continue;
 
       /* one without its functions fails when an object needs it */
@@ -275,7 +277,7 @@ static void add_provided(wrapper_list* list)
       continue;
 
     SEXP class = PROTECT(Rf_mkCharLenCE(provided[i].class, (int) strlen(provided[i].class), CE_NATIVE));
-    if (!has_wrapper(list, class)) {
+    if (!has_wrapper(list, class, NULL)) {
       SEXP package = PROTECT(Rf_mkCharLenCE("rws", 3, CE_NATIVE));
       SEXP wrap = PROTECT(function_of(provided[i].package, "wrap"));
       SEXP unwrap = PROTECT(function_of(provided[i].package, "unwrap"));
@@ -289,18 +291,23 @@ static void add_provided(wrapper_list* list)
 
 SEXP rws_collect_wrappers(SEXP previous, SEXP registered, SEXP namespaces)
 {
-  wrapper_list list = { R_NilValue, R_NilValue, 0, 0, 0, 0 };
-  R_ProtectWithIndex(list.names, &list.names_index);
-  R_ProtectWithIndex(list.wrappers, &list.wrappers_index);
-
-  add_wrappers(&list, previous, false);
-  add_wrappers(&list, registered, true);
+  /* first, and each once: evaluating one can have another result each time */
+  wrapper_list declared;
+  start_list(&declared);
   for (R_xlen_t i = 0; i < XLENGTH(namespaces); i++) {
     SEXP name = STRING_ELT(namespaces, i);
     SEXP ns = rws_r.registered_namespace(Rf_translateChar(name));
     if (ns != R_NilValue)
-      add_declared(&list, name, ns);
+      add_declared(&declared, name, ns);
   }
+
+  wrapper_list list;
+  start_list(&list);
+  add_wrappers(&list, previous, NULL);
+  add_wrappers(&list, registered, &declared);
+  for (R_xlen_t i = 0; i < declared.count; i++)
+    if (!has_wrapper(&list, STRING_ELT(declared.names, i), NULL))
+      add_wrapper(&list, STRING_ELT(declared.names, i), VECTOR_ELT(declared.wrappers, i));
   add_provided(&list);
 
   SEXP wrappers = R_NilValue;
@@ -309,7 +316,7 @@ SEXP rws_collect_wrappers(SEXP previous, SEXP registered, SEXP namespaces)
     Rf_setAttrib(list.wrappers, R_NamesSymbol, list.names);
     wrappers = list.wrappers;
   }
-  UNPROTECT(2);
+  UNPROTECT(4);
   return wrappers;
 }
 
@@ -334,7 +341,7 @@ static SEXP registered_unwrap(SEXP class, SEXP package)
   SEXP registered = PROTECT(rws_registered_wrappers());
   SEXP wrapper = entry_for(registered, class);
   SEXP unwrap = R_NilValue;
-  if (wrapper != R_NilValue && same_string(STRING_ELT(VECTOR_ELT(wrapper, RWS_WRAPPER_PACKAGE), 0), package))
+  if (wrapper != R_NilValue && same_string(package_of(wrapper), package))
     unwrap = VECTOR_ELT(wrapper, RWS_WRAPPER_UNWRAP);
   UNPROTECT(1);
   return unwrap;

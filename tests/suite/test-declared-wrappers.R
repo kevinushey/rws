@@ -244,6 +244,23 @@ test_that("a declaration that cannot be evaluated costs only its own objects", {
   expect_identical(roundtrip(x), "registered")
   rws_unregister_wrapper("rws_item")
 
+  # evaluated once for each search, so that one which fails every second
+  # time cannot hide the registration and then declare nothing
+  count <- 0L
+  flaky <- function() {
+    count <<- count + 1L
+    if (count %% 2L == 0L)
+      stop("not this time")
+    declare(function(x) "declared", identity)$.rws_wrappers
+  }
+  rm(".rws_wrappers", envir = ns)
+  makeActiveBinding(".rws_wrappers", flaky, ns)
+  eval(register, list(register = rws_register_wrapper), ns)
+  first <- rws_serialize(x)
+  expect_identical(count, 1L)
+  expect_identical(rws_unserialize(first), "declared")
+  rws_unregister_wrapper("rws_item")
+
   # one that can is evaluated, and only once
   count <- 0L
   rm(".rws_wrappers", envir = ns)
