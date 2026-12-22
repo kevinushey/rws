@@ -101,7 +101,7 @@ hashes. The last column gives the header bits set by each encoding.
 | One-column row dictionary | — | sampled | sampled | `RWS_MATRIX_ROWS` | 37, 38 |
 | Shared numeric dictionaries | — | sampled | sampled | `RWS_SHARED_DICTIONARIES` | 28, 37, 38 |
 | Wide matrices | — | opt-in | yes | `RWS_MATRIX_ROWS` | 39, 40 |
-| Replayed QR matrices | — | opt-in | yes | `RWS_QR` | 42 |
+| Replayed QR matrices | — | yes | yes | `RWS_QR` | 42 |
 
 A few switches depend on others. Transposed matrices use the history of
 equal payloads, so `RWS_DEDUP_PAYLOADS=0` turns both off. Group lookup
@@ -544,8 +544,8 @@ first rows of the result. The reader runs the steps again and gets the
 same bits. The model matrix is mostly indicators, whole numbers and
 decimals, which pack far below the 8 bytes that an element of the QR
 matrix takes. On the flight analysis in the benchmark, the QR matrix of
-the larger model went from 11.4 MB to 0.9 MB. The trial takes about as
-long as the factorization did
+the larger model went from 11.4 MB to 0.9 MB. The trial can take several
+times as long as the factorization did
 ([qr-replay.md](https://github.com/kevinushey/rws/blob/main/tools/qr-replay.md)).
 
 ## Measuring an encoding on your own data

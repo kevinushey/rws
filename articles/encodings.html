@@ -555,7 +555,7 @@ exceptions</td>
 <tr class="odd">
 <td align="left">Replayed QR matrices</td>
 <td align="center">—</td>
-<td align="center">opt-in</td>
+<td align="center">yes</td>
 <td align="center">yes</td>
 <td align="left"><code>RWS_QR</code></td>
 <td align="right">42</td>
@@ -1536,8 +1536,8 @@ rows of the result. The reader runs the steps again and gets the same
 bits. The model matrix is mostly indicators, whole numbers and decimals,
 which pack far below the 8 bytes that an element of the QR matrix takes.
 On the flight analysis in the benchmark, the QR matrix of the larger
-model went from 11.4 MB to 0.9 MB. The trial takes about as long as the
-factorization did (<a href="https://github.com/kevinushey/rws/blob/main/tools/qr-replay.md" class="external-link">qr-replay.md</a>).</p>
+model went from 11.4 MB to 0.9 MB. The trial can take several times as
+long as the factorization did (<a href="https://github.com/kevinushey/rws/blob/main/tools/qr-replay.md" class="external-link">qr-replay.md</a>).</p>
 </div>
 </div>
 <div class="section level2">
