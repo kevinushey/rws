@@ -216,9 +216,6 @@ test_that("a declaration that cannot be evaluated costs only its own objects", {
   rm(".rws_wrappers", envir = ns)
   delayedAssign(".rws_wrappers", fail(), ns, ns)
   check()
-  rm(".rws_wrappers", envir = ns)
-  makeActiveBinding(".rws_wrappers", global_fn(fail), ns)
-  check()
 
   # what the package registered is as good, and needs no declaration
   register <- quote(register("rws_item", function(x) "registered", function(value) paste(value, "there")))
@@ -226,26 +223,6 @@ test_that("a declaration that cannot be evaluated costs only its own objects", {
   on.exit(rws_unregister_wrapper("rws_item"), add = TRUE)
   expect_identical(roundtrip(x), "registered there")
   rws_unregister_wrapper("rws_item")
-
-  # evaluated once for each search, to write and to read, and what stops
-  # the reader is the declaration's own error
-  count <- 0L
-  fails <- 0L
-  flaky <- function() {
-    count <<- count + 1L
-    if (count == fails)
-      stop("not this time")
-    declare(function(x) "declared", function(value) paste(value, "here"))$.rws_wrappers
-  }
-  rm(".rws_wrappers", envir = ns)
-  makeActiveBinding(".rws_wrappers", flaky, ns)
-  first <- rws_serialize(x)
-  expect_identical(count, 1L)
-  fails <- 2L
-  expect_error(rws_unserialize(first), "not this time")
-  expect_identical(count, 2L)
-  expect_identical(rws_unserialize(first), "declared here")
-  expect_identical(count, 3L)
 
   # one that can is evaluated, and only once
   count <- 0L
@@ -257,6 +234,25 @@ test_that("a declaration that cannot be evaluated costs only its own objects", {
   expect_identical(roundtrip(x), "wrapped")
   expect_identical(roundtrip(x), "wrapped")
   expect_identical(count, 1L)
+})
+
+test_that("an active binding is not a declaration", {
+  # it could be another list each time it is looked at
+  count <- 0L
+  wrappers <- function() {
+    count <<- count + 1L
+    declare(function(x) "wrapped", identity)$.rws_wrappers
+  }
+  ns <- local_namespace("rwsalpha", declare(function(x) "wrapped", identity))
+  x <- item(1)
+  wrapped <- rws_serialize(x)
+  rm(".rws_wrappers", envir = ns)
+  plain <- rws_serialize(x)
+
+  makeActiveBinding(".rws_wrappers", wrappers, ns)
+  expect_identical(rws_serialize(x), plain)
+  expect_error(rws_unserialize(wrapped), "'.rws_wrappers' in package 'rwsalpha' is an active binding")
+  expect_identical(count, 0L)
 })
 
 test_that("a file whose package declares the wrapper no longer cannot be read", {

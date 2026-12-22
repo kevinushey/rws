@@ -5,8 +5,7 @@
  * that can be serialized of an object that cannot, and 'unwrap' makes the
  * object of it again. The writer takes the first that there is of
  *
- *  - those registered with rws_register_wrapper(), in the R package,
- *    unless by a package that also declares one for the class;
+ *  - those registered with rws_register_wrapper(), in the R package;
  *  - those that a loaded package declares in its namespace, in a list
  *    named '.rws_wrappers';
  *  - those below, for packages that have such functions and declare none.
@@ -16,9 +15,15 @@
  *
  * The file names the class and the package that the wrapper is from, which
  * is rws for those below. The reader looks there and nowhere else, since
- * what another package makes of the same class can be quite different. Nor
- * can the file say which of two wrappers of one package it was, so there
- * the declared one is always used.
+ * what another package makes of the same class can be quite different, and
+ * in the same order: what the package registered, and then what it declares.
+ *
+ * What a wrapper has to keep to is in ?rws_register_wrapper, under "What
+ * rws expects of a wrapper". Hold wrappers to that, with an error or by
+ * passing them over, and do not add code here to make something of one
+ * that does not: the file cannot say which of two wrappers of a package
+ * wrote an object, for one, so a package's two are to be the same, and a
+ * declaration is to be a value, the same each time it is looked at.
  */
 
 static const struct {
@@ -75,7 +80,7 @@ static SEXP evaluate(void* data)
 static SEXP declared_in(SEXP ns)
 {
   SEXP sym = Rf_install(".rws_wrappers");
-  if (!rws_has_binding(sym, ns))
+  if (!rws_has_binding(sym, ns) || R_BindingIsActive(sym, ns))
     return R_NilValue;
 
   lookup call = { sym, ns };
@@ -352,7 +357,11 @@ SEXP rws_find_unwrap(SEXP class, SEXP package)
   /* in the writer's order: see rws_collect_wrappers() */
   SEXP unwrap = PROTECT(registered_unwrap(class, package));
   if (unwrap == R_NilValue && ns != R_NilValue) {
-    /* once, and with its own error if it cannot be evaluated */
+    SEXP sym = Rf_install(".rws_wrappers");
+    if (rws_has_binding(sym, ns) && R_BindingIsActive(sym, ns))
+      Rf_error("rws: '.rws_wrappers' in package '%s' is an active binding, and has to be a list", from);
+
+    /* with its own error if it cannot be evaluated */
     SEXP declared = PROTECT(value_in(ns, ".rws_wrappers"));
     unwrap = function_in(entry_for(declared, class), "unwrap");
     UNPROTECT(1);

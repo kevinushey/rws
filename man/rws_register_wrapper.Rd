@@ -81,13 +81,43 @@ There is nothing to export or to call, and the package does not need rws
 in its \code{DESCRIPTION}. rws looks for the list in each loaded namespace
 when it writes, and in the package that the file names when it reads.
 This also works in programs that use rws as a C library, such as
-RStudio, whether or not the rws package is installed. Anything other
-than a named list is ignored, and so is a list that cannot be evaluated,
-so check that an object of the class survives
-\code{rws_unserialize(rws_serialize(x))}.
+RStudio, whether or not the rws package is installed.
 
 Declare wrappers only for classes that your package defines. If two
 loaded packages declare the same class, either can be used.
+}
+
+\section{What rws expects of a wrapper}{
+
+rws supports wrappers that keep to the following. It does not try to
+make something of one that does not: where it can tell, it stops with an
+error or writes the object without the wrapper.
+\itemize{
+\item \code{.rws_wrappers} is an ordinary variable that holds a list, as in the
+example above. Each element has the name of a class and is a list of
+the functions \code{wrap} and \code{unwrap}. An active binding, and anything
+other than a named list, declares nothing, and neither does a list
+that cannot be evaluated. An element without both functions is an
+error when an object of its class is written or read.
+\item A package has one pair of methods for a class. If it both declares and
+registers a pair, for example to work with versions of rws that know
+no declarations, the two are the same. A file records the package and
+not which of the two wrote an object.
+\item \code{unwrap(wrap(x))} gives back an object that can take the place of \code{x},
+in a new session and with the installed version of the package.
+Neither method changes its argument or anything else that is being
+saved or loaded, and \code{wrap} does not fail for an object that is in
+order.
+\item The result of \code{wrap} does not lead back to the object, and is not
+itself an object of the same class.
+\item Objects of the class are data. If one is an environment or a function
+that other objects need as such, a workspace that holds it cannot be
+loaded when \code{unwrap} fails: see Class-specific serialization in
+\code{\link[=rws_save]{rws_save()}}.
+}
+
+To check a wrapper, see that an object of the class survives
+\code{rws_unserialize(rws_serialize(x))}.
 }
 
 \section{Built-in wrappers}{
@@ -109,12 +139,6 @@ same class, and either of them over a default. Removing a registration
 with \code{rws_unregister_wrapper()} brings back what it replaced. An object
 is always read with a wrapper from the same package as the one that
 wrote it: its registration, or else its declaration.
-
-A package can do both for a class, for example to work with versions of
-rws that know no declarations. The two must then be the same pair of
-methods. A file records the package and not which of the two wrote an
-object, and which one rws finds depends on whether the rws package is
-loaded.
 }
 
 \examples{
