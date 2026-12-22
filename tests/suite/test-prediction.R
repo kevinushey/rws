@@ -299,6 +299,49 @@ test_that("only the last twenty eligible literal payloads supply keys", {
   expect_serialized_as_written(repeated, TRUE)
 })
 
+test_that("the reader converts a key when a block is predicted from it or other code could change it", {
+  scope_compression_test()
+  set.seed(537)
+  key <- sample.int(10L, 4096, TRUE)
+  values <- runif(10)[key]
+  unrelated <- lapply(1:25, function(i) sample.int(1000L, 2048L + i, TRUE))
+  trigger <- structure(1L, class = "rws_read_handover")
+  rws_register_wrapper("rws_read_handover", unclass, function(value) structure(value, class = "rws_read_handover"))
+  on.exit(rws_unregister_wrapper("rws_read_handover"), add = TRUE)
+
+  # How many vectors the reader still holds at the end, each for a key
+  # that it has not converted.
+  holds <- function(x, predicted = TRUE) {
+    Sys.setenv(RWS_PREDICT = 1)
+    bytes <- rws_serialize(x, TRUE)
+    Sys.unsetenv("RWS_PREDICT")
+    blocks <- written_blocks(bytes)
+    at <- blocks$payload[blocks$filter == "predict"]
+    expect_identical(any(as.integer(bytes[at]) == 3L), predicted)
+    expect_true(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE))
+    read_holds(bytes)
+  }
+
+  # The values are predicted from the key, which is converted for them.
+  # Nothing is predicted from the values, or from an unrelated vector.
+  expect_identical(holds(list(key, values)), 1)
+  expect_identical(holds(c(list(key), unrelated[1:3], list(values))), 4)
+
+  # A file without a predicted block has no history of keys.
+  expect_identical(holds(c(list(key), unrelated[1:3]), predicted = FALSE), 0)
+
+  # A key that leaves the history of twenty lets go of its vector.
+  expect_identical(holds(c(list(key, values), unrelated)), 20)
+  expect_identical(holds(c(unrelated, list(key, values))), 19)
+
+  # An unwrap method could change a vector that was read before it. Every
+  # key is converted before the method runs, and each later one as it is
+  # read.
+  expect_identical(holds(list(key, values, trigger)), 0)
+  expect_identical(holds(list(key, trigger, values)), 0)
+  expect_identical(holds(c(list(trigger, key), unrelated[1:3], list(values))), 0)
+})
+
 test_that("prediction history stays synchronized on long tails", {
   scope_compression_test()
   set.seed(534)

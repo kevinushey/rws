@@ -94,6 +94,15 @@ discard an unused column without converting it. The writer copies
 dictionary indices from the reusable block buffer immediately and
 also converts columns inside a `data.table` immediately.
 
+The reader leaves an eligible numeric column in the vector it read it
+into, which it holds meanwhile. It builds the 16-bit keys when a block
+names the column as a key, or before it gives anything it has read to
+other code, such as an unwrap method, which could change the vector.
+From then on it converts each column as it reads it. Most columns
+leave the history without predicting anything, so most are never
+converted: loading the flights workspace of `tools/workspaces.R` in
+balanced mode took 5% less time.
+
 The full search and the reader keep up to 20 MiB of keys. The full history holds
 the first 524,288 rows of the last 20 integer, double or ordinary string
 dictionary payloads with at least 1,024 rows. Payload references do not
