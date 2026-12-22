@@ -305,20 +305,6 @@ few repeat registrations. If the repeats agree on the model, that can be
 enough to try the lookup on the whole block. The rows stay in their
 original order.
 
-**Stable grouping** (`RWS_GROUP`) puts rows with the same key together,
-preserving their order within each group.
-
-    City          Oslo   Rome   Oslo   Rome   Oslo
-    Temperature      3     24      4     25      3
-
-    By city       Oslo   Oslo   Oslo   Rome   Rome
-    Temperature      3      4      3     24     25
-
-The temperatures now have just one large jump. The reader already has
-the original cities, so it can repeat the sort and put the temperatures
-back without a saved list of row numbers. Sorting costs time, so this
-trial is opt-in with `RWS_GROUP=1`.
-
 ### Recognize a calculation
 
 **Linear prediction** (`RWS_LINEAR`) uses
@@ -632,7 +618,8 @@ rws tries to recover the inputs and multipliers. It keeps the top rows
 of the result, the information needed to repeat the arithmetic and any
 corrections needed to recover the exact bits. It can store a column
 directly when replaying it would cost too much. The reader can then
-reconstruct the matrix without fitting the model again.
+reconstruct the matrix without fitting the model again. A checksum of
+the original matrix tells it whether it got the same bits.
 
 On the flight analysis described in [Encodings and what they
 save](https://kevinushey.github.io/rws/articles/encodings.html#whole-vectors),

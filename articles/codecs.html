@@ -425,18 +425,6 @@ an extra search for reliable keys. With thousands of aircraft, a sample
 of flights may include very few repeat registrations. If the repeats
 agree on the model, that can be enough to try the lookup on the whole
 block. The rows stay in their original order.</p>
-<p><strong>Stable grouping</strong> (<code>RWS_GROUP</code>) puts rows
-with the same key together, preserving their order within each
-group.</p>
-<pre><code>City          Oslo   Rome   Oslo   Rome   Oslo
-Temperature      3     24      4     25      3
-
-By city       Oslo   Oslo   Oslo   Rome   Rome
-Temperature      3      4      3     24     25</code></pre>
-<p>The temperatures now have just one large jump. The reader already has
-the original cities, so it can repeat the sort and put the temperatures
-back without a saved list of row numbers. Sorting costs time, so this
-trial is opt-in with <code>RWS_GROUP=1</code>.</p>
 </div>
 <div class="section level3">
 <h3 id="recognize-a-calculation">Recognize a calculation<a class="anchor" aria-label="anchor" href="#recognize-a-calculation"></a>
@@ -799,7 +787,8 @@ with an earlier value of 3 becomes <code>5 + 2 × 3 = 11</code>.</p>
 rows of the result, the information needed to repeat the arithmetic and
 any corrections needed to recover the exact bits. It can store a column
 directly when replaying it would cost too much. The reader can then
-reconstruct the matrix without fitting the model again.</p>
+reconstruct the matrix without fitting the model again. A checksum of
+the original matrix tells it whether it got the same bits.</p>
 <p>On the flight analysis described in <a href="https://kevinushey.github.io/rws/articles/encodings.html#whole-vectors">Encodings
 and what they save</a>, one model’s QR matrix went from 11.4 MB to 0.9
 MB. The same question that helped with a single meter reading applies to

@@ -43,12 +43,6 @@ such as the difference between two measurements. The reader restores
 separate vectors. These searches can use more time and memory even when
 the tables or matrices turn out to be unrelated.
 
-When a column’s values tend to be similar within groups, such as
-departure times for the same flight, set `RWS_GROUP=1` to try sorting by
-earlier columns in balanced or compact mode. The extra sorts take time
-even when another encoding wins. The reader restores the original order
-without needing the switch.
-
 If several measurements are missing on the same rows, compact mode can
 use an earlier column’s missing positions to restore later columns. It
 compares the cost of storing just the remaining values and a reference
@@ -118,8 +112,8 @@ rbind(usage = sizes(usage), reading = sizes(reading))
 ```
 
     ##           none  fast balanced compact
-    ## usage   262181 23147    23147   23147
-    ## reading 262181 66769    24643   24295
+    ## usage   262188 23154    23154   23154
+    ## reading 262188 66776    24650   24302
 
 Without compression, both vectors take the same space. In fast mode the
 hourly values take less space because they all fit in three bits. The
@@ -158,7 +152,7 @@ sizes(qr_matrix)
 ```
 
     ##     none     fast balanced  compact 
-    ##   640438    44718     4942     4873
+    ##   640445    44725     4949     4880
 
 ``` r
 
@@ -180,7 +174,7 @@ sizes(fitted(lm(outcome ~ log(dose))))
 ```
 
     ##     none     fast balanced  compact 
-    ##   800266   344264   178809   170741
+    ##   800273   344271   178816   170748
 
 Both modes compare the compressed sizes before choosing the row
 dictionary. The comparison can add time even when it saves no space.
@@ -203,7 +197,7 @@ sizes(priced)
 ```
 
     ##     none     fast balanced  compact 
-    ##   800459   140945    31946    31726
+    ##   800466   140952    31963    31743
 
 ``` r
 

@@ -23,7 +23,7 @@ c(once = length(once), shared = length(shared), separate = length(separate))
 ```
 
     ##     once   shared separate 
-    ##   262183   262185   524331
+    ##   262190   262192   524338
 
 The second reference to `x` costs **two bytes** here. Adding zero
 produces a separate vector with the same values, so the third call
@@ -47,7 +47,13 @@ byte and a one-byte count of the bytes in the required feature bitmap.
 Bit zero is the low bit of the first byte. The writer reserves seven
 bytes for the bitmap and sets bits only for features the stream uses.
 This lets it finish the header after the last block without moving the
-payload. The native encoding name, when present, follows the bitmap.
+payload. The versions of rws and R that wrote the stream follow the
+bitmap: a count of bytes, normally six, then the major, minor and patch
+numbers of rws and of R in one byte each. They are there for whoever has
+to work out where a file came from. The reader does not act on them, and
+skips any bytes after the six, so a later release can record more
+without a new format version. The native encoding name, when present,
+comes next.
 
 The reader accepts only version 1. Before the provisional codes were
 renumbered, the content bytes were `W` and `O`. The change of case lets
@@ -79,7 +85,7 @@ the left column are hexadecimal.
 tail(shared, 11)
 ```
 
-    ##  [1] 01 01 1f 58 ab 4c 9c 5e 58 87 78
+    ##  [1] 01 01 1f 19 46 6f 1f 2c b6 53 16
 
 The first byte of an item is its *tag*. The low five bits identify the
 kind of item. The other three indicate attributes, an S4 object and an
@@ -566,7 +572,7 @@ c(plain = length(shared), mixed = length(mixed), ordered = length(ordered))
 ```
 
     ##   plain   mixed ordered 
-    ##  262185   16436     104
+    ##  262192   16443     111
 
 ``` r
 
@@ -864,17 +870,14 @@ either, except to the two histories of keys that later columns are coded
 from. Each keeps and evicts its keys by its own rules, and the bytes a
 reference repeats have often left both by then. A referenced integer or
 double vector of at least 1,024 elements, transposed or not, is the next
-key of the column history, which grouping, linear and mixed-radix blocks
-take their keys from. A reader does the same, and refuses such a block
-after one in a file that does not set bit 29: writers before that bit
-left references out. A referenced logical, integer or double vector of
-1,024 to 2,097,152 elements, transposed or not, is the next key of the
-context history, which columns coded from their contexts take their keys
-from. Bit 29 plays no part in that: the writer adds the key whenever it
-tries context coding, and the reader for every file that sets bit 43.
-Ordinary string dictionary indices supply lookup and column keys one
-block at a time. The writer finishes updating the histories before
-running a deferred interrupt check.
+key of the column history, which linear and mixed-radix blocks take
+their keys from. A referenced logical, integer or double vector of 1,024
+to 2,097,152 elements, transposed or not, is the next key of the context
+history, which columns coded from their contexts take their keys from.
+The writer adds the key whenever it tries context coding, and the reader
+for every file that sets bit 43. Ordinary string dictionary indices
+supply lookup and column keys one block at a time. The writer finishes
+updating the histories before running a deferred interrupt check.
 
 On a match, the writer records the slot number in one byte. The reader
 copies those bytes into a new vector and reads its own attributes. The

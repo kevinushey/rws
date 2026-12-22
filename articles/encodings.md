@@ -59,7 +59,7 @@ hashes. The last column gives the header bits set by each encoding.
 | Integer differences | — | sampled | yes | `RWS_DELTA` | 18 |
 | Byte alignment | — | sampled | yes | `RWS_ALIGN` |  |
 | Prediction | — | sampled | yes | `RWS_PREDICT` | 22 |
-| Decimal prediction | — | sampled | sampled | `RWS_DECIMAL_PREDICTION` | 52 |
+| Decimal prediction | — | sampled | sampled | `RWS_DECIMAL_PREDICTION` | 29 |
 | Ordered doubles | — | opt-in | yes | `RWS_ORDERED` | 23 |
 | Float32 values | — | yes | yes | `RWS_FLOAT32` | 19 |
 | Float32 strides | — | sampled | sampled | `RWS_FLOAT32_STRIDES` | 19, 20 |
@@ -70,7 +70,6 @@ hashes. The last column gives the header bits set by each encoding.
 | Dominant values | — | — | sampled | `RWS_DOMINANT` | 46 |
 | Numeric runs | — | — | sampled | `RWS_RLE` | 48 |
 | **Columns** |  |  |  |  |  |
-| Stable grouping | — | opt-in | opt-in | `RWS_GROUP` | 24 |
 | Linear prediction | — | opt-in | yes | `RWS_LINEAR` | 24 |
 | Mixed radix | — | opt-in | yes | `RWS_RADIX` | 24 |
 | Derived columns | — | yes | yes | `RWS_DERIVED` | 25, 26, 27, 30, 31, 32 |
@@ -89,13 +88,13 @@ hashes. The last column gives the header bits set by each encoding.
 | String planes | — | yes | yes | `RWS_STRING_PLANES` | 12 |
 | Hexadecimal keys | — | yes | yes | `RWS_HEX` | 13 |
 | Zstandard level 6 for text | — | opt-in | yes | `RWS_TEXT_ZSTD` |  |
-| Text prefix | — | opt-in | yes | `RWS_TEXT_PREFIX` | 9, 10 |
+| Text prefix | — | opt-in | yes | `RWS_TEXT_PREFIX` | 9 |
 | **Mixed blocks** |  |  |  |  |  |
 | Records | — | sampled | yes | `RWS_RECORDS` | 11 |
-| Adjacent columns | — | — | sampled | `RWS_ADJACENT` | 11, 51 |
+| Adjacent columns | — | — | sampled | `RWS_ADJACENT` | 10, 11 |
 | **Whole vectors** |  |  |  |  |  |
-| Equal payloads | sampled | sampled | yes | `RWS_DEDUP_PAYLOADS` | 5, 29 |
-| Transposed matrices | yes | yes | yes | `RWS_TRANSPOSE` | 29, 33 |
+| Equal payloads | sampled | sampled | yes | `RWS_DEDUP_PAYLOADS` | 5 |
+| Transposed matrices | yes | yes | yes | `RWS_TRANSPOSE` | 33 |
 | Matrix selections | — | yes | yes | `RWS_MATRIX_SELECTIONS` | 31, 41 |
 | Matrix row dictionary | — | sampled | sampled | `RWS_MATRIX_ROWS` | 37 |
 | One-column row dictionary | — | sampled | sampled | `RWS_MATRIX_ROWS` | 37, 38 |
@@ -135,11 +134,10 @@ combined measurements from several builds. New encodings can change how
 much an older one saves.
 
 Each row compares two in-memory writes of one input. **Before** turns
-the encoding off with its switch. **After** uses the mode’s default,
-except for stable grouping, where it sets `RWS_GROUP=1`. Other switches
-shown in the Mode column apply to both writes. The outlier plan and
-subdivision have no switch, so those rows compare fast and balanced
-modes. The arrows show the change from before to after.
+the encoding off with its switch. **After** uses the mode’s default.
+Other switches shown in the Mode column apply to both writes. The
+outlier plan and subdivision have no switch, so those rows compare fast
+and balanced modes. The arrows show the change from before to after.
 
 | Encoding | Mode | Input | Bytes before | Bytes after | Saved | Save ms | Load ms |
 |:---|:---|:---|---:|---:|---:|---:|---:|
@@ -167,8 +165,6 @@ modes. The arrows show the change from before to after.
 | Numeric runs | compact | 10,000 measurements repeated 5 to 20 times each | 85,939 | 76,545 | 11% | 6.71 → 7.12 | 0.15 → 0.11 |
 | Missing masks | compact | 10 double vectors sharing NAs | 6,393,309 | 5,724,943 | 10% | 25.08 → 43.41 | 6.15 → 2.96 |
 | Missing masks | compact | 10 logical vectors sharing NAs | 193,508 | 109,628 | 43% | 14.44 → 35.34 | 0.33 → 0.82 |
-| Stable grouping | compact, `RWS_GROUP=1` | departure minute by flight | 391,929 | 399,702 | -2% | 24.43 → 25.75 | 6.61 → 0.59 |
-| Stable grouping | compact, `RWS_GROUP=1 RWS_CONTEXTS=0` | departure minute by flight | 525,164 | 399,702 | 24% | 7.27 → 8.68 | 0.08 → 0.60 |
 | Linear prediction | compact | width close to length | 477,406 | 454,438 | 5% | 24.47 → 20.49 | 5.54 → 0.41 |
 | Mixed radix | compact | HHMM times and delays | 182,438 | 180,747 | 0.927% | 37.70 → 43.66 | 0.79 → 0.77 |
 | Derived columns | compact | Fahrenheit from Celsius | 212,753 | 210,434 | 1% | 25.18 → 30.26 | 8.31 → 7.47 |
@@ -237,12 +233,10 @@ find each short decimal once across blocks. It does so for doubles with
 at least four rows per distinct value. A column whose blocks the context
 trial already measured uses that cost instead.
 
-Column contexts can find the patterns in departure minutes and aircraft
-models too. With contexts on, the departure minutes took 391,929 bytes
-in compact mode and 399,702 with stable grouping enabled. The script
-also turns contexts off to measure grouping and group lookup separately.
-It compares a table of aircraft IDs and one random value per aircraft
-with the same columns in a plain list. Only the table can use column
+Column contexts can find the pattern in aircraft models too, so the
+script also turns contexts off to measure group lookup separately. It
+compares a table of aircraft IDs and one random value per aircraft with
+the same columns in a plain list. Only the table can use column
 contexts. Group lookup still saves space on the list with the compact
 defaults.
 
@@ -352,16 +346,13 @@ have to beat the other encodings, including unshuffled Zstandard. Set
 ### Columns
 
 The column encodings use earlier vectors with the same number of rows.
-**Stable grouping** sorts values by one or two earlier columns, without
-storing the order. Set `RWS_GROUP=1` to try it in balanced or compact
-mode. The reader repeats the sort automatically. **Linear prediction**
-subtracts a multiple of an earlier column. **Mixed radix** reads
-integers such as 1359 as hours and minutes, so that 1359 and 1400 become
-consecutive. **Derived columns** predict a column as a quotient, a
-remainder or a linear function of an earlier one, or as the sum,
-difference or quotient of two earlier ones, such as fitted values from a
-response and residuals, or a rate from what it is a rate of. An array
-that [`sweep()`](https://rdrr.io/r/base/sweep.html) or
+**Linear prediction** subtracts a multiple of an earlier column. **Mixed
+radix** reads integers such as 1359 as hours and minutes, so that 1359
+and 1400 become consecutive. **Derived columns** predict a column as a
+quotient, a remainder or a linear function of an earlier one, or as the
+sum, difference or quotient of two earlier ones, such as fitted values
+from a response and residuals, or a rate from what it is a rate of. An
+array that [`sweep()`](https://rdrr.io/r/base/sweep.html) or
 [`scale()`](https://rdrr.io/r/base/scale.html) made of an earlier one is
 that array less, or over, a table recycled along it, which is written
 ahead of the array. They store the XOR of the predicted and actual bits
@@ -419,19 +410,19 @@ its original position as it goes. Set `RWS_COLUMN_ORDER=0` to keep the
 input order on disk, for example when sharing files with older readers.
 
 These encodings keep a bounded history of earlier columns on both sides:
-up to 20 MiB of keys for grouping, linear prediction and mixed radix, 24
-MiB for derived columns and 48 MiB for row maps, which matrix selections
-share. A column counts no more than 24 MiB against either, but keeps up
-to 64 MiB of itself for what follows from it, which a file that uses
-more than its first 24 MiB marks with bit 31. Derived columns can also
-use another 24 MiB of columns written through row maps. Both sides leave
-the columns of the last three where they are. The writer copies those in
-its history only before it calls anything that could change them, such
-as R’s serializer for a compiled function. The reader copies them, and
-each later one as it reads it, once it gives something it has read to
-other code: an unwrap method, or R’s unserializer for an object that
-refers to others. Column contexts keep a copy of their own of the last
-24 columns, at four bytes a row, within 48 MiB.
+up to 20 MiB of keys for linear prediction and mixed radix, 24 MiB for
+derived columns and 48 MiB for row maps, which matrix selections share.
+A column counts no more than 24 MiB against either, but keeps up to 64
+MiB of itself for what follows from it, which a file that uses more than
+its first 24 MiB marks with bit 31. Derived columns can also use another
+24 MiB of columns written through row maps. Both sides leave the columns
+of the last three where they are. The writer copies those in its history
+only before it calls anything that could change them, such as R’s
+serializer for a compiled function. The reader copies them, and each
+later one as it reads it, once it gives something it has read to other
+code: an unwrap method, or R’s unserializer for an object that refers to
+others. Column contexts keep a copy of their own of the last 24 columns,
+at four bytes a row, within 48 MiB.
 
 ### Strings and text
 
@@ -541,11 +532,13 @@ as its own run of blocks, which takes bit 40 as well past 16 rows
 [`glm()`](https://rdrr.io/r/stats/glm.html) fit as the model matrix it
 was computed from, a scalar for each step of the computation and the
 first rows of the result. The reader runs the steps again and gets the
-same bits. The model matrix is mostly indicators, whole numbers and
-decimals, which pack far below the 8 bytes that an element of the QR
-matrix takes. On the flight analysis in the benchmark, the QR matrix of
-the larger model went from 11.4 MB to 0.9 MB. The trial can take several
-times as long as the factorization did
+same bits. A hash of the whole matrix follows, and a reader whose
+arithmetic gives any other bits refuses the file. The model matrix is
+mostly indicators, whole numbers and decimals, which pack far below the
+8 bytes that an element of the QR matrix takes. On the flight analysis
+in the benchmark, the QR matrix of the larger model went from 11.4 MB to
+0.9 MB. The trial can take several times as long as the factorization
+did
 ([qr-replay.md](https://github.com/kevinushey/rws/blob/main/tools/qr-replay.md)).
 
 ## Measuring an encoding on your own data
@@ -586,27 +579,21 @@ compare(thirds, "balanced", "RWS_GRID")
 ```
 
     ##     off default 
-    ##  259470  196664
+    ##  259477  196671
 
 For an opt-in encoding, pass `enabled = "1"` to compare off and on.
-Stable grouping is off by default in both balanced and compact modes.
-Here the departure minute depends on the flight number.
+Palettes are off by default in balanced mode. Here a column repeats
+1,000 different doubles.
 
 ``` r
 
 set.seed(12)
-n <- 200000L
-flight <- sample.int(2000L, n, replace = TRUE)
-usual <- sample(300:1300, 2000, replace = TRUE)
-grouped <- data.frame(
-  flight = flight,
-  minute = usual[flight] + sample(-5:5, n, replace = TRUE)
-)
-compare(grouped, "balanced", "RWS_GROUP", enabled = "1")
+repeated <- sample(runif(1000), 65536, replace = TRUE)
+compare(repeated, "balanced", "RWS_PALETTE", enabled = "1")
 ```
 
     ##    off     on 
-    ## 525164 399702
+    ## 139980  97986
 
 For some sampled encodings, setting the switch to `1` can also force a
 full trial in balanced mode. If both sizes match, another encoding may
@@ -646,7 +633,6 @@ which we haven’t found a paper to cite.
 | Ordered doubles | Differences between floats mapped to integers (Lindstrom and Isenburg 2006); delta-of-delta coding (Pelkonen et al. 2015) |
 | Linear prediction | Linear relations between pairs of columns (Glas 2023); relations between columns found automatically (Stoian et al. 2024) |
 | Derived columns | Relations between columns found automatically (Stoian et al. 2024); the XOR of predicted and actual bits (Burtscher and Ratanaworabhan 2009) |
-| Stable grouping | Sorting rows so that correlated values sit together (Raman and Swart 2006); coding each column given the columns it depends on (Gao and Parameswaran 2016) |
 | Scattered changes | The Equality scheme of C3, a copy of another column with exceptions (Glas 2023, section 4.2.1) |
 | Missing masks | Storing the positions of the values that aren’t null apart from the values (Abadi 2007) |
 | Row maps, matrix selections | Storing a version of a table as a list of the records it holds, in OrpheusDB (Huang et al. 2017) |
