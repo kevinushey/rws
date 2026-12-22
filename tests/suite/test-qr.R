@@ -226,19 +226,33 @@ test_that("the scalars of a fit are pinned whatever order its dot products were 
 test_that("steps whose scalar is zero are pinned among steps that are not", {
   skip_if_not(replays_qr())
   scope_envvars(compression_switches)
-  # Contrasts that are orthogonal to the bit give scalars of zero, and
-  # the sum in order says which zero. The columns between them have steps
-  # that the first rows pin by themselves.
+  # Rows come in equal pairs, but for two columns of 1 and -1 that cancel
+  # to the bit when they are summed in order: in 'odd' within each pair,
+  # and in 'even' between two pairs. Both are zero in the first rows.
   n <- 4096L
-  contrast <- function(k) rep_len(rep(c(1, -1), each = k), n)
-  a <- fixture_keys(n)
-  x <- cbind(1, contrast(1), contrast(2), (a %% 9001L) / 100, contrast(8), a %% 37L, contrast(32), a %% 11L)
-  for (m in list(fixture_householder(x), fixture_householder(x, dot = fixture_dot_lanes))) {
-    bytes <- with_and_without_replay(m)
-    expect_true(all_replayed(bytes$with, n, ncol(x)))
-    expect_lt(length(bytes$with), 0.5 * length(bytes$without))
-    expect_true(same_bits(rws_unserialize(bytes$with), m))
-  }
+  pair <- rep(fixture_keys(n / 2L), each = 2L)
+  below <- seq_len(n) > 8L
+  odd <- rep_len(c(1, -1), n) * below
+  even <- rep_len(c(1, 1, -1, -1), n) * below
+  x <- cbind(1, odd, (pair %% 9001L) / 100, even + 2, pair %% 37L, fixture_keys(n) %% 11L)
+
+  sums <- numeric()
+  m <- fixture_householder(x, dot = function(a, b) {
+    sum <- fixture_dot(a, b)
+    sums[[length(sums) + 1L]] <<- sum
+    sum
+  })
+  # each reflection takes the sum for its own length, then one for each
+  # column after it, whose scalar is zero where the sum is
+  reflection <- rep(1:6, 6:1)
+  column <- sequence(6:1, 1:6)
+  expect_identical(sums[column == 2L & reflection < 2L] == 0, TRUE)
+  expect_identical(sums[column == 4L & reflection < 4L] == 0, c(FALSE, TRUE, FALSE))
+
+  bytes <- with_and_without_replay(m)
+  expect_true(all_replayed(bytes$with, n, ncol(x)))
+  expect_lt(length(bytes$with), 0.5 * length(bytes$without))
+  expect_true(same_bits(rws_unserialize(bytes$with), m))
 })
 
 test_that("pinned scalars answer for the rows below the diagonal too", {

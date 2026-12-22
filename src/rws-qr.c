@@ -2128,16 +2128,22 @@ static bool scaled_fit(qr_work* work, qr_plan* plan)
   return false;
 }
 
+/* What the last step of a column multiplies by, from the diagonal element
+   of R, or 0 if the column cannot be replayed. */
+static double last_multiplier(double diagonal)
+{
+  double reciprocal = 1.0 / -diagonal;
+  return isfinite(reciprocal) ? reciprocal : 0;
+}
+
 /* The trial of rws_plan_qr(), which leaves the writer's prediction to its
    caller to put back. 'exact' says which ways of rounding a step this
    machine replays exactly: [0] twice, [1] once. */
 static size_t plan_qr(rws_writer* w, qr_plan* plan, qr_work* work, const bool exact[2])
 {
   size_t rows = work->rows, columns = work->columns, below = work->below;
-  for (size_t k = 0; k < columns; k++) {
-    double reciprocal = 1.0 / -work->qr[k * rows + k];
-    plan->reciprocal[k] = isfinite(reciprocal) ? reciprocal : 0;
-  }
+  for (size_t k = 0; k < columns; k++)
+    plan->reciprocal[k] = last_multiplier(work->qr[k * rows + k]);
 
   /* what R's own BLAS does, until a column says otherwise, if this
      machine replays it */
@@ -2271,6 +2277,14 @@ size_t rws_plan_qr(rws_writer* w, const double* qr, size_t n, size_t rows, size_
   /* The plan and the working space take under 64 bytes a row and 64 MiB
      more, which a size_t must hold. */
   if (rows > (SIZE_MAX >> 1) / 64)
+    return SIZE_MAX;
+
+  /* plan_qr() gives up a matrix like this, one of zeros for example, but
+     only once it has the working space for it. */
+  bool usable = false;
+  for (size_t k = 0; k < columns && k < LEADING_COLUMNS; k++)
+    usable |= last_multiplier(qr[k * rows + k]) != 0;
+  if (!usable)
     return SIZE_MAX;
 
   /* Most matrices end here, before anything is allocated for them. */
