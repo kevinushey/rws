@@ -111,10 +111,12 @@ unknown, as one without an intercept that starts with four spline terms
 would be.
 
 The replay is written only if it is smaller than the ordinary blocks.
-It can save no more than the replayed columns take as ordinary blocks, so
-the trial measures those first, and gives up where they take less than
-the replay of them does. A fit with only its intercept replayed ends
-there: that column of a QR matrix is constant.
+Those are measured first, as far as the most that the replay can come
+to, and then the columns that the replay leaves as they are, until they
+bring it to what the ordinary blocks take. What the replayed columns
+take by themselves does not decide it: a column of two values packs into
+a bit an element by itself, and not in a block that it shares with a
+column that does not pack.
 A [row dictionary](matrix-rows.md), for the matrix or for all its values
 as one column, is written instead where that is smaller still.
 
@@ -352,25 +354,26 @@ own BLAS gives. The test of `tests/suite/test-qr.R` computes a fit of
 arithmetic, with its dot products summed in four lanes: it went from
 29,636 bytes to 18,605, against 18,604 for the same fit summed in order.
 
-Balanced mode has tried the replay by default since. At `940c9a57` it was
+Balanced mode has tried the replay by default since. At `63989a4f` it was
 compared with `RWS_QR=0` on the 29 workspaces, seven saves and loads
 each, two workspaces at a time. The files came to 192.0 MB instead of
 221.5, 13.3% less. The other 23 came to the same bytes.
 
 | Workspace | Bytes before | Bytes after | Saved | Save ms | Load ms |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| `census_income` | 12,070,957 | 2,618,711 | 78.3% | 71 → 280 | 14 → 15 |
-| `flights` | 23,555,732 | 11,540,584 | 51.0% | 201 → 296 | 48 → 53 |
-| `electricity` | 1,851,449 | 992,719 | 46.4% | 36 → 47 | 2.9 → 3.9 |
-| `baseball` | 6,068,369 | 3,500,934 | 42.3% | 59 → 79 | 17 → 17 |
-| `flight_models` | 17,487,210 | 13,028,875 | 25.5% | 211 → 388 | 56 → 62 |
-| `health_survey` | 3,520,033 | 3,427,211 | 2.6% | 124 → 125 | 9.7 → 9.8 |
+| `census_income` | 12,070,957 | 2,618,711 | 78.3% | 71 → 282 | 14 → 15 |
+| `flights` | 23,555,732 | 11,540,584 | 51.0% | 203 → 291 | 49 → 53 |
+| `electricity` | 1,851,449 | 992,719 | 46.4% | 36 → 48 | 3.0 → 4.1 |
+| `baseball` | 6,068,369 | 3,500,934 | 42.3% | 61 → 81 | 19 → 19 |
+| `flight_models` | 17,487,210 | 13,028,875 | 25.5% | 218 → 387 | 57 → 63 |
+| `health_survey` | 3,520,033 | 3,427,211 | 2.6% | 126 → 125 | 10 → 10 |
 
-That is 19 ms for each MiB saved, and 1.6% more time to save at the 95th
+That is 19 ms for each MiB saved, and 2.2% more time to save at the 95th
 percentile of the workspaces that it barely changes. Both are within what
 [the scorecard](codec-scorecard.md) proposes for balanced mode, 25 ms and
-3%. Before the trial gave up a fit with only its intercept replayed, it
-cost `diamonds` 5% of its save and saved nothing.
+3%. `diamonds` pays the most of those, 4% of its save: only the intercept
+of its fit can be replayed, which comes within 2% of the ordinary blocks,
+so both are measured in full before a row dictionary takes the matrix.
 
 To compare sizes in one build, write a fit with `RWS_QR=0` and again
 without it:
