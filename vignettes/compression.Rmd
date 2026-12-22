@@ -164,7 +164,7 @@ Balanced mode skips sorting when ordinary compression already uses
 less than two bits per value.
 
 When predictors differ from one observation to the next, no rows of
-the QR matrix repeat. Compact mode can then store the model matrix that
+the QR matrix repeat. Both modes can then store the model matrix that
 R computed the QR matrix from, and compute it again when reading. Each
 step of that computation works on one row at a time, so the reader gets
 the same bits. Predictors are mostly whole numbers and decimals, which
@@ -175,11 +175,12 @@ visits <- sample.int(60, 10000, replace = TRUE)
 price <- round(runif(10000, 1, 90), 2)
 priced <- lm(response ~ group + visits + price)$qr$qr
 sizes(priced)
-identical(rws_unserialize(rws_serialize(priced, "compact")), priced)
+identical(rws_unserialize(rws_serialize(priced)), priced)
 ```
 
-Finding the steps again takes compact mode about as long as fitting the
-model did.
+Finding the steps again can take several times as long as factoring the
+model matrix did, so saving a workspace with large fits takes longer. Set the
+environment variable `RWS_QR=0` to skip the search.
 
 ## Measure file size and time
 

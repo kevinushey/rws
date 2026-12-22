@@ -37,4 +37,4 @@ RWS_TRANSPOSE,Transposed matrices,TRUE,TRUE,TRUE
 RWS_MATRIX_ROWS,Matrix row dictionaries,FALSE,TRUE,TRUE
 RWS_SHARED_DICTIONARIES,Shared numeric dictionaries,FALSE,TRUE,TRUE
 RWS_MATRIX_SELECTIONS,Matrix selections,FALSE,TRUE,TRUE
-RWS_QR,Replayed QR matrices,FALSE,FALSE,TRUE
+RWS_QR,Replayed QR matrices,FALSE,TRUE,TRUE

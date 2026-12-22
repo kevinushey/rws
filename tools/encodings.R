@@ -541,7 +541,13 @@ cases <- list(
     extra = no_derived
   ),
   case("transposed matrices", "balanced", "transpose", "RWS_TRANSPOSE"),
-  case("matrix row dictionary", "balanced", "qr", "RWS_MATRIX_ROWS"),
+  case(
+    "matrix row dictionary",
+    "balanced",
+    "qr",
+    "RWS_MATRIX_ROWS",
+    extra = c(RWS_QR = "0")
+  ),
   case("one-column row dictionary", "balanced", "fitted", "RWS_MATRIX_ROWS"),
   case("shared numeric dictionaries", "compact", "prices", "RWS_SHARED_DICTIONARIES"),
   case("wide matrices", "compact", "wide", "RWS_MATRIX_ROWS"),

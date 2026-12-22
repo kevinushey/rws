@@ -1,9 +1,8 @@
 # Replaying the QR matrix of a linear model
 
-Compact mode can store the QR matrix that `lm()` and `glm()` keep as the
+Balanced and compact modes can store the QR matrix that `lm()` and `glm()` keep as the
 model matrix it was computed from, and compute it again on read. Set
-`RWS_QR=0` to skip the trial, or `RWS_QR=1` to try it in balanced mode.
-Fast and uncompressed writes skip it. The reader always recognizes the
+`RWS_QR=0` to skip the trial. Fast and uncompressed writes skip it. The reader always recognizes the
 layout. Only a file that uses it sets feature bit 42, so older readers
 reject those files before restoring workspace bindings.
 
@@ -112,6 +111,12 @@ unknown, as one without an intercept that starts with four spline terms
 would be.
 
 The replay is written only if it is smaller than the ordinary blocks.
+Those are measured first, as far as the most that the replay can come
+to, and then the columns that the replay leaves as they are, until they
+bring it to what the ordinary blocks take. What the replayed columns
+take by themselves does not decide it: a column of two values packs into
+a bit an element by itself, and not in a block that it shares with a
+column that does not pack.
 A [row dictionary](matrix-rows.md), for the matrix or for all its values
 as one column, is written instead where that is smaller still.
 
@@ -215,8 +220,9 @@ with as many coefficients takes.
   the first can be replayed, and none pinned, took 13 seconds to save
   without the limit and takes 1.6 with it, against 0.01 without the
   trial.
-- The trial takes about as long as the factorization did. It is why
-  compact saves of the workspaces below take longer. It works in the
+- The trial took from half as long as `qr()` does on the same matrix, in
+  `electricity`, to five times as long, in `census_income` and
+  `baseball`. It is why saves of the workspaces below take longer. It works in the
   writer's scratch space, which is kept until the save ends: six doubles
   for each row, up to 8 MiB for the sample and its factorization, and
   80 kB a column for the rows that the scalars are settled on.
@@ -243,7 +249,8 @@ workspace. Times are the fastest of seven in-memory writes and reads.
 
 The other 21 workspaces came to the same bytes with both builds. Over
 all 28, compact mode went from 246,125,744 to 216,961,795 bytes, 11.8%
-less. Balanced mode wrote the same bytes as before for these seven. `diamonds` keeps
+less. Balanced mode, which did not try the replay
+by default then, wrote the same bytes as before for these seven. `diamonds` keeps
 its row dictionary: its predictors are a logarithm and the contrasts of
 an ordered factor, which no vector in the workspace holds, so only the
 intercept would be replayed.
@@ -346,6 +353,47 @@ own BLAS gives. The test of `tests/suite/test-qr.R` computes a fit of
 4,100 rows that starts with the 19 indicators of a factor, in R
 arithmetic, with its dot products summed in four lanes: it went from
 29,636 bytes to 18,605, against 18,604 for the same fit summed in order.
+
+Balanced mode has tried the replay by default since. At `63989a4f` it was
+compared with `RWS_QR=0` on the 29 workspaces, seven saves and loads
+each, two workspaces at a time. The files came to 192.0 MB instead of
+221.5, 13.3% less. The other 23 came to the same bytes.
+
+| Workspace | Bytes before | Bytes after | Saved | Save ms | Load ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `census_income` | 12,070,957 | 2,618,711 | 78.3% | 71 → 282 | 14 → 15 |
+| `flights` | 23,555,732 | 11,540,584 | 51.0% | 203 → 291 | 49 → 53 |
+| `electricity` | 1,851,449 | 992,719 | 46.4% | 36 → 48 | 3.0 → 4.1 |
+| `baseball` | 6,068,369 | 3,500,934 | 42.3% | 61 → 81 | 19 → 19 |
+| `flight_models` | 17,487,210 | 13,028,875 | 25.5% | 218 → 387 | 57 → 63 |
+| `health_survey` | 3,520,033 | 3,427,211 | 2.6% | 126 → 125 | 10 → 10 |
+
+That is 19 ms for each MiB saved, and 2.2% more time to save at the 95th
+percentile of the workspaces that it barely changes. Both are within what
+[the scorecard](codec-scorecard.md) proposes for balanced mode, 25 ms and
+3%. `diamonds` pays the most of those, 4% of its save: only the intercept
+of its fit can be replayed, which comes within 2% of the ordinary blocks,
+so both are measured in full before a row dictionary takes the matrix.
+
+On x86-64 Windows (AMD Ryzen 9 5950X, Rtools 45, gcc 14.2) the trial
+costs more. gcc at `-O2` makes vector code of a loop over rows only where
+it knows the count, and its C library takes a call for `nearbyint()`,
+which was half of the trial there. At `b8e50c77` the steps of a replay
+and the sums behind a column take four rows at a time, and a column is
+rounded to decimals without the call. Three of the workspaces then saved
+as follows, fastest of nine; before, with the replay, they took 860, 216
+and 243 ms.
+
+| Workspace | Save ms | Load ms |
+| --- | ---: | ---: |
+| `census_income` | 129 → 412 | 29 → 31 |
+| `baseball` | 91 → 146 | 25 → 27 |
+| `electricity` | 47 → 72 | 5.9 → 6.9 |
+
+That is 30 ms for each MiB saved, over the 25 that the scorecard
+proposes; the other workspaces were not measured there. Most of what is
+left is least squares, whose sums are added in order: adding them in
+lanes would be faster, and would find other scalars.
 
 To compare sizes in one build, write a fit with `RWS_QR=0` and again
 without it:

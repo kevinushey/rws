@@ -300,6 +300,9 @@ store sorted rows and an index that restores the original order. This can save
 space in fitted models. Comparing the two layouts takes extra time
 even when the ordinary layout wins. Balanced mode skips sorting if
 the ordinary blocks use less than two bits per value.
+For the QR matrix of a linear model, they can instead store the
+predictors it was computed from and repeat the computation when reading.
+Finding out how can take several times as long as the computation did.
 
 Savings depend on the data. The modes use Zstandard level 1.
 For eligible text and metadata, \code{"compact"} can also try level 6

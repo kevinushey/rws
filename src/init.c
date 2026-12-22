@@ -198,12 +198,13 @@ static SEXP r_rws_qr_exact(void)
 
 /* Sets the machine that the fused steps of a replay are computed as on: 0
    this one, 1 one whose processor has no FMA instructions, 2 one whose
-   fma() rounds twice. Returns what it was. */
+   fma() rounds twice, 3 one whose loops of four steps round the other way.
+   Returns what it was. */
 static SEXP r_rws_qr_test_machine(SEXP machine)
 {
   int value = Rf_asInteger(machine);
-  if (value < RWS_QR_THIS_MACHINE || value > RWS_QR_FMA_ROUNDS_TWICE)
-    Rf_error("'machine' must be 0, 1 or 2");
+  if (value < RWS_QR_THIS_MACHINE || value > RWS_QR_FOUR_ROUND_OTHERWISE)
+    Rf_error("'machine' must be 0, 1, 2 or 3");
 
   return Rf_ScalarInteger((int) rws_qr_test_machine((rws_qr_machine) value));
 }
