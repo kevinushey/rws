@@ -9,10 +9,11 @@ sharing and offers lossless compression.
 
 - **Shared objects.** A ggplot can share its data frame with another
   plot, and two models can share columns of the same data. Base R's
-  `save()` and `saveRDS()` can write ordinary vectors and lists many
-  times. rws writes a shared column once and restores it as one vector.
-  R still copies the column when you modify it in one data frame.
-  Changes to a shared environment remain visible through every reference.
+  `save()` and `saveRDS()` can write a shared vector or list once for
+  each reference to it. rws writes a shared column once and restores it
+  as one vector. R still copies the column when you modify it in one
+  data frame. Changes to a shared environment remain visible through
+  every reference.
 - **Separate copies.** With compression on, rws can also store matching
   data from independent vectors once. The vectors stay independent
   after loading.
