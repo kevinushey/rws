@@ -620,6 +620,26 @@ static void replay_steps(
     axpy(a, columns + l * stride + first, t[l], count);
 }
 
+/* Steps 'from' to k-1 on every row, a block of rows at a time. */
+static void replay_rows(
+  double* a,
+  size_t count,
+  const double* columns,
+  size_t stride,
+  size_t from,
+  size_t k,
+  const double* t,
+  axpy_fn axpy
+) {
+  if (from >= k)
+    return;
+
+  for (size_t first = 0; first < count; first += STEP_ROWS) {
+    size_t rows = count - first < STEP_ROWS ? count - first : STEP_ROWS;
+    replay_steps(a + first, first, rows, columns, stride, from, k, t, axpy);
+  }
+}
+
 static void replay_column(
   double* a,
   size_t count,
@@ -1532,6 +1552,11 @@ static size_t try_pins(qr_work* work, size_t k, bool fused, double reciprocal, d
  * has scalars. A BLAS that sums in another order can have taken another of
  * the doubles, and try_pins() lets the sampled rows choose.
  *
+ * Most rows allow only one, and a sum in order is the slowest part of a
+ * step, so it waits for a row that needs it. Until then the steps are run
+ * on the first p rows alone, which is all that pinning reads, and the rows
+ * below them catch up a block at a time.
+ *
  * Returns how many sampled rows the scalars get wrong, or SIZE_MAX if
  * they cannot be pinned, and sets 'misses' to how many of every row below
  * the first p they do. Those rows can be wrong where a BLAS rounds some
@@ -1551,7 +1576,7 @@ static size_t pinned_scalars(
   if (work->n_kept[fused] < k)
     return SIZE_MAX;
 
-  size_t rows = work->rows;
+  size_t rows = work->rows, p = work->columns;
   double* a = work->a;
   const double* kept = work->kept[fused];
   axpy_fn axpy = fused ? work->fused : axpy_separate;
@@ -1559,19 +1584,30 @@ static size_t pinned_scalars(
   memcpy(a, work->product, rows * sizeof(double));
 
   bool chosen = true;
+  size_t caught_up = 0; /* steps that the rows below the first p have had */
   for (size_t l = 0; l < k; l++) {
     const double* v = work->qr + l * rows;
-    double sum = dot(&kept[l], a + l, 1, 0);
-    sum = dot(v + l + 1, a + l + 1, rows - l - 1, sum);
-    if (!pin_scalar(a[l], kept[l], work->qr[k * rows + l], axpy, -sum / kept[l], &t[l], &work->first[l],
-                    &work->last[l]))
-      return SIZE_MAX;
-    chosen &= work->first[l] == work->last[l];
+    double left = work->qr[k * rows + l];
+    bool one = pin_scalar(a[l], kept[l], left, axpy, NAN, &t[l], &work->first[l], &work->last[l]) &&
+      work->first[l] == work->last[l];
+
+    /* the sum also says which zero a scalar of zero is */
+    if (!one || t[l] == 0) {
+      replay_rows(a + p, work->below, work->lower, rows, caught_up, l, t, axpy);
+      caught_up = l;
+      double sum = dot(&kept[l], a + l, 1, 0);
+      sum = dot(v + l + 1, a + l + 1, rows - l - 1, sum);
+      if (!pin_scalar(a[l], kept[l], left, axpy, -sum / kept[l], &t[l], &work->first[l], &work->last[l]))
+        return SIZE_MAX;
+      chosen &= work->first[l] == work->last[l];
+    }
+
     /* daxpy returns at once for a scalar of zero and a replay does not, so
        a zero whose sign the two leave apart fails the checks */
     axpy(a + l, &kept[l], t[l], 1);
-    axpy(a + l + 1, v + l + 1, t[l], rows - l - 1);
+    axpy(a + l + 1, v + l + 1, t[l], p - l - 1);
   }
+  replay_rows(a + p, work->below, work->lower, rows, caught_up, k, t, axpy);
 
   double reciprocal = plan->reciprocal[k];
   double diagonal = a[k];
