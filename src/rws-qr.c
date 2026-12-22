@@ -72,6 +72,10 @@ static bool valid_shape(uint64_t rows, uint64_t columns)
 
 /* ---- the steps, as both sides run them ---- */
 
+/* GCC at -O2 makes vector code of a loop only where it knows the count, so
+   the loops over rows take this many at a time, and the rest one by one. */
+#define LANES 4
+
 typedef void (*axpy_fn)(double* y, const double* x, double t, size_t n);
 
 /* Four steps in a row, on columns 'stride' doubles apart. A step works on
@@ -143,9 +147,14 @@ static unsigned int saved_registers(void)
 
 #ifdef RWS_QR_FMA_TARGET
 FUSED_TARGET
-static void axpy_fused_target(double* y, const double* x, double t, size_t n)
+static void axpy_fused_target(double* restrict y, const double* restrict x, double t, size_t n)
 {
-  for (size_t i = 0; i < n; i++)
+  size_t i = 0;
+  for (; i + LANES <= n; i += LANES) {
+    for (size_t j = 0; j < LANES; j++)
+      y[i + j] = FUSED_INSTRUCTION(t, x[i + j], y[i + j]);
+  }
+  for (; i < n; i++)
     y[i] = FUSED_INSTRUCTION(t, x[i], y[i]);
 }
 
@@ -157,7 +166,16 @@ static void axpy4_fused_target(double* restrict y, const double* x, size_t strid
   const double* x2 = x1 + stride;
   const double* x3 = x2 + stride;
   double t0 = t[0], t1 = t[1], t2 = t[2], t3 = t[3];
-  for (size_t i = 0; i < n; i++) {
+  size_t i = 0;
+  for (; i + LANES <= n; i += LANES) {
+    for (size_t j = 0; j < LANES; j++) {
+      double a = FUSED_INSTRUCTION(t0, x0[i + j], y[i + j]);
+      a = FUSED_INSTRUCTION(t1, x1[i + j], a);
+      a = FUSED_INSTRUCTION(t2, x2[i + j], a);
+      y[i + j] = FUSED_INSTRUCTION(t3, x3[i + j], a);
+    }
+  }
+  for (; i < n; i++) {
     double a = FUSED_INSTRUCTION(t0, x0[i], y[i]);
     a = FUSED_INSTRUCTION(t1, x1[i], a);
     a = FUSED_INSTRUCTION(t2, x2[i], a);
@@ -179,9 +197,14 @@ static bool has_fma(void)
   return (saved_registers() & 0x6) == 0x6;
 }
 #else
-static void axpy_fused(double* y, const double* x, double t, size_t n)
+static void axpy_fused(double* restrict y, const double* restrict x, double t, size_t n)
 {
-  for (size_t i = 0; i < n; i++)
+  size_t i = 0;
+  for (; i + LANES <= n; i += LANES) {
+    for (size_t j = 0; j < LANES; j++)
+      y[i + j] = fma(t, x[i + j], y[i + j]);
+  }
+  for (; i < n; i++)
     y[i] = fma(t, x[i], y[i]);
 }
 
@@ -192,7 +215,16 @@ static void axpy4_fused(double* restrict y, const double* x, size_t stride, cons
   const double* x2 = x1 + stride;
   const double* x3 = x2 + stride;
   double t0 = t[0], t1 = t[1], t2 = t[2], t3 = t[3];
-  for (size_t i = 0; i < n; i++) {
+  size_t i = 0;
+  for (; i + LANES <= n; i += LANES) {
+    for (size_t j = 0; j < LANES; j++) {
+      double a = fma(t0, x0[i + j], y[i + j]);
+      a = fma(t1, x1[i + j], a);
+      a = fma(t2, x2[i + j], a);
+      y[i + j] = fma(t3, x3[i + j], a);
+    }
+  }
+  for (; i < n; i++) {
     double a = fma(t0, x0[i], y[i]);
     a = fma(t1, x1[i], a);
     a = fma(t2, x2[i], a);
@@ -477,16 +509,24 @@ static double dot_fused_soft(const double* x, const double* y, size_t n, double 
 #elif defined(__GNUC__)
 __attribute__((optimize("fp-contract=off")))
 #endif
-static void axpy_separate(double* y, const double* x, double t, size_t n)
+static void axpy_separate(double* restrict y, const double* restrict x, double t, size_t n)
 {
   double product[256];
-  for (size_t start = 0; start < n; start += 256) {
-    size_t count = n - start < 256 ? n - start : 256;
-    for (size_t i = 0; i < count; i++)
+  size_t start = 0;
+
+  /* whole blocks, whose count GCC knows: see LANES */
+  for (; start + 256 <= n; start += 256) {
+    for (size_t i = 0; i < 256; i++)
       product[i] = t * x[start + i];
-    for (size_t i = 0; i < count; i++)
+    for (size_t i = 0; i < 256; i++)
       y[start + i] += product[i];
   }
+
+  size_t count = n - start;
+  for (size_t i = 0; i < count; i++)
+    product[i] = t * x[start + i];
+  for (size_t i = 0; i < count; i++)
+    y[start + i] += product[i];
 }
 
 /* As above, but with products that are not kept in memory, so a compiler
@@ -502,7 +542,20 @@ static void axpy4_separate(double* restrict y, const double* x, size_t stride, c
   const double* x2 = x1 + stride;
   const double* x3 = x2 + stride;
   double t0 = t[0], t1 = t[1], t2 = t[2], t3 = t[3];
-  for (size_t i = 0; i < n; i++) {
+  size_t i = 0;
+  for (; i + LANES <= n; i += LANES) {
+    for (size_t j = 0; j < LANES; j++) {
+      double p0 = t0 * x0[i + j];
+      double p1 = t1 * x1[i + j];
+      double p2 = t2 * x2[i + j];
+      double p3 = t3 * x3[i + j];
+      double a = y[i + j] + p0;
+      a = a + p1;
+      a = a + p2;
+      y[i + j] = a + p3;
+    }
+  }
+  for (; i < n; i++) {
     double p0 = t0 * x0[i];
     double p1 = t1 * x1[i];
     double p2 = t2 * x2[i];
