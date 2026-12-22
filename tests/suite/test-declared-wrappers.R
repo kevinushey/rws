@@ -121,7 +121,10 @@ test_that("a class that terra has no method for is one whose wrapper fails", {
     extent = item(1, "SpatExtent"),
     raster = item(1, "SpatRaster")
   ))))
-  expect_match(result$warnings, "class 'SpatExtent' in 'extent', so it was saved as it is: no method")
+  expect_identical(
+    result$warnings,
+    "rws: cannot wrap an object of class 'SpatExtent' in 'extent', so it was saved as it is: no method"
+  )
   target <- new.env()
   rws_load(file, target)
   expect_identical(target$extent, item(1, "SpatExtent"))
@@ -384,7 +387,10 @@ test_that("a wrap method that fails can have loaded a package that others need",
   # one inside of what it fails for, and one after it
   first <- structure(list(item(1, "rws_other")), class = "rws_item")
   result <- with_warnings(rws_save(file, list2env(list(a = first, b = item(1, "rws_other")))))
-  expect_match(result$warnings, "in 'a', so it was saved as it is: but not this")
+  expect_identical(
+    result$warnings,
+    "rws: cannot wrap an object of class 'rws_item' in 'a', so it was saved as it is: but not this"
+  )
   target <- new.env()
   rws_load(file, target)
   expect_identical(target$a, structure(list("found"), class = "rws_item"))
@@ -417,7 +423,8 @@ test_that("an object that holds one that cannot be unwrapped is left wrapped too
     result <- with_warnings(rws_load(file, target))
     expect_identical(calls, 0L)
     expect_identical(target$held, list(inside = list(packed = 1)))
-    expect_match(result$warnings[[length(result$warnings)]], "class 'rws_outer' in 'held'.*holds another object")
+    expect_identical(length(result$warnings), 2L)
+    expect_match(result$warnings[[2L]], "class 'rws_outer' in 'held'.*holds another object")
   }
 
   # one without it is unwrapped as ever
