@@ -245,7 +245,7 @@ test_that("steps whose scalar is zero are pinned among steps that are not", {
   # each reflection takes the sum for its own length, then one for each
   # column after it, whose scalar is zero where the sum is
   reflection <- rep(1:6, 6:1)
-  column <- sequence(6:1, 1:6)
+  column <- sequence(6:1) + reflection - 1L
   expect_identical(sums[column == 2L & reflection < 2L] == 0, TRUE)
   expect_identical(sums[column == 4L & reflection < 4L] == 0, c(FALSE, TRUE, FALSE))
 
