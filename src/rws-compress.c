@@ -2182,7 +2182,8 @@ static bool replay_measured(rws_writer* w, const void* data, size_t n, unsigned 
      rws_writer_before_callback() */
   if (m->polled)
     rws_writer_poll(w);
-  rws_writer_progress(w, n);
+  for (size_t offset = 0; offset < n; offset += RWS_BLOCK_SIZE)
+    rws_writer_progress(w, n - offset < RWS_BLOCK_SIZE ? n - offset : RWS_BLOCK_SIZE);
   if (!m->complete)
     return false;
 

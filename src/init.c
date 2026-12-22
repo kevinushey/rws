@@ -510,9 +510,10 @@ static SEXP replay_body(void* data)
   rws_write_object(w, call->object);
   rws_put_u8(w, RWS_END);
 
-  SEXP result = PROTECT(Rf_allocVector(VECSXP, 2));
+  SEXP result = PROTECT(Rf_allocVector(VECSXP, 3));
   SET_VECTOR_ELT(result, 0, rws_writer_commit_memory(w));
   SET_VECTOR_ELT(result, 1, Rf_ScalarReal((double) w->measured.replayed));
+  SET_VECTOR_ELT(result, 2, Rf_ScalarReal((double) w->unpolled));
   UNPROTECT(1);
   return result;
 }
@@ -523,8 +524,9 @@ static void replay_cleanup(void* data, Rboolean jump)
   rws_writer_close(&call->writer);
 }
 
-/* What rws_serialize() makes of an object, and how many bytes of its
-   vectors it wrote as the blocks that measuring them had made. It keeps
+/* What rws_serialize() makes of an object, how many bytes of its vectors
+   it wrote as the blocks that measuring them had made, and how many bytes
+   it has written since it was last due to look for an interrupt. It keeps
    at most 'limit' bytes of blocks for a vector, or as many as
    rws_serialize() does if that is 0. A header takes more than one byte,
    so with a limit of 1 it makes every block again. */

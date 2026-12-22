@@ -12,6 +12,8 @@ replayed_size <- function(x, compress, limit = 0) {
   expect_identical(again[[2L]], 0)
   # not expect_identical(), which would print megabytes of bytes that differ
   expect_true(identical(replayed[[1L]], again[[1L]]))
+  # and the next look for an interrupt is due where it would have been
+  expect_identical(replayed[[3L]], again[[3L]])
   expect_true(identical(replayed[[1L]], rws_serialize(x, compress = compress)))
   expect_identical(rws_unserialize(replayed[[1L]]), x)
   replayed[[2L]]
@@ -57,6 +59,29 @@ test_that("writing measured blocks looks for an interrupt", {
   expect_identical(taken, 1)
   expect_false(result[[2L]])
   expect_true(identical(result[[1L]], rws_serialize(x, "compact")))
+
+  # 24 MiB, where a look is due after every 16
+  x <- matrix(sample(0:1, 6 * 2^20, TRUE), ncol = 32L)
+  expect_identical(replayed_size(x, "balanced"), 24 * 2^20)
+})
+
+test_that("measured blocks do to the text around them what blocks made again do", {
+  scope_envvars(compression_switches)
+  set.seed(9)
+  hex <- function(n) paste(sprintf("%02x", as.integer(random_raw(n))), collapse = "")
+  a <- hex(30000)
+  b <- hex(30000)
+  between <- function(x) list(a, substr(b, 1, 12000), x, substr(b, 1, 14000), paste0(b, b))
+
+  # Text after blocks with filters can refer to the text before them, but
+  # not past a block without one, here among the halves of a split block:
+  # see pass_prefix_run().
+  packed <- matrix(as.numeric(sample.int(3000L, 65536L, TRUE)), ncol = 2L)
+  split <- c(as.numeric(sample.int(20000L, 16384L, TRUE)), random_doubles(16384L))
+  expect_identical(replayed_size(between(packed), "compact"), 2^19)
+  expect_true(has_feature(rws_serialize(between(packed), "compact"), "prefix_runs"))
+  expect_identical(replayed_size(between(split), "compact"), 2^18)
+  expect_false(has_feature(rws_serialize(between(split), "compact"), "prefix_runs"))
 })
 
 test_that("measured blocks keep their predictors, constants and features", {
