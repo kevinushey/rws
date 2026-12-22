@@ -1137,6 +1137,24 @@ static void product_column(const double* qr, const qr_plan* plan, size_t k, doub
   add_columns(out + columns, qr + columns, rows, rows - columns, k + 1, c);
 }
 
+/* nearbyint() as R runs: to the nearest whole number, and to the even one
+   of two as near. The C library of Rtools takes a call and 35 ns for it,
+   twice a row, which was half of what the trial took on Windows. */
+static inline double nearest_whole(double x)
+{
+#if defined(__aarch64__) || defined(__SSE4_1__)
+  /* one instruction, which the sum below takes longer than */
+  return nearbyint(x);
+#else
+  /* doubles of this size and more have no bits below one */
+  const double whole = 0x1p52;
+  double size = fabs(x);
+  if (!(size < whole))
+    return x;
+  return copysign((size + whole) - whole, x);
+#endif
+}
+
 /* Round each of the last 'n' elements to a whole number of the largest
    power of ten, down to 10^-SNAP_DIGITS, that all of them are near one of.
    The 'before' elements ahead of them are rounded to it too, near or not:
@@ -1160,7 +1178,7 @@ static bool snap(double* x, size_t before, size_t n)
     size_t i = before;
     for (; i < before + n; i++) {
       double scaled = x[i] * power;
-      if (!(fabs(scaled - nearbyint(scaled)) <= tolerance))
+      if (!(fabs(scaled - nearest_whole(scaled)) <= tolerance))
         break;
     }
     if (i < before + n)
@@ -1168,7 +1186,7 @@ static bool snap(double* x, size_t before, size_t n)
 
     /* adding zero makes a negative zero positive */
     for (i = 0; i < before + n; i++)
-      x[i] = nearbyint(x[i] * power) / power + 0.0;
+      x[i] = nearest_whole(x[i] * power) / power + 0.0;
     return true;
   }
   return false;
