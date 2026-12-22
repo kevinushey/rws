@@ -91,18 +91,18 @@ on, every release will read files saved by earlier releases.
 We analyzed delays on flights leaving New York in 2013. The workspace
 includes the data, two ggplots and two linear models. Compared with
 base R's `save.image()` and `load()`, rws with its default balanced
-compression saved this workspace **about 46× faster**, loaded it
-**26× faster** and wrote a **76% smaller file**.
+compression saved this workspace **about 33× faster**, loaded it
+**25× faster** and wrote an **88% smaller file**.
 
 | Method | Save | Load | File size | Sharing after loading |
 |:-------|-----:|-----:|----------:|:---------------------:|
-| `save.image()` | 9.169 s | 1.252 s | 100.12 MB | No |
-| qs2 (default) | 0.855 s | 0.488 s | 95.35 MB | No |
-| qs2 (4 threads) | 0.281 s | 0.311 s | 95.35 MB | No |
-| qs2 (4 threads, level 22) | 21.419 s | 0.324 s | 73.83 MB | No |
-| `rws_save(compress = "fast")` | 0.147 s | 0.069 s | 65.11 MB | Yes |
-| `rws_save(compress = "balanced")` | 0.200 s | 0.048 s | 23.56 MB | Yes |
-| `rws_save(compress = "compact")` | 1.437 s | 0.214 s | 8.11 MB | Yes |
+| `save.image()` | 9.406 s | 1.288 s | 100.12 MB | No |
+| qs2 (default) | 0.862 s | 0.500 s | 95.35 MB | No |
+| qs2 (4 threads) | 0.284 s | 0.318 s | 95.35 MB | No |
+| qs2 (4 threads, level 22) | 21.411 s | 0.325 s | 73.83 MB | No |
+| `rws_save(compress = "fast")` | 0.158 s | 0.071 s | 65.11 MB | Yes |
+| `rws_save(compress = "balanced")` | 0.288 s | 0.052 s | 11.54 MB | Yes |
+| `rws_save(compress = "compact")` | 1.335 s | 0.211 s | 8.11 MB | Yes |
 
 Times are medians of three runs on an Apple silicon Mac with R 4.6.1
 and qs2 0.5.0. Each method used one thread unless noted. We loaded the
@@ -115,7 +115,7 @@ wrote 38.63 MB. In a separate run, writing the 410 MB uncompressed
 one thread) took 66.4 s and produced a 36.45 MB file. The smallest
 archive we made from the same `.RData` file was 32.73 MB with 7-Zip
 (LZMA2, 256 MiB dictionary). In compact mode, rws wrote **8.11 MB
-in 1.44 s**, about a quarter of that size.
+in 1.34 s**, about a quarter of that size.
 
 To reproduce the table, use R 4.1 or later, install rws and run the
 following command from the repository root. The script installs any
