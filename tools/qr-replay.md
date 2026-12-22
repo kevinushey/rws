@@ -214,8 +214,9 @@ with as many coefficients takes.
   the first can be replayed, and none pinned, took 13 seconds to save
   without the limit and takes 1.6 with it, against 0.01 without the
   trial.
-- The trial takes about as long as the factorization did. It is why
-  saves of the workspaces below take longer. It works in the
+- The trial took from half as long as `qr()` does on the same matrix, in
+  `electricity`, to five times as long, in `census_income` and
+  `baseball`. It is why saves of the workspaces below take longer. It works in the
   writer's scratch space, which is kept until the save ends: six doubles
   for each row, up to 8 MiB for the sample and its factorization, and
   80 kB a column for the rows that the scalars are settled on.
@@ -347,25 +348,25 @@ own BLAS gives. The test of `tests/suite/test-qr.R` computes a fit of
 arithmetic, with its dot products summed in four lanes: it went from
 29,636 bytes to 18,605, against 18,604 for the same fit summed in order.
 
-Balanced mode has tried the replay by default since. At `ebe75971` it was
+Balanced mode has tried the replay by default since. At `6c033a6e` it was
 compared with `RWS_QR=0` on the 29 workspaces, seven saves and loads
 each, two workspaces at a time. The files came to 192.0 MB instead of
 221.5, 13.3% less. The other 23 came to the same bytes.
 
 | Workspace | Bytes before | Bytes after | Saved | Save ms | Load ms |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| `census_income` | 12,070,957 | 2,618,711 | 78.3% | 71 → 401 | 14 → 17 |
-| `flights` | 23,555,732 | 11,540,584 | 51.0% | 201 → 394 | 48 → 56 |
-| `electricity` | 1,851,449 | 992,719 | 46.4% | 34 → 63 | 2.9 → 4.6 |
-| `baseball` | 6,068,369 | 3,500,934 | 42.3% | 58 → 88 | 17 → 17 |
-| `flight_models` | 17,487,210 | 13,028,875 | 25.5% | 210 → 439 | 55 → 63 |
-| `health_survey` | 3,520,033 | 3,427,211 | 2.6% | 122 → 124 | 10 → 10 |
+| `census_income` | 12,070,957 | 2,618,711 | 78.3% | 69 → 271 | 13 → 14 |
+| `flights` | 23,555,732 | 11,540,584 | 51.0% | 199 → 284 | 47 → 52 |
+| `electricity` | 1,851,449 | 992,719 | 46.4% | 33 → 43 | 2.7 → 3.8 |
+| `baseball` | 6,068,369 | 3,500,934 | 42.3% | 56 → 75 | 16 → 17 |
+| `flight_models` | 17,487,210 | 13,028,875 | 25.5% | 210 → 373 | 55 → 61 |
+| `health_survey` | 3,520,033 | 3,427,211 | 2.6% | 123 → 124 | 9.8 → 9.7 |
 
-That is 30 ms for each MiB saved, against the 25 that
-[the scorecard](codec-scorecard.md) proposes for balanced mode, and
-4.8% more time to save at the 95th percentile of the workspaces that it
-barely changes, against 3%. The trial cost `diamonds` and `livestock` 5%
-of their save and saved nothing.
+That is 18 ms for each MiB saved, within the 25 that
+[the scorecard](codec-scorecard.md) proposes for balanced mode, but
+4.2% more time to save at the 95th percentile of the workspaces that it
+barely changes, over the 3% it proposes. The trial cost `diamonds` 5% of
+its save and `livestock` 6%, and saved nothing.
 
 To compare sizes in one build, write a fit with `RWS_QR=0` and again
 without it:

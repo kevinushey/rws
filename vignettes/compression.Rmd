@@ -178,8 +178,8 @@ sizes(priced)
 identical(rws_unserialize(rws_serialize(priced)), priced)
 ```
 
-Finding the steps again can take about as long as fitting the model
-did, so saving a workspace with large fits takes longer. Set the
+Finding the steps again can take several times as long as factoring the
+model matrix did, so saving a workspace with large fits takes longer. Set the
 environment variable `RWS_QR=0` to skip the search.
 
 ## Measure file size and time
