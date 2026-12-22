@@ -141,7 +141,11 @@ static void materialize_keys(rws_histories* histories, rws_keys* key)
 
 void rws_snapshot_keys(rws_histories* histories)
 {
+  /* a writer with the full history converts each key as it writes it */
   rws_key_history* history = &histories->lookup;
+  if (!history->sampled && !histories->lenders)
+    return;
+
   unsigned slots = history->sampled ? SAMPLE_KEYS : RWS_KEY_COLUMNS;
   for (unsigned i = 0; i < slots; i++)
     materialize_keys(histories, &history->keys[i]);
