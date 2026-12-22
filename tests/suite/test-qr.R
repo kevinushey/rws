@@ -916,11 +916,16 @@ test_that("the shape, flags, columns and corrections of a replayed matrix are ch
     expect_error(rws_unserialize(qr_stream(2, rows = 2050, scales = scales)), "invalid QR matrix scales")
   }
 
-  # what is left of the stream is not enough for the columns
-  short <- qr_stream()
-  short <- short[seq_len(length(short) - digest_size - 9L)]
-  short[length(file_header(short)) + 1L] <- as.raw(as.integer(short[length(file_header(short)) + 1L]) - 9L)
-  expect_error(rws_unserialize(with_digest(short)))
+  # A stream that ends before the hash of the matrix, after part of the hash,
+  # and inside the last column, with that column's count of corrections and
+  # its last element gone.
+  whole <- without_digest(qr_stream())
+  at <- length(file_header(whole)) + 1L
+  for (missing in c(9L, 5L, 18L)) {
+    short <- whole[seq_len(length(whole) - missing)]
+    short[at] <- as.raw(as.integer(short[at]) - missing)
+    expect_error(rws_unserialize(with_digest(short)), "unexpected end")
+  }
 })
 
 # 'n' doubles of random signs and mantissas, times powers of two from

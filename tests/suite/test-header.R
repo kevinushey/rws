@@ -140,9 +140,10 @@ test_that("the header names the versions of rws and R that wrote it", {
       expect_error(rws_unserialize(replaced(short)), "invalid writer version")
   }
 
-  # A file that ends among the versions. The digest of one in memory is
-  # checked before them.
-  writeBin(bytes[seq_len(end + 4L)], file)
+  # a stream that ends among the versions, with the digest of what it has
+  short <- with_digest(bytes[seq_len(end + 4L)])
+  writeBin(short, file)
+  expect_error(rws_unserialize(short), "unexpected end of input")
   expect_error(rws_read(file), "unexpected end of input")
 })
 

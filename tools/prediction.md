@@ -157,7 +157,7 @@ doubles remain available to the other trials and to later columns.
 Method 6 uses the adjacent predictor's 16-byte header with three zero
 key bytes and the decimal exponent (1 through 9) in place of the stride.
 The reader divides each restored integer by that power of ten. The
-same exact division check as for decimal packing applies. Bit 52 permits
+same exact division check as for decimal packing applies. Bit 29 permits
 the method without activating the reader's key history.
 Set `RWS_DECIMAL_PREDICTION=0` to skip this trial.
 
