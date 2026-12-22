@@ -1125,13 +1125,23 @@ static void add_columns(double* restrict out, const double* columns, size_t stri
       const double* c = b + stride;
       const double* d = c + stride;
       double ta = times[l], tb = times[l + 1], tc = times[l + 2], td = times[l + 3];
-      for (size_t i = 0; i < rows; i++)
+      size_t i = 0;
+      for (; i + LANES <= rows; i += LANES) {
+        for (size_t j = 0; j < LANES; j++)
+          y[i + j] += (ta * a[i + j] + tb * b[i + j]) + (tc * c[i + j] + td * d[i + j]);
+      }
+      for (; i < rows; i++)
         y[i] += (ta * a[i] + tb * b[i]) + (tc * c[i] + td * d[i]);
     }
     for (; l < k; l++) {
       const double* a = columns + l * stride + first;
       double ta = times[l];
-      for (size_t i = 0; i < rows; i++)
+      size_t i = 0;
+      for (; i + LANES <= rows; i += LANES) {
+        for (size_t j = 0; j < LANES; j++)
+          y[i + j] += ta * a[i + j];
+      }
+      for (; i < rows; i++)
         y[i] += ta * a[i];
     }
   }
