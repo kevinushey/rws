@@ -843,13 +843,15 @@ typedef struct qr_plan {
   double* aux;        /* per column: the leading element of its reflection */
   double* reciprocal; /* per column: what its last step multiplies by, or 0 */
   double* scalars;    /* column k's are the k from scalars + k * columns */
+  double* product;    /* column k of Q R as multiples of the reflections: the k + 1
+                         from product + k * columns, once the trial has wanted them */
   double* scale;      /* if scaled, per row: about right for the first p, which only
                          model_column() divides by, and exact below them */
 } qr_plan;
 
 static size_t plan_size(size_t rows, size_t columns)
 {
-  return sizeof(qr_plan) + (columns * (2 + columns) + rows) * sizeof(double) + columns;
+  return sizeof(qr_plan) + (columns * (2 + 2 * columns) + rows) * sizeof(double) + columns;
 }
 
 static qr_plan* plan_at(void* space, size_t rows, size_t columns)
@@ -860,7 +862,8 @@ static qr_plan* plan_at(void* space, size_t rows, size_t columns)
   plan->aux = (double*) (plan + 1);
   plan->reciprocal = plan->aux + columns;
   plan->scalars = plan->reciprocal + columns;
-  plan->scale = plan->scalars + columns * columns;
+  plan->product = plan->scalars + columns * columns;
+  plan->scale = plan->product + columns * columns;
   plan->kinds = (uint8_t*) (plan->scale + rows);
   return plan;
 }
@@ -889,30 +892,107 @@ static bool reflections(const double* qr, size_t rows, size_t columns, double* a
   return true;
 }
 
-/* Column k of Q R, the matrix that was factored, to within rounding. */
-static void product_column(const double* qr, size_t rows, const double* aux, size_t k, double* out)
+/* The loops below only have to come near a column of Q R, or to a solution
+   that is then checked, so they sum in lanes and in any order. */
+
+/* sums[l] += the dot product of 'x' and column l, for each l < k. The
+   columns start at 'columns' and are 'stride' doubles apart. */
+static void add_dots(const double* x, const double* columns, size_t stride, size_t n, size_t k, double* sums)
 {
-  memset(out, 0, rows * sizeof(double));
-  memcpy(out, qr + k * rows, (k + 1) * sizeof(double));
+  for (size_t first = 0; first < n; first += STEP_ROWS) {
+    size_t rows = n - first < STEP_ROWS ? n - first : STEP_ROWS;
+    const double* a = x + first;
+    for (size_t l = 0; l < k; l++) {
+      const double* v = columns + l * stride + first;
+      double lanes[8] = { 0 };
+      size_t i = 0;
+      for (; i + 8 <= rows; i += 8) {
+        for (size_t j = 0; j < 8; j++)
+          lanes[j] += a[i + j] * v[i + j];
+      }
+      for (; i < rows; i++)
+        lanes[0] += a[i] * v[i];
+      sums[l] += ((lanes[0] + lanes[1]) + (lanes[2] + lanes[3])) + ((lanes[4] + lanes[5]) + (lanes[6] + lanes[7]));
+    }
+  }
+}
+
+/* out += times[l] * column l, for each l < k. */
+static void add_columns(double* restrict out, const double* columns, size_t stride, size_t n, size_t k, const double* times)
+{
+  for (size_t first = 0; first < n; first += STEP_ROWS) {
+    size_t rows = n - first < STEP_ROWS ? n - first : STEP_ROWS;
+    double* restrict y = out + first;
+    size_t l = 0;
+    for (; l + 4 <= k; l += 4) {
+      const double* a = columns + l * stride + first;
+      const double* b = a + stride;
+      const double* c = b + stride;
+      const double* d = c + stride;
+      double ta = times[l], tb = times[l + 1], tc = times[l + 2], td = times[l + 3];
+      for (size_t i = 0; i < rows; i++)
+        y[i] += (ta * a[i] + tb * b[i]) + (tc * c[i] + td * d[i]);
+    }
+    for (; l < k; l++) {
+      const double* a = columns + l * stride + first;
+      double ta = times[l];
+      for (size_t i = 0; i < rows; i++)
+        y[i] += ta * a[i];
+    }
+  }
+}
+
+/*
+ * Column k of Q R as multiples of the reflections, added to that column of
+ * R. Applying reflection l, from the last to the first, adds the multiple
+ *
+ *   c[l] = -dot(v[l], R[, k] + sum of c[m] * v[m] over l < m <= k) / v[l][l]
+ *
+ * of it, which takes only the products of the reflections with each other.
+ * Those are kept in 'cross', where v[l] . v[m] is at [m * columns + l] for
+ * l < m, and has to hold the columns before k.
+ */
+static void product_multiples(const double* qr, size_t rows, size_t columns, const double* aux, size_t k,
+                              double* cross, double* c)
+{
+  const double* r = qr + k * rows;
+  double* with = cross + k * columns;
+  memset(with, 0, k * sizeof(double));
+  add_dots(r + columns, qr + columns, rows, rows - columns, k, with);
+  for (size_t l = 0; l < k; l++) {
+    const double* v = qr + l * rows;
+    double sum = v[k] * aux[k];
+    for (size_t i = k + 1; i < columns; i++)
+      sum += v[i] * r[i];
+    with[l] += sum;
+  }
 
   for (size_t l = k + 1; l-- > 0;) {
     const double* v = qr + l * rows;
-    double sums[4] = { aux[l] * out[l], 0, 0, 0 };
-    size_t i = l + 1;
-    for (; i + 4 <= rows; i += 4) {
-      sums[0] += v[i] * out[i];
-      sums[1] += v[i + 1] * out[i + 1];
-      sums[2] += v[i + 2] * out[i + 2];
-      sums[3] += v[i + 3] * out[i + 3];
-    }
-    for (; i < rows; i++)
-      sums[0] += v[i] * out[i];
-
-    double t = -((sums[0] + sums[1]) + (sums[2] + sums[3])) / aux[l];
-    out[l] += t * aux[l];
-    for (i = l + 1; i < rows; i++)
-      out[i] += t * v[i];
+    double sum = aux[l] * r[l];
+    for (size_t i = l + 1; i <= k; i++)
+      sum += v[i] * r[i];
+    for (size_t m = l + 1; m <= k; m++)
+      sum += cross[m * columns + l] * c[m];
+    c[l] = -sum / aux[l];
   }
+}
+
+/* Column k of Q R, the matrix that was factored, to within rounding. */
+static void product_column(const double* qr, const qr_plan* plan, size_t k, double* out)
+{
+  size_t rows = plan->rows, columns = plan->columns;
+  const double* c = plan->product + k * columns;
+  memset(out, 0, rows * sizeof(double));
+  memcpy(out, qr + k * rows, (k + 1) * sizeof(double));
+
+  for (size_t l = 0; l <= k; l++) {
+    const double* v = qr + l * rows;
+    out[l] += c[l] * plan->aux[l];
+    for (size_t i = l + 1; i < columns; i++)
+      out[i] += c[l] * v[i];
+  }
+  add_columns(out + columns, qr + columns, rows, rows - columns, k + 1, c);
 }
 
 /* Round each of the last 'n' elements to a whole number of the largest
@@ -1094,6 +1174,8 @@ typedef struct qr_work {
   double* product;      /* rows: a column of the model matrix */
   double* a;            /* below: a replayed column; in a trial every row, for pinned_scalars() first */
   double* square;       /* columns by columns: the first p rows, then the scalars */
+  double* cross;        /* columns by columns, in a trial: see product_multiples() */
+  size_t n_products;    /* how many leading columns the plan has the multiples of */
   double* other;        /* below: one replayed with the other scales */
   double* low;          /* below: the least scale of each row */
   double* high;         /* below: the greatest */
@@ -1166,6 +1248,7 @@ static size_t work_layout(qr_work* work, uint8_t* base, bool search)
     return used;
 
   work->other = carve(base, &used, below, sizeof(double));
+  work->cross = carve(base, &used, columns * columns, sizeof(double));
   work->low = carve(base, &used, below, sizeof(double));
   work->high = carve(base, &used, below, sizeof(double));
   work->sampled = carve(base, &used, sample * columns, sizeof(double));
@@ -1734,6 +1817,18 @@ static size_t column_scalars(qr_work* work, const qr_plan* plan, size_t k, bool 
   return found;
 }
 
+/* Column k of Q R in 'product'. A write has the multiples of each column it
+   replays from the trial. */
+static void plan_product(qr_work* work, const qr_plan* plan, size_t k)
+{
+  if (work->cross != NULL) {
+    for (; work->n_products <= k; work->n_products++)
+      product_multiples(work->qr, work->rows, work->columns, plan->aux, work->n_products, work->cross,
+                        plan->product + work->n_products * work->columns);
+  }
+  product_column(work->qr, plan, k, work->product);
+}
+
 /*
  * Column k of the model matrix in 'product', every row of it, from that
  * column of Q R: as it is, or with each row divided by its scale. Returns
@@ -1745,7 +1840,7 @@ static bool model_column(qr_work* work, const qr_plan* plan, size_t k, const dou
 {
   size_t p = work->columns;
   double* x = work->product;
-  product_column(work->qr, work->rows, plan->aux, k, x);
+  plan_product(work, plan, k);
   if (scale != NULL) {
     for (size_t i = 0; i < p; i++)
       x[i] /= plan->scale[i];
@@ -1859,7 +1954,7 @@ static bool scaled_fit(qr_work* work, qr_plan* plan)
   /* Decimals are not scales. An earlier vector may be: the square roots
      of the weights, which the columns after this one then tell from a
      predictor. */
-  product_column(work->qr, work->rows, plan->aux, 0, work->product);
+  plan_product(work, plan, 0);
   if (snap(work->product, work->columns, work->below))
     return false;
 
