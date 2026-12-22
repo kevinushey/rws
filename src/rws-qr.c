@@ -840,6 +840,7 @@ typedef struct qr_plan {
   size_t rows, columns;
   bool fused, scaled;
   uint8_t* kinds;     /* per column */
+  uint8_t* matched;   /* per column: whether its replay got every row right */
   double* aux;        /* per column: the leading element of its reflection */
   double* reciprocal; /* per column: what its last step multiplies by, or 0 */
   double* scalars;    /* column k's are the k from scalars + k * columns */
@@ -851,7 +852,7 @@ typedef struct qr_plan {
 
 static size_t plan_size(size_t rows, size_t columns)
 {
-  return sizeof(qr_plan) + (columns * (2 + 2 * columns) + rows) * sizeof(double) + columns;
+  return sizeof(qr_plan) + (columns * (2 + 2 * columns) + rows) * sizeof(double) + 2 * columns;
 }
 
 static qr_plan* plan_at(void* space, size_t rows, size_t columns)
@@ -865,6 +866,7 @@ static qr_plan* plan_at(void* space, size_t rows, size_t columns)
   plan->product = plan->scalars + columns * columns;
   plan->scale = plan->product + columns * columns;
   plan->kinds = (uint8_t*) (plan->scale + rows);
+  plan->matched = plan->kinds + columns;
   return plan;
 }
 
@@ -2065,10 +2067,12 @@ static size_t plan_qr(rws_writer* w, qr_plan* plan, qr_work* work, const bool ex
         continue;
       }
 
-      if (misses != 0 && replay_plan(plan, work, k, NULL, work->a) > below / CORRECTION_SHARE)
+      size_t wrong = misses == 0 ? 0 : replay_plan(plan, work, k, NULL, work->a);
+      if (wrong > below / CORRECTION_SHARE)
         continue;
 
       plan->kinds[k] = RWS_QR_REPLAYED;
+      plan->matched[k] = wrong == 0;
       replayed++;
       size += column_cost(work);
       size += misses == 0 ? corrections_size(NULL, NULL, 0)
@@ -2085,12 +2089,15 @@ static size_t plan_qr(rws_writer* w, qr_plan* plan, qr_work* work, const bool ex
       if (plan->kinds[k] != RWS_QR_REPLAYED)
         continue;
 
-      if (!model_column(work, plan, k, exact) ||
-          replay_plan(plan, work, k, exact, work->a) > below / CORRECTION_SHARE) {
+      size_t wrong = SIZE_MAX;
+      if (model_column(work, plan, k, exact))
+        wrong = replay_plan(plan, work, k, exact, work->a);
+      if (wrong > below / CORRECTION_SHARE) {
         plan->kinds[k] = RWS_QR_RAW;
         replayed--;
         continue;
       }
+      plan->matched[k] = wrong == 0;
       size += column_cost(work) + corrections_size(work->a, work->lower + k * rows, below);
     }
   }
@@ -2221,6 +2228,11 @@ void rws_write_qr(rws_writer* w, const double* qr, size_t n, size_t rows)
     predict_column(&work);
     put_doubles(w, work.product, rows);
     memset(&w->prediction, 0, sizeof(w->prediction));
+
+    if (plan->matched[k]) {
+      rws_put_varint(w, 0);
+      continue;
+    }
 
     size_t wrong = replay_plan(plan, &work, k, scale, work.a);
     rws_put_varint(w, wrong);
