@@ -317,12 +317,12 @@ static SEXP find_cell(SEXP cells, SEXP sym)
 static SEXP plain_value(SEXP sym, SEXP env)
 {
   SEXP cell = NULL;
-  SEXP table = HASHTAB(env);
-  if (table == R_NilValue) {
+  SEXP chains = HASHTAB(env);
+  if (chains == R_NilValue) {
     cell = find_cell(FRAME(env), sym);
   } else {
-    for (R_xlen_t i = 0; cell == NULL && i < XLENGTH(table); i++)
-      cell = find_cell(VECTOR_ELT(table, i), sym);
+    for (R_xlen_t i = 0; cell == NULL && i < XLENGTH(chains); i++)
+      cell = find_cell(VECTOR_ELT(chains, i), sym);
   }
 
   if (cell == NULL || R_BindingIsActive(sym, env))
@@ -431,9 +431,9 @@ static void check_result(SEXP x)
   walk(x);
 
   while (pending_used > 0) {
-    SEXP x = pending[--pending_used];
+    SEXP next = pending[--pending_used];
     SEXP c;
-    for (R_xlen_t i = 0; (c = child(x, i)) != NULL; i++)
+    for (R_xlen_t i = 0; (c = child(next, i)) != NULL; i++)
       walk(c);
   }
 }

@@ -1064,10 +1064,10 @@ static double sample_bits(rws_contexts* h, const sample* s, const unsigned* pick
   for (unsigned j = 0; j < levels; j++) {
     if (picks[j] == 0)
       continue;
-    unsigned slot = 0;
-    while (slot < n_keys && keys[slot] != picks[j])
-      slot++;
-    k.ids[j] = symbols + (1 + (size_t) slot) * s->m;
+    unsigned at = 0;
+    while (at < n_keys && keys[at] != picks[j])
+      at++;
+    k.ids[j] = symbols + (1 + (size_t) at) * s->m;
   }
   return count_bits(h, &k, symbols, s->m, limit);
 }

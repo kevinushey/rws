@@ -2241,7 +2241,7 @@ static double last_multiplier(double diagonal)
 /* The trial of rws_plan_qr(), which leaves the writer's prediction to its
    caller to put back. 'exact' says which ways of rounding a step this
    machine replays exactly: [0] twice, [1] once. */
-static size_t plan_qr(rws_writer* w, qr_plan* plan, qr_work* work, const bool exact[2])
+static size_t plan_qr(qr_plan* plan, qr_work* work, const bool exact[2])
 {
   size_t rows = work->rows, columns = work->columns, below = work->below;
   for (size_t k = 0; k < columns; k++)
@@ -2331,17 +2331,17 @@ static size_t plan_qr(rws_writer* w, qr_plan* plan, qr_work* work, const bool ex
   }
 
   if (plan->scaled) {
-    double* exact = plan->scale + columns;
+    double* scales = plan->scale + columns;
     for (size_t i = 0; i < below; i++)
-      exact[i] = work->votes[i] > 0 ? work->high[i] : work->low[i];
+      scales[i] = work->votes[i] > 0 ? work->high[i] : work->low[i];
 
     for (size_t k = 0; k < columns; k++) {
       if (plan->kinds[k] != RWS_QR_REPLAYED)
         continue;
 
       size_t wrong = SIZE_MAX;
-      if (model_column(work, plan, k, exact))
-        wrong = replay_plan(plan, work, k, exact, work->a);
+      if (model_column(work, plan, k, scales))
+        wrong = replay_plan(plan, work, k, scales, work->a);
       if (wrong > below / CORRECTION_SHARE) {
         plan->kinds[k] = RWS_QR_RAW;
         replayed--;
@@ -2433,7 +2433,7 @@ size_t rws_plan_qr(rws_writer* w, const double* qr, size_t n, size_t rows, size_
   rws_prediction matrix = w->prediction;
   qr_work work;
   work_at(&work, w, &matrix, qr, rows, columns, true);
-  size_t known = plan_qr(w, plan, &work, exact);
+  size_t known = plan_qr(plan, &work, exact);
   w->prediction = matrix;
   if (known == SIZE_MAX)
     return SIZE_MAX;
