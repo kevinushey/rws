@@ -14,10 +14,17 @@
  * symbol gets out under a name that is not one of rws's, as one would after
  * an update of the bundled sources that adds a function.
  *
- * The sources are Zstandard's own but for one change, to be made again after
- * an update: zstd.h has no '#pragma clang diagnostic' around
+ * The sources are Zstandard's own but for two changes. One is to be made
+ * again after an update: zstd.h has no '#pragma clang diagnostic' around
  * ZSTD_defaultCMem, because 'R CMD check' has a NOTE for any file that
  * suppresses diagnostics. The warning it suppressed is only for C++.
+ *
+ * The other is taken from Zstandard's development branch, and an update to
+ * a release that has ZSTD_selectIdx() brings it along. The fast and double
+ * fast match finders keep the index of a candidate in range with
+ * ZSTD_selectIdx() where 1.6.0 chose between two addresses with
+ * ZSTD_selectAddr(), which only x86-64 compiled without a branch: GCC 16 on
+ * AArch64 made it one, and level 1 took about 5% longer to write.
  *
  * R's headers are kept out of this file. It has no use for them, and older
  * versions define short names such as 'length' as macros.
