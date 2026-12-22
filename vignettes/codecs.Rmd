@@ -675,7 +675,8 @@ rws tries to recover the inputs and multipliers. It keeps the top
 rows of the result, the information needed to repeat the arithmetic
 and any corrections needed to recover the exact bits. It can store
 a column directly when replaying it would cost too much. The reader
-can then reconstruct the matrix without fitting the model again.
+can then reconstruct the matrix without fitting the model again. A
+checksum of the original matrix tells it whether it got the same bits.
 
 On the flight analysis described in
 [Encodings and what they save](https://kevinushey.github.io/rws/articles/encodings.html#whole-vectors),
